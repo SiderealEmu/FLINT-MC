@@ -9,6 +9,7 @@ villagers at work, births, golems, animals, monsters by night. Told is what diff
 who was there on average (counted every 1000 ticks), which blocks became which, and how villagers fared. All of it is
 partly chance: * marks what is far from vanilla for the numbers it is made of. KEEP=1 takes the land made before, KEEP=2 vanilla's
 days too. TWICE=1 (with KEEP=2) lets vanilla take Flint's place, to see what chance does. SPOTS=village_plains,swamp,... picks places.
+DIM=the_nether and DIM=the_end look at the biomes and structures of those instead.
 """
 import collections
 import json
@@ -30,6 +31,13 @@ STEP, FAR = 1000, 6
 ws.PORTS.update({'vanilla': (29490, 29491), 'flint': (29492, 29493)})
 SPOTS = {f'village_{k}': f'structure minecraft:village_{k}' for k in ('plains', 'desert', 'savanna', 'snowy', 'taiga')}
 SPOTS |= {k: f'biome minecraft:{k}' for k in ('forest', 'swamp', 'sparse_jungle', 'beach', 'old_growth_pine_taiga', 'meadow', 'mangrove_swamp')}
+DIM = os.environ.get('DIM', 'overworld')
+if DIM == 'the_nether':
+    SPOTS = {k: f'biome minecraft:{k}' for k in ('nether_wastes', 'crimson_forest', 'warped_forest', 'soul_sand_valley', 'basalt_deltas')}
+    SPOTS |= {k: f'structure minecraft:{k}' for k in ('fortress', 'bastion_remnant')}
+elif DIM == 'the_end':
+    SPOTS = {k: f'biome minecraft:{k}' for k in ('the_end', 'end_highlands', 'end_midlands', 'small_end_islands')} | {'end_city': 'structure minecraft:end_city'}
+IN = f'execute in minecraft:{DIM}'
 if os.environ.get('SPOTS'): SPOTS = {k: v for k, v in SPOTS.items() if k in os.environ['SPOTS'].split(',')}
 
 
@@ -40,20 +48,21 @@ def begin(folder, vanilla):
     s.cmd('gamerule random_tick_speed 0')
     at = {}
     for name, what in SPOTS.items():
-        found = re.search(r'\[(-?\d+), [^,]+, (-?\d+)\]', s.cmd(f'execute positioned 0 70 0 run locate {what}'))
+        found = re.search(r'\[(-?\d+), [^,]+, (-?\d+)\]', s.cmd(f'{IN} positioned 0 70 0 run locate {what}'))
         if not found: continue
         x, z = (int(v) // 16 * 16 + 8 for v in found.groups())
         n = FAR + 2
-        for dx in range(-n, n + 1): s.cmd(f'forceload add {x + dx * 16} {z - n * 16} {x + dx * 16} {z + n * 16}')
+        for dx in range(-n, n + 1): s.cmd(f'{IN} run forceload add {x + dx * 16} {z - n * 16} {x + dx * 16} {z + n * 16}')
         for dx in range(-n, n + 1):
             for dz in range(-n, n + 1):
-                while 'passed' not in s.cmd(f'execute if loaded {x + dx * 16} 0 {z + dz * 16}'): time.sleep(0.05)
+                while 'passed' not in s.cmd(f'{IN} if loaded {x + dx * 16} 0 {z + dz * 16}'): time.sleep(0.05)
         s.cmd('save-all flush')
-        s.cmd(f'execute positioned {x} 0 {z} positioned over motion_blocking run summon marker ~ ~ ~ {{Tags:["top"]}}')
+        s.cmd(f'{IN} positioned {x} 0 {z} positioned over motion_blocking run summon marker ~ ~ ~ {{Tags:["top"]}}')
         said = s.cmd('data get entity @e[type=marker,tag=top,limit=1] Pos[1]')
         s.cmd('kill @e[tag=top]')
-        at[name] = [x, int(float(said.rsplit(' ', 1)[1].rstrip('d'))) + 14, z]
-        s.cmd('forceload remove all')
+        # (Under the Nether's roof, maybe in the rock: nothing harms who is in creative.)
+        at[name] = [x, 70 if DIM == 'the_nether' else max(int(float(said.rsplit(' ', 1)[1].rstrip('d'))), 40) + 14, z]
+        s.cmd(f'{IN} run forceload remove all')
     s.cmd('save-all flush')
     s.stop()
     json.dump(at, open(f'{folder}/at.json', 'w'))
@@ -74,12 +83,12 @@ def live(kind, folder, where, base):
             who.append(w)
             while not (w.pos and w.id): time.sleep(0.02)
             s.cmd(f'gamemode creative P{i}')
-            s.cmd(f'tp P{i} {x} {y} {z}')
+            s.cmd(f'{IN} run tp P{i} {x} {y} {z}')
     # (Vanilla takes its time to load all this, and what is not there yet has no turns.)
     for x, _, z in at.values():
         for i in range((2 * FAR + 1) ** 2):
             dx, dz = (v - FAR for v in divmod(i, 2 * FAR + 1))
-            while 'passed' not in s.cmd(f'execute if loaded {x + dx * 16} 0 {z + dz * 16}'): time.sleep(0.05)
+            while 'passed' not in s.cmd(f'{IN} if loaded {x + dx * 16} 0 {z + dz * 16}'): time.sleep(0.05)
     time.sleep(3)
     counts, began, sprint = {k: collections.Counter() for k in at}, time.time(), 0
     for n in range(int(DAYS * 24000 / STEP)):
@@ -120,13 +129,13 @@ def became(base, after, at):
         c, d = ({q['Y']: q['block_states'][1] for q in w[p]['sections'] if 'block_states' in q} for w in (a, b))
         for y in c.keys() & d.keys():
             if c[y] != d[y]: n.update((name(u), name(v)) for u, v in zip(c[y], d[y]) if u != v)
-    for w in read(after, 'overworld', 'entities', near).values():
+    for w in read(after, DIM, 'entities', near).values():
         for e in w.get('Entities', []): fares(e, life)
     return n, life
 
 
 def land(folder, near):
-    where, out = f'{folder}/world/dimensions/minecraft/overworld/region', {}
+    where, out = f'{folder}/world/dimensions/minecraft/{DIM}/region', {}
     for f in sorted(os.listdir(where)):
         rx, rz = map(int, f.split('.')[1:3])
         for i, get in ws.chunks(f'{where}/{f}').items():
