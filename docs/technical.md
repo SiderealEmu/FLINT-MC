@@ -81,6 +81,12 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   compresses the shared part a single time, then puts each header in front as an
   uncompressed deflate block. For Java it computes the zlib checksum by combining the two
   halves. Sending a chunk to a player costs a memory copy, not a compression pass.
+- **Chunks are laid out to compress well.** Each block of a section is a number into the
+  section's palette. Vanilla packs these numbers as tightly as it can, 5 or 6 bits for a busy
+  section, so the same row of blocks gives other bytes at every offset and deflate finds little
+  to repeat. Both games read wider numbers just as well, so Flint sends whole bytes there (and
+  4 bits for 3): the packet is longer before compression and up to a fifth smaller after it. A chunk
+  is also compressed one level harder than other packets, since that happens once for everybody.
 - **Mob movement is encoded once.** All mob updates of a tick are one shared message. The first
   connection of each edition that needs it writes the packets, and every other one copies the
   ranges its player sees. Clients that are slowed down (far mobs, weak devices) take theirs
@@ -1242,7 +1248,7 @@ multi_core_ticking = true # mobs think on several cores when there are many; the
 tick_threads = 0          # threads a tick may use then; 0 = one per CPU core (at most 12)
 online_mode = true        # verify Mojang / Xbox Live accounts and encrypt; false for LAN or a proxy
 enforce_secure_profile = true   # Java players' chat must be signed with their account's key
-compression_level = 4     # 1-9; chunks are precompressed once, so this mainly affects other packets
+compression_level = 4     # 1-9; chunks are precompressed once (a level higher), so this mainly affects other packets
 worker_threads = 0        # 0 = one per CPU core
 op_permission_level = 4   # level /op gives (1-4)
 white_list = false        # only whitelisted players may join
@@ -1781,6 +1787,23 @@ identity, so a login naming a player who is already on the console is taken as a
 - **Items held in use.** [`tools/parity/hold_fuzz.py`](../tools/parity/hold_fuzz.py) lets players
   eat, drink, draw, blow and throw at random, let go, drop or swap hands halfway, and compares
   health, hunger, effects and belongings tick by tick, and what the player and a watcher are sent.
+- **Anvils, grindstones, smithing tables.**
+  [`tools/parity/forge_fuzz.py`](../tools/parity/forge_fuzz.py) puts random items of every kind
+  into them (enchanted beyond measure, worn, repaired before, named, with a repair material of
+  their own) and compares what comes out, what it costs and what stays. 90 rounds, 1,440 tries,
+  take a minute and find no difference.
+- **Enchanting tables.** [`tools/parity/enchant_fuzz.py`](../tools/parity/enchant_fuzz.py) gives a
+  player the same enchantment seed on both servers, then compares costs and hints for 34 random
+  items among 0 to 15 bookshelves, and what one offer makes of the last.
+- **Does a newcomer see the same?** `bedrock_diff watch`
+  ([README](../tools/bedrock_diff/README.md)) for Bedrock and
+  [`tools/parity/watch.py`](../tools/parity/watch.py) for Java let a player watch any of these tests,
+  or a crowd of every mob to which things happen
+  ([`tools/parity/crowd.py`](../tools/parity/crowd.py)), and compares all it was told with what a
+  second player is told who joins afterwards.
+- **What is counted.** [`tools/parity/stats_diff.py`](../tools/parity/stats_diff.py) runs any of
+  these random tests and compares how much every statistic of the players grew on both servers and
+  which advancement criteria they met.
 - **What rolls dice.** [`tools/parity/growth_stats.py`](../tools/parity/growth_stats.py) stands 118
   small scenes (crops, saplings, vines, copper, ice, dripstone, coral, bone meal, rain and snow)
   a few hundred times over on both servers, gives them their random ticks and compares how often
