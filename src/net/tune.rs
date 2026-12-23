@@ -269,6 +269,12 @@ const MAX_RECOVER_EPOCHS: u32 = 240;
 /// Chunks that may be on their way before any speed is known.
 pub const START_WINDOW: usize = 64;
 const MAX_WINDOW: usize = 4096;
+/// The fewest, once it is.
+const MIN_WINDOW: usize = 16;
+/// Chunks beyond those on the line itself, as a time: what else the client is told waits
+/// behind them for as long.
+const WINDOW_SECS: f32 = 0.25;
+const SPEEDS: usize = 8;
 
 /// What a tuner changed at an epoch.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -294,8 +300,12 @@ pub struct Tuner {
     /// Smoothed round trip in milliseconds, and the lowest seen (drifting up slowly).
     rtt: Option<f32>,
     rtt_floor: f32,
+    trip: Option<Duration>,
     /// Chunks per second the client took in while it had more waiting.
     chunk_rate: Option<f32>,
+    /// The last [`SPEEDS`] measurements of it: the best of them is what the line and the
+    /// client can do, the others had pauses in them.
+    speeds: std::collections::VecDeque<f32>,
     bad: u32,
     good: u32,
     recover_after: u32,
@@ -307,7 +317,7 @@ pub struct Tuner {
 impl Tuner {
     pub fn new(limits: Limits, device: Device, local: bool) -> Self {
         let class = device.class();
-        Self { limits, device, class, local, requested: 0, client_max: 0, pressure: 0, rtt: None, rtt_floor: f32::INFINITY, chunk_rate: None, bad: 0, good: 0, recover_after: RECOVER_EPOCHS, since_recovery: u32::MAX, next_epoch: None }
+        Self { limits, device, class, local, requested: 0, client_max: 0, pressure: 0, rtt: None, rtt_floor: f32::INFINITY, trip: None, chunk_rate: None, speeds: Default::default(), bad: 0, good: 0, recover_after: RECOVER_EPOCHS, since_recovery: u32::MAX, next_epoch: None }
     }
 
     /// The server's view distance is another one now.
@@ -430,16 +440,38 @@ impl Tuner {
             Some(old) => old + (rate - old) / 3.0,
             None => rate,
         });
+        if self.speeds.len() == SPEEDS {
+            self.speeds.pop_front();
+        }
+        self.speeds.push_back(rate);
     }
 
-    /// Chunks that may be on their way to the client at once: half a second of what it
-    /// has shown it can take in.
+    /// Chunks a second, from the best of the last measurements.
+    pub fn best_speed(&self) -> Option<f32> {
+        self.speeds.iter().copied().reduce(f32::max)
+    }
+
+    /// A round trip was measured while nothing else was on the way.
+    pub fn empty_trip(&mut self, rtt: Duration) {
+        self.trip = Some(self.trip.map_or(rtt, |t| t.min(rtt)));
+    }
+
+    /// The round trip on an empty line, zero before one was measured. (Not the shortest
+    /// [`Tuner::latency`]: a player who joins over a slow line may have none that did not
+    /// wait behind chunks.)
+    pub fn trip(&self) -> Duration {
+        self.trip.unwrap_or_default()
+    }
+
+    /// Chunks that may be on their way to the client at once: what it takes in during a
+    /// round trip on an empty line, another one in which a lost packet is sent again, and
+    /// [`WINDOW_SECS`].
     pub fn chunk_window(&self) -> usize {
         if !self.limits.enabled {
             return MAX_WINDOW;
         }
-        match self.chunk_rate {
-            Some(r) => ((r * 0.5) as usize).clamp(START_WINDOW, MAX_WINDOW),
+        match self.best_speed() {
+            Some(r) => ((r * (WINDOW_SECS + 2.0 * self.trip().as_secs_f32())) as usize).clamp(MIN_WINDOW, MAX_WINDOW),
             None => START_WINDOW,
         }
     }
@@ -450,8 +482,10 @@ impl Tuner {
         // second flying).
         let need = (2 * self.view() + 1) as f32;
         let slow_chunks = waiting && self.chunk_rate.is_some_and(|r| r < need);
-        // Latency: well above this connection's own best means something is queueing.
-        let lagging = self.rtt.is_some_and(|r| r > self.rtt_floor * 2.0 + 150.0);
+        // Latency: well above this connection's own best means something is queueing, other
+        // than the chunks on their way while there are more to come.
+        let chunks = if waiting { WINDOW_SECS * 2000.0 } else { 0.0 };
+        let lagging = self.rtt.is_some_and(|r| r > self.rtt_floor * 2.0 + 150.0 + chunks);
         slow_chunks || lagging
     }
 
@@ -463,7 +497,7 @@ impl Tuner {
 
     /// Call when [`Tuner::epoch_due`]: looks at the measurements and may move detail a step
     /// down (trouble that lasts) or back up (a long quiet spell). `waiting`: chunks are
-    /// ready for this client but held back until it has taken in the ones before.
+    /// on their way to this client, or held back until it has taken in the ones before.
     pub fn epoch(&mut self, now: Instant, waiting: bool) -> Option<Change> {
         if !self.epoch_due(now) {
             return None;
@@ -846,7 +880,16 @@ mod tests {
         let changes = run(&mut t, &mut now, 10, |t| t.chunk_speed(400, Duration::from_secs(1)));
         assert!(changes.is_empty());
         assert_eq!(t.view(), 16);
-        assert_eq!(t.chunk_window(), 200);
+        assert_eq!(t.chunk_window(), 100);
+        // A far one needs more on the way.
+        t.empty_trip(Duration::from_millis(250));
+        t.empty_trip(Duration::from_millis(300));
+        t.latency(Duration::from_secs(5));
+        assert_eq!(t.chunk_window(), 300);
+        // A slow one never has many chunks before everything else.
+        let mut t = Tuner::new(limits(), Device::java(), false);
+        t.chunk_speed(12, Duration::from_secs(1));
+        assert_eq!(t.chunk_window(), MIN_WINDOW);
     }
 
     #[test]

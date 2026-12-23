@@ -603,10 +603,13 @@ async fn login(
         b.u8(if compress { 2 } else { 0 });
     });
     c.flush().await?;
+    let told = std::time::Instant::now();
     let (id, _) = tokio::time::timeout(timeout, c.read_packet()).await.map_err(|_| err("login timeout"))??;
     if id != sb::LOGIN_ACKNOWLEDGED {
         return Err(err("expected login_acknowledged"));
     }
+    // Answered at once and with nothing else on the way: how far away the player is.
+    let trip = told.elapsed();
     if compress {
         c.rd.enable_compression();
         c.wr.set_threshold(cfg.java.compression_threshold as usize);
@@ -860,7 +863,8 @@ async fn login(
     game.send(ToGame::ViewDistance { id, view: sim_view });
     game.set_listing(id, allows_listing);
     game.send(ToGame::SkinLayers { id, parts: worn.0, left_handed: worn.1 });
-    let tune = tune::Tune::new(&cfg, peer.ip(), asked.unwrap_or((cfg.max_view() as i32).min(tune::UNSAID_VIEW)), particles);
+    let mut tune = tune::Tune::new(&cfg, peer.ip(), asked.unwrap_or((cfg.max_view() as i32).min(tune::UNSAID_VIEW)), particles);
+    tune.tuner.empty_trip(trip);
     let view = tune.tuner.view() as u32;
     log::debug!("{name} plays on a {}: view distance {view}, asked for {}", tune.tuner.device.describe(), asked.map_or("the default".to_string(), |v| v.to_string()));
     let mut p = Play::new(c, &cfg, &game, &join, name.into(), uuid, properties, view, tune, sim_view, allows_listing);
@@ -2158,24 +2162,26 @@ impl Play {
         if ready.is_empty() {
             return;
         }
-        self.batch_sent(ready.len());
-        self.c.send(cb::CHUNK_BATCH_START, |_| {});
         let mut head = [0u8; 9];
         head[0] = cb::LEVEL_CHUNK_WITH_LIGHT as u8; // single-byte VarInt id
         self.c.wr.reserve(ready.iter().map(|(_, e, _)| 40 + e.raw.len().max(e.spliced.deflated.len())).sum());
-        for (p, enc, near) in &ready {
-            head[1..5].copy_from_slice(&p.x.to_be_bytes());
-            head[5..9].copy_from_slice(&p.z.to_be_bytes());
-            self.c.wr.frame_spliced(&head, &enc.raw, &enc.spliced);
-            self.loaded.insert(*p);
-            if *near {
-                self.far_sent.remove(p);
-            } else {
-                self.far_sent.insert(*p);
+        for batch in ready.chunks(self.tune.batch()) {
+            self.batch_sent(batch.len());
+            self.c.send(cb::CHUNK_BATCH_START, |_| {});
+            for (p, enc, near) in batch {
+                head[1..5].copy_from_slice(&p.x.to_be_bytes());
+                head[5..9].copy_from_slice(&p.z.to_be_bytes());
+                self.c.wr.frame_spliced(&head, &enc.raw, &enc.spliced);
+                self.loaded.insert(*p);
+                if *near {
+                    self.far_sent.remove(p);
+                } else {
+                    self.far_sent.insert(*p);
+                }
             }
+            let n = batch.len() as i32;
+            self.c.send(cb::CHUNK_BATCH_FINISHED, |b| b.var(n));
         }
-        let n = ready.len() as i32;
-        self.c.send(cb::CHUNK_BATCH_FINISHED, |b| b.var(n));
         for (p, _, near) in &ready {
             if *near {
                 self.show_mirages(*p, &self.mirages.of_chunk(*p));
