@@ -4751,6 +4751,8 @@ impl Sim {
         }
         // Breath, burning and freezing start over (crouching stays as the client has it).
         p.env = super::player::Env { sneaking: p.env.sneaking, air_sent: p.env.air_sent, ..Default::default() };
+        // It stands, however low the old one had to crouch.
+        (p.stance, p.stance_shown) = Default::default();
         p.effects_dirty = true;
         p.worn = std::array::from_fn(|_| ItemStack::EMPTY);
         super::attribute::forget_modifiers(&mut p.extra);

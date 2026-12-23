@@ -1805,6 +1805,10 @@ identity, so a login naming a player who is already on the console is taken as a
   (rules, difficulty, border, scores, teams, boss bars, the clock ...), at random on both servers,
   and compares every packet of the first second after they join again. `WAY=die` looks at a death
   and rebirth instead, `WAY=the_nether` at a journey.
+- **How does one sleep?** [`tools/parity/bed_fuzz.py`](../tools/parity/bed_fuzz.py) puts a bed
+  among random blocks and mobs, at any hour and in any weather. A player clicks it from somewhere
+  near, sleeps a little or through the night (or the bed is broken or buried meanwhile), gets up,
+  dies and is born again; the player's place, data and packets are compared after each step.
 - **What is counted.** [`tools/parity/stats_diff.py`](../tools/parity/stats_diff.py) runs any of
   these random tests and compares how much every statistic of the players grew on both servers and
   which advancement criteria they met.

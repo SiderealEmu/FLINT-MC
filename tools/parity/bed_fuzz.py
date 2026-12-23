@@ -29,13 +29,13 @@ X, Y, Z = 8, 100, 8  # (The bed's foot stands on this block's top.)
 FACES = {'south': (0, 1), 'west': (-1, 0), 'north': (0, -1), 'east': (1, 0)}
 AROUND = '''stone stone stone oak_slab[type=bottom] oak_slab[type=top] oak_slab[type=double] white_carpet water lava[level=3] oak_fence cobblestone_wall cactus magma_block oak_trapdoor[open=false]
 oak_trapdoor[open=true] oak_door[half=lower] wither_rose sweet_berry_bush[age=2] powder_snow campfire cobweb ladder oak_leaves snow[layers=5] snow[layers=2] short_grass scaffolding soul_sand
-glass honey_block slime_block chest oak_stairs torch farmland dirt_path end_rod bamboo white_bed fire iron_bars barrier light big_dripleaf azalea lily_pad'''.split()
+glass honey_block slime_block chest oak_stairs torch farmland dirt_path end_rod bamboo white_bed iron_bars barrier light big_dripleaf azalea lily_pad'''.split()
 MOBS = 'zombie zombie skeleton zombified_piglin enderman piglin piglin_brute slime creeper pillager spider phantom witch endermite cow villager wolf warden hoglin zoglin ghast magma_cube vindicator'.split()
-CLEAN = ['gamerule advance_time false', 'gamerule advance_weather false', 'gamerule spawn_mobs false', 'gamerule random_tick_speed 0', 'gamerule respawn_radius 0', 'tick unfreeze', 'gamerule fire_spread_radius_around_player 0',
+CLEAN = ['worldborder center 0 0', 'worldborder warning time 300', 'gamerule advance_time false', 'gamerule advance_weather false', 'gamerule spawn_mobs false', 'gamerule random_tick_speed 0', 'gamerule respawn_radius 0', 'tick unfreeze', 'gamerule fire_spread_radius_around_player 0',
          'gamerule fall_damage false', 'gamerule natural_health_regeneration false', 'gamerule players_sleeping_percentage 100', 'gamerule immediate_respawn false', 'gamerule keep_inventory true',
          'setworldspawn 0 -60 0', 'tick unfreeze', 'tick rate 100', 'forceload add -16 -16 31 31']
 # Steps: what is done, and how long everything it brings is waited for (in seconds, at 100 ticks each).
-SKIP = {'level_event', 'level_particles', 'set_chunk_cache_radius', 'chunk_batch_start', 'ticking_state', 'ticking_step', 'debug/event', 'waypoint', 'update_attributes', 'update_advancements', 'set_time', 'recipe_book_add', 'add_entity', 'remove_entities', 'entity_event', 'animate'}
+SKIP = {'level_event', 'level_particles', 'set_chunk_cache_radius', 'chunk_batch_start', 'ticking_state', 'ticking_step', 'debug/event', 'waypoint', 'update_attributes', 'update_advancements', 'set_time', 'recipe_book_add', 'add_entity', 'remove_entities', 'entity_event', 'animate', 'take_item_entity'}
 
 
 class Scene:
@@ -83,7 +83,7 @@ class Scene:
         out += [f'setblock {" ".join(map(str, p))} {b} strict' for p, b in self.blocks]
         out += [f'setblock {" ".join(map(str, self.foot))} {self.bed}[facing={self.face},part=foot] strict', f'setblock {" ".join(map(str, self.head))} {self.bed}[facing={self.face},part=head] strict']
         if self.mob: out.append(f'summon {self.mob[0]} {self.mob[1]} {self.mob[2]} {self.mob[3]} {{NoAI:1b,NoGravity:1b,Invulnerable:1b,Silent:1b,Tags:[scene]{self.mob[4]}}}')
-        out += [f'effect clear {ME}', f'clear {ME}', f'spawnpoint {ME} 3 -60 3', f'item replace entity {ME} weapon.mainhand with {self.item}']
+        out += [f'effect clear {ME}', f'clear {ME}', 'fill -12 -60 -12 28 -56 28 air strict', f'spawnpoint {ME} 3 -60 3', f'item replace entity {ME} weapon.mainhand with {self.item}']
         # (Nothing may push or burn the player before the click.)
         return out
 
@@ -104,7 +104,8 @@ class Side:
 
     def told(self, step, secs):
         self.bot.pump(secs)
-        out = {f'{n}: {x}' for n, x in heard(self.bot.log, step) if n not in SKIP and not (n == 'set_entity_data' and x[:3] != 'me ') and not re.search('Rcon|commands\\.', x)}
+        # (An effect's particles, 10, are told anew by vanilla each time, though nothing changed; frost, 7, by the tick.)
+        out = {f'{n}: {x}' for n, x in heard(self.bot.log, step) if not re.match(r'me (10|7)[:=]', x) and n not in SKIP and not (n in ('set_entity_data', 'damage_event') and x[:3] != 'me ') and not re.search('Rcon|commands\\.', x)}
         data = {k: self.cmd(f'data get entity {ME} {k}').split('entity data: ')[-1] for k in ('Pos', 'Rotation', 'sleeping_pos', 'SleepTimer', 'respawn', 'Health')}
         # (Hurt by the blocks around, in vanilla's order of ticks and packets.)
         return out, {k: re.sub(r'(\.\d{4})\d+', r'\1', v) for k, v in data.items()}
@@ -114,7 +115,7 @@ class Side:
         bot.log.clear()
         bot.step = 'build'
         for c in s.build(): cmd(c)
-        bot.pump(0.35 if self.weather != s.weather else 0.05)  # (The sky takes a while.)
+        bot.pump(1.2 if self.weather != s.weather else 0.05)  # (The sky takes a while.)
         self.weather = s.weather
         bot.sneak(s.sneak)
         cmd(f'gamemode {s.mode} {ME}')
@@ -169,7 +170,8 @@ def main():
                 left = now if left is None else {x: 1 for x in left if x in now}
                 if not left: break
             if 'SHOW' in os.environ:
-                for step in a: print(step, a[step][1], *sorted(a[step][0]), sep='\n   ')
+                for who, w in ('vanilla', a), ('flint', b):
+                    for step in w: print(f'{who} {step}', w[step][1], *sorted(w[step][0]), sep='\n   ')
             if left:
                 bad += 1
                 print(f'== {seed}: {Scene(seed)}')

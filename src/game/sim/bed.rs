@@ -579,6 +579,7 @@ impl Sim {
         (np.x, np.y, np.z) = (bed[0] as f64 + 0.5, bed[1] as f64 + height + 0.125, bed[2] as f64 + 0.5);
         p.snap.pos = np;
         p.sleep.bed = Some(bed);
+        p.stance.pose = crate::game::stance::pose::SLEEPING;
         p.melee.server_vel = [0.0; 3];
         p.moved = true;
         p.send(Event::Teleport(np));
@@ -634,6 +635,8 @@ impl Sim {
         }
         if let Some(p) = self.players.get_mut(&id) {
             p.sleep.bed = None;
+            // (At once: the head is up before the water around the bed is asked.)
+            p.stance.pose = crate::game::stance::pose::STANDING;
             p.moved = true;
         }
         self.any_moved = true;
