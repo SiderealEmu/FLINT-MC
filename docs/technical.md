@@ -1768,6 +1768,11 @@ identity, so a login naming a player who is already on the console is taken as a
 - **Items held in use.** [`tools/parity/hold_fuzz.py`](../tools/parity/hold_fuzz.py) lets players
   eat, drink, draw, blow and throw at random, let go, drop or swap hands halfway, and compares
   health, hunger, effects and belongings tick by tick, and what the player and a watcher are sent.
+- **Anvils, grindstones, smithing tables.**
+  [`tools/parity/forge_fuzz.py`](../tools/parity/forge_fuzz.py) puts random items of every kind
+  into them (enchanted beyond measure, worn, repaired before, named, with a repair material of
+  their own) and compares what comes out, what it costs and what stays. 90 rounds, 1,440 tries,
+  take a minute and find no difference.
 - **What is counted.** [`tools/parity/stats_diff.py`](../tools/parity/stats_diff.py) runs any of
   these random tests and compares how much every statistic of the players grew on both servers and
   which advancement criteria they met.
