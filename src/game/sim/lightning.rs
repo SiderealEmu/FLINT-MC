@@ -6,7 +6,7 @@
 //! strikes on its first tick (fire on normal and hard, the lightning rod under it, copper
 //! scraped back a stage), then flashes one to three more times, setting fire again and
 //! striking every entity within 3 blocks (6 more upwards) on each flash: 5 lightning damage
-//! and 8 seconds of burning. Java clients draw the bolt and play its thunder themselves;
+//! and a tick of burning. Java clients draw the bolt and play its thunder themselves;
 //! Bedrock clients are sent the thunder and impact sounds, as Geyser and Dragonfly do.
 
 use super::redstone::prio;
@@ -215,12 +215,11 @@ impl Sim {
                     return;
                 }
                 let Some(m) = self.mobs.list.get_mut(&id) else { return };
-                // Flint's mobs rest at 0 fire ticks where vanilla's rest at -1, so a mob at
-                // rest catches fire as vanilla's does when the strike brings it to 0.
-                if m.fire_ticks <= 0 {
+                // Mobs rest at 0 fire ticks (only players at -20): as a rule the strike itself sets none on fire
+                // for longer than a tick.
+                m.fire_ticks += 1;
+                if m.fire_ticks == 0 {
                     motion::ignite_for_ticks(m, 160);
-                } else {
-                    m.fire_ticks += 1;
                 }
                 self.hurt_mob(id, 5.0, DamageKind::LightningBolt, None);
             }

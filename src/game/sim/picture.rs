@@ -44,6 +44,7 @@ impl Sim {
         ents.extend(self.mobs.list.values().filter(|m| !m.removed).map(|m| self.ent_of(m)));
         let mut s = Scene::new(ents);
         s.now = now as i64;
+        s.set_ticking(self.ticking_chunks());
         for m in self.mobs.list.values().filter(|m| !m.removed) {
             s.put_kin(m.id, Some(m));
         }
@@ -62,6 +63,15 @@ impl Sim {
             e.team = self.players.all().find(|p| Some(p.snap.uuid) == m.owner).and_then(|p| p.team.clone());
         }
         e
+    }
+
+    fn ticking_chunks(&self) -> mob::scene::Ticking {
+        let mut held: rustc_hash::FxHashSet<_> = self.cmd.forced.whose_entities_tick().collect();
+        if self.arena_active() {
+            let r = super::dragon_fight::ARENA_RADIUS - 2;
+            held.extend((-r..=r).flat_map(|x| (-r..=r).map(move |z| (x, z))));
+        }
+        mob::scene::Ticking { dist: self.s.simulation_distance, near: self.kept_going(), held }
     }
 
     /// Dropped items, for the mobs that pick things up.
@@ -188,6 +198,7 @@ impl Sim {
             s.new_tick(now as i64);
             s.sequences = Some(self.sequences.clone());
             s.ships = self.ships();
+            s.set_ticking(self.ticking_chunks());
             for id in s.villagers_there() {
                 s.put_kin(id, self.mobs.list.get(&id).filter(|m| !m.removed).map(|m| &**m));
             }
