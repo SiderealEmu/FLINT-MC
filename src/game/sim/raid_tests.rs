@@ -398,10 +398,11 @@ fn a_captain_drops_an_ominous_bottle_only_away_from_raids() {
     assert_eq!(items_named(&t, "white_banner").len(), 1);
 }
 
-/// A villager standing in the village whose meeting point is the bell.
+/// A villager standing in the village whose meeting point is the bell. No raider's axe can end
+/// a test early.
 fn villager(t: &mut Sim, pos: [f64; 3]) -> i32 {
     let brain = "Brain:{memories:{\"minecraft:meeting_point\":{value:{dimension:\"minecraft:overworld\",pos:[I;0,-60,0]}}}}";
-    t.summon_nbt("villager", pos, &nbt(&format!("{{PersistenceRequired:1b,{brain}}}"))).unwrap()
+    t.summon_nbt("villager", pos, &nbt(&format!("{{PersistenceRequired:1b,Invulnerable:1b,{brain}}}"))).unwrap()
 }
 
 fn activity(t: &Sim, id: i32) -> Option<Activity> {
@@ -430,7 +431,8 @@ fn villagers_ring_the_bell_before_a_raid_and_hide_once_the_raiders_come() {
     let (_p, mut rx, raid) = start_raid(&mut t, 0);
     // A long wait for the first wave, so the bell surely rings before it.
     t.raid_set_cooldown(raid, 2000);
-    assert!(step_until(&mut t, 200, |t| activity(t, v) == Some(Activity::PreRaid)), "a raid is coming: {:?}", activity(&t, v));
+    // (It looks 1 tick in 20.)
+    assert!(step_until(&mut t, 1000, |t| activity(t, v) == Some(Activity::PreRaid)), "a raid is coming: {:?}", activity(&t, v));
     let mut rang = false;
     for _ in 0..1000 {
         step(&mut t, 1);
@@ -446,7 +448,7 @@ fn villagers_ring_the_bell_before_a_raid_and_hide_once_the_raiders_come() {
     assert!(t.raid_infos()[0].groups_spawned == 0, "all before the first wave");
     t.raid_set_cooldown(raid, 5);
     assert!(until_wave(&mut t, raid, 50));
-    assert!(step_until(&mut t, 300, |t| activity(t, v) == Some(Activity::Raid)), "the raiders are here: {:?}", activity(&t, v));
+    assert!(step_until(&mut t, 1000, |t| activity(t, v) == Some(Activity::Raid)), "the raiders are here: {:?}", activity(&t, v));
     let hiding = |t: &Sim| match t.mobs.list[&v].ai.mind.get(Mem::HidingPlace) {
         Some(Val::Global(_, p)) => Some(*p),
         _ => None,
