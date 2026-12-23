@@ -1401,6 +1401,8 @@ pub struct Mob {
     pub came_as: Option<SpawnReason>,
     /// The only players who are shown it, if a plugin said so.
     pub seen_by: Option<std::sync::Arc<[uuid::Uuid]>>,
+    /// A plugin made it for as long as it is in play: it is not kept with its chunk.
+    pub unsaved: bool,
 
     // ----- AgeableMob / Animal / TamableAnimal -----
     /// Negative while a baby (vanilla `age`).
@@ -1455,7 +1457,7 @@ crate::clone_fields!(Mob {
     frozen_ticks, age, no_action_time, attrs, effects, effects_dirty, equipment, drop_chances, equipment_dirty, gear_version, swing_time, persistent,
     death_loot, no_ai, left_handed, can_pick_up_loot, silent, no_gravity, glowing, invulnerable, custom_name, custom_data, tags, team, target,
     unfit_target, home, leash, leash_spin, passengers, controller, vehicle, controlled_by_mob, steer, boarding_cooldown, portal, controlled, jockey,
-    using, stabbed, in_boat, dry_below, ambient_sound_time, xp_reward, spawn_reason, came_as, seen_by, baby_age, forced_age, forced_age_timer, age_lock_timer, in_love,
+    using, stabbed, in_boat, dry_below, ambient_sound_time, xp_reward, spawn_reason, came_as, seen_by, unsaved, baby_age, forced_age, forced_age_timer, age_lock_timer, in_love,
     love_cause, owner, vibration, stuck_things, sitting, anger_end, angry_at, data, tracker, viewers, removed, fresh, ai, kind, raider, b,
 });
 
@@ -1720,6 +1722,7 @@ impl Mob {
             spawn_reason: reason,
             came_as: None,
             seen_by: None,
+            unsaved: false,
             baby_age: 0,
             forced_age: 0,
             forced_age_timer: 0,

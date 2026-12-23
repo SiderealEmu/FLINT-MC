@@ -51,11 +51,11 @@ pub mod bindings {
 }
 
 pub use bindings::flint::plugin::types::{
-    Announcement, ArmourLook, ArmourPiece, ArmourSpec, Asked, BarColor, BarStyle, BlockBox, BlockBoxesKind, BlockCause, BlockDrop, BlockDrops, BlockGrowth,
-    BlockHolds, BlockInfo, BlockLook, BlockMaterial, BlockPos, BlockProperty, BlockShape, BlockTurn, BlockValue, Book, BossBar, BrewingInput, ButtonForm,
-    ChatOutcome, ChunkBlocks, ChunkChanges, ChunkPos, CommandSender, CommandSpec, ConfirmForm, Content, CookingInput, CookingStation, CustomBlock, CustomIcon,
-    CustomItem, CustomMob, CustomModel, CustomRecipe, CustomSound, DbRows, DbValue, Dimension, DimensionInfo, Direction, DropdownField, Edition, Effect,
-    Enchanting, Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormField, FormResponse, FormValue, GameMode, Hand,
+    Announcement, ArmourLook, ArmourPiece, ArmourSpec, Asked, AwayPlayer, BarColor, BarStyle, BlockBox, BlockBoxesKind, BlockCause, BlockDrop, BlockDrops,
+    BlockGrowth, BlockHolds, BlockInfo, BlockLook, BlockMaterial, BlockPos, BlockProperty, BlockShape, BlockTurn, BlockValue, Book, BossBar, BrewingInput,
+    ButtonForm, ChatOutcome, ChunkBlocks, ChunkChanges, ChunkPos, CommandSender, CommandSpec, ConfirmForm, Content, CookingInput, CookingStation, CustomBlock,
+    CustomIcon, CustomItem, CustomMob, CustomModel, CustomRecipe, CustomSound, DbRows, DbValue, Dimension, DimensionInfo, Direction, DropdownField, Edition,
+    Effect, Enchanting, Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormField, FormResponse, FormValue, GameMode, Hand,
     HeldKeys, HttpRequest, HttpResponse, InputForm, ItemBehaviour, ItemMenu, ItemStack, LandAddition, LandPart, Location, LogLevel, LoginOutcome, LootChange,
     LootEdit, LootEntry, LootPool, MapMarker, MenuClick, MenuItem, MobLook, MobShape, MobSounds, MobSpawn, ModelAxis, ModelPose, Ore, OreSpread, OreTarget,
     Outcome, PermissionSpec, PlantSpec, Player, PlayerItems, PlayerTime, PluginClash, PluginInfo, PluginNeed, PluginStanding, PluginState, ProjectileHit,
@@ -66,9 +66,9 @@ pub use bindings::flint::plugin::types::{
 
 pub use bindings::flint::plugin::types::{
     BlockClick, Click, CreativeTab, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, FlatLayer, HeldPose, HeldSpec, HeldStage, ItemInfo, ItemUse,
-    LookSetting, MenuKeeping, MessagePart, NameTag, NewWorld, Objective, OpenSlot, PackEdition, PackFile, RecipeInfo, RecipePlace, Reply, ScorePlace,
-    ServerList, Shot, ShownBlock, SlotUse, SocketEnd, SocketEvent, SocketMessage, StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, Team,
-    TeamSide, TeleportCause, TextColour, WorldGround,
+    KnownPlayer, LookSetting, MenuKeeping, MessagePart, NameTag, NewWorld, Objective, OpenSlot, PackEdition, PackFile, RecipeInfo, RecipePlace, Reply,
+    ScorePlace, ServerList, Shot, ShownBlock, SlotUse, SocketEnd, SocketEvent, SocketMessage, StructureClick, StructureClicks, StructureHit, StructurePos,
+    TagKind, Team, TeamSide, TeleportCause, TextColour, WorldGround,
 };
 
 /// A plain yes or no works for damage too (`Outcome::Cancel.into()`).
@@ -98,14 +98,14 @@ pub mod server {
 pub mod prelude {
     pub use crate::server;
     pub use crate::{
-        Announcement, ArmourLook, ArmourPiece, ArmourSpec, BarColor, BarStyle, BlockBoxesKind, BlockCause, BlockDrops, BlockHolds, BlockInfo, BlockLook,
-        BlockMaterial, BlockPos, BlockShape, BlockTurn, BlockValue, Book, BossBar, ChatOutcome, ChunkBlocks, ChunkPos, Command, CommandSender, Content,
-        CookingStation, CustomBlock, CustomIcon, CustomItem, CustomMob, CustomModel, CustomRecipe, CustomSound, DbRows, DbValue, Dimension, DimensionInfo,
-        Direction, Edition, Effect, Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormResponse, FormValue, GameMode, Hand,
-        HttpRequest, HttpResponse, ItemMenu, ItemStack, LandAddition, Location, LoginOutcome, LootChange, LootPool, MapMarker, MenuClick, MobShape, ModelAxis,
-        ModelPose, Outcome, Player, PlayerItems, PlayerTime, Plugin, PluginInfo, PluginStanding, PluginState, ProjectileHit, RayBlock, RayHit, RayStops,
-        RayTarget, ScreenCorner, ScreenPicture, ShieldSpec, ShownBlock, SignOutcome, SocketEnd, SocketEvent, SocketMessage, SoundCategory, StructureBlock,
-        StructureMotion, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, WebSocket, Workstation, WornLook,
+        Announcement, ArmourLook, ArmourPiece, ArmourSpec, AwayPlayer, BarColor, BarStyle, BlockBoxesKind, BlockCause, BlockDrops, BlockHolds, BlockInfo,
+        BlockLook, BlockMaterial, BlockPos, BlockShape, BlockTurn, BlockValue, Book, BossBar, ChatOutcome, ChunkBlocks, ChunkPos, Command, CommandSender,
+        Content, CookingStation, CustomBlock, CustomIcon, CustomItem, CustomMob, CustomModel, CustomRecipe, CustomSound, DbRows, DbValue, Dimension,
+        DimensionInfo, Direction, Edition, Effect, Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormResponse, FormValue,
+        GameMode, Hand, HttpRequest, HttpResponse, ItemMenu, ItemStack, KnownPlayer, LandAddition, Location, LoginOutcome, LootChange, LootPool, MapMarker,
+        MenuClick, MobShape, ModelAxis, ModelPose, Outcome, Player, PlayerItems, PlayerTime, Plugin, PluginInfo, PluginStanding, PluginState, ProjectileHit,
+        RayBlock, RayHit, RayStops, RayTarget, ScreenCorner, ScreenPicture, ShieldSpec, ShownBlock, SignOutcome, SocketEnd, SocketEvent, SocketMessage,
+        SoundCategory, StructureBlock, StructureMotion, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, WebSocket, Workstation, WornLook,
     };
     pub use crate::{
         BlockClick, Click, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, HeldPose, HeldSpec, ItemUse, MenuItem, MessagePart, NameTag, NewWorld,
@@ -1146,6 +1146,13 @@ impl Player {
     pub fn open_inventory(&self, owner: &Player, items: PlayerItems, can_change: bool) -> Result<(), String> {
         server::open_inventory(self.id, owner.id, items, can_change)
     }
+    /// The same with somebody who may be away: what is changed they find when they come back.
+    pub fn open_items_of(&self, owner: &KnownPlayer, items: PlayerItems, can_change: bool) -> Result<(), String> {
+        match owner.player() {
+            Some(p) => server::open_inventory(self.id, p.id, items, can_change),
+            None => server::open_away_items(self.id, &owner.uuid, items, can_change),
+        }
+    }
     pub fn send_message(&self, message: &str) {
         server::send_message(self.id, message)
     }
@@ -1269,6 +1276,53 @@ impl Player {
     }
 }
 
+/// Whether they are here or away, it is the same to these.
+impl KnownPlayer {
+    /// Somebody who has been on this server, by name (any letter case) or UUID.
+    pub fn find(who: &str) -> Option<KnownPlayer> {
+        server::get_known_player(who)
+    }
+    /// The player, if they are online now.
+    pub fn player(&self) -> Option<Player> {
+        server::player_by_uuid(&self.uuid)
+    }
+    /// What they were like when they left, if they are away.
+    pub fn away(&self) -> Option<AwayPlayer> {
+        server::get_away_player(&self.uuid)
+    }
+    /// What they carry (slots 0 to 40, as `server::inventory` has them), or what is in their
+    /// ender chest.
+    pub fn items(&self, items: PlayerItems) -> Result<Vec<Option<ItemStack>>, String> {
+        match (self.player(), items) {
+            (Some(p), PlayerItems::Inventory) => Ok(server::inventory(p.id)),
+            (Some(p), PlayerItems::EnderChest) => Ok(server::ender_chest(p.id)),
+            (None, _) => server::away_items(&self.uuid, items),
+        }
+    }
+    /// Replace the item in one of those slots; none empties it.
+    pub fn set_item(&self, items: PlayerItems, slot: u8, item: Option<&ItemStack>) -> Result<(), String> {
+        match (self.player(), items) {
+            (Some(p), PlayerItems::Inventory) => server::set_slot(p.id, slot, item),
+            (Some(p), PlayerItems::EnderChest) => server::set_ender_slot(p.id, slot, item),
+            (None, _) => server::set_away_slot(&self.uuid, items, slot, item),
+        }
+    }
+    /// Where they are, or where they come back.
+    pub fn location(&self) -> Option<Location> {
+        self.player().map(|p| p.location).or_else(|| Some(self.away()?.location))
+    }
+    /// Take them to another place, or have them come back there.
+    pub fn move_to(&self, to: Location) -> Result<(), String> {
+        match self.player() {
+            Some(p) => {
+                server::teleport(p.id, to);
+                Ok(())
+            }
+            None => server::move_away_player(&self.uuid, to),
+        }
+    }
+}
+
 impl Entity {
     pub fn is_player(&self) -> bool {
         self.kind == "minecraft:player"
@@ -1281,6 +1335,11 @@ impl Entity {
     pub fn show_only_to<S: ToString>(&self, uuids: &[S]) -> Result<(), String> {
         let uuids: Vec<String> = uuids.iter().map(|u| u.to_string()).collect();
         server::set_seen_by(self.id, Some(&uuids))
+    }
+    /// Whether the world keeps it when its chunk goes out of play. One that is not saved is gone
+    /// then, and when the plugins stop: right for what is only there for the moment.
+    pub fn set_saved(&self, saved: bool) -> Result<(), String> {
+        server::set_saved(self.id, saved)
     }
     /// Everybody sees it.
     pub fn show_to_all(&self) -> Result<(), String> {

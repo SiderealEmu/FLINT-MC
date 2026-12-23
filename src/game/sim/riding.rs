@@ -694,6 +694,9 @@ impl Sim {
     }
 
     fn save_tree(&self, id: i32, depth: u32) -> Option<crate::nbt::Compound> {
+        if depth > 0 && self.unsaved(id) {
+            return None;
+        }
         let (mut c, pos, vehicle) = match self.mobs.list.get(&id) {
             Some(m) if m.removed || depth > 0 && !m.t.has(MobType::SAVE) => return None,
             Some(m) => (mob::save::save_known(m, self.plugins.running()), m.pos, m.vehicle),
