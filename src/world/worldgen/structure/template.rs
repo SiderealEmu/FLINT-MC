@@ -310,22 +310,81 @@ fn load_shipped(id: &str) -> Option<Template> {
 }
 
 fn parse(bytes: &[u8]) -> Option<Template> {
-    let tag = if bytes.starts_with(&[0x1f, 0x8b]) {
+    if bytes.starts_with(&[0x1f, 0x8b]) {
         use std::io::Read as _;
         let mut raw = Vec::new();
         flate2::read::GzDecoder::new(bytes).read_to_end(&mut raw).ok()?;
-        crate::nbt::read_root(&raw).ok()?
+        read(&raw).ok()
     } else {
-        crate::nbt::read_root(bytes).ok()?
-    };
-    Some(Template::from_nbt(&tag))
+        read(bytes).ok()
+    }
+}
+
+/// A block of a template as it is saved: where, which entry of the palette, its block entity.
+struct Saved {
+    pos: P,
+    state: i64,
+    nbt: Option<Arc<Compound>>,
+}
+
+/// What `Template::from_nbt` makes of the bytes. The blocks (thousands of small compounds,
+/// all of the file but a few hundred bytes) are not made into tags first.
+fn read(raw: &[u8]) -> Result<Template, crate::nbt::NbtError> {
+    let mut rest = Compound::new();
+    let mut blocks = Vec::new();
+    crate::nbt::read_root_with(raw, |r, name, t| {
+        if (name, t) != (b"blocks", 9) {
+            let v = r.payload(t)?;
+            rest.insert(String::from_utf8_lossy(name), v);
+            return Ok(());
+        }
+        r.elements(|r, t| {
+            if t != 10 {
+                return r.payload(t).map(drop);
+            }
+            let mut b = Saved { pos: P::new(0, 0, 0), state: 0, nbt: None };
+            r.fields(|r, name, t| {
+                match (name, t) {
+                    (b"pos", 9) => {
+                        let (mut p, mut n) = ([0; 3], 0);
+                        r.elements(|r, t| {
+                            let v = r.payload(t)?.as_i64().unwrap_or(0) as i32;
+                            if let Some(to) = p.get_mut(n) {
+                                *to = v;
+                            }
+                            n += 1;
+                            Ok(())
+                        })?;
+                        b.pos = P::new(p[0], p[1], p[2]);
+                    }
+                    (b"state", _) => b.state = r.payload(t)?.as_i64().unwrap_or(0),
+                    (b"nbt", _) => {
+                        if let Tag::Compound(c) = r.payload(t)? {
+                            b.nbt = Some(Arc::new(c));
+                        }
+                    }
+                    _ => drop(r.payload(t)?),
+                }
+                Ok(())
+            })?;
+            blocks.push(b);
+            Ok(())
+        })
+    })?;
+    Ok(Template::of(&rest, &blocks))
 }
 
 impl Template {
     /// `StructureTemplate.load`.
     pub fn from_nbt(tag: &Compound) -> Template {
+        let saved = |b: &Compound| Saved { pos: ints(b.list("pos")), state: b.int("state").unwrap_or(0), nbt: b.compound("nbt").map(|c| Arc::new(c.clone())) };
+        let blocks: Vec<Saved> = tag.list("blocks").unwrap_or(&[]).iter().filter_map(|b| b.as_compound()).map(saved).collect();
+        Self::of(tag, &blocks)
+    }
+
+    /// `tag`: all but the blocks.
+    fn of(tag: &Compound, blocks: &[Saved]) -> Template {
         let size = ints(tag.list("size"));
-        let blocks = tag.list("blocks").unwrap_or(&[]);
         let mut palettes = Vec::new();
         if let Some(list) = tag.list("palettes") {
             for p in list {
@@ -628,18 +687,17 @@ fn wrap_degrees(a: f32) -> f32 {
     w
 }
 
-fn load_palette(palette: &[Tag], list: &[Tag]) -> Vec<BlockInfo> {
-    let states: Vec<u16> = palette.iter().map(|p| p.as_compound().map_or(blocks().s_air, read_state)).collect();
+fn load_palette(palette: &[Tag], list: &[Saved]) -> Vec<BlockInfo> {
+    let of = |state: u16| (state, !crate::data::behavior::dynamic_shape(block_of(state)) && crate::data::behavior::full_block_shape(state));
+    let states: Vec<(u16, bool)> = palette.iter().map(|p| of(p.as_compound().map_or(blocks().s_air, read_state))).collect();
+    let air = of(blocks().s_air);
     let (mut full, mut entities, mut other) = (Vec::new(), Vec::new(), Vec::new());
     for b in list {
-        let Some(b) = b.as_compound() else { continue };
-        let pos = ints(b.list("pos"));
-        let state = states.get(b.int("state").unwrap_or(0) as usize).copied().unwrap_or(blocks().s_air);
-        let nbt = b.compound("nbt").map(|c| Arc::new(c.clone()));
-        let info = BlockInfo { pos, state, nbt };
+        let (state, is_full) = states.get(b.state as usize).copied().unwrap_or(air);
+        let info = BlockInfo { pos: b.pos, state, nbt: b.nbt.clone() };
         if info.nbt.is_some() {
             entities.push(info);
-        } else if !crate::data::behavior::dynamic_shape(block_of(state)) && crate::data::behavior::full_block_shape(state) {
+        } else if is_full {
             full.push(info);
         } else {
             other.push(info);
@@ -1286,6 +1344,31 @@ impl TemplatePiece {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Reading a file's blocks straight from its bytes gives what its tags give.
+    #[test]
+    fn templates_read_from_bytes_are_those_read_from_tags() {
+        let mut n = 0;
+        for id in ids().iter().filter_map(|id| id.strip_prefix("minecraft:")) {
+            let Some(raw) = crate::vanilla::structures().get(id) else { continue };
+            let raw = if raw.starts_with(&[0x1f, 0x8b]) {
+                use std::io::Read as _;
+                let mut out = Vec::new();
+                flate2::read::GzDecoder::new(&raw[..]).read_to_end(&mut out).unwrap();
+                out
+            } else {
+                raw.to_vec()
+            };
+            let (a, b) = (read(&raw).unwrap(), Template::from_nbt(&crate::nbt::read_root(&raw).unwrap()));
+            assert_eq!(a.palettes, b.palettes, "{id}");
+            assert_eq!((format!("{:?} {:?}", a.size, a.entities), a.author), (format!("{:?} {:?}", b.size, b.entities), b.author), "{id}");
+            n += 1;
+        }
+        assert!(n > 1000, "{n}");
+        // Cut short, it is no template (and no panic).
+        let raw = crate::vanilla::structures().get("igloo/top").unwrap();
+        assert!((0..raw.len()).step_by(7).all(|n| parse(&raw[..n]).is_none()));
+    }
 
     #[test]
     fn templates_load_in_vanilla_order() {

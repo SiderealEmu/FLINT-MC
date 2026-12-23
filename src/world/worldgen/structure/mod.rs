@@ -33,7 +33,6 @@ use crate::data::reloaded::Reloaded;
 use crate::data::items::datapack_json;
 use crate::nbt::{Compound, Tag};
 use serde_json::Value;
-use std::collections::HashSet;
 use std::sync::OnceLock;
 
 fn strip(s: &str) -> &str {
@@ -423,7 +422,7 @@ pub struct State {
     /// Indices of the sets with a structure in one of the dimension's biomes, in order.
     pub possible: Vec<usize>,
     possible_biomes: Vec<BiomeId>,
-    rings: Vec<OnceLock<Option<(Vec<(i32, i32)>, HashSet<(i32, i32)>)>>>,
+    rings: Vec<OnceLock<Option<Rings>>>,
     pub origin: (i32, i32),
 }
 
@@ -460,7 +459,7 @@ impl State {
             Placement::Origin => (cx, cz) == self.origin,
             Placement::Spread { .. } => self.spread_chunk(s, cx, cz) == (cx, cz) && self.reduce(s, cx, cz) && !self.excluded(g, s, cx, cz),
             Placement::Rings { .. } => {
-                self.ring_positions(g, set).is_some_and(|(_, h)| h.contains(&(cx, cz))) && self.reduce(s, cx, cz) && !self.excluded(g, s, cx, cz)
+                self.rings(set).is_some_and(|r| r.holds(g, cx, cz)) && self.reduce(s, cx, cz) && !self.excluded(g, s, cx, cz)
             }
         }
     }
@@ -514,67 +513,127 @@ impl State {
         s.exclusions.iter().any(|&(other, n)| (cx - n..=cx + n).any(|x| (cz - n..=cz + n).any(|z| self.is_structure_chunk(g, other, x, z))))
     }
 
-    /// `getRingPositionsFor`: computed once, the biome searches in parallel like vanilla.
-    pub fn ring_positions(&self, g: &Generator, set: usize) -> Option<&(Vec<(i32, i32)>, HashSet<(i32, i32)>)> {
+    /// `getRingPositionsFor`, but each place is only looked for when somebody needs it.
+    pub fn rings(&self, set: usize) -> Option<&Rings> {
         self.rings[set]
             .get_or_init(|| {
                 let reg = registry();
                 let s = &reg.sets[set];
-                let Placement::Rings { distance, mut spread, count, preferred } = s.placement else { return None };
+                let Placement::Rings { distance, spread, count, preferred } = s.placement else { return None };
                 if !self.possible.contains(&set) || !s.entries.iter().any(|&(d, _)| reg.defs[d].biomes.any_of(&self.possible_biomes)) {
                     return None;
                 }
-                let list = ring_positions(g, self.ring_seed, distance, &mut spread, count, &preferred);
-                let set: HashSet<(i32, i32)> = list.iter().copied().collect();
-                Some((list, set))
+                Some(Rings::new(self.ring_seed, distance, spread, count, preferred))
             })
             .as_ref()
     }
 }
 
-/// `ChunkGeneratorStructureState.generateRingPositions`.
-fn ring_positions(g: &Generator, seed: i64, distance: i32, spread: &mut i32, count: i32, preferred: &BiomeSet) -> Vec<(i32, i32)> {
-    if count == 0 {
-        return Vec::new();
-    }
-    let mut r = Random::legacy(seed);
-    let mut angle = r.next_double() * std::f64::consts::PI * 2.0;
-    let mut position_in_circle = 0;
-    let mut circle = 0;
-    let mut tasks = Vec::with_capacity(count as usize);
-    for i in 0..count {
-        let dist = (4 * distance + distance * circle * 6) as f64 + (r.next_double() - 0.5) * (distance as f64 * 2.5);
-        let x = java_round(angle.cos() * dist) as i32;
-        let z = java_round(angle.sin() * dist) as i32;
-        let search = r.fork();
-        tasks.push((x, z, search));
-        angle += std::f64::consts::PI * 2.0 / *spread as f64;
-        position_in_circle += 1;
-        if position_in_circle == *spread {
-            circle += 1;
-            position_in_circle = 0;
-            *spread += 2 * *spread / (circle + 1);
-            *spread = (*spread).min(count - i);
-            angle += r.next_double() * std::f64::consts::PI * 2.0;
+/// How far (in blocks) from its spot on the circle a ring structure looks for a biome it likes.
+const RING_SEARCH: i32 = 112;
+/// How many chunks from that spot it ends up at most. (Both of the square's edges, 112 blocks
+/// from the middle of the chunk, are in the seventh chunk.)
+const RING_REACH: i32 = RING_SEARCH / 16;
+
+/// The places of a concentric-ring set (`ChunkGeneratorStructureState.generateRingPositions`).
+///
+/// The spots on the circles cost next to nothing. What takes long is looking at 3,249 biomes
+/// around each of 128 strongholds, which vanilla does when a world starts. Here a place is
+/// looked for when a chunk near it is made or somebody searches for the structure: the outcome
+/// is the same, as each has random numbers of its own.
+pub struct Rings {
+    preferred: BiomeSet,
+    /// In vanilla's order.
+    pub list: Vec<RingPlace>,
+    /// `list` by the x of the spots.
+    by_x: Vec<u32>,
+}
+
+pub struct RingPlace {
+    /// The chunk of the spot on the circle.
+    spot: (i32, i32),
+    search: Random,
+    found: OnceLock<(i32, i32)>,
+}
+
+impl Rings {
+    fn new(seed: i64, distance: i32, mut spread: i32, count: i32, preferred: BiomeSet) -> Rings {
+        let mut r = Random::legacy(seed);
+        let mut angle = r.next_double() * std::f64::consts::PI * 2.0;
+        let mut position_in_circle = 0;
+        let mut circle = 0;
+        let mut list = Vec::with_capacity(count as usize);
+        for i in 0..count {
+            let dist = (4 * distance + distance * circle * 6) as f64 + (r.next_double() - 0.5) * (distance as f64 * 2.5);
+            let x = java_round(angle.cos() * dist) as i32;
+            let z = java_round(angle.sin() * dist) as i32;
+            list.push(RingPlace { spot: (x, z), search: r.fork(), found: OnceLock::new() });
+            angle += std::f64::consts::PI * 2.0 / spread as f64;
+            position_in_circle += 1;
+            if position_in_circle == spread {
+                circle += 1;
+                position_in_circle = 0;
+                spread += 2 * spread / (circle + 1);
+                spread = spread.min(count - i);
+                angle += r.next_double() * std::f64::consts::PI * 2.0;
+            }
         }
+        let mut by_x: Vec<u32> = (0..list.len() as u32).collect();
+        by_x.sort_by_key(|&i| list[i as usize].spot.0);
+        Rings { preferred, list, by_x }
     }
-    let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).clamp(1, 8);
-    let chunk = tasks.len().div_ceil(threads);
-    let mut out = vec![(0, 0); tasks.len()];
-    std::thread::scope(|sc| {
-        for (slot, part) in out.chunks_mut(chunk).zip(tasks.chunks_mut(chunk)) {
-            sc.spawn(move || {
-                let mut ctx = sampler::Ctx::cached();
-                for (o, (x, z, rnd)) in slot.iter_mut().zip(part.iter_mut()) {
-                    *o = match find_biome_horizontal(g, &mut ctx, (*x << 4) + 8, 0, (*z << 4) + 8, 112, preferred, rnd) {
-                        Some((bx, bz)) => (bx >> 4, bz >> 4),
-                        None => (*x, *z),
-                    };
-                }
-            });
+
+    /// Whether one of the structures is at this chunk.
+    fn holds(&self, g: &Generator, cx: i32, cz: i32) -> bool {
+        let from = self.by_x.partition_point(|&i| self.list[i as usize].spot.0 < cx - RING_REACH);
+        self.by_x[from..]
+            .iter()
+            .map(|&i| &self.list[i as usize])
+            .take_while(|p| p.spot.0 <= cx + RING_REACH)
+            .any(|p| (p.spot.1 - cz).abs() <= RING_REACH && self.place(g, p) == (cx, cz))
+    }
+
+    /// The chunk one of `list` is at.
+    pub fn place(&self, g: &Generator, p: &RingPlace) -> (i32, i32) {
+        *p.found.get_or_init(|| {
+            let (x, z) = p.spot;
+            let at = find_biome_horizontal(g, &mut sampler::Ctx::cached(), (x << 4) + 8, 0, (z << 4) + 8, RING_SEARCH, &self.preferred, &mut p.search.clone());
+            at.map_or(p.spot, |(bx, bz)| (bx >> 4, bz >> 4))
+        })
+    }
+
+    /// Look for several of them at once, on threads of their own.
+    pub fn look_for<'a>(&'a self, g: &Generator, places: impl Iterator<Item = &'a RingPlace>) {
+        let open: Vec<&RingPlace> = places.filter(|p| p.found.get().is_none()).collect();
+        if open.len() < 2 {
+            return; // (`place` does it)
         }
-    });
-    out
+        let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(8).min(open.len());
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        std::thread::scope(|sc| {
+            for _ in 0..threads {
+                sc.spawn(|| {
+                    while let Some(p) = open.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                        self.place(g, p);
+                    }
+                });
+            }
+        });
+    }
+}
+
+impl RingPlace {
+    /// The least and the most (squared) distance of the middle of its chunk from a block,
+    /// going by its spot alone.
+    pub fn between(&self, x: f64, z: f64) -> (f64, f64) {
+        let axis = |spot: i32, at: f64| {
+            let (from, to) = (((spot - RING_REACH) * 16 + 8) as f64, ((spot + RING_REACH) * 16 + 8) as f64);
+            let near = (from - at).max(at - to).max(0.0);
+            (near * near, (from - at).powi(2).max((to - at).powi(2)))
+        };
+        let ((x0, x1), (z0, z1)) = (axis(self.spot.0, x), axis(self.spot.1, z));
+        (x0 + z0, x1 + z1)
+    }
 }
 
 /// `Math.round(double)` as an int-sized long.
@@ -924,12 +983,20 @@ pub struct Store {
     /// The generation steps whose structures are made (a bit each; all of them for a world's
     /// real chunks).
     steps: u32,
-    map: std::sync::Mutex<std::collections::HashMap<(i32, i32), std::sync::Arc<OnceLock<Vec<Shared>>>>>,
+    map: std::sync::Mutex<std::collections::HashMap<(i32, i32), std::sync::Arc<StartCell>>>,
     /// Explorer map references to starts, by start chunk and structure. Vanilla keeps them in
     /// the half-generated chunk it saves at STRUCTURE_STARTS; Flint makes no such chunks, so
     /// the world saves this list and every start made from it gets its count back.
     map_refs: std::sync::Mutex<std::collections::HashMap<(i32, i32, usize), i32>>,
     map_refs_dirty: std::sync::atomic::AtomicBool,
+}
+
+/// The starts of one chunk.
+#[derive(Default)]
+struct StartCell {
+    starts: OnceLock<Vec<Shared>>,
+    /// Somebody makes them.
+    taken: std::sync::atomic::AtomicBool,
 }
 
 impl Store {
@@ -946,7 +1013,12 @@ impl Store {
     /// The starts of chunk (cx, cz).
     pub fn starts(&self, g: &Generator, cx: i32, cz: i32) -> Vec<Shared> {
         let cell = self.map.lock().unwrap().entry((cx, cz)).or_default().clone();
-        cell.get_or_init(|| {
+        self.starts_of(&cell, g, cx, cz).clone()
+    }
+
+    fn starts_of<'a>(&self, cell: &'a StartCell, g: &Generator, cx: i32, cz: i32) -> &'a Vec<Shared> {
+        cell.starts.get_or_init(|| {
+            cell.taken.store(true, std::sync::atomic::Ordering::Relaxed);
             let mut list = starts_of_steps(g, g.structure_state(), cx, cz, self.steps);
             let refs = self.map_refs.lock().unwrap();
             if !refs.is_empty() {
@@ -959,7 +1031,6 @@ impl Store {
             drop(refs);
             list.into_iter().map(|s| std::sync::Arc::new(std::sync::Mutex::new(s))).collect()
         })
-        .clone()
     }
 
     /// One more explorer map points at the start of `structure` in chunk (cx, cz), whose chunk
@@ -1020,7 +1091,19 @@ impl Store {
 
     /// The starts whose box reaches chunk (cx, cz) (STRUCTURE_REFERENCES).
     pub fn references(&self, g: &Generator, cx: i32, cz: i32) -> Vec<(usize, Vec<Shared>)> {
-        chunk_references(cx, cz, |x, z| self.starts(g, x, z))
+        let cells: Vec<_> = {
+            let mut map = self.map.lock().unwrap();
+            around_for_references(cx, cz).map(|at| map.entry(at).or_default().clone()).collect()
+        };
+        // Neighbours need nearly the same ones, often at the same time: whoever comes second
+        // makes others first instead of waiting for this one.
+        for (cell, (x, z)) in cells.iter().zip(around_for_references(cx, cz)) {
+            if cell.starts.get().is_none() && !cell.taken.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                self.starts_of(cell, g, x, z);
+            }
+        }
+        let mut cells = cells.iter();
+        chunk_references(cx, cz, |x, z| self.starts_of(cells.next().unwrap(), g, x, z).clone())
     }
 
     /// The start of `structure` made in chunk (cx, cz), if there is one.
@@ -1121,25 +1204,28 @@ pub fn long_set_order(keys: impl IntoIterator<Item = i64>) -> Vec<i64> {
     out
 }
 
+/// The chunks whose structures may reach chunk (cx, cz), in the order vanilla looks at them.
+fn around_for_references(cx: i32, cz: i32) -> impl Iterator<Item = (i32, i32)> {
+    (cx - 8..=cx + 8).flat_map(move |x| (cz - 8..=cz + 8).map(move |z| (x, z)))
+}
+
 /// `createReferences` and `startsForStructure` for one chunk: per structure, the starts
 /// within 8 chunks whose box reaches the chunk, in the order vanilla's reference set
 /// iterates them (which is the order they are placed in).
 pub fn chunk_references(cx: i32, cz: i32, mut starts_at: impl FnMut(i32, i32) -> Vec<Shared>) -> Vec<(usize, Vec<Shared>)> {
     let mut per: Vec<(usize, Vec<(i64, Shared)>)> = Vec::new();
-    for sx in cx - 8..=cx + 8 {
-        for sz in cz - 8..=cz + 8 {
-            for s in starts_at(sx, sz) {
-                let (structure, reaches) = {
-                    let st = s.lock().unwrap();
-                    (st.structure, st.bounding_box().intersects_xz(cx * 16, cz * 16, cx * 16 + 15, cz * 16 + 15))
-                };
-                if !reaches {
-                    continue;
-                }
-                match per.iter_mut().find(|e| e.0 == structure) {
-                    Some(e) => e.1.push((pack(sx, sz), s)),
-                    None => per.push((structure, vec![(pack(sx, sz), s)])),
-                }
+    for (sx, sz) in around_for_references(cx, cz) {
+        for s in starts_at(sx, sz) {
+            let (structure, reaches) = {
+                let st = s.lock().unwrap();
+                (st.structure, st.bounding_box().intersects_xz(cx * 16, cz * 16, cx * 16 + 15, cz * 16 + 15))
+            };
+            if !reaches {
+                continue;
+            }
+            match per.iter_mut().find(|e| e.0 == structure) {
+                Some(e) => e.1.push((pack(sx, sz), s)),
+                None => per.push((structure, vec![(pack(sx, sz), s)])),
             }
         }
     }
@@ -1217,6 +1303,45 @@ mod tests {
         assert_eq!(bad, 0, "{bad} of {n} columns differ");
     }
 
+    /// Strongholds are looked for one by one, when somebody needs one: each is in reach of its
+    /// spot, found by the chunks around it, and the nearest one is the nearest of all of them.
+    #[test]
+    fn strongholds_are_found_when_needed() {
+        let set = registry().set("strongholds").unwrap();
+        let def = registry().def("stronghold").unwrap();
+        for seed in [12345, -777] {
+            let g = overworld(seed);
+            let state = g.structure_state();
+            // (Before any other was looked for.)
+            for origin in [[0, 64, 0], [9000, 64, -4000], [-20000, 64, 23000]] {
+                let found = locate::find_nearest(&g, &[def], origin, 100, &mut |_, _| true).unwrap().0;
+                let rings = State::new(&g.source, seed);
+                let rings = rings.rings(set).unwrap();
+                let settled = state.rings(set).unwrap().list.iter().filter(|p| p.found.get().is_some()).count();
+                assert!(settled < 80, "{settled} of 128 looked for");
+                rings.look_for(&g, rings.list.iter());
+                let d = |c: (i32, i32)| ((c.0 * 16 + 8 - origin[0]) as i64).pow(2) + ((c.1 * 16 + 8 - origin[2]) as i64).pow(2);
+                let nearest = rings.list.iter().map(|p| rings.place(&g, p)).min_by_key(|&c| d(c)).unwrap();
+                assert_eq!((found[0] >> 4, found[2] >> 4), nearest, "from {origin:?} with seed {seed}");
+            }
+            let rings = state.rings(set).unwrap();
+            assert_eq!(rings.list.len(), 128);
+            rings.look_for(&g, rings.list.iter());
+            let all: Vec<(i32, i32)> = rings.list.iter().map(|p| rings.place(&g, p)).collect();
+            for (p, &(cx, cz)) in rings.list.iter().zip(&all) {
+                assert!((p.spot.0 - cx).abs() <= RING_REACH && (p.spot.1 - cz).abs() <= RING_REACH, "{:?} -> {cx} {cz}", p.spot);
+                for x in cx - 9..=cx + 9 {
+                    for z in cz - 9..=cz + 9 {
+                        assert_eq!(rings.holds(&g, x, z), all.contains(&(x, z)), "{x} {z}");
+                    }
+                }
+                let (near, far) = p.between(100.0, -50.0);
+                let d = ((cx * 16 + 8 - 100) as f64).powi(2) + ((cz * 16 + 8 + 50) as f64).powi(2);
+                assert!(near <= d && d <= far);
+            }
+        }
+    }
+
     /// Stronghold ring positions against GenDump rings.
     #[test]
     fn rings_match_vanilla() {
@@ -1225,7 +1350,9 @@ mod tests {
         let state = State::new(&g.source, 12345);
         let set = registry().set("strongholds").unwrap();
         let t = std::time::Instant::now();
-        let (ours, _) = state.ring_positions(&g, set).unwrap();
+        let rings = state.rings(set).unwrap();
+        rings.look_for(&g, rings.list.iter());
+        let ours: Vec<(i32, i32)> = rings.list.iter().map(|p| rings.place(&g, p)).collect();
         eprintln!("rings in {:?}", t.elapsed());
         let want: Vec<(i32, i32)> = text
             .lines()
