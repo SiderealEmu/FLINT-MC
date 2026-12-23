@@ -230,6 +230,9 @@ pub struct OnHit {
     /// The blow of a weapon (`Mob.doHurtTarget`): what data packs' enchantments on it make of
     /// the blow is found out when it lands.
     pub weapon: bool,
+    /// What the target's own base tick does to it (fire, drowning), which had to wait for the
+    /// simulation: what counts down in that tick has done so already (`combat::hurt_late`).
+    pub late: bool,
     /// Give the target an effect (husks: hunger).
     pub effect: Option<Effect>,
     /// Play a sound (a slime's attack).

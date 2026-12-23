@@ -1894,6 +1894,7 @@ pub fn fall_after_move(m: &mut Mob, cx: &mut Cx, dy: f64) {
 /// death, which `combat` ticks).
 pub fn base_tick(m: &mut Mob, cx: &mut Cx) {
     let first = m.age <= 1;
+    let told = cx.out.len();
     if let Some((t, of)) = &mut m.swing {
         if *t > *of {
             m.swing = None;
@@ -1963,6 +1964,13 @@ pub fn base_tick(m: &mut Mob, cx: &mut Cx) {
     }
     if m.invulnerable_time > 0 {
         m.invulnerable_time -= 1;
+    }
+    for a in &mut cx.out[told..] {
+        if let super::Action::Hurt { target, event_only: false, on_hit, .. } = a
+            && *target == m.id
+        {
+            on_hit.late = true;
+        }
     }
 }
 

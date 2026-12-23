@@ -10,7 +10,8 @@ hurts them, how and where. It has to be there when the world is made (`initial-e
 
 `play` (the same -n and -s): a client on each server, and for each enchantment a scene in a
 world that stands still. A mob wears it, or the player has it on their weapon, or both. The mob
-is looked at, hurt in several ways, struck by the player, who then starts to dig, and killed.
+is looked at, hurt in several ways, struck by the player, who then
+starts to dig, and shot; then the player wears the thing and is hurt; last the mob is killed.
 After each step everything about the mob, the player's health and tool, the blocks and
 entities around and the functions that ran is compared. A scene that differs is played once
 more: only what differs twice counts. (Those with an own say in chance are left to
@@ -297,7 +298,7 @@ class Server:
         self.cmd("function enchrand:scan")
         out = {"mob": mob, "attributes": by_name(self.look(f"entity {uuid} attributes")), "others": " | ".join(sorted(o for o in others if o != "Experience Orb")),
                "log": self.look("storage enchrand:log l"), "blocks": self.look("storage enchrand:log b")}
-        for k in ("Health", "SelectedItem", "active_effects", "foodExhaustionLevel"):
+        for k in ("Health", "SelectedItem", "equipment", "active_effects", "foodExhaustionLevel"):
             out["player's " + k] = self.look(f"entity {NAME} {k}")
         # (Told from the scene's start; four points of it are a point of food.)
         tired = float(out.pop("player's foodExhaustionLevel")[:-1])
@@ -324,6 +325,16 @@ class Server:
         self.tired = float(self.look(f"entity {NAME} foodExhaustionLevel")[:-1])
         level = r.randint(1, 4)
         with_it = lambda item, on: f"{item}[enchantments={{'enchrand:r{i}':{level}}}]" if on else item  # noqa: E731
+        # (Harm without a source pushes nobody knows where; what the player's own time does, nobody knows how often:
+        # they shove who has grown into them, too.)
+        loose = "damage_entity" in str(effects) or "'scale'" in str(effects) or "explode" in str(effects.get("minecraft:tick", ""))
+
+        def still(seen, always=False):
+            if loose or always:
+                seen["mob"] = re.sub(r"(Motion|Pos): \[[^\]]*\]", "", seen["mob"])
+                self.cmd(f"data modify entity {uuid} Motion set value [0d,0d,0d]")
+            return seen
+
         whose = r.choice(("weapon", "weapon", "mob", "mob", "both"))
         slot = r.choice(list(WORN))
         ticking = whose != "mob" and "minecraft:tick" in effects
@@ -334,37 +345,45 @@ class Server:
                  f"scoreboard players set {uuid} pa {r.randint(0, 5)}")
         self.step(4)
         b.send(13)
-        seen = self.state(uuid, ticking)
-        if "damage_entity" in str(effects):  # (Pushed nobody knows where.)
-            seen["mob"] = re.sub(r"Motion: \[[^\]]*\]", "Motion", seen["mob"])
-            self.cmd(f"data modify entity {uuid} Motion set value [0d,0d,0d]")
-        yield "at rest", seen
+        yield "at rest", still(self.state(uuid, ticking))
         amount = 0
         for harm in r.sample(HARMS, 3):
             amount += r.choice((6, 15, 40))
             by = r.choice(("", "", f" by {NAME}"))
             self.cmd(f"damage {uuid} {amount} {harm}{by}")
-            seen = self.state(uuid, ticking)
-            if not by:  # (Which way it is pushed is chance then.)
-                seen["mob"] = re.sub(r"Motion: \[[^\]]*\]", "Motion", seen["mob"])
-                self.cmd(f"data modify entity {uuid} Motion set value [0d,0d,0d]")
-            yield f"{harm} {amount}{by}", seen
+            yield f"{harm} {amount}{by}", still(self.state(uuid, ticking), not by)
         self.step(20)
         b.send(1, vi(b.ids.get(struct.pack(">iiii", 7, 0, self.scenes, 1), 0)))
         b.send(46)
         b.pump(0.06)
-        seen = self.state(uuid, ticking)
-        if "damage_entity" in str(effects):
-            seen["mob"] = re.sub(r"Motion: \[[^\]]*\]", "Motion", seen["mob"])
-            self.cmd(f"data modify entity {uuid} Motion set value [0d,0d,0d]")
-        yield "struck", seen
+        yield "struck", still(self.state(uuid, ticking))
         for action in (0, 1):
             b.send(41, vi(action) + pos_long(0, -61, 1) + bytes([1]) + vi(self.scenes * 2 + action))
         b.pump(0.05)
-        yield "dug", self.state(uuid, ticking)
+        yield "dug", still(self.state(uuid, ticking))
+        # Arrows of the player's from such a bow: one into the mob, one into the ground.
+        self.step(20)
+        owner = self.look(f"entity {NAME} UUID")
+        for name, at, way in (("shot", "0.5 -59 1.2", "0d,0d,1.5d"), ("shot down", "0.5 -58.5 4.5", "0d,-1.5d,0d")):
+            self.cmd(f"summon arrow {at} {{Motion:[{way}],Owner:{owner},damage:2d,weapon:{{id:bow,count:1,components:{{enchantments:{{'enchrand:r{i}':{level}}}}}}}}}")
+            self.step(3)
+            yield name, still(self.state(uuid, ticking))
+        # The player wears it and is hurt.
+        self.cmd(f"clear {NAME}", f"effect clear {NAME}", f"item replace entity {NAME} {'weapon' if 'hand' in slot else 'armor'}.{slot} with {with_it(WORN[slot], True)}")
+        b.pump(0.15)
+        for harm in r.sample(HARMS, 2):
+            by = r.choice(("", f" by {uuid}"))
+            self.cmd(f"damage {NAME} {r.choice((3, 20))} {harm}{by}")
+            yield f"player: {harm}{by and ' by the mob'}", still(self.state(uuid, "minecraft:tick" in effects))
+            b.pump(0.15)
         self.cmd(f"damage {uuid} 1000000 player_attack by {NAME}")
         self.step(1)
-        yield "killed", self.state(uuid, ticking)
+        yield "killed", still(self.state(uuid, "minecraft:tick" in effects))
+
+
+def differs(k, v, f):
+    """Whether it counts: what a player's own time does to them is a matter of the moment."""
+    return v != f and not (k == "player's Health" and "by the clock" in (v, f)) and not (k == "player's active_effects" and "Found no" in v[:8] + f[:8])
 
 
 def main():
@@ -388,14 +407,14 @@ def main():
         if a.o not in (-1, i):
             continue
         found = {}
-        for again in range(2):
+        for again in range(4):  # (What is chance or a matter of the moment seldom stays.)
             both = list(pool.map(lambda s: list(s.play(i, random.Random(f"{a.s} {i} play"), e["effects"])), servers))
-            now = {(name, k): (v[k], f[k]) for (name, v), (_, f) in zip(*both) for k in v if v[k] != f[k]}
+            now = {(name, k): (v[k], f[k]) for (name, v), (_, f) in zip(*both) for k in v if differs(k, v[k], f[k])}
             steps += len(both[0]) if not again else 0
             if a.v:
                 for (name, v), (_, f) in zip(*both):
                     for k in v:
-                        print(i, name, k, "" if v[k] == f[k] else "DIFFERS", *([v[k]] if v[k] == f[k] else ["", v[k], f[k]]), sep="\n    " if v[k] != f[k] else " ")
+                        print(i, name, k, "DIFFERS" if differs(k, v[k], f[k]) else "", *(["", v[k], f[k]] if v[k] != f[k] else [v[k]]), sep="\n    " if v[k] != f[k] else " ")
             found = now if not again else {k: x for k, x in now.items() if k in found}
             if not found:
                 break

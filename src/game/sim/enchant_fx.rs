@@ -537,6 +537,13 @@ impl Sim {
             w.at = w.at.or(here);
             self.fx_places(id, slot);
         }
+        // (With the wear that this alone gave it.)
+        for slot in (0..SLOTS.len()).filter(|s| changed[*s]) {
+            let now = self.in_slot(id, slot);
+            if ef::has_any(&now) {
+                self.fx_state_mut(id).seen[slot] = now;
+            }
+        }
         if !self.fx_wears(id) && self.fx_state(id).is_some_and(|w| !w.spectator && w.active.is_empty() && w.seen.iter().all(|s| s.is_empty())) {
             match self.players.get_mut(&id) {
                 Some(p) => p.fx = None,

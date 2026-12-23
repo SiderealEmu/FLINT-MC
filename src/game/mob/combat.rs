@@ -108,6 +108,22 @@ pub fn hurt(m: &mut Mob, cx: &mut Cx, d: Damage, amount: f32) -> bool {
     living_hurt(m, cx, d, amount)
 }
 
+/// `hurt` for what the mob's own base tick did to it and the simulation had to be asked about: the
+/// tick has counted down by now, so this harm is a tick old already.
+pub fn hurt_late(m: &mut Mob, cx: &mut Cx, d: Damage, amount: f32) -> bool {
+    let (shown, alive) = (m.hurt_time, m.alive());
+    m.invulnerable_time += 1;
+    let hit = hurt(m, cx, d, amount);
+    m.invulnerable_time -= 1;
+    if m.hurt_time > shown {
+        m.hurt_time -= 1;
+    }
+    if alive && m.health <= 0.0 && !m.removed && !m.b.tick_death(m, cx) {
+        tick_death(m, cx);
+    }
+    hit
+}
+
 /// A thrown potion's splash hurting a mob (water on water-sensitive mobs, instant damage):
 /// like `hurt`, but the type may look at the bottle first (`Enderman.hurtWithCleanWater`).
 pub fn hurt_by_potion(m: &mut Mob, cx: &mut Cx, d: Damage, amount: f32, water: bool) -> bool {

@@ -15,17 +15,18 @@ pub(super) fn can_smash(p: &Player) -> bool {
 }
 
 impl Sim {
-    /// `EnchantmentHelper.modifyArmorEffectiveness`: the Breach level of the weapon a melee
-    /// hit was made with.
-    pub(super) fn breach_of(&self, kind: DamageKind, attacker: Option<i32>) -> u8 {
-        let Some(a) = attacker else { return 0 };
-        if !matches!(kind, DamageKind::PlayerAttack | DamageKind::MaceSmash | DamageKind::Spear | DamageKind::MobAttack) && !self.weapon_says(a, kind) {
-            return 0;
-        }
-        match self.players.get(&a) {
-            Some(p) => p.inv.held().enchantment("breach"),
-            None => self.mobs.list.get(&a).map_or(0, |m| m.equipment[mob::slot::MAINHAND].enchantment("breach")),
-        }
+    /// `EnchantmentHelper.modifyArmorEffectiveness`: the Breach level of what the entity that
+    /// deals a harm has in hand, whatever kind of harm it is, for a shot of what shot it.
+    pub(super) fn breach_of(&self, direct: Option<i32>) -> u8 {
+        let Some(id) = direct else { return 0 };
+        let weapon = match self.players.get(&id) {
+            Some(p) => Some(p.inv.held()),
+            None => self.mobs.list.get(&id).and_then(|m| match mob::projectile::proj(m) {
+                Some(_) => mob::projectile::weapon(m),
+                None => Some(&m.equipment[mob::slot::MAINHAND]),
+            }),
+        };
+        weapon.map_or(0, |w| w.enchantment("breach"))
     }
 
     /// `MaceItem.hurtEnemy`, Wind Burst, then `postHurtEnemy`. `bb` is the target's box.
