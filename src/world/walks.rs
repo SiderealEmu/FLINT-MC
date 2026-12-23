@@ -104,7 +104,7 @@ impl World {
         }
     }
 
-    fn forget_walks(&self, [x0, x1]: [i32; 2], [y0, y1]: [i32; 2], [z0, z1]: [i32; 2]) {
+    pub(super) fn forget_walks(&self, [x0, x1]: [i32; 2], [y0, y1]: [i32; 2], [z0, z1]: [i32; 2]) {
         let low = self.dim.min_y();
         let (y0, y1) = (y0.max(low), y1.min(low + self.dim.height() - 1));
         for cx in x0 >> 4..=x1 >> 4 {

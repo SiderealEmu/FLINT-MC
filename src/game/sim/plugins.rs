@@ -744,19 +744,24 @@ impl Sim {
     /// `l <= 15 - d`, so this reads up to 14 blocks around a change. It changes nothing
     /// in the world, and costs nothing when there is no such block.
     pub(super) fn plugin_glow_keep(&mut self, changed: &[[i32; 3]]) {
+        self.plugin_glow_keep_near(changed.iter().map(|&p| (p, p)));
+    }
+
+    /// The same for boxes of blocks that changed, given by their lowest and highest corners.
+    pub(super) fn plugin_glow_keep_near(&mut self, changed: impl Iterator<Item = ([i32; 3], [i32; 3])>) {
         let Some(faintest) = crate::data::java_blocks::faintest_glow() else { return };
         let reach = 15 - faintest as i32;
         // What each chunk section in reach holds, looked up once.
         let mut sections: BTreeMap<[i32; 3], Vec<Glow>> = BTreeMap::new();
         // The chunks to send light for, with the lowest and the highest block height.
         let mut send: BTreeMap<(i32, i32), (i32, i32)> = BTreeMap::new();
-        for &at in changed {
-            for sx in (at[0] - reach) >> 4..=(at[0] + reach) >> 4 {
-                for sy in (at[1] - reach) >> 4..=(at[1] + reach) >> 4 {
-                    for sz in (at[2] - reach) >> 4..=(at[2] + reach) >> 4 {
+        for (lo, hi) in changed {
+            for sx in (lo[0] - reach) >> 4..=(hi[0] + reach) >> 4 {
+                for sy in (lo[1] - reach) >> 4..=(hi[1] + reach) >> 4 {
+                    for sz in (lo[2] - reach) >> 4..=(hi[2] + reach) >> 4 {
                         let glows = sections.entry([sx, sy, sz]).or_insert_with(|| section_glows(&self.world, sx, sy, sz));
                         for g in glows.iter() {
-                            let d: i32 = (0..3).map(|a| (g.lo[a] - at[a]).max(at[a] - g.hi[a]).max(0)).sum();
+                            let d: i32 = (0..3).map(|a| (g.lo[a] - hi[a]).max(lo[a] - g.hi[a]).max(0)).sum();
                             if d > 15 - g.faintest {
                                 continue;
                             }
@@ -3251,6 +3256,18 @@ impl pl::Host for Sim {
 
     fn fill_blocks(&mut self, from: pl::BlockPos, to: pl::BlockPos, block: &str) -> Result<u32, String> {
         self.plug_fill_blocks(from, to, block)
+    }
+
+    fn read_blocks(&mut self, from: pl::BlockPos, to: pl::BlockPos) -> Result<pl::BlockArea, String> {
+        self.plug_read_blocks(from, to)
+    }
+
+    fn set_blocks(&mut self, at: pl::BlockPos, area: &pl::BlockArea, how: pl::AreaPlacing) -> Result<u32, String> {
+        self.plug_set_blocks(at, area, how)
+    }
+
+    fn turned_block(&self, block: &str, turn: pl::TemplateTurn, mirror: pl::TemplateMirror) -> Result<String, String> {
+        plugin_areas::turned_block(block, turn, mirror)
     }
 
     fn set_block_property(&mut self, pos: pl::BlockPos, name: &str, value: &str) -> Result<(), String> {

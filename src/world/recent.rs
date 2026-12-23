@@ -47,6 +47,13 @@ impl Changes {
         self.last[n as usize % LAST].store(key(x, y, z), Ordering::Release);
         self.count.store(n + 1, Ordering::Release);
     }
+
+    /// Many have: whatever was read before is read again.
+    pub fn many(&self) {
+        let _one = self.writing.lock();
+        let n = self.count.load(Ordering::Relaxed);
+        self.count.store(n + LAST as u64, Ordering::Release);
+    }
 }
 
 /// Blocks read since the last `forget`, for one thread and one world.

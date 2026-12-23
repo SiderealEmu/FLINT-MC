@@ -20,7 +20,7 @@ fn find(id: &str) -> Result<Arc<Template>, String> {
     template::find(id).ok_or_else(|| format!("there is no template {}", full(id)))
 }
 
-fn turned(turn: pl::TemplateTurn) -> Rotation {
+pub(super) fn turned(turn: pl::TemplateTurn) -> Rotation {
     match turn {
         pl::TemplateTurn::None => Rotation::None,
         pl::TemplateTurn::Right => Rotation::Cw90,
@@ -29,7 +29,7 @@ fn turned(turn: pl::TemplateTurn) -> Rotation {
     }
 }
 
-fn mirrored(mirror: pl::TemplateMirror) -> Mirror {
+pub(super) fn mirrored(mirror: pl::TemplateMirror) -> Mirror {
     match mirror {
         pl::TemplateMirror::None => Mirror::None,
         pl::TemplateMirror::LeftRight => Mirror::LeftRight,
@@ -85,7 +85,7 @@ fn why(key: &'static str) -> String {
 
 impl Sim {
     /// Whether every chunk a box touches is loaded.
-    fn all_loaded(&self, lo: [i32; 3], hi: [i32; 3]) -> bool {
+    pub(super) fn all_loaded(&self, lo: [i32; 3], hi: [i32; 3]) -> bool {
         (lo[2] >> 4..=hi[2] >> 4).all(|z| (lo[0] >> 4..=hi[0] >> 4).all(|x| self.world.is_loaded(ChunkPos { x, z })))
     }
 

@@ -367,6 +367,16 @@ impl Sim {
         }
     }
 
+    /// A block that was `old` is another now, without anybody having heard of it: only the
+    /// clients are to be told.
+    pub(super) fn changed_quietly(&mut self, p: P, old: u16) {
+        let was = water_before(old);
+        if was != 0 {
+            *self.eng.pending_water.entry(p).or_default() |= was;
+        }
+        self.mark_changed(p);
+    }
+
     /// Send the blocks changed since the last call.
     pub(super) fn send_block_changes(&mut self) {
         if self.eng.pending.is_empty() {

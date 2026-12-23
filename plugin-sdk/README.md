@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.81.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.82.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [JavaScript and TypeScript](js/README.md), and example
 plugins.
 
@@ -503,7 +503,8 @@ own](#worlds-of-your-own)), and calls work in any of them.
   `block_hardness` and `get_block_info` (hardness, tool, light and more of any block or
   state), `block_boxes` (the boxes it is made of: what one bumps into, or what one aims at),
   `break_block_as` (see [below](#breaking-blocks-for-a-player)), `show_cracks`, `clicked` (the side of a block being clicked). Many blocks at once:
-  `read_chunk`, `changed_chunks`, `saved_chunks`, see "Whole chunks" below.
+  `read_blocks` and `set_blocks` (see [below](#many-blocks-at-once)), `read_chunk`,
+  `changed_chunks`, `saved_chunks` (see [whole chunks](#whole-chunks)).
 - **Tags:** `has_tag(TagKind::Block, &block, "minecraft:logs")` and `tag_members`, for
   blocks, items, entity types, fluids, biomes and damage types, with what the server's data
   packs changed.
@@ -3692,6 +3693,45 @@ server::give_item(p.id, &item)?;
 - Checked with the code of the Java client that lays out text and boss bars, and with
   scripted clients; pictures on the screen have not been seen in a real game yet.
 
+### Many blocks at once
+
+A `BlockArea` is a box of blocks with what is in its chests. Read one from the world, change it,
+and put it down there or anywhere else:
+
+```rust
+let before = BlockArea::read(corner, other_corner)?;     // up to 1,048,576 blocks
+let mut after = before.clone();
+after.replace("oak_planks", "birch_planks");             // whatever way they lie
+after.set(0, 0, 0, "lantern");                           // counted from its lowest corner
+after.place(corner)?;                                    // says how many blocks changed
+before.place(corner)?;                                   // as if nothing had been
+
+let mut wall = BlockArea::new(30, 6, 1);                 // nothing in it yet
+let [stone, moss] = ["stone_bricks", "mossy_stone_bricks"].map(|b| wall.kind(b));
+wall.fill_with(|x, y, _, _| if (x * 7 + y * 5) % 11 == 0 { moss } else { stone });
+wall.place_as(at, AreaPlacing::turned(TemplateTurn::Right))?;
+```
+
+- This is the way to change thousands of blocks: an arena that is as it was before each round, a
+  world editor, a house that grows. Only what is different is changed, and where much of a chunk is,
+  players are sent the chunk again rather than its blocks. Where `fill_blocks` takes 1.5 to 4.7
+  millionths of a second for a block, this takes 0.02 to 0.25, the light included (longest where the
+  open sky is covered or comes back).
+- Nobody hears of it: water stays where it was put, sand hangs, a torch without its wall stays, until
+  something else touches them, and `on_block_change` is not called. `with_updates()` has the blocks and
+  those around them react as after `set_block`; it takes as long as that, too.
+- A block without a name (`""`) leaves what is there: a new area is full of those. To paste
+  something without its air, clear that name: `area.palette.iter_mut().filter(|b| *b ==
+  "minecraft:air").for_each(|b| b.clear())`.
+- `at` is where the corner with the smallest x, y and z goes, however it is turned; `size_turned`
+  says how far it goes then. `server::turned_block` turns a single block.
+- The chunks have to be loaded ([how](#chunks-that-stay-loaded)). A tick has 50 thousandths of a
+  second for everything, so change some 50,000 to 100,000 blocks in one and go on in the next
+  (`schedule`); a million at once is a jolt everybody feels. Mobs, items
+  and frames are not blocks: a [template](#templates-trees-and-structures) can have them.
+
+The example [`mason`](examples/mason/src/lib.rs) is a small world editor made of this.
+
 ### Whole chunks
 
 Asking for blocks one by one is slow when it is thousands of them. `read_chunk` hands
@@ -4038,6 +4078,8 @@ The [`examples/`](examples) folder shows all of this.
   hotbar would make.
 - [`realms`](examples/realms/src/lib.rs) makes worlds chunk by chunk: a maze of hedges without an end, and
   islands in the sky that the game puts grass, trees and ores on.
+- [`mason`](examples/mason/src/lib.rs) is a small world editor: mark a box with an axe, then `/mason set`,
+  `replace`, `walls`, `copy`, `paste right` and `undo`.
 - [`survey`](examples/survey/src/lib.rs) counts what the ground around you is made of, thousands of
   chunks if you like, on other cores while the game goes on.
 - [`bridge`](examples/bridge/src/lib.rs) links the chat with another service through a web

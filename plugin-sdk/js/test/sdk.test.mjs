@@ -187,6 +187,33 @@ test('land of a plugin of its own', async () => {
   await assert.rejects(run('export default { land: { a: 1 } }'), /land.a has to be a function/)
 })
 
+test('areas of blocks', async () => {
+  const placed = []
+  const { plugin, take } = await run(`import { Area } from 'flint-plugin'
+    export default { enable() {
+    const a = new Area(3, 2, 4)
+    a.set(2, 1, 3, 'stone'); a.set(3, 0, 0, 'dirt')
+    console.log(a.blocks.length, a.blocks[23], a.get(2, 1, 3), a.get(9, 0, 0) === '', a.palette.length)
+    a.setData(1, 0, 0, '{a:1}'); a.setData(1, 0, 0, '{a:2}')
+    const air = a.kind('air')
+    a.fillWith((x, y, z, now) => (x === 1 ? now : air))
+    console.log(a.dataAt(1, 0, 0), a.data.length, a.get(0, 0, 0))
+    const b = a.copy()
+    b.fill('minecraft:stone')
+    console.log(b.data.length, a.data.length, JSON.stringify(b.count()))
+    b.set(0, 0, 0, 'minecraft:oak_stairs[facing=east]'); b.set(1, 0, 0, 'minecraft:oak_stairs[facing=west]')
+    console.log(b.copy().replace('oak_stairs', 'glass'), b.replace('oak_stairs[facing=west]', 'glass'), b.get(1, 0, 0), b.replace('dirt', 'glass'), b.replace('glass', 'dirt'))
+    console.log(Area.read({ x: 0, y: 0, z: 0 }, { x: 1, y: 0, z: 0 }).get(1, 0, 0), b.place({ x: 1, y: 2, z: 3 }, { turn: 'right' }))
+    } }`, {
+    readBlocks: () => ({ width: 2, height: 1, depth: 1, palette: ['a', 'b'], blocks: new Uint16Array([0, 1]), data: [] }),
+    setBlocks: (at, area, how) => (placed.push([at, area.width, how, area.blocks.constructor.name]), 5),
+  })
+  plugin.enable()
+  const said = take().filter(c => c[0] === 'log').map(c => c[2])
+  assert.deepEqual(said, ['24 1 minecraft:stone true 2', '{a:2} 1 minecraft:air', '0 1 [["minecraft:stone",24]]', '2 1 minecraft:glass 0 1', 'b 5'])
+  assert.deepEqual(placed, [[{ dimension: { tag: 'overworld' }, x: 1, y: 2, z: 3 }, 3, { turn: 'right', mirror: 'none', updates: false }, 'Uint16Array']])
+})
+
 test('waiting for ticks, forms and the web', async () => {
   let form = 0
   const { plugin, take } = await run(

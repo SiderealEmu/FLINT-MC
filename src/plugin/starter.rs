@@ -9,6 +9,7 @@ use std::path::Path;
 
 const SDK_CARGO: &str = include_str!("../../plugin-sdk/Cargo.toml");
 const SDK_CODE: &str = include_str!("../../plugin-sdk/src/lib.rs");
+const SDK_AREA: &str = include_str!("../../plugin-sdk/src/area.rs");
 const SDK_LAND: &str = include_str!("../../plugin-sdk/src/land.rs");
 const GUIDE: &str = include_str!("../../plugin-sdk/README.md");
 /// The example the first code is taken from (the examples are built with every change of
@@ -31,10 +32,17 @@ fn sdk() -> Vec<(String, String)> {
     let cargo = cargo.split_once("\n# The SDK and the example plugins build together").map_or(cargo.as_str(), |(own, _)| own);
     let guide = text(GUIDE).replace("](../", &format!("]({PAGES}/"));
     let guide = ["examples/", "js/"].iter().fold(guide, |g, d| g.replace(&format!("]({d}"), &format!("]({PAGES}/plugin-sdk/{d}")));
-    [("Cargo.toml", cargo.to_string()), ("src/lib.rs", text(SDK_CODE)), ("src/land.rs", text(SDK_LAND)), ("wit/flint.wit", text(API)), ("README.md", guide)]
-        .into_iter()
-        .map(|(name, text)| (format!("{SDK}/{name}"), text))
-        .collect()
+    [
+        ("Cargo.toml", cargo.to_string()),
+        ("src/lib.rs", text(SDK_CODE)),
+        ("src/area.rs", text(SDK_AREA)),
+        ("src/land.rs", text(SDK_LAND)),
+        ("wit/flint.wit", text(API)),
+        ("README.md", guide),
+    ]
+    .into_iter()
+    .map(|(name, text)| (format!("{SDK}/{name}"), text))
+    .collect()
 }
 
 /// The name of the Rust type that is the plugin: `gems` is `GemsPlugin`. (Without the last

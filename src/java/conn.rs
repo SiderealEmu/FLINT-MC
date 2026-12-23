@@ -2967,6 +2967,11 @@ impl Play {
                 let changes = self.mirages.shades.set(s);
                 self.shades_changed(changes);
             }
+            Event::ChunksAgain(list) => {
+                if list.iter().filter(|p| self.loaded.remove(p)).count() > 0 {
+                    self.update_chunks(true);
+                }
+            }
             Event::Mirages(list) => {
                 for &(pos, state) in list.iter() {
                     self.mirages.set(pos, state);

@@ -111,6 +111,17 @@ impl Due {
         self.waits.store(true, Ordering::Release);
     }
 
+    /// The same for many blocks of one chunk.
+    pub(super) fn add_many(&self, pos: ChunkPos, changed: impl Iterator<Item = ((i32, i32, i32), u16)>) {
+        let mut changed = changed.peekable();
+        if changed.peek().is_none() {
+            return;
+        }
+        let mut l = self.list.lock();
+        l.cells.entry(pos).or_default().list.extend(changed.map(|((x, ly, z), old)| (cell(x, ly, z), old)));
+        self.waits.store(true, Ordering::Release);
+    }
+
     /// Whether light in the chunk may be out of date: something is due there or next to it.
     /// (It goes no further than 15 blocks.)
     #[inline]
