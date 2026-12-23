@@ -14,7 +14,8 @@ and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
 The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.70.0). This folder
-also holds the Rust SDK (`flint-plugin`) and example plugins.
+also holds the Rust SDK (`flint-plugin`), one for [JavaScript and TypeScript](js/README.md), and example
+plugins.
 
 Flint's official plugins are in their own repository,
 [FLINT-MC-PLUGINS](https://github.com/SiderealEmu/FLINT-MC-PLUGINS).
@@ -3389,10 +3390,12 @@ The [`examples/`](examples) folder shows all of this.
   socket, and opens the line again when it breaks off.
 - [`flood`](examples/flood/src/lib.rs) raises the sea of new land to y 100: the smallest
   plugin that changes world generation.
+- [`fortune`](js/examples/fortune/plugin.js) is written in JavaScript: fortune cookies with a recipe, a
+  form to write fortunes on, and a database that keeps them.
 - [`misbehave`](examples/misbehave/src/lib.rs) breaks the rules on purpose and is used by
   Flint's tests.
 
-Build them all with:
+Build all those in Rust with:
 
 ```sh
 cd plugin-sdk
@@ -3476,8 +3479,20 @@ If you change the API in Flint itself:
 
 ## Other languages
 
-A plugin is a WebAssembly component (WASI 0.2) that targets the `plugin` world in
+**JavaScript and TypeScript** have an SDK of their own, with `async` and `await`, types for editors and an
+example: see [its page](js/README.md).
+
+```js
+export default plugin({
+  onJoin(player) {
+    server.sendMessage(player, `§eWelcome, ${player.name}!`)
+  },
+})
+```
+
+Beyond that, a plugin is a WebAssembly component (WASI 0.2) that targets the `plugin` world in
 [`wit/flint.wit`](wit/flint.wit). Any language with component tooling can produce one, for
-example C and C++ (`wit-bindgen c`), Go (TinyGo), JavaScript (`jco componentize`) or
-Python (`componentize-py`). The world exports `info`, `content`, `enable`, `disable` and
-the `events` interface, and imports `server`. Only Rust has been tested so far.
+example C and C++ (`wit-bindgen c`), Go (TinyGo) or Python (`componentize-py`). The world
+exports `info`, `content`, `enable`, `disable` and the `events` interface, and imports `server`.
+Nobody has tried those yet. An event that a plugin answers with `unhandled` is not sent to
+it again, so answer `allow` for one that is none of its business this time.

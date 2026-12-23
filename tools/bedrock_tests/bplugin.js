@@ -2811,6 +2811,41 @@ async function market(c, run, eye, me) {
 }
 
 // What only one player sees (API 0.61), with the hunt plugin: gold that is not there, and words.
+// The example written in JavaScript (plugin-sdk/js/examples/fortune): its cookie is eaten and the
+// paper in it read a second later, and it waits for the answer to a form.
+async function fortune(c, run, eye, rid) {
+  const texts = () => (c.got.text || []).map(t => t.message || '')
+  const reg = ((c.got.item_registry || [])[0] || {}).itemstates || []
+  await run('/gamemode survival'); await run('/clear')
+  const cookie = reg.find(e => e.name === 'fortune:cookie')
+  c.got.inventory_slot = []
+  await run('/fortune', 700)
+  const slot = (c.got.inventory_slot || []).filter(p => cookie && p.item && p.item.network_id === cookie.runtime_id).pop()
+  check('a plugin in JavaScript hands out its own item', slot && slot.item.count === 4, short(slot && slot.item))
+  if (!slot) return
+  c.queue('mob_equipment', { runtime_entity_id: rid, item: slot.item, slot: slot.slot, selected_slot: slot.slot, window_id: 'inventory' })
+  await sleep(200)
+  c.got.text = []
+  c.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0, legacy_transactions: undefined }, transaction_type: 'item_use', actions: [],
+    transaction_data: { action_type: 'click_air', trigger_type: 'player_input', block_position: { x: 0, y: 0, z: 0 }, face: 255, hotbar_slot: slot.slot, hand: 'main_hand',
+      held_item: slot.item, player_pos: eye, click_pos: { x: 0, y: 0, z: 0 }, block_runtime_id: 0, client_prediction: 'success', client_cooldown_state: 'off' } } })
+  await sleep(1100)
+  const early = texts().filter(t => t.startsWith('§o'))
+  await sleep(1400)
+  const late = texts().filter(t => t.startsWith('§o'))
+  const left = await run('/clear BedPlug fortune:cookie 0')
+  check('whoever eats it reads their fortune a second later', left.some(t => t.includes('Found 3 matching')) && !early.length && late.length === 1, short([left, early, late]))
+  c.got.modal_form_request = []
+  await run('/fortune write', 600)
+  const asked = (c.got.modal_form_request || []).pop()
+  const form = asked ? JSON.parse(asked.data) : {}
+  c.got.text = []
+  if (asked) c.queue('modal_form_response', { form_id: asked.form_id, has_response_data: true, data: '["You will dig up a bed.",false]\n', has_cancel_reason: false })
+  await sleep(500)
+  check('it waits for the answer to a form', form.title === 'A new fortune' && texts().includes('§6Somebody will find it in a cookie.'), short([form, texts()]))
+  await run('/gamemode creative'); await run('/clear')
+}
+
 async function hunt(c, run, eye, me) {
   const fx = Math.floor(eye.x), fy = Math.round(eye.y - 1.62), fz = Math.floor(eye.z)
   const spots = [[0, 4], [4, 1], [3, -4], [-3, -4], [-4, 1]].map(([x, z]) => ({ x: fx + x, y: fy, z: fz + z }))
@@ -3086,6 +3121,7 @@ async function main() {
   if (has('duel')) await duel(c, run, eye, BigInt(start.runtime_entity_id))
   if (has('market')) await market(c, run, eye, BigInt(start.runtime_entity_id))
   if (has('arena')) await worlds(c, run)
+  if (has('Fortune')) await fortune(c, run, eye, BigInt(start.runtime_entity_id))
   if (has('bakery')) await care(c, run, cmds)
 
   report()

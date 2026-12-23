@@ -83,12 +83,18 @@ jobs:
       - name: Build example plugins
         run: cargo build --release --locked --target wasm32-wasip2 --workspace
         working-directory: plugin-sdk
+      # Plugins in JavaScript: the SDK's own tests, and its example (fortune) for the tests below.
+      - name: JavaScript plugin SDK
+        run: npm ci --no-audit --no-fund && npm test && npm run examples
+        shell: bash
+        working-directory: plugin-sdk/js
       - name: Build tests
         run: cargo test --profile ci --locked --no-run
       - name: Test
         run: cargo test --profile ci --locked
         env:
           FLINT_REQUIRE_PLUGIN_TESTS: 1
+          FLINT_REQUIRE_JS_PLUGIN: 1
       # Main puts them next to its published servers; a new library without one is told here.
       - name: Licenses of the libraries
         if: matrix.name == 'linux-x86_64'

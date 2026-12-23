@@ -1,0 +1,190 @@
+# Flint plugins in JavaScript or TypeScript
+
+A plugin written in JavaScript is a `.wasm` file like any other: it runs on every system Flint
+runs on, for Java and Bedrock players, and nobody installs anything but that file. The engine it
+runs on ([QuickJS](https://github.com/quickjs-ng/quickjs)) is inside it, which makes it about 3 MB.
+
+Everything in the [plugin guide](../README.md) goes for these plugins too: what there is to
+know about items, blocks, events, menus and so on is written there once, with examples in Rust.
+This page says how the same things look in JavaScript.
+
+## A first plugin
+
+You need [Node.js](https://nodejs.org) 20 or newer and Flint's repository.
+
+```sh
+git clone https://github.com/SiderealEmu/FLINT-MC
+cd FLINT-MC/plugin-sdk/js
+npm install
+node flint-plugin.mjs new ~/my-plugin
+
+cd ~/my-plugin
+npm install
+npm run build
+```
+
+That makes `my-plugin.wasm`. Put it into the server's `plugins/` folder and type
+`/plugins reload`. While you work on it, let every change go straight there:
+
+```sh
+npx flint-plugin build --watch --out /path/to/server/plugins/my-plugin.wasm
+```
+
+(`/plugins reload` puts the new file to use.)
+
+This is what `plugin.js` can look like:
+
+```js
+import { ask, plugin, server, sleep, storage } from 'flint-plugin'
+import ruby from './ruby.png'
+
+export default plugin({
+  content: {
+    items: [{ name: 'ruby', displayName: 'Ruby', texture: ruby, traits: { rarity: 'rare' } }],
+  },
+  commands: {
+    ruby: {
+      description: 'A ruby for whoever dares',
+      async run({ player, reply }) {
+        if (!player) return reply('Only for players.')
+        if (!(await ask(player, { confirm: { title: 'Do you dare?' } }))) return reply('No ruby, then.')
+        await sleep(40)
+        server.giveItem(player, 'my-plugin:ruby')
+      },
+    },
+  },
+  onJoin(player) {
+    const visits = storage.get(player.uuid, 0) + 1
+    storage.set(player.uuid, visits)
+    server.sendMessage(player, `§eWelcome, ${player.name}! Visit number ${visits}.`)
+  },
+  onBlockBreak: (player, pos, block) => block !== 'minecraft:gold_block',
+})
+```
+
+The plugin's id, version, description and author come from `package.json`; `id`, `name` (what
+players see), `needs`, `clashes`, `offers` and `asked` can stand in the object itself, see
+[Plugins that go together](../README.md#plugins-that-go-together).
+
+[`examples/fortune`](examples/fortune/plugin.js) is a whole plugin: fortune cookies with a recipe,
+a command, a form to fill in and a database.
+
+## How things are named and written
+
+Names are those of [`flint.wit`](../wit/flint.wit) and of the guide, the way JavaScript writes
+them: `server::send_message` is `server.sendMessage`, `on_join` is `onJoin`, `max_stack` is `maxStack`.
+
+| In the guide | In JavaScript |
+| --- | --- |
+| `Item { name, max_stack, .. }`, `CustomItem::new(..).max_stack(16)` | an object: `{ name: 'ruby', displayName: 'Ruby', texture: ruby, maxStack: 16 }`. What you leave out is what the Rust SDK starts from. |
+| `Direction::North`, `Rarity::Epic` | a text: `'north'`, `'epic'`, `'main-hand'` (names of several words have a `-`) |
+| `ItemBehaviour::Food(FoodSpec::new(2, 0.4))` | an object with one key: `{ food: { nutrition: 2, saturation: 0.4 } }`; a case without anything inside is a text: `'plain'` |
+| the same, told *to* the plugin | `{ tag: 'player', val: ... }`: look at `tag`, then `val` |
+| `Option<String>`: `None` | `undefined`, or left out |
+| `Vec<u8>`, `include_bytes!` | a `Uint8Array`, `import ruby from './ruby.png'`, a text, or an object, which becomes JSON |
+| a list of pairs, `&[("a", 1)]` | an object, `{ a: 1 }`, a `Map` or a list of pairs |
+| `Result<T, String>` | the `T`; what cannot be done throws an `Error` that says why |
+| `i64`, `u64` | told to you as a `bigint` (`20n`); you may give a plain number |
+
+- Where a player or an entity is asked for, give the object or its `id`.
+- Where an item stack is asked for, `'minecraft:diamond'` is one diamond.
+- Where the position of a block is asked for, any place in the world will do: `server.getBlock(player.location)`.
+  Without a `dimension` it is the overworld.
+- A name the API does not have, or a value it cannot take, is an error in the log that says
+  what is wrong and in which line of your file. Nothing else stops because of it.
+
+## Events
+
+Give the object a function with the event's name. What it returns decides:
+
+- nothing: it happens, as if the plugin were not there;
+- `false`: it does not, where the event can be cancelled;
+- for those that take more, what they take: `onChat: (player, text) => ({ rewrite: text.toUpperCase() })`,
+  `onLogin: () => ({ deny: 'Closed today' })`, `onDamage: () => 'cancel'`.
+
+If the function throws, the error is logged and the event goes on.
+
+An event cannot wait. An `async` function may do whatever it likes for as long as it likes, but
+its answer comes too late: decide before the first `await`, in a function that is not `async`.
+
+## Waiting
+
+`async` and `await` work, and the game goes on meanwhile:
+
+| | |
+| --- | --- |
+| `await sleep(20)` | goes on a second later (20 ticks) |
+| `await ask(player, form)` | asks with a [form](../README.md#menus-and-the-screen): the number of the button, `true` or `false`, or a list with what each field holds; `undefined` when they closed it or left |
+| `await fetch(url, { method, headers, body })` | a [web request](../README.md#web-requests), as in a browser, to the hosts the owner allows |
+| `await findPlace(near, 'biome', 'minecraft:desert')` | the nearest [biome or structure](../README.md#records-borders-and-finding-places) |
+
+After a wait the world has moved on: a player may have left. `server.getPlayer(player.id)` says
+how they are now, or `undefined`.
+
+`after(ticks, f)` and `every(ticks, f)` run something later or again and again, and `cancel(task)` ends it.
+`setTimeout` and `setInterval` are there too, in milliseconds, but nothing runs between two ticks.
+
+## Commands
+
+Each has its name, a `run` and, if you like, `description`, `usage`, `aliases`, `opLevel`, `permission`
+and `complete`:
+
+```js
+commands: {
+  home: {
+    description: 'Goes home',
+    usage: '/home [name]',
+    complete: ({ player }) => homesOf(player),        // the SDK leaves out what does not fit
+    run({ player, args: [name = 'home'], reply }) {
+      if (!player) return reply('Only for players.')  // the console, a command block
+      if (!known(name)) return false                  // shows how it is used
+      ...
+    },
+  },
+}
+```
+
+`reply` answers whoever ran it, also after an `await`.
+
+## Keeping things
+
+`storage.get(name, otherwise)` and `storage.set(name, value)` keep whatever JSON can say. For more,
+there is the [database](../README.md#a-database):
+
+```js
+db.batch('CREATE TABLE IF NOT EXISTS homes (owner TEXT, name TEXT, x REAL, y REAL, z REAL, PRIMARY KEY (owner, name))')
+db.run('INSERT OR REPLACE INTO homes VALUES (?, ?, ?, ?, ?)', player.uuid, 'home', at.x, at.y, at.z)
+for (const { name, x } of db.all('SELECT * FROM homes WHERE owner = ?', player.uuid)) ...
+const home = db.get('SELECT * FROM homes WHERE owner = ? AND name = ?', player.uuid, 'home')   // or undefined
+```
+
+## What the plugin adds
+
+`content` holds lists, by the names of [`Content`](../README.md#items-of-your-own): `items`, `blocks`, `recipes`,
+`loot`, `sounds`, `mobs`, `land`, `worldFiles` and so on. `tags` is there for ease:
+`tags: [{ kind: 'block', tag: 'minecraft:logs', members: ['my-plugin:log'] }]`.
+
+Pictures, sounds, texts and JSON files can be imported (`.png`, `.ogg`, `.nbt`, `.bin` as bytes; `.txt`, `.sql`, `.html`,
+`.css`, `.svg`, `.mcfunction` as text; `.json` as what it holds).
+
+**Your file runs once, when the plugin is built**, up to the point where it exports the plugin, and what it
+made is kept in the `.wasm`: big tables and pictures cost the server no time at the start. The server
+is not there yet then: ask it things from `enable` on. `content` is put together at that time too.
+
+## TypeScript and editors
+
+Editors know every call, event and field, with their descriptions: `flint-plugin.d.ts` is made
+from `flint.wit` with `npm install`. In JavaScript wrap the object in `plugin({ ... })`, as above. For TypeScript name the
+file `plugin.ts` (and in `package.json`, if `main` is there); types are left out of what is built, so run
+`npx tsc --noEmit` to have them checked.
+
+Packages from npm work as long as they need neither Node.js nor a browser.
+
+## What it costs
+
+JavaScript is interpreted here, so it is a good deal slower than Rust. On the machine this was
+written on, a call such as `server.getBlock` takes about 10 microseconds and a loop of a million
+steps some 80 milliseconds. That is plenty for commands, menus, shops, claims and most games. For work on
+every block of a chunk, use the calls that do many at once (`server.fillBlocks`, `server.readChunk`), or Rust.
+
+A plugin in JavaScript cannot read and write files in its folder: use `storage` or the database.
