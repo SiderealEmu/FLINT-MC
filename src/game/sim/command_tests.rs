@@ -261,3 +261,35 @@ fn swirls_of_effects_as_clients_are_told() {
     }
     assert_eq!(look(&s), (false, true));
 }
+
+/// `SwingState.startIfAble`: nobody begins another swing in the first half of one, and mobs
+/// strike with what they hold as players do.
+#[test]
+fn an_arm_swings_half_way_before_it_begins_again() {
+    use crate::game::{mob::Action, sim::arm::Motion};
+    let mut s = sim("command-swing-half");
+    let (_, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    cmd(&mut s, "summon zombie 3 -60 3 {NoAI:1b,equipment:{mainhand:{id:golden_spear}}}");
+    s.run_tick();
+    let mut swings = |s: &mut Sim, who: &str| {
+        while rx.try_recv().is_ok() {}
+        assert!(cmd(s, &format!("swing {who} mainhand stab 10")).ends_with("swing an arm"));
+        let mut n = 0;
+        while let Ok(ev) = rx.try_recv() {
+            n += matches!(&*ev, Event::Cmd(c) if matches!(**c, CmdEvent::SwingArm { kind: 2, duration: 10, .. })) as i32;
+        }
+        n
+    };
+    for who in ["@p", "@e[type=zombie]"] {
+        let seen: Vec<i32> = (0..8)
+            .map(|_| {
+                let n = swings(&mut s, who);
+                s.run_tick();
+                n
+            })
+            .collect();
+        assert_eq!(seen, [1, 0, 0, 0, 0, 0, 1, 0], "{who}");
+    }
+    let zombie = s.mobs.list.values().next().unwrap();
+    assert!(matches!(zombie.blow(false), Action::Swing { motion: Motion { kind: 2, ticks: 19 }, .. }));
+}

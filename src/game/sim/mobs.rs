@@ -1549,11 +1549,13 @@ impl Sim {
                     let crumbles = event == 3 && self.mobs.list.get(&id).is_some_and(|m| m.b.crumbles(m));
                     updates.push(if crumbles { MobUpdate::JavaEvent { id, event } } else { MobUpdate::Event { id, event } })
                 }
-                Action::Swing { id, offhand } => {
-                    if let Some(m) = self.mobs.list.get_mut(&id) {
+                Action::Swing { id, offhand, motion } => {
+                    if let Some(m) = self.mobs.list.get_mut(&id)
+                        && m.swings(motion)
+                    {
                         mob::body::swung(m);
+                        updates.push(MobUpdate::Swing { id, offhand, motion });
                     }
-                    updates.push(MobUpdate::Swing { id, action: if offhand { 3 } else { 0 } })
                 }
                 Action::Alert { id, target } => {
                     let scene = self.scene_now();
