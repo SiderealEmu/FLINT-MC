@@ -389,6 +389,11 @@ pub struct Takeover {
     handoff: Handoff,
 }
 
+/// Whether this process was started by a running server to replace it.
+pub fn taking_over() -> bool {
+    std::env::var_os(ENV).is_some()
+}
+
 /// If this process was started by a running server to replace it, connect to that server
 /// and learn what is being handed over. Listeners wait until `commit`.
 pub async fn takeover() -> Option<Result<Takeover, String>> {

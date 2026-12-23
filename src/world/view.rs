@@ -11,6 +11,13 @@ use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+/// Chunks in the order they are sent, nearest first and each once. (`World::chunks_ready` tells
+/// of a chunk when it is made and again when its packet is: both are often heard together.)
+pub fn nearest_first(list: &mut Vec<ChunkPos>, center: ChunkPos) {
+    list.sort_unstable_by_key(|p| ((p.x - center.x).pow(2) + (p.z - center.z).pow(2), p.x, p.z));
+    list.dedup();
+}
+
 /// What one player is being sent: the chunks around `center`.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct View {
@@ -123,6 +130,15 @@ mod tests {
     use super::*;
     use crate::world::{GenOptions, chunk::Chunk};
     use std::time::{Duration, Instant};
+
+    /// A chunk that was told of twice is sent once.
+    #[test]
+    fn each_chunk_once_and_the_nearest_first() {
+        let at = |x, z| ChunkPos { x, z };
+        let mut list = vec![at(5, 0), at(0, 1), at(3, 4), at(1, 0), at(0, 1), at(5, 0), at(4, 3), at(3, 4)];
+        nearest_first(&mut list, at(0, 0));
+        assert_eq!(list, [at(0, 1), at(1, 0), at(3, 4), at(4, 3), at(5, 0)]);
+    }
 
     fn world(name: &str, threads: usize) -> Option<(std::path::PathBuf, Arc<World>)> {
         if !std::path::Path::new("cache").exists() && std::env::var("FLINT_CACHE").is_err() {

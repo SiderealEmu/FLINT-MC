@@ -83,6 +83,24 @@ impl Coef {
         }
     }
 
+    /// `mul` for many values at once: `at(i)` is the i-th sample of each.
+    #[inline]
+    fn blend<'a>(&self, out: &mut [f32], at: impl Fn(i32) -> &'a [f32]) {
+        match *self {
+            Coef::Nearest => out.copy_from_slice(at(0)),
+            Coef::Linear(c1, c2) => {
+                for ((o, a), b) in out.iter_mut().zip(at(0)).zip(at(1)) {
+                    *o = c1 * a + c2 * b;
+                }
+            }
+            Coef::Cubic(c1, c2, c3, c4) => {
+                for ((((o, a), b), c), d) in out.iter_mut().zip(at(0)).zip(at(1)).zip(at(2)).zip(at(3)) {
+                    *o = c1 * a + c2 * b + c3 * c + c4 * d;
+                }
+            }
+        }
+    }
+
     fn values(&self) -> Vec<f32> {
         match *self {
             Coef::Nearest => vec![1.0],
@@ -204,112 +222,76 @@ impl Upscaler {
         (0..3).all(|i| p[i].mode == self.mode[i] && p[i].cell_size == self.cell[i])
     }
 
-    /// `doUpscale`.
+    /// `doUpscale`. Vanilla goes from cell to cell; here every step is done for a whole row of
+    /// samples along Y at once: first the plane of samples at an output X, from that the
+    /// column of samples at an output Z, from that the output column. The float operations
+    /// each value goes through are the same.
     #[allow(clippy::too_many_arguments)]
     pub fn upscale(&self, x: &AxisPlan, y: &AxisPlan, z: &AxisPlan, out: &mut [f32], ov: &Volume, cells: &[f32], cv: &Volume) {
-        let mut samples = vec![0f32; self.count[0] * self.count[1] * self.count[2]];
-        let mut sx = vec![0f32; self.stride_x];
-        let mut sz = vec![0f32; self.stride_z];
-        for cz in 0..z.cell_count {
-            let ozc = z.min_cell_output + cz * self.cell[2];
-            for cx in 0..x.cell_count {
-                let oxc = x.min_cell_output + cx * self.cell[0];
-                for ox in 0..self.count[0] {
-                    let px = (cx + ox as i32).min(cv.size_x - 1);
-                    for oz in 0..self.count[2] {
-                        let pz = (cz + oz as i32).min(cv.size_z - 1);
-                        for oy in 0..self.count[1] {
-                            let py = (oy as i32).min(cv.size_y - 1);
-                            samples[ox * self.stride_x + oy * self.stride_y + oz * self.stride_z] = cells[cv.index(px, py, pz)];
-                        }
-                    }
-                }
-                self.fill_cell(out, ov, oxc, y.min_cell_output, ozc, &samples, &mut sx, &mut sz);
-                for cy in 1..y.cell_count {
-                    let oyc = y.min_cell_output + cy * self.cell[1];
-                    let new_off = self.count[1] - 1;
-                    let ny = (cy + new_off as i32).min(cv.size_y - 1);
-                    for ox in 0..self.count[0] {
-                        let px = (cx + ox as i32).min(cv.size_x - 1);
-                        for oz in 0..self.count[2] {
-                            let pz = (cz + oz as i32).min(cv.size_z - 1);
-                            let col = ox * self.stride_x + oz * self.stride_z;
-                            for oy in 1..self.count[1] {
-                                let si = col + oy * self.stride_y;
-                                samples[si - self.stride_y] = samples[si];
+        let rows = cv.size_y as usize;
+        let mut plane = vec![0f32; cv.stride_x()];
+        let mut column = vec![0f32; rows];
+        for cx in 0..x.cell_count {
+            for (ix, out_x) in self.inside(0, x, cx, ov.size_x) {
+                let at = |i: i32| &cells[cv.index((cx + i).min(cv.size_x - 1), 0, 0)..][..cv.stride_x()];
+                self.coef[0][ix as usize].blend(&mut plane, at);
+                for cz in 0..z.cell_count {
+                    for (iz, out_z) in self.inside(2, z, cz, ov.size_z) {
+                        let at = |i: i32| &plane[(cz + i).min(cv.size_z - 1) as usize * rows..][..rows];
+                        if self.mode[2] == Mode::Linear && self.mode[1] == Mode::Nearest {
+                            for ((o, &v0), &v1) in column.iter_mut().zip(at(0)).zip(at(1)) {
+                                let step = (v1 - v0) * self.inv_z;
+                                *o = v0 + step * iz as f32;
                             }
-                            samples[col + new_off * self.stride_y] = cells[cv.index(px, ny, pz)];
+                        } else {
+                            self.coef[2][iz as usize].blend(&mut column, at);
+                        }
+                        let start = ov.index(out_x, 0, out_z);
+                        self.fill_y(&mut out[start..start + ov.size_y as usize], y, &column);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The outputs of an axis that lie in one of its cells: their place in the cell, and in
+    /// the output.
+    fn inside(&self, axis: usize, plan: &AxisPlan, cell: i32, size: i32) -> impl Iterator<Item = (i32, i32)> + use<> {
+        let start = plan.min_cell_output + cell * self.cell[axis];
+        (0.max(-start)..self.cell[axis].min(size - start)).map(move |i| (i, start + i))
+    }
+
+    fn fill_y(&self, out: &mut [f32], y: &AxisPlan, column: &[f32]) {
+        let size = self.cell[1];
+        let sample = |i: i32| column[(i as usize).min(column.len() - 1)];
+        for cy in 0..y.cell_count {
+            let start = y.min_cell_output + cy * size;
+            let (y0, y1) = (0.max(-start), size.min(out.len() as i32 - start));
+            if y0 >= y1 {
+                continue;
+            }
+            let out = &mut out[(start + y0) as usize..(start + y1) as usize];
+            match self.mode[1] {
+                Mode::Nearest => out.fill(sample(cy)),
+                Mode::Linear => {
+                    let (v0, v1) = (sample(cy), sample(cy + 1));
+                    let step = (v1 - v0) * self.inv_y;
+                    if let (Ok(out), 0) = (<&mut [f32; 8]>::try_from(&mut *out), y0) {
+                        // (Vanilla's cells are 8 blocks high: all of one in two steps.)
+                        for i in 0..8 {
+                            out[i] = v0 + step * i as f32;
+                        }
+                    } else {
+                        for (o, y) in out.iter_mut().zip(y0..) {
+                            *o = v0 + step * y as f32;
                         }
                     }
-                    self.fill_cell(out, ov, oxc, oyc, ozc, &samples, &mut sx, &mut sz);
                 }
-            }
-        }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn fill_cell(&self, out: &mut [f32], ov: &Volume, cx: i32, cy: i32, cz: i32, samples: &[f32], sx: &mut [f32], sz: &mut [f32]) {
-        let x0 = if self.cell[0] == 1 { 0 } else { 0.max(-cx) };
-        let y0 = if self.cell[1] == 1 { 0 } else { 0.max(-cy) };
-        let z0 = if self.cell[2] == 1 { 0 } else { 0.max(-cz) };
-        let x1 = if self.cell[0] == 1 { 0 } else { self.cell[0].min(ov.size_x - cx) - 1 };
-        let y1 = if self.cell[1] == 1 { 0 } else { self.cell[1].min(ov.size_y - cy) - 1 };
-        let z1 = if self.cell[2] == 1 { 0 } else { self.cell[2].min(ov.size_z - cz) - 1 };
-        let stride_x = ov.stride_x();
-        let stride_z = ov.stride_z();
-        let mut oi = ov.index(cx + x0, cy + y0, cz + z0);
-        for x in x0..=x1 {
-            let c = self.coef[0][x as usize];
-            for i in 0..self.stride_x {
-                sx[i] = c.mul(samples, i, self.stride_x);
-            }
-            self.fill_zy(out, sx, sz, z0, z1, y0, y1, oi, stride_z);
-            oi += stride_x;
-        }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn fill_zy(&self, out: &mut [f32], s: &[f32], sz: &mut [f32], z0: i32, z1: i32, y0: i32, y1: i32, mut oi: usize, stride_z: usize) {
-        if self.mode[2] == Mode::Linear && self.mode[1] == Mode::Nearest {
-            let (v0, v1) = (s[0], s[1]);
-            let step = (v1 - v0) * self.inv_z;
-            for z in z0..=z1 {
-                sz[0] = v0 + step * z as f32;
-                self.fill_y(out, sz, y0, y1, oi);
-                oi += stride_z;
-            }
-        } else {
-            for z in z0..=z1 {
-                let c = self.coef[2][z as usize];
-                for i in 0..self.stride_z {
-                    sz[i] = c.mul(s, i, self.stride_z);
-                }
-                self.fill_y(out, sz, y0, y1, oi);
-                oi += stride_z;
-            }
-        }
-    }
-
-    fn fill_y(&self, out: &mut [f32], s: &[f32], y0: i32, y1: i32, mut oi: usize) {
-        match self.mode[1] {
-            Mode::Nearest => {
-                for _ in y0..=y1 {
-                    out[oi] = s[0];
-                    oi += 1;
-                }
-            }
-            Mode::Linear => {
-                let (v0, v1) = (s[0], s[self.stride_y]);
-                let step = (v1 - v0) * self.inv_y;
-                for y in y0..=y1 {
-                    out[oi] = v0 + step * y as f32;
-                    oi += 1;
-                }
-            }
-            _ => {
-                for y in y0..=y1 {
-                    out[oi] = self.coef[1][y as usize].mul(s, 0, self.stride_y);
-                    oi += 1;
+                _ => {
+                    let s = [sample(cy), sample(cy + 1), sample(cy + 2), sample(cy + 3)];
+                    for (o, y) in out.iter_mut().zip(y0..) {
+                        *o = self.coef[1][y as usize].mul(&s, 0, 1);
+                    }
                 }
             }
         }

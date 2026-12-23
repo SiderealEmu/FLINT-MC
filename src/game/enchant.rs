@@ -200,8 +200,14 @@ pub fn read(s: &ItemStack, component: &str) -> Vec<(u16, i32)> {
 
 /// `EnchantmentHelper.getItemEnchantmentLevel`, of vanilla's enchantments and data packs'.
 pub fn level(s: &ItemStack, key: &str) -> i32 {
-    let Some(e) = by_key(key).filter(|_| s.components.is_some()) else { return 0 };
-    read(s, "enchantments").iter().find(|x| x.0 == e.id).map_or(0, |x| x.1)
+    fn plain(k: &str) -> &str {
+        k.strip_prefix("minecraft:").unwrap_or(k)
+    }
+    // (Asked at every drop of a block, so nothing is put together: `read(s, "enchantments")`.)
+    let Some(Tag::Compound(c)) = s.component("enchantments") else { return 0 };
+    let levels = c.compound("levels").unwrap_or(c);
+    let found = levels.0.iter().find_map(|(k, v)| v.as_i64().filter(|_| plain(k) == plain(key)));
+    found.filter(|_| by_key(key).is_some()).map_or(0, |l| l.clamp(1, 255) as i32)
 }
 
 /// `getEnchantmentsForCrafting`: the item's own enchantments (stored ones for a book).

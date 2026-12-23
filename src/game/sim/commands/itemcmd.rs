@@ -508,7 +508,8 @@ impl Sim {
     }
 
     /// Put a stack in a slot (vanilla `SlotAccess.set`): false when the slot refuses it
-    /// (armor slots take only matching armor).
+    /// (armor slots take only matching armor). Comparators beside a block hear of it from
+    /// `item_blocks_done`, once for all its slots.
     fn slot_set(&mut self, a: Addr, stack: ItemStack) -> bool {
         let n = a.1;
         match a.0 {
@@ -541,7 +542,6 @@ impl Sim {
                 }
                 c.items[n as usize] = new;
                 c.version = c.version.wrapping_add(1);
-                self.contents_changed(pos);
                 true
             }
             Holder::Ent(id) => self.in_ent_level(id, |s| s.set_entity_slot(id, n, stack)),

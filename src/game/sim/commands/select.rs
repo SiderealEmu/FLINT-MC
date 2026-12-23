@@ -312,10 +312,12 @@ impl Sim {
             }
             return Some(c);
         }
-        if self.mob(id).is_some() {
-            return self.mob_nbt(id);
+        match self.mobs.list.get(&id) {
+            // Gone in this very moment (a villager that turned), and still asked about, as `ent`.
+            Some(m) if m.removed => Some(crate::game::mob::save::save_known(m, self.plugins.running())),
+            Some(_) => self.mob_nbt(id),
+            None => self.simple_nbt(id),
         }
-        self.simple_nbt(id)
     }
 
     /// Entities a selector matches for this source (vanilla `findEntities`), sorted and

@@ -29,15 +29,21 @@ const GRADIENT: [[i32; 3]; 16] = [
     [0, -1, -1],
 ];
 
+/// `GRADIENT` as floats.
+const GRADIENT_F: [[f32; 3]; 16] = {
+    let mut out = [[0f32; 3]; 16];
+    let mut i = 0;
+    while i < 48 {
+        out[i / 3][i % 3] = GRADIENT[i / 3][i % 3] as f32;
+        i += 1;
+    }
+    out
+};
+
 #[inline]
 fn grad_dot(hash: i32, x: f32, y: f32, z: f32) -> f32 {
     let g = GRADIENT[(hash & 15) as usize];
     g[0] as f32 * x + g[1] as f32 * y + g[2] as f32 * z
-}
-
-#[inline]
-fn dot_xz(g: [i32; 3], x: f32, z: f32) -> f32 {
-    g[0] as f32 * x + g[2] as f32 * z
 }
 
 #[inline]
@@ -188,10 +194,49 @@ impl Perlin {
         lerp3(smoothstep(rx), smoothstep(ory), smoothstep(rz), d000, d100, d010, d110, d001, d101, d011, d111)
     }
 
-    pub fn add_to_volume(&self, buf: &mut [f32], vol: &Volume, xz_scale: f64, y_scale: f64, amplitude: f32) {
-        let mut d = [0f32; 8];
-        let mut g = [0f32; 8];
-        let mut index = 0;
+    /// Four corners of a noise cube for `add_to_volume`, those on one side along X. (Plain
+    /// loops here and there: closures given to `array::map` are not always inlined, which
+    /// took a fifth of all the time land is made in.)
+    #[inline(always)]
+    fn corners(&self, xy: i32, fz: i32, rx: f32, rz: f32, flat: &mut [f32; 4], up: &mut [f32; 4]) {
+        let y0 = self.p(xy).wrapping_add(fz);
+        let y1 = self.p(xy.wrapping_add(1)).wrapping_add(fz);
+        let (h, z) = ([y0, y1, y0.wrapping_add(1), y1.wrapping_add(1)], [rz, rz, rz - 1.0, rz - 1.0]);
+        for i in 0..4 {
+            let g = &GRADIENT_F[(self.p(h[i]) & 15) as usize];
+            flat[i] = g[0] * rx + g[2] * z[i];
+            up[i] = g[1];
+        }
+    }
+
+    /// The noise at every point of a grid, times `amplitude`, added to `buf`. What depends on
+    /// a point's Z or Y alone is worked out once for the whole grid (`along`), and the eight
+    /// corners of a noise cube are blended four at a time.
+    fn add_to_volume(&self, buf: &mut [f32], vol: &Volume, xz_scale: f64, y_scale: f64, amplitude: f32, along: &mut Along) {
+        along.z.clear();
+        along.z.extend((0..vol.size_z).map(|iz| {
+            let z = wrap(vol.block_z(iz) as f64 * xz_scale) + self.oz;
+            let fz = floor(z);
+            let rz = (z - fz as f64) as f32;
+            (fz, rz, smoothstep(rz))
+        }));
+        along.y.clear();
+        along.y.extend((0..vol.size_y).map(|iy| {
+            let original_y = vol.block_y(iy) as f64 * y_scale;
+            let y = wrap(original_y) + self.oy;
+            let fy = floor(y);
+            match self.fudge_y {
+                None => {
+                    let ry = (y - fy as f64) as f32;
+                    (fy, ry, smoothstep(ry))
+                }
+                Some(_) => {
+                    let ry = y - fy as f64;
+                    (fy, (ry - self.fudge(original_y, ry)) as f32, smoothstep(ry as f32))
+                }
+            }
+        }));
+        let mut columns = buf.chunks_exact_mut(vol.size_y as usize);
         for ix in 0..vol.size_x {
             let x = wrap(vol.block_x(ix) as f64 * xz_scale) + self.ox;
             let fx = floor(x);
@@ -199,67 +244,36 @@ impl Perlin {
             let x0 = self.p(fx);
             let x1 = self.p(fx.wrapping_add(1));
             let ax = smoothstep(rx);
-            for iz in 0..vol.size_z {
-                let z = wrap(vol.block_z(iz) as f64 * xz_scale) + self.oz;
-                let fz = floor(z);
-                let rz = (z - fz as f64) as f32;
-                let az = smoothstep(rz);
+            for (&(fz, rz, az), column) in along.z.iter().zip(&mut columns) {
+                // The corners at the lower X and at the higher one, each in the order
+                // (y0, z0), (y1, z0), (y0, z1), (y1, z1): what the gradient gives along X and
+                // Z, and its part along Y.
+                let (mut low, mut low_y, mut high, mut high_y) = ([0f32; 4], [0f32; 4], [0f32; 4], [0f32; 4]);
                 let mut last_fy = i32::MIN;
-                for iy in 0..vol.size_y {
-                    let original_y = vol.block_y(iy) as f64 * y_scale;
-                    let y = wrap(original_y) + self.oy;
-                    let fy = floor(y);
-                    let (ay, ry) = match self.fudge_y {
-                        None => {
-                            let ry = (y - fy as f64) as f32;
-                            (smoothstep(ry), ry)
-                        }
-                        Some(_) => {
-                            let ry = y - fy as f64;
-                            (smoothstep(ry as f32), (ry - self.fudge(original_y, ry)) as f32)
-                        }
-                    };
+                for (&(fy, ry, ay), out) in along.y.iter().zip(column) {
                     if last_fy != fy {
-                        let xy00 = self.p(x0.wrapping_add(fy));
-                        let xy01 = self.p(x0.wrapping_add(fy).wrapping_add(1));
-                        let xy10 = self.p(x1.wrapping_add(fy));
-                        let xy11 = self.p(x1.wrapping_add(fy).wrapping_add(1));
-                        let corners = [
-                            (xy00, 0, rx, rz),
-                            (xy10, 0, rx - 1.0, rz),
-                            (xy01, 0, rx, rz),
-                            (xy11, 0, rx - 1.0, rz),
-                            (xy00, 1, rx, rz - 1.0),
-                            (xy10, 1, rx - 1.0, rz - 1.0),
-                            (xy01, 1, rx, rz - 1.0),
-                            (xy11, 1, rx - 1.0, rz - 1.0),
-                        ];
-                        for (i, (h, dz, cx, cz)) in corners.into_iter().enumerate() {
-                            let gr = GRADIENT[(self.p(h.wrapping_add(fz).wrapping_add(dz)) & 15) as usize];
-                            d[i] = dot_xz(gr, cx, cz);
-                            g[i] = gr[1] as f32;
-                        }
+                        self.corners(x0.wrapping_add(fy), fz, rx, rz, &mut low, &mut low_y);
+                        self.corners(x1.wrapping_add(fy), fz, rx - 1.0, rz, &mut high, &mut high_y);
                         last_fy = fy;
                     }
-                    let v = lerp3(
-                        ax,
-                        ay,
-                        az,
-                        d[0] + g[0] * ry,
-                        d[1] + g[1] * ry,
-                        d[2] + g[2] * (ry - 1.0),
-                        d[3] + g[3] * (ry - 1.0),
-                        d[4] + g[4] * ry,
-                        d[5] + g[5] * ry,
-                        d[6] + g[6] * (ry - 1.0),
-                        d[7] + g[7] * (ry - 1.0),
-                    );
-                    buf[index] += amplitude * v;
-                    index += 1;
+                    let y = [ry, ry - 1.0, ry, ry - 1.0];
+                    let mut across = [0f32; 4];
+                    for i in 0..4 {
+                        across[i] = lerp(ax, low[i] + low_y[i] * y[i], high[i] + high_y[i] * y[i]);
+                    }
+                    *out += amplitude * lerp(az, lerp(ay, across[0], across[1]), lerp(ay, across[2], across[3]));
                 }
             }
         }
     }
+}
+
+/// What `Perlin::add_to_volume` works out once per grid: the cube, the place in it and its
+/// smoothstep, along Z and along Y.
+#[derive(Default)]
+struct Along {
+    z: Vec<(i32, f32, f32)>,
+    y: Vec<(i32, f32, f32)>,
 }
 
 /// `SimplexNoise` (used by the End islands and biome temperature variation).
@@ -422,8 +436,9 @@ impl NoiseStack {
     }
 
     pub fn add_to_volume(&self, buf: &mut [f32], vol: &Volume, xz_scale: f64, y_scale: f64, amplitude: f32) {
+        let mut along = Along::default();
         for (n, f, a) in &self.layers {
-            n.add_to_volume(buf, vol, xz_scale * f, y_scale * f, amplitude * a);
+            n.add_to_volume(buf, vol, xz_scale * f, y_scale * f, amplitude * a, &mut along);
         }
     }
 }

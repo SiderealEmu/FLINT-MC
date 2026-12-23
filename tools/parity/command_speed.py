@@ -47,13 +47,18 @@ CASES = {
     'summon': (['summon marker 1 -60 1 {Tags:["speed_new"],data:{a:1}}', 'kill @e[tag=speed_new]'], 5),
     'summon_mob': (['summon pig 1 -60 1 {Tags:["speed_new"],NoAI:1b}', 'tp @e[tag=speed_new] 0 -200 0', 'kill @e[tag=speed_new]'], 2),
     'items': (['item replace block 5 -60 5 container.0 with diamond_sword[damage=5]', 'data get block 5 -60 5 Items[0].id', 'item replace block 5 -60 5 container.0 with air'], 10),
+    'loot_block': (['loot replace block 5 -60 5 container.0 2 mine 12 -60 12 diamond_pickaxe[enchantments={fortune:3}]',
+                    'loot replace block 5 -60 5 container.0 2 mine 13 -60 12 shears',
+                    'loot replace block 5 -60 5 container.0 2 mine 3 -61 3 wooden_shovel'], 10),
+    'loot_mob': (['loot replace block 5 -60 5 container.0 5 kill @e[tag=speed_two,limit=1]'], 10),
+    'loot_chest': (['loot replace block 5 -60 5 container.0 27 loot minecraft:chests/simple_dungeon'], 5),
     'predicate': (['execute as @e[type=pig,limit=20,predicate=speed:grounded] run scoreboard players add #p speed 1', 'execute if predicate speed:chance run scoreboard players add #p speed 1'], 5),
     'returns': (['execute if function speed:yes run scoreboard players add #r speed 1', 'execute store result score #r speed run function speed:seven'], 50),
 }
 
 SETUP = ['scoreboard objectives add speed dummy', 'scoreboard players set #a speed 0', 'scoreboard players set #b speed 0', 'scoreboard players set #c speed 7',
          'scoreboard players set #d speed 0', 'scoreboard players set #m speed 0', 'data merge storage speed:a {list:[{id:"y",n:1}],out:{}}',
-         'data merge storage speed:m {n:1,name:"#q"}', 'setblock 5 -60 5 chest', 'stopwatch create speed:w'] + \
+         'data merge storage speed:m {n:1,name:"#q"}', 'setblock 5 -60 5 chest', 'setblock 12 -60 12 diamond_ore', 'setblock 13 -60 12 oak_leaves[persistent=true]', 'stopwatch create speed:w'] + \
         [f'summon marker {x} -60 {z} {{Tags:["speed_m"],data:{{n:1}}}}' for x in range(0, 16) for z in range(0, 16)] + \
         [f'summon pig {x} -60 {z} {{NoAI:1b,Tags:["speed_p"],Silent:1b}}' for x in range(1, 16, 2) for z in range(1, 16, 2)] + \
         ['summon marker 3 -60 3 {Tags:["speed_m","speed_one"]}', 'summon pig 6 -60 6 {NoAI:1b,Tags:["speed_p","speed_two"],Silent:1b}']

@@ -34,7 +34,7 @@ impl JavaChunk {
     /// `keep_raw_below`: keep the raw bytes if shorter (the compression threshold).
     pub fn build(c: &Chunk, level: u32, keep_raw_below: usize) -> Self {
         let raw = java_tail(c);
-        let spliced = SplicedTail::new(&raw, chunk_level(level));
+        let spliced = SplicedTail::last(&raw, chunk_level(level));
         let kept = if raw.len() < keep_raw_below { raw.as_slice().to_vec() } else { Vec::new() };
         keep_buffer(raw);
         Self { raw: kept, spliced }
