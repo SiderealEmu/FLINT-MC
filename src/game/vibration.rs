@@ -248,13 +248,15 @@ pub struct Emit {
     pub chime: super::sim::Chime,
     /// The item being used last tick.
     pub using: Option<UseSeen>,
+    /// It was moved elsewhere or replaced as a whole, not used up (`Player::put_away`).
+    pub put_away: bool,
     /// Armour item ids last tick (feet, legs, chest, head); `None` until first looked at.
     pub armor: Option<[u16; 5]>,
 }
 
 impl Default for Emit {
     fn default() -> Emit {
-        Emit { move_dist: 0.0, next_step: 1.0, chime: Default::default(), using: None, armor: None }
+        Emit { move_dist: 0.0, next_step: 1.0, chime: Default::default(), using: None, put_away: false, armor: None }
     }
 }
 

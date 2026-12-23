@@ -25,6 +25,10 @@ The bytes on the wire are ordinary SCTP; only when what is sent has changed.
 - **`Stream::buffered_amount`** is what has not been sent yet, as WebRTC defines it. The original
   adds what is under way.
 
+- **A quiet line** says nothing about its speed: what was sent when there was little to send never
+  lowers the measured speed (`Path::limited`). Otherwise a lone message, acknowledged after 200 ms,
+  makes a good line look like one of a few hundred bytes a second.
+
 `tests/bad_lines.rs` sends 6 MB over simulated lines. Seconds, the original and this one:
 
 | line | original | here |

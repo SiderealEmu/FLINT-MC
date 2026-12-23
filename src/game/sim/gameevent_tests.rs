@@ -206,6 +206,21 @@ fn using_items_armour_and_gliding_are_heard() {
     s.players.get_mut(&id).unwrap().using = None;
     s.player_event_tick(id);
     assert_eq!(heard(&mut s, 8), GameEvent::ItemInteractFinish.frequency() as i32);
+    // One that a command replaces, and one that is used up.
+    for (replaced, freq) in [(true, GameEvent::ItemInteractFinish.frequency() as i32), (false, 0)] {
+        let p = s.players.get_mut(&id).unwrap();
+        p.inv.set(sel, stack("bow", 1));
+        p.using = Some(Using { hand: 0, start: 1, item: bow });
+        s.player_event_tick(id);
+        if replaced {
+            assert!(s.set_entity_slot(id, sel as i32, stack("stick", 1)));
+        } else {
+            s.players.get_mut(&id).unwrap().inv.set(sel, ItemStack::EMPTY);
+        }
+        s.players.get_mut(&id).unwrap().using = None;
+        s.player_event_tick(id);
+        assert_eq!(heard(&mut s, 8), freq, "{replaced}");
+    }
     // Eating.
     let sel = s.players[&id].inv.selected;
     let apple = stack("apple", 1);

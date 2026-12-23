@@ -305,6 +305,9 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   and are mended, beams in the way, players at the edge of the range, powers set by commands
 - [x] Mob spawners, trial spawners and vaults at random (`tools/parity/spawner_fuzz.py`): their
   settings, Bad Omen, keys, players at the edge of the range; what `/data get` shows of them
+- [x] Sculk at random (`tools/parity/sculk_fuzz.py`): sensors, shriekers and catalysts among wool, wires
+  and amethyst, with everything that makes a noise near them; on the way, boats and carts far from
+  everybody no longer vanish, and creative players reach as far as in vanilla
 - [x] Maps at random (`tools/parity/map_fuzz.py`): every block's colour, all five scales, water depths,
   two carriers, banners, item frames, markers, and maps of the Nether and the End
 - [x] A frozen game (`/tick freeze`): chunks still bring their mobs, and what carries a player moves
