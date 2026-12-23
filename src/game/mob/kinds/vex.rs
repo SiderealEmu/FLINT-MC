@@ -108,6 +108,7 @@ fn owner<'a>(m: &mut Mob, cx: &'a Cx) -> Option<&'a super::super::scene::Ent> {
 
 /// `VexChargeAttackGoal`: every so often, a dash at the target's eyes; a hit when the boxes
 /// meet.
+#[derive(Clone)]
 struct ChargeAttack;
 
 impl Goal for ChargeAttack {
@@ -152,6 +153,7 @@ impl Goal for ChargeAttack {
 
 /// `VexRandomMoveGoal`: off to an empty block within 7 blocks (5 up or down) of its bound
 /// spot, at a quarter speed.
+#[derive(Clone)]
 struct RandomMove;
 
 impl Goal for RandomMove {
@@ -183,6 +185,7 @@ impl Goal for RandomMove {
 }
 
 /// `VexCopyOwnerTargetGoal`: whatever its owner attacks.
+#[derive(Clone)]
 struct CopyOwnerTarget {
     base: TargetBase,
 }

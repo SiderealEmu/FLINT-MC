@@ -118,6 +118,8 @@ pub struct LiveChunk {
     inhabited: AtomicU64,
     /// What its blocks are to mobs that look for a way (`walks`), while some do.
     walks: RwLock<Option<Arc<walks::Walks>>>,
+    /// The number of its last change (`World::edits`).
+    edit: AtomicU64,
 }
 
 impl LiveChunk {
@@ -135,6 +137,7 @@ impl LiveChunk {
             wg_heights: Mutex::new([None, None]),
             sites: Default::default(),
             walks: RwLock::new(None),
+            edit: AtomicU64::new(0),
         }
     }
 
@@ -238,6 +241,8 @@ pub struct World {
     template_java: OnceLock<Arc<JavaChunk>>,
     template_bedrock: OnceLock<Arc<BedrockChunk>>,
     java_raw_below: usize,
+    /// How many changes chunks had, also by coming and going.
+    edits: AtomicU64,
     shards: Vec<RwLock<rustc_hash::FxHashMap<ChunkPos, Arc<LiveChunk>>>>,
     /// Chunks asked of the generator and not delivered yet (sharded like `shards`), with the
     /// time in seconds the game last asked for them itself (None: only for players to see).
@@ -304,10 +309,13 @@ pub struct Lids {
     boxes: RwLock<Vec<[[f64; 3]; 2]>>,
     /// Where they are, each with the block that holds things up as an open one does.
     open: RwLock<Vec<([i32; 3], u16)>>,
+    /// Goes up with every change.
+    pub version: AtomicU64,
 }
 
 impl Lids {
     pub fn set(&self, boxes: Vec<[[f64; 3]; 2]>, open: Vec<([i32; 3], u16)>) {
+        self.version.fetch_add(1, Ordering::Relaxed);
         self.any.store(!boxes.is_empty(), Ordering::Relaxed);
         *self.boxes.write() = boxes;
         *self.open.write() = open;
@@ -768,6 +776,7 @@ impl World {
             template_java: OnceLock::new(),
             template_bedrock: OnceLock::new(),
             java_raw_below: if java_threshold < 0 { usize::MAX } else { java_threshold as usize },
+            edits: AtomicU64::new(0),
             shards: (0..SHARDS).map(|_| RwLock::default()).collect(),
             pending: (0..SHARDS).map(|_| Mutex::new(Default::default())).collect(),
             views: Default::default(),
@@ -859,6 +868,7 @@ impl World {
             template_java: OnceLock::new(),
             template_bedrock: OnceLock::new(),
             java_raw_below: overworld.java_raw_below,
+            edits: AtomicU64::new(0),
             shards: (0..SHARDS).map(|_| RwLock::default()).collect(),
             pending: (0..SHARDS).map(|_| Mutex::new(Default::default())).collect(),
             views: Default::default(),
@@ -1121,6 +1131,7 @@ impl World {
             inhabited: AtomicU64::new(inhabited),
             generated: AtomicBool::new(generated),
             dirty: AtomicBool::new(dirty),
+            edit: AtomicU64::new(self.next_edit()),
             ..LiveChunk::new(chunk, self.now())
         });
         w.insert(pos, live.clone());
@@ -1784,8 +1795,29 @@ impl World {
         Some(prev)
     }
 
+    fn next_edit(&self) -> u64 {
+        self.edits.fetch_add(1, Ordering::AcqRel) + 1
+    }
+
+    /// The number of the last change to any chunk: a block, light, a biome, or that it came or
+    /// went.
+    #[inline]
+    pub fn edits(&self) -> u64 {
+        self.edits.load(Ordering::Acquire)
+    }
+
+    /// Whether a chunk is as it was at a change's number: not loaded then and now, or loaded and
+    /// not changed since.
+    pub fn same_since(&self, pos: ChunkPos, loaded: bool, edit: u64) -> bool {
+        match self.shards[pos.shard()].read().get(&pos) {
+            Some(l) => loaded && l.edit.load(Ordering::Acquire) <= edit,
+            None => !loaded,
+        }
+    }
+
     /// A chunk's contents changed: save it, rebuild its network encodings.
     fn changed(&self, l: &LiveChunk) {
+        l.edit.store(self.next_edit(), Ordering::Release);
         l.dirty.store(true, Ordering::Relaxed);
         l.generated.store(false, Ordering::Release);
         l.edits.fetch_add(1, Ordering::AcqRel);
@@ -2039,6 +2071,7 @@ impl World {
                 // Only drop it if nobody started using it again meanwhile.
                 if Arc::strong_count(&l) == 2 && !l.dirty.load(Ordering::Relaxed) && now.saturating_sub(l.last_used.load(Ordering::Relaxed)) >= idle_secs {
                     w.remove(&p);
+                    self.next_edit();
                     self.ticks.lock().unload_chunk(p);
                     n += 1;
                     if self.tickers.lock().remove(&p).is_some() {

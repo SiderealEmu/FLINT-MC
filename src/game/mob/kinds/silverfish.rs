@@ -64,6 +64,7 @@ fn friends(m: &mut Mob) -> &mut i32 {
 /// `SilverfishWakeUpFriendsGoal`: half a second after it was hurt, the infested blocks
 /// within 10 blocks (5 up and down) break open, nearest first; after each one there is an
 /// even chance that the rest stay hidden.
+#[derive(Clone)]
 struct WakeUpFriends;
 
 impl Goal for WakeUpFriends {
@@ -108,6 +109,7 @@ impl Goal for WakeUpFriends {
 
 /// `SilverfishMergeWithStoneGoal`: a random stroll that now and then ends in the stone
 /// beside the silverfish.
+#[derive(Clone)]
 struct MergeWithStone {
     stroll: RandomStroll,
     dir: usize,

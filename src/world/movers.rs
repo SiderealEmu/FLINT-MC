@@ -26,6 +26,8 @@ pub struct Mover {
 pub struct Movers {
     any: AtomicBool,
     all: RwLock<All>,
+    /// Goes up with every change.
+    pub version: AtomicU64,
 }
 
 #[derive(Default)]
@@ -42,6 +44,7 @@ fn section(p: [i32; 3]) -> [i32; 3] {
 
 impl Movers {
     pub fn put(&self, p: [i32; 3], m: Mover) {
+        self.version.fetch_add(1, Ordering::Relaxed);
         let mut all = self.all.write();
         let here = all.at.entry(section(p)).or_default();
         match here.iter_mut().find(|o| o.0 == p) {
@@ -53,6 +56,7 @@ impl Movers {
 
     pub fn remove(&self, p: [i32; 3]) {
         if self.any.load(Ordering::Relaxed) {
+            self.version.fetch_add(1, Ordering::Relaxed);
             let mut all = self.all.write();
             if let Some(here) = all.at.get_mut(&section(p)) {
                 here.retain(|o| o.0 != p);
@@ -67,6 +71,7 @@ impl Movers {
     /// `PistonMovingBlockEntity.NOCLIP`: something is being pushed this way, and what goes the
     /// same way does not stop it.
     pub fn push(&self, way: Option<u8>) {
+        self.version.fetch_add(1, Ordering::Relaxed);
         self.all.write().pushing = way;
     }
 

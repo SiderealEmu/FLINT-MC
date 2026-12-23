@@ -39,7 +39,7 @@ struct Suspect {
     anger: i32,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub struct Suspects {
     /// The most suspicious first: those it is angry at, then players, then by anger.
     here: Vec<Suspect>,
@@ -49,6 +49,10 @@ pub struct Suspects {
     /// `conversionDelay`: ticks (of this, one a second) until it looks for the ones away.
     look: i32,
 }
+
+crate::clone_fields!(Suspects {
+    here, away, highest, look,
+});
 
 impl Suspects {
     fn sort(&mut self) {

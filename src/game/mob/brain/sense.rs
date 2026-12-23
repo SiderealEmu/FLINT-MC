@@ -8,7 +8,7 @@ use crate::game::mob::scene::Ent;
 use crate::game::mob::{Cx, Mob, Rng};
 
 /// One kind of sensor (vanilla `Sensor.doTick` and `requires`).
-pub trait Sense: Send {
+pub trait Sense: Send + CopySense {
     fn requires(&self) -> &'static [Mem];
     fn scan_rate(&self) -> i32 {
         20
@@ -16,11 +16,48 @@ pub trait Sense: Send {
     fn sense(&mut self, m: &mut Mob, cx: &mut Cx);
 }
 
+/// Sensors are copied with their mob, as goals and tasks are.
+pub trait CopySense {
+    fn copied(&self) -> Box<dyn Sense>;
+    /// The same into one that is there already: as a rule of the same type, so that nothing has
+    /// to be allocated.
+    fn copy_to(&self, to: &mut Box<dyn Sense>);
+    fn any(&mut self) -> &mut dyn std::any::Any;
+}
+
+impl<S: Sense + Clone + 'static> CopySense for S {
+    fn copied(&self) -> Box<dyn Sense> {
+        Box::new(self.clone())
+    }
+    fn copy_to(&self, to: &mut Box<dyn Sense>) {
+        match (**to).any().downcast_mut::<S>() {
+            Some(to) => to.clone_from(self),
+            None => *to = self.copied(),
+        }
+    }
+    fn any(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+impl Clone for Box<dyn Sense> {
+    fn clone(&self) -> Self {
+        (**self).copied()
+    }
+    fn clone_from(&mut self, from: &Self) {
+        (**from).copy_to(self);
+    }
+}
+
 /// A sensor and its clock (vanilla `Sensor`).
 pub struct Sensor {
     sense: Box<dyn Sense>,
     time_to_tick: i64,
 }
+
+crate::clone_fields!(Sensor {
+    sense, time_to_tick,
+});
 
 impl Sensor {
     pub fn new(sense: Box<dyn Sense>) -> Sensor {
@@ -141,6 +178,7 @@ pub fn find_all(m: &mut Mob, cx: &Cx, mut filter: impl FnMut(&mut Mob, &Ent) -> 
 }
 
 /// `NearestLivingEntitySensor`: every living thing within follow range, nearest first.
+#[derive(Clone)]
 pub struct NearestLiving;
 
 impl Sense for NearestLiving {
@@ -167,6 +205,7 @@ pub fn living_near(m: &Mob, cx: &Cx) -> Vec<i32> {
 }
 
 /// `PlayerSensor`: the players within follow range, and the nearest it can see and attack.
+#[derive(Clone)]
 pub struct Players;
 
 impl Sense for Players {
@@ -199,6 +238,7 @@ impl Sense for Players {
 }
 
 /// `AdultSensor`: the nearest grown mob of the mob's own type that it sees.
+#[derive(Clone)]
 pub struct Adult;
 
 impl Sense for Adult {
@@ -216,6 +256,7 @@ impl Sense for Adult {
 }
 
 /// `AdultSensorAnyType`: the nearest grown animal of any friendly kind.
+#[derive(Clone)]
 pub struct AdultOfAnyType;
 
 impl Sense for AdultOfAnyType {
@@ -233,6 +274,7 @@ impl Sense for AdultOfAnyType {
 
 /// `HurtBySensor`: what hurt the mob in the last two seconds, and the living thing behind
 /// it for as long as that lives.
+#[derive(Clone)]
 pub struct HurtBy;
 
 impl Sense for HurtBy {
@@ -260,6 +302,7 @@ impl Sense for HurtBy {
 
 /// `NearestItemSensor`: the nearest dropped item in sight that the mob would pick up
 /// (within 32 blocks, 16 up or down).
+#[derive(Clone)]
 pub struct NearestItems;
 
 impl Sense for NearestItems {
@@ -269,7 +312,7 @@ impl Sense for NearestItems {
     fn sense(&mut self, m: &mut Mob, cx: &mut Cx) {
         let scene = cx.scene;
         let mut found = None;
-        if !scene.items.is_empty() {
+        if !scene.no_items() {
             let area = m.bb().inflate(32.0, 16.0, 32.0);
             let mut items: Vec<(f64, &crate::game::mob::scene::ItemEnt)> = scene.items_near(&area).map(|i| (m.dist_sqr(i.pos), i)).collect();
             items.sort_by(|a, b| a.0.total_cmp(&b.0));

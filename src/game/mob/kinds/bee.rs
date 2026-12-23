@@ -450,6 +450,7 @@ impl Behavior for Bee {
 }
 
 /// `BeeEnterHiveGoal`: next to its hive, and in it goes.
+#[derive(Clone)]
 struct EnterHive;
 
 impl Goal for EnterHive {
@@ -480,6 +481,7 @@ impl Goal for EnterHive {
 
 /// `ValidateHiveGoal` and `ValidateFlowerGoal`: every second or two, see whether the hive
 /// or the flower it remembers is still there.
+#[derive(Clone)]
 struct Validate {
     hive: bool,
     every: i64,
@@ -507,7 +509,7 @@ impl Goal for Validate {
 }
 
 /// `BeePollinateGoal`: hover over a flower for twenty seconds and leave with nectar.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Pollinate {
     successful: i32,
     last_sound: i32,
@@ -634,6 +636,7 @@ impl Goal for Pollinate {
 }
 
 /// `BeeLocateHiveGoal`: look for a hive with room within 20 blocks.
+#[derive(Clone)]
 struct LocateHive;
 
 impl Goal for LocateHive {
@@ -660,7 +663,7 @@ impl Goal for LocateHive {
 }
 
 /// `BeeGoToHiveGoal`.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct GoToHive {
     stuck: i32,
     last: Option<Path>,
@@ -744,6 +747,7 @@ impl Goal for GoToHive {
 
 /// `BeeGoToKnownFlowerGoal`: after half a minute without nectar, back to the flower it
 /// remembers.
+#[derive(Clone)]
 struct GoToFlower;
 
 impl Goal for GoToFlower {
@@ -782,6 +786,7 @@ impl Goal for GoToFlower {
 }
 
 /// `BeeGrowCropGoal`: pollen falls on the crops it flies over.
+#[derive(Clone)]
 struct GrowCrop;
 
 impl Goal for GrowCrop {
@@ -807,6 +812,7 @@ impl Goal for GrowCrop {
 }
 
 /// `BeeWanderGoal`.
+#[derive(Clone)]
 struct Wander;
 
 impl Goal for Wander {
@@ -842,6 +848,7 @@ impl Goal for Wander {
 
 /// `BeeHurtByOtherGoal`: only while angry, and calling the bees around it when it sees who
 /// it was.
+#[derive(Clone)]
 struct BeeHurtBy(HurtByTarget);
 
 impl Goal for BeeHurtBy {
@@ -866,6 +873,7 @@ impl Goal for BeeHurtBy {
 }
 
 /// `BeeBecomeAngryTargetGoal`.
+#[derive(Clone)]
 struct BecomeAngry(NearestAttackableTarget);
 
 impl Goal for BecomeAngry {

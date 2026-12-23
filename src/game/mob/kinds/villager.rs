@@ -265,7 +265,7 @@ enum Pending {
 
 /// What a villager keeps besides its synced data. A wandering trader keeps one too (its
 /// offers and trading player, and the two fields of its own at the end).
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct State {
     /// The save keys nothing reads yet (gossip).
     pub kept: Compound,
@@ -300,6 +300,11 @@ pub struct State {
     /// read it every tick).
     pub hated: Vec<uuid::Uuid>,
 }
+
+crate::clone_fields!(State {
+    kept, offers, last_restock, restocks_today, last_restock_day, owed_demand, trading, last_traded, last_gossip_decay, last_gossip, xp, food,
+    inventory, last_schedule, pending, despawn_delay, wander_target, hated,
+});
 
 impl Default for State {
     fn default() -> State {

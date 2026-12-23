@@ -4,6 +4,7 @@
 //! damage) is hurt for 6 and thrown back. It speeds up while it has a target and tramples
 //! leaves it walks into (when mobs may change the world), jumping over anything else.
 
+use crate::game::mob::scene::Kinds;
 use super::super::goals::basic::{Float, LookAtPlayer, LookTarget, RandomStroll};
 use super::super::goals::combat::MeleeAttack;
 use super::super::goals::target::{HurtByTarget, NearestAttackableTarget};
@@ -140,8 +141,8 @@ impl Behavior for Ravager {
         m.ai.goals.add(10, LookAtPlayer::new(LookTarget::Base(base::MOB), 8.0));
         m.ai.targets.add(2, HurtByTarget::new().ignoring(raider_type).alert_others());
         m.ai.targets.add(3, NearestAttackableTarget::players(true));
-        m.ai.targets.add(4, NearestAttackableTarget::of(villager, true).selector(grown));
-        m.ai.targets.add(4, NearestAttackableTarget::of(iron_golem, true));
+        m.ai.targets.add(4, NearestAttackableTarget::of(villager, true).only(Kinds::Is(base::ABSTRACTVILLAGER)).selector(grown));
+        m.ai.targets.add(4, NearestAttackableTarget::of(iron_golem, true).only(Kinds::One(ty::IRON_GOLEM)));
     }
     fn finalize_spawn(&self, m: &mut Mob, cx: &mut Cx, group: &mut Group) {
         raider::finalize(m, m.spawn_reason);
