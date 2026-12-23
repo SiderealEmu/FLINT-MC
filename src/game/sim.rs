@@ -1073,7 +1073,7 @@ impl Sim {
             }
         }
         if !moved.is_empty() || !java.is_empty() {
-            self.broadcast(Event::Moves { moved, java, wire: Default::default() });
+            self.broadcast(Event::Moves { moved, java, wire: Default::default(), bedrock: Default::default() });
         }
     }
 

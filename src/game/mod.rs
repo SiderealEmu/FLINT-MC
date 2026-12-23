@@ -435,8 +435,9 @@ pub enum Event {
     /// Players that moved this tick (Bedrock viewers), and what Java viewers are sent about
     /// players this tick (`mob::track::PlayerTracker`: moves relative to a shared base).
     /// `wire` is the Java packets for `java`, made once by the first Java connection and
-    /// copied by the rest (every viewer is sent the same bytes).
-    Moves { moved: Vec<MoveUpdate>, java: Vec<mob::track::MobUpdate>, wire: std::sync::OnceLock<Wire> },
+    /// copied by the rest (every viewer is sent the same bytes). `bedrock` is the Bedrock
+    /// packets for `moved`, made by the first Bedrock connection.
+    Moves { moved: Vec<MoveUpdate>, java: Vec<mob::track::MobUpdate>, wire: std::sync::OnceLock<Wire>, bedrock: std::sync::OnceLock<crate::net::pieces::Pieces> },
     /// A chat line, already formatted as plain text.
     Chat(Arc<str>),
     /// `layer`: the spot held water before or holds it now inside another block, so a
