@@ -343,10 +343,10 @@ impl World {
                 f.sent.store(self.now(), Ordering::Relaxed);
                 let chunk = f.chunk.glance();
                 if java && f.java.read().is_none() {
-                    *f.java.write() = Some(Arc::new(JavaChunk::build(&chunk, self.compression_level, self.java_raw_below)));
+                    *f.java.write() = Some(Arc::new(JavaChunk::build(&chunk, self.compression_level, true, self.java_raw_below)));
                 }
                 if bedrock && f.bedrock.read().is_none() {
-                    *f.bedrock.write() = Some(Arc::new(BedrockChunk::build(&chunk, self.compression_level, pos)));
+                    *f.bedrock.write() = Some(Arc::new(BedrockChunk::build(&chunk, self.compression_level, true, pos)));
                 }
                 // Nothing else reads it but the makers of the chunks beside it, once.
                 drop(chunk);
@@ -469,7 +469,7 @@ mod tests {
         assert_eq!(from_disk.chunk.glance().heightmaps, real.heightmaps);
         assert!((base..base + 60).all(|y| from_disk.chunk.glance().at(0, y, 0) == gold), "the tower from afar");
         // Of what is under the ground, only as much as can be seen: a fraction of the packet.
-        let (seen, whole) = (w.bedrock_far_ready(center).unwrap(), BedrockChunk::build(&real, 1, center));
+        let (seen, whole) = (w.bedrock_far_ready(center).unwrap(), BedrockChunk::build(&real, 1, true, center));
         let bytes = |b: &BedrockChunk| b.spliced.deflated.len();
         eprintln!("a saved chunk: {} bytes from afar, {} in full", bytes(&seen), bytes(&whole));
         assert!(bytes(&seen) * 2 < bytes(&whole), "{} bytes from afar, {} in full", bytes(&seen), bytes(&whole));

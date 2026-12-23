@@ -3,7 +3,8 @@
 //!
 //! `cargo test --release chunk_wire_bench -- --ignored --nocapture`
 //! FLINT_WIRE_R: view radius (default 8), FLINT_WIRE_SEEDS (default "12345,777"),
-//! FLINT_WIRE_LEVEL: compression level (default 4), FLINT_WIRE_DUMP: a folder to write the
+//! FLINT_WIRE_LEVEL: compression level (default 4), FLINT_WIRE_QUICK: compress with zlib, as
+//! land is that goes to a player or two, FLINT_WIRE_DUMP: a folder to write the
 //! uncompressed packets to.
 
 use super::ChunkPos;
@@ -13,6 +14,7 @@ use super::encode::{BedrockChunk, JavaChunk, bedrock_tail, java_tail};
 use super::pipeline::{Host, Pipeline};
 use super::worldgen::biome::{self, Source};
 use super::worldgen::terrain::Generator;
+use crate::net::deflate::inflate;
 use parking_lot::Mutex;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -55,11 +57,19 @@ fn chunk_wire_bench() {
     let var = |k: &str, d: &str| std::env::var(k).unwrap_or(d.into());
     let radius: i32 = var("FLINT_WIRE_R", "8").parse().unwrap();
     let level: u32 = var("FLINT_WIRE_LEVEL", "4").parse().unwrap();
+    let well = std::env::var("FLINT_WIRE_QUICK").is_err();
     let dump = std::env::var("FLINT_WIRE_DUMP").ok();
     for dim in ["overworld", "nether", "end"] {
         for seed in var("FLINT_WIRE_SEEDS", "12345,777").split(',').map(|s| s.parse::<i64>().unwrap()) {
             let chunks = view(dim, seed, radius);
             let n = chunks.len();
+            for (&(x, z), c) in &chunks {
+                let (java, bedrock) = (JavaChunk::build(c, level, well, 0).spliced, BedrockChunk::build(c, level, well, ChunkPos { x, z }).spliced);
+                for (made, tail) in [(java, java_tail(c)), (bedrock, bedrock_tail(c, ChunkPos { x, z }).1)] {
+                    let mut read = Vec::new();
+                    assert!(inflate(false, &made.deflated, &mut read, usize::MAX) && read == tail, "{x} {z}");
+                }
+            }
             for java in [true, false] {
                 let (mut raw, mut wire) = (0, 0);
                 let mut best = Duration::MAX;
@@ -68,11 +78,11 @@ fn chunk_wire_bench() {
                     (raw, wire) = chunks.iter().fold((0, 0), |(raw, wire), (&(x, z), c)| {
                         let (r, s) = match java {
                             true => {
-                                let j = JavaChunk::build(c, level, 0);
+                                let j = JavaChunk::build(c, level, well, 0);
                                 (j.spliced.len, j.spliced.deflated.len())
                             }
                             false => {
-                                let b = BedrockChunk::build(c, level, ChunkPos { x, z });
+                                let b = BedrockChunk::build(c, level, well, ChunkPos { x, z });
                                 (b.raw_len, b.spliced.deflated.len())
                             }
                         };
