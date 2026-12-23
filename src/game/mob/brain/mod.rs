@@ -664,4 +664,22 @@ mod tests {
         assert_eq!(back.ttl(Mem::AngryAt), memory::NEVER);
         assert!(!back.has(Mem::AttackTarget), "entities are not saved");
     }
+
+    /// Typed data (`/summon allay ~ ~ ~ {Brain:..}`): names without a namespace, any kind of number,
+    /// and what is not what a memory holds is left out.
+    #[test]
+    fn typed_memories_are_read_like_vanilla_does() {
+        let all = [Mem::LikedPlayer, Mem::LikedNoteblock, Mem::LikedNoteblockCooldownTicks, Mem::LastSlept, Mem::IsPanicking, Mem::HuntedRecently, Mem::IsPregnant, Mem::SnifferExploredPositions, Mem::RamCooldownTicks];
+        let mut m = mind(&all);
+        let typed = "{memories:{liked_player:{value:[1,2,3.0,4]},liked_noteblock:{value:{dimension:overworld,pos:[I;1,2,3]},ttl:12.9},liked_noteblock_cooldown_ticks:{value:600.7d},last_slept:{value:5},\
+            is_panicking:{value:256},hunted_recently:{value:3b,ttl:no},is_pregnant:{value:1},sniffer_explored_positions:{value:[{dimension:the_end,pos:[1,2,3]},7]},'minecraft:ram_cooldown_ticks':{value:'x'}}}";
+        let Ok(crate::nbt::Tag::Compound(c)) = crate::command::snbt::parse_str(typed) else { panic!("{typed}") };
+        m.load(&c);
+        assert_eq!(m.uuid(Mem::LikedPlayer), Some(uuid::Uuid::from_u128(1 << 96 | 2 << 64 | 3 << 32 | 4)));
+        assert_eq!(m.global(Mem::LikedNoteblock).map(|(d, p)| (d.to_string(), p)), Some(("minecraft:overworld".to_string(), [1, 2, 3])));
+        assert_eq!((m.ttl(Mem::LikedNoteblock), m.ttl(Mem::HuntedRecently)), (12, memory::NEVER));
+        assert_eq!((m.int(Mem::LikedNoteblockCooldownTicks), m.long(Mem::LastSlept)), (Some(600), Some(5)));
+        assert_eq!((m.bool(Mem::IsPanicking), m.bool(Mem::HuntedRecently)), (Some(false), Some(true)));
+        assert!(!m.has(Mem::IsPregnant) && !m.has(Mem::RamCooldownTicks) && m.has(Mem::SnifferExploredPositions));
+    }
 }

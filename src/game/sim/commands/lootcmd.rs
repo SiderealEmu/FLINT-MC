@@ -214,7 +214,7 @@ impl Sim {
         let origin = [x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5];
         let at = LootCtx { origin: Some(origin), block: Some((state, pos)), tool: Some(tool), ..self.command_loot(src) };
         let drops = self.with_loot(at, |ctx| loot::roll(table, &loot::Ctx { keep_empty: true, ..ctx.clone() }));
-        Ok((drops, Some(format!("minecraft:{table}"))))
+        Ok((drops, (!src.silent).then(|| format!("minecraft:{table}"))))
     }
 
     /// Vanilla `distributeToContainer`: into the first empty slot, merging into matching

@@ -549,8 +549,17 @@ pub fn ints(t: &Tag, n: usize) -> Read {
 
 /// So many floats (`VECTOR3F` and the like).
 pub fn floats(t: &Tag, n: usize) -> Read<Vec<f32>> {
-    list(&C::Float, t, 0, usize::MAX).then(|l| {
-        let v: Vec<f32> = l.as_list().unwrap_or_default().iter().filter_map(|t| float(t).val).collect();
+    so_many(&C::Float, t, n, |t| float(t).val)
+}
+
+/// So many doubles (`Vec3.CODEC`).
+pub fn doubles(t: &Tag, n: usize) -> Read<Vec<f64>> {
+    so_many(&C::Double, t, n, Tag::as_f64)
+}
+
+fn so_many<T: Clone>(of: &C, t: &Tag, n: usize, value: impl Fn(&Tag) -> Option<T>) -> Read<Vec<T>> {
+    list(of, t, 0, usize::MAX).then(|l| {
+        let v: Vec<T> = l.as_list().unwrap_or_default().iter().filter_map(value).collect();
         match v.len().cmp(&n) {
             std::cmp::Ordering::Equal => Read::ok(v),
             std::cmp::Ordering::Less => Read::fail(format!("Input is not a list of {n} elements")),

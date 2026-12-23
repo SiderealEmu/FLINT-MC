@@ -528,7 +528,7 @@ impl Behavior for Enderman {
         }
     }
     fn load(&self, m: &mut Mob, c: &Compound) {
-        let held = c.get("carriedBlockState").and_then(crate::world::chunk::palette_entry).unwrap_or(0);
+        let held = c.get("carriedBlockState").and_then(crate::world::chunk::state_of).unwrap_or(0);
         set_carried(m, held);
     }
 }

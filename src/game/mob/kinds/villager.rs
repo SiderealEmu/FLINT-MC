@@ -880,6 +880,16 @@ pub fn add(inv: &mut [ItemStack], mut item: ItemStack) -> ItemStack {
     item
 }
 
+/// `SimpleContainer.fromItemList`: emptied, then each stack added (so stacks merge).
+pub fn fill(inv: &mut [ItemStack], list: &[Tag]) {
+    inv.fill(ItemStack::EMPTY);
+    for t in list {
+        if let Tag::Compound(i) = t {
+            add(inv, ItemStack::from_nbt(i));
+        }
+    }
+}
+
 // ----- schedule -----
 
 /// `Brain.updateActivityFromSchedule`: at most once a second, take the activity of the
@@ -1147,13 +1157,7 @@ impl Behavior for Villager {
         s.xp = c.int("Xp").unwrap_or(0) as i32;
         s.food = c.byte("FoodLevel").unwrap_or(0) as i32;
         if let Some(list) = c.list("Inventory") {
-            // `fromItemList`: emptied, then each stack added (so stacks merge).
-            s.inventory = Default::default();
-            for t in list {
-                if let Some(item) = t.as_compound().map(ItemStack::from_nbt) {
-                    add(&mut s.inventory, item);
-                }
-            }
+            fill(&mut s.inventory, list);
         }
         refresh_hated(m);
         // `readAdditionalSaveData` ends with `refreshBrain`: the brain fits the profession

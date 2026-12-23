@@ -1,0 +1,14 @@
+[package]
+name = "wagon"
+version = "0.1.0"
+edition = "2024"
+description = "Freight wagons that hoppers load and unload, and that stop when their target is hit"
+authors = ["SiderealEmu"]
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+flint-plugin = { path = "../.." }

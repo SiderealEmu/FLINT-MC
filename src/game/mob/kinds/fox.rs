@@ -884,10 +884,13 @@ impl EatBerries {
         let p = self.base.pos;
         let r = registry();
         let s = cx.view.block(p[0], p[1], p[2]);
-        if !cx.mob_griefing || !berries(m, cx, p) {
+        // (A sweet berry bush is not asked whether it is ripe: a fox often picks one twice, on the
+        // tick between two looks at whether it goes on.)
+        let bush = r.block_of(s).name == "sweet_berry_bush";
+        if !cx.mob_griefing || !bush && !berries(m, cx, p) {
             return;
         }
-        if r.block_of(s).name != "sweet_berry_bush" {
+        if !bush {
             cx.push(Action::PickBerries { pos: p, by: m.id });
             return;
         }

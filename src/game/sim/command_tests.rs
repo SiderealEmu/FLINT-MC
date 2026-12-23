@@ -130,17 +130,39 @@ fn item_commands_leave_the_chest_as_it_is_saved() {
     let mut s = sim("command-chest");
     cmd(&mut s, "setblock 3 -60 3 chest");
     cmd(&mut s, "item replace block 3 -60 3 container.4 with diamond 7");
-    let saved = |s: &Sim| s.world.block_entity(3, -60, 3).and_then(|c| c.list("Items").map(|l| l.len()));
-    assert_eq!(saved(&s), Some(1), "written back at once");
+    let count = |c: Option<crate::nbt::Compound>| c.and_then(|c| c.list("Items").map(|l| l.len()));
+    assert_eq!(count(s.block_entity_view([3, -60, 3])), Some(1), "seen at once");
+    assert_eq!(cmd(&mut s, "execute if blocks 3 -60 3 3 -60 3 3 -60 3 all"), "Test passed. Count: 1");
+    cmd(&mut s, "setblock 4 -60 3 chest");
+    assert_eq!(cmd(&mut s, "execute if blocks 3 -60 3 3 -60 3 4 -60 3 all"), "Test failed", "one is empty");
     cmd(&mut s, "data modify block 3 -60 3 Items[0].count set value 9");
     assert_eq!(cmd(&mut s, "execute if items block 3 -60 3 container.4 diamond"), "Test passed. Count: 9");
     cmd(&mut s, "setblock 3 -60 3 air");
     cmd(&mut s, "setblock 3 -60 3 barrel");
     assert_eq!(cmd(&mut s, "execute if items block 3 -60 3 container.* *"), "Test failed", "a new block is a new container");
+    cmd(&mut s, "item replace block 3 -60 3 container.2 with diamond 3");
     for _ in 0..400 {
         s.run_tick();
     }
-    assert!(s.containers.is_empty(), "and it is let go after a while");
+    assert!(s.containers.is_empty(), "it is let go after a while");
+    assert_eq!(count(s.world.block_entity(3, -60, 3)), Some(1), "and was written back");
+}
+
+/// What a function makes and kills again, over and over, is not found any more.
+#[test]
+fn the_killed_are_gone_from_their_tags() {
+    let mut s = sim("command-killed-tags");
+    for i in 0..60 {
+        cmd(&mut s, "summon marker 1 -60 1 {Tags:[\"new\"]}");
+        assert_eq!(cmd(&mut s, "execute if entity @e[tag=new]"), "Test passed. Count: 1", "round {i}");
+        if i % 7 == 0 {
+            cmd(&mut s, "summon pig 1 -60 1 {Tags:[\"new\",\"old\"],NoAI:1b}");
+            cmd(&mut s, "tag @e[type=pig] remove new");
+        }
+        assert_eq!(cmd(&mut s, "kill @e[tag=new]"), "Killed Marker");
+        assert_eq!(cmd(&mut s, "execute if entity @e[tag=new]"), "Test failed");
+        assert_eq!(cmd(&mut s, "execute if entity @e[tag=old]"), format!("Test passed. Count: {}", i / 7 + 1));
+    }
 }
 
 #[test]

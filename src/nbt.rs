@@ -44,8 +44,19 @@ impl PartialEq for Tag {
 
 /// Insertion-ordered compound; chunk compounds are small enough that a linear scan is
 /// faster than hashing.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default)]
 pub struct Compound(pub Vec<(String, Tag)>);
+
+/// The same entries, in whatever order they stand.
+impl PartialEq for Compound {
+    fn eq(&self, other: &Compound) -> bool {
+        self.0.len() == other.0.len()
+            && self.0.iter().enumerate().all(|(i, (k, v))| {
+                let (name, there) = &other.0[i];
+                if name == k { v == there } else { other.get(k) == Some(v) }
+            })
+    }
+}
 
 #[derive(Debug)]
 pub struct NbtError(pub &'static str);
@@ -683,6 +694,15 @@ fn encode_mutf8(s: &str) -> std::borrow::Cow<'_, [u8]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_order_of_entries_makes_no_difference() {
+        let of = |l: &[(&str, i32)]| Compound(l.iter().map(|(k, v)| ((*k).into(), Tag::Int(*v))).collect());
+        assert_eq!(of(&[("a", 1), ("b", 2), ("c", 3)]), of(&[("c", 3), ("b", 2), ("a", 1)]));
+        assert_ne!(of(&[("a", 1), ("b", 2)]), of(&[("b", 1), ("a", 2)]));
+        assert_ne!(of(&[("a", 1), ("b", 2)]), of(&[("a", 1), ("c", 2)]));
+        assert_ne!(of(&[("a", 1), ("b", 2)]), of(&[("a", 1)]));
+    }
 
     #[test]
     fn a_list_of_several_kinds_is_written_as_compounds() {

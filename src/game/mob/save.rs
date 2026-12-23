@@ -367,17 +367,13 @@ pub fn read(c: &Compound, id: i32) -> Option<Mob> {
 pub fn keep_unread(old: &Mob, c: &mut Compound) {
     use super::types_gen::id;
     if old.t.has(MobType::LIVING) {
-        // `AttributeMap.apply`: the ones it says nothing about stay.
-        let given = c.list("attributes").unwrap_or(&[]);
-        fn name(t: &Tag) -> Option<&str> {
-            t.as_compound()?.str("id").map(|id| id.strip_prefix("minecraft:").unwrap_or(id))
-        }
-        if let Tag::List(_, has) = old.attrs.to_nbt(old.t, |_| None) {
-            let mut all: Vec<Tag> = has.into_iter().filter(|a| !given.iter().any(|g| name(g) == name(a))).collect();
-            if !all.is_empty() {
-                all.extend_from_slice(given);
-                c.insert("attributes", Tag::List(10, all));
-            }
+        // `AttributeMap.apply`: attributes and modifiers it says nothing about stay.
+        let mut all = old.attrs.clone();
+        all.load_nbt(c.list("attributes").unwrap_or(&[]));
+        c.insert("attributes", all.to_nbt(old.t, |_| None));
+        // (Of one that can be read, only the memories it names are left.)
+        if c.compound("Brain").and_then(|b| b.compound("memories")).is_none() {
+            c.insert("Brain", Tag::Compound(old.ai.mind.save()));
         }
     }
     let number = |c: &Compound, k: &str| c.long(k).is_some();
@@ -387,6 +383,7 @@ pub fn keep_unread(old: &Mob, c: &mut Compound) {
         id::ENDER_DRAGON => ("DragonPhase", number(c, "DragonPhase")),
         id::CREAKING => ("home_pos", c.ints::<3>("home_pos").is_some()),
         id::ARMOR_STAND => ("Pose", c.compound("Pose").is_some()),
+        id::TEXT_DISPLAY => ("text", c.get("text").is_some_and(|t| crate::game::component_format::text(t).val.is_some())),
         id::MANNEQUIN => ("profile", c.get("profile").and_then(super::decor::mannequin::read_profile).is_some()),
         id::VILLAGER | id::PILLAGER | id::PIGLIN | id::ALLAY => ("Inventory", c.list("Inventory").is_some()),
         _ => return,

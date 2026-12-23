@@ -185,6 +185,8 @@ impl Sim {
             mob::leash::attach(m, l);
         }
         m.removed = false;
+        // (Who has its tags may have forgotten it meanwhile.)
+        m.tags.names_mut();
         m.stays_until = now + KEPT;
         if m.dead || m.health <= 0.0 {
             self.with_mob(from, |m, cx| mob::combat::falls_dead(m, cx));

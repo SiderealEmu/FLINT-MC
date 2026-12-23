@@ -93,6 +93,8 @@ pub struct Proj {
     pub in_ground_time: i32,
     /// The block it stuck in (`lastState`).
     pub last_state: Option<u16>,
+    /// The moving structure it stuck in instead, which takes it along.
+    pub stuck: Option<Stuck>,
     pub life: i32,
     pub shake: i32,
     pub base_damage: f64,
@@ -142,6 +144,19 @@ pub struct Proj {
     /// shatters).
     pub signal: Option<[f64; 3]>,
     pub survive: bool,
+}
+
+/// Where an arrow or a trident sticks in a moving structure.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Stuck {
+    pub structure: i32,
+    /// The block it hit, by its place in the structure.
+    pub at: [i32; 3],
+    /// Where it is and which way it points, in the structure as it was before any turn.
+    pub pos: [f64; 3],
+    pub points: [f64; 3],
+    /// Where that was in the world last: who moves it elsewhere pulls it out.
+    pub was: [f64; 3],
 }
 
 /// A shulker bullet's own state (the fields of `ShulkerBullet`).
@@ -998,7 +1013,7 @@ impl Behavior for ProjectileBehavior {
                 set_crit(m, flag("crit"));
                 set_pierce_level(m, c.byte("PierceLevel").unwrap_or(0) as u8);
                 set_in_ground(m, flag("inGround"));
-                let last = c.get("inBlockState").and_then(crate::world::chunk::palette_entry);
+                let last = c.get("inBlockState").and_then(crate::world::chunk::state_of);
                 let p = proj_mut(m).unwrap();
                 p.life = c.short("life").unwrap_or(0) as i32;
                 p.last_state = last;
