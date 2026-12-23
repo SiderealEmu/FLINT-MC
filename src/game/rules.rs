@@ -110,9 +110,19 @@ pub fn find(name: &str) -> Option<usize> {
 }
 
 impl Rules {
+    /// As they are where nobody has changed any, and kept nowhere.
+    pub fn plain() -> Rules {
+        Rules { values: RULES.iter().map(|r| r.2).collect(), path: PathBuf::new(), extra: Compound::new(), dirty: false, features: Features::VANILLA }
+    }
+
+    /// Take the values of others.
+    pub fn follow(&mut self, others: &Rules) {
+        self.values.clone_from(&others.values);
+        self.features = others.features;
+    }
+
     pub fn load(dir: &Path) -> Rules {
-        let path = dir.join("data/minecraft/game_rules.dat");
-        let mut r = Rules { values: RULES.iter().map(|r| r.2).collect(), path, extra: Compound::new(), dirty: false, features: Features::VANILLA };
+        let mut r = Rules { path: dir.join("data/minecraft/game_rules.dat"), ..Rules::plain() };
         if let Ok(root) = crate::world::read_gzip_nbt(&r.path) {
             if let Some(data) = root.compound("data") {
                 for (k, v) in data.0.iter() {

@@ -2365,7 +2365,7 @@ impl Sim {
 
     /// `TestBlock.ownSignal`: a powered start block gives 15 on every side.
     pub(in crate::game::sim) fn test_block_signal(&self, state: u16, p: P) -> i32 {
-        if kind::block(state) != test_block_index() || registry().prop(state, "mode") != Some("start") {
+        if kind::block(state) != test_block_index() || registry().prop(state, "mode") != Some("start") || self.beyond_thought() {
             return 0;
         }
         if self.test_block_live(p).powered { 15 } else { 0 }
