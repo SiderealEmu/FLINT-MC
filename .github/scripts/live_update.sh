@@ -20,7 +20,8 @@ watch = true
 binary = "next/$1"
 END
 ../target/release/$1 flint.toml > flint.log 2>&1 &
-for i in $(seq 1 50); do grep -q "Flint ready" flint.log && break; sleep 0.2; done
+# (A first start reads files from Mojang, which takes 7 seconds and more on the Macs.)
+for i in $(seq 1 600); do grep -q "Flint ready" flint.log || ! kill -0 $! 2>/dev/null && break; sleep 0.2; done
 ../tools/bench/target/release/flint-bench 127.0.0.1:25580 3 40 walk 50 > result.json &
 BOTS=$!
 sleep 6

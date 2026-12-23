@@ -646,7 +646,7 @@ impl Runtime {
         let took = ready.took + started.elapsed();
         drop(ready);
         // Compiling is a burst of allocation; give it back.
-        crate::release_free_memory();
+        crate::memory::release();
         log::info!("Loaded {} plugin(s) in {:.0} ms", rt.start.len(), took.as_secs_f64() * 1000.0);
         if !s.network.is_empty() {
             log::info!("Plugins allowed to send web requests ([plugins.network]): {}", s.network.plugins().join(", "));
