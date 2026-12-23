@@ -847,7 +847,8 @@ impl Pipeline {
         });
         g.plan_q.retain(|(p, _)| keep(*p));
         // Steps that were waiting for a chunk that is gone now: ask again.
-        let again: Vec<(ChunkPos, u64)> = g.wanted.iter().map(|(p, prio)| (*p, *prio)).filter(|(p, _)| !g.plan_q.iter().any(|(q, _)| q == p)).collect();
+        let planned: HashSet<ChunkPos> = g.plan_q.iter().map(|e| e.0).collect();
+        let again: Vec<(ChunkPos, u64)> = g.wanted.iter().map(|(p, prio)| (*p, *prio)).filter(|(p, _)| !planned.contains(p)).collect();
         g.plan_q.extend(again);
         drop(busy);
         self.work.notify_all();
