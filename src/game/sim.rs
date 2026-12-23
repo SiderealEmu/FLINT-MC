@@ -262,8 +262,11 @@ mod plants_tests;
 mod growth_tests;
 mod plugin_care;
 mod plugin_doings;
+mod plugin_drops;
 #[cfg(test)]
 mod plugin_doings_tests;
+#[cfg(test)]
+mod plugin_drop_tests;
 mod plugin_items;
 mod plugin_machines;
 mod plugin_mirages;
@@ -3657,9 +3660,12 @@ impl Sim {
         // still stand.
         let tall_plant = matches!(items::block_extra(block).class, "DoublePlantBlock" | "TallFlowerBlock" | "SmallDripleafBlock" | "TallSeagrassBlock" | "PitcherCropBlock");
         if tall_plant && survival {
-            for d in self.block_loot(state, [x, y, z], Some(id), tool.clone(), None, None) {
+            let items = self.block_loot(state, [x, y, z], Some(id), tool.clone(), None, None);
+            let (items, xp) = self.plugin_block_drops(Some(id), [x, y, z], state, items, 0, true);
+            for d in items {
                 self.pop_resource(x, y, z, d);
             }
+            self.pop_experience([x, y, z], xp);
         }
         // The other half of a door, bed or tall plant breaks by itself once this one is gone,
         // with its own loot. Where nothing may drop, the half that has the loot goes first
@@ -3717,13 +3723,17 @@ impl Sim {
                 self.spill_block_entity([x, y, z], state, be);
             }
         }
+        if survival && !harvest && changed && !tall_plant {
+            // (Plugins may have it drop something after all.)
+            let (items, xp) = self.plugin_block_drops(Some(id), [x, y, z], state, Vec::new(), 0, true);
+            for d in items {
+                self.pop_resource(x, y, z, d);
+            }
+            self.pop_experience([x, y, z], xp);
+        }
         if survival && harvest && changed {
             // The player is the loot's "this" entity (chorus flowers and snow check for one).
-            if !tall_plant {
-                for d in self.block_loot(state, [x, y, z], Some(id), tool.clone(), None, Some(be.clone())) {
-                    self.pop_resource(x, y, z, d);
-                }
-            }
+            let items = if tall_plant { Vec::new() } else { self.block_loot(state, [x, y, z], Some(id), tool.clone(), None, Some(be.clone())) };
             // `EnchantmentHelper.processBlockExperience`: Silk Touch leaves none (a spawner's
             // is not asked about).
             let mut xp = ore_xp(reg.block_of(state).name);
@@ -3731,10 +3741,11 @@ impl Sim {
                 let kept = if tool.enchantment("silk_touch") > 0 { 0 } else { xp };
                 xp = enchant_fx::of_item(super::enchant_fx::What::BlockXp, &tool, &tool, xp as f32, &mut fastrand::f32).map_or(kept, |v| v as i32);
             }
-            // `Block.popExperience` follows the same rule as the drops.
-            if xp > 0 && self.rules.bool("block_drops") {
-                self.award_xp([x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5], xp);
+            let (items, xp) = if tall_plant { (items, xp) } else { self.plugin_block_drops(Some(id), [x, y, z], state, items, xp, true) };
+            for d in items {
+                self.pop_resource(x, y, z, d);
             }
+            self.pop_experience([x, y, z], xp);
             // `spawnAfterBreak` (silverfish leave infested blocks).
             self.infested_broken([x, y, z], state, Some(&tool));
             // `Block.playerDestroy` overrides.
@@ -4164,7 +4175,10 @@ impl Sim {
             // sturdy face. Creative players keep their bone meal.
             let at = [x, y, z];
             let front = update::rel(at, face);
-            let used = if self.grow_crop(at) {
+            self.plugins.gardener = Some(id);
+            let grown = self.grow_crop(at);
+            self.plugins.gardener = None;
+            let used = if grown {
                 self.bonemeal_particles(at);
                 true
             } else if crate::data::behavior::sturdy(clicked, face, crate::data::behavior::Support::Full) && self.grow_water_plant(front, Some(face)) {
@@ -4839,31 +4853,7 @@ impl Sim {
         let at = p.died_here();
         p.send(Event::YouDied { message: Arc::new(message.clone()), at });
         self.player_loot(id, blow);
-        let Some(p) = self.players.get_mut(&id) else { return };
-        let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
-        let mut drops = Vec::new();
-        let mut xp = 0;
-        let mut fx_xp = None;
-        if !keep {
-            for i in 0..inventory::SIZE {
-                if !p.inv.slots[i].is_empty() {
-                    let s = std::mem::take(&mut p.inv.slots[i]);
-                    p.inv.set(i, ItemStack::EMPTY);
-                    p.forget_worn(i);
-                    if !super::enchant_fx::prevents_drop(&s) {
-                        drops.push(s);
-                    }
-                }
-            }
-            drops.extend(std::mem::take(&mut p.inv.tack).into_iter().filter(|s| !s.is_empty() && !super::enchant_fx::prevents_drop(s)));
-            p.inv.all_dirty();
-            xp = p.death_xp();
-            fx_xp = blow.attacker;
-            p.xp_level = 0;
-            p.xp_progress = 0.0;
-            p.xp_total = 0;
-            p.xp_dirty = true;
-        }
+        let (pos, drops, xp) = self.part_with_belongings(id, keep, blow.attacker);
         if shown {
             self.plugin_announce_death(id, message.clone());
         }
@@ -4878,7 +4868,6 @@ impl Sim {
             self.wither_rose(pos);
         }
         // `LivingEntity.die`: the death is heard (a sculk catalyst nearby takes the experience).
-        let xp = fx_xp.map_or(xp, |a| self.fx_mob_xp(a, id, xp));
         self.entity_died(id, pos, xp, true);
         self.plugin_death(id, &message.to_plain());
         self.combat_recheck(id);

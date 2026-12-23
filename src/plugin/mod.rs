@@ -333,6 +333,10 @@ pub enum Ev {
     Heal,
     Experience,
     Launch,
+    BlockDrops,
+    EntityDrops,
+    PlayerDrops,
+    TreeGrow,
     WeatherChange,
 }
 
@@ -352,6 +356,28 @@ pub enum Catch {
     /// An empty hook.
     Nothing,
     Other(ItemStack),
+}
+
+/// What a dying mob drops, gathered until all of it is known (sim/plugin_drops.rs).
+pub struct DyingMob {
+    pub id: i32,
+    pub items: Vec<DroppedItem>,
+}
+
+pub struct DroppedItem {
+    pub pos: [f64; 3],
+    pub stack: crate::game::item::ItemStack,
+    /// It stays longer than others do (a nether star).
+    pub lasting: bool,
+}
+
+/// What plugins made of what a dying player leaves behind.
+#[derive(Clone, Debug)]
+pub enum Parting {
+    Usual,
+    /// They keep it all.
+    KeepAll,
+    Changed(PlayerDrops),
 }
 
 /// What plugins made of a line the game is about to announce.
@@ -594,6 +620,12 @@ pub trait Host {
     }
     fn knows_recipe(&self, id: i32, recipe: &str) -> bool {
         false
+    }
+    fn held_slot(&self, id: i32) -> Option<u32> {
+        None
+    }
+    fn set_held_slot(&mut self, id: i32, slot: u32) -> Result<(), String> {
+        Err("not supported".into())
     }
     fn ender_chest(&self, id: i32) -> Vec<Option<ItemStack>> {
         Vec::new()
@@ -1260,6 +1292,10 @@ pub struct Plugins {
     pub hitting: Option<(i32, crate::nbt::Compound)>,
     /// The entity behind the explosion about to happen, when it is already gone (TNT).
     pub exploding: Option<Box<Entity>>,
+    /// What a mob drops that is dying right now.
+    pub dying: Option<Box<DyingMob>>,
+    /// Who is using bone meal right now.
+    pub gardener: Option<i32>,
     /// Plugin commands and aliases by name.
     commands: HashMap<String, Arc<CommandInfo>>,
     /// Vanilla's command tree with the plugin commands added (None: no plugin commands).
@@ -1696,6 +1732,10 @@ impl Ev {
             Ev::Heal => "healing",
             Ev::Experience => "experience",
             Ev::Launch => "a shot",
+            Ev::BlockDrops => "what a block drops",
+            Ev::EntityDrops => "what a mob drops",
+            Ev::PlayerDrops => "what a dying player drops",
+            Ev::TreeGrow => "a tree growing",
             _ => "something else",
         }
     }

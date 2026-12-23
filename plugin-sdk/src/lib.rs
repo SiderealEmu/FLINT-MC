@@ -66,11 +66,12 @@ pub use bindings::flint::plugin::types::{
 
 pub use bindings::flint::plugin::types::{
     Advancement, AdvancementProgress, ArmMotion, ArmMotionKind, BedBlock, BlockClick, Blow, Border, BorderMove, Click, CreativeTab, DamageOutcome, DataHolder,
-    ExperienceOutcome, FishOutcome, FishWaitOutcome, FlatLayer, FoundPlace, HealCause, HealOutcome, HeldPose, HeldSpec, HeldStage, InHand, ItemInfo,
-    ItemTraits, ItemUse, KnownPlayer, LayeredOre, Leftover, LightLevel, LookSetting, MenuKeeping, MessagePart, NameTag, NewWorld, Npc, NpcPose, NpcSkin,
-    Objective, OpenSlot, OreBed, PackEdition, PackFile, PlaceKind, PlainMove, PlayerAnimations, Rarity, RecipeInfo, RecipePlace, Reply, SaplingSpec,
-    ScorePlace, ServerList, Shot, ShownBlock, SkinParts, SlotUse, SocketEnd, SocketEvent, SocketMessage, StructureClick, StructureClicks, StructureHit,
-    StructurePos, TagKind, Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree, WorldGround,
+    Drops, DropsOutcome, ExperienceOutcome, FishOutcome, FishWaitOutcome, FlatLayer, FoundPlace, HealCause, HealOutcome, HeldPose, HeldSpec, HeldStage, InHand,
+    ItemInfo, ItemTraits, ItemUse, KnownPlayer, LayeredOre, Leftover, LightLevel, LookSetting, MenuKeeping, MessagePart, NameTag, NewWorld, Npc, NpcPose,
+    NpcSkin, Objective, OpenSlot, OreBed, PackEdition, PackFile, PlaceKind, PlainMove, PlayerAnimations, PlayerDrops, PlayerDropsOutcome, Rarity, RecipeInfo,
+    RecipePlace, Reply, SaplingSpec, ScorePlace, ServerList, Shot, ShownBlock, SkinParts, SlotUse, SocketEnd, SocketEvent, SocketMessage, StructureClick,
+    StructureClicks, StructureHit, StructurePos, TagKind, Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer,
+    Tree, WorldGround,
 };
 
 impl Tree {
@@ -121,10 +122,10 @@ pub mod prelude {
         SoundCategory, StructureBlock, StructureMotion, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, WebSocket, Workstation, WornLook,
     };
     pub use crate::{
-        ArmMotionKind, BlockClick, Blow, Border, Click, DamageOutcome, DataHolder, ExperienceOutcome, FishOutcome, FishWaitOutcome, FoundPlace, HealCause,
-        HealOutcome, HeldPose, HeldSpec, ItemTraits, ItemUse, Leftover, MenuItem, MessagePart, NameTag, NewWorld, Npc, NpcPose, NpcSkin, Objective, OreBed,
-        PlainMove, PressedBy, Rarity, Reply, ScorePlace, ServerList, Shot, SkinParts, StructureClick, StructureClicks, StructurePos, TagKind, Team, TeamSide,
-        TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree,
+        ArmMotionKind, BlockClick, Blow, Border, Click, DamageOutcome, DataHolder, Drops, DropsOutcome, ExperienceOutcome, FishOutcome, FishWaitOutcome,
+        FoundPlace, HealCause, HealOutcome, HeldPose, HeldSpec, ItemTraits, ItemUse, Leftover, MenuItem, MessagePart, NameTag, NewWorld, Npc, NpcPose, NpcSkin,
+        Objective, OreBed, PlainMove, PlayerDrops, PlayerDropsOutcome, PressedBy, Rarity, Reply, ScorePlace, ServerList, Shot, SkinParts, StructureClick,
+        StructureClicks, StructurePos, TagKind, Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree,
     };
     pub use crate::{block_property, db, http, permission, stash, template};
 }
@@ -443,6 +444,22 @@ pub trait Plugin: 'static {
     fn on_fish_wait(&mut self, player: Player, at: Location, ticks: u32) -> FishWaitOutcome {
         FishWaitOutcome::Unhandled
     }
+    /// A block that goes drops this, broken by `player` or by nobody. A block that a player breaks
+    /// in survival mode is told even when it drops nothing. Cancel for nothing at all, or answer
+    /// with what drops instead ([`Drops`]).
+    fn on_block_drops(&mut self, player: Option<Player>, pos: BlockPos, block: String, drops: Drops) -> DropsOutcome {
+        DropsOutcome::Unhandled
+    }
+    /// A mob dies and drops this, its experience too.
+    fn on_entity_drops(&mut self, entity: Entity, killer: Option<i32>, drops: Drops) -> DropsOutcome {
+        DropsOutcome::Unhandled
+    }
+    /// A player dies and leaves this behind. Cancel, and they keep it all; or move what they shall
+    /// keep from `items` to `keep` and answer [`PlayerDropsOutcome::Change`]
+    /// ([`PlayerDrops::keep_if`]). Comes before [`Plugin::on_death`].
+    fn on_player_drops(&mut self, player: Player, drops: PlayerDrops) -> PlayerDropsOutcome {
+        PlayerDropsOutcome::Unhandled
+    }
     /// A player died.
     fn on_death(&mut self, player: Player, message: String) -> Outcome {
         Outcome::Unhandled
@@ -521,6 +538,11 @@ pub trait Plugin: 'static {
     /// A piston is about to push (`extending`) or pull back `blocks` (cancellable:
     /// nothing moves).
     fn on_piston(&mut self, pos: BlockPos, direction: Direction, extending: bool, blocks: Vec<BlockPos>) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A sapling, a mushroom or a fungus at `pos` is about to turn into a tree of these `blocks`
+    /// (cancellable: it stays as it is). `player` used bone meal on it.
+    fn on_tree_grow(&mut self, player: Option<Player>, pos: BlockPos, block: String, blocks: Vec<BlockPos>) -> Outcome {
         Outcome::Unhandled
     }
     /// A dispenser or dropper is about to fire `item` (cancellable: it stays inside).
@@ -1328,6 +1350,14 @@ impl Player {
     /// Where their eyes are, and the way they look.
     pub fn eyes(&self) -> Location {
         server::eye_location(self.id).unwrap_or(Location { y: self.location.y + 1.62, ..self.location })
+    }
+    /// The slot of the hotbar they have turned to (0 to 8), where their `held_item` is.
+    pub fn held_slot(&self) -> u32 {
+        server::held_slot(self.id).unwrap_or(0)
+    }
+    /// Turn them to another slot of their hotbar (0 to 8).
+    pub fn hold_slot(&self, slot: u32) -> Result<(), String> {
+        server::set_held_slot(self.id, slot)
     }
     /// Who gets the credit if they die now: the player who hurt them in the last five seconds, or
     /// else the mob that did. In [`Plugin::on_death`] that is the killer.
@@ -3451,6 +3481,22 @@ impl Npc {
     }
 }
 
+impl PlayerDrops {
+    /// They keep what this says yes to, and drop the rest.
+    ///
+    /// ```ignore
+    /// fn on_player_drops(&mut self, _player: Player, drops: PlayerDrops) -> PlayerDropsOutcome {
+    ///     PlayerDropsOutcome::Change(drops.keep_if(|item| item.id == "minecraft:compass"))
+    /// }
+    /// ```
+    pub fn keep_if(mut self, mut keeps: impl FnMut(&ItemStack) -> bool) -> PlayerDrops {
+        let (keep, items) = std::mem::take(&mut self.items).into_iter().partition(|item| keeps(item));
+        self.items = items;
+        self.keep.extend::<Vec<_>>(keep);
+        self
+    }
+}
+
 impl TradeOffer {
     /// So many of one item for so many of another, as often as one likes:
     /// `TradeOffer::new(ItemStack::new("minecraft:emerald", 1), ItemStack::new("minecraft:bread", 6))`.
@@ -4662,6 +4708,18 @@ pub mod rt {
         }
         fn on_fish_wait(player: Player, at: Location, ticks: u32) -> FishWaitOutcome {
             with(FishWaitOutcome::Unhandled, |p| p.on_fish_wait(player, at, ticks))
+        }
+        fn on_block_drops(player: Option<Player>, pos: BlockPos, block: String, drops: Drops) -> DropsOutcome {
+            with(DropsOutcome::Unhandled, |p| p.on_block_drops(player, pos, block, drops))
+        }
+        fn on_entity_drops(entity: Entity, killer: Option<i32>, drops: Drops) -> DropsOutcome {
+            with(DropsOutcome::Unhandled, |p| p.on_entity_drops(entity, killer, drops))
+        }
+        fn on_player_drops(player: Player, drops: PlayerDrops) -> PlayerDropsOutcome {
+            with(PlayerDropsOutcome::Unhandled, |p| p.on_player_drops(player, drops))
+        }
+        fn on_tree_grow(player: Option<Player>, pos: BlockPos, block: String, blocks: Vec<BlockPos>) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_tree_grow(player, pos, block, blocks))
         }
         fn on_book_sign(player: Player, title: String, pages: Vec<String>) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_book_sign(player, title, pages))

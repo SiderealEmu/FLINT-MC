@@ -155,6 +155,8 @@ struct Mock {
     /// Scores by objective and name, and who is on which team.
     scores: std::collections::BTreeMap<(String, String), i32>,
     teams: std::collections::BTreeMap<String, String>,
+    /// The hour, for plugins that wait for days.
+    now: u64,
 }
 
 impl Mock {
@@ -423,6 +425,9 @@ impl Host for Mock {
         let inv = self.inv.entry(id).or_insert_with(|| vec![None; 41]);
         *inv.get_mut(slot as usize).ok_or("no such slot")? = item.cloned();
         Ok(())
+    }
+    fn game_time(&self) -> u64 {
+        self.now
     }
     fn get_block(&mut self, pos: BlockPos) -> String {
         self.blocks.get(&(pos.x, pos.y, pos.z)).cloned().unwrap_or_else(|| "minecraft:air".into())
@@ -2417,6 +2422,106 @@ fn bad_plugin_files_are_refused() {
 /// The example written in JavaScript, whose engine comes along in its file:
 ///   cd plugin-sdk/js && npm install && npm run examples
 /// Skipped where it is not built, unless FLINT_REQUIRE_JS_PLUGIN is set (CI).
+/// The graves example: what a player leaves goes into a gravestone, which is theirs for an hour.
+#[test]
+fn graves_keep_what_the_dead_had() {
+    let Some(dir) = folder("graves", &["graves"]) else { return };
+    let mut g = Mock::new();
+    let mut rt = start(&dir, &mut g);
+    assert_eq!(rt.content().blocks.iter().map(|(_, b)| b.name.as_str()).collect::<Vec<_>>(), ["grave"]);
+    let cmds = rt.take_commands().expect("commands");
+    let (steve, alex) = (g.get(1).unwrap(), g.get(2).unwrap());
+    let sword = stack("minecraft:diamond_sword", 1);
+
+    // A bond takes something in the hand, and three levels.
+    let mut bind = |rt: &mut Runtime, g: &mut Mock, held_item: Option<ItemStack>, level: i32| {
+        let who = Player { held_item, level, ..steve.clone() };
+        assert!(rt.on_command(g, command(&cmds, "soulbound"), CommandSender::Player(who), &[]));
+        (g.take().join("|"), g.inv.get(&1).and_then(|inv| inv[0].clone()))
+    };
+    assert_eq!(bind(&mut rt, &mut g, None, 9).0, "msg 1 §cHold what you want to keep.");
+    let (said, item) = bind(&mut rt, &mut g, Some(sword.clone()), 2);
+    assert!(said == "msg 1 §cA bond takes 3 levels." && item.is_none());
+    let (said, bound) = bind(&mut rt, &mut g, Some(sword.clone()), 3);
+    let bound = bound.unwrap();
+    assert!(said.ends_with("msg 1 §aNot even death will part you."), "{said}");
+    assert_eq!((bound.id.as_str(), bound.lore.as_slice()), ("minecraft:diamond_sword", &["§7Soulbound".to_string()][..]));
+    assert_eq!(bind(&mut rt, &mut g, Some(bound.clone()), 9).0, "msg 1 §cThat is yours for good already.");
+
+    // Where they stood something is in the way: the grave is next to it.
+    let ids = |items: &[ItemStack]| items.iter().map(|s| (s.id.clone(), s.count)).collect::<Vec<_>>();
+    let died = |rt: &mut Runtime, g: &mut Mock| {
+        let drops = PlayerDrops { items: vec![stack("minecraft:dirt", 64), bound.clone(), stack("minecraft:bread", 3)], keep: vec![], experience: 35, keep_levels: false };
+        match rt.on_player_drops(g, &steve, drops) {
+            Parting::Changed(d) => d,
+            other => panic!("{other:?}"),
+        }
+    };
+    g.blocks.insert((0, -60, 0), "minecraft:stone".into());
+    let here = (1, -60, 0);
+    g.held.insert(here, vec![None; 54]);
+    let left = died(&mut rt, &mut g);
+    assert_eq!((ids(&left.items), ids(&left.keep), left.experience, left.keep_levels), (vec![], vec![("minecraft:diamond_sword".into(), 1)], 0, false));
+    assert!(g.blocks[&here].starts_with("graves:grave[facing="), "{:?}", g.blocks);
+    assert_eq!(ids(&g.held[&here].iter().flatten().cloned().collect::<Vec<_>>()), [("minecraft:dirt".into(), 64), ("minecraft:bread".into(), 3)]);
+    assert_eq!(g.take().pop().unwrap(), "msg 1 §eYour things wait for you at 1 -60 0.");
+
+    // Without room, or where no grave can stand, they drop as ever; the bond still holds.
+    for (x, z) in [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)] {
+        for y in -60..-56 {
+            g.blocks.entry((x, y, z)).or_insert_with(|| "minecraft:stone".into());
+        }
+    }
+    let left = died(&mut rt, &mut g);
+    assert_eq!((left.items.len(), ids(&left.keep), left.experience), (2, vec![("minecraft:diamond_sword".into(), 1)], 35));
+    g.blocks.remove(&(0, -58, 0));
+    let left = died(&mut rt, &mut g);
+    assert_eq!((left.items.len(), left.experience, g.get_block(block(0, -58, 0)).as_str()), (2, 35, "minecraft:air"), "it holds nothing here");
+    g.take();
+
+    // Alex may not look into it, nor break it; an hour later both. It is still known after a
+    // restart.
+    let at = block(1, -60, 0);
+    let closed = |rt: &mut Runtime, g: &mut Mock, who: &Player| {
+        let shut = [!rt.on_interact(g, who, Hand::MainHand, None, Some(at)), !rt.on_block_break(g, who, at, "graves:grave[facing=north]", None)];
+        assert_eq!(shut[0], shut[1]);
+        assert_eq!(g.take(), vec!["bar 2 §7Here lies Steve. Let them rest."; if shut[0] { 2 } else { 0 }]);
+        shut[0]
+    };
+    assert!(closed(&mut rt, &mut g, &alex) && !closed(&mut rt, &mut g, &steve));
+    assert!(!closed(&mut rt, &mut g, &Player { op_level: 2, ..alex.clone() }));
+    rt.disable_all(&mut g);
+    drop(rt);
+    let mut rt = start(&dir, &mut g);
+    assert!(closed(&mut rt, &mut g, &alex));
+    g.now = 72_000;
+    assert!(!closed(&mut rt, &mut g, &alex));
+
+    // No tree near it, and the undead leave a candle.
+    let grows = |rt: &mut Runtime, g: &mut Mock, x: i32| rt.on_tree_grow(g, Some(&steve), block(x, -60, 0), "minecraft:oak_sapling[stage=1]", &[block(x, -59, 0)]);
+    assert!(!grows(&mut rt, &mut g, 5) && grows(&mut rt, &mut g, 6));
+    assert_eq!(g.take(), ["bar 1 §7Nothing grows near a grave."]);
+    let some = || Drops { items: vec![stack("minecraft:bone", 2)], experience: 5 };
+    let mut skeleton = entity(9, "minecraft:skeleton", None);
+    skeleton.location = at_grave(8.5);
+    let now = rt.on_entity_drops(&mut g, &skeleton, Some(1), some()).unwrap();
+    assert_eq!((ids(&now.items), now.experience), (vec![("minecraft:bone".into(), 2), ("minecraft:candle".into(), 1)], 10));
+    skeleton.location = at_grave(10.5);
+    assert!(rt.on_entity_drops(&mut g, &skeleton, Some(1), some()).is_none(), "nobody touched it");
+
+    // Broken, it gives back the experience, once.
+    let nothing = || Drops { items: vec![], experience: 0 };
+    assert!(rt.on_block_drops(&mut g, Some(&steve), block(1, -61, 0), "graves:grave[facing=north]", nothing()).is_none());
+    assert_eq!(rt.on_block_drops(&mut g, Some(&steve), at, "graves:grave[facing=north]", nothing()).unwrap().experience, 35);
+    assert!(rt.on_block_drops(&mut g, Some(&steve), at, "graves:grave[facing=north]", nothing()).is_none());
+    assert!(grows(&mut rt, &mut g, 5));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn at_grave(x: f64) -> Location {
+    at(x, -60.0, 0.5)
+}
+
 #[test]
 fn a_plugin_in_javascript_runs_as_any_other() {
     if !wasm_dir().is_some_and(|d| d.join("fortune.wasm").is_file()) {

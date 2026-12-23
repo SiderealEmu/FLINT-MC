@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.70.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.71.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [JavaScript and TypeScript](js/README.md), and example
 plugins.
 
@@ -196,6 +196,7 @@ of these again".
 | `on_command`, `on_complete` | one of your commands is used, or tab-completed (Java) | `Cancel` shows the usage |
 | `on_player_command` | a player runs any command, vanilla ones too | yes |
 | `on_block_break`, `on_block_place` | a player breaks or places a block (`face`: the side of the clicked block a new one goes against) | yes |
+| `on_block_drops`, `on_entity_drops` | a block that goes, or a mob that dies, is about to drop its items and experience (see [what is left behind](#what-is-left-behind)) | `DropsOutcome::Cancel` (nothing drops), or other drops (`Change`) |
 | `on_block_hit` | a player hits a block, which starts to dig it (`face`: the side they hit) | yes (the block stays whole) |
 | `on_shown_block_click` | a player clicked on a block that only they are shown (`attack`: with the button that hits) | |
 | `on_interact` | a player uses an item or right-clicks a block (`server::clicked()` tells which side, and where on it) | yes |
@@ -231,6 +232,7 @@ of these again".
 | `on_open_container`, `on_close_container` | a player looks into a block or an entity: a chest, a furnace, a cart, a villager's trades (`screen` is the game's name for it, `minecraft:generic_9x3`); or closed that screen | opening: yes (it stays shut) |
 | `on_damage` | a player is about to be hurt (`cause` is the vanilla damage type, `amount` is before armor) | `DamageOutcome::Cancel`, or another amount (`Change`) |
 | `on_shield_block` | a player's raised shield, vanilla's or a plugin's, is about to stop `amount` of a hit (`on_damage` came before) | yes (the hit goes past the shield, which takes no harm) |
+| `on_player_drops` | a player died and is about to drop what they had (see [what is left behind](#what-is-left-behind)) | `PlayerDropsOutcome::Cancel` (they keep it all), or some of it (`Change`) |
 | `on_death`, `on_respawn` | a player died (`Player::killer` tells by whose hand) or came back | |
 | `on_entity_spawn` | a mob, dropped item, projectile or other entity appears | yes |
 | `on_entity_damage`, `on_entity_death` | a mob is about to be hurt (by a player, a mob, an explosion, a fall, fire, lava or drowning), or died (with its killer) | damage: `Cancel`, or another amount (`Change`) |
@@ -249,6 +251,7 @@ of these again".
 | `on_book_sign` | a player is signing a book and quill | yes (it stays a book and quill) |
 | `on_explode` | something is about to explode | `Cancel`, or `KeepBlocks` (hurts, breaks nothing) |
 | `on_block_change` | a block is about to change by itself (see below) | yes |
+| `on_tree_grow` | a sapling, a mushroom or a fungus is about to turn into a tree (`blocks` are all that will change; `player` used bone meal on it) | yes (it stays, and tries again some other time) |
 | `on_piston` | a piston is about to push or pull blocks (`blocks` are where they are now) | yes (nothing moves) |
 | `on_dispense` | a dispenser or dropper is about to fire an item | yes (the item stays) |
 | `on_redstone` | a plugin's block now gets a different redstone power from the blocks around it (`power`, and `was` before; see [blocks](#blocks-of-your-own)) | |
@@ -398,7 +401,7 @@ own](#worlds-of-your-own)), and calls work in any of them.
   `show_picture`, `new_map`, `draw_map`: see "Pictures and maps" below. `icon`
   gives the text that shows a picture of the plugin's own: see "Icons in text".
 - **Items:** `give_item`, `take_item`, `inventory` and `set_slot` (hotbar 0-8, main 9-35,
-  armor 36-39, offhand 40), `ender_chest` and `set_ender_slot`, `drop_item` (an item lying
+  armor 36-39, offhand 40), `held_slot` and `set_held_slot` (which of the hotbar's nine is in the hand), `ender_chest` and `set_ender_slot`, `drop_item` (an item lying
   in the world), `learn_recipe`, `forget_recipe` and `knows_recipe` (the recipe book). An `ItemStack` carries a custom name, lore, enchantments and damage, and
   every other data component as text, so a plugin can keep its own data on an item.
   `item_in_use`, `wear_item`, `set_item_cooldown` and `item_cooldown` are about using
@@ -2351,6 +2354,55 @@ Content::new()
 - Checked with scripted clients of both editions (`/loot` from a chest table and from a
   zombie on Java, `/loot` on Bedrock); not yet in a real game.
 
+### What is left behind
+
+A loot table says what drops everywhere and always. A plugin that has to know who dug, or
+where, decides on the spot:
+
+```rust
+fn on_block_drops(&mut self, player: Option<Player>, _pos: BlockPos, block: String, mut drops: Drops) -> DropsOutcome {
+    // Iron ore comes out smelted. (Under the wrong tool `drops.items` is empty.)
+    if player.is_some() && block == "minecraft:iron_ore" && !drops.items.is_empty() {
+        drops.items = vec![ItemStack::new("minecraft:iron_ingot", drops.items.iter().map(|i| i.count).sum())];
+        drops.experience += 1;
+        return DropsOutcome::Change(drops);
+    }
+    DropsOutcome::Allow
+}
+```
+
+- `drops` is what would fall now: tool, Fortune, Silk Touch and Looting are counted, and
+  so are the changes to loot tables. When several plugins change it, each sees what the one
+  before made of it.
+- **`on_block_drops`** comes for blocks that players break, and for those that go by
+  themselves: blown up, washed away, pushed off by a piston, with nothing to stand on any
+  more (`player` is `None` then). For a player in survival mode it comes even when nothing
+  would drop, so that glass can drop itself. Creative players' blocks drop nothing, and nobody
+  asks. What was in a chest or a machine falls out by itself and is not told, and the game rule
+  `block_drops` has the last word.
+- **`on_entity_drops`** comes for mobs, with all they drop: their loot, what they wore and
+  carried, and their experience. Add to it to have a mob drop something it never did. It does
+  not come for one that leaves nothing at all.
+- **`on_player_drops`** comes when a player dies, before `on_death`. `drops.items` is what is
+  about to fall, `drops.keep` what they will have as they come back. Move something from the
+  one to the other and it is back in the slot it was in; what is in neither is gone.
+  `drops.keep_if(|item| ...)` does the moving. `keep_levels` lets them keep their levels, and
+  `experience` is what falls. Where the game rule `keep_inventory` is on, all is in `keep`
+  already.
+
+```rust
+fn on_player_drops(&mut self, _player: Player, drops: PlayerDrops) -> PlayerDropsOutcome {
+    PlayerDropsOutcome::Change(drops.keep_if(|item| item.lore.iter().any(|line| line == "§7Soulbound")))
+}
+```
+
+- An item you hand back as you were told it is the same item, with all that a plugin is not
+  shown (a map's number, a banner's pattern). One with another name, line or enchantment is
+  made anew from what you wrote.
+- The [`graves`](examples/graves/src/lib.rs) example uses all of these: gravestones that hold
+  what a dead player had, items bound to their owner, and ground where no tree grows.
+- Checked with scripted clients of both editions; not yet in a real game.
+
 ### Ores and plants in the land
 
 A plugin can put things into land as it is made: ore in the stone, flowers on the ground.
@@ -3320,7 +3372,8 @@ The [`examples/`](examples) folder shows all of this.
 - [`hello`](examples/hello/src/lib.rs) is the smallest plugin.
 - [`showcase`](examples/showcase/src/lib.rs) has commands with tab completion, a chat
   filter, protected blocks, timers, kits and saved files. Falls do not hurt, cactuses
-  half as much, fish bite twice as fast, and cod comes out of the water cooked.
+  half as much, fish bite twice as fast, and cod comes out of the water cooked. Glass drops
+  itself, iron ore an ingot, and birches do not grow.
 - [`warden`](examples/warden/src/lib.rs) works with the world: homes kept in the store,
   pets that nothing can hurt (falls and fire included), tougher iron golems, named and enchanted items,
   containers, refused logins, mobs that may not spawn, TNT that breaks nothing and that
@@ -3386,6 +3439,8 @@ The [`examples/`](examples) folder shows all of this.
 - [`market`](examples/market/src/lib.rs) sells on the game's own trade screen for coins of its
   own, has villagers take them too, puts somebody there who sells, and puts up stalls from a
   template.
+- [`graves`](examples/graves/src/lib.rs) puts up a gravestone where a player dies, with all in it
+  that they had, for them alone for an hour; `/soulbound` has them keep the item in their hand.
 - [`bridge`](examples/bridge/src/lib.rs) links the chat with another service through a web
   socket, and opens the line again when it breaks off.
 - [`flood`](examples/flood/src/lib.rs) raises the sea of new land to y 100: the smallest
