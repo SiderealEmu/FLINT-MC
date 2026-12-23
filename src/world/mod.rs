@@ -23,6 +23,7 @@ mod recent;
 pub mod made;
 pub mod missing;
 mod old;
+mod past;
 pub mod movers;
 pub mod far;
 mod hollow;
@@ -388,8 +389,8 @@ pub struct World {
     /// after they are unloaded (nothing changes a chunk that isn't loaded), so mobs streaming
     /// through a portal don't have the chunks around its far side read again and again.
     portals_known: Mutex<HashSet<ChunkPos>>,
-    /// The biomes of 4x4x4 blocks near chunks of older versions (see `old`).
-    old_biomes: Mutex<HashMap<ChunkPos, Arc<worldgen::biome::NoiseBiomes>>>,
+    /// Which chunks are of older terrain, for new ones beside them.
+    past: past::Known,
     /// Boxes of blocks that reach out of their own block for now: open shulker boxes.
     pub lids: Lids,
     /// Blocks on their way with a piston.
@@ -666,6 +667,7 @@ impl World {
                 data.insert("Time", Tag::Long(0));
                 // Until its spawn is found (vanilla looks again when it was stopped before).
                 data.insert("initialized", Tag::Byte(0));
+                data.insert(past::ALL_NEW, Tag::Byte(1));
             }
             write_gzip_nbt(&level_path, &level)?;
             let mut ws = {
@@ -924,6 +926,7 @@ impl World {
             spawn.pos[2]
         );
         let seed = dimgen::seed(gen_settings.as_ref());
+        let all_new = data.get(past::ALL_NEW).is_some();
         let Terrain { template, pipeline, flat, flat_generator, flat_pipeline } = terrain;
         let packing = packing::Packing::new(pipeline.as_ref().or(flat_pipeline.as_ref()).map(|p| p.ready.clone()));
         let world = Self {
@@ -959,7 +962,7 @@ impl World {
             next_turn: AtomicU64::new(0),
             portals: Mutex::new(HashMap::new()),
             portals_known: Mutex::new(HashSet::new()),
-            old_biomes: Default::default(),
+            past: past::Known::new(all_new),
             tickers_version: AtomicU32::new(0),
             be_epoch: AtomicU32::new(0),
             ticks: Mutex::new(ticks::Ticks::default()),
@@ -978,6 +981,7 @@ impl World {
             let host: Arc<dyn pipeline::Host> = world.clone();
             p.set_host(Arc::downgrade(&host));
         }
+        world.look_back();
         Ok(world)
     }
 
@@ -1058,7 +1062,7 @@ impl World {
             next_turn: AtomicU64::new(0),
             portals: Mutex::new(HashMap::new()),
             portals_known: Mutex::new(HashSet::new()),
-            old_biomes: Default::default(),
+            past: past::Known::new(overworld.past.all_new),
             tickers_version: AtomicU32::new(0),
             be_epoch: AtomicU32::new(0),
             ticks: Mutex::new(ticks::Ticks::default()),
@@ -1078,7 +1082,16 @@ impl World {
             let host: Arc<dyn pipeline::Host> = world.clone();
             p.set_host(Arc::downgrade(&host));
         }
+        world.look_back();
         world
+    }
+
+    /// Its generator asks it for what older versions, or itself, left there.
+    fn look_back(self: &Arc<Self>) {
+        if let Some(p) = &self.pipeline {
+            let past: Arc<dyn worldgen::blend::Past> = self.clone();
+            p.generator.set_past(Arc::downgrade(&past));
+        }
     }
 
     /// Which dimension this world is.
@@ -1277,7 +1290,14 @@ impl World {
         self.clock.now.fetch_max(now, Ordering::Relaxed).max(now)
     }
 
+    /// The chunk, if it was saved whole.
     fn load(&self, pos: ChunkPos) -> Option<Chunk> {
+        self.load_part(pos, true).map(|l| l.0)
+    }
+
+    /// What was saved of a chunk, how far it had been made, and its saved heightmaps if that is
+    /// not all the way. `whole`: only a whole one is of use.
+    fn load_part(&self, pos: ChunkPos, whole: bool) -> Option<(Chunk, old::Done, Option<Compound>)> {
         let raw = self.store.lock().read_raw(pos.x, pos.z);
         let bytes = match raw.and_then(|r| r.map(region::Raw::unpack).transpose()) {
             Ok(b) => b?,
@@ -1287,13 +1307,14 @@ impl World {
             }
         };
         let parsed = nbt::read_root(&bytes).map_err(|e| e.0).and_then(|mut c| {
-            // What vanilla only partly generated is as good as absent.
-            if !self.bring_up_to_date(&mut c) {
+            let done = self.bring_up_to_date(&mut c);
+            if done == old::Done::Nothing || whole && done != old::Done::Full {
                 return Ok(None);
             }
             let mut ch = Chunk::from_nbt_in(&c, self.dim)?;
             self.biomes_of_blocks(pos, &c, &mut ch);
-            Ok(Some(ch))
+            let heights = if done == old::Done::Full { None } else { c.remove("Heightmaps") };
+            Ok(Some((ch, done, heights.and_then(|h| if let Tag::Compound(h) = h { Some(h) } else { None }))))
         });
         match parsed {
             Ok(ch) => ch,
@@ -2218,6 +2239,7 @@ impl World {
         let mut c = chunk.to_nbt(pos.x, pos.z);
         c.insert("InhabitedTime", Tag::Long(l.inhabited.load(Ordering::Relaxed) as i64));
         self.ticks.lock().save_chunk(pos, &mut c, self.game_time());
+        self.past.save_heights(pos, &mut c);
         nbt::write_root(&c, &mut buf);
         if let Err(e) = region::Raw::pack(&buf).and_then(|r| self.store.lock().write_raw(pos.x, pos.z, r)) {
             log::error!("saving chunk {} {} failed: {e}", pos.x, pos.z);
@@ -2227,6 +2249,41 @@ impl World {
         if let Some(f) = &self.far {
             f.forget(pos);
         }
+    }
+
+    /// Save the chunks at the rim of the generated land that are half made: what their
+    /// neighbours' features put into them is nowhere else.
+    fn save_begun(&self) {
+        let Some(p) = self.gen_pipeline() else { return };
+        p.save_begun(|pos, chunk, heights| {
+            let mut c = chunk.to_nbt(pos.x, pos.z);
+            // (Its light comes last of all.)
+            c.remove("flint:light");
+            // (Nor are its biomes of 4x4x4 blocks of use once it has its features.)
+            let terrain = c.str("status") == Some("minecraft:terrain");
+            let mut biomes = if terrain { p.generator.noise_biomes(pos.x, pos.z).to_sections() } else { HashMap::new() };
+            if let Some(Tag::List(_, sections)) = c.get_mut("sections") {
+                for s in sections.iter_mut().filter_map(|t| if let Tag::Compound(s) = t { Some(s) } else { None }) {
+                    s.remove("SkyLight");
+                    s.remove("BlockLight");
+                    if let Some(b) = s.int("Y").and_then(|y| biomes.remove(&(y as i32))) {
+                        s.insert("noise_biomes", Tag::Compound(b));
+                    }
+                }
+            }
+            if let (Some(heights), Some(Tag::Compound(all))) = (heights, c.get_mut("Heightmaps")) {
+                for ((_, name), of) in pipeline::TERRAIN_HEIGHTS.iter().zip(heights) {
+                    let mut p = chunk::Packed::new(self.dim.heightmap_bits(), 256);
+                    of.iter().enumerate().for_each(|(i, h)| p.set(i, (h - self.dim.min_y()) as u32));
+                    all.insert(*name, Tag::LongArray(p.longs().iter().map(|&l| l as i64).collect()));
+                }
+            }
+            let mut buf = Vec::with_capacity(16 * 1024);
+            nbt::write_root(&c, &mut buf);
+            if let Err(e) = region::Raw::pack(&buf).and_then(|r| self.store.lock().write_raw(pos.x, pos.z, r)) {
+                log::error!("saving the begun chunk {} {} failed: {e}", pos.x, pos.z);
+            }
+        });
     }
 
     /// Save every changed chunk. Returns how many were written.
@@ -2241,6 +2298,7 @@ impl World {
                 n += 1;
             }
         }
+        self.save_begun();
         if let Err(e) = self.store.lock().flush() {
             log::error!("flushing region files failed: {e}");
         }
@@ -2398,12 +2456,16 @@ fn fix_block_entity(c: &mut Chunk, x: i32, y: i32, z: i32, prev: u16, state: u16
 }
 
 impl pipeline::Host for World {
-    fn existing(&self, pos: ChunkPos) -> Option<Chunk> {
+    fn existing(&self, pos: ChunkPos) -> Option<pipeline::Found> {
         self.light_up_around(pos);
         if let Some(l) = self.loaded(pos) {
-            return Some(Arc::unwrap_or_clone(l.chunk.glance()));
+            return Some(pipeline::Found::Full(Arc::unwrap_or_clone(l.chunk.glance())));
         }
-        self.load(pos)
+        let (chunk, done, heights) = self.load_part(pos, false)?;
+        Some(match done {
+            old::Done::Full => pipeline::Found::Full(chunk),
+            _ => pipeline::Found::Begun(Box::new(pipeline::begun(chunk, heights.as_ref(), pos.x, pos.z)), done == old::Done::Features),
+        })
     }
 
     fn deliver(&self, pos: ChunkPos, chunk: Chunk) {

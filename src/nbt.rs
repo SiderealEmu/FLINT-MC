@@ -110,6 +110,10 @@ impl Compound {
     pub fn float(&self, k: &str) -> Option<f64> {
         self.get(k)?.as_f64()
     }
+    /// `getBooleanOr(k, false)`.
+    pub fn bool(&self, k: &str) -> bool {
+        self.whole(k).is_some_and(|v| v != 0)
+    }
     pub fn str(&self, k: &str) -> Option<&str> {
         self.get(k)?.as_str()
     }

@@ -190,6 +190,10 @@ what it sends.
   of a world first, as with vanilla: older versions can't open it afterwards. Checked with vanilla's own
   code on more than 20,000 records, and with whole worlds made by nine old servers
   (`tools/parity/old_worlds.py`).
+  New land next to old land rises and falls to meet it, takes over its biomes at the rim, has no
+  cave openings cut right into it, and structures that began in old land go on as they were begun
+  (vanilla's terrain blending, `src/world/worldgen/blend.rs` and `src/world/past.rs`), checked with
+  `tools/parity/seam.py`.
 - Online mode (on by default, like vanilla): Java players are checked with Mojang's session
   server (real UUIDs and skins) and their connection is encrypted with AES-CFB8, keyed by
   the X25519 and HKDF-SHA256 key exchange that 26.4 brought in (a key and IV for each
@@ -203,7 +207,7 @@ what it sends.
   Chunks nearest to a player are made first, and work on chunks every player has moved away
   from is called off about once a second (`world::view`, `Pipeline::tidy`). Chunks that
   features already wrote into are kept half-made, so the terrain is the same whether or not
-  someone turned back.
+  someone turned back. They are saved half-made too, as in vanilla, and gone on with after a restart.
 - The game never stands still for a chunk
   ([`src/game/sim/land.rs`](../src/game/sim/land.rs),
   [`src/world/ready.rs`](../src/world/ready.rs)). Vanilla's server thread waits when something
@@ -1934,6 +1938,8 @@ identity, so a login naming a player who is already on the console is taken as a
   save a world full of everything, opens copies in vanilla and in Flint, and then what Flint saved in
   vanilla. What `/data` says of every entity and block and what every file holds are compared.
   `LIVED=1500` lets a village be raided and a dragon met first, `FIRST=flint` begins with Flint's world.
+- **Old land beside new.** [`tools/parity/seam.py`](../tools/parity/seam.py) lets vanilla and Flint go on
+  with a world an older server made, over its edge, and compares every block and biome.
 - **Maps.** [`tools/parity/map_fuzz.py`](../tools/parity/map_fuzz.py) gives two players the same map over
   random land on both servers and compares every dot and marker each of them is shown.
 - **The Nether and the End.** [`tools/parity/odd_dims.py`](../tools/parity/odd_dims.py) gives a world two

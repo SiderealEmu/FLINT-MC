@@ -201,3 +201,13 @@ impl Piece for OceanRuin {
         });
     }
 }
+
+/// The piece as it was saved.
+pub fn read(_id: &str, c: &Compound) -> Option<Box<dyn Piece>> {
+    let (name, pos) = TemplatePiece::read(c)?;
+    let integrity = c.float("Integrity").unwrap_or(0.0) as f32;
+    let cold = c.str("BiomeType") == Some("COLD");
+    let s = settings(Rotation::from_name(c.str("Rot")?)?, integrity, cold);
+    let t = TemplatePiece::new("orp", 0, name, name.to_string(), s, pos);
+    Some(Box::new(OceanRuin { t, integrity, cold, large: c.bool("IsLarge") }))
+}

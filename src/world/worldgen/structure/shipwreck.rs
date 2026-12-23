@@ -155,3 +155,10 @@ pub fn set_container_loot(w: &mut Region, r: &mut Random, p: P, loot: &str) {
         super::piece::set_loot(w, p, &format!("minecraft:{ty}"), loot, r.next_long());
     }
 }
+
+/// The piece as it was saved.
+pub fn read(_id: &str, c: &Compound) -> Option<Box<dyn Piece>> {
+    let (name, pos) = TemplatePiece::read(c)?;
+    let t = TemplatePiece::new("shipwreck", 0, name, name.to_string(), settings(Rotation::from_name(c.str("Rot")?)?), pos);
+    Some(Box::new(Shipwreck { t, beached: c.bool("isBeached"), height_adjusted: c.bool("height_adjusted") }))
+}

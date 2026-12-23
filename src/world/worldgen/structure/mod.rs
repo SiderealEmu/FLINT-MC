@@ -855,6 +855,19 @@ impl Start {
         }
     }
 
+    /// `StructureStart.loadStaticStart`: a start as a chunk's data has it under the structure's id;
+    /// None for one that is nothing (`INVALID`) or can't be read.
+    pub fn read(structure: usize, seed: i64, c: &Compound) -> Option<Start> {
+        let at = |k: &str| c.int(k).unwrap_or(0) as i32;
+        let (cx, cz) = (at("ChunkX"), at("ChunkZ"));
+        let saved = c.list("Children")?;
+        let ty = registry().defs[structure].ty.as_str();
+        // (Of a monument the first piece is enough.)
+        let saved = &saved[..if ty == "ocean_monument" { saved.len().min(1) } else { saved.len() }];
+        let pieces: Vec<Box<dyn Piece>> = saved.iter().filter_map(|t| if let Tag::Compound(p) = t { read_piece(seed, cx, cz, p) } else { None }).collect();
+        (!pieces.is_empty()).then_some(Start { structure, cx, cz, references: at("references"), pieces })
+    }
+
     /// `StructureStart.createTag` (saved under the structure's id).
     pub fn tag(&self) -> Compound {
         let mut c = Compound::new();
@@ -864,6 +877,37 @@ impl Start {
         c.insert("Children", Tag::List(10, self.pieces.iter().map(|p| Tag::Compound(p.tag())).collect()));
         c
     }
+}
+
+/// A saved piece of a structure (`StructurePieceType.load`; ids have been written in either case).
+fn read_piece(seed: i64, cx: i32, cz: i32, c: &Compound) -> Option<Box<dyn Piece>> {
+    let id = c.str("id")?.to_ascii_lowercase();
+    let id = id.strip_prefix("minecraft:").unwrap_or(&id);
+    let piece = match id {
+        "jigsaw" => jigsaw::read(id, c),
+        "orp" => ocean_ruin::read(id, c),
+        "iglu" => igloo::read(id, c),
+        "rupo" => ruined_portal::read(id, c),
+        "ecp" => end_city::read(id, c),
+        "wmp" => mansion::read(id, c),
+        "shipwreck" => shipwreck::read(id, c),
+        "nefos" => nether_fossil::read(id, c),
+        "omb" => monument::read(seed, cx, cz, c),
+        "tedp" | "tejp" | "tesh" | "btp" => scattered::read(id, c),
+        _ if id.starts_with("ms") => mineshaft::read(id, c),
+        _ if id.starts_with("ne") => fortress::read(id, c),
+        _ if id.starts_with("sh") => stronghold::read(id, c),
+        _ => None,
+    };
+    let depth = c.int("GD").unwrap_or(0) as i32;
+    let piece = piece.map(|mut p| {
+        p.base_mut().gen_depth = depth;
+        p
+    });
+    if piece.is_none() {
+        log::warn!("a saved piece {id} of a structure at chunk {cx} {cz} can't be read");
+    }
+    piece
 }
 
 /// Builds the pieces of one structure at a chunk, if it can start there.
@@ -972,6 +1016,16 @@ pub fn starts_of_steps(g: &Generator, state: &State, cx: i32, cz: i32, steps: u3
     out
 }
 
+/// The starts in a chunk's `structures.starts`, those of the generation steps in `steps`.
+pub fn saved_starts(g: &Generator, saved: &Compound, steps: u32) -> Vec<Start> {
+    let reg = registry();
+    let read = |(id, s): &(String, Tag)| {
+        let d = reg.def(strip(id)).filter(|&d| reg.defs[d].shows(steps))?;
+        Start::read(d, g.seed, s.as_compound()?)
+    };
+    saved.0.iter().filter_map(read).collect()
+}
+
 /// A start, shared by every chunk it reaches (pieces keep state between chunks, like the
 /// height a swamp hut settled on).
 pub type Shared = std::sync::Arc<std::sync::Mutex<Start>>;
@@ -1016,10 +1070,29 @@ impl Store {
         self.starts_of(&cell, g, cx, cz).clone()
     }
 
+    /// A chunk's starts: those it was saved with, or else new ones.
+    fn first_starts(&self, g: &Generator, cx: i32, cz: i32) -> Vec<Start> {
+        let past = g.past();
+        if let Some(saved) = past.as_ref().filter(|p| !p.all_new()).and_then(|p| p.starts(cx, cz)) {
+            return saved_starts(g, &saved, self.steps);
+        }
+        let mut list = starts_of_steps(g, g.structure_state(), cx, cz, self.steps);
+        if !list.is_empty()
+            && let Some(saved) = past.and_then(|p| p.starts(cx, cz))
+        {
+            for s in saved_starts(g, &saved, self.steps) {
+                if let Some(o) = list.iter_mut().find(|o| o.structure == s.structure) {
+                    *o = s;
+                }
+            }
+        }
+        list
+    }
+
     fn starts_of<'a>(&self, cell: &'a StartCell, g: &Generator, cx: i32, cz: i32) -> &'a Vec<Shared> {
         cell.starts.get_or_init(|| {
             cell.taken.store(true, std::sync::atomic::Ordering::Relaxed);
-            let mut list = starts_of_steps(g, g.structure_state(), cx, cz, self.steps);
+            let mut list = self.first_starts(g, cx, cz);
             let refs = self.map_refs.lock().unwrap();
             if !refs.is_empty() {
                 for s in &mut list {
@@ -1340,6 +1413,31 @@ mod tests {
                 assert!(near <= d && d <= far);
             }
         }
+    }
+
+    /// Every structure's start says the same again once it was saved and read.
+    #[test]
+    fn starts_read_back() {
+        let g = overworld(12345);
+        let reg = registry();
+        let mut kinds = std::collections::HashSet::new();
+        for (d, def) in reg.defs.iter().enumerate() {
+            let Some(mut start) = (0..400).find_map(|i| generate_anywhere(&g, d, i * 7 % 101, i * 13)) else { continue };
+            start.references = 2;
+            let tag = start.tag();
+            let mut saved = Compound::new();
+            saved.insert(def.full_id(), Tag::Compound(tag.clone()));
+            let back = saved_starts(&g, &saved, u32::MAX);
+            assert_eq!((back.len(), back[0].structure), (1, d), "{}", def.id);
+            assert!(back[0].tag() == tag, "{}: {:?} / {tag:?}", def.id, back[0].tag());
+            assert_eq!(back[0].bounding_box(), start.bounding_box(), "{}", def.id);
+            kinds.insert(def.ty.clone());
+        }
+        // (All but the kinds that stand in the Nether and the End.)
+        assert!(kinds.len() >= 13, "{kinds:?}");
+        let mut none = Compound::new();
+        none.insert("minecraft:igloo", Tag::Compound(Compound(vec![("id".into(), Tag::String("INVALID".into()))])));
+        assert!(saved_starts(&g, &none, u32::MAX).is_empty());
     }
 
     /// Stronghold ring positions against GenDump rings.

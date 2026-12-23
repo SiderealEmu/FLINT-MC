@@ -33,6 +33,13 @@ impl Scattered {
         t.insert("HPos", Tag::Int(self.hpos));
     }
 
+    fn read(ty: &'static str, c: &Compound) -> Option<Self> {
+        let at = |k: &str| c.int(k).unwrap_or(0) as i32;
+        let b = PieceBase::read(ty, c)?;
+        b.orientation()?;
+        Some(Scattered { b, width: at("Width"), height: at("Height"), depth: at("Depth"), hpos: at("HPos") })
+    }
+
     /// `updateAverageGroundHeight`.
     fn update_average_ground_height(&mut self, w: &Region, cbb: &BoundingBox, offset: i32) -> bool {
         if self.hpos >= 0 {
@@ -848,4 +855,24 @@ impl Piece for BuriedTreasure {
             p = p.below();
         }
     }
+}
+
+/// The piece as it was saved.
+pub fn read(id: &str, c: &Compound) -> Option<Box<dyn Piece>> {
+    Some(match id {
+        "tedp" => {
+            let has_placed_chest = std::array::from_fn(|i| c.bool(&format!("hasPlacedChest{i}")));
+            Box::new(DesertPyramid { s: Scattered::read("tedp", c)?, has_placed_chest, sand: Vec::new(), roof: P::new(0, 0, 0) })
+        }
+        "tejp" => Box::new(JungleTemple {
+            s: Scattered::read("tejp", c)?,
+            placed_main_chest: c.bool("placedMainChest"),
+            placed_hidden_chest: c.bool("placedHiddenChest"),
+            placed_trap1: c.bool("placedTrap1"),
+            placed_trap2: c.bool("placedTrap2"),
+        }),
+        "tesh" => Box::new(SwampHut { s: Scattered::read("tesh", c)?, spawned_witch: c.bool("Witch"), spawned_cat: c.bool("Cat") }),
+        "btp" => Box::new(BuriedTreasure { b: PieceBase::read("btp", c)? }),
+        _ => return None,
+    })
 }

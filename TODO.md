@@ -323,8 +323,10 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Worlds saved by older versions of the game, from 1.18 on, are upgraded as vanilla does it
   (`src/world/datafix`): checked with vanilla's own code on over 20,000 records and with whole worlds made
   by nine old servers (`tools/parity/old_worlds.py`)
-- [ ] The seam between chunks of an old world and new land next to them is smoothed as in vanilla
-  (terrain blending)
+- [x] The seam between chunks of an old world and new land next to them is smoothed as in vanilla
+  (terrain blending), and structures that began in old land go on there (`tools/parity/seam.py`)
+- [x] Chunks at the edge of explored land are saved half made, with the parts of trees and ores their
+  neighbours already put into them, and gone on with after a restart
 - [x] A frozen game (`/tick freeze`): chunks still bring their mobs, and what carries a player moves
 - [x] The random tests again under the rules of the Nether and the End (`tools/parity/odd_dims.py`):
   exploding beds, explosions, fights, digging, clicks, dispensers, redstone; and who comes first

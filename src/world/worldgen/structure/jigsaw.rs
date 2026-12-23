@@ -1020,3 +1020,25 @@ mod tests {
         eprintln!("{n} template pools");
     }
 }
+
+/// The piece as it was saved.
+pub fn read(_id: &str, c: &Compound) -> Option<Box<dyn Piece>> {
+    let at = |k: &str| c.int(k).unwrap_or(0) as i32;
+    let element = Element::parse(&crate::world::dimgen::to_json(c.get("pool_element")?), None).map_err(|e| log::warn!("a saved structure's piece: {e}")).ok()?;
+    let junctions = c.list("junctions").unwrap_or(&[]).iter().filter_map(|t| {
+        let Tag::Compound(j) = t else { return None };
+        let at = |k: &str| j.int(k).unwrap_or(0) as i32;
+        let dest = if j.str("dest_proj") == Some("terrain_matching") { Projection::TerrainMatching } else { Projection::Rigid };
+        Some(Junction { source_x: at("source_x"), source_ground_y: at("source_ground_y"), source_z: at("source_z"), delta_y: at("delta_y"), dest })
+    });
+    Some(Box::new(JigsawPiece {
+        b: PieceBase::read("jigsaw", c)?,
+        element: Arc::new(element),
+        pos: P::new(at("PosX"), at("PosY"), at("PosZ")),
+        ground_level_delta: at("ground_level_delta"),
+        rotation: Rotation::from_name(c.str("rotation")?)?,
+        junctions: junctions.collect(),
+        waterlogging: c.str("liquid_settings") != Some("ignore_waterlogging"),
+        keep_jigsaws: false,
+    }))
+}

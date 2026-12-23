@@ -29,7 +29,8 @@ struct Over {
 
 /// How many layers of `vol`, from its bottom, may hold a density above zero.
 pub fn layers_below_sky(density: &Sampler, ctx: &mut Ctx, vol: &Volume) -> i32 {
-    if vol.step_y != 1 {
+    // (Near land of older versions the ground can be anywhere.)
+    if vol.step_y != 1 || ctx.blender.is_some() {
         return vol.size_y;
     }
     let (mut lo, mut hi) = (0, vol.size_y.div_euclid(STEP) + 1); // in steps; nothing is known of `hi`
@@ -73,6 +74,8 @@ fn bound(s: &Sampler, ctx: &mut Ctx, over: &Over, out: &mut [Interval]) {
     let c = Interval::exact;
     match s {
         Const(v) => out.fill(c(*v)),
+        BlendAlpha if ctx.blender.is_none() => out.fill(c(1.0)),
+        BlendOffset if ctx.blender.is_none() => out.fill(c(0.0)),
         Noise { n, .. } => out.fill(n.bound()),
         NoiseXz { n, .. } | NoiseXyz { n, .. } if !over.columns => out.fill(n.bound()),
         // The same at every height, so this is the exact value (and the chunk's caches keep it).

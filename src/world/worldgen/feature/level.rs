@@ -472,6 +472,9 @@ pub struct Extra {
     pub entities: Vec<crate::nbt::Compound>,
     /// Biomes in the chunk's biome palettes (`collectBiomesInPalette`), as a bit set.
     pub palette: [u64; 4],
+    /// Of a chunk that was saved half made: what of its data goes on with it as it is (its
+    /// structures, the ticks it had, `blending_data`).
+    pub kept: crate::nbt::Compound,
 }
 
 impl Proto {

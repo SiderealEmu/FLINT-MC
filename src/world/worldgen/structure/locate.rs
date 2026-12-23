@@ -1,6 +1,6 @@
 //! Finding the nearest structure (/locate, exploration maps, eyes of ender).
 
-use super::{Placement, generate_one, registry, try_generate};
+use super::{Placement, generate_one, registry, strip, try_generate};
 use crate::world::worldgen::terrain::Generator;
 
 /// Vanilla `ChunkGenerator.findNearestMapStructure`: concentric-ring sets by their ring
@@ -31,16 +31,30 @@ pub fn find_nearest(
     }
     // `StructureCheck.checkStructurePresence`: where none of those wanted could stand, the
     // others of the set (a whole village, say) are not built just to be turned down.
+    // Chunks that were saved have what they have, whatever this version would put there.
+    let past = g.past().filter(|p| !p.all_new());
+    let past = past.as_ref();
+    let saved = &|cx: i32, cz: i32| -> Option<Vec<usize>> {
+        let starts = past?.starts(cx, cz)?;
+        Some(starts.0.iter().filter(|(_, s)| s.as_compound().is_some_and(|s| s.str("id") != Some("INVALID"))).filter_map(|(id, _)| reg.def(strip(id))).collect())
+    };
+    let may_be = |set: usize, cx: i32, cz: i32| past.is_some_and(|p| p.starts(cx, cz).is_some()) || state.is_structure_chunk(g, set, cx, cz);
     let could = &|set: usize, list: &[usize], (cx, cz): (i32, i32)| -> bool {
+        if let Some(there) = saved(cx, cz) {
+            return there.iter().any(|d| list.contains(d));
+        }
         reg.sets[set].entries.iter().all(|e| list.contains(&e.0)) || list.iter().any(|&d| generate_one(g, d, cx, cz).is_some())
     };
     let mut generating_at = |set: usize, list: &[usize], cx: i32, cz: i32| -> Option<([i32; 3], usize)> {
-        let start = try_generate(g, set, cx, cz)?;
-        if !list.contains(&start.structure) || !accept((cx, cz), start.structure) {
+        let structure = match saved(cx, cz) {
+            Some(there) => *list.iter().find(|d| there.contains(d))?,
+            None => try_generate(g, set, cx, cz).map(|s| s.structure).filter(|d| list.contains(d))?,
+        };
+        if !accept((cx, cz), structure) {
             return None;
         }
         let off = reg.sets[set].locate_offset;
-        Some(([cx * 16 + off.0, off.1, cz * 16 + off.2], start.structure))
+        Some(([cx * 16 + off.0, off.1, cz * 16 + off.2], structure))
     };
     let dist2 = |p: [i32; 3]| -> f64 {
         let d = [(p[0] - origin[0]) as f64, (p[1] - origin[1]) as f64, (p[2] - origin[2]) as f64];
@@ -79,7 +93,7 @@ pub fn find_nearest(
                     let (cx, cz) = rings.place(g, p);
                     let d = dist2([cx * 16 + 8, 32, cz * 16 + 8]);
                     if closest.is_none() || d < closest_d {
-                        if state.is_structure_chunk(g, *set, cx, cz)
+                        if may_be(*set, cx, cz)
                             && could(*set, list, (cx, cz))
                             && let Some(hit) = generating_at(*set, list, cx, cz)
                         {
@@ -110,7 +124,7 @@ pub fn find_nearest(
                 .flat_map(|x| (-r..=r).map(move |z| (x, z)))
                 .filter(|(x, z)| x.abs() == r || z.abs() == r)
                 .map(|(x, z)| state.spread_chunk(&reg.sets[*set], ocx + spacing * x, ocz + spacing * z))
-                .filter(|&(cx, cz)| state.is_structure_chunk(g, *set, cx, cz))
+                .filter(|&(cx, cz)| may_be(*set, cx, cz))
                 .collect();
             // Whether any could stand there is asked for a few chunks at once.
             let hit = ring.chunks(threads).find_map(|part| {
