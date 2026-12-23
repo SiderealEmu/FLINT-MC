@@ -2463,6 +2463,14 @@ impl pl::Host for Sim {
         Ok(())
     }
 
+    fn held_slot(&self, id: i32) -> Option<u32> {
+        self.players.get(&id).map(|p| p.inv.selected as u32)
+    }
+
+    fn set_held_slot(&mut self, id: i32, slot: u32) -> Result<(), String> {
+        self.plug_hold_slot(id, slot)
+    }
+
     fn ender_chest(&self, id: i32) -> Vec<Option<pl::ItemStack>> {
         self.players.get(&id).map(|p| p.ender.iter().map(api_stack).collect()).unwrap_or_default()
     }

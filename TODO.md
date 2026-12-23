@@ -412,9 +412,12 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Vanilla's `minecart_improvements` and `trade_rebalance` experiments for new worlds
 - [x] Vanilla's third experiment for new worlds, `redstone_experiments`
 - [x] NoGravity for falling blocks, primed TNT, items and experience orbs
-- [x] Commands compared with vanilla by random input: about 31,000 random commands and 17,000
+- [x] Commands compared with vanilla by random input: about 33,000 random commands and 17,000
   half-typed ones for tab completion (`tools/parity/command_fuzz.py`), with the same answers,
   mistakes and effects on the world, players and scores
+- [x] Functions compared with vanilla by random data packs (`tools/parity/function_fuzz.py`):
+  `return`, `return run`, `execute if function`, macros, tags, stores, forks, schedules, limits
+  and `/debug function` traces, 5,000 chains without a difference in order or result
 - [x] Commands of functions timed against vanilla (`tools/parity/command_speed.py`): most
   kinds are faster than there
 - [x] Loot tables, item modifiers and their conditions made ready once, not read at each roll
@@ -758,9 +761,17 @@ side ([guide](plugin-sdk/README.md)).
   things a block drops only now and then. Tested with scripted clients of both editions.
 - [x] Plugin plants two blocks high, and plants that bone meal turns into others or makes more
   of. Tested with scripted clients of both editions.
+- [x] Plugin items that burn as fuel, go into composters, stay in the crafting grid (moulds,
+  hammers) or leave a bowl, with a description, a rarity and safety from lava.
+  Tested with scripted clients of both editions.
+- [x] Plugins decide what a block, a mob or a dying player leaves behind (items bound to their
+  owner, gravestones), and where trees may not grow. Tested with scripted clients of both editions.
 - [x] Recipes that ask for a tag take plugins' items in it (a plugin's planks make sticks and
   chests). Tested with scripted clients of both editions.
-- [ ] SDKs and tested examples for languages other than Rust
+- [x] Plugins in JavaScript and TypeScript: an SDK with a build tool, types for editors,
+  `async`/`await`, an example and a guide ([page](plugin-sdk/js/README.md)). Tested with scripted
+  clients of both editions.
+- [ ] SDKs and tested examples for more languages (C#, Go, Python)
 
 ## Performance
 

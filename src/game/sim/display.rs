@@ -59,9 +59,7 @@ impl Sim {
             rot: [m.yaw, m.pitch],
             eyes: false,
             silent: true,
-            stores: Vec::new(),
-            forked: false,
-            returning: false,
+            told: Default::default(),
             dim: self.world.dim(),
         };
         // A text that cannot be resolved stays as it was written (vanilla logs and goes on).

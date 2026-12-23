@@ -1,0 +1,13 @@
+{
+  "name": "fortune",
+  "version": "0.1.0",
+  "description": "Fortune cookies: an example of a Flint plugin in JavaScript",
+  "author": "SiderealEmu",
+  "private": true,
+  "type": "module",
+  "main": "plugin.js",
+  "scripts": {
+    "build": "node ../../flint-plugin.mjs build",
+    "check": "tsc -p ."
+  }
+}

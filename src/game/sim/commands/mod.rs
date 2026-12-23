@@ -21,6 +21,7 @@ mod attrcmd;
 mod basic;
 pub(super) mod border;
 mod bossbar;
+mod chain;
 mod client_asks;
 mod clock;
 pub(in crate::game::sim) mod cmdblock;
@@ -85,7 +86,7 @@ pub(in crate::game::sim) use forceload::Ticket;
 #[cfg(test)]
 pub(in crate::game::sim) use forceload::ForcedLevels;
 use crate::command::args::{Arg, Coords, ParseCtx};
-use crate::command::dispatch::{self, Stage, Step};
+use crate::command::dispatch::{self, Custom, Stage, Step};
 use crate::command::reader::{CResult, CmdError, jd, jf, t};
 use crate::command::selector::Selector;
 use crate::command::tree::{Tree, tree};
@@ -118,12 +119,8 @@ pub(super) struct Source {
     /// `anchored eyes`: local coordinates start at the eyes.
     pub eyes: bool,
     pub silent: bool,
-    /// Where `execute store` puts each result.
-    pub stores: Vec<execute::Store>,
-    /// Ran under `execute` with more than one branch: failures are not reported.
-    pub forked: bool,
-    /// Under `return run`: the command's result ends the function.
-    pub returning: bool,
+    /// Who hears how its commands end (`execute store` and who called).
+    pub told: chain::Hearers,
     /// The dimension the command runs in (`execute in`).
     pub dim: crate::world::dim::Dim,
 }
@@ -224,27 +221,12 @@ pub(super) struct CmdState {
     pub stopwatches: stopwatch::Stopwatches,
     /// Locator bar connections and `/waypoint` icons.
     pub waypoints: waypoint::Waypoints,
-    /// Commands the current call chain may still run (`max_command_sequence_length`).
-    pub quota: i64,
-    /// `max_command_forks` as it was when the chain began.
-    pub fork_limit: i64,
-    /// Empty lists for `execute_stages`.
-    source_lists: Vec<[Vec<Source>; 2]>,
-    /// The chain ran out of commands: stop everything.
-    pub aborted: bool,
-    /// Set by `return`: (success, value) for the innermost function.
-    pub ret: Option<(bool, i32)>,
-    /// The last command had no result (a function without `return`): store nothing.
-    pub no_result: bool,
-    /// The last command failed without a message (`return fail`).
-    pub silent_fail: bool,
+    /// The commands and functions that are running, and what waits behind them.
+    pub chain: chain::Chain,
     /// `/debug`, `/perf`, `/jfr` and background replies (`/fetchprofile`).
     pub prof: profiling::Profiling,
-    /// `/debug function` is tracing: the trace, how deep in functions we are, and the
-    /// function line being run.
-    pub trace: Option<profiling::Tracer>,
-    pub depth: i32,
-    pub trace_line: Option<Arc<str>>,
+    /// `/debug function` is tracing the chain that runs.
+    pub trace: Option<Box<profiling::Tracer>>,
     /// `/test`: the GameTest runner, its ticking tests and the test blocks.
     pub gametest: gametest::GameTests,
     /// `/say` and `/me` messages waiting for the end of the command or tick.
@@ -269,6 +251,102 @@ pub(super) struct CmdState {
     /// Mobs taken out of the world to be saved (a chunk unloading, a mount leaving with its
     /// rider), until the sweep of removed mobs has seen them: they keep their scores.
     pub saved_away: std::collections::HashSet<i32>,
+}
+
+/// What runs a command for one source.
+pub(super) type Runner = fn(&mut Sim, &Args, &Source) -> CResult<i32>;
+
+/// The command of a stage that ends one (`function`, `return` and `debug function` run in
+/// chain.rs).
+fn runner(name: &str) -> Runner {
+    match name {
+        "execute" => Sim::execute_final,
+        "help" => Sim::cmd_help,
+        "list" => Sim::cmd_list,
+        "say" => Sim::cmd_say,
+        "me" => Sim::cmd_me,
+        "msg" | "tell" | "w" => Sim::cmd_msg,
+        "teammsg" | "tm" => Sim::cmd_teammsg,
+        "tellraw" => Sim::cmd_tellraw,
+        "seed" => |s, _, src| s.cmd_seed(src),
+        "version" => |s, _, src| s.cmd_version(src),
+        "stop" => |s, _, src| s.cmd_stop(src),
+        "save-all" => Sim::cmd_save_all,
+        "save-off" => |s, _, src| s.cmd_save_toggle(src, false),
+        "save-on" => |s, _, src| s.cmd_save_toggle(src, true),
+        "setidletimeout" => Sim::cmd_setidletimeout,
+        "random" => Sim::cmd_random,
+        "title" => Sim::cmd_title,
+        "playsound" => Sim::cmd_playsound,
+        "stopsound" => Sim::cmd_stopsound,
+        "transfer" => Sim::cmd_transfer,
+        "op" => Sim::cmd_op,
+        "deop" => Sim::cmd_deop,
+        "kick" => Sim::cmd_kick,
+        "ban" => Sim::cmd_ban,
+        "ban-ip" => Sim::cmd_ban_ip,
+        "banlist" => Sim::cmd_banlist,
+        "pardon" => Sim::cmd_pardon,
+        "pardon-ip" => Sim::cmd_pardon_ip,
+        "whitelist" => Sim::cmd_whitelist,
+        "gamerule" => Sim::cmd_gamerule,
+        "difficulty" => Sim::cmd_difficulty,
+        "gamemode" => Sim::cmd_gamemode,
+        "defaultgamemode" => Sim::cmd_defaultgamemode,
+        "teleport" | "tp" => Sim::cmd_teleport,
+        "give" => Sim::cmd_give,
+        "clear" => Sim::cmd_clear,
+        "kill" => Sim::cmd_kill,
+        "summon" => Sim::cmd_summon,
+        "particle" => Sim::cmd_particle,
+        "tick" => Sim::cmd_tick,
+        "attribute" => Sim::cmd_attribute,
+        "item" => Sim::cmd_item,
+        "recipe" => Sim::cmd_recipe,
+        "forceload" => Sim::cmd_forceload,
+        "loot" => Sim::cmd_loot,
+        "spectate" => Sim::cmd_spectate,
+        "ride" => Sim::cmd_ride,
+        "place" => Sim::cmd_place,
+        "test" => Sim::cmd_test,
+        "locate" => Sim::cmd_locate,
+        "fillbiome" => Sim::cmd_fillbiome,
+        "advancement" => Sim::cmd_advancement,
+        "stopwatch" => Sim::cmd_stopwatch,
+        "swing" => Sim::cmd_swing,
+        "dialog" => Sim::cmd_dialog,
+        "posteffect" => Sim::cmd_posteffect,
+        "compute" => Sim::cmd_compute,
+        "debug" => Sim::cmd_debug,
+        "perf" => Sim::cmd_perf,
+        "jfr" => Sim::cmd_jfr,
+        "fetchprofile" => Sim::cmd_fetchprofile,
+        "waypoint" => Sim::cmd_waypoint,
+        "experience" | "xp" => Sim::cmd_experience,
+        "effect" => Sim::cmd_effect,
+        "tag" => Sim::cmd_tag,
+        "setblock" => Sim::cmd_setblock,
+        "fill" => Sim::cmd_fill,
+        "clone" => Sim::cmd_clone,
+        "setworldspawn" => Sim::cmd_setworldspawn,
+        "worldborder" => Sim::cmd_worldborder,
+        "time" => Sim::cmd_time,
+        "weather" => Sim::cmd_weather,
+        "damage" => Sim::cmd_damage,
+        "enchant" => Sim::cmd_enchant,
+        "rotate" => Sim::cmd_rotate,
+        "spreadplayers" => Sim::cmd_spreadplayers,
+        "spawnpoint" => Sim::cmd_spawnpoint,
+        "schedule" => Sim::cmd_schedule,
+        "reload" => Sim::cmd_reload,
+        "datapack" => Sim::cmd_datapack,
+        "data" => Sim::cmd_data,
+        "scoreboard" => Sim::cmd_scoreboard,
+        "team" => Sim::cmd_team,
+        "trigger" => Sim::cmd_trigger,
+        "bossbar" => Sim::cmd_bossbar,
+        _ => |_, a, _| Err(CmdError::new(Text::plain(format!("/{} is not available on Flint yet", a.st.command())))),
+    }
 }
 
 impl CmdState {
@@ -296,17 +374,9 @@ impl CmdState {
             adv: advcmd::Advancements::new(),
             stopwatches: stopwatch::Stopwatches::load(dir),
             waypoints: waypoint::Waypoints::default(),
-            quota: 0,
-            fork_limit: 0,
-            source_lists: Vec::new(),
-            aborted: false,
-            ret: None,
-            no_result: false,
-            silent_fail: false,
+            chain: chain::Chain::default(),
             prof: profiling::Profiling::default(),
             trace: None,
-            depth: 0,
-            trace_line: None,
             gametest: gametest::GameTests::load(dir),
             pending_chat: Vec::new(),
             signed: None,
@@ -347,7 +417,6 @@ fn read_seed(dir: &std::path::Path) -> i64 {
 /// A command's arguments for one source: the parsed stage and the tree to name them.
 pub(super) struct Args<'a> {
     pub st: &'a Stage,
-    pub tree: &'a Tree,
 }
 
 impl<'a> Args<'a> {
@@ -449,9 +518,7 @@ impl Sim {
             rot: [p.snap.pos.yaw, p.snap.pos.pitch],
             eyes: false,
             silent: false,
-            stores: Vec::new(),
-            forked: false,
-            returning: false,
+            told: Default::default(),
             dim: p.snap.dim,
         })
     }
@@ -460,7 +527,7 @@ impl Sim {
         let at = self.world.spawn_point();
         // (RCON's commands run in the overworld, also if players come to another dimension.)
         let dim = if matches!(origin, Origin::Rcon) { Dim::Overworld } else { at.dim };
-        Source { origin, level: 4, entity: None, pos: at.pos.map(f64::from), rot: [0.0, 0.0], eyes: false, silent: false, stores: Vec::new(), forked: false, returning: false, dim }
+        Source { origin, level: 4, entity: None, pos: at.pos.map(f64::from), rot: [0.0, 0.0], eyes: false, silent: false, told: Default::default(), dim }
     }
 
     // ---------- running ----------
@@ -479,12 +546,10 @@ impl Sim {
         if self.try_plugin_command(Some(id), line) {
             return;
         }
-        self.begin_chain();
         self.settle_tickets();
         (self.cmd.signed, self.cmd.typist) = (signed, Some(id));
-        self.run_command(src, line);
+        self.own_chain(|s| s.run_command(src, line));
         (self.cmd.signed, self.cmd.typist) = (None, None);
-        self.cmd.ret = None;
     }
 
     /// The console or RCON ran a command: returns the feedback lines.
@@ -494,15 +559,13 @@ impl Sim {
         if self.try_plugin_command(None, line) {
             return std::mem::take(&mut self.cmd.out);
         }
-        self.begin_chain();
         self.settle_tickets();
-        self.run_command(src, line);
-        self.cmd.ret = None;
+        self.own_chain(|s| s.run_command(src, line));
         std::mem::take(&mut self.cmd.out)
     }
 
-    /// Parse and run one command line (a leading `/` is allowed). Returns the result.
-    pub(super) fn run_command(&mut self, src: Source, line: &str) -> i32 {
+    /// Parse and run one command line (a leading `/` is allowed).
+    pub(super) fn run_command(&mut self, src: Source, line: &str) {
         let line = line.strip_prefix('/').unwrap_or(line);
         // A player's permissions may give or take vanilla commands (`minecraft.command.*`).
         let own = self.own_command_tree(&src);
@@ -513,241 +576,8 @@ impl Sim {
                 for l in dispatch::error_lines(&e, line) {
                     self.fail(&src, l);
                 }
-                0
             }
-            Ok(stages) => self.execute_stages(tree, &stages, &src),
-        }
-    }
-
-    /// Run a parsed command: the `execute` stages (and aliases) shape the sources, then the
-    /// last stage runs once for each.
-    /// (`BuildContexts`.)
-    fn execute_stages(&mut self, tree: &Tree, stages: &[Stage], src: &Source) -> i32 {
-        if self.spent() {
-            return 0;
-        }
-        let (last, mods) = stages.split_last().expect("a parse has a stage");
-        if mods.is_empty() {
-            return self.run_for(tree, last, std::slice::from_ref(src), true);
-        }
-        // (The lists are used again and again.)
-        let [mut sources, mut next] = self.cmd.source_lists.pop().unwrap_or_default();
-        sources.push(src.clone());
-        let n = self.execute_modified(tree, mods, last, src, &mut sources, &mut next);
-        sources.clear();
-        next.clear();
-        self.cmd.source_lists.push([sources, next]);
-        n
-    }
-
-    /// `execute_stages` of a command with stages before the last.
-    fn execute_modified(&mut self, tree: &Tree, mods: &[Stage], last: &Stage, src: &Source, sources: &mut Vec<Source>, next: &mut Vec<Source>) -> i32 {
-        let limit = self.cmd.fork_limit;
-        let (mut forked, mut returning) = (false, false);
-        for st in mods {
-            forked |= st.fork;
-            match st.step {
-                Step::Pass => continue,
-                // `return run ...`: the rest of the chain hands its result to the function.
-                Step::Return => {
-                    returning = true;
-                    sources.iter_mut().for_each(|s| s.returning = true);
-                    continue;
-                }
-                Step::Functions => {}
-                Step::Modifier => self.cmd.quota -= 1,
-            }
-            for s in sources.drain(..) {
-                let (origin, silent) = (s.origin, s.silent);
-                match self.modify(tree, st, s, next) {
-                    Ok(()) => {
-                        if st.step == Step::Modifier && next.len() as i64 >= limit {
-                            let msg = Text::tr("command.forkLimit", vec![t(limit)]);
-                            self.trace_error(&msg);
-                            if !forked {
-                                self.fail(src, msg);
-                            }
-                            return 0;
-                        }
-                    }
-                    Err(e) => {
-                        self.trace_error(&e.msg);
-                        if !forked {
-                            if !silent {
-                                self.send_to(origin, Text::empty().append(e.msg).color("red"));
-                            }
-                            return 0;
-                        }
-                    }
-                }
-            }
-            std::mem::swap(sources, next);
-            // (An empty function tag: neither `if` nor `unless` goes on.)
-            if std::mem::take(&mut self.cmd.silent_fail) {
-                return 0;
-            }
-        }
-        if sources.is_empty() {
-            if returning {
-                // `return run` with nobody left to run it: the function fails (`FallthroughTask`).
-                self.cmd.ret = Some((false, 0));
-            }
-            return 0;
-        }
-        if forked {
-            sources.iter_mut().for_each(|s| s.forked = true);
-        }
-        let single = sources.len() == 1;
-        self.run_for(tree, last, sources, single)
-    }
-
-    /// Run the last stage of a command once for each source.
-    fn run_for(&mut self, tree: &Tree, last: &Stage, sources: &[Source], single: bool) -> i32 {
-        let mut total = 0i32;
-        for s in sources {
-            if self.spend() {
-                break;
-            }
-            self.cmd.no_result = false;
-            self.cmd.silent_fail = false;
-            let res = self.run_stage(tree, last, s);
-            let (mut ok, mut value) = match res {
-                Ok(v) => {
-                    // Vanilla traces the result of ordinary commands (not `function` or
-                    // `return`, which run as custom executors).
-                    if self.cmd.trace.is_some() && !matches!(last.command(), "function" | "return") {
-                        if let (Some(line), Some(tr)) = (self.cmd.trace_line.clone(), self.cmd.trace.as_mut()) {
-                            tr.on_return(self.cmd.depth, &line, v);
-                        }
-                    }
-                    (true, v)
-                }
-                Err(e) => {
-                    self.trace_error(&e.msg);
-                    if !s.forked {
-                        self.fail(s, e.msg);
-                    }
-                    (false, 0)
-                }
-            };
-            if std::mem::take(&mut self.cmd.silent_fail) {
-                (ok, value) = (false, 0);
-            }
-            let no_result = std::mem::take(&mut self.cmd.no_result);
-            if s.returning {
-                // `return run`: the first branch's result ends the function.
-                self.cmd.ret = Some(if no_result { (false, 0) } else { (ok, value) });
-                return value;
-            }
-            if !no_result {
-                self.apply_stores(s, ok, value);
-            }
-            if self.cmd.ret.is_some() || self.cmd.aborted {
-                return value;
-            }
-            if ok {
-                // One source: the command's own result; forks: how many succeeded.
-                total = if single { value } else { total + 1 };
-            }
-        }
-        total
-    }
-
-    /// Run the executable stage of a command for one source.
-    fn run_stage(&mut self, tree: &Tree, st: &Stage, src: &Source) -> CResult<i32> {
-        // The command acts on the source's dimension.
-        self.enter(src.dim);
-        let a = Args { st, tree };
-        let name = st.command();
-        match name {
-            "execute" => self.execute_final(&a, src),
-            "help" => self.cmd_help(&a, src),
-            "list" => self.cmd_list(&a, src),
-            "say" => self.cmd_say(&a, src),
-            "me" => self.cmd_me(&a, src),
-            "msg" | "tell" | "w" => self.cmd_msg(&a, src),
-            "teammsg" | "tm" => self.cmd_teammsg(&a, src),
-            "tellraw" => self.cmd_tellraw(&a, src),
-            "seed" => self.cmd_seed(src),
-            "version" => self.cmd_version(src),
-            "stop" => self.cmd_stop(src),
-            "save-all" => self.cmd_save_all(&a, src),
-            "save-off" => self.cmd_save_toggle(src, false),
-            "save-on" => self.cmd_save_toggle(src, true),
-            "setidletimeout" => self.cmd_setidletimeout(&a, src),
-            "random" => self.cmd_random(&a, src),
-            "title" => self.cmd_title(&a, src),
-            "playsound" => self.cmd_playsound(&a, src),
-            "stopsound" => self.cmd_stopsound(&a, src),
-            "transfer" => self.cmd_transfer(&a, src),
-            "op" => self.cmd_op(&a, src),
-            "deop" => self.cmd_deop(&a, src),
-            "kick" => self.cmd_kick(&a, src),
-            "ban" => self.cmd_ban(&a, src),
-            "ban-ip" => self.cmd_ban_ip(&a, src),
-            "banlist" => self.cmd_banlist(&a, src),
-            "pardon" => self.cmd_pardon(&a, src),
-            "pardon-ip" => self.cmd_pardon_ip(&a, src),
-            "whitelist" => self.cmd_whitelist(&a, src),
-            "gamerule" => self.cmd_gamerule(&a, src),
-            "difficulty" => self.cmd_difficulty(&a, src),
-            "gamemode" => self.cmd_gamemode(&a, src),
-            "defaultgamemode" => self.cmd_defaultgamemode(&a, src),
-            "teleport" | "tp" => self.cmd_teleport(&a, src),
-            "give" => self.cmd_give(&a, src),
-            "clear" => self.cmd_clear(&a, src),
-            "kill" => self.cmd_kill(&a, src),
-            "summon" => self.cmd_summon(&a, src),
-            "particle" => self.cmd_particle(&a, src),
-            "tick" => self.cmd_tick(&a, src),
-            "attribute" => self.cmd_attribute(&a, src),
-            "item" => self.cmd_item(&a, src),
-            "recipe" => self.cmd_recipe(&a, src),
-            "forceload" => self.cmd_forceload(&a, src),
-            "loot" => self.cmd_loot(&a, src),
-            "spectate" => self.cmd_spectate(&a, src),
-            "ride" => self.cmd_ride(&a, src),
-            "place" => self.cmd_place(&a, src),
-            "test" => self.cmd_test(&a, src),
-            "locate" => self.cmd_locate(&a, src),
-            "fillbiome" => self.cmd_fillbiome(&a, src),
-            "advancement" => self.cmd_advancement(&a, src),
-            "stopwatch" => self.cmd_stopwatch(&a, src),
-            "swing" => self.cmd_swing(&a, src),
-            "dialog" => self.cmd_dialog(&a, src),
-            "posteffect" => self.cmd_posteffect(&a, src),
-            "compute" => self.cmd_compute(&a, src),
-            "debug" => self.cmd_debug(&a, src),
-            "perf" => self.cmd_perf(&a, src),
-            "jfr" => self.cmd_jfr(&a, src),
-            "fetchprofile" => self.cmd_fetchprofile(&a, src),
-            "waypoint" => self.cmd_waypoint(&a, src),
-            "experience" | "xp" => self.cmd_experience(&a, src),
-            "effect" => self.cmd_effect(&a, src),
-            "tag" => self.cmd_tag(&a, src),
-            "setblock" => self.cmd_setblock(&a, src),
-            "fill" => self.cmd_fill(&a, src),
-            "clone" => self.cmd_clone(&a, src),
-            "setworldspawn" => self.cmd_setworldspawn(&a, src),
-            "worldborder" => self.cmd_worldborder(&a, src),
-            "time" => self.cmd_time(&a, src),
-            "weather" => self.cmd_weather(&a, src),
-            "damage" => self.cmd_damage(&a, src),
-            "enchant" => self.cmd_enchant(&a, src),
-            "rotate" => self.cmd_rotate(&a, src),
-            "spreadplayers" => self.cmd_spreadplayers(&a, src),
-            "spawnpoint" => self.cmd_spawnpoint(&a, src),
-            "function" => self.cmd_function(&a, src),
-            "return" => self.cmd_return(&a, src),
-            "schedule" => self.cmd_schedule(&a, src),
-            "reload" => self.cmd_reload(&a, src),
-            "datapack" => self.cmd_datapack(&a, src),
-            "data" => self.cmd_data(&a, src),
-            "scoreboard" => self.cmd_scoreboard(&a, src),
-            "team" => self.cmd_team(&a, src),
-            "trigger" => self.cmd_trigger(&a, src),
-            "bossbar" => self.cmd_bossbar(&a, src),
-            _ => Err(CmdError::new(Text::plain(format!("/{name} is not available on Flint yet")))),
+            Ok(stages) => self.chain_command(functions::Line::new(line, stages), src),
         }
     }
 

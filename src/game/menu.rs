@@ -2240,7 +2240,7 @@ impl View<'_> {
             self.fx.push(Fx::Crafted(c.recipe, c.consumed.iter().map(|(_, s)| s.clone()).collect(), c.made.clone()));
             // Remainders (milk buckets for a cake) go to the inventory.
             for (_, s) in &c.consumed {
-                if let Some(rem) = r.remainders.get(&s.id) {
+                if let Some(rem) = r.left_of(s) {
                     for _ in 0..s.count {
                         let left = self.inv.add(rem.clone());
                         if !left.is_empty() {

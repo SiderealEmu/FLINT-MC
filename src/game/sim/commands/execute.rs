@@ -31,10 +31,10 @@ fn exec_path<'a>(a: &Args<'a>) -> &'a [&'static str] {
 
 impl Sim {
     /// Apply a part of `execute` to a source: zero or more sources come of it.
-    pub(super) fn modify(&mut self, tree: &Tree, st: &Stage, mut src: Source, out: &mut Vec<Source>) -> CResult<()> {
+    pub(super) fn modify(&mut self, st: &Stage, mut src: Source, out: &mut Vec<Source>) -> CResult<()> {
         // Conditions and selectors look at the source's dimension.
         self.enter(src.dim);
-        let a = Args { st, tree };
+        let a = Args { st };
         let p = exec_path(&a);
         match p.first().copied().unwrap_or("") {
             "as" => {
@@ -140,7 +140,7 @@ impl Sim {
             }
             "store" => {
                 let store = self.store_target(&a, &p[1..], &src)?;
-                src.stores.push(store);
+                src.told.push(chain::Told::Store(Arc::new(store)));
                 out.push(src);
             }
             other => return Err(CmdError::new(Text::plain(format!("execute {other} is not available on Flint yet")))),
@@ -268,7 +268,6 @@ impl Sim {
                 Ok(count)
             }
             "entity" => Ok(self.arg_entities_opt(a, "entities", src)?.len() as i32),
-            "function" => self.function_condition(a, src),
             "loaded" => {
                 let pos = self.arg_block_pos(a, "pos", src)?;
                 Ok(self.chunk_running(ChunkPos::of_block(pos[0], pos[2])) as i32)
@@ -478,35 +477,33 @@ impl Sim {
         Ok(Store { success, target })
     }
 
-    /// After a command ran for a source: hand its result to every `execute store`.
-    pub(super) fn apply_stores(&mut self, src: &Source, ok: bool, value: i32) {
-        for s in &src.stores {
-            let v = if s.success { ok as i32 } else if ok { value } else { 0 };
-            match &s.target {
-                StoreTarget::Score { holders, objective } => {
-                    for h in holders {
-                        self.set_score(h, objective, v);
-                    }
+    /// A command ended: `execute store` puts its result where it belongs.
+    pub(super) fn store_result(&mut self, s: &Store, ok: bool, value: i32) {
+        let v = if s.success { ok as i32 } else if ok { value } else { 0 };
+        match &s.target {
+            StoreTarget::Score { holders, objective } => {
+                for h in holders {
+                    self.set_score(h, objective, v);
                 }
-                StoreTarget::Bossbar { id, max } => self.store_bossbar(id, *max, v),
-                StoreTarget::CommandBlock => {
-                    if ok {
-                        self.cb_success();
-                    }
+            }
+            StoreTarget::Bossbar { id, max } => self.store_bossbar(id, *max, v),
+            StoreTarget::CommandBlock => {
+                if ok {
+                    self.cb_success();
                 }
-                StoreTarget::Nbt { target, path, ty, scale } => {
-                    let x = v as f64 * scale;
-                    let tag = match *ty {
-                        // (As Java narrows them: to an int first, then to its last bits.)
-                        "byte" => Tag::Byte(x as i32 as i8),
-                        "short" => Tag::Short(x as i32 as i16),
-                        "long" => Tag::Long(x as i64),
-                        "float" => Tag::Float(x as f32),
-                        "double" => Tag::Double(x),
-                        _ => Tag::Int(x as i32),
-                    };
-                    let _ = self.data_set_path(target, path, tag);
-                }
+            }
+            StoreTarget::Nbt { target, path, ty, scale } => {
+                let x = v as f64 * scale;
+                let tag = match *ty {
+                    // (As Java narrows them: to an int first, then to its last bits.)
+                    "byte" => Tag::Byte(x as i32 as i8),
+                    "short" => Tag::Short(x as i32 as i16),
+                    "long" => Tag::Long(x as i64),
+                    "float" => Tag::Float(x as f32),
+                    "double" => Tag::Double(x),
+                    _ => Tag::Int(x as i32),
+                };
+                let _ = self.data_set_path(target, path, tag);
             }
         }
     }
