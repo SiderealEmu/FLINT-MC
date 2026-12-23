@@ -122,7 +122,7 @@ checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
 
 [[package]]
 name = "flint-plugin"
-version = "0.87.0"
+version = "0.88.0"
 dependencies = [
  "wit-bindgen 0.64.1",
 ]
@@ -212,6 +212,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6c49c37c09c17a53d937dfbb742eb3a961d65a994e6bcdcf37e7399d0cc8ab5e"
 dependencies = [
  "digest",
+]
+
+[[package]]
+name = "hub"
+version = "0.1.0"
+dependencies = [
+ "flint-plugin",
 ]
 
 [[package]]

@@ -38,6 +38,7 @@ pub mod liquids;
 mod finds;
 mod lists;
 pub mod loot;
+pub mod marks;
 pub mod mobs;
 pub mod mods;
 pub mod models;
@@ -545,6 +546,10 @@ pub trait Host {
     /// The names there are for a part of commands (already in order, each once).
     fn set_command_names(&mut self, list: String, names: Vec<String>) {}
     fn kick(&mut self, id: i32, reason: &str);
+    /// Send player `id` to another server. False when there is no such player.
+    fn transfer(&mut self, id: i32, host: &str, port: u16) -> bool {
+        false
+    }
     fn teleport(&mut self, id: i32, to: Location);
     fn set_game_mode(&mut self, id: i32, mode: GameMode);
     fn set_health(&mut self, id: i32, health: f32);
@@ -1221,6 +1226,11 @@ pub trait Host {
     }
     fn set_boss_bar(&mut self, plugin: &str, id: i32, bar: &str, look: &BossBar) {}
     fn remove_boss_bar(&mut self, plugin: &str, id: i32, bar: &str) {}
+    /// Put `plugin`'s mark `name` on player `id`'s locator bar, or change it.
+    fn set_mark(&mut self, plugin: &str, id: i32, name: &str, mark: &Mark) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn remove_mark(&mut self, plugin: &str, id: i32, name: &str) {}
     fn set_sidebar(&mut self, plugin: &str, id: i32, title: &str, lines: &[String]) {}
     fn clear_sidebar(&mut self, plugin: &str, id: i32) {}
     fn set_tab_list(&mut self, id: i32, header: &str, footer: &str) {}
@@ -1349,6 +1359,21 @@ pub struct Sidebar {
     pub lines: Vec<String>,
 }
 
+/// A mark on a player's locator bar.
+pub struct OwnMark {
+    /// What the client knows it by.
+    pub uuid: uuid::Uuid,
+    pub mark: Mark,
+    /// What it looks like for a player who has the plugins' pack, or has not (`packed`).
+    pub look: Arc<crate::game::command_out::WaypointIcon>,
+    pub packed: bool,
+    /// What the client was told last: the level it was in, the block, the look.
+    pub shown: Option<(crate::world::dim::Dim, [i32; 3], Arc<crate::game::command_out::WaypointIcon>)>,
+}
+
+/// The marks of each player, by (plugin, the plugin's name for it).
+pub type Marks = std::collections::BTreeMap<i32, std::collections::BTreeMap<(String, String), OwnMark>>;
+
 /// What plugins have on players' screens, by player id. A player who leaves takes
 /// theirs along; disabling the plugins clears everything.
 #[derive(Default)]
@@ -1362,7 +1387,8 @@ pub struct Screens {
     /// Pictures by (plugin, the plugin's name for it). One boss bar carries all of a
     /// player's (`pictures`); it is there as long as there are any.
     pub pictures: std::collections::BTreeMap<i32, std::collections::BTreeMap<(String, String), ScreenPicture>>,
-    /// Counts forms and bars, for their numbers and ids.
+    pub marks: Marks,
+    /// Counts forms, bars and marks, for their numbers and ids.
     pub next: u32,
 }
 

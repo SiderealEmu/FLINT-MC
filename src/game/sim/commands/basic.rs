@@ -518,13 +518,17 @@ impl Sim {
 
     pub(super) fn cmd_transfer(&mut self, a: &Args, src: &Source) -> CResult<i32> {
         let host = a.str("hostname").unwrap_or("").to_string();
-        let port = a.int("port").unwrap_or(25565);
+        let said = a.int("port");
         let targets = if a.has("players") { self.arg_players(a, "players", src)? } else { src.entity.filter(|id| self.is_player(*id)).into_iter().collect() };
         if targets.is_empty() {
             return Err(CmdError::key("commands.transfer.error.no_players"));
         }
+        // (Where nobody says, Bedrock's servers listen elsewhere.)
+        let port_of = |p: &Player| said.unwrap_or(if p.snap.edition == Edition::Bedrock { 19132 } else { 25565 });
+        let port = self.players.get(&targets[0]).map_or(25565, port_of);
         for &id in &targets {
             if let Some(p) = self.players.get(&id) {
+                let port = port_of(p);
                 p.send(Event::Cmd(Arc::new(CmdEvent::Transfer { host: host.clone(), port })));
             }
         }

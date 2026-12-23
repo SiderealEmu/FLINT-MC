@@ -291,6 +291,9 @@ mod plugin_items;
 mod plugin_liquids;
 mod plugin_machines;
 mod plugin_mirages;
+mod plugin_marks;
+#[cfg(test)]
+mod plugin_mark_tests;
 mod structure_shades;
 #[cfg(test)]
 mod structure_shade_tests;
@@ -2939,6 +2942,7 @@ impl Sim {
         self.track_entities();
         // The level's locator bar connections (vanilla updates them as entities move).
         self.tick_waypoints();
+        self.tick_plugin_marks();
         self.refresh_tickers();
         if runs {
             self.plugins.cause = Some(crate::plugin::BlockCause::Piston);

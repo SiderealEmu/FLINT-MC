@@ -985,6 +985,7 @@ impl Sim {
         for id in sc.sidebars.keys() {
             self.sidebar_gone(*id);
         }
+        self.plugin_marks_gone(&sc.marks);
         self.plugins.screens.next = sc.next;
         self.plugin_players_clear();
     }
@@ -1017,12 +1018,13 @@ impl Sim {
     pub(super) fn plugin_quit(&mut self, id: i32) {
         // What plugins had on this player's screen went with the connection.
         let sc = &mut self.plugins.screens;
-        if !(sc.forms.is_empty() && sc.bars.is_empty() && sc.sidebars.is_empty() && sc.menus.is_empty() && sc.pictures.is_empty()) {
+        if !(sc.forms.is_empty() && sc.bars.is_empty() && sc.sidebars.is_empty() && sc.menus.is_empty() && sc.pictures.is_empty() && sc.marks.is_empty()) {
             sc.menus.remove(&id);
             sc.forms.remove(&id);
             sc.bars.remove(&id);
             sc.sidebars.remove(&id);
             sc.pictures.remove(&id);
+            sc.marks.remove(&id);
         }
         if !self.plugins.wants(Ev::Quit) || self.plugins.busy() {
             return;
@@ -2071,6 +2073,12 @@ impl pl::Host for Sim {
     fn set_command_names(&mut self, list: String, names: Vec<String>) {
         let names = names.iter().map(|n| commands::quoted(n)).collect();
         Arc::make_mut(&mut self.plugins.names).insert(list, Arc::new(names));
+    }
+
+    fn transfer(&mut self, id: i32, host: &str, port: u16) -> bool {
+        let Some(p) = self.players.get(&id) else { return false };
+        p.send(Event::Cmd(Arc::new(CmdEvent::Transfer { host: host.to_string(), port: port as i32 })));
+        true
     }
 
     fn kick(&mut self, id: i32, reason: &str) {
@@ -4097,6 +4105,14 @@ impl pl::Host for Sim {
         if let Some(p) = self.players.get(&id) {
             p.send(Event::Cmd(Arc::new(CmdEvent::BossBar { uuid, op: BossOp::Remove })));
         }
+    }
+
+    fn set_mark(&mut self, plugin: &str, id: i32, name: &str, mark: &pl::Mark) -> Result<(), String> {
+        self.plug_set_mark(plugin, id, name, mark)
+    }
+
+    fn remove_mark(&mut self, plugin: &str, id: i32, name: &str) {
+        self.plug_remove_mark(plugin, id, name)
     }
 
     fn set_sidebar(&mut self, plugin: &str, id: i32, title: &str, lines: &[String]) {
