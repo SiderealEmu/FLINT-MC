@@ -2125,12 +2125,13 @@ async function openMenus(c, run) {
   await close()
   const thanks = (c.got.text || []).map(t => t.message)
   await show('/donations')
-  const there = box.findIndex(i => i.network_id === stone)
+  // (A slot there always is, or the request cannot be written at all.)
+  const found = box.findIndex(i => i.network_id === stone), there = Math.max(found, 0)
   const id = (box[there] || {}).stack_id || 0
   const part = await move('take', 2, slot('container', there, id), slot('cursor', 0, 0))
   const whole = await move('take', 8, slot('container', there, id), slot('cursor', 0, 0))
   check('a donation box of one row takes nothing in the rows below it, keeps what is in it, and gives it out whole', short([r.status, beyond.status, part.status, whole.status]) === short(['ok', 'error', 'error', 'ok'])
-    && short(thanks) === short(['§aThank you for 8 items']) && there >= 0 && box.length === 54, short([r.status, beyond.status, part.status, whole.status]) + ' ' + short(thanks) + ' ' + there + ' ' + box.length)
+    && short(thanks) === short(['§aThank you for 8 items']) && found >= 0 && box.length === 54, short([r.status, beyond.status, part.status, whole.status]) + ' ' + short(thanks) + ' ' + found + ' ' + box.length)
   await close()
   await run('/clear'); await run('/gamemode creative')
   await run('/gamerule spawn_mobs true')
@@ -2769,5 +2770,8 @@ function report () {
   for (const [n, ok, d] of results) { console.log((ok ? 'PASS ' : 'FAIL ') + n + (ok ? '' : ' -- ' + d)); if (ok) pass++ }
   console.log(`${pass}/${results.length} passed`)
 }
+// What was found out so far is told even if the player falls over.
+process.on('uncaughtException', e => { report(); console.log('FAIL ' + (e.stack || e)); process.exit(1) })
+process.on('unhandledRejection', e => { report(); console.log('FAIL ' + ((e && e.stack) || e)); process.exit(1) })
 main()
 setTimeout(() => { report(); console.log('TIMEOUT'); process.exit(1) }, 480000)
