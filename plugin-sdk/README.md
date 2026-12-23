@@ -4274,12 +4274,10 @@ cargo build --release --target wasm32-wasip2 --workspace
 
 ### Not in the API yet
 
-Other pictures of a held item for Bedrock players, pictures on a Bedrock player's
-screen or in the lower half of a Java one's, brewing in a bottle of a plugin's own, entity selectors for players below level 2 (`minecraft.command.selector`),
-network connections other than web
-requests and web sockets (raw TCP), events for the blocks of a chunk being loaded (only its
-entities coming into play are reported), and cancelling a projectile's hit itself
-(cancel the damage it does instead).
+Other pictures of a held item for Bedrock players, pictures in the lower half of the screen,
+brewing in a bottle of a plugin's own, entity selectors for players below level 2
+(`minecraft.command.selector`), UDP, and cancelling a projectile's hit itself (cancel the
+damage it does instead).
 
 ## Limits and the sandbox
 
