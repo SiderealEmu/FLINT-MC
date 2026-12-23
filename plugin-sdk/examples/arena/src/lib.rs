@@ -111,7 +111,7 @@ impl Arena {
 
     /// The teams and the count are gone.
     fn clear() {
-        TEAMS.iter().for_each(|t| drop(server::remove_team(t.0)));
+        TEAMS.iter().for_each(|t| _ = server::remove_team(t.0));
         server::remove_objective(KILLS);
     }
 
