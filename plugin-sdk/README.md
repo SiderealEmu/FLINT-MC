@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.78.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.79.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [JavaScript and TypeScript](js/README.md), and example
 plugins.
 
@@ -2566,6 +2566,52 @@ for recipe in server::recipes_for("gems:wand") {
 - A recipe with a `width` has a shape: its `ingredients` are the cells row by row, empty
   lists where nothing goes. Recipes without a fixed result (fireworks, dyed armour, armour
   trims, copies of books and maps, banners on shields, repairs in the grid) are left out.
+- `would_make` answers for all of them: what these things make in that place. A machine that
+  crafts asks it once when what it holds has changed, takes one of each away and puts out what
+  is made and what is `left` (the buckets of a cake):
+
+  ```rust
+  // A grid of nine, row by row, 3 wide. A furnace takes one item, a smithing table the
+  // template, the base and the addition, a brewing stand the bottle and what goes into it.
+  if let Some(cake) = server::would_make(RecipePlace::Crafting, &grid, 3)?.first() {
+      log::info(&format!("{} makes {} {}", cake.recipe, cake.makes.count, cake.makes.id));
+  }
+  ```
+
+  A stonecutter gives every cut there is to choose from, `cook_ticks` and `experience` are
+  there for what cooks. Nothing is used up by asking.
+
+### Where things come from
+
+What mobs and blocks drop, what lies in chests and what traders sell can be read too:
+
+```rust
+for table in server::loot_with("minecraft:saddle") {
+    for line in server::loot_of(&table)? {
+        // minecraft:chests/nether_bridge: minecraft:saddle 1 to 1, 0.33
+        log::info(&format!("{table}: {} {} to {}, {:.2}", line.item.id, line.least, line.most, line.chance));
+    }
+}
+for trade in server::known_trades(Some("minecraft:librarian")) {
+    log::info(&format!("level {}: {} for {} {}", trade.level, trade.gives.id, trade.wants.count, trade.wants.id));
+}
+```
+
+- `loot_tables` lists every table: `minecraft:entities/zombie`, `minecraft:blocks/stone`,
+  `minecraft:chests/simple_dungeon`, `minecraft:gameplay/fishing/treasure`, data packs' own and
+  those of plugins' blocks (`gems:blocks/ruby_ore`).
+- `loot_of` tells what a table gives, with every change plugins make to it and with what is in the
+  tables it names: each item, how many come at once and how likely it is that any do. The chance is
+  the one of somebody without luck or enchantments, for whom all of the line's `conditions` hold:
+  `minecraft:killed_by_player`, `minecraft:tool/can_silk_touch`, with `not` where it must not be
+  so. What a condition says in full is in its `json`.
+- `loot_with` finds the tables that can give an item. The first call after a start or `/reload`
+  looks through all of them (more than a thousand); after that it is quick.
+- `loot_json` is the table itself, as data packs write it, for what `loot_of` leaves out: which
+  enchantments, how much Fortune adds. `roll_loot` rolls it.
+- `known_trades` tells what villagers of a profession may offer at each level, or wandering
+  traders: the price (`wants`, up to `wants_most`), a second item, the goods, and how likely a
+  villager learns it. What one villager sells is `villager_trades`.
 
 ### Loot
 
@@ -3865,6 +3911,9 @@ The [`examples/`](examples) folder shows all of this.
   down when they are cut, an iron ladder, a dim lantern, and gauges that show how full a chest is.
 - [`tongues`](examples/tongues/src/lib.rs) speaks to everybody in the language of their game, and
   `/what` tells what that calls the thing in front of you.
+- [`almanac`](examples/almanac/src/lib.rs) knows where things come from: `/from` tells what makes,
+  drops and sells an item, `/loot-in` what is in a loot table, and `/mix` what the things in your
+  hotbar would make.
 - [`bridge`](examples/bridge/src/lib.rs) links the chat with another service through a web
   socket, and opens the line again when it breaks off.
 - [`flood`](examples/flood/src/lib.rs) raises the sea of new land to y 100: the smallest

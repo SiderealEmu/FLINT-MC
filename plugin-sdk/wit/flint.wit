@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.78.0;
+package flint:plugin@0.79.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -403,6 +403,74 @@ interface types {
         makes: item-stack,
         /// How long it cooks there, in ticks (0 where nothing is cooked).
         cook-ticks: u32,
+    }
+
+    /// What comes of putting things together (`server.would-make`).
+    record product {
+        /// The recipe that does it: `minecraft:cake`.
+        recipe: string,
+        makes: item-stack,
+        /// What stays of the ingredients, one for each that was given: the empty bucket of a milk
+        /// bucket. (One of each is used up.)
+        left: list<option<item-stack>>,
+        /// How long it cooks, in ticks, and the experience it gives (0 where nothing is cooked).
+        cook-ticks: u32,
+        experience: f32,
+    }
+
+    /// Something that has to hold, as data packs know it.
+    record loot-condition {
+        /// Its kind (`minecraft:killed_by_player`, `minecraft:match_block`), or the predicate it
+        /// names (`minecraft:tool/can_silk_touch`).
+        name: string,
+        /// It must not hold.
+        not: bool,
+        /// The condition as the data pack has it (JSON).
+        json: string,
+    }
+
+    /// Something a loot table can give (`server.loot-of`).
+    record loot-line {
+        /// One of it. What is another each time (an enchantment, the wear of a tool) is not on it.
+        item: item-stack,
+        /// How many come at once, when any do.
+        least: u32,
+        most: u32,
+        /// How likely the table gives any of it at all, 0.0 to 1.0: with a tool or weapon without
+        /// enchantments, without luck, and where all of `conditions` holds.
+        chance: f32,
+        /// What has to hold for it. A thing that comes only when others do not has nothing here
+        /// about them: stone's table gives stone with `minecraft:tool/can_silk_touch`, and
+        /// cobblestone.
+        conditions: list<loot-condition>,
+    }
+
+    /// A trade that a kind of trader may make (`server.known-trades`).
+    record known-trade {
+        /// `minecraft:farmer/1/wheat_emerald`.
+        id: string,
+        /// The profession (`minecraft:farmer`), or `minecraft:wandering_trader`.
+        trader: string,
+        /// The level at which a villager may learn it, 1 to 5; 0 for a trader without levels.
+        level: u8,
+        /// How likely a villager who gets to that level learns it, or a wandering trader brings
+        /// it, 0.0 to 1.0, where `conditions` holds.
+        chance: f32,
+        /// What it costs, before demand and what the villager thinks of the player, and the most
+        /// it can be (an enchanted book's price is another each time).
+        wants: item-stack,
+        wants-most: u32,
+        /// A second item it costs.
+        also: option<item-stack>,
+        /// What the player gets. What is another each time (an enchantment) is not on it.
+        gives: item-stack,
+        /// How often it can be taken before the villager has to work again.
+        max-uses: u32,
+        /// How much the villager learns from it.
+        villager-experience: u32,
+        /// What has to hold for the trader: a cartographer's maps depend on where the villager
+        /// comes from.
+        conditions: list<loot-condition>,
     }
 
     /// The water, the lava or the plugin's liquid at a position (`get-fluid`).
@@ -3275,7 +3343,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, known-player, away-player, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, border, light-level, place-kind, advancement, advancement-progress};
+    use types.{named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, known-player, away-player, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -4189,6 +4257,13 @@ interface server {
     recipes-for: func(item: string) -> list<recipe-info>;
     /// The recipes an item goes into. The same few are left out.
     recipes-using: func(item: string) -> list<recipe-info>;
+    /// What these things make in that place, as the game would have it, those few recipes
+    /// included. Nothing is used up. For `crafting`, `items` is a grid row by row, at most 3 by 3,
+    /// and `width` how wide it is. The other places take their ingredients in the order
+    /// `recipe-info` has them, and no `width`. It is one product or none, but for the
+    /// stonecutter, which lists all there is to choose from. (What plugins do in
+    /// `on-prepare-result` is not in it.) Fails when there are too many items, or one nobody knows.
+    would-make: func(place: recipe-place, items: list<option<item-stack>>, width: u8) -> result<list<product>, string>;
     /// The ids a tag lists (`minecraft:logs`, a data pack's `mypack:ores`), those of the tags
     /// in it included. None when there is no such tag.
     tag-members: func(kind: tag-kind, tag: string) -> option<list<string>>;
@@ -4244,6 +4319,24 @@ interface server {
     /// data pack's own), rolled as if at that place. `who`: the entity it is about (who opens
     /// the chest, or who died). The items go nowhere: that is up to the plugin.
     roll-loot: func(table: string, at: location, who: option<s32>, luck: f32) -> result<list<item-stack>, string>;
+    /// Every loot table there is, in the order of the alphabet: the game's
+    /// (`minecraft:chests/simple_dungeon`, `minecraft:entities/zombie`, `minecraft:blocks/stone`),
+    /// data packs' and those of plugins' blocks (`gems:blocks/ruby_ore`).
+    loot-tables: func() -> list<string>;
+    /// What a loot table can give, with the changes plugins make to it. A table in a table is
+    /// looked into. Not told: what is in the block that breaks (a shulker box, a decorated pot).
+    /// Fails when there is no such table.
+    loot-of: func(table: string) -> result<list<loot-line>, string>;
+    /// The loot tables that can give an item (`minecraft:saddle`, `gems:ruby`). The first call
+    /// looks through all of them, which takes a moment.
+    loot-with: func(item: string) -> list<string>;
+    /// A loot table as data packs write it (JSON), with the changes plugins make to it; none when
+    /// there is no such table.
+    loot-json: func(table: string) -> option<string>;
+    /// The trades that a kind of trader may make (`minecraft:librarian`,
+    /// `minecraft:wandering_trader`), or without one all there are, by trader and level.
+    /// (`villager-trades` tells what one villager sells.)
+    known-trades: func(trader: option<string>) -> list<known-trade>;
     /// The time of day in ticks: 0 sunrise, 6000 noon, 12000 sunset, 18000 midnight.
     time-of-day: func() -> u32;
     set-time-of-day: func(ticks: u32);
@@ -4468,7 +4561,9 @@ interface events {
     /// `allow` means it was handled; `cancel` shows the command's usage to the sender.
     on-command: func(sender: command-sender, command: string, args: list<string>) -> outcome;
     /// Java tab completion for one of this plugin's commands: candidates for the last
-    /// word of `args`. None means the plugin does not complete commands.
+    /// word of `args`. The server shows those that go on from what is typed: they start with it,
+    /// or, for ids, the part after `:`, `/` or `_` does (`sadd` finds `minecraft:saddle`).
+    /// None means the plugin does not complete commands.
     on-complete: func(sender: command-sender, command: string, args: list<string>) -> option<list<string>>;
     /// A player is running any command (`line` has no `/`), before it runs. Can be
     /// cancelled.

@@ -26,7 +26,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.78.0";
+pub const API_VERSION: &str = "0.79.0";
 
 /// The plugin API itself.
 pub const API: &str = include_str!("../../plugin-sdk/wit/flint.wit");
@@ -3268,6 +3268,36 @@ impl server::Host for State {
 
     fn recipes_using(&mut self, item: String) -> Vec<RecipeInfo> {
         if self.host.there() { super::lists::recipes_using(&item) } else { Vec::new() }
+    }
+
+    fn would_make(&mut self, place: RecipePlace, items: Vec<Option<ItemStack>>, width: u8) -> Result<Vec<Product>, String> {
+        if !self.host.there() {
+            return Ok(Vec::new());
+        }
+        super::lists::would_make(place, &items, width)
+    }
+
+    fn loot_tables(&mut self) -> Vec<String> {
+        if self.host.there() { super::finds::tables() } else { Vec::new() }
+    }
+
+    fn loot_of(&mut self, table: String) -> Result<Vec<LootLine>, String> {
+        if !self.host.there() {
+            return Err("the server is not running yet".into());
+        }
+        super::finds::lines(&table).ok_or_else(|| format!("there is no loot table {table}"))
+    }
+
+    fn loot_with(&mut self, item: String) -> Vec<String> {
+        if self.host.there() { self.build(|_| super::finds::tables_with(&item)) } else { Vec::new() }
+    }
+
+    fn loot_json(&mut self, table: String) -> Option<String> {
+        self.host.there().then(|| super::finds::json(&table)).flatten()
+    }
+
+    fn known_trades(&mut self, trader: Option<String>) -> Vec<KnownTrade> {
+        if self.host.there() { self.build(|_| super::finds::trades(trader.as_deref())) } else { Vec::new() }
     }
 
     fn tag_members(&mut self, kind: TagKind, tag: String) -> Option<Vec<String>> {

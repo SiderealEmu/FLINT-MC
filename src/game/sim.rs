@@ -333,7 +333,7 @@ mod debug_views;
 #[cfg(test)]
 mod debug_views_tests;
 mod plugins;
-pub(crate) use plugins::{api_stack, named_state};
+pub(crate) use plugins::{api_stack, game_stack, named_state};
 mod rails;
 mod shoulders;
 mod shoves;

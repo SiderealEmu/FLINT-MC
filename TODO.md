@@ -743,6 +743,9 @@ side ([guide](plugin-sdk/README.md)).
   can switch plugins for an owner from a menu. Tested in unit tests and with scripted clients.
 - [x] Every item and recipe there is, for plugins that look them up (a recipe browser).
   Tested in unit tests and, through a plugin, with scripted clients of both editions.
+- [x] Where things come from, for plugins: what each loot table gives and how likely, which tables
+  give an item, what traders may sell, and what a crafting grid or a furnace would make of
+  something (API 0.79). Tested in unit tests and with scripted clients of both editions.
 - [x] Permissions beyond operator levels: plugins declare their own, commands may need
   one, the owner sets them per player and group with `/perm` (permissions.json), and each
   player's command list shows what they may use. Tested with scripted clients.

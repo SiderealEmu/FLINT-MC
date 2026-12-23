@@ -33,6 +33,7 @@ pub mod item_uses;
 pub mod land;
 pub mod languages;
 pub mod liquids;
+mod finds;
 mod lists;
 pub mod loot;
 pub mod mobs;

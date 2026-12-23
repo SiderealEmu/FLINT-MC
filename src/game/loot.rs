@@ -18,7 +18,9 @@ use std::sync::{Arc, OnceLock};
 
 mod modify;
 mod ready;
+pub mod told;
 pub use modify::set_horn;
+pub use ready::Age;
 use modify::modify;
 use ready::{Cond, Float, Int, Steps, Table};
 

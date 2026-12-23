@@ -3461,6 +3461,21 @@ async function tongues(c, run, pack, eye) {
   await sleep(300)
 }
 
+// Where things come from (API 0.79), with the almanac plugin.
+async function almanac(c, run) {
+  const said = async (what, ms) => (await run(what, ms || 500)).map(t => t.replace(/§./g, ''))
+  let r = await said('/from minecraft:saddle', 2500)
+  check('/from finds the chests a saddle is in, with the chance', r[0] === 'Saddle (minecraft:saddle)' && r.some(t => /^- chests\/[a-z_/]+: [0-9.]+%$/.test(t)), short(r))
+  r = await said('/loot-in blocks/stone')
+  check('/loot-in tells what stone gives', short(r) === short(['minecraft:blocks/stone', '- Stone: always, if tool/can_silk_touch', '- Cobblestone: always']), short(r))
+  await run('/clear')
+  const grid = ['milk_bucket', 'milk_bucket', 'milk_bucket', 'sugar', 'egg', 'sugar', 'wheat', 'wheat', 'wheat']
+  for (let i = 0; i < 9; i++) await run(`/item replace entity @s hotbar.${i} with minecraft:${grid[i]}`, 120)
+  r = await said('/mix')
+  check('/mix tells what the hotbar would make, and what stays of it', short(r) === short(['These make 1 Cake, and leave Bucket, Bucket, Bucket']), short(r))
+  await run('/clear')
+}
+
 async function main() {
   fs.appendFileSync(consoleFile, 'deop BedPlug\n') // a clean start after an earlier run
   await sleep(300)
@@ -3641,6 +3656,7 @@ async function main() {
   if (has('vats')) await vats(c, run, pack, eye, start)
   if (has('rigging')) await rigging(c, run, pack, eye, start)
   if (has('tongues')) await tongues(c, run, pack, eye)
+  if (has('almanac')) await almanac(c, run)
   if (has('bakery')) await care(c, run, cmds)
 
   report()

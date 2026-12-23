@@ -68,12 +68,12 @@ pub use bindings::flint::plugin::types::{
     Advancement, AdvancementProgress, AmountOutcome, ArmMotion, ArmMotionKind, AttributeChange, BedBlock, BlockClick, BlockSounds, Blow, Border, BorderMove,
     Click, CreativeTab, CustomEnchantment, DamageOutcome, DataHolder, Drops, DropsOutcome, EnchantOffer, EnchantOutcome, EnchantmentAttribute,
     EnchantmentFound, ExperienceOutcome, FishOutcome, FishWaitOutcome, FlatLayer, FluidMeeting, FluidSpec, FoundPlace, HealCause, HealOutcome, HeldPose,
-    HeldSpec, HeldStage, InHand, ItemInfo, ItemTraits, ItemUse, KnownPlayer, LanguageTexts, LayeredOre, Leftover, LightLevel, LookSetting, MachineOutcome,
-    Made, MadeOutcome, MenuKeeping, MessagePart, NameTag, Named, NewWorld, Npc, NpcPose, NpcSkin, Objective, Onlookers, OpenSlot, OreBed, PackEdition,
-    PackFile, PlaceKind, PlainMove, PlayerAnimations, PlayerDrops, PlayerDropsOutcome, Rarity, RecipeInfo, RecipePlace, Reply, SaplingSpec, ScorePlace,
-    ScreenSlot, ServerList, Shot, ShownBlock, SkinParts, SlotChange, SlotUse, SocketEnd, SocketEvent, SocketMessage, StructureClick, StructureClicks,
-    StructureHit, StructurePos, TagKind, Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree,
-    WorldGround,
+    HeldSpec, HeldStage, InHand, ItemInfo, ItemTraits, ItemUse, KnownPlayer, KnownTrade, LanguageTexts, LayeredOre, Leftover, LightLevel, LookSetting,
+    LootCondition, LootLine, MachineOutcome, Made, MadeOutcome, MenuKeeping, MessagePart, NameTag, Named, NewWorld, Npc, NpcPose, NpcSkin, Objective,
+    Onlookers, OpenSlot, OreBed, PackEdition, PackFile, PlaceKind, PlainMove, PlayerAnimations, PlayerDrops, PlayerDropsOutcome, Product, Rarity, RecipeInfo,
+    RecipePlace, Reply, SaplingSpec, ScorePlace, ScreenSlot, ServerList, Shot, ShownBlock, SkinParts, SlotChange, SlotUse, SocketEnd, SocketEvent,
+    SocketMessage, StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing,
+    TemplateTurn, TextColour, TradeOffer, Tree, WorldGround,
 };
 
 impl BlockSounds {
@@ -171,10 +171,10 @@ pub mod prelude {
     pub use crate::{
         AmountOutcome, ArmMotionKind, AttributeChange, BlockClick, Blow, Border, Click, CustomEnchantment, DamageOutcome, DataHolder, Drops, DropsOutcome,
         EnchantOffer, EnchantOutcome, EnchantmentFound, ExperienceOutcome, FishOutcome, FishWaitOutcome, FoundPlace, HealCause, HealOutcome, HeldPose,
-        HeldSpec, ItemTraits, ItemUse, Leftover, MachineOutcome, Made, MadeOutcome, MenuItem, MessagePart, NameTag, Named, NewWorld, Npc, NpcPose, NpcSkin,
-        Objective, Onlookers, OreBed, PlainMove, PlayerDrops, PlayerDropsOutcome, PressedBy, Rarity, RecipePlace, Reply, ScorePlace, ScreenSlot, ServerList,
-        Shot, SkinParts, SlotChange, StructureClick, StructureClicks, StructurePos, TagKind, Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing,
-        TemplateTurn, TextColour, TradeOffer, Tree,
+        HeldSpec, ItemTraits, ItemUse, KnownTrade, Leftover, LootCondition, LootLine, MachineOutcome, Made, MadeOutcome, MenuItem, MessagePart, NameTag, Named,
+        NewWorld, Npc, NpcPose, NpcSkin, Objective, Onlookers, OreBed, PlainMove, PlayerDrops, PlayerDropsOutcome, PressedBy, Product, Rarity, RecipeInfo,
+        RecipePlace, Reply, ScorePlace, ScreenSlot, ServerList, Shot, SkinParts, SlotChange, StructureClick, StructureClicks, StructurePos, TagKind, Team,
+        TeamSide, TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree,
     };
     pub use crate::{
         Announcement, ArmourLook, ArmourPiece, ArmourSpec, AwayPlayer, BarColor, BarStyle, BlockBoxesKind, BlockCause, BlockDrops, BlockHolds, BlockInfo,
@@ -291,7 +291,8 @@ pub trait Plugin: 'static {
     fn on_command(&mut self, sender: CommandSender, command: String, args: Vec<String>) -> Outcome {
         Outcome::Unhandled
     }
-    /// Java tab completion: candidates for the last word of `args`.
+    /// Java tab completion: candidates for the last word of `args`. The server shows those that
+    /// go on from what is typed (`sadd` finds `minecraft:saddle`).
     fn on_complete(&mut self, sender: CommandSender, command: String, args: Vec<String>) -> Option<Vec<String>> {
         None
     }

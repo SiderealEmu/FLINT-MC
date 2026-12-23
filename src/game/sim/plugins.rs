@@ -297,7 +297,7 @@ fn item_of(id: &str) -> Result<ItemStack, String> {
     items::item_id(name).filter(|&i| i != 0).map(|i| ItemStack::new(i, 1)).ok_or_else(|| format!("unknown item {id}"))
 }
 
-pub(super) fn game_stack(s: &pl::ItemStack) -> Result<ItemStack, String> {
+pub(crate) fn game_stack(s: &pl::ItemStack) -> Result<ItemStack, String> {
     // A plugin's own item (`gems:ruby`), or a vanilla one.
     let custom = content::get().and_then(|c| Some((c, c.item(&s.id)?)));
     let mut stack = match custom {
@@ -1961,7 +1961,10 @@ impl Sim {
             let p = self.api_player(id)?;
             self.with_plugins(|rt, h| rt.on_complete(h, &cmd, CommandSender::Player(p), &args)).unwrap_or_default()
         };
-        let mut list: Vec<String> = list.into_iter().filter(|s| s.starts_with(&last)).collect();
+        // (`sadd` finds `minecraft:saddle`, as it does in the game's own commands.)
+        let typed = last.to_lowercase();
+        let fits = |s: &String| s.starts_with(&last) || s.contains(':') && crate::command::suggest::id_matches(&typed, s);
+        let mut list: Vec<String> = list.into_iter().filter(fits).collect();
         list.sort();
         list.dedup();
         Some((start, list.into_iter().map(|s| (s, None)).collect()))

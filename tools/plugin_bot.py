@@ -53,6 +53,7 @@
 # what is in it, and what the showcase plugin has blocks and mobs drop is looked at too.
 # With the tongues plugin (plugin-sdk/examples/tongues) a player whose game is in German joins, is
 # spoken to in German and chooses Spanish then.
+# With the almanac plugin (plugin-sdk/examples/almanac) it asks where things come from.
 # The optional companion mod (companion/) is played by a bot too: every client is sent the
 # table of plugin blocks while it joins, the mod answers it, and then digs them itself.
 #
@@ -5888,6 +5889,36 @@ def tongues(op, out):
     expect(r == ['En tu mano: §bLibro de frases', 'Delante de ti: §bPiedra parlante'], f'a language chosen while they play is spoken from then on ({r})')
     german.sock.close(); Bot.online.remove(german)
 
+def almanac(op):
+    """Where things come from: what makes, gives and sells an item, what a loot table holds, and
+    what a handful of things would make."""
+    op.run('gamemode creative'); op.run('clear')
+    def said(what, t=0.5): return [re.sub('§.', '', l) for l in op.run(what, t)]
+    r = said('from minecraft:saddle', 2.5)   # (the first call looks through all the tables)
+    expect(r[0] == 'Saddle (minecraft:saddle)' and 'Found' in r and any(re.fullmatch(r'- chests/[a-z_/]+: [0-9.]+%', l) for l in r), f'/from finds the chests a saddle is in, with the chance ({r})')
+    r = said('from flint')
+    expect('- blocks/gravel: 10%' in r, f'and that gravel gives flint one time in ten ({r})')
+    r = said('from bread')
+    expect('- Crafted from 3 Wheat' in r and '- farmer of level 1: 1 Emerald, 40%' in r, f'how bread is made and which farmers sell it ({r})')
+    r = said('from minecraft:enchanted_book')
+    expect(any(re.fullmatch(r'- librarian of level 1: [0-9]+ to [0-9]+ Emerald and 1 Book, [0-9]+%', l) for l in r), f'that the price of an enchanted book is not always the same ({r})')
+    r = said('from nothing_such'), said('from bedrock')
+    expect(r[0] == ['There is no item minecraft:nothing_such'] and r[1][1:] == ['Nothing makes, drops or sells it.'], f'and what there is no way to get ({r})')
+    r = said('loot-in blocks/stone')
+    expect(r == ['minecraft:blocks/stone', '- Stone: always, if tool/can_silk_touch', '- Cobblestone: always'], f'/loot-in tells what stone gives ({r})')
+    r = said('loot-in minecraft:no_such')
+    expect(r == ['there is no loot table minecraft:no_such'], f'and says so when there is no such table ({r})')
+    for i, item in enumerate(('milk_bucket',) * 3 + ('sugar', 'egg', 'sugar') + ('wheat',) * 3): op.run(f'item replace entity PlugOp hotbar.{i} with minecraft:{item}', 0.1)
+    r = said('mix')
+    op.run('item replace entity PlugOp hotbar.4 with minecraft:dirt', 0.1); r2 = said('mix')
+    expect(r == ['These make 1 Cake, and leave Bucket, Bucket, Bucket'] and r2 == ['These make nothing'], f'/mix tells what the hotbar would make, and what stays of it ({r}, {r2})')
+    op.run('clear'); op.run('item replace entity PlugOp hotbar.0 with minecraft:paper'); op.run('item replace entity PlugOp hotbar.1 with minecraft:gunpowder')
+    r = said('mix')
+    expect(r == ['These make 3 Firework Rocket'], f'rockets too, which no list of recipes has ({r})')
+    names = str(suggestions(op, '/from saddl')) + str(suggestions(op, '/loot-in simple_dun'))
+    expect('minecraft:saddle' in names and 'minecraft:chests/simple_dungeon' in names, f'items and tables are suggested ({names[:200]})')
+    op.run('clear')
+
 def runes(op, user):
     """Enchantments of a plugin's own: the names a Java game is told, one put on by command, by an enchanting table and at
     an anvil, and what they do."""
@@ -6263,8 +6294,9 @@ def main():
     has_runes = any('runes' in x for x in r)
     has_vats = any('vats' in x for x in r)
     has_tongues = any('tongues' in x for x in r)
+    has_almanac = any('almanac' in x for x in r)
     has_rigging = any('rigging' in x for x in r)
-    count = has_tongues + has_rigging + has_vats + has_runes + has_smithy + has_locks + has_graves + 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market + has_fortune
+    count = has_almanac + has_tongues + has_rigging + has_vats + has_runes + has_smithy + has_locks + has_graves + 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market + has_fortune
 
     op.run(f'tp PlugOp 20 {y + 5} 20', 0.4)
     r = op.run('spawn', 0.8)
@@ -6272,7 +6304,7 @@ def main():
 
     # Every part, or those named after the server's folder: with a server each, two halves
     # run at the same time (`gems`, and `warden permissions items menus bank staff`).
-    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'market', 'worlds', 'fortune', 'graves', 'locks', 'smithy', 'runes', 'vats', 'rigging', 'tongues', 'care']
+    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'market', 'worlds', 'fortune', 'graves', 'locks', 'smithy', 'runes', 'vats', 'rigging', 'tongues', 'almanac', 'care']
     if has_warden and 'warden' in parts:
         warden(op, user, out, folder)
         warden_events(op, folder)
@@ -6402,6 +6434,8 @@ def main():
         rigging(op, user)
     if has_tongues and 'tongues' in parts:
         tongues(op, out)
+    if has_almanac and 'almanac' in parts:
+        almanac(op)
     if has_bakery and 'care' in parts:
         return care(op, user, out, folder)
     op.sock.close(); user.sock.close()
