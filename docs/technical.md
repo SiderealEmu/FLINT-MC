@@ -166,6 +166,14 @@ what it sends.
   per-block biomes, light and block entities) and saves changes back in the same format,
   every 5 minutes and on shutdown. It holds vanilla's `session.lock`, so two servers never
   write one world.
+- Worlds of older versions: a world saved by 1.18 or later is upgraded as vanilla does it
+  (`src/world/datafix`). The files go to their new places and the small ones are upgraded at the
+  first start; chunks and mobs when they are read. `level.dat` is written last, so an upgrade
+  that was stopped halfway goes on at the next start. Worlds with chunks older than 1.18 are not
+  opened, with a message that says how Minecraft's own server brings them up to date. Make a copy
+  of a world first, as with vanilla: older versions can't open it afterwards. Checked with vanilla's own
+  code on more than 20,000 records, and with whole worlds made by nine old servers
+  (`tools/parity/old_worlds.py`).
 - Online mode (on by default, like vanilla): Java players are checked with Mojang's session
   server (real UUIDs and skins) and their connection is encrypted with AES-CFB8, keyed by
   the X25519 and HKDF-SHA256 key exchange that 26.4 brought in (a key and IV for each

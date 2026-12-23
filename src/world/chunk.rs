@@ -814,6 +814,27 @@ impl Chunk {
     }
 }
 
+/// The biome of every 4x4x4 blocks in a saved section of any version, by y, z and x.
+pub fn biome_cells(b: &Compound) -> Option<[u8; 64]> {
+    let r = registry();
+    let plains = r.biome("plains").unwrap_or(0);
+    let pal: Vec<u8> = b.list("palette")?.iter().map(|e| unwrap_elem(e).as_str().and_then(|n| r.biome(n)).unwrap_or(plains)).collect();
+    let mut out = [*pal.first()?; 64];
+    if let (Some(d), true) = (b.long_array("data"), pal.len() > 1) {
+        let bits = bits_for(pal.len());
+        let at = |v: u32| pal[(v as usize).min(pal.len() - 1)];
+        if let Some(p) = Packed::from_longs(bits, d, 4096) {
+            for (i, o) in out.iter_mut().enumerate() {
+                *o = at(p.get((i >> 4) << 10 | ((i >> 2) & 3) << 6 | (i & 3) << 2));
+            }
+        } else {
+            let p = Packed::from_longs(bits, d, 64)?;
+            out.iter_mut().enumerate().for_each(|(i, o)| *o = at(p.get(i)));
+        }
+    }
+    Some(out)
+}
+
 /// Heterogeneous lists (26.x) wrap non-compound elements as {"": value}.
 fn unwrap_elem(t: &Tag) -> &Tag {
     if let Tag::Compound(c) = t {

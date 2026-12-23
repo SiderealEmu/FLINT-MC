@@ -2,6 +2,7 @@
 //! in them, entities, points of interest), for one that is made of the same.
 
 use super::dim::Dim;
+use super::datafix;
 use super::region::RegionStore;
 use crate::nbt::{self, Compound, Tag};
 use std::collections::HashSet;
@@ -45,7 +46,11 @@ pub fn own_entities(folder: &Path, from: Dim, to: Dim, number: u64) -> io::Resul
     let mut s = RegionStore::new(folder.join("entities"));
     let all: Vec<(i32, i32)> = s.regions().into_iter().flat_map(|(rx, rz)| s.chunks(rx, rz)).collect();
     // (What cannot be read is no better or worse here than there.)
-    let read = |s: &mut RegionStore, (x, z)| Ok::<_, io::Error>(s.read(x, z)?.and_then(|b| nbt::read_root(&b).ok()));
+    let read = |s: &mut RegionStore, (x, z)| {
+        let mut c = s.read(x, z)?.and_then(|b| nbt::read_root(&b).ok());
+        c.iter_mut().for_each(|c| datafix::folder::record(datafix::Kind::EntityChunk, c));
+        Ok::<_, io::Error>(c)
+    };
     let mut known = HashSet::new();
     for &at in &all {
         numbers(read(&mut s, at)?.as_ref().and_then(|c| c.list("Entities")), &mut known);

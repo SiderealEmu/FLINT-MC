@@ -153,13 +153,24 @@ fn settle_as(name: &str, key: &str, c: &mut Compound) {
     }
 }
 
-/// The items and names in an entity's data as somebody typed them, and in that of its passengers.
+/// The items and names in an entity's data as somebody typed them, and in that of its passengers;
+/// those of a player from an older version too.
 pub fn settle_entity(c: &mut Compound) {
     settle_as("custom_name", "CustomName", c);
+    settle_as("potion_contents", "potion_contents", c);
+    // (Texts that stand for themselves in data are no components, but read like a name.)
+    let text = c.str("id").and_then(|id| match id.trim_start_matches("minecraft:") {
+        "command_block_minecart" => Some("LastOutput"),
+        "text_display" => Some("text"),
+        _ => None,
+    });
+    if let Some(key) = text {
+        settle_as("custom_name", key, c);
+    }
     for (k, v) in &mut c.0 {
         match (k.as_str(), v) {
             ("Item" | "item" | "weapon" | "FireworksItem", v) => settle_item(v),
-            ("Items" | "Inventory", Tag::List(_, l)) => l.iter_mut().for_each(settle_item),
+            ("Items" | "Inventory" | "EnderItems", Tag::List(_, l)) => l.iter_mut().for_each(settle_item),
             ("equipment", Tag::Compound(e)) => e.0.iter_mut().for_each(|(_, v)| settle_item(v)),
             ("Offers", Tag::Compound(offers)) => {
                 for (_, v) in offers.0.iter_mut().filter(|(k, _)| k == "Recipes") {
@@ -173,7 +184,12 @@ pub fn settle_entity(c: &mut Compound) {
                     }
                 }
             }
-            ("Passengers", Tag::List(_, l)) => {
+            ("RootVehicle", Tag::Compound(r)) => r.0.iter_mut().filter(|(k, _)| k == "Entity").for_each(|(_, e)| {
+                if let Tag::Compound(e) = e {
+                    settle_entity(e);
+                }
+            }),
+            ("Passengers" | "ender_pearls", Tag::List(_, l)) => {
                 for p in l {
                     if let Tag::Compound(p) = p {
                         settle_entity(p);
@@ -261,6 +277,9 @@ pub fn settle_items(ty: &'static str, c: &mut Compound) {
         if matches!(*name, "custom_name" | "lock" | "banner_patterns" | "pot_decorations" | "profile" | "note_block_sound") {
             settle_as(name, key, c);
         }
+    }
+    if ty == "command_block" {
+        settle_as("custom_name", "LastOutput", c);
     }
     // Spawners and vaults: nothing that is as it always is, ranges and names in full.
     let own = match ty {

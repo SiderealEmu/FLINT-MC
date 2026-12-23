@@ -200,10 +200,11 @@ pub fn put_effect_modifiers(p: &Player, data: &mut Compound) {
 }
 
 /// `ServerPlayer.updatePlayerAttributes` asks for these every tick, and what was asked for once
-/// is saved.
-pub fn put_used(data: &mut Compound) {
+/// is saved. So is what worn items and the like (`used`) changed.
+pub fn put_used(data: &mut Compound, used: u64) {
     let there: Vec<u8> = read_saved(data).into_iter().map(|s| s.0).collect();
-    for a in [BLOCK_INTERACTION_RANGE, ENTITY_INTERACTION_RANGE, WAYPOINT_TRANSMIT_RANGE] {
+    let always = [BLOCK_INTERACTION_RANGE, ENTITY_INTERACTION_RANGE, WAYPOINT_TRANSMIT_RANGE];
+    for a in always.into_iter().chain((0..COUNT as u8).filter(|a| used & 1 << a != 0 && !always.contains(a))) {
         if !there.contains(&a) {
             save(data, a, player_default(a), &[]);
         }

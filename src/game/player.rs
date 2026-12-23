@@ -192,6 +192,8 @@ pub struct Player {
     pub worn: [ItemStack; 8],
     pub attr_values: [f64; super::attribute::COUNT],
     pub attrs_sent: Vec<super::attribute::Attr>,
+    /// The attributes something ever changed, by their id: they are saved, changed or not.
+    pub attrs_used: u64,
     pub attrs_changed: bool,
     /// Ticks since the player joined or respawned (endless effects tick by it).
     pub age: u32,
@@ -455,6 +457,7 @@ impl Player {
     /// Work the attributes out again after worn items, effects or sprinting changed.
     pub fn refresh_attrs(&mut self) {
         let list = super::attribute::snapshot(self);
+        self.attrs_used |= list.iter().filter(|a| !a.mods.is_empty()).fold(0, |m, a| m | 1u64 << a.id);
         self.attr_values = super::attribute::values(&list);
         self.attrs = list;
         self.attrs_changed = true;
@@ -534,6 +537,7 @@ impl Player {
             effects_dirty: false,
             worn: std::array::from_fn(|_| ItemStack::EMPTY),
             attrs: Vec::new(),
+            attrs_used: 0,
             attr_values: super::attribute::values(&[]),
             attrs_sent: Vec::new(),
             attrs_changed: false,
@@ -1031,7 +1035,7 @@ impl Player {
             c.insert("active_effects", Tag::List(10, self.effects.iter().map(|e| Tag::Compound(e.write())).collect()));
             super::attribute::put_effect_modifiers(self, &mut c);
         }
-        super::attribute::put_used(&mut c);
+        super::attribute::put_used(&mut c, self.attrs_used);
         c.insert("foodLevel", Tag::Int(self.food as i32));
         c.insert("foodSaturationLevel", Tag::Float(self.saturation));
         c.insert("foodExhaustionLevel", Tag::Float(self.exhaustion));
