@@ -15,9 +15,12 @@ use super::*;
 use crate::data::behavior::{self, Support, LAVA, WATER};
 use crate::data::blocks::{flag, registry};
 use crate::data::reloaded::FluidTag;
+use crate::game::crew::crew;
 use crate::game::fluid;
 use crate::game::place::DIR_NAMES;
+use crate::world::chunk::Chunk;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 /// What a block does on a random tick, shape update or scheduled tick (by vanilla class).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -267,6 +270,54 @@ fn random_dir() -> u8 {
     ALL_DIRS[fastrand::usize(0..6)]
 }
 
+/// From this many chunks on the cores go through their random ticks side by side.
+const MANY: usize = if cfg!(test) { 2 } else { 1024 };
+/// How many chunks a core takes at a time.
+const PIECE: usize = 16;
+
+/// The random draws of a chunk in one tick (`ServerLevel.tickChunk`): so many in each section
+/// that has blocks that tick.
+struct Draws {
+    /// The next section, and how many draws the one before it has left.
+    section: usize,
+    left: i32,
+    speed: i32,
+    rand: i32,
+}
+
+impl Draws {
+    fn new(speed: i32, rand: i32) -> Draws {
+        Draws { section: 0, left: 0, speed, rand }
+    }
+
+    /// The next that meets a block that ticks: its state, and its place (x and z in the chunk).
+    fn next(&mut self, c: &Chunk) -> Option<(u16, P)> {
+        loop {
+            if self.left == 0 {
+                if self.section == c.sections.len() {
+                    return None;
+                }
+                self.left = if c.sections[self.section].ticking > 0 { self.speed } else { 0 };
+                self.section += 1;
+                continue;
+            }
+            self.left -= 1;
+            let s = self.section - 1;
+            // Level.getBlockRandomPos.
+            self.rand = self.rand.wrapping_mul(3).wrapping_add(1013904223);
+            let v = self.rand >> 2;
+            let (x, y, z) = (v & 15, v >> 16 & 15, v >> 8 & 15);
+            if c.sections[s].ticking_layers >> y & 1 == 0 {
+                continue;
+            }
+            let state = c.sections[s].blocks.get((y << 8 | z << 4 | x) as usize);
+            if registry().info(state).has(flag::RANDOM_TICKS) || behavior::fluid(state).0 == LAVA {
+                return Some((state, [x, crate::world::min_y() + s as i32 * 16 + y, z]));
+            }
+        }
+    }
+}
+
 impl Sim {
     // ---------- the random tick loop ----------
 
@@ -292,36 +343,46 @@ impl Sim {
             let c = (cp.x, cp.z);
             (self.eng.tick_all || near.contains(c) || self.cmd.forced.blocks_tick(c)) && loaded.contains_with_neighbours(c)
         });
-        let registry = registry();
-        let mut sections = Vec::new();
-        for cp in chunks {
-            self.tick_precipitation_chunk(cp, speed);
+        // Each chunk's dice first: how often snow and ice have a turn (one time in 48 of `speed`),
+        // and where its draws begin (vanilla's go on from chunk to chunk).
+        let dice: Vec<(u32, i32)> = chunks.iter().map(|_| ((0..speed).filter(|_| fastrand::i32(0..48) == 0).count() as u32, fastrand::i32(..))).collect();
+        // Nearly every draw meets a block that does nothing: with many chunks all cores go through
+        // the draws first, and tell which chunks have a block that ticks.
+        let edits = self.world.edits();
+        let crew = (chunks.len() >= MANY).then(crew).filter(|c| c.helpers() > 0);
+        let hits = crew.map(|crew| {
+            let hits: Vec<AtomicBool> = chunks.iter().map(|_| AtomicBool::new(false)).collect();
+            let (next, world) = (AtomicUsize::new(0), &*self.world);
+            crew.run(&|_| {
+                loop {
+                    let from = next.fetch_add(PIECE, Ordering::Relaxed);
+                    let Some(piece) = chunks.get(from..chunks.len().min(from + PIECE)).filter(|p| !p.is_empty()) else { break };
+                    for (i, &cp) in (from..).zip(piece) {
+                        let hit = world.hold(cp).is_some_and(|c| Draws::new(speed, dice[i].1).next(&c.read()).is_some());
+                        hits[i].store(hit, Ordering::Relaxed);
+                    }
+                }
+            });
+            hits
+        });
+        for (i, cp) in chunks.into_iter().enumerate() {
+            let (snow, start) = dice[i];
+            for _ in 0..snow {
+                self.tick_precipitation_chunk(cp);
+            }
+            // (Unless something has changed the chunk since they looked.)
+            let none = hits.as_ref().is_some_and(|h| !h[i].load(Ordering::Relaxed)) && (self.world.edits() == edits || self.world.same_since(cp, true, edits));
+            if none && !cfg!(test) {
+                continue;
+            }
             let Some(chunk) = self.world.hold(cp) else { continue };
-            sections.clear();
-            sections.extend(chunk.read().sections.iter().enumerate().filter(|(_, s)| s.ticking > 0).map(|(i, _)| i));
-            let (min_x, min_z) = (cp.x * 16, cp.z * 16);
-            // Nearly every draw meets a block that does nothing, so all of a chunk's draws read
-            // it directly until one meets a block that ticks (which may change the chunk).
-            let mut draws = sections.iter().flat_map(|&s| std::iter::repeat_n(s, speed as usize));
+            let mut draws = Draws::new(speed, start);
             loop {
-                let mut rand = self.eng.rand_value;
-                let hit = {
-                    let c = chunk.read();
-                    draws.find_map(|s| {
-                        // Level.getBlockRandomPos.
-                        rand = rand.wrapping_mul(3).wrapping_add(1013904223);
-                        let v = rand >> 2;
-                        let (x, y, z) = (v & 15, v >> 16 & 15, v >> 8 & 15);
-                        if c.sections[s].ticking_layers >> y & 1 == 0 {
-                            return None;
-                        }
-                        let state = c.sections[s].blocks.get((y << 8 | z << 4 | x) as usize);
-                        (registry.info(state).has(flag::RANDOM_TICKS) || behavior::fluid(state).0 == LAVA).then(|| (state, [min_x + x, crate::world::min_y() + s as i32 * 16 + y, min_z + z]))
-                    })
-                };
-                self.eng.rand_value = rand;
-                let Some((state, p)) = hit else { break };
-                if registry.info(state).has(flag::RANDOM_TICKS) {
+                // (A block that ticks may change the chunk, so it is read anew after each.)
+                let Some((state, [x, y, z])) = draws.next(&chunk.read()) else { break };
+                assert!(!none, "a block that ticks where nobody had found one");
+                let p = [cp.x * 16 + x, y, cp.z * 16 + z];
+                if registry().info(state).has(flag::RANDOM_TICKS) {
                     self.random_tick(state, p);
                 }
                 let state = self.bs(p);

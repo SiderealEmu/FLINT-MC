@@ -105,6 +105,17 @@ impl Rng {
     pub fn seeded(seed: u64) -> Rng {
         Rng(fastrand::Rng::with_seed(seed))
     }
+    /// Dice of one's own for a thing at a place, made of a tick's: whoever throws them, and
+    /// when, they fall the same.
+    pub fn of(dice: u64, key: [i32; 3]) -> Rng {
+        Rng::seeded(key.iter().fold(dice, |h, &k| {
+            // (The end of SplitMix64: every bit of what goes in changes half of what comes out.)
+            let h = (h ^ k as u32 as u64).wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let h = (h ^ h >> 30).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            let h = (h ^ h >> 27).wrapping_mul(0x94D0_49BB_1331_11EB);
+            h ^ h >> 31
+        }))
+    }
     /// 0..n (n > 0; 0 for n <= 0).
     #[inline]
     pub fn int(&mut self, n: i32) -> i32 {

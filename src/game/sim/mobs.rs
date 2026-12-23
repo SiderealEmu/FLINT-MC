@@ -8,7 +8,7 @@ mod raids;
 mod shulkers;
 mod spells;
 mod sulfur;
-mod spawner;
+pub(super) mod spawner;
 mod traders;
 mod withers;
 #[cfg(test)]
