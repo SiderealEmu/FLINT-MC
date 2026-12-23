@@ -139,19 +139,20 @@ pub fn parts() -> bedrock::Parts {
     BEDROCK.get().map(|b| b.1).unwrap_or_default()
 }
 
-/// The players who have downloaded the pack, in a file: its id, then a line each. Only asked
-/// where players may decline it: a client that says "ready" without having asked for the pack
-/// either has it from before or does not want it.
-fn takers_file() -> PathBuf {
-    folder().join("java_on_bedrock.players")
+/// The players who have downloaded a pack (the look's, or the one that draws pictures), in a
+/// file named for it: its id, then a line each. Only asked where players may decline it: a
+/// client that says "ready" without having asked for the pack either has it from before or
+/// does not want it.
+fn takers_file(name: &str) -> PathBuf {
+    folder().join(format!("{name}.players"))
 }
 
-pub fn has_taken(pack: &BedrockPack, player: Uuid) -> bool {
-    takers(&std::fs::read_to_string(takers_file()).unwrap_or_default(), pack.id).contains(&player)
+pub fn has_taken(name: &str, pack: &BedrockPack, player: Uuid) -> bool {
+    takers(&std::fs::read_to_string(takers_file(name)).unwrap_or_default(), pack.id).contains(&player)
 }
 
-pub fn note_taken(pack: &BedrockPack, player: Uuid) {
-    let file = takers_file();
+pub fn note_taken(name: &str, pack: &BedrockPack, player: Uuid) {
+    let file = takers_file(name);
     let old = std::fs::read_to_string(&file).unwrap_or_default();
     let same_pack = old.lines().next() == Some(&pack.id.to_string());
     if same_pack && takers(&old, pack.id).contains(&player) {

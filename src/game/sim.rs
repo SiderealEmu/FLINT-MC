@@ -322,6 +322,9 @@ mod plugin_trade_tests;
 #[cfg(test)]
 mod plugin_npc_tests;
 mod plugin_templates;
+mod plugin_times;
+#[cfg(test)]
+mod plugin_time_tests;
 mod plugin_areas;
 #[cfg(test)]
 mod plugin_area_tests;

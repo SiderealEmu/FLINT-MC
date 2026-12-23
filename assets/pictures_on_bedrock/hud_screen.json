@@ -1,0 +1,128 @@
+// Pictures plugins put on the screen (src/plugin/pictures/bedrock.rs). A picture arrives as a
+// title: a mark that says which corner it is for, then rows of characters that are each one
+// pixel of one colour. A title with the mark is never shown as a title; the label of its
+// corner keeps it, whatever titles come after, until the next with the same mark.
+{
+  "namespace": "hud",
+
+  "flint_picture_text": {
+    "type": "label",
+    "text": "#text",
+    "localize": false,
+    "color": [1, 1, 1],
+    "shadow": false,
+    "font_type": "default",
+    // A pixel's character is 10 units wide and high: this makes it one of the interface's.
+    "font_scale_factor": 0.1,
+    "line_padding": 0,
+    "text_alignment": "left",
+    "controls": [
+      {
+        "kept": {
+          "type": "panel",
+          "size": [0, 0],
+          "property_bag": { "#kept": "" },
+          "bindings": [
+            { "binding_name": "#hud_title_text_string" },
+            {
+              // Taken over in the moment this panel shows or hides, which is when the
+              // condition below changes: a new title with the mark.
+              "binding_name": "#hud_title_text_string",
+              "binding_name_override": "#kept",
+              "binding_condition": "visibility_changed"
+            },
+            {
+              "binding_type": "view",
+              "source_property_name": "(not (#hud_title_text_string = #kept) and not ((#hud_title_text_string - $mark) = #hud_title_text_string))",
+              "target_property_name": "#visible"
+            }
+          ]
+        }
+      }
+    ],
+    "bindings": [
+      {
+        "binding_type": "view",
+        "source_control_name": "kept",
+        "source_property_name": "(#kept - $mark)",
+        "target_property_name": "#text"
+      }
+    ]
+  },
+
+  // Characters stand one unit apart. The same text a quarter of a pixel to the right, below
+  // the other, fills the gaps.
+  "flint_picture": {
+    "type": "panel",
+    "size": ["100%cm", "100%cm"],
+    "layer": 3,
+    "controls": [
+      { "below@hud.flint_picture_text": { "offset": [0.25, 0], "layer": 1, "anchor_from": "top_left", "anchor_to": "top_left" } },
+      { "above@hud.flint_picture_text": { "layer": 2, "anchor_from": "top_left", "anchor_to": "top_left" } }
+    ]
+  },
+
+  "root_panel": {
+    "modifications": [
+      {
+        "array_name": "controls",
+        "operation": "insert_front",
+        "value": [
+          { "flint_picture_left@hud.flint_picture": { "$mark": "flint:pic:l:", "anchor_from": "top_left", "anchor_to": "top_left" } },
+          { "flint_picture_middle@hud.flint_picture": { "$mark": "flint:pic:m:", "anchor_from": "top_middle", "anchor_to": "top_middle" } },
+          { "flint_picture_right@hud.flint_picture": { "$mark": "flint:pic:r:", "anchor_from": "top_right", "anchor_to": "top_right" } }
+        ]
+      }
+    ]
+  },
+
+  // The game's own title stays away from them.
+  "hud_title_text": {
+    "modifications": [
+      {
+        "array_name": "bindings",
+        "operation": "insert_back",
+        "value": [
+          { "binding_name": "#hud_title_text_string" },
+          {
+            "binding_type": "view",
+            "source_property_name": "((#hud_title_text_string - 'flint:pic:') = #hud_title_text_string)",
+            "target_property_name": "#visible"
+          }
+        ]
+      }
+    ]
+  },
+  "hud_title_text/title_frame": {
+    "modifications": [
+      {
+        "array_name": "bindings",
+        "operation": "insert_back",
+        "value": [
+          { "binding_name": "#hud_title_text_string" },
+          {
+            "binding_type": "view",
+            "source_property_name": "((#hud_title_text_string - 'flint:pic:') = #hud_title_text_string)",
+            "target_property_name": "#visible"
+          }
+        ]
+      }
+    ]
+  },
+  "hud_title_text/subtitle_frame": {
+    "modifications": [
+      {
+        "array_name": "bindings",
+        "operation": "insert_back",
+        "value": [
+          { "binding_name": "#hud_title_text_string" },
+          {
+            "binding_type": "view",
+            "source_property_name": "((#hud_title_text_string - 'flint:pic:') = #hud_title_text_string)",
+            "target_property_name": "#visible"
+          }
+        ]
+      }
+    ]
+  }
+}

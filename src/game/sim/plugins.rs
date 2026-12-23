@@ -966,7 +966,10 @@ impl Sim {
         }
         for id in sc.pictures.keys() {
             if let Some(p) = self.players.get(id) {
-                p.send(Event::Cmd(Arc::new(CmdEvent::BossBar { uuid: pictures::BAR, op: BossOp::Remove })));
+                p.send(Event::Cmd(Arc::new(match p.snap.edition {
+                    Edition::Bedrock => CmdEvent::Pictures(Vec::new()),
+                    Edition::Java => CmdEvent::BossBar { uuid: pictures::BAR, op: BossOp::Remove },
+                })));
             }
         }
         for id in sc.sidebars.keys() {
@@ -1604,6 +1607,7 @@ impl Sim {
 
     /// Run plugin timers that are due (every tick, also while nobody is online).
     pub(super) fn plugin_tick(&mut self) {
+        self.plugins.count_tick();
         if !self.plugins.copies.is_empty() {
             self.plugin_copies_tick();
         }
@@ -3609,7 +3613,7 @@ impl pl::Host for Sim {
 
     fn show_picture(&mut self, plugin: &str, id: i32, name: &str, picture: &pl::ScreenPicture) -> Result<(), String> {
         if !self.can_show_pictures(id) {
-            return Err("this player cannot see pictures (Java players who took the server's resource pack can)".into());
+            return Err("this player cannot see pictures (those who took the server's resource pack can)".into());
         }
         let Some(p) = self.players.get(&id) else { return Err("no such player".into()) };
         let shown = self.plugins.screens.pictures.entry(id).or_default();
@@ -3621,6 +3625,10 @@ impl pl::Host for Sim {
             _ => {}
         }
         shown.insert(key, picture.clone());
+        if p.snap.edition == Edition::Bedrock {
+            p.send(Event::Cmd(Arc::new(CmdEvent::Pictures(shown.values().cloned().collect()))));
+            return Ok(());
+        }
         let name = pictures::text(shown.values());
         let op = if first { BossOp::Add { name, progress: 0.0, color: pictures::BLANK_BAR, style: 0, flags: 0 } } else { BossOp::Name(name) };
         p.send(Event::Cmd(Arc::new(CmdEvent::BossBar { uuid: pictures::BAR, op })));
@@ -3632,12 +3640,16 @@ impl pl::Host for Sim {
         if shown.remove(&(plugin.to_string(), name.to_string())).is_none() {
             return;
         }
-        let op = if shown.is_empty() { BossOp::Remove } else { BossOp::Name(pictures::text(shown.values())) };
+        if let Some(p) = self.players.get(&id) {
+            p.send(Event::Cmd(Arc::new(if p.snap.edition == Edition::Bedrock {
+                CmdEvent::Pictures(shown.values().cloned().collect())
+            } else {
+                let op = if shown.is_empty() { BossOp::Remove } else { BossOp::Name(pictures::text(shown.values())) };
+                CmdEvent::BossBar { uuid: pictures::BAR, op }
+            })));
+        }
         if shown.is_empty() {
             self.plugins.screens.pictures.remove(&id);
-        }
-        if let Some(p) = self.players.get(&id) {
-            p.send(Event::Cmd(Arc::new(CmdEvent::BossBar { uuid: pictures::BAR, op })));
         }
     }
 

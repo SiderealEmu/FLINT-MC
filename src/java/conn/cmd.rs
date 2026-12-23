@@ -725,6 +725,7 @@ impl Play {
                     });
                 }
             }
+            CmdEvent::Pictures(_) => {} // Bedrock's
             CmdEvent::BossBar { uuid, op } => {
                 let again = self.bossbars.apply(uuid, op);
                 for (bar, _) in &again {
