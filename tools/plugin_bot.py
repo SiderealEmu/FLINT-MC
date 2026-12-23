@@ -594,18 +594,19 @@ def gems(op, user, out, host, port):
     except Exception as e:
         states, cubes, block_item = {}, [repr(e), None], {}
     own = {k: v.get('model') for k, v in states.items() if v.get('model') != 'minecraft:block/note_block'}
-    # One state for each way a block turns (the gem cutter six, the ruby pillar three), in
+    # One state for each way a block turns (the gem cutter six, the ruby pillar and log three), in
     # the order of the blocks' ids, turned as vanilla turns a dispenser's or a log's model.
     spare = lambda n: f'instrument=harp,note={n},powered=true'
-    cutter, pillar = 'gems:block/gem_cutter', 'gems:block/ruby_pillar'
+    cutter, log, pillar = 'gems:block/gem_cutter', 'gems:block/ruby_log', 'gems:block/ruby_pillar'
     turns = [{}, {'y': 90}, {'y': 180}, {'y': 270}, {'x': 270}, {'x': 90}]
     # (The crusher has two, dark and lit, with a model each.)
     want = {spare(0): {'model': 'gems:block/crusher'}, spare(1): {'model': 'gems:block/crusher-1'}}
     want.update({spare(2 + k): {'model': cutter, **t} for k, t in enumerate(turns)})
-    want.update({spare(8): {'model': 'gems:block/ruby_block'}, spare(9): {'model': 'gems:block/ruby_bricks'}, spare(10): {'model': 'gems:block/ruby_ore'},
-                 spare(11): {'model': pillar, 'x': 90, 'y': 90}, spare(12): {'model': pillar}, spare(13): {'model': pillar, 'x': 90}})
+    want.update({spare(8): {'model': 'gems:block/ruby_block'}, spare(9): {'model': 'gems:block/ruby_bricks'}, spare(13): {'model': 'gems:block/ruby_ore'}})
+    for first, lies in ((10, log), (14, pillar)):
+        want.update({spare(first): {'model': lies, 'x': 90, 'y': 90}, spare(first + 1): {'model': lies}, spare(first + 2): {'model': lies, 'x': 90}})
     # (The wind rose has eight: dark and lit for each way it points, which look the same.)
-    want.update({spare(14 + k): {'model': 'gems:block/wind_rose' + ('' if k < 2 else f'-{k // 2 * 2}')} for k in range(8)})
+    want.update({spare(17 + k): {'model': 'gems:block/wind_rose' + ('' if k < 2 else f'-{k // 2 * 2}')} for k in range(8)})
     got = {k: v for k, v in states.items() if v.get('model') != 'minecraft:block/note_block'}
     expect(len(states) == 1350 and got == want,
            f'each block state has a note block state of its own in the pack, turned the way it faces; the others stay note blocks ({len(states)} states, {got})')
