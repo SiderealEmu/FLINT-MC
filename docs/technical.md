@@ -51,7 +51,9 @@ what it sends.
   cube of one kind, twelve for one of two kinds. Equal cubes are kept once. Blocks, biomes and
   light take a third of the memory this way, and any single block is still read directly. A
   section that is built in goes back to vanilla's form, and is cut into cubes again a few
-  seconds after the last change.
+  seconds after the last change. New land is cut into cubes by the generator, once, before it
+  is handed over: whoever needs a copy of it copies the small form. Ten players flying over
+  new land: 266 MB at the peak before, 244 MB now.
 - **Chunks nobody looks at are packed.** Most chunks around a player are only there to be
   seen: nothing reads them once they have been sent. Every 5 seconds Flint writes each chunk
   that was not read since the last round down in one piece and compresses it with LZ4: 80 KB
