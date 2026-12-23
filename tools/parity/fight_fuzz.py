@@ -46,7 +46,7 @@ BESIDE = 'cow zombie spider armor_stand villager iron_golem pig item_frame wolf'
 def enchanted(r, item, some, chance):
     """The item, maybe with one to three of these enchantments."""
     if item in ('air', 'stick', 'stone', 'apple', 'tnt') or r.random() > chance: return item, []
-    those = r.sample(sorted(some), r.choice([1, 1, 2, 3]))
+    those = r.sample(sorted(some), min(len(some), r.choice([1, 1, 2, 3])))
     return item, ['enchantments={' + ','.join(f'{e}:{r.randint(1, some[e])}' for e in those) + '}']
 
 
@@ -248,7 +248,8 @@ class Side(hold.Side):
                 notes.append([sort_out(tidy(x)) for i in range(-(-(LENGTH + 2) // PART)) for x in split(re.sub(r'^.*?contents: ', '', r(f'data get storage h:{w}{k} s{i}'), flags=re.S))])
                 last = {}
                 alike([(t, n, x) for t, n, x in b.told if t < START - 1], last)
-                heard.append({(n, ordered(n, x)) for n, x in alike([(t, n, x) for t, n, x in b.told if t >= START - 1], last) if not re.fullmatch(r'(me|player) 10:00|item 8:.*', x)})
+                also = cases[k].also(b.told) if hasattr(cases[k], 'also') else set()
+                heard.append(also | {(n, ordered(n, x)) for n, x in alike([(t, n, x) for t, n, x in b.told if t >= START - 1], last) if not re.fullmatch(r'(me|player) 10:00|item 8:.*', x)})
                 if SHOW: print(f'{self.name} {k} {b.name}:', *[f'\n    {t - START} {n} {x[:160]}' for t, n, x in b.told if t >= START - 1])
             # (One list of notes, tick by tick: what is the other one's bears a mark.)
             # (Nor do the dead count: on vanilla their effects, hunger and fire go on.)
