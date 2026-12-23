@@ -39,6 +39,14 @@ what it sends.
   plus packed indices, so a typical section takes about 2 KB instead of 8 KB, and the Java
   encoding is mostly a copy. Chunks load lazily from the region files and unload once no
   player is near. Terrain that does not exist on disk is one shared, copy-on-write template.
+- **Chunks that stay in use are kept in small cubes.** The chunks near players are read all
+  the time, so they cannot be compressed. In vanilla's form every block of a section takes as
+  many bits as the rarest block needs. But land comes in lumps, so Flint cuts these sections
+  into cubes of 4x4x4 blocks and gives each cube the smallest form that fits: two bytes for a
+  cube of one kind, twelve for one of two kinds. Equal cubes are kept once. Blocks, biomes and
+  light take a third of the memory this way, and any single block is still read directly. A
+  section that is built in goes back to vanilla's form, and is cut into cubes again a few
+  seconds after the last change.
 - **Chunks nobody looks at are packed.** Most chunks around a player are only there to be
   seen: nothing reads them once they have been sent. Every 5 seconds Flint writes each chunk
   that was not read since the last round down in one piece and compresses it with LZ4: 80 KB
