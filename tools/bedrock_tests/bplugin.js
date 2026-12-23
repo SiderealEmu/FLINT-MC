@@ -1486,13 +1486,15 @@ async function gemCart(c, run, eye, rid) {
   await run(`/tp BedPlug ${from} ${y + 0.5} ${z + 2} -90 50`)
   const me = { x: from, y: y + 0.5 + 1.62, z: z + 2 }
   let speed = 0, pushes = 0
+  // (Twenty in a second as the game takes them, however long one of them needs here.)
   const steps = async n => {
-    for (let i = 0; i < n; i++) {
+    const since = Date.now()
+    for (let i = 1; i <= n; i++) {
       for (const p of c.got.set_entity_motion || []) if (String(p.runtime_entity_id) === String(rid)) { speed = p.velocity.x; pushes++ }
       c.got.set_entity_motion = []
       me.x += speed; speed *= 0.546
       input(c, me, { pitch: 50, yaw: -90, position: { ...me } })
-      await sleep(50)
+      await sleep(Math.max(1, since + 50 * i - Date.now()))
     }
   }
   await steps(10)
@@ -2456,7 +2458,9 @@ async function warden(c, run, texts, bx, feet, bz) {
 async function news(c, run, eye, me) {
   const fx = Math.floor(eye.x), fy = Math.round(eye.y - 1.62), fz = Math.floor(eye.z)
   // (The advancements earned on the way are told too; they are not what is looked for here.)
-  const told = lines => lines.map(t => t.replace(/§./g, '')).filter(t => t.startsWith('* ') && !t.includes(' has done ')).map(t => t.slice(2))
+  // (So are blows, after what they did.)
+  const struck = []
+  const told = lines => lines.map(t => t.replace(/§./g, '')).filter(t => t.startsWith('* ') && !t.includes(' has done ')).map(t => t.slice(2)).filter(t => !t.includes(' strikes at ') || !struck.push(t))
   // What is told while `act` runs and shortly after.
   const during = async (act, ms) => { c.got.text = []; await act(); await sleep(ms || 400); return told((c.got.text || []).map(t => t.message)) }
   const none = { network_id: 0, count: 0, metadata: 0, has_stack_id: false, block_runtime_id: 0, extra: { has_nbt: 'false', can_place_on: [], can_destroy: [] } }
@@ -2486,7 +2490,31 @@ async function news(c, run, eye, me) {
   // A click (or tap) at nothing, which the game reports as such.
   await run('/item replace entity BedPlug weapon.mainhand with minecraft:stick')
   const swung = await during(() => input(c, { x: fx + 0.5, y: eye.y, z: fz + 0.5 }, { input_data: ['vertical_collision', 'missed_swing'] }))
-  check('it hears of a swing at nothing on Bedrock', JSON.stringify(swung) === '["BedPlug swings a stick at nothing"]', short(swung))
+  check('it hears of a swing at nothing on Bedrock', JSON.stringify(swung) === '["BedPlug swings a stick at nothing"]' && JSON.stringify(struck) === '["BedPlug strikes at nobody (100% ready)"]', short([swung, struck]))
+
+  // Running, jumping, flying and gliding (API 0.63).
+  const at0 = { x: fx + 0.5, y: eye.y, z: fz + 0.5 }, keys = (...flags) => () => input(c, at0, { input_data: ['vertical_collision', ...flags] })
+  const ways = [...await during(keys('start_sprinting')), ...await during(keys('stop_sprinting')), ...await during(async () => {
+    for (const up of [0.42, 0.75, 1.0, 1.17, 1.25, 1.17, 1.0, 0.76, 0.44, 0.04]) { input(c, { ...at0, y: at0.y + up }, { input_data: [] }); await sleep(50) }
+    input(c, at0); await sleep(50)
+  })]
+  check('who runs and jumps on Bedrock', JSON.stringify(ways) === '["BedPlug starts running","BedPlug stops running","BedPlug jumps"]', short(ways))
+  await run('/herald forbid flying')
+  c.got.update_abilities = []
+  const low = await during(keys('start_flying'))
+  const flags = (((c.got.update_abilities || []).pop() || {}).abilities || [{}])[0].enabled || {}
+  await run('/herald allow flying')
+  const high = [...await during(keys('start_flying')), ...await during(keys('stop_flying'))]
+  check('who flies on Bedrock, and who may not', JSON.stringify([low, high]) === '[["BedPlug takes off, but that is forbidden"],["BedPlug takes off","BedPlug stops flying"]]' && flags.may_fly === true && !flags.flying,
+    short([low, high, flags]))
+  const dressed = told(await run('/item replace entity BedPlug armor.chest with minecraft:elytra', 500))
+  await run(`/tp BedPlug ${fx + 0.5} ${fy + 12} ${fz + 0.5}`)
+  const falls = { ...at0, y: at0.y + 11.9 }
+  for (let i = 0; i < 3; i++) { input(c, falls, { input_data: [] }); await sleep(50) }
+  const glides = [...await during(() => input(c, falls, { input_data: ['start_gliding'] })), ...await during(() => input(c, falls, { input_data: ['stop_gliding'] }))]
+  check('who wears an elytra on Bedrock, and glides', JSON.stringify([dressed, glides]) === '[["BedPlug has elytra on the chest, not nothing"],["BedPlug glides","BedPlug stops gliding"]]', short([dressed, glides]))
+  await run('/item replace entity BedPlug armor.chest with air'); await run(home)
+  for (let i = 0; i < 3; i++) { input(c, at0); await sleep(50) }
 
   const chest = { x: fx + 1, y: fy, z: fz }
   await run(`/setblock ${chest.x} ${chest.y} ${chest.z} minecraft:chest`)
@@ -2557,6 +2585,125 @@ async function news(c, run, eye, me) {
   check('what a Bedrock player crafts', JSON.stringify(made) === '["BedPlug makes 4 oak planks (minecraft:oak_planks)"]', short([made, done && done.status, planks && planks.input, inGrid && inGrid.status]))
   r = await run('/herald listen')
   check('/herald listen again ends it', r.some(t => t.includes('BedPlug hears no more')), short(r))
+  await run('/clear')
+}
+
+// What the game counts and where things are (API 0.64), with the scout plugin. The border one player
+// has is a wall of barriers on Bedrock, which has no world border of its own.
+async function scout(c, run, eye) {
+  const fx = Math.floor(eye.x), fy = Math.round(eye.y - 1.62), fz = Math.floor(eye.z)
+  const texts = () => (c.got.text || []).map(t => (t.message || '').replace(/§./g, ''))
+  await run('/gamemode creative'); await run('/clear')
+  await run(`/fill ${fx - 9} ${fy} ${fz - 9} ${fx + 9} ${fy + 2} ${fz + 9} air`); await run(`/tp BedPlug ${fx + 0.5} ${fy} ${fz + 0.5}`, 600)
+  for (let i = 0; i < 4; i++) { input(c, eye); await sleep(50) }
+  c.got.text = []
+  let r = (await run('/find biome minecraft:plains', 700)).map(t => t.replace(/§./g, ''))
+  const all = [...r, ...texts()]
+  check('a plugin finds the nearest biome for a Bedrock player', all.some(t => t.includes(`minecraft:plains is 0 blocks to the east, at ${fx} ${fz}`)), short(all))
+  r = (await run('/record', 700)).join(' ')
+  check('and tells what they have done', /\d+ blocks mined, \d+ mobs killed, \d+ blocks walked/.test(r) && /\d+ of 1\d\d advancements/.test(r), r)
+  r = (await run('/camp', 700)).join(' ')
+  const grove = await run(`/execute if biome ${fx + 8} ${fy} ${fz} minecraft:cherry_grove`)
+  check('/camp works for them', r.includes('This is your camp') && r.includes('You unpack') && grove.some(t => t.includes('Test passed')), short([r, grove]))
+  await run('/clear')
+
+  const walls = () => {
+    const at = new Map()
+    for (const p of c.got.update_block || []) if ((p.layer || 0) === 0) at.set([p.position.x, p.position.y, p.position.z].join(' '), p.block_runtime_id)
+    return [...at].filter(([, b]) => b === blockHash('minecraft:barrier')).map(([p]) => p)
+  }
+  const ticks = async n => { for (let i = 0; i < n; i++) { input(c, eye); await sleep(50) } }
+  c.got.update_block = []; c.got.player_fog = []
+  r = (await run('/ring 9 1', 100)).join(' ')
+  await ticks(40)
+  // Closed in on four blocks: the walls stand on the third block to each side of the middle.
+  const stand = walls(), fog = (c.got.player_fog || []).length
+  const side = (dx, dz) => stand.includes([fx + dx, fy, fz + dz].join(' '))
+  check('a border of their own stands round them as barriers', r.includes('closes in on you') && side(3, 0) && side(-3, 0) && side(0, 3) && side(0, -3) && !side(1, 0) && !side(5, 0) && fog > 0,
+    short([r, stand.length, stand.slice(0, 12), fog]))
+  r = (await run('/ring off', 300)).join(' ')
+  await ticks(10)
+  check('/ring off takes them away again', r.includes('The ring is gone') && walls().length === 0, short([r, walls().slice(0, 8)]))
+  await run('/clear'); await run('/spawnpoint BedPlug 0 -60 0')
+}
+
+// Blows of a plugin's own (API 0.65), with the duel plugin: animations of the body, by their names.
+async function duel(c, run, eye, me) {
+  const at = { x: Math.floor(eye.x) + 0.5, y: eye.y, z: Math.floor(eye.z) + 0.5 }
+  await run('/gamemode creative'); await run('/clear'); await run(`/tp BedPlug ${at.x} ${Math.round(eye.y - 1.62)} ${at.z}`, 600)
+  const r = (await run('/duel sword')).join(' ')
+  const none = { network_id: 0, count: 0, metadata: 0, has_stack_id: false, block_runtime_id: 0, extra: { has_nbt: 'false', can_place_on: [], can_destroy: [] } }
+  c.queue('mob_equipment', { runtime_entity_id: me, item: none, slot: 0, selected_slot: 0, window_id: 'inventory' })
+  const ticks = async (n, first = [], all = []) => { for (let i = 0; i < n; i++) { input(c, at, { input_data: ['vertical_collision', ...all, ...(i ? [] : first)] }); await sleep(50) } }
+  const played = () => (c.got.animate_entity || []).filter(p => p.controller === 'flint.player_move' && p.runtime_entity_ids.some(i => BigInt(i) === me)).map(p => p.animation.replace('animation.flint.player.', ''))
+  await ticks(20); c.got.animate_entity = []
+  for (let i = 0; i < 3; i++) await ticks(21, ['missed_swing'])
+  await ticks(8)
+  check('blows with a plugin\'s sword follow each other on Bedrock', short(played()) === short(['duel.slash', 'rest', 'duel.backslash', 'rest', 'duel.whirl', 'rest']), short([r, played()]))
+  c.got.animate_entity = []
+  await ticks(12, [], ['sneaking']); const down = played()
+  await ticks(6)
+  check('who sneaks with it stands on guard there too', short(down) === short(['duel.guard']) && short(played()) === short(['duel.guard', 'rest']), short([down, played()]))
+  await run('/clear')
+}
+
+// A plugin's trade screen (API 0.66), with the market plugin: Bedrock's opens on a villager, here one
+// that nobody sees.
+async function market(c, run, eye, me) {
+  const texts = () => (c.got.text || []).map(t => (t.message || '').replace(/§./g, ''))
+  await run('/gamemode survival'); await run('/clear')
+  for (const n of ['inventory_slot', 'inventory_content', 'add_entity', 'set_entity_link', 'update_trade', 'remove_entity']) c.got[n] = []
+  await run('/item replace entity BedPlug hotbar.0 with minecraft:emerald 3', 600)
+  const emeralds = (c.got.inventory_slot || []).filter(p => p.slot === 0 && p.item && p.item.network_id !== 0).pop()
+  await run('/market', 700)
+  const trade = (c.got.update_trade || [])[0], clerk = (c.got.add_entity || []).find(p => /villager/.test(p.entity_type))
+  const link = (c.got.set_entity_link || []).map(p => p.link).pop()
+  const offers = trade ? trade.offers.value.Recipes.value.value : []
+  // (The library reads the villager's id without its sign, which doubles it.)
+  const scale = clerk && (clerk.metadata.find(m => m.key === 'scale') || {}).value
+  check('a plugin\'s trade screen opens on a villager that nobody sees', trade && clerk && trade.display_name === 'The Market' && offers.length === 3
+    && BigInt(trade.villager_unique_id) / 2n === BigInt(clerk.unique_id) && scale === 0 && link && BigInt(link.ridden_entity_id) === me && BigInt(link.rider_entity_id) === BigInt(clerk.unique_id),
+  short([trade && [trade.display_name, trade.villager_unique_id, offers.length], clerk && [clerk.unique_id, scale], link]))
+  let nextReq = -1301
+  const slot = (container_id, s, stack_id) => ({ slot_type: { container_id }, slot: s, stack_id })
+  const request = async actions => {
+    const id = nextReq; nextReq -= 2
+    c.got.item_stack_response = []
+    c.queue('item_stack_request', { requests: [{ request_id: id, actions, custom_names: [], cause: 'chat_public' }] })
+    await sleep(500)
+    return (c.got.item_stack_response || []).flatMap(p => p.responses).find(x => x.request_id === id)
+  }
+  const put = await request([{ type_id: 'place', legacy_type_id: 1, count: 3, source: slot('hotbar', 0, emeralds ? emeralds.item.stack_id : 0), destination: slot('trade2_ingredient1', 4, 0) }])
+  const g = put && put.containers && put.containers.find(k => k.slot_type.container_id === 'trade2_ingredient1')
+  const netId = offers.length ? offers[0].netId.value : 0
+  const done = await request([{ type_id: 'craft_recipe', legacy_type_id: 10, recipe_network_id: netId, times_crafted: 2 },
+    { type_id: 'consume', legacy_type_id: 5, count: 2, source: slot('trade2_ingredient1', 4, g ? g.slots[0].item_stack_id : 0) },
+    { type_id: 'take', legacy_type_id: 0, count: 8, source: slot('creative_output', 50, 0), destination: slot('hotbar', 3, 0) }])
+  c.queue('container_close', { window_id: trade ? trade.window_id : 0, window_type: 'none', server: false }); await sleep(500)
+  const inv = (await run('/data get entity @s Inventory', 600)).join(' ').replace(/§./g, '')
+  check('emeralds become the market\'s coins', done && done.status === 'ok' && /market:coin/.test(inv) && /count: 8/.test(inv) && /emerald/.test(inv), short([put && put.status, done && done.status, inv]))
+  check('and the villager goes with the screen', clerk && (c.got.remove_entity || []).some(p => BigInt(p.entity_id_self) === BigInt(clerk.unique_id)), short(c.got.remove_entity))
+  c.got.text = []
+  const r = [...(await run('/market restock')), ...texts()]
+  check('/market restock', r.some(t => t.includes('New swords are here')), short(r))
+  // Somebody to sell it: to Bedrock another player, whose skin comes on a player list entry.
+  await run(`/tp BedPlug ${eye.x} ${eye.y - 1.62} ${eye.z}`, 400)
+  for (const n of ['add_player', 'update_trade', 'animate', 'text']) c.got[n] = []
+  skins.length = 0
+  const hired = await run('/market keeper', 700)
+  for (let i = 0; i < 6; i++) { input(c, eye); await sleep(50) }
+  const keeper = (c.got.add_player || []).find(p => p.username === '')
+  check('a person of a plugin\'s stands there with the plugin\'s skin', keeper && skins.some(b => b.includes(Buffer.from('market:keeper'))), short(hired) + ' ' + short(keeper && keeper.runtime_id) + ' ' + skins.length)
+  const who = keeper ? BigInt(keeper.runtime_id) : 0n
+  c.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0, legacy_transactions: undefined }, transaction_type: 'item_use_on_entity', actions: [],
+    transaction_data: { entity_runtime_id: who, action_type: 'interact', hotbar_slot: 0, hand: 'main_hand',
+      held_item: { network_id: 0, count: 0, metadata: 0, has_stack_id: false, block_runtime_id: 0, extra: undefined }, player_pos: eye, click_pos: { x: 0, y: 0, z: 0 } } } })
+  await sleep(600)
+  const sells = (c.got.update_trade || []).length, waves = (c.got.animate || []).filter(p => p.action_id === 'swing_arm' && BigInt(p.runtime_entity_id) === who).length
+  check('a tap opens the trade screen, and they wave', sells === 1 && waves === 1, short([sells, waves, c.got.animate]))
+  c.queue('container_close', { window_id: sells ? c.got.update_trade[0].window_id : 0, window_type: 'none', server: false }); await sleep(400)
+  await run('/market close')
+  check('and they go home', (c.got.remove_entity || []).some(p => BigInt(p.entity_id_self) === who), short(c.got.remove_entity))
   await run('/clear')
 }
 
@@ -2815,24 +2962,28 @@ async function main() {
   r = await run(`/execute if block ${bx} ${by + 2} ${bz + 1} minecraft:air`)
   check('placing TNT is cancelled', noTnt && r.some(t => t.includes('Test passed')), short(texts()) + ' ' + short(r))
 
-  r = await run('/plugins')
+  r = await run('/plugins', 5000, 'showcase')
   check('/plugins lists the plugin', r.some(t => t.includes('showcase 0.1.0')), short(r))
+  const there = [...r], has = name => there.some(t => t.includes(name))
   await run(`/tp BedPlug ${bx + 15} ${by + 3} ${bz + 15}`, 500)
   c.got.move_player = []
   r = await run('/spawn', 600)
   const mv = (c.got.move_player || []).pop()
   check('/spawn teleports', r.some(t => t.includes('Whoosh!')) && mv && Math.abs(mv.position.x - (bx + 15)) > 5, short(r) + ' ' + short(mv && mv.position))
 
-  if ((await run('/plugins')).some(t => t.includes('warden'))) await warden(c, run, texts, bx, Math.round(eye.y - 1.62), bz)
-  if ((await run('/plugins')).some(t => t.includes('gems'))) await gems(c, run, pack, eye, start)
-  if ((await run('/plugins')).some(t => t.includes('menus'))) { await menus(c, run); await shop(c, run); await openMenus(c, run); await notices(c, run) }
-  if ((await run('/plugins')).some(t => t.includes('bank'))) await bank(c, run)
-  if ((await run('/plugins')).some(t => t.includes('atlas'))) await atlas(c, run)
-  if ((await run('/plugins')).some(t => t.includes('staff'))) await staff(c, run)
-  if ((await run('/plugins')).some(t => t.includes('herald'))) await news(c, run, eye, BigInt(start.runtime_entity_id))
-  if ((await run('/plugins')).some(t => t.includes('hunt'))) await hunt(c, run, eye, BigInt(start.runtime_entity_id))
-  if ((await run('/plugins')).some(t => t.includes('arena'))) await worlds(c, run)
-  if ((await run('/plugins')).some(t => t.includes('bakery'))) await care(c, run, cmds)
+  if (has('warden')) await warden(c, run, texts, bx, Math.round(eye.y - 1.62), bz)
+  if (has('gems')) await gems(c, run, pack, eye, start)
+  if (has('menus')) { await menus(c, run); await shop(c, run); await openMenus(c, run); await notices(c, run) }
+  if (has('bank')) await bank(c, run)
+  if (has('atlas')) await atlas(c, run)
+  if (has('staff')) await staff(c, run)
+  if (has('herald')) await news(c, run, eye, BigInt(start.runtime_entity_id))
+  if (has('hunt')) await hunt(c, run, eye, BigInt(start.runtime_entity_id))
+  if (has('scout')) await scout(c, run, eye)
+  if (has('duel')) await duel(c, run, eye, BigInt(start.runtime_entity_id))
+  if (has('market')) await market(c, run, eye, BigInt(start.runtime_entity_id))
+  if (has('arena')) await worlds(c, run)
+  if (has('bakery')) await care(c, run, cmds)
 
   report()
   c.close()

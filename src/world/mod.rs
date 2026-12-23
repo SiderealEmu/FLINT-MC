@@ -12,6 +12,7 @@ pub mod copy;
 pub mod dim;
 pub mod dimgen;
 pub mod dimtype;
+pub mod disk;
 pub mod encode;
 pub mod light;
 pub mod made;
@@ -563,6 +564,23 @@ pub fn level_hardcore(dir: &Path, set: Option<bool>) -> bool {
         });
     }
     read_gzip_nbt(&dir.join("level.dat")).ok().and_then(|l| l.compound("Data")?.compound("difficulty_settings")?.get("hardcore")?.as_i64()).is_some_and(|v| v != 0)
+}
+
+/// Whether the world's difficulty is locked (level.dat `difficulty_settings.locked`); `set`
+/// writes it first.
+pub fn level_difficulty_locked(dir: &Path, set: Option<bool>) -> bool {
+    if let Some(on) = set {
+        let r = update_level_dat(dir, |d| {
+            let mut ds = d.compound("difficulty_settings").cloned().unwrap_or_default();
+            ds.insert("locked", Tag::Byte(on as i8));
+            d.insert("difficulty_settings", Tag::Compound(ds));
+        });
+        if let Err(e) = r {
+            log::warn!("could not save the difficulty's lock in level.dat: {e}");
+        }
+        return on;
+    }
+    read_gzip_nbt(&dir.join("level.dat")).ok().and_then(|l| l.compound("Data")?.compound("difficulty_settings")?.get("locked")?.as_i64()).is_some_and(|v| v != 0)
 }
 
 /// Change level.dat's `Data` compound in place.

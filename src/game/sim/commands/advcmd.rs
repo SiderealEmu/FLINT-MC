@@ -438,7 +438,7 @@ impl Sim {
 
     /// Load the advancements again after a data pack reload (`PlayerAdvancements.reload`:
     /// players' progress is saved and read back against the new set).
-    fn adv_refresh(&mut self) {
+    pub(in crate::game::sim) fn adv_refresh(&mut self) {
         if self.cmd.adv.generation == self.cmd.fns.generation {
             return;
         }

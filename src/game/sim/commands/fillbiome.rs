@@ -16,6 +16,19 @@ impl Sim {
             Some(Arg::TagId(t)) => Some(super::locate::tag_entries("worldgen/biome", t).unwrap_or_default().iter().filter_map(|n| r.biome(n)).collect()),
             _ => None,
         };
+        let (total, min, max) = self.fill_biomes(from, to, biome, filter.as_deref())?;
+        if total == 0 {
+            return Err(CmdError::key("commands.fillbiome.no_changes"));
+        }
+        let args = [total as i64, min[0] as i64, min[1] as i64, min[2] as i64, max[0] as i64, max[1] as i64, max[2] as i64].iter().map(|v| t(&v.to_string())).collect();
+        ok!(self, src, Text::tr("commands.fillbiome.success.count", args), true);
+        Ok(total as i32)
+    }
+
+    /// Make the biome of all blocks between two corners `biome`, where it is one of `filter`:
+    /// how many changed, and the lowest and highest corner.
+    #[allow(clippy::type_complexity)]
+    pub(in crate::game::sim) fn fill_biomes(&mut self, from: [i32; 3], to: [i32; 3], biome: u8, filter: Option<&[u8]>) -> CResult<(usize, [i32; 3], [i32; 3])> {
         let min = [from[0].min(to[0]), from[1].min(to[1]), from[2].min(to[2])];
         let max = [from[0].max(to[0]), from[1].max(to[1]), from[2].max(to[2])];
         let volume = (max[0] - min[0] + 1) as i64 * (max[1] - min[1] + 1) as i64 * (max[2] - min[2] + 1) as i64;
@@ -40,7 +53,7 @@ impl Sim {
                 .world
                 .fill_biomes(p, |x, y, z, cur| {
                     let inside = (min[0]..=max[0]).contains(&x) && (min[1]..=max[1]).contains(&y) && (min[2]..=max[2]).contains(&z);
-                    if inside && filter.as_ref().is_none_or(|f| f.contains(&cur)) { biome } else { cur }
+                    if inside && filter.is_none_or(|f| f.contains(&cur)) { biome } else { cur }
                 })
                 .unwrap_or(0);
             if n > 0 {
@@ -50,12 +63,9 @@ impl Sim {
                 }
             }
         }
-        if total == 0 {
-            return Err(CmdError::key("commands.fillbiome.no_changes"));
+        if !changed.is_empty() {
+            self.broadcast(Event::Cmd(Arc::new(CmdEvent::ChunkBiomes(changed))));
         }
-        self.broadcast(Event::Cmd(Arc::new(CmdEvent::ChunkBiomes(changed))));
-        let args = [total as i64, min[0] as i64, min[1] as i64, min[2] as i64, max[0] as i64, max[1] as i64, max[2] as i64].iter().map(|v| t(&v.to_string())).collect();
-        ok!(self, src, Text::tr("commands.fillbiome.success.count", args), true);
-        Ok(total as i32)
+        Ok((total, min, max))
     }
 }

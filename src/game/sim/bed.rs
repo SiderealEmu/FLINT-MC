@@ -117,7 +117,9 @@ impl Spawn {
         c.insert("pos", Tag::IntArray(self.pos.to_vec()));
         c.insert("yaw", Tag::Float(self.yaw));
         c.insert("pitch", Tag::Float(self.pitch));
-        c.insert("forced", Tag::Byte(self.forced as i8));
+        if self.forced {
+            c.insert("forced", Tag::Byte(1));
+        }
         c
     }
 
@@ -577,6 +579,7 @@ impl Sim {
         (np.x, np.y, np.z) = (bed[0] as f64 + 0.5, bed[1] as f64 + height + 0.125, bed[2] as f64 + 0.5);
         p.snap.pos = np;
         p.sleep.bed = Some(bed);
+        p.stance.pose = crate::game::stance::pose::SLEEPING;
         p.melee.server_vel = [0.0; 3];
         p.moved = true;
         p.send(Event::Teleport(np));
@@ -632,6 +635,8 @@ impl Sim {
         }
         if let Some(p) = self.players.get_mut(&id) {
             p.sleep.bed = None;
+            // (At once: the head is up before the water around the bed is asked.)
+            p.stance.pose = crate::game::stance::pose::STANDING;
             p.moved = true;
         }
         self.any_moved = true;
@@ -755,6 +760,12 @@ impl Sim {
         let state = self.bs(bed);
         if p.dead || p.gamemode == 3 || !is_bed(state) || self.sleep_height(bed, state).is_none() {
             self.stop_sleep_in_bed(id, true, true);
+        } else if p.snap.pos.pitch != 0.0 {
+            // `LivingEntity.tick`: the head lies straight.
+            let Some(p) = self.players.get_mut(&id) else { return };
+            p.snap.pos.pitch = 0.0;
+            p.moved = true;
+            self.any_moved = true;
         }
     }
 

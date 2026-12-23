@@ -22,11 +22,12 @@ fn item(name: &str, behaviour: ItemBehaviour) -> pl::CustomItem {
         behaviour,
         repaired_by: None,
         enchanting: None,
+        in_hand: None,
     }
 }
 
 fn tool(name: &str, kind: ToolKind, tier: ToolTier) -> pl::CustomItem {
-    item(name, ItemBehaviour::Tool(pl::ToolSpec { kind, tier, durability: Some(400), attack_damage: None, attack_speed: None }))
+    item(name, ItemBehaviour::Tool(pl::ToolSpec { kind, tier, durability: Some(400), attack_damage: None, attack_speed: None, swing: None }))
 }
 
 fn held(name: &str, durability: Option<u16>) -> pl::CustomItem {

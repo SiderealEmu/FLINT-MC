@@ -1313,14 +1313,61 @@ fn matching(ings: &[Ing], stacks: &[&ItemStack]) -> bool {
     (0..n).all(|s| augment(s, ings, stacks, &mut vec![false; n], &mut owner))
 }
 
-/// Whether a pool of single items covers every needed ingredient, one item each, with
-/// nothing left over (for Bedrock recipe-book crafts).
-pub fn covers(need: &[Ing], pool: &[ItemStack]) -> bool {
-    if need.len() != pool.len() {
+/// Whether stacks are just what it takes to make something `times` times, with nothing left over (for
+/// Bedrock's recipe book, which takes them straight out of the bag). `matching`, but counted by
+/// stacks: nine stacks of ingots at once are no work.
+pub fn covers(ings: &[Ing], times: u32, stacks: &[&ItemStack]) -> bool {
+    struct Share<'a> {
+        ings: &'a [Ing],
+        stacks: &'a [&'a ItemStack],
+        /// How many each ingredient still lacks.
+        lacks: Vec<u32>,
+        /// Stack by ingredient: how many of the one stand for the other.
+        given: Vec<[u32; 9]>,
+    }
+    impl Share<'_> {
+        /// Find a use for some of a stack, moving others to other uses. How many got one?
+        fn give(&mut self, k: usize, most: u32, seen: &mut [bool; 9]) -> u32 {
+            for i in 0..self.ings.len() {
+                if seen[i] || !self.ings[i].test(self.stacks[k]) {
+                    continue;
+                }
+                seen[i] = true;
+                let mut n = most.min(self.lacks[i]);
+                self.lacks[i] -= n;
+                for other in 0..self.stacks.len() {
+                    if n > 0 {
+                        break;
+                    }
+                    let theirs = self.given[other][i];
+                    if other != k && theirs > 0 {
+                        n = self.give(other, most.min(theirs), seen);
+                        self.given[other][i] -= n;
+                    }
+                }
+                if n > 0 {
+                    self.given[k][i] += n;
+                    return n;
+                }
+            }
+            0
+        }
+    }
+    let have: u32 = stacks.iter().map(|s| s.count as u32).sum();
+    if ings.len() > 9 || have != ings.len() as u32 * times {
         return false;
     }
-    let refs: Vec<&ItemStack> = pool.iter().collect();
-    matching(need, &refs)
+    let mut share = Share { ings, stacks, lacks: vec![times; ings.len()], given: vec![[0; 9]; stacks.len()] };
+    (0..stacks.len()).all(|k| {
+        let mut left = stacks[k].count as u32;
+        while left > 0 {
+            match share.give(k, left, &mut [false; 9]) {
+                0 => return false,
+                n => left -= n,
+            }
+        }
+        true
+    })
 }
 
 /// The same for a result that may be the input's own item.

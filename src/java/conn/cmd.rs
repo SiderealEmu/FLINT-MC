@@ -434,13 +434,27 @@ impl Play {
                 "reduced_debug_info" => self.entity_event(self.id, if *value != 0 { 22 } else { 23 }),
                 _ => {}
             },
-            CmdEvent::Difficulty(d) => {
-                self.difficulty = *d;
+            CmdEvent::Difficulty { difficulty, locked } => {
+                (self.difficulty, self.difficulty_locked) = (*difficulty, *locked);
                 self.c.send(cb::CHANGE_DIFFICULTY, |b| {
-                    b.u8(*d);
-                    b.bool(false);
+                    b.u8(*difficulty);
+                    b.bool(*locked);
                 });
             }
+            CmdEvent::RuleValues(list) => self.c.send(cb::GAME_RULE_VALUES, |b| {
+                b.var(list.len() as i32);
+                for (rule, value) in list {
+                    b.str(&format!("minecraft:{rule}"));
+                    b.str(value);
+                }
+            }),
+            CmdEvent::QueriedData { query, data } => self.c.send(cb::TAG_QUERY, |b| {
+                b.var(*query);
+                match data {
+                    Some(c) => crate::nbt::write_network(&Tag::Compound(c.clone()), b),
+                    None => b.u8(0),
+                }
+            }),
             CmdEvent::NoRespawnBlock => self.c.send(cb::GAME_EVENT, |b| {
                 b.u8(0);
                 b.f32_be(0.0);
@@ -472,6 +486,7 @@ impl Play {
                     crate::nbt::write_network(tag, b);
                 }
             }),
+            CmdEvent::LowDiskSpace => self.c.send(cb::LOW_DISK_SPACE_WARNING, |_| {}),
             CmdEvent::ClearDialog => self.c.send(cb::CLEAR_DIALOG, |_| {}),
             CmdEvent::PostEffects(list) => self.c.send(cb::POST_EFFECTS, |b| {
                 b.var(list.len() as i32);
@@ -672,7 +687,7 @@ impl Play {
                 });
             }
             CmdEvent::Border(op) => match op {
-                BorderOp::Init { center, old, new, lerp, max, warning_blocks, warning_time } => self.c.send(cb::INITIALIZE_BORDER, |b| {
+                BorderOp::Init { center, old, new, lerp, max, warning_blocks, warning_time, .. } => self.c.send(cb::INITIALIZE_BORDER, |b| {
                     b.f64_be(center[0]);
                     b.f64_be(center[1]);
                     b.f64_be(*old);
@@ -682,6 +697,7 @@ impl Play {
                     b.var(*warning_blocks);
                     b.var(*warning_time);
                 }),
+                BorderOp::Own(_) => {}
                 BorderOp::Center(c) => self.c.send(cb::SET_BORDER_CENTER, |b| {
                     b.f64_be(c[0]);
                     b.f64_be(c[1]);

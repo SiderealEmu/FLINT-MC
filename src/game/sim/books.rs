@@ -43,8 +43,17 @@ pub(super) fn writable_pages(s: &ItemStack) -> Vec<String> {
 
 fn writable_content(pages: Vec<Tag>) -> Tag {
     let mut c = Compound::new();
-    c.insert("pages", Tag::List(10, pages));
+    if !pages.is_empty() {
+        c.insert("pages", Tag::List(10, pages));
+    }
     Tag::Compound(c)
+}
+
+/// The book and quill with these pages.
+fn with_pages(mut book: ItemStack, pages: Vec<Tag>) -> ItemStack {
+    book.set_component("writable_book_content", writable_content(pages));
+    // (None in a fresh book are nothing special.)
+    ItemStack::with_patch(book.id, book.count, book.components.map(|c| *c))
 }
 
 /// `filterableFromOutgoing`: a text and what the chat filter left of it. Who has text filtering
@@ -122,11 +131,7 @@ impl Sim {
         let (of_title, of_pages) = masks.split_at(masks.len().min(title.is_some() as usize));
         let pages = pages.into_iter().enumerate().map(|(i, text)| written(text, of_pages.get(i), filter)).collect();
         let new = match title {
-            None => {
-                let mut s = stack;
-                s.set_component("writable_book_content", writable_content(pages));
-                s
-            }
+            None => with_pages(stack, pages),
             Some(title) => sign(stack, written(title, of_title.first(), filter), &name, pages),
         };
         p.inv.set(slot, new);
@@ -191,11 +196,7 @@ impl Sim {
             }
             BookEdit::Sign { title } => Some(sign(stack.clone(), written(title, masks.first(), false), &p.snap.name, std::mem::take(&mut pages))),
         };
-        let new = new.unwrap_or_else(|| {
-            let mut s = stack;
-            s.set_component("writable_book_content", writable_content(pages));
-            s
-        });
+        let new = new.unwrap_or_else(|| with_pages(stack, pages));
         p.inv.set(slot, new);
     }
 
@@ -290,5 +291,6 @@ fn sign(stack: ItemStack, title: Tag, author: &str, pages: Vec<Tag>) -> ItemStac
     }
     c.insert("resolved", Tag::Byte(1));
     written.set_component("written_book_content", Tag::Compound(c));
-    written
+    // (What a written book has by itself is no longer special.)
+    ItemStack::with_patch(written.id, written.count, written.components.map(|c| *c))
 }

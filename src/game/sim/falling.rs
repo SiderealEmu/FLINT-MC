@@ -375,11 +375,11 @@ impl Sim {
         let mobs: Vec<i32> = self.entities_in_box(&bb).into_iter().map(|(m, _)| m).filter(|m| self.mobs.list.get(m).is_some_and(|m| m.alive() && m.t.has(MobType::LIVING))).collect();
         for p in players {
             self.note_direct_of(id); // the death message names the falling block
-            self.eng.damage_from = Some(super::shield::DamageFrom::at(pos, None));
+            self.eng.damage_from = Some(super::shield::DamageFrom { shot: Some(id), ..super::shield::DamageFrom::at(pos, None) });
             self.hurt(p, damage, kind, None, 0.0);
         }
         for m in mobs {
-            self.hurt_mob_with(m, damage, crate::game::mob::Damage { pos: Some(pos), ..crate::game::mob::Damage::of(kind) });
+            self.hurt_mob_with(m, damage, crate::game::mob::Damage { pos: Some(pos), direct: Some(id), ..crate::game::mob::Damage::of(kind) });
         }
         if fallable(state) == Some(Fb::Anvil) && damage > 0.0 && fastrand::f32() < 0.05 + n as f32 * 0.05 {
             if let Some(Body::Falling(f)) = self.entities.get_mut(&id).map(|e| &mut e.body) {

@@ -130,14 +130,17 @@ impl Sim {
 
     /// One tick of the world acting on a player.
     pub(super) fn player_surroundings(&mut self, id: i32) {
-        // (Who has just died in this tick still shows whether it burns.)
-        if !self.players.get(&id).is_some_and(|p| !p.dead || p.death_ticks == 0) {
+        let Some(p) = self.players.get(&id) else { return };
+        let (dead, just) = (p.dead, p.death_ticks == 0);
+        // (The dead are still thrown about by what killed them, and heard.)
+        self.player_server_motion(id);
+        if dead {
+            // (Who has just died in this tick still shows whether it burns.)
+            if just {
+                self.env_sync(id);
+            }
             return;
         }
-        if self.players[&id].dead {
-            return self.env_sync(id);
-        }
-        self.player_server_motion(id);
         self.player_block_effects(id);
         self.env_freezing(id);
         // LivingEntity.tick: arrows and stingers fall out in time.
@@ -164,7 +167,7 @@ impl Sim {
         let (in_water, in_lava) = (contact.water > 0.0, contact.lava > 0.0);
         let in_wall = self.player_in_wall(p);
         let at = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
-        let past_border = self.border_harm(at[0], at[2], &p.bb());
+        let past_border = self.border_harm(id, at[0], at[2], &p.bb());
         let eye_water = self.player_eye_in_water(p) && {
             let e = [p.snap.pos.x.floor() as i32, p.eye()[1].floor() as i32, p.snap.pos.z.floor() as i32];
             kind::of(self.world.get_block(e[0], e[1], e[2])) != Kind::BubbleColumn

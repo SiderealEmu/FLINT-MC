@@ -86,7 +86,9 @@ fn blocks_without_an_item_of_their_own_give_another() {
         ("fire", ""),
         ("nether_portal", ""),
         ("frosted_ice", ""),
-        ("piston_head", ""),
+        ("piston_head", "piston"),
+        ("water_cauldron", "cauldron"),
+        ("lava_cauldron", "cauldron"),
     ] {
         s.world.set_block(0, -60, 0, kind::default_state(block));
         let got = s.clone_item(B, false);
