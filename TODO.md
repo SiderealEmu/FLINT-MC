@@ -685,7 +685,8 @@ side ([guide](plugin-sdk/README.md)).
   (API 0.77). Tested with scripted clients.
 - [x] Names of what plugins add, texts of their own and the game's names of things in each player's
   language, on both editions (API 0.78). Tested with scripted clients.
-- [ ] What the server says in the chat (deaths, commands) in each Bedrock player's language
+- [x] What the server says (command answers, deaths, kicks, titles, scoreboards, boss bars, names of
+  things and mobs) in each Bedrock player's language. Tested with scripted clients.
 - [x] Plugins that break many blocks for a player (a whole tree) so that other plugins are asked
   about each, mobs from spawners that stay known as such after their chunk was put away, and the
   boxes of any block (API 0.58). Tested with scripted clients.

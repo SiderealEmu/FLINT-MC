@@ -294,6 +294,19 @@ fn an_arm_swings_half_way_before_it_begins_again() {
     assert!(matches!(zombie.blow(false), Action::Swing { motion: Motion { kind: 2, ticks: 19 }, .. }));
 }
 
+/// `Entity.getEyeHeight` of those that are not living.
+#[test]
+fn eyes_of_items_and_the_like() {
+    let mut s = sim("command-eyes");
+    cmd(&mut s, "forceload add 0 0");
+    for (what, eyes) in [("item 2.5 -60 2.5 {Item:{id:stone},Tags:[a]}", "-59.787499994039536d"), ("experience_orb 2.5 -60 2.5 {Tags:[a]}", "-59.57499998807907d"), ("falling_block 2.5 -60 2.5 {Tags:[a]}", "-59.16699993610382d"), ("tnt 2.5 -60 2.5 {Tags:[a]}", "-59.849999994039536d")] {
+        cmd(&mut s, &format!("summon {what}"));
+        let said = cmd(&mut s, "execute as @e[tag=a] at @s anchored eyes positioned ^ ^ ^ summon marker run data get entity @s Pos[1]");
+        assert!(said.ends_with(eyes), "{what}: {said}");
+        cmd(&mut s, "kill @e");
+    }
+}
+
 /// Vanilla looks past the end of the text there, and Java's words are the answer.
 #[test]
 fn a_path_that_ends_in_a_bracket() {

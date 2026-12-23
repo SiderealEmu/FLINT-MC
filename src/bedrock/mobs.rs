@@ -1483,7 +1483,7 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
                 out.put(key::COMMAND_NAME, META_T_STRING, |b| b.str(command));
             }
             if let Value::Text(Some(output)) = d.get(m::MINECART_COMMAND_BLOCK_ID_LAST_OUTPUT) {
-                let text = crate::text::Text((**output).clone()).to_plain();
+                let text = crate::text::Text((**output).clone()).to_bedrock_plain();
                 out.put(key::LAST_COMMAND_OUTPUT, META_T_STRING, |b| b.str(&text));
             }
         }
