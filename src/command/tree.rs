@@ -403,6 +403,7 @@ impl Tree {
             id
         }
         add(root, "", &mut nodes, &mut redirects);
+        nodes.shrink_to_fit();
         let mut tree = Tree { nodes, literal_index: Vec::new(), arg_children: Vec::new() };
         for (id, path) in redirects {
             let mut at = ROOT;
@@ -439,7 +440,8 @@ impl Tree {
     /// its name, which Java clients ask the server to complete. A vanilla command of the
     /// same name is replaced.
     pub fn with_extra(&self, extra: &[Extra]) -> Tree {
-        let mut nodes = self.nodes.clone();
+        let mut nodes = Vec::with_capacity(self.nodes.len() + 2 * extra.len());
+        nodes.extend_from_slice(&self.nodes);
         let mut root = nodes[ROOT as usize].children.clone();
         for e in extra {
             root.retain(|&c| nodes[c as usize].name != e.name);

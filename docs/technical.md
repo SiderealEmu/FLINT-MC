@@ -39,6 +39,11 @@ what it sends.
   plus packed indices, so a typical section takes about 2 KB instead of 8 KB, and the Java
   encoding is mostly a copy. Chunks load lazily from the region files and unload once no
   player is near. Terrain that does not exist on disk is one shared, copy-on-write template.
+- **Tables that never change are one block of memory.** The names of vanilla's 10,000 data
+  files and the game's texts are needed all the time but never change. Instead of a hash map
+  with three allocations for each entry, each table is one block with all names and values
+  one after the other, and a row of numbers that says where an entry begins
+  ([`src/data/frozen.rs`](../src/data/frozen.rs)). What only loading needs is thrown away.
 - **Chunks that stay in use are kept in small cubes.** The chunks near players are read all
   the time, so they cannot be compressed. In vanilla's form every block of a section takes as
   many bits as the rarest block needs. But land comes in lumps, so Flint cuts these sections

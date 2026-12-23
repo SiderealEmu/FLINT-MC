@@ -52,7 +52,7 @@ fn parse(id: &str, v: &serde_json::Value) -> Result<Loaded, String> {
         None => None,
     };
     let display = match o.get("display") {
-        Some(d) => Some(parse_display(d)?),
+        Some(d) => Some(Box::new(parse_display(d)?)),
         None => None,
     };
     let crit = o.get("criteria").and_then(|c| c.as_object()).ok_or("No key criteria")?;
@@ -88,12 +88,8 @@ fn parse(id: &str, v: &serde_json::Value) -> Result<Loaded, String> {
         },
         None => Rewards::default(),
     };
-    let name = match &display {
-        Some(d) => decorate_name(d),
-        None => Text::plain(id.to_string()),
-    };
     let telemetry = o.get("sends_telemetry_event").and_then(|b| b.as_bool()).unwrap_or(false);
-    let adv = Advancement { id: id.to_string(), parent: None, children: Vec::new(), display, criteria: names, requirements: lists, first: 0, rewards, telemetry, name, x: 0.0, y: 0.0 };
+    let adv = Advancement { id: id.into(), parent: None, children: Vec::new(), display, criteria: names, requirements: lists, first: 0, rewards, telemetry, x: 0.0, y: 0.0 };
     Ok(Loaded { adv, parent, criteria })
 }
 
@@ -132,18 +128,6 @@ fn parse_display(d: &serde_json::Value) -> Result<Display, String> {
         announce: flag("announce_to_chat", true),
         hidden: flag("hidden", false),
     })
-}
-
-/// `Advancement.decorateName`: the title in square brackets in the frame's colour, with the
-/// title (coloured) and description on hover.
-fn decorate_name(d: &Display) -> Text {
-    let mut tip = d.title.clone().into_compound();
-    if tip.get("color").is_none() {
-        tip.insert("color", Tag::String(d.frame.color().into()));
-    }
-    let tooltip = Text(Tag::Compound(tip)).append(Text::plain("\n")).append(d.description.clone());
-    let title = d.title.clone().hover(tooltip);
-    Text::tr("chat.square_brackets", vec![title]).color(d.frame.color())
 }
 
 /// Every advancement: the vanilla ones, then the enabled packs' (a pack's file replaces
@@ -542,7 +526,7 @@ impl Sim {
             if let Some(d) = &tree.list[i].display {
                 if d.announce && self.rules.bool("show_advancement_messages") {
                     let name = self.display_name(id);
-                    let msg = Text::tr(&format!("chat.type.advancement.{}", d.frame.name()), vec![name, tree.list[i].name.clone()]);
+                    let msg = Text::tr(&format!("chat.type.advancement.{}", d.frame.name()), vec![name, tree.list[i].name()]);
                     self.broadcast_message(msg);
                 }
             }
@@ -710,7 +694,7 @@ impl Sim {
         }
         let key = if grant { "grant" } else { "revoke" };
         if list.len() == 1 {
-            let name = tree.list[list[0]].name.clone();
+            let name = tree.list[list[0]].name();
             if tr.total() == 0 {
                 return Err(if targets.len() == 1 {
                     CmdError::tr(&format!("commands.advancement.{key}.one.to.one.failure"), vec![name, self.display_name(targets[0])])
@@ -736,7 +720,7 @@ impl Sim {
     /// Grant or revoke one criterion (`performCriterion`).
     fn adv_perform_criterion(&mut self, src: &Source, targets: &[i32], grant: bool, i: usize, criterion: &str) -> CResult<i32> {
         let tree = self.cmd.adv.tree.clone();
-        let name = tree.list[i].name.clone();
+        let name = tree.list[i].name();
         let Some(place) = tree.list[i].criterion(criterion) else {
             return Err(CmdError::tr("commands.advancement.criterionNotFound", vec![name, t(criterion)]));
         };

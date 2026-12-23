@@ -363,7 +363,7 @@ fn user_nbt(s: &ItemStack) -> Option<Compound> {
         let name = strip(t.as_compound().map_or_else(|| t.as_str(), |c| c.str("id")).unwrap_or(""));
         let lang = crate::text::lang();
         if let Some(text) = lang.get(&format!("block.minecraft.{name}")).or_else(|| lang.get(&format!("item.minecraft.{name}"))) {
-            c.insert("ColorID", Tag::String(text.clone()));
+            c.insert("ColorID", Tag::String(text.into()));
         }
     }
     if let Some(cost) = s.component("repair_cost").and_then(Tag::as_i64) {
