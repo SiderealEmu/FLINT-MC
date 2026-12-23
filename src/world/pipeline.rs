@@ -988,6 +988,9 @@ impl LightView for Area<'_> {
             self.chunks[i].set_light(sky, x & 15, ly, z & 15, v);
         }
     }
+    fn all_light(&self, sky: bool, x: i32, ly: i32, z: i32) -> Option<u8> {
+        self.chunks[self.slot(x, z)?].all_light(sky, x & 15, ly, z & 15)
+    }
     fn column_top(&self, x: i32, z: i32) -> i32 {
         self.slot(x, z).map_or(i32::MAX, |i| self.chunks[i].column_top(x & 15, z & 15))
     }
@@ -1233,15 +1236,20 @@ pub(super) mod tests {
             crate::nbt::read_root(&f.read(cx, cz).unwrap().expect("chunk saved").unpack().unwrap()).unwrap()
         };
         let (mut cells, mut wrong, mut shaped) = (0u64, 0u64, 0u64);
+        let (mut alone, mut borders) = (std::time::Duration::ZERO, std::time::Duration::ZERO);
         for cz in area[1]..=area[3] {
             for cx in area[0]..=area[2] {
                 let saved: Vec<Compound> = (-1..=1).flat_map(|dz| (-1..=1).map(move |dx| (cx + dx, cz + dz))).map(|(x, z)| load(x, z)).collect();
                 let mut chunks: Vec<Chunk> = saved.iter().map(|c| Chunk::from_nbt(c).unwrap()).collect();
+                let t = std::time::Instant::now();
                 for c in chunks.iter_mut() {
                     light::relight_chunk_standalone(c);
                 }
+                alone += t.elapsed() / 9;
                 let mut a = Area { cx, cz, chunks: chunks.iter_mut().collect() };
+                let t = std::time::Instant::now();
                 light::relight_borders(&mut a, cx, cz);
+                borders += t.elapsed();
                 let ours = &chunks[4];
                 let r = crate::data::blocks::registry();
                 for si in 0..sections() {
@@ -1275,7 +1283,8 @@ pub(super) mod tests {
                 }
             }
         }
-        eprintln!("light cells compared: {cells}, different: {wrong}; blocks whose shape stops light: {shaped}");
+        let n = ((area[2] - area[0] + 1) * (area[3] - area[1] + 1)) as u32;
+        eprintln!("light cells compared: {cells}, different: {wrong}; blocks whose shape stops light: {shaped}; {:?} a chunk alone, {:?} for its borders", alone / n, borders / n);
         assert!(cells > 0);
         assert_eq!(wrong, 0);
     }

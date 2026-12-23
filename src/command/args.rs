@@ -83,11 +83,34 @@ pub struct BlockPredicate {
 pub struct ItemInput {
     pub id: u16,
     pub components: Option<Compound>,
+    /// One of it, once it has been made and found right: functions ask again and again.
+    one: Made,
+}
+
+#[derive(Clone, Debug, Default)]
+struct Made(std::sync::OnceLock<ItemStack>);
+
+impl PartialEq for Made {
+    /// (It follows from the rest.)
+    fn eq(&self, _: &Made) -> bool {
+        true
+    }
 }
 
 impl ItemInput {
     /// So many of the item, if there can be such a stack (`ItemInput.createItemStack`).
     pub fn stack(&self, count: i32) -> CResult<ItemStack> {
+        if count != 1 {
+            return self.make(count);
+        }
+        if let Some(one) = self.one.0.get() {
+            return Ok(one.clone());
+        }
+        let one = self.make(1)?;
+        Ok(self.one.0.get_or_init(|| one).clone())
+    }
+
+    fn make(&self, count: i32) -> CResult<ItemStack> {
         let stack = ItemStack::with_patch(self.id, count.clamp(1, 99) as u8, self.components.clone());
         let max = ItemInput::most(&stack);
         if count > max {
@@ -1101,7 +1124,7 @@ fn item_input(r: &mut Reader) -> CResult<ItemInput> {
             }
         }
     }
-    Ok(ItemInput { id: item, components: comps })
+    Ok(ItemInput { id: item, components: comps, one: Made::default() })
 }
 
 const COUNT: &str = "minecraft:count";
