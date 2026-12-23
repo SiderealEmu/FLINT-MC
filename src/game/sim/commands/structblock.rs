@@ -864,7 +864,7 @@ mod tests {
         s.run(2);
         assert!(data(&mut s, [5, -60, 5]).powered);
         let tpl = template::find("flint:p").expect("saved to memory by the signal");
-        assert_eq!(registry().block_of(tpl.palettes[0][0].state).name, "diamond_block");
+        assert_eq!(registry().block_of(tpl.palettes[0].get(0).unwrap().state).name, "diamond_block");
         assert!(template::generated_path("flint:p").is_none_or(|p| !p.exists()), "a signal saves to memory only");
         template::forget("flint:p");
     }

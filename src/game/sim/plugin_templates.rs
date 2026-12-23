@@ -44,13 +44,13 @@ pub(super) fn size(id: &str) -> Result<pl::Vec3, String> {
 
 pub(super) fn blocks(id: &str, turn: pl::TemplateTurn, mirror: pl::TemplateMirror) -> Result<Vec<(pl::BlockPos, String)>, String> {
     let (t, r, m) = (find(id)?, turned(turn), mirrored(mirror));
-    let list = t.palettes.first().map_or(&[][..], |p| p);
-    let most = SIDE_MAX.pow(3) as usize;
-    if list.len() > most {
-        return Err(format!("{} has {} blocks: {most} is the most that can be told", full(id), list.len()));
+    let list = t.palettes.first();
+    let (n, most) = (list.map_or(0, |l| l.len()), SIDE_MAX.pow(3) as usize);
+    if n > most {
+        return Err(format!("{} has {n} blocks: {most} is the most that can be told", full(id)));
     }
     let nothing = block_index("structure_void");
-    let there = list.iter().filter(|b| crate::data::blocks::registry().block_index(b.state) != nothing);
+    let there = list.into_iter().flat_map(|l| l.iter()).filter(|b| crate::data::blocks::registry().block_index(b.state) != nothing);
     let told = there.map(|b| {
         let p = template::transform(b.pos, m, r, P::new(0, 0, 0));
         (pl::BlockPos { dimension: pl::Dimension::Overworld, x: p.x, y: p.y, z: p.z }, state_string(rotate_state(mirror_state(b.state, m), r)))
