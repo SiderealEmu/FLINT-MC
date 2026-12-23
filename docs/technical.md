@@ -130,6 +130,13 @@ what it sends.
   which have changed since (`src/world/recent.rs`): one plain read, no lock. A line of dust that
   blinks takes less than half of vanilla's time (`tools/parity/machine_speed.py` times the same
   machines on several servers).
+- **Blasts, flowing water and stuck arrows.** A blast sends 1,352 rays through the blocks around it.
+  Flint keeps what each block does to a ray in one small cube around the blast, so a block is looked
+  up once and a step of a ray costs a few additions (`src/game/sim/explosion.rs`). Flowing water looks
+  for the nearest drop one ring of blocks at a time and visits each block once, where vanilla tries
+  every way there is (`slope_distance` in `src/game/sim/fluids.rs`). An arrow that sticks in a block
+  only grows older until something beside it changes (`arrow_waits` in `src/game/sim/projectile.rs`).
+  Tests hold all three to vanilla's own way of doing it, on random worlds.
 - **Functions run in vanilla's order without vanilla's queue.** Vanilla puts every command into a
   queue and takes it out again. Flint keeps the same queue
   ([`chain.rs`](../src/game/sim/commands/chain.rs)) for what has to wait, and runs what would be
