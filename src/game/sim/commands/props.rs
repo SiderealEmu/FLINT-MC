@@ -264,6 +264,10 @@ impl Sim {
         for id in asking {
             self.answer_suggestion(id);
         }
+        // `absSnapTo`, each tick: whom a command turned further than once around is back within it.
+        for p in self.players.all_mut().filter(|p| p.snap.pos.yaw.abs() >= 360.0) {
+            p.snap.pos.yaw %= 360.0;
+        }
     }
 }
 

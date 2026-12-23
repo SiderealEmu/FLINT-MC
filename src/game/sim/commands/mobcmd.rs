@@ -13,7 +13,11 @@ impl Sim {
         let name = match self.summon_from(a, src)? {
             Some(id) => self.display_name(id),
             // Vanilla says it is there, though it discarded itself while loading.
-            None => Text::tr("block.minecraft.air", vec![]),
+            None => match a.get("nbt") {
+                Some(Arg::Compound(c)) => c.get("CustomName").map(|n| Text(n.clone())),
+                _ => None,
+            }
+            .unwrap_or_else(|| Text::tr("block.minecraft.air", vec![])),
         };
         self.ok(src, Text::tr("commands.summon.success", vec![name]), true);
         Ok(1)

@@ -463,7 +463,7 @@ fn parse_function(id: &str, text: &str, tree: &Tree, ctx: &ParseCtx) -> Result<F
                 entries.push(Entry::Macro { segs, vars });
             }
             _ => {
-                let stages = dispatch::parse(tree, &line, ctx).map_err(|e| format!("Whilst parsing command on line {number}: {}", e.msg.to_plain()))?;
+                let stages = dispatch::parse(tree, &line, ctx).map_err(|e| format!("Whilst parsing command on line {number}: {}", e.message()))?;
                 entries.push(Entry::Cmd(Line { text: line.as_str().into(), stages }));
             }
         }
@@ -733,7 +733,7 @@ impl Sim {
                     }
                     match dispatch::parse(tree, &line, &ctx) {
                         Ok(s) => out.push(Line { text: line.as_str().into(), stages: s }),
-                        Err(err) => return Err(Text::tr("commands.function.error.parse", vec![t(&f.id), t(&line), t(err.msg.to_plain())])),
+                        Err(err) => return Err(Text::tr("commands.function.error.parse", vec![t(&f.id), t(&line), t(err.message())])),
                     }
                 }
             }
