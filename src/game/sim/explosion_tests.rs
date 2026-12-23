@@ -251,7 +251,10 @@ fn blasts_push_only_what_moves_by_itself() {
     assert_eq!(s.mobs.list[&boat].vel[0], 0.0);
 
     // Armour against blasts holds a mob in place, too.
-    let zombies = [s.summon("zombie", [0.5, -60.0, 3.5]).unwrap(), s.summon("zombie", [0.5, -60.0, -2.5]).unwrap()];
+    // (Read from data: one in 400 of the others comes on a chicken, which is pushed in its place.)
+    let mut grown = crate::nbt::Compound::new();
+    grown.insert("IsBaby", crate::nbt::Tag::Byte(0));
+    let zombies = [3.5, -2.5].map(|z| s.summon_nbt("zombie", [0.5, -60.0, z], &grown).unwrap());
     s.mobs.list.get_mut(&zombies[0]).unwrap().attrs.set_base(super::attribute::EXPLOSION_KNOCKBACK_RESISTANCE, 1.0);
     for z in zombies {
         s.mobs.list.get_mut(&z).unwrap().vel = [0.0; 3];

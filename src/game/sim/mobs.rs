@@ -8,7 +8,7 @@ mod raids;
 mod shulkers;
 mod spells;
 mod sulfur;
-mod spawner;
+pub(super) mod spawner;
 mod traders;
 mod withers;
 #[cfg(test)]
@@ -36,9 +36,6 @@ pub(super) struct Mobs {
     /// The minecarts among them (ids; ones that left the list are dropped when the cart
     /// pass next meets them).
     pub carts: std::collections::BTreeSet<i32>,
-    /// The vehicles with a chest among them (chest and hopper minecarts, chest boats), for
-    /// hoppers looking for one; kept like `carts`.
-    pub chests: std::collections::BTreeSet<i32>,
     /// The moving structures among them, and the numbers of the client entities each has
     /// beside its own (`mob::decor::moving`).
     pub moving: BTreeMap<i32, std::ops::Range<i32>>,
@@ -518,9 +515,6 @@ impl Sim {
         }
         if mob::vehicle::minecart::is_minecart(m.ty) {
             self.mobs.carts.insert(id);
-        }
-        if mob::vehicle::chest(&m).is_some() {
-            self.mobs.chests.insert(id);
         }
         let frame = mob::decor::is_frame(m.ty);
         let text = m.ty == mob::types_gen::id::TEXT_DISPLAY;

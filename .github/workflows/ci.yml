@@ -13,13 +13,16 @@ name: CI
 #   waiting run is kept;
 # - When every job of a push to main has passed, its servers replace the development build on
 #   the Releases page.
-# - Changes that only touch docs skip CI.
+# - Changes that only touch docs or the branch cleanup skip CI.
 on:
   push:
     paths-ignore:
       - '**.md'
       - 'docs/**'
       - 'LICENSE*'
+      - '.github/workflows/branches.yml'
+      - '.github/scripts/clean_branches.sh'
+      - '.github/finished-branches.txt'
   workflow_dispatch:
 
 concurrency:
