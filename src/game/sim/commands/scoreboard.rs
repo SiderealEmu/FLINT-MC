@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::nbt::{Compound, Tag};
-use std::collections::BTreeMap;
+use rustc_hash::FxHashMap;
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug)]
@@ -16,6 +16,8 @@ pub(in crate::game::sim) struct Objective {
     pub display_auto_update: bool,
     /// Number format (`styled`/`fixed`/`blank`), kept as saved.
     pub format: Option<Tag>,
+    /// Who has a score in it.
+    pub scores: FxHashMap<Holder, Score>,
 }
 
 #[derive(Clone, Debug)]
@@ -23,6 +25,13 @@ pub(in crate::game::sim) struct Score {
     pub value: i32,
     /// Triggers start locked; `/scoreboard players enable` unlocks them.
     pub locked: bool,
+    /// (Few have one.)
+    pub look: Option<Box<Look>>,
+}
+
+/// How a score is shown when it is not just its number.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(in crate::game::sim) struct Look {
     pub display: Option<Text>,
     pub format: Option<Tag>,
 }
@@ -48,7 +57,35 @@ pub(in crate::game::sim) struct Team {
 impl Default for Score {
     /// New scores start locked, like vanilla's (only triggers care).
     fn default() -> Self {
-        Score { value: 0, locked: true, display: None, format: None }
+        Score { value: 0, locked: true, look: None }
+    }
+}
+
+impl Score {
+    pub fn display(&self) -> Option<&Text> {
+        self.look.as_ref()?.display.as_ref()
+    }
+    pub fn format(&self) -> Option<&Tag> {
+        self.look.as_ref()?.format.as_ref()
+    }
+    /// Whether it changed.
+    pub fn set_display(&mut self, d: Option<Text>) -> bool {
+        self.set_look(Look { display: d, format: self.format().cloned() })
+    }
+    pub fn set_format(&mut self, f: Option<Tag>) -> bool {
+        self.set_look(Look { display: self.display().cloned(), format: f })
+    }
+    fn set_look(&mut self, l: Look) -> bool {
+        let new = (l != Look::default()).then(|| Box::new(l));
+        let changed = new != self.look;
+        self.look = new;
+        changed
+    }
+}
+
+impl Objective {
+    pub fn new(name: String, criteria: String, display: Text) -> Objective {
+        Objective { name, criteria, display, hearts: false, display_auto_update: false, format: None, scores: FxHashMap::default() }
     }
 }
 
@@ -97,8 +134,11 @@ pub(in crate::game::sim) const SLOTS: [&str; 19] = [
 pub(in crate::game::sim) struct Scoreboard {
     /// In creation order.
     pub objectives: Vec<Objective>,
-    /// Holder -> objective -> score.
-    pub scores: BTreeMap<String, BTreeMap<String, Score>>,
+    /// Where each is in that list.
+    places: FxHashMap<String, usize>,
+    /// How many scores each holder has. (Who lost the last with its objective is still in here,
+    /// as in vanilla's `playerScores`.)
+    holders: FxHashMap<Holder, u32>,
     /// (Members come and go through `join` and `leave`.)
     pub teams: Vec<Team>,
     /// The team each holder is on (`teamsByPlayer`).
@@ -109,8 +149,6 @@ pub(in crate::game::sim) struct Scoreboard {
     pub team_order: super::hashorder::OpenHashOrder<75>,
     /// Display slot index -> objective name.
     pub slots: [Option<String>; 19],
-    /// Scores made but not yet sent (vanilla `requiresSync`): the first change sends them.
-    pub unsynced: std::collections::HashSet<(String, String)>,
     path: PathBuf,
     pub dirty: bool,
 }
@@ -130,23 +168,28 @@ impl Scoreboard {
                 if name.is_empty() {
                     continue;
                 }
-                sb.objective_order.insert(&name);
-                sb.objectives.push(Objective {
-                    criteria: o.str("CriteriaName").unwrap_or("dummy").to_string(),
-                    display: o.get("DisplayName").map(|t| Text(t.clone())).unwrap_or_else(|| Text::plain(name.clone())),
+                if sb.place(&name).is_some() {
+                    continue;
+                }
+                let display = o.get("DisplayName").map(|t| Text(t.clone())).unwrap_or_else(|| Text::plain(name.clone()));
+                sb.add(Objective {
                     hearts: o.str("RenderType") == Some("hearts"),
                     display_auto_update: o.int("display_auto_update").unwrap_or(0) != 0,
                     format: o.get("format").cloned(),
-                    name,
+                    ..Objective::new(name, o.str("CriteriaName").unwrap_or("dummy").to_string(), display)
                 });
             }
         }
         if let Some(Tag::List(_, list)) = data.get("PlayerScores") {
             for s in list.iter().filter_map(|t| if let Tag::Compound(c) = t { Some(c) } else { None }) {
                 let (Some(holder), Some(obj)) = (s.str("Name"), s.str("Objective")) else { continue };
-                let score = Score { value: s.int("Score").unwrap_or(0) as i32, locked: s.int("Locked").unwrap_or(0) != 0, display: s.get("display").map(|t| Text(t.clone())), format: s.get("format").cloned() };
-                sb.holder_order.insert(holder);
-                sb.scores.entry(holder.to_string()).or_default().insert(obj.to_string(), score);
+                let Some(i) = sb.place(obj) else {
+                    log::error!("Unknown objective {obj} for name {holder}, ignoring");
+                    continue;
+                };
+                let (score, _) = sb.score_in(i, &Holder::of(holder));
+                (score.value, score.locked) = (s.int("Score").unwrap_or(0) as i32, s.int("Locked").unwrap_or(0) != 0);
+                score.set_look(Look { display: s.get("display").map(|t| Text(t.clone())), format: s.get("format").cloned() });
             }
         }
         if let Some(Tag::List(_, list)) = data.get("Teams") {
@@ -188,6 +231,7 @@ impl Scoreboard {
                 }
             }
         }
+        sb.dirty = false;
         sb
     }
 
@@ -222,19 +266,22 @@ impl Scoreboard {
             data.insert("Objectives", Tag::List(10, objs));
         }
         let mut scores = Vec::new();
-        for (holder, m) in self.holder_order.stream().filter_map(|h| self.scores.get_key_value(h)) {
-            for (obj, s) in m {
+        let mut by_name: Vec<&Objective> = self.objectives.iter().collect();
+        by_name.sort_unstable_by(|a, b| a.name.cmp(&b.name));
+        for holder in self.holder_order.stream() {
+            let who = Holder::of(holder);
+            for (o, s) in by_name.iter().filter_map(|o| Some((o, o.scores.get(&who)?))) {
                 let mut c = Compound::new();
-                c.insert("Objective", Tag::String(obj.clone()));
+                c.insert("Objective", Tag::String(o.name.clone()));
                 if s.locked {
                     c.insert("Locked", Tag::Byte(1));
                 }
                 c.insert("Score", Tag::Int(s.value));
-                c.insert("Name", Tag::String(holder.clone()));
-                if let Some(d) = &s.display {
+                c.insert("Name", Tag::String(holder.to_string()));
+                if let Some(d) = s.display() {
                     c.insert("display", text_tag(d));
                 }
-                if let Some(f) = &s.format {
+                if let Some(f) = s.format() {
                     c.insert("format", f.clone());
                 }
                 scores.push(Tag::Compound(c));
@@ -304,7 +351,74 @@ impl Scoreboard {
     }
 
     pub fn objective(&self, name: &str) -> Option<&Objective> {
-        self.objectives.iter().find(|o| o.name == name)
+        self.objectives.get(self.place(name)?)
+    }
+    /// Where an objective is in `objectives`.
+    pub fn place(&self, name: &str) -> Option<usize> {
+        self.places.get(name).copied()
+    }
+    /// Add an objective whose name is free.
+    pub fn add(&mut self, o: Objective) {
+        self.places.insert(o.name.clone(), self.objectives.len());
+        self.objective_order.insert(&o.name);
+        self.objectives.push(o);
+        self.dirty = true;
+    }
+    /// Take an objective away, and its scores with it. Holders left with none stay
+    /// (`removeObjective`).
+    pub fn take(&mut self, name: &str) -> Option<Objective> {
+        let i = self.places.remove(name)?;
+        let o = self.objectives.remove(i);
+        self.places.values_mut().filter(|p| **p > i).for_each(|p| *p -= 1);
+        self.objective_order.remove(name);
+        for h in o.scores.keys() {
+            if let Some(n) = self.holders.get_mut(h) {
+                *n -= 1;
+            }
+        }
+        self.dirty = true;
+        Some(o)
+    }
+    /// A holder's score in the objective at a place, made if there is none: whether it was.
+    pub fn score_in(&mut self, i: usize, holder: &Holder) -> (&mut Score, bool) {
+        let scores = &mut self.objectives[i].scores;
+        let new = !scores.contains_key(holder);
+        if new {
+            scores.insert(holder.clone(), Score::default());
+            match self.holders.get_mut(holder) {
+                Some(n) => *n += 1,
+                None => {
+                    self.holders.insert(holder.clone(), 1);
+                    holder.with(|h| self.holder_order.insert(h));
+                }
+            }
+            self.dirty = true;
+        }
+        (scores.get_mut(holder).expect("there now"), new)
+    }
+    /// Take all scores of a holder away (`resetAllPlayerScores`): false if it has never had one.
+    pub fn forget(&mut self, holder: &Holder) -> bool {
+        let Some(n) = self.holders.remove(holder) else { return false };
+        if n > 0 {
+            self.objectives.iter_mut().for_each(|o| drop(o.scores.remove(holder)));
+        }
+        holder.with(|h| self.holder_order.remove(h));
+        self.dirty = true;
+        true
+    }
+    /// Take one score of a holder away: whether there was one, and how many are left.
+    pub fn drop_score(&mut self, i: usize, holder: &Holder) -> Option<(bool, u32)> {
+        let left = self.holders.get_mut(holder)?;
+        let had = self.objectives[i].scores.remove(holder).is_some();
+        *left -= had as u32;
+        self.dirty |= had;
+        Some((had, *left))
+    }
+    pub fn has_holder(&self, holder: &Holder) -> bool {
+        self.holders.contains_key(holder)
+    }
+    pub fn no_holders(&self) -> bool {
+        self.holders.is_empty()
     }
     /// The objectives as vanilla's `getObjectives()` lists them.
     pub fn objectives_listed(&self) -> Vec<&Objective> {
@@ -315,8 +429,8 @@ impl Scoreboard {
         self.team_order.iter().filter_map(|n| self.team(n)).collect()
     }
     /// The score holders as vanilla's `getTrackedPlayers()` lists them.
-    pub fn holders_listed(&self) -> Vec<String> {
-        self.holder_order.stream().filter(|h| self.scores.contains_key(*h)).map(str::to_string).collect()
+    pub fn holders_listed(&self) -> Vec<Holder> {
+        self.holder_order.stream().map(Holder::of).collect()
     }
     pub fn team(&self, name: &str) -> Option<&Team> {
         self.teams.iter().find(|t| t.name == name)
@@ -353,17 +467,19 @@ impl Scoreboard {
         self.dirty = true;
         Some(t)
     }
-    pub fn score(&self, holder: &str, obj: &str) -> Option<i32> {
-        self.scores.get(holder)?.get(obj).map(|s| s.value)
+    pub fn score(&self, holder: &Holder, obj: &str) -> Option<i32> {
+        self.entry(holder, obj).map(|s| s.value)
+    }
+    pub fn entry(&self, holder: &Holder, obj: &str) -> Option<&Score> {
+        self.objective(obj)?.scores.get(holder)
     }
 
     /// A score as a text shows it, in its own number format or the objective's
     /// (`ScoreContents.getScore`); nothing where there is none.
-    pub fn shown(&self, holder: &str, obj: &str) -> Text {
-        let Some(score) = self.scores.get(holder).and_then(|s| s.get(obj)) else { return Text::empty() };
+    pub fn shown(&self, holder: &Holder, obj: &str) -> Text {
+        let Some((o, score)) = self.objective(obj).and_then(|o| Some((o, o.scores.get(holder)?))) else { return Text::empty() };
         let number = Text::plain(score.value.to_string());
-        let default = || self.objectives.iter().find(|o| o.name == obj).and_then(|o| o.format.as_ref());
-        let Some(Tag::Compound(format)) = score.format.as_ref().or_else(default) else { return number };
+        let Some(Tag::Compound(format)) = score.format().or(o.format.as_ref()) else { return number };
         match format.str("type").map(|t| t.strip_prefix("minecraft:").unwrap_or(t)) {
             Some("blank") => Text::empty(),
             Some("fixed") => format.get("value").map_or(Text::empty(), |v| Text(v.clone())),
@@ -429,7 +545,7 @@ impl Sim {
     }
 
     /// A holder's score in an objective.
-    pub(in crate::game::sim) fn score_of(&self, holder: &str, obj: &str) -> Option<i32> {
+    pub(in crate::game::sim) fn score_of(&self, holder: &Holder, obj: &str) -> Option<i32> {
         self.cmd.scores.score(holder, obj)
     }
 }

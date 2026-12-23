@@ -685,7 +685,7 @@ impl Sim {
                     tr.on_command(self.cmd.depth, &line.text);
                     self.cmd.trace_line = Some(line.text.clone());
                 }
-                self.execute_stages(tree, &line.stages, src.clone());
+                self.execute_stages(tree, &line.stages, src);
                 if let Some(r) = self.cmd.ret.take() {
                     return Some(r);
                 }
@@ -771,9 +771,8 @@ impl Sim {
         let Some(i) = p.iter().position(|x| *x == "with") else { return Ok(None) };
         let kind = p.get(i + 1).copied().unwrap_or("storage");
         let target = self.data_target(a, kind, "source", src)?;
-        let root = self.data_get_root(&target)?;
-        let Some(Arg::Path(path)) = a.get("path") else { return Ok(Some(root)) };
-        Ok(Some(single_compound(path, root)?))
+        let Some(Arg::Path(path)) = a.get("path") else { return Ok(Some(self.data_get_root(&target)?)) };
+        self.with_data(&target, |root| single_compound(path, root)).map(Some)
     }
 
     pub(super) fn cmd_function(&mut self, a: &Args, src: &Source) -> CResult<i32> {
@@ -783,10 +782,10 @@ impl Sim {
         }
         let args = self.function_args(a, src)?;
         if list.len() == 1 {
-            self.ok(src, Text::tr("commands.function.scheduled.single", vec![t(&list[0].id)]), true);
+            ok!(self, src, Text::tr("commands.function.scheduled.single", vec![t(&list[0].id)]), true);
         } else {
             let names = Text::list(list.iter().map(|f| t(&f.id)).collect());
-            self.ok(src, Text::tr("commands.function.scheduled.multiple", vec![names]), true);
+            ok!(self, src, Text::tr("commands.function.scheduled.multiple", vec![names]), true);
         }
         let mut bodies = Vec::with_capacity(list.len());
         for f in &list {
@@ -970,7 +969,7 @@ impl Sim {
                 return Err(CmdError::tr("commands.schedule.cleared.failure", vec![t(&id)]));
             }
             self.cmd.fns.events_dirty = true;
-            self.ok(src, Text::tr("commands.schedule.cleared.success", vec![t(n), t(&id)]), true);
+            ok!(self, src, Text::tr("commands.schedule.cleared.success", vec![t(n), t(&id)]), true);
             return Ok(n as i32);
         }
         let time = a.int("time").unwrap_or(0);
@@ -1004,7 +1003,7 @@ impl Sim {
         self.cmd.fns.events.push(Event { trigger, id: key, tag, name: name.clone(), seq });
         self.cmd.fns.events_dirty = true;
         let msg = if tag { "commands.schedule.created.tag" } else { "commands.schedule.created.function" };
-        self.ok(src, Text::tr(msg, vec![t(&name), t(time), t(trigger)]), true);
+        ok!(self, src, Text::tr(msg, vec![t(&name), t(time), t(trigger)]), true);
         Ok(trigger.rem_euclid(i32::MAX as i64) as i32)
     }
 
@@ -1035,7 +1034,7 @@ impl Sim {
     }
 
     pub(super) fn cmd_reload(&mut self, _a: &Args, src: &Source) -> CResult<i32> {
-        self.ok(src, Text::key("commands.reload.success"), true);
+        ok!(self, src, Text::key("commands.reload.success"), true);
         let before = crate::game::recipe::recipes();
         if self.cmd.fns.reload(None) {
             self.packs_reloaded(before);
@@ -1063,17 +1062,17 @@ impl Sim {
                 let mut n = 0;
                 if p.get(2) != Some(&"available") {
                     if on.0 == 0 {
-                        self.ok(src, Text::key("commands.datapack.list.enabled.none"), false);
+                        ok!(self, src, Text::key("commands.datapack.list.enabled.none"), false);
                     } else {
-                        self.ok(src, Text::tr("commands.datapack.list.enabled.success", vec![t(on.0), on.1]), false);
+                        ok!(self, src, Text::tr("commands.datapack.list.enabled.success", vec![t(on.0), on.1]), false);
                     }
                     n += on.0;
                 }
                 if p.get(2) != Some(&"enabled") {
                     if off.0 == 0 {
-                        self.ok(src, Text::key("commands.datapack.list.available.none"), false);
+                        ok!(self, src, Text::key("commands.datapack.list.available.none"), false);
                     } else {
-                        self.ok(src, Text::tr("commands.datapack.list.available.success", vec![t(off.0), off.1]), false);
+                        ok!(self, src, Text::tr("commands.datapack.list.available.success", vec![t(off.0), off.1]), false);
                     }
                     n += off.0;
                 }
@@ -1114,11 +1113,11 @@ impl Sim {
                         }
                         _ => sel.push(id.clone()),
                     }
-                    self.ok(src, Text::tr("commands.datapack.modify.enable", vec![link]), true);
+                    ok!(self, src, Text::tr("commands.datapack.modify.enable", vec![link]), true);
                 } else {
                     sel.retain(|s| *s != id);
                     // Vanilla shows the pack as enabled (green) in this message too.
-                    self.ok(src, Text::tr("commands.datapack.modify.disable", vec![link]), true);
+                    ok!(self, src, Text::tr("commands.datapack.modify.disable", vec![link]), true);
                 }
                 let n = sel.len() as i32;
                 // `ReloadCommand.reloadPacks`: no "Reloading!" line, unlike /reload.
@@ -1152,7 +1151,7 @@ impl Sim {
                     log::warn!("Failed to create pack at {}: {e}", dir.display());
                     return Err(CmdError::tr("commands.datapack.create.io_failure", vec![t(&id)]));
                 }
-                self.ok(src, Text::tr("commands.datapack.create.success", vec![t(&id)]), true);
+                ok!(self, src, Text::tr("commands.datapack.create.success", vec![t(&id)]), true);
                 Ok(1)
             }
             _ => Err(CmdError::key("command.unknown.command")),
@@ -1162,12 +1161,12 @@ impl Sim {
 
 /// The one compound a path finds (vanilla `DataCommands.getSingleTag` for function
 /// arguments).
-fn single_compound(path: &NbtPath, root: Compound) -> CResult<Compound> {
-    let found = super::data::path_get_checked(path, &Tag::Compound(root))?;
+fn single_compound(path: &NbtPath, root: &Tag) -> CResult<Compound> {
+    let found = super::data::path_get_checked(path, root)?;
     if found.len() > 1 {
         return Err(CmdError::key("commands.data.get.multiple"));
     }
-    match found.into_iter().next() {
+    match found.into_iter().next().map(std::borrow::Cow::into_owned) {
         Some(Tag::Compound(c)) => Ok(c),
         Some(other) => Err(CmdError::tr("commands.function.error.argument_not_compound", vec![t(type_name(&other))])),
         None => Err(CmdError::key("commands.data.get.multiple")),

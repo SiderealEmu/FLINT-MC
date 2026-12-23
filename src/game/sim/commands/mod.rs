@@ -2,6 +2,17 @@
 //! way vanilla's `CommandSourceStack` sends it, entity selection, and the commands
 //! themselves (one file per group).
 
+/// Feedback (`Sim::ok`) that is only worded where somebody hears it: the commands of functions
+/// are silent, and packs run thousands of them a tick.
+macro_rules! ok {
+    ($sim:expr, $src:expr, $msg:expr, $all:expr) => {
+        if !$src.silent {
+            let msg = $msg;
+            $sim.ok($src, msg, $all);
+        }
+    };
+}
+
 pub(super) mod admin;
 mod advcmd;
 mod stopwatch;
@@ -18,6 +29,7 @@ mod compute;
 pub(in crate::game::sim) mod data;
 mod deaths;
 mod hashorder;
+pub(in crate::game::sim) mod holder;
 mod entity;
 mod entstate;
 mod execute;
@@ -50,6 +62,7 @@ mod ride;
 mod rules;
 mod scoreboard;
 mod scores;
+pub(in crate::game::sim) use holder::Holder;
 pub(in crate::game::sim) use scoreboard::{Objective, Team};
 pub(in crate::game::sim) use scores::{READ_ONLY, valid_criteria};
 mod select;
@@ -71,7 +84,7 @@ pub(in crate::game::sim) use forceload::Ticket;
 #[cfg(test)]
 pub(in crate::game::sim) use forceload::ForcedLevels;
 use crate::command::args::{Arg, Coords, ParseCtx};
-use crate::command::dispatch::{self, Stage};
+use crate::command::dispatch::{self, Stage, Step};
 use crate::command::reader::{CResult, CmdError, jd, jf, t};
 use crate::command::selector::Selector;
 use crate::command::tree::{ROOT, Tree, tree};
@@ -336,12 +349,8 @@ impl<'a> Args<'a> {
     }
     /// Node names, starting with the command's own name (`["gamemode", "creative"]`), also
     /// when the stage began at a redirect (`/xp add` gives `["experience", "add", ...]`).
-    pub fn path(&self) -> Vec<&'a str> {
-        let mut p = self.st.path(self.tree);
-        if self.st.root != ROOT {
-            p.insert(0, &self.tree.node(self.st.root).name);
-        }
-        p
+    pub fn path(&self) -> dispatch::Path<'a> {
+        self.st.full_path(self.tree)
     }
     pub fn int(&self, name: &str) -> Option<i32> {
         match self.get(name)? {
@@ -496,53 +505,63 @@ impl Sim {
                 }
                 0
             }
-            Ok(stages) => self.execute_stages(tree, &stages, src),
+            Ok(stages) => self.execute_stages(tree, &stages, &src),
         }
     }
 
     /// Run a parsed command: the `execute` stages (and aliases) shape the sources, then the
     /// last stage runs once for each.
     /// (`BuildContexts`.)
-    fn execute_stages(&mut self, tree: &Tree, stages: &[Stage], src: Source) -> i32 {
-        use execute::Step;
-        let (last, mods) = stages.split_last().expect("a parse has a stage");
-        let limit = self.rules.int("max_command_forks") as i64;
+    fn execute_stages(&mut self, tree: &Tree, stages: &[Stage], src: &Source) -> i32 {
         if self.spent() {
             return 0;
         }
+        let (last, mods) = stages.split_last().expect("a parse has a stage");
+        if mods.is_empty() {
+            return self.run_for(tree, last, std::slice::from_ref(src), true);
+        }
+        let limit = self.rules.int("max_command_forks") as i64;
         let mut sources = vec![src.clone()];
+        let mut next = Vec::new();
         let (mut forked, mut returning) = (false, false);
         for st in mods {
-            let step = execute::step(tree, st);
-            forked |= execute::is_fork(tree, st);
-            returning |= matches!(step, Step::Return);
-            if matches!(step, Step::Modifier) {
-                self.cmd.quota -= 1;
+            forked |= st.fork;
+            match st.step {
+                Step::Pass => continue,
+                // `return run ...`: the rest of the chain hands its result to the function.
+                Step::Return => {
+                    returning = true;
+                    sources.iter_mut().for_each(|s| s.returning = true);
+                    continue;
+                }
+                Step::Functions => {}
+                Step::Modifier => self.cmd.quota -= 1,
             }
-            let mut next = Vec::new();
-            for s in sources {
-                match self.modify(tree, st, s.clone()) {
-                    Ok(list) => {
-                        if matches!(step, Step::Modifier) && (next.len() + list.len()) as i64 >= limit {
+            for s in sources.drain(..) {
+                let (origin, silent) = (s.origin, s.silent);
+                match self.modify(tree, st, s, &mut next) {
+                    Ok(()) => {
+                        if st.step == Step::Modifier && next.len() as i64 >= limit {
                             let msg = Text::tr("command.forkLimit", vec![t(limit)]);
                             self.trace_error(&msg);
                             if !forked {
-                                self.fail(&src, msg);
+                                self.fail(src, msg);
                             }
                             return 0;
                         }
-                        next.extend(list);
                     }
                     Err(e) => {
                         self.trace_error(&e.msg);
                         if !forked {
-                            self.fail(&s, e.msg);
+                            if !silent {
+                                self.send_to(origin, Text::empty().append(e.msg).color("red"));
+                            }
                             return 0;
                         }
                     }
                 }
             }
-            sources = next;
+            std::mem::swap(&mut sources, &mut next);
             // (An empty function tag: neither `if` nor `unless` goes on.)
             if std::mem::take(&mut self.cmd.silent_fail) {
                 return 0;
@@ -555,18 +574,23 @@ impl Sim {
             }
             return 0;
         }
-        for s in &mut sources {
-            s.forked |= forked;
+        if forked {
+            sources.iter_mut().for_each(|s| s.forked = true);
         }
-        let mut total = 0i32;
         let single = sources.len() == 1;
+        self.run_for(tree, last, &sources, single)
+    }
+
+    /// Run the last stage of a command once for each source.
+    fn run_for(&mut self, tree: &Tree, last: &Stage, sources: &[Source], single: bool) -> i32 {
+        let mut total = 0i32;
         for s in sources {
             if self.spend() {
                 break;
             }
             self.cmd.no_result = false;
             self.cmd.silent_fail = false;
-            let res = self.run_stage(tree, last, &s);
+            let res = self.run_stage(tree, last, s);
             let (mut ok, mut value) = match res {
                 Ok(v) => {
                     // Vanilla traces the result of ordinary commands (not `function` or
@@ -581,7 +605,7 @@ impl Sim {
                 Err(e) => {
                     self.trace_error(&e.msg);
                     if !s.forked {
-                        self.fail(&s, e.msg);
+                        self.fail(s, e.msg);
                     }
                     (false, 0)
                 }
@@ -596,7 +620,7 @@ impl Sim {
                 return value;
             }
             if !no_result {
-                self.apply_stores(&s, ok, value);
+                self.apply_stores(s, ok, value);
             }
             if self.cmd.ret.is_some() || self.cmd.aborted {
                 return value;

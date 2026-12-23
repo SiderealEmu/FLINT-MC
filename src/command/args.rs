@@ -124,7 +124,7 @@ pub enum MessagePart {
 #[derive(Clone, Debug, PartialEq)]
 pub enum ScoreHolder {
     All,
-    Name(String),
+    Name(std::sync::Arc<str>),
     /// A UUID as typed: the entity with it, or that text as a name when there is none.
     Uuid(Uuid, String),
     Selector(Selector),
@@ -329,7 +329,7 @@ pub fn parse(p: &Parser, r: &mut Reader, ctx: &ParseCtx) -> CResult<Arg> {
                 } else if let Some(u) = java_uuid(&name) {
                     Arg::ScoreHolder(ScoreHolder::Uuid(u, name))
                 } else {
-                    Arg::ScoreHolder(ScoreHolder::Name(name))
+                    Arg::ScoreHolder(ScoreHolder::Name(name.into()))
                 }
             }
         }

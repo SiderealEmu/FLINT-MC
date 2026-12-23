@@ -3,6 +3,7 @@
 
 use super::command_out::{CmdEvent, TeamInfo};
 use super::scoreboard::{Objective, SLOTS, Score, Team};
+use super::holder::Holder;
 use super::*;
 use crate::command::args::{Operation, ScoreHolder, TEAM_COLORS};
 use crate::nbt::{Compound, Tag};
@@ -29,14 +30,18 @@ impl Sim {
 
     /// A score holder's name in feedback (`ScoreHolder.getFeedbackDisplayName`): an online
     /// player's or entity's display name with its scoreboard name on hover, else plain text.
-    pub(in crate::game::sim) fn holder_display(&mut self, holder: &str) -> Text {
-        let id = match self.player_by_name(holder) {
-            Some(id) => Some(id),
-            None => uuid::Uuid::parse_str(holder).ok().and_then(|u| self.ent_by_uuid_anywhere(u)),
+    pub(in crate::game::sim) fn holder_display(&mut self, holder: &Holder) -> Text {
+        let id = match holder {
+            Holder::Entity(u) => self.ent_by_uuid_anywhere(*u),
+            Holder::Name(name) => match self.player_by_name(name) {
+                Some(id) => Some(id),
+                None => uuid::Uuid::parse_str(name).ok().and_then(|u| self.ent_by_uuid_anywhere(u)),
+            },
         };
+        let name = Text::plain(holder.to_string());
         match id {
-            Some(id) => self.name_anywhere(id).hover(Text::plain(holder)),
-            None => Text::plain(holder),
+            Some(id) => self.name_anywhere(id).hover(name),
+            None => name,
         }
     }
 
@@ -63,30 +68,21 @@ impl Sim {
     // ---------------------------------------------------------------- scores and packets
 
     pub(in crate::game::sim) fn add_objective(&mut self, o: Objective) {
-        self.cmd.scores.objective_order.insert(&o.name);
-        self.cmd.scores.objectives.push(o);
-        self.cmd.scores.dirty = true;
+        self.cmd.scores.add(o);
     }
 
     /// `removeObjective`: the one that was there.
     pub(in crate::game::sim) fn drop_objective(&mut self, name: &str) -> Option<Objective> {
-        let o = self.cmd.scores.objective(name).cloned()?;
+        let gone = Self::objective_event(self.cmd.scores.objective(name)?, 1);
         if self.tracked(name) {
-            self.sb_send(Self::objective_event(&o, 1));
+            self.sb_send(gone);
         }
         for s in self.cmd.scores.slots.iter_mut() {
             if s.as_deref() == Some(name) {
                 *s = None;
             }
         }
-        self.cmd.scores.objectives.retain(|x| x.name != name);
-        self.cmd.scores.objective_order.remove(name);
-        // Holders left with no scores stay tracked (vanilla `removeObjective`).
-        for m in self.cmd.scores.scores.values_mut() {
-            m.remove(name);
-        }
-        self.cmd.scores.dirty = true;
-        Some(o)
+        self.cmd.scores.take(name)
     }
 
     pub(in crate::game::sim) fn add_team(&mut self, tm: Team) {
@@ -121,94 +117,76 @@ impl Sim {
         CmdEvent::Objective { name: o.name.clone(), method, display: o.display.clone(), hearts: o.hearts, format: o.format.clone() }
     }
 
-    fn score_event(holder: &str, obj: &str, s: &Score) -> CmdEvent {
-        CmdEvent::Score { holder: holder.to_string(), objective: obj.to_string(), value: s.value, display: s.display.clone(), format: s.format.clone() }
+    fn score_event(holder: &Holder, obj: &str, s: &Score) -> CmdEvent {
+        CmdEvent::Score { holder: holder.to_string(), objective: obj.to_string(), value: s.value, display: s.display().cloned(), format: s.format().cloned() }
     }
 
     /// The display name `display_auto_update` copies into a score, if the holder has one.
-    fn auto_display(&self, holder: &str) -> Option<Text> {
-        let id = self.player_by_name(holder)?;
-        Some(self.display_name(id))
+    fn auto_display(&mut self, holder: &Holder) -> Option<Text> {
+        let id = match holder {
+            Holder::Entity(u) => self.ent_by_uuid_anywhere(*u),
+            Holder::Name(name) => self.player_by_name(name),
+        }?;
+        Some(self.name_anywhere(id))
     }
 
-    /// Set a score (vanilla `ScoreAccess.set`): creates it, copies the display name for
-    /// auto-updating objectives, and tells clients when anything changed.
-    pub(in crate::game::sim) fn set_score(&mut self, holder: &str, obj: &str, value: i32) {
-        let Some(o) = self.cmd.scores.objective(obj) else { return };
-        let auto = if o.display_auto_update { self.auto_display(holder) } else { None };
-        let scores = &mut self.cmd.scores;
-        scores.holder_order.insert(holder);
-        let map = scores.scores.entry(holder.to_string()).or_default();
-        let mut changed = !map.contains_key(obj) | scores.unsynced.remove(&(holder.to_string(), obj.to_string()));
-        let s = map.entry(obj.to_string()).or_default();
+    /// Change a score (vanilla `getOrCreatePlayerScore` and `ScoreAccess.set`) in the objective
+    /// at a place in the list: made as 0 if there is none; the display name is copied for
+    /// auto-updating objectives, and clients hear of any change.
+    fn change_score(&mut self, at: usize, holder: &Holder, f: impl FnOnce(i32) -> i32) -> i32 {
+        let (s, new) = self.cmd.scores.score_in(at, holder);
+        let value = f(s.value);
+        self.write_score(at, holder, value, new);
+        value
+    }
+
+    /// `ScoreAccess.set`; `new`: the score was only just made, so clients do not know it.
+    fn write_score(&mut self, at: usize, holder: &Holder, value: i32, new: bool) {
+        let auto = if self.cmd.scores.objectives[at].display_auto_update { self.auto_display(holder) } else { None };
+        let (s, _) = self.cmd.scores.score_in(at, holder);
+        let mut changed = new | (s.value != value);
+        s.value = value;
         if let Some(d) = auto {
-            if s.display.as_ref() != Some(&d) {
-                s.display = Some(d);
-                changed = true;
-            }
+            changed |= s.set_display(Some(d));
         }
-        if s.value != value {
-            s.value = value;
-            changed = true;
-        }
-        let ev = Self::score_event(holder, obj, s);
-        scores.dirty = true;
-        if changed && self.tracked(obj) {
-            self.sb_send(ev);
+        if changed {
+            self.score_changed(at, holder);
         }
     }
 
-    /// A score, made (as 0) if missing.
-    fn get_or_create(&mut self, holder: &str, obj: &str) -> i32 {
-        if self.cmd.scores.score(holder, obj).is_none() {
-            self.cmd.scores.holder_order.insert(holder);
-            self.cmd.scores.scores.entry(holder.to_string()).or_default().insert(obj.to_string(), Score::default());
-            self.cmd.scores.dirty = true;
-            self.cmd.scores.unsynced.insert((holder.to_string(), obj.to_string()));
-        }
-        self.cmd.scores.score(holder, obj).unwrap_or(0)
-    }
-
-    fn edit_score(&mut self, holder: &str, obj: &str, f: impl FnOnce(&mut Score)) {
-        self.get_or_create(holder, obj);
-        let Some(s) = self.cmd.scores.scores.get_mut(holder).and_then(|m| m.get_mut(obj)) else { return };
-        let before = (s.value, s.display.clone(), s.format.clone());
-        f(s);
-        let changed = before != (s.value, s.display.clone(), s.format.clone());
-        let ev = Self::score_event(holder, obj, s);
+    /// `onScoreChanged`.
+    fn score_changed(&mut self, at: usize, holder: &Holder) {
         self.cmd.scores.dirty = true;
-        let unsynced = self.cmd.scores.unsynced.remove(&(holder.to_string(), obj.to_string()));
-        if (changed || unsynced) && self.tracked(obj) {
-            self.sb_send(ev);
+        let o = &self.cmd.scores.objectives[at];
+        if self.tracked(&o.name)
+            && let Some(s) = o.scores.get(holder)
+        {
+            self.sb_send(Self::score_event(holder, &o.name, s));
+        }
+    }
+
+    /// Set a score in an objective, if there is that one.
+    pub(in crate::game::sim) fn set_score(&mut self, holder: &Holder, obj: &str, value: i32) {
+        if let Some(at) = self.cmd.scores.place(obj) {
+            self.change_score(at, holder, |_| value);
         }
     }
 
     /// `resetAllPlayerScores`.
-    fn reset_all_scores(&mut self, holder: &str) {
-        self.cmd.scores.scores.remove(holder);
-        self.cmd.scores.holder_order.remove(holder);
-        self.cmd.scores.dirty = true;
-        if self.cmd.scores.slots.iter().any(Option::is_some) {
+    fn reset_all_scores(&mut self, holder: &Holder) {
+        if self.cmd.scores.forget(holder) && self.cmd.scores.slots.iter().any(Option::is_some) {
             self.sb_send(CmdEvent::ResetScore { holder: holder.to_string(), objective: None });
         }
     }
 
     /// `resetSinglePlayerScore`.
-    pub(in crate::game::sim) fn reset_score(&mut self, holder: &str, obj: &str) {
-        let Some(m) = self.cmd.scores.scores.get_mut(holder) else { return };
-        if m.remove(obj).is_none() {
-            return;
-        }
-        if m.is_empty() {
-            self.cmd.scores.scores.remove(holder);
-            self.cmd.scores.holder_order.remove(holder);
-            if self.cmd.scores.slots.iter().any(Option::is_some) {
-                self.sb_send(CmdEvent::ResetScore { holder: holder.to_string(), objective: None });
-            }
-        } else if self.tracked(obj) {
+    pub(in crate::game::sim) fn reset_score(&mut self, holder: &Holder, obj: &str) {
+        let Some((had, left)) = self.cmd.scores.place(obj).and_then(|at| self.cmd.scores.drop_score(at, holder)) else { return };
+        if left == 0 {
+            self.reset_all_scores(holder);
+        } else if had && self.tracked(obj) {
             self.sb_send(CmdEvent::ResetScore { holder: holder.to_string(), objective: Some(obj.to_string()) });
         }
-        self.cmd.scores.dirty = true;
     }
 
     /// Everything clients need to start showing an objective.
@@ -220,10 +198,9 @@ impl Sim {
                 out.push(CmdEvent::DisplayObjective { slot: i as u8, name: obj.to_string() });
             }
         }
-        for (holder, m) in &self.cmd.scores.scores {
-            if let Some(s) = m.get(obj) {
-                out.push(Self::score_event(holder, obj, s));
-            }
+        if !o.scores.is_empty() {
+            let all = self.cmd.scores.holder_order.iter().map(Holder::of);
+            out.extend(all.filter_map(|h| o.scores.get(&h).map(|s| Self::score_event(&h, obj, s))));
         }
         out
     }
@@ -350,20 +327,21 @@ impl Sim {
             }
             let holder = self.score_name(id);
             for i in (0..6).filter(|&i| v[i] != last[i]) {
-                let objs: Vec<String> = self.cmd.scores.objectives.iter().filter(|o| o.criteria == READ_ONLY[i]).map(|o| o.name.clone()).collect();
-                for obj in objs {
-                    self.set_score(&holder, &obj, v[i]);
+                for at in 0..self.cmd.scores.objectives.len() {
+                    if self.cmd.scores.objectives[at].criteria == READ_ONLY[i] {
+                        self.change_score(at, &holder, |_| v[i]);
+                    }
                 }
             }
         }
     }
 
     /// Add to every objective of a criteria for a holder (deaths, kills).
-    pub(in crate::game::sim) fn add_criteria_score(&mut self, criteria: &str, holder: &str, n: i32) {
-        let objs: Vec<String> = self.cmd.scores.objectives.iter().filter(|o| o.criteria == criteria).map(|o| o.name.clone()).collect();
-        for obj in objs {
-            let v = self.get_or_create(holder, &obj);
-            self.set_score(holder, &obj, v.wrapping_add(n));
+    pub(in crate::game::sim) fn add_criteria_score(&mut self, criteria: &str, holder: &Holder, n: i32) {
+        for at in 0..self.cmd.scores.objectives.len() {
+            if self.cmd.scores.objectives[at].criteria == criteria {
+                self.change_score(at, holder, |v| v.wrapping_add(n));
+            }
         }
     }
 
@@ -371,16 +349,14 @@ impl Sim {
     /// from `onDestroyed`), its scores and its place on a team go with it; a mob that was
     /// only saved away keeps both.
     pub(in crate::game::sim) fn scores_mob_gone(&mut self, id: i32, uuid: uuid::Uuid, on_team: bool) {
-        if self.cmd.saved_away.remove(&id) || (self.cmd.scores.scores.is_empty() && !on_team) {
+        if self.cmd.saved_away.remove(&id) || (self.cmd.scores.no_holders() && !on_team) {
             return;
         }
-        let holder = uuid.to_string();
-        if self.cmd.scores.scores.contains_key(&holder) {
-            self.reset_all_scores(&holder);
-        }
+        self.reset_all_scores(&Holder::Entity(uuid));
         if !on_team {
             return;
         }
+        let holder = uuid.to_string();
         if let Some(name) = self.cmd.scores.leave(&holder) {
             self.sb_send(CmdEvent::Team { name, method: 4, info: None, members: vec![holder] });
         }
@@ -409,7 +385,7 @@ impl Sim {
         }
         // `handleTeamKill`: a team without a colour counts for nobody.
         for (source, target, prefix) in [(&k, &v, "teamkill."), (&v, &k, "killedByTeam.")] {
-            if let Some(color) = self.cmd.scores.team_of(target).map(|t| t.color as usize).filter(|c| *c < 16) {
+            if let Some(color) = self.cmd.scores.team_of(&target.to_string()).map(|t| t.color as usize).filter(|c| *c < 16) {
                 let criteria = format!("{prefix}{}", crate::command::args::TEAM_COLORS[color]);
                 self.add_criteria_score(&criteria, source, 1);
             }
@@ -426,44 +402,50 @@ impl Sim {
     /// whose criterion is that stat add `n`, or lose the player's score for None.
     pub(in crate::game::sim) fn stat_scores(&mut self, id: i32, stat: crate::game::stats::Stat, n: Option<i32>) {
         let Some(value) = stat.value_name() else { return };
-        let objs: Vec<String> = self
-            .cmd
-            .scores
-            .objectives
-            .iter()
-            .filter(|o| o.criteria.ends_with(value) && crate::game::stats::Stat::from_criterion(&o.criteria) == Some(stat))
-            .map(|o| o.name.clone())
-            .collect();
-        if objs.is_empty() {
+        let all = &self.cmd.scores.objectives;
+        let follow = |o: &Objective| o.criteria.ends_with(value) && crate::game::stats::Stat::from_criterion(&o.criteria) == Some(stat);
+        let at: Vec<usize> = (0..all.len()).filter(|&i| follow(&all[i])).collect();
+        if at.is_empty() {
             return;
         }
-        let Some(holder) = self.players.get(&id).map(|p| p.snap.name.to_string()) else { return };
-        for obj in objs {
+        let Some(holder) = self.players.get(&id).map(|p| Holder::Name(p.snap.name.clone())) else { return };
+        for at in at {
             match n {
                 Some(n) => {
-                    let v = self.get_or_create(&holder, &obj);
-                    self.set_score(&holder, &obj, v.saturating_add(n));
+                    self.change_score(at, &holder, |v| v.saturating_add(n));
                 }
-                None => self.reset_score(&holder, &obj),
+                None => {
+                    let obj = self.cmd.scores.objectives[at].name.clone();
+                    self.reset_score(&holder, &obj);
+                }
             }
         }
     }
 
     /// An objective argument whose scores commands may change (vanilla
-    /// `getWritableObjective`).
-    fn writable_objective(&self, a: &Args, name: &str) -> CResult<String> {
-        let obj = a.str(name).unwrap_or("").to_string();
-        let Some(o) = self.cmd.scores.objective(&obj) else { return Err(CmdError::tr("arguments.objective.notFound", vec![t(&obj)])) };
+    /// `getWritableObjective`): its place in the list.
+    fn writable_objective(&self, a: &Args, name: &str) -> CResult<usize> {
+        let at = self.objective_at(a, name)?;
+        let o = &self.cmd.scores.objectives[at];
         if READ_ONLY.contains(&o.criteria.as_str()) {
-            return Err(CmdError::tr("arguments.objective.readonly", vec![t(&obj)]));
+            return Err(CmdError::tr("arguments.objective.readonly", vec![t(&o.name)]));
         }
-        Ok(obj)
+        Ok(at)
+    }
+
+    /// An objective argument: its place in the list.
+    pub(super) fn objective_at(&self, a: &Args, name: &str) -> CResult<usize> {
+        let obj = a.str(name).unwrap_or("");
+        self.cmd.scores.place(obj).ok_or_else(|| CmdError::tr("arguments.objective.notFound", vec![t(obj)]))
     }
 
     fn objective_arg(&self, a: &Args, name: &str) -> CResult<String> {
-        let obj = a.str(name).unwrap_or("").to_string();
-        self.objective_exists(&obj)?;
-        Ok(obj)
+        self.objective_at(a, name).map(|at| self.cmd.scores.objectives[at].name.clone())
+    }
+
+    /// `objective_text` of the one at a place, for feedback: nothing if nobody hears it.
+    fn objective_for(&self, src: &Source, at: usize) -> Text {
+        if src.silent { Text::empty() } else { Self::objective_text(&self.cmd.scores.objectives[at]) }
     }
 
     fn team_arg(&self, a: &Args) -> CResult<String> {
@@ -475,22 +457,26 @@ impl Sim {
     }
 
     /// Feedback from a holder tracker (vanilla `CommandResponseTracker` over score holders).
-    fn holders_feedback(&mut self, a: &Args, src: &Source, items: &[(String, i32)], nonzero: bool, zero: Option<CmdError>, single: impl Fn(Text, i32) -> Text, multiple: impl Fn(usize, i32) -> Text) -> CResult<i32> {
+    fn holders_feedback(&mut self, a: &Args, src: &Source, items: &[(Holder, i32)], nonzero: bool, zero: Option<&str>, single: impl Fn(Text, i32) -> Text, multiple: impl Fn(usize, i32) -> Text) -> CResult<i32> {
         let total: i32 = items.iter().map(|i| i.1).sum();
-        let counted: Vec<&String> = items.iter().filter(|i| !nonzero || i.1 != 0).map(|i| &i.0).collect();
-        if counted.is_empty() {
-            if let Some(e) = zero {
-                return Err(e);
-            }
+        let counts = |i: &&(Holder, i32)| !nonzero || i.1 != 0;
+        if let Some(e) = zero
+            && !items.iter().any(|i| counts(&i))
+        {
+            return Err(CmdError::key(e));
         }
+        if src.silent {
+            return Ok(total);
+        }
+        let counted: Vec<&Holder> = items.iter().filter(counts).map(|i| &i.0).collect();
         // (Of everybody with a score, only the names are known.)
         let all = ["targets", "members"].iter().any(|k| matches!(a.get(k), Some(Arg::ScoreHolder(ScoreHolder::All))));
         let msg = match counted[..] {
-            [one] if all => single(Text::plain(one.as_str()), total),
+            [one] if all => single(Text::plain(one.to_string()), total),
             [one] => single(self.holder_display(one), total),
             _ => multiple(counted.len(), total),
         };
-        self.ok(src, msg, true);
+        ok!(self, src, msg, true);
         Ok(total)
     }
 
@@ -503,9 +489,9 @@ impl Sim {
                 let list: Vec<Text> = self.cmd.scores.objectives_listed().into_iter().map(Self::objective_text).collect();
                 let n = list.len() as i32;
                 if n == 0 {
-                    self.ok(src, Text::key("commands.scoreboard.objectives.list.empty"), false);
+                    ok!(self, src, Text::key("commands.scoreboard.objectives.list.empty"), false);
                 } else {
-                    self.ok(src, Text::tr("commands.scoreboard.objectives.list.success", vec![t(n), Text::list(list)]), false);
+                    ok!(self, src, Text::tr("commands.scoreboard.objectives.list.success", vec![t(n), Text::list(list)]), false);
                 }
                 Ok(n)
             }
@@ -517,16 +503,16 @@ impl Sim {
                 }
                 let display = a.text("displayName").cloned().unwrap_or_else(|| Text::plain(name.clone()));
                 let display = self.resolve_text(&display, src, src.entity, 0)?;
-                let o = Objective { name, hearts: criteria == "health", criteria, display, display_auto_update: false, format: None };
+                let o = Objective { hearts: criteria == "health", ..Objective::new(name, criteria, display) };
                 let msg = Text::tr("commands.scoreboard.objectives.add.success", vec![Self::objective_text(&o)]);
                 self.add_objective(o);
-                self.ok(src, msg, true);
+                ok!(self, src, msg, true);
                 Ok(self.cmd.scores.objectives.len() as i32)
             }
             ("objectives", "remove") => {
                 let name = self.objective_arg(a, "objective")?;
                 let o = self.drop_objective(&name).expect("checked");
-                self.ok(src, Text::tr("commands.scoreboard.objectives.remove.success", vec![Self::objective_text(&o)]), true);
+                ok!(self, src, Text::tr("commands.scoreboard.objectives.remove.success", vec![Self::objective_text(&o)]), true);
                 Ok(self.cmd.scores.objectives.len() as i32)
             }
             ("objectives", "setdisplay") => {
@@ -539,13 +525,13 @@ impl Sim {
                     }
                     let display = self.cmd.scores.objective(&name).map(|o| o.display.clone()).unwrap_or_default();
                     self.set_display_slot(slot, Some(name));
-                    self.ok(src, Text::tr("commands.scoreboard.objectives.display.set", vec![t(slot_name), display]), true);
+                    ok!(self, src, Text::tr("commands.scoreboard.objectives.display.set", vec![t(slot_name), display]), true);
                 } else {
                     if self.cmd.scores.slots[slot].is_none() {
                         return Err(CmdError::key("commands.scoreboard.objectives.display.alreadyEmpty"));
                     }
                     self.set_display_slot(slot, None);
-                    self.ok(src, Text::tr("commands.scoreboard.objectives.display.cleared", vec![t(slot_name)]), true);
+                    ok!(self, src, Text::tr("commands.scoreboard.objectives.display.cleared", vec![t(slot_name)]), true);
                 }
                 Ok(0)
             }
@@ -553,62 +539,55 @@ impl Sim {
             ("players", "list") => {
                 if a.has("target") {
                     let holder = self.score_holder_one(a, "target", src)?;
-                    let scores: Vec<(String, i32)> = self
-                        .cmd
-                        .scores
-                        .scores
-                        .get(&holder)
-                        .map(|m| self.cmd.scores.objectives.iter().filter_map(|o| m.get(&o.name).map(|s| (o.name.clone(), s.value))).collect())
-                        .unwrap_or_default();
+                    let scores: Vec<(String, i32)> = self.cmd.scores.objectives.iter().filter_map(|o| Some((o.name.clone(), o.scores.get(&holder)?.value))).collect();
                     let who = self.holder_display(&holder);
                     if scores.is_empty() {
-                        self.ok(src, Text::tr("commands.scoreboard.players.list.entity.empty", vec![who]), false);
+                        ok!(self, src, Text::tr("commands.scoreboard.players.list.entity.empty", vec![who]), false);
                     } else {
-                        self.ok(src, Text::tr("commands.scoreboard.players.list.entity.success", vec![who, t(scores.len())]), false);
+                        ok!(self, src, Text::tr("commands.scoreboard.players.list.entity.success", vec![who, t(scores.len())]), false);
                         for (obj, v) in &scores {
                             let name = self.objective_named(obj);
-                            self.ok(src, Text::tr("commands.scoreboard.players.list.entity.entry", vec![name, t(v)]), false);
+                            ok!(self, src, Text::tr("commands.scoreboard.players.list.entity.entry", vec![name, t(v)]), false);
                         }
                     }
                     Ok(scores.len() as i32)
                 } else {
                     let holders = self.cmd.scores.holders_listed();
                     if holders.is_empty() {
-                        self.ok(src, Text::key("commands.scoreboard.players.list.empty"), false);
+                        ok!(self, src, Text::key("commands.scoreboard.players.list.empty"), false);
                     } else {
                         // (Only their names are kept: an entity is its id here.)
-                        let names = holders.iter().map(|h| Text::plain(h.as_str())).collect();
-                        self.ok(src, Text::tr("commands.scoreboard.players.list.success", vec![t(holders.len()), Text::list(names)]), false);
+                        let names = holders.iter().map(|h| Text::plain(h.to_string())).collect();
+                        ok!(self, src, Text::tr("commands.scoreboard.players.list.success", vec![t(holders.len()), Text::list(names)]), false);
                     }
                     Ok(holders.len() as i32)
                 }
             }
             ("players", "get") => {
                 let holder = self.score_holder_one(a, "target", src)?;
-                let obj = self.objective_arg(a, "objective")?;
-                let Some(v) = self.cmd.scores.score(&holder, &obj) else {
-                    return Err(CmdError::tr("commands.scoreboard.players.get.null", vec![t(&obj), self.holder_display(&holder)]));
+                let at = self.objective_at(a, "objective")?;
+                let o = &self.cmd.scores.objectives[at];
+                let Some(v) = o.scores.get(&holder).map(|s| s.value) else {
+                    let name = t(&o.name);
+                    return Err(CmdError::tr("commands.scoreboard.players.get.null", vec![name, self.holder_display(&holder)]));
                 };
-                let msg = Text::tr("commands.scoreboard.players.get.success", vec![self.holder_display(&holder), t(v), self.objective_named(&obj)]);
-                self.ok(src, msg, false);
+                ok!(self, src, Text::tr("commands.scoreboard.players.get.success", vec![self.holder_display(&holder), t(v), self.objective_for(src, at)]), false);
                 Ok(v)
             }
             ("players", op @ ("set" | "add" | "remove")) => {
                 let holders = self.score_holders(a, "targets", src)?;
-                let obj = self.writable_objective(a, "objective")?;
+                let at = self.writable_objective(a, "objective")?;
                 let n = a.int("score").unwrap_or(0);
-                let mut items = Vec::new();
-                for h in &holders {
-                    let cur = self.get_or_create(h, &obj);
-                    let v = match op {
+                let mut items = Vec::with_capacity(holders.len());
+                for h in holders {
+                    let v = self.change_score(at, &h, |v| match op {
                         "set" => n,
-                        "add" => cur.wrapping_add(n),
-                        _ => cur.wrapping_sub(n),
-                    };
-                    self.set_score(h, &obj, v);
-                    items.push((h.clone(), v));
+                        "add" => v.wrapping_add(n),
+                        _ => v.wrapping_sub(n),
+                    });
+                    items.push((h, v));
                 }
-                let on = self.objective_named(&obj);
+                let on = self.objective_for(src, at);
                 let on2 = on.clone();
                 match op {
                     "set" => self.holders_feedback(
@@ -636,13 +615,14 @@ impl Sim {
             }
             ("players", "reset") => {
                 let holders = self.score_holders(a, "targets", src)?;
-                let items: Vec<(String, i32)> = holders.iter().map(|h| (h.clone(), 1)).collect();
+                let items: Vec<(Holder, i32)> = holders.iter().map(|h| (h.clone(), 1)).collect();
                 if a.has("objective") {
-                    let obj = self.objective_arg(a, "objective")?;
+                    let at = self.objective_at(a, "objective")?;
+                    let obj = self.cmd.scores.objectives[at].name.clone();
                     for h in &holders {
                         self.reset_score(h, &obj);
                     }
-                    let on = self.objective_named(&obj);
+                    let on = self.objective_for(src, at);
                     let on2 = on.clone();
                     self.holders_feedback(
                         a,
@@ -670,30 +650,28 @@ impl Sim {
             }
             ("players", "enable") => {
                 let holders = self.score_holders(a, "targets", src)?;
-                let obj = self.objective_arg(a, "objective")?;
-                if self.cmd.scores.objective(&obj).is_some_and(|o| o.criteria != "trigger") {
+                let at = self.objective_at(a, "objective")?;
+                if self.cmd.scores.objectives[at].criteria != "trigger" {
                     return Err(CmdError::key("commands.scoreboard.players.enable.invalid"));
                 }
-                let mut items = Vec::new();
-                for h in &holders {
-                    self.get_or_create(h, &obj);
-                    let locked = self.cmd.scores.scores.get(h).and_then(|m| m.get(&obj)).is_some_and(|s| s.locked);
-                    if locked {
-                        if let Some(s) = self.cmd.scores.scores.get_mut(h).and_then(|m| m.get_mut(&obj)) {
-                            s.locked = false;
-                        }
-                        self.cmd.scores.dirty = true;
+                let mut items = Vec::with_capacity(holders.len());
+                for h in holders {
+                    let (s, new) = self.cmd.scores.score_in(at, &h);
+                    let locked = std::mem::take(&mut s.locked);
+                    if new {
+                        self.score_changed(at, &h);
                     }
-                    items.push((h.clone(), locked as i32));
+                    self.cmd.scores.dirty |= locked;
+                    items.push((h, locked as i32));
                 }
-                let on = self.objective_named(&obj);
+                let on = self.objective_for(src, at);
                 let on2 = on.clone();
                 self.holders_feedback(
                     a,
                     src,
                     &items,
                     true,
-                    Some(CmdError::key("commands.scoreboard.players.enable.failed")),
+                    Some("commands.scoreboard.players.enable.failed"),
                     |h, _| Text::tr("commands.scoreboard.players.enable.success.single", vec![on.clone(), h]),
                     |c, _| Text::tr("commands.scoreboard.players.enable.success.multiple", vec![on2.clone(), t(c)]),
                 )
@@ -701,15 +679,17 @@ impl Sim {
             ("players", "display") => self.scoreboard_display(a, &p, src),
             ("players", "operation") => {
                 let targets = self.score_holders(a, "targets", src)?;
-                let tobj = self.writable_objective(a, "targetObjective")?;
+                let to = self.writable_objective(a, "targetObjective")?;
                 let Some(Arg::Op(op)) = a.get("operation") else { return Err(CmdError::key("arguments.operation.invalid")) };
                 let sources = self.score_holders(a, "source", src)?;
-                let sobj = self.objective_arg(a, "sourceObjective")?;
-                let mut items = Vec::new();
-                for tgt in &targets {
+                let from = self.objective_at(a, "sourceObjective")?;
+                let mut items = Vec::with_capacity(targets.len());
+                for tgt in targets {
+                    let (_, mut new) = self.cmd.scores.score_in(to, &tgt);
                     for s in &sources {
-                        let mut tv = self.get_or_create(tgt, &tobj);
-                        let mut sv = self.get_or_create(s, &sobj);
+                        let (sv, new_source) = self.cmd.scores.score_in(from, s);
+                        let mut sv = sv.value;
+                        let mut tv = self.cmd.scores.score_in(to, &tgt).0.value;
                         match op {
                             Operation::Set => tv = sv,
                             Operation::Add => tv = tv.wrapping_add(sv),
@@ -732,13 +712,14 @@ impl Sim {
                             Operation::Swap => std::mem::swap(&mut tv, &mut sv),
                         }
                         if *op == Operation::Swap {
-                            self.set_score(s, &sobj, sv);
+                            self.write_score(from, s, sv, new_source);
                         }
-                        self.set_score(tgt, &tobj, tv);
+                        self.write_score(to, &tgt, tv, std::mem::take(&mut new));
                     }
-                    items.push((tgt.clone(), self.cmd.scores.score(tgt, &tobj).unwrap_or(0)));
+                    let v = self.cmd.scores.score_in(to, &tgt).0.value;
+                    items.push((tgt, v));
                 }
-                let on = self.objective_named(&tobj);
+                let on = self.objective_for(src, to);
                 let on2 = on.clone();
                 self.holders_feedback(
                     a,
@@ -787,7 +768,7 @@ impl Sim {
                     self.objective_changed(idx);
                     let o = &self.cmd.scores.objectives[idx];
                     let msg = Text::tr("commands.scoreboard.objectives.modify.displayname", vec![t(&o.name), Self::objective_text(o)]);
-                    self.ok(src, msg, true);
+                    ok!(self, src, msg, true);
                 }
             }
             "rendertype" => {
@@ -796,7 +777,7 @@ impl Sim {
                     self.cmd.scores.objectives[idx].hearts = hearts;
                     self.objective_changed(idx);
                     let msg = Text::tr("commands.scoreboard.objectives.modify.rendertype", vec![Self::objective_text(&self.cmd.scores.objectives[idx])]);
-                    self.ok(src, msg, true);
+                    ok!(self, src, msg, true);
                 }
             }
             "displayautoupdate" => {
@@ -807,7 +788,7 @@ impl Sim {
                     let o = &self.cmd.scores.objectives[idx];
                     let key = if v { "commands.scoreboard.objectives.modify.displayAutoUpdate.enable" } else { "commands.scoreboard.objectives.modify.displayAutoUpdate.disable" };
                     let msg = Text::tr(key, vec![t(&o.name), Self::objective_text(o)]);
-                    self.ok(src, msg, true);
+                    ok!(self, src, msg, true);
                 }
             }
             "numberformat" => {
@@ -816,7 +797,7 @@ impl Sim {
                 self.cmd.scores.objectives[idx].format = f;
                 self.objective_changed(idx);
                 let key = if set { "commands.scoreboard.objectives.modify.objectiveFormat.set" } else { "commands.scoreboard.objectives.modify.objectiveFormat.clear" };
-                self.ok(src, Text::tr(key, vec![t(&name)]), true);
+                ok!(self, src, Text::tr(key, vec![t(&name)]), true);
             }
             _ => return Err(CmdError::key("command.unknown.argument")),
         }
@@ -833,18 +814,20 @@ impl Sim {
 
     fn scoreboard_display(&mut self, a: &Args, p: &[&str], src: &Source) -> CResult<i32> {
         let holders = self.score_holders(a, "targets", src)?;
-        let obj = self.objective_arg(a, "objective")?;
-        let on = self.objective_named(&obj);
+        let at = self.objective_at(a, "objective")?;
+        let on = self.objective_for(src, at);
         let on2 = on.clone();
-        let items: Vec<(String, i32)> = holders.iter().map(|h| (h.clone(), 1)).collect();
+        let items: Vec<(Holder, i32)> = holders.iter().map(|h| (h.clone(), 1)).collect();
         if p.get(3) == Some(&"name") {
             let display = match a.text("name") {
                 Some(t) => Some(self.resolve_text(&t.clone(), src, src.entity, 0)?),
                 None => None,
             };
             for h in &holders {
-                let d = display.clone();
-                self.edit_score(h, &obj, |s| s.display = d);
+                let (s, new) = self.cmd.scores.score_in(at, h);
+                if s.set_display(display.clone()) | new {
+                    self.score_changed(at, h);
+                }
             }
             match display {
                 Some(d) => {
@@ -873,8 +856,8 @@ impl Sim {
             let f = self.number_format(a, p, src)?;
             let set = f.is_some();
             for h in &holders {
-                let f = f.clone();
-                self.edit_score(h, &obj, |s| s.format = f);
+                self.cmd.scores.score_in(at, h).0.set_format(f.clone());
+                self.score_changed(at, h);
             }
             let k = if set { "set" } else { "clear" };
             self.holders_feedback(
@@ -901,19 +884,19 @@ impl Sim {
                     let tm = self.cmd.scores.team(&name).cloned().expect("checked");
                     let n = tm.members.len() as i32;
                     if n == 0 {
-                        self.ok(src, Text::tr("commands.team.list.members.empty", vec![Self::team_text(&tm)]), false);
+                        ok!(self, src, Text::tr("commands.team.list.members.empty", vec![Self::team_text(&tm)]), false);
                     } else {
                         let names = Text::name_list(tm.members.iter().cloned().collect());
-                        self.ok(src, Text::tr("commands.team.list.members.success", vec![Self::team_text(&tm), t(n), names]), false);
+                        ok!(self, src, Text::tr("commands.team.list.members.success", vec![Self::team_text(&tm), t(n), names]), false);
                     }
                     Ok(n)
                 } else {
                     let teams: Vec<Text> = self.cmd.scores.teams_listed().into_iter().map(Self::team_text).collect();
                     let n = teams.len() as i32;
                     if n == 0 {
-                        self.ok(src, Text::key("commands.team.list.teams.empty"), false);
+                        ok!(self, src, Text::key("commands.team.list.teams.empty"), false);
                     } else {
-                        self.ok(src, Text::tr("commands.team.list.teams.success", vec![t(n), Text::list(teams)]), false);
+                        ok!(self, src, Text::tr("commands.team.list.teams.success", vec![t(n), Text::list(teams)]), false);
                     }
                     Ok(n)
                 }
@@ -930,13 +913,13 @@ impl Sim {
                 let tm = Team::new(&name, display);
                 let msg = Text::tr("commands.team.add.success", vec![Self::team_text(&tm)]);
                 self.add_team(tm);
-                self.ok(src, msg, true);
+                ok!(self, src, msg, true);
                 Ok(self.cmd.scores.teams.len() as i32)
             }
             "remove" => {
                 let name = self.team_arg(a)?;
                 let tm = self.drop_team(&name).expect("checked");
-                self.ok(src, Text::tr("commands.team.remove.success", vec![Self::team_text(&tm)]), true);
+                ok!(self, src, Text::tr("commands.team.remove.success", vec![Self::team_text(&tm)]), true);
                 Ok(self.cmd.scores.teams.len() as i32)
             }
             "empty" => {
@@ -948,7 +931,7 @@ impl Sim {
                 for m in &tm.members {
                     self.leave_team(m);
                 }
-                self.ok(src, Text::tr("commands.team.empty.success", vec![t(tm.members.len()), Self::team_text(&tm)]), true);
+                ok!(self, src, Text::tr("commands.team.empty.success", vec![t(tm.members.len()), Self::team_text(&tm)]), true);
                 Ok(tm.members.len() as i32)
             }
             "join" => {
@@ -958,10 +941,10 @@ impl Sim {
                 } else {
                     vec![self.score_name(self.source_entity(src)?)]
                 };
-                let mut items = Vec::new();
-                for m in &members {
-                    let joined = self.join_team(m, &name);
-                    items.push((m.clone(), joined as i32));
+                let mut items = Vec::with_capacity(members.len());
+                for m in members {
+                    let joined = m.with(|m| self.join_team(m, &name));
+                    items.push((m, joined as i32));
                 }
                 let tt = Self::team_text(self.cmd.scores.team(&name).expect("checked"));
                 let tt2 = tt.clone();
@@ -977,10 +960,10 @@ impl Sim {
             }
             "leave" => {
                 let members = self.score_holders(a, "members", src)?;
-                let mut items = Vec::new();
-                for m in &members {
-                    let left = self.leave_team(m);
-                    items.push((m.clone(), left as i32));
+                let mut items = Vec::with_capacity(members.len());
+                for m in members {
+                    let left = m.with(|m| self.leave_team(m));
+                    items.push((m, left as i32));
                 }
                 self.holders_feedback(
                     a,
@@ -1010,7 +993,7 @@ impl Sim {
                 self.team_mut(&name).unwrap().display = d;
                 self.team_changed(&name);
                 let tt = Self::team_text(self.cmd.scores.team(&name).unwrap());
-                self.ok(src, Text::tr("commands.team.option.name.success", vec![tt]), true);
+                ok!(self, src, Text::tr("commands.team.option.name.success", vec![tt]), true);
                 Ok(0)
             }
             "color" => {
@@ -1025,9 +1008,9 @@ impl Sim {
                 self.team_changed(&name);
                 let tt = Self::team_text(self.cmd.scores.team(&name).unwrap());
                 if color < 16 {
-                    self.ok(src, Text::tr("commands.team.option.color.success", vec![tt, t(TEAM_COLORS[color as usize])]), true);
+                    ok!(self, src, Text::tr("commands.team.option.color.success", vec![tt, t(TEAM_COLORS[color as usize])]), true);
                 } else {
-                    self.ok(src, Text::tr("commands.team.option.color.clear.success", vec![tt]), true);
+                    ok!(self, src, Text::tr("commands.team.option.color.clear.success", vec![tt]), true);
                 }
                 Ok(0)
             }
@@ -1049,7 +1032,7 @@ impl Sim {
                 }
                 self.team_changed(&name);
                 let tt = Self::team_text(self.cmd.scores.team(&name).unwrap());
-                self.ok(src, Text::tr(&format!("{base}.{}", if allowed { "enabled" } else { "disabled" }), vec![tt]), true);
+                ok!(self, src, Text::tr(&format!("{base}.{}", if allowed { "enabled" } else { "disabled" }), vec![tt]), true);
                 Ok(0)
             }
             "nametagVisibility" | "deathMessageVisibility" | "collisionRule" => {
@@ -1073,7 +1056,7 @@ impl Sim {
                 self.team_changed(&name);
                 let tt = Self::team_text(self.cmd.scores.team(&name).unwrap());
                 let shown = if option == "collisionRule" { Text::key(&format!("team.collision.{value}")) } else { Text::key(&format!("team.visibility.{value}")) };
-                self.ok(src, Text::tr(&format!("commands.team.option.{option}.success"), vec![tt, shown]), true);
+                ok!(self, src, Text::tr(&format!("commands.team.option.{option}.success"), vec![tt, shown]), true);
                 Ok(0)
             }
             "prefix" | "suffix" => {
@@ -1087,7 +1070,7 @@ impl Sim {
                     }
                 }
                 self.team_changed(&name);
-                self.ok(src, Text::tr(&format!("commands.team.option.{option}.success"), vec![text]), false);
+                ok!(self, src, Text::tr(&format!("commands.team.option.{option}.success"), vec![text]), false);
                 Ok(1)
             }
             _ => Err(CmdError::key("command.unknown.argument")),
@@ -1099,17 +1082,16 @@ impl Sim {
     pub(super) fn cmd_trigger(&mut self, a: &Args, src: &Source) -> CResult<i32> {
         let id = src.entity.filter(|id| self.is_player(*id)).ok_or_else(|| CmdError::key("permissions.requires.player"))?;
         let holder = self.score_name(id);
-        let obj = self.objective_arg(a, "objective")?;
-        if self.cmd.scores.objective(&obj).is_some_and(|o| o.criteria != "trigger") {
+        let at = self.objective_at(a, "objective")?;
+        let o = &self.cmd.scores.objectives[at];
+        if o.criteria != "trigger" {
             return Err(CmdError::key("commands.trigger.failed.invalid"));
         }
-        let locked = self.cmd.scores.scores.get(&holder).and_then(|m| m.get(&obj)).is_none_or(|s| s.locked);
-        if locked {
+        let Some(cur) = o.scores.get(&holder).filter(|s| !s.locked).map(|s| s.value) else {
             return Err(CmdError::key("commands.trigger.failed.unprimed"));
-        }
+        };
         let p = a.path();
-        let cur = self.get_or_create(&holder, &obj);
-        let on = self.objective_named(&obj);
+        let on = self.objective_for(src, at);
         let (v, msg) = match p.get(2).copied() {
             Some("add") => {
                 let n = a.int("value").unwrap_or(0);
@@ -1121,12 +1103,10 @@ impl Sim {
             }
             _ => (cur.wrapping_add(1), Text::tr("commands.trigger.simple.success", vec![on])),
         };
-        self.set_score(&holder, &obj, v);
-        if let Some(s) = self.cmd.scores.scores.get_mut(&holder).and_then(|m| m.get_mut(&obj)) {
-            s.locked = true;
-        }
+        self.write_score(at, &holder, v, false);
+        self.cmd.scores.score_in(at, &holder).0.locked = true;
         self.cmd.scores.dirty = true;
-        self.ok(src, msg, true);
+        ok!(self, src, msg, true);
         Ok(v)
     }
 }
@@ -1192,7 +1172,7 @@ mod tests {
         ] {
             s.console_command(c, false);
         }
-        let score = |s: &Sim, holder: &str, obj: &str| s.cmd.scores.score(holder, obj);
+        let score = |s: &Sim, holder: &str, obj: &str| s.cmd.scores.score(&Holder::of(holder), obj);
         // The spawn protection of a new player is over.
         s.players.get_mut(&victim).unwrap().spawn_protection = 0;
         assert!(s.hurt(victim, 1000.0, DamageKind::PlayerAttack, Some(killer), 0.0));
@@ -1208,12 +1188,12 @@ mod tests {
         s.mobs.list.get_mut(&pig).unwrap().last_hurt_by_player = Some((killer, s.players[&killer].snap.uuid));
         s.entity_died(pig, [0.5, -60.0, 2.5], 0, false);
         assert_eq!((score(&s, "p1000", "pk"), score(&s, "p1000", "all"), score(&s, "p1000", "redkills")), (Some(1), Some(2), Some(1)));
-        let uuid = s.score_name(pig);
+        let uuid = s.score_name(pig).to_string();
         assert_eq!((score(&s, &uuid, "byblue"), score(&s, &uuid, "deaths")), (None, None));
         // A destroyed mob takes its scores and its team place along (`entityRemoved`); one
         // that is only saved away keeps them.
         let cow = s.spawn_mob(crate::game::mob::types_gen::id::COW, [4.5, -60.0, 2.5], crate::game::mob::SpawnReason::Command, None);
-        let cow_name = s.score_name(cow);
+        let cow_name = s.score_name(cow).to_string();
         for holder in [&uuid, &cow_name] {
             s.console_command(&format!("scoreboard players set {holder} all 7"), false);
             s.console_command(&format!("team join red {holder}"), false);
@@ -1237,7 +1217,7 @@ mod tests {
         use crate::game::sim::redstone_tests::sim;
         let mut s = sim("scores-criteria");
         let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
-        let score = |s: &Sim, obj: &str| s.cmd.scores.score("p1000", obj);
+        let score = |s: &Sim, obj: &str| s.cmd.scores.score(&Holder::of("p1000"), obj);
         s.update_stat_scores();
         s.console_command("scoreboard objectives add hp health", false);
         s.console_command("scoreboard objectives add air air", false);

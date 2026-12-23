@@ -147,19 +147,19 @@ impl Sim {
             ("scoreboard", "objective") => {
                 let holders = self.suggested_holders(a, src);
                 let scores = &self.cmd.scores;
-                let open = |o: &str| holders.iter().any(|h| scores.scores.get(h).and_then(|m| m.get(o)).is_none_or(|s| s.locked));
-                b.words(scores.objectives.iter().filter(|o| o.criteria == "trigger" && open(&o.name)).map(|o| &o.name));
+                let open = |o: &Objective| holders.iter().any(|h| o.scores.get(h).is_none_or(|s| s.locked));
+                b.words(scores.objectives.iter().filter(|o| o.criteria == "trigger" && open(o)).map(|o| &o.name));
             }
             ("trigger", _) => {
                 let Some(me) = src.entity.map(|id| self.score_name(id)) else { return true };
                 let scores = &self.cmd.scores;
-                let open = |o: &str| scores.scores.get(&me).and_then(|m| m.get(o)).is_some_and(|s| !s.locked);
-                b.words(scores.objectives.iter().filter(|o| o.criteria == "trigger" && open(&o.name)).map(|o| &o.name));
+                let open = |o: &Objective| o.scores.get(&me).is_some_and(|s| !s.locked);
+                b.words(scores.objectives.iter().filter(|o| o.criteria == "trigger" && open(o)).map(|o| &o.name));
             }
             ("tag", _) => {
                 let mut tags: Vec<String> = Vec::new();
                 for id in self.suggested_entities(a, "targets", src) {
-                    tags.extend(self.in_ent_level(id, |s| s.ent_tags(id)));
+                    tags.extend(self.in_ent_level(id, |s| s.ent_tags(id).into_owned()));
                 }
                 b.words(tags);
             }
@@ -197,14 +197,11 @@ impl Sim {
             if !everything && list != Live::OpenTriggers {
                 continue;
             }
-            let triggers = || scores.objectives.iter().filter(|o| o.criteria == "trigger").map(|o| &o.name);
+            let triggers = || scores.objectives.iter().filter(|o| o.criteria == "trigger");
             let mut names: Vec<String> = match list {
                 Live::Objectives => scores.objectives.iter().map(|o| o.name.clone()).collect(),
-                Live::Triggers => triggers().cloned().collect(),
-                Live::OpenTriggers => {
-                    let mine = scores.scores.get(&me);
-                    triggers().filter(|o| mine.and_then(|m| m.get(*o)).is_some_and(|s| !s.locked)).cloned().collect()
-                }
+                Live::Triggers => triggers().map(|o| o.name.clone()).collect(),
+                Live::OpenTriggers => triggers().filter(|o| o.scores.get(&me).is_some_and(|s| !s.locked)).map(|o| o.name.clone()).collect(),
                 Live::Teams => scores.teams.iter().map(|t| t.name.clone()).collect(),
                 Live::BossBars => c.bars.bars.iter().map(|x| x.id.clone()).collect(),
                 Live::Stopwatches => c.stopwatches.ids().cloned().collect(),
@@ -270,7 +267,7 @@ impl Sim {
     }
 
     /// `ScoreHolderArgument.getSuggestedNames`.
-    fn suggested_holders(&mut self, a: &Args, src: &Source) -> Vec<String> {
+    fn suggested_holders(&mut self, a: &Args, src: &Source) -> Vec<Holder> {
         match a.get("targets") {
             Some(Arg::ScoreHolder(ScoreHolder::Selector(s))) => {
                 let s = s.clone();

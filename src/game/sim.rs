@@ -145,6 +145,8 @@ mod entity_save;
 mod stacks;
 #[cfg(test)]
 mod entity_save_tests;
+#[cfg(test)]
+mod selector_tests;
 mod stance;
 pub(in crate::game) mod explosion;
 pub(in crate::game) mod falling;
@@ -202,6 +204,7 @@ mod mob_fall_tests;
 #[cfg(test)]
 mod melee_tests;
 mod moblist;
+pub(in crate::game) mod tagged;
 mod picture;
 pub(in crate::game) mod sections;
 mod mobs;
@@ -2486,6 +2489,7 @@ impl Sim {
         // `/debug` and `/perf` start here; replies from background work are handed over.
         self.prof_tick_start();
         self.tick += 1;
+        self.world.look_at_clock();
         self.turns_due = true;
         let started = std::time::Instant::now();
         self.tell_tick_times(started);

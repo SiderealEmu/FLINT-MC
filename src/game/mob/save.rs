@@ -93,7 +93,7 @@ pub fn save(m: &Mob) -> Compound {
     }
     if !m.tags.is_empty() {
         // Vanilla keeps them in a HashSet and saves them in its order.
-        let mut tags = m.tags.clone();
+        let mut tags = m.tags.to_vec();
         crate::nbt::java_set_order(&mut tags);
         c.insert("Tags", Tag::List(8, tags.into_iter().map(Tag::String).collect()));
     }
@@ -448,7 +448,7 @@ mod tests {
         m.persistent = true;
         m.set_baby_age(-1200);
         m.set_custom_name(Some(Arc::new(Tag::String("Wilbur".into()))));
-        m.tags.push("farm".into());
+        m.tags = vec!["farm".to_string()].into();
         let c = save(&m);
         assert_eq!(c.str("id"), Some("minecraft:pig"));
         let mut buf = Vec::new();
@@ -461,7 +461,7 @@ mod tests {
         assert_eq!(n.yaw, 33.0);
         assert_eq!(n.health, 6.5);
         assert!(n.persistent && n.is_baby() && n.baby_age == -1200);
-        assert_eq!(n.tags, vec!["farm".to_string()]);
+        assert_eq!(n.tags[..], ["farm".to_string()]);
         assert!(n.custom_name.is_some());
     }
 

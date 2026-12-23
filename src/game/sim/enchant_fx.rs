@@ -862,7 +862,7 @@ impl Sim {
         };
         if let (Some(team), Some(new)) = (team, new) {
             let holder = self.score_name(new);
-            self.join_team(&holder, &team);
+            self.join_team(&holder.to_string(), &team);
         }
     }
 }

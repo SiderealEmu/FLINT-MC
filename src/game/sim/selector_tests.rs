@@ -1,0 +1,72 @@
+//! Entities found by commands: by tag without a look at all of them (`tagged.rs`; every search
+//! of a test build checks itself against a look at everything), by the way they look.
+
+use super::redstone_tests::sim;
+use super::Sim;
+
+fn cmd(s: &mut Sim, c: &str) -> String {
+    s.console_command(c, false).join("\n")
+}
+
+/// How many a selector finds.
+fn count(s: &mut Sim, sel: &str) -> usize {
+    let said = cmd(s, &format!("execute if entity {sel}"));
+    if said == "Test failed" { 0 } else { said.strip_prefix("Test passed. Count: ").and_then(|n| n.parse().ok()).unwrap_or_else(|| panic!("{said}")) }
+}
+
+#[test]
+fn tags_find_those_that_have_them() {
+    let mut s = sim("selector-tags");
+    for i in 0..40 {
+        cmd(&mut s, &format!("summon marker {}.5 -60 0.5 {{Tags:[\"all\",\"m{}\"]}}", i % 8, i % 4));
+    }
+    cmd(&mut s, "summon pig 2.5 -60 2.5 {NoAI:1b,Tags:[\"all\",\"m1\",\"pig\"]}");
+    cmd(&mut s, "summon item 2.5 -60 3.5 {Item:{id:\"stone\"},Tags:[\"all\",\"m1\"]}");
+    assert_eq!([count(&mut s, "@e[tag=all]"), count(&mut s, "@e[tag=m1]"), count(&mut s, "@e[tag=m1,tag=all,type=marker]")], [42, 12, 10]);
+    assert_eq!([count(&mut s, "@e[tag=m1,type=!marker]"), count(&mut s, "@e[tag=pig,tag=!m1]"), count(&mut s, "@e[tag=none]"), count(&mut s, "@e[tag=]")], [2, 0, 0, 0]);
+    // By place, too: near and far, few and many.
+    assert_eq!(count(&mut s, "@e[x=2.5,y=-60,z=2.5,distance=..1.5,tag=all]"), 2);
+    assert_eq!(count(&mut s, "@e[x=2.5,y=-60,z=2.5,distance=..1.5,tag=pig]"), 1);
+    assert_eq!(count(&mut s, "@e[x=2.5,y=-60,z=2.5,distance=..100,tag=m1]"), 12);
+    assert_eq!(cmd(&mut s, "tag @e[type=marker,limit=3] add few"), "Added tag 'few' to 3 entities");
+    assert_eq!(cmd(&mut s, "tag @e[tag=all] add all"), "Target either already has the tag or has too many tags");
+    assert_eq!(count(&mut s, "@e[tag=few,tag=all]"), 3);
+    assert_eq!(cmd(&mut s, "tag @e[tag=few] remove all"), "Removed tag 'all' from 3 entities");
+    assert_eq!([count(&mut s, "@e[tag=all]"), count(&mut s, "@e[tag=few]"), count(&mut s, "@e[tag=few,tag=all]")], [39, 3, 0]);
+    // Whatever else writes them, and the world going on.
+    cmd(&mut s, "data modify entity @e[tag=pig,limit=1] Tags set value [\"other\"]");
+    cmd(&mut s, "data modify entity @e[type=item,limit=1] Tags append value \"other\"");
+    s.run_tick();
+    assert_eq!([count(&mut s, "@e[tag=pig]"), count(&mut s, "@e[tag=other]"), count(&mut s, "@e[tag=all]")], [0, 2, 38]);
+    // Elsewhere they are others.
+    cmd(&mut s, "execute in the_nether run tp @e[tag=other] 0 100 0");
+    assert_eq!(count(&mut s, "@e[tag=other]"), 2);
+    cmd(&mut s, "execute in overworld run tp @e[tag=other] 0 -60 0");
+    assert_eq!([count(&mut s, "@e[tag=other]"), count(&mut s, "@e[tag=other,distance=..100000]")], [2, 2]);
+    cmd(&mut s, "kill @e[tag=all]");
+    s.run_tick();
+    assert_eq!([count(&mut s, "@e[tag=all]"), count(&mut s, "@e[tag=few]"), count(&mut s, "@e[tag=other]")], [0, 3, 1]);
+}
+
+#[test]
+fn a_range_of_rotation_without_an_end_stops_at_359() {
+    let mut s = sim("selector-rotation");
+    for (tag, yaw) in [("a", 0.0), ("b", 90.0), ("c", -90.0), ("d", -1.0)] {
+        cmd(&mut s, &format!("summon marker 0 -60 0 {{Tags:[\"{tag}\"],Rotation:[{yaw}f,0f]}}"));
+    }
+    let who = |s: &mut Sim, range: &str| ["a", "b", "c", "d"].into_iter().filter(|t| count(s, &format!("@e[tag={t},y_rotation={range}]")) == 1).collect::<String>();
+    assert_eq!(who(&mut s, "0.."), "abcd");
+    assert_eq!(who(&mut s, "-1.."), "d", "an end that is not given is 359, which is -1");
+    assert_eq!(who(&mut s, "..90"), "ab", "and a start 0");
+    assert_eq!(who(&mut s, "80..280"), "bc");
+    assert_eq!(who(&mut s, "270..10"), "acd");
+}
+
+#[test]
+fn cave_air_stays_only_where_something_is() {
+    let mut s = sim("selector-cave-air");
+    // (The section at the bottom holds the ground, the next one nothing.)
+    assert_eq!(cmd(&mut s, "fill 0 -60 0 0 -40 0 cave_air"), "Successfully filled 12 block(s)");
+    assert_eq!(cmd(&mut s, "execute if block 0 -49 0 cave_air"), "Test passed");
+    assert_eq!(cmd(&mut s, "execute if block 0 -48 0 cave_air"), "Test failed");
+}

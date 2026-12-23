@@ -2122,7 +2122,7 @@ impl pl::Host for Sim {
     }
 
     fn score(&self, holder: &str, objective: &str) -> Option<i32> {
-        self.score_of(holder, objective)
+        self.score_of(&commands::Holder::of(holder), objective)
     }
 
     fn set_score(&mut self, holder: &str, objective: &str, value: i32, add: bool) -> Result<i32, String> {

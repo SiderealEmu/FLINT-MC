@@ -22,6 +22,58 @@ pub struct Stage {
     pub executable: bool,
     /// The message argument and where its text starts (it runs to the end of the input).
     pub message: Option<(u32, usize)>,
+    /// What it is to the runner of commands, when another stage follows.
+    pub step: Step,
+    /// One of vanilla's fork nodes (as, at, positioned as, rotated as, facing entity, on, and
+    /// conditions before the end): from there on, a failing branch is silent, even when only
+    /// one source is left.
+    pub fork: bool,
+}
+
+/// What a stage before the last is to the runner of commands.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Step {
+    /// Nothing of its own: `run`, or another name for a command.
+    #[default]
+    Pass,
+    /// `return run`.
+    Return,
+    /// `if function`, which runs commands itself.
+    Functions,
+    /// One that counts as a command run and is held to `max_command_forks`.
+    Modifier,
+}
+
+/// The names of a stage's nodes. (They are few, and asked for each time a command runs.)
+#[derive(Clone, Copy)]
+pub struct Path<'t> {
+    names: [&'t str; Path::MOST],
+    from: u8,
+    to: u8,
+}
+
+impl<'t> Path<'t> {
+    /// More than the longest command has (checked by a test).
+    pub const MOST: usize = 24;
+
+    fn push(&mut self, name: &'t str) {
+        if let Some(n) = self.names.get_mut(self.to as usize) {
+            *n = name;
+            self.to += 1;
+        }
+    }
+    /// Without the first.
+    pub fn rest(mut self) -> Path<'t> {
+        self.from = (self.from + 1).min(self.to);
+        self
+    }
+}
+
+impl<'t> std::ops::Deref for Path<'t> {
+    type Target = [&'t str];
+    fn deref(&self) -> &[&'t str] {
+        &self.names[self.from as usize..self.to as usize]
+    }
 }
 
 impl Stage {
@@ -31,8 +83,38 @@ impl Stage {
         &tree.node(first).name
     }
     /// Names of the nodes, in order (literals and argument names alike).
-    pub fn path<'t>(&self, tree: &'t Tree) -> Vec<&'t str> {
-        self.nodes.iter().map(|&n| &*tree.node(n).name).collect()
+    pub fn path<'t>(&self, tree: &'t Tree) -> Path<'t> {
+        let mut p = Path { names: [""; Path::MOST], from: 0, to: 0 };
+        self.nodes.iter().for_each(|&n| p.push(&tree.node(n).name));
+        p
+    }
+    /// The same, starting with the command's own name also when the stage began at a redirect
+    /// (`/xp add` gives `experience`, `add`...).
+    pub fn full_path<'t>(&self, tree: &'t Tree) -> Path<'t> {
+        let mut p = Path { names: [""; Path::MOST], from: 0, to: 0 };
+        if self.root != ROOT {
+            p.push(&tree.node(self.root).name);
+        }
+        self.nodes.iter().for_each(|&n| p.push(&tree.node(n).name));
+        p
+    }
+    /// Notes what the stage is to the runner.
+    fn settle(&mut self, tree: &Tree) {
+        self.step = match self.command(tree) {
+            "execute" => Step::Modifier,
+            "return" => Step::Return,
+            _ => Step::Pass,
+        };
+        if self.step != Step::Modifier {
+            return;
+        }
+        let p = self.full_path(tree).rest();
+        (self.step, self.fork) = match (p.first().copied().unwrap_or("run"), p.get(1).copied()) {
+            ("run", _) => (Step::Pass, false),
+            ("if" | "unless", Some("function")) => (Step::Functions, true),
+            ("as" | "at" | "on" | "if" | "unless", _) | ("positioned" | "rotated", Some("as")) | ("facing", Some("entity")) => (Step::Modifier, true),
+            _ => (Step::Modifier, false),
+        };
     }
     /// Whether a literal or argument with this name was parsed.
     pub fn has(&self, tree: &Tree, name: &str) -> bool {
@@ -161,7 +243,8 @@ pub fn parse(tree: &Tree, input: &str, pctx: &ParseCtx) -> CResult<Vec<Stage>> {
     }
     let mut stages = Vec::new();
     let mut cur = Some(Box::new(out.ctx));
-    while let Some(c) = cur {
+    while let Some(mut c) = cur {
+        c.stage.settle(tree);
         stages.push(c.stage);
         cur = c.child;
     }
@@ -312,6 +395,17 @@ mod tests {
     fn p(s: &str, level: u8) -> CResult<Vec<Stage>> {
         parse(tree(), s, &ParseCtx::new(level))
     }
+    /// No command has more nodes than a `Path` holds.
+    #[test]
+    fn paths_hold_every_command() {
+        fn deepest(tree: &Tree, n: u32) -> usize {
+            let node = tree.node(n);
+            1 + node.children.iter().map(|&c| deepest(tree, c)).max().unwrap_or(0)
+        }
+        let most = deepest(tree(), ROOT);
+        assert!(most < Path::MOST, "{most} nodes");
+    }
+
     /// What a client signs of a command: its message arguments, not those behind `execute run`.
     #[test]
     fn finds_signable_arguments() {
@@ -333,15 +427,15 @@ mod tests {
         let st = p("gamemode creative @a", 4).unwrap();
         assert_eq!(st.len(), 1);
         assert_eq!(st[0].command(t), "gamemode");
-        assert_eq!(st[0].path(t), ["gamemode", "gamemode", "target"]);
+        assert_eq!(st[0].path(t)[..], ["gamemode", "gamemode", "target"]);
         let st = p("tp @s 1 2 3", 4).unwrap();
         assert_eq!(st.len(), 2);
         assert_eq!(st[1].command(t), "teleport");
-        assert_eq!(st[1].path(t), ["targets", "location"]);
+        assert_eq!(st[1].path(t)[..], ["targets", "location"]);
         let st = p("execute as @a at @s run say hi", 4).unwrap();
         assert_eq!(st.len(), 4);
         assert_eq!(st[3].command(t), "say");
-        assert_eq!(st[1].path(t), ["at", "targets"]);
+        assert_eq!(st[1].path(t)[..], ["at", "targets"]);
         // Errors.
         let e = p("gamemode", 4).unwrap_err();
         assert_eq!(e.msg, crate::text::Text::key("command.unknown.command"));
@@ -358,9 +452,9 @@ mod tests {
         assert_eq!(st[0].arg(t, "count"), Some(&Arg::Int(5)));
         // 26.x: `time set day` names a time marker; numbers parse as a time.
         let st = p("time set day", 2).unwrap();
-        assert_eq!(st[0].path(t), ["time", "set", "timemarker"]);
+        assert_eq!(st[0].path(t)[..], ["time", "set", "timemarker"]);
         let st = p("time set 1000", 2).unwrap();
-        assert_eq!(st[0].path(t), ["time", "set", "time"]);
+        assert_eq!(st[0].path(t)[..], ["time", "set", "time"]);
     }
     #[test]
     fn usage_matches_vanilla_help() {

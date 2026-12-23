@@ -305,6 +305,9 @@ impl Sim {
             });
         }
         let total = tr.total();
+        if src.silent {
+            return Ok(total);
+        }
         let item = known.map(|s| self.item_display(s));
         let suffix = if item.is_some() { ".known_item" } else { "" };
         let msg = if kind == "block" {
@@ -321,7 +324,7 @@ impl Sim {
             args.extend(item);
             Text::tr(&format!("commands.item.entity.{what}.success.multiple{suffix}"), args)
         };
-        self.ok(src, msg, true);
+        ok!(self, src, msg, true);
         Ok(total)
     }
 
