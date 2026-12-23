@@ -5117,7 +5117,7 @@ def market(op, user):
     op.send(SELECT_TRADE, vi(2)); op.pump(0.3); user.pk.clear(); user.chat.clear(); op.chat.clear()
     op.click(2, 0, 1); op.pump(0.6); user.pump(0.5)
     sold = [t for t in user.chat if "market's swords" in t]
-    expect(len(theirs) == 1 and len(shown(user)) == 1 and sold == ["PlugOp bought one of the market's swords"] * 2, f'who else looks at them is told what is sold ({theirs}, {shown(user)}, {sold})')
+    expect(len(theirs) == 1 and len(shown(user)) == 2 and sold == ["PlugOp bought one of the market's swords"] * 2, f'who else looks at them is told what is sold ({theirs}, {shown(user)}, {sold})')
     op.send(SELECT_TRADE, vi(1)); op.pump(0.3); op.close(); op.pump(0.3)
     left = list(op.run('data get entity @s Inventory', 0.4))
     expect(any('Market Sword' in t and 'count: 12' in t and 'market:coin' in t for t in left), f'and what lies there goes back to them ({left})')
@@ -5144,7 +5144,16 @@ def market(op, user):
     gold = (far - 2, fy + 1, z + 6); test = 'if block %d %d %d minecraft:gold_block' % gold
     [b.pk.clear() for b in (op, user)]; [b.events.clear() for b in (op, user)]
     show = list(op.run('market show right', 0.6)); user.pump(0.3)
-    told = [len(b.got(BLOCK_UPDATE)) + len(b.got(SECTION)) for b in (op, user)]
+    # (Not counting the ground, where grass may turn to dirt meanwhile.)
+    def above(bot):
+        ys = [javabot.unpos(struct.unpack('>q', d[:8])[0])[1] for d in bot.got(BLOCK_UPDATE)]
+        for d in bot.got(SECTION):
+            sy = struct.unpack('>q', d[:8])[0] & 0xfffff; sy -= (sy & 0x80000) << 1
+            n, i = rvi(d, 8)
+            for _ in range(n):
+                v, i = rvi(d, i); ys.append(sy * 16 + (v & 15))
+        return sum(y >= fy for y in ys)
+    told = [above(b) for b in (op, user)]
     expect(any('That is what a stall' in t for t in r) and told[0] > 0 and told[1] == 0 and not passed(op, test), f'/market show is for one player only ({r}, {show}, {told})')
     r = list(op.run('market build right', 0.6))
     expect(passed(op, test) and passed(op, f'if entity @e[type=armor_stand,x={far - 4},y={fy + 1},z={z + 4},distance=..1.5]'), f'/market build puts it up, who lives in it included ({r})')

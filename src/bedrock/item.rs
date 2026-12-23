@@ -509,7 +509,6 @@ fn write_user_data(b: &mut Vec<u8>, s: &ItemStack, net_id: i16, bundle: Option<u
     b.bytes(&d);
 }
 
-/// `ItemInstance`: a stack in an inventory, with its stack network id (0 for none).
 /// The item as Bedrock saves it inside a block actor (`Name`, `Count`, `Damage`, `tag`), as
 /// a campfire's food is sent. None for an empty stack or an item Bedrock lacks.
 pub fn disk_nbt(s: &ItemStack) -> Option<Compound> {
@@ -517,7 +516,10 @@ pub fn disk_nbt(s: &ItemStack) -> Option<Compound> {
         return None;
     }
     let (net, meta, _) = ids(s);
-    let name = super::recipes::bedrock_name(net)?;
+    let name = match content::get().and_then(|c| c.of(s)) {
+        Some(own) => own.id.as_str(),
+        None => super::recipes::bedrock_name(net)?,
+    };
     let mut c = Compound::new();
     c.insert("Name", Tag::String(name.into()));
     c.insert("Count", Tag::Byte(s.count as i8));
@@ -529,6 +531,7 @@ pub fn disk_nbt(s: &ItemStack) -> Option<Compound> {
     Some(c)
 }
 
+/// `ItemInstance`: a stack in an inventory, with its stack network id (0 for none).
 pub fn write_instance(b: &mut Vec<u8>, s: &ItemStack, net_id: i32) {
     write_instance_bundle(b, s, net_id, None)
 }
@@ -1197,6 +1200,18 @@ pub(crate) mod tests {
             },
             other => panic!("unexpected tag {other} at {path}"),
         }
+    }
+
+    /// What lies in a frame, on a campfire or in a list of offers goes by its own name.
+    #[test]
+    fn a_plugin_item_in_a_block_or_an_offer_has_its_own_name() {
+        let _content = content::tests::with_test_blocks();
+        let c = content::get().unwrap();
+        for it in &c.items {
+            let shown = disk_nbt(&c.stack(it, 3)).unwrap();
+            assert_eq!((shown.str("Name"), shown.get("Count")), (Some(it.id.as_str()), Some(&Tag::Byte(3))));
+        }
+        assert_eq!(disk_nbt(&ItemStack::new(crate::data::items::item_id("emerald").unwrap(), 1)).unwrap().str("Name"), Some("minecraft:emerald"));
     }
 
     #[test]
