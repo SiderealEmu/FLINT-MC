@@ -92,11 +92,7 @@ impl Sim {
         let Some(me) = src.entity else { return Err(CmdError::key("permissions.requires.entity")) };
         let Some(team) = self.team_of(me) else { return Err(CmdError::key("commands.teammsg.failed.noteam")) };
         let (msg, signed) = self.arg_chat(a, "message", src)?;
-        let tm = self.cmd.scores.team(&team).cloned().expect("team exists");
-        let mut team_name = Text::empty().append(Text::plain("[")).append(tm.display.clone()).append(Text::plain("]"));
-        if tm.color < 16 {
-            team_name = team_name.color(crate::command::args::TEAM_COLORS[tm.color as usize]);
-        }
+        let team_name = self.cmd.scores.team(&team).map_or_else(Text::empty, Self::team_text);
         let team_name = team_name.hover(Text::key("chat.type.team.hover")).suggest("/teammsg ");
         let from = self.source_name(src);
         let receivers: Vec<i32> = self.players.all_ids().copied().filter(|&id| id == me || self.team_of(id).as_deref() == Some(team.as_str())).collect();
@@ -123,10 +119,14 @@ impl Sim {
         Ok(n)
     }
 
-    /// Vanilla `ComponentUtils.updateForEntity`: fill in `selector`, `score` and `nbt` parts.
+    /// `ComponentUtils.resolve`: fill in `selector`, `score` and `nbt` parts. `target` is whom
+    /// a score's `*` means (who reads the text, where it is shown to somebody).
     pub(in crate::game::sim) fn resolve_text(&mut self, text: &Text, src: &Source, target: Option<i32>, depth: u32) -> CResult<Text> {
         if depth > 100 {
             return Ok(text.clone());
+        }
+        if depth == 0 {
+            self.cmd.nbt_parts = 0;
         }
         let Tag::Compound(c) = &text.0 else {
             if let Tag::List(_, items) = &text.0 {
@@ -139,44 +139,48 @@ impl Sim {
             return Ok(text.clone());
         };
         let mut c = c.clone();
+        // A note shown under the mouse pointer.
+        if let Some(note) = c.compound("hover_event").filter(|h| h.str("action") == Some("show_text")).and_then(|h| h.get("value")).cloned() {
+            let note = self.resolve_text(&Text(note), src, target, depth + 1)?;
+            if let Some(Tag::Compound(h)) = c.get_mut("hover_event") {
+                h.insert("value", note.0);
+            }
+        }
         let mut body: Option<Text> = None;
         if let Some(sel) = c.str("selector").map(str::to_string) {
             let mut r = crate::command::reader::Reader::new(&sel);
             let s = crate::command::selector::parse(&mut r, true)?;
             let ids = self.select(&s, src)?;
-            let sep = c.get("separator").map(|t| Text(t.clone())).unwrap_or_else(|| Text::plain(", ").color("gray"));
-            // `ComponentUtils.formatList`: one entity is its name itself.
-            let mut out = if ids.len() == 1 { self.display_name(ids[0]) } else { Text::empty() };
-            for (i, id) in ids.iter().enumerate().filter(|_| ids.len() > 1) {
-                if i > 0 {
-                    out = out.append(sep.clone());
-                }
-                let name = self.in_ent_level(*id, |s| s.display_name(*id));
-                out = out.append(name);
-            }
-            body = Some(out);
+            let sep = match c.get("separator").cloned() {
+                Some(s) => self.resolve_text(&Text(s), src, target, depth + 1)?,
+                None => Text::plain(", ").color("gray"),
+            };
+            let names = ids.iter().map(|&id| self.in_ent_level(id, |s| s.display_name(id))).collect();
+            body = Some(Text::join_with(names, sep));
             c.remove("selector");
             c.remove("separator");
         } else if let Some(score) = c.compound("score").cloned() {
             let name = score.str("name").unwrap_or("");
             let obj = score.str("objective").unwrap_or("");
-            let holder = if name == "*" {
-                target.map(|id| self.score_name(id))
-            } else if name.starts_with('@') {
-                let mut r = crate::command::reader::Reader::new(name);
-                let s = crate::command::selector::parse(&mut r, true)?;
-                let ids = self.select(&s, &Source { entity: target.or(src.entity), ..src.clone() })?;
-                if ids.len() > 1 {
-                    return Err(CmdError::key("argument.entity.toomany"));
-                }
-                ids.first().map(|&id| self.in_ent_level(id, |s| s.score_name(id)))
-            } else {
-                Some(Holder::of(name))
+            // `ScoreContents`: an entity (selectors, names and UUIDs), or just a name.
+            let mut r = crate::command::reader::Reader::new(name);
+            let selector = crate::command::selector::parse(&mut r, true).ok().filter(|_| !r.can_read());
+            let ids = selector.map_or(Ok(Vec::new()), |s| self.select(&s, src))?;
+            let whose = match (&ids[..], target) {
+                ([], Some(id)) if name == "*" => Some(id),
+                ([], _) => None,
+                (&[id], _) => Some(id),
+                _ => return Err(CmdError::key("argument.entity.toomany")),
             };
-            body = Some(holder.map_or(Text::empty(), |h| self.cmd.scores.shown(&h, obj)));
+            let holder = whose.map_or_else(|| Holder::of(name), |id| self.in_ent_level(id, |s| s.score_name(id)));
+            body = Some(self.cmd.scores.shown(&holder, obj));
             c.remove("score");
         } else if let Some(path) = c.str("nbt").map(str::to_string) {
             body = Some(self.nbt_contents(&c, &path, src, target, depth)?);
+        } else if let Some(f) = c.get("fallback").filter(|_| c.str("translate").is_none()).cloned() {
+            // What a picture is where it cannot be drawn.
+            let f = self.resolve_text(&Text(f), src, target, depth + 1)?;
+            c.insert("fallback", f.0);
         }
         // Children: translation arguments and siblings.
         if let Some(Tag::List(_, with)) = c.get("with").cloned() {
@@ -212,7 +216,7 @@ impl Sim {
                     r.insert(k, v);
                 }
             }
-            return Ok(Text(Tag::Compound(r)));
+            return Ok(Text(Tag::Compound(r)).stored());
         } else if let Some(e) = extra {
             c.insert("extra", Tag::List(10, e));
         }
@@ -224,6 +228,11 @@ impl Sim {
     /// shows it, or bare with `plain`), or read as text components with `interpret`,
     /// and joined by the separator.
     fn nbt_contents(&mut self, c: &crate::nbt::Compound, path: &str, src: &Source, target: Option<i32>, depth: u32) -> CResult<Text> {
+        // (Data may name itself, twice over: a text has an end all the same.)
+        if self.cmd.nbt_parts > 65536 {
+            return Ok(Text::empty());
+        }
+        self.cmd.nbt_parts += 1;
         let on = |k: &str| c.flag(k);
         let mut roots: Vec<Tag> = Vec::new();
         let source = c.str("source").or_else(|| ["entity", "block", "storage"].into_iter().find(|k| c.get(k).is_some())).unwrap_or("");
@@ -246,30 +255,23 @@ impl Sim {
             _ => {}
         }
         let Ok(path) = crate::command::args::stored_path(&mut crate::command::reader::Reader::new(path)) else { return Ok(Text::empty()) };
-        let found = roots.iter().flat_map(|r| super::data::path_get(&path, r)).map(std::borrow::Cow::into_owned);
+        let found: Vec<Tag> = roots.iter().flat_map(|r| super::data::path_get(&path, r)).map(std::borrow::Cow::into_owned).collect();
         let sep = match c.get("separator") {
             Some(s) => self.resolve_text(&Text(s.clone()), src, target, depth + 1)?,
             None => Text::plain(", "),
         };
-        let mut out: Option<Text> = None;
-        for tag in found {
-            let part = if on("interpret") {
-                // A value that is no text component is left out.
-                if !matches!(tag, Tag::String(_) | Tag::Compound(_) | Tag::List(..)) {
-                    continue;
-                }
-                self.resolve_text(&Text(tag), src, target, depth + 1)?
-            } else if on("plain") {
-                super::data::pretty_plain(&tag)
-            } else {
-                super::data::pretty(&tag)
-            };
-            out = Some(match out {
-                Some(o) => o.append(sep.clone()).append(part),
-                None => part,
-            });
-        }
-        Ok(out.unwrap_or_else(Text::empty))
+        let parts: Vec<Text> = if on("interpret") {
+            // A value that is no text is left out, and so is one that cannot be filled in.
+            let texts = found.iter().filter_map(|tag| crate::game::component_format::text(tag).result().ok());
+            texts.filter_map(|text| self.resolve_text(&Text(text), src, target, depth + 1).ok()).collect()
+        } else if on("plain") {
+            found.iter().map(super::data::pretty_plain).collect()
+        } else {
+            found.iter().map(super::data::pretty).collect()
+        };
+        // The others follow the first as its own.
+        let mut parts = crate::text::between(parts, sep);
+        Ok(parts.next().map_or_else(Text::empty, |first| first.append_all(parts)))
     }
 
     pub(super) fn cmd_title(&mut self, a: &Args, src: &Source) -> CResult<i32> {

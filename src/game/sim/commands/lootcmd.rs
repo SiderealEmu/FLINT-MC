@@ -51,8 +51,7 @@ impl Sim {
                 for d in &drops {
                     for &id in &players {
                         let Some(p) = self.players.get_mut(&id) else { continue };
-                        let left = p.inv.add(d.clone());
-                        if left.count < d.count {
+                        if p.add_item(d.clone()).is_empty() {
                             used.track(d);
                         }
                         self.tell_inventory(id);

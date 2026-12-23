@@ -954,7 +954,6 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
                         let hit = if let ToGame::Attack { target, .. } = msg { Some(target) } else { None };
                         let started = std::time::Instant::now();
                         sim.handle(msg);
-                        sim.flush_chat();
                         sim.debug.between_ticks(started);
                         // (Before a tick everything waits for its end.)
                         if due.is_none() {
@@ -969,7 +968,6 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
             Turn::Door => {
                 sim.cmd.control.begin();
                 if sim.let_in() {
-                    sim.flush_chat();
                     sim.players.ring(None);
                 }
             }
@@ -2805,7 +2803,6 @@ impl Sim {
         self.tick_aways();
         self.players_hold_chunks();
         self.plugin_tick();
-        self.flush_chat();
         self.flush();
         self.tick_rate_end(started);
         self.debug.tick_done(started);
@@ -4716,7 +4713,7 @@ impl Sim {
                     p.inv.set(slot, r);
                 } else {
                     // `Player.handleExtraItemsCreatedOnUse`.
-                    let rest = p.inv.add(r);
+                    let rest = p.add_item(r);
                     if !rest.is_empty() {
                         self.throw_from(id, rest, false);
                     }
@@ -4944,10 +4941,7 @@ impl Sim {
             self.entity_game_event(GameEvent::EntityDamage, id);
         }
         if dead {
-            self.die(id, &blow);
-            if full && self.players.get(&id).is_some_and(|p| p.dead) {
-                self.player_hurt_sound(id, kind, true);
-            }
+            self.die(id, &blow, full);
         }
         self.adv_player_hurt(id, &blow, original, amount, blocked.is_some());
         self.struck(id, &blow);
@@ -4955,10 +4949,13 @@ impl Sim {
         true
     }
 
-    fn die(&mut self, id: i32, blow: &mob::Damage) {
+    fn die(&mut self, id: i32, blow: &mob::Damage, heard: bool) {
         let kind = blow.kind;
         if self.use_totem(id, kind) {
             return;
+        }
+        if heard {
+            self.player_hurt_sound(id, kind, true);
         }
         // (Spectators keep what they have.)
         let keep = self.s.keep_inventory || self.players.get(&id).is_some_and(|p| p.gamemode == 3);
@@ -5333,23 +5330,21 @@ impl Sim {
                         if *pickup_delay != 0 || owner.is_some_and(|o| o != p.snap.uuid) || denied.contains(&(p.snap.id, eid)) {
                             continue;
                         }
-                        let before = stack.count;
-                        let rest = p.inv.add(stack.clone());
-                        let taken = before - rest.count;
-                        if taken == 0 {
+                        let rest = p.add_item(stack.clone());
+                        if !rest.is_empty() {
+                            // (Nobody hears of a part being taken.)
+                            if rest.count < stack.count {
+                                *stack = rest;
+                                events.push(Event::EntityChanged(e.snapshot(eid)));
+                            }
                             continue;
                         }
                         if let Some(t) = thrower {
                             thrown.push((p.snap.id, t, stack.clone()));
                         }
-                        p.stat_later(super::stats::Stat::item(super::stats::PICKED_UP, stack.id), taken as i32);
-                        events.push(Event::TakeItem { collector: p.snap.id, item: eid, count: taken, orb: None });
-                        if rest.is_empty() {
-                            removed.push(eid);
-                        } else {
-                            *stack = rest;
-                            events.push(Event::EntityChanged(e.snapshot(eid)));
-                        }
+                        p.stat_later(super::stats::Stat::item(super::stats::PICKED_UP, stack.id), stack.count as i32);
+                        events.push(Event::TakeItem { collector: p.snap.id, item: eid, count: stack.count, orb: None });
+                        removed.push(eid);
                     }
                     Body::Falling(_) | Body::Tnt(_) => {}
                     Body::Xp { value, count } => {

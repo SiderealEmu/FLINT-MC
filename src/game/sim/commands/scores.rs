@@ -56,7 +56,7 @@ impl Sim {
     }
 
     /// `[Display name]` in the team colour, inserting and showing the team's name.
-    fn team_text(t: &Team) -> Text {
+    pub(super) fn team_text(t: &Team) -> Text {
         let inner = t.display.clone().insertion(&t.name).hover(Text::plain(t.name.clone()));
         let out = Text::tr("chat.square_brackets", vec![inner]);
         if t.color < 16 {

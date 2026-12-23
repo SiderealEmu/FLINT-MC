@@ -192,6 +192,7 @@ impl Sim {
         let Some(p) = self.players.get_mut(&id) else { return false };
         let (yaw, pitch, vel) = trip.arrive(at.yaw, at.pitch, p.melee.server_vel);
         p.melee.server_vel = vel;
+        let bedrock = p.snap.edition == Edition::Bedrock;
         let back = self.dim();
         if trip.dim != back {
             // `ServerPlayer.teleport` gets a sleeper up first.
@@ -200,7 +201,7 @@ impl Sim {
             let by = Pos { yaw: trip.yaw.angle(), pitch: trip.pitch.angle(), ..pos };
             self.change_dimension_by(id, trip.dim, pos, (by, trip.relative() & !7), false);
             self.watchers_along(id, trip);
-        } else if as_rider {
+        } else if as_rider && bedrock {
             // The vehicle's seat has them; their client moves with it.
             if let Some(p) = self.players.get_mut(&id) {
                 (p.snap.pos.x, p.snap.pos.y, p.snap.pos.z) = (trip.pos[0], trip.pos[1], trip.pos[2]);
@@ -209,6 +210,7 @@ impl Sim {
                 self.any_moved = true;
             }
         } else {
+            // (Riders too: what a Java client says of its mount is stale until it has heard of this.)
             self.wake_up(id);
             let d: [f64; 3] = std::array::from_fn(|a| if trip.near[a] { trip.pos[a] - at.pos[a] } else { trip.pos[a] });
             let by = Pos { x: d[0], y: d[1], z: d[2], yaw: trip.yaw.angle(), pitch: trip.pitch.angle(), on_ground: false };
