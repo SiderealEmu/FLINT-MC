@@ -12,6 +12,7 @@
 use super::execute::{Store, StoreTarget};
 use super::functions::{Body, Called, Commands, Line};
 use super::*;
+use rustc_hash::FxHashMap;
 use smallvec::{SmallVec, smallvec};
 use std::collections::VecDeque;
 
@@ -137,9 +138,16 @@ pub(in crate::game::sim) struct Chain {
     lists: Vec<Waiting>,
     /// Empty lists, used again and again.
     spare: Vec<Vec<Source>>,
+    /// The items, orbs, falling blocks and lit TNT that its commands took out of the world:
+    /// what they run as is still there for the commands that follow (`Sim::keep_gone`).
+    gone: FxHashMap<i32, (Dim, Entity)>,
 }
 
 impl Chain {
+    pub fn runs(&self) -> bool {
+        self.running
+    }
+
     /// The frame of a command or function that nothing called.
     fn top(&self) -> Arc<Frame> {
         let depth = if self.depth == 0 { 0 } else { self.depth + 1 };
@@ -182,7 +190,8 @@ const MAX_QUEUE: usize = 10_000_000;
 
 impl Line {
     pub fn new(text: &str, stages: Vec<Stage>) -> Line {
-        let run = runner(stages.last().map_or("", |s| s.command()));
+        let of_plugin = stages.last().is_some_and(|s| s.own.is_some());
+        let run = if of_plugin { Sim::cmd_of_plugin } else { runner(stages.last().map_or("", |s| s.command())) };
         Line { text: text.into(), stages: stages.into(), run }
     }
 }
@@ -227,8 +236,45 @@ impl Sim {
         c.new.clear();
         c.sums.clear();
         c.lists.clear();
+        if !c.gone.is_empty() {
+            c.gone = Default::default();
+        }
         (c.running, c.depth) = (false, 0);
         self.trace_end();
+    }
+
+    /// An item, orb, falling block or lit TNT was taken out of the world, maybe by a command
+    /// that ran as it. Vanilla's commands hold the entity itself, so those that come after in
+    /// the same function still find it, with its data, tags and place; nobody else does.
+    pub(in crate::game::sim) fn keep_gone(&mut self, id: i32, mut e: Entity) {
+        if self.cmd.chain.running {
+            e.listed.id = id;
+            self.cmd.chain.gone.insert(id, (self.dim(), e));
+        }
+    }
+
+    /// An item, orb, falling block or lit TNT of this level, or one that the running commands
+    /// took out of the world.
+    pub(in crate::game::sim) fn light_ent(&self, id: i32) -> Option<&Entity> {
+        self.entities.get(&id).or_else(|| self.light_gone(id))
+    }
+
+    pub(in crate::game::sim) fn light_ent_mut(&mut self, id: i32) -> Option<&mut Entity> {
+        if self.entities.contains_key(&id) { self.entities.get_mut(&id) } else { self.light_gone_mut(id) }
+    }
+
+    /// Only one that is out of the world.
+    pub(in crate::game::sim) fn light_gone(&self, id: i32) -> Option<&Entity> {
+        self.cmd.chain.gone.get(&id).map(|g| &g.1)
+    }
+
+    pub(in crate::game::sim) fn light_gone_mut(&mut self, id: i32) -> Option<&mut Entity> {
+        self.cmd.chain.gone.get_mut(&id).map(|g| &mut g.1)
+    }
+
+    /// The level it was in.
+    pub(in crate::game::sim) fn light_went_from(&self, id: i32) -> Option<Dim> {
+        self.cmd.chain.gone.get(&id).map(|g| g.0)
     }
 
     /// Run something in a chain of its own, also while another is running: for who needs to

@@ -1167,7 +1167,7 @@ impl Sim {
                 // In the entity's own level.
                 let id = *id;
                 self.in_ent_level(id, |s| {
-                    if s.mob(id).is_some() {
+                    if s.mobs.list.contains_key(&id) {
                         s.load_mob_nbt(id, &c);
                     } else {
                         s.load_entity_nbt(id, &c);
@@ -1202,9 +1202,7 @@ impl Sim {
         match target {
             DataTarget::Block([x, y, z]) => Text::tr("commands.data.block.modified", vec![t(x), t(y), t(z)]),
             DataTarget::Entity(id) => {
-                // (An item whose stack is nothing any more is gone at once.)
-                let name = self.display_name(*id);
-                Text::tr("commands.data.entity.modified", vec![if name == Text::empty() { Text::key("block.minecraft.air") } else { name }])
+                Text::tr("commands.data.entity.modified", vec![self.display_name(*id)])
             }
             DataTarget::Storage(id) => Text::tr("commands.data.storage.modified", vec![t(id)]),
         }

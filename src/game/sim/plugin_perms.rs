@@ -146,14 +146,6 @@ impl Sim {
         }
     }
 
-    /// The command tree a command is read with when a player typed it (None: vanilla's):
-    /// their own when their permissions give or take vanilla commands.
-    pub(super) fn own_command_tree(&mut self, src: &super::commands::Source) -> Option<std::sync::Arc<crate::command::tree::Tree>> {
-        let Origin::Player(id) = src.origin else { return None };
-        let uuid = self.players.get(&id)?.snap.uuid;
-        self.plugins.own_tree(uuid, src.level)
-    }
-
     /// Whether a command's source may use `@` selectors: from level 2, or as a player's
     /// permissions say (`minecraft.command.selector`).
     pub(super) fn may_select(&self, src: &super::commands::Source) -> bool {

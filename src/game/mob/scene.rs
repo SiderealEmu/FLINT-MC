@@ -186,7 +186,7 @@ impl Ent {
         self.has(Self::LIVING)
     }
     pub fn pushable(&self) -> bool {
-        self.has(Self::PUSHABLE) && self.alive() && !self.has(Self::SPECTATOR)
+        self.has(Self::PUSHABLE) && (self.alive() || always_pushable(self.ty)) && !self.has(Self::SPECTATOR)
     }
     pub fn eye(&self) -> [f64; 3] {
         [self.pos[0], self.pos[1] + self.eye_height, self.pos[2]]
@@ -261,6 +261,8 @@ pub struct Scene {
     raids: Vec<super::raid::RaidInfo>,
     /// The scoreboard's teams with rules for shoving or harming each other.
     teams: Teams,
+    /// Where entities tick (none: everywhere).
+    ticking: Option<Ticking>,
     /// The game time it is of.
     pub now: i64,
     /// The world's random sequences, which loot draws from.
@@ -269,6 +271,29 @@ pub struct Scene {
     changes: Changes,
     /// Since then its dropped items were all looked at anew.
     new_items: bool,
+}
+
+/// Horses and their like, and parrots, have an `isPushable` of their own, which asks neither
+/// whether they live nor whether they tick.
+pub fn always_pushable(ty: u16) -> bool {
+    use super::types_gen::id::*;
+    matches!(ty, HORSE | DONKEY | MULE | LLAMA | TRADER_LLAMA | SKELETON_HORSE | ZOMBIE_HORSE | CAMEL | CAMEL_HUSK | PARROT)
+}
+
+/// The chunks whose entities tick, land that is not there yet aside.
+#[derive(Clone, Default, PartialEq)]
+pub struct Ticking {
+    /// So many chunks around these.
+    pub dist: i32,
+    pub near: Vec<(i32, i32)>,
+    /// And these, which tickets hold.
+    pub held: rustc_hash::FxHashSet<(i32, i32)>,
+}
+
+impl Ticking {
+    fn at(&self, c: (i32, i32)) -> bool {
+        self.near.iter().any(|p| (p.0 - c.0).abs().max((p.1 - c.1).abs()) <= self.dist) || self.held.contains(&c)
+    }
 }
 
 /// What the scoreboard's teams say about who shoves and who harms whom.
@@ -449,6 +474,24 @@ impl Scene {
             self.changes.parts |= part::TEAMS;
         }
     }
+    /// `LivingEntity.isPushable`: those who stand where nothing ticks are left alone. (They would keep every shove,
+    /// and fly off with all of them when somebody comes near.) `from`: where the one who shoves is.
+    pub fn takes_shoves(&self, e: &Ent, from: [f64; 3]) -> bool {
+        let chunk = |p: [f64; 3]| ((p[0].floor() as i32) >> 4, (p[2].floor() as i32) >> 4);
+        if !e.pushable() || !e.living() || e.player || always_pushable(e.ty) || chunk(e.pos) == chunk(from) {
+            return e.pushable();
+        }
+        notes::part(part::TICKING);
+        self.ticking.as_ref().is_none_or(|t| t.at(chunk(e.pos)))
+    }
+
+    pub fn set_ticking(&mut self, now: Ticking) {
+        if self.ticking.as_ref() != Some(&now) {
+            self.ticking = Some(now);
+            self.changes.parts |= part::TICKING;
+        }
+    }
+
     pub fn set_open(&mut self, open: impl Iterator<Item = [i32; 3]> + Clone) {
         if !open.clone().eq(self.open.iter().copied()) {
             self.open.clear();

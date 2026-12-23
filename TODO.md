@@ -575,6 +575,10 @@ side ([guide](plugin-sdk/README.md)).
   the log when one of them slows the game down
 - [x] Plugins and their newer versions from inside the game: `/plugins get`, `updates`, `update` and
   `back`, from releases on GitHub or any web site, only when somebody asks (API 0.86)
+- [x] Plugins' commands with parts (numbers, players, places, items, lists of names of their own): shown,
+  completed and checked on both editions, and used like the game's own in functions, command blocks
+  and behind `/execute` (API 0.87); `/plugins`, `/perm` and plugins' items and blocks in the game's
+  commands are completed too
 - [x] Plugins that let shots fly on through somebody, or keep a target or a bell from minding them
 - [x] Player events: login, join, quit, chat, commands, movement, sneaking, damage, death,
   respawn, game mode and dimension changes
@@ -681,7 +685,8 @@ side ([guide](plugin-sdk/README.md)).
   (API 0.77). Tested with scripted clients.
 - [x] Names of what plugins add, texts of their own and the game's names of things in each player's
   language, on both editions (API 0.78). Tested with scripted clients.
-- [ ] What the server says in the chat (deaths, commands) in each Bedrock player's language
+- [x] What the server says (command answers, deaths, kicks, titles, scoreboards, boss bars, names of
+  things and mobs) in each Bedrock player's language. Tested with scripted clients.
 - [x] Plugins that break many blocks for a player (a whole tree) so that other plugins are asked
   about each, mobs from spawners that stay known as such after their chunk was put away, and the
   boxes of any block (API 0.58). Tested with scripted clients.

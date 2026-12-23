@@ -1078,6 +1078,7 @@ impl Sim {
             (old.vehicle, old.passengers.clone(), old.controller, old.controlled_by_mob, old.boarding_cooldown);
         mob::decor::carry_over(old, &mut m);
         mob::kinds::carry_over(old, &mut m);
+        m.removed = old.removed;
         m.fitted = old.fitted;
         if m.fitted != [0.0; 2] {
             m.refit(&Region::new(&self.world));
@@ -1094,7 +1095,12 @@ impl Sim {
         } else if let Some(old) = self.mobs.list.remove(&id) {
             mob::save::carry_on(*old, &mut m);
         }
+        let removed = m.removed;
         self.mobs.list.insert(id, Box::new(m));
+        if removed {
+            // Killed just now: only the commands that go on as it still see it.
+            return true;
+        }
         self.raider_entered(id);
         if inert {
             self.resolve_display_text(id);
@@ -1911,6 +1917,7 @@ impl Sim {
                 Action::Fight(ev) => self.fight_event(ev),
                 Action::Mount { passenger, vehicle, force } => self.mount(passenger, vehicle, force),
                 Action::Dismount { id } => self.stop_riding(id),
+                Action::Unseat { id } => self.remove_vehicle(id),
                 Action::Tamed { id, player } => {
                     self.adv_entity(player, super::commands::triggers::kind::TAME_ANIMAL, id);
                     self.plugin_tame(player, id);
@@ -1929,7 +1936,7 @@ impl Sim {
                         }
                     }
                 }
-                Action::Eject { vehicle } => self.eject_passengers(vehicle),
+                Action::Eject { vehicle, at } => self.eject_at(vehicle, at),
                 Action::Spill { pos, mut items, loot } => {
                     if let Some((table, seed)) = loot {
                         self.fill_loot(&mut items, &table, seed, pos, None);

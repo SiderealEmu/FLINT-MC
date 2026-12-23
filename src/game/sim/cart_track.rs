@@ -123,7 +123,7 @@ impl Run<'_, '_> {
                 m.old_yaw = m.yaw;
                 if r.kind == RailKind::Activator {
                     self.with_cx(|m, cx| with_cart(m, |m, c| mc::activate(m, c, cx, r.powered)));
-                    self.eject_now();
+                    self.act_now();
                 }
                 let m = self.m();
                 let v = with_cart(m, |m, c| ct::track_speed(m, c, view, ct::horizontal(initial), &mut it, p, r, intent, rule)).unwrap_or(initial);
@@ -147,25 +147,29 @@ impl Run<'_, '_> {
                     motion::block_effects(m, cx);
                     motion::block_effects(m, cx);
                 });
+                self.act_now();
             }
             it.first = false;
         }
     }
 
-    /// An activator rail shook the riders out: they get off where the cart is now, before it
-    /// rolls on.
-    fn eject_now(&mut self) {
-        let m = self.m.take().expect("the cart");
-        let id = m.id;
-        let before = self.out.len();
-        self.out.retain(|a| !matches!(a, Action::Eject { vehicle } if *vehicle == id));
-        if self.out.len() == before {
-            self.m = Some(m);
+    /// What the cart just did to its riders or to the rail under it happens before it rolls on: they get
+    /// off where it is now, and a detector rail powers the rail it comes to next.
+    fn act_now(&mut self) {
+        let mut now = Vec::new();
+        for a in std::mem::take(self.out) {
+            if matches!(a, Action::Eject { .. } | Action::Touch { .. }) { now.push(a) } else { self.out.push(a) }
+        }
+        if now.is_empty() {
             return;
         }
+        let m = self.m.take().expect("the cart");
+        let id = m.id;
         self.sim.mobs.list.insert(id, m);
-        self.sim.eject_passengers(id);
+        self.sim.run_mob_actions(self.env, self.region, now);
         self.m = self.sim.mobs.list.remove(&id);
+        // (What was seen of the rails is from before.)
+        self.region.forget();
     }
 
     /// `stepAlongTrack`: toward the rail's far end, as far as the speed left goes.

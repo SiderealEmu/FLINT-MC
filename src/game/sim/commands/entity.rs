@@ -82,11 +82,8 @@ impl Sim {
             (p.dig, p.late_dig) = (None, None);
         }
         let (uuid, bedrock) = (p.snap.uuid, p.snap.edition == crate::game::Edition::Bedrock);
-        p.send(Event::GameMode(g));
-        if lands {
-            p.flying = false;
-            p.send_flight();
-        }
+        p.flying &= !lands;
+        p.send(Event::GameMode { mode: g, lands });
         if g == 3 {
             self.drop_shoulder_parrots(id);
             // (An open screen stays; spectators may look but not touch.)
@@ -554,9 +551,11 @@ impl Sim {
                 self.hurt(id, f32::MAX, DamageKind::Kill, None, 0.0);
             } else if self.mob(id).is_some() {
                 self.hurt_mob(id, f32::MAX, DamageKind::Kill, None);
+                self.scores_killed(id);
             } else if let Some(e) = self.remove_light(id) {
                 self.game_event(GameEvent::EntityDie, e.pos, GameCtx::by(id));
                 gone[self.dim().index()].push(id);
+                self.keep_gone(id, e);
             }
             tr.track(id, 1);
         }

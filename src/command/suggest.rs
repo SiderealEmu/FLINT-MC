@@ -362,7 +362,16 @@ pub fn argument(b: &mut Builder, parser: &Parser) -> bool {
             b.ids(registry("slot_source"));
         }
         Parser::Dimension | Parser::Entity { .. } | Parser::GameProfile | Parser::ScoreHolder { .. } | Parser::Objective | Parser::Team | Parser::Function => return false,
-        // Written-out data, items, blocks and particles: clients complete those themselves.
+        // Clients complete the game's items and blocks by themselves.
+        Parser::ItemStack | Parser::ItemPredicate => {
+            for i in crate::plugin::content::get().into_iter().flat_map(|c| &c.items) {
+                if id_matches(&b.lower, &i.id) {
+                    b.tip(i.id.clone(), Some(Text::plain(i.display.clone())));
+                }
+            }
+        }
+        Parser::BlockState | Parser::BlockPredicate => b.ids(crate::plugin::content::get().into_iter().flat_map(|c| &c.blocks).map(|x| &x.id)),
+        // Written-out data and particles too.
         _ => {}
     }
     true

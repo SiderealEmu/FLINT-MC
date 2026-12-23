@@ -48,7 +48,7 @@ impl Ent {
     /// An item, an orb, a falling block or lit TNT.
     fn of_light(id: i32, e: &Entity) -> Ent {
         let size = e.size();
-        Ent { id, uuid: e.uuid, ty: e.type_id(), kind: e.type_id(), pos: e.pos, rot: e.rot, width: size, height: size, eye: size * 0.85, alive: true }
+        Ent { id, uuid: e.uuid, ty: e.type_id(), kind: e.type_id(), pos: e.pos, rot: e.rot, width: size, height: size, eye: e.eye_height(), alive: true }
     }
 }
 
@@ -119,7 +119,7 @@ impl Sim {
         if let Some(m) = self.mobs.list.get(&id) {
             return Some(Ent::of_mob(id, m));
         }
-        self.entities.get(&id).map(|e| Ent::of_light(id, e))
+        self.light_ent(id).map(|e| Ent::of_light(id, e))
     }
 
     /// `ent` for an entity in any level (selectors may name entities in other levels, and a
@@ -251,7 +251,7 @@ impl Sim {
         }
         match self.players.get(&id) {
             Some(p) => player_tags(p).map(str::to_string).collect::<Vec<_>>().into(),
-            None => Cow::Borrowed(self.entities.get(&id).and_then(|e| e.more.as_ref()).map_or(&[], |m| &m.tags)),
+            None => Cow::Borrowed(self.light_ent(id).and_then(|e| e.more.as_ref()).map_or(&[], |m| &m.tags)),
         }
     }
 
@@ -287,7 +287,7 @@ impl Sim {
                 crate::nbt::java_set_order(&mut tags);
                 p.extra.insert("Tags", Tag::List(8, tags.into_iter().map(Tag::String).collect()));
             }
-        } else if let Some(e) = self.entities.get_mut(&id)
+        } else if let Some(e) = self.light_ent_mut(id)
             && !(tags.is_empty() && e.more.is_none())
         {
             e.more_mut().tags = tags.into();
@@ -382,7 +382,7 @@ impl Sim {
     /// An entity as selectors look at it.
     fn seen(&self, id: i32) -> Option<Seen<'_>> {
         let player = self.players.get(&id).map(Seen::Player);
-        player.or_else(|| self.mobs.list.get(&id).map(|m| Seen::Mob(m))).or_else(|| self.entities.get(&id).map(Seen::Light))
+        player.or_else(|| self.mobs.list.get(&id).map(|m| Seen::Mob(m))).or_else(|| self.light_ent(id).map(Seen::Light))
     }
 
     /// What is the same for every entity a selector is held against.

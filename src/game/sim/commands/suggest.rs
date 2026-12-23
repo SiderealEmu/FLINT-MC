@@ -50,7 +50,7 @@ impl Sim {
     /// `CommandDispatcher.getCompletionSuggestions` at the end of `line`: the character the
     /// completions begin at, and the completions.
     pub(in crate::game::sim) fn suggestions(&mut self, src: &Source, line: &str) -> Answer {
-        let own = self.own_command_tree(src);
+        let own = self.reading_tree(src);
         let tree = own.as_deref().unwrap_or_else(|| tree());
         let ctx = ParseCtx::new(src.level).with_selectors(self.may_select(src));
         let at = dispatch::spot(tree, line, &ctx);
@@ -59,12 +59,13 @@ impl Sim {
         let mut all = Vec::new();
         for &child in &tree.node(at.parent).children {
             let node = tree.node(child);
-            if node.level > src.level {
+            if node.level > src.level || node.hidden {
                 continue;
             }
             let mut b = Builder::new(&input, at.start.min(input.len()));
             match &node.kind {
                 Kind::Literal => complete::literal(&mut b, &node.name),
+                Kind::Argument(parser) if node.suggest == Some(Suggest::Plugin) => self.suggest_of_plugin(&mut b, &at.stage, src, &input, at.start, parser),
                 Kind::Argument(parser) => {
                     if !self.suggest_own(&mut b, &args, src, &node.name, parser, node.suggest.as_ref()) && !complete::argument(&mut b, parser) {
                         self.suggest_known(&mut b, src, parser);
@@ -99,6 +100,11 @@ impl Sim {
         match how {
             None => return false,
             Some(Suggest::Literal(words)) => b.words(words),
+            Some(Suggest::Names(list)) => {
+                self.plugins.list_names();
+                b.words(self.plugins.names.get(*list).into_iter().flat_map(|l| l.iter()));
+            }
+            Some(Suggest::Plugin) => {}
             Some(Suggest::SummonableEntities) => {
                 let games = crate::game::mob::types_gen::TYPES.iter().filter(|t| t.has(crate::game::mob::MobType::SUMMON)).map(|t| format!("minecraft:{}", t.name));
                 b.named_ids(games.chain(crate::plugin::content::get().into_iter().flat_map(|c| c.mobs()).map(|m| m.id.clone())), "entity");
@@ -181,14 +187,15 @@ impl Sim {
 
     /// The names of this world a Bedrock client completes commands with (Java clients ask). With
     /// `known`, what it was told before: lists that only change with the data packs stay.
-    pub(super) fn command_lists(&mut self, id: i32, known: Option<&Lists>) -> Option<Arc<Lists>> {
+    pub(in crate::game::sim) fn command_lists(&mut self, id: i32, known: Option<&Lists>) -> Option<Arc<Lists>> {
         let p = self.players.get(&id).filter(|p| p.snap.edition == Edition::Bedrock)?;
         let (uuid, name, clock) = (p.snap.uuid, p.snap.name.clone(), crate::world::dimtype::get(p.snap.dim).clock);
         let level = self.cmd.admin.level(uuid, &name);
         let everything = level > 0 || self.plugins.own_tree(uuid, level).is_some();
         let me = self.score_name(id);
+        self.plugins.list_names();
         let (c, scores) = (&self.cmd, &self.cmd.scores);
-        let mut lists = Lists::default();
+        let mut lists = Lists::with_own(self.plugins.names.clone());
         for list in Live::ALL {
             if let Some(known) = known.filter(|_| list.of_packs()) {
                 lists.set(list, known.get(list).clone());
@@ -222,6 +229,7 @@ impl Sim {
                 Live::Dimensions => Dim::all().map(|d| d.key().to_string()).collect(),
                 Live::Functions => c.fns.names().map(String::from).chain(c.fns.tag_names().map(|t| format!("#{t}"))).collect(),
                 Live::Templates => crate::world::worldgen::structure::template::ids(),
+                Live::Own(_) => Vec::new(),
             };
             names.sort_unstable();
             names.dedup();
@@ -287,6 +295,6 @@ impl Sim {
 }
 
 /// `StringArgumentType.escapeIfRequired`.
-fn quoted(s: &str) -> String {
+pub(in crate::game::sim) fn quoted(s: &str) -> String {
     if s.chars().all(crate::command::reader::Reader::is_unquoted) { s.to_string() } else { format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\"")) }
 }

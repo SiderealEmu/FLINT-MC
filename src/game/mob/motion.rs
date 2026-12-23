@@ -398,6 +398,11 @@ pub fn contains_liquid(v: &dyn BlockView, b: &Aabb) -> bool {
 /// `CollisionGetter.findSupportingBlock`: the block whose collision box meets `area`
 /// closest to the entity `who` at `pos`.
 pub fn find_support(v: &dyn BlockView, who: &Who, pos: [f64; 3], area: &Aabb) -> Option<[i32; 3]> {
+    find_support_but(v, who, pos, area, [None; 2])
+}
+
+/// `find_support` for one that passes through the blocks `skips`.
+fn find_support_but(v: &dyn BlockView, who: &Who, pos: [f64; 3], area: &Aabb, skips: [Option<[i32; 3]>; 2]) -> Option<[i32; 3]> {
     let (x0, x1) = (area.min[0].floor() as i32, area.max[0].ceil() as i32);
     let (y0, y1) = ((area.min[1].floor() as i32) - 1, area.max[1].ceil() as i32);
     let (z0, z1) = (area.min[2].floor() as i32, area.max[2].ceil() as i32);
@@ -418,7 +423,7 @@ pub fn find_support(v: &dyn BlockView, who: &Who, pos: [f64; 3], area: &Aabb) ->
                     };
                     bb.intersects(area)
                 });
-                if !hit {
+                if !hit || skips.contains(&Some([x, y, z])) {
                     continue;
                 }
                 closer([x, y, z]);
@@ -438,11 +443,16 @@ fn check_support(m: &mut Mob, v: &dyn BlockView, mv: Option<[f64; 3]>) {
     if m.on_ground {
         let bb = m.bb();
         let test = Aabb { min: [bb.min[0], bb.min[1] - 1.0e-6, bb.min[2]], max: [bb.max[0], bb.min[1], bb.max[2]] };
-        let mut s = find_support(v, &Who::mob(m), m.pos, &test);
+        // (An experiment cart passes through the block under its rail: another one holds it.)
+        let skips = match &m.kind {
+            super::kinds::Kind::Minecart(c) if c.experimental => super::vehicle::cart_track::collision_skips(m, v),
+            _ => [None; 2],
+        };
+        let mut s = find_support_but(v, &Who::mob(m), m.pos, &test, skips);
         if s.is_some() || m.on_ground_no_blocks {
             m.support = s;
         } else if let Some(mv) = mv {
-            s = find_support(v, &Who::mob(m), m.pos, &moved(&test, [-mv[0], 0.0, -mv[2]]));
+            s = find_support_but(v, &Who::mob(m), m.pos, &moved(&test, [-mv[0], 0.0, -mv[2]]), skips);
             m.support = s;
         }
         m.on_ground_no_blocks = s.is_none();
@@ -2104,7 +2114,7 @@ fn push_entities(m: &mut Mob, cx: &mut Cx) {
     let scene = cx.scene;
     let team = if scene.teams().rules.is_empty() { None } else { scene.team_of(m) };
     for e in scene.bumped(&bb, m.id) {
-        if !e.pushable() || climbing(e, e.pos, cx.view) || !scene.teams().may_push(&team, &e.team) {
+        if !scene.takes_shoves(e, m.pos) || climbing(e, e.pos, cx.view) || !scene.teams().may_push(&team, &e.team) {
             continue;
         }
         count += 1;
@@ -2159,7 +2169,7 @@ pub fn climbing(e: &super::scene::Ent, at: [f64; 3], v: &dyn BlockView) -> bool 
 
 /// `LivingEntity.isPushable`.
 pub fn pushable(m: &Mob, cx: &Cx) -> bool {
-    m.alive() && m.b.pushable(m) && (m.ty == super::types_gen::id::PARROT || !on_climbable(m, cx.view))
+    (m.alive() || super::scene::always_pushable(m.ty)) && m.b.pushable(m) && (m.ty == super::types_gen::id::PARROT || !on_climbable(m, cx.view))
 }
 
 /// Mobs that burn in daylight (`Mob.burnUndead`).

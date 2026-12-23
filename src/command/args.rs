@@ -305,6 +305,14 @@ pub fn parse(p: &Parser, r: &mut Reader, ctx: &ParseCtx) -> CResult<Arg> {
             Arg::Double(v)
         }
         Parser::Word => Arg::Str(r.read_unquoted()),
+        Parser::Choice(words) => {
+            let start = r.pos;
+            let word = r.read_unquoted();
+            if !words.contains(&word) {
+                return Err(CmdError::key("command.unknown.argument").at_pos(r, start));
+            }
+            Arg::Str(word)
+        }
         Parser::QuotedString => Arg::Str(r.read_string()?),
         Parser::Greedy => {
             let s = r.remaining();
@@ -1320,7 +1328,9 @@ pub fn nbt_path(r: &mut Reader) -> CResult<NbtPath> {
             '[' => {
                 r.skip();
                 if !r.can_read() {
-                    return Err(CmdError::key("arguments.nbtpath.node.invalid").at(r));
+                    // Vanilla looks past the end here, and Java's own words are the answer.
+                    let n = r.s.len();
+                    return Err(CmdError::new(Text::plain(format!("Could not parse command: Index {n} out of bounds for length {n}"))).at(r));
                 }
                 match r.peek() {
                     '{' => {

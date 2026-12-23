@@ -245,6 +245,18 @@ fn portal_built_in_empty_space() {
     assert_eq!(t.bs([600, 70, -1]), ids::AIR);
 }
 
+/// Where nobody holds the land yet, the first column looked at in each chunk seems to be empty (`Level.getHeight`): on
+/// flat land the new portal stands one block further east than where somebody is near.
+#[test]
+fn a_portal_far_from_everybody_stands_one_further() {
+    let mut t = sim("portal-far");
+    let (_id, _rx) = join(&mut t, [0.5, -60.0, 0.5]);
+    t.run_tick();
+    t.enter(Dim::Overworld);
+    assert_eq!(t.create_portal(Dim::Overworld, [24, 0, 4], false).unwrap().min, [24, -60, 4]);
+    assert_eq!(t.create_portal(Dim::Overworld, [5004, 0, 4], false).unwrap().min, [5005, -60, 4]);
+}
+
 #[test]
 fn portal_search_and_index() {
     let mut t = sim("portal-search");

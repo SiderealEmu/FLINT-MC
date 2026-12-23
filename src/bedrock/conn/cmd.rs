@@ -868,7 +868,7 @@ const CONTAINER_JIGSAW_EDITOR: u8 = 32;
 pub(in crate::bedrock) fn command_block_actor(pos: [i32; 3], state: u16, data: &Compound) -> Compound {
     let r = crate::data::blocks::registry();
     let flag = |k: &str, default: bool| Tag::Byte(data.bool(k).unwrap_or(default) as i8);
-    let plain = |k: &str| Tag::String(data.get(k).map(|t| Text(t.clone()).to_plain()).unwrap_or_default());
+    let plain = |k: &str| Tag::String(data.get(k).map(|t| Text(t.clone()).to_bedrock_plain()).unwrap_or_default());
     let mode = match r.block_of(state).name {
         "repeating_command_block" => 1,
         "chain_command_block" => 2,

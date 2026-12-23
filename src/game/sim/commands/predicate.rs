@@ -505,7 +505,7 @@ impl Sim {
             EPart::Flags(flags) => flags.iter().all(|(f, want)| self.flag_is(e.id, *f, *want)),
             EPart::Equipment(slots) => living && slots.iter().all(|(n, ip)| self.item_pred_matches(ip, &self.entity_slot(e.id, *n).unwrap_or_default())),
             EPart::Periodic(n) => {
-                let age = player.map(|p| p.age).or(mob.map(|m| m.age)).or_else(|| self.entities.get(&e.id).map(|x| x.ticks)).unwrap_or(0);
+                let age = player.map(|p| p.age).or(mob.map(|m| m.age)).or_else(|| self.light_ent(e.id).map(|x| x.ticks)).unwrap_or(0);
                 age % *n as u32 == 0
             }
             EPart::Vehicle(p) => other(self.vehicle_of(e.id), p),

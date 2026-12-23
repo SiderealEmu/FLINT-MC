@@ -624,11 +624,16 @@ impl Sim {
         let max_placeable = (d.max_y() - 1).min(min_y + d.logical_height() - 1);
         let mut full: Option<(i64, P)> = None;
         let mut partial: Option<(i64, P)> = None;
+        // `Level.getHeight` says the bottom of the world where no chunk is loaded, and only the look at the block
+        // there loads it. So the first column asked for in each such chunk is passed over: far from everybody
+        // the new portal never stands right where one would expect it.
+        let mut read = rustc_hash::FxHashSet::default();
         for col in spiral(origin, 16, [1, 0, 0], [0, 0, 1]) {
-            let height = max_placeable.min(self.motion_blocking_height(col[0], col[2]));
             if !self.border_contains(d, col) || !self.border_contains(d, add(col, dir)) {
                 continue;
             }
+            let chunk = ChunkPos::of_block(col[0], col[2]);
+            let height = if !read.insert(chunk) || self.chunk_held(chunk) { max_placeable.min(self.motion_blocking_height(col[0], col[2])) } else { min_y };
             let mut y = height;
             while y >= min_y {
                 if self.portal_can_replace([col[0], y, col[2]]) {
