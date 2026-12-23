@@ -229,7 +229,7 @@ mod tests {
         assert_eq!((s.players[&p].gamemode, s.s.difficulty, s.cmd.admin.settings.difficulty_locked, s.rules.bool("advance_time")), (mode, difficulty, false, true));
         s.warn_of_low_disk();
         // (What a newcomer is told anyway may come now.)
-        let heard: Vec<_> = drain(&mut rx).into_iter().filter(|e| matches!(&**e, Event::Cmd(_) | Event::Message { .. } | Event::GameMode(_))).collect();
+        let heard: Vec<_> = drain(&mut rx).into_iter().filter(|e| matches!(&**e, Event::Cmd(_) | Event::Message { .. } | Event::GameMode { .. })).collect();
         assert!(heard.is_empty(), "{heard:?}");
         make_op(&mut s, p);
         s.warn_of_low_disk();

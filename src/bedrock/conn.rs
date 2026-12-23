@@ -3551,7 +3551,7 @@ impl Conn {
                 });
             }
             Event::Velocity(v) => self.velocity_event(self.id, *v),
-            Event::GameMode(gm) => self.game_mode_event(*gm),
+            Event::GameMode { mode, .. } => self.game_mode_event(*mode),
             Event::Flight(f) => self.flight_event(*f),
             Event::ListName(p) => self.rename_listed(p),
             // Bedrock sorts its player list itself.

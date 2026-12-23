@@ -772,7 +772,8 @@ pub enum Event {
     /// Where the server has the vehicle the player steers (its client moved it somewhere
     /// it cannot be): Java `MOVE_VEHICLE`.
     VehicleMove { id: i32, pos: [f64; 3], yaw: f32, pitch: f32 },
-    GameMode(u8),
+    /// `lands`: who flew just above the ground stands on it with that.
+    GameMode { mode: u8, lands: bool },
     Experience { progress: f32, level: i32, total: i32 },
     /// Eating or drinking finished: what was consumed, and whether it was a drink.
     UseFinished { stack: ItemStack, drink: bool },
