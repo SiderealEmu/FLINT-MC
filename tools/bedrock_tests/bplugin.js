@@ -23,7 +23,8 @@
 // as Bedrock forms and their answers reach the plugin, one form at a time; a boss bar
 // and a sidebar show, change and go away. Its item menu opens as a chest that only this
 // player is shown (above the head, with the menu's title), once the client has answered
-// the latency probe sent with it or after a second without an answer; a request to take
+// the latency probe sent with it or after a second without an answer, and again when the
+// game refuses it because the chat is still up (forms too); a request to take
 // an item is refused and told to the plugin as a click; closing the menu shows the
 // world's own block again.
 // With the bank plugin (plugin-sdk/examples/bank) too, it checks that a plugin's database
@@ -464,6 +465,16 @@ async function menus(c, run) {
   f = await open('/leave-kit')
   const no = await answer(f.id, null)
   check('closing a question means no', short(no) === short(['You keep your kit']), short(no))
+
+  // A game with another screen up (the chat just after a command) is busy: that is no answer.
+  f = await open('/leave-kit')
+  c.got.modal_form_request = []; c.got.text = []
+  c.queue('modal_form_response', { form_id: f.id, has_response_data: false, has_cancel_reason: true, cancel_reason: 'busy' })
+  await sleep(700)
+  const asked = c.got.modal_form_request || []
+  const quiet = !(c.got.text || []).length
+  const after = await answer(f.id, null)
+  check('a form the game was too busy for is shown again', asked.length === 1 && asked[0].form_id === f.id && quiet && short(after) === short(['You keep your kit']), short(asked) + ' ' + short(after))
 
   // Fields to fill in.
   f = await open('/profile')
@@ -2154,6 +2165,36 @@ async function shop(c, run) {
   // It was only slow: the answers come after all.
   c.mute = false
   for (const p of c.owed.splice(0)) c.queue('network_stack_latency', { timestamp: p.timestamp, needs_response: 0 })
+
+  // A game that still has its chat up refuses the screen, with a close for no window.
+  const refuse = () => c.queue('container_close', { window_id: -1, window_type: 'none', server: false })
+  await sleep(300)
+  clear(); c.got.text = []
+  await run('/shop', 100)
+  for (let i = 0; i < 20 && !(c.got.container_open || []).length; i++) await sleep(50)
+  refuse()
+  for (let i = 0; i < 20 && c.got.container_open.length < 2; i++) await sleep(50)
+  refuse()
+  await sleep(800)
+  const opens = c.got.container_open || []
+  const last = opens[2] || {}
+  const full = (c.got.inventory_content || []).filter(p => p.window_id === last.window_id && p.input.length === 27).length
+  check('a menu the game refuses while the chat is up is shown again, and the plugin hears nothing of it', opens.length === 3 && new Set(opens.map(o => o.window_id)).size === 1 && full === 3
+    && !(c.got.container_close || []).length && !(c.got.text || []).some(t => t.message.includes('Come again')), opens.length + ' ' + full + ' ' + short(c.got.container_close) + ' ' + short(c.got.text))
+
+  // A menu in place of a menu: the game takes the new one when it has answered the close of
+  // the old one, and that answer does not close the new one.
+  clear()
+  await run('/shop 6', 200)
+  const before = (c.got.container_open || []).length
+  c.queue('container_close', { window_id: last.window_id, window_type: 'container', server: false })
+  await sleep(300)
+  const next = (c.got.container_open || [])[0] || {}
+  r = await request([{ type_id: 'take', legacy_type_id: 0, count: 1, source: slot('container', 11, 0), destination: slot('cursor', 0, 0) }])
+  check('a menu in place of another waits for the game to be done with the first', before === 0 && next.window_id !== undefined && next.window_id !== last.window_id && !(c.got.container_close || []).some(p => p.window_id === next.window_id),
+    before + ' ' + short(next) + ' ' + short(c.got.container_close))
+  c.queue('container_close', { window_id: next.window_id, window_type: 'container', server: false })
+  await sleep(300)
 }
 
 // Item menus to put things into: a backpack, a workbench, a box whose items are the plugin's.
