@@ -4,6 +4,7 @@ pub mod aquifer;
 #[cfg(test)]
 mod bench;
 pub mod biome;
+mod bound;
 pub mod carver;
 pub mod df;
 pub mod far;

@@ -173,6 +173,10 @@ impl FieldSampler for Beardifier {
         }
     }
 
+    fn max_y(&self) -> i32 {
+        self.affected.max_y
+    }
+
     fn sample_value(&self, x: i32, y: i32, z: i32) -> f32 {
         if self.affected.is_inside(crate::world::worldgen::feature::level::P::new(x, y, z)) { self.value(x, y, z) } else { 0.0 }
     }

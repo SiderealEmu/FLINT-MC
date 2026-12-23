@@ -1,0 +1,221 @@
+//! Where a chunk's sky begins, before any of its noise is sampled.
+//!
+//! Most of a chunk's height is open sky, and working out its density there costs as much as
+//! underground. So the density formula is first run on intervals instead of numbers, for
+//! everything from some height to the top at once: what depends on x and z alone (offset,
+//! factor, jaggedness: the shape of the land) is exact, each 3D noise is anything it could be.
+//! If the density can't be positive however the noises turn out, nothing solid is there. The
+//! lowest such height is found by halving, and nothing is sampled above it.
+
+use super::interval::{INFINITE, Interval};
+use super::sampler::{self, Axis, Ctx, Sampler, squeeze};
+use super::upscale::{self, Mode};
+use super::volume::Volume;
+
+/// Heights are looked at in steps of this (the overworld's noise cells).
+const STEP: i32 = 8;
+/// How far below zero the highest possible density has to be. Far more than the rounding of
+/// the few operations between a noise and the result.
+const MARGIN: f32 = 1e-3;
+
+/// The blocks a bound is for: all with a height from `y0` to `y1`, in each column of `grid`
+/// by itself (`columns`), or in the whole of its area together.
+struct Over {
+    grid: Volume,
+    columns: bool,
+    y0: i32,
+    y1: i32,
+}
+
+/// How many layers of `vol`, from its bottom, may hold a density above zero.
+pub fn layers_below_sky(density: &Sampler, ctx: &mut Ctx, vol: &Volume) -> i32 {
+    if vol.step_y != 1 {
+        return vol.size_y;
+    }
+    let (mut lo, mut hi) = (0, vol.size_y.div_euclid(STEP) + 1); // in steps; nothing is known of `hi`
+    let steps = hi;
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        let from = mid * STEP;
+        let empty = from >= vol.size_y || {
+            let mut b = [INFINITE];
+            bound(density, ctx, &Over { grid: *vol, columns: false, y0: vol.block_y(from), y1: vol.max_y() }, &mut b);
+            b[0].max < -MARGIN
+        };
+        if empty { hi = mid } else { lo = mid + 1 }
+    }
+    if lo >= steps { vol.size_y } else { (lo * STEP).min(vol.size_y) }
+}
+
+/// What `s` can be for each column of `over`. What is not worked out here may be anything.
+fn bound(s: &Sampler, ctx: &mut Ctx, over: &Over, out: &mut [Interval]) {
+    use Sampler::*;
+    macro_rules! each {
+        ($input:expr, |$v:ident| $e:expr) => {{
+            bound($input, ctx, over, out);
+            for o in out.iter_mut() {
+                let $v = *o;
+                *o = $e;
+            }
+        }};
+    }
+    macro_rules! both {
+        ($l:expr, $r:expr, |$a:ident, $b:ident| $e:expr) => {{
+            bound($l, ctx, over, out);
+            let mut right = vec![INFINITE; out.len()];
+            bound($r, ctx, over, &mut right);
+            for (o, $b) in out.iter_mut().zip(right) {
+                let $a = *o;
+                *o = $e;
+            }
+        }};
+    }
+    let c = Interval::exact;
+    match s {
+        Const(v) => out.fill(c(*v)),
+        Noise { n, .. } => out.fill(n.bound()),
+        NoiseXz { n, .. } | NoiseXyz { n, .. } if !over.columns => out.fill(n.bound()),
+        // The same at every height, so this is the exact value (and the chunk's caches keep it).
+        SliceY(..) if over.columns => {
+            let mut v = ctx.acquire(out.len());
+            s.sample_volume(ctx, &mut v, &over.grid);
+            for (o, v) in out.iter_mut().zip(&v) {
+                *o = if v.is_nan() { INFINITE } else { c(*v) };
+            }
+            ctx.release(v);
+        }
+        // Of one column, for all of them.
+        SliceXz(i, x, z) => {
+            let grid = Volume::stepped(1, 1, 1, *x, 0, *z, over.grid.step_x, over.grid.step_y, over.grid.step_z);
+            let mut v = [INFINITE];
+            bound(i, ctx, &Over { grid, columns: true, ..*over }, &mut v);
+            out.fill(v[0]);
+        }
+        Gradient { axis: Axis::Y, g: g @ sampler::Gradient::Clamped { .. }, from_value, factor } => {
+            out.fill(Interval::encapsulating2(g.compute(over.y0, *from_value, *factor), g.compute(over.y1, *from_value, *factor)));
+        }
+        Abs(i) => each!(i, |v| Interval::abs(v)),
+        Square(i) => each!(i, |v| Interval::square(v)),
+        Cube(i) => each!(i, |v| Interval::map_monotonic(v, |v| v * v * v)),
+        LeakyRelu(i, f) if *f >= 0.0 => each!(i, |v| Interval::map_monotonic(v, |v| if v > 0.0 { v } else { v * *f })),
+        Negate(i) => each!(i, |v| Interval::sub(c(0.0), v)),
+        Squeeze(i) => each!(i, |v| Interval::map_monotonic(v, squeeze)),
+        ConstAdd(i, k) => each!(i, |v| Interval::add(v, c(*k))),
+        ConstSub(k, i) => each!(i, |v| Interval::sub(c(*k), v)),
+        ConstMul(i, k) => each!(i, |v| Interval::mul(v, c(*k))),
+        ConstMin(i, k) => each!(i, |v| Interval::min(v, c(*k))),
+        ConstMax(i, k) => each!(i, |v| Interval::max(v, c(*k))),
+        Clamp(i, lo, hi) => each!(i, |v| Interval::clamp(v, *lo, *hi)),
+        Add(l, r) => both!(l, r, |a, b| Interval::add(a, b)),
+        Sub(l, r) => both!(l, r, |a, b| Interval::sub(a, b)),
+        Mul(l, r) => both!(l, r, |a, b| Interval::mul(a, b)),
+        Min(l, r, _) => both!(l, r, |a, b| Interval::min(a, b)),
+        Max(l, r, _) => both!(l, r, |a, b| Interval::max(a, b)),
+        Lerp(a, f, t) => {
+            let (mut from, mut to) = (vec![INFINITE; out.len()], vec![INFINITE; out.len()]);
+            bound(f, ctx, over, &mut from);
+            bound(t, ctx, over, &mut to);
+            bound(a, ctx, over, out);
+            for ((o, f), t) in out.iter_mut().zip(from).zip(to) {
+                *o = lerp(*o, f, t);
+            }
+        }
+        LerpConstFirst(a, k, t) => both!(a, t, |a, t| lerp(a, c(*k), t)),
+        LerpConstSecond(a, f, k) => both!(a, f, |a, f| lerp(a, f, c(*k))),
+        Select1 { below, above, .. } => both!(below, above, |a, b| Interval::encapsulating([a, b])),
+        Select { samplers, .. } => {
+            bound(&samplers[0], ctx, over, out);
+            let mut other = vec![INFINITE; out.len()];
+            for s in &samplers[1..] {
+                bound(s, ctx, over, &mut other);
+                for (o, other) in out.iter_mut().zip(&other) {
+                    *o = Interval::encapsulating([*o, *other]);
+                }
+            }
+        }
+        RangeChoiceConst { inside, outside, .. } => out.fill(Interval::encapsulating2(*inside, *outside)),
+        RangeChoice { input, min, max, inside, outside } => {
+            let mut v = vec![INFINITE; out.len()];
+            bound(input, ctx, over, &mut v);
+            let surely = |v: &Interval| v.min >= *min + MARGIN && v.max < *max - MARGIN;
+            bound(inside, ctx, over, out);
+            if !v.iter().all(surely) {
+                let mut other = vec![INFINITE; out.len()];
+                bound(outside, ctx, over, &mut other);
+                for ((o, other), v) in out.iter_mut().zip(other).zip(&v) {
+                    if !surely(v) {
+                        *o = Interval::encapsulating([*o, other]);
+                    }
+                }
+            }
+        }
+        Cache(_, i) => bound(i, ctx, over, out),
+        Blend(i) => bound(i, ctx, over, out),
+        Beardifier if ctx.beardifier.is_none_or(|b| over.y0 > b.max_y()) => out.fill(c(0.0)),
+        // Every block is a mix of the grid points around it.
+        Upscale { input, mode, cell, .. } if !over.columns && mode.iter().all(|m| matches!(m, Mode::Linear | Mode::Nearest)) => {
+            let g = &over.grid;
+            let (Some(px), Some(pz)) = (upscale::plan(mode[0], cell[0], g.min_x, g.size_x, g.step_x), upscale::plan(mode[2], cell[2], g.min_z, g.size_z, g.step_z)) else {
+                return out.fill(INFINITE);
+            };
+            let grid = Volume::stepped(px.sample_count, 1, pz.sample_count, px.sample_min, 0, pz.sample_min, px.sample_step, cell[1], pz.sample_step);
+            let columns = Over { grid, columns: true, y0: over.y0.div_euclid(cell[1]) * cell[1], y1: (over.y1.div_euclid(cell[1]) + 1) * cell[1] };
+            let mut v = vec![INFINITE; grid.size()];
+            bound(input, ctx, &columns, &mut v);
+            let all = Interval::encapsulating(v);
+            // The mix is rounded a few times.
+            let e = 1e-5 * all.min.abs().max(all.max.abs());
+            out.fill(Interval::add(all, Interval::symmetric(e)));
+        }
+        _ => out.fill(INFINITE),
+    }
+    for o in out.iter_mut() {
+        if o.is_nai() {
+            *o = INFINITE;
+        }
+    }
+}
+
+fn lerp(alpha: Interval, from: Interval, to: Interval) -> Interval {
+    let known = |i: &Interval| i.min.is_finite() && i.max.is_finite();
+    if [alpha, from, to].iter().all(known) { Interval::lerp(alpha, from, to) } else { INFINITE }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::worldgen::biome::{self, Source};
+    use crate::world::worldgen::router;
+    use crate::world::worldgen::terrain::Generator;
+
+    /// No density above the sky's start is above zero, in all dimensions; and most of the
+    /// overworld's height is found to be sky.
+    #[test]
+    fn nothing_solid_above() {
+        for (dim, src) in [
+            ("overworld", Source::MultiNoise(biome::preset("overworld").unwrap())),
+            ("amplified", Source::MultiNoise(biome::preset("overworld").unwrap())),
+            ("nether", Source::MultiNoise(biome::preset("nether").unwrap())),
+            ("end", Source::the_end()),
+        ] {
+            let g = Generator::new(dim, src, 12345, -64, 384).unwrap();
+            let s = &g.settings;
+            let density = &g.rs.router[router::FINAL_DENSITY];
+            let mut layers = 0;
+            let places = [(6, -2), (0, 0), (-140, 30), (37, 112), (-5, 1774), (1000, -2000), (300, 300), (-70, -900)];
+            for (cx, cz) in places {
+                let vol = Volume::blocks(16, s.height, 16, cx << 4, s.min_y, cz << 4);
+                let ground = layers_below_sky(density, &mut Ctx::cached(), &vol);
+                let mut full = vec![0f32; vol.size()];
+                density.sample_volume(&mut Ctx::cached(), &mut full, &vol);
+                let top = (0..vol.size()).filter(|&i| full[i] > 0.0).map(|i| i as i32 % vol.size_y + 1).max().unwrap_or(0);
+                assert!(top <= ground, "{dim} chunk {cx},{cz}: solid up to {top}, sky from {ground}");
+                eprintln!("{dim} chunk {cx},{cz}: solid up to {top}, sky from {ground} of {}", s.height);
+                layers += ground;
+            }
+            if dim == "overworld" {
+                assert!(layers < 220 * places.len() as i32, "{layers} layers");
+            }
+        }
+    }
+}
