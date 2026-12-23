@@ -12,6 +12,10 @@
 //! once. What there is to say goes out as one event per receiver: most of it is the same for
 //! all of them ("this player is now at this block"), so each different message is written
 //! and encoded once (`WaypointBatch`) and receivers get the numbers of theirs.
+//!
+//! Java clients are not told every block a player walks (see `Conn::told`): a client that has
+//! the player's body draws the dot from that, wherever the body goes, as long as the block it
+//! was told is within three of it (`TrackedWaypoint.Vec3iWaypoint.position`).
 
 use super::*;
 use crate::game::attribute;
@@ -55,7 +59,17 @@ impl Icon {
     }
 }
 
-/// What a connection last told the receiver.
+/// How far (in blocks along the axes) a client may be left behind with the block of a player
+/// whose body it has. It takes the dot from the body up to 3; one is kept back for a body that
+/// is a hair across the edge of a block there.
+const LEFT_BEHIND: i32 = 2;
+/// Faster than this in blocks a tick (sprinting and jumping is 0.36), the body on the client is
+/// too far behind for that.
+const FAST: f64 = 0.6;
+/// A client is told the very block of whoever has stood still for so many ticks.
+const SETTLED: u32 = 10;
+
+/// What a connection last told the receiver, or would have (`Conn::told`).
 #[derive(Clone, Copy, PartialEq)]
 enum Shown {
     Block([i32; 3]),
@@ -67,6 +81,9 @@ struct Conn {
     shown: Shown,
     /// The icon it was made with.
     icon: Arc<WaypointIcon>,
+    /// The client was left with this block instead of the one in `shown`, as that makes no
+    /// difference to what it draws. Settled at the end of each tick (`update`).
+    told: Option<[i32; 3]>,
 }
 
 /// A transmitter's state this tick.
@@ -77,6 +94,8 @@ struct Tx {
     spectator: bool,
     range: f64,
     icon: IconNow,
+    /// A player on foot: clients that have the body know where it is.
+    walks: bool,
 }
 
 /// `WaypointIcon` before it is known to differ from the last tick's (None: default style).
@@ -105,6 +124,8 @@ struct Rx {
     view: i32,
     /// Players a plugin hides from this one: the bar must not give them away.
     cannot_see: Vec<i32>,
+    /// The client looks through its own eyes and takes dots from the bodies it has.
+    follows: bool,
 }
 
 #[derive(Default)]
@@ -147,6 +168,8 @@ struct Slot {
     icon: Arc<WaypointIcon>,
     /// What it was at the last update (None: new).
     last: Option<Side>,
+    /// Ticks since it last moved.
+    still: u32,
     /// Still transmitting this tick.
     live: bool,
 }
@@ -156,6 +179,8 @@ struct RxState {
     last: Option<Side>,
     /// By transmitter slot.
     conns: Vec<Option<Conn>>,
+    /// The slots of connections with a `told`.
+    held: Vec<usize>,
 }
 
 /// A transmitter as the pairs see it this tick.
@@ -171,6 +196,9 @@ struct TxNow {
     icon: Arc<WaypointIcon>,
     remake: bool,
     retrack: usize,
+    /// On foot, moving at a walker's pace, with the usual dots: clients that have the body need
+    /// not be told every block.
+    follow: bool,
     /// The message that says it is at `block` / in `chunk` now, per operation, once written.
     said_block: [Option<u32>; 3],
     said_chunk: [Option<u32>; 3],
@@ -303,10 +331,12 @@ impl LevelWaypoints {
                     i
                 }
             };
-            let s = self.slots[slot].get_or_insert_with(|| Slot { id: t.id, uuid: t.uuid, icon: t.icon.make(), last: None, live: true });
+            let s = self.slots[slot].get_or_insert_with(|| Slot { id: t.id, uuid: t.uuid, icon: t.icon.make(), last: None, still: 0, live: true });
             if !t.icon.is(&s.icon) {
                 s.icon = t.icon.make();
             }
+            let moved = s.last.map_or(f64::INFINITY, |l| dist(l.0, t.pos));
+            s.still = if moved > 0.0 { 0 } else { s.still.saturating_add(1) };
             now.push(TxNow {
                 slot,
                 id: t.id,
@@ -319,6 +349,7 @@ impl LevelWaypoints {
                 icon: s.icon.clone(),
                 remake: remake.contains(&t.id),
                 retrack: retrack.iter().filter(|&&id| id == t.id).count(),
+                follow: t.walks && moved <= FAST && s.still < SETTLED && s.icon.style == DEFAULT_STYLE,
                 said_block: [None; 3],
                 said_chunk: [None; 3],
             });
@@ -326,7 +357,8 @@ impl LevelWaypoints {
         now
     }
 
-    fn update(&mut self, txs: &[Tx], rxs: &[Rx], out: &mut Outbox) {
+    /// `has_body`: whether a receiver's client has a transmitter's body.
+    fn update(&mut self, txs: &[Tx], rxs: &[Rx], has_body: impl Fn(i32, i32) -> bool, out: &mut Outbox) {
         let relook = std::mem::take(&mut self.relook);
         let mut txs = self.seat(txs, rxs, out);
         // The transmitters that every receiver has to look at; one that moved itself looks
@@ -338,6 +370,10 @@ impl LevelWaypoints {
             })
             .collect();
         let all: Vec<usize> = (0..txs.len()).collect();
+        let mut in_slot = vec![usize::MAX; self.slots.len()];
+        for (i, t) in txs.iter().enumerate() {
+            in_slot[t.slot] = i;
+        }
         for r in rxs {
             let st = self.rxs.entry(r.id).or_default();
             let r_moved = st.last != Some((r.pos, r.spectator, r.range));
@@ -353,12 +389,25 @@ impl LevelWaypoints {
             let look = if r_moved { &all } else { &moved };
             if old_center != now_center {
                 for &i in look {
-                    pair(&mut txs[i], r, old_center, true, &mut st.conns, out, &mut picks);
+                    pair(&mut txs[i], r, old_center, true, st, out, &mut picks);
                 }
             }
             for &i in look {
-                pair(&mut txs[i], r, now_center, old_center == now_center, &mut st.conns, out, &mut picks);
+                pair(&mut txs[i], r, now_center, old_center == now_center, st, out, &mut picks);
             }
+            // Tell what can no longer wait, whoever moved.
+            st.held.retain(|&slot| {
+                let Some(c) = st.conns[slot].as_mut() else { return false };
+                let (Some(told), Some(t)) = (c.told, txs.get_mut(in_slot[slot])) else { return false };
+                let wait = r.follows && told != t.block && c.shown == Shown::Block(t.block) && t.follow && same_dot(told, t.block, r.pos) && has_body(r.id, t.id);
+                if !wait {
+                    c.told = None;
+                    if c.shown != Shown::Block(told) {
+                        picks.push(out.say(2, t, &c.icon, c.shown));
+                    }
+                }
+                wait
+            });
             out.send(r.id, picks);
         }
         for t in &txs {
@@ -369,12 +418,25 @@ impl LevelWaypoints {
     }
 }
 
+/// Whether a client at `eye` that has the body draws the same with the block `told` as with
+/// `now`: the dot comes from the body for both, and it is of the same size.
+fn same_dot(told: [i32; 3], now: [i32; 3], eye: [f64; 3]) -> bool {
+    let size = |b: [i32; 3]| match dist(b.map(|v| v as f64 + 0.5), eye) {
+        // `WaypointStyle.sprite` with the four sprites of the default style.
+        d if d < 128.0 => 0,
+        d if d >= REALLY_FAR => 3,
+        d => 1 + ((d - 128.0) / (REALLY_FAR - 128.0) * 2.0) as u8,
+    };
+    (0..3).map(|k| (told[k] - now[k]).abs()).sum::<i32>() <= LEFT_BEHIND && size(told) == size(now)
+}
+
 /// One transmitter and one receiver whose chunk view is centred on `center`. `first`: this
 /// tick's first look at the pair, which also takes care of changed icons and teams.
-fn pair(t: &mut TxNow, r: &Rx, center: (i32, i32), first: bool, conns: &mut [Option<Conn>], out: &mut Outbox, picks: &mut Vec<u32>) {
+fn pair(t: &mut TxNow, r: &Rx, center: (i32, i32), first: bool, st: &mut RxState, out: &mut Outbox, picks: &mut Vec<u32>) {
     if t.id == r.id {
         return;
     }
+    let RxState { conns, held, .. } = st;
     let conn = &mut conns[t.slot];
     let d = dist(t.pos, r.pos);
     // `doesSourceIgnoreReceiver`.
@@ -405,6 +467,16 @@ fn pair(t: &mut TxNow, r: &Rx, center: (i32, i32), first: bool, conns: &mut [Opt
         // (`WaypointCommand.mutateIcon`).
         picks.push(out.write(1, t.uuid, None));
     }
+    // A client that has the body may be left with the block it was told (what it was told then).
+    let mut leave = |c: &Conn, slot: usize, follow: bool, now: Shown| match (c.shown, now) {
+        (Shown::Block(b), Shown::Block(_)) if follow && r.follows => {
+            if c.told.is_none() {
+                held.push(slot);
+            }
+            c.told.or(Some(b))
+        }
+        _ => None,
+    };
     // `createConnection`: a new one, or none where the receiver is ignored.
     let mut connect = |conn: &mut Option<Conn>, t: &mut TxNow| match fresh {
         Some(shown) => {
@@ -413,8 +485,11 @@ fn pair(t: &mut TxNow, r: &Rx, center: (i32, i32), first: bool, conns: &mut [Opt
             // tick, or runs fast). To a client that shows the player in the same way with the
             // same icon this is the same as an update, which takes fewer bytes.
             let shows = conn.as_ref().is_some_and(|c| Arc::ptr_eq(&c.icon, &icon) && std::mem::discriminant(&c.shown) == std::mem::discriminant(&shown));
-            picks.push(out.say(if shows { 2 } else { 0 }, t, &icon, shown));
-            *conn = Some(Conn { shown, icon });
+            let told = conn.as_ref().filter(|_| shows).and_then(|c| leave(c, t.slot, t.follow, shown));
+            if told.is_none() {
+                picks.push(out.say(if shows { 2 } else { 0 }, t, &icon, shown));
+            }
+            *conn = Some(Conn { shown, icon, told });
         }
         None => {
             if conn.take().is_some() {
@@ -452,8 +527,11 @@ fn pair(t: &mut TxNow, r: &Rx, center: (i32, i32), first: bool, conns: &mut [Opt
         }
     };
     if now != c.shown {
+        c.told = leave(c, t.slot, t.follow, now);
         c.shown = now;
-        picks.push(out.say(2, t, &c.icon, now));
+        if c.told.is_none() {
+            picks.push(out.say(2, t, &c.icon, now));
+        }
     }
 }
 
@@ -483,13 +561,13 @@ impl Sim {
             // untracks them).
             if range > 0.0 && receive > 0.0 && p.age > 0 {
                 let icon = p.extra.compound("locator_bar_icon").map(Icon::from_nbt).unwrap_or_default();
-                tx.push(Tx { id, uuid: p.snap.uuid, pos, spectator, range, icon: self.waypoint_icon(id, &icon) });
+                tx.push(Tx { id, uuid: p.snap.uuid, pos, spectator, range, icon: self.waypoint_icon(id, &icon), walks: p.vehicle.is_none() && !p.body_gone() });
             }
             // The receiver's chunk tracking view; a Java client's first wait for its view
             // distance (it comes right after joining).
             let Some(view) = self.chunk_view(p) else { continue };
             if receive > 0.0 {
-                rx.push(Rx { id, pos, spectator, range: receive, view, cannot_see: p.cannot_see.clone() });
+                rx.push(Rx { id, pos, spectator, range: receive, view, cannot_see: p.cannot_see.clone(), follows: p.snap.edition == Edition::Java && !spectator });
             }
         }
         for (&id, m) in &self.mobs.list {
@@ -499,7 +577,7 @@ impl Sim {
             let range = m.attrs.get(mob_attr::WAYPOINT_TRANSMIT_RANGE);
             if range > 0.0 || self.cmd.waypoints.by_hand.contains(&id) {
                 let icon = self.cmd.waypoints.mob_icons.get(&id).cloned().unwrap_or_default();
-                tx.push(Tx { id, uuid: m.uuid, pos: m.pos, spectator: false, range, icon: self.waypoint_icon(id, &icon) });
+                tx.push(Tx { id, uuid: m.uuid, pos: m.pos, spectator: false, range, icon: self.waypoint_icon(id, &icon), walks: false });
             }
         }
         (tx, rx)
@@ -563,7 +641,9 @@ impl Sim {
             self.waypoint_leave_levels(&mut out);
             let (txs, rxs) = self.waypoint_sides();
             let here = self.dim();
-            self.cmd.waypoints.levels.entry(here).or_default().update(&txs, &rxs, &mut out);
+            let mut level = self.cmd.waypoints.levels.remove(&here).unwrap_or_default();
+            level.update(&txs, &rxs, self.bodies(), &mut out);
+            self.cmd.waypoints.levels.insert(here, level);
         }
         if out.picks.is_empty() {
             return;
@@ -710,28 +790,64 @@ mod tests {
     use crate::game::sim::redstone_tests::sim;
 
     /// What a client shows after its updates: every other player where they are, as exactly
-    /// as its view allows, in the colour they had when they were tracked.
+    /// as its view allows, in the colour they had when they were tracked. Where a client has
+    /// the body of someone who walks, the block may be an older one as long as the client goes
+    /// by the body (three blocks at most) and shows a dot of the same size.
     #[test]
     fn clients_end_up_showing_everyone_where_they_are() {
         let mut t = sim("waypoint-model");
         let mut r = fastrand::Rng::with_seed(3);
         let mut rx = BTreeMap::new();
         let far = 1200.0;
+        let (mut heading, mut behind, mut exact) = (HashMap::new(), 0, 0);
         for i in 0..12 {
             let (id, q) = join(&mut t, [(r.f64() - 0.5) * far, -60.0, (r.f64() - 0.5) * far]);
             let p = t.players.get_mut(&id).unwrap();
-            (p.view, p.age) = (2 + i % 9, 1);
+            (p.view, p.age) = (2 + i % 9 * 2, 1);
+            if i % 6 == 5 {
+                p.snap.edition = Edition::Bedrock;
+            }
             rx.insert(id, (q, HashMap::<Uuid, (String, WaypointKind)>::new()));
         }
-        for tick in 0..400 {
+        for tick in 0..4000 {
+            // Everybody stands still at times.
+            let rest = tick % 200 >= 180;
             for &id in rx.keys() {
                 let Some(p) = t.players.get_mut(&id) else { continue };
-                match r.u8(0..100) {
-                    0..60 => {
+                if rest {
+                    continue;
+                }
+                // Whatever keeps them from walking in plain sight does not last.
+                if r.u8(0..12) == 0 {
+                    (p.gamemode, p.vehicle, p.env.sneaking) = (1, None, false);
+                    let (hidden, icon) = (p.hidden.is_some(), p.extra.get("locator_bar_icon").is_some());
+                    if hidden {
+                        t.plug_hide(id, None);
+                    }
+                    if icon {
+                        t.console_command(&format!("waypoint modify p{id} style reset"), true);
+                    }
+                    continue;
+                }
+                match r.u8(0..200) {
+                    0..20 => {
                         p.snap.pos.x += (r.f64() - 0.5) * 2.0;
                         p.snap.pos.z += (r.f64() - 0.5) * 2.0;
                     }
-                    60 => (p.snap.pos.x, p.snap.pos.z) = ((r.f64() - 0.5) * far, (r.f64() - 0.5) * far),
+                    20..23 => {
+                        heading.insert(id, r.f64() * std::f64::consts::TAU);
+                    }
+                    23 => p.gamemode = if p.gamemode == 3 { 1 } else { 3 },
+                    24 => p.vehicle = if p.vehicle.is_none() { Some(1) } else { None },
+                    70.. => {
+                        let a = heading.get(&id).copied().unwrap_or_default();
+                        p.snap.pos.x += a.cos() * 0.3;
+                        p.snap.pos.z += a.sin() * 0.3;
+                    }
+                    60 => {
+                        let far = if r.bool() { far } else { 300.0 };
+                        (p.snap.pos.x, p.snap.pos.z) = ((r.f64() - 0.5) * far, (r.f64() - 0.5) * far);
+                    }
                     61..64 => p.snap.pos.x += 16.0,
                     64 => p.env.sneaking = !p.env.sneaking,
                     65 => {
@@ -744,6 +860,7 @@ mod tests {
                     _ => {}
                 }
             }
+            t.track_players();
             t.tick_waypoints();
             for (&id, (q, shown)) in rx.iter_mut() {
                 while let Ok(e) = q.try_recv() {
@@ -769,15 +886,24 @@ mod tests {
                 let at = |p: &crate::game::player::Player| [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
                 for p in t.players.values().filter(|p| p.snap.id != id) {
                     let Some((style, k)) = shown.get(&p.snap.uuid) else {
-                        assert!(p.env.sneaking || p.hidden.is_some(), "{} does not see {}", me.snap.name, p.snap.name);
+                        assert!(p.env.sneaking || p.hidden.is_some() || p.gamemode == 3, "{} does not see {}", me.snap.name, p.snap.name);
                         continue;
                     };
-                    assert!(!p.env.sneaking && p.hidden.is_none());
+                    assert!((!p.env.sneaking && p.gamemode != 3 || me.gamemode == 3) && p.hidden.is_none());
                     let icon = p.extra.compound("locator_bar_icon").map(Icon::from_nbt).unwrap_or_default();
                     assert_eq!(style, icon.style.as_deref().unwrap_or(DEFAULT_STYLE));
                     let pos = at(p);
                     match *k {
-                        WaypointKind::Block(b) => assert_eq!(b, block_of(pos)),
+                        WaypointKind::Block(b) if b == block_of(pos) => exact += 1,
+                        WaypointKind::Block(b) => {
+                            behind += 1;
+                            let now = block_of(pos);
+                            assert!((0..3).map(|k| (b[k] - now[k]).abs()).sum::<i32>() <= 2, "{b:?} for {now:?}");
+                            assert!(same_dot(b, now, at(me)));
+                            assert!(me.sees.contains(&p.snap.id), "the client has no body to go by");
+                            assert!(me.snap.edition == Edition::Java && me.gamemode != 3 && p.vehicle.is_none());
+                            assert!(tick % 200 < 180 + SETTLED, "still not told where {} stands", p.snap.name);
+                        }
                         // (A chunk that has just come into view stays a chunk until the next
                         // move, as in vanilla.)
                         WaypointKind::Chunk(x, z) => assert_eq!((x, z), chunk_of(pos)),
@@ -789,5 +915,37 @@ mod tests {
                 }
             }
         }
+        assert!(behind > 1000 && exact > 1000, "both happen: {behind} {exact}");
+    }
+
+    #[test]
+    fn a_walker_is_told_every_third_block() {
+        let mut t = sim("waypoint-walker");
+        let (a, _qa) = join(&mut t, [0.5, -60.0, 0.5]);
+        let (b, mut qb) = join(&mut t, [20.5, -60.0, 0.5]);
+        for id in [a, b] {
+            let p = t.players.get_mut(&id).unwrap();
+            (p.view, p.age) = (10, 1);
+        }
+        let mut told = |t: &mut crate::game::sim::redstone_tests::TestSim, blocks: usize| {
+            let mut n = 0;
+            for _ in 0..blocks * 4 {
+                t.players.get_mut(&a).unwrap().snap.pos.z += 0.25;
+                t.track_players();
+                t.tick_waypoints();
+                while let Ok(e) = qb.try_recv() {
+                    if let Event::Cmd(c) = &*e
+                        && let CmdEvent::Waypoints { picks, .. } = &**c
+                    {
+                        n += picks.len();
+                    }
+                }
+            }
+            n
+        };
+        assert_eq!(told(&mut t, 30), 11, "where it is, then every third of 30 blocks");
+        // A spectator may look through other eyes: every block.
+        t.players.get_mut(&b).unwrap().gamemode = 3;
+        assert_eq!(told(&mut t, 30), 30);
     }
 }
