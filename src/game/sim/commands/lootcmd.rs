@@ -10,6 +10,7 @@ use crate::game::loot;
 use crate::game::mob::MobType;
 use crate::game::predicate::tag_json;
 use super::predicate::LootCtx;
+use crate::game::sim::hopper;
 use serde_json::Value;
 
 /// Vanilla `CommandResponseTracker<ItemStack>`: the drops used, counted each time.
@@ -128,13 +129,13 @@ impl Sim {
 
     /// `loot <loot_table>` (chest context) or `fish <loot_table> <pos> [tool]` (fishing).
     fn roll_loot_arg(&mut self, a: &Args, src: &Source, fishing: bool) -> CResult<Vec<ItemStack>> {
-        let tool = if fishing { Some(self.loot_tool(a, src)?) } else { None };
         let origin = if fishing {
             let p = self.arg_loaded_pos(a, "pos", src)?;
             [p[0] as f64 + 0.5, p[1] as f64 + 0.5, p[2] as f64 + 0.5]
         } else {
             src.pos
         };
+        let tool = if fishing { Some(self.loot_tool(a, src)?) } else { None };
         let table = match a.get("loot_table") {
             Some(Arg::Inline(IdOrInline::Inline(tag))) => tag_json(tag),
             Some(Arg::Inline(IdOrInline::Id(id))) => Value::String(id.clone()),
@@ -179,7 +180,8 @@ impl Sim {
 
     /// `kill <target>`: the entity's loot table, as if killed by magic by the source.
     fn kill_loot(&mut self, target: i32, src: &Source) -> CResult<(Vec<ItemStack>, Option<String>)> {
-        let Some(table) = self.mob(target).and_then(|m| m.loot_table()).map(|t| t.strip_prefix("minecraft:").unwrap_or(t).to_string()) else {
+        let player = self.players.contains_key(&target).then_some("entities/player");
+        let Some(table) = player.or_else(|| self.mob(target).and_then(|m| m.loot_table())).map(|t| t.strip_prefix("minecraft:").unwrap_or(t).to_string()) else {
             return Err(CmdError::tr("commands.drop.no_loot_table.entity", vec![self.display_name(target)]));
         };
         let at = LootCtx {
@@ -216,59 +218,31 @@ impl Sim {
     /// Vanilla `distributeToContainer`: into the first empty slot, merging into matching
     /// stacks on the way. True if anything went in.
     fn distribute(&mut self, pos: [i32; 3], mut s: ItemStack) -> bool {
-        let Some(c) = self.containers.get_mut(&pos) else { return false };
-        let ty = c.ty;
         let mut changed = false;
-        for i in 0..c.items.len() {
+        for i in 0..self.containers.get(&pos).map_or(0, |c| c.items.len()) {
             if s.is_empty() {
                 break;
             }
-            if !can_place(ty, i, &s) {
-                continue;
-            }
+            let Some(c) = self.containers.get_mut(&pos).filter(|c| hopper::takes(c, i, &s)) else { continue };
             let cur = &mut c.items[i];
             if cur.is_empty() {
-                *cur = s.clone();
-                changed = true;
-                break;
+                self.block_slot_set(pos, i as i32, s);
+                return true;
             }
             if cur.count <= cur.max_stack() && cur.stacks_with(&s) {
-                let room = s.max_stack().saturating_sub(cur.count);
-                let n = s.count.min(room);
+                let n = s.count.min(s.max_stack().saturating_sub(cur.count));
                 s.count -= n;
                 cur.count += n;
+                c.version = c.version.wrapping_add(1);
                 changed = true;
             }
-        }
-        if changed {
-            c.version = c.version.wrapping_add(1);
         }
         changed
     }
 
     /// Put a stack in a container slot if the slot takes it (vanilla `canPlaceItem`).
     fn container_put(&mut self, pos: [i32; 3], slot: i32, s: ItemStack) -> bool {
-        let Some(c) = self.containers.get_mut(&pos) else { return false };
-        let i = slot as usize;
-        if i >= c.items.len() || !can_place(c.ty, i, &s) {
-            return false;
-        }
-        c.items[i] = s;
-        c.version = c.version.wrapping_add(1);
-        true
-    }
-}
-
-/// Vanilla `Container.canPlaceItem` for the containers Flint keeps: furnace results and the
-/// brewing stand's slots take only their items.
-fn can_place(ty: &str, slot: usize, s: &ItemStack) -> bool {
-    match ty {
-        "furnace" | "blast_furnace" | "smoker" => slot != 2,
-        "brewing_stand" => match slot {
-            3 => s.is_empty() || crate::game::recipe::recipes().brewing_reagents.binary_search(&s.id).is_ok(),
-            4 => s.is_empty() || items::item(s.id).name == "blaze_powder",
-            _ => s.is_empty() || crate::game::recipe::recipes().brewing_inputs.binary_search(&s.id).is_ok() || matches!(items::item(s.id).name, "glass_bottle"),
-        },
-        _ => true,
+        let takes = self.containers.get(&pos).is_some_and(|c| (slot as usize) < c.items.len() && hopper::takes(c, slot as usize, &s));
+        takes && self.block_slot_set(pos, slot, s)
     }
 }

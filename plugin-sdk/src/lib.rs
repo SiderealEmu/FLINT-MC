@@ -51,23 +51,24 @@ pub mod bindings {
 }
 
 pub use bindings::flint::plugin::types::{
-    Announcement, ArmourLook, ArmourPiece, ArmourSpec, Asked, BarColor, BarStyle, BlockCause, BlockDrop, BlockDrops, BlockGrowth, BlockHolds, BlockInfo,
-    BlockLook, BlockMaterial, BlockPos, BlockProperty, BlockShape, BlockTurn, BlockValue, Book, BossBar, BrewingInput, ButtonForm, ChatOutcome, ChunkBlocks,
-    ChunkChanges, ChunkPos, CommandSender, CommandSpec, ConfirmForm, Content, CookingInput, CookingStation, CustomBlock, CustomIcon, CustomItem, CustomMob,
-    CustomModel, CustomRecipe, CustomSound, DbRows, DbValue, Dimension, DimensionInfo, Direction, DropdownField, Edition, Effect, Enchanting, Enchantment,
-    Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormField, FormResponse, FormValue, GameMode, Hand, HeldKeys, HttpRequest,
-    HttpResponse, InputForm, ItemBehaviour, ItemMenu, ItemStack, LandAddition, LandPart, Location, LogLevel, LoginOutcome, LootChange, LootEdit, LootEntry,
-    LootPool, MapMarker, MenuClick, MenuItem, MobLook, MobShape, MobSounds, MobSpawn, ModelAxis, ModelPose, Ore, OreSpread, OreTarget, Outcome, PermissionSpec,
-    PlantSpec, Player, PlayerItems, PlayerTime, PluginClash, PluginInfo, PluginNeed, PluginStanding, PluginState, ProjectileHit, RayBlock, RayHit, RayStops,
-    RayTarget, RecipeInput, ScreenCorner, ScreenPicture, ServerInfo, ShapedInput, ShieldSpec, SignOutcome, SliderField, SmithingInput, SoundCategory,
-    Structure, StructureBlock, StructureMotion, TextField, Toast, ToggleField, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation,
-    WorldFile, WorldFileMode, WornLook,
+    Announcement, ArmourLook, ArmourPiece, ArmourSpec, Asked, BarColor, BarStyle, BlockBox, BlockBoxesKind, BlockCause, BlockDrop, BlockDrops, BlockGrowth,
+    BlockHolds, BlockInfo, BlockLook, BlockMaterial, BlockPos, BlockProperty, BlockShape, BlockTurn, BlockValue, Book, BossBar, BrewingInput, ButtonForm,
+    ChatOutcome, ChunkBlocks, ChunkChanges, ChunkPos, CommandSender, CommandSpec, ConfirmForm, Content, CookingInput, CookingStation, CustomBlock, CustomIcon,
+    CustomItem, CustomMob, CustomModel, CustomRecipe, CustomSound, DbRows, DbValue, Dimension, DimensionInfo, Direction, DropdownField, Edition, Effect,
+    Enchanting, Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormField, FormResponse, FormValue, GameMode, Hand,
+    HeldKeys, HttpRequest, HttpResponse, InputForm, ItemBehaviour, ItemMenu, ItemStack, LandAddition, LandPart, Location, LogLevel, LoginOutcome, LootChange,
+    LootEdit, LootEntry, LootPool, MapMarker, MenuClick, MenuItem, MobLook, MobShape, MobSounds, MobSpawn, ModelAxis, ModelPose, Ore, OreSpread, OreTarget,
+    Outcome, PermissionSpec, PlantSpec, Player, PlayerItems, PlayerTime, PluginClash, PluginInfo, PluginNeed, PluginStanding, PluginState, ProjectileHit,
+    RayBlock, RayHit, RayStops, RayTarget, RecipeInput, ScreenCorner, ScreenPicture, ServerInfo, ShapedInput, ShieldSpec, SignOutcome, SliderField,
+    SmithingInput, SoundCategory, Structure, StructureBlock, StructureMotion, TextField, Toast, ToggleField, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn,
+    Vec3, Weather, Workstation, WorldFile, WorldFileMode, WornLook,
 };
 
 pub use bindings::flint::plugin::types::{
     BlockClick, Click, CreativeTab, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, FlatLayer, HeldPose, HeldSpec, HeldStage, ItemInfo, ItemUse,
     LookSetting, MenuKeeping, MessagePart, NameTag, NewWorld, Objective, OpenSlot, PackEdition, PackFile, RecipeInfo, RecipePlace, ScorePlace, ServerList,
-    Shot, SlotUse, StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, Team, TeamSide, TeleportCause, TextColour, WorldGround,
+    Shot, SlotUse, SocketEnd, SocketEvent, SocketMessage, StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, Team, TeamSide, TeleportCause,
+    TextColour, WorldGround,
 };
 
 /// A plain yes or no works for damage too (`Outcome::Cancel.into()`).
@@ -90,14 +91,14 @@ pub mod server {
 pub mod prelude {
     pub use crate::server;
     pub use crate::{
-        Announcement, ArmourLook, ArmourPiece, ArmourSpec, BarColor, BarStyle, BlockCause, BlockDrops, BlockHolds, BlockInfo, BlockLook, BlockMaterial,
-        BlockPos, BlockShape, BlockTurn, BlockValue, Book, BossBar, ChatOutcome, ChunkBlocks, ChunkPos, Command, CommandSender, Content, CookingStation,
-        CustomBlock, CustomIcon, CustomItem, CustomMob, CustomModel, CustomRecipe, CustomSound, DbRows, DbValue, Dimension, DimensionInfo, Direction, Edition,
-        Effect, Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormResponse, FormValue, GameMode, Hand, HttpRequest,
-        HttpResponse, ItemMenu, ItemStack, LandAddition, Location, LoginOutcome, LootChange, LootPool, MapMarker, MenuClick, MobShape, ModelAxis, ModelPose,
-        Outcome, Player, PlayerItems, PlayerTime, Plugin, PluginInfo, PluginStanding, PluginState, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget,
-        ScreenCorner, ScreenPicture, ShieldSpec, SignOutcome, SoundCategory, StructureBlock, StructureMotion, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier,
-        Turn, Vec3, Weather, Workstation, WornLook,
+        Announcement, ArmourLook, ArmourPiece, ArmourSpec, BarColor, BarStyle, BlockBoxesKind, BlockCause, BlockDrops, BlockHolds, BlockInfo, BlockLook,
+        BlockMaterial, BlockPos, BlockShape, BlockTurn, BlockValue, Book, BossBar, ChatOutcome, ChunkBlocks, ChunkPos, Command, CommandSender, Content,
+        CookingStation, CustomBlock, CustomIcon, CustomItem, CustomMob, CustomModel, CustomRecipe, CustomSound, DbRows, DbValue, Dimension, DimensionInfo,
+        Direction, Edition, Effect, Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormResponse, FormValue, GameMode, Hand,
+        HttpRequest, HttpResponse, ItemMenu, ItemStack, LandAddition, Location, LoginOutcome, LootChange, LootPool, MapMarker, MenuClick, MobShape, ModelAxis,
+        ModelPose, Outcome, Player, PlayerItems, PlayerTime, Plugin, PluginInfo, PluginStanding, PluginState, ProjectileHit, RayBlock, RayHit, RayStops,
+        RayTarget, ScreenCorner, ScreenPicture, ShieldSpec, SignOutcome, SocketEnd, SocketEvent, SocketMessage, SoundCategory, StructureBlock, StructureMotion,
+        Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, WebSocket, Workstation, WornLook,
     };
     pub use crate::{
         BlockClick, Click, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, HeldPose, HeldSpec, ItemUse, MenuItem, MessagePart, NameTag, NewWorld,
@@ -509,6 +510,11 @@ pub trait Plugin: 'static {
     /// `send` returned. An answer with an error status (404, 500) is still `Ok`; `Err`
     /// says why there is no answer at all.
     fn on_http_response(&mut self, request: u32, response: Result<HttpResponse, String>) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// News from a [`WebSocket`] this plugin opened: it is open, a message came, or it is over
+    /// (also if it never came about). One that broke off is not opened again by itself.
+    fn on_socket(&mut self, socket: WebSocket, event: SocketEvent) -> Outcome {
         Outcome::Unhandled
     }
 }
@@ -1066,6 +1072,11 @@ impl Player {
     pub fn hold_still(&self, still: bool) {
         server::hold_still(self.id, still)
     }
+    /// Have them break a block as if they had just dug it with what they hold: see
+    /// [`server::break_block_as`].
+    pub fn break_block(&self, pos: BlockPos) -> Result<(), String> {
+        server::break_block_as(self.id, pos)
+    }
     /// Take them out of the sight of everyone without a permission (none: of everybody).
     pub fn hide(&self, seen_by: Option<&str>) {
         server::hide_player(self.id, seen_by)
@@ -1164,6 +1175,11 @@ impl Player {
     /// Where their eyes are, and the way they look.
     pub fn eyes(&self) -> Location {
         server::eye_location(self.id).unwrap_or(Location { y: self.location.y + 1.62, ..self.location })
+    }
+    /// Who gets the credit if they die now: the player who hurt them in the last five seconds, or
+    /// else the mob that did. In [`Plugin::on_death`] that is the killer.
+    pub fn killer(&self) -> Option<i32> {
+        server::killer(self.id)
     }
     /// What they look at, up to `range` blocks away (a player reaches 4.5): a block or an
     /// entity, whichever is nearer.
@@ -3403,6 +3419,49 @@ pub mod permission {
     }
 }
 
+/// A web socket: a line to a service that stays open and carries messages both ways, such as
+/// the gateway a chat bot listens to. It may go where the plugin's web requests may go
+/// ([`http`]). What comes from it is told to [`Plugin::on_socket`].
+///
+/// ```ignore
+/// fn on_enable(&mut self) {
+///     self.line = WebSocket::open("wss://chat.example.org/room").ok();
+/// }
+/// fn on_socket(&mut self, socket: WebSocket, event: SocketEvent) -> Outcome {
+///     match event {
+///         SocketEvent::Open => { let _ = socket.send("hello"); }
+///         SocketEvent::Message(SocketMessage::Text(line)) => server::broadcast(&line),
+///         SocketEvent::Message(SocketMessage::Data(_)) => {}
+///         SocketEvent::Closed(end) => { /* open it again in a while: `server::schedule` */ }
+///     }
+///     Outcome::Allow
+/// }
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct WebSocket(pub u32);
+
+impl WebSocket {
+    /// Start connecting to a `wss://` or `ws://` address.
+    pub fn open(url: &str) -> Result<WebSocket, String> {
+        WebSocket::open_with(url, &[])
+    }
+    /// The same, with headers of your own (`Authorization`) sent along.
+    pub fn open_with(url: &str, headers: &[(String, String)]) -> Result<WebSocket, String> {
+        server::socket_open(url, headers).map(WebSocket)
+    }
+    /// Send text.
+    pub fn send(&self, text: &str) -> Result<(), String> {
+        server::socket_send(self.0, &SocketMessage::Text(text.to_string()))
+    }
+    pub fn send_data(&self, data: Vec<u8>) -> Result<(), String> {
+        server::socket_send(self.0, &SocketMessage::Data(data))
+    }
+    /// Say goodbye (a normal end) once what was sent is out.
+    pub fn close(&self) {
+        let _ = server::socket_close(self.0, 1000, "");
+    }
+}
+
 impl HttpRequest {
     pub fn new(method: &str, url: &str) -> HttpRequest {
         HttpRequest { method: method.to_string(), url: url.to_string(), headers: Vec::new(), body: None, timeout_ms: None }
@@ -3805,6 +3864,9 @@ pub mod rt {
         }
         fn on_http_response(request: u32, response: Result<HttpResponse, String>) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_http_response(request, response))
+        }
+        fn on_socket(socket: u32, event: SocketEvent) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_socket(WebSocket(socket), event))
         }
     }
 }

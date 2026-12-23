@@ -66,7 +66,17 @@ jobs:
         with:
           path: cache
           key: vanilla-26.4.1-v2
-      # The plugin runtime's tests run these example plugins (hello, showcase, warden, gems, menus, bank, atlas, staff, flood, herald, arena, misbehave).
+      # Plugins that were built for a version of the plugin API go on running, so what such a
+      # version was does not change once it is on main: a change takes the next number.
+      - name: Versions of the plugin API on main are unchanged
+        if: github.ref != 'refs/heads/main' && runner.os == 'Linux'
+        run: |
+          git fetch --quiet --depth=1 origin main
+          git diff --exit-code --diff-filter=M FETCH_HEAD HEAD -- plugin-sdk/older || {
+            echo "::error::plugin-sdk/older has another version of the plugin API than main under the same number. Give your change the next number (plugin-sdk/README.md, 'Versions of the API')."
+            exit 1
+          }
+      # The plugin runtime's tests run these example plugins (hello, showcase, warden, gems, menus, bank, atlas, staff, flood, herald, arena, bridge, misbehave).
       - name: Build example plugins
         run: cargo build --release --locked --target wasm32-wasip2 --workspace
         working-directory: plugin-sdk

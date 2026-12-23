@@ -35,10 +35,22 @@
 // command need one. The server's owner hands them to players and groups in
 // `permissions.json` or with `/perm`; without that, a permission's default level decides.
 //
-// Before 1.0 a new minor version may change this file; Flint refuses plugins built for an
-// API version it does not have, rather than running them wrongly.
+// The API has a version, that of the package below. A plugin goes on running on servers newer
+// than the one it was built for, without being built again: Flint runs plugins built for 0.51
+// and every version since. So whoever changes this file only adds to it, under the next number:
+//
+// - New functions, events, types, fields and cases go where they belong, not only to the end.
+//   Nothing goes away and nothing gets another name or type.
+// - To a plugin from before it a new field is off, none or empty. Where that would be wrong, and
+//   where it is a number or one of several cases, its comment says what it is to them:
+//   `@older: 1.0`, `@older: stone`, or `@older: from plant.picture` if it was elsewhere.
+// - The comment of a new case that plugins are told says which one older plugins see in its
+//   place: `@older: arrow`.
+//
+// The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
+// the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.57.0;
+package flint:plugin@0.59.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -510,6 +522,22 @@ interface types {
         replaceable: bool,
     }
 
+    /// A box in the space of a block, in blocks from its lowest corner in the north-west: a
+    /// whole block is 0 0 0 to 1 1 1.
+    record block-box {
+        %from: vec3,
+        to: vec3,
+    }
+
+    /// Which of a block's boxes (`block-boxes`).
+    enum block-boxes-kind {
+        /// What players and mobs bump into and stand on. A fence's are 1.5 high; a torch, tall
+        /// grass and water have none.
+        solid,
+        /// What a player who aims at the block points at, the lines drawn round it.
+        outline,
+    }
+
     /// What a projectile hit.
     variant projectile-hit {
         block(block-pos),
@@ -966,6 +994,7 @@ interface types {
         /// The picture of its item: a flat one, in place of the block itself. Of a crop that
         /// is its seeds. Without one the item of a plant, a pane or a rail has its picture, and that
         /// of a door one made of its halves.
+        /// @older: from plant.item-texture
         item-texture: option<list<u8>>,
         /// For a `door` or `trapdoor`: only redstone opens it, no hand, as with those of iron.
         redstone-only: bool,
@@ -2309,6 +2338,30 @@ interface types {
         body: list<u8>,
     }
 
+    /// What goes through a web socket (`socket-open`), either way.
+    variant socket-message {
+        text(string),
+        data(list<u8>),
+    }
+
+    /// How a web socket ended.
+    record socket-end {
+        /// The code it was closed with: 1000 is a normal end, 4000 and up mean what the service
+        /// says they do, 1006 is a line that broke off or never came about.
+        code: u16,
+        /// Why, in the words of whoever closed it.
+        reason: string,
+    }
+
+    /// What a plugin hears of its web socket (`on-socket`).
+    variant socket-event {
+        /// It is open: messages go through from now on.
+        open,
+        message(socket-message),
+        /// It is over. The last event of this socket.
+        closed(socket-end),
+    }
+
     /// One value in a database row, or for a `?` in a statement.
     variant db-value {
         null,
@@ -2330,7 +2383,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info};
+    use types.{edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -2721,10 +2774,14 @@ interface server {
     /// `spawner`, `trial_spawner`, `structure`, `breeding`, `mob_summoned`, `jockey`,
     /// `event`, `conversion`, `reinforcement`, `triggered`, `bucket`, `spawn_item_use` (a
     /// spawn egg), `command` (`/summon` and `spawn-entity`), `dispenser`, `patrol`. Known
-    /// from `on-entity-spawn` until the mob is put away with its chunk; after that `load`
-    /// (`dimension_travel` for one that came through a portal). None for anything that is
-    /// not a mob or is gone.
+    /// from `on-entity-spawn` on for as long as the mob lives: it is saved with the mob and
+    /// goes with it through portals. `load` for a mob that was saved while the server had no
+    /// plugins, or by another server. None for anything that is not a mob or is gone.
     spawn-reason: func(id: s32) -> option<string>;
+    /// Who gets the credit if this player or mob dies: the player who hurt it in the last five
+    /// seconds, or else the mob that did. In `on-death` that is the killer, also of someone who was
+    /// pushed off a cliff. None when nobody did, and for one who left.
+    killer: func(id: s32) -> option<s32>;
     /// What a mob holds and wears, in the order of `equipment-slot`: main hand, off hand,
     /// feet, legs, chest, head. An empty list for players (`inventory` has theirs) and for
     /// anything that is not alive.
@@ -2978,6 +3035,20 @@ interface server {
     /// Break a block as the world does (particles and sound), with its drops or not.
     /// False when there was nothing to break.
     break-block: func(pos: block-pos, drops: bool) -> bool;
+    /// Break a block as if this player had just dug it with what they hold: the other plugins
+    /// hear `on-block-break` and can say no (one that protects land, one that counts blocks),
+    /// the drops and the experience are those of the tool, the tool wears, the statistics
+    /// count it. For an axe that fells the whole tree, or a hammer that digs nine at once.
+    ///
+    /// It is done at the end of the tick, not during this call, since the others cannot be
+    /// asked meanwhile; in the order asked for, and what is asked for while that goes on in the
+    /// next tick. The plugin that asks does not hear `on-block-break` for it. Nothing happens
+    /// if the player is gone or dead by then, or another block is there. If the tool breaks,
+    /// the rest is dug with an empty hand.
+    ///
+    /// Fails when there is nothing to break or the player could not dig it there: another
+    /// dimension, a place that is not loaded, bedrock in survival, adventure mode.
+    break-block-as: func(player: s32, pos: block-pos) -> result<_, string>;
     /// A block entity's data as SNBT (a sign's text, a chest's items); none when the
     /// block has no data.
     block-data: func(pos: block-pos) -> option<string>;
@@ -3019,6 +3090,11 @@ interface server {
     /// What a block is like: its hardness, the tool for it, its light. Takes a block id or
     /// state, a plugin's own blocks included; none for a block nobody knows.
     get-block-info: func(block: string) -> option<block-info>;
+    /// The boxes a block is made of, for a block id (as it is placed by itself) or a state
+    /// (`minecraft:oak_stairs[facing=east,half=top]`), a plugin's own included. No boxes when
+    /// it has none (air); none for a block nobody knows. Flowers, bamboo and the like, which
+    /// stand a little off the middle, are given as they are at 0 0 0.
+    block-boxes: func(block: string, kind: block-boxes-kind) -> option<list<block-box>>;
     /// Every item there is: the game's in the order of the creative inventory, then those in no
     /// tab, then the plugins' own, plugin by plugin. It stays the same while the server runs.
     items: func() -> list<item-info>;
@@ -3190,7 +3266,8 @@ interface server {
     //     webhooks = ["discord.com", "*.example.org"]
     //
     // Without such a line every request is refused, so a plugin that needs the network
-    // should say in its description which hosts to allow.
+    // should say in its description which hosts to allow. The same goes for web sockets, lines
+    // that stay open and carry messages both ways.
 
     /// Send a request. It travels in the background while the game goes on; the answer
     /// comes to `on-http-response` with the number this returns. Fails at once when the
@@ -3199,8 +3276,27 @@ interface server {
     /// redirects to another address are not followed: a redirect comes back as the
     /// answer it is (status 301, 302 and so on, with its `location` header).
     http-send: func(request: http-request) -> result<u32, string>;
-    /// Whether the owner allowed this plugin to send requests to this address.
+    /// Whether the owner allowed this plugin to send requests to this address, or to open a
+    /// web socket to it.
     http-allowed: func(url: string) -> bool;
+    /// Open a web socket (`wss://gateway.discord.gg/?v=10&encoding=json`, or `ws://` without
+    /// encryption) and give its number. It connects in the background; `on-socket` tells when it
+    /// is open, what it says and when it is over, also if it never came about. Fails at once when
+    /// the host is not allowed for this plugin, the address or a header is malformed, or 4 are
+    /// open already.
+    ///
+    /// The server keeps a quiet line alive by itself (it asks for a sign of life every 30
+    /// seconds). It does not open a line again that broke off: do that in `on-socket`, after a
+    /// while (`schedule`). Sockets close when the plugin stops, also for a reload or a live
+    /// update of the server; `enable` is the place to open them.
+    socket-open: func(url: string, headers: list<tuple<string, string>>) -> result<u32, string>;
+    /// Send a message through a socket, at most 1 MiB. Those sent before it is open go out then.
+    /// Fails when it is closed or 256 messages wait already.
+    socket-send: func(socket: u32, message: socket-message) -> result<_, string>;
+    /// Close a socket, once what was sent before is out: with 1000 for a normal end, or a code
+    /// of the service's from 3000 to 4999, and a reason of at most 123 bytes. `on-socket` tells
+    /// when it is closed. One that is gone already is no error.
+    socket-close: func(socket: u32, code: u16, reason: string) -> result<_, string>;
 
     // ----- a web site -----
     //
@@ -3236,7 +3332,7 @@ interface server {
 /// Events the server tells a plugin about. Each returns an `outcome`; events that can be
 /// cancelled say so.
 interface events {
-    use types.{hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, form-response, menu-click, http-response, announcement, teleport-cause, weather, structure-click};
+    use types.{hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, form-response, menu-click, http-response, socket-event, announcement, teleport-cause, weather, structure-click};
 
     // ----- players coming and going -----
 
@@ -3503,6 +3599,10 @@ interface events {
     /// that call returned): here is the answer, or why there is none (the host could not
     /// be reached, it took too long, the answer was too big).
     on-http-response: func(request: u32, response: result<http-response, string>) -> outcome;
+    /// News from a web socket this plugin opened (`socket` is the number `socket-open` gave):
+    /// it is open, a message came, or it is closed. Messages come in the order they were sent, up
+    /// to 4 MiB each.
+    on-socket: func(socket: u32, event: socket-event) -> outcome;
 }
 
 /// What every Flint plugin is.

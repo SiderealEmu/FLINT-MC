@@ -4,7 +4,7 @@
 use super::command_out::{CmdEvent, TeamInfo};
 use super::scoreboard::{Objective, SLOTS, Score, Team};
 use super::*;
-use crate::command::args::{Operation, TEAM_COLORS};
+use crate::command::args::{Operation, ScoreHolder, TEAM_COLORS};
 use crate::nbt::{Compound, Tag};
 
 /// Criteria whose scores only the game sets.
@@ -12,28 +12,7 @@ pub(in crate::game::sim) const READ_ONLY: [&str; 6] = ["health", "food", "air", 
 
 /// Vanilla `ObjectiveCriteria` names a scoreboard accepts.
 pub(in crate::game::sim) fn valid_criteria(c: &str) -> bool {
-    const SIMPLE: [&str; 11] = ["dummy", "trigger", "deathCount", "playerKillCount", "totalKillCount", "health", "xp", "level", "food", "air", "armor"];
-    if SIMPLE.contains(&c) {
-        return true;
-    }
-    if let Some(color) = c.strip_prefix("teamkill.").or_else(|| c.strip_prefix("killedByTeam.")) {
-        return TEAM_COLORS[..16].contains(&color);
-    }
-    // Statistics: <stat type>:<stat>, both resource ids written with '.' for ':'.
-    let Some((ty, stat)) = c.split_once(':') else { return false };
-    let ty = ty.strip_prefix("minecraft.").unwrap_or(ty);
-    let stat = stat.strip_prefix("minecraft.").unwrap_or(stat);
-    if stat.is_empty() {
-        return false;
-    }
-    let r = registry();
-    match ty {
-        "mined" => r.block(stat).is_some(),
-        "crafted" | "used" | "broken" | "picked_up" | "dropped" => crate::data::items::item_id(stat).is_some(),
-        "killed" | "killed_by" => crate::data::items::ENTITY_TYPES.contains(&stat),
-        "custom" => true,
-        _ => false,
-    }
+    crate::game::stats::criteria_name(c).is_ok()
 }
 
 fn visibility_id(s: &str) -> u8 {
@@ -303,9 +282,7 @@ impl Sim {
 
     /// `addPlayerToTeam`: false if already on it.
     pub(crate) fn join_team(&mut self, holder: &str, team: &str) -> bool {
-        if self.cmd.scores.team_of(holder).is_some_and(|t| t.name == team) {
-            return false;
-        }
+        // (Who is on the team already leaves it and joins again, which counts.)
         self.leave_team(holder);
         if !self.cmd.scores.join(holder, team) {
             return false;
@@ -498,7 +475,7 @@ impl Sim {
     }
 
     /// Feedback from a holder tracker (vanilla `CommandResponseTracker` over score holders).
-    fn holders_feedback(&mut self, src: &Source, items: &[(String, i32)], nonzero: bool, zero: Option<CmdError>, single: impl Fn(Text, i32) -> Text, multiple: impl Fn(usize, i32) -> Text) -> CResult<i32> {
+    fn holders_feedback(&mut self, a: &Args, src: &Source, items: &[(String, i32)], nonzero: bool, zero: Option<CmdError>, single: impl Fn(Text, i32) -> Text, multiple: impl Fn(usize, i32) -> Text) -> CResult<i32> {
         let total: i32 = items.iter().map(|i| i.1).sum();
         let counted: Vec<&String> = items.iter().filter(|i| !nonzero || i.1 != 0).map(|i| &i.0).collect();
         if counted.is_empty() {
@@ -506,7 +483,13 @@ impl Sim {
                 return Err(e);
             }
         }
-        let msg = if counted.len() == 1 { single(self.holder_display(counted[0]), total) } else { multiple(counted.len(), total) };
+        // (Of everybody with a score, only the names are known.)
+        let all = ["targets", "members"].iter().any(|k| matches!(a.get(k), Some(Arg::ScoreHolder(ScoreHolder::All))));
+        let msg = match counted[..] {
+            [one] if all => single(Text::plain(one.as_str()), total),
+            [one] => single(self.holder_display(one), total),
+            _ => multiple(counted.len(), total),
+        };
         self.ok(src, msg, true);
         Ok(total)
     }
@@ -529,9 +512,6 @@ impl Sim {
             ("objectives", "add") => {
                 let name = a.str("objective").unwrap_or("").to_string();
                 let criteria = a.str("criteria").unwrap_or("dummy").to_string();
-                if !valid_criteria(&criteria) {
-                    return Err(CmdError::tr("argument.criteria.invalid", vec![t(&criteria)]));
-                }
                 if self.cmd.scores.objective(&name).is_some() {
                     return Err(CmdError::key("commands.scoreboard.objectives.add.duplicate"));
                 }
@@ -596,7 +576,8 @@ impl Sim {
                     if holders.is_empty() {
                         self.ok(src, Text::key("commands.scoreboard.players.list.empty"), false);
                     } else {
-                        let names = holders.iter().map(|h| self.holder_display(h)).collect();
+                        // (Only their names are kept: an entity is its id here.)
+                        let names = holders.iter().map(|h| Text::plain(h.as_str())).collect();
                         self.ok(src, Text::tr("commands.scoreboard.players.list.success", vec![t(holders.len()), Text::list(names)]), false);
                     }
                     Ok(holders.len() as i32)
@@ -631,6 +612,7 @@ impl Sim {
                 let on2 = on.clone();
                 match op {
                     "set" => self.holders_feedback(
+                        a,
                         src,
                         &items,
                         true,
@@ -641,6 +623,7 @@ impl Sim {
                     _ => {
                         let key = if op == "add" { "add" } else { "remove" };
                         self.holders_feedback(
+                            a,
                             src,
                             &items,
                             false,
@@ -662,6 +645,7 @@ impl Sim {
                     let on = self.objective_named(&obj);
                     let on2 = on.clone();
                     self.holders_feedback(
+                        a,
                         src,
                         &items,
                         true,
@@ -674,6 +658,7 @@ impl Sim {
                         self.reset_all_scores(h);
                     }
                     self.holders_feedback(
+                        a,
                         src,
                         &items,
                         true,
@@ -704,6 +689,7 @@ impl Sim {
                 let on = self.objective_named(&obj);
                 let on2 = on.clone();
                 self.holders_feedback(
+                    a,
                     src,
                     &items,
                     true,
@@ -755,6 +741,7 @@ impl Sim {
                 let on = self.objective_named(&tobj);
                 let on2 = on.clone();
                 self.holders_feedback(
+                    a,
                     src,
                     &items,
                     false,
@@ -863,6 +850,7 @@ impl Sim {
                 Some(d) => {
                     let d2 = d.clone();
                     self.holders_feedback(
+                        a,
                         src,
                         &items,
                         true,
@@ -872,6 +860,7 @@ impl Sim {
                     )
                 }
                 None => self.holders_feedback(
+                    a,
                     src,
                     &items,
                     true,
@@ -889,6 +878,7 @@ impl Sim {
             }
             let k = if set { "set" } else { "clear" };
             self.holders_feedback(
+                a,
                 src,
                 &items,
                 true,
@@ -976,6 +966,7 @@ impl Sim {
                 let tt = Self::team_text(self.cmd.scores.team(&name).expect("checked"));
                 let tt2 = tt.clone();
                 self.holders_feedback(
+                    a,
                     src,
                     &items,
                     true,
@@ -992,6 +983,7 @@ impl Sim {
                     items.push((m.clone(), left as i32));
                 }
                 self.holders_feedback(
+                    a,
                     src,
                     &items,
                     true,

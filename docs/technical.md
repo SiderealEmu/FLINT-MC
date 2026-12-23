@@ -1049,7 +1049,10 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   is looked up once and the connection goes to the addresses that passed the check, a
   host matched by a `*` pattern may only be an address out on the internet, and redirects
   are handed back instead of followed, so a wide pattern or a redirect cannot lead a
-  plugin into the owner's own network.
+  plugin into the owner's own network. Web sockets go by the same rules (`plugin/sockets.rs`):
+  one thread looks after all of them, what comes in waits in a channel for the plugin clock,
+  and a full channel stops the reading, so a service that talks faster than the plugin
+  listens is slowed down.
   Recipes: a plugin's recipes (shaped and shapeless crafting, the four cooking blocks,
   the stonecutter) are written as vanilla writes its own and read by the same code after
   vanilla's, so every crafting grid, furnace, campfire and stonecutter treats them alike;
@@ -1165,6 +1168,14 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   are put into or can write to. A reload makes the plugins ready on a thread of its own
   while the game and the old ones go on; only the change from the old to the new ones
   happens between two ticks.
+  Plugins built for an older version of the plugin API go on running (`src/plugin/older.rs`). To
+  WebAssembly a record with one more field is another type, so before such a plugin is made into
+  code, Flint puts two small components round it: one takes the plugin's calls and passes them to
+  the server, the other takes the server's events and passes them to the plugin, and each turns the
+  one version's types into the other's, field by field and case by case. They are made on the spot
+  from the types the plugin's file names and those of `plugin-sdk/wit/flint.wit`, where a comment
+  says what a new field is to older plugins if it is not simply off, none or empty. The rest of the
+  server, and the kept code, know only plugins of this version.
 
 ## Not done yet
 
@@ -2213,7 +2224,9 @@ identity, so a login naming a player who is already on the console is taken as a
   ([`misbehave`](../plugin-sdk/examples/misbehave/src/lib.rs): an endless loop, a 1 GiB
   allocation, a panic, a 10 second sleep, reading files outside its folder, opening a
   network connection). Each one is stopped or refused, and the other plugins keep working.
-  Plugins built for another API version, or files that are not plugins, are refused.
+  Files that are not plugins, and plugins built for a newer API version, are refused.
+  A plugin of every API version since 0.51, made in the test from what is kept of that version
+  (`plugin-sdk/older`) and using all of it, is fitted to this server's (`src/plugin/older.rs`).
   [`tools/plugin_bot.py`](../tools/plugin_bot.py) (518 checks) and `bplugin.js` (223 checks)
   play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs),
   [`warden`](../plugin-sdk/examples/warden/src/lib.rs),

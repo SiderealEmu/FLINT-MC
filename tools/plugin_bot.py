@@ -37,6 +37,8 @@
 # and frost, names in the player list, and its own words for joining, leaving and dying.
 # With the herald plugin (plugin-sdk/examples/herald) too, it does what players do (sleep,
 # craft, trade, ride, tame, starve...) and checks that the plugin hears of it and can stop it.
+# With the bridge plugin (plugin-sdk/examples/bridge) too, it is the service at the other end of
+# the plugin's web socket.
 # With the arena plugin (plugin-sdk/examples/arena) too, it goes into worlds made and thrown
 # away on the spot, and back.
 # With the bakery plugin (plugin-sdk/examples/bakery) too, it looks after the plugins as an
@@ -49,7 +51,7 @@
 # ops.json naming PlugOp at level 4:
 #   python3 tools/plugin_bot.py ops > <server folder>/ops.json
 #   python3 tools/plugin_bot.py host port outdir <server folder> [part ...]
-# The parts are warden, gems, permissions, items, menus, bank, staff, names, news, worlds and care;
+# The parts are warden, gems, permissions, items, menus, bank, bridge, staff, names, news, worlds and care;
 # all of them when none is named (beetle and cart are pieces of gems). Each needs only what it names, so with a server each they can run at the same time.
 import sys, os, io, re, json, math, struct, time, uuid, hashlib, zipfile, urllib.request, urllib.error
 sys.path.insert(0, os.path.dirname(__file__))
@@ -646,7 +648,7 @@ def gems(op, user, out, host, port):
     expect({b: sorted(v) for b, v in WET.items()} == wet, f'those that can stand in water are on as many states that are in water, and look the same ({WET})')
     expect({b: sorted(v) for b, v in SPARE.items()} == want and sizes == {'sugar_cane': 16, 'spruce_leaves': 28, 'waxed_lightning_rod': 24, 'sculk_sensor': 96} and others == game
            and grate == {'parent': 'minecraft:block/cube_all', 'textures': {'all': 'gems:block/ruby_grate'}}
-           and sorted(n for n in names if n.startswith('assets/minecraft/blockstates/') and n.endswith('.json')) == sorted(f'assets/minecraft/blockstates/{n}.json' for n in ('note_block', *game, *CUTS, *SWINGS.values(), *BARRIERS, BARS)),
+           and sorted(n for n in names if n.startswith('assets/minecraft/blockstates/') and n.endswith('.json')) == sorted(f'assets/minecraft/blockstates/{n}.json' for n in ('note_block', *game, *CUTS, *SWINGS.values(), *BARRIERS, BARS, 'light_weighted_pressure_plate', 'heavy_weighted_pressure_plate', 'kelp')),
            f'blocks light goes through are on spare states of vanilla blocks of their shape ({SPARE}, {sizes}, {others}, {grate})')
     expect(nothing == {'textures': {'particle': 'gems:block/drive_shaft'}} and item == {'model': {'type': 'minecraft:model', 'model': 'gems:block/drive_shaft'}}
            and drawn == {'parent': 'gems:model/shaft', 'textures': {'particle': 'gems:block/drive_shaft'}},
@@ -2673,7 +2675,8 @@ def item_uses(op):
     op.run('setblock %d %d %d minecraft:stone' % stone)
     if sword[0] is not None: hold(sword[0])
     op.events.clear(); op.dig(*stone); op.pump(0.4)
-    spared = updates(op, stone) == [] and passed(op, 'if block %d %d %d minecraft:stone' % stone)
+    # (The client, which took it for gone, is told that it is there.)
+    spared = set(updates(op, stone)) <= {1} and passed(op, 'if block %d %d %d minecraft:stone' % stone)
     if pick[0] is not None: hold(pick[0])
     op.events.clear(); op.dig(*stone); op.pump(0.4)
     expect(spared and updates(op, stone) == [0], f'in creative mode the sword spares a block and the pickaxe breaks it ({spared}, {updates(op, stone)})')
@@ -2683,21 +2686,20 @@ def item_uses(op):
     # digs at hand speed (over 100 ticks), so the server waits.
     op.run('effect give PlugOp minecraft:resistance 60 4 true')
     op.run('gamemode survival'); op.pump(0.3); op.move(*op.pos)
-    def dig_for(secs):
+    def dig_for(secs, end):
         op.events.clear()
         op.dig_seq += 1; op.send(41, vi(0) + javabot.pos_long(*stone) + bytes([1]) + vi(op.dig_seq))
         op.pump(secs)
-        op.dig_seq += 1; op.send(41, vi(3) + javabot.pos_long(*stone) + bytes([1]) + vi(op.dig_seq))
+        op.dig_seq += 1; op.send(41, vi(end) + javabot.pos_long(*stone) + bytes([1]) + vi(op.dig_seq))
         op.pump(0.3)
         return updates(op, stone)
     op.run('setblock %d %d %d minecraft:stone' % stone)
     op.run('give PlugOp gems:ruby 1', 0.3)
     ruby = next((k for k in range(36, 45) if item_at(op, 0, k)[2].get('custom_data', {}).get('flint:item') == 'gems:ruby'), None)
     if ruby is not None: hold(ruby)
-    slow = dig_for(0.5)
-    op.dig_seq += 1; op.send(41, vi(2) + javabot.pos_long(*stone) + bytes([1]) + vi(op.dig_seq)); op.pump(0.2)
+    slow = dig_for(0.5, 2) # (Its client is not through by then, and lets go.)
     if pick[0] is not None: hold(pick[0])
-    fast = dig_for(0.5)
+    fast = dig_for(0.5, 3)
     worn = item_at(op, 0, pick[0])[2].get('damage') if pick[0] is not None else None
     expect(slow == [] and fast == [0] and worn == 1, f'the pickaxe digs stone at an iron pickaxe\'s speed and loses a use; a ruby does not ({slow}, {fast}, {worn})')
 
@@ -2823,6 +2825,24 @@ def workshop(op):
     expect(tagged == [True, False, False, False], f'commands find it among the axes, and it is no iron one ({tagged})')
     said = ' '.join(op.run('enchant PlugOp minecraft:efficiency 2'))
     expect(passed(op, 'if items entity PlugOp hotbar.0 gems:ruby_axe[minecraft:enchantments~[{enchantments:"minecraft:efficiency",levels:2}]]'), f'and /enchant takes it ({said})')
+    # A whole trunk at one blow while sneaking (`break-block-as`): five logs and a branch, not the
+    # birch beside them. The five that the player's own game has not broken are shown to them.
+    op.run(f'fill {x} {fy} {z} {x} {fy + 4} {z} minecraft:oak_log'); op.run(f'setblock {x + 1} {fy + 3} {z} minecraft:oak_log[axis=x]')
+    op.run(f'setblock {x - 1} {fy + 1} {z} minecraft:birch_log'); op.run('kill @e[type=item]')
+    put(0, 'gems:ruby_axe'); op.sneak(True); op.pump(0.3); op.events.clear()
+    op.dig_seq += 1; op.send(41, vi(0) + javabot.pos_long(x, fy, z) + bytes([1]) + vi(op.dig_seq)); op.pump(0.8)
+    op.dig_seq += 1; op.send(41, vi(3) + javabot.pos_long(x, fy, z) + bytes([1]) + vi(op.dig_seq)); op.pump(0.4)
+    # (Only those of the trunk: a sheep far off may eat grass meanwhile.)
+    shown = sorted(e[2] for e in op.events if e[0] == 'level_event' and e[1] == 2001 and abs(e[2][0] - x) < 9 and abs(e[2][2] - z) < 9)
+    op.sneak(False); op.pump(0.1)
+    gone = passed(op, f'if blocks {x} {fy} {z} {x} {fy + 4} {z} {x + 3} {fy} {z} all') and passed(op, f'if block {x + 1} {fy + 3} {z} minecraft:air')
+    left = passed(op, f'if block {x - 1} {fy + 1} {z} minecraft:birch_log')
+    worn = passed(op, 'if items entity PlugOp hotbar.0 gems:ruby_axe[minecraft:damage=6]')
+    lying = len([e for e in op.run('execute as @e[type=item,distance=..12] run data get entity @s Item.id') if 'oak_log' in e])
+    held = ''.join(op.run('clear PlugOp minecraft:oak_log 0'))
+    expect(gone and left and worn and len(shown) == 5 and (x, fy, z) not in map(tuple, shown),
+           f'sneaking with the ruby axe takes the whole trunk, a use for each log ({gone}, {left}, {worn}, {shown}, {lying}, {held})')
+    op.run(f'fill {x - 1} {fy} {z} {x + 1} {fy + 4} {z} minecraft:air')
     op.run(f'setblock {here} minecraft:air'); op.run('gamemode creative'); op.run('clear'); op.run('effect clear PlugOp'); op.run('kill @e[type=item]')
 
 def no_slimes(op):
@@ -3264,7 +3284,11 @@ def gem_blocks(op, carrier, own, pack_states):
     expect(speeds == [0.0, 1.0] and stages == sorted(stages) and len(set(stages)) >= 5 and shown[-1][1] == 255, f'the cracks grow, then the client digs by itself again ({speeds}, {shown})')
     # The game's own break effect would sound like a note block (wood), so the server
     # sends the block's particles (drawn from the state's model) and its own sound.
+    # While it is dug, bits fly off (2019), with the block's own sound of a blow every fourth tick.
     effects = [(ev, data) for kind, ev, pos, data in (e for e in op.events if e[0] == 'level_event') if pos == ore_at]
+    bits, effects = effects.count((2019, 1)), [e for e in effects if e != (2019, 1)]
+    blows = [n for n, *_ in op.sounds if n.endswith('.hit')]
+    expect(12 <= bits <= 16 and blows and set(blows) == {'minecraft:block.stone.hit'} and len(blows) in (3, 4), f'bits fly off the block while it is dug, and the blows sound like its own ({bits}, {blows})')
     dust = [rvi(d, rvi(d, 0)[1])[0] for d in op.got(49)]
     broke = [n for n, *_ in op.sounds if n.endswith('.break')]
     expect(not effects and dust == [ore_state] and broke == ['minecraft:block.stone.break'], f'the digger sees the block\'s own particles and hears its own break sound ({effects}, {dust}, {broke})')
@@ -4043,6 +4067,84 @@ def bank(op, user, folder):
         expect('has not allowed plugin bank to reach 127.0.0.1:25612' in log, 'the plugin learns why, and says so in the log')
     finally:
         srv.shutdown()
+
+class Line:
+    """A web socket service for one caller at a time: what it hears is in `heard` (its first line
+    is the caller's request), `say` and `hang_up` talk back."""
+    def __init__(self, port):
+        import base64, socket, threading
+        self.heard, self.caller, self.left = [], None, []
+        self.l = socket.create_server(('127.0.0.1', port))
+        def serve():
+            while True:
+                try: s, _ = self.l.accept()
+                except OSError: return
+                f = s.makefile('rb')
+                head = [l.decode().strip() for l in iter(f.readline, b'\r\n')]
+                key = next(l.split(': ')[1] for l in head if l.lower().startswith('sec-websocket-key'))
+                accept = base64.b64encode(hashlib.sha1((key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').encode()).digest()).decode()
+                s.sendall(f'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n'.encode())
+                self.heard.append([head[0]] + sorted(l for l in head if l.lower().startswith(('authorization', 'user-agent')))); self.caller = s
+                while True:
+                    h = f.read(2)
+                    if len(h) < 2: break
+                    n = h[1] & 127
+                    n = struct.unpack('>H', f.read(2))[0] if n == 126 else struct.unpack('>Q', f.read(8))[0] if n == 127 else n
+                    mask = f.read(4); d = bytes(b ^ mask[i % 4] for i, b in enumerate(f.read(n)))
+                    if h[0] & 15 == 1: self.heard.append(d.decode())
+                    elif h[0] & 15 == 8:
+                        self.left.append(struct.unpack('>H', d[:2])[0] if d else None)
+                        try: s.sendall(b'\x88' + bytes([len(d)]) + d)
+                        except OSError: pass
+                        break
+                s.close(); self.caller = None
+        threading.Thread(target=serve, daemon=True).start()
+    def frame(self, op, d):
+        self.caller.sendall(bytes([0x80 | op]) + (bytes([len(d)]) if len(d) < 126 else bytes([126]) + struct.pack('>H', len(d))) + d)
+    def say(self, words): self.frame(1, words.encode())
+    def hang_up(self, code, why): self.frame(8, struct.pack('>H', code) + why.encode())
+
+def bridge(op, user, folder):
+    """The bridge plugin: the chat goes out over a web socket and what comes in is chat, to the host
+    the server's flint.toml lists for it ([plugins.network] bridge = ["127.0.0.1:25613"])."""
+    port = int(os.environ.get('FLINT_BRIDGE_PORT', '25613'))
+    line = Line(port)
+    def heard(what, secs=8.0):
+        end = time.time() + secs
+        while time.time() < end and what not in line.heard: op.pump(0.1); user.pump(0.02)
+        return what in line.heard
+    with open(os.path.join(folder, 'plugins', 'bridge', 'config.toml'), 'w') as f:
+        f.write(f'address = "ws://127.0.0.1:{port}/chat?room=1"\ntoken = "s3cret"\n')
+    reload(op)
+    ok = heard('+ 2 players are here')
+    expect(ok and line.heard[0] == ['GET /chat?room=1 HTTP/1.1', 'authorization: Bearer s3cret', 'user-agent: Flint-plugin/bridge'],
+           f'a plugin opens a web socket to the host the owner allowed ({line.heard})')
+    r = list(op.run('bridge'))
+    expect(r == [f'The bridge to ws://127.0.0.1:{port}/chat?room=1 is open'], f'and tells operators so ({r})')
+    user.catch_up(); user.say('good evening')
+    ok = heard('<PlugUser> good evening')
+    expect(ok, f'what players say goes out over it ({line.heard[-3:]})')
+    op.run('gamemode survival PlugUser'); op.run('damage PlugUser 1 minecraft:player_attack by PlugOp', 0.6)
+    op.run('kill PlugUser')
+    dead = next((h for h in line.heard if str(h).startswith('x PlugUser')), None)
+    end = time.time() + 5
+    while dead is None and time.time() < end:
+        op.pump(0.1); dead = next((h for h in line.heard if str(h).startswith('x PlugUser')), None)
+    expect(dead and dead.endswith('(the work of PlugOp)'), f'a death goes out, with the player who gets the credit for it ({dead})')
+    op.chat.clear(); line.say('hello from outside, ' + 'very ' * 40 + 'far'); got = wait(op, 'hello from outside', 5.0)
+    expect(got and any(c.startswith('§b[bridge]§r hello from outside') and c.endswith('very far') for c in op.chat), f'what the service says is chat ({op.chat})')
+    n = len(line.heard); line.hang_up(4001, 'tea time'); op.pump(1.0)
+    r = list(op.run('bridge'))
+    expect(r == ['The bridge broke off (tea time, code 4001). Next try in 5 seconds'], f'the plugin hears why the service hung up ({r})')
+    end = time.time() + 9
+    while time.time() < end and len(line.heard) < n + 2: op.pump(0.1)
+    expect(line.heard[n:n + 1] and line.heard[n][0].startswith('GET /chat'), f'and calls again five seconds later ({line.heard[n:]})')
+    line.left.clear(); r = list(op.run('bridge off', 0.6))
+    expect(r == ['The bridge is closed'] and line.left == [1000], f'/bridge off says goodbye ({r}, {line.left})')
+    with open(os.path.join(folder, 'plugins', 'bridge', 'config.toml'), 'w') as f: f.write(f'address = "ws://127.0.0.1:{port + 1}/"\ntoken = ""\n')
+    reload(op); r = list(op.run('bridge'))
+    expect(len(r) == 1 and 'has not allowed plugin bridge to reach 127.0.0.1' in r[0], f'a host the owner did not list is never reached ({r})')
+    line.l.close()
 
 def staff(op, user, out):
     """The staff plugin: what a plugin does to one player."""
@@ -4842,7 +4944,8 @@ def main():
     has_bakery = any('bakery' in x for x in r)
     has_herald = any('herald' in x for x in r)
     has_arena = any('arena' in x for x in r)
-    count = 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena
+    has_bridge = any('bridge' in x for x in r)
+    count = 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge
 
     op.run(f'tp PlugOp 20 {y + 5} 20', 0.4)
     r = op.run('spawn', 0.8)
@@ -4850,7 +4953,7 @@ def main():
 
     # Every part, or those named after the server's folder: with a server each, two halves
     # run at the same time (`gems`, and `warden permissions items menus bank staff`).
-    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'staff', 'names', 'news', 'worlds', 'care']
+    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'worlds', 'care']
     if has_warden and 'warden' in parts:
         warden(op, user, out, folder)
         warden_events(op, folder)
@@ -4894,6 +4997,8 @@ def main():
         notices(op)
     if has_bank and 'bank' in parts:
         bank(op, user, folder)
+    if has_bridge and 'bridge' in parts:
+        bridge(op, user, folder)
     if has_atlas:
         atlas(op, out)
     if has_staff and 'staff' in parts:
@@ -4921,7 +5026,8 @@ def main():
     op.pump(0.5)
     saved = [c for c in op.chat if 'No fall damage here' in c]
     expect(saved and getattr(op, 'health', 20.0) == 20.0, f'the plugin cancels fall damage ({saved}, health {getattr(op, "health", None)})')
-    # A cactus takes half of what it would.
+    # A cactus takes half of what it would. (Without what still protects the player from before.)
+    op.run('effect clear PlugOp minecraft:resistance')
     op.run('damage PlugOp 8 minecraft:cactus', 0.4)
     expect(getattr(op, 'health', 20.0) == 16.0, f'the plugin halves what a cactus does (health {getattr(op, "health", None)})')
     op.run('gamemode creative')

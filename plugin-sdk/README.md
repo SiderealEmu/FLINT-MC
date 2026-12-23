@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.57.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.59.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 Flint's official plugins are in their own repository,
@@ -213,7 +213,7 @@ sending an event that no plugin handles, so unused events cost nothing.
 | `on_open_container`, `on_close_container` | a player looks into a block or an entity: a chest, a furnace, a cart, a villager's trades (`screen` is the game's name for it, `minecraft:generic_9x3`); or closed that screen | opening: yes (it stays shut) |
 | `on_damage` | a player is about to be hurt (`cause` is the vanilla damage type, `amount` is before armor) | `DamageOutcome::Cancel`, or another amount (`Change`) |
 | `on_shield_block` | a player's raised shield, vanilla's or a plugin's, is about to stop `amount` of a hit (`on_damage` came before) | yes (the hit goes past the shield, which takes no harm) |
-| `on_death`, `on_respawn` | a player died or came back | |
+| `on_death`, `on_respawn` | a player died (`Player::killer` tells by whose hand) or came back | |
 | `on_entity_spawn` | a mob, dropped item, projectile or other entity appears | yes |
 | `on_entity_damage`, `on_entity_death` | a mob is about to be hurt (by a player, a mob, an explosion, a fall, fire, lava or drowning), or died (with its killer) | damage: `Cancel`, or another amount (`Change`) |
 | `on_target` | a mob goes after someone now | yes (it leaves them alone, and asks again after five seconds at the earliest) |
@@ -243,6 +243,7 @@ sending an event that no plugin handles, so unused events cost nothing.
 | `on_menu_take`, `on_menu_change` | a player is about to take what is in a `take_only` slot of such a menu; they changed what is in its open slots | `on_menu_take` |
 | `on_timer` | a task from `server::schedule` is due | |
 | `on_message` | another plugin published a message | |
+| `on_http_response`, `on_socket` | an answer to a web request, or news from a web socket (see [web requests](#web-requests)) | |
 
 Return `Outcome::Allow` to let it happen or `Outcome::Cancel` to stop it. When several
 plugins handle the same event, they are asked in file-name order and the first `Cancel`
@@ -267,6 +268,31 @@ block before and after and a `BlockCause`:
 
 Blocks that players break or place come through `on_block_break` and `on_block_place`
 instead, and blocks a plugin changes are not reported back to plugins.
+
+### Breaking blocks for a player
+
+An axe that fells the whole tree breaks many blocks for one the player dug. With
+`break_block` nobody would hear of the others: a plugin that protects land would only be
+asked about the first. `Player::break_block` breaks a block as if the player had just dug it:
+
+```rust
+fn on_block_break(&mut self, player: Player, pos: BlockPos, block: String) -> Outcome {
+    if player.sneaking && server::has_tag(TagKind::Block, &block, "minecraft:logs") {
+        for log in the_trunk_above(pos) {
+            let _ = player.break_block(log); // an error says why they could not
+        }
+    }
+    Outcome::Allow
+}
+```
+
+- Every other plugin hears `on_block_break` for each block and can cancel it. Yours does not
+  hear of those it asked for, so the code above does not start again at every log.
+- The drops, the experience and the wear are those of what the player holds, and the
+  statistics count the blocks. If the tool breaks on the way, the rest is dug with an empty
+  hand: ask for no more blocks than the tool will last where that matters.
+- It is done at the end of the tick, in the order you asked, not during the call.
+- For a machine there is no player: that is `break_block`.
 
 A few of the newer events, from the warden example:
 
@@ -370,7 +396,8 @@ own](#worlds-of-your-own)), and calls work in any of them.
   `set_equipment` changes one slot of it, with the chance that it drops:
   `server::set_equipment(id, EquipmentSlot::Head, Some(&ItemStack::new("gems:ruby_helmet", 1)), Some(0.0))`.
   `spawn_reason` says why a mob is there (`natural`, `spawner`, `spawn_item_use`), so that
-  `on_entity_spawn` can leave spawners alone. A dropped item's `Entity` carries its stack in
+  `on_entity_spawn` can leave spawners alone and a mob from a spawner gives no experience,
+  however often its chunk was put away meanwhile. A dropped item's `Entity` carries its stack in
   `item` (a plugin item keeps its own id), and `set_item_entity` changes that stack in
   place (count 0 removes it). `play_animation` and `stop_animation` (or `Entity::play`)
   move a mob with a shape of its own. `spawn_model`, `pose_model` and `spin_model` put models of
@@ -405,7 +432,8 @@ own](#worlds-of-your-own)), and calls work in any of them.
   `set_side_redstone_output` and `side_redstone_power` (the same for one side only, as a
   repeater gives from its front and hears its back),
   `block_hardness` and `get_block_info` (hardness, tool, light and more of any block or
-  state), `show_cracks`, `clicked` (the side of a block being clicked). Many blocks at once:
+  state), `block_boxes` (the boxes it is made of: what one bumps into, or what one aims at),
+  `break_block_as` (see [below](#breaking-blocks-for-a-player)), `show_cracks`, `clicked` (the side of a block being clicked). Many blocks at once:
   `read_chunk`, `changed_chunks`, `saved_chunks`, see "Whole chunks" below.
 - **Tags:** `has_tag(TagKind::Block, &block, "minecraft:logs")` and `tag_members`, for
   blocks, items, entity types, fluids, biomes and damage types, with what the server's data
@@ -2653,8 +2681,9 @@ db::transaction(|| {
 
 ### Web requests
 
-A plugin has no sockets. It can ask Flint to make a web request (HTTP or HTTPS), and
-only to hosts the server's owner listed for that plugin in `flint.toml`:
+A plugin cannot open connections itself. It can ask Flint to make a web request (HTTP or
+HTTPS) or to open a [web socket](#web-sockets), and only to hosts the server's owner listed
+for that plugin in `flint.toml`:
 
 ```toml
 [plugins.network]
@@ -2699,6 +2728,48 @@ fn on_http_response(&mut self, request: u32, response: Result<HttpResponse, Stri
   about a missing line when it starts instead of when it first needs the network.
 - Requests leave with the user agent `Flint-plugin/<id>`, and through the proxy the
   server's environment names (`HTTPS_PROXY`), if any.
+
+### Web sockets
+
+A web socket is a line that stays open and carries messages both ways: what a chat bot
+listens to, a panel that shows what happens as it happens, a link between two servers.
+
+```rust
+fn enable() -> Result<Self, String> {
+    Ok(Link { line: WebSocket::open("wss://chat.example.org/room")? })
+}
+
+fn on_socket(&mut self, socket: WebSocket, event: SocketEvent) -> Outcome {
+    match event {
+        SocketEvent::Open => { let _ = socket.send("hello"); }
+        SocketEvent::Message(SocketMessage::Text(words)) => server::broadcast(&words),
+        SocketEvent::Message(SocketMessage::Data(bytes)) => info!("{} bytes", bytes.len()),
+        SocketEvent::Closed(end) => {
+            info!("closed: {} {}", end.code, end.reason);
+            server::schedule(20 * 10, 0); // try again in ten seconds, in `on_timer`
+        }
+    }
+    Outcome::Allow
+}
+```
+
+- It may go where the plugin's web requests may go (`[plugins.network]`), to `wss://`
+  addresses (port 443 unless given) and `ws://` ones (80, not encrypted). `open_with` sends
+  headers of your own along, such as `Authorization`.
+- `open` returns at once and the line is built in the background. `on_socket` tells when it is
+  open and, as the last thing, when it is over: also if nobody answered, with code 1006 and
+  why in `reason`. What you `send` before it is open goes out then.
+- Messages are text or data, up to 1 MiB each out and 4 MiB in. Up to 256 may wait to go out;
+  after that `send` fails. If your plugin is slower than the other side, the other side waits.
+- `close` says goodbye once everything is out. A service's own codes (4000 and up) come in
+  `end.code`; `server::socket_close` sends one.
+- Flint keeps a quiet line alive and notices when it is dead (it asks for a sign of life every
+  30 seconds). It does not open a line again by itself: wait a while first, and longer
+  each time, or a service that is down is flooded when it comes back.
+- A plugin has at most 4 sockets. They close when it stops, also for `/plugins reload` and a live
+  update of the server; `enable` opens them again. Sockets do not go through `HTTPS_PROXY`.
+
+The [`bridge`](examples/bridge/src/lib.rs) example links the chat with any such service.
 
 ### A web site
 
@@ -2795,6 +2866,8 @@ The [`examples/`](examples) folder shows all of this.
   floor of glass that `/arena new` throws away and makes afresh, `/match`, which has
   everybody in it fight in two teams in a copy of it and counts who struck down whom, and
   `/wild <seed>`, a world like the overworld with another seed.
+- [`bridge`](examples/bridge/src/lib.rs) links the chat with another service through a web
+  socket, and opens the line again when it breaks off.
 - [`flood`](examples/flood/src/lib.rs) raises the sea of new land to y 100: the smallest
   plugin that changes world generation.
 - [`misbehave`](examples/misbehave/src/lib.rs) breaks the rules on purpose and is used by
@@ -2846,8 +2919,39 @@ database_max_mb = 256  # how big each plugin's database may grow
   other files.
 - Plugins run on the game thread between ticks and must not wait. `std::thread::sleep`
   returns at once. Use `server::schedule` to do something later.
-- A plugin built for a different API version is refused with a message saying which
-  version it needs. Before 1.0, a new minor version may change the API.
+- A plugin built for an older version of the API runs on newer servers without being built
+  again (see [Versions of the API](#versions-of-the-api)). One built for a newer version than the
+  server's is refused with a message that says so.
+
+## Versions of the API
+
+The API has a version (`package flint:plugin@...` in [`wit/flint.wit`](wit/flint.wit)), and a
+plugin is built for the one its SDK has. **Flint runs plugins built for 0.51 and every version
+since**: as a plugin is loaded, Flint sees what it was built for and puts a small translator round
+it. The plugin has all that there was when it was built, and works as it did. Build it again when
+you want to use something newer. `/plugins <name>` says which version a plugin was built for when
+that is an older one.
+
+What is new since then looks like this to an older plugin: it does not see new fields and
+functions, it is not asked about new events, and it is told the nearest thing it knows in place of
+a new case (an `enum` or `variant` in the API).
+
+If you change the API in Flint itself:
+
+1. Only add: functions, events, types, fields and cases, each where it belongs. Take nothing away,
+   and give nothing another name or type.
+2. Give the package the next number (in `wit/flint.wit`, `Cargo.toml` here, and `API_VERSION` in
+   `src/plugin/runtime.rs`). A version that has been on `main` never changes.
+3. To older plugins a new field is off, none or empty. If that would be wrong for it, or if it is a
+   number or one of several cases, say in its comment what it is to them: `@older: 1.0`,
+   `@older: stone`, or `@older: from plant.picture` for one that was elsewhere before. In the
+   comment of a new case that plugins are told, name the one that older plugins see:
+   `@older: arrow`.
+4. `FLINT_KEEP_API=1 cargo test this_version_is_kept` writes the new version into
+   [`older/`](older), where it stays. Commit that file too.
+5. `cargo test plugin::older` makes a plugin of every version since 0.51 that uses all there was
+   in it, and fits each one to the server. If your change leaves older plugins behind, it names the
+   function and the field.
 
 ## Other languages
 

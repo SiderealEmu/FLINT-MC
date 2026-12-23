@@ -7,7 +7,9 @@ struct Logger(log::LevelFilter);
 
 impl log::Log for Logger {
     fn enabled(&self, m: &log::Metadata) -> bool {
-        m.level() <= self.0
+        // (What puts plugins for an older API together would tell of every step.)
+        let most = if m.target().starts_with("wasm_compose") { self.0.min(log::LevelFilter::Warn) } else { self.0 };
+        m.level() <= most
     }
     fn log(&self, r: &log::Record) {
         if !self.enabled(r.metadata()) {

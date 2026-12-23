@@ -292,11 +292,11 @@ impl Sim {
                 let spread = [size[0], size[1], size[0]].map(|v| (v * 0.3) as f32);
                 for (name, props, count) in [("pale_oak_wood", None, 100), ("creaking_heart", Some(("creaking_heart_state", "awake")), 10)] {
                     let mut block = Compound::new();
-                    block.insert("Name", Tag::String(format!("minecraft:{name}")));
+                    block.insert("id", Tag::String(format!("minecraft:{name}")));
                     if let Some((k, v)) = props {
                         let mut p = Compound::new();
                         p.insert(k, Tag::String(v.into()));
-                        block.insert("Properties", Tag::Compound(p));
+                        block.insert("properties", Tag::Compound(p));
                     }
                     let mut options = Compound::new();
                     options.insert("block_state", Tag::Compound(block));

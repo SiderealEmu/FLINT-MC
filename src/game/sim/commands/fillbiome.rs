@@ -27,7 +27,7 @@ impl Sim {
         for cz in min[2] >> 4..=max[2] >> 4 {
             for cx in min[0] >> 4..=max[0] >> 4 {
                 let p = ChunkPos { x: cx, z: cz };
-                if !self.world.is_loaded(p) {
+                if !self.chunk_there(p) {
                     return Err(CmdError::key("argument.pos.unloaded"));
                 }
                 chunks.push(p);
