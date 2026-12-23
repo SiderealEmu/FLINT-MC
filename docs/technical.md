@@ -1049,7 +1049,10 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   is looked up once and the connection goes to the addresses that passed the check, a
   host matched by a `*` pattern may only be an address out on the internet, and redirects
   are handed back instead of followed, so a wide pattern or a redirect cannot lead a
-  plugin into the owner's own network.
+  plugin into the owner's own network. Web sockets go by the same rules (`plugin/sockets.rs`):
+  one thread looks after all of them, what comes in waits in a channel for the plugin clock,
+  and a full channel stops the reading, so a service that talks faster than the plugin
+  listens is slowed down.
   Recipes: a plugin's recipes (shaped and shapeless crafting, the four cooking blocks,
   the stonecutter) are written as vanilla writes its own and read by the same code after
   vanilla's, so every crafting grid, furnace, campfire and stonecutter treats them alike;
@@ -1778,6 +1781,23 @@ identity, so a login naming a player who is already on the console is taken as a
 - **Items held in use.** [`tools/parity/hold_fuzz.py`](../tools/parity/hold_fuzz.py) lets players
   eat, drink, draw, blow and throw at random, let go, drop or swap hands halfway, and compares
   health, hunger, effects and belongings tick by tick, and what the player and a watcher are sent.
+- **Anvils, grindstones, smithing tables.**
+  [`tools/parity/forge_fuzz.py`](../tools/parity/forge_fuzz.py) puts random items of every kind
+  into them (enchanted beyond measure, worn, repaired before, named, with a repair material of
+  their own) and compares what comes out, what it costs and what stays. 90 rounds, 1,440 tries,
+  take a minute and find no difference.
+- **Enchanting tables.** [`tools/parity/enchant_fuzz.py`](../tools/parity/enchant_fuzz.py) gives a
+  player the same enchantment seed on both servers, then compares costs and hints for 34 random
+  items among 0 to 15 bookshelves, and what one offer makes of the last.
+- **Does a newcomer see the same?** `bedrock_diff watch`
+  ([README](../tools/bedrock_diff/README.md)) for Bedrock and
+  [`tools/parity/watch.py`](../tools/parity/watch.py) for Java let a player watch any of these tests,
+  or a crowd of every mob to which things happen
+  ([`tools/parity/crowd.py`](../tools/parity/crowd.py)), and compares all it was told with what a
+  second player is told who joins afterwards.
+- **What is counted.** [`tools/parity/stats_diff.py`](../tools/parity/stats_diff.py) runs any of
+  these random tests and compares how much every statistic of the players grew on both servers and
+  which advancement criteria they met.
 - **What rolls dice.** [`tools/parity/growth_stats.py`](../tools/parity/growth_stats.py) stands 118
   small scenes (crops, saplings, vines, copper, ice, dripstone, coral, bone meal, rain and snow)
   a few hundred times over on both servers, gives them their random ticks and compares how often

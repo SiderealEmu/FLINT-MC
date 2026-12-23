@@ -256,6 +256,18 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   wounded or enchanted players and followed tick by tick (`tools/parity/hold_fuzz.py`): clicks
   in the middle of a meal, when bites are heard, bows called off, bundles, snowballs that
   burst at once
+- [x] Anvils, grindstones and smithing tables with thousands of random items, results and costs,
+  on Flint and on vanilla (`tools/parity/forge_fuzz.py`): no difference
+- [x] Enchanting tables with random seeds, bookshelves and items: offers, hints and results like
+  vanilla's (`tools/parity/enchant_fuzz.py`)
+- [x] A player who watched thousands of blocks, mobs and things change knows the same as one who
+  joins afterwards, on Bedrock (`bedrock_diff watch`) and on Java (`tools/parity/watch.py`)
+- [x] What a Bedrock player may ask to move in a screen: cursed armour and locked slots of a
+  plugin's menu stay however they are asked for, and random requests neither make nor lose items
+- [x] What counts in the statistics after thousands of random clicks, uses and broken blocks, on
+  Flint and on vanilla (`tools/parity/stats_diff.py`): things put up on walls, whatever is
+  shift-clicked out of a crafting, furnace or trading result, spears lowered without a blow,
+  and advancements for items that are in a bag for less than a tick
 - [x] What rolls dice, by numbers: crops, trees, vines, copper, ice, dripstone, coral, bone meal,
   rain and snow in 118 scenes, each a few hundred times over on Flint and on vanilla
   (`tools/parity/growth_stats.py`): everything grows, spreads, melts and weathers as often
@@ -606,7 +618,8 @@ side ([guide](plugin-sdk/README.md)).
   come in a window)
 - [x] A SQL database of each plugin's own (SQLite built in, with size and time limits) and
   web requests, only to the hosts the server's owner lists per plugin in flint.toml
-- [ ] Network connections for plugins other than web requests (WebSockets, raw TCP)
+- [x] Web sockets for plugins, to the same hosts: a chat linked with another service (API 0.59)
+- [ ] Raw TCP connections for plugins, and ports they listen on
 - [x] What a server's staff needs, per player: flying in any mode and its speed, hiding
   players (also from everyone without a permission), other players' inventories and ender
   chests open for changes, workstations and a trash chest without a block, a time and

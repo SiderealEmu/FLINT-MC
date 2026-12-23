@@ -37,6 +37,8 @@
 # and frost, names in the player list, and its own words for joining, leaving and dying.
 # With the herald plugin (plugin-sdk/examples/herald) too, it does what players do (sleep,
 # craft, trade, ride, tame, starve...) and checks that the plugin hears of it and can stop it.
+# With the bridge plugin (plugin-sdk/examples/bridge) too, it is the service at the other end of
+# the plugin's web socket.
 # With the arena plugin (plugin-sdk/examples/arena) too, it goes into worlds made and thrown
 # away on the spot, and back.
 # With the bakery plugin (plugin-sdk/examples/bakery) too, it looks after the plugins as an
@@ -49,7 +51,7 @@
 # ops.json naming PlugOp at level 4:
 #   python3 tools/plugin_bot.py ops > <server folder>/ops.json
 #   python3 tools/plugin_bot.py host port outdir <server folder> [part ...]
-# The parts are warden, gems, permissions, items, menus, bank, staff, names, news, worlds and care;
+# The parts are warden, gems, permissions, items, menus, bank, bridge, staff, names, news, worlds and care;
 # all of them when none is named (beetle and cart are pieces of gems). Each needs only what it names, so with a server each they can run at the same time.
 import sys, os, io, re, json, math, struct, time, uuid, hashlib, zipfile, urllib.request, urllib.error
 sys.path.insert(0, os.path.dirname(__file__))
@@ -4066,6 +4068,84 @@ def bank(op, user, folder):
     finally:
         srv.shutdown()
 
+class Line:
+    """A web socket service for one caller at a time: what it hears is in `heard` (its first line
+    is the caller's request), `say` and `hang_up` talk back."""
+    def __init__(self, port):
+        import base64, socket, threading
+        self.heard, self.caller, self.left = [], None, []
+        self.l = socket.create_server(('127.0.0.1', port))
+        def serve():
+            while True:
+                try: s, _ = self.l.accept()
+                except OSError: return
+                f = s.makefile('rb')
+                head = [l.decode().strip() for l in iter(f.readline, b'\r\n')]
+                key = next(l.split(': ')[1] for l in head if l.lower().startswith('sec-websocket-key'))
+                accept = base64.b64encode(hashlib.sha1((key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').encode()).digest()).decode()
+                s.sendall(f'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n'.encode())
+                self.heard.append([head[0]] + sorted(l for l in head if l.lower().startswith(('authorization', 'user-agent')))); self.caller = s
+                while True:
+                    h = f.read(2)
+                    if len(h) < 2: break
+                    n = h[1] & 127
+                    n = struct.unpack('>H', f.read(2))[0] if n == 126 else struct.unpack('>Q', f.read(8))[0] if n == 127 else n
+                    mask = f.read(4); d = bytes(b ^ mask[i % 4] for i, b in enumerate(f.read(n)))
+                    if h[0] & 15 == 1: self.heard.append(d.decode())
+                    elif h[0] & 15 == 8:
+                        self.left.append(struct.unpack('>H', d[:2])[0] if d else None)
+                        try: s.sendall(b'\x88' + bytes([len(d)]) + d)
+                        except OSError: pass
+                        break
+                s.close(); self.caller = None
+        threading.Thread(target=serve, daemon=True).start()
+    def frame(self, op, d):
+        self.caller.sendall(bytes([0x80 | op]) + (bytes([len(d)]) if len(d) < 126 else bytes([126]) + struct.pack('>H', len(d))) + d)
+    def say(self, words): self.frame(1, words.encode())
+    def hang_up(self, code, why): self.frame(8, struct.pack('>H', code) + why.encode())
+
+def bridge(op, user, folder):
+    """The bridge plugin: the chat goes out over a web socket and what comes in is chat, to the host
+    the server's flint.toml lists for it ([plugins.network] bridge = ["127.0.0.1:25613"])."""
+    port = int(os.environ.get('FLINT_BRIDGE_PORT', '25613'))
+    line = Line(port)
+    def heard(what, secs=8.0):
+        end = time.time() + secs
+        while time.time() < end and what not in line.heard: op.pump(0.1); user.pump(0.02)
+        return what in line.heard
+    with open(os.path.join(folder, 'plugins', 'bridge', 'config.toml'), 'w') as f:
+        f.write(f'address = "ws://127.0.0.1:{port}/chat?room=1"\ntoken = "s3cret"\n')
+    reload(op)
+    ok = heard('+ 2 players are here')
+    expect(ok and line.heard[0] == ['GET /chat?room=1 HTTP/1.1', 'authorization: Bearer s3cret', 'user-agent: Flint-plugin/bridge'],
+           f'a plugin opens a web socket to the host the owner allowed ({line.heard})')
+    r = list(op.run('bridge'))
+    expect(r == [f'The bridge to ws://127.0.0.1:{port}/chat?room=1 is open'], f'and tells operators so ({r})')
+    user.catch_up(); user.say('good evening')
+    ok = heard('<PlugUser> good evening')
+    expect(ok, f'what players say goes out over it ({line.heard[-3:]})')
+    op.run('gamemode survival PlugUser'); op.run('damage PlugUser 1 minecraft:player_attack by PlugOp', 0.6)
+    op.run('kill PlugUser')
+    dead = next((h for h in line.heard if str(h).startswith('x PlugUser')), None)
+    end = time.time() + 5
+    while dead is None and time.time() < end:
+        op.pump(0.1); dead = next((h for h in line.heard if str(h).startswith('x PlugUser')), None)
+    expect(dead and dead.endswith('(the work of PlugOp)'), f'a death goes out, with the player who gets the credit for it ({dead})')
+    op.chat.clear(); line.say('hello from outside, ' + 'very ' * 40 + 'far'); got = wait(op, 'hello from outside', 5.0)
+    expect(got and any(c.startswith('§b[bridge]§r hello from outside') and c.endswith('very far') for c in op.chat), f'what the service says is chat ({op.chat})')
+    n = len(line.heard); line.hang_up(4001, 'tea time'); op.pump(1.0)
+    r = list(op.run('bridge'))
+    expect(r == ['The bridge broke off (tea time, code 4001). Next try in 5 seconds'], f'the plugin hears why the service hung up ({r})')
+    end = time.time() + 9
+    while time.time() < end and len(line.heard) < n + 2: op.pump(0.1)
+    expect(line.heard[n:n + 1] and line.heard[n][0].startswith('GET /chat'), f'and calls again five seconds later ({line.heard[n:]})')
+    line.left.clear(); r = list(op.run('bridge off', 0.6))
+    expect(r == ['The bridge is closed'] and line.left == [1000], f'/bridge off says goodbye ({r}, {line.left})')
+    with open(os.path.join(folder, 'plugins', 'bridge', 'config.toml'), 'w') as f: f.write(f'address = "ws://127.0.0.1:{port + 1}/"\ntoken = ""\n')
+    reload(op); r = list(op.run('bridge'))
+    expect(len(r) == 1 and 'has not allowed plugin bridge to reach 127.0.0.1' in r[0], f'a host the owner did not list is never reached ({r})')
+    line.l.close()
+
 def staff(op, user, out):
     """The staff plugin: what a plugin does to one player."""
     global EXTRA_JOINS
@@ -4864,7 +4944,8 @@ def main():
     has_bakery = any('bakery' in x for x in r)
     has_herald = any('herald' in x for x in r)
     has_arena = any('arena' in x for x in r)
-    count = 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena
+    has_bridge = any('bridge' in x for x in r)
+    count = 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge
 
     op.run(f'tp PlugOp 20 {y + 5} 20', 0.4)
     r = op.run('spawn', 0.8)
@@ -4872,7 +4953,7 @@ def main():
 
     # Every part, or those named after the server's folder: with a server each, two halves
     # run at the same time (`gems`, and `warden permissions items menus bank staff`).
-    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'staff', 'names', 'news', 'worlds', 'care']
+    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'worlds', 'care']
     if has_warden and 'warden' in parts:
         warden(op, user, out, folder)
         warden_events(op, folder)
@@ -4916,6 +4997,8 @@ def main():
         notices(op)
     if has_bank and 'bank' in parts:
         bank(op, user, folder)
+    if has_bridge and 'bridge' in parts:
+        bridge(op, user, folder)
     if has_atlas:
         atlas(op, out)
     if has_staff and 'staff' in parts:

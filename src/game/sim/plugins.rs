@@ -2665,6 +2665,16 @@ impl pl::Host for Sim {
         Ok(())
     }
 
+    fn killer(&mut self, id: i32) -> Option<i32> {
+        if !self.plug_find(id) {
+            return None;
+        }
+        match self.mobs.list.get(&id) {
+            Some(m) => self.mob_kill_credit(m),
+            None => self.kill_credit(id),
+        }
+    }
+
     fn spawn_reason(&mut self, id: i32) -> Option<&'static str> {
         if !self.plug_find(id) {
             return None;
