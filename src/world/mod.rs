@@ -24,6 +24,7 @@ pub mod bulk;
 pub mod made;
 pub mod missing;
 mod old;
+pub mod over;
 mod past;
 pub mod movers;
 pub mod far;
@@ -263,11 +264,13 @@ pub struct Near {
     taken: std::cell::Cell<u64>,
     /// The blocks read last, if they are kept (`Near::keeping`).
     read: Option<recent::Read>,
+    /// Reads go through this thread's sheet (`over`).
+    thinks: bool,
 }
 
 impl Default for Near {
     fn default() -> Near {
-        Near { chunks: RefCell::new([const { None }; 64]), taken: Default::default(), read: None }
+        Near { chunks: RefCell::new([const { None }; 64]), taken: Default::default(), read: None, thinks: false }
     }
 }
 
@@ -276,6 +279,11 @@ impl Near {
     /// one world until `forget`.
     pub fn keeping() -> Near {
         Near { read: Some(Default::default()), ..Default::default() }
+    }
+
+    /// One for who only reads in thoughts (`over`).
+    pub fn thinking() -> Near {
+        Near { thinks: true, ..Default::default() }
     }
 
     /// Let go of all chunks.
@@ -398,6 +406,8 @@ pub struct World {
     next_turn: AtomicU64,
     /// Bumped whenever `tickers` changes.
     tickers_version: AtomicU32,
+    /// Goes up when a chunk comes or goes.
+    travel: AtomicU64,
     /// Bumped whenever a block entity's data is replaced (`set_block_entity`), so code that
     /// keeps a parsed copy of one (spawners) notices when something else rewrote it.
     be_epoch: AtomicU32,
@@ -989,6 +999,7 @@ impl World {
             portals_known: Mutex::new(HashSet::new()),
             past: past::Known::new(all_new),
             tickers_version: AtomicU32::new(0),
+            travel: Default::default(),
             be_epoch: AtomicU32::new(0),
             ticks: Mutex::new(ticks::Ticks::default()),
             post_pending: Mutex::new(Vec::new()),
@@ -1090,6 +1101,7 @@ impl World {
             portals_known: Mutex::new(HashSet::new()),
             past: past::Known::new(overworld.past.all_new),
             tickers_version: AtomicU32::new(0),
+            travel: Default::default(),
             be_epoch: AtomicU32::new(0),
             ticks: Mutex::new(ticks::Ticks::default()),
             post_pending: Mutex::new(Vec::new()),
@@ -1373,6 +1385,7 @@ impl World {
             ..LiveChunk::new(chunk, self.look_at_clock())
         });
         w.insert(pos, live.clone());
+        self.travel.fetch_add(1, Ordering::Release);
         if generated || dirty {
             self.changes.mark(pos);
         }
@@ -1472,6 +1485,7 @@ impl World {
     /// The chunk at `pos`, waiting for it to be generated if need be (not in a search:
     /// `ready::without_waiting`).
     fn live(&self, pos: ChunkPos) -> Arc<LiveChunk> {
+        over::not_in_thoughts();
         if World::searching() {
             return self.look_for(pos);
         }
@@ -1519,6 +1533,11 @@ impl World {
     }
 
     fn loaded(&self, pos: ChunkPos) -> Option<Arc<LiveChunk>> {
+        over::not_in_thoughts();
+        self.in_memory(pos)
+    }
+
+    fn in_memory(&self, pos: ChunkPos) -> Option<Arc<LiveChunk>> {
         self.shards[pos.shard()].read().get(&pos).cloned()
     }
 
@@ -1847,6 +1866,7 @@ impl World {
     /// Whether the chunk is in memory (never loads or generates it).
     #[inline]
     pub fn is_loaded(&self, pos: ChunkPos) -> bool {
+        over::not_in_thoughts();
         self.shards[pos.shard()].read().contains_key(&pos)
     }
 
@@ -1857,6 +1877,9 @@ impl World {
         if !self.dim.contains_y(y) {
             return Some(ids::AIR);
         }
+        if over::on() {
+            return self.thought_block(x, y, z);
+        }
         let l = self.loaded(ChunkPos::of_block(x, z))?;
         let c = l.chunk.read();
         Some(c.get(x & 15, y - min_y(), z & 15))
@@ -1865,6 +1888,9 @@ impl World {
     /// Schedule a block (`kind` Block, `ty` = block index) or fluid tick `delay` ticks from now.
     /// Ignored when the chunk is not loaded or the position already waits for one.
     pub fn schedule_tick(&self, kind: ticks::Kind, pos: [i32; 3], ty: ticks::TickType, delay: u32, priority: i8) {
+        if over::on() {
+            return self.think_tick((kind, pos, ty, delay, priority));
+        }
         let now = self.game_time();
         if self.ticks.lock().schedule(kind, pos, ty, now + delay as u64, priority) {
             if let Some(l) = self.loaded(ChunkPos::of_block(pos[0], pos[2])) {
@@ -1896,9 +1922,28 @@ impl World {
         Some(l)
     }
 
+    /// The chunks at these places that are in memory. Whoever keeps them for more than a tick has
+    /// to say so again and again (`still_held`), and must let go of them when nobody needs them:
+    /// they do not unload.
+    pub fn hold_all(&self, at: &[ChunkPos]) -> Vec<Option<Arc<LiveChunk>>> {
+        at.iter().map(|&p| self.hold(p)).collect()
+    }
+
+    /// A chunk that somebody has held for longer is still in use.
+    #[inline]
+    pub fn still_held(&self, l: &LiveChunk) {
+        let now = self.now();
+        if l.last_used.load(Ordering::Relaxed) != now {
+            l.last_used.store(now, Ordering::Relaxed);
+        }
+    }
+
     pub fn get_block(&self, x: i32, y: i32, z: i32) -> u16 {
         if !self.dim.contains_y(y) {
             return ids::AIR;
+        }
+        if over::on() {
+            return self.thought_block(x, y, z).unwrap_or(ids::AIR);
         }
         self.live(ChunkPos::of_block(x, z)).chunk.read().get(x & 15, y - min_y(), z & 15)
     }
@@ -1942,6 +1987,7 @@ impl World {
         }
         match &near.read {
             Some(r) => r.get(&self.recent, x, y, z, || self.read_chunk_near(near, x, y, z, find)),
+            None if near.thinks => self.thought_block(x, y, z),
             None => self.read_chunk_near(near, x, y, z, find),
         }
     }
@@ -2002,6 +2048,9 @@ impl World {
     /// Set a block (its light follows: `due`); returns the previous state, or None if out of
     /// range or unchanged.
     pub fn set_block(&self, x: i32, y: i32, z: i32, state: u16) -> Option<u16> {
+        if over::on() {
+            return self.think_block([x, y, z], state);
+        }
         let r = registry();
         if !self.dim.contains_y(y) || state as usize >= r.state_count() || self.debug {
             return None;
@@ -2036,6 +2085,16 @@ impl World {
         self.changes.mark(center);
         self.after_set(x, y, z, prev, state);
         Some(prev)
+    }
+
+    /// How many blocks have been changed so far.
+    pub fn block_changes(&self) -> u64 {
+        self.recent.count()
+    }
+
+    /// The blocks changed since there were so many changes; `None` if they are too many to tell.
+    pub fn blocks_changed_since(&self, count: u64) -> Option<impl Iterator<Item = [i32; 3]>> {
+        self.recent.since(count)
     }
 
     /// `watched_changes` tells when this block becomes another one.
@@ -2216,6 +2275,9 @@ impl World {
     /// Store a block entity's data; `id`, `x`, `y` and `z` are filled in.
     pub fn set_block_entity(&self, x: i32, y: i32, z: i32, id: &str, mut c: crate::nbt::Compound) {
         use crate::nbt::Tag;
+        if over::on() {
+            return over::spoil();
+        }
         if !self.dim.contains_y(y) {
             return;
         }
@@ -2238,6 +2300,9 @@ impl World {
     /// chunk is saved again, but its cached packets stay.
     pub fn set_block_entity_quiet(&self, x: i32, y: i32, z: i32, id: &str, mut c: crate::nbt::Compound) {
         use crate::nbt::Tag;
+        if over::on() {
+            return over::spoil();
+        }
         if !self.dim.contains_y(y) {
             return;
         }
@@ -2263,6 +2328,12 @@ impl World {
         let mut out = Vec::with_capacity(4200);
         encode::java_block_light(&chunk, li(lo_y), li(hi_y), &mut out);
         Some(out)
+    }
+
+    /// Another number after a chunk has come or gone: `loaded_positions` is the same, in the same
+    /// order, as long as this is.
+    pub fn travel(&self) -> u64 {
+        self.travel.load(Ordering::Acquire)
     }
 
     /// The positions of the chunks in memory.
@@ -2385,6 +2456,7 @@ impl World {
                 // chunks beside it is still to come in.
                 if Arc::strong_count(&l) == 2 && !self.due.around(p) && !l.dirty.load(Ordering::Relaxed) && now.saturating_sub(l.last_used.load(Ordering::Relaxed)) >= idle_secs {
                     w.remove(&p);
+                    self.travel.fetch_add(1, Ordering::Release);
                     self.next_edit();
                     self.ticks.lock().unload_chunk(p);
                     n += 1;
