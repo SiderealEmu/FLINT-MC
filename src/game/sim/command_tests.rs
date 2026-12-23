@@ -1,6 +1,7 @@
-//! Entities found by commands: by tag without a look at all of them (`tagged.rs`; every search
-//! of a test build checks itself against a look at everything), by the way they look.
+//! Commands from the console and what they do. Entities are found by tag without a look at all
+//! of them (`tagged.rs`; every search of a test build checks itself against such a look).
 
+use super::environment_tests::join;
 use super::redstone_tests::sim;
 use super::Sim;
 
@@ -16,7 +17,7 @@ fn count(s: &mut Sim, sel: &str) -> usize {
 
 #[test]
 fn tags_find_those_that_have_them() {
-    let mut s = sim("selector-tags");
+    let mut s = sim("command-tags");
     for i in 0..40 {
         cmd(&mut s, &format!("summon marker {}.5 -60 0.5 {{Tags:[\"all\",\"m{}\"]}}", i % 8, i % 4));
     }
@@ -50,7 +51,7 @@ fn tags_find_those_that_have_them() {
 
 #[test]
 fn a_range_of_rotation_without_an_end_stops_at_359() {
-    let mut s = sim("selector-rotation");
+    let mut s = sim("command-rotation");
     for (tag, yaw) in [("a", 0.0), ("b", 90.0), ("c", -90.0), ("d", -1.0)] {
         cmd(&mut s, &format!("summon marker 0 -60 0 {{Tags:[\"{tag}\"],Rotation:[{yaw}f,0f]}}"));
     }
@@ -64,9 +65,28 @@ fn a_range_of_rotation_without_an_end_stops_at_359() {
 
 #[test]
 fn cave_air_stays_only_where_something_is() {
-    let mut s = sim("selector-cave-air");
+    let mut s = sim("command-cave-air");
     // (The section at the bottom holds the ground, the next one nothing.)
     assert_eq!(cmd(&mut s, "fill 0 -60 0 0 -40 0 cave_air"), "Successfully filled 12 block(s)");
     assert_eq!(cmd(&mut s, "execute if block 0 -49 0 cave_air"), "Test passed");
     assert_eq!(cmd(&mut s, "execute if block 0 -48 0 cave_air"), "Test failed");
+}
+
+#[test]
+fn players_wear_body_armour_and_saddles_by_command() {
+    let mut s = sim("command-tack");
+    let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    cmd(&mut s, "item replace entity @p armor.body with diamond_horse_armor");
+    cmd(&mut s, "item replace entity @p saddle with saddle");
+    s.run_tick();
+    assert_eq!(cmd(&mut s, "execute if items entity @p armor.body diamond_horse_armor"), "Test passed. Count: 1");
+    assert_eq!(s.players[&id].attr(crate::game::attribute::ARMOR), 11.0, "it protects them, too");
+    assert_eq!(cmd(&mut s, "item replace entity @p armor.body with apple"), "No targets accepted item 1 minecraft:apple into the specified slots");
+    let saved = s.players[&id].inv.to_nbt().1;
+    assert!(saved.compound("body").is_some() && saved.compound("saddle").is_some());
+    assert!(cmd(&mut s, "clear @p saddle").starts_with("Removed 1 item"));
+    assert_eq!(cmd(&mut s, "execute if items entity @p saddle *"), "Test failed");
+    cmd(&mut s, "kill @p");
+    assert_eq!(count(&mut s, "@e[type=item]"), 1);
+    assert!(s.players[&id].inv.tack.iter().all(|t| t.is_empty()));
 }

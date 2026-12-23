@@ -479,9 +479,10 @@ impl Sim {
         for &id in &targets {
             let Some(p) = self.players.get_mut(&id) else { continue };
             let mut removed = 0i32;
-            let n = p.inv.slots.len();
-            for i in 0..n {
-                let s = &p.inv.slots[i];
+            // (Body armour and saddle come after the other hand.)
+            let (tack, craft) = (p.inv.slots.len(), crate::game::inventory::CRAFT);
+            for i in (0..craft).chain([tack, tack + 1]).chain(craft..tack) {
+                let s = p.inv.slots.get(i).unwrap_or_else(|| &p.inv.tack[i - tack]);
                 if s.is_empty() || !pred.as_ref().is_none_or(|pr| item_matches(pr, s)) {
                     continue;
                 }
@@ -491,7 +492,10 @@ impl Sim {
                     break;
                 }
                 removed += take;
-                if !counting {
+                if counting {
+                } else if i >= tack {
+                    p.inv.tack[i - tack].split(take as u8);
+                } else {
                     p.inv.remove(i, take as u8);
                     if p.inv.slots[i].is_empty() {
                         p.forget_worn(i);

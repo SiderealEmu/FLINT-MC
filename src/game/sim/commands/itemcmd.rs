@@ -300,7 +300,8 @@ impl Sim {
         let changed: Vec<(i32, i32)> = tr.items.iter().filter(|x| x.1 != 0).copied().collect();
         if changed.is_empty() {
             return Err(match known {
-                Some(s) => CmdError::tr("commands.item.target.failed.known_item", vec![self.item_display(s)]),
+                // (`ItemStack.toString`)
+                Some(s) => CmdError::tr("commands.item.target.failed.known_item", vec![t(format!("{} minecraft:{}", s.count, s.info().name))]),
                 None => CmdError::key("commands.item.target.failed"),
             });
         }
@@ -581,6 +582,13 @@ impl Sim {
                         p.ender_version = p.ender_version.wrapping_add(1);
                     }
                     return true;
+                }
+                105 | 106 => {
+                    let fits = stack.is_empty() || equip_slot_of(&stack) == slot::BODY + (n - 105) as u8;
+                    if fits {
+                        p.inv.tack[n as usize - 105] = stack;
+                    }
+                    return fits;
                 }
                 499 => {
                     p.inv.set_cursor(stack);

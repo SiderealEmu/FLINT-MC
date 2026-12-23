@@ -149,7 +149,7 @@ mod stacks;
 #[cfg(test)]
 mod entity_save_tests;
 #[cfg(test)]
-mod selector_tests;
+mod command_tests;
 mod stance;
 pub(in crate::game) mod explosion;
 pub(in crate::game) mod falling;
@@ -4716,6 +4716,7 @@ impl Sim {
                     }
                 }
             }
+            drops.extend(std::mem::take(&mut p.inv.tack).into_iter().filter(|s| !s.is_empty() && !super::enchant_fx::prevents_drop(s)));
             p.inv.all_dirty();
             xp = p.death_xp();
             fx_xp = blow.attacker;

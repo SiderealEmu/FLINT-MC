@@ -346,6 +346,7 @@ impl Sim {
                 98 => Some(p.inv.held().clone()),
                 99 => p.inv.slots.get(crate::game::inventory::OFFHAND).cloned(),
                 100..=103 => p.inv.slots.get(crate::game::inventory::from_java((8 - (slot - 100)) as i16)?).cloned(),
+                105 | 106 => p.inv.tack.get(slot as usize - 105).cloned(),
                 200..=226 => p.ender.get((slot - 200) as usize).cloned(),
                 499 => Some(p.inv.cursor.clone()),
                 500..=503 => p.inv.slots.get(crate::game::inventory::CRAFT + (slot - 500) as usize).cloned(),
