@@ -744,6 +744,7 @@ impl Plugin for Gems {
                     .material(BlockMaterial::Wood),
             )
             .tag(TagKind::Block, "minecraft:logs", &["gems:ruby_log"])
+            .tag(TagKind::Item, "minecraft:logs", &["gems:ruby_log"])
             .block(
                 CustomBlock::leaves("ruby_leaves", "Ruby Leaves", include_bytes!("../assets/ruby_leaves.png"))
                     .may_drop("gems:ruby_sapling", 0.05)

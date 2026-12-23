@@ -1761,6 +1761,13 @@ def trees(op):
     for side in (1, -1):
         op.run('setblock %d %d %d minecraft:air' % (x + 1, fy, z + side))
 
+    # The plugin's log is in the game's tags of logs, beside those that were there.
+    for id, there in (('gems:ruby_log', True), ('minecraft:oak_log', True), ('gems:ruby_leaves', False)):
+        op.run('item replace entity PlugOp hotbar.0 with ' + id)
+        op.run('setblock %d %d %d %s' % (*sapling, id))
+        tagged = [passed(op, 'if items entity PlugOp hotbar.0 #minecraft:logs'), here(sapling, '#minecraft:logs')]
+        expect(tagged == [there] * 2, f'{id} is {"" if there else "not "}in the tags of logs, as an item and as a block ({tagged})')
+    op.run('setblock %d %d %d minecraft:air' % sapling)
     op.run('item replace entity PlugOp hotbar.0 with gems:ruby_sapling 16')
     op.run('item replace entity PlugOp hotbar.1 with minecraft:bone_meal 64')
     op.run('item replace entity PlugOp hotbar.2 with gems:ruby_leaves 16')

@@ -275,7 +275,8 @@ pub fn tags_changed() {
 
 /// Each tag's members, read from the data pack JSON (nested tags followed). A tag with a
 /// missing required entry is none, as in vanilla's `TagLoader`: it leaves its place to a
-/// nameless empty one, as tool rules go by the tags' places.
+/// nameless empty one, as tool rules go by the tags' places. (A plugin's item has no number of its
+/// own to list: `ItemStack::in_tag` asks for it by its id.)
 fn resolve_tags(reg: &str, names: &[&'static str], id: &dyn Fn(&str) -> Option<usize>) -> Vec<(&'static str, Bits)> {
     fn walk(reg: &str, name: &str, id: &dyn Fn(&str) -> Option<usize>, depth: u8, out: &mut Bits) -> bool {
         let Some(j) = datapack_json(&format!("tags/{reg}/{name}")) else { return false };
@@ -287,7 +288,13 @@ fn resolve_tags(reg: &str, names: &[&'static str], id: &dyn Fn(&str) -> Option<u
             };
             let ok = match s.strip_prefix('#') {
                 Some(t) => depth < 32 && walk(reg, t.strip_prefix("minecraft:").unwrap_or(t), id, depth + 1, out),
-                None => id(s.strip_prefix("minecraft:").unwrap_or(s)).map(|i| out.set(i)).is_some(),
+                None => match id(s.strip_prefix("minecraft:").unwrap_or(s)) {
+                    Some(i) => {
+                        out.set(i);
+                        true
+                    }
+                    None => reg == "item" && crate::plugin::content::get().is_some_and(|c| c.item(s).is_some()),
+                },
             };
             if !ok && required {
                 return false;

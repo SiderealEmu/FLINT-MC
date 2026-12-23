@@ -440,4 +440,19 @@ mod tests {
         assert_eq!(values("tags/block/t:bad"), None);
         assert_eq!(values("tags/block/t:uses_bad"), None);
     }
+
+    /// A tag can name the blocks and items of plugins, and only those there are.
+    #[test]
+    fn tags_take_what_plugins_add() {
+        use crate::data::blocks::TEST_LEAVES;
+        let _content = crate::plugin::content::tests::with_test_blocks();
+        let of = |reg: &str, tag: &str, id: &str| ((reg.to_string(), format!("minecraft:{tag}")), vec![(1, json!({ "values": [id] }))]);
+        let files = [("block", "leaves", TEST_LEAVES), ("item", "leaves", TEST_LEAVES), ("block", "logs", "flint_test:nothing"), ("item", "logs", "flint_test:nothing")];
+        let o = merge(files.map(|(reg, tag, id)| of(reg, tag, id)).into_iter().collect(), Some(0));
+        for reg in ["block", "item"] {
+            let leaves = o[&format!("tags/{reg}/leaves")].as_ref().unwrap_or_else(|| panic!("{reg}"));
+            assert!(leaves["values"].as_array().unwrap().contains(&json!(TEST_LEAVES)), "{reg}: {leaves}");
+            assert!(o[&format!("tags/{reg}/logs")].is_none(), "{reg}");
+        }
+    }
 }
