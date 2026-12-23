@@ -229,10 +229,8 @@ impl Sim {
     pub(super) fn bottle_water(&mut self, id: i32, hand: u8, hit: Option<P>) -> bool {
         let Some(pl) = self.players.get(&id) else { return false };
         let slot = if hand == 0 { pl.inv.selected } else { inventory::OFFHAND };
-        let range = if pl.gamemode == 1 { 5.0 } else { 4.5 };
-        let (eye, yaw, pitch) = (pl.eye(), pl.snap.pos.yaw, pl.snap.pos.pitch);
         let at = [pl.snap.pos.x, pl.snap.pos.y, pl.snap.pos.z];
-        let Some(p) = hit.or_else(|| self.clip_view(eye, yaw, pitch, range, true).map(|h| h.0)) else { return false };
+        let Some(p) = hit.or_else(|| self.player_sees(pl, buckets::Fluids::Sources).map(|s| s.pos)) else { return false };
         if !self.may_interact(id, p) || super::super::fluid::of(self.bs(p)).kind != behavior::WATER {
             return false;
         }

@@ -667,18 +667,24 @@ impl Player {
     /// `entityInteractionRange`: how far it reaches to mobs. (Vanilla gives creative players
     /// +2 on the attribute, and +0.5 for blocks.)
     pub fn entity_reach(&self) -> f64 {
-        self.attr(super::mob::types_gen::attr::ENTITY_INTERACTION_RANGE) + if self.gamemode == 1 { 2.0 } else { 0.0 }
+        (self.attr(super::mob::types_gen::attr::ENTITY_INTERACTION_RANGE) + if self.gamemode == 1 { 2.0 } else { 0.0 }).min(64.0)
     }
 
     /// `blockInteractionRange`. A Bedrock client reaches further than a Java one by itself (5
     /// blocks, and 12 in creative): what its own client lets it do must not be refused.
     pub fn block_reach(&self) -> f64 {
         let creative = self.gamemode == 1;
-        let reach = self.attr(super::mob::types_gen::attr::BLOCK_INTERACTION_RANGE) + if creative { 0.5 } else { 0.0 };
+        let reach = self.use_reach();
         match self.snap.edition {
             Edition::Bedrock => reach.max(if creative { 12.0 } else { 5.0 }),
             Edition::Java => reach,
         }
+    }
+
+    /// `blockInteractionRange` for an item that looks for a block itself (buckets, boats). What
+    /// creative players get on top counts towards the attribute's limit.
+    pub fn use_reach(&self) -> f64 {
+        (self.attr(super::mob::types_gen::attr::BLOCK_INTERACTION_RANGE) + if self.gamemode == 1 { 0.5 } else { 0.0 }).min(64.0)
     }
 
     /// `isWithinEntityInteractionRange(box, buffer)`: from the eyes to the nearest point of the

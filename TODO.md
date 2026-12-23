@@ -258,6 +258,11 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   burst at once
 - [x] Anvils, grindstones and smithing tables with thousands of random items, results and costs,
   on Flint and on vanilla (`tools/parity/forge_fuzz.py`): no difference
+- [x] A Bedrock player who clicks, breaks and aims at random (`BEDROCK=... tools/parity/use_fuzz.py`)
+  leaves the same world as a Java player on vanilla, and always knows what is in the bag
+- [x] Buckets, boats, bottles, lily pads and spawn eggs look for their block exactly as in vanilla:
+  from under water, at edges, with a longer reach, beside the block when sneaking; lily pads in
+  adventure mode (`AIR=1 tools/parity/use_fuzz.py`)
 - [x] Enchanting tables with random seeds, bookshelves and items: offers, hints and results like
   vanilla's (`tools/parity/enchant_fuzz.py`)
 - [x] A player who watched thousands of blocks, mobs and things change knows the same as one who

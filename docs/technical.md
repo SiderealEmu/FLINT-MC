@@ -1775,6 +1775,11 @@ identity, so a login naming a player who is already on the console is taken as a
   into them (enchanted beyond measure, worn, repaired before, named, with a repair material of
   their own) and compares what comes out, what it costs and what stays. 90 rounds, 1,440 tries,
   take a minute and find no difference.
+- **A Bedrock player's hands.** With `BEDROCK=bedrock_diff,http://IP:PORT` the clicks of
+  [`tools/parity/use_fuzz.py`](../tools/parity/use_fuzz.py) are done on Flint by a Bedrock player
+  (`bedrock_diff hands`), and by a Java player on vanilla: the world has to end up the same. After
+  each click the tool also asks what the player believes to be in the bag. `DIG=1` breaks blocks,
+  `AIR=1` uses items by aiming (buckets, boats, bottles, throwables), on either edition.
 - **Enchanting tables.** [`tools/parity/enchant_fuzz.py`](../tools/parity/enchant_fuzz.py) gives a
   player the same enchantment seed on both servers, then compares costs and hints for 34 random
   items among 0 to 15 bookshelves, and what one offer makes of the last.

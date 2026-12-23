@@ -267,6 +267,13 @@ ring the bell more often (Java's odds).
 `hurtcause` (also `-only`, both servers): `/damage` with every cause Bedrock and Java share;
 the number in the hurt event must be the same.
 
+### Hands: another program moves the player
+
+`bedrock_diff hands -url http://IP:PORT [-name Clicker]` joins and then does what each line of its input says
+(JSON, see `order` in hands.go): look somewhere, click a block, use an item in the air, break a block, tell what
+is in the bag. It answers a line with `done` once the server has heard it, a few milliseconds later.
+`tools/parity/use_fuzz.py` uses it with `BEDROCK=path/to/bedrock_diff,http://IP:PORT`.
+
 ## What the client does like the real game
 
 Learned from Mojang's server, which is strict about them:

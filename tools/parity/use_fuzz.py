@@ -14,11 +14,13 @@ the player holds afterwards and what came into being are compared. What differs 
 few times: what rolls dice comes out alike sooner or later.
 """
 import json
+import math
 import os
 import random
 import re
 import socket
 import struct
+import subprocess
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -61,6 +63,13 @@ AGAIN = int(os.environ.get('AGAIN', 8 if DIG else 4))
 SILK, LUCK = 'enchantments={silk_touch:1}', 'enchantments={fortune:3}'
 TOOLS = '''iron_pickaxe iron_pickaxe iron_pickaxe wooden_pickaxe stone_pickaxe netherite_pickaxe iron_axe iron_axe iron_shovel iron_shovel iron_hoe shears shears diamond_sword golden_pickaxe mace trident
 stick brush air air air debug_stick oak_slab flint_and_steel fishing_rod'''.split()
+# AIR=1: from within the box, aimed at a block or past it, as Java's second message of a click and Bedrock's own.
+AIR = 'AIR' in os.environ
+if AIR:
+    ITEMS = '''bucket bucket bucket bucket water_bucket water_bucket lava_bucket powder_snow_bucket cod_bucket axolotl_bucket tadpole_bucket milk_bucket oak_boat oak_boat bamboo_raft oak_chest_boat lily_pad lily_pad
+glass_bottle glass_bottle glass_bottle frogspawn frogspawn ender_eye ender_pearl snowball egg experience_bottle splash_potion wind_charge firework_rocket fishing_rod map writable_book goat_horn bundle iron_helmet elytra
+apple crossbow bow trident spyglass shield brush pig_spawn_egg cod_spawn_egg minecart stone stick air'''.split()
+IN = (1.5, 1.0, 1.5)  # (Where the player's feet are.)
 OFF = ['shield', 'torch', 'stone', 'bone_meal', 'oak_slab']
 
 
@@ -69,6 +78,8 @@ class Click:
     def __init__(self, blocks, r):
         def one(names): return r.choice([n for n in names if n in blocks.states])
         item = r.choice(os.environ['ONLY'].split(',')) if 'ONLY' in os.environ else r.choice(ITEMS) if r.random() < 0.75 else r.choice(EVERY)
+        # (Java's game uses these up in a second message, after the click on the block.)
+        while not AIR and 'BEDROCK' in os.environ and re.search('bucket|boat|raft|lily_pad|glass_bottle|frogspawn', item) and 'ONLY' not in os.environ: item = r.choice(ITEMS)
         extra = r.choice(MORE.get(item, ['']))
         if DIG and 'ONLY' not in os.environ:
             item = r.choice(TOOLS)
@@ -98,6 +109,11 @@ class Click:
         self.spot = spot
         self.yaw, self.pitch = round(r.uniform(-180, 180), 1), round(r.choice([r.uniform(-90, 90), r.uniform(-40, 40)]), 1)
         self.sneak = r.random() < 0.3
+        if AIR:
+            self.blocks = {p: b for p, b in self.blocks.items() if p not in ((1, 1, 1), (1, 2, 1))}
+            to = [a + b - c for a, b, c in zip(self.target, spot, IN)]
+            to[1] -= 1.27 if self.sneak else 1.62
+            self.yaw, self.pitch = round(math.degrees(math.atan2(-to[0], to[2])), 1), round(math.degrees(-math.atan2(to[1], math.hypot(to[0], to[2]))), 1)
         # (The clicks after the first go at the blocks as they are by then.)
         self.later = []
 
@@ -143,6 +159,9 @@ class Player(javabot.Client):
             if until and until(): return True
         return until is None
 
+    def stand(self, at):
+        if not self.take(5, lambda: self.pos and max(abs(a - b) for a, b in zip(self.pos, at)) < 0.01): raise RuntimeError('never got there')
+
     def turn(self, c):
         self.sneak(c.sneak)
         self.look(c.yaw, c.pitch)
@@ -151,7 +170,8 @@ class Player(javabot.Client):
     def press(self, at, c):
         self.dig_seq += 1
         n = self.dig_seq
-        if DIG: self.send(41, javabot.vi(0) + javabot.pos_long(*(a + b for a, b in zip(at, c.target))) + bytes([c.face]) + javabot.vi(n))
+        if AIR: self.send(67, javabot.vi(0) + javabot.vi(n) + struct.pack('>ff', c.yaw, c.pitch))
+        elif DIG: self.send(41, javabot.vi(0) + javabot.pos_long(*(a + b for a, b in zip(at, c.target))) + bytes([c.face]) + javabot.vi(n))
         else: self.send(66, javabot.vi(0) + javabot.pos_long(*(a + b for a, b in zip(at, c.target))) + javabot.vi(c.face) + struct.pack('>fff', *c.spot) + b'\0\0' + javabot.vi(n))
         return n
 
@@ -160,6 +180,45 @@ class Player(javabot.Client):
         self.send(13)
         if not self.take(10, lambda: self.done >= n): raise RuntimeError('the click was never answered')
         self.send(19, javabot.vi(0))
+
+
+class Hands:
+    """A Bedrock player who clicks the same (`bedrock_diff hands`)."""
+    def __init__(self, tool, url):
+        self.run = subprocess.Popen([tool, 'hands', '-url', url, '-name', ME], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        if self.run.stdout.readline() != 'here\n': raise RuntimeError('no Bedrock player came')
+        self.names, self.wrong = {}, 0  # (Items by the names of both games, as they turn up.)
+
+    def take(self, secs): time.sleep(secs)
+
+    def tell(self, **order):
+        self.run.stdin.write(json.dumps(order) + '\n')
+        self.run.stdin.flush()
+        said = self.run.stdout.readline()
+        if said != 'done\n': raise RuntimeError(said)
+
+    def check(self, bag, gear, what):
+        """What the player knows of the own belongings against what the server says they are."""
+        places = {'offhand': (119, 0), 'head': (120, 0), 'chest': (120, 1), 'legs': (120, 2), 'feet': (120, 3)}
+        real = {(0, int(i['Slot'].rstrip('b'))): (i['id'], int(i['count'])) for i in bag or []} | {places[k]: (i['id'], int(i['count'])) for k, i in (gear or {}).items() if k in places}
+        end = time.time() + 0.5
+        while True:
+            self.run.stdin.write('{"Do": "bag"}\n')
+            self.run.stdin.flush()
+            known = {(w, i): (name, n) for w, i, name, n in json.loads(self.run.stdout.readline())}
+            wrong = {p for p in set(real) | set(known) if real.get(p, (0, 0))[1] != known.get(p, (0, 0))[1] or p in real and self.names.get(real[p][0], known[p][0]) != known[p][0]}
+            if not wrong or time.time() > end: break
+            time.sleep(0.005)
+        for p in wrong: print(f'  the Bedrock player thinks {p} holds {known.get(p)}, it is {real.get(p)}, after {what}')
+        self.wrong += len(wrong)
+        if not wrong: self.names |= {real[p][0]: known[p][0] for p in real}
+
+    def stand(self, at): self.tell(Do='stand', Place=at)
+
+    def turn(self, c): self.tell(Do='turn', Yaw=c.yaw, Pitch=c.pitch, Sneak=c.sneak)
+
+    def click(self, at, c):
+        self.tell(Do='use' if AIR else 'break' if DIG else 'click', Yaw=c.yaw, Pitch=c.pitch, Sneak=c.sneak, At=[a + b for a, b in zip(at, c.target)], Face=c.face, Spot=c.spot)
 
 
 def play(side, clicks):
@@ -184,15 +243,23 @@ def play(side, clicks):
             if c is None: continue
             d = ([c] + c.later)[i]
             # (Blocks are put by where the head looks, and vanilla turns it in the player's own tick.)
+            if AIR:
+                there = [a + b for a, b in zip(boxes.corner(k), IN)]
+                r(f'tp {ME} {" ".join(map(str, there))} {d.yaw} {d.pitch}')
+                side.player.stand(there)
             side.player.turn(d)
             r(f'function b:u{k}_{i}')
             time.sleep(0.01)
             side.player.click(boxes.corner(k), d)
             said = r(f'data get entity {ME} Inventory')
             hand = r(f'data get entity {ME} equipment')
+            if isinstance(side.player, Hands): side.player.check(*(boxes.plain(snbt(s.split('entity data: ')[1])) if 'entity data: ' in s else None for s in (said, hand)), d.told())
             held[k] = held.get(k, []) + [json.dumps(boxes.plain(snbt(s.split('entity data: ')[1])), sort_keys=True) if 'entity data: ' in s else '' for s in (said, hand)]
+    if AIR: r(f'tp {ME} {" ".join(map(str, STAND))}')
     side.step(4)
     out = boxes.read(side)
+    # (A Bedrock player's id is another one.)
+    for box in out: box.update({at: re.sub(r'"Owner": \[[^]]*\]', '"Owner"', v if isinstance(v, str) else json.dumps(v)) for at, v in box.items() if 'Owner' in str(v)})
     for k, h in held.items():
         for i, x in enumerate(h): out[k][f'{"other" if i % 2 else "held"} {i // 2 + 1}'] = x if x != '{}' else ''
     return out
@@ -222,7 +289,7 @@ def main():
         r = s.rcon.cmd
         r('tick unfreeze')
         r('tick rate 20')
-        s.player = Player(int(p[0]))
+        s.player = Hands(*os.environ['BEDROCK'].split(',')) if 'BEDROCK' in os.environ and s is sides[1] else Player(int(p[0]))
         s.player.take(3)
         x, y, z = STAND
         r(f'forceload add 0 0 {boxes.CHUNKS * 16 - 1} 31')
@@ -264,7 +331,8 @@ def main():
     for s in sides:
         s.rcon.cmd('kill @e[type=!player]')
         s.rcon.cmd('tick rate 20')
-    print(f'{rounds * CELLS} {"blocks broken" if DIG else "clicks"}, {total} differ')
+    if 'BEDROCK' in os.environ: print(f'the Bedrock player was wrong about {sides[1].player.wrong} places of the bag')
+    print(f'{rounds * CELLS} {"blocks broken" if DIG else "clicks" + " in the air" * AIR}, {total} differ')
 
 
 if __name__ == '__main__':

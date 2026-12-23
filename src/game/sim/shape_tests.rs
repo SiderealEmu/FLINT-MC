@@ -252,7 +252,7 @@ fn bamboo_stands_beside_the_middle() {
     let mut s = sim("shape-bamboo");
     s.command_setblock([0, -60, 0], "bamboo");
     s.command_setblock([0, -60, 1], "torch");
-    let down = |s: &TestSim, x: f64, z: f64| s.clip_view([x, -57.5, z], 0.0, 90.0, 4.5, true);
+    let down = |s: &TestSim, x: f64, z: f64| s.clip_view([x, -57.5, z], 0.0, 90.0, 4.5, buckets::Fluids::Sources).map(|s| (s.pos, s.face));
     assert_eq!(down(&s, 0.25, 0.25), Some(([0, -60, 0], 1)));
     assert_eq!(down(&s, 0.5, 0.5), Some(([0, -61, 0], 1)), "past the bamboo");
     assert_eq!(down(&s, 0.5, 1.5), Some(([0, -60, 1], 1)));

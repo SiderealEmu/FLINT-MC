@@ -52,96 +52,151 @@ pub(super) fn mob_bucket(item: &str) -> Option<MobBucket> {
 
 const FISH_SOUND: (&str, &str) = ("item.bucket.empty_fish", "bucket.empty.fish");
 
-/// Vanilla `Player.calculateViewVector`.
-fn view_vector(yaw: f32, pitch: f32) -> [f64; 3] {
-    let (f, g) = (pitch.to_radians(), (-yaw).to_radians());
-    let (h, i, j, k) = (g.cos(), g.sin(), f.cos(), f.sin());
-    [(i * j) as f64, -k as f64, (h * j) as f64]
+/// Which fluids stop a look (`ClipContext.Fluid`).
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Fluids {
+    None,
+    Sources,
+    Any,
 }
 
-/// Where a segment enters a box (vanilla `AABB.clip`): the distance fraction and the face.
-fn clip_box(b: [f64; 6], from: [f64; 3], d: [f64; 3]) -> Option<(f64, u8)> {
-    let mut t_in = 0.0f64;
-    let mut t_out = 1.0f64;
-    let mut face = None;
-    // Faces by axis: x (west/east), y (down/up), z (north/south).
-    let faces = [(WEST, EAST), (DOWN, UP), (NORTH, SOUTH)];
-    for a in 0..3 {
-        if d[a].abs() < 1e-12 {
-            if from[a] < b[a] || from[a] > b[a + 3] {
-                return None;
-            }
-            continue;
-        }
-        let (t0, t1) = ((b[a] - from[a]) / d[a], (b[a + 3] - from[a]) / d[a]);
-        let (near, far, f) = if t0 < t1 { (t0, t1, faces[a].0) } else { (t1, t0, faces[a].1) };
-        if near > t_in {
-            t_in = near;
-            face = Some(f);
-        }
-        t_out = t_out.min(far);
-        if t_in > t_out {
-            return None;
+/// What a player looks at (`BlockHitResult`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Seen {
+    pub pos: P,
+    pub face: u8,
+    pub at: [f64; 3],
+}
+
+/// `Direction.getApproximateNearest`.
+fn nearest(d: [f64; 3]) -> u8 {
+    let d = d.map(|v| v as f32);
+    let (mut best, mut face) = (f32::NEG_INFINITY, NORTH);
+    for (f, dot) in [(DOWN, -d[1]), (UP, d[1]), (NORTH, -d[2]), (SOUTH, d[2]), (WEST, -d[0]), (EAST, d[0])] {
+        if dot > best {
+            (best, face) = (dot, f);
         }
     }
-    // A segment starting inside the box enters through no face.
-    face.map(|f| (t_in, f))
+    face
+}
+
+/// `VoxelShape.clip` for the boxes of a shape: how far along `d` it is hit, and on which face.
+/// Eyes within the shape hit it at once, on the side they look from.
+fn clip_boxes(boxes: impl Iterator<Item = [f64; 6]>, c: P, from: [f64; 3], d: [f64; 3]) -> Option<(f64, u8)> {
+    if d.iter().map(|v| v * v).sum::<f64>() < 1.0e-7 {
+        return None;
+    }
+    let low = c.map(|v| v as f64);
+    let within: [f64; 3] = std::array::from_fn(|a| from[a] + d[a] * 0.001 - low[a]);
+    // (Of each axis the face it is entered by going up, and going down.)
+    const SIDES: [(u8, u8); 3] = [(WEST, EAST), (DOWN, UP), (NORTH, SOUTH)];
+    let (mut best, mut face) = (1.0, None);
+    for b in boxes {
+        if (0..3).all(|a| b[a] <= within[a] && within[a] < b[a + 3]) {
+            return Some((0.001, nearest(d.map(|v| -v))));
+        }
+        for a in 0..3 {
+            let (side, plane) = if d[a] > 1.0e-7 {
+                (SIDES[a].0, b[a])
+            } else if d[a] < -1.0e-7 {
+                (SIDES[a].1, b[a + 3])
+            } else {
+                continue;
+            };
+            let s = (plane + low[a] - from[a]) / d[a];
+            let hits = |o: usize| {
+                let p = from[o] + s * d[o];
+                b[o] + low[o] - 1.0e-7 < p && p < b[o + 3] + low[o] + 1.0e-7
+            };
+            if 0.0 < s && s < best && hits((a + 1) % 3) && hits((a + 2) % 3) {
+                (best, face) = (s, Some(side));
+            }
+        }
+    }
+    face.map(|f| (best, f))
+}
+
+/// `getInteractionShape`: the hollows whose inside counts as the block's top (or side), so that
+/// a click into a cauldron is one on top of it.
+fn hollow(state: u16) -> Vec<[f64; 6]> {
+    let px = |b: [f64; 6]| b.map(|v| v / 16.0);
+    let r = registry();
+    match r.block_of(state).name {
+        n if n.ends_with("cauldron") => vec![px([2.0, 4.0, 2.0, 14.0, 16.0, 14.0])],
+        "composter" | "scaffolding" => vec![[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]],
+        "hopper" => {
+            let mut out = vec![px([2.0, 11.0, 2.0, 14.0, 16.0, 14.0])];
+            match r.prop(state, "facing") {
+                Some("north") => out.push(px([6.0, 8.0, 0.0, 10.0, 10.0, 4.0])),
+                Some("south") => out.push(px([6.0, 8.0, 12.0, 10.0, 10.0, 16.0])),
+                Some("west") => out.push(px([0.0, 8.0, 6.0, 4.0, 10.0, 10.0])),
+                Some("east") => out.push(px([12.0, 8.0, 6.0, 16.0, 10.0, 10.0])),
+                _ => {}
+            }
+            out
+        }
+        _ => Vec::new(),
+    }
 }
 
 impl Sim {
-    /// Vanilla `Level.clip` for a player's view (`ClipContext.Block.OUTLINE`; with
-    /// `sources`, source fluids are hit too). Outlines come from collision boxes; blocks
-    /// with none (plants, torches) count as full blocks.
-    pub(super) fn clip_view(&self, eye: [f64; 3], yaw: f32, pitch: f32, range: f64, sources: bool) -> Option<(P, u8)> {
-        let v = view_vector(yaw, pitch);
-        let d = [v[0] * range, v[1] * range, v[2] * range];
-        let mut cell = [eye[0].floor() as i32, eye[1].floor() as i32, eye[2].floor() as i32];
-        let step: [i32; 3] = std::array::from_fn(|a| if d[a] > 0.0 { 1 } else if d[a] < 0.0 { -1 } else { 0 });
-        let delta: [f64; 3] = std::array::from_fn(|a| if d[a] != 0.0 { (1.0 / d[a]).abs() } else { f64::INFINITY });
-        let mut t_max: [f64; 3] = std::array::from_fn(|a| {
-            if d[a] > 0.0 {
-                (cell[a] as f64 + 1.0 - eye[a]) / d[a]
-            } else if d[a] < 0.0 {
-                (cell[a] as f64 - eye[a]) / d[a]
-            } else {
-                f64::INFINITY
-            }
-        });
-        for _ in 0..64 {
-            if let Some(face) = self.clip_cell(cell, eye, d, sources) {
-                return Some((cell, face));
-            }
-            let a = if t_max[0] < t_max[1] { if t_max[0] < t_max[2] { 0 } else { 2 } } else if t_max[1] < t_max[2] { 1 } else { 2 };
-            if t_max[a] > 1.0 {
-                return None;
-            }
-            cell[a] += step[a];
-            t_max[a] += delta[a];
-        }
-        None
+    /// `Item.getPlayerPOVHitResult`: the first block outline or fluid a player looks at, as far as
+    /// blocks are in reach. (A Bedrock player's own game says what it clicked.)
+    pub(super) fn player_sees(&self, p: &Player, fluids: Fluids) -> Option<Seen> {
+        self.clip_view(p.eye(), p.snap.pos.yaw, p.snap.pos.pitch, p.use_reach(), fluids)
     }
 
-    fn clip_cell(&self, c: P, from: [f64; 3], d: [f64; 3], sources: bool) -> Option<u8> {
+    /// `Level.clip` with `ClipContext.Block.OUTLINE`, along a view.
+    pub(super) fn clip_view(&self, eye: [f64; 3], yaw: f32, pitch: f32, range: f64, fluids: Fluids) -> Option<Seen> {
+        let to: [f64; 3] = std::array::from_fn(|a| eye[a] + mob::motion::view_vector(pitch, yaw)[a] * range);
+        // `BlockGetter.traverseBlocks`: from a hair before the start to a hair past the end.
+        let past = |a: f64, b: f64| a + -1.0e-7 * (b - a);
+        let start: [f64; 3] = std::array::from_fn(|a| past(eye[a], to[a]));
+        let way: [f64; 3] = std::array::from_fn(|a| past(to[a], eye[a]) - start[a]);
+        let mut cell = start.map(|v| v.floor() as i32);
+        let step = way.map(|v| if v > 0.0 { 1 } else if v < 0.0 { -1 } else { 0 });
+        let delta: [f64; 3] = std::array::from_fn(|a| if step[a] == 0 { f64::MAX } else { step[a] as f64 / way[a] });
+        let mut t: [f64; 3] = std::array::from_fn(|a| {
+            let part = start[a] - start[a].floor();
+            delta[a] * if step[a] > 0 { 1.0 - part } else { part }
+        });
+        loop {
+            if let Some(seen) = self.clip_cell(cell, eye, to, fluids) {
+                return Some(seen);
+            }
+            if t.iter().all(|&t| t > 1.0) {
+                return None;
+            }
+            let a = if t[0] < t[1] { if t[0] < t[2] { 0 } else { 2 } } else if t[1] < t[2] { 1 } else { 2 };
+            cell[a] += step[a];
+            t[a] += delta[a];
+        }
+    }
+
+    fn clip_cell(&self, c: P, from: [f64; 3], to: [f64; 3], fluids: Fluids) -> Option<Seen> {
         if !self.in_height(c[1]) {
             return None;
         }
         let state = self.bs(c);
-        let off = |b: [f64; 6]| [b[0] + c[0] as f64, b[1] + c[1] as f64, b[2] + c[2] as f64, b[3] + c[0] as f64, b[4] + c[1] as f64, b[5] + c[2] as f64];
-        let mut best: Option<(f64, u8)> = None;
-        let mut try_box = |b: [f64; 6]| {
-            if let Some(h) = clip_box(off(b), from, d) {
-                if best.is_none_or(|x| h.0 < x.0) {
-                    best = Some(h);
-                }
+        let d: [f64; 3] = std::array::from_fn(|a| to[a] - from[a]);
+        let mut block = clip_boxes(crate::data::outlines::boxes(state, c), c, from, d);
+        if let Some(b) = &mut block {
+            if let Some(h) = clip_boxes(hollow(state).into_iter(), c, from, d).filter(|h| h.0 < b.0) {
+                b.1 = h.1;
             }
-        };
-        crate::data::outlines::boxes(state, c).for_each(&mut try_box);
-        let f = fluid::of(state);
-        if sources && f.source {
-            let h = if fluid::of(self.bs(rel(c, UP))).kind == f.kind { 1.0 } else { f.own_height() as f64 };
-            try_box([0.0, 0.0, 0.0, 1.0, h, 1.0]);
         }
-        best.map(|b| b.1)
+        let f = fluid::of(state);
+        let liquid = if f.is_empty() || fluids == Fluids::None || fluids == Fluids::Sources && !f.source {
+            None
+        } else {
+            let h = if f.source && fluid::of(self.bs(rel(c, UP))).kind == f.kind { 1.0 } else { f.own_height() as f64 };
+            clip_boxes([[0.0, 0.0, 0.0, 1.0, h, 1.0]].into_iter(), c, from, d)
+        };
+        let (s, face) = match (block, liquid) {
+            (Some(b), Some(l)) => if b.0 <= l.0 { b } else { l },
+            (b, l) => b.or(l)?,
+        };
+        Some(Seen { pos: c, face, at: std::array::from_fn(|a| from[a] + d[a] * s) })
     }
 
     /// A bucket sound at a block: Java players other than `user` (whose client played it
@@ -280,12 +335,15 @@ impl Sim {
         let mob = mob_bucket(stack.info().name);
         let Some(content) = mob.map(|m| m.fluid).or_else(|| bucket_content(stack.info().name)) else { return };
         let creative = pl.gamemode == 1;
-        let (feet, eye, yaw, pitch) = (pl.feet(), pl.eye(), pl.snap.pos.yaw, pl.snap.pos.pitch);
+        let feet = pl.feet();
         if pl.gamemode == 3 {
             return;
         }
-        let range = if creative { 5.0 } else { 4.5 };
-        let Some((pos, face)) = hit.or_else(|| self.clip_view(eye, yaw, pitch, range, content == 0 && mob.is_none())) else { return };
+        // Somebody who sneaks pours beside the block, not into it. (Only Java's own way of using
+        // a bucket: a Bedrock client says which block it means.)
+        let beside = hit.is_none() && pl.env.sneaking;
+        let fluids = if content == 0 && mob.is_none() { Fluids::Sources } else { Fluids::None };
+        let Some((pos, face)) = hit.or_else(|| self.player_sees(pl, fluids).map(|s| (s.pos, s.face))) else { return };
         // `level.mayInteract`: spawn protection and the world border.
         if !self.may_interact(id, pos) || !self.may_use_on(id, &stack, pos) {
             return;
@@ -297,7 +355,7 @@ impl Sim {
         let result = if content != 0 || mob.is_some() {
             let clicked = self.bs(pos);
             let place_at = if behavior::liquid_container(kind::block(clicked)) && content == WATER { pos } else { off };
-            if !self.empty_contents(Some((id, false, creative)), content, mob, place_at, Some((pos, face))) {
+            if !self.empty_contents(Some((id, beside, creative)), content, mob, place_at, Some((pos, face))) {
                 return;
             }
             if let Some(m) = mob {
@@ -368,15 +426,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn view_and_box_clip() {
-        let v = view_vector(0.0, 90.0);
-        assert!(v[1] < -0.99, "looking straight down");
-        let v = view_vector(-90.0, 0.0);
-        assert!(v[0] > 0.99, "yaw -90 looks east");
-        // From above, a segment going down enters a unit box through its top.
-        let hit = clip_box([0.0, 0.0, 0.0, 1.0, 1.0, 1.0], [0.5, 2.0, 0.5], [0.0, -3.0, 0.0]).unwrap();
+    fn looks_enter_shapes_by_a_face() {
+        let cube = || [[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]].into_iter();
+        // From above, a look down enters a block through its top.
+        let hit = clip_boxes(cube(), [0; 3], [0.5, 2.0, 0.5], [0.0, -3.0, 0.0]).unwrap();
         assert_eq!(hit.1, UP);
         assert!((hit.0 - 1.0 / 3.0).abs() < 1e-9);
-        assert!(clip_box([0.0, 0.0, 0.0, 1.0, 1.0, 1.0], [0.5, 0.5, 0.5], [0.0, -3.0, 0.0]).is_none());
+        // Eyes inside hit it at once, on the side they look from.
+        assert_eq!(clip_boxes(cube(), [0; 3], [0.5, 0.5, 0.5], [0.0, -3.0, 1.0]), Some((0.001, UP)));
+        assert_eq!(clip_boxes(cube(), [0; 3], [0.5, 2.0, 0.5], [3.0, 0.0, 0.0]), None);
     }
 }

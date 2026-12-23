@@ -134,6 +134,8 @@ type Client struct {
 	Texts     []string
 	Responses []protocol.ItemStackResponse
 	Opened    []*packet.ContainerOpen
+	closes    int
+	still     bool // does not walk or fall by itself
 	Respawns  int
 
 	// For `load`: what comes is counted, not looked at.
@@ -606,6 +608,8 @@ func (c *Client) handle(p packet.Packet) {
 	case *packet.ItemStackResponse:
 		c.takeResponse(pk)
 		c.Responses = append(c.Responses, pk.Responses...)
+	case *packet.ContainerClose:
+		c.closes++
 	case *packet.ContainerOpen:
 		c.Opened = append(c.Opened, pk)
 	case *packet.Disconnect:
@@ -710,7 +714,7 @@ func (c *Client) step() packet.Packet {
 			c.Pos[i] = float64(v.Pos[i] + seat[i])
 		}
 		c.Pos[1] -= eyeHeight
-	} else if !c.Dead && c.World.Loaded(int(math.Floor(c.Pos[0])), int(math.Floor(c.Pos[2]))) {
+	} else if !c.still && !c.Dead && c.World.Loaded(int(math.Floor(c.Pos[0])), int(math.Floor(c.Pos[2]))) {
 		jumpNow = c.physics()
 	}
 	if c.ctl.Forward > 0 {
