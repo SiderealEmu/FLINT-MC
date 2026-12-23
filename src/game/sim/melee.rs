@@ -91,19 +91,19 @@ pub(super) fn in_entity_reach(p: &Player, bb: &Aabb, rules: &Rules) -> bool {
 }
 
 /// A player moved: what vanilla's server remembers of it for knockback and sweeping.
-pub(super) fn note_move(p: &mut Player, old: Pos, pos: Pos, tick: u64) {
+/// `power`: how hard it would jump there (`getJumpPower`).
+pub(super) fn note_move(p: &mut Player, old: Pos, pos: Pos, tick: u64, power: f32) {
     let m = &mut p.melee;
     m.known = [pos.x - old.x, pos.y - old.y, pos.z - old.z];
     m.known_tick = tick;
     // `handleMovePlayer`: leaving the ground upwards is a jump (`jumpFromGround`).
-    if p.melee.grounded && !pos.on_ground && pos.y > old.y {
-        let boost = p.effects.iter().find(|e| e.id == effect::JUMP_BOOST).map_or(0.0, |e| 0.1 * (e.amplifier as f64 + 1.0));
-        let power = p.attr_values[19] + boost; // jump_strength
+    if p.melee.grounded && !pos.on_ground && pos.y > old.y && power > 1.0e-5 {
         let m = &mut p.melee;
-        m.server_vel[1] = m.server_vel[1].max(power);
+        m.server_vel[1] = m.server_vel[1].max(power as f64);
         p.tracker.force = true;
         if p.sprinting {
-            let r = (pos.yaw as f64).to_radians();
+            // (It turns after the jump.)
+            let r = (old.yaw as f64).to_radians();
             m.server_vel[0] -= r.sin() * 0.2;
             m.server_vel[2] += r.cos() * 0.2;
         }

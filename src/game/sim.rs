@@ -1982,6 +1982,12 @@ impl Sim {
                     self.moved(id, pos);
                 }
             }
+            ToGame::Turn { id, yaw, pitch } => {
+                if let Some(p) = self.players.get_mut(&id).filter(|p| !p.dead) {
+                    (p.snap.pos.yaw, p.snap.pos.pitch, p.moved) = (yaw, pitch, true);
+                    self.any_moved = true;
+                }
+            }
             ToGame::Chat { id, msg, signed } => {
                 if let Some(msg) = self.plugin_chat(id, msg) {
                     self.player_chat(id, msg, signed);
@@ -2732,9 +2738,11 @@ impl Sim {
         // The client is in the new dimension once it moves there (vanilla
         // `hasChangedDimension` on the teleport confirmation that comes first).
         p.portal.changing = false;
-        if p.dead || p.snap.pos == pos {
+        // (All that is heard of the dead is that a Java client is where it was put.)
+        let gone = p.dead && (p.body_gone() || p.snap.edition == Edition::Bedrock);
+        if gone || p.snap.pos == pos {
             p.move_tick = 0;
-            if !p.dead && p.vehicle.is_none() && p.sleep.bed.is_none() {
+            if !gone && p.vehicle.is_none() && p.sleep.bed.is_none() {
                 if pos.on_ground && !p.melee.stopped_below {
                     let feet = p.feet();
                     self.tell_support(id, feet);
@@ -2805,6 +2813,7 @@ impl Sim {
         if self.plugins.wants(crate::plugin::Ev::Move) && !self.plugin_move(id, old, pos) {
             return;
         }
+        let power = if pos.y > old.y && !pos.on_ground { self.jump_power(id) } else { 0.0 };
         let Some(p) = self.players.get_mut(&id) else { return };
         p.snap.pos = pos;
         p.moved = true;
@@ -2812,7 +2821,7 @@ impl Sim {
         let step = (pos.x - old.x).powi(2) + (pos.y - old.y).powi(2) + (pos.z - old.z).powi(2);
         p.move_tick = if step > 1.0e-4 { self.tick } else { 0 };
         self.any_moved = true;
-        melee::note_move(p, old, pos, self.tick);
+        melee::note_move(p, old, pos, self.tick, power);
         self.stepped_on(id, pos);
         self.note_floating(id, pos.y - old.y, held_up);
         self.player_moved_along(id, old, pos, went);
@@ -3524,6 +3533,7 @@ impl Sim {
             if p.death_ticks == 20 {
                 // The body vanishes for everyone else in a puff of smoke (`tickDeath`).
                 self.broadcast(Event::Poof { id });
+                self.body_off_its_seat(id);
                 self.body_vanishes(id);
                 self.player_effects_end(id);
             }
@@ -5277,6 +5287,7 @@ impl Sim {
             return;
         }
         let Some(from) = self.players.get(&id).filter(|p| p.dead).map(|p| p.snap.dim) else { return };
+        self.body_off_its_seat(id);
         // A spawn point, if it still works (an anchor loses a charge), else the world spawn
         // (portal.rs).
         let (to, [sx, sy, sz], spawn_yaw, spawn_pitch) = self.respawn_target(id, true, true);

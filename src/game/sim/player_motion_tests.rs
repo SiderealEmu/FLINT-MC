@@ -414,6 +414,41 @@ fn a_refused_jump_is_told() {
     assert!(p.tracker.force && !p.melee.grounded);
 }
 
+/// Who sprints jumps the way they faced before they turned, and only half as high off honey.
+#[test]
+fn a_jump_goes_where_the_player_looked() {
+    let mut w = two("motion-jump-turn");
+    w.go([0.5, -60.0, 0.5], true);
+    w.t.players.get_mut(&w.a).unwrap().sprinting = true;
+    let up = Pos { x: 0.5, y: -59.8, z: 0.5, yaw: 90.0, pitch: 0.0, on_ground: false };
+    w.t.moved(w.a, up);
+    let v = w.vel();
+    assert!(close(v[0], 0.0) && close(v[1], 0.42) && close(v[2], 0.2), "{v:?}");
+    w.t.players.get_mut(&w.a).unwrap().sprinting = false;
+    w.t.set_block(0, -61, 0, st("honey_block", &[]), false);
+    w.go([0.5, -60.0, 0.5], true);
+    w.t.players.get_mut(&w.a).unwrap().melee.server_vel = [0.0; 3];
+    w.t.moved(w.a, up);
+    assert!(close(w.vel()[1], 0.21), "{:?}", w.vel());
+}
+
+/// Who sneaks is not shoved over an edge by the server either (`maybeBackOffFromEdge`).
+#[test]
+fn the_server_keeps_sneakers_on_the_edge() {
+    let mut w = two("motion-edge");
+    w.t.set_block(0, -51, 0, st("stone", &[]), false);
+    let mut went = |sneaking: bool| {
+        w.go([0.5, -50.0, 0.5], true);
+        w.go([1.1, -50.0, 0.5], true);
+        let p = w.t.players.get_mut(&w.a).unwrap();
+        (p.env.sneaking, p.melee.server_vel) = (sneaking, [0.4, 0.0, 0.0]);
+        w.t.player_server_motion(w.a);
+        w.t.players[&w.a].melee.slid[0]
+    };
+    let (walks, sneaks) = (went(false), went(true));
+    assert!(close(walks, 0.4) && sneaks > 0.1 && sneaks <= 0.2, "{walks} {sneaks}");
+}
+
 /// A spectator stands on nothing, whatever its client says.
 #[test]
 fn a_spectator_never_jumps() {

@@ -116,6 +116,11 @@ def way(name, d, usual):
     return ', '.join(p + (f' in {t}' if now or len(places) > 1 or t != usual else '') for p, t in places) + (' at once' if now else '') + f' {rest}'
 
 
+def pieces(d):
+    """The pieces of a text one after the other."""
+    return ''.join(d[m.end():m.end() + int.from_bytes(m[1], 'big')].decode() for m in re.finditer(rb'\x04text(..)', d, re.S))
+
+
 class Watcher(java_diff.Bot):
     """Notes (tick, lane, of whom, packet, what it says)."""
 
@@ -140,10 +145,9 @@ class Watcher(java_diff.Bot):
     def norm(self, name, d):
         if name == 'system_chat':
             if b'a tick' in d: self.tick += 1
-            elif re.search(rb'speed [WV]', d):
-                # (The pieces of the text one after the other.)
-                text = ''.join(d[m.end():m.end() + int.from_bytes(m[1], 'big')].decode() for m in re.finditer(rb'\x04text(..)', d, re.S))
-                n, speed, ground = re.search(r'[WV](\d+)', text), re.findall(r'(-?[\d.]+(?:E-?\d+)?)d', text), re.search(r'([01])b', text)
+            elif re.search(rb'speed [WVR]', d):
+                text = pieces(d)
+                n, speed, ground = re.search(r'[WVR](\d+)', text), re.findall(r'(-?[\d.]+(?:E-?\d+)?)d', text), re.search(r'([01])b', text)
                 self.note(int(n[1]), n[0], 'speed', ' '.join(f'{float(v) + 0:.3f}' for v in speed) + f' ground {ground[1]}')
         elif name == 'add_entity':
             i, j = rvi(d, 0)

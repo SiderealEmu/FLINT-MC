@@ -125,7 +125,19 @@ impl Walls<'_> {
         self.any_solid(&now, |b| !b.intersects(&before)) || motion::enters_blocks(&self.region, &who, &before, &now)
     }
 
-    /// `Player.maybeBackOffFromEdge` for a sneaking player: no further over an edge than it
+    /// `Player.maybeBackOffFromEdge`: how far of `d` a player goes, whose box is `bb`.
+    pub fn kept_on_edge(&self, p: &Player, bb: &Aabb, d: [f64; 3]) -> [f64; 3] {
+        if !p.env.sneaking || p.is_flying() || d[1] > 0.0 || d[0] == 0.0 && d[2] == 0.0 {
+            return d;
+        }
+        // `isAboveGround`.
+        let step = p.attr(attr::STEP_HEIGHT);
+        let left = step - p.fall_distance;
+        let under = Aabb { min: [bb.min[0] + 1.0e-7, bb.min[1] - left - 1.0e-7, bb.min[2] + 1.0e-7], max: [bb.max[0] - 1.0e-7, bb.min[1], bb.max[2] - 1.0e-7] };
+        if p.melee.grounded || left > 0.0 && !self.free(&under) { self.back_off(bb, d, step) } else { d }
+    }
+
+    /// For a sneaking player on the ground: no further over an edge than it
     /// could step down.
     fn back_off(&self, bb: &Aabb, d: [f64; 3], step: f64) -> [f64; 3] {
         let falls = |x: f64, z: f64| {
@@ -196,15 +208,7 @@ impl Sim {
         }
         let (bb, step) = (p.bb(), p.attr(attr::STEP_HEIGHT));
         let mut walls = self.walls_for(p);
-        if p.env.sneaking && !p.is_flying() && d[1] <= 0.0 && (d[0] != 0.0 || d[2] != 0.0) {
-            // `isAboveGround`.
-            let left = step - p.fall_distance;
-            let under =
-                Aabb { min: [bb.min[0] + 1.0e-7, bb.min[1] - left - 1.0e-7, bb.min[2] + 1.0e-7], max: [bb.max[0] - 1.0e-7, bb.min[1], bb.max[2] - 1.0e-7] };
-            if p.melee.grounded || left > 0.0 && !walls.free(&under) {
-                d = walls.back_off(&bb, d, step);
-            }
-        }
+        d = walls.kept_on_edge(p, &bb, d);
         let moved = motion::collide_stepping(&bb, d, step as f32, p.melee.grounded, |area, out| walls.boxes(&bb, area, out));
         let gone = motion::len2(moved);
         let to = if gone > 1.0e-7 || motion::len2(d) - gone < 1.0e-7 { [from[0] + moved[0], from[1] + moved[1], from[2] + moved[2]] } else { from };

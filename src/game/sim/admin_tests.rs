@@ -343,7 +343,9 @@ fn riders_are_told_of_a_teleport() {
     };
     let small = trip(&mut s, 5.5);
     run(&mut s, "attribute p1000 scale base set 2");
-    s.run_tick();
+    // (Its size changes at the end of its turn, its seat with the next one of the mount.)
+    s.whole_player_tick(p);
+    super::decor_tests::step(&mut s, 1);
     let large = trip(&mut s, 7.5);
     assert!(s.players[&p].vehicle.is_some());
     assert!((small - large - 0.6).abs() < 1e-6, "{small} {large}");

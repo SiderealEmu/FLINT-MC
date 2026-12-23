@@ -180,7 +180,7 @@ impl Sim {
     /// `yHeadRot = getYRot()` at the end of a player's own turn: others see the head turn after
     /// the body.
     pub(super) fn head_follows(&mut self, id: i32) {
-        if let Some(p) = self.players.get_mut(&id).filter(|p| !p.dead && p.sleep.bed.is_none()) {
+        if let Some(p) = self.players.get_mut(&id).filter(|p| !p.body_gone() && p.sleep.bed.is_none()) {
             p.tracker.facing = p.snap.pos.yaw;
         }
     }
@@ -445,7 +445,7 @@ impl Sim {
         // `Entity.move`: what sticks to it lets it go only so far, and takes its speed.
         let by = p.env.held;
         let held = by != [0.0; 3];
-        let asked = if held { [v[0] * by[0], v[1] * by[1], v[2] * by[2]] } else { v };
+        let mut asked = if held { [v[0] * by[0], v[1] * by[1], v[2] * by[2]] } else { v };
         let mut moved = asked;
         if p.gamemode != 3 && asked != [0.0; 3] {
             let (mut bb, walls) = (p.bb(), self.walls_for(p));
@@ -453,6 +453,7 @@ impl Sim {
             // (a happy ghast) may be a hair inside it, where nothing would hold them up.
             let hair = if p.snap.edition == Edition::Bedrock { 2.0e-4 } else { 0.0 };
             bb.min[1] += hair;
+            asked = walls.kept_on_edge(p, &bb, asked);
             moved = motion::collide_stepping(&bb, asked, p.attr(attr::STEP_HEIGHT) as f32, was_grounded, |area, out| walls.boxes(&bb, area, out));
             if hair != 0.0 && asked[1] < 0.0 && moved[1] != asked[1] {
                 moved[1] = (moved[1] + hair).min(0.0);

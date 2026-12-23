@@ -309,6 +309,15 @@ impl Sim {
         self.left(vehicle, id, None);
     }
 
+    /// A dead player's body is taken out of the world (`Entity.setRemoved`): it gets off where
+    /// it is.
+    pub(super) fn body_off_its_seat(&mut self, id: i32) {
+        let Some(p) = self.players.get(&id).filter(|p| p.vehicle.is_some()) else { return };
+        let at = p.feet();
+        self.remove_vehicle(id);
+        self.teleport_ent(id, at, None);
+    }
+
     /// `removePassenger` and the end of `removeVehicle`: `id` is off `vehicle`.
     fn left(&mut self, vehicle: i32, id: i32, gone: Option<[f64; 3]>) {
         self.edit_riders(vehicle, |list| list.retain(|&p| p != id));
@@ -573,8 +582,9 @@ impl Sim {
             return false;
         }
         if let Some(p) = self.players.get(&passenger) {
-            // Player.rideTick: sneaking gets off; dead players stay where they are.
-            if p.dead {
+            // Player.rideTick: sneaking gets off. The dead stay on till their body goes
+            // (`body_off_its_seat`).
+            if p.body_gone() || p.dead && p.snap.edition == Edition::Bedrock {
                 self.remove_vehicle(passenger);
                 return false;
             }
