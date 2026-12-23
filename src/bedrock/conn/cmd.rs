@@ -248,6 +248,9 @@ impl Conn {
         if self.stage == Stage::Playing
             && let Some(title) = self.titles.next(Instant::now())
         {
+            if let Some(times) = self.titles.picture() {
+                self.title(5, "", times);
+            }
             self.title(2, &title, [-1; 3]);
         }
     }
@@ -571,14 +574,16 @@ impl Conn {
                     TitleKind::Subtitle => 3,
                     TitleKind::ActionBar => 4,
                 };
-                if *kind != TitleKind::ActionBar {
-                    self.titles.title(Instant::now());
+                if *kind != TitleKind::ActionBar
+                    && let Some(times) = self.titles.title(Instant::now())
+                {
+                    self.title(5, "", times);
                 }
                 self.title(action, &text.to_bedrock(), [-1; 3]);
             }
             CmdEvent::TitleTimes { fade_in, stay, fade_out } => {
-                self.titles.times([*fade_in, *stay, *fade_out]);
-                self.title(5, "", [*fade_in, *stay, *fade_out]);
+                let times = self.titles.times([*fade_in, *stay, *fade_out]);
+                self.title(5, "", times);
             }
             CmdEvent::ClearTitle { reset } => {
                 self.titles.clear(*reset);
