@@ -545,11 +545,16 @@ impl Conn {
     }
 
     fn inventory_content(&mut self, window: u32, items: &[(ItemStack, i32)]) {
-        let bundles: Vec<Option<u32>> = items.iter().map(|(_, id)| self.bundle_tag(*id)).collect();
+        let items: Vec<_> = items.iter().map(|(s, id)| (s, *id, self.bundle_tag(*id))).collect();
+        self.window_content(window, &items);
+    }
+
+    /// A whole window: each stack with its stack network id and, for a bundle, its own id.
+    fn window_content(&mut self, window: u32, items: &[(&ItemStack, i32, Option<u32>)]) {
         self.send(INVENTORY_CONTENT, |b| {
             b.uvar(window);
             b.uvar(items.len() as u32);
-            for ((s, id), bundle) in items.iter().zip(&bundles) {
+            for (s, id, bundle) in items {
                 item::write_instance_bundle(b, s, *id, *bundle);
             }
             b.u8(0); // full container name: id
@@ -567,6 +572,16 @@ impl Conn {
             return;
         }
         let bundle = self.bundle_tag(id);
+        self.window_slot_event(window, slot, s, id, bundle);
+    }
+
+    /// One slot of a window. The off hand is sent as its whole window, as Geyser does: the
+    /// client takes no notice of a single slot there, and showed what the server had put in
+    /// it only after joining again.
+    pub(super) fn window_slot_event(&mut self, window: u32, slot: u32, s: &ItemStack, id: i32, bundle: Option<u32>) {
+        if window == WINDOW_OFFHAND {
+            return self.window_content(window, &[(s, id, bundle)]);
+        }
         self.send(INVENTORY_SLOT, |b| {
             b.uvar(window);
             b.uvar(slot);

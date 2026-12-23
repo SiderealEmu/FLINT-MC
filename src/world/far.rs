@@ -84,8 +84,16 @@ pub(super) struct Far {
 impl Far {
     /// `real`: the pipeline that makes the world's real chunks.
     pub fn new(generator: super::worldgen::terrain::Generator, threads: usize, real: &Arc<Pipeline>, opts: FarOptions) -> Self {
+        Self::with(Pipeline::far(generator, threads, real), opts)
+    }
+
+    /// Surface chunks for plugins (`World::look_from_afar`), which keeps those of players apart.
+    fn scouts(generator: super::worldgen::terrain::Generator, threads: usize, real: &Arc<Pipeline>) -> Self {
+        Self::with(Pipeline::scouting(generator, threads, real), FarOptions { real_distance: 0, view_distance: 0 })
+    }
+
+    fn with(pipeline: Arc<Pipeline>, opts: FarOptions) -> Self {
         let state = Arc::new(State::default());
-        let pipeline = Pipeline::far(generator, threads, real);
         let host: Arc<dyn pipeline::Host> = state.clone();
         pipeline.set_host(Arc::downgrade(&host));
         Far { opts, pipeline, state, viewers: Mutex::new(Vec::new()) }
@@ -98,6 +106,15 @@ impl Far {
     /// The real chunk at `pos` changed on disk: what the cache holds of it is out of date.
     pub fn forget(&self, pos: ChunkPos) {
         self.state.chunks.lock().remove(&pos);
+    }
+
+    /// Somebody looks at the chunks up to `radius` from `center`: they are kept for a while.
+    fn look(&self, center: ChunkPos, radius: i32, now: u32) {
+        let mut v = self.viewers.lock();
+        match v.iter_mut().find(|(c, r, _)| (*c, *r) == (center, radius)) {
+            Some(known) => known.2 = now,
+            None => v.push((center, radius, now)),
+        }
     }
 
     /// Drop what no player can see any more. `views`: where players are now and how far each
@@ -200,6 +217,67 @@ impl World {
             Ok(l) => Some(l.chunk.glance()),
             Err(f) => Some(f.chunk.glance()),
         }
+    }
+
+    /// What makes surface chunks for plugins, from the first time one asks. None: this world's
+    /// land has no surface to show from afar.
+    fn scouts(&self) -> Option<&Far> {
+        let make = || {
+            let real = self.pipeline.as_ref().filter(|p| self.dim == super::dim::Dim::Overworld && p.generator.seen_from_above())?;
+            let settings = super::gen_settings_of(&self.dir);
+            let super::dimgen::Terrain::Noise(n) = super::dimgen::terrain(settings.as_ref(), self.dim).ok()?? else { return None };
+            let g = n.generator(super::dimgen::seed(settings.as_ref()), self.dim).ok()?;
+            Some(Far::scouts(g, (self.gen_threads / 2).max(1), real))
+        };
+        self.scouts.get_or_init(make).as_ref()
+    }
+
+    /// What chunks look like from afar, wherever they are, in the order asked for: as they are if
+    /// they are loaded or saved, else surface chunks, which never become part of the world.
+    /// Waits until all of them are made, or `stopped` says that nobody wants them any more.
+    pub fn look_from_afar(&self, wanted: &[ChunkPos], stopped: &dyn Fn() -> bool) -> Result<Vec<Arc<Chunk>>, String> {
+        let far = self.scouts().ok_or("the land of this dimension has no surface to see from afar")?;
+        let mut seen: Vec<Option<Arc<Chunk>>> = vec![None; wanted.len()];
+        // (The smallest square round all of them.)
+        let span = |f: fn(&ChunkPos) -> i32| (wanted.iter().map(f).min().unwrap_or(0), wanted.iter().map(f).max().unwrap_or(0));
+        let ((x0, x1), (z0, z1)) = (span(|p| p.x), span(|p| p.z));
+        let center = ChunkPos { x: x0 + (x1 - x0) / 2, z: z0 + (z1 - z0) / 2 };
+        let radius = (x1 - center.x).max(z1 - center.z);
+        loop {
+            far.look(center, radius, self.now());
+            for (pos, seen) in wanted.iter().zip(&mut seen).filter(|(_, s)| s.is_none()) {
+                *seen = self.glimpse(far, *pos);
+            }
+            if seen.iter().all(|s| s.is_some()) {
+                return Ok(seen.into_iter().flatten().collect());
+            }
+            if stopped() {
+                return Err("it took too long, or nobody wants it any more".into());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(4));
+        }
+    }
+
+    /// One chunk of `look_from_afar`, if it is there already; else it is on its way.
+    fn glimpse(&self, far: &Far, pos: ChunkPos) -> Option<Arc<Chunk>> {
+        if let Some(c) = self.chunk_if_loaded(pos) {
+            return Some(c);
+        }
+        if let Some(f) = far.state.chunks.lock().get(&pos) {
+            return Some(f.chunk.glance());
+        }
+        if far.state.pending.lock().contains(&pos) {
+            return None;
+        }
+        if let Some(mut c) = self.load(pos) {
+            hollow::hollow(&mut c);
+            let c = Arc::new(c);
+            return Some(c);
+        }
+        if far.state.pending.lock().insert(pos) {
+            far.pipeline.request(pos);
+        }
+        None
     }
 
     /// The blocks of a chunk that is at hand, for the world or for those who see it from afar.

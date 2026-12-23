@@ -13,7 +13,7 @@ use super::*;
 use crate::game::menu::{MenuKind, Store};
 use crate::game::mob::errand::{self, Hunt};
 use crate::game::mob::motion::view_vector;
-use crate::plugin::{self as pl, Ev, News, Weather};
+use crate::plugin::{self as pl, Ev, News, Weather, mods};
 use crate::world::dim::Dim;
 
 /// How long a mob that was told to leave someone alone does not ask about them again.
@@ -200,6 +200,18 @@ impl Sim {
         }
         self.plugin_hold_slot(id, was);
         Ok(())
+    }
+
+    /// A mod in a player's game says something: which channels it listens to, or something for
+    /// the plugins that opened this one.
+    pub(super) fn from_mod(&mut self, id: i32, channel: String, data: Vec<u8>) {
+        let Some(p) = self.players.get_mut(&id) else { return };
+        if let Some(now) = mods::listens(&p.mod_channels, &channel, &data) {
+            p.mod_channels = now;
+            return;
+        }
+        let Some(player) = self.api_player(id) else { return };
+        self.with_plugins(|rt, h| rt.on_mod_message(h, &player, &channel, &data));
     }
 
     /// How far a player's weapon has recharged.

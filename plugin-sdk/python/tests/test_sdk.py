@@ -1,0 +1,431 @@
+"""The SDK as a plugin uses it, with a server that only writes down what it is asked."""
+
+import unittest
+
+from harness import Run
+
+
+def text(asked, name="log"):
+    return "\n".join(str(values[-1]) for what, *values in asked if what == name)
+
+
+class Says(unittest.TestCase):
+    """What a plugin says becomes what the server takes."""
+
+    def setUp(self):
+        self.run_ = Run("from flint_plugin import *")
+        self.run_.enable()
+        self.server, self.t = self.run_.sdk.server, self.run_.types
+
+    def sent(self, name, *values, **named):
+        getattr(self.server, name)(*values, **named)
+        ((what, *given),) = self.run_.take()
+        self.assertEqual(what, name)
+        return given
+
+    def test_shorter_ways(self):
+        t = self.t
+        steve = self.run_.player()
+        self.assertEqual(self.sent("send_message", steve, "hi"), [1, "hi"])
+        self.assertEqual(self.sent("broadcast", 5), ["5"])
+        self.assertEqual(self.sent("give_item", 1, "stone"), [1, t.ItemStack("stone", 1)])
+        self.assertEqual(self.sent("give_item", 1, {"id": "stone", "count": 3})[1].count, 3)
+        here = t.BlockPos(1, 64, -3)
+        self.assertEqual((here.dimension, here.x), (t.Dimension.OVERWORLD, 1))
+        for place in [(1, 64, -3), (1.5, 64.0, -2.5), here, t.Location(1.5, 64, -2.5, 90, 0), {"x": 1, "y": 64, "z": -3}, [1, 64, -3]]:
+            self.assertEqual(self.sent("get_block", place), [here], place)
+        there = t.BlockPos(1, 64, -3, "nether")
+        self.assertEqual(self.sent("get_block", (1, 64, -3, "nether")), [t.BlockPos(1, 64, -3, t.Dimension.NETHER)])
+        self.assertEqual(self.sent("get_block", there), self.sent("get_block", t.BlockPos(t.Dimension.NETHER, 1, 64, -3)))
+        self.assertEqual(self.sent("read_chunk", (4, 5, "the-end")), [t.ChunkPos(4, 5, t.Dimension.THE_END)])
+        self.assertEqual(self.sent("log", "warn", "x"), [t.LogLevel.WARN, "x"])
+        self.assertEqual(self.sent("http_send", {"method": "GET", "url": "u", "headers": {"A": "b"}, "body": {"a": 1}})[0].headers, [("A", "b")])
+
+    def test_a_record_alone_says_which_case_it_is(self):
+        t = self.t
+        item = t.CustomItem("cake", "Cake", b"", behaviour=t.FoodSpec(2, 0.4))
+        made = self.run_.sdk._types._convert.convert("CustomItem", item, "item")
+        self.assertIsInstance(made.behaviour, t.ItemBehaviour)
+        self.assertEqual(made.behaviour, t.ItemBehaviour.Food(made.behaviour.value))
+        self.assertEqual((made.behaviour.value.nutrition, made.max_stack, made.traits), (2, 64, None))
+        self.assertIs(item.behaviour.__class__, t.FoodSpec, "what the plugin has stays as it is")
+
+    def test_what_cannot_be_meant_is_told(self):
+        t = self.t
+        for wrong, said in [
+            (lambda: self.server.send_message("Steve", "hi"), "send_message: player is 'Steve', not a player or its id"),
+            (lambda: self.server.send_message(1 << 40, "hi"), "a whole number from -2147483648 to 2147483647"),
+            (lambda: self.server.get_block({"x": 1}), "BlockPos needs `y`"),
+            (lambda: self.server.get_block(None), "get_block: pos is None, not a BlockPos"),
+            (lambda: self.server.get_block((1, 2, "x")), "get_block: pos.z is 'x', not a whole number"),
+            (lambda: self.server.get_block((1, 2, 3, "moon")), r"get_block: pos.dimension is 'moon', not one of Dimension.OVERWORLD, "),
+            (lambda: self.server.give_item(1, {"id": "a", "cuont": 2}), "give_item: item has 'cuont', which means nothing there"),
+            (lambda: self.server.log("loud", "hi"), "log: level is 'loud', not one of LogLevel.TRACE"),
+            (lambda: t.CustomItem("a", "A", b"", max_stak=3), "unexpected keyword argument 'max_stak'"),
+        ]:  # fmt: skip
+            with self.assertRaises(TypeError) as caught:
+                wrong()
+            self.assertIn(said, str(caught.exception))
+            self.assertIsNone(caught.exception.__context__)
+        with self.assertRaisesRegex(AttributeError, "did you mean send_message"):
+            self.server.send_mesage
+        with self.assertRaisesRegex(AttributeError, "Dimension has no MOON: it has OVERWORLD"):
+            t.Dimension.MOON
+        self.assertEqual(self.run_.take(), [])
+
+    def test_what_the_server_cannot_do_raises(self):
+        self.run_.answers["remove_world"] = self.t.Err("no such world")
+        with self.assertRaisesRegex(self.run_.sdk.ServerError, "^no such world$"):
+            self.server.remove_world("overworld")
+
+
+class Events(unittest.TestCase):
+    def test_answers(self):
+        run = Run("""
+            from flint_plugin import *
+
+            @on.enable
+            def start():
+                print("ready", end="!\\n")
+
+            @on.block_break
+            def first(player, pos, block):
+                return True
+
+            @on.block_break
+            def second(player, pos, block):
+                if block == "bad": raise ValueError("oh no")
+                return block != "gold"
+
+            @on.chat
+            def loud(player, message):
+                return ChatOutcome.Rewrite(message.upper()) if message != "?" else 5
+
+            @on.disable
+            def stop():
+                print("bye")
+        """)
+        self.assertEqual(run.enable(), [("log", run.types.LogLevel.INFO, "ready!")])
+        t, steve = run.types, run.player()
+        told = lambda block: run.events.on_block_break(steve, t.BlockPos(1, 2, 3), block)
+        self.assertEqual([told("stone"), told("gold")], [t.Outcome.ALLOW, t.Outcome.CANCEL])
+        self.assertEqual((told("bad"), text(run.take())), (t.Outcome.ALLOW, 'on.block_break failed: ValueError: oh no\n  at plugin.py:14, in second: if block == "bad": raise ValueError("oh no")'))
+        self.assertEqual(run.events.on_chat(steve, "hi"), t.ChatOutcome.Rewrite("HI"))
+        self.assertEqual((run.events.on_chat(steve, "?"), text(run.take())[:60]), (t.ChatOutcome.ALLOW, "on.chat failed: TypeError: what is returned for on.chat is 5"))
+        self.assertEqual(run.events.on_join(steve), t.Outcome.UNHANDLED, "an event it has nothing for")
+        self.assertEqual(text(run.disable()), "bye")
+
+    def test_names_and_parameters_are_looked_at(self):
+        for source, said in [
+            ("@on.jion\ndef x(player): pass", "there is no event `on.jion`: did you mean join"),
+            ("@on.join\ndef x(): pass", "`x` is for on.join, so it has to take (player)"),
+            ("content(itms=[])", "content() has no 'itms', only items, "),
+            ("content(items=[CustomItem('a', 'A', b'', max_stack='many')])", "content.items[0].max_stack is 'many', not a whole number"),
+            ("about(nam='x')", "about() knows no 'nam'"),
+            ("@command\ndef a(call): pass\n@command('a')\ndef b(call): pass", "there are two commands `a`"),
+        ]:
+            with self.assertRaises(RuntimeError) as caught:
+                Run("from flint_plugin import *\n" + source)
+            self.assertIn(said, str(caught.exception))
+
+    def test_an_enable_that_fails_stops_the_plugin(self):
+        run = Run("from flint_plugin import *\n@on.enable\nasync def start():\n    raise ValueError('no config')")
+        with self.assertRaises(Exception) as caught:
+            run.enable()
+        self.assertEqual(caught.exception.value, "ValueError: no config\n  at plugin.py:4, in start: raise ValueError('no config')")
+
+    def test_content(self):
+        run = Run("""
+            from flint_plugin import *
+            about(name="Gems", needs=["bank"])
+            content(items=[CustomItem("ruby", "Ruby", "PNG")], tags={"block": {"logs": ["test:log"]}})
+            content(items=[{"name": "opal", "display_name": "Opal", "texture": b"PNG"}])
+        """)
+        info, adds = run.plugin.info(), run.plugin.content()
+        self.assertEqual((info.id, info.version, info.name, [need.id for need in info.needs]), ("test", "1.0.0", "Gems", ["bank"]))
+        self.assertEqual([(item.name, item.texture) for item in adds.items], [("ruby", b"PNG"), ("opal", b"PNG")])
+        self.assertEqual([(file.path, file.contents) for file in adds.world_files], [("minecraft/tags/block/logs.json", b'{"values": ["test:log"]}')])
+
+
+class Commands(unittest.TestCase):
+    def setUp(self):
+        self.run_ = Run(
+            """
+            from typing import Literal
+            from flint_plugin import *
+
+            @command(op_level=2, aliases=["prize"])
+            def reward(call, who: Player, count: int = 1, *, reason: str = "for nothing"):
+                "Gives somebody something"
+                call.reply(f"{who.name} {count} {reason}")
+
+            @command
+            def light(call, how: Literal["on", "off"], really: bool = False):
+                if really: raise Refuse("no!")
+                call.reply(repr((how, really)))
+
+            @command("sum")
+            async def add(call, *numbers: float):
+                await sleep(1)
+                call.reply(sum(numbers))
+
+            @light.complete
+            def words(call): return ["on", "off", "out"]
+            """,
+            find_player=lambda name: self.run_.player() if name == "Steve" else None,
+            online_players=lambda: [self.run_.player(), self.run_.player("Alex", 2)],
+        )
+        self.started = self.run_.enable()
+
+    def test_they_are_made_of_functions(self):
+        specs = [spec for what, spec in self.started if what == "register_command"]
+        self.assertEqual([(s.name, s.description, s.usage, s.aliases, s.op_level) for s in specs], [
+            ("reward", "Gives somebody something", "/reward <who> [count] [reason...]", ["prize"], 2),
+            ("light", "", "/light <on|off> [really]", [], 0),
+            ("sum", "", "/sum [numbers...]", [], 0),
+        ])  # fmt: skip
+
+    def test_words_become_parameters(self):
+        run, t = self.run_, self.run_.types
+        self.assertEqual(run.command("reward Steve 3 for the bridge"), [("find_player", "Steve"), ("reply", "Steve 3 for the bridge")])
+        self.assertEqual(run.command("reward Steve")[1:], [("reply", "Steve 1 for nothing")])
+        self.assertEqual(run.command("reward Bob")[1:], [("reply", "§cThere is no player called Bob here")])
+        self.assertEqual((run.command("light OFF"), run.answer), ([("reply", "('off', False)")], t.Outcome.ALLOW))
+        self.assertEqual(run.command("light on yes"), [("reply", "no!")])
+        for wrong in ["reward", "reward Steve many", "light", "light up", "light on maybe", "light on no more", "sum a"]:
+            run.command(wrong)
+            self.assertEqual(run.answer, t.Outcome.CANCEL, wrong)
+
+    def test_an_answer_may_come_later(self):
+        run = self.run_
+        self.assertEqual(run.command("sum 1 2.5"), [("schedule", 1, 0)])
+        run.events.on_timer(1)
+        self.assertEqual(run.take(), [("log", run.types.LogLevel.INFO, "3.5")])
+        run.command("sum 1", run.player())
+        run.events.on_timer(2)
+        self.assertEqual(run.take(), [("send_message", 1, "1.0")])
+
+    def test_they_are_completed(self):
+        run = self.run_
+        ask = lambda *words: run.events.on_complete(run.types.CommandSender.CONSOLE, words[0], list(words[1:]))
+        self.assertEqual([ask("reward", ""), ask("reward", "al"), ask("reward", "Alex", "")], [["Steve", "Alex"], ["Alex"], []])
+        self.assertEqual([ask("light", "o"), ask("nothing", "")], [["on", "off", "out"], None])
+
+
+class Waiting(unittest.TestCase):
+    def test_forms_ticks_and_who_leaves(self):
+        run = Run(
+            """
+            import asyncio
+            from flint_plugin import *
+
+            @command
+            async def ask_me(call):
+                call.reply(repr(await ask(call.player, ConfirmForm("Sure?"))))
+                call.reply(await ask(call.player, InputForm("Who?", [TextField("Name")])))
+
+            @command
+            async def race(call):
+                async def one(n):
+                    await sleep(n)
+                    return n
+                call.reply(await asyncio.gather(one(3), one(2)))
+                try:
+                    async with asyncio.timeout(0.1):
+                        await asyncio.Event().wait()
+                except TimeoutError:
+                    call.reply("too late")
+
+            clock = every(20, lambda: server.broadcast("tick"))
+            after(5, clock.cancel)
+            """,
+            show_form=lambda player, form, numbers=iter(range(1, 9)): next(numbers),
+        )
+        t, steve = run.types, run.player()
+        self.assertEqual(run.enable()[-2:], [("schedule", 20, 20), ("schedule", 5, 0)])
+        run.events.on_timer(1), run.events.on_timer(1)
+        self.assertEqual(text(run.take(), "broadcast"), "tick\ntick")
+        run.events.on_timer(2)
+        self.assertEqual(run.take(), [("cancel_task", 1)])
+
+        run.command("ask-me", steve)
+        run.events.on_form_response(steve, 1, t.FormResponse.Confirmed(True))
+        run.events.on_form_response(steve, 2, t.FormResponse.Values([t.FormValue.Text("Bob")]))
+        self.assertEqual(text(run.take(), "send_message"), 'True\n["Bob"]')
+        run.command("ask-me", steve)
+        run.take()
+        run.events.on_quit(steve)
+        self.assertEqual(run.take()[0], ("send_message", 1, "None"), "whoever leaves answers no more")
+
+    def test_the_web(self):
+        run = Run(
+            """
+            from flint_plugin import *
+
+            @command
+            async def news(call):
+                answer = await fetch("https://a.b/", method="post", body={"a": 1}, timeout=2)
+                call.reply((answer.ok, answer.json(), answer.headers["x"], answer.url))
+                try: await fetch("https://a.b/")
+                except ConnectionError as error: call.reply(error)
+
+            @command
+            async def talk(call):
+                line = await tcp.connect("a.b", 9000)
+                line.send("hi\\n")
+                async for words in line: server.broadcast(words)
+                server.broadcast(f"{await line.read()} {line.closed} {await line.read()}")
+
+            @command
+            async def chat(call):
+                socket = await websocket("wss://a.b/")
+                socket.send({"a": 1})
+                async for message in socket: server.broadcast(repr(message))
+            """,
+            http_send=lambda request, numbers=iter([7, 8]): next(numbers),
+            tcp_connect=3,
+            socket_open=4,
+        )
+        t = run.types
+        run.enable()
+        ((_, request),) = run.command("news")
+        self.assertEqual((request.method, request.body, request.headers, request.timeout_ms), ("POST", b'{"a": 1}', [("Content-Type", "application/json")], 2000))
+        run.events.on_http_response(7, t.Ok(t.HttpResponse(200, [("X", "a"), ("x", "b")], b"[1]")))
+        run.events.on_http_response(8, t.Err("nobody there"))
+        said = [entry[-1] for entry in run.take() if entry[0] == "log"]
+        self.assertEqual(said, ['[true, [1], "a, b", "https://a.b/"]', "nobody there"])
+
+        run.command("talk")
+        run.events.on_tcp(3, t.TcpEvent.OPEN)
+        self.assertEqual(run.take(), [("tcp_send", 3, b"hi\n")])
+        for part in (b"one\r\ntw", b"o\nthr", b"ee"):
+            run.events.on_tcp(3, t.TcpEvent.Data(part))
+        self.assertEqual(text(run.take(), "broadcast"), "one\ntwo")
+        run.events.on_tcp(3, t.TcpEvent.Closed("over"))
+        self.assertEqual(text(run.take(), "broadcast"), "b'three' over None")
+
+    def test_jobs(self):
+        source = """
+            from flint_plugin import *
+
+            @job
+            def count(n, *, step=1):
+                progress(n)
+                if step == 0: raise ValueError("no step")
+                return list(range(0, n, step))
+
+            @command
+            async def work(call, step: int):
+                try: call.reply(await count(6, step=step).heard(lambda part: call.reply(f"up to {part}")))
+                except JobError as error: call.reply(error)
+        """
+        run, copy = Run(source, start_job=5), Run(source)
+        run.enable()
+        for step, said in [(2, "up to 6\n[0, 2, 4]"), (0, "up to 6\ncount: ValueError: no step\n  at plugin.py:7, in count: if step == 0: raise ValueError(\"no step\")")]:
+            ((_, name, given),) = run.command(f"work {step}")
+            end = copy.events.run_job(name, given)
+            ((_, part),) = copy.take()
+            run.events.on_job_progress(5, name, part)
+            # (Each copy has classes of its own here.)
+            end = getattr(run.types.JobEnd, type(end).__qualname__.split(".")[-1])(end.value)
+            run.events.on_job_done(5, name, run.types.Ok(end.value) if "Done" in type(end).__qualname__ else run.types.Err(end.value))
+            self.assertEqual(text(run.take()), said)
+
+
+class Keeping(unittest.TestCase):
+    def test_storage_and_the_database(self):
+        kept = {}
+        run = Run(
+            "from flint_plugin import *",
+            storage_get=kept.get, storage_set=kept.__setitem__, storage_delete=kept.pop, storage_keys=lambda prefix: [k for k in kept if k.startswith(prefix)],
+        )  # fmt: skip
+        run.enable()
+        storage, db, t = run.sdk.storage, run.sdk.db, run.types
+        storage["a"] = {"b": [1, None]}
+        storage.setdefault("n", 5)
+        self.assertEqual((kept, storage["a"], storage.get("c", 3), "n" in storage, len(storage), sorted(storage)), ({"a": '{"b":[1,null]}', "n": "5"}, {"b": [1, None]}, 3, True, 2, ["a", "n"]))
+        del storage["a"]
+        self.assertRaises(KeyError, lambda: storage["a"])
+        run.take()
+        run.answers["db_query"] = t.DbRows(["name", "points"], [[t.DbValue.Text("Steve"), t.DbValue.Integer(3)], [t.DbValue.NULL, t.DbValue.Real(0.5)]])
+        self.assertEqual(db.all("SELECT", 1, "x", None, 2.5, b"y"), [{"name": "Steve", "points": 3}, {"name": None, "points": 0.5}])
+        self.assertEqual(run.take(), [("db_query", "SELECT", [t.DbValue.Integer(1), t.DbValue.Text("x"), t.DbValue.NULL, t.DbValue.Real(2.5), t.DbValue.Blob(b"y")])])
+        self.assertEqual(db.get("SELECT")["name"], "Steve")
+
+
+class Land(unittest.TestCase):
+    """The same as the tests of the Rust SDK (src/land.rs and src/area.rs)."""
+
+    def setUp(self):
+        self.run_ = Run("from flint_plugin import *\n@land\ndef hills(chunk):\n    chunk.set(chunk.x * 16, 5, chunk.z * 16, 'stone')\n    if chunk.x > 5: raise ValueError('too far')")
+        self.sdk = self.run_.sdk
+
+    def wanted(self, x, z, land="hills"):
+        return self.run_.types.WantedChunk("a:b", land, 7, x, z, -64, 384)
+
+    def test_blocks_go_where_they_belong(self):
+        c = self.sdk.LandChunk(self.wanted(-1, 2))
+        c.set(-1, -64, 32, "stone")
+        for x, y in ((0, -64), (-1, -65), (-16, 400)):
+            c.set(x, y, 32, "gold_block")
+        self.assertEqual((c.get(-1, -64, 32), c.get(-2, -64, 32), c.get(0, -64, 32)), ("stone", "minecraft:air", None))
+        c.fill(-16, 47, float("-inf"), -61, "dirt")
+        c.fill(-16, 47, -60, -60, "grass_block")
+        self.assertEqual((c.top(-16, 47), c.top(-1, 32), c.top(-5, 40), c.top(5, 40)), (-60, -64, None, None))
+        c.fill_box((-3, 10, 60), (30, 8, 46), "bricks")
+        self.assertEqual(sum(c.top(x, z) == 10 for x, z in c.columns()), 3 * 2)
+        for y, z in ((9, 46), (9, 48), (300, 46)):
+            c.contents(-3, y, z, "{a:1}")
+        m = c.made()
+        self.assertEqual(m.palette, ["minecraft:air", "stone", "gold_block", "dirt", "grass_block", "bricks"])
+        self.assertEqual((len(m.blocks), m.blocks[15], m.contents, m.biomes, m.dressed), ((10 + 64 + 1) * 256, 1, [((9 + 64) * 256 + 14 * 16 + 13, "{a:1}")], b"", False))
+
+    def test_biomes(self):
+        c = self.sdk.LandChunk(self.wanted(0, 0))
+        c.biome(5, 15, 2)
+        c.biome(16, 0, 3)
+        self.assertEqual(list(c.made().biomes), [0] * 13 + [2, 0, 0])
+        c.biome_at(0, -57, 0, 1)
+        b = c.made().biomes
+        self.assertEqual((len(b), b[16], b[0], b[13], b[95 * 16 + 13]), (96 * 16, 1, 0, 2, 2))
+        c.biome(0, 0, 4)
+        b = c.made().biomes
+        self.assertEqual((b[0], b[16], b[95 * 16]), (4, 4, 4))
+
+    def test_the_same_numbers_as_in_rust(self):
+        self.assertEqual(f"{self.sdk.Noise(1 << 40 | 99, 3).at3(1.25, -7.5, 1000.125):.12f}", "-0.156054760729")
+        self.assertEqual(self.sdk.Noise(3, 1).at3(4.0, -2.0, 9.0), 0.0)
+        dice = self.sdk.Dice(-1, 3, -4, 9)
+        self.assertEqual([dice.throw() for _ in range(3)], [3_256_867_271, 1_349_137_909, 1_475_694_183])
+        self.assertTrue(all(-2 <= dice.between(-2, 2) <= 2 for _ in range(100)) and not dice.chance(0.0) and dice.chance(1.0))
+
+    def test_flint_asks_for_chunks(self):
+        make = self.run_.events.make_chunk
+        self.assertEqual(make(self.wanted(1, 1)).value.palette, ["minecraft:air", "stone"])
+        self.assertIn("ValueError: too far", make(self.wanted(6, 1)).value)
+        self.assertEqual(make(self.wanted(1, 1, "sea")).value, "there is no land `sea`, only hills")
+
+    def test_areas(self):
+        a = self.sdk.Area(3, 2, 4)
+        self.assertEqual((len(a.blocks), a[0, 0, 0], a[9, 0, 0]), (24, "", ""))
+        a[2, 1, 3] = "stone"
+        a[3, 0, 0] = "dirt"
+        self.assertEqual((a.blocks[23], a[2, 1, 3], a.palette), (1, "minecraft:stone", ["", "minecraft:stone"]))
+        a.set_data(1, 0, 0, "{a:2}")
+        self.assertEqual(a.data(1, 0, 0), "{a:2}")
+        a.fill("stone")
+        self.assertEqual((a.data(1, 0, 0), a.count()), (None, [("minecraft:stone", 24)]))
+        a = self.sdk.Area(4, 1, 1)
+        for x, block in enumerate(["minecraft:oak_stairs[facing=east]", "minecraft:oak_stairs[facing=west]", "minecraft:oak_planks", ""]):
+            a[x, 0, 0] = block
+        b = a.copy()
+        self.assertEqual((a.replace("oak_stairs", "stone"), [a[x, 0, 0] for x in range(4)]), (2, ["minecraft:stone", "minecraft:stone", "minecraft:oak_planks", ""]))
+        self.assertEqual((b.replace("oak_stairs[facing=west]", "stone"), b[0, 0, 0], b[1, 0, 0]), (1, "minecraft:oak_stairs[facing=east]", "minecraft:stone"))
+        self.run_.enable()
+        b.place((1, 2, 3), turn="right")
+        ((_, at, area, placing),) = self.run_.take()
+        self.assertEqual((at.x, area.width, area.blocks, placing.turn, placing.updates), (1, 4, b.blocks, self.run_.types.TemplateTurn.RIGHT, False))
+
+
+if __name__ == "__main__":
+    unittest.main()
