@@ -1337,7 +1337,10 @@ over HTTP on TCP 19132, then plays over UDP 19132. On its first start Flint crea
 `nethernet-key.pem`, the key Bedrock games remember the server by: they ask the player once
 whether to trust a new server, and again only if the key changes, so keep the file when you
 move the server. To skip that question, serve the join endpoint over HTTPS by setting
-`tls_cert` and `tls_key` to a certificate for the domain players type.
+`tls_cert` and `tls_key` to a certificate for the domain players type. Consoles on other
+networks need that too ([Joining from a console](consoles.md)). Flint looks at the two files
+every minute, so a renewed certificate is used without a restart; one it cannot use is logged,
+and the one before stays in use.
 
 Type any vanilla command in the console (`op <name>`, `whitelist add <name>`, `list`,
 `stop`, ...). Set `FLINT_LOG=debug` for verbose logs.

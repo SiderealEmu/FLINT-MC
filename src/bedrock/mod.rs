@@ -284,17 +284,15 @@ pub async fn listen(cfg: Arc<Config>, game: GameHandle) -> std::io::Result<Socke
         if let Some(nn) = &hub.nn {
             match signaling {
                 None => {}
-                Some(Ok(listener)) => match nethernet::signaling::tls_acceptor(&cfg.bedrock.tls_cert, &cfg.bedrock.tls_key) {
-                    Ok(tls) => {
-                        log::info!(
-                            "Bedrock NetherNet signaling on {bind}/tcp ({}); server key fingerprint {}",
-                            if tls.is_some() { "HTTP and HTTPS" } else { "HTTP" },
-                            nn.key.fingerprint()
-                        );
-                        tokio::spawn(nethernet::signaling::serve(hub.clone(), listener, tls));
-                    }
-                    Err(e) => log::error!("NetherNet signaling is off: bad TLS certificate or key: {e}"),
-                },
+                Some(Ok(listener)) => {
+                    let tls = nethernet::signaling::Certificate::load(&cfg.bedrock.tls_cert, &cfg.bedrock.tls_key);
+                    log::info!(
+                        "Bedrock NetherNet signaling on {bind}/tcp ({}); server key fingerprint {}",
+                        if tls.as_ref().is_some_and(|t| t.acceptor().is_some()) { "HTTP and HTTPS" } else { "HTTP" },
+                        nn.key.fingerprint()
+                    );
+                    tokio::spawn(nethernet::signaling::serve(hub.clone(), listener, tls));
+                }
                 Some(Err(e)) => log::error!("NetherNet signaling is off: cannot listen on {bind}/tcp: {e}"),
             }
             match lan_sock {

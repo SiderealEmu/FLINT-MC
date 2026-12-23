@@ -4,7 +4,8 @@
 //!
 //! Plain HTTP works everywhere; players get a one-time "trust this server" prompt that pins
 //! the server's key. With `bedrock.tls_cert`/`tls_key` set, the same port also speaks HTTPS
-//! (told apart by the first byte), which skips the prompt.
+//! (told apart by the first byte), which skips the prompt and which Xbox consoles on Bedrock
+//! 26.70 were reported to insist on.
 
 use super::Refused;
 use crate::bedrock::Hub;
@@ -21,12 +22,94 @@ const MAX_BODY: usize = 64 * 1024;
 const MAX_CONCURRENT: usize = 64;
 const TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Load the HTTPS certificate chain and key (PEM), if configured.
-pub fn tls_acceptor(cert: &str, key: &str) -> Result<Option<tokio_rustls::TlsAcceptor>, String> {
+/// How often the certificate's files are looked at for a renewed one.
+const CERT_CHECK: Duration = Duration::from_secs(60);
+
+/// The certificate of `bedrock.tls_cert`/`tls_key`. It is read again when its files change:
+/// certificates live for weeks, servers run for longer, and consoles only join by address
+/// with a valid one.
+pub struct Certificate {
+    cert: String,
+    key: String,
+    now: parking_lot::Mutex<Loaded>,
+}
+
+struct Loaded {
+    /// What serves HTTPS: the newest pair of files that could be used.
+    acceptor: Option<tokio_rustls::TlsAcceptor>,
+    stamp: Stamp,
+    /// The files of `stamp` could be used.
+    good: bool,
+}
+
+/// Changed and length of both files.
+type Stamp = [Option<(std::time::SystemTime, u64)>; 2];
+
+impl Certificate {
+    /// None without a certificate in the configuration. One that cannot be used is logged,
+    /// and signaling is plain HTTP until its files are put right.
+    pub fn load(cert: &str, key: &str) -> Option<Arc<Certificate>> {
+        if cert.is_empty() && key.is_empty() {
+            return None;
+        }
+        let nothing = Loaded { acceptor: None, stamp: [None; 2], good: true };
+        let c = Certificate { cert: cert.into(), key: key.into(), now: parking_lot::Mutex::new(nothing) };
+        c.read(c.stamp());
+        Some(Arc::new(c))
+    }
+
+    pub fn acceptor(&self) -> Option<tokio_rustls::TlsAcceptor> {
+        self.now.lock().acceptor.clone()
+    }
+
+    fn stamp(&self) -> Stamp {
+        [&self.cert, &self.key].map(|f| std::fs::metadata(f).ok().and_then(|m| Some((m.modified().ok()?, m.len()))))
+    }
+
+    /// Look at the files; read them if they changed, or if they could not be used the last
+    /// time (their rights may have been put right, which leaves no mark on them).
+    fn check(&self) {
+        let stamp = self.stamp();
+        let same = {
+            let now = self.now.lock();
+            now.good && now.stamp == stamp
+        };
+        if !same {
+            self.read(stamp);
+        }
+    }
+
+    fn read(&self, stamp: Stamp) {
+        let read = tls_acceptor(&self.cert, &self.key);
+        let mut now = self.now.lock();
+        let had = now.acceptor.is_some();
+        match read {
+            Ok(acceptor) => {
+                if had {
+                    log::info!("Bedrock's HTTPS certificate was renewed: {}", self.cert);
+                } else if !now.good {
+                    log::info!("Bedrock's signaling speaks HTTPS now: {}", self.cert);
+                }
+                *now = Loaded { acceptor: Some(acceptor), stamp, good: true };
+            }
+            Err(e) => {
+                // Once for each state of the files, not every minute.
+                if now.good || now.stamp != stamp {
+                    let meanwhile = if had { "the one before stays in use" } else { "consoles that need HTTPS cannot join" };
+                    log::error!("Bedrock's HTTPS certificate cannot be used ({meanwhile}): {e}");
+                }
+                now.stamp = stamp;
+                now.good = false;
+            }
+        }
+    }
+}
+
+fn tls_acceptor(cert: &str, key: &str) -> Result<tokio_rustls::TlsAcceptor, String> {
     use rustls::pki_types::pem::PemObject;
     use rustls::pki_types::{CertificateDer, PrivateKeyDer};
-    if cert.is_empty() && key.is_empty() {
-        return Ok(None);
+    if cert.is_empty() || key.is_empty() {
+        return Err("tls_cert and tls_key must both be set".into());
     }
     let certs: Vec<CertificateDer> = CertificateDer::pem_file_iter(cert).map_err(|e| format!("{cert}: {e}"))?.collect::<Result<_, _>>().map_err(|e| format!("{cert}: {e}"))?;
     let key = PrivateKeyDer::from_pem_file(key).map_err(|e| format!("{key}: {e}"))?;
@@ -38,10 +121,19 @@ pub fn tls_acceptor(cert: &str, key: &str) -> Result<Option<tokio_rustls::TlsAcc
         .with_no_client_auth()
         .with_single_cert(certs, key)
         .map_err(|e| e.to_string())?;
-    Ok(Some(tokio_rustls::TlsAcceptor::from(Arc::new(config))))
+    Ok(tokio_rustls::TlsAcceptor::from(Arc::new(config)))
 }
 
-pub async fn serve(hub: Arc<Hub>, listener: TcpListener, tls: Option<tokio_rustls::TlsAcceptor>) {
+pub async fn serve(hub: Arc<Hub>, listener: TcpListener, tls: Option<Arc<Certificate>>) {
+    if let Some(c) = tls.clone() {
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(CERT_CHECK).await;
+                let c = c.clone();
+                let _ = tokio::task::spawn_blocking(move || c.check()).await;
+            }
+        });
+    }
     let limit = Arc::new(Semaphore::new(MAX_CONCURRENT));
     let mut gate = crate::upgrade::gate();
     loop {
@@ -63,7 +155,7 @@ pub async fn serve(hub: Arc<Hub>, listener: TcpListener, tls: Option<tokio_rustl
                 continue;
             }
         };
-        let (hub, tls) = (hub.clone(), tls.clone());
+        let (hub, tls) = (hub.clone(), tls.as_ref().and_then(|c| c.acceptor()));
         tokio::spawn(async move {
             let _permit = permit;
             let _ = stream.set_nodelay(true);
@@ -265,4 +357,48 @@ async fn candidate_addrs(hub: &Hub, host: Option<&str>, local: Option<SocketAddr
         out.push(hub.addr);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pem(what: &str, der: &[u8]) -> String {
+        use base64::Engine;
+        format!("-----BEGIN {what}-----\n{}\n-----END {what}-----\n", base64::engine::general_purpose::STANDARD.encode(der))
+    }
+
+    /// A certificate that turns up, or is renewed, while the server runs is used without a
+    /// restart, and one that is broken does not take the working one away.
+    #[test]
+    fn the_certificate_is_read_again_when_its_files_change() {
+        let (certs, key) = crate::management::pkcs12::read(include_bytes!("../../textfilter/test_certificate.p12"), "flint").unwrap();
+        let chain: String = certs.iter().map(|c| pem("CERTIFICATE", c.as_ref())).collect();
+        let key = pem("PRIVATE KEY", key.secret_der());
+        let dir = std::env::temp_dir().join(format!("flint-signaling-cert-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (cert_file, key_file) = (dir.join("fullchain.pem"), dir.join("privkey.pem"));
+        let (c, k) = (cert_file.to_str().unwrap(), key_file.to_str().unwrap());
+
+        assert!(Certificate::load("", "").is_none());
+        assert!(Certificate::load(c, "").unwrap().acceptor().is_none());
+        let tls = Certificate::load(c, k).unwrap();
+        assert!(tls.acceptor().is_none(), "no files yet");
+        std::fs::write(&cert_file, &chain).unwrap();
+        tls.check();
+        assert!(tls.acceptor().is_none(), "half of it");
+        std::fs::write(&key_file, &key).unwrap();
+        tls.check();
+        let config = |t: &Certificate| Arc::as_ptr(t.acceptor().expect("HTTPS").config()) as usize;
+        let first = config(&tls);
+        tls.check();
+        assert_eq!(config(&tls), first, "nothing changed");
+        std::fs::write(&cert_file, "not a certificate").unwrap();
+        tls.check();
+        assert_eq!(config(&tls), first, "the one before stays");
+        std::fs::write(&cert_file, format!("{chain}\n")).unwrap();
+        tls.check();
+        assert_ne!(config(&tls), first, "the new one is used");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
