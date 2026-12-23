@@ -47,6 +47,10 @@ path = "src/lib.rs"
 name = "partial_reliability"
 path = "tests/partial_reliability.rs"
 
+[[test]]
+name = "bad_lines"
+path = "tests/bad_lines.rs"
+
 [dependencies.bytes]
 version = "1.5.0"
 
