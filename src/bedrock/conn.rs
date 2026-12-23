@@ -453,6 +453,8 @@ struct Conn {
     look: std::sync::Arc<crate::game::effect::Look>,
     /// What commands showed this client: scoreboards, boss bars, a pending kick.
     view: cmd::CmdView,
+    /// The language the player reads (`de_de`; None: English), known from the login on.
+    reads: Option<Arc<str>>,
     /// The world border as this client was shown it.
     border: border::View,
     /// Device-aware tuning: view distance, chunk pacing, mob update rate (conn/tune.rs).
@@ -704,6 +706,7 @@ impl Conn {
             stepping: false,
             punches: 0,
             view: cmd::CmdView::default(),
+            reads: None,
             border: Default::default(),
             spawn_sent: false,
             recipes_sent: 0,
@@ -819,6 +822,7 @@ impl Conn {
 
     /// Chunks of this player's world finished generating: send the ones in view.
     fn chunks_ready(&mut self, got: Result<ChunkPos, tokio::sync::broadcast::error::RecvError>) {
+        let _reader = crate::text::read_by(self.reads.as_ref());
         use tokio::sync::broadcast::error::{RecvError, TryRecvError};
         let mut rescan = false;
         let mut ready = Vec::new();
@@ -1260,6 +1264,7 @@ impl Conn {
     // ---------- packets ----------
 
     fn packet(&mut self, id: u32, r: &mut Reader) -> io::Result<()> {
+        let _reader = crate::text::read_by(self.reads.as_ref());
         match (self.stage, id) {
             (Stage::NetworkSettings, REQUEST_NETWORK_SETTINGS) => {
                 let proto = r.i32_be().map_err(derr)?;
@@ -1517,6 +1522,7 @@ impl Conn {
     }
 
     fn start_game(&mut self, join: Result<crate::game::JoinInfo, Text>, rx: crate::game::EventRx) -> Result<(), String> {
+        let _reader = crate::text::read_by(self.reads.as_ref());
         let join = match join {
             Ok(j) => j,
             Err(reason) => {
@@ -1784,9 +1790,11 @@ impl Conn {
         crate::vanilla::languages::named(&self.tune.tuner.device.language)
     }
 
-    /// Tell the game which language this player speaks, before it joins.
-    fn say_language(&self) {
-        self.game.send(ToGame::Speaks { uuid: self.uuid, language: self.language() });
+    /// Tell the game which language this player speaks, before it joins, and read in it.
+    fn say_language(&mut self) {
+        let language = self.language();
+        self.reads = Some(language.as_str().into()).filter(|_| language != "en_us");
+        self.game.send(ToGame::Speaks { uuid: self.uuid, language });
     }
 
     /// The profile properties this player joins with: its skin as Java clients take it,
@@ -3164,6 +3172,7 @@ impl Conn {
     }
 
     fn event(&mut self, ev: &Event) {
+        let _reader = crate::text::read_by(self.reads.as_ref());
         self.placed = self.placed.wrapping_add(ev.places() as u32);
         if matches!(self.stage, Stage::Login | Stage::Verifying | Stage::Handshake | Stage::Packs) {
             return;
@@ -3523,7 +3532,7 @@ impl Conn {
             }
             Event::Experience { progress, level, .. } => self.experience_event(*progress, *level),
             Event::YouDied { message, at } => {
-                self.died_event(&message.to_plain());
+                self.died_event(&message.to_bedrock_plain());
                 self.last_death = Some(*at);
                 self.tell_last_death();
             }

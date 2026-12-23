@@ -139,7 +139,7 @@ fn display_name(title: &Tag) -> String {
     {
         return k;
     }
-    crate::text::Text(title.clone()).to_plain()
+    crate::text::Text(title.clone()).to_bedrock_plain()
 }
 
 /// Java's translation key of an entity (or a villager profession) -> Bedrock's.

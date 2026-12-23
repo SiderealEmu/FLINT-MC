@@ -280,6 +280,7 @@ async fn resume(mut c: Conn, rec: Record, mut resume_game: Resume, rx: mpsc::Rec
     let ok = match join {
         Ok(join) => c.resume_game(join, events, &rec),
         Err(reason) => {
+            let _reader = crate::text::read_by(c.reads.as_ref());
             c.disconnect_msg(&reason.to_bedrock());
             false
         }
@@ -359,6 +360,7 @@ impl Conn {
         let ok = match join {
             Ok(join) => sub.resume_game(join, events, rec),
             Err(reason) => {
+                let _reader = crate::text::read_by(sub.reads.as_ref());
                 sub.disconnect_msg(&reason.to_bedrock());
                 false
             }
@@ -442,6 +444,7 @@ impl Conn {
     /// update): make the client forget what the old game showed it and show it this one,
     /// with no loading screen and no teleport. False: the client cannot carry on.
     fn resume_game(&mut self, join: crate::game::JoinInfo, events: crate::game::EventRx, rec: &Record) -> bool {
+        let _reader = crate::text::read_by(self.reads.as_ref());
         self.joined = true;
         if self.split.sub == 0 {
             self.reg = Some(crate::upgrade::register(Edition::Bedrock));
