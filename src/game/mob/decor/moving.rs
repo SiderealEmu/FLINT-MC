@@ -455,6 +455,19 @@ impl Moving {
     }
 }
 
+/// Where the blocks of it that players can see stand in the world, as near as blocks can stand
+/// to where they are now.
+pub fn seen_on_grid(m: &Mob) -> Vec<([i32; 3], u16)> {
+    let Some(s) = of(m) else { return Vec::new() };
+    let q = Quarter::nearest(s.turn);
+    let middle = m.pos.map(|c| c.floor() as i32);
+    let place = |p: &Part| {
+        let at = q.apply(p.at);
+        ([0, 1, 2].map(|i| middle[i] + at[i]), turn::turn_state(p.state, q))
+    };
+    s.drawn.iter().map(|&i| place(&s.parts[i as usize])).collect()
+}
+
 /// Where a structure is going to be next tick, for the caller to see whether it can.
 pub fn next_pos(m: &Mob) -> [f64; 3] {
     of(m).map_or(m.pos, |s| s.ahead(m.pos, 1).0)

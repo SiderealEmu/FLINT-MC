@@ -1007,6 +1007,13 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   game had seen when the player took their next steps, so a slow connection does not blur where
   they stand. Bedrock's blocks are entities that can be stood on, and players there are taken along
   by their speed. Mobs and items see the structure's boxes among the world's when they move.
+  Clients draw entities only so far (Java's game is sent a structure within 160 blocks, and
+  Bedrock's is said to draw entities up to 64 to 90 blocks), but blocks to the end of their view.
+  So from further away a player is shown a structure as blocks, which only their game knows, where
+  the world has air (`game/shade.rs`): standing the nearest way blocks can, and moved on once a
+  second, or every two for more than 500 blocks. One that was put away with its chunk stays in
+  sight where it was last; that is kept in `data/minecraft/flint_structures.dat`
+  (`game/sim/structure_shades.rs`).
   A block can
   have properties of its own (`lit`, `age`) beside the way it is turned, with pictures, a
   model and light for each value: they are states like any other in the block tables, one for

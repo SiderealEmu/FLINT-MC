@@ -2886,6 +2886,8 @@ impl Conn {
         self.far_asked.retain(|p| (p.x - c.x).pow(2) + (p.z - c.z).pow(2) <= r * r);
         let real = self.real_radius();
         self.viewer.look_far(&self.world, c, real, r);
+        let changes = self.mirages.shades.look_from(c);
+        self.shades_changed(changes);
         self.send_missing();
     }
 
@@ -3002,16 +3004,25 @@ impl Conn {
             let sent: Vec<ChunkPos> = group.iter().map(|(p, _, _)| *p).collect();
             self.border_chunks_sent(&sent);
             for p in &sent {
-                self.show_mirages(*p, &self.mirages.of_chunk(*p));
+                self.show_mirages(*p, &self.mirages.of_chunk(*p, &self.world));
             }
             self.decor_in_chunks(&sent);
             self.entities_in_chunks(&sent);
         }
     }
 
+    /// Show what became of the structures the client sees from afar.
+    fn shades_changed(&mut self, changes: crate::game::shade::Changes) {
+        let list = self.mirages.after(changes, &self.world);
+        for part in list.chunk_by(|(a, _), (b, _)| (a[0] >> 4, a[2] >> 4) == (b[0] >> 4, b[2] >> 4)) {
+            let [x, _, z] = part[0].0;
+            self.show_mirages(ChunkPos::of_block(x, z), part);
+        }
+    }
+
     /// Show the client blocks that are not there, in a chunk it has as it really is.
     fn show_mirages(&mut self, chunk: ChunkPos, list: &[([i32; 3], u16)]) {
-        if !self.loaded.contains(&chunk) || self.far_sent.contains(&chunk) {
+        if !self.loaded.contains(&chunk) {
             return;
         }
         for &([x, y, z], state) in list {
@@ -3086,6 +3097,10 @@ impl Conn {
                 for &(at, state, layer) in &s.blocks {
                     self.block_changed(s.pos(at), state, layer);
                 }
+            }
+            Event::Shade(s) => {
+                let changes = self.mirages.shades.set(s);
+                self.shades_changed(changes);
             }
             Event::Mirages(list) => {
                 for &(pos, state) in list.iter() {

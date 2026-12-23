@@ -50,6 +50,7 @@ func farView(url, rconAddr string, view int32, most time.Duration) error {
 	sizes := map[protocol.ChunkPos]int{}
 	bytes, given := 0, int32(0)
 	told := map[protocol.BlockPos]bool{}
+	last := map[protocol.BlockPos]uint32{}
 	in := func(p protocol.ChunkPos) bool {
 		dx, dz := p[0]-center[0], p[1]-center[1]
 		return dx*dx+dz*dz <= view*view
@@ -77,6 +78,7 @@ func farView(url, rconAddr string, view int32, most time.Duration) error {
 				given = p.ChunkRadius
 			case *packet.UpdateBlock:
 				told[p.Position] = true
+				last[p.Position] = p.NewBlockRuntimeID
 			case *packet.NetworkStackLatency:
 				if p.NeedsResponse {
 					_ = conn.WritePacket(&packet.NetworkStackLatency{Timestamp: p.Timestamp})
@@ -111,11 +113,49 @@ func farView(url, rconAddr string, view int32, most time.Duration) error {
 		}
 		return n
 	}
+	defer func() { _, _ = rcon(rconAddr, fmt.Sprintf("forceload remove %d %d", tx, tz)) }()
 	read(func() bool { return count() == 61 }, time.Now().Add(10*time.Second))
-	_, _ = rcon(rconAddr, fmt.Sprintf("forceload remove %d %d", tx, tz))
 	if n := count(); n != 61 {
 		return fmt.Errorf("%d of the 61 blocks of a tower %d chunks away arrived", n, view*3/4)
 	}
 	fmt.Printf("PASS farview: a tower built %d chunks away arrived\n", view*3/4)
+
+	// A plugin's moving structure there: entities at that distance are not sent, so it is shown as
+	// blocks, which go when it goes.
+	const long = 5
+	parts := ""
+	for x := 0; x < long; x++ {
+		parts += fmt.Sprintf("{at:[I;%d,0,0],block:\"minecraft:diamond_block\"},", x)
+	}
+	here := func(ok func(id uint32, had bool) bool) func() bool {
+		return func() bool {
+			for x := int32(0); x < long; x++ {
+				id, had := last[protocol.BlockPos{tx + x, 280, tz}]
+				if !ok(id, had) {
+					return false
+				}
+			}
+			return true
+		}
+	}
+	summon := fmt.Sprintf("summon block_display %.1f 280.5 %.1f {Tags:[\"farview\"],\"flint:structure\":{blocks:[%s]}}", float64(tx)+0.5, float64(tz)+0.5, parts[:len(parts)-1])
+	if out, err := rcon(rconAddr, summon); err != nil {
+		return fmt.Errorf("rcon: %w", err)
+	} else {
+		fmt.Printf("  %s\n", out)
+	}
+	shown := here(func(_ uint32, had bool) bool { return had })
+	read(shown, time.Now().Add(10*time.Second))
+	if !shown() {
+		return fmt.Errorf("a moving structure %d chunks away was not shown", view*3/4)
+	}
+	diamond := last[protocol.BlockPos{tx, 280, tz}]
+	_, _ = rcon(rconAddr, "kill @e[type=block_display,tag=farview]")
+	gone := here(func(id uint32, _ bool) bool { return id != diamond })
+	read(gone, time.Now().Add(10*time.Second))
+	if !gone() {
+		return fmt.Errorf("the blocks of a moving structure stayed when it was gone")
+	}
+	fmt.Printf("PASS farview: a moving structure %d chunks away was shown as blocks, and went\n", view*3/4)
 	return nil
 }

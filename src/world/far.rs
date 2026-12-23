@@ -202,6 +202,15 @@ impl World {
         }
     }
 
+    /// The blocks of a chunk that is at hand, for the world or for those who see it from afar.
+    pub fn glance(&self, pos: ChunkPos) -> Option<Arc<Chunk>> {
+        if let Some(l) = self.loaded(pos) {
+            return Some(l.chunk.glance());
+        }
+        let f = self.far.as_ref()?.state.chunks.lock().get(&pos)?.clone();
+        Some(f.chunk.glance())
+    }
+
     /// Java chunk packet tail for a chunk far from the player, if it is ready.
     pub fn java_far_ready(self: &Arc<Self>, pos: ChunkPos) -> Option<Arc<JavaChunk>> {
         if self.far.is_none() {
