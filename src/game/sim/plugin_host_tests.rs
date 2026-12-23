@@ -1232,7 +1232,7 @@ fn asked(s: &mut Sim, rx: &mut tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>,
     while rx.try_recv().is_ok() {}
     s.player_command(id, line);
     for _ in 0..6000 {
-        if s.plugins.reloading.is_none() {
+        if s.plugins.reloading.is_none() && s.plugins.fetching.is_none() {
             break;
         }
         s.plugin_tick();
@@ -1240,6 +1240,75 @@ fn asked(s: &mut Sim, rx: &mut tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>,
     }
     let said = |e: Arc<Event>| if let Event::Message { text, .. } = &*e { Some(plugins::strip_codes(&text.to_plain())) } else { None };
     std::iter::from_fn(|| rx.try_recv().ok()).filter_map(said).collect()
+}
+
+/// Newer versions of plugins come from the network when the owner asks for them, and the one
+/// before can be put back.
+#[test]
+fn owners_get_plugins_and_newer_versions_from_inside_the_game() {
+    let mut s = sim("plugin_updates");
+    let Some(settings) = pl::runtime_tests::settings_with("sim-updates", &["bank", "bakery"]) else { return };
+    let folder = settings.folder.clone();
+    let bakery = std::fs::read(folder.join("bakery.wasm")).unwrap();
+    std::fs::remove_file(folder.join("bakery.wasm")).unwrap();
+    // The same plugin, but it says that it is another version.
+    let mut newer = std::fs::read(folder.join("bank.wasm")).unwrap();
+    let at: Vec<usize> = newer.windows(5).enumerate().filter(|(_, w)| *w == b"0.1.0").map(|(i, _)| i).collect();
+    at.iter().for_each(|i| newer[*i..*i + 5].copy_from_slice(b"0.2.0"));
+    let sum = pl::updates::sum_of(&newer);
+    let list = serde_json::json!({"version": "0.2.0", "file": "files/bank.wasm", "sha256": sum, "news": "Interest"}).to_string();
+    let wrong = serde_json::json!({"version": "0.3.0", "file": "files/bank.wasm", "sha256": "00"}).to_string();
+    let site = pl::updates::tests::site(vec![("/bank.json", list.into()), ("/wrong.json", wrong.into()), ("/files/bank.wasm", newer), ("/bakery.wasm", bakery)]);
+    s.start_plugins(&settings);
+    let (id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    let rx = &mut rx;
+    let (uuid, name) = (s.players[&id].snap.uuid, s.players[&id].snap.name.clone());
+    s.cmd.admin.ops.push(commands::admin::OpEntry { uuid, name: name.to_string(), level: 4, bypasses_limit: false });
+    let version = |s: &Sim, name: &str| s.plugins.list().iter().find(|(n, _, runs)| n == name && *runs).map(|(_, v, _)| v.clone());
+
+    // Nobody said yet where newer ones are.
+    let told = asked(&mut s, rx, id, "plugins updates");
+    assert!(told[1].starts_with("Nobody says where newer versions are of bank"), "{told:?}");
+    std::fs::write(folder.join("sources.txt"), format!("# mine\nbank {site}/bank.json\n")).unwrap();
+    assert_eq!(asked(&mut s, rx, id, "plugins bank").last().unwrap(), &format!("Newer versions: {site}/bank.json"));
+    assert_eq!(asked(&mut s, rx, id, "plugins updates"), ["Asking for newer versions", "bank 0.2.0 is there, you have 0.1.0 (Interest): /plugins update bank"]);
+    assert_eq!(version(&s, "bank").as_deref(), Some("0.1.0"), "a look changes nothing");
+    let told = asked(&mut s, rx, id, "plugins update bank");
+    assert_eq!(told, ["Getting bank", "bank goes from 0.1.0 to 0.2.0 (/plugins back bank undoes that)", "Reloaded 1 plugin(s)"]);
+    assert_eq!(version(&s, "bank").as_deref(), Some("0.2.0"));
+    assert_eq!(asked(&mut s, rx, id, "plugins update all"), ["Getting bank", "Nothing newer than bank 0.2.0"]);
+
+    // Back, and back again.
+    assert_eq!(s.plugins_words(id, &["back".into(), "".into()]), ["bank"]);
+    for v in ["0.1.0", "0.2.0", "0.1.0"] {
+        assert_eq!(asked(&mut s, rx, id, "plugins back bank"), ["Reloaded 1 plugin(s)"]);
+        assert_eq!(version(&s, "bank").as_deref(), Some(v));
+    }
+    assert_eq!(asked(&mut s, rx, id, "plugins back bakery"), ["no earlier version of bakery was kept"]);
+
+    // A file that is not the one its author names is not used.
+    std::fs::write(folder.join("sources.txt"), format!("bank {site}/wrong.json\n")).unwrap();
+    let told = asked(&mut s, rx, id, "plugins update bank");
+    assert!(told.len() == 2 && told[1].contains("another SHA-256 sum"), "{told:?}");
+    assert_eq!(version(&s, "bank").as_deref(), Some("0.1.0"));
+
+    // New plugins are the console's to get, unless the owner says otherwise.
+    let get = format!("plugins get {site}/bakery.wasm");
+    assert!(asked(&mut s, rx, id, &get)[0].starts_with("New plugins are got from the server's console"));
+    s.plugin_settings.downloads = pl::Downloads::Nobody;
+    assert!(asked(&mut s, rx, id, "plugins updates")[0].starts_with("flint.toml says that nobody"));
+    s.plugin_settings.downloads = pl::Downloads::Operators;
+    assert_eq!(asked(&mut s, rx, id, "plugins get shop"), ["shop is no address: it is github:owner/name, or starts with https://"]);
+    let told = asked(&mut s, rx, id, &format!("{get} bank"));
+    assert_eq!(told[1], "the file there is another plugin, bakery");
+    let told = asked(&mut s, rx, id, &get);
+    assert_eq!(told[1..], ["bakery 0.1.0 is installed", "Reloaded 2 plugin(s)"]);
+    assert_eq!(version(&s, "bakery").as_deref(), Some("0.1.0"));
+    assert!(std::fs::read_to_string(folder.join("sources.txt")).unwrap().contains(&format!("\nbakery {site}/bakery.wasm\n")));
+    // (Windows does not delete what is in use.)
+    s.stop_plugins(&[]);
+    s.plugins.replace(None);
+    let _ = std::fs::remove_dir_all(&settings.folder);
 }
 
 /// An owner keeps the plugins in order from inside the game: what runs and why something

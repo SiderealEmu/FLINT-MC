@@ -244,6 +244,7 @@ impl Conn {
             }
             sub.want_join = false;
             let (tx, rx) = crate::game::post::post();
+            sub.settle_identity();
             let skin = sub.java_skin();
             sub.say_language();
             let res = sub.game.join(sub.uuid, sub.name.clone(), Edition::Bedrock, skin, sub.profile.clone(), Some(sub.link.peer().ip()), tx).await;
@@ -287,10 +288,10 @@ impl Conn {
             };
             return Err((REASON_SUB_CLIENT_LOGIN_NOT_BOUND, "disconnectionScreen.notAuthenticated", why));
         }
-        let mut taken: Vec<(Arc<str>, Uuid)> = vec![(self.name.clone(), self.uuid)];
+        let mut taken: Vec<(Arc<str>, Uuid)> = vec![(self.name.clone(), self.own_id)];
         for (j, s) in self.split.subs.iter().enumerate() {
             if let Some(s) = s.as_ref().filter(|s| j != i && !s.name.is_empty()) {
-                taken.push((s.name.clone(), s.uuid));
+                taken.push((s.name.clone(), s.own_id));
             }
         }
         log::debug!(
@@ -303,7 +304,7 @@ impl Conn {
             id.verified,
             id.authenticated
         );
-        let (name, uuid, guest) = sub_identity(&id, &self.split.playfab_id, online, (&self.name, self.uuid), number, &taken);
+        let (name, uuid, guest) = sub_identity(&id, &self.split.playfab_id, online, (&self.name, self.own_id), number, &taken);
         let signed_in = online && id.authenticated && !guest;
         if signed_in {
             log::info!("{name} signed in with Xbox Live (XUID {})", id.xuid);
@@ -311,7 +312,7 @@ impl Conn {
         log::info!("Bedrock split screen: {name} is player {number} on {}'s console ({}){}", self.name, self.link.peer(), if guest { ", as a guest" } else { "" });
         let Some(sub) = self.split.subs[i].as_mut() else { return Ok(()) };
         sub.name = name.into();
-        sub.uuid = uuid;
+        (sub.uuid, sub.own_id) = (uuid, uuid);
         sub.profile = Some(Arc::new(BedrockProfile {
             skin: id.skin.unwrap_or_else(|| super::super::skin::default_skin().into()),
             xuid: if signed_in { id.xuid.clone() } else { String::new() },
@@ -324,6 +325,7 @@ impl Conn {
         sub.tune.tuner.set_device(self.tune.tuner.device.clone());
         sub.level = sub.tune.tuner.profile().compression;
         sub.java_look = self.java_look;
+        sub.titles.on = self.titles.on;
         // No key exchange and no resource packs for a sub-client: login success, then the game.
         sub.send(PLAY_STATUS, |b| b.i32_be(PLAY_STATUS_LOGIN_SUCCESS));
         sub.want_join = true;
@@ -366,7 +368,8 @@ impl Conn {
                 sub.tune.tuner.latency(Duration::from_millis(ms as u64));
             }
             sub.tune_turn();
-            sub.fake_chest_turn();
+            sub.screens_turn();
+            sub.pictures_turn();
             sub.flush_batch();
             let gone = sub.link.closed() || sub.view.kicked;
             for seg in std::mem::take(&mut sub.split.out) {

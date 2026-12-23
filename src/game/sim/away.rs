@@ -152,6 +152,11 @@ impl Sim {
         written.map(|w| Arc::unwrap_or_clone(w.data))
     }
 
+    /// Nobody looks into this player's file any more, and what was kept of it here is let go.
+    pub(super) fn close_away(&mut self, uuid: Uuid) {
+        self.away_back(uuid);
+    }
+
     /// Once in a while: write what plugins changed, and let go of what nobody needs any more.
     pub(super) fn tick_aways(&mut self) {
         if self.tick % 20 != 0 || (self.aways.open.is_empty() && self.aways.written.is_empty()) {

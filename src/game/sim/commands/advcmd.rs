@@ -324,7 +324,7 @@ impl Advancements {
     }
 }
 
-fn path(dir: &std::path::Path, uuid: &Uuid) -> std::path::PathBuf {
+pub(in crate::game::sim) fn path(dir: &std::path::Path, uuid: &Uuid) -> std::path::PathBuf {
     dir.join("players/advancements").join(format!("{}.json", uuid.hyphenated()))
 }
 

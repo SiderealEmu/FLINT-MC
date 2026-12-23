@@ -159,6 +159,13 @@ impl Conn {
         self.typed_text(TEXT_TIP, &crate::looks::bedrock::sword_text(meter, hotbar));
     }
 
+    /// Tell the game that this client draws pictures.
+    pub(super) fn tell_pictures(&mut self) {
+        if self.titles.on {
+            self.game.send(ToGame::HasPack { id: self.id });
+        }
+    }
+
     /// Tell the game that this client has Java's look.
     pub(super) fn tell_look(&mut self) {
         if self.java_look {
@@ -233,6 +240,21 @@ impl Conn {
             self.view.shown_bar = Some(Uuid::nil());
             self.show_bar();
         }
+    }
+
+    /// Runs after every turn of the connection's loop: a picture that is due goes out, as a
+    /// title only the pictures' pack understands.
+    pub(super) fn pictures_turn(&mut self) {
+        if self.stage == Stage::Playing
+            && let Some(title) = self.titles.next(Instant::now())
+        {
+            self.title(2, &title, [-1; 3]);
+        }
+    }
+
+    /// When the next one is due.
+    pub(super) fn pictures_deadline(&self) -> Option<Instant> {
+        self.titles.deadline().filter(|_| self.stage == Stage::Playing)
     }
 
     /// `times`: fade in, stay and fade out in ticks (-1: left as they are).
@@ -549,10 +571,20 @@ impl Conn {
                     TitleKind::Subtitle => 3,
                     TitleKind::ActionBar => 4,
                 };
+                if *kind != TitleKind::ActionBar {
+                    self.titles.title(Instant::now());
+                }
                 self.title(action, &text.to_bedrock(), [-1; 3]);
             }
-            CmdEvent::TitleTimes { fade_in, stay, fade_out } => self.title(5, "", [*fade_in, *stay, *fade_out]),
-            CmdEvent::ClearTitle { reset } => self.title(if *reset { 1 } else { 0 }, "", [-1; 3]),
+            CmdEvent::TitleTimes { fade_in, stay, fade_out } => {
+                self.titles.times([*fade_in, *stay, *fade_out]);
+                self.title(5, "", [*fade_in, *stay, *fade_out]);
+            }
+            CmdEvent::ClearTitle { reset } => {
+                self.titles.clear(*reset);
+                self.title(if *reset { 1 } else { 0 }, "", [-1; 3]);
+            }
+            CmdEvent::Pictures(list) => self.titles.show(list, Instant::now()),
             // A sound named by its Java id (`/playsound`, plugins), under Bedrock's name for
             // it. Bedrock has no sound categories.
             CmdEvent::Sound { id, pos, volume, pitch, .. } => {

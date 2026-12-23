@@ -433,7 +433,7 @@ pub fn carry_on(mut old: Mob, new: &mut Mob) {
     }
     (new.last_hurt_mob, new.last_hurt_mob_time) = (old.last_hurt_mob, old.last_hurt_mob_time);
     (new.last_damage, new.last_damage_tick) = (old.last_damage, old.last_damage_tick);
-    (new.no_action_time, new.ambient_sound_time, new.swing_time) = (old.no_action_time, old.ambient_sound_time, old.swing_time);
+    (new.no_action_time, new.ambient_sound_time, new.swing) = (old.no_action_time, old.ambient_sound_time, old.swing);
     (new.spawn_reason, new.xp_reward) = (old.spawn_reason, old.xp_reward);
     new.team = old.team;
     // The goals it is busy with. (A brain is made anew from its memories in vanilla too, and

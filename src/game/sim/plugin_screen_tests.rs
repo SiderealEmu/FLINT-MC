@@ -67,6 +67,32 @@ fn menu(title: &str) -> pl::Form {
     pl::Form::Buttons(pl::ButtonForm { title: title.into(), body: "Pick".into(), buttons: vec!["A".into(), "B".into()] })
 }
 
+/// A Bedrock game shows no form while a chest is open; Java shows it over the chest.
+#[test]
+fn a_form_closes_the_menu_before_it_on_bedrock() {
+    let mut s = sim("plugin_form_over_menu");
+    for edition in [Edition::Java, Edition::Bedrock] {
+        let (id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+        s.players.get_mut(&id).unwrap().snap.edition = edition;
+        let shop = pl::ItemMenu { title: "Shop".into(), rows: 3, items: vec![], open: vec![], keeping: pl::MenuKeeping::GiveBack };
+        let number = s.show_menu("menus", id, shop).unwrap();
+        assert_eq!(s.plugin_menu(id), Some((number, "menus")));
+        drain(&mut rx);
+        s.show_form("menus", id, menu("Search")).unwrap();
+        let evs: Vec<&str> = drain(&mut rx)
+            .iter()
+            .filter_map(|e| match &**e {
+                Event::ScreenClosed { .. } => Some("menu closed"),
+                Event::Form { .. } => Some("form"),
+                _ => None,
+            })
+            .collect();
+        let bedrock = edition == Edition::Bedrock;
+        assert_eq!(evs, if bedrock { vec!["menu closed", "form"] } else { vec!["form"] });
+        assert_eq!(s.plugin_menu(id).is_none(), bedrock);
+    }
+}
+
 #[test]
 fn a_player_has_one_form_and_only_its_answers_count() {
     let mut s = sim("plugin_forms");
@@ -450,6 +476,37 @@ fn toasts_and_books_reach_each_edition_its_own_way() {
     assert_eq!(s.show_book(java + 50, &book(&["x"])), Err("that player is not online".into()));
     s.players.get_mut(&java).unwrap().dead = true;
     assert_eq!(s.show_book(java, &book(&["x"])), Err("that player is dead".into()));
+}
+
+/// A Bedrock player is told of all pictures at once, each time one changes.
+#[test]
+fn a_bedrock_player_is_told_of_the_pictures_themselves() {
+    use crate::plugin::content;
+    let mut s = sim("plugin_pictures_bedrock");
+    let (id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    s.players.get_mut(&id).unwrap().snap.edition = Edition::Bedrock;
+    let _content = content::tests::with_pictures();
+    assert!(!s.can_show_pictures(id), "no pack");
+    s.players.get_mut(&id).unwrap().has_pack = true;
+    drain(&mut rx);
+    let red = pl::ScreenPicture { width: 1, height: 1, pixels: vec![0xffff_0000], corner: pl::ScreenCorner::TopRight, x: 4, y: 4 };
+    let told = |rx: &mut Rx| -> Vec<Vec<u8>> {
+        let events = drain(rx);
+        let cmds = events.iter().filter_map(|e| if let Event::Cmd(c) = &**e { Some(&**c) } else { None });
+        cmds.filter_map(|c| match c {
+            CmdEvent::Pictures(list) => Some(list.iter().map(|p| p.y).collect()),
+            CmdEvent::BossBar { .. } => panic!("no bar"),
+            _ => None,
+        })
+        .collect()
+    };
+    s.show_picture("maps", id, "map", &red).unwrap();
+    s.show_picture("maps", id, "map", &red).unwrap();
+    s.show_picture("maps", id, "other", &pl::ScreenPicture { y: 9, ..red.clone() }).unwrap();
+    s.hide_picture("maps", id, "map");
+    assert_eq!(told(&mut rx), [vec![4], vec![4, 9], vec![9]]);
+    s.plugin_screens_clear();
+    assert_eq!(told(&mut rx), [Vec::<u8>::new()]);
 }
 
 /// Pictures ride on a boss bar, only for clients that loaded a pack that draws them.

@@ -760,6 +760,7 @@ impl Sim {
         } else {
             let id = self.alloc_id();
             let mut m = mob::save::load(self.with_owner(c).as_ref().unwrap_or(c), id)?;
+            self.owned_by_player(&mut m);
             f(&mut m, c);
             if self.mobs.list.by_uuid(m.uuid).is_some() {
                 return None; // already in the world (vanilla refuses duplicate UUIDs too)

@@ -738,7 +738,7 @@ impl Sim {
                 return false;
             }
         }
-        if p.pierced.as_ref().is_some_and(|l| l.contains(&t.id)) {
+        if p.passed.contains(&t.id) || p.pierced.as_ref().is_some_and(|l| l.contains(&t.id)) {
             return false;
         }
         // `AbstractWindCharge.canHitEntity`: not each other, and end crystals neither.
@@ -1036,6 +1036,7 @@ impl Sim {
                 break;
             }
             let mut deflected = false;
+            let (n, passed) = (hits.len(), pj::proj(m).map_or(0, |p| p.passed.len()));
             for (t, at) in hits {
                 deflected = self.hit_target_or_deflect(m, owner, Hit::Entity(t, at));
                 if m.removed || deflected {
@@ -1043,7 +1044,8 @@ impl Sim {
                 }
             }
             m.mark_moved();
-            if pj::proj(m).is_some_and(|p| p.pierce_level > 0) && !deflected {
+            // (Plugins may have let it through all of them.)
+            if pj::proj(m).is_some_and(|p| p.pierce_level > 0 || p.passed.len() == passed + n) && !deflected {
                 continue;
             }
             break;
@@ -1078,8 +1080,11 @@ impl Sim {
             if pj::class(m.ty) == Some(Class::Arrow) {
                 pj::proj_mut(m).unwrap().last_state = Some(state);
             }
-            // Every kind's `onHitBlock` starts with `Projectile.onHitBlock`.
-            self.projectile_hit_block(m, owner, b);
+            // Every kind's `onHitBlock` starts with `Projectile.onHitBlock`, unless plugins say that
+            // the block does nothing (`on-projectile-hit`).
+            if self.plugin_projectile_hit(m, owner.map(|o| o.id), Some(b.block), None) {
+                self.projectile_hit_block(m, owner, b);
+            }
         }
         // `Entity.deflection`: who turns shots back, each once in a row. Breezes, the only ones
         // unless a data pack has more, let wind charges through (and are heard doing it).
@@ -1099,6 +1104,15 @@ impl Sim {
                 return true;
             }
         }
+        // Plugins hear of the hit, and may let it fly on.
+        if let Hit::Entity(t, _) = hit
+            && !self.plugin_projectile_hit(m, owner.map(|o| o.id), None, Some(t.id))
+        {
+            if let Some(p) = pj::proj_mut(m) {
+                p.passed.push(t.id);
+            }
+            return false;
+        }
         // `Projectile.onHit`: a projectile that hits a fireball or wind charge sends it the way
         // its own owner looks (a shulker bullet: the way the bullet flew), and makes it theirs.
         if let Hit::Entity(t, _) = hit {
@@ -1117,12 +1131,6 @@ impl Sim {
                 }
             }
         }
-        // Plugins hear of the hit (`on-projectile-hit`).
-        let (block, entity) = match &hit {
-            Hit::Block(b) => (Some(b.block), None),
-            Hit::Entity(t, _) => (None, Some(t.id)),
-        };
-        self.plugin_projectile_hit(m, owner.map(|o| o.id), block, entity);
         // `Projectile.onHit`: after the hit itself, the landing is heard.
         let landed = match &hit {
             Hit::Entity(_, at) => (*at, None),
