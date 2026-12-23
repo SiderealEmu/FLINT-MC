@@ -8,8 +8,8 @@
 //! `u32 offset`, `u32 deflated size`, `u32 raw size`), then the raw-deflate bodies. Only the
 //! index stays in memory; bodies are read from the file when asked for.
 
+use crate::data::frozen::Frozen;
 use parking_lot::Mutex;
-use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -210,7 +210,8 @@ fn write_atomic(path: &Path, data: &[u8]) -> Result<(), String> {
 // ---------------------------------------------------------------- packs
 
 pub struct Pack {
-    index: HashMap<&'static str, (u32, u32, u32)>,
+    /// Each file's place, its length there and its real length (u32).
+    index: Frozen,
     file: Mutex<File>,
     body: u64,
 }
@@ -224,33 +225,31 @@ impl Pack {
         let n = u32::from_le_bytes(n) as usize;
         let mut buf = vec![0u8; n];
         f.read_exact(&mut buf).map_err(fail)?;
-        // the names are borrowed for the life of the server
-        let raw: &'static [u8] = Box::leak(buf.into_boxed_slice());
-        let u32_at = |i: usize| u32::from_le_bytes(raw[i..i + 4].try_into().unwrap());
-        let count = u32_at(0) as usize;
-        let mut index = HashMap::with_capacity(count);
+        let count = u32::from_le_bytes(buf[..4].try_into().unwrap()) as usize;
+        let mut starts = Vec::with_capacity(count);
         let mut i = 4;
         for _ in 0..count {
-            let len = u16::from_le_bytes([raw[i], raw[i + 1]]) as usize;
-            let name = std::str::from_utf8(&raw[i + 2..i + 2 + len]).map_err(|e| e.to_string())?;
-            i += 2 + len;
-            index.insert(name, (u32_at(i), u32_at(i + 4), u32_at(i + 8)));
-            i += 12;
+            starts.push(i as u32);
+            let len = u16::from_le_bytes([buf[i], buf[i + 1]]) as usize;
+            std::str::from_utf8(&buf[i + 2..i + 2 + len]).map_err(|e| e.to_string())?;
+            i += 2 + len + 12;
         }
+        let index = Frozen::new(buf.into(), &starts);
         Ok(Pack { index, file: Mutex::new(f), body: 4 + n as u64 })
     }
 
-    pub fn names(&self) -> impl Iterator<Item = &'static str> + '_ {
-        self.index.keys().copied()
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.index.names()
     }
 
     pub fn contains(&self, name: &str) -> bool {
-        self.index.contains_key(name)
+        self.index.get(name).is_some()
     }
 
     /// A file's bytes.
     pub fn get(&self, name: &str) -> Option<Vec<u8>> {
-        let &(off, len, raw) = self.index.get(name)?;
+        let at = self.index.get(name)?;
+        let [off, len, raw] = [0, 4, 8].map(|i| u32::from_le_bytes(at[i..i + 4].try_into().expect("four bytes")));
         let mut z = vec![0u8; len as usize];
         {
             let mut f = self.file.lock();
