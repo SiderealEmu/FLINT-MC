@@ -843,7 +843,9 @@ side ([guide](plugin-sdk/README.md)).
   clients of both editions.
 - [x] `flint --new-plugin <folder>` makes a folder to write a Rust plugin in, with the SDK and the
   guide in it, and `[plugins] watch` loads plugins again when their files change
-- [ ] SDKs and tested examples for more languages (C#, Go, Python)
+- [x] Plugins in Python: an SDK with a build tool, commands made of functions, types for editors, `async`/`await`,
+  an example and a guide ([page](plugin-sdk/python/README.md)). Tested with scripted clients of both editions.
+- [ ] SDKs and tested examples for more languages (C#, Go)
 
 ## Performance
 

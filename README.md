@@ -140,7 +140,7 @@ players stay connected) were on this list and are done.
 - [Official plugins](https://github.com/SiderealEmu/FLINT-MC-PLUGINS): ready-made plugins for Flint, such as
   a port of the Create mod, maps, waystones, skills, server management and new world
   generation.
-- [Plugin SDK](plugin-sdk): write your own plugins.
+- [Plugin SDK](plugin-sdk): write your own plugins, in Rust, JavaScript, TypeScript or Python.
 - [Companion mod](companion): the optional Fabric mod for Java players.
 
 ## License

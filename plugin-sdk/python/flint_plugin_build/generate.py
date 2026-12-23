@@ -1,0 +1,348 @@
+"""Makes two things from the plugin API: the tables the SDK goes by inside a plugin (what each call
+takes, what is filled in), and what editors and type checkers read."""
+
+from __future__ import annotations
+
+import json
+import re
+
+from .wit import Api, Member, Named, Type, capitals, pascal, snake
+
+MISSING = object()
+
+# The numbers of players and other entities: these take the player or the entity as well.
+ENTITIES = {"attacker", "entity", "id", "ignore", "only", "owner", "player", "shooter", "target", "vehicle", "viewer", "who"}
+
+
+def case_name(member: Member) -> str:
+    """How a case of a variant is called: `OVERWORLD` with nothing in it, `Other` with something."""
+    return pascal(member.name) if member.type else capitals(member.name)
+
+
+def is_bytes(api: Api, type: Type) -> bool:
+    return type.kind == "list" and api.real(type.of[0]).kind == "u8"
+
+
+def is_numbers(api: Api, type: Type) -> bool:
+    """A picture, a file, pixels: nothing that is empty unless one says so."""
+    return re.match(r"[usf]\d", api.real(type.of[0]).kind) is not None
+
+
+def when_left_out(api: Api, defaults: dict, record: Named, field: Member):
+    """What a field is when it is left out; `MISSING` if it has to be given."""
+    own = defaults.get(record.name, {}).get(field.name, MISSING)
+    if own is not MISSING:
+        return own
+    type = api.real(field.type)
+    if type.kind == "option":
+        return None
+    if type.kind == "list":
+        return MISSING if is_numbers(api, type) else []
+    if type.kind == "bool":
+        return False
+    if type.kind == "named" and api.known(type).kind == "flags":
+        return []
+    # A field that came later says what it is to plugins from before it.
+    for line in field.doc:
+        if older := re.search(r"@older: (\S+)$", line):
+            return float(older[1]) if re.fullmatch(r"-?[\d.]+", older[1]) else older[1]
+    return MISSING
+
+
+def in_python(value):
+    """A value of `defaults.json` with the names Python has for its fields."""
+    if isinstance(value, dict):
+        return {snake(name): in_python(inner) for name, inner in value.items()}
+    return value
+
+
+# ----- the tables -----
+
+
+def compact(api: Api, type: Type | None):
+    type = api.real(type)
+    if type is None:
+        return None
+    if type.kind == "named":
+        return pascal(type.name)
+    if is_bytes(api, type):
+        return "bytes"
+    return (type.kind, *(compact(api, of) for of in type.of)) if type.of else type.kind
+
+
+def tables(api: Api, defaults: dict) -> str:
+    """The module `_flint_tables`, which the SDK imports inside a plugin."""
+    types = {}
+    for named in api.types.values():
+        if named.kind == "alias":
+            continue
+        if named.kind == "record":
+            of = []
+            for field in named.members:
+                left = when_left_out(api, defaults, named, field)
+                of.append((snake(field.name), compact(api, field.type), *(() if left is MISSING else (in_python(left),))))
+        elif named.kind == "variant":
+            of = [(case_name(m), pascal(m.name), compact(api, m.type)) for m in named.members]
+        else:
+            of = [capitals(m.name) for m in named.members]
+        types[pascal(named.name)] = (named.kind, of)
+    functions = {snake(f.name): ([(snake(p.name), compact(api, p.type)) for p in f.params], f.result is not None and f.result.kind == "result") for f in api.functions}
+    events = {snake(e.name.removeprefix("on-")): (snake(e.name), [snake(p.name) for p in e.params], compact(api, e.result)) for e in api.events}
+    parts = {"version": api.version, "types": types, "functions": functions, "events": events}
+    return "".join(f"{name} = {value!r}\n" for name, value in parts.items())
+
+
+# ----- what editors read -----
+
+
+class Stubs:
+    def __init__(self, api: Api, defaults: dict) -> None:
+        self.api = api
+        self.defaults = defaults
+
+    def of(self, type: Type | None, saying: bool) -> str:
+        """The type as Python writes it: as plugins are told it, or as they may say it."""
+        type = self.api.real(type)
+        if type is None:
+            return "None"
+        kind = type.kind
+        if kind == "named":
+            return pascal(type.name) + ("Like" if saying and self.is_looser(self.api.known(type)) else "")
+        if kind in ("string", "char"):
+            return "str"
+        if kind == "bool":
+            return "bool"
+        if kind == "option":
+            return f"{self.of(type.of[0], saying)} | None"
+        if kind == "tuple":
+            return f"tuple[{', '.join(self.of(of, saying) for of in type.of)}]"
+        if kind == "result":
+            return f"Ok[{self.of(type.of[0], saying)}] | Err[{self.of(type.of[1], saying)}]"
+        if kind == "list":
+            if is_bytes(self.api, type):
+                return "Bytes" if saying else "bytes"
+            inner = self.api.real(type.of[0])
+            if not saying:
+                return f"list[{self.of(inner, False)}]"
+            words = f"Sequence[{self.of(inner, True)}]"
+            # Pairs can be written as a dict.
+            pairs = inner.kind == "tuple" and len(inner.of) == 2 and inner.of[0].kind in ("string", "char")
+            return f"Mapping[str, {self.of(inner.of[1], True)}] | {words}" if pairs else words
+        return "float" if kind.startswith("f") else "int"
+
+    def is_looser(self, named: Named) -> bool:
+        """Whether a plugin may say it in more ways than it is told."""
+        if named.kind in ("enum", "flags") or named.name in LOOSE:
+            return True
+        return named.kind == "variant" and (any(m.type is None for m in named.members) or bool(self.spoken_for(named)))
+
+    def spoken_for(self, named: Named) -> list[str]:
+        """Records that say by themselves which case of a variant they are."""
+        held = [self.api.real(m.type).name for m in named.members if m.type and self.api.real(m.type).kind == "named"]
+        return [pascal(name) for name in held if held.count(name) == 1 and self.api.types[name].kind == "record"]
+
+    def default(self, type: Type, value) -> str:
+        type = self.api.real(type)
+        if value is None or isinstance(value, (bool, int, float)):
+            return repr(value)
+        if isinstance(value, str) and type.kind == "named" and self.api.known(type).kind == "variant" or isinstance(value, str):
+            return repr(value)
+        return "..."
+
+    def doc(self, lines: list[str], indent: str) -> str:
+        lines = [line for line in lines if not re.fullmatch(r"-----.*-----|@older: .*", line)]
+        while lines and not lines[0]:
+            lines = lines[1:]
+        while lines and not lines[-1]:
+            lines = lines[:-1]
+        if not lines:
+            return ""
+        text = [line.replace("\\", "\\\\").replace('"""', "'''") for line in lines]
+        if len(text) == 1 and not text[0].endswith('"'):
+            return f'{indent}"""{text[0]}"""\n'
+        return f'{indent}"""{text[0]}\n' + "".join(f"{indent}{line}\n" if line else "\n" for line in text[1:]) + f'{indent}"""\n'
+
+    def named(self, named: Named) -> str:
+        name, doc = pascal(named.name), self.doc(named.doc, "    ")
+        out = ""
+        if named.kind == "enum":
+            out = f"class {name}(Enum):\n{doc}"
+            for m in named.members:
+                out += f"    {capitals(m.name)} = ...\n{self.doc(m.doc, '    ')}"
+        elif named.kind == "flags":
+            out = f"class {name}(Flag):\n{doc}"
+            for m in named.members:
+                out += f"    {capitals(m.name)} = ...\n{self.doc(m.doc, '    ')}"
+        elif named.kind == "variant":
+            out = f"class {name}:\n{doc}"
+            after = ""
+            for m in named.members:
+                if m.type is None:
+                    out += f"    {case_name(m)}: ClassVar[{name}]\n"
+                else:
+                    own, told, said = f"_{name}_{case_name(m)}", self.of(m.type, False), self.of(m.type, True)
+                    out += f"    {case_name(m)}: ClassVar[type[{own}]]\n"
+                    after += f"\nclass {own}({name}):\n{self.doc(m.doc, '    ')}    __match_args__ = ('value',)\n    value: {told}\n    def __init__(self, value: {said}) -> None: ...\n"
+                out += self.doc(m.doc, "    ")
+            out += after
+        else:
+            out = f"class {name}:\n{doc}    __match_args__ = ({''.join(f'{snake(m.name)!r}, ' for m in named.members)})\n"
+            for m in named.members:
+                out += f"    {snake(m.name)}: {self.of(m.type, False)}\n{self.doc(m.doc, '    ')}"
+            out += self.init(named)
+            if all(self.api.real(m.type).kind not in ("list", "option") for m in named.members):
+                out += "    def __hash__(self) -> int: ...\n"
+        if self.is_looser(named):
+            words = [m.name for m in named.members if m.type is None] if named.kind in ("enum", "variant", "flags") else []
+            ways = [name, *LOOSE.get(named.name, []), *(self.spoken_for(named) if named.kind == "variant" else [])]
+            if words:
+                ways.append(f"Literal[{', '.join(repr(word) for word in words)}]")
+            if named.kind == "flags":
+                ways[-1:] = [f"Collection[{ways[-1]}]"]
+            out += f"\n{name}Like: TypeAlias = {' | '.join(ways)}\n"
+        return out
+
+    def init(self, named: Named) -> str:
+        fields = [(m, when_left_out(self.api, self.defaults, named, m)) for m in named.members]
+        # In Python the dimension comes last: `BlockPos(1, 64, 3)`.
+        if fields and fields[0][0].name == "dimension" and fields[0][1] is not MISSING:
+            fields = [*fields[1:], fields[0]]
+        params, starred = ["self"], False
+        for i, (m, left) in enumerate(fields):
+            if left is not MISSING and not starred and any(later is MISSING for _, later in fields[i + 1 :]):
+                params.append("*")
+                starred = True
+            said = f"{snake(m.name)}: {self.of(m.type, True)}"
+            if isinstance(left, dict) and "same-as" in left:
+                left = None
+                said += " | None"
+            params.append(said if left is MISSING else f"{said} = {self.default(m.type, left)}")
+        return f"    def __init__({', '.join(params)}) -> None: ...\n"
+
+    def params(self, params: list[Member]) -> str:
+        """What a call takes: whatever is empty, false or none at its end can be left out."""
+        out, optional = [], True
+        for p in reversed(params):
+            type = self.api.real(p.type)
+            optional = optional and (type.kind in ("option", "bool") or type.kind == "list" and not is_numbers(self.api, type))
+            inner = self.api.real(type.of[0]) if type.kind == "option" else type
+            said = self.of(p.type, True)
+            if p.name in ENTITIES and inner.kind == "s32":
+                said = "HasId | None" if type.kind == "option" else "HasId"
+            left = {"option": "None", "bool": "False", "list": "()"}.get(type.kind)
+            out.insert(0, f"{snake(p.name)}: {said}{f' = {left}' if optional else ''}")
+        return ", ".join(out)
+
+    def types(self) -> str:
+        all = ["Ok", "Err", *(pascal(named.name) for named in self.api.types.values() if named.kind != "alias")]
+        parts = [HEAD, TYPES.replace("__all__ = []", f"__all__ = {all!r}")]
+        parts += [self.named(named) for named in self.api.types.values() if named.kind != "alias"]
+        return "\n".join(parts)
+
+    def with_types(self, parts: list[str]) -> str:
+        """The parts of a file, with the types that are named in it (instead of `...`)."""
+        text = "\n".join(parts)
+        words = set(re.findall(r"\b[A-Z]\w+", re.sub(r'""".*?"""', "", text, flags=re.S)))
+        named = {"HasId", "Bytes", "Ok", "Err", *(pascal(name) for name in self.api.types)}
+        used = [word for word in sorted(words) if word in named or word.removesuffix("Like") in named]
+        return text.replace("from .types import ...", f"from .types import ({', '.join(used)})", 1)
+
+    def server(self) -> str:
+        parts = [HEAD, '"""Everything a plugin can ask the server for. What cannot be done raises a `ServerError` that says why."""\n\nfrom collections.abc import Mapping, Sequence\n\nfrom .types import ...\n\nclass ServerError(Exception):\n    """The server cannot do that; the text says why."""\n']
+        for f in self.api.functions:
+            result = f.result.of[0] if f.result and f.result.kind == "result" else f.result
+            doc = self.doc(f.doc, "    ")
+            parts.append(f"def {snake(f.name)}({self.params(f.params)}) -> {self.of(result, False)}:" + (f"\n{doc}    ...\n" if doc else " ...\n"))
+        return self.with_types(parts)
+
+    def on(self) -> str:
+        parts = [HEAD, ON]
+        for e in self.api.events:
+            told = ", ".join(self.of(p.type, False) for p in e.params)
+            names = ", ".join(snake(p.name) for p in e.params)
+            answer = self.of(e.result, True)
+            if self.api.real(e.result).kind == "named":
+                answer += " | bool"
+            answer = answer.removesuffix(" | None") + " | None"
+            doc = [f"`def ...({names})`", "", *(self.doc(e.doc, "").strip().strip('"').strip().split("\n"))]
+            parts.append(f"def {snake(e.name.removeprefix('on-'))}(run: Callable[[{told}], {answer} | Coroutine[Any, Any, Any]], /) -> Callable[..., Any]:\n{self.doc(doc, '    ')}    ...\n")
+        return self.with_types(parts)
+
+
+HEAD = "# Made by `flint-plugin types` from flint.wit: do not change it here.\n"
+TYPES = '''"""The shapes the server and plugins share."""
+
+__all__ = []
+
+from collections.abc import Collection, Mapping, Sequence
+from enum import Enum, Flag
+from typing import Any, ClassVar, Generic, Literal, Protocol, TypeAlias, TypeVar
+
+T = TypeVar("T")
+
+class _HasId(Protocol):
+    @property
+    def id(self) -> int: ...
+
+HasId: TypeAlias = int | _HasId
+"""A player or another entity, or its number."""
+
+Bytes: TypeAlias = bytes | bytearray | memoryview | str | Mapping[str, Any] | Sequence[Any]
+"""A file: its bytes, a text, or a dict or list that becomes JSON."""
+
+class Ok(Generic[T]):
+    """What came of something that worked."""
+    __match_args__ = ("value",)
+    value: T
+    def __init__(self, value: T) -> None: ...
+
+class Err(Generic[T], Exception):
+    """Why something did not work."""
+    __match_args__ = ("value",)
+    value: T
+    def __init__(self, value: T) -> None: ...
+'''
+ON = '''"""What a plugin can be told of: `@on.join` before a function has it called whenever a player joins.
+
+Returning False stops what is about to happen, where the event can be cancelled; returning nothing
+lets it happen. An `async` function cannot stop anything."""
+
+from collections.abc import Callable, Coroutine, Mapping, Sequence
+from typing import Any
+
+from .types import ...
+
+def enable(run: Callable[[], Any], /) -> Callable[..., Any]:
+    """`def ...()`
+
+    The server starts, or the plugin is loaded again. If this raises something, the plugin does not run.
+    """
+    ...
+
+def disable(run: Callable[[], Any], /) -> Callable[..., Any]:
+    """`def ...()`
+
+    The server stops, or the plugin is loaded again: the last chance to save something.
+    """
+    ...
+'''
+
+# What stands for these as well.
+LOOSE = {
+    "item-stack": ["str"],
+    "plugin-need": ["str"],
+    "block-pos": ["Location", "tuple[float, float, float]", "tuple[float, float, float, DimensionLike]"],
+    "chunk-pos": ["tuple[int, int]", "tuple[int, int, DimensionLike]"],
+    "vec3": ["Location", "BlockPos", "tuple[float, float, float]"],
+    "location": ["BlockPos", "tuple[float, float, float]", "tuple[float, float, float, DimensionLike]"],
+}
+
+
+def stray_defaults(api: Api, defaults: dict) -> list[str]:
+    """Names in `defaults.json` that the API does not have, for the tests."""
+    all = {t.name: {m.name for m in t.members} for t in api.types.values() if t.kind == "record"}
+    return [f"{type}.{field}" for type, fields in defaults.items() for field in fields if field not in all.get(type, ())]
+
+
+def read_defaults(text: str) -> dict:
+    return json.loads(text)

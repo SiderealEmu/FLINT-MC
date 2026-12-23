@@ -14,8 +14,8 @@ and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
 The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.84.0). This folder
-also holds the Rust SDK (`flint-plugin`), one for [JavaScript and TypeScript](js/README.md), and example
-plugins.
+also holds the Rust SDK (`flint-plugin`), one for [JavaScript and TypeScript](js/README.md), one for
+[Python](python/README.md), and example plugins.
 
 Flint's official plugins are in their own repository,
 [FLINT-MC-PLUGINS](https://github.com/SiderealEmu/FLINT-MC-PLUGINS).
@@ -4196,6 +4196,8 @@ The [`examples/`](examples) folder shows all of this.
   plugin that changes world generation.
 - [`fortune`](js/examples/fortune/plugin.js) is written in JavaScript: fortune cookies with a recipe, a
   form to write fortunes on, and a database that keeps them.
+- [`quiz`](python/examples/quiz/plugin.py) is written in Python: questions in the chat, a trophy for whoever
+  knows the answer first, and how high the land is as a riddle.
 - [`misbehave`](examples/misbehave/src/lib.rs) breaks the rules on purpose and is used by
   Flint's tests.
 
@@ -4277,7 +4279,8 @@ If you change the API in Flint itself:
    number or one of several cases, say in its comment what it is to them: `@older: 1.0`,
    `@older: stone`, or `@older: from plant.picture` for one that was elsewhere before. In the
    comment of a new case that plugins are told, name the one that older plugins see:
-   `@older: arrow`.
+   `@older: arrow`. What a number or a choice is when a new plugin leaves it out goes into
+   [`defaults.json`](defaults.json), for the SDKs of JavaScript and Python.
 4. `FLINT_KEEP_API=1 cargo test this_version_is_kept` writes the new version into
    [`older/`](older), where it stays. Commit that file too.
 5. `cargo test plugin::older` makes a plugin of every version since 0.51 that uses all there was
@@ -4287,7 +4290,7 @@ If you change the API in Flint itself:
 ## Other languages
 
 **JavaScript and TypeScript** have an SDK of their own, with `async` and `await`, types for editors and an
-example: see [its page](js/README.md).
+example: see [its page](js/README.md). It makes files of about 3 MB.
 
 ```js
 export default plugin({
@@ -4297,9 +4300,18 @@ export default plugin({
 })
 ```
 
+**Python** has one too, with all that and most of Python's standard library: see [its page](python/README.md). It makes
+files of about 25 MB.
+
+```python
+@on.join
+def welcome(player):
+    server.send_message(player, f"§eWelcome, {player.name}!")
+```
+
 Beyond that, a plugin is a WebAssembly component (WASI 0.2) that targets the `plugin` world in
 [`wit/flint.wit`](wit/flint.wit). Any language with component tooling can produce one, for
-example C and C++ (`wit-bindgen c`), Go (TinyGo) or Python (`componentize-py`). The world
+example C and C++ (`wit-bindgen c`), C# (`componentize-dotnet`) or Go (TinyGo). The world
 exports `info`, `content`, `enable`, `disable` and the `events` interface, and imports `server`.
 Nobody has tried those yet. An event that a plugin answers with `unhandled` is not sent to
 it again, so answer `allow` for one that is none of its business this time.

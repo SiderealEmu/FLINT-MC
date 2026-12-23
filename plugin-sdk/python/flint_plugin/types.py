@@ -1,0 +1,104 @@
+"""The shapes the server and plugins share: the classes of the plugin API, made easier to write.
+(What editors read is `types.pyi`, which `flint-plugin` makes.)"""
+
+import _flint_tables as _tables
+import flint_types as _raw
+from componentize_py_types import Err, Ok
+
+from . import _convert
+
+_NEEDED = type("Needed", (), {"__repr__": lambda self: "(needed)"})()
+__all__ = ["Err", "Ok", *_tables.types]
+
+
+def _missing(self, field):
+    raise TypeError(f"{type(self).__name__} needs `{field}`")
+
+
+def _init(cls, fields):
+    """`__init__` with what is left out filled in, for a class whose fields all have to be given."""
+    known = {"NEEDED": _NEEDED, "missing": _missing, "DIMENSIONS": _dimensions}
+    params, lines = [], []
+    for field, type, *left in fields:
+        if not left:
+            params.append(f"{field}=NEEDED")
+            lines += [f"if {field} is NEEDED: missing(self, {field!r})", f"self.{field} = {field}"]
+            continue
+        value = left[0]
+        if value is None or isinstance(value, (bool, int, float)) or type == "string" and isinstance(value, str):
+            params.append(f"{field}={value!r}")
+            lines.append(f"self.{field} = {field}")
+        elif isinstance(value, str):
+            known[f"is_{field}"] = _convert.convert(type, value, field)
+            params.append(f"{field}=is_{field}")
+            lines.append(f"self.{field} = {field}")
+        else:
+            params.append(f"{field}=None")
+            if isinstance(value, dict) and "same_as" in value:
+                filled = f"self.{value['same_as']}"
+            else:
+                known[f"new_{field}"] = lambda type=type, value=value, field=field: _convert.convert(type, value, field)
+                filled = f"new_{field}()" if value else "[]"
+            lines.append(f"self.{field} = {filled} if {field} is None else {field}")
+    if fields[0][0] == "dimension" and len(fields[0]) == 3:
+        # In Python the dimension comes last: `BlockPos(1, 64, 3)`. The server gives it first.
+        names = [field for field, *_ in fields[1:]]
+        params.append(params.pop(0))
+        lines.insert(0, f"if type({names[0]}) in DIMENSIONS: {', '.join([*names, 'dimension'])} = {', '.join([*names[1:], 'dimension', names[0]])}")
+    source = f"def __init__(self, {', '.join(params)}):\n" + "".join(f"    {line}\n" for line in lines)
+    exec(source, known)
+    cls.__init__ = known["__init__"]
+    cls.__init__.__qualname__ = f"{cls.__name__}.__init__"
+
+
+class _Variant(type):
+    """One of several things: `Dimension.OVERWORLD`, `Click.RunCommand('/spawn')`."""
+
+    def __instancecheck__(cls, value):
+        return type(value) in cls._cases
+
+    def __getattr__(cls, name):
+        raise AttributeError(f"{cls.__name__} has no {name}: it has {', '.join(n for n in vars(cls) if n[0] != '_')}")
+
+
+_dimensions = set()
+
+
+def _name(name, kind, of):
+    if kind == "enum" or kind == "flags":
+        cls = getattr(_raw, name)
+    elif kind == "record":
+        cls = getattr(_raw, name)
+        if all(field[1] != "bytes" and field[1][0] not in ("list", "option") for field in of):
+            names = [field for field, *_ in of]
+            cls.__hash__ = lambda self: hash(tuple([getattr(self, field) for field in names]))
+    else:
+        members = {"_cases": set(), "__doc__": getattr(_raw, name).__doc__, "__module__": __name__}
+        for case, raw, type in of:
+            one = getattr(_raw, f"{name}_{raw}", None) or getattr(_raw, f"{name}_{raw}_")
+            members["_cases"].add(one)
+            members[case] = one if type else one()
+            one.__qualname__ = f"{name}.{case}"
+            one.__module__ = __name__
+            if type:
+                one.__hash__ = lambda self: hash((self.__class__, self.value))
+            else:
+                one.__repr__ = lambda self, text=f"{name}.{case}": text
+                one.__hash__ = lambda self: hash(self.__class__)
+                one.__reduce__ = lambda self, text=f"{name}.{case}": (_case, tuple(text.split(".")))
+        cls = _Variant(name, (), members)
+    cls.__module__ = __name__
+    globals()[name] = cls
+
+
+def _case(name, case):
+    return getattr(globals()[name], case)
+
+
+for _type, (_kind, _of) in _tables.types.items():
+    _name(_type, _kind, _of)
+_dimensions |= Dimension._cases  # noqa: F821
+for _type, (_kind, _of) in _tables.types.items():
+    if _kind == "record" and _of and any(len(field) == 3 for field in _of):
+        _init(globals()[_type], _of)
+del _type, _kind, _of

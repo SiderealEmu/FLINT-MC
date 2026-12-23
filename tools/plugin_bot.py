@@ -49,6 +49,8 @@
 # command that starts the server again with the same world, a plugin that is away for a while.
 # With the fortune plugin (plugin-sdk/js/examples/fortune), which is written in JavaScript, it
 # eats a cookie, reads the paper in it and writes one.
+# With the quiz plugin (plugin-sdk/python/examples/quiz), which is written in Python, it answers
+# a question in the chat, guesses how high the land is and writes a question.
 # With the graves plugin (plugin-sdk/examples/graves) it dies, finds its gravestone and gets back
 # what is in it, and what the showcase plugin has blocks and mobs drop is looked at too.
 # With the tongues plugin (plugin-sdk/examples/tongues) a player whose game is in German joins, is
@@ -64,7 +66,7 @@
 # ops.json naming PlugOp at level 4:
 #   python3 tools/plugin_bot.py ops > <server folder>/ops.json
 #   python3 tools/plugin_bot.py host port outdir <server folder> [part ...]
-# The parts are warden, gems, permissions, items, menus, bank, bridge, staff, names, news, hunt, scout, worlds, fortune, graves and care;
+# The parts are warden, gems, permissions, items, menus, bank, bridge, staff, names, news, hunt, scout, worlds, fortune, quiz, graves and care;
 # all of them when none is named (beetle and cart are pieces of gems). Each needs only what it names, so with a server each they can run at the same time.
 import sys, os, io, re, json, math, struct, time, uuid, hashlib, zipfile, urllib.request, urllib.error
 sys.path.insert(0, os.path.dirname(__file__))
@@ -5559,6 +5561,59 @@ def fortune(op, user):
     expect(again == after, f'and it is all there after a reload ({again})')
     op.run('gamemode creative'); op.run('clear')
 
+def quiz(op, user):
+    """The example written in Python: questions in the chat, whose answers it waits for, an item of
+    its own to win, a job on another core, a form, its database and its store."""
+    user.send(12, vi(0)); user.pump(0.5)
+    texts = os.path.join(os.path.dirname(__file__), '../plugin-sdk/python/examples/quiz/questions.txt')
+    known = {q: a for q, *a in ([part.strip() for part in line.split('|')] for line in open(texts))}
+    known['Who asks here?'] = ['a robot', 'robot']
+    def score(name): return next((int(m[1]) for l in op.run('quiz top') for m in [re.search(name + r'§r knew (\d+)', l)] if m), 0)
+    def question(): return next((l[8:] for l in op.chat if l.startswith('§eQuiz: ')), None)
+    before = score('PlugUser'), score('PlugOp')
+    op.run('clear PlugUser quiz:trophy'); op.run('clear PlugOp quiz:trophy')
+    op.run('quiz', 0.5)
+    asked = question()
+    expect(asked in known, f'a plugin in Python asks everybody ({asked})')
+    if asked not in known: return
+    again = list(op.run('quiz', 0.4))
+    user.say('no idea, really'); user.pump(0.3); op.pump(0.3)
+    early = [l for l in op.chat if 'knew' in l]
+    user.say(f' {known[asked][-1].upper()} '); user.pump(0.4); op.pump(0.3)
+    late = [l for l in op.chat if 'knew' in l]
+    expect(again == ['§cOne question at a time.'] and not early and late == [f'§6PlugUser§r knew it: {known[asked][0]}'],
+           f'it hears the right answer in the chat, and one question at a time ({again}, {early}, {late})')
+    won = list(op.run('clear PlugUser quiz:trophy 0'))
+    expect(any('Found 1 matching' in l for l in won) and score('PlugUser') == before[0] + 1, f'whoever knew it has a trophy and a point ({won}, {before}, {score("PlugUser")})')
+    r = list(op.run('quiz nonsense'))
+    expect(any('/quiz [land|top|add]' in l for l in r), f'its command shows how it is used ({r})')
+
+    # A tower to guess at: a job on another core looks for it.
+    x, z = int(op.pos[0]) + 40, int(op.pos[2]) - 30
+    op.run(f'setblock {x} 251 {z} gold_block', 0.3)
+    op.run('quiz land', 1.0)
+    asked = question() or ''
+    user.say('240'); op.say('255'); user.say('251'); op.say('or 250'); op.pump(0.5)
+    early = [l for l in op.chat if 'closest' in l]
+    for _ in range(20): op.pump(1.0); user.pump(0.1)
+    late = [l for l in op.chat if 'closest' in l]
+    op.run(f'setblock {x} 251 {z} air', 0.3)
+    expect('around PlugOp?' in asked and not early and late == ['§6PlugOp§r came closest with 255: it is 251'] and score('PlugOp') == before[1] + 1,
+           f'a job finds the highest place, and the closest guess wins when the time is up ({asked}, {early}, {late})')
+
+    r = list(user.run('quiz add', 0.5))
+    op.run('quiz add', 0.6)
+    d = dialog(op) or {}
+    form = (d.get('actions') or [{}])[0].get('action', {}).get('additions', {}).get('form', -1)
+    said = press(op, {'form': form, 'f0': 'Who asks here?', 'f1': 'A robot, robot'})
+    expect(d.get('title') == 'A new question' and [i.get('type') for i in d.get('inputs', [])] == ['minecraft:text'] * 2 and said == ['§aIt will be asked.'] and any('Only operators' in l for l in r),
+           f'an operator writes a question on a form ({r}, {d}, {said})')
+    was = score('PlugUser'), score('PlugOp')
+    op.run('plugins reload', 2.0)
+    now = score('PlugUser'), score('PlugOp')
+    expect(was == now and was[0] > 0, f'and all is there after a reload ({was}, {now})')
+    op.run('clear PlugUser quiz:trophy'); op.run('clear PlugOp quiz:trophy')
+
 def graves(op, user):
     """What blocks, mobs and dying players leave behind, as the showcase and the graves plugin have it."""
     fy, x, z = -60, 360, 360
@@ -6656,6 +6711,7 @@ def main():
     has_duel = any('duel' in x for x in r)
     has_market = any('market' in x for x in r)
     has_fortune = any('fortune' in x.lower() for x in r)
+    has_quiz = any('quiz' in x for x in r)
     has_graves = any('graves' in x for x in r)
     has_locks = any('locks' in x for x in r)
     has_smithy = any('smithy' in x for x in r)
@@ -6669,7 +6725,7 @@ def main():
     has_votes = any('votes' in x for x in r)
     has_wagon = any('wagon' in x for x in r)
     has_rigging = any('rigging' in x for x in r)
-    count = has_wagon + has_votes + has_mason + has_realms + has_survey + has_almanac + has_tongues + has_rigging + has_vats + has_runes + has_smithy + has_locks + has_graves + 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market + has_fortune
+    count = has_quiz + has_wagon + has_votes + has_mason + has_realms + has_survey + has_almanac + has_tongues + has_rigging + has_vats + has_runes + has_smithy + has_locks + has_graves + 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market + has_fortune
 
     op.run(f'tp PlugOp 20 {y + 5} 20', 0.4)
     r = op.run('spawn', 0.8)
@@ -6677,7 +6733,7 @@ def main():
 
     # Every part, or those named after the server's folder: with a server each, two halves
     # run at the same time (`gems`, and `warden permissions items menus bank staff`).
-    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'market', 'worlds', 'fortune', 'graves', 'locks', 'smithy', 'runes', 'vats', 'rigging', 'tongues', 'almanac', 'survey', 'realms', 'mason', 'votes', 'wagon', 'care']
+    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'market', 'worlds', 'fortune', 'quiz', 'graves', 'locks', 'smithy', 'runes', 'vats', 'rigging', 'tongues', 'almanac', 'survey', 'realms', 'mason', 'votes', 'wagon', 'care']
     if has_warden and 'warden' in parts:
         warden(op, user, out, folder)
         warden_events(op, folder)
@@ -6793,6 +6849,8 @@ def main():
 
     if has_fortune and 'fortune' in parts:
         fortune(op, user)
+    if has_quiz and 'quiz' in parts:
+        quiz(op, user)
     if has_graves and 'graves' in parts:
         graves(op, user)
     if has_locks and 'locks' in parts:
