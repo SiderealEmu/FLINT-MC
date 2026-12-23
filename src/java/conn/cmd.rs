@@ -510,7 +510,7 @@ impl Play {
                 self.c.wr.end_shared(wire, &mut run);
             }
             CmdEvent::SwingArm { id, hand, kind, duration } => {
-                if *id == self.id || self.entities.contains(id) {
+                if *id == self.id || self.entities.contains(id) || self.mobs.contains(id) {
                     self.c.send(cb::SWING_ANIMATION, |b| {
                         b.var(*id);
                         b.var(*hand as i32);
@@ -725,6 +725,7 @@ impl Play {
                     });
                 }
             }
+            CmdEvent::Pictures(_) => {} // Bedrock's
             CmdEvent::BossBar { uuid, op } => {
                 let again = self.bossbars.apply(uuid, op);
                 for (bar, _) in &again {

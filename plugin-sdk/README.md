@@ -36,10 +36,26 @@ log, by `/plugins`, and in one line when you join.
 | `/plugins <plugin>` | one plugin: whether it runs, what it needs, who uses it, its commands |
 | `/plugins off <plugin>`, `/plugins on <plugin>` | switches one off, or on again, without touching its file (`plugins/off.txt` has the list) |
 | `/plugins stopped` | which plugin kept something from happening lately, such as a block that would not break |
+| `/plugins times`, `/plugins times <plugin>` | how much of each tick the plugins took in the last minute, or one of them and what for |
 
 `flint --check-plugins`, with the server's program and in its folder, says whether that Flint
 runs the plugins that are there, without starting the server: ask a new version before you
 update to it.
+
+When the game stutters, `/plugins times` says whether a plugin is behind it:
+
+```
+In the last minute the plugins took 6.41 ms of each tick, 12.8% of what it has
+guards 5.92 ms (11.8%), the longest call 31.4 ms: on_move, on_timer
+shop 0.48 ms (1.0%), the longest call 2.10 ms: on_timer
+Next to nothing: homes, chatter
+Besides the game, on other cores: guards 12 jobs in 3204 ms
+```
+
+The game has 20 ticks a second, so 50 ms for each. The time of a plugin is that of its own code
+and of what it has the server do. `/plugins times guards` has a line for each kind of call. The
+log tells you without being asked when a plugin takes 15 ms of every tick, or keeps the game
+waiting for 150 ms at once.
 
 What Flint sorts out by itself:
 
@@ -3688,7 +3704,7 @@ player.set_tab_list("§6My server", "§7Have fun");   // "" and "" takes it away
 
 ### Pictures and maps
 
-A plugin can draw. On a Java player's screen, over the game like the hotbar:
+A plugin can draw. On a player's screen, over the game like the hotbar:
 
 ```rust
 fn content() -> Content {
@@ -3723,18 +3739,23 @@ server::give_item(p.id, &item)?;
 - The whole picture travels with every change (a map of 64x64 pixels is some 5 to 15 KB
   before packing), so change it a few times a second at most, and draw long runs of one
   colour where you can.
-- It is a Java thing. The game has no such call, so Flint draws the picture as text of a
-  font made of small blocks, in the title of a boss bar whose bar is blank. For that the
+- No game has a call for it, so Flint draws the picture as text, with characters from the
+  server's pack. On Java they are small blocks, in the title of a boss bar whose bar is blank. For that the
   yellow boss bar is given up: players with such a pack see yellow bars as white ones. The
   blank bar is always the first, so pictures stay in place whatever bars come and go;
   while there are pictures, the bars one sees start 19 pixels lower.
-  Bedrock cannot be drawn on from a server this way, so give its players a map.
+- On Bedrock each pixel is a character, in a title that the pack keeps in the corner and
+  never shows as a title. Each pixel is shown in the nearest of some 2000 colours, in the
+  true corner of the window, at most 96 pixels from the side. The game has one title at a
+  time: while a real one shows (`send_title`, `/title`), the picture stays as it is, and
+  changes again after it.
 - A map's picture is 128x128 pixels in the some 240 colours maps have (each pixel gets the
   nearest), with up to 64 of the game's own markers on it. Only what changed is sent, to
   those who carry the map, and the game itself draws nothing on it. The map is kept in the
   world for good, so make few and use them again.
 - Checked with the code of the Java client that lays out text and boss bars, and with
-  scripted clients; pictures on the screen have not been seen in a real game yet.
+  scripted clients, and seen in the Java game. On Bedrock what a scripted client is sent has
+  been drawn again from the pack's files; it has not been seen in a real game yet.
 
 ### Many blocks at once
 
@@ -4255,12 +4276,10 @@ cargo build --release --target wasm32-wasip2 --workspace
 
 ### Not in the API yet
 
-Other pictures of a held item for Bedrock players, pictures on a Bedrock player's
-screen or in the lower half of a Java one's, brewing in a bottle of a plugin's own, entity selectors for players below level 2 (`minecraft.command.selector`),
-network connections other than web
-requests and web sockets (raw TCP), events for the blocks of a chunk being loaded (only its
-entities coming into play are reported), and cancelling a projectile's hit itself
-(cancel the damage it does instead).
+Other pictures of a held item for Bedrock players, pictures in the lower half of the screen,
+brewing in a bottle of a plugin's own, entity selectors for players below level 2
+(`minecraft.command.selector`), UDP, and cancelling a projectile's hit itself (cancel the
+damage it does instead).
 
 ## Limits and the sandbox
 

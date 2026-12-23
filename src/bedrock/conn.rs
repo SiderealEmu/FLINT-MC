@@ -12,6 +12,7 @@ use crate::net::deflate::{Deflater, FINAL_BLOCK, inflate, raw_splice, stored_blo
 use crate::net::pieces::Pieces;
 use crate::looks::SwordPlace;
 use crate::plugin::content::{self, BedrockPack};
+use crate::plugin::pictures::bedrock as pictures;
 use crate::text::Text;
 use crate::world::ChunkPos;
 use crate::world::dim::Dim;
@@ -306,6 +307,10 @@ struct Conn {
     want_join: bool,
     /// The client has the pack that gives it Java's look (src/looks).
     java_look: bool,
+    /// The pictures plugins show, which go as titles, and whether it has their pack.
+    titles: pictures::Titles,
+    /// It took the pictures' pack over this connection.
+    pictures_sent: bool,
     /// The packs the client still waits for: they go one after the other.
     packs_asked: std::collections::VecDeque<&'static BedrockPack>,
     /// It took the look's pack over this connection.
@@ -622,6 +627,8 @@ impl Conn {
             joined: false,
             want_join: false,
             java_look: false,
+            titles: pictures::Titles::default(),
+            pictures_sent: false,
             packs_asked: Default::default(),
             look_sent: false,
             sword_place,
@@ -794,6 +801,7 @@ impl Conn {
             }
             self.tune_turn();
             self.screens_turn();
+            self.pictures_turn();
             self.split_drain();
             self.flush_batch();
             self.flush_net().await?;
@@ -1136,21 +1144,32 @@ impl Conn {
 
     /// The packs this server has for Bedrock clients, and whether they have to be taken: the
     /// one built from what plugins add (their items' icons and names), if they add anything,
-    /// and the one that gives them Java's look (src/looks).
+    /// the one that draws pictures on the screen, if a plugin shows any, and the one that gives
+    /// them Java's look (src/looks).
     fn packs(&self) -> (Vec<&'static BedrockPack>, bool) {
         let (plugins, look) = (content::get().and_then(|c| c.bedrock_pack()), crate::looks::bedrock_pack());
+        let drawn = Self::pictures_pack();
         let required = plugins.is_some() && self.cfg.plugins.require_pack || look.is_some() && self.cfg.looks.require_pack;
-        (plugins.into_iter().chain(look).collect(), required)
+        (plugins.into_iter().chain(drawn).chain(look).collect(), required)
     }
 
-    /// The client has its packs. Does it have Java's look? A client that may say no does not
-    /// tell whether it did, only that it is done.
+    fn pictures_pack() -> Option<&'static BedrockPack> {
+        content::get().filter(|c| c.pictures).map(|_| pictures::pack())
+    }
+
+    /// The client has its packs. Does it have Java's look, and the one that draws pictures? A
+    /// client that may say no does not tell whether it did, only that it is done.
     fn packs_done(&mut self) {
-        let Some(pack) = crate::looks::bedrock_pack() else { return };
-        if self.look_sent {
-            crate::looks::note_taken(pack, self.uuid);
-        }
-        self.java_look = self.packs().1 || self.look_sent || crate::looks::has_taken(pack, self.uuid);
+        let required = self.packs().1;
+        let taken = |pack: &BedrockPack, file: &str, sent: bool| {
+            if sent {
+                crate::looks::note_taken(file, pack, self.uuid);
+            }
+            required || sent || crate::looks::has_taken(file, pack, self.uuid)
+        };
+        let look = crate::looks::bedrock_pack().map(|p| taken(p, "java_on_bedrock", self.look_sent));
+        self.titles.on = Self::pictures_pack().is_some_and(|p| taken(p, "pictures_on_bedrock", self.pictures_sent));
+        self.java_look = look.unwrap_or(self.java_look);
     }
 
     /// ResourcePackStack: the packs the client applies, in order, which ends the pack
@@ -1218,6 +1237,7 @@ impl Conn {
         self.flush_batch();
         if start + PACK_CHUNK >= p.zip.len() {
             self.look_sent |= crate::looks::bedrock_pack().is_some_and(|l| l.id == p.id);
+            self.pictures_sent |= p.id == pictures::pack().id;
             self.next_pack();
         }
         Ok(())
@@ -1511,6 +1531,7 @@ impl Conn {
         self.world = join.world.clone();
         self.events = Some(rx);
         self.tell_look();
+        self.tell_pictures();
         self.stage = Stage::Spawning;
         self.gamemode = join.gamemode;
         self.flight.flying = join.flying;

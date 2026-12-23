@@ -478,6 +478,37 @@ fn toasts_and_books_reach_each_edition_its_own_way() {
     assert_eq!(s.show_book(java, &book(&["x"])), Err("that player is dead".into()));
 }
 
+/// A Bedrock player is told of all pictures at once, each time one changes.
+#[test]
+fn a_bedrock_player_is_told_of_the_pictures_themselves() {
+    use crate::plugin::content;
+    let mut s = sim("plugin_pictures_bedrock");
+    let (id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    s.players.get_mut(&id).unwrap().snap.edition = Edition::Bedrock;
+    let _content = content::tests::with_pictures();
+    assert!(!s.can_show_pictures(id), "no pack");
+    s.players.get_mut(&id).unwrap().has_pack = true;
+    drain(&mut rx);
+    let red = pl::ScreenPicture { width: 1, height: 1, pixels: vec![0xffff_0000], corner: pl::ScreenCorner::TopRight, x: 4, y: 4 };
+    let told = |rx: &mut Rx| -> Vec<Vec<u8>> {
+        let events = drain(rx);
+        let cmds = events.iter().filter_map(|e| if let Event::Cmd(c) = &**e { Some(&**c) } else { None });
+        cmds.filter_map(|c| match c {
+            CmdEvent::Pictures(list) => Some(list.iter().map(|p| p.y).collect()),
+            CmdEvent::BossBar { .. } => panic!("no bar"),
+            _ => None,
+        })
+        .collect()
+    };
+    s.show_picture("maps", id, "map", &red).unwrap();
+    s.show_picture("maps", id, "map", &red).unwrap();
+    s.show_picture("maps", id, "other", &pl::ScreenPicture { y: 9, ..red.clone() }).unwrap();
+    s.hide_picture("maps", id, "map");
+    assert_eq!(told(&mut rx), [vec![4], vec![4, 9], vec![9]]);
+    s.plugin_screens_clear();
+    assert_eq!(told(&mut rx), [Vec::<u8>::new()]);
+}
+
 /// Pictures ride on a boss bar, only for clients that loaded a pack that draws them.
 #[test]
 fn pictures_need_the_pack_and_change_in_place() {

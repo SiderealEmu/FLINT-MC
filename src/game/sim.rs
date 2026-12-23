@@ -322,6 +322,9 @@ mod plugin_trade_tests;
 #[cfg(test)]
 mod plugin_npc_tests;
 mod plugin_templates;
+mod plugin_times;
+#[cfg(test)]
+mod plugin_time_tests;
 mod plugin_areas;
 #[cfg(test)]
 mod plugin_area_tests;
@@ -5221,6 +5224,8 @@ impl Sim {
         self.player_effects_end(id);
         self.take_effects(id);
         self.adv_levitates(id, false);
+        // Those around the old body stay for whoever comes back: its chunks were let go of at once.
+        self.mobs.watched_from.remove(&id);
         let keep = self.s.keep_inventory;
         let Some(p) = self.players.get_mut(&id) else { return };
         p.dead = false;
@@ -5265,6 +5270,7 @@ impl Sim {
         p.inv.begin();
         p.snap.equipment = Arc::new(p.equipment());
         // Others see the new body whole (not with the health it died with).
+        p.snap.look = Default::default();
         p.snap.look = Arc::new(p.look());
         let pos = Pos { x: sx, y: sy, z: sz, yaw: spawn_yaw, pitch: spawn_pitch, on_ground: true };
         if from != to {

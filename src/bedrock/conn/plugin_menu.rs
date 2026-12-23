@@ -160,11 +160,11 @@ impl Conn {
         true
     }
 
-    /// When a screen or a form has waited long enough.
+    /// When a screen or a form has waited long enough, or a picture is due.
     pub(super) fn screens_deadline(&self) -> Option<Instant> {
         let chest = self.fake_chest.as_ref().and_then(|f| f.waiting.as_ref()).map(|w| w.until);
         let form = self.sent_form.as_ref().and_then(|f| f.again);
-        chest.into_iter().chain(form).min()
+        chest.into_iter().chain(form).chain(self.pictures_deadline()).min()
     }
 
     /// Runs after every turn of the connection's loop: a client that does not answer

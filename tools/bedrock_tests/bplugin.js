@@ -90,6 +90,26 @@ function unzip(buf) {
   return files
 }
 
+// The pixels of a picture of 8 bits a channel with transparency: `(x, y)` gives [r, g, b, a].
+function pngPixels(buf) {
+  if (!buf) return null
+  const w = buf.readUInt32BE(16), h = buf.readUInt32BE(20), data = []
+  if (buf[24] !== 8 || buf[25] !== 6) return null
+  for (let at = 8; at < buf.length; at += 12 + buf.readUInt32BE(at)) {
+    if (buf.toString('latin1', at + 4, at + 8) === 'IDAT') data.push(buf.subarray(at + 8, at + 8 + buf.readUInt32BE(at)))
+  }
+  const raw = zlib.inflateSync(Buffer.concat(data)), out = Buffer.alloc(w * h * 4), row = w * 4
+  const paeth = (a, b, c) => { const p = a + b - c, [x, y, z] = [a, b, c].map(v => Math.abs(p - v)); return x <= y && x <= z ? a : y <= z ? b : c }
+  for (let y = 0; y < h; y++) {
+    const kind = raw[y * (row + 1)]
+    for (let i = 0; i < row; i++) {
+      const a = i < 4 ? 0 : out[y * row + i - 4], b = y ? out[(y - 1) * row + i] : 0, c = i < 4 || !y ? 0 : out[(y - 1) * row + i - 4]
+      out[y * row + i] = raw[y * (row + 1) + 1 + i] + [0, a, b, (a + b) >> 1, paeth(a, b, c)][kind]
+    }
+  }
+  return (x, y) => [...out.subarray(y * row + x * 4, y * row + x * 4 + 4)]
+}
+
 // The gems plugin's items, as a Bedrock player gets them: real items of their own, with
 // the pack that draws them sent over the game connection.
 // The network id of a block without states: FNV-1a over its little-endian NBT
@@ -122,12 +142,12 @@ async function gems(c, run, pack, eye, start) {
   check('the server lists its pack while a Bedrock player joins', listed && /^[0-9a-f-]{36}$/.test(listed.uuid) && listed.version === '1.0.0' && pack.info.must_accept === false && listed.cdn_url === '', short(pack.info))
   if (!listed) return
   const id = packId(listed.uuid)
-  const zip = Buffer.concat(pack.chunks.map(p => Buffer.from(p.payload)))
+  const { data: d, chunks } = pack.all[0] || { data: {}, chunks: [] }
+  const zip = Buffer.concat(chunks.map(p => Buffer.from(p.payload)))
   const sum = crypto.createHash('sha256').update(zip).digest('hex')
-  const d = pack.data || {}
   check('the pack arrives whole over the game connection', Number(d.size) === zip.length && Number(listed.size) === zip.length && Buffer.from(d.hash || []).toString('hex') === sum &&
-    d.pack_type === 'resources' && d.pack_id === `${id}_${listed.version}` && pack.chunks.length === d.chunk_count && pack.chunks.every((p, i) => p.chunk_index === i),
-    short(Object.assign({}, d, { hash: Buffer.from(d.hash || []).toString('hex') })) + ' got ' + zip.length + ' bytes in ' + pack.chunks.length + ' piece(s), sha256 ' + sum)
+    d.pack_type === 'resources' && d.pack_id === `${id}_${listed.version}` && chunks.length === d.chunk_count && chunks.every((p, i) => p.chunk_index === i),
+    short(Object.assign({}, d, { hash: Buffer.from(d.hash || []).toString('hex') })) + ' got ' + zip.length + ' bytes in ' + chunks.length + ' piece(s), sha256 ' + sum)
   let files = {}, manifest = {}, atlas = {}
   try { files = unzip(zip); manifest = JSON.parse(files['manifest.json']); atlas = JSON.parse(files['textures/item_texture.json']) } catch (e) { console.log('ERR pack', e.message) }
   check('the pack is the one the server listed', manifest.format_version === 2 && manifest.header && manifest.header.uuid === id && manifest.header.version.join('.') === listed.version &&
@@ -155,7 +175,7 @@ async function gems(c, run, pack, eye, start) {
   check("a plugin's own sound is in the pack, is played and is stopped", take && take.subarray(0, 4).toString() === 'OggS' && heard.max_distance === 24 && heard.category === 'player' &&
     rang && rang.volume === 1.5 && (c.got.stop_sound || []).some(p => p.name === 'gems.chime'), short(heard) + ' ' + short(c.got.play_sound) + ' ' + short(c.got.stop_sound))
   const stacked = (pack.stack && pack.stack.resource_packs) || []
-  check('the pack goes on the stack of packs to use', stacked.length === 1 && stacked[0].uuid === id && stacked[0].version === listed.version && pack.stack.must_accept === false, short(pack.stack))
+  check('the pack goes on the stack of packs to use', stacked.length === pack.info.texture_packs.length && stacked.some(s => s.uuid === id && s.version === listed.version) && pack.stack.must_accept === false, short(pack.stack))
 
   // The item list every Bedrock player gets: vanilla's items and the plugin's two.
   const reg = ((c.got.item_registry || [])[0] || {}).itemstates || []
@@ -556,6 +576,8 @@ async function care(c, run, cmds) {
   check("a command goes by its plugin's name too", r.some(t => t.includes('Hello, BedPlug!')), short(r))
   r = await run('/plugins check', 15000, 'Nothing would change')
   check('/plugins check finds nothing to change', r.some(t => t.includes('Nothing would change')), short(r))
+  r = await run('/plugins times', 900)
+  check('/plugins times says how much of a tick the plugins take', r.some(t => /the plugins took .*[\d.]+ ms.* of each tick/.test(t)) && r.some(t => t.includes('showcase')), short(r))
   r = await run('/plugins off bank', 15000, 'bakery does not run')
   await sleep(1000)
   check('a plugin whose need is switched off stays off, and the owner reads why',
@@ -567,17 +589,42 @@ async function care(c, run, cmds) {
   check('and comes back with it', there && r.some(t => t.includes('1 bread for 3 coins')), short(r))
 }
 
-// The atlas plugin: a map of the land drawn by a plugin, which a Bedrock player gets as an
-// item (nothing can be drawn on the screen there).
-async function atlas(c, run) {
+// The atlas plugin: a map of the land drawn by a plugin, on a Bedrock player's screen and as an
+// item.
+async function atlas(c, run, pack) {
   await run('/clear')
   // Gold on the grass five blocks east and three south of the player.
   await run('/setblock ~5 ~-1 ~3 minecraft:gold_block')
+  // On the screen it is a title with a mark, whose characters are pixels: the pack that came
+  // with it has a picture for each. A real title keeps its time, and the picture waits.
+  const sheets = {}
+  for (const p of pack.all.slice(1)) for (const [n, f] of Object.entries(unzip(Buffer.concat(p.chunks.map(x => Buffer.from(x.payload)))))) sheets[n] = f
+  const pictures = () => (c.got.set_title || []).filter(t => t.text.startsWith('flint:pic:r:')).map(t => t.text.slice(12).split('\n').map(l => [...l].map(x => x.codePointAt(0))))
+  const pixel = (rows, x, y) => {
+    const n = (rows[y] || [])[x], img = n && pngPixels(sheets[`font/glyph_${(n >> 8).toString(16).toUpperCase()}.png`])
+    return img ? img((n & 15) * 16 + 4, (n >> 4 & 15) * 16 + 4) : []
+  }
+  c.got.set_title = []; c.got.boss_event = []
+  let r = await run('/atlas', 900)
+  let shown = pictures()
+  const near = (a, b) => a.length === 4 && b.every((v, i) => Math.abs(v - a[i]) <= 12)
+  const land = [shown.length && pixel(shown[0], 32 + 5, 4 + 32 + 3), shown.length && pixel(shown[0], 32 + 5, 4 + 32 + 5)]
+  check("/atlas draws the land on a Bedrock player's screen", shown.length >= 1 && shown[0].length === 68 && near(land[0], [0xfa, 0xee, 0x4d]) && near(land[1], [0x7f, 0xb2, 0x38]) && !c.got.boss_event.length,
+    short(r) + ' ' + shown.map(s => s.length + 'x' + (s[10] || []).length) + ' ' + short(land))
+  await run('/title @s times 0 20 0', 100)
+  c.got.set_title = []
+  await run('/title @s title "Look here"', 50)
+  await run('/atlas off', 600)
+  const early = pictures().length
+  await sleep(1200)
+  shown = pictures()
+  check('a picture waits for a real title, and goes away when it is hidden', c.got.set_title.some(t => t.text.includes('Look here')) && !early && shown.length === 1 && short(shown[0]) === '[[]]', early + ' ' + short(shown))
+
   c.got.clientbound_map_item_data = []; c.got.inventory_slot = []; c.got.boss_event = []
-  const r = await run('/atlas', 1500)
+  r = await run('/atlas item', 1500)
   const item = (c.got.inventory_slot || []).filter(p => p.item && p.item.network_id !== 0).pop()
   const m = item && /"map_uuid":\{"type":"long","value":\[(-?\d+),(-?\d+)\]\}/.exec(JSON.stringify(item.item.extra.nbt || {}).replace(/\s/g, ''))
-  check('/atlas gives a Bedrock player a map, and no boss bar', m && !(c.got.boss_event || []).length, short(r) + ' ' + short(item))
+  check('/atlas item gives a Bedrock player a map, and no boss bar', m && !(c.got.boss_event || []).length, short(r) + ' ' + short(item))
   const whole = (c.got.clientbound_map_item_data || []).filter(p => (p.pixels || []).length === 16384).pop()
   // Two pixels a block, the player in the middle; red is the lowest byte.
   const at = (dx, dz) => whole && '#' + [0, 8, 16].map(s => (Number(whole.pixels[(64 + dz * 2) * 128 + 64 + dx * 2]) >>> s & 255).toString(16).padStart(2, '0')).join('')
@@ -3198,7 +3245,7 @@ async function vats(c, run, pack, eye, start) {
   await run(`/tp BedPlug ${fx + 0.5} ${fy} ${fz + 0.5}`, 500); await clean()
 
   // The definition, and the pack's boxes: each level has the height of what is left of it.
-  const files = unzip(Buffer.concat(pack.chunks.map(p => Buffer.from(p.payload))))
+  const files = unzip(Buffer.concat(pack.all[0].chunks.map(p => Buffer.from(p.payload))))
   const defs = ['honey', 'acid'].map(n => (start.block_properties || []).find(b => b.name === 'vats:' + n)).map(d => d ? plain(d.state) : {})
   const tall = b => l => {
     const parts = [b.components, ...(b.permutations || []).filter(p => p.condition.split(' || ').includes(`query.block_state('flint:level') == '${l}'`)).map(p => p.components)]
@@ -3273,7 +3320,7 @@ async function rigging(c, run, pack, eye, start) {
   await run(`/tp BedPlug ${fx + 0.5} ${fy} ${fz + 0.5}`, 500); await clean()
 
   // The definitions, and the pack's geometry for each way they hang.
-  const files = unzip(Buffer.concat(pack.chunks.map(p => Buffer.from(p.payload))))
+  const files = unzip(Buffer.concat(pack.all[0].chunks.map(p => Buffer.from(p.payload))))
   const names = ['rope', 'iron_ladder', 'ember_lantern', 'gauge']
   const defs = names.map(n => (start.block_properties || []).find(b => b.name === 'rigging:' + n)).map(d => d ? plain(d.state) : {})
   const looks = (b, state) => {
@@ -3513,7 +3560,7 @@ async function worlds(c, run) {
 // Names and texts in each player's own language (API 0.78), with the tongues plugin: what the pack
 // holds for the game's languages, and a second player whose game is in German.
 async function tongues(c, run, pack, eye) {
-  const files = unzip(Buffer.concat(pack.chunks.map(p => Buffer.from(p.payload))))
+  const files = unzip(Buffer.concat(pack.all[0].chunks.map(p => Buffer.from(p.payload))))
   const lines = l => String(files[`texts/${l}.lang`] || '').split('\n')
   let listed = []
   try { listed = JSON.parse(files['texts/languages.json']) } catch (e) { console.log('ERR languages', e.message) }
@@ -3732,9 +3779,9 @@ async function main() {
     ;(c.got[n] = c.got[n] || []).push(p)
   })
   c.on('error', e => console.log('ERR', e && e.message))
-  // The pack a server with plugin items lists is fetched as the game does it, piece by
-  // piece, instead of bedrock-protocol's own "I have everything".
-  const pack = { info: null, data: null, chunks: [], stack: null }
+  // The packs a server with plugins lists are fetched as the game does it, one after the
+  // other and piece by piece, instead of bedrock-protocol's own "I have everything".
+  const pack = { info: null, all: [], stack: null }
   const write = c.write.bind(c)
   c.write = (name, params) => { if (name !== 'resource_pack_client_response') write(name, params) }
   const answer = (status, name, ids) => write('resource_pack_client_response', { response_status: status, response_status_name: name, resourcepackids: ids || [] })
@@ -3744,11 +3791,12 @@ async function main() {
     if (packs.length) answer('send_packs', 'downloading', packs.map(t => `${packId(t.uuid)}_${t.version}`))
     else answer('completed', 'resourcepackstackfinished')
   })
-  c.on('resource_pack_data_info', p => { pack.data = p; write('resource_pack_chunk_request', { pack_id: p.pack_id, chunk_index: 0 }) })
+  c.on('resource_pack_data_info', p => { pack.all.push({ data: p, chunks: [] }); write('resource_pack_chunk_request', { pack_id: p.pack_id, chunk_index: 0 }) })
   c.on('resource_pack_chunk_data', p => {
-    pack.chunks.push(p)
-    if (pack.chunks.length < pack.data.chunk_count) write('resource_pack_chunk_request', { pack_id: p.pack_id, chunk_index: pack.chunks.length })
-    else answer('have_all_packs', 'downloadingfinished')
+    const one = pack.all.find(a => a.data.pack_id === p.pack_id)
+    one.chunks.push(p)
+    if (one.chunks.length < one.data.chunk_count) write('resource_pack_chunk_request', { pack_id: p.pack_id, chunk_index: one.chunks.length })
+    else if (pack.all.length === pack.info.texture_packs.length) answer('have_all_packs', 'downloadingfinished')
   })
   c.once('resource_pack_stack', p => { pack.stack = p; answer('completed', 'resourcepackstackfinished') })
   let start
@@ -3879,7 +3927,7 @@ async function main() {
   if (has('gems')) await gems(c, run, pack, eye, start)
   if (has('menus')) { await menus(c, run); await shop(c, run); await openMenus(c, run); await notices(c, run) }
   if (has('bank')) await bank(c, run)
-  if (has('atlas')) await atlas(c, run)
+  if (has('atlas')) await atlas(c, run, pack)
   if (has('staff')) await staff(c, run)
   if (has('herald')) await news(c, run, eye, BigInt(start.runtime_entity_id))
   if (has('hunt')) await hunt(c, run, eye, BigInt(start.runtime_entity_id))

@@ -117,6 +117,8 @@ pub enum CmdEvent {
     Team { name: String, method: u8, info: Option<TeamInfo>, members: Vec<String> },
     /// A boss bar change for this player.
     BossBar { uuid: Uuid, op: BossOp },
+    /// All the pictures plugins show this player now (Bedrock; Java's ride on a boss bar).
+    Pictures(Vec<crate::plugin::ScreenPicture>),
     Border(BorderOp),
 }
 

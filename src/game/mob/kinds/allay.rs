@@ -336,7 +336,7 @@ impl Behavior for Allay {
             let held = hand(m).clone();
             m.set_item(slot::MAINHAND, ItemStack::EMPTY);
             sound(m, cx, "entity.allay.item_taken", "item_taken");
-            cx.push(Action::Swing { id: m.id, offhand: false });
+            cx.push(Action::Swing { id: m.id, offhand: false, motion: Default::default() });
             let rest = std::mem::take(&mut st(m).inventory);
             tasks::throw_item(m, cx, rest, m.pos);
             m.ai.mind.erase(Mem::LikedPlayer);
