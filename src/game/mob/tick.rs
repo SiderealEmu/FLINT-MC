@@ -11,8 +11,16 @@ use super::{Action, Cx, Difficulty, Mob, MobType, combat, motion};
 
 /// Tick a mob once. It may end up `removed` (despawned, died).
 pub fn tick(m: &mut Mob, cx: &mut Cx) {
+    if begin(m, cx) {
+        lives(m, cx);
+    }
+}
+
+/// The first part of a tick, up to the look at what it wears (`LivingEntity.detectEquipmentUpdates`).
+/// Whether there is more to come (`lives`).
+pub fn begin(m: &mut Mob, cx: &mut Cx) -> bool {
     if m.removed {
-        return;
+        return false;
     }
     // `Entity.checkDespawn`: only a `Mob` goes when it is far from everybody. Boats, carts and
     // arrows stay where they are, and so do armor stands.
@@ -22,7 +30,7 @@ pub fn tick(m: &mut Mob, cx: &mut Cx) {
         m.removed = true;
     }
     if m.removed {
-        return;
+        return false;
     }
     let inert = super::decor::display::is_inert(m.ty, m.t.base);
     // setOldPosAndRot, tickCount++
@@ -33,24 +41,24 @@ pub fn tick(m: &mut Mob, cx: &mut Cx) {
     m.spared -= (m.spared > 0) as i32;
     // Displays, interactions and markers have an empty tick: they only grow older.
     if inert {
-        return;
+        return false;
     }
     let b = m.b;
     // Item frames, paintings and leash knots have a `tick` that never reaches
     // `Entity.baseTick`: they do not burn, float or use portals.
     if m.t.is_a(base::BLOCKATTACHEDENTITY) {
         b.tick(m, cx);
-        return;
+        return false;
     }
     // Nor has an end crystal's, which feels blocks and portals all the same.
     if m.ty == super::types_gen::id::END_CRYSTAL {
         b.tick(m, cx);
-        return;
+        return false;
     }
     b.pre_tick(m, cx);
     // (Also a creeper that blew up: it moves and shoves no more.)
     if m.removed || matches!(cx.out.last(), Some(super::Action::Remove(id)) if *id == m.id) {
-        return;
+        return false;
     }
     if m.ty == super::types_gen::id::PUFFERFISH {
         m.refit(cx.view);
@@ -63,14 +71,19 @@ pub fn tick(m: &mut Mob, cx: &mut Cx) {
     if m.boarding_cooldown > 0 {
         m.boarding_cooldown -= 1;
     }
-    if super::portal::handle(m, cx) {
-        return;
-    }
-    finish(m, cx);
+    !super::portal::handle(m, cx) && finish_base(m, cx)
 }
 
 /// The rest of a tick, after the portal step of `Entity.baseTick`.
 pub fn finish(m: &mut Mob, cx: &mut Cx) {
+    if finish_base(m, cx) {
+        lives(m, cx);
+    }
+}
+
+/// The rest of `LivingEntity.baseTick` and what comes before `detectEquipmentUpdates`, or the whole
+/// rest of the tick of something that does not live. Whether there is more to come (`lives`).
+fn finish_base(m: &mut Mob, cx: &mut Cx) -> bool {
     let is_mob = !m.t.has(MobType::LIVING) || m.t.is_a(base::MOB);
     // Entity.baseTick / LivingEntity.baseTick
     let air = m.air;
@@ -93,7 +106,7 @@ pub fn finish(m: &mut Mob, cx: &mut Cx) {
         }
     }
     if m.removed {
-        return;
+        return false;
     }
 
     // Entities that are not living have only their type's own tick (vanilla `Entity.tick`
@@ -101,7 +114,7 @@ pub fn finish(m: &mut Mob, cx: &mut Cx) {
     if !m.t.has(MobType::LIVING) {
         let b = m.b;
         b.tick(m, cx);
-        return;
+        return false;
     }
     // LivingEntity.tick: arrows and stingers fall out in time.
     for (i, key) in [meta::LIVING_ENTITY_ARROW_COUNT, meta::LIVING_ENTITY_STINGER_COUNT].into_iter().enumerate() {
@@ -114,6 +127,12 @@ pub fn finish(m: &mut Mob, cx: &mut Cx) {
 
     // LivingEntity.tick
     super::consume::update_using_item(m, cx);
+    true
+}
+
+/// `LivingEntity.tick` from the look at its equipment on.
+pub fn lives(m: &mut Mob, cx: &mut Cx) {
+    let is_mob = m.t.is_a(base::MOB);
     let b = m.b;
     if m.equipment_dirty {
         m.equipment_dirty = false;
@@ -156,6 +175,7 @@ pub fn finish(m: &mut Mob, cx: &mut Cx) {
     if super::sleep::sleeping(m) {
         m.pitch = 0.0;
     }
+    m.impulse.0 -= (m.impulse.0 > 0) as i32;
 
     // Mob.tick
     if is_mob && m.age % 5 == 0 {

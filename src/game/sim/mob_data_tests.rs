@@ -405,4 +405,8 @@ fn of_data_that_is_partly_wrong_mobs_take_the_rest() {
     let props = block.as_compound().unwrap().compound("properties").unwrap().clone();
     assert_eq!(["facing", "half", "waterlogged"].map(|k| props.str(k)), [Some("west"), Some("bottom"), Some("true")]);
     assert_eq!(merged("enderman", &[r#"{carriedBlockState:{Name:"minecraft:stone"}}"#], "carriedBlockState"), None);
+    // Any new data settles what kind of villager one is, since it says so.
+    for (kind, data, settled) in [("villager", None, "0b"), ("villager", Some("{Health:5f}"), "1b"), ("zombie_villager", Some("{Health:5f}"), "1b")] {
+        assert_eq!(merged(kind, data.as_slice(), "VillagerDataFinalized"), is(settled), "{kind}");
+    }
 }

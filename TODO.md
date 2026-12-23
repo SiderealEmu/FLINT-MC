@@ -463,6 +463,8 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   (`tools/parity/loot_fuzz.py`): the same items from the same random sequences
 - [x] Random predicates about 65 mobs, items, vehicles and other entities asked on both servers
   (`tools/parity/predicate_fuzz.py`): the same entities found by all of them
+- [x] Random enchantments of data packs, worn and wielded, against vanilla
+  (`tools/parity/enchant_random.py`): mobs, blocks and functions the same after each step
 - [x] Loot tables, item modifiers and their conditions made ready once, not read at each roll
 - [x] Commands on Bedrock are completed while typing: what may follow, players, items, blocks,
   mobs, effects, sounds, recipes, teams, objectives, boss bars, functions

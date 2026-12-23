@@ -417,7 +417,7 @@ impl Sim {
             // A falling block or lit TNT is only pushed (`Entity.push`).
             hurt = false;
             if st.pushes {
-                for f in [0.4, level as f64 * 0.5].into_iter().filter(|f| *f > 0.0) {
+                for f in [mob::combat::KNOCKBACK, level as f64 * 0.5].into_iter().filter(|f| *f > 0.0) {
                     e.vel = [e.vel[0] - look[0] * f, e.vel[1] + 0.1, e.vel[2] - look[1] * f];
                 }
                 e.sent_vel = [f64::INFINITY; 3];
@@ -434,14 +434,14 @@ impl Sim {
                     return;
                 }
                 if !m.t.has(MobType::LIVING) {
-                    for f in [0.4, level as f64 * 0.5].into_iter().filter(|f| *f > 0.0) {
+                    for f in [mob::combat::KNOCKBACK, level as f64 * 0.5].into_iter().filter(|f| *f > 0.0) {
                         m.vel = [m.vel[0] - look[0] * f, m.vel[1] + 0.1, m.vel[2] - look[1] * f];
                     }
                     return;
                 }
                 match rules.knockback {
                     Flavor::Java => {
-                        mob::combat::knockback(m, 0.4, look[0], look[1], by(false));
+                        mob::combat::knockback(m, mob::combat::KNOCKBACK, look[0], look[1], by(false));
                         if level > 0.0 {
                             mob::combat::knockback(m, level as f64 * 0.5, look[0], look[1], by(true));
                         }
@@ -509,7 +509,7 @@ impl Sim {
     fn stab_push_player(&mut self, target: i32, from: [f64; 3], look: [f64; 2], st: &Stab, level: f32, old: [f64; 3]) {
         match self.s.combat.knockback {
             Flavor::Java if st.pushes => {
-                self.knock_player_on(target, 0.4, look, old);
+                self.knock_player_on(target, mob::combat::KNOCKBACK, look, old);
                 self.knock_player_on(target, level as f64 * 0.5, look, old);
             }
             Flavor::Java => {}
