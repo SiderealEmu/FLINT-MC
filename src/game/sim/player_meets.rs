@@ -64,10 +64,14 @@ impl Sim {
         let region = Region::new(&world);
         let moves = p.is_flying() || !motion::climbs_at(&region, at.map(|v| v.floor() as i32), p.fall_flying);
         let (mut pushed, mut back) = ([0.0; 3], [0.0; 3]);
+        // How many there are, and how many of them ride nothing.
+        let (mut count, mut free) = (0, 0);
         for (_, e) in &touched {
             if !e.pushable() || motion::climbing(e, e.pos, &region) || !teams.may_push(&me.team, &e.team) {
                 continue;
             }
+            count += 1;
+            free += e.vehicle.is_none() as i64;
             // `AbstractMinecart.push`.
             if mob::vehicle::minecart::is_minecart(e.ty) {
                 if mount != Some(e.id)
@@ -101,6 +105,11 @@ impl Sim {
                 p.pushed(pushed);
             }
             p.pushed(back);
+        }
+        // Too many in one place.
+        let most = self.rules.int("max_entity_cramming") as i64;
+        if most > 0 && count > most - 1 && fastrand::i32(0..4) == 0 && free > most - 1 {
+            self.hurt(id, 6.0, DamageKind::Cramming, None, 0.0);
         }
     }
 

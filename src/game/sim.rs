@@ -480,6 +480,8 @@ mod tag_tests;
 #[cfg(test)]
 mod admin_tests;
 #[cfg(test)]
+mod suggest_tests;
+#[cfg(test)]
 mod textfilter_tests;
 #[cfg(test)]
 mod trigger_tests;
@@ -708,6 +710,8 @@ struct Sim {
     levels: Vec<Option<Box<levels::Level>>>,
     entities: moblist::LightList,
     next_id: i32,
+    /// How often players came to a level anew, keeping their id (`Place`).
+    arrivals: u32,
     tick: u64,
     /// The players have yet to have their own turns in this tick.
     turns_due: bool,
@@ -961,7 +965,7 @@ impl Sim {
             }
             settings.gamemode = 3;
         }
-        let mut sim = Sim { rules, sequences, block_answered: None, click: Default::default(), time, world, s: settings, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, tick: 0, turns_due: false, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), held: Default::default(), debug: Default::default(), parking: false, land: Default::default() };
+        let mut sim = Sim { rules, sequences, block_answered: None, click: Default::default(), time, world, s: settings, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, arrivals: 0, tick: 0, turns_due: false, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), held: Default::default(), debug: Default::default(), parking: false, land: Default::default() };
         sim.entities.sections.clock = sim.mobs.list.sections.clock.clone();
         sim.next_id = sim.s.first_entity_id.max(1);
         sim.apply_rules();
@@ -1690,7 +1694,7 @@ impl Sim {
                 let out = self.management(method, param, conn);
                 let _ = reply.send(out);
             }
-            ToGame::Suggest { id, transaction, text } => self.suggest(id, transaction, &text),
+            ToGame::Suggest { id, transaction, text } => self.suggest(id, transaction, text),
             ToGame::FormAnswer { id, form, answer } => self.plugin_form_answer(id, form, answer),
             ToGame::Act { id, act } => self.block_act(id, act),
             ToGame::SetCommandBlock { id, pos, command, mode, track_output, conditional, automatic } => self.set_command_block(id, pos, command, mode, track_output, conditional, automatic),
@@ -2537,6 +2541,7 @@ impl Sim {
             self.save_stashes(false);
             self.stats_save_all();
         }
+        self.players_hold_chunks();
         self.plugin_tick();
         self.flush_chat();
         self.flush();
@@ -4621,10 +4626,11 @@ impl Sim {
 
     fn die(&mut self, id: i32, blow: &mob::Damage) {
         let kind = blow.kind;
-        let keep = self.s.keep_inventory;
         if self.use_totem(id, kind) {
             return;
         }
+        // (Spectators keep what they have.)
+        let keep = self.s.keep_inventory || self.players.get(&id).is_some_and(|p| p.gamemode == 3);
         self.drop_shoulder_parrots(id);
         self.wake_up(id);
         // The open screen closes: cursor and grid go back in first.
@@ -4655,6 +4661,8 @@ impl Sim {
         p.health_dirty = true;
         let at = p.died_here();
         p.send(Event::YouDied { message: Arc::new(message.clone()), at });
+        self.player_loot(id, blow);
+        let Some(p) = self.players.get_mut(&id) else { return };
         let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
         let mut drops = Vec::new();
         let mut xp = 0;
@@ -4718,6 +4726,9 @@ impl Sim {
         p.dead = false;
         p.death_ticks = 0;
         p.age = 0;
+        self.arrivals = self.arrivals.wrapping_add(1);
+        let place = Some((self.next_id.wrapping_sub(1), self.arrivals));
+        (p.place, p.listed) = (super::player::Place { online: place, level: place }, Default::default());
         // (A new body knows nothing of the last one's fights.)
         (p.last_damage, p.hurt_by, p.hurt_by_player, p.hurt_mob) = (None, None, None, None);
         // (`restoreFrom`: the score goes with the inventory.)
@@ -4728,6 +4739,7 @@ impl Sim {
         p.env = super::player::Env { sneaking: p.env.sneaking, air_sent: p.env.air_sent, ..Default::default() };
         p.effects_dirty = true;
         p.worn = std::array::from_fn(|_| ItemStack::EMPTY);
+        super::attribute::forget_modifiers(&mut p.extra);
         p.refresh_attrs();
         p.health = p.max_health();
         p.absorption = 0.0;
@@ -4751,7 +4763,6 @@ impl Sim {
             // The spawn point is in another dimension.
             self.change_dimension(id, to, pos, true);
             self.enter(from);
-            self.reset_post_effects(id);
             self.respawn_anchor_sound(id);
             self.plugin_respawn(id);
             return;
@@ -4766,7 +4777,7 @@ impl Sim {
         // A new body, also for those who still have the old one (`PlayerList.respawn`).
         self.take_body(id);
         self.track_players();
-        self.reset_post_effects(id);
+        self.send_post_effects(id);
         self.respawn_anchor_sound(id);
         self.plugin_respawn(id);
     }

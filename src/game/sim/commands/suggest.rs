@@ -1,0 +1,215 @@
+//! Tab completion: what vanilla's server answers to a client that asks how a command could go on
+//! (`ServerCommandSuggestionsProvider`, and the `SuggestionProvider`s of the commands). Clients
+//! complete by themselves what every world has; they ask for the rest.
+
+use super::*;
+use crate::command::args::ScoreHolder;
+use crate::command::dispatch;
+use crate::command::reader::short_id;
+use crate::command::suggest::{self as complete, Builder};
+use crate::command::tree::{Kind, Parser, Suggest};
+use crate::game::attribute;
+
+/// No answer is longer than this.
+const MOST: usize = 1000;
+
+type Answer = (u32, Vec<(String, Option<Text>)>);
+
+impl Sim {
+    /// A client asks how to complete a command. One question is answered each tick, always the
+    /// last one.
+    pub(in crate::game::sim) fn suggest(&mut self, id: i32, transaction: i32, text: String) {
+        self.cmd.conns.entry(id).or_default().asked = Some((transaction, text));
+        self.answer_suggestion(id);
+    }
+
+    /// Answer what a player asked last, if this tick's answer is still to come.
+    pub(super) fn answer_suggestion(&mut self, id: i32) {
+        let Some(c) = self.cmd.conns.get_mut(&id).filter(|c| !c.answered) else { return };
+        let Some((transaction, text)) = c.asked.take() else { return };
+        c.answered = true;
+        let line = text.strip_prefix('/').unwrap_or(&text);
+        let slash = text.len() - line.len();
+        let (start, list) = match self.plugin_suggestions(id, line) {
+            Some(answer) => answer,
+            None => {
+                let Some(src) = self.player_source(id) else { return };
+                self.suggestions(&src, line)
+            }
+        };
+        // Places count in UTF-16, as Java's strings do.
+        let units = |c: char| c.len_utf16() as u32;
+        let from: u32 = line.chars().take(start as usize).map(units).sum::<u32>() + slash as u32;
+        let len = text.chars().map(units).sum::<u32>() - from;
+        if let Some(p) = self.players.get(&id) {
+            p.send(Event::Suggestions { transaction, start: from, len, list });
+        }
+    }
+
+    /// `CommandDispatcher.getCompletionSuggestions` at the end of `line`: the character the
+    /// completions begin at, and the completions.
+    pub(super) fn suggestions(&mut self, src: &Source, line: &str) -> Answer {
+        let own = self.own_command_tree(src);
+        let tree = own.as_deref().unwrap_or_else(|| tree());
+        let ctx = ParseCtx::new(src.level).with_selectors(self.may_select(src));
+        let at = dispatch::spot(tree, line, &ctx);
+        let args = Args { tree, st: &at.stage };
+        let input: Vec<char> = line.chars().collect();
+        let mut all = Vec::new();
+        for &child in &tree.node(at.parent).children {
+            let node = tree.node(child);
+            if node.level > src.level {
+                continue;
+            }
+            let mut b = Builder::new(&input, at.start.min(input.len()));
+            match &node.kind {
+                Kind::Literal => complete::literal(&mut b, &node.name),
+                Kind::Argument(parser) => {
+                    if !self.suggest_own(&mut b, &args, src, &node.name, parser, node.suggest.as_ref()) && !complete::argument(&mut b, parser) {
+                        self.suggest_known(&mut b, src, parser);
+                    }
+                }
+                Kind::Root => {}
+            }
+            all.append(&mut b.out);
+        }
+        let (start, mut list) = complete::merge(&input, all);
+        list.truncate(MOST);
+        (start as u32, list)
+    }
+
+    /// What this world has for an argument that completes itself.
+    fn suggest_known(&self, b: &mut Builder, src: &Source, parser: &Parser) {
+        match parser {
+            Parser::Dimension => b.ids(Dim::all().map(|d| d.key().to_string())),
+            Parser::Entity { .. } | Parser::GameProfile | Parser::ScoreHolder { .. } => {
+                let names: Vec<String> = self.players.online().into_iter().map(|p| p.snap.name.to_string()).collect();
+                complete::selector(b, self.may_select(src), &names);
+            }
+            Parser::Objective => b.words(self.cmd.scores.objectives.iter().map(|o| &o.name)),
+            Parser::Team => b.words(self.cmd.scores.teams.iter().map(|t| &t.name)),
+            _ => {}
+        }
+    }
+
+    /// The suggestions a command has for one of its arguments (`.suggests(...)`). False: it has
+    /// none, the argument completes itself.
+    fn suggest_own(&mut self, b: &mut Builder, a: &Args, src: &Source, name: &str, parser: &Parser, how: Option<&Suggest>) -> bool {
+        match how {
+            None => return false,
+            Some(Suggest::Literal(words)) => b.words(words),
+            Some(Suggest::SummonableEntities) => {
+                let games = crate::game::mob::types_gen::TYPES.iter().filter(|t| t.has(crate::game::mob::MobType::SUMMON)).map(|t| format!("minecraft:{}", t.name));
+                b.named_ids(games.chain(crate::plugin::content::get().into_iter().flat_map(|c| c.mobs()).map(|m| m.id.clone())), "entity");
+            }
+            // (Clients know them.)
+            Some(Suggest::AvailableSounds | Suggest::PostEffects) => {}
+            Some(Suggest::AskServer) => return self.suggest_asked(b, a, src, name, parser),
+        }
+        true
+    }
+
+    fn suggest_asked(&mut self, b: &mut Builder, a: &Args, src: &Source, name: &str, parser: &Parser) -> bool {
+        let command = a.st.command(a.tree);
+        let path = a.path();
+        let admin = &self.cmd.admin;
+        let online = || self.players.online().into_iter().map(|p| (p.snap.uuid, p.snap.name.to_string()));
+        match (command, name) {
+            ("op", _) => b.words(online().filter(|(uuid, name)| !admin.is_op(*uuid, name)).map(|p| p.1)),
+            ("deop", _) => b.words(admin.ops.iter().map(|o| &o.name)),
+            ("pardon", _) => b.words(admin.bans.iter().map(|x| &x.target)),
+            ("pardon-ip", _) => b.words(admin.ip_bans.iter().map(|x| &x.target)),
+            ("whitelist", _) if path.contains(&"add") => b.words(online().filter(|(uuid, name)| !admin.whitelist.iter().any(|w| w.0 == *uuid || w.1 == *name)).map(|p| p.1)),
+            ("whitelist", _) => b.words(admin.whitelist.iter().map(|w| &w.1)),
+            ("advancement", "criterion") => {
+                let Some(id) = a.str("advancement") else { return true };
+                let list = &self.cmd.adv.tree.list;
+                b.words(list.iter().filter(|x| x.id == id).flat_map(|x| &x.criteria));
+            }
+            ("attribute", "id") => b.ids(self.suggested_modifiers(a, src)),
+            ("bossbar", _) => b.ids(self.cmd.bars.bars.iter().map(|x| &x.id)),
+            ("execute", "id") if path.contains(&"bossbar") => b.ids(self.cmd.bars.bars.iter().map(|x| &x.id)),
+            ("stopwatch" | "execute", "id") => b.ids(self.cmd.stopwatches.ids()),
+            ("datapack", "name") if path.contains(&"enable") => {
+                let f = &self.cmd.fns;
+                b.words(f.packs.iter().filter(|p| p.features.within(f.features) && !f.selected.contains(&p.id)).map(|p| quoted(&p.id)));
+            }
+            ("datapack", _) => b.words(self.cmd.fns.selected.iter().map(|id| quoted(id))),
+            ("schedule", _) if *parser == Parser::ResourceLocation => b.ids(self.cmd.fns.scheduled()),
+            (_, _) if *parser == Parser::Function => {
+                b.prefixed_ids(self.cmd.fns.tag_names(), "#");
+                b.ids(self.cmd.fns.names());
+            }
+            ("place", "template") => b.ids(crate::world::worldgen::structure::template::ids()),
+            ("random", _) => b.words(self.sequences.names()),
+            ("recipe", _) => b.ids(crate::game::recipe::recipes().list.iter().filter(|r| !r.kind.is_special()).map(|r| &r.key)),
+            ("scoreboard", "objective") => {
+                let holders = self.suggested_holders(a, src);
+                let scores = &self.cmd.scores;
+                let open = |o: &str| holders.iter().any(|h| scores.scores.get(h).and_then(|m| m.get(o)).is_none_or(|s| s.locked));
+                b.words(scores.objectives.iter().filter(|o| o.criteria == "trigger" && open(&o.name)).map(|o| &o.name));
+            }
+            ("trigger", _) => {
+                let Some(me) = src.entity.map(|id| self.score_name(id)) else { return true };
+                let scores = &self.cmd.scores;
+                let open = |o: &str| scores.scores.get(&me).and_then(|m| m.get(o)).is_some_and(|s| !s.locked);
+                b.words(scores.objectives.iter().filter(|o| o.criteria == "trigger" && open(&o.name)).map(|o| &o.name));
+            }
+            ("tag", _) => {
+                let mut tags: Vec<String> = Vec::new();
+                for id in self.suggested_entities(a, "targets", src) {
+                    tags.extend(self.in_ent_level(id, |s| s.ent_tags(id)));
+                }
+                b.words(tags);
+            }
+            ("test", _) => b.shown_ids(complete::registry("test_instance"), |id| short_id(id).to_string()),
+            ("time", _) => {
+                // The clock `/time` is about.
+                let clock = match a.str("clock") {
+                    Some(id) => envattr::clock_by_id(id),
+                    None => crate::world::dimtype::get(src.dim).clock,
+                };
+                let Some(clock) = clock else { return true };
+                b.ids(if name == "timemarker" { Self::time_markers(clock) } else { Self::timelines_of(clock) });
+            }
+            (_, "target" | "source") if *parser == Parser::ResourceLocation => b.ids(self.cmd.storage.keys()),
+            _ => return false,
+        }
+        true
+    }
+
+    /// `EntityArgument.getSuggestedEntities`: whom an argument before this one means.
+    fn suggested_entities(&mut self, a: &Args, name: &str, src: &Source) -> Vec<i32> {
+        match a.get(name) {
+            Some(Arg::Entity(s)) => {
+                let s = s.clone();
+                self.select(&s, src).unwrap_or_default()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// `ScoreHolderArgument.getSuggestedNames`.
+    fn suggested_holders(&mut self, a: &Args, src: &Source) -> Vec<String> {
+        match a.get("targets") {
+            Some(Arg::ScoreHolder(ScoreHolder::Selector(s))) => {
+                let s = s.clone();
+                self.select(&s, src).unwrap_or_default().into_iter().map(|id| self.score_name(id)).collect()
+            }
+            _ => self.score_holders(a, "targets", src).unwrap_or_default(),
+        }
+    }
+
+    /// The modifiers of an attribute of a living entity.
+    fn suggested_modifiers(&mut self, a: &Args, src: &Source) -> Vec<String> {
+        let Some(at) = a.str("attribute").and_then(super::attrcmd::attr_named) else { return Vec::new() };
+        let targets = self.suggested_entities(a, "target", src);
+        let view = |s: &mut Sim, id: i32| s.attr_view(id, at).ok().flatten().map_or(Vec::new(), |v| v.mods);
+        targets.into_iter().flat_map(|id| self.in_ent_level(id, |s| view(s, id))).map(|m: attribute::Modifier| m.id).collect()
+    }
+}
+
+/// `StringArgumentType.escapeIfRequired`.
+fn quoted(s: &str) -> String {
+    if s.chars().all(crate::command::reader::Reader::is_unquoted) { s.to_string() } else { format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\"")) }
+}

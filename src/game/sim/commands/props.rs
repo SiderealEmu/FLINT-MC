@@ -242,11 +242,15 @@ impl Sim {
         let now = Instant::now();
         // (id; watching the credits)
         let players: Vec<(i32, bool)> = self.players.all().map(|p| (p.snap.id, p.portal.won_game)).collect();
-        let mut idle = Vec::new();
+        let (mut idle, mut asking) = (Vec::new(), Vec::new());
         for (id, credits) in players {
             let c = self.cmd.conns.entry(id).or_default();
             c.chat = c.chat.saturating_sub(1);
             c.commands = c.commands.saturating_sub(1);
+            c.answered = false;
+            if c.asked.is_some() {
+                asking.push(id);
+            }
             if !c.kicked && idle_limit.is_some_and(|limit| now.duration_since(c.last_action) > limit) && !credits {
                 c.kicked = true;
                 idle.push(id);
@@ -256,6 +260,9 @@ impl Sim {
             let reason = Text::key("multiplayer.disconnect.idling");
             log::info!("Kicked {}: {}", p.snap.name, reason.to_plain());
             p.send(Event::Kick(Arc::new(reason)));
+        }
+        for id in asking {
+            self.answer_suggestion(id);
         }
     }
 }
@@ -292,6 +299,9 @@ pub(in crate::game::sim) struct ConnState {
     /// (vanilla `lastHealthScore` and its kin), and whether the player was dead then.
     pub scores: [i32; 6],
     pub gone: bool,
+    /// A tab completion the client waits for, and whether it had one this tick.
+    pub asked: Option<(i32, String)>,
+    pub answered: bool,
 }
 
 impl Default for ConnState {
@@ -309,6 +319,8 @@ impl Default for ConnState {
             kicked: false,
             scores: [i32::MIN; 6],
             gone: false,
+            asked: None,
+            answered: false,
         }
     }
 }

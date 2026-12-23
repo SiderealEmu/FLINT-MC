@@ -64,3 +64,21 @@ fn distances_change_while_players_are_there() {
     assert_eq!((s.s.view_distance, s.s.simulation_distance), (32, 32));
     assert_eq!(told(&mut ra).last(), Some(&(32, 32)));
 }
+
+/// Who joins the team they are on is counted, and blocks may move onto the place they came from.
+#[test]
+fn joining_twice_and_moving_onto_itself_count() {
+    let mut s = sim("twice");
+    run(&mut s, "team add red");
+    for _ in 0..2 {
+        assert_eq!(run(&mut s, "team join red Ann"), "Added Ann to team [red]");
+    }
+    assert_eq!(run(&mut s, "team list red"), "Team [red] has 1 member(s): Ann");
+    run(&mut s, "forceload add 0 0");
+    run(&mut s, "fill 1 -50 1 3 -50 1 stone");
+    run(&mut s, "setblock 2 -50 1 gold_block");
+    assert_eq!(run(&mut s, "clone 1 -50 1 3 -50 1 2 -50 1"), "The source and destination areas cannot overlap");
+    assert_eq!(run(&mut s, "clone 1 -50 1 3 -50 1 2 -50 1 replace move"), "Successfully cloned 3 block(s)");
+    let there = |s: &Sim, x: i32| crate::data::blocks::registry().block_of(s.world.get_block(x, -50, 1)).name;
+    assert_eq!([1, 2, 3, 4].map(|x| there(&s, x)), ["air", "stone", "gold_block", "stone"]);
+}

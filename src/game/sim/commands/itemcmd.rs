@@ -544,6 +544,11 @@ impl Sim {
         }
     }
 
+    /// A container block's own `setItem`.
+    pub(super) fn block_slot_set(&mut self, pos: [i32; 3], n: i32, stack: ItemStack) -> bool {
+        self.slot_set(Addr(Holder::Block(pos), n), stack)
+    }
+
     /// Keep what was done to the item in a slot, in which it stays: nobody is told but those who
     /// look (no disc starts to play again).
     fn slot_touch(&mut self, a: Addr, stack: ItemStack) {
