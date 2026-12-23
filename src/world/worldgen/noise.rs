@@ -120,6 +120,13 @@ impl Perlin {
         Self { perms, ox, oy, oz, fudge_y }
     }
 
+    /// For the GPU experiment: all there is to it.
+    #[cfg(test)]
+    pub fn export(&self, freq: serde_json::Value, amp: serde_json::Value) -> serde_json::Value {
+        let d = |v: f64| format!("{:016x}", v.to_bits());
+        serde_json::json!({ "p": self.perms.to_vec(), "o": [d(self.ox), d(self.oy), d(self.oz)], "fudge": self.fudge_y.map(d), "f": freq, "a": amp })
+    }
+
     #[inline]
     fn p(&self, x: i32) -> i32 {
         self.perms[(x & 0xFF) as usize] as i32

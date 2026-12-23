@@ -10,6 +10,8 @@ pub mod carver;
 pub mod df;
 pub mod far;
 pub mod feature;
+#[cfg(test)]
+mod gpu;
 pub mod interval;
 pub mod layers;
 pub mod material;

@@ -1,0 +1,20 @@
+[package]
+name = "flint-gpu-experiment"
+version = "0.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+wgpu = "31"
+naga = { version = "31", features = ["wgsl-in", "spv-out", "msl-out"] }
+pollster = "0.4"
+serde_json = "1"
+bytemuck = "1"
+
+[profile.release]
+opt-level = 3
+debug = false
+
+# Not part of Flint: it has a lock file and dependencies of its own.
+[workspace]
