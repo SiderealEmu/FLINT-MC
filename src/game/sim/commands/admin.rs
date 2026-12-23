@@ -192,13 +192,17 @@ fn ban_from(v: &Value, key: &str) -> Option<BanEntry> {
     Some(BanEntry { target, uuid: s("uuid").and_then(|u| Uuid::parse_str(&u).ok()), created: s("created").unwrap_or_else(now_date), source: s("source").unwrap_or_else(|| "(Unknown)".into()), expires, reason: s("reason") })
 }
 
+/// Where the lists are: the server's working directory.
+pub(in crate::game) fn admin_dir(world: &Path) -> PathBuf {
+    // Tests keep their files inside their own world folder.
+    if cfg!(test) { world.to_path_buf() } else { std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")) }
+}
+
 impl Admin {
     /// Read the lists from `dir` (the server's working directory), creating empty files
     /// like vanilla does.
     pub fn load(world: &Path, settings: CmdSettings) -> Admin {
-        // Tests keep their files inside their own world folder.
-        let dir = if cfg!(test) { world.to_path_buf() } else { std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")) };
-        Self::load_from(dir, settings)
+        Self::load_from(admin_dir(world), settings)
     }
 
     pub fn load_from(dir: PathBuf, settings: CmdSettings) -> Admin {
@@ -334,14 +338,20 @@ impl Admin {
         self.save_cache();
     }
 
+    /// The same for a ban alone.
+    pub fn ban_refusal(&mut self, uuid: Uuid, name: &str) -> Option<Text> {
+        self.expire();
+        let b = self.ban(uuid, name)?;
+        let mut t = Text::tr("multiplayer.disconnect.banned.reason", vec![b.reason_text()]);
+        if let Some(e) = &b.expires {
+            t = t.append(Text::tr("multiplayer.disconnect.banned.expiration", vec![Text::plain(e.clone())]));
+        }
+        Some(t)
+    }
+
     /// Vanilla `canPlayerLogin`: the reason a player may not join, if any.
     pub fn login_refusal(&mut self, uuid: Uuid, name: &str, ip: Option<IpAddr>, full: bool) -> Option<Text> {
-        self.expire();
-        if let Some(b) = self.ban(uuid, name) {
-            let mut t = Text::tr("multiplayer.disconnect.banned.reason", vec![b.reason_text()]);
-            if let Some(e) = &b.expires {
-                t = t.append(Text::tr("multiplayer.disconnect.banned.expiration", vec![Text::plain(e.clone())]));
-            }
+        if let Some(t) = self.ban_refusal(uuid, name) {
             return Some(t);
         }
         if self.settings.white_list && !self.is_op(uuid, name) && !self.is_whitelisted(uuid, name) {
@@ -587,9 +597,16 @@ impl Sim {
         }
     }
 
+    /// The player a Bedrock account is in the game when it is linked: rights and bans asked for
+    /// by its gamertag are theirs.
+    fn as_played(&self, uuid: Uuid, name: String) -> (Uuid, String) {
+        self.cmd.control.links.plays_as(uuid).map_or((uuid, name), |java| (java.uuid, java.name.to_string()))
+    }
+
     pub(super) fn cmd_op(&mut self, a: &Args, src: &Source) -> CResult<i32> {
         let mut count = 0;
         for (uuid, name) in self.arg_profiles(a, "targets", src)? {
+            let (uuid, name) = self.as_played(uuid, name);
             if !self.cmd.admin.is_op(uuid, &name) {
                 self.admin_op(uuid, &name, None, None);
                 ok!(self, src, Text::tr("commands.op.success", vec![t(&name)]), true);
@@ -605,6 +622,7 @@ impl Sim {
     pub(super) fn cmd_deop(&mut self, a: &Args, src: &Source) -> CResult<i32> {
         let mut count = 0;
         for (uuid, name) in self.arg_profiles(a, "targets", src)? {
+            let (uuid, name) = if self.cmd.admin.is_op(uuid, &name) { (uuid, name) } else { self.as_played(uuid, name) };
             if self.cmd.admin.is_op(uuid, &name) && self.admin_deop(uuid, &name) {
                 ok!(self, src, Text::tr("commands.deop.success", vec![t(&name)]), true);
                 count += 1;
@@ -630,7 +648,7 @@ impl Sim {
     }
 
     pub(super) fn cmd_ban(&mut self, a: &Args, src: &Source) -> CResult<i32> {
-        let targets = self.arg_profiles(a, "targets", src)?;
+        let targets: Vec<(Uuid, String)> = self.arg_profiles(a, "targets", src)?.into_iter().map(|(u, n)| self.as_played(u, n)).collect();
         let reason = if a.has("reason") { Some(self.arg_message(a, "reason", src)?.to_plain()) } else { None };
         let source = self.text_name(src);
         let mut count = 0;
@@ -706,7 +724,8 @@ impl Sim {
     pub(super) fn cmd_pardon(&mut self, a: &Args, src: &Source) -> CResult<i32> {
         let mut count = 0;
         for (uuid, name) in self.arg_profiles(a, "targets", src)? {
-            if self.admin_pardon(uuid, &name) {
+            let played = self.as_played(uuid, name.clone());
+            if let Some((_, name)) = [(uuid, name), played].into_iter().find(|(u, n)| self.admin_pardon(*u, n)) {
                 count += 1;
                 ok!(self, src, Text::tr("commands.pardon.success", vec![Text::plain(name)]), true);
             }
@@ -761,6 +780,7 @@ impl Sim {
             "add" => {
                 let mut count = 0;
                 for (uuid, name) in self.arg_profiles(a, "targets", src)? {
+                    let (uuid, name) = self.as_played(uuid, name);
                     if !self.cmd.admin.whitelist.iter().any(|(u, _)| *u == uuid) {
                         self.admin_allow(uuid, &name);
                         ok!(self, src, Text::tr("commands.whitelist.add.success", vec![Text::plain(name)]), true);
@@ -775,7 +795,8 @@ impl Sim {
             "remove" => {
                 let mut count = 0;
                 for (uuid, name) in self.arg_profiles(a, "targets", src)? {
-                    if self.admin_disallow(uuid, &name) {
+                    let played = self.as_played(uuid, name.clone());
+                    if let Some((_, name)) = [(uuid, name), played].into_iter().find(|(u, n)| self.admin_disallow(*u, n)) {
                         ok!(self, src, Text::tr("commands.whitelist.remove.success", vec![Text::plain(name)]), true);
                         count += 1;
                     }

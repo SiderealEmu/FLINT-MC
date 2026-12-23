@@ -275,8 +275,12 @@ struct Conn {
     spliced: Vec<u8>,
     // player
     id: i32,
+    /// Who they are in the game, and their name there: their Java account when it is linked
+    /// (`game/links.rs`).
     uuid: Uuid,
     name: Arc<str>,
+    /// The UUID of the account they signed in with, by which their client knows itself.
+    own_id: Uuid,
     gamemode: u8,
     last_death: Option<crate::game::DeathPlace>,
     flight: crate::game::Flight,
@@ -607,6 +611,7 @@ impl Conn {
             id: 0,
             uuid: Uuid::nil(),
             name: "".into(),
+            own_id: Uuid::nil(),
             gamemode,
             last_death: None,
             flight: Default::default(),
@@ -739,6 +744,7 @@ impl Conn {
                         if self.want_join {
                             self.want_join = false;
                             let (tx, rx) = crate::game::post::post();
+                            self.settle_identity();
                             let skin = self.java_skin();
                             self.say_language();
                             let res = self.game.join(self.uuid, self.name.clone(), Edition::Bedrock, skin, self.profile.clone(), Some(self.link.peer().ip()), tx).await;
@@ -1067,7 +1073,7 @@ impl Conn {
             log::info!("{} signed in with Xbox Live (XUID {})", id.name, id.xuid);
         }
         self.name = id.name.clone().into();
-        self.uuid = id.uuid;
+        (self.uuid, self.own_id) = (id.uuid, id.uuid);
         self.tune.tuner.set_device(id.device.clone());
         self.level = self.tune.tuner.profile().compression;
         match &id.skin_note {
@@ -1100,6 +1106,14 @@ impl Conn {
             self.login_success();
         }
         Ok(())
+    }
+
+    /// A player whose accounts are linked plays as their Java account: with its save and name.
+    fn settle_identity(&mut self) {
+        if let Some(java) = self.game.control.links.plays_as(self.own_id) {
+            log::info!("{} plays as {}: their accounts are linked", self.name, java.name);
+            (self.uuid, self.name) = (java.uuid, java.name);
+        }
     }
 
     /// The overworld clock's time (SyncWorldClocks, sync state).
@@ -1732,7 +1746,7 @@ impl Conn {
         // entry carries their skin marked not to replace the one their game has equipped.
         let me = PlayerSnapshot {
             id: self.id,
-            uuid: self.uuid,
+            uuid: self.own_id,
             name: self.name.clone(),
             edition: Edition::Bedrock,
             pos: self.pos,
@@ -1874,6 +1888,7 @@ impl Conn {
         }
         let mut p = p.clone();
         if own {
+            p.uuid = self.own_id;
             p.skin = self.profile.as_ref().and_then(|p| super::skin::own_view(&p.skin)).map(Arc::from);
         } else if let Some(o) = self.others.get_mut(&p.id) {
             o.list_name = p.list_name.clone();
