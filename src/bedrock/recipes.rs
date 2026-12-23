@@ -20,6 +20,10 @@ use std::sync::Mutex;
 
 /// Most variants sent for one Java recipe.
 const MAX_VARIANTS: usize = 500;
+/// Up to this many, a recipe that takes plugins' items along with vanilla's is sent in every mix of
+/// them, as no tag of the client's holds them all. Beyond, each kind of ingredient is all one item or
+/// all vanilla's.
+const MAX_MIXES: usize = 32;
 
 pub struct Table {
     /// The CraftingData packet body.
@@ -245,31 +249,33 @@ impl Builder {
     /// The Bedrock choices for one Java ingredient.
     fn choices(&self, ing: &Ing) -> Vec<Desc> {
         // A plugin item is an item of its own on Bedrock.
-        if let Some(id) = ing.plugin() {
-            return crate::plugin::content::get().and_then(|r| r.item(id)).map(|it| vec![Desc::Name(it.id.as_str(), ANY_META)]).unwrap_or_default();
-        }
-        let mut named: Vec<(&'static str, u16)> = ing.items().iter().filter_map(|&i| self.name(i)).collect();
+        let content = crate::plugin::content::get();
+        let own = ing.own().iter().filter_map(|id| content?.item(id)).map(|it| Desc::Name(it.id.as_str(), ANY_META));
+        let mut named: Vec<(&'static str, u16)> = ing.vanilla().iter().filter_map(|&i| self.name(i)).collect();
         named.sort_unstable();
         named.dedup();
         if named.len() > 1 && named.iter().all(|&(_, m)| m == 0 || m == ANY_META) {
             let key: Vec<&str> = named.iter().map(|&(n, _)| n).collect();
             if let Some(t) = self.tags.get(&key) {
-                return vec![Desc::Tag(t)];
+                return std::iter::once(Desc::Tag(t)).chain(own).collect();
             }
         }
-        named.into_iter().map(|(n, m)| Desc::Name(n, m)).collect()
+        named.into_iter().map(|(n, m)| Desc::Name(n, m)).chain(own).collect()
     }
 
     /// Every combination of choices for these ingredient slots. Slots holding the same
-    /// Java ingredient choose together (one planks kind for a whole crafting table).
+    /// Java ingredient choose together (one planks kind for a whole crafting table), but for a few
+    /// that take plugins' items too (`MAX_MIXES`).
     fn combos(&mut self, slots: &[Option<&Ing>]) -> Vec<Vec<Desc>> {
+        let mixes = |ing: &Ing| !ing.own().is_empty() && !ing.only_own();
+        let apart = slots.iter().flatten().any(|i| mixes(i)) && slots.iter().flatten().fold(1, |n, i| self.choices(i).len().saturating_mul(n)) <= MAX_MIXES;
         let mut groups: Vec<(&Ing, Vec<Desc>)> = Vec::new();
         let mut slot_group = Vec::with_capacity(slots.len());
         for s in slots {
             match s {
                 None => slot_group.push(None),
                 Some(ing) => {
-                    let g = match groups.iter().position(|(i, _)| *i == *ing) {
+                    let g = match groups.iter().position(|(i, _)| *i == *ing && !(apart && mixes(ing))) {
                         Some(g) => g,
                         None => {
                             groups.push((ing, self.choices(ing)));
@@ -372,9 +378,9 @@ fn build() -> Table {
             Kind::Transmute { add_count: true, .. } => {}
             Kind::Transmute { input, material, min, result, .. } => {
                 // One entry per input item: the result may keep the input's item.
-                for (v, &it) in input.items().iter().enumerate().take(MAX_VARIANTS) {
+                for (v, &it) in input.vanilla().iter().enumerate().take(MAX_VARIANTS) {
                     let out = ItemStack::new(result.item.unwrap_or(it), result.count.max(1));
-                    let one = Ing(Box::new([it]), None);
+                    let one = Ing::new(vec![it], Vec::new());
                     let mut slots = vec![Some(&one)];
                     slots.extend(std::iter::repeat_n(Some(material), (*min).max(1) as usize));
                     if let Some(inputs) = bld.combos(&slots).into_iter().next() {
@@ -406,7 +412,7 @@ fn build() -> Table {
             // Tipped arrows: one entry per potion.
             Kind::Imbue { source, material, result } => {
                 let arrows = bld.combos(&[Some(material)]);
-                for &bottle in source.items() {
+                for &bottle in source.vanilla() {
                     for potion in POTIONS {
                         let mut from = ItemStack::new(bottle, 1);
                         from.set_component("potion_contents", item::potion_contents(potion));
@@ -425,12 +431,12 @@ fn build() -> Table {
             // Stars and rockets of one dye, for the recipe book; what else goes in is up to
             // the client's built-in recipe.
             Kind::FireworkStar { fuel, dye, result, .. } => {
-                for &d in dye.items() {
+                for &d in dye.vanilla() {
                     let Some(color) = dye_color(&ItemStack::new(d, 1)) else { continue };
                     let mut out = result.clone();
                     let Some(star) = item::one_color_star(color) else { continue };
                     out.set_component("firework_explosion", star);
-                    let one = Ing(Box::new([d]), None);
+                    let one = Ing::new(vec![d], Vec::new());
                     if let Some(input) = bld.combos(&[Some(fuel), Some(&one)]).into_iter().next() {
                         let net = bld.net_id(idx);
                         write_recipe(&mut shapeless, &format!("{key}_{color}"), None, &input, &out, "crafting_table", net);
@@ -439,7 +445,7 @@ fn build() -> Table {
                 }
             }
             Kind::FireworkRocket { shell, fuel, star, result } => {
-                let (Some(&star), Some(simple)) = (star.items().first(), bld.combos(&[Some(shell), Some(fuel)]).into_iter().next()) else { continue };
+                let (Some(&star), Some(simple)) = (star.vanilla().first(), bld.combos(&[Some(shell), Some(fuel)]).into_iter().next()) else { continue };
                 for color in 0..16 {
                     let Some(explosion) = item::one_color_star(color) else { continue };
                     let mut star = ItemStack::new(star, 1);
@@ -494,17 +500,14 @@ fn build() -> Table {
             Kind::Brewing { input, reagent, output } => {
                 // A plugin item (reagent or result) is an item of its own on Bedrock.
                 let (out_id, om, _) = item::ids(output);
-                let reagents: Vec<(i16, u16)> = match reagent.item.plugin() {
-                    Some(id) => crate::plugin::content::get()
-                        .and_then(|r| Some(r.stack(r.item(id)?, 1)))
-                        .map(|s| {
-                            let (i, m, _) = item::ids(&s);
-                            vec![(i, m)]
-                        })
-                        .unwrap_or_default(),
-                    None => reagent.item.items().iter().map(|&rg| (items::item(rg).bedrock_id, items::item(rg).bedrock_meta)).collect(),
-                };
-                for &bottle in input.item.items() {
+                let content = crate::plugin::content::get();
+                let own = reagent.item.own().iter().filter_map(|id| content.and_then(|r| Some(r.stack(r.item(id)?, 1))));
+                let own = own.map(|s| {
+                    let (i, m, _) = item::ids(&s);
+                    (i, m)
+                });
+                let reagents: Vec<(i16, u16)> = reagent.item.vanilla().iter().map(|&rg| (items::item(rg).bedrock_id, items::item(rg).bedrock_meta)).chain(own).collect();
+                for &bottle in input.item.vanilla() {
                     let id = items::item(bottle).bedrock_id;
                     // Another bottle for the same potion is said once, for every potion.
                     let change = output.id != bottle && (!input.asks() || POTIONS.get(om as usize).is_some_and(|p| input.passes(p)));
@@ -598,6 +601,19 @@ mod tests {
         assert_eq!(entries("minecraft:map_cloning"), 0);
         let first = enchant_net_base() + 3;
         assert!(!is_multi(first - 1) && is_multi(first) && is_multi(first + MULTI.len() as u32 - 1) && !is_multi(first + MULTI.len() as u32));
+    }
+
+    /// A recipe that takes plugins' items too is sent in every mix of them, or, with many places to
+    /// fill, once for each kind.
+    #[test]
+    fn plugin_items_of_a_tag_are_sent_beside_it() {
+        let _content = crate::plugin::content::tests::with_test_blocks();
+        items::put_in_tags(&[("planks", "flint_test:planks"), ("logs_that_burn", "flint_test:shaft")]);
+        crate::game::recipe::install(Some(Default::default()));
+        let sent = |key: &str| table().net.iter().filter(|&&x| x == recipes().by_key[key]).count();
+        assert_eq!(["minecraft:stick", "minecraft:crafting_table", "minecraft:chest", "minecraft:charcoal"].map(sent), [4, 16, 2, 2]);
+        items::put_in_tags(&[]);
+        crate::game::recipe::install(None);
     }
 
     #[test]

@@ -105,6 +105,22 @@ fn air_stacks_to_one() {
 
 /// A chest that commands reach into stays at hand, and still everybody sees what is in it.
 #[test]
+fn comparators_hear_of_commands_but_not_beside_a_pot() {
+    let mut s = sim("command-comparator");
+    cmd(&mut s, "forceload add 3 3");
+    s.run_tick();
+    for (block, want) in [("barrel", 1), ("decorated_pot", 0)] {
+        cmd(&mut s, &format!("setblock 3 -60 3 {block}"));
+        cmd(&mut s, "setblock 4 -60 3 comparator[facing=west]");
+        (0..4).for_each(|_| s.run_tick());
+        cmd(&mut s, "item replace block 3 -60 3 container.0 with stone 40");
+        (0..4).for_each(|_| s.run_tick());
+        assert_eq!(cmd(&mut s, "data get block 4 -60 3 OutputSignal"), format!("4, -60, 3 has the following block data: {want}"), "{block}");
+        cmd(&mut s, "setblock 4 -60 3 air");
+    }
+}
+
+#[test]
 fn item_commands_leave_the_chest_as_it_is_saved() {
     let mut s = sim("command-chest");
     cmd(&mut s, "setblock 3 -60 3 chest");

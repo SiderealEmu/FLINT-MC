@@ -29,38 +29,72 @@ pub const FIREWORK_TINT: [u32; 16] = [
     15790320, 15435844, 12801229, 6719955, 14602026, 4312372, 14188952, 4408131, 11250603, 2651799, 8073150, 2437522, 5320730, 3887386, 11743532, 1973019,
 ];
 
-/// A set of items (an `Ingredient`), sorted; or one plugin item (its carrier item and
-/// its id, `plugin::content`), which no vanilla ingredient takes.
+/// A set of items (an `Ingredient`): vanilla's by their numbers, and plugins' by their ids
+/// (`plugin::content`), since those share one item, their carrier.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Ing(pub Box<[u16]>, pub Option<Box<str>>);
+pub struct Ing {
+    vanilla: Box<[u16]>,
+    own: Box<[Box<str>]>,
+    /// Vanilla's and the carrier, where plugins' are among them.
+    carried: Box<[u16]>,
+}
 
 impl Ing {
+    pub fn new(mut vanilla: Vec<u16>, own: Vec<Box<str>>) -> Ing {
+        let sorted = |v: &mut Vec<u16>| {
+            v.sort_unstable();
+            v.dedup();
+        };
+        sorted(&mut vanilla);
+        let mut carried = Vec::new();
+        if let Some(carrier) = crate::plugin::content::carrier().filter(|_| !own.is_empty()) {
+            carried.extend_from_slice(&vanilla);
+            carried.push(carrier);
+            sorted(&mut carried);
+        }
+        Ing { vanilla: vanilla.into(), own: own.into(), carried: carried.into() }
+    }
     #[inline]
     pub fn test(&self, s: &ItemStack) -> bool {
-        !s.is_empty() && self.0.binary_search(&s.id).is_ok() && crate::plugin::content::item_id_of(s) == self.1.as_deref()
+        !s.is_empty() && self.items().binary_search(&s.id).is_ok() && self.takes(s.id, crate::plugin::content::item_id_of(s))
     }
     /// The same for what is trimmed: a plugin's armour takes the trims of the vanilla one it
     /// works like.
     pub fn trims(&self, s: &ItemStack) -> bool {
-        self.test(s) || !s.is_empty() && self.1.is_none() && self.0.binary_search(&s.acts_as()).is_ok()
+        self.test(s) || !s.is_empty() && self.vanilla.binary_search(&s.acts_as()).is_ok()
     }
     /// Whether this item is one of them: a vanilla item, or the plugin item it stands for.
     pub fn takes(&self, id: u16, plugin: Option<&str>) -> bool {
-        self.0.binary_search(&id).is_ok() && self.1.as_deref() == plugin
+        match plugin {
+            Some(own) => self.own.iter().any(|o| **o == *own),
+            None => self.vanilla.binary_search(&id).is_ok(),
+        }
     }
+    /// The items it takes as slots and clients know them: vanilla's, and the carrier for plugins'.
     pub fn items(&self) -> &[u16] {
-        &self.0
+        if self.own.is_empty() { &self.vanilla } else { &self.carried }
+    }
+    /// Vanilla's items among those it takes.
+    pub fn vanilla(&self) -> &[u16] {
+        &self.vanilla
+    }
+    /// The ids of plugins' items among those it takes.
+    pub fn own(&self) -> &[Box<str>] {
+        &self.own
+    }
+    /// Whether it takes nothing but plugins' items.
+    pub fn only_own(&self) -> bool {
+        self.vanilla.is_empty() && !self.own.is_empty()
+    }
+    /// The same without the plugins' items a tag brought along.
+    fn vanilla_first(self) -> Ing {
+        if self.vanilla.is_empty() { self } else { Ing { vanilla: self.vanilla, ..Ing::default() } }
     }
     /// One of each item it takes.
     pub fn shown(&self) -> Vec<ItemStack> {
-        if let Some(id) = self.plugin() {
-            return crate::plugin::content::get().and_then(|c| Some(vec![c.stack(c.item(id)?, 1)])).unwrap_or_default();
-        }
-        self.0.iter().map(|&id| ItemStack::new(id, 1)).collect()
-    }
-    /// The plugin item this ingredient is, if it is one.
-    pub fn plugin(&self) -> Option<&str> {
-        self.1.as_deref()
+        let content = crate::plugin::content::get();
+        let own = self.own.iter().filter_map(|id| content.and_then(|c| Some(c.stack(c.item(id)?, 1))));
+        self.vanilla.iter().map(|&id| ItemStack::new(id, 1)).chain(own).collect()
     }
 }
 
@@ -306,13 +340,10 @@ impl Teaches {
         for (i, r) in list.iter().enumerate().skip(first) {
             let i = i as u16;
             let ings = r.kind.ingredients();
-            let own = ings.iter().any(|g| g.plugin().is_some());
-            for g in ings {
-                match g.plugin() {
-                    Some(id) => t.plugin.entry(id.into()).or_default().push(i),
-                    None if own => {}
-                    None => g.items().iter().for_each(|&it| t.vanilla.entry(it).or_default().push(i)),
-                }
+            let own = ings.iter().any(|g| g.only_own());
+            for g in ings.into_iter().filter(|g| !own || g.only_own()) {
+                g.own().iter().for_each(|id| t.plugin.entry(id.clone()).or_default().push(i));
+                g.vanilla().iter().for_each(|&it| t.vanilla.entry(it).or_default().push(i));
             }
         }
         t.vanilla.values_mut().chain(t.plugin.values_mut()).for_each(|v| v.dedup());
@@ -320,31 +351,35 @@ impl Teaches {
     }
 }
 
-/// The items a name stands for. None: there is no such item or tag.
-fn item_set(name: &str) -> Option<Vec<u16>> {
+/// The items a name stands for, vanilla's and plugins'. None: there is no such item or tag.
+fn item_set(name: &str) -> Option<(Vec<u16>, Vec<Box<str>>)> {
     if let Some(t) = name.strip_prefix('#') {
         let bits = tags().item(t)?;
-        Some((0..items::ITEMS.len() as u16).filter(|&i| bits.contains(i)).collect())
+        let own = tags().own_items(t).iter().map(|id| id.as_str().into()).collect();
+        Some(((0..items::ITEMS.len() as u16).filter(|&i| bits.contains(i)).collect(), own))
+    } else if crate::plugin::content::get().is_some_and(|r| r.item(name).is_some()) {
+        Some((Vec::new(), vec![name.into()]))
     } else {
-        items::item_id(name).map(|i| vec![i])
+        items::item_id(name).map(|i| (vec![i], Vec::new()))
     }
 }
 
 fn ing(t: Option<&Tag>) -> Option<Ing> {
-    let mut v = match t? {
-        // A plugin item (only plugin recipes name one).
-        Tag::String(s) if crate::plugin::content::get().is_some_and(|r| r.item(s).is_some()) => {
-            return Some(Ing(Box::new([crate::plugin::content::carrier()?]), Some(s.as_str().into())));
-        }
+    let (vanilla, own) = match t? {
         Tag::String(s) => item_set(s)?,
-        Tag::List(_, l) => l.iter().filter_map(|t| t.as_str()).filter_map(item_set).flatten().collect(),
+        Tag::List(_, l) => {
+            let mut all = (Vec::new(), Vec::new());
+            for (vanilla, own) in l.iter().filter_map(|t| t.as_str()).filter_map(item_set) {
+                all.0.extend(vanilla);
+                all.1.extend(own.into_iter().filter(|o| !all.1.contains(o)).collect::<Vec<_>>());
+            }
+            all
+        }
         // NBT lists hold one tag type, so vanilla wraps mixed list entries as {"": value}.
         Tag::Compound(c) if c.0.len() == 1 && c.get("").is_some() => return ing(c.get("")),
         _ => return None,
     };
-    v.sort_unstable();
-    v.dedup();
-    Some(Ing(v.into(), None))
+    Some(Ing::new(vanilla, own))
 }
 
 /// An `ItemStackTemplate`: an item, how many, and changes to its components, which are kept as
@@ -461,6 +496,9 @@ fn parse(r: &Compound) -> Option<Kind> {
     // Results that are made of what goes in are made then.
     let res = || stack(r.get("result"));
     let made_of = || template(r.get("result"));
+    // (The kinds that work out what they make from what went in know vanilla's items only.)
+    let special = ty.starts_with("crafting_") && !matches!(ty, "crafting_shaped" | "crafting_shapeless");
+    let ing = |t: Option<&Tag>| ing(t).map(|i| if special { i.vanilla_first() } else { i });
     Some(match ty {
         "crafting_shaped" => shaped(r)?,
         "crafting_shapeless" => {
@@ -762,11 +800,8 @@ impl Recipes {
         let mut cook: [HashMap<u16, u16>; 4] = Default::default();
         for &i in order {
             if let Kind::Cooking { station, ing, .. } = &list[i as usize].kind {
-                // Plugin items share one carrier item: `cooking` looks their recipes up.
-                if ing.plugin().is_some() {
-                    continue;
-                }
-                for &it in ing.items() {
+                // (Plugin items share one carrier item: `cooking` looks their recipes up.)
+                for &it in ing.vanilla() {
                     cook[*station as usize].entry(it).or_insert(i);
                 }
             }

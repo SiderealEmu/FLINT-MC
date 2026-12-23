@@ -407,9 +407,12 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Vanilla's `minecart_improvements` and `trade_rebalance` experiments for new worlds
 - [x] Vanilla's third experiment for new worlds, `redstone_experiments`
 - [x] NoGravity for falling blocks, primed TNT, items and experience orbs
-- [x] Commands compared with vanilla by random input: about 24,000 random commands and 15,000
+- [x] Commands compared with vanilla by random input: about 31,000 random commands and 17,000
   half-typed ones for tab completion (`tools/parity/command_fuzz.py`), with the same answers,
   mistakes and effects on the world, players and scores
+- [x] Commands of functions timed against vanilla (`tools/parity/command_speed.py`): most
+  kinds are faster than there
+- [x] Loot tables, item modifiers and their conditions made ready once, not read at each roll
 - [x] Commands on Bedrock are completed while typing: what may follow, players, items, blocks,
   mobs, effects, sounds, recipes, teams, objectives, boss bars, functions
 - [x] Command blocks (impulse, chain and repeating) with their editor on Java and Bedrock,
@@ -746,7 +749,12 @@ side ([guide](plugin-sdk/README.md)).
   turned, mirrored, in ruins. Tested with scripted clients.
 - [x] People who are no players, for plugins: with a skin of the plugin's own or a player's, who
   look at who comes near, walk, wave and can be clicked. Tested with scripted clients.
-- [ ] Plugin plants of two blocks, and ones that grow into trees
+- [x] Trees of a plugin's own: saplings that turn into them, leaves that go away without a trunk,
+  things a block drops only now and then. Tested with scripted clients of both editions.
+- [x] Plugin plants two blocks high, and plants that bone meal turns into others or makes more
+  of. Tested with scripted clients of both editions.
+- [x] Recipes that ask for a tag take plugins' items in it (a plugin's planks make sticks and
+  chests). Tested with scripted clients of both editions.
 - [ ] SDKs and tested examples for languages other than Rust
 
 ## Performance

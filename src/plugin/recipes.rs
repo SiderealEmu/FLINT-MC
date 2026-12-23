@@ -492,7 +492,7 @@ pub fn java_update_recipes(vanilla: &[u8], recipes: &[Recipe]) -> Vec<u8> {
     let cuts: Vec<(&[u16], &ItemStack)> = recipes
         .iter()
         .filter_map(|r| match &r.kind {
-            Kind::Stonecutting { ing, result } if ing.plugin().is_none() => Some((ing.items(), result)),
+            Kind::Stonecutting { ing, result } if !ing.only_own() => Some((ing.vanilla(), result)),
             _ => None,
         })
         .collect();
@@ -711,6 +711,32 @@ pub mod tests {
         crate::game::recipe::install(None);
     }
 
+    /// A plugin's planks and logs, in the tags of vanilla's, make what vanilla's do.
+    #[test]
+    fn recipes_that_ask_for_a_tag_take_plugin_items() {
+        let _content = content::tests::with_test_blocks();
+        items::put_in_tags(&[("planks", "flint_test:planks"), ("logs_that_burn", "flint_test:shaft")]);
+        crate::game::recipe::install(Some(std::collections::BTreeMap::new()));
+        let r = recipes();
+        let [own, oak, shaft] = ["flint_test:planks", "minecraft:oak_planks", "flint_test:shaft"].map(|id| stack(id, 1));
+        let made = |grid: &[&ItemStack], w: usize| {
+            let grid: Vec<ItemStack> = grid.iter().map(|s| (*s).clone()).collect();
+            r.craft(&grid, w).map(|(_, s)| (s.info().name, s.count))
+        };
+        let none = &ItemStack::EMPTY;
+        assert_eq!(made(&[&own, none, &own, none], 2), Some(("stick", 4)));
+        assert_eq!(made(&[&own, none, &oak, none], 2), Some(("stick", 4)), "one of each");
+        assert_eq!(made(&[&own; 4], 2), Some(("crafting_table", 1)));
+        assert_eq!(made(&[&own, &own, &own, &own, none, &own, &own, &own, &own], 3), Some(("chest", 1)));
+        let others = [stack("flint_test:glow_stone", 1), ItemStack::new(content::carrier().unwrap(), 1)];
+        assert!(others.iter().all(|s| made(&[s, none, s, none], 2).is_none()), "no other plugin item, nor the one that carries them");
+        let smelted = r.cooking(Station::Furnace, &shaft).map(|i| &r.get(i).kind);
+        assert!(matches!(smelted, Some(Kind::Cooking { result, .. }) if result.info().name == "charcoal"), "{smelted:?}");
+        assert!(r.cooking(Station::Furnace, &own).is_none());
+        items::put_in_tags(&[]);
+        crate::game::recipe::install(None);
+    }
+
     #[test]
     fn plugin_smithing_and_brewing_recipes_work_like_vanilla_ones() {
         let vanilla_body = recipes().update_recipes.to_vec();
@@ -755,7 +781,9 @@ pub mod tests {
         assert!(base.test(&stack("minecraft:diamond_pickaxe", 1)) && a.test(&stack("minecraft:stick", 1)));
         assert_eq!(content::item_id_of(result), Some("flint_test:glow_stone"));
         let gilded = list.iter().find(|r| r.key == "flint_test:gilded").unwrap();
-        assert!(matches!(&gilded.kind, Kind::SmithingTransform { template: None, addition: Some(a), .. } if a.plugin() == Some("flint_test:planks")));
+        assert!(
+            matches!(&gilded.kind, Kind::SmithingTransform { template: None, addition: Some(a), .. } if a.only_own() && a.own() == ["flint_test:planks".into()])
+        );
 
         // Java's smithing and brewing slots take the items, the plugin items' carrier too;
         // the rest of the body is vanilla's.

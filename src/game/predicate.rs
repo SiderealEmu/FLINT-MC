@@ -677,8 +677,12 @@ fn tags_list_ids() {
 /// Whether a registry has an element (the registries predicates name).
 pub fn element_exists(reg: &str, id: &str) -> bool {
     let Some(short) = id.strip_prefix("minecraft:") else {
-        // Other namespaces only come from data packs.
-        return crate::data::start_files::REGISTRIES.contains(&reg) && registry_has(reg, id);
+        // Other namespaces only come from data packs, and blocks and items from plugins.
+        return match reg {
+            "block" => crate::data::blocks::registry().block(id).is_some(),
+            "item" => crate::plugin::content::get().is_some_and(|c| c.item(id).is_some()),
+            _ => crate::data::start_files::REGISTRIES.contains(&reg) && registry_has(reg, id),
+        };
     };
     match reg {
         "item" => crate::data::items::item_id(short).is_some(),

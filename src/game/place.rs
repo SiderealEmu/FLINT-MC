@@ -688,6 +688,7 @@ pub fn place(world: &World, c: &Ctx, block: u16, wall_block: u16, item_name: &st
                 }
             }
             "PotentSulfurBlock" => s = super::sim::springs::placed(world, s, [px, py, pz]),
+            _ if r.is_custom(s) && crate::data::blocks::may_decay(s) => s = set(s, crate::data::blocks::PERSISTENT, "true"),
             // `LeavesBlock.getStateForPlacement`: leaves put there by a player never decay.
             _ if r.prop(s, "persistent").is_some() && r.prop(s, "distance").is_some() => {
                 let near = (0..6u8).map(|d| {
