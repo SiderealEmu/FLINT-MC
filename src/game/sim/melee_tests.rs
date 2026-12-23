@@ -200,7 +200,7 @@ fn a_jump_changes_java_knockback_like_vanilla() {
         d.victim().invulnerable = 0;
         let (_, evs) = d.click();
         let p = pushes(&evs)[0];
-        assert!((p[1] - vel).abs() < 1.0e-6 && (p[2] - 0.4).abs() < 1.0e-9, "{p:?}, not {vel}");
+        assert!((p[1] - vel).abs() < 1.0e-6 && (p[2] - 0.4_f32 as f64).abs() < 1.0e-9, "{p:?}, not {vel}");
         d.t.player_server_motion(v);
         vel = (vel - 0.08) * 0.98_f32 as f64;
         at.y += vel;

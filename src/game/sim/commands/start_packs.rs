@@ -478,7 +478,7 @@ mod tests {
             &dir,
             &[
                 ("e/enchantment/hit.json", own(json!({"minecraft:damage": [{"effect": {"type": "minecraft:add", "value": 5}, "requirements": is("this", "minecraft:zombie")}],
-                    "minecraft:post_attack": on("attacker", "victim", slow), "minecraft:item_damage": one("multiply", "factor", 3.0)}))),
+                    "minecraft:post_attack": on("attacker", "victim", slow.clone()), "minecraft:item_damage": one("multiply", "factor", 3.0)}))),
                 ("e/enchantment/worn.json", own(json!({"minecraft:damage_immunity": [{"effect": {}, "requirements": fire}], "minecraft:damage_protection": one("add", "value", 5.0),
                     "minecraft:attributes": [{"id": "e:worn", "attribute": "minecraft:max_health", "amount": 4, "operation": "add_value"}],
                     "minecraft:post_attack": on("victim", "attacker", json!({"type": "minecraft:ignite", "duration": 4})),
