@@ -31,7 +31,7 @@ fn buckets_and_bottles_fill_and_empty_cauldrons() {
     click(&mut s, id, AT);
     assert_eq!(block(&s, AT), "water_cauldron[level=3]");
     assert_eq!(held(&s, id), ("bucket", 1));
-    assert!(sounds(&drain(&mut rx)).contains(&"item.bucket.empty"));
+    assert!(drain(&mut rx).iter().any(|e| matches!(&**e, Event::MobSound { java: "item.bucket.empty", source: 4, .. })), "a sound of blocks");
     give(&mut s, id, "glass_bottle", 2);
     click(&mut s, id, AT);
     assert_eq!(block(&s, AT), "water_cauldron[level=2]");

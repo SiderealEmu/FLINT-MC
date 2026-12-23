@@ -433,7 +433,7 @@ impl Sim {
     /// despawns or falls in a chunk nobody is near.
     pub(super) fn ticking_entities(&self) -> Vec<i32> {
         let dist = self.s.simulation_distance;
-        let near: Vec<(i32, i32)> = self.players.values().map(|p| ((p.snap.pos.x.floor() as i32) >> 4, (p.snap.pos.z.floor() as i32) >> 4)).collect();
+        let near = self.kept_going();
         let forced = &*self.cmd.forced;
         let arena = if self.arena_active() { dragon_fight::ARENA_RADIUS - 2 } else { -1 };
         let ticks = |(cx, cz): (i32, i32)| {

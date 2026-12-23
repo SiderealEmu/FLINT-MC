@@ -388,9 +388,8 @@ impl Sim {
             f.players.get_or_insert_default().clear();
         }
         for p in self.players.all() {
-            if spectators || p.gamemode != 3 {
-                let at = ((p.snap.pos.x.floor() as i32) >> 4, (p.snap.pos.z.floor() as i32) >> 4);
-                self.cmd.forced.by_dim[p.snap.dim.index()].players.get_or_insert_default().push(at);
+            if p.keeps_going(spectators) {
+                self.cmd.forced.by_dim[p.snap.dim.index()].players.get_or_insert_default().push(p.chunk());
             }
         }
     }

@@ -1862,6 +1862,12 @@ identity, so a login naming a player who is already on the console is taken as a
 - **Sculk.** [`tools/parity/sculk_fuzz.py`](../tools/parity/sculk_fuzz.py) puts sensors, shriekers and
   catalysts among wool, wires, doors and amethyst, and has players, mobs, shots and blocks make noise
   around them: which vibration each picks, when it arrives, what it switches and grows.
+- **Blocks people work with.** [`tools/parity/work_fuzz.py`](../tools/parity/work_fuzz.py) does it with
+  campfires, bells, hives, lecterns, jukeboxes, shelves, pots, composters, cauldrons, cakes, candles
+  and chests: clicks with anything, hoppers, shots, blasts and water. `ONLY=campfire` plays one kind.
+- **What flies.** [`tools/parity/flight_fuzz.py`](../tools/parity/flight_fuzz.py) sends arrows, tridents,
+  potions, pearls, charges, fireballs, fireworks, items and orbs into any blocks and at frames, boats,
+  mobs and the player, and compares every value of whatever is there after each step.
 - **Maps.** [`tools/parity/map_fuzz.py`](../tools/parity/map_fuzz.py) gives two players the same map over
   random land on both servers and compares every dot and marker each of them is shown.
 - **The Nether and the End.** [`tools/parity/odd_dims.py`](../tools/parity/odd_dims.py) gives a world two

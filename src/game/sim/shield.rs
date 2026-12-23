@@ -35,13 +35,18 @@ impl DamageFrom {
     }
 }
 
+/// Who is behind a harm, as clients are told: something that falls on somebody is its own cause,
+/// and so is an arrow or trident that nobody shot.
+pub(super) fn cause(kind: DamageKind, attacker: Option<i32>, direct: Option<i32>) -> Option<i32> {
+    let alone = matches!(kind, DamageKind::FallingAnvil | DamageKind::FallingBlock | DamageKind::FallingStalactite | DamageKind::Arrow | DamageKind::Trident);
+    attacker.or(direct.filter(|_| alone))
+}
+
 /// What is told of a player's harm: who is behind it, what hit, or from which place it came
 /// (a bed that blew up, `/damage ... at`).
 pub(super) fn told(id: i32, kind: DamageKind, attacker: Option<i32>, from: Option<DamageFrom>, pos: Pos) -> Event {
     let direct = from.and_then(|f| f.shot.or(f.direct_living)).or(attacker);
-    // (Something that falls on somebody is its own cause.)
-    let falls = matches!(kind, DamageKind::FallingAnvil | DamageKind::FallingBlock | DamageKind::FallingStalactite);
-    let attacker = attacker.or(direct.filter(|_| falls));
+    let attacker = cause(kind, attacker, direct);
     let from = from.filter(|_| direct.is_none() && kind != DamageKind::Explosion).map(|f| f.pos);
     Event::Hurt { id, kind, attacker, direct, from, pos }
 }
