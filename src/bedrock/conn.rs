@@ -336,6 +336,8 @@ struct Conn {
     /// does not know: the client is told so, or its screen would turn back to Save.
     exports: Vec<[i32; 3]>,
     screen_block: [i32; 3],
+    /// The client has an unseen villager for a plugin's trade screen (`trade.rs`).
+    shopkeeper: bool,
     /// The chest this client was shown so that a plugin's item menu can open on it.
     fake_chest: Option<plugin_menu::FakeChest>,
     dead: bool,
@@ -614,6 +616,7 @@ impl Conn {
             screen: None,
             exports: Vec::new(),
             screen_block: [0; 3],
+            shopkeeper: false,
             fake_chest: None,
             dead: false,
             entities: Default::default(),
@@ -3652,6 +3655,7 @@ impl Conn {
                     b.i32_le(method);
                 });
             }
+            Event::PlayerMove { id, play } => self.player_move(*id, *play),
             Event::SpinAttack { id, on } => self.spin_attack(*id, *on),
             Event::Shoulders { id, shoulders } => {
                 let playing = self.stage == Stage::Playing;

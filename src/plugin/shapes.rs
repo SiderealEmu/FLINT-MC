@@ -89,21 +89,21 @@ pub enum End {
 
 /// What one channel (turn, place or size) of a bone is at one moment.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Key {
+pub struct Key {
     /// Seconds.
-    at: f32,
+    pub at: f32,
     /// As it is come to, and as it is left.
-    before: [f32; 3],
-    after: [f32; 3],
+    pub before: [f32; 3],
+    pub after: [f32; 3],
     /// Curved (Catmull-Rom) to and from its neighbours.
-    smooth: bool,
+    pub smooth: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
-struct Channels {
-    turn: Vec<Key>,
-    place: Vec<Key>,
-    size: Vec<Key>,
+pub struct Channels {
+    pub turn: Vec<Key>,
+    pub place: Vec<Key>,
+    pub size: Vec<Key>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -113,7 +113,8 @@ pub struct Animation {
     /// Seconds.
     pub length: f32,
     pub end: End,
-    bones: Vec<(u16, Channels)>,
+    /// By the bones' places in the list they were read with.
+    pub bones: Vec<(u16, Channels)>,
 }
 
 /// The shape of a mob, checked.
@@ -387,7 +388,8 @@ fn channel(v: Option<&Json>) -> Result<Vec<Key>, String> {
     Ok(keys)
 }
 
-fn animations(text: &str, bones: &[Bone]) -> Result<Vec<Animation>, String> {
+/// The animations of a file for a body with `bones`.
+pub(super) fn animations(text: &str, bones: &[&str]) -> Result<Vec<Animation>, String> {
     if text.len() > MAX_JSON {
         return Err(format!("its animations are larger than {} KiB", MAX_JSON / 1024));
     }
@@ -404,8 +406,6 @@ fn animations(text: &str, bones: &[Bone]) -> Result<Vec<Animation>, String> {
             return Err(format!("it has two animations named \"{name}\" (what counts is the part after the last dot)"));
         }
         let end = match a.get("loop") {
-            // Whoever dies does not get up again.
-            _ if name == DEATH => End::Stays,
             Some(Json::Bool(true)) => End::Again,
             Some(Json::String(s)) if s == "hold_on_last_frame" => End::Stays,
             Some(Json::String(s)) if s == "true" => End::Again,
@@ -414,10 +414,7 @@ fn animations(text: &str, bones: &[Bone]) -> Result<Vec<Animation>, String> {
         let mut moved = Vec::new();
         let (mut last, mut keys) = (0.0f32, 0);
         for (bone, c) in a.get("bones").and_then(Json::as_object).into_iter().flatten() {
-            let i = bones
-                .iter()
-                .position(|b| b.name.eq_ignore_ascii_case(bone))
-                .ok_or_else(|| bad(format!("moves the bone \"{bone}\", which its geometry does not have")))?;
+            let i = bones.iter().position(|b| b.eq_ignore_ascii_case(bone)).ok_or_else(|| bad(format!("moves the bone \"{bone}\", which is not there")))?;
             let read = |k: &str| channel(c.get(k)).map_err(|why| bad(format!("{why} (the {k} of the bone \"{bone}\")")));
             let c = Channels { turn: read("rotation")?, place: read("position")?, size: read("scale")? };
             for k in [&c.turn, &c.place, &c.size] {
@@ -452,10 +449,12 @@ pub fn read(id: &str, s: &MobShape, rid: i32) -> Result<Shape, String> {
     }
     let translucent = (0..picture.h).any(|y| (0..picture.w).any(|x| (26..=229).contains(&picture.get(x, y)[3])));
     let (bones, raw, uv_size) = geometry(&s.geometry)?;
-    let animations = match &s.animations {
-        Some(text) if !text.trim().is_empty() => animations(text, &bones)?,
+    let mut animations = match &s.animations {
+        Some(text) if !text.trim().is_empty() => animations(text, &bones.iter().map(|b| b.name.as_str()).collect::<Vec<_>>())?,
         _ => Vec::new(),
     };
+    // Whoever dies does not get up again.
+    animations.iter_mut().filter(|a| a.name == DEATH).for_each(|a| a.end = End::Stays);
     let head = match &s.head {
         None => None,
         Some(name) => {

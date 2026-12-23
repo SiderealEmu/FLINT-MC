@@ -399,7 +399,7 @@ impl Ore {
 }
 
 /// `BulkSectionAccess.getBlockState`: the raw section contents, air outside the build range.
-fn raw(l: &Region, p: P) -> u16 {
+pub(super) fn raw(l: &Region, p: P) -> u16 {
     if l.is_outside_build_height(p.y) {
         return blocks().s_air;
     }

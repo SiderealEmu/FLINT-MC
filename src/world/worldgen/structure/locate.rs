@@ -29,16 +29,12 @@ pub fn find_nearest(
             }
         }
     }
+    // `StructureCheck.checkStructurePresence`: where none of those wanted could stand, the
+    // others of the set (a whole village, say) are not built just to be turned down.
+    let could = &|set: usize, list: &[usize], (cx, cz): (i32, i32)| -> bool {
+        reg.sets[set].entries.iter().all(|e| list.contains(&e.0)) || list.iter().any(|&d| generate_one(g, d, cx, cz).is_some())
+    };
     let mut generating_at = |set: usize, list: &[usize], cx: i32, cz: i32| -> Option<([i32; 3], usize)> {
-        if !state.is_structure_chunk(g, set, cx, cz) {
-            return None;
-        }
-        // `StructureCheck.checkStructurePresence`: where none of those wanted could stand, the
-        // others of the set (a whole village, say) are not built just to be turned down.
-        let others = reg.sets[set].entries.iter().any(|e| !list.contains(&e.0));
-        if others && !list.iter().any(|&d| generate_one(g, d, cx, cz).is_some()) {
-            return None;
-        }
         let start = try_generate(g, set, cx, cz)?;
         if !list.contains(&start.structure) || !accept((cx, cz), start.structure) {
             return None;
@@ -62,7 +58,10 @@ pub fn find_nearest(
                 for &(cx, cz) in positions {
                     let d = dist2([cx * 16 + 8, 32, cz * 16 + 8]);
                     if closest.is_none() || d < closest_d {
-                        if let Some(hit) = generating_at(*set, list, cx, cz) {
+                        if state.is_structure_chunk(g, *set, cx, cz)
+                            && could(*set, list, (cx, cz))
+                            && let Some(hit) = generating_at(*set, list, cx, cz)
+                        {
                             closest = Some(hit);
                             closest_d = d;
                         }
@@ -80,24 +79,26 @@ pub fn find_nearest(
             Placement::Origin => {}
         }
     }
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(8);
     let (ocx, ocz) = (origin[0] >> 4, origin[2] >> 4);
     for r in 0..=radius {
         let mut found = false;
         for (set, list) in &spread {
             let Placement::Spread { spacing, .. } = reg.sets[*set].placement else { continue };
-            let mut hit = None;
-            'ring: for x in -r..=r {
-                let x_edge = x == -r || x == r;
-                for z in -r..=r {
-                    if x_edge || z == -r || z == r {
-                        let (cx, cz) = state.spread_chunk(&reg.sets[*set], ocx + spacing * x, ocz + spacing * z);
-                        if let Some(h) = generating_at(*set, list, cx, cz) {
-                            hit = Some(h);
-                            break 'ring;
-                        }
-                    }
-                }
-            }
+            let ring: Vec<(i32, i32)> = (-r..=r)
+                .flat_map(|x| (-r..=r).map(move |z| (x, z)))
+                .filter(|(x, z)| x.abs() == r || z.abs() == r)
+                .map(|(x, z)| state.spread_chunk(&reg.sets[*set], ocx + spacing * x, ocz + spacing * z))
+                .filter(|&(cx, cz)| state.is_structure_chunk(g, *set, cx, cz))
+                .collect();
+            // Whether any could stand there is asked for a few chunks at once.
+            let hit = ring.chunks(threads).find_map(|part| {
+                let fits: Vec<bool> = std::thread::scope(|sc| {
+                    let rest: Vec<_> = part[1..].iter().map(|&at| sc.spawn(move || could(*set, list, at))).collect();
+                    std::iter::once(could(*set, list, part[0])).chain(rest.into_iter().map(|t| t.join().unwrap())).collect()
+                });
+                part.iter().zip(fits).filter(|p| p.1).find_map(|(&(cx, cz), _)| generating_at(*set, list, cx, cz))
+            });
             if let Some(h) = hit {
                 found = true;
                 let d = dist2(h.0);

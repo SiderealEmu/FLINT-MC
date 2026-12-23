@@ -9,7 +9,7 @@
 //! below the top level so the experience bar shows.
 
 use super::*;
-use crate::bedrock::item;
+use crate::bedrock::{item, mobs};
 use crate::game::menu::MenuKind;
 use crate::game::trade::Offer;
 use crate::nbt::{Compound, Tag};
@@ -25,6 +25,7 @@ impl Conn {
         if self.screen != Some((window, MenuKind::Merchant)) {
             return;
         }
+        let merchant = if merchant == crate::game::trade::NOBODY { self.shopkeeper() } else { merchant };
         let tier = if show_progress { (level - 1).max(0) } else { 0 };
         let mut nbt = Vec::new();
         crate::nbt::write_bedrock_network(&offers_nbt(offers, tier, show_progress && level < 5, show_progress), &mut nbt);
@@ -41,6 +42,27 @@ impl Conn {
             b.bool(true); // demand-based prices
             b.bytes(&nbt);
         });
+    }
+}
+
+impl Conn {
+    /// The unseen villager behind a plugin's trade screen; it comes with the first offers.
+    fn shopkeeper(&mut self) -> i32 {
+        let (player, actor) = (self.id, mobs::tag_actor(self.id));
+        if !std::mem::replace(&mut self.shopkeeper, true) {
+            let (add, link) = mobs::shopkeeper(actor, player, [self.pos.x as f32, self.pos.y as f32, self.pos.z as f32]);
+            self.send(ADD_ACTOR, |b| b.extend_from_slice(&add));
+            self.send(SET_ACTOR_LINK, |b| b.extend_from_slice(&link));
+        }
+        actor
+    }
+
+    /// The screen is closed: the villager goes.
+    pub(super) fn shopkeeper_gone(&mut self) {
+        if std::mem::take(&mut self.shopkeeper) {
+            let (id, body) = mobs::remove(mobs::tag_actor(self.id));
+            self.send(id, |b| b.extend_from_slice(&body));
+        }
     }
 }
 

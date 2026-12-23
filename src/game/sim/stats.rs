@@ -145,6 +145,7 @@ impl Sim {
             self.award_custom(id, custom::JUMP, 1);
             // `ServerPlayer.jumpFromGround`.
             self.exhaust(id, if sprinting { 0.2 } else { 0.05 });
+            self.plugin_jump(id);
         }
         // `didNotMove`: steps under a hundredth of a block do not count.
         if dx * dx + dy * dy + dz * dz < 1.0e-8 {

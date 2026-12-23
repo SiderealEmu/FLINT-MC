@@ -151,6 +151,12 @@ impl Sim {
         if self.eng.spins.contains_key(&id) {
             to.send(Event::SpinAttack { id, on: true });
         }
+        if let Some(&(play, _)) = self.plugins.playing.get(&id) {
+            to.send(Event::PlayerMove {
+                id,
+                play: Some(play),
+            });
+        }
         if let Some(bed) = p.sleep.bed {
             to.send(Event::Sleeping { id, bed: Some(bed) });
         }

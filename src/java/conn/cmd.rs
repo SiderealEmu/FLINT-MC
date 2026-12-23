@@ -687,7 +687,7 @@ impl Play {
                 });
             }
             CmdEvent::Border(op) => match op {
-                BorderOp::Init { center, old, new, lerp, max, warning_blocks, warning_time } => self.c.send(cb::INITIALIZE_BORDER, |b| {
+                BorderOp::Init { center, old, new, lerp, max, warning_blocks, warning_time, .. } => self.c.send(cb::INITIALIZE_BORDER, |b| {
                     b.f64_be(center[0]);
                     b.f64_be(center[1]);
                     b.f64_be(*old);
@@ -697,6 +697,7 @@ impl Play {
                     b.var(*warning_blocks);
                     b.var(*warning_time);
                 }),
+                BorderOp::Own(_) => {}
                 BorderOp::Center(c) => self.c.send(cb::SET_BORDER_CENTER, |b| {
                     b.f64_be(c[0]);
                     b.f64_be(c[1]);

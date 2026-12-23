@@ -129,7 +129,7 @@ impl Sim {
     /// `handleSpectatorAction`: a spectator clicked on `target` to see through its eyes.
     fn look_through(&mut self, id: i32, target: i32) {
         let target = self.dragon_part(target).map_or(target, |(d, _)| d);
-        if target == id || !self.within_border(target) {
+        if target == id || !self.within_border(id, target) {
             return;
         }
         let bb = if let Some(m) = self.mobs.list.get(&target) {

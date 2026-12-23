@@ -105,15 +105,21 @@ fn attribute(name: &str) -> Option<u8> {
     attr::INFO.iter().position(|i| i.0 == short).map(|i| i as u8)
 }
 
-fn skin(id: &str, png: &[u8], slim: bool) -> Result<Skin, String> {
+/// A skin out of a picture of one. `texture` is what the Java pack has it as.
+pub(super) fn skin(id: &str, texture: String, png: &[u8], slim: bool) -> Result<Skin, String> {
     if let Some(why) = texture_problem("skin", png).filter(|why| !why.contains("must be square")) {
         return Err(why);
     }
     let img = Image::decode_png(png).map_err(|e| format!("its skin cannot be read: {e}"))?;
     let shown = image::java_skin(&img).ok_or_else(|| format!("its skin is {}x{}: a player's skin is 64x64", img.w, img.h))?;
-    let (ns, name) = split(id);
     let bedrock = crate::bedrock::skin::Skin::from_java(&shown, slim, None, id).encode().into();
-    Ok(Skin { png: shown.encode_png(), slim, texture: format!("{ns}:entity/{name}"), bedrock })
+    Ok(Skin { png: shown.encode_png(), slim, texture, bedrock })
+}
+
+/// `gems:entity/ruby_knight`.
+fn texture(id: &str) -> String {
+    let (ns, name) = split(id);
+    format!("{ns}:entity/{name}")
 }
 
 /// What is wrong with a sound id, if anything.
@@ -140,8 +146,8 @@ fn read(plugin: &str, m: CustomMob) -> Result<(OwnMob, Option<Vec<u8>>), String>
     let t = types::get(ty);
     let (skin, shape) = match &m.look {
         MobLook::Same => (None, None),
-        MobLook::Person(png) => (Some(skin(&id, png, false)?), None),
-        MobLook::SlimPerson(png) => (Some(skin(&id, png, true)?), None),
+        MobLook::Person(png) => (Some(skin(&id, texture(&id), png, false)?), None),
+        MobLook::SlimPerson(png) => (Some(skin(&id, texture(&id), png, true)?), None),
         // (Its Bedrock type gets its number once all mobs are known.)
         MobLook::Shape(s) => (None, Some(Box::new(shapes::read(&id, s, 0)?))),
     };
@@ -251,6 +257,7 @@ pub fn check(declared: Vec<(String, CustomMob)>, left_out: &mut Vec<String>) -> 
                         behaviour: ItemBehaviour::Plain,
                         repaired_by: None,
                         enchanting: None,
+                        in_hand: None,
                     },
                 )),
             }

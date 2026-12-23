@@ -35,7 +35,7 @@
 //!
 //! Shields are in `plugin::shields`.
 
-use super::{ArmourLook, ArmourPiece, ArmourSpec, CustomItem, FoodSpec, HeldPose, HeldSpec, HeldStage, ItemBehaviour, ShieldSpec, ToolKind, ToolSpec, ToolTier, WornLook, content, shields};
+use super::{ArmMotion, ArmMotionKind, ArmourLook, ArmourPiece, ArmourSpec, CustomItem, FoodSpec, HeldPose, HeldSpec, HeldStage, ItemBehaviour, ShieldSpec, ToolKind, ToolSpec, ToolTier, WornLook, content, shields};
 use crate::data::items::{self, Food, ItemInfo};
 use crate::game::attribute;
 use crate::nbt::{Compound, Tag};
@@ -56,6 +56,8 @@ pub struct Uses {
     pub kind: Kind,
     /// What the server knows about the item, for `ItemStack::info`.
     pub info: &'static ItemInfo,
+    /// How the arm moves for a blow with it, for one that says so.
+    swing: Option<(u8, u8)>,
     java: OnceLock<Vec<(u16, Vec<u8>)>>,
     /// Armour with a worn look of its own rather than a vanilla one: the look's name, which is
     /// the item's.
@@ -103,6 +105,22 @@ pub fn held(s: &crate::game::ItemStack) -> Option<Held> {
     }
 }
 
+/// How the arm moves for a blow with a stack, if it is a plugin's item that says so: the
+/// movement (`sim::arm::Motion`) and its ticks.
+pub fn swing(s: &crate::game::ItemStack) -> Option<(u8, u8)> {
+    content::get()?.of(s)?.uses.as_ref()?.swing
+}
+
+/// As the game counts it: 0 nothing, 1 from above, 2 straight ahead.
+fn motion(m: &ArmMotion) -> (u8, u8) {
+    let kind = match m.kind {
+        ArmMotionKind::Still => 0,
+        ArmMotionKind::Whack => 1,
+        ArmMotionKind::Stab => 2,
+    };
+    (kind, m.ticks)
+}
+
 /// What is wrong with an item's behaviour, if anything.
 pub fn problem(b: &ItemBehaviour) -> Option<String> {
     let bad = |v: f32, lo: f32, hi: f32| !v.is_finite() || v < lo || v > hi;
@@ -132,6 +150,8 @@ pub fn problem(b: &ItemBehaviour) -> Option<String> {
                 Some("its attack damage must be 0 to 2048".into())
             } else if t.attack_speed.is_some_and(|s| bad(s, 0.1, 20.0)) {
                 Some("its attack speed must be 0.1 to 20 hits a second".into())
+            } else if t.swing.is_some_and(|s| !(1..=100).contains(&s.ticks)) {
+                Some("a blow with it must take 1 to 100 ticks".into())
             } else {
                 None
             }
@@ -365,7 +385,11 @@ pub fn build(id: &str, it: &CustomItem, carrier: u16) -> Option<Uses> {
         ItemBehaviour::Armour(a) => (a.worn.is_some().then(|| id.to_string()), a.shades),
         _ => (None, true),
     };
-    Some(Uses { kind, info, java: OnceLock::new(), own_look, shades, acts_as, enchants_as })
+    let swing = match b {
+        ItemBehaviour::Tool(t) => t.swing.as_ref().map(motion),
+        _ => None,
+    };
+    Some(Uses { kind, swing, info, java: OnceLock::new(), own_look, shades, acts_as, enchants_as })
 }
 
 impl Uses {
@@ -373,7 +397,7 @@ impl Uses {
     /// when the first is sent: some name things of registries that data packs add to, and those
     /// are read after the plugins.
     pub fn java(&self) -> &[(u16, Vec<u8>)] {
-        self.java.get_or_init(|| java_components(self.kind, self.info, self.own_look.as_deref()))
+        self.java.get_or_init(|| java_components(self.kind, self.info, self.own_look.as_deref(), self.swing))
     }
 }
 
@@ -476,13 +500,30 @@ const GROUP_MAINHAND: i32 = 1;
 const GROUP_FEET: i32 = 4;
 
 /// `own_look`: the equipment asset of armour with a worn look of its own.
-fn java_components(kind: Kind, info: &ItemInfo, own_look: Option<&str>) -> Vec<(u16, Vec<u8>)> {
+fn java_components(
+    kind: Kind,
+    info: &ItemInfo,
+    own_look: Option<&str>,
+    swing: Option<(u8, u8)>,
+) -> Vec<(u16, Vec<u8>)> {
     let mut out = Vec::new();
     if info.enchantable > 0 {
         out.push((component("enchantable"), var_body(info.enchantable as i32)));
     }
     if let Some(b) = java_repairable(info.repairable) {
         out.push((component("repairable"), b));
+    }
+    if let Some((kind, ticks)) = swing {
+        let mut c = Compound::new();
+        c.insert(
+            "type",
+            Tag::String(["none", "whack", "stab"][kind as usize].into()),
+        );
+        c.insert("duration", Tag::Int(ticks as i32));
+        out.extend(
+            coded("attack_animation", &Tag::Compound(c))
+                .map(|b| (component("attack_animation"), b)),
+        );
     }
     match kind {
         Kind::Plain => {}
@@ -994,6 +1035,7 @@ mod tests {
             behaviour: b.clone(),
             repaired_by: None,
             enchanting: None,
+            in_hand: None,
         }
     }
 
@@ -1008,7 +1050,7 @@ mod tests {
         let carrier = items::item_id("recovery_compass").unwrap();
         let pick = made(
             "gems:thing",
-            &ItemBehaviour::Tool(ToolSpec { kind: ToolKind::Pickaxe, tier: ToolTier::Iron, durability: None, attack_damage: None, attack_speed: None }),
+            &ItemBehaviour::Tool(ToolSpec { kind: ToolKind::Pickaxe, tier: ToolTier::Iron, durability: None, attack_damage: None, attack_speed: None, swing: None }),
             carrier,
         )
         .unwrap();
@@ -1035,6 +1077,7 @@ mod tests {
                 durability: Some(9),
                 attack_damage: Some(7.0),
                 attack_speed: Some(2.0),
+                swing: None,
             }),
             carrier,
         )
@@ -1168,7 +1211,7 @@ mod tests {
         assert!(held(&|h| h.durability = Some(0)).is_some());
         assert!(held(&|h| h.stages = vec![HeldStage { after: 0, texture: b"no".to_vec() }]).unwrap().contains("PNG"));
         let tool = |d: Option<u16>, a: Option<f32>, s: Option<f32>| {
-            problem(&ItemBehaviour::Tool(ToolSpec { kind: ToolKind::Axe, tier: ToolTier::Wood, durability: d, attack_damage: a, attack_speed: s }))
+            problem(&ItemBehaviour::Tool(ToolSpec { kind: ToolKind::Axe, tier: ToolTier::Wood, durability: d, attack_damage: a, attack_speed: s, swing: None }))
         };
         assert!(tool(None, None, None).is_none());
         assert!(tool(Some(0), None, None).is_some());
@@ -1191,7 +1234,7 @@ mod tests {
         // Every tier and look has its vanilla item.
         for tier in [ToolTier::Wood, ToolTier::Stone, ToolTier::Copper, ToolTier::Iron, ToolTier::Gold, ToolTier::Diamond, ToolTier::Netherite] {
             for kind in [ToolKind::Pickaxe, ToolKind::Axe, ToolKind::Shovel, ToolKind::Hoe, ToolKind::Sword] {
-                let b = ItemBehaviour::Tool(ToolSpec { kind, tier, durability: None, attack_damage: None, attack_speed: None });
+                let b = ItemBehaviour::Tool(ToolSpec { kind, tier, durability: None, attack_damage: None, attack_speed: None, swing: None });
                 assert!(template(&b).is_some(), "{kind:?} {tier:?}");
             }
         }
@@ -1206,7 +1249,7 @@ mod tests {
     }
 
     fn tool(kind: ToolKind, tier: ToolTier) -> ItemBehaviour {
-        ItemBehaviour::Tool(ToolSpec { kind, tier, durability: None, attack_damage: None, attack_speed: None })
+        ItemBehaviour::Tool(ToolSpec { kind, tier, durability: None, attack_damage: None, attack_speed: None, swing: None })
     }
 
     /// Repairing, enchanting and turning blocks: a Java client is told what vanilla's own item

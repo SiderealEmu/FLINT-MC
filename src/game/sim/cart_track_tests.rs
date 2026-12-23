@@ -147,6 +147,9 @@ fn falling(t: &mut TestSim, kind: &str, y: f64, z: f64) -> (i32, i32) {
         r#"Health:40f,attributes:[{id:"minecraft:max_health",base:40d},{id:"minecraft:movement_speed",base:0d}],"#.to_string()
     };
     let id = t.summon_nbt(kind, [2.5, y, z], &nbt(&format!("{{{own}Passengers:[{COW}]}}"))).unwrap();
+    // (Dice that are the same every time: one tick in 900 a horse heals a point, also the one it
+    // lands in.)
+    t.mobs.list.get_mut(&id).unwrap().rng = crate::game::mob::Rng::seeded(z.to_bits());
     (id, t.mobs.list[&id].passengers[0])
 }
 

@@ -4,12 +4,17 @@
   "package": "io.github.siderealemu.flint.companion.mixin",
   "compatibilityLevel": "JAVA_21",
   "client": [
+    "AvatarRendererMixin",
+    "AvatarStateMixin",
     "BlockStateMixin",
     "ClientLevelMixin",
     "ConfigurationMixin",
+    "FirstPersonHandsMixin",
+    "HumanoidModelMixin",
     "ItemStackMixin",
     "MinecraftMixin",
-    "PayloadCodecMixin"
+    "PayloadCodecMixin",
+    "PlayPacketsMixin"
   ],
   "injectors": {
     "defaultRequire": 1

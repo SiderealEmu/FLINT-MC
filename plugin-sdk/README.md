@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.62.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.67.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 Flint's official plugins are in their own repository,
@@ -182,6 +182,10 @@ names (`minecraft:oak_stairs[facing=east]`, `minecraft:zombie`,
 Implement any of these `Plugin` methods. Leave out the ones you don't need: Flint stops
 sending an event that no plugin handles, so unused events cost nothing.
 
+A method you do write answers `Outcome::Allow` when one event is none of its business.
+`Outcome::Unhandled` is what the methods you leave out answer: Flint takes it as "never tell me
+of these again".
+
 | Method | When | Can cancel |
 | --- | --- | --- |
 | `on_login` | someone is about to join (name, UUID, edition, address) | `LoginOutcome::Deny(reason)` |
@@ -197,6 +201,14 @@ sending an event that no plugin handles, so unused events cost nothing.
 | `on_interact_entity` | a player right-clicks a mob or another entity | yes |
 | `on_move` | a player moved (every movement packet, so keep it quick) | yes (they are put back) |
 | `on_toggle_sneak` | a player starts or stops sneaking | |
+| `on_jump`, `on_toggle_sprint` | a player jumped; started or stopped sprinting | |
+| `on_toggle_flight` | a player who may fly takes off, or stops flying in the air. With `set_flight` anybody may, so a plugin that lets them and cancels the take-off hears of a second jump in the air | yes (they go on as they were) |
+| `on_toggle_glide` | a player starts to glide with an elytra, or has stopped | starting: yes |
+| `on_wear` | a player's armour or off hand is another item than before (`was`), whichever way it came to be | |
+| `on_item_break` | something a player held or wore is worn out and gone | |
+| `on_effect`, `on_effect_end` | a player is about to get an effect, or a stronger one than they have (`source` is the entity that gives it, if one does); one ran out or was taken away | getting one: yes |
+| `on_heal` | a player who is hurt is about to get health back (`HealCause`: food, a peaceful world, regeneration or a potion) | `HealOutcome::Cancel`, or another amount (`Change`) |
+| `on_experience` | a player is about to get the experience of an orb they picked up | `ExperienceOutcome::Cancel`, or another number (`Change`) |
 | `on_swap_hands` | a player presses the swap-hands key (handy for opening a menu) | yes |
 | `on_drop_item`, `on_pickup_item` | a player throws an item out, or walks over one | yes |
 | `on_consume` | a player finishes eating or drinking | yes |
@@ -208,6 +220,7 @@ sending an event that no plugin handles, so unused events cost nothing.
 | `on_hold_slot` | a player turned to another slot of the hotbar | |
 | `on_hunger` | a player is about to lose a point of food | yes |
 | `on_swing` | a player swung their arm at nothing: a click of the attack button with no block or entity in reach (`item` is what they hold; `Player::looking_at` finds what is further away) | |
+| `on_blow` | a player swung their arm at somebody or at nothing: whom it struck and how far the weapon had recharged | |
 | `on_level_change` | a player's experience level changed | |
 | `on_craft` | a player crafted something, at any table that makes things from a recipe (`item` with how many; `recipe` is its id) | |
 | `on_make` | a machine made something: a furnace, a smoker, a blast furnace or a campfire cooked, a brewing stand brewed, a crafter crafted (`used` and `made` are the items; once for each time) | |
@@ -228,6 +241,7 @@ sending an event that no plugin handles, so unused events cost nothing.
 | `on_weather_change` | the weather is about to turn: by itself, by a command, or after a night's sleep | yes (it stays as it is) |
 | `on_fish` | a player reels in a catch | `FishOutcome::Cancel` (an empty hook), or another item (`Replace`) |
 | `on_fish_wait` | a bobber starts to wait for a fish (`ticks`, with Lure counted) | another wait (`FishWaitOutcome::Change`) |
+| `on_launch` | a player or a mob shot or threw a projectile, which is on its way (change its speed or its data right there) | yes (it is gone) |
 | `on_projectile_hit` | an arrow, trident, snowball or other projectile hit a block or an entity (`ProjectileHit`) | |
 | `on_portal` | a player, mob or item is about to go through a portal (`to` is where it leads) | yes (it stays) |
 | `on_sign_change` | a player finished writing on a sign | yes, or other lines (`SignOutcome::Rewrite`) |
@@ -249,6 +263,8 @@ sending an event that no plugin handles, so unused events cost nothing.
 | `on_message` | another plugin published a message | |
 | `on_ask` | another plugin asks this one something and waits for the answer (see [asking another plugin](#asking-another-plugin)) | `Reply` is the answer |
 | `on_http_response`, `on_socket` | an answer to a web request, or news from a web socket (see [web requests](#web-requests)) | |
+| `on_offer_taken` | a player took an offer of the trade screen the plugin opened (see [trade screens](#trade-screens)) | |
+| `on_place_found` | the nearest structure or biome a plugin looked for (see [records, borders and finding places](#records-borders-and-finding-places)) | |
 
 Return `Outcome::Allow` to let it happen or `Outcome::Cancel` to stop it. When several
 plugins handle the same event, they are asked in file-name order and the first `Cancel`
@@ -363,6 +379,10 @@ own](#worlds-of-your-own)), and calls work in any of them.
   `set_list_order`, `set_name_tag`,
   `open_inventory`, `open_workstation`, `open_disposal`, and `known_players` and
   `get_away_player` for those who are not here: see "Looking after players" below.
+- **What the game counts, and where things are:** `statistic` and `set_statistic`,
+  `advancements`, `get_advancement`, `grant_advancement` and `revoke_advancement`,
+  `respawn_point`, `player_border` and `set_player_border`; `find_place`, `set_biome`, `light`,
+  `roll_loot`, `get_border` and `set_border`: see "Records, borders and finding places" below.
 - **Text:** `broadcast`, `send_message`, `send_action_bar`, `send_title`, and `reply` to
   answer whoever ran the current command (a player or the console). Text is a plain string
   with `§` color codes (`flint_plugin::color` has them), which both editions show.
@@ -372,7 +392,7 @@ own](#worlds-of-your-own)), and calls work in any of them.
 - **Scores and teams:** `set_objective`, `show_objective`, `set_score`, `add_score`,
   `scores`, `set_team`, `join_team`, `team_of` and the rest: see "Scores and teams" below.
 - **The screen:** `show_form` and `close_form`, `show_menu`, `set_menu_item` and
-  `close_menu`, `set_boss_bar` and `remove_boss_bar`, `set_sidebar` and `clear_sidebar`,
+  `close_menu`, `open_trades` and `set_trades`, `set_boss_bar` and `remove_boss_bar`, `set_sidebar` and `clear_sidebar`,
   `set_tab_list`, `show_toast`, `show_book`: see "Menus and the screen" below.
   `show_picture`, `new_map`, `draw_map`: see "Pictures and maps" below. `icon`
   gives the text that shows a picture of the plugin's own: see "Icons in text".
@@ -408,8 +428,11 @@ own](#worlds-of-your-own)), and calls work in any of them.
   move a mob with a shape of its own. `spawn_model`, `pose_model` and `spin_model` put models of
   your own into the world and turn them (see [models](#models-that-turn-and-spin)).
 - **Telling mobs what to do:** `walk_to`, `is_walking`, `stop_walking`, `look_at`,
-  `attack_target` and `set_attack_target`; `attribute` and `set_attribute` for the strengths
-  of mobs and players: see [mobs of your own](#mobs-of-your-own).
+  `swing_arm`, `attack_target` and `set_attack_target`; `attribute` and `set_attribute` for
+  the strengths of mobs and players: see [mobs of your own](#mobs-of-your-own).
+- **People who are no players:** `Npc::new("Otto").spawn(at)` puts somebody into the world
+  with a skin of your own or a player's, `Entity::npc` and `set_npc` read and change them:
+  see [people](#people-who-are-no-players).
 - **Riding:** `mount(entity, vehicle)` seats a player or mob on any entity that takes
   riders (a display or a model of your own too), `dismount` gets it off, `vehicle` and
   `passengers` say who rides what. `held_keys(player)` gives the movement keys a rider
@@ -454,8 +477,8 @@ own](#worlds-of-your-own)), and calls work in any of them.
 - **Lines:** `raycast(start, direction, distance, stops, ignore)` finds the first block or
   entity on a line, with the point where it meets it and the side of the block.
 - **World:** `time_of_day` and `set_time_of_day`, `game_time`, `get_weather` and
-  `set_weather`, `game_rule` and `set_game_rule`, `spawn_location`, `explode`,
-  `strike_lightning`, `play_sound`, `stop_sound`, `spawn_particle`.
+  `set_weather`, `game_rule` and `set_game_rule`, `spawn_location` and `set_spawn_location`,
+  `explode`, `strike_lightning`, `play_sound`, `stop_sound`, `spawn_particle`.
 - **Server:** `get_server_info` (versions, seed, view distance, player limit) and
   `plugins` (what else is loaded).
 - **Commands:** `register_command` (or the `Command` builder) adds a command to both
@@ -669,6 +692,97 @@ player.join_team("arena.red")?;
 - Bedrock knows no teams of its own: its players see the colours and the words around the
   names, and the rules hold for them too, but for who sees which name: there, a name is
   hidden from everybody or from nobody.
+
+### Records, borders and finding places
+
+**Statistics** are what the game counts for each player, as in Java's statistics screen. The
+kinds are `mined` (blocks), `crafted`, `used`, `broken`, `picked_up` and `dropped` (items),
+`killed` and `killed_by` (kinds of entity), and `custom` for the rest (`play_time`, `jump`,
+`walk_one_cm`, `deaths`...). **Advancements** are those of the game and of data packs:
+
+```rust
+let stone = p.statistic("mined", "minecraft:stone");
+let hours = p.statistic("custom", "play_time") / 72_000;
+p.set_statistic("custom", "jump", 0)?;
+for (kind, what, count) in server::statistics(p.id) { /* all that are not 0 */ }
+
+if !p.has_advancement("minecraft:story/mine_diamond") { /* ... */ }
+p.grant_advancement("mypack:welcome")?;                  // with its toast and its rewards
+p.grant_step("minecraft:adventure/adventuring_time", "minecraft:plains")?;
+for a in server::advancements() { /* a.id, a.title, a.parent, a.criteria */ }
+```
+
+An advancement of the plugin's own is a file (`data/<plugin>/advancement/welcome.json`): see
+[data pack files](#world-generation-and-other-data-pack-files). Bedrock players have no
+advancements screen: they get the message in the chat and the rewards.
+
+**Where players come back:** `p.set_respawn_point(Some(location))` works without a bed there, and
+`None` sends them to the world's spawn, which is `server::set_spawn_location(location)`.
+
+**Borders** are the world border of a dimension, or one that a single player has in its place:
+
+```rust
+Dimension::Overworld.set_border(Border::around(0.0, 0.0, 2000.0))?;                 // for all
+let ring = Border::around(x, z, 200.0).moving_to(20.0, 5 * 60 * 20).harm(1.0, 0.0); // 5 minutes
+p.set_border(Some(ring))?;                                                          // for p only
+p.set_border(None)?;
+```
+
+Bedrock's own game has no world border: Flint shows its players a wall that they cannot walk
+through either. A player's own border holds in the dimension they were in when they got it, is
+what they see, are stopped and harmed by, and cannot build past, and ends when they leave or the
+plugins stop. Mobs, arrows and blocks go by the dimension's.
+
+**Finding places:** the nearest structure or biome, or the nearest of a tag. This can take
+seconds, so it goes on in the background, and the answer comes later:
+
+```rust
+self.search = p.block_pos().find_structure("#minecraft:village")?;
+
+fn on_place_found(&mut self, request: u32, found: Option<FoundPlace>) -> Outcome {
+    // found.id: "minecraft:village_plains"; found.pos (a structure's y says nothing)
+    Outcome::Allow
+}
+```
+
+A search asks what the world generator would build, so it finds land nobody has been to, as
+`/locate` does. A plugin can have four under way.
+
+**The land:** `server::set_biome(from, to, "minecraft:cherry_grove")` changes the biome of a box
+of blocks (its colours and weather, and which mobs come), `pos.light()` says how light it is from
+torches, from the sky, and as a mob feels it now, and `server::roll_loot(table, location, who,
+luck)` gives what a chest, a mob or a data pack's own table would hold.
+
+The [`scout`](examples/scout/src/lib.rs) example has a command for each of these.
+
+### Templates, trees and structures
+
+A template is a piece of land to put down as often as one likes. The server has the game's own
+(every house of every village), those among a plugin's
+[data pack files](#world-generation-and-other-data-pack-files), and those saved in the world with
+a structure block or by a plugin:
+
+```rust
+template::save("stall", corner, corner.offset(4, 3, 4), true)?; // true: with who lives in it
+template::place("market:stall", at, TemplatePlacing::turned(TemplateTurn::Right))?;
+template::place("market:stall", at, TemplatePlacing::default().integrity(0.4))?; // a ruin
+template::show(&player, "market:stall", at, TemplatePlacing::default())?; // only they see it
+```
+
+- `at` is where the corner with the smallest x, y and z goes. A turned template lies round that
+  corner, as with `/place template`, so a quarter to the right reaches to the west of it.
+  `template::blocks` says what would go where: look there first if something is in the way.
+- A template of a plugin's own is called `<plugin>:<name>`, is at most 48 blocks a side, stays
+  with the world, and is there for structure blocks and `/place template` too.
+  `template::remove(name)` throws it away. `template::ids` and `template::size` are about all of
+  them.
+- `pos.place_feature("minecraft:cherry")` lets a tree, a flower patch or a lump of ore grow at a
+  block, `pos.place_structure("minecraft:igloo")` builds a whole structure in its chunk, and
+  `pos.bone_meal()` helps what grows there.
+- All of it needs loaded chunks, and happens at once: a large structure takes the server a
+  moment, in which nothing else happens.
+
+The [`market`](examples/market/src/lib.rs) example saves a stall, shows it and builds it.
 
 ### Looking after players
 
@@ -945,6 +1059,30 @@ Good to know:
   packs see it in that item's tags (`#minecraft:axes`). It is still an item of its own: no
   vanilla recipe takes it in that one's place.
 - Checked with scripted clients of both editions; not yet seen in a real game.
+
+### Larger in the hand
+
+An item may lie in the hand larger than the game's own do, with another picture than in a slot, and
+its blows may take another time or go straight ahead:
+
+```rust
+CustomItem::new("claymore", "Claymore", include_bytes!("claymore.png"))
+    .tool(
+        ToolSpec::new(ToolKind::Sword, ToolTier::Iron)
+            .attack_damage(10.0)
+            .attack_speed(1.0)
+            .swing(ArmMotionKind::Whack, 10), // ticks; `Stab` goes straight ahead
+    )
+    .texture_in_hand(include_bytes!("claymore_hand.png")) // or the one it has in a slot
+    .size_in_hand(1.8) // next to one of the game's swords
+    .grip(0.15) // where the hand holds it, from the lower left corner to the upper right one
+    .lean(0.0) // how far it leans forward: a lance at 80 points where the arm does
+```
+
+The picture goes from the lower left (the grip) to the upper right, as the game's swords do. A bow
+or crossbow is held as the game's are; Bedrock players see it there in its plain size. Bedrock also
+has one blow for everything, so `swing` is for Java. How a blow really looks is up to
+[animations](#animations-for-players).
 
 ### Enchanting and repairing
 
@@ -2101,6 +2239,16 @@ Content::new()
     .land(LandAddition::ore("ruby_ore").replaces("#minecraft:stone_ore_replaceables", "gems:ruby_ore").size(6).veins(4.0).heights_around_middle(-32, 48))
     // The same ore in the Nether, at every height alike.
     .land(LandAddition::ore("nether_ruby_ore").replaces("minecraft:netherrack", "gems:ruby_ore").dimension(Dimension::Nether).size(9).veins(6.0).heights(10, 117))
+    // Now and then a lump of layered stone with ruby in it, 20 blocks across.
+    .land(
+        LandAddition::layers("ruby_beds")
+            .size(20)
+            .veins(0.05)
+            .heights(-20, 50)
+            .bed(OreBed::new(1, 3).weight(3).block("minecraft:calcite"))
+            .bed(OreBed::new(1, 2).weight(2).stone())
+            .bed(OreBed::new(1, 1).block("gems:ruby_ore").block("minecraft:diorite")),
+    )
     // Pillars on the End's outer islands, written as a data pack writes them.
     .land(LandAddition::surface("ruby_pillar", include_str!("../assets/ruby_pillar.json")).dimension(Dimension::TheEnd).biomes(&["minecraft:end_highlands"]))
 ```
@@ -2113,6 +2261,15 @@ Content::new()
   gets, up to 256; `0.25` is one in every four chunks. `heights(lowest, highest)` makes
   every height as likely, `heights_around_middle` puts most in the middle, as iron has it.
   `hidden(0.5)` leaves out half of the ore that would show in the walls of caves.
+- **Stone in layers** (`LandAddition::layers`) comes in lumps: beds of several stones, one on
+  another, level, at a slant or on end. Which bed comes next is chance (`weight`), but the same
+  never lies on itself. `OreBed::new(thinnest, thickest)` says how thick one is, in blocks, and
+  `block` what is in it: with several, each place gets one of them, so
+  `.block(ore).block(stone).block(stone)` has ore in a third. `stone()` leaves the stone as it
+  is, and `ore(block, &[(kind of stone, other block)])` has another look in deepslate, say. The
+  lumps go into the overworld's stone and deepslate, or into what `within` names. `size` is how
+  far one goes from end to end (4 to 32 blocks), `veins` how many a chunk gets (up to 16, and
+  0.05 is one in twenty chunks: they are big).
 - **Anything else** a data pack can describe goes in as JSON: a placed feature with its
   `feature` and its `placement`, as in the
   [data pack format](https://minecraft.wiki/w/Placed_feature), with plugin blocks by their
@@ -2129,7 +2286,7 @@ Content::new()
   their settings turn features on.
 - An addition that breaks a rule, or names a block, biome or feature there is none of, is
   left out with a warning in the log.
-- Checked with unit tests and with a scripted Java client that finds the ore in the Nether;
+- Checked with unit tests, and the ore in the Nether with a scripted Java client;
   not yet in a real game.
 
 ### World generation and other data pack files
@@ -2473,6 +2630,79 @@ server::set_attack_target(id, Some(intruder.id))?;
 - `attribute` and `set_attribute` read and change strengths of players and mobs
   (`"minecraft:scale"`, `"minecraft:attack_damage"`). The world keeps them.
 
+### People who are no players
+
+A shopkeeper, a guide, a guard at the gate: `Npc` is a person who looks like a player on both
+editions and is none.
+
+```rust
+Content::new().skin("keeper", include_bytes!("../assets/keeper.png"), false) // a player's skin
+
+let otto = Npc::new("§6Otto")
+    .described("§7Click to trade")             // a line under the name
+    .skin(NpcSkin::Custom("keeper".into()))    // or Player("Notch"), Textures(..), Default
+    .watching(8.0)                             // looks at the nearest player in 8 blocks
+    .movable()                                 // can walk, fall and be pushed
+    .spawn(at)?;                               // `at` says where they look as well
+server::set_equipment(otto.id, EquipmentSlot::MainHand, Some(&coin), None)?;
+otto.walk_to(player.location, 1.0)?;           // at 1.0 as fast as a player walks
+otto.swing_arm(Hand::MainHand)?;
+```
+
+- Without `movable` and `vulnerable` nothing moves them and nobody hurts them but players in
+  creative mode. `posed` has them crouch, sleep, swim or glide; for one who sits, `mount` them
+  on something, such as a display.
+- A click on them is `on_interact_entity` and a blow `on_blow`, for both hands and also when
+  nothing can hurt them. To know them again, look at what they are like (`entity.npc()`), or
+  keep their UUID.
+- `NpcSkin::Player` is the skin that player wears now. The games ask Mojang for it, so it can
+  take a moment to appear, and a player who is not found leaves one of the game's own skins.
+  Your own skins come with the resource pack on Java; Bedrock players are sent them.
+- In the game they are mannequins (`minecraft:mannequin`): `/kill` and `/data` know them, and
+  the world keeps them, also when your plugin is gone. With `server::set_saved(id, false)`
+  they go when the server stops, for plugins that put them back themselves.
+- `entity.set_npc(&npc)` changes them where they stand. Start from `entity.npc()`.
+
+The [`market`](examples/market/src/lib.rs) example has somebody who sells its things.
+
+### Animations for players
+
+A plugin can move the bodies of players too: a slash from below, a roll, a bow before the king. Draw
+the animations in Blockbench (*Bedrock Entity*, with the bones `root`, `waist`, `head`, `rightArm`,
+`leftArm`, `rightLeg` and `leftLeg`), hand over the exported file, and play them by the last word of
+their names:
+
+```rust
+// In content():
+Content::new().player_animations(
+    include_str!("moves.animation.json"),
+    // What a Java game without the companion mod shows in place of them.
+    &[("slash", PlainMove::Whack), ("roll", PlainMove::Spin)],
+)
+
+// Later:
+player.play("slash")?;
+```
+
+A bone the animation has stands as it says, whatever else the player does; the others go on walking,
+sneaking or holding a shield. The head goes on looking where the player looks, turned by that much
+more. An animation fades in and out by itself, and the next one takes over from where the last one
+is, so blows of a combo flow into each other. (It takes 0.15 seconds to fade out: have a whole turn
+of the body done by then, or it turns back.) One that loops, or stays at its end, goes on until
+`Player::stop_playing`.
+
+- **Bedrock** players see it on others and on themselves from outside. Through their own eyes they
+  see the game's own blow.
+- **Java** players with the [companion mod](../companion/README.md) see the same, and through their own
+  eyes what the bone `view` does: their hand and the item in it.
+- **Java** players without it see the movement named for it, if any: a blow (`Whack`), a thrust
+  (`Stab`), or a body that lies flat and spins (`Spin`; on others only, since the game would make
+  their own player small).
+
+Only looks change: the player's box, reach and speed stay. `on_blow` says when a player strikes, at
+somebody or at nothing, and how far the weapon had recharged. The
+[`duel`](examples/duel/src/lib.rs) example has a greatsword with three blows that follow each other.
+
 ### Menus and the screen
 
 A plugin says what it wants on a player's screen, never how. Flint shows it with what
@@ -2620,6 +2850,40 @@ fn on_menu_take(&mut self, player: Player, menu: u32, slot: u32, item: ItemStack
   `stash::remove(name)` and `stash::names()` reach stashes without a menu: hand out a
   reward to somebody who is not there, empty a vault. Whoever looks at it sees it change.
 - Bedrock's bigger chest screens (see above) take nothing in the rows the menu does not have.
+
+#### Trade screens
+
+The screen villagers trade on, with offers of the plugin's own. The game does the trading: it
+takes the payment, hands over the goods, and crosses out what is sold out.
+
+```rust
+let offers = [
+    TradeOffer::new(ItemStack::new("minecraft:emerald", 1), ItemStack::new("market:coin", 4)),
+    TradeOffer::new(ItemStack::new("market:coin", 12), sword).and(ItemStack::new("minecraft:stick", 1)).times(2).experience(),
+];
+let menu = player.open_trades("The Market", &offers)?;
+
+fn on_offer_taken(&mut self, player: Player, menu: u32, offer: u32) -> Outcome {
+    // They have paid and have what they bought; `offer` is its place in the list.
+    Outcome::Allow
+}
+```
+
+- Costs and goods can be plugins' items. An item with a name, enchantments or components as a
+  cost takes only items that have the same.
+- An offer without `.times(n)` never runs out. `uses` says how often it was taken: the screen
+  counts for itself, so a plugin that has two swords for everybody counts in `on_offer_taken`
+  and gives the others who look at the screen the new list with `player.set_trades(&offers)`.
+- `on_menu_close` says when the screen is gone, and `player.close_menu()` closes it. A payment
+  that was left lying goes back to the player.
+- **Villagers:** `entity.trades()` is what a villager or a wandering trader sells, and
+  `entity.set_trades(&trades)` changes it: add an offer, take one away, set `uses` to 0. They keep
+  them until they take up another profession, and with each new level a villager learns the offers
+  of that level too. `.villager(experience, price_multiplier)` says what they learn from a trade
+  and how much its price moves. What players buy from them comes as `on_trade`.
+- Bedrock's trade screen needs somebody to trade with, so a Bedrock player is sent a villager too
+  small to see, three blocks below them, while a plugin's trade screen is open. That is what the
+  Geyser proxy does too; Flint's tests check what is sent, not yet a real Bedrock client.
 
 A toast is a short notice that slides in at the top of the screen and leaves by
 itself; a book is pages of text to read:
@@ -2990,6 +3254,13 @@ The [`examples/`](examples) folder shows all of this.
   `/wild <seed>`, a world like the overworld with another seed.
 - [`hunt`](examples/hunt/src/lib.rs) hides gold that only the player who typed `/hunt` sees,
   under words that only they can read.
+- [`scout`](examples/scout/src/lib.rs) is for explorers: the way to the nearest village, a record
+  of what one has done, a camp to come back to, and a border that closes in on one player only.
+- [`duel`](examples/duel/src/lib.rs) has a greatsword that lies larger in the hand than the game's
+  swords do, three blows of its own that follow each other, and a bow to greet the other.
+- [`market`](examples/market/src/lib.rs) sells on the game's own trade screen for coins of its
+  own, has villagers take them too, puts somebody there who sells, and puts up stalls from a
+  template.
 - [`bridge`](examples/bridge/src/lib.rs) links the chat with another service through a web
   socket, and opens the line again when it breaks off.
 - [`flood`](examples/flood/src/lib.rs) raises the sea of new land to y 100: the smallest
@@ -3038,6 +3309,8 @@ database_max_mb = 256  # how big each plugin's database may grow
 - A plugin that panics, runs out of memory or runs longer than `timeout_ms` in one event is
   stopped and disabled. Its commands disappear, the error is logged, and the server and
   other plugins carry on. `/plugins reload` starts it again.
+  What the server does for it in between (a command, a structure to build, another plugin's
+  answer) is not held against it, up to 20 times `timeout_ms`.
 - Plugins see only their own data folder and their own database. They have no network
   access beyond the web requests and the web site the owner allows them, no environment variables and no
   other files.

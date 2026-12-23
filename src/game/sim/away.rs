@@ -9,7 +9,6 @@ use super::plugins::{api_loc, api_mode, api_stack, game_dim, slot_stack};
 use super::*;
 use crate::nbt::{Compound, Tag};
 use crate::plugin as pl;
-use crate::world::dim::Dim;
 use std::collections::BTreeMap;
 use std::time::SystemTime;
 

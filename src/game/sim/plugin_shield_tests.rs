@@ -22,6 +22,7 @@ fn shield(name: &str, spec: ShieldSpec) -> (String, pl::CustomItem) {
         behaviour: ItemBehaviour::Shield(ShieldSpec { texture: png(64, [200, 30, 60, 255]), ..spec }),
         repaired_by: None,
         enchanting: None,
+        in_hand: None,
     };
     ("gems".to_string(), item)
 }
