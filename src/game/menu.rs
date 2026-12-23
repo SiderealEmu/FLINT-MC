@@ -1654,7 +1654,8 @@ impl View<'_> {
             for a in grid {
                 let s = std::mem::take(match a {
                     At::Inv(i) => {
-                        self.inv.dirty |= 1 << i;
+                        // (An empty slot has nothing to tell.)
+                        self.inv.dirty |= u64::from(!self.inv.slots[i].is_empty()) << i;
                         &mut self.inv.slots[i]
                     }
                     At::Own(o) => &mut self.menu.own[o],

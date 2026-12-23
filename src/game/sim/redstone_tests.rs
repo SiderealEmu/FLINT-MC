@@ -725,6 +725,12 @@ fn daylight_detector_follows_the_sun() {
     s.set_block_flags([0, -60, 0], inv, fl::CLIENTS);
     s.daylight_update(inv, [0, -60, 0]);
     assert_eq!(s.prop([0, -60, 0], "power"), "11");
+    // Where there is no sky it has no turn of its own.
+    s.enter(Dim::Nether);
+    s.set_block_flags([0, 70, 0], st("daylight_detector", &[("inverted", "true")]), fl::CLIENTS);
+    s.worlds.overworld.set_game_time(20);
+    s.tick_daylight_detector([0, 70, 0]);
+    assert_eq!(s.prop([0, 70, 0], "power"), "0");
 }
 
 impl Sim {

@@ -630,3 +630,21 @@ fn a_frozen_game_goes_on_for_who_rides() {
     }
     assert!(!t.entities.contains_key(&tnt));
 }
+
+/// `firstTick` is saved as `HasTicked`, which a summoned cart lacks: it counts as having ticked
+/// before, and splashes where one that is put down keeps quiet.
+#[test]
+fn a_summoned_cart_splashes_in_water() {
+    let mut t = world("cart-splash");
+    let (_p, mut rx) = super::environment_tests::join(&mut t, [2.5, -60.0, 6.5]);
+    t.set_block_flags([4, GROUND as i32, 4], st("water", &[]), 3);
+    for (says, heard) in [("{}", 1), ("{NoGravity:1b}", 1), ("{HasTicked:1b}", 0)] {
+        super::interact_tests::drain(&mut rx);
+        t.summon_nbt("minecart", [4.5, GROUND, 4.5], &nbt(says)).unwrap();
+        step(&mut t, 3);
+        let evs = super::interact_tests::drain(&mut rx);
+        let splashes = evs.iter().filter(|e| matches!(&***e, Event::MobSound { java: "entity.generic.splash", .. })).count();
+        assert_eq!(splashes, heard, "{says}");
+        t.console_command("kill @e[type=minecart]", false);
+    }
+}

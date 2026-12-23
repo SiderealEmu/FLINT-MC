@@ -1864,8 +1864,14 @@ identity, so a login naming a player who is already on the console is taken as a
   random beacons or conduits at once on both servers, breaks and mends them while the game is
   frozen and stepped, and compares levels, effects, sounds and what clients are told. `CASES=3/2`
   plays one of them again, `ONLY=conduit` only that kind.
+- **Spawners and vaults.** [`tools/parity/spawner_fuzz.py`](../tools/parity/spawner_fuzz.py) does the
+  same with mob spawners, trial spawners and vaults: random settings, players who come, go, drink
+  Bad Omen and turn keys. `ONLY=spawner`, `trial` or `vault` plays only that kind.
 - **Maps.** [`tools/parity/map_fuzz.py`](../tools/parity/map_fuzz.py) gives two players the same map over
   random land on both servers and compares every dot and marker each of them is shown.
+- **The Nether and the End.** [`tools/parity/odd_dims.py`](../tools/parity/odd_dims.py) gives a world two
+  flat dimensions with their rules. With `DIM=fuzz:nether` or `DIM=fuzz:end` most of these random
+  tests play there.
 - **What clients ask for.** [`tools/parity/ask_sweep.py`](../tools/parity/ask_sweep.py) sends what
   the game sends from its own menus and debug keys, as an operator and as nobody: another game
   mode, difficulty or game rules, the data of every kind of mob and block entity, what a

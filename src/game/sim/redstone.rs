@@ -2074,9 +2074,10 @@ impl Sim {
         }
     }
 
-    /// The daylight detector's block entity tick: once a second.
+    /// The daylight detector's block entity tick: once a second, where there is a sky (in the
+    /// Nether only a click changes one).
     pub(super) fn tick_daylight_detector(&mut self, p: P) {
-        if self.game_time() % 20 == 0 {
+        if self.game_time() % 20 == 0 && self.dim().has_skylight() {
             let state = self.bs(p);
             if kind::of(state) == Kind::DaylightDetector {
                 self.daylight_update(state, p);

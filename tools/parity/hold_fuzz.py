@@ -201,6 +201,8 @@ class Side:
             x, y, z = place(k)
             r(f'forceload add {x - 16} {z - 16} {x + 16} {z + 16}')
             r(f'gamemode spectator W{k}')
+            r(f'xp set W{k} 0 points')
+            r(f'xp set W{k} 0 levels')
             r(f'execute in {os.environ.get("DIM", "overworld")} run tp W{k} {x + 0.5} {y} {z - 3.5} 0 0')
         self.pump(1.5)
 
@@ -245,10 +247,15 @@ class Side:
             r(f'gamemode survival H{k}')
         self.pump(0.2)
         for k in on: self.bots[k].dead = False
+        # (With empty bags and no experience: something may be left of a run that was broken off.)
+        for k in on: r(f'clear H{k}')
+        r('gamerule keep_inventory false')
         for k in on: r(f'kill H{k}')
         self.until(lambda: all(self.bots[k].dead for k in on), 'somebody would not die')
         for k in on: self.bots[k].again()
         self.until(lambda: all('20.0f' in r(f'data get entity H{k} Health') for k in on), 'nobody came back')
+        r('gamerule keep_inventory true')
+        r('kill @e[type=experience_orb]')
         for b in self.bots + self.ears: b.log.clear(); b.at = 0; b.told = []
         for k in on: self.bots[k].held = 0; self.bots[k].send(54, struct.pack('>h', 0))
         r('scoreboard players set t h 0')
