@@ -150,7 +150,8 @@ impl Sim {
         let ids: Vec<i32> = self
             .players
             .values()
-            .filter(|p| !p.dead)
+            // (`getEntitiesOfClass` leaves spectators out.)
+            .filter(|p| !p.dead && p.gamemode != 3)
             .filter(|p| {
                 let b = [p.snap.pos.x.floor() as i64, p.snap.pos.y.floor() as i64, p.snap.pos.z.floor() as i64];
                 let d: i64 = (0..3).map(|a| (b[a] - pos[a] as i64).pow(2)).sum();

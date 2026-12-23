@@ -61,6 +61,8 @@ enum Stop {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Who {
     All,
+    /// While the game is frozen: only what carries a player goes on (`isEntityFrozen`).
+    Carrying,
     /// (Tests tick them apart.)
     #[cfg(test)]
     Lights,
@@ -108,6 +110,7 @@ impl Sim {
         let world = self.world.clone();
         let (lights, mobs) = match who {
             Who::All => (true, true),
+            Who::Carrying => (false, true),
             #[cfg(test)]
             Who::Lights => (true, false),
             #[cfg(test)]
@@ -134,6 +137,17 @@ impl Sim {
         debug_assert!(outer.is_none());
         let (mut last, mut next) = (i32::MIN, 0);
         loop {
+            if who == Who::Carrying {
+                let mut mounts: Vec<i32> = self.players.values().filter_map(|p| p.vehicle).map(|v| self.root_vehicle(v)).collect();
+                mounts.sort_unstable();
+                mounts.dedup();
+                for id in mounts {
+                    if self.mobs.list.get(&id).is_some_and(|m| !m.removed && t.awake.at(&self.cmd.forced, &t.region, m.pos)) {
+                        self.turn_of(id, &mut t);
+                    }
+                }
+                break;
+            }
             let light = lights.get(next).copied();
             let upto = light.map_or(newest, |l| newest.min(l));
             #[cfg(test)]
@@ -167,8 +181,10 @@ impl Sim {
         }
         if mobs {
             self.riders_over();
-            let n = self.mobs.list.len();
-            self.mobs.luck.took(began.elapsed(), n);
+            if who != Who::Carrying {
+                let n = self.mobs.list.len();
+                self.mobs.luck.took(began.elapsed(), n);
+            }
         }
         self.settle_shoves();
         t.region.forget();

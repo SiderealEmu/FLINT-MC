@@ -600,3 +600,22 @@ fn carts_in_the_way_of_boats_and_carts() {
     assert!(s.mobs.list.contains_key(&cart));
     assert_eq!(((pos(&s, boat)[1] - GROUND) * 1000.0).round(), 700.0);
 }
+
+/// `TickRateManager.isEntityFrozen`: `/tick freeze` stops everything but players and what
+/// carries them.
+#[test]
+fn a_frozen_game_goes_on_for_who_rides() {
+    let mut t = world("cart-frozen");
+    rails(&mut t, 1..=15, -60, 4, "rail", EW);
+    rails(&mut t, 1..=15, -60, 8, "rail", EW);
+    let ridden = cart(&mut t, "minecart", [2.5, GROUND, 4.5], 0.3, "");
+    let empty = cart(&mut t, "minecart", [2.5, GROUND, 8.5], 0.3, "");
+    let (p, _rx) = super::environment_tests::join(&mut t, [2.5, -60.0, 6.5]);
+    assert!(t.start_riding(p, ridden, true));
+    for _ in 0..10 {
+        t.tick += 1;
+        t.tick_frozen_entities();
+    }
+    assert!(pos(&t, ridden)[0] > 4.0, "{:?}", pos(&t, ridden));
+    assert_eq!(pos(&t, empty)[0], 2.5);
+}
