@@ -582,7 +582,7 @@ fn strafe_tick(m: &mut Mob, cx: &mut Cx) {
             let dt = dot(dir, aim) as f32;
             let angle = (dt as f64).acos() as f32 * 180.0 / std::f32::consts::PI + 0.5;
             if dr(m).strafe_charge >= 5 && (0.0..10.0).contains(&angle) {
-                let view = view_vector(m.pitch, m.yaw);
+                let view = view_vector(m.pitch, m.head_yaw);
                 let head = dr(m).parts[part::HEAD];
                 let start = [head[0] - view[0], head[1] + 0.5 + 0.5, head[2] - view[2]];
                 let ty_mid = (tbb.min[1] + tbb.max[1]) / 2.0;
@@ -822,17 +822,17 @@ fn view_vector(pitch: f32, yaw: f32) -> [f64; 3] {
     [(ys * xc) as f64, (-xs) as f64, (yc * xc) as f64]
 }
 
-/// `getHeadLookVector`.
+/// `getHeadLookVector`: where the head looks (`yHeadRot`), which lags behind when the body turns.
 pub fn head_look_vector(m: &Mob, cx: &Cx) -> [f64; 3] {
     match dr(m).phase {
         Phase::Landing | Phase::Takeoff => {
             let egg = podium(cx, HM_MOTION_BLOCKING_NO_LEAVES);
             let dist = ((dist_to_center_sqr(egg, m.pos)).sqrt() as f32 / 4.0).max(1.0);
             let y_offset = 6.0 / dist;
-            view_vector(-y_offset * 1.5 * 5.0, m.yaw)
+            view_vector(-y_offset * 1.5 * 5.0, m.head_yaw)
         }
-        p if p.sitting() => view_vector(-45.0, m.yaw),
-        _ => view_vector(m.pitch, m.yaw),
+        p if p.sitting() => view_vector(-45.0, m.head_yaw),
+        _ => view_vector(m.pitch, m.head_yaw),
     }
 }
 
