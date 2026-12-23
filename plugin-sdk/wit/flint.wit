@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.80.0;
+package flint:plugin@0.81.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -109,6 +109,66 @@ interface types {
         /// What a data pack's `dimension/<id>.json` says as its `generator`, as JSON. It can
         /// name noise settings and biomes of data packs, this plugin's own too.
         generator(string),
+        /// Land this plugin makes itself: it is asked for each chunk with `make-chunk`.
+        %own(own-land),
+    }
+
+    /// Land of a plugin's own (`world-ground`).
+    record own-land {
+        /// Tells `make-chunk` which of the plugin's lands is wanted: a name, or all it has to
+        /// know (as JSON, say). It is saved with the world; up to 4096 bytes.
+        land: string,
+        /// The biomes there are in it. The first is everywhere that `make-chunk` names none.
+        /// None at all: `minecraft:plains`.
+        biomes: list<string>,
+        /// Trees, flowers, ores and whatever else is in those biomes grows and lies in it, as
+        /// in the game's own land.
+        features: bool,
+    }
+
+    /// A chunk that is to be made (`make-chunk`).
+    record wanted-chunk {
+        /// The id of the world it is for: `mazes:hedge`.
+        %world: string,
+        /// Which land (`own-land`).
+        land: string,
+        /// The world's seed.
+        seed: s64,
+        /// Which chunk: its blocks begin at 16 times this.
+        x: s32,
+        z: s32,
+        /// The lowest y there is in that world, and how many blocks there are from there up.
+        min-y: s32,
+        height: u32,
+    }
+
+    /// A chunk a plugin made.
+    record made-chunk {
+        /// The block states in it, as `set-block` takes them.
+        palette: list<string>,
+        /// The place in `palette` of every block, by `x + z * 16 + (y - min-y) * 256` with x and
+        /// z from 0 to 15. It may end early: all that is missing is air.
+        blocks: list<u16>,
+        /// What is in some of the blocks, or written on them: the place in `blocks`, and the
+        /// block's data as `/data` shows it (`{LootTable: "minecraft:chests/simple_dungeon"}`).
+        contents: list<tuple<u32, string>>,
+        /// The biomes, as places in the land's `biomes`. None: the first is everywhere. 16: one for
+        /// each four by four columns, by `x / 4 + z / 4 * 4`. Or 16 for each four layers of the
+        /// world, from the lowest up.
+        biomes: list<u8>,
+        /// The ground that belongs to the biome is put on what is `minecraft:stone` (in a world
+        /// of the Nether's type `netherrack`): grass and earth, sand, snow, deepslate and bedrock
+        /// far below. All other blocks stay as they are.
+        dressed: bool,
+    }
+
+    /// What becomes of a chunk a plugin is asked for (`make-chunk`).
+    variant chunk-outcome {
+        /// The plugin makes no land.
+        unhandled,
+        made(made-chunk),
+        /// Why there is none. The chunk is empty for now, and asked for again another time.
+        failed(string),
     }
 
     /// A layer of a flat world.
@@ -4570,7 +4630,7 @@ interface server {
 /// Events the server tells a plugin about. Each returns an `outcome`; events that can be
 /// cancelled say so.
 interface events {
-    use types.{job-end, enchant-offer, enchant-outcome, machine-outcome, amount-outcome, made, made-outcome, slot-change, data-holder, blow, hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, drops, drops-outcome, player-drops, player-drops-outcome, heal-cause, heal-outcome, experience-outcome, effect, equipment-slot, form-response, menu-click, http-response, socket-event, found-place, announcement, teleport-cause, weather, structure-click, reply};
+    use types.{wanted-chunk, chunk-outcome, job-end, enchant-offer, enchant-outcome, machine-outcome, amount-outcome, made, made-outcome, slot-change, data-holder, blow, hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, drops, drops-outcome, player-drops, player-drops-outcome, heal-cause, heal-outcome, experience-outcome, effect, equipment-slot, form-response, menu-click, http-response, socket-event, found-place, announcement, teleport-cause, weather, structure-click, reply};
 
     // ----- players coming and going -----
 
@@ -5002,6 +5062,19 @@ interface events {
     on-job-done: func(job: u32, name: string, end: result<list<u8>, string>) -> outcome;
     /// A job says how far it is (`job-progress`). All of it comes before `on-job-done`, in order.
     on-job-progress: func(job: u32, name: string, data: list<u8>) -> outcome;
+
+    // ----- land -----
+
+    /// Make a chunk of a world whose land is this plugin's (`world-ground`'s `own`). This is not
+    /// the plugin that was enabled but one of several fresh copies of it, on other cores, which are
+    /// asked for one chunk after another in any order. So a chunk has to come from what `chunk` says
+    /// alone, and be the same whenever it is made; a copy may keep in memory what it needs for all
+    /// of them. There is no game to ask or to change anything in, as in a job.
+    ///
+    /// Chunks are made once and saved. One that fails, or takes longer than ten seconds, is empty
+    /// for now and not saved, and made after all another time. After 16 failures in a row the
+    /// plugin is not asked again until it is loaded anew.
+    make-chunk: func(chunk: wanted-chunk) -> chunk-outcome;
 }
 
 /// What every Flint plugin is.

@@ -774,6 +774,10 @@ impl Terrain {
                 log::info!("{title}: every block state (the debug world)");
                 t.pipeline = Some(pipeline::Pipeline::for_dim(worldgen::terrain::Generator::debug(seed, d.min_y(), d.height())?, threads, false, d));
             }
+            Some(dimgen::Terrain::Own(plan)) => {
+                log::info!("{title}: made by the plugin {}, seed {seed}, {threads} generator thread(s)", plan.plugin);
+                t.pipeline = Some(pipeline::Pipeline::for_dim(plan.generator(seed, d)?, threads, false, d));
+            }
             Some(dimgen::Terrain::Flat(f)) => t.flat = Some(f),
             // A world from before Flint saved its settings is a default superflat one.
             None if main => t.flat = Some(flat::FlatSettings::default_preset()),
@@ -2235,6 +2239,9 @@ impl World {
             return;
         }
         let chunk = l.chunk.glance();
+        if chunk.extra.get(pipeline::MISSING).is_some() {
+            return;
+        }
         let mut buf = Vec::with_capacity(16 * 1024);
         let mut c = chunk.to_nbt(pos.x, pos.z);
         c.insert("InhabitedTime", Tag::Long(l.inhabited.load(Ordering::Relaxed) as i64));

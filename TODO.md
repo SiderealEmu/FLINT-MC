@@ -708,6 +708,9 @@ side ([guide](plugin-sdk/README.md)).
   make (API 0.60)
 - [x] Jobs: long work of plugins (maps, searches, counting) runs on other cores while the game goes
   on, and can read the world there (API 0.80). Tested with scripted clients.
+- [x] Worlds whose land a plugin makes itself, chunk by chunk on other cores, with the game's
+  ground, trees and ores on it if wanted (API 0.81). Tested with scripted clients.
+- [ ] Structures and caves in the land that plugins make themselves
 - [ ] Raw TCP connections for plugins, and ports they listen on
 - [x] What a server's staff needs, per player: flying in any mode and its speed, hiding
   players (also from everyone without a permission), other players' inventories and ender

@@ -31,6 +31,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+/// Marks a chunk that nobody made, and since when (`worldgen::own`): it is never saved.
+pub const MISSING: &str = "flint:missing";
+
 /// How often a busy pipeline looks for requests to call off (`Pipeline::tidy`).
 const TIDY_EVERY: Duration = Duration::from_secs(1);
 
@@ -64,6 +67,8 @@ struct Slot {
     lit: bool,
     /// What was saved of it half made is all there is (`Pipeline::save_begun`).
     saved: bool,
+    /// Nobody made its land (`worldgen::own::Made::missing`).
+    missing: u32,
     /// Most urgent request that needs this chunk (lower is sooner).
     prio: u64,
 }
@@ -385,6 +390,9 @@ impl Pipeline {
     /// its 5x5). Placeholders are inserted busy so nothing uses them while they are looked up.
     fn missing(&self, g: &mut Inner, pos: ChunkPos, prio: u64) -> Vec<ChunkPos> {
         let mut out = Vec::new();
+        if !self.far {
+            self.look_again(g, pos);
+        }
         for q in around(pos, if self.far { 2 } else { 3 }) {
             // A surface chunk dropped here may be gone from the host too: look again.
             if g.full_gone.contains(&q) && !(self.far && g.full_gone.remove(&q)) {
@@ -392,7 +400,7 @@ impl Pipeline {
             }
             match g.slots.get_mut(&q) {
                 None => {
-                    g.slots.insert(q, Slot { stage: Stage::Pending, chunk: None, proto: None, busy: true, lit: false, saved: false, prio });
+                    g.slots.insert(q, Slot { stage: Stage::Pending, chunk: None, proto: None, busy: true, lit: false, saved: false, missing: 0, prio });
                     out.push(q);
                 }
                 Some(s) if s.prio > prio => {
@@ -411,6 +419,59 @@ impl Pipeline {
         out
     }
 
+    /// Full chunks were dropped when all around them were full too. Where that is no longer so (the
+    /// host lost one, or it is begun anew), those around `pos` are needed once more, and may be
+    /// lost themselves: they are looked up again.
+    fn look_again(&self, g: &mut Inner, pos: ChunkPos) {
+        let mut found = true;
+        while std::mem::take(&mut found) {
+            for q in around(pos, 3) {
+                let whole = |g: &Inner| around(q, 1).all(|r| g.full_gone.contains(&r) || g.slots.get(&r).is_some_and(|s| s.stage == Stage::Full));
+                if g.full_gone.contains(&q) && !whole(g) {
+                    g.full_gone.remove(&q);
+                    self.plan_again(g, q, pos);
+                    found = true;
+                }
+            }
+        }
+    }
+
+    /// Requests that counted on what was there of `q` are planned again, but for that of `pos`,
+    /// which is being planned.
+    fn plan_again(&self, g: &mut Inner, q: ChunkPos, pos: ChunkPos) {
+        for r in around(q, 3).filter(|r| *r != pos) {
+            if let Some(&prio) = g.wanted.get(&r)
+                && !g.plan_q.contains(&(r, prio))
+            {
+                g.plan_q.push_back((r, prio));
+            }
+        }
+    }
+
+    /// Forget the chunks around `pos` that nobody made, if somebody may make them now: a plugin
+    /// was loaded since (`worldgen::own`). They are begun anew, and requests that count on them
+    /// are planned again. False: a step is using one of them, so not all of it could be done.
+    fn begin_anew(&self, g: &mut Inner, pos: ChunkPos) -> bool {
+        let now = super::worldgen::own::loaded();
+        let mut all = true;
+        for q in around(pos, 3) {
+            let Some(s) = g.slots.get(&q).filter(|s| s.missing != 0 && s.missing != now) else { continue };
+            if s.busy {
+                all = false;
+                continue;
+            }
+            let prio = s.prio;
+            g.slots.remove(&q);
+            g.open.remove(&q);
+            g.features_q.remove(&key(prio, q));
+            if let Some(&prio) = g.wanted.get(&q) {
+                g.full_q.remove(&key(prio, q));
+            }
+            self.plan_again(g, q, pos);
+        }
+        all
+    }
+
     /// Finish planning once the missing chunks were looked up. Returns the chunk itself if
     /// it is already full, for delivery.
     fn plan(&self, g: &mut Inner, pos: ChunkPos, prio: u64, found: Vec<(ChunkPos, Option<Found>)>) -> Option<Chunk> {
@@ -423,6 +484,7 @@ impl Pipeline {
                     existing.push(q);
                     s.stage = Stage::Full;
                     s.lit = true;
+                    s.missing = c.extra.int(MISSING).unwrap_or(0) as u32;
                     s.chunk = Some(Arc::new(Mutex::new(Made::new(c))));
                     g.open.insert(q);
                 }
@@ -609,6 +671,7 @@ impl Pipeline {
                             _ => {
                                 let mut g = self.inner.lock();
                                 g.full_gone.remove(&pos);
+                                self.plan_again(&mut g, pos, pos);
                                 g.plan_q.push_back((pos, prio));
                             }
                         }
@@ -617,6 +680,12 @@ impl Pipeline {
                     }
                     let missing = {
                         let mut g = self.inner.lock();
+                        if self.generator.own.is_some() && !self.begin_anew(&mut g, pos) {
+                            // (It takes some milliseconds.)
+                            g.plan_q.push_back((pos, prio));
+                            self.work.wait_for(&mut g, Duration::from_millis(5));
+                            continue;
+                        }
                         self.missing(&mut g, pos, prio)
                     };
                     let found: Vec<(ChunkPos, Option<Found>)> = missing.into_iter().map(|q| (q, self.existing(q))).collect();
@@ -639,6 +708,14 @@ impl Pipeline {
                     };
                     let mut g = self.inner.lock();
                     let s = g.slots.get_mut(&p).unwrap();
+                    if proto.extra.missing != 0 && proto.extra.missing != super::worldgen::own::loaded() {
+                        // Somebody who may make it has come meanwhile.
+                        s.busy = false;
+                        let prio = s.prio;
+                        g.terrain_q.insert(key(prio, p));
+                        continue;
+                    }
+                    s.missing = proto.extra.missing;
                     s.proto = Some(Held::Open(proto));
                     s.stage = Stage::Terrain;
                     s.busy = false;
@@ -681,7 +758,8 @@ impl Pipeline {
                         g.slots.get_mut(&p).unwrap().stage = Stage::Featured;
                         let mut finals = Vec::new();
                         for (q, proto) in around(p, 1).zip(protos) {
-                            if g.slots[&q].stage == Stage::Full {
+                            // (Or as good as full, beside one that was begun anew.)
+                            if g.slots[&q].stage == Stage::Full || g.slots[&q].chunk.is_some() {
                                 g.slots.get_mut(&q).unwrap().busy = false;
                                 g.open.insert(q);
                                 continue;
@@ -984,7 +1062,7 @@ impl Pipeline {
         let mut list: Vec<ChunkPos> = {
             let g = self.inner.lock();
             let touched = |p: ChunkPos| around(p, 1).any(|q| g.slots.get(&q).is_some_and(has_features));
-            g.slots.iter().filter(|(p, s)| !s.saved && s.stage != Stage::Pending && s.stage != Stage::Full && touched(**p)).map(|(p, _)| *p).collect()
+            g.slots.iter().filter(|(p, s)| !s.saved && s.missing == 0 && s.stage != Stage::Pending && s.stage != Stage::Full && touched(**p)).map(|(p, _)| *p).collect()
         };
         list.sort_unstable_by_key(|p| (p.x, p.z));
         let mut n = 0;
@@ -1106,6 +1184,9 @@ pub fn to_chunk(p: &Proto, dim: super::dim::Dim) -> Chunk {
     }
     c.recompute_heightmaps();
     c.extra.insert("status", Tag::String("minecraft:full".into()));
+    if p.extra.missing != 0 {
+        c.extra.insert(MISSING, Tag::Int(p.extra.missing as i32));
+    }
     if !p.post.is_empty() {
         // Vanilla's PostProcessing: per section of the range, packed x | y << 4 | z << 8.
         let mut lists: Vec<Vec<Tag>> = vec![Vec::new(); dim.sections()];
@@ -1308,7 +1389,7 @@ pub(super) mod tests {
     #[test]
     fn features_wait_for_terrain_made_again() {
         let mut g = Inner::default();
-        let slot = |stage| Slot { stage, chunk: None, proto: None, busy: false, lit: false, saved: false, prio: 1 };
+        let slot = |stage| Slot { stage, chunk: None, proto: None, busy: false, lit: false, saved: false, missing: 0, prio: 1 };
         let (p, corner) = (ChunkPos { x: 5, z: 5 }, ChunkPos { x: 6, z: 6 });
         for far in [false, true] {
             g.far = far;
@@ -1331,6 +1412,58 @@ pub(super) mod tests {
         }
         fn deliver(&self, pos: ChunkPos, chunk: Chunk) {
             self.0.lock().insert(pos, chunk);
+        }
+    }
+
+    /// Chunks a plugin could not make are made once it can, whatever is there around them.
+    #[test]
+    fn chunks_nobody_made_are_made_later() {
+        use crate::world::worldgen::own::{Land, MakesLand, Plan, Trouble, Wanted, set_maker};
+        struct Some3(bool);
+        impl MakesLand for Some3 {
+            fn make(&self, w: &Wanted) -> Result<Land, Trouble> {
+                if !self.0 && (w.x * 7 + w.z * 5) % 3 == 0 {
+                    return Err(Trouble::Mistake("not now".into()));
+                }
+                Ok(Land { blocks: vec![1; 256 * 70], dressed: true, ..Land::default() })
+            }
+        }
+        let missing = |c: &Chunk| c.extra.get(MISSING).is_some();
+        for round in 0..4 {
+            let mut rng = fastrand::Rng::with_seed(round);
+            let plan = Plan::parse(&Plan::to_json("pipe-late", "x", &["minecraft:forest".into()], round % 2 == 0)).unwrap();
+            set_maker("pipe-late", Arc::new(Some3(false)));
+            let p = Pipeline::for_dim(plan.generator(5, super::super::dim::Dim::Overworld).unwrap(), 3, false, super::super::dim::Dim::Overworld);
+            let sink = Arc::new(Sink(Mutex::new(HashMap::new())));
+            let host: Arc<dyn Host> = sink.clone();
+            p.set_host(Arc::downgrade(&host));
+            let make = |order: &[ChunkPos]| {
+                order.iter().for_each(|&c| p.request(c));
+                let since = Instant::now();
+                while order.iter().any(|&c| p.is_wanted(c)) {
+                    assert!(since.elapsed().as_secs() < 60, "round {round}: some are never made");
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            };
+            let mut all: Vec<ChunkPos> = (0..64).map(|i| ChunkPos { x: i % 8, z: i / 8 }).collect();
+            rng.shuffle(&mut all);
+            make(&all);
+            let mut again: Vec<ChunkPos> = sink.0.lock().iter().filter(|(_, c)| missing(c)).map(|(p, _)| *p).collect();
+            assert!(again.len() > 15 && again.len() < 30, "{}", again.len());
+            // Nobody is near them for a while, and they are nowhere else. (Some of them stay.)
+            sink.0.lock().retain(|p, c| !missing(c) || p.x == round as i32 % 8);
+            again.retain(|p| p.x != round as i32 % 8);
+            again.extend((0..10).map(|i| ChunkPos { x: 8 + i % 2, z: i }));
+            again.sort_unstable_by_key(|p| (p.x, p.z));
+            rng.shuffle(&mut again);
+            set_maker("pipe-late", Arc::new(Some3(true)));
+            make(&again);
+            let chunks = sink.0.lock();
+            for q in &again {
+                assert!(!missing(&chunks[q]) && chunks[q].sections[0].blocks.get(4000) != 0, "round {round}: {q:?}");
+            }
+            drop(chunks);
+            p.stop();
         }
     }
 

@@ -1,0 +1,459 @@
+//! Land that a plugin makes itself: a generator of type `flint:plugin`, which a world made by a
+//! plugin has (`server.create-world`), or a dimension a plugin's data pack writes down.
+//!
+//! The worker threads of the world's pipeline ask the plugin for one chunk after another. What
+//! it says is kept for a while, since a chunk's neighbours want to know its biomes too. There is
+//! not always an answer: the plugin may be gone, or make a mistake. A chunk without one is
+//! empty, so that nobody waits for it for good, and never saved, so that it is made after all
+//! once the plugin can.
+
+use super::biome::{BiomeId, NoiseBiomes, Source};
+use super::terrain::Generator;
+use crate::data::blocks::registry;
+use crate::nbt::Compound;
+use crate::world::dim::Dim;
+use parking_lot::{Condvar, Mutex};
+use serde_json::{Value, json};
+use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::{Duration, Instant};
+
+/// How long chunks wait for a plugin that is not there: it may be being loaded anew.
+const PATIENCE: Duration = Duration::from_secs(5);
+/// After this many mistakes in a row the plugin is not asked again until it is loaded anew.
+const MISTAKES: u32 = 16;
+/// How many chunks' answers are kept.
+const KEPT: usize = 256;
+/// The longest text that says which land is meant.
+pub const NAME_MAX: usize = 4096;
+
+/// The chunk a plugin is asked for.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Wanted {
+    /// The dimension's id.
+    pub world: String,
+    pub land: String,
+    pub seed: i64,
+    pub x: i32,
+    pub z: i32,
+    pub min_y: i32,
+    pub height: i32,
+    /// How many biomes there are to choose from.
+    pub biomes: usize,
+}
+
+/// A chunk of land, as a plugin made it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Land {
+    /// Block states by `(layer * 16 + z) * 16 + x`, from the lowest layer up; what is missing at
+    /// the end is air.
+    pub blocks: Vec<u16>,
+    /// What is in some of them (`Wanted::height` layers of 256 at the most).
+    pub contents: Vec<(u32, Compound)>,
+    /// Places in the land's list of biomes: none (the first is everywhere), 16 (one for each
+    /// column of 4x4 blocks) or 16 for each four layers.
+    pub biomes: Vec<u8>,
+    /// Its stone gets the ground that belongs to the biome.
+    pub dressed: bool,
+}
+
+/// What went wrong.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Trouble {
+    Mistake(String),
+    /// It is no use to ask again.
+    Hopeless(String),
+}
+
+/// A plugin that makes land. It is asked by several threads at once.
+pub trait MakesLand: Send + Sync {
+    fn make(&self, wanted: &Wanted) -> Result<Land, Trouble>;
+}
+
+#[derive(Default)]
+struct Makers {
+    by_plugin: HashMap<String, Maker>,
+    /// Those that were asked for and are not there: since when, and whether the log says so.
+    absent: HashMap<String, (Instant, bool)>,
+    /// The server stops: no more land is made.
+    closed: bool,
+}
+
+struct Maker {
+    who: Arc<dyn MakesLand>,
+    mistakes: u32,
+}
+
+static MAKERS: Mutex<Option<Makers>> = Mutex::new(None);
+static CHANGED: Condvar = Condvar::new();
+/// Goes up whenever a plugin that makes land is loaded.
+static LOADED: AtomicU32 = AtomicU32::new(1);
+
+/// What tells whether a plugin was loaded since: a chunk nobody made is worth another try then.
+pub fn loaded() -> u32 {
+    LOADED.load(Ordering::Acquire)
+}
+
+/// This plugin makes its land itself from now on.
+pub fn set_maker(plugin: &str, who: Arc<dyn MakesLand>) {
+    let mut all = MAKERS.lock();
+    let all = all.get_or_insert_default();
+    all.absent.remove(plugin);
+    all.closed = false;
+    let before = all.by_plugin.insert(plugin.into(), Maker { who, mistakes: 0 });
+    LOADED.fetch_add(1, Ordering::AcqRel);
+    CHANGED.notify_all();
+    drop(before);
+}
+
+/// The server stops, or hands over to a new one: nobody is asked for land any more, nor waited for.
+pub fn close() {
+    MAKERS.lock().get_or_insert_default().closed = true;
+    CHANGED.notify_all();
+}
+
+/// It does so no more, unless somebody else has taken its place by now.
+pub fn drop_maker(plugin: &str, who: &Arc<dyn MakesLand>) {
+    let mut all = MAKERS.lock();
+    let all = all.get_or_insert_default();
+    if all.by_plugin.get(plugin).is_some_and(|m| Arc::ptr_eq(&m.who, who)) {
+        all.by_plugin.remove(plugin);
+        // (Whoever comes after it would be there already: nobody waits for that.)
+        all.absent.insert(plugin.into(), (Instant::now().checked_sub(PATIENCE).unwrap_or_else(Instant::now), false));
+    }
+}
+
+/// Whoever makes the land of a plugin, as soon as there is somebody.
+fn maker(plugin: &str) -> Option<Arc<dyn MakesLand>> {
+    let mut lock = MAKERS.lock();
+    loop {
+        let all = lock.get_or_insert_default();
+        if all.closed {
+            return None;
+        }
+        if let Some(m) = all.by_plugin.get(plugin) {
+            return (m.mistakes < MISTAKES).then(|| m.who.clone());
+        }
+        let (since, told) = all.absent.entry(plugin.into()).or_insert((Instant::now(), false));
+        let until = *since + PATIENCE;
+        if Instant::now() >= until {
+            if !std::mem::replace(told, true) {
+                log::warn!("The plugin {plugin} is not there, which makes the land of its worlds: their new chunks are empty, and made once it is back");
+            }
+            return None;
+        }
+        CHANGED.wait_until(&mut lock, until);
+    }
+}
+
+/// Note how it went. True when it is asked no more.
+fn went(plugin: &str, who: &Arc<dyn MakesLand>, end: &Result<(), Trouble>) -> bool {
+    let mut all = MAKERS.lock();
+    let Some(m) = all.as_mut().and_then(|a| a.by_plugin.get_mut(plugin)).filter(|m| Arc::ptr_eq(&m.who, who)) else { return false };
+    let before = m.mistakes;
+    m.mistakes = match end {
+        Ok(()) if before < MISTAKES => 0,
+        Err(Trouble::Mistake(_)) => before.saturating_add(1),
+        Err(Trouble::Hopeless(_)) => MISTAKES.max(before),
+        Ok(()) => before,
+    };
+    before < MISTAKES && m.mistakes >= MISTAKES
+}
+
+/// A `flint:plugin` generator as it is written down.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Plan {
+    pub plugin: String,
+    /// Tells the plugin which of its lands is meant.
+    pub land: String,
+    pub biomes: Vec<BiomeId>,
+    /// Trees, ores and the like, as the biomes have them.
+    pub features: bool,
+    /// The noise settings whose rules dress the ground.
+    settings: Option<Value>,
+}
+
+impl Plan {
+    pub fn to_json(plugin: &str, land: &str, biomes: &[String], features: bool) -> Value {
+        json!({"type": "flint:plugin", "plugin": plugin, "land": land, "biomes": biomes, "features": features})
+    }
+
+    pub fn parse(g: &Value) -> Result<Plan, String> {
+        let text = |key: &str| g.get(key).and_then(Value::as_str);
+        let plugin = text("plugin").ok_or("a flint:plugin generator without a `plugin`")?;
+        let land = text("land").unwrap_or_default();
+        if land.len() > NAME_MAX {
+            return Err(format!("the name of a land has at most {NAME_MAX} bytes"));
+        }
+        let named: Vec<&str> = match g.get("biomes") {
+            None | Some(Value::Null) => Vec::new(),
+            Some(Value::Array(list)) => list.iter().map(|b| b.as_str().ok_or("a biome is named by its id")).collect::<Result<_, _>>()?,
+            Some(_) => return Err("`biomes` has to be a list".into()),
+        };
+        let mut biomes = Vec::new();
+        for id in if named.is_empty() { vec!["minecraft:plains"] } else { named } {
+            let b = registry().biome(id).ok_or_else(|| format!("unknown biome {id}"))?;
+            if biomes.contains(&b) {
+                return Err(format!("the biome {id} is there twice"));
+            }
+            biomes.push(b);
+        }
+        let features = match g.get("features") {
+            None => false,
+            Some(v) => v.as_bool().ok_or("`features` has to be true or false")?,
+        };
+        Ok(Plan { plugin: plugin.into(), land: land.into(), biomes, features, settings: g.get("settings").cloned() })
+    }
+
+    pub fn generator(&self, seed: i64, d: Dim) -> Result<Generator, String> {
+        let usual = match d.type_id() {
+            "the_nether" => "nether",
+            "the_end" => "end",
+            _ => "overworld",
+        };
+        let settings = self.settings.clone().unwrap_or_else(|| usual.into());
+        let source = match self.biomes[..] {
+            [one] => Source::Fixed(one),
+            _ => Source::Named(self.biomes.clone()),
+        };
+        let mut g = Generator::with_settings(&settings, source, seed, d.min_y(), d.height())?;
+        g.added = super::feature::added::of(d);
+        g.own = Some(Own { plan: self.clone(), world: crate::data::start_files::full(d.key()), kept: Mutex::default(), done: Condvar::new() });
+        Ok(g)
+    }
+}
+
+/// A chunk as the generator goes on with it.
+pub struct Made {
+    pub land: Land,
+    pub biomes: Arc<NoiseBiomes>,
+    /// Nobody made it (0: somebody did): what `loaded` said when it was asked for.
+    pub missing: u32,
+}
+
+/// What is kept of an answer: the blocks until the chunk is made of them, the biomes for longer.
+struct Answer {
+    biomes: Arc<NoiseBiomes>,
+    land: Option<Land>,
+}
+
+#[derive(Default)]
+struct Kept {
+    /// None: a thread is asking for it.
+    chunks: HashMap<(i32, i32), Option<Answer>>,
+    /// The oldest first.
+    order: VecDeque<(i32, i32)>,
+}
+
+/// The land of one world.
+pub struct Own {
+    pub plan: Plan,
+    world: String,
+    kept: Mutex<Kept>,
+    done: Condvar,
+}
+
+/// A thread is asking for a chunk: whatever comes of it, others do not wait for it forever.
+struct Asking<'a>(&'a Own, (i32, i32));
+
+impl Drop for Asking<'_> {
+    fn drop(&mut self) {
+        let mut kept = self.0.kept.lock();
+        if let Some(None) = kept.chunks.get(&self.1) {
+            kept.chunks.remove(&self.1);
+        }
+        self.0.done.notify_all();
+    }
+}
+
+impl Own {
+    /// The chunk as the plugin made it, to go on with. (Who asks for it again has it made again.)
+    pub fn chunk(&self, seed: i64, min_y: i32, height: i32, cx: i32, cz: i32) -> Made {
+        let take = |a: &mut Answer| Some(Made { land: a.land.take()?, biomes: a.biomes.clone(), missing: 0 });
+        let nothing = |missing| Made { land: Land::default(), biomes: Arc::new(self.cells(&[], min_y, height)), missing };
+        self.answer(seed, min_y, height, (cx, cz), take).unwrap_or_else(nothing)
+    }
+
+    /// Its biomes alone: its neighbours want to know them.
+    pub fn biomes(&self, seed: i64, min_y: i32, height: i32, cx: i32, cz: i32) -> Arc<NoiseBiomes> {
+        self.answer(seed, min_y, height, (cx, cz), |a| Some(a.biomes.clone())).unwrap_or_else(|_| Arc::new(self.cells(&[], min_y, height)))
+    }
+
+    /// What `get` finds in the answer that is kept, or else in a new one. An error: nobody makes
+    /// the chunk (see `Made::missing`).
+    fn answer<R>(&self, seed: i64, min_y: i32, height: i32, at: (i32, i32), get: impl Fn(&mut Answer) -> Option<R>) -> Result<R, u32> {
+        let mut kept = self.kept.lock();
+        loop {
+            match kept.chunks.get_mut(&at) {
+                Some(Some(a)) => match get(a) {
+                    Some(r) => return Ok(r),
+                    None => break,
+                },
+                Some(None) => self.done.wait(&mut kept),
+                None => break,
+            }
+        }
+        let new = kept.chunks.insert(at, None).is_none();
+        drop(kept);
+        // (If it comes to nothing, the next who wants it asks again.)
+        let _asking = Asking(self, at);
+        let wanted = Wanted { world: self.world.clone(), land: self.plan.land.clone(), seed, x: at.0, z: at.1, min_y, height, biomes: self.plan.biomes.len() };
+        let now = loaded();
+        let land = self.ask(&wanted).ok_or(now)?;
+        let mut answer = Answer { biomes: Arc::new(self.cells(&land.biomes, min_y, height)), land: Some(land) };
+        let r = get(&mut answer).expect("a new answer has all there is");
+        let mut kept = self.kept.lock();
+        kept.chunks.insert(at, Some(answer));
+        if new {
+            kept.order.push_back(at);
+            if kept.order.len() > KEPT
+                && let Some(old) = kept.order.pop_front()
+            {
+                kept.chunks.remove(&old);
+            }
+        }
+        Ok(r)
+    }
+
+    fn ask(&self, wanted: &Wanted) -> Option<Land> {
+        let plugin = &self.plan.plugin;
+        let Some(who) = maker(plugin) else {
+            log::debug!("chunk {} {} of {} stays empty for now: {plugin} does not make its land", wanted.x, wanted.z, wanted.world);
+            return None;
+        };
+        let said = who.make(wanted).and_then(|land| check(&land, wanted).map_err(Trouble::Mistake).map(|()| land));
+        let end = said.as_ref().map(|_| ()).map_err(Trouble::clone);
+        let over = went(plugin, &who, &end);
+        if let Err(Trouble::Mistake(why) | Trouble::Hopeless(why)) = &end {
+            log::error!("plugin {plugin}: chunk {} {} of {} is left empty for now: {why}", wanted.x, wanted.z, wanted.world);
+        }
+        if over {
+            log::error!("plugin {plugin}: it is asked for no more land until it is loaded again");
+        }
+        said.ok()
+    }
+
+    /// The biomes of a chunk's 4x4x4 cells.
+    fn cells(&self, said: &[u8], min_y: i32, height: i32) -> NoiseBiomes {
+        let count = height as usize / 4 * 16;
+        let all = &self.plan.biomes;
+        let cells = match said.len() {
+            0 => vec![all[0]; count],
+            n => (0..count).map(|i| all[said[if n == 16 { i % 16 } else { i }] as usize]).collect(),
+        };
+        NoiseBiomes::from_cells(cells, min_y >> 2)
+    }
+}
+
+/// Whether an answer is one.
+fn check(land: &Land, w: &Wanted) -> Result<(), String> {
+    let most = w.height as usize * 256;
+    if land.blocks.len() > most {
+        return Err(format!("it has {} blocks, and {most} fit into it", land.blocks.len()));
+    }
+    let cells = w.height as usize / 4 * 16;
+    if ![0, 16, cells].contains(&land.biomes.len()) {
+        return Err(format!("it names {} biomes: none, 16 or {cells} are possible", land.biomes.len()));
+    }
+    if let Some(b) = land.biomes.iter().find(|b| **b as usize >= w.biomes) {
+        return Err(format!("there is no biome {b} in the land's list of {}", w.biomes));
+    }
+    if let Some((at, _)) = land.contents.iter().find(|(at, _)| *at as usize >= land.blocks.len()) {
+        return Err(format!("something is in block {at}, which it does not have"));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Says how often it was asked, by the height of the only layers it makes.
+    #[derive(Default)]
+    struct Counts(AtomicU32);
+
+    impl MakesLand for Counts {
+        fn make(&self, w: &Wanted) -> Result<Land, Trouble> {
+            let n = self.0.fetch_add(1, Ordering::SeqCst) + 1;
+            std::thread::sleep(Duration::from_millis(20));
+            match w.land.as_str() {
+                "bad" => Err(Trouble::Mistake("no".into())),
+                "never" => Err(Trouble::Hopeless("not me".into())),
+                "wrong" => Ok(Land { biomes: vec![9; 16], ..Land::default() }),
+                _ => Ok(Land { blocks: vec![1; n as usize], ..Land::default() }),
+            }
+        }
+    }
+
+    fn own(plugin: &str, land: &str) -> Own {
+        let plan = Plan::parse(&Plan::to_json(plugin, land, &[], false)).unwrap();
+        Own { plan, world: "a:b".into(), kept: Mutex::default(), done: Condvar::new() }
+    }
+
+    #[test]
+    fn a_chunk_is_asked_for_once() {
+        let who = Arc::new(Counts::default());
+        set_maker("own-once", who.clone());
+        let own = own("own-once", "good");
+        std::thread::scope(|s| (0..6).for_each(|_| drop(s.spawn(|| own.biomes(1, 0, 16, 3, 4)))));
+        assert_eq!(own.chunk(1, 0, 16, 3, 4).land.blocks.len(), 1);
+        own.biomes(1, 0, 16, 3, 4);
+        assert_eq!(who.0.load(Ordering::SeqCst), 1);
+        assert_eq!(own.chunk(1, 0, 16, 4, 4).land.blocks.len(), 2);
+        // Its blocks went into the chunk that was made of it.
+        assert_eq!(own.chunk(1, 0, 16, 3, 4).land.blocks.len(), 3);
+        assert_eq!(own.kept.lock().order.len(), 2);
+    }
+
+    #[test]
+    fn mistakes_end_when_the_plugin_is_loaded_again() {
+        let who = Arc::new(Counts::default());
+        set_maker("own-bad", who.clone());
+        let bad = own("own-bad", "bad");
+        for i in 0..20 {
+            assert!(bad.chunk(1, 0, 16, i, 0).missing != 0);
+        }
+        assert_eq!(who.0.load(Ordering::SeqCst), MISTAKES);
+        // One that went well before that makes up for all.
+        let who = Arc::new(Counts::default());
+        set_maker("own-bad", who.clone());
+        let (good, wrong) = (own("own-bad", "good"), own("own-bad", "wrong"));
+        for i in 0..20 {
+            assert!(wrong.chunk(1, 0, 16, i, 0).missing != 0 && good.chunk(1, 0, 16, i, 0).missing == 0);
+        }
+        assert!(own("own-bad", "never").chunk(1, 0, 16, 0, 0).missing != 0 && good.chunk(1, 0, 16, 99, 0).missing != 0);
+        assert_eq!(who.0.load(Ordering::SeqCst), 41);
+        // An older one that goes takes nothing from the one there is now.
+        let new: Arc<dyn MakesLand> = Arc::new(Counts::default());
+        set_maker("own-bad", new.clone());
+        drop_maker("own-bad", &(who as Arc<dyn MakesLand>));
+        assert_eq!(good.chunk(1, 0, 16, 99, 0).missing, 0);
+        // Nobody waits for one that is really gone.
+        drop_maker("own-bad", &new);
+        let began = Instant::now();
+        assert!(good.chunk(1, 0, 16, 100, 0).missing != 0 && began.elapsed() < PATIENCE / 2);
+    }
+
+    #[test]
+    fn chunks_wait_for_a_plugin_that_comes_back() {
+        let own = own("own-late", "good");
+        std::thread::scope(|s| {
+            let waits = s.spawn(|| own.chunk(1, 0, 16, 0, 0).missing);
+            std::thread::sleep(Duration::from_millis(50));
+            set_maker("own-late", Arc::new(Counts::default()));
+            assert_eq!(waits.join().unwrap(), 0);
+        });
+    }
+
+    #[test]
+    fn plans_say_what_is_wrong_with_them() {
+        let parse = |j: Value| Plan::parse(&j).map(|p| p.biomes.len());
+        assert_eq!(parse(json!({"plugin": "a"})), Ok(1));
+        assert_eq!(parse(json!({"plugin": "a", "biomes": ["desert", "minecraft:plains"], "features": true})), Ok(2));
+        assert!(parse(json!({})).is_err());
+        assert!(parse(json!({"plugin": "a", "biomes": "desert"})).unwrap_err().contains("has to be a list"));
+        assert!(parse(json!({"plugin": "a", "biomes": ["deserted"]})).unwrap_err().contains("unknown biome deserted"));
+        assert!(parse(json!({"plugin": "a", "features": 1})).is_err());
+    }
+}

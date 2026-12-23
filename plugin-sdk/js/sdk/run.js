@@ -6,6 +6,7 @@ import project from 'flint:project'
 import { events as known } from 'flint:tables'
 import { convert } from './convert.js'
 import { heard, over, pack, unpack } from './jobs.js'
+import { LandChunk } from './land.js'
 import { runJobs } from './promise.js'
 import { nowRunning, server } from './server.js'
 import { dueTask } from './time.js'
@@ -55,6 +56,9 @@ for (const [name, command] of Object.entries(plugin.commands ?? {})) {
 
 const jobs = plugin.jobs ?? {}
 for (const name in jobs) if (typeof jobs[name] !== 'function') throw new TypeError(`jobs.${name} has to be a function`)
+
+const land = plugin.land ?? {}
+if (typeof land !== 'function') for (const name in land) if (typeof land[name] !== 'function') throw new TypeError(`land.${name} has to be a function`)
 
 runJobs()
 const early = loggedBefore()
@@ -181,6 +185,26 @@ events.runJob = (name, input) => {
   }
   for (const reason of runJobs()) failed(`the job ${name}`, reason)
   return end ?? { tag: 'failed', val: 'it waits for something that does not come in a job: no ticks pass there, and nobody answers' }
+}
+
+// A chunk of land. This copy of the plugin does nothing else, and is asked for one after another.
+events.makeChunk = wanted => {
+  nowRunning()
+  const make = typeof land === 'function' ? land : Object.hasOwn(land, wanted.land) ? land[wanted.land] : undefined
+  try {
+    if (!make) {
+      const all = Object.keys(land)
+      if (all.length) return { tag: 'failed', val: `there is no land.${wanted.land}, only ${all.join(', ')}` }
+      return convert(known.makeChunk, plugin.makeChunk?.(wanted) ?? 'unhandled', 'what makeChunk returns')
+    }
+    const chunk = new LandChunk(wanted)
+    const waits = typeof make.call(plugin, chunk)?.then === 'function'
+    for (const reason of runJobs()) failed(`the land ${wanted.land}`, reason)
+    if (waits) return { tag: 'failed', val: 'land is made at once: a function for it cannot be `async`' }
+    return { tag: 'made', val: chunk.made }
+  } catch (error) {
+    return { tag: 'failed', val: trace(error) }
+  }
 }
 
 export const info = () => self
