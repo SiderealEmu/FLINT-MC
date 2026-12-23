@@ -15,6 +15,7 @@ use super::gameevent::GameCtx;
 use super::update::{DOWN, P, UPDATE_LIMIT, sturdy};
 use super::*;
 use crate::game::collide::{Snow, Who};
+use crate::game::enchant::JavaRandom;
 use crate::game::gameevent::GameEvent;
 use crate::game::mob::blocks::{self as mblocks, Special};
 use crate::game::mob::fluid::{self as mfluid, Fluid};
@@ -560,7 +561,7 @@ impl Sim {
         if !self.item_base_tick(id, room) {
             return;
         }
-        let r = [fastrand::f32(), fastrand::f32(), fastrand::f32(), fastrand::f32()];
+        let time = self.world.game_time();
         let speed = fastrand::f32() * 0.2 + 0.1;
         let Some(e) = self.entities.get_mut(&id) else { return };
         let colliding = blocked(&room.v, room.solids, &e.who(), &e.bb());
@@ -571,7 +572,10 @@ impl Sim {
             e.vel[1] -= e.gravity();
         }
         if mfluid::of(state_at(&room.v, floor3(e.pos))).is_lava() {
-            e.vel = [((r[0] - r[1]) * 0.2) as f64, 0.2_f32 as f64, ((r[2] - r[3]) * 0.2) as f64];
+            // (Drawn alike by every client.)
+            let mut dice = JavaRandom::synced(e.uuid, time);
+            let mut push = || ((dice.next_float() - dice.next_float()) * 0.2) as f64;
+            e.vel = [push(), 0.2_f32 as f64, push()];
         }
         let ticks = e.ticks;
         if ticks % 20 == 1 {

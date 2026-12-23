@@ -276,9 +276,22 @@ pub fn upgrade(list: &mut Vec<(u16, i32)>, id: u16, level: i32) {
 // ---------- Java's random number generator ----------
 
 /// `java.util.Random` / vanilla's `LegacyRandomSource`.
+#[derive(Clone, Debug)]
 pub struct JavaRandom(u64);
 
+impl Default for JavaRandom {
+    fn default() -> JavaRandom {
+        JavaRandom::new(0)
+    }
+}
+
 impl JavaRandom {
+    /// `Entity.setSynchronizedRandomSeed`: what the server and every client draw alike for an
+    /// entity in this tick.
+    pub fn synced(uuid: uuid::Uuid, game_time: u64) -> JavaRandom {
+        JavaRandom::new(uuid.as_u128() as u64 as i64 ^ game_time as i64)
+    }
+
     pub fn new(seed: i64) -> JavaRandom {
         let mut r = JavaRandom(0);
         r.set_seed(seed);

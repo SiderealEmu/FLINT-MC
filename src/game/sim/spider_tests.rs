@@ -64,11 +64,15 @@ fn spiders_climb_walls() {
     let (p, _rp) = join(&mut t, [2.5, -56.0, 0.5]);
     let sp = t.summon("spider", [0.5, -60.0, 0.5]).unwrap();
     let (mut climbed, mut top) = (false, -60.0f64);
-    for _ in 0..300 {
+    // (It may stroll about for a while before it goes for the player.)
+    for _ in 0..1200 {
         run(&mut t, 1);
         let Some(m) = t.mobs.list.get(&sp) else { break };
         climbed |= is_climbing(m);
         top = top.max(m.pos[1]);
+        if climbed && top >= -57.0 {
+            break;
+        }
         t.players.get_mut(&p).unwrap().health = 20.0;
     }
     assert!(climbed, "climbing flag set against the wall");

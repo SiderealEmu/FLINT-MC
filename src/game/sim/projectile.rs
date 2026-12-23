@@ -729,8 +729,8 @@ impl Sim {
     fn can_hit(&self, m: &Mob, owner: Option<Owner>, t: &Target) -> bool {
         let p = pj::proj(m).unwrap();
         if let Some(o) = owner {
-            // (Nor what its owner rides, or who rides along.)
-            if !p.left_owner && (o.id == t.id || self.root_vehicle(o.id) == self.root_vehicle(t.id)) {
+            // (Nor what its owner rides, or who rides along, or the dragon's own body.)
+            if !p.left_owner && (o.id == t.id || self.root_vehicle(self.whole(o.id)) == self.root_vehicle(self.whole(t.id))) {
                 return false;
             }
             // `Player.canHarmPlayer`: teammates without friendly fire are safe.

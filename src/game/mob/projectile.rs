@@ -13,6 +13,7 @@ use super::types_gen::{base, id, meta};
 use super::angle_of;
 use super::{Cx, DEG, Damage, Difficulty, Mob, SpawnReason, cos, sin};
 use crate::game::ItemStack;
+use crate::game::enchant::JavaRandom;
 use crate::game::enchant_fx::What;
 use crate::game::sim::enchant_fx::of_item;
 use crate::nbt::{Compound, Tag};
@@ -203,6 +204,8 @@ pub struct Hook {
     /// From the rod: luck of the sea's bonus, and lure's head start in ticks.
     pub luck: i32,
     pub lure_speed: i32,
+    /// `synchronizedRandom`: clients draw the same dips.
+    pub synced: JavaRandom,
 }
 
 /// `Fireball`: the large and small fireballs, which carry an item (a fire charge).
@@ -474,10 +477,10 @@ pub fn shot_at_angle(m: &Mob) -> bool {
 pub fn fishing_hook(s: &Shooter, luck: i32, lure_speed: i32) -> Mob {
     let (yaw, pitch) = (s.yaw, s.pitch);
     let deg = std::f32::consts::PI / 180.0;
-    let y_cos = (-yaw * deg - std::f32::consts::PI).cos();
-    let y_sin = (-yaw * deg - std::f32::consts::PI).sin();
-    let x_cos = -(-pitch * deg).cos();
-    let x_sin = (-pitch * deg).sin();
+    let y_cos = cos(-yaw * deg - std::f32::consts::PI);
+    let y_sin = sin(-yaw * deg - std::f32::consts::PI);
+    let x_cos = -cos(-pitch * deg);
+    let x_sin = sin(-pitch * deg);
     let pos = [s.pos[0] - y_sin as f64 * 0.3, s.pos[1] + s.eye_height, s.pos[2] - y_cos as f64 * 0.3];
     let mut m = new(id::FISHING_BOBBER, pos);
     let v = [-y_sin as f64, (-(x_sin / x_cos)).clamp(-5.0, 5.0) as f64, -y_cos as f64];
@@ -512,8 +515,9 @@ pub fn set_biting(m: &mut Mob, biting: bool) {
     if let Some(p) = proj_mut(m) {
         p.hook.biting = biting;
     }
-    if biting {
-        let k = m.rng.float() * 0.4 + 0.6;
+    if biting && let Some(p) = proj_mut(m) {
+        // (`Mth.nextFloat(random, 0.6F, 1.0F)`)
+        let k = p.hook.synced.next_float() * (1.0_f32 - 0.6) + 0.6;
         m.vel[1] = (-0.4_f32 * k) as f64;
     }
 }
@@ -529,7 +533,7 @@ pub fn hook(m: &Mob) -> Option<&Hook> {
 pub fn llama_spit(s: &Shooter, body_yaw: f32, width: f32) -> Mob {
     let r = (body_yaw * (std::f32::consts::PI / 180.0)) as f32;
     let reach = (width + 1.0) as f64 * 0.5;
-    let pos = [s.pos[0] - reach * r.sin() as f64, s.pos[1] + s.eye_height - 0.1_f32 as f64, s.pos[2] + reach * r.cos() as f64];
+    let pos = [s.pos[0] - reach * sin(r) as f64, s.pos[1] + s.eye_height - 0.1_f32 as f64, s.pos[2] + reach * cos(r) as f64];
     let mut m = new(id::LLAMA_SPIT, pos);
     set_owner(&mut m, Some((s.id, s.uuid, s.player)));
     m

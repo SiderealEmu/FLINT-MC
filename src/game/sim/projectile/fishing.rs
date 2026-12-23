@@ -11,6 +11,7 @@
 
 use super::*;
 use crate::game::command_out::CmdEvent;
+use crate::game::enchant::JavaRandom;
 use crate::game::fluid;
 use crate::game::mob::projectile::HookState;
 
@@ -101,7 +102,8 @@ impl Sim {
             HookState::Bobbing => {
                 let v = m.vel;
                 let mut force = m.pos[1] + v[1] - bp[1] as f64 - liquid as f64;
-                if force.abs() < 0.01 {
+                // (`Math.signum`: nothing pulls at one that lies just there.)
+                if force.abs() < 0.01 && force != 0.0 {
                     force += force.signum() * 0.1;
                 }
                 let r = m.rng.float() as f64;
@@ -113,8 +115,10 @@ impl Sim {
                 if in_water {
                     hk.out_of_water = (hk.out_of_water - 1).max(0);
                     if hk.biting {
-                        let r = m.rng.float() * m.rng.float();
-                        m.vel[1] += (-0.1 * r) as f64;
+                        let mut dice = JavaRandom::synced(m.uuid, self.world.game_time());
+                        let (a, b) = (dice.next_float(), dice.next_float());
+                        m.vel[1] += -0.1 * a as f64 * b as f64;
+                        pj::proj_mut(m).unwrap().hook.synced = dice;
                     }
                     self.catching_fish(m, bp);
                 } else {
@@ -146,8 +150,10 @@ impl Sim {
             m.vel[2] = 0.0;
         }
         if m.v_collision {
-            m.vel[1] = 0.0;
+            self.bobber_lands(m, movement[1], done[1]);
         }
+        let slow = mob::motion::block_speed_factor(m, &mob::view::Region::new(&world)) as f64;
+        (m.vel[0], m.vel[2]) = (m.vel[0] * slow, m.vel[2] * slow);
         let way = Move { from, to: m.pos, asked: Some(movement) };
         self.projectile_block_effects(m, way);
         if m.removed {
@@ -164,6 +170,28 @@ impl Sim {
         }
         let k = 0.92;
         m.vel = [m.vel[0] * k, m.vel[1] * k, m.vel[2] * k];
+    }
+
+    /// `Entity.restituteMovementAfterCollisions` for one that fell or rose by `done` instead of
+    /// `asked`: slime blocks, beds and the like throw it back.
+    fn bobber_lands(&mut self, m: &mut Mob, asked: f64, done: f64) {
+        const AIR_DRAG: f64 = 0.98_f32 as f64;
+        let world = self.world.clone();
+        let view = mob::view::Region::new(&world);
+        let on = mob::motion::on_pos_legacy(m, &view);
+        let state = world.get_block(on[0], on[1], on[2]);
+        let back = (mob::motion::bounce_restitution(state) * 0.8) as f64;
+        if asked >= 0.0 || back <= 0.0 || -asked <= GRAVITY || mob::motion::suppresses_bounce(state) {
+            m.vel[1] = 0.0;
+            return;
+        }
+        let portion = done / asked;
+        m.vel[1] = (portion * GRAVITY - asked) * (1.0 + portion * (AIR_DRAG - 1.0)) * back;
+        if registry().block_of(state).name == "shelf_mushroom" {
+            let p = mob::motion::pos_below(m, &view);
+            self.projectile_sound(p.map(|c| c as f64 + 0.5), "block.shelf_mushroom.bounce", 1.0, 1.0);
+        }
+        self.game_event(GameEvent::Bounce, m.pos, GameCtx::by(m.id));
     }
 
     /// `FishingHook.shouldStopFishing` (the caller discards the bobber): the owner is dead,
@@ -267,7 +295,7 @@ impl Sim {
                 // The fish swims up, leaving a wake.
                 h.fish_angle += m.rng.triangle(0.0, 9.188) as f32;
                 let a = h.fish_angle * deg;
-                let (s, c) = (a.sin(), a.cos());
+                let (s, c) = (mob::sin(a), mob::cos(a));
                 let fx = m.pos[0] + (s * h.until_hooked as f32 * 0.1) as f64;
                 let fy = m.pos[1].floor() + 1.0;
                 let fz = m.pos[2] + (c * h.until_hooked as f32 * 0.1) as f64;
@@ -306,9 +334,9 @@ impl Sim {
             if m.rng.float() < tease {
                 let a = m.rng.float() * 360.0 * deg;
                 let d = 25.0 + m.rng.float() * 35.0;
-                let fx = m.pos[0] + (a.sin() * d) as f64 * 0.1;
+                let fx = m.pos[0] + (mob::sin(a) * d) as f64 * 0.1;
                 let fy = m.pos[1].floor() + 1.0;
-                let fz = m.pos[2] + (a.cos() * d) as f64 * 0.1;
+                let fz = m.pos[2] + (mob::cos(a) * d) as f64 * 0.1;
                 if self.water_source_at([fx, fy - 1.0, fz]) {
                     let n = 2 + m.rng.int(2);
                     self.send_particles("minecraft:splash", [fx, fy, fz], n, [0.1_f32 as f64, 0.0, 0.1_f32 as f64], 0.0);
