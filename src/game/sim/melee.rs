@@ -37,6 +37,8 @@ pub(super) struct Hit {
     /// How far the attacker fell, when this is a mace's smash.
     pub smash: Option<f64>,
     survival: bool,
+    /// Whether the target is alive (a part of the dragon: the dragon).
+    lives: bool,
     /// Sharpness and friends against something no enchantment is special against.
     sharp: f32,
 }
@@ -269,6 +271,7 @@ impl Sim {
             kind: weapon.blow_kind(smash.as_ref().map(|_| DamageKind::MaceSmash), DamageKind::PlayerAttack),
             smash,
             survival: a.survival_like(),
+            lives: living || ty.is_some_and(|t| mob::types::get(t).has(MobType::LIVING)),
             sharp: enchant_bonus(rules.damage, &weapon, None),
             weapon,
         };
@@ -317,10 +320,24 @@ impl Sim {
         if h.knock_extra() > 0.0 {
             (a.melee.server_vel[0], a.melee.server_vel[2]) = (a.melee.server_vel[0] * 0.6, a.melee.server_vel[2] * 0.6);
         }
-        let wear = h.weapon.wear_per_hit();
-        if h.survival && wear > 0 && a.inv.held().id == h.weapon.id {
-            let sel = a.inv.selected;
-            damage_item(a, sel, wear);
+        let slot = a.inv.selected;
+        self.weapon_landed(id, slot, &h.weapon, h.lives, h.survival);
+    }
+
+    /// `Player.itemAttackInteraction`: a weapon that hit something alive was used, and wears.
+    /// (`ItemStack.hurtEnemy`, `postHurtEnemy`; a boat, a crystal or an item frame cost nothing.)
+    pub(super) fn weapon_landed(&mut self, id: i32, slot: usize, weapon: &ItemStack, lives: bool, survival: bool) {
+        if !lives || weapon.whole("weapon").is_none() {
+            return;
+        }
+        self.award_item_stat(id, crate::game::stats::USED, weapon.id, 1);
+        let wear = weapon.wear_per_hit();
+        if let Some(a) = self.players.get_mut(&id)
+            && survival
+            && wear > 0
+            && a.inv.slots[slot].id == weapon.id
+        {
+            damage_item(a, slot, wear);
         }
     }
 

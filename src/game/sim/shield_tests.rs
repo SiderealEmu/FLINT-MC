@@ -69,6 +69,28 @@ fn a_raised_shield_stops_arrows_from_the_front_and_wears() {
     assert_eq!(s.players[&id].health, 17.0, "3 from behind");
 }
 
+/// The blow that breaks a shield is stopped, but seen as a blow; each blow counts as a use.
+#[test]
+fn a_shield_that_breaks_is_no_longer_heard() {
+    let mut s = sim("shield_breaks");
+    let (id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    shield_up(&mut s, id);
+    s.players.get_mut(&id).unwrap().inv.slots[inventory::OFFHAND].set_damage(330);
+    for (left, heard, hurt) in [(true, true, false), (false, false, true)] {
+        drain(&mut rx);
+        s.tick += 20;
+        s.players.get_mut(&id).unwrap().invulnerable = 0;
+        s.eng.damage_from = Some(super::shield::DamageFrom::at([0.5, -60.0, 4.5], None));
+        assert!(!s.hurt(id, 3.0, DamageKind::MobAttack, None, 0.0));
+        let evs = drain(&mut rx);
+        assert_eq!(s.players[&id].inv.slots[inventory::OFFHAND].is_empty(), !left);
+        assert_eq!(s.players[&id].health, 20.0);
+        assert_eq!(sounds(&evs).contains(&"item.shield.block"), heard);
+        assert_eq!(evs.iter().any(|e| matches!(**e, Event::Hurt { .. })), hurt);
+    }
+    assert_eq!(s.stat_value(id, crate::game::stats::Stat::item(crate::game::stats::USED, items::item_id("shield").unwrap())), 2);
+}
+
 #[test]
 fn piercing_arrows_and_lava_get_past_a_shield() {
     let mut s = sim("shield_pierce");

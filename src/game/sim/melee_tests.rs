@@ -592,3 +592,20 @@ fn blows_at_the_dying_are_heard() {
     assert!(t.mobs.list[&cow].health <= 0.0 && !first.contains(&"nodamage"), "{first:?}");
     assert_eq!(blow(&mut t), ["nodamage"]);
 }
+
+/// `Player.itemAttackInteraction`: a weapon is used, and wears, on what is alive.
+#[test]
+fn a_weapon_is_used_on_the_living_only() {
+    let mut d = duel("weapon_used", Rules::java(), Edition::Java, stack("iron_sword", 1));
+    let used = |d: &Duel| d.t.stat_value(d.a, crate::game::stats::Stat::item(crate::game::stats::USED, items::item_id("iron_sword").unwrap()));
+    let worn = |d: &Duel| d.t.players[&d.a].inv.slots[0].damage();
+    d.t.attack(d.a, d.v);
+    assert_eq!((used(&d), worn(&d)), (1, 1));
+    for (kind, counts) in [("cow", 1), ("oak_boat", 0), ("armor_stand", 1)] {
+        let before = (used(&d), worn(&d));
+        let target = super::growing_tests::summon(&mut d.t, kind, [1.5, -60.0, 1.5], "");
+        d.rest(20);
+        d.t.attack(d.a, target);
+        assert_eq!((used(&d) - before.0, worn(&d) - before.1), (counts, counts as u16), "{kind}");
+    }
+}
