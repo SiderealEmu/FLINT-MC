@@ -54,6 +54,7 @@
 # With the tongues plugin (plugin-sdk/examples/tongues) a player whose game is in German joins, is
 # spoken to in German and chooses Spanish then.
 # With the almanac plugin (plugin-sdk/examples/almanac) it asks where things come from.
+# With the votes plugin (plugin-sdk/examples/votes) it is a list of servers that tells of votes.
 # The optional companion mod (companion/) is played by a bot too: every client is sent the
 # table of plugin blocks while it joins, the mod answers it, and then digs them itself.
 #
@@ -5348,6 +5349,7 @@ def market(op, user):
     take too, and stalls from a template."""
     MERCHANT_OFFERS, SELECT_TRADE, BLOCK_UPDATE, SECTION = 54, 52, 9, 87
     fy, x, z = -60, 440, 440
+    op.run('gamerule spawn_mobs false'); op.run('kill @e[type=slime]')   # (one has killed PlugOp here)
     op.run('gamemode survival'); op.run('clear'); user.run('clear')
     op.run(f'tp PlugOp {x}.5 {fy} {z}.5 0 20', 0.8); op.run(f'tp PlugUser {x - 3}.5 {fy} {z}.5', 0.6); user.pump(0.6)
     op.run(f'fill {x - 8} {fy} {z - 8} {x + 24} {fy + 6} {z + 12} minecraft:air')
@@ -5444,7 +5446,7 @@ def market(op, user):
     r = list(op.run('market garden', 0.8))
     expect(any('A tree for the market' in t for t in r) and passed(op, f'if block {far} {fy} {z} minecraft:cherry_log'), f'/market garden lets a cherry tree grow ({r})')
     op.run(f'fill {far - 8} {fy} {z - 8} {far + 8} {fy + 14} {z + 12} minecraft:air'); op.run('kill @e[type=item]', 0.2)
-    op.run('clear'); op.run('spawn', 0.2); user.run('spawn', 0.2)
+    op.run('clear'); op.run('gamerule spawn_mobs true'); op.run('spawn', 0.2); user.run('spawn', 0.2)
 
 def hunt(op, user, out):
     """The hunt plugin's gold, which only the player who looks for it is shown, and their words."""
@@ -6101,6 +6103,103 @@ def mason(op, user):
     expect('nonsense' in r, f'a block that is none is told ({r})')
     changed('mason set air', '24,576'); op.run('clear'); op.run('kill @e[type=item]')
 
+def votes(op, user, out, folder):
+    """The votes plugin (API 0.83): it listens on a port the server's flint.toml allows it
+    ([plugins.network] votes = ["listen 25614"]), and what calls it here is a list of servers that
+    speaks version 2 of the Votifier protocol."""
+    import base64, hmac, socket
+    global EXTRA_JOINS
+    port, mine = 25614, os.path.join(folder, 'plugins', 'votes')
+    def config(port):
+        os.makedirs(mine, exist_ok=True)
+        with open(os.path.join(mine, 'config.toml'), 'w') as f:
+            f.write(f'port = {port}\nreward = "give @s minecraft:diamond 2"\nreward = "/tag @s add voter"\nsay = "§b{{player}}§7 voted on §f{{service}}§7 ({{votes}})"\n')
+    def call():
+        """A line to the port, and the challenge it greets with."""
+        s = socket.create_connection(('127.0.0.1', port), 3); s.settimeout(0.05); greeting = hear(s, b'\n')
+        m = re.fullmatch(rb'VOTIFIER 2 (\w{24})\n', greeting)
+        return s, m and m[1].decode()
+    def hear(s, until=None, secs=4.0):
+        """What comes, until that ends it or they hang up."""
+        got, end = b'', time.time() + secs
+        while time.time() < end and not (until and got.endswith(until)):
+            op.pump(0.02); user.pump(0.02)
+            try: piece = s.recv(4096)
+            except TimeoutError: continue
+            except ConnectionError: return got + b'<cut>'
+            if not piece: return got + b'<end>'
+            got += piece
+        return got
+    def message(name, service, challenge, token):
+        payload = json.dumps({'username': name, 'serviceName': service, 'address': '198.51.100.4', 'timestamp': 1, 'challenge': challenge})
+        sign = base64.b64encode(hmac.new(token.encode(), payload.encode(), 'sha256').digest()).decode()
+        said = json.dumps({'payload': payload, 'signature': sign}).encode()
+        return struct.pack('>HH', 0x733a, len(said)) + said
+    def answer(s, said):
+        """What the plugin says to that, and that it hangs up then."""
+        s.sendall(said); got = hear(s); s.close()
+        try: return json.loads(got.removesuffix(b'\r\n<end>'))
+        except ValueError: return got
+    def vote(name, service='a list'):
+        s, challenge = call()
+        return answer(s, message(name, service, challenge, token))
+    def owned(who): return passed(op, f'if items entity {who} container.* minecraft:diamond[count={{min:1}}]') and next((m[1] for c in op.run(f'clear {who} minecraft:diamond 0') if (m := re.search(r'(\d+)', c))), '0')
+    def fresh(): op.chat.clear(); user.chat.clear()
+
+    user.send(12, vi(0)); user.pump(0.5)   # (main() has had them killed)
+    op.run('gamemode creative'); op.run('clear'); op.run('clear PlugUser'); op.run('tag PlugUser remove voter')
+    config(port); reload(op); before = os.path.getmtime(os.path.join(mine, 'token.txt'))
+    with open(os.path.join(mine, 'token.txt')) as f: token = f.read().strip()
+    r = re.sub('§.', '', ' '.join(op.run('votes')))
+    expect(re.fullmatch('[a-z2-7]{32}', token) and f'Votes come in on port {port}' in r, f'a plugin listens on the port its owner allowed, with a token it made up ({r})')
+
+    fresh(); s, challenge = call(); ok = answer(s, message('pluguser', 'Best Servers', challenge, token))
+    wait(user, 'voted on', 3.0); tagged = passed(op, 'if entity @a[name=PlugUser,tag=voter]')
+    expect(challenge and ok == {'status': 'ok'} and any('§bpluguser§7 voted on §fBest Servers§7 (' in c for c in user.chat) and owned('PlugUser') == '2' and tagged,
+           f'a vote from outside is answered, told to everybody and rewarded ({challenge}, {ok}, {user.chat}, {owned("PlugUser")}, {tagged})')
+
+    # In pieces, by two callers at once, the second one done first.
+    fresh(); (a, ca), (b, cb) = call(), call(); said = message('PlugUser', 'Slow List', ca, token)
+    a.sendall(said[:3]); op.pump(0.2); a.sendall(said[3:90]); op.pump(0.2)
+    second = answer(b, message('PlugUser', 'Quick List', cb, token)); first = answer(a, said[90:]); wait(user, 'Slow List', 3.0)
+    order = [next(i for i, c in enumerate(user.chat) if w in c) if any(w in c for c in user.chat) else -1 for w in ('Quick List', 'Slow List')]
+    expect(ca != cb and first == second == {'status': 'ok'} and 0 <= order[0] < order[1] and owned('PlugUser') == '6', f'two lines at once, one of them slow, do not get in each other\'s way ({first}, {second}, {order})')
+
+    # What must not count.
+    fresh(); s, c = call(); wrong = answer(s, message('PlugUser', 'x', c, 'guessed'))
+    s, c = call(); again = answer(s, said)
+    s, c = call(); s.sendall(b'GET / HTTP/1.1\r\n\r\n'); web = hear(s); s.close()
+    s, c = call(); s.sendall(struct.pack('>HH', 0x733a, 9) + b'{"a": 1} '); poor = hear(s); s.close()
+    s, c = call(); named = answer(s, message('@a', 'evil §4list\n', c, token)); op.pump(0.5)
+    expect(wrong['status'] == 'error' and 'right token' in wrong['error'] and 'challenge' in again['error'] and web in (b'<end>', b'<cut>') and b'no payload' in poor and named == {'status': 'ok'}
+           and owned('PlugUser') == '6' and not owned('PlugOp'), f'a wrong token, a vote sent twice and what is no vote get nothing ({wrong}, {again}, {web}, {poor}, {named})')
+
+    # Somebody who is away, and then comes.
+    r = [vote('PlugAway'), vote('plugaway')]; away = join('PlugAway', out); EXTRA_JOINS += 1 if away.id else 0
+    wait(away, 'Thank you', 4.0); got = owned('PlugAway')
+    expect(r == [{'status': 'ok'}] * 2 and any('Thank you for 2 votes while you were away!' in c for c in away.chat) and got == '4', f'who was away gets it when they come ({r}, {away.chat[-2:]}, {got})')
+    away.run('clear'); r = re.sub('§.', '', ' '.join(away.run('votes')))
+    expect('PlugUser 3' in r and 'Yours: 2' in r and 'token' not in r, f'/votes tells who votes the most, and no secrets ({r})')
+    r = away.run('votes test PlugOp', 0.5); no = owned('PlugOp'); op.run('votes test PlugOp', 0.5)
+    expect(not no and owned('PlugOp') == '2', f'operators can try it out, and only they ({r}, {owned("PlugOp")})')
+    away.sock.close()
+
+    # The dead get it once they are alive again.
+    op.run('clear PlugUser'); op.run('kill PlugUser', 0.3); fresh(); r = vote('PlugUser'); op.run('say x'); none = owned('PlugUser')
+    user.send(12, vi(0)); wait(user, 'Thank you', 3.0)
+    expect(r == {'status': 'ok'} and not none and owned('PlugUser') == '2', f'who is dead gets it when they live again ({r}, {none}, {user.chat[-2:]}, {owned("PlugUser")})')
+
+    # The port is free again after a reload, and lines that were open are cut.
+    s, c = call(); reload(op); cut = hear(s); s.close(); fresh(); ok = vote('PlugUser'); kept = os.path.getmtime(os.path.join(mine, 'token.txt')) == before
+    expect(cut in (b'<end>', b'<cut>') and ok == {'status': 'ok'} and kept, f'it listens again after a reload, with the same token ({cut}, {ok}, {kept})')
+    config(port + 1); reload(op); r = re.sub('§.', '', ' '.join(op.run('votes')))
+    try: socket.create_connection(('127.0.0.1', port + 1), 1).close(); shut = False
+    except OSError: shut = True
+    try: socket.create_connection(('127.0.0.1', port), 1).close(); shut = False
+    except OSError: pass
+    expect('has not allowed' in r and shut, f'a port the owner did not list stays shut ({r}, {shut})')
+    config(port); op.run('clear @a minecraft:diamond'); op.run('tag PlugUser remove voter')
+
 def runes(op, user):
     """Enchantments of a plugin's own: the names a Java game is told, one put on by command, by an enchanting table and at
     an anvil, and what they do."""
@@ -6480,8 +6579,9 @@ def main():
     has_survey = any('survey' in x for x in r)
     has_realms = any('realms' in x for x in r)
     has_mason = any('mason' in x for x in r)
+    has_votes = any('votes' in x for x in r)
     has_rigging = any('rigging' in x for x in r)
-    count = has_mason + has_realms + has_survey + has_almanac + has_tongues + has_rigging + has_vats + has_runes + has_smithy + has_locks + has_graves + 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market + has_fortune
+    count = has_votes + has_mason + has_realms + has_survey + has_almanac + has_tongues + has_rigging + has_vats + has_runes + has_smithy + has_locks + has_graves + 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market + has_fortune
 
     op.run(f'tp PlugOp 20 {y + 5} 20', 0.4)
     r = op.run('spawn', 0.8)
@@ -6489,7 +6589,7 @@ def main():
 
     # Every part, or those named after the server's folder: with a server each, two halves
     # run at the same time (`gems`, and `warden permissions items menus bank staff`).
-    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'market', 'worlds', 'fortune', 'graves', 'locks', 'smithy', 'runes', 'vats', 'rigging', 'tongues', 'almanac', 'survey', 'realms', 'mason', 'care']
+    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'market', 'worlds', 'fortune', 'graves', 'locks', 'smithy', 'runes', 'vats', 'rigging', 'tongues', 'almanac', 'survey', 'realms', 'mason', 'votes', 'care']
     if has_warden and 'warden' in parts:
         warden(op, user, out, folder)
         warden_events(op, folder)
@@ -6627,6 +6727,8 @@ def main():
         realms(op)
     if has_mason and 'mason' in parts:
         mason(op, user)
+    if has_votes and 'votes' in parts:
+        votes(op, user, out, folder)
     if has_bakery and 'care' in parts:
         return care(op, user, out, folder)
     op.sock.close(); user.sock.close()

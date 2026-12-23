@@ -1,0 +1,19 @@
+[package]
+name = "votes"
+version = "0.1.0"
+edition = "2024"
+description = "Rewards players who vote for the server on a list of servers (Votifier, version 2)"
+authors = ["SiderealEmu"]
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+flint-plugin = { path = "../.." }
+base64 = { version = "0.22", default-features = false, features = ["alloc"] }
+getrandom = "0.3"
+hmac = "0.12"
+serde_json = "1"
+sha2 = { version = "0.10", default-features = false }

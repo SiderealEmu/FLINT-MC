@@ -724,7 +724,9 @@ side ([guide](plugin-sdk/README.md)).
   they were before the round), with a small world editor as the example (API 0.82). Tested with
   scripted clients.
 - [ ] Structures and caves in the land that plugins make themselves
-- [ ] Raw TCP connections for plugins, and ports they listen on
+- [x] TCP connections for plugins, and ports they listen on, where the server's owner allows them,
+  with a plugin that rewards votes from server lists as the example (API 0.83). Tested with a
+  scripted server list.
 - [x] What a server's staff needs, per player: flying in any mode and its speed, hiding
   players (also from everyone without a permission), other players' inventories and ender
   chests open for changes, workstations and a trash chest without a block, a time and
