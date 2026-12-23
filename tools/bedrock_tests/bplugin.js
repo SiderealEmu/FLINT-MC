@@ -2704,6 +2704,13 @@ async function news(c, run, eye, me) {
   const slots = [...await during(() => hold(6)), ...await during(() => hold(0))]
   check('it hears of the slot in a Bedrock hand', JSON.stringify(slots) === '["BedPlug turns from slot 0 to 6","BedPlug turns from slot 6 to 0"]', short(slots))
 
+  // An emote (API 0.86). Its own player's game plays it; the server sends it back to nobody.
+  c.got.emote = []
+  const emotes = () => c.queue('emote', { entity_id: me, emote_id: '4c8ae710-df2e-47cd-814d-cc7bf21a3d67', emote_length_ticks: 60, xuid: '', platform_id: '', flags: 0 })
+  const danced = await during(emotes)
+  await run('/herald forbid emotes'); const still = await during(emotes); await run('/herald allow emotes')
+  check('it hears of an emote', JSON.stringify([danced, still]) === '[["BedPlug does an emote"],["BedPlug does an emote, but that is forbidden"]]' && !(c.got.emote || []).length, short([danced, still]))
+
   // A click (or tap) at nothing, which the game reports as such.
   await run('/item replace entity BedPlug weapon.mainhand with minecraft:stick')
   const swung = await during(() => input(c, { x: fx + 0.5, y: eye.y, z: fz + 0.5 }, { input_data: ['vertical_collision', 'missed_swing'] }))

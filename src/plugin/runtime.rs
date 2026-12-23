@@ -1824,6 +1824,10 @@ impl Runtime {
         self.ask(host, Ev::SwapHands, |b, s| b.flint_plugin_events().call_on_swap_hands(s, player))
     }
 
+    pub fn on_emote(&mut self, host: &mut (dyn Host + 'static), player: &Player, emote: &str) -> bool {
+        self.ask(host, Ev::Emote, |b, s| b.flint_plugin_events().call_on_emote(s, player, emote))
+    }
+
     pub fn on_drop_item(&mut self, host: &mut (dyn Host + 'static), player: &Player, item: &ItemStack) -> bool {
         self.ask(host, Ev::DropItem, |b, s| b.flint_plugin_events().call_on_drop_item(s, player, item))
     }

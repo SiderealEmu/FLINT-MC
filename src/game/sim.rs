@@ -1985,6 +1985,11 @@ impl Sim {
             }
             ToGame::FromMod { id, channel, data } => self.from_mod(id, channel, data),
             ToGame::SwingFor { id, source } => self.broadcast(Event::SwingFor { id, source, own: false }),
+            ToGame::Emote { id, emote } => {
+                if self.players.get(&id).is_some_and(|p| !p.dead) && self.plugin_emote(id, &emote.id) {
+                    self.broadcast(Event::Emote { id, emote });
+                }
+            }
             ToGame::Dig { id, action, x, y, z, face, seq } => {
                 self.plugin_struck(id);
                 if !self.mirage_dug(id, [x, y, z], action) {

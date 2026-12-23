@@ -663,6 +663,7 @@ side ([guide](plugin-sdk/README.md)).
   crafters fill and empty the chests on a structure that lets them (API 0.84; tried with scripted
   clients only)
 - [ ] Mobs that find their way on moving structures
+- [x] Bedrock players see each other's emotes, and plugins hear of them (API 0.86; tried with scripted clients only)
 - [x] What lies flat, of a plugin's own: rugs and other sheets, pressure plates and rails that work as
   vanilla's do, on both editions, and an event for whoever steps on a pressure plate (API 0.57; Java
   has room for 76 looks of them). Tested with scripted clients, on Java in the official game too.

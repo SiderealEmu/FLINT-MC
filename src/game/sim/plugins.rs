@@ -1281,6 +1281,15 @@ impl Sim {
         ok
     }
 
+    /// A Bedrock player does an emote: false when a plugin cancelled.
+    pub(super) fn plugin_emote(&mut self, id: i32, emote: &str) -> bool {
+        if !self.plugins.wants(Ev::Emote) {
+            return true;
+        }
+        let Some(p) = self.api_player(id) else { return true };
+        self.with_plugins(|rt, h| rt.on_emote(h, &p, emote)).unwrap_or(true)
+    }
+
     /// A player is throwing `stack` out of their inventory. The stack to throw: all of it,
     /// or, when a plugin cancelled, only what no longer fits back in (None: nothing).
     pub(super) fn plugin_drop_item(&mut self, id: i32, stack: ItemStack, scatter: bool) -> Option<ItemStack> {

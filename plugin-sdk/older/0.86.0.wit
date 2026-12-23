@@ -1887,6 +1887,7 @@ interface events {
     on-heal: func(player: player, amount: f32, cause: heal-cause) -> heal-outcome;
     on-experience: func(player: player, points: u32) -> experience-outcome;
     on-swap-hands: func(player: player) -> outcome;
+    on-emote: func(player: player, emote: string) -> outcome;
     on-drop-item: func(player: player, item: item-stack) -> outcome;
     on-pickup-item: func(player: player, item: item-stack, entity: s32) -> outcome;
     on-consume: func(player: player, item: item-stack) -> outcome;
