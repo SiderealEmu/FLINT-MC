@@ -3199,6 +3199,84 @@ async function vats(c, run, pack, eye, start) {
   await clean(); await run(`/fill ${fx - 6} ${fy - 1} ${fz - 6} ${fx + 6} ${fy - 1} ${fz + 6} grass_block`); await run('/effect clear @s'); await run('/effect give @s instant_health 1 5'); await run('/gamerule natural_health_regeneration true')
 }
 
+// What hangs and what one climbs, of a plugin (API 0.76), with the rigging plugin: how each is drawn,
+// that one climbs in two of them, their sounds, and that a player's rope and gauge work.
+async function rigging(c, run, pack, eye, start) {
+  const plain = v => v && v.value !== undefined && v.type !== undefined ? plain(v.value) : Array.isArray(v) ? v.map(plain) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, plain(x)])) : v
+  const rid = BigInt(start.runtime_entity_id), fx = Math.floor(eye.x), fy = Math.round(eye.y - 1.62), fz = Math.floor(eye.z)
+  await run('/clear'); await run('/gamemode creative')
+  const clean = async () => { await run(`/fill ${fx - 6} ${fy} ${fz - 6} ${fx + 6} ${fy + 5} ${fz + 6} air`, 250); await run('/kill @e[type=item]') }
+  await run(`/tp BedPlug ${fx + 0.5} ${fy} ${fz + 0.5}`, 500); await clean()
+
+  // The definitions, and the pack's geometry for each way they hang.
+  const files = unzip(Buffer.concat(pack.chunks.map(p => Buffer.from(p.payload))))
+  const names = ['rope', 'iron_ladder', 'ember_lantern', 'gauge']
+  const defs = names.map(n => (start.block_properties || []).find(b => b.name === 'rigging:' + n)).map(d => d ? plain(d.state) : {})
+  const looks = (b, state) => {
+    const met = t => { const m = /^\(*query\.block_state\('([\w:]+)'\) == '(\w+)'\)*$/.exec(t.trim()); if (!m) throw new Error('condition ' + t); return state[m[1]] === m[2] }
+    const parts = [b.components, ...(b.permutations || []).filter(p => p.condition.split('&&').every(t => t.split('||').some(met))).map(p => p.components)]
+    const last = k => parts.map(p => p && p['minecraft:' + k]).filter(Boolean).pop() || {}
+    const turn = last('transformation'), g = last('geometry').identifier
+    return [g.replace('geometry.', ''), [turn.RX || 0, turn.RY || 0, turn.RZ || 0], Object.entries(last('material_instances').materials || {}).map(([k, m]) => k + '=' + m.texture).sort().join()]
+  }
+  let got = []
+  try {
+    got = [...['y', 'x', 'z'].map(axis => looks(defs[0], { 'flint:axis': axis })), ...['north', 'east'].map(facing => looks(defs[1], { 'flint:facing': facing })),
+      ...['true', 'false'].map(hanging => looks(defs[2], { 'flint:hanging': hanging })), ...['empty', 'full'].map(level => looks(defs[3], { 'flint:facing': 'north', 'flint:level': level }))]
+  } catch (e) { got = [e.message] }
+  check('a rope, a ladder, a lantern and a gauge have a geometry for each way they hang', got.map(g => g[0]).join() === 'flint_chain,flint_chain,flint_chain,flint_ladder,flint_ladder,flint_lanternhanging,flint_lantern,flint_panel,flint_panel' &&
+    got.every(g => files[`models/blocks/${g[0]}.geo.json`]) && new Set(got.slice(0, 3).map(g => short(g[1]))).size === 3 && short(got[3][1]) !== short(got[4][1]) && got[7][2] !== got[8][2], short(got))
+  const climbs = defs.map(b => (b.components || {})['minecraft:climbable'])
+  const asked = [((pack.stack || {}).experiments), start.experiments].map(l => (l || []).filter(e => e.enabled).map(e => e.name).join())
+  check('one climbs in the rope and on the ladder, by a component Mojang calls experimental', climbs.map(x => !!x).join() === 'true,true,false,false' && climbs[0].can_climb === 1 && asked.every(a => a.includes('upcoming_creator_features')), short([climbs, asked]))
+  const sounds = JSON.parse(files['sounds.json'] || '{}'), kinds = JSON.parse(files['blocks.json'] || '{}')
+  const rope = ((sounds.block_sounds || {})['rigging:rope'] || {}).events || {}, steps = (((sounds.interactive_sounds || {}).block_sounds || {})['rigging:rope'] || {}).events || {}
+  const say = e => typeof e === 'string' ? e : e && (e.sound || (e.sounds || []).join())
+  check('the rope has its own sounds, and the ladder those of metal', say(rope.break) === 'rigging.creak' && say(rope.place) === 'rigging.creak' && /cloth|wool/.test(say(steps.step) || '') && (kinds['rigging:rope'] || {}).sound === 'rigging:rope' && ['metal', 'iron'].includes((kinds['rigging:iron_ladder'] || {}).sound), short([rope, steps, kinds]))
+
+  // By hand: a rope under a beam, let down with more of it, and a gauge on a chest.
+  const reg = ((c.got.item_registry || [])[0] || {}).itemstates || []
+  const at = { x: fx + 2, y: fy + 3, z: fz }, dy = n => ({ ...at, y: at.y + n })
+  const hold = async item => {
+    c.got.inventory_slot = []
+    await run(`/item replace entity BedPlug hotbar.0 with rigging:${item} 8`, 400)
+    const want = (reg.find(e => e.name === 'rigging:' + item) || {}).runtime_id, slot = (c.got.inventory_slot || []).filter(p => p.item && p.item.network_id === want).pop()
+    if (slot) { c.queue('mob_equipment', { runtime_entity_id: rid, item: slot.item, slot: 0, selected_slot: 0, window_id: 'inventory' }); await sleep(250) }
+    return slot && slot.item
+  }
+  const click = async (item, pos, face, how = {}) => {
+    for (let i = 0; i < 4; i++) { input(c, { x: fx + 0.5, y: eye.y, z: fz + 0.5 }, { yaw: -90, head_yaw: -90, pitch: 0, ...how }); await sleep(50) }
+    c.got.update_block = []; c.got.play_sound = []
+    c.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0, legacy_transactions: undefined }, transaction_type: 'item_use', actions: [],
+      transaction_data: { action_type: 'click_block', trigger_type: 'player_input', block_position: pos, face, hotbar_slot: 0, hand: 'main_hand',
+        held_item: item, player_pos: { x: fx + 0.5, y: eye.y, z: fz + 0.5 }, click_pos: { x: 0.5, y: 0.5, z: 0.5 }, block_runtime_id: 0, client_prediction: 'success', client_cooldown_state: 'off' } } })
+    await sleep(500)
+  }
+  const ids = pos => (c.got.update_block || []).filter(p => p.position.x === pos.x && p.position.y === pos.y && p.position.z === pos.z && p.layer === 0).map(p => p.block_runtime_id >>> 0)
+  const there = async (pos, b) => (await run(`/execute if block ${pos.x} ${pos.y} ${pos.z} ${b}`, 250)).some(t => t.includes('Test passed'))
+  const id = (name, s) => blockHashStates('rigging:' + name, Object.fromEntries(Object.entries(s).map(([k, v]) => ['flint:' + k, v]))) >>> 0
+  await run(`/setblock ${at.x} ${at.y} ${at.z} oak_planks`)
+  let item = await hold('rope'), steps2 = []
+  if (item) {
+    await click(item, at, 0); steps2.push(ids(dy(-1)).pop() === id('rope', { axis: 'y' }), await there(dy(-1), 'rigging:rope[axis=y]'))
+    await click(item, dy(-1), 4); steps2.push(ids(dy(-2)).pop() === id('rope', { axis: 'y' }), (c.got.play_sound || []).some(p => p.name === 'rigging.creak'), await there({ ...dy(-1), x: at.x - 1 }, 'air'))
+  }
+  check('a Bedrock player hangs up a rope and lets it down with another', steps2.length === 5 && steps2.every(Boolean), short([!!item, steps2]))
+  await run(`/setblock ${at.x} ${at.y - 1} ${at.z} air`); await clean()
+  const chest = { x: fx + 2, y: fy, z: fz }, gauge = { ...chest, x: chest.x - 1 }
+  await run(`/setblock ${chest.x} ${chest.y} ${chest.z} chest[facing=west]`)
+  item = await hold('gauge')
+  if (item) await click(item, chest, 4, { input_data: ['vertical_collision', 'sneaking', 'sneak_down'] })
+  const hung = [ids(gauge).pop() === id('gauge', { facing: 'west', level: 'empty' }), await there(gauge, 'rigging:gauge[facing=west,level=empty]')]
+  c.got.update_block = []
+  for (const i of [0, 1]) await run(`/item replace block ${chest.x} ${chest.y} ${chest.z} container.${i} with dirt`, 100)
+  await sleep(900)
+  hung.push(ids(gauge).pop() === id('gauge', { facing: 'west', level: 'some' }))
+  await run(`/setblock ${chest.x} ${chest.y} ${chest.z} air`, 400); hung.push(await there(gauge, 'air'))
+  check('and hangs a gauge on a chest, which shows what is in it and drops with it', !!item && hung.every(Boolean), short([!!item, hung, ids(gauge), id('gauge', { facing: 'west', level: 'some' })]))
+  await clean(); await run('/clear')
+}
+
 // The example written in JavaScript (plugin-sdk/js/examples/fortune): its cookie is eaten and the
 // paper in it read a second later, and it waits for the answer to a form.
 async function fortune(c, run, eye, rid) {
@@ -3516,6 +3594,7 @@ async function main() {
   if (has('smithy')) await smithy(c, run, eye)
   if (has('runes')) await runes(c, run, eye, BigInt(start.runtime_entity_id))
   if (has('vats')) await vats(c, run, pack, eye, start)
+  if (has('rigging')) await rigging(c, run, pack, eye, start)
   if (has('bakery')) await care(c, run, cmds)
 
   report()

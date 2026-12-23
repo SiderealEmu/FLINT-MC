@@ -1070,6 +1070,9 @@ what it sends.
   it is a box with the picture on it (`src/plugin/liquids.rs`), with water inside where it is deep:
   players' games then swim by themselves, and the server takes it for water there too. A source has
   one level more than vanilla's, for when there is more of it on top and it has no surface.
+  What hangs (`src/plugin/hung.rs`) borrows Java blocks one can climb, or that stick out of a wall:
+  which blocks a player climbs on is a tag the server sends, so the block a rope is shown as is put
+  into it (`data::java_blocks::tags_with_climbed`), and no real one is ever sent as that block.
   A moving structure is drawn as block displays, which no game stands on. One made solid
   (`game/sim/structure_solids.rs`) gives each Java player near it unseen shulkers in the places
   of the blocks close to them: their game takes those for ground and walls and walks on them by
@@ -1378,6 +1381,7 @@ max_memory_mb = 64        # per plugin
 timeout_ms = 1000         # longest one event may run before the plugin is stopped (what the server does for it in between, such as commands, may take 20 times as long)
 require_pack = false      # true: players must accept the pack built from plugin items and blocks
 java_pack_url = ""        # where Java clients fetch that pack; empty = this server's Java port
+watch = false             # true: load the plugins again when a file in the folder changes (for whoever writes one)
 
 [plugins.web]             # where a plugin may show its web site, by plugin id (nowhere by default)
 # maps = "0.0.0.0:8123"

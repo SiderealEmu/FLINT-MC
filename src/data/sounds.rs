@@ -21,6 +21,34 @@ pub struct BlockSounds {
     pub fall: &'static str,
 }
 
+/// What a plugin's block says about its sounds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Said {
+    /// The sounds of breaking, stepping, placing, hitting and falling, named as above (a plugin's
+    /// own as `gems:clink`). None: the template's.
+    pub names: [Option<&'static str>; 5],
+    pub volume: f32,
+    pub pitch: f32,
+}
+
+impl Said {
+    /// Its sounds, with those it does not name from `like`.
+    pub fn over(&self, name: &'static str, like: Option<&BlockSounds>) -> BlockSounds {
+        let [break_sound, step, place, hit, fall] = self.names;
+        let or = |own: Option<&'static str>, of: fn(&BlockSounds) -> &'static str| own.unwrap_or_else(|| like.map_or("", of));
+        BlockSounds {
+            name,
+            volume: self.volume,
+            pitch: self.pitch,
+            break_sound: or(break_sound, |s| s.break_sound),
+            step: or(step, |s| s.step),
+            place: or(place, |s| s.place),
+            hit: or(hit, |s| s.hit),
+            fall: or(fall, |s| s.fall),
+        }
+    }
+}
+
 impl BlockSounds {
     /// `#sounds_wooden`: hooves sound of wood on it.
     pub fn wooden(&self) -> bool {
@@ -32,7 +60,7 @@ impl BlockSounds {
 struct Table {
     sets: Vec<BlockSounds>,
     /// Set index per block state (Java state id), 255 for none.
-    states: Vec<u8>,
+    states: Vec<u16>,
 }
 
 fn table() -> &'static Table {
@@ -65,10 +93,19 @@ fn table() -> &'static Table {
         let mut states = Vec::with_capacity(40000);
         for run in RAW[i..].chunks_exact(3) {
             let n = u16::from_le_bytes([run[0], run[1]]) as usize;
-            states.extend(std::iter::repeat_n(run[2], n));
+            states.extend(std::iter::repeat_n(run[2] as u16, n));
         }
-        // Blocks plugins add sound like their templates.
-        super::blocks::registry().extend_states(&mut states);
+        // Blocks plugins add sound like their templates, but for what they say themselves.
+        let reg = super::blocks::registry();
+        reg.extend_states(&mut states);
+        sets.resize_with(sets.len().max(256), BlockSounds::default);
+        for (custom, ..) in reg.custom() {
+            let (Some(said), Some(b)) = (custom.sounds, reg.block(custom.name)) else { continue };
+            let own = said.over(custom.name, sets.get(states[b.base as usize] as usize));
+            let states = &mut states[b.base as usize..][..b.state_count() as usize];
+            states.fill(sets.len() as u16);
+            sets.push(own);
+        }
         Table { sets, states }
     })
 }
@@ -76,7 +113,7 @@ fn table() -> &'static Table {
 /// `BlockState.getSounds(level)`; None for a state without a set (vanilla's empty set).
 pub fn block_sounds(state: u16) -> Option<&'static BlockSounds> {
     let t = table();
-    t.sets.get(*t.states.get(state as usize)? as usize)
+    t.sets.get(*t.states.get(state as usize)? as usize).filter(|set| !set.name.is_empty())
 }
 
 #[cfg(test)]

@@ -644,7 +644,11 @@ side ([guide](plugin-sdk/README.md)).
 - [x] What lies flat, of a plugin's own: rugs and other sheets, pressure plates and rails that work as
   vanilla's do, on both editions, and an event for whoever steps on a pressure plate (API 0.57; Java
   has room for 76 looks of them). Tested with scripted clients, on Java in the official game too.
-- [ ] More shapes for plugin blocks (buttons, torches, beds)
+- [x] What hangs and what one climbs, of a plugin's own: ladders, chains and ropes, lanterns, boards on
+  walls (gauges, pictures) and climbing plants, and sounds of a block's own, on both editions (API
+  0.76; Java has room for 4 chains, 4 lanterns, 75 looks of ladders and vines and 39 of boards).
+  Tested with scripted clients.
+- [ ] More shapes for plugin blocks (buttons, levers, torches, beds)
 - [x] Plugins that break many blocks for a player (a whole tree) so that other plugins are asked
   about each, mobs from spawners that stay known as such after their chunk was put away, and the
   boxes of any block (API 0.58). Tested with scripted clients.
@@ -803,6 +807,8 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Plugins in JavaScript and TypeScript: an SDK with a build tool, types for editors,
   `async`/`await`, an example and a guide ([page](plugin-sdk/js/README.md)). Tested with scripted
   clients of both editions.
+- [x] `flint --new-plugin <folder>` makes a folder to write a Rust plugin in, with the SDK and the
+  guide in it, and `[plugins] watch` loads plugins again when their files change
 - [ ] SDKs and tested examples for more languages (C#, Go, Python)
 
 ## Performance

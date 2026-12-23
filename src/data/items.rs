@@ -378,7 +378,8 @@ fn add_plugin_blocks(block: &mut [(&'static str, Bits)]) {
             let tier = of_tier && needs.is_some_and(|w| bits.contains(w));
             let washed = (c.plant.is_some() || c.body().shape == super::blocks::Shape::Thin) && *name == "washed_away_by_fluids";
             let kind = !of_tier && !name.starts_with("mineable/") && kin.is_some_and(|kin| bits.contains(kin));
-            if tool || tier || washed || kind {
+            let climbs = c.body().climbs && *name == "climbable";
+            if tool || tier || washed || kind || climbs {
                 bits.set(r.vanilla_blocks + k);
             }
         }
@@ -449,6 +450,9 @@ pub fn tier_witness(tier: u8) -> Option<&'static str> {
 
 // ---------- per-block extras ----------
 
+/// The class of the boards plugins hang on walls, which no block of the game's is of.
+pub const PANEL: &str = "PanelBlock";
+
 pub struct BlockExtra {
     pub friction: f32,
     pub speed_factor: f32,
@@ -486,13 +490,14 @@ pub fn block_extra(block: u16) -> &'static BlockExtra {
             .collect();
         // Blocks plugins add: their template's row, with their own blast resistance and loot
         // (and stairs, doors, rails and the like with the class of vanilla's, a sheet on the ground
-        // with that of a carpet).
+        // with that of a carpet, and a board on a wall with one of its own).
         let reg = super::blocks::registry();
         for (k, (c, _, template)) in reg.custom().enumerate() {
             let t = &rows[template as usize];
             let class = match reg.kin_of((reg.vanilla_blocks + k) as u16) {
                 Some(kin) => rows[kin as usize].class,
                 None if c.body().shape == super::blocks::Shape::Thin => "CarpetBlock",
+                None if c.body().shape == super::blocks::Shape::Panel => PANEL,
                 None => t.class,
             };
             let row = BlockExtra { blast_resistance: c.blast_resistance.unwrap_or(t.blast_resistance), loot: c.loot, class, ..*t };

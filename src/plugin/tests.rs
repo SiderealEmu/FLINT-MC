@@ -436,8 +436,13 @@ impl Host for Mock {
         self.blocks.insert((pos.x, pos.y, pos.z), block.into());
         Ok(())
     }
-    /// (Its crusher is the only block here with a property.)
+    /// (Its crusher and the gauge are the only blocks here with a property.)
     fn set_block_property(&mut self, pos: BlockPos, name: &str, value: &str) -> Result<(), String> {
+        if let Some(gauge) = self.blocks.get_mut(&(pos.x, pos.y, pos.z)).filter(|b| b.starts_with("rigging:gauge")) {
+            *gauge = format!("rigging:gauge[facing=north,{name}={value}]");
+            self.log.push(format!("{name}={value}"));
+            return Ok(());
+        }
         let block = self.blocks.get_mut(&(pos.x, pos.y, pos.z)).filter(|b| b.starts_with("gems:crusher")).ok_or("no such property")?;
         let new = format!("gems:crusher[{name}={value}]");
         if *block != new {
@@ -2564,6 +2569,60 @@ fn vats_hurt_hold_and_refine() {
         assert!(touch(&mut g, &thrown(stack(kept, 1)), "vats:acid", true).is_empty(), "{kept}");
     }
     assert!(touch(&mut g, &thrown(stack("minecraft:dirt", 1)), "vats:honey", true).is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The rigging example: what its blocks are, a rope that is let down and cut, and a gauge.
+#[test]
+fn rigging_lets_ropes_down_and_reads_chests() {
+    let Some(dir) = folder("rigging", &["rigging"]) else { return };
+    let mut g = Mock::new();
+    let mut rt = start(&dir, &mut g);
+    let blocks = rt.content().blocks.clone();
+    let of = |name: &str| blocks.iter().find(|(_, b)| b.name == name).unwrap().1.clone();
+    let shapes = ["rope", "iron_ladder", "ember_lantern", "gauge"].map(|n| (of(n).shape, of(n).climbable, of(n).waterlogs));
+    let want = [(BlockShape::Chain, true, true), (BlockShape::Ladder, false, true), (BlockShape::Lantern, false, true), (BlockShape::Panel, false, false)];
+    assert_eq!(shapes, want);
+    let (creak, hiss) = (of("rope").sounds.unwrap(), of("ember_lantern").sounds.unwrap());
+    assert_eq!((creak.breaks.as_deref(), creak.steps, creak.volume), (Some("rigging:creak"), None, 1.0));
+    assert_eq!((hiss.breaks.as_deref(), hiss.places, hiss.pitch), (Some("minecraft:block.fire.extinguish"), None, 1.4));
+
+    // Rope used on rope: let down until it is at the ground.
+    let (mut steve, rope) = (g.get(1).unwrap(), "rigging:rope[axis=y,waterlogged=false]");
+    steve.game_mode = GameMode::Survival;
+    g.inv.insert(1, vec![Some(stack("rigging:rope", 8))]);
+    g.blocks.insert((0, 4, 0), rope.into());
+    g.blocks.insert((0, 1, 0), "minecraft:stone".into());
+    g.take();
+    let held = stack("rigging:rope", 8);
+    let mut on = |g: &mut Mock, who: &Player, y: i32| rt.on_interact(g, who, Hand::MainHand, Some(&held), Some(block(0, y, 0)));
+    assert!((0..3).all(|_| !on(&mut g, &steve, 4)), "nothing is placed against it, but when they sneak");
+    g.blocks.remove(&(0, 2, 0));
+    steve.sneaking = true;
+    assert!(on(&mut g, &steve, 4));
+    assert_eq!((g.blocks[&(0, 3, 0)].as_str(), g.inv[&1][0].as_ref().unwrap().count), (rope, 6));
+    g.blocks.insert((0, 2, 0), rope.into());
+    // Cut at the top: the rest comes down, unless it is still there. (Timers run on the clock.)
+    let later = |rt: &mut Runtime, g: &mut Mock, ms: u64| {
+        std::thread::sleep(Duration::from_millis(ms));
+        rt.tick(g);
+        g.take()
+    };
+    g.take();
+    assert!(rt.on_block_break(&mut g, &steve, block(0, 4, 0), rope, None));
+    assert_eq!(later(&mut rt, &mut g, 110), Vec::<String>::new());
+    assert!(rt.on_block_break(&mut g, &steve, block(0, 4, 0), rope, None));
+    g.blocks.remove(&(0, 4, 0));
+    assert_eq!(later(&mut rt, &mut g, 110), ["break 0 3 0 true", "break 0 2 0 true"]);
+
+    // A gauge reads the chest behind it, twice a second, for as long as it hangs there.
+    assert!(rt.on_block_place(&mut g, &steve, block(9, 0, 8), "rigging:gauge[facing=north,level=empty]", Direction::North));
+    g.blocks.insert((9, 0, 8), "rigging:gauge[facing=north,level=empty]".into());
+    let slots = |full: usize| (0..27).map(|i| (i < full).then(|| stack("minecraft:dirt", 1))).collect::<Vec<_>>();
+    for (full, level) in [(1, Some("some")), (13, None), (14, Some("most")), (27, Some("full")), (0, Some("empty"))] {
+        g.held.insert((9, 0, 9), slots(full));
+        assert_eq!(later(&mut rt, &mut g, 600), level.map(|l| format!("level={l}")).into_iter().collect::<Vec<_>>(), "{full}");
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 

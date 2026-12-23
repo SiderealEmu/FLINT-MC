@@ -134,6 +134,11 @@ pub struct Custom {
     pub decays: bool,
     /// How it flows, if it is a liquid (its shape is then `Shape::Fluid`).
     pub fluid: Option<Fluid>,
+    /// One climbs up and down in it, as on a ladder: a chain or a plant can say so, and a ladder
+    /// need not.
+    pub climbs: bool,
+    /// What it sounds like, if not like its template.
+    pub sounds: Option<&'static super::sounds::Said>,
 }
 
 /// The vanilla block a plugin's plants start as copies of: with its class they stand, break
@@ -362,6 +367,7 @@ impl Custom {
             turn: self.turn,
             values: self.own.iter().map(|p| p.values.len() as u8).product(),
             wet: self.waterlogs && self.look.open(),
+            climbs: self.climbs || self.shape == Shape::Ladder,
         }
     }
 }
@@ -377,6 +383,8 @@ pub struct Body {
     pub values: u8,
     /// Whether it can stand in water.
     pub wet: bool,
+    /// Whether one climbs in it.
+    pub climbs: bool,
 }
 
 /// What one state of a plugin block says.
@@ -431,7 +439,7 @@ impl Body {
     /// is made of. (It asks the registry.)
     pub fn form_state(self, state: usize) -> u16 {
         let r = registry();
-        if !self.shape.is_barrier() {
+        if !self.shape.is_formed_apart() {
             let kin = self.shape.kin("stone").and_then(|name| r.block(name));
             return kin.map_or(0, |kin| kin.base + state as u16);
         }
@@ -451,6 +459,13 @@ impl Body {
             Shape::Rod => ("lightning_rod", vec![("facing", ["east", "up", "south"][self.axis(stand.way)]), ("powered", "false"), wet]),
             Shape::Plant => ("sugar_cane", vec![("age", "0")]),
             Shape::Thin => (FLAT, vec![("power", "0")]),
+            // As the vine a Java client is shown, which nobody bumps into: one leans on the wall
+            // behind it.
+            Shape::Ladder => ("cave_vines", vec![("age", "0"), ("berries", "false")]),
+            Shape::Panel => {
+                let facing = self.turn.property().map_or("north", |(_, values, _)| values[stand.way]);
+                ("oak_shelf", vec![("facing", facing), ("powered", "false"), ("side_chain", "unconnected"), wet])
+            }
             Shape::Fence | Shape::Wall => {
                 // As the walls without a post that a Java client is shown for them, and one that
                 // joins nothing as a rod that stands: only real walls can be a post by themselves.
@@ -476,7 +491,9 @@ impl Body {
             | Shape::Plate(_)
             | Shape::Rail(_)
             | Shape::TallPlant
-            | Shape::Fluid => ("air", Vec::new()),
+            | Shape::Fluid
+            | Shape::Chain
+            | Shape::Lantern => ("air", Vec::new()),
         }
     }
 }
@@ -520,6 +537,14 @@ pub enum Shape {
     Rail(Rails),
     /// A liquid with the states of vanilla's.
     Fluid,
+    /// A ladder with the states of vanilla's.
+    Ladder,
+    /// A chain with the states of vanilla's: it runs along an axis.
+    Chain,
+    /// A lantern with the states of vanilla's: it stands or hangs.
+    Lantern,
+    /// A board on a wall, as deep as vanilla's shelves, that turns as any block may.
+    Panel,
 }
 
 /// The four sides a fence, a wall or a pane can go on to, clockwise from the north.
@@ -606,6 +631,11 @@ const WALL: &[(&str, &[&str])] = &[
 /// The one of its liquids: 0 is a source, 1 to 7 is how far it has flowed, and 8 falls.
 const FLUID: &[(&str, &[&str])] = &[("level", &["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15"])];
 
+/// Those of its ladders, chains and lanterns.
+const LADDER: &[(&str, &[&str])] = &[("facing", &["north", "south", "west", "east"]), ("waterlogged", &["true", "false"])];
+const CHAIN: &[(&str, &[&str])] = &[("axis", &["x", "y", "z"]), ("waterlogged", &["true", "false"])];
+const LANTERN: &[(&str, &[&str])] = &[("hanging", &["true", "false"]), ("waterlogged", &["true", "false"])];
+
 /// The one of its plants two blocks high.
 const TALL_PLANT: &[(&str, &[&str])] = &[("half", &["upper", "lower"])];
 
@@ -656,7 +686,10 @@ impl Shape {
             Shape::Rail(_) => Some(STRAIGHT_RAIL),
             Shape::TallPlant => Some(TALL_PLANT),
             Shape::Fluid => Some(FLUID),
-            Shape::Cube | Shape::Slab | Shape::Rod | Shape::Plant | Shape::Thin => None,
+            Shape::Ladder => Some(LADDER),
+            Shape::Chain => Some(CHAIN),
+            Shape::Lantern => Some(LANTERN),
+            Shape::Cube | Shape::Slab | Shape::Rod | Shape::Plant | Shape::Thin | Shape::Panel => None,
         }
     }
 
@@ -691,6 +724,17 @@ impl Shape {
     /// Whether its blocks lie flat on the ground, where nobody bumps into them.
     pub fn is_flat(self) -> bool {
         matches!(self, Shape::Thin | Shape::Plate(_) | Shape::Rail(_))
+    }
+
+    /// Whether it is a ladder, a chain or a lantern.
+    pub fn is_hung(self) -> bool {
+        matches!(self, Shape::Ladder | Shape::Chain | Shape::Lantern)
+    }
+
+    /// Whether its blocks have the states of a kind of vanilla block, but the form of another one:
+    /// the one a Java client is shown.
+    pub fn is_formed_apart(self) -> bool {
+        self.is_barrier() || self == Shape::Ladder
     }
 
     /// Whether a plate is pressed in one of its states, or a rail has power.
@@ -766,7 +810,10 @@ impl Shape {
             // plugin's word.)
             Shape::TallPlant => Some("pitcher_plant"),
             Shape::Fluid => Some("water"),
-            Shape::Cube | Shape::Slab | Shape::Rod | Shape::Plant | Shape::Thin => None,
+            Shape::Ladder => Some("ladder"),
+            Shape::Chain => Some("iron_chain"),
+            Shape::Lantern => Some("lantern"),
+            Shape::Cube | Shape::Slab | Shape::Rod | Shape::Plant | Shape::Thin | Shape::Panel => None,
         }
     }
 }
@@ -865,6 +912,8 @@ fn custom_list() -> &'static [Custom] {
             sapling: None,
             decays: false,
             fluid: None,
+            climbs: false,
+            sounds: None,
             turn: Turn::Fixed,
             look: Look::SeeThrough,
             shape: Shape::Thin,
@@ -875,7 +924,7 @@ fn custom_list() -> &'static [Custom] {
             lights: &[],
             waterlogs: false,
         };
-        static TEST: [Custom; 29] = [
+        static TEST: [Custom; 34] = [
             // In the order of their ids, as plugin content is.
             Custom {
                 name: TEST_AXLE,
@@ -892,6 +941,8 @@ fn custom_list() -> &'static [Custom] {
                 sapling: None,
                 decays: false,
                 fluid: None,
+                climbs: false,
+                sounds: None,
                 turn: Turn::Axis,
                 look: Look::SeeThrough,
                 shape: Shape::Rod,
@@ -917,6 +968,8 @@ fn custom_list() -> &'static [Custom] {
                 sapling: None,
                 decays: false,
                 fluid: None,
+                climbs: false,
+                sounds: None,
                 turn: Turn::Facing,
                 look: Look::Solid,
                 shape: Shape::Cube,
@@ -942,6 +995,8 @@ fn custom_list() -> &'static [Custom] {
                 sapling: None,
                 decays: false,
                 fluid: None,
+                climbs: false,
+                sounds: None,
                 turn: Turn::Fixed,
                 look: Look::Solid,
                 shape: Shape::Cube,
@@ -967,6 +1022,8 @@ fn custom_list() -> &'static [Custom] {
                 sapling: None,
                 decays: false,
                 fluid: None,
+                climbs: false,
+                sounds: None,
                 turn: Turn::Fixed,
                 look: Look::SeeThrough,
                 shape: Shape::Plant,
@@ -992,6 +1049,8 @@ fn custom_list() -> &'static [Custom] {
                 sapling: None,
                 decays: false,
                 fluid: None,
+                climbs: false,
+                sounds: None,
                 turn: Turn::Fixed,
                 look: Look::Solid,
                 shape: Shape::Cube,
@@ -1017,6 +1076,8 @@ fn custom_list() -> &'static [Custom] {
                 sapling: None,
                 decays: false,
                 fluid: None,
+                climbs: false,
+                sounds: None,
                 turn: Turn::Axis,
                 look: Look::Unseen,
                 shape: Shape::Cube,
@@ -1042,6 +1103,8 @@ fn custom_list() -> &'static [Custom] {
                 sapling: None,
                 decays: false,
                 fluid: None,
+                climbs: false,
+                sounds: None,
                 turn: Turn::Horizontal,
                 look: Look::SeeThrough,
                 shape: Shape::Slab,
@@ -1067,6 +1130,8 @@ fn custom_list() -> &'static [Custom] {
                 sapling: None,
                 decays: false,
                 fluid: None,
+                climbs: false,
+                sounds: None,
                 turn: Turn::Fixed,
                 look: Look::SeeThrough,
                 shape: Shape::Cube,
@@ -1092,6 +1157,8 @@ fn custom_list() -> &'static [Custom] {
                 sapling: None,
                 decays: false,
                 fluid: None,
+                climbs: false,
+                sounds: None,
                 turn: Turn::Horizontal,
                 look: Look::Solid,
                 shape: Shape::Cube,
@@ -1103,6 +1170,7 @@ fn custom_list() -> &'static [Custom] {
                 waterlogs: false,
                 fireproof: false,
             },
+            Custom { name: TEST_CHAIN, template: "iron_block", shape: Shape::Chain, climbs: true, waterlogs: true, loot: "flint_test:blocks/yard_chain", ..FLAT_ONE },
             Custom {
                 name: TEST_DOOR,
                 template: "oak_planks",
@@ -1118,6 +1186,8 @@ fn custom_list() -> &'static [Custom] {
                 sapling: None,
                 decays: false,
                 fluid: None,
+                climbs: false,
+                sounds: None,
                 turn: Turn::Fixed,
                 look: Look::SeeThrough,
                 shape: Shape::Door(Opens::Wood),
@@ -1143,6 +1213,8 @@ fn custom_list() -> &'static [Custom] {
                 sapling: None,
                 decays: false,
                 fluid: None,
+                climbs: false,
+                sounds: None,
                 turn: Turn::Fixed,
                 look: Look::SeeThrough,
                 shape: Shape::Fence,
@@ -1168,6 +1240,8 @@ fn custom_list() -> &'static [Custom] {
                 sapling: None,
                 decays: false,
                 fluid: None,
+                climbs: false,
+                sounds: None,
                 turn: Turn::Fixed,
                 look: Look::SeeThrough,
                 shape: Shape::Gate,
@@ -1193,6 +1267,8 @@ fn custom_list() -> &'static [Custom] {
                 sapling: None,
                 decays: false,
                 fluid: None,
+                climbs: false,
+                sounds: None,
                 turn: Turn::Fixed,
                 look: Look::SeeThrough,
                 shape: Shape::Trapdoor(Opens::Iron),
@@ -1202,6 +1278,21 @@ fn custom_list() -> &'static [Custom] {
                 own: &[],
                 lights: &[],
                 waterlogs: true,
+            },
+            Custom { name: TEST_LADDER, template: "oak_planks", tool: Some("axe"), shape: Shape::Ladder, waterlogs: true, loot: "flint_test:blocks/yard_ladder", ..FLAT_ONE },
+            Custom {
+                name: TEST_LANTERN,
+                template: "iron_block",
+                shape: Shape::Lantern,
+                emission: Some(4),
+                waterlogs: true,
+                sounds: Some(&super::sounds::Said {
+                    names: [Some("flint_test:clink"), None, None, Some(""), Some("block.bell.use")],
+                    volume: 0.5,
+                    pitch: 1.2,
+                }),
+                loot: "flint_test:blocks/yard_lantern",
+                ..FLAT_ONE
             },
             Custom { name: TEST_PAD, template: "white_wool", tool: None, turn: Turn::Horizontal, loot: "flint_test:blocks/yard_pad", ..FLAT_ONE },
             Custom {
@@ -1219,6 +1310,8 @@ fn custom_list() -> &'static [Custom] {
                 sapling: None,
                 decays: false,
                 fluid: None,
+                climbs: false,
+                sounds: None,
                 turn: Turn::Fixed,
                 look: Look::SeeThrough,
                 shape: Shape::Pane,
@@ -1228,6 +1321,16 @@ fn custom_list() -> &'static [Custom] {
                 own: &[],
                 lights: &[],
                 waterlogs: true,
+            },
+            Custom {
+                name: TEST_PANEL,
+                shape: Shape::Panel,
+                turn: Turn::Horizontal,
+                own: &[OwnProperty { name: "shows", values: &["low", "high"] }],
+                lights: &[Some(0), Some(6)],
+                waterlogs: true,
+                loot: "flint_test:blocks/yard_panel",
+                ..FLAT_ONE
             },
             Custom { name: TEST_PLATE, shape: Shape::Plate(Presses::Beings), loot: "flint_test:blocks/yard_plate", ..FLAT_ONE },
             Custom { name: TEST_RAIL, shape: Shape::Rail(Rails::Plain), waterlogs: true, loot: "flint_test:blocks/yard_rail", ..FLAT_ONE },
@@ -1249,6 +1352,8 @@ fn custom_list() -> &'static [Custom] {
                 sapling: None,
                 decays: false,
                 fluid: None,
+                climbs: false,
+                sounds: None,
                 turn: Turn::Fixed,
                 look: Look::SeeThrough,
                 shape: Shape::Halves,
@@ -1274,6 +1379,8 @@ fn custom_list() -> &'static [Custom] {
                 sapling: None,
                 decays: false,
                 fluid: None,
+                climbs: false,
+                sounds: None,
                 turn: Turn::Fixed,
                 look: Look::SeeThrough,
                 shape: Shape::Stairs,
@@ -1299,6 +1406,8 @@ fn custom_list() -> &'static [Custom] {
                 sapling: None,
                 decays: false,
                 fluid: None,
+                climbs: false,
+                sounds: None,
                 turn: Turn::Fixed,
                 look: Look::SeeThrough,
                 shape: Shape::Wall,
@@ -1320,6 +1429,8 @@ fn custom_list() -> &'static [Custom] {
                 own: &[OwnProperty { name: PERSISTENT, values: &["false", "true"] }],
                 decays: true,
                 fluid: None,
+                climbs: false,
+                sounds: None,
                 ..FLAT_ONE
             },
             Custom {
@@ -1357,6 +1468,17 @@ fn custom_list() -> &'static [Custom] {
                 loot: "flint_test:blocks/yew_sprout",
                 shape: Shape::Plant,
                 plant: Some(Plant { grows_on: &[], replaceable: true, bone_meal: Some(Fed::Into(TEST_SHRUB)) }),
+                ..FLAT_ONE
+            },
+            Custom {
+                name: TEST_VINE,
+                template: PLANT_TEMPLATE,
+                hardness: Some(0.0),
+                tool: None,
+                loot: "flint_test:blocks/yew_vine",
+                shape: Shape::Plant,
+                plant: Some(Plant { grows_on: &["#minecraft:leaves", TEST_VINE], replaceable: false, bone_meal: None }),
+                climbs: true,
                 ..FLAT_ONE
             },
             Custom {
@@ -1447,6 +1569,16 @@ pub const TEST_RAIL: &str = "flint_test:yard_rail";
 pub const TEST_BOOSTER: &str = "flint_test:yard_rail_booster";
 #[cfg(test)]
 pub const TEST_DETECTOR: &str = "flint_test:yard_rail_detector";
+/// A ladder, a chain one climbs on, a dim lantern with sounds of its own, and a board that hangs on
+/// a wall, turns and shines with one of its values.
+#[cfg(test)]
+pub const TEST_LADDER: &str = "flint_test:yard_ladder";
+#[cfg(test)]
+pub const TEST_CHAIN: &str = "flint_test:yard_chain";
+#[cfg(test)]
+pub const TEST_LANTERN: &str = "flint_test:yard_lantern";
+#[cfg(test)]
+pub const TEST_PANEL: &str = "flint_test:yard_panel";
 /// Leaves that go away far from a trunk, and a sapling that turns into one of the game's trees.
 #[cfg(test)]
 pub const TEST_LEAVES: &str = "flint_test:yew_leaves";
@@ -1458,6 +1590,9 @@ pub const TEST_SAPLING: &str = "flint_test:yew_sapling";
 pub const TEST_SHRUB: &str = "flint_test:yew_shrub";
 #[cfg(test)]
 pub const TEST_SPROUT: &str = "flint_test:yew_sprout";
+/// A plant one climbs in, which stands on leaves and on itself.
+#[cfg(test)]
+pub const TEST_VINE: &str = "flint_test:yew_vine";
 /// Two liquids: one that flows three blocks and hardens where it meets others, and one that flows
 /// five, gives light and makes sources of its own.
 #[cfg(test)]
@@ -1652,7 +1787,7 @@ pub fn registry() -> &'static Registry {
                 }
                 if c.look.open() {
                     form = match kin {
-                        Some((_, first, _)) if !body.shape.is_barrier() => first + state as u16,
+                        Some((_, first, _)) if !body.shape.is_formed_apart() => first + state as u16,
                         // (Pistons break them, nothing stands on their sides, mobs know them.)
                         _ if c.decays => blocks[by_name["oak_leaves"] as usize].default,
                         _ => {
@@ -1664,7 +1799,9 @@ pub fn registry() -> &'static Registry {
                     let own = facts.flags & flag::FLAMMABLE_LAVA;
                     (facts.flags, facts.dampening, facts.shape) = (f.flags & !(flag::BLOCK_ENTITY | flag::RANDOM_TICKS) | own, f.dampening, f.shape);
                     // (A Java client takes a sculk sensor's faint light for granted.)
-                    facts.emission = facts.emission.max(f.emission);
+                    if body.shape != Shape::Lantern {
+                        facts.emission = facts.emission.max(f.emission);
+                    }
                     if body.shape == Shape::Cube {
                         // As leaves, which a Java client is shown.
                         (facts.flags, facts.dampening) = (facts.flags & !flag::SKYLIGHT_DOWN, 1);
@@ -2016,10 +2153,10 @@ mod tests {
         let r = registry();
         // The axle lies three ways, dry or in water, and the crate turns six: twelve states,
         // before the others' (ids in order). What lies flat comes near the end, then leaves (with a
-        // property of their own), a sapling, a plant of two halves and one that becomes that, and
-        // two liquids.
+        // property of their own), a sapling, a plant of two halves and one that becomes that, two
+        // liquids, and what hangs: a chain, a ladder, a lantern, a board with a property and a vine.
         let flat = 4 + 2 + 16 + 20 + 24 + 24;
-        assert_eq!((r.vanilla_states, r.state_count()), (ids::JAVA_STATE_COUNT, ids::JAVA_STATE_COUNT + 34 + 6 + 80 + 160 + 32 + 32 + 324 + flat + 2 + 1 + 2 + 1 + 2 * 16));
+        assert_eq!((r.vanilla_states, r.state_count()), (ids::JAVA_STATE_COUNT, ids::JAVA_STATE_COUNT + 34 + 6 + 80 + 160 + 32 + 32 + 324 + flat + 2 + 1 + 2 + 1 + 2 * 16 + 6 + 8 + 4 + 16 + 1));
         let glow = r.state(TEST_STONE, |_| None).unwrap();
         let planks = r.state(TEST_PLANKS, |_| None).unwrap();
         assert_eq!((glow as usize, planks as usize), (ids::JAVA_STATE_COUNT + 12, ids::JAVA_STATE_COUNT + 16));
@@ -2046,12 +2183,16 @@ mod tests {
                 (TEST_STEP, oak),
                 (TEST_WINDOW, iron),
                 (TEST_BIN, oak),
+                (TEST_CHAIN, iron),
                 (TEST_DOOR, oak),
                 (TEST_FENCE, oak),
                 (TEST_GATE, oak),
                 (TEST_HATCH, iron),
+                (TEST_LADDER, oak),
+                (TEST_LANTERN, iron),
                 (TEST_PAD, r.block("white_wool").unwrap().default),
                 (TEST_PANE, iron),
+                (TEST_PANEL, ids::STONE),
                 (TEST_PLATE, ids::STONE),
                 (TEST_RAIL, ids::STONE),
                 (TEST_BOOSTER, ids::STONE),
@@ -2064,6 +2205,7 @@ mod tests {
                 (TEST_SAPLING, r.block(PLANT_TEMPLATE).unwrap().default),
                 (TEST_SHRUB, r.block(PLANT_TEMPLATE).unwrap().default),
                 (TEST_SPROUT, r.block(PLANT_TEMPLATE).unwrap().default),
+                (TEST_VINE, r.block(PLANT_TEMPLATE).unwrap().default),
                 (TEST_SYRUP, ids::STONE),
                 (TEST_BRINE, ids::STONE)
             ]

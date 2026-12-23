@@ -6,7 +6,7 @@
 use super::plugins::strip_codes;
 use super::*;
 use crate::game::sim::commands::Origin;
-use crate::plugin::{self as pl, API_VERSION, Asked, Standing};
+use crate::plugin::{self as pl, API_VERSION, Asked, AskedBy, Standing};
 use crate::text::Text;
 
 const USAGE: &str = "§cUsage: /plugins [list|check|reload|stopped|on <plugin>|off <plugin>|<plugin>]";
@@ -169,10 +169,10 @@ impl Sim {
             return;
         }
         let s = self.plugin_settings.clone();
-        let player = if let Origin::Player(id) = origin { Some(id) } else { None };
-        if !self.plugins.start_reload(&s, player, only_look) {
+        let by = if let Origin::Player(id) = origin { AskedBy::Player(id) } else { AskedBy::Console };
+        if !self.plugins.start_reload(&s, by, only_look) {
             self.send_to(origin, Text::plain("§cThe plugins are being reloaded already"));
-        } else if player.is_none() {
+        } else if by == AskedBy::Console {
             // (RCON gets what is said by now, and nothing later.)
             let what = if only_look {
                 "Checking the plugins folder: the log says what it would change"
@@ -183,10 +183,17 @@ impl Sim {
         }
     }
 
+    /// A file in the plugins folder changed (`[plugins] watch`): the same without a command.
+    pub(super) fn plugins_folder_changed(&mut self) {
+        log::info!("The plugins folder changed: reloading the plugins");
+        let s = self.plugin_settings.clone();
+        self.plugins.start_reload(&s, AskedBy::Folder, false);
+    }
+
     /// The plugins in the folder are ready: say what they would change, or let them in.
     pub(super) fn plugins_made_ready(&mut self, ready: Option<pl::Ready>, asked: pl::Reloading) {
         if !asked.only_look {
-            return self.reload_plugins(ready, asked.player);
+            return self.reload_plugins(ready, asked.by);
         }
         let rt = self.plugins.runtime();
         let mut lines = match &ready {
@@ -205,9 +212,9 @@ impl Sim {
             lines.insert(0, "What /plugins reload would do:".into());
         }
         for l in lines {
-            match asked.player {
-                Some(id) => self.send_to(Origin::Player(id), Text::plain(l)),
-                None => log::info!("{}", strip_codes(&l)),
+            match asked.by {
+                AskedBy::Player(id) => self.send_to(Origin::Player(id), Text::plain(l)),
+                _ => log::info!("{}", strip_codes(&l)),
             }
         }
     }

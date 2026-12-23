@@ -152,32 +152,34 @@ fn plain_texts(v: &mut serde_json::Value) {
 /// The update_tags body Java players get when data packs change tags (None: vanilla's own,
 /// the one in `JAVA_CONFIG`). Set by the commands' data pack loader.
 pub fn java_tags() -> Option<std::sync::Arc<Vec<u8>>> {
-    java_tags_slot().read().clone()
+    static CLIMBED: OnceLock<Option<std::sync::Arc<Vec<u8>>>> = OnceLock::new();
+    let packs = java_tags_slot().read().clone();
+    packs.or_else(|| CLIMBED.get_or_init(|| java_blocks::tags_with_climbed(vanilla_java_tags()).map(std::sync::Arc::new)).clone())
+}
+
+/// Vanilla's own update_tags body.
+fn vanilla_java_tags() -> &'static [u8] {
+    use crate::net::buf::Reader;
+    let mut r = Reader::new(JAVA_CONFIG);
+    while r.remaining() > 0 {
+        let n = r.uvar().unwrap() as usize;
+        let mut p = Reader::new(r.take(n).unwrap());
+        if p.uvar().ok() == Some(14) {
+            return p.take(p.remaining()).unwrap();
+        }
+    }
+    &[0]
 }
 
 /// The update_tags body to send after a reload: the packs' tags, or vanilla's own.
 pub fn java_tags_or_vanilla() -> std::sync::Arc<Vec<u8>> {
     static VANILLA: OnceLock<std::sync::Arc<Vec<u8>>> = OnceLock::new();
-    java_tags().unwrap_or_else(|| {
-        VANILLA
-            .get_or_init(|| {
-                use crate::net::buf::Reader;
-                let mut r = Reader::new(JAVA_CONFIG);
-                while r.remaining() > 0 {
-                    let n = r.uvar().unwrap() as usize;
-                    let mut p = Reader::new(r.take(n).unwrap());
-                    if p.uvar().ok() == Some(14) {
-                        return std::sync::Arc::new(p.take(p.remaining()).unwrap().to_vec());
-                    }
-                }
-                std::sync::Arc::new(vec![0])
-            })
-            .clone()
-    })
+    java_tags().unwrap_or_else(|| VANILLA.get_or_init(|| std::sync::Arc::new(vanilla_java_tags().to_vec())).clone())
 }
 
 pub fn set_java_tags(body: Option<std::sync::Arc<Vec<u8>>>) {
-    *java_tags_slot().write() = body;
+    let climbed = |body: std::sync::Arc<Vec<u8>>| java_blocks::tags_with_climbed(&body).map_or(body, std::sync::Arc::new);
+    *java_tags_slot().write() = body.map(climbed);
 }
 
 fn java_tags_slot() -> &'static parking_lot::RwLock<Option<std::sync::Arc<Vec<u8>>>> {

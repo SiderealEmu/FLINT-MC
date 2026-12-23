@@ -412,6 +412,8 @@ pub struct PluginsConfig {
     pub java_pack_url: String,
     /// How big each plugin's database may grow (MB).
     pub database_max_mb: u32,
+    /// Load the plugins again by themselves when a file in the folder changes.
+    pub watch: bool,
     /// `[plugins.network]`: plugin id (or `*`, every plugin) to the hosts it may send web
     /// requests and open web sockets to. Plugins have no network access without an entry.
     pub network: std::collections::BTreeMap<String, Vec<String>>,
@@ -430,6 +432,7 @@ impl Default for PluginsConfig {
             require_pack: false,
             java_pack_url: String::new(),
             database_max_mb: 256,
+            watch: false,
             network: Default::default(),
             web: Default::default(),
         }
@@ -830,6 +833,9 @@ java_pack_url = ""
 # Every plugin may keep a SQL database of its own (plugins/sqlite.databases/<id>.sqlite).
 # How big one may grow, in MB.
 database_max_mb = 256
+# For whoever writes a plugin: load the plugins again by themselves when a file in the folder
+# changes, as /plugins reload does. (`flint --new-plugin my-plugin` makes a folder to write one in.)
+watch = false
 
 # Plugins have no network access unless you list, for a plugin's id, the hosts it may send
 # web requests and open web sockets to ("*" as the id: every plugin). "host" allows the usual port only;

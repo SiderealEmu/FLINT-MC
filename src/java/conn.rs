@@ -704,7 +704,7 @@ async fn login(
         tasks.push_back(CfgTask::ResourcePack);
     }
     // The pack built from plugin items, after the server's own.
-    if content::get().is_some() {
+    if content::get().is_some_and(|c| c.java_pack().is_some()) {
         tasks.push_back(CfgTask::PluginPack);
     }
     let mut current: Option<CfgTask> = None;

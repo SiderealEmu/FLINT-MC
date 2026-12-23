@@ -25,7 +25,7 @@ mod raknet;
 mod recipes;
 pub mod shared;
 pub mod skin;
-mod sounds;
+pub mod sounds;
 mod stand;
 mod structure;
 

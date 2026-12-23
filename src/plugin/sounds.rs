@@ -5,6 +5,7 @@
 
 use super::content::{JavaFiles, json, name_problem, split};
 use super::{CustomSound, SoundCategory};
+use crate::data::sounds::BlockSounds;
 
 const MAX_SOUNDS: usize = 1024;
 /// How many recordings one sound may choose from.
@@ -164,6 +165,46 @@ pub fn bedrock_files(sounds: &[Sound], out: &mut Vec<(String, Vec<u8>)>) {
         out.extend(paths(s).map(|(path, f)| (format!("sounds/{path}.ogg"), f.clone())));
     }
     out.push(("sounds/sound_definitions.json".into(), json(serde_json::json!({ "format_version": "1.14.0", "sound_definitions": list }))));
+}
+
+/// What blocks with sounds of their own sound like on Bedrock, for the pack's `sounds.json`: the
+/// block's id, which `blocks.json` names, with a sound for each thing its game plays one for by
+/// itself, as loud and as high as Java's plays them. None without any.
+pub fn bedrock_blocks<'a>(blocks: impl Iterator<Item = (&'a str, BlockSounds)>, added: &[Sound]) -> Option<serde_json::Value> {
+    let (mut done, mut walked) = (serde_json::Map::new(), serde_json::Map::new());
+    for (id, set) in blocks {
+        let sound = |java: &str, volume: f32, pitch: f32| {
+            let (name, high, loud) = match added.iter().find(|s| s.id == java) {
+                Some(own) => (own.bedrock.as_str(), 1.0, 1.0),
+                None if java.is_empty() => return serde_json::json!(""),
+                None => crate::bedrock::sounds::bedrock(java),
+            };
+            serde_json::json!({ "sound": name, "volume": volume * loud, "pitch": pitch * high })
+        };
+        let (v, p) = (set.volume, set.pitch);
+        let events = [
+            ("break", sound(set.break_sound, (v + 1.0) / 2.0, p * 0.8)),
+            ("hit", sound(set.hit, (v + 1.0) / 8.0, p * 0.5)),
+            ("place", sound(set.place, (v + 1.0) / 2.0, p * 0.8)),
+            ("default", sound(set.step, v * 0.15, p)),
+        ];
+        done.insert(
+            id.into(),
+            serde_json::json!({ "volume": 1.0, "pitch": 1.0, "events": serde_json::Map::from_iter(events.map(|(k, s)| (k.to_string(), s))) }),
+        );
+        let events = [
+            ("step", sound(set.step, v * 0.15, p)),
+            ("jump", sound(set.step, v * 0.15, p)),
+            ("land", sound(set.step, v * 0.15, p)),
+            ("fall", sound(set.fall, v * 0.5, p * 0.75)),
+            ("default", sound(set.step, v * 0.15, p)),
+        ];
+        walked.insert(
+            id.into(),
+            serde_json::json!({ "volume": 1.0, "pitch": 1.0, "events": serde_json::Map::from_iter(events.map(|(k, s)| (k.to_string(), s))) }),
+        );
+    }
+    (!done.is_empty()).then(|| serde_json::json!({ "block_sounds": done, "interactive_sounds": { "block_sounds": walked } }))
 }
 
 /// The volume slider a sound goes by on Bedrock, which has fewer of them.
