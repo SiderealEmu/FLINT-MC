@@ -239,6 +239,10 @@ impl Forced {
         !self.levels.is_empty() && self.levels.get(&c).is_some_and(|&l| l <= ENTITY_TICKING)
     }
 
+    pub fn whose_entities_tick(&self) -> impl Iterator<Item = (i32, i32)> {
+        self.levels.iter().filter(|&(_, &l)| l <= ENTITY_TICKING).map(|(&c, _)| c)
+    }
+
     /// Whether tickets make a chunk's blocks and block entities tick.
     pub fn blocks_tick(&self, c: (i32, i32)) -> bool {
         !self.levels.is_empty() && self.levels.get(&c).is_some_and(|&l| l <= BLOCK_TICKING)

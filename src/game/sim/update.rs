@@ -731,13 +731,20 @@ impl Sim {
         self.plugins.cause = None;
     }
 
+    /// `ServerLevel.runBlockEvents`. What is to happen where blocks don't tick waits till they do.
     fn run_block_events(&mut self) {
+        let mut later = VecDeque::new();
         while let Some((p, block, a, b)) = self.eng.block_events.pop_front() {
+            if !self.chunk_ticks(ChunkPos::of_block(p[0], p[2])) {
+                later.push_back((p, block, a, b));
+                continue;
+            }
             let state = self.bs(p);
             if kind::block(state) == block && self.trigger_event(state, p, a, b) {
                 self.broadcast_near(pos_f(p), 64.0, Event::BlockAction { x: p[0], y: p[1], z: p[2], action: a as u8, param: b as u8, block });
             }
         }
+        self.eng.block_events = later;
     }
 
     // ---------- behaviour dispatch ----------

@@ -2100,7 +2100,7 @@ fn push_entities(m: &mut Mob, cx: &mut Cx) {
     let scene = cx.scene;
     let team = if scene.teams().rules.is_empty() { None } else { scene.team_of(m) };
     for e in scene.bumped(&bb, m.id) {
-        if !e.pushable() || climbing(e, e.pos, cx.view) || !scene.teams().may_push(&team, &e.team) {
+        if !scene.takes_shoves(e, m.pos) || climbing(e, e.pos, cx.view) || !scene.teams().may_push(&team, &e.team) {
             continue;
         }
         count += 1;
@@ -2155,7 +2155,7 @@ pub fn climbing(e: &super::scene::Ent, at: [f64; 3], v: &dyn BlockView) -> bool 
 
 /// `LivingEntity.isPushable`.
 pub fn pushable(m: &Mob, cx: &Cx) -> bool {
-    m.alive() && m.b.pushable(m) && (m.ty == super::types_gen::id::PARROT || !on_climbable(m, cx.view))
+    (m.alive() || super::scene::always_pushable(m.ty)) && m.b.pushable(m) && (m.ty == super::types_gen::id::PARROT || !on_climbable(m, cx.view))
 }
 
 /// Mobs that burn in daylight (`Mob.burnUndead`).
