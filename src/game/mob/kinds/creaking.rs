@@ -22,7 +22,7 @@ pub static CREAKING: Creaking = Creaking;
 
 /// How long a sway lasts, and the twitching of one whose heart broke.
 const SWAY_TICKS: i32 = 8;
-const TWITCH_TICKS: u16 = 45;
+const TWITCH_TICKS: i32 = 45;
 /// `ACTIVATION_RANGE_SQ`: a look from further off does not wake it.
 const WAKES_WITHIN: f64 = 144.0;
 /// `Synced.lifetime` in the tick before it crumbles.
@@ -339,10 +339,8 @@ impl Behavior for Creaking {
         }
     }
     fn load(&self, m: &mut Mob, c: &Compound) {
-        if let Some(Tag::IntArray(p)) = c.get("home_pos")
-            && let [x, y, z] = p[..]
-        {
-            set_home(m, [x, y, z]);
+        if let Some(p) = c.ints("home_pos") {
+            set_home(m, p);
         }
     }
 }

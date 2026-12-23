@@ -381,12 +381,12 @@ pub fn read(_id: &str, c: &Compound) -> Option<Box<dyn Piece>> {
     let size = super::template::get(name).size;
     let p = c.compound("Properties")?;
     let props = Props {
-        cold: p.bool("cold"),
+        cold: p.flag("cold"),
         mossiness: p.float("mossiness").unwrap_or(0.0) as f32,
-        air_pocket: p.bool("air_pocket"),
-        overgrown: p.bool("overgrown"),
-        vines: p.bool("vines"),
-        blackstone: p.bool("replace_with_blackstone"),
+        air_pocket: p.flag("air_pocket"),
+        overgrown: p.flag("overgrown"),
+        vines: p.flag("vines"),
+        blackstone: p.flag("replace_with_blackstone"),
     };
     let placement = Placement::parse(c.str("VerticalPlacement")?);
     let (mirror, rotation) = (Mirror::from_name(c.str("Mirror")?)?, Rotation::from_name(c.str("Rotation")?)?);

@@ -408,10 +408,7 @@ impl Behavior for WanderingTrader {
             }
         }
         s.despawn_delay = c.int("DespawnDelay").unwrap_or(0) as i32;
-        s.wander_target = match c.get("wander_target") {
-            Some(Tag::IntArray(p)) if p.len() == 3 => Some([p[0], p[1], p[2]]),
-            _ => None,
-        };
+        s.wander_target = c.ints("wander_target");
         if m.baby_age < 0 {
             m.set_baby_age(0);
         }

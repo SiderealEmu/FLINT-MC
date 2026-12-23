@@ -768,10 +768,10 @@ impl MPiece {
 pub fn read(id: &str, c: &Compound) -> Option<Box<dyn Piece>> {
     let (name, kind) = match id {
         "mscorridor" => {
-            let kind = Kind::Corridor { has_rails: c.bool("hr"), spider: c.bool("sc"), placed_spider: c.bool("hps"), sections: c.int("Num").unwrap_or(0) as i32 };
+            let kind = Kind::Corridor { has_rails: c.flag("hr"), spider: c.flag("sc"), placed_spider: c.flag("hps"), sections: c.int("Num").unwrap_or(0) as i32 };
             ("mscorridor", kind)
         }
-        "mscrossing" => ("mscrossing", Kind::Crossing { direction: Some(Dir::from_2d(c.int("D").unwrap_or(0) as i32)), two_floored: c.bool("tf") }),
+        "mscrossing" => ("mscrossing", Kind::Crossing { direction: Some(Dir::from_2d(c.int("D").unwrap_or(0) as i32)), two_floored: c.flag("tf") }),
         "msroom" => {
             let boxes = c.list("Entrances").unwrap_or(&[]);
             let entrances = boxes.iter().filter_map(|t| if let Tag::IntArray(v) = t { BoundingBox::from_ints(v) } else { None }).collect();

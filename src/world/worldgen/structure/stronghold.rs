@@ -1010,21 +1010,21 @@ impl SPiece {
 /// The piece as it was saved.
 pub fn read(id: &str, c: &Compound) -> Option<Box<dyn Piece>> {
     let (name, kind) = match id {
-        "shcc" => ("shcc", Kind::ChestCorridor { chest: c.bool("Chest") }),
+        "shcc" => ("shcc", Kind::ChestCorridor { chest: c.flag("Chest") }),
         "shfc" => ("shfc", Kind::Filler { steps: c.int("Steps").unwrap_or(0) as i32 }),
         "sh5c" => {
-            let kind = Kind::FiveCrossing { left_low: c.bool("leftLow"), left_high: c.bool("leftHigh"), right_low: c.bool("rightLow"), right_high: c.bool("rightHigh") };
+            let kind = Kind::FiveCrossing { left_low: c.flag("leftLow"), left_high: c.flag("leftHigh"), right_low: c.flag("rightLow"), right_high: c.flag("rightHigh") };
             ("sh5c", kind)
         }
         "shlt" => ("shlt", Kind::LeftTurn),
         "shrt" => ("shrt", Kind::RightTurn),
-        "shli" => ("shli", Kind::Library { tall: c.bool("Tall") }),
-        "shpr" => ("shpr", Kind::PortalRoom { mob: c.bool("Mob") }),
+        "shli" => ("shli", Kind::Library { tall: c.flag("Tall") }),
+        "shpr" => ("shpr", Kind::PortalRoom { mob: c.flag("Mob") }),
         "shph" => ("shph", Kind::PrisonHall),
         "shrc" => ("shrc", Kind::RoomCrossing { ty: c.int("Type").unwrap_or(0) as i32 }),
-        "shsd" => ("shsd", Kind::StairsDown { source: c.bool("Source") }),
-        "shstart" => ("shstart", Kind::StairsDown { source: c.bool("Source") }),
-        "shs" => ("shs", Kind::Straight { left: c.bool("Left"), right: c.bool("Right") }),
+        "shsd" => ("shsd", Kind::StairsDown { source: c.flag("Source") }),
+        "shstart" => ("shstart", Kind::StairsDown { source: c.flag("Source") }),
+        "shs" => ("shs", Kind::Straight { left: c.flag("Left"), right: c.flag("Right") }),
         "shssd" => ("shssd", Kind::StraightStairsDown),
         _ => return None,
     };

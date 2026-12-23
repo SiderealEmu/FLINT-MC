@@ -319,7 +319,7 @@ impl Piece for EndCityPiece {
 /// The piece as it was saved.
 pub fn read(_id: &str, c: &Compound) -> Option<Box<dyn Piece>> {
     let (name, pos) = TemplatePiece::read(c)?;
-    let overwrite = c.bool("OW");
+    let overwrite = c.flag("OW");
     let t = TemplatePiece::new("ecp", 0, &location(name), name.to_string(), settings(overwrite, Rotation::from_name(c.str("Rot")?)?), pos);
     Some(Box::new(EndCityPiece { t, overwrite }))
 }

@@ -701,7 +701,7 @@ pub fn load(m: &mut Mob, c: &Compound) {
         if behavior::air(state) {
             return None;
         }
-        let click = o.int("click").is_some_and(|c| c != 0);
+        let click = o.flag("click");
         Some(Part { at: at.as_slice().try_into().ok()?, state, data: o.compound("data").map(|d| Box::new(d.clone())), was, click })
     };
     let Some(Tag::List(_, blocks)) = o.get("blocks") else { return };
@@ -711,15 +711,15 @@ pub fn load(m: &mut Mob, c: &Compound) {
     }
     let motion = if let (Some(velocity), Some(axis)) = (read_doubles(o, "velocity"), read_doubles(o, "axis")) {
         Motion::Drive { velocity, axis, degrees: o.get("degrees").and_then(Tag::as_f64).unwrap_or(0.0) }
-    } else if let (Some(to), Some(turn), Some(left)) = (read_doubles(o, "to"), read_doubles(o, "to_turn"), o.get("ticks").and_then(Tag::as_i64)) {
+    } else if let (Some(to), Some(turn), Some(left)) = (read_doubles(o, "to"), read_doubles(o, "to_turn"), o.int("ticks")) {
         Motion::Glide { to, turn: turn::normal(turn), left: left.clamp(1, i32::MAX as i64) as u32 }
     } else {
         Motion::Still
     };
     become_structure(m, parts, turn::normal(read_doubles(o, "turn").unwrap_or(NO_TURN)), motion);
     if let Some(s) = of_mut(m) {
-        s.all_click = o.int("all_click").is_some_and(|c| c != 0);
-        s.set_solid(o.int("solid").is_some_and(|c| c != 0));
+        s.all_click = o.flag("all_click");
+        s.set_solid(o.flag("solid"));
     }
 }
 

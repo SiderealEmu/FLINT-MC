@@ -218,7 +218,7 @@ impl RecipeBook {
         self.highlight = ids("toBeDisplayed").into_iter().filter(|i| self.known.contains(i)).collect();
         for (names, vals) in SETTINGS.iter().zip(self.settings.iter_mut()) {
             for (n, v) in names.iter().zip(vals.iter_mut()) {
-                *v = c.get(n).and_then(Tag::as_i64).unwrap_or(0) != 0;
+                *v = c.flag(n);
             }
         }
     }

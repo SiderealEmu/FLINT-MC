@@ -116,8 +116,8 @@ pub fn save(m: &Mob, c: &mut Compound) {
 }
 
 pub fn load(m: &mut Mob, c: &Compound) {
-    m.can_pick_up_loot = c.int("CanPickUpLoot").is_none_or(|v| v != 0);
-    m.data.set_bool(meta::ABSTRACT_PIGLIN_IMMUNE_TO_ZOMBIFICATION, c.int("IsImmuneToZombification").unwrap_or(0) != 0);
+    m.can_pick_up_loot = c.bool("CanPickUpLoot").unwrap_or(true);
+    m.data.set_bool(meta::ABSTRACT_PIGLIN_IMMUNE_TO_ZOMBIFICATION, c.flag("IsImmuneToZombification"));
     base(m).time_in_overworld = c.int("TimeInOverworld").unwrap_or(0) as i32;
 }
 

@@ -967,7 +967,7 @@ impl World {
             be_epoch: AtomicU32::new(0),
             ticks: Mutex::new(ticks::Ticks::default()),
             post_pending: Mutex::new(Vec::new()),
-            game_time: AtomicU64::new(data.int("Time").unwrap_or(0).max(0) as u64),
+            game_time: AtomicU64::new(data.long("Time").unwrap_or(0).max(0) as u64),
             seed,
             gen_threads: threads,
             structures,
@@ -1338,7 +1338,7 @@ impl World {
         }
         let found = if generated { Vec::new() } else { find_tickers(&chunk) };
         let portals = if generated { Vec::new() } else { find_portals(pos, &chunk) };
-        let inhabited = chunk.extra.int("InhabitedTime").unwrap_or(0).max(0) as u64;
+        let inhabited = chunk.extra.long("InhabitedTime").unwrap_or(0).max(0) as u64;
         let live = Arc::new(LiveChunk {
             inhabited: AtomicU64::new(inhabited),
             generated: AtomicBool::new(generated),

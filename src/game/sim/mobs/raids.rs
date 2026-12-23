@@ -147,9 +147,9 @@ impl Raid {
         };
         let int = |k: &str| c.int(k).unwrap_or(0) as i32;
         Some(Raid {
-            started: c.int("started").is_some_and(|v| v != 0),
-            active: c.int("active").is_some_and(|v| v != 0),
-            ticks_active: c.get("ticks_active").and_then(Tag::as_i64).unwrap_or(0),
+            started: c.flag("started"),
+            active: c.flag("active"),
+            ticks_active: c.long("ticks_active").unwrap_or(0),
             omen_level: int("raid_omen_level"),
             groups_spawned: int("groups_spawned"),
             cooldown: int("cooldown_ticks"),

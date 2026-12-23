@@ -206,6 +206,6 @@ impl Behavior for Vindicator {
     /// The saved flag wins over the name (vanilla reads it after the name): a vindicator
     /// summoned with the name "Johnny" in its data is not Johnny; one named later is.
     fn load(&self, m: &mut Mob, c: &Compound) {
-        set_johnny(m, c.int("Johnny").is_some_and(|v| v != 0));
+        set_johnny(m, c.flag("Johnny"));
     }
 }

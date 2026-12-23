@@ -311,13 +311,13 @@ pub fn save(m: &Mob, c: &mut Compound) {
 
 pub fn load(m: &mut Mob, c: &Compound) {
     let d = c.get("VillagerData").and_then(villager::from_nbt);
-    if c.int("VillagerDataFinalized").unwrap_or(0) != 0 || d.is_some() {
+    if c.flag("VillagerDataFinalized") || d.is_some() {
         villager::set_finalized(m, true);
         let d = d.unwrap_or_else(|| villager::get(m));
         villager::set(m, d);
     }
-    let offers = c.get("Offers").cloned();
-    let gossips = c.get("Gossips").cloned();
+    let offers = c.compound("Offers").filter(|o| o.get("Recipes").is_none_or(|r| r.as_list().is_some())).map(|o| Tag::Compound(crate::game::trade::offers_to_nbt(&crate::game::trade::offers_from_nbt(o))));
+    let gossips = c.get("Gossips").and_then(villager::read_gossips).map(villager::gossips_tag);
     let time = c.int("ConversionTime").unwrap_or(-1) as i32;
     let starter = c.get("ConversionPlayer").and_then(super::super::save::uuid_of);
     let xp = c.int("Xp").unwrap_or(0) as i32;

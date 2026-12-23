@@ -375,8 +375,6 @@ fn ing(t: Option<&Tag>) -> Option<Ing> {
             }
             all
         }
-        // NBT lists hold one tag type, so vanilla wraps mixed list entries as {"": value}.
-        Tag::Compound(c) if c.0.len() == 1 && c.get("").is_some() => return ing(c.get("")),
         _ => return None,
     };
     Some(Ing::new(vanilla, own))
@@ -512,7 +510,7 @@ fn parse(r: &Compound) -> Option<Kind> {
                 material: ing(r.get("material"))?,
                 min,
                 max,
-                add_count: r.int("add_material_count_to_result").unwrap_or(0) != 0,
+                add_count: r.flag("add_material_count_to_result"),
                 result: tresult(r.get("result")),
             }
         }
@@ -626,7 +624,7 @@ fn vanilla_recipes() -> &'static Recipes {
         let mut skipped = 0;
         for (key, r) in codec_entries(&root) {
             match parse(&r) {
-                Some(kind) => list.push(Recipe { key, kind, show_notification: r.int("show_notification").unwrap_or(1) != 0 }),
+                Some(kind) => list.push(Recipe { key, kind, show_notification: r.bool("show_notification").unwrap_or(true) }),
                 None => {
                     if skipped < 5 {
                         log::debug!("recipe {key} could not be read");
@@ -723,7 +721,7 @@ pub fn install(pack: Option<BTreeMap<String, Compound>>) {
     let mut kept = Vec::with_capacity(raws.len());
     for (key, r) in raws {
         if let Some(kind) = parse(&r) {
-            list.push(Recipe { key: key.clone(), kind, show_notification: r.int("show_notification").unwrap_or(1) != 0 });
+            list.push(Recipe { key: key.clone(), kind, show_notification: r.bool("show_notification").unwrap_or(true) });
             kept.push(r);
         }
     }

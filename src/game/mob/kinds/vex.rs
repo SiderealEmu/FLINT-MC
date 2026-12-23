@@ -312,10 +312,7 @@ impl Behavior for Vex {
         }
     }
     fn load(&self, m: &mut Mob, c: &Compound) {
-        let bound = match c.get("bound_pos") {
-            Some(Tag::IntArray(a)) if a.len() == 3 => Some([a[0], a[1], a[2]]),
-            _ => None,
-        };
+        let bound = c.ints("bound_pos");
         let life = c.int("life_ticks").map(|l| l as i32);
         let owner = c.get("owner").and_then(super::super::save::uuid_of);
         let s = st(m);

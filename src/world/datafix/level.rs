@@ -225,8 +225,8 @@ pub fn difficulty(level: &mut Compound) {
     };
     let settings = compound([
         ("difficulty", string(name)),
-        ("hardcore", Tag::Byte(level.flag("hardcore", false) as i8)),
-        ("locked", Tag::Byte(level.flag("DifficultyLocked", false) as i8)),
+        ("hardcore", Tag::Byte(level.flag_or("hardcore", false) as i8)),
+        ("locked", Tag::Byte(level.flag_or("DifficultyLocked", false) as i8)),
     ]);
     level.drop_all(&["Difficulty", "hardcore", "DifficultyLocked"]);
     level.insert("difficulty_settings", settings);
@@ -246,7 +246,7 @@ pub fn prepare_files(level: &mut Compound) {
         ] {
             f.rename(old, new);
         }
-        if f.flag("IsRespawning", false) {
+        if f.flag_or("IsRespawning", false) {
             f.insert("respawn_stage", string("start"));
             f.insert("respawn_time", Tag::Int(0));
         }
@@ -260,8 +260,8 @@ pub fn prepare_files(level: &mut Compound) {
         ("clear_weather_time", whole(level, "clearWeatherTime", 0)),
         ("rain_time", whole(level, "rainTime", 0)),
         ("thunder_time", whole(level, "thunderTime", 0)),
-        ("raining", Tag::Byte(level.flag("raining", false) as i8)),
-        ("thundering", Tag::Byte(level.flag("thundering", false) as i8)),
+        ("raining", Tag::Byte(level.flag_or("raining", false) as i8)),
+        ("thundering", Tag::Byte(level.flag_or("thundering", false) as i8)),
     ];
     level.drop_all(&["clearWeatherTime", "rainTime", "thunderTime", "raining", "thundering"]);
     level.insert("weather_data", compound(weather));

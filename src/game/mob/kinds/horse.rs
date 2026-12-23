@@ -869,7 +869,7 @@ pub fn save(m: &Mob, c: &mut Compound) {
 
 /// The same read back (a llama has its strength by then: the size of its chest).
 pub fn load(m: &mut Mob, c: &Compound) {
-    let flag = |k: &str| c.int(k).unwrap_or(0) != 0;
+    let flag = |k: &str| c.flag(k);
     set_eating(m, flag("EatingHaystack"));
     set_flag(m, BRED, flag("Bred"));
     state_mut(m).temper = c.int("Temper").unwrap_or(0) as i32;
@@ -1193,7 +1193,7 @@ impl Behavior for Horse {
         }
         if m.ty == ty::SKELETON_HORSE {
             let s = state_mut(m);
-            s.trap = c.int("SkeletonTrap").unwrap_or(0) != 0;
+            s.trap = c.flag("SkeletonTrap");
             s.trap_time = c.int("SkeletonTrapTime").unwrap_or(0) as i32;
         }
     }

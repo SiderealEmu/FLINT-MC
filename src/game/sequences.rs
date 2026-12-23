@@ -56,7 +56,7 @@ impl Sequences {
         let s = Sequences::new(world_seed);
         let Ok(root) = crate::world::read_gzip_nbt(&dir.join("data/minecraft/random_sequences.dat")) else { return s };
         if let Some(data) = root.compound("data") {
-            let int = |k: &str| data.get(k).and_then(Tag::as_i64);
+            let int = |k: &str| data.int(k);
             // Worlds from before 1.20.2 have no salt: vanilla can't read those, and all sequences
             // begin anew.
             let Some(salt) = int("salt") else { return s };

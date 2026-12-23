@@ -70,7 +70,7 @@ impl Cost {
 
     fn from_nbt(c: &Compound) -> Option<Cost> {
         let item = c.str("id").and_then(items::item_id)?;
-        let count = c.int("count").unwrap_or(1).clamp(1, 99) as i32;
+        let count = c.get("count").map_or(Some(1), Tag::cut).filter(|n| *n > 0)?;
         let components = c.compound("components").filter(|c| !c.0.is_empty()).map(|c| Box::new(c.clone()));
         Some(Cost { item, count, components })
     }
@@ -204,17 +204,13 @@ impl Offer {
             buy,
             buy_b: c.compound("buyB").and_then(Cost::from_nbt),
             sell,
-            uses: c.int("uses").unwrap_or(0) as i32,
-            max_uses: c.int("maxUses").unwrap_or(4) as i32,
-            reward_exp: c.get("rewardExp").and_then(Tag::as_i64).is_none_or(|v| v != 0),
-            special_price: c.int("specialPrice").unwrap_or(0) as i32,
-            demand: c.int("demand").unwrap_or(0) as i32,
-            price_multiplier: match c.get("priceMultiplier") {
-                Some(Tag::Float(f)) => *f,
-                Some(Tag::Double(d)) => *d as f32,
-                _ => 0.0,
-            },
-            xp: c.int("xp").unwrap_or(1) as i32,
+            uses: c.whole("uses").unwrap_or(0) as i32,
+            max_uses: c.whole("maxUses").unwrap_or(4) as i32,
+            reward_exp: c.float("rewardExp").is_none_or(|v| v != 0.0),
+            special_price: c.whole("specialPrice").unwrap_or(0) as i32,
+            demand: c.whole("demand").unwrap_or(0) as i32,
+            price_multiplier: c.float("priceMultiplier").unwrap_or(0.0) as f32,
+            xp: c.whole("xp").unwrap_or(1) as i32,
         })
     }
 

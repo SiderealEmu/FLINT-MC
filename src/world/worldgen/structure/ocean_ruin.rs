@@ -209,5 +209,5 @@ pub fn read(_id: &str, c: &Compound) -> Option<Box<dyn Piece>> {
     let cold = c.str("BiomeType") == Some("COLD");
     let s = settings(Rotation::from_name(c.str("Rot")?)?, integrity, cold);
     let t = TemplatePiece::new("orp", 0, name, name.to_string(), s, pos);
-    Some(Box::new(OceanRuin { t, integrity, cold, large: c.bool("IsLarge") }))
+    Some(Box::new(OceanRuin { t, integrity, cold, large: c.flag("IsLarge") }))
 }

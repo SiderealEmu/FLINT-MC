@@ -699,7 +699,7 @@ pub fn tooltip(c: &mut Compound) {
     for k in ["minecraft:can_place_on", "minecraft:can_break"] {
         if let Some(Tag::Compound(p)) = c.get_mut(k) {
             if let Some(list) = p.get("predicates").cloned() {
-                if !p.flag("show_in_tooltip", true) {
+                if !p.flag_or("show_in_tooltip", true) {
                     hidden.push(k);
                 }
                 c.insert(k, list);
@@ -718,7 +718,7 @@ pub fn tooltip(c: &mut Compound) {
         c.change(k, |mut t| {
             let mut inner = None;
             on(&mut t, |v| {
-                if !v.flag("show_in_tooltip", true) {
+                if !v.flag_or("show_in_tooltip", true) {
                     hidden.push(k);
                 }
                 v.remove("show_in_tooltip");

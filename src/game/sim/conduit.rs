@@ -225,10 +225,7 @@ impl Sim {
     /// The target saved with the conduit, if that mob is here.
     fn conduit_saved_target(&self, [x, y, z]: P) -> Option<i32> {
         let be = self.world.block_entity(x, y, z)?;
-        let Some(Tag::IntArray(a)) = be.get("Target") else { return None };
-        let Ok(i) = <[i32; 4]>::try_from(a.as_slice()) else { return None };
-        let uuid = uuid::Uuid::from_u128(i.iter().fold(0u128, |u, &v| u << 32 | v as u32 as u128));
-        self.mobs.list.by_uuid(uuid)
+        self.mobs.list.by_uuid(crate::game::mob::save::uuid_of(be.get("Target")?)?)
     }
 
     fn conduit_sound(&self, pos: P, java: &'static str) {

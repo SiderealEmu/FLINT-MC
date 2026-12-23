@@ -391,7 +391,7 @@ impl Behavior for Armadillo {
             _ => 0,
         };
         switch(m, saved as i32);
-        if let Some(t) = c.get("scute_time").and_then(Tag::as_i64) {
+        if let Some(t) = c.int("scute_time") {
             st(m).scute_time = Some(t as i32);
         }
     }

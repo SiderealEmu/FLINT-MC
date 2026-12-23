@@ -924,7 +924,7 @@ impl FPiece {
 
 /// The piece as it was saved.
 pub fn read(id: &str, c: &Compound) -> Option<Box<dyn Piece>> {
-    let chest = c.bool("Chest");
+    let chest = c.flag("Chest");
     let (name, kind) = match id {
         "nebcr" | "nestart" => ("nebcr", Kind::BridgeCrossing),
         "nebef" => ("nebef", Kind::BridgeEndFiller { seed: c.int("Seed").unwrap_or(0) as i32 }),
@@ -937,7 +937,7 @@ pub fn read(id: &str, c: &Compound) -> Option<Box<dyn Piece>> {
         "nesc" => ("nesc", Kind::SmallCorridor),
         "nescrt" => ("nescrt", Kind::SmallCorridorRightTurn { chest }),
         "necsr" => ("necsr", Kind::StalkRoom),
-        "nemt" => ("nemt", Kind::MonsterThrone { mob: c.bool("Mob") }),
+        "nemt" => ("nemt", Kind::MonsterThrone { mob: c.flag("Mob") }),
         "nerc" => ("nerc", Kind::RoomCrossing),
         "nesr" => ("nesr", Kind::StairsRoom),
         _ => return None,

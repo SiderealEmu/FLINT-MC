@@ -1,5 +1,5 @@
 //! Points of interest (mob/poi.rs) in a running level: found in chunks as they come in,
-//! following block changes once the tick is over, saved to the `poi` folder and read back
+//! following block changes at once, saved to the `poi` folder and read back
 //! with their claims.
 
 use super::brain_tests::run;
@@ -48,18 +48,15 @@ fn points_of_interest_follow_blocks_and_survive_a_restart() {
         let _p = join(&mut s, [0.5, -60.0, 0.5]);
         wait_for_column(&mut s, 0, 0);
         assert_eq!(s.mobs.poi.kind_at([3, -60, 3]), Some(Kind::Farmer));
-        // Placed later: noted now, in once the tick is over.
+        // Placed later: in at once.
         s.set_and_update([6, -60, 2], foot);
         s.set_and_update([6, -60, 3], head);
         s.set_and_update([1, -60, 6], st("bell", &[]));
-        assert_eq!(s.mobs.poi.kind_at([6, -60, 3]), None);
-        s.mobs.poi.apply_changes();
         assert_eq!(s.mobs.poi.kind_at([6, -60, 3]), Some(Kind::Home));
         assert_eq!(s.mobs.poi.kind_at([6, -60, 2]), None, "the foot of a bed is not one");
         assert_eq!(s.mobs.poi.kind_at([1, -60, 6]), Some(Kind::Meeting));
         // A composter broken goes; a lectern put in its place is a librarian's.
         s.set_and_update([3, -60, 3], st("lectern", &[]));
-        s.mobs.poi.apply_changes();
         assert_eq!(s.mobs.poi.kind_at([3, -60, 3]), Some(Kind::Librarian));
         assert!(s.mobs.poi.acquire([6, -60, 3]));
         assert!(s.mobs.poi.acquire([1, -60, 6]));
@@ -83,6 +80,43 @@ fn points_of_interest_follow_blocks_and_survive_a_restart() {
         assert_eq!(s.mobs.poi.count_in_range(|k| k.is_village(), [0, -60, 0], 16, Occupancy::Any), 2);
         assert_eq!(s.mobs.poi.find_closest(|k| k == Kind::Home, |_| true, [0, -60, 0], 48, Occupancy::Any), Some([6, -60, 3]));
     }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `/locate poi` also finds what stands in land that is saved but not loaded. Commands of RCON
+/// run as a task: what they build is only known afterwards.
+#[test]
+fn points_of_interest_are_located() {
+    let dir = std::env::temp_dir().join(format!("flint-poi-locate-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let ask = |s: &mut Sim| s.console_command("locate poi minecraft:meeting", false).join(" ");
+    {
+        let mut s = open(&dir);
+        s.world.get_block(160, 0, 0);
+        let _p = join(&mut s, [160.5, -60.0, 0.5]);
+        wait_for_column(&mut s, 10, 0);
+        assert!(ask(&mut s).starts_with("Could not find"));
+        s.set_and_update([163, -60, 3], st("bell", &[]));
+        assert!(ask(&mut s).contains("[163, ~, 3]"));
+        s.save_mobs(true);
+        s.world.save_all();
+    }
+    let mut s = open(&dir);
+    assert!(!s.world.is_loaded(ChunkPos { x: 10, z: 0 }));
+    assert!(ask(&mut s).contains("[163, ~, 3]"));
+    // A nearer one, in a chunk that is loaded; its points are not in memory yet.
+    s.cmd.task = true;
+    s.set_and_update([20, -60, 3], st("bell", &[]));
+    s.cmd.task = false;
+    assert!(ask(&mut s).contains("[20, ~, 3]"));
+    let _p = join(&mut s, [0.5, -60.0, 0.5]);
+    wait_for_column(&mut s, 0, 0);
+    let both = |s: &mut Sim, rcon| {
+        s.set_and_update([5, -60, 5], st("air", &[]));
+        s.console_command("execute positioned 5 -60 5 run setblock ~ ~ ~ lodestone", rcon);
+        s.mobs.poi.kind_at([5, -60, 5])
+    };
+    assert_eq!((both(&mut s, false), both(&mut s, true)), (Some(Kind::Lodestone), Some(Kind::Lodestone)), "after the command it is there either way");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

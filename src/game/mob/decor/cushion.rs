@@ -433,10 +433,7 @@ impl Behavior for Cushion {
     fn load(&self, m: &mut Mob, c: &Compound) {
         // BlockAttachedEntity: the saved block, unless it is nowhere near the position.
         let at = block_of(m.pos);
-        let stored = match c.get("block_pos") {
-            Some(Tag::IntArray(v)) if v.len() == 3 => Some([v[0], v[1], v[2]]),
-            _ => None,
-        };
+        let stored = c.ints("block_pos");
         let near = |p: [i32; 3]| (0..3).map(|a| ((p[a] - at[a]) as f64).powi(2)).sum::<f64>() < 256.0;
         let pos = stored.filter(|p| near(*p)).unwrap_or(at);
         if let Some(h) = hang_mut(m) {

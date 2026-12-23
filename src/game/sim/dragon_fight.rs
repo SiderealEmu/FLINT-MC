@@ -136,17 +136,14 @@ impl Fight {
     /// From the saved data's `data` compound (vanilla `EnderDragonFight.CODEC`).
     pub fn from_nbt(c: &Compound, seed: i64) -> Fight {
         let mut f = Fight::new(0);
-        let flag = |k: &str, def: bool| c.get(k).and_then(|t| t.as_i64()).map_or(def, |v| v != 0);
+        let flag = |k: &str, def: bool| c.bool(k).unwrap_or(def);
         f.needs_scan = flag("needs_state_scanning", true);
         f.killed = flag("dragon_killed", false);
         f.previously_killed = flag("previously_killed", false);
         f.stage = c.str("respawn_stage").and_then(Stage::by_name);
         f.respawn_time = c.int("respawn_time").unwrap_or(0) as i32;
         f.dragon = c.get("dragon_uuid").and_then(crate::game::mob::save::uuid_of);
-        f.exit = match c.get("exit_portal_location") {
-            Some(Tag::IntArray(v)) if v.len() == 3 => Some([v[0], v[1], v[2]]),
-            _ => None,
-        };
+        f.exit = c.ints("exit_portal_location");
         f.gateways = match c.get("gateways") {
             Some(Tag::IntArray(v)) => v.clone(),
             Some(Tag::List(_, l)) => l.iter().filter_map(|t| t.as_i64()).map(|v| v as i32).collect(),

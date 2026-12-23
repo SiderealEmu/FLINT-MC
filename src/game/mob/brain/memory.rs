@@ -401,7 +401,7 @@ fn global_tag(dim: &str, p: [i32; 3]) -> Tag {
 fn global_of(t: &Tag) -> Option<GlobalPos> {
     let Tag::Compound(g) = t else { return None };
     match (g.get("dimension"), g.get("pos")) {
-        (Some(Tag::String(d)), Some(Tag::IntArray(p))) if p.len() == 3 => Some((d.as_str().into(), [p[0], p[1], p[2]])),
+        (Some(Tag::String(d)), Some(p)) => Some((d.as_str().into(), p.ints()?)),
         _ => None,
     }
 }

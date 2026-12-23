@@ -224,7 +224,7 @@ impl Sim {
     /// shows it, or bare with `plain`), or read as text components with `interpret`,
     /// and joined by the separator.
     fn nbt_contents(&mut self, c: &crate::nbt::Compound, path: &str, src: &Source, target: Option<i32>, depth: u32) -> CResult<Text> {
-        let on = |k: &str| c.get(k).and_then(Tag::as_i64).is_some_and(|v| v != 0);
+        let on = |k: &str| c.flag(k);
         let mut roots: Vec<Tag> = Vec::new();
         let source = c.str("source").or_else(|| ["entity", "block", "storage"].into_iter().find(|k| c.get(k).is_some())).unwrap_or("");
         match (source, c.str(source)) {

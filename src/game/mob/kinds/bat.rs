@@ -150,6 +150,6 @@ impl Behavior for Bat {
         c.insert("BatFlags", Tag::Byte(m.data.byte(meta::BAT_ID_FLAGS) as i8));
     }
     fn load(&self, m: &mut Mob, c: &Compound) {
-        m.data.set_byte(meta::BAT_ID_FLAGS, c.int("BatFlags").unwrap_or(0) as u8);
+        m.data.set_byte(meta::BAT_ID_FLAGS, c.byte("BatFlags").unwrap_or(0) as u8);
     }
 }

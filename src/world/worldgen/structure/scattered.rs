@@ -861,17 +861,17 @@ impl Piece for BuriedTreasure {
 pub fn read(id: &str, c: &Compound) -> Option<Box<dyn Piece>> {
     Some(match id {
         "tedp" => {
-            let has_placed_chest = std::array::from_fn(|i| c.bool(&format!("hasPlacedChest{i}")));
+            let has_placed_chest = std::array::from_fn(|i| c.flag(&format!("hasPlacedChest{i}")));
             Box::new(DesertPyramid { s: Scattered::read("tedp", c)?, has_placed_chest, sand: Vec::new(), roof: P::new(0, 0, 0) })
         }
         "tejp" => Box::new(JungleTemple {
             s: Scattered::read("tejp", c)?,
-            placed_main_chest: c.bool("placedMainChest"),
-            placed_hidden_chest: c.bool("placedHiddenChest"),
-            placed_trap1: c.bool("placedTrap1"),
-            placed_trap2: c.bool("placedTrap2"),
+            placed_main_chest: c.flag("placedMainChest"),
+            placed_hidden_chest: c.flag("placedHiddenChest"),
+            placed_trap1: c.flag("placedTrap1"),
+            placed_trap2: c.flag("placedTrap2"),
         }),
-        "tesh" => Box::new(SwampHut { s: Scattered::read("tesh", c)?, spawned_witch: c.bool("Witch"), spawned_cat: c.bool("Cat") }),
+        "tesh" => Box::new(SwampHut { s: Scattered::read("tesh", c)?, spawned_witch: c.flag("Witch"), spawned_cat: c.flag("Cat") }),
         "btp" => Box::new(BuriedTreasure { b: PieceBase::read("btp", c)? }),
         _ => return None,
     })

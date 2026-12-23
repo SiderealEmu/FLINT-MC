@@ -159,6 +159,8 @@ fn settle_as(name: &str, key: &str, c: &mut Compound) {
 /// those of a player from an older version too.
 pub fn settle_entity(c: &mut Compound) {
     settle_as("custom_name", "CustomName", c);
+    settle_as("can_break", "can_break", c);
+    settle_as("suspicious_stew_effects", "stew_effects", c);
     settle_as("potion_contents", "potion_contents", c);
     // (Texts that stand for themselves in data are no components, but read like a name.)
     let text = c.str("id").and_then(|id| match id.trim_start_matches("minecraft:") {
@@ -220,7 +222,7 @@ fn settle_sign(c: &mut Compound) {
         c.insert(side, read.unwrap_or_else(blank_side));
     }
     for flag in ["is_waxed", "allow_op_features"] {
-        let on = c.int(flag).is_some_and(|v| v as i8 != 0);
+        let on = c.flag(flag);
         c.insert(flag, Tag::Byte(on as i8));
         if flag == "allow_op_features" && !on {
             c.remove(flag);
@@ -245,7 +247,7 @@ fn known_keys(ty: &str) -> Option<&'static [&'static [&'static str]]> {
         "banner" => &[&["CustomName", "patterns"]],
         "beacon" => &[&["CustomName", "lock", "Levels", "primary_effect", "secondary_effect"]],
         "beehive" => &[&["bees", "flower_pos"]],
-        "brushable_block" => &[LOOT, &["item", "hit_direction"]],
+        "brushable_block" => &[LOOT, &["item"]],
         "command_block" => &[&["Command", "SuccessCount", "CustomName", "TrackOutput", "LastOutput", "UpdateLastExecution", "LastExecution", "auto", "conditionMet", "powered"]],
         "comparator" => &[&["OutputSignal"]],
         "creaking_heart" => &[&["creaking"]],
@@ -262,7 +264,11 @@ fn known_keys(ty: &str) -> Option<&'static [&'static [&'static str]]> {
         "trial_spawner" => &[&["registered_players", "current_mobs", "cooldown_ends_at", "next_mob_spawns_at", "total_mobs_spawned", "spawn_data", "ejecting_loot_table"], &["normal_config", "ominous_config", "target_cooldown_length", "required_player_range"]],
         "vault" => &[&["config", "shared_data", "server_data"]],
         "end_gateway" => &[&["Age", "exit_portal", "ExactTeleport"]],
-        "bed" | "bell" | "conduit" | "copper_golem_statue" | "daylight_detector" | "end_portal" | "ender_chest" => &[],
+        "conduit" => &[&["Target"]],
+        "sculk_catalyst" => &[&["cursors"]],
+        "test_block" => &[&["mode", "message", "powered"]],
+        "test_instance_block" => &[&["data", "errors"]],
+        "bed" | "bell" | "copper_golem_statue" | "daylight_detector" | "end_portal" | "ender_chest" => &[],
         _ => return None,
     })
 }
@@ -271,6 +277,7 @@ fn known_keys(ty: &str) -> Option<&'static [&'static [&'static str]]> {
 /// way they are after vanilla has read them: full ids, a count and a slot each, components
 /// in full, and nothing that is no item or has no place.
 pub fn settle_items(ty: &'static str, c: &mut Compound) {
+    super::be_data::settle(ty, c);
     if matches!(ty, "sign" | "hanging_sign") {
         return settle_sign(c);
     }
@@ -309,9 +316,12 @@ pub fn settle_items(ty: &'static str, c: &mut Compound) {
         "lectern" => "Book",
         _ => "Items",
     };
-    if let Some(Tag::String(table)) = c.get("LootTable") {
-        let full = if table.contains(':') { table.clone() } else { format!("minecraft:{table}") };
+    if let Some(full) = c.str("LootTable").and_then(crate::command::reader::valid_id) {
         c.insert("LootTable", Tag::String(full));
+        match c.long("LootTableSeed") {
+            Some(seed) if seed != 0 => c.insert("LootTableSeed", Tag::Long(seed)),
+            _ => _ = c.remove("LootTableSeed"),
+        }
         c.remove(one);
         return;
     }

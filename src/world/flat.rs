@@ -113,7 +113,7 @@ impl FlatSettings {
             Some(Tag::List(_, l)) => Some(l.iter().filter_map(|t| t.as_str().map(str::to_string)).collect()),
             _ => None,
         };
-        let flag = |k: &str| c.get(k).and_then(Tag::as_i64).is_some_and(|v| v != 0);
+        let flag = |k: &str| c.flag(k);
         FlatSettings { structure_overrides, layers, lakes: flag("lakes"), features: flag("features"), biome }
     }
 
@@ -402,7 +402,7 @@ mod tests {
         assert!(p.errors.is_empty());
         let c = p.settings.unwrap().to_nbt();
         assert_eq!(c.str("structure_overrides"), Some("minecraft:villages"));
-        assert_eq!(c.get("lakes").and_then(Tag::as_i64), Some(1));
+        assert_eq!(c.int("lakes"), Some(1));
         // Unknown sets or tags leave the overrides out without a word.
         for s in [r##""#minecraft:nope""##, r#"["minecraft:nope"]"#, "5"] {
             let p = parse(&format!(r#"{{"layers":[],"biome":"minecraft:plains","structure_overrides":{s}}}"#));
