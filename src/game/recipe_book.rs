@@ -5,6 +5,7 @@
 //! its reward recipes and the criteria, any one of which unlocks them.
 
 use super::inventory::Inventory;
+use super::item::ItemStack;
 use super::recipe::{Ing, recipes};
 use crate::data::items::{self, tags};
 use crate::nbt::{Compound, Tag};
@@ -37,16 +38,13 @@ struct Table {
 }
 
 fn pred(p: &str) -> Ing {
-    let mut v: Vec<u16> = match p.strip_prefix('#') {
-        Some(t) => match tags().item(t) {
-            Some(bits) => (0..items::ITEMS.len() as u16).filter(|&i| bits.contains(i)).collect(),
-            None => Vec::new(),
-        },
-        None => p.split('|').filter_map(items::item_id).collect(),
-    };
-    v.sort_unstable();
-    v.dedup();
-    Ing(v.into(), None)
+    match p.strip_prefix('#') {
+        Some(t) => {
+            let vanilla = tags().item(t).map(|bits| (0..items::ITEMS.len() as u16).filter(|&i| bits.contains(i)).collect());
+            Ing::new(vanilla.unwrap_or_default(), tags().own_items(t).iter().map(|id| id.as_str().into()).collect())
+        }
+        None => Ing::new(p.split('|').filter_map(items::item_id).collect(), Vec::new()),
+    }
 }
 
 fn table() -> &'static Table {
@@ -157,14 +155,14 @@ impl RecipeBook {
     /// entered it (vanilla's `inventory_changed` trigger).
     pub fn check_inventory(&mut self, inv: &Inventory, changed: &[u16]) -> Vec<u16> {
         let t = table();
-        let held: Vec<u16> = inv.slots[..41].iter().filter(|s| !s.is_empty()).map(|s| s.id).collect();
+        let held: Vec<&ItemStack> = inv.slots[..41].iter().filter(|s| !s.is_empty()).collect();
         let occupied = held.len();
         let mut cands: Vec<u32> = changed.iter().filter_map(|id| t.by_item.get(id)).flatten().copied().collect();
         cands.extend(&t.slots);
         cands.sort_unstable();
         cands.dedup();
         let mut new = self.run(&cands, |c| match c {
-            Crit::Inv(preds) => preds.iter().all(|p| held.iter().any(|&h| p.items().binary_search(&h).is_ok())),
+            Crit::Inv(preds) => preds.iter().all(|p| held.iter().any(|h| p.test(h))),
             Crit::Slots(n) => occupied >= *n as usize,
             _ => false,
         });

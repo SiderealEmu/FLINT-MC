@@ -37,11 +37,11 @@ const COMPANION_HELLO: &str = "flint:hello";
 pub(super) fn companion_version() -> i32 {
     static V: std::sync::OnceLock<i32> = std::sync::OnceLock::new();
     let version = |c: &crate::data::blocks::Custom| match c.body() {
+        b if b.shape.is_plant() => 4,
         b if b.shape.is_flat() => 8,
         b if crate::plugin::fences::is_joined(b.shape) => 7,
         b if b.shape.has_power() => 6,
         b if b.shape.properties().is_some() => 5,
-        b if b.shape == crate::data::blocks::Shape::Plant => 4,
         b if b.shape != crate::data::blocks::Shape::Cube => 3,
         b if b.look.open() => 2,
         _ => 1,
@@ -359,7 +359,8 @@ mod tests {
         let mut told = std::collections::BTreeSet::new();
         states.retain(|&s| crate::data::java_blocks::has_own_look(s) && told.insert(shown(s)));
         let flat = 4 + 2 + 2 + 20 + 24 + 12;
-        assert_eq!((count, states.len()), (32 + 6 + 80 + 80 + 32 + 32 + 146 + flat, 32 + 6 + 80 + 80 + 32 + 32 + 146 + flat));
+        let green = 2 + 1 + 2 + 1;
+        assert_eq!((count, states.len()), (32 + 6 + 80 + 80 + 32 + 32 + 146 + flat + green, 32 + 6 + 80 + 80 + 32 + 32 + 146 + flat + green));
         let mut seen = Vec::new();
         for state in states {
             let id = rd.str(256).unwrap();
@@ -375,7 +376,8 @@ mod tests {
             let carried_by = match (id, r.info(state).dampening) {
                 (crate::data::blocks::TEST_AXLE, _) => "waxed_lightning_rod",
                 (crate::data::blocks::TEST_STEP, _) => "sculk_sensor",
-                (crate::data::blocks::TEST_HERB, _) => "sugar_cane",
+                (crate::data::blocks::TEST_HERB | crate::data::blocks::TEST_SAPLING, _) => "sugar_cane",
+                (crate::data::blocks::TEST_SHRUB | crate::data::blocks::TEST_SPROUT, _) => "sugar_cane",
                 (crate::data::blocks::TEST_HALVES, _) => "waxed_cut_copper_slab",
                 (crate::data::blocks::TEST_STAIRS, _) => "waxed_cut_copper_stairs",
                 (crate::data::blocks::TEST_DOOR, _) => "oak_door",

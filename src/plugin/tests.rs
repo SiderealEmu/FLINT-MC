@@ -977,7 +977,7 @@ fn plugins_bring_their_own_items() {
     assert_eq!(tables, ["minecraft:chests/*", "minecraft:chests/buried_treasure", "minecraft:entities/zombie"]);
     // It puts ore into the overworld's stone and into netherrack, and pillars on the End.
     let land = super::land::check(declared.land.clone());
-    let land: Vec<(&str, &str, usize, &str)> = land.iter().map(|l| (l.id.as_str(), l.dim.as_str(), l.step, l.feature["feature"]["type"].as_str().unwrap())).collect();
+    let land: Vec<(&str, &str, usize, &str)> = land.iter().map(|l| (l.id.as_str(), l.dim.as_str(), l.step, l.feature["feature"]["type"].as_str().or(l.feature["feature"].as_str()).unwrap())).collect();
     assert_eq!(
         land,
         [
@@ -985,7 +985,8 @@ fn plugins_bring_their_own_items() {
             ("gems:nether_ruby_ore", "minecraft:the_nether", 6, "minecraft:ore"),
             ("gems:ruby_beds", "minecraft:overworld", 6, "flint:layered_ore"),
             ("gems:ruby_pillar", "minecraft:the_end", 9, "minecraft:block_column"),
-            ("gems:ruby_roses", "minecraft:overworld", 9, "minecraft:simple_block")
+            ("gems:ruby_roses", "minecraft:overworld", 9, "minecraft:simple_block"),
+            ("gems:ruby_trees", "minecraft:overworld", 9, "gems:ruby_tree")
         ]
     );
     // and its blocks: an ore that drops rubies to an iron pickaxe, a block that glows
@@ -1005,6 +1006,7 @@ fn plugins_bring_their_own_items() {
             ("crusher", "Gem Crusher", BlockMaterial::Stone, 3.5, 0, ToolLevel::Wood),
             ("wind_rose", "Wind Rose", BlockMaterial::Stone, 1.5, 0, ToolLevel::Hand),
             ("ruby_rose", "Ruby Rose", BlockMaterial::Stone, 0.0, 3, ToolLevel::Hand),
+            ("ruby_rose_bush", "Ruby Rose Bush", BlockMaterial::Stone, 0.0, 5, ToolLevel::Hand),
             ("ruby_wheat", "Ruby Seeds", BlockMaterial::Stone, 0.0, 0, ToolLevel::Hand),
             ("ruby_bricks", "Ruby Bricks", BlockMaterial::Stone, 2.0, 0, ToolLevel::Wood),
             ("ruby_brick_stairs", "Ruby Brick Stairs", BlockMaterial::Stone, 2.0, 0, ToolLevel::Wood),
@@ -1018,7 +1020,10 @@ fn plugins_bring_their_own_items() {
             ("ruby_rug", "Ruby Rug", BlockMaterial::Wool, 0.1, 0, ToolLevel::Hand),
             ("ruby_plate", "Ruby Pressure Plate", BlockMaterial::Stone, 0.5, 0, ToolLevel::Hand),
             ("ruby_rail", "Ruby Rail", BlockMaterial::Metal, 0.7, 0, ToolLevel::Hand),
-            ("ruby_booster", "Ruby Powered Rail", BlockMaterial::Metal, 0.7, 0, ToolLevel::Hand)
+            ("ruby_booster", "Ruby Powered Rail", BlockMaterial::Metal, 0.7, 0, ToolLevel::Hand),
+            ("ruby_log", "Ruby Log", BlockMaterial::Wood, 2.0, 0, ToolLevel::Hand),
+            ("ruby_leaves", "Ruby Leaves", BlockMaterial::Leaves, 0.2, 0, ToolLevel::Hand),
+            ("ruby_sapling", "Ruby Sapling", BlockMaterial::Stone, 0.0, 0, ToolLevel::Hand)
         ]
     );
     // the pillar lies along an axis as a log does; the cutter faces the player, with a front
@@ -1038,6 +1043,7 @@ fn plugins_bring_their_own_items() {
             BlockLook::Solid,
             BlockLook::SeeThrough,
             BlockLook::SeeThrough,
+            BlockLook::SeeThrough,
             BlockLook::Solid,
             BlockLook::Solid,
             BlockLook::Solid,
@@ -1051,19 +1057,30 @@ fn plugins_bring_their_own_items() {
             BlockLook::SeeThrough,
             BlockLook::SeeThrough,
             BlockLook::SeeThrough,
+            BlockLook::SeeThrough,
+            BlockLook::Solid,
+            BlockLook::SeeThrough,
             BlockLook::SeeThrough
         ]
     );
+    // the log is one to the game's rules, and the trees come as a data pack's files
+    let [leaves, sapling] = [&declared.blocks[27].1, &declared.blocks[28].1];
+    assert!(leaves.decays && matches!(&leaves.drops, BlockDrops::Several(d) if d.iter().map(|d| d.chance).eq([Some(0.05), Some(0.01)])));
+    let trees = sapling.sapling.as_ref().unwrap();
+    assert_eq!((trees.trees.len(), trees.big_trees.len(), trees.one_in, trees.light, trees.bone_meal), (1, 1, 14, 9, true));
+    let files: Vec<_> = declared.world_files.iter().flat_map(|p| p.files.keys()).collect();
+    assert_eq!(files, ["gems/worldgen/feature/big_ruby_tree.json", "gems/worldgen/feature/ruby_tree.json", "minecraft/tags/block/logs_that_burn.json", "minecraft/tags/item/logs_that_burn.json"]);
+    assert_eq!(declared.world_files[0].files["minecraft/tags/block/logs_that_burn.json"], br#"{"values":["gems:ruby_log"]}"#);
     assert_eq!(
         declared.blocks[4..8].iter().map(|(_, b)| (b.shape, b.model.as_deref())).collect::<Vec<_>>(),
         [(BlockShape::Cube, None), (BlockShape::Rod, Some("shaft")), (BlockShape::Rod, None), (BlockShape::Slab, Some("pedestal"))]
     );
     // the bricks come with stairs and a slab of the same make, and the recipes for those
-    assert_eq!(declared.blocks[12..15].iter().map(|(_, b)| b.shape).collect::<Vec<_>>(), [BlockShape::Cube, BlockShape::Stairs, BlockShape::Halves]);
-    assert!(declared.blocks[12..15].iter().all(|(_, b)| b.texture == declared.blocks[12].1.texture));
+    assert_eq!(declared.blocks[13..16].iter().map(|(_, b)| b.shape).collect::<Vec<_>>(), [BlockShape::Cube, BlockShape::Stairs, BlockShape::Halves]);
+    assert!(declared.blocks[13..16].iter().all(|(_, b)| b.texture == declared.blocks[13].1.texture));
     // a door of two pictures, a trapdoor only redstone opens and a gate
     assert_eq!(
-        declared.blocks[15..].iter().map(|(_, b)| (b.shape, b.redstone_only, b.top.is_some(), b.waterlogs)).collect::<Vec<_>>(),
+        declared.blocks[16..26].iter().map(|(_, b)| (b.shape, b.redstone_only, b.top.is_some(), b.waterlogs)).collect::<Vec<_>>(),
         [
             (BlockShape::Door, false, true, false),
             (BlockShape::Trapdoor, true, false, true),
@@ -1133,6 +1150,8 @@ fn plugins_bring_their_own_items() {
             "gems:ruby_fence",
             "gems:ruby_gate",
             "gems:ruby_grate",
+            "gems:ruby_leaves",
+            "gems:ruby_log",
             "gems:ruby_ore",
             "gems:ruby_pane",
             "gems:ruby_pillar",
@@ -1140,7 +1159,9 @@ fn plugins_bring_their_own_items() {
             "gems:ruby_rail",
             "gems:ruby_rod",
             "gems:ruby_rose",
+            "gems:ruby_rose_bush",
             "gems:ruby_rug",
+            "gems:ruby_sapling",
             "gems:ruby_trapdoor",
             "gems:ruby_wheat",
             "gems:wind_rose"
@@ -1148,8 +1169,8 @@ fn plugins_bring_their_own_items() {
     );
     assert_eq!(
         content::plugin_states(&reg.blocks).len(),
-        2 + 3 + 6 + 4 * 2 + 1 + (6 + 80 + 324 + 1) + (64 + 32 + 32) + 2 + 1 + 32 + 3 + 3 * 2 + 1 + 64 + 3 + 4 * 2 + (24 + 2 + 20 + 4),
-        "a state for each way a block turns, two of the crusher, as many in water, three of the wheat, and one for each way the wind rose points, lit or not; vanilla's for the stairs, the slab, the door, the gate, the trapdoor and what lies flat"
+        2 + 3 + 6 + 4 * 2 + 1 + (6 + 80 + 324 + 1) + (64 + 32 + 32) + 2 + 1 + 32 + 3 + 3 * 2 + 1 + 64 + 3 + 4 * 2 + (24 + 2 + 20 + 4) + (3 + 2 + 1) + 2,
+        "a state for each way a block turns, two of the crusher, as many in water, three of the wheat, and one for each way the wind rose points, lit or not; vanilla's for the stairs, the slab, the door, the gate, the trapdoor and what lies flat; the log's three ways, the leaves that stay and those that go, the sapling, the bush's halves"
     );
     // The wind rose has a letter on each side, and what its two properties say goes together.
     let rose = reg.block("gems:wind_rose").unwrap();
