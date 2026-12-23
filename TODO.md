@@ -297,7 +297,10 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] What counts in the statistics after thousands of random clicks, uses and broken blocks, on
   Flint and on vanilla (`tools/parity/stats_diff.py`): things put up on walls, whatever is
   shift-clicked out of a crafting, furnace or trading result, spears lowered without a blow,
-  and advancements for items that are in a bag for less than a tick
+  and advancements for items that are in a bag for less than a tick; in fights, hits with a
+  weapon and blows stopped by a shield count as uses of them
+- [x] What a blow at a thing costs (`tools/parity/ask_sweep.py ... blows`, 153 kinds of entities):
+  boats, crystals and item frames do not wear a weapon out
 - [x] What rolls dice, by numbers: crops, trees, vines, copper, ice, dripstone, coral, bone meal,
   rain and snow in 118 scenes, each a few hundred times over on Flint and on vanilla
   (`tools/parity/growth_stats.py`): everything grows, spreads, melts and weathers as often

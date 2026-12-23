@@ -23,7 +23,7 @@ fn fill(s: &mut Sim, lo: P, hi: P) {
     }
 }
 
-fn summon(s: &mut Sim, kind: &str, at: [f64; 3], data: &str) -> i32 {
+pub(super) fn summon(s: &mut Sim, kind: &str, at: [f64; 3], data: &str) -> i32 {
     let c = crate::command::snbt::parse_str(&format!("{{NoAI:1b,Silent:1b,{data}}}")).ok().unwrap();
     s.summon_nbt(kind, at, c.as_compound().unwrap()).unwrap()
 }
