@@ -4599,10 +4599,9 @@ def news(op):
         ('crafter', '{Items:[{Slot:0b,id:"minecraft:oak_log",count:1}]}', f'the crafter at {at} makes 4 oak planks of 1 oak log')]
     makes = []
     for block, data, line in works:
-        op.chat.clear()
-        op.run(f'setblock {at} minecraft:{block}{data}', 0.2); lines = told(list(op.chat))
-        if block == 'crafter': lines += do('setblock %d %d %d redstone_block' % (x + 2, y, z + 1))
-        makes.append((lines + heard(1.2), line))
+        op.run(f'setblock {at} minecraft:{block}{data}', 0.2)
+        if block == 'crafter': op.run('setblock %d %d %d redstone_block' % (x + 2, y, z + 1), 0.2)
+        makes.append((heard(1.2), line))
         op.run('fill %s %d %d %d air' % (at, x + 2, y, z + 1), 0.2)
     op.run('kill @e[type=item]', 0.2)
     expect(all([l for l in lines if ' makes ' in l] == [line] for lines, line in makes), f'what machines make ({makes})')
