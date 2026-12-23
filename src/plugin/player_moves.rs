@@ -22,9 +22,7 @@ const MAX_PAYLOAD: usize = 1 << 20;
 /// The longest one, in seconds.
 const MAX_LENGTH: f32 = 60.0;
 /// The bones, in the order of their numbers on the wire.
-const BONES: [&str; 8] = [
-    "root", "waist", "head", "rightArm", "leftArm", "rightLeg", "leftLeg", "view",
-];
+const BONES: [&str; 8] = ["root", "waist", "head", "rightArm", "leftArm", "rightLeg", "leftLeg", "view"];
 const HEAD: u16 = 2;
 /// The one Bedrock has not.
 const VIEW: u16 = 7;
@@ -80,27 +78,18 @@ pub fn check(declared: Vec<(String, PlayerAnimations)>) -> Vec<Move> {
         let list = match shapes::animations(&d.file, &BONES) {
             Ok(list) => list,
             Err(why) => {
-                log::error!(
-                    "plugin {plugin}: its animations for players are left out: {}",
-                    why.strip_prefix("its animations ").unwrap_or(&why)
-                );
+                log::error!("plugin {plugin}: its animations for players are left out: {}", why.strip_prefix("its animations ").unwrap_or(&why));
                 continue;
             }
         };
         for (name, _) in &d.instead {
             if !list.iter().any(|a| a.name == *name) {
-                log::warn!(
-                    "plugin {plugin}: it says what is seen instead of the animation \"{name}\", which is not in the file"
-                );
+                log::warn!("plugin {plugin}: it says what is seen instead of the animation \"{name}\", which is not in the file");
             }
         }
         for a in list {
             let id = format!("{plugin}:{}", a.name);
-            let why = if !a
-                .name
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
-            {
+            let why = if !a.name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_') {
                 Some("its name must be of small letters, digits and _".to_string())
             } else if out.contains_key(&id) {
                 Some("there is one of that name already".into())
@@ -112,24 +101,10 @@ pub fn check(declared: Vec<(String, PlayerAnimations)>) -> Vec<Move> {
                 None
             };
             match why {
-                Some(why) => log::error!(
-                    "plugin {plugin}: the animation \"{}\" for players is left out: {why}",
-                    a.name
-                ),
+                Some(why) => log::error!("plugin {plugin}: the animation \"{}\" for players is left out: {why}", a.name),
                 None => {
-                    let instead = d
-                        .instead
-                        .iter()
-                        .find(|(n, _)| *n == a.name)
-                        .map(|(_, m)| *m);
-                    out.insert(
-                        id.clone(),
-                        Move {
-                            id,
-                            animation: a,
-                            instead,
-                        },
-                    );
+                    let instead = d.instead.iter().find(|(n, _)| *n == a.name).map(|(_, m)| *m);
+                    out.insert(id.clone(), Move { id, animation: a, instead });
                 }
             }
         }
@@ -149,22 +124,12 @@ fn bedrock_channel(name: &str, keys: &[Key], over: bool) -> Option<String> {
     if keys.is_empty() {
         return None;
     }
-    let list = |v: [f32; 3]| {
-        if over {
-            json!(v.map(|v| format!("{} - this", num(v))))
-        } else {
-            json!(v.map(|v| num(v).parse::<f64>().unwrap_or(0.0)))
-        }
-        .to_string()
-    };
+    let list =
+        |v: [f32; 3]| if over { json!(v.map(|v| format!("{} - this", num(v)))) } else { json!(v.map(|v| num(v).parse::<f64>().unwrap_or(0.0))) }.to_string();
     let mut out = format!("\"{name}\":{{");
     for (i, k) in keys.iter().enumerate() {
         let comma = if i == 0 { "" } else { "," };
-        let curve = if k.smooth {
-            ",\"lerp_mode\":\"catmullrom\""
-        } else {
-            ""
-        };
+        let curve = if k.smooth { ",\"lerp_mode\":\"catmullrom\"" } else { "" };
         let _ = write!(
             out,
             "{comma}\"{}\":{{\"pre\":{},\"post\":{}{curve}}}",
@@ -183,9 +148,7 @@ pub fn bedrock_files(moves: &[Move], files: &mut Vec<(String, Vec<u8>)>) {
     if moves.is_empty() {
         return;
     }
-    let mut out = format!(
-        "{{\"format_version\":\"1.8.0\",\"animations\":{{\"{REST}\":{{\"loop\":false,\"animation_length\":0.05}}"
-    );
+    let mut out = format!("{{\"format_version\":\"1.8.0\",\"animations\":{{\"{REST}\":{{\"loop\":false,\"animation_length\":0.05}}");
     for m in moves {
         let a = &m.animation;
         let length = a.length.max(0.05);
@@ -197,52 +160,27 @@ pub fn bedrock_files(moves: &[Move], files: &mut Vec<(String, Vec<u8>)>) {
         // (One that begins again would fade in again.)
         let mut weight = String::from("(variable.is_first_person ?? 0) ? 0 : 1");
         if a.end != End::Again {
-            let _ = write!(
-                weight,
-                " * math.clamp(q.anim_time / {}, 0, 1)",
-                num(FADE_IN)
-            );
+            let _ = write!(weight, " * math.clamp(q.anim_time / {}, 0, 1)", num(FADE_IN));
         }
         if a.end == End::Over {
-            let _ = write!(
-                weight,
-                " * math.clamp(({} - q.anim_time) / {}, 0, 1)",
-                num(length),
-                num(FADE_OUT)
-            );
+            let _ = write!(weight, " * math.clamp(({} - q.anim_time) / {}, 0, 1)", num(length), num(FADE_OUT));
         }
         let weight = weight.replacen("0 : 1", "0 : (1", 1) + ")";
-        let _ = write!(
-            out,
-            ",\"{}\":{{\"loop\":{end},\"animation_length\":{:?},\"blend_weight\":{},\"bones\":{{",
-            m.bedrock_name(),
-            length,
-            json!(weight)
-        );
+        let _ = write!(out, ",\"{}\":{{\"loop\":{end},\"animation_length\":{:?},\"blend_weight\":{},\"bones\":{{", m.bedrock_name(), length, json!(weight));
         let bones: Vec<String> = a
             .bones
             .iter()
             .filter(|(bone, _)| *bone != VIEW)
             .map(|(bone, c)| {
-                let parts = [
-                    bedrock_channel("position", &c.place, true),
-                    bedrock_channel("rotation", &c.turn, *bone != HEAD),
-                ];
-                format!(
-                    "\"{}\":{{{}}}",
-                    BONES[*bone as usize],
-                    parts.into_iter().flatten().collect::<Vec<_>>().join(",")
-                )
+                let parts = [bedrock_channel("position", &c.place, true), bedrock_channel("rotation", &c.turn, *bone != HEAD)];
+                format!("\"{}\":{{{}}}", BONES[*bone as usize], parts.into_iter().flatten().collect::<Vec<_>>().join(","))
             })
             .collect();
         out.push_str(&bones.join(","));
         out.push_str("}}");
     }
     out.push_str("}}");
-    files.push((
-        "animations/flint_player.animation.json".into(),
-        out.into_bytes(),
-    ));
+    files.push(("animations/flint_player.animation.json".into(), out.into_bytes()));
 }
 
 fn put_keys(b: &mut Vec<u8>, keys: &[Key]) {
@@ -323,95 +261,42 @@ mod tests {
     } }"#;
 
     fn moves() -> Vec<Move> {
-        check(vec![(
-            "blades".into(),
-            PlayerAnimations {
-                file: FILE.into(),
-                instead: vec![("slash".into(), PlainMove::Whack)],
-            },
-        )])
+        check(vec![("blades".into(), PlayerAnimations { file: FILE.into(), instead: vec![("slash".into(), PlainMove::Whack)] })])
     }
 
     #[test]
     fn a_file_is_read_and_goes_to_both_editions() {
         let moves = moves();
         assert_eq!(
-            moves
-                .iter()
-                .map(|m| (m.id.as_str(), m.ticks(), m.instead()))
-                .collect::<Vec<_>>(),
-            [
-                ("blades:guard", None, None),
-                ("blades:slash", Some(10), Some(PlainMove::Whack))
-            ]
+            moves.iter().map(|m| (m.id.as_str(), m.ticks(), m.instead())).collect::<Vec<_>>(),
+            [("blades:guard", None, None), ("blades:slash", Some(10), Some(PlainMove::Whack))]
         );
         let mut files = Vec::new();
         bedrock_files(&moves, &mut files);
         let v: serde_json::Value = serde_json::from_slice(&files[0].1).unwrap();
         let slash = &v["animations"]["animation.flint.player.blades.slash"];
-        assert_eq!(
-            slash["bones"]["rightArm"]["rotation"]["0.25"]["post"],
-            json!(["-90 - this", "10.5 - this", "0 - this"])
-        );
-        assert_eq!(
-            slash["bones"]["head"]["rotation"]["0.0"]["post"],
-            json!([5.0, 0.0, 0.0]),
-            "the head still looks"
-        );
+        assert_eq!(slash["bones"]["rightArm"]["rotation"]["0.25"]["post"], json!(["-90 - this", "10.5 - this", "0 - this"]));
+        assert_eq!(slash["bones"]["head"]["rotation"]["0.0"]["post"], json!([5.0, 0.0, 0.0]), "the head still looks");
         assert!(slash["bones"].get("view").is_none());
         assert_eq!(
             slash["blend_weight"],
             "(variable.is_first_person ?? 0) ? 0 : (1 * math.clamp(q.anim_time / 0.08, 0, 1) * math.clamp((0.5 - q.anim_time) / 0.15, 0, 1))"
         );
-        assert_eq!(
-            v["animations"]["animation.flint.player.blades.guard"]["blend_weight"],
-            "(variable.is_first_person ?? 0) ? 0 : (1)"
-        );
+        assert_eq!(v["animations"]["animation.flint.player.blades.guard"]["blend_weight"], "(variable.is_first_person ?? 0) ? 0 : (1)");
         let sent = payload(&moves).unwrap();
         let mut r = crate::net::buf::Reader::new(&sent);
-        assert_eq!(
-            (r.str(64).unwrap(), r.var().unwrap(), r.var().unwrap()),
-            (CHANNEL, 1, 2)
-        );
-        assert_eq!(
-            (
-                r.f32_be().unwrap(),
-                r.u8().unwrap(),
-                r.var().unwrap(),
-                r.u8().unwrap()
-            ),
-            (1.0, 2, 1, 1)
-        );
+        assert_eq!((r.str(64).unwrap(), r.var().unwrap(), r.var().unwrap()), (CHANNEL, 1, 2));
+        assert_eq!((r.f32_be().unwrap(), r.u8().unwrap(), r.var().unwrap(), r.u8().unwrap()), (1.0, 2, 1, 1));
         assert!(payload(&[]).is_none());
     }
 
     #[test]
     fn a_file_that_cannot_be_read_is_left_out() {
-        let of = |file: &str| {
-            check(vec![(
-                "blades".into(),
-                PlayerAnimations {
-                    file: file.into(),
-                    instead: vec![],
-                },
-            )])
-            .len()
-        };
+        let of = |file: &str| check(vec![("blades".into(), PlayerAnimations { file: file.into(), instead: vec![] })]).len();
         assert_eq!(of("no"), 0);
-        assert_eq!(
-            of(r#"{"animations":{"a":{"bones":{"tail":{"rotation":[0,0,0]}}}}}"#),
-            0,
-            "a player has no such bone"
-        );
-        assert_eq!(
-            of(r#"{"animations":{"a":{"bones":{"head":{"rotation":["q.anim_time",0,0]}}}}}"#),
-            0,
-            "formulas are not read"
-        );
-        assert_eq!(
-            of(r#"{"animations":{"a":{"bones":{"head":{"rotation":[0,0,0]}}}}}"#),
-            1
-        );
+        assert_eq!(of(r#"{"animations":{"a":{"bones":{"tail":{"rotation":[0,0,0]}}}}}"#), 0, "a player has no such bone");
+        assert_eq!(of(r#"{"animations":{"a":{"bones":{"head":{"rotation":["q.anim_time",0,0]}}}}}"#), 0, "formulas are not read");
+        assert_eq!(of(r#"{"animations":{"a":{"bones":{"head":{"rotation":[0,0,0]}}}}}"#), 1);
     }
 
     #[test]

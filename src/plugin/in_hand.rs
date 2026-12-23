@@ -33,9 +33,7 @@ pub fn problem(h: &InHand, b: &ItemBehaviour) -> Option<String> {
     if !(0.0..=90.0).contains(&h.lean) {
         return Some("how far it leans must be 0 to 90 degrees".into());
     }
-    h.texture
-        .as_ref()
-        .and_then(|png| content::texture_problem("picture in the hand", png))
+    h.texture.as_ref().and_then(|png| content::texture_problem("picture in the hand", png))
 }
 
 type Mat = [[f32; 3]; 3];
@@ -83,21 +81,9 @@ struct Hold {
 fn hold(pose: Option<HeldPose>) -> Hold {
     let own = |turn| (turn, [1.13, 3.2, 1.13], 0.68);
     match pose {
-        Some(HeldPose::Bow) => Hold {
-            outside: ([-80.0, 260.0, -40.0], [-1.0, -2.0, 2.5], 0.9),
-            own: own([0.0, -90.0, 25.0]),
-            grip: 0.5,
-        },
-        Some(HeldPose::Crossbow) => Hold {
-            outside: ([-90.0, 0.0, -60.0], [2.0, 0.1, -3.0], 0.9),
-            own: own([-90.0, 0.0, -55.0]),
-            grip: 0.5,
-        },
-        _ => Hold {
-            outside: ([0.0, -90.0, 55.0], [0.0, 4.0, 0.5], 0.85),
-            own: own([0.0, -90.0, 25.0]),
-            grip: GRIP,
-        },
+        Some(HeldPose::Bow) => Hold { outside: ([-80.0, 260.0, -40.0], [-1.0, -2.0, 2.5], 0.9), own: own([0.0, -90.0, 25.0]), grip: 0.5 },
+        Some(HeldPose::Crossbow) => Hold { outside: ([-90.0, 0.0, -60.0], [2.0, 0.1, -3.0], 0.9), own: own([-90.0, 0.0, -55.0]), grip: 0.5 },
+        _ => Hold { outside: ([0.0, -90.0, 55.0], [0.0, 4.0, 0.5], 0.85), own: own([0.0, -90.0, 25.0]), grip: GRIP },
     }
 }
 
@@ -126,11 +112,7 @@ pub fn java_display(h: &InHand, pose: Option<HeldPose>) -> Json {
     let place = |(deg, at, scale): ([f32; 3], [f32; 3], f32), size: f32, left: bool| {
         let at = moved(turn(deg), at, scale, hold.grip, h, size).map(|v| round(v.clamp(-80.0, 80.0)));
         let deg = [deg[0], deg[1], round(deg[2] + h.lean)];
-        let deg = if left {
-            [deg[0], -deg[1], -deg[2]]
-        } else {
-            deg
-        };
+        let deg = if left { [deg[0], -deg[1], -deg[2]] } else { deg };
         let wide = round((scale * size).min(4.0));
         // Not as thick as it is long, as vanilla's spears are.
         let thick = round(scale * size.sqrt());
@@ -164,64 +146,32 @@ const PICTURE: Mat = [[0.0, 0.0, -1.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]];
 /// A turn as Bedrock's files write it: Rz(-z) Ry(-y) Rx(x) in a right-handed frame.
 fn bedrock_degrees(m: Mat) -> [f32; 3] {
     let y = (-m[2][0]).clamp(-1.0, 1.0).asin();
-    let (x, z) = if y.cos() > 1e-4 {
-        (m[2][1].atan2(m[2][2]), m[1][0].atan2(m[0][0]))
-    } else {
-        ((-m[1][2]).atan2(m[1][1]), 0.0)
-    };
-    [
-        round(x.to_degrees()),
-        round(-y.to_degrees()),
-        round(-z.to_degrees()),
-    ]
+    let (x, z) = if y.cos() > 1e-4 { (m[2][1].atan2(m[2][2]), m[1][0].atan2(m[0][0])) } else { ((-m[1][2]).atan2(m[1][1]), 0.0) };
+    [round(x.to_degrees()), round(-y.to_degrees()), round(-z.to_degrees())]
 }
 
 fn bedrock_turn(deg: [f32; 3]) -> Mat {
     let [x, y, z] = deg;
-    times(
-        times(turn([0.0, 0.0, -z]), turn([0.0, -y, 0.0])),
-        turn([x, 0.0, 0.0]),
-    )
+    times(times(turn([0.0, 0.0, -z]), turn([0.0, -y, 0.0])), turn([x, 0.0, 0.0]))
 }
 
 /// The files of Bedrock's pack for an item: `name` is its name there, `picture` the path of
 /// what is drawn in the hand.
-pub fn bedrock_files(
-    id: &str,
-    name: &str,
-    h: &InHand,
-    picture: &str,
-    png: &[u8],
-    files: &mut Vec<(String, Vec<u8>)>,
-) {
+pub fn bedrock_files(id: &str, name: &str, h: &InHand, picture: &str, png: &[u8], files: &mut Vec<(String, Vec<u8>)>) {
     let Ok(image) = Image::decode_png(png) else {
         return;
     };
     let mut push = |path: String, v: Json| files.push((path, v.to_string().into_bytes()));
-    push(
-        format!("models/entity/{name}.geo.json"),
-        geometry(name, &image),
-    );
+    push(format!("models/entity/{name}.geo.json"), geometry(name, &image));
     // From outside: Java's way there, in the geometry's frame.
     let hold = hold(None);
     let (deg, at, scale) = hold.outside;
     let way: Mat = [[-1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]];
     let there = times(way, turn(deg));
     let at = moved(there, apply(way, at), scale, hold.grip, h, h.size);
-    let outside = (
-        bedrock_degrees(times(leant(there, h), transposed(PICTURE))),
-        [HAND[0] + at[0], HAND[1] + at[1], HAND[2] - at[2]],
-        scale,
-    );
+    let outside = (bedrock_degrees(times(leant(there, h), transposed(PICTURE))), [HAND[0] + at[0], HAND[1] + at[1], HAND[2] - at[2]], scale);
     let own = times(bedrock_turn([45.0, -15.0, 30.0]), PICTURE);
-    let at = moved(
-        own,
-        [-6.0, 0.0, 1.0],
-        1.7,
-        hold.grip,
-        h,
-        own_size(h),
-    );
+    let at = moved(own, [-6.0, 0.0, 1.0], 1.7, hold.grip, h, own_size(h));
     let own_turn = bedrock_degrees(times(leant(own, h), transposed(PICTURE)));
     let own = (own_turn, [at[0], at[1], -at[2]], 1.7);
     let pose = |(deg, at, scale): ([f32; 3], [f32; 3], f32), size: f32| {
@@ -256,9 +206,7 @@ fn geometry(name: &str, image: &Image) -> Json {
     let px = 16.0 / side as f32;
     let at = |x: i32, y: i32| {
         let inside = (0..side).contains(&x) && (0..side).contains(&y);
-        inside
-            .then(|| image.get(x as u32, y as u32))
-            .filter(|c| c[3] >= 128)
+        inside.then(|| image.get(x as u32, y as u32)).filter(|c| c[3] >= 128)
     };
     let cube = |x: i32, y: i32, w: i32, h: i32, face: &str| {
         let (z, top) = (8.0 - (x + w) as f32 * px, 8.0 - y as f32 * px);
@@ -320,12 +268,7 @@ mod tests {
     use super::*;
 
     fn at_size(size: f32, grip: f32) -> InHand {
-        InHand {
-            texture: None,
-            size,
-            grip,
-            lean: 0.0,
-        }
+        InHand { texture: None, size, grip, lean: 0.0 }
     }
 
     #[test]
@@ -335,15 +278,9 @@ mod tests {
             d["thirdperson_righthand"],
             json!({ "rotation": [0.0, -90.0, 55.0], "translation": [0.0f32, 4.0, 0.5], "scale": [0.85f32, 0.85f32, 0.85f32] })
         );
-        assert_eq!(
-            d["firstperson_lefthand"]["rotation"],
-            json!([0.0, 90.0, -25.0])
-        );
+        assert_eq!(d["firstperson_lefthand"]["rotation"], json!([0.0, 90.0, -25.0]));
         let bow = java_display(&at_size(1.0, 0.5), Some(HeldPose::Bow));
-        assert_eq!(
-            bow["thirdperson_righthand"]["translation"],
-            json!([-1.0f32, -2.0, 2.5])
-        );
+        assert_eq!(bow["thirdperson_righthand"]["translation"], json!([-1.0f32, -2.0, 2.5]));
     }
 
     #[test]
@@ -351,21 +288,13 @@ mod tests {
         for (size, grip) in [(2.0, GRIP), (1.5, 0.4)] {
             let d = java_display(&at_size(size, grip), None);
             let d = &d["thirdperson_righthand"];
-            let at: Vec<f32> = d["translation"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|v| v.as_f64().unwrap() as f32)
-                .collect();
+            let at: Vec<f32> = d["translation"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap() as f32).collect();
             let m = turn([0.0, -90.0, 55.0]);
             let held = apply(m, along(grip).map(|v| v * 0.85 * size));
             let vanilla = apply(m, along(GRIP).map(|v| v * 0.85));
             let was = [0.0, 4.0, 0.5];
             for i in 0..3 {
-                assert!(
-                    (at[i] + held[i] - was[i] - vanilla[i]).abs() < 0.01,
-                    "{at:?}"
-                );
+                assert!((at[i] + held[i] - was[i] - vanilla[i]).abs() < 0.01, "{at:?}");
             }
         }
     }
@@ -387,20 +316,10 @@ mod tests {
 
     #[test]
     fn bedrock_turns_go_there_and_back() {
-        for deg in [
-            [15.0, 0.0, -165.0],
-            [45.0, -15.0, 30.0],
-            [-100.0, 40.0, 5.0],
-        ] {
-            let (m, back) = (
-                bedrock_turn(deg),
-                bedrock_turn(bedrock_degrees(bedrock_turn(deg))),
-            );
+        for deg in [[15.0, 0.0, -165.0], [45.0, -15.0, 30.0], [-100.0, 40.0, 5.0]] {
+            let (m, back) = (bedrock_turn(deg), bedrock_turn(bedrock_degrees(bedrock_turn(deg))));
             for i in 0..9 {
-                assert!(
-                    (m[i / 3][i % 3] - back[i / 3][i % 3]).abs() < 1e-3,
-                    "{deg:?}"
-                );
+                assert!((m[i / 3][i % 3] - back[i / 3][i % 3]).abs() < 1e-3, "{deg:?}");
             }
         }
     }
@@ -412,41 +331,19 @@ mod tests {
             image.set(i, 15 - i, [200, 200, 200, 255]);
         }
         let mut files = Vec::new();
-        bedrock_files(
-            "gems:claymore",
-            "flint_gems_claymore",
-            &at_size(1.5, 0.15),
-            "textures/x",
-            &image.encode_png(),
-            &mut files,
-        );
+        bedrock_files("gems:claymore", "flint_gems_claymore", &at_size(1.5, 0.15), "textures/x", &image.encode_png(), &mut files);
         assert_eq!(
             files.iter().map(|f| f.0.as_str()).collect::<Vec<_>>(),
-            [
-                "models/entity/flint_gems_claymore.geo.json",
-                "animations/flint_gems_claymore.json",
-                "attachables/flint_gems_claymore.json"
-            ]
+            ["models/entity/flint_gems_claymore.geo.json", "animations/flint_gems_claymore.json", "attachables/flint_gems_claymore.json"]
         );
         let geo: Json = serde_json::from_slice(&files[0].1).unwrap();
-        let cubes = geo["minecraft:geometry"][0]["bones"][0]["cubes"]
-            .as_array()
-            .unwrap();
+        let cubes = geo["minecraft:geometry"][0]["bones"][0]["cubes"].as_array().unwrap();
         assert_eq!(cubes.len(), 1 + 12 * 4, "every pixel stands alone");
         let moves: Json = serde_json::from_slice(&files[1].1).unwrap();
-        let hold =
-            &moves["animations"]["animation.flint_gems_claymore.outside"]["bones"]["rightitem"];
+        let hold = &moves["animations"]["animation.flint_gems_claymore.outside"]["bones"]["rightitem"];
         // The blade points to the front and the picture stands upright across the hand.
-        let deg: Vec<f32> = hold["rotation"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|v| v.as_f64().unwrap() as f32)
-            .collect();
-        let blade = apply(
-            times(bedrock_turn([deg[0], deg[1], deg[2]]), PICTURE),
-            [1.0, 1.0, 0.0],
-        );
+        let deg: Vec<f32> = hold["rotation"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap() as f32).collect();
+        let blade = apply(times(bedrock_turn([deg[0], deg[1], deg[2]]), PICTURE), [1.0, 1.0, 0.0]);
         assert!(blade[2] > 1.3 && blade[0].abs() < 0.01, "{blade:?}");
         // (Out of the way of the ground: it goes ahead as far as it is long.)
         assert!(hold["position"][2].as_f64().unwrap() < -9.0, "{hold}");
