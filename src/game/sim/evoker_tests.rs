@@ -321,7 +321,8 @@ fn an_illusioner_blinds_a_new_target_only_on_hard_days() {
         survival(&mut t, p);
         spawn(&mut t, "illusioner", [0.5, GROUND, 0.5]);
         let mut blind = false;
-        for _ in 0..300 {
+        // (Now and then its mirror spell comes first, and then a while of nothing.)
+        for _ in 0..if blinds { 2000 } else { 300 } {
             run(&mut t, 1);
             t.players.get_mut(&p).unwrap().health = 20.0;
             blind |= t.players[&p].effects.iter().any(|e| e.id == crate::game::effect::BLINDNESS);

@@ -56,7 +56,7 @@ fn write_range(c: &mut Compound, key: &str, r: (i32, i32)) {
     if r == (0, 15) {
         return;
     }
-    c.insert(key, if r.0 == r.1 { Tag::Int(r.0) } else { Tag::IntArray(vec![r.0, r.1]) });
+    c.insert(key, if r.0 == r.1 { Tag::Int(r.0) } else { Tag::List(3, vec![Tag::Int(r.0), Tag::Int(r.1)]) });
 }
 
 impl SpawnData {
@@ -345,7 +345,7 @@ mod tests {
         let s = d.save();
         assert_eq!(SpawnData::load(&s).unwrap(), d);
         let r = s.compound("custom_spawn_rules").unwrap();
-        assert_eq!(r.get("block_light_limit"), Some(&Tag::IntArray(vec![0, 7])));
+        assert_eq!(r.get("block_light_limit"), Some(&Tag::List(3, vec![Tag::Int(0), Tag::Int(7)])));
         assert_eq!(r.get("sky_light_limit"), Some(&Tag::Int(3)));
         // The whole range is the default and is not written; the object form reads too.
         let c = compound(vec![

@@ -26,6 +26,7 @@ from vanilla_run import Rcon
 
 RESPAWN = {}  # client_command's number
 LANES = 6
+PLAYERS = 6  # (Those past the lanes are guests, for `spawner_fuzz.py`.)
 TOP = -52  # where the beacon or the conduit stands
 BASE = ['iron_block', 'gold_block', 'emerald_block', 'diamond_block', 'netherite_block']
 WRONG = ['copper_block', 'air', 'stone', 'raw_iron_block', 'glass']
@@ -111,11 +112,11 @@ class Side:
         for c in ('tick unfreeze', 'tick rate 20', 'gamerule spawn_mobs false', 'gamerule advance_time false', 'gamerule advance_weather false', 'gamerule random_tick_speed 0', 'gamerule respawn_radius 0', 'gamerule fall_damage false', 'gamerule natural_health_regeneration false',
                   'weather clear 1000000', 'time set 6000', 'difficulty easy', 'kill @e[type=!player]'): self.cmd(c)
         javabot.HOST, javabot.PORT = '127.0.0.1', port
-        self.bots = [Bot(f'P{k}') for k in range(LANES)]
+        self.bots = [Bot(f'P{k}') for k in range(PLAYERS)]
         for b in self.bots:
             b.sock.settimeout(0.002)
             self.pump(0.3)
-        for k in range(LANES): self.cmd(f'tp P{k} {400 * k} -52 0')
+        for k in range(PLAYERS): self.cmd(f'tp P{k} {400 * (k % LANES)} -52 0')
         self.pump(4)
         self.cmd('tick freeze')
 
@@ -148,6 +149,15 @@ class Side:
         self.cmd('tick rate 20')
         self.pump(0.15)
 
+    def effects(self, name):
+        said = self.cmd(f'data get entity {name} active_effects')
+        return f'effects {sorted(re.findall(r"id: .minecraft:(\w+)", said))} {sorted(re.findall(r"amplifier: (\d+)b", said))}'
+
+    def look(self, k, c):
+        return [f'block {self.cmd("data get block {} {} 0".format(c["x"], TOP))}', self.effects(f'P{k}')]
+
+    def guests(self, cases): pass
+
     def play(self, cases):
         # (Mobs and bad air kill some: they come back at once, or their place would never load.)
         for b in self.bots: b.send(RESPAWN['id'], b'\0')
@@ -161,6 +171,7 @@ class Side:
                 self.pump(0.1)
         self.cmd('kill @e[type=!player]')
         for c in cases.values(): self.cmd(f'fill {c["x"] - 5} -60 -5 {c["x"] + 5} -44 5 air strict')
+        self.guests(cases)
         self.pump(0.2)
         # (Both clocks at the same place, and no moment for beacons or conduits until all is built.)
         self.step((44 - self.now()) % 80 + 1)
@@ -177,14 +188,14 @@ class Side:
         self.step(79 - self.now() % 80)
         out = {k: [] for k in cases}
         for i, n in enumerate(STEPS):
-            for b in self.bots: b.log.clear()
+            for b in self.bots:
+                self.unchanged(b)
+                b.log.clear()
             for k, c in cases.items():
-                for s in c['events'].get(i, []): self.cmd(s)
+                for s in c['events'].get(i, []): s(self) if callable(s) else self.cmd(s)
             self.step(n)
             for k, c in cases.items():
-                fx = re.findall(r'id: "minecraft:(\w+)"', self.cmd(f'data get entity P{k} active_effects'))
-                amp = re.findall(r'amplifier: (\d+)b', self.cmd(f'data get entity P{k} active_effects'))
-                notes = [f'{i} block {self.cmd("data get block {} {} 0".format(c["x"], TOP))}', f'{i} effects {sorted(fx)} {sorted(amp)}']
+                notes = [f'{i} {x}' for x in self.look(k, c)]
                 self.unchanged(self.bots[k])
                 heard = sorted(f'{i} {n} {x}' for _, n, x in self.bots[k].log if n in HEARD and 'ambient.short' not in x)  # (that one rolls dice for its time)
                 out[k].append(notes + heard)
@@ -201,6 +212,9 @@ def same(line):
     return line
 
 
+SIDE = Side
+
+
 def main():
     vanilla, flint, password, reports, *rest = sys.argv[1:]
     rounds, first = int(rest[0]) if rest else 3, int(rest[1]) if len(rest) > 1 else 1
@@ -211,7 +225,7 @@ def main():
     RESPAWN['id'] = packets['serverbound']['minecraft:client_command']['protocol_id']
     only = [tuple(map(int, c.split('/'))) for c in os.environ.get('CASES', '').split(',') if c]
     pool = ThreadPoolExecutor(2)
-    sides = [Side(vanilla, password), Side(flint, password)]
+    sides = [SIDE(vanilla, password), SIDE(flint, password)]
     differ = total = 0
     try:
         for seed in sorted({s for s, _ in only}) or range(first, first + rounds):
@@ -219,11 +233,14 @@ def main():
             a, b = pool.map(lambda s: s.play(cases), sides)
             for k, c in cases.items():
                 total += 1
-                bad = []
+                bad, before = [], set()
                 for i in range(len(STEPS)):
                     va, fl = [[same(x) for x in s[k][i]] for s in (a, b)]
                     if 'SHOW' in os.environ: print(*(f'  vanilla {x[:260]}' for x in va), *(f'  flint   {x[:260]}' for x in fl), sep='\n')
-                    bad += [f'    only vanilla {x}' for x in va if va.count(x) > fl.count(x)] + [f'    only flint   {x}' for x in fl if fl.count(x) > va.count(x)]
+                    now = [('vanilla', x) for x in va if va.count(x) > fl.count(x)] + [('flint  ', x) for x in fl if fl.count(x) > va.count(x)]
+                    # (What differs still is told once.)
+                    bad += [f'    only {who} {x}' for who, x in now if (who, x.split(' ', 1)[1]) not in before]
+                    before = {(who, x.split(' ', 1)[1]) for who, x in now}
                 if bad:
                     differ += 1
                     print(f'{seed}/{k}: {c["kind"]}, {c["mode"]} at {c["at"]}: {"; ".join(x for x in c["build"] if "fill" not in x or c["kind"] == "beacon")[:700]} {c["events"]}')
