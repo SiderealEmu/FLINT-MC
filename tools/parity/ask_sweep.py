@@ -4,7 +4,7 @@ game rules in the world options, data of mobs and blocks (F3 + I), a spectator's
 button on every block and every mob.
 
   ask_sweep.py VANILLA_PORT:RCON FLINT_PORT:RCON PASSWORD REPORTS [menus] [data] [spectate] [blocks] [mobs]
-               [creative] [writing]
+               [creative] [writing] [blows]
 
 Both servers: a fresh superflat world, offline mode, spawn protection off. After every question a player asks for the data
 of a block that has none, with a number of its own: what comes before that answer belongs to the question. ONLY=text plays
@@ -27,7 +27,7 @@ from javabot import rvi, st, vi
 from vanilla_run import Rcon, nbt
 
 ME, OTHER = 'Asker', 'Friend'
-ALL = ['menus', 'data', 'spectate', 'blocks', 'mobs', 'creative', 'writing']
+ALL = ['menus', 'data', 'spectate', 'blocks', 'mobs', 'creative', 'writing', 'blows']
 # (What a player hears of all the time.)
 NOISE = 'set_time move_entity_pos move_entity_rot move_entity_pos_rot rotate_head set_entity_motion entity_position_sync system_chat_ player_info_update waypoint level_chunk_with_light set_chunk_cache_center'.split()
 SPOT = (0, -60, 0)
@@ -270,6 +270,27 @@ def spectate(sides):
     both(sides, lambda s: (s.cmd(f'gamemode creative {ME}'), s.cmd('kill @e[type=!player]')))
 
 
+def blows(sides):
+    # (Who hits a thing on the ground, an orb or an arrow is thrown out; markers have no size.)
+    kinds = wanted([(k, '{}') for k in KINDS if k not in ('player', 'item', 'experience_orb', 'arrow', 'spectral_arrow', 'trident', 'marker', 'lightning_bolt', 'fishing_bobber', 'mannequin')])
+    both(sides, lambda s: (s.cmd('scoreboard objectives remove used'), s.cmd(f'op {ME}'), s.cmd(f'gamemode survival {ME}'), s.cmd(f'attribute {ME} entity_interaction_range base set 64'), s.cmd(f'attribute {ME} attack_speed base set 1024')))
+    for item in 'iron_sword', 'mace', 'iron_spear', 'stick[weapon={}]', 'shears':
+        name = item.split('[')[0]
+
+        def one(s, who, kind):
+            s.cmd(f'item replace entity {ME} weapon.mainhand with {item}')
+            s.cmd(f'scoreboard players set {ME} used 0')
+            s.wait(0.1)
+            s.ask(('attack', vi(who)))
+            left = s.cmd(f'execute if entity @e[type={kind}]')
+            return [s.cmd(f'data get entity {ME} SelectedItem'), s.cmd(f'scoreboard players get {ME} used'), left.split('.')[0]]
+        both(sides, lambda s: (s.cmd(f'scoreboard objectives add used minecraft.used:minecraft.{name}')))
+        ids = both(sides, lambda s: s.summon(kinds))
+        told(f'hit with {item}', [k for k, _ in kinds], both(sides, lambda s: [one(s, who, k) for who, (k, _) in zip(ids[sides.index(s)], kinds)]))
+        both(sides, lambda s: s.cmd('scoreboard objectives remove used'))
+    both(sides, lambda s: (s.cmd('tick unfreeze'), s.cmd('kill @e[type=!player]'), s.cmd(f'attribute {ME} entity_interaction_range base reset'), s.cmd(f'attribute {ME} attack_speed base reset'), s.cmd(f'clear {ME}'), s.cmd(f'gamemode creative {ME}')))
+
+
 def javabot_uuid(name):
     import hashlib
     h = bytearray(hashlib.md5(f'OfflinePlayer:{name}'.encode()).digest())
@@ -356,7 +377,7 @@ def main():
         Bot.kinds[reg.removeprefix('minecraft:')] = {e['protocol_id']: n for n, e in v['entries'].items()}
     KINDS = sorted(n.removeprefix('minecraft:') for n in Bot.kinds['entity_type'].values())
     sides = [Side(vanilla, password), Side(flint, password)]
-    for w in what or ALL: {'menus': menus, 'data': data, 'spectate': spectate, 'blocks': blocks, 'mobs': picks, 'creative': creative, 'writing': writing}[w](sides)
+    for w in what or ALL: {'menus': menus, 'data': data, 'spectate': spectate, 'blocks': blocks, 'mobs': picks, 'creative': creative, 'writing': writing, 'blows': blows}[w](sides)
 
 
 if __name__ == '__main__':

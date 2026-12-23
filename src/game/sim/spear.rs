@@ -495,10 +495,9 @@ impl Sim {
         }
         let Some(a) = self.players.get_mut(&id) else { return true };
         a.add_exhaustion(0.1);
-        let wear = weapon.wear_per_hit();
-        if survival && wear > 0 && a.inv.slots[slot].id == weapon.id {
-            damage_item(a, slot, wear);
-        }
+        let body = self.dragon_part(target).map_or(target, |(d, _)| d);
+        let lives = self.players.contains_key(&target) || self.mobs.list.get(&body).map(|m| m.ty).or(mob_ty).is_some_and(|t| types::get(t).has(MobType::LIVING));
+        self.weapon_landed(id, slot, &weapon, lives, survival);
         true
     }
 
