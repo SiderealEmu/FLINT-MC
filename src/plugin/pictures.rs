@@ -1,4 +1,5 @@
-//! Pictures plugins put on a player's screen (`show-picture`), for Java clients.
+//! Pictures plugins put on a player's screen (`show-picture`), for Java clients. (Bedrock's:
+//! `bedrock`.)
 //!
 //! A Java game shows no picture a server sends, but it shows text, in any font of its
 //! resource packs, anywhere glyphs can be pushed to. So the pack holds a font whose
@@ -16,6 +17,8 @@
 //! width minus half its own (nothing here: every pen move is taken back), 3 pixels from the
 //! top, and a glyph of a bitmap font starts `7 - ascent` below that and moves the pen by
 //! its width plus one.
+
+pub mod bedrock;
 
 use super::content::JavaFiles;
 use super::{ScreenCorner, ScreenPicture};

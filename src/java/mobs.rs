@@ -388,13 +388,13 @@ pub fn update(u: &MobUpdate) -> Option<(i32, Vec<u8>)> {
             pos.iter().flatten().for_each(|c| b.f64_be(*c));
             id::DAMAGE_EVENT
         }
-        MobUpdate::Swing { id, action } => {
+        MobUpdate::Swing { id, offhand, motion } => {
             // 26.x: ANIMATE no longer swings arms; SWING_ANIMATION carries the hand, the
-            // animation type (WHACK) and its duration (SwingAnimation.DEFAULT).
+            // animation type and its duration.
             b.var(*id);
-            b.var(if *action == 3 { 1 } else { 0 });
-            b.var(1);
-            b.var(6);
+            b.var(*offhand as i32);
+            b.var(motion.kind as i32);
+            b.var(motion.ticks);
             id::SWING_ANIMATION
         }
         MobUpdate::Flight { .. } | MobUpdate::Drank { .. } | MobUpdate::BedrockAttack { .. } | MobUpdate::LandingDust { .. } | MobUpdate::Shrugged { .. } => return None,

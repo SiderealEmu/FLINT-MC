@@ -29,6 +29,8 @@ Supports **Java Edition 26.4.1** and **Bedrock Edition 1.26.71**.
 - **Fast.** It starts in a fraction of a second, and players join in a few milliseconds.
 - **One world for everyone.** Java and Bedrock players see each other, chat and build
   together, and see each other's skins ([how](docs/skins.md)).
+- **One save on both editions.** Link your Java and Bedrock accounts with `/link`, and you have
+  the same inventory, place and progress whichever you play on ([how](docs/cross-save.md)).
 - **Fair fights across editions.** Java and Bedrock fight by different rules in Mojang's
   games. On Flint everyone fights by the same ones, Java's or Bedrock's, your choice
   ([how](docs/combat.md)).
@@ -136,6 +138,7 @@ players stay connected) were on this list and are done.
   players, and how that works.
 - [Skins across editions](docs/skins.md): how Java and Bedrock players see each other's
   skins, and the one setting Bedrock skins need.
+- [Cross-save](docs/cross-save.md): one save for a player's Java and Bedrock accounts.
 - [To-do list](TODO.md): what's left before vanilla parity, and what comes after.
 - [Official plugins](https://github.com/SiderealEmu/FLINT-MC-PLUGINS): ready-made plugins for Flint, such as
   a port of the Create mod, maps, waystones, skills, server management and new world

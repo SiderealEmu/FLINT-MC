@@ -11,6 +11,13 @@
 //! The game needs a moment between hearing of the chest and opening it (two chests
 //! have to find each other first), so the screen opens once the client has answered a
 //! latency probe sent after the chest, or after `PATIENCE` when it does not answer.
+//!
+//! A game that is busy with another screen refuses: the chat takes about half a second to
+//! go after a command is sent, so this is what `/menu` meets every time. It answers a
+//! chest with a close for window 255, and a form with the reason "busy". Neither is the
+//! player's doing, so both are shown again a little later (`AGAIN`). And after the server
+//! closes a screen, the game takes nothing new until it has answered that close, about as
+//! long; a chest or a form waits for the answer (`CLOSING`).
 
 use super::*;
 use crate::data::blocks::registry;
@@ -20,6 +27,23 @@ use crate::nbt::{Compound, Tag};
 
 /// How long the screen waits for the client's answer before it opens anyway.
 const PATIENCE: Duration = Duration::from_millis(1000);
+
+/// How long to wait before a refused screen is shown again, time after time. After the last
+/// one the screen counts as closed.
+const AGAIN: [Duration; 6] = [ms(300), ms(300), ms(500), ms(500), ms(1000), ms(2000)];
+
+/// A refusal comes at once: a close for window 255 this long after the screen is none.
+const REFUSAL: Duration = ms(2000);
+
+/// How long a new chest or form waits for the client to answer the close of the screen before.
+const CLOSING: Duration = ms(700);
+
+const fn ms(n: u64) -> Duration {
+    Duration::from_millis(n)
+}
+
+/// The window a client names when it refuses a screen.
+const NO_WINDOW: u8 = 255;
 
 /// The block a screen of this kind opens on, for the kinds plugins open without one.
 pub(super) fn fake_block(kind: MenuKind) -> Option<&'static str> {
@@ -45,14 +69,28 @@ pub(super) struct FakeChest {
     kind: MenuKind,
     /// Not open yet: what the screen is waiting for.
     waiting: Option<Waiting>,
+    /// What is in it, for when it is shown (again).
+    content: Option<Vec<ItemStack>>,
+    shown: Option<Instant>,
+    /// How often the client refused it.
+    refused: usize,
 }
 
 struct Waiting {
-    since: Instant,
-    /// Answers to earlier latency probes that come before the one sent with the chest.
-    skip: u8,
-    /// The screen's contents, kept until it is open.
-    content: Option<Vec<ItemStack>>,
+    /// The screen opens then, whatever comes.
+    until: Instant,
+    /// The answer to the latency probe sent with the chest opens it before that: how many
+    /// answers to earlier probes come first.
+    skip: Option<u8>,
+}
+
+/// The form a client was sent last, until it has answered.
+pub(super) struct SentForm {
+    id: u32,
+    json: String,
+    refused: usize,
+    /// When it is sent (again), if it waits for that.
+    again: Option<Instant>,
 }
 
 impl Conn {
@@ -100,37 +138,125 @@ impl Conn {
             b.i64_le(0);
             b.bool(true); // needs a response
         });
-        self.fake_chest = Some(FakeChest { blocks, window, kind, waiting: Some(Waiting { since: Instant::now(), skip, content: None }) });
+        self.fake_chest = Some(FakeChest { blocks, window, kind, waiting: Some(Waiting { until: Instant::now() + PATIENCE, skip: Some(skip) }), content: None, shown: None, refused: 0 });
     }
 
     /// The client answered a latency probe. True when it was the one sent with a chest:
     /// the screen opens now.
     pub(super) fn fake_chest_answer(&mut self) -> bool {
         let Some(w) = self.fake_chest.as_mut().and_then(|f| f.waiting.as_mut()) else { return false };
-        if w.skip > 0 {
-            w.skip -= 1;
-            return false;
+        match &mut w.skip {
+            None => return false,
+            Some(0) => {}
+            Some(n) => {
+                *n -= 1;
+                return false;
+            }
         }
-        self.fake_chest_show();
+        match self.closing {
+            Some((_, since)) if since.elapsed() < CLOSING => *w = Waiting { until: since + CLOSING, skip: None },
+            _ => self.fake_chest_show(),
+        }
         true
     }
 
-    /// When a client that does not answer has waited long enough.
-    pub(super) fn fake_chest_deadline(&self) -> Option<Instant> {
-        Some(self.fake_chest.as_ref()?.waiting.as_ref()?.since + PATIENCE)
+    /// When a screen or a form has waited long enough, or a picture is due.
+    pub(super) fn screens_deadline(&self) -> Option<Instant> {
+        let chest = self.fake_chest.as_ref().and_then(|f| f.waiting.as_ref()).map(|w| w.until);
+        let form = self.sent_form.as_ref().and_then(|f| f.again);
+        chest.into_iter().chain(form).chain(self.pictures_deadline()).min()
     }
 
     /// Runs after every turn of the connection's loop: a client that does not answer
-    /// gets its screen all the same.
-    pub(super) fn fake_chest_turn(&mut self) {
-        if self.fake_chest.as_ref().and_then(|f| f.waiting.as_ref()).is_some_and(|w| w.since.elapsed() >= PATIENCE) {
+    /// gets its screen all the same, and one that was busy gets it again.
+    pub(super) fn screens_turn(&mut self) {
+        let now = Instant::now();
+        if self.fake_chest.as_ref().and_then(|f| f.waiting.as_ref()).is_some_and(|w| w.until <= now) {
             self.fake_chest_show();
+        }
+        if self.sent_form.as_ref().and_then(|f| f.again).is_some_and(|at| at <= now) {
+            self.form_send();
+        }
+    }
+
+    /// The client closed a window, or says it did. True when that changes nothing for the
+    /// player: it answers the server's own close, or refuses the chest, which then is shown
+    /// again soon.
+    pub(super) fn close_is_an_answer(&mut self, window: u8) -> bool {
+        let open = self.screen.map(|(w, _)| w);
+        if self.closing.is_some_and(|(w, _)| w == window) && open != Some(window) {
+            self.closing = None;
+            // (A chest that has only waited for this.)
+            if self.fake_chest.as_ref().and_then(|f| f.waiting.as_ref()).is_some_and(|w| w.skip.is_none()) && self.fake_chest.as_ref().is_some_and(|f| f.refused == 0) {
+                self.fake_chest_show();
+            }
+            if self.sent_form.as_ref().is_some_and(|f| f.again.is_some() && f.refused == 0) {
+                self.form_send();
+            }
+            return true;
+        }
+        let Some(f) = self.fake_chest.as_mut().filter(|_| window == NO_WINDOW) else { return false };
+        if f.waiting.is_some() {
+            return true;
+        }
+        if f.shown.is_none_or(|t| t.elapsed() > REFUSAL) {
+            return false;
+        }
+        let Some(&wait) = AGAIN.get(f.refused) else { return false };
+        f.refused += 1;
+        f.waiting = Some(Waiting { until: Instant::now() + wait, skip: None });
+        true
+    }
+
+    /// Whether the client has the screen of this window, so that it answers its close.
+    pub(super) fn screen_shown(&self) -> bool {
+        self.fake_chest.as_ref().is_none_or(|f| f.waiting.is_none())
+    }
+
+    /// Show a form (form 0: a book's pages, which wait for no answer), once the client is
+    /// done with the screen that just closed.
+    pub(super) fn form_open(&mut self, id: u32, json: String) {
+        let again = self.closing.map(|(_, since)| since + CLOSING).filter(|&at| at > Instant::now());
+        self.sent_form = Some(SentForm { id, json, refused: 0, again });
+        if again.is_none() {
+            self.form_send();
+        }
+    }
+
+    fn form_send(&mut self) {
+        let Some(f) = self.sent_form.as_mut() else { return };
+        f.again = None;
+        let (id, json) = (f.id, f.json.clone());
+        self.send(MODAL_FORM_REQUEST, |b| {
+            b.uvar(id);
+            b.str(&json);
+        });
+    }
+
+    /// A form was answered; `busy`: not by the player, the game had another screen up. True
+    /// when it is shown again soon, and so has no answer yet.
+    pub(super) fn form_refused(&mut self, id: u32, busy: bool) -> bool {
+        let Some(f) = self.sent_form.as_mut().filter(|f| f.id == id) else { return false };
+        match AGAIN.get(f.refused).filter(|_| busy) {
+            Some(&wait) => {
+                f.refused += 1;
+                f.again = Some(Instant::now() + wait);
+                true
+            }
+            None => {
+                self.sent_form = None;
+                false
+            }
         }
     }
 
     fn fake_chest_show(&mut self) {
         let Some(f) = self.fake_chest.as_mut() else { return };
-        let Some(w) = f.waiting.take() else { return };
+        if f.waiting.take().is_none() {
+            return;
+        }
+        f.shown = Some(Instant::now());
+        let content = f.content.clone();
         let (window, kind, [x, y, z]) = (f.window, f.kind, f.blocks[0]);
         self.send(CONTAINER_OPEN, |b| {
             b.u8(window);
@@ -138,38 +264,30 @@ impl Conn {
             b.block_pos(x, y, z);
             b.zz64(-1);
         });
-        if let Some(content) = w.content {
+        if let Some(content) = content {
             self.screen_content_event(window, &content);
         }
     }
 
-    /// Screen contents for a chest that is not open yet are kept for when it is. True
-    /// when they were kept.
+    /// Notes what is in the chest. True when it is not open yet, so that the contents are
+    /// sent when it is.
     pub(super) fn fake_chest_keeps(&mut self, window: u8, content: &[ItemStack]) -> bool {
-        match self.fake_chest.as_mut() {
-            Some(FakeChest { window: w, waiting: Some(wait), .. }) if *w == window => {
-                wait.content = Some(content.to_vec());
-                true
-            }
-            _ => false,
-        }
+        let Some(f) = self.fake_chest.as_mut().filter(|f| f.window == window) else { return false };
+        f.content = Some(content.to_vec());
+        f.waiting.is_some()
     }
 
     /// The same for single slots.
     pub(super) fn fake_chest_keeps_slots(&mut self, window: u8, slots: &[(i16, ItemStack)]) -> bool {
-        match self.fake_chest.as_mut() {
-            Some(FakeChest { window: w, waiting: Some(wait), .. }) if *w == window => {
-                if let Some(content) = wait.content.as_mut() {
-                    for (i, s) in slots {
-                        if let Some(slot) = content.get_mut(*i as usize) {
-                            *slot = s.clone();
-                        }
-                    }
+        let Some(f) = self.fake_chest.as_mut().filter(|f| f.window == window) else { return false };
+        if let Some(content) = f.content.as_mut() {
+            for (i, s) in slots {
+                if let Some(slot) = content.get_mut(*i as usize) {
+                    *slot = s.clone();
                 }
-                true
             }
-            _ => false,
         }
+        f.waiting.is_some()
     }
 
     /// The screen is gone: the client sees the world's own blocks again.

@@ -42,6 +42,8 @@ pub struct Record {
     peer: String,
     uuid: String,
     name: String,
+    /// The UUID its client knows itself by, when that is another (its accounts are linked).
+    own_id: Option<String>,
     /// The player's Bedrock profile (the skin in base64), if it has one.
     profile: Option<Profile>,
     entity_id: i32,
@@ -92,6 +94,9 @@ pub struct Record {
     view_max: i32,
     /// The client has the pack that gives it Java's look.
     java_look: bool,
+    /// The pack that draws pictures, if the client has it: its id (another server may have
+    /// another one, which this client does not).
+    pictures: String,
     /// A plugin held the player still: the client leaves its walking keys alone until it is told.
     held_still: bool,
 }
@@ -306,6 +311,7 @@ impl Conn {
     /// Who the player is and what the client was last told, from the record.
     fn restore(&mut self, rec: &Record, uuid: Uuid) {
         self.uuid = uuid;
+        self.own_id = rec.own_id.as_deref().and_then(|u| Uuid::parse_str(u).ok()).unwrap_or(uuid);
         self.name = rec.name.as_str().into();
         self.profile = rec.profile.as_ref().map(|p| {
             Arc::new(BedrockProfile { xuid: p.xuid.clone(), skin: STANDARD_NO_PAD.decode(&p.skin).unwrap_or_default().into(), platform: p.platform, device_id: p.device_id.clone(), sub: p.sub })
@@ -392,6 +398,7 @@ impl Conn {
         Record {
             peer: self.link.peer().to_string(),
             uuid: self.uuid.to_string(),
+            own_id: (self.own_id != self.uuid).then(|| self.own_id.to_string()),
             name: self.name.to_string(),
             profile: self.profile.as_ref().map(|p| Profile { xuid: p.xuid.clone(), skin: STANDARD_NO_PAD.encode(&p.skin), platform: p.platform, device_id: p.device_id.clone(), sub: p.sub }),
             entity_id: self.id,
@@ -426,6 +433,7 @@ impl Conn {
             view_asked: self.tune.tuner.asked().0,
             view_max: self.tune.tuner.asked().1,
             java_look: self.java_look,
+            pictures: if self.titles.on { pictures::pack().id.to_string() } else { String::new() },
             held_still: self.flight.still,
         }
     }
@@ -448,6 +456,8 @@ impl Conn {
         self.events = Some(events);
         self.java_look = rec.java_look;
         self.tell_look();
+        self.titles.on = !rec.pictures.is_empty() && rec.pictures == pictures::pack().id.to_string();
+        self.tell_pictures();
         if rec.dim != join.dim.key() {
             // The save puts the player somewhere the client is not: only a fresh join
             // can show that.

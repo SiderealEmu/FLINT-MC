@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.85.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.86.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [JavaScript and TypeScript](js/README.md), one for
 [Python](python/README.md), and example plugins.
 
@@ -36,12 +36,64 @@ log, by `/plugins`, and in one line when you join.
 | `/plugins <plugin>` | one plugin: whether it runs, what it needs, who uses it, its commands |
 | `/plugins off <plugin>`, `/plugins on <plugin>` | switches one off, or on again, without touching its file (`plugins/off.txt` has the list) |
 | `/plugins stopped` | which plugin kept something from happening lately, such as a block that would not break |
+| `/plugins times`, `/plugins times <plugin>` | how much of each tick the plugins took in the last minute, or one of them and what for |
+| `/plugins updates` | asks which plugins there is a newer version of |
+| `/plugins update <plugin>`, `/plugins update all` | gets the newer version and puts it to use |
+| `/plugins back <plugin>` | puts the version back that was there before; once more, and the newer one is back |
+| `/plugins get <address> [<plugin>]` | installs a plugin from the network |
 
 `flint --check-plugins`, with the server's program and in its folder, says whether that Flint
 runs the plugins that are there, without starting the server: ask a new version before you
 update to it.
 
-What Flint sorts out by itself:
+### Getting plugins and newer versions
+
+`/plugins get` takes the address of a project on GitHub, `github:owner/name`, whose newest
+release has the plugin's file, or the web address of a plugin's file. Where several plugins live
+in one place, name the one you want after it:
+
+```
+plugins get github:someone/shop
+plugins get github:someone/many-plugins shop
+plugins get https://example.org/shop.wasm
+```
+
+`plugins/sources.txt` keeps where each plugin came from, a line with its id and the address, and
+that is where `/plugins updates` and `/plugins update` look. You can write lines there for plugins
+you put into the folder yourself. For the others it goes by what the plugin says of itself, if it
+says something: `/plugins <plugin>` shows it.
+
+- A file is looked at before it is used: it has to be that plugin, newer than the one you have,
+  and run on this Flint. If its author names a check sum (GitHub does so by itself), it has to be
+  right. The one that was there goes to `plugins/previous.versions`, for `/plugins back`.
+- Nothing is asked or got unless you type one of these commands, and no plugin can type them.
+- New plugins are got only from the console and RCON, newer versions of those you have by
+  operators of level 4 too. `downloads` under `[plugins]` in `flint.toml` changes that:
+  `"operators"` lets them do both, `"nobody"` switches all of it off.
+- Addresses need https and lead out into the internet. Only one that you type yourself, or write
+  into `sources.txt`, may be of your own network or start with `http://`.
+- What a plugin adds to the game, such as items and blocks, changes with the next restart, as
+  with every reload. You are told when that is so.
+
+### When the game stutters
+
+`/plugins times` says whether a plugin is behind it:
+
+```
+In the last minute the plugins took 6.41 ms of each tick, 12.8% of what it has
+guards 5.92 ms (11.8%), the longest call 31.4 ms: on_move, on_timer
+shop 0.48 ms (1.0%), the longest call 2.10 ms: on_timer
+Next to nothing: homes, chatter
+Besides the game, on other cores: guards 12 jobs in 3204 ms
+```
+
+The game has 20 ticks a second, so 50 ms for each. The time of a plugin is that of its own code
+and of what it has the server do. `/plugins times guards` has a line for each kind of call. The
+log tells you without being asked when a plugin takes 15 ms of every tick, or keeps the game
+waiting for 150 ms at once.
+
+### What Flint sorts out by itself
+
 
 - **Two copies of a plugin.** The newer version runs, whatever the files are called.
 - **Two plugins with the same command.** The one that starts first keeps `/home`. Every
@@ -191,12 +243,44 @@ impl Plugin for Shop {
   **`asked_last()`** for those that only watch (logs, statistics, maps). Among the others the
   ones that are needed come first, then it goes by the alphabet.
 - **`named(name)`**: a name for people, such as `"Ruby Gems"`. The id stays.
+- **`updates(from)`**: where newer versions are, see [below](#newer-versions-of-your-plugin).
 
 Everything a plugin adds is under its own id (`gems:ruby`), so two plugins never overwrite
 each other's items and blocks. To work together, plugins ask each other: see
 [asking another plugin](#asking-another-plugin) and the
 [`bakery`](examples/bakery/src/lib.rs), which sells bread for the coins of the
 [`bank`](examples/bank/src/lib.rs).
+
+### Newer versions of your plugin
+
+Say in `info` where they are, and whoever has your plugin gets the next one with
+`/plugins update`:
+
+```rust
+fn info(info: PluginInfo) -> PluginInfo {
+    info.updates("github:someone/shop")
+}
+```
+
+- **`github:owner/name`**: the newest release there that is no draft or pre-release, with the
+  plugin's file: `shop.wasm`, `shop-1.4.0.wasm`, or whatever name if it is the only `.wasm`. The
+  release's tag is the version (`v1.4.0`, `shop-v1.4.0`). A release may have several plugins, and
+  each plugin may have releases of its own.
+- **An https address** of a file such as this, on any web site:
+
+  ```json
+  {"version": "1.4.0", "file": "shop-1.4.0.wasm", "sha256": "…", "news": "Shops can be rented"}
+  ```
+
+  `file` is the plugin's file, seen from there or a whole address. `version` lets Flint tell
+  without loading the file, `sha256` is the file's check sum and `news` a few words for the
+  owner; all three may be left out. For several plugins in one file, put each under its id:
+  `{"shop": {…}, "bank": {…}}`.
+- **An https address that ends in `.wasm`**: the file alone. Only `/plugins update` can tell
+  whether it is newer.
+
+Versions are compared like those of Cargo: 1.10.0 is newer than 1.9.0. The version inside the
+file is the one that counts, so raise it in `Cargo.toml` before you publish.
 
 ## What a plugin can do
 
@@ -238,6 +322,7 @@ of these again".
 | `on_heal` | a player who is hurt is about to get health back (`HealCause`: food, a peaceful world, regeneration or a potion) | `HealOutcome::Cancel`, or another amount (`Change`) |
 | `on_experience` | a player is about to get the experience of an orb they picked up | `ExperienceOutcome::Cancel`, or another number (`Change`) |
 | `on_swap_hands` | a player presses the swap-hands key (handy for opening a menu) | yes |
+| `on_emote` | a Bedrock player does an emote; its id is a UUID (a way to open a menu without a command, where there is no key for it) | yes (others do not see it; the player's own game plays it anyway) |
 | `on_drop_item`, `on_pickup_item` | a player throws an item out, or walks over one | yes |
 | `on_consume` | a player finishes eating or drinking | yes |
 | `on_item_release` | a player lets go of an item they held in use for `ticks` ticks: one of your own that is held, or a bow, a trident, a shield, a meal they did not finish (see [items held in use](#items-held-in-use)) | |
@@ -280,7 +365,7 @@ of these again".
 | `on_fish` | a player reels in a catch | `FishOutcome::Cancel` (an empty hook), or another item (`Replace`) |
 | `on_fish_wait` | a bobber starts to wait for a fish (`ticks`, with Lure counted) | another wait (`FishWaitOutcome::Change`) |
 | `on_launch` | a player or a mob shot or threw a projectile, which is on its way (change its speed or its data right there) | yes (it is gone) |
-| `on_projectile_hit` | an arrow, trident, snowball or other projectile hit a block or an entity (`ProjectileHit`) | |
+| `on_projectile_hit` | an arrow, trident, snowball or other projectile hit a block or an entity (`ProjectileHit`) | it flies on through the entity as if nobody were there; a block does nothing (a target gives no signal, a pot does not break), but still stops it |
 | `on_portal` | a player, mob or item is about to go through a portal (`to` is where it leads) | yes (it stays) |
 | `on_sign_change` | a player finished writing on a sign | yes, or other lines (`SignOutcome::Rewrite`) |
 | `on_book_sign` | a player is signing a book and quill | yes (it stays a book and quill) |
@@ -3485,6 +3570,8 @@ fn on_form_response(&mut self, player: Player, form: u32, response: FormResponse
 - A player has one form at a time. A new one closes the one before, whose plugin hears
   `Closed`. Closing a question counts as "no", and closing a menu with a single button
   counts as that button. A player who leaves the server answers nothing.
+- On Bedrock a form also closes the chest or menu that was open (`on_menu_close`), because
+  the game shows no form over one. Java shows it over the menu, which stays open.
 - Flint checks every answer against the form it showed: a button the form does not
   have, a choice outside the list, a number outside the slider or an answer to a form
   that is no longer open never reach the plugin. Text is cut at the field's length.
@@ -3686,7 +3773,7 @@ player.set_tab_list("§6My server", "§7Have fun");   // "" and "" takes it away
 
 ### Pictures and maps
 
-A plugin can draw. On a Java player's screen, over the game like the hotbar:
+A plugin can draw. On a player's screen, over the game like the hotbar:
 
 ```rust
 fn content() -> Content {
@@ -3721,18 +3808,23 @@ server::give_item(p.id, &item)?;
 - The whole picture travels with every change (a map of 64x64 pixels is some 5 to 15 KB
   before packing), so change it a few times a second at most, and draw long runs of one
   colour where you can.
-- It is a Java thing. The game has no such call, so Flint draws the picture as text of a
-  font made of small blocks, in the title of a boss bar whose bar is blank. For that the
+- No game has a call for it, so Flint draws the picture as text, with characters from the
+  server's pack. On Java they are small blocks, in the title of a boss bar whose bar is blank. For that the
   yellow boss bar is given up: players with such a pack see yellow bars as white ones. The
   blank bar is always the first, so pictures stay in place whatever bars come and go;
   while there are pictures, the bars one sees start 19 pixels lower.
-  Bedrock cannot be drawn on from a server this way, so give its players a map.
+- On Bedrock each pixel is a character, in a title that the pack keeps in the corner and
+  never shows as a title. Each pixel is shown in the nearest of some 2000 colours, in the
+  true corner of the window, at most 96 pixels from the side. The game has one title at a
+  time: while a real one shows (`send_title`, `/title`), the picture stays as it is, and
+  changes again after it.
 - A map's picture is 128x128 pixels in the some 240 colours maps have (each pixel gets the
   nearest), with up to 64 of the game's own markers on it. Only what changed is sent, to
   those who carry the map, and the game itself draws nothing on it. The map is kept in the
   world for good, so make few and use them again.
 - Checked with the code of the Java client that lays out text and boss bars, and with
-  scripted clients; pictures on the screen have not been seen in a real game yet.
+  scripted clients, and seen in the Java game. On Bedrock what a scripted client is sent has
+  been drawn again from the pack's files; it has not been seen in a real game yet.
 
 ### Many blocks at once
 
@@ -4253,12 +4345,9 @@ cargo build --release --target wasm32-wasip2 --workspace
 
 ### Not in the API yet
 
-Other pictures of a held item for Bedrock players, pictures on a Bedrock player's
-screen or in the lower half of a Java one's, brewing in a bottle of a plugin's own, entity selectors for players below level 2 (`minecraft.command.selector`),
-network connections other than web
-requests and web sockets (raw TCP), events for the blocks of a chunk being loaded (only its
-entities coming into play are reported), and cancelling a projectile's hit itself
-(cancel the damage it does instead).
+Other pictures of a held item for Bedrock players, pictures in the lower half of the screen,
+brewing in a bottle of a plugin's own, entity selectors for players below level 2
+(`minecraft.command.selector`) and UDP.
 
 ## Limits and the sandbox
 
@@ -4275,6 +4364,7 @@ job_seconds = 60       # longest a job may run
 require_pack = false   # see "Items of your own" and "Blocks of your own"
 java_pack_url = ""
 database_max_mb = 256  # how big each plugin's database may grow
+downloads = "console"  # see "Getting plugins and newer versions"
 
 [plugins.network]      # the hosts each plugin may reach, and ports it may listen on (none by default)
 # bank = ["discord.com"]

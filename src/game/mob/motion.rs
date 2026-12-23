@@ -1880,8 +1880,12 @@ pub fn fall_after_move(m: &mut Mob, cx: &mut Cx, dy: f64) {
 /// death, which `combat` ticks).
 pub fn base_tick(m: &mut Mob, cx: &mut Cx) {
     let first = m.age <= 1;
-    if m.swing_time > 0 {
-        m.swing_time -= 1;
+    if let Some((t, of)) = &mut m.swing {
+        if *t > *of {
+            m.swing = None;
+        } else {
+            *t += 1;
+        }
     }
     m.extinguish_cooldown -= 1;
     m.was_in_powder_snow = m.in_powder_snow;
