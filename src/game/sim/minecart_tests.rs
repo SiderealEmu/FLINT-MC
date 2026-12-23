@@ -548,6 +548,21 @@ fn a_sleeping_hopper_wakes_for_whatever_comes() {
     assert_eq!((block_count(&mut t, h, 0), chest_count(&t, over, 3)), (1, 1));
 }
 
+/// A hopper broken and built again before anybody had a turn is the last in line.
+#[test]
+fn a_hopper_built_again_goes_last() {
+    let mut t = world("hopper-again");
+    let (a, b) = ([1, -60, 4], [1, -60, 6]);
+    t.command_setblock(a, "hopper");
+    t.command_setblock(b, "hopper");
+    step(&mut t, 1);
+    assert_eq!(t.tickers.to_vec(), [a, b]);
+    t.command_setblock(a, "air");
+    t.command_setblock(a, "hopper");
+    step(&mut t, 1);
+    assert_eq!(t.tickers.to_vec(), [b, a]);
+}
+
 /// Several things that do not stack, in one item (only `/summon` makes those): vanilla puts all
 /// into the first free slot, which holds one, and the rest is gone.
 #[test]

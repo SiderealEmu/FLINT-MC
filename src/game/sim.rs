@@ -2982,7 +2982,8 @@ impl Sim {
         // Game event listeners (sculk sensors, shriekers, catalysts) tick on their own list
         // (gameevent.rs): they only work when they hear something.
         let lost = self.listeners_outside(&active);
-        if gone.is_empty() && fresh.is_empty() && lost.is_empty() {
+        // (One that was broken and built again between two rounds is the last in line now.)
+        if gone.is_empty() && fresh.is_empty() && lost.is_empty() && turns.iter().map(|t| &t.1).filter(|p| self.tickers.has(p)).eq(self.tickers.iter()) {
             return;
         }
         let fresh: FxHashSet<[i32; 3]> = self.listeners_arrived(fresh).into_iter().collect();
