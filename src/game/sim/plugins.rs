@@ -2407,7 +2407,7 @@ impl pl::Host for Sim {
         if changed.is_empty() {
             return Ok(false);
         }
-        p.send(if known { Event::RecipesUnlocked(changed) } else { Event::RecipesRemoved(changed) });
+        self.recipe_book_changed(id, changed, known);
         Ok(true)
     }
 

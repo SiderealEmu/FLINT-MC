@@ -71,6 +71,56 @@ fn lily_pads_and_frogspawn_go_on_still_water() {
     }
 }
 
+/// In adventure mode too: only `ItemStack.useOn` asks for `can_place_on`.
+#[test]
+fn lily_pads_are_put_down_in_adventure_mode() {
+    let (mut s, id, _rx) = pond("touch_lily_adventure");
+    s.players.get_mut(&id).unwrap().gamemode = 2;
+    give(&mut s, id, "lily_pad", 2);
+    use_held(&mut s, id);
+    assert_eq!((block(&s, [0, -60, 0]).as_str(), held(&s, id)), ("lily_pad", ("lily_pad", 1)));
+}
+
+#[test]
+fn a_bucket_under_water_takes_what_the_eyes_are_in() {
+    let (mut s, id, _rx) = pond("touch_dive");
+    let eyes = [0, -59, 2];
+    s.command_setblock(eyes, "water");
+    give(&mut s, id, "bucket", 1);
+    use_held(&mut s, id);
+    assert_eq!((block(&s, eyes).as_str(), held(&s, id)), ("air", ("water_bucket", 1)));
+}
+
+/// Into a slab, or beside it by somebody who sneaks.
+#[test]
+fn who_sneaks_pours_beside_a_block() {
+    for sneaking in [false, true] {
+        let (mut s, id, _rx) = pond(&format!("touch_pour_{sneaking}"));
+        s.command_setblock([0, -60, 0], "stone_slab[type=bottom]");
+        s.players.get_mut(&id).unwrap().env.sneaking = sneaking;
+        look(&mut s, id, [0.5, -59.5, 0.5]);
+        give(&mut s, id, "water_bucket", 1);
+        use_held(&mut s, id);
+        assert_eq!(held(&s, id), ("bucket", 1));
+        assert_eq!(block(&s, [0, -60, 0]).contains("waterlogged=true"), !sneaking);
+        assert_eq!(block(&s, [0, -59, 0]).starts_with("water"), sneaking);
+    }
+}
+
+/// `block_interaction_range` counts for what looks for a block by itself.
+#[test]
+fn buckets_reach_as_far_as_the_player() {
+    let (mut s, id, _rx) = pond("touch_reach");
+    s.command_setblock([0, -60, -6], "water");
+    look(&mut s, id, [0.5, -59.5, -5.5]);
+    give(&mut s, id, "bucket", 1);
+    use_held(&mut s, id);
+    assert_eq!(held(&s, id), ("bucket", 1));
+    s.players.get_mut(&id).unwrap().attr_values[crate::game::mob::types_gen::attr::BLOCK_INTERACTION_RANGE as usize] = 12.0;
+    use_held(&mut s, id);
+    assert_eq!(held(&s, id), ("water_bucket", 1));
+}
+
 #[test]
 fn frogspawn_hatches_into_tadpoles() {
     let (mut s, _id, mut rx) = pond("touch_hatch");

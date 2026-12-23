@@ -197,8 +197,12 @@ impl Sim {
     /// How far it moved its copy, and whether into a wall.
     fn server_moves(&mut self, id: i32) -> ([f64; 3], bool) {
         const NOT: ([f64; 3], bool) = ([0.0; 3], false);
-        let Some(p) = self.players.get_mut(&id).filter(|p| !p.dead) else { return NOT };
+        let Some(p) = self.players.get_mut(&id) else { return NOT };
         p.melee.slid = [0.0; 3];
+        // (`Entity.move` of a body that was taken out of the world makes no sound.)
+        if p.body_gone() {
+            return NOT;
+        }
         // Somebody asleep does not go anywhere, but sculk hears how the mattress gives. Nor does a
         // rider (`Entity.rideTick` stops it, and its own tick then only pulls at it).
         if p.sleep.bed.is_some() && p.vehicle.is_none() {
@@ -232,7 +236,9 @@ impl Sim {
         }
         let v = *v;
         let g = p.pull();
-        let plain = !p.env.in_water && !p.env.in_lava && !p.is_flying() && !p.fall_flying;
+        // (A step that was due while the player flew or crept is taken now, though they stand.)
+        let due = p.emit.move_dist > p.emit.next_step;
+        let plain = !due && !p.env.in_water && !p.env.in_lava && !p.is_flying() && !p.fall_flying;
         // Nearly everyone, nearly always: standing or walking on the ground, held down by it.
         // (One without any speed was just put there by a command, which only claims that there
         // is ground.)
@@ -261,13 +267,19 @@ impl Sim {
         }
         let Some(p) = self.players.get_mut(&id) else { return NOT };
         let gone = motion::len2(m.moved);
-        if gone > 1.0e-7 || motion::len2(m.asked) - gone < 1.0e-7 {
+        if !p.dead && (gone > 1.0e-7 || motion::len2(m.asked) - gone < 1.0e-7) {
             p.record_move(Move { from: p.feet(), to: pos, asked: Some(m.asked) });
         }
         // Its steps count as well: somebody on a ladder slides down in the server's eyes,
         // and is heard more than their climb alone would be.
-        if m.moved != [0.0; 3] {
+        if due || m.moved != [0.0; 3] {
+            // (How loud one swims goes by the speed during the move, before the water slows it.)
+            let during = [0, 1, 2].map(|i| if m.moved[i] == m.asked[i] { m.asked[i] } else { 0.0 });
+            p.melee.server_vel = during;
             self.walked(id, m.moved, pos, m.grounded);
+            if let Some(p) = self.players.get_mut(&id) {
+                p.melee.server_vel = m.vel;
+            }
         }
         // `handleFallFlyingCollisions`.
         let harm = (m.crash * 10.0 - 3.0) as f32;

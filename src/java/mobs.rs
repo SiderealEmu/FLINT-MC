@@ -21,6 +21,7 @@ pub mod id {
     pub const ROTATE_HEAD: i32 = 86;
     pub const SET_ENTITY_LINK: i32 = 103;
     pub const SET_ENTITY_MOTION: i32 = 104;
+    pub const PROJECTILE_POWER: i32 = 139;
     pub const SET_EQUIPMENT: i32 = 105;
     pub const SET_PASSENGERS: i32 = 110;
     pub const SWING_ANIMATION: i32 = 124;
@@ -335,6 +336,11 @@ pub fn update(u: &MobUpdate) -> Option<(i32, Vec<u8>)> {
             b.lp_vec3(*vel);
             id::SET_ENTITY_MOTION
         }
+        MobUpdate::Power { id, power } => {
+            b.var(*id);
+            b.f64_be(*power);
+            id::PROJECTILE_POWER
+        }
         MobUpdate::CartSteps { id, steps } => {
             b.var(*id);
             b.var(steps.len() as i32);
@@ -376,12 +382,10 @@ pub fn update(u: &MobUpdate) -> Option<(i32, Vec<u8>)> {
             b.var(super::conn::damage_type_id(*kind));
             b.var(attacker.map_or(0, |a| a + 1));
             b.var(direct.map_or(0, |a| a + 1));
+            // (`sourcePositionRaw`: only of what no thing has done.)
+            let pos = pos.filter(|_| attacker.is_none() && direct.is_none());
             b.bool(pos.is_some());
-            if let Some(p) = pos {
-                for c in p {
-                    b.f64_be(*c);
-                }
-            }
+            pos.iter().flatten().for_each(|c| b.f64_be(*c));
             id::DAMAGE_EVENT
         }
         MobUpdate::Swing { id, action } => {

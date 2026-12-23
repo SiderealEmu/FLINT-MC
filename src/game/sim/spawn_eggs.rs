@@ -76,11 +76,11 @@ impl Sim {
         let Some(p) = self.players.get(&id) else { return };
         let slot = if hand == 0 { p.inv.selected } else { inventory::OFFHAND };
         let stack = p.inv.slots[slot].clone();
-        let (at, creative) = (p.snap.pos, p.gamemode == 1);
-        let Some((pos, _)) = self.clip_view(p.eye(), at.yaw, at.pitch, if creative { 5.0 } else { 4.5 }, true) else { return };
+        let Some(buckets::Seen { pos, face, .. }) = self.player_sees(p, buckets::Fluids::Sources) else { return };
         if !own::hatched_by(&stack).is_some_and(|(ty, _)| self.can_spawn(ty))
             || !matches!(registry().block_of(self.bs(pos)).name, "water" | "lava")
             || !self.may_interact(id, pos)
+            || !self.may_use_on(id, &stack, super::update::rel(pos, face ^ 1))
         {
             return;
         }

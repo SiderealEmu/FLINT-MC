@@ -21,6 +21,7 @@ mod attrcmd;
 mod basic;
 pub(super) mod border;
 mod bossbar;
+mod client_asks;
 mod clock;
 pub(in crate::game::sim) mod cmdblock;
 pub(in crate::game::sim) mod structblock;
@@ -140,6 +141,8 @@ pub struct CmdSettings {
     pub player_idle_timeout: i32,
     pub force_gamemode: bool,
     pub hardcore: bool,
+    /// The world's difficulty was locked in the world options (level.dat).
+    pub difficulty_locked: bool,
     pub online_mode: bool,
     pub log_ips: bool,
     pub accepts_transfers: bool,
@@ -176,6 +179,7 @@ impl Default for CmdSettings {
             player_idle_timeout: 0,
             force_gamemode: false,
             hardcore: false,
+            difficulty_locked: false,
             online_mode: true,
             log_ips: true,
             accepts_transfers: false,

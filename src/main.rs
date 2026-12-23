@@ -232,6 +232,7 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings) -> i32 {
             player_idle_timeout: cfg.player_idle_timeout,
             max_world_size: cfg.max_world_size,
             hardcore: cfg.hardcore,
+            difficulty_locked: world::level_difficulty_locked(std::path::Path::new(&cfg.world), None),
             log_ips: cfg.log_ips,
             allow_flight: cfg.allow_flight,
             chat_spam_threshold_seconds: cfg.chat_spam_threshold_seconds,
@@ -290,12 +291,14 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings) -> i32 {
                 let open = worlds.open();
                 let autosave = n % 60 == 0 && !control.no_autosave.load(std::sync::atomic::Ordering::Relaxed);
                 let notify = notify.clone();
+                let saver = control.clone();
                 let _ = tokio::task::spawn_blocking(move || {
                     // Vanilla's autosave goes through `saveAllChunks`, which tells management
                     // connections.
                     if autosave {
                         notify.send_bare("server/saving");
                     }
+                    let low = open.first().is_some_and(|w| world::disk::low(&w.dir));
                     for w in open {
                         if autosave {
                             let saved = w.save_all();
@@ -311,6 +314,9 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings) -> i32 {
                     if n % 4 == 0 {
                         world::worldgen::structure::template::tidy();
                         memory::release();
+                    }
+                    if autosave && low {
+                        saver.low_disk.store(true, std::sync::atomic::Ordering::Relaxed);
                     }
                     if autosave {
                         notify.send_bare("server/saved");

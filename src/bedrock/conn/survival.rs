@@ -2246,7 +2246,7 @@ impl Conn {
         if !self.loaded.contains(&ChunkPos::of_block(x, z)) {
             return;
         }
-        if stage < 0 {
+        if !(0..10).contains(&stage) {
             if self.cracking.remove(&(x, y, z)).is_some() {
                 self.crack_event(LEVEL_EVENT_STOP_CRACK, x, y, z, 0);
             }

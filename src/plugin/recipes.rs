@@ -899,9 +899,10 @@ pub mod tests {
         inv.slots[3] = stack("minecraft:paper", 10);
         let mut cont = vec![stack("minecraft:beef", 2), stack("minecraft:coal", 1), stack("minecraft:cooked_beef", 3)];
         let mut menu = Menu::storage(MenuKind::Smoker, 1, [0, 0, 0], vec![Store::Block([0, 0, 0])]);
-        let mut v = View::new(&mut inv, &mut cont, &mut menu, false);
+        let (mut inv2, mut cont2) = (inv.clone(), cont.clone());
+        let mut v = View::new(&mut inv2, &mut cont2, &mut menu, false);
         assert!(!v.place_recipe(id("baked"), true).0);
-        assert_eq!(v.cont[0].info().name, "beef", "a smoker has no use for a furnace's recipe");
+        assert_eq!(v.cont[0].info().name, "paper", "vanilla does not ask whether a smoker has any use for it");
         let mut menu = Menu::storage(MenuKind::Furnace, 1, [0, 0, 0], vec![Store::Block([0, 0, 0])]);
         let mut v = View::new(&mut inv, &mut cont, &mut menu, false);
         assert!(!v.place_recipe(id("baked"), false).0);

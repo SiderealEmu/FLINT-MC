@@ -53,6 +53,7 @@ class Side:
         self.bot = click_fuzz.Clicker('Magician')
         while not (self.bot.pos and self.bot.id): self.bot.pump(0.05)
         self.bot.send(44)
+        self.bot.sock.settimeout(0.002)
 
     def leave(self):
         self.bot.sock.close()

@@ -20,7 +20,7 @@ fn stand(s: &mut Sim, id: i32, y: f64, on_ground: bool) {
 fn plugins_hear_how_players_move() {
     let Some((mut s, id, mut rx)) = heralded("doings-move") else { return };
     let at = s.players[&id].snap.pos;
-    s.movement_stats(id, at, Pos { y: at.y + 0.42, on_ground: false, ..at });
+    s.movement_stats(id, at, Pos { y: at.y + 0.42, on_ground: false, ..at }, true);
     s.handle(ToGame::Sprint { id, on: true });
     s.handle(ToGame::Sprint { id, on: true });
     s.handle(ToGame::Sprint { id, on: false });

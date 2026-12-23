@@ -130,14 +130,17 @@ impl Sim {
 
     /// One tick of the world acting on a player.
     pub(super) fn player_surroundings(&mut self, id: i32) {
-        // (Who has just died in this tick still shows whether it burns.)
-        if !self.players.get(&id).is_some_and(|p| !p.dead || p.death_ticks == 0) {
+        let Some(p) = self.players.get(&id) else { return };
+        let (dead, just) = (p.dead, p.death_ticks == 0);
+        // (The dead are still thrown about by what killed them, and heard.)
+        self.player_server_motion(id);
+        if dead {
+            // (Who has just died in this tick still shows whether it burns.)
+            if just {
+                self.env_sync(id);
+            }
             return;
         }
-        if self.players[&id].dead {
-            return self.env_sync(id);
-        }
-        self.player_server_motion(id);
         self.player_block_effects(id);
         self.env_freezing(id);
         // LivingEntity.tick: arrows and stingers fall out in time.

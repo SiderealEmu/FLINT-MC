@@ -1,0 +1,95 @@
+//! Clicks in Java's recipe book (vanilla `ServerPlaceRecipe`).
+
+use super::environment_tests::join;
+use super::interact_tests::{drain, survival};
+use super::redstone_tests::sim;
+use super::*;
+use crate::game::recipe::recipes;
+
+/// A recipe clicked, once or for as many as there are.
+fn click(s: &mut Sim, id: i32, recipe: &str, max: bool) {
+    let r = recipes().by_key[&format!("minecraft:{recipe}")];
+    s.players.get_mut(&id).unwrap().book.known.insert(r);
+    let (window, display) = (s.players[&id].menu.window, recipes().displays_of[&r][0]);
+    s.handle(ToGame::PlaceRecipe { id, window, display, max });
+}
+
+fn put(s: &mut Sim, id: i32, slot: usize, item: &str, n: u8) {
+    s.players.get_mut(&id).unwrap().inv.set(slot, ItemStack::new(items::item_id(item).unwrap(), n));
+}
+
+fn words(l: &[ItemStack]) -> Vec<(&'static str, u8)> {
+    l.iter().filter(|s| !s.is_empty()).map(|s| (s.info().name, s.count)).collect()
+}
+
+#[test]
+fn a_hint_leaves_nothing_to_take() {
+    let mut s = sim("recipe_book_hint");
+    let (id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    survival(&mut s, id);
+    s.command_setblock([2, -60, 0], "crafting_table");
+    s.use_item_on(id, 0, 2, -60, 0, 1, [0.5, 1.0, 0.5], false);
+    put(&mut s, id, 3, "copper_block", 5);
+    click(&mut s, id, "copper_ingot", true);
+    let own = |s: &Sim| words(&s.players[&id].menu.own);
+    assert_eq!(own(&s), [("copper_block", 5), ("copper_ingot", 9)]);
+    // One more than is there of each does not work: all stays as it is.
+    click(&mut s, id, "copper_ingot", false);
+    assert_eq!(own(&s), [("copper_block", 5), ("copper_ingot", 9)]);
+    // A recipe that lacks everything clears the grid, and with it what could be made.
+    drain(&mut rx);
+    click(&mut s, id, "ladder", false);
+    assert!(drain(&mut rx).iter().any(|e| matches!(&**e, Event::GhostRecipe { .. })));
+    assert_eq!(own(&s), []);
+    assert_eq!(words(&s.players[&id].inv.slots), [("copper_block", 5)]);
+}
+
+#[test]
+fn recipes_go_where_the_client_asks() {
+    let mut s = sim("recipe_book_places");
+    let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    survival(&mut s, id);
+    // Too wide for the small grid: laid out as far as it goes (clients offer none).
+    put(&mut s, id, 0, "stone", 3);
+    click(&mut s, id, "stone_slab", false);
+    assert_eq!(words(&s.players[&id].inv.slots[inventory::CRAFT..inventory::RESULT]), [("stone", 1); 3]);
+    // Something for a smoker in a blast furnace.
+    s.command_setblock([2, -60, 0], "blast_furnace");
+    s.use_item_on(id, 0, 2, -60, 0, 1, [0.5, 1.0, 0.5], false);
+    put(&mut s, id, 1, "beef", 7);
+    click(&mut s, id, "cooked_beef_from_smoking", true);
+    assert_eq!(words(&s.stored([2, -60, 0]).unwrap().items), [("beef", 7)]);
+}
+
+/// `handleSetCreativeModeSlot`: the client knows what it put there and is not told; a changed
+/// grid makes something else; a stack that is too big is none; twenty a second may be thrown.
+#[test]
+fn creative_slots_are_believed() {
+    let mut s = sim("creative_slots");
+    let (id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    let stack = |item: &str, n: u8| ItemStack::new(items::item_id(item).unwrap(), n);
+    s.players.get_mut(&id).unwrap().gamemode = 1;
+    s.run_tick();
+    drain(&mut rx);
+    s.handle(ToGame::CreativeSet { id, slot: Some(3), item: stack("stone", 64) });
+    s.handle(ToGame::CreativeSet { id, slot: Some(4), item: stack("egg", 64) });
+    s.run_tick();
+    assert_eq!(words(&s.players[&id].inv.slots), [("stone", 64)]);
+    assert!(!drain(&mut rx).iter().any(|e| matches!(&**e, Event::Inventory { .. })));
+    // What a log makes is news.
+    s.handle(ToGame::CreativeSet { id, slot: Some(inventory::CRAFT as u8), item: stack("oak_log", 1) });
+    s.run_tick();
+    let told: Vec<usize> = drain(&mut rx)
+        .iter()
+        .filter_map(|e| match &**e {
+            Event::Inventory { slots, .. } => Some(slots.iter().map(|(i, _)| *i as usize).collect::<Vec<_>>()),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    assert_eq!(told, [inventory::RESULT]);
+    for _ in 0..200 {
+        s.handle(ToGame::CreativeSet { id, slot: None, item: stack("stone", 1) });
+    }
+    assert_eq!(decor_tests::items(&s, "stone"), 74);
+}
