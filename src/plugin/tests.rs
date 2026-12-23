@@ -9,7 +9,7 @@ use std::time::Duration;
 
 fn wasm_dir() -> Option<PathBuf> {
     let d = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("plugin-sdk/target/wasm32-wasip2/release");
-    if ["hello", "showcase", "misbehave", "warden", "gems", "menus", "bank", "atlas", "staff", "flood", "herald", "arena", "bridge", "hunt", "scout"].iter().all(|n| d.join(format!("{n}.wasm")).is_file()) {
+    if ["hello", "showcase", "misbehave", "warden", "gems", "menus", "bank", "atlas", "staff", "flood", "herald", "arena", "bridge", "hunt", "scout", "duel"].iter().all(|n| d.join(format!("{n}.wasm")).is_file()) {
         return Some(d);
     }
     let how = "build the example plugins: cd plugin-sdk && cargo build --release --target wasm32-wasip2 --workspace";

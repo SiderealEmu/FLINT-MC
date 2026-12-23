@@ -93,6 +93,8 @@ class Bot(CommandBot):
         # The table of plugin blocks the server sent while joining, and whether the bot
         # answers it as the companion mod does.
         self.table = None; self.mod = mod
+        # The plugins' animations for players' bodies, of which the mod says that it plays them.
+        self.moves = 0
         # How often it was told of the team of what shoves nobody (`aboard`): once is enough.
         self.still = 0
         super().__init__(name, out)
@@ -133,6 +135,10 @@ class Bot(CommandBot):
             if t is not None:
                 self.table = t
                 if self.mod: self.send(2, st('flint:hello') + vi(t['version']))
+            n, j = rvi(data, 0)
+            if data[j:j+n] == b'flint:animations':
+                version, j = rvi(data, j + n); self.moves = rvi(data, j)[0]
+                if self.mod: self.send(2, st('flint:animated') + vi(version))
         if self.state == 'config' and pid == 9:
             uid = data[:16]
             n, j = rvi(data, 16); url = data[j:j+n].decode(); j += n
@@ -4553,12 +4559,13 @@ def news(op):
     listens of each, and stops what is forbidden. Walked through as a player does it."""
     SHIFT, PLAYER_INPUT = 32, 43
     x, y, z = 130, -60, 100
-    earned = []
+    earned, struck = [], []
     def told(lines):
-        # (Advancements earned on the way are told too: kept apart.)
+        # (Advancements earned on the way are told too, and blows after what they did: kept apart.)
         lines = [c[4:] for c in lines if c.startswith('§e* ')]
         earned.extend(c for c in lines if ' has done ' in c)
-        return [c for c in lines if ' has done ' not in c]
+        struck.extend(c for c in lines if ' strikes at ' in c)
+        return [c for c in lines if ' has done ' not in c and ' strikes at ' not in c]
     def heard(secs=0.4):
         """What the herald has told since the last command or look."""
         op.pump(secs)
@@ -4607,7 +4614,7 @@ def news(op):
     expect(slot == ['PlugOp turns from slot 0 to 5', 'PlugOp turns from slot 5 to 0'], f'the slot in the hand ({slot})')
     # A click at nothing, one at the ground (which the client tells as a dig) and one at a cow.
     op.run('item replace entity @s weapon.mainhand with minecraft:stick', 0.3)
-    op.run('tp PlugOp %d.5 %d %d.5 0 -20' % (x, y, z), 0.4); op.chat.clear()
+    op.run('tp PlugOp %d.5 %d %d.5 0 -20' % (x, y, z), 0.8); op.chat.clear(); struck.clear()
     op.send(46, b''); air = heard()
     op.run('tp PlugOp %d.5 %d %d.5 0 70' % (x, y, z), 0.4); op.chat.clear()
     op.send(46, b''); ground = heard()
@@ -4616,6 +4623,7 @@ def news(op):
     op.send(1, vi(cow or 0)); op.send(46, b''); hit = heard()
     op.run('kill @e[tag=news]', 0.3); op.run('tp PlugOp %d.5 %d %d.5 0 0' % (x, y, z), 0.4); op.run('clear')
     expect(cow and air == ['PlugOp swings a stick at nothing'] and ground == [] and hit == [], f'a swing at nothing is told of, one that hits is not ({air}, {ground}, {hit})')
+    expect(len(struck) == 2 and struck[0] == 'PlugOp strikes at nobody (100% ready)' and re.match(r'PlugOp strikes at a cow \(\d+% ready\)$', struck[1]), f'and either is a blow ({struck})')
 
     # What a furnace, a campfire, a brewing stand and a crafter make.
     at = '%d %d %d' % (x + 2, y, z)
@@ -5028,6 +5036,65 @@ def scout(op, user):
     op.run('clear'); op.run('advancement revoke PlugOp everything')
     op.run(f'fill {x - 9} {fy} {z - 9} {x + 9} {fy + 4} {z + 9} minecraft:air'); user.run('spawn', 0.2); op.run('spawn', 0.2)
 
+def duel(op, user, out):
+    """The duel plugin's greatsword: blows of its own, which a client with the companion mod is told
+    by their numbers and any other sees as movements it knows."""
+    global EXTRA_JOINS
+    CUSTOM_PAYLOAD, SWING_ANIMATION, PLAYER_INPUT, SHIFT = 25, 124, 43, 32
+    BACKSLASH, BOW, GUARD, SLASH, WHIRL = range(5)
+    fy, x, z = -60, 380, 380
+    op.run('gamemode creative'); op.run(f'fill {x - 6} {fy} {z - 6} {x + 6} {fy + 4} {z + 6} minecraft:air')
+    op.run(f'tp PlugOp {x}.5 {fy} {z}.5 0 -20', 0.6); op.run(f'tp PlugUser {x + 2}.5 {fy} {z + 3}.5', 0.6); user.pump(0.4)
+    mod = Bot('PlugMod2', f'{out}/PlugMod2', mod=True)
+    for _ in range(80):
+        mod.pump(0.05)
+        if mod.pos and mod.id: break
+    EXTRA_JOINS += 1 if mod.id else 0
+    op.run(f'tp PlugMod2 {x - 2}.5 {fy} {z + 3}.5', 0.6); mod.pump(0.6)
+    expect(mod.moves == 5 and op.moves == 5, f'the animations for players are sent while joining ({mod.moves}, {op.moves})')
+    def played(bot):
+        """Which animations the mod was told PlugOp begins, -1 for the end of one."""
+        out = []
+        for d in bot.got(CUSTOM_PAYLOAD):
+            n, j = rvi(d, 0)
+            if d[j:j+n] != b'flint:animate': continue
+            who, j = rvi(d, j + n); what, j = rvi(d, j)
+            if who == op.id: out.append(what if what < 1 << 31 else what - (1 << 32))
+        return out
+    def swings(bot): return [(k, t) for who, _, k, t in ([*varints(d, 4)] for d in bot.got(SWING_ANIMATION)) if who == op.id]
+    def spins(bot): return [d[-2] for d in bot.got(SET_ENTITY_DATA) if d == vi(op.id) + b'\x08\x00' + d[-2:] and d[-1] == 0xff]
+    def varints(d, n):
+        j = 0
+        for _ in range(n):
+            v, j = rvi(d, j); yield v
+    def clear(): [b.pk.clear() for b in (op, user, mod)]
+    def see(secs): op.pump(secs / 3); user.pump(secs / 3); mod.pump(secs / 3)
+    op.run('clear'); r = op.run('duel sword', 0.4); op.send(54, struct.pack('>h', 0)); see(0.9)
+
+    # Three blows, each when the sword is ready again (17 ticks).
+    clear()
+    for _ in range(3): op.send(46, b''); see(1.05)
+    see(0.6)
+    expect(played(mod) == [SLASH, -1, BACKSLASH, -1, WHIRL, -1], f'blows with the greatsword follow each other for a client with the mod ({r}, {played(mod)})')
+    seen = swings(user)
+    expect(seen.count((1, 10)) >= 5 and set(seen) == {(1, 10)} and spins(user) == [4, 0] and not played(user), f'any other sees the game\'s blows, and a spin ({seen}, {spins(user)})')
+    expect(spins(op) == [] and not played(op), f'but nobody spins for themself ({spins(op)})')
+
+    # Whoever comes back into view sees the next one too.
+    for _ in range(3): op.send(46, b''); see(1.0)
+    op.run(f'tp PlugUser {x + 900} {fy} {z}', 0.3); see(1.2); op.run(f'tp PlugUser {x + 2}.5 {fy} {z + 3}.5', 0.3); see(1.2); clear()
+    for _ in range(3): op.send(46, b''); see(1.05)
+    see(0.6)
+    expect(spins(user) == [4, 0], f'also after being away ({spins(user)}, {played(mod)})')
+
+    # A stance that lasts as long as one sneaks.
+    clear(); op.send(PLAYER_INPUT, bytes([SHIFT])); see(1.5); down = played(mod); op.send(PLAYER_INPUT, bytes([0])); see(0.6)
+    expect(down == [GUARD] and played(mod) == [GUARD, -1], f'who sneaks with it stands on guard until they get up ({down}, {played(mod)})')
+    clear(); op.run('duel bow', 0.3); see(2.0)
+    expect(played(mod) == [BOW, -1], f'/duel bow bows ({played(mod)})')
+    mod.sock.close(); Bot.online.remove(mod)
+    op.run('clear'); op.run('spawn', 0.2); user.run('spawn', 0.2)
+
 def hunt(op, user, out):
     """The hunt plugin's gold, which only the player who looks for it is shown, and their words."""
     fy, x, z = -60, 300, 300
@@ -5204,7 +5271,8 @@ def main():
     has_bridge = any('bridge' in x for x in r)
     has_hunt = any('hunt' in x for x in r)
     has_scout = any('scout' in x for x in r)
-    count = 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout
+    has_duel = any('duel' in x for x in r)
+    count = 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel
 
     op.run(f'tp PlugOp 20 {y + 5} 20', 0.4)
     r = op.run('spawn', 0.8)
@@ -5212,7 +5280,7 @@ def main():
 
     # Every part, or those named after the server's folder: with a server each, two halves
     # run at the same time (`gems`, and `warden permissions items menus bank staff`).
-    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'worlds', 'care']
+    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'worlds', 'care']
     if has_warden and 'warden' in parts:
         warden(op, user, out, folder)
         warden_events(op, folder)
@@ -5270,6 +5338,8 @@ def main():
         hunt(op, user, out)
     if has_scout and 'scout' in parts:
         scout(op, user)
+    if has_duel and 'duel' in parts:
+        duel(op, user, out)
     if has_arena and 'worlds' in parts:
         op, user = worlds(op, user, out)
 

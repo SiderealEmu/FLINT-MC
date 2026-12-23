@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.64.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.65.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 Flint's official plugins are in their own repository,
@@ -216,6 +216,7 @@ sending an event that no plugin handles, so unused events cost nothing.
 | `on_hold_slot` | a player turned to another slot of the hotbar | |
 | `on_hunger` | a player is about to lose a point of food | yes |
 | `on_swing` | a player swung their arm at nothing: a click of the attack button with no block or entity in reach (`item` is what they hold; `Player::looking_at` finds what is further away) | |
+| `on_blow` | a player swung their arm at somebody or at nothing: whom it struck and how far the weapon had recharged | |
 | `on_level_change` | a player's experience level changed | |
 | `on_craft` | a player crafted something, at any table that makes things from a recipe (`item` with how many; `recipe` is its id) | |
 | `on_make` | a machine made something: a furnace, a smoker, a blast furnace or a campfire cooked, a brewing stand brewed, a crafter crafted (`used` and `made` are the items; once for each time) | |
@@ -1021,6 +1022,30 @@ Good to know:
   packs see it in that item's tags (`#minecraft:axes`). It is still an item of its own: no
   vanilla recipe takes it in that one's place.
 - Checked with scripted clients of both editions; not yet seen in a real game.
+
+### Larger in the hand
+
+An item may lie in the hand larger than the game's own do, with another picture than in a slot, and
+its blows may take another time or go straight ahead:
+
+```rust
+CustomItem::new("claymore", "Claymore", include_bytes!("claymore.png"))
+    .tool(
+        ToolSpec::new(ToolKind::Sword, ToolTier::Iron)
+            .attack_damage(10.0)
+            .attack_speed(1.0)
+            .swing(ArmMotionKind::Whack, 10), // ticks; `Stab` goes straight ahead
+    )
+    .texture_in_hand(include_bytes!("claymore_hand.png")) // or the one it has in a slot
+    .size_in_hand(1.8) // next to one of the game's swords
+    .grip(0.15) // where the hand holds it, from the lower left corner to the upper right one
+    .lean(0.0) // how far it leans forward: a lance at 80 points where the arm does
+```
+
+The picture goes from the lower left (the grip) to the upper right, as the game's swords do. A bow
+or crossbow is held as the game's are; Bedrock players see it there in its plain size. Bedrock also
+has one blow for everything, so `swing` is for Java. How a blow really looks is up to
+[animations](#animations-for-players).
 
 ### Enchanting and repairing
 
@@ -2568,6 +2593,44 @@ server::set_attack_target(id, Some(intruder.id))?;
 - `attribute` and `set_attribute` read and change strengths of players and mobs
   (`"minecraft:scale"`, `"minecraft:attack_damage"`). The world keeps them.
 
+### Animations for players
+
+A plugin can move the bodies of players too: a slash from below, a roll, a bow before the king. Draw
+the animations in Blockbench (*Bedrock Entity*, with the bones `root`, `waist`, `head`, `rightArm`,
+`leftArm`, `rightLeg` and `leftLeg`), hand over the exported file, and play them by the last word of
+their names:
+
+```rust
+// In content():
+Content::new().player_animations(
+    include_str!("moves.animation.json"),
+    // What a Java game without the companion mod shows in place of them.
+    &[("slash", PlainMove::Whack), ("roll", PlainMove::Spin)],
+)
+
+// Later:
+player.play("slash")?;
+```
+
+A bone the animation has stands as it says, whatever else the player does; the others go on walking,
+sneaking or holding a shield. The head goes on looking where the player looks, turned by that much
+more. An animation fades in and out by itself, and the next one takes over from where the last one
+is, so blows of a combo flow into each other. (It takes 0.15 seconds to fade out: have a whole turn
+of the body done by then, or it turns back.) One that loops, or stays at its end, goes on until
+`Player::stop_playing`.
+
+- **Bedrock** players see it on others and on themselves from outside. Through their own eyes they
+  see the game's own blow.
+- **Java** players with the [companion mod](../companion/README.md) see the same, and through their own
+  eyes what the bone `view` does: their hand and the item in it.
+- **Java** players without it see the movement named for it, if any: a blow (`Whack`), a thrust
+  (`Stab`), or a body that lies flat and spins (`Spin`; on others only, since the game would make
+  their own player small).
+
+Only looks change: the player's box, reach and speed stay. `on_blow` says when a player strikes, at
+somebody or at nothing, and how far the weapon had recharged. The
+[`duel`](examples/duel/src/lib.rs) example has a greatsword with three blows that follow each other.
+
 ### Menus and the screen
 
 A plugin says what it wants on a player's screen, never how. Flint shows it with what
@@ -3087,6 +3150,8 @@ The [`examples/`](examples) folder shows all of this.
   under words that only they can read.
 - [`scout`](examples/scout/src/lib.rs) is for explorers: the way to the nearest village, a record
   of what one has done, a camp to come back to, and a border that closes in on one player only.
+- [`duel`](examples/duel/src/lib.rs) has a greatsword that lies larger in the hand than the game's
+  swords do, three blows of its own that follow each other, and a bow to greet the other.
 - [`bridge`](examples/bridge/src/lib.rs) links the chat with another service through a web
   socket, and opens the line again when it breaks off.
 - [`flood`](examples/flood/src/lib.rs) raises the sea of new land to y 100: the smallest

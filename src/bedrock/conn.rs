@@ -3561,6 +3561,7 @@ impl Conn {
                     b.i32_le(method);
                 });
             }
+            Event::PlayerMove { id, play } => self.player_move(*id, *play),
             Event::SpinAttack { id, on } => self.spin_attack(*id, *on),
             Event::Shoulders { id, shoulders } => {
                 let playing = self.stage == Stage::Playing;

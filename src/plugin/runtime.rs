@@ -26,7 +26,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.64.0";
+pub const API_VERSION: &str = "0.65.0";
 
 /// The plugin API itself.
 pub const API: &str = include_str!("../../plugin-sdk/wit/flint.wit");
@@ -717,6 +717,7 @@ impl Runtime {
                 out.mobs.extend(c.mobs.into_iter().map(|m| (p.info.id.clone(), m)));
                 out.pictures |= c.pictures;
                 out.pack_files.extend(c.pack_files.into_iter().map(|f| (p.info.id.clone(), f)));
+                out.player_animations.extend(c.player_animations.into_iter().map(|a| (p.info.id.clone(), a)));
                 out.look.extend(c.look.into_iter().map(|s| (p.info.id.clone(), s)));
             }
         }
@@ -1579,6 +1580,10 @@ impl Runtime {
 
     pub fn on_hold_slot(&mut self, host: &mut (dyn Host + 'static), player: &Player, slot: u32, was: u32) {
         self.tell(host, Ev::HoldSlot, |b, s| b.flint_plugin_events().call_on_hold_slot(s, player, slot, was));
+    }
+
+    pub fn on_blow(&mut self, host: &mut (dyn Host + 'static), player: &Player, swing: &Blow) {
+        self.tell(host, Ev::Blow, |b, s| b.flint_plugin_events().call_on_blow(s, player, swing));
     }
 
     pub fn on_level_change(&mut self, host: &mut (dyn Host + 'static), player: &Player, level: u32, was: u32) {
@@ -2523,6 +2528,12 @@ impl server::Host for State {
     }
 
     fn play_animation(&mut self, entity: i32, name: String) -> Result<(), String> {
+        // (A mob's are its own, whoever plays them.)
+        let name = if name.contains(':') {
+            name
+        } else {
+            format!("{}:{name}", self.id)
+        };
         self.host().play_animation(entity, Some(&name))
     }
 

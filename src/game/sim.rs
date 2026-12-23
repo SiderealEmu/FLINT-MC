@@ -1860,13 +1860,14 @@ impl Sim {
                 // nothing may arrive first.
                 let jabs = |p: &Player| p.snap.edition == Edition::Bedrock && spear::jabs(p.inv.held());
                 let Some(motion) = self.players.get(&id).map(|p| arm::Motion::attack(p.inv.held())) else { return };
+                let charge = self.charge_of(id);
                 self.arm_swing(id, false, motion, false);
                 if let Some(p) = self.players.get_mut(&id).filter(|p| reset && !jabs(p)) {
                     p.attack_ticker = 0;
                     p.melee.meter_armed = true;
                 }
                 if reset {
-                    self.plugin_swing(id);
+                    self.plugin_swing(id, charge);
                 }
             }
             ToGame::SwingFor { id, source } => self.broadcast(Event::SwingFor { id, source, own: false }),
@@ -2158,7 +2159,12 @@ impl Sim {
             ToGame::Attack { id, target } => {
                 self.plugin_struck(id);
                 if !self.grip_clicked(id, target, 0, true) && self.within_border(id, target) {
+                    let blow = self.blow_at(id, target);
                     self.attack(id, target);
+                    if let Some((whom, charge)) = blow {
+                        let whom = self.api_entity(whom.id).or(Some(whom));
+                        self.plugin_blow(id, whom, charge);
+                    }
                 }
             }
             ToGame::InteractEntity { id, target, hand, at } => {

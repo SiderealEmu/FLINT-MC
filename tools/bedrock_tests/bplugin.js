@@ -2456,7 +2456,9 @@ async function warden(c, run, texts, bx, feet, bz) {
 async function news(c, run, eye, me) {
   const fx = Math.floor(eye.x), fy = Math.round(eye.y - 1.62), fz = Math.floor(eye.z)
   // (The advancements earned on the way are told too; they are not what is looked for here.)
-  const told = lines => lines.map(t => t.replace(/§./g, '')).filter(t => t.startsWith('* ') && !t.includes(' has done ')).map(t => t.slice(2))
+  // (So are blows, after what they did.)
+  const struck = []
+  const told = lines => lines.map(t => t.replace(/§./g, '')).filter(t => t.startsWith('* ') && !t.includes(' has done ')).map(t => t.slice(2)).filter(t => !t.includes(' strikes at ') || !struck.push(t))
   // What is told while `act` runs and shortly after.
   const during = async (act, ms) => { c.got.text = []; await act(); await sleep(ms || 400); return told((c.got.text || []).map(t => t.message)) }
   const none = { network_id: 0, count: 0, metadata: 0, has_stack_id: false, block_runtime_id: 0, extra: { has_nbt: 'false', can_place_on: [], can_destroy: [] } }
@@ -2486,7 +2488,7 @@ async function news(c, run, eye, me) {
   // A click (or tap) at nothing, which the game reports as such.
   await run('/item replace entity BedPlug weapon.mainhand with minecraft:stick')
   const swung = await during(() => input(c, { x: fx + 0.5, y: eye.y, z: fz + 0.5 }, { input_data: ['vertical_collision', 'missed_swing'] }))
-  check('it hears of a swing at nothing on Bedrock', JSON.stringify(swung) === '["BedPlug swings a stick at nothing"]', short(swung))
+  check('it hears of a swing at nothing on Bedrock', JSON.stringify(swung) === '["BedPlug swings a stick at nothing"]' && JSON.stringify(struck) === '["BedPlug strikes at nobody (100% ready)"]', short([swung, struck]))
 
   // Running, jumping, flying and gliding (API 0.63).
   const at0 = { x: fx + 0.5, y: eye.y, z: fz + 0.5 }, keys = (...flags) => () => input(c, at0, { input_data: ['vertical_collision', ...flags] })
@@ -2621,6 +2623,26 @@ async function scout(c, run, eye) {
   await ticks(10)
   check('/ring off takes them away again', r.includes('The ring is gone') && walls().length === 0, short([r, walls().slice(0, 8)]))
   await run('/clear'); await run('/spawnpoint BedPlug 0 -60 0')
+}
+
+// Blows of a plugin's own (API 0.65), with the duel plugin: animations of the body, by their names.
+async function duel(c, run, eye, me) {
+  const at = { x: Math.floor(eye.x) + 0.5, y: eye.y, z: Math.floor(eye.z) + 0.5 }
+  await run('/gamemode creative'); await run('/clear'); await run(`/tp BedPlug ${at.x} ${Math.round(eye.y - 1.62)} ${at.z}`, 600)
+  const r = (await run('/duel sword')).join(' ')
+  const none = { network_id: 0, count: 0, metadata: 0, has_stack_id: false, block_runtime_id: 0, extra: { has_nbt: 'false', can_place_on: [], can_destroy: [] } }
+  c.queue('mob_equipment', { runtime_entity_id: me, item: none, slot: 0, selected_slot: 0, window_id: 'inventory' })
+  const ticks = async (n, first = [], all = []) => { for (let i = 0; i < n; i++) { input(c, at, { input_data: ['vertical_collision', ...all, ...(i ? [] : first)] }); await sleep(50) } }
+  const played = () => (c.got.animate_entity || []).filter(p => p.controller === 'flint.player_move' && p.runtime_entity_ids.some(i => BigInt(i) === me)).map(p => p.animation.replace('animation.flint.player.', ''))
+  await ticks(20); c.got.animate_entity = []
+  for (let i = 0; i < 3; i++) await ticks(21, ['missed_swing'])
+  await ticks(8)
+  check('blows with a plugin\'s sword follow each other on Bedrock', short(played()) === short(['duel.slash', 'rest', 'duel.backslash', 'rest', 'duel.whirl', 'rest']), short([r, played()]))
+  c.got.animate_entity = []
+  await ticks(12, [], ['sneaking']); const down = played()
+  await ticks(6)
+  check('who sneaks with it stands on guard there too', short(down) === short(['duel.guard']) && short(played()) === short(['duel.guard', 'rest']), short([down, played()]))
+  await run('/clear')
 }
 
 // What only one player sees (API 0.61), with the hunt plugin: gold that is not there, and words.
@@ -2896,6 +2918,7 @@ async function main() {
   if (has('herald')) await news(c, run, eye, BigInt(start.runtime_entity_id))
   if (has('hunt')) await hunt(c, run, eye, BigInt(start.runtime_entity_id))
   if (has('scout')) await scout(c, run, eye)
+  if (has('duel')) await duel(c, run, eye, BigInt(start.runtime_entity_id))
   if (has('arena')) await worlds(c, run)
   if (has('bakery')) await care(c, run, cmds)
 

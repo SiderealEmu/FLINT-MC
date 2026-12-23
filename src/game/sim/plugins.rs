@@ -537,6 +537,7 @@ impl Sim {
         self.with_plugins(|rt, h| rt.disable_all(h));
         self.plugin_screens_clear();
         self.end_own_borders();
+        self.end_moves(|_| true);
         // (Half a copy of a world would be thrown away at the next start.)
         while self.plugins.copies.iter().any(|&d| self.worlds.copying(d)) {
             std::thread::sleep(std::time::Duration::from_millis(2));
@@ -1643,6 +1644,9 @@ impl Sim {
         }
         if !self.plugins.breaks.is_empty() {
             self.plugin_breaks_tick();
+        }
+        if !self.plugins.playing.is_empty() {
+            self.plugin_moves_tick();
         }
         if !self.plugins.spinning.is_empty() {
             self.spin_models();
@@ -3163,6 +3167,11 @@ impl pl::Host for Sim {
 
     fn play_animation(&mut self, id: i32, name: Option<&str>) -> Result<(), String> {
         let there = self.plug_find(id);
+        if self.players.contains_key(&id) {
+            return self.play_move(id, name);
+        }
+        // (Whose animation it is is told by the mob.)
+        let name = name.map(|n| n.rsplit(':').next().unwrap_or(n));
         let m = self.mobs.list.get_mut(&id).filter(|_| there).ok_or_else(|| format!("entity {id} is not a mob"))?;
         match name {
             Some(name) => m.play(name),

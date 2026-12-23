@@ -2211,6 +2211,21 @@ impl Conn {
         self.set_acting(id, ACTING_SPINS, if on { ACTING_SPINS } else { 0 });
     }
 
+    /// A player's body plays one of the plugins' animations, or is done with it.
+    pub(super) fn player_move(&mut self, id: i32, play: Option<usize>) {
+        if self.stage != Stage::Playing || !(id == self.id || self.others.contains_key(&id)) {
+            return;
+        }
+        let name = play
+            .and_then(|i| crate::plugin::content::get()?.moves().get(i))
+            .map(|m| m.bedrock_name());
+        let name = name
+            .as_deref()
+            .unwrap_or(crate::plugin::player_moves::bedrock_rest());
+        let (packet, body) = super::super::held::animate(id, (name, "flint.player_move"), "");
+        self.send(packet, |b| b.bytes(&body));
+    }
+
     /// A block broke: its particles and sound, for the breaker too (with server-authoritative
     /// breaking its client waits for them, as Dragonfly and PocketMine send them).
     pub(super) fn block_broken(&mut self, _by: i32, x: i32, y: i32, z: i32, state: u16) {

@@ -91,6 +91,40 @@ fn plugins_may_keep_players_where_they_are() {
     assert_eq!((told(&mut s, &mut rx).len(), s.mobs.list[&pig].pos[0]), (0, 6.5));
 }
 
+/// A blow is told of with whom it struck and how far the weapon had recharged before it.
+#[test]
+fn plugins_hear_of_blows() {
+    let Some((mut s, id, mut rx)) = heralded("news-blow") else { return };
+    let ready = |s: &mut Sim, ticks| s.players.get_mut(&id).unwrap().attack_ticker = ticks;
+    let mut blows = |s: &mut Sim| told(s, &mut rx).into_iter().filter(|t| t.contains("strikes")).collect::<Vec<_>>();
+    let pig = s.summon("pig", [0.5, -60.0, 2.0]).unwrap();
+    ready(&mut s, 100);
+    // A Java client says that its arm swung after each blow.
+    s.handle(ToGame::Attack { id, target: pig });
+    s.handle(ToGame::Swing { id, reset: true });
+    assert_eq!(blows(&mut s), ["p1000 strikes at a pig (100% ready)"]);
+    // A client may say that it hit what is far away: that is no blow.
+    let far = s.summon("pig", [0.5, -60.0, 12.0]).unwrap();
+    s.tick += 2;
+    for target in [far, 4_000_000] {
+        s.handle(ToGame::Attack { id, target });
+        s.handle(ToGame::Swing { id, reset: true });
+    }
+    assert!(blows(&mut s).is_empty());
+    console(&mut s, "kill @e[type=pig]");
+    s.tick += 2;
+    s.mobs.list.clear();
+    ready(&mut s, 2);
+    s.handle(ToGame::Swing { id, reset: true });
+    assert_eq!(blows(&mut s), ["p1000 strikes at nobody (50% ready)"]);
+    // Digging is no blow, and neither is an arm that only moves.
+    s.tick += 2;
+    s.handle(ToGame::Dig { id, action: Dig::Start, x: 0, y: -61, z: 1, face: 1, seq: 0 });
+    s.handle(ToGame::Swing { id, reset: true });
+    s.handle(ToGame::SwingFor { id, source: "interact" });
+    assert!(blows(&mut s).is_empty());
+}
+
 #[test]
 fn plugins_hear_of_slots_levels_and_advancements() {
     let Some((mut s, id, mut rx)) = heralded("news-slots") else { return };
@@ -340,7 +374,7 @@ fn plugins_hear_of_swings_at_nothing() {
         s.tick += 2;
         s.handle(ToGame::Swing { id, reset: true });
         s.tick += 1;
-        told(s, &mut rx)
+        told(s, &mut rx).into_iter().filter(|t| t.contains("swings")).collect::<Vec<_>>()
     };
     let miss = |what: &str| vec![format!("p1000 swings {what} at nothing")];
     look(&mut s, 0.0, 0.0);

@@ -697,6 +697,9 @@ side ([guide](plugin-sdk/README.md)).
 - [x] What the game counts and where things are, for plugins: statistics, advancements, respawn
   points, light, biomes, loot tables, world borders (also one for a single player), and the
   nearest structure or biome. Tested with scripted clients of both editions.
+- [x] Fighting, for plugins: every blow as an event with whom it struck and how far the weapon had
+  recharged, weapons that are larger in the hand, and animations for players' bodies (Bedrock, and
+  Java with the companion mod; other Java players see the nearest movement of the game's).
 - [ ] Plugin plants of two blocks, and ones that grow into trees
 - [ ] SDKs and tested examples for languages other than Rust
 

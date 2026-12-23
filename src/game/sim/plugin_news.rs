@@ -36,6 +36,7 @@ impl Sim {
             self.with_plugins(|rt, h| match &news {
                 News::Wake(p, bed) => rt.on_wake(h, p, *bed),
                 News::HoldSlot(p, slot, was) => rt.on_hold_slot(h, p, *slot, *was),
+                News::Blow(p, swing) => rt.on_blow(h, p, swing),
                 News::Level(p, level, was) => rt.on_level_change(h, p, *level, *was),
                 News::Craft(p, item, recipe) => rt.on_craft(h, p, item, recipe),
                 News::Enchant(p, item, levels) => rt.on_enchant(h, p, item, *levels),
@@ -89,9 +90,10 @@ impl Sim {
         }
     }
 
-    /// A player swings. Plugins hear of it when it is at nothing.
-    pub(super) fn plugin_swing(&mut self, id: i32) {
-        if !self.plugins.wants(Ev::Swing) {
+    /// A player swings, with this much of the recharge done. Plugins hear of it when it is at
+    /// nothing.
+    pub(super) fn plugin_swing(&mut self, id: i32, charge: f32) {
+        if !self.plugins.wants(Ev::Swing) && !self.plugins.subscribed(Ev::Blow) {
             return;
         }
         let now = self.tick;
@@ -106,7 +108,10 @@ impl Sim {
         if let Some(p) = self.players.get_mut(&id) {
             p.missed = Some(now);
         }
-        self.with_plugins(|rt, h| rt.on_swing(h, &player, item.as_ref()));
+        self.plugin_blow(id, None, charge);
+        if self.plugins.wants(Ev::Swing) {
+            self.with_plugins(|rt, h| rt.on_swing(h, &player, item.as_ref()));
+        }
     }
 
     /// Whether nothing a player could hit is on the line they look along. A Bedrock client has
@@ -166,6 +171,75 @@ impl Sim {
             && let Some(p) = self.api_player(id)
         {
             self.plugins.news.push(News::HoldSlot(p, slot as u32, was as u32));
+        }
+    }
+
+    /// How far a player's weapon has recharged.
+    pub(super) fn charge_of(&self, id: i32) -> f32 {
+        self.players.get(&id).map_or(0.0, |p| crate::game::combat::charge(&self.s.combat, p.attack_ticker, p.attr(crate::game::attribute::ATTACK_SPEED)))
+    }
+
+    /// Have a player's body play one of the plugins' animations, or stop it.
+    pub(super) fn play_move(&mut self, id: i32, name: Option<&str>) -> Result<(), String> {
+        let play = match name {
+            None => None,
+            Some(name) => {
+                let there = crate::plugin::content::get().and_then(|c| Some((c.move_named(name)?, c)));
+                let (at, c) = there.ok_or_else(|| format!("there is no animation for players called {name}"))?;
+                Some((at, c.moves()[at].ticks().map(|t| self.tick + t as u64)))
+            }
+        };
+        match play {
+            Some(play) => _ = self.plugins.playing.insert(id, play),
+            None if self.plugins.playing.remove(&id).is_none() => return Ok(()),
+            None => {}
+        }
+        self.broadcast(Event::PlayerMove { id, play: play.map(|p| p.0) });
+        Ok(())
+    }
+
+    /// Animations of players that are over.
+    pub(super) fn plugin_moves_tick(&mut self) {
+        let now = self.tick;
+        self.end_moves(|until| until.is_some_and(|t| t <= now));
+    }
+
+    /// End the animations of players which are `over` by the tick they go on until, and of those
+    /// who left.
+    pub(super) fn end_moves(&mut self, over: impl Fn(Option<u64>) -> bool) {
+        let level = self.dim();
+        let ended: Vec<i32> =
+            self.plugins.playing.iter().filter(|(id, (_, until))| over(*until) || !self.players.contains_key(id)).map(|(&id, _)| id).collect();
+        for id in ended {
+            self.plugins.playing.remove(&id);
+            if self.players.contains_key(&id) {
+                self.enter_player(id);
+                self.broadcast(Event::PlayerMove { id, play: None });
+            }
+        }
+        self.enter(level);
+    }
+
+    /// Whom a player's blow is about to strike, and how far their weapon has recharged. None when
+    /// nobody is to hear of it: a client may say that it hit what it cannot reach.
+    pub(super) fn blow_at(&self, id: i32, target: i32) -> Option<(pl::Entity, f32)> {
+        if !self.plugins.subscribed(Ev::Blow) {
+            return None;
+        }
+        let (p, whom) = (self.players.get(&id)?, self.dragon_part(target).map_or(target, |d| d.0));
+        // (Who lies dying is still there to click on.)
+        let bb = self.target_of(target).map(|t| t.bb).or_else(|| self.entity_box_now(target))?;
+        super::melee::in_entity_reach(p, &bb, &self.s.combat).then_some(())?;
+        Some((self.api_entity(whom)?, self.charge_of(id)))
+    }
+
+    /// A player's blow, at `target` or at nothing, with this much of the recharge done.
+    pub(super) fn plugin_blow(&mut self, id: i32, target: Option<pl::Entity>, charge: f32) {
+        if !self.plugins.subscribed(Ev::Blow) || self.players.get(&id).is_none_or(|p| p.dead || p.gamemode == 3) {
+            return;
+        }
+        if let Some(p) = self.api_player(id) {
+            self.plugins.news.push(News::Blow(p, pl::Blow { target, charge }));
         }
     }
 
