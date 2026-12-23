@@ -430,3 +430,28 @@ fn dispensers_dress_mounts() {
         t.mobs.list.get_mut(&d).unwrap().removed = true;
     }
 }
+
+/// Two that touch shove each other, each in its own turn. The dying shove still, but are left
+/// alone, horses aside (`AbstractHorse.isPushable`): beside those one is shoved twice.
+#[test]
+fn dying_horses_are_shoved_as_the_living_are() {
+    let (mut t, _p, _rx) = world("dying-horse");
+    for (kind, shoves) in [("cow", 1.0), ("horse", 2.0), ("camel", 2.0), ("ravager", 1.0)] {
+        let still = nbt("{NoAI:1b,NoGravity:1b}");
+        let big = t.summon_nbt(kind, [4.5, G, 3.5], &still).unwrap();
+        let pig = t.summon_nbt("pig", [4.0, G, 4.0], &still).unwrap();
+        let beside = |t: &mut TestSim| {
+            t.mobs.list.get_mut(&pig).unwrap().vel = [0.0; 3];
+            ticks(t, 1);
+            -m(t, pig).vel[0]
+        };
+        beside(&mut t);
+        let living = beside(&mut t);
+        assert!(living > 0.0, "{kind}");
+        t.console_command(&format!("kill @e[type={kind}]"), false);
+        let dying = beside(&mut t);
+        assert!(!m(&t, big).alive() && (dying / living - shoves / 2.0).abs() < 1.0e-6, "{kind}: {living} {dying}");
+        t.console_command("kill @e[type=!player]", false);
+        ticks(&mut t, 25);
+    }
+}

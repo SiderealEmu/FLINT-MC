@@ -686,7 +686,8 @@ impl Scene {
         }
     }
 
-    /// Those alive whose box touches `area`, in the order vanilla finds them, without `but`.
+    /// Those whose box touches `area`, in the order vanilla finds them, without `but`: the
+    /// living, and horses and parrots that are dying (they are still shoved).
     pub fn bumped(&self, area: &Aabb, but: i32) -> Vec<&Ent> {
         notes::area(area);
         let ([x0, z0], [x1, z1]) = cells_of(area);
@@ -694,7 +695,7 @@ impl Scene {
         for x in x0..=x1 {
             for z in z0..=z1 {
                 if let Some(list) = self.grid.get(&(x, z)) {
-                    found.extend(list.iter().map(|&i| &self.ents[i as usize]).filter(|e| e.bb.intersects(area) && e.alive() && e.id != but));
+                    found.extend(list.iter().map(|&i| &self.ents[i as usize]).filter(|e| e.bb.intersects(area) && (e.alive() || always_pushable(e.ty)) && e.id != but));
                 }
             }
         }

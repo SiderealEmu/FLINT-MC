@@ -1370,9 +1370,6 @@ impl Behavior for DragonBehavior {
     fn affected_by_fluids(&self, _m: &Mob) -> bool {
         false
     }
-    fn pushed_by_fluid(&self, _m: &Mob) -> bool {
-        false
-    }
     fn causes_fall_damage(&self, _m: &Mob) -> bool {
         false
     }

@@ -295,15 +295,20 @@ impl Functions {
         let old_loot = loot::replace_pack_files(raw);
         let checked = pack_entries.clone();
         crate::game::predicate::set_pack_entries(pack_entries);
-        // The loot code reads predicates as JSON: it gets the packs' ones beside the tables.
-        let predicates: Vec<(String, Option<Arc<serde_json::Value>>)> = checked.iter().filter(|(k, _)| k.starts_with("predicate/")).map(|(k, v)| (k.clone(), Some(Arc::new(v.clone())))).collect();
         let mut names = codec::Named::new();
+        let mut read = BTreeMap::new();
         for (key, v) in &checked {
             let (dir, name) = key.split_once('/').unwrap_or((key, ""));
-            if let Err(e) = packcheck::file(dir, v, &mut names) {
-                errors.push(format!("minecraft:{dir} {name} (data pack {}): {e}", entry_packs.get(key).map_or("?", |s| s.as_str())));
+            match packcheck::file(dir, v, &mut names) {
+                Ok(v) => {
+                    read.insert(key.clone(), v);
+                }
+                Err(e) => errors.push(format!("minecraft:{dir} {name} (data pack {}): {e}", entry_packs.get(key).map_or("?", |s| s.as_str()))),
             }
         }
+        // The loot code reads predicates as JSON: it gets the packs' ones beside the tables.
+        let predicates: Vec<(String, Option<Arc<serde_json::Value>>)> = read.iter().filter(|(k, _)| k.starts_with("predicate/")).map(|(k, v)| (k.clone(), Some(Arc::new(v.clone())))).collect();
+        crate::game::predicate::set_pack_entries(read);
         let loot_ids: std::collections::HashSet<String> = loot_files.keys().cloned().collect();
         let recipe_ids: std::collections::HashSet<String> = recipe_files.keys().cloned().collect();
         let mut ready = loot::PackFiles::new();

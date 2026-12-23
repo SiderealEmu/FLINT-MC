@@ -69,23 +69,29 @@ pub fn apply(ty: &str, be: &mut Compound, item: &Compound) {
     }
 }
 
-/// One component a block entity gives to an item made from it, if it has it.
+/// One component a block entity gives to an item made from it, if it has it. A chest, sign or
+/// hive says so too when it holds nothing; the item that is given it knows what it need not
+/// remember ([`super::item::ItemStack::set_component`]).
 pub fn component(ty: &str, be: &Compound, name: &str) -> Option<Tag> {
+    let nothing = || Tag::List(10, vec![]);
     let Some(&(_, key)) = fields(ty).iter().find(|f| f.0 == name) else {
         return be.compound("components")?.get(&format!("minecraft:{name}")).cloned();
     };
     Some(match (ty, name) {
         ("decorated_pot", "pot_decorations") => {
-            // Bricks all around is what a pot has anyway.
-            let Some(sherds) = be.compound("sherds") else { return Some(Tag::Compound(Compound::new())) };
-            let brick = |s: &str| sherds.get(s).is_some_and(|t| t.as_compound().and_then(|c| c.str("id")).or(t.as_str()) == Some("minecraft:brick"));
-            if ["back", "left", "right", "front"].into_iter().all(brick) {
-                return None;
+            // (Each as an item, also where only its name was saved.)
+            let mut sherds = be.compound("sherds").cloned().unwrap_or_default();
+            for (_, t) in &mut sherds.0 {
+                if let Tag::String(id) = t {
+                    let mut c = Compound::new();
+                    c.insert("id", Tag::String(std::mem::take(id)));
+                    *t = Tag::Compound(c);
+                }
             }
-            Tag::Compound(sherds.clone())
+            Tag::Compound(sherds)
         }
-        ("decorated_pot", "container") => items_to_component(&[super::item::ItemStack::from_nbt(be.compound("item")?)])?,
-        (_, "container") => items_to_component(&read_items(be.list(key), size_of(ty)))?,
+        ("decorated_pot", "container") => be.compound("item").and_then(|c| items_to_component(&[super::item::ItemStack::from_nbt(c)])).unwrap_or_else(nothing),
+        (_, "container") => items_to_component(&read_items(be.list(key), size_of(ty))).unwrap_or_else(nothing),
         (_, "container_loot") => {
             let mut c = Compound::new();
             c.insert("loot_table", be.get("LootTable")?.clone());
@@ -94,10 +100,9 @@ pub fn component(ty: &str, be: &Compound, name: &str) -> Option<Tag> {
             }
             Tag::Compound(c)
         }
-        // Nothing written on it is what a sign has anyway.
-        (_, "sign_text_front" | "sign_text_back") => be.get(key).filter(|t| !blank_sign(t))?.clone(),
+        (_, "sign_text_front" | "sign_text_back") => be.get(key).filter(|t| !blank_sign(t)).cloned().unwrap_or_else(super::container::blank_side),
         (_, "waxed") => (be.int(key)? != 0).then(|| Tag::Compound(Compound::new()))?,
-        (_, "bees") => be.get(key).filter(|t| !matches!(t, Tag::List(_, l) if l.is_empty()))?.clone(),
+        (_, "bees" | "banner_patterns") => be.get(key).cloned().unwrap_or_else(nothing),
         _ => be.get(key)?.clone(),
     })
 }

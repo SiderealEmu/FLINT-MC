@@ -138,6 +138,13 @@ fn an_interaction_has_its_eyes_at_its_feet_until_it_is_resized() {
     let tall = summon(&mut s, "interaction", "{width:2f,height:3f}");
     assert_eq!(s.mobs.list[&plain].eye_height(), 0.0);
     assert!((s.mobs.list[&tall].eye_height() - 3.0 * 0.85).abs() < 1e-6);
+    // (So has who sits on it its feet.)
+    let riders = [plain, tall].map(|on| {
+        let pig = s.summon("pig", [0.5, -60.0, 0.5]).unwrap();
+        assert!(s.start_riding(pig, on, true));
+        s.seat_position(on, pig).unwrap()[1] - s.mobs.list[&on].pos[1]
+    });
+    assert_eq!(riders, [0.0, 3.0]);
     // Resizing it later measures the eyes too.
     s.console_command("data merge entity @e[type=interaction,limit=1,sort=nearest,nbt={width:1f}] {height:2f}", false);
     assert!((s.mobs.list[&plain].eye_height() - 2.0 * 0.85).abs() < 1e-6);

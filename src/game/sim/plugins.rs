@@ -2092,6 +2092,8 @@ impl pl::Host for Sim {
         let (d, pos, rot) = (game_dim(to.dimension), [to.x, to.y, to.z], Some([to.yaw, to.pitch]));
         if d.there() && self.plug_find(id) {
             self.teleport_to(id, &super::travel::Trip::to(d, pos, rot));
+            // (Vanilla's own teleports leave them as far from their seat as they were.)
+            self.reseat_riders_of(id);
         }
     }
 
