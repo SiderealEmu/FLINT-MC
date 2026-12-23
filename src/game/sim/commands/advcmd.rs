@@ -160,6 +160,8 @@ fn load_tree(pack_files: &BTreeMap<String, serde_json::Value>) -> (Tree, Trigger
     }
     let mut pending = Vec::with_capacity(files.len());
     let mut criteria = HashMap::with_capacity(files.len());
+    let mut files: Vec<_> = files.into_iter().collect();
+    files.sort_by(|a, b| crate::data::start_files::id_order(&a.0, &b.0));
     for (id, vanilla) in files {
         let from_pack = pack_files.get(&id).map(Cow::Borrowed);
         let Some(v) = from_pack.or_else(|| crate::data::items::datapack_json(vanilla?).map(Cow::Owned)) else { continue };
@@ -469,6 +471,9 @@ impl Sim {
         let mut ids: Vec<i32> = self.cmd.adv.players.keys().copied().collect();
         ids.sort_unstable();
         for id in ids {
+            if !self.has_land(id) {
+                continue;
+            }
             self.in_ent_level(id, |s| s.combat_tick(id));
             self.adv_player_tick(id);
             self.adv_flush(id, true);
@@ -577,6 +582,7 @@ impl Sim {
                 serde_json::Value::String(id) => self.roll_loot(id, at),
                 written => self.with_loot(at, |ctx| crate::game::loot::roll_json(written, ctx)),
             };
+            let gifts = !got.is_empty();
             for stack in got {
                 let Some(p) = self.players.get_mut(&id) else { return };
                 let left = p.inv.add(stack);
@@ -585,6 +591,9 @@ impl Sim {
                 } else {
                     self.drop_gift(id, left);
                 }
+            }
+            if gifts {
+                self.tell_inventory(id);
             }
         }
         if !r.recipes.is_empty() {
@@ -631,7 +640,9 @@ impl Sim {
         let tree = self.cmd.adv.tree.clone();
         let mode = path.get(3).copied().unwrap_or("everything");
         if mode == "everything" {
-            let all: Vec<usize> = (0..tree.list.len()).collect();
+            // In the order of the registry, not the tree's.
+            let mut all: Vec<usize> = (0..tree.list.len()).collect();
+            all.sort_by(|&a, &b| crate::data::start_files::id_order(&tree.list[a].id, &tree.list[b].id));
             // Only `grant everything` hides toasts and chat (vanilla passes false there).
             return self.adv_perform(src, &targets, grant, &all, !grant);
         }

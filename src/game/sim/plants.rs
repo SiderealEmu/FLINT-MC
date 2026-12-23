@@ -414,7 +414,11 @@ impl Sim {
                 }
             }
             Plant::Copper => {
-                if fastrand::f32() < 0.05688889 {
+                // Of a door the lower half has the turn (the upper one follows); a chest waits
+                // until it is closed, and of a double one the left half has it.
+                let waits = kind::value(state, "half") == Some("upper") && registry().block_of(state).name.ends_with("_door")
+                    || registry().block_of(state).name.ends_with("_chest") && (kind::value(state, "type") == Some("right") || self.openers.contains_key(&p));
+                if !waits && fastrand::f32() < 0.05688889 {
                     if let Some(next) = self.copper_next_state(state, p) {
                         self.set_and_update(p, next);
                     }
@@ -840,7 +844,7 @@ impl Sim {
             return false;
         }
         let b = kind::block(s);
-        b == v.head || b == v.body || sturdy(s, v.dir)
+        b == v.head || b == v.body || sturdy(self.sup(at), v.dir)
     }
 
     /// A head placed in place of a body (`getStateForPlacement(random)`): a random age.
@@ -869,7 +873,7 @@ impl Sim {
     /// `MultifaceBlock.canAttachTo` (vanilla `VineBlock.isAcceptableNeighbour`).
     fn vine_acceptable(&self, p: P, dir: u8) -> bool {
         let s = self.bs(p);
-        behavior::sturdy(s, opposite(dir), Support::Full) || super::fluids::face_full(s, opposite(dir))
+        behavior::sturdy(self.sup(p), opposite(dir), Support::Full) || super::fluids::face_full(s, opposite(dir))
     }
 
     fn vine_can_support_at_face(&self, p: P, dir: u8) -> bool {

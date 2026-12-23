@@ -101,6 +101,7 @@ fn cast_sound(m: &Mob) -> &'static str {
 
 /// `SpellcasterCastingSpellGoal` (and the evoker's, which also watches its sheep): stand
 /// still and look at the target while the spell runs.
+#[derive(Clone)]
 pub struct CastingSpell;
 
 impl Goal for CastingSpell {
@@ -127,6 +128,7 @@ impl Goal for CastingSpell {
 }
 
 /// `SpellcasterUseSpellGoal` and its kinds: a spell cast at the target every so often.
+#[derive(Clone)]
 pub struct UseSpell {
     pub spell: Spell,
     /// `attackWarmupDelay`.

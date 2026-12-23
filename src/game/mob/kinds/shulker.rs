@@ -7,6 +7,7 @@
 //! takes another one or teleports up to eight blocks; so it does when badly hurt, and when
 //! another shulker's bullet hits it open it may leave a new shulker behind.
 
+use crate::game::mob::scene::Kinds;
 use super::super::combat;
 use super::super::goal::{Goal, flag, reduced};
 use super::super::goals::basic::{LookAtPlayer, LookTarget, RandomLookAround};
@@ -14,7 +15,7 @@ use super::super::goals::target::{HurtByTarget, NearestAttackableTarget, follow_
 use super::super::nav::{LookKind, rotate_towards};
 use super::super::scene::Ent;
 use super::super::types_gen::{attr, base, id as ty, meta};
-use super::super::{Action, Cx, Damage, Difficulty, Mob, SpawnReason, Spawned, motion, projectile as pj, sin, types, view};
+use super::super::{Action, Cx, Damage, Difficulty, Mob, SpawnReason, Spawned, motion, projectile as pj, sin, types};
 use super::animal::BlockTag;
 use super::{Behavior, Kind, own_sound};
 use crate::data::blocks::{flag as bflag, registry};
@@ -198,11 +199,7 @@ fn holds(cx: &Cx, m: &Mob, p: [i32; 3], side: u8) -> bool {
 
 /// `level.noCollision(this, box)`: no block and no solid entity in it.
 fn free(cx: &Cx, m: &Mob, area: &Aabb) -> bool {
-    if view::has_collision_for(cx.view, &Who::mob(m), area) {
-        return false;
-    }
-    let root = cx.scene.root(m.id, m.vehicle);
-    !cx.scene.solids().any(|e| e.id != m.id && e.alive() && e.bb.intersects(area) && cx.scene.root(e.id, e.vehicle) != root)
+    motion::no_collision(m, cx, area)
 }
 
 /// `canStayAt`.
@@ -281,7 +278,7 @@ fn hit_by_bullet(m: &mut Mob, cx: &mut Cx) {
     if closed(m) || !teleport(m, cx) {
         return;
     }
-    let others = cx.scene.near(&area).filter(|e| e.ty == ty::SHULKER && e.id != m.id && e.alive() && e.bb.intersects(&area)).count();
+    let others = cx.scene.near_of(&area, Kinds::One(ty::SHULKER)).filter(|e| e.ty == ty::SHULKER && e.id != m.id && e.alive() && e.bb.intersects(&area)).count();
     let own = m.bb().intersects(&area) as usize;
     let fails = (others + own) as f32 - 1.0;
     if m.rng.float() < fails / 5.0 {
@@ -297,7 +294,7 @@ fn hit_by_bullet(m: &mut Mob, cx: &mut Cx) {
 
 /// `ShulkerAttackGoal`: open up and shoot at the target within 20 blocks, every one to six
 /// seconds.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Attack {
     time: i32,
 }
@@ -341,7 +338,7 @@ impl Goal for Attack {
 }
 
 /// `ShulkerPeekGoal`: look out for one to three seconds.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Peek {
     time: i32,
 }
@@ -378,6 +375,7 @@ fn enemy_in_front(m: &Mob, _cx: &Cx, e: &Ent) -> bool {
 }
 
 /// `ShulkerDefenseAttackGoal`: a shulker on a team shoots monsters.
+#[derive(Clone)]
 struct Defend(NearestAttackableTarget);
 
 impl Goal for Defend {
@@ -413,7 +411,7 @@ fn yaw_to(m: &Mob, at: [f64; 3]) -> Option<f32> {
     let out = [(at[0] - m.pos[0]) as f32, (at[1] - eye[1]) as f32, (at[2] - m.pos[2]) as f32];
     let dot = |a: [f32; 3]| a[0] * out[0] + a[1] * out[1] + a[2] * out[2];
     let (r, f) = (dot(right), dot(forward));
-    if r.abs() <= 1.0e-5 && f.abs() <= 1.0e-5 { None } else { Some((-r as f64).atan2(f as f64).to_degrees() as f32) }
+    if r.abs() <= 1.0e-5 && f.abs() <= 1.0e-5 { None } else { Some(super::super::angle_of(-r as f64, f as f64)) }
 }
 
 impl Behavior for Shulker {

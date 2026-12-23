@@ -42,7 +42,7 @@ impl Icon {
 
     pub fn from_nbt(c: &crate::nbt::Compound) -> Icon {
         let style = c.str("style").map(|s| if s.contains(':') { s.to_string() } else { format!("minecraft:{s}") }).filter(|s| s != DEFAULT_STYLE);
-        Icon { style, color: c.int("color").map(|v| v as i32 & 0xFFFFFF) }
+        Icon { style, color: c.int("color").map(|v| v as i32) }
     }
 
     pub fn to_nbt(&self) -> crate::nbt::Compound {
@@ -111,6 +111,9 @@ struct Rx {
 pub(in crate::game::sim) struct Waypoints {
     /// Icons set by `/waypoint` on mobs (players keep theirs in their save).
     pub mob_icons: HashMap<i32, Icon>,
+    /// Mobs whose icon `/waypoint modify` changed: they are tracked from then on, also those
+    /// that nobody sees for they transmit no farther than 0.
+    by_hand: Vec<i32>,
     /// Each level's connections (vanilla keeps a `ServerWaypointManager` per level).
     levels: HashMap<Dim, LevelWaypoints>,
 }
@@ -233,52 +236,7 @@ pub(in crate::game::sim) fn in_view(center: (i32, i32), view: i32, c: (i32, i32)
 fn azimuth(src: [f64; 3], rx: [f64; 3]) -> f32 {
     let (dx, dz) = (rx[0] - src[0], rx[2] - src[2]);
     // `Vec3.rotateClockwise90`: (x, y, z) -> (-z, y, x).
-    mth_atan2(dx, -dz) as f32
-}
-
-/// Vanilla `Mth.atan2` (a table and a correction term, not the exact function).
-fn mth_atan2(mut y: f64, mut x: f64) -> f64 {
-    let d2 = x * x + y * y;
-    if d2.is_nan() {
-        return f64::NAN;
-    }
-    let neg_y = y < 0.0;
-    if neg_y {
-        y = -y;
-    }
-    let neg_x = x < 0.0;
-    if neg_x {
-        x = -x;
-    }
-    let steep = y > x;
-    if steep {
-        std::mem::swap(&mut x, &mut y);
-    }
-    // `fastInvSqrt`.
-    let half = 0.5 * d2;
-    let r = f64::from_bits((6910469410427058090i64 - ((d2.to_bits() as i64) >> 1)) as u64);
-    let rinv = r * (1.5 - half * r * r);
-    x *= rinv;
-    y *= rinv;
-    let bias = f64::from_bits(4805340802404319232);
-    let yp = bias + y;
-    let index = (yp.to_bits() as i32).clamp(0, 256) as f64;
-    let phi = (index / 256.0).asin();
-    let c_phi = phi.cos();
-    let s_phi = yp - bias;
-    let sd = y * c_phi - x * s_phi;
-    let d = (6.0 + sd * sd) * sd * 0.166_666_666_666_666_66;
-    let mut theta = phi + d;
-    if steep {
-        theta = std::f64::consts::FRAC_PI_2 - theta;
-    }
-    if neg_x {
-        theta = std::f64::consts::PI - theta;
-    }
-    if neg_y {
-        theta = -theta;
-    }
-    theta
+    crate::game::mob::atan2(dx, -dz) as f32
 }
 
 impl LevelWaypoints {
@@ -535,7 +493,7 @@ impl Sim {
                 continue;
             }
             let range = m.attrs.get(mob_attr::WAYPOINT_TRANSMIT_RANGE);
-            if range > 0.0 {
+            if range > 0.0 || self.cmd.waypoints.by_hand.contains(&id) {
                 let icon = self.cmd.waypoints.mob_icons.get(&id).cloned().unwrap_or_default();
                 tx.push(Tx { id, uuid: m.uuid, pos: m.pos, spectator: false, range, icon: self.waypoint_icon(id, &icon) });
             }
@@ -636,7 +594,7 @@ impl Sim {
             }
             (Some("color"), Some("hex")) => {
                 let Some(Arg::HexColor(c)) = a.get("color") else { return Err(CmdError::key("command.unknown.argument")) };
-                icon.color = Some(*c as i32);
+                icon.color = Some((*c | 0xFF00_0000) as i32);
                 Text::tr("commands.waypoint.modify.color", vec![Text::plain(format!("{:06X}", c & 0xFFFFFF)).color(&format!("#{:06X}", c & 0xFFFFFF))])
             }
             (Some("color"), _) => {
@@ -679,6 +637,10 @@ impl Sim {
                 }
             }
             None => {
+                let mut by_hand = std::mem::take(&mut self.cmd.waypoints.by_hand);
+                by_hand.retain(|&m| m != id && self.ent_anywhere(m).is_some());
+                by_hand.push(id);
+                self.cmd.waypoints.by_hand = by_hand;
                 if icon.has_data() {
                     self.cmd.waypoints.mob_icons.insert(id, icon);
                 } else {
@@ -694,7 +656,8 @@ impl Sim {
     fn waypoint_list(&mut self, src: &Source) -> CResult<i32> {
         // The source's level (commands run in it).
         let dim = self.dim().key();
-        let (txs, _) = self.waypoint_sides();
+        let (mut txs, _) = self.waypoint_sides();
+        txs.sort_unstable_by_key(|t| t.id);
         if txs.is_empty() {
             self.ok(src, Text::tr("commands.waypoint.list.empty", vec![t(dim)]), false);
             return Ok(0);

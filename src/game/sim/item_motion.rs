@@ -189,7 +189,7 @@ impl Entity {
 
     /// `CollisionContext.of(entity)`: powder snow holds falling blocks, and stops for a moment
     /// whatever fell more than 2.5 blocks.
-    fn who(&self) -> Who<'static> {
+    pub(super) fn who(&self) -> Who<'static> {
         let snow = if matches!(self.body, Body::Falling(_)) { Snow::Rests } else { Snow::Sinks };
         Who { fallen: self.fall, snow, ..Who::thing_at(self.pos) }
     }
@@ -647,7 +647,7 @@ impl Sim {
     fn try_merge(&mut self, id: i32, other: i32, gone: &mut Vec<i32>) {
         let (Some(a), Some(b)) = (self.entities.get(&id), self.entities.get(&other)) else { return };
         let (Body::Item { stack: sa, .. }, Body::Item { stack: sb, .. }) = (&a.body, &b.body) else { return };
-        if a.owner() != b.owner() || sa.count as u32 + sb.count as u32 > sb.max_stack() as u32 || !sa.stacks_with(sb) {
+        if a.owner() != b.owner() || a.seen_by() != b.seen_by() || sa.count as u32 + sb.count as u32 > sb.max_stack() as u32 || !sa.stacks_with(sb) {
             return;
         }
         let (to, from) = if sb.count < sa.count { (id, other) } else { (other, id) };
@@ -963,7 +963,7 @@ impl Sim {
                 if let Some(kind) = crate::game::mob::portal::kind_of(sp) {
                     self.simple_in_portal(id, kind, p);
                 } else if Self::reacts_to_entities(s) {
-                    self.entity_inside_block(p, s, true);
+                    self.entity_inside_block(p, s, true, super::redstone::By::Entity(id));
                 } else if super::flora::is_big_dripleaf(s) {
                     if let Some(e) = self.entities.get(&id) {
                         self.dripleaf_stood_on(p, e.pos[1], e.on_ground);

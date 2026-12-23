@@ -10,7 +10,7 @@ use crate::game::collide::{self, Who};
 use crate::game::gameevent::GameEvent;
 use crate::game::mob::goals::water::swimmable_pos;
 use crate::game::mob::goals::{manhattan_find, pos};
-use crate::game::mob::{Action, Cx, Mob, combat, fluid, view};
+use crate::game::mob::{Action, Cx, Mob, fluid, view};
 use crate::world::worldgen::feature::survive::supports_frogspawn;
 
 use Status::{Absent, Present, Registered};
@@ -126,6 +126,7 @@ pub fn only_if(test: fn(&Mob) -> bool) -> Box<dyn Task> {
 // ----- frogs -----
 
 /// `IsInWaterSensor`.
+#[derive(Clone)]
 pub struct IsInWater;
 
 impl Sense for IsInWater {
@@ -218,7 +219,7 @@ pub fn try_lay_spawn() -> Box<dyn Task> {
                 cx.push(Action::SetBlock { pos: above, state: spawn });
                 let center = above.map(|c| c as f64 + 0.5);
                 cx.push(Action::GameEvent { event: GameEvent::BlockPlace, pos: center, by: Some(m.id), state: Some(spawn) });
-                combat::mob_sound(m, cx, "entity.frog.lay_spawn", "lay_spawn", 1.0, 1.0);
+                cx.push(Action::Sound { java: "entity.frog.lay_spawn", bedrock: "lay_spawn", pos: m.pos, volume: 1.0, pitch: 1.0, source: 4, mob: Some((m.ty, false)), block: 0 });
                 m.ai.mind.erase(Mem::IsPregnant);
                 return true;
             }

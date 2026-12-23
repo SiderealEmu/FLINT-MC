@@ -87,6 +87,7 @@ impl Sim {
         self.game_event(GameEvent::EntityPlace, at, GameCtx::by(id));
         let hung = self.add_mob(m);
         self.index_frame(hung);
+        self.used_stat(id, slot);
         if let Some(p) = self.players.get_mut(&id) {
             if !creative {
                 let mut s = p.inv.slots[slot].clone();
@@ -131,7 +132,7 @@ impl Sim {
             return false;
         }
         // BlockPlaceContext.getClickedPos
-        let pos = if registry().info(self.bs(clicked)).has(flag::REPLACEABLE) { clicked } else { rel(clicked, face) };
+        let pos = if place::gives_way(self.bs(clicked)) { clicked } else { rel(clicked, face) };
         let t = mob::types::get(mob::types_gen::id::ARMOR_STAND);
         let feet = [pos[0] as f64 + 0.5, pos[1] as f64, pos[2] as f64 + 0.5];
         let bb = Aabb::at(feet, t.width as f64, t.height as f64);
@@ -142,23 +143,14 @@ impl Sim {
         }
         // EntityType.create with `tryMoveDown` and `movedUp`: from one block up, down onto
         // whatever is within two blocks.
-        let mut boxes = Vec::new();
-        let search = Aabb { min: [pos[0] as f64, pos[1] as f64 - 1.0, pos[2] as f64], max: [pos[0] as f64 + 1.0, pos[1] as f64 + 1.0, pos[2] as f64 + 1.0] };
-        mob::view::block_boxes(&region, &search, &mut boxes);
-        let start = Aabb::at([feet[0], feet[1] + 1.0, feet[2]], t.width as f64, t.height as f64);
-        let mut down = -2.0f64;
-        for b in &boxes {
-            if b.max[0] > start.min[0] && b.min[0] < start.max[0] && b.max[2] > start.min[2] && b.min[2] < start.max[2] && b.max[1] <= start.min[1] {
-                down = down.max(b.max[1] - start.min[1]);
-            }
-        }
-        let at = [feet[0], feet[1] + 1.0 + down, feet[2]];
+        let at = [feet[0], physics::settled_y(&world, pos, t.width as f64, t.height as f64, true), feet[2]];
         let yaw = ((mob::wrap_degrees(look - 180.0) + 22.5) / 45.0).floor() * 45.0;
         let m = self.stand_from_item(&stack, at, yaw, SpawnReason::SpawnItemUse);
         let at = m.pos;
         self.add_mob(m);
         self.stand_placed_sound(at);
         self.game_event(GameEvent::EntityPlace, at, GameCtx::by(id));
+        self.used_stat(id, slot);
         if let Some(p) = self.players.get_mut(&id) {
             if !creative {
                 let mut s = p.inv.slots[slot].clone();
@@ -370,7 +362,7 @@ impl Sim {
             return false;
         }
         // BlockPlaceContext.getClickedPos
-        let pos = if registry().info(state).has(flag::REPLACEABLE) { clicked } else { rel(clicked, face) };
+        let pos = if place::gives_way(state) { clicked } else { rel(clicked, face) };
         let spot = [pos[0] as f64 + 0.5, at[1], pos[2] as f64 + 0.5];
         let bb = decor::cushion::box_at(spot);
         if !decor::cushion::can_be_placed_at(&region, &bb) {
@@ -398,6 +390,7 @@ impl Sim {
             self.cushion_sound_at(cushion, spot, "entity.cushion.place", 0.75, 0.8, 4);
         }
         self.game_event(GameEvent::EntityPlace, spot, GameCtx::by(id));
+        self.used_stat(id, slot);
         if let Some(p) = self.players.get_mut(&id) {
             if !creative {
                 let mut s = p.inv.slots[slot].clone();

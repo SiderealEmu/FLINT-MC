@@ -51,21 +51,23 @@ pub mod bindings {
 }
 
 pub use bindings::flint::plugin::types::{
-    Announcement, ArmourLook, ArmourPiece, ArmourSpec, Asked, BarColor, BarStyle, BlockCause, BlockDrop, BlockDrops, BlockGrowth, BlockHolds, BlockInfo,
-    BlockLook, BlockMaterial, BlockPos, BlockProperty, BlockShape, BlockTurn, BlockValue, Book, BossBar, BrewingInput, ButtonForm, ChatOutcome, ChunkBlocks,
-    ChunkChanges, ChunkPos, CommandSender, CommandSpec, ConfirmForm, Content, CookingInput, CookingStation, CustomBlock, CustomIcon, CustomItem, CustomMob,
-    CustomModel, CustomRecipe, CustomSound, DbRows, DbValue, Dimension, DimensionInfo, Direction, DropdownField, Edition, Effect, Enchanting, Enchantment,
-    Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormField, FormResponse, FormValue, GameMode, Hand, HeldKeys, HttpRequest,
-    HttpResponse, InputForm, ItemBehaviour, ItemMenu, ItemStack, LandAddition, LandPart, Location, LogLevel, LoginOutcome, LootChange, LootEdit, LootEntry,
-    LootPool, MapMarker, MenuClick, MenuItem, MobLook, MobShape, MobSounds, MobSpawn, ModelAxis, ModelPose, Ore, OreSpread, OreTarget, Outcome, PermissionSpec,
-    PlantSpec, Player, PlayerItems, PlayerTime, PluginClash, PluginInfo, PluginNeed, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, RecipeInput,
-    ScreenCorner, ScreenPicture, ServerInfo, ShapedInput, SignOutcome, SliderField, SmithingInput, SoundCategory, Structure, StructureBlock, StructureMotion,
-    TextField, Toast, ToggleField, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation, WorldFile, WorldFileMode, WornLook,
+    Announcement, ArmourLook, ArmourPiece, ArmourSpec, Asked, BarColor, BarStyle, BlockBox, BlockBoxesKind, BlockCause, BlockDrop, BlockDrops, BlockGrowth,
+    BlockHolds, BlockInfo, BlockLook, BlockMaterial, BlockPos, BlockProperty, BlockShape, BlockTurn, BlockValue, Book, BossBar, BrewingInput, ButtonForm,
+    ChatOutcome, ChunkBlocks, ChunkChanges, ChunkPos, CommandSender, CommandSpec, ConfirmForm, Content, CookingInput, CookingStation, CustomBlock, CustomIcon,
+    CustomItem, CustomMob, CustomModel, CustomRecipe, CustomSound, DbRows, DbValue, Dimension, DimensionInfo, Direction, DropdownField, Edition, Effect,
+    Enchanting, Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormField, FormResponse, FormValue, GameMode, Hand,
+    HeldKeys, HttpRequest, HttpResponse, InputForm, ItemBehaviour, ItemMenu, ItemStack, LandAddition, LandPart, Location, LogLevel, LoginOutcome, LootChange,
+    LootEdit, LootEntry, LootPool, MapMarker, MenuClick, MenuItem, MobLook, MobShape, MobSounds, MobSpawn, ModelAxis, ModelPose, Ore, OreSpread, OreTarget,
+    Outcome, PermissionSpec, PlantSpec, Player, PlayerItems, PlayerTime, PluginClash, PluginInfo, PluginNeed, PluginStanding, PluginState, ProjectileHit,
+    RayBlock, RayHit, RayStops, RayTarget, RecipeInput, ScreenCorner, ScreenPicture, ServerInfo, ShapedInput, ShieldSpec, SignOutcome, SliderField,
+    SmithingInput, SoundCategory, Structure, StructureBlock, StructureMotion, TextField, Toast, ToggleField, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn,
+    Vec3, Weather, Workstation, WorldFile, WorldFileMode, WornLook,
 };
 
 pub use bindings::flint::plugin::types::{
-    BlockClick, Click, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, FlatLayer, HeldPose, HeldSpec, HeldStage, ItemUse, MenuKeeping, MessagePart,
-    NameTag, NewWorld, Objective, OpenSlot, ScorePlace, ServerList, Shot, SlotUse, StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, Team,
+    BlockClick, Click, CreativeTab, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, FlatLayer, HeldPose, HeldSpec, HeldStage, ItemInfo, ItemUse,
+    LookSetting, MenuKeeping, MessagePart, NameTag, NewWorld, Objective, OpenSlot, PackEdition, PackFile, RecipeInfo, RecipePlace, Reply, ScorePlace,
+    ServerList, Shot, ShownBlock, SlotUse, SocketEnd, SocketEvent, SocketMessage, StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, Team,
     TeamSide, TeleportCause, TextColour, WorldGround,
 };
 
@@ -80,6 +82,13 @@ impl From<Outcome> for DamageOutcome {
     }
 }
 
+/// `Ok` is an answer, `Err` a refusal.
+impl From<Result<String, String>> for Reply {
+    fn from(r: Result<String, String>) -> Reply {
+        r.map_or_else(Reply::Refuse, Reply::Answer)
+    }
+}
+
 /// What a plugin can ask of the server.
 pub mod server {
     pub use crate::bindings::flint::plugin::server::*;
@@ -89,18 +98,19 @@ pub mod server {
 pub mod prelude {
     pub use crate::server;
     pub use crate::{
-        Announcement, ArmourLook, ArmourPiece, ArmourSpec, BarColor, BarStyle, BlockCause, BlockDrops, BlockHolds, BlockInfo, BlockLook, BlockMaterial,
-        BlockPos, BlockShape, BlockTurn, BlockValue, Book, BossBar, ChatOutcome, ChunkBlocks, ChunkPos, Command, CommandSender, Content, CookingStation,
-        CustomBlock, CustomIcon, CustomItem, CustomMob, CustomModel, CustomRecipe, CustomSound, DbRows, DbValue, Dimension, DimensionInfo, Direction, Edition,
-        Effect, Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormResponse, FormValue, GameMode, Hand, HttpRequest,
-        HttpResponse, ItemMenu, ItemStack, LandAddition, Location, LoginOutcome, LootChange, LootPool, MapMarker, MenuClick, MobShape, ModelAxis, ModelPose,
-        Outcome, Player, PlayerItems, PlayerTime, Plugin, PluginInfo, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, ScreenCorner, ScreenPicture,
-        SignOutcome, SoundCategory, StructureBlock, StructureMotion, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation,
-        WornLook,
+        Announcement, ArmourLook, ArmourPiece, ArmourSpec, BarColor, BarStyle, BlockBoxesKind, BlockCause, BlockDrops, BlockHolds, BlockInfo, BlockLook,
+        BlockMaterial, BlockPos, BlockShape, BlockTurn, BlockValue, Book, BossBar, ChatOutcome, ChunkBlocks, ChunkPos, Command, CommandSender, Content,
+        CookingStation, CustomBlock, CustomIcon, CustomItem, CustomMob, CustomModel, CustomRecipe, CustomSound, DbRows, DbValue, Dimension, DimensionInfo,
+        Direction, Edition, Effect, Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormResponse, FormValue, GameMode, Hand,
+        HttpRequest, HttpResponse, ItemMenu, ItemStack, LandAddition, Location, LoginOutcome, LootChange, LootPool, MapMarker, MenuClick, MobShape, ModelAxis,
+        ModelPose, Outcome, Player, PlayerItems, PlayerTime, Plugin, PluginInfo, PluginStanding, PluginState, ProjectileHit, RayBlock, RayHit, RayStops,
+        RayTarget, ScreenCorner, ScreenPicture, ShieldSpec, ShownBlock, SignOutcome, SocketEnd, SocketEvent, SocketMessage, SoundCategory, StructureBlock,
+        StructureMotion, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, WebSocket, Workstation, WornLook,
     };
     pub use crate::{
         BlockClick, Click, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, HeldPose, HeldSpec, ItemUse, MenuItem, MessagePart, NameTag, NewWorld,
-        Objective, ScorePlace, ServerList, Shot, StructureClick, StructureClicks, StructurePos, TagKind, Team, TeamSide, TeleportCause, TextColour,
+        Objective, PressedBy, Reply, ScorePlace, ServerList, Shot, StructureClick, StructureClicks, StructurePos, TagKind, Team, TeamSide, TeleportCause,
+        TextColour,
     };
     pub use crate::{block_property, db, http, permission, stash};
 }
@@ -239,6 +249,12 @@ pub trait Plugin: 'static {
     fn on_block_hit(&mut self, player: Player, pos: BlockPos, block: String, face: Direction) -> Outcome {
         Outcome::Unhandled
     }
+    /// A player clicked on a block that only they are shown ([`Player::show_block`]): to hit or
+    /// dig it (`attack`), or with the button that uses things. `block` is what they see there.
+    /// Nothing else comes of the click.
+    fn on_shown_block_click(&mut self, player: Player, pos: BlockPos, block: String, attack: bool) -> Outcome {
+        Outcome::Unhandled
+    }
     /// A player started or stopped sneaking.
     fn on_toggle_sneak(&mut self, player: Player, sneaking: bool) -> Outcome {
         Outcome::Unhandled
@@ -286,6 +302,12 @@ pub trait Plugin: 'static {
     fn on_teleport(&mut self, player: Player, to: Location, cause: TeleportCause) -> Outcome {
         Outcome::Unhandled
     }
+    /// A player swung their arm at nothing: no block, no entity and no moving structure was in
+    /// reach. `item` is what they hold. For wands and tools that work at a distance
+    /// ([`Player::looking_at`] finds what they look at).
+    fn on_swing(&mut self, player: Player, item: Option<ItemStack>) -> Outcome {
+        Outcome::Unhandled
+    }
     /// A player turned to another slot of their hotbar (0 to 8).
     fn on_hold_slot(&mut self, player: Player, slot: u32, was: u32) -> Outcome {
         Outcome::Unhandled
@@ -304,6 +326,12 @@ pub trait Plugin: 'static {
     }
     /// A player enchanted an item at an enchanting table for `levels` levels.
     fn on_enchant(&mut self, player: Player, item: ItemStack, levels: u32) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A machine made something: a furnace, a smoker, a blast furnace or a campfire cooked, a
+    /// brewing stand brewed, a crafter crafted. `used` is what it took for that, without the
+    /// fuel, and `made` what came of it.
+    fn on_make(&mut self, pos: BlockPos, block: String, used: Vec<ItemStack>, made: Vec<ItemStack>) -> Outcome {
         Outcome::Unhandled
     }
     /// A player bought something from a villager or a wandering trader.
@@ -336,6 +364,12 @@ pub trait Plugin: 'static {
     /// and effects; [`DamageOutcome::Change`] hurts them that much instead.
     fn on_damage(&mut self, player: Player, amount: f32, cause: String, attacker: Option<i32>) -> DamageOutcome {
         DamageOutcome::Unhandled
+    }
+    /// A player's raised shield (vanilla's or a plugin's own) is about to stop `amount` of
+    /// damage; [`Plugin::on_damage`] came before. Cancel, and the hit goes past the shield,
+    /// which takes no harm.
+    fn on_shield_block(&mut self, player: Player, shield: ItemStack, amount: f32, cause: String, attacker: Option<i32>) -> Outcome {
+        Outcome::Unhandled
     }
     /// A player reels in a catch (`at`: where the bobber floats). Cancel for an empty hook,
     /// or put something else on it.
@@ -402,6 +436,12 @@ pub trait Plugin: 'static {
     fn on_explode(&mut self, at: Location, power: f32, source: Option<Entity>) -> ExplodeOutcome {
         ExplodeOutcome::Unhandled
     }
+    /// Somebody is about to press a pressure plate, vanilla's or a plugin's own (a player comes as
+    /// a `minecraft:player` entity with their player id). Cancellable: it stays up, and asks
+    /// about the same one again after a second.
+    fn on_plate_press(&mut self, pos: BlockPos, block: String, by: Entity) -> Outcome {
+        Outcome::Unhandled
+    }
     /// The weather is about to turn (cancellable).
     fn on_weather_change(&mut self, weather: Weather) -> Outcome {
         Outcome::Unhandled
@@ -466,6 +506,12 @@ pub trait Plugin: 'static {
     fn on_message(&mut self, from: String, topic: String, payload: String) -> Outcome {
         Outcome::Unhandled
     }
+    /// Another plugin asks this one something with [`server::ask`] and waits for the answer:
+    /// `Ok("25".into()).into()`, `Err("too poor".into()).into()`, or [`Reply::Pass`] when it is
+    /// not a question for this plugin.
+    fn on_ask(&mut self, from: String, question: String, details: String) -> Reply {
+        Reply::Unhandled
+    }
     /// A player answered a form this plugin showed them: `form` is the number
     /// [`Player::show_form`] returned.
     fn on_form_response(&mut self, player: Player, form: u32, response: FormResponse) -> Outcome {
@@ -496,6 +542,11 @@ pub trait Plugin: 'static {
     /// `send` returned. An answer with an error status (404, 500) is still `Ok`; `Err`
     /// says why there is no answer at all.
     fn on_http_response(&mut self, request: u32, response: Result<HttpResponse, String>) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// News from a [`WebSocket`] this plugin opened: it is open, a message came, or it is over
+    /// (also if it never came about). One that broke off is not opened again by itself.
+    fn on_socket(&mut self, socket: WebSocket, event: SocketEvent) -> Outcome {
         Outcome::Unhandled
     }
 }
@@ -1047,6 +1098,17 @@ impl Player {
     pub fn flight(&self) -> Flight {
         server::get_flight(self.id).unwrap_or(Flight { allowed: false, flying: false, speed: 1.0 })
     }
+    /// Hold them where they stand (`true`), or let them go again. Their walking keys and the
+    /// jump key do nothing meanwhile, but [`server::held_keys`] still tells which they hold: for
+    /// working a control, watching a scene, waiting for a start.
+    pub fn hold_still(&self, still: bool) {
+        server::hold_still(self.id, still)
+    }
+    /// Have them break a block as if they had just dug it with what they hold: see
+    /// [`server::break_block_as`].
+    pub fn break_block(&self, pos: BlockPos) -> Result<(), String> {
+        server::break_block_as(self.id, pos)
+    }
     /// Take them out of the sight of everyone without a permission (none: of everybody).
     pub fn hide(&self, seen_by: Option<&str>) {
         server::hide_player(self.id, seen_by)
@@ -1056,6 +1118,21 @@ impl Player {
     }
     pub fn can_see(&self, other: &Player) -> bool {
         server::can_see(self.id, other.id)
+    }
+    /// Show them, and nobody else, another block than the one at `pos` (none: the real one
+    /// again). Nothing in the world changes. A click on it comes as
+    /// [`Plugin::on_shown_block_click`].
+    pub fn show_block(&self, pos: BlockPos, block: Option<&str>) -> Result<(), String> {
+        server::show_blocks(self.id, &[ShownBlock { pos, block: block.map(Into::into) }])
+    }
+    /// The same block at many places at once.
+    pub fn show_blocks(&self, places: impl IntoIterator<Item = BlockPos>, block: Option<&str>) -> Result<(), String> {
+        let list: Vec<ShownBlock> = places.into_iter().map(|pos| ShownBlock { pos, block: block.map(Into::into) }).collect();
+        server::show_blocks(self.id, &list)
+    }
+    /// They see every block as it is again.
+    pub fn show_real_blocks(&self) {
+        server::show_real_blocks(self.id)
     }
     /// Milliseconds a message takes to them and back.
     pub fn ping(&self) -> Option<u32> {
@@ -1146,6 +1223,11 @@ impl Player {
     pub fn eyes(&self) -> Location {
         server::eye_location(self.id).unwrap_or(Location { y: self.location.y + 1.62, ..self.location })
     }
+    /// Who gets the credit if they die now: the player who hurt them in the last five seconds, or
+    /// else the mob that did. In [`Plugin::on_death`] that is the killer.
+    pub fn killer(&self) -> Option<i32> {
+        server::killer(self.id)
+    }
     /// What they look at, up to `range` blocks away (a player reaches 4.5): a block or an
     /// entity, whichever is nearer.
     pub fn looking_at(&self, range: f64) -> Option<RayHit> {
@@ -1194,6 +1276,16 @@ impl Entity {
     pub fn teleport(&self, to: Location) {
         server::teleport(self.id, to)
     }
+    /// Let only these players see it, by their UUIDs: for everybody else it is not on the
+    /// screen. Say so in the same call that spawns it and nobody else sees it at all.
+    pub fn show_only_to<S: ToString>(&self, uuids: &[S]) -> Result<(), String> {
+        let uuids: Vec<String> = uuids.iter().map(|u| u.to_string()).collect();
+        server::set_seen_by(self.id, Some(&uuids))
+    }
+    /// Everybody sees it.
+    pub fn show_to_all(&self) -> Result<(), String> {
+        server::set_seen_by(self.id, None)
+    }
     /// Shoot or throw something from its eyes ([`Shot::new`]). Returns what flies, by its
     /// entity id: `server::set_data(DataHolder::Entity(id), ..)` marks it for
     /// [`Plugin::on_projectile_hit`].
@@ -1233,7 +1325,7 @@ impl Entity {
 
 impl Content {
     /// Nothing yet: add to it with `item`, `block`, `icon`, `recipe`, `loot`, `model`, `land`,
-    /// `world_file`, `sound` and `mob`.
+    /// `world_file`, `sound`, `mob`, `java_file`, `bedrock_file` and `look`.
     pub fn new() -> Content {
         Content {
             items: Vec::new(),
@@ -1247,7 +1339,26 @@ impl Content {
             world_files: Vec::new(),
             sounds: Vec::new(),
             mobs: Vec::new(),
+            pack_files: Vec::new(),
+            look: Vec::new(),
         }
+    }
+    /// A file in the resource pack of Java players, by its path below `assets/`
+    /// (`minecraft/textures/block/stone.png`).
+    pub fn java_file(mut self, path: &str, contents: impl Into<Vec<u8>>) -> Content {
+        self.pack_files.push(PackFile { edition: PackEdition::Java, path: path.into(), contents: contents.into() });
+        self
+    }
+    /// A file in the resource pack of Bedrock players, by its path there
+    /// (`textures/blocks/stone.png`).
+    pub fn bedrock_file(mut self, path: &str, contents: impl Into<Vec<u8>>) -> Content {
+        self.pack_files.push(PackFile { edition: PackEdition::Bedrock, path: path.into(), contents: contents.into() });
+        self
+    }
+    /// Something about how the world looks, for Java players with the companion mod.
+    pub fn look(mut self, name: &str, value: impl std::fmt::Display) -> Content {
+        self.look.push(LookSetting { name: name.into(), value: value.to_string() });
+        self
     }
     /// A data pack file, by its path below `data/` (`gems/worldgen/biome/cave.json`). It
     /// takes the place of the game's own file there, if there is one.
@@ -1670,6 +1781,17 @@ pub fn block_property<'a>(block: &'a str, name: &str) -> Option<&'a str> {
     states.split(',').find_map(|s| s.split_once('=').filter(|(k, _)| *k == name)).map(|(_, v)| v)
 }
 
+/// What presses a pressure plate of a plugin's own ([`CustomBlock::pressure_plate`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PressedBy {
+    /// Everything that gets onto it, dropped items and arrows too, as one of wood.
+    Anything,
+    /// Players and mobs, as one of stone.
+    Mobs,
+    /// Everything, and the more there is on it the stronger its signal, as one of gold.
+    Weight,
+}
+
 impl CustomBlock {
     /// A block of this plugin's own: its name within the plugin (`ruby_block` makes
     /// `<plugin id>:ruby_block`, the id of the block and of the item that places it),
@@ -1754,6 +1876,62 @@ impl CustomBlock {
         CustomBlock { waterlogs: true, top: Some(edge.to_vec()), ..CustomBlock::swinging(name, display_name, texture, BlockShape::Pane) }
             .material(BlockMaterial::Stone)
             .hardness(0.3)
+    }
+    /// A sheet on the ground, a sixteenth of a block high, that nobody bumps into: a pad, a cloth,
+    /// a carpet. It lies on anything but air and drops when that goes. It starts out like wool, and
+    /// can have a model, turns and properties like any other block.
+    ///
+    /// Java players can see 76 looks of sheets, plates and rails, all plugins of a server together:
+    /// a sheet takes one for each way it turns and each value of its properties, a plate two, a
+    /// plain rail ten and any other rail twelve. The server's log says when there is no room left.
+    pub fn thin(name: &str, display_name: &str, texture: &[u8]) -> CustomBlock {
+        CustomBlock { shape: BlockShape::Thin, look: BlockLook::SeeThrough, ..CustomBlock::new(name, display_name, texture) }
+            .material(BlockMaterial::Wool)
+            .hardness(0.1)
+    }
+    /// A pressure plate of this plugin's own, which works as one of vanilla's does. Its picture
+    /// covers it (the outer pixels are its sides); [`CustomBlock::pressed`] gives it another one
+    /// while it is pressed. [`Plugin::on_plate_press`] tells of who gets onto it.
+    ///
+    /// ```ignore
+    /// CustomBlock::pressure_plate("ruby_plate", "Ruby Plate", bricks, PressedBy::Mobs).pressed(glowing)
+    /// ```
+    pub fn pressure_plate(name: &str, display_name: &str, texture: &[u8], by: PressedBy) -> CustomBlock {
+        let (shape, material) = match by {
+            PressedBy::Anything => (BlockShape::Plate, BlockMaterial::Wood),
+            PressedBy::Mobs => (BlockShape::MobPlate, BlockMaterial::Stone),
+            PressedBy::Weight => (BlockShape::CountingPlate, BlockMaterial::Metal),
+        };
+        CustomBlock::swinging(name, display_name, texture, shape).material(material).hardness(0.5)
+    }
+    /// The picture of a pressure plate while it is pressed.
+    pub fn pressed(self, texture: &[u8]) -> CustomBlock {
+        self.top(texture)
+    }
+    /// A rail of this plugin's own, which joins vanilla's and carries carts as they do. The
+    /// pictures are seen from above with the north at the top: one that runs from the north to the
+    /// south, and one that goes round the corner from the south to the east.
+    pub fn rail(name: &str, display_name: &str, straight: &[u8], corner: &[u8]) -> CustomBlock {
+        CustomBlock::on_rails(name, display_name, straight, corner, BlockShape::Rail)
+    }
+    /// A rail that speeds carts up while it has redstone power and stops them while it has none.
+    /// It has a picture without power and one with it, and hands its power on to others of its
+    /// own kind only.
+    pub fn powered_rail(name: &str, display_name: &str, off: &[u8], on: &[u8]) -> CustomBlock {
+        CustomBlock::on_rails(name, display_name, off, on, BlockShape::PoweredRail)
+    }
+    /// A rail that sets carts off while it has power, as vanilla's activator rail does.
+    pub fn activator_rail(name: &str, display_name: &str, off: &[u8], on: &[u8]) -> CustomBlock {
+        CustomBlock::on_rails(name, display_name, off, on, BlockShape::ActivatorRail)
+    }
+    /// A rail that gives off redstone while a cart is on it, as vanilla's detector rail does.
+    pub fn detector_rail(name: &str, display_name: &str, off: &[u8], on: &[u8]) -> CustomBlock {
+        CustomBlock::on_rails(name, display_name, off, on, BlockShape::DetectorRail)
+    }
+    fn on_rails(name: &str, display_name: &str, texture: &[u8], other: &[u8], shape: BlockShape) -> CustomBlock {
+        CustomBlock { waterlogs: true, top: Some(other.to_vec()), ..CustomBlock::swinging(name, display_name, texture, shape) }
+            .material(BlockMaterial::Metal)
+            .hardness(0.7)
     }
     /// A door of this plugin's own, which is placed, opened by hand and by redstone, and used by
     /// villagers as vanilla's are. It wants a picture for its lower half and one for its upper,
@@ -2329,6 +2507,12 @@ impl CustomItem {
         self.behaviour = ItemBehaviour::Armour(armour);
         self
     }
+    /// A shield: `.shield(ShieldSpec::new(include_bytes!("ruby_shield_worn.png")))` is raised
+    /// and stops hits as vanilla's does, with a picture of its own on the arm. It stacks to 1.
+    pub fn shield(mut self, shield: ShieldSpec) -> CustomItem {
+        self.behaviour = ItemBehaviour::Shield(shield);
+        self
+    }
     /// An item held in use until the player lets go, which [`Plugin::on_item_release`] hears:
     /// `.held(HeldSpec::bow())`.
     pub fn held(mut self, held: HeldSpec) -> CustomItem {
@@ -2465,6 +2649,40 @@ impl ArmourSpec {
     /// still burns in daylight.
     pub fn no_shade(mut self) -> ArmourSpec {
         self.shades = false;
+        self
+    }
+}
+
+impl ShieldSpec {
+    /// A shield that works as vanilla's does. `texture` is the picture on the arm, a PNG laid
+    /// out as the game's `textures/entity/shield/shield_base_nopattern.png` (64x64, or 2, 4 or
+    /// 8 times as large).
+    pub fn new(texture: &[u8]) -> ShieldSpec {
+        ShieldSpec { texture: texture.to_vec(), durability: None, delay: 5, arc: 180, stops: 1.0, disabled: 100 }
+    }
+    /// How much it takes before it breaks (1 to 65535; vanilla: 336).
+    pub fn durability(mut self, hits: u16) -> ShieldSpec {
+        self.durability = Some(hits);
+        self
+    }
+    /// Ticks from raising it until it stops anything (vanilla: 5).
+    pub fn delay(mut self, ticks: u16) -> ShieldSpec {
+        self.delay = ticks;
+        self
+    }
+    /// How wide it covers its holder, in degrees (vanilla: 180, all that comes from ahead).
+    pub fn arc(mut self, degrees: u16) -> ShieldSpec {
+        self.arc = degrees;
+        self
+    }
+    /// How much of the damage it stops (vanilla: 1.0, all of it).
+    pub fn stops(mut self, share: f32) -> ShieldSpec {
+        self.stops = share;
+        self
+    }
+    /// How many ticks an axe's hit puts it out of use (vanilla: 100; 0: never).
+    pub fn disabled_for(mut self, ticks: u16) -> ShieldSpec {
+        self.disabled = ticks;
         self
     }
 }
@@ -3258,6 +3476,49 @@ pub mod permission {
     }
 }
 
+/// A web socket: a line to a service that stays open and carries messages both ways, such as
+/// the gateway a chat bot listens to. It may go where the plugin's web requests may go
+/// ([`http`]). What comes from it is told to [`Plugin::on_socket`].
+///
+/// ```ignore
+/// fn on_enable(&mut self) {
+///     self.line = WebSocket::open("wss://chat.example.org/room").ok();
+/// }
+/// fn on_socket(&mut self, socket: WebSocket, event: SocketEvent) -> Outcome {
+///     match event {
+///         SocketEvent::Open => { let _ = socket.send("hello"); }
+///         SocketEvent::Message(SocketMessage::Text(line)) => server::broadcast(&line),
+///         SocketEvent::Message(SocketMessage::Data(_)) => {}
+///         SocketEvent::Closed(end) => { /* open it again in a while: `server::schedule` */ }
+///     }
+///     Outcome::Allow
+/// }
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct WebSocket(pub u32);
+
+impl WebSocket {
+    /// Start connecting to a `wss://` or `ws://` address.
+    pub fn open(url: &str) -> Result<WebSocket, String> {
+        WebSocket::open_with(url, &[])
+    }
+    /// The same, with headers of your own (`Authorization`) sent along.
+    pub fn open_with(url: &str, headers: &[(String, String)]) -> Result<WebSocket, String> {
+        server::socket_open(url, headers).map(WebSocket)
+    }
+    /// Send text.
+    pub fn send(&self, text: &str) -> Result<(), String> {
+        server::socket_send(self.0, &SocketMessage::Text(text.to_string()))
+    }
+    pub fn send_data(&self, data: Vec<u8>) -> Result<(), String> {
+        server::socket_send(self.0, &SocketMessage::Data(data))
+    }
+    /// Say goodbye (a normal end) once what was sent is out.
+    pub fn close(&self) {
+        let _ = server::socket_close(self.0, 1000, "");
+    }
+}
+
 impl HttpRequest {
     pub fn new(method: &str, url: &str) -> HttpRequest {
         HttpRequest { method: method.to_string(), url: url.to_string(), headers: Vec::new(), body: None, timeout_ms: None }
@@ -3478,6 +3739,9 @@ pub mod rt {
         fn on_damage(player: Player, amount: f32, cause: String, attacker: Option<i32>) -> DamageOutcome {
             with(DamageOutcome::Unhandled, |p| p.on_damage(player, amount, cause, attacker))
         }
+        fn on_shield_block(player: Player, shield: ItemStack, amount: f32, cause: String, attacker: Option<i32>) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_shield_block(player, shield, amount, cause, attacker))
+        }
         fn on_death(player: Player, message: String) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_death(player, message))
         }
@@ -3495,6 +3759,9 @@ pub mod rt {
         }
         fn on_block_hit(player: Player, pos: BlockPos, block: String, face: Direction) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_block_hit(player, pos, block, face))
+        }
+        fn on_shown_block_click(player: Player, pos: BlockPos, block: String, attack: bool) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_shown_block_click(player, pos, block, attack))
         }
         fn on_toggle_sneak(player: Player, sneaking: bool) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_toggle_sneak(player, sneaking))
@@ -3589,6 +3856,9 @@ pub mod rt {
         fn on_teleport(player: Player, to: Location, cause: TeleportCause) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_teleport(player, to, cause))
         }
+        fn on_swing(player: Player, item: Option<ItemStack>) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_swing(player, item))
+        }
         fn on_hold_slot(player: Player, slot: u32, was: u32) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_hold_slot(player, slot, was))
         }
@@ -3603,6 +3873,9 @@ pub mod rt {
         }
         fn on_enchant(player: Player, item: ItemStack, levels: u32) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_enchant(player, item, levels))
+        }
+        fn on_make(pos: BlockPos, block: String, used: Vec<ItemStack>, made: Vec<ItemStack>) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_make(pos, block, used, made))
         }
         fn on_trade(player: Player, trader: Entity, item: ItemStack) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_trade(player, trader, item))
@@ -3631,11 +3904,17 @@ pub mod rt {
         fn on_target(mob: Entity, target: Entity) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_target(mob, target))
         }
+        fn on_plate_press(pos: BlockPos, block: String, by: Entity) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_plate_press(pos, block, by))
+        }
         fn on_weather_change(weather: Weather) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_weather_change(weather))
         }
         fn on_message(from: String, topic: String, payload: String) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_message(from, topic, payload))
+        }
+        fn on_ask(from: String, question: String, details: String) -> Reply {
+            with(Reply::Unhandled, |p| p.on_ask(from, question, details))
         }
         fn on_form_response(player: Player, form: u32, response: FormResponse) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_form_response(player, form, response))
@@ -3654,6 +3933,9 @@ pub mod rt {
         }
         fn on_http_response(request: u32, response: Result<HttpResponse, String>) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_http_response(request, response))
+        }
+        fn on_socket(socket: u32, event: SocketEvent) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_socket(WebSocket(socket), event))
         }
     }
 }

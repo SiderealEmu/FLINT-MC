@@ -5,6 +5,7 @@
 //! cubes of half its size. Tiny slimes do no harm; magma cubes always do (2 more), hop four
 //! times less often but higher, leap out of lava and wear size × 3 armour.
 
+use crate::game::mob::scene::Kinds;
 use super::super::convert;
 use super::super::difficulty;
 use super::super::goal::{Goal, adjusted, flag, reduced};
@@ -189,7 +190,7 @@ impl Cube {
     }
     /// `dealDamage`: a touch hurts if the cube can reach and see its victim.
     fn deal_damage(&self, m: &mut Mob, cx: &mut Cx, t: &Ent) {
-        if !m.alive() || !cx.scene.teams.may_harm(&t.team, &m.team) || !within_melee_range(m, t) || !line_of_sight(m, cx, t) {
+        if !m.alive() || !cx.scene.teams().may_harm(&t.team, &m.team) || !within_melee_range(m, t) || !line_of_sight(m, cx, t) {
             return;
         }
         let amount = self.attack_damage(m);
@@ -227,6 +228,7 @@ fn level_with(m: &Mob, _cx: &Cx, e: &Ent) -> bool {
 
 /// `CubeMobAttackGoal`: face the target and hop at it, faster when the hops can hurt; it
 /// tires after 300 ticks.
+#[derive(Clone)]
 struct CubeAttack {
     tired: i32,
 }
@@ -262,6 +264,7 @@ impl Goal for CubeAttack {
 }
 
 /// `CubeMobFloatGoal`: hop up out of water and lava.
+#[derive(Clone)]
 pub(super) struct CubeFloat;
 
 impl Goal for CubeFloat {
@@ -284,6 +287,7 @@ impl Goal for CubeFloat {
 }
 
 /// `CubeMobKeepOnJumpingGoal`.
+#[derive(Clone)]
 pub(super) struct KeepOnJumping;
 
 impl Goal for KeepOnJumping {
@@ -300,7 +304,7 @@ impl Goal for KeepOnJumping {
 }
 
 /// `CubeMobRandomDirectionGoal`: without a target, pick a new heading now and then.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct RandomDirection {
     chosen: f32,
     next: i32,
@@ -342,7 +346,7 @@ impl Behavior for Cube {
         m.ai.goals.add(4, RandomDirection::default());
         m.ai.goals.add(5, KeepOnJumping);
         m.ai.targets.add(1, NearestAttackableTarget::players(true).selector(level_with));
-        m.ai.targets.add(3, NearestAttackableTarget::of(iron_golem, true));
+        m.ai.targets.add(3, NearestAttackableTarget::of(iron_golem, true).only(Kinds::One(ty::IRON_GOLEM)));
     }
     fn finalize_spawn(&self, m: &mut Mob, cx: &mut Cx, group: &mut Group) {
         if !group.started {

@@ -6,10 +6,11 @@ use super::signed;
 use crate::config::Config;
 use crate::data::java_blocks::shown;
 use crate::data::{self, generated as ids};
+use crate::game::command_out::{CmdEvent, TeamInfo};
 use crate::game::{DamageKind, DebugOf, Dig, Edition, EntityKind, EntitySnapshot, Event, EventRx, GameHandle, PlayerSnapshot, Pos, ToGame, inventory};
 use crate::net::buf::{Put, Reader};
 use crate::plugin::content;
-use crate::world::ChunkPos;
+use crate::world::{ChunkPos, view::View};
 use crate::world::dim::Dim;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::{HashMap, HashSet};
@@ -21,6 +22,9 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::mpsc;
 use uuid::Uuid;
+
+/// The team of what must not shove the client's player (`Event::ShoveNobody`).
+const STILL: &str = "flint.still";
 
 mod blockfx;
 mod bossbars;
@@ -149,6 +153,8 @@ enum CfgTask {
     ResourcePack,
     /// The pack Flint builds from what plugins add (`plugin::content`).
     PluginPack,
+    /// The pack with Bedrock's look (`looks`).
+    LookPack,
 }
 
 impl Shared {
@@ -308,7 +314,8 @@ impl Conn {
 pub async fn handle(sock: TcpStream, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle, shared: Arc<Shared>) -> io::Result<()> {
     // Plugin items come with a resource pack, which Java clients fetch over HTTP: Flint
     // serves it on this same port, so a download can arrive here instead of the game.
-    if content::get().is_some() && super::http::is_request(&sock).await {
+    // So does the look of the other edition (`looks`).
+    if (content::get().is_some() || crate::looks::java_pack().is_some()) && super::http::is_request(&sock).await {
         return super::http::serve(sock).await;
     }
     let local = sock.local_addr().ok();
@@ -480,6 +487,11 @@ fn plugin_pack_url(cfg: &Config, at: &Dialled, sha1: &str) -> String {
     if !cfg.plugins.java_pack_url.is_empty() {
         return cfg.plugins.java_pack_url.clone();
     }
+    own_pack_url(at, sha1)
+}
+
+/// A pack's address on this server's own port.
+fn own_pack_url(at: &Dialled, sha1: &str) -> String {
     super::http::pack_url(&at.host, at.port, sha1)
         .or_else(|| at.local.and_then(|a| super::http::pack_url(&a.ip().to_string(), a.port(), sha1)))
         .unwrap_or_default()
@@ -609,6 +621,10 @@ async fn login(
     if let Some(table) = plugin_blocks::companion_table() {
         c.send(cb::CFG_CUSTOM_PAYLOAD, |b| b.bytes(&table));
     }
+    // How plugins want the world to look, for the same mod.
+    if let Some(look) = crate::plugin::content::get().and_then(|c| c.look_payload()) {
+        c.send(cb::CFG_CUSTOM_PAYLOAD, |b| b.bytes(&look));
+    }
     if let Some(link) = &shared.bug_report_link {
         // One known link: Either.left(BUG_REPORT = 0), then the address.
         c.send(cb::CFG_SERVER_LINKS, |b| {
@@ -647,6 +663,7 @@ async fn login(
     // "Allow Server Listings" (vanilla's default before the client says: no).
     let mut allows_listing = false;
     let mut worn = (0, false);
+    let mut text_filter = false;
     let mut locale = String::from("en_us");
     // The plugin block table version the companion mod read (0: no mod).
     let mut companion = 0;
@@ -657,6 +674,10 @@ async fn login(
     let mut tasks: std::collections::VecDeque<CfgTask> = std::collections::VecDeque::new();
     if !shared.code_of_conduct.is_empty() {
         tasks.push_back(CfgTask::CodeOfConduct);
+    }
+    // Bedrock's look comes first: what the server's own pack draws goes over it.
+    if crate::looks::java_pack().is_some() {
+        tasks.push_back(CfgTask::LookPack);
     }
     if shared.resource_pack.is_some() {
         tasks.push_back(CfgTask::ResourcePack);
@@ -712,10 +733,15 @@ async fn login(
                 let mut r = Reader::new(&data);
                 let pack = Uuid::from_u64_pair(r.i64_be()? as u64, r.i64_be()? as u64);
                 let action = r.var()?;
-                // Which pack the answer is about: the one built from plugin items, or the
-                // server's own.
+                // Which pack the answer is about: the one built from plugin items, Bedrock's look
+                // or the server's own.
                 let plugins = content::get().is_some_and(|c| c.java.id == pack);
-                let required = if plugins { cfg.plugins.require_pack } else { shared.resource_pack.as_ref().is_some_and(|p| p.required) };
+                let look = crate::looks::java_pack().is_some_and(|p| p.id == pack);
+                let (awaited, required) = match (plugins, look) {
+                    (true, _) => (CfgTask::PluginPack, cfg.plugins.require_pack),
+                    (_, true) => (CfgTask::LookPack, cfg.looks.require_pack),
+                    _ => (CfgTask::ResourcePack, shared.resource_pack.as_ref().is_some_and(|p| p.required)),
+                };
                 // 1 = declined; 3 accepted and 4 downloaded are steps on the way.
                 if action == 1 && required {
                     log::info!("Disconnecting {name} due to resource pack {pack} rejection");
@@ -725,10 +751,10 @@ async fn login(
                     c.flush().await?;
                     return Ok(());
                 }
-                let awaited = if plugins { CfgTask::PluginPack } else { CfgTask::ResourcePack };
                 if current == Some(awaited) && action != 3 && action != 4 {
-                    if plugins && action != 0 {
-                        log::debug!("{name} ({peer}) plays without the plugin resource pack (answer {action})");
+                    if (plugins || look) && action != 0 {
+                        let which = if plugins { "the plugin resource pack" } else { "the pack with Bedrock's look" };
+                        log::debug!("{name} ({peer}) plays without {which} (answer {action})");
                     }
                     next_task = true;
                 }
@@ -738,8 +764,8 @@ async fn login(
             sb::CFG_CLIENT_INFORMATION => {
                 let mut r = Reader::new(&data);
                 locale = r.str(16)?.to_lowercase();
-                if let Ok((v, allows, part, chat, skin)) = tune::client_information(&mut r) {
-                    worn = skin;
+                if let Ok((v, allows, part, chat, skin, filter)) = tune::client_information(&mut r) {
+                    (worn, text_filter) = (skin, filter);
                     asked = Some(v);
                     sim_view = v.clamp(2, cfg.real_view() as i32);
                     allows_listing = allows;
@@ -793,6 +819,19 @@ async fn login(
                     }
                     None => c.send(cb::CFG_FINISH, |_| {}),
                 },
+                Some(CfgTask::LookPack) => {
+                    let p = crate::looks::java_pack().unwrap();
+                    let url = own_pack_url(&dialled, &p.sha1);
+                    let required = cfg.looks.require_pack;
+                    c.send(cb::CFG_RESOURCE_PACK_PUSH, |b| {
+                        b.uuid(&p.id);
+                        b.str(&url);
+                        b.str(&p.sha1);
+                        b.bool(required);
+                        b.bool(true); // with a line for the question
+                        b.text_nbt("This server plays by Bedrock Edition's rules. The pack gives your game Bedrock's look.");
+                    });
+                }
                 None => c.send(cb::CFG_FINISH, |_| {}),
             }
             c.flush().await?;
@@ -827,6 +866,7 @@ async fn login(
     let mut p = Play::new(c, &cfg, &game, &join, name.into(), uuid, properties, view, tune, sim_view, allows_listing);
     p.chat_mode = chat_mode;
     p.skin = worn;
+    p.set_text_filter(text_filter);
     p.companion = companion;
     p.set_has_pack(has_pack);
     drop(logging_in);
@@ -876,6 +916,8 @@ pub struct Record {
     debug: u16,
     chat_mode: u8,
     chat_index: i32,
+    /// Whether the player has text filtering on.
+    text_filter: bool,
     /// Signed chat: the player's key and where client and server are in step.
     chat: signed::Record,
     dim: String,
@@ -1026,6 +1068,7 @@ async fn resume(mut c: Conn, rec: Record, mut resume_game: crate::game::Resume, 
     // The client counts chat messages: the count goes on where the old process stopped.
     (p.chat_mode, p.chat_index) = (rec.chat_mode, rec.chat_index);
     p.skin = rec.skin;
+    p.set_text_filter(rec.text_filter);
     p.debug = rec.debug;
     // Its login packet said whether chat is secure, so that stays as it is.
     *p.chat = signed::State::restore(&rec.chat);
@@ -1117,6 +1160,8 @@ struct Play {
     /// The chunks of `loaded` that were sent as seen from afar (surface chunks, mostly): the
     /// real chunk follows when the player comes near.
     far_sent: HashSet<ChunkPos>,
+    /// The blocks the client is shown in place of the real ones.
+    mirages: crate::game::mirage::Mirages,
     /// Tells the world which chunks are wanted here (the generator drops the rest).
     viewer: crate::world::view::Viewer,
     /// Generated chunks as they become ready (None in superflat worlds).
@@ -1139,6 +1184,11 @@ struct Play {
     /// modifiers), which the client is not told meanwhile.
     slow_dig: Option<[i32; 3]>,
     slow_broke: Option<[i32; 3]>,
+    /// The client just took a plugin block for gone at the first tap, and is about to learn
+    /// better: until then it digs nothing.
+    slow_tap: Option<std::time::Instant>,
+    /// When it last swung its arm: it does so all the time while it digs.
+    swung: Option<std::time::Instant>,
     break_speed: Option<(f64, Vec<(String, f64, u8)>)>,
     /// The plugin block table version the client's companion mod read (0: a client
     /// without the mod), `plugin_blocks`.
@@ -1163,6 +1213,9 @@ struct Play {
     keepalive_pending: Option<i64>,
     /// The client said where it is since its last tick ended (`receivedPositionThisTick`).
     moved_this_tick: bool,
+    /// For how many more of the client's ticks the game is told when one is over
+    /// (`ToGame::Stepped`): for a while after each `Event::Stamp`.
+    stamped: u8,
     /// Kicked: the disconnect packet is queued; close once it is written.
     kicked: bool,
     /// The view distance the game was told, and the client's "Allow Server Listings".
@@ -1176,6 +1229,7 @@ struct Play {
     /// chat messages sent so far (each player chat packet carries it; a gap disconnects).
     chat_mode: u8,
     chat_index: i32,
+    text_filter: bool,
     /// Signed chat (signed.rs).
     chat: Box<signed::State>,
     /// The commands the client was last told of (`Event::Commands`).
@@ -1234,8 +1288,9 @@ impl Play {
             center: ChunkPos::of_block(join.spawn.x.floor() as i32, join.spawn.z.floor() as i32),
             loaded: Default::default(),
             far_sent: HashSet::new(),
+            mirages: Default::default(),
             viewer: Default::default(),
-            chunks_rx: join.world.chunks_ready(),
+            chunks_rx: Some(join.world.chunks_ready()),
             dim: join.dim,
             own: join.own.clone(),
             world: join.world.clone(),
@@ -1247,6 +1302,8 @@ impl Play {
             sneaking: false,
             slow_dig: None,
             slow_broke: None,
+            slow_tap: None,
+            swung: None,
             break_speed: None,
             companion: 0,
             has_pack: false,
@@ -1260,9 +1317,11 @@ impl Play {
             placed: 0,
             keepalive_pending: None,
             moved_this_tick: false,
+            stamped: 0,
             kicked: false,
             chat_mode: 0,
             chat_index: 0,
+            text_filter: false,
             chat: Box::new(signed::State { secure: super::services::enforce_secure_chat(), ..Default::default() }),
             commands: (0, None),
             sim_view,
@@ -1299,6 +1358,7 @@ impl Play {
             debug: self.debug,
             chat_mode: self.chat_mode,
             chat_index: self.chat_index,
+            text_filter: self.text_filter,
             chat: self.chat.record(),
             dim: self.dim.key().to_string(),
             sneaking: self.sneaking,
@@ -1348,7 +1408,7 @@ impl Play {
         second.tick().await;
         let (mut received, mut average) = (0u32, 0f32);
         loop {
-            let deadline = self.tune_deadline();
+            let deadline = self.tune_deadline().into_iter().chain(self.slow_tap).min();
             tokio::select! {
                 n = self.c.sock.read_buf(&mut self.c.rd.buf) => {
                     let n = n?;
@@ -1393,8 +1453,8 @@ impl Play {
                                     Err(_) => break,
                                 }
                             }
-                            let (cx, cz, r) = (self.center.x, self.center.z, self.view as i32);
-                            ready.retain(|p| (p.x - cx).abs() <= r && (p.z - cz).abs() <= r && self.wants_chunk(*p));
+                            let (cx, cz, view) = (self.center.x, self.center.z, self.chunks_in_view());
+                            ready.retain(|p| view.has(*p, 0) && self.wants_chunk(*p));
                             ready.sort_by_key(|p| (p.x - cx).pow(2) + (p.z - cz).pow(2));
                             self.send_chunks(&ready);
                         }
@@ -1437,6 +1497,7 @@ impl Play {
                 _ = async { match deadline { Some(d) => tokio::time::sleep_until(d.into()).await, None => std::future::pending().await } } => {}
             }
             self.tune_turn();
+            self.slow_tap_over();
             self.c.flush().await?;
             if self.kicked {
                 return Ok(());
@@ -1465,9 +1526,10 @@ impl Play {
         self.end_slow_dig();
         self.dim = c.dim;
         self.world = c.world.clone();
-        self.chunks_rx = c.world.chunks_ready();
+        self.chunks_rx = Some(c.world.chunks_ready());
         self.loaded.clear();
         self.far_sent.clear();
+        self.mirages.clear();
         self.view_for_world();
         self.entities.clear();
         self.mobs.clear();
@@ -1560,11 +1622,11 @@ impl Play {
         if self.flight.flying && flags & 0x04 != 0 {
             flags |= 0x02;
         }
-        let speed = self.flight.wire_speed();
+        let (speed, walk) = (self.flight.wire_speed(), self.flight.wire_walk());
         self.c.send(cb::PLAYER_ABILITIES, |b| {
             b.u8(flags);
             b.f32_be(speed);
-            b.f32_be(0.1);
+            b.f32_be(walk);
         });
     }
 
@@ -1710,10 +1772,9 @@ impl Play {
         // Chunks: every one in view is sent again (the client replaces its copy in place, so
         // whatever this process loaded is what it shows); the rest are dropped.
         if rec.dim == self.dim.key() {
-            let c = ChunkPos::of_block(self.pos.x.floor() as i32, self.pos.z.floor() as i32);
-            let r = self.view as i32;
+            let view = View::java(ChunkPos::of_block(self.pos.x.floor() as i32, self.pos.z.floor() as i32), self.view as i32);
             for [x, z] in &rec.chunks {
-                if (x - c.x).abs() > r || (z - c.z).abs() > r {
+                if !view.has(ChunkPos { x: *x, z: *z }, 0) {
                     self.c.send(cb::FORGET_LEVEL_CHUNK, |b| b.i64_be((*x as u32 as i64) | ((*z as u32 as i64) << 32)));
                 }
             }
@@ -1939,7 +2000,7 @@ impl Play {
             b.var(id);
             for (i, s) in eq.iter().enumerate() {
                 b.u8(i as u8 | if i < 5 { 0x80 } else { 0 });
-                s.write_java(b);
+                s.write_java_plain(b);
             }
         });
     }
@@ -2017,7 +2078,7 @@ impl Play {
             match &e.kind {
                 EntityKind::Item(s) => {
                     b.var(ser::ITEM_STACK);
-                    s.write_java(b);
+                    s.write_java_plain(b);
                 }
                 EntityKind::Xp(v) => {
                     b.var(ser::INT);
@@ -2044,63 +2105,49 @@ impl Play {
         });
     }
 
-    /// Send/unload chunks so the client has exactly the view square around `center`.
+    /// Send/unload chunks so the client has exactly the view around `center`.
     fn update_chunks(&mut self, force: bool) {
         let new_center = ChunkPos::of_block(self.pos.x.floor() as i32, self.pos.z.floor() as i32);
         if !force && new_center == self.center {
             return;
         }
         self.center = new_center;
-        let r = self.view as i32;
         let (cx, cz) = (new_center.x, new_center.z);
         self.c.send(cb::SET_CHUNK_CACHE_CENTER, |b| {
             b.var(cx);
             b.var(cz);
         });
-        // Unload chunks out of range (with a 1-chunk hysteresis like vanilla).
-        let far: Vec<ChunkPos> = self.loaded.iter().copied().filter(|p| (p.x - cx).abs() > r + 1 || (p.z - cz).abs() > r + 1).collect();
+        let view = self.chunks_in_view();
+        let far: Vec<ChunkPos> = self.loaded.iter().copied().filter(|p| !view.has(*p, 0)).collect();
         for p in far {
             self.loaded.remove(&p);
             self.far_sent.remove(&p);
             self.c.send(cb::FORGET_LEVEL_CHUNK, |b| b.i64_be((p.x as u32 as i64) | ((p.z as u32 as i64) << 32)));
         }
-        let real = self.real_radius();
-        self.viewer.look(&self.world, new_center, real);
+        self.viewer.see(&self.world, self.real_chunks());
         self.send_missing_chunks();
     }
 
-    /// Send the chunks of the view square the client does not have, nearest first.
+    /// Send the chunks of the view the client does not have, nearest first.
     fn send_missing_chunks(&mut self) {
-        let r = self.view as i32;
-        let (cx, cz) = (self.center.x, self.center.z);
-        let mut want: Vec<ChunkPos> = Vec::new();
-        for dz in -r..=r {
-            for dx in -r..=r {
-                let p = ChunkPos { x: cx + dx, z: cz + dz };
-                if self.wants_chunk(p) {
-                    want.push(p);
-                }
-            }
+        let mut want = self.chunks_in_view().chunks();
+        want.retain(|p| self.wants_chunk(*p));
+        if !want.is_empty() {
+            self.send_chunks(&want);
         }
-        if want.is_empty() {
-            return;
-        }
-        want.sort_by_key(|p| (p.x - cx).pow(2) + (p.z - cz).pow(2));
-        self.send_chunks(&want);
     }
 
-    /// Send the chunks of `list` that are ready (the rest follow as they are generated).
+    /// Send the chunks of `list` that are ready (`chunks_ready` tells of the rest).
     fn send_chunks(&mut self, list: &[ChunkPos]) {
         let world = self.world.clone();
         // No more at once than the client has shown it takes in: the rest follow when it
         // confirms these (nearest first, so a player on the move gets what matters).
-        let room = self.chunk_room();
-        let real = self.real_radius();
-        let (cx, cz) = (self.center.x, self.center.z);
+        let room = self.chunk_room().min(self.tune.at_once());
+        let real = self.real_chunks();
         let mut ready = Vec::new();
         for p in list {
             // Near the player the real chunk; further out what it looks like from afar.
-            let near = (p.x - cx).abs() <= real && (p.z - cz).abs() <= real;
+            let near = real.has(*p, 0);
             let Some(e) = (if near { world.java_chunk_ready(*p) } else { world.java_far_ready(*p) }) else { continue };
             if ready.len() >= room {
                 self.tune.blocked = true;
@@ -2128,6 +2175,24 @@ impl Play {
         }
         let n = ready.len() as i32;
         self.c.send(cb::CHUNK_BATCH_FINISHED, |b| b.var(n));
+        for (p, _, near) in &ready {
+            if *near {
+                self.show_mirages(*p, &self.mirages.of_chunk(*p));
+            }
+        }
+    }
+
+    /// Show the client blocks that are not there, in a chunk it has as it really is.
+    fn show_mirages(&mut self, chunk: ChunkPos, list: &[([i32; 3], u16)]) {
+        if !self.loaded.contains(&chunk) || self.far_sent.contains(&chunk) {
+            return;
+        }
+        for &([x, y, z], state) in list {
+            self.c.send(cb::BLOCK_UPDATE, |b| {
+                b.block_pos(x, y, z);
+                b.var(shown(state) as i32);
+            });
+        }
     }
 
     fn handle(&mut self, id: i32, data: &[u8]) -> io::Result<()> {
@@ -2151,7 +2216,13 @@ impl Play {
                 self.game.send(ToGame::Move { id: me, pos: self.pos, placed: self.placed });
                 self.update_chunks(false);
             }
-            sb::CLIENT_TICK_END => self.moved_this_tick = false,
+            sb::CLIENT_TICK_END => {
+                self.moved_this_tick = false;
+                if self.stamped > 0 {
+                    self.stamped -= 1;
+                    self.game.send(ToGame::Stepped { id: me });
+                }
+            }
             sb::MOVE_PLAYER_ROT if self.awaiting_tp == 0 => {
                 let (yaw, pitch) = (r.f32_be()?, r.f32_be()?);
                 if no_place([0.0; 3], yaw, pitch) {
@@ -2255,7 +2326,7 @@ impl Play {
             }
             sb::CLIENT_INFORMATION => {
                 let _locale = r.str(16)?;
-                let (v, allows, particles, chat, skin) = tune::client_information(&mut r)?;
+                let (v, allows, particles, chat, skin, filter) = tune::client_information(&mut r)?;
                 if self.skin != skin {
                     if self.skin.0 != skin.0 {
                         // Bedrock viewers get a skin without the parts that are hidden now.
@@ -2270,6 +2341,7 @@ impl Play {
                     self.game.send(ToGame::SkinLayers { id: me, parts: skin.0, left_handed: skin.1 });
                 }
                 self.chat_mode = chat;
+                self.set_text_filter(filter);
                 self.game.set_listing(me, allows);
                 self.listing = allows;
                 self.sim_view = v.clamp(2, self.max_view as i32);
@@ -2377,7 +2449,7 @@ impl Play {
                         // A plugin's block is dug by the server (`plugin_blocks`): the
                         // dig is to finish by itself, the client never says it has.
                         if self.begin_slow_dig([x, y, z]) {
-                            self.game.send(ToGame::Dig { id: me, action: Dig::Finish, x, y, z, face, seq: 0 });
+                            self.game.send(ToGame::Dig { id: me, action: Dig::WhenDue, x, y, z, face, seq: 0 });
                         }
                     }
                     2 => {
@@ -2387,7 +2459,8 @@ impl Play {
                     3 => self.game.send(dig(Dig::Finish)),
                     4 => self.game.send(ToGame::DropHeld { id: me, all: true }),
                     5 => self.game.send(ToGame::DropHeld { id: me, all: false }),
-                    6 | 7 => self.game.send(ToGame::ReleaseUse { id: me }),
+                    6 => self.game.send(ToGame::ReleaseUse { id: me }),
+                    7 => self.game.send(ToGame::CancelUse { id: me }),
                     8 => self.game.send(ToGame::SwapHands { id: me }),
                     9 => self.game.send(ToGame::Stab { id: me }),
                     _ => {}
@@ -2453,7 +2526,10 @@ impl Play {
                     self.game.send(ToGame::InteractEntity { id: me, target, hand: hand as u8, at });
                 }
             }
-            sb::PUNCH => self.game.send(ToGame::Swing { id: me, reset: true }),
+            sb::PUNCH => {
+                self.swung = Some(std::time::Instant::now());
+                self.game.send(ToGame::Swing { id: me, reset: true });
+            }
             sb::PLAYER_ABILITIES => {
                 let on = r.u8()? & 0x02 != 0;
                 self.flight.flying = on;
@@ -2498,6 +2574,10 @@ impl Play {
                 let command = r.str(32767)?.to_string();
                 let track_output = r.bool()?;
                 self.game.send(ToGame::CartCommand { id: me, entity, command, track_output });
+            }
+            sb::PONG => {
+                let stamp = r.i32_be()? as u32;
+                self.game.send(ToGame::Stamp { id: me, stamp });
             }
             sb::PLAYER_INPUT => {
                 // Input: forward 1, backward 2, left 4, right 8, jump 16, shift 32, sprint 64.
@@ -2699,6 +2779,7 @@ impl Play {
                 self.send_commands(*level, tree.as_deref());
             }
             Event::ChatKey { uuid, key } => self.chat_key(uuid, key),
+            Event::Distances { view, sim } => self.new_distances(*view, *sim),
             Event::Tags(body) => self.c.send(cb::UPDATE_TAGS, |b| b.bytes(body)),
             Event::Suggestions { transaction, start, len, list } => self.send_suggestions(*transaction, *start, *len, list),
             Event::Kick(reason) => {
@@ -2709,12 +2790,21 @@ impl Play {
             Event::Fx(fx) => self.fx_event(fx),
             Event::BlockChanged { x, y, z, state, .. } => {
                 if self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
+                    let state = self.mirages.shown([*x, *y, *z], *state);
                     self.c.send(cb::BLOCK_UPDATE, |b| {
+                        b.block_pos(*x, *y, *z);
+                        b.var(shown(state) as i32);
+                    });
+                }
+                self.slow_dig_block_changed([*x, *y, *z]);
+            }
+            Event::FallLanded { x, y, z, state } => {
+                if self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
+                    self.c.send(cb::ADD_TRANSIENT_BLOCK, |b| {
                         b.block_pos(*x, *y, *z);
                         b.var(shown(*state) as i32);
                     });
                 }
-                self.slow_dig_block_changed([*x, *y, *z]);
             }
             Event::BlocksChanged(s) => {
                 let [sx, sy, sz] = s.section;
@@ -2723,12 +2813,26 @@ impl Play {
                         b.i64_be((sx as i64 & 0x3f_ffff) << 42 | (sz as i64 & 0x3f_ffff) << 20 | (sy as i64 & 0xf_ffff));
                         b.var(s.blocks.len() as i32);
                         for &(at, state, _) in &s.blocks {
+                            let state = self.mirages.shown(s.pos(at), state);
                             b.uvar64((shown(state) as u64) << 12 | at as u64);
                         }
                     });
                 }
                 for &(at, ..) in &s.blocks {
                     self.slow_dig_block_changed(s.pos(at));
+                }
+            }
+            Event::Mirages(list) => {
+                for &(pos, state) in list.iter() {
+                    self.mirages.set(pos, state);
+                    let chunk = ChunkPos::of_block(pos[0], pos[2]);
+                    if let Some(state) = state {
+                        self.show_mirages(chunk, &[(pos, state)]);
+                    } else if !self.world.is_loaded(chunk) && self.loaded.remove(&chunk) {
+                        // The game does not have the real one at hand: the client gets the whole
+                        // chunk again when it is there.
+                        self.update_chunks(true);
+                    }
                 }
             }
             Event::BlockLight(list) => self.plugin_block_light(list),
@@ -2787,7 +2891,7 @@ impl Play {
                     });
                 }
             }
-            Event::BlockEntityData { x, y, z, ty, data, .. } => {
+            Event::BlockEntityData { x, y, z, ty, data, .. } if self.mirages.at([*x, *y, *z]).is_none() => {
                 if !crate::data::block_entities::of_plugin(ty) && self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
                     let tag = crate::world::encode::java_update_tag(ty, data);
                     let id = ids::BLOCK_ENTITY_TYPES.iter().position(|t| t == ty).unwrap_or(0);
@@ -2798,6 +2902,8 @@ impl Play {
                     });
                 }
             }
+            // (Something else is shown there.)
+            Event::BlockEntityData { .. } => {}
             Event::LevelEvent { x, y, z, java, data, .. } => {
                 if *java != 0 && self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
                     self.c.send(cb::LEVEL_EVENT, |b| {
@@ -2810,8 +2916,10 @@ impl Play {
             }
             Event::Dug { x, y, z, face, tick, .. } => {
                 if self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
+                    // (A plugin's block has a sound of its own, not that of the block it is shown as.)
+                    let sound = tick % 4 == 0 && !self.plugin_hit_sound([*x, *y, *z]);
                     self.c.send(cb::LEVEL_EVENT, |b| {
-                        b.i32_be(if tick % 4 == 0 { 2020 } else { 2019 });
+                        b.i32_be(if sound { 2020 } else { 2019 });
                         b.block_pos(*x, *y, *z);
                         b.i32_be(*face as i32);
                         b.bool(false);
@@ -2831,9 +2939,7 @@ impl Play {
             Event::Sound { java, pos, volume, pitch, .. } => {
                 if !java.is_empty() && self.loaded.contains(&ChunkPos::of_block(pos[0].floor() as i32, pos[2].floor() as i32)) {
                     self.c.send(cb::SOUND, |b| {
-                        b.var(0); // direct sound event: identifier, no fixed range
-                        b.str(&format!("minecraft:{java}"));
-                        b.bool(false);
+                        sounds::put_sound(b, java);
                         b.var(sounds::sound_source(java));
                         b.i32_be((pos[0] * 8.0) as i32);
                         b.i32_be((pos[1] * 8.0) as i32);
@@ -2968,7 +3074,7 @@ impl Play {
                             b.var(*id);
                             for (i, s) in equipment.iter().enumerate().filter(|(i, _)| left >> i & 1 != 0) {
                                 b.u8(i as u8 | if left >> (i + 1) != 0 { 0x80 } else { 0 });
-                                s.write_java(b);
+                                s.write_java_plain(b);
                             }
                         });
                     }
@@ -3384,6 +3490,24 @@ impl Play {
                 self.teleport_by(*by, *rel);
                 self.update_chunks(false);
             }
+            Event::Together(list) => {
+                self.c.send(cb::BUNDLE_DELIMITER, |_| {});
+                list.iter().for_each(|e| self.event(e));
+                self.c.send(cb::BUNDLE_DELIMITER, |_| {});
+            }
+            Event::ShoveNobody(list) => {
+                // `EntitySelector.pushableBy`: a team that never collides.
+                if !self.teams.contains(STILL) {
+                    let none = crate::text::Text::plain("");
+                    let info = TeamInfo { display: none.clone(), flags: 0, nametag: 1, collision: 1, color: 16, prefix: none.clone(), suffix: none };
+                    let members = list.iter().map(|u| u.to_string()).collect();
+                    self.event(&Event::Cmd(Arc::new(CmdEvent::Team { name: STILL.into(), method: 0, info: Some(info), members })));
+                }
+            }
+            Event::Stamp(n) => {
+                self.stamped = 100;
+                self.c.send(cb::PING, |b| b.i32_be(*n as i32));
+            }
             Event::Turned { pos, by, rel } => {
                 (self.pos.yaw, self.pos.pitch) = (pos.yaw, pos.pitch);
                 self.c.send(cb::PLAYER_ROTATION, |b| {
@@ -3689,9 +3813,7 @@ impl Play {
                 self.event(&Event::MobSound { java, bedrock: "", pos: *pos, volume: *volume, pitch: *pitch, source: *source, entity: "", baby: false, block: 0 })
             }
             Event::SoundFrom { id, java, volume, pitch, source, .. } => self.c.send(cb::SOUND_ENTITY, |b| {
-                b.var(0); // direct sound event: identifier, no fixed range
-                b.str(&format!("minecraft:{java}"));
-                b.bool(false);
+                sounds::put_sound(b, java);
                 b.var(*source as i32);
                 b.var(*id);
                 b.f32_be(*volume);
@@ -3702,9 +3824,7 @@ impl Play {
                 if !java.is_empty() {
                     let (pos, volume, pitch, source) = (*pos, *volume, *pitch, *source);
                     self.c.send(cb::SOUND, |b| {
-                        b.var(0); // direct sound event: identifier, no fixed range
-                        b.str(&format!("minecraft:{java}"));
-                        b.bool(false);
+                        sounds::put_sound(b, java);
                         b.var(source as i32);
                         b.i32_be((pos[0] * 8.0) as i32);
                         b.i32_be((pos[1] * 8.0) as i32);

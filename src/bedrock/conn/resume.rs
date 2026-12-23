@@ -92,6 +92,8 @@ pub struct Record {
     view_max: i32,
     /// The client has the pack that gives it Java's look.
     java_look: bool,
+    /// A plugin held the player still: the client leaves its walking keys alone until it is told.
+    held_still: bool,
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Default, Clone)]
@@ -422,6 +424,7 @@ impl Conn {
             view_asked: self.tune.tuner.asked().0,
             view_max: self.tune.tuner.asked().1,
             java_look: self.java_look,
+            held_still: self.flight.still,
         }
     }
 
@@ -438,7 +441,7 @@ impl Conn {
         self.sign_skin();
         self.pos = join.spawn;
         self.dim = join.dim;
-        self.chunks_rx = join.world.chunks_ready();
+        self.chunks_rx = Some(join.world.chunks_ready());
         self.world = join.world.clone();
         self.events = Some(events);
         self.java_look = rec.java_look;
@@ -480,6 +483,11 @@ impl Conn {
 
         // The player's own state, as after a join.
         self.game_mode_event(join.gamemode);
+        if rec.held_still {
+            // (The plugins start anew, and hold whom they want to hold.)
+            self.flight.still = true;
+            self.flight_event(Default::default());
+        }
         self.own_setup();
         self.event(&Event::Time(join.time.clone()));
         let (rain, thunder) = join.weather.unwrap_or((0.0, 0.0));

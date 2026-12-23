@@ -13,6 +13,7 @@ mod bossbar;
 mod clock;
 pub(in crate::game::sim) mod cmdblock;
 pub(in crate::game::sim) mod structblock;
+mod suggest;
 mod compute;
 pub(in crate::game::sim) mod data;
 mod deaths;
@@ -181,10 +182,10 @@ impl Default for CmdSettings {
 pub(super) struct CmdState {
     pub admin: Admin,
     pub control: Arc<Control>,
+    /// The view and simulation distances set since the start, as they were asked for.
+    pub distances: Option<[i32; 2]>,
     /// Feedback for the console or RCON command being run.
     pub out: Vec<String>,
-    /// Commands run so far in this tick (vanilla's `max_command_sequence_length`).
-    pub forks: usize,
     pub scores: scoreboard::Scoreboard,
     pub storage: data::Storage,
     /// Each online player's address (for `ban-ip <player>`).
@@ -230,6 +231,8 @@ pub(super) struct CmdState {
     /// The signed messages in the command a player is running (`CommandSigningContext`);
     /// set before `player_command`.
     pub signed: crate::game::chat::SignedArgs,
+    /// The player who typed that command.
+    pub typist: Option<i32>,
     /// The entity dealing the next damage to a player when nothing is behind it
     /// (deaths.rs `note_direct`): read and cleared by `Sim::hurt`.
     pub damage_direct: Option<crate::text::Text>,
@@ -257,8 +260,8 @@ impl CmdState {
         CmdState {
             admin: Admin::load(dir, settings),
             control,
+            distances: None,
             out: Vec::new(),
-            forks: 0,
             scores: scoreboard::Scoreboard::load(dir),
             storage: data::Storage::load(dir),
             ips: HashMap::new(),
@@ -284,6 +287,7 @@ impl CmdState {
             gametest: gametest::GameTests::load(dir),
             pending_chat: Vec::new(),
             signed: None,
+            typist: None,
             damage_direct: None,
             mob_combat: HashMap::new(),
             empty_ticks: 0,
@@ -435,7 +439,9 @@ impl Sim {
 
     pub(super) fn server_source(&self, origin: Origin) -> Source {
         let at = self.world.spawn_point();
-        Source { origin, level: 4, entity: None, pos: at.pos.map(f64::from), rot: [0.0, 0.0], eyes: false, silent: false, stores: Vec::new(), forked: false, returning: false, dim: at.dim }
+        // (RCON's commands run in the overworld, also if players come to another dimension.)
+        let dim = if matches!(origin, Origin::Rcon) { Dim::Overworld } else { at.dim };
+        Source { origin, level: 4, entity: None, pos: at.pos.map(f64::from), rot: [0.0, 0.0], eyes: false, silent: false, stores: Vec::new(), forked: false, returning: false, dim }
     }
 
     // ---------- running ----------
@@ -454,11 +460,11 @@ impl Sim {
         if self.try_plugin_command(Some(id), line) {
             return;
         }
-        self.cmd.forks = 0;
         self.begin_chain();
-        self.cmd.signed = signed;
+        self.settle_tickets();
+        (self.cmd.signed, self.cmd.typist) = (signed, Some(id));
         self.run_command(src, line);
-        self.cmd.signed = None;
+        (self.cmd.signed, self.cmd.typist) = (None, None);
         self.cmd.ret = None;
     }
 
@@ -469,8 +475,8 @@ impl Sim {
         if self.try_plugin_command(None, line) {
             return std::mem::take(&mut self.cmd.out);
         }
-        self.cmd.forks = 0;
         self.begin_chain();
+        self.settle_tickets();
         self.run_command(src, line);
         self.cmd.ret = None;
         std::mem::take(&mut self.cmd.out)
@@ -496,24 +502,37 @@ impl Sim {
 
     /// Run a parsed command: the `execute` stages (and aliases) shape the sources, then the
     /// last stage runs once for each.
+    /// (`BuildContexts`.)
     fn execute_stages(&mut self, tree: &Tree, stages: &[Stage], src: Source) -> i32 {
-        // Each command counts its own forks.
-        let outer_forks = std::mem::replace(&mut self.cmd.forks, 0);
-        let r = self.execute_stages_inner(tree, stages, src);
-        self.cmd.forks = outer_forks;
-        r
-    }
-
-    fn execute_stages_inner(&mut self, tree: &Tree, stages: &[Stage], src: Source) -> i32 {
+        use execute::Step;
         let (last, mods) = stages.split_last().expect("a parse has a stage");
-        let mut sources = vec![src];
+        let limit = self.rules.int("max_command_forks") as i64;
+        if self.spent() {
+            return 0;
+        }
+        let mut sources = vec![src.clone()];
+        let (mut forked, mut returning) = (false, false);
         for st in mods {
+            let step = execute::step(tree, st);
+            forked |= execute::is_fork(tree, st);
+            returning |= matches!(step, Step::Return);
+            if matches!(step, Step::Modifier) {
+                self.cmd.quota -= 1;
+            }
             let mut next = Vec::new();
-            let fork = execute::is_fork(tree, st);
-            let forked = fork || sources.len() > 1 || sources.iter().any(|s| s.forked);
             for s in sources {
                 match self.modify(tree, st, s.clone()) {
-                    Ok(list) => next.extend(list),
+                    Ok(list) => {
+                        if matches!(step, Step::Modifier) && (next.len() + list.len()) as i64 >= limit {
+                            let msg = Text::tr("command.forkLimit", vec![t(limit)]);
+                            self.trace_error(&msg);
+                            if !forked {
+                                self.fail(&src, msg);
+                            }
+                            return 0;
+                        }
+                        next.extend(list);
+                    }
                     Err(e) => {
                         self.trace_error(&e.msg);
                         if !forked {
@@ -524,21 +543,25 @@ impl Sim {
                 }
             }
             sources = next;
-            if fork || sources.len() > 1 {
-                for s in &mut sources {
-                    s.forked = true;
-                }
-            }
-            if sources.is_empty() {
+            // (An empty function tag: neither `if` nor `unless` goes on.)
+            if std::mem::take(&mut self.cmd.silent_fail) {
                 return 0;
             }
+        }
+        if sources.is_empty() {
+            if returning {
+                // `return run` with nobody left to run it: the function fails (`FallthroughTask`).
+                self.cmd.ret = Some((false, 0));
+            }
+            return 0;
+        }
+        for s in &mut sources {
+            s.forked |= forked;
         }
         let mut total = 0i32;
         let single = sources.len() == 1;
         for s in sources {
-            self.cmd.forks += 1;
-            let max = self.rules.int("max_command_forks").max(1) as usize;
-            if self.cmd.forks > max || self.spend() {
+            if self.spend() {
                 break;
             }
             self.cmd.no_result = false;
@@ -817,86 +840,11 @@ impl Sim {
             Some(s) if s.signature.is_some() => *s,
             _ => chat::Signed::unsigned(uuid, msg, crate::java::signed::now_ms()),
         });
+        if self.s.text_filter.is_some() {
+            return self.hold_chat(id, Some(id), true, vec![(None, line)]);
+        }
         line.log();
         self.broadcast(Event::ChatLine(Arc::new(line)));
-    }
-
-    /// A player's client asks how to complete a command (Java tab completion).
-    pub(super) fn suggest(&mut self, id: i32, transaction: i32, text: &str) {
-        let level = self.level_of(id);
-        let line = text.strip_prefix('/').unwrap_or(text);
-        let offset = (text.len() - line.len()) as u32;
-        let (start, list) = match self.plugin_suggestions(id, line) {
-            Some(r) => r,
-            None => {
-                let src = self.player_source(id);
-                let own = src.as_ref().and_then(|src| self.own_command_tree(src));
-                self.suggestions(line, level, own.as_deref().unwrap_or_else(|| tree()), src.map_or(Dim::Overworld, |s| s.dim))
-            }
-        };
-        if let Some(p) = self.players.get(&id) {
-            let len = line.chars().count() as u32 - start;
-            p.send(Event::Suggestions { transaction, start: start + offset, len, list });
-        }
-    }
-
-    /// Completions for the word being typed at the end of `line`: where it starts (in chars)
-    /// and the candidates.
-    fn suggestions(&self, line: &str, level: u8, tree: &Tree, dim: Dim) -> (u32, Vec<(String, Option<Text>)>) {
-        let chars: Vec<char> = line.chars().collect();
-        let start = chars.iter().rposition(|&c| c == ' ').map_or(0, |i| i + 1);
-        let word: String = chars[start..].iter().collect();
-        // The node the words before this one end at (a redirect continues at its target).
-        let prefix: String = chars[..start].iter().collect();
-        let last = if start == 0 { ROOT } else { dispatch::parse_prefix(tree, prefix.trim_end(), &ParseCtx::new(level)).last().copied().unwrap_or(ROOT) };
-        let last = tree.node(last).redirect.unwrap_or(last);
-        // The clock `/time` is about.
-        let clock = || match prefix.split(' ').collect::<Vec<_>>()[..] {
-            ["time", "of", clock, ..] => envattr::clock_by_id(clock),
-            _ => crate::world::dimtype::get(dim).clock,
-        };
-        let mut out: Vec<String> = Vec::new();
-        {
-            for &c in &tree.node(last).children {
-                let child = tree.node(c);
-                if child.level > level {
-                    continue;
-                }
-                match &child.kind {
-                    crate::command::tree::Kind::Literal => out.push(child.name.to_string()),
-                    crate::command::tree::Kind::Argument(_) if &*child.name == "timemarker" => out.extend(clock().into_iter().flat_map(Self::time_markers)),
-                    crate::command::tree::Kind::Argument(_) if &*child.name == "timeline" => out.extend(clock().into_iter().flat_map(Self::timelines_of)),
-                    crate::command::tree::Kind::Argument(parser) => out.extend(self.suggest_arg(&child.name, parser)),
-                    _ => {}
-                }
-            }
-        }
-        out.retain(|s| s.starts_with(&word) || s.strip_prefix("minecraft:").is_some_and(|r| r.starts_with(&word)));
-        out.sort();
-        out.dedup();
-        (start as u32, out.into_iter().map(|s| (s, None)).collect())
-    }
-
-    /// Candidates the server knows for an argument (the client completes the rest itself).
-    fn suggest_arg(&self, name: &str, parser: &crate::command::tree::Parser) -> Vec<String> {
-        use crate::command::tree::Parser as P;
-        match parser {
-            P::Objective => self.cmd.scores.objectives.iter().map(|o| o.name.clone()).collect(),
-            P::Team => self.cmd.scores.teams.iter().map(|t| t.name.clone()).collect(),
-            P::ScoreHolder { .. } | P::Entity { .. } | P::GameProfile => self.players.all().map(|p| p.snap.name.to_string()).collect(),
-            P::ResourceLocation if name == "target" || name == "source" => self.cmd.storage.keys(),
-            P::ResourceLocation if name == "sequence" => self.sequences.names(),
-            P::Function => self.cmd.fns.suggestions(),
-            // What `/summon` takes: clients list the game's own by themselves, and ask when there
-            // are plugins' mobs among it.
-            P::Resource(reg) if name == "entity" && reg.ends_with("entity_type") => {
-                let games = crate::game::mob::types_gen::TYPES.iter().filter(|t| t.has(crate::game::mob::MobType::SUMMON)).map(|t| format!("minecraft:{}", t.name));
-                games.chain(crate::plugin::content::get().into_iter().flat_map(|c| c.mobs()).map(|m| m.id.clone())).collect()
-            }
-            P::LootTable(_) => crate::game::loot::ids("loot_table"),
-            P::LootModifier(_) => crate::game::loot::ids("item_modifier"),
-            _ => Vec::new(),
-        }
     }
 
     /// Command-side work each tick: the world borders.
@@ -927,6 +875,14 @@ impl Sim {
     pub(super) fn resolve_pos(&self, c: &Coords, src: &Source) -> [f64; 3] {
         match c {
             Coords::World([x, y, z]) => [x.resolve(src.pos[0]), y.resolve(src.pos[1]), z.resolve(src.pos[2])],
+            Coords::Flat([l, f]) => {
+                // `LocalCoordinates.XZ`: along the ground, whatever the pitch.
+                use crate::world::worldgen::mth;
+                let base = if src.eyes { self.eye_pos(src) } else { src.pos };
+                let turn = ((src.rot[0] + 90.0) * 0.017453292) as f64;
+                let (x, z) = (mth::cos(turn) as f64, mth::sin(turn) as f64);
+                [base[0] + x * f + z * l, base[1], base[2] + z * f - x * l]
+            }
             Coords::Local([l, u, f]) => {
                 // Vanilla LocalCoordinates.getPosition.
                 let base = if src.eyes { self.eye_pos(src) } else { src.pos };
@@ -959,15 +915,15 @@ impl Sim {
         [src.pos[0], src.pos[1] + h, src.pos[2]]
     }
 
-    /// A block position argument, checked to be inside the world.
+    /// A block position argument, wherever it is (`BlockPosArgument.getBlockPos`).
     pub(super) fn arg_block_pos(&self, a: &Args, name: &str, src: &Source) -> CResult<[i32; 3]> {
-        let p = self.arg_pos(a, name, src)?;
-        let b = [p[0].floor() as i32, p[1].floor() as i32, p[2].floor() as i32];
-        let horizontal = |v: i32| (-30_000_000..30_000_000).contains(&v);
-        if !self.dim().contains_y(b[1]) || !horizontal(b[0]) || !horizontal(b[2]) {
-            return Err(CmdError::key("argument.pos.outofworld"));
-        }
-        Ok(b)
+        Ok(self.arg_pos(a, name, src)?.map(|v| v.floor() as i32))
+    }
+
+    /// One where something can be summoned or someone can appear (`getSpawnablePos`).
+    pub(super) fn arg_spawnable_pos(&self, a: &Args, name: &str, src: &Source) -> CResult<[i32; 3]> {
+        let b = self.arg_block_pos(a, name, src)?;
+        if living::spawnable(b) { Ok(b) } else { Err(CmdError::key("argument.pos.outofbounds")) }
     }
 
     /// A block position argument that must be loaded (setblock, fill...).
@@ -976,7 +932,7 @@ impl Sim {
         // `isInWorldBounds` (build height, and -30M <= x, z < 30M).
         let p = self.arg_pos(a, name, src)?;
         let b = [p[0].floor() as i32, p[1].floor() as i32, p[2].floor() as i32];
-        if !self.world.is_loaded(ChunkPos::of_block(b[0], b[2])) {
+        if !self.chunk_there(ChunkPos::of_block(b[0], b[2])) {
             return Err(CmdError::key("argument.pos.unloaded"));
         }
         let horizontal = |v: i32| (-30_000_000..30_000_000).contains(&v);
@@ -988,16 +944,14 @@ impl Sim {
 
     /// A `vec2` argument (x, z) against the source's position.
     pub(super) fn arg_vec2(&self, a: &Args, name: &str, src: &Source) -> CResult<[f64; 2]> {
-        match a.get(name) {
-            Some(Arg::Pos2([x, z], false)) => Ok([x.resolve(src.pos[0]), z.resolve(src.pos[2])]),
-            _ => Err(CmdError::key("argument.pos2d.incomplete")),
-        }
+        let [x, _, z] = self.arg_pos(a, name, src)?;
+        Ok([x, z])
     }
 
     /// A rotation argument (yaw, pitch) for this source.
     pub(super) fn arg_rot(&self, a: &Args, name: &str, src: &Source) -> Option<[f32; 2]> {
         match a.get(name)? {
-            Arg::Pos2([y, p], _) => Some([y.resolve(src.rot[0] as f64) as f32, p.resolve(src.rot[1] as f64) as f32]),
+            Arg::Rotation([y, p]) => Some([y.resolve(src.rot[0] as f64) as f32, p.resolve(src.rot[1] as f64) as f32]),
             _ => None,
         }
     }

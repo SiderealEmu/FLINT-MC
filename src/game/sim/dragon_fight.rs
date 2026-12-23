@@ -20,7 +20,6 @@ use crate::game::mob::types_gen::id as mob_id;
 use crate::game::mob::view::{HM_MOTION_BLOCKING, HM_MOTION_BLOCKING_NO_LEAVES};
 use crate::nbt::{Compound, Tag};
 use crate::text::Text;
-use crate::world::dim::Dim;
 use crate::world::worldgen::feature::nether_end::{Spike, spikes_for_seed};
 use std::path::Path;
 use std::sync::Arc;
@@ -200,9 +199,9 @@ fn spike_box(s: &Spike) -> Aabb {
 }
 
 impl Sim {
-    /// The fight file: `data/minecraft/ender_dragon_fight.dat` in the End's folder.
+    /// The fight file: `data/minecraft/ender_dragon_fight.dat` in the dimension's folder.
     fn fight_dir(&self) -> std::path::PathBuf {
-        Dim::End.folder(&self.world.dir)
+        self.dim().folder(&self.world.dir)
     }
 
     fn load_fight(dir: &Path, seed: i64) -> Fight {
@@ -212,11 +211,8 @@ impl Sim {
         }
     }
 
-    /// Autosave and shutdown (the End level must be the active one).
+    /// Autosave and shutdown, for the active level.
     pub(super) fn save_fight(&mut self) {
-        if self.dim() != Dim::End {
-            return;
-        }
         let Some(f) = &self.fight else { return };
         let data = f.to_nbt();
         if let Err(e) = crate::world::write_saved_data(&self.fight_dir(), "ender_dragon_fight", data) {
@@ -224,17 +220,15 @@ impl Sim {
         }
     }
 
-    /// What mobs in the active level know of the fight (only the End has one).
+    /// What mobs in the active level know of its fight (only the End has one, unless data packs
+    /// or plugins have more such dimensions).
     pub(super) fn fight_info(&self) -> Option<FightInfo> {
-        if self.dim() != Dim::End {
-            return None;
-        }
         self.fight.as_ref().map(|f| FightInfo { alive_crystals: f.alive_crystals, dragon: f.dragon, previously_killed: f.previously_killed })
     }
 
     /// Whether the arena is held loaded (the fight has players).
     pub(super) fn arena_active(&self) -> bool {
-        self.dim() == Dim::End && self.fight.as_ref().is_some_and(|f| !f.bar_players.is_empty())
+        self.fight.as_ref().is_some_and(|f| !f.bar_players.is_empty())
     }
 
     /// The dragon and body part an entity id names: Java clients number the eight parts
@@ -290,27 +284,28 @@ impl Sim {
         }
     }
 
-    /// Players leave the boss bar as soon as they leave the End or go offline (vanilla
+    /// Players leave the boss bar as soon as they leave the dimension or go offline (vanilla
     /// rescans every second, but the End stops ticking once nobody is in it).
     pub(super) fn fight_drop_absent(&mut self) {
-        let Some(f) = &self.fight else { return };
-        if f.bar_players.is_empty() {
-            return;
+        let back = self.dim();
+        for d in self.levels_with_fighters() {
+            self.enter(d);
+            let bar = self.fight.as_ref().map_or(&[][..], |f| &f.bar_players);
+            let gone: Vec<i32> = bar.iter().copied().filter(|id| self.players.get(id).is_none_or(|p| p.snap.dim != d)).collect();
+            for id in gone {
+                self.fight_bar_remove_player(id);
+            }
         }
-        let gone: Vec<i32> = f.bar_players.iter().copied().filter(|id| self.players.get(id).is_none_or(|p| p.snap.dim != Dim::End)).collect();
-        for id in gone {
-            self.fight_bar_remove_player(id);
-        }
+        self.enter(back);
     }
 
     /// Bedrock clients: where each dragon's parts are this tick, and its flap and growl
     /// (vanilla clients work those out themselves: `isFlapping`, `growlTime`).
     pub(super) fn send_dragon_parts(&mut self) {
         let mut list = Vec::new();
-        for m in self.mobs.list.still_mut() {
-            if m.removed {
-                continue;
-            }
+        let dragons: Vec<i32> = self.mobs.list.of_kind(mob_id::ENDER_DRAGON).map(|m| m.id).collect();
+        for id in dragons {
+            let Some(m) = self.mobs.list.get_mut(&id) else { continue };
             let (id, silent) = (m.id, m.silent);
             let Some(d) = dragon::dragon_mut(m) else { continue };
             let tau = std::f32::consts::TAU;
@@ -431,9 +426,9 @@ impl Sim {
 
     // ------------------------------------------------------------- tick
 
-    /// `EnderDragonFight.tick`, for the End (the active level).
+    /// `EnderDragonFight.tick`, for the active level.
     pub(super) fn fight_tick(&mut self) {
-        if self.dim() != Dim::End {
+        if !self.dim().has_dragon_fight() {
             return;
         }
         if self.fight.is_none() {
@@ -751,10 +746,10 @@ impl Sim {
 
     // ------------------------------------------------------------- respawning
 
-    /// `tryRespawn` (after an end crystal is placed in the End): a crystal on each side of
+    /// `tryRespawn` (after an end crystal is placed): a crystal on each side of
     /// the exit portal starts it.
     pub(super) fn try_respawn(&mut self) {
-        if self.dim() != Dim::End || self.fight.is_none() {
+        if self.fight.is_none() {
             return;
         }
         let f = self.fight.as_ref().unwrap();
@@ -962,7 +957,7 @@ impl Sim {
 
     /// What a dragon or crystal told the fight.
     pub(super) fn fight_event(&mut self, ev: FightEvent) {
-        if self.dim() != Dim::End || self.fight.is_none() {
+        if self.fight.is_none() {
             return;
         }
         match ev {

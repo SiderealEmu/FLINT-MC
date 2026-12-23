@@ -16,6 +16,8 @@ pub struct Stage {
     /// Character range of the stage in the input.
     pub start: usize,
     pub end: usize,
+    /// Where the last node begins.
+    pub last_start: usize,
     /// The last node runs a command.
     pub executable: bool,
     /// The message argument and where its text starts (it runs to the end of the input).
@@ -98,6 +100,7 @@ fn parse_one(tree: &Tree, child: u32, r: &mut Reader, st: &mut Stage, pctx: &Par
         st.start = start;
     }
     st.nodes.push(child);
+    st.last_start = start;
     st.end = r.pos;
     Ok(())
 }
@@ -174,6 +177,36 @@ pub fn parse_prefix(tree: &Tree, input: &str, pctx: &ParseCtx) -> Vec<u32> {
     let r = Reader::new(input);
     let root = Ctx { stage: Stage { root: ROOT, ..Default::default() }, child: None };
     parse_nodes(tree, ROOT, &r, root, pctx).ctx.stage.nodes
+}
+
+/// Where a command that is still being typed goes on (Brigadier's `findSuggestionContext` at the
+/// end of the input): one of `parent`'s children, from the character `start` on.
+pub struct Spot {
+    /// What was read before it since the last redirect.
+    pub stage: Stage,
+    pub parent: u32,
+    pub start: usize,
+}
+
+pub fn spot(tree: &Tree, input: &str, pctx: &ParseCtx) -> Spot {
+    let r = Reader::new(input);
+    let end = r.s.len();
+    let root = Ctx { stage: Stage { root: ROOT, ..Default::default() }, child: None };
+    let mut ctx = parse_nodes(tree, ROOT, &r, root, pctx).ctx;
+    while ctx.stage.end < end
+        && let Some(child) = ctx.child.take()
+    {
+        ctx = *child;
+    }
+    let stage = ctx.stage;
+    let (parent, start) = match stage.nodes[..] {
+        [] => (stage.root, stage.start),
+        // Read to its end already: something else could still stand in its place.
+        [.., before, _] if stage.end >= end => (before, stage.last_start),
+        [_] if stage.end >= end => (stage.root, stage.last_start),
+        [.., last] => (last, stage.end + 1),
+    };
+    Spot { stage, parent, start }
 }
 
 /// `SignableCommand.of`: the arguments a Java client signs when it sends this command (the
@@ -317,7 +350,7 @@ mod tests {
         assert_eq!(e.cursor, 0);
         let e = p("gamemode bogus", 4).unwrap_err();
         assert_eq!(e.msg, crate::text::Text::tr("argument.gamemode.invalid", vec![crate::text::Text::plain("bogus")]));
-        assert_eq!(e.cursor, 9);
+        assert_eq!(e.cursor, 14);
         // Permission: a level-0 player cannot see gamemode at all.
         assert!(p("gamemode creative", 0).is_err());
         assert!(p("list", 0).is_ok());

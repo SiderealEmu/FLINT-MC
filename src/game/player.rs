@@ -14,14 +14,13 @@ pub struct Dig {
     pub x: i32,
     pub y: i32,
     pub z: i32,
-    pub state: u16,
     pub start: u64,
     /// The side it is dug at: where its particles fly.
     pub face: u8,
     /// Last crack stage shown to others.
     pub stage: i8,
-    /// The client said it finished before the server agreed: break when progress reaches 1.
-    pub finishing: bool,
+    /// It ends by itself (`Dig::WhenDue`).
+    pub when_due: bool,
 }
 
 /// An item being used (eaten, drunk, a shield raised...).
@@ -31,10 +30,22 @@ pub struct Using {
     pub item: u16,
 }
 
+/// Lists of entities are in the order in which they came, which their ids tell. But a player
+/// who comes back from death or goes to another level keeps the id, and stands at the end
+/// again: after the entity that was the newest then, in the order of such arrivals.
+#[derive(Clone, Copy, Default)]
+pub struct Place {
+    pub online: Option<(i32, u32)>,
+    pub level: Option<(i32, u32)>,
+}
+
 pub struct Player {
     pub snap: PlayerSnapshot,
     /// The chunk section they are in and since when (`sim/sections.rs`); `id` is the level's.
     pub listed: super::sim::sections::Listed,
+    /// Their place among everybody online and among the entities of their level, if that is
+    /// not the one their id gives them (`Player::online_place`, `level_place`).
+    pub place: Place,
     pub tx: EventTx,
     /// How many times the game put the player somewhere (`Event::places`), and the moves
     /// ignored since because its connection had not heard of the last one.
@@ -136,11 +147,18 @@ pub struct Player {
     pub fall_flying: bool,
     pub fall_fly_ticks: i32,
     pub dig: Option<Dig>,
+    /// A block the client said it finished before the server agreed: it breaks when its
+    /// progress reaches 1, whatever is dug by then (`hasDelayedDestroy`).
+    pub late_dig: Option<Dig>,
     pub using: Option<Using>,
     /// Ticks since the last attack or held-item change (attack cooldown).
     pub attack_ticker: u32,
     /// The arm swing under way: the tick it began in and how long it takes (sim/arm.rs).
     pub swinging: Option<(u64, i32)>,
+    /// The ticks it last hit something in (a block, an entity, a structure) and last swung at
+    /// nothing, as plugins hear of it (sim/plugin_news.rs).
+    pub struck: Option<u64>,
+    pub missed: Option<u64>,
     /// What the combat rules keep per player (game/combat.rs).
     pub melee: super::combat::MeleeState,
     pub last_held: (usize, u16),
@@ -151,6 +169,8 @@ pub struct Player {
     /// The layers of the skin that show, a bit each (every one on Bedrock).
     pub skin_parts: u8,
     pub left_handed: bool,
+    /// Bad words are hidden from this player if the server has a chat filter (sim/textfilter.rs).
+    pub text_filter: bool,
     pub xp_delay: u8,
     pub health_dirty: bool,
     pub xp_dirty: bool,
@@ -213,11 +233,17 @@ pub struct Player {
     /// creative mode's speed).
     pub fly_allowed: bool,
     pub fly_speed: f32,
+    /// A plugin holds them where they are (`hold-still`).
+    pub held_still: bool,
     /// A plugin took them out of the others' sight: of everyone (`Some(None)`), or of
     /// everyone without a permission.
     pub hidden: Option<Option<String>>,
     /// The hidden players this one may not see, sorted.
     pub cannot_see: Vec<i32>,
+    /// The blocks plugins show this player in place of the real ones, and whether it digs at
+    /// one of them (sim/plugin_mirages.rs).
+    pub mirages: std::collections::BTreeMap<(crate::world::dim::Dim, [i32; 3]), u16>,
+    pub at_mirage: bool,
     /// The time of day and the weather (rain, thunder) a plugin shows them.
     pub(in crate::game) own_time: Option<super::sim::OwnTime>,
     pub own_weather: Option<(f32, f32)>,
@@ -242,6 +268,19 @@ pub struct Touch {
 
 /// Where it is saved which of the worlds plugins made the player is in (`Dim::made`).
 const WORLD_NUMBER: &str = "flint:world";
+
+/// The order vanilla writes a player's fields in (`saveWithoutId` and each class's
+/// `addAdditionalSaveData`): `/data get` shows fields that share a hash bucket in it.
+const FIELDS: [&str; 67] = [
+    "Pos", "Motion", "Rotation", "fall_distance", "Fire", "Air", "OnGround", "Invulnerable", "PortalCooldown", "invulnerable_time", "UUID", "CustomName", "CustomNameVisible",
+    "Silent", "NoGravity", "Glowing", "TicksFrozen", "HasVisualFire", "Tags", "data",
+    "Health", "HurtTime", "DeathTime", "AbsorptionAmount", "current_impulse_context_reset_grace_time", "current_explosion_impact_pos", "attributes", "active_effects", "FallFlying",
+    "sleeping_pos", "Brain", "last_hurt_by_player", "last_hurt_by_player_memory_time", "last_hurt_by_mob", "ticks_since_last_hurt_by_mob", "equipment", "locator_bar_icon",
+    "DataVersion", "Inventory", "SelectedItemSlot", "SleepTimer", "XpP", "XpLevel", "XpTotal", "XpSeed", "Score", "foodLevel", "foodTickTimer", "foodSaturationLevel",
+    "foodExhaustionLevel", "abilities", "EnderItems", "LastDeathLocation",
+    "warden_spawn_tracker", "playerGameType", "previousPlayerGameType", "seenCredits", "entered_nether_pos", "last_explosion_impact_pos", "RootVehicle", "recipeBook", "Dimension",
+    "respawn", "spawn_extra_particles_on_fall", "raid_omen_position", "ender_pearls", "post_effects",
+];
 
 /// Where the shoulder parrots are saved (vanilla ServerPlayer).
 const SHOULDER_KEYS: [&str; 2] = ["ShoulderEntityLeft", "ShoulderEntityRight"];
@@ -313,6 +352,15 @@ pub struct PortalTimer {
     pub inside: bool,
 }
 
+/// A trip through a portal, from where the player stands in it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PortalTrip {
+    pub kind: PortalKind,
+    pub entry: [i32; 3],
+    pub dim: crate::world::dim::Dim,
+    pub pos: [f64; 3],
+}
+
 /// A player's portal state: vanilla `portalProcess`, `portalCooldown` and
 /// `isChangingDimension`, and the end credits (`wonGame`).
 #[derive(Clone, Copy, Debug, Default)]
@@ -322,6 +370,8 @@ pub struct PortalState {
     pub cooldown: i32,
     /// Between a trip and the client's first movement in the new dimension.
     pub changing: bool,
+    /// On the way through a portal whose far side is not there yet (`sim/land.rs`).
+    pub trip: Option<PortalTrip>,
     /// Watching the end credits: leaving them respawns the player.
     pub won_game: bool,
 }
@@ -333,6 +383,12 @@ impl Default for Env {
 }
 
 impl Player {
+    pub fn online_place(&self) -> (i32, u32) {
+        self.place.online.unwrap_or((self.snap.id, 0))
+    }
+    pub fn level_place(&self) -> (i32, u32) {
+        self.place.level.unwrap_or((self.snap.id, 0))
+    }
     /// The player dies here (vanilla `setLastDeathLocation`).
     pub fn died_here(&mut self) -> super::DeathPlace {
         let (dim, p) = (self.snap.dim, self.snap.pos);
@@ -445,6 +501,7 @@ impl Player {
         Player {
             snap,
             listed: Default::default(),
+            place: Default::default(),
             tx,
             placed: Default::default(),
             stale_moves: 0,
@@ -513,9 +570,12 @@ impl Player {
             fall_flying: false,
             fall_fly_ticks: 0,
             dig: None,
+            late_dig: None,
             using: None,
             attack_ticker: 0,
             swinging: None,
+            struck: None,
+            missed: None,
             melee: super::combat::MeleeState { grounded, ..Default::default() },
             last_held: (0, 0),
             xp_level: 0,
@@ -523,6 +583,7 @@ impl Player {
             xp_total: 0,
             skin_parts,
             left_handed: false,
+            text_filter: false,
             score: 0,
             xp_delay: 0,
             health_dirty: true,
@@ -545,8 +606,11 @@ impl Player {
             touch: Touch::default(),
             fly_allowed: false,
             fly_speed: 1.0,
+            held_still: false,
             hidden: None,
             cannot_see: Vec::new(),
+            mirages: Default::default(),
+            at_mirage: false,
             own_time: None,
             own_weather: None,
             name_tag: None,
@@ -566,6 +630,11 @@ impl Player {
     /// Flying, if they may (`getAbilities().flying`).
     pub fn is_flying(&self) -> bool {
         self.flying && self.may_fly()
+    }
+
+    /// Tell the client whether and how it may fly.
+    pub fn send_flight(&self) {
+        self.send(super::Event::Flight(super::Flight { allowed: self.fly_allowed, flying: self.flying, speed: self.fly_speed, still: self.held_still }));
     }
 
     #[inline]
@@ -764,6 +833,22 @@ impl Player {
         self.snap.edition == super::Edition::Java && self.body_gone()
     }
 
+    /// The slots that changed since the last look (`Inventory::take_changed`). New items may teach
+    /// recipes.
+    pub fn inventory_news(&mut self) -> u64 {
+        let screen = if self.menu.kind == super::menu::MenuKind::Inventory { 0 } else { self.menu.window };
+        let shown = screen == 0 || self.menu.slots.last().is_some_and(|s| matches!(s.at, super::menu::At::Inv(_)));
+        let news = self.inv.take_changed(screen, shown);
+        let changed: Vec<u16> = (0..41).filter(|&i| news & (1u64 << i) != 0 && !self.inv.slots[i].is_empty()).map(|i| self.inv.slots[i].id).collect();
+        if !changed.is_empty() {
+            let new = self.book.check_inventory(&self.inv, &changed);
+            if !new.is_empty() {
+                self.send(super::Event::RecipesUnlocked(new));
+            }
+        }
+        news
+    }
+
     /// What others see the player holding and wearing: main hand, offhand, feet..head.
     pub fn equipment(&self) -> [ItemStack; 6] {
         let s = &self.inv.slots;
@@ -778,6 +863,15 @@ impl Player {
     }
 
     // ---------- save file ----------
+
+    /// The dimension a saved player is in. None when it does not say; `Some(None)` for one
+    /// this server does not have (any more: plugins remove theirs), nor does a new world that
+    /// has the name of theirs. That puts the player at the world spawn.
+    pub fn saved_dim(c: &Compound) -> Option<Option<crate::world::dim::Dim>> {
+        use crate::world::dim::Dim;
+        let dim = c.str("Dimension").map(Dim::from_key).or_else(|| c.int("Dimension").map(|i| Dim::from_key(&i.to_string())))?;
+        Some(dim.filter(|d| d.made() == c.int(WORLD_NUMBER).unwrap_or(0) as u64))
+    }
 
     /// Apply a save file. Returns the saved position, if any.
     pub fn load_nbt(&mut self, mut c: Compound) -> Option<Pos> {
@@ -830,17 +924,14 @@ impl Player {
         for (i, k) in SHOULDER_KEYS.iter().enumerate() {
             self.shoulder[i] = c.compound(k).cloned().unwrap_or_default();
         }
-        // A dimension this server does not have (any more: plugins remove theirs) puts the
-        // player at the world spawn, where they are unless this says otherwise.
-        let dim = c.str("Dimension").map(crate::world::dim::Dim::from_key).or_else(|| c.int("Dimension").map(|i| crate::world::dim::Dim::from_key(&i.to_string())));
-        // (Nor does a new world that has the name of theirs.)
-        let another = |d: crate::world::dim::Dim| d.made() != c.int(WORLD_NUMBER).unwrap_or(0) as u64;
-        let lost = dim.is_some_and(|d| d.is_none_or(another));
+        let dim = Player::saved_dim(&c);
+        let lost = dim == Some(None);
         if !lost {
             self.snap.dim = dim.flatten().unwrap_or_default();
         }
         self.warden = super::vibration::WardenTracker::load(c.compound("warden_spawn_tracker"));
         self.extra = c;
+        super::attribute::walk_as_able(&mut self.extra);
         if self.extra.int("XpSeed").unwrap_or(0) == 0 {
             self.extra.insert("XpSeed", crate::nbt::Tag::Int(fastrand::i32(..)));
         }
@@ -949,12 +1040,25 @@ impl Player {
         }
         let (inv, eq) = self.inv.to_nbt();
         c.insert("Inventory", inv);
-        if eq.0.is_empty() {
+        // (`PlayerEquipment.isEmpty` asks the hand, which is not among them, as well.)
+        if eq.0.is_empty() && self.inv.held().is_empty() {
             c.remove("equipment");
         } else {
             c.insert("equipment", Tag::Compound(eq));
         }
         c.insert("recipeBook", Tag::Compound(self.book.to_nbt()));
+        // What vanilla always writes, though nothing of it is ever so for a player here.
+        let mut brain = Compound::new();
+        brain.insert("memories", Tag::Compound(Compound::new()));
+        c.insert("Brain", Tag::Compound(brain));
+        for k in ["Invulnerable", "seenCredits", "spawn_extra_particles_on_fall"] {
+            if c.get(k).is_none() {
+                c.insert(k, Tag::Byte(0));
+            }
+        }
+        if c.get("current_impulse_context_reset_grace_time").is_none() {
+            c.insert("current_impulse_context_reset_grace_time", Tag::Int(0));
+        }
         c.insert("EnderItems", super::container::write_items(&self.ender));
         let creative = self.gamemode == 1;
         let spectator = self.gamemode == 3;
@@ -971,6 +1075,7 @@ impl Player {
             ab.insert("walkSpeed", Tag::Float(0.1));
         }
         c.insert("abilities", Tag::Compound(ab));
+        c.0.sort_by_key(|(k, _)| FIELDS.iter().position(|f| f == k).unwrap_or(FIELDS.len()));
         c
     }
 }
@@ -1039,6 +1144,23 @@ mod tests {
             dim: Default::default(),
         };
         Player::new(snap, super::super::post::post().0, 0)
+    }
+
+    /// However the fields were ordered in the file, they are written as vanilla writes them.
+    #[test]
+    fn fields_are_in_vanilla_s_order() {
+        let mut p = player();
+        for k in ["locator_bar_icon", "post_effects", "Tags"] {
+            p.extra.insert(k, Tag::List(8, vec![Tag::String("x".into())]));
+        }
+        let keys = |p: &Player| p.to_nbt().0.into_iter().map(|(k, _)| k).collect::<Vec<_>>();
+        let first = keys(&p);
+        assert_eq!(first[..4], ["Pos", "Motion", "Rotation", "fall_distance"]);
+        assert_eq!(first.last().map(String::as_str), Some("post_effects"));
+        assert!(first.iter().all(|k| FIELDS.contains(&k.as_str())), "{first:?}");
+        p.extra = p.to_nbt();
+        p.extra.0.reverse();
+        assert_eq!(keys(&p), first);
     }
 
     #[test]

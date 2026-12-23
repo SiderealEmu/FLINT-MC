@@ -3,14 +3,16 @@
 
 use super::*;
 use crate::game::plugin_packs::PluginPack;
-use std::cell::{Cell, RefCell};
+use crate::plugin::older;
+use std::cell::{Cell, Ref, RefCell, RefMut};
 use std::collections::{BTreeMap, BTreeSet};
+use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{OnceLock, Weak};
 use std::sync::mpsc::{Receiver, Sender};
 use std::time::{Duration, Instant, SystemTime};
 use wasmtime::component::{Component, HasSelf, Linker, ResourceTable};
-use wasmtime::{Engine, Store, StoreLimits, StoreLimitsBuilder};
+use wasmtime::{Engine, Store, StoreLimits, StoreLimitsBuilder, UpdateDeadline};
 use wasmtime_wasi::{FsPerms, WasiCtx, WasiCtxView, WasiView};
 
 pub mod bindings {
@@ -24,7 +26,10 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.54.0";
+pub const API_VERSION: &str = "0.61.0";
+
+/// The plugin API itself.
+pub const API: &str = include_str!("../../plugin-sdk/wit/flint.wit");
 
 /// How often the engine's epoch moves on; a call may run `timeout_ms` worth of epochs.
 const EPOCH_MS: u64 = 50;
@@ -62,6 +67,8 @@ pub struct State {
     outbox: Vec<(String, String)>,
     /// Every loaded plugin.
     peers: Arc<Vec<PluginInfo>>,
+    /// How every plugin in the folder is doing, and what the owner should know besides.
+    folder: Arc<(Vec<PluginStanding>, Vec<String>)>,
     /// The plugin's database, opened when it is first used, and where it lives.
     db: Option<db::Database>,
     db_file: Option<PathBuf>,
@@ -76,6 +83,13 @@ pub struct State {
     net_next: u32,
     net_in_flight: u32,
     net_done: (Sender<net::Done>, Receiver<net::Done>),
+    sockets: sockets::Sockets,
+    /// The other plugins (none while this one only says who it is).
+    shelf: Weak<Shelf>,
+    /// How many plugins wait for the answer of this one, each for the next.
+    depth: u32,
+    /// Time it waited for others' answers in this call: not its own.
+    waited: Duration,
 }
 
 /// A plugin's store may hold this much (keys and values).
@@ -85,6 +99,11 @@ const STORAGE_SAVE_SECS: u64 = 30;
 /// Messages a plugin may have waiting, and how big one may be.
 const OUTBOX_MAX: usize = 256;
 const MESSAGE_MAX: usize = 64 << 10;
+/// A question to another plugin, and its answer, may be this big.
+const ASK_MAX: usize = 1 << 20;
+/// How many plugins may wait for each other's answers in a row: each takes up to half a MiB
+/// (`Config::max_wasm_stack`) of the game thread's stack.
+const ASK_DEEP: u32 = 4;
 
 /// Chunks further out than this are outside the world.
 const MAX_CHUNK: i32 = 30_000_000 / 16;
@@ -110,6 +129,10 @@ impl State {
             net_next: 1,
             net_in_flight: 0,
             net_done: std::sync::mpsc::channel(),
+            sockets: Default::default(),
+            shelf: Weak::new(),
+            depth: 0,
+            waited: Duration::ZERO,
             id: id.to_string(),
             host: HostPtr::default(),
             sender: None,
@@ -128,6 +151,7 @@ impl State {
             storage_saved: Instant::now(),
             outbox: Vec::new(),
             peers: Arc::default(),
+            folder: Arc::default(),
         }
     }
 
@@ -187,6 +211,8 @@ struct Loaded {
     /// The file it came from, and how old that was.
     file: String,
     modified: Option<SystemTime>,
+    /// The version of the plugin API it was built for, when that is an older one.
+    older: Option<String>,
     /// Why it does not run: it is held back, did not start, or stopped.
     why: Option<String>,
     /// The owner switched it off.
@@ -200,10 +226,70 @@ struct Loaded {
     failed: bool,
 }
 
+/// The plugins, in the order they are asked about events; those held back come last. A plugin
+/// that is called is taken out for that long, so that it can ask one of the others (`ask`),
+/// and none is ever called while it runs already.
+struct Shelf {
+    all: Vec<RefCell<Loaded>>,
+    /// Who they are, which can be read while they run, too.
+    who: Vec<PluginInfo>,
+    /// Epochs a call may run for.
+    deadline: u64,
+}
+
+// SAFETY: the shelf is a `Runtime`'s, and its plugins' stores only look at it (`State::shelf`)
+// while that calls into them. A `Runtime` is no `Sync`, so all of this is on one thread at a time.
+unsafe impl Sync for Shelf {}
+
+impl Shelf {
+    fn iter(&self) -> impl DoubleEndedIterator<Item = Ref<'_, Loaded>> + ExactSizeIterator {
+        self.all.iter().map(RefCell::borrow)
+    }
+    fn iter_mut(&self) -> impl DoubleEndedIterator<Item = RefMut<'_, Loaded>> + ExactSizeIterator {
+        self.all.iter().map(RefCell::borrow_mut)
+    }
+    fn at(&self, i: usize) -> Ref<'_, Loaded> {
+        self.all[i].borrow()
+    }
+    fn at_mut(&self, i: usize) -> RefMut<'_, Loaded> {
+        self.all[i].borrow_mut()
+    }
+
+    /// Ask the running plugins that go by the name `who`, one after the other, until one has an
+    /// answer. `from` is the plugin that asks: it is in the middle of a call.
+    fn ask(&self, from: &mut State, who: &str, question: &str, details: &str) -> Result<Option<String>, String> {
+        let (id, depth, host) = (from.id.clone(), from.depth + 1, from.host.get());
+        for (p, info) in self.all.iter().zip(&self.who) {
+            // (A plugin does not answer itself.)
+            if info.id == id || !stands_for(info, who) {
+                continue;
+            }
+            let Ok(mut p) = p.try_borrow_mut() else { return Err(format!("{} waits for an answer itself", info.id)) };
+            let p = &mut *p;
+            if !p.enabled || p.failed || p.wanted & Ev::Ask.bit() == 0 {
+                continue;
+            }
+            p.store.data_mut().depth = depth;
+            let answer = call(p, host, self.deadline, None, |b, s| b.flint_plugin_events().call_on_ask(s, &id, question, details));
+            p.store.data_mut().depth = 0;
+            match answer {
+                Some(Reply::Unhandled) => p.wanted &= !Ev::Ask.bit(),
+                Some(Reply::Pass) => {}
+                Some(Reply::Answer(a)) if a.len() > ASK_MAX => return Err(format!("the answer of {} is bigger than {} MiB", p.info.id, ASK_MAX >> 20)),
+                Some(Reply::Answer(a)) => return Ok(Some(a)),
+                Some(Reply::Refuse(why)) => return Err(why),
+                None => return Err(format!("{} stopped over it", p.info.id)),
+            }
+        }
+        Ok(None)
+    }
+}
+
 /// The loaded plugins.
 pub struct Runtime {
-    /// In the order they are asked about events; those held back come last.
-    plugins: Vec<Loaded>,
+    plugins: Arc<Shelf>,
+    /// (Its plugins must not be used by two threads at once, see `Shelf`.)
+    one_thread: PhantomData<Cell<()>>,
     /// The ones that can run, in the order they start.
     start: Vec<usize>,
     /// Files in the folder that are not used, and why.
@@ -216,8 +302,9 @@ pub struct Runtime {
     command_clashes: Vec<String>,
     /// What plugins kept from happening, the last one first.
     stopped: Vec<Stopped>,
-    /// Epochs a call may run for.
-    deadline: u64,
+    /// The plugin that has just asked for what the others are being asked about: it is not
+    /// asked itself.
+    asking: Option<String>,
     commands_dirty: bool,
 }
 
@@ -240,6 +327,8 @@ pub struct Standing {
     pub info: PluginInfo,
     pub file: String,
     pub modified: Option<SystemTime>,
+    /// The version of the plugin API it was built for, when that is an older one.
+    pub older: Option<String>,
     pub runs: bool,
     pub off: bool,
     pub why: Option<String>,
@@ -403,8 +492,8 @@ impl Ready {
         for f in &files {
             let file = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             match compiled::component(&engine, f, &s.code_folder).and_then(|c| identify(&engine, &linker, &c, s)) {
-                Ok((pre, info)) => {
-                    found.push(fit::Found { file, modified: f.metadata().and_then(|m| m.modified()).ok(), info });
+                Ok((pre, info, older)) => {
+                    found.push(fit::Found { file, modified: f.metadata().and_then(|m| m.modified()).ok(), older, info });
                     code.push(pre);
                 }
                 Err(why) => broken.push((file, why)),
@@ -412,6 +501,26 @@ impl Ready {
         }
         let plan = fit::plan(&found, &broken, &switched_off(s));
         Some(Ready { engine, found, code, broken, plan, took: started.elapsed() })
+    }
+
+    /// What becomes of each plugin file, a line for each, and whether every one that is to run does.
+    pub fn report(&self) -> (Vec<String>, bool) {
+        let mut out = Vec::new();
+        let mut good = self.broken.is_empty();
+        for (i, f) in self.found.iter().enumerate() {
+            let what = match self.plan.held.get(&i) {
+                None => "runs".to_string(),
+                Some(fit::Held::Off) => "is switched off".into(),
+                Some(fit::Held::Copy(why)) => format!("is not used: {why}"),
+                Some(fit::Held::Unfit(why)) => {
+                    good = false;
+                    format!("cannot run: {why}")
+                }
+            };
+            out.push(format!("{}: {} {} (plugin API {}) {what}", f.file, f.info.id, f.info.version, f.older.as_deref().unwrap_or(API_VERSION)));
+        }
+        out.extend(self.broken.iter().map(|(file, why)| format!("{file}: cannot be loaded: {why}")));
+        (out, good)
     }
 
     /// Whether these plugins add other things to the game than it has, which takes a restart.
@@ -457,6 +566,11 @@ impl Ready {
     }
 }
 
+/// Whether a plugin is the one, or offers the thing, that others call by this name.
+fn stands_for(p: &PluginInfo, name: &str) -> bool {
+    p.id == name || p.offers.iter().any(|x| x == name)
+}
+
 impl Runtime {
     /// Compile and instantiate every plugin in the folder. None when there are none.
     pub fn load(s: &Settings) -> Option<Runtime> {
@@ -475,7 +589,7 @@ impl Runtime {
         let mut place: BTreeMap<usize, usize> = BTreeMap::new();
         let back = held.iter().filter(|(_, h)| !matches!(h, fit::Held::Copy(_))).map(|(&i, _)| i);
         for i in asked.iter().copied().chain(back) {
-            let fit::Found { file, info, modified } = &found[i];
+            let fit::Found { file, info, modified, older } = &found[i];
             match instantiate(engine, &code[i], info, file, s) {
                 Ok(mut p) => {
                     match held.get(&i) {
@@ -483,7 +597,7 @@ impl Runtime {
                         Some(fit::Held::Unfit(why)) => p.why = Some(why.clone()),
                         Some(fit::Held::Copy(_)) | None => {}
                     }
-                    p.modified = *modified;
+                    (p.modified, p.older) = (*modified, older.clone());
                     place.insert(i, plugins.len());
                     plugins.push(p);
                 }
@@ -497,8 +611,13 @@ impl Runtime {
         }
         let start: Vec<usize> = start.iter().filter_map(|i| place.get(i).copied()).collect();
         let notes = notes.clone();
+        let who = plugins.iter().map(|p| p.info.clone()).collect();
+        let plugins = Arc::new(Shelf { who, all: plugins.into_iter().map(RefCell::new).collect(), deadline: deadline(s) });
+        for mut p in plugins.iter_mut() {
+            p.store.data_mut().shelf = Arc::downgrade(&plugins);
+        }
         let mut rt =
-            Runtime { plugins, start, unused, notes, content_notes: Vec::new(), command_clashes: Vec::new(), stopped: Vec::new(), deadline: deadline(s), commands_dirty: true };
+            Runtime { plugins, one_thread: PhantomData, start, unused, notes, content_notes: Vec::new(), command_clashes: Vec::new(), stopped: Vec::new(), asking: None, commands_dirty: true };
         rt.tell_peers();
         rt
     }
@@ -510,7 +629,7 @@ impl Runtime {
         for (file, why) in &rt.unused {
             log::error!("plugin {file} is not used: {why}");
         }
-        for p in &rt.plugins {
+        for p in rt.plugins.iter() {
             match &p.why {
                 Some(why) => log::error!("plugin {} does not run: {why}", p.info.id),
                 None if p.off => log::info!("Plugin {} is switched off (/plugins on {})", p.info.id, p.info.id),
@@ -519,6 +638,10 @@ impl Runtime {
         }
         for n in &rt.notes {
             log::warn!("plugins: {n}");
+        }
+        let older: Vec<String> = rt.plugins.iter().filter_map(|p| Some(format!("{} ({})", p.info.id, p.older.as_ref()?))).collect();
+        if !older.is_empty() {
+            log::info!("Built for an older plugin API than {API_VERSION}, and run all the same: {}", older.join(", "));
         }
         let took = ready.took + started.elapsed();
         drop(ready);
@@ -531,13 +654,30 @@ impl Runtime {
         Some(rt)
     }
 
-    /// Tell every plugin which ones there are now, in the order they started.
+    /// Tell every plugin which ones there are now, in the order they started, and how those in
+    /// the folder are doing.
     fn tell_peers(&mut self) {
         let peers: Vec<PluginInfo> =
-            self.start.iter().map(|&i| &self.plugins[i]).filter(|p| !p.failed && p.why.is_none()).map(|p| p.info.clone()).collect();
+            self.start.iter().map(|&i| self.plugins.at(i)).filter(|p| !p.failed && p.why.is_none()).map(|p| p.info.clone()).collect();
         let peers = Arc::new(peers);
-        for p in &mut self.plugins {
-            p.store.data_mut().peers = peers.clone();
+        let state = |p: &Loaded| match &p.why {
+            _ if p.off => PluginState::Off,
+            Some(why) => PluginState::Stopped(why.clone()),
+            None => PluginState::Running,
+        };
+        let standing = |p: &Loaded| PluginStanding {
+            info: p.info.clone(),
+            file: p.file.clone(),
+            state: state(p),
+            commands: if p.failed { Vec::new() } else { p.store.data().commands.clone() },
+        };
+        let standings = self.plugins.iter().map(|p| standing(&p)).collect();
+        let unused = self.unused.iter().map(|(file, why)| format!("{file} is not used: {why}"));
+        let folder = Arc::new((standings, unused.chain(self.notes()).collect()));
+        for mut p in self.plugins.iter_mut() {
+            let p = &mut *p;
+            let st = p.store.data_mut();
+            (st.peers, st.folder) = (peers.clone(), folder.clone());
         }
     }
 
@@ -546,9 +686,10 @@ impl Runtime {
     /// yet during this call (see `NoServer`). A plugin that is held back only adds what may
     /// lie in the world or in a chest already: its blocks and items, and how they look.
     pub fn content(&mut self) -> content::Declared {
-        let deadline = self.deadline;
+        let deadline = self.plugins.deadline;
         let mut out = content::Declared::default();
-        for p in &mut self.plugins {
+        for mut p in self.plugins.iter_mut() {
+            let p = &mut *p;
             if let Some(c) = call(p, &mut NoServer, deadline, None, |b, s| b.call_content(s)) {
                 out.names.push((p.info.id.clone(), p.info.name.clone()));
                 out.items.extend(c.items.into_iter().map(|it| (p.info.id.clone(), it)));
@@ -567,22 +708,23 @@ impl Runtime {
                 out.sounds.extend(c.sounds.into_iter().map(|s| (p.info.id.clone(), s)));
                 out.mobs.extend(c.mobs.into_iter().map(|m| (p.info.id.clone(), m)));
                 out.pictures |= c.pictures;
+                out.pack_files.extend(c.pack_files.into_iter().map(|f| (p.info.id.clone(), f)));
+                out.look.extend(c.look.into_iter().map(|s| (p.info.id.clone(), s)));
             }
         }
         // As they start, not as they are asked: what a plugin needs comes before it.
-        let starts = |pack: &PluginPack| self.start.iter().position(|&i| self.plugins[i].info.id == pack.plugin());
+        let starts = |pack: &PluginPack| self.start.iter().position(|&i| self.plugins.at(i).info.id == pack.plugin());
         out.world_files.sort_by_key(starts);
         out
     }
 
     /// Why a plugin cannot start, though it fits: something it needs did not start.
     fn let_down(&self, i: usize) -> Option<String> {
-        let stands_for = |o: &Loaded, name: &str| o.info.id == name || o.info.offers.iter().any(|x| x == name);
         // (One it needs that starts after it needs it too: such a ring is not a reason.)
         let at = self.start.iter().position(|&o| o == i)?;
         let before = &self.start[..at];
-        self.plugins[i].info.needs.iter().filter(|n| !n.optional).find_map(|n| {
-            let mut who = before.iter().map(|&o| &self.plugins[o]).filter(|o| stands_for(o, &n.id)).peekable();
+        self.plugins.at(i).info.needs.iter().filter(|n| !n.optional).find_map(|n| {
+            let mut who = before.iter().map(|&o| self.plugins.at(o)).filter(|o| stands_for(&o.info, &n.id)).peekable();
             let down = who.peek()?.info.id.clone();
             who.all(|o| !o.enabled || o.failed).then(|| format!("it needs {}, and {down} did not start", n.id))
         })
@@ -590,16 +732,18 @@ impl Runtime {
 
     /// Call every plugin's `enable` (once, after loading), what they need first.
     pub fn enable_all(&mut self, host: &mut (dyn Host + 'static)) {
-        let deadline = self.deadline * START as u64;
+        let deadline = self.plugins.deadline * START as u64;
         for i in self.start.clone() {
             if let Some(why) = self.let_down(i) {
-                let p = &mut self.plugins[i];
+                let mut p = self.plugins.at_mut(i);
                 log::error!("plugin {} does not run: {why}", p.info.id);
                 p.why = Some(why);
+                drop(p);
                 self.tell_peers();
                 continue;
             }
-            let p = &mut self.plugins[i];
+            let mut lent = self.plugins.at_mut(i);
+            let p = &mut *lent;
             // Its store, as it is on disk now: the plugins may have been loaded a while ago
             // (in a live update, while the old server's plugins were still running and
             // saving).
@@ -627,7 +771,9 @@ impl Runtime {
             if p.store.data().commands_dirty {
                 self.commands_dirty = true;
             }
-            if p.failed {
+            let failed = p.failed;
+            drop(lent);
+            if failed {
                 self.tell_peers();
             }
         }
@@ -635,12 +781,14 @@ impl Runtime {
 
     /// Call every running plugin's `disable` (shutdown or reload), what they need last.
     pub fn disable_all(&mut self, host: &mut (dyn Host + 'static)) {
-        let deadline = self.deadline;
+        let deadline = self.plugins.deadline;
         for i in self.start.clone().into_iter().rev() {
-            let p = &mut self.plugins[i];
+            let mut p = self.plugins.at_mut(i);
+            let p = &mut *p;
             if p.enabled && !p.failed {
                 call(p, host, deadline, None, |b, s| b.call_disable(s));
                 p.enabled = false;
+                p.store.data_mut().sockets = Default::default();
             }
             web::site(&p.info.id).clear();
             p.store.data_mut().save_storage(true);
@@ -656,7 +804,7 @@ impl Runtime {
     pub fn has_timers(&self) -> bool {
         self.plugins.iter().any(|p| {
             let st = p.store.data();
-            p.enabled && !p.failed && (!st.timers.is_empty() || st.storage_dirty || st.net_in_flight > 0)
+            p.enabled && !p.failed && (!st.timers.is_empty() || st.storage_dirty || st.net_in_flight > 0 || !st.sockets.is_empty())
         })
     }
 
@@ -669,13 +817,13 @@ impl Runtime {
     /// this runs go out too, for a few rounds: plugins that never stop answering each
     /// other lose the rest.
     pub fn deliver(&mut self, host: &mut (dyn Host + 'static)) {
-        let deadline = self.deadline;
+        let deadline = self.plugins.deadline;
         for round in 0.. {
             let mail: Vec<(usize, String, String)> = self
                 .plugins
                 .iter_mut()
                 .enumerate()
-                .flat_map(|(i, p)| std::mem::take(&mut p.store.data_mut().outbox).into_iter().map(move |(t, m)| (i, t, m)))
+                .flat_map(|(i, mut p)| std::mem::take(&mut p.store.data_mut().outbox).into_iter().map(move |(t, m)| (i, t, m)))
                 .collect();
             if mail.is_empty() {
                 break;
@@ -685,8 +833,9 @@ impl Runtime {
                 break;
             }
             for (from, topic, payload) in mail {
-                let sender = self.plugins[from].info.id.clone();
-                for (i, p) in self.plugins.iter_mut().enumerate() {
+                let sender = self.plugins.at(from).info.id.clone();
+                for (i, mut p) in self.plugins.iter_mut().enumerate() {
+                    let p = &mut *p;
                     if i == from || !p.enabled || p.failed || p.wanted & Ev::Message.bit() == 0 {
                         continue;
                     }
@@ -702,7 +851,7 @@ impl Runtime {
     /// since last asked.
     pub fn take_commands(&mut self) -> Option<Vec<CommandInfo>> {
         let dirty =
-            std::mem::take(&mut self.commands_dirty) | self.plugins.iter_mut().fold(false, |d, p| d | std::mem::take(&mut p.store.data_mut().commands_dirty));
+            std::mem::take(&mut self.commands_dirty) | self.plugins.iter_mut().fold(false, |d, mut p| d | std::mem::take(&mut p.store.data_mut().commands_dirty));
         if !dirty {
             return None;
         }
@@ -711,8 +860,9 @@ impl Runtime {
         let mut clashes = Vec::new();
         // Every command goes by `/<plugin>:<name>` too. When two plugins want the same name,
         // the one asked first has it, and a command's own name comes before another's alias.
+        let plugins: Vec<_> = self.plugins.iter().collect();
         let all = |alias: bool| {
-            self.plugins.iter().enumerate().filter(|(_, p)| p.enabled && !p.failed).flat_map(move |(i, p)| {
+            plugins.iter().enumerate().filter(|(_, p)| p.enabled && !p.failed).flat_map(move |(i, p)| {
                 p.store.data().commands.iter().flat_map(move |c| {
                     let names = if alias { c.aliases.as_slice() } else { std::slice::from_ref(&c.name) };
                     names.iter().map(move |n| (i, &p.info.id, c, n))
@@ -738,7 +888,7 @@ impl Runtime {
                 }
                 continue;
             }
-            clashes.push(format!("{} and {id} both have the command /{name}: it is {}'s, and /{full} is {id}'s", self.plugins[first].info.id, self.plugins[first].info.id));
+            clashes.push(format!("{} and {id} both have the command /{name}: it is {}'s, and /{full} is {id}'s", plugins[first].info.id, plugins[first].info.id));
             out.push(info(full, true));
         }
         for c in &clashes {
@@ -746,7 +896,9 @@ impl Runtime {
                 log::warn!("plugins: {c}");
             }
         }
+        drop(plugins);
         self.command_clashes = clashes;
+        self.tell_peers();
         Some(out)
     }
 
@@ -771,12 +923,13 @@ impl Runtime {
             info: p.info.clone(),
             file: p.file.clone(),
             modified: p.modified,
+            older: p.older.clone(),
             runs: p.enabled && !p.failed,
             off: p.off,
             why: p.why.clone(),
             commands: p.store.data().commands.iter().map(|c| c.name.clone()).collect(),
         };
-        self.plugins.iter().map(standing).collect()
+        self.plugins.iter().map(|p| standing(&p)).collect()
     }
 
     /// Files in the plugins folder that are not used, and why.
@@ -808,9 +961,9 @@ impl Runtime {
 
     /// Whether the plugin `later` says itself that it goes with `first`.
     pub fn goes_with(&self, first: &str, later: &str) -> bool {
-        let info = |id: &str| self.plugins.iter().map(|p| &p.info).find(|i| i.id == id);
-        let (Some(first), Some(later)) = (info(first), info(later)) else { return false };
-        later.needs.iter().any(|n| n.id == first.id || first.offers.contains(&n.id))
+        let plugin = |id: &str| self.plugins.iter().find(|p| p.info.id == id);
+        let (Some(first), Some(later)) = (plugin(first), plugin(later)) else { return false };
+        later.info.needs.iter().any(|n| stands_for(&first.info, &n.id))
     }
 
     /// What plugins kept from happening, the last one first.
@@ -819,10 +972,10 @@ impl Runtime {
     }
 
     fn note_stopped(&mut self, ev: Ev, i: usize) {
-        let plugin = &self.plugins[i].info.id;
-        let mut s = match self.stopped.iter().position(|s| s.ev == ev && &s.plugin == plugin) {
+        let p = self.plugins.at(i);
+        let mut s = match self.stopped.iter().position(|s| s.ev == ev && s.plugin == p.info.id) {
             Some(at) => self.stopped.remove(at),
-            None => Stopped { ev, plugin: plugin.clone(), times: 0, last: Instant::now() },
+            None => Stopped { ev, plugin: p.info.id.clone(), times: 0, last: Instant::now() },
         };
         s.times = s.times.saturating_add(1);
         s.last = Instant::now();
@@ -839,10 +992,11 @@ impl Runtime {
         mut f: impl FnMut(&Bindings, &mut Store<State>) -> wasmtime::Result<R>,
         mut seen: impl FnMut(&R) -> Answer,
     ) {
-        let deadline = self.deadline;
+        let deadline = self.plugins.deadline;
         let mut stopped_by = None;
-        for (i, p) in self.plugins.iter_mut().enumerate() {
-            if !p.enabled || p.failed || p.wanted & ev.bit() == 0 {
+        for (i, mut p) in self.plugins.iter_mut().enumerate() {
+            let p = &mut *p;
+            if !p.enabled || p.failed || p.wanted & ev.bit() == 0 || self.asking.as_deref() == Some(p.info.id.as_str()) {
                 continue;
             }
             let Some(r) = call(p, host, deadline, None, &mut f) else { continue };
@@ -871,8 +1025,9 @@ impl Runtime {
     /// The message to send (None: cancelled).
     pub fn on_chat(&mut self, host: &mut (dyn Host + 'static), player: &Player, message: String) -> Option<String> {
         let mut msg = Some(message);
-        let deadline = self.deadline;
-        for p in &mut self.plugins {
+        let deadline = self.plugins.deadline;
+        for mut p in self.plugins.iter_mut() {
+            let p = &mut *p;
             let Some(m) = &msg else { break };
             if !p.enabled || p.failed || p.wanted & Ev::Chat.bit() == 0 {
                 continue;
@@ -889,87 +1044,78 @@ impl Runtime {
 
     /// Run a plugin command. False when the plugin wants its usage shown.
     pub fn on_command(&mut self, host: &mut (dyn Host + 'static), cmd: &CommandInfo, sender: CommandSender, args: &[String]) -> bool {
-        let deadline = self.deadline;
-        let Some(p) = self.plugins.get_mut(cmd.plugin) else { return true };
+        let deadline = self.plugins.deadline;
+        let mut p = self.plugins.at_mut(cmd.plugin);
         if !p.enabled || p.failed {
             return true;
         }
         let name = cmd.own_name().to_string();
         let s2 = sender.clone();
         !matches!(
-            call(p, host, deadline, Some(sender), |b, s| b.flint_plugin_events().call_on_command(s, &s2, &name, args)),
+            call(&mut p, host, deadline, Some(sender), |b, s| b.flint_plugin_events().call_on_command(s, &s2, &name, args)),
             Some(Outcome::Cancel | Outcome::Unhandled)
         )
     }
 
     /// A player answered a form: only the plugin that showed it hears of it.
     pub fn on_form_response(&mut self, host: &mut (dyn Host + 'static), plugin: &str, player: &Player, form: u32, response: &FormResponse) {
-        let deadline = self.deadline;
-        let Some(p) = self.plugins.iter_mut().find(|p| p.info.id == plugin) else { return };
-        if !p.enabled || p.failed {
-            return;
-        }
-        call(p, host, deadline, None, |b, s| b.flint_plugin_events().call_on_form_response(s, player, form, response));
+        let deadline = self.plugins.deadline;
+        let Some(mut p) = self.running(plugin) else { return };
+        call(&mut p, host, deadline, None, |b, s| b.flint_plugin_events().call_on_form_response(s, player, form, response));
     }
 
     /// Chunks a plugin asked for are there: only that plugin hears.
     pub fn on_chunks_ready(&mut self, host: &mut (dyn Host + 'static), plugin: &str, chunks: &[ChunkPos]) {
-        let deadline = self.deadline;
-        let Some(p) = self.plugins.iter_mut().find(|p| p.info.id == plugin) else { return };
-        if !p.enabled || p.failed {
-            return;
-        }
-        call(p, host, deadline, None, |b, s| b.flint_plugin_events().call_on_chunks_ready(s, chunks));
+        let deadline = self.plugins.deadline;
+        let Some(mut p) = self.running(plugin) else { return };
+        call(&mut p, host, deadline, None, |b, s| b.flint_plugin_events().call_on_chunks_ready(s, chunks));
     }
 
     /// A player clicked a slot of an item menu: only the plugin that showed it hears.
     pub fn on_menu_click(&mut self, host: &mut (dyn Host + 'static), plugin: &str, player: &Player, menu: u32, slot: u32, click: MenuClick) {
-        let deadline = self.deadline;
-        let Some(p) = self.plugins.iter_mut().find(|p| p.info.id == plugin) else { return };
-        if !p.enabled || p.failed {
-            return;
-        }
-        call(p, host, deadline, None, |b, s| b.flint_plugin_events().call_on_menu_click(s, player, menu, slot, click));
+        let deadline = self.plugins.deadline;
+        let Some(mut p) = self.running(plugin) else { return };
+        call(&mut p, host, deadline, None, |b, s| b.flint_plugin_events().call_on_menu_click(s, player, menu, slot, click));
     }
 
     /// A plugin that is running, by its id.
-    fn running(&mut self, id: &str) -> Option<&mut Loaded> {
+    fn running(&self, id: &str) -> Option<RefMut<'_, Loaded>> {
         self.plugins.iter_mut().find(|p| p.info.id == id).filter(|p| p.enabled && !p.failed)
     }
 
     /// Whether a player may take what is in a slot of an item menu: the plugin that showed it says.
     pub fn on_menu_take(&mut self, host: &mut (dyn Host + 'static), plugin: &str, player: &Player, menu: u32, slot: u32, item: &ItemStack) -> bool {
-        let deadline = self.deadline;
-        let Some(p) = self.running(plugin) else { return false };
+        let deadline = self.plugins.deadline;
+        let Some(mut p) = self.running(plugin) else { return false };
         // (Nothing is given out by a plugin that stopped over it.)
-        call(p, host, deadline, None, |b, s| b.flint_plugin_events().call_on_menu_take(s, player, menu, slot, item)).is_some_and(|o| o != Outcome::Cancel)
+        call(&mut p, host, deadline, None, |b, s| b.flint_plugin_events().call_on_menu_take(s, player, menu, slot, item)).is_some_and(|o| o != Outcome::Cancel)
     }
 
     /// A player changed what is in these slots of an item menu.
     pub fn on_menu_change(&mut self, host: &mut (dyn Host + 'static), plugin: &str, player: &Player, menu: u32, slots: &[u32]) {
-        let deadline = self.deadline;
-        if let Some(p) = self.running(plugin) {
-            call(p, host, deadline, None, |b, s| b.flint_plugin_events().call_on_menu_change(s, player, menu, slots));
+        let deadline = self.plugins.deadline;
+        if let Some(mut p) = self.running(plugin) {
+            call(&mut p, host, deadline, None, |b, s| b.flint_plugin_events().call_on_menu_change(s, player, menu, slots));
         }
     }
 
     /// An item menu went from a player's screen, with these items in its open slots. False when
     /// the plugin is not there to hear it.
     pub fn on_menu_close(&mut self, host: &mut (dyn Host + 'static), plugin: &str, player: &Player, menu: u32, items: &[MenuItem]) -> bool {
-        let deadline = self.deadline;
-        let Some(p) = self.running(plugin) else { return false };
-        call(p, host, deadline, None, |b, s| b.flint_plugin_events().call_on_menu_close(s, player, menu, items)).is_some()
+        let deadline = self.plugins.deadline;
+        let Some(mut p) = self.running(plugin) else { return false };
+        call(&mut p, host, deadline, None, |b, s| b.flint_plugin_events().call_on_menu_close(s, player, menu, items)).is_some()
     }
 
     /// Tab completion candidates for a plugin command.
     pub fn on_complete(&mut self, host: &mut (dyn Host + 'static), cmd: &CommandInfo, sender: CommandSender, args: &[String]) -> Vec<String> {
-        let deadline = self.deadline;
-        let Some(p) = self.plugins.get_mut(cmd.plugin) else { return Vec::new() };
+        let deadline = self.plugins.deadline;
+        let mut p = self.plugins.at_mut(cmd.plugin);
         if !p.enabled || p.failed || p.wanted & Ev::Complete.bit() == 0 {
             return Vec::new();
         }
         let name = cmd.own_name().to_string();
-        match call(p, host, deadline, None, |b, s| b.flint_plugin_events().call_on_complete(s, &sender, &name, args)) {
+        match call(&mut p, host, deadline, None, |b, s| b.flint_plugin_events().call_on_complete(s, &sender, &name, args)) {
             Some(Some(list)) => list,
             Some(None) => {
                 p.wanted &= !Ev::Complete.bit();
@@ -980,9 +1126,12 @@ impl Runtime {
     }
 
     /// Cancellable events: false when a plugin cancelled.
-    pub fn on_block_break(&mut self, host: &mut (dyn Host + 'static), player: &Player, pos: BlockPos, block: &str) -> bool {
+    /// `asked_by`: the plugin that has the player break it (`break-block-as`).
+    pub fn on_block_break(&mut self, host: &mut (dyn Host + 'static), player: &Player, pos: BlockPos, block: &str, asked_by: Option<&str>) -> bool {
         let mut ok = true;
+        self.asking = asked_by.map(String::from);
         self.each(host, Ev::BlockBreak, |b, s| b.flint_plugin_events().call_on_block_break(s, player, pos, block), |o| cancel(*o, &mut ok));
+        self.asking = None;
         ok
     }
 
@@ -996,6 +1145,10 @@ impl Runtime {
     /// `face`: the side of the block the player hit.
     pub fn on_block_hit(&mut self, host: &mut (dyn Host + 'static), player: &Player, pos: BlockPos, block: &str, face: Direction) -> bool {
         self.ask(host, Ev::BlockHit, |b, s| b.flint_plugin_events().call_on_block_hit(s, player, pos, block, face))
+    }
+
+    pub fn on_shown_block_click(&mut self, host: &mut (dyn Host + 'static), player: &Player, pos: BlockPos, block: &str, attack: bool) {
+        self.tell(host, Ev::ShownBlockClick, |b, s| b.flint_plugin_events().call_on_shown_block_click(s, player, pos, block, attack));
     }
 
     /// A player let go of an item they held in use (`finished`: it ended by itself).
@@ -1019,6 +1172,16 @@ impl Runtime {
     /// How much a player is hurt (None: a plugin cancelled).
     pub fn on_damage(&mut self, host: &mut (dyn Host + 'static), player: &Player, amount: f32, cause: &str, attacker: Option<i32>) -> Option<f32> {
         self.damage(host, Ev::Damage, amount, |b, s, amount| b.flint_plugin_events().call_on_damage(s, player, amount, cause, attacker))
+    }
+
+    /// A raised shield is about to stop `amount` of damage: whether it does.
+    pub fn on_shield_block(&mut self, host: &mut (dyn Host + 'static), player: &Player, shield: &ItemStack, amount: f32, cause: &str, attacker: Option<i32>) -> bool {
+        self.ask(host, Ev::ShieldBlock, |b, s| b.flint_plugin_events().call_on_shield_block(s, player, shield, amount, cause, attacker))
+    }
+
+    /// Somebody is about to press a pressure plate: whether they do.
+    pub fn on_plate_press(&mut self, host: &mut (dyn Host + 'static), pos: BlockPos, block: &str, by: &Entity) -> bool {
+        self.ask(host, Ev::PlatePress, |b, s| b.flint_plugin_events().call_on_plate_press(s, pos, block, by))
     }
 
     /// The damage left after every plugin had its say (None: cancelled). Each plugin sees
@@ -1157,8 +1320,9 @@ impl Runtime {
     /// before it left.
     pub fn on_sign_change(&mut self, host: &mut (dyn Host + 'static), player: &Player, pos: BlockPos, front: bool, lines: Vec<String>) -> Option<Vec<String>> {
         let mut out = Some(lines);
-        let deadline = self.deadline;
-        for p in &mut self.plugins {
+        let deadline = self.plugins.deadline;
+        for mut p in self.plugins.iter_mut() {
+            let p = &mut *p;
             let Some(l) = &out else { break };
             if !p.enabled || p.failed || p.wanted & Ev::SignChange.bit() == 0 {
                 continue;
@@ -1178,8 +1342,9 @@ impl Runtime {
     pub fn on_announce(&mut self, host: &mut (dyn Host + 'static), player: &Player, kind: Announcement, line: &str) -> Announce {
         let mut out = Announce::Keep;
         let mut line = line.to_string();
-        let deadline = self.deadline;
-        for p in &mut self.plugins {
+        let deadline = self.plugins.deadline;
+        for mut p in self.plugins.iter_mut() {
+            let p = &mut *p;
             if !p.enabled || p.failed || p.wanted & Ev::Announce.bit() == 0 {
                 continue;
             }
@@ -1337,6 +1502,14 @@ impl Runtime {
         self.tell(host, Ev::Enchant, |b, s| b.flint_plugin_events().call_on_enchant(s, player, item, levels));
     }
 
+    pub fn on_make(&mut self, host: &mut (dyn Host + 'static), pos: BlockPos, block: &str, used: &[ItemStack], made: &[ItemStack]) {
+        self.tell(host, Ev::Make, |b, s| b.flint_plugin_events().call_on_make(s, pos, block, used, made));
+    }
+
+    pub fn on_swing(&mut self, host: &mut (dyn Host + 'static), player: &Player, item: Option<&ItemStack>) {
+        self.tell(host, Ev::Swing, |b, s| b.flint_plugin_events().call_on_swing(s, player, item));
+    }
+
     pub fn on_trade(&mut self, host: &mut (dyn Host + 'static), player: &Player, trader: &Entity, item: &ItemStack) {
         self.tell(host, Ev::Trade, |b, s| b.flint_plugin_events().call_on_trade(s, player, trader, item));
     }
@@ -1380,8 +1553,9 @@ impl Runtime {
     /// Run the timers that are due.
     pub fn tick(&mut self, host: &mut (dyn Host + 'static)) {
         let now = now_tick();
-        let deadline = self.deadline;
-        for p in &mut self.plugins {
+        let deadline = self.plugins.deadline;
+        for mut p in self.plugins.iter_mut() {
+            let p = &mut *p;
             if !p.enabled || p.failed {
                 continue;
             }
@@ -1394,7 +1568,20 @@ impl Runtime {
                     break;
                 }
             }
+            // What its sockets have to say, no more than was waiting for it.
+            let mut left = BTreeMap::new();
+            while !p.failed && !p.store.data().sockets.is_empty() {
+                let Some((socket, news)) = p.store.data_mut().sockets.next(&mut left) else { break };
+                let event = match news {
+                    sockets::News::Open => SocketEvent::Open,
+                    sockets::News::Word(sockets::Word::Text(t)) => SocketEvent::Message(SocketMessage::Text(t)),
+                    sockets::News::Word(sockets::Word::Data(d)) => SocketEvent::Message(SocketMessage::Data(d)),
+                    sockets::News::Closed(code, reason) => SocketEvent::Closed(SocketEnd { code, reason }),
+                };
+                call(p, host, deadline, None, |b, s| b.flint_plugin_events().call_on_socket(s, socket, &event));
+            }
             if p.failed {
+                p.store.data_mut().sockets = Default::default();
                 continue;
             }
             let due: Vec<u32> = {
@@ -1458,6 +1645,7 @@ fn call<R>(
         st.host.set(host);
         st.sender = sender;
         st.call_started = Instant::now();
+        st.waited = Duration::ZERO;
     }
     p.store.set_epoch_deadline(deadline);
     let r = f(&p.bindings, &mut p.store);
@@ -1491,16 +1679,15 @@ fn deadline(s: &Settings) -> u64 {
     (s.timeout_ms as u64).div_ceil(EPOCH_MS).max(1) + 1
 }
 
-/// Who a plugin is, and its code linked to what the server offers.
-fn identify(engine: &Engine, linker: &Linker<State>, component: &Component, s: &Settings) -> Result<(bindings::PluginPre<State>, PluginInfo), String> {
+/// Who a plugin is, its code linked to what the server offers, and the version of the plugin API
+/// it was built for when that is an older one.
+fn identify(engine: &Engine, linker: &Linker<State>, component: &Component, s: &Settings) -> Result<(bindings::PluginPre<State>, PluginInfo, Option<String>), String> {
     let max_memory = (s.max_memory_mb.max(1) as usize) << 20;
     let versions = api_versions(component, engine);
     if versions.is_empty() {
         return Err("not a Flint plugin (it does not use the flint:plugin API)".into());
     }
-    if let Some(v) = versions.iter().find(|v| *v != API_VERSION) {
-        return Err(format!("built for Flint plugin API {v}, but this server has {API_VERSION}"));
-    }
+    let older = older::built_for(&versions, API_VERSION)?;
     let pre = linker.instantiate_pre(component).map_err(|e| format!("cannot be linked: {e}"))?;
     let pre = bindings::PluginPre::new(pre).map_err(|e| format!("does not export what a plugin must: {e}"))?;
     // A first instance with no data folder says who the plugin is.
@@ -1513,7 +1700,7 @@ fn identify(engine: &Engine, linker: &Linker<State>, component: &Component, s: &
     if !valid_name(&info.id) {
         return Err(format!("its id \"{}\" must be lowercase letters, digits, - and _", info.id));
     }
-    Ok((pre, info))
+    Ok((pre, info, older))
 }
 
 /// A plugin with its data folder, ready to be called.
@@ -1534,8 +1721,13 @@ fn instantiate(engine: &Engine, pre: &bindings::PluginPre<State>, info: &PluginI
     let mut store = Store::new(engine, state);
     store.limiter(|s| &mut s.limits);
     store.set_epoch_deadline(deadline(s));
+    // Out of time. But the time others took to answer it was not its own.
+    store.epoch_deadline_callback(|mut s| {
+        let more = std::mem::take(&mut s.data_mut().waited).as_millis() as u64 / EPOCH_MS;
+        Ok(if more > 0 { UpdateDeadline::Continue(more) } else { UpdateDeadline::Interrupt })
+    });
     let bindings = pre.instantiate(&mut store).map_err(|e| format!("failed to start: {e}"))?;
-    Ok(Loaded { info: info.clone(), file: file.to_string(), modified: None, why: None, off: false, store, bindings, wanted: ALL_EVENTS, enabled: false, failed: false })
+    Ok(Loaded { info: info.clone(), file: file.to_string(), modified: None, older: None, why: None, off: false, store, bindings, wanted: ALL_EVENTS, enabled: false, failed: false })
 }
 
 impl State {
@@ -1669,6 +1861,15 @@ impl server::Host for State {
         self.peers.as_ref().clone()
     }
 
+    fn plugin_standings(&mut self) -> Vec<PluginStanding> {
+        self.folder.0.clone()
+    }
+
+    fn plugin_problems(&mut self) -> Vec<String> {
+        let here = |id: &str| self.folder.0.iter().any(|p| p.info.id == id);
+        self.folder.1.iter().cloned().chain(super::missing_plugins(here)).collect()
+    }
+
     fn player_by_uuid(&mut self, uuid: String) -> Option<Player> {
         self.host().player_by_uuid(&uuid)
     }
@@ -1698,12 +1899,32 @@ impl server::Host for State {
         self.host().flight(player)
     }
 
+    fn hold_still(&mut self, player: i32, still: bool) {
+        self.host().hold_still(player, still)
+    }
+
     fn hide_player(&mut self, player: i32, seen_by: Option<String>) {
         self.host().hide_player(player, seen_by)
     }
 
     fn show_player(&mut self, player: i32) {
         self.host().show_player(player)
+    }
+
+    fn show_blocks(&mut self, player: i32, blocks: Vec<ShownBlock>) -> Result<(), String> {
+        self.host().show_blocks(player, &blocks)
+    }
+
+    fn show_real_blocks(&mut self, player: i32) {
+        self.host().show_real_blocks(player)
+    }
+
+    fn set_seen_by(&mut self, entity: i32, players: Option<Vec<String>>) -> Result<(), String> {
+        self.host().set_seen_by(entity, players)
+    }
+
+    fn seen_by(&mut self, entity: i32) -> Option<Vec<String>> {
+        self.host().seen_by(entity)
     }
 
     fn can_see(&mut self, viewer: i32, player: i32) -> bool {
@@ -1982,6 +2203,10 @@ impl server::Host for State {
         self.host().set_equipment(id, slot, item.as_ref(), drop_chance)
     }
 
+    fn killer(&mut self, id: i32) -> Option<i32> {
+        self.host().killer(id)
+    }
+
     fn spawn_reason(&mut self, id: i32) -> Option<String> {
         self.host().spawn_reason(id).map(str::to_string)
     }
@@ -2191,6 +2416,14 @@ impl server::Host for State {
         self.host().set_structure_clicks(id, &blocks)
     }
 
+    fn set_structure_solid(&mut self, id: i32, solid: bool) -> Result<(), String> {
+        self.host().set_structure_solid(id, solid)
+    }
+
+    fn structure_standing(&mut self, id: i32) -> Vec<i32> {
+        self.host().structure_standing(id)
+    }
+
     fn raycast_structures(&mut self, start: Location, direction: Vec3, distance: f64) -> Option<StructureHit> {
         let numbers = [direction.x, direction.y, direction.z, distance].iter().all(|c| c.is_finite());
         if !sane(start) || !numbers || distance <= 0.0 {
@@ -2252,6 +2485,11 @@ impl server::Host for State {
 
     fn break_block(&mut self, pos: BlockPos, drops: bool) -> bool {
         self.host().break_block(pos, drops)
+    }
+
+    fn break_block_as(&mut self, player: i32, pos: BlockPos) -> Result<(), String> {
+        let id = self.id.clone();
+        self.host().break_block_as(&id, player, pos)
     }
 
     fn block_data(&mut self, pos: BlockPos) -> Option<String> {
@@ -2406,11 +2644,29 @@ impl server::Host for State {
         self.host().set_map_markers(&plugin, map, &markers)
     }
 
+    fn items(&mut self) -> Vec<ItemInfo> {
+        if self.host.there() { super::lists::items() } else { Vec::new() }
+    }
+
+    fn recipes_for(&mut self, item: String) -> Vec<RecipeInfo> {
+        if self.host.there() { super::lists::recipes_for(&item) } else { Vec::new() }
+    }
+
+    fn recipes_using(&mut self, item: String) -> Vec<RecipeInfo> {
+        if self.host.there() { super::lists::recipes_using(&item) } else { Vec::new() }
+    }
+
     fn tag_members(&mut self, kind: TagKind, tag: String) -> Option<Vec<String>> {
+        if !self.host.there() {
+            return None;
+        }
         crate::game::predicate::tag_members(tag_folder(kind), &recipes::full_id(tag.strip_prefix('#').unwrap_or(&tag)))
     }
 
     fn has_tag(&mut self, kind: TagKind, id: String, tag: String) -> bool {
+        if !self.host.there() {
+            return false;
+        }
         // (A block's state names its block first.)
         let id = recipes::full_id(id.split('[').next().unwrap_or(""));
         let tag = recipes::full_id(tag.strip_prefix('#').unwrap_or(&tag));
@@ -2424,6 +2680,10 @@ impl server::Host for State {
 
     fn get_block_info(&mut self, block: String) -> Option<BlockInfo> {
         self.host().block_info(&block)
+    }
+
+    fn block_boxes(&mut self, block: String, kind: BlockBoxesKind) -> Option<Vec<BlockBox>> {
+        self.host().block_boxes(&block, kind)
     }
 
     fn show_cracks(&mut self, pos: BlockPos, progress: Option<f32>) -> Result<(), String> {
@@ -2715,6 +2975,22 @@ impl server::Host for State {
         net::allowed(&self.net_policy, &self.id, &url)
     }
 
+    fn socket_open(&mut self, url: String, headers: Vec<(String, String)>) -> Result<u32, String> {
+        self.sockets.open(&self.net_policy, &self.id, &url, headers)
+    }
+
+    fn socket_send(&mut self, socket: u32, message: SocketMessage) -> Result<(), String> {
+        let word = match message {
+            SocketMessage::Text(t) => sockets::Word::Text(t),
+            SocketMessage::Data(d) => sockets::Word::Data(d),
+        };
+        self.sockets.send(socket, word)
+    }
+
+    fn socket_close(&mut self, socket: u32, code: u16, reason: String) -> Result<(), String> {
+        self.sockets.close(socket, code, &reason)
+    }
+
     fn web_address(&mut self) -> Option<String> {
         web::address(&self.id)
     }
@@ -2726,6 +3002,21 @@ impl server::Host for State {
 
     fn web_page(&mut self, path: String, content_type: String, body: Option<Vec<u8>>) -> Result<(), String> {
         web::site(&self.id).page(&path, &content_type, body)
+    }
+
+    fn ask(&mut self, who: String, question: String, details: String) -> Result<Option<String>, String> {
+        if question.len() + details.len() > ASK_MAX {
+            return Err(format!("the question is bigger than {} MiB", ASK_MAX >> 20));
+        }
+        if self.depth + 1 >= ASK_DEEP {
+            return Err(format!("{ASK_DEEP} plugins wait for each other's answers already"));
+        }
+        let Some(shelf) = self.shelf.upgrade() else { return Ok(None) };
+        let began = Instant::now();
+        let r = shelf.ask(self, &who, &question, &details);
+        self.waited += began.elapsed();
+        self.call_started += began.elapsed();
+        r
     }
 
     fn publish(&mut self, topic: String, payload: String) {

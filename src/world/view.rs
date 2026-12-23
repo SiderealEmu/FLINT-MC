@@ -11,17 +11,40 @@ use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// What one player is being sent: the square of chunks around `center`.
+/// What one player is being sent: the chunks around `center`.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct View {
     pub center: ChunkPos,
     pub radius: i32,
+    /// Java's shape (vanilla's `ChunkTrackingView`), else a square.
+    pub java: bool,
 }
 
 impl View {
-    /// Whether `p` is in the square or at most `margin` chunks outside it.
+    /// What a Java player with this view distance has: one chunk further than it, as the client
+    /// only draws a chunk that has its neighbours, with the corners rounded off.
+    pub fn java(center: ChunkPos, radius: i32) -> View {
+        View { center, radius, java: true }
+    }
+
+    /// Whether `p` is in the view or at most `margin` chunks outside it.
+    #[inline]
     pub fn has(&self, p: ChunkPos, margin: i32) -> bool {
-        (p.x - self.center.x).abs() <= self.radius + margin && (p.z - self.center.z).abs() <= self.radius + margin
+        let (dx, dz) = ((p.x - self.center.x).abs(), (p.z - self.center.z).abs());
+        if !self.java {
+            return dx.max(dz) <= self.radius + margin;
+        }
+        let (dx, dz) = ((dx - 2 - margin).max(0) as i64, (dz - 2 - margin).max(0) as i64);
+        dx * dx + dz * dz < self.radius as i64 * self.radius as i64
+    }
+
+    /// Every chunk of a Java player's view, nearest first.
+    pub fn chunks(&self) -> Vec<ChunkPos> {
+        let r = self.radius + 1;
+        let c = self.center;
+        let mut all: Vec<ChunkPos> = (-r..=r).flat_map(|z| (-r..=r).map(move |x| ChunkPos { x: c.x + x, z: c.z + z })).filter(|&p| self.has(p, 0)).collect();
+        all.sort_by_key(|p| (p.x - c.x).pow(2) + (p.z - c.z).pow(2));
+        all
     }
 }
 
@@ -49,7 +72,11 @@ impl Viewer {
     /// The player is sent the chunks within `radius` of `center` in `world` from now on (and
     /// no longer those of the view named before). Call it before asking for the chunks.
     pub fn look(&mut self, world: &Arc<World>, center: ChunkPos, radius: i32) {
-        let view = View { center, radius };
+        self.see(world, View { center, radius, java: false });
+    }
+
+    /// `look` for a view of any shape.
+    pub fn see(&mut self, world: &Arc<World>, view: View) {
         if let Some((w, id)) = &self.at {
             if Arc::ptr_eq(w, world) {
                 world.views.0.lock().1.insert(*id, view);
@@ -96,12 +123,25 @@ mod tests {
         Some((dir, w))
     }
 
+    /// Counted on a vanilla server for view distances 3, 6 and 10.
+    #[test]
+    fn java_views_are_as_big_as_vanillas() {
+        let c = ChunkPos { x: -7, z: 30 };
+        for (r, n) in [(2, 49), (3, 81), (6, 213), (10, 473), (32, 3725)] {
+            let v = View::java(c, r);
+            let all = v.chunks();
+            assert_eq!(all.len(), n, "view distance {r}");
+            assert!(all[0] == c && all.iter().all(|&p| v.has(p, 0) && v.has(p, 1)));
+            assert!(!v.has(ChunkPos { x: c.x + r + 2, z: c.z }, 0) && v.has(ChunkPos { x: c.x + r + 2, z: c.z }, 1));
+        }
+    }
+
     fn square(c: ChunkPos, r: i32) -> Vec<ChunkPos> {
         (-r..=r).flat_map(|dz| (-r..=r).map(move |dx| ChunkPos { x: c.x + dx, z: c.z + dz })).collect()
     }
 
     /// Ask once for every chunk of the view, as a connection does. How many were ready.
-    fn ask(w: &World, c: ChunkPos, r: i32) -> usize {
+    fn ask(w: &Arc<World>, c: ChunkPos, r: i32) -> usize {
         square(c, r).into_iter().filter(|p| w.java_chunk_ready(*p).is_some()).count()
     }
 
@@ -237,7 +277,7 @@ mod tests {
         let Some((dir, w)) = world("flight", 3) else { return };
         let arg = std::env::var("FLINT_FLIGHT").unwrap_or("10,40".into());
         let (n, speed) = arg.split_once(',').map(|(n, s)| (n.parse::<usize>().unwrap(), s.parse::<f64>().unwrap() / 16.0)).unwrap();
-        let mut ready = w.chunks_ready().unwrap();
+        let mut ready = w.chunks_ready();
         let mut players: Vec<(Viewer, ChunkPos)> = (0..n).map(|_| (Viewer::default(), ChunkPos { x: i32::MAX, z: 0 })).collect();
         let report = |what: String| {
             let (slots, wanted) = stats(&w);

@@ -81,6 +81,111 @@ fn a_mob_knows_why_it_spawned() {
     assert_eq!((s.spawn_reason(orb), s.spawn_reason(-5)), (None, None));
 }
 
+/// The credit for a death: who hit last, for a few seconds and only while they are there.
+#[test]
+fn a_death_has_a_killer() {
+    let mut s = sim("plugin_killer");
+    let (one, _a) = join(&mut s, [0.5, -60.0, 0.5]);
+    let (two, _b) = join(&mut s, [2.5, -60.0, 0.5]);
+    let place = pl::Location { dimension: pl::Dimension::Overworld, x: 1.5, y: -60.0, z: 0.5, yaw: 0.0, pitch: 0.0 };
+    let pig = Host::spawn_entity(&mut *s, "minecraft:pig", place, None).unwrap();
+    assert_eq!((s.killer(one), s.killer(pig), s.killer(-5)), (None, None, None));
+    let p = s.players.get_mut(&one).unwrap();
+    (p.gamemode, p.attack_ticker) = (0, 100);
+    s.attack_mob(one, pig);
+    s.tick_mobs();
+    assert_eq!(s.killer(pig), Some(one));
+    // Between players, through the front door of the game.
+    let p = s.players.get_mut(&two).unwrap();
+    (p.gamemode, p.spawn_protection) = (0, 0);
+    s.console_command(&format!("damage p{two} 1 minecraft:player_attack by p{one}"), false);
+    assert_eq!((s.killer(two), s.killer(one)), (Some(one), None));
+}
+
+/// The reason is saved with the mob where plugins run, and stays the first one.
+#[test]
+fn why_a_mob_spawned_is_kept_with_it() {
+    use crate::game::mob::{SpawnReason, save};
+    let mut s = sim("plugin_spawn_reason_kept");
+    let place = pl::Location { dimension: pl::Dimension::Overworld, x: 0.5, y: -60.0, z: 0.5, yaw: 0.0, pitch: 0.0 };
+    let zombie = Host::spawn_entity(&mut *s, "minecraft:zombie", place, None).unwrap();
+    s.mobs.list.get_mut(&zombie).unwrap().spawn_reason = SpawnReason::Spawner;
+    // (No plugins run in this test: the saved form is vanilla's.)
+    assert_eq!(s.mob_nbt(zombie).unwrap().str("flint:spawn_reason"), None);
+    let saved = save::save_known(&s.mobs.list[&zombie], true);
+    assert_eq!(saved.str("flint:spawn_reason"), Some("spawner"));
+    s.mobs.list.get_mut(&zombie).unwrap().removed = true;
+    let mut back = save::load(&saved, 9000).unwrap();
+    back.uuid = uuid::Uuid::from_u128(77);
+    assert_eq!((back.spawn_reason, back.first_reason()), (SpawnReason::Load, SpawnReason::Spawner));
+    // Put away once more, it is still the first one that counts.
+    assert_eq!(save::save_known(&back, true).str("flint:spawn_reason"), Some("spawner"));
+    let id = s.add_mob(back);
+    assert_eq!(s.spawn_reason(id), Some("spawner"));
+    // One nobody kept a reason of says so, and leaves nothing behind.
+    let mut plain = saved.clone();
+    plain.remove("flint:spawn_reason");
+    let plain = save::load(&plain, 9001).unwrap();
+    assert_eq!(plain.first_reason().name(), "load");
+    assert_eq!(save::save_known(&plain, true).str("flint:spawn_reason"), None);
+    // Every reason is found by its name again.
+    assert!(SpawnReason::ALL.into_iter().all(|r| SpawnReason::named(r.name()) == Some(r)));
+}
+
+/// A plugin has a player break blocks: at the end of the tick, with the tool's drops and wear,
+/// seen by the player too, whose own game did not do it.
+#[test]
+fn players_break_what_plugins_ask_for() {
+    let mut s = sim("plugin_break_as");
+    let (id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    let slot = s.players[&id].inv.selected;
+    s.players.get_mut(&id).unwrap().inv.set(slot, crate::game::ItemStack::new(crate::data::items::item_id("stone_pickaxe").unwrap(), 1));
+    for (x, b) in [(3, "coal_ore"), (4, "diamond_ore"), (5, "bedrock"), (6, "stone")] {
+        s.set_block_flags([x, -60, 0], st(b, &[]), fl::ALL);
+    }
+    while rx.try_recv().is_ok() {}
+    for x in [3, 4, 6] {
+        Host::break_block_as(&mut *s, "gems", id, at(x, -60, 0)).unwrap();
+    }
+    let refused = |s: &mut Sim, who, x| Host::break_block_as(s, "gems", who, at(x, -60, 0)).unwrap_err();
+    assert_eq!(refused(&mut s, id, 5), "the player cannot break that block");
+    assert_eq!(refused(&mut s, id, 9), "there is no block there");
+    assert_eq!(refused(&mut s, 5555, 3), "no such player");
+    // Not before the tick is over, and not if something else is there by then.
+    assert_eq!(s.world.get_block(3, -60, 0), st("coal_ore", &[]));
+    s.set_block_flags([6, -60, 0], st("dirt", &[]), fl::ALL);
+    s.plugin_tick();
+    assert_eq!([3, 4, 5, 6].map(|x| s.world.get_block(x, -60, 0)), [st("air", &[]), st("air", &[]), st("bedrock", &[]), st("dirt", &[])]);
+    // Coal, but no diamond: a stone pickaxe is not enough for that. Both wore it.
+    let lying: Vec<String> = s.entities.values().filter_map(|e| if let Body::Item { stack, .. } = &e.body { Some(stack.info().name.to_string()) } else { None }).collect();
+    assert_eq!(lying, ["coal"]);
+    assert_eq!(s.players[&id].inv.held().damage(), 2);
+    let seen: Vec<i32> = std::iter::from_fn(|| rx.try_recv().ok()).filter_map(|e| if let Event::BlockBroken { by, .. } = &*e { Some(*by) } else { None }).collect();
+    assert_eq!(seen, [0, 0], "their own game has not shown it");
+    // Nothing is left for the next tick, nor done for someone who is gone.
+    assert!(s.plugins.breaks.is_empty() && s.plugins.breaking_for.is_none());
+    Host::break_block_as(&mut *s, "gems", id, at(6, -60, 0)).unwrap();
+    s.players.remove(&id);
+    s.plugin_tick();
+    assert_eq!(s.world.get_block(6, -60, 0), st("dirt", &[]));
+}
+
+/// The boxes of a block, those one bumps into and those one aims at.
+#[test]
+fn plugins_can_ask_for_a_blocks_boxes() {
+    let mut s = sim("plugin_block_boxes");
+    let mut of = |b: &str, kind| s.block_boxes(b, kind).map(|l| l.into_iter().map(|b| [b.from.x, b.from.y, b.from.z, b.to.x, b.to.y, b.to.z]).collect::<Vec<_>>());
+    let (solid, outline) = (pl::BlockBoxesKind::Solid, pl::BlockBoxesKind::Outline);
+    assert_eq!(of("minecraft:stone", solid), Some(vec![[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]]));
+    assert_eq!(of("minecraft:oak_fence", solid), Some(vec![[0.375, 0.0, 0.375, 0.625, 1.5, 0.625]]));
+    assert_eq!(of("minecraft:oak_fence", outline), Some(vec![[0.375, 0.0, 0.375, 0.625, 1.0, 0.625]]));
+    assert_eq!(of("minecraft:oak_slab[type=top]", solid), Some(vec![[0.0, 0.5, 0.0, 1.0, 1.0, 1.0]]));
+    assert_eq!(of("minecraft:oak_stairs[half=bottom]", solid).unwrap().len(), 2);
+    assert_eq!(of("minecraft:torch", solid), Some(vec![]));
+    assert_eq!(of("minecraft:torch", outline).unwrap().len(), 1);
+    assert_eq!((of("minecraft:air", outline), of("minecraft:nothing", solid)), (Some(vec![]), None));
+}
+
 /// Plugins see and change what a mob holds and wears.
 #[test]
 fn mobs_wear_what_plugins_give_them() {
@@ -193,6 +298,11 @@ fn riders_go_where_a_plugin_moves_their_seat() {
     assert!(k.forward && k.right && k.jump && !k.backward && !k.left && !k.sprint);
     s.mount(me, seat).unwrap();
     assert_eq!(s.passengers(seat), vec![me]);
+    s.tick_mobs();
+    assert_eq!(s.vehicle(me), Some(seat));
+    s.players.get_mut(&me).unwrap().env.sneaking = true;
+    s.tick_mobs();
+    assert_eq!((s.vehicle(me), s.passengers(seat).len()), (None, 0), "sneaking gets off");
 }
 
 /// A dimension nobody was in has nothing to read and stays shut; its first chunks count as
@@ -1168,6 +1278,37 @@ fn owners_look_after_plugins_from_inside_the_game() {
     assert!(runs(&s, "showcase"));
     asked(&mut s, rx, id, "plugins on bank");
     assert!(runs(&s, "bank") && runs(&s, "bakery") && !runs(&s, "showcase"));
+    let _ = std::fs::remove_dir_all(&settings.folder);
+}
+
+/// A plugin sees the whole folder, also what does not run, and switches plugins for a player
+/// who may do that.
+#[test]
+fn a_plugin_looks_after_the_plugins_folder() {
+    let mut s = sim("plugin_lineup");
+    let Some(settings) = pl::runtime_tests::settings_with("sim-lineup", &["bakery", "bank", "staff"]) else { return };
+    std::fs::write(settings.folder.join("junk.wasm"), "junk").unwrap();
+    s.start_plugins(&settings);
+    let (id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    let rx = &mut rx;
+    let (uuid, name) = (s.players[&id].snap.uuid, s.players[&id].snap.name.clone());
+    let op = |s: &mut Sim, level| {
+        s.cmd.admin.ops.clear();
+        s.cmd.admin.ops.push(commands::admin::OpEntry { uuid, name: name.to_string(), level, bypasses_limit: false });
+    };
+    op(&mut s, 2);
+    let all = asked(&mut s, rx, id, "lineup").join("; ");
+    assert!(all.contains("bank runs (1 commands)") && all.contains("bakery runs (1 commands)") && all.contains("junk.wasm is not used"), "{all}");
+
+    // The player's own level counts, not the plugin's.
+    assert_eq!(asked(&mut s, rx, id, "lineup off bank"), ["Usage: /plugins"]);
+    op(&mut s, 4);
+    let told = asked(&mut s, rx, id, "lineup off bank");
+    assert!(told.iter().any(|t| t.contains("Reloaded 1 plugin(s)")), "{told:?}");
+    let all = asked(&mut s, rx, id, "lineup").join("; ");
+    assert!(all.contains("bank is off") && all.contains("bakery does not run: it needs economy"), "{all}");
+    asked(&mut s, rx, id, "lineup on bank");
+    assert!(asked(&mut s, rx, id, "lineup").join("; ").contains("bakery runs (1 commands)"));
     let _ = std::fs::remove_dir_all(&settings.folder);
 }
 

@@ -29,6 +29,7 @@ pub mod kinds;
 pub mod leash;
 pub mod motion;
 pub mod nav;
+pub mod notes;
 pub mod path;
 pub mod pickup;
 pub mod poi;
@@ -1201,6 +1202,24 @@ impl Leash {
     }
 }
 
+/// `Clone` for a struct with everything in it copied field by field, also into another one
+/// (`clone_from`), whose vectors and boxes are used again. A mob that is thought ahead is copied
+/// every tick (`sim/ahead.rs`): allocating it all anew would take longer than its turn.
+#[macro_export]
+macro_rules! clone_fields {
+    ($t:ident { $($f:ident),* $(,)? }) => {
+        impl Clone for $t {
+            fn clone(&self) -> Self {
+                $t { $($f: self.$f.clone()),* }
+            }
+            #[inline]
+            fn clone_from(&mut self, from: &Self) {
+                $(self.$f.clone_from(&from.$f);)*
+            }
+        }
+    };
+}
+
 /// One mob.
 pub struct Mob {
     pub id: i32,
@@ -1377,6 +1396,11 @@ pub struct Mob {
     pub ambient_sound_time: i32,
     pub xp_reward: i32,
     pub spawn_reason: SpawnReason,
+    /// Why it was in the world at first, for one that was saved or changed worlds since
+    /// (see `first_reason`).
+    pub came_as: Option<SpawnReason>,
+    /// The only players who are shown it, if a plugin said so.
+    pub seen_by: Option<std::sync::Arc<[uuid::Uuid]>>,
 
     // ----- AgeableMob / Animal / TamableAnimal -----
     /// Negative while a baby (vanilla `age`).
@@ -1420,6 +1444,21 @@ pub struct Mob {
     pub b: &'static dyn kinds::Behavior,
 }
 
+// (Every field: a new one goes in here too.)
+crate::clone_fields!(Mob {
+    id, uuid, ty, t, own, body, missing_own, errand, hunt, rng, pos, listed, old_pos, last_known_pos, known_speed, vel, yaw, pitch, old_yaw,
+    head_yaw, body_yaw, on_ground, h_collision, v_collision, v_collision_below, minor_h_collision, fall_distance, support, on_ground_no_blocks,
+    stuck, water, lava, in_powder_snow, move_dist, fly_dist, next_step, crystal_intensity, last_crystal_tick, was_in_powder_snow, swimming,
+    sprinting, crouching, moves, no_physics, fitted, solid, jumping, no_jump_delay, xxa, yya, zza, speed, health, absorption, dead, death_time,
+    hurt_time, hurt_duration, invulnerable_time, last_hurt, last_hurt_by_mob, last_hurt_by_uuid, last_hurt_by_mob_time, last_hurt_by_player,
+    last_hurt_by_player_time, last_hurt_mob, last_hurt_mob_time, last_damage, last_damage_tick, boots_at, fx, fire_ticks, extinguish_cooldown, air,
+    frozen_ticks, age, no_action_time, attrs, effects, effects_dirty, equipment, drop_chances, equipment_dirty, gear_version, swing_time, persistent,
+    death_loot, no_ai, left_handed, can_pick_up_loot, silent, no_gravity, glowing, invulnerable, custom_name, custom_data, tags, team, target,
+    unfit_target, home, leash, leash_spin, passengers, controller, vehicle, controlled_by_mob, steer, boarding_cooldown, portal, controlled, jockey,
+    using, stabbed, in_boat, dry_below, ambient_sound_time, xp_reward, spawn_reason, came_as, seen_by, baby_age, forced_age, forced_age_timer, age_lock_timer, in_love,
+    love_cause, owner, vibration, stuck_things, sitting, anger_end, angry_at, data, tracker, viewers, removed, fresh, ai, kind, raider, b,
+});
+
 /// An item in use (`LivingEntity.useItem`, `useItemRemaining`).
 #[derive(Clone, Copy, Debug)]
 pub struct Using {
@@ -1438,6 +1477,7 @@ pub fn use_duration(item: &ItemStack) -> i32 {
 
 /// The mount a new mob takes when it joins the world, or the rider it brings (see
 /// `Mob::jockey`).
+#[derive(Clone)]
 pub enum Jockey {
     /// A mob already in the world.
     Ride(i32),
@@ -1475,6 +1515,37 @@ pub enum SpawnReason {
 }
 
 impl SpawnReason {
+    pub const ALL: [SpawnReason; 19] = [
+        SpawnReason::Natural,
+        SpawnReason::ChunkGeneration,
+        SpawnReason::Spawner,
+        SpawnReason::Structure,
+        SpawnReason::Breeding,
+        SpawnReason::MobSummoned,
+        SpawnReason::Jockey,
+        SpawnReason::Event,
+        SpawnReason::Conversion,
+        SpawnReason::Reinforcement,
+        SpawnReason::Triggered,
+        SpawnReason::Bucket,
+        SpawnReason::SpawnItemUse,
+        SpawnReason::Command,
+        SpawnReason::Dispenser,
+        SpawnReason::Patrol,
+        SpawnReason::TrialSpawner,
+        SpawnReason::Load,
+        SpawnReason::Dimension,
+    ];
+
+    pub fn named(name: &str) -> Option<SpawnReason> {
+        SpawnReason::ALL.into_iter().find(|r| r.name() == name)
+    }
+
+    /// It is here because it was here before.
+    fn returns(self) -> bool {
+        matches!(self, SpawnReason::Load | SpawnReason::Dimension)
+    }
+
     /// Its name in vanilla's `EntitySpawnReason`, in lowercase (the plugin API's names).
     pub fn name(self) -> &'static str {
         match self {
@@ -1502,6 +1573,12 @@ impl SpawnReason {
 }
 
 impl Mob {
+    /// Why it came into the world in the first place, as far as that is known: being saved with
+    /// its chunk or going through a portal is no news about it.
+    pub fn first_reason(&self) -> SpawnReason {
+        if self.spawn_reason.returns() { self.came_as.unwrap_or(self.spawn_reason) } else { self.spawn_reason }
+    }
+
     /// `getLootTable`: its own, or what its kind drops; none for a type without one.
     pub fn loot_table(&self) -> Option<&str> {
         let own = || self.own.filter(|o| o.drops.is_some());
@@ -1641,6 +1718,8 @@ impl Mob {
             // `Monster` sets 5; other types set their own in `create`.
             xp_reward: if t.is_a(base::MONSTER) { 5 } else { 0 },
             spawn_reason: reason,
+            came_as: None,
+            seen_by: None,
             baby_age: 0,
             forced_age: 0,
             forced_age_timer: 0,
@@ -1990,8 +2069,8 @@ impl Mob {
     pub fn look_at_point(&mut self, at: [f64; 3], y_max: f32, x_max: f32) {
         let (xd, yd, zd) = (at[0] - self.pos[0], at[1] - self.eye()[1], at[2] - self.pos[2]);
         let sd = (xd * xd + zd * zd).sqrt();
-        let y_rot = (zd.atan2(xd) * 180.0 / std::f64::consts::PI) as f32 - 90.0;
-        let x_rot = -(yd.atan2(sd) * 180.0 / std::f64::consts::PI) as f32;
+        let y_rot = angle_of(zd, xd) - 90.0;
+        let x_rot = -angle_of(yd, sd);
         let lerp = |a: f32, b: f32, max: f32| a + wrap_degrees(b - a).clamp(-max, max);
         self.pitch = lerp(self.pitch, x_rot, x_max);
         self.yaw = lerp(self.yaw, y_rot, y_max);
@@ -2115,6 +2194,14 @@ pub fn sin(x: f32) -> f32 {
 #[inline]
 pub fn cos(x: f32) -> f32 {
     crate::world::worldgen::mth::cos(x as f64)
+}
+
+pub use crate::world::worldgen::mth::atan2;
+
+/// `(float) (Mth.atan2(y, x) * (180.0F / (float) Math.PI))`: the angle of a direction in
+/// degrees. (The factor is a float: straight along an axis can come out a hair off.)
+pub fn angle_of(y: f64, x: f64) -> f32 {
+    (atan2(y, x) * (180.0 / std::f32::consts::PI) as f64) as f32
 }
 
 pub const DEG: f32 = std::f32::consts::PI / 180.0;

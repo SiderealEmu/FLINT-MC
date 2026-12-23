@@ -301,6 +301,7 @@ fn can_sit_on_shoulder(m: &Mob) -> bool {
 /// `LandOnOwnersShoulderGoal` (no flags: it runs beside the other goals). The landing
 /// itself is up to the player (on the ground, a free shoulder...), so it asks every time
 /// it touches its owner; on success the parrot leaves the world.
+#[derive(Clone)]
 pub struct LandOnOwnersShoulder;
 
 impl Goal for LandOnOwnersShoulder {

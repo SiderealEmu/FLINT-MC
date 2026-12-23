@@ -1,6 +1,7 @@
 //! `Rabbit`: hops instead of walking (its own move and jump controls), runs from players,
 //! wolves and monsters, and eats grown carrots. The killer bunny (type 99) attacks instead.
 
+use crate::game::mob::scene::Kinds;
 use super::super::goal::{Goal, flag};
 use super::super::goals::animal::{Breed, Tempt};
 use super::super::goals::basic::{Float, LookAtPlayer, Panic, RandomStroll};
@@ -87,7 +88,7 @@ fn set_variant(m: &mut Mob, v: i32) {
         m.ai.goals.add(4, MeleeAttack::new(1.4, true));
         m.ai.targets.add(1, HurtByTarget::new().alert_others());
         m.ai.targets.add(2, NearestAttackableTarget::players(true));
-        m.ai.targets.add(2, NearestAttackableTarget::of(wolf, true));
+        m.ai.targets.add(2, NearestAttackableTarget::of(wolf, true).only(Kinds::One(ty::WOLF)));
         m.attrs.set_transient(attr::ATTACK_DAMAGE, "minecraft:evil", 5.0, 0);
         if m.custom_name.is_none() {
             let mut c = Compound::new();
@@ -137,7 +138,7 @@ fn start_jumping(m: &mut Mob, cx: &mut Cx) {
 }
 
 fn face(m: &mut Mob, x: f64, z: f64) {
-    m.yaw = ((z - m.pos[2]).atan2(x - m.pos[0]) * (180.0 / std::f32::consts::PI) as f64) as f32 - 90.0;
+    m.yaw = super::super::angle_of(z - m.pos[2], x - m.pos[0]) - 90.0;
 }
 
 /// The next spot on the path, if it is following one (`Path.getNextEntityPos`).
@@ -170,9 +171,9 @@ impl Behavior for Rabbit {
         m.ai.goals.add(1, Panic::new(FLEE_SPEED).on_tick(|m| set_speed(m, FLEE_SPEED)));
         m.ai.goals.add(2, Breed::new(0.8));
         m.ai.goals.add(3, Tempt::new(1.0, rabbit_food, false));
-        m.ai.goals.add(4, AvoidEntity::new(player, 8.0, FLEE_SPEED, FLEE_SPEED).start_if(|m| !evil(m)));
-        m.ai.goals.add(4, AvoidEntity::new(wolf, 10.0, FLEE_SPEED, FLEE_SPEED).start_if(|m| !evil(m)));
-        m.ai.goals.add(4, AvoidEntity::new(monster, 4.0, FLEE_SPEED, FLEE_SPEED).start_if(|m| !evil(m)));
+        m.ai.goals.add(4, AvoidEntity::new(player, 8.0, FLEE_SPEED, FLEE_SPEED).only(Kinds::One(ty::PLAYER)).start_if(|m| !evil(m)));
+        m.ai.goals.add(4, AvoidEntity::new(wolf, 10.0, FLEE_SPEED, FLEE_SPEED).only(Kinds::One(ty::WOLF)).start_if(|m| !evil(m)));
+        m.ai.goals.add(4, AvoidEntity::new(monster, 4.0, FLEE_SPEED, FLEE_SPEED).only(Kinds::Is(base::MONSTER)).start_if(|m| !evil(m)));
         m.ai.goals.add(5, RaidGarden { base: MoveToBlock::new(0.7_f32 as f64, 16, 1), can_raid: false });
         m.ai.goals.add(6, RandomStroll::avoiding_water(0.6));
         m.ai.goals.add(11, LookAtPlayer::players(10.0));
@@ -343,6 +344,7 @@ impl Behavior for Rabbit {
 /// `RaidGardenGoal`: a hungry rabbit nibbles a grown carrot down by one stage. Vanilla's
 /// `isValidTarget` is false once a crop is picked, so the goal runs for one tick at a time:
 /// the rabbit walks there, and eats when a later search finds the crop at its feet.
+#[derive(Clone)]
 struct RaidGarden {
     base: MoveToBlock,
     can_raid: bool,

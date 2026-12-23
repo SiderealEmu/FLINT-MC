@@ -226,7 +226,7 @@ pub(super) fn parse_snbt(s: &str) -> Result<Compound, String> {
 /// An item stack as plugins see it: the name, lore, enchantments and damage as fields,
 /// every other component as SNBT. A plugin item shows as its own id (`gems:ruby`), without
 /// the components that make it one.
-pub(super) fn api_stack(s: &ItemStack) -> Option<pl::ItemStack> {
+pub(crate) fn api_stack(s: &ItemStack) -> Option<pl::ItemStack> {
     if s.is_empty() {
         return None;
     }
@@ -1077,10 +1077,12 @@ impl Sim {
         let Some(p) = self.api_player(id) else { return true };
         let block = state_string(state);
         let dim = self.dim();
-        let ok = self.with_plugins(|rt, h| rt.on_block_break(h, &p, api_pos(pos, dim), &block)).unwrap_or(true);
-        if !ok {
+        let asked_by = self.plugins.breaking_for.clone();
+        let ok = self.with_plugins(|rt, h| rt.on_block_break(h, &p, api_pos(pos, dim), &block, asked_by.as_deref())).unwrap_or(true);
+        // (Nobody was digging what a plugin wanted broken.)
+        if !ok && asked_by.is_none() {
             if let Some(pl) = self.players.get_mut(&id) {
-                pl.dig = None;
+                (pl.dig, pl.late_dig) = (None, None);
             }
             broadcast_to(&self.players, Event::BreakProgress { by: id, x: pos[0], y: pos[1], z: pos[2], stage: -1, ticks: 0 });
             self.restore_blocks(id, &[pos]);
@@ -1181,6 +1183,17 @@ impl Sim {
         let Some(p) = self.api_player(id) else { return Some(amount) };
         let cause = kind.id();
         self.with_plugins(|rt, h| rt.on_damage(h, &p, amount, &cause, attacker)).unwrap_or(Some(amount))
+    }
+
+    /// A player's raised shield is about to stop `amount` of damage: false when a plugin has it
+    /// go past.
+    pub(super) fn plugin_shield_block(&mut self, id: i32, shield: &ItemStack, amount: f32, kind: DamageKind, attacker: Option<i32>) -> bool {
+        if !self.plugins.wants(Ev::ShieldBlock) || self.plugins.busy() {
+            return true;
+        }
+        let (Some(p), Some(item)) = (self.api_player(id), api_stack(shield)) else { return true };
+        let cause = kind.id();
+        self.with_plugins(|rt, h| rt.on_shield_block(h, &p, &item, amount, &cause, attacker)).unwrap_or(true)
     }
 
     /// A player reels in `stack`: what is on the hook after plugins had their say (None:
@@ -1627,6 +1640,9 @@ impl Sim {
             }
             self.flush();
         }
+        if !self.plugins.breaks.is_empty() {
+            self.plugin_breaks_tick();
+        }
         if !self.plugins.spinning.is_empty() {
             self.spin_models();
         }
@@ -1641,6 +1657,33 @@ impl Sim {
         }
         if !self.plugins.awaited.is_empty() {
             self.plugin_chunks_tick();
+        }
+    }
+
+    /// Players break the blocks plugins asked for (`break-block-as`), each like one they dug.
+    /// What plugins ask for because of these waits for the next tick.
+    fn plugin_breaks_tick(&mut self) {
+        let back = self.dim();
+        for b in std::mem::take(&mut self.plugins.breaks) {
+            let there = self.players.get(&b.player).is_some_and(|p| p.snap.dim == b.dim && p.health > 0.0);
+            if !there || !self.open_levels().contains(&b.dim) {
+                continue;
+            }
+            if self.dim() != b.dim {
+                self.enter(b.dim);
+            }
+            let [x, y, z] = b.pos;
+            if registry().block_index(self.bs(b.pos)) != b.block {
+                continue;
+            }
+            self.plugins.breaking_for = Some(b.plugin);
+            self.destroy_block(b.player, x, y, z);
+            self.plugins.breaking_for = None;
+        }
+        self.send_block_changes();
+        self.flush();
+        if self.dim() != back {
+            self.enter(back);
         }
     }
 
@@ -1766,6 +1809,11 @@ impl Sim {
         let args: Vec<String> = words.map(String::from).collect();
         let origin = who.map_or(Origin::Console, Origin::Player);
         if name == "plugins" && self.plugins.enabled {
+            if self.plugins.busy() {
+                // From inside a plugin call: the plugins can be looked at and switched after it.
+                self.plugins.queue.push(Queued::Command(who, line.to_string()));
+                return true;
+            }
             self.cmd_plugins(who, origin, &args);
             return true;
         }
@@ -2003,12 +2051,32 @@ impl pl::Host for Sim {
         self.plug_flight(id)
     }
 
+    fn hold_still(&mut self, id: i32, still: bool) {
+        self.plug_hold_still(id, still)
+    }
+
     fn hide_player(&mut self, id: i32, seen_by: Option<String>) {
         self.plug_hide(id, Some(seen_by))
     }
 
     fn show_player(&mut self, id: i32) {
         self.plug_hide(id, None)
+    }
+
+    fn show_blocks(&mut self, id: i32, blocks: &[pl::ShownBlock]) -> Result<(), String> {
+        self.plug_show_blocks(id, blocks)
+    }
+
+    fn show_real_blocks(&mut self, id: i32) {
+        self.plug_show_real(id)
+    }
+
+    fn set_seen_by(&mut self, id: i32, players: Option<Vec<String>>) -> Result<(), String> {
+        self.plug_set_seen_by(id, players)
+    }
+
+    fn seen_by(&mut self, id: i32) -> Option<Vec<String>> {
+        self.plug_seen_by(id)
     }
 
     fn can_see(&self, viewer: i32, id: i32) -> bool {
@@ -2613,11 +2681,21 @@ impl pl::Host for Sim {
         Ok(())
     }
 
+    fn killer(&mut self, id: i32) -> Option<i32> {
+        if !self.plug_find(id) {
+            return None;
+        }
+        match self.mobs.list.get(&id) {
+            Some(m) => self.mob_kill_credit(m),
+            None => self.kill_credit(id),
+        }
+    }
+
     fn spawn_reason(&mut self, id: i32) -> Option<&'static str> {
         if !self.plug_find(id) {
             return None;
         }
-        self.mobs.list.get(&id).filter(|m| m.t.has(mob::MobType::LIVING)).map(|m| m.spawn_reason.name())
+        self.mobs.list.get(&id).filter(|m| m.t.has(mob::MobType::LIVING)).map(|m| m.first_reason().name())
     }
 
     fn walk_to(&mut self, id: i32, to: pl::Vec3, speed: f64) -> Result<bool, String> {
@@ -2876,6 +2954,7 @@ impl pl::Host for Sim {
             turn: pl::Turn { x: tx, y: ty, z: tz, w: tw },
             moving: s.motion != Motion::Still,
             blocks: s.parts.len() as u32,
+            solid: s.solid().is_some(),
         })
     }
 
@@ -2908,6 +2987,22 @@ impl pl::Host for Sim {
         }
         s.set_clicks(matches!(blocks, pl::StructureClicks::All), &these);
         Ok(())
+    }
+
+    fn set_structure_solid(&mut self, id: i32, solid: bool) -> Result<(), String> {
+        let s = self.find_structure(id)?;
+        if s.solid().is_some() != solid {
+            s.set_solid(solid);
+            if solid {
+                self.solid_at_once();
+            }
+        }
+        Ok(())
+    }
+
+    fn structure_standing(&mut self, id: i32) -> Vec<i32> {
+        self.plug_find(id);
+        self.standing_on(id)
     }
 
     fn raycast_structures(&mut self, start: pl::Location, direction: pl::Vec3, distance: f64) -> Option<pl::StructureHit> {
@@ -3113,6 +3208,26 @@ impl pl::Host for Sim {
         broke
     }
 
+    fn break_block_as(&mut self, plugin: &str, player: i32, pos: pl::BlockPos) -> Result<(), String> {
+        let at = self.plug_block(pos)?;
+        let dim = self.dim();
+        let p = self.players.get(&player).ok_or("no such player")?;
+        if p.snap.dim != dim {
+            return Err("the player is in another dimension".into());
+        }
+        let state = self.bs(at);
+        let info = registry().info(state);
+        if info.has(flag::AIR) {
+            return Err("there is no block there".into());
+        }
+        if info.hardness < 0.0 && p.gamemode != 1 || !self.may_break(player, at) {
+            return Err("the player cannot break that block".into());
+        }
+        let block = registry().block_index(state);
+        self.plugins.breaks.push(pl::BreakAs { plugin: plugin.into(), player, dim, pos: at, block });
+        Ok(())
+    }
+
     fn block_data(&mut self, pos: pl::BlockPos) -> Option<String> {
         let at = self.plug_block(pos).ok()?;
         self.data_get_root(&DataTarget::Block(at)).ok().map(snbt)
@@ -3302,6 +3417,16 @@ impl pl::Host for Sim {
             solid: !boxes.is_empty(),
             full_cube: boxes.len() == 1 && boxes[0] == [0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
             replaceable: info.has(flag::REPLACEABLE),
+        })
+    }
+
+    fn block_boxes(&mut self, block: &str, kind: pl::BlockBoxesKind) -> Option<Vec<pl::BlockBox>> {
+        let state = named_state(block)?;
+        let at = |x: f64, y: f64, z: f64| pl::Vec3 { x, y, z };
+        let of = |b: [f64; 6]| pl::BlockBox { from: at(b[0], b[1], b[2]), to: at(b[3], b[4], b[5]) };
+        Some(match kind {
+            pl::BlockBoxesKind::Solid => crate::game::collide::shape_at(state, [0; 3]).iter().map(|b| of(b.map(f64::from))).collect(),
+            pl::BlockBoxesKind::Outline => crate::data::outlines::boxes(state, [0; 3]).map(of).collect(),
         })
     }
 
@@ -3832,7 +3957,7 @@ pub(super) fn api_direction(d: u8) -> pl::Direction {
 impl Sim {
     /// A mob as plugins see it, from the mob itself (a projectile is out of the list
     /// during its own tick).
-    fn api_mob(&self, m: &mob::Mob) -> pl::Entity {
+    pub(super) fn api_mob(&self, m: &mob::Mob) -> pl::Entity {
         let kind = m.kind_id().to_string();
         let location = pl::Location { dimension: api_dim(self.dim()), x: snap(m.pos[0]), y: snap(m.pos[1]), z: snap(m.pos[2]), yaw: m.yaw, pitch: m.pitch };
         let name = m.custom_name.as_ref().map(|t| Text((**t).clone()).to_legacy());

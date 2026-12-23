@@ -43,6 +43,7 @@ mod query;
 mod rcon;
 mod skin;
 mod text;
+mod textfilter;
 mod upgrade;
 mod vanilla;
 mod watchdog;
@@ -53,6 +54,21 @@ use std::sync::Arc;
 
 /// Vanilla's option to start with its own data pack only.
 const SAFE_MODE_ARG: &str = "--safeMode";
+/// Say whether this Flint runs the server's plugins, and end: 0 if it does, 1 if one cannot run.
+const CHECK_PLUGINS_ARG: &str = "--check-plugins";
+
+/// The `[plugins]` section of the settings.
+fn plugin_settings(cfg: &config::Config) -> plugin::Settings {
+    plugin::Settings {
+        enabled: cfg.plugins.enabled,
+        folder: cfg.plugins.folder.clone().into(),
+        max_memory_mb: cfg.plugins.max_memory_mb,
+        timeout_ms: cfg.plugins.timeout_ms,
+        database_max_mb: cfg.plugins.database_max_mb,
+        network: std::sync::Arc::new(plugin::net::Policy::parse(&cfg.plugins.network)),
+        ..Default::default()
+    }
+}
 
 fn main() {
     use_small_pages();
@@ -71,8 +87,8 @@ fn main() {
     // can end instead of waiting in a chain (the oldest one that does this stays as the
     // waiter for the server).
     upgrade::sockets::adopt_orphans();
-    // flint [flint.toml] [--safeMode]
-    let path = std::env::args().skip(1).find(|a| a != SAFE_MODE_ARG).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("flint.toml"));
+    // flint [flint.toml] [--safeMode | --check-plugins]
+    let path = std::env::args().skip(1).find(|a| a != SAFE_MODE_ARG && a != CHECK_PLUGINS_ARG).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("flint.toml"));
     let cfg = match config::Config::load(&path) {
         Ok(c) => c,
         Err(e) => {
@@ -80,6 +96,11 @@ fn main() {
             std::process::exit(1);
         }
     };
+    if std::env::args().skip(1).any(|a| a == CHECK_PLUGINS_ARG) {
+        let (lines, good) = if cfg.plugins.enabled { plugin::check_folder(&plugin_settings(&cfg)) } else { (Vec::new(), true) };
+        lines.iter().for_each(|l| println!("{l}"));
+        std::process::exit(!good as i32);
+    }
     // vanilla data Flint does not ship (structure templates, data pack, English text)
     if let Err(e) = vanilla::ensure() {
         log::error!("{e}");
@@ -87,15 +108,7 @@ fn main() {
     }
     // Plugins load first: what they add to the game (their own items) has to be known
     // before the world opens and before anyone can connect.
-    let plugins = plugin::Settings {
-        enabled: cfg.plugins.enabled,
-        folder: cfg.plugins.folder.clone().into(),
-        max_memory_mb: cfg.plugins.max_memory_mb,
-        timeout_ms: cfg.plugins.timeout_ms,
-        database_max_mb: cfg.plugins.database_max_mb,
-        network: std::sync::Arc::new(plugin::net::Policy::parse(&cfg.plugins.network)),
-        ..Default::default()
-    };
+    let plugins = plugin_settings(&cfg);
     plugin::web::configure(&cfg.plugins.web);
     let collected = plugin::collect(&plugins);
     // The data packs' files (the plugins' among them) that are read once, before anything
@@ -162,6 +175,7 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings) -> i32 {
         far: cfg.far_terrain.options(),
         generator_settings: Some(generator_settings),
     };
+    game::crew::set_threads(if cfg.multi_core_ticking { cfg.tick_threads } else { 1 });
     let prepared = world::World::prepare(std::path::Path::new(&cfg.world), &gen_opts);
     if cfg.bedrock.enabled {
         bedrock::warm(&cfg);
@@ -201,6 +215,11 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings) -> i32 {
     if cfg.hardcore {
         cfg.difficulty = "hard".into();
     }
+    // Vanilla goes on without a filter when its settings are wrong.
+    let text_filter = textfilter::TextFilter::from_config(&cfg.text_filtering_config, cfg.text_filtering_version).unwrap_or_else(|e| {
+        log::warn!("Could not set up the chat filter: {e}");
+        None
+    });
     let settings = game::Settings {
         max_players: cfg.max_players,
         view_distance: cfg.real_view() as i32,
@@ -235,6 +254,7 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings) -> i32 {
         plugins,
         first_entity_id: takeover.as_ref().map_or(0, |t| t.first_entity_id()),
         features,
+        text_filter,
         ..Default::default()
     };
     let world_at = taking.elapsed();
@@ -270,7 +290,7 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings) -> i32 {
         let control = game.control.clone();
         tokio::spawn(async move {
             let notify = control.notify().clone();
-            let mut t = tokio::time::interval(std::time::Duration::from_secs(10));
+            let mut t = tokio::time::interval(std::time::Duration::from_secs(5));
             t.tick().await;
             let mut n = 0u32;
             loop {
@@ -278,7 +298,7 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings) -> i32 {
                 let _io = io.lock().await;
                 n += 1;
                 let open = worlds.open();
-                let autosave = n % 30 == 0 && !control.no_autosave.load(std::sync::atomic::Ordering::Relaxed);
+                let autosave = n % 60 == 0 && !control.no_autosave.load(std::sync::atomic::Ordering::Relaxed);
                 let notify = notify.clone();
                 let _ = tokio::task::spawn_blocking(move || {
                     // Vanilla's autosave goes through `saveAllChunks`, which tells management
@@ -293,7 +313,10 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings) -> i32 {
                                 log::info!("Autosaved {saved} chunk(s) of {}", w.dim().key());
                             }
                         }
-                        w.unload_idle(20);
+                        let unloaded = if n % 2 == 0 { w.unload_idle(20) } else { 0 };
+                        if unloaded + w.stow_idle() > 0 {
+                            w.release_memory();
+                        }
                     }
                     if autosave {
                         notify.send_bare("server/saved");

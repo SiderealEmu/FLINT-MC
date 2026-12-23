@@ -5,7 +5,7 @@
 //! and shared by every player; sending a chunk is then a handful of header bytes plus a
 //! memcpy (see `net::deflate`).
 
-use super::chunk::{Chunk, HM_MOTION_BLOCKING, HM_MOTION_BLOCKING_NO_LEAVES, HM_WORLD_SURFACE, Light};
+use super::chunk::{Blocks, Chunk, HM_MOTION_BLOCKING, HM_MOTION_BLOCKING_NO_LEAVES, HM_WORLD_SURFACE, Light};
 use crate::data;
 use crate::data::blocks::registry;
 use crate::data::generated as ids;
@@ -15,6 +15,13 @@ use crate::net::deflate::SplicedTail;
 
 /// Plains in Bedrock's biome id space (fallback for biomes Bedrock lacks).
 pub const BEDROCK_PLAINS: i32 = 1;
+
+/// The compression level of a chunk where the server's is `level`: a step more, as a chunk is
+/// compressed once for everybody who gets it. (From 4 to 5 it takes a fourteenth longer to
+/// make and is 3% smaller; 6 would take a quarter longer for another half percent.)
+fn chunk_level(level: u32) -> u32 {
+    if level == 0 { 0 } else { (level + 1).min(9) }
+}
 
 /// Java: everything after `id, x, z` in `level_chunk_with_light`, precompressed.
 pub struct JavaChunk {
@@ -27,7 +34,7 @@ impl JavaChunk {
     /// `keep_raw_below`: keep the raw bytes if shorter (the compression threshold).
     pub fn build(c: &Chunk, level: u32, keep_raw_below: usize) -> Self {
         let raw = java_tail(c);
-        let spliced = SplicedTail::new(&raw, level);
+        let spliced = SplicedTail::new(&raw, chunk_level(level));
         Self { raw: if raw.len() < keep_raw_below { raw } else { Vec::new() }, spliced }
     }
 }
@@ -43,12 +50,25 @@ pub struct BedrockChunk {
 impl BedrockChunk {
     pub fn build(c: &Chunk, level: u32, pos: super::ChunkPos) -> Self {
         let (sub_chunk_count, raw) = bedrock_tail(c, pos);
-        Self { sub_chunk_count, raw_len: raw.len(), spliced: SplicedTail::new(&raw, level) }
+        Self { sub_chunk_count, raw_len: raw.len(), spliced: SplicedTail::new(&raw, chunk_level(level)) }
     }
 }
 
 fn bits_for(n: usize) -> u32 {
     if n <= 1 { 0 } else { usize::BITS - (n - 1).leading_zeros() }
+}
+
+/// The width a chunk's palette indices are sent with, for a palette that needs `bits`. The
+/// games read any width that is large enough. One that fills whole bytes repeats where the
+/// blocks do, so chunks compress to a tenth less (Bedrock's to an eighth) than with 5 or 6
+/// bits, where the same blocks look different at every offset. (Bytes instead of 4 bits are
+/// no gain: two blocks already share a byte the same way everywhere.)
+fn wire_bits(bits: u32) -> u32 {
+    match bits {
+        3 => 4,
+        5..=7 => 8,
+        b => b,
+    }
 }
 
 /// Pack values into big-endian longs, `64 / bits` entries per long (no spanning).
@@ -82,22 +102,37 @@ fn biome_bits() -> u32 {
 
 /// A section's biomes, one per block: single value, palette (1-8 bits) or direct registry ids.
 fn write_java_biomes(out: &mut Vec<u8>, s: &super::chunk::Section) {
-    let (bpal, bidx) = s.biomes.compact();
-    if bpal.len() == 1 {
-        out.u8(0);
-        out.var(bpal[0] as i32);
-    } else if bpal.len() <= 256 {
-        let bits = bits_for(bpal.len());
-        out.u8(bits as u8);
-        out.var(bpal.len() as i32);
-        for &b in &bpal {
-            out.var(b as i32);
+    java_storage(out, &s.biomes, |b| b as u32, biome_bits());
+}
+
+/// The blocks or biomes of a section for Java (`PalettedContainer.write`): what vanilla
+/// sends is what it has in memory, and so does Flint, but for the width of the indices
+/// (`wire_bits`). `all` bits hold any value there is.
+fn java_storage(out: &mut Vec<u8>, b: &super::chunk::Blocks, show: impl Fn(u16) -> u32, all: u32) {
+    match b {
+        Blocks::Single(s) => {
+            out.u8(0);
+            out.var(show(*s) as i32);
         }
-        pack_longs(out, bidx.unwrap().iter().map(|&i| i as u64), bits, 4096);
-    } else {
-        let bits = biome_bits();
-        out.u8(bits as u8);
-        pack_longs(out, bidx.unwrap().iter().map(|&i| bpal[i as usize] as u64), bits, 4096);
+        Blocks::Paletted { palette, idx } if palette.len() <= 256 => {
+            let bits = wire_bits(idx.bits as u32);
+            out.u8(bits as u8);
+            out.var(palette.len() as i32);
+            palette.iter().for_each(|&s| out.var(show(s) as i32));
+            if bits == idx.bits as u32 {
+                idx.data.iter().for_each(|&l| out.i64_be(l as i64));
+            } else {
+                let mut v = [0; 4096];
+                idx.unpack(&mut v);
+                pack_longs(out, v.iter().map(|&i| i as u64), bits, 4096);
+            }
+        }
+        Blocks::Paletted { palette, idx } => {
+            let mut v = [0; 4096];
+            idx.unpack(&mut v);
+            out.u8(all as u8);
+            pack_longs(out, v.iter().map(|&i| show(palette[i as usize]) as u64), all, 4096);
+        }
     }
 }
 
@@ -129,23 +164,7 @@ pub fn java_tail(c: &Chunk) -> Vec<u8> {
     for s in c.sections.range(c.dim.section_range()) {
         sections.i16_be(s.non_air as i16);
         sections.i16_be(s.fluids as i16);
-        let (pal, idx) = s.blocks.compact();
-        if pal.len() == 1 {
-            sections.u8(0);
-            sections.var(show(pal[0]) as i32);
-        } else if pal.len() <= 256 {
-            let bits = bits_for(pal.len()).max(4);
-            sections.u8(bits as u8);
-            sections.var(pal.len() as i32);
-            for &p in &pal {
-                sections.var(show(p) as i32);
-            }
-            pack_longs(&mut sections, idx.unwrap().iter().map(|&i| i as u64), bits, 4096);
-        } else {
-            let bits = bits_for(ids::JAVA_STATE_COUNT);
-            sections.u8(bits as u8);
-            pack_longs(&mut sections, idx.unwrap().iter().map(|&i| show(pal[i as usize]) as u64), bits, 4096);
-        }
+        java_storage(&mut sections, &s.blocks, |s| show(s) as u32, bits_for(ids::JAVA_STATE_COUNT));
         write_java_biomes(&mut sections, s);
     }
     out.var(sections.len() as i32);
@@ -270,25 +289,27 @@ fn bedrock_storage(out: &mut Vec<u8>, pal: &[i32], idx: impl Fn(usize, usize, us
         out.zz32(pal[0]);
         return;
     }
-    let bits = match bits_for(pal.len()) {
-        0..=1 => 1,
-        b @ 2..=6 => b,
-        7 | 8 => 8,
+    let bits = match wire_bits(bits_for(pal.len())) {
+        b @ 1..=8 => b,
         _ => 16,
     };
     out.u8(((bits << 1) | 1) as u8);
     let per = (32 / bits) as usize;
-    let mut packed = vec![0u32; 4096usize.div_ceil(per)];
+    let (mut word, mut n) = (0u32, 0);
     for x in 0..16usize {
         for z in 0..16usize {
             for y in 0..16usize {
-                let bi = (x << 8) | (z << 4) | y;
-                packed[bi / per] |= idx(x, y, z) << ((bi % per) as u32 * bits);
+                word |= idx(x, y, z) << (n as u32 * bits);
+                n += 1;
+                if n == per {
+                    out.u32_le(word);
+                    (word, n) = (0, 0);
+                }
             }
         }
     }
-    for w in packed {
-        out.u32_le(w);
+    if n > 0 {
+        out.u32_le(word);
     }
     out.zz32(pal.len() as i32);
     for &h in pal {
@@ -759,6 +780,94 @@ mod tests {
         *at += 4 * words.len();
         let pal: Vec<i32> = (0..zz(varint(b, at))).map(|_| zz(varint(b, at))).collect();
         (0..4096).map(|i| pal[((words[i / per] >> ((i % per) * bits)) & ((1 << bits) - 1)) as usize]).collect()
+    }
+
+    /// Whatever width the indices travel in, both games read back exactly the blocks and biomes
+    /// of the chunk. Java's side is read by the rules of its client (26.4.1
+    /// `Strategy.getConfigurationForBitCount`): up to 8 bits a palette follows, more are
+    /// registry ids, and of blocks nothing narrower than 4 bits exists.
+    #[test]
+    fn clients_read_back_every_palette_size() {
+        let mut rng = fastrand::Rng::with_seed(5);
+        let r = registry();
+        let mut c = flat_template();
+        let sizes = [1, 2, 3, 4, 5, 8, 9, 16, 17, 32, 33, 64, 65, 128, 129, 200, 255, 256, 257, 700];
+        for (si, &n) in sizes.iter().enumerate() {
+            let states: Vec<u16> = (0..n).map(|_| rng.u16(1..ids::JAVA_STATE_COUNT as u16)).collect();
+            let biomes: Vec<u16> = (0..n.min(r.biomes.len())).map(|b| b as u16).collect();
+            for i in 0..4096usize {
+                // (Each at least once, then more of the first ones, as in a real section.)
+                let pick = |len: usize, rng: &mut fastrand::Rng| if i < len { i } else { rng.usize(..=rng.clone().usize(..len)) };
+                let (x, y, z) = ((i & 15) as i32, (si * 16 + (i >> 8)) as i32, (i >> 4 & 15) as i32);
+                let state = states[pick(states.len(), &mut rng)];
+                c.set(x, y, z, state);
+                c.sections[si].biomes.set(i, biomes[pick(biomes.len(), &mut rng)], super::super::chunk::BIOME_MIN_BITS);
+            }
+        }
+
+        let tail = java_tail(&c);
+        let mut at = 0;
+        for _ in 0..varint(&tail, &mut at) {
+            varint(&tail, &mut at);
+            at += 8 * varint(&tail, &mut at) as usize;
+        }
+        let end = varint(&tail, &mut at) as usize + at;
+        let read = |at: &mut usize, narrowest: usize| -> Vec<u16> {
+            let bits = tail[*at] as usize;
+            *at += 1;
+            if bits == 0 {
+                return vec![varint(&tail, at) as u16; 4096];
+            }
+            assert!(bits >= narrowest);
+            let pal: Option<Vec<u16>> = (bits <= 8).then(|| (0..varint(&tail, at)).map(|_| varint(&tail, at) as u16).collect());
+            let per = 64 / bits;
+            let longs = 4096usize.div_ceil(per);
+            let out = (0..4096).map(|i| {
+                let long = u64::from_be_bytes(tail[*at + i / per * 8..][..8].try_into().unwrap());
+                let v = (long >> (i % per * bits) & ((1 << bits) - 1)) as usize;
+                pal.as_ref().map_or(v as u16, |p| p[v])
+            });
+            let out = out.collect();
+            *at += 8 * longs;
+            out
+        };
+        for (si, s) in c.sections.range(c.dim.section_range()).enumerate() {
+            at += 4;
+            let (blocks, biomes) = (read(&mut at, 4), read(&mut at, 1));
+            for i in 0..4096 {
+                // (Test builds have plugin blocks, which take some vanilla states for their looks.)
+                let state = s.blocks.get(i);
+                let shown = data::java_blocks::shown_table().map_or(state, |t| t[state as usize]);
+                assert_eq!(blocks[i], shown, "Java's block {i} of section {si}, {state}");
+            }
+            assert!((0..4096).all(|i| biomes[i] == s.biomes.get(i)), "Java's biomes of section {si}");
+        }
+        assert_eq!(at, end);
+
+        let (count, tail) = bedrock_tail(&c, crate::world::ChunkPos { x: 0, z: 0 });
+        assert_eq!(count as usize, sizes.len());
+        let j2b = data::java_to_bedrock();
+        let mut at = 0;
+        let bedrock = |i: usize| (i & 15) << 8 | (i >> 4 & 15) << 4 | i >> 8;
+        for si in 0..count as usize {
+            let layers = tail[at + 1];
+            at += 3;
+            let blocks = read_storage(&tail, &mut at);
+            let water = (layers == 2).then(|| read_storage(&tail, &mut at));
+            for i in 0..4096 {
+                let state = c.sections[si].blocks.get(i);
+                assert_eq!(blocks[bedrock(i)], j2b[state as usize] as i32, "Bedrock's block {i} of sub-chunk {si}");
+                assert_eq!(water.as_ref().is_some_and(|w| w[bedrock(i)] == j2b[ids::WATER as usize] as i32), bedrock_water_layer(state));
+            }
+        }
+        for si in 0..count as usize {
+            assert_ne!(tail[at], 0xff, "sub-chunk {si} has biomes of its own");
+            let biomes = read_storage(&tail, &mut at);
+            for i in 0..4096 {
+                let b = r.biomes[c.sections[si].biomes.get(i) as usize].1;
+                assert_eq!(biomes[bedrock(i)], if b < 0 { BEDROCK_PLAINS } else { b as i32 }, "Bedrock's biome {i} of sub-chunk {si}");
+            }
+        }
     }
 
     /// On Bedrock a wet block is two blocks in one spot: the block, and water in the second

@@ -284,6 +284,7 @@ impl Sim {
                 }
                 m.pos = pos;
                 m.old_pos = pos;
+                mob::kinds::shulker::placed(m);
                 m.tracker.force = true;
             }
         }
@@ -695,7 +696,7 @@ impl Sim {
     fn save_tree(&self, id: i32, depth: u32) -> Option<crate::nbt::Compound> {
         let (mut c, pos, vehicle) = match self.mobs.list.get(&id) {
             Some(m) if m.removed || depth > 0 && !m.t.has(MobType::SAVE) => return None,
-            Some(m) => (mob::save::save(m), m.pos, m.vehicle),
+            Some(m) => (mob::save::save_known(m, self.plugins.running()), m.pos, m.vehicle),
             None => (self.light_nbt(id)?, self.entities.get(&id)?.pos, self.vehicle_of(id)),
         };
         // `saveWithoutId`: a passenger's saved place is its vehicle's, at its own height.
@@ -766,6 +767,7 @@ impl Sim {
     /// What the saved form `c` of the entity `id` has under `Passengers` comes into the world
     /// and gets on.
     pub(super) fn load_riders(&mut self, id: i32, c: &crate::nbt::Compound, depth: u32, at: Option<[f64; 3]>, f: &mut dyn FnMut(&mut Mob, &crate::nbt::Compound)) {
+        self.team_of_data(id, c);
         let Some(list) = c.list("Passengers").filter(|_| depth < 64) else { return };
         for t in list.to_vec() {
             let Some(pc) = t.as_compound() else { continue };

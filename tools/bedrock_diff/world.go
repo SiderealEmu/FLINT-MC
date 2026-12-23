@@ -19,8 +19,11 @@ type World struct {
 	subs map[[3]int32]*[4096]uint32 // by sub chunk position (x, y, z); nil = all air
 	// The second block layer of each sub chunk (the water of waterlogged blocks, kelp and
 	// the like); no entry = nothing in it.
-	extra   map[[3]int32]*[4096]uint32
-	chunks  map[[2]int32]bool
+	extra  map[[3]int32]*[4096]uint32
+	chunks map[[2]int32]bool
+	// What the server told of blocks with data of their own, by position. What was told of a
+	// block that is gone stays.
+	Actors  map[[3]int32]map[string]any
 	pending map[[2]int32]int // sub chunks asked for and not yet answered, per chunk
 	// Sub chunks still to ask the server for (servers that send chunks without blocks).
 	want     []wanted
@@ -84,7 +87,7 @@ func (w *World) Column(x, z, y0, y1 int) string {
 }
 
 func NewWorld() *World {
-	return &World{subs: map[[3]int32]*[4096]uint32{}, extra: map[[3]int32]*[4096]uint32{}, chunks: map[[2]int32]bool{}, pending: map[[2]int32]int{}}
+	return &World{subs: map[[3]int32]*[4096]uint32{}, extra: map[[3]int32]*[4096]uint32{}, chunks: map[[2]int32]bool{}, pending: map[[2]int32]int{}, Actors: map[[3]int32]map[string]any{}}
 }
 
 var airHash = blockHash("minecraft:air")
@@ -247,6 +250,16 @@ func (w *World) onLevelChunk(c *Client, pk *packet.LevelChunk) {
 	}
 }
 
+// setActor keeps a block's own data (a sign's text, a chest's other half).
+func (w *World) setActor(m map[string]any) {
+	x, ok1 := m["x"].(int32)
+	y, ok2 := m["y"].(int32)
+	z, ok3 := m["z"].(int32)
+	if ok1 && ok2 && ok3 {
+		w.Actors[[3]int32{x, y, z}] = m
+	}
+}
+
 func (w *World) blockEntities(buf *bytes.Buffer, what string) {
 	for buf.Len() > 0 {
 		var m map[string]any
@@ -259,6 +272,7 @@ func (w *World) blockEntities(buf *bytes.Buffer, what string) {
 			w.problem("%s: block entity without an id: %v", what, m)
 		}
 		w.BlockEntities++
+		w.setActor(m)
 	}
 }
 

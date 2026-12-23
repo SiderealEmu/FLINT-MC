@@ -54,6 +54,7 @@ pub fn beam_target(m: &Mob) -> i32 {
 }
 
 /// The stroll of a guardian, which a hit or the end of an attack starts at once.
+#[derive(Clone)]
 struct Stroll(RandomStroll);
 
 impl Goal for Stroll {
@@ -77,6 +78,7 @@ impl Goal for Stroll {
 }
 
 /// `GuardianAttackGoal`: the beam.
+#[derive(Clone)]
 struct Beam {
     /// `attackTime`: from 10 ticks before the beam to when it hurts.
     time: i32,
@@ -197,7 +199,7 @@ impl Behavior for Guardian {
         let d = [w[0] - m.pos[0], w[1] - m.pos[1], w[2] - m.pos[2]];
         let length = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
         let n = d.map(|a| a / length);
-        let yaw = (d[2].atan2(d[0]) * 180.0_f32 as f64 / std::f32::consts::PI as f64) as f32 - 90.0;
+        let yaw = super::super::angle_of(d[2], d[0]) - 90.0;
         m.yaw = rotlerp(m.yaw, yaw, 90.0);
         m.body_yaw = m.yaw;
         let wanted = (m.ai.mover.speed * m.attr(attr::MOVEMENT_SPEED)) as f32;

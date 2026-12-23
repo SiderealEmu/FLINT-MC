@@ -89,6 +89,34 @@ fn flight_lifts_survival_players_and_softens_their_falls() {
     assert!(fall(&mut s) < 20.0);
 }
 
+/// One who is held still moves at no speed on land, in water and in the air, and their view
+/// stays as wide as ever; let go (or once the plugins stop) all is as before.
+#[test]
+fn players_are_held_still() {
+    use crate::game::attribute as at;
+    let mut s = sim("pp_still");
+    let (id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    s.players.get_mut(&id).unwrap().refresh_attrs();
+    let speeds = |s: &Sim| [at::MOVEMENT_SPEED, at::JUMP_STRENGTH, at::WATER_MOVEMENT_EFFICIENCY].map(|a| s.players[&id].attr_values[a as usize]);
+    let told = |rx: &mut Rx| drain(rx).iter().filter_map(|e| if let Event::Flight(f) = &**e { Some((f.still, f.wire_speed(), f.wire_walk())) } else { None }).collect::<Vec<_>>();
+    let free = speeds(&s);
+    told(&mut rx);
+    s.hold_still(id, true);
+    assert_eq!((speeds(&s), told(&mut rx)), ([0.0, 0.0, 1.0], vec![(true, 0.0, 0.0)]));
+    s.hold_still(id, true);
+    assert!(told(&mut rx).is_empty(), "they know");
+    // Speed potions do not get them going.
+    Host::add_effect(&mut *s, id, &pl::Effect { id: "minecraft:speed".into(), amplifier: 4, duration: 100, particles: true });
+    assert_eq!(speeds(&s)[0], 0.0);
+    s.clear_effects(id);
+    s.hold_still(id, false);
+    assert_eq!((speeds(&s), told(&mut rx)), (free, vec![(false, 0.05, 0.1)]));
+    s.hold_still(id, true);
+    s.plugin_players_clear();
+    assert_eq!((speeds(&s), s.players[&id].held_still), (free, false));
+    s.hold_still(999_999, true);
+}
+
 #[test]
 fn hidden_players_are_gone_for_who_may_not_see_them() {
     let mut s = sim("pp_hide");

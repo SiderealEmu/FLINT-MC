@@ -186,7 +186,7 @@ pub fn data(menu: &Menu) -> Option<([i32; 10], usize)> {
 pub fn accepts(c: Check, s: &ItemStack) -> bool {
     match c {
         Check::Template => recipes().smithing[0].binary_search(&s.id).is_ok(),
-        Check::Base => recipes().smithing[1].binary_search(&s.id).is_ok(),
+        Check::Base => recipes().smithing[1].binary_search(&s.id).is_ok() || recipes().trimmed.binary_search(&s.acts_as()).is_ok(),
         Check::Addition => recipes().smithing[2].binary_search(&s.id).is_ok(),
         Check::Grind => s.is_damageable() || enchant::has_any(s),
         Check::EnchantItem => true,
@@ -219,7 +219,7 @@ fn optional(ing: Option<&recipe::Ing>, s: &ItemStack) -> bool {
 fn smithing_matches(r: u16, t: &ItemStack, b: &ItemStack, a: &ItemStack) -> bool {
     match &recipes().get(r).kind {
         recipe::Kind::SmithingTransform { template, base, addition, .. } => optional(template.as_ref(), t) && base.test(b) && optional(addition.as_ref(), a),
-        recipe::Kind::SmithingTrim { template, base, addition, .. } => template.test(t) && base.test(b) && addition.test(a),
+        recipe::Kind::SmithingTrim { template, base, addition, .. } => template.test(t) && base.trims(b) && addition.test(a),
         _ => false,
     }
 }

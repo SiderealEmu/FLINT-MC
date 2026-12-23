@@ -39,6 +39,10 @@ pub struct Config {
     pub generate_structures: bool,
     /// Threads generating terrain; 0 = one fewer than the CPU cores.
     pub generation_threads: usize,
+    /// Mobs think side by side on several cores (sim/ahead.rs); off: one core does it all.
+    pub multi_core_ticking: bool,
+    /// Threads a tick may use then, the game's own among them; 0 = one for each core (at most 12).
+    pub tick_threads: usize,
     /// Permission level `/op` gives (1-4), like vanilla's op-permission-level.
     pub op_permission_level: u8,
     /// Permission level of functions (1-4).
@@ -94,6 +98,11 @@ pub struct Config {
     /// Java players' chat must be signed with their account's key (vanilla
     /// enforce-secure-profile; only with online_mode).
     pub enforce_secure_profile: bool,
+    /// An outside service that hides bad words in chat, on signs and in books from players who
+    /// have text filtering on (vanilla text-filtering-config, a JSON text, and
+    /// text-filtering-version).
+    pub text_filtering_config: String,
+    pub text_filtering_version: i32,
     /// The world border can't reach further than this from 0 (vanilla max-world-size).
     pub max_world_size: i32,
     /// Show players' IP addresses in the log (vanilla log-ips).
@@ -404,7 +413,7 @@ pub struct PluginsConfig {
     /// How big each plugin's database may grow (MB).
     pub database_max_mb: u32,
     /// `[plugins.network]`: plugin id (or `*`, every plugin) to the hosts it may send web
-    /// requests to. Plugins have no network access without an entry.
+    /// requests and open web sockets to. Plugins have no network access without an entry.
     pub network: std::collections::BTreeMap<String, Vec<String>>,
     /// `[plugins.web]`: plugin id to the address its web site is shown on. Plugins show no
     /// web site without an entry.
@@ -500,6 +509,8 @@ impl Default for Config {
             generator_settings: "{}".into(),
             generate_structures: true,
             generation_threads: 0,
+            multi_core_ticking: true,
+            tick_threads: 0,
             online_mode: true,
             op_permission_level: 4,
             function_permission_level: 2,
@@ -518,6 +529,8 @@ impl Default for Config {
             allowed_connection_ids: String::new(),
             prevent_proxy_connections: false,
             enforce_secure_profile: true,
+            text_filtering_config: String::new(),
+            text_filtering_version: 0,
             max_tick_time: 60000,
             rate_limit: 0,
             initial_enabled_packs: "vanilla".into(),
@@ -620,6 +633,11 @@ generator_settings = "{}"
 generate_structures = true
 # Threads that generate terrain; 0 = one fewer than the CPU cores.
 generation_threads = 0
+# Use several CPU cores for each tick of a world: mobs think side by side. The world does
+# exactly the same with it on or off. false = one core does it all.
+multi_core_ticking = true
+# How many threads a tick may use then; 0 = one for each core (at most 12).
+tick_threads = 0
 # Check accounts with Mojang (Java) and Xbox Live (Bedrock) and encrypt traffic, like
 # vanilla. Set to false only on a LAN or behind a proxy that authenticates players.
 online_mode = true
@@ -687,6 +705,13 @@ prevent_proxy_connections = false
 # Mojang gave their account, so that everyone's game can check who said what. Turn it off to
 # let players without such a key chat as well.
 enforce_secure_profile = true
+# A chat filter service: what players write in chat, on signs and in books is sent to it, and
+# players who have text filtering on in their Microsoft account do not see what it takes out.
+# The settings are vanilla's text-filtering-config, a JSON text, e.g.
+# '{"apiServer":"https://filter.example.com","apiKey":"..."}' for version 0, or the settings of
+# Microsoft's Player Safety Service for version 1. Empty: no filter.
+text_filtering_config = ""
+text_filtering_version = 0
 # The world border can't reach further than this many blocks from 0 (vanilla max-world-size).
 max_world_size = 29999984
 # Show players' IP addresses in the log.
@@ -807,7 +832,7 @@ java_pack_url = ""
 database_max_mb = 256
 
 # Plugins have no network access unless you list, for a plugin's id, the hosts it may send
-# web requests to ("*" as the id: every plugin). "host" allows the usual port only;
+# web requests and open web sockets to ("*" as the id: every plugin). "host" allows the usual port only;
 # "host:8080", "host:*" and "*.example.org" work too. A "*" pattern never reaches this
 # machine or your local network: write such a host out in full to allow it.
 [plugins.network]
@@ -886,9 +911,10 @@ bedrock_cooldown_indicator = "actionbar"
 
 # Looks across editions: a small resource pack gives one edition's players the other's look,
 # so that what they see fits the rules above. It is made on this server from Mojang's own
-# pictures, which are downloaded once. So far there is Java's look for Bedrock players: the
-# attack indicator (the sword that fills up), sweeping swords, and the hearts and sparkles of
-# strong and enchanted hits.
+# pictures, which are downloaded once. Under Java's rules Bedrock players see Java's attack
+# indicator (the sword that fills up), sweeping swords, the hearts and sparkles of strong and
+# enchanted hits and more; under Bedrock's rules Java players get Bedrock's buttons, tooltips
+# ("+7 Attack Damage") and water.
 [looks]
 # Whose look: "rules" (the edition whose rules [combat] plays by), "java", "bedrock" or "off".
 style = "rules"

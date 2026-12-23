@@ -1,7 +1,8 @@
 //! Looks across editions: a resource pack that gives one edition's players the other's look
 //! where the server's rules are the other's. The rules are one set for everyone (`[combat]`),
 //! so what shows them should be too: under Java's rules a Bedrock player gets Java's attack
-//! indicator, sweeps and damage hearts (`bedrock.rs`).
+//! indicator, sweeps and damage hearts (`bedrock.rs`), and under Bedrock's a Java player gets
+//! Bedrock's buttons, tooltips and water (`java.rs`).
 //!
 //! Mojang's pictures are not in this repository. The first start takes the few it needs from
 //! Mojang (`vanilla::client`), and the packs are put together from the copies in the cache.
@@ -11,9 +12,11 @@
 //! on every Flint server of a version, so a player's game downloads it once.
 
 pub mod bedrock;
+pub mod java;
 
 use crate::config::Config;
-use crate::plugin::content::BedrockPack;
+use crate::game::combat::Flavor;
+use crate::plugin::content::{BedrockPack, JavaPack};
 use std::collections::HashSet;
 use std::io::Write;
 use std::path::PathBuf;
@@ -38,24 +41,57 @@ pub enum SwordPlace {
 }
 
 static BEDROCK: OnceLock<(BedrockPack, bedrock::Parts)> = OnceLock::new();
+static JAVA: OnceLock<JavaPack> = OnceLock::new();
+/// The look of this server, and whose numbers its weapons go by.
+static STYLE: OnceLock<(Style, Flavor)> = OnceLock::new();
 
 /// Puts the packs this server needs together. Blocks: the first time it reads a few pictures
 /// from the network.
 pub fn prepare(cfg: &Config) {
-    let Ok((Some(Style::Java), _)) = cfg.looks.read(&cfg.combat) else { return };
-    if !cfg.bedrock.enabled {
-        return;
+    let Ok((Some(style), _)) = cfg.looks.read(&cfg.combat) else { return };
+    let _ = STYLE.set((style, cfg.combat.rules().map_or(Flavor::Java, |r| r.damage)));
+    match style {
+        Style::Java if cfg.bedrock.enabled => prepare_bedrock(),
+        Style::Java => {}
+        Style::Bedrock => prepare_java(),
     }
+}
+
+/// Whether this server gives everyone that edition's look.
+pub fn is(style: Style) -> bool {
+    STYLE.get().is_some_and(|s| s.0 == style)
+}
+
+/// Whose numbers the tooltips Java players see go by, where they are Bedrock's.
+pub fn tooltips() -> Option<Flavor> {
+    STYLE.get().filter(|s| s.0 == Style::Bedrock).map(|s| s.1)
+}
+
+fn prepare_java() {
+    match java::build(&crate::vanilla::bedrock::picture) {
+        Ok(pack) => {
+            log::info!("Java players get Bedrock's look: a resource pack of {} KiB", pack.zip.len().div_ceil(1024));
+            save("bedrock_on_java.zip", &pack.zip);
+            let _ = JAVA.set(pack);
+        }
+        Err(e) => log::warn!("Java players do not get Bedrock's buttons and tooltips until the next start: {e}"),
+    }
+}
+
+/// Kept on disk too, for a look inside.
+fn save(name: &str, zip: &[u8]) {
+    let dir = folder();
+    if let Err(e) = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(dir.join(name), zip)) {
+        log::debug!("cannot save the look's pack in {}: {e}", dir.display());
+    }
+}
+
+fn prepare_bedrock() {
     let from = bedrock::Sources { texture: &crate::vanilla::client::texture, sample: &crate::vanilla::bedrock::sample, sound: &crate::vanilla::bedrock::sound };
     match bedrock::build(&from) {
         Ok((pack, parts)) => {
             log::info!("Bedrock players get Java's look: a resource pack of {} KiB", pack.zip.len().div_ceil(1024));
-            // Kept on disk too, for a look inside.
-            let dir = folder();
-            let saved = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(dir.join("java_on_bedrock.mcpack"), &pack.zip));
-            if let Err(e) = saved {
-                log::debug!("cannot save the look's pack in {}: {e}", dir.display());
-            }
+            save("java_on_bedrock.mcpack", &pack.zip);
             let _ = BEDROCK.set((pack, parts));
         }
         Err(e) => log::warn!("Bedrock players do not get Java's look until the next start: {e}"),
@@ -71,7 +107,12 @@ pub fn bedrock_pack() -> Option<&'static BedrockPack> {
     BEDROCK.get().map(|b| &b.0)
 }
 
-/// What is in that pack.
+/// The pack that gives Java clients Bedrock's look, if this server sends one.
+pub fn java_pack() -> Option<&'static JavaPack> {
+    JAVA.get()
+}
+
+/// What is in Bedrock's pack.
 pub fn parts() -> bedrock::Parts {
     BEDROCK.get().map(|b| b.1).unwrap_or_default()
 }

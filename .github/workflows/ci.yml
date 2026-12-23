@@ -66,7 +66,17 @@ jobs:
         with:
           path: cache
           key: vanilla-26.4.1-v2
-      # The plugin runtime's tests run these example plugins (hello, showcase, warden, gems, menus, bank, atlas, staff, flood, herald, arena, misbehave).
+      # Plugins that were built for a version of the plugin API go on running, so what such a
+      # version was does not change once it is on main: a change takes the next number.
+      - name: Versions of the plugin API on main are unchanged
+        if: github.ref != 'refs/heads/main' && runner.os == 'Linux'
+        run: |
+          git fetch --quiet --depth=1 origin main
+          git diff --exit-code --diff-filter=M FETCH_HEAD HEAD -- plugin-sdk/older || {
+            echo "::error::plugin-sdk/older has another version of the plugin API than main under the same number. Give your change the next number (plugin-sdk/README.md, 'Versions of the API')."
+            exit 1
+          }
+      # The plugin runtime's tests run these example plugins (hello, showcase, warden, gems, menus, bank, atlas, staff, flood, herald, arena, bridge, misbehave).
       - name: Build example plugins
         run: cargo build --release --locked --target wasm32-wasip2 --workspace
         working-directory: plugin-sdk
@@ -76,6 +86,11 @@ jobs:
         run: cargo test --profile ci --locked
         env:
           FLINT_REQUIRE_PLUGIN_TESTS: 1
+      # Main puts them next to its published servers; a new library without one is told here.
+      - name: Licenses of the libraries
+        if: matrix.name == 'linux-x86_64'
+        run: .github/scripts/library_licenses.py | tail -c 200
+        shell: bash
       # The server stops on a panic and tests cannot, so its dependencies are compiled apart
       # from theirs. When a new cache is about to be saved, make them too: branches need both.
       - name: Compile the quick server's dependencies for the cache
@@ -83,17 +98,20 @@ jobs:
         run: cargo build --profile ci --locked
 
   # Only the build, so that everything that needs the server can start as soon as it exists.
+  # Main's server is built on the oldest Ubuntu GitHub has, since a program asks for at least the
+  # C library it was built with: from ubuntu-latest it started only on Ubuntu 26.04 and the like.
   server:
     name: linux-x86_64 server
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') && 'ubuntu-22.04' || 'ubuntu-latest' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      # The same key and workspaces as the tests job (the workspaces are part of the key).
+      # On a branch the same key and workspaces as the tests job (the workspaces are part of the
+      # key). Main's has the system's name in it: what one system compiled may not run on another.
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: ${{ env.PROFILE }}
+          shared-key: ${{ env.PROFILE == 'ci' && 'ci' || 'release-ubuntu-22.04' }}
           workspaces: |
             .
             plugin-sdk
@@ -222,8 +240,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: linux-arm64, os: ubuntu-24.04-arm, bin: flint, tests: false }
-          - { name: windows-x86_64, os: windows-latest, bin: flint.exe, tests: false }
+          - { name: linux-arm64, os: ubuntu-22.04-arm, bin: flint, tests: false, cache: release-ubuntu-22.04 }
+          - { name: windows-x86_64, os: windows-latest, bin: flint.exe, tests: false, cache: release }
     # (The macOS jobs below use the same steps; the first and the last are for them.)
     steps: &server-steps
       - id: machine
@@ -235,7 +253,7 @@ jobs:
           targets: wasm32-wasip2
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: ${{ matrix.tests && 'release-and-ci' || 'release' }}
+          shared-key: ${{ matrix.cache }}
           workspaces: |
             .
             tools/bench
@@ -274,9 +292,10 @@ jobs:
         run: echo "passed=true" >> "$GITHUB_OUTPUT"
 
   # macOS, on main only: the server and the tests in one job. GitHub is short of macOS machines
-  # and drops a job that found none within 15 minutes, about every second time (Dec 2026). So
-  # a job that found none is tried once more, and `macos-result` says how macOS did: only that
-  # job counts, since a dropped first try is no failure.
+  # and drops a job that found none within 15 minutes, about every second time (Dec 2026), and
+  # now and then twice in a row. So a job that found none is tried up to three times more, in
+  # turns on the older macOS, whose queue may be shorter. `macos-result` says how macOS did:
+  # only that job counts, since a dropped try is no failure.
   macos:
     name: macos-arm64 server and tests
     if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
@@ -285,51 +304,89 @@ jobs:
     continue-on-error: true
     strategy:
       matrix:
-        include: &macos
-          - { name: macos-arm64, os: macos-latest, bin: flint, tests: true }
+        include:
+          - { name: macos-arm64, os: macos-latest, bin: flint, tests: true, cache: release-and-ci }
     outputs: &macos-outputs
       found: ${{ steps.machine.outputs.found }}
       passed: ${{ steps.checks.outputs.passed }}
     steps: *server-steps
 
-  macos-again:
+  macos-second:
     name: macos-arm64 server and tests, second try
-    needs: macos
-    if: always() && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') && needs.macos.outputs.found != 'true'
+    needs: [macos]
+    if: >-
+      always() && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') &&
+      needs.macos.outputs.found != 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     continue-on-error: true
     strategy:
       matrix:
-        include: *macos
+        include:
+          - { name: macos-arm64, os: macos-15, bin: flint, tests: true, cache: release-and-ci }
+    outputs: *macos-outputs
+    steps: *server-steps
+
+  macos-third:
+    name: macos-arm64 server and tests, third try
+    needs: [macos, macos-second]
+    if: >-
+      always() && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') &&
+      needs.macos.outputs.found != 'true' && needs.macos-second.outputs.found != 'true'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    continue-on-error: true
+    strategy:
+      matrix:
+        include:
+          - { name: macos-arm64, os: macos-latest, bin: flint, tests: true, cache: release-and-ci }
+    outputs: *macos-outputs
+    steps: *server-steps
+
+  macos-fourth:
+    name: macos-arm64 server and tests, fourth try
+    needs: [macos, macos-second, macos-third]
+    if: >-
+      always() && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') &&
+      needs.macos.outputs.found != 'true' && needs.macos-second.outputs.found != 'true' && needs.macos-third.outputs.found != 'true'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    continue-on-error: true
+    strategy:
+      matrix:
+        include:
+          - { name: macos-arm64, os: macos-15, bin: flint, tests: true, cache: release-and-ci }
     outputs: *macos-outputs
     steps: *server-steps
 
   macos-result:
     name: macos-arm64
-    needs: [macos, macos-again]
+    needs: [macos, macos-second, macos-third, macos-fourth]
     if: always() && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Did macOS pass?
         env:
-          FOUND: ${{ needs.macos.outputs.found || needs.macos-again.outputs.found }}
-          PASSED: ${{ needs.macos.outputs.passed || needs.macos-again.outputs.passed }}
+          FOUND: ${{ contains(needs.*.outputs.found, 'true') }}
+          PASSED: ${{ contains(needs.*.outputs.passed, 'true') }}
         run: |
           if [ "$PASSED" = true ]; then echo "macOS passed."; exit 0; fi
           if [ "$FOUND" = true ]; then echo "::error::macOS failed: see the macos-arm64 job."; exit 1; fi
-          echo "::error::GitHub had no macOS machine, twice: this commit is not tested on macOS."
+          echo "::error::GitHub had no macOS machine, four times: this commit is not tested on macOS."
           exit 1
 
   # The newest build of main that passed everything, as a pre-release that anyone can download.
   # Never from a branch or a pull request, and not when any job failed, was cancelled or skipped.
   publish:
     name: development build
-    # (Spelled out, because a second macOS try that was not needed counts as skipped.)
+    # (Job by job: here `success()` and `needs.*.result` also look at the jobs behind those, and
+    # so at the macOS tries that were dropped or not needed.)
     if: >-
       always() && github.ref == 'refs/heads/main' && github.event_name == 'push' &&
-      !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped')
+      needs.tests.result == 'success' && needs.server.result == 'success' &&
+      needs.starts.result == 'success' && needs.bedrock.result == 'success' &&
+      needs.build.result == 'success' && needs.macos-result.result == 'success'
     needs: [tests, server, starts, bedrock, build, macos-result]
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -339,6 +396,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
       - uses: actions/download-artifact@v4
         with:
           pattern: flint-*

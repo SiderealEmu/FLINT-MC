@@ -6,6 +6,7 @@
 //! (`PhantomMoveControl`): it turns at most 4° a tick towards its target point and speeds
 //! up while it flies straight. Size (0 to 64) scales the box and, once changed, the bite.
 
+use crate::game::mob::scene::Kinds;
 use super::super::data::Value;
 use super::super::goal::{Goal, adjusted, flag, reduced};
 use super::super::goals::{Targeting, line_of_sight};
@@ -94,6 +95,7 @@ fn approach_degrees(current: f32, target: f32, step: f32) -> f32 {
 
 /// `PhantomAttackPlayerTargetGoal`: every 3 seconds, the highest player it can attack
 /// within 16 blocks across and 64 up or down.
+#[derive(Clone)]
 struct AttackPlayerTarget {
     next_scan: i32,
 }
@@ -126,6 +128,7 @@ impl Goal for AttackPlayerTarget {
 
 /// `PhantomAttackStrategyGoal`: with a target, circle above it and swoop every 8 to 12
 /// seconds (the first time after half a second).
+#[derive(Clone)]
 struct AttackStrategy {
     next_sweep: i32,
 }
@@ -186,6 +189,7 @@ fn touching_target(m: &mut Mob) -> bool {
 
 /// `PhantomCircleAroundAnchorGoal`: fly in a circle 5 to 15 blocks wide around the anchor,
 /// a step of 15° each time the point is reached, changing height and width now and then.
+#[derive(Clone)]
 struct CircleAroundAnchor {
     angle: f32,
     distance: f32,
@@ -257,6 +261,7 @@ impl Goal for CircleAroundAnchor {
 }
 
 /// `PhantomSweepAttackGoal`: fly at the target and bite it, unless a cat is near.
+#[derive(Clone)]
 struct SweepAttack {
     scared_of_cat: bool,
     cat_search: i32,
@@ -277,7 +282,7 @@ impl Goal for SweepAttack {
         if m.age as i32 > self.cat_search {
             self.cat_search = m.age as i32 + 20;
             let area = m.bb().inflate(16.0, 16.0, 16.0);
-            let cats: Vec<Ent> = cx.scene.near(&area).filter(|e| e.ty == ty::CAT && e.alive()).cloned().collect();
+            let cats: Vec<Ent> = cx.scene.near_of(&area, Kinds::One(ty::CAT)).filter(|e| e.ty == ty::CAT && e.alive()).cloned().collect();
             for cat in &cats {
                 // `Cat.hiss`.
                 if !cat.has(Ent::SILENT) {
@@ -389,7 +394,7 @@ impl Behavior for Phantom {
         sd = (tdx * tdx + tdz * tdz).sqrt();
         let sd2 = (tdx * tdx + tdz * tdz + tdy * tdy).sqrt();
         let prev = m.yaw;
-        let angle = tdz.atan2(tdx) as f32;
+        let angle = super::super::atan2(tdz, tdx) as f32;
         let a = wrap_degrees(m.yaw + 90.0);
         let b = wrap_degrees(angle * (180.0 / std::f32::consts::PI));
         m.yaw = approach_degrees(a, b, 4.0) - 90.0;
@@ -397,7 +402,7 @@ impl Behavior for Phantom {
         let speed = st(m).speed;
         st(m).speed = if wrap_degrees(m.yaw - prev).abs() < 3.0 { approach(speed, 1.8, 0.005 * (1.8 / speed)) } else { approach(speed, 0.2, 0.025) };
         let speed = st(m).speed;
-        let x_rot = -((-tdy).atan2(sd) * (180.0_f32 / std::f32::consts::PI) as f64) as f32;
+        let x_rot = -super::super::angle_of(-tdy, sd);
         m.pitch = x_rot;
         let move_angle = m.yaw + 90.0;
         let txd = (speed * cos(move_angle * DEG)) as f64 * (tdx / sd2).abs();

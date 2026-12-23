@@ -85,7 +85,7 @@ pub fn rail(state: u16) -> Option<Rail> {
         (0..reg.info.len() as u32)
             .map(|s| {
                 let s = s as u16;
-                let kind = match reg.block_of(s).name {
+                let kind = match reg.acts_as(s) {
                     "rail" => 0u8,
                     "powered_rail" => 1,
                     "detector_rail" => 2,
@@ -170,73 +170,6 @@ pub fn track_pos(v: &dyn BlockView, x: f64, y: f64, z: f64) -> Option<[f64; 3]> 
         p[1] += 0.5;
     }
     Some(p)
-}
-
-/// `(float) (Mth.atan2(y, x) * (180.0F / (float) Math.PI))`: the angle of a direction in
-/// degrees. (The factor is a float: straight along an axis can come out a hair off.)
-pub fn angle_of(y: f64, x: f64) -> f32 {
-    (mth_atan2(y, x) * (180.0 / std::f32::consts::PI) as f64) as f32
-}
-
-/// `Mth.atan2`: vanilla's table-driven arc tangent (the cart's facing comes from it).
-pub fn mth_atan2(mut y: f64, mut x: f64) -> f64 {
-    struct Tab {
-        asin: [f64; 257],
-        cos: [f64; 257],
-    }
-    static T: OnceLock<Tab> = OnceLock::new();
-    let t = T.get_or_init(|| {
-        let mut t = Tab { asin: [0.0; 257], cos: [0.0; 257] };
-        for i in 0..257 {
-            let a = (i as f64 / 256.0).asin();
-            t.cos[i] = a.cos();
-            t.asin[i] = a;
-        }
-        t
-    });
-    let d2 = x * x + y * y;
-    if d2.is_nan() {
-        return f64::NAN;
-    }
-    let neg_y = y < 0.0;
-    if neg_y {
-        y = -y;
-    }
-    let neg_x = x < 0.0;
-    if neg_x {
-        x = -x;
-    }
-    let steep = y > x;
-    if steep {
-        std::mem::swap(&mut x, &mut y);
-    }
-    // fastInvSqrt
-    let rinv = {
-        let half = 0.5 * d2;
-        let i = 6910469410427058090i64.wrapping_sub((d2.to_bits() as i64) >> 1);
-        let r = f64::from_bits(i as u64);
-        r * (1.5 - half * r * r)
-    };
-    x *= rinv;
-    y *= rinv;
-    let frac_bias = f64::from_bits(4805340802404319232);
-    let yp = frac_bias + y;
-    let index = yp.to_bits() as u32 as i32 as usize;
-    let (phi, c_phi) = (t.asin[index.min(256)], t.cos[index.min(256)]);
-    let s_phi = yp - frac_bias;
-    let sd = y * c_phi - x * s_phi;
-    let d = (6.0 + sd * sd) * sd * 0.16666666666666666;
-    let mut theta = phi + d;
-    if steep {
-        theta = std::f64::consts::FRAC_PI_2 - theta;
-    }
-    if neg_x {
-        theta = std::f64::consts::PI - theta;
-    }
-    if neg_y {
-        theta = -theta;
-    }
-    theta
 }
 
 // ----- state -----
@@ -503,12 +436,9 @@ fn cart_move(m: &mut Mob, cx: &mut Cx, d: [f64; 3]) {
 }
 
 /// What `AbstractMinecart.move` does besides the move when a piston moved it `dy` up or down.
-/// (With the experiment a cart also takes in or pushes what it is moved into: not done.)
+/// (With the experiment: `Sim::piston_moves_cart`.)
 pub fn piston_moved(m: &mut Mob, cx: &mut Cx, dy: f64) {
-    let Some(c) = cart_mut(m) else { return };
-    if c.experimental {
-        c.on_rails = false;
-    } else {
+    if cart_mut(m).is_some() {
         apply_effects(m, cx);
         motion::fall_after_move(m, cx, dy);
     }
@@ -749,15 +679,17 @@ pub fn gravity(m: &Mob) -> f64 {
     if m.in_water() { 0.005 } else { 0.04 }
 }
 
+pub fn apply_gravity(m: &mut Mob) {
+    if !m.no_gravity {
+        m.vel[1] += -gravity(m);
+    }
+}
+
 /// `OldMinecartBehavior.tick` up to the turn of the cart: gravity, the rails (or the
 /// ground), the blocks it ends in, and its facing.
 pub fn tick_move(m: &mut Mob, cx: &mut Cx, intent: Intent) {
     let Kind::Minecart(mut c) = std::mem::take(&mut m.kind) else { return };
-    // applyGravity
-    let g = motion::gravity(m);
-    if g != 0.0 {
-        m.vel[1] += -g;
-    }
+    apply_gravity(m);
     let p = rail_pos(m, cx.view);
     let r = rail(cx.view.block(p[0], p[1], p[2]));
     c.on_rails = r.is_some();
@@ -779,6 +711,33 @@ pub fn tick_move(m: &mut Mob, cx: &mut Cx, intent: Intent) {
     m.kind = Kind::Minecart(c);
     apply_effects(m, cx);
     settle(m);
+    lie_on_rail(m, cx.view);
+}
+
+/// Turns and leans a cart as the plugin's rail goes that it is on. On the game's own a client works
+/// that out by itself, whichever way the cart faces, and is told of no lean; it does not take a
+/// plugin's for a rail, and draws the cart as it is told.
+fn lie_on_rail(m: &mut Mob, view: &dyn BlockView) {
+    /// `AbstractMinecartRenderer`: 73 times the arc tangent of the sine of 45 degrees.
+    const LEAN: f32 = 44.93;
+    m.pitch = 0.0;
+    let [x, y, z] = rail_pos(m, view);
+    let state = view.block(x, y, z);
+    let Some(r) = rail(state).filter(|_| registry().is_custom(state)) else { return };
+    let (a, b) = EXITS[r.shape];
+    // (It faces along x at no degrees.) One that has moved faces the way it went; one that was put
+    // there and never moved may stand across the rail.
+    let along = ((b[2] - a[2]) as f32).atan2((b[0] - a[0]) as f32).to_degrees();
+    let off = super::super::wrap_degrees(m.yaw - along);
+    if (50.0..130.0).contains(&off.abs()) {
+        m.yaw = along;
+    }
+    if shape::is_slope(r.shape) {
+        // It leans back when it faces up the slope.
+        let high = if a[1] > b[1] { a } else { b };
+        let yaw = (m.yaw as f64).to_radians();
+        m.pitch = if yaw.cos() * high[0] as f64 + yaw.sin() * high[2] as f64 >= 0.0 { LEAN } else { -LEAN };
+    }
 }
 
 /// The end of `OldMinecartBehavior.tick`'s move: the cart faces the way it went.
@@ -787,7 +746,7 @@ fn settle(m: &mut Mob) {
     m.pitch = 0.0;
     let (xd, zd) = (m.old_pos[0] - m.pos[0], m.old_pos[2] - m.pos[2]);
     if xd * xd + zd * zd > 0.001 {
-        m.yaw = (mth_atan2(zd, xd) * 180.0 / std::f64::consts::PI) as f32;
+        m.yaw = (super::super::atan2(zd, xd) * 180.0 / std::f64::consts::PI) as f32;
         if c.flipped {
             m.yaw += 180.0;
         }

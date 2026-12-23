@@ -53,7 +53,7 @@ pub(super) fn mob_bucket(item: &str) -> Option<MobBucket> {
 const FISH_SOUND: (&str, &str) = ("item.bucket.empty_fish", "bucket.empty.fish");
 
 /// Vanilla `Player.calculateViewVector`.
-fn view_vector(yaw: f32, pitch: f32) -> [f64; 3] {
+pub(super) fn view_vector(yaw: f32, pitch: f32) -> [f64; 3] {
     let (f, g) = (pitch.to_radians(), (-yaw).to_radians());
     let (h, i, j, k) = (g.cos(), g.sin(), f.cos(), f.sin());
     [(i * j) as f64, -k as f64, (h * j) as f64]
@@ -334,6 +334,7 @@ impl Sim {
         if let Some(p) = self.players.get_mut(&id) {
             p.inv.set(slot, result);
         }
+        self.swing_java(id);
     }
 
     /// Vanilla `ItemUtils.createFilledResult`: creative players keep their item (and get the

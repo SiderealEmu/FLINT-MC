@@ -7,6 +7,7 @@ use crate::game::{JigsawRequest, SbRequest, TibRequest};
 use crate::nbt::Tag;
 use crate::plugin::{content, pictures};
 use crate::text::Text;
+use crate::textfilter::Mask;
 
 /// Number formats are sent by their registry id (blank 0, styled 1, fixed 2).
 fn put_number_format(b: &mut Vec<u8>, f: &Option<Tag>) {
@@ -33,6 +34,19 @@ fn put_number_format(b: &mut Vec<u8>, f: &Option<Tag>) {
 
 fn put_text(b: &mut Vec<u8>, t: &Text) {
     t.write_java(b);
+}
+
+/// `FilterMask`: what of a message the client is not to show.
+fn put_mask(b: &mut Vec<u8>, mask: &Mask) {
+    match mask {
+        Mask::Pass => b.var(0),
+        Mask::Full => b.var(1),
+        Mask::Partial(bits) => {
+            b.var(2);
+            b.var(bits.len() as i32);
+            b.bytes(bits);
+        }
+    }
 }
 
 /// `ClientboundUpdateAdvancementsPacket.PositionedAdvancement`: the advancement (id,
@@ -162,6 +176,14 @@ impl Play {
         });
     }
 
+    /// The player turned text filtering on or off (a setting of their Microsoft account).
+    pub(super) fn set_text_filter(&mut self, on: bool) {
+        if self.text_filter != on {
+            self.text_filter = on;
+            self.game.send(ToGame::TextFiltering { id: self.id, on });
+        }
+    }
+
     /// A chat message (`ServerPlayer.sendChatMessage`), only for a client that shows chat:
     /// a player's own words as a player chat packet, what other commands say as a disguised
     /// one. The client decorates both from the chat type.
@@ -208,7 +230,7 @@ impl Play {
                     if let Some(t) = shown {
                         put_text(b, t);
                     }
-                    b.var(0); // filter mask: pass through
+                    put_mask(b, &line.mask);
                     b.var(ty);
                     put_text(b, &line.name);
                     b.bool(line.target.is_some());
@@ -223,7 +245,7 @@ impl Play {
                 }
             }
             _ => self.c.send(cb::DISGUISED_CHAT, |b| {
-                put_text(b, &line.content);
+                put_text(b, &line.shown());
                 b.var(ty);
                 put_text(b, &line.name);
                 b.bool(line.target.is_some());
@@ -747,7 +769,8 @@ fn write_waypoint(b: &mut Vec<u8>, m: &crate::game::command_out::WaypointMsg) {
     b.bool(true);
     b.extend_from_slice(m.uuid.as_bytes());
     let icon = m.body.as_ref().map(|(i, _)| i);
-    b.str(icon.map_or("minecraft:default", |i| i.style.as_str()));
+    // Clients read an id without a namespace as `minecraft:`: a fifth of the packet.
+    b.str(icon.map_or("default", |i| i.style.strip_prefix("minecraft:").unwrap_or(&i.style)));
     let color = icon.and_then(|i| i.color);
     b.bool(color.is_some());
     if let Some(c) = color {

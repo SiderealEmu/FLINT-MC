@@ -2,7 +2,7 @@
 //! are resolved against the world when the command runs.
 
 use super::grammar::Grammar;
-use super::reader::{CResult, CmdError, Reader, short_id, t};
+use super::reader::{CResult, CmdError, Reader, java_uuid, short_id, t};
 use super::selector::{self, Range, Selector};
 use super::snbt;
 use super::tree::Parser;
@@ -56,6 +56,8 @@ impl Coord {
 pub enum Coords {
     World([Coord; 3]),
     Local([f64; 3]),
+    /// Two local ones (`^ ^1`), to the left and forwards, whatever the pitch.
+    Flat([f64; 2]),
 }
 
 /// `block_state`: a block state with the properties that were given, and block entity data.
@@ -184,8 +186,8 @@ pub enum Arg {
     Profiles(Selector),
     ScoreHolder(ScoreHolder),
     Pos(Coords),
-    /// Two coordinates: column positions, `vec2`, rotations (yaw, pitch).
-    Pos2([Coord; 2], bool),
+    /// A rotation: yaw and pitch.
+    Rotation([Coord; 2]),
     Angle(Coord),
     Block(BlockInput),
     BlockPred(BlockPredicate),
@@ -237,6 +239,11 @@ pub const TEAM_COLORS: [&str; 17] = [
     "reset",
 ];
 
+pub const HEIGHTMAPS: [&str; 4] = ["world_surface", "motion_blocking", "motion_blocking_no_leaves", "ocean_floor"];
+pub const MIRRORS: [&str; 3] = ["none", "left_right", "front_back"];
+pub const ROTATIONS: [&str; 4] = ["none", "clockwise_90", "180", "counterclockwise_90"];
+pub const SWINGS: [&str; 3] = ["none", "whack", "stab"];
+
 pub fn entity_type_exists(id: &str) -> bool {
     crate::data::items::ENTITY_TYPES.contains(&short_id(id)) || crate::game::mob::own::find(id).is_some()
 }
@@ -277,24 +284,22 @@ pub fn parse(p: &Parser, r: &mut Reader, ctx: &ParseCtx) -> CResult<Arg> {
             Arg::Str(s)
         }
         Parser::Entity { single, players } => {
-            let start = r.pos;
             let s = selector::parse(r, ctx.selectors())?;
+            // Vanilla points at the start of the whole command here.
             if s.max > 1 && *single {
-                r.pos = start;
+                r.pos = 0;
                 return Err(CmdError::key(if *players { "argument.player.toomany" } else { "argument.entity.toomany" }).at(r));
             }
             if s.include_entities && *players && !s.is_self() {
-                r.pos = start;
+                r.pos = 0;
                 return Err(CmdError::key("argument.player.entities").at(r));
             }
             Arg::Entity(s)
         }
         Parser::GameProfile => {
             if r.can_read() && r.peek() == '@' {
-                let start = r.pos;
                 let s = selector::parse(r, ctx.selectors())?;
                 if s.include_entities {
-                    r.pos = start;
                     return Err(CmdError::key("argument.player.entities").at(r));
                 }
                 Arg::Profiles(s)
@@ -308,11 +313,9 @@ pub fn parse(p: &Parser, r: &mut Reader, ctx: &ParseCtx) -> CResult<Arg> {
         }
         Parser::ScoreHolder { multiple } => {
             if r.can_read() && r.peek() == '@' {
-                let start = r.pos;
                 let s = selector::parse(r, ctx.selectors())?;
                 if !multiple && s.max > 1 {
-                    r.pos = start;
-                    return Err(CmdError::key("argument.scoreHolder.empty").at(r));
+                    return Err(CmdError::key("argument.entity.toomany").at(r));
                 }
                 Arg::ScoreHolder(ScoreHolder::Selector(s))
             } else {
@@ -323,7 +326,7 @@ pub fn parse(p: &Parser, r: &mut Reader, ctx: &ParseCtx) -> CResult<Arg> {
                 let name = r.slice(start, r.pos);
                 if name == "*" {
                     Arg::ScoreHolder(ScoreHolder::All)
-                } else if let Ok(u) = Uuid::parse_str(&name).map_err(|_| ()).and_then(|u| if name.contains('-') { Ok(u) } else { Err(()) }) {
+                } else if let Some(u) = java_uuid(&name) {
                     Arg::ScoreHolder(ScoreHolder::Uuid(u, name))
                 } else {
                     Arg::ScoreHolder(ScoreHolder::Name(name))
@@ -332,17 +335,22 @@ pub fn parse(p: &Parser, r: &mut Reader, ctx: &ParseCtx) -> CResult<Arg> {
         }
         Parser::BlockPos => Arg::Pos(coords(r, false, true)?),
         Parser::Vec3 { center } => Arg::Pos(coords(r, *center, false)?),
-        Parser::ColumnPos => Arg::Pos2(coords2(r, false, true, "argument.pos2d.incomplete")?, false),
-        Parser::Vec2 { center } => Arg::Pos2(coords2(r, *center, false, "argument.pos2d.incomplete")?, false),
-        Parser::Rotation => Arg::Pos2(coords2(r, false, false, "argument.rotation.incomplete")?, true),
+        Parser::ColumnPos => Arg::Pos(flat_coords(r, false, true)?),
+        Parser::Vec2 { center } => Arg::Pos(flat_coords(r, *center, false)?),
+        Parser::Rotation => Arg::Rotation(coords2(r, false, false, "argument.rotation.incomplete")?),
         Parser::Angle => {
             if !r.can_read() {
                 return Err(CmdError::key("argument.angle.incomplete").at(r));
             }
-            if r.peek() == '^' {
+            let relative = r.peek() == '~';
+            if relative {
+                r.skip();
+            }
+            let v = if r.can_read() && r.peek() != ' ' { r.read_float()? } else { 0.0 };
+            if !v.is_finite() {
                 return Err(CmdError::key("argument.angle.invalid").at(r));
             }
-            Arg::Angle(coord(r, false, false)?)
+            Arg::Angle(if relative { Coord::Rel(v as f64) } else { Coord::Abs(v as f64) })
         }
         Parser::BlockState => Arg::Block(block_state(r)?),
         Parser::BlockPredicate => Arg::BlockPred(block_predicate(r)?),
@@ -374,36 +382,43 @@ pub fn parse(p: &Parser, r: &mut Reader, ctx: &ParseCtx) -> CResult<Arg> {
             while r.can_read() && r.peek() != ' ' {
                 r.skip();
             }
-            Arg::Str(r.slice(start, r.pos))
+            let s = r.slice(start, r.pos);
+            match crate::game::stats::criteria_name(&s) {
+                Ok(name) => Arg::Str(name),
+                Err(Some(wrong_id)) => return Err(CmdError::tr("command.exception", vec![t(&wrong_id)]).at(r)),
+                Err(None) => return Err(CmdError::tr("argument.criteria.invalid", vec![t(&s)]).at_pos(r, start)),
+            }
         }
         Parser::TeamColor => {
-            let start = r.pos;
             let s = r.read_unquoted();
             match TEAM_COLORS.iter().position(|c| *c == s) {
                 Some(i) => Arg::Color(i as u8),
-                None => {
-                    r.pos = start;
-                    return Err(CmdError::tr("argument.color.invalid", vec![t(&s)]).at(r));
-                }
+                None => return Err(CmdError::tr("argument.color.invalid", vec![t(&s)]).at(r)),
             }
         }
         Parser::HexColor => {
-            let start = r.pos;
             let s = r.read_unquoted();
-            let v = if s.len() == 3 || s.len() == 6 { u32::from_str_radix(&s, 16).ok() } else { None };
-            match v {
-                Some(v) if s.len() == 6 => Arg::HexColor(v),
-                Some(v) => {
-                    let (rr, g, b) = ((v >> 8) & 15, (v >> 4) & 15, v & 15);
-                    Arg::HexColor((rr * 17) << 16 | (g * 17) << 8 | b * 17)
-                }
-                None => {
-                    r.pos = start;
-                    return Err(CmdError::tr("argument.hexcolor.invalid", vec![t(&s)]).at(r));
-                }
+            let digits = match s.len() {
+                3 => 1,
+                6 => 2,
+                _ => return Err(CmdError::tr("argument.hexcolor.invalid", vec![t(&s)]).at(r)),
+            };
+            let mut color = 0;
+            for part in s.as_bytes().chunks(digits) {
+                let part = std::str::from_utf8(part).unwrap_or_default();
+                // `Integer.parseInt` of each part, and its words where that is no number.
+                let Ok(v) = i32::from_str_radix(part, 16) else {
+                    let wrong = part.char_indices().position(|(i, c)| !(c.is_ascii_hexdigit() || i == 0 && part.len() > 1 && matches!(c, '+' | '-'))).unwrap_or(0);
+                    return Err(CmdError::tr("command.exception", vec![t(format!("Error at index {wrong} in: \"{part}\""))]).at(r));
+                };
+                color = color << 8 | (if digits == 1 { v * 17 } else { v } & 255) as u32;
             }
+            Arg::HexColor(color)
         }
         Parser::Operation => {
+            if !r.can_read() {
+                return Err(CmdError::key("arguments.operation.invalid").at(r));
+            }
             let start = r.pos;
             while r.can_read() && r.peek() != ' ' {
                 r.skip();
@@ -419,21 +434,18 @@ pub fn parse(p: &Parser, r: &mut Reader, ctx: &ParseCtx) -> CResult<Arg> {
                 "<" => Operation::Min,
                 ">" => Operation::Max,
                 "><" => Operation::Swap,
-                _ => return Err(CmdError::key("arguments.operation.invalid").at(r)),
+                _ => return Err(CmdError::key("arguments.operation.invalid")),
             })
         }
         Parser::ScoreboardSlot => {
-            let start = r.pos;
             let s = r.read_unquoted();
             let ok = matches!(s.as_str(), "list" | "sidebar" | "below_name") || s.strip_prefix("sidebar.team.").is_some_and(|c| TEAM_COLORS[..16].contains(&c));
             if !ok {
-                r.pos = start;
                 return Err(CmdError::tr("argument.scoreboardDisplaySlot.invalid", vec![t(&s)]).at(r));
             }
             Arg::Str(s)
         }
         Parser::Swizzle => {
-            let start = r.pos;
             let mut bits = 0u8;
             while r.can_read() && r.peek() != ' ' {
                 let b = match r.read() {
@@ -443,7 +455,6 @@ pub fn parse(p: &Parser, r: &mut Reader, ctx: &ParseCtx) -> CResult<Arg> {
                     _ => 0,
                 };
                 if b == 0 || bits & b != 0 {
-                    r.pos = start;
                     return Err(CmdError::key("arguments.swizzle.invalid").at(r));
                 }
                 bits |= b;
@@ -464,17 +475,14 @@ pub fn parse(p: &Parser, r: &mut Reader, ctx: &ParseCtx) -> CResult<Arg> {
         }
         Parser::ItemSlot | Parser::ItemSlots => {
             let start = r.pos;
-            let s = r.read_unquoted();
+            while r.can_read() && r.peek() != ' ' {
+                r.skip();
+            }
+            let s = r.slice(start, r.pos);
             match slot_range(&s) {
                 Some(v) if *p == Parser::ItemSlots || v.len() == 1 => Arg::Slots(v),
-                Some(_) => {
-                    r.pos = start;
-                    return Err(CmdError::tr("slot.only_single_allowed", vec![t(&s)]).at(r));
-                }
-                None => {
-                    r.pos = start;
-                    return Err(CmdError::tr("slot.unknown", vec![t(&s)]).at(r));
-                }
+                Some(_) => return Err(CmdError::tr("slot.only_single_allowed", vec![t(&s)]).at(r)),
+                None => return Err(CmdError::tr("slot.unknown", vec![t(&s)]).at(r)),
             }
         }
         Parser::ResourceLocation | Parser::Dimension => Arg::Id(r.read_id()?),
@@ -487,14 +495,10 @@ pub fn parse(p: &Parser, r: &mut Reader, ctx: &ParseCtx) -> CResult<Arg> {
             }
         }
         Parser::Gamemode => {
-            let start = r.pos;
             let s = r.read_unquoted();
             match selector::gamemode_by_name(&s) {
                 Some(g) => Arg::Gamemode(g),
-                None => {
-                    r.pos = start;
-                    return Err(CmdError::tr("argument.gamemode.invalid", vec![t(&s)]).at(r));
-                }
+                None => return Err(CmdError::tr("argument.gamemode.invalid", vec![t(&s)]).at(r)),
             }
         }
         Parser::Time(min) => {
@@ -506,7 +510,7 @@ pub fn parse(p: &Parser, r: &mut Reader, ctx: &ParseCtx) -> CResult<Arg> {
                 "t" | "" => 1.0,
                 _ => return Err(CmdError::key("argument.time.invalid_unit").at(r)),
             };
-            let ticks = (v * factor).round() as i64;
+            let ticks = (v * factor + 0.5).floor() as i64;
             let lo = min.unwrap_or(i32::MIN) as i64;
             if ticks < lo {
                 return Err(CmdError::tr("argument.time.tick_count_too_low", vec![t(lo), t(ticks)]).at(r));
@@ -521,10 +525,9 @@ pub fn parse(p: &Parser, r: &mut Reader, ctx: &ParseCtx) -> CResult<Arg> {
             while r.can_read() && (r.peek().is_ascii_hexdigit() || r.peek() == '-') {
                 r.skip();
             }
-            let s = r.slice(start, r.pos);
-            match Uuid::parse_str(&s) {
-                Ok(u) if s.contains('-') => Arg::Uuid(u),
-                _ => {
+            match java_uuid(&r.slice(start, r.pos)) {
+                Some(u) => Arg::Uuid(u),
+                None => {
                     r.pos = start;
                     return Err(CmdError::key("argument.uuid.invalid").at(r));
                 }
@@ -533,25 +536,24 @@ pub fn parse(p: &Parser, r: &mut Reader, ctx: &ParseCtx) -> CResult<Arg> {
         Parser::IntRange => Arg::IntRange(selector::read_range_i64(r)?),
         Parser::FloatRange => Arg::FloatRange(selector::read_range_f64(r)?),
         Parser::Particle => {
-            let start = r.pos;
             let id = r.read_id()?;
             let Some(ty) = crate::game::particle::by_name(&id) else {
-                r.pos = start;
                 return Err(CmdError::tr("particle.notFound", vec![t(&id)]).at(r));
             };
             let opts = if r.can_read() && r.peek() == '{' { Some(snbt::parse_compound(r)?) } else { None };
-            if let Err(e) = crate::game::particle::parse(ty, opts.as_ref()) {
-                return Err(CmdError::tr("particle.invalidOptions", vec![t(&e)]).at(r));
+            let name = crate::game::particle::name(ty);
+            match crate::game::env_format::particle_options(name, &opts.unwrap_or_default()) {
+                crate::game::codec::Read { val: Some(opts), err: None } => Arg::Particle(id, Some(opts)),
+                read => return Err(CmdError::tr("particle.invalidOptions", vec![t(&read.err.unwrap_or_default())])),
             }
-            Arg::Particle(id, opts)
         }
-        Parser::Heightmap => enum_arg(r, &["world_surface", "motion_blocking", "motion_blocking_no_leaves", "ocean_floor"])?,
-        Parser::TemplateMirror => enum_arg(r, &["none", "left_right", "front_back"])?,
-        Parser::TemplateRotation => enum_arg(r, &["none", "clockwise_90", "180", "counterclockwise_90"])?,
+        Parser::Heightmap => enum_arg(r, &HEIGHTMAPS)?,
+        Parser::TemplateMirror => enum_arg(r, &MIRRORS)?,
+        Parser::TemplateRotation => enum_arg(r, &ROTATIONS)?,
         // `SwingAnimationArgument`: the error points after the word.
         Parser::SwingAnimation => {
             let s = r.read_unquoted();
-            match ["none", "whack", "stab"].into_iter().find(|v| *v == s) {
+            match SWINGS.into_iter().find(|v| *v == s) {
                 Some(v) => Arg::Enum(v),
                 None => return Err(CmdError::tr("argument.swing_animation.invalid", vec![t(&s)]).at(r)),
             }
@@ -580,35 +582,19 @@ pub fn parse(p: &Parser, r: &mut Reader, ctx: &ParseCtx) -> CResult<Arg> {
             }
             Arg::Str(r.slice(start, r.pos))
         }
-        // `ResourceOrIdArgument` for dialogs: an inline definition (SNBT, decoded while
-        // parsing) or the id of a registered dialog.
-        Parser::Dialog => {
-            if r.can_read() && matches!(r.peek(), '{' | '[' | '"' | '\'') {
-                let tag = snbt::parse_tag(r)?;
-                match crate::game::dialog_format::dialog(&tag).result() {
-                    Ok(dialog) => Arg::Inline(IdOrInline::Inline(dialog)),
-                    Err(e) => return Err(CmdError::tr("argument.resource_or_id.failed_to_parse", vec![t(&e)]).at(r)),
+        Parser::Dialog => Arg::Inline(match id_or_inline(r)? {
+            IdOrInline::Inline(tag) => match crate::game::dialog_format::dialog(&tag).result() {
+                Ok(dialog) => IdOrInline::Inline(dialog),
+                Err(e) => return Err(CmdError::tr("argument.resource_or_id.failed_to_parse", vec![t(&e)]).at(r)),
+            },
+            IdOrInline::Id(id) => {
+                if !crate::data::java_registry("minecraft:dialog").contains(&short_id(&id)) {
+                    return Err(CmdError::tr("argument.resource_or_id.no_such_element", vec![t(&id), t("minecraft:dialog")]).at(r));
                 }
-            } else {
-                if !(r.can_read() && super::reader::is_id_char(r.peek())) {
-                    return Err(CmdError::key("snbt.parser.expected_unquoted_string").at(r));
-                }
-                let id = r.read_id()?;
-                let full = full_id(&id);
-                let short = full.strip_prefix("minecraft:").unwrap_or(&full);
-                if !crate::data::java_registry("minecraft:dialog").contains(&short) {
-                    return Err(CmdError::tr("argument.resource_or_id.no_such_element", vec![t(&full), t("minecraft:dialog")]).at(r));
-                }
-                Arg::Inline(IdOrInline::Id(id))
+                IdOrInline::Id(id)
             }
-        }
-        Parser::Feature => {
-            if r.can_read() && (r.peek() == '{' || r.peek() == '[') {
-                Arg::Inline(IdOrInline::Inline(snbt::parse_tag(r)?))
-            } else {
-                Arg::Inline(IdOrInline::Id(r.read_id()?))
-            }
-        }
+        }),
+        Parser::Feature => Arg::Inline(id_or_inline(r)?),
         Parser::LootTable(place) => loot_entry(r, "loot_table", loot_format::table, *place)?,
         Parser::LootModifier(place) => loot_entry(r, "item_modifier", loot_format::modifier, *place)?,
         Parser::LootPredicate(place) => loot_entry(r, "predicate", loot_format::condition, *place)?,
@@ -633,20 +619,33 @@ pub fn parse(p: &Parser, r: &mut Reader, ctx: &ParseCtx) -> CResult<Arg> {
     })
 }
 
-/// Vanilla `ResourceOrIdArgument`: an identifier when one can be read (so `5` is `minecraft:5`),
-/// which the data packs or vanilla have, else inline SNBT decoded with the registry's codec. It
-/// may only ask for what there is in the place it is used in (`ValidatableResourceOrIdArgument`).
-fn loot_entry(r: &mut Reader, dir: &'static str, read: fn(&Tag) -> crate::game::codec::Read, place: u32) -> CResult<Arg> {
-    let entry = if r.can_read() && super::reader::is_id_char(r.peek()) {
-        let id = r.read_id()?;
-        let there = if crate::game::loot::PACK_DIRS.contains(&dir) { crate::game::loot::exists(dir, &id) } else { crate::game::predicate::registry_has(dir, &id) };
-        if !there {
-            return Err(CmdError::tr("argument.resource_or_id.no_such_element", vec![t(&full_id(&id)), t(&format!("minecraft:{dir}"))]).at(r));
+/// The grammar of vanilla's `ResourceOrIdArgument`: an identifier when one can be read (so `5` is
+/// `minecraft:5`), else a value written out.
+fn id_or_inline(r: &mut Reader) -> CResult<IdOrInline> {
+    let start = r.pos;
+    r.skip_ws();
+    if r.can_read() && super::reader::is_id_char(r.peek()) {
+        if let Ok(id) = r.read_id() {
+            return Ok(IdOrInline::Id(id));
         }
-        IdOrInline::Id(id)
-    } else {
-        let tag = snbt::parse_tag(r)?;
-        IdOrInline::Inline(read(&tag).result().map_err(|e| CmdError::tr("argument.resource_or_id.failed_to_parse", vec![t(&e)]).at(r))?)
+    }
+    r.pos = start;
+    Ok(IdOrInline::Inline(snbt::parse_tag(r)?))
+}
+
+/// Vanilla `ResourceOrIdArgument` of what the data packs or vanilla have, or written out and read
+/// with the registry's codec. It may only ask for what there is in the place it is used in
+/// (`ValidatableResourceOrIdArgument`).
+fn loot_entry(r: &mut Reader, dir: &'static str, read: fn(&Tag) -> crate::game::codec::Read, place: u32) -> CResult<Arg> {
+    let entry = match id_or_inline(r)? {
+        IdOrInline::Id(id) => {
+            let there = if crate::game::loot::PACK_DIRS.contains(&dir) { crate::game::loot::exists(dir, &id) } else { crate::game::predicate::registry_has(dir, &id) };
+            if !there {
+                return Err(CmdError::tr("argument.resource_or_id.no_such_element", vec![t(&id), t(&format!("minecraft:{dir}"))]).at(r));
+            }
+            IdOrInline::Id(id)
+        }
+        IdOrInline::Inline(tag) => IdOrInline::Inline(read(&tag).result().map_err(|e| CmdError::tr("argument.resource_or_id.failed_to_parse", vec![t(&e)]).at(r))?),
     };
     let value = match &entry {
         IdOrInline::Id(id) => serde_json::Value::String(id.clone()),
@@ -666,6 +665,9 @@ fn registry_has(reg: &str, id: &str) -> Option<bool> {
         if let Some(found) = crate::game::advancement::exists(id) {
             return Some(found);
         }
+    }
+    if reg == "recipe" {
+        return Some(crate::game::recipe::recipes().by_name(id).is_some());
     }
     let Some(short) = id.strip_prefix("minecraft:") else {
         // Another namespace: only what comes from files can have entries there (data packs',
@@ -722,14 +724,10 @@ fn full_id(s: &str) -> String {
 }
 
 fn enum_arg(r: &mut Reader, values: &[&'static str]) -> CResult<Arg> {
-    let start = r.pos;
     let s = r.read_unquoted();
     match values.iter().find(|v| **v == s) {
         Some(v) => Ok(Arg::Enum(v)),
-        None => {
-            r.pos = start;
-            Err(CmdError::tr("argument.enum.invalid", vec![t(&s)]).at(r))
-        }
+        None => Err(CmdError::tr("argument.enum.invalid", vec![t(&s)]).at(r)),
     }
 }
 
@@ -802,12 +800,7 @@ fn coord(r: &mut Reader, center: bool, int: bool) -> CResult<Coord> {
         0.0
     };
     let text = r.slice(start, r.pos);
-    if rel && text.is_empty() {
-        return Ok(Coord::Rel(0.0));
-    }
-    if !rel && text.is_empty() {
-        return Err(CmdError::key(if int { "argument.pos.missing.int" } else { "argument.pos.missing.double" }).at(r));
-    }
+    // (Nothing at all between two spaces is 0.)
     let v = if !text.contains('.') && !rel && center { v + 0.5 } else { v };
     Ok(if rel { Coord::Rel(v) } else { Coord::Abs(v) })
 }
@@ -859,6 +852,22 @@ pub fn coords(r: &mut Reader, center: bool, int: bool) -> CResult<Coords> {
     Ok(Coords::World([x, y, z]))
 }
 
+/// Two coordinates, x and z (`WorldCoordinates.parseXZ`, `LocalCoordinates.parseXZ`).
+fn flat_coords(r: &mut Reader, center: bool, int: bool) -> CResult<Coords> {
+    if !(r.can_read() && r.peek() == '^') {
+        let [x, z] = coords2(r, center, int, "argument.pos2d.incomplete")?;
+        return Ok(Coords::World([x, Coord::Abs(0.0), z]));
+    }
+    let start = r.pos;
+    let left = local(r, start)?;
+    if !(r.can_read() && r.peek() == ' ') {
+        r.pos = start;
+        return Err(CmdError::key("argument.pos2d.incomplete").at(r));
+    }
+    r.skip();
+    Ok(Coords::Flat([left, local(r, start)?]))
+}
+
 fn coords2(r: &mut Reader, center: bool, int: bool, incomplete_key: &str) -> CResult<[Coord; 2]> {
     let start = r.pos;
     if !r.can_read() {
@@ -878,6 +887,10 @@ fn props(r: &mut Reader, block: Option<&crate::data::blocks::BlockDef>, name: &s
     // At '['.
     r.skip();
     r.skip_ws();
+    // The last value while nothing has come after it: without a block vanilla points there.
+    let mut last = None;
+    // Vanilla does not say which tag it was.
+    let name = if block.is_some() { name } else { "minecraft:" };
     let mut out: Vec<(String, String)> = Vec::new();
     while r.can_read() && r.peek() != ']' {
         r.skip_ws();
@@ -895,14 +908,22 @@ fn props(r: &mut Reader, block: Option<&crate::data::blocks::BlockDef>, name: &s
         }
         r.skip_ws();
         if !r.can_read() || r.peek() != '=' {
+            if block.is_none() {
+                r.pos = ks;
+            }
             return Err(CmdError::tr("argument.block.property.novalue", vec![t(&key), t(name)]).at(r));
         }
         r.skip();
         r.skip_ws();
         let vs = r.pos;
-        let val = r.read_string()?;
+        let mut val = r.read_string()?;
+        last = Some(vs);
         if let Some(b) = block {
             let p = b.props.iter().find(|p| p.name == key).unwrap();
+            // Numbers are read as such (`04`).
+            if p.values[0].parse::<i32>().is_ok() {
+                val = val.parse::<i32>().map_or(val, |n| n.to_string());
+            }
             if !p.values.contains(&val.as_str()) {
                 r.pos = vs;
                 return Err(CmdError::tr("argument.block.property.invalid", vec![t(name), t(&val), t(&key)]).at(r));
@@ -911,6 +932,7 @@ fn props(r: &mut Reader, block: Option<&crate::data::blocks::BlockDef>, name: &s
         out.push((key, val));
         r.skip_ws();
         if r.can_read() {
+            last = None;
             match r.peek() {
                 ',' => {
                     r.skip();
@@ -922,6 +944,9 @@ fn props(r: &mut Reader, block: Option<&crate::data::blocks::BlockDef>, name: &s
         }
     }
     if !r.can_read() {
+        if let (Some(at), None) = (last, block) {
+            r.pos = at;
+        }
         return Err(CmdError::key("argument.block.property.unclosed").at(r));
     }
     r.skip();
@@ -1198,7 +1223,7 @@ fn message(r: &mut Reader, ctx: &ParseCtx) -> CResult<Vec<MessagePart>> {
     let base = r.pos;
     r.pos = r.s.len();
     if text.chars().count() > 256 {
-        return Err(CmdError::tr("argument.message.too_long", vec![t(text.chars().count()), t(256)]).at(r));
+        return Err(CmdError::tr("argument.message.too_long", vec![t(text.chars().count()), t(256)]));
     }
     if !ctx.selectors() {
         return Ok(vec![MessagePart::Text(text)]);
@@ -1209,7 +1234,7 @@ fn message(r: &mut Reader, ctx: &ParseCtx) -> CResult<Vec<MessagePart>> {
     let mut lit = String::new();
     while i < chars.len() {
         if chars[i] == '@' && i + 1 < chars.len() && "parsen".contains(chars[i + 1]) {
-            let mut sub = Reader { s: r.s.clone(), pos: base + i };
+            let mut sub = Reader { s: r.s.clone(), pos: base + i, hint: None };
             match selector::parse(&mut sub, true) {
                 Ok(sel) => {
                     if !lit.is_empty() {

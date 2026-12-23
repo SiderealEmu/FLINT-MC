@@ -46,6 +46,12 @@
 //!   touch, and they are drawn with their holes. A sugar cane and a sapling look the same at
 //!   every age and stage, and a tripwire that hangs free (its outline is half a block high)
 //!   whether it is powered or disarmed.
+//! - What lies flat on the ground (a sheet, a pressure plate, a rail) borrows what nobody bumps
+//!   into and lies as low: weighted pressure plates look the same however much they give from 1
+//!   to 15, and tripwires that are tied to their hooks whether they are powered or disarmed. In
+//!   water the only thing with states to spare is the tip of a kelp, whose age nobody sees. Rails
+//!   have many looks and there are few of those, so one past the last of them looks like
+//!   vanilla's in water and like itself out of it.
 //! - A block that is not drawn at all needs one state for all its ways that have one shape
 //!   (and one more in water).
 //!
@@ -166,6 +172,7 @@ fn like_carriers(shape: Shape) -> (&'static [&'static str], &'static [bool]) {
         Shape::Gate => (&GATES, &[true]),
         Shape::Pane => (&PANE_CARRIERS, &[true]),
         Shape::Cube | Shape::Slab | Shape::Rod | Shape::Plant | Shape::Fence | Shape::Wall => (&[], &[]),
+        Shape::Thin | Shape::Plate(_) | Shape::Rail(_) => (&[], &[]),
     }
 }
 
@@ -185,6 +192,11 @@ const PLANT_CARRIERS: [&str; 11] = [
     "poplar_sapling",
     "tripwire",
 ];
+
+/// The ones that carry what lies flat on the ground, and the one that carries it in water. (The
+/// plates come first: a client takes a tripwire for gone at the first tap.)
+const FLAT_CARRIERS: [&str; 3] = ["light_weighted_pressure_plate", "heavy_weighted_pressure_plate", "tripwire"];
+const WET_FLAT_CARRIER: &str = "kelp";
 
 /// The spare vanilla states that can carry one kind of plugin block state: blocks of a form,
 /// dry or in water.
@@ -211,6 +223,8 @@ pub enum Form {
     Like(Shape, usize),
     /// Fences and walls that go on to these of the four `SIDES`, one at least.
     Barrier([bool; 4]),
+    /// What lies flat on the ground: sheets, pressure plates and rails.
+    Flat,
 }
 
 /// The state of a fence or wall that one of its states is drawn as: a wall stands without a post
@@ -238,6 +252,7 @@ impl Pool {
             (_, Shape::Slab) => Form::Slab,
             (_, Shape::Rod) => Form::Rod(body.axis(stand.way)),
             (_, Shape::Plant) => Form::Plant,
+            (_, Shape::Thin | Shape::Plate(_) | Shape::Rail(_)) => Form::Flat,
             (_, Shape::Fence | Shape::Wall) => match body.shape.joins(stand.way) {
                 [false, false, false, false] => Form::Rod(1),
                 sides => Form::Barrier(sides),
@@ -260,6 +275,10 @@ impl Pool {
             // 15 canes, a sapling of each of nine trees, and the 64 tripwires that hang free
             // less the 16 real ones are shown as.
             Form::Plant => 15 + 9 + 48,
+            // The ages of a kelp but one.
+            Form::Flat if self.wet => 25,
+            // Two plates that give 2 to 15, and the 64 tripwires that are tied less 16.
+            Form::Flat => 2 * 14 + 48,
             Form::Rod(_) => ROD_CARRIERS.len() * 4,
             Form::Like(shape, _) => {
                 let (names, powers) = like_carriers(shape);
@@ -285,7 +304,11 @@ impl Pool {
             Form::Solid => Box::new(spare(reg, CARRIER, wet)),
             Form::Open => Box::new(OPEN_CARRIERS.iter().flat_map(move |name| spare(reg, name, wet))),
             Form::Slab => Box::new(spare(reg, SLAB_CARRIER, wet)),
-            Form::Plant => Box::new(PLANT_CARRIERS.iter().flat_map(move |name| spare(reg, name, wet))),
+            // (A tripwire that is tied lies too low for a plant, and one that is not hangs too high
+            // for anything flat.)
+            Form::Plant => Box::new(PLANT_CARRIERS.iter().flat_map(move |name| spare(reg, name, wet)).filter(|&s| reg.prop(s, "attached") != Some("true"))),
+            Form::Flat if wet => Box::new(spare(reg, WET_FLAT_CARRIER, false)),
+            Form::Flat => Box::new(FLAT_CARRIERS.iter().flat_map(move |name| spare(reg, name, wet)).filter(|&s| reg.prop(s, "attached") != Some("false"))),
             Form::Like(shape, state) => {
                 let (names, powers) = like_carriers(shape);
                 let of = move |b: &BlockDef| powers.iter().map(|&p| b.base + shape.powered(state, p) as u16).collect::<Vec<_>>();
@@ -314,6 +337,7 @@ fn look_of(body: Body, stand: Stand) -> usize {
         _ if body.look == Look::Unseen => stand.value,
         Shape::Fence => 0,
         Shape::Wall => drawn(Shape::Wall, stand.way),
+        Shape::Plate(_) => body.shape.is_on(stand.way) as usize,
         shape if shape.has_power() => 0,
         _ => stand.way * body.values.max(1) as usize + stand.value,
     }
@@ -325,24 +349,46 @@ pub fn pools(body: Body) -> Vec<Pool> {
     looks.collect::<std::collections::BTreeSet<_>>().into_iter().map(|(pool, _)| pool).collect()
 }
 
+/// Whether a block finds a spare state for each of its looks: for those out of water, and for
+/// those in it. The two go together for all but what lies flat, which can have a look of its own
+/// on land alone.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Room {
+    pub dry: bool,
+    pub wet: bool,
+}
+
 /// Which of these blocks find a spare state for each of their looks: the first ones do. The
 /// others have a look of their own in none of their states. (Fences and walls come after all
-/// other blocks: they can take the last of the rods, but those cannot do without.)
-pub fn find_room(blocks: &[Body]) -> Vec<bool> {
+/// other blocks: they can take the last of the rods, but those cannot do without. So do plates and
+/// rails, which can take the last of what sheets lie on.)
+pub fn find_room(blocks: &[Body]) -> Vec<Room> {
     let mut used = std::collections::BTreeMap::new();
-    let mut out = vec![false; blocks.len()];
-    let mut order: Vec<usize> = (0..blocks.len()).collect();
-    order.sort_by_key(|&k| blocks[k].shape.is_barrier());
-    for k in order {
+    let mut take = |some: &[Pool]| {
         let mut after = used.clone();
-        out[k] = pools(blocks[k]).into_iter().all(|pool| {
-            let n: &mut usize = after.entry(pool).or_default();
+        let fits = some.iter().all(|pool| {
+            let n: &mut usize = after.entry(*pool).or_default();
             *n += 1;
             *n <= pool.capacity()
         });
-        if out[k] {
+        if fits {
             used = after;
         }
+        fits
+    };
+    let mut out = vec![Room::default(); blocks.len()];
+    let mut order: Vec<usize> = (0..blocks.len()).collect();
+    order.sort_by_key(|&k| blocks[k].shape.is_barrier() || matches!(blocks[k].shape, Shape::Plate(_) | Shape::Rail(_)));
+    for k in order {
+        let all = pools(blocks[k]);
+        out[k] = if blocks[k].shape.is_flat() {
+            let (wet, dry): (Vec<Pool>, Vec<Pool>) = all.into_iter().partition(|pool| pool.wet);
+            let dry = take(&dry);
+            Room { dry, wet: dry && take(&wet) }
+        } else {
+            let fits = take(&all);
+            Room { dry: fits, wet: fits }
+        };
     }
     out
 }
@@ -362,9 +408,11 @@ fn kept(reg: &Registry, carrier: &BlockDef, state: u16) -> u16 {
         // (An active one gives off particles by itself; its states are left alone.)
         if reg.prop(state, "sculk_sensor_phase") == Some("active") { state } else { reg.with_prop(state, "power", "0") }
     } else if carrier.name == "tripwire" {
-        // (One that is tied to its hooks lies too low to be of use.)
-        if reg.prop(state, "attached") == Some("true") { state } else { reg.with_prop(reg.with_prop(state, "powered", "false"), "disarmed", "false") }
-    } else if PLANT_CARRIERS.contains(&carrier.name) {
+        reg.with_prop(reg.with_prop(state, "powered", "false"), "disarmed", "false")
+    } else if FLAT_CARRIERS.contains(&carrier.name) {
+        // A plate that is pressed looks the same however much it gives.
+        if reg.prop(state, "power") == Some("0") { state } else { reg.with_prop(state, "power", "1") }
+    } else if PLANT_CARRIERS.contains(&carrier.name) || carrier.name == WET_FLAT_CARRIER {
         carrier.default
     } else if reg.prop(state, "powered").is_some() {
         // A door, trapdoor or fence gate.
@@ -386,7 +434,7 @@ fn spare<'a>(reg: &'a Registry, name: &str, wet: bool) -> impl Iterator<Item = u
 }
 
 /// The state that carries each plugin state, in the order of the plugin states, for blocks
-/// given as how they stand. None for all those of a block there is no room for.
+/// given as how they stand. None for those of a block there is no room for.
 fn assign(reg: &Registry, blocks: impl Iterator<Item = Body>) -> Vec<Option<u16>> {
     let blocks: Vec<Body> = blocks.collect();
     let mut left = std::collections::BTreeMap::new();
@@ -395,7 +443,8 @@ fn assign(reg: &Registry, blocks: impl Iterator<Item = Body>) -> Vec<Option<u16>
         let mut one = std::collections::BTreeMap::new();
         for stand in (0..body.states()).map(|state| body.stand(state)) {
             let pool = Pool::of(body, stand);
-            let next = || if room { left.entry(pool).or_insert_with(|| pool.states(reg)).next() } else { None };
+            let has_room = if stand.wet { room.wet } else { room.dry };
+            let next = || if has_room { left.entry(pool).or_insert_with(|| pool.states(reg)).next() } else { None };
             out.push(*one.entry((pool, look_of(body, stand))).or_insert_with(next));
         }
     }
@@ -646,6 +695,7 @@ fn own_model(reg: &Registry, carrier: &BlockDef, state: u16) -> Model {
             };
             (format!("tripwire_{}{model}", if is("attached", "true") { "attached_" } else { "" }), y)
         }
+        name if FLAT_CARRIERS.contains(&name) => (format!("{name}{}", if is("power", "0") { "" } else { "_down" }), 0),
         _ => (bare.into(), 0),
     };
     Model { name, turned: (0, y), locked: false }
@@ -679,8 +729,8 @@ pub fn carriers(blocks: impl Iterator<Item = Body>) -> Vec<Carrier> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::data::blocks::{Rails, TEST_BOOSTER, TEST_DETECTOR, TEST_PAD, TEST_PLATE, TEST_RAIL, TEST_SCALE, TEST_WALL, TEST_WINDOW, Turn};
     use crate::data::blocks::{TEST_AXLE, TEST_DOOR, TEST_FENCE, TEST_GATE, TEST_HALVES, TEST_HATCH, TEST_HERB, TEST_PANE, TEST_SHAFT, TEST_STAIRS, TEST_STEP};
-    use crate::data::blocks::{TEST_WALL, TEST_WINDOW, Turn};
 
     /// The blocks every test build has, as `assign` takes them.
     fn blocks() -> impl Iterator<Item = Body> {
@@ -692,11 +742,12 @@ mod tests {
         let reg = registry();
         let dry = |form| Pool { form, wet: false };
         assert_eq!(reg.block(CARRIER).unwrap().state_count(), 1350);
-        for form in [Form::Solid, Form::Open, Form::Slab, Form::Rod(0), Form::Rod(1), Form::Rod(2), Form::Plant] {
+        for form in [Form::Solid, Form::Open, Form::Slab, Form::Rod(0), Form::Rod(1), Form::Rod(2), Form::Plant, Form::Flat] {
             for wet in [false, true] {
                 let pool = Pool { form, wet };
                 assert_eq!(pool.states(reg).count(), pool.capacity(), "{pool:?}");
                 assert!(pool.states(reg).all(|s| reg.prop(s, "waterlogged").is_none_or(|w| (w == "true") == wet)), "{pool:?}");
+                assert!(pool.states(reg).all(|s| kept(reg, reg.block_of(s), s) != s), "{pool:?}: no real block is shown as that");
             }
         }
         assert_eq!(Pool { form: Form::Solid, wet: true }.capacity(), 0, "no note block stands in water");
@@ -781,7 +832,8 @@ mod tests {
             all.iter().map(|c| c.name).collect::<std::collections::BTreeSet<_>>(),
             [CARRIER, "spruce_leaves", rod, SLAB_CARRIER, "sugar_cane", STAIR_CARRIERS[0], HALF_CARRIERS[0], "oak_door", "oak_fence_gate", "iron_trapdoor"]
                 .into_iter()
-                .chain([PANE_CARRIERS[0]])
+                .chain([PANE_CARRIERS[0], WET_FLAT_CARRIER])
+                .chain(FLAT_CARRIERS)
                 .chain(WALL_CARRIERS[..3].iter().copied())
                 .collect()
         );
@@ -962,7 +1014,7 @@ mod tests {
         let rod = Body { turn: Turn::Axis, ..body(Shape::Rod) };
         for of in [Shape::Fence, Shape::Wall] {
             let many = vec![body(of); 17];
-            assert_eq!(find_room(&many), (0..17).map(|i| i < 16).collect::<Vec<_>>());
+            assert_eq!(find_room(&many), (0..17).map(|i| Room { dry: i < 16, wet: i < 16 }).collect::<Vec<_>>());
             let given = assign(reg, many.iter().copied());
             let states = body(of).states();
             assert!(given[..16 * states].iter().all(|s| s.is_some()) && given[16 * states..].iter().all(|s| s.is_none()));
@@ -971,8 +1023,8 @@ mod tests {
             assert!(distinct.iter().all(|&s| kept(reg, reg.block_of(s), s) != s), "a real one is not shown as that");
         }
         let mixed: Vec<Body> = std::iter::repeat_n(body(Shape::Wall), 16).chain([rod, body(Shape::Pane)]).collect();
-        assert_eq!(find_room(&mixed).iter().position(|room| !room), Some(15), "the rod takes the place of the last wall");
-        assert_eq!(find_room(&vec![body(Shape::Pane); 5]), [true, true, true, true, false]);
+        assert_eq!(find_room(&mixed).iter().position(|room| !room.dry), Some(15), "the rod takes the place of the last wall");
+        assert_eq!(find_room(&vec![body(Shape::Pane); 5]).iter().filter(|room| room.dry && room.wet).count(), 4);
         // The game's own models for a wall, as its `blockstates` put it together.
         assert_eq!(wall_models(Shape::Wall.with(0, "up", "false")), []);
         let state = (wall(["low", "none", "tall", "none", "true"]) - reg.block(WALL_CARRIERS[0]).unwrap().base) as usize;
@@ -1047,6 +1099,77 @@ mod tests {
         assert_eq!(wire(n, [y, y, y, y]), ("tripwire_nsew", 0));
     }
 
+    /// What lies flat borrows plates that are pressed and tied tripwires, and kelp in water.
+    /// Nobody bumps into any of them, they lie as low, and the real ones look as they did.
+    #[test]
+    fn flat_blocks_borrow_plates_and_tied_tripwires() {
+        let reg = registry();
+        let name = |s: u16| reg.block_of(s).name;
+        let mut sent = std::collections::BTreeSet::new();
+        for (block, looks) in [(TEST_PAD, 4), (TEST_PLATE, 2), (TEST_SCALE, 2), (TEST_RAIL, 20), (TEST_BOOSTER, 24), (TEST_DETECTOR, 24)] {
+            let b = reg.block(block).unwrap();
+            let shape = reg.custom().find(|(c, ..)| c.name == block).unwrap().0.shape;
+            let own: std::collections::BTreeSet<u16> = states_of(b).filter(|&s| has_own_look(s)).map(shown).collect();
+            // (There are 25 states in water for the 34 looks that these three rails have there: the
+            // powered one is before the others, by its id, but the plain one is first.)
+            let in_water = |s: u16| reg.prop(s, "waterlogged") == Some("true");
+            let expected = match block {
+                TEST_DETECTOR => looks / 2,
+                _ => looks,
+            };
+            assert_eq!(own.len(), expected, "{block}");
+            assert_eq!(
+                sent.len() + own.len(),
+                {
+                    sent.extend(own.iter().copied());
+                    sent.len()
+                },
+                "none is given twice"
+            );
+            for (i, s) in states_of(b).enumerate() {
+                let is = shown(s);
+                if !has_own_look(s) {
+                    assert_eq!((name(is), in_water(s)), ("detector_rail", true));
+                    assert_eq!(reg.props(is).collect::<Vec<_>>(), reg.props(s).collect::<Vec<_>>());
+                    continue;
+                }
+                assert_eq!(name(is) == WET_FLAT_CARRIER, in_water(s));
+                assert!(reg.shapes[reg.info(is).shape as usize].is_empty(), "nobody bumps into it");
+                assert_eq!(reg.info(is).dampening, reg.info(s).dampening);
+                let [_, _, _, _, top, _] = crate::data::outlines::bounds(is, [0; 3]).unwrap().map(|v| v as f32);
+                assert!(top <= if in_water(s) { 0.5625 } else { 0.15625 }, "{top}");
+                // Two states of a plate are shown alike if both are pressed or neither is.
+                let first = states_of(b).position(|other| shown(other) == is).unwrap();
+                assert_eq!(first == i, i == 0 || !matches!(shape, Shape::Plate(_)) || shape.is_on(i) != shape.is_on(i - 1), "{block} {i}");
+            }
+        }
+        let real = |name: &str, props: &[(&str, &str)]| reg.state(name, |k| props.iter().find(|p| p.0 == k).map(|p| p.1)).unwrap();
+        for (power, looks) in [("0", "0"), ("1", "1"), ("2", "1"), ("15", "1")] {
+            let plate = |power| real("light_weighted_pressure_plate", &[("power", power)]);
+            assert_eq!(shown(plate(power)), plate(looks));
+        }
+        let wire = |attached, powered| real("tripwire", &[("attached", attached), ("powered", powered), ("north", "true")]);
+        assert_eq!((shown(wire("true", "true")), shown(wire("false", "true"))), (wire("true", "false"), wire("false", "false")));
+        assert_eq!(shown(real("kelp", &[("age", "7")])), real("kelp", &[("age", "0")]));
+        // The pack keeps the game's own models for the real ones.
+        let all = carriers(blocks());
+        let own = |state: u16| {
+            let v = all.iter().find(|c| c.name == name(state)).unwrap().variants.iter().find(|v| v.name == variant(reg, state)).unwrap();
+            (v.own[0].name.clone(), v.own[0].turned)
+        };
+        assert_eq!(own(real("light_weighted_pressure_plate", &[("power", "0")])), ("light_weighted_pressure_plate".into(), (0, 0)));
+        assert_eq!(own(real("heavy_weighted_pressure_plate", &[("power", "1")])), ("heavy_weighted_pressure_plate_down".into(), (0, 0)));
+        assert_eq!(own(real("kelp", &[])), ("kelp".into(), (0, 0)));
+        // Sheets come before plates and rails, and past the last look a rail has none of its own.
+        let body = |shape, wet| Body { look: Look::SeeThrough, shape, wet, ..Default::default() };
+        let rail = body(Shape::Rail(Rails::Powered), true);
+        assert_eq!(pools(rail).len(), 24);
+        let many: Vec<Body> = std::iter::repeat_n(rail, 6).chain(std::iter::repeat_n(body(Shape::Thin, false), 6)).collect();
+        let room = |dry, wet| Room { dry, wet };
+        let expected = [[room(true, true); 2].as_slice(), &[room(true, false); 3], &[room(false, false)], &[room(true, true); 6]].concat();
+        assert_eq!(find_room(&many), expected, "76 less the six sheets are five times twelve");
+    }
+
     /// Real note blocks keep their note and lose what the client does not need; solid
     /// plugin blocks each get a spare note block state of their own.
     #[test]
@@ -1060,8 +1183,8 @@ mod tests {
         for s in 0..reg.vanilla_states as u16 {
             let carry =
                 [CARRIER, "spruce_leaves", "waxed_lightning_rod", SLAB_CARRIER, "sugar_cane", STAIR_CARRIERS[0], HALF_CARRIERS[0], WOOD_DOORS[0], GATES[0]];
-            let others = ["iron_trapdoor", PANE_CARRIERS[0], WALL_CARRIERS[0], WALL_CARRIERS[1], WALL_CARRIERS[2]];
-            if !carry.contains(&reg.block_of(s).name) && !others.contains(&reg.block_of(s).name) {
+            let others = ["iron_trapdoor", PANE_CARRIERS[0], WALL_CARRIERS[0], WALL_CARRIERS[1], WALL_CARRIERS[2], WET_FLAT_CARRIER];
+            if !carry.iter().chain(&others).chain(&FLAT_CARRIERS).any(|name| *name == reg.block_of(s).name) {
                 assert_eq!(shown(s), s);
             }
         }

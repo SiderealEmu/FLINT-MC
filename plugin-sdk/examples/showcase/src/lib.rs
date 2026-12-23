@@ -9,7 +9,9 @@
 //! - Chat: "darn" is softened, and messages starting with `!` are kept private.
 //! - Gold blocks cannot be broken and TNT cannot be placed.
 //! - Fall damage is switched off.
-//! - Answers another plugin's `showcase:ping` message with a pong.
+//! - Answers another plugin's `showcase:ping` message with a pong, and tells one that asks how
+//!   many `joins` there were. `/ask <plugin>[,<plugin>...] <question> [details]` (operators) asks
+//!   some itself.
 
 use flint_plugin::prelude::*;
 use flint_plugin::{color, info};
@@ -34,6 +36,7 @@ impl Plugin for Showcase {
         // Operators of level 2 by default; the server's owner can give the permission to
         // anyone else, or take it away (`/perm`).
         Command::new("setblock-here").description("Set the block under you").usage("/setblock-here <block>").op_level(2).permission("showcase.setblock").register()?;
+        Command::new("ask").description("Ask a plugin something").usage("/ask <plugin>[,<plugin>...] <question> [details]").op_level(2).register()?;
         let joins = std::fs::read_to_string(JOINS).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
         info!("ready; {joins} joins so far");
         Ok(Showcase { joins, ..Default::default() })
@@ -100,6 +103,16 @@ impl Plugin for Showcase {
                 self.later.insert(task, p.id);
                 server::reply("See you in half a second");
             }
+            "ask" => {
+                let [who, question, details @ ..] = args.as_slice() else { return Outcome::Cancel };
+                for who in who.split(',') {
+                    server::reply(&match server::ask(who, question, &details.join(" ")) {
+                        Ok(Some(answer)) => format!("{who}: {answer}"),
+                        Ok(None) => format!("{who} has no answer to that"),
+                        Err(why) => format!("{}{why}", color::RED),
+                    });
+                }
+            }
             "where" | "whereami" => match sender.player() {
                 Some(p) => {
                     let b = p.block_pos();
@@ -163,6 +176,14 @@ impl Plugin for Showcase {
         }
     }
 
+    /// No shield stops a ravager.
+    fn on_shield_block(&mut self, _player: Player, _shield: ItemStack, _amount: f32, _cause: String, attacker: Option<i32>) -> Outcome {
+        match attacker.and_then(server::get_entity) {
+            Some(e) if e.kind == "minecraft:ravager" => Outcome::Cancel,
+            _ => Outcome::Allow,
+        }
+    }
+
     /// Cod comes out of the water cooked, and twice; pufferfish get away.
     fn on_fish(&mut self, player: Player, _at: Location, item: ItemStack) -> FishOutcome {
         match item.id.as_str() {
@@ -198,6 +219,10 @@ impl Plugin for Showcase {
             server::publish("showcase:pong", &payload);
         }
         Outcome::Allow
+    }
+
+    fn on_ask(&mut self, _from: String, question: String, _details: String) -> Reply {
+        if question == "joins" { Reply::Answer(self.joins.to_string()) } else { Reply::Pass }
     }
 }
 

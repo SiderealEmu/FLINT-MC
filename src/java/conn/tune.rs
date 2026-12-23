@@ -13,6 +13,9 @@ use std::time::Instant;
 /// bots don't); it then gets chunks as they come. Long enough for a weak device that is
 /// still busy loading in.
 const ACK_TIMEOUT: Duration = Duration::from_secs(10);
+/// The most chunks in one batch, so that whatever else the client is told does not wait for a
+/// whole view.
+const MAX_BATCH: usize = 128;
 /// Batches smaller than this say more about the client's frame rate than its chunk speed.
 const MIN_SAMPLE: usize = 8;
 /// A keep-alive goes out this often (each one measures latency); one unanswered for
@@ -51,6 +54,11 @@ pub(super) struct Tune {
 }
 
 impl Tune {
+    /// How many chunks one batch may have.
+    pub fn at_once(&self) -> usize {
+        if self.no_acks { usize::MAX } else { MAX_BATCH }
+    }
+
     /// Every mob update passes as it is: nothing is thinned out or held back.
     pub fn full_detail(&self) -> bool {
         self.tuner.profile().entity_every <= 1 && self.throttle.is_empty()
@@ -76,17 +84,18 @@ impl Tune {
 
 /// ClientInformation after the locale: the view distance, "Allow Server Listings", the
 /// particle setting (0 when the packet ends early), the chat setting (0 shown, 1 commands
-/// only, 2 hidden), and which layers of the skin show and whether the player is left-handed.
-pub(super) fn client_information(r: &mut Reader) -> io::Result<(i32, bool, i32, u8, (u8, bool))> {
+/// only, 2 hidden), which layers of the skin show and whether the player is left-handed, and
+/// whether they have text filtering on.
+pub(super) fn client_information(r: &mut Reader) -> io::Result<(i32, bool, i32, u8, (u8, bool), bool)> {
     let view = r.u8()? as i8 as i32;
     let chat = r.var()?.clamp(0, 2) as u8;
     r.bool()?; // chat colours
     let parts = r.u8()?;
     let left = r.var()? == 0;
-    r.bool()?; // text filtering
+    let filter = r.bool()?;
     let allows = r.bool()?;
     let particles = r.var().unwrap_or(0);
-    Ok((view, allows, particles, chat, (parts, left)))
+    Ok((view, allows, particles, chat, (parts, left), filter))
 }
 
 impl Play {
@@ -131,9 +140,11 @@ impl Play {
         self.pump_chunks();
     }
 
-    /// Send chunks that were waiting for room.
+    /// Send chunks that were waiting for room, once there is some for a good part of what the
+    /// client takes at once: a look through the whole view costs as much for one chunk as for
+    /// a hundred.
     fn pump_chunks(&mut self) {
-        if self.tune.blocked && self.chunk_room() > 0 {
+        if self.tune.blocked && (self.tune.flying == 0 || self.chunk_room() >= self.tune.tuner.chunk_window() / 4) {
             self.tune.blocked = false;
             self.send_missing_chunks();
         }
@@ -165,8 +176,16 @@ impl Play {
         if !self.loaded.contains(&p) {
             return true;
         }
-        let r = self.real_radius();
-        self.far_sent.contains(&p) && (p.x - self.center.x).abs() <= r && (p.z - self.center.z).abs() <= r
+        self.far_sent.contains(&p) && self.real_chunks().has(p, 0)
+    }
+
+    /// The chunks this player gets, and those of them that are the real ones.
+    pub(super) fn chunks_in_view(&self) -> View {
+        View::java(self.center, self.view as i32)
+    }
+
+    pub(super) fn real_chunks(&self) -> View {
+        View::java(self.center, self.real_radius())
     }
 
     /// Use the tuned view distance, telling the client and the game when it changed.
@@ -178,6 +197,20 @@ impl Play {
         self.view = view;
         self.send_view();
         self.update_chunks(true);
+    }
+
+    /// The server's view and simulation distances are others now (`PlayerList.setViewDistance`,
+    /// `setSimulationDistance`).
+    pub(super) fn new_distances(&mut self, view: i32, sim: i32) {
+        (self.max_view, self.sim_distance) = (view.min(MAX_VIEW) as u32, sim);
+        self.tune.tuner.server_view(view.min(MAX_VIEW));
+        self.sim_view = self.tune.tuner.asked().0.clamp(2, self.max_view as i32);
+        self.game.send(ToGame::ViewDistance { id: self.id, view: self.sim_view });
+        let before = self.view;
+        self.apply_view();
+        if self.view == before {
+            self.send_view();
+        }
     }
 
     /// Tell the client and the game how far this player sees and how far the world around

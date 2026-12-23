@@ -70,6 +70,23 @@ Both servers run on this machine on free ports (TCP and UDP, from 19250) with fr
 worlds, sign-in off, mob spawning, time and weather stopped. The machine needs a network
 address that is not loopback, because WebRTC does not pair loopback candidates.
 
+### Watching: does a newcomer see the same?
+
+`bedrock_diff watch` needs no reference server. A Bedrock player watches a running Flint server while a
+command does things to its world; then a second one joins at the same place, and what the two know is
+compared: every block and the water in it, the data of signs, chests and pots, every creature and thing
+with its data, attributes, gear and seat. A difference is something Flint forgot to tell those who were
+there (or tells newcomers wrongly).
+
+```sh
+bedrock_diff watch -url http://<ip>:19132 -rcon 127.0.0.1:25575 -password <password> -at "50 75 30" \
+    python3 ../parity/crowd.py 25575 <password> <vanilla reports> 1 20     # every mob, and things happening to them
+```
+
+Any of the random tests in `tools/parity` can be the command (`use_fuzz.py` with `-at "60 131 40"`,
+`block_fuzz.py` with `-at "8 131 40"`). The server needs `view_distance = 8` or more. A pot that shakes is
+left out (the shake passes), and so are riders' places (their seat holds them).
+
 ## Reading a difference
 
 ```

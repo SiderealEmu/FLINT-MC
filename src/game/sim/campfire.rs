@@ -51,7 +51,8 @@ impl Sim {
                 f.progress[i] += 1;
                 if f.progress[i] >= f.total[i] {
                     let item = std::mem::take(&mut c.items[i]);
-                    cooked.push(machine::campfire_recipe(&item).map_or(item, |(result, _)| result));
+                    let result = machine::campfire_recipe(&item).map_or_else(|| item.clone(), |(result, _)| result);
+                    cooked.push((item, result));
                 }
             } else if f.progress[i] > 0 {
                 changed = true;
@@ -63,7 +64,8 @@ impl Sim {
         }
         if !cooked.is_empty() {
             c.version = c.version.wrapping_add(1);
-            for item in cooked {
+            for (raw, item) in cooked {
+                self.plugin_made(pos, || (vec![raw], vec![item.clone()]));
                 self.drop_at([x as f64, y as f64, z as f64], item);
                 self.game_event_at(GameEvent::BlockChange, pos, GameCtx::block(state));
             }
@@ -176,9 +178,9 @@ impl Sim {
         self.swing(id);
     }
 
-    /// Items used on a block that light or put out fire blocks: flint and steel and fire
-    /// charges light campfires, candles and candle cakes; shovels douse campfires. Whether
-    /// the item acted; None if it is not for this block.
+    /// Items used on a block that light fires: flint and steel and fire charges light campfires,
+    /// candles and candle cakes. Whether the item acted; None if it is not for this block. (A
+    /// shovel puts a campfire out by the block's own use, so not while sneaking.)
     pub(super) fn item_on_fire_block(&mut self, id: i32, slot: usize, pos: [i32; 3], state: u16, face: u8) -> Option<bool> {
         let p = self.players.get(&id)?;
         let stack = p.inv.slots[slot].clone();
@@ -241,10 +243,6 @@ impl Sim {
                     self.swing(id);
                 }
                 Some(lit)
-            }
-            "ShovelItem" if face != 0 && is_campfire(r.block_of(state).name) && r.prop(state, "lit") == Some("true") => {
-                self.douse_campfire(id, slot, pos, state);
-                Some(true)
             }
             _ => None,
         }

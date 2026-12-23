@@ -4,7 +4,7 @@
 //! - `/herald listen [player]` has you (or them) told of everything, until the same again;
 //! - `/herald forbid <what>` has it stopped from now on, `/herald allow <what>` lets it be
 //!   again. What can be forbidden: sleeping, teleporting, hunger, containers, riding, hunting
-//!   (mobs going after players) and weather (rain and thunder).
+//!   (mobs going after players), pressing (pressure plates) and weather (rain and thunder).
 //!
 //! Each event is one method: this is what a plugin that counts, rewards or forbids any of
 //! them starts from.
@@ -12,7 +12,7 @@
 use flint_plugin::prelude::*;
 use flint_plugin::storage;
 
-const RULES: [&str; 7] = ["sleeping", "teleporting", "hunger", "containers", "riding", "hunting", "weather"];
+const RULES: [&str; 8] = ["sleeping", "teleporting", "hunger", "containers", "riding", "hunting", "pressing", "weather"];
 
 struct Herald {
     forbidden: Vec<String>,
@@ -22,7 +22,13 @@ struct Herald {
 
 /// `minecraft:oak_boat` is an oak boat, and `gems:ruby_knight` a ruby knight.
 fn plain(id: &str) -> String {
-    id.rsplit(':').next().unwrap_or(id).replace('_', " ")
+    let name = id.split('[').next().unwrap_or(id);
+    name.rsplit(':').next().unwrap_or(name).replace('_', " ")
+}
+
+/// `2 iron ingot and 1 bucket`.
+fn list(items: &[ItemStack]) -> String {
+    items.iter().map(|i| format!("{} {}", i.count, plain(&i.id))).collect::<Vec<_>>().join(" and ")
 }
 
 /// Whoever or whatever it is, by its name.
@@ -145,6 +151,16 @@ impl Plugin for Herald {
         Outcome::Allow
     }
 
+    fn on_make(&mut self, pos: BlockPos, block: String, used: Vec<ItemStack>, made: Vec<ItemStack>) -> Outcome {
+        self.say(&format!("the {} at {} makes {} of {}", plain(&block), at(&pos), list(&made), list(&used)));
+        Outcome::Allow
+    }
+
+    fn on_swing(&mut self, player: Player, item: Option<ItemStack>) -> Outcome {
+        self.say(&format!("{} swings {} at nothing", player.name, item.map_or("an empty hand".into(), |i| format!("a {}", plain(&i.id)))));
+        Outcome::Allow
+    }
+
     fn on_enchant(&mut self, player: Player, item: ItemStack, levels: u32) -> Outcome {
         let spells: Vec<String> = item.enchantments.iter().map(|e| format!("{} {}", plain(&e.id), e.level)).collect();
         self.say(&format!("{} puts {} on a {} for {levels} levels", player.name, spells.join(" and "), plain(&item.id)));
@@ -197,6 +213,10 @@ impl Plugin for Herald {
     fn on_dismount(&mut self, rider: Entity, vehicle: Option<Entity>) -> Outcome {
         self.say(&format!("{} gets off {}", who(&rider), vehicle.as_ref().map(who).unwrap_or("what is gone".into())));
         Outcome::Allow
+    }
+
+    fn on_plate_press(&mut self, pos: BlockPos, block: String, by: Entity) -> Outcome {
+        self.judge("pressing", &format!("{} steps on the {} at {}", who(&by), plain(&block), at(&pos)))
     }
 
     fn on_target(&mut self, mob: Entity, target: Entity) -> Outcome {

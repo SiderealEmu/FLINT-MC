@@ -754,19 +754,21 @@ impl Sim {
                 if set {
                     let v = p_int(&p)?;
                     log("view distance", &v);
-                    self.s.view_distance = v;
+                    self.cmd.distances = Some([v, self.cmd.distances.map_or(self.s.simulation_distance, |d| d[1])]);
+                    self.new_distances();
                     save("view_distance", &n(v.max(0)));
                 }
-                n(self.s.view_distance)
+                n(self.cmd.distances.map_or(self.s.view_distance, |d| d[0]))
             }
             "simulation_distance" => {
                 if set {
                     let v = p_int(&p)?;
                     log("simulation distance", &v);
-                    self.s.simulation_distance = v;
+                    self.cmd.distances = Some([self.cmd.distances.map_or(self.s.view_distance, |d| d[0]), v]);
+                    self.new_distances();
                     save("simulation_distance", &n(v.max(0)));
                 }
-                n(self.s.simulation_distance)
+                n(self.cmd.distances.map_or(self.s.simulation_distance, |d| d[1]))
             }
             "accept_transfers" => {
                 if set {
@@ -827,6 +829,18 @@ impl Sim {
             }
             _ => return Err(RpcError::MethodNotFound(format!("Method not found: minecraft:serversettings/{name}"))),
         })
+    }
+
+    /// The view or simulation distance was set: everyone online is told, whoever joins later is too.
+    /// (Chunks run at most as far as they are shown. The real chunks of worlds with surface
+    /// chunks beyond them keep their own distance.)
+    fn new_distances(&mut self) {
+        let Some([view, sim]) = self.cmd.distances else { return };
+        if self.worlds.get(Dim::Overworld).far_options().is_none() {
+            self.s.view_distance = view.clamp(2, 32);
+        }
+        self.s.simulation_distance = sim.clamp(2, self.s.view_distance);
+        self.broadcast_all(Event::Distances { view: self.s.view_distance, sim: self.s.simulation_distance });
     }
 
     /// `enforceGameTypeForPlayers`: everyone plays the default game mode.

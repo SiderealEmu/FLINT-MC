@@ -478,6 +478,10 @@ pub fn java_update_recipes(vanilla: &[u8], recipes: &[Recipe]) -> Vec<u8> {
             _ => {}
         }
     }
+    // (Their armour takes trims, as vanilla's does.)
+    if let Some(carrier) = super::content::get().filter(|c| c.items.iter().any(|it| it.is_armour())).map(|c| c.carrier) {
+        add("smithing_base", &[carrier]);
+    }
     let with_sets;
     let vanilla = if extra.is_empty() {
         vanilla

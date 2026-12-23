@@ -18,6 +18,7 @@ use Status::{Absent, Present, Registered};
 
 /// `TemptingSensor`: the nearest player within the mob's tempt range (walls do not hide
 /// them) holding something the test likes in either hand, in TEMPTING_PLAYER.
+#[derive(Clone)]
 pub struct Tempting(pub fn(&Mob, &ItemStack) -> bool);
 
 /// `TemptingSensor.forAnimal`: what the animal eats.
@@ -55,6 +56,7 @@ pub fn swim(chance: f32) -> Box<dyn Task> {
 
 /// The same, only while `can` holds.
 pub fn swim_if(chance: f32, can: fn(&Mob) -> bool) -> Box<dyn Task> {
+    #[derive(Clone)]
     struct Swim(f32, fn(&Mob) -> bool);
     impl Run for Swim {
         fn conds(&self) -> &[(Mem, Status)] {
@@ -77,6 +79,7 @@ pub fn swim_if(chance: f32, can: fn(&Mob) -> bool) -> Box<dyn Task> {
 
 /// `AnimalPanic`: hurt by something frightening, it runs from spot to spot for five to six
 /// seconds, to water when it burns. IS_PANICKING holds meanwhile.
+#[derive(Clone)]
 pub struct AnimalPanic {
     pub speed: f32,
     /// `panicCausingDamageTypes`: the kinds of damage it runs from.
@@ -169,6 +172,7 @@ impl Run for AnimalPanic {
 /// `CountDownCooldownTicks`: take one off the number a memory holds each tick, and forget
 /// it at the end.
 pub fn count_down(mem: Mem) -> Box<dyn Task> {
+    #[derive(Clone)]
     struct CountDown([(Mem, Status); 1]);
     impl Run for CountDown {
         fn conds(&self) -> &[(Mem, Status)] {
@@ -197,6 +201,7 @@ pub fn count_down(mem: Mem) -> Box<dyn Task> {
 
 /// `FollowTemptation`: walk after the TEMPTING_PLAYER until within `close_enough` blocks,
 /// for as long as they hold the food; afterwards it is not interested for five seconds.
+#[derive(Clone)]
 pub struct FollowTemptation {
     pub speed: fn(&Mob) -> f32,
     pub close_enough: fn(&Mob) -> f64,
@@ -254,6 +259,7 @@ impl Run for FollowTemptation {
 /// `RandomLookAround`: with nothing to look at, look some way within `max_yaw` of ahead,
 /// then not again for `interval` ticks (GAZE_COOLDOWN_TICKS).
 pub fn random_look_around(interval: (i32, i32), max_yaw: f32, min_pitch: f32, max_pitch: f32) -> Box<dyn Task> {
+    #[derive(Clone)]
     struct LookAround {
         interval: (i32, i32),
         max_yaw: f32,

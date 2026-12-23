@@ -5,7 +5,7 @@ use super::super::travel::{Trip, Turn};
 use super::*;
 use crate::command::args::{Coords, ItemPredicate, ItemTest};
 use crate::game::effect::{self, Effect};
-use crate::game::mob::vehicle::minecart::angle_of;
+use crate::game::mob::angle_of;
 
 /// Vanilla `CommandResponseTracker`: per-target values, reported as `.single` (naming the
 /// one target) or `.multiple` (with the count).
@@ -74,12 +74,15 @@ impl Sim {
         let lands = p.flying && g != 3 && p.snap.edition == crate::game::Edition::Java;
         let lands = lands && self.just_above_ground(id);
         let Some(p) = self.players.get_mut(&id) else { return false };
-        p.dig = None;
+        // (Vanilla forgets no digging here; a Bedrock game does not say that it stopped.)
+        if p.snap.edition == crate::game::Edition::Bedrock {
+            (p.dig, p.late_dig) = (None, None);
+        }
         let uuid = p.snap.uuid;
         p.send(Event::GameMode(g));
         if lands {
             p.flying = false;
-            p.send(Event::Flight(crate::game::Flight { allowed: p.fly_allowed, flying: false, speed: p.fly_speed }));
+            p.send_flight();
         }
         if g == 3 {
             self.drop_shoulder_parrots(id);
@@ -311,7 +314,7 @@ impl Sim {
     /// source's rotation, and go to the entity as the turn that takes.
     fn arg_turns(&self, a: &Args, src: &Source, own: [f32; 2]) -> Option<(Turn, Turn)> {
         let rot = self.arg_rot(a, "rotation", src)?;
-        let Some(Arg::Pos2([y, p], _)) = a.get("rotation") else { return None };
+        let Some(Arg::Rotation([y, p])) = a.get("rotation") else { return None };
         let turn = |i: usize, rel: bool| if rel { Turn::By(rot[i] - own[i]) } else { Turn::To(rot[i]) };
         Some((turn(0, y.is_rel()), turn(1, p.is_rel())))
     }
@@ -341,14 +344,14 @@ impl Sim {
         // Relative coordinates keep the entity's speed along them.
         let relative = match coords {
             Coords::World(c) => c.map(|c| c.is_rel()),
-            Coords::Local(_) => [true; 3],
+            Coords::Local(_) | Coords::Flat(_) => [true; 3],
         };
         let pos = self.resolve_pos(coords, src);
         let look = self.arg_look(a, src)?;
         let mut n = 0;
         for &id in &targets {
             let Some(e) = self.ent_anywhere(id) else { continue };
-            if pos[0].abs() >= 30_000_000.0 || pos[2].abs() >= 30_000_000.0 || pos[1].abs() >= 20_000_000.0 {
+            if !super::living::spawnable(pos.map(|v| v.floor() as i32)) {
                 return Err(CmdError::key("commands.teleport.invalidPosition"));
             }
             let (yaw, pitch) = self.arg_turns(a, src, e.rot).unwrap_or((Turn::By(0.0), Turn::By(0.0)));
@@ -391,6 +394,7 @@ impl Sim {
                 stack.count = size as u8;
                 let Some(p) = self.players.get_mut(&id) else { break };
                 let left = p.inv.add(stack);
+                self.tell_inventory(id);
                 if left.is_empty() {
                     self.show_gift(id, proto.clone());
                     self.gift_sound(id);
@@ -502,6 +506,7 @@ impl Sim {
                 }
             }
             tr.track(id, removed);
+            self.tell_inventory(id);
         }
         if tr.total() == 0 {
             return Err(if targets.len() == 1 { CmdError::tr("clear.failed.single", vec![self.display_name(targets[0])]) } else { CmdError::tr("clear.failed.multiple", vec![t(targets.len())]) });
@@ -708,20 +713,21 @@ impl Sim {
             _ => {
                 let mut all: Vec<String> = Vec::new();
                 for &id in &targets {
-                    for tag in self.in_ent_level(id, |s| s.ent_tags(id)) {
+                    let tags = self.in_ent_level(id, |s| s.ent_tags(id));
+                    // (Only those with tags count: a lone entity without any is "0 entities".)
+                    tr.track(id, tags.len() as i32);
+                    for tag in tags {
                         if !all.contains(&tag) {
                             all.push(tag);
                         }
                     }
                 }
-                let list = Text::name_list(all.clone());
-                let msg = match (targets.len(), all.is_empty()) {
-                    (1, true) => Text::tr("commands.tag.list.single.empty", vec![self.name_anywhere(targets[0])]),
-                    (1, false) => Text::tr("commands.tag.list.single.success", vec![self.name_anywhere(targets[0]), t(all.len()), list]),
-                    (n, true) => Text::tr("commands.tag.list.multiple.empty", vec![t(n)]),
-                    (n, false) => Text::tr("commands.tag.list.multiple.success", vec![t(n), t(all.len()), list]),
-                };
-                self.ok(src, msg, false);
+                if all.is_empty() {
+                    self.respond(src, &tr, true, false, None, |n, _| Text::tr("commands.tag.list.single.empty", vec![n]), |c, _| Text::tr("commands.tag.list.multiple.empty", vec![t(c)]))?;
+                } else {
+                    let list = Text::name_list(all.clone());
+                    self.respond(src, &tr, true, false, None, |n, _| Text::tr("commands.tag.list.single.success", vec![n, t(all.len()), list.clone()]), |c, _| Text::tr("commands.tag.list.multiple.success", vec![t(c), t(all.len()), list.clone()]))?;
+                }
                 Ok(all.len() as i32)
             }
         }

@@ -171,35 +171,45 @@ const SCALE: C = Then(&Float, |t| match t {
 });
 
 /// `ParticleTypes.CODEC`.
-const PARTICLE: C = By("type", &Named("particle_type"), |kind| match kind {
-    "block" | "block_marker" | "falling_dust" | "dust_pillar" | "block_crumble" => {
-        &[Must("block_state", Either(&Rec(&[Must("Name", Named("block")), May("Properties", Map(&Str, &Str))]), &Named("block")))]
+const PARTICLE: C = By("type", &Named("particle_type"), particle_fields);
+
+/// A particle's options, read as `/particle` does (`ParticleArgument.readParticle`).
+pub fn particle_options(kind: &str, given: &Compound) -> Read<Compound> {
+    read_fields(particle_fields(kind), given)
+}
+
+fn particle_fields(kind: &str) -> &'static [F] {
+    match kind {
+        "block" | "block_marker" | "falling_dust" | "dust_pillar" | "block_crumble" => {
+            &[Must("block_state", Either(&Either(&Named("block"), &By("id", &Named("block"), |_| &[Lenient("properties", Map(&Str, &ANY))])), &Named("block")))]
+        }
+        "geyser" | "geyser_plume" => &[Must("water_blocks", Positive)],
+        "geyser_base" | "geyser_poof" => &[Must("water_blocks", Positive), Must("burst_impulse_base", Float)],
+        "dragon_breath" => &[Or("power", Float, D::Float(1.0))],
+        "dust" => &[Must("color", RGB), Must("scale", SCALE)],
+        "dust_color_transition" => &[Must("from_color", RGB), Must("to_color", RGB), Must("scale", SCALE)],
+        "effect" | "instant_effect" => &[Or("color", RGB, D::Int(-1)), Or("power", Float, D::Float(1.0))],
+        "entity_effect" | "tinted_leaves" | "flash" => &[Must("color", WHOLE_ARGB)],
+        "sculk_charge" => &[Must("roll", Float)],
+        "item" => &[Must("item", TEMPLATE)],
+        "vibration" => &[
+            Must(
+                "destination",
+                Then(&By("type", &Named("position_source_type"), |kind| if kind == "block" { &[Must("pos", POS)] } else { &[Must("source_entity", UUID), Or("y_offset", Float, D::Float(0.0))] }), |t| {
+                    if t.as_compound().and_then(|c| c.str("type")) == Some("minecraft:entity") { Read::fail("Entity position sources are not allowed") } else { Read::ok(t) }
+                }),
+            ),
+            Must("arrival_in_ticks", Int),
+        ],
+        "trail" => &[Must("target", C::Own(|t| three(t))), Must("color", RGB), Must("duration", Positive)],
+        "current_down" => &[Must("radius", NotNegativeF)],
+        "bubble_column_up" => &[Or("pop_chance", FloatIn(0.0, 1.0), D::Float(0.0))],
+        "shriek" => &[Must("delay", Int)],
+        _ => &[],
     }
-    "geyser" | "geyser_plume" => &[Must("water_blocks", Positive)],
-    "geyser_base" | "geyser_poof" => &[Must("water_blocks", Positive), Must("burst_impulse_base", Float)],
-    "dragon_breath" => &[Or("power", Float, D::Float(1.0))],
-    "dust" => &[Must("color", RGB), Must("scale", SCALE)],
-    "dust_color_transition" => &[Must("from_color", RGB), Must("to_color", RGB), Must("scale", SCALE)],
-    "effect" | "instant_effect" => &[Or("color", RGB, D::Int(-1)), Or("power", Float, D::Float(1.0))],
-    "entity_effect" | "tinted_leaves" | "flash" => &[Must("color", WHOLE_ARGB)],
-    "sculk_charge" => &[Must("roll", Float)],
-    "item" => &[Must("item", TEMPLATE)],
-    "vibration" => &[
-        Must(
-            "destination",
-            Then(&By("type", &Named("position_source_type"), |kind| if kind == "block" { &[Must("pos", POS)] } else { &[Must("source_entity", UUID), Or("y_offset", Float, D::Float(0.0))] }), |t| {
-                if t.as_compound().and_then(|c| c.str("type")) == Some("minecraft:entity") { Read::fail("Entity position sources are not allowed") } else { Read::ok(t) }
-            }),
-        ),
-        Must("arrival_in_ticks", Int),
-    ],
-    "trail" => &[Must("target", C::Own(|t| three(t))), Must("color", RGB), Must("duration", Positive)],
-    "current_down" => &[Must("radius", NotNegativeF)],
-    "bubble_column_up" => &[Or("pop_chance", FloatIn(0.0, 1.0), D::Float(0.0))],
-    "shriek" => &[Must("delay", Int)],
-    _ => &[],
-});
+}
 const UUID: C = C::Own(|t| super::codec::ints(t, 4));
+const ANY: C = C::Own(|t| Read::ok(t.clone()));
 
 /// `Vec3.CODEC`.
 fn three(t: &Tag) -> Read {

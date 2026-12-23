@@ -301,7 +301,7 @@ impl Facts {
 }
 
 #[inline]
-pub fn info_has(s: u16, f: u16) -> bool {
+pub fn info_has(s: u16, f: u32) -> bool {
     registry().info(s).has(f)
 }
 #[inline]

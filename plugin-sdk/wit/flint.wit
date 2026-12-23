@@ -35,10 +35,22 @@
 // command need one. The server's owner hands them to players and groups in
 // `permissions.json` or with `/perm`; without that, a permission's default level decides.
 //
-// Before 1.0 a new minor version may change this file; Flint refuses plugins built for an
-// API version it does not have, rather than running them wrongly.
+// The API has a version, that of the package below. A plugin goes on running on servers newer
+// than the one it was built for, without being built again: Flint runs plugins built for 0.51
+// and every version since. So whoever changes this file only adds to it, under the next number:
+//
+// - New functions, events, types, fields and cases go where they belong, not only to the end.
+//   Nothing goes away and nothing gets another name or type.
+// - To a plugin from before it a new field is off, none or empty. Where that would be wrong, and
+//   where it is a number or one of several cases, its comment says what it is to them:
+//   `@older: 1.0`, `@older: stone`, or `@older: from plant.picture` if it was elsewhere.
+// - The comment of a new case that plugins are told says which one older plugins see in its
+//   place: `@older: arrow`.
+//
+// The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
+// the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.54.0;
+package flint:plugin@0.61.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -345,6 +357,54 @@ interface types {
         damage-type,
     }
 
+    /// The tabs of the creative inventory, as Bedrock has them (`server.items`).
+    enum creative-tab { construction, nature, equipment, items }
+
+    /// One of the items there are (`server.items`).
+    record item-info {
+        /// `minecraft:oak_planks`, or a plugin's own, `gems:ruby`.
+        id: string,
+        /// Its name in English ("Oak Planks"), or the name its plugin gives it.
+        name: string,
+        /// How many fit in one slot.
+        max-stack: u8,
+        /// The creative tab it is in; none for what is in no tab (a command block, a barrier).
+        tab: option<creative-tab>,
+    }
+
+    /// Where a recipe is made (`recipe-info`).
+    enum recipe-place {
+        /// The crafting grid.
+        crafting,
+        furnace,
+        blast-furnace,
+        smoker,
+        campfire,
+        stonecutter,
+        /// The ingredients are the template, the base and the addition; the template or the
+        /// addition can be missing (nothing fits: an empty list).
+        smithing-table,
+        /// The ingredients are the bottle and what is brewed into it.
+        brewing-stand,
+    }
+
+    /// A recipe as the server has it: the game's, a data pack's or a plugin's
+    /// (`server.recipes-for`, `server.recipes-using`).
+    record recipe-info {
+        /// `minecraft:stick`.
+        id: string,
+        place: recipe-place,
+        /// For a recipe with a shape: how many cells a row of it has. `ingredients` then has
+        /// the cells row by row. None: the ingredients go anywhere.
+        width: option<u8>,
+        /// Each ingredient as the items that will do, any one of them; empty where there is
+        /// nothing.
+        ingredients: list<list<item-stack>>,
+        makes: item-stack,
+        /// How long it cooks there, in ticks (0 where nothing is cooked).
+        cook-ticks: u32,
+    }
+
     /// The water or lava at a position (`get-fluid`).
     record fluid {
         /// `minecraft:water` or `minecraft:lava`.
@@ -395,6 +455,8 @@ interface types {
         moving: bool,
         /// How many blocks it is made of (`structure-blocks` lists them).
         blocks: u32,
+        /// Whether players and mobs stand on it and run into it (`set-structure-solid`).
+        solid: bool,
     }
 
     /// A place in a moving structure, as it was before any turn: counted from the block the
@@ -439,6 +501,14 @@ interface types {
         hand: hand,
     }
 
+    /// A block one player is shown in place of the real one (`show-blocks`).
+    record shown-block {
+        pos: block-pos,
+        /// The block, as `set-block` takes it (`minecraft:glass`, `gems:ruby_ore`). None: the
+        /// real one again.
+        block: option<string>,
+    }
+
     /// What a block is like (`get-block-info`).
     record block-info {
         /// How long it takes to dig, as vanilla counts it: 1.5 is stone, 50 obsidian; -1
@@ -458,6 +528,22 @@ interface types {
         full-cube: bool,
         /// Whether a block placed there takes its place, as with grass, snow and water.
         replaceable: bool,
+    }
+
+    /// A box in the space of a block, in blocks from its lowest corner in the north-west: a
+    /// whole block is 0 0 0 to 1 1 1.
+    record block-box {
+        %from: vec3,
+        to: vec3,
+    }
+
+    /// Which of a block's boxes (`block-boxes`).
+    enum block-boxes-kind {
+        /// What players and mobs bump into and stand on. A fence's are 1.5 high; a torch, tall
+        /// grass and water have none.
+        solid,
+        /// What a player who aims at the block points at, the lines drawn round it.
+        outline,
     }
 
     /// What a projectile hit.
@@ -527,17 +613,17 @@ interface types {
         /// Shimmers like an enchanted item.
         glint: bool,
         /// What it does besides being carried: nothing, or it is food, a tool or a
-        /// weapon, armour, or something held in use such as a bow.
+        /// weapon, armour, a shield, or something held in use such as a bow.
         behaviour: item-behaviour,
         /// What an anvil repairs it with, if it wears down: items, vanilla's
         /// (`minecraft:diamond`) and plugins' (`gems:ruby`), and item tags
         /// (`#minecraft:planks`), at most 32. Each gives back a quarter of its durability.
-        /// None: for a tool or armour what vanilla's is repaired with (iron ingots for an
-        /// iron one), for anything else nothing. Two of the item always go together, at an
+        /// None: for a tool, armour or a shield what vanilla's is repaired with (iron ingots
+        /// for an iron one, planks for a shield), for anything else nothing. Two of the item always go together, at an
         /// anvil, a grindstone or a crafting table.
         repaired-by: option<list<string>>,
-        /// Which enchantments it takes, from an enchanting table and from books. None: a tool
-        /// or armour takes those of vanilla's; anything else that wears down takes Unbreaking,
+        /// Which enchantments it takes, from an enchanting table and from books. None: a tool,
+        /// armour or a shield takes those of vanilla's; anything else that wears down takes Unbreaking,
         /// Mending and Curse of Vanishing from books, as a brush does; the rest take none.
         enchanting: option<enchanting>,
     }
@@ -553,8 +639,9 @@ interface types {
         value: u8,
     }
 
-    /// What an item of a plugin's own does. A food, tool or armour piece works like the
-    /// vanilla ones on both editions: players eat it, dig and fight with it, wear it.
+    /// What an item of a plugin's own does. A food, tool, armour piece or shield works like the
+    /// vanilla ones on both editions: players eat it, dig and fight with it, wear it, block
+    /// with it.
     variant item-behaviour {
         /// Nothing: it is carried, traded and crafted with.
         plain,
@@ -562,6 +649,33 @@ interface types {
         tool(tool-spec),
         armour(armour-spec),
         held(held-spec),
+        shield(shield-spec),
+    }
+
+    /// A shield. Players raise it as they do vanilla's, from either hand: Java players with the
+    /// use button, Bedrock players by sneaking. It stops what comes from ahead of them, wears
+    /// down by what it stops (3 or more at once, as vanilla's), and is out of use for a while
+    /// when an axe hits it. Arrows with Piercing and whatever else goes through vanilla's shield
+    /// go through this one too. `on-shield-block` tells of each hit it is about to stop.
+    record shield-spec {
+        /// The picture on their arm, a PNG laid out as the game's
+        /// `textures/entity/shield/shield_base_nopattern.png`: 64x64 (or 128x128, 256x256,
+        /// 512x512). The item's own `texture` is what lies in a slot or on the ground.
+        texture: list<u8>,
+        /// How much it takes before it breaks, 1 to 65535. None: vanilla's (336).
+        durability: option<u16>,
+        /// Ticks from raising it until it stops anything, 0 to 1200 (vanilla: 5). Bedrock
+        /// players wait as long.
+        delay: u16,
+        /// How wide it covers them, in degrees, 1 to 360: 180 as vanilla's is all that comes
+        /// from ahead, 360 is all round.
+        arc: u16,
+        /// How much of the damage it stops, 0.0 to 1.0 (vanilla: 1.0, all of it). They take
+        /// the rest.
+        stops: f32,
+        /// How many ticks an axe's hit puts it out of use, 0 to 1200 (vanilla: 100). 0: axes
+        /// do nothing to it.
+        disabled: u16,
     }
 
     /// An item that is held in use for as long as the player keeps the use button down, and
@@ -719,7 +833,8 @@ interface types {
     }
 
     /// An armour piece. It works like the vanilla piece of its look (the iron helmet
-    /// for `helmet` and `iron`), with the numbers given here instead.
+    /// for `helmet` and `iron`), with the numbers given here instead. It takes trims at a
+    /// smithing table as that one does, drawn over its worn look, a look of its own too.
     record armour-spec {
         piece: armour-piece,
         look: armour-look,
@@ -885,8 +1000,9 @@ interface types {
         /// It grows by itself, through the values of one of its properties.
         growth: option<block-growth>,
         /// The picture of its item: a flat one, in place of the block itself. Of a crop that
-        /// is its seeds. Without one the item of a plant or a pane has its picture, and that of a
-        /// door one made of its halves.
+        /// is its seeds. Without one the item of a plant, a pane or a rail has its picture, and that
+        /// of a door one made of its halves.
+        /// @older: from plant.item-texture
         item-texture: option<list<u8>>,
         /// For a `door` or `trapdoor`: only redstone opens it, no hand, as with those of iron.
         redstone-only: bool,
@@ -1061,6 +1177,47 @@ interface types {
         /// `top`. Its item is a flat picture: `item-texture`, or else `texture`. Java players can
         /// see 4 of them, all plugins of a server together. For the rest it is as `fence` is.
         pane,
+        /// A sheet on the ground, a sixteenth of a block high: a pad, a cloth, a carpet. It lies on
+        /// anything but air and drops when that goes or a piston pushes it, and nobody bumps into
+        /// it, so one walks through it, not over it. It may have a `model`, `turns` and properties
+        /// like any other block. No water stands in it.
+        ///
+        /// Java players see it, and the plates and rails below, as a state of a vanilla pressure
+        /// plate or tripwire that looks just like another. There are 76 of those, all plugins of a
+        /// server together: a sheet takes one for each way it turns and its properties can be
+        /// combined, a plate 2, a `rail` 10 and any other rail 12. A sheet past that is a full
+        /// `cube` for everyone, and a plate or rail looks like vanilla's to them. In water there
+        /// are 25 for rails; one that finds no room there looks like vanilla's in water alone.
+        thin,
+        /// A pressure plate, as vanilla's of wood: whatever gets onto it presses it, a dropped item
+        /// and an arrow too, and it gives off redstone while it is pressed. Its state is vanilla's
+        /// (`powered`), so it has no properties of its own, no `turns` and no `model`. It has the
+        /// picture `texture`, and `top` when it is pressed. `on-plate-press` tells of it.
+        plate,
+        /// One as vanilla's of stone: only players and mobs press it. It sounds like stone.
+        mob-plate,
+        /// One as vanilla's of gold: the more there is on it, the stronger its signal is (`power`
+        /// is 0 to 15). It sounds like metal.
+        counting-plate,
+        /// A rail, as vanilla's: it joins the rails beside it, vanilla's too, goes up to one that
+        /// lies a block higher, and carts run on it. Water can stand in it. Its states are
+        /// vanilla's (`shape`, `waterlogged`), so it has no properties of its own, no `turns` and
+        /// no `model`. Its pictures lie on the ground, seen from above with the north at the top:
+        /// `texture` runs from the north to the south, and `top` goes round the corner from the
+        /// south to the east. They may have holes. Its item is a flat picture: `item-texture`, or
+        /// else `texture`.
+        rail,
+        /// A rail that speeds carts up while it has redstone power and stops them while it has
+        /// none, as vanilla's. It hands its power on to others of its own kind only. It goes round
+        /// no corners: `top` is its picture with power (`powered` is `true`). For the rest it is
+        /// as `rail` is.
+        powered-rail,
+        /// A rail that sets carts off while it has power, as vanilla's activator rail, with
+        /// pictures like those of a `powered-rail`.
+        activator-rail,
+        /// A rail that gives off redstone while a cart is on it, as vanilla's detector rail, with
+        /// pictures like those of a `powered-rail`.
+        detector-rail,
     }
 
     /// How a block of a plugin's own is drawn, and with that whether light goes through
@@ -1514,6 +1671,25 @@ interface types {
         mode: world-file-mode,
     }
 
+    enum pack-edition { java, bedrock }
+
+    /// A file of the plugin's own in the resource pack that players of one edition get.
+    record pack-file {
+        edition: pack-edition,
+        /// For Java, where it is below the pack's `assets/`:
+        /// `minecraft/textures/block/stone.png`. For Bedrock, where it is in the pack:
+        /// `textures/blocks/stone.png`, `lighting/global.json`.
+        path: string,
+        contents: list<u8>,
+    }
+
+    /// Something about how the world looks, for Java players with the Flint companion mod
+    /// (`companion/README.md` lists what it knows): `sun.strength` = `3.0`.
+    record look-setting {
+        name: string,
+        value: string,
+    }
+
     /// What a plugin adds to the game itself.
     record content {
         items: list<custom-item>,
@@ -1548,6 +1724,12 @@ interface types {
         sounds: list<custom-sound>,
         /// Mobs to spawn (`server.spawn-entity`).
         mobs: list<custom-mob>,
+        /// Files of its own in the resource packs, next to those Flint makes: other pictures
+        /// for the game's blocks, how they take light, the colours of the sky. Flint's own
+        /// files win over them, and of two plugins' the first one's.
+        pack-files: list<pack-file>,
+        /// How the world looks, for the companion mod. A game without it is told nothing.
+        look: list<look-setting>,
     }
 
     // ----- words and names -----
@@ -2001,6 +2183,18 @@ interface types {
         rewrite(string),
     }
 
+    /// What a plugin says to a question another one asks it (`on-ask`).
+    variant reply {
+        /// This plugin answers no questions: the server stops passing them on to it.
+        unhandled,
+        /// Not a question for this plugin. Another one that goes by the same name may know.
+        pass,
+        /// The answer, in whatever form the two plugins agree on.
+        answer(string),
+        /// It will not or cannot do what was asked, and why.
+        refuse(string),
+    }
+
     /// A plugin's answer to a player writing on a sign.
     variant sign-outcome {
         unhandled,
@@ -2107,6 +2301,25 @@ interface types {
         why: string,
     }
 
+    /// How a plugin in the server's plugins folder is doing.
+    variant plugin-state {
+        running,
+        /// The owner switched it off (`/plugins off`).
+        off,
+        /// It cannot run as things are, or it stopped. Why, in words for the owner.
+        stopped(string),
+    }
+
+    /// A plugin in the server's plugins folder, whether it runs or not.
+    record plugin-standing {
+        info: plugin-info,
+        /// The name of its file.
+        file: string,
+        state: plugin-state,
+        /// The commands it has added. None while it does not run.
+        commands: list<command-spec>,
+    }
+
     /// When a plugin is asked about what happens in the game. The first plugin that cancels
     /// something ends the matter: the ones after it never hear of it.
     enum asked {
@@ -2145,6 +2358,30 @@ interface types {
         body: list<u8>,
     }
 
+    /// What goes through a web socket (`socket-open`), either way.
+    variant socket-message {
+        text(string),
+        data(list<u8>),
+    }
+
+    /// How a web socket ended.
+    record socket-end {
+        /// The code it was closed with: 1000 is a normal end, 4000 and up mean what the service
+        /// says they do, 1006 is a line that broke off or never came about.
+        code: u16,
+        /// Why, in the words of whoever closed it.
+        reason: string,
+    }
+
+    /// What a plugin hears of its web socket (`on-socket`).
+    variant socket-event {
+        /// It is open: messages go through from now on.
+        open,
+        message(socket-message),
+        /// It is over. The last event of this socket.
+        closed(socket-end),
+    }
+
     /// One value in a database row, or for a `?` in a statement.
     variant db-value {
         null,
@@ -2166,7 +2403,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, plugin-info, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team};
+    use types.{edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -2176,6 +2413,12 @@ interface server {
     get-server-info: func() -> server-info;
     /// The plugins that are running, this one included.
     plugins: func() -> list<plugin-info>;
+    /// Every plugin in the plugins folder, also those that are switched off or cannot run.
+    /// To switch one, run `/plugins off <id>` or `/plugins on <id>`.
+    plugin-standings: func() -> list<plugin-standing>;
+    /// What else the owner should know about the plugins: files that are no use, plugins that
+    /// get in each other's way, blocks in the world whose plugin is gone. One line each.
+    plugin-problems: func() -> list<string>;
     /// The dimensions the world has: vanilla's three first (a world can be made without the
     /// Nether or the End), then those its data packs add, then those plugins made.
     dimensions: func() -> list<dimension-info>;
@@ -2419,6 +2662,13 @@ interface server {
     /// It lasts until it is changed, the player leaves or the plugins stop; walking speed
     /// is the attribute `minecraft:movement_speed`.
     set-flight: func(player: s32, flight: flight);
+    /// Hold a player where they stand, or let them go again: while they work a control, watch a
+    /// scene, wait for a round to start. Their walking keys and the jump key do nothing (in the
+    /// air of creative mode too), but `held-keys` still tells which they hold. They look about,
+    /// click and use things as ever; what pushes or carries them still does, they still fall,
+    /// and what they ride goes where they steer it. (In deep water a Java player still swims,
+    /// slowly.) It lasts until it is taken back, the player leaves or the plugins stop.
+    hold-still: func(player: s32, still: bool);
     /// What `set-flight` gave a player, and whether they fly right now.
     get-flight: func(player: s32) -> option<flight>;
     /// Take a player out of the others' sight: their body, their dot on the locator bar and
@@ -2431,6 +2681,30 @@ interface server {
     show-player: func(player: s32);
     /// Whether `viewer` may see `player` (false only for one hidden from them).
     can-see: func(viewer: s32, player: s32) -> bool;
+    /// Show one player other blocks than the ones that are there: the outline of what they are
+    /// about to build, a path to follow, a door that only they find open. Nobody else sees them,
+    /// and nothing in the world changes: mobs, redstone, light and the rest of the server go by
+    /// the real blocks, and so does the player where they walk (no way through a wall by showing
+    /// them air). It holds through everything that happens to the real blocks meanwhile, and
+    /// when they come back to that place. Showing `none` for a place, `show-real-blocks`, leaving
+    /// the server and the end of the plugins end it.
+    ///
+    /// A click on such a block, with either button, does nothing to the world and is told as
+    /// `on-shown-block-click`. (A place shown as air is not there to click on.) At most
+    /// 16384 places for one player at a time.
+    show-blocks: func(player: s32, blocks: list<shown-block>) -> result<_, string>;
+    /// Show a player the real blocks again, everywhere.
+    show-real-blocks: func(player: s32);
+    /// Let only some players see a mob, an item or another entity, by their UUIDs: words that
+    /// float for one player, a helper of their own, a find that is only theirs. For everybody
+    /// else it is not there on the screen; they may hear it, and mobs and blocks notice it as
+    /// ever. (An item can still be picked up by anyone who walks over it, unless its data names
+    /// an `Owner`.) None: everybody sees it, as at first. Set in the same call that makes the
+    /// entity, nobody else catches a glimpse of it. The world keeps it with the entity. Fails for
+    /// players: that is `hide-player`.
+    set-seen-by: func(entity: s32, players: option<list<string>>) -> result<_, string>;
+    /// Who sees an entity, as `set-seen-by` said it. None: everybody.
+    seen-by: func(entity: s32) -> option<list<string>>;
     /// How long a message takes to the player and back, in milliseconds, as last
     /// measured. None until it has been measured.
     ping: func(player: s32) -> option<u32>;
@@ -2544,10 +2818,14 @@ interface server {
     /// `spawner`, `trial_spawner`, `structure`, `breeding`, `mob_summoned`, `jockey`,
     /// `event`, `conversion`, `reinforcement`, `triggered`, `bucket`, `spawn_item_use` (a
     /// spawn egg), `command` (`/summon` and `spawn-entity`), `dispenser`, `patrol`. Known
-    /// from `on-entity-spawn` until the mob is put away with its chunk; after that `load`
-    /// (`dimension_travel` for one that came through a portal). None for anything that is
-    /// not a mob or is gone.
+    /// from `on-entity-spawn` on for as long as the mob lives: it is saved with the mob and
+    /// goes with it through portals. `load` for a mob that was saved while the server had no
+    /// plugins, or by another server. None for anything that is not a mob or is gone.
     spawn-reason: func(id: s32) -> option<string>;
+    /// Who gets the credit if this player or mob dies: the player who hurt it in the last five
+    /// seconds, or else the mob that did. In `on-death` that is the killer, also of someone who was
+    /// pushed off a cliff. None when nobody did, and for one who left.
+    killer: func(id: s32) -> option<s32>;
     /// What a mob holds and wears, in the order of `equipment-slot`: main hand, off hand,
     /// feet, legs, chest, head. An empty list for players (`inventory` has theirs) and for
     /// anything that is not alive.
@@ -2648,8 +2926,8 @@ interface server {
     /// Who rides an entity, the first seat first.
     passengers: func(entity: s32) -> list<s32>;
     /// The movement keys a player holds right now, for steering a vehicle of the plugin's
-    /// own. They are followed on both editions while the player rides something, in any seat; on
-    /// foot a Bedrock player holds none. Nothing for anyone who is not online.
+    /// own, a machine, a game. They are followed on both editions, in any seat and on foot, for
+    /// one who is held still (`hold-still`) too. Nothing for anyone who is not online.
     held-keys: func(player: s32) -> option<player-keys>;
 
     // ----- moving structures -----
@@ -2659,10 +2937,10 @@ interface server {
     /// still until it is told to move. At most 2048 blocks.
     ///
     /// A structure is one entity, saved with the world wherever it is. Players see its
-    /// blocks move and turn smoothly, lit as the place they are in, and pass through them:
-    /// it is not solid, nobody can stand on it, and its blocks do nothing by themselves until
-    /// they are put down. What they hold can be reached (`structure-container`), and players
-    /// can click on those that are made to take clicks (`set-structure-clicks`).
+    /// blocks move and turn smoothly, lit as the place they are in, and pass through them,
+    /// unless it is made solid (`set-structure-solid`). Its blocks do nothing by themselves
+    /// until they are put down. What they hold can be reached (`structure-container`), and
+    /// players can click on those that are made to take clicks (`set-structure-clicks`).
     spawn-structure: func(blocks: list<structure-block>, at: location) -> result<s32, string>;
     /// Pick blocks up from the world as a moving structure, with what they hold (a chest
     /// keeps its items). They all are in `middle`'s dimension; `middle` is the block it
@@ -2693,6 +2971,19 @@ interface server {
     /// behind it or draw a bow, so pick the ones that do something (levers, chests, seats)
     /// over all of them where players spend time.
     set-structure-clicks: func(id: s32, blocks: structure-clicks) -> result<_, string>;
+    /// Make a structure solid, or not any more: players, mobs and items stand on it, run into
+    /// it and are carried along as it moves, as on a ship or a lift. It is saved with the
+    /// structure. Whole blocks are solid as they are, others as the halves of a block they
+    /// reach into (a slab, stairs, a chest), fences and walls are a block and a half high, and
+    /// carpets, plates, torches and plants are not solid. While a structure turns, its blocks
+    /// are upright cubes round where they are.
+    ///
+    /// Players walk and jump on it as on the ground. It carries them up by no more than half
+    /// a block each tick (ten a second), and sideways and down as fast as it goes.
+    set-structure-solid: func(id: s32, solid: bool) -> result<_, string>;
+    /// Who stands on a solid structure, or has just jumped off its floor: the entity ids of
+    /// players, mobs and items, lowest first.
+    structure-standing: func(id: s32) -> list<s32>;
     /// The first block of any moving structure on a line, clickable or not: what a player
     /// looks at, with `eye-location` and its direction. The blocks of the world are not
     /// looked at (`raycast` does that). At most 128 blocks.
@@ -2788,6 +3079,20 @@ interface server {
     /// Break a block as the world does (particles and sound), with its drops or not.
     /// False when there was nothing to break.
     break-block: func(pos: block-pos, drops: bool) -> bool;
+    /// Break a block as if this player had just dug it with what they hold: the other plugins
+    /// hear `on-block-break` and can say no (one that protects land, one that counts blocks),
+    /// the drops and the experience are those of the tool, the tool wears, the statistics
+    /// count it. For an axe that fells the whole tree, or a hammer that digs nine at once.
+    ///
+    /// It is done at the end of the tick, not during this call, since the others cannot be
+    /// asked meanwhile; in the order asked for, and what is asked for while that goes on in the
+    /// next tick. The plugin that asks does not hear `on-block-break` for it. Nothing happens
+    /// if the player is gone or dead by then, or another block is there. If the tool breaks,
+    /// the rest is dug with an empty hand.
+    ///
+    /// Fails when there is nothing to break or the player could not dig it there: another
+    /// dimension, a place that is not loaded, bedrock in survival, adventure mode.
+    break-block-as: func(player: s32, pos: block-pos) -> result<_, string>;
     /// A block entity's data as SNBT (a sign's text, a chest's items); none when the
     /// block has no data.
     block-data: func(pos: block-pos) -> option<string>;
@@ -2829,6 +3134,20 @@ interface server {
     /// What a block is like: its hardness, the tool for it, its light. Takes a block id or
     /// state, a plugin's own blocks included; none for a block nobody knows.
     get-block-info: func(block: string) -> option<block-info>;
+    /// The boxes a block is made of, for a block id (as it is placed by itself) or a state
+    /// (`minecraft:oak_stairs[facing=east,half=top]`), a plugin's own included. No boxes when
+    /// it has none (air); none for a block nobody knows. Flowers, bamboo and the like, which
+    /// stand a little off the middle, are given as they are at 0 0 0.
+    block-boxes: func(block: string, kind: block-boxes-kind) -> option<list<block-box>>;
+    /// Every item there is: the game's in the order of the creative inventory, then those in no
+    /// tab, then the plugins' own, plugin by plugin. It stays the same while the server runs.
+    items: func() -> list<item-info>;
+    /// The recipes that make an item (`minecraft:stick`, `gems:ruby`), whoever brought them.
+    /// Not the few that have no fixed result: fireworks, copied books and maps, banners on
+    /// shields, dyed armour, armour trims, repairs in the grid.
+    recipes-for: func(item: string) -> list<recipe-info>;
+    /// The recipes an item goes into. The same few are left out.
+    recipes-using: func(item: string) -> list<recipe-info>;
     /// The ids a tag lists (`minecraft:logs`, a data pack's `mypack:ores`), those of the tags
     /// in it included. None when there is no such tag.
     tag-members: func(kind: tag-kind, tag: string) -> option<list<string>>;
@@ -2899,7 +3218,9 @@ interface server {
 
     /// Add a command. Its uses come to the plugin's `on-command` event.
     register-command: func(spec: command-spec) -> result<_, string>;
-    /// Run a vanilla (or plugin) command as the console; returns what it printed.
+    /// Run a vanilla (or plugin) command as the console; returns what it printed. A plugin's
+    /// command and `/plugins` run once this call into the plugin is over: the log has what they
+    /// print.
     run-command: func(line: string) -> list<string>;
     /// Run a command as a player, with their permissions; its feedback goes to them.
     run-command-as: func(player: s32, line: string);
@@ -2989,7 +3310,8 @@ interface server {
     //     webhooks = ["discord.com", "*.example.org"]
     //
     // Without such a line every request is refused, so a plugin that needs the network
-    // should say in its description which hosts to allow.
+    // should say in its description which hosts to allow. The same goes for web sockets, lines
+    // that stay open and carry messages both ways.
 
     /// Send a request. It travels in the background while the game goes on; the answer
     /// comes to `on-http-response` with the number this returns. Fails at once when the
@@ -2998,8 +3320,27 @@ interface server {
     /// redirects to another address are not followed: a redirect comes back as the
     /// answer it is (status 301, 302 and so on, with its `location` header).
     http-send: func(request: http-request) -> result<u32, string>;
-    /// Whether the owner allowed this plugin to send requests to this address.
+    /// Whether the owner allowed this plugin to send requests to this address, or to open a
+    /// web socket to it.
     http-allowed: func(url: string) -> bool;
+    /// Open a web socket (`wss://gateway.discord.gg/?v=10&encoding=json`, or `ws://` without
+    /// encryption) and give its number. It connects in the background; `on-socket` tells when it
+    /// is open, what it says and when it is over, also if it never came about. Fails at once when
+    /// the host is not allowed for this plugin, the address or a header is malformed, or 4 are
+    /// open already.
+    ///
+    /// The server keeps a quiet line alive by itself (it asks for a sign of life every 30
+    /// seconds). It does not open a line again that broke off: do that in `on-socket`, after a
+    /// while (`schedule`). Sockets close when the plugin stops, also for a reload or a live
+    /// update of the server; `enable` is the place to open them.
+    socket-open: func(url: string, headers: list<tuple<string, string>>) -> result<u32, string>;
+    /// Send a message through a socket, at most 1 MiB. Those sent before it is open go out then.
+    /// Fails when it is closed or 256 messages wait already.
+    socket-send: func(socket: u32, message: socket-message) -> result<_, string>;
+    /// Close a socket, once what was sent before is out: with 1000 for a normal end, or a code
+    /// of the service's from 3000 to 4999, and a reason of at most 123 bytes. `on-socket` tells
+    /// when it is closed. One that is gone already is no error.
+    socket-close: func(socket: u32, code: u16, reason: string) -> result<_, string>;
 
     // ----- a web site -----
     //
@@ -3030,12 +3371,22 @@ interface server {
     /// Send a message to every other plugin's `on-message` event, once this call into
     /// the plugin returns. `topic` says what it is about (`economy:paid`).
     publish: func(topic: string, payload: string);
+    /// Ask another plugin something and have its answer at once: the economy for a player's
+    /// balance, whoever looks after land whether somebody may build here. `who` is a plugin's
+    /// id, or something plugins offer (`plugin-info.offers`): then the first that has an answer
+    /// gives it. What `question` and `details` say is between the two plugins; up to 1 MiB.
+    ///
+    /// None: nobody has an answer. There is no such plugin, it does not run (in `enable`, only
+    /// those this plugin needs run already), or it does not know this question. An error is
+    /// that plugin's refusal, or says that it waits for an answer itself (one it asks cannot
+    /// ask it back). What the other plugin's answer takes does not count as this plugin's time.
+    ask: func(who: string, question: string, details: string) -> result<option<string>, string>;
 }
 
 /// Events the server tells a plugin about. Each returns an `outcome`; events that can be
 /// cancelled say so.
 interface events {
-    use types.{hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, form-response, menu-click, http-response, announcement, teleport-cause, weather, structure-click};
+    use types.{hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, form-response, menu-click, http-response, socket-event, announcement, teleport-cause, weather, structure-click, reply};
 
     // ----- players coming and going -----
 
@@ -3075,6 +3426,10 @@ interface events {
     /// mode it breaks at once, after `on-block-break`). `face` is the side they hit. Can be
     /// cancelled: the block stays as it is.
     on-block-hit: func(player: player, pos: block-pos, block: string, face: direction) -> outcome;
+    /// A player clicked on a block that only they are shown (`show-blocks`), to hit it or dig it
+    /// (`attack`), or with the button that uses things. `block` is what they see there. The click
+    /// is over with this: nothing happens in the world, and no other event is told.
+    on-shown-block-click: func(player: player, pos: block-pos, block: string, attack: bool) -> outcome;
     /// A player is placing a block. Can be cancelled (the item stays in their hand).
     /// `face` is the side of the clicked block it goes against: `up` for one put on the
     /// floor, `north` for one on the north side of a wall.
@@ -3132,6 +3487,12 @@ interface events {
     /// A player enchanted an item at an enchanting table for this many levels: `item` is what
     /// came out.
     on-enchant: func(player: player, item: item-stack, levels: u32) -> outcome;
+    /// A machine made something: a furnace, a smoker, a blast furnace or a campfire cooked, a
+    /// brewing stand brewed, a crafter crafted. `used` is what it took for that (for a brewing
+    /// stand what went in on top, then the bottles as they were; the fuel is not told), and
+    /// `made` what came of it (for a crafter also what is left over, such as empty buckets).
+    /// Told once for each time a recipe was used.
+    on-make: func(pos: block-pos, block: string, used: list<item-stack>, made: list<item-stack>) -> outcome;
     /// A player bought something from a villager or a wandering trader.
     on-trade: func(player: player, trader: entity, item: item-stack) -> outcome;
     /// A player finished an advancement (`minecraft:story/mine_stone`). `title` is what the
@@ -3144,6 +3505,12 @@ interface events {
     on-open-container: func(player: player, screen: string, block: option<block-pos>, entity: option<s32>) -> outcome;
     /// A player closed such a screen, or it was closed for them.
     on-close-container: func(player: player, screen: string, block: option<block-pos>, entity: option<s32>) -> outcome;
+    /// A player swung their arm at nothing: a click (or tap) of the attack button with no block,
+    /// no entity and no moving structure in reach. `item` is what they hold in that hand. For
+    /// wands and tools that work at a distance; `raycast` finds what they look at. A swing that
+    /// meets a block is `on-block-hit`, one that meets a mob or a player comes as damage.
+    /// Told once a tick at most, and not for a jab with a spear.
+    on-swing: func(player: player, item: option<item-stack>) -> outcome;
     /// A player finished writing on a sign (`front` or back side; `lines` are the four
     /// lines). Can be cancelled (the sign keeps its text) or given other lines.
     on-sign-change: func(player: player, pos: block-pos, front: bool, lines: list<string>) -> sign-outcome;
@@ -3166,6 +3533,10 @@ interface events {
     /// `minecraft:fall`; `attacker` is the entity id of who did it). `amount` is before
     /// armor, shields and effects. Can be cancelled or changed.
     on-damage: func(player: player, amount: f32, cause: string, attacker: option<s32>) -> damage-outcome;
+    /// A player's raised shield (vanilla's or a plugin's own) is about to stop `amount` of
+    /// damage. `cause` and `attacker` are as in `on-damage`, which came before. Can be
+    /// cancelled: the hit goes past the shield, which takes no harm.
+    on-shield-block: func(player: player, shield: item-stack, amount: f32, cause: string, attacker: option<s32>) -> outcome;
     /// A player died, with the death message shown to everyone.
     on-death: func(player: player, message: string) -> outcome;
     /// A player came back to life.
@@ -3212,6 +3583,12 @@ interface events {
     /// Something is about to explode: TNT, a creeper (`source` is the entity), a bed in
     /// the Nether. Can be cancelled, or kept from breaking blocks.
     on-explode: func(at: location, power: f32, source: option<entity>) -> explode-outcome;
+    /// Somebody or something is about to press a pressure plate, vanilla's or a plugin's own
+    /// (`block` is its id). A player comes as a `minecraft:player` entity whose id is their
+    /// player id. It comes when the plate goes down, not for whoever else gets onto one that is
+    /// down. Can be cancelled: the plate stays up, and asks about the same one again after a
+    /// second if they are still there.
+    on-plate-press: func(pos: block-pos, block: string, by: entity) -> outcome;
     /// The weather is about to turn: by itself, by a command or after a night's sleep. Can be
     /// cancelled (it stays as it is, and tries again later).
     on-weather-change: func(weather: weather) -> outcome;
@@ -3288,10 +3665,17 @@ interface events {
     on-timer: func(task: u32) -> outcome;
     /// Another plugin published a message (`from` is that plugin's id).
     on-message: func(%from: string, topic: string, payload: string) -> outcome;
+    /// Another plugin asks this one something with `ask` (`from` is that plugin's id), and waits
+    /// for the answer. Nothing else happens in the game meanwhile, so be quick.
+    on-ask: func(%from: string, question: string, details: string) -> reply;
     /// A request this plugin sent with `http-send` is over (`request` is the number
     /// that call returned): here is the answer, or why there is none (the host could not
     /// be reached, it took too long, the answer was too big).
     on-http-response: func(request: u32, response: result<http-response, string>) -> outcome;
+    /// News from a web socket this plugin opened (`socket` is the number `socket-open` gave):
+    /// it is open, a message came, or it is closed. Messages come in the order they were sent, up
+    /// to 4 MiB each.
+    on-socket: func(socket: u32, event: socket-event) -> outcome;
 }
 
 /// What every Flint plugin is.

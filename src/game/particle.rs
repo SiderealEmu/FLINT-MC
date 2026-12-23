@@ -120,7 +120,7 @@ pub fn parse(ty: u16, opts: Option<&Compound>) -> Result<Particle, String> {
             let stack = item(need("item")?)?;
             // ItemStackTemplate: item, count, then the component patch.
             let mut tmp = Vec::new();
-            stack.write_java(&mut tmp);
+            stack.write_java_plain(&mut tmp);
             let skip = varint_len(&tmp) + varint_len(&tmp[varint_len(&tmp)..]);
             b.var(stack.id as i32);
             b.var(stack.count as i32);
@@ -209,12 +209,12 @@ fn color(t: &Tag, alpha: bool) -> Result<i32, String> {
     Ok(a << 24 | ch(l[0]) << 16 | ch(l[1]) << 8 | ch(l[2]))
 }
 
-/// A block state from its codec forms: `"minecraft:stone"` or `{Name, Properties}`.
+/// A block state from its codec forms: `"minecraft:stone"` or `{id, properties}`.
 fn block_state(t: &Tag) -> Result<u16, String> {
     let reg = crate::data::blocks::registry();
     let (name, props): (&str, Option<&Compound>) = match t {
         Tag::String(s) => (s.as_str(), None),
-        Tag::Compound(c) => (c.get("Name").and_then(Tag::as_str).ok_or("No key Name in MapLike")?, c.get("Properties").and_then(Tag::as_compound)),
+        Tag::Compound(c) => (c.get("id").and_then(Tag::as_str).ok_or("No key id in MapLike")?, c.get("properties").and_then(Tag::as_compound)),
         _ => return Err(format!("Not a string: {}", snbt(t))),
     };
     let short = name.strip_prefix("minecraft:").unwrap_or(name);

@@ -4,6 +4,7 @@
 //! By day they only go for targets in the water. They spawn with tridents or fishing rods
 //! (rarely) and sometimes a nautilus shell, and freeze back into zombies (see `zombie.rs`).
 
+use crate::game::mob::scene::Kinds;
 use super::super::blocks::PathType;
 use super::super::goal::{Goal, flag};
 use super::super::goals::basic::RandomStroll;
@@ -80,10 +81,10 @@ pub fn goals(m: &mut Mob) {
     m.ai.goals.add(7, RandomStroll::new(1.0));
     m.ai.targets.add(1, HurtByTarget::new().ignoring(|t| t == ty::DROWNED).alert_others_except(|t| t == ty::ZOMBIFIED_PIGLIN));
     m.ai.targets.add(2, NearestAttackableTarget::players(true).selector(|_, cx, e| ok_target(cx, e)));
-    m.ai.targets.add(3, NearestAttackableTarget::of(villager, false));
-    m.ai.targets.add(3, NearestAttackableTarget::of(iron_golem, true));
-    m.ai.targets.add(3, NearestAttackableTarget::of(axolotl, true));
-    m.ai.targets.add(5, NearestAttackableTarget::of(baby_turtle_on_land, true).interval(10));
+    m.ai.targets.add(3, NearestAttackableTarget::of(villager, false).only(Kinds::Is(super::super::types_gen::base::ABSTRACTVILLAGER)));
+    m.ai.targets.add(3, NearestAttackableTarget::of(iron_golem, true).only(Kinds::One(ty::IRON_GOLEM)));
+    m.ai.targets.add(3, NearestAttackableTarget::of(axolotl, true).only(Kinds::One(ty::AXOLOTL)));
+    m.ai.targets.add(5, NearestAttackableTarget::of(baby_turtle_on_land, true).only(Kinds::One(ty::TURTLE)).interval(10));
 }
 
 /// `populateDefaultEquipmentSlots`: one in ten holds something: a trident (10 in 16) or a
@@ -141,7 +142,7 @@ pub fn move_tick(m: &mut Mob, cx: &mut Cx) {
         let (xd, mut yd, zd) = (w[0] - m.pos[0], w[1] - m.pos[1], w[2] - m.pos[2]);
         let dd = (xd * xd + yd * yd + zd * zd).sqrt();
         yd /= dd;
-        let yrot = (zd.atan2(xd) as f32) * (180.0 / std::f32::consts::PI) - 90.0;
+        let yrot = super::super::angle_of(zd, xd) - 90.0;
         m.yaw = rotlerp(m.yaw, yrot, 90.0);
         m.body_yaw = m.yaw;
         let target_speed = (m.ai.mover.speed * m.attr(attr::MOVEMENT_SPEED)) as f32;
@@ -188,6 +189,7 @@ pub fn perform_ranged_attack(m: &mut Mob, cx: &mut Cx, target: i32) {
 }
 
 /// `DrownedGoToWaterGoal`: by day, a drowned on land heads for water nearby.
+#[derive(Clone)]
 struct GoToWater {
     speed: f64,
     wanted: [f64; 3],
@@ -230,6 +232,7 @@ impl Goal for GoToWater {
 
 /// `DrownedGoToBeachGoal`: at night, a drowned near the surface heads for a block it can stand
 /// on with two free blocks above it.
+#[derive(Clone)]
 struct GoToBeach {
     base: MoveToBlock,
 }
@@ -277,6 +280,7 @@ impl Goal for GoToBeach {
 }
 
 /// `DrownedSwimUpGoal`: at night, a drowned deep in the water swims up towards the surface.
+#[derive(Clone)]
 struct SwimUp {
     speed: f64,
     stuck: bool,

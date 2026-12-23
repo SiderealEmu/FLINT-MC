@@ -179,7 +179,7 @@ impl Sim {
             }
             // Superflat: one biome everywhere (`FixedBiomeSource`).
             None => {
-                let b = self.world.with_loaded_chunk(ChunkPos::of_block(origin[0], origin[2]), |c| c.biome(origin[0], origin[1], origin[2]));
+                let b = self.world.fixed_biome();
                 b.filter(|b| allowed.contains(b)).map(|b| ([origin[0], origin[1].clamp(lo, hi), origin[2]], b))
             }
         };

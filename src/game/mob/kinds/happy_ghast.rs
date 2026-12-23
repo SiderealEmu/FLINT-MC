@@ -27,7 +27,7 @@ use crate::game::mob::types_gen::{attr, id as ty, meta};
 use crate::game::mob::vehicle::boat::key;
 use crate::game::mob::{Action, BlockView, Cx, DEG, Damage, Mob, Precipitation, cos, gear, motion, sin, slot, view, wrap_degrees};
 use crate::game::physics::Aabb;
-use crate::game::{ItemStack, collide::Who};
+use crate::game::ItemStack;
 use crate::goal_any;
 use crate::nbt::{Compound, Tag};
 
@@ -156,7 +156,7 @@ fn can_reach(m: &Mob, cx: &Cx, travel: [f64; 3]) -> bool {
     for i in 1..=len.ceil() as i32 {
         let f = (i as f64).min(len);
         let b = moved(step.map(|s| s * f));
-        if view::has_collision_for(cx.view, &Who::mob(m), &b) {
+        if !motion::no_collision(m, cx, &b) {
             return false;
         }
         let (lo, hi) = cells(&b);
@@ -188,6 +188,7 @@ fn can_reach(m: &Mob, cx: &Cx, travel: [f64; 3]) -> bool {
 // ----- the goals of a grown one -----
 
 /// `HappyGhastFloatGoal`.
+#[derive(Clone)]
 struct FloatUp(Float);
 
 impl Goal for FloatUp {
@@ -208,6 +209,7 @@ impl Goal for FloatUp {
 
 /// `TemptGoal.ForNonPathfinders`: a harness or a snowball draws it to within seven blocks;
 /// with a harness on, only a snowball.
+#[derive(Clone)]
 struct FlyAfterFood(Tempt);
 
 impl Goal for FlyAfterFood {
@@ -405,7 +407,7 @@ impl Behavior for HappyGhast {
         } else if m.ai.look.cooldown > 0 {
             m.ai.look.cooldown -= 1;
             let w = m.ai.look.wanted;
-            m.yaw = -((w[0] - m.pos[0]).atan2(w[2] - m.pos[2]) as f32) * (180.0 / std::f32::consts::PI);
+            m.yaw = -(super::super::atan2(w[0] - m.pos[0], w[2] - m.pos[2]) as f32) * (180.0 / std::f32::consts::PI);
             (m.body_yaw, m.head_yaw) = (m.yaw, m.yaw);
         } else {
             face_movement_direction(m, cx);

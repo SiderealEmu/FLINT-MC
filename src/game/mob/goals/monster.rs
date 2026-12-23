@@ -30,6 +30,7 @@ pub fn bow_power(ticks: i32) -> f32 {
 
 /// `RangedBowAttackGoal`: walk into range of the target, strafe around it once it has been
 /// seen for a second, and loose an arrow after drawing the bow for a second.
+#[derive(Clone)]
 pub struct RangedBowAttack {
     speed: f64,
     /// `attackIntervalMin` (set by `reassessWeaponGoal` from the difficulty).
@@ -143,6 +144,7 @@ fn ground_nav(m: &Mob) -> bool {
 }
 
 /// `RestrictSunGoal`: in daylight, without a helmet, plan paths that stay out of the sun.
+#[derive(Clone)]
 pub struct RestrictSun;
 
 impl Goal for RestrictSun {
@@ -163,6 +165,7 @@ impl Goal for RestrictSun {
 }
 
 /// `FleeSunGoal`: a burning mob under the open sky runs for a dark spot within 10 blocks.
+#[derive(Clone)]
 pub struct FleeSun {
     speed: f64,
     wanted: [f64; 3],
@@ -217,6 +220,7 @@ impl Goal for FleeSun {
 /// been seen for 5 ticks) and attack every interval, sooner the closer it is. Drowned throw
 /// tridents with it (`only_if` holding one, `use_item` raising it), frostbites ice balls
 /// (`frostbite.rs` wraps it).
+#[derive(Clone)]
 pub struct RangedAttack {
     speed: f64,
     /// The interval next to the target and at the radius, by difficulty.
@@ -234,6 +238,7 @@ pub struct RangedAttack {
 }
 
 /// The shortest and the longest ranged attack interval of a mob, in ticks.
+#[derive(Clone)]
 pub enum Intervals {
     Fixed(i32, i32),
     By(fn(Difficulty) -> (i32, i32)),
@@ -340,6 +345,7 @@ enum Crossbow {
 /// `RangedCrossbowAttackGoal` (pillagers): close in until the target has been in sight for
 /// a quarter second and is within `radius`, load the crossbow (a second and a quarter,
 /// walking at half speed meanwhile), wait one to two seconds and shoot once it is in sight.
+#[derive(Clone)]
 pub struct RangedCrossbowAttack {
     state: Crossbow,
     speed: f64,

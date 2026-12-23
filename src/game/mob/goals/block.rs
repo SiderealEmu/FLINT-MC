@@ -10,6 +10,7 @@ use crate::goal_any;
 
 /// The shared part of vanilla's `MoveToBlockGoal`. The goals that use it call its
 /// methods with their own target test.
+#[derive(Clone)]
 pub struct MoveToBlock {
     pub speed: f64,
     pub range: i32,
@@ -149,7 +150,7 @@ fn cat_sit_target(_m: &Mob, cx: &Cx, p: [i32; 3]) -> bool {
         return false;
     }
     match r.block_of(state).name {
-        "chest" => !cx.scene.open.contains(&p),
+        "chest" => !cx.scene.open().contains(&p),
         "furnace" => r.prop(state, "lit") == Some("true"),
         _ if BEDS.has(block) => r.prop(state, "part").is_none_or(|v| v != "head"),
         _ => true,
@@ -162,6 +163,7 @@ fn cat_lie_target(_m: &Mob, cx: &Cx, p: [i32; 3]) -> bool {
 }
 
 /// `CatSitOnBlockGoal`: a tamed cat goes to sit on a chest, a lit furnace or a bed.
+#[derive(Clone)]
 pub struct CatSitOnBlock {
     pub base: MoveToBlock,
 }
@@ -204,6 +206,7 @@ impl Goal for CatSitOnBlock {
 }
 
 /// `CatLieOnBlockGoal`: a tamed cat lies down on a bed nearby.
+#[derive(Clone)]
 pub struct CatLieOnBlock {
     pub base: MoveToBlock,
     lying: u8,

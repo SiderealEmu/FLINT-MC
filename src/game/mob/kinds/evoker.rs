@@ -1,6 +1,7 @@
 //! Evokers (vanilla `Evoker`): spellcasting illagers that keep away from players, call up
 //! rows or rings of fangs, summon vexes and turn blue sheep red.
 
+use crate::game::mob::scene::Kinds;
 use super::super::fangs;
 use super::super::goals::Targeting;
 use super::super::goals::basic::{Float, LookAtPlayer, LookTarget, RandomStroll};
@@ -45,7 +46,7 @@ fn iron_golem(_: &Mob, _: &Cx, e: &Ent) -> bool {
 pub fn wants_vexes(m: &mut Mob, cx: &Cx) -> bool {
     let area = m.bb().inflate(16.0, 16.0, 16.0);
     let cond = Targeting::non_combat().range(16.0).ignore_line_of_sight().ignore_invisibility();
-    let near: Vec<Ent> = cx.scene.near(&area).filter(|e| e.ty == ty::VEX && e.bb.intersects(&area)).cloned().collect();
+    let near: Vec<Ent> = cx.scene.near_of(&area, Kinds::One(ty::VEX)).filter(|e| e.ty == ty::VEX && e.bb.intersects(&area)).cloned().collect();
     let vexes = near.iter().filter(|e| cond.test(m, cx, e)).count() as i32;
     m.rng.int(8) + 1 > vexes
 }
@@ -58,7 +59,7 @@ pub fn find_wololo_target(m: &mut Mob, cx: &Cx) -> bool {
     }
     let area = m.bb().inflate(16.0, 4.0, 16.0);
     let cond = Targeting::non_combat().range(16.0);
-    let mut sheep: Vec<Ent> = cx.scene.near(&area).filter(|e| e.ty == ty::SHEEP && e.has(Ent::BLUE_WOOL) && e.bb.intersects(&area)).cloned().collect();
+    let mut sheep: Vec<Ent> = cx.scene.near_of(&area, Kinds::One(ty::SHEEP)).filter(|e| e.ty == ty::SHEEP && e.has(Ent::BLUE_WOOL) && e.bb.intersects(&area)).cloned().collect();
     sheep.sort_by_key(|e| e.id);
     sheep.retain(|e| cond.test(m, cx, e));
     if sheep.is_empty() {
@@ -84,7 +85,7 @@ pub fn cast_fangs(m: &mut Mob, cx: &mut Cx) {
     let Some(t) = m.target.and_then(|id| cx.scene.get(id)).cloned() else { return };
     let min_y = t.pos[1].min(m.pos[1]);
     let max_y = t.pos[1].max(m.pos[1]) + 1.0;
-    let angle = ((t.pos[2] - m.pos[2]).atan2(t.pos[0] - m.pos[0])) as f32;
+    let angle = super::super::atan2(t.pos[2] - m.pos[2], t.pos[0] - m.pos[0]) as f32;
     let (cos, sin) = (|a: f32| super::super::cos(a) as f64, |a: f32| super::super::sin(a) as f64);
     if m.dist_sqr(t.pos) < 9.0 {
         for i in 0..5 {
@@ -161,8 +162,8 @@ impl Behavior for Evoker {
         let float = Float::new(m);
         m.ai.goals.add(0, float);
         m.ai.goals.add(1, CastingSpell);
-        m.ai.goals.add(2, AvoidEntity::new(player, 8.0, 0.6, 1.0));
-        m.ai.goals.add(3, AvoidEntity::new(creaking, 8.0, 0.6, 1.0));
+        m.ai.goals.add(2, AvoidEntity::new(player, 8.0, 0.6, 1.0).only(Kinds::One(ty::PLAYER)));
+        m.ai.goals.add(3, AvoidEntity::new(creaking, 8.0, 0.6, 1.0).only(Kinds::One(ty::CREAKING)));
         m.ai.goals.add(4, UseSpell::new(Spell::SummonVex));
         m.ai.goals.add(5, UseSpell::new(Spell::Fangs));
         m.ai.goals.add(6, UseSpell::new(Spell::Wololo));
@@ -173,10 +174,10 @@ impl Behavior for Evoker {
         let mut players = NearestAttackableTarget::players(true);
         players.base.unseen_memory = 300;
         m.ai.targets.add(2, players);
-        let mut villagers = NearestAttackableTarget::of(villager, false);
+        let mut villagers = NearestAttackableTarget::of(villager, false).only(Kinds::Is(base::ABSTRACTVILLAGER));
         villagers.base.unseen_memory = 300;
         m.ai.targets.add(3, villagers);
-        m.ai.targets.add(3, NearestAttackableTarget::of(iron_golem, false));
+        m.ai.targets.add(3, NearestAttackableTarget::of(iron_golem, false).only(Kinds::One(ty::IRON_GOLEM)));
     }
     fn finalize_spawn(&self, m: &mut Mob, cx: &mut Cx, group: &mut Group) {
         raider::finalize(m, m.spawn_reason);

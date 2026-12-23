@@ -238,6 +238,8 @@ struct Conn {
     sock: Option<Arc<UdpSocket>>,
     link: Link,
     cfg: Arc<Config>,
+    /// The server's view distance as it is now.
+    server_view: i32,
     game: GameHandle,
     shared: Arc<Shared>,
     stage: Stage,
@@ -266,6 +268,8 @@ struct Conn {
     /// The chunks of `loaded` that were sent as seen from afar (surface chunks, mostly): the
     /// real chunk follows when the player comes near.
     far_sent: HashSet<ChunkPos>,
+    /// The blocks the client is shown in place of the real ones.
+    mirages: crate::game::mirage::Mirages,
     /// Tells the world which chunks are wanted here (the generator drops the rest).
     viewer: crate::world::view::Viewer,
     /// Generated chunks as they become ready (None in superflat worlds).
@@ -517,12 +521,22 @@ fn is_pack(asked: &str, p: &BedrockPack) -> bool {
     asked.split('_').next().is_some_and(|u| u.eq_ignore_ascii_case(&p.id.to_string()))
 }
 
+/// The stick as the player holds it, whatever the client makes of it: the last thing in an
+/// input, after the vehicle it moves, the stick once more and where the camera looks.
+fn raw_stick(r: &mut Reader) -> DResult<[f32; 2]> {
+    if r.bool()? {
+        r.zz64()?;
+    }
+    r.skip(5 * 4)?;
+    Ok([r.f32_le()?, r.f32_le()?])
+}
+
 impl Conn {
     fn new(sock: Option<Arc<UdpSocket>>, link: Link, cfg: Arc<Config>, game: GameHandle, shared: Arc<Shared>, cleanup: Cleanup) -> Conn {
         let level = cfg.compression_level;
         let gamemode = cfg.gamemode_id();
         let radius = cfg.view_distance as i32;
-        let chunks_rx = game.world.chunks_ready();
+        let chunks_rx = Some(game.world.chunks_ready());
         let world = game.world.clone();
         let tune = tune::Tune::new(&cfg, link.peer().ip());
         let sword_place = cfg.looks.read(&cfg.combat).map_or(SwordPlace::Auto, |l| l.1);
@@ -530,6 +544,7 @@ impl Conn {
             sock,
             link,
             cfg,
+            server_view: radius,
             game,
             shared,
             stage: Stage::NetworkSettings,
@@ -552,6 +567,7 @@ impl Conn {
             center: None,
             loaded: Default::default(),
             far_sent: HashSet::new(),
+            mirages: Default::default(),
             viewer: Default::default(),
             chunks_rx,
             dim: Dim::Overworld,
@@ -1440,7 +1456,7 @@ impl Conn {
         self.sign_skin();
         self.pos = join.spawn;
         self.dim = join.dim;
-        self.chunks_rx = join.world.chunks_ready();
+        self.chunks_rx = Some(join.world.chunks_ready());
         self.world = join.world.clone();
         self.events = Some(rx);
         self.tell_look();
@@ -2621,6 +2637,8 @@ impl Conn {
         }
         // The vehicle the client moves itself: its rotation (pitch, yaw), then its id.
         let rot = if r.bool()? { Some((r.f32_le()?, r.f32_le()?)) } else { None };
+        // One who is held still walks nowhere, but the stick is as they hold it.
+        let stick = if self.flight.still { raw_stick(r).unwrap_or(stick) } else { stick };
         if self.stage == Stage::Playing {
             // Touch screens: tap to interact (0), a joystick and a crosshair (1), or the classic
             // controls (2), which row with two paddle buttons.
@@ -2642,6 +2660,7 @@ impl Conn {
         if !self.loaded.contains(&ChunkPos::of_block(x, z)) {
             return;
         }
+        let state = self.mirages.shown([x, y, z], state);
         self.update_block(x, y, z, state, layer);
         if let Some(a) = crate::world::encode::bedrock_block_actor(x, y, z, state, None) {
             self.send(BLOCK_ACTOR_DATA, |b| {
@@ -2725,9 +2744,10 @@ impl Conn {
         }
         self.dim = c.dim;
         self.world = c.world.clone();
-        self.chunks_rx = c.world.chunks_ready();
+        self.chunks_rx = Some(c.world.chunks_ready());
         self.loaded.clear();
         self.far_sent.clear();
+        self.mirages.clear();
         self.border_forget();
         self.radius_for_world();
         self.center = None;
@@ -2926,8 +2946,21 @@ impl Conn {
             self.send_sealed(out);
             let sent: Vec<ChunkPos> = group.iter().map(|(p, _, _)| *p).collect();
             self.border_chunks_sent(&sent);
+            for p in &sent {
+                self.show_mirages(*p, &self.mirages.of_chunk(*p));
+            }
             self.decor_in_chunks(&sent);
             self.entities_in_chunks(&sent);
+        }
+    }
+
+    /// Show the client blocks that are not there, in a chunk it has as it really is.
+    fn show_mirages(&mut self, chunk: ChunkPos, list: &[([i32; 3], u16)]) {
+        if !self.loaded.contains(&chunk) || self.far_sent.contains(&chunk) {
+            return;
+        }
+        for &([x, y, z], state) in list {
+            self.block_changed([x, y, z], state, true);
         }
     }
 
@@ -2951,6 +2984,7 @@ impl Conn {
         match ev {
             Event::Message { text, overlay } => self.message_event(text, *overlay),
             Event::ChatLine(line) => self.message_event(&line.text(), false),
+            Event::Distances { view, .. } => self.new_view_distance(*view),
             Event::Commands { level, tree } => self.commands_event(*level, tree.as_deref()),
             Event::Kick(reason) => self.kick_event(reason),
             // A data pack reload changed the recipes: the new table replaces the old one (the
@@ -2997,7 +3031,21 @@ impl Conn {
                     self.block_changed(s.pos(at), state, layer);
                 }
             }
-            Event::BlockEntityData { x, y, z, state, data, .. } => {
+            Event::Mirages(list) => {
+                for &(pos, state) in list.iter() {
+                    self.mirages.set(pos, state);
+                    let chunk = ChunkPos::of_block(pos[0], pos[2]);
+                    if let Some(state) = state {
+                        self.show_mirages(chunk, &[(pos, state)]);
+                    } else if !self.world.is_loaded(chunk) && self.loaded.remove(&chunk) {
+                        // The game does not have the real one at hand: the client gets the whole
+                        // chunk again when it is there.
+                        self.center = None;
+                        self.update_chunks();
+                    }
+                }
+            }
+            Event::BlockEntityData { x, y, z, state, data, .. } if self.mirages.at([*x, *y, *z]).is_none() => {
                 if self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
                     if let Some(mut a) = crate::world::encode::bedrock_block_actor(*x, *y, *z, *state, Some(data)) {
                         if self.exports.contains(&[*x, *y, *z]) && a.str("id") == Some("StructureBlock") {
@@ -3322,10 +3370,7 @@ impl Conn {
             }
             Event::Velocity(v) => self.velocity_event(self.id, *v),
             Event::GameMode(gm) => self.game_mode_event(*gm),
-            Event::Flight(f) => {
-                self.flight = *f;
-                self.send_abilities();
-            }
+            Event::Flight(f) => self.flight_event(*f),
             Event::ListName(p) => self.rename_listed(p),
             // Bedrock sorts its player list itself.
             Event::ListOrder { .. } => {}
@@ -3402,6 +3447,8 @@ impl Conn {
             Event::MountEffect { .. } => {} // for Java
             Event::Explosion { center, radius: _, blocks: _, small, blast } => self.explosion(*center, *small, *blast),
             Event::Impulse(v) => self.velocity_event(self.id, *v),
+            Event::Together(list) => list.iter().for_each(|e| self.event(e)),
+            Event::Stamp(_) | Event::ShoveNobody(_) => {} // Java only
             Event::MountImpulse { id, push: _, vel } => self.velocity_event(*id, *vel),
             Event::GameEvent { event, value: _ } => self.game_event(*event),
             Event::Cooldown { group, ticks } => {

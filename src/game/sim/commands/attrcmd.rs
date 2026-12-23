@@ -6,21 +6,21 @@ use crate::game::mob::types_gen::attr::INFO;
 use crate::game::mob::MobType;
 
 /// What one attribute looks like on an entity: value, base, modifiers.
-struct View {
+pub(super) struct View {
     value: f64,
     base: f64,
-    mods: Vec<Modifier>,
+    pub mods: Vec<Modifier>,
 }
 
 /// The attribute with a name, with or without `minecraft:` in front.
-fn attr_named(name: &str) -> Option<u8> {
+pub(super) fn attr_named(name: &str) -> Option<u8> {
     let short = crate::command::reader::short_id(name);
     INFO.iter().position(|i| i.0 == short).map(|i| i as u8)
 }
 
 impl Sim {
     /// The attribute on a living entity: Err(no attribute) or Err(not living).
-    fn attr_view(&self, id: i32, a: u8) -> Result<Option<View>, ()> {
+    pub(super) fn attr_view(&self, id: i32, a: u8) -> Result<Option<View>, ()> {
         if let Some(p) = self.players.get(&id) {
             if !attribute::player_has(a) {
                 return Ok(None);

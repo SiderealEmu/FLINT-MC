@@ -215,7 +215,7 @@ impl MobUpdate {
 }
 
 /// What a mob's viewers were last told (vanilla `ServerEntity` state).
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub struct Tracker {
     pub base: [f64; 3],
     pub yaw: u8,
@@ -247,6 +247,11 @@ pub struct Tracker {
     /// Boats and minecarts: where it was the last time (`vehicle::bedrock_extras`).
     pub last: [f64; 3],
 }
+
+crate::clone_fields!(Tracker {
+    base, yaw, pitch, head, vel, ticks, teleport_delay, was_on_ground, was_riding, precise, passengers, force, sync_velocity, started, events,
+    equipment, leash, steered, last,
+});
 
 impl Tracker {
     /// Begin tracking at the mob's current state (the `ServerEntity` constructor).

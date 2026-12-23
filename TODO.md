@@ -19,8 +19,8 @@ Last updated: 22 December 2026.
   [Blocks and items](#blocks-and-items))
 - [x] **8. The Nether and the End:** portals, end gateways, beds, respawn anchors, the
   ender dragon fight
-- [ ] **9. Commands:** every vanilla command exists; the gaps under
-  [Commands and data packs](#commands-and-data-packs) remain
+- [x] **9. Commands:** every vanilla command, compared with vanilla by random input;
+  see [Commands and data packs](#commands-and-data-packs)
 - [x] **10. Both editions together:** Java and Bedrock players see each other, build and chat
 
 ## Mobs
@@ -131,7 +131,7 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   spawns mobs as a spawner block does), detector rails noticing them, dispensers placing
   minecarts, hoppers reaching into chest boats and chest minecarts
 - [x] Minecarts: the experimental minecart improvements (the `minecart_improvements` feature
-  flag), for worlds made with it
+  flag), for worlds made with it, also where pistons push the carts
 - [x] Item frames and glow item frames (including maps on walls) and paintings
 - [x] Armour stands (placing, dressing and stripping by where you click, poses, small, invisible and
   marker stands, breaking, dispensers placing and dressing them)
@@ -243,7 +243,34 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   50 ticks (`tools/parity/block_fuzz.py`): the last 640 piles are the same to the last block
 - [x] Items, orbs, falling blocks, TNT, minecarts, boats, armour stands and arrows thrown into
   such piles, on Flint and on vanilla: they bounce, get stuck, are pushed and swept along the
-  same way. Left is what depends on who has its turn first within a tick
+  same way; and an explosion among them, with mobs of all sizes, does the same to each
+- [x] Dispensers and droppers: any item that does something of its own shot at any block in any
+  state, on Flint and on vanilla (`tools/parity/dispense_fuzz.py`): the last 12,000 are the same
+- [x] A player's right clicks: any item on any block in any state, from any side and direction,
+  sneaking or not, up to three in a row, and any block broken with any tool, on Flint and on
+  vanilla (`tools/parity/use_fuzz.py`): of about 14,000 only throws of dice still differ
+- [x] What the one who clicks and a player beside them see and hear of such clicks, packet by
+  packet, on Flint and on vanilla (`tools/parity/hear_fuzz.py`): doors in water, spawn eggs
+  beside walls, screens over screens, door sounds, what stands on a shulker box that opens
+- [x] Food, drinks, bows, horns, spyglasses, buckets and made up items used in the air by hungry,
+  wounded or enchanted players and followed tick by tick (`tools/parity/hold_fuzz.py`): clicks
+  in the middle of a meal, when bites are heard, bows called off, bundles, snowballs that
+  burst at once
+- [x] Anvils, grindstones and smithing tables with thousands of random items, results and costs,
+  on Flint and on vanilla (`tools/parity/forge_fuzz.py`): no difference
+- [x] Enchanting tables with random seeds, bookshelves and items: offers, hints and results like
+  vanilla's (`tools/parity/enchant_fuzz.py`)
+- [x] A player who watched thousands of blocks, mobs and things change knows the same as one who
+  joins afterwards, on Bedrock (`bedrock_diff watch`) and on Java (`tools/parity/watch.py`)
+- [x] What a Bedrock player may ask to move in a screen: cursed armour and locked slots of a
+  plugin's menu stay however they are asked for, and random requests neither make nor lose items
+- [x] What counts in the statistics after thousands of random clicks, uses and broken blocks, on
+  Flint and on vanilla (`tools/parity/stats_diff.py`): things put up on walls, whatever is
+  shift-clicked out of a crafting, furnace or trading result, spears lowered without a blow,
+  and advancements for items that are in a bag for less than a tick
+- [x] What rolls dice, by numbers: crops, trees, vines, copper, ice, dripstone, coral, bone meal,
+  rain and snow in 118 scenes, each a few hundred times over on Flint and on vanilla
+  (`tools/parity/growth_stats.py`): everything grows, spreads, melts and weathers as often
 - [x] What sculk hears: every game event of the same session on Flint and on vanilla, from
   pistons, tripwires and dispensers to eating, armour, fishing rods, boats and `/kill`
 - [x] Every vanilla block and item tried on Flint and on vanilla side by side, about 40,000
@@ -274,7 +301,9 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   spectral arrows, the world border's wall, the sounds of a blow. Not yet seen in a real game
 - [ ] The rest of Java's look on Bedrock: particles Bedrock lacks (`/particle`), an illusioner's
   copies
-- [ ] Bedrock's look for Java players under Bedrock's rules
+- [x] Bedrock's look for Java players under Bedrock's rules: tooltips, water, buttons, sliders, text
+  fields, the experience bar
+- [ ] Tooltips with Java's numbers for Bedrock players under Java's rules
 - [x] Knockback starts from the speed vanilla's server keeps for a player (jumping, falling, on a
   ladder, in water), and whatever hurts a player pushes them or stops them short as in vanilla
   (mobs, thorns, potions, falling blocks, fire, poison, `/damage`)
@@ -329,6 +358,10 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Item modifiers for data packs and `/item modify`: all 42 kinds, slot sources, and conditions and numbers in vanilla's formats
 - [x] Environment attributes: loot conditions and numbers that ask for them, data packs' own world clocks and timelines, and what dimension types and biomes say of them (beds, lava, piglins, raids, spawns, darkness...)
 - [x] Tests of players' statistics, keys pressed and what they look at in loot conditions
+- [x] The vanilla data pack can be switched off while the server runs (`/datapack disable
+  vanilla`), and a pack that breaks a tag which vanilla's files or items need is refused as a whole
+- [x] Dragon fights in every dimension whose type has one, each with its own state
+- [x] View and simulation distance set over the management server reach the players who are online
 - [x] Loot tables of data packs may ask for all that vanilla's may wherever they are rolled: blocks
   and their block entities, explosions, killed, shorn and generous mobs, bartering, chests, fishing,
   vaults, spawners' equipment, trades and advancements
@@ -336,6 +369,9 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Vanilla's `minecart_improvements` and `trade_rebalance` experiments for new worlds
 - [x] Vanilla's third experiment for new worlds, `redstone_experiments`
 - [x] NoGravity for falling blocks, primed TNT, items and experience orbs
+- [x] Commands compared with vanilla by random input: about 16,000 random commands and 12,000
+  half-typed ones for tab completion (`tools/parity/command_fuzz.py`), with the same answers,
+  mistakes and effects on the world, players and scores
 - [x] Command blocks (impulse, chain and repeating) with their editor on Java and Bedrock,
   and the game rules command_blocks_work, command_block_output, block_drops and
   respawn_radius (new players scatter around the world spawn)
@@ -364,8 +400,9 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Signed chat (enforce-secure-profile): players' chat keys, message signatures and the
   messages each player had seen are checked and passed on as vanilla does, for chat and for
   /msg, /me, /say and /teammsg. Compared with vanilla in about 65 situations
-- [ ] server.properties settings Flint still lacks: text-filtering-config (it needs an
-  outside filter service). Done:
+- [x] server.properties settings: text-filtering-config (the chat filter service, both
+  versions: chat, messages in commands, signs and books, compared with vanilla in about 50
+  situations against a stand-in for the service),
   enforce-secure-profile, generator-settings (layers, biome and structure overrides of a new superflat world, with
   vanilla's error lines and half-read settings), the management server (vanilla's JSON-RPC API over
   WebSocket with every method and notification, TLS from a PKCS12 keystore made by keytool or
@@ -528,10 +565,18 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Fences, walls and panes of a plugin's own, which join what is beside them as vanilla's do, on
   both editions (API 0.54; Java has room for 16 fences and walls and four panes with a look of
   their own). Tested with scripted clients.
+- [x] Moving structures one can stand on, ride and bump into: lifts, ships, trains (API 0.55).
+  Tried in the official Java game; on Bedrock with scripted clients only.
 - [ ] Formulas (Molang) in such mobs' animations, and what they hold and wear
-- [ ] Moving structures one can stand on, ride and bump into
+- [ ] Mobs that find their way on moving structures, and arrows that hit them
 - [ ] Plugin entities that hoppers can feed, fluids of a plugin's own
-- [ ] More shapes for plugin blocks (buttons, pressure plates, rails, torches, beds)
+- [x] What lies flat, of a plugin's own: rugs and other sheets, pressure plates and rails that work as
+  vanilla's do, on both editions, and an event for whoever steps on a pressure plate (API 0.57; Java
+  has room for 76 looks of them). Tested with scripted clients, on Java in the official game too.
+- [ ] More shapes for plugin blocks (buttons, torches, beds)
+- [x] Plugins that break many blocks for a player (a whole tree) so that other plugins are asked
+  about each, mobs from spawners that stay known as such after their chunk was put away, and the
+  boxes of any block (API 0.58). Tested with scripted clients.
 - [x] Plugin items that are food, tools and weapons, or armour: they work like the
   vanilla item they are modelled on, with the plugin's own numbers, on both editions.
   Tested with scripted clients.
@@ -542,12 +587,15 @@ side ([guide](plugin-sdk/README.md)).
   anvil with a material the plugin names, and used on blocks as vanilla's are (an axe strips
   logs, a hoe tills), and enchantments for any item, on both editions (API 0.53). Tested with
   scripted clients.
-- [ ] Shields of a plugin's own
-- [ ] Trims on a plugin's armour
+- [x] Shields of a plugin's own, trims on a plugin's armour, and players who are held still
+  while they work a control, on both editions (API 0.56)
 - [x] An optional Java mod (Fabric, `companion/`) that gives modded Java players plugin
   blocks that dig at their real speed in their own game, with their own sounds and
   light; players without it keep the resource-pack version. Builds against the 26.4.1
-  client and passes the bot that plays it; not yet tried in a real game.
+  client, passes the bot that plays it, and joins from the official game.
+- [x] A look for the whole server: plugins add files of their own to both resource packs (with
+  Vibrant Visuals on Bedrock) and send settings to the companion mod's own shaders (Iris) on
+  Java. Seen in the official Java game; Vibrant Visuals still to be tried on a real Bedrock game.
 - [ ] The companion mod for NeoForge, and plugin blocks with their own shapes for modded
   players
 - [x] Forms a plugin describes once for both editions (a menu of buttons, a yes-or-no
@@ -570,7 +618,11 @@ side ([guide](plugin-sdk/README.md)).
   come in a window)
 - [x] A SQL database of each plugin's own (SQLite built in, with size and time limits) and
   web requests, only to the hosts the server's owner lists per plugin in flint.toml
-- [ ] Network connections for plugins other than web requests (WebSockets, raw TCP)
+- [x] Web sockets for plugins, to the same hosts: a chat linked with another service (API 0.59)
+- [x] Plugins that ask one another and have the answer at once (a shop asks the economy for the
+  coins), clicks at nothing (wands), and what furnaces, campfires, brewing stands and crafters
+  make (API 0.60)
+- [ ] Raw TCP connections for plugins, and ports they listen on
 - [x] What a server's staff needs, per player: flying in any mode and its speed, hiding
   players (also from everyone without a permission), other players' inventories and ender
   chests open for changes, workstations and a trash chest without a block, a time and
@@ -604,6 +656,12 @@ side ([guide](plugin-sdk/README.md)).
   played in many times). Tested with scripted clients.
 - [x] Plugin recipes in Java's recipe book: learned from what goes into them, laid out by a
   click, taught and taken away by plugins. Tested with scripted clients.
+- [x] Plugins built for an older version of the plugin API run on newer servers without being built
+  again, from API 0.51 on, and a test that a change to the API does not leave them behind.
+- [x] Plugins see the whole plugins folder (what is switched off or cannot run, and why) and
+  can switch plugins for an owner from a menu. Tested in unit tests and with scripted clients.
+- [x] Every item and recipe there is, for plugins that look them up (a recipe browser).
+  Tested in unit tests and, through a plugin, with scripted clients of both editions.
 - [x] Permissions beyond operator levels: plugins declare their own, commands may need
   one, the owner sets them per player and group with `/perm` (permissions.json), and each
   player's command list shows what they may use. Tested with scripted clients.
@@ -626,6 +684,8 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Plants of a plugin's own: flowers and crops that stand on the ground they need, grow at
   random ticks in enough light, take bone meal, give something else when ripe, and can be
   part of newly made land. Tested with scripted clients.
+- [x] Blocks and entities that only one player sees, for plugins: previews, words for one
+  player, clicks on what is not there. Tested with scripted clients of both editions.
 - [ ] Plugin plants of two blocks, and ones that grow into trees
 - [ ] SDKs and tested examples for languages other than Rust
 
@@ -640,8 +700,12 @@ for what Flint already does):
 - [ ] Skip repeated work: per-section counts of ticking blocks, incremental heightmaps and light
 - [ ] SIMD noise for world generation
 - [x] Faster encryption: hardware AES, eight Java players side by side, pipelined decryption
-- [ ] Compressed storage for idle chunks and zero-copy region file reads
-- [ ] A game loop that never waits on chunk generation
+- [x] Compressed storage for idle chunks, and region files read and unpacked on all cores, off
+      the connections (reading the NBT in place, without a tree in between, would save at most
+      8% more of what a join on a saved world costs: not worth a second reader)
+- [x] A game loop that never waits on chunk generation (only commands to new land still do)
+- [x] Java players get the same chunks as from vanilla for a view distance: one further than it,
+  with the corners rounded off
 - [x] Device-aware tuning: each player's view distance, chunk pacing, far-away mob
   movement, particles and compression follow their device (Bedrock tells the server what it
   runs on) and how their connection copes (both editions). Tested with scripted clients;
@@ -655,7 +719,9 @@ for what Flint already does):
 - [ ] Benchmark again against vanilla, Paper, Folia and Pumpkin, with the whole game running
 - [x] Live updates: a new Flint version takes over a running server while Java and Bedrock
   players stay connected ([how it works](docs/live-updates.md))
+- [x] Multi-core ticking, first part: mobs think on every core, with the same results as on one
+  (`multi_core_ticking` in flint.toml turns it off)
 - [ ] The [future additions](README.md#future-additions) in the README, in that order:
-  multi-core ticking, elastic scaling, backups and rollbacks, anti-cheat, replays and
+  the rest of multi-core ticking, elastic scaling, backups and rollbacks, anti-cheat, replays and
   spectating, a tiny footprint, and automatic TPS-target scaling (Flint adjusts its own
   settings to hold a chosen tick rate; after the raw speed work)

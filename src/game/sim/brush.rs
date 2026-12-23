@@ -73,7 +73,7 @@ fn brushable(state: u16) -> Option<(&'static str, &'static str)> {
     }
 }
 
-/// Whether a segment passes through a box.
+/// Whether a segment enters a box (`AABB.clip`: from inside it does not).
 fn crosses(b: &Aabb, from: [f64; 3], to: [f64; 3]) -> bool {
     let (mut t0, mut t1) = (0.0f64, 1.0f64);
     for a in 0..3 {
@@ -91,7 +91,7 @@ fn crosses(b: &Aabb, from: [f64; 3], to: [f64; 3]) -> bool {
             return false;
         }
     }
-    true
+    t0 > 0.0
 }
 
 impl Sim {
@@ -107,9 +107,7 @@ impl Sim {
         // `ItemStack.useOn`: the click counts as a use of the item whatever comes of it.
         self.award_item_stat(id, crate::game::stats::USED, item, 1);
         if self.brush_target(id).is_some() {
-            let Some(p) = self.players.get_mut(&id) else { return };
-            p.using = Some(Using { hand, start: self.tick, item });
-            self.broadcast(Event::Using { id, hand: Some(hand) });
+            self.start_using(id, hand);
         }
     }
 

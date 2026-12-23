@@ -108,6 +108,7 @@ fn owner<'a>(m: &mut Mob, cx: &'a Cx) -> Option<&'a super::super::scene::Ent> {
 
 /// `VexChargeAttackGoal`: every so often, a dash at the target's eyes; a hit when the boxes
 /// meet.
+#[derive(Clone)]
 struct ChargeAttack;
 
 impl Goal for ChargeAttack {
@@ -152,6 +153,7 @@ impl Goal for ChargeAttack {
 
 /// `VexRandomMoveGoal`: off to an empty block within 7 blocks (5 up or down) of its bound
 /// spot, at a quarter speed.
+#[derive(Clone)]
 struct RandomMove;
 
 impl Goal for RandomMove {
@@ -183,6 +185,7 @@ impl Goal for RandomMove {
 }
 
 /// `VexCopyOwnerTargetGoal`: whatever its owner attacks.
+#[derive(Clone)]
 struct CopyOwnerTarget {
     base: TargetBase,
 }
@@ -288,7 +291,7 @@ impl Behavior for Vex {
             None => (m.vel[0], m.vel[2]),
             Some(t) => (t.pos[0] - m.pos[0], t.pos[2] - m.pos[2]),
         };
-        m.yaw = -(dx.atan2(dz) as f32) * (180.0 / std::f32::consts::PI);
+        m.yaw = -(super::super::atan2(dx, dz) as f32) * (180.0 / std::f32::consts::PI);
         m.body_yaw = m.yaw;
     }
     fn ai_step(&self, m: &mut Mob, cx: &mut Cx) {

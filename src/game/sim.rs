@@ -22,6 +22,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Duration;
 
 pub mod arm;
+mod ahead;
 mod beacon;
 mod hives;
 mod bonemeal;
@@ -43,6 +44,9 @@ mod composter;
 mod flower_pot;
 mod jukebox;
 mod lectern;
+mod land;
+#[cfg(test)]
+mod land_tests;
 mod interact;
 pub(super) mod equip;
 mod mace;
@@ -105,7 +109,11 @@ mod plugin_door_tests;
 #[cfg(test)]
 mod plugin_fence_tests;
 #[cfg(test)]
+mod plugin_flat_tests;
+#[cfg(test)]
 mod plugin_tool_tests;
+#[cfg(test)]
+mod plugin_shield_tests;
 #[cfg(test)]
 mod plugin_host_tests;
 #[cfg(test)]
@@ -123,6 +131,7 @@ mod plugin_player_tests;
 #[cfg(test)]
 mod plugin_screen_tests;
 mod signs;
+mod textfilter;
 #[cfg(test)]
 mod signs_tests;
 mod environment;
@@ -241,6 +250,9 @@ mod growth_tests;
 mod plugin_care;
 mod plugin_items;
 mod plugin_machines;
+mod plugin_mirages;
+#[cfg(test)]
+mod plugin_mirage_tests;
 mod plugin_names;
 mod plugin_news;
 mod plugin_perms;
@@ -248,13 +260,18 @@ mod plugin_plants;
 #[cfg(test)]
 mod plugin_mob_tests;
 #[cfg(test)]
+mod place_tests;
+#[cfg(test)]
 mod plugin_shape_tests;
 mod plugin_players;
 pub(in crate::game) use plugin_players::OwnTime;
 mod plugin_structures;
 mod structure_clicks;
+mod structure_solids;
 #[cfg(test)]
 mod structure_click_tests;
+#[cfg(test)]
+mod structure_solid_tests;
 mod structure_contents;
 mod plugin_worlds;
 mod plugin_scores;
@@ -264,6 +281,7 @@ mod debug_views;
 #[cfg(test)]
 mod debug_views_tests;
 mod plugins;
+pub(crate) use plugins::api_stack;
 mod rails;
 mod shoulders;
 mod shoves;
@@ -463,6 +481,12 @@ mod loot_place_tests;
 #[cfg(test)]
 mod tag_tests;
 #[cfg(test)]
+mod admin_tests;
+#[cfg(test)]
+mod suggest_tests;
+#[cfg(test)]
+mod textfilter_tests;
+#[cfg(test)]
 mod trigger_tests;
 #[cfg(test)]
 mod gateway_tests;
@@ -506,6 +530,8 @@ pub struct Settings {
     pub first_entity_id: i32,
     /// The experiments the world was made with (level.dat `enabled_features`).
     pub features: super::features::Features,
+    /// The chat filter service, if there is one.
+    pub text_filter: Option<Arc<crate::textfilter::TextFilter>>,
 }
 
 pub use commands::CmdSettings;
@@ -518,7 +544,7 @@ pub use commands::structblock::{JigsawRequest, SbRequest, bedrock_actor as bedro
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { max_players: 100, view_distance: 10, simulation_distance: 10, gamemode: 0, difficulty: 1, pvp: true, keep_inventory: false, natural_regeneration: true, fall_damage: true, show_death_messages: true, combat: super::combat::Rules::java(), cmd: CmdSettings::default(), plugins: crate::plugin::Settings::default(), first_entity_id: 0, features: super::features::Features::VANILLA }
+        Settings { max_players: 100, view_distance: 10, simulation_distance: 10, gamemode: 0, difficulty: 1, pvp: true, keep_inventory: false, natural_regeneration: true, fall_damage: true, show_death_messages: true, combat: super::combat::Rules::java(), cmd: CmdSettings::default(), plugins: crate::plugin::Settings::default(), first_entity_id: 0, features: super::features::Features::VANILLA, text_filter: None }
     }
 }
 
@@ -687,6 +713,8 @@ struct Sim {
     levels: Vec<Option<Box<levels::Level>>>,
     entities: moblist::LightList,
     next_id: i32,
+    /// How often players came to a level anew, keeping their id (`Place`).
+    arrivals: u32,
     tick: u64,
     /// The players have yet to have their own turns in this tick.
     turns_due: bool,
@@ -731,18 +759,22 @@ struct Sim {
     item_cooldowns: HashMap<(i32, std::borrow::Cow<'static, str>), u64>,
     /// End gateway block entities in use (gateway.rs).
     gateways: gateway::Gateways,
-    /// The End's dragon fight, loaded the first time the End ticks (dragon_fight.rs).
+    /// The active level's dragon fight, loaded the first time the End (or another dimension
+    /// that has one) ticks (dragon_fight.rs).
     fight: Option<Box<dragon_fight::Fight>>,
     /// Signs being edited and other state of the block interactions (interact.rs).
     bx: interact::State,
+    /// What waits for the chat filter.
+    held: textfilter::Held,
     /// What operators' clients asked to be told of the server's insides (debug_views.rs).
     debug: debug_views::DebugViews,
     /// Players are being taken out for a live update, not leaving.
     parking: bool,
+    /// Those who wait for land that is not there yet (land.rs).
+    land: land::Waiting,
 }
 
 pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worlds>, online: Arc<AtomicUsize>, settings: Settings, control: Arc<Control>) {
-    let (view, sim_distance) = (settings.view_distance, settings.simulation_distance);
     let plugins = settings.plugins.clone();
     let mut sim = Sim::with_worlds(worlds.clone(), online, settings);
     sim.cmd.control = control;
@@ -784,7 +816,7 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
                 // Plugin timers keep running while nobody is online (the game itself waits).
                 // With nobody online the game runs for pause_when_empty_seconds, then only plugin
                 // timers and profilers keep the loop going.
-                _ = tick.tick(), if !period.1 && (!sim.players.nobody() || sim.plugins.timers || sim.cmd.prof.active() || sim.awake_while_empty()) => {
+                _ = tick.tick(), if !period.1 && (!sim.players.nobody() || sim.plugins.timers || sim.cmd.prof.active() || sim.awake_while_empty() || sim.land.at_the_door()) => {
                     due = Some((rx.len(), false));
                     continue;
                 }
@@ -803,6 +835,7 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
                         break;
                     }
                     Some(ToGame::Freeze { reply }) => {
+                        sim.land.send_away("The server is updating. Please join again in a moment.");
                         let _ = reply.send(sim.freeze());
                         // Everything is on disk and nobody is in the game. Nothing may
                         // change until the next process took over or failed to.
@@ -835,6 +868,8 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
                         sim.start_plugins(&plugins);
                     }
                     Some(msg) => {
+                        // (Whoever needs land that is not there yet waits for it, alone.)
+                        let Some(msg) = sim.hold_back(msg) else { continue };
                         sim.cmd.control.begin();
                         // The answer to a player goes out at once, and so does a blow to who is
                         // hit. What the others see of it comes with the tick, except what is
@@ -857,15 +892,7 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
             }
             Turn::Keep => {
                 sim.cmd.control.begin();
-                for p in sim.players.all() {
-                    let c = ChunkPos::of_block(p.snap.pos.x.floor() as i32, p.snap.pos.z.floor() as i32);
-                    if let Some(w) = worlds.opened(p.snap.dim) {
-                        // What the player is shown (their own tuned view distance once
-                        // their connection has said it) and what runs around them.
-                        let shown = if p.chunk_radius > 0 { p.chunk_radius.min(view) } else { view };
-                        w.keep_loaded(c, shown.max(sim_distance) + 1);
-                    }
-                }
+                sim.keep_land();
                 // Each dimension's force-loaded chunks.
                 let here = sim.dim();
                 for d in Dim::all() {
@@ -878,6 +905,7 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
             }
             Turn::Tick { sprint } => {
                 sim.cmd.control.begin();
+                sim.let_through();
                 if sim.count_empty_tick() || sprint { sim.run_tick() } else { sim.idle_tick() }
                 sim.players.ring(None);
             }
@@ -940,7 +968,7 @@ impl Sim {
             }
             settings.gamemode = 3;
         }
-        let mut sim = Sim { rules, sequences, block_answered: None, click: Default::default(), time, world, s: settings, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, tick: 0, turns_due: false, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), debug: Default::default(), parking: false };
+        let mut sim = Sim { rules, sequences, block_answered: None, click: Default::default(), time, world, s: settings, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, arrivals: 0, tick: 0, turns_due: false, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), held: Default::default(), debug: Default::default(), parking: false, land: Default::default() };
         sim.entities.sections.clock = sim.mobs.list.sections.clock.clone();
         sim.next_id = sim.s.first_entity_id.max(1);
         sim.apply_rules();
@@ -1174,7 +1202,7 @@ impl Sim {
             _ => [0; 3],
         };
         let (seed, bookcases) = if kind == MenuKind::Enchanting { (self.xp_seed(id), self.bookcases(block)) } else { (0, 0) };
-        self.close_screen(id, false);
+        self.close_for_next(id);
         let Some(p) = self.players.get_mut(&id) else { return };
         let window = p.next_window();
         p.menu = match kind {
@@ -1210,9 +1238,17 @@ impl Sim {
             return;
         }
         let [x, y, z] = pos;
-        let name = registry().block_of(self.world.get_block(x, y, z)).name;
+        let state = self.world.get_block(x, y, z);
+        let name = registry().block_of(state).name;
         let ty = crate::data::block_entities::of_block(name).unwrap_or("chest");
-        self.containers.insert(pos, BlockInv::load(self.world.block_entity(x, y, z), ty));
+        let be = self.world.block_entity(x, y, z);
+        let new = be.as_ref().is_none_or(|c| c.get("triggered").is_none());
+        let mut c = BlockInv::load(be, ty);
+        // `CrafterBlock.newBlockEntity`: a new one goes by its block.
+        if let (true, Some(super::machine::Machine::Crafter(m))) = (new, &mut c.machine) {
+            m.triggered = kind::get_bool(state, "triggered");
+        }
+        self.containers.insert(pos, c);
     }
 
     /// Fill a container from its loot table, the first time anyone opens it. Returns the
@@ -1440,6 +1476,7 @@ impl Sim {
         if !fx.is_empty() {
             self.screen_fx(id, fx);
         }
+        self.tell_inventory(id);
         for pos in touched {
             self.contents_changed(pos);
         }
@@ -1451,6 +1488,15 @@ impl Sim {
             });
         }
         Some(r)
+    }
+
+    /// What changed in a player's inventory counts at once (`AbstractContainerMenu.broadcastChanges`
+    /// after a click or a command), also when the next one in the same tick undoes it.
+    pub(in crate::game::sim) fn tell_inventory(&mut self, id: i32) {
+        let news = self.players.get_mut(&id).map_or(0, |p| p.inventory_news());
+        if news != 0 {
+            self.adv_inventory_changed(id, news);
+        }
     }
 
     /// A player took a furnace's output: the experience of everything cooked since the last
@@ -1491,6 +1537,14 @@ impl Sim {
         let slots = p.menu.contents(&cont, &p.inv);
         p.menu.seen = source_versions(&self.containers, &self.mobs.list, p);
         p.send(Event::ScreenContent { window: p.menu.window, state_id: p.inv.state_id, slots, cursor: p.inv.cursor.clone() });
+    }
+
+    /// `ServerPlayer.openMenu` closes the screen that is still open first, and tells a Java
+    /// client so. (Bedrock's takes the next screen for a change of this one.)
+    fn close_for_next(&mut self, id: i32) {
+        self.lectern_told_closed(id);
+        let java = self.players.get(&id).is_some_and(|p| p.snap.edition == Edition::Java);
+        self.close_screen(id, java);
     }
 
     /// Close a player's screen; `tell` when the server (not the client) closes it.
@@ -1653,7 +1707,7 @@ impl Sim {
                 let out = self.management(method, param, conn);
                 let _ = reply.send(out);
             }
-            ToGame::Suggest { id, transaction, text } => self.suggest(id, transaction, &text),
+            ToGame::Suggest { id, transaction, text } => self.suggest(id, transaction, text),
             ToGame::FormAnswer { id, form, answer } => self.plugin_form_answer(id, form, answer),
             ToGame::Act { id, act } => self.block_act(id, act),
             ToGame::SetCommandBlock { id, pos, command, mode, track_output, conditional, automatic } => self.set_command_block(id, pos, command, mode, track_output, conditional, automatic),
@@ -1674,6 +1728,8 @@ impl Sim {
                     p.ping = Some(ms);
                 }
             }
+            ToGame::Stamp { id, stamp } => self.saw_tick(id, stamp),
+            ToGame::Stepped { id } => self.tick_over(id),
             ToGame::Sneak { id, sneaking } => {
                 self.plugin_sneak(id, sneaking);
                 if let Some(p) = self.players.get_mut(&id) {
@@ -1746,6 +1802,8 @@ impl Sim {
                 };
                 self.leave_vehicle_on_quit(id);
                 self.leave_pearls_on_quit(id);
+                self.land.forget(id);
+                self.filter_left(id);
                 if let Some(p) = self.players.remove(&id) {
                     self.online.store(self.players.total(), Ordering::Relaxed);
                     if !self.parking {
@@ -1778,13 +1836,13 @@ impl Sim {
                     self.player_chat(id, msg, signed);
                 }
             }
-            ToGame::ChatKey { id, key } => {
+            ToGame::ChatKey { id, key } => self.chat_key(id, key),
+            ToGame::TextFiltering { id, on } => {
                 if let Some(p) = self.players.get_mut(&id) {
-                    p.snap.chat_key = Some(key.clone());
-                    let uuid = p.snap.uuid;
-                    self.broadcast(Event::ChatKey { uuid, key });
+                    p.text_filter = on;
                 }
             }
+            ToGame::Filtered { ticket, masks } => self.filtered(ticket, masks),
             ToGame::Stab { id } => self.spear_jab(id),
             ToGame::Swing { id, reset } => {
                 // A Bedrock spear's jab restarts the recharge itself (spear.rs); its swing at
@@ -1796,15 +1854,19 @@ impl Sim {
                     p.attack_ticker = 0;
                     p.melee.meter_armed = true;
                 }
+                if reset {
+                    self.plugin_swing(id);
+                }
             }
             ToGame::SwingFor { id, source } => self.broadcast(Event::SwingFor { id, source, own: false }),
             ToGame::Dig { id, action, x, y, z, face, seq } => {
-                self.dig_side(id, action, x, y, z, face);
-                if let Some(d) = self.players.get_mut(&id).and_then(|p| p.dig.as_mut()).filter(|_| action == Dig::Start) {
-                    d.face = face;
+                self.plugin_struck(id);
+                if !self.mirage_dug(id, [x, y, z], action) {
+                    self.dig_side(id, action, x, y, z, face);
                 }
                 self.ack(id, seq);
             }
+            ToGame::UseItemOn { id, hand, x, y, z, face, seq, .. } if self.mirage_used(id, hand, [x, y, z], face) => self.ack(id, seq),
             ToGame::UseItemOn { id, hand, x, y, z, face, cursor, sneaking, seq } => {
                 // Vanilla `handleUseItemOn` resends the clicked block and the one beside it
                 // after every click in reach and in the build range, so a client that guessed
@@ -1839,6 +1901,7 @@ impl Sim {
                 self.ack(id, seq);
             }
             ToGame::ReleaseUse { id } => self.stop_using(id),
+            ToGame::CancelUse { id } => self.cease_using(id),
             ToGame::SelectSlot { id, slot } => {
                 if let Some(p) = self.players.get_mut(&id) {
                     let slot = (slot as usize).min(8);
@@ -2066,7 +2129,10 @@ impl Sim {
                         return;
                     }
                     match slot {
-                        Some(i) if (i as usize) < inventory::SIZE && i as usize != inventory::RESULT => p.inv.set(i as usize, item),
+                        Some(i) if (i as usize) < inventory::SIZE && i as usize != inventory::RESULT => {
+                            p.inv.set(i as usize, item);
+                            self.tell_inventory(id);
+                        }
                         Some(_) => {}
                         None => {
                             if !item.is_empty() {
@@ -2078,9 +2144,12 @@ impl Sim {
             }
             ToGame::PickBlock { id, x, y, z, data } => self.pick_block(id, [x, y, z], data),
             ToGame::PickEntity { id, target, data } => self.pick_entity(id, target, data),
-            ToGame::Attack { id, target } if self.grip_clicked(id, target, 0, true) => {}
-            ToGame::Attack { id, target } if self.within_border(target) => self.attack(id, target),
-            ToGame::Attack { .. } => {}
+            ToGame::Attack { id, target } => {
+                self.plugin_struck(id);
+                if !self.grip_clicked(id, target, 0, true) && self.within_border(target) {
+                    self.attack(id, target);
+                }
+            }
             ToGame::InteractEntity { id, target, hand, at } => {
                 self.arm_click(id, hand);
                 if !self.grip_clicked(id, target, hand, false) && self.within_border(target) && self.plugin_interact_entity(id, target, hand) {
@@ -2287,6 +2356,9 @@ impl Sim {
         }
         let level = self.cmd.admin.level(uuid, &name);
         p.send(Event::Commands { level, tree: self.plugins.tree_for(uuid, level) });
+        if self.cmd.distances.is_some() {
+            p.send(Event::Distances { view: self.s.view_distance, sim: self.s.simulation_distance });
+        }
         if p.snap.shoulders.iter().any(Option::is_some) {
             p.send(Event::Shoulders { id, shoulders: p.snap.shoulders });
         }
@@ -2312,6 +2384,7 @@ impl Sim {
         }
         if resume.is_none() {
             self.cmd.control.notify().send("players/joined", || crate::management::player_json(uuid, &name));
+            self.filter_joined(id);
         }
         self.track_players();
         if let Some(mount) = mount {
@@ -2414,6 +2487,7 @@ impl Sim {
         p.move_tick = if step > 1.0e-4 { self.tick } else { 0 };
         self.any_moved = true;
         melee::note_move(p, old, pos, self.tick);
+        self.stepped_on(id, pos);
         self.note_floating(id, pos.y - old.y, held_up);
         self.player_moved_along(id, old, pos, went);
         // Steps, swimming and splashes are heard (`Entity.move`).
@@ -2493,6 +2567,7 @@ impl Sim {
             self.save_stashes(false);
             self.stats_save_all();
         }
+        self.players_hold_chunks();
         self.plugin_tick();
         self.flush_chat();
         self.flush();
@@ -2520,12 +2595,14 @@ impl Sim {
         }
         let ids: Vec<i32> = self.players.keys().copied().collect();
         for id in ids {
-            self.player_in_level(id);
+            if self.has_land(id) {
+                self.player_in_level(id);
+            }
         }
         // Before the mobs, which come with who rides them.
         self.track_players();
         if runs {
-            // The End's dragon fight (vanilla ticks it between block and entity ticks).
+            // The dragon fight (vanilla ticks it between block and entity ticks).
             self.fight_tick();
             // What entities do to blocks (plugins' `on-block-change` cause).
             self.plugins.cause = Some(crate::plugin::BlockCause::Entity);
@@ -2572,6 +2649,10 @@ impl Sim {
             self.enter(d);
             let by_x = self.players_by_x(runs);
             for id in ids {
+                // (On the way through a portal, or in land that is not there yet.)
+                if self.trip_goes_on(id) || !self.has_land(id) {
+                    continue;
+                }
                 self.sleep_tick(id);
                 self.boots_tick(id);
                 self.player_base_tick(id);
@@ -2630,7 +2711,7 @@ impl Sim {
         // server tasks, run once the tick is over).
         self.mobs.poi.apply_changes();
         self.tell_places();
-        self.forget_scene();
+        self.scene_rests();
         self.flush();
     }
 
@@ -2650,7 +2731,7 @@ impl Sim {
         let mut turns = HashMap::new();
         let mut fresh = Vec::new();
         for (cp, list) in self.world.tickers() {
-            if self.cmd.forced.blocks_tick((cp.x, cp.z)) || near.iter().any(|&(px, pz)| (cp.x - px).abs() <= dist && (cp.z - pz).abs() <= dist) {
+            if (self.cmd.forced.blocks_tick((cp.x, cp.z)) || near.iter().any(|&(px, pz)| (cp.x - px).abs() <= dist && (cp.z - pz).abs() <= dist)) && self.surrounded(cp) {
                 for (turn, pos) in list {
                     turns.insert(pos, turn);
                     if active.insert(pos) && !self.ticking.contains(&pos) {
@@ -2807,6 +2888,9 @@ impl Sim {
                 let pitch = fastrand::f32() * 0.1 + 0.9;
                 self.broadcast_near(pos_f(pos), 64.0, Event::Sound { java: "", bedrock: "potion.brewed", pos: pos_f(pos), volume: 1.0, pitch });
             }
+            if let Some((used, made)) = out.made {
+                self.plugin_made(pos, || (used, made));
+            }
             for d in out.drops {
                 // Vanilla `Containers.dropItemStack` at the block's corner.
                 self.drop_at([x as f64, y as f64, z as f64], d);
@@ -2844,8 +2928,6 @@ impl Sim {
 
     /// `ServerPlayer.tick`, which comes with the level's entities: what a player digs goes on.
     fn player_in_level(&mut self, id: i32) {
-        let tick = self.tick;
-        let world = self.world.clone();
         let Some(p) = self.players.get_mut(&id) else { return };
         // (Before anything that hurts, or a hit would protect for a tick less than it should.)
         p.age = p.age.wrapping_add(1);
@@ -2853,35 +2935,47 @@ impl Sim {
         if p.dead {
             return;
         }
-        // Mining progress: crack overlay for others, and delayed breaks.
-        let mut finish_dig = None;
-        let mut dug = None;
-        if let Some((x, y, z, dstate, start, finishing, stage0, face)) = p.dig.as_ref().map(|d| (d.x, d.y, d.z, d.state, d.start, d.finishing, d.stage, d.face)) {
-            let state = world.get_block(x, y, z);
-            if state != dstate {
-                p.dig = None;
+        self.dig_tick(id);
+    }
+
+    /// `ServerPlayerGameMode.tick`: the crack others see grows, and a block whose client was
+    /// too early breaks once it is due. (The block may change while it is dug, as ore lights
+    /// up: the digging goes on.)
+    fn dig_tick(&mut self, id: i32) {
+        let tick = self.tick;
+        let Some(p) = self.players.get_mut(&id) else { return };
+        let late = p.late_dig.is_some();
+        let Some(d) = (if late { p.late_dig.as_ref() } else { p.dig.as_ref() }) else { return };
+        let (x, y, z, face, spent, when_due) = (d.x, d.y, d.z, d.face, tick - d.start, d.when_due);
+        let state = self.world.get_block(x, y, z);
+        if registry().info(state).has(flag::AIR) {
+            if late {
+                p.late_dig = None;
             } else {
-                let per_tick = destroy_progress(&world, p, state);
-                let progress = per_tick * (tick - start + 1) as f32;
-                let stage = ((progress * 10.0) as i32).clamp(0, 9) as i8;
-                if finishing && progress >= 1.0 {
-                    finish_dig = Some((x, y, z));
-                } else if stage != stage0 {
-                    p.dig.as_mut().unwrap().stage = stage;
-                    broadcast_to(&self.players, Event::BreakProgress { by: id, x, y, z, stage, ticks: (1.0 / per_tick.max(1e-4)).ceil().min(60000.0) as u16 });
-                }
-                // `ServerPlayerGameMode.tick`: bits of the block fly off (2019), every fourth
-                // tick with the sound of the blow (2020).
-                if !finishing && progress <= 1.0 {
-                    dug = Some(Event::Dug { by: id, x, y, z, face, tick: tick - start });
-                }
+                p.dig = None;
+                self.broadcast(Event::BreakProgress { by: id, x, y, z, stage: -1, ticks: 0 });
             }
+            return;
         }
-        if let Some(e @ Event::Dug { x, y, z, .. }) = dug {
-            self.broadcast_near([x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5], 64.0, e);
+        let per_tick = destroy_progress(&self.world, p, state);
+        let progress = per_tick * (spent + 1) as f32;
+        // (Stage 10 takes the crack away again, as -1 does.)
+        let through = progress >= 1.0 && (late || when_due);
+        let stage = if through { -1 } else { ((progress * 10.0) as i32).clamp(0, 10) as i8 };
+        let Some(d) = (if late { p.late_dig.as_mut() } else { p.dig.as_mut() }) else { return };
+        if stage != d.stage {
+            d.stage = stage;
+            broadcast_to(&self.players, Event::BreakProgress { by: id, x, y, z, stage, ticks: (1.0 / per_tick.max(1e-4)).ceil().min(60000.0) as u16 });
         }
-        if let Some((x, y, z)) = finish_dig {
+        if through {
+            if let Some(p) = self.players.get_mut(&id) {
+                *(if late { &mut p.late_dig } else { &mut p.dig }) = None;
+            }
             self.destroy_block(id, x, y, z);
+        } else if !late && progress <= 1.0 {
+            // Bits of the block fly off (2019), every fourth tick with the sound of the blow
+            // (2020).
+            self.broadcast_near([x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5], 64.0, Event::Dug { by: id, x, y, z, face, tick: spent });
         }
     }
 
@@ -2970,17 +3064,19 @@ impl Sim {
             } else {
                 let info = stack.info();
                 let used = tick - u.start;
+                // (`onUseTick` counts from nothing. A Bedrock game goes by its own clock.)
+                let elapsed = used.saturating_sub((p.snap.edition == Edition::Java) as u64);
                 if let Some(total) = stack.consume_ticks().map(u64::from) {
                     if used >= total {
-                        self.finish_using(id);
-                    } else if used > (total as f32 * 0.21875) as u64 && (total - used) % 4 == 0 {
+                        self.finish_using(id, false);
+                    } else if elapsed > (total as f32 * 0.21875) as u64 && (total - elapsed) % 4 == 0 {
                         // `Consumable.shouldEmitParticlesAndSounds`: after the first fifth of
                         // the time, every fourth tick.
                         let stack = stack.clone();
                         self.bite(id, stack);
                     }
                 } else if info.name == "crossbow" {
-                    self.crossbow_tick(id);
+                    self.crossbow_tick(id, elapsed);
                 } else if menu::bundle::is_bundle_item(info.name) {
                     self.bundle_use_tick(id);
                 } else if info.name == "brush" {
@@ -2988,7 +3084,10 @@ impl Sim {
                 } else if info.name == "goat_horn" {
                     self.horn_tick(id, used);
                 } else if spear::charges(stack) {
-                    self.spear_charge_tick(id);
+                    self.spear_charge_tick(id, elapsed);
+                } else if info.name == "spyglass" && used >= 1200 {
+                    // `SpyglassItem.finishUsingItem`: a minute is all.
+                    self.stop_using(id);
                 } else {
                     self.held_item_tick(id, used);
                 }
@@ -3144,18 +3243,9 @@ impl Sim {
                     }
                 }
             }
-            let screen = if p.menu.kind == MenuKind::Inventory { 0 } else { p.menu.window };
-            let news = p.inv.take_changed(screen, screen == 0 || p.menu.slots.last().is_some_and(|s| matches!(s.at, menu::At::Inv(_))));
+            let news = p.inventory_news();
             if news != 0 {
                 inv_changed.push((p.snap.id, news));
-                // Vanilla's inventory_changed trigger: new items may teach recipes.
-                let changed: Vec<u16> = (0..41).filter(|&i| news & (1u64 << i) != 0 && !p.inv.slots[i].is_empty()).map(|i| p.inv.slots[i].id).collect();
-                if !changed.is_empty() {
-                    let new = p.book.check_inventory(&p.inv, &changed);
-                    if !new.is_empty() {
-                        p.send(Event::RecipesUnlocked(new));
-                    }
-                }
             }
             if p.inv.dirty != 0 || p.inv.cursor_dirty {
                 let (slots, cursor) = p.inv.take_dirty();
@@ -3258,27 +3348,36 @@ impl Sim {
                 if registry().info(state).has(flag::AIR) || !self.plugin_block_hit(id, [x, y, z], state, face) {
                     return;
                 }
-                if super::enchant_fx::any() {
+                // What does not break goes back to a Java client as it is, which knows it by
+                // then as gone.
+                let Some(p) = self.players.get(&id) else { return };
+                let (creative, java) = (p.gamemode == 1, p.snap.edition == Edition::Java);
+                if !creative && !self.may_break(id, [x, y, z]) {
+                    if java {
+                        self.resend_block(id, [x, y, z]);
+                    }
+                    return;
+                }
+                if !creative && super::enchant_fx::any() {
                     self.dig_fx(id, [x, y, z], state);
                 }
                 // Vanilla `attack`: a Bedrock punch takes the book off a lectern.
-                self.block_attack(id, [x, y, z], state);
+                if !(creative && java) {
+                    self.block_attack(id, [x, y, z], state);
+                }
                 if registry().info(world.get_block(x, y, z)).has(flag::AIR) {
                     return; // a dragon egg jumped away
                 }
                 let Some(p) = self.players.get_mut(&id) else { return };
-                if p.gamemode == 1 {
+                if creative {
                     let held = p.inv.held();
                     let spares = !held.breaks_in_creative() || crate::plugin::item_uses::spares_blocks_in_creative(held);
-                    if held.info().name == "debug_stick" {
-                        let slot = p.inv.selected;
-                        self.debug_stick(id, slot, [x, y, z], false);
-                    } else if !spares {
+                    if !spares {
                         self.destroy_block(id, x, y, z);
                     }
-                    return;
-                }
-                if !self.may_break(id, [x, y, z]) {
+                    if java && world.get_block(x, y, z) == state {
+                        self.resend_block(id, [x, y, z]);
+                    }
                     return;
                 }
                 // `RedStoneOreBlock.attack`.
@@ -3293,10 +3392,20 @@ impl Sim {
                 let Some(p) = self.players.get_mut(&id) else { return };
                 let per_tick = destroy_progress(&world, p, state);
                 if per_tick >= 1.0 {
+                    // (A dig given up without a word goes on, counted anew.)
+                    if let Some(d) = p.dig.as_mut() {
+                        d.start = self.tick;
+                    }
                     self.destroy_block(id, x, y, z);
+                    if java && world.get_block(x, y, z) == state {
+                        self.resend_block(id, [x, y, z]);
+                    }
                 } else {
                     let stage = (per_tick * 10.0) as i8;
-                    p.dig = Some(DigState { x, y, z, state, start: self.tick, face: 1, stage, finishing: false });
+                    let before = p.dig.replace(DigState { x, y, z, start: self.tick, face, stage, when_due: false });
+                    if let Some(d) = before.filter(|d| java && [d.x, d.y, d.z] != [x, y, z]) {
+                        self.resend_block(id, [d.x, d.y, d.z]);
+                    }
                     self.broadcast(Event::BreakProgress { by: id, x, y, z, stage, ticks: (1.0 / per_tick.max(1e-4)).ceil().min(60000.0) as u16 });
                 }
             }
@@ -3305,24 +3414,34 @@ impl Sim {
                     self.broadcast(Event::BreakProgress { by: id, x: d.x, y: d.y, z: d.z, stage: -1, ticks: 0 });
                 }
             }
+            Dig::WhenDue => {
+                if let Some(d) = p.dig.as_mut().filter(|d| [d.x, d.y, d.z] == [x, y, z]) {
+                    d.when_due = true;
+                }
+            }
             Dig::Finish => {
-                let Some(d) = &mut p.dig else {
+                let Some(d) = &p.dig else {
                     // A plugin kept it from being dug, which a Bedrock game does not know.
                     if p.snap.edition == Edition::Bedrock {
                         self.resend_block(id, [x, y, z]);
                     }
                     return;
                 };
-                if (d.x, d.y, d.z) != (x, y, z) {
+                if (d.x, d.y, d.z) != (x, y, z) || registry().info(state).has(flag::AIR) {
                     return;
                 }
-                let per_tick = destroy_progress(&world, p, state);
-                let d = p.dig.as_mut().unwrap();
-                let progress = per_tick * (self.tick - d.start + 1) as f32;
+                let start = d.start;
+                let progress = destroy_progress(&world, p, state) * (self.tick - start + 1) as f32;
                 if progress >= 0.7 {
+                    let java = p.snap.edition == Edition::Java;
+                    p.dig = None;
+                    self.broadcast(Event::BreakProgress { by: id, x, y, z, stage: -1, ticks: 0 });
                     self.destroy_block(id, x, y, z);
-                } else {
-                    d.finishing = true;
+                    if java && world.get_block(x, y, z) == state {
+                        self.resend_block(id, [x, y, z]);
+                    }
+                } else if p.late_dig.is_none() {
+                    p.late_dig = p.dig.take();
                 }
             }
         }
@@ -3333,20 +3452,21 @@ impl Sim {
         let world = self.world.clone();
         let reg = registry();
         let state = world.get_block(x, y, z);
+        // `DebugStickItem.canDestroyBlock`: never, whoever holds it.
+        if let Some(p) = self.players.get_mut(&id).filter(|p| p.inv.held().info().name == "debug_stick") {
+            let slot = p.inv.selected;
+            return self.debug_stick(id, slot, [x, y, z], false);
+        }
         if !self.may_break(id, [x, y, z]) || !self.plugin_block_break(id, [x, y, z], state) {
             return;
-        }
-        let Some(p) = self.players.get_mut(&id) else { return };
-        if let Some(d) = p.dig.take() {
-            if (d.x, d.y, d.z) != (x, y, z) || d.stage >= 0 {
-                self.broadcast(Event::BreakProgress { by: id, x: d.x, y: d.y, z: d.z, stage: -1, ticks: 0 });
-            }
         }
         let Some(p) = self.players.get_mut(&id) else { return };
         if reg.info(state).has(flag::AIR) || reg.info(state).hardness < 0.0 && p.gamemode != 1 {
             return;
         }
         let survival = p.survival_like();
+        // Who has seen it break already: whoever dug it, but nobody where a plugin wanted it.
+        let by = if self.plugins.breaking_for.is_some() { 0 } else { id };
         // `TntBlock.playerWillDestroy`: unstable TNT lights when broken outside creative.
         if p.gamemode != 1 && kind::of(state) == Kind::Tnt && reg.prop(state, "unstable") == Some("true") {
             self.prime_tnt([x, y, z], None);
@@ -3360,7 +3480,9 @@ impl Sim {
         let hardness = reg.info(state).hardness;
         if survival {
             p.add_exhaustion(0.005);
-            if hardness != 0.0 {
+            // (`ShearsItem.mineBlock`: shears wear on flowers and vines too.)
+            let blunts = if tool.info().class == "ShearsItem" { !items::tags().block("fire").is_some_and(|t| t.contains(block)) } else { hardness != 0.0 };
+            if blunts {
                 let wear = tool.tool().map_or(0, |t| t.damage_per_block());
                 if wear > 0 {
                     let sel = p.inv.selected;
@@ -3398,7 +3520,7 @@ impl Sim {
                 let o = world.get_block(ox, oy, oz);
                 if reg.block_of(o).name == reg.block_of(state).name {
                     self.set_block_flags([ox, oy, oz], super::fluid::legacy_block(o), update::fl::ALL | update::fl::SUPPRESS_DROPS);
-                    self.broadcast(Event::BlockBroken { by: id, x: ox, y: oy, z: oz, state: o });
+                    self.broadcast(Event::BlockBroken { by, x: ox, y: oy, z: oz, state: o });
                 }
             }
         }
@@ -3414,7 +3536,7 @@ impl Sim {
         // `Level.removeBlock`: the water it stood in stays (kelp and seagrass always have some).
         let changed = world.get_block(x, y, z) != super::fluid::legacy_block(state);
         self.set_block(x, y, z, super::fluid::legacy_block(state), true);
-        self.broadcast(Event::BlockBroken { by: id, x, y, z, state });
+        self.broadcast(Event::BlockBroken { by, x, y, z, state });
         let name = reg.block_of(state).name;
         let shulker = name.ends_with("shulker_box");
         if let Some(be) = &mut be {
@@ -3738,7 +3860,9 @@ impl Sim {
             // placed, any other item is not used.
             if redstone_ore::is_redstone_ore(clicked) {
                 self.redstone_ore_interact([x, y, z]);
-                if stack.info().block == crate::data::items::NONE {
+                let block = stack.info().block;
+                let front = self.bs(update::rel([x, y, z], face));
+                if block == items::NONE || !(registry().info(front).has(flag::AIR) || place::can_be_replaced(front, block)) {
                     self.swing(id);
                     return self.adv_used_on_block([x, y, z], &stack);
                 }
@@ -3751,6 +3875,8 @@ impl Sim {
                     super::kind::Kind::TrapDoor => update::fl::CLIENTS,
                     _ => update::fl::ALL,
                 };
+                // (Its neighbours may have shut it again by the time it is heard.)
+                let open = changes.iter().any(|&(cx, cy, cz, s)| [cx, cy, cz] == [x, y, z] && registry().prop(s, "open") == Some("true"));
                 for (cx, cy, cz, s) in changes {
                     self.set_block_flags([cx, cy, cz], s, flags);
                 }
@@ -3759,7 +3885,6 @@ impl Sim {
                 }
                 // A door, trapdoor or gate swinging is heard.
                 if matches!(super::kind::of(clicked), super::kind::Kind::Door | super::kind::Kind::TrapDoor | super::kind::Kind::FenceGate) {
-                    let open = registry().prop(self.bs([x, y, z]), "open") == Some("true");
                     self.swing_sound(Some(id), clicked, [x, y, z], open);
                     self.game_event_at(if open { GameEvent::BlockOpen } else { GameEvent::BlockClose }, [x, y, z], GameCtx::by(id));
                 }
@@ -3775,7 +3900,10 @@ impl Sim {
             return;
         }
         self.click.item = true;
-        if self.map_on_banner(&stack, [x, y, z], clicked) {
+        if let Some(done) = self.map_on_banner(&stack, [x, y, z], clicked) {
+            if !done {
+                return;
+            }
             self.swing(id);
             return self.adv_used_on_block([x, y, z], &stack);
         }
@@ -3966,7 +4094,26 @@ impl Sim {
         if !self.plugin_block_place(id, [main.0, main.1, main.2], main.3, c.face, slot) {
             return;
         }
-        for (cx, cy, cz, s) in changes {
+        if info.class == "DoubleHighBlockItem" {
+            // The upper half's block goes first, unseen by its neighbours: water stays water,
+            // and nothing in it can push the new block out again.
+            let above = [main.0, main.1 + 1, main.2];
+            let fl = crate::game::fluid::of(self.bs(above));
+            let left = if fl.kind == crate::data::behavior::WATER { ids::WATER } else { ids::AIR };
+            self.set_block_flags(above, left, update::fl::NEIGHBORS | update::fl::CLIENTS | update::fl::IMMEDIATE | update::fl::KNOWN_SHAPE);
+        }
+        for (i, (cx, cy, cz, s)) in changes.into_iter().enumerate() {
+            // (A bed's head comes after the foot, unless a neighbour has pushed that out again,
+            // as a vine does that nothing holds and that goes.)
+            if i > 0 && kind::block(self.bs([main.0, main.1, main.2])) != kind::block(main.3) {
+                break;
+            }
+            // (What the neighbours made of the first half goes for the second too: a wire that
+            // had power left shuts a door again.)
+            let s = match kind::of(s) {
+                Kind::Door if i > 0 => kind::set_str(self.bs([main.0, main.1, main.2]), "half", "upper"),
+                _ => s,
+            };
             self.set_block(cx, cy, cz, s, true);
         }
         let at = [main.0, main.1, main.2];
@@ -4028,8 +4175,8 @@ impl Sim {
         let before = p.inv.slots[slot].clone();
         self.click.done = false;
         self.use_item_in(id, hand);
-        // (`ItemStack.use`: a crossbow is one of the items that take time.)
-        if self.click.done && before.info().name != "crossbow" {
+        // (`ItemStack.use`: a crossbow and a bundle are of the items that take time.)
+        if self.click.done && before.info().name != "crossbow" && !menu::bundle::is_bundle_item(before.info().name) {
             self.after_use(id, slot, &before, false);
         }
     }
@@ -4090,19 +4237,30 @@ impl Sim {
         let Some(p) = self.players.get_mut(&id) else { return };
         let stack = if hand == 0 { p.inv.held() } else { &p.inv.slots[inventory::OFFHAND] };
         if stack.is_shield() {
-            p.using = Some(Using { hand, start: self.tick, item });
-            self.broadcast(Event::Using { id, hand: Some(hand) });
+            self.start_using(id, hand);
         } else if spear::charges(stack) {
             self.spear_lower(id, hand);
         } else if info.name == "spyglass" {
             // `SpyglassItem.use`: the sound for the others (the player's client plays its
             // own), the statistic, and a use that lasts until released.
             let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
-            p.using = Some(Using { hand, start: self.tick, item });
+            self.start_using(id, hand);
             self.broadcast_near_except(Some(id), pos, 16.0, Event::Sound { java: "item.spyglass.use", bedrock: "", pos, volume: 1.0, pitch: 1.0 });
             self.award_item_stat(id, crate::game::stats::USED, item, 1);
-            self.broadcast(Event::Using { id, hand: Some(hand) });
         }
+    }
+
+    /// `LivingEntity.startUsingItem`: a hand goes up, unless something is in use already, which
+    /// goes on. (Of a Bedrock game the latest click counts.)
+    pub(super) fn start_using(&mut self, id: i32, hand: u8) {
+        let start = self.tick;
+        let Some(p) = self.players.get_mut(&id) else { return };
+        let stack = if hand == 0 { p.inv.held() } else { &p.inv.slots[inventory::OFFHAND] };
+        if stack.is_empty() || p.using.is_some() && p.snap.edition == Edition::Java {
+            return;
+        }
+        p.using = Some(Using { hand, start, item: stack.id });
+        self.broadcast(Event::Using { id, hand: Some(hand) });
     }
 
     /// `Consumable.startConsuming`: eating or drinking begins, or is over at once for what
@@ -4116,11 +4274,22 @@ impl Sim {
         if stack.food().is_some_and(|f| !(f.always || p.food < 20 || p.gamemode == 1)) {
             return true;
         }
-        p.using = Some(Using { hand, start: self.tick, item: stack.id });
-        if ticks == 0 {
-            self.finish_using(id);
-        } else {
-            self.broadcast(Event::Using { id, hand: Some(hand) });
+        if ticks > 0 {
+            self.start_using(id, hand);
+            return true;
+        }
+        let java = p.snap.edition == Edition::Java;
+        let other = p.using.replace(Using { hand, start: self.tick, item: stack.id });
+        self.finish_using(id, true);
+        // (What was in use goes on.)
+        if let Some(u) = other {
+            let hand = u.hand;
+            if let Some(p) = self.players.get_mut(&id) {
+                p.using = Some(u);
+            }
+            if !java {
+                self.broadcast(Event::Using { id, hand: Some(hand) });
+            }
         }
         true
     }
@@ -4137,17 +4306,37 @@ impl Sim {
 
     /// What the others hear of a bite or a sip.
     fn bite_sound(&self, id: i32, stack: &ItemStack) {
-        let (Some(p), Some(java)) = (self.players.get(&id), stack.consume_sound()) else { return };
-        let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
         let (volume, pitch) = if stack.is_drunk() {
             (0.5, fastrand::f32() * 0.1 + 0.9)
         } else {
             (0.5 + 0.5 * fastrand::u32(0..2) as f32, (fastrand::f32() - fastrand::f32()) * 0.2 + 1.0)
         };
-        self.broadcast_near_except(Some(id), pos, 16.0, Event::Sound { java, bedrock: "", pos, volume, pitch });
+        self.mouth_sound(id, stack, volume, pitch);
     }
 
+    /// The sound of eating or drinking this, for everyone around but the player.
+    fn mouth_sound(&self, id: i32, stack: &ItemStack, volume: f32, pitch: f32) {
+        let (Some(p), Some(java)) = (self.players.get(&id), stack.consume_sound()) else { return };
+        let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
+        // (A player's sound, also when the item makes the noise of something else.)
+        let ev = Event::MobSound { java, bedrock: "", pos, volume, pitch, source: 7, entity: "minecraft:player", baby: false, block: 0 };
+        self.broadcast_near_except(Some(id), pos, 16.0, ev);
+    }
+
+    /// `LivingEntity.stopUsingItem`: what was in use is put down and does nothing more.
+    pub(super) fn cease_using(&mut self, id: i32) {
+        if let Some(u) = self.players.get_mut(&id).and_then(|p| p.using.take()) {
+            self.horn_ends(id, &u);
+            self.broadcast(Event::Using { id, hand: None });
+        }
+    }
+
+    /// `LivingEntity.releaseUsingItem`: the player lets go of what is in use.
     fn stop_using(&mut self, id: i32) {
+        // (`useOnRelease`: a crossbow has one tick more.)
+        if let Some(u) = self.players.get(&id).filter(|p| p.snap.edition == Edition::Java).and_then(|p| p.using.as_ref()) {
+            self.crossbow_tick(id, self.tick.saturating_sub(u.start));
+        }
         let let_go = self.item_let_go(id);
         let Some(p) = self.players.get_mut(&id) else { return };
         let Some(u) = p.using.take() else { return };
@@ -4162,7 +4351,9 @@ impl Sim {
         self.plugin_item_release(id, let_go, false);
     }
 
-    fn finish_using(&mut self, id: i32) {
+    /// What is being eaten or drunk is gone. `at_once`: it took no time, so the use never
+    /// began, and a Java client has seen to it all by itself.
+    fn finish_using(&mut self, id: i32, at_once: bool) {
         if !self.plugin_consume(id) {
             return;
         }
@@ -4176,14 +4367,18 @@ impl Sim {
             p.saturation = (p.saturation + f.saturation).clamp(0.0, p.food as f32);
             p.health_dirty = true;
         }
-        p.send(Event::UseFinished { stack: stack.clone(), drink });
+        let told = !at_once || p.snap.edition == Edition::Bedrock;
+        if told {
+            p.send(Event::UseFinished { stack: stack.clone(), drink });
+        }
         // `Consumable.onConsume`: the last bite is heard by the others (the eater's client
         // makes its own of the event above).
         self.bite_sound(id, &stack);
         let Some(p) = self.players.get(&id) else { return };
         if food.is_some() {
-            // `FoodProperties.onConsume`: the burp, for everyone around (the eater's Java
-            // client makes its own).
+            // `FoodProperties.onConsume`: one more bite and the burp, for everyone around (the
+            // eater's Java client makes its own).
+            self.mouth_sound(id, &stack, 1.0, (fastrand::f32() - fastrand::f32()) * 0.4 + 1.0);
             let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
             let pitch = 0.9 + fastrand::f32() * 0.1;
             self.broadcast_near_except(Some(id), pos, 16.0, Event::Sound { java: "entity.player.burp", bedrock: "", pos, volume: 0.5, pitch });
@@ -4199,7 +4394,9 @@ impl Sim {
         self.entity_game_event(if drink { GameEvent::Drink } else { GameEvent::Eat }, id);
         self.consume_one(id, slot);
         self.after_use(id, slot, &stack, true);
-        self.broadcast(Event::Using { id, hand: None });
+        if told {
+            self.broadcast(Event::Using { id, hand: None });
+        }
     }
 
     /// `ItemStack.applyAfterUseComponentSideEffects` for what was `before` in the slot: what is
@@ -4451,10 +4648,11 @@ impl Sim {
 
     fn die(&mut self, id: i32, blow: &mob::Damage) {
         let kind = blow.kind;
-        let keep = self.s.keep_inventory;
         if self.use_totem(id, kind) {
             return;
         }
+        // (Spectators keep what they have.)
+        let keep = self.s.keep_inventory || self.players.get(&id).is_some_and(|p| p.gamemode == 3);
         self.drop_shoulder_parrots(id);
         self.wake_up(id);
         // The open screen closes: cursor and grid go back in first.
@@ -4478,13 +4676,15 @@ impl Sim {
         p.dead = true;
         p.death_ticks = 0;
         p.health = 0.0;
-        p.dig = None;
+        (p.dig, p.late_dig) = (None, None);
         p.using = None;
         p.fall_distance = 0.0;
         (p.env.fire, p.env.frozen) = (0, 0);
         p.health_dirty = true;
         let at = p.died_here();
         p.send(Event::YouDied { message: Arc::new(message.clone()), at });
+        self.player_loot(id, blow);
+        let Some(p) = self.players.get_mut(&id) else { return };
         let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
         let mut drops = Vec::new();
         let mut xp = 0;
@@ -4548,6 +4748,9 @@ impl Sim {
         p.dead = false;
         p.death_ticks = 0;
         p.age = 0;
+        self.arrivals = self.arrivals.wrapping_add(1);
+        let place = Some((self.next_id.wrapping_sub(1), self.arrivals));
+        (p.place, p.listed) = (super::player::Place { online: place, level: place }, Default::default());
         // (A new body knows nothing of the last one's fights.)
         (p.last_damage, p.hurt_by, p.hurt_by_player, p.hurt_mob) = (None, None, None, None);
         // (`restoreFrom`: the score goes with the inventory.)
@@ -4558,6 +4761,7 @@ impl Sim {
         p.env = super::player::Env { sneaking: p.env.sneaking, air_sent: p.env.air_sent, ..Default::default() };
         p.effects_dirty = true;
         p.worn = std::array::from_fn(|_| ItemStack::EMPTY);
+        super::attribute::forget_modifiers(&mut p.extra);
         p.refresh_attrs();
         p.health = p.max_health();
         p.absorption = 0.0;
@@ -4581,7 +4785,6 @@ impl Sim {
             // The spawn point is in another dimension.
             self.change_dimension(id, to, pos, true);
             self.enter(from);
-            self.reset_post_effects(id);
             self.respawn_anchor_sound(id);
             self.plugin_respawn(id);
             return;
@@ -4596,7 +4799,7 @@ impl Sim {
         // A new body, also for those who still have the old one (`PlayerList.respawn`).
         self.take_body(id);
         self.track_players();
-        self.reset_post_effects(id);
+        self.send_post_effects(id);
         self.respawn_anchor_sound(id);
         self.plugin_respawn(id);
     }
@@ -4630,9 +4833,9 @@ impl Sim {
     /// at the end of the tick (`track_entities`).
     pub(super) fn show_entity(&mut self, id: i32) {
         let Some(e) = self.entities.get(&id) else { return };
-        let (tracking, pos, snap, gift) = (e.tracking(), e.pos, e.snapshot(id), e.is_gift());
+        let (tracking, pos, snap, gift, only) = (e.tracking(), e.pos, e.snapshot(id), e.is_gift(), e.seen_by().cloned());
         for w in self.watchers() {
-            if w.sees(tracking, pos) && !(gift && !w.java) && self.mobs.seen_entities.entry(w.id).or_default().insert(id) {
+            if w.sees(tracking, pos) && !(gift && !w.java) && only.as_deref().is_none_or(|by| by.contains(&w.uuid)) && self.mobs.seen_entities.entry(w.id).or_default().insert(id) {
                 if let Some(p) = self.players.get(&w.id) {
                     p.send(Event::EntitySpawned(snap.clone()));
                 }
@@ -4658,7 +4861,7 @@ impl Sim {
             seen.retain(|id| self.entities.contains_key(id));
             let (mut shown, mut hidden) = (Vec::new(), Vec::new());
             for (&id, e) in &self.entities {
-                let inside = w.sees(e.tracking(), e.pos) && (w.java || !e.is_gift());
+                let inside = w.sees(e.tracking(), e.pos) && (w.java || !e.is_gift()) && e.seen_by().is_none_or(|by| by.contains(&w.uuid));
                 if inside && seen.insert(id) {
                     shown.push(e.snapshot(id));
                 } else if !inside && seen.remove(&id) {

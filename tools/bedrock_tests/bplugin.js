@@ -183,12 +183,12 @@ async function gems(c, run, pack, eye, start) {
   const def = n => { const i = defs.findIndex(b => b.name === n); return i < 0 ? null : { at: i, nbt: full(defs[i].state) } }
   const oreDef = def('gems:ruby_ore'), blockDef = def('gems:ruby_block')
   const has = (d, ...parts) => d && parts.every(p => d.nbt.includes(p))
-  // (twenty-one of them, in the order of their ids: the crusher, the drive shaft, the gem cutter,
-  // the pedestal, the block, the slab, the stairs, the wall, the bricks, the door, the fence, the
-  // gate, the grate, the ore, the pane, the pillar, the rod, the ruby rose, the trapdoor, the wheat,
-  // the wind rose)
-  check('the plugin blocks are in the block list of StartGame', oreDef && blockDef && defs.length >= 146 && blockDef.at === defs.length - 17 && oreDef.at === defs.length - 8 &&
-    defs.filter(b => b.name.startsWith('minecraft:')).length === defs.length - 21, defs.length + ' blocks, ore at ' + (oreDef && oreDef.at) + ', block at ' + (blockDef && blockDef.at))
+  // (twenty-five of them, in the order of their ids: the crusher, the drive shaft, the gem cutter,
+  // the pedestal, the block, the powered rail, the slab, the stairs, the wall, the bricks, the door,
+  // the fence, the gate, the grate, the ore, the pane, the pillar, the plate, the rail, the rod, the
+  // ruby rose, the rug, the trapdoor, the wheat, the wind rose)
+  check('the plugin blocks are in the block list of StartGame', oreDef && blockDef && defs.length >= 150 && blockDef.at === defs.length - 21 && oreDef.at === defs.length - 11 &&
+    defs.filter(b => b.name.startsWith('minecraft:')).length === defs.length - 25, defs.length + ' blocks, ore at ' + (oreDef && oreDef.at) + ', block at ' + (blockDef && blockDef.at))
   check('they carry their look, hardness, tool and light', has(oreDef, '"minecraft:material_instances"', '"flint_gems_ruby_ore"', '"minecraft:destructible_by_mining"', '"minecraft:geometry.full_block"',
     '"minecraft:is_pickaxe_item_destructible"', '"minecraft:iron_tier_destructible"', '"requires_correct_tool_for_drops"') && !has(oreDef, '"minecraft:light_emission"') &&
     has(blockDef, '"flint_gems_ruby_block"', '"flint_gems_ruby_block_top"', '"minecraft:light_emission"', '"minecraft:stone_tier_destructible"') && /"value":\{"type":"float","value":3\}/.test(oreDef.nbt) &&
@@ -249,17 +249,20 @@ async function gems(c, run, pack, eye, start) {
   await gemCuts(c, run, eye, defs, files, reg, BigInt(start.runtime_entity_id))
   await gemDoors(c, run, eye, defs, files, reg, BigInt(start.runtime_entity_id))
   await gemFences(c, run, eye, defs, files, reg, BigInt(start.runtime_entity_id))
+  await gemFlat(c, run, eye, defs, files, reg, BigInt(start.runtime_entity_id))
   await gemMachine(c, run, eye)
   await gemCrusher(c, run, reg, eye)
   await gemWater(c, run, eye, defs)
   await gemStructure(c, run, eye)
-  await gemCart(c, run, eye)
+  await gemCart(c, run, eye, BigInt(start.runtime_entity_id))
   await gemHolders(c, run, eye)
   await gemTaps(c, run, eye)
   await gemRose(c, run, defs, files, eye)
   await gemPlants(c, run, reg, defs, files, eye, BigInt(start.runtime_entity_id))
   await gemCog(c, run, files, eye)
   await gemRide(c, run, eye, BigInt(start.runtime_entity_id))
+  await gemSteer(c, run, eye)
+  await gemShield(c, run, eye, files)
   await run('/clear')
 
   // A player whose game does not fetch the pack plays all the same.
@@ -881,6 +884,78 @@ async function gemRide(c, run, eye, me) {
   }
 }
 
+// Holding a player still (API 0.56): /gems steer has them steer a cog from where they stand.
+// Their game is told to leave the walking keys and the jump key alone (by the numbers Mojang's
+// server uses for them), and still says how the stick is held, by which the cog moves.
+async function gemSteer(c, run, eye) {
+  const nums = r => ((r.find(t => t.includes('entity data')) || '').replace(/§./g, '').match(/-?\d+(\.\d+)?(E-?\d+)?d/g) || []).map(parseFloat)
+  const locks = () => (c.got.update_client_input_locks || []).map(p => Number(typeof p.locks === 'object' ? p.locks._value : p.locks))
+  const speeds = () => { const l = ((c.got.update_abilities || []).pop() || {}).abilities; return l && l[0] ? [l[0].fly_speed, l[0].vertical_fly_speed].map(v => Math.round(v * 100) / 100) : l }
+  const hold = async (n, raw, flags) => {
+    // (What a held game sends: the stick moves nothing, and is told as it is at the end.)
+    for (let i = 0; i < n; i++) { input(c, eye, { raw_move_vector: raw, input_data: ['vertical_collision', ...flags] }); await sleep(50) }
+  }
+  const cog = '@e[type=item_display,sort=nearest,limit=1]'
+  await run('/kill @e[type=item_display]')
+  c.got.update_client_input_locks = []; c.got.update_abilities = []
+  let r = await run('/gems steer', 600)
+  check('/gems steer holds a Bedrock player still', short(locks()) === '[80]' && short(speeds()) === '[0,0]' && r.some(t => t.includes('You steer a cog')), short(r) + ' ' + short(locks()) + ' ' + short(speeds()))
+  await hold(3, { x: 0, z: 0 }, [])
+  const a = nums(await run(`/data get entity ${cog} Pos`))
+  await hold(10, { x: 0, z: 1 }, ['jump_current_raw'])
+  r = await run('/gems keys')
+  await hold(10, { x: 0, z: 1 }, ['jump_current_raw'])
+  await hold(3, { x: 0, z: 0 }, [])
+  const b = nums(await run(`/data get entity ${cog} Pos`))
+  check('and their keys move the cog', r.some(t => t.includes('Keys: forward jump')) && Math.hypot(b[0] - a[0], b[2] - a[2]) > 2 && b[1] > a[1] + 2, short(r) + ' ' + short([a, b]))
+  c.got.update_client_input_locks = []; c.got.update_abilities = []
+  r = await run('/gems steer', 600)
+  const gone = await run(`/execute unless entity ${cog}`)
+  check('once more lets them go, and the cog goes', short(locks()) === '[0]' && short(speeds()) === '[0.05,1]' && gone.some(t => t.includes('Test passed')), short(r) + ' ' + short(locks()) + ' ' + short(speeds()) + ' ' + short(gone))
+}
+
+// Slimes come up in a flat world, and strike whoever is not creative: take them away (one that is
+// killed leaves small ones; peace takes them all), and have no more of them come.
+async function noSlimes(run) {
+  await run('/gamerule spawn_mobs false')
+  const was = (await run('/difficulty')).join(' ').replace(/§./g, '').match(/(peaceful|easy|normal|hard)\b/i)
+  await run('/difficulty peaceful', 400)
+  await run('/difficulty ' + (was ? was[1].toLowerCase() : 'easy'))
+}
+
+// A shield of the plugin's own (API 0.56): the pack draws the game's shield with its picture on
+// the arm, and it stops a zombie's blow from ahead while the player sneaks, as vanilla's does.
+async function gemShield(c, run, eye, files) {
+  let att = {}
+  try { att = JSON.parse(files['attachables/flint_gems_ruby_shield.json'])['minecraft:attachable'].description } catch (e) {}
+  const look = (att.textures || {}).default
+  check('the pack draws the ruby shield as the game does its own, with its picture', att.identifier === 'gems:ruby_shield' && (att.geometry || {}).default === 'geometry.shield' && files[`${look}.png`], short(att))
+  const x = Math.floor(eye.x) + 0.5, z = Math.floor(eye.z) + 0.5, foe = '@e[type=zombie,tag=foe,limit=1]'
+  const plain = r => r.join(' ').replace(/§./g, '')
+  await noSlimes(run)
+  await run('/clear'); await run('/gamemode survival BedPlug')
+  await run(`/tp BedPlug ${x} ~ ${z} 0 0`, 400)
+  await run(`/summon minecraft:zombie ${x} ~ ${z + 2} {NoAI:1b,Tags:["foe"],equipment:{head:{id:"minecraft:stone_button"}}}`)
+  await run('/item replace entity BedPlug weapon.offhand with gems:ruby_shield', 400)
+  await sleep(3000)
+  const at = extra => Object.assign({ pitch: 0, yaw: 0, head_yaw: 0 }, extra)
+  const struck = async () => {
+    await run('/effect give BedPlug minecraft:instant_health 1 10 true', 600)
+    await run(`/damage BedPlug 6 minecraft:mob_attack by ${foe}`, 300)
+    return parseFloat((plain(await run('/data get entity BedPlug Health')).match(/(-?[\d.]+)f/) || [])[1])
+  }
+  input(c, eye, at()); await sleep(50)
+  const before = await struck()
+  for (let i = 0; i < 12; i++) { input(c, eye, at({ input_data: ['vertical_collision', 'sneaking', 'sneak_down'] })); await sleep(50) }
+  const after = await struck()
+  const fire = plain(await run(`/data get entity ${foe} Fire`))
+  const worn = plain(await run('/data get entity BedPlug equipment.offhand.components."minecraft:damage"'))
+  check('it stops a blow while a Bedrock player sneaks, and the zombie burns for it', before < 20 && after === 20 && /: [1-9]\d*s/.test(fire) && /: [1-9]\d*/.test(worn), short([before, after, fire, worn]))
+  input(c, eye, at()); await sleep(100)
+  await run('/kill ' + foe); await run('/clear'); await run('/effect clear BedPlug'); await run('/gamemode creative BedPlug')
+  await run('/gamerule spawn_mobs true')
+}
+
 // Blocks light goes through (API 0.17). The grate is drawn with the holes of its picture;
 // the drive shaft is not drawn (a picture of nothing on all sides), but its item and the
 // bits that fly when it breaks have its picture, and a rod turns in its place.
@@ -1247,6 +1322,23 @@ async function gemWork(c, run, eye, reg, rid) {
   check('a grindstone makes one ruby axe of two worn ones', up && ok(r) && one, up + ' ' + short(r) + ' ' + one)
   await close()
 
+  // The smithing table puts a trim on a plugin's helmet (API 0.56), which the game takes for one
+  // of its own that can be trimmed by its tag.
+  const tags = n => { const i = item(n); return i ? JSON.stringify(plain(i.nbt)) : '' }
+  const cd = (c.got.crafting_data || [])[0] || {}
+  const trim = (cd.smithing_trim_recipes || []).find(r => (r.template || {}).name === 'minecraft:coast_armor_trim_smithing_template' || (r.template || {}).tag === 'minecraft:trim_templates')
+  await put(0, 'minecraft:coast_armor_trim_smithing_template'); await put(1, 'gems:ruby_helmet[minecraft:damage=7]'); await put(2, 'minecraft:gold_ingot')
+  up = await open('minecraft:smithing_table', 'smithing_table')
+  const [ta, tb, tc] = [await move(0, 1, 'smithing_table_template', 53), await move(1, 1, 'smithing_table_input', 51), await move(2, 1, 'smithing_table_material', 52)]
+  r = trim && await request([{ type_id: 'craft_recipe', legacy_type_id: 10, recipe_network_id: trim.network_id, times_crafted: 1 },
+    { type_id: 'consume', legacy_type_id: 5, count: 1, source: slot('smithing_table_template', 53, ta) }, { type_id: 'consume', legacy_type_id: 5, count: 1, source: slot('smithing_table_input', 51, tb) },
+    { type_id: 'consume', legacy_type_id: 5, count: 1, source: slot('smithing_table_material', 52, tc) },
+    { type_id: 'take', legacy_type_id: 0, count: 1, source: slot('creative_output', 50, 0), destination: slot('hotbar', 5, 0) }])
+  const trimmed = await has(5, 'gems:ruby_helmet[minecraft:damage=7,minecraft:trim={material:"minecraft:gold",pattern:"minecraft:coast"}]')
+  check('the smithing table puts a trim on the ruby helmet', up && trim && ok(r) && trimmed && tags('ruby_helmet').includes('minecraft:trimmable_armors') && !tags('ruby_shield').includes('trimmable'),
+    up + ' ' + short(trim) + ' ' + short([ta, tb, tc]) + ' ' + short(r) + ' ' + trimmed)
+  await close()
+
   // The axe on a log, in survival: stripped, with the sound of it, and the axe wears.
   await run('/effect give BedPlug minecraft:resistance 60 4 true')
   await run('/gamemode survival BedPlug')
@@ -1258,6 +1350,20 @@ async function gemWork(c, run, eye, reg, rid) {
   const bare = (await run(`/execute if block ${spot} minecraft:stripped_oak_log`)).some(t => t.includes('Test passed'))
   const worn = await has(0, 'gems:ruby_axe[minecraft:damage=1]')
   check('the ruby axe strips a log and wears down', bare && worn, bare + ' ' + worn + ' ' + short((c.got.level_sound_event || []).map(p => p.sound_id)))
+  // A trunk of three at one blow while sneaking (`break-block-as`), a use for each log.
+  await run(`/fill ${at.x} ${at.y} ${at.z} ${at.x} ${at.y + 2} ${at.z} minecraft:oak_log`, 300)
+  const low = more => Object.assign({ input_data: ['vertical_collision', 'sneaking', 'sneak_down'] }, more)
+  const blow = action => low({ block_action: [{ action, position: at, face: 1 }] })
+  for (let i = 0; i < 3; i++) { input(c, eye, low()); await sleep(50) }
+  c.got.level_event = []
+  input(c, eye, blow('start_break'))
+  for (let i = 1; i < 16; i++) { await sleep(50); input(c, eye, i < 12 ? blow('crack_break') : i === 12 ? blow('predict_break') : low()) }
+  await sleep(300)
+  const broke = (c.got.level_event || []).filter(e => e.event === 'particle_destroy_block' || e.event === 2001).map(e => Math.floor(e.position.y) - at.y).sort()
+  const cut = (await run(`/execute if blocks ${at.x} ${at.y} ${at.z} ${at.x} ${at.y + 2} ${at.z} ${at.x + 1} ${at.y} ${at.z} all`)).some(t => t.includes('Test passed'))
+  const tired = await has(0, 'gems:ruby_axe[minecraft:damage=4]')
+  check('sneaking with the ruby axe takes a whole trunk, a use for each log', cut && tired, cut + ' ' + tired + ' ' + short(broke) + ' ' + short([...new Set((c.got.level_event || []).map(e => e.event))]))
+  for (let i = 0; i < 2; i++) { input(c, eye); await sleep(50) }
   await run('/gamemode creative BedPlug'); await run('/effect clear BedPlug'); await run(area); await run('/clear')
 }
 
@@ -1310,7 +1416,7 @@ async function gemStructure(c, run, eye) {
     short(r) + ' ' + short(first) + ' want ' + log('y') + ' ' + short(seen.map(p => p.entity_type)))
   const ways = ids.map(id => (c.got.move_entity || []).filter(p => String(p.runtime_entity_id) === id).map(p => [p.position.x - x, p.position.y - fy, p.position.z - fz].map(v => Math.round(v * 100) / 100)))
   const ends = ways.map(w => JSON.stringify(w[w.length - 1])).sort()
-  check('they are moved ten times a second to where they end up', ways.every(w => w.length >= 15 && w.length <= 24) && JSON.stringify(ends) === JSON.stringify(['[-0.5,1,0.5]', '[0.5,1,0.5]', '[1.5,1,0.5]']), short(ways.map(w => w.length)) + ' ' + short(ends))
+  check('they are moved every tick, as somebody may stand on them, to where they end up', ways.every(w => w.length >= 36 && w.length <= 42) && JSON.stringify(ends) === JSON.stringify(['[-0.5,1,0.5]', '[0.5,1,0.5]', '[1.5,1,0.5]']), short(ways.map(w => w.length)) + ' ' + short(ends))
   const turned = ids.map(id => (c.got.set_entity_data || []).filter(p => String(p.runtime_entity_id) === id).map(p => meta(p.metadata, 'variant')).filter(v => v !== undefined))
   check('halfway each becomes the log that lies', turned.every(t => t.length >= 1 && t[t.length - 1] === log('x')), short(turned) + ' want ' + log('x'))
   const lying = []
@@ -1322,7 +1428,7 @@ async function gemStructure(c, run, eye) {
 
 // Clicks on blocks of a moving structure (API 0.50): an unseen stand with a box of its own for
 // the lever and for the barrel of a cart, which go along with it.
-async function gemCart(c, run, eye) {
+async function gemCart(c, run, eye, rid) {
   const x = Math.floor(eye.x) + 0.5, y = Math.round(eye.y - 1.62) + 0.5, z = Math.floor(eye.z) + 0.5
   await run(`/tp BedPlug ${x} ${y - 0.5} ${z} 0 0`)
   await run('/clear')
@@ -1365,10 +1471,44 @@ async function gemCart(c, run, eye) {
   const flips = (c.got.set_entity_data || []).filter(p => added.some(a => a.entity_type === 'minecraft:falling_block' && String(a.runtime_id) === String(p.runtime_entity_id)) && value(p, 'variant') !== undefined).map(p => value(p, 'variant'))
   check('its lever flips, sets it off and stops it, and the boxes go along', off.some(t => t.includes('Off it goes')) && stops.some(t => t.includes('It stops')) && far(lever) > 0.8 && far(lever) < 3 &&
     flips.length === 2 && flips[0] !== flips[1], short([off, stops, far(lever), far(barrel), flips]))
-  c.got.remove_entity = []
-  await run(`/kill @e[type=block_display,x=${x},y=${y},z=${z},distance=..10]`, 500)
+  // One can stand on it (API 0.55): its blocks are as solid as boats and as high as they are,
+  // and whoever stands on it is taken along by their speed, which a server sets.
+  const blocks = added.filter(p => p.entity_type === 'minecraft:falling_block')
+  // (By their numbers: the library's names for the second word are off by a few.)
+  const flag = (p, word, bit) => { const m = value(p, word); return !!m && (BigInt(m._value) >> BigInt(bit) & 1n) === 1n }
+  const [stackable, collidable] = [p => flag(p, 'flags', 37), p => flag(p, 'flags_extended', 121 - 64)]
+  const solid = blocks.filter(p => stackable(p) && collidable(p)).map(p => [value(p, 'boundingbox_width'), value(p, 'boundingbox_height')])
+  check('its planks and its barrel are solid, a block wide and high, and its lever is not', solid.length === 4 && solid.every(s => Math.abs(s[0] - 1) < 0.01 && Math.abs(s[1] - 1) < 0.01), short(blocks.map(p => [stackable(p), collidable(p), value(p, 'boundingbox_width'), value(p, 'boundingbox_height')])))
+  const cartX = async () => Number(((await run(`/data get entity @e[type=block_display,x=${x},y=${y},z=${z + 2},distance=..20,sort=nearest,limit=1] Pos`)).join(' ').replace(/§./g, '').match(/\[(-?[\d.]+)d/) || [])[1])
+  c.got.add_entity = []; c.got.remove_entity = []
+  const from = await cartX()
+  if (!(from > x && from < x + 5)) { check('a player who stands on it rides along', false, 'no cart at ' + from); return }
+  await run(`/tp BedPlug ${from} ${y + 0.5} ${z + 2} -90 50`)
+  const me = { x: from, y: y + 0.5 + 1.62, z: z + 2 }
+  let speed = 0, pushes = 0
+  const steps = async n => {
+    for (let i = 0; i < n; i++) {
+      for (const p of c.got.set_entity_motion || []) if (String(p.runtime_entity_id) === String(rid)) { speed = p.velocity.x; pushes++ }
+      c.got.set_entity_motion = []
+      me.x += speed; speed *= 0.546
+      input(c, me, { pitch: 50, yaw: -90, position: { ...me } })
+      await sleep(50)
+    }
+  }
+  await steps(10)
+  const pull = () => c.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0, legacy_transactions: undefined }, transaction_type: 'item_use_on_entity', actions: [],
+    transaction_data: { entity_runtime_id: BigInt(lever.runtime_id), action_type: 'interact', hotbar_slot: 0, hand: 'main_hand',
+      held_item: { network_id: 0, count: 0, metadata: 0, has_stack_id: false, block_runtime_id: 0, extra: undefined }, player_pos: me, click_pos: { x: 0, y: 0, z: 0 } } } })
+  c.got.text = []; pushes = 0
+  pull(); await steps(40); pull(); await steps(10)
+  const [rode, to] = [me.x - from, await cartX()]
+  check('a player who stands on it rides along', pushes >= 25 && to - from > 2.5 && Math.abs(rode - (to - from)) < 0.45, short([from, to, rode, pushes]))
+  await run(`/kill @e[type=block_display,x=${x},y=${y},z=${z},distance=..20]`, 500)
+  // (They come and go with the distance as well.)
+  const boxes = [barrel, lever, ...(c.got.add_entity || []).filter(p => p.entity_type === 'minecraft:armor_stand')].map(p => String(p.unique_id))
   const gone = (c.got.remove_entity || []).map(p => String(p.entity_id_self))
-  check('and the boxes go when the cart does', [barrel, lever].every(p => gone.includes(String(p.unique_id))), short(gone))
+  check('and the boxes go when the cart does', boxes.every(id => gone.filter(g => g === id).length >= boxes.filter(b => b === id).length), short([boxes, gone]))
+  await run(`/tp BedPlug ${x} ${y - 0.5} ${z} 0 0`)
   await run('/clear')
 }
 
@@ -1384,7 +1524,7 @@ async function gemShapes(c, run, eye, defs, files) {
     JSON.stringify(box(stand)) === '[1,[[0,0,0,16,8,16]],1,[-8,0,-8],[16,8,16]]' && !box(grate), short([box(rod), box(stand), box(shaft), box(grate)]))
   const geo = {}, files_ = Object.keys(files).filter(f => f.startsWith('models/blocks/') && f.endsWith('.json')).sort()
   for (const f of files_) { try { const g = JSON.parse(files[f])['minecraft:geometry'][0]; geo[g.description.identifier] = g.bones[0].cubes } catch (e) { console.log('ERR', f, e.message) } }
-  check('the pack has the geometry of each', JSON.stringify(Object.keys(geo).filter(n => !/^geometry\.flint_(slab|stairs|door|trapdoor|gate|fence|wall|pane)/.test(n)).sort()) === '["geometry.flint_gems_pedestal","geometry.flint_gems_shaft","geometry.flint_rod"]' &&
+  check('the pack has the geometry of each', JSON.stringify(Object.keys(geo).filter(n => !/^geometry\.flint_(slab|stairs|door|trapdoor|gate|fence|wall|pane|sheet|plate|rail)/.test(n)).sort()) === '["geometry.flint_gems_pedestal","geometry.flint_gems_shaft","geometry.flint_rod"]' &&
     rod['minecraft:geometry'].identifier === 'geometry.flint_rod' && stand['minecraft:geometry'].identifier === 'geometry.flint_gems_pedestal' &&
     JSON.stringify([geo['geometry.flint_rod'][0].origin, geo['geometry.flint_rod'][0].size]) === '[[-2,0,-2],[4,16,4]]' && geo['geometry.flint_gems_pedestal'].length === 4, short(files_) + ' ' + short(Object.keys(geo)))
   // Every picture the faces name is one of the block's materials, which is in the atlas and
@@ -1650,6 +1790,99 @@ async function gemFences(c, run, eye, defs, files, reg, rid) {
   await run('/clear')
 }
 
+// What lies flat (API 0.57): a rug, a pressure plate and two rails. How each state looks and lies is
+// worked out from the definitions and the pack as the game does, and held to what the state says.
+async function gemFlat(c, run, eye, defs, files, reg, rid) {
+  const plain = v => v && v.value !== undefined && v.type !== undefined ? plain(v.value) : Array.isArray(v) ? v.map(plain) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, plain(x)])) : v
+  const names = ['ruby_rug', 'ruby_plate', 'ruby_rail', 'ruby_booster']
+  const all = names.map(n => { const d = defs.find(b => b.name === 'gems:' + n); return d ? plain(d.state) : {} })
+  if (all.some(b => !b.permutations || !b.components)) { check('what lies flat is defined', false, short(all)); return }
+  const made = {}
+  for (const f of Object.keys(files).filter(f => f.startsWith('models/blocks/') && f.endsWith('.json'))) for (const g of JSON.parse(files[f])['minecraft:geometry']) made[g.description.identifier] = g.bones
+  const props = b => (b.properties || []).map(p => [p.name.replace('flint:', ''), p.enum])
+  const states = b => props(b).reduce((l, [name, values]) => l.flatMap(s => values.map(v => ({ ...s, [name]: v }))), [{}])
+  const holds = (cond, state) => { const m = /^query\.block_state\('flint:(\w+)'\) == '(\w+)'$/.exec(cond); if (!m) throw new Error('condition ' + cond); return state[m[1]] === m[2] }
+  // Where the four corners of a sheet of a geometry are, by its turn, in pixels of the block.
+  const corners = (g, ry) => {
+    const { origin: o, size: s, pivot, rotation } = made[g][0].cubes[0]
+    // (A geometry is seen from the other side: its x axis is the world's turned round.)
+    return [[0, 0], [1, 0], [0, 1], [1, 1]].map(([a, b]) => {
+      let [x, y, z] = [-(o[0] + a * s[0]), o[1] + s[1], o[2] + b * s[2]]
+      if (rotation) {
+        const r = -rotation[0] * Math.PI / 180, [py, pz] = [y - pivot[1], z - pivot[2]]
+        y = pivot[1] + py * Math.cos(r) - pz * Math.sin(r); z = pivot[2] + py * Math.sin(r) + pz * Math.cos(r)
+      }
+      for (let i = 0; i < ry; i++) [x, z] = [z, -x]
+      return [x, y, z].map(v => Math.round(v * 10) / 10)
+    })
+  }
+  const wrong = [], seen = []
+  for (const [i, b] of all.entries()) for (const s of states(b)) {
+    const parts = [b.components, ...b.permutations.filter(p => holds(p.condition, s)).map(p => p.components)]
+    const last = k => parts.map(p => p[k]).filter(v => v !== undefined).pop()
+    const g = last('minecraft:geometry').identifier, ry = (last('minecraft:transformation') || { RY: 0 }).RY, at = corners(g, ry)
+    const picture = last('minecraft:material_instances').materials['*'].texture, box = last('minecraft:selection_box').size
+    const [up, bend] = [/^ascending_(\w+)$/.exec(s.shape || ''), /^(north|south)_(east|west)$/.test(s.shape || '')]
+    const high = { north: p => p[2] === -8, south: p => p[2] === 8, east: p => p[0] === 8, west: p => p[0] === -8 }
+    const heights = at.map(p => i === 0 ? 1 : i === 1 ? (s.powered === 'true' ? 0.5 : 1) : up && high[up[1]](p) ? 17 : 1)
+    const other = i === 3 || i === 1 ? s.powered === 'true' : bend
+    if (short(at.map(p => p[1])) !== short(heights) || picture !== 'flint_gems_' + names[i] + (other ? '_top' : '') || last('minecraft:collision_box').enabled !== 0 ||
+      box[1] !== (up ? 8 : i > 1 ? 2 : heights[0])) wrong.push([names[i], s, g, ry, at, picture, box])
+    seen.push(i)
+  }
+  const counts = names.map((_, i) => seen.filter(k => k === i).length)
+  check('what lies flat looks and lies as each of its states says, and nobody bumps into it', !wrong.length && short(counts) === short([4, 2, 10, 12]), wrong.length + ' ' + short(counts) + ' ' + short(wrong.slice(0, 2)))
+  // A corner's picture goes from the south to the east and is turned from there; a straight one lies north to south.
+  const turns = Object.fromEntries(states(all[2]).map(s => [s.shape, (all[2].permutations.filter(p => holds(p.condition, s)).map(p => p.components['minecraft:transformation']).filter(Boolean).pop() || { RY: 0 }).RY]))
+  check('rails are turned the way they go', short([turns.north_south, turns.east_west, turns.south_east, turns.south_west, turns.north_west, turns.north_east]) === short([0, 3, 0, 3, 2, 1]), short(turns))
+  check('a rail is a flat picture in the hand', reg.some(i => i.name === 'gems:ruby_rail') && reg.some(i => i.name === 'gems:ruby_plate'), '')
+
+  const fx = Math.floor(eye.x), fy = Math.round(eye.y - 1.62), fz = Math.floor(eye.z), at = { x: fx - 2, y: fy, z: fz }, spot = `${at.x} ${fy} ${at.z}`
+  const area = `/fill ${at.x - 1} ${fy} ${fz - 1} ${at.x + 1} ${fy + 2} ${fz + 1} minecraft:air`
+  const id = (name, s) => blockHashStates('gems:' + name, Object.fromEntries(Object.entries(s).map(([k, v]) => ['flint:' + k, v])))
+  const told = () => (c.got.update_block || []).filter(p => p.position.x === at.x && p.position.y === fy && p.position.z === at.z && p.layer === 0).map(p => p.block_runtime_id >>> 0)
+  // A rail laid beside one of vanilla's goes on to it.
+  await run('/clear'); await run(area)
+  await run(`/setblock ${at.x} ${fy - 1} ${at.z} minecraft:grass_block`)
+  await run(`/setblock ${at.x + 1} ${fy} ${at.z} minecraft:rail`)
+  const item = reg.find(i => i.name === 'gems:ruby_rail')
+  c.got.inventory_slot = []
+  await run('/give BedPlug gems:ruby_rail 4', 600)
+  const slot = item && (c.got.inventory_slot || []).filter(p => p.item && p.item.network_id === item.runtime_id).pop()
+  if (!slot) { check('the rail is given', false, short(c.got.inventory_slot)); return }
+  c.queue('mob_equipment', { runtime_entity_id: rid, item: slot.item, slot: slot.slot, selected_slot: slot.slot, window_id: 'inventory' })
+  for (let i = 0; i < 4; i++) { input(c, eye, { yaw: 90, head_yaw: 90, pitch: 20 }); await sleep(50) }
+  c.got.update_block = []
+  c.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0, legacy_transactions: undefined }, transaction_type: 'item_use', actions: [],
+    transaction_data: { action_type: 'click_block', trigger_type: 'player_input', block_position: { ...at, y: fy - 1 }, face: 1, hotbar_slot: slot.slot, hand: 'main_hand',
+      held_item: slot.item, player_pos: eye, click_pos: { x: 0.5, y: 1, z: 0.5 }, block_runtime_id: 0, client_prediction: 'success', client_cooldown_state: 'off' } } })
+  await sleep(500)
+  let got = told()
+  check('a Bedrock player lays a rail, which goes on to vanilla\'s', got[got.length - 1] === id('ruby_rail', { shape: 'east_west' }) &&
+    (await run(`/execute if block ${at.x + 1} ${fy} ${at.z} minecraft:rail[shape=east_west]`)).some(t => t.includes('Test passed')), short([got, id('ruby_rail', { shape: 'east_west' })]))
+  // One in water has the water on the second layer, as vanilla's rails.
+  await run(`/setblock ${spot} minecraft:air`)
+  c.got.update_block = []
+  await run(`/setblock ${spot} gems:ruby_booster[shape=north_south,waterlogged=true]`, 400)
+  got = told()
+  const wet = (c.got.update_block || []).filter(p => p.position.x === at.x && p.position.y === fy && p.layer === 1)
+  check('one in water has its water in the other layer', got[got.length - 1] === id('ruby_booster', { powered: 'false', shape: 'east_west' }) && wet.length === 1, short([got, wet]))
+  // The plate goes down under who carries a ruby, and says no to a pig.
+  await run(area)
+  await run(`/setblock ${spot} gems:ruby_plate`, 300)
+  c.got.update_block = []
+  await run(`/summon minecraft:pig ${at.x}.5 ${fy} ${at.z}.5 {NoAI:1b,Tags:["flat"]}`, 700)
+  const pig = told()
+  await run('/kill @e[tag=flat]', 200)
+  check('the plate stays up under a pig', !pig.length, short(pig))
+  await run(`/setblock ${spot} minecraft:light_weighted_pressure_plate`, 300)
+  c.got.update_block = []
+  await run(`/setblock ${spot} gems:ruby_plate[powered=true]`, 300)
+  got = told()
+  check('and is drawn as pressed when it is', got[0] === id('ruby_plate', { powered: 'true' }), short([got, id('ruby_plate', { powered: 'true' })]))
+  await run(area); await run('/kill @e[type=item]'); await run('/clear')
+}
+
 async function gemTurns(c, run, eye, defs, reg, rid) {
   const full = v => JSON.stringify(v, (k, x) => typeof x === 'bigint' ? x.toString() : x)
   const def = n => { const d = defs.find(b => b.name === n); return d ? full(d.state) : '' }
@@ -1852,8 +2085,7 @@ async function openMenus(c, run) {
   }
   const close = async () => { c.queue('container_close', { window_id: win, window_type: 'container', server: false }); await sleep(400) }
   const look = i => [(box[i] || {}).network_id, (box[i] || {}).count, nameOf(box[i])]
-  // (Slimes come up in the flat world, and strike whoever is not creative.)
-  await run('/gamerule spawn_mobs false'); await run('/kill @e[type=slime]')
+  await noSlimes(run)
   await run('/gamemode survival'); await run('/clear')
   c.got.inventory_slot = []
   for (const [i, what] of ['diamond 5', 'stone 8', 'iron_sword', 'gold_ingot 9'].entries()) await run(`/item replace entity BedPlug hotbar.${i} with ${what}`, 250)
@@ -1893,12 +2125,13 @@ async function openMenus(c, run) {
   await close()
   const thanks = (c.got.text || []).map(t => t.message)
   await show('/donations')
-  const there = box.findIndex(i => i.network_id === stone)
+  // (A slot there always is, or the request cannot be written at all.)
+  const found = box.findIndex(i => i.network_id === stone), there = Math.max(found, 0)
   const id = (box[there] || {}).stack_id || 0
   const part = await move('take', 2, slot('container', there, id), slot('cursor', 0, 0))
   const whole = await move('take', 8, slot('container', there, id), slot('cursor', 0, 0))
   check('a donation box of one row takes nothing in the rows below it, keeps what is in it, and gives it out whole', short([r.status, beyond.status, part.status, whole.status]) === short(['ok', 'error', 'error', 'ok'])
-    && short(thanks) === short(['§aThank you for 8 items']) && there >= 0 && box.length === 54, short([r.status, beyond.status, part.status, whole.status]) + ' ' + short(thanks) + ' ' + there + ' ' + box.length)
+    && short(thanks) === short(['§aThank you for 8 items']) && found >= 0 && box.length === 54, short([r.status, beyond.status, part.status, whole.status]) + ' ' + short(thanks) + ' ' + found + ' ' + box.length)
   await close()
   await run('/clear'); await run('/gamemode creative')
   await run('/gamerule spawn_mobs true')
@@ -2240,6 +2473,11 @@ async function news(c, run, eye, me) {
   const slots = [...await during(() => hold(6)), ...await during(() => hold(0))]
   check('it hears of the slot in a Bedrock hand', JSON.stringify(slots) === '["BedPlug turns from slot 0 to 6","BedPlug turns from slot 6 to 0"]', short(slots))
 
+  // A click (or tap) at nothing, which the game reports as such.
+  await run('/item replace entity BedPlug weapon.mainhand with minecraft:stick')
+  const swung = await during(() => input(c, { x: fx + 0.5, y: eye.y, z: fz + 0.5 }, { input_data: ['vertical_collision', 'missed_swing'] }))
+  check('it hears of a swing at nothing on Bedrock', JSON.stringify(swung) === '["BedPlug swings a stick at nothing"]', short(swung))
+
   const chest = { x: fx + 1, y: fy, z: fz }
   await run(`/setblock ${chest.x} ${chest.y} ${chest.z} minecraft:chest`)
   await run('/herald forbid containers')
@@ -2310,6 +2548,66 @@ async function news(c, run, eye, me) {
   r = await run('/herald listen')
   check('/herald listen again ends it', r.some(t => t.includes('BedPlug hears no more')), short(r))
   await run('/clear')
+}
+
+// What only one player sees (API 0.61), with the hunt plugin: gold that is not there, and words.
+async function hunt(c, run, eye, me) {
+  const fx = Math.floor(eye.x), fy = Math.round(eye.y - 1.62), fz = Math.floor(eye.z)
+  const spots = [[0, 4], [4, 1], [3, -4], [-3, -4], [-4, 1]].map(([x, z]) => ({ x: fx + x, y: fy, z: fz + z }))
+  const gold = blockHash('minecraft:gold_block'), air = blockHash('minecraft:air')
+  // What each place was last said to hold.
+  const shown = () => spots.map(s => (c.got.update_block || []).filter(p => (p.layer || 0) === 0 && p.position.x === s.x && p.position.y === s.y && p.position.z === s.z).map(p => p.block_runtime_id >>> 0).pop())
+  const plain = v => JSON.stringify(v, (k, x) => typeof x === 'bigint' ? String(x) : x)
+  // The words over the middle, from whatever carries them.
+  const words = () => ['add_entity', 'add_player', 'set_entity_data'].flatMap(n => (c.got[n] || []).map(plain)).flatMap(t => t.match(/\d blocks? of gold to find/g) || [])
+  const clear = () => { for (const n of ['update_block', 'add_entity', 'add_player', 'set_entity_data', 'remove_entity']) c.got[n] = [] }
+  const none = { network_id: 0, count: 0, metadata: 0, has_stack_id: false, block_runtime_id: 0, extra: { has_nbt: 'false', can_place_on: [], can_destroy: [] } }
+  const hit = async at => {
+    input(c, eye, { block_action: [{ action: 'start_break', position: at, face: 1 }] })
+    for (let i = 0; i < 6; i++) { input(c, eye); await sleep(50) }
+    await sleep(200)
+  }
+  const home = `/tp BedPlug ${fx + 0.5} ${fy} ${fz + 0.5}`
+  await run('/gamemode creative'); await run('/clear'); await run(`/fill ${fx - 5} ${fy} ${fz - 5} ${fx + 5} ${fy + 2} ${fz + 5} air`); await run(home, 600)
+  for (let i = 0; i < 4; i++) { input(c, eye); await sleep(50) }
+  clear()
+  let r = await run('/hunt', 700)
+  const first = shown(), read = words()
+  const real = await run(`/execute if block ${spots[0].x} ${fy} ${spots[0].z} minecraft:air`)
+  check('/hunt shows a Bedrock player blocks that are not there', first.every(s => s === gold) && real.some(t => t.includes('Test passed')), short([r, first, gold, real]))
+  check('and words that float for them', read.includes('5 blocks of gold to find'), short([read, c.got.add_entity]))
+
+  // Away, to where the game forgets it all, and back.
+  await run('/tp BedPlug 2300 100 2300', 1500); clear()
+  await run(home, 2000)
+  const back = shown(), again = words()
+  check('it is all still there on Bedrock for who comes back', back.every(s => s === gold) && again.includes('5 blocks of gold to find'), short([back, again]))
+  for (let i = 0; i < 6; i++) { input(c, eye); await sleep(50) }
+
+  await run(`/setblock ${spots[1].x} ${fy} ${spots[1].z} minecraft:oak_planks`)
+  clear()
+  await hit(spots[0])
+  const one = shown()[0], left = words()
+  await hit(spots[1])
+  const two = shown()[1]
+  const whole = [await run(`/execute if block ${spots[0].x} ${fy - 1} ${spots[0].z} minecraft:grass_block`), await run(`/execute if block ${spots[1].x} ${fy} ${spots[1].z} minecraft:oak_planks`)]
+  check('a hit finds one, and the real blocks stay', one === air && two === blockHash('minecraft:oak_planks') && left.includes('4 blocks of gold to find') && whole.every(w => w.some(t => t.includes('Test passed'))),
+    short([one, two, left, whole]))
+  // The other button (a tap) finds one too.
+  clear()
+  c.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0, legacy_transactions: undefined }, transaction_type: 'item_use', actions: [],
+    transaction_data: { action_type: 'click_block', trigger_type: 'player_input', block_position: spots[2], face: 1, hotbar_slot: 0, hand: 'main_hand',
+      held_item: none, player_pos: eye, click_pos: { x: 0.5, y: 1, z: 0.5 }, block_runtime_id: 0, client_prediction: 'success', client_cooldown_state: 'off' } } })
+  await sleep(500)
+  const tapped = [shown()[2], words()]
+  check('a tap finds one too', tapped[0] === air && tapped[1].includes('2 blocks of gold to find'), short(tapped))
+  await hit(spots[3])
+  c.got.text = []; clear()
+  await hit(spots[4])
+  const said = (c.got.text || []).map(t => t.message), gone = (c.got.remove_entity || []).length
+  r = await run('/clear BedPlug minecraft:gold_ingot 0')
+  check('who has found all is told so on Bedrock', said.some(t => t.includes('You have found all the gold!')) && gone >= 1 && r.some(t => t.includes('Found 1 ')), short([said, gone, r]))
+  await run(`/setblock ${spots[1].x} ${fy} ${spots[1].z} air`); await run('/clear')
 }
 
 // Worlds made and thrown away while everybody plays (API 0.46), with the arena plugin. For
@@ -2520,6 +2818,7 @@ async function main() {
   if ((await run('/plugins')).some(t => t.includes('atlas'))) await atlas(c, run)
   if ((await run('/plugins')).some(t => t.includes('staff'))) await staff(c, run)
   if ((await run('/plugins')).some(t => t.includes('herald'))) await news(c, run, eye, BigInt(start.runtime_entity_id))
+  if ((await run('/plugins')).some(t => t.includes('hunt'))) await hunt(c, run, eye, BigInt(start.runtime_entity_id))
   if ((await run('/plugins')).some(t => t.includes('arena'))) await worlds(c, run)
   if ((await run('/plugins')).some(t => t.includes('bakery'))) await care(c, run, cmds)
 
@@ -2532,5 +2831,8 @@ function report () {
   for (const [n, ok, d] of results) { console.log((ok ? 'PASS ' : 'FAIL ') + n + (ok ? '' : ' -- ' + d)); if (ok) pass++ }
   console.log(`${pass}/${results.length} passed`)
 }
+// What was found out so far is told even if the player falls over.
+process.on('uncaughtException', e => { report(); console.log('FAIL ' + (e.stack || e)); process.exit(1) })
+process.on('unhandledRejection', e => { report(); console.log('FAIL ' + ((e && e.stack) || e)); process.exit(1) })
 main()
 setTimeout(() => { report(); console.log('TIMEOUT'); process.exit(1) }, 480000)

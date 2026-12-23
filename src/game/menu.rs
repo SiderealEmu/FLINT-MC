@@ -14,6 +14,8 @@ pub mod bundle;
 mod work;
 #[cfg(test)]
 pub(crate) use work::{anvil, grindstone};
+#[cfg(test)]
+pub(crate) use work::{accepts, smithing};
 pub use work::{Check, Fx, Trade, Work, WorkReq};
 
 /// Where a slot's item is stored.
@@ -937,11 +939,27 @@ impl View<'_> {
         if matches!(self.rule(i), Rule::CraftResult | Rule::Out) {
             self.crafted(&mut out);
         }
-        // `ItemStack.onCraftedBy`: what comes out of a result slot counts as crafted.
-        if matches!(self.rule(i), Rule::CraftResult | Rule::Out | Rule::FurnaceResult) && !out.is_empty() {
-            self.fx.push(Fx::Stat(super::stats::Stat::item(super::stats::CRAFTED, out.id), out.count as i32));
+        if self.taking_counts(i) {
+            self.count_crafted(&out, out.count);
         }
         if out.is_empty() { None } else { Some(out) }
+    }
+
+    /// Whether what is taken out of this slot counts as crafted (`ItemStack.onCraftedBy`):
+    /// not what an anvil, a grindstone, a loom or a cartography table gives.
+    fn taking_counts(&self, i: usize) -> bool {
+        match self.rule(i) {
+            Rule::CraftResult | Rule::FurnaceResult => true,
+            Rule::Out => matches!(self.menu.kind, MenuKind::Stonecutter | MenuKind::Smithing | MenuKind::Merchant),
+            _ => false,
+        }
+    }
+
+    /// The statistic of things made: `n` of this item.
+    fn count_crafted(&mut self, s: &ItemStack, n: u8) {
+        if !s.is_empty() && n > 0 {
+            self.fx.push(Fx::Stat(super::stats::Stat::item(super::stats::CRAFTED, s.id), n as i32));
+        }
     }
 
     /// `Item.onCraftedBy`: a map result with `map_post_processing` becomes a new map.
@@ -1313,6 +1331,12 @@ impl View<'_> {
             }
             return ItemStack::EMPTY;
         }
+        // `Slot.onQuickCraft`: what went over counts as crafted. A stonecutter and a smithing
+        // table have none and count only what found no room.
+        if self.taking_counts(i) {
+            let left = matches!(self.menu.kind, MenuKind::Stonecutter | MenuKind::Smithing);
+            self.count_crafted(&clicked, if left { stack.count } else { clicked.count - stack.count });
+        }
         if !is_result {
             self.set(i, stack.clone());
         }
@@ -1427,6 +1451,10 @@ impl View<'_> {
                         self.inv.set(src_slot, target.clone());
                         let t = self.remove(i, 99);
                         let _ = t;
+                        // `Slot.onSwapCraft`: a furnace and a trader do not count this way.
+                        if self.taking_counts(i) && self.rule(i) != Rule::FurnaceResult && self.menu.kind != MenuKind::Merchant {
+                            self.count_crafted(&target, target.count);
+                        }
                         self.on_take(i, &target, &mut drops);
                     }
                 } else if target.is_empty() {
@@ -1923,6 +1951,32 @@ impl View<'_> {
         }
     }
 
+    /// A request takes `count` of the items in a slot away (to another slot, or into the
+    /// world): whether the slot gives them, and what comes of it.
+    fn req_taken(&mut self, from: ReqSlot, src: &ItemStack, count: u8, to: Option<ReqSlot>) -> Result<(), &'static str> {
+        if src.is_empty() {
+            return Ok(());
+        }
+        let Some(i) = self.req_index(from) else {
+            // Armour a curse binds, while a screen is open that does not show it.
+            let bound = matches!(from, ReqSlot::Slot(i) if [FEET, inventory::LEGS, inventory::CHEST, HEAD].contains(&(i as usize))) && !self.creative && super::enchant_fx::prevents_change(src);
+            return if bound { Err("slot does not give that item") } else { Ok(()) };
+        };
+        if !self.may_pickup(i) || (self.rule(i) == Rule::Take && count != src.count) {
+            return Err("slot does not give that item");
+        }
+        if self.rule(i) == Rule::FurnaceResult {
+            self.fx.push(Fx::FurnaceOutput);
+            self.count_crafted(src, count);
+        }
+        // A potion taken out of a brewing stand (`PotionSlot.onTake`).
+        if self.rule(i) == Rule::Potion && !matches!(to, Some(ReqSlot::Menu(t)) if self.rule(t as usize) == Rule::Potion) {
+            let taken = src.with_count(count);
+            self.on_take(i, &taken, &mut Drops::new());
+        }
+        Ok(())
+    }
+
     fn req_max(&self, s: ReqSlot, item: &ItemStack) -> u8 {
         match self.req_index(s) {
             Some(i) => self.max_size(i, item),
@@ -1956,22 +2010,7 @@ impl View<'_> {
                         if !v.req_accepts(to, &src) {
                             return Err("slot does not take that item");
                         }
-                        if from != ReqSlot::Created && from != ReqSlot::Cursor {
-                            if let Some(i) = v.req_index(from) {
-                                if !v.may_pickup(i) || (v.rule(i) == Rule::Take && count != src.count) {
-                                    return Err("slot does not give that item");
-                                }
-                                if v.rule(i) == Rule::FurnaceResult {
-                                    v.fx.push(Fx::FurnaceOutput);
-                                }
-                                // A potion taken out of a brewing stand (`PotionSlot.onTake`).
-                                if v.rule(i) == Rule::Potion && !matches!(to, ReqSlot::Menu(t) if v.rule(t as usize) == Rule::Potion) {
-                                    let taken = src.with_count(count);
-                                    let mut d = Drops::new();
-                                    v.on_take(i, &taken, &mut d);
-                                }
-                            }
-                        }
+                        v.req_taken(from, &src, count, Some(to))?;
                         let max = v.req_max(to, &src);
                         if dst.is_empty() {
                             if count > max {
@@ -2001,16 +2040,18 @@ impl View<'_> {
                         if (!y.is_empty() && !v.req_accepts(a, &y)) || (!x.is_empty() && !v.req_accepts(b, &x)) {
                             return Err("slot does not take that item");
                         }
+                        v.req_taken(a, &x, x.count, Some(b))?;
+                        v.req_taken(b, &y, y.count, Some(a))?;
                         v.req_set(a, y, &mut created);
                         v.req_set(b, x, &mut created);
                         changed.extend([a, b]);
                     }
                     StackAction::Drop { count, from } => {
                         let mut src = v.req_get(from, &created);
-                        let whole = v.req_index(from).is_some_and(|i| v.rule(i) == Rule::Take);
-                        if count == 0 || src.count < count || (whole && src.count != count) {
+                        if count == 0 || src.count < count {
                             return Err("bad drop count");
                         }
+                        v.req_taken(from, &src, count, None)?;
                         drops.push(src.split(count));
                         v.req_set(from, src, &mut created);
                         changed.push(from);
@@ -2047,6 +2088,9 @@ impl View<'_> {
                             _ => WorkReq::Recipe(recipe, times),
                         };
                         created = v.work_request(&req)?;
+                        if matches!(v.menu.kind, MenuKind::Stonecutter | MenuKind::Smithing) {
+                            v.count_crafted(&created, created.count);
+                        }
                         work = true;
                     }
                     StackAction::Work(ref req) => {
@@ -2054,6 +2098,9 @@ impl View<'_> {
                             return Err("one craft per request");
                         }
                         created = v.work_request(req)?;
+                        if v.menu.kind == MenuKind::Merchant {
+                            v.count_crafted(&created, created.count);
+                        }
                         work = true;
                     }
                     StackAction::Consume { count, from } if work => {
@@ -2157,6 +2204,7 @@ impl View<'_> {
 
     /// Check what a craft consumed and leave the remainders behind.
     fn finish_craft(&mut self, c: &Craft, drops: &mut Drops) -> Result<(), &'static str> {
+        self.count_crafted(&c.made, c.made.count);
         let r = recipes();
         if c.auto {
             // Every repeat must be makeable from what was consumed.
@@ -2233,6 +2281,136 @@ mod tests {
 
     fn stack(name: &str, n: u8) -> ItemStack {
         ItemStack::new(item_id(name).unwrap(), n)
+    }
+
+    /// How many of an item the screen counted as crafted since the last look.
+    fn counted(v: &mut View, name: &str) -> i32 {
+        let want = crate::game::stats::Stat::item(crate::game::stats::CRAFTED, item_id(name).unwrap());
+        v.fx.drain(..).map(|f| if let Fx::Stat(s, n) = f { if s == want { n } else { 0 } } else { 0 }).sum()
+    }
+
+    /// No way of a Bedrock request around a slot that keeps its items.
+    #[test]
+    fn requests_take_nothing_from_a_locked_slot() {
+        let mut inv = Inventory::default();
+        let mut cont = vec![ItemStack::EMPTY; 27];
+        cont[0] = stack("diamond", 5);
+        let mut menu = Menu::storage(MenuKind::Chest(3), 1, [0, 0, 0], vec![Store::Block([0, 0, 0])]);
+        menu.slots[0].rule = Rule::Preview;
+        let mut bound = stack("iron_helmet", 1);
+        let mut curse = crate::nbt::Compound::new();
+        curse.insert("minecraft:binding_curse", crate::nbt::Tag::Int(1));
+        bound.set_component("enchantments", crate::nbt::Tag::Compound(curse));
+        inv.set(inventory::HEAD, bound);
+        let mut v = View::new(&mut inv, &mut cont, &mut menu, false);
+        for from in [ReqSlot::Menu(0), ReqSlot::Slot(inventory::HEAD as u8)] {
+            let count = v.req_get(from, &ItemStack::EMPTY).count;
+            let to = ReqSlot::Slot(9);
+            for a in [StackAction::Move { count, from, to }, StackAction::Drop { count, from }, StackAction::Swap { a: from, b: to }, StackAction::Swap { a: to, b: from }] {
+                assert!(v.apply_request(&[a.clone()]).is_err(), "{a:?}");
+            }
+        }
+        assert!(v.inv.slots[9].is_empty());
+        // A swap out of a furnace's result hands out the experience too.
+        let mut cont = vec![ItemStack::EMPTY, ItemStack::EMPTY, stack("iron_ingot", 3)];
+        let mut menu = Menu::storage(MenuKind::Furnace, 1, [0, 0, 0], vec![Store::Block([0, 0, 0])]);
+        let mut v = View::new(&mut inv, &mut cont, &mut menu, false);
+        v.apply_request(&[StackAction::Swap { a: ReqSlot::Menu(2), b: ReqSlot::Slot(9) }]).unwrap();
+        assert!(v.fx.iter().any(|f| matches!(f, Fx::FurnaceOutput)));
+        assert_eq!(counted(&mut v, "iron_ingot"), 3);
+    }
+
+    /// Whatever a Bedrock client asks for, right or wrong: nothing is made and nothing is lost.
+    #[test]
+    fn random_requests_neither_make_nor_lose_items() {
+        fn count(sum: &mut std::collections::BTreeMap<u16, i32>, s: &ItemStack, sign: i32) {
+            if s.is_empty() {
+                return;
+            }
+            *sum.entry(s.id).or_default() += sign * s.count as i32;
+            for inside in bundle::Contents::open(s, None).map(|c| c.items).unwrap_or_default() {
+                count(sum, &inside, sign);
+            }
+        }
+        fn all(v: &View, drops: &Drops) -> std::collections::BTreeMap<u16, i32> {
+            let mut sum = Default::default();
+            v.inv.slots.iter().chain([&v.inv.cursor]).chain(v.cont.iter()).chain(v.menu.own.iter()).chain(drops).for_each(|s| count(&mut sum, s, 1));
+            sum
+        }
+        let mut rng = crate::game::enchant::JavaRandom::new(5);
+        let mut n = |k: usize| rng.next_int(k as i32) as usize;
+        let things = ["dirt", "bundle", "iron_helmet", "potion", "coal", "bucket", "blaze_powder", "ender_pearl", "glass_bottle", "shulker_box", "raw_iron"];
+        let mut done = 0;
+        for kind in [MenuKind::Chest(3), MenuKind::Furnace, MenuKind::BrewingStand, MenuKind::Hopper, MenuKind::ShulkerBox, MenuKind::Dispenser] {
+            for _ in 0..60 {
+                let mut cont = vec![ItemStack::EMPTY; kind.own_count()];
+                let mut inv = Inventory::default();
+                for i in 0..kind.own_count() + 41 {
+                    if n(3) > 0 {
+                        let s = ItemStack::new(item_id(things[n(things.len())]).unwrap(), 1);
+                        let most = s.max_stack() as usize;
+                        let s = s.with_count(1 + n(most) as u8);
+                        if i < 41 { inv.set(i, s) } else { cont[i - 41] = s }
+                    }
+                }
+                let own = kind.own_count();
+                let mut menu = Menu::storage(kind, 1, [0, 0, 0], vec![Store::Block([0, 0, 0])]);
+                let mut v = View::new(&mut inv, &mut cont, &mut menu, false);
+                let mut slot = |n: &mut dyn FnMut(usize) -> usize| match n(8) {
+                    0 => ReqSlot::Cursor,
+                    1 => ReqSlot::Created,
+                    2..=4 => ReqSlot::Menu(n(own) as u8),
+                    _ => ReqSlot::Slot(n(46) as u8),
+                };
+                for _ in 0..200 {
+                    let actions: Vec<StackAction> = (0..1 + n(4))
+                        .map(|_| {
+                            let (a, b, c) = (slot(&mut n), slot(&mut n), [0, 1, 1, 2, 16, 64, 200][n(7)]);
+                            match n(8) {
+                                0..=2 => StackAction::Move { count: c, from: a, to: b },
+                                3 => StackAction::Swap { a, b },
+                                4 => StackAction::Drop { count: c, from: a },
+                                5 | 6 => StackAction::BundleIn { count: c, from: a, bundle: b },
+                                _ => StackAction::BundleOut { count: c, bundle: a, slot: n(3) as u8, to: b },
+                            }
+                        })
+                        .collect();
+                    let before = all(&v, &Drops::new());
+                    let drops = match v.apply_request(&actions) {
+                        Ok((_, drops)) => {
+                            done += 1;
+                            drops
+                        }
+                        Err(_) => Drops::new(),
+                    };
+                    assert_eq!(before, all(&v, &drops), "{actions:?}");
+                }
+            }
+        }
+        assert!(done > 1000, "only {done} were taken");
+    }
+
+    #[test]
+    fn every_way_out_of_a_result_counts_as_crafted() {
+        let mut inv = Inventory::default();
+        let mut cont = vec![ItemStack::EMPTY; 3];
+        let mut menu = Menu::storage(MenuKind::Furnace, 1, [0, 0, 0], vec![Store::Block([0, 0, 0])]);
+        let mut v = View::new(&mut inv, &mut cont, &mut menu, false);
+        let iron = stack("iron_ingot", 7);
+        // Shift-clicked, by half, by the drop key: counted. By a number key: not from a furnace.
+        v.set(2, iron.clone());
+        v.click(2, 0, mode::QUICK_MOVE);
+        assert_eq!(counted(&mut v, "iron_ingot"), 7);
+        v.set(2, iron.clone());
+        v.click(2, 1, mode::PICKUP);
+        assert_eq!(counted(&mut v, "iron_ingot"), 4);
+        v.set_carried(ItemStack::EMPTY);
+        v.set(2, iron.clone());
+        v.click(2, 0, mode::THROW);
+        assert_eq!(counted(&mut v, "iron_ingot"), 1);
+        v.set(2, iron);
+        v.click(2, 0, mode::SWAP);
+        assert_eq!(counted(&mut v, "iron_ingot"), 0);
     }
 
     #[test]

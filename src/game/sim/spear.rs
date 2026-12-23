@@ -519,28 +519,26 @@ impl Sim {
 
     /// The spear is lowered (`KineticWeapon`, from `Item.use`).
     pub(super) fn spear_lower(&mut self, id: i32, hand: u8) {
-        let tick = self.tick;
         let Some(p) = self.players.get_mut(&id) else { return };
         let stack = if hand == 0 { p.inv.held() } else { &p.inv.slots[inventory::OFFHAND] };
-        let (item, name, java) = (stack.id, stack.info().name, sound_of(stack, "kinetic_weapon", "sound"));
-        p.using = Some(Using { hand, start: tick, item });
-        p.spear.touched.clear();
+        let (name, java) = (stack.info().name, sound_of(stack, "kinetic_weapon", "sound"));
+        if p.using.is_none() || p.snap.edition == Edition::Bedrock {
+            p.spear.touched.clear();
+        }
         let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
         let bedrock = bedrock_sounds(name);
-        self.broadcast(Event::Using { id, hand: Some(hand) });
+        self.start_using(id, hand);
         if let Some(java) = java {
             self.broadcast_near_except(Some(id), pos, 16.0, Event::Sound { java, bedrock: "", pos, volume: 1.0, pitch: 1.0 });
         }
         self.broadcast_near_except(Some(id), pos, 16.0, Event::PlayerSound { id, pos: [pos[0], pos[1] + 0.9, pos[2]], name: bedrock[0], extra: -1 });
-        self.award_item_stat(id, crate::game::stats::USED, item, 1);
     }
 
     /// Each tick with a lowered spear (`KineticWeapon.damageEntities`).
-    pub(super) fn spear_charge_tick(&mut self, id: i32) {
-        let tick = self.tick;
+    pub(super) fn spear_charge_tick(&mut self, id: i32, held_for: u64) {
         let Some(p) = self.players.get(&id) else { return };
         let Some(u) = &p.using else { return };
-        let (hand, held_for) = (u.hand, tick - u.start);
+        let hand = u.hand;
         let Some(k) = kinetic_of(if hand == 0 { p.inv.held() } else { &p.inv.slots[inventory::OFFHAND] }) else { return };
         self.spear_charge(id, hand, held_for, &k);
     }

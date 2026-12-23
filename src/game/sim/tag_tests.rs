@@ -172,6 +172,94 @@ fn tags_count_at_once_after_a_reload() {
     }
 }
 
+/// Write a pack with these files into the world's folder.
+fn write_pack(s: &TestSim, name: &str, files: &[(&str, &str)]) {
+    let root = s.dir.join("datapacks").join(name);
+    for (path, text) in files {
+        let file = root.join("data").join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    }
+    std::fs::write(root.join("pack.mcmeta"), r#"{"pack": {"min_format": 129, "max_format": 129, "description": "test"}}"#).unwrap();
+}
+
+/// Like on vanilla's server (Dec 2026, 26.4.1): the vanilla pack can be switched off; its loot,
+/// recipes, advancements and templates go with it, while tags stay until some pack has others.
+#[test]
+fn the_vanilla_pack_can_be_switched_off() {
+    let Some(_) = own_process(module_path!(), "the_vanilla_pack_can_be_switched_off") else { return };
+    let mut s = sim("no-vanilla");
+    s.run_tick();
+    write_pack(&s, "biomes", &[("a/tags/worldgen/biome/x.json", r#"{"values": ["plains"]}"#), ("a/recipe/r.json", r#"{"type": "crafting_shapeless", "ingredients": ["dirt"], "result": "stone"}"#)]);
+    write_pack(&s, "logs", &[("minecraft/tags/block/logs.json", r#"{"values": ["stone"]}"#)]);
+    let failed = "Reload failed; keeping old data";
+    let on = |s: &mut Sim| run(s, "datapack list enabled").split_once(": ").map_or(String::new(), |(_, l)| l.replace(" (world)", "").replace(" (built-in)", ""));
+    let loot = |s: &mut Sim| run(s, "loot spawn 0 -50 0 loot chests/simple_dungeon").starts_with("Dropped");
+    let there = |s: &mut TestSim| {
+        s.run_tick();
+        let recipe = |id: &str| crate::game::recipe::recipes().by_name(id).is_some();
+        let template = crate::world::worldgen::structure::template::find("igloo/top").is_some();
+        (loot(s), recipe("minecraft:stick"), recipe("a:r"), !s.cmd.adv.tree.list.is_empty(), template)
+    };
+    run(&mut s, "datapack list");
+    run(&mut s, "forceload add 0 0");
+    s.set_block_flags([1, -60, 1], st("oak_log", &[]), 2 | 16);
+    assert_eq!((on(&mut s).as_str(), there(&mut s)), ("[vanilla]", (true, true, false, true, true)));
+    assert_eq!(run(&mut s, "datapack disable vanilla"), "Disabling data pack [vanilla (built-in)]");
+    assert_eq!(run(&mut s, "datapack list enabled"), "There are no data packs enabled");
+    assert_eq!(there(&mut s), (false, false, false, false, false));
+    assert_eq!(run(&mut s, "datapack disable vanilla"), "Pack 'vanilla' is not enabled!");
+    // No pack has block tags, so the ones from before hold; the same goes for biomes.
+    assert_eq!(run(&mut s, "execute if block 1 -60 1 #logs"), "Test passed");
+    assert_eq!(run(&mut s, "execute if biome 1 -60 1 #is_ocean"), "Test failed");
+    assert!(run(&mut s, "execute if biome 1 -60 1 #a:x").starts_with("Can't find tag"));
+    // `/reload` leaves it off.
+    assert_eq!((run(&mut s, "reload").as_str(), run(&mut s, "datapack list enabled").as_str()), ("Reloading!", "There are no data packs enabled"));
+    // With one block tag the swords would be left without theirs.
+    assert_eq!(run(&mut s, "datapack enable \"file/logs\""), format!("Enabling data pack [file/logs (world)]\n{failed}"));
+    assert_eq!(run(&mut s, "datapack enable \"file/biomes\""), "Enabling data pack [file/biomes (world)]");
+    assert_eq!((on(&mut s).as_str(), there(&mut s)), ("[file/biomes]", (false, false, true, false, false)));
+    assert_eq!(run(&mut s, "execute if biome 1 -60 1 #a:x"), "Test passed");
+    assert!(run(&mut s, "execute if biome 1 -60 1 #is_ocean").starts_with("Can't find tag"));
+    assert_eq!(run(&mut s, "execute if block 1 -60 1 #logs"), "Test passed");
+    // Back again, below the other one; a biome tag that no pack has any more is gone now.
+    run(&mut s, "datapack enable vanilla first");
+    assert_eq!((on(&mut s).as_str(), there(&mut s)), ("[vanilla], [file/biomes]", (true, true, true, true, true)));
+    run(&mut s, "datapack disable \"file/biomes\"");
+    assert!(run(&mut s, "execute if biome 1 -60 1 #a:x").starts_with("Can't find tag"));
+    assert_eq!(run(&mut s, "execute if biome 1 -60 1 #is_ocean"), "Test failed");
+}
+
+/// A pack that breaks a tag which vanilla's own files or items need is refused, as a whole.
+#[test]
+fn tags_the_game_needs_cannot_be_lost() {
+    let Some(_) = own_process(module_path!(), "tags_the_game_needs_cannot_be_lost") else { return };
+    let mut s = sim("lost-tags");
+    s.run_tick();
+    let needed = [
+        "block/mineable/pickaxe",
+        "item/diamond_tool_materials",
+        "item/repairs_wolf_armor",
+        "damage_type/is_fire",
+        "damage_type/bypasses_shield",
+        "entity_type/can_equip_saddle",
+        "banner_pattern/pattern_item/creeper",
+    ];
+    let name = |tag: &str| tag.replace('/', "_");
+    for tag in needed.into_iter().chain(["block/climbable"]) {
+        write_pack(&s, &name(tag), &[(&format!("minecraft/tags/{tag}.json"), r#"{"values": ["nope"]}"#)]);
+    }
+    run(&mut s, "datapack list");
+    for tag in needed {
+        let said = run(&mut s, &format!("datapack enable \"file/{}\"", name(tag)));
+        assert!(said.ends_with("Reload failed; keeping old data"), "{tag}: {said}");
+    }
+    assert!(crate::game::mob::blocks::climbable(st("ladder", &[])));
+    let said = run(&mut s, "datapack enable \"file/block_climbable\"");
+    assert_eq!(said, "Enabling data pack [file/block_climbable (world)]");
+    assert!(!crate::game::mob::blocks::climbable(st("ladder", &[])));
+}
+
 /// Conditions on fluids go by the fluid (flowing or not) and its two properties.
 #[test]
 fn conditions_on_fluids() {

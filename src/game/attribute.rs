@@ -18,6 +18,7 @@ pub const BLOCK_INTERACTION_RANGE: u8 = 8;
 pub const BURNING_TIME: u8 = 10;
 pub const ENTITY_INTERACTION_RANGE: u8 = 13;
 pub const EXPLOSION_KNOCKBACK_RESISTANCE: u8 = 12;
+pub const JUMP_STRENGTH: u8 = 19;
 pub const KNOCKBACK_RESISTANCE: u8 = 20;
 pub const LUCK: u8 = 21;
 pub const MAX_ABSORPTION: u8 = 22;
@@ -69,7 +70,7 @@ const TRACKED: &[(u8, &str, f64, f64, f64, bool)] = &[
     (14, "fall_damage_multiplier", 1.0, 0.0, 100.0, true),
     (17, "friction_modifier", 1.0, 0.0, 2048.0, true),
     (18, "gravity", 0.08, -1.0, 1.0, true),
-    (19, "jump_strength", 0.42f32 as f64, 0.0, 32.0, true),
+    (JUMP_STRENGTH, "jump_strength", 0.42f32 as f64, 0.0, 32.0, true),
     (KNOCKBACK_RESISTANCE, "knockback_resistance", 0.0, -2.0, 1.0, false),
     (LUCK, "luck", 0.0, -1024.0, 1024.0, true),
     (MAX_ABSORPTION, "max_absorption", 0.0, 0.0, 2048.0, true),
@@ -129,6 +130,27 @@ fn read_saved(data: &Compound) -> Vec<(u8, f64, Vec<Modifier>)> {
         out.push((id, base, mods));
     }
     out
+}
+
+/// What `/attribute` added goes with a player's body, while the base values stay.
+pub fn forget_modifiers(data: &mut Compound) {
+    let Some(Tag::List(kind, list)) = data.remove("attributes") else { return };
+    let without = |mut t: Tag| {
+        if let Tag::Compound(c) = &mut t {
+            c.remove("modifiers");
+        }
+        t
+    };
+    data.insert("attributes", Tag::List(kind, list.into_iter().map(without).collect()));
+}
+
+/// `Player.readAdditionalSaveData`: who joins walks at the speed of their abilities, whatever base
+/// value they had been given.
+pub fn walk_as_able(data: &mut Compound) {
+    let speed = data.compound("abilities").and_then(|a| a.get("walkSpeed")).and_then(Tag::as_f64).map_or(0.1, |v| v as f32);
+    if let Some((_, _, mods)) = read_saved(data).into_iter().find(|s| s.0 == MOVEMENT_SPEED) {
+        save(data, MOVEMENT_SPEED, speed as f64, &mods);
+    }
 }
 
 /// Write one attribute into a player's save, in place of what it said.
@@ -362,6 +384,14 @@ fn modifiers(p: &Player, mut out: impl FnMut(u8, String, f64, u8)) {
     if p.melee.no_cooldown {
         out(ATTACK_SPEED, "flint:no_attack_cooldown".into(), 1024.0, 0);
     }
+    // A plugin holds them where they are. (In water a client swims at a speed of its own, but
+    // the more of this last one it has, the more it goes by the speed on land. Off the ground
+    // that is half at most, so in deep water they still get on at a third of their speed.)
+    if p.held_still {
+        out(MOVEMENT_SPEED, "flint:held_still".into(), -1.0, 2);
+        out(JUMP_STRENGTH, "flint:held_still".into(), -1.0, 2);
+        out(WATER_MOVEMENT_EFFICIENCY, "flint:held_still".into(), 1.0, 0);
+    }
     // `updateFrozenEffectMovementSpeedPenalty`: slower the more frozen.
     if p.env.frozen > 0 {
         let percent = p.env.frozen.min(140) as f32 / 140.0;
@@ -414,5 +444,22 @@ mod tests {
         assert_eq!(b.value(), 30.0);
         let c = Attr { id: BURNING_TIME, base: 1.0, mods: vec![Modifier { id: "x".into(), amount: -0.6, op: 1 }, Modifier { id: "y".into(), amount: -0.15, op: 1 }] };
         assert!((c.value() - 0.25).abs() < 1e-9);
+    }
+
+    /// `Player.readAdditionalSaveData`: the speed somebody had been given ends as they leave.
+    #[test]
+    fn players_join_at_their_own_speed() {
+        let speed = |d: &Compound| read_saved(d).into_iter().find(|s| s.0 == MOVEMENT_SPEED).map(|s| (s.1, s.2.len()));
+        let mut d = Compound::new();
+        walk_as_able(&mut d);
+        assert_eq!(speed(&d), None);
+        save(&mut d, MOVEMENT_SPEED, 0.7, &[Modifier { id: "f:mod".into(), amount: 1.0, op: 1 }]);
+        walk_as_able(&mut d);
+        assert_eq!(speed(&d), Some((0.1f32 as f64, 1)));
+        let mut able = Compound::new();
+        able.insert("walkSpeed", Tag::Float(0.25));
+        d.insert("abilities", Tag::Compound(able));
+        walk_as_able(&mut d);
+        assert_eq!(speed(&d), Some((0.25, 1)));
     }
 }

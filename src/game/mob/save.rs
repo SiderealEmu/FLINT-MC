@@ -42,6 +42,33 @@ fn byte(on: bool) -> Tag {
     Tag::Byte(on as i8)
 }
 
+/// Why a mob was in the world at first (`Mob::first_reason`), for plugins: no field of vanilla's,
+/// so it is only there where plugins run.
+const REASON: &str = "flint:spawn_reason";
+
+/// The only players who are shown an entity (`Mob::seen_by`): a list of UUIDs. Not a field of
+/// vanilla's either; only a plugin's entities have it.
+const SEEN_BY: &str = "flint:seen_by";
+
+pub fn save_seen_by(c: &mut Compound, by: Option<&[Uuid]>) {
+    if let Some(by) = by {
+        c.insert(SEEN_BY, Tag::List(11, by.iter().map(|&u| uuid_tag(u)).collect()));
+    }
+}
+
+pub fn read_seen_by(c: &Compound) -> Option<Arc<[Uuid]>> {
+    Some(c.list(SEEN_BY)?.iter().filter_map(uuid_of).collect())
+}
+
+/// `save`, and why it came where `plugins` run, which may ask for it when it is back.
+pub fn save_known(m: &Mob, plugins: bool) -> Compound {
+    let mut c = save(m);
+    if plugins && m.t.has(MobType::LIVING) && m.first_reason() != SpawnReason::Load {
+        c.insert(REASON, Tag::String(m.first_reason().name().into()));
+    }
+    c
+}
+
 /// A mob as vanilla saves it, with its `id`.
 pub fn save(m: &Mob) -> Compound {
     let mut c = Compound::new();
@@ -49,6 +76,7 @@ pub fn save(m: &Mob) -> Compound {
     if let Some(own) = m.own.map(|o| o.id.as_str()).or(m.missing_own.as_deref()) {
         c.insert(own::KEY, Tag::String(own.into()));
     }
+    save_seen_by(&mut c, m.seen_by.as_deref());
     // Entity
     c.insert("Pos", doubles(m.pos));
     c.insert("Motion", doubles(m.vel));
@@ -242,17 +270,19 @@ pub fn read(c: &Compound, id: i32) -> Option<Mob> {
     let pos = read_doubles(c, "Pos").unwrap_or([0.0; 3]);
     let mut m = Mob::new_of(ty, kind, id, pos, SpawnReason::Load);
     m.missing_own = saved.filter(|_| kind.is_none()).map(Into::into);
+    m.came_as = c.str(REASON).and_then(SpawnReason::named);
+    m.seen_by = read_seen_by(c);
     m.old_pos = pos;
     if let Some(v) = read_doubles(c, "Motion") {
         m.vel = v.map(|x| if x.abs() > 10.0 { 0.0 } else { x });
     }
     if let Some(r) = c.list("Rotation") {
         if let (Some(y), Some(p)) = (r.first().and_then(Tag::as_f64), r.get(1).and_then(Tag::as_f64)) {
-            m.yaw = super::wrap_degrees(y as f32);
-            m.pitch = (p as f32).clamp(-90.0, 90.0);
-            m.old_yaw = m.yaw;
-            m.head_yaw = m.yaw;
-            m.body_yaw = m.yaw;
+            let y = if (y as f32).is_finite() { y as f32 } else { 0.0 };
+            let p = if (p as f32).is_finite() { p as f32 } else { 0.0 };
+            (m.old_yaw, m.head_yaw, m.body_yaw) = (y, y, y);
+            m.yaw = y % 360.0;
+            m.pitch = (p % 360.0).clamp(-90.0, 90.0);
         }
     }
     m.fall_distance = c.float("fall_distance").or_else(|| c.float("FallDistance")).unwrap_or(0.0);

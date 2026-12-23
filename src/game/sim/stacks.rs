@@ -88,6 +88,7 @@ impl Sim {
     /// and whatever rode it gets off. (The caller tells the clients.)
     pub(super) fn remove_light(&mut self, id: i32) -> Option<Entity> {
         let mut e = self.entities.remove(&id)?;
+        self.scores_mob_gone(id, e.uuid, !self.cmd.scores.teams.is_empty());
         let Some(r) = e.ride.as_mut() else { return Some(e) };
         for p in std::mem::take(&mut r.passengers) {
             if self.vehicle_of(p) != Some(id) {
@@ -168,6 +169,11 @@ impl Sim {
             // `Entity.canCollideWith`: a boat does not stop what is in the same stack.
             let root = self.root_vehicle(id);
             solids.extend(self.solids_in_box(&super::around::around_move(&from, d)).into_iter().filter(|s| s.0 != root).map(|s| s.1));
+        }
+        // The solid structures of plugins stop it too.
+        if !self.mobs.moving.is_empty() {
+            let area = super::around::around_move(&from, d);
+            self.ships().iter().for_each(|s| s.boxes(&area, &mut solids));
         }
         let mut room = Room { v: Live(&pass.world, &pass.near), solids: &solids, boxes: &mut pass.room, gone: &mut pass.gone };
         f(self, &mut room);

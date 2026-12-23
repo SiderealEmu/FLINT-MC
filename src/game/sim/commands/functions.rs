@@ -112,7 +112,7 @@ impl Functions {
         let (enabled, disabled) = packs::read_selection(&self.dir);
         let sel: Vec<String> = match selection {
             Some(s) => s.into_iter().filter(|id| found.iter().any(|p| &p.id == id)).collect(),
-            None => packs::select(&found, &enabled, &disabled, self.features),
+            None => packs::select(&found, &enabled, &disabled, self.features, self.generation == 0),
         };
         let first = self.generation == 0;
         let loaded = self.load_packs(&found, &sel);
@@ -242,7 +242,13 @@ impl Functions {
 
         // Install the new entries (references between them must resolve), check every file,
         // and put the old ones back if anything fails. Tags come first: the rest names them.
-        let old_tags = packtags::install(packtags::merge(tag_lists, selected.iter().position(|s| s == "vanilla")));
+        let vanilla_at = selected.iter().position(|s| s == "vanilla");
+        let mut tags = packtags::merge(tag_lists, vanilla_at);
+        packtags::settle(&mut tags, vanilla_at.is_some());
+        if vanilla_at.is_none() {
+            tags.extend(packtags::KINDS.iter().map(|kind| (format!("-{kind}/"), None)));
+        }
+        let old_tags = packtags::install(tags);
         let old_entries = crate::game::predicate::pack_entries();
         let raw: loot::PackFiles = loot_files.iter().map(|(k, (_, v))| (k.clone(), v.clone().map(Arc::new))).collect();
         let old_loot = loot::replace_pack_files(raw);
@@ -257,6 +263,8 @@ impl Functions {
                 errors.push(format!("minecraft:{dir} {name} (data pack {}): {e}", entry_packs.get(key).map_or("?", |s| s.as_str())));
             }
         }
+        let loot_ids: std::collections::HashSet<String> = loot_files.keys().cloned().collect();
+        let recipe_ids: std::collections::HashSet<String> = recipe_files.keys().cloned().collect();
         let mut ready = loot::PackFiles::new();
         for (key, (pack, v)) in loot_files {
             let Some(v) = v else { continue };
@@ -290,6 +298,15 @@ impl Functions {
                 errors.push(format!("minecraft:advancement {name} (data pack {pack}): {e}"));
             }
         }
+        let replaced = |kind: &str, name: &str| {
+            let id = format!("minecraft:{name}");
+            match kind {
+                "recipe" => recipe_ids.contains(&id),
+                "advancement" => adv_files.contains_key(&id),
+                _ => entry_packs.contains_key(&format!("{kind}/{id}")) || loot_ids.contains(&format!("{kind}/{id}")),
+            }
+        };
+        errors.extend(packtags::missed(replaced, &mut names));
         let broken: std::collections::HashSet<&str> = errors.iter().filter_map(|e| e.split_once(" (data pack ")).map(|(file, _)| file).collect();
         let missing = codec::unbound(&names, |reg, id| broken.contains(format!("minecraft:{reg} {id}").as_str()));
         errors.extend(missing.into_iter().map(|(reg, e)| format!("minecraft:root minecraft:{reg}: {e}")));
@@ -317,7 +334,7 @@ impl Functions {
         }
         self.tags = resolve_tags(&tag_files, &self.fns);
         self.adv_files = adv_files.into_iter().map(|(id, (_, v))| (id, v)).collect();
-        crate::world::worldgen::structure::template::set_sources(self.dir.join("generated"), structures);
+        crate::world::worldgen::structure::template::set_sources(self.dir.join("generated"), structures, vanilla_at.is_none());
         self.macros.clear();
         self.post_reload = true;
         self.generation += 1;
@@ -376,12 +393,18 @@ impl Functions {
         }
     }
 
-    /// Function ids and `#tags`, for tab completion.
-    pub fn suggestions(&self) -> Vec<String> {
-        let mut v: Vec<String> = self.tags.keys().map(|t| format!("#{t}")).collect();
-        v.extend(self.fns.keys().cloned());
-        v.sort();
-        v
+    /// What `/schedule clear` can take back (it reads no `#`).
+    pub fn scheduled(&self) -> impl Iterator<Item = &String> {
+        self.events.iter().map(|e| &e.id).filter(|id| !id.starts_with('#'))
+    }
+
+    pub fn names(&self) -> impl Iterator<Item = &String> {
+        self.fns.keys()
+    }
+
+    /// The function tags, without their `#`.
+    pub fn tag_names(&self) -> impl Iterator<Item = &String> {
+        self.tags.keys()
     }
 }
 
@@ -613,11 +636,14 @@ impl Sim {
 
     /// Count one command against the chain's quota. True when the chain must stop.
     pub(in crate::game::sim) fn spend(&mut self) -> bool {
-        if self.cmd.aborted {
-            return true;
-        }
+        let stop = self.spent();
         self.cmd.quota -= 1;
-        if self.cmd.quota < 0 {
+        stop
+    }
+
+    /// Whether the chain's quota is used up: the chain stops then.
+    pub(in crate::game::sim) fn spent(&mut self) -> bool {
+        if !self.cmd.aborted && self.cmd.quota <= 0 {
             log::info!("Command execution stopped due to limit (executed {} commands)", self.rules.int("max_command_sequence_length"));
             self.cmd.aborted = true;
         }
@@ -756,16 +782,30 @@ impl Sim {
             return Err(CmdError::tr("commands.function.scheduled.no_functions", vec![t(&name)]));
         }
         let args = self.function_args(a, src)?;
-        let mut bodies = Vec::with_capacity(list.len());
-        for f in &list {
-            let body = self.instantiate(f, args.as_ref()).map_err(|e| CmdError::tr("commands.function.instantiationFailure", vec![t(&f.id), e]))?;
-            bodies.push((f.id.clone(), body));
-        }
         if list.len() == 1 {
             self.ok(src, Text::tr("commands.function.scheduled.single", vec![t(&list[0].id)]), true);
         } else {
             let names = Text::list(list.iter().map(|f| t(&f.id)).collect());
             self.ok(src, Text::tr("commands.function.scheduled.multiple", vec![names]), true);
+        }
+        let mut bodies = Vec::with_capacity(list.len());
+        for f in &list {
+            match self.instantiate(f, args.as_ref()) {
+                Ok(body) => bodies.push((f.id.clone(), body)),
+                Err(e) => {
+                    let e = CmdError::tr("commands.function.instantiationFailure", vec![t(&f.id), e]);
+                    if bodies.is_empty() {
+                        return Err(e);
+                    }
+                    // Those before it run all the same, after the complaint.
+                    self.trace_error(&e.msg);
+                    if !src.forked {
+                        self.fail(src, e.msg);
+                    }
+                    self.apply_stores(src, false, 0);
+                    break;
+                }
+            }
         }
         let fsrc = Self::function_source(src);
         let returned = |s: &mut Sim, id: &str, v: i32| {
@@ -816,7 +856,16 @@ impl Sim {
         let (_, list) = self.function_arg(a, "name")?;
         let mut bodies = Vec::with_capacity(list.len());
         for f in &list {
-            bodies.push((f.id.clone(), self.instantiate(f, None).map_err(|e| CmdError::tr("commands.execute.function.instantiationFailure", vec![t(&f.id), e]))?));
+            // (A function that wants arguments counts as one that returned nothing, and those
+            // after it are left out.)
+            match self.instantiate(f, None) {
+                Ok(body) => bodies.push((f.id.clone(), body)),
+                Err(e) => {
+                    let msg = Text::tr("commands.execute.function.instantiationFailure", vec![t(&f.id), e]);
+                    self.trace_error(&msg);
+                    break;
+                }
+            }
         }
         let fsrc = Self::function_source(src);
         let saved = self.cmd.ret.take();
@@ -828,6 +877,7 @@ impl Sim {
             }
         }
         self.cmd.ret = saved;
+        self.cmd.silent_fail = list.is_empty();
         Ok(result)
     }
 
@@ -962,7 +1012,10 @@ impl Sim {
     /// sets and stonecutter list, and their recipe book again (`sendInitialRecipeBook`).
     /// Recipe books keep recipes by number: data pack recipes may have new numbers now.
     fn packs_reloaded(&mut self, before: &'static crate::game::recipe::Recipes) {
-        self.each_level(|s| s.world.forget_all_walks());
+        self.each_level(|s| {
+            s.world.forget_all_walks();
+            s.forget_scene();
+        });
         self.broadcast_all(crate::game::Event::Tags(crate::data::java_tags_or_vanilla()));
         let after = crate::game::recipe::recipes();
         let renumber = !std::ptr::eq(before, after);
@@ -1002,7 +1055,8 @@ impl Sim {
                 let enabled: Vec<&Pack> = self.cmd.fns.selected.iter().filter_map(|id| fresh.iter().find(|p| &p.id == id)).collect();
                 // Packs that need experiments this world lacks are not listed.
                 let world = self.cmd.fns.features;
-                let available: Vec<&Pack> = fresh.iter().filter(|p| !self.cmd.fns.selected.contains(&p.id) && p.features.within(world)).collect();
+                let mut available: Vec<&Pack> = fresh.iter().filter(|p| !self.cmd.fns.selected.contains(&p.id) && p.features.within(world)).collect();
+                available.sort_by(|a, b| a.id.cmp(&b.id));
                 let on = (enabled.len(), Text::list(enabled.iter().map(|p| p.chat_link(true)).collect()));
                 let off = (available.len(), Text::list(available.iter().map(|p| p.chat_link(false)).collect()));
                 let mut n = 0;

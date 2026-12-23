@@ -220,6 +220,7 @@ fn update_activity(m: &mut Mob, cx: &mut Cx) {
 
 /// `HoglinSpecificSensor`: the nearest repellent block within 8 blocks (4 up or down), and
 /// the grown piglins and hoglins in sight.
+#[derive(Clone)]
 struct HoglinSensor;
 
 impl sense::Sense for HoglinSensor {

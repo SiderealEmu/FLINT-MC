@@ -8,13 +8,12 @@
 use super::super::kinds::{Behavior, Interact, Kind};
 use super::super::scene::Ent;
 use super::super::types_gen::{base, meta};
-use super::super::view::{self, BlockView};
+use super::super::view::BlockView;
 use super::super::way::Move;
 use super::super::{Action, Cx, Damage, Mob, fluid, motion};
 use super::{Chest, Hurt};
 use crate::data::blocks::registry;
 use crate::game::ItemStack;
-use crate::game::collide::Who;
 use crate::game::gameevent::GameEvent;
 use crate::game::physics::Aabb;
 use crate::nbt::Compound;
@@ -312,7 +311,7 @@ fn float_boat(m: &mut Mob, b: &mut Boat, cx: &Cx) {
         // Just landed on water: sit right on the surface.
         b.water_level = m.pos[1] + m.height();
         let target = (water_level_above(&m.bb(), b.last_yd, cx.view) - height) as f64 + 0.101;
-        if !view::has_collision_for(cx.view, &Who::mob(m), &m.bb_at([m.pos[0], target, m.pos[2]])) {
+        if motion::no_collision(m, cx, &m.bb_at([m.pos[0], target, m.pos[2]])) {
             m.pos[1] = target;
             m.vel[1] = 0.0;
             b.last_yd = 0.0;
@@ -426,9 +425,9 @@ fn touch_entities(m: &mut Mob, cx: &mut Cx) {
     let root = cx.scene.root(m.id, m.vehicle);
     let width = m.width();
     let scene = cx.scene;
-    let team = if scene.teams.rules.is_empty() { None } else { scene.team_of(m) };
+    let team = if scene.teams().rules.is_empty() { None } else { scene.team_of(m) };
     for e in scene.bumped(&area, m.id) {
-        if !e.pushable() || motion::climbing(e, e.pos, cx.view) || !scene.teams.may_push(&team, &e.team) {
+        if !e.pushable() || motion::climbing(e, e.pos, cx.view) || !scene.teams().may_push(&team, &e.team) {
             continue;
         }
         // hasPassenger(this): what the boat itself rides.

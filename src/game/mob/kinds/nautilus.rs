@@ -168,6 +168,7 @@ fn set_attack_pause(m: &mut Mob) {
 
 /// `ChargeAttack`: it shoots straight at where its target was and rams the first thing it
 /// may fight on the way; then it waits four seconds.
+#[derive(Clone)]
 struct ChargeAttack {
     speed: f32,
     sound: &'static str,

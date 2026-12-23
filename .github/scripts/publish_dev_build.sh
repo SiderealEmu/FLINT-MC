@@ -4,7 +4,7 @@
 # from. The new one is put together as a draft first and then takes the old one's place, so
 # nobody downloads half of each.
 #   .github/scripts/publish_dev_build.sh <folder of the run's artifacts>
-# Needs GH_TOKEN (contents: write), GITHUB_REPOSITORY and GITHUB_SHA.
+# Needs GH_TOKEN (contents: write), GITHUB_REPOSITORY and GITHUB_SHA, and Rust for the licenses.
 set -euo pipefail
 TAG=dev-build
 DRAFT=dev-build-next
@@ -16,7 +16,9 @@ for system in linux-x86_64 linux-arm64 macos-arm64; do
   install -m 755 "$1/flint-$system/flint" "$files/flint-$system"
 done
 install -m 755 "$1/flint-windows-x86_64/flint.exe" "$files/flint-windows-x86_64.exe"
-cp LICENSE-MIT LICENSE-APACHE THIRD_PARTY_NOTICES.md "$files/"
+cp LICENSE-MIT LICENSE-APACHE "$files/"
+# With the licenses of the libraries inside the servers, which their authors ask to pass on.
+{ cat THIRD_PARTY_NOTICES.md; echo; .github/scripts/library_licenses.py; } > "$files/THIRD_PARTY_NOTICES.md"
 
 # An old run that is started again must not replace a newer build.
 if old="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha 2>/dev/null)"; then
@@ -42,6 +44,7 @@ Commit: $GITHUB_SHA
 
 On Linux and macOS, make the file runnable first: \`chmod +x flint-*\`. Flint downloads
 Minecraft's official server files from Mojang at its first start; they are not part of these files.
+\`THIRD_PARTY_NOTICES.md\` has the licenses of the libraries inside Flint.
 END
 
 # (A draft can be left over from a run that broke off.)

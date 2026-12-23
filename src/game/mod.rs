@@ -26,6 +26,7 @@ pub mod combat_log;
 pub mod stance;
 pub mod container;
 pub mod contents;
+pub mod crew;
 pub mod damage;
 pub mod ease;
 pub mod effect;
@@ -50,6 +51,7 @@ pub mod predicate_format;
 pub mod machine;
 pub mod map;
 pub mod menu;
+pub mod mirage;
 pub mod mob;
 pub mod particle;
 pub mod physics;
@@ -73,8 +75,10 @@ pub mod trial;
 pub mod vibration;
 pub mod post;
 mod wire;
+pub use wire::sound_id;
 
 pub use item::ItemStack;
+pub(crate) use sim::api_stack;
 pub(crate) use sim::splash_data;
 pub(crate) use sim::special_items::{block_predicates, lodestone_target};
 pub mod plugin_packs;
@@ -148,18 +152,27 @@ pub struct Flight {
     pub flying: bool,
     /// Times creative mode's speed.
     pub speed: f32,
+    /// A plugin holds them where they are (`hold-still`).
+    pub still: bool,
 }
 
 impl Default for Flight {
     fn default() -> Flight {
-        Flight { allowed: false, flying: false, speed: 1.0 }
+        Flight { allowed: false, flying: false, speed: 1.0, still: false }
     }
 }
 
 impl Flight {
     /// Vanilla's `Abilities.flyingSpeed`.
     pub fn wire_speed(&self) -> f32 {
-        0.05 * self.speed
+        if self.still { 0.0 } else { 0.05 * self.speed }
+    }
+
+    /// Vanilla's `Abilities.walkingSpeed`: how fast a player walks is the attribute's to say; by
+    /// this a Java client works out how much wider they see when they are faster than usual. With
+    /// 0 it leaves the view alone, or it would zoom in on whoever is held still.
+    pub fn wire_walk(&self) -> f32 {
+        if self.still { 0.0 } else { 0.1 }
     }
 
     /// The game mode changed: one without flight ends it, unless a plugin allows it.
@@ -432,6 +445,9 @@ pub enum Event {
     BlockChanged { x: i32, y: i32, z: i32, state: u16, layer: bool },
     /// Two or more blocks of one chunk section that changed together.
     BlocksChanged(SectionChange),
+    /// Blocks this player is shown in place of the real ones from now on, whatever becomes of
+    /// those (None: no longer; the real one follows). In the dimension they are in.
+    Mirages(Arc<[([i32; 3], Option<u16>)]>),
     /// Block light as the server worked it out, for clients that cannot work it out
     /// themselves (`Sim::plugin_glow_keep`): chunks, each with the lowest and the highest
     /// block height whose light is to be sent again.
@@ -488,6 +504,9 @@ pub enum Event {
     /// Crack overlay (0..=9, or -1 to clear) on a block someone is mining.
     /// Crack overlay stage 0..9 (-1 clears it); `ticks` is the expected total break time.
     BreakProgress { by: i32, x: i32, y: i32, z: i32, stage: i8, ticks: u16 },
+    /// A falling block became a block here: Java draws it until its chunk is built anew, or
+    /// there would be nothing for a moment.
+    FallLanded { x: i32, y: i32, z: i32, state: u16 },
     /// One tick of mining at a side of a block (the first after the click is 1): splinters, and now and then
     /// the sound of the blow.
     Dug { by: i32, x: i32, y: i32, z: i32, face: u8, tick: u64 },
@@ -693,6 +712,14 @@ pub enum Event {
     /// named in `rel` (vanilla's `Relative` bits) go to Java clients as `by`, to be added to
     /// their own place, turn and speed, so that a player on the move keeps moving.
     TeleportBy { pos: Pos, by: Pos, rel: u16 },
+    /// Events a client is to take all at once: none of them a tick after another.
+    Together(Vec<Event>),
+    /// The client's own entities with these UUIDs do not shove its player (for `Java`; it is
+    /// told once).
+    ShoveNobody(Vec<uuid::Uuid>),
+    /// Asks the client to say that it has seen everything up to here (`ToGame::Stamp` comes
+    /// back with the same number).
+    Stamp(u32),
     /// The server turned the player to face as `pos` does (Java `player_rotation`; `rel`:
     /// the yaw and the pitch are sent as the turn `by`).
     Turned { pos: Pos, by: [f32; 2], rel: [bool; 2] },
@@ -746,6 +773,8 @@ pub enum Event {
     /// The commands this player may use: send the command tree for this permission level.
     /// `tree` is vanilla's with plugin commands added (None: vanilla's).
     Commands { level: u8, tree: Option<Arc<crate::command::tree::Tree>> },
+    /// The server's view and simulation distances are others now.
+    Distances { view: i32, sim: i32 },
     /// Java: the tags after a data pack reload (an update_tags packet body).
     Tags(Arc<Vec<u8>>),
     /// Java tab completion: replace `len` characters at `start` with one of `list`.
@@ -859,6 +888,9 @@ pub enum Dig {
     Start,
     Abort,
     Finish,
+    /// Said for a client that can't know how long the block takes (a plugin's, on Java): it breaks
+    /// by itself once it is due, unless the dig is given up before.
+    WhenDue,
 }
 
 pub enum ToGame {
@@ -893,6 +925,10 @@ pub enum ToGame {
     Sneak { id: i32, sneaking: bool },
     /// The player started or stopped flying (creative and spectator only).
     Flying { id: i32, on: bool },
+    /// The client has seen everything up to an `Event::Stamp`.
+    Stamp { id: i32, stamp: u32 },
+    /// A tick of a Java client is over, its step told (after an `Event::Stamp`).
+    Stepped { id: i32 },
     /// The connection measured how long a message takes there and back.
     Ping { id: i32, ms: u32 },
     /// The client's view distance (Java render distance, clamped to 2..=server's).
@@ -900,6 +936,10 @@ pub enum ToGame {
     /// What a Java player's settings say of its skin: the layers that show (a bit each) and
     /// whether it is left-handed.
     SkinLayers { id: i32, parts: u8, left_handed: bool },
+    /// Whether a Java player has text filtering on.
+    TextFiltering { id: i32, on: bool },
+    /// The chat filter service answered a request: what of each text to hide.
+    Filtered { ticket: u64, masks: Vec<crate::textfilter::Mask> },
     /// Which debug subscriptions a Java client wants, a bit each (sim/debug_views.rs).
     DebugSubscriptions { id: i32, asked: u16 },
     /// A Java client loaded the resource pack built from what plugins add.
@@ -918,6 +958,8 @@ pub enum ToGame {
     UseItem { id: i32, hand: u8, seq: i32 },
     /// Let go of the use button.
     ReleaseUse { id: i32 },
+    /// A Java player thinks better of it: the bow is lowered and nothing flies.
+    CancelUse { id: i32 },
     SelectSlot { id: i32, slot: u8 },
     SwapHands { id: i32 },
     DropHeld { id: i32, all: bool },
@@ -1054,18 +1096,20 @@ impl ToGame {
                 | ToGame::SwingFor { .. }
                 | ToGame::LookAt { .. }
                 | ToGame::Ping { .. }
+                | ToGame::Stamp { .. }
+                | ToGame::Stepped { .. }
         )
     }
 
     /// The player a request comes from (None for joins and server requests).
     pub fn player(&self) -> Option<i32> {
         match self {
-            ToGame::Leave { id, .. } | ToGame::Move { id, .. } | ToGame::Chat { id, .. } | ToGame::ChatKey { id, .. } | ToGame::Swing { id, .. } | ToGame::SwingFor { id, .. } | ToGame::Ping { id, .. } | ToGame::Stab { id } | ToGame::Dig { id, .. } | ToGame::UseItemOn { id, .. } | ToGame::Sneak { id, .. } | ToGame::Flying { id, .. } | ToGame::ViewDistance { id, .. } | ToGame::SkinLayers { id, .. } | ToGame::ChunkRadius { id, .. } | ToGame::SeenAdvancements { id, .. } | ToGame::UseItem { id, .. } | ToGame::ReleaseUse { id, .. } | ToGame::SelectSlot { id, .. } | ToGame::SwapHands { id, .. } | ToGame::DropHeld { id, .. } | ToGame::Click { id, .. } | ToGame::CloseScreen { id, .. } | ToGame::Button { id, .. } | ToGame::Rename { id, .. } | ToGame::SelectTrade { id, .. } | ToGame::CrafterSlot { id, .. } | ToGame::MapRequest { id, .. } | ToGame::SetBeacon { id, .. } | ToGame::PlaceRecipe { id, .. } | ToGame::BookSettings { id, .. } | ToGame::RecipeSeen { id, .. } | ToGame::CreativeSet { id, .. } | ToGame::StackRequest { id, .. } | ToGame::PickBlock { id, .. } | ToGame::PickEntity { id, .. } | ToGame::Attack { id, .. } | ToGame::InteractEntity { id, .. } | ToGame::Sprint { id, .. } | ToGame::Glide { id, .. } | ToGame::Respawn { id, .. } | ToGame::Command { id, .. } | ToGame::Suggest { id, .. } | ToGame::FormAnswer { id, .. } => Some(*id),
+            ToGame::Leave { id, .. } | ToGame::Move { id, .. } | ToGame::Chat { id, .. } | ToGame::ChatKey { id, .. } | ToGame::Swing { id, .. } | ToGame::SwingFor { id, .. } | ToGame::Ping { id, .. } | ToGame::Stamp { id, .. } | ToGame::Stepped { id } | ToGame::Stab { id } | ToGame::Dig { id, .. } | ToGame::UseItemOn { id, .. } | ToGame::Sneak { id, .. } | ToGame::Flying { id, .. } | ToGame::ViewDistance { id, .. } | ToGame::SkinLayers { id, .. } | ToGame::ChunkRadius { id, .. } | ToGame::SeenAdvancements { id, .. } | ToGame::UseItem { id, .. } | ToGame::ReleaseUse { id, .. } | ToGame::CancelUse { id } | ToGame::SelectSlot { id, .. } | ToGame::SwapHands { id, .. } | ToGame::DropHeld { id, .. } | ToGame::Click { id, .. } | ToGame::CloseScreen { id, .. } | ToGame::Button { id, .. } | ToGame::Rename { id, .. } | ToGame::SelectTrade { id, .. } | ToGame::CrafterSlot { id, .. } | ToGame::MapRequest { id, .. } | ToGame::SetBeacon { id, .. } | ToGame::PlaceRecipe { id, .. } | ToGame::BookSettings { id, .. } | ToGame::RecipeSeen { id, .. } | ToGame::CreativeSet { id, .. } | ToGame::StackRequest { id, .. } | ToGame::PickBlock { id, .. } | ToGame::PickEntity { id, .. } | ToGame::Attack { id, .. } | ToGame::InteractEntity { id, .. } | ToGame::Sprint { id, .. } | ToGame::Glide { id, .. } | ToGame::Respawn { id, .. } | ToGame::Command { id, .. } | ToGame::Suggest { id, .. } | ToGame::FormAnswer { id, .. } => Some(*id),
             ToGame::Loaded { id } | ToGame::LeaveBed { id } | ToGame::Dismount { id } | ToGame::VehicleInventory { id } | ToGame::Act { id, .. } | ToGame::RequestStats { id } | ToGame::SetCommandBlock { id, .. } => Some(*id),
             ToGame::SetStructureBlock { id, .. } | ToGame::ExportStructure { id, .. } | ToGame::SetJigsawBlock { id, .. } | ToGame::JigsawGenerate { id, .. } | ToGame::SetTestBlock { id, .. } | ToGame::TestInstanceAction { id, .. } => Some(*id),
             ToGame::MoveVehicle { id, .. } | ToGame::Paddle { id, .. } | ToGame::SteerBoat { id, .. } | ToGame::Input { id, .. } | ToGame::RideJump { id, .. } | ToGame::CartCommand { id, .. } | ToGame::LookAt { id, .. } => Some(*id),
-            ToGame::Join { .. } | ToGame::SetSkin { .. } | ToGame::Save { .. } | ToGame::Stop { .. } | ToGame::ServerCommand { .. } | ToGame::Freeze { .. } | ToGame::Thaw | ToGame::Discard { .. } | ToGame::Management { .. } => None,
-            ToGame::HasPack { id } | ToGame::HasLook { id } | ToGame::DebugSubscriptions { id, .. } => Some(*id),
+            ToGame::Join { .. } | ToGame::SetSkin { .. } | ToGame::Save { .. } | ToGame::Stop { .. } | ToGame::ServerCommand { .. } | ToGame::Freeze { .. } | ToGame::Thaw | ToGame::Discard { .. } | ToGame::Management { .. } | ToGame::Filtered { .. } => None,
+            ToGame::HasPack { id } | ToGame::HasLook { id } | ToGame::TextFiltering { id, .. } | ToGame::DebugSubscriptions { id, .. } => Some(*id),
         }
     }
 }
@@ -1345,14 +1389,24 @@ impl GameHandle {
 pub fn spawn(worlds: Arc<crate::world::Worlds>, settings: Settings) -> GameHandle {
     let world = worlds.overworld.clone();
     let (tx, rx) = post::post();
+    if let Some(f) = &settings.text_filter {
+        let tx = tx.clone();
+        f.answers_to(move |ticket, masks| {
+            let _ = tx.send(ToGame::Filtered { ticket, masks });
+            tx.ring();
+        });
+    }
     let online = Arc::new(AtomicUsize::new(0));
     let control = Arc::new(Control::default());
     let handle = GameHandle { tx, world: world.clone(), worlds: worlds.clone(), online: online.clone(), max_players: settings.max_players, control: control.clone(), listing: Default::default() };
     // The game runs on its own thread rather than as a tokio task: plugins may block on
     // tokio there (WASI does, for files and output), which a runtime worker may not.
     let rt = tokio::runtime::Handle::current();
+    // (Plugins that ask each other for something run one inside the other, each with a stack of
+    // its own within this thread's.)
     std::thread::Builder::new()
         .name("flint-game".into())
+        .stack_size(8 << 20)
         .spawn(move || {
             let _ctx = rt.enter();
             block_on(sim::run(rx, worlds, online, settings, control));

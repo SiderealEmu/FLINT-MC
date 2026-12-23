@@ -27,7 +27,7 @@ pub fn read(world: &Path, fresh: Option<(&[String], &[String])>) -> Result<Vec<S
     let (selected, features) = match fresh {
         Some((enabled, disabled)) => {
             let f = Features::from_packs(enabled);
-            (packs::select(&found, enabled, disabled, f), f)
+            (packs::select(&found, enabled, disabled, f, true), f)
         }
         None => {
             let (enabled, disabled) = packs::read_selection(world);
@@ -46,7 +46,7 @@ pub fn read(world: &Path, fresh: Option<(&[String], &[String])>) -> Result<Vec<S
                 );
             }
             let f = crate::game::features::saved(world);
-            (packs::select(&found, &enabled, &disabled, f), f)
+            (packs::select(&found, &enabled, &disabled, f, true), f)
         }
     };
     log::debug!("starting with the data packs {} ({} experiments)", selected.join(", "), features.names().len() - 1);
@@ -55,7 +55,7 @@ pub fn read(world: &Path, fresh: Option<(&[String], &[String])>) -> Result<Vec<S
     }
     let (files, patches, structures, block_tags) = gather(&found, &selected)?;
     start_files::install_block_tags(block_tags);
-    crate::world::worldgen::structure::template::set_sources(world.join("generated"), structures);
+    crate::world::worldgen::structure::template::set_sources(world.join("generated"), structures, false);
     start_files::install(files, patches);
     // (A plugin may have asked for a tag before its packs were there.)
     crate::data::items::tags_changed();
@@ -485,6 +485,7 @@ mod tests {
     #[test]
     fn worlds_as_tall_as_they_get() {
         use crate::game::sim::ids;
+        use crate::world::chunk::{BLOCK_MIN_BITS, Blocks, Chunk};
         use crate::world::{dim::Dim, encode, min_y, height};
         let Some(dir) = own_process("worlds_as_tall_as_they_get") else { return };
         let flat = json!({"type": "minecraft:flat", "settings": {"biome": "minecraft:plains", "layers": [{"block": "minecraft:stone", "height": 3000}]}});
@@ -527,6 +528,13 @@ mod tests {
             let c = w.chunk_if_loaded(ChunkPos { x: 0, z: 0 }).unwrap();
             assert_eq!([(8, 2031, 8), (8, -2032, 8), (8, -2031, 8), (3, 968, 3), (3, 2032, 3), (3, -2033, 3)].map(|(x, y, z)| c.at(x, y, z)), [glow, glow, ids::AIR, data::blocks::registry().block("gold_block").unwrap().default, ids::AIR, ids::AIR], "{when}");
             assert_eq!([w.block_light(8, -2031, 8), w.block_light(8, 2025, 8), w.block_light(8, -2030, 8), w.sky_light(3, 1500, 3), w.sky_light(3, 967, 3)], [14, 9, 0, 15, 0], "{when}");
+            // A section's palette is sent in the order it has in memory, as on vanilla; saving
+            // puts it in the order of the blocks.
+            let mut c = Chunk::clone(&c);
+            for s in c.sections.iter_mut() {
+                let (pal, idx) = s.blocks.compact();
+                s.blocks = Blocks::from_compact(pal, idx, BLOCK_MIN_BITS);
+            }
             // The packet's heights take 12 bits each here, and its light 256 sections.
             let tail = encode::java_tail(&c);
             assert_eq!(tail[..4], [3, 5, 52, tail[3]], "three height maps, the first of 52 longs");
@@ -647,6 +655,56 @@ mod tests {
         assert_eq!(Host::set_block(&mut *t, nether, "minecraft:stone").unwrap_err(), "this world has no minecraft:the_nether");
         assert!(!t.open_levels().contains(&Dim::Nether));
         t.enter(Dim::Overworld);
+    }
+
+    /// A dragon waits wherever the dimension's type says so, and each has a fight of its own.
+    #[test]
+    fn dragon_fights_go_by_the_dimension_type() {
+        use crate::game::sim::dragon_fight_tests::{run, until_dragon};
+        use crate::world::dim::Dim;
+        let Some(dir) = own_process("dragon_fights_go_by_the_dimension_type") else { return };
+        let flat = |ty: &str| json!({"type": ty, "generator": {"type": "minecraft:flat", "settings": {"biome": "minecraft:the_end", "layers": [{"block": "minecraft:end_stone", "height": 60}]}}});
+        pack(
+            &dir,
+            &[
+                ("fl/dimension_type/lair.json", changed("dimension_type/the_end", json!({"has_ender_dragon_fight": true}))),
+                ("fl/dimension_type/calm.json", changed("dimension_type/the_end", json!({"has_ender_dragon_fight": false}))),
+                ("fl/dimension/lair.json", flat("fl:lair")),
+                ("fl/dimension/calm.json", flat("fl:calm")),
+            ],
+        );
+        read(&dir, None).unwrap();
+        check().unwrap();
+        let w = World::open_with(&dir, 1, 256, &GenOptions::flat()).unwrap();
+        let [lair, calm] = ["fl:lair", "fl:calm"].map(|k| Dim::from_key(k).unwrap());
+        let mut t = crate::game::sim::redstone_tests::sim_of(w, dir.clone());
+        t.run_tick();
+        t.console_command("gamerule spawn_mobs false", false);
+        let (p, _rx) = crate::game::sim::environment_tests::join(&mut t, [0.5, 100.0, 0.5]);
+        t.console_command("execute in fl:calm run tp @a 0.5 60 20.5", false);
+        t.enter(calm);
+        run(&mut t, 30);
+        assert!(t.fight.is_none());
+        t.enter(Dim::Overworld);
+        t.console_command("execute in fl:lair run tp @a 0.5 60 20.5", false);
+        t.enter(lair);
+        until_dragon(&mut t);
+        assert_eq!(t.fight.as_ref().unwrap().bar_players, [p]);
+        assert_eq!(t.fight.as_ref().unwrap().exit, Some([0, 59, 0]));
+        // The End's own is another one, which has not begun.
+        t.enter(Dim::End);
+        assert!(t.fight.is_none());
+        t.enter(lair);
+        // Whoever leaves no longer sees its bar.
+        t.enter(Dim::Overworld);
+        t.console_command("execute in overworld run tp @a 0.5 100 0.5", false);
+        t.fight_drop_absent();
+        t.enter(lair);
+        assert!(t.fight.as_ref().unwrap().bar_players.is_empty());
+        // The commands and the save go to the lair's.
+        t.enter(Dim::Overworld);
+        t.console_command("save-all", false);
+        assert_eq!([lair, calm].map(|d| d.folder(&dir).join("data/minecraft/ender_dragon_fight.dat").exists()), [true, false]);
     }
 
     /// What plugins bring: files of their own, tags, and changes to parts of vanilla's files
@@ -822,7 +880,8 @@ mod tests {
         assert!(run(&mut s, "time of e:tide set e:high").contains("e:high"));
         assert_eq!(run(&mut s, "time of e:tide query time"), "Clock e:tide is at 150 tick(s)");
         assert!(Now::of(Dim::Nether, &s.time).everywhere(Attr::PIGLINS_ZOMBIFY).as_bool());
-        let shown = s.suggestions("time of e:tide set ", 4, super::super::tree(), Dim::Overworld).1;
+        let console = s.server_source(super::super::Origin::Console);
+        let shown = s.suggestions(&console, "time of e:tide set ").1;
         assert_eq!(shown.iter().filter(|(n, _)| n.contains(':')).map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["e:high"]);
     }
 

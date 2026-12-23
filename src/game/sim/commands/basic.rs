@@ -37,8 +37,7 @@ impl Sim {
 
     pub(super) fn cmd_list(&mut self, a: &Args, src: &Source) -> CResult<i32> {
         let uuids = a.has("uuids");
-        let mut ids: Vec<i32> = self.players.all_ids().copied().collect();
-        ids.sort_unstable();
+        let ids: Vec<i32> = self.players.online().iter().map(|p| p.snap.id).collect();
         let names: Vec<Text> = ids
             .iter()
             .map(|&id| {
@@ -58,14 +57,14 @@ impl Sim {
     pub(super) fn cmd_say(&mut self, a: &Args, src: &Source) -> CResult<i32> {
         let (msg, signed) = self.arg_chat(a, "message", src)?;
         let name = self.source_name(src);
-        self.broadcast_chat(chat::Line::new(chat::Kind::Say, name, None, msg).signed(signed));
+        self.say(src, vec![(None, chat::Line::new(chat::Kind::Say, name, None, msg).signed(signed))]);
         Ok(1)
     }
 
     pub(super) fn cmd_me(&mut self, a: &Args, src: &Source) -> CResult<i32> {
         let (msg, signed) = self.arg_chat(a, "action", src)?;
         let name = self.source_name(src);
-        self.broadcast_chat(chat::Line::new(chat::Kind::Emote, name, None, msg).signed(signed));
+        self.say(src, vec![(None, chat::Line::new(chat::Kind::Emote, name, None, msg).signed(signed))]);
         Ok(1)
     }
 
@@ -74,17 +73,18 @@ impl Sim {
         let (msg, signed) = self.arg_chat(a, "message", src)?;
         let from = self.source_name(src);
         // `MsgCommand.sendMessage`: what the sender sees, then the target, for each target.
+        let player = src.entity.filter(|e| self.players.get(e).is_some());
+        let mut lines = Vec::with_capacity(targets.len() * 2);
         for &id in &targets {
             let to = self.display_name(id);
             let out = chat::Line::new(chat::Kind::MsgOutgoing, from.clone(), Some(to), msg.clone()).signed(signed.clone());
-            match src.entity.and_then(|e| self.players.get(&e)) {
-                Some(p) => p.send(Event::ChatLine(Arc::new(out))),
+            match player {
+                Some(p) => lines.push((Some(p), out)),
                 None => self.tell(src, out.text()),
             }
-            if let Some(p) = self.players.get(&id) {
-                p.send(Event::ChatLine(Arc::new(chat::Line::new(chat::Kind::MsgIncoming, from.clone(), None, msg.clone()).signed(signed.clone()))));
-            }
+            lines.push((Some(id), chat::Line::new(chat::Kind::MsgIncoming, from.clone(), None, msg.clone()).signed(signed.clone())));
         }
+        self.say(src, lines);
         Ok(targets.len() as i32)
     }
 
@@ -100,13 +100,13 @@ impl Sim {
         let team_name = team_name.hover(Text::key("chat.type.team.hover")).suggest("/teammsg ");
         let from = self.source_name(src);
         let receivers: Vec<i32> = self.players.all_ids().copied().filter(|&id| id == me || self.team_of(id).as_deref() == Some(team.as_str())).collect();
-        for &id in &receivers {
+        let n = receivers.len() as i32;
+        let line = |id| {
             let kind = if id == me { chat::Kind::TeamOutgoing } else { chat::Kind::TeamIncoming };
-            if let Some(p) = self.players.get(&id) {
-                p.send(Event::ChatLine(Arc::new(chat::Line::new(kind, from.clone(), Some(team_name.clone()), msg.clone()).signed(signed.clone()))));
-            }
-        }
-        Ok(receivers.len() as i32)
+            (Some(id), chat::Line::new(kind, from.clone(), Some(team_name.clone()), msg.clone()).signed(signed.clone()))
+        };
+        self.say(src, receivers.into_iter().map(line).collect());
+        Ok(n)
     }
 
     pub(super) fn cmd_tellraw(&mut self, a: &Args, src: &Source) -> CResult<i32> {
@@ -238,7 +238,7 @@ impl Sim {
             ("block", Some(at)) => {
                 let p = self.resolve_pos(&crate::command::args::coords(&mut crate::command::reader::Reader::new(at), false, true)?, src);
                 let b = [p[0].floor() as i32, p[1].floor() as i32, p[2].floor() as i32];
-                if self.world.is_loaded(ChunkPos::of_block(b[0], b[2])) {
+                if self.chunk_there(ChunkPos::of_block(b[0], b[2])) {
                     roots.extend(self.block_entity_view(b));
                 }
             }
@@ -340,9 +340,6 @@ impl Sim {
         let path = a.path();
         let category = path.get(2).and_then(|c| SOUND_SOURCES.iter().position(|s| s == c)).unwrap_or(0) as u8;
         let targets = if a.has("targets") { self.arg_players(a, "targets", src)? } else { src.entity.filter(|id| self.is_player(*id)).into_iter().collect() };
-        if targets.is_empty() {
-            return Err(CmdError::key("argument.entity.notfound.player"));
-        }
         let pos = if a.has("pos") { self.arg_pos(a, "pos", src)? } else { src.pos };
         let volume = a.float("volume").unwrap_or(1.0);
         let pitch = a.float("pitch").unwrap_or(1.0);
@@ -351,7 +348,7 @@ impl Sim {
         let seed = fastrand::i64(..);
         let mut played = Vec::new();
         for id in targets {
-            let Some(p) = self.players.get(&id) else { continue };
+            let Some(p) = self.players.get(&id).filter(|p| p.snap.dim == src.dim) else { continue };
             let (dx, dy, dz) = (pos[0] - p.snap.pos.x, pos[1] - p.snap.pos.y, pos[2] - p.snap.pos.z);
             let d2 = dx * dx + dy * dy + dz * dz;
             let (mut at, mut vol) = (pos, volume);
@@ -413,6 +410,8 @@ impl Sim {
             Text::tr("commands.version.series", vec![t("main")]),
             Text::tr("commands.version.protocol", vec![t(p), t(format!("0x{p:x}"))]),
             Text::tr("commands.version.build_time", vec![t(concat!("Flint ", env!("CARGO_PKG_VERSION")))]),
+            Text::tr("commands.version.pack.resource", vec![t(format!("{}.0", crate::java::RESOURCE_PACK_FORMAT))]),
+            Text::tr("commands.version.pack.data", vec![t(format!("{}.0", super::packs::DATA_FORMAT))]),
             Text::key("commands.version.stable.yes"),
         ] {
             self.tell(src, line);

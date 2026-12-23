@@ -20,7 +20,8 @@
 # and its own signal lights a lamp for a second; with a block in front of it, it digs that
 # into the chest behind it and shows the cracks. Its loot changes (rubies from zombies instead of rotten
 # flesh, a block of ruby in buried treasure), its smithing recipe (at a smithing table) and
-# its brewing recipe (at a brewing stand) are checked as well.
+# its brewing recipe (at a brewing stand) are checked as well. Its helmet is trimmed, its
+# shield stops a blow, and it holds a player still who steers a cog.
 # With the menus plugin (plugin-sdk/examples/menus) too, it checks what plugins put on a
 # player's screen: forms arrive as dialogs whose buttons answer with a custom click (the
 # bot presses them as the game does), a form that is closed or replaced is answered so,
@@ -36,6 +37,9 @@
 # and frost, names in the player list, and its own words for joining, leaving and dying.
 # With the herald plugin (plugin-sdk/examples/herald) too, it does what players do (sleep,
 # craft, trade, ride, tame, starve...) and checks that the plugin hears of it and can stop it.
+# With the bridge plugin (plugin-sdk/examples/bridge) too, it is the service at the other end of
+# the plugin's web socket.
+# With the hunt plugin (plugin-sdk/examples/hunt) too, it looks for gold that only it is shown.
 # With the arena plugin (plugin-sdk/examples/arena) too, it goes into worlds made and thrown
 # away on the spot, and back.
 # With the bakery plugin (plugin-sdk/examples/bakery) too, it looks after the plugins as an
@@ -48,7 +52,7 @@
 # ops.json naming PlugOp at level 4:
 #   python3 tools/plugin_bot.py ops > <server folder>/ops.json
 #   python3 tools/plugin_bot.py host port outdir <server folder> [part ...]
-# The parts are warden, gems, permissions, items, menus, bank, staff, names, news, worlds and care;
+# The parts are warden, gems, permissions, items, menus, bank, bridge, staff, names, news, hunt, worlds and care;
 # all of them when none is named (beetle and cart are pieces of gems). Each needs only what it names, so with a server each they can run at the same time.
 import sys, os, io, re, json, math, struct, time, uuid, hashlib, zipfile, urllib.request, urllib.error
 sys.path.insert(0, os.path.dirname(__file__))
@@ -70,6 +74,8 @@ SWINGS = {'gems:ruby_door': 'waxed_copper_door', 'gems:ruby_gate': 'oak_fence_ga
 # is ever in), and the bars its pane has the states of.
 BARRIERS = ('calcite_wall', 'polished_calcite_brick_wall', 'polished_calcite_wall')
 BARS = 'waxed_copper_bars'
+# What carries the blocks that lie flat, and the last of them in water.
+FLATS = ('light_weighted_pressure_plate', 'heavy_weighted_pressure_plate', 'tripwire', 'kelp')
 # Joins the showcase plugin counts beyond PlugOp and PlugUser.
 EXTRA_JOINS = 0
 
@@ -85,6 +91,8 @@ class Bot(CommandBot):
         # The table of plugin blocks the server sent while joining, and whether the bot
         # answers it as the companion mod does.
         self.table = None; self.mod = mod
+        # How often it was told of the team of what shoves nobody (`aboard`): once is enough.
+        self.still = 0
         super().__init__(name, out)
         Bot.online.append(self)
 
@@ -117,6 +125,7 @@ class Bot(CommandBot):
         return super().run(cmd, secs)
 
     def on_packet(self, pid, data):
+        if self.state == 'play' and pid == SET_TEAM and b'flint.still' in data: self.still += 1
         if self.state == 'config' and pid == 1:
             t = blocks_table(data)
             if t is not None:
@@ -640,7 +649,7 @@ def gems(op, user, out, host, port):
     expect({b: sorted(v) for b, v in WET.items()} == wet, f'those that can stand in water are on as many states that are in water, and look the same ({WET})')
     expect({b: sorted(v) for b, v in SPARE.items()} == want and sizes == {'sugar_cane': 16, 'spruce_leaves': 28, 'waxed_lightning_rod': 24, 'sculk_sensor': 96} and others == game
            and grate == {'parent': 'minecraft:block/cube_all', 'textures': {'all': 'gems:block/ruby_grate'}}
-           and sorted(n for n in names if n.startswith('assets/minecraft/blockstates/') and n.endswith('.json')) == sorted(f'assets/minecraft/blockstates/{n}.json' for n in ('note_block', *game, *CUTS, *SWINGS.values(), *BARRIERS, BARS)),
+           and sorted(n for n in names if n.startswith('assets/minecraft/blockstates/') and n.endswith('.json')) == sorted(f'assets/minecraft/blockstates/{n}.json' for n in ('note_block', *game, *CUTS, *SWINGS.values(), *BARRIERS, BARS, 'light_weighted_pressure_plate', 'heavy_weighted_pressure_plate', 'kelp')),
            f'blocks light goes through are on spare states of vanilla blocks of their shape ({SPARE}, {sizes}, {others}, {grate})')
     expect(nothing == {'textures': {'particle': 'gems:block/drive_shaft'}} and item == {'model': {'type': 'minecraft:model', 'model': 'gems:block/drive_shaft'}}
            and drawn == {'parent': 'gems:model/shaft', 'textures': {'particle': 'gems:block/drive_shaft'}},
@@ -831,7 +840,7 @@ def gems(op, user, out, host, port):
 
     states = gem_blocks(op, carrier, own, states) + see_through(op)
     shaped = {**shapes(op), **cuts(op), **swinging(op)}
-    companion(op, out, *states, shaped, joining(op))
+    companion(op, out, *states, shaped, joining(op), flat(op))
     machines(op)
     crusher(op)
     wet_blocks(op, states[2], shaped)
@@ -963,6 +972,37 @@ def gem_ride(op):
     gone = op.run('execute unless entity ' + cog, 0.3)
     expect(any('Keys: none' in t for t in r) and any('Test passed' in t for t in gone), f'sneaking gets off, and the cog goes ({r} {gone})')
 
+def gem_steer(op):
+    """Holding a player still (API 0.56): /gems steer has the player steer a cog from where
+    they stand. Their client is told that they walk, jump and fly at no speed (and does not
+    zoom in for it), and still tells which keys are down, by which the plugin moves the cog."""
+    PLAYER_INPUT, ABILITIES = 43, 66
+    FORWARD, JUMP = 1, 16
+    op.run('tp PlugOp 72.5 ~ 100.5 0 0', 0.6)
+    def speeds():
+        """Flying and walking speed, and what holds them: movement, jump, water."""
+        sent = [tuple(round(v, 3) for v in struct.unpack('>ff', d[1:9])) for d in op.got(ABILITIES)]
+        held = [[m for m in own_attributes(op, a) or [] if m[0] == 'flint:held_still'] for a in (STILL_SPEED, STILL_JUMP, STILL_WATER)]
+        return sent[-1:], held
+    r = list(op.run('gems steer', 0.6))
+    eid = next((int(m.group(1)) for m in (re.search(r'entity (\d+)', t) for t in r) if m), None)
+    sent, held = speeds()
+    expect(eid is not None and sent == [(0.0, 0.0)] and held == [[('flint:held_still', v)] for v in (-1.0, -1.0, 1.0)], f'/gems steer holds the player still ({r}, {sent}, {held})')
+    cog = '@e[type=item_display,x=72.5,z=103.5,distance=..40,sort=nearest,limit=1]'
+    def where(): return [float(v) for v in re.findall(r'(-?[\d.]+(?:E-?\d+)?)d', ' '.join(op.run(f'data get entity {cog} Pos', 0.3)))]
+    a = where()
+    op.send(PLAYER_INPUT, bytes([FORWARD | JUMP])); op.pump(1.0)
+    op.send(PLAYER_INPUT, b'\0'); op.pump(0.3)
+    b = where()
+    expect(len(a) == 3 and len(b) == 3 and b[2] > a[2] + 2 and b[1] > a[1] + 2, f'and their keys move the cog ({a} -> {b})')
+    r = list(op.run('gems steer', 0.6))
+    sent, held = speeds()
+    gone = passed(op, 'unless entity ' + cog)
+    expect(sent == [(0.05, 0.1)] and held == [[], [], []] and gone, f'once more lets them go, and the cog goes ({r}, {sent}, {held}, {gone})')
+
+# The numbers of the attributes that hold a player still, as the client is told them.
+STILL_SPEED, STILL_JUMP, STILL_WATER = 26, 19, 37
+
 # The properties of the blocks that carry plugin blocks, in the order that numbers states.
 FLAG = ['true', 'false']
 PROPS = {
@@ -981,6 +1021,10 @@ for _wall in (*BARRIERS, 'cobblestone_wall'):
     PROPS[_wall] = [('east', ['none', 'low', 'tall']), ('north', ['none', 'low', 'tall']), ('south', ['none', 'low', 'tall']), ('up', FLAG), ('waterlogged', FLAG), ('west', ['none', 'low', 'tall'])]
 for _bars in (BARS, 'iron_bars', 'oak_fence'):
     PROPS[_bars] = [(n, FLAG) for n in ('east', 'north', 'south', 'waterlogged', 'west')]
+for _plate in FLATS[:2]:
+    PROPS[_plate] = [('power', [str(i) for i in range(16)])]
+PROPS['tripwire'] = [(n, FLAG) for n in ('attached', 'disarmed', 'east', 'north', 'powered', 'south', 'west')]
+PROPS['kelp'] = [('age', [str(i) for i in range(26)])]
 
 def states_of(block):
     """Every state of a block, as commands and packs write it, in the game's order."""
@@ -1401,6 +1445,125 @@ def joining(op):
     op.send(54, struct.pack('>h', 0)); op.pump(0.2)
     return seen
 
+def flat(op):
+    """What lies flat, of a plugin (API 0.57): a rug, a pressure plate and two rails. They are sent
+    as weighted plates that are pressed harder than a real one is ever sent as, as tripwires that
+    are tied and tripped, and in water as old kelp. Returns the states each was seen as."""
+    z = zipfile.ZipFile(io.BytesIO(http(op.pack['url'])[1]))
+    # (Tripwires are for more of them than the example has.)
+    name = 'assets/minecraft/blockstates/%s.json'
+    files = {b: json.loads(z.read(name % b))['variants'] for b in FLATS if name % b in z.namelist()}
+    x, zz = 88, 150
+    op.run('gamemode creative'); op.run('tp PlugOp %d.5 ~ %d.5 180 40' % (x, zz + 6), 1.0)
+    fy = int(round(op.pos[1]))
+    at = (x, fy, zz)
+    area = lambda what='minecraft:air': [op.run(f'fill {x - 8} {y} {zz - 5} {x + 8} {y} {zz + 5} {b}', 0.1) for y, b in ((fy + 1, 'minecraft:air'), (fy, what), (fy - 1, 'minecraft:grass_block'))]
+    area()
+    def put(block):
+        """The state the client is told of a block put there as it is."""
+        op.run('setblock %d %d %d minecraft:air strict' % at, 0.02); op.events.clear()
+        op.run('setblock %d %d %d %s strict' % (at + (block,)), 0.12)
+        return (updates(op, at) or [-100000])[-1]
+    none = ','.join(f'{n}=false' for n, _ in PROPS['tripwire'])
+    first = {b: put(f'minecraft:{b}') - offset(b, none if b == 'tripwire' else 'power=0' if b != 'kelp' else 'age=0') for b in FLATS}
+    def read(state):
+        for b, base in first.items():
+            if base <= state < base + len(states_of(b)): return b, states_of(b)[state - base]
+        return None, ''
+    def drawn(state):
+        """The model the pack draws a state with, and how it is turned."""
+        b, props = read(state)
+        # (The pack's files name what matters to the look only.)
+        have = set(props.split(','))
+        v = [v for k, v in files.get(b, {}).items() if k == '' or set(k.split(',')) <= have]
+        return (v[0]['model'], v[0].get('y', 0)) if len(v) == 1 else (b, props, len(v))
+    ways = {'north_south': ('rail', 0), 'east_west': ('rail', 90), 'ascending_north': ('rail_north', 0), 'ascending_east': ('rail_north', 90),
+            'ascending_south': ('rail_south', 0), 'ascending_west': ('rail_south', 90), 'south_east': ('rail_corner', 0), 'south_west': ('rail_corner', 90),
+            'north_west': ('rail_corner', 180), 'north_east': ('rail_corner', 270)}
+    want = {f'gems:ruby_rug[facing={f}]': ('gems:block/ruby_rug', y) for f, y in (('north', 0), ('east', 90), ('south', 180), ('west', 270))}
+    want.update({'gems:ruby_plate[powered=false]': ('gems:block/ruby_plate', 0), 'gems:ruby_plate[powered=true]': ('gems:block/plate_pressed/ruby_plate', 0)})
+    for wet in FLAG:
+        for shape, (model, y) in ways.items():
+            want[f'gems:ruby_rail[shape={shape},waterlogged={wet}]'] = (f'gems:block/{model}/ruby_rail', y)
+            for on in FLAG if 'corner' not in model else ():
+                want[f'gems:ruby_booster[powered={on},shape={shape},waterlogged={wet}]'] = (f'gems:block/{model}{"_on" if on == "true" else ""}/ruby_booster', y)
+    seen, wrong = {}, []
+    for block, look in want.items():
+        s = put(block)
+        seen.setdefault(block.split('[')[0], set()).add(s)
+        if drawn(s) != look or (read(s)[0] == 'kelp') != ('waterlogged=true' in block): wrong.append((block, read(s), drawn(s), look))
+    sent = [s for l in seen.values() for s in l]
+    expect(not wrong and len(want) == 50 and len(sent) == len(set(sent)) == 50, f'each look of a rug, a plate and two rails has a state of its own, drawn as it stands ({len(want)}, {len(sent)}, {wrong[:3]})')
+    real = {b: read(put(b)) for b in ('minecraft:light_weighted_pressure_plate[power=9]', 'minecraft:heavy_weighted_pressure_plate[power=0]', 'minecraft:kelp[age=12]', 'minecraft:tripwire[attached=true,powered=true,north=true]')}
+    expect(list(real.values()) == [('light_weighted_pressure_plate', 'power=1'), ('heavy_weighted_pressure_plate', 'power=0'), ('kelp', 'age=0'), ('tripwire', 'attached=true,disarmed=false,east=false,north=true,powered=true,south=false,west=false')]
+           and [drawn(put(b)) for b in list(real)[:3]] == [('minecraft:block/light_weighted_pressure_plate_down', 0), ('minecraft:block/heavy_weighted_pressure_plate', 0), ('minecraft:block/kelp', 0)],
+           f'and the real ones look as they did ({real})')
+    area()
+
+    # The plate gives way to who carries a ruby. Its sound is that of stone, as it is of bricks.
+    is_ = lambda pos, state: passed(op, 'if block %d %d %d %s' % (tuple(pos) + (state,)))
+    op.run('clear'); op.run('setblock %d %d %d gems:ruby_plate' % at); op.run('setblock %d %d %d minecraft:redstone_wire' % (x + 1, fy, zz))
+    op.run('summon minecraft:pig %d.5 %d %d.5 {NoAI:1b,Tags:["flat"]}' % (x, fy, zz), 0.8)
+    up = is_(at, 'gems:ruby_plate[powered=false]')
+    op.run('kill @e[tag=flat]', 0.2)
+    def stand(on): op.run('tp PlugOp %d.5 %d %d.5 180 40' % (x, fy, zz if on else zz + 6), 0.3); op.move(*op.pos); op.pump(0.6)
+    stand(True)
+    kept = is_(at, 'gems:ruby_plate[powered=false]')
+    stand(False)
+    op.run('give PlugOp gems:ruby 1', 1.0)
+    op.events.clear(); op.sounds.clear()
+    stand(True)
+    down, power = updates(op, at), is_((x + 1, fy, zz), 'minecraft:redstone_wire[power=15]')
+    stand(False); op.pump(1.4)
+    after, sounds = updates(op, at), [n for n, *_ in op.sounds if 'plate' in n]
+    expect(up and kept and [drawn(s) for s in after] == [('gems:block/plate_pressed/ruby_plate', 0), ('gems:block/ruby_plate', 0)] and down == after[:1] and power
+           and sounds == ['minecraft:block.stone_pressure_plate.click_on', 'minecraft:block.stone_pressure_plate.click_off'],
+           f'the plate stays up under a pig and under who has no ruby, and goes down under who has one ({up}, {kept}, {[drawn(s) for s in after]}, {power}, {sounds})')
+
+    # Rails go on to vanilla's, and a cart placed with its item runs down them.
+    area()
+    op.run('setblock %d %d %d minecraft:stone' % (x - 2, fy, zz))
+    for i, block in enumerate(('minecraft:rail', 'gems:ruby_rail', 'gems:ruby_booster', 'minecraft:rail', 'gems:ruby_rail')):
+        op.run('setblock %d %d %d %s[shape=north_south]' % (x - 2 + i, fy + (i == 0), zz, block))
+    op.run('setblock %d %d %d gems:ruby_rail' % (x + 2, fy, zz + 1)); op.run('setblock %d %d %d minecraft:redstone_block' % (x, fy, zz + 1), 0.3)
+    r = [is_((x - 2 + i, fy + (i == 0), zz), s) for i, s in enumerate(('minecraft:rail[shape=east_west]', 'gems:ruby_rail[shape=ascending_west]', 'gems:ruby_booster[powered=true,shape=east_west]', 'minecraft:rail[shape=east_west]', 'gems:ruby_rail[shape=south_west]'))]
+    op.run('summon minecraft:minecart %d.5 %d %d.5 {Tags:["flat"],Motion:[0.2d,0.0d,0.0d]}' % (x - 2, fy + 1, zz), 2.5)
+    end = [float(v) for v in re.findall(r'(-?[\d.]+(?:E-?\d+)?)d', ' '.join(op.run('data get entity @e[tag=flat,limit=1] Pos', 0.3)))]
+    expect(all(r) and len(end) == 3 and abs(end[0] - x - 2.5) < 0.01 and end[2] > zz + 1, f'rails of the plugin and vanilla\'s join, and a cart runs over them and round the corner ({r}, {end})')
+    op.run('kill @e[tag=flat]')
+
+    # A rail in water is a kelp to the client, which takes it for gone at the first tap: it goes on
+    # with what is below until it hears better, and then digs as long as a rail takes.
+    area()
+    rail, below = (x, fy - 1, zz), (x, fy - 2, zz)
+    op.run('setblock %d %d %d gems:ruby_rail[waterlogged=true]' % rail)
+    op.run('clear'); op.run('tp PlugOp %d.5 %d %d.5 180 60' % (x, fy, zz + 2), 0.4); op.move(*op.pos)
+    def hit(what, where):
+        op.dig_seq += 1; op.send(41, vi(what) + javabot.pos_long(*where) + bytes([1]) + vi(op.dig_seq))
+    op.run('gamemode survival', 0.4)
+    op.pk.clear(); op.events.clear()
+    hit(0, rail); op.send(46, b''); op.pump(1.5)
+    tapped = (break_speeds(op), [read(s)[0] for s in updates(op, rail)], is_(rail, 'gems:ruby_rail'))
+    op.pk.clear(); op.events.clear()
+    start = time.time()
+    hit(0, rail); op.send(46, b''); op.pump(0.05)
+    hit(0, below); op.send(46, b''); op.pump(0.05)
+    hit(2, below); hit(0, rail)
+    took = None
+    while time.time() - start < 4.0 and took is None:
+        op.send(46, b''); op.pump(0.05)
+        if any(read(s)[0] != 'kelp' for s in updates(op, rail)): took = time.time() - start
+    op.pump(0.3)
+    speeds = break_speeds(op)
+    expect(tapped[0] == [0.0, 1.0] and tapped[2] and set(tapped[1]) <= {'kelp'}, f'a rail in water that is tapped once is still there ({tapped})')
+    expect(took and 0.9 < took < 1.6 and speeds == [0.0, 1.0] and is_(rail, 'minecraft:water[level=0]') and not is_(below, 'minecraft:air'), f'and one that is dug takes as long as a rail does, and what is below it stays ({took}, {speeds})')
+    op.run('gamemode creative')
+    op.run('kill @e[type=item]')
+    r = [t for own in seen for t in op.run(f'recipe give PlugOp {own}')]
+    expect(not any('nknown' in t for t in r), f'they have recipes ({r})')
+    area(); op.run('clear')
+    return seen
+
 def wet_blocks(op, grate, shaped):
     """Plugin blocks in water, and what a plugin does with water (API 0.22). PlugOp stands on a
     pedestal and looks at a source of water in the ground: /gems pump brings it to them, and
@@ -1773,6 +1936,7 @@ def gem_beetle(op, host, port):
     op.run('kill @e[type=item]', 0.2); op.run('clear', 0.2); op.run('effect clear PlugOp', 0.2)
 
 SET_PASSENGERS, MOVE_POS, POSITION_SYNC, BLOCK_DISPLAY = 110, 55, 36, 15
+TEXT_DISPLAY = 137
 
 def notes(op):
     """Data a plugin keeps on a block or a mob (API 0.33): /gems note leaves words on what PlugOp
@@ -1896,6 +2060,7 @@ def cart(op):
             elif p == SET_ENTITY_DATA:
                 e, v = display_values(d)
                 if e in boxes and 8 in v and 9 in v: boxes[e][1] = (v[8], v[9])
+                if v.get(8) == 0: boxes.pop(e, None)  # what carries a solid block (`aboard`)
             elif p == POSITION_SYNC:
                 e, j = rvi(d, 0); _, j = rvi(d, j)
                 if e in boxes: boxes[e][0] = struct.unpack('>ddd', d[j:j+24])
@@ -1956,6 +2121,94 @@ def cart(op):
     op.run('tp PlugOp %.3f ~ 114.5 0 0' % (at[0] - 1), 0.6); heard()
     expect(not boxes, f'out of reach the boxes are gone ({boxes})')
     op.run('kill @e[type=block_display,x=72,z=124,distance=..40]'); op.run('clear')
+
+PING, PONG, ADD_MOTION, SET_TEAM = 63, 45, 2, 112
+
+def lp_vec3(d, j):
+    """A 26.x LpVec3: one zero byte, or three 15-bit numbers and a scale."""
+    if d[j] == 0:
+        return (0.0, 0.0, 0.0)
+    v = d[j] | d[j + 1] << 8 | struct.unpack('>I', d[j + 2:j + 6])[0] << 16
+    scale = v & 3
+    if v & 4:
+        more, _ = rvi(d, j + 6)
+        scale |= more << 2
+    part = lambda sh: (((v >> sh) & 32767) / 32766.0 * 2.0 - 1.0) * scale
+    return (part(3), part(18), part(33))
+
+def aboard(op):
+    """A structure one can stand on (API 0.55), here the cart of /gems cart. Java's game gets
+    unseen shulkers in the places of its blocks, on entities that ride along, and is pushed by
+    as much as the friction of the ground takes off: the bot lets itself be pushed as the game
+    does, and stays where it stands on the cart."""
+    op.run('gamemode creative'); op.run('fill 66 -60 114 84 -57 128 air')
+    op.run('tp PlugOp 72.5 -60 122.5 0 0', 0.8)
+    x, top, z = 72.5, -59.0, 124.5
+    op.pk.clear()
+    said = list(op.run('gems cart', 0.6))
+    root = next((int(m.group(1)) for m in (re.search(r'entity (\d+)', t) for t in said) if m), None)
+    at, sizes, riding, push, bundles, asked = {}, {}, {}, [0.0, 0.0], [0], []
+    def heard():
+        """Take in what came, in its order. The pushes add to the speed the bot has."""
+        news, op.pk[:] = list(op.pk), []
+        for p, d in news:
+            if p == 0: bundles[0] += 1
+            elif p == 1:
+                e, j = rvi(d, 0); ty, j = rvi(d, j + 16); at[e] = [ty, *struct.unpack('>ddd', d[j:j+24])]
+            elif p == SET_PASSENGERS:
+                e, j = rvi(d, 0); n, j = rvi(d, j)
+                for _ in range(n):
+                    v, j = rvi(d, j); riding[v] = e
+            elif p == POSITION_SYNC:
+                e, j = rvi(d, 0); _, j = rvi(d, j)
+                if e in at: at[e][1:] = struct.unpack('>ddd', d[j:j+24])
+            elif p == MOVE_POS:
+                e, j = rvi(d, 0)
+                if e in at: at[e][1:] = [a + b for a, b in zip(at[e][1:], javabot.read_delta(d, j)[0])]
+            elif p == SET_ENTITY_DATA:
+                e, v = display_values(d)
+                if 8 in v and 9 in v and e in at and at[e][0] == INTERACTION: sizes[e] = (v[8], v[9])
+            elif p == REMOVE_ENTITIES:
+                n, j = rvi(d, 0)
+                for _ in range(n):
+                    v, j = rvi(d, j); at.pop(v, None)
+            elif p == ADD_MOTION:
+                e, j = rvi(d, 0)
+                if e == op.id:
+                    v = lp_vec3(d, j)
+                    push[0] += v[0]; push[1] += v[2]
+            elif p == PING: asked.append(d); op.send(PONG, d)
+    def carried(ticks):
+        """So many ticks of the game, standing still."""
+        ends = time.time()
+        for _ in range(ticks):
+            ends += 0.05
+            op.pump(max(0.001, ends - time.time())); heard()
+            op.move(op.pos[0] + push[0], op.pos[1], op.pos[2] + push[1])
+            push[:] = [v * 0.546 for v in push]
+    heard()
+    op.send(7, st('tp PlugOp %.1f %.1f %.1f 0 0' % (x, top, z))); op.pump(0.5); heard(); carried(6)
+    # (An interaction of no size carries each; the lever's and the barrel's have one.)
+    unseen = [e for e, cart in riding.items() if e in at and cart in at and sizes.get(cart) == (0.0, 0.0)]
+    under = [at[riding[e]] for e in unseen if abs(at[riding[e]][1] - x) < 0.01 and abs(at[riding[e]][3] - z) < 0.01 and abs(at[riding[e]][2] - (top - 1)) < 0.01]
+    expect(root is not None and len(unseen) >= 4 and len(under) == 1 and op.still == 1, f'a cart to stand on has something solid under the feet, that shoves nobody ({said}, {len(unseen)}, {under}, {op.still})')
+    lever = next((e for e, s in sizes.items() if s[0] > 0 and e in at and at[e][1] > x + 0.3), None)
+    bundles[0] = 0; asked.clear()
+    def click():
+        op.chat.clear(); op.send(26, vi(lever) + vi(0) + b'\0' + b'\0')
+    if lever is None: expect(False, f'it has a lever ({sizes}, {at})'); return
+    click(); carried(60)
+    gone, off = op.pos[0] - x, list(op.chat)
+    click(); carried(10)
+    cart = [float(v) for v in re.findall(r'(-?[\d.]+)d', ' '.join(op.run('data get entity @e[type=block_display,x=72,z=124,distance=..40,sort=nearest,limit=1] Pos', 0.3)))]
+    me = [float(v) for v in re.findall(r'(-?[\d.]+)d', ' '.join(op.run('data get entity PlugOp Pos', 0.3)))]
+    heard()
+    expect(any('Off it goes' in t for t in off) and 4.0 < gone < 6.5 and bundles[0] >= 100 and len(asked) >= 50, f'it takes the player along, a tick at a time ({gone:.3f} blocks, {bundles[0]} bundle marks, {len(asked)} pings)')
+    # (A tenth of a block is one tick of its way, by which the player is behind.)
+    expect(len(cart) == 3 and len(me) == 3 and abs(me[0] - cart[0]) < 0.16 and abs(me[2] - cart[2]) < 0.01 and me[1] == top and op.kicked is None, f'who stands still on it is where they were on it when it stops ({me}, {cart})')
+    op.run('kill @e[type=block_display,x=72,z=124,distance=..40]', 0.5); heard()
+    expect(not [e for e in unseen if e in at], f'and nothing solid is left when it is gone ({[at[e] for e in unseen if e in at]})')
+    op.run('tp PlugOp 72.5 -60 122.5 0 0', 0.5)
 
 def machines(op):
     """A machine of a plugin (API 0.19): a powered gem cutter digs the block in front of it,
@@ -2424,7 +2677,8 @@ def item_uses(op):
     op.run('setblock %d %d %d minecraft:stone' % stone)
     if sword[0] is not None: hold(sword[0])
     op.events.clear(); op.dig(*stone); op.pump(0.4)
-    spared = updates(op, stone) == [] and passed(op, 'if block %d %d %d minecraft:stone' % stone)
+    # (The client, which took it for gone, is told that it is there.)
+    spared = set(updates(op, stone)) <= {1} and passed(op, 'if block %d %d %d minecraft:stone' % stone)
     if pick[0] is not None: hold(pick[0])
     op.events.clear(); op.dig(*stone); op.pump(0.4)
     expect(spared and updates(op, stone) == [0], f'in creative mode the sword spares a block and the pickaxe breaks it ({spared}, {updates(op, stone)})')
@@ -2434,21 +2688,20 @@ def item_uses(op):
     # digs at hand speed (over 100 ticks), so the server waits.
     op.run('effect give PlugOp minecraft:resistance 60 4 true')
     op.run('gamemode survival'); op.pump(0.3); op.move(*op.pos)
-    def dig_for(secs):
+    def dig_for(secs, end):
         op.events.clear()
         op.dig_seq += 1; op.send(41, vi(0) + javabot.pos_long(*stone) + bytes([1]) + vi(op.dig_seq))
         op.pump(secs)
-        op.dig_seq += 1; op.send(41, vi(3) + javabot.pos_long(*stone) + bytes([1]) + vi(op.dig_seq))
+        op.dig_seq += 1; op.send(41, vi(end) + javabot.pos_long(*stone) + bytes([1]) + vi(op.dig_seq))
         op.pump(0.3)
         return updates(op, stone)
     op.run('setblock %d %d %d minecraft:stone' % stone)
     op.run('give PlugOp gems:ruby 1', 0.3)
     ruby = next((k for k in range(36, 45) if item_at(op, 0, k)[2].get('custom_data', {}).get('flint:item') == 'gems:ruby'), None)
     if ruby is not None: hold(ruby)
-    slow = dig_for(0.5)
-    op.dig_seq += 1; op.send(41, vi(2) + javabot.pos_long(*stone) + bytes([1]) + vi(op.dig_seq)); op.pump(0.2)
+    slow = dig_for(0.5, 2) # (Its client is not through by then, and lets go.)
     if pick[0] is not None: hold(pick[0])
-    fast = dig_for(0.5)
+    fast = dig_for(0.5, 3)
     worn = item_at(op, 0, pick[0])[2].get('damage') if pick[0] is not None else None
     expect(slow == [] and fast == [0] and worn == 1, f'the pickaxe digs stone at an iron pickaxe\'s speed and loses a use; a ruby does not ({slow}, {fast}, {worn})')
 
@@ -2574,7 +2827,103 @@ def workshop(op):
     expect(tagged == [True, False, False, False], f'commands find it among the axes, and it is no iron one ({tagged})')
     said = ' '.join(op.run('enchant PlugOp minecraft:efficiency 2'))
     expect(passed(op, 'if items entity PlugOp hotbar.0 gems:ruby_axe[minecraft:enchantments~[{enchantments:"minecraft:efficiency",levels:2}]]'), f'and /enchant takes it ({said})')
+    # A whole trunk at one blow while sneaking (`break-block-as`): five logs and a branch, not the
+    # birch beside them. The five that the player's own game has not broken are shown to them.
+    op.run(f'fill {x} {fy} {z} {x} {fy + 4} {z} minecraft:oak_log'); op.run(f'setblock {x + 1} {fy + 3} {z} minecraft:oak_log[axis=x]')
+    op.run(f'setblock {x - 1} {fy + 1} {z} minecraft:birch_log'); op.run('kill @e[type=item]')
+    put(0, 'gems:ruby_axe'); op.sneak(True); op.pump(0.3); op.events.clear()
+    op.dig_seq += 1; op.send(41, vi(0) + javabot.pos_long(x, fy, z) + bytes([1]) + vi(op.dig_seq)); op.pump(0.8)
+    op.dig_seq += 1; op.send(41, vi(3) + javabot.pos_long(x, fy, z) + bytes([1]) + vi(op.dig_seq)); op.pump(0.4)
+    # (Only those of the trunk: a sheep far off may eat grass meanwhile.)
+    shown = sorted(e[2] for e in op.events if e[0] == 'level_event' and e[1] == 2001 and abs(e[2][0] - x) < 9 and abs(e[2][2] - z) < 9)
+    op.sneak(False); op.pump(0.1)
+    gone = passed(op, f'if blocks {x} {fy} {z} {x} {fy + 4} {z} {x + 3} {fy} {z} all') and passed(op, f'if block {x + 1} {fy + 3} {z} minecraft:air')
+    left = passed(op, f'if block {x - 1} {fy + 1} {z} minecraft:birch_log')
+    worn = passed(op, 'if items entity PlugOp hotbar.0 gems:ruby_axe[minecraft:damage=6]')
+    lying = len([e for e in op.run('execute as @e[type=item,distance=..12] run data get entity @s Item.id') if 'oak_log' in e])
+    held = ''.join(op.run('clear PlugOp minecraft:oak_log 0'))
+    expect(gone and left and worn and len(shown) == 5 and (x, fy, z) not in map(tuple, shown),
+           f'sneaking with the ruby axe takes the whole trunk, a use for each log ({gone}, {left}, {worn}, {shown}, {lying}, {held})')
+    op.run(f'fill {x - 1} {fy} {z} {x + 1} {fy + 4} {z} minecraft:air')
     op.run(f'setblock {here} minecraft:air'); op.run('gamemode creative'); op.run('clear'); op.run('effect clear PlugOp'); op.run('kill @e[type=item]')
+
+def no_slimes(op):
+    """Take away the slimes a flat world is full of, and have no more of them come. The difficulty."""
+    op.run('gamerule spawn_mobs false', 0.2)
+    # (One that is killed leaves small ones. Peace takes them all.)
+    was = ''.join(op.run('difficulty')).split()[-1].strip('.§r').lower()
+    op.run('difficulty peaceful', 0.4); op.run(f'difficulty {was}', 0.2)
+    return was
+
+def shield(op, host):
+    """The gems plugin's ruby shield (API 0.56): the client is told that it blocks and how much
+    of what, the pack has it to hold (lowered and raised) and flat for a slot, and it stops a
+    zombie's blow from ahead, for which the zombie burns."""
+    op.run('gamemode survival'); op.run('clear'); op.run('tp PlugOp 60.5 ~ 80.5 0 0', 0.6)
+    op.send(54, struct.pack('>h', 0)); op.pump(0.2)
+    op.run('item replace entity PlugOp hotbar.0 with gems:ruby_shield', 0.4)
+    comps = item_at(op, 0, 36)[2]
+    expect(comps.get('blocks_attacks') == (0.25, 0.6, [(75.0, 0.0, 1.0)], (3.0, 1.0, 1.0), 'minecraft:bypasses_shield')
+           and comps.get('max_damage') == 500 and comps.get('equippable', (0,))[0] == 5 and comps['equippable'][3][1] is False,
+           f'the shield comes as something to block with ({comps})')
+    with urllib.request.urlopen(op.pack['url'].replace('localhost', host)) as r:
+        pack = zipfile.ZipFile(io.BytesIO(r.read()))
+    model = json.loads(pack.read('assets/gems/items/ruby_shield.json'))['model']
+    hand = model.get('fallback', {})
+    names = [hand.get(k, {}).get('model', '')[5:] for k in ('on_false', 'on_true')]
+    models = [json.loads(pack.read(f'assets/gems/models/{n}.json')) for n in names]
+    expect(model.get('property') == 'minecraft:display_context' and 'gui' in model['cases'][0]['when'] and hand.get('property') == 'minecraft:using_item'
+           and [m['parent'] for m in models] == ['minecraft:item/shield', 'minecraft:item/shield_blocking']
+           and all(len(m['elements']) == 2 and f"assets/gems/textures/{m['textures']['shield'][5:]}.png" in pack.namelist() for m in models),
+           f'and the pack has it lowered and raised ({model})')
+
+    # (Slimes would get in the way, and kill a player who only stands there.)
+    zombie = '@e[type=zombie,tag=foe,limit=1]'
+    no_slimes(op)
+    op.run('summon minecraft:zombie 60.5 ~ 82.5 {NoAI:1b,Tags:["foe"],equipment:{head:{id:"minecraft:stone_button"}}}', 0.3)
+    op.pump(3.0)   # (nobody hurts a player who just arrived)
+    def struck(by=zombie):
+        op.run('effect give PlugOp minecraft:instant_health 1 10 true', 0.6)
+        said = op.run(f'damage PlugOp 6 minecraft:mob_attack by {by}', 0.4)
+        n = re.findall(r'(-?[\d.]+)f', ' '.join(op.run('data get entity PlugOp Health', 0.2)))
+        return float(n[0]) if n else said
+    def worn(): return [n for n in range(0, 40) if passed(op, f'if items entity PlugOp hotbar.0 gems:ruby_shield[minecraft:damage={n}]')][:1]
+    before = struck()
+    op.pk.clear(); op.use_item(0, 0); op.pump(0.6)
+    ahead = struck()
+    fire = ' '.join(op.run(f'data get entity {zombie} Fire', 0.2))
+    wear = worn()
+    burns = re.search(r': (\d+)s', fire)
+    expect(isinstance(before, float) and before < 20 and ahead == 20.0 and wear and wear[0] >= 4 and burns and int(burns[1]) > 0,
+           f'raised, it stops a blow from ahead, wears, and the zombie burns for it ({before}, {ahead}, {wear}, {fire})')
+    op.run('tp PlugOp 60.5 ~ 80.5 180 0', 0.3)
+    behind = struck()
+    expect(isinstance(behind, float) and 0 < behind < 20, f'and does nothing for the back ({behind})')
+    op.send(41, vi(6) + javabot.pos_long(0, 0, 0) + b'\x00' + vi(0)); op.pump(0.2)
+    op.run('kill ' + zombie); op.run('clear'); op.run('effect clear PlugOp'); op.run('gamemode creative'); op.run('kill @e[type=item]')
+    op.run('gamerule spawn_mobs true')
+
+def trims(op):
+    """Trims on a plugin's armour (API 0.56): the smithing table's slot takes the ruby helmet,
+    whose client item is the one all plugin items share, and puts a trim on it."""
+    x, fy, z = 70, int(round(op.pos[1])), 73
+    op.run('clear'); op.run(f'tp PlugOp {x}.5 {fy} {z - 1}.5 0 40', 0.4)
+    carrier = item_id('recovery_compass')
+    expect(carrier in java_sets(op.recipe_list).get('minecraft:smithing_base', []), 'the smithing table\'s middle slot takes plugin items')
+    for k, it in enumerate(('minecraft:coast_armor_trim_smithing_template', 'gems:ruby_helmet[minecraft:damage=7]', 'minecraft:gold_ingot', 'gems:ruby')):
+        op.run(f'item replace entity PlugOp hotbar.{k} with {it}', 0.25)
+    op.run(f'setblock {x} {fy} {z} minecraft:smithing_table'); op.pump(0.2)
+    op.use_on(x, fy, z, 1); op.pump(0.5)
+    w = op.window
+    for hot, slot in ((0, 0), (1, 1), (2, 2)):
+        op.click(4 + 27 + hot); op.pump(0.2); op.click(slot); op.pump(0.3)
+    it, n, c = item_at(op, w, 3)
+    expect(w and it == carrier and n == 1 and c.get('custom_data', {}).get('flint:item') == 'gems:ruby_helmet' and c.get('damage') == 7 and c.get('trim'),
+           f'it puts a trim on a ruby helmet ({w}, {it}, {n}, {c})')
+    op.click(3, 0, 1); op.pump(0.5); op.close(); op.pump(0.2)
+    inv = ''.join(op.run('data get entity PlugOp Inventory'))
+    expect('"minecraft:coast"' in inv and 'gems:ruby_helmet' in inv and 'smithing_template' not in inv and 'gold_ingot' not in inv, f'which is there when it is taken out ({inv[:400]})')
+    op.run('clear'); op.run(f'setblock {x} {fy} {z} minecraft:air')
 
 def bow(op, host, port):
     """The gems plugin's ruby bow (API 0.34): it comes as something to hold in a bow's pose,
@@ -2937,7 +3286,11 @@ def gem_blocks(op, carrier, own, pack_states):
     expect(speeds == [0.0, 1.0] and stages == sorted(stages) and len(set(stages)) >= 5 and shown[-1][1] == 255, f'the cracks grow, then the client digs by itself again ({speeds}, {shown})')
     # The game's own break effect would sound like a note block (wood), so the server
     # sends the block's particles (drawn from the state's model) and its own sound.
+    # While it is dug, bits fly off (2019), with the block's own sound of a blow every fourth tick.
     effects = [(ev, data) for kind, ev, pos, data in (e for e in op.events if e[0] == 'level_event') if pos == ore_at]
+    bits, effects = effects.count((2019, 1)), [e for e in effects if e != (2019, 1)]
+    blows = [n for n, *_ in op.sounds if n.endswith('.hit')]
+    expect(12 <= bits <= 16 and blows and set(blows) == {'minecraft:block.stone.hit'} and len(blows) in (3, 4), f'bits fly off the block while it is dug, and the blows sound like its own ({bits}, {blows})')
     dust = [rvi(d, rvi(d, 0)[1])[0] for d in op.got(49)]
     broke = [n for n, *_ in op.sounds if n.endswith('.break')]
     expect(not effects and dust == [ore_state] and broke == ['minecraft:block.stone.break'], f'the digger sees the block\'s own particles and hears its own break sound ({effects}, {dust}, {broke})')
@@ -2975,7 +3328,7 @@ def gem_blocks(op, carrier, own, pack_states):
     op.run('item replace entity PlugOp hotbar.6 with minecraft:air')
     return ore_state, block_state
 
-def companion(op, out, ore_state, block_state, grate_state, shaft_states, shaped, joined):
+def companion(op, out, ore_state, block_state, grate_state, shaft_states, shaped, joined, flat):
     """The optional companion mod (companion/ in the repository), as a bot plays it. Every
     Java client is sent the table of plugin blocks while it joins: a plain one leaves it
     unread (PlugOp here), the mod reads it and answers. From then on the server leaves the
@@ -2985,14 +3338,14 @@ def companion(op, out, ore_state, block_state, grate_state, shaft_states, shaped
     t = op.table
     rows = {b['id']: b for b in t['blocks']} if t else {}
     ore, blk = rows.get('gems:ruby_ore'), rows.get('gems:ruby_block')
-    expect(t and t['version'] == 7 and t['rest'] == 0 and ore and blk and (ore['carrier'], blk['carrier']) == (ore_state, block_state),
+    expect(t and t['version'] == 8 and t['rest'] == 0 and ore and blk and (ore['carrier'], blk['carrier']) == (ore_state, block_state),
            f'every Java client is sent a table of the plugin blocks and the note block states that carry them ({t}, {ore_state}, {block_state})')
     # Stone (state 1) and a block of iron; an iron pickaxe for the ore (its tool material is
     # diamond ore's), a stone one for the block (iron ore's).
     cutters = [b['carrier'] for b in (t['blocks'] if t else []) if b['id'] == 'gems:gem_cutter']
     expect(len(cutters) == 6 and len(set(cutters)) == 6, f'a block that turns has a row for each way it stands ({cutters})')
-    # Version 7 of the table: leaves, lightning rods, sculk sensors, plants, waxed copper, doors,
-    # trapdoors, gates, walls and bars carry blocks too.
+    # Version 8 of the table: leaves, lightning rods, sculk sensors, plants, waxed copper, doors,
+    # trapdoors, gates, walls, bars and pressed plates carry blocks too.
     rows_of = lambda n: sorted(b['carrier'] for b in (t['blocks'] if t else []) if b['id'] == n)
     others = {n: rows_of(n) for n in ('gems:ruby_grate', 'gems:drive_shaft', *shaped)}
     expect(others['gems:ruby_grate'] == sorted(grate_state) and len(others['gems:drive_shaft']) == 3 and set(shaft_states) <= set(others['gems:drive_shaft']) and all(others[n] == v for n, v in shaped.items()) and len(rows_of('gems:ruby_rose')) == 1 and len(set(rows_of('gems:ruby_wheat'))) == 3,
@@ -3000,6 +3353,7 @@ def companion(op, out, ore_state, block_state, grate_state, shaft_states, shaped
     carried = {n: rows_of(n) for n in joined}
     expect({n: len(set(r)) for n, r in carried.items()} == {'gems:ruby_fence': 32, 'gems:ruby_brick_wall': 146, 'gems:ruby_pane': 32} and all(joined[n] <= set(r) for n, r in carried.items())
            and not set(carried['gems:ruby_fence']) & set(carried['gems:ruby_brick_wall']), f'and those of the fence, the wall and the pane, each look with a state of its own ({carried}, {joined})')
+    expect({n: set(rows_of(n)) for n in flat} == flat and sum(len(rows_of(n)) for n in flat) == 50, f'and those of what lies flat ({ {n: rows_of(n) for n in flat} }, {flat})')
     expect(ore and blk and (ore['hardness'], ore['light'], ore['tool'], ore['requires'], ore['template']) == (3.0, 0, 'pickaxe', True, 1)
            and (blk['hardness'], blk['light'], blk['tool'], blk['requires']) == (5.0, 6, 'pickaxe', True) and blk['template'] not in (1, ore_state)
            and ore['witness'] > 0 and blk['witness'] > 0 and ore['witness'] != blk['witness'],
@@ -3353,6 +3707,12 @@ def stack_at(d, j):
         elif t == 29:
             per_hit, j = rvi(d, j); out['weapon'] = (per_hit, struct.unpack('>f', d[j:j+4])[0]); j += 4
         elif t == 31: out['enchantable'], j = rvi(d, j)
+        elif t == 37: out['blocks_attacks'], j = blocks_attacks(d, j)
+        elif t == 59:
+            # An armour trim: material and pattern, by registry id.
+            a, j = rvi(d, j); b, j = rvi(d, j)
+            if not a or not b: raise ValueError('a trim written out in full')
+            out['trim'] = (a - 1, b - 1)
         elif t in (13, 46):
             n, j = rvi(d, j); have = {}
             for _ in range(n):
@@ -3397,6 +3757,23 @@ def stack_at(d, j):
     for _ in range(rem):
         _, j = rvi(d, j)
     return (item, cnt, out), j
+
+def blocks_attacks(d, j):
+    """What a shield does: (delay in seconds, times the usual time out of use, what it covers
+    [(degrees to each side, base, factor)], when it wears, what goes past it)."""
+    f = lambda j: round(struct.unpack('>f', d[j:j+4])[0], 4)
+    delay, scale = f(j), f(j + 4); n, j = rvi(d, j + 8); covers = []
+    for _ in range(n):
+        angle = f(j)
+        if d[j + 4]: raise ValueError('a shield for some kinds of damage only')
+        covers.append((angle, f(j + 5), f(j + 9))); j += 13
+    wear = (f(j), f(j + 4), f(j + 8)); j += 12; past = None
+    if d[j]: past, j = holder_set(d, j + 1)
+    else: j += 1
+    for _ in range(2):
+        if d[j]: _, j = holder_sound(d, j + 1)
+        else: j += 1
+    return (delay, scale, covers, wear, past), j
 
 def holder_sound(d, j):
     """A sound event holder: by registry id (id + 1), or 0 and the sound in full."""
@@ -3692,6 +4069,84 @@ def bank(op, user, folder):
         expect('has not allowed plugin bank to reach 127.0.0.1:25612' in log, 'the plugin learns why, and says so in the log')
     finally:
         srv.shutdown()
+
+class Line:
+    """A web socket service for one caller at a time: what it hears is in `heard` (its first line
+    is the caller's request), `say` and `hang_up` talk back."""
+    def __init__(self, port):
+        import base64, socket, threading
+        self.heard, self.caller, self.left = [], None, []
+        self.l = socket.create_server(('127.0.0.1', port))
+        def serve():
+            while True:
+                try: s, _ = self.l.accept()
+                except OSError: return
+                f = s.makefile('rb')
+                head = [l.decode().strip() for l in iter(f.readline, b'\r\n')]
+                key = next(l.split(': ')[1] for l in head if l.lower().startswith('sec-websocket-key'))
+                accept = base64.b64encode(hashlib.sha1((key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').encode()).digest()).decode()
+                s.sendall(f'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n'.encode())
+                self.heard.append([head[0]] + sorted(l for l in head if l.lower().startswith(('authorization', 'user-agent')))); self.caller = s
+                while True:
+                    h = f.read(2)
+                    if len(h) < 2: break
+                    n = h[1] & 127
+                    n = struct.unpack('>H', f.read(2))[0] if n == 126 else struct.unpack('>Q', f.read(8))[0] if n == 127 else n
+                    mask = f.read(4); d = bytes(b ^ mask[i % 4] for i, b in enumerate(f.read(n)))
+                    if h[0] & 15 == 1: self.heard.append(d.decode())
+                    elif h[0] & 15 == 8:
+                        self.left.append(struct.unpack('>H', d[:2])[0] if d else None)
+                        try: s.sendall(b'\x88' + bytes([len(d)]) + d)
+                        except OSError: pass
+                        break
+                s.close(); self.caller = None
+        threading.Thread(target=serve, daemon=True).start()
+    def frame(self, op, d):
+        self.caller.sendall(bytes([0x80 | op]) + (bytes([len(d)]) if len(d) < 126 else bytes([126]) + struct.pack('>H', len(d))) + d)
+    def say(self, words): self.frame(1, words.encode())
+    def hang_up(self, code, why): self.frame(8, struct.pack('>H', code) + why.encode())
+
+def bridge(op, user, folder):
+    """The bridge plugin: the chat goes out over a web socket and what comes in is chat, to the host
+    the server's flint.toml lists for it ([plugins.network] bridge = ["127.0.0.1:25613"])."""
+    port = int(os.environ.get('FLINT_BRIDGE_PORT', '25613'))
+    line = Line(port)
+    def heard(what, secs=8.0):
+        end = time.time() + secs
+        while time.time() < end and what not in line.heard: op.pump(0.1); user.pump(0.02)
+        return what in line.heard
+    with open(os.path.join(folder, 'plugins', 'bridge', 'config.toml'), 'w') as f:
+        f.write(f'address = "ws://127.0.0.1:{port}/chat?room=1"\ntoken = "s3cret"\n')
+    reload(op)
+    ok = heard('+ 2 players are here')
+    expect(ok and line.heard[0] == ['GET /chat?room=1 HTTP/1.1', 'authorization: Bearer s3cret', 'user-agent: Flint-plugin/bridge'],
+           f'a plugin opens a web socket to the host the owner allowed ({line.heard})')
+    r = list(op.run('bridge'))
+    expect(r == [f'The bridge to ws://127.0.0.1:{port}/chat?room=1 is open'], f'and tells operators so ({r})')
+    user.catch_up(); user.say('good evening')
+    ok = heard('<PlugUser> good evening')
+    expect(ok, f'what players say goes out over it ({line.heard[-3:]})')
+    op.run('gamemode survival PlugUser'); op.run('damage PlugUser 1 minecraft:player_attack by PlugOp', 0.6)
+    op.run('kill PlugUser')
+    dead = next((h for h in line.heard if str(h).startswith('x PlugUser')), None)
+    end = time.time() + 5
+    while dead is None and time.time() < end:
+        op.pump(0.1); dead = next((h for h in line.heard if str(h).startswith('x PlugUser')), None)
+    expect(dead and dead.endswith('(the work of PlugOp)'), f'a death goes out, with the player who gets the credit for it ({dead})')
+    op.chat.clear(); line.say('hello from outside, ' + 'very ' * 40 + 'far'); got = wait(op, 'hello from outside', 5.0)
+    expect(got and any(c.startswith('§b[bridge]§r hello from outside') and c.endswith('very far') for c in op.chat), f'what the service says is chat ({op.chat})')
+    n = len(line.heard); line.hang_up(4001, 'tea time'); op.pump(1.0)
+    r = list(op.run('bridge'))
+    expect(r == ['The bridge broke off (tea time, code 4001). Next try in 5 seconds'], f'the plugin hears why the service hung up ({r})')
+    end = time.time() + 9
+    while time.time() < end and len(line.heard) < n + 2: op.pump(0.1)
+    expect(line.heard[n:n + 1] and line.heard[n][0].startswith('GET /chat'), f'and calls again five seconds later ({line.heard[n:]})')
+    line.left.clear(); r = list(op.run('bridge off', 0.6))
+    expect(r == ['The bridge is closed'] and line.left == [1000], f'/bridge off says goodbye ({r}, {line.left})')
+    with open(os.path.join(folder, 'plugins', 'bridge', 'config.toml'), 'w') as f: f.write(f'address = "ws://127.0.0.1:{port + 1}/"\ntoken = ""\n')
+    reload(op); r = list(op.run('bridge'))
+    expect(len(r) == 1 and 'has not allowed plugin bridge to reach 127.0.0.1' in r[0], f'a host the owner did not list is never reached ({r})')
+    line.l.close()
 
 def staff(op, user, out):
     """The staff plugin: what a plugin does to one player."""
@@ -4007,6 +4462,9 @@ def care(op, user, out, folder):
     expect(any('2 bread for 6 coins' in c for c in r) and any('Removed 2 item' in c for c in op.run('clear PlugOp minecraft:bread')), f'the bakery sells for the coins of the bank ({r})')
     r = list(op.run('bread 64', 0.8))
     expect(any('You do not have 192 coins' in c for c in r), f'and not without them ({r})')
+    r = [list(op.run('ask ' + q)) for q in ('economy show 7', 'bank sing', 'nobody show 7', f'economy take {uuid.UUID(offline_uuid("PlugOp"))} 9999 a_boat')]
+    expect(['economy: 7 coins' in r[0], 'bank has no answer to that' in r[1], 'nobody has no answer to that' in r[2], any('You do not have 9999 coins for a_boat' in c for c in r[3])] == [True] * 4,
+           f'one plugin asks another ({r})')
     r = list(op.run('showcase:hello'))
     expect(any('Hello, PlugOp!' in c for c in r), f'a command goes by its plugin\'s name too ({r})')
 
@@ -4120,6 +4578,35 @@ def news(op):
     op.chat.clear(); op.send(54, struct.pack('>h', 5)); slot = heard()
     op.send(54, struct.pack('>h', 0)); slot += heard()
     expect(slot == ['PlugOp turns from slot 0 to 5', 'PlugOp turns from slot 5 to 0'], f'the slot in the hand ({slot})')
+    # A click at nothing, one at the ground (which the client tells as a dig) and one at a cow.
+    op.run('item replace entity @s weapon.mainhand with minecraft:stick', 0.3)
+    op.run('tp PlugOp %d.5 %d %d.5 0 -20' % (x, y, z), 0.4); op.chat.clear()
+    op.send(46, b''); air = heard()
+    op.run('tp PlugOp %d.5 %d %d.5 0 70' % (x, y, z), 0.4); op.chat.clear()
+    op.send(46, b''); ground = heard()
+    op.run('tp PlugOp %d.5 %d %d.5 0 20' % (x, y, z), 0.4)
+    cow = summon('cow', (x, y, z + 2), '{NoAI:1b,Tags:["news"]}'); op.chat.clear()
+    op.send(1, vi(cow or 0)); op.send(46, b''); hit = heard()
+    op.run('kill @e[tag=news]', 0.3); op.run('tp PlugOp %d.5 %d %d.5 0 0' % (x, y, z), 0.4); op.run('clear')
+    expect(cow and air == ['PlugOp swings a stick at nothing'] and ground == [] and hit == [], f'a swing at nothing is told of, one that hits is not ({air}, {ground}, {hit})')
+
+    # What a furnace, a campfire, a brewing stand and a crafter make.
+    at = '%d %d %d' % (x + 2, y, z)
+    works = [
+        ('furnace[lit=true]', '{Items:[{Slot:0b,id:"minecraft:raw_iron",count:1},{Slot:1b,id:"minecraft:coal",count:1}],cooking_time_spent:195,cooking_total_time:200,lit_time_remaining:100,lit_total_time:1600}',
+         f'the furnace at {at} makes 1 iron ingot of 1 raw iron'),
+        ('campfire[lit=true]', '{Items:[{Slot:0b,id:"minecraft:beef",count:1}],CookingTimes:[I;595,0,0,0],CookingTotalTimes:[I;600,0,0,0]}', f'the campfire at {at} makes 1 cooked beef of 1 beef'),
+        ('brewing_stand', '{Items:[{Slot:0b,id:"minecraft:potion",count:1,components:{"minecraft:potion_contents":{potion:"minecraft:water"}}},{Slot:3b,id:"minecraft:nether_wart",count:2}],BrewTime:5s,Fuel:3b}',
+         f'the brewing stand at {at} makes 1 potion of 1 nether wart and 1 potion'),
+        ('crafter', '{Items:[{Slot:0b,id:"minecraft:oak_log",count:1}]}', f'the crafter at {at} makes 4 oak planks of 1 oak log')]
+    makes = []
+    for block, data, line in works:
+        op.run(f'setblock {at} minecraft:{block}{data}', 0.2)
+        if block == 'crafter': op.run('setblock %d %d %d redstone_block' % (x + 2, y, z + 1), 0.2)
+        makes.append((heard(1.2), line))
+        op.run('fill %s %d %d %d air' % (at, x + 2, y, z + 1), 0.2)
+    op.run('kill @e[type=item]', 0.2)
+    expect(all([l for l in lines if ' makes ' in l] == [line] for lines, line in makes), f'what machines make ({makes})')
     op.run('experience set PlugOp 0 levels', 0.3)
     levels = do('experience add PlugOp 30 levels')
     expect(levels == ['PlugOp goes from level 0 to 30'], f'levels ({levels})')
@@ -4385,6 +4872,72 @@ def worlds(op, user, out):
     op.run('effect clear PlugOp')   # (/wild lets one fall slowly)
     return op, user
 
+def hunt(op, user, out):
+    """The hunt plugin's gold, which only the player who looks for it is shown, and their words."""
+    fy, x, z = -60, 300, 300
+    gold = [(x, fy, z + 4), (x + 4, fy, z + 1), (x + 3, fy, z - 4), (x - 3, fy, z - 4), (x - 4, fy, z + 1)]
+    there = 'tp @s %d.5 %d %d.5 0 0' % (x, fy, z)
+    def said(bot): return {p: updates(bot, p) for p in gold if updates(bot, p)}
+    def clear(): op.events.clear(); user.events.clear(); op.pk.clear(); user.pk.clear()
+    def words(bot):
+        """(the text displays that came, the words they were given)."""
+        came = [rvi(d, 0)[0] for d in bot.got(1) if rvi(d, rvi(d, 0)[1] + 16)[0] == TEXT_DISPLAY]
+        read = [m.decode() for d in bot.got(SET_ENTITY_DATA) for m in re.findall(rb'\d blocks? of gold to find', d)]
+        return came, read
+    op.run(there, 1.0); user.run('spawn', 0.2)
+    op.run('tp PlugUser %d.5 %d %d.5' % (x, fy, z + 1), 1.0); user.pump(1.0)
+    op.run('clear'); op.run('give PlugOp minecraft:stone 4')
+    clear()
+    op.run(f'setblock {x} {fy} {z + 8} minecraft:gold_block'); looks = updates(op, (x, fy, z + 8))[-1]; op.run(f'setblock {x} {fy} {z + 8} minecraft:air'); user.pump(0.3)
+    clear()
+    r = list(op.run('hunt', 0.8)); user.pump(0.3)
+    mine, theirs, (came, read), others = said(op), said(user), words(op), words(user)
+    expect(mine == {p: [looks] for p in gold} and not theirs and passed(op, f'if block {x} {fy} {z + 4} minecraft:air'), f'/hunt shows a player blocks that nobody else sees ({r}, {mine}, {theirs})')
+    expect(len(came) == 1 and read == ['5 blocks of gold to find'] and others == ([], []), f'and words that only they can read ({came}, {read}, {others})')
+
+    # Whatever becomes of the real block: this player sees gold, the other one what is there.
+    clear()
+    op.run(f'setblock {x + 4} {fy} {z + 1} minecraft:oak_planks'); user.pump(0.3)
+    planks = said(user).get(gold[1])
+    expect(said(op) == {gold[1]: [looks]} and planks and planks[0] != looks, f'a real block set there is shown to the others only ({said(op)}, {said(user)})')
+    # They go away, to where the client forgets it all, and to another dimension.
+    op.run('tp PlugOp 2300 100 2300', 1.5); clear()
+    op.run(there, 2.0)
+    far, (came, read) = said(op), words(op)
+    op.run('execute in minecraft:the_nether run tp PlugOp 0 200 0', 1.5); clear()
+    op.run('execute in minecraft:overworld run ' + there.replace('@s', 'PlugOp'), 2.0)
+    back = said(op)
+    expect(all(m.get(p, [None])[-1] == looks for m in (far, back) for p in gold) and len(came) == 1 and read[-1:] == ['5 blocks of gold to find'],
+           f'it is all still there for who comes back ({far}, {back}, {came}, {read})')
+
+    # Found with either button, and nothing in the world changes.
+    clear()
+    op.dig(*gold[0]); op.pump(0.5)
+    hit, (_, read) = said(op), words(op)
+    expect(hit.get(gold[0], [looks])[-1] != looks and read[-1:] == ['4 blocks of gold to find'] and passed(op, f'if block {x} {fy - 1} {z + 4} minecraft:grass_block'),
+           f'a hit finds one, and the ground under it is whole ({hit}, {read})')
+    clear()
+    op.dig(*gold[1]); op.pump(0.5)
+    expect(said(op).get(gold[1]) and said(op)[gold[1]][-1] == planks[0] and passed(op, f'if block {x + 4} {fy} {z + 1} minecraft:oak_planks'),
+           f'under another there is the real block, whole ({said(op)}, {planks})')
+    clear()
+    op.use_on(*gold[2], 1); op.pump(0.5)
+    expect(said(op).get(gold[2], [looks])[-1] != looks and passed(op, f'if block {x + 3} {fy + 1} {z - 4} minecraft:air') and holds(op, 'minecraft:stone') == 4,
+           f'the other button finds one too, and no block is put against it ({said(op)})')
+    clear()
+    op.dig(*gold[3]); op.pump(0.3); one = words(op)[1]; op.chat.clear()
+    op.dig(*gold[4]); op.pump(0.6)
+    done, gone = list(op.chat), [d for d in op.got(REMOVE_ENTITIES)]
+    expect(one[-1:] == ['1 block of gold to find'] and any('You have found all the gold!' in c for c in done) and gone and holds(op, 'minecraft:gold_ingot') == 1,
+           f'who has found all is told so and gets gold, and the words go ({one}, {done}, {len(gone)})')
+    r = list(op.run('hunt stop'))
+    op.run('hunt'); clear()
+    r += op.run('hunt stop', 0.6)
+    ended = said(op)
+    expect(r == ['You are not looking for anything', 'The hunt is over'] and sorted(ended) == sorted(gold) and all(v[-1] != looks for v in ended.values()) and op.got(REMOVE_ENTITIES),
+           f'/hunt stop shows the real blocks again ({r}, {ended})')
+    op.run(f'setblock {x + 4} {fy} {z + 1} minecraft:air'); op.run('clear'); user.pump(0.2)
+
 def main():
     if sys.argv[1] == 'ops':
         print(json.dumps([{'uuid': offline_uuid('PlugOp'), 'name': 'PlugOp', 'level': 4, 'bypassesPlayerLimit': False}], indent=2))
@@ -4491,7 +5044,9 @@ def main():
     has_bakery = any('bakery' in x for x in r)
     has_herald = any('herald' in x for x in r)
     has_arena = any('arena' in x for x in r)
-    count = 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena
+    has_bridge = any('bridge' in x for x in r)
+    has_hunt = any('hunt' in x for x in r)
+    count = 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt
 
     op.run(f'tp PlugOp 20 {y + 5} 20', 0.4)
     r = op.run('spawn', 0.8)
@@ -4499,7 +5054,7 @@ def main():
 
     # Every part, or those named after the server's folder: with a server each, two halves
     # run at the same time (`gems`, and `warden permissions items menus bank staff`).
-    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'staff', 'names', 'news', 'worlds', 'care']
+    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'worlds', 'care']
     if has_warden and 'warden' in parts:
         warden(op, user, out, folder)
         warden_events(op, folder)
@@ -4507,22 +5062,21 @@ def main():
     # survival: none come while the gems plugin is played.)
     of_gems = has_gems and any(p in parts for p in ('gems', 'beetle', 'cart'))
     if of_gems:
-        op.run('gamerule spawn_mobs false', 0.2)
-        # (One that is killed leaves small ones. Peace takes them all.)
-        was = ''.join(op.run('difficulty')).split()[-1].strip('.§r').lower()
-        op.run('difficulty peaceful', 0.4); op.run(f'difficulty {was}', 0.2)
+        was = no_slimes(op)
         left = passed(op, 'if entity @e[type=slime]')
         expect(not left and any(was in t.lower() for t in op.run('difficulty')), f'the slimes are gone, and it is as hard as before ({left}, {was})')
     if has_gems and 'gems' in parts:
         gems(op, user, out, host, port)
         gem_cog(op, host, port)
         gem_ride(op)
+        gem_steer(op)
         gem_crown(op, host, port)
         gem_knight(op, host, port)
     if has_gems and ('gems' in parts or 'beetle' in parts):
         gem_beetle(op, host, port)
     if has_gems and ('gems' in parts or 'cart' in parts):
         cart(op)
+        aboard(op)
     if of_gems:
         op.run('gamerule spawn_mobs true', 0.2)
     if 'permissions' in parts:
@@ -4534,6 +5088,8 @@ def main():
         loot_smithing_brewing(op)
         item_uses(op)
         workshop(op)
+        trims(op)
+        shield(op, host)
         bow(op, host, port)
     if has_menus and 'menus' in parts:
         menus(op)
@@ -4542,6 +5098,8 @@ def main():
         notices(op)
     if has_bank and 'bank' in parts:
         bank(op, user, folder)
+    if has_bridge and 'bridge' in parts:
+        bridge(op, user, folder)
     if has_atlas:
         atlas(op, out)
     if has_staff and 'staff' in parts:
@@ -4550,6 +5108,8 @@ def main():
         names(op, user, out, host, port)
     if has_herald and 'news' in parts:
         news(op)
+    if has_hunt and 'hunt' in parts:
+        hunt(op, user, out)
     if has_arena and 'worlds' in parts:
         op, user = worlds(op, user, out)
 
@@ -4557,10 +5117,11 @@ def main():
 
     # Fall damage is cancelled (after spawn protection runs out): fall ten blocks.
     # Slimes spawn in flat worlds and would hurt a survival player too.
-    op.run('kill @e[type=slime]')
+    # So do zombies, once the server has been up for long enough that it is night.
+    op.run('time set noon'); op.run('kill @e[type=!player,distance=..80]')
     op.run('gamemode survival')
     op.pump(3.2)
-    op.run('kill @e[type=slime]')   # and any that came in the meantime
+    op.run('kill @e[type=!player,distance=..80]')   # and any that came in the meantime
     x, y0, z = op.pos
     op.run(f'tp PlugOp {x} {y0 + 10} {z}', 0.5)
     op.chat.clear()
@@ -4569,7 +5130,8 @@ def main():
     op.pump(0.5)
     saved = [c for c in op.chat if 'No fall damage here' in c]
     expect(saved and getattr(op, 'health', 20.0) == 20.0, f'the plugin cancels fall damage ({saved}, health {getattr(op, "health", None)})')
-    # A cactus takes half of what it would.
+    # A cactus takes half of what it would. (Without what still protects the player from before.)
+    op.run('effect clear PlugOp minecraft:resistance')
     op.run('damage PlugOp 8 minecraft:cactus', 0.4)
     expect(getattr(op, 'health', 20.0) == 16.0, f'the plugin halves what a cactus does (health {getattr(op, "health", None)})')
     op.run('gamemode creative')

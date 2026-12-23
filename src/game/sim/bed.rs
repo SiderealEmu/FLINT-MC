@@ -160,15 +160,6 @@ fn center(p: P) -> [f64; 3] {
     [p[0] as f64 + 0.5, p[1] as f64 + 0.5, p[2] as f64 + 0.5]
 }
 
-/// `BlockState.isSuffocating`: the default (`causes_suffocation` and a full collision cube).
-fn suffocating(state: u16) -> bool {
-    let full = boxes(state) == [[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]];
-    full && match tags().block("causes_suffocation") {
-        Some(t) => t.contains(registry().block_index(state)),
-        None => registry().info(state).has(flag::CONDUCTOR),
-    }
-}
-
 /// `EntityType.isBlockDangerous` for players: burning blocks (`NodeEvaluator.isBurningBlock`)
 /// and the ones that hurt.
 fn dangerous(state: u16) -> bool {
@@ -206,7 +197,7 @@ fn yaw_toward(from: [f64; 3], at: P) -> f32 {
     let len = (dx * dx + dy * dy + dz * dz).sqrt();
     // `Vec3.normalize` gives zero for (nearly) no length.
     let (x, z) = if len < 1.0e-5 { (0.0, 0.0) } else { (dx / len, dz / len) };
-    wrap(z.atan2(x).to_degrees() - 90.0) as f32
+    wrap(crate::game::mob::atan2(z, x) * (180.0 / std::f32::consts::PI) as f64 - 90.0) as f32
 }
 
 /// Blocks of one world, loading chunks if need be (a spawn point can be far from anyone).
@@ -511,7 +502,7 @@ impl Sim {
             return Err(Some(Text::key("block.minecraft.bed.too_far_away")));
         }
         let above = rel(pos, UP);
-        if suffocating(self.bs(above)) || suffocating(self.bs(rel(above, opposite(facing)))) {
+        if [above, rel(above, opposite(facing))].into_iter().any(|p| registry().info(self.bs(p)).has(flag::SUFFOCATES)) {
             return Err(Some(Text::key("block.minecraft.bed.obstructed")));
         }
         let (yaw, pitch, creative, uuid) = (p.snap.pos.yaw, p.snap.pos.pitch, p.gamemode == 1, p.snap.uuid);
@@ -884,7 +875,9 @@ impl Sim {
                 // `Block.isPossibleToRespawnInThis`.
                 let free = |y: i32| {
                     let b = world.get_block(s.pos[0], y, s.pos[2]);
-                    !crate::data::behavior::solid(b) && !crate::data::behavior::liquid(b)
+                    // (Signs, banners and pressure plates have rules of their own.)
+                    let thin = || matches!(class(b), "StandingSignBlock" | "WallSignBlock" | "CeilingHangingSignBlock" | "WallHangingSignBlock" | "BannerBlock" | "WallBannerBlock" | "PressurePlateBlock" | "WeightedPressurePlateBlock");
+                    !crate::data::behavior::solid(b) && !crate::data::behavior::liquid(b) || thin()
                 };
                 if free(s.pos[1]) && free(s.pos[1] + 1) {
                     // Mojang's Bedrock server puts the player right on the ground (from above

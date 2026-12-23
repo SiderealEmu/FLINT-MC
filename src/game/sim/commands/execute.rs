@@ -48,6 +48,32 @@ pub(super) fn is_fork(tree: &Tree, st: &Stage) -> bool {
     }
 }
 
+/// What a stage before the last is to the runner of commands.
+pub(super) enum Step {
+    /// Nothing of its own: `run`, or another name for a command.
+    Pass,
+    /// `return run`.
+    Return,
+    /// `if function`, which runs commands itself.
+    Functions,
+    /// One that counts as a command run and is held to `max_command_forks`.
+    Modifier,
+}
+
+pub(super) fn step(tree: &Tree, st: &Stage) -> Step {
+    match st.command(tree) {
+        "execute" => {}
+        "return" => return Step::Return,
+        _ => return Step::Pass,
+    }
+    let p = exec_path(&Args { st, tree });
+    match (p.first().copied().unwrap_or("run"), p.get(1).copied()) {
+        ("run", _) => Step::Pass,
+        ("if" | "unless", Some("function")) => Step::Functions,
+        _ => Step::Modifier,
+    }
+}
+
 impl Sim {
     /// Apply one non-final stage to a source: an alias passes it through; an `execute` part
     /// turns it into zero or more sources.
@@ -288,7 +314,7 @@ impl Sim {
             "function" => self.function_condition(a, src),
             "loaded" => {
                 let pos = self.arg_block_pos(a, "pos", src)?;
-                Ok(self.world.is_loaded(ChunkPos::of_block(pos[0], pos[2])) as i32)
+                Ok(self.chunk_running(ChunkPos::of_block(pos[0], pos[2])) as i32)
             }
             "dimension" => Ok((a.str("dimension").and_then(crate::world::dim::Dim::from_key) == Some(src.dim)) as i32),
             "biome" => {
@@ -426,7 +452,8 @@ impl Sim {
     /// One score holder (`ScoreHolderArgument.getName`).
     pub(in crate::game::sim) fn score_holder_one(&mut self, a: &Args, name: &str, src: &Source) -> CResult<String> {
         let list = self.score_holders(a, name, src)?;
-        if list.len() > 1 {
+        // (`*` is for commands that take several.)
+        if list.len() > 1 || matches!(a.get(name), Some(Arg::ScoreHolder(ScoreHolder::All))) {
             return Err(CmdError::key("argument.scoreHolder.empty"));
         }
         list.into_iter().next().ok_or_else(|| CmdError::key("argument.scoreHolder.empty"))
@@ -435,8 +462,13 @@ impl Sim {
     /// Score holders (`*` is everyone with a score).
     pub(in crate::game::sim) fn score_holders(&mut self, a: &Args, name: &str, src: &Source) -> CResult<Vec<String>> {
         match a.get(name) {
-            Some(Arg::ScoreHolder(ScoreHolder::All)) => Ok(self.cmd.scores.scores.keys().cloned().collect()),
-            Some(Arg::ScoreHolder(ScoreHolder::Name(n))) => Ok(vec![n.clone()]),
+            Some(Arg::ScoreHolder(ScoreHolder::All)) if self.cmd.scores.scores.is_empty() => Err(CmdError::key("argument.scoreHolder.empty")),
+            Some(Arg::ScoreHolder(ScoreHolder::All)) => Ok(self.cmd.scores.holders_listed()),
+            // (A player's name in whatever case.)
+            Some(Arg::ScoreHolder(ScoreHolder::Name(n))) => {
+                let player = self.player_by_name(n).filter(|_| !n.starts_with('#'));
+                Ok(vec![player.and_then(|id| self.players.get(&id)).map_or_else(|| n.clone(), |p| p.snap.name.to_string())])
+            }
             // A UUID names its entity while there is one, and stays a plain name after.
             Some(Arg::ScoreHolder(ScoreHolder::Uuid(u, text))) => {
                 let ids = self.select(&crate::command::selector::Selector::uuid(*u), src).unwrap_or_default();
@@ -445,7 +477,7 @@ impl Sim {
             Some(Arg::ScoreHolder(ScoreHolder::Selector(s))) => {
                 let ids = self.select(s, src)?;
                 if ids.is_empty() {
-                    return Err(CmdError::key("argument.scoreHolder.empty"));
+                    return Err(CmdError::key("argument.entity.notfound.entity"));
                 }
                 Ok(ids.into_iter().map(|id| self.in_ent_level(id, |s| s.score_name(id))).collect())
             }
@@ -469,7 +501,10 @@ impl Sim {
                 self.objective_exists(&objective)?;
                 StoreTarget::Score { holders, objective }
             }
-            "bossbar" => StoreTarget::Bossbar { id: a.str("id").unwrap_or("").to_string(), max: p.contains(&"max") },
+            "bossbar" => {
+                self.bar_arg(a)?;
+                StoreTarget::Bossbar { id: a.str("id").unwrap_or("").to_string(), max: p.contains(&"max") }
+            }
             kind @ ("block" | "entity" | "storage") => {
                 let target = self.data_target(a, kind, "target", src)?;
                 let Some(Arg::Path(path)) = a.get("path") else { return Err(CmdError::key("arguments.nbtpath.node.invalid")) };
@@ -500,8 +535,9 @@ impl Sim {
                 StoreTarget::Nbt { target, path, ty, scale } => {
                     let x = v as f64 * scale;
                     let tag = match *ty {
-                        "byte" => Tag::Byte(x as i8),
-                        "short" => Tag::Short(x as i16),
+                        // (As Java narrows them: to an int first, then to its last bits.)
+                        "byte" => Tag::Byte(x as i32 as i8),
+                        "short" => Tag::Short(x as i32 as i16),
                         "long" => Tag::Long(x as i64),
                         "float" => Tag::Float(x as f32),
                         "double" => Tag::Double(x),

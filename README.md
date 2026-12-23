@@ -103,8 +103,8 @@ These come after vanilla parity, in roughly this order. Live updates (updating F
 players stay connected) were on this list and are done.
 
 - **Multi-core ticking.** Different parts of the world run in parallel on every CPU core,
-  with exactly the same results as vanilla. The design is in
-  [docs/multicore-ticking.md](docs/multicore-ticking.md).
+  with exactly the same results as vanilla. The first part is in: mobs think on every core.
+  The design and what is built are in [docs/multicore-ticking.md](docs/multicore-ticking.md).
 - **Elastic scaling.** One world shared across several machines, built on multi-core
   ticking. Everyone still sees everyone, and you can add or remove machines as your player
   count changes. It's optional: Flint runs just as well on one small machine.
@@ -129,6 +129,9 @@ players stay connected) were on this list and are done.
 - [Skins across editions](docs/skins.md): how Java and Bedrock players see each other's
   skins, and the one setting Bedrock skins need.
 - [To-do list](TODO.md): what's left before vanilla parity, and what comes after.
+- [Official plugins](https://github.com/SiderealEmu/FLINT-MC-PLUGINS): ready-made plugins for Flint, such as
+  a port of the Create mod, maps, waystones, skills, server management and new world
+  generation.
 - [Plugin SDK](plugin-sdk): write your own plugins.
 - [Companion mod](companion): the optional Fabric mod for Java players.
 

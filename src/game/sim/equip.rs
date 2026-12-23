@@ -34,8 +34,11 @@ fn for_players(c: &crate::nbt::Compound) -> bool {
 
 /// Where using this item puts it: the slot of an `equippable` component that is `swappable`
 /// (vanilla's pumpkins, heads and shields are not).
-fn swap_slot(stack: &ItemStack) -> Option<usize> {
+fn swap_slot(stack: &ItemStack, selected: usize) -> Option<usize> {
+    let mut to_hand = None;
     if let Some(Tag::Compound(c)) = stack.component("equippable") {
+        // (Only packs make things for the main hand.)
+        to_hand = matches!(c.get("slot"), Some(Tag::String(s)) if s == "mainhand").then_some(selected);
         if matches!(c.get("swappable"), Some(Tag::Byte(0))) {
             return None;
         }
@@ -43,12 +46,12 @@ fn swap_slot(stack: &ItemStack) -> Option<usize> {
             return None;
         }
     } else {
-        let name = stack.info().name;
+        let name = items::item(stack.acts_as()).name;
         if name == "shield" || name == "carved_pumpkin" || name.ends_with("_skull") || name.ends_with("_head") {
             return None;
         }
     }
-    stand::made_for(stack).and_then(inventory_slot)
+    to_hand.or_else(|| stand::made_for(stack).and_then(inventory_slot))
 }
 
 impl Sim {
@@ -82,7 +85,7 @@ impl Sim {
         let Some(p) = self.players.get_mut(&id) else { return false };
         let from = if hand == 0 { p.inv.selected } else { inventory::OFFHAND };
         let held = p.inv.slots[from].clone();
-        let Some(to) = swap_slot(&held) else { return false };
+        let Some(to) = swap_slot(&held, p.inv.selected) else { return false };
         let creative = p.gamemode == 1;
         let worn = p.inv.slots[to].clone();
         // `PREVENT_ARMOR_CHANGE` (Curse of Binding); the same piece again does nothing.

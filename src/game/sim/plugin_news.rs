@@ -1,12 +1,15 @@
 //! Things that happen and that plugins hear of or may stop (plugin API 0.44): beds, teleports,
 //! hotbar slots, levels, hunger, crafting, enchanting, trading, advancements, containers,
-//! taming, breeding, riding, mobs' targets and the weather.
+//! taming, breeding, riding, pressure plates, mobs' targets and the weather.
 //!
 //! What a plugin may stop is asked at once. What it only hears of is kept (`News`) and told
 //! in order when the plugins have their turn in the tick, so no plugin runs in the middle
 //! of, say, a crafting click or a fight; it finds the world as it is by then.
 
-use super::plugins::{api_dim, api_pos, api_stack};
+use super::buckets::view_vector;
+use super::plugins::{api_dim, api_pos, api_stack, state_string};
+use super::projectile::{Target, clip_aabb, contains};
+use super::redstone::By;
 use super::*;
 use crate::game::menu::{MenuKind, Store};
 use crate::game::mob::errand::{self, Hunt};
@@ -15,6 +18,9 @@ use crate::world::dim::Dim;
 
 /// How long a mob that was told to leave someone alone does not ask about them again.
 const LEFT_ALONE: u64 = 100;
+
+/// How long a pressure plate that was kept up does not ask about the same one again.
+const KEPT_UP: u64 = 20;
 
 impl Sim {
     /// Plugins hear what happened since their last turn.
@@ -33,6 +39,7 @@ impl Sim {
                 News::Level(p, level, was) => rt.on_level_change(h, p, *level, *was),
                 News::Craft(p, item, recipe) => rt.on_craft(h, p, item, recipe),
                 News::Enchant(p, item, levels) => rt.on_enchant(h, p, item, *levels),
+                News::Make(pos, block, used, made) => rt.on_make(h, *pos, block, used, made),
                 News::Trade(p, trader, item) => rt.on_trade(h, p, trader, item),
                 News::Advancement(p, id, title) => rt.on_advancement(h, p, id, title.as_deref()),
                 News::Close(p, screen, block, entity) => rt.on_close_container(h, p, screen, *block, *entity),
@@ -63,6 +70,70 @@ impl Sim {
             let at = api_pos(bed, self.dim());
             self.plugins.news.push(News::Wake(p, at));
         }
+    }
+
+    // ---------- swings at nothing ----------
+
+    /// A player hits something (a block, an entity, a structure): the swing its client tells of
+    /// next goes with that.
+    pub(super) fn plugin_struck(&mut self, id: i32) {
+        let now = self.tick;
+        if let Some(p) = self.players.get_mut(&id) {
+            p.struck = Some(now);
+        }
+    }
+
+    /// A player swings. Plugins hear of it when it is at nothing.
+    pub(super) fn plugin_swing(&mut self, id: i32) {
+        if !self.plugins.wants(Ev::Swing) {
+            return;
+        }
+        let now = self.tick;
+        let Some(p) = self.players.get(&id).filter(|p| !p.dead && p.gamemode != 3) else { return };
+        let just = |t: Option<u64>, ago: u64| t.is_some_and(|t| now - t <= ago);
+        // The swing may come in the tick after the hit it belongs to.
+        if just(p.struck, 1) || just(p.missed, 0) || p.dig.is_some() || p.at_mirage || !self.swings_at_nothing(p) {
+            return;
+        }
+        let item = api_stack(p.inv.held());
+        let Some(player) = self.api_player(id) else { return };
+        if let Some(p) = self.players.get_mut(&id) {
+            p.missed = Some(now);
+        }
+        self.with_plugins(|rt, h| rt.on_swing(h, &player, item.as_ref()));
+    }
+
+    /// Whether nothing a player could hit is on the line they look along. A Bedrock client has
+    /// looked for itself; a Java client swings on while it digs, also in the moment between
+    /// two blocks, and at blocks it may not break in adventure mode.
+    fn swings_at_nothing(&self, p: &Player) -> bool {
+        let from = p.eye();
+        let look = view_vector(p.snap.pos.yaw, p.snap.pos.pitch);
+        let to = |far: f64| -> [f64; 3] { std::array::from_fn(|a| from[a] + look[a] * far) };
+        let end = to(p.block_reach());
+        if self.structure_on_line(from, end, |_| true).is_some() {
+            return false;
+        }
+        if p.snap.edition == Edition::Bedrock {
+            return true;
+        }
+        let (id, reach) = (p.snap.id, to(p.entity_reach()));
+        let area = Aabb { min: std::array::from_fn(|a| from[a].min(reach[a])), max: std::array::from_fn(|a| from[a].max(reach[a])) };
+        let hit = |t: &Target| t.id != id && p.vehicle != Some(t.id) && (contains(&t.bb, from) || clip_aabb(&t.bb, from, reach).is_some());
+        self.first_on_line(from, end, true, false, false, None).is_none() && !self.targets_in(&area).iter().any(hit)
+    }
+
+    // ---------- machines ----------
+
+    /// A machine used up some items and made others of them.
+    pub(super) fn plugin_made(&mut self, pos: [i32; 3], what: impl FnOnce() -> (Vec<ItemStack>, Vec<ItemStack>)) {
+        if !self.plugins.subscribed(Ev::Make) {
+            return;
+        }
+        let (used, made) = what();
+        let list = |items: Vec<ItemStack>| items.iter().filter_map(api_stack).collect();
+        let (at, block) = (api_pos(pos, self.dim()), state_string(self.bs(pos)));
+        self.plugins.news.push(News::Make(at, block, list(used), list(made)));
     }
 
     // ---------- what players do ----------
@@ -216,6 +287,40 @@ impl Sim {
             let v = self.api_entity(vehicle);
             self.plugins.news.push(News::Dismount(r, v));
         }
+    }
+
+    /// Someone is about to press a pressure plate: false when a plugin keeps it up, or did a
+    /// moment ago.
+    pub(super) fn plugin_plate_press(&mut self, p: [i32; 3], state: u16, by: By) -> bool {
+        if !self.plugins.wants(Ev::PlatePress) {
+            return true;
+        }
+        let (id, living) = match by {
+            By::Entity(id) => (id, self.players.contains_key(&id) || self.mobs.list.get(&id).is_some_and(|m| m.t.has(mob::MobType::LIVING))),
+            By::Shot(m) => (m.id, false),
+        };
+        if !living && Self::only_beings_press(state) {
+            // An item is on it together with whoever does press it, and they have their own turn.
+            return false;
+        }
+        let now = self.worlds.overworld.game_time();
+        let key = (self.dim(), p, id);
+        if self.plugins.kept_up.get(&key).is_some_and(|&until| now < until) {
+            return false;
+        }
+        let entity = match by {
+            By::Entity(id) => self.api_entity(id),
+            By::Shot(m) => Some(self.api_mob(m)),
+        };
+        let Some(entity) = entity else { return true };
+        let (at, block) = (api_pos(p, self.dim()), registry().block_of(state).id());
+        let goes = self.with_plugins(|rt, h| rt.on_plate_press(h, at, &block, &entity)).unwrap_or(true);
+        if !goes {
+            self.plugins.kept_up.retain(|_, until| now < *until);
+            self.plugins.kept_up.insert(key, now + KEPT_UP);
+        }
+        // (It may be another block by now, or pressed already.)
+        goes && self.bs(p) == state
     }
 
     /// After this level's mobs had their turn: plugins hear whom each goes after now, and

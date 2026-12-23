@@ -24,23 +24,29 @@ pub mod cuts;
 pub mod db;
 pub mod doors;
 pub mod fences;
+pub mod flats;
 pub mod item_uses;
 pub mod land;
+mod lists;
 pub mod loot;
 pub mod mobs;
 pub mod models;
 pub mod net;
+pub mod sockets;
+mod older;
+pub mod pack_files;
 pub mod perms;
 pub mod pictures;
 pub mod recipes;
 mod runtime;
 pub mod shapes;
+pub mod shields;
 pub mod sounds;
 pub mod stash;
 pub mod web;
 pub mod words;
 pub mod zip;
-pub use runtime::{Ready, Runtime, Standing};
+pub use runtime::{API_VERSION, Ready, Runtime, Standing};
 #[cfg(test)]
 pub(crate) use runtime::tests as runtime_tests;
 
@@ -138,6 +144,12 @@ pub fn collect(s: &Settings) -> Collected {
         plugin_packs::install(packs);
     }
     Collected(Some((rt, declared)))
+}
+
+/// Whether this Flint would run the plugins of a folder: a line for each file, and whether all
+/// that are to run do. (`flint --check-plugins`, for whoever is about to update a server.)
+pub fn check_folder(s: &Settings) -> (Vec<String>, bool) {
+    Ready::make(s).map_or((Vec::new(), true), |r| r.report())
 }
 
 /// The loaded plugins and what they add, between the two steps of the start.
@@ -299,6 +311,12 @@ pub enum Ev {
     Mount,
     Dismount,
     Target,
+    ShieldBlock,
+    PlatePress,
+    Ask,
+    Swing,
+    Make,
+    ShownBlockClick,
     WeatherChange,
 }
 
@@ -378,8 +396,19 @@ pub trait Host {
     fn flight(&self, id: i32) -> Option<Flight> {
         None
     }
+    fn hold_still(&mut self, id: i32, still: bool) {}
     fn hide_player(&mut self, id: i32, seen_by: Option<String>) {}
     fn show_player(&mut self, id: i32) {}
+    fn show_blocks(&mut self, id: i32, blocks: &[ShownBlock]) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn show_real_blocks(&mut self, id: i32) {}
+    fn set_seen_by(&mut self, id: i32, players: Option<Vec<String>>) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn seen_by(&mut self, id: i32) -> Option<Vec<String>> {
+        None
+    }
     fn can_see(&self, viewer: i32, id: i32) -> bool {
         true
     }
@@ -540,6 +569,9 @@ pub trait Host {
     fn set_equipment(&mut self, id: i32, slot: EquipmentSlot, item: Option<&ItemStack>, drop_chance: Option<f32>) -> Result<(), String> {
         Err("not supported".into())
     }
+    fn killer(&mut self, id: i32) -> Option<i32> {
+        None
+    }
     fn spawn_reason(&mut self, id: i32) -> Option<&'static str> {
         None
     }
@@ -645,6 +677,12 @@ pub trait Host {
     fn set_structure_clicks(&mut self, id: i32, blocks: &StructureClicks) -> Result<(), String> {
         Err("not supported".into())
     }
+    fn set_structure_solid(&mut self, id: i32, solid: bool) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn structure_standing(&mut self, id: i32) -> Vec<i32> {
+        Vec::new()
+    }
     fn raycast_structures(&mut self, start: Location, direction: Vec3, distance: f64) -> Option<StructureHit> {
         None
     }
@@ -686,6 +724,10 @@ pub trait Host {
     }
     fn break_block(&mut self, pos: BlockPos, drops: bool) -> bool {
         false
+    }
+    /// `plugin` asks for it.
+    fn break_block_as(&mut self, plugin: &str, player: i32, pos: BlockPos) -> Result<(), String> {
+        Err("not supported".into())
     }
     fn block_data(&mut self, pos: BlockPos) -> Option<String> {
         None
@@ -775,6 +817,9 @@ pub trait Host {
         Err("not supported".into())
     }
     fn block_info(&mut self, block: &str) -> Option<BlockInfo> {
+        None
+    }
+    fn block_boxes(&mut self, block: &str, kind: BlockBoxesKind) -> Option<Vec<BlockBox>> {
         None
     }
     fn show_cracks(&mut self, pos: BlockPos, progress: Option<f32>) -> Result<(), String> {
@@ -888,6 +933,8 @@ pub enum News {
     /// What they made, and the recipe's id.
     Craft(Player, ItemStack, String),
     Enchant(Player, ItemStack, u32),
+    /// Where which machine made something, what it took for it and what came of it.
+    Make(BlockPos, String, Vec<ItemStack>, Vec<ItemStack>),
     /// The trader and what was bought.
     Trade(Player, Entity, ItemStack),
     /// Its id and title.
@@ -907,9 +954,20 @@ impl News {
         match self {
             News::Wake(p, ..) | News::HoldSlot(p, ..) | News::Level(p, ..) | News::Craft(p, ..) | News::Enchant(p, ..) | News::Menu(p, ..) => Some(p.id),
             News::Trade(p, ..) | News::Advancement(p, ..) | News::Close(p, ..) | News::Tame(p, ..) => Some(p.id),
-            News::Breed { .. } | News::Dismount(..) => None,
+            News::Breed { .. } | News::Dismount(..) | News::Make(..) => None,
         }
     }
+}
+
+/// A block a plugin wants a player to have broken.
+#[derive(Debug)]
+pub struct BreakAs {
+    pub plugin: String,
+    pub player: i32,
+    pub dim: crate::world::dim::Dim,
+    pub pos: [i32; 3],
+    /// The kind of block it was then (`Registry::block_index`).
+    pub block: u16,
 }
 
 /// An event that happened while plugins were busy, delivered once they return.
@@ -1045,6 +1103,10 @@ pub struct Plugins {
     pub queue: Vec<Queued>,
     /// What plugins hear of at their next turn.
     pub news: Vec<News>,
+    /// Blocks players are to break, as plugins asked (`break-block-as`).
+    pub breaks: Vec<BreakAs>,
+    /// The plugin a player is breaking a block for right now.
+    pub breaking_for: Option<String>,
     /// The `/plugins` command exists (plugins are switched on).
     pub enabled: bool,
     /// Forms, boss bars and sidebars plugins are showing.
@@ -1076,6 +1138,9 @@ pub struct Plugins {
     pub doomed: Vec<crate::world::dim::Dim>,
     /// Worlds that are being made as copies of others.
     pub copies: Vec<crate::world::dim::Dim>,
+    /// Pressure plates that plugins kept up, and under whom, with the world's time until which
+    /// they are not asked about the same one again.
+    pub kept_up: std::collections::BTreeMap<(crate::world::dim::Dim, [i32; 3], i32), u64>,
 }
 
 /// Chunks a plugin waits for, each with its dimension.
@@ -1154,6 +1219,11 @@ impl Plugins {
     #[inline]
     pub fn wants(&self, ev: Ev) -> bool {
         self.subscribed(ev) && !self.busy
+    }
+
+    /// There are plugins, though maybe none that is switched on.
+    pub fn running(&self) -> bool {
+        self.rt.is_some() || self.busy
     }
 
     /// A plugin wants this event (it may have to wait in the queue while a call runs).
@@ -1403,10 +1473,15 @@ impl Plugins {
             rt.standings().into_iter().filter(|p| !p.runs && !p.off).map(|p| format!("{} does not run: {}", p.info.id, p.why.unwrap_or_else(|| "it has not started".into()))).collect();
         out.extend(rt.unused().iter().map(|(file, why)| format!("{file} is not used: {why}")));
         let here: Vec<String> = rt.standings().into_iter().map(|p| p.info.id).collect();
-        let gone = crate::world::missing::whose().into_iter().filter(|id| !here.contains(id));
-        out.extend(gone.map(|id| format!("The world has blocks of {id}, which is not here: they stand as bedrock and come back with it")));
+        out.extend(missing_plugins(|id| here.iter().any(|h| h == id)));
         out
     }
+}
+
+/// The plugins the world has blocks of and that are not there, one line each for the owner.
+fn missing_plugins(here: impl Fn(&str) -> bool) -> Vec<String> {
+    let gone = crate::world::missing::whose().into_iter().filter(|id| !here(id));
+    gone.map(|id| format!("The world has blocks of {id}, which is not here: they stand as bedrock and come back with it")).collect()
 }
 
 /// Switch a plugin on or off, from the next time the plugins are loaded.
@@ -1477,7 +1552,12 @@ impl HostPtr {
     pub fn clear(&mut self) {
         self.0 = None;
     }
-    pub fn get(&mut self) -> &mut dyn Host {
+    /// Whether there is a server yet. Before that nothing may read what data packs can change:
+    /// it would stay as it is without them.
+    pub fn there(&self) -> bool {
+        self.0.is_some()
+    }
+    pub fn get(&mut self) -> &mut (dyn Host + 'static) {
         match self.0 {
             // SAFETY: see the type's documentation.
             Some(p) => unsafe { &mut *p.as_ptr() },

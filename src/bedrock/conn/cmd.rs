@@ -755,6 +755,8 @@ impl Conn {
             CmdEvent::ChunkBiomes(list) => {
                 let mine: Vec<crate::world::ChunkPos> = list.iter().map(|(p, _)| *p).filter(|p| self.loaded.contains(p)).collect();
                 if !mine.is_empty() {
+                    // (Those that are not ready yet follow, as chunks the client lacks.)
+                    mine.iter().for_each(|p| drop(self.loaded.remove(p)));
                     self.send_chunks(&mine);
                 }
             }

@@ -67,6 +67,13 @@ impl Players {
     pub fn all_ids(&self) -> Keys<'_, i32, Player> {
         self.map.keys()
     }
+    /// Everybody in the order of the list of players: as they joined, but who died and came
+    /// back since stands at the end.
+    pub fn online(&self) -> Vec<&Player> {
+        let mut all: Vec<&Player> = self.map.values().collect();
+        all.sort_unstable_by_key(|p| p.online_place());
+        all
+    }
     /// Have player `id`'s connection (None: everyone's) send what it was told so far.
     pub fn ring(&self, id: Option<i32>) {
         match id {
@@ -190,6 +197,7 @@ pub(super) struct Level {
     mobs: mobs::Mobs,
     any_moved: bool,
     bx: interact::State,
+    fight: Option<Box<super::dragon_fight::Fight>>,
 }
 
 impl Level {
@@ -210,6 +218,7 @@ impl Level {
             mobs,
             any_moved: false,
             bx: Default::default(),
+            fight: None,
         }
     }
 }
@@ -231,6 +240,7 @@ impl Sim {
         swap(&mut self.mobs, &mut l.mobs);
         swap(&mut self.any_moved, &mut l.any_moved);
         swap(&mut self.bx, &mut l.bx);
+        swap(&mut self.fight, &mut l.fight);
     }
 
     /// The active level.
@@ -304,6 +314,15 @@ impl Sim {
         Dim::all().filter(|&d| d == self.dim() || self.levels[d.index()].is_some()).collect()
     }
 
+    /// The levels where players see the bar of a dragon fight.
+    pub(super) fn levels_with_fighters(&self) -> Vec<Dim> {
+        let fought = |f: &Option<Box<super::dragon_fight::Fight>>| f.as_ref().is_some_and(|f| !f.bar_players.is_empty());
+        let stored = self.levels.iter().enumerate().filter(|(_, l)| l.as_ref().is_some_and(|l| fought(&l.fight))).map(|(i, _)| i);
+        let here = fought(&self.fight).then(|| self.dim().index());
+        let on: Vec<usize> = stored.chain(here).collect();
+        if on.is_empty() { Vec::new() } else { Dim::all().filter(|d| on.contains(&d.index())).collect() }
+    }
+
     /// The level entity `id` is in: a player's dimension, or the open level holding this
     /// non-player entity (`None`: no such entity anywhere).
     pub(super) fn ent_level(&self, id: i32) -> Option<Dim> {
@@ -366,17 +385,20 @@ impl Sim {
         // Leave the old level (and whatever the player rode there).
         self.remove_vehicle(id);
         self.close_screen(id, true);
-        self.stop_using(id);
+        self.cease_using(id);
         self.mobs.seen.remove(&id);
         self.mobs.grips.remove(&id);
+        self.mobs.solids.feet.remove(&id);
         self.mobs.seen_entities.remove(&id);
         self.debug.forget(id);
         let Some(p) = self.players.get_mut(&id) else { return };
-        if p.dig.take().is_some() {
+        if p.dig.take().is_some() | p.late_dig.take().is_some() {
             self.broadcast(Event::BreakProgress { by: id, x: 0, y: 0, z: 0, stage: -1, ticks: 0 });
         }
         let Some(p) = self.players.get_mut(&id) else { return };
         let was = p.feet();
+        self.arrivals = self.arrivals.wrapping_add(1);
+        p.place.level = Some((self.next_id.wrapping_sub(1), self.arrivals));
         p.snap.dim = to;
         p.snap.pos = pos;
         p.moved = false;
@@ -398,6 +420,10 @@ impl Sim {
         p.send(Event::ChangeDimension(Box::new(change)));
         // `PlayerList.sendLevelInfo`: every level has a border of its own.
         p.send(border);
+        if let Some(p) = self.players.get(&id) {
+            self.mirages_there(p, to);
+        }
+        let Some(p) = self.players.get_mut(&id) else { return };
         // The client starts the new dimension with nothing: everything about the player goes
         // out again (vanilla resends abilities, experience, health and effects).
         p.inv.all_dirty();
@@ -412,9 +438,7 @@ impl Sim {
         }
         self.tick_rate_sync(id);
         self.track_players();
-        if !respawn {
-            self.send_post_effects(id);
-        }
+        self.send_post_effects(id);
         if !respawn {
             self.adv_changed_dimension(id, from, to, was);
         }
