@@ -362,6 +362,11 @@ impl Sim {
                 }
             }
         }
+        if away && self.cmd.chain.runs() {
+            // Commands that run as it stay with the one that was here.
+            let old = Entity { ride: None, ..self.entities.get(&id)?.clone() };
+            self.keep_gone(id, old);
+        }
         let e = self.entities.get_mut(&id)?;
         let (yaw, pitch, vel) = trip.arrive(e.rot[0], e.rot[1], e.vel);
         e.rot = [yaw, pitch];

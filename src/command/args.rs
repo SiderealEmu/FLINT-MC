@@ -1320,7 +1320,9 @@ pub fn nbt_path(r: &mut Reader) -> CResult<NbtPath> {
             '[' => {
                 r.skip();
                 if !r.can_read() {
-                    return Err(CmdError::key("arguments.nbtpath.node.invalid").at(r));
+                    // Vanilla looks past the end here, and Java's own words are the answer.
+                    let n = r.s.len();
+                    return Err(CmdError::new(Text::plain(format!("Could not parse command: Index {n} out of bounds for length {n}"))).at(r));
                 }
                 match r.peek() {
                     '{' => {

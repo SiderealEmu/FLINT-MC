@@ -703,7 +703,7 @@ impl Sim {
         let (mut c, pos, vehicle) = match self.mobs.list.get(&id) {
             Some(m) if m.removed || depth > 0 && !m.t.has(MobType::SAVE) => return None,
             Some(m) => (mob::save::save_known(m, self.plugins.running()), m.pos, m.vehicle),
-            None => (self.light_nbt(id)?, self.entities.get(&id)?.pos, self.vehicle_of(id)),
+            None => (self.light_nbt(id)?, self.light_ent(id)?.pos, self.vehicle_of(id)),
         };
         // `saveWithoutId`: a passenger's saved place is its vehicle's, at its own height.
         if let Some(v) = vehicle.and_then(|v| self.entity_position(v)) {

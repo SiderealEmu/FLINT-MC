@@ -1194,6 +1194,62 @@ mod tests {
         assert_eq!(score(&mut s, "#n"), Some(32768));
     }
 
+    /// A function that kills what it runs as, empties it or sends it to another dimension goes
+    /// on as that same entity (vanilla's commands hold the object), which nobody else finds.
+    #[test]
+    fn a_function_goes_on_as_what_it_killed() {
+        let after = "execute store success storage t:t me byte 1 if entity @s\n\
+            data modify storage t:t tags set from entity @s Tags\n\
+            execute store success storage t:t tagged byte 1 run tag @s add late\n\
+            execute store result storage t:t found int 1 if entity @e[tag=late]\n\
+            scoreboard players set @s s 3\n\
+            execute store result storage t:t score int 1 run scoreboard players get @s s\n\
+            execute at @s run summon marker ~ ~1 ~ {Tags:[left]}\n";
+        let f = |first: &str| format!("{first}\n{after}");
+        let (kill, empty, away) = (f("kill @s"), f("data merge entity @s {Item:{id:air}}"), f("execute in the_nether run tp @s 0 100 0"));
+        let mut s = with_functions("function-after-kill", &[("t:kill", &kill), ("t:empty", &empty), ("t:away", &away), ("t:new", after)]);
+        s.console_command("forceload add 0 0", false);
+        let item = "summon item 3.5 -60 3.5 {Item:{id:stone},Tags:[a]}";
+        for (made, run, tags) in [
+            (item, "execute as @e[tag=a] run function t:kill", "[\"a\"]"),
+            ("summon marker 3.5 -60 3.5 {Tags:[a]}", "execute as @e[tag=a] run function t:kill", "[\"a\"]"),
+            (item, "execute as @e[tag=a] run function t:empty", "[\"a\"]"),
+            (item, "execute as @e[tag=a] run function t:away", "[\"a\"]"),
+            ("data modify storage t:t tags set value []", "execute positioned 3.5 -60 3.5 summon item run function t:new", "[]"),
+        ] {
+            s.console_command(made, false);
+            s.console_command(run, false);
+            let mut ask = |c: &str| s.console_command(c, false).concat();
+            let got: Vec<String> = ["me", "tagged", "found", "score", "tags"].iter().map(|k| ask(&format!("data get storage t:t {k}")).split(": ").nth(1).unwrap_or("").to_string()).collect();
+            assert_eq!(got, ["1b", "1b", "0", "3", tags], "{made} / {run}");
+            assert_eq!(ask("data get entity @e[tag=left,limit=1] Pos").split(": ").nth(1), Some("[3.5d, -59.0d, 3.5d]"), "{made} / {run}");
+            assert!(ask("scoreboard players list").contains("There are 1 tracked"), "{run}: {}", ask("scoreboard players list"));
+            assert_eq!(ask("execute if entity @e[tag=late]"), "Test failed");
+            s.console_command("scoreboard players reset * s", false);
+            s.console_command("kill @e", false);
+            s.run_tick();
+            assert!(s.cmd.scoreless.is_empty());
+        }
+    }
+
+    /// An item with nothing in it is there until its next tick, and may be filled again.
+    #[test]
+    fn an_emptied_item_goes_in_its_tick() {
+        let mut s = with_functions("function-empty-item", &[]);
+        s.console_command("forceload add 0 0", false);
+        s.console_command("summon item 3.5 -60 3.5 {Item:{id:stone}}", false);
+        let mut ask = |c: &str| s.console_command(c, false).concat();
+        ask("item replace entity @e[type=item] contents with air");
+        assert_eq!(ask("data get entity @e[type=item,limit=1] Item"), "Found no elements matching Item");
+        ask("item replace entity @e[type=item] contents with dirt");
+        s.run_tick();
+        let mut ask = |c: &str| s.console_command(c, false).concat();
+        assert!(ask("data get entity @e[type=item,limit=1] Item.id").contains("minecraft:dirt"));
+        ask("item replace entity @e[type=item] contents with air");
+        s.run_tick();
+        assert_eq!(s.console_command("execute if entity @e[type=item]", false).concat(), "Test failed");
+    }
+
     /// A function scheduled for the next tick runs in the next tick, after the game time has
     /// moved on: a cactus it puts where none can stand is there until the tick after.
     #[test]

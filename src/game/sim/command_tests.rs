@@ -293,3 +293,12 @@ fn an_arm_swings_half_way_before_it_begins_again() {
     let zombie = s.mobs.list.values().next().unwrap();
     assert!(matches!(zombie.blow(false), Action::Swing { motion: Motion { kind: 2, ticks: 19 }, .. }));
 }
+
+/// Vanilla looks past the end of the text there, and Java's words are the answer.
+#[test]
+fn a_path_that_ends_in_a_bracket() {
+    let mut s = sim("command-path-bracket");
+    let said = cmd(&mut s, "data get storage x a[");
+    assert!(said.contains("Could not parse command: Index 21 out of bounds for length 21"), "{said}");
+    assert!(cmd(&mut s, "data get storage x a[]a").contains("Expected '.'"));
+}
