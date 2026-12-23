@@ -93,10 +93,8 @@ pub struct State {
     shelf: Weak<Shelf>,
     /// How many plugins wait for the answer of this one, each for the next.
     depth: u32,
-    /// Time it waited in this call for others' answers, for commands and for what the server
-    /// builds, since it was last let off for that: not its own.
-    waited: Duration,
-    /// All it was let off for in this call; no more than `PATIENCE` allows.
+    /// The time it waited in this call for others' answers, for commands and for what the server
+    /// builds, which is not its own: no more than `PATIENCE` allows.
     let_off: Duration,
 }
 
@@ -143,7 +141,6 @@ impl State {
             sockets: Default::default(),
             shelf: Weak::new(),
             depth: 0,
-            waited: Duration::ZERO,
             let_off: Duration::ZERO,
             id: id.to_string(),
             host: HostPtr::default(),
@@ -1766,7 +1763,6 @@ fn call<R>(
         st.host.set(host);
         st.sender = sender;
         st.call_started = Instant::now();
-        st.waited = Duration::ZERO;
         st.let_off = Duration::ZERO;
     }
     p.store.set_epoch_deadline(deadline);
@@ -1847,10 +1843,12 @@ fn instantiate(engine: &Engine, pre: &bindings::PluginPre<State>, info: &PluginI
     let mut store = Store::new(engine, state);
     store.limiter(|s| &mut s.limits);
     store.set_epoch_deadline(deadline(s));
-    // Out of time. But the time others took to answer it, and commands took, was not its own.
-    store.epoch_deadline_callback(|mut s| {
-        let more = std::mem::take(&mut s.data_mut().waited).as_millis() as u64 / EPOCH_MS;
-        Ok(if more > 0 { UpdateDeadline::Continue(more) } else { UpdateDeadline::Interrupt })
+    // Out of time, unless others took it to answer, or commands to run: `call_started` has moved on
+    // by that. The clock decides, since epochs come late on a busy machine.
+    store.epoch_deadline_callback(|s| {
+        let st = s.data();
+        let left = st.timeout.saturating_sub(st.call_started.elapsed());
+        Ok(if left.is_zero() { UpdateDeadline::Interrupt } else { UpdateDeadline::Continue((left.as_millis() as u64).div_ceil(EPOCH_MS).max(1)) })
     });
     let bindings = pre.instantiate(&mut store).map_err(|e| format!("failed to start: {e}"))?;
     Ok(Loaded { info: info.clone(), file: file.to_string(), modified: None, older: None, why: None, off: false, store, bindings, wanted: ALL_EVENTS, enabled: false, failed: false })
@@ -1875,7 +1873,6 @@ impl State {
     fn not_mine(&mut self, began: Instant) {
         let took = began.elapsed().min((self.timeout * PATIENCE).saturating_sub(self.let_off));
         self.let_off += took;
-        self.waited += took;
         self.call_started += took;
     }
 
