@@ -19,6 +19,7 @@ go build -o nethernet_bot .
 ./nethernet_bot skins raknet:HOST:19132 10      # join with a skin, print the skins of everyone listed
 ./nethernet_bot far http://HOST:19132 HOST:25575   # far terrain: surface chunks past the real distance (see far.go for the server settings)
 ./nethernet_bot farview raknet:HOST:19132 HOST:25575 96   # how long a view of 96 chunks takes, and a tower built far away
+./nethernet_bot farwalk raknet:HOST:19132 HOST:25575 32 160 10   # walks 160 blocks through a view of 32 chunks: no chunk may come twice, and the blocks must be those a new player gets
 ./nethernet_bot link ...   # the player of tools/link_bench.py (see link.go)
 ```
 

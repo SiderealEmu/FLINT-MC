@@ -11,6 +11,7 @@
 //! What waits stands only while the chunk is in some player's view (`Viewer`).
 
 use super::encode::{BedrockChunk, JavaChunk};
+use super::far::FarChunk;
 use super::{ChunkPos, LiveChunk, World};
 use parking_lot::Mutex;
 use std::collections::VecDeque;
@@ -23,12 +24,16 @@ pub(super) const JAVA: u8 = 1;
 pub(super) const BEDROCK: u8 = 2;
 pub(super) const JAVA_FAR: u8 = 4;
 pub(super) const BEDROCK_FAR: u8 = 8;
+/// The real chunk, to compare it with what was shown from afar (`reveal`).
+pub(super) const REAL: u8 = 16;
 const FAR: u8 = JAVA_FAR | BEDROCK_FAR;
 
 pub(super) struct Packing {
     /// Tells of chunks that are ready, generated ones too.
     pub ready: broadcast::Sender<ChunkPos>,
     todo: Mutex<Todo>,
+    /// What was shown from afar of the chunks asked for as `REAL`.
+    pub unlike: Mutex<rustc_hash::FxHashMap<ChunkPos, Vec<Arc<FarChunk>>>>,
 }
 
 #[derive(Default)]
@@ -43,11 +48,11 @@ struct Todo {
 impl Packing {
     /// `ready`: the generator's, if the world has one.
     pub fn new(ready: Option<broadcast::Sender<ChunkPos>>) -> Self {
-        Self { ready: ready.unwrap_or_else(|| broadcast::channel(1024).0), todo: Default::default() }
+        Self { ready: ready.unwrap_or_else(|| broadcast::channel(1024).0), todo: Default::default(), unlike: Default::default() }
     }
 
     /// Whether the chunk waits for its turn already; it is asked for this as well now.
-    fn has(&self, pos: ChunkPos, what: u8) -> bool {
+    pub fn has(&self, pos: ChunkPos, what: u8) -> bool {
         self.todo.lock().asked.get_mut(&pos).map(|w| *w |= what).is_some()
     }
 }
@@ -156,7 +161,10 @@ impl World {
                     self.java_encode(l.clone(), pos);
                 }
                 if what & BEDROCK != 0 {
-                    self.bedrock_encode(l, pos);
+                    self.bedrock_encode(l.clone(), pos);
+                }
+                if what & REAL != 0 {
+                    self.find_unlike(pos, &l);
                 }
             }
         }

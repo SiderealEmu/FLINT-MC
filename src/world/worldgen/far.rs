@@ -157,6 +157,18 @@ impl Generator {
             let deep_frozen = registry().biome("deep_frozen_ocean");
             let mut column = vec![AIR; s.height as usize];
             let no_updates = vec![false; s.height as usize];
+            // What a section deep in the ground is made of: what is in the middle of it. A player
+            // who comes near is told of each block that is another one in the real chunk
+            // (`reveal`), and with stone alone that would be all of them where deepslate is.
+            let deep = {
+                let (x, z) = (8, 8);
+                let to = (tops[(x + z * 16) as usize] - RULE_DEPTH).max(0);
+                column.fill(AIR);
+                column[..to as usize].fill(SOLID);
+                self.fill_column(&mut p, &mut st, &mut ctx, &mut aquifer, &column, &no_updates, to - 1, x, z, 0, 0, None, None, 0);
+                // (The rules take its top for the ground's own.)
+                (0..(to - RULE_DEPTH + 7) / 16).map(|si| p.get(x, s.min_y + si * 16 + 8, z)).collect::<Vec<u16>>()
+            };
             for x in 0..16 {
                 let bx = (cx << 4) + x;
                 for z in 0..16 {
@@ -185,7 +197,7 @@ impl Generator {
                     }
                     for y in 0..bottom {
                         let i = p.idx(x, s.min_y + y, z);
-                        p.blocks.set(i, stone);
+                        p.blocks.set(i, deep.get(y as usize / 16).copied().unwrap_or(stone));
                     }
                     self.fill_column(&mut p, &mut st, &mut ctx, &mut aquifer, &column, &no_updates, top_index, x, z, grad_x, grad_z, None, None, bottom);
                     if Some(surface_biome) == frozen || Some(surface_biome) == deep_frozen {
@@ -214,8 +226,10 @@ impl Generator {
 
     /// Block biomes of a surface chunk: worked out from a little below the lowest block
     /// the rules look at (`min_top`, a column index) to above the tallest tree on the
-    /// highest ground (`max_top`), which is a third of the chunk or less. Below and above
-    /// that nothing shows, and the nearest layer worked out stands in.
+    /// highest ground (`max_top`), which is a third of the chunk or less. Above that nothing
+    /// shows, and the highest layer worked out stands in. Below it a section has the biome of
+    /// its middle: a Bedrock player who comes near is told of the caves there block by block,
+    /// but not of biomes.
     fn fill_far_biomes(&self, p: &mut Proto, min_top: i32, max_top: i32) {
         let (min_y, height) = (self.min_y, self.height);
         let y0 = (((min_top - RULE_DEPTH).max(0) - BIOME_BELOW) & !15).clamp(0, height - 16);
@@ -225,9 +239,9 @@ impl Generator {
         let (from, to) = ((y0 * 256) as usize, (y1 * 256) as usize);
         p.biomes = biome::with_block_buffer(height, |all| {
             biome::fill_block_biomes(cx, cz, min_y + y0, y1 - y0, self.seed, &|dx, dz| self.noise_biomes_within(cx + dx, cz + dz, q0, q1), &mut all[from..to]);
-            let (below, rest) = all.split_at_mut(from);
-            for layer in below.chunks_mut(256) {
-                layer.copy_from_slice(&rest[..256]);
+            let deep = self.source.column(&self.rs, [(cx << 4) + 8, min_y + 8, (cz << 4) + 8], 16, y0 / 16);
+            for (section, biome) in all[..from].chunks_mut(4096).zip(deep) {
+                section.fill(biome);
             }
             let (rest, above) = all.split_at_mut(to);
             for layer in above.chunks_mut(256) {
@@ -308,6 +322,11 @@ mod tests {
                 let at = (y * 256) as usize;
                 assert!((at..at + 256).all(|i| p.biomes[i] == want[i]), "chunk {cx},{cz} layer {y}");
                 same += 1;
+            }
+            // Further down each section has the biome of its middle.
+            let full = g.noise_biomes(cx, cz);
+            for y in (0..((lo - RULE_DEPTH).max(0) - BIOME_BELOW) & !15).step_by(16) {
+                assert_eq!(p.biomes[(y * 256) as usize], full.get(2, (y - 64 + 8) >> 2, 2), "chunk {cx},{cz} section from layer {y}");
             }
         }
         assert!(same > 400, "only {same} layers compared");

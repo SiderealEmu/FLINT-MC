@@ -124,7 +124,7 @@ impl Conn {
             return true;
         }
         let r = self.real_radius();
-        self.far_sent.contains(&p) && (p.x - c.x).abs() <= r && (p.z - c.z).abs() <= r
+        self.unveil.shown.contains_key(&p) && (p.x - c.x).abs() <= r && (p.z - c.z).abs() <= r
     }
 
     /// The player is in another world now: its view distance may differ (surface chunks

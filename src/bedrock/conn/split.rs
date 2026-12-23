@@ -367,6 +367,7 @@ impl Conn {
                 sub.tune.tuner.latency(Duration::from_millis(ms as u64));
             }
             sub.tune_turn();
+            sub.unveil_turn();
             sub.screens_turn();
             sub.pictures_turn();
             sub.flush_batch();

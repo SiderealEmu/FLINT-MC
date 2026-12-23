@@ -28,6 +28,7 @@ mod past;
 pub mod movers;
 pub mod far;
 mod hollow;
+pub mod reveal;
 pub mod flat;
 mod packing;
 pub mod pipeline;
@@ -2349,6 +2350,7 @@ impl World {
         if let Some(f) = self.scouts.get().and_then(|f| f.as_ref()) {
             f.evict(std::iter::empty(), now);
         }
+        self.packing.unlike.lock().retain(|p, _| self.views.contain(*p));
         if let Some(p) = self.gen_pipeline() {
             p.tidy();
         }
