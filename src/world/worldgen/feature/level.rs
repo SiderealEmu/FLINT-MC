@@ -4,6 +4,7 @@
 
 use super::super::biome::BiomeId;
 use super::super::rand::Random;
+use super::super::layers::Values;
 use super::super::terrain::Proto;
 use crate::data::reloaded::Reloaded;
 use crate::world::chunk::{HM_MOTION_BLOCKING, HM_MOTION_BLOCKING_NO_LEAVES, HM_OCEAN_FLOOR, hm_test};
@@ -481,17 +482,20 @@ impl Proto {
         e.heights = vec![[self.min_y; 256]; 6];
         let sections = (self.height / 16) as usize;
         e.non_air = vec![0; sections];
-        for (i, &b) in self.blocks.iter().enumerate() {
-            if !is_air(b) {
-                e.non_air[i / 4096] += 1;
-            }
+        for (n, s) in e.non_air.iter_mut().zip(self.blocks.sections()) {
+            *n = match s {
+                Values::All(b) => if is_air(b) { 0 } else { 4096 },
+                Values::Each(s) => s.iter().filter(|b| !is_air(**b)).count() as u16,
+            };
         }
+        // The highest block there may be: above it is only air.
+        let highest = self.min_y + e.non_air.iter().rposition(|&n| n > 0).map_or(0, |s| s as i32 + 1) * 16 - 1;
         for z in 0..16 {
             for x in 0..16 {
                 let col = (x + z * 16) as usize;
                 let mut todo = FINAL.len();
                 let mut done = [false; 4];
-                let mut y = self.min_y + self.height - 1;
+                let mut y = highest;
                 while y >= self.min_y && todo > 0 {
                     let s = self.blocks[self.idx(x, y, z)];
                     if !is_air(s) {
@@ -530,7 +534,7 @@ impl Proto {
         }
         let i = self.idx(x, y, z);
         let old = self.blocks[i];
-        self.blocks[i] = s;
+        self.blocks.set(i, s);
         match (is_air(old), is_air(s)) {
             (true, false) => self.extra.non_air[sec] += 1,
             (false, true) => self.extra.non_air[sec] -= 1,
@@ -567,7 +571,7 @@ impl Proto {
         let sec = ((y - self.min_y) >> 4) as usize;
         let i = self.idx(x, y, z);
         let old = self.blocks[i];
-        self.blocks[i] = s;
+        self.blocks.set(i, s);
         match (is_air(old), is_air(s)) {
             (true, false) => self.extra.non_air[sec] += 1,
             (false, true) => self.extra.non_air[sec] -= 1,
@@ -591,11 +595,12 @@ impl Proto {
     /// Fills `extra.palette` from the block biomes and each section's first noise biome.
     pub fn collect_palette(&mut self, section_first: impl Fn(usize) -> BiomeId) {
         let mut set = [0u64; 4];
-        for (i, chunk) in self.biomes.chunks(4096).enumerate() {
-            let f = section_first(i);
-            set[f as usize / 64] |= 1 << (f % 64);
-            for &b in chunk {
-                set[b as usize / 64] |= 1 << (b % 64);
+        let mut add = |b: BiomeId| set[b as usize / 64] |= 1 << (b % 64);
+        for (i, s) in self.biomes.sections().enumerate() {
+            add(section_first(i));
+            match s {
+                Values::All(b) => add(b),
+                Values::Each(s) => s.iter().for_each(|&b| add(b)),
             }
         }
         self.extra.palette = set;

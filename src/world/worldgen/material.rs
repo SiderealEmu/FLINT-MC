@@ -373,7 +373,7 @@ impl<'r> State<'r> {
             let gv = &rules.getters[g];
             let pv = if gv.is2d { &vol2d } else { &vol };
             let mut buf = ctx.acquire(pv.size());
-            gv.sampler.sample_volume(ctx, &mut buf, pv);
+            gv.sampler.sample_in_parts(ctx, &mut buf, pv);
             never_positive[g] = buf.iter().all(|&v| v <= 0.0);
             getters[g].0 = Some(buf);
         }
