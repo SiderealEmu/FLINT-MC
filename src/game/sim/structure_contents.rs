@@ -2,7 +2,7 @@
 //! other blocks with items are filled and emptied on the way, by the rules hoppers follow in
 //! the world, and blocks are changed, added and taken away.
 
-use super::hopper::{Face, Inv, most, reachable, takes};
+use super::hopper::{Face, Inv, most, reachable, reachable_block, takes};
 use super::plugins::{api_stack, hopper_side, item_name, keep_in, named_state, parse_snbt, slot_stack, snbt, state_string};
 use super::*;
 use crate::data::{behavior, block_entities};
@@ -82,11 +82,29 @@ fn slots(c: &BlockInv, face: Option<Face>) -> Vec<usize> {
     }
 }
 
+/// What a block of a structure holds while something in the world is at it: a hopper, a dropper,
+/// a machine. (Read once, and written back with every change.)
+pub(super) struct Loan {
+    part: (i32, [i32; 3]),
+    c: BlockInv,
+}
+
 fn put(c: &mut BlockInv, slot: usize, new: ItemStack) {
     if let Some(m) = &mut c.machine {
         m.slot_set(slot, &c.items[slot], &new);
     }
     c.items[slot] = if new.count == 0 { ItemStack::EMPTY } else { new };
+}
+
+/// Write back what a block holds.
+fn store(s: &mut Moving, at: [i32; 3], c: &BlockInv) {
+    let Some(p) = s.part_mut(at) else { return };
+    let data = c.to_nbt();
+    p.data = (!data.0.is_empty()).then(|| Box::new(data));
+    let looks = dressed(p.state, c);
+    if looks != p.state {
+        s.set_part(at, looks);
+    }
 }
 
 impl Sim {
@@ -107,26 +125,101 @@ impl Sim {
         let p = self.structure_part(pos)?;
         let ty = kind_of(p.state).filter(|t| reachable(t)).ok_or("that block holds no items")?;
         let mut c = BlockInv::load(p.data.as_deref().cloned(), ty);
-        let Some(table) = c.rest.str("LootTable").map(str::to_string) else { return Ok(c) };
-        let seed = c.rest.long("LootTableSeed").unwrap_or(0);
-        c.rest.remove("LootTable");
-        c.rest.remove("LootTableSeed");
-        let m = self.structure_mut(pos.structure)?;
-        let here = moving::of(m).map_or(m.pos, |s| s.out(m.pos, place(pos).map(|v| v as f64)));
-        self.fill_loot(&mut c.items, &table, seed, here, None);
-        self.store_part(pos, &c);
+        if self.fill_part(pos, &mut c) {
+            self.store_part(pos, &c);
+        }
         Ok(c)
     }
 
+    /// The loot of a chest nobody opened yet; whether it was one.
+    fn fill_part(&mut self, pos: pl::StructurePos, c: &mut BlockInv) -> bool {
+        let Some(table) = c.rest.str("LootTable").map(str::to_string) else { return false };
+        let seed = c.rest.long("LootTableSeed").unwrap_or(0);
+        c.rest.remove("LootTable");
+        c.rest.remove("LootTableSeed");
+        let Some(m) = self.mobs.list.get(&pos.structure) else { return false };
+        let here = moving::of(m).map_or(m.pos, |s| s.out(m.pos, place(pos).map(|v| v as f64)));
+        self.fill_loot(&mut c.items, &table, seed, here, None);
+        true
+    }
+
     fn store_part(&mut self, pos: pl::StructurePos, c: &BlockInv) {
-        let Ok(s) = self.find_structure(pos.structure) else { return };
-        let Some(p) = s.part_mut(place(pos)) else { return };
-        let data = c.to_nbt();
-        p.data = (!data.0.is_empty()).then(|| Box::new(data));
-        let looks = dressed(p.state, c);
-        if looks != p.state {
-            s.set_part(place(pos), looks);
+        if let Ok(s) = self.find_structure(pos.structure) {
+            store(s, place(pos), c);
         }
+    }
+
+    // ----- hoppers, droppers and machines of the world -----
+
+    /// The block of a moving structure of this level that stands in this place of the world (the
+    /// middle of the place is in it), if it holds items and lets hoppers and the like reach them.
+    pub(super) fn lend_part(&mut self, at: [i32; 3]) -> Option<Inv> {
+        if self.mobs.moving.is_empty() {
+            return None;
+        }
+        let middle = at.map(|v| v as f64 + 0.5);
+        let part = self.mobs.moving.keys().find_map(|&id| {
+            let m = self.mobs.list.get(&id).filter(|m| !m.removed)?;
+            let s = moving::of(m).filter(|s| s.hoppers)?;
+            let place = s.inside(m.pos, middle).map(|v| v.round() as i32);
+            s.part(place).filter(|p| reachable_block(p.state).is_some()).map(|p| (id, p.at))
+        })?;
+        self.borrow_part(part)
+    }
+
+    /// Take what a block of a structure holds on loan, as it is now.
+    pub(super) fn borrow_part(&mut self, part: (i32, [i32; 3])) -> Option<Inv> {
+        self.loan = None;
+        let (structure, [x, y, z]) = part;
+        let p = moving::of_mut(self.mobs.list.get_mut(&structure).filter(|m| !m.removed)?)?.part_mut(part.1)?;
+        let ty = reachable_block(p.state)?;
+        let mut c = BlockInv::load(p.data.as_deref().cloned(), ty);
+        let pos = pl::StructurePos { structure, x, y, z };
+        let filled = self.fill_part(pos, &mut c);
+        self.loan = Some(Loan { part, c });
+        if filled {
+            self.write_loan();
+        }
+        Some(Inv::of_structure(part, ty))
+    }
+
+    pub(super) fn on_loan(&self, part: (i32, [i32; 3])) -> Option<&BlockInv> {
+        self.loan.as_ref().filter(|l| l.part == part).map(|l| &l.c)
+    }
+
+    pub(super) fn lent_put(&mut self, part: (i32, [i32; 3]), slot: usize, new: ItemStack) {
+        let Some(l) = self.loan.as_mut().filter(|l| l.part == part && slot < l.c.items.len()) else { return };
+        put(&mut l.c, slot, new);
+        self.write_loan();
+    }
+
+    fn write_loan(&mut self) {
+        let Some(l) = &self.loan else { return };
+        if let Some(s) = self.mobs.list.get_mut(&l.part.0).and_then(|m| moving::of_mut(m)) {
+            store(s, l.part.1, &l.c);
+        }
+    }
+
+    /// The places of the world where a hopper may find a block of a structure that lets it reach
+    /// what it holds.
+    pub(super) fn places_lent(&self) -> Vec<[i32; 3]> {
+        let mut out = Vec::new();
+        for id in self.mobs.moving.keys() {
+            let Some(m) = self.mobs.list.get(id).filter(|m| !m.removed) else { continue };
+            let Some(s) = moving::of(m).filter(|s| s.hoppers) else { continue };
+            for p in s.parts.iter().filter(|p| reachable_block(p.state).is_some()) {
+                let middle = s.out(m.pos, p.at.map(|v| v as f64));
+                // (As far as a corner is from the middle.)
+                let [low, high] = [-0.87, 0.87].map(|d| middle.map(|v| (v + d - 0.5).round() as i32));
+                let here = |c: &[i32; 3]| s.inside(m.pos, c.map(|v| v as f64 + 0.5)).map(|v| v.round() as i32) == p.at;
+                for x in low[0]..=high[0] {
+                    for y in low[1]..=high[1] {
+                        out.extend((low[2]..=high[2]).map(|z| [x, y, z]).filter(here));
+                    }
+                }
+            }
+        }
+        out
     }
 
     pub(super) fn part_container(&mut self, pos: pl::StructurePos) -> Option<Vec<Option<pl::ItemStack>>> {
