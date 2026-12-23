@@ -146,10 +146,7 @@ impl<'a, V: LightView + ?Sized> Flood<'a, V> {
         let li = sec / 9 + self.low;
         let blocks = li.checked_sub(1).and_then(|i| c.sections.get(i)).map_or(&AIR, |s| &s.blocks);
         self.secs[sec] = Sec { look: Look::At, dirty: false, levels: self.of.levels.len() as u16, blocks };
-        self.of.levels.push(match levels_of(c, self.sky, li) {
-            Light::Uniform(v) => [v << 4 | v; 2048],
-            Light::Array(a) => **a,
-        });
+        self.of.levels.push(levels_of(c, self.sky, li).levels());
         true
     }
 
@@ -285,11 +282,7 @@ impl Changed {
         for (slot, li, at) in these {
             let levels = &of.levels[at];
             // (Light that went and came back leaves the chunk as it was.)
-            let same = v.chunk(slot).is_none_or(|c| match levels_of(c, sky, li) {
-                Light::Uniform(v) => *levels == [v << 4 | v; 2048],
-                Light::Array(a) => *levels == **a,
-            });
-            if same {
+            if v.chunk(slot).is_none_or(|c| levels_of(c, sky, li).levels() == *levels) {
                 continue;
             }
             let c = v.chunk_mut(slot);

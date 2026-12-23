@@ -7,6 +7,7 @@
 //! Saves use vanilla's 26.x format so the same world opens in vanilla and in Flint.
 
 pub mod border;
+pub mod bricks;
 pub mod chunk;
 pub mod copy;
 pub mod dim;
@@ -133,8 +134,16 @@ pub struct LiveChunk {
     walks: RwLock<Option<Arc<walks::Walks>>>,
     /// The number of its last change (`World::edits`).
     edit: AtomicU64,
+    /// The `edit` after which its contents were laid out in cubes (`Chunk::settle`), or one
+    /// of `FRESH` and `STAYING`.
+    settled: AtomicU64,
     ticking: Mutex<Ticking>,
 }
+
+/// `LiveChunk::settled` of a chunk `World::stow_idle` has not come by yet, and of one it has
+/// seen once. Many chunks are only loaded to be sent, and are stowed away the second time.
+const FRESH: u64 = u64::MAX;
+const STAYING: u64 = u64::MAX - 1;
 
 /// Which layers of a chunk's sections may have blocks that take random ticks: what
 /// `Section::ticking_layers` says, all in one place and 0 for a section with none. The random
@@ -164,6 +173,7 @@ impl LiveChunk {
             sites: Default::default(),
             walks: RwLock::new(None),
             edit: AtomicU64::new(0),
+            settled: AtomicU64::new(FRESH),
             ticking: Default::default(),
         }
     }
@@ -2278,7 +2288,18 @@ impl World {
         for shard in &self.shards {
             let all: Vec<Arc<LiveChunk>> = shard.read().values().cloned().collect();
             for l in all {
-                n += l.chunk.stow() as usize;
+                if l.chunk.stow() {
+                    n += 1;
+                } else {
+                    // Near players: it stays as it can be read, but what was built or lit
+                    // since the last time can be small again.
+                    let (edit, was) = (l.edit.load(Ordering::Acquire), l.settled.load(Ordering::Relaxed));
+                    if was == FRESH {
+                        l.settled.store(STAYING, Ordering::Relaxed);
+                    } else if was != edit && l.chunk.settle() {
+                        l.settled.store(edit, Ordering::Relaxed);
+                    }
+                }
                 if now.saturating_sub(l.sent.load(Ordering::Relaxed)) >= ENCODED_SECS {
                     l.java.write().take();
                     l.bedrock.write().take();
