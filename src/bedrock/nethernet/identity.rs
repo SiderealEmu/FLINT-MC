@@ -17,7 +17,8 @@ use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE_NO_PAD};
 use p384::ecdsa::signature::{Signer, Verifier};
 use p384::ecdsa::{Signature, SigningKey, VerifyingKey};
-use p384::elliptic_curve::sec1::ToEncodedPoint;
+use p384::elliptic_curve::Generate;
+use p384::elliptic_curve::sec1::ToSec1Point;
 use p384::pkcs8::{DecodePrivateKey, DecodePublicKey, EncodePrivateKey, EncodePublicKey, LineEnding};
 use p384::{PublicKey, SecretKey};
 use parking_lot::Mutex;
@@ -68,7 +69,7 @@ impl ServerKey {
         let secret = match std::fs::read_to_string(path) {
             Ok(pem) => SecretKey::from_pkcs8_pem(&pem).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, format!("{}: {e}", path.display())))?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                let secret = SecretKey::random(&mut rand_core::OsRng);
+                let secret = SecretKey::generate();
                 let pem = secret.to_pkcs8_pem(LineEnding::LF).map_err(|e| std::io::Error::other(e.to_string()))?;
                 write_private(path, pem.as_bytes())?;
                 log::info!("Created {} (the key Bedrock players' games remember this server by)", path.display());
@@ -81,7 +82,7 @@ impl ServerKey {
 
     pub fn new(secret: SecretKey) -> Self {
         let public = secret.public_key();
-        let point = public.to_encoded_point(false);
+        let point = public.to_sec1_point(false);
         let jwk = serde_json::json!({
             "crv": "P-384",
             "kty": "EC",
@@ -216,7 +217,7 @@ mod tests {
 
     #[test]
     fn server_assertion_verifies_as_client_would() {
-        let key = ServerKey::new(SecretKey::random(&mut rand_core::OsRng));
+        let key = ServerKey::new(SecretKey::generate());
         let fp = fingerprints_json(SDP);
         let a = key.assertion(&fp);
         assert_eq!(a, key.assertion(&fp), "cached");
@@ -235,7 +236,7 @@ mod tests {
 
     #[test]
     fn der_cpk_accepted() {
-        let secret = SecretKey::random(&mut rand_core::OsRng);
+        let secret = SecretKey::generate();
         let der = STANDARD.encode(secret.public_key().to_public_key_der().unwrap().as_bytes());
         assert_eq!(parse_cpk(&serde_json::Value::String(der)), Some(secret.public_key()));
     }
