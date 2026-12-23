@@ -1,0 +1,182 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import test from 'node:test'
+import { build } from '../lib/build.mjs'
+import { root, run } from './run.mjs'
+
+const player = { id: 7, name: 'Steve', uuid: 'u', opLevel: 0, location: { dimension: { tag: 'nether' }, x: 1.5, y: 64, z: -0.5, yaw: 90, pitch: 0 } }
+const plain = value => JSON.parse(JSON.stringify(value))
+
+test('what is left out is filled in', async () => {
+  const { plugin } = await run(`export default {
+    content: {
+      items: [{ name: 'ruby', displayName: 'Ruby', texture: new Uint8Array([1]), behaviour: { food: { nutrition: 2, saturation: 1 } }, traits: { burns: 100 } }],
+      recipes: [{ name: 'ruby', input: { shaped: { pattern: ['##'], key: { '#': 'minecraft:stone' } } }, output: 'test:ruby' }],
+      worldFiles: [{ path: 'a.json', contents: { a: [1] } }],
+      tags: [{ kind: 'item', tag: '#minecraft:planks', members: ['a'] }, { kind: 'item', tag: 'planks', members: ['b'] }],
+    },
+    needs: [{ id: 'bank' }],
+  }`)
+  assert.deepEqual(plain(plugin.info()), { id: 'test', name: 'test', version: '1.0.0', description: '', authors: [], needs: [{ id: 'bank', versions: '*', optional: false }], clashes: [], offers: [], asked: 'normally' })
+  const { items, recipes, worldFiles, blocks } = plugin.content()
+  assert.deepEqual([items[0].maxStack, items[0].glint, items[0].enchanting, blocks], [64, false, undefined, []])
+  assert.deepEqual(items[0].behaviour, { tag: 'food', val: { nutrition: 2, saturation: 1, eatTicks: 32, alwaysEdible: false, drink: false, effects: [] } })
+  assert.deepEqual(items[0].traits, { description: [], rarity: 'common', burns: 100, composts: 0, leaves: { tag: 'nothing' }, leavesEaten: undefined, fireproof: false })
+  assert.deepEqual(recipes[0], { name: 'ruby', input: { tag: 'shaped', val: { pattern: ['##'], key: [['#', 'minecraft:stone']] } }, output: 'test:ruby', count: 1 })
+  const text = file => Buffer.from(file.contents).toString()
+  assert.deepEqual(worldFiles.map(f => [f.path, text(f), f.mode]), [
+    ['a.json', '{"a":[1]}', 'replace'],
+    ['minecraft/tags/item/planks.json', '{"values":["a","b"]}', 'replace'],
+  ])
+})
+
+test('shorter ways to say it, and mistakes told in words', async () => {
+  const { plugin, asked, take } = await run(
+    `import { server } from 'flint-plugin'
+    export default { onJoin: player => { did(player, server) }, enable() {} }`,
+    { getBlock: 'minecraft:stone' },
+  )
+  plugin.enable()
+  take()
+  const errors = []
+  const say = (what, f) => {
+    globalThis.did = (player, server) => f(server, player)
+    plugin.events.onJoin(player)
+    const calls = take()
+    errors.push(...calls.filter(c => c[0] === 'log').map(c => c[2].split('\n')[0]))
+    return calls.filter(c => c[0] !== 'log')
+  }
+  assert.deepEqual(say('a player is a number', (s, p) => s.sendMessage(p, 5)), [['sendMessage', 7, '5']])
+  assert.deepEqual(say('a place is in a block', (s, p) => s.getBlock(p.location)), [['getBlock', { dimension: { tag: 'nether' }, x: 1, y: 64, z: -1 }]])
+  assert.deepEqual(say('one of an item', (s, p) => s.giveItem(p, 'minecraft:stone'))[0][2].count, 1)
+  assert.deepEqual(say('the end of a call', (s, p) => s.raycast(p.location, { x: 0, y: 1, z: 0 }, 5, ['blocks']))[0].slice(4), [{ blocks: true, fluids: false, entities: false }, undefined])
+  assert.deepEqual(say('whole numbers of any size', s => s.changedChunks('overworld', 3)), [['changedChunks', { tag: 'overworld' }, 3n]])
+  assert.deepEqual(errors, [])
+  say('', s => s.sendMessage(7))
+  say('', s => s.getBlock({ x: 1, y: 2 }))
+  say('', (s, p) => s.giveItem(p, { id: 'a', cout: 1 }))
+  say('', s => s.setWeather('sunny'))
+  say('', s => s.log('info', 'a', 'b'))
+  say('', s => s.schedule(-1, 0))
+  assert.deepEqual(errors, [
+    'onJoin failed: TypeError: sendMessage: message is missing: a text belongs there',
+    'onJoin failed: TypeError: getBlock: pos.z is missing: a whole number from -2147483648 to 2147483647 belongs there',
+    'onJoin failed: TypeError: giveItem: item has "cout", which means nothing there: it can have id, count, name, lore, enchantments, damage, components',
+    'onJoin failed: TypeError: setWeather: weather is "sunny", not one of clear, rain, thunder',
+    'onJoin failed: TypeError: log takes 2 values (level, message), not 3',
+    'onJoin failed: TypeError: schedule: delay is -1, not a whole number from 0 to 4294967295',
+  ])
+  assert.equal(asked.length, 0)
+  delete globalThis.did
+})
+
+test('answers to events', async () => {
+  const { plugin, take } = await run(`export default {
+    onJoin() {},
+    onBlockBreak: () => false,
+    onBlockPlace: () => { throw new Error('oh') },
+    onChat: (p, text) => ({ rewrite: text + '!' }),
+    onQuit: () => 'nonsense',
+    async onDeath() { return false },
+  }`)
+  const { events } = plugin
+  plugin.enable()
+  take()
+  assert.equal(events.onJoin(player), 'allow')
+  assert.equal(events.onBlockBreak(player), 'cancel')
+  assert.equal(events.onBlockPlace(player), 'allow', 'a mistake stops nothing')
+  assert.match(take()[0][2], /^onBlockPlace failed: Error: oh/)
+  assert.deepEqual(events.onChat(player, 'a'), { tag: 'rewrite', val: 'a!' })
+  assert.equal(events.onQuit(player), 'allow')
+  assert.match(take()[0][2], /what onQuit returns is "nonsense", not one of/)
+  assert.equal(events.onDeath(player, ''), 'allow', 'nobody waits for a promise')
+  assert.equal(events.onSleep(player), 'unhandled', 'so that it is sent no more')
+  assert.deepEqual([events.onLogin('a'), events.onComplete()], [{ tag: 'unhandled' }, undefined])
+  await assert.rejects(run('export default { onjoin() {}, onJion() {} }'), /there is no event `onJion`/)
+})
+
+test('waiting for ticks, forms and the web', async () => {
+  let form = 0
+  const { plugin, take } = await run(
+    `import { after, ask, cancel, every, server, sleep } from 'flint-plugin'
+    export default {
+      async enable() {
+        console.log('a')
+        await sleep(20)
+        console.log('b')
+        const task = every(5, () => { console.log('again'); cancel(task) })
+      },
+      async onJoin(player) {
+        console.log('form', await ask(player, { input: { title: 'T', fields: [{ text: { label: 'L' } }, { toggle: { label: 'S' } }] } }))
+      },
+      async onRespawn() {
+        const all = await Promise.allSettled([fetch('https://a/'), fetch('https://b/', { method: 'post', body: { x: 1 } }).then(r => r.json())])
+        console.log(all.map(one => one.value?.status ?? one.value ?? one.reason.message))
+      },
+      onWake() { Promise.reject(new Error('nobody listens')) },
+    }`,
+    { showForm: () => ++form, httpSend: ({ url }) => (url === 'https://a/' ? 1 : 2) },
+  )
+  const { events } = plugin
+  const logged = () => take().filter(c => c[0] === 'log').map(c => c[2])
+  plugin.enable()
+  assert.deepEqual(logged(), ['a'])
+  assert.equal(events.onTimer(1), 'allow')
+  assert.deepEqual(logged(), ['b'])
+  events.onTimer(2)
+  assert.deepEqual(take().map(c => c.slice(0, 3)), [['log', 'info', 'again'], ['cancelTask', 2]])
+  events.onTimer(2)
+  assert.deepEqual(logged(), [])
+
+  events.onJoin(player)
+  assert.deepEqual(take()[0][2].val.fields[0], { tag: 'text', val: { label: 'L', placeholder: '', initial: '', maxLength: 64 } })
+  events.onFormResponse(player, 1, { tag: 'values', val: [{ tag: 'text', val: 'x' }, { tag: 'toggle', val: true }] })
+  assert.deepEqual(logged(), ['form ["x",true]'])
+  events.onJoin(player)
+  events.onQuit(player)
+  assert.deepEqual(logged(), ['form undefined'], 'whoever leaves answers nothing')
+
+  events.onRespawn(player)
+  const sent = take().filter(c => c[0] === 'httpSend').map(c => c[1])
+  assert.deepEqual([sent[1].method, sent[0].headers, Buffer.from(sent[1].body).toString()], ['POST', [], '{"x":1}'])
+  events.onHttpResponse(2, { tag: 'ok', val: { status: 200, headers: [['A', 'b']], body: new TextEncoder().encode('{"y":"é"}') } })
+  assert.deepEqual(logged(), [])
+  events.onHttpResponse(1, { tag: 'err', val: 'no such host' })
+  assert.deepEqual(logged(), ['["https://a/: no such host",{"y":"é"}]'])
+  events.onWake(player)
+  assert.match(logged()[0], /^onWake failed: Error: nobody listens/)
+})
+
+test('commands of the plugin object', async () => {
+  const { plugin, take } = await run(`export default {
+    commands: {
+      home: { opLevel: 2, run: ({ player, args, reply }) => { if (!args.length) return false; reply(player ? player.name : 'console') }, complete: () => ['set', 'Go', 'delete'] },
+      later: async ({ reply }) => { await null; reply('now') },
+    },
+  }`)
+  plugin.enable()
+  assert.deepEqual(take(), [
+    ['registerCommand', { name: 'home', description: '', usage: '/home', aliases: [], opLevel: 2, permission: undefined }],
+    ['registerCommand', { name: 'later', description: '', usage: '/later', aliases: [], opLevel: 0, permission: undefined }],
+  ])
+  const { events } = plugin
+  const steve = { tag: 'player', val: player }
+  assert.equal(events.onCommand(steve, 'home', []), 'cancel')
+  assert.equal(events.onCommand({ tag: 'console' }, 'home', ['x']), 'allow')
+  assert.equal(events.onCommand(steve, 'later', []), 'allow')
+  assert.deepEqual(take(), [['reply', 'console'], ['reply', 'now']])
+  assert.deepEqual(events.onComplete(steve, 'home', ['g']), ['Go'])
+  assert.equal(events.onComplete(steve, 'later', ['g']), undefined)
+})
+
+test('a plugin becomes a component, and its mistakes name its own lines', { timeout: 120_000 }, async () => {
+  const { wasm, id, version } = await build(join(root, 'examples', 'fortune'))
+  assert.deepEqual([...wasm.subarray(0, 8)], [0, 0x61, 0x73, 0x6d, 0x0d, 0, 1, 0], 'a WebAssembly component')
+  assert.deepEqual([id, `flint:plugin@${version}`], ['fortune', /package (flint:plugin@[\d.]+);/.exec(readFileSync(join(root, '..', 'wit', 'flint.wit'), 'utf8'))[1]])
+  await assert.rejects(build(join(root, 'test', 'broken.js')), error => {
+    assert.match(error.message, /^content\.items\[0\]\.texture is missing: a file, as bytes or text belongs there/)
+    return true
+  })
+  await assert.rejects(build(join(root, 'test', 'throws.js')), error => /^no luck\n.*\(throws\.js:3\)/.test(error.message))
+})

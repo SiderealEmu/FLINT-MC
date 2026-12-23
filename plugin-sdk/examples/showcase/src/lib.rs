@@ -9,6 +9,7 @@
 //! - Chat: "darn" is softened, and messages starting with `!` are kept private.
 //! - Gold blocks cannot be broken and TNT cannot be placed.
 //! - Fall damage is switched off.
+//! - Glass drops itself, iron ore ingots, mobs with a name their name tag, and birches do not grow.
 //! - Answers another plugin's `showcase:ping` message with a pong, and tells one that asks how
 //!   many `joins` there were. `/ask <plugin>[,<plugin>...] <question> [details]` (operators) asks
 //!   some itself.
@@ -199,6 +200,42 @@ impl Plugin for Showcase {
     /// Fish bite twice as fast.
     fn on_fish_wait(&mut self, _player: Player, _at: Location, ticks: u32) -> FishWaitOutcome {
         FishWaitOutcome::Change(ticks / 2)
+    }
+
+    /// Glass drops itself when a player breaks it, and iron ore ingots, with a point of experience
+    /// for each. Cobwebs leave nothing.
+    fn on_block_drops(&mut self, player: Option<Player>, _pos: BlockPos, block: String, mut drops: Drops) -> DropsOutcome {
+        match block.as_str() {
+            "minecraft:glass" if player.is_some() => drops.items = vec![ItemStack::new("minecraft:glass", 1)],
+            "minecraft:iron_ore" => {
+                for item in drops.items.iter_mut().filter(|i| i.id == "minecraft:raw_iron") {
+                    item.id = "minecraft:iron_ingot".into();
+                    drops.experience += item.count as u32;
+                }
+            }
+            "minecraft:cobweb" => return DropsOutcome::Cancel,
+            _ => return DropsOutcome::Allow,
+        }
+        DropsOutcome::Change(drops)
+    }
+
+    /// A mob with a name leaves its name tag, and nothing else.
+    fn on_entity_drops(&mut self, entity: Entity, _killer: Option<i32>, _drops: Drops) -> DropsOutcome {
+        match entity.name {
+            Some(name) => DropsOutcome::Change(Drops { items: vec![ItemStack::new("minecraft:name_tag", 1).named(&name)], experience: 0 }),
+            None => DropsOutcome::Allow,
+        }
+    }
+
+    /// No birches: somebody here is allergic to them.
+    fn on_tree_grow(&mut self, player: Option<Player>, _pos: BlockPos, block: String, blocks: Vec<BlockPos>) -> Outcome {
+        if !block.starts_with("minecraft:birch_sapling") {
+            return Outcome::Allow;
+        }
+        if let Some(p) = player {
+            p.send_action_bar(&format!("{}Atchoo! That would have been {} blocks of birch", color::YELLOW, blocks.len()));
+        }
+        Outcome::Cancel
     }
 
     fn on_death(&mut self, player: Player, message: String) -> Outcome {

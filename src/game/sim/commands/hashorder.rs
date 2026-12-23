@@ -112,7 +112,7 @@ impl<const PCT: u32> OpenHashOrder<PCT> {
 }
 
 /// Java's `String.hashCode`.
-fn java_hash(s: &str) -> i32 {
+pub(super) fn java_hash(s: &str) -> i32 {
     s.encode_utf16().fold(0i32, |h, c| h.wrapping_mul(31).wrapping_add(c as i32))
 }
 

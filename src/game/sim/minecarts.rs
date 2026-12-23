@@ -271,9 +271,7 @@ impl Sim {
                 rot,
                 eyes: false,
                 silent: false,
-                stores: Vec::new(),
-                forked: false,
-                returning: false,
+                told: Default::default(),
                 dim: self.dim(),
             };
             let name = self.display_name(id);

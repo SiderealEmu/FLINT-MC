@@ -29,11 +29,12 @@ fn place_bed(t: &mut Sim, head: [i32; 3]) {
     place(t, head, st("red_bed", &[("part", "head"), ("facing", "south")]));
 }
 
-/// Tick until the column's points of interest are in.
+/// Tick until the points of interest of the test's chunks are in. (All of them: with a slow
+/// disk, a bed in the next chunk was not known yet.)
 pub(super) fn wait_for_poi(t: &mut Sim) {
-    for _ in 0..400 {
+    for _ in 0..2000 {
         run(t, 1);
-        if t.mobs.poi.is_loaded(0, 0) {
+        if (-2..=2).all(|cx| (-2..=2).all(|cz| t.mobs.poi.is_loaded(cx, cz))) {
             return;
         }
         std::thread::sleep(std::time::Duration::from_millis(5));

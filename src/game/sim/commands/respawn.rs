@@ -53,6 +53,19 @@ impl Sim {
             2 => return self.fixup_spawn_height(spawn),
             _ => {}
         }
+        self.spawn_columns(spawn).find_map(|(x, z)| self.world.respawn_pos_at(x, z).map(|(x, y, z)| [x, y, z]).filter(|&p| self.spawn_spot_free(p))).unwrap_or_else(|| self.fixup_spawn_height(spawn))
+    }
+
+    /// The column `find_spawn` looks at first.
+    pub(in crate::game::sim) fn first_spawn_column(&self, spawn: P) -> (i32, i32) {
+        match self.s.gamemode {
+            2 | 3 => (spawn[0], spawn[2]),
+            _ => self.spawn_columns(spawn).next().unwrap_or((spawn[0], spawn[2])),
+        }
+    }
+
+    /// The columns of the square around a spawn block, in the order they are tried.
+    fn spawn_columns(&self, spawn: P) -> impl Iterator<Item = (i32, i32)> + use<> {
         let mut radius = self.rules.int("respawn_radius").max(0);
         let to_border = self.world.border().distance(spawn[0] as f64, spawn[2] as f64).floor().clamp(i32::MIN as f64, i32::MAX as f64) as i32;
         if to_border < radius {
@@ -65,17 +78,10 @@ impl Sim {
         let count = (side * side).min(MAX_ATTEMPTS);
         let coprime = if count <= 16 { count - 1 } else { 17 };
         let offset = self.land.dice() % count;
-        for i in 0..count {
+        (0..count).map(move |i| {
             let value = (offset + coprime * i) % count;
-            let x = spawn[0] + (value % side) as i32 - radius;
-            let z = spawn[2] + (value / side) as i32 - radius;
-            if let Some((x, y, z)) = self.world.respawn_pos_at(x, z) {
-                if self.spawn_spot_free([x, y, z]) {
-                    return [x, y, z];
-                }
-            }
-        }
-        self.fixup_spawn_height(spawn)
+            (spawn[0] + (value % side) as i32 - radius, spawn[2] + (value / side) as i32 - radius)
+        })
     }
 
     /// `PlayerSpawnFinder.fixupSpawnHeight`: up out of anything solid or wet, then down to

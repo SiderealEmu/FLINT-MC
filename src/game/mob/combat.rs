@@ -500,6 +500,7 @@ pub fn die(m: &mut Mob, cx: &mut Cx, d: Damage) {
 
 /// `dropAllDeathLoot`: loot table, equipment, experience.
 fn drop_all_loot(m: &mut Mob, cx: &mut Cx, d: &Damage) {
+    cx.push(Action::Dying { id: m.id });
     let by_player = m.last_hurt_by_player_time > 0;
     let looting = d.attacker.and_then(|a| cx.scene.get(a)).map_or(0, |e| e.looting);
     if m.b.drops_loot(m) && cx.mob_drops {

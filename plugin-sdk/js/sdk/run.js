@@ -1,0 +1,178 @@
+// The plugin as Flint sees it: what the world `plugin` in `flint.wit` asks for, around what the
+// plugin's own module exports.
+import { loggedBefore, shuffle, trace } from './globals.js'
+import * as module from 'flint:user'
+import project from 'flint:project'
+import { events as known } from 'flint:tables'
+import { convert } from './convert.js'
+import { runJobs } from './promise.js'
+import { nowRunning, server } from './server.js'
+import { dueTask } from './time.js'
+import { arrived, gone } from './waiting.js'
+import { answered } from './web.js'
+
+const plugin = module.default ?? module
+if (plugin === null || typeof plugin !== 'object') throw new TypeError('the plugin has to `export default` an object')
+
+const own = ['commands', 'content', 'disable', 'enable']
+const about = ['id', 'name', 'version', 'description', 'authors', 'needs', 'clashes', 'offers', 'asked']
+for (const name of Object.keys(plugin)) {
+  if (/^on[A-Z]/.test(name) && !(name in known)) {
+    const close = Object.keys(known).filter(event => event.toLowerCase().includes(name.slice(2, 7).toLowerCase()))
+    throw new TypeError(`there is no event \`${name}\`${close.length ? `: did you mean ${close.slice(0, 4).join(', ')}?` : ''}`)
+  }
+}
+
+// ----- who it is and what it adds: made once, when the plugin is built -----
+
+const said = Object.fromEntries(about.filter(key => plugin[key] !== undefined).map(key => [key, plugin[key]]))
+const who = { ...project, ...said }
+const self = convert('PluginInfo', { ...who, name: who.name ?? who.id }, 'the plugin')
+
+const folders = { block: 'block', item: 'item', 'entity-type': 'entity_type', fluid: 'fluid', biome: 'worldgen/biome', 'damage-type': 'damage_type' }
+function tagFile({ kind, tag, members }, i) {
+  if (!Object.hasOwn(folders, kind)) throw new TypeError(`content.tags[${i}].kind has to be one of ${Object.keys(folders).join(', ')}`)
+  const [, namespace = 'minecraft', name] = /^#?(?:([^:]*):)?(.*)$/.exec(tag)
+  return { path: `${namespace}/tags/${folders[kind]}/${name}.json`, contents: { values: members } }
+}
+function contentOf({ tags = [], worldFiles = [], ...rest }) {
+  const files = new Map()
+  for (const file of tags.map(tagFile)) {
+    const there = files.get(file.path)
+    if (there) there.contents.values.push(...file.contents.values)
+    else files.set(file.path, { ...file, contents: { values: [...file.contents.values] } })
+  }
+  return convert('Content', { ...rest, worldFiles: [...worldFiles, ...files.values()] }, 'content')
+}
+const adds = contentOf((typeof plugin.content === 'function' ? plugin.content() : plugin.content) ?? {})
+
+const commands = new Map()
+for (const [name, command] of Object.entries(plugin.commands ?? {})) {
+  const { run, complete, ...spec } = typeof command === 'function' ? { run: command } : command
+  if (typeof run !== 'function') throw new TypeError(`commands.${name} has no \`run\``)
+  commands.set(name, { run, complete, spec: convert('CommandSpec', { usage: `/${name}`, ...spec, name }, `commands.${name}`) })
+}
+
+runJobs()
+const early = loggedBefore()
+
+// ----- running -----
+
+const failed = (what, error) => server.log('error', `${what} failed: ${trace(error)}`)
+
+/** Runs a part of the plugin, and what its promises have come to. */
+function call(what, run) {
+  let result
+  try {
+    result = run()
+    if (typeof result?.then === 'function') {
+      result.then(undefined, error => failed(what, error))
+      result = undefined
+    }
+  } catch (error) {
+    failed(what, error)
+  }
+  for (const reason of runJobs()) failed(what, reason)
+  return result
+}
+
+/** What a handler returned, as the answer the event wants. Nothing: let it happen. */
+function answer(event, value) {
+  const type = known[event]
+  if (event === 'onComplete') return value === undefined || value === null ? undefined : convert(type, value, event)
+  const yes = event === 'onAsk' ? 'pass' : 'allow'
+  try {
+    return convert(type, value === undefined || value === true ? yes : value === false ? 'cancel' : value, `what ${event} returns`)
+  } catch (error) {
+    failed(event, error)
+    return convert(type, yes, event)
+  }
+}
+
+// Commands that the plugin object holds.
+function runCommand(sender, name, args) {
+  const command = commands.get(name)
+  if (!command) return undefined
+  const player = sender.tag === 'player' ? sender.val : undefined
+  let now = true
+  const reply = message => {
+    if (now) server.reply(message)
+    else if (player) server.sendMessage(player, message)
+    else server.log('info', message)
+  }
+  let done
+  try {
+    done = call(`/${name}`, () => command.run.call(plugin, { player, args, command: name, reply }))
+  } finally {
+    now = false
+  }
+  return done === false ? 'cancel' : 'allow'
+}
+function completeCommand(sender, name, args) {
+  const command = commands.get(name)
+  if (!command?.complete) return undefined
+  const player = sender.tag === 'player' ? sender.val : undefined
+  const typed = (args.at(-1) ?? '').toLowerCase()
+  const found = call(`the completion of /${name}`, () => command.complete.call(plugin, { player, args, command: name }))
+  return (found ?? []).map(String).filter(word => word.toLowerCase().startsWith(typed))
+}
+
+const values = { text: String, toggle: Boolean, dropdown: Number, slider: Number }
+const formAnswer = ({ tag, val }) => (tag === 'closed' ? undefined : tag === 'values' ? val.map(value => (value.tag in values ? value.val : undefined)) : val)
+
+// What the SDK does with an event itself. `undefined`: it is the plugin's.
+const first = {
+  onCommand: runCommand,
+  onComplete: completeCommand,
+  onTimer: task => {
+    const due = dueTask(task)
+    if (!due) return undefined
+    call('a task', due)
+    return 'allow'
+  },
+  onFormResponse: (player, form, response) => (arrived('form', form, formAnswer(response)) ? 'allow' : undefined),
+  onPlaceFound: (request, found) => (arrived('place', request, found) ? 'allow' : undefined),
+  onHttpResponse: (request, response) => (answered(request, response) ? 'allow' : undefined),
+  onQuit: player => void gone(player.id),
+}
+
+export const events = Object.fromEntries(
+  Object.keys(known).map(event => {
+    const [mine, theirs] = [first[event], plugin[event]]
+    // An event nobody here wants is one Flint need not send again.
+    if (!mine && typeof theirs !== 'function') return [event, () => (event === 'onComplete' ? undefined : convert(known[event], 'unhandled', event))]
+    return [
+      event,
+      (...args) => {
+        let result = mine?.(...args)
+        if (result === undefined && typeof theirs === 'function') result = call(event, () => theirs.apply(plugin, args))
+        else if (mine) for (const reason of runJobs()) failed(event, reason)
+        return answer(event, result)
+      },
+    ]
+  }),
+)
+
+export const info = () => self
+export const content = () => adds
+export function enable() {
+  nowRunning()
+  shuffle()
+  for (const line of early) server.log('info', line)
+  try {
+    for (const { spec } of commands.values()) server.registerCommand(spec)
+    const result = plugin.enable?.()
+    // An `enable` that waits for something goes on later: from then on its errors are logged.
+    let started = false
+    let error
+    result?.then?.(undefined, reason => (started ? failed('enable', reason) : (error = [reason])))
+    for (const reason of runJobs()) failed('enable', reason)
+    if (error) throw error[0]
+    started = true
+  } catch (error) {
+    throw trace(error)
+  }
+}
+export function disable() {
+  call('disable', () => plugin.disable?.())
+}

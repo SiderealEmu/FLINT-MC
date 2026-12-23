@@ -453,7 +453,7 @@ impl Sim {
         // `getRarity`: the component or the item's own, one step up when enchanted.
         let mut rarity = match comps.and_then(|c| c.get("minecraft:rarity")) {
             Some(crate::nbt::Tag::String(r)) => ["common", "uncommon", "rare", "epic"].iter().position(|x| x == r).unwrap_or(0) as u8,
-            _ => default_rarity(crate::data::items::item(stack.id).name),
+            _ => crate::plugin::traits::rarity(stack).unwrap_or_else(|| default_rarity(crate::data::items::item(stack.id).name)),
         };
         let enchanted = match comps.and_then(|c| c.get("minecraft:enchantments")) {
             Some(crate::nbt::Tag::Compound(e)) => !e.compound("levels").unwrap_or(e).0.is_empty(),

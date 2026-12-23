@@ -29,10 +29,22 @@ pub struct Stage {
     pub message: Option<(u32, usize)>,
     /// What it is to the runner of commands, when another stage follows.
     pub step: Step,
+    /// `function`, `return` or `debug function`: what queues commands or ends a function.
+    pub custom: Option<Custom>,
     /// One of vanilla's fork nodes (as, at, positioned as, rotated as, facing entity, on, and
     /// conditions before the end): from there on, a failing branch is silent, even when only
     /// one source is left.
     pub fork: bool,
+}
+
+/// A command that the runner of commands does itself (`CustomCommandExecutor`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Custom {
+    Function,
+    /// `return <value>`, or `return fail`.
+    Return(Option<i32>),
+    /// `debug function`.
+    Debug,
 }
 
 /// What a stage before the last is to the runner of commands.
@@ -63,6 +75,15 @@ impl Stage {
             "execute" => Step::Modifier,
             "return" => Step::Return,
             _ => Step::Pass,
+        };
+        self.custom = match self.command() {
+            "function" => Some(Custom::Function),
+            "return" => Some(Custom::Return(match self.arg("value") {
+                Some(Arg::Int(n)) => Some(*n),
+                _ => None,
+            })),
+            "debug" if self.has("function") => Some(Custom::Debug),
+            _ => None,
         };
         if self.step != Step::Modifier {
             return;

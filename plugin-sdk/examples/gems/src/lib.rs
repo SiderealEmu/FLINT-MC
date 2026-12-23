@@ -508,7 +508,9 @@ impl Plugin for Gems {
             .item(
                 CustomItem::new("ruby_pickaxe", "Ruby Pickaxe", include_bytes!("../assets/ruby_pickaxe.png"))
                     .tool(ToolSpec::new(ToolKind::Pickaxe, ToolTier::Iron).durability(800))
-                    .repaired_by(&[RUBY]),
+                    .repaired_by(&[RUBY])
+                    // (It splits ore in a crafting grid, which wears it as eight blocks would.)
+                    .leaves(Leftover::Worn(8)),
             )
             .item(
                 CustomItem::new("ruby_axe", "Ruby Axe", include_bytes!("../assets/ruby_axe.png"))
@@ -533,11 +535,16 @@ impl Plugin for Gems {
                     .repaired_by(&[RUBY]),
             )
             // A crown with a picture of its own when worn. It is open at the top, so a
-            // zombie that wears it still burns in the sun.
+            // zombie that wears it still burns in the sun. Its tooltip says so, under a name
+            // in pink, and lava does not take it.
             .item(
-                CustomItem::new("ruby_crown", "Ruby Crown", include_bytes!("../assets/ruby_crown.png")).armour(
-                    ArmourSpec::new(ArmourPiece::Helmet, ArmourLook::Gold).protection(1).worn(include_bytes!("../assets/ruby_crown_worn.png")).no_shade(),
-                ),
+                CustomItem::new("ruby_crown", "Ruby Crown", include_bytes!("../assets/ruby_crown.png"))
+                    .armour(
+                        ArmourSpec::new(ArmourPiece::Helmet, ArmourLook::Gold).protection(1).worn(include_bytes!("../assets/ruby_crown_worn.png")).no_shade(),
+                    )
+                    .description("Fit for a king of the hill.\n§cOpen at the top: no shade.")
+                    .rarity(Rarity::Epic)
+                    .fireproof(),
             )
             .item(
                 CustomItem::new("candied_ruby", "Candied Ruby", include_bytes!("../assets/candied_ruby.png"))
@@ -562,7 +569,8 @@ impl Plugin for Gems {
             .item(
                 CustomItem::new("ruby_tonic", "Ruby Tonic", include_bytes!("../assets/ruby_tonic.png"))
                     .max_stack(1)
-                    .food(FoodSpec::new(0, 0.0).drink().always_edible().effect(Effect::new("minecraft:haste", 60, 1), 1.0)),
+                    .food(FoodSpec::new(0, 0.0).drink().always_edible().effect(Effect::new("minecraft:haste", 60, 1), 1.0))
+                    .leaves_eaten("minecraft:glass_bottle"),
             )
             // Like vanilla's ores: hardness 3, an iron pickaxe or better, and it drops
             // its gems rather than itself.
@@ -753,7 +761,8 @@ impl Plugin for Gems {
                     .top(include_bytes!("../assets/ruby_log_top.png"))
                     .bottom(include_bytes!("../assets/ruby_log_top.png"))
                     .turns(BlockTurn::Axis)
-                    .material(BlockMaterial::Wood),
+                    .material(BlockMaterial::Wood)
+                    .item_traits(ItemTraits::new().burns(300)),
             )
             // (`logs_that_burn` is in `logs`: the item makes campfires, smokers and charcoal too.)
             .tag(TagKind::Block, "minecraft:logs_that_burn", &["gems:ruby_log"])
@@ -761,11 +770,13 @@ impl Plugin for Gems {
             .block(
                 CustomBlock::leaves("ruby_leaves", "Ruby Leaves", include_bytes!("../assets/ruby_leaves.png"))
                     .may_drop("gems:ruby_sapling", 0.05)
-                    .may_drop(RUBY, 0.01),
+                    .may_drop(RUBY, 0.01)
+                    .item_traits(ItemTraits::new().composts(0.3)),
             )
             .block(
                 CustomBlock::sapling("ruby_sapling", "Ruby Sapling", include_bytes!("../assets/ruby_sapling.png"), Tree::feature("gems:ruby_tree"))
-                    .big_tree(Tree::feature("gems:big_ruby_tree"), 1),
+                    .big_tree(Tree::feature("gems:big_ruby_tree"), 1)
+                    .item_traits(ItemTraits::new().burns(100).composts(0.3)),
             )
             .world_file("gems/worldgen/feature/ruby_tree.json", include_str!("../assets/ruby_tree.json"))
             .world_file("gems/worldgen/feature/big_ruby_tree.json", include_str!("../assets/big_ruby_tree.json"))
@@ -890,6 +901,8 @@ impl Plugin for Gems {
                     .makes(CRUSHER, 1),
             )
             .recipe(CustomRecipe::shapeless("ruby", &[RUBY_BLOCK]).makes(RUBY, 9))
+            // Ore split by hand gives more than a furnace does, and the pickaxe stays.
+            .recipe(CustomRecipe::shapeless("ruby_split", &[RUBY_PICKAXE, RUBY_ORE]).makes(RUBY, 2))
             .recipe(
                 CustomRecipe::cooking("ruby_from_ore", RUBY_ORE)
                     .stations(&[CookingStation::Furnace, CookingStation::BlastFurnace])

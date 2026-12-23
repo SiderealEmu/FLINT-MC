@@ -606,15 +606,20 @@ fn baby_piglins_ride_baby_hoglins_one_on_top_of_the_other() {
     }
     let mut stacked = false;
     // Each ride lasts 10 to 30 seconds, so the two rides can miss each other a few times.
+    let mut rode = [0; 2];
     for _ in 0..12_000 {
         run(&mut t, 1);
+        for (n, id) in rode.iter_mut().zip([a, b]) {
+            *n += t.mobs.list[&id].vehicle.is_some() as u32;
+        }
         if t.mobs.list[&a].vehicle.is_some() && t.mobs.list[&b].vehicle.is_some() {
             stacked = true;
             break;
         }
     }
     let (va, vb) = (t.mobs.list[&a].vehicle, t.mobs.list[&b].vehicle);
-    assert!(stacked, "both babies got on: {va:?} {vb:?}");
+    let where_now = [h, a, b].map(|id| (t.mobs.list[&id].pos, t.mobs.list[&id].ai.mind.activity()));
+    assert!(stacked, "both babies got on: {va:?} {vb:?}, {rode:?} ticks of riding, {where_now:?}");
     assert!((va == Some(h) && vb == Some(a)) || (vb == Some(h) && va == Some(b)), "one on the hoglin, one on the other: {va:?} {vb:?}");
     assert!([a, b].iter().all(|id| t.mobs.list[id].ai.mind.is_active(Activity::Ride)));
     // The ride lasts ten to thirty seconds.
