@@ -149,11 +149,11 @@ impl Sim {
     /// vanilla's insertion-ordered entity lookup). `every_dim`: players of every dimension,
     /// not just the active one (selectors without a position, like vanilla's).
     pub(in crate::game::sim) fn all_ents(&self, every_dim: bool) -> Vec<Ent> {
-        let mut ids: Vec<i32> = if every_dim { self.players.all_ids().copied().collect() } else { self.players.keys().copied().collect() };
-        ids.extend(self.entities.keys().copied());
-        ids.extend(self.mobs.list.iter().filter(|(_, m)| !m.removed).map(|(id, _)| *id));
+        let mut ids: Vec<((i32, u32), i32)> = if every_dim { self.players.all().map(|p| (p.online_place(), p.snap.id)).collect() } else { self.players.values().map(|p| (p.level_place(), p.snap.id)).collect() };
+        ids.extend(self.entities.keys().map(|&id| ((id, 0), id)));
+        ids.extend(self.mobs.list.iter().filter(|(_, m)| !m.removed).map(|(&id, _)| ((id, 0), id)));
         ids.sort_unstable();
-        ids.into_iter().filter_map(|id| self.ent(id)).collect()
+        ids.into_iter().filter_map(|(_, id)| self.ent(id)).collect()
     }
 
     pub(in crate::game::sim) fn is_player(&self, id: i32) -> bool {
@@ -345,7 +345,7 @@ impl Sim {
         let mut found = Vec::new();
         // Vanilla `isWorldLimited`: a position, box or distance keeps the selector to the
         // source's dimension; otherwise players come from every dimension.
-        self.find_here(&look, !world_limited(sel), &mut found);
+        self.find_here(&look, !sel.include_entities && !world_limited(sel), &mut found);
         Ok(look.pick(found))
     }
 
@@ -394,7 +394,7 @@ impl Sim {
     /// in the order they joined (ids are handed out in order).
     fn find_here(&self, look: &Look, every_dim: bool, found: &mut Vec<Hit>) {
         if let Target::Uuid(u) = look.sel.target {
-            let player = if every_dim { self.players.all().find(|p| p.snap.uuid == u) } else { self.players.values().find(|p| p.snap.uuid == u) };
+            let player = if every_dim { self.players.all().find(|p| p.snap.uuid == u) } else { self.players.values().find(|p| p.snap.uuid == u && !p.body_gone()) };
             let id = player.map(|p| p.snap.id).or_else(|| if look.lights { self.entities.by_uuid(u).or_else(|| self.mobs.list.by_uuid(u)) } else { None });
             found.extend(id.map(|id| Hit { id, dist: 0.0 }));
             return;
@@ -405,10 +405,11 @@ impl Sim {
         } else if every_dim {
             self.players.all().map(Seen::Player).collect()
         } else {
-            self.players.values().map(Seen::Player).collect()
+            // (Who has been dead for a second and not come back is online, but in no level.)
+            self.players.values().filter(|p| !p.body_gone()).map(Seen::Player).collect()
         };
         players.retain(|e| self.matches(look, *e));
-        players.sort_unstable_by_key(|e| e.id());
+        players.sort_unstable_by_key(|e| if let Seen::Player(p) = e && every_dim { p.online_place() } else { e.place() });
         if !look.lights && matches!(look.mobs, Kinds::None) {
             let room = look.limit - found.len();
             return found.extend(players.into_iter().take(room).map(hit));
@@ -422,12 +423,12 @@ impl Sim {
         let mut few = players;
         if look.lights {
             few.extend(self.entities.values().map(Seen::Light).filter(|e| self.matches(look, *e)));
-            few.sort_unstable_by_key(|e| e.id());
+            few.sort_unstable_by_key(|e| e.place());
         }
         let mut few = few.into_iter().peekable();
         let mut mob = |m: &Mob| {
             while found.len() < look.limit
-                && let Some(e) = few.next_if(|e| e.id() < m.id)
+                && let Some(e) = few.next_if(|e| e.place() < (m.id, 0))
             {
                 found.push(hit(e));
             }
@@ -472,7 +473,7 @@ impl Sim {
     /// players, in the order vanilla finds them.
     pub(in crate::game::sim) fn ents_near(&self, area: &Aabb, players: bool) -> Vec<i32> {
         let mut here: Vec<Seen> = if players { self.players.values().filter(|p| p.bb().intersects(area)).map(Seen::Player).collect() } else { Vec::new() };
-        here.sort_unstable_by_key(|e| e.id());
+        here.sort_unstable_by_key(|e| e.place());
         self.seen_near(area, here, true, true).iter().map(|e| e.id()).collect()
     }
 
@@ -674,6 +675,10 @@ enum Seen<'a> {
 }
 
 impl Seen<'_> {
+    /// Its place among the entities of its level.
+    fn place(&self) -> (i32, u32) {
+        if let Seen::Player(p) = self { p.level_place() } else { (self.id(), 0) }
+    }
     fn id(&self) -> i32 {
         match self {
             Seen::Player(p) => p.snap.id,

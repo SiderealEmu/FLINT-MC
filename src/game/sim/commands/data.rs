@@ -656,11 +656,12 @@ pub(in crate::game::sim) fn merge(into: &mut Compound, from: &Compound) {
     }
 }
 
-/// A tag as `data modify ... string` reads it: a string's value, else its SNBT.
-fn as_text(t: &Tag) -> String {
+/// A tag as `data modify ... string` reads it: a string's value, a number's SNBT.
+fn as_text(t: &Tag) -> CResult<String> {
     match t {
-        Tag::String(s) => s.clone(),
-        _ => crate::command::snbt::to_snbt(t),
+        Tag::String(s) => Ok(s.clone()),
+        _ if numeric(t).is_some() => Ok(crate::command::snbt::to_snbt(t)),
+        _ => Err(CmdError::tr("commands.data.modify.expected_value", vec![Text::plain(crate::command::snbt::to_snbt(t))])),
     }
 }
 
@@ -862,6 +863,11 @@ impl Storage {
         self.spaces.get(ns).and_then(|m| m.get(path)).cloned().unwrap_or_default()
     }
 
+    pub fn has(&self, id: &str) -> bool {
+        let (ns, path) = split_id(id);
+        self.spaces.get(ns).is_some_and(|m| m.contains_key(path))
+    }
+
     pub fn set(&mut self, id: &str, c: Compound) {
         let (ns, path) = split_id(id);
         let m = self.spaces.entry(ns.to_string()).or_default();
@@ -987,6 +993,7 @@ impl Sim {
             "test_block" => &[("powered", || Tag::Byte(0)), ("message", || Tag::String(String::new()))],
             "test_instance_block" => &[("data", unloaded)],
             "shelf" => &[("align_items_to_bottom", || Tag::Byte(0))],
+            "sign" | "hanging_sign" => &[("front_text", crate::game::container::blank_side), ("back_text", crate::game::container::blank_side), ("is_waxed", || Tag::Byte(0))],
             "beacon" => &[("Levels", || Tag::Int(0))],
             "beehive" => &[("bees", empty)],
             "potent_sulfur" => &[("countdown", || Tag::Int(-1))],
@@ -1148,12 +1155,24 @@ impl Sim {
     /// Set a path in a target (`execute store`): the number of tags changed.
     pub(in crate::game::sim) fn data_set_path(&mut self, target: &DataTarget, path: &NbtPath, value: Tag) -> CResult<i32> {
         let mut root = Tag::Compound(self.data_get_root(target)?);
-        let n = path_set(path, &mut root, value)?;
-        if n > 0 {
-            let Tag::Compound(c) = root else { unreachable!() };
+        let n = path_set(path, &mut root, value);
+        let Tag::Compound(c) = root else { unreachable!() };
+        if matches!(n, Ok(n) if n > 0) {
             self.data_put_root(target, c)?;
+        } else {
+            self.data_left(target, c);
         }
-        Ok(n)
+        n
+    }
+
+    /// What a change that came to nothing leaves behind: a storage that was there is changed
+    /// as the path is followed, a block or an entity only at the end.
+    fn data_left(&mut self, target: &DataTarget, c: Compound) {
+        if let DataTarget::Storage(id) = target
+            && self.cmd.storage.has(id)
+        {
+            self.cmd.storage.set(id, c);
+        }
     }
 
     fn data_modified(&mut self, target: &DataTarget) -> Text {
@@ -1185,6 +1204,9 @@ impl Sim {
     pub(super) fn cmd_data(&mut self, a: &Args, src: &Source) -> CResult<i32> {
         let p = a.path();
         let op = p.get(1).copied().unwrap_or("");
+        if op == "modify" {
+            return self.data_modify(a, &p, src);
+        }
         let kind = p.get(2).copied().unwrap_or("storage");
         let target = self.data_target(a, kind, "target", src)?;
         let data = self.data_get_root(&target)?;
@@ -1245,12 +1267,12 @@ impl Sim {
                 self.ok(src, msg, true);
                 Ok(n)
             }
-            "modify" => self.data_modify(a, &p, target, data, src),
             _ => Err(CmdError::key("command.unknown.argument")),
         }
     }
 
-    fn data_modify(&mut self, a: &Args, p: &[&str], target: DataTarget, data: Compound, src: &Source) -> CResult<i32> {
+    /// (What is written is worked out before the place it goes to is looked at.)
+    fn data_modify(&mut self, a: &Args, p: &[&str], src: &Source) -> CResult<i32> {
         let Some(Arg::Path(tpath)) = a.get("targetPath") else { return Err(CmdError::key("command.unknown.argument")) };
         // data modify <kind> <target> <targetPath> <op> [index] <from|string|value|compute> ...
         let op = p.get(5).copied().unwrap_or("");
@@ -1274,7 +1296,7 @@ impl Sim {
                     let end = a.int("end");
                     let mut out = Vec::with_capacity(tags.len());
                     for tag in &tags {
-                        let s = as_text(tag);
+                        let s = as_text(tag)?;
                         let s = match start {
                             Some(st) => substring(&s, st, end)?,
                             None => s,
@@ -1286,47 +1308,59 @@ impl Sim {
                     tags
                 }
             }
-            _ => return Err(CmdError::new(Text::plain("/data modify ... compute is not available on Flint yet"))),
+            _ => vec![self.computed(a, &p[src_at..], src)?],
         };
-        let mut root = Tag::Compound(data);
-        let n = match op {
-            "set" => {
-                let Some(last) = source.last() else { return Err(CmdError::key("commands.data.merge.failed")) };
-                path_set(tpath, &mut root, last.clone())?
-            }
-            "merge" => {
-                let mut combined = Compound::new();
-                for s in &source {
-                    if too_deep(s, 0) {
-                        return Err(CmdError::key("arguments.nbtpath.too_deep"));
-                    }
-                    let Tag::Compound(c) = s else {
-                        return Err(CmdError::tr("commands.data.modify.expected_object", vec![t(crate::command::snbt::to_snbt(s))]));
-                    };
-                    merge(&mut combined, c);
-                }
-                path_each(tpath, &mut root, Tag::Compound(Compound::new()), &mut |target| {
-                    let Tag::Compound(c) = target else {
-                        return Err(CmdError::tr("commands.data.modify.expected_object", vec![t(crate::command::snbt::to_snbt(target))]));
-                    };
-                    let before = c.clone();
-                    merge(c, &combined);
-                    Ok((*c != before) as i32)
-                })?
-            }
-            "insert" => path_insert(tpath, &mut root, a.int("index").unwrap_or(0), &source)?,
-            "prepend" => path_insert(tpath, &mut root, 0, &source)?,
-            "append" => path_insert(tpath, &mut root, -1, &source)?,
-            _ => return Err(CmdError::key("command.unknown.argument")),
-        };
-        if n == 0 {
-            return Err(CmdError::key("commands.data.merge.failed"));
-        }
+        let target = self.data_target(a, p.get(2).copied().unwrap_or("storage"), "target", src)?;
+        let mut root = Tag::Compound(self.data_get_root(&target)?);
+        let n = data_change(a, op, tpath, &source, &mut root);
         let Tag::Compound(c) = root else { unreachable!() };
-        self.data_put_root(&target, c)?;
-        let msg = self.data_modified(&target);
-        self.ok(src, msg, true);
-        Ok(n)
+        match n {
+            Ok(n) if n > 0 => {
+                self.data_put_root(&target, c)?;
+                let msg = self.data_modified(&target);
+                self.ok(src, msg, true);
+                Ok(n)
+            }
+            _ => {
+                self.data_left(&target, c);
+                n?;
+                Err(CmdError::key("commands.data.merge.failed"))
+            }
+        }
+    }
+}
+
+/// What `data modify` does with what it was given: how much changed.
+fn data_change(a: &Args, op: &str, tpath: &NbtPath, source: &[Tag], root: &mut Tag) -> CResult<i32> {
+    match op {
+        "set" => {
+            let Some(last) = source.last() else { return Ok(0) };
+            path_set(tpath, root, last.clone())
+        }
+        "merge" => {
+            let mut combined = Compound::new();
+            for s in source {
+                if too_deep(s, 0) {
+                    return Err(CmdError::key("arguments.nbtpath.too_deep"));
+                }
+                let Tag::Compound(c) = s else {
+                    return Err(CmdError::tr("commands.data.modify.expected_object", vec![t(crate::command::snbt::to_snbt(s))]));
+                };
+                merge(&mut combined, c);
+            }
+            path_each(tpath, root, Tag::Compound(Compound::new()), &mut |target| {
+                let Tag::Compound(c) = target else {
+                    return Err(CmdError::tr("commands.data.modify.expected_object", vec![t(crate::command::snbt::to_snbt(target))]));
+                };
+                let before = c.clone();
+                merge(c, &combined);
+                Ok((*c != before) as i32)
+            })
+        }
+        "insert" => path_insert(tpath, root, a.int("index").unwrap_or(0), source),
+        "prepend" => path_insert(tpath, root, 0, source),
+        "append" => path_insert(tpath, root, -1, source),
+        _ => Err(CmdError::key("command.unknown.argument")),
     }
 }
 

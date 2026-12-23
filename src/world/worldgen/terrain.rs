@@ -500,16 +500,20 @@ impl Generator {
         ctx.beardifier = beardifier;
         // NoiseChunk: aquifer first, then the density volume and each column's top.
         let mut aquifer = Aquifer::new(rs, &mut ctx, &vol, self.picker);
-        let mut density = ctx.acquire(vol.size());
-        rs.router[router::FINAL_DENSITY].sample_volume(&mut ctx, &mut density, &vol);
+        // Everything above the ground and the water is air, whatever the noise there.
+        let ground = super::bound::layers_below_sky(&rs.router[router::FINAL_DENSITY], &mut ctx, &vol);
+        let sampled = ground.max(aquifer.air_from() - s.min_y).clamp(1, s.height);
+        let dvol = Volume::blocks(16, sampled, 16, vol.min_x, vol.min_y, vol.min_z);
+        let mut density = ctx.acquire(dvol.size());
+        rs.router[router::FINAL_DENSITY].sample_volume(&mut ctx, &mut density, &dvol);
         let sy = vol.size_y;
         let mut max_ys = [0i32; 256];
         for z in 0..16 {
             for x in 0..16 {
                 let (bx, bz) = (vol.block_x(x), vol.block_z(z));
-                let mut index = vol.index(x, sy - 1, z);
+                let mut index = dvol.index(x, sampled - 1, z);
                 let mut found = -1;
-                for y in (0..sy).rev() {
+                for y in (0..sampled).rev() {
                     let d = density[index];
                     index = index.wrapping_sub(1);
                     if aquifer.compute(&mut ctx, bx, vol.block_y(y), bz, d as f64) != AIR {
@@ -544,7 +548,7 @@ impl Generator {
                 let mut top_index = max_y;
                 let grad_x = max_y_of((x + 1).min(15), z) - max_y_of((x - 1).max(0), z);
                 let grad_z = max_y_of(x, (z + 1).min(15)) - max_y_of(x, (z - 1).max(0));
-                let mut di = vol.index(x, 0, z);
+                let mut di = dvol.index(x, 0, z);
                 for y in 0..=max_y {
                     let b = aquifer.compute(&mut ctx, bx, vol.block_y(y), bz, density[di] as f64);
                     di += 1;

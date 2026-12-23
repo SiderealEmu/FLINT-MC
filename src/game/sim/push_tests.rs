@@ -286,3 +286,28 @@ fn some_mobs_have_the_voice_of_another() {
     assert_eq!(SOUNDS[ty::CAVE_SPIDER as usize], SOUNDS[ty::SPIDER as usize]);
     assert_eq!(SOUNDS[ty::PUFFERFISH as usize][1..3], ["entity.puffer_fish.hurt", "entity.puffer_fish.death"]);
 }
+
+/// `max_entity_cramming`: a player hemmed in by too many is hurt as well, not only mobs.
+#[test]
+fn too_many_in_one_place_hurt_a_player() {
+    let (mut t, p, _rx) = standing("push_cramming", Edition::Java);
+    survival(&mut t, p);
+    t.players.get_mut(&p).unwrap().spawn_protection = 0;
+    cow_and_pig(&mut t);
+    ticks(&mut t, p, 40);
+    assert_eq!(t.players[&p].health, 20.0);
+    t.console_command("gamerule max_entity_cramming 2", false);
+    // (Once in four ticks, by chance; and the others are hurt and pushed away meanwhile.)
+    for _ in 0..400 {
+        t.players.get_mut(&p).unwrap().snap.pos = crate::game::Pos { x: 0.5, y: -60.0, z: 0.5, ..t.players[&p].snap.pos };
+        for m in t.mobs.list.values_mut() {
+            m.pos = [0.5, -60.0, 0.5];
+            m.health = 10.0;
+        }
+        ticks(&mut t, p, 1);
+        if t.players[&p].health < 20.0 {
+            break;
+        }
+    }
+    assert_eq!(t.players[&p].health, 14.0);
+}

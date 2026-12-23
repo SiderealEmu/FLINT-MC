@@ -393,12 +393,18 @@ impl Functions {
         }
     }
 
-    /// Function ids and `#tags`, for tab completion.
-    pub fn suggestions(&self) -> Vec<String> {
-        let mut v: Vec<String> = self.tags.keys().map(|t| format!("#{t}")).collect();
-        v.extend(self.fns.keys().cloned());
-        v.sort();
-        v
+    /// What `/schedule clear` can take back (it reads no `#`).
+    pub fn scheduled(&self) -> impl Iterator<Item = &String> {
+        self.events.iter().map(|e| &e.id).filter(|id| !id.starts_with('#'))
+    }
+
+    pub fn names(&self) -> impl Iterator<Item = &String> {
+        self.fns.keys()
+    }
+
+    /// The function tags, without their `#`.
+    pub fn tag_names(&self) -> impl Iterator<Item = &String> {
+        self.tags.keys()
     }
 }
 
@@ -630,11 +636,14 @@ impl Sim {
 
     /// Count one command against the chain's quota. True when the chain must stop.
     pub(in crate::game::sim) fn spend(&mut self) -> bool {
-        if self.cmd.aborted {
-            return true;
-        }
+        let stop = self.spent();
         self.cmd.quota -= 1;
-        if self.cmd.quota < 0 {
+        stop
+    }
+
+    /// Whether the chain's quota is used up: the chain stops then.
+    pub(in crate::game::sim) fn spent(&mut self) -> bool {
+        if !self.cmd.aborted && self.cmd.quota <= 0 {
             log::info!("Command execution stopped due to limit (executed {} commands)", self.rules.int("max_command_sequence_length"));
             self.cmd.aborted = true;
         }
@@ -773,16 +782,30 @@ impl Sim {
             return Err(CmdError::tr("commands.function.scheduled.no_functions", vec![t(&name)]));
         }
         let args = self.function_args(a, src)?;
-        let mut bodies = Vec::with_capacity(list.len());
-        for f in &list {
-            let body = self.instantiate(f, args.as_ref()).map_err(|e| CmdError::tr("commands.function.instantiationFailure", vec![t(&f.id), e]))?;
-            bodies.push((f.id.clone(), body));
-        }
         if list.len() == 1 {
             self.ok(src, Text::tr("commands.function.scheduled.single", vec![t(&list[0].id)]), true);
         } else {
             let names = Text::list(list.iter().map(|f| t(&f.id)).collect());
             self.ok(src, Text::tr("commands.function.scheduled.multiple", vec![names]), true);
+        }
+        let mut bodies = Vec::with_capacity(list.len());
+        for f in &list {
+            match self.instantiate(f, args.as_ref()) {
+                Ok(body) => bodies.push((f.id.clone(), body)),
+                Err(e) => {
+                    let e = CmdError::tr("commands.function.instantiationFailure", vec![t(&f.id), e]);
+                    if bodies.is_empty() {
+                        return Err(e);
+                    }
+                    // Those before it run all the same, after the complaint.
+                    self.trace_error(&e.msg);
+                    if !src.forked {
+                        self.fail(src, e.msg);
+                    }
+                    self.apply_stores(src, false, 0);
+                    break;
+                }
+            }
         }
         let fsrc = Self::function_source(src);
         let returned = |s: &mut Sim, id: &str, v: i32| {
@@ -833,7 +856,16 @@ impl Sim {
         let (_, list) = self.function_arg(a, "name")?;
         let mut bodies = Vec::with_capacity(list.len());
         for f in &list {
-            bodies.push((f.id.clone(), self.instantiate(f, None).map_err(|e| CmdError::tr("commands.execute.function.instantiationFailure", vec![t(&f.id), e]))?));
+            // (A function that wants arguments counts as one that returned nothing, and those
+            // after it are left out.)
+            match self.instantiate(f, None) {
+                Ok(body) => bodies.push((f.id.clone(), body)),
+                Err(e) => {
+                    let msg = Text::tr("commands.execute.function.instantiationFailure", vec![t(&f.id), e]);
+                    self.trace_error(&msg);
+                    break;
+                }
+            }
         }
         let fsrc = Self::function_source(src);
         let saved = self.cmd.ret.take();
@@ -845,6 +877,7 @@ impl Sim {
             }
         }
         self.cmd.ret = saved;
+        self.cmd.silent_fail = list.is_empty();
         Ok(result)
     }
 

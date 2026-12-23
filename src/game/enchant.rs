@@ -235,6 +235,9 @@ pub fn is_enchantable(s: &ItemStack) -> bool {
 
 /// `ItemStack.enchant`: add an enchantment, keeping the higher level.
 pub fn upgrade(list: &mut Vec<(u16, i32)>, id: u16, level: i32) {
+    if level <= 0 {
+        return;
+    }
     match list.iter_mut().find(|(e, _)| *e == id) {
         Some((_, l)) => *l = (*l).max(level),
         None => list.push((id, level)),

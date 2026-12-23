@@ -13,6 +13,8 @@ use std::sync::Arc;
 pub trait FieldSampler: Send + Sync {
     fn sample_volume(&self, out: &mut [f32], vol: &Volume);
     fn sample_value(&self, x: i32, y: i32, z: i32) -> f32;
+    /// It is 0 everywhere above this.
+    fn max_y(&self) -> i32;
 }
 
 #[derive(Default)]
@@ -283,14 +285,14 @@ pub enum Sampler {
 }
 
 #[inline]
-fn squeeze(v: f32) -> f32 {
+pub(super) fn squeeze(v: f32) -> f32 {
     let c = jclamp(v, -1.0, 1.0);
     c / 2.0 - c * c * c / 24.0
 }
 
 impl Gradient {
     #[inline]
-    fn compute(&self, c: i32, from_value: f32, factor: f32) -> f32 {
+    pub(super) fn compute(&self, c: i32, from_value: f32, factor: f32) -> f32 {
         match *self {
             Gradient::Clamped { from, min, max } => from_value + (c.clamp(min, max) - from) as f32 * factor,
             Gradient::Repeat { from, range } => from_value + (c - from).rem_euclid(range) as f32 * factor,

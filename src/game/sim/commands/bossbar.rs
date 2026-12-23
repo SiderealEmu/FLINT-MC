@@ -76,7 +76,19 @@ impl Bars {
             }
             b.bars.push(bar);
         }
+        b.settle();
         b
+    }
+
+    /// In the order of vanilla's `HashMap` of ids (`Identifier.hashCode`): bars are listed
+    /// and shown to players who join in it.
+    fn settle(&mut self) {
+        use crate::nbt::{java_hash_sort, java_string_hash, java_table_size};
+        let cap = java_table_size(self.bars.len());
+        java_hash_sort(&mut self.bars, cap, |b| {
+            let (space, path) = b.id.split_once(':').unwrap_or(("minecraft", &b.id));
+            java_string_hash(space).wrapping_mul(31).wrapping_add(java_string_hash(path))
+        });
     }
 
     pub fn save(&mut self) {
@@ -132,7 +144,9 @@ impl Bars {
 impl Sim {
     /// Online players a bar shows to.
     fn bar_viewers(&self, bar: &Bar) -> Vec<i32> {
-        self.players.all().filter(|p| bar.players.contains(&p.snap.uuid)).map(|p| p.snap.id).collect()
+        let mut ids: Vec<i32> = self.players.all().filter(|p| bar.players.contains(&p.snap.uuid)).map(|p| p.snap.id).collect();
+        ids.sort_unstable(); // (vanilla: a set of entities)
+        ids
     }
 
     fn bar_send(&self, bar: &Bar, op: BossOp) {
@@ -172,7 +186,7 @@ impl Sim {
         }
     }
 
-    fn bar_arg(&self, a: &Args) -> CResult<usize> {
+    pub(super) fn bar_arg(&self, a: &Args) -> CResult<usize> {
         let id = a.str("id").unwrap_or("");
         self.cmd.bars.bars.iter().position(|b| b.id == id).ok_or_else(|| CmdError::tr("commands.bossbar.unknown", vec![t(id)]))
     }
@@ -199,6 +213,7 @@ impl Sim {
                 let bar = Bar::new(&id, name);
                 let msg = Text::tr("commands.bossbar.create.success", vec![bar.display()]);
                 self.cmd.bars.bars.push(bar);
+                self.cmd.bars.settle();
                 self.cmd.bars.dirty = true;
                 self.ok(src, msg, true);
                 Ok(self.cmd.bars.bars.len() as i32)
