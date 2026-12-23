@@ -151,7 +151,9 @@ mod tests {
                             fill(seed, &mut v, n);
                             v.truncate(rng.usize(1..=n));
                             v.shrink_to_fit();
-                            if rng.bool() { kept.push((seed, v)) } else { next.send((seed, v)).unwrap() }
+                            // (A neighbour that is through takes no more.)
+                            let mine = if rng.bool() { Some((seed, v)) } else { next.send((seed, v)).err().map(|e| e.0) };
+                            kept.extend(mine);
                         }
                         kept.extend(rx.try_iter());
                         while kept.len() > 40 {

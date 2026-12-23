@@ -1320,8 +1320,8 @@ mod tests {
     #[test]
     fn tidy_drops_what_can_be_read_again() {
         let (id, own) = ("minecraft:igloo/top", "test:tidy_own");
-        let before = (*get(id)).clone();
-        store(own, before.clone());
+        let before = Template::from_nbt(&get(id).save());
+        store(own, Template::from_nbt(&before.save()));
         let here = |id: &str| matches!(cache().read().unwrap()[id], Known::Here { .. });
         tidy();
         assert!(here(id), "asked for since the last look");
