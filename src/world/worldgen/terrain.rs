@@ -500,15 +500,47 @@ impl Generator {
         if let Some(&h) = self.heights.lock().unwrap().get(&(x, z)) {
             return h;
         }
-        let (min_y, column) = self.base_column(x, z);
-        let solid = column.iter().rposition(|&b| b == SOLID).map_or(0, |i| i as i32 + 1);
-        let h = (min_y + column.len() as i32, min_y + solid);
+        let h = self.look_down(x, z);
         let mut heights = self.heights.lock().unwrap();
         if heights.len() >= KEPT {
             heights.clear();
         }
         heights.insert((x, z), h);
         h
+    }
+
+    /// `ground_heights` without looking at anything below the ground.
+    fn look_down(&self, x: i32, z: i32) -> (i32, i32) {
+        const SLAB: i32 = 32;
+        let s = &self.settings;
+        if self.flat.is_some() || s.height <= 0 {
+            return (self.first_free_height(x, z, true), self.first_free_height(x, z, false));
+        }
+        let vol = Volume::blocks(1, s.height, 1, x, s.min_y, z);
+        let mut ctx = Ctx::cached();
+        let mut aquifer = Aquifer::new(&self.rs, &mut ctx, &vol, self.picker);
+        let density = &self.rs.router[router::FINAL_DENSITY];
+        let sky = super::bound::layers_below_sky(density, &mut ctx, &vol).max(aquifer.air_from() - s.min_y).clamp(1, s.height);
+        let mut water = None;
+        let mut top = sky;
+        while top > 0 {
+            let from = (top - 1) / SLAB * SLAB;
+            let slab = Volume::blocks(1, top - from, 1, x, s.min_y + from, z);
+            let mut d = vec![0f32; slab.size()];
+            density.sample_volume(&mut ctx, &mut d, &slab);
+            for y in (0..slab.size_y).rev() {
+                let b = aquifer.compute(&mut ctx, x, slab.block_y(y), z, d[slab.index(0, y, 0)] as f64);
+                if b != AIR {
+                    let above = slab.block_y(y) + 1;
+                    let water = *water.get_or_insert(above);
+                    if b == SOLID {
+                        return (water, above);
+                    }
+                }
+            }
+            top = from;
+        }
+        (water.unwrap_or(s.min_y), s.min_y)
     }
 
     fn build_terrain(&self, p: &mut Proto, beardifier: Option<&dyn sampler::FieldSampler>) {
@@ -922,5 +954,21 @@ mod tests {
             }
         }
         bad
+    }
+
+    /// The quick look from above finds the heights the whole column has.
+    #[test]
+    fn heights_from_above() {
+        for (dim, src) in [("overworld", "overworld"), ("amplified", "overworld"), ("nether", "nether")] {
+            let g = Generator::new(dim, Source::MultiNoise(biome::preset(src).unwrap()), 12345, -64, 384).unwrap();
+            let places: Vec<(i32, i32)> = (0..150).map(|i| (i * 977 - 60_000, i * i * 13 - 90_000)).collect();
+            let t = std::time::Instant::now();
+            let whole: Vec<_> = places.iter().map(|&(x, z)| (g.first_free_height(x, z, true), g.first_free_height(x, z, false))).collect();
+            let whole_took = t.elapsed() / 2;
+            let t = std::time::Instant::now();
+            let quick: Vec<_> = places.iter().map(|&(x, z)| g.ground_heights(x, z)).collect();
+            println!("{dim}: {whole_took:?} for whole columns, {:?} from above", t.elapsed());
+            assert_eq!(whole, quick, "{dim}");
+        }
     }
 }
