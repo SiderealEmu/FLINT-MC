@@ -135,6 +135,8 @@ struct Worth {
 impl Worth {
     /// Mobs' turns shorter than this on one core are left to it.
     const LEAST_NS: u64 = 4_000_000;
+    /// Turns that take this long on one core are a good part of the 50 ms a tick has.
+    const LONG_NS: u64 = 12_000_000;
     /// Both ways take turns, so that whatever else the computer is at slows both down.
     const TRIAL: u32 = 24;
 
@@ -151,8 +153,10 @@ impl Worth {
                 let [alone, ahead] = &mut self.took;
                 self.ahead = middle(ahead) * 20 < middle(alone) * 19;
                 // (Perhaps something else kept the cores busy, players who came all at once: asked
-                // again soon, and less and less often.)
-                self.rest = if self.ahead { 0 } else { (self.rest * 2).clamp(40, 1200) };
+                // again soon, and less and less often. Where the turns take long, a wrong answer
+                // costs far more than asking does.)
+                let most = if middle(alone) * mobs as u64 > Worth::LONG_NS { 120 } else { 1200 };
+                self.rest = if self.ahead { 0 } else { (self.rest * 2).clamp(40, most) };
             }
             self.took = Default::default();
             self.trial = !self.trial;
