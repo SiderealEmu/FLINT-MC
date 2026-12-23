@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Benchmark Flint against vanilla, Paper and Pumpkin, and write the results into the docs.
 
-usage: compare.py setup  [options]   fetch every server and get its worlds and settings ready
+usage: compare.py setup  [options]   fetch every server and get its settings ready; forgets earlier
+                                     measurements
        compare.py run    [options]   measure them (what is already measured is skipped)
        compare.py report [options]   write docs/benchmarks/<date>.json, docs/benchmarks.md and
                                      the tables in README.md and docs/technical.md
@@ -233,6 +234,10 @@ def start(about, server, d):
     return run_bench.Server(about['cmd'], d, re.compile(READY[server]))
 
 def setup(work, servers, flint):
+    # What was measured before was another build.
+    for s in servers:
+        for old in glob.glob(os.path.join(work, 'results', f'*-{s}-*.json*')):
+            os.remove(old)
     about = fetch_servers(work, servers, flint)
     # Vanilla first: Pumpkin's superflat world is made from its.
     for s in sorted(about, key=lambda s: s != 'vanilla'):
