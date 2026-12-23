@@ -58,6 +58,8 @@ const SKIN_BYTES_PER_BATCH: usize = 512 * 1024;
 const EYE: f64 = 1.62001;
 /// When the animations of a fox that holds a display are played a second time.
 const REPLAY: Duration = Duration::from_millis(1000);
+/// Emotes that come faster than this are left out: everybody near is sent each.
+const EMOTE_EVERY: Duration = Duration::from_millis(500);
 /// A batch that others' compressed parts go into has its own packets as they are up to this size.
 const STORED_BELOW: usize = 100;
 
@@ -275,14 +277,19 @@ struct Conn {
     spliced: Vec<u8>,
     // player
     id: i32,
+    /// Who they are in the game, and their name there: their Java account when it is linked
+    /// (`game/links.rs`).
     uuid: Uuid,
     name: Arc<str>,
+    /// The UUID of the account they signed in with, by which their client knows itself.
+    own_id: Uuid,
     gamemode: u8,
     last_death: Option<crate::game::DeathPlace>,
     flight: crate::game::Flight,
     pos: Pos,
     radius: i32,
     sneaking: bool,
+    last_emote: Option<std::time::Instant>,
     center: Option<ChunkPos>,
     loaded: FxHashSet<ChunkPos>,
     /// The chunks of `loaded` that were sent as seen from afar (surface chunks, mostly): the
@@ -449,6 +456,8 @@ struct Conn {
     look: std::sync::Arc<crate::game::effect::Look>,
     /// What commands showed this client: scoreboards, boss bars, a pending kick.
     view: cmd::CmdView,
+    /// The language the player reads (`de_de`; None: English), known from the login on.
+    reads: Option<Arc<str>>,
     /// The world border as this client was shown it.
     border: border::View,
     /// Device-aware tuning: view distance, chunk pacing, mob update rate (conn/tune.rs).
@@ -607,12 +616,14 @@ impl Conn {
             id: 0,
             uuid: Uuid::nil(),
             name: "".into(),
+            own_id: Uuid::nil(),
             gamemode,
             last_death: None,
             flight: Default::default(),
             pos: Pos { x: 0.0, y: 0.0, z: 0.0, yaw: 0.0, pitch: 0.0, on_ground: true },
             radius,
             sneaking: false,
+            last_emote: None,
             center: None,
             loaded: Default::default(),
             far_sent: FxHashSet::default(),
@@ -699,6 +710,7 @@ impl Conn {
             stepping: false,
             punches: 0,
             view: cmd::CmdView::default(),
+            reads: None,
             border: Default::default(),
             spawn_sent: false,
             recipes_sent: 0,
@@ -739,6 +751,7 @@ impl Conn {
                         if self.want_join {
                             self.want_join = false;
                             let (tx, rx) = crate::game::post::post();
+                            self.settle_identity();
                             let skin = self.java_skin();
                             self.say_language();
                             let res = self.game.join(self.uuid, self.name.clone(), Edition::Bedrock, skin, self.profile.clone(), Some(self.link.peer().ip()), tx).await;
@@ -813,6 +826,7 @@ impl Conn {
 
     /// Chunks of this player's world finished generating: send the ones in view.
     fn chunks_ready(&mut self, got: Result<ChunkPos, tokio::sync::broadcast::error::RecvError>) {
+        let _reader = crate::text::read_by(self.reads.as_ref());
         use tokio::sync::broadcast::error::{RecvError, TryRecvError};
         let mut rescan = false;
         let mut ready = Vec::new();
@@ -1067,7 +1081,7 @@ impl Conn {
             log::info!("{} signed in with Xbox Live (XUID {})", id.name, id.xuid);
         }
         self.name = id.name.clone().into();
-        self.uuid = id.uuid;
+        (self.uuid, self.own_id) = (id.uuid, id.uuid);
         self.tune.tuner.set_device(id.device.clone());
         self.level = self.tune.tuner.profile().compression;
         match &id.skin_note {
@@ -1100,6 +1114,14 @@ impl Conn {
             self.login_success();
         }
         Ok(())
+    }
+
+    /// A player whose accounts are linked plays as their Java account: with its save and name.
+    fn settle_identity(&mut self) {
+        if let Some(java) = self.game.control.links.plays_as(self.own_id) {
+            log::info!("{} plays as {}: their accounts are linked", self.name, java.name);
+            (self.uuid, self.name) = (java.uuid, java.name);
+        }
     }
 
     /// The overworld clock's time (SyncWorldClocks, sync state).
@@ -1246,6 +1268,7 @@ impl Conn {
     // ---------- packets ----------
 
     fn packet(&mut self, id: u32, r: &mut Reader) -> io::Result<()> {
+        let _reader = crate::text::read_by(self.reads.as_ref());
         match (self.stage, id) {
             (Stage::NetworkSettings, REQUEST_NETWORK_SETTINGS) => {
                 let proto = r.i32_be().map_err(derr)?;
@@ -1492,6 +1515,18 @@ impl Conn {
                     self.game.send(ToGame::SwingFor { id: self.id, source });
                 }
             }
+            // (Whose it is stands in it too, but this client plays only this player.)
+            (Stage::Playing, EMOTE) => {
+                r.uvar64().map_err(derr)?;
+                let id = r.str(64).map_err(derr)?.to_string();
+                let ticks = r.uvar().map_err(derr)?;
+                let (_xuid, _platform) = (r.str(64).map_err(derr)?, r.str(256).map_err(derr)?);
+                let quiet = r.u8().map_err(derr)? & EMOTE_MUTE_CHAT != 0;
+                if uuid::Uuid::try_parse(&id).is_ok() && self.last_emote.is_none_or(|t| t.elapsed() >= EMOTE_EVERY) {
+                    self.last_emote = Some(std::time::Instant::now());
+                    self.game.send(ToGame::Emote { id: self.id, emote: crate::game::Emote { id: id.into(), ticks, quiet } });
+                }
+            }
             (Stage::Playing, BLOCK_ACTOR_DATA | BOOK_EDIT | LECTERN_UPDATE) => {
                 if let Err(e) = self.fx_packet(id, r) {
                     log::trace!("block interaction packet {id}: {}", e.0);
@@ -1503,6 +1538,7 @@ impl Conn {
     }
 
     fn start_game(&mut self, join: Result<crate::game::JoinInfo, Text>, rx: crate::game::EventRx) -> Result<(), String> {
+        let _reader = crate::text::read_by(self.reads.as_ref());
         let join = match join {
             Ok(j) => j,
             Err(reason) => {
@@ -1732,7 +1768,7 @@ impl Conn {
         // entry carries their skin marked not to replace the one their game has equipped.
         let me = PlayerSnapshot {
             id: self.id,
-            uuid: self.uuid,
+            uuid: self.own_id,
             name: self.name.clone(),
             edition: Edition::Bedrock,
             pos: self.pos,
@@ -1770,9 +1806,11 @@ impl Conn {
         crate::vanilla::languages::named(&self.tune.tuner.device.language)
     }
 
-    /// Tell the game which language this player speaks, before it joins.
-    fn say_language(&self) {
-        self.game.send(ToGame::Speaks { uuid: self.uuid, language: self.language() });
+    /// Tell the game which language this player speaks, before it joins, and read in it.
+    fn say_language(&mut self) {
+        let language = self.language();
+        self.reads = Some(language.as_str().into()).filter(|_| language != "en_us");
+        self.game.send(ToGame::Speaks { uuid: self.uuid, language });
     }
 
     /// The profile properties this player joins with: its skin as Java clients take it,
@@ -1874,6 +1912,7 @@ impl Conn {
         }
         let mut p = p.clone();
         if own {
+            p.uuid = self.own_id;
             p.skin = self.profile.as_ref().and_then(|p| super::skin::own_view(&p.skin)).map(Arc::from);
         } else if let Some(o) = self.others.get_mut(&p.id) {
             o.list_name = p.list_name.clone();
@@ -2549,6 +2588,21 @@ impl Conn {
         });
     }
 
+    /// Someone else's emote. (Everyone's own client plays its own.)
+    fn emote_event(&mut self, id: i32, emote: &crate::game::Emote) {
+        if id == self.id || !self.others.contains_key(&id) || self.stage != Stage::Playing {
+            return;
+        }
+        self.send(EMOTE, |b| {
+            b.uvar64(id as u64);
+            b.str(&emote.id);
+            b.uvar(emote.ticks);
+            b.str(""); // xuid
+            b.str(""); // platform id
+            b.u8(EMOTE_SERVER_SIDE | if emote.quiet { EMOTE_MUTE_CHAT } else { 0 });
+        });
+    }
+
     fn move_player(&mut self, id: i32, p: Pos) {
         self.send(MOVE_ACTOR_ABSOLUTE, |b| put_player_move(b, id, p));
     }
@@ -3149,6 +3203,7 @@ impl Conn {
     }
 
     fn event(&mut self, ev: &Event) {
+        let _reader = crate::text::read_by(self.reads.as_ref());
         self.placed = self.placed.wrapping_add(ev.places() as u32);
         if matches!(self.stage, Stage::Login | Stage::Verifying | Stage::Handshake | Stage::Packs) {
             return;
@@ -3508,7 +3563,7 @@ impl Conn {
             }
             Event::Experience { progress, level, .. } => self.experience_event(*progress, *level),
             Event::YouDied { message, at } => {
-                self.died_event(&message.to_plain());
+                self.died_event(&message.to_bedrock_plain());
                 self.last_death = Some(*at);
                 self.tell_last_death();
             }
@@ -3536,7 +3591,7 @@ impl Conn {
                 });
             }
             Event::Velocity(v) => self.velocity_event(self.id, *v),
-            Event::GameMode(gm) => self.game_mode_event(*gm),
+            Event::GameMode { mode, .. } => self.game_mode_event(*mode),
             Event::Flight(f) => self.flight_event(*f),
             Event::ListName(p) => self.rename_listed(p),
             // Bedrock sorts its player list itself.
@@ -3753,6 +3808,7 @@ impl Conn {
             Event::BreakProgress { by, x, y, z, stage, ticks } => self.break_progress(*by, *x, *y, *z, *stage, *ticks),
             Event::Swing { id, offhand, .. } => self.swing_event(*id, "", false, *offhand),
             Event::SwingFor { id, source, own } => self.swing_event(*id, source, *own, false),
+            Event::Emote { id, emote } => self.emote_event(*id, emote),
             _ => {}
         }
     }

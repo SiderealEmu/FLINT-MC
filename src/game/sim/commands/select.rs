@@ -29,6 +29,29 @@ pub(in crate::game::sim) struct Ent {
     pub alive: bool,
 }
 
+impl Ent {
+    fn of_mob(id: i32, m: &Mob) -> Ent {
+        Ent {
+            id,
+            uuid: m.uuid,
+            ty: mob_type_id(m.ty),
+            kind: m.kind_id(),
+            pos: m.pos,
+            rot: [m.yaw, m.pitch],
+            width: m.width(),
+            height: m.height(),
+            eye: m.eye_height(),
+            alive: m.alive(),
+        }
+    }
+
+    /// An item, an orb, a falling block or lit TNT.
+    fn of_light(id: i32, e: &Entity) -> Ent {
+        let size = e.size();
+        Ent { id, uuid: e.uuid, ty: e.type_id(), kind: e.type_id(), pos: e.pos, rot: e.rot, width: size, height: size, eye: e.eye_height(), alive: true }
+    }
+}
+
 pub(in crate::game::sim) fn uuid_ints(u: Uuid) -> Vec<i32> {
     let u = u.as_u128();
     vec![(u >> 96) as i32, (u >> 64) as i32, (u >> 32) as i32, u as i32]
@@ -94,27 +117,15 @@ impl Sim {
         // Mobs killed this tick stay visible to the command that killed them (vanilla
         // keeps the entity object), but selectors no longer list them.
         if let Some(m) = self.mobs.list.get(&id) {
-            return Some(Ent {
-                id,
-                uuid: m.uuid,
-                ty: mob_type_id(m.ty),
-                kind: m.kind_id(),
-                pos: m.pos,
-                rot: [m.yaw, m.pitch],
-                width: m.width(),
-                height: m.height(),
-                eye: m.eye_height(),
-                alive: m.alive(),
-            });
+            return Some(Ent::of_mob(id, m));
         }
-        let e = self.entities.get(&id)?;
-        let size = e.size();
-        Some(Ent { id, uuid: e.uuid, ty: e.type_id(), kind: e.type_id(), pos: e.pos, rot: e.rot, width: size, height: size, eye: size * 0.85, alive: true })
+        self.light_ent(id).map(|e| Ent::of_light(id, e))
     }
 
-    /// `ent` for an entity in any level (selectors may name entities in other levels).
-    pub(in crate::game::sim) fn ent_anywhere(&mut self, id: i32) -> Option<Ent> {
-        self.in_ent_level(id, |s| s.ent(id))
+    /// `ent` for an entity in any level (selectors may name entities in other levels, and a
+    /// command's own entity need not be in the level it runs in).
+    pub(in crate::game::sim) fn ent_anywhere(&self, id: i32) -> Option<Ent> {
+        self.ent(id).or_else(|| self.mob_anywhere(id).map(|m| Ent::of_mob(id, m))).or_else(|| self.light_anywhere(id).map(|e| Ent::of_light(id, e)))
     }
 
     /// `ent_by_uuid` in every open level, the active one first.
@@ -135,14 +146,9 @@ impl Sim {
         hit
     }
 
-    /// `display_name` for an entity in any level.
-    pub(in crate::game::sim) fn name_anywhere(&mut self, id: i32) -> Text {
-        self.in_ent_level(id, |s| s.display_name(id))
-    }
-
     /// Its name for an answer, if anybody is told one: texts take longer than most commands.
-    pub(super) fn name_told(&mut self, id: i32, src: &Source) -> Text {
-        if src.silent { Text::empty() } else { self.name_anywhere(id) }
+    pub(super) fn name_told(&self, id: i32, src: &Source) -> Text {
+        if src.silent { Text::empty() } else { self.display_name(id) }
     }
 
     /// Make entity `id`'s level the active one (commands acting on targets one by one call
@@ -186,14 +192,15 @@ impl Sim {
         if let Some(p) = self.players.get(&id) {
             return Text::plain(p.snap.name.to_string());
         }
-        if let Some(m) = self.mobs.list.get(&id) {
+        if let Some(m) = self.mob_anywhere(id) {
             return mob_name(m);
         }
         // `Entity.getName`: a custom name goes before the type's.
-        if let Some(n) = self.entities.get(&id).and_then(|e| e.more.as_ref()).and_then(|m| m.look.name.as_ref()) {
+        let light = self.light_anywhere(id);
+        if let Some(n) = light.and_then(|e| e.more.as_ref()).and_then(|m| m.look.name.as_ref()) {
             return Text((**n).clone());
         }
-        match self.entities.get(&id).map(|e| &e.body) {
+        match light.map(|e| &e.body) {
             // `ItemEntity.getName`: the stack's item name, which a custom name does not change.
             Some(Body::Item { stack, .. }) => plain_item_name(stack),
             Some(Body::Xp { .. }) => Text::key("entity.minecraft.experience_orb"),
@@ -208,10 +215,10 @@ impl Sim {
         }
     }
 
-    /// An entity's display name (vanilla `getDisplayName()`): team colours, hover, and for
-    /// players a click that starts a private message.
+    /// An entity's display name (vanilla `getDisplayName()`), in whatever level it is: team
+    /// colours, hover, and for players a click that starts a private message.
     pub(in crate::game::sim) fn display_name(&self, id: i32) -> Text {
-        let Some(e) = self.ent(id) else { return Text::empty() };
+        let Some(e) = self.ent_anywhere(id) else { return Text::empty() };
         let name = self.ent_name(id);
         let shown = self.team_decorate(id, name.clone());
         let t = names_entity(shown, name, e.ty, e.uuid);
@@ -244,7 +251,7 @@ impl Sim {
         }
         match self.players.get(&id) {
             Some(p) => player_tags(p).map(str::to_string).collect::<Vec<_>>().into(),
-            None => Cow::Borrowed(self.entities.get(&id).and_then(|e| e.more.as_ref()).map_or(&[], |m| &m.tags)),
+            None => Cow::Borrowed(self.light_ent(id).and_then(|e| e.more.as_ref()).map_or(&[], |m| &m.tags)),
         }
     }
 
@@ -280,7 +287,7 @@ impl Sim {
                 crate::nbt::java_set_order(&mut tags);
                 p.extra.insert("Tags", Tag::List(8, tags.into_iter().map(Tag::String).collect()));
             }
-        } else if let Some(e) = self.entities.get_mut(&id)
+        } else if let Some(e) = self.light_ent_mut(id)
             && !(tags.is_empty() && e.more.is_none())
         {
             e.more_mut().tags = tags.into();
@@ -375,7 +382,7 @@ impl Sim {
     /// An entity as selectors look at it.
     fn seen(&self, id: i32) -> Option<Seen<'_>> {
         let player = self.players.get(&id).map(Seen::Player);
-        player.or_else(|| self.mobs.list.get(&id).map(|m| Seen::Mob(m))).or_else(|| self.entities.get(&id).map(Seen::Light))
+        player.or_else(|| self.mobs.list.get(&id).map(|m| Seen::Mob(m))).or_else(|| self.light_ent(id).map(Seen::Light))
     }
 
     /// What is the same for every entity a selector is held against.

@@ -42,6 +42,8 @@ pub struct Record {
     peer: String,
     uuid: String,
     name: String,
+    /// The UUID its client knows itself by, when that is another (its accounts are linked).
+    own_id: Option<String>,
     /// The player's Bedrock profile (the skin in base64), if it has one.
     profile: Option<Profile>,
     entity_id: i32,
@@ -278,6 +280,7 @@ async fn resume(mut c: Conn, rec: Record, mut resume_game: Resume, rx: mpsc::Rec
     let ok = match join {
         Ok(join) => c.resume_game(join, events, &rec),
         Err(reason) => {
+            let _reader = crate::text::read_by(c.reads.as_ref());
             c.disconnect_msg(&reason.to_bedrock());
             false
         }
@@ -309,6 +312,7 @@ impl Conn {
     /// Who the player is and what the client was last told, from the record.
     fn restore(&mut self, rec: &Record, uuid: Uuid) {
         self.uuid = uuid;
+        self.own_id = rec.own_id.as_deref().and_then(|u| Uuid::parse_str(u).ok()).unwrap_or(uuid);
         self.name = rec.name.as_str().into();
         self.profile = rec.profile.as_ref().map(|p| {
             Arc::new(BedrockProfile { xuid: p.xuid.clone(), skin: STANDARD_NO_PAD.decode(&p.skin).unwrap_or_default().into(), platform: p.platform, device_id: p.device_id.clone(), sub: p.sub })
@@ -356,6 +360,7 @@ impl Conn {
         let ok = match join {
             Ok(join) => sub.resume_game(join, events, rec),
             Err(reason) => {
+                let _reader = crate::text::read_by(sub.reads.as_ref());
                 sub.disconnect_msg(&reason.to_bedrock());
                 false
             }
@@ -395,6 +400,7 @@ impl Conn {
         Record {
             peer: self.link.peer().to_string(),
             uuid: self.uuid.to_string(),
+            own_id: (self.own_id != self.uuid).then(|| self.own_id.to_string()),
             name: self.name.to_string(),
             profile: self.profile.as_ref().map(|p| Profile { xuid: p.xuid.clone(), skin: STANDARD_NO_PAD.encode(&p.skin), platform: p.platform, device_id: p.device_id.clone(), sub: p.sub }),
             entity_id: self.id,
@@ -438,6 +444,7 @@ impl Conn {
     /// update): make the client forget what the old game showed it and show it this one,
     /// with no loading screen and no teleport. False: the client cannot carry on.
     fn resume_game(&mut self, join: crate::game::JoinInfo, events: crate::game::EventRx, rec: &Record) -> bool {
+        let _reader = crate::text::read_by(self.reads.as_ref());
         self.joined = true;
         if self.split.sub == 0 {
             self.reg = Some(crate::upgrade::register(Edition::Bedrock));

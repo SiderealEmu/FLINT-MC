@@ -1,13 +1,15 @@
 """Commands: functions whose parameters are what comes after the command's name."""
 
 import inspect
+import math
+import re
 import types as python_types
 import typing
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 
 from . import server
 from ._convert import convert
-from .types import CommandSender, Player
+from .types import BlockPos, CommandSender, CommandTakes, Dimension, Entity, ItemStack, Location, Player
 
 commands: dict[str, "Command"] = {}
 _EMPTY = inspect.Parameter.empty
@@ -26,6 +28,8 @@ class CommandCall:
         self.args = args
         #: The player who runs it; None: the console, a command block...
         self.player: Player | None = sender.value if type(sender) is CommandSender.Player else None
+        #: What the parts of the command were given, by their names.
+        self.given: dict[str, typing.Any] = {}
         self._now = True
 
     def reply(self, message: str) -> None:
@@ -37,6 +41,62 @@ class CommandCall:
         else:
             server.log("info", message)
 
+    def refuse(self, why: str) -> None:
+        """Tells them in red why it cannot be done. It has failed, for command blocks too. (As `raise Refuse(why)` does.)"""
+        if self._now:
+            server.refuse(why)
+        else:
+            self.reply(f"§c{why}")
+
+
+#: What the server reads by itself, for parameters of these types.
+_READ = {
+    int: CommandTakes.Whole((-(2**31), 2**31 - 1)),
+    float: CommandTakes.Number((-math.inf, math.inf)),
+    bool: "yes-no",
+    Player: "player",
+    list[Player]: "players",
+    Entity: "entity",
+    list[Entity]: "entities",
+    Location: "position",
+    BlockPos: "block-position",
+    ItemStack: "item",
+    Dimension: "dimension",
+}
+
+
+def _takes(type):
+    """What is to be typed for a parameter: something the server reads, or a word."""
+    type, more = _one(type), ()
+    if typing.get_origin(type) is typing.Annotated:
+        type, *more = typing.get_args(type)
+        type = _one(type)
+    for hint in more:
+        if type is int and isinstance(hint, range):
+            return CommandTakes.Whole((min(hint), max(hint)))
+        if type is str and isinstance(hint, str):
+            return CommandTakes.Name(hint)
+    if typing.get_origin(type) is typing.Literal:
+        words = [str(choice) for choice in typing.get_args(type)]
+        return CommandTakes.Choice(words) if all(re.fullmatch(r"[0-9A-Za-z_.+-]+", word) for word in words) else "text"
+    try:
+        return _READ.get(type, "text")
+    except TypeError:
+        return "text"
+
+
+def _part(part):
+    """`"give"` is that word, `{"count": {"whole": (1, 64)}}` has a name and what it takes."""
+    if isinstance(part, str):
+        return {"name": part}
+    if isinstance(part, Mapping) and len(part) == 1:
+        ((name, takes),) = part.items()
+        if isinstance(takes, Mapping) and len(takes) == 1:
+            ((kind, value),) = takes.items()
+            takes = getattr(CommandTakes, str(kind).capitalize(), str)(value)
+        return {"name": name, "takes": takes}
+    return part
+
 
 def _one(type):
     """`int | None` is about an `int`."""
@@ -47,19 +107,16 @@ def _one(type):
 
 
 def _read(word: str, type):
-    """A word as what the function wants. `ValueError`: it is no such thing."""
+    """A word as what the function wants, where the server has not read it. `ValueError`: it is no such thing."""
     type = _one(type)
+    if typing.get_origin(type) is typing.Annotated:
+        type = _one(typing.get_args(type)[0])
     if type in (int, float):
         return type(word)
-    if type is bool:
-        yes = {"true": True, "yes": True, "on": True, "false": False, "no": False, "off": False}
-        if word.lower() not in yes:
-            raise ValueError(word)
-        return yes[word.lower()]
     if type is Player:
         player = server.find_player(word)
         if player is None:
-            raise Refuse(f"§cThere is no player called {word} here")
+            raise Refuse(f"There is no player called {word} here")
         return player
     if typing.get_origin(type) is typing.Literal:
         for choice in typing.get_args(type):
@@ -74,13 +131,16 @@ def _choices(type) -> list[str]:
     type = _one(type)
     if type is Player:
         return [player.name for player in server.online_players()]
-    if type is bool:
-        return ["true", "false"]
     return [str(choice) for choice in typing.get_args(type)] if typing.get_origin(type) is typing.Literal else []
 
 
+def _named(p) -> str:
+    """What a parameter is called where players see it."""
+    return p.name.strip("_").replace("_", "-") or p.name
+
+
 class Command:
-    def __init__(self, run, name=None, *, description=None, usage=None, aliases=(), op_level=0, permission=None, complete=None):
+    def __init__(self, run, name=None, *, description=None, usage=None, aliases=(), op_level=0, permission=None, complete=None, forms=None):
         self.run = run
         self.name = name or run.__name__.strip("_").replace("_", "-")
         self.completes = complete
@@ -88,7 +148,8 @@ class Command:
         first, *self.params = inspect.signature(run, eval_str=True).parameters.values()
         self.kinds = [str if p.annotation is _EMPTY else p.annotation for p in self.params]
         doc = (inspect.getdoc(run) or "").partition("\n")[0]
-        spec = {"name": self.name, "description": doc if description is None else description, "usage": usage or self._usage(), "aliases": aliases, "op_level": op_level, "permission": permission}
+        spec = {"name": self.name, "description": doc if description is None else description, "usage": usage or ("" if forms else self._usage()), "aliases": aliases, "op_level": op_level, "permission": permission}
+        spec["forms"] = self._forms() if forms is None else [[_part(part) for part in form] for form in forms]
         self.spec = convert("CommandSpec", spec, f"the command {self.name}")
         if self.name in commands:
             raise ValueError(f"there are two commands `{self.name}`")
@@ -111,43 +172,54 @@ class Command:
             words.append(f"<{name}>" if p.default is _EMPTY and p.kind is not p.VAR_POSITIONAL else f"[{name}]")
         return " ".join(words)
 
+    def _forms(self):
+        """The ways to write it: with all parameters, and with fewer where some have a default."""
+        parts, least, rest = [], 0, None
+        for p, type in zip(self.params, self.kinds):
+            if p.kind in (p.VAR_POSITIONAL, p.KEYWORD_ONLY):
+                rest = rest or (p, {"name": _named(p), "takes": "rest"})
+                continue
+            parts.append({"name": _named(p), "takes": _takes(type)})
+            least = len(parts) if p.default is _EMPTY else least
+        forms = [parts[:n] for n in range(least, len(parts) + 1)]
+        if rest:
+            p, part = rest
+            forms = [*([] if p.kind is p.KEYWORD_ONLY and p.default is _EMPTY else forms), [*parts, part]]
+        return forms
+
     def start(self, call: CommandCall):
-        """Runs it with the words as its parameters. False: they do not fit."""
-        words, given, named = list(call.args), [], {}
+        """Runs it with what its parts were given as its parameters. False: they do not fit."""
+        call.given = {part.name: part.value.value for part in server.command_values()} if self.params else {}
+        given, named = [], {}
         try:
             for p, type in zip(self.params, self.kinds):
+                there = call.given.get(_named(p), _EMPTY)
+                if there is not _EMPTY and isinstance(there, str) and p.kind is not p.VAR_POSITIONAL:
+                    there = _read(there, type)
                 if p.kind is p.VAR_POSITIONAL:
-                    given += [_read(word, type) for word in words]
-                    words = []
-                elif p.kind is p.KEYWORD_ONLY:
-                    if words:
-                        named[p.name] = _read(" ".join(words), type)
-                        words = []
-                    elif p.default is _EMPTY:
-                        return False
-                elif words:
-                    given.append(_read(words.pop(0), type))
-                elif p.default is _EMPTY:
-                    return False
-                else:
-                    given.append(p.default)
-            if words:
-                return False
+                    given += [_read(word, type) for word in there.split()] if there is not _EMPTY else []
+                elif there is not _EMPTY:
+                    if p.kind is p.KEYWORD_ONLY:
+                        named[p.name] = there
+                    else:
+                        given.append(there)
+                elif p.kind is not p.KEYWORD_ONLY:
+                    given.append(None if p.default is _EMPTY else p.default)
         except ValueError:
             return False
         except Refuse as refused:
-            return call.reply(str(refused))
+            return call.refuse(str(refused))
         try:
             result = self.run(call, *given, **named)
         except Refuse as refused:
-            return call.reply(str(refused))
+            return call.refuse(str(refused))
         return self._waits(call, result) if inspect.iscoroutine(result) else result
 
     async def _waits(self, call: CommandCall, result):
         try:
             await result
         except Refuse as refused:
-            call.reply(str(refused))
+            call.refuse(str(refused))
 
     def candidates(self, call: CommandCall):
         if self.completes:
@@ -171,17 +243,25 @@ def command(
     op_level: int = 0,
     permission: str | None = None,
     complete: Callable[[CommandCall], Iterable[str] | None] | None = None,
+    forms: Iterable[Iterable[str | Mapping[str, typing.Any]]] | None = None,
 ) -> Callable[[Callable[..., typing.Any]], Command]: ...
 def command(name=None, /, **more):
-    """Makes a command of a function, whose parameters are the words that come after the command's name:
+    """Makes a command of a function, whose parameters are what comes after the command's name:
 
         @command("home", op_level=2)
         def home(call, name: str = "home"): ...
 
-    Its name and description are those of the function where none are said. The words become what
-    the parameters are said to be: `int`, `float`, `bool`, `Player` (somebody who is here), or one of
-    a `Literal["on", "off"]`; a parameter after `*` gets all the rest as one text. What does not
-    fit, and a function that returns False, shows how the command is used.
+    Its name and description are those of the function where none are said. The server reads the
+    parts as what the parameters are said to be, and both editions show and complete them: `int` (or
+    `Annotated[int, range(1, 65)]`), `float`, `bool`, `Player` (somebody who is here), `list[Player]`
+    (`@a`), `Entity`, `list[Entity]`, `Location` (`~ ~1 ~`), `BlockPos`, `ItemStack`, `Dimension`, one of
+    a `Literal["on", "off"]`, a word as `str`, or one from a list of `server.set_command_names` as
+    `Annotated[str, "places"]`. A parameter after `*` gets all the rest as one text. A function that
+    returns False shows how the command is used.
+
+    `forms` are other ways to write it, where the parameters do not say them: lists of words
+    (`"give"`) and of names with what is typed there (`{"to": "players"}`, `{"count": {"whole": (1, 64)}}`).
+    Parameters whose part was not typed have their default, or None.
     """
     if callable(name):
         return Command(name)

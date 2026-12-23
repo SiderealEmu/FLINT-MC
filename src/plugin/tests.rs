@@ -287,8 +287,11 @@ impl Host for Mock {
     fn send_title(&mut self, id: i32, title: &str, subtitle: &str, _times: [u32; 3]) {
         self.log.push(format!("title {id} {title} / {subtitle}"));
     }
-    fn console_reply(&mut self, msg: &str) {
-        self.log.push(format!("console {msg}"));
+    fn reply(&mut self, to: &CommandSender, msg: &str) {
+        match to {
+            CommandSender::Player(p) => self.send_message(p.id, msg),
+            CommandSender::Console => self.log.push(format!("console {msg}")),
+        }
     }
     fn kick(&mut self, id: i32, reason: &str) {
         self.log.push(format!("kick {id} {reason}"));
@@ -3087,8 +3090,11 @@ fn a_plugin_in_python_runs_as_any_other() {
     assert_eq!(rt.list(), vec![("quiz".into(), "0.1.0".into(), true)]);
     let cmds = rt.take_commands().expect("commands");
     let (steve, alex) = (g.get(1).unwrap(), g.get(2).unwrap());
+    // (Its one part is `what`: the server reads what is typed and hands it over by that name.)
     let run = |rt: &mut Runtime, g: &mut Mock, who: &Player, words: &[&str]| {
-        let known = rt.on_command(g, command(&cmds, "quiz"), CommandSender::Player(who.clone()), &args(words));
+        let values = words.iter().map(|w| CommandGiven { name: "what".into(), value: CommandValue::Text(w.to_string()) }).collect();
+        let used = Used { values, ..CommandSender::Player(who.clone()).into() };
+        let known = rt.on_command(g, command(&cmds, "quiz"), used, &args(words));
         (known, g.take())
     };
     assert_eq!(run(&mut rt, &mut g, &steve, &["top"]), (true, vec!["msg 1 Nobody has won yet.".into()]));

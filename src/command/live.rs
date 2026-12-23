@@ -3,7 +3,8 @@
 //! never do. They are told these lists beforehand, and again when one changes.
 
 use super::tree::{Parser, Suggest};
-use std::sync::Arc;
+use std::collections::BTreeMap;
+use std::sync::{Arc, LazyLock};
 
 /// One list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -30,6 +31,8 @@ pub enum Live {
     Dimensions,
     Functions,
     Templates,
+    /// One that a plugin keeps (`gems:warps`), for its own commands.
+    Own(&'static str),
 }
 
 impl Live {
@@ -64,6 +67,9 @@ impl Live {
     /// The list an argument is completed from (`game::sim::commands::suggest` has the same rules
     /// for Java). `path`: the words of the command before it.
     pub fn of(path: &[&str], name: &str, parser: &Parser, how: Option<&Suggest>) -> Option<Live> {
+        if let Some(Suggest::Names(list)) = how {
+            return Some(Live::Own(list));
+        }
         match parser {
             Parser::Objective if how.is_none() => return Some(Live::Objectives),
             Parser::Team if how.is_none() => return Some(Live::Teams),
@@ -98,16 +104,35 @@ impl Live {
     }
 }
 
+/// The lists plugins keep, by their names (`gems:warps`).
+pub type OwnLists = BTreeMap<String, Arc<Vec<String>>>;
+
 /// All lists, as one player may see them.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Lists([Arc<Vec<String>>; Live::ALL.len()]);
+pub struct Lists {
+    /// In the order of `Live::ALL`.
+    game: [Arc<Vec<String>>; Live::ALL.len()],
+    pub own: Arc<OwnLists>,
+}
 
 impl Lists {
-    pub fn get(&self, list: Live) -> &Arc<Vec<String>> {
-        &self.0[list as usize]
+    /// None but the ones plugins keep.
+    pub fn with_own(own: Arc<OwnLists>) -> Lists {
+        Lists { own, ..Lists::default() }
     }
 
+    pub fn get(&self, list: Live) -> &Arc<Vec<String>> {
+        static NONE: LazyLock<Arc<Vec<String>>> = LazyLock::new(Default::default);
+        match list {
+            Live::Own(name) => self.own.get(name).unwrap_or(&NONE),
+            _ => Live::ALL.iter().position(|&l| l == list).map_or(&NONE, |i| &self.game[i]),
+        }
+    }
+
+    /// (Not for a plugin's own.)
     pub fn set(&mut self, list: Live, names: Arc<Vec<String>>) {
-        self.0[list as usize] = names;
+        if let Some(i) = Live::ALL.iter().position(|&l| l == list) {
+            self.game[i] = names;
+        }
     }
 }

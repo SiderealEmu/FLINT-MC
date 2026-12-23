@@ -47,7 +47,7 @@ impl Sim {
             return Ok(tr.total());
         }
         let ids = tr.counted(nonzero);
-        let msg = if ids.len() == 1 { single(self.name_anywhere(ids[0]), tr.total()) } else { multiple(ids.len(), tr.total()) };
+        let msg = if ids.len() == 1 { single(self.display_name(ids[0]), tr.total()) } else { multiple(ids.len(), tr.total()) };
         ok!(self, src, msg, broadcast);
         Ok(tr.total())
     }
@@ -82,11 +82,8 @@ impl Sim {
             (p.dig, p.late_dig) = (None, None);
         }
         let (uuid, bedrock) = (p.snap.uuid, p.snap.edition == crate::game::Edition::Bedrock);
-        p.send(Event::GameMode(g));
-        if lands {
-            p.flying = false;
-            p.send_flight();
-        }
+        p.flying &= !lands;
+        p.send(Event::GameMode { mode: g, lands });
         if g == 3 {
             self.drop_shoulder_parrots(id);
             // (An open screen stays; spectators may look but not touch.)
@@ -319,7 +316,7 @@ impl Sim {
                 }
             });
         }
-        ok!(self, src, Text::tr("commands.rotate.success", vec![self.name_anywhere(id)]), true);
+        ok!(self, src, Text::tr("commands.rotate.success", vec![self.display_name(id)]), true);
         Ok(1)
     }
 
@@ -546,7 +543,7 @@ impl Sim {
         // Removed world entities by level (each level's players are told).
         let mut gone: Vec<Vec<i32>> = Dim::every().map(|_| Vec::new()).collect();
         // Vanilla names the (now removed) entity object: keep the name before it goes.
-        let first = (targets.len() == 1 && !src.silent).then(|| self.name_anywhere(targets[0]));
+        let first = (targets.len() == 1 && !src.silent).then(|| self.display_name(targets[0]));
         for &id in &targets {
             // Each entity dies in its own level.
             self.enter_ent(id);
@@ -554,9 +551,11 @@ impl Sim {
                 self.hurt(id, f32::MAX, DamageKind::Kill, None, 0.0);
             } else if self.mob(id).is_some() {
                 self.hurt_mob(id, f32::MAX, DamageKind::Kill, None);
+                self.scores_killed(id);
             } else if let Some(e) = self.remove_light(id) {
                 self.game_event(GameEvent::EntityDie, e.pos, GameCtx::by(id));
                 gone[self.dim().index()].push(id);
+                self.keep_gone(id, e);
             }
             tr.track(id, 1);
         }
@@ -660,7 +659,7 @@ impl Sim {
             self.enter(src.dim);
             let n = list.len();
             if tr.total() == 0 {
-                return Err(if targets.len() == 1 { CmdError::tr("commands.effect.give.failed.single", vec![t(n), self.name_anywhere(targets[0])]) } else { CmdError::tr("commands.effect.give.failed.multiple", vec![t(n), t(targets.len())]) });
+                return Err(if targets.len() == 1 { CmdError::tr("commands.effect.give.failed.single", vec![t(n), self.display_name(targets[0])]) } else { CmdError::tr("commands.effect.give.failed.multiple", vec![t(n), t(targets.len())]) });
             }
             return self.respond(src, &tr, true, true, None, |nm, v| Text::tr("commands.effect.give.success.single", vec![t(v), nm]), |c, v| Text::tr("commands.effect.give.success.multiple", vec![t(v), t(c)]));
         }
@@ -692,7 +691,7 @@ impl Sim {
                 }
                 self.enter(src.dim);
                 if tr.total() == 0 {
-                    return Err(if targets.len() == 1 { CmdError::tr("commands.effect.clear.specific.failed.single", vec![self.name_anywhere(targets[0])]) } else { CmdError::tr("commands.effect.clear.specific.failed.multiple", vec![t(targets.len())]) });
+                    return Err(if targets.len() == 1 { CmdError::tr("commands.effect.clear.specific.failed.single", vec![self.display_name(targets[0])]) } else { CmdError::tr("commands.effect.clear.specific.failed.multiple", vec![t(targets.len())]) });
                 }
                 self.respond(src, &tr, true, true, None, |n, v| Text::tr("commands.effect.clear.specific.success.single", vec![t(v), n]), |c, v| Text::tr("commands.effect.clear.specific.success.multiple", vec![t(v), t(c)]))
             }

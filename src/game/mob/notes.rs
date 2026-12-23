@@ -32,6 +32,8 @@ pub mod part {
     pub const TEAMS: u32 = 1 << 8;
     /// Points of interest (these have a number of their own, `Poi::version`).
     pub const POI: u32 = 1 << 9;
+    /// Where entities tick.
+    pub const TICKING: u32 = 1 << 10;
 }
 
 /// Everything one mob looked at.

@@ -14,7 +14,7 @@ macro_rules! ok {
 }
 
 pub(super) mod admin;
-mod advcmd;
+pub(super) mod advcmd;
 mod stopwatch;
 pub(in crate::game::sim) mod waypoint;
 mod attrcmd;
@@ -56,6 +56,7 @@ pub mod start_packs;
 mod place;
 mod props;
 pub(super) use props::face_step;
+pub(in crate::game::sim) use suggest::quoted;
 pub(super) mod predicate;
 pub(super) mod profiling;
 mod recipecmd;
@@ -141,6 +142,8 @@ pub struct CmdSettings {
     /// The world's difficulty was locked in the world options (level.dat).
     pub difficulty_locked: bool,
     pub online_mode: bool,
+    /// Players may link their Java and Bedrock accounts to have one save (`game/links.rs`).
+    pub cross_save: bool,
     pub log_ips: bool,
     pub accepts_transfers: bool,
     /// Vanilla `pause-when-empty-seconds` (0: never pause).
@@ -178,6 +181,7 @@ impl Default for CmdSettings {
             hardcore: false,
             difficulty_locked: false,
             online_mode: true,
+            cross_save: true,
             log_ips: true,
             accepts_transfers: false,
             pause_when_empty_seconds: 60,
@@ -253,9 +257,14 @@ pub(super) struct CmdState {
     pub conns: HashMap<i32, props::ConnState>,
     /// The command block whose command is running (cmdblock.rs).
     pub block: Option<cmdblock::Run>,
+    /// The plugin's command that is being done, and those that wait until no plugin is at work.
+    pub given: Option<plugin_commands::Given>,
+    pub for_plugins: Vec<(Stage, Source)>,
     /// Mobs taken out of the world to be saved (a chunk unloading, a mount leaving with its
     /// rider), until the sweep of removed mobs has seen them: they keep their scores.
     pub saved_away: std::collections::HashSet<i32>,
+    /// Killed mobs whose scores are gone already, until that sweep.
+    pub scoreless: rustc_hash::FxHashSet<i32>,
 }
 
 /// What runs a command for one source.
@@ -393,7 +402,10 @@ impl CmdState {
             empty_ticks: 0,
             conns: HashMap::new(),
             saved_away: Default::default(),
+            scoreless: Default::default(),
             block: None,
+            given: None,
+            for_plugins: Vec::new(),
         }
     }
 
@@ -550,7 +562,7 @@ impl Sim {
         if !self.plugin_player_command(id, line) {
             return;
         }
-        if self.try_plugin_command(Some(id), line) {
+        if self.try_plugin_command(Some(id), line) || self.try_cross_save(Origin::Player(id), line) {
             return;
         }
         self.settle_tickets();
@@ -563,7 +575,7 @@ impl Sim {
     pub(super) fn console_command(&mut self, line: &str, rcon: bool) -> Vec<String> {
         let src = self.server_source(if rcon { Origin::Rcon } else { Origin::Console });
         self.cmd.out.clear();
-        if self.try_plugin_command(None, line) {
+        if self.try_plugin_command(None, line) || self.try_cross_save(src.origin, line) {
             return std::mem::take(&mut self.cmd.out);
         }
         self.settle_tickets();
@@ -579,8 +591,7 @@ impl Sim {
     /// Parse and run one command line (a leading `/` is allowed).
     pub(super) fn run_command(&mut self, src: Source, line: &str) {
         let line = line.strip_prefix('/').unwrap_or(line);
-        // A player's permissions may give or take vanilla commands (`minecraft.command.*`).
-        let own = self.own_command_tree(&src);
+        let own = self.reading_tree(&src);
         let tree = own.as_deref().unwrap_or_else(|| tree());
         let ctx = ParseCtx::new(src.level).with_selectors(self.may_select(&src));
         match dispatch::parse(tree, line, &ctx) {
@@ -791,7 +802,7 @@ impl Sim {
 
     /// The source's eye position (its entity's eyes, or its position).
     fn eye_pos(&self, src: &Source) -> [f64; 3] {
-        let h = src.entity.and_then(|id| self.ent(id)).map(|e| e.eye).unwrap_or(0.0);
+        let h = src.entity.and_then(|id| self.ent_anywhere(id)).map(|e| e.eye).unwrap_or(0.0);
         [src.pos[0], src.pos[1] + h, src.pos[2]]
     }
 

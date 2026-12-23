@@ -215,10 +215,10 @@ fn an_arm_is_swung() {
     let mut of_mobs = Vec::new();
     for e in &seen {
         if let Event::MobUpdates(list) = &**e {
-            of_mobs.extend(list.iter().filter_map(|u| if let MobUpdate::Swing { id, action } = u { Some((*id, *action)) } else { None }));
+            of_mobs.extend(list.iter().filter_map(|u| if let MobUpdate::Swing { id, offhand, .. } = u { Some((*id, *offhand)) } else { None }));
         }
     }
-    assert_eq!(of_mobs, [(id, 0), (pig, 3)]);
+    assert_eq!(of_mobs, [(id, false), (pig, true)]);
     assert!(seen.iter().any(|e| matches!(&**e, Event::Swing { id, offhand: true, own: true, .. } if *id == player)), "they see it themselves");
     let stand = Host::spawn_entity(&mut *s, "minecraft:armor_stand", at(9.5, 4.5, 0.0), None).unwrap();
     assert!(s.swing_arm(stand, pl::Hand::MainHand).is_err() && s.swing_arm(-5, pl::Hand::MainHand).is_err());

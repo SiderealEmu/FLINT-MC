@@ -421,3 +421,27 @@ fn an_open_shulker_box_lets_go_of_what_hangs_on_it() {
     t.run(2);
     assert_eq!(t.prop([1, -59, 9], "lit"), "true");
 }
+
+/// `Shulker.teleportSomewhere` out of a boat, with somebody on its back: it is where it went, and
+/// they step down where it was.
+#[test]
+fn it_teleports_out_of_a_boat_and_leaves_its_rider() {
+    let mut t = calm("shulker-leaves-boat");
+    watcher(&mut t);
+    let boat = t.summon_nbt("oak_boat", [4.5, -60.0, 4.5], &nbt("{Passengers:[{id:shulker,Passengers:[{id:pig,NoAI:1b}]}]}")).unwrap();
+    let s = t.passengers_of(boat)[0];
+    let pig = t.passengers_of(s)[0];
+    let was = at(&t, s).pos;
+    let mut to = None;
+    for _ in 0..50 {
+        if t.with_mob(s, |m, cx| crate::game::mob::kinds::shulker::teleport(m, cx).then_some(m.pos)).flatten().is_some_and(|p| {
+            to = Some(p);
+            true
+        }) {
+            break;
+        }
+    }
+    assert_eq!(Some(at(&t, s).pos), to);
+    assert!(t.passengers_of(boat).is_empty() && t.vehicle_of(s).is_none() && t.vehicle_of(pig).is_none());
+    assert!((0..3).all(|i| (at(&t, pig).pos[i] - was[i]).abs() < 2.0), "{was:?} {:?}", at(&t, pig).pos);
+}

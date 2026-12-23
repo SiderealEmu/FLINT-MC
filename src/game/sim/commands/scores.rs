@@ -41,7 +41,7 @@ impl Sim {
         };
         let name = Text::plain(holder.to_string());
         match id {
-            Some(id) => self.name_anywhere(id).hover(name),
+            Some(id) => self.display_name(id).hover(name),
             None => name,
         }
     }
@@ -128,7 +128,7 @@ impl Sim {
             Holder::Entity(u) => self.ent_by_uuid_anywhere(*u),
             Holder::Name(name) => self.player_by_name(name),
         }?;
-        Some(self.name_anywhere(id))
+        Some(self.display_name(id))
     }
 
     /// Change a score (vanilla `getOrCreatePlayerScore` and `ScoreAccess.set`) in the objective
@@ -349,7 +349,7 @@ impl Sim {
     /// from `onDestroyed`), its scores and its place on a team go with it; a mob that was
     /// only saved away keeps both.
     pub(in crate::game::sim) fn scores_mob_gone(&mut self, id: i32, uuid: uuid::Uuid, on_team: bool) {
-        if self.cmd.saved_away.remove(&id) || (self.cmd.scores.no_holders() && !on_team) {
+        if self.cmd.saved_away.remove(&id) || self.cmd.scoreless.remove(&id) || (self.cmd.scores.no_holders() && !on_team) {
             return;
         }
         self.reset_all_scores(&Holder::Entity(uuid));
@@ -359,6 +359,16 @@ impl Sim {
         let holder = uuid.to_string();
         if let Some(name) = self.cmd.scores.leave(&holder) {
             self.sb_send(CmdEvent::Team { name, method: 4, info: None, members: vec![holder] });
+        }
+    }
+
+    /// `/kill` of something that is gone at once (a marker, a minecart): its scores go now.
+    /// Those it is given after that, by a command that still runs as it, stay.
+    pub(super) fn scores_killed(&mut self, id: i32) {
+        let Some((uuid, on_team)) = self.mobs.list.get(&id).filter(|m| m.removed).map(|m| (m.uuid, m.team.is_some())) else { return };
+        if !self.cmd.scoreless.contains(&id) {
+            self.scores_mob_gone(id, uuid, on_team);
+            self.cmd.scoreless.insert(id);
         }
     }
 

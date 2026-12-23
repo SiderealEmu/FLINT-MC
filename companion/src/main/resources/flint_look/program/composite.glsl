@@ -4,17 +4,18 @@
 #include "/lib/shadow.glsl"
 #include "/lib/light.glsl"
 #include "/lib/water.glsl"
+#include "/lib/depth.glsl"
 uniform sampler2D colortex0;
 uniform sampler2D colortex1;
 uniform sampler2D colortex2;
 uniform sampler2D colortex3;
-uniform sampler2D depthtex0;
-uniform sampler2D depthtex1;
-uniform mat4 gbufferProjectionInverse;
 uniform mat4 gbufferProjection;
 uniform mat4 gbufferModelView;
 uniform vec3 cameraPosition;
 uniform float far;
+#ifdef DISTANT_HORIZONS
+uniform int dhRenderDistance;
+#endif
 uniform float lookInside;
 uniform float blindness;
 uniform float darknessFactor;
@@ -24,10 +25,6 @@ in vec2 uv;
 /* RENDERTARGETS: 0 */
 layout(location = 0) out vec4 color;
 
-vec3 viewAt(vec2 at, float depth) {
-    vec4 v = gbufferProjectionInverse * vec4(vec3(at, depth) * 2.0 - 1.0, 1.0);
-    return v.xyz / v.w;
-}
 vec3 screenOf(vec3 view) {
     vec4 c = gbufferProjection * vec4(view, 1.0);
     return c.xyz / c.w * 0.5 + 0.5;
@@ -59,13 +56,13 @@ vec3 mirrored(vec3 view, vec3 dir, vec3 n, float rough, float sky, float noise) 
         for (int i = 0; i < REFLECTION_STEPS; i++) {
             vec3 s = screenOf(at);
             if (s.x < 0.0 || s.x > 1.0 || s.y < 0.0 || s.y > 1.0 || at.z > -0.05) break;
-            float there = viewAt(s.xy, texture(depthtex1, s.xy).r).z;
+            float there = behindClear(s.xy).z;
             float gap = there - at.z;
             if (gap > 0.0 && gap < size * 2.5 + 0.2) {
                 // Closer to where it hits.
                 for (int k = 0; k < 4; k++) {
                     size *= 0.5;
-                    at += go * (viewAt(s.xy, texture(depthtex1, s.xy).r).z > at.z ? -size : size);
+                    at += go * (behindClear(s.xy).z > at.z ? -size : size);
                     s = screenOf(at);
                 }
                 vec2 edge = smoothstep(vec2(0.0), vec2(0.08), s.xy) * smoothstep(vec2(0.0), vec2(0.08), 1.0 - s.xy);
@@ -82,11 +79,12 @@ vec3 mirrored(vec3 view, vec3 dir, vec3 n, float rough, float sky, float noise) 
 const bool colortex0MipmapEnabled = true;
 
 void main() {
-    float front = texture(depthtex0, uv).r, behind = texture(depthtex1, uv).r;
+    vec4 front = inFront(uv), behind = behindClear(uv);
+    bool there = front.w > 0.0;
     vec4 facing = texture(colortex1, uv), material = texture(colortex2, uv);
     int kind = int(material.a * 16.0);
-    bool water = kind == KIND_WATER && front < 1.0;
-    vec3 view = viewAt(uv, front);
+    bool water = kind == KIND_WATER && there;
+    vec3 view = front.xyz;
     vec3 dir = mat3(gbufferModelViewInverse) * normalize(view);
     vec3 player = (gbufferModelViewInverse * vec4(view, 1.0)).xyz;
     vec3 n = unpackNormal(facing.xy);
@@ -96,14 +94,14 @@ void main() {
     if (water) {
         // Waves bend what is seen through them.
         vec2 bent = uv + (mat3(gbufferModelView) * vec3(n.x, 0.0, n.z)).xy * 0.05 / (1.0 + -view.z * 0.12);
-        float deep = texture(depthtex1, bent).r;
-        if (deep < front || int(texture(colortex2, bent).a * 16.0) != KIND_WATER) { bent = uv; deep = behind; }
+        vec3 deep = behindClear(bent).xyz;
+        if (deep.z > view.z || int(texture(colortex2, bent).a * 16.0) != KIND_WATER) { bent = uv; deep = behind.xyz; }
         c = texture(colortex0, bent).rgb;
         if (isEyeInWater == 0) {
-            float blocks = length(viewAt(bent, deep) - view);
+            float blocks = length(deep - view);
             #ifdef HAS_SUN
             vec3 lit = skyColor(vec3(0, 1, 0)) * 0.55 + sunColor() * 0.09;
-            vec3 ground = (gbufferModelViewInverse * vec4(viewAt(bent, deep), 1.0)).xyz + cameraPosition;
+            vec3 ground = (gbufferModelViewInverse * vec4(deep, 1.0)).xyz + cameraPosition;
             vec3 toLight = mat3(gbufferModelViewInverse) * normalize(shadowLightPosition);
             // (Walls get less of it than the ground.)
             float flat_ = abs(normalize(cross(dFdx(ground), dFdy(ground)) + 1e-6).y);
@@ -115,7 +113,7 @@ void main() {
             c = c * left + LOOK_WATER_COLOR * lit * skyLight(max(facing.z, 0.05)) * (1.0 - left);
         }
     }
-    if (front < 1.0 && kind != KIND_HAND) {
+    if (there && kind != KIND_HAND) {
         float smooth_ = material.r, rough = sq(1.0 - smooth_);
         bool metal = material.g * 255.0 > 229.5;
         #ifdef HAS_SUN
@@ -166,11 +164,18 @@ void main() {
     } else {
         #ifdef HAS_SUN
         vec3 air = skyColor(normalize(vec3(dir.x, max(dir.y, 0.02), dir.z)));
-        float outside = max(lookInside, front < 1.0 ? facing.z : 0.0);
-        if (front < 1.0) {
+        float outside = max(lookInside, there ? facing.z : 0.0);
+        if (there) {
+            #ifdef DISTANT_HORIZONS
+            // Mist that hides the edge of a small world would hide all of a large one.
+            float m = mist(player, away > far ? far + (away - far) * 0.12 : away) * outside;
+            float edge = float(dhRenderDistance);
+            #else
             float m = mist(player, away) * outside;
+            float edge = far;
+            #endif
             // The edge of what is loaded melts into the sky.
-            m = max(m, smoothstep(0.80, 1.0, length(player.xz) / far) * outside);
+            m = max(m, smoothstep(0.80, 1.0, length(player.xz) / edge) * outside);
             c = mix(c, air, clamp(m, 0.0, 1.0));
         }
         #if SHAFT_STEPS > 0

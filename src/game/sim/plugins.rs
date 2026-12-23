@@ -478,6 +478,15 @@ impl Sim {
         self.plugins.perms = pl::perms::Permissions::load(self.cmd.admin.dir());
         self.plugins.perms.set_declared(declared);
         self.with_plugins(|rt, h| rt.enable_all(h));
+        self.cmd.fns.plugin_commands(self.plugins.quiet_tree());
+    }
+
+    /// Plugins have other commands: players and data packs' functions are told.
+    pub(super) fn plugin_commands_changed(&mut self) {
+        for id in self.players.all_ids().copied().collect::<Vec<_>>() {
+            self.send_commands(id);
+        }
+        self.cmd.fns.plugin_commands(self.plugins.quiet_tree());
     }
 
     /// Stop the plugins (shutdown). Worlds they want gone go, but for those in `in_use`.
@@ -508,9 +517,7 @@ impl Sim {
         self.plugins.end(rt);
         self.enter(level);
         if std::mem::take(&mut self.plugins.commands_changed) {
-            for id in self.players.all_ids().copied().collect::<Vec<_>>() {
-                self.send_commands(id);
-            }
+            self.plugin_commands_changed();
         }
         for q in std::mem::take(&mut self.plugins.queue) {
             match q {
@@ -531,6 +538,9 @@ impl Sim {
                     self.cmd.out = saved;
                 }
             }
+        }
+        if !self.cmd.for_plugins.is_empty() {
+            self.plugin_commands_waiting();
         }
         Some(r)
     }
@@ -1281,6 +1291,15 @@ impl Sim {
         ok
     }
 
+    /// A Bedrock player does an emote: false when a plugin cancelled.
+    pub(super) fn plugin_emote(&mut self, id: i32, emote: &str) -> bool {
+        if !self.plugins.wants(Ev::Emote) {
+            return true;
+        }
+        let Some(p) = self.api_player(id) else { return true };
+        self.with_plugins(|rt, h| rt.on_emote(h, &p, emote)).unwrap_or(true)
+    }
+
     /// A player is throwing `stack` out of their inventory. The stack to throw: all of it,
     /// or, when a plugin cancelled, only what no longer fits back in (None: nothing).
     pub(super) fn plugin_drop_item(&mut self, id: i32, stack: ItemStack, scatter: bool) -> Option<ItemStack> {
@@ -1626,6 +1645,9 @@ impl Sim {
             if let Some((ready, asked)) = self.plugins.reload_ready() {
                 self.plugins_made_ready(ready, asked);
             }
+            if let Some((answer, by)) = self.plugins.fetched() {
+                self.plugins_fetched(answer, by);
+            }
             self.flush();
         }
         if !self.plugins.breaks.is_empty() {
@@ -1806,6 +1828,11 @@ impl Sim {
         if name == "plugins" && self.plugins.enabled {
             if self.plugins.busy() {
                 // From inside a plugin call: the plugins can be looked at and switched after it.
+                // (What is got from the network is people's to say.)
+                if matches!(args.first().map(String::as_str), Some("get" | "updates" | "update" | "back")) {
+                    log::warn!("a plugin wanted to run \"/{line}\": plugins may not install or update plugins");
+                    return true;
+                }
                 self.plugins.queue.push(Queued::Command(who, line.to_string()));
                 return true;
             }
@@ -1820,7 +1847,8 @@ impl Sim {
             return true;
         }
         let Some(cmd) = self.plugins.command(name) else { return false };
-        if who.is_some_and(|id| !self.may_use_plugin_command(id, &cmd)) {
+        // (One that says how it is written is read with the command tree, like the game's own.)
+        if !cmd.forms.is_empty() || who.is_some_and(|id| !self.may_use_plugin_command(id, &cmd)) {
             return false;
         }
         if self.plugins.busy() {
@@ -1828,16 +1856,10 @@ impl Sim {
             self.plugins.queue.push(Queued::Command(who, line.to_string()));
             return true;
         }
-        let sender = match who {
-            Some(id) => match self.api_player(id) {
-                Some(p) => CommandSender::Player(p),
-                None => return true,
-            },
-            None => CommandSender::Console,
-        };
-        let ok = self.with_plugins(|rt, h| rt.on_command(h, &cmd, sender, &args)).unwrap_or(true);
-        if !ok {
-            self.send_to(origin, Text::plain(format!("§cUsage: {}", cmd.usage)));
+        let src = who.map_or_else(|| Some(self.server_source(origin)), |id| self.player_source(id));
+        let Some(src) = src else { return true };
+        if let Err(e) = self.use_plugin_command(&cmd, &src, &args, Vec::new()) {
+            self.fail(&src, e.msg);
         }
         true
     }
@@ -1850,7 +1872,8 @@ impl Sim {
     /// The command tree a player gets (None: vanilla's): plugin commands they may use.
     pub(super) fn command_tree_for(&mut self, id: i32) -> Option<std::sync::Arc<crate::command::tree::Tree>> {
         let (uuid, level) = self.players.get(&id).map(|p| (p.snap.uuid, self.cmd.admin.level(p.snap.uuid, &p.snap.name)))?;
-        self.plugins.tree_for(uuid, level)
+        let tree = self.plugins.tree_for(uuid, level);
+        self.with_cross_save(tree)
     }
 
     /// Put plugins that were made ready in the place of the ones there are (the end of
@@ -1879,9 +1902,7 @@ impl Sim {
         self.plugins.replace(rt);
         self.with_plugins(|rt, h| rt.enable_all(h));
         if std::mem::take(&mut self.plugins.commands_changed) {
-            for id in self.players.all_ids().copied().collect::<Vec<_>>() {
-                self.send_commands(id);
-            }
+            self.plugin_commands_changed();
         }
         // To a plugin that just started, every chunk in play is new.
         let back = self.dim();
@@ -1899,8 +1920,8 @@ impl Sim {
         }
     }
 
-    /// Java tab completion inside a plugin command: where the last word starts (chars)
-    /// and the candidates. None when `line` (no `/`) is not one.
+    /// Java tab completion inside `/plugins`: where the last word starts (chars) and the
+    /// candidates. None when `line` (no `/`) is not one.
     pub(super) fn plugin_suggestions(&mut self, id: i32, line: &str) -> Option<(u32, Vec<(String, Option<Text>)>)> {
         let (name, rest) = line.split_once(' ')?;
         let mut args: Vec<String> = rest.split(' ').filter(|w| !w.is_empty()).map(String::from).collect();
@@ -1909,20 +1930,10 @@ impl Sim {
         }
         let last = args.last().cloned().unwrap_or_default();
         let start = (line.chars().count() - last.chars().count()) as u32;
-        let list: Vec<String> = if name == "plugins" && self.plugins.enabled {
-            self.plugins_words(id, &args)
-        } else {
-            let cmd = self.plugins.command(name)?;
-            if !self.may_use_plugin_command(id, &cmd) || !self.plugins.wants(Ev::Complete) || self.plugins.busy() {
-                return Some((start, Vec::new()));
-            }
-            let p = self.api_player(id)?;
-            self.with_plugins(|rt, h| rt.on_complete(h, &cmd, CommandSender::Player(p), &args)).unwrap_or_default()
-        };
-        // (`sadd` finds `minecraft:saddle`, as it does in the game's own commands.)
-        let typed = last.to_lowercase();
-        let fits = |s: &String| s.starts_with(&last) || s.contains(':') && crate::command::suggest::id_matches(&typed, s);
-        let mut list: Vec<String> = list.into_iter().filter(fits).collect();
+        if name != "plugins" || !self.plugins.enabled {
+            return None;
+        }
+        let mut list: Vec<String> = self.plugins_words(id, &args).into_iter().filter(|s| s.starts_with(&last)).collect();
         list.sort();
         list.dedup();
         Some((start, list.into_iter().map(|s| (s, None)).collect()))
@@ -2049,8 +2060,17 @@ impl pl::Host for Sim {
         p.send(Event::Cmd(Arc::new(CmdEvent::Title { kind: TitleKind::Title, text: Text::plain(title) })));
     }
 
-    fn console_reply(&mut self, msg: &str) {
-        self.cmd.out.push(strip_codes(msg));
+    fn reply(&mut self, _to: &CommandSender, msg: &str) {
+        self.plugin_reply(msg);
+    }
+
+    fn refuse(&mut self, why: &str) {
+        self.plugin_refuse(why);
+    }
+
+    fn set_command_names(&mut self, list: String, names: Vec<String>) {
+        let names = names.iter().map(|n| commands::quoted(n)).collect();
+        Arc::make_mut(&mut self.plugins.names).insert(list, Arc::new(names));
     }
 
     fn kick(&mut self, id: i32, reason: &str) {
@@ -3888,6 +3908,11 @@ impl pl::Host for Sim {
         if !self.players.contains_key(&id) {
             return Err("that player is not online".into());
         }
+        // A Bedrock game shows no form while a chest or menu is open: it says it is busy
+        // until that closes. Java shows the form over it.
+        if self.players.get(&id).is_some_and(|p| p.snap.edition == crate::game::Edition::Bedrock) {
+            self.close_screen(id, true);
+        }
         // One form at a time: the one before is closed, and answered so.
         self.plugin_form_close(id, None);
         self.plugins.screens.next += 1;
@@ -4271,23 +4296,25 @@ impl Sim {
         self.with_plugins(|rt, h| rt.on_book_sign(h, &p, title, pages)).unwrap_or(true)
     }
 
-    /// A projectile hit a block or an entity (plugins only hear of it).
-    pub(super) fn plugin_projectile_hit(&mut self, m: &mob::Mob, shooter: Option<i32>, block: Option<[i32; 3]>, entity: Option<i32>) {
+    /// A projectile is at a block or an entity: false when a plugin lets it fly on, or keeps the
+    /// block from doing anything.
+    pub(super) fn plugin_projectile_hit(&mut self, m: &mob::Mob, shooter: Option<i32>, block: Option<[i32; 3]>, entity: Option<i32>) -> bool {
         if !self.plugins.wants(Ev::ProjectileHit) {
-            return;
+            return true;
         }
         let hit = match (block, entity) {
             (Some(b), _) => pl::ProjectileHit::Block(api_pos(b, self.dim())),
             (None, Some(e)) => match self.api_entity(e) {
                 Some(e) => pl::ProjectileHit::Entity(e),
-                None => return,
+                None => return true,
             },
-            (None, None) => return,
+            (None, None) => return true,
         };
         let projectile = self.api_mob(m);
         self.plugins.hitting = m.custom_data.as_deref().map(|d| (m.id, d.clone()));
-        self.with_plugins(|rt, h| rt.on_projectile_hit(h, &projectile, shooter, &hit));
+        let goes = self.with_plugins(|rt, h| rt.on_projectile_hit(h, &projectile, shooter, &hit)).unwrap_or(true);
         self.plugins.hitting = None;
+        goes
     }
 
     /// A player or another entity is about to go through a portal: false when a plugin

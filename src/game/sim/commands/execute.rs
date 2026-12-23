@@ -386,7 +386,7 @@ impl Sim {
             };
             return Some(m.equipment[e].clone());
         }
-        match &self.entities.get(&id)?.body {
+        match &self.light_ent(id)?.body {
             Body::Item { stack, .. } if slot == 0 => Some(stack.clone()),
             _ => None,
         }
@@ -395,7 +395,7 @@ impl Sim {
     /// Where local coordinates and `facing` start: the eyes when anchored there.
     fn anchor_pos(&self, src: &Source) -> [f64; 3] {
         if src.eyes {
-            let h = src.entity.and_then(|id| self.ent(id)).map(|e| e.eye).unwrap_or(0.0);
+            let h = src.entity.and_then(|id| self.ent_anywhere(id)).map(|e| e.eye).unwrap_or(0.0);
             [src.pos[0], src.pos[1] + h, src.pos[2]]
         } else {
             src.pos

@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.85.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.87.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [JavaScript and TypeScript](js/README.md), one for
 [Python](python/README.md), and example plugins.
 
@@ -37,12 +37,50 @@ log, by `/plugins`, and in one line when you join.
 | `/plugins off <plugin>`, `/plugins on <plugin>` | switches one off, or on again, without touching its file (`plugins/off.txt` has the list) |
 | `/plugins stopped` | which plugin kept something from happening lately, such as a block that would not break |
 | `/plugins times`, `/plugins times <plugin>` | how much of each tick the plugins took in the last minute, or one of them and what for |
+| `/plugins updates` | asks which plugins there is a newer version of |
+| `/plugins update <plugin>`, `/plugins update all` | gets the newer version and puts it to use |
+| `/plugins back <plugin>` | puts the version back that was there before; once more, and the newer one is back |
+| `/plugins get <address> [<plugin>]` | installs a plugin from the network |
+
+Both editions complete these, and `/perm` below, word by word: the plugins you have, groups and
+permissions included. `/give`, `/setblock` and the like complete plugins' items and blocks.
 
 `flint --check-plugins`, with the server's program and in its folder, says whether that Flint
 runs the plugins that are there, without starting the server: ask a new version before you
 update to it.
 
-When the game stutters, `/plugins times` says whether a plugin is behind it:
+### Getting plugins and newer versions
+
+`/plugins get` takes the address of a project on GitHub, `github:owner/name`, whose newest
+release has the plugin's file, or the web address of a plugin's file. Where several plugins live
+in one place, name the one you want after it:
+
+```
+plugins get github:someone/shop
+plugins get github:someone/many-plugins shop
+plugins get https://example.org/shop.wasm
+```
+
+`plugins/sources.txt` keeps where each plugin came from, a line with its id and the address, and
+that is where `/plugins updates` and `/plugins update` look. You can write lines there for plugins
+you put into the folder yourself. For the others it goes by what the plugin says of itself, if it
+says something: `/plugins <plugin>` shows it.
+
+- A file is looked at before it is used: it has to be that plugin, newer than the one you have,
+  and run on this Flint. If its author names a check sum (GitHub does so by itself), it has to be
+  right. The one that was there goes to `plugins/previous.versions`, for `/plugins back`.
+- Nothing is asked or got unless you type one of these commands, and no plugin can type them.
+- New plugins are got only from the console and RCON, newer versions of those you have by
+  operators of level 4 too. `downloads` under `[plugins]` in `flint.toml` changes that:
+  `"operators"` lets them do both, `"nobody"` switches all of it off.
+- Addresses need https and lead out into the internet. Only one that you type yourself, or write
+  into `sources.txt`, may be of your own network or start with `http://`.
+- What a plugin adds to the game, such as items and blocks, changes with the next restart, as
+  with every reload. You are told when that is so.
+
+### When the game stutters
+
+`/plugins times` says whether a plugin is behind it:
 
 ```
 In the last minute the plugins took 6.41 ms of each tick, 12.8% of what it has
@@ -57,7 +95,8 @@ and of what it has the server do. `/plugins times guards` has a line for each ki
 log tells you without being asked when a plugin takes 15 ms of every tick, or keeps the game
 waiting for 150 ms at once.
 
-What Flint sorts out by itself:
+### What Flint sorts out by itself
+
 
 - **Two copies of a plugin.** The newer version runs, whatever the files are called.
 - **Two plugins with the same command.** The one that starts first keeps `/home`. Every
@@ -207,12 +246,44 @@ impl Plugin for Shop {
   **`asked_last()`** for those that only watch (logs, statistics, maps). Among the others the
   ones that are needed come first, then it goes by the alphabet.
 - **`named(name)`**: a name for people, such as `"Ruby Gems"`. The id stays.
+- **`updates(from)`**: where newer versions are, see [below](#newer-versions-of-your-plugin).
 
 Everything a plugin adds is under its own id (`gems:ruby`), so two plugins never overwrite
 each other's items and blocks. To work together, plugins ask each other: see
 [asking another plugin](#asking-another-plugin) and the
 [`bakery`](examples/bakery/src/lib.rs), which sells bread for the coins of the
 [`bank`](examples/bank/src/lib.rs).
+
+### Newer versions of your plugin
+
+Say in `info` where they are, and whoever has your plugin gets the next one with
+`/plugins update`:
+
+```rust
+fn info(info: PluginInfo) -> PluginInfo {
+    info.updates("github:someone/shop")
+}
+```
+
+- **`github:owner/name`**: the newest release there that is no draft or pre-release, with the
+  plugin's file: `shop.wasm`, `shop-1.4.0.wasm`, or whatever name if it is the only `.wasm`. The
+  release's tag is the version (`v1.4.0`, `shop-v1.4.0`). A release may have several plugins, and
+  each plugin may have releases of its own.
+- **An https address** of a file such as this, on any web site:
+
+  ```json
+  {"version": "1.4.0", "file": "shop-1.4.0.wasm", "sha256": "…", "news": "Shops can be rented"}
+  ```
+
+  `file` is the plugin's file, seen from there or a whole address. `version` lets Flint tell
+  without loading the file, `sha256` is the file's check sum and `news` a few words for the
+  owner; all three may be left out. For several plugins in one file, put each under its id:
+  `{"shop": {…}, "bank": {…}}`.
+- **An https address that ends in `.wasm`**: the file alone. Only `/plugins update` can tell
+  whether it is newer.
+
+Versions are compared like those of Cargo: 1.10.0 is newer than 1.9.0. The version inside the
+file is the one that counts, so raise it in `Cargo.toml` before you publish.
 
 ## What a plugin can do
 
@@ -254,6 +325,7 @@ of these again".
 | `on_heal` | a player who is hurt is about to get health back (`HealCause`: food, a peaceful world, regeneration or a potion) | `HealOutcome::Cancel`, or another amount (`Change`) |
 | `on_experience` | a player is about to get the experience of an orb they picked up | `ExperienceOutcome::Cancel`, or another number (`Change`) |
 | `on_swap_hands` | a player presses the swap-hands key (handy for opening a menu) | yes |
+| `on_emote` | a Bedrock player does an emote; its id is a UUID (a way to open a menu without a command, where there is no key for it) | yes (others do not see it; the player's own game plays it anyway) |
 | `on_drop_item`, `on_pickup_item` | a player throws an item out, or walks over one | yes |
 | `on_consume` | a player finishes eating or drinking | yes |
 | `on_item_release` | a player lets go of an item they held in use for `ticks` ticks: one of your own that is held, or a bow, a trident, a shield, a meal they did not finish (see [items held in use](#items-held-in-use)) | |
@@ -296,7 +368,7 @@ of these again".
 | `on_fish` | a player reels in a catch | `FishOutcome::Cancel` (an empty hook), or another item (`Replace`) |
 | `on_fish_wait` | a bobber starts to wait for a fish (`ticks`, with Lure counted) | another wait (`FishWaitOutcome::Change`) |
 | `on_launch` | a player or a mob shot or threw a projectile, which is on its way (change its speed or its data right there) | yes (it is gone) |
-| `on_projectile_hit` | an arrow, trident, snowball or other projectile hit a block or an entity (`ProjectileHit`) | |
+| `on_projectile_hit` | an arrow, trident, snowball or other projectile hit a block or an entity (`ProjectileHit`) | it flies on through the entity as if nobody were there; a block does nothing (a target gives no signal, a pot does not break), but still stops it |
 | `on_portal` | a player, mob or item is about to go through a portal (`to` is where it leads) | yes (it stays) |
 | `on_sign_change` | a player finished writing on a sign | yes, or other lines (`SignOutcome::Rewrite`) |
 | `on_book_sign` | a player is signing a book and quill | yes (it stays a book and quill) |
@@ -542,7 +614,8 @@ own](#worlds-of-your-own)), and calls work in any of them.
 - **Server:** `get_server_info` (versions, seed, view distance, player limit) and
   `plugins` (what else is loaded).
 - **Commands:** `register_command` (or the `Command` builder) adds a command to both
-  editions' command lists. `op_level(n)` hides it from players below that operator level;
+  editions' command lists; with [forms](#commands-with-parts) the game reads, completes and
+  checks its parts. `op_level(n)` hides it from players below that operator level;
   `permission("myplugin.node")` lets the server's owner decide who may use it instead
   (see "Permissions" below). `run_command` runs any command as the console and returns
   its output. `run_command_as` runs one as a player. (`/plugins` and plugins' commands run
@@ -572,6 +645,70 @@ own](#worlds-of-your-own)), and calls work in any of them.
   [asking another plugin](#asking-another-plugin).
 - **Logging:** `info!`, `warn!`, `error!` write to the server log, labelled with the
   plugin's id.
+
+### Commands with parts
+
+A command that says how it is written is shown, completed and checked by the game, on both
+editions, before the plugin hears of it:
+
+```rust
+Command::new("warp")
+    .description("Go to a place by its name")
+    .form([part::name("name", "places")])
+    .form([part::name("name", "places"), part::players("who")])
+    .register()?;
+
+fn on_command(&mut self, sender: CommandSender, _command: String, _args: Vec<String>) -> Outcome {
+    let given = Command::given();
+    let Some(place) = self.place(given.text("name").unwrap_or_default()) else {
+        server::refuse("There is no such warp");
+        return Outcome::Allow;
+    };
+    for p in given.players("who") { p.teleport(place); }
+    Outcome::Allow
+}
+```
+
+Each `form` is one way to write it, made of parts that each have a name of their own, words included.
+`form([])` is the command alone. A line that fits no form is refused with the game's own words ("Expected
+whole number") and never reaches the plugin.
+
+| Part | Typed | `given.` |
+| --- | --- | --- |
+| `word("give")` | this very word | `has("give")` |
+| `choice("colour", &["red", "blue"])` | one of these words | `text` |
+| `yes_no("on")` | `true`, `false` | `yes_no` |
+| `whole("count", 1..=64)`, `number("chance", 0.0..=1.0)` | a number between the two | `whole`, `number` |
+| `time("for")` | `90s`, `2d`, `40` (ticks) | `whole`, in ticks |
+| `player("to")`, `players("who")` | a name, `@p`, `@a[level=5..]` | `player`, `players` |
+| `entity("what")`, `entities("which")` | the same, and `@e[type=cow]` | `entity`, `entities` |
+| `position("where")`, `block_position("at")` | `10 64 -3.5`, `~ ~1 ~`, `^ ^ ^5` | `position`, `block_position` |
+| `item("item")`, `block("block")` | `diamond`, `gems:ruby`, `oak_stairs[facing=east]` | `item`, `block` |
+| `dimension("world")` | `the_nether`, `arenas:plots` | `dimension` |
+| `name("warp", "places")` | a word or `"several words"`, completed from a list of yours | `text` |
+| `text("title")`, `rest("reason")` | a word or `"several words"`; everything to the end of the line | `text` |
+
+- **Players who are not here** are no answer to `player`: the game says so by itself. A plugin that
+  wants the names of people who are away takes `text` or `name`. Selectors such as `@a` are for
+  operators of level 2 and up, as in the game's own commands.
+- **Lists of names:** `server::set_command_names("places", &names)` says what `name("...", "places")` is
+  completed with. Set it again whenever it changes: Bedrock players' lists follow within two seconds.
+  It is only an offer: the plugin says whether there is such a name.
+- **`text` and `rest`** are completed by the plugin itself, in `on_complete` (Java only).
+- **Refusing:** `server::refuse("why")` tells the player so in red, and the command counts as failed for
+  command blocks, functions and `/execute store success`. `server::reply` is the answer of one that
+  worked.
+- **The place:** `server::command_place()` is where the command is used: at the player's feet, on a
+  command block, or where `/execute at` puts it. `~ ~ ~` means the same place.
+- Bedrock lists what fits its own command screen: a name, a number, a choice, a player. For the
+  rest (items with components, times) it shows a field for text, and Flint reads the line as ever.
+
+Plugins' commands, with forms or without, work wherever commands do: `/execute as @a run warp home`,
+command blocks, functions of data packs, `/schedule`. There the sender is the player the command is
+run as, or else the console. The answer goes to whoever typed the command; a command block keeps it
+as its last output, and in a function nobody reads it. When a plugin's command has the name of one of the game's, players and the console get the
+plugin's; data packs and command blocks, which were written for the game's, keep that one, and reach
+the plugin's as `<plugin>:<command>`. The example `warps` has a command with every kind of part.
 
 ### Asking another plugin
 
@@ -654,7 +791,7 @@ them in `permissions.json` in the server's folder:
 /perm group builders add gems.*           a group: every gems permission
 /perm player Steve group add builders     put a player in a group
 /perm group builders parent add helpers   a group has what another group has
-/perm check Steve gems.give               see whether a player has it, and why not
+/perm check Steve gems.give               see whether a player has it
 /perm player Steve | group builders | groups | nodes | reload
 ```
 
@@ -3501,6 +3638,8 @@ fn on_form_response(&mut self, player: Player, form: u32, response: FormResponse
 - A player has one form at a time. A new one closes the one before, whose plugin hears
   `Closed`. Closing a question counts as "no", and closing a menu with a single button
   counts as that button. A player who leaves the server answers nothing.
+- On Bedrock a form also closes the chest or menu that was open (`on_menu_close`), because
+  the game shows no form over one. Java shows it over the menu, which stays open.
 - Flint checks every answer against the form it showed: a button the form does not
   have, a choice outside the list, a number outside the slider or an answer to a form
   that is no longer open never reach the plugin. Text is cut at the field's length.
@@ -4276,8 +4415,7 @@ cargo build --release --target wasm32-wasip2 --workspace
 
 Other pictures of a held item for Bedrock players, pictures in the lower half of the screen,
 brewing in a bottle of a plugin's own, entity selectors for players below level 2
-(`minecraft.command.selector`), UDP, and cancelling a projectile's hit itself (cancel the
-damage it does instead).
+(`minecraft.command.selector`) and UDP.
 
 ## Limits and the sandbox
 
@@ -4294,6 +4432,7 @@ job_seconds = 60       # longest a job may run
 require_pack = false   # see "Items of your own" and "Blocks of your own"
 java_pack_url = ""
 database_max_mb = 256  # how big each plugin's database may grow
+downloads = "console"  # see "Getting plugins and newer versions"
 
 [plugins.network]      # the hosts each plugin may reach, and ports it may listen on (none by default)
 # bank = ["discord.com"]

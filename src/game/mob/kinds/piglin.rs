@@ -248,7 +248,7 @@ fn throw_item(m: &Mob, cx: &mut Cx, stack: ItemStack, target: [f64; 3]) {
 
 /// `throwItemsTowardPos`: the off-hand arm swings and the items fly a block above the spot.
 fn throw_items_toward(m: &Mob, cx: &mut Cx, items: Vec<ItemStack>, target: [f64; 3]) {
-    cx.push(Action::Swing { id: m.id, offhand: true });
+    cx.push(Action::Swing { id: m.id, offhand: true, motion: Default::default() });
     for stack in items {
         throw_item(m, cx, stack, [target[0], target[1] + 1.0, target[2]]);
     }

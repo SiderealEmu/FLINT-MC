@@ -166,14 +166,14 @@ fn a_cart_on_a_wolf_keeps_its_heading() {
     assert_eq!(t.mobs.list[&cart].yaw, 40.0);
 }
 
-/// `AbstractHorse.addPassenger`: a rider looks where the horse's head does.
+/// `AbstractHorse.addPassenger`: a rider looks where the horse's head did before this tick.
 #[test]
 fn riders_look_where_the_horse_looks() {
     let mut t = sim("riding-looks");
     let (horse, cow) = (mob_at(&mut t, "horse", [0.5, -60.0, 0.5]), mob_at(&mut t, "cow", [0.5, -60.0, 0.5]));
     {
         let h = t.mobs.list.get_mut(&horse).unwrap();
-        (h.yaw, h.head_yaw, h.pitch) = (10.0, 35.0, 5.0);
+        (h.yaw, h.head_yaw, h.pitch, h.old_look) = (10.0, 36.0, 5.0, [35.0, 5.0]);
     }
     assert!(t.start_riding(cow, horse, true));
     assert_eq!((t.mobs.list[&cow].yaw, t.mobs.list[&cow].pitch), (35.0, 5.0));

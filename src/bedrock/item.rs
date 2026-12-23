@@ -362,8 +362,8 @@ fn user_nbt(s: &ItemStack) -> Option<Compound> {
         // The block in the cube in a bucket: the client puts this text under the name.
         let name = strip(t.as_compound().map_or_else(|| t.as_str(), |c| c.str("id")).unwrap_or(""));
         let lang = crate::text::lang();
-        if let Some(text) = lang.get(&format!("block.minecraft.{name}")).or_else(|| lang.get(&format!("item.minecraft.{name}"))) {
-            c.insert("ColorID", Tag::String(text.into()));
+        if let Some(key) = ["block", "item"].map(|k| format!("{k}.minecraft.{name}")).into_iter().find(|k| lang.contains_key(k)) {
+            c.insert("ColorID", Tag::String(Text::tr(&key, Vec::new()).to_bedrock()));
         }
     }
     if let Some(cost) = s.component("repair_cost").and_then(Tag::as_i64) {
@@ -1220,6 +1220,21 @@ pub(crate) mod tests {
             assert_eq!((shown.str("Name"), shown.get("Count")), (Some(it.id.as_str()), Some(&Tag::Byte(3))));
         }
         assert_eq!(disk_nbt(&ItemStack::new(crate::data::items::item_id("emerald").unwrap(), 1)).unwrap().str("Name"), Some("minecraft:emerald"));
+    }
+
+    /// The game's names of things on an item are the server's to say (a map to a buried treasure).
+    #[test]
+    fn names_from_the_game_are_in_the_players_language() {
+        crate::vanilla::languages::put("xx_it", &[("item.minecraft.buried_treasure_map", "Schatzkarte"), ("block.minecraft.stone", "Stein")]);
+        let mut map = ItemStack::new(crate::data::items::item_id("filled_map").unwrap(), 1);
+        map.set_component("item_name", Text::key("item.minecraft.buried_treasure_map").0);
+        let name = |s: &ItemStack| disk_nbt(s).and_then(|n| Some(n.compound("tag")?.compound("display")?.str("Name")?.to_string()));
+        assert_eq!(name(&map).as_deref(), Some("§rBuried Treasure Map"));
+        let _reader = crate::text::read_by(Some(&"xx_it".into()));
+        assert_eq!(name(&map).as_deref(), Some("§rSchatzkarte"));
+        let mut bucket = ItemStack::new(crate::data::items::item_id("sulfur_cube_bucket").unwrap(), 1);
+        bucket.set_component("sulfur_cube_content", crate::command::snbt::parse_str(r#"{id:"minecraft:stone",count:1}"#).ok().unwrap());
+        assert_eq!(disk_nbt(&bucket).unwrap().compound("tag").unwrap().str("ColorID"), Some("Stein"));
     }
 
     #[test]

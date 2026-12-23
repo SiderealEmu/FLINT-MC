@@ -64,7 +64,8 @@ def keep_gold(player, pos, block):
 
 The plugin's id, version, description and authors come from `[project]` in `pyproject.toml`. What players see it called,
 and `needs`, `clashes`, `offers` and `asked` (see [Plugins that go together](../README.md#plugins-that-go-together)) are said
-with `about(name="Rubies", needs=["bank"])`. It starts with `plugin.py` or `main.py`, or with the module that
+with `about(name="Rubies", needs=["bank"])`, and so is `updates`, where [newer versions](../README.md#newer-versions-of-your-plugin)
+are. It starts with `plugin.py` or `main.py`, or with the module that
 `[tool.flint] main = "..."` names, and may have as many other files and packages as you like. A single file can be built
 too: `flint-plugin build ruby.py`.
 
@@ -114,24 +115,46 @@ late: decide in a function that is not `async`.
 
 ## Commands
 
-A command is a function. Its name is the command's, the first line of its text is the description, and its parameters are the
-words that come after the command:
+A command is a function. Its name is the command's, the first line of its text is the description, and its parameters are
+what comes after the command:
 
 ```python
+from typing import Annotated, Literal
+
 @command(op_level=2, aliases=["prize"])
-def reward(call, who: Player, count: int = 1, *, reason: str = "for being there"):
+def reward(call, who: Player, count: Annotated[int, range(1, 65)] = 1, *, reason: str = "for being there"):
     """Gives somebody diamonds"""
     server.give_item(who, ItemStack("minecraft:diamond", count))
     server.broadcast(f"§b{who.name} gets {count} diamonds {reason}")
 ```
 
-`/reward Steve 3 for the bridge` calls it. `int`, `float` and `bool` are read as such, a `Player` is somebody who is here,
-`Literal["on", "off"]` is one of these words (all of them are completed while typing), `*words: str` is any number of
-words, and what comes after a lone `*` gets the rest of the line as one text. Whoever types something else is shown how
-the command is used, as they are when the function returns `False`. `raise Refuse("§cNot now")` tells them why not.
+`/reward Steve 3 for the bridge` calls it. The game reads every parameter as what it is said to be, both editions show
+and complete it, and a line that does not fit never gets to the function:
+
+| Parameter | Typed |
+| --- | --- |
+| `int`, `Annotated[int, range(1, 65)]`, `float`, `bool` | a number, `true` or `false` |
+| `Player`, `list[Player]` | somebody who is here; `@a`, `@a[distance=..5]` |
+| `Entity`, `list[Entity]` | `@n[type=cow]`, `@e[type=cow]` |
+| `Location`, `BlockPos` | `10 64 -3.5`, `~ ~1 ~` |
+| `ItemStack`, `Dimension` | `diamond`, `gems:ruby`; `the_nether` |
+| `Literal["on", "off"]` | one of these words |
+| `Annotated[str, "homes"]` | a word, completed from the list that `server.set_command_names("homes", [...])` keeps |
+| `str` | a word, or `"several words"` |
+| `*words: str` | any number of words |
+| `*, reason: str` | the rest of the line as one text |
+
+A parameter with a default may be left out. `raise Refuse("Not now")` tells them why not, in red, and the command has failed;
+a function that returns `False` shows how it is used. A command with several ways to write it says them itself, and what was
+not typed is `None` or the default:
+
+```python
+@command(forms=[["give", {"to": "players"}, {"count": {"whole": (1, 64)}}], ["list"]])
+def gems(call, give=None, to=(), count=1, list=None): ...
+```
 
 `call.reply(...)` answers whoever ran it, also after an `await`; `call.player` is the player, or `None` for the console
-and command blocks. Other completions:
+and command blocks. Other completions for a `str` (Java only):
 
 ```python
 @command

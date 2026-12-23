@@ -48,7 +48,8 @@ impl Turn {
     pub fn of(self, own: f32) -> f32 {
         match self {
             Turn::By(d) => own + d,
-            Turn::To(a) => a,
+            // (Vanilla adds it to nothing, which makes -0 a 0.)
+            Turn::To(a) => 0.0 + a,
         }
     }
 
@@ -360,6 +361,11 @@ impl Sim {
                     along.push(n);
                 }
             }
+        }
+        if away && self.cmd.chain.runs() {
+            // Commands that run as it stay with the one that was here.
+            let old = Entity { ride: None, ..self.entities.get(&id)?.clone() };
+            self.keep_gone(id, old);
         }
         let e = self.entities.get_mut(&id)?;
         let (yaw, pitch, vel) = trip.arrive(e.rot[0], e.rot[1], e.vel);

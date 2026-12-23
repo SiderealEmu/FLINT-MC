@@ -30,7 +30,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.85.0";
+pub const API_VERSION: &str = "0.87.0";
 
 /// The plugin API itself.
 pub const API: &str = include_str!("../../plugin-sdk/wit/flint.wit");
@@ -48,9 +48,11 @@ fn now_tick() -> u64 {
 /// A plugin's store data: its sandbox, and what it registered.
 pub struct State {
     id: String,
+    /// The version of the plugin API it was built for (the 85 of 0.85), when that is an older one.
+    older: Option<u32>,
     host: HostPtr,
-    /// Who ran the command being handled (for `reply`).
-    sender: Option<CommandSender>,
+    /// The command being handled.
+    used: Option<Used>,
     wasi: WasiCtx,
     table: ResourceTable,
     limits: StoreLimits,
@@ -170,8 +172,9 @@ impl State {
             let_off: Duration::ZERO,
             others: Duration::ZERO,
             id: id.to_string(),
+            older: None,
             host: HostPtr::default(),
-            sender: None,
+            used: None,
             wasi,
             table: ResourceTable::new(),
             limits: StoreLimitsBuilder::new().memory_size(max_memory).instances(64).tables(64).memories(64).build(),
@@ -655,6 +658,15 @@ impl Ready {
         Some(Ready { engine, found, code, broken, plan, took: started.elapsed() })
     }
 
+    /// Who the plugin in this file is, once it is known that it runs here. Its code is kept for
+    /// when it is put to use.
+    pub fn look_at(s: &Settings, file: &std::path::Path) -> Result<PluginInfo, String> {
+        let engine = engine().map_err(|e| format!("cannot start the WebAssembly engine: {e}"))?;
+        let linker = linker(&engine).map_err(|e| e.to_string())?;
+        let code = compiled::component(&engine, file, &s.code_folder)?;
+        identify(&engine, &linker, &code, s).map(|(_, info, _)| info)
+    }
+
     /// What becomes of each plugin file, a line for each, and whether every one that is to run does.
     pub fn report(&self) -> (Vec<String>, bool) {
         let mut out = Vec::new();
@@ -751,6 +763,7 @@ impl Runtime {
                         Some(fit::Held::Copy(_)) | None => {}
                     }
                     (p.modified, p.older) = (*modified, older.clone());
+                    p.store.data_mut().older = older.as_ref().and_then(|v| v.split('.').nth(1)?.parse().ok());
                     place.insert(i, plugins.len());
                     plugins.push(p);
                 }
@@ -1067,7 +1080,8 @@ impl Runtime {
                 name,
                 shown,
                 plugin: i,
-                usage: c.usage.clone(),
+                usage: if c.usage.is_empty() { super::typed::usage(&c.name, &c.forms) } else { c.usage.clone() },
+                forms: super::typed::forms(id, &c.forms),
                 description: c.description.clone(),
                 op_level: c.op_level.min(4),
                 permission: c.permission.clone(),
@@ -1107,6 +1121,11 @@ impl Runtime {
 
     pub fn list(&self) -> Vec<(String, String, bool)> {
         self.plugins.iter().map(|p| (p.info.name.clone(), p.info.version.clone(), p.enabled && !p.failed)).collect()
+    }
+
+    /// The ids of all plugins, in the order of the alphabet.
+    pub fn ids(&self) -> BTreeSet<String> {
+        self.plugins.iter().map(|p| p.info.id.clone()).collect()
     }
 
     /// How each plugin is doing, in the order they are asked about events.
@@ -1263,16 +1282,17 @@ impl Runtime {
     }
 
     /// Run a plugin command. False when the plugin wants its usage shown.
-    pub fn on_command(&mut self, host: &mut (dyn Host + 'static), cmd: &CommandInfo, sender: CommandSender, args: &[String]) -> bool {
+    pub fn on_command(&mut self, host: &mut (dyn Host + 'static), cmd: &CommandInfo, used: impl Into<Used>, args: &[String]) -> bool {
+        let used = used.into();
         let deadline = self.plugins.deadline;
         let mut p = self.plugins.at_mut(cmd.plugin);
         if !p.enabled || p.failed {
             return true;
         }
         let name = cmd.own_name().to_string();
-        let s2 = sender.clone();
+        let sender = used.sender.clone();
         !matches!(
-            call(&mut p, host, deadline, For::Other("on_command"), Some(sender), |b, s| b.flint_plugin_events().call_on_command(s, &s2, &name, args)),
+            call(&mut p, host, deadline, For::Other("on_command"), Some(used), |b, s| b.flint_plugin_events().call_on_command(s, &sender, &name, args)),
             Some(Outcome::Cancel | Outcome::Unhandled)
         )
     }
@@ -1759,8 +1779,12 @@ impl Runtime {
         self.ask(host, Ev::BookSign, |b, s| b.flint_plugin_events().call_on_book_sign(s, player, title, pages))
     }
 
-    pub fn on_projectile_hit(&mut self, host: &mut (dyn Host + 'static), projectile: &Entity, shooter: Option<i32>, hit: &ProjectileHit) {
-        self.tell(host, Ev::ProjectileHit, |b, s| b.flint_plugin_events().call_on_projectile_hit(s, projectile, shooter, hit));
+    pub fn on_projectile_hit(&mut self, host: &mut (dyn Host + 'static), projectile: &Entity, shooter: Option<i32>, hit: &ProjectileHit) -> bool {
+        self.ask(host, Ev::ProjectileHit, |b, s| {
+            let said = b.flint_plugin_events().call_on_projectile_hit(&mut *s, projectile, shooter, hit)?;
+            // (There was nothing to cancel before API 0.86.)
+            Ok(if said == Outcome::Cancel && s.data().older.is_some_and(|v| v < 86) { Outcome::Allow } else { said })
+        })
     }
 
     pub fn on_portal(&mut self, host: &mut (dyn Host + 'static), entity: &Entity, to: Dimension) -> bool {
@@ -1805,6 +1829,10 @@ impl Runtime {
 
     pub fn on_swap_hands(&mut self, host: &mut (dyn Host + 'static), player: &Player) -> bool {
         self.ask(host, Ev::SwapHands, |b, s| b.flint_plugin_events().call_on_swap_hands(s, player))
+    }
+
+    pub fn on_emote(&mut self, host: &mut (dyn Host + 'static), player: &Player, emote: &str) -> bool {
+        self.ask(host, Ev::Emote, |b, s| b.flint_plugin_events().call_on_emote(s, player, emote))
     }
 
     pub fn on_drop_item(&mut self, host: &mut (dyn Host + 'static), player: &Player, item: &ItemStack) -> bool {
@@ -2253,7 +2281,7 @@ fn call<R>(
     host: &mut (dyn Host + 'static),
     deadline: u64,
     what: For,
-    sender: Option<CommandSender>,
+    used: Option<Used>,
     f: impl FnOnce(&Bindings, &mut Store<State>) -> wasmtime::Result<R>,
 ) -> Option<R> {
     if p.failed {
@@ -2263,7 +2291,7 @@ fn call<R>(
     {
         let st = p.store.data_mut();
         st.host.set(host);
-        st.sender = sender;
+        st.used = used;
         st.call_started = began;
         st.let_off = Duration::ZERO;
         st.others = Duration::ZERO;
@@ -2272,7 +2300,7 @@ fn call<R>(
     let r = f(&p.bindings, &mut p.store);
     let st = p.store.data_mut();
     st.host.clear();
-    st.sender = None;
+    st.used = None;
     if let Some(db) = &mut st.db
         && db.end_call()
     {
@@ -2592,10 +2620,8 @@ impl server::Host for State {
     }
 
     fn reply(&mut self, message: String) {
-        match self.sender.clone() {
-            Some(CommandSender::Player(p)) => self.host().send_message(p.id, &message),
-            Some(CommandSender::Console) => self.host().console_reply(&message),
-            None => {}
+        if let Some(to) = self.used.as_ref().map(|u| u.sender.clone()) {
+            self.host().reply(&to, &message);
         }
     }
 
@@ -3828,14 +3854,37 @@ impl server::Host for State {
         self.host().spawn_particle(&particle, at, count.min(10_000), spread, speed, only)
     }
 
+    fn refuse(&mut self, message: String) {
+        if self.used.is_some() {
+            self.host().refuse(&message);
+        }
+    }
+
+    fn command_values(&mut self) -> Vec<CommandGiven> {
+        self.used.as_ref().map(|u| u.values.clone()).unwrap_or_default()
+    }
+
+    fn command_place(&mut self) -> Option<Location> {
+        self.used.as_ref().map(|u| u.place)
+    }
+
+    fn set_command_names(&mut self, name_list: String, names: Vec<String>) -> Result<(), String> {
+        self.not_in_a_job()?;
+        let names = super::typed::names(&name_list, names)?;
+        let list = super::typed::list_name(&self.id, &name_list);
+        self.host().set_command_names(list, names);
+        Ok(())
+    }
+
     fn register_command(&mut self, spec: CommandSpec) -> Result<(), String> {
         self.not_in_a_job()?;
+        super::typed::check(&spec.forms)?;
         let spec = CommandSpec { name: spec.name.to_ascii_lowercase(), aliases: spec.aliases.iter().map(|a| a.to_ascii_lowercase()).collect(), ..spec };
         for n in std::iter::once(&spec.name).chain(spec.aliases.iter()) {
             if !valid_name(n) {
                 return Err(format!("\"{n}\" is not a valid command name (lowercase letters, digits, - and _)"));
             }
-            if n == "plugins" || n == "perm" {
+            if n == "plugins" || n == "perm" || n == "crosssave" {
                 return Err(format!("/{n} belongs to the server"));
             }
         }

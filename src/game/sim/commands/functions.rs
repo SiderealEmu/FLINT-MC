@@ -106,6 +106,14 @@ pub(in crate::game::sim) struct Functions {
     /// every reload so the advancements know to rebuild.
     pub adv_files: BTreeMap<String, serde_json::Value>,
     pub generation: u64,
+    /// Vanilla's command tree with the plugins' commands (None: there are none). Packs are read
+    /// before plugins start: `settled` says that they have.
+    tree: Option<Arc<Tree>>,
+    settled: bool,
+    /// Functions that could not be read (id, text and why): a plugin may bring the commands
+    /// they miss. And the function tags' files, for when it does.
+    unread: Vec<(String, String, String)>,
+    tag_files: BTreeMap<String, Vec<serde_json::Value>>,
 }
 
 impl Functions {
@@ -125,6 +133,10 @@ impl Functions {
             macros: Default::default(),
             adv_files: BTreeMap::new(),
             generation: 0,
+            tree: None,
+            settled: false,
+            unread: Vec::new(),
+            tag_files: BTreeMap::new(),
         };
         f.load_events();
         f.reload(None);
@@ -350,18 +362,13 @@ impl Functions {
             return Err(errors);
         }
         loot::replace_pack_files(ready);
-        let tree = tree();
-        let ctx = ParseCtx::new(self.level);
         self.fns.clear();
-        for (fid, text) in sources {
-            match parse_function(&fid, &text, tree, &ctx) {
-                Ok(f) => {
-                    self.fns.insert(f.id.clone(), Arc::new(f));
-                }
-                Err(e) => log::error!("Failed to load function {fid}: {e}"),
-            }
+        self.unread = sources.into_iter().map(|(id, text)| (id, text, String::new())).collect();
+        self.tag_files = tag_files;
+        self.read_functions();
+        if self.settled {
+            self.tell_unread();
         }
-        self.tags = resolve_tags(&tag_files, &self.fns);
         self.adv_files = adv_files.into_iter().map(|(id, (_, v))| (id, v)).collect();
         crate::world::worldgen::structure::template::set_sources(self.dir.join("generated"), structures, vanilla_at.is_none());
         self.macros.clear();
@@ -371,6 +378,45 @@ impl Functions {
             log::info!("Loaded {} functions and {} function tags from {} data packs", self.fns.len(), self.tags.len(), selected.len());
         }
         Ok(())
+    }
+
+    /// Read the functions that are still to be read. The number of those that could be.
+    fn read_functions(&mut self) -> usize {
+        let own = self.tree.clone();
+        let tree = own.as_deref().unwrap_or_else(|| tree());
+        let ctx = ParseCtx::new(self.level);
+        let mut read = 0;
+        for (id, text, _) in std::mem::take(&mut self.unread) {
+            match parse_function(&id, &text, tree, &ctx) {
+                Ok(f) => {
+                    self.fns.insert(f.id.clone(), Arc::new(f));
+                    read += 1;
+                }
+                Err(why) => self.unread.push((id, text, why)),
+            }
+        }
+        self.tags = resolve_tags(&self.tag_files, &self.fns);
+        read
+    }
+
+    fn tell_unread(&self) {
+        for (id, _, why) in &self.unread {
+            log::error!("Failed to load function {id}: {why}");
+        }
+    }
+
+    /// The plugins' commands are these now: functions may use them. (One that names a command
+    /// which is gone fails when it comes to it.)
+    pub fn plugin_commands(&mut self, tree: Option<Arc<Tree>>) {
+        (self.tree, self.macros) = (tree, Default::default());
+        let first = !std::mem::replace(&mut self.settled, true);
+        let read = if self.unread.is_empty() { 0 } else { self.read_functions() };
+        if read > 0 {
+            log::info!("Loaded {read} functions that use commands of plugins");
+        }
+        if first {
+            self.tell_unread();
+        }
     }
 
     fn events_path(&self) -> PathBuf {
@@ -706,7 +752,8 @@ impl Sim {
                 return Ok(body);
             }
         }
-        let tree = tree();
+        let own = self.cmd.fns.tree.clone();
+        let tree = own.as_deref().unwrap_or_else(|| tree());
         let ctx = ParseCtx::new(self.cmd.admin.settings.function_permission_level);
         let mut out = Vec::with_capacity(f.entries.len());
         for e in &f.entries {
@@ -1192,6 +1239,62 @@ mod tests {
         // 65,536 calls deep, and each call and command counts.
         s.console_command("function t:deep", false);
         assert_eq!(score(&mut s, "#n"), Some(32768));
+    }
+
+    /// A function that kills what it runs as, empties it or sends it to another dimension goes
+    /// on as that same entity (vanilla's commands hold the object), which nobody else finds.
+    #[test]
+    fn a_function_goes_on_as_what_it_killed() {
+        let after = "execute store success storage t:t me byte 1 if entity @s\n\
+            data modify storage t:t tags set from entity @s Tags\n\
+            execute store success storage t:t tagged byte 1 run tag @s add late\n\
+            execute store result storage t:t found int 1 if entity @e[tag=late]\n\
+            scoreboard players set @s s 3\n\
+            execute store result storage t:t score int 1 run scoreboard players get @s s\n\
+            execute at @s run summon marker ~ ~1 ~ {Tags:[left]}\n";
+        let f = |first: &str| format!("{first}\n{after}");
+        let (kill, empty, away) = (f("kill @s"), f("data merge entity @s {Item:{id:air}}"), f("execute in the_nether run tp @s 0 100 0"));
+        let mut s = with_functions("function-after-kill", &[("t:kill", &kill), ("t:empty", &empty), ("t:away", &away), ("t:new", after)]);
+        s.console_command("forceload add 0 0", false);
+        let item = "summon item 3.5 -60 3.5 {Item:{id:stone},Tags:[a]}";
+        for (made, run, tags) in [
+            (item, "execute as @e[tag=a] run function t:kill", "[\"a\"]"),
+            ("summon marker 3.5 -60 3.5 {Tags:[a]}", "execute as @e[tag=a] run function t:kill", "[\"a\"]"),
+            (item, "execute as @e[tag=a] run function t:empty", "[\"a\"]"),
+            (item, "execute as @e[tag=a] run function t:away", "[\"a\"]"),
+            ("data modify storage t:t tags set value []", "execute positioned 3.5 -60 3.5 summon item run function t:new", "[]"),
+        ] {
+            s.console_command(made, false);
+            s.console_command(run, false);
+            let mut ask = |c: &str| s.console_command(c, false).concat();
+            let got: Vec<String> = ["me", "tagged", "found", "score", "tags"].iter().map(|k| ask(&format!("data get storage t:t {k}")).split(": ").nth(1).unwrap_or("").to_string()).collect();
+            assert_eq!(got, ["1b", "1b", "0", "3", tags], "{made} / {run}");
+            assert_eq!(ask("data get entity @e[tag=left,limit=1] Pos").split(": ").nth(1), Some("[3.5d, -59.0d, 3.5d]"), "{made} / {run}");
+            assert!(ask("scoreboard players list").contains("There are 1 tracked"), "{run}: {}", ask("scoreboard players list"));
+            assert_eq!(ask("execute if entity @e[tag=late]"), "Test failed");
+            s.console_command("scoreboard players reset * s", false);
+            s.console_command("kill @e", false);
+            s.run_tick();
+            assert!(s.cmd.scoreless.is_empty());
+        }
+    }
+
+    /// An item with nothing in it is there until its next tick, and may be filled again.
+    #[test]
+    fn an_emptied_item_goes_in_its_tick() {
+        let mut s = with_functions("function-empty-item", &[]);
+        s.console_command("forceload add 0 0", false);
+        s.console_command("summon item 3.5 -60 3.5 {Item:{id:stone}}", false);
+        let mut ask = |c: &str| s.console_command(c, false).concat();
+        ask("item replace entity @e[type=item] contents with air");
+        assert_eq!(ask("data get entity @e[type=item,limit=1] Item"), "Found no elements matching Item");
+        ask("item replace entity @e[type=item] contents with dirt");
+        s.run_tick();
+        let mut ask = |c: &str| s.console_command(c, false).concat();
+        assert!(ask("data get entity @e[type=item,limit=1] Item.id").contains("minecraft:dirt"));
+        ask("item replace entity @e[type=item] contents with air");
+        s.run_tick();
+        assert_eq!(s.console_command("execute if entity @e[type=item]", false).concat(), "Test failed");
     }
 
     /// A function scheduled for the next tick runs in the next tick, after the game time has
