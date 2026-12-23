@@ -41,6 +41,7 @@ use super::mobs::{self, OwnMob};
 use super::models::{self, Model};
 use super::pack_files::{self, Extra};
 use super::player_moves::{self, Move};
+use super::skins::{self, OwnSkin};
 use super::sounds::{self, Sound};
 use super::zip::Zip;
 use super::{
@@ -376,6 +377,7 @@ pub struct Registry {
     extra: Extra,
     /// By id.
     moves: Vec<Move>,
+    skins: Vec<OwnSkin>,
     /// What turns up in each biome with the plugins' mobs among it, once it was asked for.
     own_spawns: OnceLock<Option<Vec<Settings>>>,
     mob_settings: crate::world::dimtype::PerType<Biomes>,
@@ -782,6 +784,8 @@ pub struct Declared {
     pub pack_files: Vec<(String, super::PackFile)>,
     /// For players' bodies (`plugin::player_moves`).
     pub player_animations: Vec<(String, super::PlayerAnimations)>,
+    /// For people who are no players (`plugin::skins`).
+    pub skins: Vec<(String, super::CustomSkin)>,
     pub look: Vec<(String, super::LookSetting)>,
 }
 
@@ -801,6 +805,8 @@ pub struct Checked {
     extra: Extra,
     /// By id.
     moves: Vec<Move>,
+    /// By id.
+    skins: Vec<OwnSkin>,
     /// What there was no room for, for the owner.
     pub left_out: Vec<String>,
 }
@@ -1062,7 +1068,8 @@ pub fn check(mut declared: Declared) -> Checked {
         _ => None,
     });
     let sounds = sounds::check(declared.sounds, &mut left_out);
-    Checked { names: declared.names, order, items, blocks, icons, models, pictures: declared.pictures, sounds, mobs, extra, moves, left_out }
+    let skins = skins::check(declared.skins, &mut left_out);
+    Checked { names: declared.names, order, items, blocks, icons, models, pictures: declared.pictures, sounds, mobs, extra, moves, skins, left_out }
 }
 
 /// The plugins' categories in Bedrock's creative inventory: one for each plugin in each tab it
@@ -1126,6 +1133,7 @@ impl Checked {
             && !self.pictures
             && self.extra.is_empty()
             && self.moves.is_empty()
+            && self.skins.is_empty()
     }
 
     /// Every plugin item (the blocks' items too) and how many fit in a slot.
@@ -1231,7 +1239,7 @@ impl Registry {
         if checked.is_empty() {
             return None;
         }
-        let Checked { names, order, items: plain, blocks: declared, icons: pictures, models, pictures: on_screen, sounds, mut mobs, extra, moves, .. } = checked;
+        let Checked { names, order, items: plain, blocks: declared, icons: pictures, models, pictures: on_screen, sounds, mut mobs, extra, moves, skins, .. } = checked;
         // Items and the blocks' items in one list, by id.
         enum Src<'a> {
             Item(&'a CustomItem),
@@ -1414,7 +1422,7 @@ impl Registry {
             }
         }
         let mut reg = Registry {
-            java: java_pack(&items, &item_art, &blocks, &block_textures, &icons, &icon_textures, &models, &sounds, &mobs, on_screen, &extra.java),
+            java: java_pack(&items, &item_art, &blocks, &block_textures, &icons, &icon_textures, &models, &sounds, &mobs, &skins, on_screen, &extra.java),
             bedrock: bedrock_pack(&items, &item_art, &blocks, &block_textures, &icons, &icon_textures, &models, &sounds, &mobs, &categories, &moves, &extra.bedrock),
             carrier,
             items,
@@ -1427,6 +1435,7 @@ impl Registry {
             mobs,
             extra: extra.packed(),
             moves,
+            skins,
             own_spawns: OnceLock::new(),
             mob_settings: crate::world::dimtype::PerType::new(),
             by_id,
@@ -1480,6 +1489,11 @@ impl Registry {
     /// By id.
     pub fn mobs(&self) -> &[OwnMob] {
         &self.mobs
+    }
+
+    /// A plugin's own skin by its id (`market:keeper`).
+    pub fn skin(&self, id: &str) -> Option<&OwnSkin> {
+        self.skins.binary_search_by(|s| s.id.as_str().cmp(id)).ok().map(|i| &self.skins[i])
     }
 
     /// What plugins' own mobs add to what turns up in each biome.
@@ -1721,7 +1735,7 @@ impl Registry {
     /// Whether two registries hold the same content (a reload found nothing new). The order the
     /// plugins declared it in does not count.
     pub fn same_as(&self, other: &Registry) -> bool {
-        self.java.sha1 == other.java.sha1 && self.bedrock.sha256 == other.bedrock.sha256 && self.facts() == other.facts() && self.mobs == other.mobs && self.extra.look == other.extra.look && self.moves == other.moves
+        self.java.sha1 == other.java.sha1 && self.bedrock.sha256 == other.bedrock.sha256 && self.facts() == other.facts() && self.mobs == other.mobs && self.extra.look == other.extra.look && self.moves == other.moves && self.skins == other.skins
     }
 
     /// What is not in the packs: how blocks and items behave.
@@ -2049,6 +2063,7 @@ fn java_pack(
     models: &[Model],
     sounds: &[Sound],
     own_mobs: &[OwnMob],
+    own_skins: &[OwnSkin],
     on_screen: bool,
     own_files: &BTreeMap<String, Vec<u8>>,
 ) -> JavaPack {
@@ -2312,6 +2327,7 @@ fn java_pack(
     }
     sounds::java_files(sounds, &mut zip);
     mobs::java_files(own_mobs, &mut zip);
+    skins::java_files(own_skins, &mut zip);
     if !icons.is_empty() {
         // One picture to a provider, as tall as a capital letter and on the same line.
         // Fonts add up across packs, so these lines join the game's own.
@@ -2817,6 +2833,7 @@ pub mod tests {
             let yard = yard.into_iter().chain([yard_pad, yard_plate, yard_scale, yard_rail, yard_booster, yard_detector]);
             let blocks = [planks, stone, krate, window, shaft, step, axle, herb, bin].into_iter().chain(yard);
             let declared = Declared {
+                skins: vec![("flint_test".into(), crate::plugin::CustomSkin { name: "keeper".into(), picture: png(64, [120, 80, 40, 255]), slim: true })],
                 player_animations: vec![(
                     "flint_test".into(),
                     crate::plugin::PlayerAnimations {

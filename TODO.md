@@ -704,6 +704,8 @@ side ([guide](plugin-sdk/README.md)).
   plugins. Tested with scripted clients of both editions.
 - [x] Templates, trees and whole structures put down by plugins: saved, shown to one player,
   turned, mirrored, in ruins. Tested with scripted clients.
+- [x] People who are no players, for plugins: with a skin of the plugin's own or a player's, who
+  look at who comes near, walk, wave and can be clicked. Tested with scripted clients.
 - [ ] Plugin plants of two blocks, and ones that grow into trees
 - [ ] SDKs and tested examples for languages other than Rust
 

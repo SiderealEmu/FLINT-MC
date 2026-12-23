@@ -5134,6 +5134,37 @@ def market(op, user):
     expect(any('market:coin' in t and 'minecraft:emerald' in t and 'maxUses: 8' in t for t in r), f'and keeps that offer ({r})')
     op.run('kill @e[tag=market]', 0.3); op.run('kill @e[type=item]', 0.2)
 
+    # Somebody to sell it: a person with a skin out of the pack, who waves, trades and walks.
+    MANNEQUIN, HER = 86, '@e[type=mannequin,limit=1,sort=nearest]'
+    status, body, _ = http(op.pack['url']) if op.pack else (0, b'', {})
+    try: skin = zipfile.ZipFile(io.BytesIO(body)).read('assets/market/textures/skin/keeper.png')
+    except (zipfile.BadZipFile, KeyError): skin = b''
+    expect(skin[:4] == b'\x89PNG' and struct.unpack('>II', skin[16:24]) == (64, 64), f"the Java pack holds the keeper's skin ({len(skin)} bytes)")
+    [b.pk.clear() for b in (op, user)]
+    r = list(op.run('market keeper', 0.8)); user.pump(0.4)
+    came = [rvi(d, 0)[0] for d in user.got(1) if rvi(d, rvi(d, 0)[1] + 16)[0] == MANNEQUIN]
+    eid = came[0] if came else -1
+    told = [d for p, d in user.pk if b'market:skin/keeper' in d and rvi(d, 0)[0] == eid]
+    expect(len(came) == 1 and told and b'Otto' in told[0] and b'Click to trade' in told[0], f'/market keeper: somebody with that skin, a name and a line under it ({r}, {came}, {len(told)})')
+    [b.pk.clear() for b in (op, user)]
+    op.send(26, vi(eid) + vi(0) + b'\0' + b'\0'); op.pump(0.6); user.pump(0.3)
+    waves = [d for d in user.got(124) if rvi(d, 0)[0] == eid]
+    expect(len(shown(op)) == 1 and len(waves) == 1, f'a click on them opens the trade screen, and they wave ({shown(op)}, {len(waves)})')
+    op.close(); op.pump(0.2); op.chat.clear()
+    op.send(1, vi(eid)); op.pump(0.5)
+    expect(any('Hands off' in t for t in op.chat) and passed(op, f'if entity {HER}'), f'a blow does them no harm, and they mind it ({op.chat})')
+    op.run(f'tp PlugOp {x + 9}.5 {fy} {z}.5 90 0', 0.5)
+    r = list(op.run('market call'))
+    for _ in range(12):
+        if passed(op, 'if entity @e[type=mannequin,distance=..1.5]'): break
+        op.pump(0.4)
+    expect(any('1 on the way' in t for t in r) and passed(op, 'if entity @e[type=mannequin,distance=..1.5]'), f'/market call: they walk to the player ({r})')
+    op.pk.clear(); r = list(op.run('market keeper Notch', 0.6))
+    named = [d for p, d in op.pk if b'Notch' in d and b'skin/keeper' not in d and b'Click to trade' in d]
+    r2 = list(op.run('market close'))
+    expect(named and any('2 went home' in t for t in r2) and passed(op, 'unless entity @e[type=mannequin]'), f'one with the skin of a player, and both go home ({r}, {len(named)}, {r2})')
+    op.run(f'tp PlugOp {x}.5 {fy} {z}.5 0 20', 0.4)
+
     # A stall: saved, shown to one player, built a quarter round, and in ruins.
     op.run('gamemode creative')
     op.run(f'fill {x - 2} {fy} {z + 2} {x + 2} {fy} {z + 6} minecraft:oak_planks'); op.run(f'setblock {x + 2} {fy + 1} {z + 2} minecraft:gold_block')

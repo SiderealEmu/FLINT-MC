@@ -26,7 +26,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.66.0";
+pub const API_VERSION: &str = "0.67.0";
 
 /// The plugin API itself.
 pub const API: &str = include_str!("../../plugin-sdk/wit/flint.wit");
@@ -719,6 +719,7 @@ impl Runtime {
                 out.pictures |= c.pictures;
                 out.pack_files.extend(c.pack_files.into_iter().map(|f| (p.info.id.clone(), f)));
                 out.player_animations.extend(c.player_animations.into_iter().map(|a| (p.info.id.clone(), a)));
+                out.skins.extend(c.skins.into_iter().map(|s| (p.info.id.clone(), s)));
                 out.look.extend(c.look.into_iter().map(|s| (p.info.id.clone(), s)));
             }
         }
@@ -2431,6 +2432,27 @@ impl server::Host for State {
             return Err("that is no place".into());
         }
         self.host().look_at(id, at)
+    }
+
+    fn swing_arm(&mut self, entity: i32, hand: Hand) -> Result<(), String> {
+        self.host().swing_arm(entity, hand)
+    }
+
+    fn spawn_npc(&mut self, at: Location, npc: Npc) -> Result<i32, String> {
+        if !sane(at) {
+            return Err("that position is outside the world".into());
+        }
+        let plugin = self.id.clone();
+        self.host().spawn_npc(&plugin, at, &npc)
+    }
+
+    fn get_npc(&mut self, entity: i32) -> Option<Npc> {
+        self.host().npc(entity)
+    }
+
+    fn set_npc(&mut self, entity: i32, npc: Npc) -> Result<(), String> {
+        let plugin = self.id.clone();
+        self.host().set_npc(&plugin, entity, &npc)
     }
 
     fn attack_target(&mut self, id: i32) -> Option<i32> {

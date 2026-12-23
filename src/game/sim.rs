@@ -284,9 +284,12 @@ mod structure_click_tests;
 mod structure_solid_tests;
 mod structure_contents;
 mod plugin_records;
+mod plugin_npcs;
 mod plugin_trades;
 #[cfg(test)]
 mod plugin_trade_tests;
+#[cfg(test)]
+mod plugin_npc_tests;
 mod plugin_templates;
 #[cfg(test)]
 mod plugin_records_tests;

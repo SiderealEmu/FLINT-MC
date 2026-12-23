@@ -2742,7 +2742,7 @@ impl pl::Host for Sim {
     }
 
     fn walk_to(&mut self, id: i32, to: pl::Vec3, speed: f64) -> Result<bool, String> {
-        self.plug_mob(id)?;
+        self.plug_walker(id)?;
         self.with_mob(id, |m, cx| mob::errand::send(m, cx, [to.x, to.y, to.z], speed)).unwrap_or_else(|| Err("no such entity".into()))
     }
 
@@ -2759,13 +2759,29 @@ impl pl::Host for Sim {
     }
 
     fn look_at(&mut self, id: i32, at: pl::Vec3) -> Result<(), String> {
-        self.plug_mob(id)?;
+        self.plug_walker(id)?;
         let m = self.mobs.list.get_mut(&id).unwrap();
         if m.no_ai {
             return Err("it does not think (NoAI)".into());
         }
         mob::nav::look_at(m, [at.x, at.y, at.z]);
         Ok(())
+    }
+
+    fn swing_arm(&mut self, entity: i32, hand: pl::Hand) -> Result<(), String> {
+        self.plug_swing_arm(entity, hand)
+    }
+
+    fn spawn_npc(&mut self, plugin: &str, at: pl::Location, npc: &pl::Npc) -> Result<i32, String> {
+        self.plug_spawn_npc(plugin, at, npc)
+    }
+
+    fn npc(&mut self, entity: i32) -> Option<pl::Npc> {
+        self.plug_npc(entity)
+    }
+
+    fn set_npc(&mut self, plugin: &str, entity: i32, npc: &pl::Npc) -> Result<(), String> {
+        self.plug_set_npc(plugin, entity, npc)
     }
 
     fn attack_target(&mut self, id: i32) -> Option<i32> {

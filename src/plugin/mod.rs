@@ -43,6 +43,7 @@ pub mod recipes;
 mod runtime;
 pub mod shapes;
 pub mod shields;
+pub mod skins;
 pub mod sounds;
 pub mod stash;
 pub mod web;
@@ -653,6 +654,18 @@ pub trait Host {
     }
     fn stop_walking(&mut self, id: i32) {}
     fn look_at(&mut self, id: i32, at: Vec3) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn swing_arm(&mut self, entity: i32, hand: Hand) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn spawn_npc(&mut self, plugin: &str, at: Location, npc: &Npc) -> Result<i32, String> {
+        Err("not supported".into())
+    }
+    fn npc(&mut self, entity: i32) -> Option<Npc> {
+        None
+    }
+    fn set_npc(&mut self, plugin: &str, entity: i32, npc: &Npc) -> Result<(), String> {
         Err("not supported".into())
     }
     fn attack_target(&mut self, id: i32) -> Option<i32> {

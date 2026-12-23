@@ -54,23 +54,23 @@ pub use bindings::flint::plugin::types::{
     Announcement, ArmourLook, ArmourPiece, ArmourSpec, Asked, AwayPlayer, BarColor, BarStyle, BlockBox, BlockBoxesKind, BlockCause, BlockDrop, BlockDrops,
     BlockGrowth, BlockHolds, BlockInfo, BlockLook, BlockMaterial, BlockPos, BlockProperty, BlockShape, BlockTurn, BlockValue, Book, BossBar, BrewingInput,
     ButtonForm, ChatOutcome, ChunkBlocks, ChunkChanges, ChunkPos, CommandSender, CommandSpec, ConfirmForm, Content, CookingInput, CookingStation, CustomBlock,
-    CustomIcon, CustomItem, CustomMob, CustomModel, CustomRecipe, CustomSound, DbRows, DbValue, Dimension, DimensionInfo, Direction, DropdownField, Edition,
-    Effect, Enchanting, Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormField, FormResponse, FormValue, GameMode, Hand,
-    HeldKeys, HttpRequest, HttpResponse, InputForm, ItemBehaviour, ItemMenu, ItemStack, LandAddition, LandPart, Location, LogLevel, LoginOutcome, LootChange,
-    LootEdit, LootEntry, LootPool, MapMarker, MenuClick, MenuItem, MobLook, MobShape, MobSounds, MobSpawn, ModelAxis, ModelPose, Ore, OreSpread, OreTarget,
-    Outcome, PermissionSpec, PlantSpec, Player, PlayerItems, PlayerTime, PluginClash, PluginInfo, PluginNeed, PluginStanding, PluginState, ProjectileHit,
-    RayBlock, RayHit, RayStops, RayTarget, RecipeInput, ScreenCorner, ScreenPicture, ServerInfo, ShapedInput, ShieldSpec, SignOutcome, SliderField,
-    SmithingInput, SoundCategory, Structure, StructureBlock, StructureMotion, TextField, Toast, ToggleField, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn,
-    Vec3, Weather, Workstation, WorldFile, WorldFileMode, WornLook,
+    CustomIcon, CustomItem, CustomMob, CustomModel, CustomRecipe, CustomSkin, CustomSound, DbRows, DbValue, Dimension, DimensionInfo, Direction, DropdownField,
+    Edition, Effect, Enchanting, Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormField, FormResponse, FormValue,
+    GameMode, Hand, HeldKeys, HttpRequest, HttpResponse, InputForm, ItemBehaviour, ItemMenu, ItemStack, LandAddition, LandPart, Location, LogLevel,
+    LoginOutcome, LootChange, LootEdit, LootEntry, LootPool, MapMarker, MenuClick, MenuItem, MobLook, MobShape, MobSounds, MobSpawn, ModelAxis, ModelPose, Ore,
+    OreSpread, OreTarget, Outcome, PermissionSpec, PlantSpec, Player, PlayerItems, PlayerTime, PluginClash, PluginInfo, PluginNeed, PluginStanding,
+    PluginState, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, RecipeInput, ScreenCorner, ScreenPicture, ServerInfo, ShapedInput, ShieldSpec,
+    SignOutcome, SliderField, SmithingInput, SoundCategory, Structure, StructureBlock, StructureMotion, TextField, Toast, ToggleField, ToolKind, ToolLevel,
+    ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation, WorldFile, WorldFileMode, WornLook,
 };
 
 pub use bindings::flint::plugin::types::{
     Advancement, AdvancementProgress, ArmMotion, ArmMotionKind, BedBlock, BlockClick, Blow, Border, BorderMove, Click, CreativeTab, DamageOutcome, DataHolder,
     ExperienceOutcome, FishOutcome, FishWaitOutcome, FlatLayer, FoundPlace, HealCause, HealOutcome, HeldPose, HeldSpec, HeldStage, InHand, ItemInfo, ItemUse,
-    KnownPlayer, LayeredOre, LightLevel, LookSetting, MenuKeeping, MessagePart, NameTag, NewWorld, Objective, OpenSlot, OreBed, PackEdition, PackFile,
-    PlaceKind, PlainMove, PlayerAnimations, RecipeInfo, RecipePlace, Reply, ScorePlace, ServerList, Shot, ShownBlock, SlotUse, SocketEnd, SocketEvent,
-    SocketMessage, StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing,
-    TemplateTurn, TextColour, TradeOffer, WorldGround,
+    KnownPlayer, LayeredOre, LightLevel, LookSetting, MenuKeeping, MessagePart, NameTag, NewWorld, Npc, NpcPose, NpcSkin, Objective, OpenSlot, OreBed,
+    PackEdition, PackFile, PlaceKind, PlainMove, PlayerAnimations, RecipeInfo, RecipePlace, Reply, ScorePlace, ServerList, Shot, ShownBlock, SkinParts,
+    SlotUse, SocketEnd, SocketEvent, SocketMessage, StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, Team, TeamSide, TeleportCause,
+    TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, WorldGround,
 };
 
 /// A plain yes or no works for damage too (`Outcome::Cancel.into()`).
@@ -111,9 +111,9 @@ pub mod prelude {
     };
     pub use crate::{
         ArmMotionKind, BlockClick, Blow, Border, Click, DamageOutcome, DataHolder, ExperienceOutcome, FishOutcome, FishWaitOutcome, FoundPlace, HealCause,
-        HealOutcome, HeldPose, HeldSpec, ItemUse, MenuItem, MessagePart, NameTag, NewWorld, Objective, OreBed, PlainMove, PressedBy, Reply, ScorePlace,
-        ServerList, Shot, StructureClick, StructureClicks, StructurePos, TagKind, Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn,
-        TextColour, TradeOffer,
+        HealOutcome, HeldPose, HeldSpec, ItemUse, MenuItem, MessagePart, NameTag, NewWorld, Npc, NpcPose, NpcSkin, Objective, OreBed, PlainMove, PressedBy,
+        Reply, ScorePlace, ServerList, Shot, SkinParts, StructureClick, StructureClicks, StructurePos, TagKind, Team, TeamSide, TeleportCause, TemplateMirror,
+        TemplatePlacing, TemplateTurn, TextColour, TradeOffer,
     };
     pub use crate::{block_property, db, http, permission, stash, template};
 }
@@ -1495,6 +1495,33 @@ impl Entity {
     pub fn is_player(&self) -> bool {
         self.kind == "minecraft:player"
     }
+    /// What a person who is no player is like ([`Npc::spawn`]). None for anybody else.
+    pub fn npc(&self) -> Option<Npc> {
+        server::get_npc(self.id)
+    }
+    /// Change what a person is like, while they stay where they are.
+    pub fn set_npc(&self, npc: &Npc) -> Result<(), String> {
+        server::set_npc(self.id, npc)
+    }
+    /// Send a mob or a person somewhere, at `speed` times their usual speed. True when there is
+    /// a way there, false when they only get closer.
+    pub fn walk_to(&self, to: impl Into<Vec3>, speed: f64) -> Result<bool, String> {
+        server::walk_to(self.id, to.into(), speed)
+    }
+    pub fn is_walking(&self) -> bool {
+        server::is_walking(self.id)
+    }
+    pub fn stop_walking(&self) {
+        server::stop_walking(self.id)
+    }
+    /// Turn a mob's or a person's head to a place.
+    pub fn look_at(&self, at: impl Into<Vec3>) -> Result<(), String> {
+        server::look_at(self.id, at.into())
+    }
+    /// They swing an arm. Nobody is hit.
+    pub fn swing_arm(&self, hand: Hand) -> Result<(), String> {
+        server::swing_arm(self.id, hand)
+    }
     /// What a villager or a wandering trader sells.
     pub fn trades(&self) -> Result<Vec<TradeOffer>, String> {
         server::villager_trades(self.id)
@@ -1579,6 +1606,7 @@ impl Content {
             pack_files: Vec::new(),
             look: Vec::new(),
             player_animations: Vec::new(),
+            skins: Vec::new(),
         }
     }
     /// A file in the resource pack of Java players, by its path below `assets/`
@@ -1603,6 +1631,12 @@ impl Content {
     /// without the companion mod sees in place of some of them, by name.
     pub fn player_animations(mut self, file: &str, instead: &[(&str, PlainMove)]) -> Content {
         self.player_animations.push(PlayerAnimations { file: file.into(), instead: instead.iter().map(|(n, m)| (n.to_string(), *m)).collect() });
+        self
+    }
+    /// A skin for people ([`Npc`]): a player's skin as a PNG (`include_bytes!`), by which name
+    /// they have it (`NpcSkin::Custom`), and whether it is drawn for thin arms.
+    pub fn skin(mut self, name: &str, picture: impl Into<Vec<u8>>, slim: bool) -> Content {
+        self.skins.push(CustomSkin { name: name.into(), picture: picture.into(), slim });
         self
     }
     /// A data pack file, by its path below `data/` (`gems/worldgen/biome/cave.json`). It
@@ -3110,6 +3144,71 @@ impl Shot {
     }
 }
 
+/// Somebody without a name, with one of the game's own skins, who stands there and can be
+/// neither hurt nor pushed.
+impl Default for Npc {
+    fn default() -> Npc {
+        Npc {
+            name: None,
+            description: None,
+            skin: NpcSkin::Default,
+            slim: None,
+            hidden: SkinParts::empty(),
+            pose: NpcPose::Standing,
+            left_handed: false,
+            immovable: true,
+            invulnerable: true,
+            watches: 0.0,
+        }
+    }
+}
+
+impl Npc {
+    /// `Npc::new("Otto").skin(NpcSkin::Custom("keeper".into())).watching(8.0).spawn(at)?`: Otto
+    /// stands there, looks at who comes near, and can be neither hurt nor pushed.
+    pub fn new(name: &str) -> Npc {
+        Npc { name: Some(name.to_string()), ..Default::default() }
+    }
+    pub fn skin(mut self, skin: NpcSkin) -> Npc {
+        self.skin = skin;
+        self
+    }
+    /// A line under the name.
+    pub fn described(mut self, line: &str) -> Npc {
+        self.description = Some(line.to_string());
+        self
+    }
+    pub fn posed(mut self, pose: NpcPose) -> Npc {
+        self.pose = pose;
+        self
+    }
+    /// They look at the nearest player within so many blocks.
+    pub fn watching(mut self, blocks: f32) -> Npc {
+        self.watches = blocks;
+        self
+    }
+    /// They can walk (`Entity::walk_to`), fall and be pushed.
+    pub fn movable(mut self) -> Npc {
+        self.immovable = false;
+        self
+    }
+    /// They can be hurt and killed.
+    pub fn vulnerable(mut self) -> Npc {
+        self.invulnerable = false;
+        self
+    }
+    /// Parts of the skin that are not shown: `SkinParts::HAT | SkinParts::CAPE`.
+    pub fn without(mut self, parts: SkinParts) -> Npc {
+        self.hidden |= parts;
+        self
+    }
+    /// Put them into the world; `at` says where they look, too.
+    pub fn spawn(&self, at: Location) -> Result<Entity, String> {
+        let id = server::spawn_npc(at, self)?;
+        server::get_entity(id).ok_or_else(|| "they are gone already".into())
+    }
+}
+
 impl TradeOffer {
     /// So many of one item for so many of another, as often as one likes:
     /// `TradeOffer::new(ItemStack::new("minecraft:emerald", 1), ItemStack::new("minecraft:bread", 6))`.
@@ -3218,6 +3317,13 @@ impl Vec3 {
 }
 
 /// One block that way.
+/// The point alone, without its dimension.
+impl From<Location> for Vec3 {
+    fn from(l: Location) -> Vec3 {
+        Vec3 { x: l.x, y: l.y, z: l.z }
+    }
+}
+
 impl From<Direction> for Vec3 {
     fn from(d: Direction) -> Vec3 {
         let (x, y, z) = d.step();

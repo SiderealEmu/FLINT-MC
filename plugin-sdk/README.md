@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.66.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.67.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 Flint's official plugins are in their own repository,
@@ -428,8 +428,11 @@ own](#worlds-of-your-own)), and calls work in any of them.
   move a mob with a shape of its own. `spawn_model`, `pose_model` and `spin_model` put models of
   your own into the world and turn them (see [models](#models-that-turn-and-spin)).
 - **Telling mobs what to do:** `walk_to`, `is_walking`, `stop_walking`, `look_at`,
-  `attack_target` and `set_attack_target`; `attribute` and `set_attribute` for the strengths
-  of mobs and players: see [mobs of your own](#mobs-of-your-own).
+  `swing_arm`, `attack_target` and `set_attack_target`; `attribute` and `set_attribute` for
+  the strengths of mobs and players: see [mobs of your own](#mobs-of-your-own).
+- **People who are no players:** `Npc::new("Otto").spawn(at)` puts somebody into the world
+  with a skin of your own or a player's, `Entity::npc` and `set_npc` read and change them:
+  see [people](#people-who-are-no-players).
 - **Riding:** `mount(entity, vehicle)` seats a player or mob on any entity that takes
   riders (a display or a model of your own too), `dismount` gets it off, `vehicle` and
   `passengers` say who rides what. `held_keys(player)` gives the movement keys a rider
@@ -2627,6 +2630,41 @@ server::set_attack_target(id, Some(intruder.id))?;
 - `attribute` and `set_attribute` read and change strengths of players and mobs
   (`"minecraft:scale"`, `"minecraft:attack_damage"`). The world keeps them.
 
+### People who are no players
+
+A shopkeeper, a guide, a guard at the gate: `Npc` is a person who looks like a player on both
+editions and is none.
+
+```rust
+Content::new().skin("keeper", include_bytes!("../assets/keeper.png"), false) // a player's skin
+
+let otto = Npc::new("§6Otto")
+    .described("§7Click to trade")             // a line under the name
+    .skin(NpcSkin::Custom("keeper".into()))       // or Player("Notch"), Textures(..), Default
+    .watching(8.0)                             // looks at the nearest player in 8 blocks
+    .movable()                                 // can walk, fall and be pushed
+    .spawn(at)?;                               // `at` says where they look as well
+server::set_equipment(otto.id, EquipmentSlot::MainHand, Some(&coin), None)?;
+otto.walk_to(player.location, 1.0)?;           // at 1.0 as fast as a player walks
+otto.swing_arm(Hand::MainHand)?;
+```
+
+- Without `movable` and `vulnerable` nothing moves them and nobody hurts them but players in
+  creative mode. `posed` has them crouch, sleep, swim or glide; for one who sits, `mount` them
+  on something, such as a display.
+- A click on them is `on_interact_entity` and a blow `on_blow`, for both hands and also when
+  nothing can hurt them. To know them again, look at what they are like (`entity.npc()`), or
+  keep their UUID.
+- `NpcSkin::Player` is the skin that player wears now. The games ask Mojang for it, so it can
+  take a moment to appear, and a player who is not found leaves one of the game's own skins.
+  Your own skins come with the resource pack on Java; Bedrock players are sent them.
+- In the game they are mannequins (`minecraft:mannequin`): `/kill` and `/data` know them, and
+  the world keeps them, also when your plugin is gone. With `server::set_saved(id, false)`
+  they go when the server stops, for plugins that put them back themselves.
+- `entity.set_npc(&npc)` changes them where they stand. Start from `entity.npc()`.
+
+The [`market`](examples/market/src/lib.rs) example has somebody who sells its things.
+
 ### Animations for players
 
 A plugin can move the bodies of players too: a slash from below, a roll, a bow before the king. Draw
@@ -3221,7 +3259,8 @@ The [`examples/`](examples) folder shows all of this.
 - [`duel`](examples/duel/src/lib.rs) has a greatsword that lies larger in the hand than the game's
   swords do, three blows of its own that follow each other, and a bow to greet the other.
 - [`market`](examples/market/src/lib.rs) sells on the game's own trade screen for coins of its
-  own, has villagers take them too, and puts up stalls from a template.
+  own, has villagers take them too, puts somebody there who sells, and puts up stalls from a
+  template.
 - [`bridge`](examples/bridge/src/lib.rs) links the chat with another service through a web
   socket, and opens the line again when it breaks off.
 - [`flood`](examples/flood/src/lib.rs) raises the sea of new land to y 100: the smallest

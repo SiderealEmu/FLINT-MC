@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.66.0;
+package flint:plugin@0.67.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -1728,6 +1728,59 @@ interface types {
         egg: option<list<u8>>,
     }
 
+    /// A skin that people of the plugin's own can have (`server.spawn-npc`).
+    record custom-skin {
+        /// Its name within the plugin: lowercase letters, digits and `_`. The plugin `market`
+        /// with a skin `keeper` makes `market:keeper`.
+        name: string,
+        /// A player's skin (PNG, 64x64, or 64x32 of the old kind).
+        picture: list<u8>,
+        /// It is drawn for thin arms.
+        slim: bool,
+    }
+
+    /// Whose skin a person has.
+    variant npc-skin {
+        /// One of the game's own nine; the same one for as long as the person is there.
+        default,
+        /// A player's, by their name, as they wear it now. The games ask Mojang for it (Flint
+        /// does for Bedrock players): it can take a moment.
+        player(string),
+        /// One from a plugin's `content.skins`: `keeper` of this plugin's, or `market:keeper`.
+        custom(string),
+        /// As skin services give it: the value and the signature of a `textures` property.
+        textures(tuple<string, option<string>>),
+    }
+
+    /// How a person holds themself. (For one who sits, `mount` them on something.)
+    enum npc-pose { standing, crouching, swimming, gliding, sleeping }
+
+    flags skin-parts { cape, jacket, left-sleeve, right-sleeve, left-leg, right-leg, hat }
+
+    /// A person who is no player: a shopkeeper, a guide, a guard. In the game this is a
+    /// mannequin, so commands know them as `minecraft:mannequin` and the world keeps them.
+    /// They wear and hold what `set-equipment` gives them.
+    record npc {
+        /// Shown over their head; none for no name.
+        name: option<string>,
+        /// A line under the name, for who is near.
+        description: option<string>,
+        skin: npc-skin,
+        /// Whether they have thin arms; none for what suits the skin.
+        slim: option<bool>,
+        /// The outer parts of the skin that are not shown.
+        hidden: skin-parts,
+        pose: npc-pose,
+        left-handed: bool,
+        /// Nothing moves them: they are not pushed, do not fall and cannot walk.
+        immovable: bool,
+        /// Nobody can hurt them but players in creative mode.
+        invulnerable: bool,
+        /// They look at the nearest player within this many blocks, and back to where they
+        /// faced when nobody is there any more. 0: they look where they are told to.
+        watches: f32,
+    }
+
     /// What becomes of the game's own file at a world file's path.
     enum world-file-mode {
         /// This file takes its place, as a data pack's would. (A tag's file adds to the
@@ -1851,6 +1904,8 @@ interface types {
         look: list<look-setting>,
         /// Animations for players' bodies (`server.play-animation`).
         player-animations: list<player-animations>,
+        /// Skins for people (`server.spawn-npc`).
+        skins: list<custom-skin>,
     }
 
     // ----- words and names -----
@@ -2712,7 +2767,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{trade-offer, template-turn, template-mirror, template-placing, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, known-player, away-player, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, border, light-level, place-kind, advancement, advancement-progress};
+    use types.{npc, trade-offer, template-turn, template-mirror, template-placing, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, known-player, away-player, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, border, light-level, place-kind, advancement, advancement-progress};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -3242,15 +3297,16 @@ interface server {
     /// and wanders nowhere else until it is there, until it cannot get any closer, or until
     /// it is told something else. `speed` is times its usual speed (1.0; a hurried villager
     /// has 0.7 to 1.0, a fleeing animal 1.25 to 2.0). A mob that has someone to fight goes on
-    /// doing that. True when there is a way there, false when it only gets closer. Fails for
-    /// what is no mob (players, items) and for one that does not think (`NoAI`).
+    /// doing that. A person (`spawn-npc`) walks as fast as a player at 1.0. True when there is
+    /// a way there, false when it only gets closer. Fails for what is neither mob nor person
+    /// (players, items), for a mob that does not think (`NoAI`) and an immovable person.
     walk-to: func(id: s32, to: vec3, speed: f64) -> result<bool, string>;
     /// Whether it is still on the way `walk-to` sent it.
     is-walking: func(id: s32) -> bool;
     /// Let it do as it likes again.
     stop-walking: func(id: s32);
-    /// Turn a mob's head to a place, at the speed it turns it by itself. It looks elsewhere
-    /// again when it wants to, so call this each tick to keep it looking.
+    /// Turn a mob's or a person's head to a place, at the speed it turns it by itself. A mob
+    /// looks elsewhere again when it wants to, so call this each tick to keep it looking.
     look-at: func(id: s32, at: vec3) -> result<_, string>;
     /// Whom a mob is after.
     attack-target: func(id: s32) -> option<s32>;
@@ -3258,6 +3314,20 @@ interface server {
     /// walk; the others attack as they do anyone, and look for others again by themselves
     /// when that one is dead or out of reach.
     set-attack-target: func(id: s32, target: option<s32>) -> result<_, string>;
+    /// A player, a mob or a person swings an arm. Nobody is hit.
+    swing-arm: func(entity: s32, hand: hand) -> result<_, string>;
+
+    // ----- people who are no players -----
+
+    /// Put a person into the world. They stay until they die or are removed; `set-saved` makes
+    /// them go when the server stops. A click on them is `on-interact-entity`, a blow
+    /// `on-blow` and `on-entity-damage`; `walk-to`, `look-at` and `swing-arm` move them.
+    spawn-npc: func(at: location, npc: npc) -> result<s32, string>;
+    /// What a person is like now. None for anything but a mannequin.
+    get-npc: func(entity: s32) -> option<npc>;
+    /// Change what a person is like, while they stay where they are.
+    set-npc: func(entity: s32, npc: npc) -> result<_, string>;
+
     /// What an attribute (`minecraft:max_health`, `minecraft:attack_damage`) comes to for a
     /// player or a mob, with what they wear and effects counted in. None when they have none
     /// such.

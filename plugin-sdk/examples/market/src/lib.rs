@@ -1,8 +1,13 @@
-//! A market: things to buy on the game's own trade screen, and stalls to put up.
+//! A market: things to buy on the game's own trade screen, somebody who sells them, and stalls to
+//! put up.
 //!
 //! - `/market`: a trade screen with this plugin's offers (`Player::open_trades`). The game takes
 //!   the payment and hands over the goods; the plugin hears of it and counts. The sword is there
 //!   twice for all players together, until the market has new ones;
+//! - `/market keeper [player]`: somebody to sell it, where you stand: a person who is no player
+//!   (`Npc`), in the plugin's own skin or in that player's. They look at who comes near, wave and
+//!   open the trade screen when they are clicked, and shake a fist at who hits them;
+//! - `/market call`: the keepers near you come to you; `/market close` sends them home for good;
 //! - `/market clerk`: the villager you look at takes the market's coins from now on, besides
 //!   whatever they sell (`Entity::set_trades`);
 //! - `/market save`: the five by four by five blocks in front of you are the market's stall from
@@ -17,6 +22,9 @@ use std::collections::HashMap;
 
 const COIN: &str = "market:coin";
 const STALL: &str = "market:stall";
+/// The skin of those who sell, and the line under their names.
+const KEEPER: &str = "keeper";
+const SELLS: &str = "§7Click to trade";
 /// Where the sword is in the list of offers, and how many there are at a time.
 const SWORD: u32 = 2;
 const SWORDS: u32 = 2;
@@ -56,6 +64,23 @@ fn clerk(p: &Player) -> Result<String, String> {
     Ok(format!("They take the market's coins from now on ({} offers)", trades.len()))
 }
 
+fn is_keeper(e: &Entity) -> bool {
+    e.kind == "minecraft:mannequin" && e.npc().is_some_and(|n| n.description.as_deref() == Some(SELLS))
+}
+
+fn keepers(p: &Player) -> Vec<Entity> {
+    p.location().map_or(Vec::new(), |at| server::entities_near(at, 48.0).into_iter().filter(is_keeper).collect())
+}
+
+/// Somebody to sell the market's things, where a player stands.
+fn hire(p: &Player, skin: Option<&str>) -> Result<String, String> {
+    let at = p.location().ok_or("Where are you?")?;
+    let skin = skin.map_or(NpcSkin::Custom(KEEPER.into()), |name| NpcSkin::Player(name.into()));
+    let who = Npc::new("§6Otto").described(SELLS).skin(skin).watching(8.0).movable().spawn(at)?;
+    server::set_equipment(who.id, EquipmentSlot::MainHand, Some(&ItemStack::new(COIN, 1)), Some(0.0))?;
+    Ok("Otto sells the market's things here".into())
+}
+
 /// The corner of the stall in front of a player: two blocks before them, to their left.
 fn corner(p: &Player) -> BlockPos {
     p.block_pos().offset(-2, 0, 2)
@@ -74,11 +99,18 @@ fn how(word: Option<&str>) -> Option<TemplatePlacing> {
 
 impl Plugin for Market {
     fn content() -> Content {
-        Content::new().item(CustomItem::new("coin", "Market Coin", include_bytes!("../assets/coin.png")))
+        Content::new().item(CustomItem::new("coin", "Market Coin", include_bytes!("../assets/coin.png"))).skin(
+            KEEPER,
+            include_bytes!("../assets/keeper.png"),
+            false,
+        )
     }
 
     fn enable() -> Result<Self, String> {
-        Command::new("market").description("Trade with the market, or put up a stall").usage("/market [clerk|save|show|build|garden|restock]").register()?;
+        Command::new("market")
+            .description("Trade with the market, or put up a stall")
+            .usage("/market [keeper|call|close|clerk|save|show|build|garden|restock]")
+            .register()?;
         Ok(Market::default())
     }
 
@@ -92,6 +124,13 @@ impl Plugin for Market {
         let done = match (args.first().map(String::as_str), how(word)) {
             (None, _) => self.open(p),
             (Some("clerk"), _) => clerk(p),
+            (Some("keeper"), _) => hire(p, word),
+            (Some("call"), _) => {
+                let to = p.location().map(Vec3::from);
+                let on_the_way = keepers(p).iter().filter(|k| to.is_some_and(|to| k.walk_to(to, 1.0) == Ok(true))).count();
+                Ok(format!("{on_the_way} on the way"))
+            }
+            (Some("close"), _) => Ok(format!("{} went home", keepers(p).iter().filter(|k| server::remove_entity(k.id)).count())),
             (Some("save"), _) => template::save("stall", at, at.offset(4, 3, 4), true).map(|_| "That is what a stall looks like".into()),
             (Some("show"), Some(how)) => {
                 p.show_real_blocks();
@@ -116,6 +155,28 @@ impl Plugin for Market {
         match done {
             Ok(done) => server::reply(&format!("{}{done}", color::GREEN)),
             Err(why) => server::reply(&format!("{}{why}", color::RED)),
+        }
+        Outcome::Allow
+    }
+
+    fn on_interact_entity(&mut self, player: Player, entity: Entity, hand: Hand) -> Outcome {
+        if !is_keeper(&entity) {
+            return Outcome::Allow;
+        }
+        // (A click comes with each hand.)
+        if hand == Hand::MainHand {
+            _ = entity.swing_arm(Hand::MainHand);
+            if let Err(why) = self.open(&player) {
+                player.send_message(&why);
+            }
+        }
+        Outcome::Cancel
+    }
+
+    fn on_blow(&mut self, player: Player, blow: Blow) -> Outcome {
+        if let Some(who) = blow.target.filter(is_keeper) {
+            _ = who.swing_arm(Hand::OffHand);
+            player.send_message("§6Otto§r: Hands off!");
         }
         Outcome::Allow
     }

@@ -1486,13 +1486,15 @@ async function gemCart(c, run, eye, rid) {
   await run(`/tp BedPlug ${from} ${y + 0.5} ${z + 2} -90 50`)
   const me = { x: from, y: y + 0.5 + 1.62, z: z + 2 }
   let speed = 0, pushes = 0
+  // (Twenty in a second as the game takes them, however long one of them needs here.)
   const steps = async n => {
-    for (let i = 0; i < n; i++) {
+    const since = Date.now()
+    for (let i = 1; i <= n; i++) {
       for (const p of c.got.set_entity_motion || []) if (String(p.runtime_entity_id) === String(rid)) { speed = p.velocity.x; pushes++ }
       c.got.set_entity_motion = []
       me.x += speed; speed *= 0.546
       input(c, me, { pitch: 50, yaw: -90, position: { ...me } })
-      await sleep(50)
+      await sleep(Math.max(1, since + 50 * i - Date.now()))
     }
   }
   await steps(10)
@@ -2684,6 +2686,24 @@ async function market(c, run, eye, me) {
   c.got.text = []
   const r = [...(await run('/market restock')), ...texts()]
   check('/market restock', r.some(t => t.includes('New swords are here')), short(r))
+  // Somebody to sell it: to Bedrock another player, whose skin comes on a player list entry.
+  await run(`/tp BedPlug ${eye.x} ${eye.y - 1.62} ${eye.z}`, 400)
+  for (const n of ['add_player', 'update_trade', 'animate', 'text']) c.got[n] = []
+  skins.length = 0
+  const hired = await run('/market keeper', 700)
+  for (let i = 0; i < 6; i++) { input(c, eye); await sleep(50) }
+  const keeper = (c.got.add_player || []).find(p => p.username === '')
+  check('a person of a plugin\'s stands there with the plugin\'s skin', keeper && skins.some(b => b.includes(Buffer.from('market:keeper'))), short(hired) + ' ' + short(keeper && keeper.runtime_id) + ' ' + skins.length)
+  const who = keeper ? BigInt(keeper.runtime_id) : 0n
+  c.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0, legacy_transactions: undefined }, transaction_type: 'item_use_on_entity', actions: [],
+    transaction_data: { entity_runtime_id: who, action_type: 'interact', hotbar_slot: 0, hand: 'main_hand',
+      held_item: { network_id: 0, count: 0, metadata: 0, has_stack_id: false, block_runtime_id: 0, extra: undefined }, player_pos: eye, click_pos: { x: 0, y: 0, z: 0 } } } })
+  await sleep(600)
+  const sells = (c.got.update_trade || []).length, waves = (c.got.animate || []).filter(p => p.action_id === 'swing_arm' && BigInt(p.runtime_entity_id) === who).length
+  check('a tap opens the trade screen, and they wave', sells === 1 && waves === 1, short([sells, waves, c.got.animate]))
+  c.queue('container_close', { window_id: sells ? c.got.update_trade[0].window_id : 0, window_type: 'none', server: false }); await sleep(400)
+  await run('/market close')
+  check('and they go home', (c.got.remove_entity || []).some(p => BigInt(p.entity_id_self) === who), short(c.got.remove_entity))
   await run('/clear')
 }
 
