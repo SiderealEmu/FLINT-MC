@@ -156,9 +156,8 @@ impl Sim {
         self.update_controller(vehicle);
         self.ghast_riders(vehicle, true);
         // `AbstractHorse.addPassenger`: whoever gets on looks where the mount does
-        // (`getViewYRot`: its head). (Java
-        // clients turn themselves as well; a Bedrock player keeps looking where they did.)
-        if let Some((yaw, pitch)) = self.mobs.list.get(&vehicle).filter(|v| v.t.is_a(mob::types_gen::base::ABSTRACTHORSE)).map(|v| (v.head_yaw, v.pitch)) {
+        // (`getViewYRot(0)`: its head, before this tick). (Java clients turn themselves as well; a Bedrock player keeps looking where they did.)
+        if let Some((yaw, pitch)) = self.mobs.list.get(&vehicle).filter(|v| v.t.is_a(mob::types_gen::base::ABSTRACTHORSE)).map(|v| (v.old_look[0], v.old_look[1])) {
             if let Some(p) = self.players.get_mut(&passenger) {
                 if p.snap.bedrock.is_none() {
                     (p.snap.pos.yaw, p.snap.pos.pitch) = (yaw, pitch);
