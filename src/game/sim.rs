@@ -4731,6 +4731,13 @@ impl Sim {
         let keep = self.s.keep_inventory;
         let Some(p) = self.players.get_mut(&id) else { return };
         p.dead = false;
+        // (`updatePlayerAbilities`: of the new body's modes only spectators fly by themselves.)
+        if p.flying && p.gamemode != 3 {
+            p.flying = false;
+            if p.snap.edition == Edition::Bedrock {
+                p.send_flight();
+            }
+        }
         p.death_ticks = 0;
         p.age = 0;
         self.arrivals = self.arrivals.wrapping_add(1);
@@ -4783,6 +4790,12 @@ impl Sim {
         // The new body's data for the player itself, as vanilla's new player sends it.
         p.send(Event::Look { id, look: p.snap.look.clone() });
         self.border_sync(id);
+        // (`PlayerList.sendLevelInfo` tells of the rain again.)
+        if let Some(p) = self.players.get(&id).filter(|p| p.snap.edition == Edition::Java)
+            && let Some((rain, thunder)) = self.weather_for(p)
+        {
+            p.send(Event::Weather(super::time::WeatherUpdate { started: Some(true), rain: Some(rain), thunder: Some(thunder) }));
+        }
         self.tick_rate_sync(id);
         // A new body, also for those who still have the old one (`PlayerList.respawn`).
         self.take_body(id);

@@ -117,7 +117,9 @@ impl Spawn {
         c.insert("pos", Tag::IntArray(self.pos.to_vec()));
         c.insert("yaw", Tag::Float(self.yaw));
         c.insert("pitch", Tag::Float(self.pitch));
-        c.insert("forced", Tag::Byte(self.forced as i8));
+        if self.forced {
+            c.insert("forced", Tag::Byte(1));
+        }
         c
     }
 
@@ -755,6 +757,12 @@ impl Sim {
         let state = self.bs(bed);
         if p.dead || p.gamemode == 3 || !is_bed(state) || self.sleep_height(bed, state).is_none() {
             self.stop_sleep_in_bed(id, true, true);
+        } else if p.snap.pos.pitch != 0.0 {
+            // `LivingEntity.tick`: the head lies straight.
+            let Some(p) = self.players.get_mut(&id) else { return };
+            p.snap.pos.pitch = 0.0;
+            p.moved = true;
+            self.any_moved = true;
         }
     }
 

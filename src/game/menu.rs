@@ -963,7 +963,8 @@ impl View<'_> {
     }
 
     /// The statistic of things made: `n` of this item.
-    fn count_crafted(&mut self, s: &ItemStack, n: u8) {
+    fn count_crafted(&mut self, s: &ItemStack, n: impl Into<u32>) {
+        let n = n.into();
         if !s.is_empty() && n > 0 {
             self.fx.push(Fx::Stat(super::stats::Stat::item(super::stats::CRAFTED, s.id), n as i32));
         }
@@ -2003,6 +2004,8 @@ impl View<'_> {
         let mut changed = Vec::new();
         let mut drops = Drops::new();
         let mut craft: Option<Craft> = None;
+        // What was made beyond the 255 `created` can hold.
+        let mut spare = 0u32;
         let mut work = false;
         let creative = self.creative;
         let mut run = |v: &mut Self| -> Result<(), &'static str> {
@@ -2148,13 +2151,12 @@ impl View<'_> {
                             }
                             out
                         };
+                        // (The book makes nine stacks of nuggets with one tap: more than a stack counts.)
                         let total = out.count as u32 * times as u32;
-                        if total > 255 {
-                            return Err("too many crafts");
-                        }
-                        created = out.with_count(total as u8);
+                        created = out.with_count(total.min(255) as u8);
                         v.crafted(&mut created);
-                        craft = Some(Craft { recipe, times, auto, grid, items, consumed: Vec::new(), made: created.clone() });
+                        spare = total - created.count as u32;
+                        craft = Some(Craft { recipe, times, auto, grid, items, consumed: Vec::new(), made: created.clone(), total });
                     }
                     StackAction::Consume { count, from } => {
                         let c = craft.as_mut().ok_or("consume without a craft")?;
@@ -2171,6 +2173,12 @@ impl View<'_> {
                         v.req_set(from, src, &mut created);
                         changed.push(from);
                     }
+                }
+                if spare > 0 && let Some(c) = &craft {
+                    // (What was taken is never all there was: a stack is smaller than 255.)
+                    let more = spare.min(255 - created.count as u32);
+                    created = c.made.with_count(created.count + more as u8);
+                    spare -= more;
                 }
             }
             if let Some(c) = &craft {
@@ -2215,18 +2223,17 @@ impl View<'_> {
 
     /// Check what a craft consumed and leave the remainders behind.
     fn finish_craft(&mut self, c: &Craft, drops: &mut Drops) -> Result<(), &'static str> {
-        self.count_crafted(&c.made, c.made.count);
+        self.count_crafted(&c.made, c.total);
         let r = recipes();
         if c.auto {
             // Every repeat must be makeable from what was consumed.
-            let pool: Vec<ItemStack> = c.consumed.iter().flat_map(|(_, s)| std::iter::repeat_n(s.with_count(1), s.count as usize)).collect();
+            let used: Vec<&ItemStack> = c.consumed.iter().map(|(_, s)| s).collect();
             let ings: Vec<recipe::Ing> = match &r.get(c.recipe).kind {
                 recipe::Kind::Shaped { cells, .. } => cells.iter().flatten().cloned().collect(),
                 recipe::Kind::Shapeless { ings, .. } => ings.to_vec(),
                 _ => return Err("cannot auto-craft that recipe"),
             };
-            let need: Vec<recipe::Ing> = (0..c.times).flat_map(|_| ings.iter().cloned()).collect();
-            if !recipe::covers(&need, &pool) {
+            if !recipe::covers(&ings, c.times as u32, &used) {
                 return Err("consumed items do not make the recipe");
             }
             self.fx.push(Fx::Crafted(c.recipe, c.consumed.iter().map(|(_, s)| s.clone()).collect(), c.made.clone()));
@@ -2280,8 +2287,9 @@ struct Craft {
     grid: Vec<At>,
     items: Vec<ItemStack>,
     consumed: Vec<(At, ItemStack)>,
-    /// All that comes out.
+    /// What comes out (up to 255 of them), and how many in all.
     made: ItemStack,
+    total: u32,
 }
 
 #[cfg(test)]
@@ -2661,6 +2669,45 @@ mod tests {
         lever.insert(2, StackAction::Consume { count: 1, from: ReqSlot::Slot(1) });
         assert!(v.apply_request(&lever).is_ok());
         assert_eq!(v.inv.slots[5], stack("lever", 1));
+    }
+
+    /// As Mojang's server does it: one tap in the recipe book makes nine stacks of nuggets.
+    #[test]
+    fn one_request_can_make_many_stacks() {
+        let (mut inv, mut menu) = (Inventory::default(), Menu::inventory());
+        let mut v = View::new(&mut inv, &mut [], &mut menu, false);
+        v.inv.add(stack("gold_ingot", 64));
+        let ask = |times: u8, used: u8, stacks: u8| {
+            let mut a = vec![StackAction::Craft { recipe: Some(recipes().by_key["minecraft:gold_nugget"]), times, auto: true }, StackAction::Consume { count: used, from: ReqSlot::Slot(0) }];
+            a.extend((0..stacks).map(|i| StackAction::Move { count: 64, from: ReqSlot::Created, to: ReqSlot::Slot(9 + i) }));
+            a
+        };
+        assert!(v.apply_request(&ask(64, 64, 10)).is_err(), "more than were made");
+        assert!(v.apply_request(&ask(64, 63, 9)).is_err(), "made of too little");
+        assert_eq!(v.inv.slots[0].count, 64);
+        assert!(v.apply_request(&ask(64, 64, 9)).is_ok());
+        assert!(v.inv.slots[0].is_empty() && (9..18).all(|i| v.inv.slots[i] == stack("gold_nugget", 64)));
+        assert!(v.fx.iter().any(|f| matches!(f, Fx::Stat(_, 576))));
+    }
+
+    #[test]
+    fn ingredients_are_shared_out() {
+        use recipe::{Ing, covers};
+        let id = |n: &str| item_id(n).unwrap();
+        let any = |names: &[&str]| {
+            let mut ids: Vec<u16> = names.iter().map(|n| id(n)).collect();
+            ids.sort_unstable();
+            Ing(ids.into(), None)
+        };
+        let (a, b, both) = (any(&["dirt"]), any(&["sand"]), any(&["dirt", "sand"]));
+        let (dirt, sand) = (|n| stack("dirt", n), |n| stack("sand", n));
+        // The first dirt takes the place that would do for sand too, and has to give it up.
+        assert!(covers(&[both.clone(), a.clone()], 64, &[&dirt(64), &sand(64)]));
+        assert!(covers(&[both.clone(), both.clone(), b.clone()], 20, &[&dirt(30), &sand(10), &dirt(5), &sand(15)]));
+        assert!(!covers(&[both.clone(), b.clone()], 20, &[&dirt(21), &sand(19)]));
+        assert!(!covers(&[both, a], 2, &[&dirt(3)]) && !covers(&[b], 2, &[&dirt(2)]));
+        let ingots = stack("iron_ingot", 64);
+        assert!(covers(&vec![any(&["iron_ingot"]); 9], 64, &[&ingots; 9]));
     }
 
     #[test]

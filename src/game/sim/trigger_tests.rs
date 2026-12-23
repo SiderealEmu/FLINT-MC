@@ -307,12 +307,24 @@ fn spectators_have_no_swirls() {
 fn the_reborn_are_told_their_attributes() {
     let mut s = sim("trigger-reborn");
     let (p, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
-    run(&mut s, "attribute @a scale base set 2");
+    run(&mut s, "attribute @p scale base set 2");
     s.flush();
     while rx.try_recv().is_ok() {}
     run(&mut s, "kill @a");
-    s.handle(ToGame::Respawn { id: p });
+    s.respawn(p);
     s.flush();
     let told: Vec<u8> = std::iter::from_fn(|| rx.try_recv().ok()).filter_map(|e| if let Event::Attributes { list, .. } = &*e { Some(list.iter().map(|a| a.id).collect::<Vec<_>>()) } else { None }).flatten().collect();
     assert_eq!(told, [crate::game::attribute::SCALE]);
+}
+
+/// Nor do they fly on, if they died doing so in creative.
+#[test]
+fn the_reborn_stand_on_the_ground() {
+    let mut s = sim("trigger-reborn-flier");
+    let (p, _) = join(&mut s, [0.5, -50.0, 0.5]);
+    run(&mut s, "gamemode creative @a");
+    s.players.get_mut(&p).unwrap().flying = true;
+    run(&mut s, "kill @a");
+    s.respawn(p);
+    assert!(!s.players[&p].flying);
 }

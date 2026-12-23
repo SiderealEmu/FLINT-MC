@@ -1540,6 +1540,7 @@ impl Play {
         self.flight.game_mode(c.gamemode);
         if c.respawn {
             self.dead = false;
+            self.flight.flying = c.gamemode == 3;
             // The client's new player starts from the default entity data.
             self.looks.remove(&self.id);
         }
@@ -3573,6 +3574,7 @@ impl Play {
             }
             Event::YouRespawned { pos, own } => {
                 self.dead = false;
+                self.flight.flying = self.gamemode == 3;
                 self.own = (**own).clone();
                 self.looks.remove(&self.id);
                 self.pos = *pos;
