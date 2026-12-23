@@ -25,6 +25,8 @@ pub struct Config {
     pub pvp: bool,
     /// Verify accounts with Mojang (Java) and Xbox Live (Bedrock), and encrypt connections.
     pub online_mode: bool,
+    /// Players may link their Java and Bedrock accounts to have one save on both (`/link`).
+    pub cross_save: bool,
     /// World folder (vanilla format). Created if it does not exist.
     pub world: String,
     /// The world preset of new worlds: "normal", "flat", "amplified"... or a data pack's.
@@ -523,6 +525,7 @@ impl Default for Config {
             multi_core_ticking: true,
             tick_threads: 0,
             online_mode: true,
+            cross_save: true,
             op_permission_level: 4,
             function_permission_level: 2,
             white_list: false,
@@ -652,6 +655,9 @@ tick_threads = 0
 # Check accounts with Mojang (Java) and Xbox Live (Bedrock) and encrypt traffic, like
 # vanilla. Set to false only on a LAN or behind a proxy that authenticates players.
 online_mode = true
+# Cross-save: players may link their Java and their Bedrock account with /link, and have one
+# save on both. Operators switch it in the game with /crosssave on and /crosssave off.
+cross_save = true
 # Tokio worker threads; 0 = one per CPU core.
 worker_threads = 0
 # Network compression level, 1 (fastest) .. 9 (smallest).

@@ -3781,7 +3781,7 @@ impl server::Host for State {
             if !valid_name(n) {
                 return Err(format!("\"{n}\" is not a valid command name (lowercase letters, digits, - and _)"));
             }
-            if n == "plugins" || n == "perm" {
+            if n == "plugins" || n == "perm" || n == "crosssave" {
                 return Err(format!("/{n} belongs to the server"));
             }
         }
