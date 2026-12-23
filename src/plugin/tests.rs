@@ -612,6 +612,14 @@ impl Host for Mock {
         self.log.push(format!("drop {} {} at {} {} {}", item.id, item.name.as_deref().unwrap_or("-"), at.x, at.y, at.z));
         Ok(900)
     }
+    fn damage(&mut self, id: i32, amount: f32, _attacker: Option<i32>) -> bool {
+        self.log.push(format!("hurt {id} by {amount}"));
+        true
+    }
+    fn add_effect(&mut self, id: i32, effect: &Effect) -> bool {
+        self.log.push(format!("effect {id} {} {}", effect.id, effect.amplifier));
+        true
+    }
     fn play_sound(&mut self, sound: &str, _at: Location, _volume: f32, _pitch: f32, only: Option<i32>) {
         self.log.push(format!("sound {sound} {only:?}"));
     }
@@ -2419,9 +2427,6 @@ fn bad_plugin_files_are_refused() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The example written in JavaScript, whose engine comes along in its file:
-///   cd plugin-sdk/js && npm install && npm run examples
-/// Skipped where it is not built, unless FLINT_REQUIRE_JS_PLUGIN is set (CI).
 /// The graves example: what a player leaves goes into a gravestone, which is theirs for an hour.
 #[test]
 fn graves_keep_what_the_dead_had() {
@@ -2533,6 +2538,38 @@ fn at_grave(x: f64) -> Location {
     at(x, -60.0, 0.5)
 }
 
+/// The vats example: what its two liquids do to who is in them.
+#[test]
+fn vats_hurt_hold_and_refine() {
+    let Some(dir) = folder("vats", &["vats"]) else { return };
+    let mut g = Mock::new();
+    let mut rt = start(&dir, &mut g);
+    let (_, honey) = rt.content().blocks.iter().find(|(_, b)| b.name == "honey").unwrap().clone();
+    let flows = honey.fluid.unwrap();
+    assert_eq!((flows.pace, flows.reach, flows.renews, flows.hardens.len(), flows.bucket_name), (20, 3, false, 2, None));
+    let mut touch = |g: &mut Mock, who: &Entity, liquid: &str, eyes: bool| {
+        rt.on_fluid_touch(g, who, block(0, -60, 0), liquid, eyes);
+        g.take()
+    };
+    let cow = entity(9, "minecraft:cow", None);
+    assert_eq!(touch(&mut g, &cow, "vats:acid", false), ["hurt 9 by 2"]);
+    assert_eq!(touch(&mut g, &cow, "vats:acid", true), ["hurt 9 by 4"]);
+    assert_eq!(touch(&mut g, &cow, "vats:honey", false), ["effect 9 minecraft:slowness 2", "effect 9 minecraft:regeneration 0"]);
+    // What is thrown into the acid is gone, and raw ore comes back as twice as many ingots.
+    let thrown = |item: ItemStack| Entity { item: Some(item), ..entity(7, "minecraft:item", None) };
+    assert_eq!(touch(&mut g, &thrown(stack("minecraft:dirt", 5)), "vats:acid", true).len(), 2, "gone, with a sound");
+    let made = touch(&mut g, &thrown(stack("minecraft:raw_iron", 64)), "vats:acid", true);
+    assert_eq!(made.iter().filter(|l| l.starts_with("drop minecraft:iron_ingot")).count(), 2, "{made:?}");
+    for kept in ["minecraft:iron_ingot", "minecraft:netherite_scrap"] {
+        assert!(touch(&mut g, &thrown(stack(kept, 1)), "vats:acid", true).is_empty(), "{kept}");
+    }
+    assert!(touch(&mut g, &thrown(stack("minecraft:dirt", 1)), "vats:honey", true).is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The example written in JavaScript, whose engine comes along in its file:
+///   cd plugin-sdk/js && npm install && npm run examples
+/// Skipped where it is not built, unless FLINT_REQUIRE_JS_PLUGIN is set (CI).
 #[test]
 fn a_plugin_in_javascript_runs_as_any_other() {
     if !wasm_dir().is_some_and(|d| d.join("fortune.wasm").is_file()) {

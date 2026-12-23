@@ -565,10 +565,10 @@ pub fn bedrock_campfire(x: i32, y: i32, z: i32, be: &crate::nbt::Compound) -> cr
 /// always under water and have no such property (kelp, seagrass, tall seagrass, bubble
 /// columns). On Bedrock none of them is wet by itself: the water is a second block in the
 /// same spot, and without it the game treats the spot as air (players fall through kelp).
-/// Water itself is one block on both.
+/// Water itself is one block on both. A plugin's liquid is water to be in where it is deep.
 pub fn bedrock_water_layer(state: u16) -> bool {
     let r = registry();
-    data::behavior::fluid(state).0 == data::behavior::WATER && r.block_index(state) != r.block_index(ids::WATER)
+    crate::game::mob::fluid::of(state).is_water() && r.block_index(state) != r.block_index(ids::WATER)
 }
 
 /// What follows the head of a chunk with nothing in it, in Bedrock's dimension `dim`: a biome
@@ -913,9 +913,10 @@ mod tests {
         for &s in &dry {
             assert!(!bedrock_water_layer(s), "{} needs no second layer", r.block_of(s).name);
         }
-        // Every state with water in it is either water or gets the layer: nothing is left out.
+        // Every state with water in it is either water or gets the layer: nothing is left out. (A
+        // plugin's liquid has it where it is deep, so that one swims in it.)
         for s in 0..r.state_count() as u16 {
-            let has_water = data::behavior::fluid(s).0 == data::behavior::WATER;
+            let has_water = data::behavior::fluid(s).0 == data::behavior::WATER || crate::game::fluid::felt(s).kind == data::behavior::WATER;
             assert_eq!(bedrock_water_layer(s), has_water && r.block_of(s).name != "water", "{}", r.block_of(s).name);
         }
 

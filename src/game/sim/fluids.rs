@@ -8,6 +8,9 @@
 //! shapes (`can_pass_through_wall`, vanilla `Shapes.mergedFaceOccludes`). Lava meeting water
 //! hardens into obsidian, cobblestone, stone or basalt; water next to blue ice freezes into
 //! brittle ice.
+//!
+//! The liquids of plugins flow by the same rules, with a pace and a reach of their own
+//! (`fluid::Own`), and turn into what their plugin says next to other fluids.
 
 use super::update::*;
 use super::*;
@@ -194,6 +197,14 @@ fn can_bubble_occupy(state: u16) -> bool {
     kind::block(state) == names().bubble_column || should_bubble_occupy(state)
 }
 
+/// A source of a plugin's liquid as it is with this block above it: one with more of the same on
+/// top is drawn as high as its block. Every other state as it is.
+pub(super) fn covered(state: u16, above: u16) -> u16 {
+    let f = fluid::of(state);
+    let Some(own) = fluid::own(f.kind).filter(|_| f.source) else { return state };
+    if fluid::of(above).kind == f.kind { registry().with_prop(own.base, "level", crate::data::blocks::COVERED) } else { own.base }
+}
+
 /// Vanilla `FlowingFluid.SpreadContext`: holes found while looking for the nearest drop.
 struct SpreadCtx {
     holes: HashMap<(i32, i32), bool>,
@@ -219,23 +230,35 @@ impl Sim {
             WATER => 5,
             LAVA if self.fast_lava() => 10,
             LAVA => 30,
-            _ => 0,
+            _ => fluid::own(kind).map_or(0, |own| own.flows.pace as u32),
         }
     }
 
     fn drop_off(&self, kind: u8) -> i32 {
-        if kind == LAVA && !self.fast_lava() { 2 } else { 1 }
+        match fluid::own(kind) {
+            Some(own) => own.drop_off(),
+            None if kind == LAVA && !self.fast_lava() => 2,
+            None => 1,
+        }
+    }
+
+    /// The amount that is left of one a block on. 0: it does not come that far.
+    fn next_amount(&self, kind: u8, amount: u8) -> i32 {
+        let next = amount as i32 - self.drop_off(kind);
+        if next < fluid::own(kind).map_or(1, |own| own.least()) { 0 } else { next }
     }
 
     fn slope_find_distance(&self, kind: u8) -> i32 {
-        if kind == LAVA && !self.fast_lava() { 2 } else { 4 }
+        // (Lava looks two blocks far, which is as far as it can still flow: so do plugins' of its
+        // kind.)
+        if kind != WATER && self.drop_off(kind) > 1 { 2 } else { 4 }
     }
 
     fn can_convert_to_source(&self, kind: u8) -> bool {
         match kind {
             WATER => self.rules.bool("water_source_conversion"),
             LAVA => self.rules.bool("lava_source_conversion"),
-            _ => false,
+            _ => fluid::own(kind).is_some_and(|own| own.flows.renews),
         }
     }
 
@@ -249,7 +272,9 @@ impl Sim {
         match f.kind {
             WATER => dir == DOWN && other.kind != WATER,
             LAVA => self.fluid_height(f, p) >= 0.44444445 && other.kind == WATER,
-            _ => true,
+            0 => true,
+            // Plugins', as water: only what falls on them takes their place.
+            _ => dir == DOWN && other.kind != f.kind,
         }
     }
 
@@ -279,7 +304,7 @@ impl Sim {
         if !af.is_empty() && af.kind == kind && can_pass_through_wall(UP, state, above) {
             return FluidState::flowing(kind, 8);
         }
-        let amount = highest as i32 - self.drop_off(kind);
+        let amount = self.next_amount(kind, highest);
         if amount <= 0 { FluidState::EMPTY } else { FluidState::flowing(kind, amount as u8) }
     }
 
@@ -396,7 +421,8 @@ impl Sim {
     }
 
     fn spread_to_sides(&mut self, p: P, f: FluidState, state: u16) {
-        let n = if f.falling() { 7 } else { f.amount as i32 - self.drop_off(f.kind) };
+        let own = fluid::own(f.kind).is_some();
+        let n = if f.falling() && !own { 7 } else { self.next_amount(f.kind, f.amount) };
         if n > 0 {
             for (d, nf) in self.get_spread(f.kind, p, state) {
                 let np = rel(p, d);
@@ -518,6 +544,15 @@ impl Sim {
                 }
             }
         }
+        if let Some(own) = fluid::own(f.kind) {
+            for d in [UP, DOWN, NORTH, SOUTH, WEST, EAST] {
+                if let Some(makes) = own.hardens(self.fluid_at(rel(p, d)).kind) {
+                    self.set_and_update(p, makes);
+                    self.fizz(p);
+                    return false;
+                }
+            }
+        }
         if f.kind == WATER {
             for d in HORIZONTAL {
                 if kind::block(self.bs(rel(p, opposite(d)))) == n.blue_ice {
@@ -626,7 +661,11 @@ impl Sim {
 
     /// `LiquidBlock.onPlace`.
     pub(super) fn liquid_on_place(&mut self, state: u16, p: P, _old: u16) {
-        self.liquid_neighbor_changed(state, p);
+        let is = covered(state, self.bs(rel(p, UP)));
+        if is != state {
+            self.set_block_flags(p, is, fl::CLIENTS | fl::KNOWN_SHAPE);
+        }
+        self.liquid_neighbor_changed(is, p);
     }
 
     /// Generation's `PostProcessing` for chunks that just started ticking (vanilla

@@ -35,6 +35,7 @@ export const defaults = {
   Effect: { amplifier: 0, particles: true },
   Enchantment: { level: 1 },
   Flight: { speed: 1 },
+  FluidSpec: { pace: 5, reach: 7 },
   FoodSpec: { eatTicks: 32 },
   HeldSpec: { speed: 0.2 },
   HttpRequest: { method: 'GET' },

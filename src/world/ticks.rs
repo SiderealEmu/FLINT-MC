@@ -340,7 +340,7 @@ fn type_id(k: Kind, name: &str) -> Option<TickType> {
         Kind::Fluid => match name {
             "water" | "flowing_water" => Some(crate::data::behavior::WATER as u16),
             "lava" | "flowing_lava" => Some(crate::data::behavior::LAVA as u16),
-            _ => None,
+            _ => crate::game::fluid::kind_of(name).map(u16::from),
         },
     }
 }
@@ -348,7 +348,7 @@ fn type_id(k: Kind, name: &str) -> Option<TickType> {
 fn type_name(k: Kind, ty: TickType) -> String {
     match k {
         Kind::Block => crate::data::blocks::registry().blocks[ty as usize].id().into_owned(),
-        Kind::Fluid => if ty == crate::data::behavior::LAVA as u16 { "minecraft:lava" } else { "minecraft:water" }.to_string(),
+        Kind::Fluid => crate::game::fluid::id_of(ty as u8).to_string(),
     }
 }
 
@@ -384,5 +384,17 @@ mod tests {
         t.load_chunk(a, &c, 10);
         assert!(t.collect(Kind::Block, 10, 100, &mut |_| true).is_empty());
         assert_eq!(t.collect(Kind::Block, 11, 100, &mut |_| true).len(), 1);
+    }
+
+    /// A plugin's liquid flows on after a restart: it is saved by its id.
+    #[test]
+    fn plugins_liquids_are_saved_by_name() {
+        let _content = crate::plugin::content::tests::with_test_blocks();
+        let own = crate::game::fluid::kind_of(crate::data::blocks::TEST_BRINE).unwrap() as TickType;
+        assert_eq!(type_name(Kind::Fluid, own), crate::data::blocks::TEST_BRINE);
+        for kind in [own, crate::data::behavior::WATER as TickType, crate::data::behavior::LAVA as TickType] {
+            assert_eq!(type_id(Kind::Fluid, type_name(Kind::Fluid, kind).trim_start_matches("minecraft:")), Some(kind));
+        }
+        assert_eq!(type_id(Kind::Fluid, "vats:gone"), None);
     }
 }

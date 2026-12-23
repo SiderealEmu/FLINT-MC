@@ -3124,7 +3124,81 @@ async function runes(c, run, eye, rid) {
   await run(`/setblock ${spot} air`); await run('/clear'); await run('/gamemode creative'); await run('/experience set BedPlug 0 levels')
 }
 
-// What only one player sees (API 0.61), with the hunt plugin: gold that is not there, and words.
+// Liquids of a plugin's own (API 0.75), with the vats plugin: how high each state of one is drawn
+// and that one swims in it, its bucket, and what acid and honey do.
+async function vats(c, run, pack, eye, start) {
+  const plain = v => v && v.value !== undefined && v.type !== undefined ? plain(v.value) : Array.isArray(v) ? v.map(plain) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, plain(x)])) : v
+  const rid = BigInt(start.runtime_entity_id), fx = Math.floor(eye.x), fy = Math.round(eye.y - 1.62), fz = Math.floor(eye.z)
+  await run('/clear'); await run('/gamemode creative'); await run('/gamerule natural_health_regeneration false')
+  const clean = async () => { await run(`/fill ${fx - 6} ${fy} ${fz - 6} ${fx + 6} ${fy + 3} ${fz + 6} air`, 150); await run(`/fill ${fx - 6} ${fy - 3} ${fz - 6} ${fx + 6} ${fy - 1} ${fz + 6} stone`, 250) }
+  await run(`/tp BedPlug ${fx + 0.5} ${fy} ${fz + 0.5}`, 500); await clean()
+
+  // The definition, and the pack's boxes: each level has the height of what is left of it.
+  const files = unzip(Buffer.concat(pack.chunks.map(p => Buffer.from(p.payload))))
+  const defs = ['honey', 'acid'].map(n => (start.block_properties || []).find(b => b.name === 'vats:' + n)).map(d => d ? plain(d.state) : {})
+  const tall = b => l => {
+    const parts = [b.components, ...(b.permutations || []).filter(p => p.condition.split(' || ').includes(`query.block_state('flint:level') == '${l}'`)).map(p => p.components)]
+    const g = parts.map(p => p && p['minecraft:geometry']).filter(Boolean).pop().identifier
+    return JSON.parse(files[`models/blocks/${g.replace('geometry.', '')}.geo.json`])['minecraft:geometry'][0].bones[0].cubes[0].size[1]
+  }
+  const levels = [...Array(10).keys()]
+  let heights = []
+  try { heights = defs.map(b => levels.map(tall(b)).map(h => Math.round(h * 10) / 10)) } catch (e) { heights = [e.message] }
+  const want = levels.map(l => l === 0 ? 14.5 : l > 7 ? 16 : Math.round((8 - l) * 160 / 9) / 10)
+  const open = defs.map(b => ['collision_box', 'selection_box'].map(k => ((b.components || {})['minecraft:' + k] || {}).enabled))
+  check('a liquid is as high as its level says, and nobody bumps into it', short(heights) === short([want, want]) && short(open) === '[[0,0],[0,0]]', short([heights, open]))
+
+  // In the world: the block, with water in it where it is deep.
+  const at = { x: fx + 2, y: fy, z: fz }, spot = `${at.x} ${at.y} ${at.z}`
+  const layer = n => (c.got.update_block || []).filter(p => p.position.x === at.x && p.position.y === at.y && p.position.z === at.z && p.layer === n).map(p => p.block_runtime_id >>> 0)
+  const air = blockHash('minecraft:air') >>> 0, wrong = []
+  for (const l of levels) {
+    await run(`/setblock ${spot} minecraft:air strict`, 120); c.got.update_block = []
+    await run(`/setblock ${spot} vats:honey[level=${l}] strict`, 200)
+    const got = [layer(0).pop(), layer(1).pop()], wet = got[1] !== undefined && got[1] !== air
+    if (got[0] !== blockHashStates('vats:honey', { 'flint:level': String(l) }) >>> 0 || wet !== (l === 0 || l === 9)) wrong.push([l, got])
+  }
+  check('a Bedrock player is sent each level of it, with water inside where it is deep', !wrong.length, short(wrong))
+  await clean()
+
+  // Its bucket: poured out on the ground, and filled again.
+  const inSlot = i => ((c.got.inventory_slot || []).filter(p => p.slot === i && p.item && p.item.network_id).pop() || { item: { network_id: 0, count: 0, metadata: 0, has_stack_id: false, block_runtime_id: 0, extra: { has_nbt: 'false', can_place_on: [], can_destroy: [] } } }).item
+  const reg = ((c.got.item_registry || [])[0] || {}).itemstates || [], id = n => (reg.find(e => e.name === n) || {}).runtime_id
+  const here = { x: fx + 0.5, y: eye.y, z: fz + 0.5 }
+  const face = async pitch => { for (let i = 0; i < 5; i++) { input(c, here, { yaw: 0, head_yaw: 0, pitch }); await sleep(50) } }
+  const click = async item => {
+    c.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0, legacy_transactions: undefined }, transaction_type: 'item_use', actions: [],
+      transaction_data: { action_type: 'click_air', trigger_type: 'player_input', block_position: { x: 0, y: 0, z: 0 }, face: 255, hotbar_slot: 0, hand: 'main_hand',
+        held_item: item, player_pos: here, click_pos: { x: 0, y: 0, z: 0 }, block_runtime_id: 0, client_prediction: 'success', client_cooldown_state: 'off' } } })
+    await sleep(600)
+  }
+  await run('/gamemode survival'); c.got.inventory_slot = []
+  await run('/item replace entity BedPlug hotbar.0 with vats:honey', 400)
+  c.queue('mob_equipment', { runtime_entity_id: rid, item: inSlot(0), slot: 0, selected_slot: 0, window_id: 'inventory' }); await sleep(300)
+  const full = inSlot(0).network_id === id('vats:honey')
+  await face(39)   // (two blocks to the south of its feet)
+  const pool = `${fx} ${fy} ${fz + 2}`, there = async b => (await run(`/execute if block ${pool} ${b}`, 300)).some(t => t.includes('Test passed'))
+  const first = inSlot(0); c.got.inventory_slot = []; await click(first)
+  const poured = await there('vats:honey[level=0]'), empty = inSlot(0).network_id === id('minecraft:bucket'), held = inSlot(0)
+  c.got.inventory_slot = []; await click(held)
+  const taken = !await there('vats:honey[level=0]') && inSlot(0).network_id === id('vats:honey')
+  check('a Bedrock player pours a bucket of it out and fills it again', full && poured && empty && taken, short([full, poured, empty, taken]))
+  await run('/clear'); await run('/gamemode creative'); await clean()
+
+  // Two vats in the ground.
+  for (const [dx, liquid] of [[-3, 'acid'], [3, 'honey']]) await run(`/fill ${fx + dx} ${fy - 3} ${fz} ${fx + dx} ${fy - 1} ${fz} vats:${liquid}`)
+  const health = async () => Number((/(-?[\d.]+)f/.exec((await run('/data get entity @s Health', 300)).join(' ').replace(/§./g, '')) || [])[1])
+  await run('/effect give @s instant_health 1 5', 300); await run('/gamemode survival', 300)
+  const before = await health(); c.got.mob_effect = []
+  await run(`/tp BedPlug ${fx - 2.5} ${fy - 3} ${fz + 0.5}`, 1200)
+  const hurt = await health()
+  await run(`/tp BedPlug ${fx + 3.5} ${fy - 3} ${fz + 0.5}`, 900)
+  const effects = [...new Set((c.got.mob_effect || []).filter(e => e.event_id !== 'remove').map(e => e.effect_id))].sort((a, b) => a - b)
+  await run(`/tp BedPlug ${fx + 0.5} ${fy} ${fz + 0.5}`, 500); await run('/gamemode creative')
+  check('acid hurts a Bedrock player, and honey holds on to them and heals', before === 20 && hurt < 20 && hurt >= 6 && effects.includes(2) && effects.includes(10), short([before, hurt, effects]))
+  await clean(); await run(`/fill ${fx - 6} ${fy - 1} ${fz - 6} ${fx + 6} ${fy - 1} ${fz + 6} grass_block`); await run('/effect clear @s'); await run('/effect give @s instant_health 1 5'); await run('/gamerule natural_health_regeneration true')
+}
+
 // The example written in JavaScript (plugin-sdk/js/examples/fortune): its cookie is eaten and the
 // paper in it read a second later, and it waits for the answer to a form.
 async function fortune(c, run, eye, rid) {
@@ -3160,6 +3234,7 @@ async function fortune(c, run, eye, rid) {
   await run('/gamemode creative'); await run('/clear')
 }
 
+// What only one player sees (API 0.61), with the hunt plugin: gold that is not there, and words.
 async function hunt(c, run, eye, me) {
   const fx = Math.floor(eye.x), fy = Math.round(eye.y - 1.62), fz = Math.floor(eye.z)
   const spots = [[0, 4], [4, 1], [3, -4], [-3, -4], [-4, 1]].map(([x, z]) => ({ x: fx + x, y: fy, z: fz + z }))
@@ -3440,6 +3515,7 @@ async function main() {
   if (has('locks')) await locks(c, run, eye)
   if (has('smithy')) await smithy(c, run, eye)
   if (has('runes')) await runes(c, run, eye, BigInt(start.runtime_entity_id))
+  if (has('vats')) await vats(c, run, pack, eye, start)
   if (has('bakery')) await care(c, run, cmds)
 
   report()

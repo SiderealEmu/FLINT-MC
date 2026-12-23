@@ -114,12 +114,12 @@ const WAS_WET: u8 = 1;
 const WAS_WATER: u8 = 2;
 
 fn water_before(prev: u16) -> u8 {
-    if behavior::fluid(prev).0 != behavior::WATER {
-        0
-    } else if crate::world::encode::bedrock_water_layer(prev) {
+    if crate::world::encode::bedrock_water_layer(prev) {
         WAS_WET
-    } else {
+    } else if behavior::fluid(prev).0 == behavior::WATER {
         WAS_WATER
+    } else {
+        0
     }
 }
 
@@ -772,7 +772,8 @@ impl Sim {
             self.fluid_shape_update(state, p, fk, dir, nstate);
         }
         match kind::of(state) {
-            Kind::Air | Kind::Liquid => state,
+            Kind::Air => state,
+            Kind::Liquid => if dir == UP { super::fluids::covered(state, nstate) } else { state },
             Kind::BubbleColumn => self.bubble_column_shape(state, p, dir, nstate),
             Kind::Other => {
                 let s = place::shape_from(&self.world, p, state, dir, nstate);

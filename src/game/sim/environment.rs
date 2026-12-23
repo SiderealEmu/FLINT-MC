@@ -56,11 +56,11 @@ pub(super) fn freeze_for(p: &mut Player, ticks: i32) {
 impl Sim {
     /// `FluidState.getHeight`: full when the same fluid is above.
     pub(super) fn fluid_height_at(&self, x: i32, y: i32, z: i32) -> (fluid::FluidState, f64) {
-        let f = fluid::of(self.world.get_block(x, y, z));
+        let f = fluid::felt(self.world.get_block(x, y, z));
         if f.is_empty() {
             return (f, 0.0);
         }
-        let h = if fluid::of(self.world.get_block(x, y + 1, z)).kind == f.kind { 1.0 } else { f.own_height() as f64 };
+        let h = if fluid::felt(self.world.get_block(x, y + 1, z)).kind == f.kind { 1.0 } else { f.own_height() as f64 };
         (f, h)
     }
 

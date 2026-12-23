@@ -119,7 +119,8 @@ impl FluidTag {
             let ids = super::start_files::tag_ids("fluid", self.name).unwrap_or_default();
             ids.iter().filter_map(|id| ["empty", "water", "lava"].iter().position(|n| n == id)).fold(0, |bits, kind| bits | 1 << kind)
         });
-        kinds >> kind & 1 != 0
+        // (Plugins' liquids are in none of them.)
+        kind < 8 && kinds >> kind & 1 != 0
     }
 }
 

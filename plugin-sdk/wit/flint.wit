@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.74.0;
+package flint:plugin@0.75.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -405,9 +405,9 @@ interface types {
         cook-ticks: u32,
     }
 
-    /// The water or lava at a position (`get-fluid`).
+    /// The water, the lava or the plugin's liquid at a position (`get-fluid`).
     record fluid {
-        /// `minecraft:water` or `minecraft:lava`.
+        /// `minecraft:water`, `minecraft:lava` or the id of a plugin's liquid (`gems:honey`).
         id: string,
         /// Whether it is a source, which a bucket can take, and not what has flowed there.
         source: bool,
@@ -1121,6 +1121,56 @@ interface types {
         /// What its item is good for besides placing it (planks that burn, leaves for a
         /// composter) and what its tooltip says. None: nothing more than its name.
         item-traits: option<item-traits>,
+        /// It is a liquid: honey, oil, acid.
+        fluid: option<fluid-spec>,
+    }
+
+    /// What makes a block of a plugin's own a liquid. It flows as water does, one block further
+    /// each time it moves on, down wherever it can, and dries up without a source. The block has
+    /// water's property `level`: `0` is a source, `1` to `7` flow (the higher the number, the less
+    /// there is), `8` falls. Flint uses `9` for a source with more of the liquid on top.
+    ///
+    /// Its item, which has the block's id, is a bucket of it: dispensers and players pour it out
+    /// and take it up again with an empty bucket, and `place-fluid`, `take-fluid` and `get-fluid`
+    /// know it. The bucket's picture is `item-texture`; without one Flint draws a bucket with the
+    /// liquid's colour in it. Used up in a recipe, it leaves an empty bucket unless its
+    /// `item-traits` say otherwise.
+    ///
+    /// It is drawn with the block's picture, and with `top` on its surface if there is one. The
+    /// picture should have no see-through places: there is water behind it. The surface has steps
+    /// where vanilla's slopes. `light` counts, the rest of what a block can say does not: a liquid
+    /// has no shape, model, turns, properties, items or drops.
+    ///
+    /// Whoever is in a source, or where one lies on another, swims, floats and holds their breath
+    /// as in water, and it puts out who burns: a player's own game has only water to go by. They
+    /// wade through what flows and what falls. What else it does to them is up to the plugin:
+    /// see `on-fluid-touch`.
+    ///
+    /// Java players can see 12 liquids with a look of their own, all plugins of a server together.
+    /// Those past that look like water to them. What flows also shares the room for plates, rails
+    /// and sheets on the ground, of which there are 76 looks: a liquid takes 8.
+    record fluid-spec {
+        /// How many ticks pass before it flows on by a block, 1 to 1200: 5 for water, 30 for lava.
+        pace: u16,
+        /// How many blocks it flows away from a source on level ground, 0 to 7: 7 for water, 3
+        /// for lava.
+        reach: u8,
+        /// Whether a place between two of its sources becomes one too, as with water.
+        renews: bool,
+        /// What it turns into next to other fluids, as lava does next to water. The first of
+        /// these that fits counts. Those it does not name it flows up to and stops.
+        hardens: list<fluid-meeting>,
+        /// The name of its bucket. None: "Honey Bucket" for a liquid called Honey.
+        bucket-name: option<string>,
+    }
+
+    /// What becomes of a plugin's liquid where it meets another fluid.
+    record fluid-meeting {
+        /// The other fluid: `minecraft:water`, `minecraft:lava`, `gems:acid`.
+        %with: string,
+        /// The block it turns into: `minecraft:honeycomb_block`, `minecraft:basalt[axis=x]`,
+        /// `gems:crust`.
+        makes: string,
     }
 
     /// A tree that a sapling of a plugin's turns into.
@@ -3861,19 +3911,19 @@ interface server {
     /// own. Fails when the block there has no such property or value, or nothing is loaded
     /// there.
     set-block-property: func(pos: block-pos, name: string, value: string) -> result<_, string>;
-    /// The water or lava at a position, also the water in a block that stands in some. None
-    /// where it is dry or nothing is loaded.
+    /// The water, lava or plugin's liquid at a position, also the water in a block that stands in
+    /// some. None where it is dry or nothing is loaded.
     get-fluid: func(pos: block-pos) -> option<fluid>;
-    /// Take a source of water or lava out of the world as an empty bucket does, its sound
-    /// included: a source block, a bubble column, or the water in a block that stands in
-    /// some. Gives what it was (`minecraft:water`), or none when there is nothing a bucket
+    /// Take a source of water, lava or a plugin's liquid out of the world as an empty bucket does,
+    /// its sound included: a source block, a bubble column, or the water in a block that stands
+    /// in some. Gives what it was (`minecraft:water`), or none when there is nothing a bucket
     /// could take. (Vanilla's cauldrons are blocks of their own: see `get-block`.)
     take-fluid: func(pos: block-pos) -> option<string>;
-    /// Pour out a source of `minecraft:water` or `minecraft:lava` as a dispenser with a full
-    /// bucket does, its sound included: into free space, over grass and the like, or into a
+    /// Pour out a source of `minecraft:water`, `minecraft:lava` or a plugin's liquid (by its id)
+    /// as a dispenser with a full bucket does, its sound included: into free space, over grass and the like, or into a
     /// block that can stand in water. True when it was poured out (in the Nether water is
     /// gone in a puff of steam), false when there is no room or a source of it is there
-    /// already. Fails for another fluid and where nothing is loaded.
+    /// already. Fails for what is no fluid and where nothing is loaded.
     place-fluid: func(pos: block-pos, fluid: string) -> result<bool, string>;
     /// Break a block as the world does (particles and sound), with its drops or not.
     /// False when there was nothing to break.
@@ -4553,6 +4603,13 @@ interface events {
     /// down. Can be cancelled: the plate stays up, and asks about the same one again after a
     /// second if they are still there.
     on-plate-press: func(pos: block-pos, block: string, by: entity) -> outcome;
+    /// A player, a mob, an item or anything else is in a plugin's own liquid (`fluid` is its id;
+    /// water and lava are not told of). It comes within half a second of getting in, and every
+    /// half second for as long as they stay: the place to hurt them, slow them down or make
+    /// something of what was thrown in. `pos` is the block of it that their feet are in or that
+    /// they touch, `eyes` says whether their eyes are under, too. A player comes as a
+    /// `minecraft:player` entity whose id is their player id. Spectators touch nothing.
+    on-fluid-touch: func(entity: entity, pos: block-pos, fluid: string, eyes: bool) -> outcome;
     /// The weather is about to turn: by itself, by a command or after a night's sleep. Can be
     /// cancelled (it stays as it is, and tries again later).
     on-weather-change: func(weather: weather) -> outcome;

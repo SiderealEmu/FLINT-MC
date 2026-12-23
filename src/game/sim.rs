@@ -121,6 +121,8 @@ mod plugin_fence_tests;
 #[cfg(test)]
 mod plugin_flat_tests;
 #[cfg(test)]
+mod plugin_liquid_tests;
+#[cfg(test)]
 mod plugin_tool_tests;
 #[cfg(test)]
 mod plugin_trait_tests;
@@ -270,6 +272,7 @@ mod plugin_doings_tests;
 #[cfg(test)]
 mod plugin_drop_tests;
 mod plugin_items;
+mod plugin_liquids;
 mod plugin_machines;
 mod plugin_mirages;
 mod structure_shades;
@@ -323,7 +326,7 @@ mod debug_views;
 #[cfg(test)]
 mod debug_views_tests;
 mod plugins;
-pub(crate) use plugins::api_stack;
+pub(crate) use plugins::{api_stack, named_state};
 mod rails;
 mod shoulders;
 mod shoves;
@@ -3562,6 +3565,11 @@ impl Sim {
             return;
         }
         let state = world.get_block(x, y, z);
+        // Nobody digs a liquid, but whoever is shown something else in a plugin's place can try.
+        if action != Dig::Abort && super::fluid::of(state).kind >= crate::data::behavior::FIRST_OWN {
+            self.resend_block(id, [x, y, z]);
+            return;
+        }
         // Spawn protection and the world border (vanilla `handleBlockBreakAction`); a refused
         // finish (Bedrock predicts the break) gets the block back.
         if action != Dig::Abort && !self.may_interact(id, [x, y, z]) {
@@ -4254,7 +4262,7 @@ impl Sim {
             }
             return;
         }
-        if buckets::is_bucket(info.name) {
+        if buckets::is_bucket(&stack) {
             // Java clients follow up with a use-item packet (the bucket traces the view
             // itself); Bedrock clients send the block they aimed at, fluids included.
             if self.players.get(&id).is_some_and(|p| p.snap.edition == Edition::Bedrock) {
@@ -4478,14 +4486,14 @@ impl Sim {
             return;
         }
         let info = stack.info();
-        let (item, hatches) = (stack.id, mob::own::hatched_by(stack).is_some());
+        let (item, hatches, bucket) = (stack.id, mob::own::hatched_by(stack).is_some(), buckets::is_bucket(stack));
         if info.name == "map" {
             return self.use_empty_map(id, hand);
         }
         if self.horn_use(id, hand) || self.knowledge_book_use(id, hand) || self.book_use(id, hand) || self.bundle_use(id, hand) {
             return;
         }
-        if buckets::is_bucket(info.name) {
+        if bucket {
             return self.use_bucket(id, hand, None);
         }
         if info.class == "PlaceOnFluidBlockItem" {

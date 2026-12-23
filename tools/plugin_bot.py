@@ -1485,6 +1485,25 @@ def joining(op):
     op.send(54, struct.pack('>h', 0)); op.pump(0.2)
     return seen
 
+def flat_looks(files, put):
+    """How to read the states that what lies flat and liquids are sent as: `put` places a block and says which
+    state the client is told of. Returns what says which block's state one is, and with which model of the
+    pack (its block state files are `files`) it is drawn."""
+    none = ','.join(f'{n}=false' for n, _ in PROPS['tripwire'])
+    first = {b: put(f'minecraft:{b}') - offset(b, none if b == 'tripwire' else 'power=0' if b != 'kelp' else 'age=0') for b in FLATS}
+    def read(state):
+        for b, base in first.items():
+            if base <= state < base + len(states_of(b)): return b, states_of(b)[state - base]
+        return None, ''
+    def drawn(state):
+        """The model the pack draws a state with, and how it is turned."""
+        b, props = read(state)
+        # (The pack's files name what matters to the look only.)
+        have = set(props.split(','))
+        v = [v for k, v in files.get(b, {}).items() if k == '' or set(k.split(',')) <= have]
+        return (v[0]['model'], v[0].get('y', 0)) if len(v) == 1 else (b, props, len(v))
+    return read, drawn
+
 def flat(op):
     """What lies flat, of a plugin (API 0.57): a rug, a pressure plate and two rails. They are sent
     as weighted plates that are pressed harder than a real one is ever sent as, as tripwires that
@@ -1504,19 +1523,7 @@ def flat(op):
         op.run('setblock %d %d %d minecraft:air strict' % at, 0.02); op.events.clear()
         op.run('setblock %d %d %d %s strict' % (at + (block,)), 0.12)
         return (updates(op, at) or [-100000])[-1]
-    none = ','.join(f'{n}=false' for n, _ in PROPS['tripwire'])
-    first = {b: put(f'minecraft:{b}') - offset(b, none if b == 'tripwire' else 'power=0' if b != 'kelp' else 'age=0') for b in FLATS}
-    def read(state):
-        for b, base in first.items():
-            if base <= state < base + len(states_of(b)): return b, states_of(b)[state - base]
-        return None, ''
-    def drawn(state):
-        """The model the pack draws a state with, and how it is turned."""
-        b, props = read(state)
-        # (The pack's files name what matters to the look only.)
-        have = set(props.split(','))
-        v = [v for k, v in files.get(b, {}).items() if k == '' or set(k.split(',')) <= have]
-        return (v[0]['model'], v[0].get('y', 0)) if len(v) == 1 else (b, props, len(v))
+    read, drawn = flat_looks(files, put)
     ways = {'north_south': ('rail', 0), 'east_west': ('rail', 90), 'ascending_north': ('rail_north', 0), 'ascending_east': ('rail_north', 90),
             'ascending_south': ('rail_south', 0), 'ascending_west': ('rail_south', 90), 'south_east': ('rail_corner', 0), 'south_west': ('rail_corner', 90),
             'north_west': ('rail_corner', 180), 'north_east': ('rail_corner', 270)}
@@ -5526,7 +5533,9 @@ def graves(op, user):
     op.run('gamerule spawn_mobs false'); op.run('gamerule respawn_radius 0'); op.run('spawnpoint PlugOp 0 -60 0'); op.run('effect clear PlugOp')
     user.send(12, vi(0)); user.pump(0.5)   # (main() has had them killed)
     op.run(there % ('PlugOp', x, fy, z), 1.0); op.run(there % ('PlugUser', x, fy, z - 3), 0.8); user.pump(0.5)
-    op.run('kill @e[type=!player]'); op.run('clear'); op.run('clear PlugUser'); op.run('gamemode survival'); op.run('experience set PlugOp 0 levels'); op.run('experience set PlugOp 0 points')
+    op.run('kill @e[type=!player]'); op.run('clear'); op.run('clear PlugUser')
+    op.pump(1.0); op.run('kill @e[type=!player]')   # (a slime from a chunk that came in late would kill the operator, whose grave is then in the way)
+    op.run('gamemode survival'); op.run('experience set PlugOp 0 levels'); op.run('experience set PlugOp 0 points')
     op.run('item replace entity PlugOp hotbar.0 with minecraft:diamond_pickaxe[enchantments={"minecraft:efficiency":5}]')
     op.run('item replace entity PlugOp hotbar.1 with minecraft:shears')
 
@@ -5858,6 +5867,85 @@ def runes(op, user):
     op.run('kill @e[tag=thirsty]'); op.run('effect give PlugOp instant_health 1 5'); op.run('gamemode creative'); op.run('clear'); op.run('experience set PlugOp 0 levels')
     op.run(f'fill {x - 6} {fy} {z - 6} {x + 6} {fy + 6} {z + 8} air'); op.run('kill @e[type=item]'); op.run('gamerule natural_health_regeneration true'); op.run('gamerule spawn_mobs true')
 
+def vats(op, user):
+    """Liquids of a plugin's own: how each height of one looks, how far they flow and what they harden to, their buckets,
+    and what they do to who and what is in them."""
+    fy, x, z = -60, 880, 400
+    op.run('gamerule spawn_mobs false'); op.run('gamemode creative'); op.run('gamerule natural_health_regeneration false')
+    op.run(f'tp PlugOp {x}.5 {fy} {z + 6}.5 180 40', 1.2)
+    def said(what, t=0.3): return ' '.join(op.run(what, t))
+    def is_(at, block): return passed(op, 'if block %d %d %d %s' % (*at, block))
+    def area():
+        op.run(f'fill {x - 8} {fy} {z - 8} {x + 8} {fy + 4} {z + 8} air'); op.run(f'fill {x - 8} {fy - 3} {z - 8} {x + 8} {fy - 1} {z + 8} stone'); op.run('kill @e[type=item]')
+    area(); op.run('clear')
+    at = (x, fy, z)
+    def put(block):
+        """The state the client is told of a block put there as it is."""
+        op.run('setblock %d %d %d minecraft:air strict' % at, 0.05); op.events.clear()
+        op.run('setblock %d %d %d %s strict' % (*at, block), 0.15)
+        return (updates(op, at) or [-100000])[-1]
+
+    # A state of its own for each height, those one swims in as a kelp's, which has water in it.
+    pack = zipfile.ZipFile(io.BytesIO(http(op.pack['url'])[1])); name = 'assets/minecraft/blockstates/%s.json'
+    read, drawn = flat_looks({b: json.loads(pack.read(name % b))['variants'] for b in FLATS if name % b in pack.namelist()}, put)
+    seen, wrong = [], []
+    for liquid in ('honey', 'acid'):
+        for level in range(10):
+            state, high = put(f'vats:{liquid}[level={level}]'), min(level, 8)
+            seen.append(state)
+            if drawn(state) != (f'vats:block/{f"liquid_{high}/" if high else ""}{liquid}', 0) or (read(state)[0] == 'kelp') != (level in (0, 9)): wrong.append((liquid, level, read(state), drawn(state)))
+    expect(not wrong and len(set(seen)) == 20, f'each height of a liquid has a look of its own, with water in it where it is deep ({len(set(seen))}, {wrong[:3]})')
+    icon = struct.unpack('>II', pack.read('assets/vats/textures/item/honey.png')[16:24])
+    names = json.loads(pack.read('assets/vats/models/block/liquid_4/honey.json'))['elements'][0]['to']
+    expect(icon == (16, 16) and abs(names[1] - 7.11) < 0.01, f'the pack has a bucket for it, and a lower box for less of it ({icon}, {names})')
+
+    # Honey creeps three blocks, a second for each, and sets where it meets water.
+    area(); op.run('setblock %d %d %d vats:honey' % at, 0.5)
+    early = is_((x + 1, fy, z), 'air'); op.pump(4.5)
+    far = [is_((x + d, fy, z), b) for d, b in ((0, 'vats:honey[level=0]'), (1, 'vats:honey[level=2]'), (3, 'vats:honey[level=6]'), (4, 'air'))]
+    op.run('setblock %d %d %d air' % at, 6.5)
+    gone = [is_((x + d, fy, z), 'air') for d in (1, 2, 3)]
+    op.run('setblock %d %d %d vats:honey' % at); op.run(f'setblock {x + 1} {fy} {z} water', 0.5)
+    hard = is_(at, 'honeycomb_block')
+    expect(early and all(far) and hard and all(gone), f'honey creeps three blocks far, dries up without its source, and sets next to water ({early}, {far}, {gone}, {hard})')
+    area()
+
+    # Its bucket: made from a block of honey, poured out, and filled again.
+    op.run('gamemode survival'); op.send(54, struct.pack('>h', 0))
+    op.run(f'tp PlugOp {x}.5 {fy} {z + 2}.5', 0.5)
+    op.run('item replace entity PlugOp hotbar.0 with vats:honey'); op.pump(0.2)
+    def use(spot):
+        yaw, pitch = op.look_at(*spot); op.look(yaw, pitch); op.pump(0.2); op.use_item(yaw, pitch); op.pump(0.5)
+    def has(item): return passed(op, f'if items entity PlugOp hotbar.0 {item}')
+    full = has('vats:honey')
+    use((x + 0.5, fy, z + 0.5)); poured = is_(at, 'vats:honey[level=0]') and has('minecraft:bucket')
+    use((x + 0.5, fy + 0.5, z + 0.5)); taken = not is_(at, 'vats:honey[level=0]') and has('vats:honey')
+    r = said('data get entity PlugOp SelectedItem')
+    expect(full and poured and taken and 'Honey Bucket' in r, f'a bucket of it is poured out and filled again ({full}, {poured}, {taken}, {r})')
+    op.run('clear'); op.run('gamemode creative'); area()
+
+    # A vat of each in the ground: who falls into the acid is hurt, honey slows them down and heals.
+    vat = lambda dx, liquid: op.run(f'fill {x + dx} {fy - 3} {z} {x + dx} {fy - 1} {z} vats:{liquid}')
+    vat(-3, 'acid'); vat(3, 'honey')
+    deep = [is_((x - 3, fy - d, z), f'vats:acid[level={l}]') for d, l in ((1, 0), (2, 9), (3, 9))]
+    op.run('effect clear PlugOp'); op.run('effect give PlugOp instant_health 1 5'); op.run('gamemode survival'); op.pump(0.3)
+    before = op.health
+    op.run(f'tp PlugOp {x - 2.5} {fy - 3} {z}.5', 1.3); hurt = op.health
+    op.run(f'tp PlugOp {x + 3.5} {fy - 3} {z}.5', 1.0)
+    effects = re.findall(r'id: "minecraft:(\w+)"', said('data get entity PlugOp active_effects'))
+    op.run(f'tp PlugOp {x}.5 {fy} {z + 6}.5', 0.6); op.run('gamemode creative')
+    expect(all(deep) and before and hurt is not None and before - 12 <= hurt <= before - 4 and sorted(effects) == ['regeneration', 'slowness'],
+           f'acid hurts who is in it, honey holds on to them and heals ({deep}, {before}, {hurt}, {effects})')
+
+    # What is thrown into the acid dissolves, and ore comes out as twice as many ingots.
+    def lies(item): return sum(int(n) for l in op.run(f'execute as @e[type=item,distance=..12] if items entity @s contents minecraft:{item} run data get entity @s Item.count') for n in re.findall(r': (\d+)', l))
+    for item, n in (('dirt', 5), ('raw_iron', 3)): op.run(f'summon item {x - 2.5} {fy - 1} {z}.5 {{Item:{{id:"minecraft:{item}",count:{n}}},PickupDelay:32767s}}')
+    op.pump(1.5)
+    left = {i: lies(i) for i in ('dirt', 'raw_iron', 'iron_ingot')}
+    expect(left == {'dirt': 0, 'raw_iron': 0, 'iron_ingot': 6}, f'acid dissolves dirt and makes two ingots of a raw one ({left})')
+    area(); op.run(f'fill {x - 8} {fy - 1} {z - 8} {x + 8} {fy - 1} {z + 8} grass_block'); op.run('effect clear PlugOp'); op.run('effect give PlugOp instant_health 1 5')
+    op.run('gamerule natural_health_regeneration true'); op.run('gamerule spawn_mobs true')
+
 def main():
     if sys.argv[1] == 'ops':
         print(json.dumps([{'uuid': offline_uuid('PlugOp'), 'name': 'PlugOp', 'level': 4, 'bypassesPlayerLimit': False}], indent=2))
@@ -5974,7 +6062,8 @@ def main():
     has_locks = any('locks' in x for x in r)
     has_smithy = any('smithy' in x for x in r)
     has_runes = any('runes' in x for x in r)
-    count = has_runes + has_smithy + has_locks + has_graves + 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market + has_fortune
+    has_vats = any('vats' in x for x in r)
+    count = has_vats + has_runes + has_smithy + has_locks + has_graves + 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market + has_fortune
 
     op.run(f'tp PlugOp 20 {y + 5} 20', 0.4)
     r = op.run('spawn', 0.8)
@@ -5982,7 +6071,7 @@ def main():
 
     # Every part, or those named after the server's folder: with a server each, two halves
     # run at the same time (`gems`, and `warden permissions items menus bank staff`).
-    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'market', 'worlds', 'fortune', 'graves', 'locks', 'smithy', 'runes', 'care']
+    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'market', 'worlds', 'fortune', 'graves', 'locks', 'smithy', 'runes', 'vats', 'care']
     if has_warden and 'warden' in parts:
         warden(op, user, out, folder)
         warden_events(op, folder)
@@ -6106,6 +6195,8 @@ def main():
         smithy(op, user)
     if has_runes and 'runes' in parts:
         runes(op, user)
+    if has_vats and 'vats' in parts:
+        vats(op, user)
     if has_bakery and 'care' in parts:
         return care(op, user, out, folder)
     op.sock.close(); user.sock.close()

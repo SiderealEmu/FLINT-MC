@@ -38,7 +38,7 @@ pub(super) fn companion_version() -> i32 {
     static V: std::sync::OnceLock<i32> = std::sync::OnceLock::new();
     let version = |c: &crate::data::blocks::Custom| match c.body() {
         b if b.shape.is_plant() => 4,
-        b if b.shape.is_flat() => 8,
+        b if b.shape.is_flat() || b.shape == crate::data::blocks::Shape::Fluid => 8,
         b if crate::plugin::fences::is_joined(b.shape) => 7,
         b if b.shape.has_power() => 6,
         b if b.shape.properties().is_some() => 5,
@@ -360,7 +360,9 @@ mod tests {
         states.retain(|&s| crate::data::java_blocks::has_own_look(s) && told.insert(shown(s)));
         let flat = 4 + 2 + 2 + 20 + 24 + 12;
         let green = 2 + 1 + 2 + 1;
-        assert_eq!((count, states.len()), (32 + 6 + 80 + 80 + 32 + 32 + 146 + flat + green, 32 + 6 + 80 + 80 + 32 + 32 + 146 + flat + green));
+        // (A liquid's ten looks. The second one finds no room.)
+        let all = 32 + 6 + 80 + 80 + 32 + 32 + 146 + flat + green + 10;
+        assert_eq!((count, states.len()), (all, all));
         let mut seen = Vec::new();
         for state in states {
             let id = rd.str(256).unwrap();
@@ -390,10 +392,17 @@ mod tests {
                     assert!(if sides == [false; 4] { on == "waxed_lightning_rod" } else { on.ends_with("_wall") }, "{id} on {on}");
                     on
                 }
-                (own, _) if r.custom().any(|(c, ..)| c.name == own && c.shape.is_flat()) => {
+                (own, _) if r.custom().any(|(c, ..)| c.name == own && (c.shape.is_flat() || c.fluid.is_some())) => {
                     let on = r.block_of(carrier as u16).name;
                     let flat = ["light_weighted_pressure_plate", "heavy_weighted_pressure_plate", "tripwire"];
-                    assert!(if r.prop(state, "waterlogged") == Some("true") { on == "kelp" } else { flat.contains(&on) }, "{id} on {on}");
+                    assert!(
+                        if r.prop(state, "waterlogged") == Some("true") || matches!(r.prop(state, "level"), Some("0" | "9")) {
+                            on == "kelp"
+                        } else {
+                            flat.contains(&on)
+                        },
+                        "{id} on {on}"
+                    );
                     on
                 }
                 (_, 1) => "spruce_leaves",
