@@ -384,9 +384,11 @@ impl Sim {
     /// Have a Java player's client make its player's body anew where it is.
     fn new_body(&mut self, id: i32) {
         let Some(p) = self.players.get_mut(&id) else { return };
-        p.spawn_protection = 60;
+        // Nothing may hurt them in the blink in which they see nothing; their game says when it is over.
+        p.spawn_protection = p.spawn_protection.max(20);
         p.send(Event::NewBody);
         self.tell_all_about_them(id);
+        self.send_post_effects(id);
         self.flush();
     }
 }
