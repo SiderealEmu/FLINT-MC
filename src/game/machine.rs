@@ -73,8 +73,12 @@ pub struct Beacon {
     pub levels: i32,
     pub primary: Option<u8>,
     pub secondary: Option<u8>,
-    /// The beam reached the sky at the last check (vanilla: `beamSections` is not empty).
+    /// The beam reached the sky when it was last followed all the way up (vanilla:
+    /// `beamSections` is not empty).
     pub beam: bool,
+    /// How far up the beam was followed so far (`lastCheckY`), ten blocks a tick, and whether
+    /// it is free up to there; None: it starts again at the beacon.
+    pub check: Option<(i32, bool)>,
     /// Whether the world's copy of the block entity was looked for since loading.
     pub checked: bool,
 }
@@ -216,7 +220,7 @@ impl Machine {
             be.remove("Levels");
             let primary = Beacon::load_effect(be, "primary_effect");
             let secondary = Beacon::load_effect(be, "secondary_effect");
-            return Some(Machine::Beacon(Beacon { levels: 0, primary, secondary, beam: false, checked: false }));
+            return Some(Machine::Beacon(Beacon { levels: 0, primary, secondary, beam: false, check: None, checked: false }));
         }
         if ty == "crafter" {
             let mut disabled = [false; 9];

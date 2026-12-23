@@ -100,6 +100,11 @@ def case(seed, k):
     events = {}
     for i in range(1, len(STEPS)):
         if r.random() < .5: events[i] = [change() for _ in range(r.choice([1, 1, 2]))]
+    # (A beam is followed ten blocks a tick, so what is high above is noticed late.)
+    if kind == 'beacon' and r.random() < .5:
+        high = [f'setblock {x} {r.randrange(-40, 200)} 0 {r.choice(["glass", "stone", "red_stained_glass", "air", "bedrock", "tinted_glass"])}' for _ in range(3)]
+        build.append(high[0])
+        for h in high[1:]: events.setdefault(r.randrange(1, len(STEPS)), []).append(h)
     mode = r.choice(['survival'] * 4 + ['creative', 'spectator'])
     if r.random() < .3: events.setdefault(r.randrange(1, len(STEPS)), []).append(f'effect give P{k} {r.choice(["speed", "conduit_power", "haste"])} {r.choice([3, 1000])} {r.choice([0, 1, 2])}')
     return {'kind': kind, 'x': x, 'build': build, 'at': at, 'events': events, 'mode': mode}
@@ -170,7 +175,7 @@ class Side:
                 if all('not loaded' not in self.cmd(f'data get block {c["x"] + dx} {TOP} {dz}') for dx in (-5, 5) for dz in (-5, 5)): break
                 self.pump(0.1)
         self.cmd('kill @e[type=!player]')
-        for c in cases.values(): self.cmd(f'fill {c["x"] - 5} -60 -5 {c["x"] + 5} -44 5 air strict')
+        for c in cases.values(): self.cmd(f'fill {c["x"] - 5} -60 -5 {c["x"] + 5} -44 5 air strict'), self.cmd(f'fill {c["x"]} -43 0 {c["x"]} 200 0 air strict')
         self.guests(cases)
         self.pump(0.2)
         # (Both clocks at the same place, and no moment for beacons or conduits until all is built.)

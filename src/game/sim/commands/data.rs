@@ -1182,7 +1182,7 @@ impl Sim {
                     inv.saved = inv.version;
                     // A beacon's levels are never read, so those it has counted stay.
                     if let (Some(Machine::Beacon(b)), Some(Machine::Beacon(o))) = (&mut inv.machine, &old.machine) {
-                        (b.levels, b.beam, b.checked) = (o.levels, o.beam, o.checked);
+                        (b.levels, b.beam, b.check, b.checked) = (o.levels, o.beam, o.check, o.checked);
                         inv.machine_dirty = true;
                         levels = o.levels;
                     }
