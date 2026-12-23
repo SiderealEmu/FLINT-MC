@@ -156,9 +156,8 @@ impl Sim {
         self.update_controller(vehicle);
         self.ghast_riders(vehicle, true);
         // `AbstractHorse.addPassenger`: whoever gets on looks where the mount does
-        // (`getViewYRot`: its head). (Java
-        // clients turn themselves as well; a Bedrock player keeps looking where they did.)
-        if let Some((yaw, pitch)) = self.mobs.list.get(&vehicle).filter(|v| v.t.is_a(mob::types_gen::base::ABSTRACTHORSE)).map(|v| (v.head_yaw, v.pitch)) {
+        // (`getViewYRot(0)`: its head, before this tick). (Java clients turn themselves as well; a Bedrock player keeps looking where they did.)
+        if let Some((yaw, pitch)) = self.mobs.list.get(&vehicle).filter(|v| v.t.is_a(mob::types_gen::base::ABSTRACTHORSE)).map(|v| (v.old_look[0], v.old_look[1])) {
             if let Some(p) = self.players.get_mut(&passenger) {
                 if p.snap.bedrock.is_none() {
                     (p.snap.pos.yaw, p.snap.pos.pitch) = (yaw, pitch);
@@ -333,6 +332,18 @@ impl Sim {
         }
     }
 
+    /// `ejectPassengers` in the middle of the vehicle's turn: it was `at` then, and may have moved on.
+    pub(super) fn eject_at(&mut self, vehicle: i32, at: [f64; 3]) {
+        let Some(now) = self.mobs.list.get_mut(&vehicle).map(|m| std::mem::replace(&mut m.pos, at)) else { return };
+        self.eject_passengers(vehicle);
+        if let Some(m) = self.mobs.list.get_mut(&vehicle) {
+            m.pos = now;
+            if let Some(c) = mob::vehicle::minecart::cart_mut(m) {
+                c.threw = None;
+            }
+        }
+    }
+
     /// `AbstractBoat.modifyPassengerFluidInteractionBox`: water and lava touch who sits in a
     /// boat only above the boat's sides, as long as the boat is not under water itself.
     pub(super) fn dry_below(&self, vehicle: i32) -> Option<f64> {
@@ -341,9 +352,15 @@ impl Sim {
         (!b.under_water()).then(|| v.bb().max[1])
     }
 
-    /// `Entity.setRemoved`: whoever rides `id` gets off if it has just gone.
+    /// `Entity.setRemoved`: if `id` has just gone, it leaves its seat and whoever rides it gets
+    /// off. (A cart that has its turn later in the tick rolls as an empty one.)
     pub(super) fn riders_off_the_gone(&mut self, id: i32) {
-        if self.mobs.list.get(&id).is_some_and(|m| m.removed && !m.passengers.is_empty()) {
+        let Some(m) = self.mobs.list.get(&id).filter(|m| m.removed) else { return };
+        let (rides, ridden) = (m.vehicle.is_some(), !m.passengers.is_empty());
+        if rides {
+            self.stop_riding(id);
+        }
+        if ridden {
             for p in self.passengers_of(id) {
                 self.stop_riding(p);
             }
@@ -704,7 +721,7 @@ impl Sim {
         let (mut c, pos, vehicle) = match self.mobs.list.get(&id) {
             Some(m) if m.removed || depth > 0 && !m.t.has(MobType::SAVE) => return None,
             Some(m) => (mob::save::save_known(m, self.plugins.running()), m.pos, m.vehicle),
-            None => (self.light_nbt(id)?, self.entities.get(&id)?.pos, self.vehicle_of(id)),
+            None => (self.light_nbt(id)?, self.light_ent(id)?.pos, self.vehicle_of(id)),
         };
         // `saveWithoutId`: a passenger's saved place is its vehicle's, at its own height.
         if let Some(v) = vehicle.and_then(|v| self.entity_position(v)) {
@@ -761,6 +778,7 @@ impl Sim {
         } else {
             let id = self.alloc_id();
             let mut m = mob::save::load(self.with_owner(c).as_ref().unwrap_or(c), id)?;
+            self.owned_by_player(&mut m);
             f(&mut m, c);
             if self.mobs.list.by_uuid(m.uuid).is_some() {
                 return None; // already in the world (vanilla refuses duplicate UUIDs too)

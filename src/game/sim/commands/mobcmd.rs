@@ -14,18 +14,8 @@ impl Sim {
         if src.silent {
             return Ok(1);
         }
-        let name = match summoned {
-            Some(id) => self.display_name(id),
-            // Vanilla says it is there, though it discarded itself while loading.
-            None => {
-                let (own, uuid) = match a.get("nbt") {
-                    Some(Arg::Compound(c)) => (c.get("CustomName").map(|n| Text(n.clone())), c.get("UUID").and_then(mob::save::uuid_of)),
-                    _ => (None, None),
-                };
-                let (name, uuid) = (own.unwrap_or_else(|| Text::key("block.minecraft.air")), uuid.unwrap_or_else(crate::game::ids::new_uuid));
-                select::names_entity(name.clone(), name, "minecraft:item", uuid).insertion(&uuid.to_string())
-            }
-        };
+        // (An empty item too: vanilla says it is there, though it discarded itself while loading.)
+        let name = summoned.map_or_else(Text::empty, |id| self.display_name(id));
         self.ok(src, Text::tr("commands.summon.success", vec![name]), true);
         Ok(1)
     }
@@ -98,10 +88,11 @@ impl Sim {
 
     /// `Entity.forceSetRotation` for anything but a player, in degrees.
     pub(super) fn turn_ent(&mut self, id: i32, [yaw, pitch]: [f32; 2]) {
-        if let Some(e) = self.entities.get_mut(&id) {
+        if let Some(e) = self.light_ent_mut(id) {
             e.rot = [yaw, pitch];
         }
-        let Some(m) = self.mob_mut(id) else { return };
+        // (One that was just killed turns too, as `ent` still knows it.)
+        let Some(m) = self.mobs.list.get_mut(&id) else { return };
         (m.yaw, m.old_yaw, m.head_yaw, m.pitch) = (yaw, yaw, yaw, pitch);
         m.mark_moved();
     }

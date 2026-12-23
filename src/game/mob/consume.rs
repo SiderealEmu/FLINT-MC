@@ -121,11 +121,11 @@ fn teleport_randomly(m: &mut Mob, cx: &mut Cx, diameter: f64, directional: bool)
         let (lo, hi) = (cx.dim.min_y as f64, (cx.dim.min_y + cx.dim.height) as f64 - 1.0);
         let y = (m.pos[1] + (m.rng.double() - 0.5) * diameter).clamp(lo, hi);
         let z = m.pos[2] + (m.rng.double() - 0.5) * diameter;
-        if m.vehicle.is_some() {
-            cx.push(Action::Dismount { id: m.id });
-        }
         let from = m.pos;
         if super::teleport::random_teleport(m, cx, x, y, z, true, |_| false) {
+            if m.vehicle.is_some() {
+                cx.push(Action::Unseat { id: m.id });
+            }
             cx.push(Action::GameEvent { event: GameEvent::Teleport, pos: from, by: Some(m.id), state: None });
             let java = if m.ty == super::types_gen::id::FOX { "entity.fox.teleport" } else { "item.chorus_fruit.teleport" };
             combat::mob_sound(m, cx, java, "teleport", 1.0, 1.0);
@@ -137,6 +137,10 @@ fn teleport_randomly(m: &mut Mob, cx: &mut Cx, diameter: f64, directional: bool)
             m.fall_distance = 0.0;
             return;
         }
+    }
+    // (It is out of its seat all the same.)
+    if m.vehicle.is_some() {
+        cx.push(Action::Dismount { id: m.id });
     }
 }
 

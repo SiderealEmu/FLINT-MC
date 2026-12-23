@@ -54,6 +54,9 @@ pub(super) struct Mobs {
     /// What clients are told of the mobs' turns, all at once when they are over
     /// (sim/turns.rs).
     pub updates: Option<Vec<MobUpdate>>,
+    /// What clients are told of mobs right after they were shown them: commands may make one
+    /// do something in the tick it came.
+    pub at_sight: Vec<Event>,
     /// What each player has to click on blocks of moving structures with
     /// (`sim/structure_clicks.rs`).
     pub grips: BTreeMap<i32, super::structure_clicks::Grips>,
@@ -1075,6 +1078,7 @@ impl Sim {
             (old.vehicle, old.passengers.clone(), old.controller, old.controlled_by_mob, old.boarding_cooldown);
         mob::decor::carry_over(old, &mut m);
         mob::kinds::carry_over(old, &mut m);
+        m.removed = old.removed;
         m.fitted = old.fitted;
         if m.fitted != [0.0; 2] {
             m.refit(&Region::new(&self.world));
@@ -1091,7 +1095,12 @@ impl Sim {
         } else if let Some(old) = self.mobs.list.remove(&id) {
             mob::save::carry_on(*old, &mut m);
         }
+        let removed = m.removed;
         self.mobs.list.insert(id, Box::new(m));
+        if removed {
+            // Killed just now: only the commands that go on as it still see it.
+            return true;
+        }
         self.raider_entered(id);
         if inert {
             self.resolve_display_text(id);
@@ -1604,11 +1613,13 @@ impl Sim {
                     let crumbles = event == 3 && self.mobs.list.get(&id).is_some_and(|m| m.b.crumbles(m));
                     updates.push(if crumbles { MobUpdate::JavaEvent { id, event } } else { MobUpdate::Event { id, event } })
                 }
-                Action::Swing { id, offhand } => {
-                    if let Some(m) = self.mobs.list.get_mut(&id) {
+                Action::Swing { id, offhand, motion } => {
+                    if let Some(m) = self.mobs.list.get_mut(&id)
+                        && m.swings(motion)
+                    {
                         mob::body::swung(m);
+                        updates.push(MobUpdate::Swing { id, offhand, motion });
                     }
-                    updates.push(MobUpdate::Swing { id, action: if offhand { 3 } else { 0 } })
                 }
                 Action::Alert { id, target } => {
                     let scene = self.scene_now();
@@ -1906,6 +1917,7 @@ impl Sim {
                 Action::Fight(ev) => self.fight_event(ev),
                 Action::Mount { passenger, vehicle, force } => self.mount(passenger, vehicle, force),
                 Action::Dismount { id } => self.stop_riding(id),
+                Action::Unseat { id } => self.remove_vehicle(id),
                 Action::Tamed { id, player } => {
                     self.adv_entity(player, super::commands::triggers::kind::TAME_ANIMAL, id);
                     self.plugin_tame(player, id);
@@ -1924,7 +1936,7 @@ impl Sim {
                         }
                     }
                 }
-                Action::Eject { vehicle } => self.eject_passengers(vehicle),
+                Action::Eject { vehicle, at } => self.eject_at(vehicle, at),
                 Action::Spill { pos, mut items, loot } => {
                     if let Some((table, seed)) = loot {
                         self.fill_loot(&mut items, &table, seed, pos, None);
@@ -2463,6 +2475,9 @@ impl Sim {
             if let Some(p) = self.players.get(&pid) {
                 p.send(Event::MobsShown(list));
             }
+        }
+        for ev in std::mem::take(&mut self.mobs.at_sight) {
+            self.broadcast(ev);
         }
         let list = &self.mobs.list;
         self.mobs.moving.retain(|id, _| list.contains_key(id));

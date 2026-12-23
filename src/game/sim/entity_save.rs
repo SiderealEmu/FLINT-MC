@@ -164,7 +164,9 @@ impl Entity {
                         c.insert(k, uuid_tag(u));
                     }
                 }
-                c.insert("Item", Tag::Compound(stack.to_nbt()));
+                if !stack.is_empty() {
+                    c.insert("Item", Tag::Compound(stack.to_nbt()));
+                }
             }
             Body::Xp { value, count } => {
                 c.insert("Health", Tag::Short(self.health));
@@ -296,7 +298,7 @@ impl Sim {
     /// The saved form of an item, orb, falling block or lit TNT, with what rides it under
     /// `Passengers`.
     pub(super) fn simple_nbt(&self, id: i32) -> Option<Compound> {
-        if self.entities.contains_key(&id) { self.save_with_passengers(id) } else { None }
+        if self.light_ent(id).is_some() { self.save_with_passengers(id) } else { None }
     }
 
     /// Whether an entity is not kept with its chunk.
@@ -306,7 +308,7 @@ impl Sim {
 
     /// The same without its riders.
     pub(super) fn light_nbt(&self, id: i32) -> Option<Compound> {
-        let e = self.entities.get(&id)?;
+        let e = self.light_ent(id)?;
         let lit_by = match &e.body {
             Body::Tnt(t) => t.owner.and_then(|o| self.ent(o)).map(|o| o.uuid).or_else(|| e.more.as_ref().and_then(|m| m.lit_by)),
             _ => None,
@@ -317,6 +319,11 @@ impl Sim {
     /// `Entity.load` on an item, orb, falling block or lit TNT already here (`/data merge`,
     /// `/summon`): it keeps its UUID, and its position if the data has none.
     pub(super) fn load_entity_nbt(&mut self, id: i32, c: &Compound) {
+        if let Some(e) = self.light_gone_mut(id) {
+            // Taken out of the world just now: only the commands still see it.
+            e.read(c);
+            return;
+        }
         let Some(e) = self.entities.get_mut(&id) else { return };
         let looked = e.more.as_ref().is_some_and(|m| m.look != EntityLook::default());
         let there = e.read(c);
@@ -329,7 +336,9 @@ impl Sim {
         }
         self.item_index.0 = u64::MAX;
         if !there {
-            self.entities.remove(&id);
+            if let Some(e) = self.remove_light(id) {
+                self.keep_gone(id, e);
+            }
             self.broadcast(Event::EntitiesRemoved(vec![id]));
             return;
         }
@@ -376,17 +385,20 @@ impl Sim {
         }
     }
 
-    /// `/summon` of one of these four with its data, at `pos` whatever the data says. `None`
-    /// for an item with nothing in it, which is gone before it is there.
+    /// `/summon` of one of these four with its data, at `pos` whatever the data says. An item
+    /// with nothing in it is gone before it is there: `None`, but for a command, which goes on
+    /// with it.
     pub(super) fn summon_simple(&mut self, kind: &str, pos: [f64; 3], c: &Compound) -> Option<i32> {
         let mut e = Entity::new(Body::new(kind));
-        let uuid = uuid_in(c, "UUID");
-        if !e.read(c) {
-            self.load_alone(c, Some(pos));
-            return None;
-        }
-        e.uuid = uuid.unwrap_or(e.uuid);
+        let there = e.read(c);
+        e.uuid = uuid_in(c, "UUID").unwrap_or(e.uuid);
         (e.pos, e.sent_pos, e.sent_vel) = (pos, pos, e.vel);
+        if !there {
+            let id = self.alloc_id();
+            self.keep_gone(id, e);
+            self.load_alone(c, Some(pos));
+            return self.light_gone(id).map(|_| id);
+        }
         let id = self.add_entity(e);
         self.summon_riders(id, c, pos);
         Some(id)

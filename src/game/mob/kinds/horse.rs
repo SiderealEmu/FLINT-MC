@@ -584,7 +584,7 @@ impl Goal for RunAround {
             }
             modify_temper(m, 5, self.max_temper);
         }
-        cx.push(Action::Eject { vehicle: m.id });
+        cx.push(Action::Eject { vehicle: m.id, at: m.pos });
         make_mad(m, cx);
         super::tame::taming_event(m, cx, false);
     }

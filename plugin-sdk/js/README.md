@@ -64,7 +64,8 @@ export default plugin({
 
 The plugin's id, version, description and author come from `package.json`; `id`, `name` (what
 players see), `needs`, `clashes`, `offers` and `asked` can stand in the object itself, see
-[Plugins that go together](../README.md#plugins-that-go-together).
+[Plugins that go together](../README.md#plugins-that-go-together), and so can `updates`, where
+[newer versions](../README.md#newer-versions-of-your-plugin) are.
 
 [`examples/fortune`](examples/fortune/plugin.js) is a whole plugin: fortune cookies with a recipe,
 a command, a form to fill in and a database.
@@ -268,6 +269,30 @@ commands: {
 ```
 
 `reply` answers whoever ran it, also after an `await`.
+
+With `forms` a command says how it is written. Both editions then show and complete its parts, only what fits
+one of the forms gets to `run`, and `given` has what was typed, worked out ([all kinds of
+parts](../README.md#commands-with-parts)):
+
+```js
+commands: {
+  gems: {
+    description: 'Hands out gems',
+    opLevel: 2,
+    forms: [
+      ['give', { to: 'players' }],                                  // /gems give @a
+      ['give', { to: 'players' }, { count: { whole: [1, 64] } }],   // /gems give Steve 5
+      ['warp', { place: { name: 'places' } }],                      // completed from a list of yours
+    ],
+    run({ given: { to, count = 1, place }, reply }) {
+      if (place) return server.refuse(`There is no ${place}`)       // in red, and the command has failed
+      for (const player of to) server.giveItem(player, { id: 'gems:ruby', count })
+      reply(`${to.length} players have ${count} gems`)
+    },
+  },
+}
+server.setCommandNames('places', ['mine', 'shop'])   // in enable, and whenever there are others
+```
 
 ## Keeping things
 

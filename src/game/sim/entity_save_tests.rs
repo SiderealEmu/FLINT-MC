@@ -263,6 +263,50 @@ fn monsters_do_not_wait_where_nobody_is() {
     assert_eq!(count(&s, "zombie"), 3, "the named ones");
 }
 
+/// Whoever stands where nothing ticks gets no shoves (they would add up till somebody comes near).
+#[test]
+fn nobody_shoves_those_who_stand_still_far_out() {
+    let mut s = sim("still-far-out");
+    s.eng.tick_all = false;
+    s.s.simulation_distance = 2;
+    for (cx, cz) in (-1..=6).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+        s.world.get_block(cx * 16, 0, cz * 16);
+    }
+    let (_, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    // The end of the ticking land is at 48.
+    let cow = |s: &mut Sim, x: f64| s.summon("cow", [x, -60.0, 0.5]).unwrap();
+    let (awake, still) = (cow(&mut s, 47.7), cow(&mut s, 48.1));
+    for _ in 0..20 {
+        s.run_tick();
+        s.mobs.list.get_mut(&awake).unwrap().pos = [47.7, -60.0, 0.5];
+    }
+    assert!(s.mobs.list[&awake].age > 0 && s.mobs.list[&still].age == 0);
+    assert_eq!(s.mobs.list[&still].vel, [0.0; 3]);
+    s.s.simulation_distance = 4;
+    s.run_tick();
+    s.run_tick();
+    assert_ne!(s.mobs.list[&still].vel[0], 0.0, "now they do");
+}
+
+/// Mobs come up to eight chunks from a player also where nothing ticks, as far as the view goes, and stand still there.
+#[test]
+fn mobs_come_past_the_simulation_distance() {
+    let mut s = sim("come-far-out");
+    s.eng.tick_all = false;
+    s.rules.set("spawn_mobs", 1);
+    s.s.simulation_distance = 2;
+    s.s.difficulty = 3;
+    cmd(&mut s, "time set midnight");
+    for (cx, cz) in (-7..=7).flat_map(|x| (-7..=7).map(move |z| (x, z))) {
+        s.world.get_block(cx * 16, 0, cz * 16);
+    }
+    let (p, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    s.players.get_mut(&p).unwrap().gamemode = 1;
+    let far = |s: &Sim| s.mobs.list.values().filter(|m| m.pos[0].abs().max(m.pos[2].abs()) > 64.0).map(|m| m.age).collect::<Vec<_>>();
+    until(&mut s, "some are far out", |s| far(s).len() > 3);
+    assert!(far(&s).iter().all(|&age| age == 0));
+}
+
 /// What a full inventory leaves of `/give` is for that player alone.
 #[test]
 fn a_gift_is_for_its_player() {

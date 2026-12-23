@@ -319,6 +319,7 @@ pub fn read(c: &Compound, id: i32) -> Option<Mob> {
         (m.old_yaw, m.head_yaw, m.body_yaw) = (y, y, y);
         m.yaw = y % 360.0;
         m.pitch = (p % 360.0).clamp(-90.0, 90.0);
+        m.old_look[1] = m.pitch;
     }
     m.fall_distance = c.float("fall_distance").or_else(|| c.float("FallDistance")).unwrap_or(0.0);
     m.fire_ticks = c.short("Fire").unwrap_or(0) as i32;
@@ -432,7 +433,7 @@ pub fn carry_on(mut old: Mob, new: &mut Mob) {
     }
     (new.last_hurt_mob, new.last_hurt_mob_time) = (old.last_hurt_mob, old.last_hurt_mob_time);
     (new.last_damage, new.last_damage_tick) = (old.last_damage, old.last_damage_tick);
-    (new.no_action_time, new.ambient_sound_time, new.swing_time) = (old.no_action_time, old.ambient_sound_time, old.swing_time);
+    (new.no_action_time, new.ambient_sound_time, new.swing) = (old.no_action_time, old.ambient_sound_time, old.swing);
     (new.spawn_reason, new.xp_reward) = (old.spawn_reason, old.xp_reward);
     new.team = old.team;
     // The goals it is busy with. (A brain is made anew from its memories in vanilla too, and

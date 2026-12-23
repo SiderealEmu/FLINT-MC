@@ -179,7 +179,7 @@ impl Entity {
     }
 
     /// The type's `eyeHeight`, 85% of the height by default.
-    fn eye_height(&self) -> f64 {
+    pub(super) fn eye_height(&self) -> f64 {
         (match self.body {
             Body::Item { .. } => 0.2125_f32,
             Body::Xp { .. } => 0.5 * 0.85_f32,
@@ -494,6 +494,11 @@ impl Sim {
 
     /// `ItemEntity.tick`.
     pub(super) fn tick_item(&mut self, id: i32, room: &mut Room) {
+        if self.entities.get(&id).is_some_and(|e| matches!(&e.body, Body::Item { stack, .. } if stack.is_empty())) {
+            self.remove_light(id);
+            room.gone.push(id);
+            return;
+        }
         if !self.item_base_tick(id, room) {
             return;
         }

@@ -13,7 +13,7 @@ pub(in crate::game::sim) const SOUND_SOURCES: [&str; 11] = ["master", "music", "
 
 impl Sim {
     pub(super) fn cmd_help(&mut self, a: &Args, src: &Source) -> CResult<i32> {
-        let own = self.own_command_tree(src);
+        let own = self.reading_tree(src);
         let tree = own.as_deref().unwrap_or_else(|| tree());
         match a.str("command") {
             None => {

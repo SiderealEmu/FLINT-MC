@@ -151,11 +151,11 @@ class Commands(unittest.TestCase):
     def setUp(self):
         self.run_ = Run(
             """
-            from typing import Literal
+            from typing import Annotated, Literal
             from flint_plugin import *
 
             @command(op_level=2, aliases=["prize"])
-            def reward(call, who: Player, count: int = 1, *, reason: str = "for nothing"):
+            def reward(call, who: Player, count: Annotated[int, range(1, 65)] = 1, *, reason: str = "for nothing"):
                 "Gives somebody something"
                 call.reply(f"{who.name} {count} {reason}")
 
@@ -169,7 +169,18 @@ class Commands(unittest.TestCase):
                 await sleep(1)
                 call.reply(sum(numbers))
 
-            @light.complete
+            @command
+            def go(call, warp: Annotated[str, "places"], at: Location | None = None, who: list[Player] = ()):
+                call.reply(f"{warp} {at and at.x} {len(who)}")
+
+            @command(forms=[["give", {"to": "players"}], ["give", {"to": "players"}, {"count": {"whole": (1, 9)}}], ["list"]])
+            def gems(call, give=None, to=(), count=1, list=None):
+                call.reply(f"{give} {len(to)} {count} {list}")
+
+            @command
+            def note(call, title, mode: Literal["a b", "c"] = "c"): call.reply(f"{title} {mode}")
+
+            @note.complete
             def words(call): return ["on", "off", "out"]
             """,
             find_player=lambda name: self.run_.player() if name == "Steve" else None,
@@ -183,25 +194,51 @@ class Commands(unittest.TestCase):
             ("reward", "Gives somebody something", "/reward <who> [count] [reason...]", ["prize"], 2),
             ("light", "", "/light <on|off> [really]", [], 0),
             ("sum", "", "/sum [numbers...]", [], 0),
+            ("go", "", "/go <warp> [at] [who]", [], 0),
+            ("gems", "", "", [], 0),
+            ("note", "", "/note <title> [a b|c]", [], 0),
         ])  # fmt: skip
 
-    def test_words_become_parameters(self):
-        run, t = self.run_, self.run_.types
-        self.assertEqual(run.command("reward Steve 3 for the bridge"), [("find_player", "Steve"), ("reply", "Steve 3 for the bridge")])
-        self.assertEqual(run.command("reward Steve")[1:], [("reply", "Steve 1 for nothing")])
-        self.assertEqual(run.command("reward Bob")[1:], [("reply", "§cThere is no player called Bob here")])
-        self.assertEqual((run.command("light OFF"), run.answer), ([("reply", "('off', False)")], t.Outcome.ALLOW))
-        self.assertEqual(run.command("light on yes"), [("reply", "no!")])
-        for wrong in ["reward", "reward Steve many", "light", "light up", "light on maybe", "light on no more", "sum a"]:
-            run.command(wrong)
-            self.assertEqual(run.answer, t.Outcome.CANCEL, wrong)
+    def test_parameters_say_how_they_are_written(self):
+        T, P = self.run_.types.CommandTakes, self.run_.types.CommandPart
+        forms = {spec.name: spec.forms for what, spec in self.started if what == "register_command"}
+        who, count = P("who", T.PLAYER), P("count", T.Whole((1, 64)))
+        self.assertEqual(forms["reward"], [[who], [who, count], [who, count, P("reason", T.REST)]])
+        how, really = P("how", T.Choice(["on", "off"])), P("really", T.YES_NO)
+        self.assertEqual(forms["light"], [[how], [how, really]])
+        self.assertEqual(forms["sum"], [[], [P("numbers", T.REST)]])
+        warp, at = P("warp", T.Name("places")), P("at", T.POSITION)
+        self.assertEqual(forms["go"], [[warp], [warp, at], [warp, at, P("who", T.PLAYERS)]])
+        give, to = P("give", T.WORD), P("to", T.PLAYERS)
+        self.assertEqual(forms["gems"], [[give, to], [give, to, P("count", T.Whole((1, 9)))], [P("list", T.WORD)]])
+        title = P("title", T.TEXT)
+        self.assertEqual(forms["note"], [[title], [title, P("mode", T.TEXT)]])
+
+    def test_parts_become_parameters(self):
+        run, t, V = self.run_, self.run_.types, self.run_.types.CommandValue
+        steve = V.Player(run.player())
+        self.assertEqual(run.command("reward Steve 3 for the bridge", who=steve, count=V.Whole(3), reason=V.Text("for the bridge")), [("reply", "Steve 3 for the bridge")])
+        self.assertEqual(run.command("reward Steve", who=steve), [("reply", "Steve 1 for nothing")])
+        self.assertEqual((run.command("light off", how=V.Text("off")), run.answer), ([("reply", "('off', False)")], t.Outcome.ALLOW))
+        self.assertEqual(run.command("light on true", how=V.Text("on"), really=V.YesNo(True)), [("refuse", "no!")])
+        self.assertEqual(run.command("go mine", warp=V.Text("mine")), [("reply", "mine None 0")])
+        at = V.Position(t.Location(1.5, 64.0, 2.5, 0.0, 0.0))
+        self.assertEqual(run.command("go mine ~ ~ ~ @a", warp=V.Text("mine"), at=at, who=V.Players([run.player()])), [("reply", "mine 1.5 1")])
+        self.assertEqual(run.command("gems give @a", give=V.Text("give"), to=V.Players([run.player()])), [("reply", "give 1 1 None")])
+        self.assertEqual(run.command("gems list", list=V.Text("list")), [("reply", "None 0 1 list")])
+        # What the server does not read by itself is read here.
+        self.assertEqual(run.command("note x \"a b\"", title=V.Text("x"), mode=V.Text("a b")), [("reply", "x a b")])
+        run.command("note x y", title=V.Text("x"), mode=V.Text("y"))
+        self.assertEqual(run.answer, t.Outcome.CANCEL)
+        run.command("sum a", numbers=V.Text("a"))
+        self.assertEqual(run.answer, t.Outcome.CANCEL)
 
     def test_an_answer_may_come_later(self):
-        run = self.run_
-        self.assertEqual(run.command("sum 1 2.5"), [("schedule", 1, 0)])
+        run, V = self.run_, self.run_.types.CommandValue
+        self.assertEqual(run.command("sum 1 2.5", numbers=V.Text("1 2.5")), [("schedule", 1, 0)])
         run.events.on_timer(1)
         self.assertEqual(run.take(), [("log", run.types.LogLevel.INFO, "3.5")])
-        run.command("sum 1", run.player())
+        run.command("sum 1", run.player(), numbers=V.Text("1"))
         run.events.on_timer(2)
         self.assertEqual(run.take(), [("send_message", 1, "1.0")])
 
@@ -209,7 +246,8 @@ class Commands(unittest.TestCase):
         run = self.run_
         ask = lambda *words: run.events.on_complete(run.types.CommandSender.CONSOLE, words[0], list(words[1:]))
         self.assertEqual([ask("reward", ""), ask("reward", "al"), ask("reward", "Alex", "")], [["Steve", "Alex"], ["Alex"], []])
-        self.assertEqual([ask("light", "o"), ask("nothing", "")], [["on", "off", "out"], None])
+        self.assertEqual([ask("light", "o"), ask("nothing", "")], [["on", "off"], None])
+        self.assertEqual([ask("note", "o"), ask("note", "x", "")], [["on", "off", "out"], ["on", "off", "out"]])
 
 
 class Waiting(unittest.TestCase):
@@ -322,7 +360,7 @@ class Waiting(unittest.TestCase):
         run, copy = Run(source, start_job=5), Run(source)
         run.enable()
         for step, said in [(2, "up to 6\n[0, 2, 4]"), (0, "up to 6\ncount: ValueError: no step\n  at plugin.py:7, in count: if step == 0: raise ValueError(\"no step\")")]:
-            ((_, name, given),) = run.command(f"work {step}")
+            ((_, name, given),) = run.command(f"work {step}", step=run.types.CommandValue.Whole(step))
             end = copy.events.run_job(name, given)
             ((_, part),) = copy.take()
             run.events.on_job_progress(5, name, part)

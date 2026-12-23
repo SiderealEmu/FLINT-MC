@@ -4,7 +4,8 @@
 
 use crate::data::frozen::Texts;
 use crate::nbt::{Compound, Tag};
-use std::sync::OnceLock;
+use std::collections::HashMap;
+use std::sync::{Arc, OnceLock};
 
 /// Vanilla's English text for the translation keys commands use (from Mojang's server jar on
 /// first start, see `crate::vanilla`).
@@ -269,10 +270,17 @@ impl Text {
         render(&self.0, &mut s, Way { codes: Codes::Java, language, words: words.as_deref() }, &mut Vec::new());
         s
     }
-    /// The text with the `§` codes of Bedrock clients.
+    /// The text with the `§` codes of Bedrock clients, in the language of who reads it
+    /// (`read_by`).
     pub fn to_bedrock(&self) -> String {
         let mut s = String::new();
-        render(&self.0, &mut s, Codes::Bedrock.into(), &mut Vec::new());
+        self.for_reader(Codes::Bedrock, &mut s, &mut Vec::new());
+        s
+    }
+    /// The same without codes.
+    pub fn to_bedrock_plain(&self) -> String {
+        let mut s = String::new();
+        self.for_reader(Codes::None, &mut s, &mut Vec::new());
         s
     }
     /// The same for text that stands alone where the client draws in a style of its own
@@ -280,12 +288,48 @@ impl Text {
     pub fn to_bedrock_on(&self, base: Style) -> String {
         let mut s = String::new();
         let end = base.codes(Codes::Bedrock);
-        render(&self.0, &mut s, Codes::Bedrock.into(), &mut vec![base]);
+        self.for_reader(Codes::Bedrock, &mut s, &mut vec![base]);
         // What goes back to the style at the very end colours nothing.
         while s.ends_with(&end) {
             s.truncate(s.len() - end.len());
         }
         s
+    }
+    fn for_reader(&self, codes: Codes, out: &mut String, stack: &mut Vec<Style>) {
+        // (Most texts are a name or a number: the same in every language.)
+        let reader = READER.with_borrow(|r| r.clone()).filter(|_| !matches!(self.0, Tag::String(_)));
+        let Some(language) = reader else { return render(&self.0, out, codes.into(), stack) };
+        let words = crate::vanilla::languages::words(&language);
+        render(&self.0, out, Way { codes, language: &language, words: words.as_deref() }, stack);
+    }
+}
+
+thread_local! {
+    /// Who reads what this thread writes for Bedrock clients (`read_by`). None: English.
+    static READER: std::cell::RefCell<Option<Arc<str>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// While this is held, what the thread writes for a Bedrock client (`Text::to_bedrock`) is in
+/// one language. Java clients put a text into words themselves; for Bedrock's, which know
+/// other words by other keys, the server does it, and texts stand in so much of what a client
+/// is told (names of items and mobs, block entities, screens) that the reader is not handed
+/// from one function to the next.
+///
+/// It stays with its thread, so the compiler refuses to hold it over an `await`.
+pub struct Read {
+    before: Option<Arc<str>>,
+    _here: std::marker::PhantomData<*const ()>,
+}
+
+/// What follows is read by a player with this language (`de_de`; None: English), or by all
+/// of them (None): whatever is kept to be sent to others too is written so.
+pub fn read_by(language: Option<&Arc<str>>) -> Read {
+    Read { before: READER.replace(language.cloned()), _here: std::marker::PhantomData }
+}
+
+impl Drop for Read {
+    fn drop(&mut self) {
+        READER.set(self.before.take());
     }
 }
 
@@ -581,6 +625,37 @@ mod tests {
         assert_eq!(t(r#"{text:"x",italic:false}"#).to_bedrock_on(Style::ITEM_NAME), "§rx");
         assert_eq!(t(r#"["a",{text:"x",color:"gold"},"b"]"#).to_bedrock_on(Style::ITEM_LORE), "a§r§6§ox§r§5§ob");
         assert_eq!(t(r#"{translate:"item.minecraft.stick"}"#).to_bedrock(), "Stick");
+    }
+
+    #[test]
+    fn a_bedrock_player_reads_in_their_language() {
+        crate::vanilla::languages::put("xx_rd", &[("death.attack.lava", "%1$s wollte in Lava schwimmen"), ("item.minecraft.stick", "Stock")]);
+        let t = |s: &str| Text(crate::command::snbt::parse_str(s).ok().unwrap());
+        let german: Arc<str> = "xx_rd".into();
+        let died = Text::tr("death.attack.lava", vec![Text::plain("Ann").color("red")]);
+        let stick = t(r#"{translate:"item.minecraft.stick"}"#);
+        let english = "§r§cAnn§r tried to swim in lava";
+        assert_eq!(died.to_bedrock(), english);
+        {
+            let _reader = read_by(Some(&german));
+            assert_eq!(died.to_bedrock(), "§r§cAnn§r wollte in Lava schwimmen");
+            assert_eq!(died.to_bedrock_plain(), "Ann wollte in Lava schwimmen");
+            assert_eq!(stick.to_bedrock_on(Style::ITEM_NAME), "Stock");
+            // A word this language lacks is in English, and so is the server's own log.
+            assert_eq!(t(r#"[{translate:"item.minecraft.stick"},", ",{translate:"item.minecraft.bow"}]"#).to_bedrock(), "Stock, Bow");
+            assert_eq!(died.to_plain(), "Ann tried to swim in lava");
+            {
+                // What is kept for everybody.
+                let _all = read_by(None);
+                assert_eq!(died.to_bedrock(), english);
+            }
+            assert_eq!(stick.to_bedrock(), "Stock");
+            assert_eq!(std::thread::spawn(|| Text::key("item.minecraft.stick").to_bedrock()).join().unwrap(), "Stick", "another connection's thread");
+        }
+        assert_eq!(died.to_bedrock(), english);
+        // A language that is not at hand yet.
+        let _reader = read_by(Some(&"xx_none".into()));
+        assert_eq!(stick.to_bedrock(), "Stick");
     }
 
     #[test]

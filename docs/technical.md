@@ -1221,6 +1221,13 @@ what it sends.
   levels are changed (0 given, 5 taken), so `/execute run` and completion follow it,
   and their client is sent the same copy. `minecraft.command.selector` gives or takes `@a` and
   the like inside commands.
+  A plugin can say how its commands are written (`src/plugin/typed.rs`): the forms become nodes of
+  the same tree, so Java clients draw and complete them, Bedrock clients get them as overloads, and
+  Flint's own parser reads them; the plugin gets players, places and items instead of words
+  (`game/sim/plugin_commands.rs`). Data packs' functions are read before plugins start: one that
+  misses a plugin's command waits and is read again once the plugins have added theirs. Functions and
+  command blocks were written for the game's own commands, so there these go before a plugin's of the
+  same name. `/plugins` and `/perm` have forms of the same kind, all but the list for level 4 only.
   A mob of a plugin's own is one of the game's mobs with the plugin's id beside it
   (`game/mob/own.rs`). One with a shape of its own (`plugin/shapes.rs` reads what Blockbench
   exports) is an entity type of its own to Bedrock clients, which the pack Flint builds draws
@@ -1233,6 +1240,12 @@ what it sends.
   An event no plugin handles costs one bit test. Each runs sandboxed: memory cap, time limit per
   event, no sockets, no files outside its folder and its database. A plugin that crashes is
   disabled and the server carries on. `/plugins` lists them and `/plugins reload` reloads them.
+  A clock runs during each call (`src/plugin/times.rs`): `/plugins times` adds up the last
+  1,200 ticks, and a plugin that waits for another one's answer is not charged for it.
+  `/plugins get`, `updates` and `update` (`src/plugin/updates.rs`) ask GitHub's releases or a web
+  site on a thread of their own, and load, check and compile the file there; the game only moves
+  files and keeps the version before. Addresses a plugin or a list names lead out into the internet
+  by https and nowhere else.
   Which plugins run together, and in which order, is worked out by Flint
   (`src/plugin/fit.rs`) from what each says about itself: the plugins it needs or can use
   with their versions, what it does not go with, what it offers, and whether it wants to be
@@ -1320,7 +1333,10 @@ over HTTP on TCP 19132, then plays over UDP 19132. On its first start Flint crea
 `nethernet-key.pem`, the key Bedrock games remember the server by: they ask the player once
 whether to trust a new server, and again only if the key changes, so keep the file when you
 move the server. To skip that question, serve the join endpoint over HTTPS by setting
-`tls_cert` and `tls_key` to a certificate for the domain players type.
+`tls_cert` and `tls_key` to a certificate for the domain players type. Consoles on other
+networks need that too ([Joining from a console](consoles.md)). Flint looks at the two files
+every minute, so a renewed certificate is used without a restart; one it cannot use is logged,
+and the one before stays in use.
 
 Type any vanilla command in the console (`op <name>`, `whitelist add <name>`, `list`,
 `stop`, ...). Set `FLINT_LOG=debug` for verbose logs.
@@ -1342,6 +1358,7 @@ generation_threads = 0    # terrain threads; 0 = one fewer than the CPU cores
 multi_core_ticking = true # mobs think on several cores when there are many; the world does the same either way
 tick_threads = 0          # threads a tick may use then; 0 = one per CPU core (at most 12)
 online_mode = true        # verify Mojang / Xbox Live accounts and encrypt; false for LAN or a proxy
+cross_save = true         # players may link their Java and Bedrock accounts to have one save (/link)
 enforce_secure_profile = true   # Java players' chat must be signed with their account's key
 compression_level = 4     # 1-9; chunks are precompressed once (a level higher), so this mainly affects other packets
 worker_threads = 0        # 0 = one per CPU core
@@ -1396,6 +1413,7 @@ job_seconds = 60          # longest one of them may take
 require_pack = false      # true: players must accept the pack built from plugin items and blocks
 java_pack_url = ""        # where Java clients fetch that pack; empty = this server's Java port
 watch = false             # true: load the plugins again when a file in the folder changes (for whoever writes one)
+downloads = "console"     # who installs plugins from the network (/plugins get): console | operators | nobody
 
 [plugins.web]             # where a plugin may show its web site, by plugin id (nowhere by default)
 # maps = "0.0.0.0:8123"

@@ -76,12 +76,13 @@ class Run:
             self.plugin.disable()
         return self.take()
 
-    def command(self, words: str, player=None):
-        """Runs a command as somebody typed it; what the server was asked meanwhile."""
+    def command(self, words: str, player=None, **given):
+        """Runs a command as somebody typed it, whose parts were given that; what the server was asked meanwhile."""
+        self.answers["command_values"] = [self.types.CommandGiven(name, value) for name, value in given.items()]
         name, *args = words.split(" ")
         sender = self.types.CommandSender.Player(player) if player else self.types.CommandSender.CONSOLE
         self.answer = self.events.on_command(sender, name, args)
-        return self.take()
+        return [asked for asked in self.take() if asked[0] != "command_values"]
 
     def player(self, name="Steve", id=1, **more):
         t = self.types

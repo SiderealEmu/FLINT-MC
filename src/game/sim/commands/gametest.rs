@@ -1198,7 +1198,7 @@ impl Sim {
     fn looked_at_test(&mut self, src: &Source) -> CResult<Vec<(Dim, P)>> {
         // Vanilla looks from the source's entity; with none it fails with a null pointer
         // (the generic error).
-        let Some(e) = src.entity.and_then(|id| self.ent(id)) else { return Err(CmdError::key("command.failed")) };
+        let Some(e) = src.entity.and_then(|id| self.ent_anywhere(id)) else { return Err(CmdError::key("command.failed")) };
         let eye = [e.pos[0], e.pos[1] + e.eye as f64, e.pos[2]];
         let (yaw, pitch) = (e.rot[0].to_radians() as f64, e.rot[1].to_radians() as f64);
         let look = [-yaw.sin() * pitch.cos(), -pitch.sin(), yaw.cos() * pitch.cos()];

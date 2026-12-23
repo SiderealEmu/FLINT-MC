@@ -317,7 +317,7 @@ impl Sim {
             args.extend(item);
             Text::tr(&format!("commands.item.block.{what}.success{suffix}"), args)
         } else if changed.len() == 1 {
-            let mut args = vec![t(total), self.name_anywhere(changed[0].0)];
+            let mut args = vec![t(total), self.display_name(changed[0].0)];
             args.extend(item);
             Text::tr(&format!("commands.item.entity.{what}.success.single{suffix}"), args)
         } else {
@@ -643,17 +643,16 @@ impl Sim {
         if n != 0 {
             return false;
         }
-        let Some(e) = self.entities.get_mut(&id) else { return false };
+        let there = self.entities.contains_key(&id);
+        let Some(e) = self.light_ent_mut(id) else { return false };
         let Body::Item { stack: s, .. } = &mut e.body else { return false };
-        if stack.is_empty() {
-            // An empty item entity goes away (vanilla discards it on its next tick).
-            self.remove_light(id);
-            self.broadcast(Event::EntitiesRemoved(vec![id]));
-            return true;
-        }
+        // One with nothing in it goes away in its next tick, before clients hear of it.
+        let tell = there && !stack.is_empty();
         *s = stack;
-        let snap = e.snapshot(id);
-        self.broadcast(Event::EntityChanged(snap));
+        if tell {
+            let snap = e.snapshot(id);
+            self.broadcast(Event::EntityChanged(snap));
+        }
         true
     }
 
