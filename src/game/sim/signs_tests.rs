@@ -236,6 +236,19 @@ fn wax_seals_a_sign() {
 }
 
 #[test]
+fn waxed_hanging_signs_have_a_thud_of_their_own() {
+    let (mut s, id, mut rx) = sign_and_player("sign_wax_hanging");
+    let hanging = registry().block("oak_hanging_sign").unwrap().default;
+    s.set_block(SIGN[0], SIGN[1], SIGN[2], hanging, true);
+    give(&mut s, id, "honeycomb", 1);
+    click(&mut s, id, SIGN);
+    assert_eq!(be(&s, SIGN).int("is_waxed"), Some(1));
+    drain(&mut rx);
+    click(&mut s, id, SIGN);
+    assert_eq!(sounds(&drain(&mut rx)), ["block.hanging_sign.waxed_interact_fail"]);
+}
+
+#[test]
 fn edited_lines_keep_their_style() {
     let (mut s, id, mut rx) = sign_and_player("sign_style");
     let mut styled = Compound::new();

@@ -119,8 +119,13 @@ what it sends.
   how_long_light_takes -- --ignored --nocapture`).
   Light spreads section by section (`src/world/flood.rs`): it looks at a neighbour's level before
   its block, and writes to a chunk only where the light there ends up different.
-- **Machines at rest cost next to nothing.** A hopper that can do nothing remembers the few blocks and
-  containers it saw, and looks again only when one of them has changed. Redstone asks for the same
+- **Machines at rest cost nothing.** Vanilla asks every hopper, furnace and brewing stand each
+  tick whether it has something to do. In Flint one that has nothing to do goes to sleep, and
+  whatever changes looks for the sleepers beside it: a block, the contents of a chest, an item or
+  a cart that comes to lie over a hopper (`src/game/sim/tickers.rs`). One that waits after moving
+  an item sleeps until the wait is over. A storage hall with full chests takes a twentieth of
+  vanilla's time, and every hopper still moves its item in the same tick as vanilla's
+  (`tools/parity/sleep_fuzz.py`). Redstone asks for the same
   blocks again and again, so the game keeps the ones it has just read and asks the world only
   which have changed since (`src/world/recent.rs`): one plain read, no lock. A line of dust that
   blinks takes less than half of vanilla's time (`tools/parity/machine_speed.py` times the same
@@ -1884,6 +1889,10 @@ identity, so a login naming a player who is already on the console is taken as a
   `tools/extractor/ShapeGridDump.java`), and that bamboo and dripstone stand up to a quarter
   block beside the middle. With `BLASTS=1` an end crystal blows up among mobs, items,
   carts and boats in such a pile, and their health and speed are compared at once.
+- **Sleeping machines.** [`tools/parity/sleep_fuzz.py`](../tools/parity/sleep_fuzz.py) lets
+  clusters of hoppers, chests and furnaces come to rest and then disturbs them at random (items
+  dropped, carts coming and going, blocks placed and broken, chests filled and emptied, redstone
+  switched), and compares everything they hold, waits included, with vanilla after each step.
 - **Dispensers.** [`tools/parity/dispense_fuzz.py`](../tools/parity/dispense_fuzz.py) builds a
   thousand closed boxes at a time with a dispenser or dropper in each, an item that does something
   of its own in it and any block in any state in front, and compares what became of the block, of
@@ -1955,6 +1964,10 @@ identity, so a login naming a player who is already on the console is taken as a
   with a world an older server made, over its edge, and compares every block and biome.
 - **Who lives where.** [`tools/parity/dwellers.py`](../tools/parity/dwellers.py) has vanilla and Flint make
   the land around each kind of structure from one seed and compares every chest, spawner, animal and guard.
+- **A whole day.** [`tools/parity/days.py`](../tools/parity/days.py) lets vanilla and Flint go on with the same
+  villages and wild land for a day and compares who lives there, what the land became and how villagers fared.
+- **Goodbyes.** [`tools/parity/farewell.py`](../tools/parity/farewell.py) ends connections in some fifty ways on
+  both servers (bans, a second login, broken packets, a server that stops) and compares what players are told.
 - **Maps.** [`tools/parity/map_fuzz.py`](../tools/parity/map_fuzz.py) gives two players the same map over
   random land on both servers and compares every dot and marker each of them is shown.
 - **The Nether and the End.** [`tools/parity/odd_dims.py`](../tools/parity/odd_dims.py) gives a world two

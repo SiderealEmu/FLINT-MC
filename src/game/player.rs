@@ -372,6 +372,8 @@ pub struct PortalTrip {
     pub entry: [i32; 3],
     pub dim: crate::world::dim::Dim,
     pub pos: [f64; 3],
+    /// A spectator clicked on the portal: they need not stand in it.
+    pub clicked: bool,
 }
 
 /// A player's portal state: vanilla `portalProcess`, `portalCooldown` and

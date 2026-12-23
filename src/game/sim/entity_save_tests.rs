@@ -176,6 +176,31 @@ fn time_stands_still_away_from_players() {
     assert!(!s.entities.contains_key(&tnt));
 }
 
+/// One chunk further than entities tick, scheduled ticks and block entities still go on
+/// (`inBlockTickingRange`): gravel comes loose there and hangs in the air. Another chunk on, nothing does.
+#[test]
+fn blocks_tick_one_chunk_further_than_entities() {
+    let mut s = sim("one-further");
+    s.eng.tick_all = false;
+    let d = s.s.simulation_distance;
+    for (cx, cz) in (-1..=d + 3).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+        s.world.get_block(cx * 16, 0, cz * 16);
+    }
+    let _p = join(&mut s, [0.5, -60.0, 0.5]);
+    for c in [d, d + 1, d + 2] {
+        s.set_block(c * 16 + 8, 100, 8, st("gravel", &[]), true);
+        s.set_block(c * 16 + 8, -60, 12, st("hopper", &[]), true);
+    }
+    for _ in 0..25 {
+        s.run_tick();
+    }
+    let block = |s: &Sim, c: i32| s.world.get_block(c * 16 + 8, 100, 8) == st("gravel", &[]);
+    assert_eq!([d, d + 1, d + 2].map(|c| block(&s, c)), [false, false, true]);
+    assert_eq!([d, d + 1, d + 2].map(|c| s.ticking.contains(&[c * 16 + 8, -60, 12])), [true, true, false]);
+    let hangs = s.entities.values().find(|e| e.chunk().0 == d + 1).expect("the loose gravel");
+    assert_eq!(hangs.pos[1], 100.0);
+}
+
 /// What a full inventory leaves of `/give` is for that player alone.
 #[test]
 fn a_gift_is_for_its_player() {

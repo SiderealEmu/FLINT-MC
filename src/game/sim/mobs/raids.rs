@@ -713,7 +713,7 @@ impl Sim {
             } else {
                 let cached = r.wave_spawn_pos;
                 let mut find = cached.is_none() && r.cooldown % 5 == 0;
-                if cached.is_some_and(|p| !self.chunk_ticks(ChunkPos::of_block(p[0], p[2]))) {
+                if cached.is_some_and(|p| !self.chunk_lives(ChunkPos::of_block(p[0], p[2]))) {
                     find = true;
                 }
                 if find {
@@ -829,7 +829,7 @@ impl Sim {
             }
             // `hasChunksAt` ten blocks round, and entities tick there.
             let loaded = ((x - 10) >> 4..=(x + 10) >> 4).all(|cx| ((z - 10) >> 4..=(z + 10) >> 4).all(|cz| region.loaded(cx * 16, cz * 16)));
-            if !loaded || !self.chunk_ticks(ChunkPos::of_block(x, z)) {
+            if !loaded || !self.chunk_lives(ChunkPos::of_block(x, z)) {
                 continue;
             }
             let reg = crate::data::blocks::registry();

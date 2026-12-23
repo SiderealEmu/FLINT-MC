@@ -18,8 +18,10 @@ use crate::data::generated as ids;
 use crate::data::items::{self, block_extra, tags};
 use crate::data::reloaded::ItemTag;
 use crate::plugin::HealCause;
+use crate::text::Text;
 use crate::world::{ChunkPos, Near, World};
 use containers::Containers;
+use rustc_hash::FxHashSet;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Duration;
 
@@ -47,6 +49,7 @@ mod bookshelf;
 mod cake;
 mod composter;
 mod containers;
+mod tickers;
 mod flower_pot;
 mod jukebox;
 mod lectern;
@@ -539,6 +542,8 @@ mod tag_tests;
 #[cfg(test)]
 mod admin_tests;
 #[cfg(test)]
+mod farewell_tests;
+#[cfg(test)]
 mod suggest_tests;
 #[cfg(test)]
 mod textfilter_tests;
@@ -612,6 +617,8 @@ const NEVER_PICKED_UP: i16 = 32767;
 /// The age of an item that is only shown for a moment (`makeFakeItem`).
 const GIFT_AGE: i32 = DESPAWN_AGE - 1;
 const SAVE_INTERVAL: u64 = 6000;
+/// How often containers that change all the time are written to the world's copy.
+const STORE_ALL: u64 = 200;
 
 #[derive(Clone)]
 enum Body {
@@ -793,8 +800,8 @@ struct Sim {
     openers: HashMap<[i32; 3], u16>,
     /// Block entities working on their own this tick (furnaces, brewing stands) near players,
     /// in the order they started ticking, and the same as a set.
-    tickers: Vec<[i32; 3]>,
-    ticking: HashSet<[i32; 3]>,
+    tickers: tickers::Tickers,
+    ticking: FxHashSet<[i32; 3]>,
     /// The world's ticker list version last looked at.
     tickers_seen: u32,
     /// Containers a hopper made live, with the tick it last touched them (hopper.rs).
@@ -937,6 +944,9 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
                                 Some(ToGame::Join { reply, .. }) => {
                                     let _ = reply.send(Err("The server is updating. Please join again in a moment.".into()));
                                 }
+                                Some(ToGame::Admit { reply, .. }) => {
+                                    let _ = reply.send(Some("The server is updating. Please join again in a moment.".into()));
+                                }
                                 Some(ToGame::Freeze { reply }) => {
                                     let _ = reply.send(super::Frozen { next_entity_id: sim.next_id, players: Vec::new() });
                                 }
@@ -1010,10 +1020,14 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
     }
     crate::world::worldgen::own::close();
     sim.stop_plugins(&[]);
-    // Like vanilla's PlayerList.removeAll on shutdown: players take their pearls in the air
-    // with them, riders their mounts.
+    // Like vanilla's PlayerList.removeAll on shutdown: everyone is told, players take their
+    // pearls in the air with them, riders their mounts.
     let everyone: Vec<i32> = sim.players.all_ids().copied().collect();
+    let closed = Arc::new(Event::Kick(Arc::new(Text::key("multiplayer.disconnect.server_shutdown"))));
     for id in everyone {
+        if let Some(p) = sim.players.get(&id) {
+            let _ = p.tx.send(closed.clone());
+        }
         sim.leave_pearls_on_quit(id);
     }
     sim.each_level(|s| {
@@ -1055,7 +1069,7 @@ impl Sim {
             }
             settings.gamemode = 3;
         }
-        let mut sim = Sim { rules, sequences, block_answered: None, doer: None, tongues: Default::default(), click: Default::default(), time, world, s: settings, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, arrivals: 0, tick: 0, turns_due: false, online, any_moved: false, near: Near::keeping(), containers: Default::default(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: Default::default(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), aways: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), held: Default::default(), debug: Default::default(), parking: false, land: Default::default() };
+        let mut sim = Sim { rules, sequences, block_answered: None, doer: None, tongues: Default::default(), click: Default::default(), time, world, s: settings, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, arrivals: 0, tick: 0, turns_due: false, online, any_moved: false, near: Near::keeping(), containers: Default::default(), openers: HashMap::new(), tickers: Default::default(), ticking: Default::default(), tickers_seen: u32::MAX, hopper_used: Default::default(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), aways: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), held: Default::default(), debug: Default::default(), parking: false, land: Default::default() };
         sim.entities.sections.clock = sim.mobs.list.sections.clock.clone();
         sim.next_id = sim.s.first_entity_id.max(1);
         sim.apply_rules();
@@ -1357,8 +1371,8 @@ impl Sim {
     /// Fill a container from its loot table, the first time anyone opens it. Returns the
     /// loot table it rolled.
     fn unpack_loot(&mut self, pos: [i32; 3], by: Option<i32>) -> Option<String> {
+        let table = self.containers.get(&pos)?.rest.str("LootTable")?.to_string();
         let c = self.containers.get_mut(&pos)?;
-        let table = c.rest.str("LootTable").map(str::to_string)?;
         let seed = c.rest.long("LootTableSeed").unwrap_or(0);
         c.rest.remove("LootTable");
         c.rest.remove("LootTableSeed");
@@ -1746,7 +1760,8 @@ impl Sim {
     /// live copy too.
     fn store_container(&mut self, pos: [i32; 3], release: bool) {
         let [x, y, z] = pos;
-        if let Some(c) = self.containers.get_mut(&pos) {
+        self.hopper_settles(&pos);
+        if let Some(c) = self.containers.machine(&pos) {
             let here = crate::data::block_entities::of_block(registry().block_of(self.world.get_block(x, y, z)).name);
             if c.unsaved() && here == Some(c.ty) {
                 c.saved = c.version;
@@ -1923,55 +1938,10 @@ impl Sim {
             }
             ToGame::RequestStats { id } => self.stats_request(id),
             ToGame::Ask { id, ask } => self.client_asks(id, ask),
-            ToGame::Leave { id } => {
-                self.cmd.ips.remove(&id);
-                self.cameras_forget(id);
-                self.adv_leave(id);
-                self.cmd.borders.forget(id);
-                self.stats_leave(id);
-                self.leave_bed_on_quit(id);
-                self.block_player_left(id);
-                // Whatever was on the cursor or in a crafting grid goes back in, like vanilla
-                // on disconnect; what does not fit drops where the player stood.
-                self.close_screen(id, false);
-                self.guests_leave(id);
-                self.debug.ask(id, 0);
-                self.plugin_quit(id);
-                // `ServerGamePacketListenerImpl.removePlayerFromWorld`.
-                let line = match self.players.get(&id).map(|p| (p.snap.uuid, p.snap.name.clone())) {
-                    Some((uuid, name)) => {
-                        let msg = crate::text::Text::tr("multiplayer.player.left", vec![self.profile_display_name(uuid, &name)]).color("yellow");
-                        self.plugin_announce(id, crate::plugin::Announcement::Quit, msg)
-                    }
-                    None => None,
-                };
-                self.leave_vehicle_on_quit(id);
-                self.leave_pearls_on_quit(id);
-                self.land.forget(id);
-                self.filter_left(id);
-                if let Some(p) = self.players.remove(&id) {
-                    self.online.store(self.players.total(), Ordering::Relaxed);
-                    if !self.parking {
-                        log::info!("{} left; {} online", p.snap.name, self.players.total());
-                    }
-                    let data = self.save_player(&p, false);
-                    self.away_from_now(p.snap.uuid, data);
-                    // (What they took out of a stash is in their own file now.)
-                    self.save_stashes(false);
-                    self.maps_forget(id);
-                    if !self.parking {
-                        self.cmd.control.notify().send("players/left", || crate::management::player_json(p.snap.uuid, &p.snap.name));
-                    }
-                    self.broadcast(Event::PlayerLeft { id, uuid: p.snap.uuid });
-                    if p.name_tag.is_some() {
-                        self.tag_gone(&p.snap.name);
-                    }
-                    if let Some(line) = line {
-                        self.broadcast_message(line);
-                    }
-                }
-                self.update_sleeping_list();
+            ToGame::Admit { uuid, name, ip, reply } => {
+                let _ = reply.send(self.admit(uuid, &name, ip));
             }
+            ToGame::Leave { id } => self.leave(id),
             ToGame::Move { id, pos, placed } => {
                 if self.players.get_mut(&id).is_some_and(|p| !p.stale_move(placed)) {
                     self.moved(id, pos);
@@ -2246,8 +2216,11 @@ impl Sim {
                 if p.dead || p.menu.kind != MenuKind::Beacon {
                     return;
                 }
-                if self.use_screen(id, |v| v.set_beacon(primary, secondary)).is_none() {
-                    self.resync(id);
+                match self.use_screen(id, |v| v.set_beacon(primary, secondary)) {
+                    None => self.resync(id),
+                    // `handleSetBeaconPacket`: no client asks for what it can't have.
+                    Some(false) => self.kick(id, Text::key("multiplayer.disconnect.generic")),
+                    Some(true) => {}
                 }
             }
             ToGame::PlaceRecipe { id, window, display, max } => {
@@ -2260,13 +2233,10 @@ impl Sim {
                     return;
                 }
                 let recipe = d.recipe;
-                let Some((ghost, drops)) = self.use_screen(id, |v| v.place_recipe(recipe, max)) else { return self.resync(id) };
+                let Some(ghost) = self.use_screen(id, |v| v.place_recipe(recipe, max)) else { return self.resync(id) };
                 let Some(p) = self.players.get(&id) else { return };
                 if ghost {
                     p.send(Event::GhostRecipe { window, display });
-                }
-                for s in drops {
-                    self.throw_from(id, s, false);
                 }
             }
             ToGame::BookSettings { id, book, open, filtering } => {
@@ -2418,49 +2388,112 @@ impl Sim {
         self.broadcast(Event::PlayerSkin { player, java: to_java, bedrock: to_bedrock });
     }
 
+    /// `PlayerList.canPlayerLogin`: bans, the whitelist, the player limit.
+    fn login_refusal(&mut self, uuid: Uuid, name: &str, ip: Option<std::net::IpAddr>) -> Option<Text> {
+        let full = self.players.total() >= self.s.max_players && !self.players.all().any(|p| p.snap.uuid == uuid);
+        let reason = self.cmd.admin.login_refusal(uuid, name, ip, full)?;
+        log::info!("{name} was refused: {}", reason.to_plain());
+        Some(reason)
+    }
+
+    /// `ServerLoginPacketListenerImpl.verifyLoginAndFinishConnectionSetup`.
+    fn admit(&mut self, uuid: Uuid, name: &str, ip: std::net::IpAddr) -> Option<Text> {
+        let refused = self.login_refusal(uuid, name, Some(ip));
+        if refused.is_none() {
+            self.send_away_twins(|p| p.snap.uuid == uuid);
+        }
+        refused
+    }
+
+    /// `PlayerList.disconnectAllPlayersWithProfile`: the new login wins.
+    fn send_away_twins(&mut self, twin: impl Fn(&Player) -> bool) {
+        let old: Vec<i32> = self.players.all().filter(|p| twin(p)).map(|p| p.snap.id).collect();
+        for id in old {
+            self.enter_player(id);
+            self.kick(id, Text::key("multiplayer.disconnect.duplicate_login"));
+            self.cmd.back_at_once = true;
+            self.leave(id);
+            self.cmd.back_at_once = false;
+        }
+    }
+
+    /// A player's connection is gone.
+    fn leave(&mut self, id: i32) {
+        self.cmd.ips.remove(&id);
+        self.cameras_forget(id);
+        self.adv_leave(id);
+        self.cmd.borders.forget(id);
+        self.stats_leave(id);
+        self.leave_bed_on_quit(id);
+        self.block_player_left(id);
+        // Whatever was on the cursor or in a crafting grid goes back in, like vanilla
+        // on disconnect; what does not fit drops where the player stood.
+        self.close_screen(id, false);
+        self.guests_leave(id);
+        self.debug.ask(id, 0);
+        self.plugin_quit(id);
+        // `ServerGamePacketListenerImpl.removePlayerFromWorld`.
+        let line = match self.players.get(&id).map(|p| (p.snap.uuid, p.snap.name.clone())) {
+            Some((uuid, name)) => {
+                let msg = crate::text::Text::tr("multiplayer.player.left", vec![self.profile_display_name(uuid, &name)]).color("yellow");
+                self.plugin_announce(id, crate::plugin::Announcement::Quit, msg)
+            }
+            None => None,
+        };
+        self.leave_vehicle_on_quit(id);
+        self.leave_pearls_on_quit(id);
+        self.land.forget(id);
+        self.filter_left(id);
+        if let Some(p) = self.players.remove(&id) {
+            self.online.store(self.players.total(), Ordering::Relaxed);
+            if !self.parking {
+                log::info!("{} left; {} online", p.snap.name, self.players.total());
+            }
+            let data = self.save_player(&p, false);
+            self.away_from_now(p.snap.uuid, data);
+            // (What they took out of a stash is in their own file now.)
+            self.save_stashes(false);
+            self.maps_forget(id);
+            if !self.parking {
+                self.cmd.control.notify().send("players/left", || crate::management::player_json(p.snap.uuid, &p.snap.name));
+            }
+            self.broadcast(Event::PlayerLeft { id, uuid: p.snap.uuid });
+            if p.name_tag.is_some() {
+                self.tag_gone(&p.snap.name);
+            }
+            if let Some(line) = line {
+                self.broadcast_message(line);
+            }
+        }
+        self.update_sleeping_list();
+    }
+
     #[allow(clippy::too_many_arguments)]
-    fn join(&mut self, uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, skin: Option<Arc<[u8]>>, ip: Option<std::net::IpAddr>, saved: Option<crate::nbt::Compound>, resume: Option<super::Resume>, tx: EventTx, reply: oneshot::Sender<Result<JoinInfo, String>>) {
+    fn join(&mut self, uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, skin: Option<Arc<[u8]>>, ip: Option<std::net::IpAddr>, saved: Option<crate::nbt::Compound>, resume: Option<super::Resume>, tx: EventTx, reply: oneshot::Sender<Result<JoinInfo, Text>>) {
         // Vanilla reports activity when the session server confirms a login (online mode).
         if resume.is_none() && self.cmd.admin.settings.online_mode {
             self.cmd.control.notify().login_activity();
         }
         // Bans, the whitelist and the player limit (vanilla `PlayerList.canPlayerLogin`). A
         // player a live update carried over was let in before.
-        let full = self.players.total() >= self.s.max_players && !self.players.all().any(|p| p.snap.uuid == uuid);
-        if let Some(reason) = self.cmd.admin.login_refusal(uuid, &name, ip, full).filter(|_| resume.is_none()) {
-            log::info!("{name} was refused: {}", reason.to_plain());
-            let _ = reply.send(Err(reason.to_plain()));
+        if resume.is_none()
+            && let Some(reason) = self.login_refusal(uuid, &name, ip)
+        {
+            let _ = reply.send(Err(reason));
             return;
         }
         if let Some(reason) = self.plugin_login(&name, uuid, edition, ip) {
             log::info!("{name} was refused by a plugin: {reason}");
-            let _ = reply.send(Err(reason));
+            let _ = reply.send(Err(reason.into()));
             return;
         }
+        let known_as = self.cmd.admin.known_as(uuid).unwrap_or_else(|| name.to_string());
         self.cmd.admin.remember(uuid, &name);
-        // Same account again (reconnect after a crash): the new login wins, like vanilla, and
-        // keeps the old session's unsaved state.
-        let mut saved = self.away_back(uuid).or(saved);
+        // The same account again (a Bedrock player, or two logins at once): the new one wins,
+        // and goes on with what the old one had.
+        self.send_away_twins(|p| p.snap.uuid == uuid || *p.snap.name == *name);
+        let saved = self.away_back(uuid).or(saved);
         let language = self.tongue(uuid);
-        let stale: Vec<i32> = self.players.all().filter(|p| p.snap.uuid == uuid || *p.snap.name == *name).map(|p| p.snap.id).collect();
-        for old in stale {
-            self.enter_player(old);
-            self.leave_vehicle_on_quit(old);
-            self.guests_leave(old);
-            self.leave_pearls_on_quit(old);
-            if let Some(p) = self.players.remove(&old) {
-                log::info!("{} logged in again; dropping the old connection", p.snap.name);
-                if p.snap.uuid == uuid {
-                    saved = Some(p.to_nbt());
-                }
-                self.save_player(&p, false);
-                self.cmd.control.notify().send("players/left", || crate::management::player_json(p.snap.uuid, &p.snap.name));
-                self.broadcast(Event::PlayerLeft { id: old, uuid: p.snap.uuid });
-                if p.name_tag.is_some() {
-                    self.tag_gone(&p.snap.name);
-                }
-            }
-        }
         // A resumed player keeps the entity id its client knows itself by.
         let id = match resume {
             Some(r) if r.id > 0 && !self.players.all().any(|p| p.snap.id == r.id) && !self.entities.contains_key(&r.id) => {
@@ -2571,7 +2604,8 @@ impl Sim {
         let line = match resume {
             Some(_) => None,
             None => {
-                let msg = crate::text::Text::tr("multiplayer.player.joined", vec![self.profile_display_name(uuid, &name)]).color("yellow");
+                let shown = self.profile_display_name(uuid, &name);
+                let msg = if known_as.eq_ignore_ascii_case(&name) { Text::tr("multiplayer.player.joined", vec![shown]) } else { Text::tr("multiplayer.player.joined.renamed", vec![shown, Text::plain(known_as)]) }.color("yellow");
                 self.plugin_announce(id, crate::plugin::Announcement::Join, msg)
             }
         };
@@ -2803,6 +2837,11 @@ impl Sim {
             self.save_stashes(false);
             self.stats_save_all();
         }
+        // (With nobody left the game may stand still from here on.)
+        let last = self.players.nobody() && !self.awake_while_empty();
+        if self.cmd.control.about_to_save.swap(false, std::sync::atomic::Ordering::AcqRel) || last {
+            self.each_level(|s| s.store_machines());
+        }
         self.tick_aways();
         self.players_hold_chunks();
         self.plugin_tick();
@@ -2932,10 +2971,7 @@ impl Sim {
         }
         self.send_player_moves();
         if self.tick % 20 == 0 {
-            let dirty: Vec<[i32; 3]> = self.containers.iter().filter(|(_, c)| c.version != c.saved).map(|(p, _)| *p).collect();
-            for pos in dirty {
-                self.store_container(pos, false);
-            }
+            self.store_containers(self.tick % STORE_ALL == 0);
         }
         if self.tick % SAVE_INTERVAL == 0 {
             self.save_mobs(false);
@@ -2943,11 +2979,7 @@ impl Sim {
             self.store_listeners();
             self.store_spawners();
             self.save_fight();
-            // Working furnaces' timers too, so the world's copy is never far behind.
-            let busy: Vec<[i32; 3]> = self.containers.iter().filter(|(_, c)| c.unsaved()).map(|(p, _)| *p).collect();
-            for pos in busy {
-                self.store_container(pos, false);
-            }
+            self.store_machines();
         }
         self.tell_places();
         self.scene_rests();
@@ -2955,8 +2987,8 @@ impl Sim {
         self.flush();
     }
 
-    /// Which block entities tick: those in chunks within view distance of a player (vanilla
-    /// ticks block entities in chunks within simulation distance) and those in chunks that
+    /// Which block entities tick: those in chunks up to one further from a player than the
+    /// simulation distance (`chunk_ticks`) and those in chunks that
     /// tickets keep going (`/forceload`, portals). Looked at again when the world's list changes and every
     /// second as players move.
     fn refresh_tickers(&mut self) {
@@ -2965,33 +2997,38 @@ impl Sim {
             return;
         }
         self.tickers_seen = v;
-        let dist = self.s.simulation_distance;
+        let dist = self.s.simulation_distance + 1;
         let near = self.kept_going();
-        let mut active = HashSet::new();
-        let mut turns = HashMap::new();
-        let mut fresh = Vec::new();
+        let mut turns = Vec::new();
         for (cp, list) in self.world.tickers() {
             if (self.cmd.forced.blocks_tick((cp.x, cp.z)) || near.iter().any(|&(px, pz)| (cp.x - px).abs() <= dist && (cp.z - pz).abs() <= dist)) && self.surrounded(cp) {
-                for (turn, pos) in list {
-                    turns.insert(pos, turn);
-                    if active.insert(pos) && !self.ticking.contains(&pos) {
-                        fresh.push(pos);
-                    }
-                }
+                turns.extend(list);
             }
         }
+        // Hoppers in a row depend on who goes first: the one that was there first.
+        turns.sort_unstable();
+        let active: FxHashSet<[i32; 3]> = turns.iter().map(|t| t.1).collect();
+        let fresh: Vec<[i32; 3]> = turns.iter().map(|t| t.1).filter(|p| !self.ticking.contains(p)).collect();
         let gone: Vec<[i32; 3]> = self.tickers.iter().copied().filter(|p| !active.contains(p)).collect();
         // Game event listeners (sculk sensors, shriekers, catalysts) tick on their own list
         // (gameevent.rs): they only work when they hear something.
         let lost = self.listeners_outside(&active);
-        if gone.is_empty() && fresh.is_empty() && lost.is_empty() {
+        // (One that was broken and built again between two rounds is the last in line now.)
+        if gone.is_empty() && fresh.is_empty() && lost.is_empty() && turns.iter().map(|t| &t.1).filter(|p| self.tickers.has(p)).eq(self.tickers.iter()) {
             return;
         }
-        let fresh = self.listeners_arrived(fresh);
-        self.tickers.retain(|p| active.contains(p));
-        self.tickers.extend(fresh);
-        // Hoppers in a row depend on who goes first: the one that was there first.
-        self.tickers.sort_by_key(|p| turns.get(p));
+        let fresh: FxHashSet<[i32; 3]> = self.listeners_arrived(fresh).into_iter().collect();
+        for pos in &gone {
+            self.wake_machine(pos);
+        }
+        let list = turns.into_iter().map(|t| t.1).filter(|p| self.tickers.has(p) || fresh.contains(p)).collect();
+        self.tickers.set(list);
+        if self.tickers.watched_too_many() {
+            self.world.unwatch_blocks();
+            for pos in self.tickers.sleepers() {
+                self.wake_machine(&pos);
+            }
+        }
         self.ticking = active;
         for pos in lost {
             self.listener_left(pos);
@@ -3010,21 +3047,35 @@ impl Sim {
     fn tick_machines(&mut self) {
         self.spawners_tick_start();
         let border = self.world.border();
-        for i in 0..self.tickers.len() {
+        if self.tickers.begin(border) {
+            // (Nobody sleeps outside, where a wait does not go on.)
+            for pos in self.tickers.sleepers() {
+                self.wake_machine(&pos);
+            }
+        }
+        self.wake_sleepers();
+        self.wake_by_entities();
+        let mut from = 0;
+        loop {
+            // (What the last one did may give those after it something to do in this round.)
+            if self.containers.have_news() || self.world.watched_blocks_changed() {
+                self.wake_sleepers();
+            }
+            let next = self.tickers.next(from);
+            #[cfg(test)]
+            self.sleepers_miss_nothing(from..next.unwrap_or(self.tickers.len()));
+            let Some(i) = next else { break };
+            from = i + 1;
             let pos = self.tickers[i];
             let [x, y, z] = pos;
             // `LevelChunk.isTicking`: nothing works outside the world border.
             if !border.contains_block(pos) {
                 continue;
             }
-            match self.hopper_idles(pos) {
-                hopper::Idle::Yes => continue,
-                hopper::Idle::No => {
-                    self.tick_hopper(pos);
-                    continue;
-                }
-                hopper::Idle::NoHopper => {}
+            if self.hopper_turn(i, pos) {
+                continue;
             }
+            self.tickers.turn(i);
             if !self.containers.contains_key(&pos) {
                 let state = self.world.get_block(x, y, z);
                 if kind::of(state) == Kind::MovingPiston {
@@ -3066,7 +3117,7 @@ impl Sim {
             match m {
                 // (It was read just now, with nothing noted of it yet.)
                 super::machine::Machine::Hopper(_) => {
-                    self.tick_hopper(pos);
+                    self.hopper_turn(i, pos);
                     continue;
                 }
                 super::machine::Machine::Campfire(_) => {
@@ -3110,6 +3161,9 @@ impl Sim {
             }
             if out.changed || m.data() != before {
                 c.machine_dirty = true;
+            } else if out.lit.is_none() && out.bottles.is_none() {
+                // It does nothing with what it holds, and goes on doing so.
+                self.rests(&tickers::Rest::beside(pos));
             }
             if out.changed {
                 self.containers.touch(&pos);
@@ -3146,6 +3200,109 @@ impl Sim {
                 // Vanilla `Containers.dropItemStack` at the block's corner.
                 self.drop_at([x as f64, y as f64, z as f64], d);
             }
+        }
+        self.tickers.end();
+    }
+
+    /// The machine whose turn it is has nothing to do until something changes.
+    fn rests(&mut self, r: &tickers::Rest) {
+        self.tickers.rest(r);
+        for p in &r.seen[..r.n] {
+            self.world.watch_block(*p);
+            self.containers.watch(p);
+        }
+    }
+
+    /// A machine has a turn again, its wait counted up to here.
+    fn wake_machine(&mut self, pos: &[i32; 3]) {
+        self.hopper_settles(pos);
+        if let Some(super::machine::Machine::Hopper(h)) = self.containers.machine(pos).and_then(|c| c.machine.as_mut()) {
+            h.asleep = false;
+        }
+        self.tickers.wake(pos);
+    }
+
+    /// Those that rest beside a block or a container that has changed have a turn again.
+    fn wake_sleepers(&mut self) {
+        for p in self.containers.news() {
+            self.wake_machine(&p);
+            self.tickers.changed(&p);
+        }
+        for p in self.world.watched_changes() {
+            self.tickers.changed(&p);
+        }
+    }
+
+    /// The same for hoppers with an item on them or the chest of a vehicle beside them.
+    fn wake_by_entities(&mut self) {
+        if self.tickers.wants_items() {
+            for e in self.entities.values().filter(|e| matches!(e.body, Body::Item { .. })) {
+                hopper::bowls_under(&e.bb(), |p| self.tickers.item_over(&p));
+            }
+        }
+        if self.tickers.wants_vehicles() {
+            for &ty in mob::vehicle::with_chests() {
+                for m in self.mobs.list.of_kind(ty) {
+                    let b = m.bb();
+                    let [lo, hi] = [b.min.map(|v| v.floor() as i32), b.max.map(|v| v.floor() as i32)];
+                    for x in lo[0]..=hi[0] {
+                        for y in lo[1]..=hi[1] {
+                            for z in lo[2]..=hi[2] {
+                                self.tickers.changed(&[x, y, z]);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Those asleep would do nothing in this round if they were awake.
+    #[cfg(test)]
+    fn sleepers_miss_nothing(&mut self, places: std::ops::Range<usize>) {
+        for i in places {
+            let pos = self.tickers[i];
+            if !self.tickers.rests(&pos) || self.tickers.round() % 3 != 0 {
+                continue;
+            }
+            match self.containers.get(&pos).and_then(|c| Some((c.machine.clone()?, c.items.clone()))) {
+                Some((super::machine::Machine::Hopper(h), _)) => assert!(h.cooldown <= 0 && self.hopper_finds_nothing(pos), "the hopper at {pos:?} sleeps and has something to do"),
+                Some((mut m, mut items)) => {
+                    let was = (m.data(), items.clone());
+                    let out = m.tick(&mut items, crate::plugin::Say::Usual);
+                    assert!(!out.changed && was == (m.data(), items), "the machine at {pos:?} sleeps and has something to do");
+                }
+                None => panic!("what sleeps at {pos:?} is no machine"),
+            }
+        }
+    }
+
+    /// Write back the containers whose contents changed, those that go on changing (a chest being
+    /// filled) only now and then: the world's copy is for the disk, and what is saved is
+    /// brought up to date first (`store_machines`).
+    fn store_containers(&mut self, all: bool) {
+        let mut dirty = Vec::new();
+        for (p, c) in self.containers.each() {
+            if c.version != c.saved {
+                if all || c.looked == c.version || !hopper::unseen(c.ty) {
+                    dirty.push(*p);
+                }
+                c.looked = c.version;
+            }
+        }
+        for pos in dirty {
+            self.store_container(pos, false);
+        }
+    }
+
+    /// Bring the world's copy of all containers up to date, working machines' timers too.
+    fn store_machines(&mut self) {
+        for pos in self.tickers.sleepers() {
+            self.hopper_settles(&pos);
+        }
+        let busy: Vec<[i32; 3]> = self.containers.iter().filter(|(_, c)| c.unsaved()).map(|(p, _)| *p).collect();
+        for pos in busy {
+            self.store_container(pos, false);
         }
     }
 
@@ -4085,9 +4242,12 @@ impl Sim {
         }
         let Some(p) = self.players.get_mut(&id) else { return };
         if p.gamemode == 3 {
-            // Spectators can look into containers, nothing else.
+            let java = p.snap.edition == Edition::Java;
+            // Spectators can look into containers and go through portals, nothing else.
             if let Some(kind) = menu::screen_of(registry().block_of(world.get_block(x, y, z)).name) {
                 self.open_screen(id, kind, [x, y, z]);
+                self.block_answered = Some((commands::triggers::kind::ANY_BLOCK_USE, [x, y, z], ItemStack::EMPTY));
+            } else if java && self.spectator_uses_portal(id, [x, y, z]) {
                 self.block_answered = Some((commands::triggers::kind::ANY_BLOCK_USE, [x, y, z], ItemStack::EMPTY));
             }
             return;
@@ -4736,7 +4896,7 @@ impl Sim {
     }
 
     fn attack(&mut self, id: i32, target: i32) {
-        if self.spear_attack(id, target) {
+        if self.spear_attack(id, target) || self.cheats(id, target) {
             return;
         }
         if self.mobs.list.contains_key(&target) || self.dragon_part(target).is_some() {
@@ -4750,6 +4910,30 @@ impl Sim {
             return self.post_piercing(id);
         }
         self.attack_player(id, target)
+    }
+
+    /// `handleAttack`: a blow at something no client lets its player hit (oneself, items,
+    /// orbs, arrows) ends the connection.
+    fn cheats(&mut self, id: i32, target: i32) -> bool {
+        let Some(p) = self.players.get(&id).filter(|p| p.snap.edition == Edition::Java && p.gamemode != 3 && p.spawn_protection == 0) else { return false };
+        let bb = if id == target {
+            p.bb()
+        } else if let Some(m) = self.mobs.list.get(&target) {
+            if !matches!(m.t.name, "arrow" | "spectral_arrow" | "trident") {
+                return false;
+            }
+            m.bb()
+        } else if let Some(e) = self.entities.get(&target).filter(|e| matches!(e.body, Body::Item { .. } | Body::Xp { .. })) {
+            e.bb()
+        } else {
+            return false;
+        };
+        if !melee::in_entity_reach(p, &bb, &self.s.combat) {
+            return false;
+        }
+        log::warn!("Player {} tried to attack an invalid entity", p.snap.name);
+        self.kick(id, Text::key("multiplayer.disconnect.invalid_entity_attacked"));
+        true
     }
 
     /// `DamageSource.scalesWithDifficulty` and `Player.hurtServer`: what mobs (and blasts)
@@ -5404,10 +5588,7 @@ impl Sim {
         self.store_listeners();
         self.store_spawners();
         self.save_fight();
-        let live: Vec<[i32; 3]> = self.containers.keys().copied().collect();
-        for pos in live {
-            self.store_container(pos, false);
-        }
+        self.store_machines();
     }
 
     fn save_all_blocking(&mut self) {

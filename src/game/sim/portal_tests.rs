@@ -303,3 +303,53 @@ fn a_death_place_is_told_and_kept() {
     t.respawn(a);
     assert_eq!(t.players[&a].spawn_info().death_place(), Some(there), "kept after the respawn");
 }
+
+/// `ServerPlayerGameMode.useItemOn`: a click takes a spectator through a portal, wherever they
+/// are; they build nothing on the far side.
+#[test]
+fn spectators_click_on_portals() {
+    let mut t = sim("portal-click");
+    build_portal(&mut t, [8, -59, 8]);
+    t.set_block_flags([12, -59, 8], st("end_portal", &[]), fl::CLIENTS);
+    let (a, mut ra) = join(&mut t, [10.5, -58.0, 6.5]);
+    t.players.get_mut(&a).unwrap().gamemode = 3;
+    let click = |t: &mut Sim, x: i32| {
+        t.enter_player(a);
+        t.handle(ToGame::UseItemOn { id: a, hand: 0, x, y: -59, z: 8, face: 2, cursor: [0.5; 3], sneaking: false, seq: 1 });
+        // (The far side takes a moment to be there.)
+        for _ in 0..200 {
+            if t.players[&a].portal.trip.is_none() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            t.enter_player(a);
+            t.trip_goes_on(a);
+        }
+        t.flush();
+    };
+    let told = |evs: &[Arc<Event>]| evs.iter().find_map(|e| match &**e {
+        Event::Message { text, overlay: true } => Some(text.to_plain()),
+        _ => None,
+    });
+    drain(&mut ra);
+    click(&mut t, 8);
+    let evs = drain(&mut ra);
+    assert!(change(&evs).is_none(), "there is no portal in the Nether yet, and a spectator makes none");
+    // (Without vanilla's language file the words are their key.)
+    assert!(told(&evs).is_some_and(|t| t == "spectator.cannot_teleport" || t.starts_with("Unable to teleport")));
+    // Not inside, not even beside it: a click is enough.
+    // (The End has its platform from the start. A hole in it stays: a spectator makes none anew.)
+    let end = t.worlds.get(Dim::End).clone();
+    end.set_block(98, 48, 2, ids::AIR);
+    click(&mut t, 12);
+    let evs = drain(&mut ra);
+    assert_eq!(change(&evs).map(|c| c.0), Some(Dim::End));
+    assert_eq!(told(&evs), None);
+    assert_eq!(end.get_block(98, 48, 2), ids::AIR, "no platform for a spectator");
+    // Everybody else has to walk in.
+    let (b, mut rb) = join(&mut t, [10.5, -59.0, 6.5]);
+    drain(&mut rb);
+    t.enter_player(b);
+    t.handle(ToGame::UseItemOn { id: b, hand: 0, x: 12, y: -59, z: 8, face: 2, cursor: [0.5; 3], sneaking: false, seq: 1 });
+    assert!(change(&drain(&mut rb)).is_none());
+}

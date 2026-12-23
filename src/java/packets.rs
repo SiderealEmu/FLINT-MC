@@ -166,10 +166,13 @@ pub mod sb {
     // login
     pub const HELLO: i32 = 0;
     pub const KEY: i32 = 1;
+    pub const LOGIN_QUERY_ANSWER: i32 = 2;
     pub const LOGIN_ACKNOWLEDGED: i32 = 3;
+    pub const LOGIN_COOKIE_RESPONSE: i32 = 4;
     pub const OPTIONS_APPLIED: i32 = 5;
     // configuration
     pub const CFG_CLIENT_INFORMATION: i32 = 0;
+    pub const CFG_COOKIE_RESPONSE: i32 = 1;
     pub const CFG_CUSTOM_PAYLOAD: i32 = 2;
     pub const CFG_FINISH: i32 = 3;
     pub const CFG_KEEP_ALIVE: i32 = 4;
@@ -194,6 +197,7 @@ pub mod sb {
     pub const CLIENT_INFORMATION: i32 = 14;
     pub const CONTAINER_BUTTON_CLICK: i32 = 17;
     pub const CONTAINER_CLICK: i32 = 18;
+    pub const COOKIE_RESPONSE: i32 = 21;
     pub const RENAME_ITEM: i32 = 49;
     pub const SELECT_TRADE: i32 = 52;
     pub const SEEN_ADVANCEMENTS: i32 = 51;

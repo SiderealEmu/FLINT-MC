@@ -318,6 +318,11 @@ impl Admin {
         Some((uuid, lower))
     }
 
+    /// The name an account had when it was last seen (`nameToIdCache`).
+    pub fn known_as(&self, uuid: Uuid) -> Option<String> {
+        self.cache.iter().find(|(_, u)| *u == uuid).map(|(n, _)| n.clone())
+    }
+
     /// Remember a player who joined.
     pub fn remember(&mut self, uuid: Uuid, name: &str) {
         if self.cache.iter().any(|(n, u)| *u == uuid && n == name) {

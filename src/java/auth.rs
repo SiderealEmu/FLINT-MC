@@ -40,8 +40,13 @@ pub fn has_joined(base: &str, name: &str, hash: &str, ip: Option<std::net::IpAdd
     parse_profile(&body)
 }
 
+/// Any visible letter may stand in a name.
+fn url_encoded(s: &str) -> String {
+    s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"_-.".contains(&b) { char::from(b).to_string() } else { format!("%{b:02X}") }).collect()
+}
+
 fn has_joined_url(base: &str, name: &str, hash: &str, ip: Option<std::net::IpAddr>) -> String {
-    let mut url = format!("{}/session/minecraft/hasJoined?username={}&serverId={}", base.trim_end_matches('/'), name, hash);
+    let mut url = format!("{}/session/minecraft/hasJoined?username={}&serverId={}", base.trim_end_matches('/'), url_encoded(name), hash);
     if let Some(ip) = ip {
         // Java's `getHostAddress` (IPv6 written out in full), URL-encoded.
         url.push_str("&ip=");
@@ -85,6 +90,7 @@ mod tests {
     #[test]
     fn has_joined_url_carries_the_client_address_when_asked() {
         assert_eq!(has_joined_url("https://s.example/", "Steve", "-1a2b", None), "https://s.example/session/minecraft/hasJoined?username=Steve&serverId=-1a2b");
+        assert!(has_joined_url("https://s.example", "a&b=c", "ab", None).ends_with("?username=a%26b%3Dc&serverId=ab"));
         let v4 = "203.0.113.7".parse().unwrap();
         assert!(has_joined_url("https://s.example", "Steve", "ab", Some(v4)).ends_with("&serverId=ab&ip=203.0.113.7"));
         let v6 = "2001:db8::1".parse().unwrap();

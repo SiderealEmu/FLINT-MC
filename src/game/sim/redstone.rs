@@ -46,12 +46,24 @@ fn power(state: u16) -> i32 {
 
 #[inline]
 fn powered(state: u16) -> bool {
-    kind::get_bool(state, "powered")
+    kind::powered(state)
 }
 
 #[inline]
 fn facing(state: u16) -> u8 {
-    kind::get_dir(state, "facing").unwrap_or(NORTH)
+    kind::facing(state).unwrap_or(NORTH)
+}
+
+/// The type of a block's container if comparators read how full it is and no more.
+fn plain_container(state: u16) -> Option<&'static str> {
+    static OF: std::sync::OnceLock<Vec<Option<&'static str>>> = std::sync::OnceLock::new();
+    OF.get_or_init(|| {
+        let plain = |ty: &&str| {
+            crate::data::block_entities::plugin_container(ty)
+                || matches!(*ty, "chest" | "trapped_chest" | "barrel" | "shulker_box" | "dispenser" | "dropper" | "hopper" | "furnace" | "blast_furnace" | "smoker" | "brewing_stand")
+        };
+        registry().blocks.iter().map(|b| crate::data::block_entities::of_block(b.name).filter(plain)).collect()
+    })[kind::block(state) as usize]
 }
 
 fn is_cross(state: u16) -> bool {
@@ -393,6 +405,9 @@ impl Sim {
             Kind::DetectorRail => return if powered(state) { self.detector_signal(p) } else { 0 },
             _ => {}
         }
+        if let Some(ty) = plain_container(state) {
+            return self.container_signal(state, p, ty);
+        }
         match name {
             "water_cauldron" | "powder_snow_cauldron" => return int("level"),
             "lava_cauldron" => return 3,
@@ -407,29 +422,6 @@ impl Sim {
             _ => {}
         }
         if let Some(ty) = crate::data::block_entities::of_block(name) {
-            if crate::data::block_entities::plugin_container(ty) || matches!(ty, "chest" | "trapped_chest" | "barrel" | "shulker_box" | "dispenser" | "dropper" | "hopper" | "furnace" | "blast_furnace" | "smoker" | "brewing_stand") {
-                let mut cells = vec![p];
-                if ty == "chest" || ty == "trapped_chest" {
-                    if let Some(other) = super::hopper::double_chest_partner(&self.world, p, state) {
-                        cells = if r.prop(state, "type") == Some("right") { vec![p, other] } else { vec![other, p] };
-                    }
-                }
-                let mut sum = 0.0f32;
-                let mut size = 0usize;
-                for c in cells {
-                    let items = self.container_items(c, ty);
-                    size += items.len();
-                    for s in &items {
-                        if !s.is_empty() {
-                            sum += s.count as f32 / (s.max_stack().min(64) as f32);
-                        }
-                    }
-                }
-                if size == 0 {
-                    return 0;
-                }
-                return lerp_discrete(sum / size as f32);
-            }
             if ty == "command_block" {
                 return self.command_block_signal(p);
             }
@@ -444,13 +436,34 @@ impl Sim {
         0
     }
 
+    /// `AbstractContainerMenu.getRedstoneSignalFromContainer`: how full a container is, both
+    /// halves of a double chest together.
+    fn container_signal(&self, state: u16, p: P, ty: &'static str) -> i32 {
+        let mut other = None;
+        if ty == "chest" || ty == "trapped_chest" {
+            other = super::hopper::double_chest_partner(&self.world, p, state);
+        }
+        let right = registry().prop(state, "type") == Some("right");
+        let mut sum = 0.0f32;
+        let mut size = 0usize;
+        // (The right half first: in floats the order counts.)
+        for c in if right { [Some(p), other] } else { [other, Some(p)] }.into_iter().flatten() {
+            let items = self.container_items(c, ty);
+            size += items.len();
+            for s in items.iter().filter(|s| !s.is_empty()) {
+                sum += s.count as f32 / (s.max_stack().min(64) as f32);
+            }
+        }
+        if size == 0 { 0 } else { lerp_discrete(sum / size as f32) }
+    }
+
     /// A container's items, live or as saved.
-    fn container_items(&self, p: P, ty: &str) -> Vec<item::ItemStack> {
+    fn container_items(&self, p: P, ty: &str) -> std::borrow::Cow<'_, [item::ItemStack]> {
         if let Some(c) = self.containers.get(&p) {
-            return c.items.clone();
+            return (&c.items[..]).into();
         }
         let be = self.world.block_entity(p[0], p[1], p[2]);
-        super::super::container::read_items(be.as_ref().and_then(|b| b.list("Items")), super::super::container::size_of(ty))
+        super::super::container::read_items(be.as_ref().and_then(|b| b.list("Items")), super::super::container::size_of(ty)).into()
     }
 
     /// `CrafterBlockEntity.getRedstoneSignal`: filled or disabled slots.

@@ -2982,7 +2982,11 @@ impl Sim {
         if !creative {
             let n = wear(&thrown, 1, &mut fastrand::f32);
             if n != 0 {
-                thrown.set_damage((thrown.damage() as i32 + n).clamp(0, thrown.max_damage() as i32 - 1) as u16);
+                let damage = (thrown.damage() as i32 + n).clamp(0, thrown.max_damage() as i32 - 1) as u16;
+                if let Some(p) = self.players.get_mut(&id) {
+                    p.wear_later.push((thrown.clone(), damage));
+                }
+                thrown.set_damage(damage);
             }
         }
         if riptide != 0.0 {
@@ -2999,6 +3003,10 @@ impl Sim {
             play(self, id, s.pos);
             return;
         }
+        // (A data pack may let tridents stack: one flies, the others stay.)
+        let mut left = thrown.clone();
+        left.shrink(1);
+        thrown.count = 1;
         let mut m = pj::from_shooter(ty::TRIDENT, &s, thrown.clone(), None);
         // A thrown trident is its own weapon (`getWeaponItem`).
         if let Some(p) = pj::proj_mut(&mut m) {
@@ -3016,7 +3024,7 @@ impl Sim {
         self.shot_fx(flying, &thrown);
         if !creative {
             let p = self.players.get_mut(&id).unwrap();
-            p.inv.set(slot, ItemStack::EMPTY);
+            p.inv.set(slot, left);
         }
         play(self, flying, at);
     }

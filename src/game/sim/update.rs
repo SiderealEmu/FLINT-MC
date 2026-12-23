@@ -186,6 +186,21 @@ pub struct Engine {
     pub actor: Option<i32>,
 }
 
+/// Whether a block without a behaviour of its own in redstone does something all the same when a
+/// neighbour changes: a table, because stone and the like are told far more often than anything
+/// else.
+fn hears(state: u16) -> bool {
+    static T: std::sync::OnceLock<Vec<bool>> = std::sync::OnceLock::new();
+    T.get_or_init(|| {
+        let of = |b: &crate::data::blocks::BlockDef| {
+            use super::interact::Ib;
+            matches!(super::interact::ib(b.default), Ib::Sponge | Ib::FrostedIce | Ib::Skull)
+                || matches!(b.name, "big_dripleaf" | "test_block" | "command_block" | "chain_command_block" | "repeating_command_block" | "structure_block")
+        };
+        registry().blocks.iter().map(of).collect()
+    })[kind::block(state) as usize]
+}
+
 impl Sim {
     // ---------- reading ----------
 
@@ -592,10 +607,7 @@ impl Sim {
     pub(super) fn update_neighbour_for_output_signal(&mut self, p: P, block: u16) {
         for d in HORIZONTAL {
             let mut np = rel(p, d);
-            if !self.world.is_loaded(ChunkPos::of_block(np[0], np[2])) {
-                continue;
-            }
-            let s = self.bs(np);
+            let Some(s) = self.world.loaded_block_near(&self.near, np[0], np[1], np[2]) else { continue };
             if kind::of(s) == Kind::Comparator {
                 self.neighbor_changed_state(s, np, block, false);
             } else if conductor(self.carrier(np)) {
@@ -640,14 +652,24 @@ impl Sim {
         self.players.values().filter(|p| p.keeps_going(spectators)).map(|p| p.chunk()).collect()
     }
 
-    /// Whether blocks at a chunk tick: loaded with its neighbours, near a player.
+    /// Whether scheduled ticks, block events and block entities of a chunk go on (`shouldTickBlocksAt`):
+    /// loaded with its neighbours, and up to one chunk further from a player than entities tick.
     pub(super) fn chunk_ticks(&self, cp: ChunkPos) -> bool {
+        self.goes_on(cp, 1, self.cmd.forced.blocks_tick((cp.x, cp.z)))
+    }
+
+    /// Whether entities tick in a chunk, plants grow and storms strike (`inEntityTickingRange`).
+    pub(super) fn chunk_lives(&self, cp: ChunkPos) -> bool {
+        self.goes_on(cp, 0, self.cmd.forced.entities_tick((cp.x, cp.z)))
+    }
+
+    fn goes_on(&self, cp: ChunkPos, more: i32, forced: bool) -> bool {
         if self.eng.tick_all {
             return self.world.is_loaded(cp);
         }
-        let d = self.s.simulation_distance;
+        let d = self.s.simulation_distance + more;
         let spectators = self.rules.bool("spectators_generate_chunks");
-        let near = self.cmd.forced.blocks_tick((cp.x, cp.z))
+        let near = forced
             || self.players.values().filter(|p| p.keeps_going(spectators)).any(|p| {
                 let (px, pz) = p.chunk();
                 (cp.x - px).abs() <= d && (cp.z - pz).abs() <= d
@@ -728,6 +750,7 @@ impl Sim {
         }
         match kind::of(state) {
             Kind::Air => {}
+            Kind::Other if !hears(state) => {}
             Kind::Other => {
                 self.flora_neighbor_changed(state, p);
                 self.block_neighbor_changed(state, p, block);

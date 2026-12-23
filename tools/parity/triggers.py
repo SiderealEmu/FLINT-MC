@@ -350,7 +350,7 @@ class Triggers(Places):
 
     def release(self):
         """Let go of the item in use."""
-        self.both(lambda b: b.send(41, vi(5) + pos(0, 0, 0) + bytes([0]) + vi(0)))
+        self.both(lambda b: b.send(41, vi(6) + pos(0, 0, 0) + bytes([0]) + vi(0)))
 
     def use(self, yaw=0.0, pitch=0.0):
         self.both(lambda b: b.use_item(yaw, pitch))
@@ -869,6 +869,58 @@ def spears(p):
         time.sleep(0.025)
     where = ("distance", "x", "y", "z", "health")
     p.end("a charge with a spear", "spear_mobs", "player_hurt_entity", but=("damage: ", *(f"{w}: {c}" for w in ("entity", "player") for c in where)))
+
+
+@scene("slide_down_block")
+def slides(p):
+    p.begin(*(f"setblock 0 {y} -2 honey_block" for y in range(-60, -50)))
+    p.stand(0.5, -51.5, -2.2376, ground=False)
+    p.do(f"advancement revoke {NAME} everything")
+    for i in range(110):
+        p.both(lambda b: b.move(0.5, -51.5 - 0.05 * (i + 1), -2.2376, False))
+        p.wait(1)
+    # (Told once a second, wherever the player is by then.)
+    p.end("down a wall of honey", "slide_down_block", but=("player: y", "player: distance", "player: fell"))
+
+
+@scene("used_ender_eye")
+def eyes(p):
+    p.begin()
+    p.hold("ender_eye 3")
+    p.use()
+    p.end("an eye of ender", "used_ender_eye", wait=20)
+
+
+@scene("thrown_item_picked_up_by_player", "allay_drop_item_on_block")
+def returned(p):
+    p.begin("summon pig 0.5 -60 2.5 {NoAI:1b,Tags:[it],UUID:[I;11,22,33,44]}")
+    p.do("summon item 0.5 -60 -3.5 {Item:{id:stick,count:2},Thrower:[I;11,22,33,44]}", "summon item 0.5 -60 -3.5 {Item:{id:stone,count:2},Thrower:[I;11,22,33,45]}")
+    p.end("sticks a pig threw", "thrown_item_picked_up_by_player", "inventory_changed", wait=30)
+    p.begin("setblock 2 -60 -1 note_block")
+    p.hold("stick")
+    p.do("summon allay 0.5 -60 -1.5 {Tags:[it]}")
+    p.wait(3)
+    p.use_entity()
+    p.wait(5)
+    p.use_on(2, -60, -1)
+    p.do("summon item 0.5 -60 0.5 {Item:{id:stick,count:2}}")
+    p.end("a stick for a note block", "allay_drop_item_on_block", "player_interacted_with_entity", wait=200, skip=("inventory_changed",), but=("player: targeted",))
+
+
+@scene("voluntary_exile", "hero_of_the_village")
+def raids(p):
+    # (Whose arrow hits, and what the thankful villagers throw, is chance. Four and a half minutes.)
+    beds = [c for x in (4, 6, 8) for c in (f"setblock {x} -60 4 white_bed[facing=south,part=foot]", f"setblock {x} -60 5 white_bed[facing=south,part=head]", f"setblock {x} -60 7 lectern", f"summon villager {x}.5 -60 6.5 {{Invulnerable:1b}}")]
+    p.begin("difficulty easy", "time set 1000", *beds)
+    p.wait(200)
+    p.do(f"effect give {NAME} resistance 1000 4 true", f"effect give {NAME} bad_omen 1000 0")
+    p.wait(700)
+    p.end("a raid begins", "voluntary_exile", "effects_changed", but=("player: health",), skip=("entity_hurt_player",))
+    for i in range(80):
+        p.do(f"execute as @e[type=#minecraft:raiders] run damage @s 1000 player_attack by {NAME}")
+        p.wait(20)
+    p.end("a raid is won", "hero_of_the_village", skip=("player_killed_entity", "player_hurt_entity", "entity_hurt_player", "thrown_item_picked_up_by_player", "inventory_changed", "killed_by_arrow", "effects_changed"), but=("player: health",))
+    p.do("difficulty normal", f"effect clear {NAME}")
 
 
 def main():

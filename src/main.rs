@@ -353,6 +353,7 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings) -> i32 {
                     // connections.
                     if autosave {
                         notify.send_bare("server/saving");
+                        saver.await_containers();
                     }
                     let low = open.first().is_some_and(|w| world::disk::low(&w.dir));
                     for w in open {
@@ -530,5 +531,6 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings) -> i32 {
     let open = worlds.open();
     let saved = tokio::task::spawn_blocking(move || open.iter().map(|w| w.save_all()).sum::<usize>()).await.unwrap_or(0);
     log::info!("Saved {saved} chunk(s)");
+    upgrade::until_all_left().await;
     0
 }

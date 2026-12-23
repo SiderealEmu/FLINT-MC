@@ -96,6 +96,13 @@ fn a_thrown_eye_heads_for_the_nearest_stronghold() {
     let e = eyes(&s);
     assert_eq!(e.len(), 1, "an eye flies");
     assert_eq!(s.players[&id].inv.slots[0].count, 3, "and is used up");
+    // The hand stays up until the button is let go (`startUsingItem` for no time at all), and
+    // the last eye thrown leaves it up around nothing.
+    let using = |s: &Sim| s.players[&id].using.as_ref().map(|u| u.item);
+    s.tick_player(id);
+    assert_eq!(using(&s), Some(stack("ender_eye", 1).id));
+    s.stop_using(id);
+    assert_eq!(using(&s), None);
     let m = &s.mobs.list[&e[0]];
     assert!((m.pos[1] - (origin[1] + 1.8_f32 as f64 * 0.5)).abs() < 1e-9, "from the player's middle");
     let wanted = crate::world::worldgen::structure::named(&serde_json::json!("#minecraft:eye_of_ender_located"));
@@ -107,6 +114,13 @@ fn a_thrown_eye_heads_for_the_nearest_stronghold() {
     assert!(h > 12.0, "the stronghold is far: {at:?}");
     assert!((signal[0] - (origin[0] + dx / h * 12.0)).abs() < 1e-6 && (signal[2] - (origin[2] + dz / h * 12.0)).abs() < 1e-6, "12 blocks its way");
     assert!((signal[1] - (origin[1] + 0.9 + 8.0)).abs() < 1e-6, "and 8 up");
+    s.players.get_mut(&id).unwrap().inv.set(0, stack("ender_eye", 1));
+    s.use_item(id, 0);
+    s.tick_player(id);
+    assert_eq!(using(&s), Some(0));
+    s.players.get_mut(&id).unwrap().inv.set(0, stack("ender_eye", 1));
+    s.tick_player(id);
+    assert_eq!(using(&s), None, "something else in the hand");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

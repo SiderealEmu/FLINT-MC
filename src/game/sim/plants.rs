@@ -323,11 +323,12 @@ impl Draws {
 impl Sim {
     // ---------- the random tick loop ----------
 
-    /// Vanilla `ServerLevel.tickChunk` (the block part) for every block-ticking chunk.
+    /// Vanilla `ServerLevel.tickChunk` (the block part) for every chunk where entities tick
+    /// (`forEachBlockTickingChunk` means those, whatever its name says).
     pub(super) fn tick_random_blocks(&mut self) {
         if self.is_thundering() {
             let mut chunks = self.world.loaded_positions();
-            chunks.retain(|&cp| self.chunk_ticks(cp) && self.thunder_reaches(cp));
+            chunks.retain(|&cp| self.chunk_lives(cp) && self.thunder_reaches(cp));
             for cp in chunks {
                 self.tick_thunder_chunk(cp);
             }
@@ -337,13 +338,13 @@ impl Sim {
             return;
         }
         let mut chunks = self.world.loaded_positions();
-        // Block-ticking chunks (`chunk_ticks`) have their neighbours loaded: plants read
-        // across the border.
+        // Chunks where entities tick (`chunk_lives`), and all their neighbours are loaded: plants
+        // read across the border.
         let loaded: ChunkSet = chunks.iter().map(|c| (c.x, c.z)).collect();
         let near = ChunkSet::around(self.kept_going(), self.s.simulation_distance);
         chunks.retain(|&cp| {
             let c = (cp.x, cp.z);
-            (self.eng.tick_all || near.contains(c) || self.cmd.forced.blocks_tick(c)) && loaded.contains_with_neighbours(c)
+            (self.eng.tick_all || near.contains(c) || self.cmd.forced.entities_tick(c)) && loaded.contains_with_neighbours(c)
         });
         // Each chunk's dice first: how often snow and ice have a turn (one time in 48 of `speed`),
         // and where its draws begin (vanilla's go on from chunk to chunk).
