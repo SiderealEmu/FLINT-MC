@@ -21,6 +21,7 @@ use crate::plugin::HealCause;
 use crate::text::Text;
 use crate::world::{ChunkPos, Near, World};
 use containers::Containers;
+pub(super) use commands::admin::admin_dir;
 use rustc_hash::FxHashSet;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Duration;
@@ -28,6 +29,9 @@ use std::time::Duration;
 pub mod arm;
 mod ahead;
 mod away;
+mod cross_save;
+#[cfg(test)]
+mod cross_save_tests;
 #[cfg(test)]
 mod away_tests;
 mod beacon;
@@ -322,6 +326,9 @@ mod plugin_trade_tests;
 #[cfg(test)]
 mod plugin_npc_tests;
 mod plugin_templates;
+mod plugin_times;
+#[cfg(test)]
+mod plugin_time_tests;
 mod plugin_areas;
 #[cfg(test)]
 mod plugin_area_tests;
@@ -840,6 +847,7 @@ struct Sim {
     plugins: crate::plugin::Plugins,
     /// Players who are not here, whom plugins ask for.
     aways: away::Aways,
+    cross_save: cross_save::CrossSave,
     plugin_settings: crate::plugin::Settings,
     /// Items each player can't use yet (`ItemCooldowns`): (player, item) to the tick it ends.
     item_cooldowns: HashMap<(i32, std::borrow::Cow<'static, str>), u64>,
@@ -1074,7 +1082,7 @@ impl Sim {
             }
             settings.gamemode = 3;
         }
-        let mut sim = Sim { rules, sequences, block_answered: None, doer: None, tongues: Default::default(), click: Default::default(), time, world, s: settings, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, arrivals: 0, tick: 0, turns_due: false, online, any_moved: false, near: Near::keeping(), containers: Default::default(), openers: HashMap::new(), tickers: Default::default(), ticking: Default::default(), tickers_seen: u32::MAX, hopper_used: Default::default(), item_index: (u64::MAX, HashMap::new()), loan: None, maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), aways: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), held: Default::default(), debug: Default::default(), parking: false, land: Default::default() };
+        let mut sim = Sim { rules, sequences, block_answered: None, doer: None, tongues: Default::default(), click: Default::default(), time, world, s: settings, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, arrivals: 0, tick: 0, turns_due: false, online, any_moved: false, near: Near::keeping(), containers: Default::default(), openers: HashMap::new(), tickers: Default::default(), ticking: Default::default(), tickers_seen: u32::MAX, hopper_used: Default::default(), item_index: (u64::MAX, HashMap::new()), loan: None, maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), aways: Default::default(), cross_save: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), held: Default::default(), debug: Default::default(), parking: false, land: Default::default() };
         sim.entities.sections.clock = sim.mobs.list.sections.clock.clone();
         sim.next_id = sim.s.first_entity_id.max(1);
         sim.apply_rules();
@@ -2397,7 +2405,13 @@ impl Sim {
     /// `PlayerList.canPlayerLogin`: bans, the whitelist, the player limit.
     fn login_refusal(&mut self, uuid: Uuid, name: &str, ip: Option<std::net::IpAddr>) -> Option<Text> {
         let full = self.players.total() >= self.s.max_players && !self.players.all().any(|p| p.snap.uuid == uuid);
-        let reason = self.cmd.admin.login_refusal(uuid, name, ip, full)?;
+        // (Who is banned as one of two linked accounts is not let in as the other.)
+        let banned = |s: &mut Sim, a: super::links::Account| s.cmd.admin.ban_refusal(a.uuid, &a.name);
+        let linked = self.cmd.control.links.of(uuid);
+        let reason = match self.cmd.admin.login_refusal(uuid, name, ip, full) {
+            Some(r) => r,
+            None => linked.and_then(|l| banned(self, l.java).or_else(|| banned(self, l.bedrock)))?,
+        };
         log::info!("{name} was refused: {}", reason.to_plain());
         Some(reason)
     }
@@ -2413,10 +2427,15 @@ impl Sim {
 
     /// `PlayerList.disconnectAllPlayersWithProfile`: the new login wins.
     fn send_away_twins(&mut self, twin: impl Fn(&Player) -> bool) {
-        let old: Vec<i32> = self.players.all().filter(|p| twin(p)).map(|p| p.snap.id).collect();
+        self.send_away(twin, &Text::key("multiplayer.disconnect.duplicate_login"));
+    }
+
+    /// Have players leave at once, their files written.
+    fn send_away(&mut self, whom: impl Fn(&Player) -> bool, why: &Text) {
+        let old: Vec<i32> = self.players.all().filter(|p| whom(p)).map(|p| p.snap.id).collect();
         for id in old {
             self.enter_player(id);
-            self.kick(id, Text::key("multiplayer.disconnect.duplicate_login"));
+            self.kick(id, why.clone());
             self.cmd.back_at_once = true;
             self.leave(id);
             self.cmd.back_at_once = false;
@@ -2492,6 +2511,14 @@ impl Sim {
             log::info!("{name} was refused by a plugin: {reason}");
             let _ = reply.send(Err(reason.into()));
             return;
+        }
+        // Linked while they were on their way in: their save is the Java account's now.
+        if resume.is_none() && edition == Edition::Bedrock && self.cmd.control.links.plays_as(uuid).is_some() {
+            let _ = reply.send(Err("Your accounts are linked. Please join again.".into()));
+            return;
+        }
+        if edition == Edition::Java {
+            self.cmd.control.links.java_name(uuid, &name);
         }
         let known_as = self.cmd.admin.known_as(uuid).unwrap_or_else(|| name.to_string());
         self.cmd.admin.remember(uuid, &name);
@@ -2594,7 +2621,8 @@ impl Sim {
         }
         let level = self.cmd.admin.level(uuid, &name);
         if edition == Edition::Java {
-            p.send(Event::Commands { level, tree: self.plugins.tree_for(uuid, level), lists: None });
+            let tree = self.plugins.tree_for(uuid, level);
+            p.send(Event::Commands { level, tree: self.with_cross_save(tree), lists: None });
         }
         if self.cmd.distances.is_some() {
             p.send(Event::Distances { view: self.s.view_distance, sim: self.s.simulation_distance });
@@ -2848,6 +2876,7 @@ impl Sim {
         if self.cmd.control.about_to_save.swap(false, std::sync::atomic::Ordering::AcqRel) || last {
             self.each_level(|s| s.store_machines());
         }
+        self.tick_cross_save();
         self.tick_aways();
         self.players_hold_chunks();
         self.plugin_tick();
@@ -5267,6 +5296,7 @@ impl Sim {
         p.inv.begin();
         p.snap.equipment = Arc::new(p.equipment());
         // Others see the new body whole (not with the health it died with).
+        p.snap.look = Default::default();
         p.snap.look = Arc::new(p.look());
         let pos = Pos { x: sx, y: sy, z: sz, yaw: spawn_yaw, pitch: spawn_pitch, on_ground: true };
         if from != to {

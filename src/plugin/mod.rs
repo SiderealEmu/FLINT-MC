@@ -57,6 +57,7 @@ pub mod skins;
 pub mod sounds;
 pub mod starter;
 pub mod stash;
+pub mod times;
 pub mod traits;
 mod watch;
 pub mod web;
@@ -1578,6 +1579,13 @@ impl Plugins {
 
     pub fn busy(&self) -> bool {
         self.busy
+    }
+
+    /// A tick begins, for the clocks of `/plugins times`.
+    pub fn count_tick(&mut self) {
+        if let Some(rt) = &mut self.rt {
+            rt.count_tick();
+        }
     }
 
     /// Lend out the runtime for a call (None: no plugins, or already busy).

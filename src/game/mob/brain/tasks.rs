@@ -352,7 +352,7 @@ pub fn melee_attack_if(can: fn(&Mob) -> bool, cooldown: i32) -> Box<dyn Task> {
             let b = m.b;
             if can(m) && !holds_usable_ranged_weapon(m) && within_melee_range(m, t) && sense::visible(m, cx, t.id) {
                 look_at_entity(m, t);
-                cx.push(Action::Swing { id: m.id, offhand: false });
+                cx.push(m.blow(false));
                 b.do_hurt_target(m, cx, t.id);
                 m.ai.mind.set_for(Mem::AttackCoolingDown, Val::Bool(true), cooldown as i64);
                 true

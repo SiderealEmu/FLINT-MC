@@ -3667,10 +3667,11 @@ interface server {
     /// plugin's own name for it. Changing it sends the whole picture again, so change it no
     /// more than a few times a second, and only when it looks different.
     ///
-    /// Java only, for players who took the server's resource pack: the pack draws it (say
-    /// so in `content`: `pictures`). Bedrock cannot draw pictures sent by a server on the
-    /// screen; there, and for everyone else, a map in the hand does the same work
-    /// (`new-map`). Fails when the player cannot see pictures (`can-show-pictures`), or
+    /// For players of both editions who took the server's resource packs: those draw it
+    /// (say so in `content`: `pictures`). For everyone else a map in the hand does the same
+    /// work (`new-map`). On Bedrock colours are shown as the nearest of some 2000, and a
+    /// change waits while a title is on the screen. Fails when the player cannot see
+    /// pictures (`can-show-pictures`), or
     /// says what is wrong with the picture.
     show-picture: func(player: s32, id: string, picture: screen-picture) -> result<_, string>;
     hide-picture: func(player: s32, id: string);

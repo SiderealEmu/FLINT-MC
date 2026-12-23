@@ -406,6 +406,10 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Skins across editions: Java skins and capes shown to Bedrock players, and Bedrock skins
   to Java players (Java only accepts skins signed by Mojang, so they are signed once through
   MineSkin; see [docs/skins.md](docs/skins.md))
+- [x] Cross-save: players link their Java and Bedrock accounts with `/link` and have one save on
+  both; `cross_save` in flint.toml or `/crosssave on|off` turns it off (see
+  [docs/cross-save.md](docs/cross-save.md)). Tested with scripted clients in offline mode; linking
+  two real accounts still needs trying.
 
 ## Commands and data packs
 
@@ -443,10 +447,12 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Vanilla's `minecart_improvements` and `trade_rebalance` experiments for new worlds
 - [x] Vanilla's third experiment for new worlds, `redstone_experiments`
 - [x] NoGravity for falling blocks, primed TNT, items and experience orbs
-- [x] Commands compared with vanilla by random input: about 47,000 random commands and 17,000
+- [x] Commands compared with vanilla by random input: about 50,000 random commands and 17,000
   half-typed ones for tab completion (`tools/parity/command_fuzz.py`), with the same answers,
   mistakes and effects on the world, players and scores
-- [x] Commands typed by a player, about 1,100 at random, with every packet that player and another
+- [x] Entity and block entity data with a part that is wrong, 24,000 at random, read as vanilla reads
+  it (`tools/parity/typed_data.py -r`)
+- [x] Commands typed by a player, about 3,000 at random, with every packet that player and another
   one are sent compared with vanilla (`tools/parity/typed_fuzz.py`)
 - [x] Functions compared with vanilla by random data packs (`tools/parity/function_fuzz.py`):
   `return`, `return run`, `execute if function`, macros, tags, stores, forks, schedules, limits
@@ -565,6 +571,8 @@ side ([guide](plugin-sdk/README.md)).
   with, and Flint orders them; one that does not fit stays off with the reason; clashes of
   commands and recipes are found; `/plugins check`, `on`, `off`, `stopped`; the world keeps
   the blocks of a plugin that is missing. Tested with scripted clients.
+- [x] `/plugins times`: how much of each tick every plugin takes and what for, and a line in
+  the log when one of them slows the game down
 - [x] Player events: login, join, quit, chat, commands, movement, sneaking, damage, death,
   respawn, game mode and dimension changes
 - [x] Item events and calls: dropping, picking up, eating, swapping hands; inventories,
@@ -710,8 +718,8 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Item menus players can put items into: backpacks, workbenches of a plugin's own, trade
   and donation boxes, and stashes that keep the items with the world. Tested with scripted
   clients.
-- [ ] Pictures on a Bedrock player's screen, a true book screen on Bedrock (today its pages
-  come in a window)
+- [x] Pictures on a Bedrock player's screen (tested with scripted clients)
+- [ ] A true book screen on Bedrock (today a book's pages come in a window)
 - [x] A SQL database of each plugin's own (SQLite built in, with size and time limits) and
   web requests, only to the hosts the server's owner lists per plugin in flint.toml
 - [x] Web sockets for plugins, to the same hosts: a chat linked with another service (API 0.59)

@@ -518,9 +518,10 @@ impl Sim {
         if let Some(p) = self.players.get(&id) {
             return scores.team_of(&p.snap.name);
         }
-        let uuid = self.mobs.list.get(&id).map(|m| m.uuid).or_else(|| Some(self.entities.get(&id)?.uuid))?;
+        let mob = self.mob_anywhere(id);
+        let uuid = mob.map(|m| m.uuid).or_else(|| Some(self.light_anywhere(id)?.uuid))?;
         scores.team_of(uuid.hyphenated().encode_lower(&mut uuid::Uuid::encode_buffer())).or_else(|| {
-            let m = self.mobs.list.get(&id).filter(|m| m.t.is_a(crate::game::mob::types_gen::base::TAMABLEANIMAL))?;
+            let m = mob.filter(|m| m.t.is_a(crate::game::mob::types_gen::base::TAMABLEANIMAL))?;
             let owner = self.players.all().find(|p| Some(p.snap.uuid) == m.owner)?;
             scores.team_of(&owner.snap.name)
         })

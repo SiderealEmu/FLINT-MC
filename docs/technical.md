@@ -1233,6 +1233,8 @@ what it sends.
   An event no plugin handles costs one bit test. Each runs sandboxed: memory cap, time limit per
   event, no sockets, no files outside its folder and its database. A plugin that crashes is
   disabled and the server carries on. `/plugins` lists them and `/plugins reload` reloads them.
+  A clock runs during each call (`src/plugin/times.rs`): `/plugins times` adds up the last
+  1,200 ticks, and a plugin that waits for another one's answer is not charged for it.
   Which plugins run together, and in which order, is worked out by Flint
   (`src/plugin/fit.rs`) from what each says about itself: the plugins it needs or can use
   with their versions, what it does not go with, what it offers, and whether it wants to be
@@ -1342,6 +1344,7 @@ generation_threads = 0    # terrain threads; 0 = one fewer than the CPU cores
 multi_core_ticking = true # mobs think on several cores when there are many; the world does the same either way
 tick_threads = 0          # threads a tick may use then; 0 = one per CPU core (at most 12)
 online_mode = true        # verify Mojang / Xbox Live accounts and encrypt; false for LAN or a proxy
+cross_save = true         # players may link their Java and Bedrock accounts to have one save (/link)
 enforce_secure_profile = true   # Java players' chat must be signed with their account's key
 compression_level = 4     # 1-9; chunks are precompressed once (a level higher), so this mainly affects other packets
 worker_threads = 0        # 0 = one per CPU core

@@ -7,6 +7,7 @@ use super::*;
 use std::collections::HashMap;
 use std::path::Path;
 use std::time::Duration;
+use crate::plugin::times::Spent;
 
 fn wasm_dir() -> Option<PathBuf> {
     let d = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("plugin-sdk/target/wasm32-wasip2/release");
@@ -2359,6 +2360,15 @@ fn plugins_start_after_what_they_need() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// What `/ask` says, and how many plugins run afterwards.
+fn ask_showcase(rt: &mut Runtime, g: &mut Mock, cmds: &[CommandInfo], question: &str) -> (String, usize) {
+    g.take();
+    let words: Vec<&str> = question.split(' ').collect();
+    assert!(rt.on_command(g, command(cmds, "ask"), CommandSender::Console, &args(&words)));
+    let said: Vec<String> = g.take().iter().map(|l| l.replacen("console ", "", 1)).collect();
+    (said.join(", "), rt.list().iter().filter(|p| p.2).count())
+}
+
 /// One plugin asks another and has the answer at once: by its id or by what it offers. None of
 /// this can hang or stop the one that asks.
 #[test]
@@ -2369,13 +2379,7 @@ fn plugins_answer_each_other() {
     rt.enable_all(&mut g);
     let cmds = rt.take_commands().unwrap();
     let steve = g.get(1).unwrap().uuid;
-    let mut ask = |question: &str| {
-        g.take();
-        let words: Vec<&str> = question.split(' ').collect();
-        assert!(rt.on_command(&mut g, command(&cmds, "ask"), CommandSender::Console, &args(&words)));
-        let said: Vec<String> = g.take().iter().map(|l| l.replacen("console ", "", 1)).collect();
-        (said.join(", "), rt.list().iter().filter(|p| p.2).count())
-    };
+    let mut ask = |question: &str| ask_showcase(&mut rt, &mut g, &cmds, question);
     let all = |said: &str| (said.to_string(), 3);
     assert_eq!(ask(&format!("bank balance {steve}")), all("bank: 100"));
     assert_eq!(ask(&format!("economy take {steve} 30 a hat")), all("economy: 70"));
@@ -2390,6 +2394,13 @@ fn plugins_answer_each_other() {
     // The time an answer takes is not that of the one who asks: these are 750 ms in one call
     // that may take 400.
     assert_eq!(ask("misbehave,misbehave,misbehave slow 250"), all("misbehave: at last, misbehave: at last, misbehave: at last"));
+    // The clocks see it the same way.
+    let (loads, ticks) = rt.loads();
+    let load = |id: &str| Spent::sum(&loads.iter().find(|l| l.id == id).unwrap().game);
+    assert_eq!((ticks, load("showcase").calls, load("bank").calls), (0, 10, 6));
+    assert!(load("misbehave").time >= Duration::from_millis(750) && load("misbehave").longest < Duration::from_millis(700), "{:?}", load("misbehave"));
+    assert!(load("showcase").time < Duration::from_millis(400), "{:?}", load("showcase"));
+    let mut ask = |question: &str| ask_showcase(&mut rt, &mut g, &cmds, question);
     // One that breaks stops alone.
     assert_eq!(ask("misbehave crash"), ("§cmisbehave stopped over it".to_string(), 2));
     assert_eq!(ask("misbehave slow 1"), ("misbehave has no answer to that".to_string(), 2));
@@ -2517,6 +2528,12 @@ fn jobs_are_done_beside_the_game() {
     assert!(rt.has_timers());
     assert_eq!(wait_for(&mut rt, &mut g, 2), ["broadcast 1 sum: half way", "broadcast 1 sum is done: Ok(\"5050\")"]);
     assert!(!rt.has_timers());
+    // What it did beside the game is counted apart from what it did in it.
+    let (loads, _) = rt.loads();
+    let l = loads.iter().find(|l| l.id == "misbehave").unwrap();
+    let names = |all: &[(For, Spent)]| all.iter().map(|(w, s)| format!("{} {}", w.name(), s.calls)).collect::<BTreeSet<_>>();
+    assert_eq!(names(&l.game), ["on_command 1", "on_job_done 1", "on_job_progress 1"].map(String::from).into());
+    assert_eq!(names(&l.away), ["run_job 1".to_string()].into());
     // It cannot do what only the plugin can, but has the plugin's folder.
     work(&mut rt, &mut g, "reach");
     assert_eq!(wait_for(&mut rt, &mut g, 1), ["broadcast 2 reach is done: Ok(\"0 of 4 allowed, 0 players\")"]);
