@@ -12,6 +12,8 @@ const BACKLOG_FOR: Duration = Duration::from_millis(100);
 /// The bounds of that in bytes, and what it is before the speed is known.
 const BACKLOG: std::ops::RangeInclusive<usize> = 32 * 1024..=512 * 1024;
 const FIRST_BACKLOG: usize = 128 * 1024;
+/// RakNet's window grows by what is confirmed while it is full, so it is kept full.
+const RAKNET_BACKLOG: usize = 256 * 1024;
 /// How often the client is asked to answer a latency probe, and how long an answer may take.
 const PROBE_EVERY: Duration = Duration::from_secs(5);
 /// The same while chunks are on their way, whose pace goes by the answers.
@@ -27,6 +29,8 @@ pub(super) struct Tune {
     /// How much may wait in the transport, and how much did when chunks were last held
     /// back and when: how fast that drains says what the connection carries.
     room: usize,
+    /// `room` goes by what the connection carries.
+    measured: bool,
     held: Option<(Instant, usize)>,
     /// Since when chunks have been waiting on the transport without a break, and how many
     /// went out since.
@@ -55,9 +59,10 @@ impl Tune {
         self.tuner.profile().entity_every <= 1 && self.throttle.is_empty()
     }
 
-    pub fn new(cfg: &Config, peer: std::net::IpAddr) -> Self {
+    pub fn new(cfg: &Config, peer: std::net::IpAddr, raknet: bool) -> Self {
+        let room = if raknet { RAKNET_BACKLOG } else { FIRST_BACKLOG };
         let tuner = Tuner::new(crate::net::tune::Limits::of(cfg), crate::net::tune::Device::unknown(), crate::net::tune::is_local(peer));
-        Self { tuner, throttle: Throttle::default(), blocked: false, room: FIRST_BACKLOG, held: None, saturated: None, sent: 0, probe: None, next_probe: Instant::now() + PROBE_EVERY, unanswered: 0, logged: false, resumed: false }
+        Self { tuner, throttle: Throttle::default(), blocked: false, room, measured: !raknet, held: None, saturated: None, sent: 0, probe: None, next_probe: Instant::now() + PROBE_EVERY, unanswered: 0, logged: false, resumed: false }
     }
 }
 
@@ -169,7 +174,7 @@ impl Conn {
         let left = if self.tune.blocked { self.backlog() } else { 0 };
         if self.tune.blocked && left < self.tune.tuner.chunk_bytes(self.tune.room) / 2 {
             self.tune.blocked = false;
-            if let Some((since, had)) = self.tune.held.take() {
+            if let Some((since, had)) = self.tune.held.take().filter(|_| self.tune.measured) {
                 self.tune.room = backlog_room(had.saturating_sub(left), now.duration_since(since));
             }
             self.send_missing();
