@@ -106,7 +106,7 @@ what it sends.
   how_long_light_takes -- --ignored --nocapture`).
   Light spreads section by section (`src/world/flood.rs`): it looks at a neighbour's level before
   its block, and writes to a chunk only where the light there ends up different.
-- Machines at rest cost next to nothing. A hopper that can do nothing remembers the few blocks and
+- **Machines at rest cost next to nothing.** A hopper that can do nothing remembers the few blocks and
   containers it saw, and looks again only when one of them has changed. Redstone asks for the same
   blocks again and again, so the game keeps the ones it has just read and asks the world only
   which have changed since (`src/world/recent.rs`): one plain read, no lock. A line of dust that
