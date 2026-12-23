@@ -187,6 +187,26 @@ export default plugin({
   give the same numbers for the same seed as those of the Rust SDK.
 - JavaScript takes several times as long as Rust for this (about 15 ms for a chunk of hills like these). Fill columns and boxes rather than single blocks.
 
+## Many blocks at once
+
+An `Area` is a box of blocks with what is in its chests: read one, change it, and put it down there or elsewhere. It is
+many times as fast as block after block ([what to know](../README.md#many-blocks-at-once)).
+
+```js
+import { Area } from 'flint-plugin'
+
+const before = Area.read(corner, otherCorner)            // up to 1,048,576 blocks
+const after = before.copy()
+after.replace('oak_planks', 'birch_planks')
+after.set(0, 0, 0, 'lantern')                            // counted from its lowest corner
+after.place(corner)                                      // how many blocks changed
+before.place(corner)                                     // as if nothing had been
+before.place(elsewhere, { turn: 'right' })
+```
+
+`fillWith` goes through every block with a function, which takes JavaScript 30 to 50 ms for 100,000 of them; `fill`,
+`replace` and `place` are nearly as fast as Rust's.
+
 ## Commands
 
 Each has its name, a `run` and, if you like, `description`, `usage`, `aliases`, `opLevel`, `permission`
@@ -248,6 +268,6 @@ Packages from npm work as long as they need neither Node.js nor a browser.
 JavaScript is interpreted here, so it is a good deal slower than Rust. On the machine this was
 written on, a call such as `server.getBlock` takes about 10 microseconds and a loop of a million
 steps some 80 milliseconds. That is plenty for commands, menus, shops, claims and most games. For work on
-every block of a chunk, use the calls that do many at once (`server.fillBlocks`, `server.readChunk`), or Rust.
+every block of a chunk, use the calls that do many at once (`Area`, `server.fillBlocks`, `server.readChunk`), or Rust.
 
 A plugin in JavaScript cannot read and write files in its folder: use `storage` or the database.

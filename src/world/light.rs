@@ -152,15 +152,24 @@ pub struct Queues {
     columns: Vec<(i32, i32, i32, i32)>,
 }
 
+/// Whether no block light is near, between two heights.
+fn dark<V: LightView + ?Sized>(v: &V, lys: &Range<i32>) -> bool {
+    let all = v.lys();
+    let layers = lys.start.max(all.start) >> 4..(lys.end.min(all.end) + 15) >> 4;
+    (0..9).filter_map(|slot| v.chunk(slot)).all(|c| layers.clone().all(|li| levels_of(c, false, li as usize).uniform() == Some(0)))
+}
+
 /// Update light after the blocks at `cells` (x, `ly`, z) changed, all of them in one go. They
 /// come column by column. Blocks elsewhere may have changed too without having been lit yet:
 /// they are when their turn comes.
 pub fn blocks_changed<V: LightView + ?Sized>(v: &mut V, cells: &[(i32, i32, i32)], q: &mut Queues) {
     let (Some(low), Some(high)) = (cells.iter().map(|c| c.1).min(), cells.iter().map(|c| c.1).max()) else { return };
-    // Block light. (It goes no further than 15 blocks.)
-    let mut f = Flood::new(&*v, false, low - 16..high + 17, std::mem::take(&mut q.flood));
     let around = |f: &mut Flood<'_, V>, (x, y, z): (i32, i32, i32)| {
         let Some(at) = f.at(x, y, z) else { return };
+        // (No light goes into stone, so what is around it need not try. Whole walls are of it.)
+        if f.takes_all(at) && f.level(at) == 0 {
+            return;
+        }
         f.spread_from(at);
         for d in DIRS {
             if let Some(n) = f.neighbour(at, d) {
@@ -168,23 +177,29 @@ pub fn blocks_changed<V: LightView + ?Sized>(v: &mut V, cells: &[(i32, i32, i32)
             }
         }
     };
-    for &(x, y, z) in cells {
-        if let Some(at) = f.at(x, y, z) {
-            f.put_out(at);
-        }
-    }
-    f.follow();
-    for &(x, y, z) in cells {
-        if let Some(at) = f.at(x, y, z) {
-            let e = emission(f.state(at));
-            if e > f.level(at) {
-                f.set(at, e);
+    // Block light. (It goes no further than 15 blocks, and where it was dark before a change it
+    // still is, unless something shines there now.)
+    let lys = low - 16..high + 17;
+    if cells.iter().any(|&(x, y, z)| v.block(x, y, z).is_some_and(|s| emission(s) > 0)) || !dark(v, &lys) {
+        let mut f = Flood::new(&*v, false, lys, std::mem::take(&mut q.flood));
+        for &(x, y, z) in cells {
+            if let Some(at) = f.at(x, y, z) {
+                f.put_out(at);
             }
         }
-        around(&mut f, (x, y, z));
+        f.follow();
+        for &(x, y, z) in cells {
+            if let Some(at) = f.at(x, y, z) {
+                let e = emission(f.state(at));
+                if e > f.level(at) {
+                    f.set(at, e);
+                }
+            }
+            around(&mut f, (x, y, z));
+        }
+        f.go();
+        q.flood = f.changed().write(v, false);
     }
-    f.go();
-    q.flood = f.changed().write(v, false);
     if !v.has_sky() {
         return;
     }
@@ -239,12 +254,15 @@ pub fn blocks_changed<V: LightView + ?Sized>(v: &mut V, cells: &[(i32, i32, i32)
         if (column.0, column.1) != (x, z) {
             column = *of.next().expect("each has a column");
         }
-        if y >= column.3
-            && let Some(at) = f.at(x, y, z)
+        if y < column.3 {
+            around(&mut f, (x, y, z));
+        } else if let Some(at) = f.at(x, y, z)
+            && f.level(at) < 15
         {
+            // (Under the open sky nothing around makes it any brighter.)
             f.set(at, 15);
+            f.spread_from(at);
         }
-        around(&mut f, (x, y, z));
     }
     f.go();
     q.flood = f.changed().write(v, true);

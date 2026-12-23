@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.81.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.83.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [JavaScript and TypeScript](js/README.md), and example
 plugins.
 
@@ -301,6 +301,7 @@ of these again".
 | `on_timer` | a task from `server::schedule` is due | |
 | `on_job_done`, `on_job_progress` | a job the plugin started on another core is over, or says how far it is (see [work on other cores](#work-on-other-cores)) | |
 | `on_message` | another plugin published a message | |
+| `on_mod_message` | a mod in a Java player's game said something on a channel the plugin opened (see [mods in players' games](#mods-in-players-games)) | |
 | `on_ask` | another plugin asks this one something and waits for the answer (see [asking another plugin](#asking-another-plugin)) | `Reply` is the answer |
 | `on_http_response`, `on_socket` | an answer to a web request, or news from a web socket (see [web requests](#web-requests)) | |
 | `on_offer_taken` | a player took an offer of the trade screen the plugin opened (see [trade screens](#trade-screens)) | |
@@ -503,7 +504,8 @@ own](#worlds-of-your-own)), and calls work in any of them.
   `block_hardness` and `get_block_info` (hardness, tool, light and more of any block or
   state), `block_boxes` (the boxes it is made of: what one bumps into, or what one aims at),
   `break_block_as` (see [below](#breaking-blocks-for-a-player)), `show_cracks`, `clicked` (the side of a block being clicked). Many blocks at once:
-  `read_chunk`, `changed_chunks`, `saved_chunks`, see "Whole chunks" below.
+  `read_blocks` and `set_blocks` (see [below](#many-blocks-at-once)), `read_chunk`,
+  `changed_chunks`, `saved_chunks` (see [whole chunks](#whole-chunks)).
 - **Tags:** `has_tag(TagKind::Block, &block, "minecraft:logs")` and `tag_members`, for
   blocks, items, entity types, fluids, biomes and damage types, with what the server's data
   packs changed.
@@ -3692,6 +3694,45 @@ server::give_item(p.id, &item)?;
 - Checked with the code of the Java client that lays out text and boss bars, and with
   scripted clients; pictures on the screen have not been seen in a real game yet.
 
+### Many blocks at once
+
+A `BlockArea` is a box of blocks with what is in its chests. Read one from the world, change it,
+and put it down there or anywhere else:
+
+```rust
+let before = BlockArea::read(corner, other_corner)?;     // up to 1,048,576 blocks
+let mut after = before.clone();
+after.replace("oak_planks", "birch_planks");             // whatever way they lie
+after.set(0, 0, 0, "lantern");                           // counted from its lowest corner
+after.place(corner)?;                                    // says how many blocks changed
+before.place(corner)?;                                   // as if nothing had been
+
+let mut wall = BlockArea::new(30, 6, 1);                 // nothing in it yet
+let [stone, moss] = ["stone_bricks", "mossy_stone_bricks"].map(|b| wall.kind(b));
+wall.fill_with(|x, y, _, _| if (x * 7 + y * 5) % 11 == 0 { moss } else { stone });
+wall.place_as(at, AreaPlacing::turned(TemplateTurn::Right))?;
+```
+
+- This is the way to change thousands of blocks: an arena that is as it was before each round, a
+  world editor, a house that grows. Only what is different is changed, and where much of a chunk is,
+  players are sent the chunk again rather than its blocks. Where `fill_blocks` takes 1.5 to 4.7
+  millionths of a second for a block, this takes 0.02 to 0.25, the light included (longest where the
+  open sky is covered or comes back).
+- Nobody hears of it: water stays where it was put, sand hangs, a torch without its wall stays, until
+  something else touches them, and `on_block_change` is not called. `with_updates()` has the blocks and
+  those around them react as after `set_block`; it takes as long as that, too.
+- A block without a name (`""`) leaves what is there: a new area is full of those. To paste
+  something without its air, clear that name: `area.palette.iter_mut().filter(|b| *b ==
+  "minecraft:air").for_each(|b| b.clear())`.
+- `at` is where the corner with the smallest x, y and z goes, however it is turned; `size_turned`
+  says how far it goes then. `server::turned_block` turns a single block.
+- The chunks have to be loaded ([how](#chunks-that-stay-loaded)). A tick has 50 thousandths of a
+  second for everything, so change some 50,000 to 100,000 blocks in one and go on in the next
+  (`schedule`); a million at once is a jolt everybody feels. Mobs, items
+  and frames are not blocks: a [template](#templates-trees-and-structures) can have them.
+
+The example [`mason`](examples/mason/src/lib.rs) is a small world editor made of this.
+
 ### Whole chunks
 
 Asking for blocks one by one is slow when it is thousands of them. `read_chunk` hands
@@ -3715,6 +3756,13 @@ self.seen = news.upto;
 - `changed_chunks` lists the chunks that were made or had a block changed since the last
   call, whatever changed them. The count begins again when the server starts: do not store
   it, begin with 0 in `enable`.
+
+**Land nobody has seen yet** can be looked at too, for a map of it or for a mod that draws it:
+`server::look_from_afar(&chunks)`, in a [job](#work-on-other-cores), gives up to 64 chunks as they look
+from far away. What is loaded or saved is as it is. Of the rest Flint makes the surface alone from the
+seed, with trees, structures and what plugins and data packs do to the land, much faster than real chunks,
+and saves none of it. Chunks side by side are quicker than scattered ones. So far only an overworld with
+generated land has such a surface; elsewhere it is an error.
 
 ### Work on other cores
 
@@ -3755,8 +3803,8 @@ fn on_job_done(&mut self, job: u32, name: String, end: Result<Vec<u8>, String>) 
   Nothing the plugin keeps in memory is there, neither its fields nor a `static`: `input` says all
   the job needs to know. Input and result are bytes, up to 64 MiB each; text, JSON or numbers,
   as the plugin likes.
-- **What a job can do:** read whole chunks (`read_chunk`, `saved_regions`, `saved_chunks`,
-  `changed_chunks`), ask what there is (`items`, `recipes_for`, `would_make`, `loot_of`, `tag_members`,
+- **What a job can do:** read whole chunks (`read_chunk`, `look_from_afar`, `saved_regions`,
+  `saved_chunks`, `changed_chunks`), ask what there is (`items`, `recipes_for`, `would_make`, `loot_of`, `tag_members`,
   `name_of`, `dimensions`...), use the plugin's folder and its database, change pages of its web
   site, write to the log. A long query is no trouble there. A job that writes a lot into the database
   does so in short transactions, since the plugin has to wait for them.
@@ -3774,6 +3822,38 @@ fn on_job_done(&mut self, job: u32, name: String, end: Result<Vec<u8>, String>) 
   with it, at a reload too.
 - The example `survey` counts every block of the land around a player with them. Tested with
   scripted clients of both editions.
+
+### Mods in players' games
+
+A Java player may have mods in their game, and some of those talk with servers: maps, voice, far
+land. They do it with the game's custom payload packets, on a channel that has a name. A plugin can be
+the other end:
+
+```rust
+fn enable() -> Result<Self, String> {
+    server::open_mod_channel("example:hello")?;
+    Ok(Self)
+}
+
+fn on_mod_message(&mut self, player: Player, channel: String, data: Vec<u8>) -> Outcome {
+    info!("{}'s game says {} bytes on {channel}", player.name, data.len());
+    if let Err(why) = player.send_to_mod(&channel, b"hello yourself") {
+        warn!("{why}");
+    }
+    Outcome::Allow
+}
+```
+
+- What the bytes mean is up to the mod. They come from a player's machine, so check them like
+  anything from outside.
+- `player.has_mod("example:hello")` says whether the game told the server that a mod listens there. Not
+  every mod says so, and in the first moments after joining none has. Sending to a game without the
+  mod does no harm.
+- One message holds up to 1 MiB from the server, and what the game allows from the player (32 KiB).
+- Up to 32 channels for each plugin; those of `minecraft` and `flint` are the server's. A plugin hears
+  only of the channels it opened, and they close when it stops.
+- Bedrock players have no mods: nothing comes from them, and sending is an error. Nobody needs a mod to
+  play, so give the others another way to the same thing where there is one.
 
 ### A database
 
@@ -4038,8 +4118,12 @@ The [`examples/`](examples) folder shows all of this.
   hotbar would make.
 - [`realms`](examples/realms/src/lib.rs) makes worlds chunk by chunk: a maze of hedges without an end, and
   islands in the sky that the game puts grass, trees and ores on.
+- [`mason`](examples/mason/src/lib.rs) is a small world editor: mark a box with an axe, then `/mason set`,
+  `replace`, `walls`, `copy`, `paste right` and `undo`.
 - [`survey`](examples/survey/src/lib.rs) counts what the ground around you is made of, thousands of
   chunks if you like, on other cores while the game goes on.
+- [`outlook`](examples/outlook/src/lib.rs) shows land from far away, before anyone was there: to a mod in
+  the player's game, or in the chat.
 - [`bridge`](examples/bridge/src/lib.rs) links the chat with another service through a web
   socket, and opens the line again when it breaks off.
 - [`flood`](examples/flood/src/lib.rs) raises the sea of new land to y 100: the smallest

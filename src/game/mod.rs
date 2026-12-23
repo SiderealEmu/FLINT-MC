@@ -450,6 +450,8 @@ pub enum Event {
     BlockChanged { x: i32, y: i32, z: i32, state: u16, layer: bool },
     /// Two or more blocks of one chunk section that changed together.
     BlocksChanged(SectionChange),
+    /// So much has changed in these chunks that whoever has them is sent them again, whole.
+    ChunksAgain(Arc<[crate::world::ChunkPos]>),
     /// Blocks this player is shown in place of the real ones from now on, whatever becomes of
     /// those (None: no longer; the real one follows). In the dimension they are in.
     Mirages(Arc<[([i32; 3], Option<u16>)]>),

@@ -836,6 +836,15 @@ pub trait Host {
     fn fill_blocks(&mut self, from: BlockPos, to: BlockPos, block: &str) -> Result<u32, String> {
         Err("not supported".into())
     }
+    fn read_blocks(&mut self, from: BlockPos, to: BlockPos) -> Result<BlockArea, String> {
+        Err("not supported".into())
+    }
+    fn set_blocks(&mut self, at: BlockPos, area: &BlockArea, how: AreaPlacing) -> Result<u32, String> {
+        Err("not supported".into())
+    }
+    fn turned_block(&self, block: &str, turn: TemplateTurn, mirror: TemplateMirror) -> Result<String, String> {
+        Err("not supported".into())
+    }
     fn set_block_property(&mut self, pos: BlockPos, name: &str, value: &str) -> Result<(), String> {
         Err("not supported".into())
     }
