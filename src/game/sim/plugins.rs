@@ -3888,6 +3888,11 @@ impl pl::Host for Sim {
         if !self.players.contains_key(&id) {
             return Err("that player is not online".into());
         }
+        // A Bedrock game shows no form while a chest or menu is open: it says it is busy
+        // until that closes. Java shows the form over it.
+        if self.players.get(&id).is_some_and(|p| p.snap.edition == crate::game::Edition::Bedrock) {
+            self.close_screen(id, true);
+        }
         // One form at a time: the one before is closed, and answered so.
         self.plugin_form_close(id, None);
         self.plugins.screens.next += 1;
