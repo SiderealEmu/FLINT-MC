@@ -1,4 +1,19 @@
-//! Which volume slider a sound belongs to on Java clients.
+//! Sounds in Java packets: how they are named, and which volume slider each belongs to.
+
+use crate::net::buf::Put;
+
+/// The sound event `java` (without `minecraft:`) as vanilla writes it: its registry id, two
+/// bytes where the name takes forty. Only a sound the registry does not have goes by name.
+pub(super) fn put_sound(b: &mut Vec<u8>, java: &str) {
+    match crate::game::sound_id(java) {
+        Some(id) => b.var(id + 1),
+        None => {
+            b.var(0); // a direct sound event: identifier, no fixed range
+            b.str(&format!("minecraft:{java}"));
+            b.bool(false);
+        }
+    }
+}
 
 const RECORDS: i32 = 2;
 const BLOCKS: i32 = 4;
@@ -38,5 +53,25 @@ pub(super) fn sound_source(name: &str) -> i32 {
         ("item", "crossbow" | "trident") if rest.contains(".hit") || rest.ends_with("return") => NEUTRAL,
         ("item", _) => PLAYERS,
         _ => BLOCKS,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sounds_go_by_registry_id_as_in_vanilla() {
+        let sent = |name: &str| {
+            let mut b = Vec::new();
+            put_sound(&mut b, name);
+            b
+        };
+        // As vanilla 26.4.1 numbers them (its `--reports` registries.json).
+        let harp = crate::game::sound_id("block.note_block.harp").unwrap();
+        assert_eq!(harp, 791);
+        assert_eq!(sent("block.note_block.harp"), [0x98, 0x06]);
+        // A name only a plugin's pack knows keeps going as text.
+        assert_eq!(sent("a.b"), b"\x00\x0dminecraft:a.b\x00");
     }
 }

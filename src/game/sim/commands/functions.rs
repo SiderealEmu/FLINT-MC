@@ -463,7 +463,7 @@ fn parse_function(id: &str, text: &str, tree: &Tree, ctx: &ParseCtx) -> Result<F
                 entries.push(Entry::Macro { segs, vars });
             }
             _ => {
-                let stages = dispatch::parse(tree, &line, ctx).map_err(|e| format!("Whilst parsing command on line {number}: {}", e.msg.to_plain()))?;
+                let stages = dispatch::parse(tree, &line, ctx).map_err(|e| format!("Whilst parsing command on line {number}: {}", e.message()))?;
                 entries.push(Entry::Cmd(Line { text: line.as_str().into(), stages }));
             }
         }
@@ -733,7 +733,7 @@ impl Sim {
                     }
                     match dispatch::parse(tree, &line, &ctx) {
                         Ok(s) => out.push(Line { text: line.as_str().into(), stages: s }),
-                        Err(err) => return Err(Text::tr("commands.function.error.parse", vec![t(&f.id), t(&line), t(err.msg.to_plain())])),
+                        Err(err) => return Err(Text::tr("commands.function.error.parse", vec![t(&f.id), t(&line), t(err.message())])),
                     }
                 }
             }
@@ -1031,6 +1031,7 @@ impl Sim {
             let recipes = p.book.known.iter().map(|&r| (r, p.book.highlight.contains(&r))).collect();
             p.send(crate::game::Event::RecipeBook { settings: p.book.settings, recipes });
         }
+        self.resend_command_lists();
     }
 
     pub(super) fn cmd_reload(&mut self, _a: &Args, src: &Source) -> CResult<i32> {

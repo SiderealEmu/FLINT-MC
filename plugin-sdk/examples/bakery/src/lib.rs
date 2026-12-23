@@ -4,21 +4,29 @@
 //! that offers `economy` (the bank example does) and says so in `info`. Flint starts that one
 //! first, and without one the bakery stays out and the server's owner is told why.
 //!
-//! The two talk in messages. The bakery publishes `economy/take` with
-//! `<order> <player's uuid> <coins> <what for>`; the bank answers `economy/taken` with
-//! `<order> ok` or `<order> no <why>`.
+//! It asks whoever that is (`server::ask`) to take the coins, and has the answer at once.
 
 use flint_plugin::color;
 use flint_plugin::prelude::*;
-use std::collections::HashMap;
 
 /// Coins for a loaf.
 const PRICE: u32 = 3;
 
-struct Bakery {
-    /// Orders waiting for the bank: whose, and how many loaves.
-    orders: HashMap<u32, (i32, u32)>,
-    next: u32,
+struct Bakery;
+
+/// A question to the economy, whichever plugin that is.
+fn economy(question: &str, details: &str) -> Result<String, String> {
+    server::ask("economy", question, details)?.ok_or_else(|| "There is no bank to pay with".into())
+}
+
+fn buy(p: &Player, loaves: u32) -> Result<String, String> {
+    let price = economy("show", &(loaves * PRICE).to_string())?;
+    let left = economy("take", &format!("{} {} {loaves} bread", p.uuid, loaves * PRICE))?;
+    if let Err(e) = p.give_stack(&ItemStack::new("minecraft:bread", loaves as u8)) {
+        economy("give", &format!("{} {}", p.uuid, loaves * PRICE))?;
+        return Err(format!("No bread today: {e}"));
+    }
+    Ok(format!("{loaves} bread for {price}, {left} are left. Enjoy!"))
 }
 
 impl Plugin for Bakery {
@@ -28,7 +36,7 @@ impl Plugin for Bakery {
 
     fn enable() -> Result<Self, String> {
         Command::new("bread").description("Buy bread").usage("/bread [loaves]").register()?;
-        Ok(Bakery { orders: HashMap::new(), next: 1 })
+        Ok(Bakery)
     }
 
     fn on_command(&mut self, sender: CommandSender, _command: String, args: Vec<String>) -> Outcome {
@@ -38,29 +46,9 @@ impl Plugin for Bakery {
         };
         let loaves = args.first().map_or(Some(1), |n| n.parse().ok().filter(|n| (1..=64).contains(n)));
         let Some(loaves) = loaves else { return Outcome::Cancel };
-        let order = self.next;
-        self.next += 1;
-        self.orders.insert(order, (p.id, loaves));
-        server::publish("economy/take", &format!("{order} {} {} {loaves} bread", p.uuid, loaves * PRICE));
-        Outcome::Allow
-    }
-
-    fn on_message(&mut self, _from: String, topic: String, payload: String) -> Outcome {
-        if topic != "economy/taken" {
-            return Outcome::Allow;
-        }
-        let (order, answer) = payload.split_once(' ').unwrap_or((&payload, ""));
-        let Some((player, loaves)) = order.parse().ok().and_then(|n: u32| self.orders.remove(&n)) else { return Outcome::Allow };
-        let Some(p) = server::get_player(player) else { return Outcome::Allow };
-        match answer.strip_prefix("no ") {
-            Some(why) => p.send_message(&format!("{}{why}", color::RED)),
-            None => {
-                let given = p.give_stack(&ItemStack::new("minecraft:bread", loaves as u8));
-                match given {
-                    Ok(()) => p.send_message(&format!("{}{loaves} bread for {} coins. Enjoy!", color::GREEN, loaves * PRICE)),
-                    Err(e) => flint_plugin::warn!("cannot hand out bread: {e}"),
-                }
-            }
+        match buy(p, loaves) {
+            Ok(done) => server::reply(&format!("{}{done}", color::GREEN)),
+            Err(why) => server::reply(&format!("{}{why}", color::RED)),
         }
         Outcome::Allow
     }

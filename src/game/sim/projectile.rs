@@ -2070,7 +2070,7 @@ impl Sim {
     /// wall right before its thrower, or they would never see its bits.
     fn show_at_once(&mut self, m: &Mob) {
         for w in self.watchers() {
-            if !w.java || !w.sees(m.t.tracking as i32, m.old_pos) {
+            if !w.java || !w.sees(m.t.tracking as i32, m.old_pos) || m.seen_by.as_ref().is_some_and(|by| !by.contains(&w.uuid)) {
                 continue;
             }
             let seen = self.mobs.seen.entry(w.id).or_default();

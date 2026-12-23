@@ -13,13 +13,16 @@ name: CI
 #   waiting run is kept;
 # - When every job of a push to main has passed, its servers replace the development build on
 #   the Releases page.
-# - Changes that only touch docs skip CI.
+# - Changes that only touch docs or the branch cleanup skip CI.
 on:
   push:
     paths-ignore:
       - '**.md'
       - 'docs/**'
       - 'LICENSE*'
+      - '.github/workflows/branches.yml'
+      - '.github/scripts/clean_branches.sh'
+      - '.github/finished-branches.txt'
   workflow_dispatch:
 
 concurrency:
@@ -76,7 +79,7 @@ jobs:
             echo "::error::plugin-sdk/older has another version of the plugin API than main under the same number. Give your change the next number (plugin-sdk/README.md, 'Versions of the API')."
             exit 1
           }
-      # The plugin runtime's tests run these example plugins (hello, showcase, warden, gems, menus, bank, atlas, staff, flood, herald, arena, misbehave).
+      # The plugin runtime's tests run these example plugins (hello, showcase, warden, gems, menus, bank, atlas, staff, flood, herald, arena, bridge, misbehave).
       - name: Build example plugins
         run: cargo build --release --locked --target wasm32-wasip2 --workspace
         working-directory: plugin-sdk

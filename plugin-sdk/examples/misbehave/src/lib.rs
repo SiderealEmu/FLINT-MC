@@ -10,6 +10,9 @@
 //!   connection, and replies with what it got.
 //! - `/files`: writes a file in its data folder and reads it back.
 //! - `/badcmd`: tries to register commands with invalid names.
+//!
+//! Asked `back` by another plugin, it asks that one something in turn; asked `slow <ms>`, it takes
+//! that long for its answer, `spin` never ends, and `crash` panics.
 
 use flint_plugin::prelude::*;
 use std::io::Read;
@@ -73,6 +76,22 @@ impl Plugin for Misbehave {
             _ => return Outcome::Cancel,
         }
         Outcome::Allow
+    }
+
+    fn on_ask(&mut self, from: String, question: String, details: String) -> Reply {
+        match question.as_str() {
+            "back" => Reply::Answer(format!("{:?}", server::ask(&from, "joins", ""))),
+            "slow" => {
+                let (began, ms) = (std::time::Instant::now(), details.parse().unwrap_or(0));
+                while began.elapsed().as_millis() < ms {}
+                Reply::Answer("at last".into())
+            }
+            "spin" => loop {
+                std::hint::black_box(&from);
+            },
+            "crash" => panic!("on purpose"),
+            _ => Reply::Pass,
+        }
     }
 }
 

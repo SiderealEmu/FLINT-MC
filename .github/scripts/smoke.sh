@@ -7,7 +7,8 @@ cd smoke
 # Test bots are not Mojang accounts, so the smoke test runs in offline mode.
 printf 'online_mode = false\n' > flint.toml
 ../target/release/$1 flint.toml > flint.log 2>&1 &
-for i in $(seq 1 50); do grep -q "Flint ready" flint.log && break; sleep 0.2; done
+# (A first start reads files from Mojang, which takes 7 seconds and more on the Macs.)
+for i in $(seq 1 600); do grep -q "Flint ready" flint.log || ! kill -0 $! 2>/dev/null && break; sleep 0.2; done
 cat flint.log
 # New worlds generate vanilla terrain around spawn before players get their
 # position; a CI runner with one generator thread can need several seconds.

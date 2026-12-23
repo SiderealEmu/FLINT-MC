@@ -217,7 +217,7 @@ fn structures_have_mobs_of_their_own() {
     let world = t.world.clone();
     let at = |c: Category, p: [i32; 3]| {
         let region = Region::new(&world);
-        t.mobs_in_structure(&region, c, p).map(|l| l.entries.iter().map(|e| (e.ty, e.weight)).collect::<Vec<_>>())
+        super::mobs::spawner::mobs_in_structure(&t.world, &region, c, p).map(|l| l.entries.iter().map(|e| (e.ty, e.weight)).collect::<Vec<_>>())
     };
     let fortress = Some(vec![(ty::BLAZE, 10), (ty::ZOMBIFIED_PIGLIN, 5), (ty::WITHER_SKELETON, 8), (ty::SKELETON, 2), (ty::MAGMA_CUBE, 3)]);
     assert_eq!(at(Category::Monster, [2, -60, 2]), fortress);

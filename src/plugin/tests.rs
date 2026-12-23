@@ -9,7 +9,7 @@ use std::time::Duration;
 
 fn wasm_dir() -> Option<PathBuf> {
     let d = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("plugin-sdk/target/wasm32-wasip2/release");
-    if ["hello", "showcase", "misbehave", "warden", "gems", "menus", "bank", "atlas", "staff", "flood", "herald", "arena"].iter().all(|n| d.join(format!("{n}.wasm")).is_file()) {
+    if ["hello", "showcase", "misbehave", "warden", "gems", "menus", "bank", "atlas", "staff", "flood", "herald", "arena", "bridge", "hunt"].iter().all(|n| d.join(format!("{n}.wasm")).is_file()) {
         return Some(d);
     }
     let how = "build the example plugins: cd plugin-sdk && cargo build --release --target wasm32-wasip2 --workspace";
@@ -146,6 +146,8 @@ struct Mock {
     clicked: Option<BlockClick>,
     /// What blocks hold, by where they are.
     held: HashMap<(i32, i32, i32), Vec<Option<ItemStack>>>,
+    /// Who gets the credit when someone dies.
+    killer: Option<i32>,
     /// The number of a data pack's dimension, `mypack:moon`, if the world has it.
     moon: Option<u32>,
     /// The worlds plugins made.
@@ -219,11 +221,36 @@ impl Host for Mock {
     fn find_player(&self, name: &str) -> Option<Player> {
         self.players.iter().find(|p| p.name.eq_ignore_ascii_case(name)).cloned()
     }
+    fn known_player(&self, who: &str) -> Option<KnownPlayer> {
+        let known = |uuid: &str, name: &str, online| KnownPlayer { uuid: uuid.into(), name: name.into(), online };
+        match who.eq_ignore_ascii_case("Gone") {
+            true => Some(known("gone", "Gone", None)),
+            false => self.find_player(who).map(|p| known(&p.uuid, &p.name, Some(p.id))),
+        }
+    }
+    fn away_player(&mut self, uuid: &str) -> Option<AwayPlayer> {
+        let location = Location { x: -7.4, ..self.players[0].location };
+        (uuid == "gone").then(|| AwayPlayer { uuid: uuid.into(), name: "Gone".into(), location, game_mode: GameMode::Survival, health: 20.0, food: 20, level: 9, last_seen: 86_400 })
+    }
+    fn open_away_items(&mut self, viewer: i32, uuid: &str, items: PlayerItems, can_change: bool) -> Result<(), String> {
+        self.log.push(format!("peek {viewer} {uuid} {items:?} {can_change}"));
+        Ok(())
+    }
+    fn move_away_player(&mut self, uuid: &str, to: Location) -> Result<(), String> {
+        self.log.push(format!("{uuid} comes back at {} {} {}", to.x, to.y, to.z));
+        Ok(())
+    }
     fn has_permission(&self, id: i32, node: &str) -> bool {
         match self.perms.iter().find(|(p, n, _)| *p == id && n == node) {
             Some(&(_, _, allowed)) => allowed,
             None => self.get(id).is_some_and(|p| p.op_level >= 2),
         }
+    }
+    fn killer(&mut self, _id: i32) -> Option<i32> {
+        self.killer
+    }
+    fn entity(&mut self, id: i32) -> Option<Entity> {
+        self.get(id).map(|p| entity(id, "minecraft:player", Some(&p.name)))
     }
     fn broadcast(&mut self, msg: &str) {
         self.log.push(format!("broadcast {msg}"));
@@ -702,7 +729,7 @@ fn plugins_handle_events_and_commands() {
     let cmds = rt.take_commands().expect("commands");
     let mut names: Vec<&str> = cmds.iter().filter(|c| c.shown).map(|c| c.name.as_str()).collect();
     names.sort();
-    assert_eq!(names, ["hello", "kit", "later", "setblock-here", "showcase:hello", "spawn", "where", "whereami"]);
+    assert_eq!(names, ["ask", "hello", "kit", "later", "setblock-here", "showcase:hello", "spawn", "where", "whereami"]);
     assert_eq!(command(&cmds, "hello").plugin, 0);
     assert_eq!((command(&cmds, "hello:hello").plugin, command(&cmds, "showcase:hello").plugin, command(&cmds, "showcase:whereami").plugin), (0, 1, 1));
     assert_eq!(rt.notes(), ["hello and showcase both have the command /hello: it is hello's, and /showcase:hello is showcase's"]);
@@ -1622,6 +1649,15 @@ fn plugins_look_after_single_players() {
     assert_eq!(run(&mut rt, &mut g, "peek", &["Alex"]), ["peek 1 2 PlayerItems::Inventory true"]);
     assert_eq!(run(&mut rt, &mut g, "peek", &["Alex", "ender", "look"]), ["peek 1 2 PlayerItems::EnderChest false"]);
     assert_eq!(run(&mut rt, &mut g, "peek", &["Steve"]), ["msg 1 §cthat is your own"]);
+    // Who is away is looked after the same way.
+    assert_eq!(run(&mut rt, &mut g, "peek", &["gone", "ender"]), ["peek 1 gone PlayerItems::EnderChest true"]);
+    let seen = run(&mut rt, &mut g, "seen", &["gone"]);
+    assert!(seen[0].starts_with("msg 1 Gone was here ") && seen[0].ends_with(", at level 9.") && seen[0].contains(" days ago, at -7 "), "{seen:?}");
+    assert!(run(&mut rt, &mut g, "seen", &["alex"])[0].starts_with("msg 1 Alex is online, at "));
+    let at = steve.location;
+    assert_eq!(run(&mut rt, &mut g, "bring", &["gone"]), [format!("gone comes back at {} {} {}", at.x, at.y, at.z), "msg 1 Gone will come back here.".into()]);
+    assert_eq!(run(&mut rt, &mut g, "bring", &["Alex"]), [format!("tp 2 {} {} {}", at.x, at.y, at.z), "msg 1 Alex is here.".into()]);
+    assert_eq!(run(&mut rt, &mut g, "seen", &["Nobody"]), ["msg 1 §cNobody has never been here"]);
     assert_eq!(run(&mut rt, &mut g, "bench", &["loom"]), ["open 1 Workstation::Loom"]);
     assert_eq!(run(&mut rt, &mut g, "trash", &[]), ["disposal 1 Trash 3"]);
     assert_eq!(run(&mut rt, &mut g, "sky", &["18000"]), ["time 1 Some((18000, false))", "msg 1 Your sky: 18000."]);
@@ -1875,6 +1911,83 @@ fn storage_survives_restarts_and_plugins_talk() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The bridge says over its web socket what is said and who comes, goes and dies, says in the
+/// chat what comes back, and opens a line that broke off again after a while.
+#[test]
+fn a_plugin_keeps_a_line_to_a_service() {
+    use sockets::tests::{Said, service};
+    let Some(dir) = folder("bridge", &["bridge"]) else { return };
+    let (port, said) = service(false);
+    std::fs::create_dir_all(dir.join("bridge")).unwrap();
+    std::fs::write(dir.join("bridge/config.toml"), format!("address = \"ws://127.0.0.1:{port}/room\"\ntoken = \"s3cret\"\n")).unwrap();
+    let allowed: std::collections::BTreeMap<String, Vec<String>> = [("bridge".to_string(), vec![format!("127.0.0.1:{port}")])].into();
+    let mut g = Mock::new();
+    let mut rt = Runtime::load(&Settings { network: Arc::new(net::Policy::parse(&allowed)), ..settings(&dir) }).expect("plugins load");
+    rt.enable_all(&mut g);
+    let cmds = rt.take_commands().expect("commands");
+    // (What is said in the chat meanwhile stays to be looked at.)
+    let bridge = |rt: &mut Runtime, g: &mut Mock, a: &[&str]| -> Vec<String> {
+        assert!(rt.on_command(g, command(&cmds, "bridge"), CommandSender::Console, &args(a)));
+        let (answer, rest) = g.take().into_iter().partition(|l| l.starts_with("console"));
+        g.log = rest;
+        answer
+    };
+    // Turns of the plugin clock until the other side heard something, or the chat did.
+    let turn = |rt: &mut Runtime, g: &mut Mock| {
+        std::thread::sleep(Duration::from_millis(5));
+        rt.tick(g);
+    };
+    let hears = |rt: &mut Runtime, g: &mut Mock| {
+        for _ in 0..2000 {
+            if let Ok(s) = said.try_recv() {
+                return s;
+            }
+            turn(rt, g);
+        }
+        panic!("the service hears nothing");
+    };
+    assert!(rt.has_timers(), "an open socket keeps the plugin clock running");
+    let hello = || Said::Hello(["/room".into(), format!("127.0.0.1:{port}"), "Flint-plugin/bridge".into(), "Bearer s3cret".into()]);
+    assert_eq!(hears(&mut rt, &mut g), hello());
+    assert_eq!(hears(&mut rt, &mut g), Said::Text("+ 2 players are here".into()));
+    assert_eq!(bridge(&mut rt, &mut g, &[]), [format!("console The bridge to ws://127.0.0.1:{port}/room is open")]);
+    let (steve, alex) = (g.get(1).unwrap(), g.get(2).unwrap());
+    assert_eq!(rt.on_chat(&mut g, &steve, "hello there".into()), Some("hello there".into()));
+    assert_eq!(hears(&mut rt, &mut g), Said::Text("<Steve> hello there".into()));
+    g.killer = Some(2);
+    rt.on_death(&mut g, &steve, "Steve hit the ground too hard");
+    assert_eq!(hears(&mut rt, &mut g), Said::Text("x Steve hit the ground too hard (the work of Alex)".into()));
+    // The service says it all back, which is chat here.
+    let mut chat = Vec::new();
+    for _ in 0..2000 {
+        chat.extend(g.take());
+        if chat.len() == 3 {
+            break;
+        }
+        turn(&mut rt, &mut g);
+    }
+    assert_eq!(chat, ["+ 2 players are here", "<Steve> hello there", "x Steve hit the ground too hard (the work of Alex)"].map(|l| format!("broadcast §b[bridge]§r {l}")));
+    // It hangs up: the plugin knows why, and calls again five seconds later.
+    rt.on_chat(&mut g, &alex, "bye".into());
+    assert_eq!(hears(&mut rt, &mut g), Said::Text("<Alex> bye".into()));
+    let mut told: Vec<String> = Vec::new();
+    for _ in 0..2000 {
+        told = bridge(&mut rt, &mut g, &[]);
+        if !told[0].ends_with("is open") {
+            break;
+        }
+        turn(&mut rt, &mut g);
+    }
+    assert_eq!(told, ["console The bridge broke off (as you wish, code 4001). Next try in 5 seconds"]);
+    assert_eq!(hears(&mut rt, &mut g), Said::Left(4001, "as you wish".into()));
+    assert_eq!(hears(&mut rt, &mut g), hello());
+    // And it says goodbye when the plugin stops.
+    assert_eq!(hears(&mut rt, &mut g), Said::Text("+ 2 players are here".into()));
+    rt.disable_all(&mut g);
+    assert_eq!(said.recv_timeout(Duration::from_secs(10)).unwrap(), Said::Left(1001, String::new()));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A web server for one request: answers 204 and hands back what it was sent.
 fn hook_server() -> (u16, std::thread::JoinHandle<String>) {
     use std::io::{Read, Write};
@@ -1998,13 +2111,11 @@ fn plugins_start_after_what_they_need() {
     let bread = |rt: &mut Runtime, g: &mut Mock, loaves: &str| {
         g.take();
         assert!(rt.on_command(g, command(&cmds, "bread"), CommandSender::Player(steve.clone()), &args(&[loaves])));
-        assert!(rt.has_mail());
-        rt.deliver(g);
         g.take()
     };
     let got = bread(&mut rt, &mut g, "2");
     assert!(got.len() == 2 && got[0].contains("minecraft:bread"), "{got:?}");
-    assert_eq!(got[1], "msg 1 §a2 bread for 6 coins. Enjoy!");
+    assert_eq!(got[1], "msg 1 §a2 bread for 6 coins, 94 are left. Enjoy!");
     assert_eq!(bread(&mut rt, &mut g, "64"), ["msg 1 §cYou do not have 192 coins for 64 bread"]);
 
     // Who did not allow something is known.
@@ -2070,6 +2181,43 @@ fn plugins_start_after_what_they_need() {
     assert_eq!(now[1], held("bakery", "it needs economy, and bank did not start"));
     assert_eq!(now[2..], [runs("gems"), runs("showcase")]);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// One plugin asks another and has the answer at once: by its id or by what it offers. None of
+/// this can hang or stop the one that asks.
+#[test]
+fn plugins_answer_each_other() {
+    let Some(dir) = folder("ask", &["bank", "misbehave", "showcase"]) else { return };
+    let mut g = Mock::new();
+    let mut rt = Runtime::load(&Settings { timeout_ms: 400, ..settings(&dir) }).unwrap();
+    rt.enable_all(&mut g);
+    let cmds = rt.take_commands().unwrap();
+    let steve = g.get(1).unwrap().uuid;
+    let mut ask = |question: &str| {
+        g.take();
+        let words: Vec<&str> = question.split(' ').collect();
+        assert!(rt.on_command(&mut g, command(&cmds, "ask"), CommandSender::Console, &args(&words)));
+        let said: Vec<String> = g.take().iter().map(|l| l.replacen("console ", "", 1)).collect();
+        (said.join(", "), rt.list().iter().filter(|p| p.2).count())
+    };
+    let all = |said: &str| (said.to_string(), 3);
+    assert_eq!(ask(&format!("bank balance {steve}")), all("bank: 100"));
+    assert_eq!(ask(&format!("economy take {steve} 30 a hat")), all("economy: 70"));
+    assert_eq!(ask(&format!("economy take {steve} 71 a hat")), all("§cYou do not have 71 coins for a hat"));
+    assert_eq!(ask(&format!("economy give {steve} 5")), all("economy: 75"));
+    assert_eq!(ask("economy show 5"), all("economy: 5 coins"));
+    assert_eq!(ask("economy weather"), all("economy has no answer to that"));
+    assert_eq!(ask("nobody balance"), all("nobody has no answer to that"));
+    // Not itself, and not one that waits.
+    assert_eq!(ask("showcase joins"), all("showcase has no answer to that"));
+    assert_eq!(ask("misbehave back"), all("misbehave: Err(\"showcase waits for an answer itself\")"));
+    // The time an answer takes is not that of the one who asks: these are 750 ms in one call
+    // that may take 400.
+    assert_eq!(ask("misbehave,misbehave,misbehave slow 250"), all("misbehave: at last, misbehave: at last, misbehave: at last"));
+    // One that breaks stops alone.
+    assert_eq!(ask("misbehave crash"), ("§cmisbehave stopped over it".to_string(), 2));
+    assert_eq!(ask("misbehave slow 1"), ("misbehave has no answer to that".to_string(), 2));
+    assert_eq!(ask(&format!("bank balance {steve}")), ("bank: 75".to_string(), 2));
 }
 
 #[test]

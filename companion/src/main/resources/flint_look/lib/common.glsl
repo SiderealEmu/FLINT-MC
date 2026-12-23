@@ -59,6 +59,8 @@ float valueNoise(vec2 p) {
     return mix(mix(hash12(i), hash12(i + vec2(1, 0)), f.x), mix(hash12(i + vec2(0, 1)), hash12(i + vec2(1, 1)), f.x), f.y);
 }
 
-// The light map the game gives (0 to 1), as light: it falls off with the distance.
-float blockLight(float l) { l = max(l, 1e-4); return pow(l, 3.2) * 1.15 + pow(l, 10.0) * 1.2; }
+// The light map the game gives (0 to 1), as light: it falls off with the distance. The first part
+// is what carries faint light: it stands out from the dark as much as in the game itself, so magma
+// (3 of 15), amethyst or a far torch still light what is around them.
+float blockLight(float l) { l = max(l, 1e-4); return l * 0.5 + pow(l, 4.0) * 0.7 + pow(l, 10.0) * 1.15; }
 float skyLight(float l) { return l * l * (0.35 + 0.65 * l); }

@@ -32,6 +32,7 @@ pub mod loot;
 pub mod mobs;
 pub mod models;
 pub mod net;
+pub mod sockets;
 mod older;
 pub mod pack_files;
 pub mod perms;
@@ -312,6 +313,10 @@ pub enum Ev {
     Target,
     ShieldBlock,
     PlatePress,
+    Ask,
+    Swing,
+    Make,
+    ShownBlockClick,
     WeatherChange,
 }
 
@@ -375,6 +380,28 @@ pub trait Host {
     fn player_by_uuid(&self, uuid: &str) -> Option<Player> {
         self.players().into_iter().find(|p| p.uuid.eq_ignore_ascii_case(uuid))
     }
+    /// Somebody who has been on the server, by name or UUID.
+    fn known_player(&self, who: &str) -> Option<KnownPlayer> {
+        None
+    }
+    fn known_players(&self) -> Vec<KnownPlayer> {
+        Vec::new()
+    }
+    fn away_player(&mut self, uuid: &str) -> Option<AwayPlayer> {
+        None
+    }
+    fn away_items(&mut self, uuid: &str, items: PlayerItems) -> Result<Vec<Option<ItemStack>>, String> {
+        Err("not supported".into())
+    }
+    fn set_away_slot(&mut self, uuid: &str, items: PlayerItems, slot: u8, item: Option<&ItemStack>) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn open_away_items(&mut self, viewer: i32, uuid: &str, items: PlayerItems, can_change: bool) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn move_away_player(&mut self, uuid: &str, to: Location) -> Result<(), String> {
+        Err("not supported".into())
+    }
     fn broadcast(&mut self, msg: &str);
     fn send_message(&mut self, id: i32, msg: &str);
     fn send_action_bar(&mut self, id: i32, msg: &str);
@@ -394,6 +421,22 @@ pub trait Host {
     fn hold_still(&mut self, id: i32, still: bool) {}
     fn hide_player(&mut self, id: i32, seen_by: Option<String>) {}
     fn show_player(&mut self, id: i32) {}
+    fn show_blocks(&mut self, id: i32, blocks: &[ShownBlock]) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn show_real_blocks(&mut self, id: i32) {}
+    fn set_seen_by(&mut self, id: i32, players: Option<Vec<String>>) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn set_saved(&mut self, id: i32, saved: bool) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn entity_by_uuid(&mut self, uuid: &str) -> Option<Entity> {
+        None
+    }
+    fn seen_by(&mut self, id: i32) -> Option<Vec<String>> {
+        None
+    }
     fn can_see(&self, viewer: i32, id: i32) -> bool {
         true
     }
@@ -553,6 +596,9 @@ pub trait Host {
     }
     fn set_equipment(&mut self, id: i32, slot: EquipmentSlot, item: Option<&ItemStack>, drop_chance: Option<f32>) -> Result<(), String> {
         Err("not supported".into())
+    }
+    fn killer(&mut self, id: i32) -> Option<i32> {
+        None
     }
     fn spawn_reason(&mut self, id: i32) -> Option<&'static str> {
         None
@@ -915,6 +961,8 @@ pub enum News {
     /// What they made, and the recipe's id.
     Craft(Player, ItemStack, String),
     Enchant(Player, ItemStack, u32),
+    /// Where which machine made something, what it took for it and what came of it.
+    Make(BlockPos, String, Vec<ItemStack>, Vec<ItemStack>),
     /// The trader and what was bought.
     Trade(Player, Entity, ItemStack),
     /// Its id and title.
@@ -934,7 +982,7 @@ impl News {
         match self {
             News::Wake(p, ..) | News::HoldSlot(p, ..) | News::Level(p, ..) | News::Craft(p, ..) | News::Enchant(p, ..) | News::Menu(p, ..) => Some(p.id),
             News::Trade(p, ..) | News::Advancement(p, ..) | News::Close(p, ..) | News::Tame(p, ..) => Some(p.id),
-            News::Breed { .. } | News::Dismount(..) => None,
+            News::Breed { .. } | News::Dismount(..) | News::Make(..) => None,
         }
     }
 }
@@ -1251,7 +1299,7 @@ impl Plugins {
         let s = s.clone();
         let made = std::thread::Builder::new().name("flint-plugin-code".into()).spawn(move || {
             let ready = Ready::make(&s);
-            crate::release_free_memory();
+            crate::memory::release();
             let _ = tx.send(ready);
         });
         if let Err(e) = made {
@@ -1537,7 +1585,7 @@ impl HostPtr {
     pub fn there(&self) -> bool {
         self.0.is_some()
     }
-    pub fn get(&mut self) -> &mut dyn Host {
+    pub fn get(&mut self) -> &mut (dyn Host + 'static) {
         match self.0 {
             // SAFETY: see the type's documentation.
             Some(p) => unsafe { &mut *p.as_ptr() },

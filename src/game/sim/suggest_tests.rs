@@ -26,6 +26,47 @@ fn run(s: &mut Sim, c: &str) {
     s.console_command(c, false);
 }
 
+/// Bedrock clients never ask: they are told the names of this world beforehand, and again when
+/// some of them change.
+#[test]
+fn bedrock_clients_are_told_the_names_of_the_world() {
+    use crate::command::live::{Lists, Live};
+    let mut s = sim("suggest-bedrock");
+    let (id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    s.players.get_mut(&id).unwrap().snap.edition = Edition::Bedrock;
+    let name = s.players.get(&id).unwrap().snap.name.to_string();
+    let told = |s: &mut Sim, rx: &mut Rx, ticks: usize| -> Vec<Arc<Lists>> {
+        for _ in 0..ticks {
+            s.run_tick();
+        }
+        let news = std::iter::from_fn(|| rx.try_recv().ok()).filter_map(|e| match &*e {
+            Event::Commands { lists, .. } => lists.clone(),
+            Event::CommandLists(lists) => Some(lists.clone()),
+            _ => None,
+        });
+        news.collect()
+    };
+    for c in ["scoreboard objectives add one dummy", "scoreboard objectives add two trigger", "scoreboard players enable @a two", "team add red", "bossbar add b:x \"x\"", "data modify storage s:a v set value 1"] {
+        run(&mut s, c);
+    }
+    // Whoever may not use those commands hears of what they may trigger alone.
+    let now = told(&mut s, &mut rx, 41).pop().unwrap();
+    assert_eq!((now.get(Live::OpenTriggers).as_slice(), now.get(Live::Objectives).len()), (&["two".to_string()][..], 0));
+    run(&mut s, &format!("op {name}"));
+    let now = told(&mut s, &mut rx, 1).pop().unwrap();
+    for (list, want) in [(Live::Objectives, "one two"), (Live::Triggers, "two"), (Live::Teams, "red"), (Live::BossBars, "b:x"), (Live::Storage, "s:a"), (Live::Whitelist, ""), (Live::Operators, &*name)] {
+        assert_eq!(now.get(list).join(" "), want, "{list:?}");
+    }
+    assert!(now.get(Live::TimeMarkers).contains(&"minecraft:day".to_string()) && now.get(Live::Templates).len() > 500);
+    // Nothing new: nothing is sent.
+    assert!(told(&mut s, &mut rx, 80).is_empty());
+    run(&mut s, "team add blue");
+    let news = told(&mut s, &mut rx, 80);
+    assert_eq!((news.len(), news[0].get(Live::Teams).join(" ")), (1, "blue red".to_string()));
+    // The names in data packs are not gathered again, they come with /reload.
+    assert!(Arc::ptr_eq(now.get(Live::Templates), news[0].get(Live::Templates)));
+}
+
 #[test]
 fn commands_are_completed_like_vanilla_s() {
     let mut s = sim("suggest");

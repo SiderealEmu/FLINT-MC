@@ -786,10 +786,15 @@ impl Sim {
         }
         self.set_block_flags(p, kind::set_bool(state, "crafting", true), fl::CLIENTS);
         let front = crafter_front(state);
+        let rests = recipe::recipes().remaining(ri, &grid);
+        self.plugin_made(p, || {
+            let used = grid.iter().filter(|s| !s.is_empty()).map(|s| s.with_count(1)).collect();
+            (used, std::iter::once(&result).chain(rests.iter().filter(|s| !s.is_empty())).cloned().collect())
+        });
         if self.crafter_eject(p, front, &inv, result) {
             self.adv_crafter_crafted(p, ri, &grid);
         }
-        for rest in recipe::recipes().remaining(ri, &grid) {
+        for rest in rests {
             if !rest.is_empty() && self.crafter_eject(p, front, &inv, rest) {
                 self.adv_crafter_crafted(p, ri, &grid);
             }

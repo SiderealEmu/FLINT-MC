@@ -208,6 +208,11 @@ impl FrameWriter {
         }
     }
 
+    /// Make room for what is about to be framed, all at once.
+    pub fn reserve(&mut self, n: usize) {
+        self.out.reserve(n);
+    }
+
     /// Frame a packet whose body is `head ++ tail`, where `tail` is shared and
     /// precompressed. No compression work happens here.
     pub fn frame_spliced(&mut self, head: &[u8], tail_raw: &[u8], tail: &SplicedTail) {

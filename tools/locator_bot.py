@@ -32,6 +32,7 @@ class Watcher(jb.Client):
         who = uuid.UUID(bytes=bytes(data[j + 1:j + 17])); j += 17
         n, j = rvi(data, j)
         style = bytes(data[j:j + n]).decode(); j += n
+        if ':' not in style: style = 'minecraft:' + style  # as the game reads it
         colour = None
         if data[j]:
             colour = bytes(data[j + 1:j + 4]).hex(); j += 3

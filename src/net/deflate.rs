@@ -53,22 +53,27 @@ pub fn adler32_combine(adler1: u32, adler2: u32, len2: usize) -> u32 {
     sum1 | (sum2 << 16)
 }
 
-/// A reusable deflate compressor (avoids re-allocating zlib state per packet).
+/// A reusable deflate compressor (avoids re-allocating zlib state per packet). The state of
+/// each format takes some 300 KB, so it is made when it is first needed.
 pub struct Deflater {
-    raw: Compress,
-    zlib: Compress,
+    level: u32,
+    raw: Option<Compress>,
+    zlib: Option<Compress>,
 }
 
 impl Deflater {
     pub fn new(level: u32) -> Self {
-        Self {
-            raw: Compress::new(Compression::new(level), false),
-            zlib: Compress::new(Compression::new(level), true),
-        }
+        Self { level, raw: None, zlib: None }
+    }
+
+    /// The state for one format, ready for a new stream.
+    fn fresh(state: &mut Option<Compress>, level: u32, zlib: bool) -> &mut Compress {
+        let c = state.get_or_insert_with(|| Compress::new(Compression::new(level), zlib));
+        c.reset();
+        c
     }
 
     fn run(c: &mut Compress, input: &[u8], out: &mut Vec<u8>) {
-        c.reset();
         let start = out.len();
         out.reserve(input.len() / 2 + 64);
         loop {
@@ -86,18 +91,18 @@ impl Deflater {
 
     /// Append a complete raw deflate stream (Bedrock batches).
     pub fn raw(&mut self, input: &[u8], out: &mut Vec<u8>) {
-        Self::run(&mut self.raw, input, out)
+        Self::run(Self::fresh(&mut self.raw, self.level, false), input, out)
     }
 
     /// Append raw deflate blocks that say `input` and end on a whole byte, with more to come.
     pub fn part(&mut self, input: &[u8], out: &mut Vec<u8>) {
-        self.raw.reset();
+        let c = Self::fresh(&mut self.raw, self.level, false);
         out.reserve(input.len() + 64);
         loop {
-            let consumed = self.raw.total_in() as usize;
-            self.raw.compress_vec(&input[consumed..], out, FlushCompress::Sync).expect("deflate never fails on valid input");
+            let consumed = c.total_in() as usize;
+            c.compress_vec(&input[consumed..], out, FlushCompress::Sync).expect("deflate never fails on valid input");
             // Done once everything is in and there was room left for what came out.
-            if self.raw.total_in() as usize == input.len() && out.len() < out.capacity() {
+            if c.total_in() as usize == input.len() && out.len() < out.capacity() {
                 return;
             }
             out.reserve(out.capacity().max(256));
@@ -106,7 +111,7 @@ impl Deflater {
 
     /// Append a complete zlib stream (Java packets).
     pub fn zlib(&mut self, input: &[u8], out: &mut Vec<u8>) {
-        Self::run(&mut self.zlib, input, out)
+        Self::run(Self::fresh(&mut self.zlib, self.level, true), input, out)
     }
 }
 
@@ -119,10 +124,31 @@ thread_local! {
     static INFLATE_RAW: RefCell<Option<Decompress>> = const { RefCell::new(None) };
 }
 
+/// The largest buffer a thread keeps.
+const KEPT_BUFFER: usize = 256 * 1024;
+
+thread_local! {
+    static BUFFERS: RefCell<Vec<Vec<u8>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// An empty buffer for bytes that are only passed on, such as a chunk on its way into the
+/// compressor. It has grown to its size before, on this thread; give it to [`keep_buffer`].
+pub fn take_buffer() -> Vec<u8> {
+    BUFFERS.with_borrow_mut(Vec::pop).unwrap_or_default()
+}
+
+pub fn keep_buffer(mut b: Vec<u8>) {
+    if b.capacity() <= KEPT_BUFFER {
+        b.clear();
+        BUFFERS.with_borrow_mut(|k| if k.len() < 2 { k.push(b) });
+    }
+}
+
 /// Levels kept per thread. Players are tuned to a handful of levels (the configured one, a
-/// faster one for local players, a stronger one for struggling connections); keeping each
-/// avoids rebuilding a compressor whenever two players on one thread differ.
-const KEPT_LEVELS: usize = 3;
+/// faster one for local players, a stronger one for struggling connections), and chunks have
+/// their own (`encode::chunk_level`); keeping each avoids rebuilding a compressor whenever two
+/// uses on one thread differ.
+const KEPT_LEVELS: usize = 4;
 
 /// Run `f` with this thread's compressor for `level`.
 pub fn with_deflater<R>(level: u32, f: impl FnOnce(&mut Deflater) -> R) -> R {
@@ -185,20 +211,13 @@ pub const FINAL_BLOCK: [u8; 5] = [0x01, 0x00, 0x00, 0xff, 0xff];
 
 impl SplicedTail {
     pub fn new(tail: &[u8], level: u32) -> Self {
-        let mut c = Compress::new(Compression::new(level), false);
-        // Worst case deflate expansion is tiny; this capacity makes one call sufficient,
-        // but loop anyway in case the output buffer fills.
-        let mut deflated = Vec::with_capacity(tail.len() + tail.len() / 8 + 128);
-        loop {
-            let consumed = c.total_in() as usize;
-            c.compress_vec(&tail[consumed..], &mut deflated, FlushCompress::Sync).expect("deflate");
-            if c.total_in() as usize == tail.len() && deflated.len() < deflated.capacity() {
-                break;
-            }
-            deflated.reserve(deflated.capacity());
-        }
-        // Kept for as long as the chunk is loaded: give back the room the worst case needed.
-        deflated.shrink_to_fit();
+        // Worst case deflate expansion is tiny; this capacity makes one call sufficient.
+        let mut out = take_buffer();
+        out.reserve(tail.len() + tail.len() / 8 + 128);
+        with_deflater(level, |d| d.part(tail, &mut out));
+        // Kept for as long as the chunk is loaded: no larger than it has to be.
+        let deflated = out.as_slice().to_vec();
+        keep_buffer(out);
         Self { deflated, adler: adler32(tail), len: tail.len() }
     }
 }
@@ -249,6 +268,21 @@ mod tests {
         let mut all = a.to_vec();
         all.extend_from_slice(&b);
         assert_eq!(adler32_combine(adler32(a), adler32(&b), b.len()), adler32(&all));
+    }
+
+    /// Tails made one after the other on a thread share a compressor and a buffer: each comes
+    /// out as from new ones.
+    #[test]
+    fn tails_do_not_know_of_each_other() {
+        let tails: Vec<Vec<u8>> = [90_000u32, 10, 300_000, 5_000, 0].iter().map(|n| (0..*n).map(|i| (i * i / 97 % (n % 251 + 5)) as u8).collect()).collect();
+        for level in [1, 6] {
+            for t in &tails {
+                let made = SplicedTail::new(t, level);
+                let mut alone = Vec::new();
+                Deflater::new(level).part(t, &mut alone);
+                assert!(made.deflated == alone && made.len == t.len() && made.adler == adler32(t), "{} at {level}", t.len());
+            }
+        }
     }
 
     #[test]

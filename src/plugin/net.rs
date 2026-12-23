@@ -188,7 +188,7 @@ fn rule(text: &str) -> Result<Rule, String> {
 
 /// An address out on the internet: not this machine, not the local network, not an
 /// address with a special meaning (a cloud's metadata service is link-local).
-fn public(ip: IpAddr) -> bool {
+pub fn public(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => public_v4(v4),
         IpAddr::V6(v6) => {
@@ -251,15 +251,16 @@ pub struct Done {
 }
 
 /// The parts of an address the rules look at: host, port, and the scheme's own port.
-fn target(url: &str) -> Result<(String, u16, u16), String> {
+/// `[plain, secure]`: the schemes there are.
+fn target(url: &str, schemes: [&str; 2]) -> Result<(String, u16, u16), String> {
     if url.len() > URL_MAX {
         return Err("the address is too long".into());
     }
     let uri: http::Uri = url.parse().map_err(|e| format!("\"{url}\" is not an address: {e}"))?;
     let usual = match uri.scheme_str() {
-        Some("http") => 80,
-        Some("https") => 443,
-        _ => return Err("an address starts with http:// or https://".into()),
+        Some(s) if s == schemes[0] => 80,
+        Some(s) if s == schemes[1] => 443,
+        _ => return Err(format!("an address starts with {}:// or {}://", schemes[0], schemes[1])),
     };
     let authority = uri.authority().ok_or("the address names no host")?;
     if authority.as_str().contains('@') {
@@ -272,9 +273,59 @@ fn target(url: &str) -> Result<(String, u16, u16), String> {
     Ok((host.to_string(), authority.port_u16().unwrap_or(usual), usual))
 }
 
-/// Whether `plugin` may send a request to this address.
+const WEB: [&str; 2] = ["http", "https"];
+const SOCKET: [&str; 2] = ["ws", "wss"];
+
+/// Whether `plugin` may send a request to this address, or open a socket to it.
 pub fn allowed(policy: &Policy, plugin: &str, url: &str) -> bool {
-    target(url).is_ok_and(|(host, port, usual)| policy.allows(plugin, &host, port, usual).is_some())
+    let to = target(url, WEB).or_else(|_| target(url, SOCKET));
+    to.is_ok_and(|(host, port, usual)| policy.allows(plugin, &host, port, usual).is_some())
+}
+
+/// Where a web socket goes, once the rules allow it.
+pub struct SocketTarget {
+    pub host: String,
+    pub port: u16,
+    pub tls: bool,
+    pub trust: Trust,
+}
+
+pub fn socket_target(policy: &Policy, plugin: &str, url: &str) -> Result<SocketTarget, String> {
+    let (host, port, usual) = target(url, SOCKET)?;
+    let trust = may_reach(policy, plugin, &host, port, usual)?;
+    Ok(SocketTarget { host: norm(&host), port, tls: usual == 443, trust })
+}
+
+/// The rules on one host, or why the plugin may not reach it.
+fn may_reach(policy: &Policy, plugin: &str, host: &str, port: u16, usual: u16) -> Result<Trust, String> {
+    policy.allows(plugin, host, port, usual).ok_or_else(|| {
+        let shown = if port == usual { host.to_string() } else { format!("{host}:{port}") };
+        if policy.has_rules_for(plugin) {
+            format!("the server's owner has not allowed plugin {plugin} to reach {shown} (flint.toml, [plugins.network])")
+        } else {
+            format!("plugins have no network access on this server; its owner can allow it: flint.toml, [plugins.network], {plugin} = [\"{shown}\"]")
+        }
+    })
+}
+
+/// Headers a plugin may send along.
+pub fn check_headers(headers: &[(String, String)]) -> Result<(), String> {
+    if headers.len() > HEADERS_MAX {
+        return Err(format!("more than {HEADERS_MAX} headers"));
+    }
+    for (k, v) in headers {
+        if k.len() + v.len() > HEADER_MAX {
+            return Err(format!("the header {k} is too long"));
+        }
+        let name = k.to_ascii_lowercase();
+        if OWN_HEADERS.contains(&name.as_str()) || matches!(name.as_str(), "sec-websocket-key" | "sec-websocket-version" | "sec-websocket-extensions") {
+            return Err(format!("the header {k} is the server's to set"));
+        }
+        if http::HeaderName::from_bytes(k.as_bytes()).is_err() || http::HeaderValue::from_str(v).is_err() {
+            return Err(format!("the header {k} is not a valid header"));
+        }
+    }
+    Ok(())
 }
 
 /// Check a plugin's request against the rules and the limits.
@@ -297,35 +348,15 @@ pub fn prepare(
         "HEAD" => http::Method::HEAD,
         _ => return Err(format!("\"{method}\" is not a method this sends (GET, POST, PUT, PATCH, DELETE, HEAD)")),
     };
-    let (host, port, usual) = target(url)?;
-    if policy.allows(plugin, &host, port, usual).is_none() {
-        let shown = if port == usual { host.clone() } else { format!("{host}:{port}") };
-        return Err(if policy.has_rules_for(plugin) {
-            format!("the server's owner has not allowed plugin {plugin} to reach {shown} (flint.toml, [plugins.network])")
-        } else {
-            format!("plugins have no network access on this server; its owner can allow it: flint.toml, [plugins.network], {plugin} = [\"{shown}\"]")
-        });
-    }
+    let (host, port, usual) = target(url, WEB)?;
+    may_reach(policy, plugin, &host, port, usual)?;
     if matches!(method, http::Method::GET | http::Method::HEAD) && body.is_some() {
         return Err(format!("a {method} request carries no body"));
     }
     if body.as_ref().is_some_and(|b| b.len() > BODY_MAX) {
         return Err(format!("the body is bigger than {} MiB", BODY_MAX >> 20));
     }
-    if headers.len() > HEADERS_MAX {
-        return Err(format!("more than {HEADERS_MAX} headers"));
-    }
-    for (k, v) in &headers {
-        if k.len() + v.len() > HEADER_MAX {
-            return Err(format!("the header {k} is too long"));
-        }
-        if OWN_HEADERS.contains(&k.to_ascii_lowercase().as_str()) {
-            return Err(format!("the header {k} is the server's to set"));
-        }
-        if http::HeaderName::from_bytes(k.as_bytes()).is_err() || http::HeaderValue::from_str(v).is_err() {
-            return Err(format!("the header {k} is not a valid header"));
-        }
-    }
+    check_headers(&headers)?;
     let timeout = Duration::from_millis(timeout_ms.unwrap_or(TIMEOUT_DEFAULT_MS).clamp(100, TIMEOUT_MAX_MS) as u64);
     Ok(Job { number, method, url: url.to_string(), headers, body, timeout })
 }

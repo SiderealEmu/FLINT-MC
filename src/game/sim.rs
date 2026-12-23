@@ -23,6 +23,9 @@ use std::time::Duration;
 
 pub mod arm;
 mod ahead;
+mod away;
+#[cfg(test)]
+mod away_tests;
 mod beacon;
 mod hives;
 mod bonemeal;
@@ -250,6 +253,9 @@ mod growth_tests;
 mod plugin_care;
 mod plugin_items;
 mod plugin_machines;
+mod plugin_mirages;
+#[cfg(test)]
+mod plugin_mirage_tests;
 mod plugin_names;
 mod plugin_news;
 mod plugin_perms;
@@ -751,6 +757,8 @@ struct Sim {
     mobs: mobs::Mobs,
     /// WebAssembly plugins, and their settings (for `/plugins reload`).
     plugins: crate::plugin::Plugins,
+    /// Players who are not here, whom plugins ask for.
+    aways: away::Aways,
     plugin_settings: crate::plugin::Settings,
     /// Items each player can't use yet (`ItemCooldowns`): (player, item) to the tick it ends.
     item_cooldowns: HashMap<(i32, std::borrow::Cow<'static, str>), u64>,
@@ -965,7 +973,7 @@ impl Sim {
             }
             settings.gamemode = 3;
         }
-        let mut sim = Sim { rules, sequences, block_answered: None, click: Default::default(), time, world, s: settings, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, arrivals: 0, tick: 0, turns_due: false, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), held: Default::default(), debug: Default::default(), parking: false, land: Default::default() };
+        let mut sim = Sim { rules, sequences, block_answered: None, click: Default::default(), time, world, s: settings, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, arrivals: 0, tick: 0, turns_due: false, online, any_moved: false, containers: HashMap::new(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: HashMap::new(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), aways: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), held: Default::default(), debug: Default::default(), parking: false, land: Default::default() };
         sim.entities.sections.clock = sim.mobs.list.sections.clock.clone();
         sim.next_id = sim.s.first_entity_id.max(1);
         sim.apply_rules();
@@ -1473,6 +1481,7 @@ impl Sim {
         if !fx.is_empty() {
             self.screen_fx(id, fx);
         }
+        self.tell_inventory(id);
         for pos in touched {
             self.contents_changed(pos);
         }
@@ -1484,6 +1493,15 @@ impl Sim {
             });
         }
         Some(r)
+    }
+
+    /// What changed in a player's inventory counts at once (`AbstractContainerMenu.broadcastChanges`
+    /// after a click or a command), also when the next one in the same tick undoes it.
+    pub(in crate::game::sim) fn tell_inventory(&mut self, id: i32) {
+        let news = self.players.get_mut(&id).map_or(0, |p| p.inventory_news());
+        if news != 0 {
+            self.adv_inventory_changed(id, news);
+        }
     }
 
     /// A player took a furnace's output: the experience of everything cooked since the last
@@ -1796,7 +1814,8 @@ impl Sim {
                     if !self.parking {
                         log::info!("{} left; {} online", p.snap.name, self.players.total());
                     }
-                    self.save_player(&p);
+                    let data = self.save_player(&p, false);
+                    self.away_from_now(p.snap.uuid, data);
                     // (What they took out of a stash is in their own file now.)
                     self.save_stashes(false);
                     self.maps_forget(id);
@@ -1841,12 +1860,19 @@ impl Sim {
                     p.attack_ticker = 0;
                     p.melee.meter_armed = true;
                 }
+                if reset {
+                    self.plugin_swing(id);
+                }
             }
             ToGame::SwingFor { id, source } => self.broadcast(Event::SwingFor { id, source, own: false }),
             ToGame::Dig { id, action, x, y, z, face, seq } => {
-                self.dig_side(id, action, x, y, z, face);
+                self.plugin_struck(id);
+                if !self.mirage_dug(id, [x, y, z], action) {
+                    self.dig_side(id, action, x, y, z, face);
+                }
                 self.ack(id, seq);
             }
+            ToGame::UseItemOn { id, hand, x, y, z, face, seq, .. } if self.mirage_used(id, hand, [x, y, z], face) => self.ack(id, seq),
             ToGame::UseItemOn { id, hand, x, y, z, face, cursor, sneaking, seq } => {
                 // Vanilla `handleUseItemOn` resends the clicked block and the one beside it
                 // after every click in reach and in the build range, so a client that guessed
@@ -2109,7 +2135,10 @@ impl Sim {
                         return;
                     }
                     match slot {
-                        Some(i) if (i as usize) < inventory::SIZE && i as usize != inventory::RESULT => p.inv.set(i as usize, item),
+                        Some(i) if (i as usize) < inventory::SIZE && i as usize != inventory::RESULT => {
+                            p.inv.set(i as usize, item);
+                            self.tell_inventory(id);
+                        }
                         Some(_) => {}
                         None => {
                             if !item.is_empty() {
@@ -2121,9 +2150,12 @@ impl Sim {
             }
             ToGame::PickBlock { id, x, y, z, data } => self.pick_block(id, [x, y, z], data),
             ToGame::PickEntity { id, target, data } => self.pick_entity(id, target, data),
-            ToGame::Attack { id, target } if self.grip_clicked(id, target, 0, true) => {}
-            ToGame::Attack { id, target } if self.within_border(target) => self.attack(id, target),
-            ToGame::Attack { .. } => {}
+            ToGame::Attack { id, target } => {
+                self.plugin_struck(id);
+                if !self.grip_clicked(id, target, 0, true) && self.within_border(target) {
+                    self.attack(id, target);
+                }
+            }
             ToGame::InteractEntity { id, target, hand, at } => {
                 self.arm_click(id, hand);
                 if !self.grip_clicked(id, target, hand, false) && self.within_border(target) && self.plugin_interact_entity(id, target, hand) {
@@ -2225,7 +2257,7 @@ impl Sim {
         self.cmd.admin.remember(uuid, &name);
         // Same account again (reconnect after a crash): the new login wins, like vanilla, and
         // keeps the old session's unsaved state.
-        let mut saved = saved;
+        let mut saved = self.away_back(uuid).or(saved);
         let stale: Vec<i32> = self.players.all().filter(|p| p.snap.uuid == uuid || *p.snap.name == *name).map(|p| p.snap.id).collect();
         for old in stale {
             self.enter_player(old);
@@ -2237,7 +2269,7 @@ impl Sim {
                 if p.snap.uuid == uuid {
                     saved = Some(p.to_nbt());
                 }
-                self.save_player(&p);
+                self.save_player(&p, false);
                 self.cmd.control.notify().send("players/left", || crate::management::player_json(p.snap.uuid, &p.snap.name));
                 self.broadcast(Event::PlayerLeft { id: old, uuid: p.snap.uuid });
                 if p.name_tag.is_some() {
@@ -2329,7 +2361,9 @@ impl Sim {
             p.send(Event::YouDied { message: Arc::new(crate::text::Text::tr("death.attack.generic", vec![crate::text::Text::plain(name.to_string())])), at: p.spawn_info().death_place().unwrap_or_default() });
         }
         let level = self.cmd.admin.level(uuid, &name);
-        p.send(Event::Commands { level, tree: self.plugins.tree_for(uuid, level) });
+        if edition == Edition::Java {
+            p.send(Event::Commands { level, tree: self.plugins.tree_for(uuid, level), lists: None });
+        }
         if self.cmd.distances.is_some() {
             p.send(Event::Distances { view: self.s.view_distance, sim: self.s.simulation_distance });
         }
@@ -2369,6 +2403,9 @@ impl Sim {
             self.cmd.ips.insert(id, ip);
         }
         self.cmd.conns.insert(id, Default::default());
+        if edition == Edition::Bedrock {
+            self.send_commands(id);
+        }
         self.online.store(self.players.total(), Ordering::Relaxed);
         self.join_with_team(id);
         self.scoreboard_sync(id);
@@ -2532,7 +2569,7 @@ impl Sim {
         }
         if self.tick % SAVE_INTERVAL == 0 {
             for p in self.players.all() {
-                self.save_player(p);
+                self.save_player(p, false);
             }
             self.cmd.save();
             self.rules.save();
@@ -2541,6 +2578,7 @@ impl Sim {
             self.save_stashes(false);
             self.stats_save_all();
         }
+        self.tick_aways();
         self.players_hold_chunks();
         self.plugin_tick();
         self.flush_chat();
@@ -2861,6 +2899,9 @@ impl Sim {
                 self.broadcast_near(pos_f(pos), 64.0, Event::LevelEvent { x, y, z, java: 1035, bedrock: 0, data: 0 });
                 let pitch = fastrand::f32() * 0.1 + 0.9;
                 self.broadcast_near(pos_f(pos), 64.0, Event::Sound { java: "", bedrock: "potion.brewed", pos: pos_f(pos), volume: 1.0, pitch });
+            }
+            if let Some((used, made)) = out.made {
+                self.plugin_made(pos, || (used, made));
             }
             for d in out.drops {
                 // Vanilla `Containers.dropItemStack` at the block's corner.
@@ -3214,18 +3255,9 @@ impl Sim {
                     }
                 }
             }
-            let screen = if p.menu.kind == MenuKind::Inventory { 0 } else { p.menu.window };
-            let news = p.inv.take_changed(screen, screen == 0 || p.menu.slots.last().is_some_and(|s| matches!(s.at, menu::At::Inv(_))));
+            let news = p.inventory_news();
             if news != 0 {
                 inv_changed.push((p.snap.id, news));
-                // Vanilla's inventory_changed trigger: new items may teach recipes.
-                let changed: Vec<u16> = (0..41).filter(|&i| news & (1u64 << i) != 0 && !p.inv.slots[i].is_empty()).map(|i| p.inv.slots[i].id).collect();
-                if !changed.is_empty() {
-                    let new = p.book.check_inventory(&p.inv, &changed);
-                    if !new.is_empty() {
-                        p.send(Event::RecipesUnlocked(new));
-                    }
-                }
             }
             if p.inv.dirty != 0 || p.inv.cursor_dirty {
                 let (slots, cursor) = p.inv.take_dirty();
@@ -4813,9 +4845,9 @@ impl Sim {
     /// at the end of the tick (`track_entities`).
     pub(super) fn show_entity(&mut self, id: i32) {
         let Some(e) = self.entities.get(&id) else { return };
-        let (tracking, pos, snap, gift) = (e.tracking(), e.pos, e.snapshot(id), e.is_gift());
+        let (tracking, pos, snap, gift, only) = (e.tracking(), e.pos, e.snapshot(id), e.is_gift(), e.seen_by().cloned());
         for w in self.watchers() {
-            if w.sees(tracking, pos) && !(gift && !w.java) && self.mobs.seen_entities.entry(w.id).or_default().insert(id) {
+            if w.sees(tracking, pos) && !(gift && !w.java) && only.as_deref().is_none_or(|by| by.contains(&w.uuid)) && self.mobs.seen_entities.entry(w.id).or_default().insert(id) {
                 if let Some(p) = self.players.get(&w.id) {
                     p.send(Event::EntitySpawned(snap.clone()));
                 }
@@ -4841,7 +4873,7 @@ impl Sim {
             seen.retain(|id| self.entities.contains_key(id));
             let (mut shown, mut hidden) = (Vec::new(), Vec::new());
             for (&id, e) in &self.entities {
-                let inside = w.sees(e.tracking(), e.pos) && (w.java || !e.is_gift());
+                let inside = w.sees(e.tracking(), e.pos) && (w.java || !e.is_gift()) && e.seen_by().is_none_or(|by| by.contains(&w.uuid));
                 if inside && seen.insert(id) {
                     shown.push(e.snapshot(id));
                 } else if !inside && seen.remove(&id) {
@@ -5075,16 +5107,6 @@ impl Sim {
 
     // ---------- saving ----------
 
-    fn save_player(&self, p: &Player) {
-        let path = player::data_path(&self.world.dir, &p.snap.uuid);
-        let data = p.to_nbt();
-        tokio::task::spawn_blocking(move || {
-            if let Err(e) = player::write_file(&path, &data) {
-                log::warn!("could not save {}: {e}", path.display());
-            }
-        });
-    }
-
     /// Hand what the game itself keeps of the active level's blocks to its chunks.
     fn save_level(&mut self) {
         self.store_gateways();
@@ -5109,11 +5131,9 @@ impl Sim {
             s.save_mobs(false);
             s.save_level();
         });
+        self.write_aways(true);
         for p in self.players.all() {
-            let path = player::data_path(&self.world.dir, &p.snap.uuid);
-            if let Err(e) = player::write_file(&path, &p.to_nbt()) {
-                log::warn!("could not save {}: {e}", path.display());
-            }
+            self.save_player(p, true);
         }
     }
 }
