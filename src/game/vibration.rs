@@ -146,8 +146,8 @@ impl Data {
 
     /// From a `listener` compound (vanilla falls back to fresh data when it does not parse:
     /// the selector is required).
-    pub fn load(c: Option<&Compound>) -> Data {
-        let Some(c) = c else { return Data::default() };
+    pub fn load(c: Option<&Tag>) -> Data {
+        let Some(Tag::Compound(c)) = c.and_then(|c| super::codec::read(&super::be_data::LISTENER, c).val) else { return Data::default() };
         let Some(sel) = c.compound("selector") else { return Data::default() };
         let Some(tick) = sel.long("tick") else { return Data::default() };
         let picked = sel.compound("event").and_then(Info::load).map(|v| (v, tick));
@@ -358,7 +358,7 @@ mod tests {
         assert_eq!(ev.float("distance"), Some(3.5));
         assert!(matches!(ev.get("source"), Some(Tag::IntArray(a)) if a.len() == 4));
         assert_eq!(c.compound("selector").unwrap().long("tick"), Some(42));
-        let back = Data::load(Some(&c));
+        let back = Data::load(Some(&Tag::Compound(c)));
         assert_eq!(back.travel_time, 3);
         assert!(back.reload_particle);
         let cur = back.current.unwrap();
@@ -369,7 +369,7 @@ mod tests {
         let e = Data::default().save();
         assert_eq!(e.compound("selector").unwrap().long("tick"), Some(-1));
         assert!(e.get("event").is_none());
-        assert!(Data::load(Some(&e)).idle());
+        assert!(Data::load(Some(&Tag::Compound(e))).idle());
         assert!(Data::load(None).idle());
     }
 

@@ -24,13 +24,14 @@ use super::super::kinds::Kind;
 use super::super::track::{MobSpawn, MobUpdate};
 use super::super::types_gen::{id, meta};
 use super::super::{Mob, slot};
-use super::display::read_block;
 use super::solid::Shape;
+use crate::data::blocks::{flag, registry};
 use crate::data::{behavior, outlines};
 use crate::game::ItemStack;
+use crate::game::collide;
 use crate::game::turn::{self, NO_TURN, Quarter, Quat};
 use crate::nbt::{Compound, Tag};
-use crate::world::chunk::{palette_entry, state_tag};
+use crate::world::chunk::{state_of, state_tag};
 use crate::world::missing;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
@@ -112,6 +113,8 @@ pub struct Moving {
     pub all_click: bool,
     /// What players and mobs stand on and run into (none: they go through it).
     solid: Option<Arc<Shape>>,
+    /// Hoppers of the world and the like reach what its blocks hold.
+    pub hoppers: bool,
     /// Goes up whenever it moves, turns or changes.
     pub version: u64,
     /// The parts by their place.
@@ -152,6 +155,14 @@ pub struct Met {
     pub t: f64,
 }
 
+/// The boxes of a block that stop what flies into it, from its low corner.
+pub fn bodies(p: &Part) -> impl Iterator<Item = [f64; 6]> + use<> {
+    // (Powder snow lets things in.)
+    let soft = registry().info(p.state).has(flag::SHAPE_BY_ENTITY) && registry().block_of(p.state).name == "powder_snow";
+    let boxes = if soft { &[][..] } else { collide::shape_at(p.state, p.at) };
+    boxes.iter().map(|b| b.map(|v| v as f64))
+}
+
 pub fn of(m: &Mob) -> Option<&Moving> {
     match &m.kind {
         Kind::Moving(s) => Some(s),
@@ -185,6 +196,7 @@ pub fn become_structure(m: &mut Mob, parts: Vec<Part>, turn: Quat, motion: Motio
         changed: false,
         all_click: false,
         solid: None,
+        hoppers: false,
         version: 0,
         parts,
         turn,
@@ -357,8 +369,36 @@ impl Moving {
     /// The first block, by its outline, on the line between two points of the world. (Not one
     /// the line starts in: players can stand in a structure.)
     pub fn first_on_line(&self, pos: [f64; 3], from: [f64; 3], to: [f64; 3]) -> Option<Met> {
+        self.first_met(self.inside(pos, from), self.inside(pos, to), |p| outlines::boxes(p.state, p.at))
+    }
+
+    /// The first block that stops something small that flies from one point of the world to
+    /// another in the next tick, while the structure goes on its way, and the point it stops
+    /// at in the structure.
+    pub fn stops(&self, pos: [f64; 3], from: [f64; 3], to: [f64; 3]) -> Option<(Met, [f64; 3])> {
+        let (then, turn) = self.ahead(pos, 1);
+        let a = self.inside(pos, from);
+        let b = turn::turned(turn::undone(turn), [0, 1, 2].map(|i| to[i] - then[i]));
+        let met = self.first_met(a, b, |p| bodies(p))?;
+        Some((met, [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * met.t)))
+    }
+
+    /// Where a point of the structure is going to be in the world when the next tick is over.
+    pub fn soon(&self, pos: [f64; 3], p: [f64; 3]) -> [f64; 3] {
+        let (then, turn) = self.ahead(pos, 1);
+        let t = turn::turned(turn, p);
+        [0, 1, 2].map(|i| then[i] + t[i])
+    }
+
+    /// How it is going to be turned then.
+    pub fn soon_turned(&self) -> Quat {
+        self.ahead([0.0; 3], 1).1
+    }
+
+    /// The first block on the line between two points of the structure of which a box is met.
+    fn first_met<B: Iterator<Item = [f64; 6]>>(&self, from: [f64; 3], to: [f64; 3], boxes: impl Fn(&Part) -> B) -> Option<Met> {
         // With the low corner of the block at 0 0 0 at 0 0 0.
-        let [a, b] = [from, to].map(|p| self.inside(pos, p).map(|v| v + 0.5));
+        let [a, b] = [from, to].map(|p| p.map(|v| v + 0.5));
         let d = [0, 1, 2].map(|i| b[i] - a[i]);
         let [low, high] = self.room;
         let all: [f64; 6] = std::array::from_fn(|i| if i < 3 { low[i] as f64 } else { high[i - 3] as f64 + 1.0 });
@@ -369,7 +409,7 @@ impl Moving {
         let step = d.map(|v| if v > 0.0 { 1 } else { -1 });
         loop {
             if let Some(p) = self.part(cell) {
-                let met = outlines::boxes(p.state, p.at).filter_map(|b| {
+                let met = boxes(p).filter_map(|b| {
                     let b = std::array::from_fn(|i| b[i] + cell[i % 3] as f64);
                     let (t, _) = turn::through(b, a, d)?;
                     (0.0..=1.0).contains(&t).then(|| (t, turn::side_met(b, a, d)))
@@ -671,6 +711,9 @@ pub fn save(m: &Mob, c: &mut Compound) {
     if s.solid.is_some() {
         o.insert("solid", Tag::Byte(1));
     }
+    if s.hoppers {
+        o.insert("hoppers", Tag::Byte(1));
+    }
     match s.motion {
         Motion::Still => {}
         Motion::Drive { velocity, axis, degrees } => {
@@ -696,8 +739,8 @@ pub fn load(m: &mut Mob, c: &Compound) {
         // (A block that is not known any more is left out, but not one of a plugin that is
         // missing.)
         let block = o.get("block")?;
-        let was = (palette_entry(block).is_none() && missing::stranger(block).is_some()).then(|| Box::new(block.clone()));
-        let state = if was.is_some() { missing::STAND_IN } else { read_block(block) };
+        let was = (state_of(block).is_none() && missing::stranger(block).is_some()).then(|| Box::new(block.clone()));
+        let state = if was.is_some() { missing::STAND_IN } else { state_of(block).unwrap_or(0) };
         if behavior::air(state) {
             return None;
         }
@@ -720,6 +763,7 @@ pub fn load(m: &mut Mob, c: &Compound) {
     if let Some(s) = of_mut(m) {
         s.all_click = o.flag("all_click");
         s.set_solid(o.flag("solid"));
+        s.hoppers = o.flag("hoppers");
     }
 }
 

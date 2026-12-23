@@ -500,7 +500,7 @@ impl Sim {
         let r = shape.radius() + 1.0;
         let mut all = self.entities_in_box(&Aabb { min: pos.map(|v| v - r), max: pos.map(|v| v + r) });
         all.retain(|(id, b)| {
-            self.vehicle_of(*id).is_none() && {
+            self.vehicle_of(*id).is_none() && !self.flies(*id) && {
                 let mut on = false;
                 let under = Aabb { min: [b.min[0], b.min[1] - STEADY, b.min[2]], max: [b.max[0], b.min[1] + STEADY, b.max[2]] };
                 Stands { shape, pos, turn }.each_in(&under, |c| on |= (c.bb.max[1] - b.min[1]).abs() < STEADY);
@@ -523,7 +523,7 @@ impl Sim {
                 Stands { shape: &shape, pos, turn }.each_in(&b.inflate(-1.0e-3, -1.0e-3, -1.0e-3), |_| hit = true);
                 hit
             };
-            if self.vehicle_of(e).is_none() && !goes.iter().any(|g| g.0 == e) && hit(now) && !hit(was) {
+            if self.vehicle_of(e).is_none() && !self.flies(e) && !goes.iter().any(|g| g.0 == e) && hit(now) && !hit(was) {
                 goes.push((e, b));
             }
         }

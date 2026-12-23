@@ -90,15 +90,6 @@ pub fn tags() -> &'static [(&'static str, String)] {
     })
 }
 
-/// The same value, in whatever order the entries of its objects stand.
-pub fn same(a: &Tag, b: &Tag) -> bool {
-    match (a, b) {
-        (Tag::Compound(a), Tag::Compound(b)) => a.0.len() == b.0.len() && a.0.iter().all(|(k, v)| b.get(k).is_some_and(|w| same(v, w))),
-        (Tag::List(_, a), Tag::List(_, b)) => a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same(a, b)),
-        _ => a == b,
-    }
-}
-
 impl ItemStack {
     /// A stack with a component patch, of which only what differs from the item's own
     /// components is kept (`PatchedDataComponentMap.fromPatch`).
@@ -109,7 +100,7 @@ impl ItemStack {
         let mut c = patch.unwrap_or_default();
         c.0.retain(|(k, v)| match k.strip_prefix('!') {
             Some(gone) => get(id, gone.trim_start_matches("minecraft:")).is_some(),
-            None => !get(id, k.trim_start_matches("minecraft:")).is_some_and(|own| same(&own, v)),
+            None => !get(id, k.trim_start_matches("minecraft:")).is_some_and(|own| *own == *v),
         });
         ItemStack { id, count, components: (!c.0.is_empty()).then(|| Box::new(c)) }
     }

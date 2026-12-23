@@ -1002,6 +1002,20 @@ pub fn palette_entry(t: &Tag) -> Option<u16> {
     }
 }
 
+/// `BlockState.CODEC` (26.x) read back, as entities and block entities hold a block. (A property
+/// that does not fit is as the block has it by default.)
+pub fn state_of(t: &Tag) -> Option<u16> {
+    let r = registry();
+    match t {
+        Tag::String(name) => r.block(name).map(|b| b.default),
+        Tag::Compound(c) => {
+            let props = c.compound("properties");
+            r.state(c.str("id")?, |k| props.and_then(|p| p.str(k)))
+        }
+        _ => None,
+    }
+}
+
 /// `BlockState.CODEC` (26.x), as entities and block entities save a block: its name for the
 /// default state, else `{id, properties}`.
 pub fn state_tag(s: u16) -> Tag {

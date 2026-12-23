@@ -26,7 +26,7 @@ impl Sim {
         let entity = if a.has("entity") { Some(self.arg_entity(a, "entity", src)?) } else { None };
         let cause = if a.has("cause") { Some(self.arg_entity(a, "cause", src)?) } else { None };
         let attacker = cause.or(entity);
-        let name = self.name_anywhere(target);
+        let name = self.name_told(target, src);
         // Where it comes from: `at` a place, else whatever deals it.
         let pos = if a.has("location") { Some(self.arg_pos(a, "location", src)?) } else { entity.and_then(|e| self.entity_pos(e)) };
         // The target is hurt in its own level.

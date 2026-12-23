@@ -106,82 +106,11 @@ fn update_description(m: &mut Mob) {
     m.data.set(meta::MANNEQUIN_DESCRIPTION, Value::Text(v));
 }
 
-/// `ExtraCodecs.PLAYER_NAME`: at most 16 characters, none of them blank or control.
-fn valid_name(s: &str) -> bool {
-    s.chars().count() <= 16 && s.chars().all(|c| c as u32 > 32 && (c as u32) < 127)
-}
-
-/// A UUID as the codecs read it: four ints, or the dashed string.
-fn read_uuid(t: &Tag) -> Option<[i32; 4]> {
-    match t {
-        Tag::String(s) => {
-            let u = uuid::Uuid::parse_str(s).ok()?.as_u128();
-            Some([(u >> 96) as i32, (u >> 64) as i32, (u >> 32) as i32, u as i32])
-        }
-        _ => t.ints(),
-    }
-}
-
-/// `ExtraCodecs.PROPERTY_MAP` in its list form: up to 16 `{name, value, signature?}`.
-fn read_properties(t: &Tag) -> Option<Vec<Tag>> {
-    let Tag::List(_, l) = t else { return None };
-    if l.len() > 16 {
-        return None;
-    }
-    l.iter()
-        .map(|p| {
-            let p = p.as_compound()?;
-            let name = p.str("name").filter(|n| n.len() <= 64)?;
-            let value = p.str("value").filter(|v| v.len() <= 32767)?;
-            let mut out = Compound::new();
-            out.insert("name", Tag::String(name.into()));
-            out.insert("value", Tag::String(value.into()));
-            if let Some(sig) = p.str("signature").filter(|s| s.len() <= 1024) {
-                out.insert("signature", Tag::String(sig.into()));
-            }
-            Some(Tag::Compound(out))
-        })
-        .collect()
-}
-
 /// `ResolvableProfile.CODEC` read and written back: a bare player name, or a compound with
 /// an optional name, id and properties plus the skin patch (texture, cape, elytra, model).
-/// None when vanilla would refuse it (the mannequin keeps its profile then).
+/// None when nothing of it can be read (the mannequin keeps its profile then).
 pub fn read_profile(t: &Tag) -> Option<Arc<Tag>> {
-    let mut out = Compound::new();
-    match t {
-        Tag::String(s) if valid_name(s) => {
-            out.insert("name", Tag::String(s.clone()));
-        }
-        Tag::Compound(c) => {
-            if let Some(n) = c.get("name") {
-                let n = n.as_str().filter(|n| valid_name(n))?;
-                out.insert("name", Tag::String(n.into()));
-            }
-            if let Some(id) = c.get("id") {
-                out.insert("id", Tag::IntArray(read_uuid(id)?.to_vec()));
-            }
-            if let Some(p) = c.get("properties") {
-                let props = read_properties(p)?;
-                if !props.is_empty() {
-                    out.insert("properties", Tag::List(10, props));
-                }
-            }
-            for key in ["texture", "cape", "elytra"] {
-                if let Some(v) = c.get(key) {
-                    let v = v.as_str()?;
-                    let id = if v.contains(':') { v.to_string() } else { format!("minecraft:{v}") };
-                    out.insert(key, Tag::String(id.into()));
-                }
-            }
-            if let Some(v) = c.get("model") {
-                let v = v.as_str().filter(|v| *v == "wide" || *v == "slim")?;
-                out.insert("model", Tag::String(v.into()));
-            }
-        }
-        _ => return None,
-    }
-    Some(Arc::new(Tag::Compound(out)))
+    crate::game::component_format::component("profile", t).val.map(Arc::new)
 }
 
 /// `LAYERS_CODEC`: the list of hidden parts as a mask of the shown ones.
@@ -363,12 +292,13 @@ mod tests {
         assert_eq!(p.as_compound().unwrap().str("name"), Some("Notch"));
         assert!(read_profile(&Tag::String("not a name".into())).is_none(), "spaces are not allowed");
         assert!(read_profile(&Tag::String("seventeen_letters".into())).is_none(), "16 at most");
-        let p = read_profile(&snbt(r#"{id:"00000001-0000-0002-0000-000300000004",properties:[],model:"slim",texture:"a/b"}"#)).unwrap();
+        assert!(read_profile(&snbt(r#"{id:"00000001-0000-0002-0000-000300000004"}"#)).is_none(), "an id is four numbers");
+        let p = read_profile(&snbt(r#"{id:[1b,2,3d,4],properties:[],model:"slim",texture:"a/b"}"#)).unwrap();
         let c = p.as_compound().unwrap();
-        assert_eq!(c.get("id"), Some(&Tag::IntArray(vec![1, 2, 3, 4])), "a dashed id becomes four ints");
+        assert_eq!(c.get("id"), Some(&Tag::IntArray(vec![1, 2, 3, 4])), "of whatever kind");
         assert!(c.get("properties").is_none(), "no properties are left out");
         assert_eq!((c.str("model"), c.str("texture")), (Some("slim"), Some("minecraft:a/b")));
-        assert!(read_profile(&snbt(r#"{model:"tall"}"#)).is_none());
+        assert_eq!(*read_profile(&snbt(r#"{model:"tall",name:"Ann"}"#)).unwrap(), snbt(r#"{name:"Ann"}"#), "what can be read counts");
     }
 
     #[test]

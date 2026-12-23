@@ -304,9 +304,12 @@ mod plugin_players;
 pub(in crate::game) use plugin_players::OwnTime;
 mod plugin_structures;
 mod structure_clicks;
+mod structure_shots;
 mod structure_solids;
 #[cfg(test)]
 mod structure_click_tests;
+#[cfg(test)]
+mod structure_shot_tests;
 #[cfg(test)]
 mod structure_solid_tests;
 mod structure_contents;
@@ -808,6 +811,8 @@ struct Sim {
     hopper_used: rustc_hash::FxHashMap<[i32; 3], u64>,
     /// Dropped items by the block they are in, and the tick that was worked out on.
     item_index: (u64, HashMap<[i32; 3], Vec<i32>>),
+    /// What a block of a moving structure holds, while a hopper or the like is at it.
+    loan: Option<structure_contents::Loan>,
     /// Map data loaded so far.
     maps: super::map::Maps,
     /// The block update engine (neighbour updates, scheduled ticks, block events).
@@ -1069,7 +1074,7 @@ impl Sim {
             }
             settings.gamemode = 3;
         }
-        let mut sim = Sim { rules, sequences, block_answered: None, doer: None, tongues: Default::default(), click: Default::default(), time, world, s: settings, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, arrivals: 0, tick: 0, turns_due: false, online, any_moved: false, near: Near::keeping(), containers: Default::default(), openers: HashMap::new(), tickers: Default::default(), ticking: Default::default(), tickers_seen: u32::MAX, hopper_used: Default::default(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), aways: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), held: Default::default(), debug: Default::default(), parking: false, land: Default::default() };
+        let mut sim = Sim { rules, sequences, block_answered: None, doer: None, tongues: Default::default(), click: Default::default(), time, world, s: settings, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, arrivals: 0, tick: 0, turns_due: false, online, any_moved: false, near: Near::keeping(), containers: Default::default(), openers: HashMap::new(), tickers: Default::default(), ticking: Default::default(), tickers_seen: u32::MAX, hopper_used: Default::default(), item_index: (u64::MAX, HashMap::new()), loan: None, maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), aways: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), held: Default::default(), debug: Default::default(), parking: false, land: Default::default() };
         sim.entities.sections.clock = sim.mobs.list.sections.clock.clone();
         sim.next_id = sim.s.first_entity_id.max(1);
         sim.apply_rules();
@@ -3253,6 +3258,9 @@ impl Sim {
                         }
                     }
                 }
+            }
+            for p in self.places_lent() {
+                self.tickers.changed(&p);
             }
         }
     }

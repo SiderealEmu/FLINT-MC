@@ -55,7 +55,7 @@ impl Cost {
         }
         self.components
             .as_ref()
-            .is_none_or(|c| c.0.iter().all(|(k, v)| s.components.as_ref().and_then(|have| have.get(k)).is_some_and(|h| same_component(h, v))))
+            .is_none_or(|c| c.0.iter().all(|(k, v)| s.whole(k.trim_start_matches("minecraft:")).is_some_and(|h| same_component(&h, v))))
     }
 
     fn to_nbt(&self) -> Compound {
@@ -70,7 +70,7 @@ impl Cost {
 
     fn from_nbt(c: &Compound) -> Option<Cost> {
         let item = c.str("id").and_then(items::item_id)?;
-        let count = c.get("count").map_or(Some(1), Tag::cut).filter(|n| *n > 0)?;
+        let count = c.get("count").and_then(Tag::cut).filter(|n| *n > 0).unwrap_or(1);
         let components = c.compound("components").filter(|c| !c.0.is_empty()).map(|c| Box::new(c.clone()));
         Some(Cost { item, count, components })
     }

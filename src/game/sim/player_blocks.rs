@@ -525,9 +525,12 @@ impl OnWay<'_> {
         }
         let flat = if old < -0.13 { -0.05 / old } else { 1.0 };
         p.melee.server_vel = [v[0] * flat, (-0.05 - 0.08) * 0.98_f32 as f64, v[2] * flat];
-        p.end_fall();
+        // (`maybeDoSlideAchievement` comes before the fall is forgotten.)
         if self.sim.game_time() % 20 == 0 {
             self.sim.adv_slide_down(self.id, state);
+        }
+        if let Some(p) = self.sim.players.get_mut(&self.id) {
+            p.end_fall();
         }
         // `maybeDoSlideEffects`.
         if fastrand::u32(0..5) == 0 {

@@ -296,19 +296,8 @@ impl Attrs {
             let a = a as u8;
             self.set_base(a, c.float("base").unwrap_or(0.0));
             if let Some(mods) = c.list("modifiers") {
-                for m in mods {
-                    let crate::nbt::Tag::Compound(m) = m else {
-                        continue;
-                    };
-                    let (Some(id), Some(amount)) = (m.str("id"), m.float("amount")) else {
-                        continue;
-                    };
-                    let op = match m.str("operation") {
-                        Some("add_multiplied_base") => 1,
-                        Some("add_multiplied_total") => 2,
-                        _ => 0,
-                    };
-                    self.set_modifier(a, id.to_string(), amount, op);
+                for m in mods.iter().filter_map(crate::game::attribute::read_modifier) {
+                    self.set_modifier(a, m.id, m.amount, m.op);
                 }
             }
         }

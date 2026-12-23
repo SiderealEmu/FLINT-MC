@@ -3,7 +3,7 @@
 numbers of another kind, texts, lists and objects that do not belong there, on vanilla and on
 Flint, and what both then hold (`/data get`) is compared field by field.
 
-    typed_data.py VANILLA_RCON FLINT_RCON [-k entity|block] [-t cow,item] [-n PROBES] [-s SEED]
+    typed_data.py VANILLA_RCON FLINT_RCON [-k entity|block] [-t cow,item] [-n PROBES] [-s SEED] [-r]
 
 Both servers: flat worlds, RCON password "parity". The game stands still meanwhile (`/tick freeze`),
 so timers do not matter. Which fields a type has is found out from vanilla: those it saves, and
@@ -81,6 +81,59 @@ VALUES = GUESSES + [
     "[{data:{entity:{id:'minecraft:pig'}},weight:2}]", "[{weight:1}]", "['minecraft:angler_pottery_sherd','brick']", "[{pattern:'minecraft:base',color:'red'}]", "[{pattern:'nope',color:'red'},{pattern:'cross',color:'x'}]",
 ]
 
+# Whole values of the fields that hold more: with -r only these are written, with one part of them off.
+STONE, SWORD = "{id:'minecraft:stone',count:3}", "{id:'minecraft:diamond_sword',count:1,components:{'minecraft:damage':5,'minecraft:enchantments':{'minecraft:sharpness':2}}}"
+EFFECT = "{id:'minecraft:speed',amplifier:1b,duration:200,ambient:0b,show_particles:1b,show_icon:1b,hidden_effect:{id:'minecraft:speed',amplifier:0b,duration:400}}"
+MODIFIERS = "[{id:'a:b',amount:2.0d,operation:'add_value'},{id:'a:c',amount:0.5d,operation:'add_multiplied_base'}]"
+HOME = "{value:{dimension:'minecraft:overworld',pos:[I;1,2,3]}}"
+SPAWN = "{entity:{id:'minecraft:pig',Tags:['a']},custom_spawn_rules:{block_light_limit:{min_inclusive:0,max_inclusive:7},sky_light_limit:3},equipment:{loot_table:'minecraft:equipment/trial_chamber',slot_drop_chances:0.5f}}"
+TRIAL = f"{{spawn_range:5,total_mobs:3.0f,simultaneous_mobs:2.0f,total_mobs_added_per_player:1.5f,simultaneous_mobs_added_per_player:1.0f,ticks_between_spawn:30,spawn_potentials:[{{data:{SPAWN},weight:2}}],loot_tables_to_eject:[{{data:'minecraft:chests/simple_dungeon',weight:3}}],items_to_drop_when_ominous:'minecraft:chests/igloo_chest'}}"
+SIGN = "{messages:['a',{text:'b',color:'red'},{translate:'c.d',with:['x',1]},''],filtered_messages:['a','b','c','d'],color:'red',has_glowing_text:1b}"
+MATRIX = "{left_rotation:[0.0f,0.0f,0.0f,1.0f],right_rotation:[0.0f,0.0f,0.0f,1.0f],translation:[0.5f,0.0f,0.0f],scale:[1.0f,2.0f,1.0f]}"
+VIBRATION = "{game_event:'minecraft:step',distance:3.5f,pos:[1.0d,2.0d,3.0d],source:[I;1,2,3,4],projectile_owner:[I;5,6,7,8]}"
+STATE = "{id:'minecraft:oak_stairs',properties:{facing:'west',half:'top',waterlogged:'true'}}"
+RICH = {
+    "Offers": f"{{Recipes:[{{buy:{{id:'minecraft:emerald',count:2}},buyB:{STONE},sell:{SWORD},uses:1,maxUses:12,rewardExp:1b,xp:2,priceMultiplier:0.05f,specialPrice:1,demand:3}},{{buy:{{id:'minecraft:dirt',count:1,components:{{'minecraft:damage':3}}}},sell:{STONE}}}]}}",
+    "Gossips": "[{Type:'minor_negative',Value:5,Target:[I;1,2,3,4]},{Type:'trading',Value:9,Target:[I;1,2,3,4]}]",
+    "VillagerData": "{type:'minecraft:desert',profession:'minecraft:farmer',level:3}",
+    "active_effects": f"[{EFFECT},{{id:'minecraft:luck',duration:-1}}]",
+    "potion_contents": f"{{potion:'minecraft:swiftness',custom_color:255,custom_effects:[{EFFECT}],custom_name:'x'}}",
+    "attributes": f"[{{id:'minecraft:max_health',base:30.0d,modifiers:{MODIFIERS}}},{{id:'minecraft:armor',base:2.0d}}]",
+    "equipment": f"{{mainhand:{SWORD},offhand:{STONE},head:{{id:'minecraft:stone',count:1}}}}",
+    "drop_chances": "{mainhand:0.5f,head:2.0f}",
+    "Brain": f"{{memories:{{'minecraft:home':{HOME},'minecraft:job_site':{HOME},'minecraft:meeting_point':{HOME},'minecraft:last_slept':{{value:5L}},'minecraft:last_worked_at_poi':{{value:7L,ttl:90L}},'minecraft:liked_player':{{value:[I;1,2,3,4]}},"
+             f"'minecraft:liked_noteblock':{HOME},'minecraft:liked_noteblock_cooldown_ticks':{{value:600}},'minecraft:item_pickup_cooldown_ticks':{{value:50}},'minecraft:angry_at':{{value:[I;1,2,3,4],ttl:500L}},'minecraft:admiring_item':{{value:1b}},"
+             f"'minecraft:hunted_recently':{{value:1b,ttl:30L}},'minecraft:is_panicking':{{value:0b}},'minecraft:is_pregnant':{{value:{{}}}},'minecraft:ram_cooldown_ticks':{{value:9}},'minecraft:long_jump_cooling_down':{{value:9}},'minecraft:temptation_cooldown_ticks':{{value:9}},"
+             f"'minecraft:play_dead_ticks':{{value:9}},'minecraft:gaze_cooldown_ticks':{{value:9}},'minecraft:dig_cooldown':{{value:{{}},ttl:900L}},'minecraft:touch_cooldown':{{value:{{}}}},'minecraft:breeze_jump_target':{{value:[I;1,2,3]}},'minecraft:breeze_shoot':{{value:{{}},ttl:4L}},"
+             f"'minecraft:sniffer_explored_positions':{{value:[{{dimension:'minecraft:overworld',pos:[I;1,2,3]}},{{dimension:'minecraft:the_end',pos:[I;1,2,4]}}]}},'minecraft:visited_block_positions':{{value:[{{dimension:'minecraft:overworld',pos:[I;1,2,3]}}],ttl:80L}}}}}}",
+    "listener": f"{{event_delay:3,event:{VIBRATION},selector:{{tick:5L,event:{VIBRATION}}}}}",
+    "anger": "{suspects:[{uuid:[I;1,2,3,4],anger:50},{uuid:[I;5,6,7,8],anger:90}]}",
+    "transformation": MATRIX,
+    "brightness": "{sky:15,block:3}",
+    "leash": "[I;1,2,3]",
+    "locator_bar_icon": "{style:'minecraft:default',color:255}",
+    "custom_particle": "{type:'minecraft:dust',color:[1.0f,0.5f,0.0f],scale:2.0f}",
+    "block_state": STATE, "BlockState": STATE, "DisplayState": STATE,
+    "carriedBlockState": STATE, "inBlockState": STATE, "blockState": STATE,
+    "TileEntityData": "{Items:[{Slot:0b,id:'minecraft:stone',count:1}]}",
+    "item": SWORD, "Item": SWORD, "FireworksItem": "{id:'minecraft:firework_rocket',count:1,components:{'minecraft:fireworks':{flight_duration:2b,explosions:[{shape:'star',colors:[I;255,3],fade_colors:[I;1],has_trail:1b,has_twinkle:0b}]}}}",
+    "weapon": SWORD, "RecordItem": "{id:'minecraft:music_disc_cat',count:1}", "Book": "{id:'minecraft:written_book',count:1,components:{'minecraft:written_book_content':{title:'t',author:'a',pages:['x',{raw:'y'}],generation:1}}}",
+    "Inventory": f"[{STONE},{{id:'minecraft:bread',count:4}}]", "Items": f"[{{Slot:0b,id:'minecraft:stone',count:3}},{{Slot:1b,id:'minecraft:diamond_sword',count:1,components:{{'minecraft:damage':5}}}}]",
+    "profile": "{name:'Ann',id:[I;1,2,3,4],properties:[{name:'textures',value:'eA==',signature:'x'}],texture:'minecraft:entity/a',model:'slim'}",
+    "Pose": "{Head:[1.0f,2.0f,3.0f],Body:[0.0f,5.0f,0.0f],LeftArm:[1.0f,0.0f,0.0f]}",
+    "attack": "{player:[I;1,2,3,4],timestamp:5L}", "interaction": "{player:[I;1,2,3,4],timestamp:5L}",
+    "stew_effects": "[{id:'minecraft:speed',duration:20},{id:'minecraft:luck'}]", "Trusted": "[[I;1,2,3,4],[I;5,6,7,8]]",
+    "SpawnData": SPAWN, "SpawnPotentials": f"[{{data:{SPAWN},weight:2}},{{data:{{entity:{{id:'minecraft:cow'}}}},weight:1}}]", "spawn_data": SPAWN, "normal_config": TRIAL, "ominous_config": TRIAL,
+    "config": "{loot_table:'minecraft:chests/simple_dungeon',override_loot_table_to_display:'minecraft:chests/igloo_chest',activation_range:4.0d,deactivation_range:4.5d,key_item:{id:'minecraft:trial_key',count:1}}",
+    "server_data": f"{{rewarded_players:[[I;1,2,3,4]],state_updating_resumes_at:5L,items_to_eject:[{STONE}],total_ejections_needed:2}}",
+    "shared_data": f"{{display_item:{STONE},connected_players:[[I;1,2,3,4]],connected_particles_range:4.5d}}",
+    "bees": "[{entity_data:{id:'minecraft:bee',HasNectar:1b},ticks_in_hive:5,min_ticks_in_hive:600}]", "patterns": "[{pattern:'minecraft:base',color:'red'},{pattern:'minecraft:cross',color:'blue'}]",
+    "front_text": SIGN, "back_text": SIGN, "sherds": "['minecraft:angler_pottery_sherd','minecraft:brick','minecraft:brick','minecraft:brick']", "RecipesUsed": "{'minecraft:stone':3,'minecraft:charcoal':2}",
+    "primary_effect": "'minecraft:speed'", "exit_portal": "[I;1,2,3]", "lock": "{items:'minecraft:stone',count:{min:1},components:{'minecraft:custom_name':'x'}}", "data": "{test:'a:b',size:[I;1,2,3],rotation:'none',ignore_entities:0b,status:'cleared',error_message:'x'}",
+    "CustomName": "{text:'a',color:'red',bold:1b,extra:['b',{translate:'c'}],hover_event:{action:'show_text',value:'z'},click_event:{action:'suggest_command',command:'/x'}}",
+    "text": "{text:'a',color:'red',bold:1b,extra:['b',{translate:'c'}],hover_event:{action:'show_text',value:'z'},click_event:{action:'suggest_command',command:'/x'}}",
+}
+
 BLOCKS = """chest trapped_chest barrel furnace smoker blast_furnace oak_sign oak_hanging_sign white_banner player_head shulker_box decorated_pot
 suspicious_sand beehive campfire comparator daylight_detector spawner structure_block jigsaw command_block conduit vault trial_spawner end_gateway
 end_portal ender_chest calibrated_sculk_sensor sculk_sensor sculk_shrieker sculk_catalyst crafter hopper dispenser dropper lectern jukebox beacon bell
@@ -123,19 +176,20 @@ class Thing:
         return self.r.cmd(f"data get {self.target}")
 
 
-def held(answer):
-    """The fields of a dump, or what was said instead."""
+def held(answer, key=""):
+    """The fields of a dump after `key` was written, or what was said instead."""
     if "{" not in answer or "data" not in answer:
         return {"": re.sub(r"[\d.]+", "#", answer)}
-    return {k: v for k, v in fields(answer).items() if not any(k == w or k.startswith(w + ".") for w in LEFT)}
+    # (Vanilla writes gossips in the order of a hash map.)
+    return {k: sorted(v, key=str) if k == "Gossips" and isinstance(v, list) else v for k, v in fields(answer).items() if not any(k == w or k.startswith(w + ".") for w in LEFT if w.split(".")[0] != key)}
 
 
-def odd(rng, was, far=True):
+def odd(rng, was, far=True, inside=False):
     """A value for a field that now is `was`: at random, or what is there, a little off (`far`: or a
-    good deal)."""
+    good deal; `inside`: only what is in it)."""
     if isinstance(was, str) and re.fullmatch(r"-?[\d.]+(?:[eE][-+]?\d+)?[bslfdBSLFD]?", was) and rng.random() < 0.4:
         return rng.choice(NUMBERS)  # (for what a small number makes of a large one)
-    if was is None or rng.random() < 0.55:
+    if was is None or not inside and rng.random() < 0.55:
         return rng.choice(VALUES)
 
     def text(v):
@@ -208,24 +262,30 @@ def work(a, names, told):
                 now = both[0].dump()
                 if "{" in now:
                     known.update({k: w for k, w in snbt(now[now.index("{"):]).items() if k not in known})
-        names = [k for k in known if k not in ("id", "UUID", "x", "y", "z")]
+        names = [k for k in known if k not in ("id", "UUID", "x", "y", "z") and (k in RICH or not a.r)]
+        if not names:
+            continue
         [t.make() for t in both]
         for _ in range(a.n):
             k = rng.choice(names)
-            change = f'{{"{k}":{odd(rng, known.get(k), k != 'Pos')}}}'
+            was = snbt(RICH[k]) if k in RICH and (a.r or rng.random() < 0.5) else known.get(k)
+            if k == "Brain" and was and len(was.get("memories", ())) > 9:
+                was = {"memories": dict(rng.sample(sorted(was["memories"].items(), key=lambda x: x[0]), 9))}
+            change = f'{{"{k}":{odd(rng, was, k != "Pos", a.r)}}}'
             if len(change) > 1300:
                 continue
-            said, dumps = zip(*pool.map(lambda t: (t.merge(change), held(t.dump())), both))
+            said, dumps = zip(*pool.map(lambda t: (t.merge(change), held(t.dump(), k)), both))
             # (Vanilla knows the speed of who has never been ticked only when asked for it.)
             off = sorted(x for x in dumps[0].keys() | dumps[1].keys() if dumps[0].get(x) != dumps[1].get(x) and not (x == SPEED and x not in dumps[0]) and not (x in DRAWN and k not in x))
             count += 1
-            if said[0] != said[1] and (name, k, "said") not in told:
+            # (Vanilla writes attributes in the order of a hash map, so they may be "the same" by chance.)
+            if said[0] != said[1] and k != "attributes" and (name, k, "said") not in told:
                 told.add((name, k, "said"))
                 print(f"{name} {change}\n    says V {said[0][:150]}\n         F {said[1][:150]}", flush=True)
             for x in off[:4]:
                 if (name, x) not in told:
                     told.add((name, x))
-                    print(f"{name} {change}\n    {x}: V {str(dumps[0].get(x))[:150]}  F {str(dumps[1].get(x))[:150]}", flush=True)
+                    print(f"{name} {change}\n    {x}: V {str(dumps[0].get(x))[:a.w]}  F {str(dumps[1].get(x))[:a.w]}", flush=True)
             if off or "" in dumps[0]:
                 [t.make() for t in both]
     return count
@@ -248,6 +308,8 @@ def main():
     p.add_argument("-t", default="")
     p.add_argument("-n", type=int, default=20)
     p.add_argument("-s", type=int, default=1)
+    p.add_argument("-w", type=int, default=150, help="how much of a value is told")
+    p.add_argument("-r", action="store_true", help="only fields that hold more than one value, one part of them off")
     a = p.parse_args()
     names = [t for t, _ in types()] if a.k == "entity" else BLOCKS
     names = [n for n in names if n not in ("player", "lightning_bolt", "fishing_bobber") and (not a.t or n in a.t.split(","))]
