@@ -300,10 +300,11 @@ impl Sim {
 
     /// Every few seconds: keep the land around each player, and have what is missing of it
     /// made. That is what the player is shown (their connection asks for that itself), and all
-    /// that ticks around them with its neighbours, even where the client sees less far.
+    /// that ticks around them (block entities one chunk further out than entities) with its
+    /// neighbours, even where the client sees less far.
     pub(super) fn keep_land(&mut self) {
         let (view, sim) = (self.s.view_distance, self.s.simulation_distance);
-        let runs = sim.min(view) + 1;
+        let runs = sim.min(view) + 2;
         let (players, land) = (&self.players, &mut self.land);
         land.views.retain(|id, _| players.contains_key(id));
         for p in players.all() {
@@ -312,7 +313,7 @@ impl Sim {
             // What the player is shown (their own tuned view distance once their connection
             // has said it) and what runs around them.
             let shown = if p.chunk_radius > 0 { p.chunk_radius.min(view) } else { view };
-            w.keep_loaded(c, shown.max(sim) + 1);
+            w.keep_loaded(c, (shown + 1).max(runs));
             land.views.entry(p.snap.id).or_default().look(&w, c, runs);
             let missing = w.missing(c, runs);
             if missing.is_empty() {
