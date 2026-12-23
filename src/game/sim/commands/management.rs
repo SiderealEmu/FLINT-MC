@@ -648,7 +648,7 @@ impl Sim {
                     let d = if self.cmd.admin.settings.hardcore { 3 } else { d };
                     if self.s.difficulty != d {
                         self.s.difficulty = d;
-                        self.broadcast(Event::Cmd(Arc::new(command_out::CmdEvent::Difficulty(d))));
+                        self.tell_difficulty();
                     }
                 }
                 quote(DIFFICULTIES[self.s.difficulty as usize & 3])
@@ -965,7 +965,7 @@ fn rule_json(name: &str, is_bool: bool, v: i32) -> String {
 }
 
 /// Vanilla's bounds of the integer game rules: (min, max).
-fn rule_bounds(name: &str) -> (i32, Option<i32>) {
+pub(super) fn rule_bounds(name: &str) -> (i32, Option<i32>) {
     match name {
         "fire_spread_radius_around_player" => (-1, None),
         "max_block_modifications" => (1, None),

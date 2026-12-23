@@ -31,6 +31,8 @@ png = "0.18"
 fastrand = "2"
 # A quick hash for keys the server makes itself (chunk positions, entity ids).
 rustc-hash = "2"
+# Short lists that are nearly always of one (whom a command means), without memory of their own.
+smallvec = "1"
 # Deep function recursion (data packs) grows the stack instead of overflowing it.
 stacker = "0.1"
 log = { version = "0.4", features = ["std"] }

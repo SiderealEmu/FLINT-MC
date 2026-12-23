@@ -314,7 +314,7 @@ fn swimming_costs_food_by_the_whole_way() {
     let at = |y: f64| Pos { x: 0.5, y, z: 0.5, yaw: 0.0, pitch: 0.0, on_ground: false };
     let p = t.players.get_mut(&id).unwrap();
     (p.stance.swimming, p.env.in_water, p.env.under) = (true, true, true);
-    t.movement_stats(id, at(-60.0), at(-62.0));
+    t.movement_stats(id, at(-60.0), at(-62.0), false);
     assert!((t.players[&id].exhaustion - 0.02).abs() < 1.0e-6, "two blocks straight down");
 }
 

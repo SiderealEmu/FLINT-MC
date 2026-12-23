@@ -118,7 +118,7 @@ servers as `WARNING SHOW` lines in its log. Take the lines out once you have lea
 
 ## The scripts
 
-`bedrock_diff list` prints them; they live in `scenarios.go`, `scenarios2.go`, `scenarios_sound.go`, `scenarios_bundle.go`, `scenarios_brush.go`, `scenarios_water.go`, `scenarios_cushion.go`, `scenarios_conduit.go`, `scenarios_trade.go`, `scenarios_itemuse.go`, `scenarios_equip.go`, `scenarios_mace.go`, `scenarios_spear.go`, `scenarios_enchant.go`, `scenarios_blockids.go`, `scenarios_horn.go`, `scenarios_effectends.go`, `scenarios_piston.go`, `scenarios_springs.go`, `scenarios_touch.go`, `scenarios_mount.go`, `scenarios_vehicle.go`, `scenarios_decor.go`, `scenarios_landing.go` and `scenarios_border.go`.
+`bedrock_diff list` prints them; they live in `scenarios.go`, `scenarios2.go`, `scenarios_sound.go`, `scenarios_bundle.go`, `scenarios_brush.go`, `scenarios_water.go`, `scenarios_cushion.go`, `scenarios_conduit.go`, `scenarios_trade.go`, `scenarios_itemuse.go`, `scenarios_equip.go`, `scenarios_mace.go`, `scenarios_spear.go`, `scenarios_enchant.go`, `scenarios_blockids.go`, `scenarios_horn.go`, `scenarios_effectends.go`, `scenarios_piston.go`, `scenarios_springs.go`, `scenarios_touch.go`, `scenarios_mount.go`, `scenarios_vehicle.go`, `scenarios_decor.go`, `scenarios_landing.go`, `scenarios_bulkcraft.go` and `scenarios_border.go`.
 
 | Script | What it plays |
 | --- | --- |
@@ -166,6 +166,7 @@ servers as `WARNING SHOW` lines in its log. Take the lines out once you have lea
 | `blockids` | not a comparison: prints the runtime ids Mojang's server sends for the blocks listed in the file `BEDROCK_DIFF_BLOCKS` (for `tools/bedrock_states.py`) |
 | `trade` | a farmer's trading screen opens (its name, the tier experience, the shape of an offer, who the villager trades with), the first offer is paid for and bought, the screen closes |
 | `special` | crafts without a recipe of their own: two worn swords mended, a firework star of two dyes, a rocket, a decorated pot, a banner on a shield, each shown to the other player |
+| `bulkcraft` | one recipe made many times over in one request, from the grid and from the recipe book: ingots to nuggets, planks of mixed woods, more than was put in; Mojang's server makes at most one stack out of the grid (Flint more), from the book any number |
 | `dive` | a player falls into a pool from five heights and comes out again: the splash and the sounds of going under and coming up, for itself and another player |
 | `typed` | 50 commands typed into the chat, without and with operator rights: refusals, items, levels, effects, blocks, time, weather, titles, sounds, a spawn point, scores in the sidebar, the player list and under names, game modes, a teleport, damage and `/kill` |
 
@@ -266,6 +267,13 @@ ring the bell more often (Java's odds).
 
 `hurtcause` (also `-only`, both servers): `/damage` with every cause Bedrock and Java share;
 the number in the hurt event must be the same.
+
+### Hands: another program moves the player
+
+`bedrock_diff hands -url http://IP:PORT [-name Clicker]` joins and then does what each line of its input says
+(JSON, see `order` in hands.go): look somewhere, click a block, use an item in the air, break a block, tell what
+is in the bag. It answers a line with `done` once the server has heard it, a few milliseconds later.
+`tools/parity/use_fuzz.py` uses it with `BEDROCK=path/to/bedrock_diff,http://IP:PORT`.
 
 ## What the client does like the real game
 

@@ -216,7 +216,14 @@ impl Sim {
         self.send_block_changes();
         let small = power < 2.0 || mode == Mode::Keep;
         let ev = Event::Explosion { center, radius: power, blocks: blocks.len() as i32, small, blast };
-        self.broadcast_near(center, 64.0, ev);
+        // (To the level's players: whose body is gone is none of them.)
+        let ev = Arc::new(ev);
+        for p in self.players.values().filter(|p| !p.body_gone()) {
+            let d = [p.snap.pos.x - center[0], p.snap.pos.y - center[1], p.snap.pos.z - center[2]];
+            if d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < 4096.0 {
+                let _ = p.tx.send(ev.clone());
+            }
+        }
     }
 
     /// `ServerExplosion.hurtEntities`.
@@ -246,7 +253,7 @@ impl Sim {
                 continue;
             }
             if let Some(p) = self.players.get(&id) {
-                if !p.dead && p.gamemode != 3 {
+                if p.gamemode != 3 && !p.body_gone() {
                     found.push(Target::Player(id));
                 }
                 continue;
@@ -312,10 +319,8 @@ impl Sim {
                         source.inspect(|&s| self.note_direct_of(s)); // the death message's blast source
                         self.hurt(id, damage, kind, by, 0.0);
                     }
+                    // (The dead are thrown about as well.)
                     let Some(p) = self.players.get_mut(&id) else { continue };
-                    if p.dead {
-                        continue;
-                    }
                     let resist = p.attr(super::attribute::EXPLOSION_KNOCKBACK_RESISTANCE);
                     // `SimpleExplosionDamageCalculator.getKnockbackMultiplier`: not who flies.
                     let k = if blast != Blast::Normal && p.is_flying() { 0.0 } else { push * (1.0 - resist) };
@@ -340,7 +345,9 @@ impl Sim {
                     // Every entity takes the hit (`hurtServer`); those that aren't living
                     // decide for themselves (end crystals blow up, projectiles shrug it off).
                     if damages {
-                        self.hurt_mob(id, damage, kind, by);
+                        // (A bed or an anchor is a place, not a thing.)
+                        let pos = (kind == DamageKind::BadRespawnPoint).then_some(center);
+                        self.hurt_mob_with(id, damage, Damage { attacker: by, direct: source, pos, ..Damage::of(kind) });
                     }
                     // A fireball or wind charge caught in a blast belongs to who caused it.
                     if self.mobs.list.get(&id).is_some_and(|m| m.tagged("redirectable_projectile")) {

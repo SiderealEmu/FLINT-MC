@@ -1,7 +1,7 @@
 //! The game's own scores and teams, for plugins (plugin API 0.47): what `/scoreboard` and
 //! `/team` show and change. Names and texts were checked before (`words::check_board`).
 
-use super::commands::{Objective, READ_ONLY, Team, valid_criteria};
+use super::commands::{Holder, Objective, Team, valid_criteria};
 use super::*;
 use crate::plugin as pl;
 use crate::text::Text;
@@ -68,14 +68,7 @@ impl Sim {
         if !valid_criteria(&new.criteria) {
             return Err(format!("nothing is called \"{}\" that could be counted", new.criteria));
         }
-        self.add_objective(Objective {
-            name: new.name.clone(),
-            criteria: new.criteria.clone(),
-            display: Text::plain(new.display.as_str()),
-            hearts: new.hearts,
-            display_auto_update: false,
-            format: None,
-        });
+        self.add_objective(Objective { hearts: new.hearts, ..Objective::new(new.name.clone(), new.criteria.clone(), Text::plain(new.display.as_str())) });
         Ok(())
     }
 
@@ -101,24 +94,26 @@ impl Sim {
     /// Set somebody's score, or add to it: what it is now.
     pub(super) fn plug_set_score(&mut self, holder: &str, name: &str, value: i32, add: bool) -> Result<i32, String> {
         let o = self.has_objective(name)?;
-        if READ_ONLY.contains(&o.criteria.as_str()) {
+        if o.read_only {
             return Err(format!("only the game counts {name} ({})", o.criteria));
         }
-        let value = if add { self.cmd.scores.score(holder, name).unwrap_or(0).wrapping_add(value) } else { value };
-        self.set_score(holder, name, value);
+        let holder = Holder::of(holder);
+        let value = if add { self.cmd.scores.score(&holder, name).unwrap_or(0).wrapping_add(value) } else { value };
+        self.set_score(&holder, name, value);
         Ok(value)
     }
 
     pub(super) fn plug_reset_score(&mut self, holder: &str, name: &str) -> bool {
-        let had = self.cmd.scores.score(holder, name).is_some();
-        self.reset_score(holder, name);
+        let holder = Holder::of(holder);
+        let had = self.cmd.scores.score(&holder, name).is_some();
+        self.reset_score(&holder, name);
         had
     }
 
     pub(super) fn plug_scores(&self, name: &str) -> Vec<(String, i32)> {
-        let mut all: Vec<(String, i32)> = self.cmd.scores.scores.iter().filter_map(|(who, m)| Some((who.clone(), m.get(name)?.value))).collect();
-        // (By name among equals, as the map has them.)
-        all.sort_by_key(|s| std::cmp::Reverse(s.1));
+        let Some(o) = self.cmd.scores.objective(name) else { return Vec::new() };
+        let mut all: Vec<(String, i32)> = o.scores.iter().map(|(who, s)| (who.to_string(), s.value)).collect();
+        all.sort_unstable_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
         all
     }
 

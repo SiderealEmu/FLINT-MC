@@ -976,7 +976,7 @@ impl Behavior for CartBehavior {
         };
         m.kind = Kind::Minecart(Box::new(Cart { on_rails: false, flipped: false, cargo, explosions: Vec::new(), run_command: false, first_tick: true, experimental: false, steps: Vec::new() }));
         super::define_data(m);
-        m.data.set_int(meta::ABSTRACT_MINECART_ID_DISPLAY_OFFSET, default_display_offset(m.ty));
+        m.data.define(meta::ABSTRACT_MINECART_ID_DISPLAY_OFFSET, super::super::data::Value::Int(default_display_offset(m.ty)));
         m.yaw = 0.0;
         m.head_yaw = 0.0;
         m.body_yaw = 0.0;

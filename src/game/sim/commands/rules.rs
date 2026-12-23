@@ -23,7 +23,7 @@ impl Sim {
         let show = |v: i32| if is_bool { (v != 0).to_string() } else { v.to_string() };
         let cur = self.rules.get(short);
         let Some(arg) = a.get("value") else {
-            self.ok(src, Text::tr("commands.gamerule.query", vec![t(short), t(show(cur))]), false);
+            ok!(self, src, Text::tr("commands.gamerule.query", vec![t(short), t(show(cur))]), false);
             return Ok(cur);
         };
         let v = match arg {
@@ -35,7 +35,7 @@ impl Sim {
             return Err(CmdError::tr("commands.gamerule.not_set", vec![t(short), t(show(v))]));
         }
         self.set_rule(short, v);
-        self.ok(src, Text::tr("commands.gamerule.set", vec![t(short), t(show(v))]), true);
+        ok!(self, src, Text::tr("commands.gamerule.set", vec![t(short), t(show(v))]), true);
         Ok(v)
     }
 
@@ -43,6 +43,9 @@ impl Sim {
     pub(super) fn rule_changed(&mut self, rule: &str, v: i32) {
         if rule == "advance_time" {
             self.advance_time_changed();
+        }
+        if rule == "limited_crafting" {
+            self.players.values_mut().for_each(|p| p.limited_crafting = v != 0);
         }
         self.broadcast(Event::Cmd(Arc::new(command_out::CmdEvent::GameRule { rule: rule.to_string(), value: v })));
     }
@@ -55,6 +58,26 @@ mod tests {
 
     fn items(s: &Sim, name: &str) -> usize {
         s.entities.values().filter(|e| matches!(&e.body, Body::Item { stack, .. } if stack.info().name == name)).count()
+    }
+
+    /// Who joins hears of the difficulty and the rules as they are, not as the world began.
+    #[test]
+    fn newcomers_are_told_of_changed_rules() {
+        use super::super::super::{Edition, ToGame};
+        use std::sync::Arc;
+        let mut t = sim("rules-newcomer");
+        for c in ["difficulty hard", "gamerule immediate_respawn true", "gamerule limited_crafting true"] {
+            t.console_command(c, false);
+        }
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let (reply, mut got) = tokio::sync::oneshot::channel();
+        t.handle(ToGame::Join { uuid: uuid::Uuid::from_u128(7), name: "New".into(), edition: Edition::Java, properties: Arc::new([]), bedrock: None, skin: None, ip: None, saved: None, resume: None, tx: tx.into(), reply });
+        let info = got.try_recv().unwrap().unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(info.difficulty, 3);
+        assert!(info.rules.bool("immediate_respawn") && !info.rules.bool("reduced_debug_info"));
+        assert!(t.players[&info.id].limited_crafting);
+        t.console_command("gamerule limited_crafting false", false);
+        assert!(!t.players[&info.id].limited_crafting);
     }
 
     /// Vanilla `Block.popResource` and `popExperience` do nothing with `block_drops` off.

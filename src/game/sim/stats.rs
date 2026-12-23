@@ -136,12 +136,12 @@ impl Sim {
     /// A player moved on foot from `old` to `pos` (`ServerGamePacketListenerImpl.
     /// handleMovePlayer`): a jump, and the distance by the way of moving
     /// (`checkMovementStatistics`).
-    pub(super) fn movement_stats(&mut self, id: i32, old: Pos, pos: Pos) {
+    pub(super) fn movement_stats(&mut self, id: i32, old: Pos, pos: Pos, jumps: bool) {
         let Some(p) = self.players.get(&id) else { return };
         let (sprinting, sneaking, gliding) = (p.sprinting, p.env.sneaking, p.fall_flying);
         let (swimming, eyes_under, in_water) = (p.stance.swimming, p.env.under, p.env.in_water);
         let (dx, dy, dz) = (pos.x - old.x, pos.y - old.y, pos.z - old.z);
-        if old.on_ground && !pos.on_ground && dy > 0.0 {
+        if jumps {
             self.award_custom(id, custom::JUMP, 1);
             // `ServerPlayer.jumpFromGround`.
             self.exhaust(id, if sprinting { 0.2 } else { 0.05 });
@@ -358,23 +358,23 @@ mod tests {
         let mut s = sim("stats-move");
         let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
         let at = |x: f64, y: f64, ground: bool| Pos { x, y, z: 0.5, yaw: 0.0, pitch: 0.0, on_ground: ground };
-        s.movement_stats(id, at(0.5, -60.0, true), at(1.5, -60.0, true));
+        s.movement_stats(id, at(0.5, -60.0, true), at(1.5, -60.0, true), false);
         assert_eq!(value(&s, id, custom::WALK_ONE_CM), 100);
         s.players.get_mut(&id).unwrap().sprinting = true;
-        s.movement_stats(id, at(1.5, -60.0, true), at(2.0, -60.0, true));
+        s.movement_stats(id, at(1.5, -60.0, true), at(2.0, -60.0, true), false);
         assert_eq!(value(&s, id, custom::SPRINT_ONE_CM), 50);
         s.players.get_mut(&id).unwrap().sprinting = false;
         s.players.get_mut(&id).unwrap().env.sneaking = true;
-        s.movement_stats(id, at(2.0, -60.0, true), at(2.25, -60.0, true));
+        s.movement_stats(id, at(2.0, -60.0, true), at(2.25, -60.0, true), false);
         assert_eq!(value(&s, id, custom::CROUCH_ONE_CM), 25);
         s.players.get_mut(&id).unwrap().env.sneaking = false;
         // Leaving the ground upwards is a jump; small hops in the air are not flying.
-        s.movement_stats(id, at(2.25, -60.0, true), at(2.35, -59.6, false));
+        s.movement_stats(id, at(2.25, -60.0, true), at(2.35, -59.6, false), true);
         assert_eq!((value(&s, id, custom::JUMP), value(&s, id, custom::FLY_ONE_CM)), (1, 0));
-        s.movement_stats(id, at(2.35, -59.6, false), at(3.35, -59.6, false));
+        s.movement_stats(id, at(2.35, -59.6, false), at(3.35, -59.6, false), false);
         assert_eq!(value(&s, id, custom::FLY_ONE_CM), 100);
         s.players.get_mut(&id).unwrap().fall_flying = true;
-        s.movement_stats(id, at(3.35, -50.0, false), at(3.35, -53.0, false));
+        s.movement_stats(id, at(3.35, -50.0, false), at(3.35, -53.0, false), false);
         assert_eq!(value(&s, id, custom::AVIATE_ONE_CM), 300);
         assert_eq!(value(&s, id, custom::WALK_ONE_CM), 100, "nothing else was counted as walking");
     }
@@ -383,7 +383,7 @@ mod tests {
     fn scores_follow_their_statistic() {
         let mut s = sim("stats-scores");
         let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
-        let name = s.players[&id].snap.name.to_string();
+        let name = s.score_name(id);
         s.console_command("scoreboard objectives add jumps minecraft.custom:minecraft.jump", false);
         s.console_command("scoreboard objectives add hops custom:jump", false);
         s.console_command("scoreboard objectives add rest custom:time_since_rest", false);

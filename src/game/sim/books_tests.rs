@@ -111,6 +111,16 @@ fn a_book_and_quill_takes_its_pages_and_is_signed() {
     // A written book cannot be written in again.
     s.book_edit(id, slot, vec!["again".into()], None);
     assert_eq!(pages(&s, id), ["first", "second"]);
+    // Emptied, it is a fresh book again. A written book has its own stack size by itself.
+    let mut many = stack("writable_book", 5);
+    many.set_component("max_stack_size", Tag::Int(16));
+    hold(&mut s, id, many);
+    s.book_edit(id, slot, vec!["x".into()], None);
+    s.book_edit(id, slot, vec![], None);
+    let kept = |s: &Sim| s.players[&id].inv.held().components.as_ref().map(|c| c.0.iter().map(|(k, _)| k.to_string()).collect::<Vec<_>>());
+    assert_eq!(kept(&s), Some(vec!["minecraft:max_stack_size".to_string()]));
+    s.book_edit(id, slot, vec!["x".into()], Some("Five".into()));
+    assert_eq!(kept(&s), Some(vec!["minecraft:written_book_content".to_string()]));
     // The off hand is slot 40.
     s.players.get_mut(&id).unwrap().inv.set(inventory::OFFHAND, stack("writable_book", 1));
     s.book_edit(id, 40, vec!["left".into()], Some("L".into()));

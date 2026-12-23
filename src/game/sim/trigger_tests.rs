@@ -62,7 +62,7 @@ impl Watched {
     }
 }
 
-fn run(s: &mut Sim, c: &str) -> String {
+pub(super) fn run(s: &mut Sim, c: &str) -> String {
     s.console_command(c, false).join("\n")
 }
 
@@ -275,4 +275,75 @@ fn lightning_strikes() {
     let mut there: Vec<&str> = w.s.mobs.list.values().filter(|m| m.t.name != "lightning_bolt").map(|m| m.t.name).collect();
     there.sort();
     assert_eq!(there, ["creeper", "witch", "zombified_piglin"]);
+}
+
+/// `ServerRecipeBook.addRecipes`: a recipe learned counts at once, even if it's taken away again
+/// within the same tick.
+#[test]
+fn a_recipe_learned_and_forgotten_was_learned() {
+    let mut w = Watched::new("trigger-recipe", &[("chest", "recipe_unlocked", json!({"recipes": "minecraft:chest"})), ("stick", "recipe_unlocked", json!({"recipes": "minecraft:stick"}))]);
+    run(&mut w.s, "recipe give @a chest");
+    run(&mut w.s, "recipe take @a chest");
+    run(&mut w.s, "recipe give @a stick");
+    assert_eq!(w.told(), ["chest", "stick"]);
+    run(&mut w.s, "recipe give @a stick");
+    assert!(w.told().is_empty(), "known already");
+}
+
+/// `ServerPlayer.updateInvisibilityStatus`: effects make no particles around spectators.
+#[test]
+fn spectators_have_no_swirls() {
+    let mut s = sim("trigger-swirls");
+    let (p, _) = join(&mut s, [0.5, -60.0, 0.5]);
+    run(&mut s, "effect give @a speed 100");
+    assert_eq!(s.players[&p].look().particles.len(), 1);
+    run(&mut s, "gamemode spectator @a");
+    let l = s.players[&p].look();
+    assert!(l.particles.is_empty() && l.bedrock == 0 && !l.ambient);
+}
+
+/// A client's body is new after death, with the usual attributes.
+#[test]
+fn the_reborn_are_told_their_attributes() {
+    let mut s = sim("trigger-reborn");
+    let (p, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    run(&mut s, "attribute @p scale base set 2");
+    s.flush();
+    while rx.try_recv().is_ok() {}
+    run(&mut s, "kill @a");
+    s.respawn(p);
+    s.flush();
+    let told: Vec<u8> = std::iter::from_fn(|| rx.try_recv().ok()).filter_map(|e| if let Event::Attributes { list, .. } = &*e { Some(list.iter().map(|a| a.id).collect::<Vec<_>>()) } else { None }).flatten().collect();
+    assert_eq!(told, [crate::game::attribute::SCALE]);
+}
+
+/// Nor do they fly on, if they died doing so in creative.
+#[test]
+fn the_reborn_stand_on_the_ground() {
+    let mut s = sim("trigger-reborn-flier");
+    let (p, _) = join(&mut s, [0.5, -50.0, 0.5]);
+    run(&mut s, "gamemode creative @a");
+    s.players.get_mut(&p).unwrap().flying = true;
+    run(&mut s, "kill @a");
+    s.respawn(p);
+    assert!(!s.players[&p].flying);
+}
+
+/// Who claims to stand where there is nothing is told so, but not again and again
+/// (`forceSendPlayerSupportBlocks`).
+#[test]
+fn who_stands_on_a_ghost_block_is_told() {
+    let mut s = sim("trigger-ghost-block");
+    let (p, mut rx) = join(&mut s, [0.5, -50.0, 0.5]);
+    let mut told = |s: &mut Sim, ticks: u32| {
+        for _ in 0..ticks {
+            s.run_tick();
+        }
+        while rx.try_recv().is_ok() {}
+        let at = s.players[&p].snap.pos;
+        s.moved(p, Pos { x: at.x + 0.1, on_ground: true, ..at });
+        std::iter::from_fn(|| rx.try_recv().ok()).filter(|e| matches!(**e, Event::BlockChanged { y: -51, .. })).count()
+    };
+    // (The third step ends above two blocks.)
+    assert_eq!([told(&mut s, 210), told(&mut s, 2), told(&mut s, 200)], [1, 0, 2]);
 }

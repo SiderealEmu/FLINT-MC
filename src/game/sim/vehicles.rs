@@ -35,19 +35,8 @@ impl Sim {
         let pbox = p.bb();
         let world = self.world.clone();
         let region = Region::new(&world);
-        // getPlayerPOVHitResult: block interaction range along the view, outlines and fluids.
-        let range = if creative { 5.0 } else { 4.5 };
         let view = mob::motion::view_vector(pitch, yaw);
-        let at = match hit {
-            Some(h) => h,
-            None => {
-                let to = [eye[0] + view[0] * range, eye[1] + view[1] * range, eye[2] + view[2] * range];
-                match mob::view::clip_outline_fluids(&region, eye, to) {
-                    Some((point, _)) => point,
-                    None => return false,
-                }
-            }
-        };
+        let Some(at) = hit.or_else(|| self.player_sees(p, buckets::Fluids::Any).map(|s| s.at)) else { return false };
         // An entity right at the player's eyes takes the click instead (`CAN_BE_PICKED`
         // entities whose box holds the eye position).
         let reach = Aabb {

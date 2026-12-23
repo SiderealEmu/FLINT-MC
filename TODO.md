@@ -258,10 +258,40 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   burst at once
 - [x] Anvils, grindstones and smithing tables with thousands of random items, results and costs,
   on Flint and on vanilla (`tools/parity/forge_fuzz.py`): no difference
+- [x] A Bedrock player who clicks, breaks and aims at random (`BEDROCK=... tools/parity/use_fuzz.py`)
+  leaves the same world as a Java player on vanilla, and always knows what is in the bag
+- [x] Buckets, boats, bottles, lily pads and spawn eggs look for their block exactly as in vanilla:
+  from under water, at edges, with a longer reach, beside the block when sneaking; lily pads in
+  adventure mode (`AIR=1 tools/parity/use_fuzz.py`)
 - [x] Enchanting tables with random seeds, bookshelves and items: offers, hints and results like
   vanilla's (`tools/parity/enchant_fuzz.py`)
 - [x] A player who watched thousands of blocks, mobs and things change knows the same as one who
   joins afterwards, on Bedrock (`bedrock_diff watch`) and on Java (`tools/parity/watch.py`)
+- [x] What a Java player is told on joining, rebirth or in another world after rules, difficulty,
+  border, scores, teams, boss bars, effects and attributes were changed at random
+  (`tools/parity/join_fuzz.py`): newcomers hear of the difficulty and rules as they are, limited
+  crafting works, changed attributes hold after a death, no particles around spectators
+- [x] Beds among random blocks and mobs at any hour: who may lie down, what is said, where one gets
+  up and is born again (`tools/parity/bed_fuzz.py`): sleepers' heads lie straight, the reborn
+  stand on the ground and hear of the rain
+- [x] Fights between two players with random weapons, enchantments, armour, shields, effects and
+  stances (`tools/parity/fight_fuzz.py`): health, wear, pushes, sounds and particles as in
+  vanilla; nobody is reborn sprinting; who stands on a block that is long gone is told so
+- [x] Digging any block with any tool, enchantment and effect, let go too early or given up
+  (`tools/parity/dig_fuzz.py`): the wrong tool makes nobody hungry, cracks are for those near and
+  grow as in vanilla, and one can give up from afar
+- [x] Explosions of all kinds next to two players behind random cover, in armour, under effects,
+  under water (`tools/parity/blast_fuzz.py`): harm and push are vanilla's to the last digit;
+  clients are told what hit whom, the dead are thrown about, fireballs keep their pace
+- [x] What Java's game asks for by itself (`tools/parity/ask_sweep.py`): the game mode switcher
+  (F3+F4), the menus for difficulty and game rules, copied data of blocks and mobs (F3+I),
+  a spectator's clicks on mobs and journeys to players, and the middle mouse button on every
+  kind of block and mob, filled cauldrons and piston heads too; what creative players put into
+  slots or throw, what is written into books and on signs
+- [x] Clicks in Java's recipe book in every screen that has one (`tools/parity/book_fuzz.py`): what
+  is laid out, taken back and hinted at; a hint no longer leaves an old result to take for free
+- [x] Bedrock's recipe book makes any number of stacks with one tap, as on Mojang's server
+  (`bedrock_diff` script `bulkcraft`)
 - [x] What a Bedrock player may ask to move in a screen: cursed armour and locked slots of a
   plugin's menu stay however they are asked for, and random requests neither make nor lose items
 - [x] What counts in the statistics after thousands of random clicks, uses and broken blocks, on
@@ -369,9 +399,11 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Vanilla's `minecart_improvements` and `trade_rebalance` experiments for new worlds
 - [x] Vanilla's third experiment for new worlds, `redstone_experiments`
 - [x] NoGravity for falling blocks, primed TNT, items and experience orbs
-- [x] Commands compared with vanilla by random input: about 16,000 random commands and 12,000
+- [x] Commands compared with vanilla by random input: about 24,000 random commands and 15,000
   half-typed ones for tab completion (`tools/parity/command_fuzz.py`), with the same answers,
   mistakes and effects on the world, players and scores
+- [x] Commands on Bedrock are completed while typing: what may follow, players, items, blocks,
+  mobs, effects, sounds, recipes, teams, objectives, boss bars, functions
 - [x] Command blocks (impulse, chain and repeating) with their editor on Java and Bedrock,
   and the game rules command_blocks_work, command_block_output, block_drops and
   respawn_radius (new players scatter around the world spawn)

@@ -88,7 +88,7 @@ enum Rule {
 }
 
 /// The game rules sent in StartGame: the list and defaults of Mojang's server 1.26.71.
-/// `doDayLightCycle` is filled in from the world clock.
+/// `doDayLightCycle`, `doImmediateRespawn` and `showCoordinates` are filled in from the world.
 const START_GAME_RULES: &[(&str, Rule)] = &[
     ("commandBlockOutput", Rule::Bool(true)),
     ("commandBlocksEnabled", Rule::Bool(true)),
@@ -1506,7 +1506,7 @@ impl Conn {
         let flat = self.world.is_flat_world();
         let dim = self.dim.bedrock_id();
         let hardcore = self.cfg.hardcore;
-        let difficulty = if hardcore { 3 } else { self.cfg.difficulty_id() as i32 };
+        let difficulty = join.difficulty as i32;
         // The world spawn (where compasses point); outside its dimension the player's own spot.
         let ws = if self.dim == self.world.spawn_point().dim {
             self.world.spawn_point().pos
@@ -1552,18 +1552,21 @@ impl Conn {
             // (Flint sends no UnlockedRecipes), and coordinates show as on Java's F3 screen.
             b.uvar(START_GAME_RULES.len() as u32);
             for &(name, value) in START_GAME_RULES {
+                // What the client itself acts on is as it is now in this world.
+                let value = match name {
+                    "doDayLightCycle" => Rule::Bool(day_cycle),
+                    "doImmediateRespawn" => Rule::Bool(join.rules.bool("immediate_respawn")),
+                    "showCoordinates" => Rule::Bool(!join.rules.bool("reduced_debug_info")),
+                    _ => value,
+                };
                 b.str(name);
                 b.bool(false); // players cannot change it from the pause screen
-                match (name, value) {
-                    ("doDayLightCycle", _) => {
-                        b.uvar(1);
-                        b.bool(day_cycle);
-                    }
-                    (_, Rule::Bool(v)) => {
+                match value {
+                    Rule::Bool(v) => {
                         b.uvar(1);
                         b.bool(v);
                     }
-                    (_, Rule::Int(v)) => {
+                    Rule::Int(v) => {
                         b.uvar(2);
                         b.u32_le(v);
                     }

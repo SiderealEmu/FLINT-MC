@@ -4,7 +4,9 @@
 
 use super::features::{Features, Flag};
 use crate::nbt::{Compound, Tag};
+use rustc_hash::FxHashMap;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 /// Every vanilla 26.4.1 game rule and its default (bool rules hold 0 or 1), in registry order.
 pub const RULES: &[(&str, bool, i32)] = &[
@@ -69,6 +71,19 @@ pub const RULES: &[(&str, bool, i32)] = &[
     ("water_source_conversion", true, 1),
 ];
 
+/// What the rules are at one moment (for a player who joins).
+#[derive(Clone)]
+pub struct Values(Vec<i32>);
+
+impl Values {
+    pub fn get(&self, name: &str) -> i32 {
+        find(name).map_or(0, |i| self.0[i])
+    }
+    pub fn bool(&self, name: &str) -> bool {
+        self.get(name) != 0
+    }
+}
+
 /// The world's game rules. Bool rules hold 0 or 1.
 pub struct Rules {
     values: Vec<i32>,
@@ -89,8 +104,9 @@ pub fn enabled(name: &str, f: Features) -> bool {
 
 /// A rule's position in [`RULES`], by name with or without the `minecraft:` prefix.
 pub fn find(name: &str) -> Option<usize> {
-    let name = name.strip_prefix("minecraft:").unwrap_or(name);
-    RULES.iter().position(|r| r.0 == name)
+    static PLACES: OnceLock<FxHashMap<&str, usize>> = OnceLock::new();
+    let places = PLACES.get_or_init(|| RULES.iter().enumerate().map(|(i, r)| (r.0, i)).collect());
+    places.get(name.strip_prefix("minecraft:").unwrap_or(name)).copied()
 }
 
 impl Rules {
@@ -126,6 +142,9 @@ impl Rules {
 
     pub fn get(&self, name: &str) -> i32 {
         find(name).map(|i| self.values[i]).unwrap_or(0)
+    }
+    pub fn values(&self) -> Values {
+        Values(self.values.clone())
     }
     pub fn bool(&self, name: &str) -> bool {
         self.get(name) != 0

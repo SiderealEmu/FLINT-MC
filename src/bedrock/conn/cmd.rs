@@ -596,7 +596,9 @@ impl Conn {
                     b.bool(v);
                 });
             }
-            CmdEvent::Difficulty(d) => self.send(SET_DIFFICULTY, |b| b.uvar(*d as u32)),
+            CmdEvent::Difficulty { difficulty, .. } => self.send(SET_DIFFICULTY, |b| b.uvar(*difficulty as u32)),
+            // (Only Java clients ask, or have a warning for it.)
+            CmdEvent::RuleValues(_) | CmdEvent::QueriedData { .. } | CmdEvent::LowDiskSpace => {}
             CmdEvent::NoRespawnBlock => self.message_event(&Text::key("block.minecraft.spawn.not_valid"), false),
             CmdEvent::TickingState { .. } | CmdEvent::TickingStep(_) | CmdEvent::Camera(_) | CmdEvent::TestHighlight { .. } | CmdEvent::TestInstanceStatus { .. } | CmdEvent::Advancements { .. } | CmdEvent::AdvancementTab(_) => {}
             CmdEvent::CommandBlock { pos, state, data } => self.open_command_block(*pos, *state, data),

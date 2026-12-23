@@ -512,7 +512,7 @@ impl Sim {
                 return None;
             }
             let holder = self.score_name(id);
-            let team = self.cmd.scores.team_of(&holder)?;
+            let team = holder.with(|h| self.cmd.scores.team_of(h))?;
             // Black shows as dark grey on the bar.
             (team.color < 16).then(|| if team.color == 0 { 0x303030 } else { team_rgb(team.color) })
         });
@@ -619,7 +619,7 @@ impl Sim {
             }
         };
         self.set_icon(id, icon);
-        self.ok(src, msg, false);
+        ok!(self, src, msg, false);
         Ok(0)
     }
 
@@ -663,7 +663,7 @@ impl Sim {
         let (mut txs, _) = self.waypoint_sides();
         txs.sort_unstable_by_key(|t| t.id);
         if txs.is_empty() {
-            self.ok(src, Text::tr("commands.waypoint.list.empty", vec![t(dim)]), false);
+            ok!(self, src, Text::tr("commands.waypoint.list.empty", vec![t(dim)]), false);
             return Ok(0);
         }
         let mut names = Text::empty();
@@ -681,7 +681,7 @@ impl Sim {
             names = names.append(name);
         }
         let n = txs.len();
-        self.ok(src, Text::tr("commands.waypoint.list.success", vec![t(n.to_string()), t(dim), names]), false);
+        ok!(self, src, Text::tr("commands.waypoint.list.success", vec![t(n.to_string()), t(dim), names]), false);
         Ok(n as i32)
     }
 }

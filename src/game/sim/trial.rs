@@ -602,7 +602,7 @@ impl Sim {
         saved.remove("Passengers");
         let mut m = mob::save::load(&saved, 0)?;
         if saved.get("UUID").is_none() {
-            m.uuid = Uuid::new_v4();
+            m.uuid = crate::game::ids::new_uuid();
         }
         m.spawn_reason = SpawnReason::TrialSpawner;
         m.pos = pos;
@@ -636,7 +636,7 @@ impl Sim {
                 m.old_pos = pos;
                 m.spawn_reason = SpawnReason::TrialSpawner;
                 if saved.get("UUID").is_none() {
-                    m.uuid = Uuid::new_v4();
+                    m.uuid = crate::game::ids::new_uuid();
                 }
             });
             if let Some(r) = r {
