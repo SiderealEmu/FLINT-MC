@@ -159,3 +159,37 @@ fn plugins_hear_of_orbs_and_shots() {
     throw(&mut s);
     assert_eq!((told(&mut s, &mut rx), shots(&s)), (vec!["p1000 shoots a snowball, but that is forbidden".to_string()], 1));
 }
+
+/// A plugin lets shots fly on through whoever is in their way, and keeps blocks from minding
+/// them.
+#[test]
+fn plugins_say_what_shots_hit() {
+    use super::growing_tests::summon;
+    use super::projectile_block_tests::launch;
+    use crate::game::mob::types_gen::id as ty;
+    let Some((mut s, _, mut rx)) = heralded("doings-hits") else { return };
+    s.command_setblock([20, -60, 8], "target");
+    let pigs = [summon(&mut s, "pig", [20.5, -60.0, 3.5], ""), summon(&mut s, "pig", [20.5, -60.0, 5.5], "")];
+    let health = |s: &Sim| pigs.map(|p| s.mobs.list[&p].health);
+    let mut shoot = |s: &mut Sim, kind: u16| {
+        let shot = launch(s, kind, [20.5, -59.5, 0.5], [0.0, 0.0, 1.0], 4.0);
+        for _ in 0..6 {
+            s.tick += 1;
+            s.tick_projectiles();
+        }
+        (told(s, &mut rx), s.mobs.list.get(&shot).is_some_and(|m| !m.removed), s.prop([20, -60, 8], "power"))
+    };
+    console(&mut s, "herald forbid hitting");
+    let passes = |what: &str| ["a pig", "a pig", "the block at 20 -60 8"].map(|hit| format!("{what} hits {hit}, but that is forbidden")).to_vec();
+    // An arrow sticks in the block, a snowball breaks at it.
+    assert_eq!(shoot(&mut s, ty::ARROW), (passes("an arrow"), true, "0"));
+    assert_eq!(shoot(&mut s, ty::SNOWBALL), (passes("a snowball"), false, "0"));
+    assert_eq!(health(&s), [10.0; 2]);
+    console(&mut s, "herald allow hitting");
+    assert_eq!(shoot(&mut s, ty::ARROW), (vec![], false, "0"));
+    assert!(health(&s)[0] < 10.0 && health(&s)[1] == 10.0, "{:?}", health(&s));
+    for p in pigs {
+        s.mobs.list.get_mut(&p).unwrap().removed = true;
+    }
+    assert_eq!(shoot(&mut s, ty::ARROW), (vec![], true, "15"));
+}

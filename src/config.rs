@@ -421,6 +421,8 @@ pub struct PluginsConfig {
     pub database_max_mb: u32,
     /// Load the plugins again by themselves when a file in the folder changes.
     pub watch: bool,
+    /// Who may get plugins from the network with `/plugins get` and `update`.
+    pub downloads: crate::plugin::Downloads,
     /// `[plugins.network]`: plugin id (or `*`, every plugin) to the hosts it may send web
     /// requests and open web sockets and TCP lines to, and the ports it may listen on
     /// (`"listen 8192"`). Plugins have no network access without an entry.
@@ -443,6 +445,7 @@ impl Default for PluginsConfig {
             java_pack_url: String::new(),
             database_max_mb: 256,
             watch: false,
+            downloads: Default::default(),
             network: Default::default(),
             web: Default::default(),
         }
@@ -855,6 +858,11 @@ database_max_mb = 256
 # For whoever writes a plugin: load the plugins again by themselves when a file in the folder
 # changes, as /plugins reload does. (`flint --new-plugin my-plugin` makes a folder to write one in.)
 watch = false
+# /plugins get <address> installs a plugin from the network, /plugins updates and update look for
+# newer versions of the ones you have. Nothing is ever got without somebody asking for it.
+# "console": new plugins only from the console and RCON, newer versions operators of level 4 too.
+# "operators": operators of level 4 may do both. "nobody": neither.
+downloads = "console"
 
 # Plugins have no network access unless you list, for a plugin's id, the hosts it may send
 # web requests and open web sockets to ("*" as the id: every plugin). "host" allows the usual port only;

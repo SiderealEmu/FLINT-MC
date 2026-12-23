@@ -17,8 +17,9 @@ test('what is left out is filled in', async () => {
       tags: [{ kind: 'item', tag: '#minecraft:planks', members: ['a'] }, { kind: 'item', tag: 'planks', members: ['b'] }],
     },
     needs: [{ id: 'bank' }],
+    updates: 'github:someone/test',
   }`)
-  assert.deepEqual(plain(plugin.info()), { id: 'test', name: 'test', version: '1.0.0', description: '', authors: [], needs: [{ id: 'bank', versions: '*', optional: false }], clashes: [], offers: [], asked: 'normally' })
+  assert.deepEqual(plain(plugin.info()), { id: 'test', name: 'test', version: '1.0.0', description: '', authors: [], needs: [{ id: 'bank', versions: '*', optional: false }], clashes: [], offers: [], asked: 'normally', updates: 'github:someone/test' })
   const { items, recipes, worldFiles, blocks } = plugin.content()
   assert.deepEqual([items[0].maxStack, items[0].glint, items[0].enchanting, blocks], [64, false, undefined, []])
   assert.deepEqual(items[0].behaviour, { tag: 'food', val: { nutrition: 2, saturation: 1, eatTicks: 32, alwaysEdible: false, drink: false, effects: [] } })

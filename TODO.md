@@ -573,6 +573,9 @@ side ([guide](plugin-sdk/README.md)).
   the blocks of a plugin that is missing. Tested with scripted clients.
 - [x] `/plugins times`: how much of each tick every plugin takes and what for, and a line in
   the log when one of them slows the game down
+- [x] Plugins and their newer versions from inside the game: `/plugins get`, `updates`, `update` and
+  `back`, from releases on GitHub or any web site, only when somebody asks (API 0.86)
+- [x] Plugins that let shots fly on through somebody, or keep a target or a bell from minding them
 - [x] Player events: login, join, quit, chat, commands, movement, sneaking, damage, death,
   respawn, game mode and dimension changes
 - [x] Item events and calls: dropping, picking up, eating, swapping hands; inventories,
@@ -664,6 +667,7 @@ side ([guide](plugin-sdk/README.md)).
   crafters fill and empty the chests on a structure that lets them (API 0.84; tried with scripted
   clients only)
 - [ ] Mobs that find their way on moving structures
+- [x] Bedrock players see each other's emotes, and plugins hear of them (API 0.86; tried with scripted clients only)
 - [x] What lies flat, of a plugin's own: rugs and other sheets, pressure plates and rails that work as
   vanilla's do, on both editions, and an event for whoever steps on a pressure plate (API 0.57; Java
   has room for 76 looks of them). Tested with scripted clients, on Java in the official game too.

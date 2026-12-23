@@ -59,6 +59,7 @@ pub mod starter;
 pub mod stash;
 pub mod times;
 pub mod traits;
+pub mod updates;
 mod watch;
 pub mod web;
 pub mod words;
@@ -110,8 +111,22 @@ pub struct Settings {
     pub network: Arc<net::Policy>,
     /// Load the plugins again by themselves when a file in the folder changes.
     pub watch: bool,
+    /// Who may get plugins from the network (`/plugins get`, `update`).
+    pub downloads: Downloads,
     /// The plugins `collect` loaded before the world opened, until the game takes them.
     pub preloaded: Preloaded,
+}
+
+/// Who may get plugins from the network from inside the game (`[plugins] downloads`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Downloads {
+    /// New ones only the console; operators of level 4 newer versions of those there are.
+    #[default]
+    Console,
+    /// Operators of level 4 too.
+    Operators,
+    Nobody,
 }
 
 impl Default for Settings {
@@ -127,6 +142,7 @@ impl Default for Settings {
             database_max_mb: 256,
             network: Arc::default(),
             watch: false,
+            downloads: Downloads::default(),
             preloaded: Preloaded::default(),
         }
     }
@@ -299,6 +315,7 @@ pub enum Ev {
     InteractEntity,
     ToggleSneak,
     SwapHands,
+    Emote,
     DropItem,
     PickupItem,
     Consume,
@@ -1424,6 +1441,8 @@ pub struct Plugins {
     pub timers: bool,
     /// Plugins being made ready to take the place of these, and who asked for it.
     pub reloading: Option<Reloading>,
+    /// Plugins being got from the network, or being asked about there.
+    pub fetching: Option<updates::Fetching>,
     /// Hears of changes in the plugins folder (`[plugins] watch`).
     changes: Option<std::sync::mpsc::Receiver<()>>,
     /// Events that happened while plugins were busy.
@@ -1628,6 +1647,26 @@ impl Plugins {
         true
     }
 
+    /// Get plugins from the network, or ask there about newer ones, on a thread of its own. False
+    /// when that is under way already.
+    pub fn start_fetching(&mut self, s: &Settings, by: AskedBy, wish: updates::Wish) -> bool {
+        if self.fetching.is_some() {
+            return false;
+        }
+        self.fetching = updates::Fetching::start(s, by, wish);
+        self.timers |= self.fetching.is_some();
+        self.fetching.is_some()
+    }
+
+    /// What came of `start_fetching`, once it is there and the plugins can be loaded again.
+    pub fn fetched(&mut self) -> Option<(updates::Answer, AskedBy)> {
+        if self.busy || self.reloading.is_some() {
+            return None;
+        }
+        let answer = self.fetching.as_ref()?.answer()?;
+        Some((answer, self.fetching.take()?.by))
+    }
+
     /// The plugins `start_reload` made ready and who asked for them and why, once they are.
     pub fn reload_ready(&mut self) -> Option<(Option<Ready>, Reloading)> {
         if self.busy {
@@ -1655,7 +1694,7 @@ impl Plugins {
         match &mut self.rt {
             Some(rt) => {
                 self.wanted = rt.wanted();
-                self.timers = rt.has_timers() || self.reloading.is_some();
+                self.timers = rt.has_timers() || self.reloading.is_some() || self.fetching.is_some();
                 if let Some(list) = rt.take_commands() {
                     self.perms.set_declared(rt.declared_permissions());
                     self.set_commands(list);
@@ -1663,7 +1702,7 @@ impl Plugins {
             }
             None => {
                 self.wanted = 0;
-                self.timers = self.reloading.is_some();
+                self.timers = self.reloading.is_some() || self.fetching.is_some();
             }
         }
     }
@@ -1848,6 +1887,7 @@ impl Ev {
             Ev::PlayerCommand => "a command",
             Ev::InteractEntity => "clicking on an entity",
             Ev::SwapHands => "swapping hands",
+            Ev::Emote => "an emote",
             Ev::DropItem => "dropping an item",
             Ev::PickupItem => "picking up an item",
             Ev::Consume => "eating or drinking",
@@ -1887,7 +1927,7 @@ impl Ev {
 
 /// The built-in `/plugins` command (list for everyone; reload for level 4).
 fn plugins_command() -> Extra {
-    Extra { name: "plugins".into(), level: 0, description: "The server's plugins: list, check, reload, switch on and off".into() }
+    Extra { name: "plugins".into(), level: 0, description: "The server's plugins: list, check, reload, get, update, switch on and off".into() }
 }
 
 fn perm_command() -> Extra {

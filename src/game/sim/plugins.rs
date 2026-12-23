@@ -1281,6 +1281,15 @@ impl Sim {
         ok
     }
 
+    /// A Bedrock player does an emote: false when a plugin cancelled.
+    pub(super) fn plugin_emote(&mut self, id: i32, emote: &str) -> bool {
+        if !self.plugins.wants(Ev::Emote) {
+            return true;
+        }
+        let Some(p) = self.api_player(id) else { return true };
+        self.with_plugins(|rt, h| rt.on_emote(h, &p, emote)).unwrap_or(true)
+    }
+
     /// A player is throwing `stack` out of their inventory. The stack to throw: all of it,
     /// or, when a plugin cancelled, only what no longer fits back in (None: nothing).
     pub(super) fn plugin_drop_item(&mut self, id: i32, stack: ItemStack, scatter: bool) -> Option<ItemStack> {
@@ -1626,6 +1635,9 @@ impl Sim {
             if let Some((ready, asked)) = self.plugins.reload_ready() {
                 self.plugins_made_ready(ready, asked);
             }
+            if let Some((answer, by)) = self.plugins.fetched() {
+                self.plugins_fetched(answer, by);
+            }
             self.flush();
         }
         if !self.plugins.breaks.is_empty() {
@@ -1806,6 +1818,11 @@ impl Sim {
         if name == "plugins" && self.plugins.enabled {
             if self.plugins.busy() {
                 // From inside a plugin call: the plugins can be looked at and switched after it.
+                // (What is got from the network is people's to say.)
+                if matches!(args.first().map(String::as_str), Some("get" | "updates" | "update" | "back")) {
+                    log::warn!("a plugin wanted to run \"/{line}\": plugins may not install or update plugins");
+                    return true;
+                }
                 self.plugins.queue.push(Queued::Command(who, line.to_string()));
                 return true;
             }
@@ -3889,6 +3906,11 @@ impl pl::Host for Sim {
         if !self.players.contains_key(&id) {
             return Err("that player is not online".into());
         }
+        // A Bedrock game shows no form while a chest or menu is open: it says it is busy
+        // until that closes. Java shows the form over it.
+        if self.players.get(&id).is_some_and(|p| p.snap.edition == crate::game::Edition::Bedrock) {
+            self.close_screen(id, true);
+        }
         // One form at a time: the one before is closed, and answered so.
         self.plugin_form_close(id, None);
         self.plugins.screens.next += 1;
@@ -4272,23 +4294,25 @@ impl Sim {
         self.with_plugins(|rt, h| rt.on_book_sign(h, &p, title, pages)).unwrap_or(true)
     }
 
-    /// A projectile hit a block or an entity (plugins only hear of it).
-    pub(super) fn plugin_projectile_hit(&mut self, m: &mob::Mob, shooter: Option<i32>, block: Option<[i32; 3]>, entity: Option<i32>) {
+    /// A projectile is at a block or an entity: false when a plugin lets it fly on, or keeps the
+    /// block from doing anything.
+    pub(super) fn plugin_projectile_hit(&mut self, m: &mob::Mob, shooter: Option<i32>, block: Option<[i32; 3]>, entity: Option<i32>) -> bool {
         if !self.plugins.wants(Ev::ProjectileHit) {
-            return;
+            return true;
         }
         let hit = match (block, entity) {
             (Some(b), _) => pl::ProjectileHit::Block(api_pos(b, self.dim())),
             (None, Some(e)) => match self.api_entity(e) {
                 Some(e) => pl::ProjectileHit::Entity(e),
-                None => return,
+                None => return true,
             },
-            (None, None) => return,
+            (None, None) => return true,
         };
         let projectile = self.api_mob(m);
         self.plugins.hitting = m.custom_data.as_deref().map(|d| (m.id, d.clone()));
-        self.with_plugins(|rt, h| rt.on_projectile_hit(h, &projectile, shooter, &hit));
+        let goes = self.with_plugins(|rt, h| rt.on_projectile_hit(h, &projectile, shooter, &hit)).unwrap_or(true);
         self.plugins.hitting = None;
+        goes
     }
 
     /// A player or another entity is about to go through a portal: false when a plugin

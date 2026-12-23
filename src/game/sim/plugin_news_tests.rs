@@ -463,3 +463,24 @@ fn plugins_hear_what_machines_make() {
     assert_eq!(said.len(), 1, "{said:?}");
     assert!(said[0].starts_with("the crafter at 3 -60 0 makes 1 cake and 1 bucket and 1 bucket and 1 bucket of 1 milk bucket and"), "{said:?}");
 }
+
+/// A Bedrock player's emote is told to plugins, and to the others unless one forbids it.
+#[test]
+fn plugins_hear_of_emotes() {
+    let Some((mut s, id, mut rx)) = heralded("news-emote") else { return };
+    let (_, mut other) = join(&mut s, [2.5, -60.0, 0.5]);
+    let emote = crate::game::Emote { id: "4c8ae710-df2e-47cd-814d-cc7bf21a3d67".into(), ticks: 60, quiet: false };
+    let mut does = |s: &mut Sim| {
+        while other.try_recv().is_ok() {}
+        s.handle(ToGame::Emote { id, emote: emote.clone() });
+        let seen = std::iter::from_fn(|| other.try_recv().ok()).filter(|e| matches!(&**e, Event::Emote { id: who, emote: e } if *who == id && *e == emote)).count();
+        (told(s, &mut rx), seen)
+    };
+    assert_eq!(does(&mut s), (vec!["p1000 does an emote".to_string()], 1));
+    console(&mut s, "herald forbid emotes");
+    let (said, seen) = does(&mut s);
+    assert_eq!((said.last().map(String::as_str), seen), (Some("p1000 does an emote, but that is forbidden"), 0));
+    console(&mut s, "herald allow emotes");
+    s.players.get_mut(&id).unwrap().dead = true;
+    assert_eq!(does(&mut s).1, 0, "the dead do not dance");
+}
