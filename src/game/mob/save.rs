@@ -42,6 +42,19 @@ fn byte(on: bool) -> Tag {
     Tag::Byte(on as i8)
 }
 
+/// Why a mob was in the world at first (`Mob::first_reason`), for plugins: no field of vanilla's,
+/// so it is only there where plugins run.
+const REASON: &str = "flint:spawn_reason";
+
+/// `save`, and why it came where `plugins` run, which may ask for it when it is back.
+pub fn save_known(m: &Mob, plugins: bool) -> Compound {
+    let mut c = save(m);
+    if plugins && m.t.has(MobType::LIVING) && m.first_reason() != SpawnReason::Load {
+        c.insert(REASON, Tag::String(m.first_reason().name().into()));
+    }
+    c
+}
+
 /// A mob as vanilla saves it, with its `id`.
 pub fn save(m: &Mob) -> Compound {
     let mut c = Compound::new();
@@ -242,6 +255,7 @@ pub fn read(c: &Compound, id: i32) -> Option<Mob> {
     let pos = read_doubles(c, "Pos").unwrap_or([0.0; 3]);
     let mut m = Mob::new_of(ty, kind, id, pos, SpawnReason::Load);
     m.missing_own = saved.filter(|_| kind.is_none()).map(Into::into);
+    m.came_as = c.str(REASON).and_then(SpawnReason::named);
     m.old_pos = pos;
     if let Some(v) = read_doubles(c, "Motion") {
         m.vel = v.map(|x| if x.abs() > 10.0 { 0.0 } else { x });

@@ -2878,8 +2878,10 @@ impl Play {
             }
             Event::Dug { x, y, z, face, tick, .. } => {
                 if self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
+                    // (A plugin's block has a sound of its own, not that of the block it is shown as.)
+                    let sound = tick % 4 == 0 && !self.plugin_hit_sound([*x, *y, *z]);
                     self.c.send(cb::LEVEL_EVENT, |b| {
-                        b.i32_be(if tick % 4 == 0 { 2020 } else { 2019 });
+                        b.i32_be(if sound { 2020 } else { 2019 });
                         b.block_pos(*x, *y, *z);
                         b.i32_be(*face as i32);
                         b.bool(false);

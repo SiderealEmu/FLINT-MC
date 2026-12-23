@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::game::plugin_packs::PluginPack;
+use crate::plugin::older;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -24,7 +25,10 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.57.0";
+pub const API_VERSION: &str = "0.58.0";
+
+/// The plugin API itself.
+pub const API: &str = include_str!("../../plugin-sdk/wit/flint.wit");
 
 /// How often the engine's epoch moves on; a call may run `timeout_ms` worth of epochs.
 const EPOCH_MS: u64 = 50;
@@ -190,6 +194,8 @@ struct Loaded {
     /// The file it came from, and how old that was.
     file: String,
     modified: Option<SystemTime>,
+    /// The version of the plugin API it was built for, when that is an older one.
+    older: Option<String>,
     /// Why it does not run: it is held back, did not start, or stopped.
     why: Option<String>,
     /// The owner switched it off.
@@ -219,6 +225,9 @@ pub struct Runtime {
     command_clashes: Vec<String>,
     /// What plugins kept from happening, the last one first.
     stopped: Vec<Stopped>,
+    /// The plugin that has just asked for what the others are being asked about: it is not
+    /// asked itself.
+    asking: Option<String>,
     /// Epochs a call may run for.
     deadline: u64,
     commands_dirty: bool,
@@ -243,6 +252,8 @@ pub struct Standing {
     pub info: PluginInfo,
     pub file: String,
     pub modified: Option<SystemTime>,
+    /// The version of the plugin API it was built for, when that is an older one.
+    pub older: Option<String>,
     pub runs: bool,
     pub off: bool,
     pub why: Option<String>,
@@ -406,8 +417,8 @@ impl Ready {
         for f in &files {
             let file = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             match compiled::component(&engine, f, &s.code_folder).and_then(|c| identify(&engine, &linker, &c, s)) {
-                Ok((pre, info)) => {
-                    found.push(fit::Found { file, modified: f.metadata().and_then(|m| m.modified()).ok(), info });
+                Ok((pre, info, older)) => {
+                    found.push(fit::Found { file, modified: f.metadata().and_then(|m| m.modified()).ok(), older, info });
                     code.push(pre);
                 }
                 Err(why) => broken.push((file, why)),
@@ -415,6 +426,26 @@ impl Ready {
         }
         let plan = fit::plan(&found, &broken, &switched_off(s));
         Some(Ready { engine, found, code, broken, plan, took: started.elapsed() })
+    }
+
+    /// What becomes of each plugin file, a line for each, and whether every one that is to run does.
+    pub fn report(&self) -> (Vec<String>, bool) {
+        let mut out = Vec::new();
+        let mut good = self.broken.is_empty();
+        for (i, f) in self.found.iter().enumerate() {
+            let what = match self.plan.held.get(&i) {
+                None => "runs".to_string(),
+                Some(fit::Held::Off) => "is switched off".into(),
+                Some(fit::Held::Copy(why)) => format!("is not used: {why}"),
+                Some(fit::Held::Unfit(why)) => {
+                    good = false;
+                    format!("cannot run: {why}")
+                }
+            };
+            out.push(format!("{}: {} {} (plugin API {}) {what}", f.file, f.info.id, f.info.version, f.older.as_deref().unwrap_or(API_VERSION)));
+        }
+        out.extend(self.broken.iter().map(|(file, why)| format!("{file}: cannot be loaded: {why}")));
+        (out, good)
     }
 
     /// Whether these plugins add other things to the game than it has, which takes a restart.
@@ -478,7 +509,7 @@ impl Runtime {
         let mut place: BTreeMap<usize, usize> = BTreeMap::new();
         let back = held.iter().filter(|(_, h)| !matches!(h, fit::Held::Copy(_))).map(|(&i, _)| i);
         for i in asked.iter().copied().chain(back) {
-            let fit::Found { file, info, modified } = &found[i];
+            let fit::Found { file, info, modified, older } = &found[i];
             match instantiate(engine, &code[i], info, file, s) {
                 Ok(mut p) => {
                     match held.get(&i) {
@@ -486,7 +517,7 @@ impl Runtime {
                         Some(fit::Held::Unfit(why)) => p.why = Some(why.clone()),
                         Some(fit::Held::Copy(_)) | None => {}
                     }
-                    p.modified = *modified;
+                    (p.modified, p.older) = (*modified, older.clone());
                     place.insert(i, plugins.len());
                     plugins.push(p);
                 }
@@ -501,7 +532,7 @@ impl Runtime {
         let start: Vec<usize> = start.iter().filter_map(|i| place.get(i).copied()).collect();
         let notes = notes.clone();
         let mut rt =
-            Runtime { plugins, start, unused, notes, content_notes: Vec::new(), command_clashes: Vec::new(), stopped: Vec::new(), deadline: deadline(s), commands_dirty: true };
+            Runtime { plugins, start, unused, notes, content_notes: Vec::new(), command_clashes: Vec::new(), stopped: Vec::new(), asking: None, deadline: deadline(s), commands_dirty: true };
         rt.tell_peers();
         rt
     }
@@ -522,6 +553,10 @@ impl Runtime {
         }
         for n in &rt.notes {
             log::warn!("plugins: {n}");
+        }
+        let older: Vec<String> = rt.plugins.iter().filter_map(|p| Some(format!("{} ({})", p.info.id, p.older.as_ref()?))).collect();
+        if !older.is_empty() {
+            log::info!("Built for an older plugin API than {API_VERSION}, and run all the same: {}", older.join(", "));
         }
         let took = ready.took + started.elapsed();
         drop(ready);
@@ -793,6 +828,7 @@ impl Runtime {
             info: p.info.clone(),
             file: p.file.clone(),
             modified: p.modified,
+            older: p.older.clone(),
             runs: p.enabled && !p.failed,
             off: p.off,
             why: p.why.clone(),
@@ -864,7 +900,7 @@ impl Runtime {
         let deadline = self.deadline;
         let mut stopped_by = None;
         for (i, p) in self.plugins.iter_mut().enumerate() {
-            if !p.enabled || p.failed || p.wanted & ev.bit() == 0 {
+            if !p.enabled || p.failed || p.wanted & ev.bit() == 0 || self.asking.as_deref() == Some(p.info.id.as_str()) {
                 continue;
             }
             let Some(r) = call(p, host, deadline, None, &mut f) else { continue };
@@ -1002,9 +1038,12 @@ impl Runtime {
     }
 
     /// Cancellable events: false when a plugin cancelled.
-    pub fn on_block_break(&mut self, host: &mut (dyn Host + 'static), player: &Player, pos: BlockPos, block: &str) -> bool {
+    /// `asked_by`: the plugin that has the player break it (`break-block-as`).
+    pub fn on_block_break(&mut self, host: &mut (dyn Host + 'static), player: &Player, pos: BlockPos, block: &str, asked_by: Option<&str>) -> bool {
         let mut ok = true;
+        self.asking = asked_by.map(String::from);
         self.each(host, Ev::BlockBreak, |b, s| b.flint_plugin_events().call_on_block_break(s, player, pos, block), |o| cancel(*o, &mut ok));
+        self.asking = None;
         ok
     }
 
@@ -1523,16 +1562,15 @@ fn deadline(s: &Settings) -> u64 {
     (s.timeout_ms as u64).div_ceil(EPOCH_MS).max(1) + 1
 }
 
-/// Who a plugin is, and its code linked to what the server offers.
-fn identify(engine: &Engine, linker: &Linker<State>, component: &Component, s: &Settings) -> Result<(bindings::PluginPre<State>, PluginInfo), String> {
+/// Who a plugin is, its code linked to what the server offers, and the version of the plugin API
+/// it was built for when that is an older one.
+fn identify(engine: &Engine, linker: &Linker<State>, component: &Component, s: &Settings) -> Result<(bindings::PluginPre<State>, PluginInfo, Option<String>), String> {
     let max_memory = (s.max_memory_mb.max(1) as usize) << 20;
     let versions = api_versions(component, engine);
     if versions.is_empty() {
         return Err("not a Flint plugin (it does not use the flint:plugin API)".into());
     }
-    if let Some(v) = versions.iter().find(|v| *v != API_VERSION) {
-        return Err(format!("built for Flint plugin API {v}, but this server has {API_VERSION}"));
-    }
+    let older = older::built_for(&versions, API_VERSION)?;
     let pre = linker.instantiate_pre(component).map_err(|e| format!("cannot be linked: {e}"))?;
     let pre = bindings::PluginPre::new(pre).map_err(|e| format!("does not export what a plugin must: {e}"))?;
     // A first instance with no data folder says who the plugin is.
@@ -1545,7 +1583,7 @@ fn identify(engine: &Engine, linker: &Linker<State>, component: &Component, s: &
     if !valid_name(&info.id) {
         return Err(format!("its id \"{}\" must be lowercase letters, digits, - and _", info.id));
     }
-    Ok((pre, info))
+    Ok((pre, info, older))
 }
 
 /// A plugin with its data folder, ready to be called.
@@ -1567,7 +1605,7 @@ fn instantiate(engine: &Engine, pre: &bindings::PluginPre<State>, info: &PluginI
     store.limiter(|s| &mut s.limits);
     store.set_epoch_deadline(deadline(s));
     let bindings = pre.instantiate(&mut store).map_err(|e| format!("failed to start: {e}"))?;
-    Ok(Loaded { info: info.clone(), file: file.to_string(), modified: None, why: None, off: false, store, bindings, wanted: ALL_EVENTS, enabled: false, failed: false })
+    Ok(Loaded { info: info.clone(), file: file.to_string(), modified: None, older: None, why: None, off: false, store, bindings, wanted: ALL_EVENTS, enabled: false, failed: false })
 }
 
 impl State {
@@ -2307,6 +2345,11 @@ impl server::Host for State {
         self.host().break_block(pos, drops)
     }
 
+    fn break_block_as(&mut self, player: i32, pos: BlockPos) -> Result<(), String> {
+        let id = self.id.clone();
+        self.host().break_block_as(&id, player, pos)
+    }
+
     fn block_data(&mut self, pos: BlockPos) -> Option<String> {
         self.host().block_data(pos)
     }
@@ -2495,6 +2538,10 @@ impl server::Host for State {
 
     fn get_block_info(&mut self, block: String) -> Option<BlockInfo> {
         self.host().block_info(&block)
+    }
+
+    fn block_boxes(&mut self, block: String, kind: BlockBoxesKind) -> Option<Vec<BlockBox>> {
+        self.host().block_boxes(&block, kind)
     }
 
     fn show_cracks(&mut self, pos: BlockPos, progress: Option<f32>) -> Result<(), String> {

@@ -44,6 +44,21 @@ use std::sync::Arc;
 
 /// Vanilla's option to start with its own data pack only.
 const SAFE_MODE_ARG: &str = "--safeMode";
+/// Say whether this Flint runs the server's plugins, and end: 0 if it does, 1 if one cannot run.
+const CHECK_PLUGINS_ARG: &str = "--check-plugins";
+
+/// The `[plugins]` section of the settings.
+fn plugin_settings(cfg: &config::Config) -> plugin::Settings {
+    plugin::Settings {
+        enabled: cfg.plugins.enabled,
+        folder: cfg.plugins.folder.clone().into(),
+        max_memory_mb: cfg.plugins.max_memory_mb,
+        timeout_ms: cfg.plugins.timeout_ms,
+        database_max_mb: cfg.plugins.database_max_mb,
+        network: std::sync::Arc::new(plugin::net::Policy::parse(&cfg.plugins.network)),
+        ..Default::default()
+    }
+}
 
 fn main() {
     use_small_pages();
@@ -62,8 +77,8 @@ fn main() {
     // can end instead of waiting in a chain (the oldest one that does this stays as the
     // waiter for the server).
     upgrade::sockets::adopt_orphans();
-    // flint [flint.toml] [--safeMode]
-    let path = std::env::args().skip(1).find(|a| a != SAFE_MODE_ARG).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("flint.toml"));
+    // flint [flint.toml] [--safeMode | --check-plugins]
+    let path = std::env::args().skip(1).find(|a| a != SAFE_MODE_ARG && a != CHECK_PLUGINS_ARG).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("flint.toml"));
     let cfg = match config::Config::load(&path) {
         Ok(c) => c,
         Err(e) => {
@@ -71,6 +86,11 @@ fn main() {
             std::process::exit(1);
         }
     };
+    if std::env::args().skip(1).any(|a| a == CHECK_PLUGINS_ARG) {
+        let (lines, good) = if cfg.plugins.enabled { plugin::check_folder(&plugin_settings(&cfg)) } else { (Vec::new(), true) };
+        lines.iter().for_each(|l| println!("{l}"));
+        std::process::exit(!good as i32);
+    }
     // vanilla data Flint does not ship (structure templates, data pack, English text)
     if let Err(e) = vanilla::ensure() {
         log::error!("{e}");
@@ -78,15 +98,7 @@ fn main() {
     }
     // Plugins load first: what they add to the game (their own items) has to be known
     // before the world opens and before anyone can connect.
-    let plugins = plugin::Settings {
-        enabled: cfg.plugins.enabled,
-        folder: cfg.plugins.folder.clone().into(),
-        max_memory_mb: cfg.plugins.max_memory_mb,
-        timeout_ms: cfg.plugins.timeout_ms,
-        database_max_mb: cfg.plugins.database_max_mb,
-        network: std::sync::Arc::new(plugin::net::Policy::parse(&cfg.plugins.network)),
-        ..Default::default()
-    };
+    let plugins = plugin_settings(&cfg);
     plugin::web::configure(&cfg.plugins.web);
     let collected = plugin::collect(&plugins);
     // The data packs' files (the plugins' among them) that are read once, before anything

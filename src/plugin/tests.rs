@@ -462,6 +462,10 @@ impl Host for Mock {
         self.log.push(format!("cracks {} {} {} {progress:.2?}", pos.x, pos.y, pos.z));
         Ok(())
     }
+    fn break_block_as(&mut self, plugin: &str, player: i32, pos: BlockPos) -> Result<(), String> {
+        self.log.push(format!("{plugin}: {player} breaks {} {} {}", pos.x, pos.y, pos.z));
+        Ok(())
+    }
     /// Every block drops itself.
     fn break_block(&mut self, pos: BlockPos, drops: bool) -> bool {
         self.log.push(format!("break {} {} {} {drops}", pos.x, pos.y, pos.z));
@@ -752,9 +756,9 @@ fn plugins_handle_events_and_commands() {
 
     // Cancellable events.
     let p = block(3, -61, 0);
-    assert!(!rt.on_block_break(&mut g, &steve, p, "minecraft:gold_block"));
+    assert!(!rt.on_block_break(&mut g, &steve, p, "minecraft:gold_block", None));
     assert_eq!(g.take(), ["bar 1 §cGold blocks are protected"]);
-    assert!(rt.on_block_break(&mut g, &steve, p, "minecraft:stone"));
+    assert!(rt.on_block_break(&mut g, &steve, p, "minecraft:stone", None));
     assert!(!rt.on_block_place(&mut g, &steve, p, "minecraft:tnt[unstable=false]", Direction::Up));
     assert!(rt.on_block_place(&mut g, &steve, p, "minecraft:stone", Direction::Up));
     assert_eq!(rt.on_damage(&mut g, &steve, 3.0, "minecraft:fall", None), None);
@@ -1247,10 +1251,26 @@ fn plugins_bring_their_own_items() {
     assert!(g.take().iter().all(|l| !l.starts_with("give")));
     g.perms.clear();
     g.inv.remove(&2);
-    assert!(rt.on_block_break(&mut g, &alex, block(3, -50, 3), "minecraft:redstone_ore[lit=false]"));
+    assert!(rt.on_block_break(&mut g, &alex, block(3, -50, 3), "minecraft:redstone_ore[lit=false]", None));
     assert_eq!(g.take(), ["drop gems:ruby - at 3.5 -49.5 3.5"]);
-    assert!(rt.on_block_break(&mut g, &alex, block(3, -50, 3), "minecraft:stone"));
+    assert!(rt.on_block_break(&mut g, &alex, block(3, -50, 3), "minecraft:stone", None));
     assert!(g.take().is_empty());
+
+    // A ruby axe takes the trunk above, branches and all, while its owner sneaks.
+    for (x, y, z, b) in [(3, -50, 3, "oak_log[axis=y]"), (3, -49, 3, "oak_log[axis=y]"), (4, -48, 3, "oak_log[axis=x]"), (3, -51, 3, "oak_log[axis=y]"), (2, -50, 3, "birch_log[axis=y]")] {
+        g.blocks.insert((x, y, z), format!("minecraft:{b}"));
+    }
+    let axe = |sneaking| Player { held_item: Some(stack("gems:ruby_axe", 1)), sneaking, ..alex.clone() };
+    assert!(rt.on_block_break(&mut g, &axe(false), block(3, -50, 3), "minecraft:oak_log[axis=y]", None));
+    assert!(g.take().is_empty());
+    assert!(rt.on_block_break(&mut g, &axe(true), block(3, -50, 3), "minecraft:oak_log[axis=y]", None));
+    assert_eq!(g.take(), ["gems: 2 breaks 3 -49 3", "gems: 2 breaks 4 -48 3"]);
+    // It does not hear of the blocks it asked for itself, others do.
+    assert!(rt.on_block_break(&mut g, &axe(true), block(3, -50, 3), "minecraft:oak_log[axis=y]", Some("gems")));
+    assert!(g.take().is_empty());
+    assert!(rt.on_block_break(&mut g, &axe(true), block(3, -50, 3), "minecraft:oak_log[axis=y]", Some("showcase")));
+    assert_eq!(g.take().len(), 2);
+    g.blocks.clear();
 
     // The wand spends a ruby (the click itself is cancelled: it does nothing else).
     let held = stack("gems:wand", 1);
@@ -1322,7 +1342,7 @@ fn plugins_bring_their_own_items() {
     rt.on_redstone(&mut g, cutter, "gems:ruby_block", 15, 0);
     assert!(g.take().is_empty());
     // A cutter that is broken takes its cog with it (and only its own).
-    assert!(rt.on_block_break(&mut g, &steve, cutter, "gems:gem_cutter[facing=east]"));
+    assert!(rt.on_block_break(&mut g, &steve, cutter, "gems:gem_cutter[facing=east]", None));
     assert_eq!(g.take(), ["remove 701"]);
     assert_eq!(g.models.iter().map(|m| m.0).collect::<Vec<_>>(), [700]);
     // With a block in front of it, a gem cutter digs it: cracks that grow, then the drops go
@@ -1498,7 +1518,7 @@ fn plugins_bring_their_own_items() {
     let shaft = block(12, -60, 8);
     assert!(rt.on_block_place(&mut g, &steve, shaft, "gems:drive_shaft[axis=x]", Direction::Up));
     assert_eq!(g.take(), ["model 701 gems:shaft at 12.5 -59.5 8.5 pose 90 90", "spin 701 ModelAxis::Y 6"]);
-    assert!(rt.on_block_break(&mut g, &steve, shaft, "gems:drive_shaft[axis=x]"));
+    assert!(rt.on_block_break(&mut g, &steve, shaft, "gems:drive_shaft[axis=x]", None));
     assert_eq!(g.take(), ["remove 701"]);
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -1991,7 +2011,7 @@ fn plugins_start_after_what_they_need() {
     assert!(rt.stopped().is_empty());
     let at = BlockPos { dimension: Dimension::Overworld, x: 1, y: 2, z: 3 };
     for _ in 0..2 {
-        assert!(!rt.on_block_break(&mut g, &steve, at, "minecraft:gold_block"));
+        assert!(!rt.on_block_break(&mut g, &steve, at, "minecraft:gold_block", None));
     }
     assert_eq!(rt.stopped().iter().map(|s| (s.ev, s.plugin.as_str(), s.times)).collect::<Vec<_>>(), [(Ev::BlockBreak, "showcase", 2)]);
 
@@ -2106,6 +2126,56 @@ fn sandbox_holds_against_a_misbehaving_plugin() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A plugin that was built for API 0.51 and never since: `gems`, as it was on that day.
+#[test]
+fn a_plugin_of_an_older_api_runs() {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("plugin-sdk/older/gems-0.51.0.wasm.gz");
+    let mut wasm = Vec::new();
+    std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(std::fs::File::open(file).unwrap()), &mut wasm).unwrap();
+    let dir = std::env::temp_dir().join(format!("flint-plugins-older-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("gems.wasm"), wasm).unwrap();
+
+    // The second time its code is there already.
+    for _ in 0..2 {
+        let mut rt = Runtime::load(&settings(&dir)).expect("plugins load");
+        let declared = rt.content();
+        let blocks: Vec<_> = declared.blocks.iter().map(|(_, b)| b).collect();
+        assert_eq!((declared.items.len(), blocks.len(), declared.loot.len(), declared.land.len()), (10, 15, 3, 4));
+        let named = |name: &str| *blocks.iter().find(|b| b.name == name).unwrap();
+        // The picture of the seeds was a part of the plant then.
+        assert!(named("ruby_wheat").item_texture.as_ref().is_some_and(|t| t.starts_with(b"\x89PNG")));
+        assert!(named("ruby_rose").plant.is_some() && named("ruby_rose").item_texture.is_none());
+        assert!(named("ruby_brick_stairs").shape == BlockShape::Stairs && !named("ruby_brick_stairs").redstone_only);
+        let (_, pick) = declared.items.iter().find(|(_, i)| i.name == "ruby_pickaxe").unwrap();
+        assert!(pick.repaired_by.is_none() && pick.enchanting.is_none() && matches!(&pick.behaviour, ItemBehaviour::Tool(t) if t.durability == Some(800)), "{:?}", pick.behaviour);
+
+        let mut g = Mock::new();
+        g.players[0].op_level = 2;
+        rt.enable_all(&mut g);
+        assert_eq!(rt.list(), vec![("gems".into(), "0.1.0".into(), true)]);
+        assert_eq!(rt.standings()[0].older.as_deref(), Some("0.51.0"));
+        let cmds = rt.take_commands().expect("commands");
+        let (steve, alex) = (g.get(1).unwrap(), g.get(2).unwrap());
+        assert!(rt.on_command(&mut g, command(&cmds, "gems"), CommandSender::Player(steve.clone()), &[]));
+        let log = g.take();
+        assert!(log.contains(&"give 1 gems:wand 1".to_string()) && log.contains(&"give 1 gems:ruby 8".to_string()), "{log:?}");
+        assert!(rt.on_block_break(&mut g, &alex, block(3, -50, 3), "minecraft:redstone_ore[lit=false]", None));
+        assert_eq!(g.take(), ["drop gems:ruby - at 3.5 -49.5 3.5"]);
+        let held = stack("gems:wand", 1);
+        assert!(!rt.on_interact(&mut g, &steve, Hand::MainHand, Some(&held), None));
+        assert!(g.take().contains(&"bar 1 §dRubies left: 7".to_string()));
+        let armed = Player { held_item: Some(held.clone()), sneaking: true, ..steve.clone() };
+        assert!(!rt.on_block_hit(&mut g, &armed, block(1, 2, 3), "minecraft:stone", Direction::East));
+        assert_eq!(g.take(), ["msg 1 §dThe wand taps the east side of minecraft:stone"]);
+        // What there was not yet goes by without it.
+        assert!(rt.on_shield_block(&mut g, &steve, &stack("minecraft:shield", 1), 4.0, "minecraft:mob_attack", None));
+        assert!(g.take().is_empty());
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn bad_plugin_files_are_refused() {
     let Some(dir) = folder("refused", &["hello"]) else { return };
@@ -2118,7 +2188,8 @@ fn bad_plugin_files_are_refused() {
     // Built for an API version this server does not have (same-length edit of the names).
     let bytes = std::fs::read(src.join("showcase.wasm")).unwrap();
     let mut newer = bytes.clone();
-    let (from, to) = (b"flint:plugin/server@0.57.0", b"flint:plugin/server@0.57.9");
+    let (from, to) = (format!("flint:plugin/server@{API_VERSION}"), format!("flint:plugin/server@{}9", API_VERSION.strip_suffix('0').unwrap()));
+    let (from, to) = (from.as_bytes(), to.as_bytes());
     let mut n = 0;
     for i in 0..newer.len().saturating_sub(from.len()) {
         if &newer[i..i + from.len()] == from {
@@ -2133,11 +2204,12 @@ fn bad_plugin_files_are_refused() {
     let linker = linker(&engine).unwrap();
     let load = |name: &str| {
         let code = compiled::component(&engine, &dir.join(name), &code_folder())?;
-        identify(&engine, &linker, &code, &settings(&dir)).map(|(_, info)| info.id)
+        identify(&engine, &linker, &code, &settings(&dir)).map(|(_, info, _)| info.id)
     };
     assert!(load("junk.wasm").unwrap_err().starts_with("not a WebAssembly component"));
     assert!(load("module.wasm").unwrap_err().starts_with("not a WebAssembly component"));
-    assert_eq!(load("newer.wasm").unwrap_err(), "built for Flint plugin API 0.57.9, but this server has 0.57.0");
+    let why = load("newer.wasm").unwrap_err();
+    assert!(why.starts_with("built for Flint plugin API ") && why.ends_with(&format!(", which is newer than this server's {API_VERSION}: it needs a newer Flint")), "{why}");
     assert_eq!(load("hello.wasm").unwrap(), "hello");
 
     // The whole folder: only one hello runs, and the rest is skipped and accounted for.
