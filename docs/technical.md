@@ -1775,6 +1775,9 @@ identity, so a login naming a player who is already on the console is taken as a
   into them (enchanted beyond measure, worn, repaired before, named, with a repair material of
   their own) and compares what comes out, what it costs and what stays. 90 rounds, 1,440 tries,
   take a minute and find no difference.
+- **Enchanting tables.** [`tools/parity/enchant_fuzz.py`](../tools/parity/enchant_fuzz.py) gives a
+  player the same enchantment seed on both servers, then compares costs and hints for 34 random
+  items among 0 to 15 bookshelves, and what one offer makes of the last.
 - **Does a newcomer see the same?** `bedrock_diff watch`
   ([README](../tools/bedrock_diff/README.md)) for Bedrock and
   [`tools/parity/watch.py`](../tools/parity/watch.py) for Java let a player watch any of these tests,

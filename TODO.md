@@ -258,6 +258,8 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   burst at once
 - [x] Anvils, grindstones and smithing tables with thousands of random items, results and costs,
   on Flint and on vanilla (`tools/parity/forge_fuzz.py`): no difference
+- [x] Enchanting tables with random seeds, bookshelves and items: offers, hints and results like
+  vanilla's (`tools/parity/enchant_fuzz.py`)
 - [x] A player who watched thousands of blocks, mobs and things change knows the same as one who
   joins afterwards, on Bedrock (`bedrock_diff watch`) and on Java (`tools/parity/watch.py`)
 - [x] What a Bedrock player may ask to move in a screen: cursed armour and locked slots of a
