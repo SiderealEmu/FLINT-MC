@@ -4,11 +4,10 @@
 //! from Mojang, and kept in the cache next to the server jar's data. `FLINT_CLIENT_JAR` names a
 //! jar to read them from instead.
 
-use super::{Entry, VERSION, Zip, dir, write_atomic};
+use super::{Entry, VERSION, Zip, dir, get, write_atomic};
 use parking_lot::Mutex;
 use std::fs;
 use std::path::PathBuf;
-use std::time::Duration;
 
 const JAR_URL: &str = "https://piston-data.mojang.com/v1/objects/c51ee711a01fe08367403248f57ab6be85b372ac/client.jar";
 const JAR_SIZE: u64 = 42_629_497;
@@ -101,9 +100,7 @@ fn picture(line: &str, range: impl Fn(u64, u64) -> Result<Vec<u8>, String>) -> R
 fn range(from: u64, to: u64) -> Result<Vec<u8>, String> {
     let to = to.min(JAR_SIZE);
     let fail = |e: String| format!("cannot read Minecraft's client jar: {e}");
-    let _ = rustls::crypto::ring::default_provider().install_default();
-    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(60))).build().into();
-    let mut resp = agent.get(JAR_URL).header("Range", format!("bytes={from}-{}", to - 1)).call().map_err(|e| fail(e.to_string()))?;
+    let mut resp = get(JAR_URL, 60).header("Range", format!("bytes={from}-{}", to - 1)).call().map_err(|e| fail(e.to_string()))?;
     // A proxy on the way may answer with the whole file.
     let whole = resp.status().as_u16() == 200;
     let mut bytes = resp.body_mut().with_config().limit(JAR_SIZE + 1).read_to_vec().map_err(|e| fail(e.to_string()))?;
