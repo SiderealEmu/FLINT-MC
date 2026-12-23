@@ -9,6 +9,7 @@
 //! Whoever reads a chunk does not notice: `Keep::read` and `Keep::write` unpack it first. What
 //! comes out is exactly what went in, down to palette entries that no block uses any more.
 
+use super::bricks::Bricks;
 use super::chunk::{Blocks, Chunk, Light, Packed};
 use super::dim::Dim;
 use super::missing::Missing;
@@ -119,6 +120,16 @@ impl Keep {
         true
     }
 
+    /// Make what was written to since the last time small again, if nobody has the chunk in
+    /// their hands. Whether it is so now.
+    pub fn settle(&self) -> bool {
+        let Some(mut g) = self.what.try_write() else { return false };
+        match &mut *g {
+            What::Open(c) => Arc::get_mut(c).map(Chunk::settle).is_some(),
+            What::Stowed(_) => true,
+        }
+    }
+
     #[cfg(test)]
     pub fn is_stowed(&self) -> bool {
         self.what.read().open().is_none()
@@ -206,6 +217,10 @@ impl Stowed {
                     out.push(1);
                     out.extend(a.iter());
                 }
+                Light::Bricks(b) => {
+                    out.push(2);
+                    put_bricks(b, &mut out);
+                }
             }
         }
         c.heightmaps.iter().flatten().for_each(|h| out.extend(h.to_le_bytes()));
@@ -231,6 +246,7 @@ impl Stowed {
         for l in c.sky.iter_mut().chain(c.block_light.iter_mut()) {
             *l = match r.u8() {
                 0 => Light::Uniform(r.u8()),
+                2 => Light::Bricks(r.bricks()),
                 _ => Light::Array(Box::new(r.array())),
             };
         }
@@ -244,6 +260,14 @@ impl Stowed {
     }
 }
 
+/// Beside the number of bits: the indices are in cubes.
+const BRICKS: u8 = 0x80;
+
+fn put_bricks(b: &Bricks, out: &mut Vec<u8>) {
+    out.extend((b.raw().len() as u16).to_le_bytes());
+    b.raw().iter().for_each(|v| out.extend(v.to_le_bytes()));
+}
+
 pub(super) fn put_blocks(v: &Blocks, out: &mut Vec<u8>) {
     match v {
         Blocks::Single(v) => {
@@ -251,10 +275,13 @@ pub(super) fn put_blocks(v: &Blocks, out: &mut Vec<u8>) {
             out.extend(v.to_le_bytes());
         }
         Blocks::Paletted { palette, idx } => {
-            out.push(idx.bits);
+            out.push(idx.bits | if idx.bricks().is_some() { BRICKS } else { 0 });
             out.extend((palette.len() as u16).to_le_bytes());
             palette.iter().for_each(|v| out.extend(v.to_le_bytes()));
-            idx.data.iter().for_each(|v| out.extend(v.to_le_bytes()));
+            match idx.bricks() {
+                Some(b) => put_bricks(b, out),
+                None => idx.longs().iter().for_each(|v| out.extend(v.to_le_bytes())),
+            }
         }
     }
 }
@@ -308,9 +335,17 @@ impl<'a> Reader<'a> {
         if bits == 0 {
             return Blocks::Single(n);
         }
+        let (bits, cubes) = (bits & !BRICKS, bits & BRICKS != 0);
         let palette = self.take(n as usize * 2).as_chunks().0.iter().map(|b| u16::from_le_bytes(*b)).collect();
+        if cubes {
+            return Blocks::Paletted { palette, idx: Packed::from_bricks(bits, self.bricks()) };
+        }
         let data = self.take(Packed::words(bits, 4096) * 8).as_chunks().0.iter().map(|b| u64::from_le_bytes(*b)).collect();
-        Blocks::Paletted { palette, idx: Packed { bits, data } }
+        Blocks::Paletted { palette, idx: Packed::from_words(bits, data) }
+    }
+    fn bricks(&mut self) -> Bricks {
+        let n = self.u16() as usize;
+        Bricks::from_raw(self.take(n * 2).as_chunks().0.iter().map(|b| u16::from_le_bytes(*b)).collect())
     }
     pub fn u32(&mut self) -> u32 {
         u32::from_le_bytes(self.array())

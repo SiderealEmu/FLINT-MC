@@ -124,7 +124,7 @@ fn java_storage(out: &mut Vec<u8>, b: &super::chunk::Blocks, show: impl Fn(u16) 
             out.var(palette.len() as i32);
             palette.iter().for_each(|&s| out.var(show(s) as i32));
             if bits == idx.bits as u32 {
-                idx.data.iter().for_each(|&l| out.i64_be(l as i64));
+                idx.longs().iter().for_each(|&l| out.i64_be(l as i64));
             } else {
                 let mut v = [0; 4096];
                 idx.unpack(&mut v);
