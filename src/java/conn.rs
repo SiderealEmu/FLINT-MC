@@ -635,6 +635,12 @@ async fn login(
     if let Some(look) = crate::plugin::content::get().and_then(|c| c.look_payload()) {
         c.send(cb::CFG_CUSTOM_PAYLOAD, |b| b.bytes(&look));
     }
+    // How players' bodies may move, for the same mod.
+    if let Some(moves) =
+        crate::plugin::content::get().and_then(|c| crate::plugin::player_moves::payload(c.moves()))
+    {
+        c.send(cb::CFG_CUSTOM_PAYLOAD, |b| b.bytes(&moves));
+    }
     if let Some(link) = &shared.bug_report_link {
         // One known link: Either.left(BUG_REPORT = 0), then the address.
         c.send(cb::CFG_SERVER_LINKS, |b| {
@@ -677,6 +683,8 @@ async fn login(
     let mut locale = String::from("en_us");
     // The plugin block table version the companion mod read (0: no mod).
     let mut companion = 0;
+    // Whether that mod plays the plugins' animations for players.
+    let mut animates = false;
     // Whether the client loaded the pack built from what plugins add.
     let mut has_pack = false;
     // Vanilla's configuration tasks after the registries: the code of conduct, then the
@@ -790,6 +798,7 @@ async fn login(
                     log::debug!("{name} ({peer}) has the Flint companion mod (plugin block table version {v})");
                     companion = v;
                 }
+                animates |= crate::plugin::player_moves::answers(&data);
             }
             _ => {}
         }
@@ -884,6 +893,7 @@ async fn login(
     p.skin = worn;
     p.set_text_filter(text_filter);
     p.companion = companion;
+    p.animates = animates;
     p.set_has_pack(has_pack);
     drop(logging_in);
     play(p, peer, rx, join, None).await
@@ -941,6 +951,8 @@ pub struct Record {
     teleport_id: i32,
     /// The plugin block table version the client's companion mod read (0: none).
     companion: i32,
+    /// That mod plays the plugins' animations for players.
+    animates: bool,
     /// The client loaded the pack built from what plugins add.
     has_pack: bool,
     /// Every entity the client was shown.
@@ -1094,6 +1106,7 @@ async fn resume(mut c: Conn, rec: Record, mut resume_game: crate::game::Resume, 
     p.sneaking = rec.sneaking;
     p.teleport_id = rec.teleport_id.max(1);
     p.companion = rec.companion;
+    p.animates = rec.animates;
     p.set_has_pack(rec.has_pack);
     play(p, peer, rx, join, Some(rec)).await
 }
@@ -1210,10 +1223,14 @@ struct Play {
     slow_tap: Option<std::time::Instant>,
     /// When it last swung its arm: it does so all the time while it digs.
     swung: Option<std::time::Instant>,
+    /// Players this client was told are spinning in place of an animation it cannot play.
+    spinning: rustc_hash::FxHashSet<i32>,
     break_speed: Option<(f64, Vec<(String, f64, u8)>)>,
     /// The plugin block table version the client's companion mod read (0: a client
     /// without the mod), `plugin_blocks`.
     companion: i32,
+    /// That mod plays the plugins' animations for players.
+    animates: bool,
     /// The client loaded the pack built from what plugins add.
     has_pack: bool,
     /// The walking keys last passed on (`ToGame::Input`).
@@ -1328,8 +1345,10 @@ impl Play {
             slow_broke: None,
             slow_tap: None,
             swung: None,
+            spinning: Default::default(),
             break_speed: None,
             companion: 0,
+            animates: false,
             has_pack: false,
             ride_keys: 0,
             dead: false,
@@ -1388,6 +1407,7 @@ impl Play {
             sneaking: self.sneaking,
             teleport_id: self.teleport_id,
             companion: self.companion,
+            animates: self.animates,
             has_pack: self.has_pack,
             entities,
             chunks: sorted(self.loaded.iter().map(|p| [p.x, p.z])),
@@ -1876,6 +1896,7 @@ impl Play {
         }
         self.entities.insert(p.id);
         self.fresh_players.insert(p.id);
+        self.spinning.remove(&p.id);
         self.c.send(cb::ADD_ENTITY, |b| {
             b.var(p.id);
             b.uuid(&p.uuid);
@@ -2132,6 +2153,46 @@ impl Play {
                 }
             }
             b.u8(0xff);
+        });
+    }
+
+    /// A player's body plays one of the plugins' animations, or is done with it (None): the
+    /// companion mod plays it, any other client makes the nearest movement it knows.
+    fn player_move(&mut self, id: i32, play: Option<usize>) {
+        use crate::plugin::PlainMove;
+        if self.animates {
+            let b = crate::plugin::player_moves::play_payload(id, play);
+            return self.c.send(cb::CUSTOM_PAYLOAD, |out| out.bytes(&b));
+        }
+        let moves = crate::plugin::content::get().map_or(&[][..], |c| c.moves());
+        let new = play.and_then(|i| moves.get(i));
+        // (A game that is told so of its own player makes them small and lowers their eyes.)
+        let spins = id != self.id && new.is_some_and(|m| m.instead() == Some(PlainMove::Spin));
+        if spins != self.spinning.contains(&id) {
+            if spins {
+                self.spinning.insert(id)
+            } else {
+                self.spinning.remove(&id)
+            };
+            self.c.send(cb::SET_ENTITY_DATA, |b| {
+                b.var(id);
+                b.u8(8); // living entity flags: 4 is the spin attack
+                b.var(ser::BYTE);
+                b.u8(if spins { 4 } else { 0 });
+                b.u8(0xff);
+            });
+        }
+        let kind = match new.and_then(|m| m.instead()) {
+            Some(PlainMove::Whack) => 1,
+            Some(PlainMove::Stab) => 2,
+            _ => return,
+        };
+        let ticks = new.map_or(6, |m| m.length_ticks());
+        self.c.send(cb::SWING_ANIMATION, |b| {
+            b.var(id);
+            b.var(0); // main hand
+            b.var(kind);
+            b.var(ticks as i32);
         });
     }
 
@@ -3213,6 +3274,11 @@ impl Play {
                         b.u8(if *on { 4 } else { 0 });
                         b.u8(0xff);
                     });
+                }
+            }
+            Event::PlayerMove { id, play } => {
+                if *id == self.id || self.entities.contains(id) {
+                    self.player_move(*id, *play);
                 }
             }
             Event::ItemBroke { id, slot } => {

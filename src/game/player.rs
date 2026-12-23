@@ -224,8 +224,8 @@ pub struct Player {
     /// Items worn down since the last tick: the stack before and its new damage (for the
     /// item_durability_changed advancement trigger; sim/commands/triggers.rs).
     pub wear_later: Vec<(super::item::ItemStack, u16)>,
-    /// The slots (`Event::ItemBroke`) in which something broke, to tell the others.
-    pub broke_later: Vec<u8>,
+    /// The slots (`Event::ItemBroke`) in which something broke and what it was, to tell the others.
+    pub broke_later: Vec<(u8, super::item::ItemStack)>,
     /// Step, fall and gear state behind the player's game events (sim/gameevent.rs).
     pub emit: super::vibration::Emit,
     /// The entity a Bedrock touch-screen player points at, and what its interact button
@@ -242,10 +242,10 @@ pub struct Player {
     pub hidden: Option<Option<String>>,
     /// The hidden players this one may not see, sorted.
     pub cannot_see: Vec<i32>,
-    /// The blocks plugins show this player in place of the real ones, and whether it digs at
-    /// one of them (sim/plugin_mirages.rs).
+    /// The blocks plugins show this player in place of the real ones, and since when it digs at
+    /// one of them, and whether that takes it any time (sim/plugin_mirages.rs).
     pub mirages: std::collections::BTreeMap<(crate::world::dim::Dim, [i32; 3]), u16>,
-    pub at_mirage: bool,
+    pub at_mirage: Option<(u64, bool)>,
     /// The time of day and the weather (rain, thunder) a plugin shows them.
     pub(in crate::game) own_time: Option<super::sim::OwnTime>,
     pub own_weather: Option<(f32, f32)>,
@@ -616,7 +616,7 @@ impl Player {
             hidden: None,
             cannot_see: Vec::new(),
             mirages: Default::default(),
-            at_mirage: false,
+            at_mirage: None,
             own_time: None,
             own_weather: None,
             name_tag: None,

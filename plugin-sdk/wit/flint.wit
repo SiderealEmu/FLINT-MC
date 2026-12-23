@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.62.0;
+package flint:plugin@0.67.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -626,6 +626,26 @@ interface types {
         /// armour or a shield takes those of vanilla's; anything else that wears down takes Unbreaking,
         /// Mending and Curse of Vanishing from books, as a brush does; the rest take none.
         enchanting: option<enchanting>,
+        /// How it lies in a hand. None: as an item of its size does, a tool upright and
+        /// anything else flat. Not for armour and shields.
+        in-hand: option<in-hand>,
+    }
+
+    /// How an item lies in the hand of whoever holds it: larger than the game's own, for a
+    /// greatsword or a pole, or with another picture than in a slot. It is held upright like a
+    /// sword: the picture shows it from the lower left (the grip) to the upper right.
+    record in-hand {
+        /// The picture in the hand, a PNG as `texture` is. None: the same as in a slot.
+        texture: option<list<u8>>,
+        /// How large it is next to one of the game's swords, 0.25 to 4. Whoever holds it sees it
+        /// less large through their own eyes, so that it does not hide what they look at.
+        size: f32,
+        /// Where the hand holds it, from the picture's lower left corner (0) to its upper right
+        /// one (1). The game's swords are held at 0.2, a pole is at 0.4 or so.
+        grip: f32,
+        /// How far it leans forward from there, 0 to 90 degrees: 0 as a sword, which stands
+        /// across the arm, 80 a lance, which goes on where the arm ends.
+        lean: f32,
     }
 
     /// How an item takes enchantments.
@@ -810,6 +830,25 @@ interface types {
         /// Full-strength hits per second, 0.1 to 20. None: the vanilla tool's
         /// (sword: 1.6, pickaxe: 1.2).
         attack-speed: option<f32>,
+        /// How the arm moves for a blow with it. None: the game's usual blow in 6 ticks.
+        /// Bedrock has one blow for everything.
+        swing: option<arm-motion>,
+    }
+
+    /// How an arm moves for a blow.
+    record arm-motion {
+        kind: arm-motion-kind,
+        /// How long it takes, 1 to 100.
+        ticks: u8,
+    }
+
+    enum arm-motion-kind {
+        /// From above, as with a sword or an axe.
+        whack,
+        /// Straight ahead, as with a spear.
+        stab,
+        /// The arm keeps still, for a weapon whose blows are all animations of the plugin's own.
+        still,
     }
 
     /// Where an armour piece is worn.
@@ -1521,9 +1560,49 @@ interface types {
         hidden: f32,
     }
 
+    /// One of the blocks a bed is made of.
+    record bed-block {
+        /// The block (`gems:ruby_stone`), one of the game's too. None: here the stone stays as
+        /// it is.
+        block: option<string>,
+        /// Another block where the stone is one of these (an ore's own look in deepslate). At
+        /// most 16, and the first that fits counts.
+        instead: list<ore-target>,
+    }
+
+    /// One bed of a lump of layered stone.
+    record ore-bed {
+        /// 1 to 16. Every block of the bed is one of these, by chance: name one more often to
+        /// have more of it.
+        blocks: list<bed-block>,
+        /// How thick it is, in blocks: 1 to 16.
+        thinnest: u32,
+        thickest: u32,
+        /// How often it comes, next to the others: 1 to 1000.
+        weight: u32,
+    }
+
+    /// Lumps of stone that lie in beds, one on another, level, at a slant or on end: a find of
+    /// several stones and ores together.
+    record layered-ore {
+        /// What it takes the place of: 1 to 16 blocks or tags, as in `ore-target.replaces`.
+        replaces: list<string>,
+        /// 1 to 32. Which come, and in which order, is chance; the same never lies on itself.
+        beds: list<ore-bed>,
+        /// How far a lump goes from end to end: 4 to 32 blocks.
+        size: u32,
+        /// How many lumps a chunk gets, above 0 and up to 16. 0.05 is one in twenty chunks.
+        lumps: f32,
+        /// The heights their middles lie at.
+        lowest: s32,
+        highest: s32,
+        spread: ore-spread,
+    }
+
     /// What a land addition puts into the land.
     variant land-part {
         ore(ore),
+        layers(layered-ore),
         /// Anything else that lies underground, as a data pack writes a placed feature
         /// (JSON: `feature` and `placement`), or the name of one of the game's own.
         /// It is put in where vanilla puts its ores.
@@ -1649,6 +1728,59 @@ interface types {
         egg: option<list<u8>>,
     }
 
+    /// A skin that people of the plugin's own can have (`server.spawn-npc`).
+    record custom-skin {
+        /// Its name within the plugin: lowercase letters, digits and `_`. The plugin `market`
+        /// with a skin `keeper` makes `market:keeper`.
+        name: string,
+        /// A player's skin (PNG, 64x64, or 64x32 of the old kind).
+        picture: list<u8>,
+        /// It is drawn for thin arms.
+        slim: bool,
+    }
+
+    /// Whose skin a person has.
+    variant npc-skin {
+        /// One of the game's own nine; the same one for as long as the person is there.
+        default,
+        /// A player's, by their name, as they wear it now. The games ask Mojang for it (Flint
+        /// does for Bedrock players): it can take a moment.
+        player(string),
+        /// One from a plugin's `content.skins`: `keeper` of this plugin's, or `market:keeper`.
+        custom(string),
+        /// As skin services give it: the value and the signature of a `textures` property.
+        textures(tuple<string, option<string>>),
+    }
+
+    /// How a person holds themself. (For one who sits, `mount` them on something.)
+    enum npc-pose { standing, crouching, swimming, gliding, sleeping }
+
+    flags skin-parts { cape, jacket, left-sleeve, right-sleeve, left-leg, right-leg, hat }
+
+    /// A person who is no player: a shopkeeper, a guide, a guard. In the game this is a
+    /// mannequin, so commands know them as `minecraft:mannequin` and the world keeps them.
+    /// They wear and hold what `set-equipment` gives them.
+    record npc {
+        /// Shown over their head; none for no name.
+        name: option<string>,
+        /// A line under the name, for who is near.
+        description: option<string>,
+        skin: npc-skin,
+        /// Whether they have thin arms; none for what suits the skin.
+        slim: option<bool>,
+        /// The outer parts of the skin that are not shown.
+        hidden: skin-parts,
+        pose: npc-pose,
+        left-handed: bool,
+        /// Nothing moves them: they are not pushed, do not fall and cannot walk.
+        immovable: bool,
+        /// Nobody can hurt them but players in creative mode.
+        invulnerable: bool,
+        /// They look at the nearest player within this many blocks, and back to where they
+        /// faced when nobody is there any more. 0: they look where they are told to.
+        watches: f32,
+    }
+
     /// What becomes of the game's own file at a world file's path.
     enum world-file-mode {
         /// This file takes its place, as a data pack's would. (A tag's file adds to the
@@ -1681,6 +1813,46 @@ interface types {
         /// `textures/blocks/stone.png`, `lighting/global.json`.
         path: string,
         contents: list<u8>,
+    }
+
+    /// Animations for players' bodies (`server.play-animation`). Bedrock players and Java
+    /// players with the companion mod see them, on themselves as well (from outside, and with a
+    /// `view` bone, on Java, also through their own eyes).
+    record player-animations {
+        /// The text of an animation file as Blockbench exports it for a *Bedrock Entity*
+        /// (`.animation.json`), with any number of animations. They are played by the last word
+        /// of their names. The bones are those of the game's player: `root` (the whole body,
+        /// round the feet), `waist` (all above the hips), `head`, `rightArm`, `leftArm`,
+        /// `rightLeg`, `leftLeg`, and `view`: the right hand and its item as the player sees
+        /// them through their own eyes. A bone stands as the animation says, whatever the
+        /// player does meanwhile; only the head goes on looking where the player looks, turned
+        /// by that much more. Bones an animation does not name are left alone. Only numbers are
+        /// read, no formulas, and of a bone its `rotation` and `position`.
+        file: string,
+        /// What a Java player without the companion mod sees in place of an animation, by its
+        /// name. Of those not named they see nothing.
+        instead: list<tuple<string, plain-move>>,
+    }
+
+    /// Movements every Java game knows.
+    enum plain-move {
+        /// A blow from above with the right arm.
+        whack,
+        /// A thrust with the right arm.
+        stab,
+        /// The body goes flat and spins, as with a Riptide trident, for as long as the
+        /// animation takes. Unlike with the trident it hits nobody. The player themself does not
+        /// see it: their game would make them small.
+        spin,
+    }
+
+    /// A blow of a player's arm.
+    record blow {
+        /// Whom it struck: what the player clicked on, in reach. None: nobody.
+        target: option<entity>,
+        /// How far the weapon had recharged when it was swung, 0.0 to 1.0. Always 1.0 where
+        /// the server's rules have no attack cooldown.
+        charge: f32,
     }
 
     /// Something about how the world looks, for Java players with the Flint companion mod
@@ -1730,6 +1902,10 @@ interface types {
         pack-files: list<pack-file>,
         /// How the world looks, for the companion mod. A game without it is told nothing.
         look: list<look-setting>,
+        /// Animations for players' bodies (`server.play-animation`).
+        player-animations: list<player-animations>,
+        /// Skins for people (`server.spawn-npc`).
+        skins: list<custom-skin>,
     }
 
     // ----- words and names -----
@@ -2272,6 +2448,38 @@ interface types {
         change(u32),
     }
 
+    /// Why a player gets health back.
+    enum heal-cause {
+        /// They have eaten well.
+        food,
+        /// The game is peaceful.
+        peaceful,
+        /// The effect of that name.
+        regeneration,
+        /// A potion of healing, or something else with that effect.
+        healing,
+    }
+
+    /// A plugin's answer to a player about to get health back.
+    variant heal-outcome {
+        unhandled,
+        allow,
+        /// They get none (and what they ate lasts longer).
+        cancel,
+        /// They get this much, in half hearts. Plugins asked after this one see the new amount.
+        change(f32),
+    }
+
+    /// A plugin's answer to a player about to get experience.
+    variant experience-outcome {
+        unhandled,
+        allow,
+        /// None at all.
+        cancel,
+        /// They get this many points. Plugins asked after this one see the new number.
+        change(u32),
+    }
+
     /// A plugin's answer to an explosion.
     enum explode-outcome {
         unhandled,
@@ -2359,6 +2567,135 @@ interface types {
         last,
     }
 
+    // ----- borders, light, places and advancements -----
+
+    /// The border of a dimension, or one that a player has for themself (`get-border`).
+    record border {
+        /// Its middle.
+        center-x: f64,
+        center-z: f64,
+        /// How far it is from one side to the other, in blocks: 1 to 59999968.
+        size: f64,
+        /// Whether it grows or closes in from there.
+        moves: option<border-move>,
+        /// How near to it a player's screen turns red, in blocks, and how many ticks before a
+        /// border that closes in is there.
+        warning-blocks: u32,
+        warning-ticks: u32,
+        /// How far past it one may be without harm, in blocks, and the harm for each block
+        /// further out.
+        safe-blocks: f64,
+        damage-per-block: f64,
+    }
+
+    /// A border on its way to another size.
+    record border-move {
+        to: f64,
+        /// How many ticks it has left.
+        ticks: u32,
+    }
+
+    /// How light it is somewhere, each 0 to 15 (`light`).
+    record light-level {
+        /// From torches, lava and the like.
+        block: u8,
+        /// From the sky, as at noon.
+        sky: u8,
+        /// Both together as mobs and plants feel them now: the sky's light is less at night
+        /// and in bad weather.
+        now: u8,
+    }
+
+    /// What to look for (`find-place`).
+    enum place-kind {
+        structure,
+        biome,
+    }
+
+    /// What `find-place` found.
+    record found-place {
+        /// The structure's or biome's id, `minecraft:village_plains`.
+        id: string,
+        /// Where: a structure's `y` says nothing (0).
+        pos: block-pos,
+    }
+
+    // ----- trading, and pieces of land kept as templates -----
+
+    /// Something somebody sells: on a plugin's own trade screen (`open-trades`) or a villager.
+    record trade-offer {
+        /// What it costs, and how many (at most a stack). Whatever data this has (a name,
+        /// enchantments, components) the payment must have too.
+        wants: item-stack,
+        /// A second item it costs.
+        also: option<item-stack>,
+        /// What the player gets.
+        gives: item-stack,
+        /// How often it was taken so far.
+        uses: u32,
+        /// How often it can be taken. None: as often as one likes.
+        max-uses: option<u32>,
+        /// Whether the player gets experience for it.
+        experience: bool,
+        /// How much the villager learns from it. Nothing on a plugin's own screen.
+        villager-experience: u32,
+        /// How much a villager's price changes with how many buy and how well they think of the
+        /// player: 0 not at all, the game's own have 0.05 or 0.2. Nothing on a plugin's own
+        /// screen.
+        price-multiplier: f32,
+    }
+
+    /// How a template lies in the world, seen from above.
+    enum template-turn {
+        none,
+        /// A quarter clockwise.
+        right,
+        around,
+        /// A quarter anticlockwise.
+        left,
+    }
+
+    enum template-mirror {
+        none,
+        /// North and south change places (the game calls it left and right).
+        left-right,
+        /// East and west do.
+        front-back,
+    }
+
+    /// How to place a template (`place-template`).
+    record template-placing {
+        turn: template-turn,
+        /// Before it is turned.
+        mirror: template-mirror,
+        /// How much of it is placed, 0.0 to 1.0: less than all makes a ruin of it.
+        integrity: f32,
+        /// Whether what lived in it comes too (mobs, item frames, armor stands).
+        entities: bool,
+    }
+
+    /// An advancement the server knows (`advancements`).
+    record advancement {
+        id: string,
+        /// Its title and description as plain text.
+        title: string,
+        description: string,
+        /// The advancement it follows on; none: it is the first of its tab.
+        parent: option<string>,
+        /// The names of its steps (criteria).
+        criteria: list<string>,
+        /// Whether players only see it once they have it.
+        hidden: bool,
+    }
+
+    /// How far a player is with an advancement (`get-advancement`).
+    record advancement-progress {
+        done: bool,
+        /// The steps they have, and those they have not.
+        has: list<string>,
+        lacks: list<string>,
+    }
+
     // ----- the network and the database -----
 
     /// A request to a web service (see `http-send` in `server`).
@@ -2430,7 +2767,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, known-player, away-player, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info};
+    use types.{npc, trade-offer, template-turn, template-mirror, template-placing, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, known-player, away-player, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, border, light-level, place-kind, advancement, advancement-progress};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -2546,6 +2883,23 @@ interface server {
     menu-items: func(player: s32) -> list<menu-item>;
     /// Close the menu this plugin is showing the player.
     close-menu: func(player: s32);
+    /// Open a trade screen, as a villager's, with offers of the plugin's own (at most 128).
+    /// The game does the trading: it takes the payment and hands over the item, and an offer that
+    /// was taken `max-uses` times is crossed out. The plugin hears of each (`on-offer-taken`) with
+    /// the number this returns, and `on-menu-close` when the screen is gone (with no items; a
+    /// payment that is left lying goes back to the player). It counts as an item menu:
+    /// `close-menu` closes it, and one screen is open at a time.
+    open-trades: func(player: s32, title: string, offers: list<trade-offer>) -> result<u32, string>;
+    /// Change the offers of the trade screen this plugin has open for a player. Fails when there
+    /// is none.
+    set-trades: func(player: s32, offers: list<trade-offer>) -> result<_, string>;
+    /// What a villager or a wandering trader sells. One who has not traded yet makes up their
+    /// mind now. Fails for anything else.
+    villager-trades: func(entity: s32) -> result<list<trade-offer>, string>;
+    /// Give a villager or a wandering trader other things to sell (at most 128). They are kept
+    /// with them, until a villager takes up another profession; one who goes up a level still
+    /// learns the offers of that level. A trade screen that is open on them shows the new ones.
+    set-villager-trades: func(entity: s32, offers: list<trade-offer>) -> result<_, string>;
 
     // ----- stashes -----
 
@@ -2780,6 +3134,33 @@ interface server {
     /// Add experience points (negative takes them away).
     give-experience: func(player: s32, points: s32);
 
+    /// Where a player comes back after a death: the bed, anchor or place it was set to. None:
+    /// they come back at the world's spawn.
+    respawn-point: func(player: s32) -> option<location>;
+    /// Set it to any place that is safe to stand on, bed or not; none forgets it.
+    set-respawn-point: func(player: s32, to: option<location>) -> result<_, string>;
+
+    // ----- statistics and advancements -----
+
+    /// One of a player's statistics, as vanilla counts them: `kind` is `mined` (blocks),
+    /// `crafted`, `used`, `broken`, `picked_up`, `dropped` (items), `killed`, `killed_by`
+    /// (kinds of entity) or `custom` (`play_time`, `jump`, `walk_one_cm`, `deaths`...), and
+    /// `what` the block, item, entity or name.
+    statistic: func(player: s32, kind: string, what: string) -> result<s32, string>;
+    /// All that are not 0: kind, what, count.
+    statistics: func(player: s32) -> list<tuple<string, string, s32>>;
+    set-statistic: func(player: s32, kind: string, what: string, value: s32) -> result<_, string>;
+    /// The advancements players see in their screen, data packs' included. (Those without a
+    /// title, which teach recipes, are left out here; the functions below know them too.)
+    advancements: func() -> list<advancement>;
+    /// How far a player is with one.
+    get-advancement: func(player: s32, id: string) -> result<advancement-progress, string>;
+    /// Give a player an advancement with its rewards, or one step of it (`criterion`). False:
+    /// they had it.
+    grant-advancement: func(player: s32, id: string, criterion: option<string>) -> result<bool, string>;
+    /// Take it, or one step of it, away again. False: they did not have it.
+    revoke-advancement: func(player: s32, id: string, criterion: option<string>) -> result<bool, string>;
+
     // ----- status effects (players and mobs) -----
 
     /// Add an effect, or lengthen or strengthen the one already there. False when
@@ -2916,15 +3297,16 @@ interface server {
     /// and wanders nowhere else until it is there, until it cannot get any closer, or until
     /// it is told something else. `speed` is times its usual speed (1.0; a hurried villager
     /// has 0.7 to 1.0, a fleeing animal 1.25 to 2.0). A mob that has someone to fight goes on
-    /// doing that. True when there is a way there, false when it only gets closer. Fails for
-    /// what is no mob (players, items) and for one that does not think (`NoAI`).
+    /// doing that. A person (`spawn-npc`) walks as fast as a player at 1.0. True when there is
+    /// a way there, false when it only gets closer. Fails for what is neither mob nor person
+    /// (players, items), for a mob that does not think (`NoAI`) and an immovable person.
     walk-to: func(id: s32, to: vec3, speed: f64) -> result<bool, string>;
     /// Whether it is still on the way `walk-to` sent it.
     is-walking: func(id: s32) -> bool;
     /// Let it do as it likes again.
     stop-walking: func(id: s32);
-    /// Turn a mob's head to a place, at the speed it turns it by itself. It looks elsewhere
-    /// again when it wants to, so call this each tick to keep it looking.
+    /// Turn a mob's or a person's head to a place, at the speed it turns it by itself. A mob
+    /// looks elsewhere again when it wants to, so call this each tick to keep it looking.
     look-at: func(id: s32, at: vec3) -> result<_, string>;
     /// Whom a mob is after.
     attack-target: func(id: s32) -> option<s32>;
@@ -2932,6 +3314,20 @@ interface server {
     /// walk; the others attack as they do anyone, and look for others again by themselves
     /// when that one is dead or out of reach.
     set-attack-target: func(id: s32, target: option<s32>) -> result<_, string>;
+    /// A player, a mob or a person swings an arm. Nobody is hit.
+    swing-arm: func(entity: s32, hand: hand) -> result<_, string>;
+
+    // ----- people who are no players -----
+
+    /// Put a person into the world. They stay until they die or are removed; `set-saved` makes
+    /// them go when the server stops. A click on them is `on-interact-entity`, a blow
+    /// `on-blow` and `on-entity-damage`; `walk-to`, `look-at` and `swing-arm` move them.
+    spawn-npc: func(at: location, npc: npc) -> result<s32, string>;
+    /// What a person is like now. None for anything but a mannequin.
+    get-npc: func(entity: s32) -> option<npc>;
+    /// Change what a person is like, while they stay where they are.
+    set-npc: func(entity: s32, npc: npc) -> result<_, string>;
+
     /// What an attribute (`minecraft:max_health`, `minecraft:attack_damage`) comes to for a
     /// player or a mob, with what they wear and effects counted in. None when they have none
     /// such.
@@ -3099,8 +3495,10 @@ interface server {
     /// `attack` or `hurt` it would play. One that does not loop is over at its end; others go
     /// on until `stop-animation` or another one. Fails for an entity with no shape and for an
     /// animation it does not have.
+    ///
+    /// A player plays one of the plugin's `player-animations`.
     play-animation: func(entity: s32, name: string) -> result<_, string>;
-    /// Stop what `play-animation` began. Fails for an entity with no shape.
+    /// Stop what `play-animation` began. Fails for a mob with no shape.
     stop-animation: func(entity: s32) -> result<_, string>;
 
     // ----- blocks -----
@@ -3179,6 +3577,44 @@ interface server {
     side-redstone-power: func(pos: block-pos, side: direction) -> u8;
     /// The biome at a position, `minecraft:plains`.
     biome: func(pos: block-pos) -> string;
+    /// Make the biome another between two corners (both included; up to 32768 blocks, as the
+    /// game rule `max_block_modifications` has it). Gives how many blocks changed.
+    set-biome: func(%from: block-pos, to: block-pos, biome: string) -> result<u32, string>;
+    /// How light it is at a position; none where not loaded.
+    light: func(pos: block-pos) -> option<light-level>;
+    /// Look for the nearest structure or biome: an id (`minecraft:village_plains`) or a tag
+    /// (`#minecraft:village`), as `/locate` does. That can take a while, so it is done in the
+    /// background while the game goes on: the answer comes to `on-place-found` with the number
+    /// this returns. Up to 4 at a time.
+    find-place: func(near: block-pos, kind: place-kind, what: string) -> result<u32, string>;
+    /// The templates the server has: the game's (`minecraft:village/plains/houses/plains_small_house_1`),
+    /// the data packs' and plugins' (`structure/<name>.nbt` among a plugin's `world-files`), and those
+    /// saved in this world by structure blocks and plugins.
+    templates: func() -> list<string>;
+    /// How large a template is, in blocks along x, y and z before it is turned.
+    template-size: func(id: string) -> result<vec3, string>;
+    /// The blocks of a template as `place-template` would place them, by their way from the block
+    /// it is placed at (`dimension` says nothing): for a preview with `show-blocks`. Air is among
+    /// them if it is part of the template.
+    template-blocks: func(id: string, turn: template-turn, mirror: template-mirror) -> result<list<tuple<block-pos, string>>, string>;
+    /// Place a template. `at` is where its corner with the smallest x, y and z goes; a turned one
+    /// lies round that corner, as with `/place template`. The chunks must be loaded.
+    place-template: func(id: string, at: block-pos, how: template-placing) -> result<_, string>;
+    /// Keep the blocks of a box (at most 48 a side) as a template named `<plugin>:<name>`, with
+    /// what lives in it if `entities` is true. It stays with the world, and structure blocks and
+    /// `/place template` know it too.
+    save-template: func(name: string, %from: block-pos, to: block-pos, entities: bool) -> result<_, string>;
+    /// Throw away a template this plugin saved. False: there was none.
+    remove-template: func(name: string) -> result<bool, string>;
+    /// Let something of the land grow or lie at a block, as `/place feature` does:
+    /// `minecraft:cherry`, `minecraft:pile_melon`. Fails where it cannot stand.
+    place-feature: func(id: string, at: block-pos) -> result<_, string>;
+    /// Build a whole structure in the chunk of a block, as `/place structure` does:
+    /// `minecraft:igloo`. How high it stands is its own matter. The chunks it covers must be
+    /// loaded.
+    place-structure: func(id: string, at: block-pos) -> result<_, string>;
+    /// Use bone meal on a block, as a player or a dispenser would. False: nothing came of it.
+    bone-meal: func(at: block-pos) -> bool;
     /// Whether the chunk holding a position is loaded.
     is-loaded: func(pos: block-pos) -> bool;
     /// Ask for a chunk to be read, or generated if it never was, without anyone going
@@ -3247,6 +3683,21 @@ interface server {
 
     /// The world's spawn point.
     spawn-location: func() -> location;
+    set-spawn-location: func(to: location) -> result<_, string>;
+    /// The border of a dimension.
+    get-border: func(dimension: dimension) -> option<border>;
+    /// Change it. Where it goes on moving (`moves`), it does so from `size`.
+    set-border: func(dimension: dimension, border: border) -> result<_, string>;
+    /// The border a player has for themself, if any.
+    player-border: func(player: s32) -> option<border>;
+    /// Give a player a border of their own in the dimension they are in: they see it, are stopped
+    /// and harmed by it and cannot build past it, in place of the dimension's. In other dimensions
+    /// they have those dimensions' borders. None, or leaving the server, ends it.
+    set-player-border: func(player: s32, border: option<border>) -> result<_, string>;
+    /// What a loot table gives (`minecraft:chests/simple_dungeon`, `minecraft:entities/zombie`, a
+    /// data pack's own), rolled as if at that place. `who`: the entity it is about (who opens
+    /// the chest, or who died). The items go nowhere: that is up to the plugin.
+    roll-loot: func(table: string, at: location, who: option<s32>, luck: f32) -> result<list<item-stack>, string>;
     /// The time of day in ticks: 0 sunrise, 6000 noon, 12000 sunset, 18000 midnight.
     time-of-day: func() -> u32;
     set-time-of-day: func(ticks: u32);
@@ -3445,7 +3896,7 @@ interface server {
 /// Events the server tells a plugin about. Each returns an `outcome`; events that can be
 /// cancelled say so.
 interface events {
-    use types.{hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, form-response, menu-click, http-response, socket-event, announcement, teleport-cause, weather, structure-click, reply};
+    use types.{blow, hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, heal-cause, heal-outcome, experience-outcome, effect, equipment-slot, form-response, menu-click, http-response, socket-event, found-place, announcement, teleport-cause, weather, structure-click, reply};
 
     // ----- players coming and going -----
 
@@ -3503,6 +3954,37 @@ interface events {
     on-move: func(player: player, %from: location, to: location) -> outcome;
     /// A player started or stopped sneaking.
     on-toggle-sneak: func(player: player, sneaking: bool) -> outcome;
+    /// A player jumped: they left the ground upwards.
+    on-jump: func(player: player) -> outcome;
+    /// A player started or stopped sprinting.
+    on-toggle-sprint: func(player: player, sprinting: bool) -> outcome;
+    /// A player who may fly takes off (they press jump twice), or stops flying in the air. Can be
+    /// cancelled: they go on as they were. With `set-flight` anybody may fly, so a plugin that
+    /// lets them and cancels the take-off knows of a second jump in the air.
+    on-toggle-flight: func(player: player, flying: bool) -> outcome;
+    /// A player starts to glide with an elytra, or has stopped. Starting can be cancelled.
+    on-toggle-glide: func(player: player, gliding: bool) -> outcome;
+    /// A player's armour or off hand is another item than before (`was`), whichever way it came
+    /// to be; that an item only wore down does not count. Told once a tick. What they wear as
+    /// they join is not told: `equipment` says it.
+    on-wear: func(player: player, slot: equipment-slot, item: option<item-stack>, was: option<item-stack>) -> outcome;
+    /// Something a player held or wore is worn out and gone. `item` is what it was.
+    on-item-break: func(player: player, item: item-stack) -> outcome;
+    /// A player is about to get an effect they do not have, or a stronger one than the one they
+    /// have (that it only lasts longer again, as in the light of a beacon, is not told).
+    /// `source` is the entity that gives it, if one does. Can be cancelled. Effects given by a
+    /// plugin do not ask, nor do healing and harming, which are over at once (`on-heal`,
+    /// `on-damage`).
+    on-effect: func(player: player, effect: effect, source: option<s32>) -> outcome;
+    /// An effect of a player's ran out or was taken away (`minecraft:speed`). Not told of those
+    /// who die.
+    on-effect-end: func(player: player, effect: string) -> outcome;
+    /// A player who is hurt is about to get `amount` half hearts back. Can be cancelled or
+    /// changed. Health a plugin gives does not ask.
+    on-heal: func(player: player, amount: f32, cause: heal-cause) -> heal-outcome;
+    /// A player picked up an orb and is about to get its experience, after what Mending took of
+    /// it. Can be cancelled or changed: twice the points for a weekend, say.
+    on-experience: func(player: player, points: u32) -> experience-outcome;
     /// A player pressed the swap-hands key. Can be cancelled (a handy menu key).
     on-swap-hands: func(player: player) -> outcome;
     /// A player is dropping an item from their inventory. Can be cancelled (they keep it).
@@ -3534,6 +4016,9 @@ interface events {
     /// A player turned to another slot of their hotbar (0 to 8). The item they now hold is that
     /// slot of `inventory`.
     on-hold-slot: func(player: player, slot: u32, was: u32) -> outcome;
+    /// A player struck a blow, at somebody or at nothing. (Not for digging or using a block or
+    /// an item.) What it did is done: `on-entity-damage` and `on-damage` came before.
+    on-blow: func(player: player, blow: blow) -> outcome;
     /// A player's experience level changed. Told once a tick.
     on-level-change: func(player: player, level: u32, was: u32) -> outcome;
     /// A player is about to get hungrier: `food` is what they would have left. Can be cancelled.
@@ -3627,6 +4112,12 @@ interface events {
     /// A mob goes after someone now. Can be cancelled: it leaves them alone, and is asked about
     /// the same one again only five seconds later.
     on-target: func(mob: entity, target: entity) -> outcome;
+    /// Somebody shot or threw a projectile: an arrow, a trident, a snowball, a potion, a fishing
+    /// bobber, a ghast's fireball. `shooter` is a player (as a `minecraft:player` entity whose id
+    /// is their player id) or a mob. It is on its way when this comes, so its speed and its data
+    /// can be changed (`set-velocity`, `merge-entity-data`). Can be cancelled: it is gone, and
+    /// what it was shot with is not given back. Comes after its `on-entity-spawn`.
+    on-launch: func(projectile: entity, shooter: entity) -> outcome;
     /// A projectile (an arrow, trident, snowball, egg, potion, fireball, wind charge...)
     /// hit a block or an entity; `shooter` is the entity id of who shot or threw it.
     /// Plugins only hear of it (cancel the damage in `on-entity-damage` or `on-damage`).
@@ -3717,6 +4208,10 @@ interface events {
     /// (then this comes before `on-quit`). `items` is what its open slots held; whose they
     /// are now, the menu's `keeping` says.
     on-menu-close: func(player: player, menu: u32, items: list<menu-item>) -> outcome;
+    /// A player took an offer of the trade screen this plugin opened with `open-trades`: `menu` is
+    /// the number that call returned, `offer` its place in the list (from 0). They have paid and
+    /// have what they bought by then. Told once for each time.
+    on-offer-taken: func(player: player, menu: u32, offer: u32) -> outcome;
 
     // ----- plugins -----
 
@@ -3731,6 +4226,9 @@ interface events {
     /// that call returned): here is the answer, or why there is none (the host could not
     /// be reached, it took too long, the answer was too big).
     on-http-response: func(request: u32, response: result<http-response, string>) -> outcome;
+    /// What this plugin looked for with `find-place` (`request` is the number that call
+    /// returned); none: there is no such place near enough.
+    on-place-found: func(request: u32, found: option<found-place>) -> outcome;
     /// News from a web socket this plugin opened (`socket` is the number `socket-open` gave):
     /// it is open, a message came, or it is closed. Messages come in the order they were sent, up
     /// to 4 MiB each.

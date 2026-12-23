@@ -65,15 +65,17 @@ impl Sim {
             let b = self.world.get_block(x, y, z);
             p.env.in_water || crate::data::behavior::fluid(b).0 != 0
         });
+        let starts = on && !liquid && self.players.get(&id).is_some_and(|p| !p.fall_flying && can_glide(p)) && self.plugin_glide(id);
         let Some(p) = self.players.get_mut(&id) else { return };
         if !on {
             if p.fall_flying {
                 p.fall_flying = false;
                 p.effects_dirty = true;
+                self.plugin_glided(id);
             }
             return;
         }
-        if !p.fall_flying && can_glide(p) && !liquid {
+        if starts {
             p.fall_flying = true;
             p.effects_dirty = true;
             return;
@@ -98,6 +100,7 @@ impl Sim {
             p.fall_flying = false;
             p.fall_fly_ticks = 0;
             p.effects_dirty = true;
+            self.plugin_glided(id);
             return;
         }
         // `checkFallDistanceAccumulation` (a player's server-side motion is never falling fast).

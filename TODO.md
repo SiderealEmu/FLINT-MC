@@ -721,6 +721,23 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Players who are away, for plugins: when they were last here and where, their items (also
   on another player's screen) and another place to come back to. And entities the world does
   not keep. Tested with scripted clients.
+- [x] More of what players do, for plugins: running, jumping, flying, gliding, what they wear and
+  wear out, effects, healing, experience and shots, most of which a plugin may stop. Tested with
+  scripted clients of both editions.
+- [x] Layered stone in newly made land, for plugins: lumps of a plugin's own blocks in beds, with
+  ores in them.
+- [x] What the game counts and where things are, for plugins: statistics, advancements, respawn
+  points, light, biomes, loot tables, world borders (also one for a single player), and the
+  nearest structure or biome. Tested with scripted clients of both editions.
+- [x] Fighting, for plugins: every blow as an event with whom it struck and how far the weapon had
+  recharged, weapons that are larger in the hand, and animations for players' bodies (Bedrock, and
+  Java with the companion mod; other Java players see the nearest movement of the game's).
+- [x] Trade screens with a plugin's own offers, and what villagers and wandering traders sell, for
+  plugins. Tested with scripted clients of both editions.
+- [x] Templates, trees and whole structures put down by plugins: saved, shown to one player,
+  turned, mirrored, in ruins. Tested with scripted clients.
+- [x] People who are no players, for plugins: with a skin of the plugin's own or a player's, who
+  look at who comes near, walk, wave and can be clicked. Tested with scripted clients.
 - [ ] Plugin plants of two blocks, and ones that grow into trees
 - [ ] SDKs and tested examples for languages other than Rust
 

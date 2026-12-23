@@ -1,4 +1,5 @@
-//! What a plugin tells a mob to do: to walk somewhere, and whom to go after.
+//! What a plugin tells a mob, or a person of its own (`decor::mannequin`), to do: to walk
+//! somewhere, and whom to go after.
 //!
 //! An errand takes the place of the mob's own wandering, not of its fights: while it has
 //! somebody to fight it does that, and it goes on afterwards. Mobs with goals leave out those
@@ -55,6 +56,9 @@ fn fights(m: &Mob) -> bool {
 pub fn send(m: &mut Mob, cx: &mut Cx, to: [f64; 3], speed: f64) -> Result<bool, String> {
     if m.no_ai {
         return Err("it does not think (NoAI)".into());
+    }
+    if m.ty == ty::MANNEQUIN && super::decor::mannequin::is_immovable(m) {
+        return Err("they are immovable".into());
     }
     if !finds_ways(m) {
         return Err(format!("a {} finds no ways", m.t.name));

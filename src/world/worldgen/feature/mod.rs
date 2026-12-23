@@ -7,6 +7,7 @@
 
 pub mod added;
 pub mod basic;
+pub mod beds;
 pub mod cave;
 pub mod dripstone;
 pub mod level;
@@ -74,6 +75,9 @@ fn parse_type(v: &Value) -> R<Arc<Feature>> {
         return Ok(f);
     }
     if let Some(f) = templates::parse(t, v)? {
+        return Ok(f);
+    }
+    if let Some(f) = beds::parse(t, v)? {
         return Ok(f);
     }
     if unported().lock().unwrap().insert(t.to_string()) {

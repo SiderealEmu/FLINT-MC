@@ -430,6 +430,9 @@ pub fn check_structure(j: &Value) -> Result<(), String> {
     if max + edge > 128 {
         return Err("Horizontal structure size including terrain adaptation must not exceed 128".into());
     }
+    if let Some(l) = j.get("flint:level_ground") {
+        LevelGround::parse(l)?;
+    }
     Ok(())
 }
 
@@ -755,6 +758,68 @@ impl Placer<'_, '_> {
     }
 }
 
+/// Flint's own `flint:level_ground` of a jigsaw structure: it is made only where the ground
+/// within `radius` blocks of its middle is nowhere more than `max_difference` blocks higher
+/// than elsewhere, and nowhere jumps by more than `max_step` from one place looked at to the
+/// next, so not at the edge of a cliff, and nowhere lies under more than `max_water` blocks of
+/// water. Its set then tries another structure.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct LevelGround {
+    radius: i32,
+    max_difference: i32,
+    max_step: i32,
+    max_water: i32,
+}
+
+impl LevelGround {
+    /// How far apart the places are that it looks at.
+    const STEP: i32 = 6;
+
+    fn of(structure: &Value) -> Option<LevelGround> {
+        Self::parse(structure.get("flint:level_ground")?).ok()
+    }
+
+    fn parse(v: &Value) -> Result<LevelGround, String> {
+        let int = |k: &str, lo: i64, hi: i64| match v.get(k) {
+            None => Err(format!("flint:level_ground without {k}")),
+            Some(n) => n.as_i64().filter(|n| (lo..=hi).contains(n)).map(|n| n as i32).ok_or_else(|| format!("{k} of flint:level_ground is not a number from {lo} to {hi}")),
+        };
+        let max_difference = int("max_difference", 0, 4096)?;
+        let or = |k: &str, without: i32| if v.get(k).is_some() { int(k, 0, 4096) } else { Ok(without) };
+        Ok(LevelGround { radius: int("radius", 1, 128)?, max_difference, max_step: or("max_step", max_difference)?, max_water: or("max_water", i32::MAX)? })
+    }
+
+    /// `heights` tells of a column where its water and where its ground ends; `on_water` whether
+    /// the structure stands on the water.
+    fn holds(&self, x: i32, z: i32, on_water: bool, heights: impl Fn(i32, i32) -> (i32, i32)) -> bool {
+        // The same places for every structure (whole steps from the world's middle), so that a
+        // set which tries one after the other looks at each only once.
+        let reach = self.radius + Self::STEP / 2;
+        let within = |c: i32| (c - reach).div_euclid(Self::STEP)..=(c + reach).div_euclid(Self::STEP);
+        let away = |i: i32, j: i32| (i * Self::STEP - x).pow(2) + (j * Self::STEP - z).pow(2);
+        let mut places: Vec<(i32, i32)> = within(x).flat_map(|i| within(z).map(move |j| (i, j))).filter(|&(i, j)| away(i, j) <= reach * reach).collect();
+        // A few places all over it first, then from the edge inwards: most of the uneven
+        // ground shows itself early, and every place looked at takes time.
+        places.sort_by_key(|&(i, j)| (i.rem_euclid(4) != 0 || j.rem_euclid(4) != 0, -away(i, j), i, j));
+        let (mut lo, mut hi) = (i32::MAX, i32::MIN);
+        let mut seen = HashMap::with_capacity(places.len());
+        for (i, j) in places {
+            let (water, ground) = heights(i * Self::STEP, j * Self::STEP);
+            let h = if on_water { water } else { ground };
+            (lo, hi) = (lo.min(h), hi.max(h));
+            let near = [(i - 1, j), (i + 1, j), (i, j - 1), (i, j + 1)];
+            if hi - lo > self.max_difference
+                || water - ground > self.max_water
+                || near.iter().filter_map(|p| seen.get(p)).any(|q: &i32| (q - h).abs() > self.max_step)
+            {
+                return false;
+            }
+            seen.insert((i, j), h);
+        }
+        true
+    }
+}
+
 /// `JigsawStructure.findGenerationPoint` + `JigsawPlacement.addPieces`.
 pub fn generate(gc: &mut Gc) -> Option<Vec<Box<dyn Piece>>> {
     let j = &gc.def.json;
@@ -829,6 +894,12 @@ pub fn generate(gc: &mut Gc) -> Option<Vec<Box<dyn Piece>>> {
         return None;
     }
     if max_depth <= 0 {
+        return None;
+    }
+    // Last, because it looks at the ground in many places. `/place` puts it where it is told to.
+    if let Some(level) = LevelGround::of(j).filter(|_| !gc.any_biome)
+        && !level.holds(center_x, center_z, project != Some(Hm::OceanFloorWg), |x, z| gc.g.ground_heights(x, z))
+    {
         return None;
     }
     let outer = BoundingBox::new(
@@ -909,6 +980,33 @@ pub fn generate_from_pool(gc: &mut Gc, start_pool: &str, target: &str, max_depth
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn level_ground_keeps_off_cliffs() {
+        let read = |v: serde_json::Value| LevelGround::parse(&v);
+        // Dry land of this height.
+        fn dry(h: impl Fn(i32, i32) -> i32) -> impl Fn(i32, i32) -> (i32, i32) {
+            move |x, z| (h(x, z), h(x, z))
+        }
+        let level = read(serde_json::json!({ "radius": 20, "max_difference": 5 })).unwrap();
+        assert!(level.holds(0, 0, true, dry(|_, _| 70)));
+        assert!(level.holds(0, 0, true, dry(|x, _| 70 + x / 10)), "a gentle slope");
+        assert!(!level.holds(0, 0, true, dry(|x, _| if x > 14 { 40 } else { 70 })), "an edge at its side");
+        assert!(level.holds(0, 0, true, dry(|x, _| if x > 23 { 40 } else { 70 })), "an edge further off");
+        assert!(!level.holds(0, 0, true, dry(|x, z| if x.abs() < 4 && z.abs() < 4 { 90 } else { 70 })), "a spike in the middle");
+        let hill = read(serde_json::json!({ "radius": 48, "max_difference": 20, "max_step": 6 })).unwrap();
+        assert!(hill.holds(100, -300, true, dry(|x, _| 70 + (x - 100) / 6)), "a long slope");
+        assert!(!hill.holds(100, -300, true, dry(|x, _| if x > 120 { 60 } else { 70 })), "a small cliff");
+        let shore = read(serde_json::json!({ "radius": 20, "max_difference": 5, "max_water": 2 })).unwrap();
+        assert!(shore.holds(0, 0, true, |_, _| (63, 61)), "a puddle");
+        assert!(!shore.holds(0, 0, true, |x, _| (63, if x > 10 { 55 } else { 63 })), "a lake");
+        let tiny = read(serde_json::json!({ "radius": 1, "max_difference": 0 })).unwrap();
+        assert!(tiny.holds(3, 3, true, dry(|_, _| 70)));
+        assert!(read(serde_json::json!({ "radius": 200, "max_difference": 5 })).is_err());
+        assert!(read(serde_json::json!({ "radius": 20 })).is_err());
+        assert!(read(serde_json::json!({ "radius": 20, "max_difference": 5, "max_step": -1 })).is_err());
+        assert_eq!(LevelGround::of(&serde_json::json!({})), None);
+    }
 
     #[test]
     fn template_pools_parse() {

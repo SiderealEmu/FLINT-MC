@@ -7,7 +7,7 @@
 //! (`worldgen::feature::added`).
 
 use super::recipes::{full_id, valid_name};
-use super::{LandAddition, LandPart, Ore, OreSpread};
+use super::{LandAddition, LandPart, LayeredOre, Ore, OreSpread, OreTarget};
 use crate::world::worldgen::feature::added::{self, Added};
 use serde_json::{Value, json};
 use std::sync::{Arc, OnceLock};
@@ -20,6 +20,14 @@ const MAX_TARGETS: usize = 16;
 const MAX_BIOMES: usize = 256;
 const MAX_SIZE: u32 = 64;
 const MAX_VEINS: f32 = 256.0;
+/// How far a lump of layered stone goes from end to end, and most of them in a chunk: each is
+/// tens of thousands of blocks to look at.
+const LUMP_SIZES: std::ops::RangeInclusive<u32> = 4..=32;
+const MAX_LUMPS: f32 = 16.0;
+/// Most beds of one lump, most kinds of block in one, and how thick one is at most.
+const MAX_BEDS: usize = 32;
+const MAX_BED_BLOCKS: usize = 16;
+const MAX_THICK: u32 = 16;
 /// Longest feature in JSON.
 const MAX_JSON: usize = 64 * 1024;
 
@@ -85,6 +93,7 @@ fn part(p: LandPart) -> Result<(usize, Value), String> {
     };
     Ok(match p {
         LandPart::Ore(o) => (added::UNDERGROUND_ORES, ore(&o)?),
+        LandPart::Layers(l) => (added::UNDERGROUND_ORES, layers(&l)?),
         LandPart::Underground(s) => (added::UNDERGROUND_ORES, written(s)?),
         LandPart::Surface(s) => (added::VEGETAL_DECORATION, written(s)?),
     })
@@ -104,40 +113,95 @@ fn ore(o: &Ore) -> Result<Value, String> {
     if !(0.0..=1.0).contains(&o.hidden) {
         return Err("the chance to leave out open ore is 0 to 1".into());
     }
-    if o.lowest > o.highest || o.lowest < -2048 || o.highest > 2047 {
-        return Err("its lowest height has to be below its highest, both within -2048 to 2047".into());
+    let placement = placement(o.veins, o.lowest, o.highest, o.spread)?;
+    Ok(json!({
+        "feature": {"type": "minecraft:ore", "targets": targets(&o.targets), "size": o.size, "discard_chance_on_air_exposure": o.hidden},
+        "placement": placement
+    }))
+}
+
+/// Layered stone as a feature of Flint's own (`worldgen::feature::beds`).
+fn layers(l: &LayeredOre) -> Result<Value, String> {
+    if l.replaces.is_empty() || l.replaces.len() > MAX_TARGETS {
+        return Err(format!("layers need 1 to {MAX_TARGETS} blocks or tags they take the place of"));
     }
-    let targets: Vec<Value> = o
-        .targets
+    if l.beds.is_empty() || l.beds.len() > MAX_BEDS {
+        return Err(format!("a lump has 1 to {MAX_BEDS} beds"));
+    }
+    if !LUMP_SIZES.contains(&l.size) {
+        return Err(format!("a lump's size is {} to {}", LUMP_SIZES.start(), LUMP_SIZES.end()));
+    }
+    if !(l.lumps > 0.0 && l.lumps <= MAX_LUMPS) {
+        return Err(format!("a chunk has more than 0 lumps, and {MAX_LUMPS} at most"));
+    }
+    for b in &l.beds {
+        if b.blocks.is_empty() || b.blocks.len() > MAX_BED_BLOCKS || b.blocks.iter().any(|b| b.instead.len() > MAX_TARGETS) {
+            return Err(format!("a bed is made of 1 to {MAX_BED_BLOCKS} blocks, each with {MAX_TARGETS} others at most"));
+        }
+        if b.thinnest == 0 || b.thinnest > b.thickest || b.thickest > MAX_THICK {
+            return Err(format!("a bed is 1 to {MAX_THICK} blocks thick"));
+        }
+        if !(1..=1000).contains(&b.weight) {
+            return Err("a bed's weight is 1 to 1000".into());
+        }
+    }
+    let placement = placement(l.lumps, l.lowest, l.highest, l.spread)?;
+    let beds: Vec<Value> = l
+        .beds
         .iter()
-        .map(|t| {
-            let test = match t.replaces.strip_prefix('#') {
-                Some(tag) => json!({"predicate_type": "minecraft:tag_match", "tag": full_id(tag)}),
-                None => json!({"predicate_type": "minecraft:block_match", "block": full_id(&t.replaces)}),
-            };
-            json!({"target": test, "state": full_id(&t.block)})
+        .map(|b| {
+            let blocks: Vec<Value> = b
+                .blocks
+                .iter()
+                .map(|b| {
+                    let mut o = json!({"instead": targets(&b.instead)});
+                    if let Some(block) = &b.block {
+                        o["state"] = Value::from(full_id(block));
+                    }
+                    o
+                })
+                .collect();
+            json!({"blocks": blocks, "thinnest": b.thinnest, "thickest": b.thickest, "weight": b.weight})
         })
         .collect();
+    let within: Vec<Value> = l.replaces.iter().map(|r| stone(r)).collect();
+    Ok(json!({"feature": {"type": "flint:layered_ore", "within": within, "beds": beds, "size": l.size}, "placement": placement}))
+}
+
+/// The test for a block or a `#tag`.
+fn stone(what: &str) -> Value {
+    match what.strip_prefix('#') {
+        Some(tag) => json!({"predicate_type": "minecraft:tag_match", "tag": full_id(tag)}),
+        None => json!({"predicate_type": "minecraft:block_match", "block": full_id(what)}),
+    }
+}
+
+fn targets(all: &[OreTarget]) -> Vec<Value> {
+    all.iter().map(|t| json!({"target": stone(&t.replaces), "state": full_id(&t.block)})).collect()
+}
+
+/// So many in a chunk, anywhere in it, between these heights.
+fn placement(veins: f32, lowest: i32, highest: i32, spread: OreSpread) -> Result<Value, String> {
+    if lowest > highest || lowest < -2048 || highest > 2047 {
+        return Err("its lowest height has to be below its highest, both within -2048 to 2047".into());
+    }
     // Whole veins, and one more in as many chunks of a thousand as the fraction says.
-    let (whole, more) = (o.veins.floor() as i64, (o.veins.fract() * 1000.0).round() as i64);
+    let (whole, more) = (veins.floor() as i64, (veins.fract() * 1000.0).round() as i64);
     let count = if more == 0 {
         Value::from(whole)
     } else {
         json!({"type": "minecraft:weighted_list", "distribution": [{"data": whole, "weight": 1000 - more}, {"data": whole + 1, "weight": more}]})
     };
-    let spread = match o.spread {
+    let spread = match spread {
         OreSpread::Even => "minecraft:uniform",
         OreSpread::Middle => "minecraft:trapezoid",
     };
-    Ok(json!({
-        "feature": {"type": "minecraft:ore", "targets": targets, "size": o.size, "discard_chance_on_air_exposure": o.hidden},
-        "placement": [
-            {"type": "minecraft:count", "count": count},
-            {"type": "minecraft:in_square"},
-            {"type": "minecraft:height_range", "height": {"type": spread, "min_inclusive": {"absolute": o.lowest}, "max_inclusive": {"absolute": o.highest}}},
-            {"type": "minecraft:biome"}
-        ]
-    }))
+    Ok(json!([
+        {"type": "minecraft:count", "count": count},
+        {"type": "minecraft:in_square"},
+        {"type": "minecraft:height_range", "height": {"type": spread, "min_inclusive": {"absolute": lowest}, "max_inclusive": {"absolute": highest}}},
+        {"type": "minecraft:biome"}
+    ]))
 }
 
 /// The additions the generator can run, once the plugins' blocks are in the block tables:
@@ -225,6 +289,44 @@ mod tests {
             two.iter().map(|l| (l.id.as_str(), l.feature["feature"]["size"].as_i64())).collect::<Vec<_>>(),
             [("gems:ruby_ore", Some(6)), ("other:ruby_ore", Some(6))]
         );
+    }
+
+    #[test]
+    fn stone_in_layers_is_a_feature_of_its_own() {
+        use super::super::{BedBlock, OreBed};
+        let bed = |block: Option<&str>, thickest| {
+            let instead = vec![OreTarget { replaces: "deepslate".into(), block: "gold_block".into() }];
+            OreBed { blocks: vec![BedBlock { block: block.map(String::from), instead }], thinnest: 1, thickest, weight: 2 }
+        };
+        let with = |change: fn(&mut LayeredOre)| {
+            let beds = vec![bed(Some("emerald_block"), 3), bed(None, 2)];
+            let mut l =
+                LayeredOre { replaces: vec!["#stone_ore_replaceables".into()], beds, size: 24, lumps: 0.1, lowest: 0, highest: 60, spread: OreSpread::Even };
+            change(&mut l);
+            checked(LandAddition { part: LandPart::Layers(l), ..ore_of(|_| ()) })
+        };
+        let l = with(|_| ()).unwrap();
+        let f = &l.feature["feature"];
+        assert_eq!((l.step, f["type"].as_str(), f["size"].as_i64()), (6, Some("flint:layered_ore"), Some(24)));
+        assert_eq!(f["within"][0]["tag"], "minecraft:stone_ore_replaceables");
+        assert_eq!((f["beds"][0]["blocks"][0]["state"].as_str(), f["beds"][1]["blocks"][0].get("state")), (Some("minecraft:emerald_block"), None));
+        assert_eq!(f["beds"][1]["blocks"][0]["instead"][0]["state"], "minecraft:gold_block");
+        assert_eq!(features(&[l]).len(), 1, "the generator knows it");
+        for wrong in [
+            (|l| l.beds.clear()) as fn(&mut LayeredOre),
+            |l| l.replaces.clear(),
+            |l| l.size = 33,
+            |l| l.lumps = 17.0,
+            |l| l.lowest = 61,
+            |l| l.beds[0].blocks.clear(),
+            |l| l.beds[1].thinnest = 3,
+            |l| l.beds[1].thinnest = 0,
+            |l| l.beds[0].thickest = 17,
+            |l| l.beds[0].weight = 0,
+        ] {
+            assert_eq!(with(wrong), None);
+        }
+        assert!(features(&[with(|l| l.beds[0].blocks[0].block = Some("gems:none".into())).unwrap()]).is_empty());
     }
 
     #[test]

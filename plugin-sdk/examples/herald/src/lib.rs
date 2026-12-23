@@ -4,7 +4,8 @@
 //! - `/herald listen [player]` has you (or them) told of everything, until the same again;
 //! - `/herald forbid <what>` has it stopped from now on, `/herald allow <what>` lets it be
 //!   again. What can be forbidden: sleeping, teleporting, hunger, containers, riding, hunting
-//!   (mobs going after players), pressing (pressure plates) and weather (rain and thunder).
+//!   (mobs going after players), pressing (pressure plates), weather (rain and thunder), flying,
+//!   gliding, effects, healing, experience and shooting.
 //!
 //! Each event is one method: this is what a plugin that counts, rewards or forbids any of
 //! them starts from.
@@ -12,7 +13,22 @@
 use flint_plugin::prelude::*;
 use flint_plugin::storage;
 
-const RULES: [&str; 8] = ["sleeping", "teleporting", "hunger", "containers", "riding", "hunting", "pressing", "weather"];
+const RULES: [&str; 14] = [
+    "sleeping",
+    "teleporting",
+    "hunger",
+    "containers",
+    "riding",
+    "hunting",
+    "pressing",
+    "weather",
+    "flying",
+    "gliding",
+    "effects",
+    "healing",
+    "experience",
+    "shooting",
+];
 
 struct Herald {
     forbidden: Vec<String>,
@@ -134,6 +150,90 @@ impl Plugin for Herald {
 
     fn on_hold_slot(&mut self, player: Player, slot: u32, was: u32) -> Outcome {
         self.say(&format!("{} turns from slot {was} to {slot}", player.name));
+        Outcome::Allow
+    }
+
+    fn on_jump(&mut self, player: Player) -> Outcome {
+        self.say(&format!("{} jumps", player.name));
+        Outcome::Allow
+    }
+
+    fn on_toggle_sprint(&mut self, player: Player, sprinting: bool) -> Outcome {
+        self.say(&format!("{} {} running", player.name, if sprinting { "starts" } else { "stops" }));
+        Outcome::Allow
+    }
+
+    fn on_toggle_flight(&mut self, player: Player, flying: bool) -> Outcome {
+        if flying {
+            return self.judge("flying", &format!("{} takes off", player.name));
+        }
+        self.say(&format!("{} stops flying", player.name));
+        Outcome::Allow
+    }
+
+    fn on_toggle_glide(&mut self, player: Player, gliding: bool) -> Outcome {
+        if gliding {
+            return self.judge("gliding", &format!("{} glides", player.name));
+        }
+        self.say(&format!("{} stops gliding", player.name));
+        Outcome::Allow
+    }
+
+    fn on_wear(&mut self, player: Player, slot: EquipmentSlot, item: Option<ItemStack>, was: Option<ItemStack>) -> Outcome {
+        let name = |i: Option<ItemStack>| i.map_or("nothing".into(), |i| plain(&i.id));
+        let place = match slot {
+            EquipmentSlot::Head => "on the head",
+            EquipmentSlot::Chest => "on the chest",
+            EquipmentSlot::Legs => "on the legs",
+            EquipmentSlot::Feet => "on the feet",
+            _ => "in the off hand",
+        };
+        self.say(&format!("{} has {} {place}, not {}", player.name, name(item), name(was)));
+        Outcome::Allow
+    }
+
+    fn on_item_break(&mut self, player: Player, item: ItemStack) -> Outcome {
+        self.say(&format!("the {} of {} breaks", plain(&item.id), player.name));
+        Outcome::Allow
+    }
+
+    fn on_effect(&mut self, player: Player, effect: Effect, source: Option<i32>) -> Outcome {
+        let by = source.filter(|&s| s != player.id).and_then(server::get_entity).map(|e| format!(" from {}", who(&e))).unwrap_or_default();
+        self.judge("effects", &format!("{} gets {} {}{by}", player.name, plain(&effect.id), effect.amplifier as u32 + 1))
+    }
+
+    fn on_effect_end(&mut self, player: Player, effect: String) -> Outcome {
+        self.say(&format!("{} has no {} any more", player.name, plain(&effect)));
+        Outcome::Allow
+    }
+
+    fn on_heal(&mut self, player: Player, amount: f32, cause: HealCause) -> HealOutcome {
+        let cause = match cause {
+            HealCause::Food => "food",
+            HealCause::Peaceful => "a peaceful world",
+            HealCause::Regeneration => "regeneration",
+            HealCause::Healing => "healing",
+        };
+        match self.judge("healing", &format!("{} gets {amount} back ({cause})", player.name)) {
+            Outcome::Cancel => HealOutcome::Cancel,
+            _ => HealOutcome::Allow,
+        }
+    }
+
+    fn on_experience(&mut self, player: Player, points: u32) -> ExperienceOutcome {
+        match self.judge("experience", &format!("{} learns {points}", player.name)) {
+            Outcome::Cancel => ExperienceOutcome::Cancel,
+            _ => ExperienceOutcome::Allow,
+        }
+    }
+
+    fn on_launch(&mut self, projectile: Entity, shooter: Entity) -> Outcome {
+        self.judge("shooting", &format!("{} shoots {}", who(&shooter), who(&projectile)))
+    }
+
+    fn on_blow(&mut self, player: Player, swing: Blow) -> Outcome {
+        let at = swing.target.map_or("nobody".to_string(), |t| who(&t));
+        self.say(&format!("{} strikes at {at} ({:.0}% ready)", player.name, swing.charge * 100.0));
         Outcome::Allow
     }
 

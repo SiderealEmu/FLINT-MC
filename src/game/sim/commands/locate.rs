@@ -15,7 +15,7 @@ fn strip(s: &str) -> &str {
 }
 
 /// Entries of a data pack tag (nested tags followed), or None if there is no such tag.
-pub(super) fn tag_entries(kind: &str, tag: &str) -> Option<Vec<String>> {
+pub(in crate::game::sim) fn tag_entries(kind: &str, tag: &str) -> Option<Vec<String>> {
     fn walk(kind: &str, tag: &str, out: &mut Vec<String>, depth: u32) -> bool {
         let Some(j) = crate::data::items::datapack_json(&format!("tags/{kind}/{}", strip(tag))) else { return false };
         for e in j.get("values").and_then(|v| v.as_array()).into_iter().flatten() {
@@ -87,6 +87,40 @@ fn spiral(radius: i32) -> impl Iterator<Item = (i32, i32)> {
     })
 }
 
+/// The structure of these (places in the structure registry) that is nearest to `origin`, and
+/// which it is. It asks only the generator, so it may run away from the game thread.
+pub(in crate::game::sim) fn nearest_structure(world: &World, wanted: &[usize], origin: [i32; 3]) -> Option<([i32; 3], usize)> {
+    // A world made without structures has no structure starts to find.
+    let generator = world.structure_generator().filter(|_| world.generates_structures());
+    generator.and_then(|g| structure::locate::find_nearest(g, wanted, origin, 100, &mut |_, _| true))
+}
+
+/// The nearest place with one of these biomes, and which it is. May run away from the game
+/// thread as well.
+pub(in crate::game::sim) fn nearest_biome(world: &World, allowed: &[u8], origin: [i32; 3]) -> Option<([i32; 3], u8)> {
+    let (lo, hi) = (world.dim().min_y() + 1, world.dim().max_y());
+    let Some(g) = world.generator() else {
+        // Superflat: one biome everywhere (`FixedBiomeSource`).
+        return world.fixed_biome().filter(|b| allowed.contains(b)).map(|b| ([origin[0], origin[1].clamp(lo, hi), origin[2]], b));
+    };
+    let candidates: Vec<u8> = g.source.possible_biomes().into_iter().filter(|b| allowed.contains(b)).collect();
+    if candidates.is_empty() {
+        return None;
+    }
+    let ys = out_from_origin(origin[1], lo, hi, 64);
+    let mut ctx = Ctx::cached();
+    for (sx, sz) in spiral(6400 / 32) {
+        let (x, z) = (origin[0] + sx * 32, origin[2] + sz * 32);
+        for &y in &ys {
+            let b = g.source.noise_biome(&g.rs, &mut ctx, x >> 2, y >> 2, z >> 2);
+            if candidates.contains(&b) {
+                return Some(([x, y, z], b));
+            }
+        }
+    }
+    None
+}
+
 impl Sim {
     pub(super) fn cmd_locate(&mut self, a: &Args, src: &Source) -> CResult<i32> {
         match a.path().get(1).copied().unwrap_or("") {
@@ -137,11 +171,7 @@ impl Sim {
         let wanted: Vec<usize> = ids.iter().filter_map(|id| reg.def(id)).collect();
         let origin = Self::origin_of(src);
         let started = std::time::Instant::now();
-        let world = self.world.clone();
-        // A world made without structures has no structure starts to find.
-        let generator = world.structure_generator().filter(|_| world.generates_structures());
-        let found = generator.and_then(|g| structure::locate::find_nearest(g, &wanted, origin, 100, &mut |_, _| true));
-        let Some((pos, d)) = found else {
+        let Some((pos, d)) = nearest_structure(&self.world, &wanted, origin) else {
             return Err(CmdError::tr("commands.locate.structure.not_found", vec![Text::plain(printable)]));
         };
         let name = if tag { format!("{printable} ({})", reg.defs[d].full_id()) } else { printable };
@@ -155,35 +185,7 @@ impl Sim {
         let allowed: Vec<u8> = ids.iter().filter_map(|id| r.biome(id)).collect();
         let origin = Self::origin_of(src);
         let started = std::time::Instant::now();
-        let (lo, hi) = (self.dim().min_y() + 1, self.dim().max_y());
-        let found = match self.world.generator() {
-            Some(g) => {
-                let possible = g.source.possible_biomes();
-                let candidates: Vec<u8> = possible.into_iter().filter(|b| allowed.contains(b)).collect();
-                let mut hit = None;
-                if !candidates.is_empty() {
-                    let ys = out_from_origin(origin[1], lo, hi, 64);
-                    let mut ctx = Ctx::cached();
-                    'search: for (sx, sz) in spiral(6400 / 32) {
-                        let (x, z) = (origin[0] + sx * 32, origin[2] + sz * 32);
-                        for &y in &ys {
-                            let b = g.source.noise_biome(&g.rs, &mut ctx, x >> 2, y >> 2, z >> 2);
-                            if candidates.contains(&b) {
-                                hit = Some(([x, y, z], b));
-                                break 'search;
-                            }
-                        }
-                    }
-                }
-                hit
-            }
-            // Superflat: one biome everywhere (`FixedBiomeSource`).
-            None => {
-                let b = self.world.fixed_biome();
-                b.filter(|b| allowed.contains(b)).map(|b| ([origin[0], origin[1].clamp(lo, hi), origin[2]], b))
-            }
-        };
-        let Some((pos, b)) = found else {
+        let Some((pos, b)) = nearest_biome(&self.world, &allowed, origin) else {
             return Err(CmdError::tr("commands.locate.biome.not_found", vec![Text::plain(printable)]));
         };
         let name = if tag { format!("{printable} ({})", crate::data::start_files::full(r.biomes[b as usize].0)) } else { printable };
