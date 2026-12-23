@@ -284,6 +284,7 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings) -> i32 {
             broadcast_rcon_to_ops: cfg.broadcast_rcon_to_ops,
             force_gamemode: cfg.force_gamemode,
             online_mode: cfg.online_mode,
+            cross_save: cfg.cross_save,
             pause_when_empty_seconds: cfg.pause_when_empty_seconds,
             spawn_protection: cfg.spawn_protection,
             player_idle_timeout: cfg.player_idle_timeout,

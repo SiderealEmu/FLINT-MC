@@ -31,7 +31,7 @@ impl Sim {
         c.answered = true;
         let line = text.strip_prefix('/').unwrap_or(&text);
         let slash = text.len() - line.len();
-        let (start, list) = match self.plugin_suggestions(id, line) {
+        let (start, list) = match self.plugin_suggestions(id, line).or_else(|| self.cross_save_suggestions(id, line)) {
             Some(answer) => answer,
             None => {
                 let Some(src) = self.player_source(id) else { return };
