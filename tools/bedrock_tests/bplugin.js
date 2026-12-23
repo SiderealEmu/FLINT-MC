@@ -3795,7 +3795,7 @@ async function warps(c, run, cmds) {
   check('/plugins and /perm are listed word by word for who runs the server', names && names.values.includes('warps') && forms('plugins').some(f => f.endsWith('plugin')) &&
     forms('perm').some(f => f.endsWith('permission')) && forms('perm').some(f => f.endsWith('group')), short(names) + ' ' + short(forms('plugins')) + ' ' + short(forms('perm')))
   r = [...await plain('/plugins warps'), ...await plain('/perm check BedPlug warps.edit')]
-  check('and do what they did', r.some(t => t.startsWith('Warps 0.1.0')) && r.includes('BedPlug has warps.edit'), short(r))
+  check('and do what they did', r.some(t => t.startsWith('warps 0.1.0')) && r.includes('BedPlug has warps.edit'), short(r))
 }
 
 async function main() {

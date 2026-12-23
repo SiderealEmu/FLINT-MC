@@ -5638,7 +5638,7 @@ def quiz(op, user):
     won = list(op.run('clear PlugUser quiz:trophy 0'))
     expect(any('Found 1 matching' in l for l in won) and score('PlugUser') == before[0] + 1, f'whoever knew it has a trophy and a point ({won}, {before}, {score("PlugUser")})')
     r = list(op.run('quiz nonsense'))
-    expect(any('/quiz [land|top|add]' in l for l in r), f'its command shows how it is used ({r})')
+    expect(r == ['Incorrect argument for command', 'quiz nonsense<--[HERE]'], f'its command takes only the words it has ({r})')
 
     # A tower to guess at: a job on another core looks for it.
     x, z = int(op.pos[0]) + 40, int(op.pos[2]) - 30
