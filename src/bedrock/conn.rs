@@ -1591,7 +1591,7 @@ impl Conn {
         self.tell_pictures();
         self.stage = Stage::Spawning;
         self.gamemode = join.gamemode;
-        self.flight.flying = join.flying;
+        self.flight = join.flight;
         self.last_death = join.own.death_place();
         let clock = join.time.overworld();
         self.day_cycle = clock.is_some_and(|c| c.rate == 1.0);

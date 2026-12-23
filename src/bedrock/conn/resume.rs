@@ -500,14 +500,14 @@ impl Conn {
         }
 
         // The player's own state, as after a join.
-        self.flight.flying = join.flying;
+        self.flight = join.flight;
         self.game_mode_event(join.gamemode);
         self.in_scene = rec.in_scene;
         self.scene_over();
         if rec.held_still {
             // (The plugins start anew, and hold whom they want to hold.)
             self.flight.still = true;
-            self.flight_event(crate::game::Flight { flying: join.flying, ..Default::default() });
+            self.flight_event(join.flight);
         }
         self.own_setup();
         self.event(&Event::Time(join.time.clone()));

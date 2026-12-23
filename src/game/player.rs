@@ -717,7 +717,18 @@ impl Player {
 
     /// Tell the client whether and how it may fly.
     pub fn send_flight(&self) {
-        self.send(super::Event::Flight(super::Flight { allowed: self.fly_allowed, flying: self.flying, speed: self.fly_speed, still: self.held_still || self.in_scene }));
+        self.send(super::Event::Flight(self.flight()));
+    }
+
+    pub fn flight(&self) -> super::Flight {
+        super::Flight { allowed: self.fly_allowed, flying: self.flying, speed: self.fly_speed, walk: self.saved_speeds().1, still: self.held_still || self.in_scene }
+    }
+
+    /// Their save's speeds in the air (times the usual one) and on foot, which other servers let
+    /// be changed.
+    pub fn saved_speeds(&self) -> (f32, f32) {
+        let of = |name: &str, usual: f32| self.extra.compound("abilities").and_then(|a| a.get(name)).and_then(Tag::as_f64).map_or(usual, |v| v as f32);
+        (of("flySpeed", 0.05) / 0.05, of("walkSpeed", 0.1))
     }
 
     #[inline]
@@ -1075,6 +1086,7 @@ impl Player {
         }
         self.warden = super::vibration::WardenTracker::load(c.compound("warden_spawn_tracker"));
         self.extra = c;
+        self.fly_speed = self.saved_speeds().0;
         super::attribute::walk_as_able(&mut self.extra);
         if self.extra.int("XpSeed").unwrap_or(0) == 0 {
             self.extra.insert("XpSeed", crate::nbt::Tag::Int(fastrand::i32(..)));

@@ -3878,7 +3878,7 @@ impl pl::Host for Sim {
         let category = own.map_or(0, |s| pl::sounds::category(s.category));
         // Louder sounds carry further, as vanilla's do.
         let range = own.map_or(16.0, |s| s.range as f64) * (volume as f64).max(1.0);
-        let ev = Arc::new(CmdEvent::Sound { id, category, pos, volume, pitch, seed: fastrand::i64(..) });
+        let ev = Arc::new(CmdEvent::Sound { id, range: None, category, pos, volume, pitch, seed: fastrand::i64(..) });
         for p in self.players.all() {
             let d: f64 = [p.snap.pos.x - pos[0], p.snap.pos.y - pos[1], p.snap.pos.z - pos[2]].iter().map(|v| v * v).sum();
             if p.snap.dim == dim && only.is_none_or(|o| o == p.snap.id) && (only.is_some() || d <= range * range) {

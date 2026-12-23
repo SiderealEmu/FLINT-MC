@@ -1679,7 +1679,7 @@ impl Sim {
             let Some(id) = head.as_ref().and_then(|h| h.str("note_block_sound")) else { return false };
             let id = if id.contains(':') { id.to_string() } else { format!("minecraft:{id}") };
             let at = [p[0] as f64 + 0.5, p[1] as f64 + 0.5, p[2] as f64 + 0.5];
-            let ev = crate::game::command_out::CmdEvent::Sound { id, category: 2, pos: at, volume: 3.0, pitch: 1.0, seed: fastrand::i64(..) };
+            let ev = crate::game::command_out::CmdEvent::Sound { id, range: None, category: 2, pos: at, volume: 3.0, pitch: 1.0, seed: fastrand::i64(..) };
             self.broadcast_near(at, 48.0, Event::Cmd(Arc::new(ev)));
             return true;
         }

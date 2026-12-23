@@ -572,7 +572,7 @@ fn slots(t: Tag) -> Tag {
     Tag::List(ty, out)
 }
 
-fn compound(t: &Tag) -> Read {
+pub(super) fn compound(t: &Tag) -> Read {
     match t {
         Tag::Compound(_) if super::codec::is_json() => Read::ok(smallest(t)),
         Tag::Compound(_) => Read::ok(t.clone()),

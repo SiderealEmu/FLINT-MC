@@ -362,7 +362,7 @@ impl Sim {
                 at = [p.snap.pos.x + dx / d * 2.0, p.snap.pos.y + dy / d * 2.0, p.snap.pos.z + dz / d * 2.0];
                 vol = min_volume;
             }
-            p.send(Event::Cmd(Arc::new(CmdEvent::Sound { id: sound.clone(), category, pos: at, volume: vol, pitch, seed })));
+            p.send(Event::Cmd(Arc::new(CmdEvent::Sound { id: sound.clone(), range: None, category, pos: at, volume: vol, pitch, seed })));
             played.push(id);
         }
         if played.is_empty() {

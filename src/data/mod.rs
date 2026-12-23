@@ -107,7 +107,11 @@ fn with_pack_entries(reg: &str, vanilla: Vec<&str>, water: bool) -> Option<Vec<u
         let data = own.get(&n);
         out.bool(data.is_some());
         if let Some(v) = data {
-            crate::nbt::write_network(&crate::world::worldgen::structure::template::json_to_nbt(&network_form(reg, v)), &mut out);
+            use crate::game::{codec::of_json, dialog_format, predicate::json_tag};
+            // (A dialog's own data has numbers of the smallest kind.)
+            let read = (reg == "dialog").then(|| of_json(|| dialog_format::dialog(&json_tag(v))).result().ok()).flatten();
+            let entry = read.unwrap_or_else(|| crate::world::worldgen::structure::template::json_to_nbt(&network_form(reg, v)));
+            crate::nbt::write_network(&entry, &mut out);
         }
     }
     Some(out)

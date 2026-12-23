@@ -224,11 +224,22 @@ fn who_left_in_the_air_is_still_flying() {
         let mut c = save.clone();
         c.insert("playerGameType", crate::nbt::Tag::Int(mode));
         let (told, _rx) = join_saved(&mut s, &format!("Back{mode}"), c);
-        (told.flying, s.players[&told.id].is_flying())
+        (told.flight.flying, s.players[&told.id].is_flying())
     };
     assert_eq!([0, 1, 2, 3].map(&mut back), [(false, false), (true, true), (false, false), (true, true)]);
     s.handle(ToGame::Flying { id: p, on: false });
     assert_eq!(flies(&s.players[&p].to_nbt()), Some(0));
+    // Speeds that another server gave them (`Player.setFlySpeed`) last too.
+    let mut c = save.clone();
+    let mut able = c.compound("abilities").unwrap().clone();
+    able.insert("flySpeed", crate::nbt::Tag::Float(0.2));
+    able.insert("walkSpeed", crate::nbt::Tag::Float(0.15));
+    c.insert("abilities", crate::nbt::Tag::Compound(able.clone()));
+    let (told, _rx) = join_saved(&mut s, "Swift", c);
+    assert_eq!((told.flight.wire_speed(), told.flight.wire_walk()), (0.2, 0.15));
+    let kept = s.players[&told.id].to_nbt();
+    let kept = kept.compound("abilities").unwrap();
+    assert_eq!([kept.get("flySpeed"), kept.get("walkSpeed")], [able.get("flySpeed"), able.get("walkSpeed")]);
 }
 
 /// `ServerPlayer.calculateGameModeForNewPlayer`: force-gamemode counts for who comes back.

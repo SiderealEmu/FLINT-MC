@@ -1896,7 +1896,7 @@ impl Conn {
         }
         if let Some(o) = own {
             if let Some(id) = &o.sound {
-                self.cmd_event(&crate::game::command_out::CmdEvent::Sound { id: id.clone(), category: 4, pos: center, volume: 4.0, pitch: 0.7, seed: 0 });
+                self.cmd_event(&crate::game::command_out::CmdEvent::Sound { id: id.clone(), range: None, category: 4, pos: center, volume: 4.0, pitch: 0.7, seed: 0 });
             }
             return;
         }
