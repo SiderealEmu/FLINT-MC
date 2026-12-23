@@ -52,8 +52,9 @@ impl Keep {
         Keep { what: RwLock::new(What::Open(chunk)), looked: AtomicBool::new(true) }
     }
 
+    /// Somebody needs the chunk where it is, also without reading it.
     #[inline]
-    fn look(&self) {
+    pub fn look(&self) {
         // (Mostly it is set already, and then nothing is written that other threads read.)
         if !self.looked.load(Ordering::Relaxed) {
             self.looked.store(true, Ordering::Relaxed);

@@ -194,6 +194,21 @@ impl Perlin {
         lerp3(smoothstep(rx), smoothstep(ory), smoothstep(rz), d000, d100, d010, d110, d001, d101, d011, d111)
     }
 
+    /// Four corners of a noise cube for `add_to_volume`, those on one side along X. (Plain
+    /// loops here and there: closures given to `array::map` are not always inlined, which
+    /// took a fifth of all the time land is made in.)
+    #[inline(always)]
+    fn corners(&self, xy: i32, fz: i32, rx: f32, rz: f32, flat: &mut [f32; 4], up: &mut [f32; 4]) {
+        let y0 = self.p(xy).wrapping_add(fz);
+        let y1 = self.p(xy.wrapping_add(1)).wrapping_add(fz);
+        let (h, z) = ([y0, y1, y0.wrapping_add(1), y1.wrapping_add(1)], [rz, rz, rz - 1.0, rz - 1.0]);
+        for i in 0..4 {
+            let g = &GRADIENT_F[(self.p(h[i]) & 15) as usize];
+            flat[i] = g[0] * rx + g[2] * z[i];
+            up[i] = g[1];
+        }
+    }
+
     /// The noise at every point of a grid, times `amplitude`, added to `buf`. What depends on
     /// a point's Z or Y alone is worked out once for the whole grid (`along`), and the eight
     /// corners of a noise cube are blended four at a time.
@@ -237,22 +252,15 @@ impl Perlin {
                 let mut last_fy = i32::MIN;
                 for (&(fy, ry, ay), out) in along.y.iter().zip(column) {
                     if last_fy != fy {
-                        let corners = |x: i32, rx: f32| {
-                            let y0 = self.p(x.wrapping_add(fy)).wrapping_add(fz);
-                            let y1 = self.p(x.wrapping_add(fy).wrapping_add(1)).wrapping_add(fz);
-                            let g = [y0, y1, y0.wrapping_add(1), y1.wrapping_add(1)].map(|h| GRADIENT_F[(self.p(h) & 15) as usize]);
-                            let z = [rz, rz, rz - 1.0, rz - 1.0];
-                            (std::array::from_fn(|i| g[i][0] * rx + g[i][2] * z[i]), g.map(|g| g[1]))
-                        };
-                        (low, low_y) = corners(x0, rx);
-                        (high, high_y) = corners(x1, rx - 1.0);
+                        self.corners(x0.wrapping_add(fy), fz, rx, rz, &mut low, &mut low_y);
+                        self.corners(x1.wrapping_add(fy), fz, rx - 1.0, rz, &mut high, &mut high_y);
                         last_fy = fy;
                     }
                     let y = [ry, ry - 1.0, ry, ry - 1.0];
-                    let across: [f32; 4] = std::array::from_fn(|i| {
-                        let (a, b) = (low[i] + low_y[i] * y[i], high[i] + high_y[i] * y[i]);
-                        lerp(ax, a, b)
-                    });
+                    let mut across = [0f32; 4];
+                    for i in 0..4 {
+                        across[i] = lerp(ax, low[i] + low_y[i] * y[i], high[i] + high_y[i] * y[i]);
+                    }
                     *out += amplitude * lerp(az, lerp(ay, across[0], across[1]), lerp(ay, across[2], across[3]));
                 }
             }

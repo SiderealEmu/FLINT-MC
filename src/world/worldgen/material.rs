@@ -417,7 +417,7 @@ impl<'r> State<'r> {
             let gv = &rules.getters[g];
             let pv = if gv.is2d { &vol2d } else { &vol };
             let mut buf = ctx.acquire(pv.size());
-            gv.sampler.sample_volume(ctx, &mut buf, pv);
+            gv.sampler.sample_in_parts(ctx, &mut buf, pv);
             never_positive[g] = buf.iter().all(|&v| v <= 0.0);
             getters[g].0 = Some(buf);
         }
@@ -616,18 +616,21 @@ impl<'r> State<'r> {
     }
 
     /// The biomes the chunk's blocks are in: `over` needs to know which there are.
-    pub fn see_biomes(&mut self, all: &[BiomeId]) {
+    pub fn see_biomes(&mut self, all: &super::layers::Layers<BiomeId>) {
+        use super::layers::Values;
         self.biomes.clear();
-        for row in all.chunks(256) {
+        for section in all.sections() {
             // (Most chunks have one or two, in large areas.)
-            if self.biomes.last().is_some_and(|b| row.iter().all(|r| r == b)) {
-                continue;
+            match section {
+                Values::All(b) => self.see_biome(b),
+                Values::Each(s) => s.chunk_by(|a, b| a == b).for_each(|run| self.see_biome(run[0])),
             }
-            for b in row {
-                if !self.biomes.contains(b) {
-                    self.biomes.push(*b);
-                }
-            }
+        }
+    }
+
+    fn see_biome(&mut self, b: BiomeId) {
+        if !self.biomes.contains(&b) {
+            self.biomes.push(b);
         }
     }
 

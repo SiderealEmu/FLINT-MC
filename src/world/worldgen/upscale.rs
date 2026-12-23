@@ -278,7 +278,9 @@ impl Upscaler {
                     let step = (v1 - v0) * self.inv_y;
                     if let (Ok(out), 0) = (<&mut [f32; 8]>::try_from(&mut *out), y0) {
                         // (Vanilla's cells are 8 blocks high: all of one in two steps.)
-                        *out = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0].map(|y| v0 + step * y);
+                        for i in 0..8 {
+                            out[i] = v0 + step * i as f32;
+                        }
                     } else {
                         for (o, y) in out.iter_mut().zip(y0..) {
                             *o = v0 + step * y as f32;
@@ -286,7 +288,7 @@ impl Upscaler {
                     }
                 }
                 _ => {
-                    let s: [f32; 4] = std::array::from_fn(|i| sample(cy + i as i32));
+                    let s = [sample(cy), sample(cy + 1), sample(cy + 2), sample(cy + 3)];
                     for (o, y) in out.iter_mut().zip(y0..) {
                         *o = self.coef[1][y as usize].mul(&s, 0, 1);
                     }
