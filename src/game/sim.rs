@@ -5221,6 +5221,8 @@ impl Sim {
         self.player_effects_end(id);
         self.take_effects(id);
         self.adv_levitates(id, false);
+        // Those around the old body stay for whoever comes back: its chunks were let go of at once.
+        self.mobs.watched_from.remove(&id);
         let keep = self.s.keep_inventory;
         let Some(p) = self.players.get_mut(&id) else { return };
         p.dead = false;
