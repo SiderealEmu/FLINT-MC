@@ -581,6 +581,8 @@ side ([guide](plugin-sdk/README.md)).
   commands are completed too
 - [x] Marks of a plugin's own on a player's locator bar, to places, mobs and players, with the plugin's
   pictures; players sent to another server (API 0.88)
+- [x] Scenes: a plugin flies a player's camera from place to place and covers their screen with a
+  colour (API 0.89)
 - [x] Plugins that let shots fly on through somebody, or keep a target or a bell from minding them
 - [x] Player events: login, join, quit, chat, commands, movement, sneaking, damage, death,
   respawn, game mode and dimension changes

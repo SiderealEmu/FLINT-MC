@@ -13,6 +13,10 @@
 //! one of them goes: in a pack with pictures the yellow bar is blank, and a yellow bar
 //! meant to be seen (`/bossbar`, a plugin's) goes to those clients as a white one.
 //!
+//! The colour that covers the whole screen (`fade-screen`) is the title of another such bar: one
+//! character of a font of its own, thousands of pixels wide and high, whose picture is a strip of
+//! white squares, one for each strength from hardly there to solid.
+//!
 //! Checked against the code of the 26.4.1 client: the title is drawn at half the screen's
 //! width minus half its own (nothing here: every pen move is taken back), 3 pixels from the
 //! top, and a glyph of a bitmap font starts `7 - ascent` below that and moves the pen by
@@ -59,6 +63,51 @@ pub fn is_picture(bar: &Uuid) -> bool {
     *bar == BAR
 }
 
+/// The boss bar that carries the colour over the screen. It covers all of it wherever it stands
+/// among the bars, and those that stand above it too.
+pub const FADE: Uuid = Uuid::from_u128(0xF117_B1C7_BA26_0000_0000_0000_0000_0000);
+const FADE_FONT: &str = "flint:fade";
+/// How many strengths the colour has.
+pub const FADES: u32 = 32;
+/// The side of the square, in the pixels of the game's interface. Its middle is at that of the
+/// screen's upper edge, and no screen has more of them than half its side.
+const COVER: i32 = 8192;
+/// Pen moves from the middle to the square's left edge and, from behind it, back.
+const FADE_START: char = '\u{100}';
+const FADE_END: char = '\u{101}';
+
+/// The character of a strength, 1 to `FADES`.
+fn strength(s: u32) -> char {
+    char::from_u32(0x4E00 + s).unwrap_or(' ')
+}
+
+/// The line of text that covers the screen with a colour, `s` of `FADES` strong.
+pub fn fade(color: u32, s: u32) -> Text {
+    let mut root = Compound::new();
+    let text = if s == 0 { String::new() } else { [FADE_START, strength(s.min(FADES)), FADE_END].iter().collect() };
+    root.insert("text", Tag::String(text));
+    root.insert("font", Tag::String(FADE_FONT.into()));
+    root.insert("shadow_color", Tag::Int(0));
+    root.insert("color", Tag::String(format!("#{:06x}", color & 0xff_ffff)));
+    Text(Tag::Compound(root))
+}
+
+fn fade_files(zip: &mut dyn JavaFiles) {
+    const CELL: u32 = 8;
+    let mut strip = Image::new(CELL * FADES, CELL);
+    for (x, y) in (0..CELL).flat_map(|y| (0..CELL * FADES).map(move |x| (x, y))) {
+        let s = x / CELL + 1;
+        strip.set(x, y, [255, 255, 255, (s * 255 / FADES) as u8]);
+    }
+    zip.file("assets/flint/textures/font/fade.png", &strip.encode_png());
+    let chars: String = (1..=FADES).map(strength).collect();
+    let font = serde_json::json!({ "providers": [
+        { "type": "space", "advances": { FADE_START.to_string(): -COVER / 2, FADE_END.to_string(): COVER / 2 - COVER - 1 } },
+        { "type": "bitmap", "file": "flint:font/fade.png", "height": COVER, "ascent": COVER / 2, "chars": [chars] },
+    ] });
+    zip.file("assets/flint/font/fade.json", &serde_json::to_vec(&font).unwrap_or_default());
+}
+
 /// The character that moves the pen by `d` (-128 to 127) pixels. Latin letters: text that
 /// no client reorders or shapes.
 fn pen(d: i32) -> char {
@@ -90,6 +139,7 @@ pub fn java_files(zip: &mut dyn JavaFiles) {
         providers.push(serde_json::json!({ "type": "bitmap", "file": "flint:font/blocks.png", "height": CELL, "ascent": 10 - row as i32, "chars": chars }));
     }
     zip.file("assets/flint/font/picture.json", &serde_json::to_vec(&serde_json::json!({ "providers": providers })).unwrap_or_default());
+    fade_files(zip);
     let blank = Image::new(182, 5).encode_png();
     for part in ["background", "progress"] {
         zip.file(&format!("assets/minecraft/textures/gui/sprites/boss_bar/yellow_{part}.png"), &blank);

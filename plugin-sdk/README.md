@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.88.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.89.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [JavaScript and TypeScript](js/README.md), one for
 [Python](python/README.md), and example plugins.
 
@@ -525,7 +525,8 @@ own](#worlds-of-your-own)), and calls work in any of them.
   `close_menu`, `open_trades` and `set_trades`, `set_boss_bar` and `remove_boss_bar`, `set_sidebar` and `clear_sidebar`,
   `set_tab_list`, `show_toast`, `show_book`: see "Menus and the screen" below.
   `show_picture`, `new_map`, `draw_map`: see "Pictures and maps" below. `set_mark` and
-  `remove_mark`: see "Marks on the locator bar" below. `icon`
+  `remove_mark`: see "Marks on the locator bar" below. `move_camera`, `release_camera` and
+  `fade_screen`: see "Scenes: the camera and the dark" below. `icon`
   gives the text that shows a picture of the plugin's own: see "Icons in text".
 - **Items:** `give_item`, `take_item`, `inventory` and `set_slot` (hotbar 0-8, main 9-35,
   armor 36-39, offhand 40), `held_slot` and `set_held_slot` (which of the hotbar's nine is in the hand), `ender_chest` and `set_ender_slot`, `drop_item` (an item lying
@@ -3931,6 +3932,51 @@ player.remove_mark("quest");
   another. Checked with scripted clients of both editions and the code of the Java client; not seen
   in a real game yet.
 
+### Scenes: the camera and the dark
+
+A plugin can take a player's camera away from their eyes and fly it from place to place: the opening
+of a story, a flight over the new arena, a look at the boss that has just woken up. And it can cover
+their screen with a colour, slowly, so that nobody sees how the camera comes and goes.
+
+```rust
+let gate = Location::new(120.5, 80.0, -40.5);
+player.move_camera(&[
+    CameraShot::cut(&gate.facing(throne)).stay(20),                     // there at once, for a second
+    CameraShot::fly(&gate.offset(0.0, 10.0, 30.0).facing(throne), 80),  // four seconds on the way
+    CameraShot::fly(&above_throne, 60).ease(Ease::SlowDown),
+])?;
+// ... and when it is over:
+player.release_camera();
+
+player.fade_screen(0x000000, 10, 20, 10);   // black in half a second, for a second, and clear again
+```
+
+- A shot is a place, the way the camera looks there, how many ticks it takes to fly there from the
+  last one (0: a cut), and how many it stays. `Location::facing` turns a place to look at a point.
+  `Ease` says how it gathers speed: `CameraShot::fly` starts and ends slowly (`Smooth`), and flights
+  that go on into one another without a stop are `Linear`. After the last shot the camera stays
+  until `release_camera`; a second `move_camera` sends it on from where it is.
+- Meanwhile the player's body stands where it stood: it does not walk, hit, use or drop anything,
+  and their hotbar, hearts and hand are off the screen. Chat, titles, the line above the hotbar, boss
+  bars and the sidebar stay, so a scene can speak. `on_toggle_sneak` and `server::held_keys` still
+  tell what they press: let them sneak to leave. They can be hurt as ever: cancel `on_damage` if a
+  scene takes long, or hide them from mobs (`set_unnoticed_by`).
+- A game only has the land and the mobs round its player, not round the camera. If the scene is
+  further away than they see, teleport them there first.
+- A Bedrock player sees their own body standing there. A Java player does not; a person who looks
+  like them can stand in (`spawn_npc` with the skin `NpcSkin::Player`).
+- A scene ends by itself when the player dies, leaves or goes to another dimension, and when the
+  plugin stops; `Player::camera` is then `None`.
+- `fade_screen` is above everything but titles, chat and the sidebar. To begin a scene in the dark,
+  cover the screen for longer than you need, move the camera, and call it again with 0 ticks to come
+  and 0 to stay. Bedrock's game does this by itself. Java's takes it from the server's resource pack,
+  and for that some plugin has to have asked for pictures (`Content::pictures`, see "Pictures and
+  maps"); `fade_screen` returns false for a Java player who turned the pack down.
+- The example [`cinema`](examples/cinema/src/lib.rs) makes scenes in the game: stand somewhere,
+  `/scene add intro`, stand somewhere else, `/scene add intro 5s`, and `/scene play intro`.
+  Checked with scripted clients of both editions and the code of the Java client; not seen in a
+  real game yet.
+
 ### Many blocks at once
 
 A `BlockArea` is a box of blocks with what is in its chests. Read one from the world, change it,
@@ -4392,6 +4438,8 @@ The [`examples/`](examples) folder shows all of this.
   `/wild <seed>`, a world like the overworld with another seed.
 - [`hunt`](examples/hunt/src/lib.rs) hides gold that only the player who typed `/hunt` sees,
   under words that only they can read.
+- [`cinema`](examples/cinema/src/lib.rs) flies players' cameras along places that somebody chose in the
+  game, with the screen dark before and after: scenes made without a line of code.
 - [`hub`](examples/hub/src/lib.rs) takes players from one server of a network to another, from a menu
   or with `/server <name>`.
 - [`scout`](examples/scout/src/lib.rs) is for explorers: the way to the nearest village, with a flag

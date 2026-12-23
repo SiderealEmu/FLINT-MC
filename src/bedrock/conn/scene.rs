@@ -1,0 +1,102 @@
+//! A player's camera in a plugin's hands, and a colour over the screen (`game::scene`), for Bedrock
+//! clients: the game does both itself, as with `/camera`.
+//!
+//! The packets' layout is that of the protocol library (1.26.70), not one recorded from Mojang's
+//! server.
+
+use super::super::packets::{BedrockPut, CAMERA_INSTRUCTION, SET_HUD};
+use super::Conn;
+use crate::game::scene::{Curve, Eye, Fade, Told};
+use crate::net::buf::Put;
+
+/// `minecraft:free` among the presets (`bedrock::camera`).
+const FREE: i32 = 3;
+/// Everything `/hud` can hide: from the paper doll and the hotbar to the name of the held item.
+const HUD: u32 = 13;
+
+/// A time in seconds.
+fn seconds(ticks: u32) -> f32 {
+    ticks as f32 / 20.0
+}
+
+/// `CameraInstruction` that puts the camera somewhere, or has it fly there.
+fn put_camera(b: &mut Vec<u8>, eye: &Eye, flight: Option<(u32, Curve)>) {
+    b.bool(true);
+    b.i32_le(FREE);
+    b.bool(flight.is_some());
+    if let Some((ticks, curve)) = flight {
+        b.uvar(match curve {
+            Curve::Linear => 0,
+            Curve::SpeedUp => 14,
+            Curve::SlowDown => 15,
+            Curve::Smooth => 16,
+        });
+        b.f32_le(seconds(ticks));
+    }
+    b.bool(true);
+    let [x, y, z] = eye.pos.map(|v| v as f32);
+    b.vec3(x, y, z);
+    b.bool(true);
+    b.f32_le(eye.pitch);
+    b.f32_le(eye.yaw);
+    // No point to face, offsets, or back to the default camera; the preset's own start is used.
+    b.bytes(&[0; 5]);
+    // Not over, no colour, nothing to follow or to follow no more, no field of view, no curve
+    // through points, and tied to nobody nor untied.
+    b.bytes(&[0; 8]);
+}
+
+/// The end of a camera's flights.
+fn put_clear(b: &mut Vec<u8>) {
+    b.bool(false);
+    b.bool(true);
+    b.bool(true);
+    b.bytes(&[0; 7]);
+}
+
+fn put_fade(b: &mut Vec<u8>, f: &Fade) {
+    b.bytes(&[0; 2]);
+    b.bool(true);
+    for t in [f.fade_in, f.stay, f.fade_out] {
+        b.f32_le(seconds(t));
+    }
+    let part = |shift: u32| (f.color >> shift & 255) as f32 / 255.0;
+    b.vec3(part(16), part(8), part(0));
+    b.bytes(&[0; 6]);
+}
+
+impl Conn {
+    pub(super) fn scene(&mut self, told: &Told) {
+        match told {
+            Told::Cut { eye, .. } => {
+                if !std::mem::replace(&mut self.in_scene, true) {
+                    self.hud(false);
+                }
+                self.send(CAMERA_INSTRUCTION, |b| put_camera(b, eye, None));
+            }
+            Told::Fly { to, ticks, curve } => self.send(CAMERA_INSTRUCTION, |b| put_camera(b, to, Some((*ticks, *curve)))),
+            Told::Move { .. } => {} // Java's
+            Told::End { .. } => self.scene_over(),
+        }
+    }
+
+    /// The player sees through their own eyes again.
+    pub(super) fn scene_over(&mut self) {
+        if std::mem::take(&mut self.in_scene) {
+            self.send(CAMERA_INSTRUCTION, put_clear);
+            self.hud(true);
+        }
+    }
+
+    fn hud(&mut self, shown: bool) {
+        self.send(SET_HUD, |b| {
+            b.uvar(HUD);
+            (0..HUD).for_each(|e| b.uvar(e));
+            b.uvar(shown as u32); // 0 hides, 1 puts it back
+        });
+    }
+
+    pub(super) fn fade(&mut self, f: &Fade) {
+        self.send(CAMERA_INSTRUCTION, |b| put_fade(b, f));
+    }
+}

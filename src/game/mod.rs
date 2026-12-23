@@ -65,6 +65,7 @@ pub mod recipe_format;
 pub mod recipe_book;
 pub mod recipe_net;
 pub mod rules;
+pub mod scene;
 pub mod sequences;
 pub(crate) mod player;
 mod sim;

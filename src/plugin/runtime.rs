@@ -30,7 +30,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.88.0";
+pub const API_VERSION: &str = "0.89.0";
 
 /// The plugin API itself.
 pub const API: &str = include_str!("../../plugin-sdk/wit/flint.wit");
@@ -4025,6 +4025,24 @@ impl server::Host for State {
     fn remove_mark(&mut self, player: i32, name: String) {
         let plugin = self.id.clone();
         self.host().remove_mark(&plugin, player, &name)
+    }
+
+    fn move_camera(&mut self, player: i32, shots: Vec<CameraShot>) -> Result<(), String> {
+        let plugin = self.id.clone();
+        self.host().move_camera(&plugin, player, &shots)
+    }
+
+    fn release_camera(&mut self, player: i32) {
+        let plugin = self.id.clone();
+        self.host().release_camera(&plugin, player)
+    }
+
+    fn get_camera(&mut self, player: i32) -> Option<Location> {
+        self.host().camera(player)
+    }
+
+    fn fade_screen(&mut self, player: i32, color: u32, fade_in: u32, stay: u32, fade_out: u32) -> bool {
+        self.host().fade_screen(player, color, [fade_in, stay, fade_out])
     }
 
     fn set_sidebar(&mut self, player: i32, title: String, lines: Vec<String>) {

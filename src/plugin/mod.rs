@@ -1231,6 +1231,20 @@ pub trait Host {
         Err("not supported".into())
     }
     fn remove_mark(&mut self, plugin: &str, id: i32, name: &str) {}
+    /// Send player `id`'s camera from shot to shot (`game::scene`).
+    fn move_camera(&mut self, plugin: &str, id: i32, shots: &[CameraShot]) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    /// End the scene `plugin` shows a player.
+    fn release_camera(&mut self, plugin: &str, id: i32) {}
+    fn camera(&self, id: i32) -> Option<Location> {
+        None
+    }
+    /// Cover a player's screen with a colour: ticks to come, to stay, to go. False when they are not
+    /// shown it.
+    fn fade_screen(&mut self, id: i32, color: u32, ticks: [u32; 3]) -> bool {
+        false
+    }
     fn set_sidebar(&mut self, plugin: &str, id: i32, title: &str, lines: &[String]) {}
     fn clear_sidebar(&mut self, plugin: &str, id: i32) {}
     fn set_tab_list(&mut self, id: i32, header: &str, footer: &str) {}
@@ -1388,6 +1402,9 @@ pub struct Screens {
     /// player's (`pictures`); it is there as long as there are any.
     pub pictures: std::collections::BTreeMap<i32, std::collections::BTreeMap<(String, String), ScreenPicture>>,
     pub marks: Marks,
+    pub scenes: std::collections::BTreeMap<i32, crate::game::scene::Scene>,
+    /// The colours over players' screens.
+    pub fades: std::collections::BTreeMap<i32, crate::game::scene::Fade>,
     /// Counts forms, bars and marks, for their numbers and ids.
     pub next: u32,
 }
