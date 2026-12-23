@@ -69,7 +69,8 @@ pub use bindings::flint::plugin::types::{
     ExperienceOutcome, FishOutcome, FishWaitOutcome, FlatLayer, FoundPlace, HealCause, HealOutcome, HeldPose, HeldSpec, HeldStage, InHand, ItemInfo, ItemUse,
     KnownPlayer, LayeredOre, LightLevel, LookSetting, MenuKeeping, MessagePart, NameTag, NewWorld, Objective, OpenSlot, OreBed, PackEdition, PackFile,
     PlaceKind, PlainMove, PlayerAnimations, RecipeInfo, RecipePlace, Reply, ScorePlace, ServerList, Shot, ShownBlock, SlotUse, SocketEnd, SocketEvent,
-    SocketMessage, StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, Team, TeamSide, TeleportCause, TextColour, WorldGround,
+    SocketMessage, StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing,
+    TemplateTurn, TextColour, TradeOffer, WorldGround,
 };
 
 /// A plain yes or no works for damage too (`Outcome::Cancel.into()`).
@@ -111,9 +112,10 @@ pub mod prelude {
     pub use crate::{
         ArmMotionKind, BlockClick, Blow, Border, Click, DamageOutcome, DataHolder, ExperienceOutcome, FishOutcome, FishWaitOutcome, FoundPlace, HealCause,
         HealOutcome, HeldPose, HeldSpec, ItemUse, MenuItem, MessagePart, NameTag, NewWorld, Objective, OreBed, PlainMove, PressedBy, Reply, ScorePlace,
-        ServerList, Shot, StructureClick, StructureClicks, StructurePos, TagKind, Team, TeamSide, TeleportCause, TextColour,
+        ServerList, Shot, StructureClick, StructureClicks, StructurePos, TagKind, Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn,
+        TextColour, TradeOffer,
     };
-    pub use crate::{block_property, db, http, permission, stash};
+    pub use crate::{block_property, db, http, permission, stash, template};
 }
 
 /// Formatting codes for messages (both editions show them).
@@ -603,6 +605,12 @@ pub trait Plugin: 'static {
     fn on_socket(&mut self, socket: WebSocket, event: SocketEvent) -> Outcome {
         Outcome::Unhandled
     }
+    /// A player took offer number `offer` (from 0) of the trade screen this plugin opened with
+    /// [`Player::open_trades`]; `menu` is the number that call returned. They have paid and have
+    /// what they bought.
+    fn on_offer_taken(&mut self, player: Player, menu: u32, offer: u32) -> Outcome {
+        Outcome::Unhandled
+    }
     /// The nearest structure or biome this plugin looked for ([`BlockPos::find_structure`],
     /// [`BlockPos::find_biome`]): `request` is the number that call returned. None: there is no
     /// such place near enough.
@@ -1059,6 +1067,17 @@ impl Player {
     pub fn show_menu(&self, menu: &ItemMenu) -> Result<u32, String> {
         server::show_menu(self.id, menu)
     }
+    /// Open a trade screen, as a villager's, with offers of the plugin's own. The game takes the
+    /// payment and hands over the item; each time comes to [`Plugin::on_offer_taken`] with the
+    /// number this returns, and the end to [`Plugin::on_menu_close`]. [`Player::close_menu`]
+    /// closes it.
+    pub fn open_trades(&self, title: &str, offers: &[TradeOffer]) -> Result<u32, String> {
+        server::open_trades(self.id, title, offers)
+    }
+    /// Change the offers of the trade screen this plugin has open for the player.
+    pub fn set_trades(&self, offers: &[TradeOffer]) -> Result<(), String> {
+        server::set_trades(self.id, offers)
+    }
     /// Change one slot of the menu this plugin is showing the player (`None` empties
     /// it). The menu stays open.
     pub fn set_menu_item(&self, slot: u32, item: Option<&ItemStack>) {
@@ -1475,6 +1494,15 @@ impl KnownPlayer {
 impl Entity {
     pub fn is_player(&self) -> bool {
         self.kind == "minecraft:player"
+    }
+    /// What a villager or a wandering trader sells.
+    pub fn trades(&self) -> Result<Vec<TradeOffer>, String> {
+        server::villager_trades(self.id)
+    }
+    /// Give a villager or a wandering trader other things to sell. They keep them until they take
+    /// up another profession; with each new level a villager learns the offers of that level too.
+    pub fn set_trades(&self, offers: &[TradeOffer]) -> Result<(), String> {
+        server::set_villager_trades(self.id, offers)
     }
     pub fn teleport(&self, to: Location) {
         server::teleport(self.id, to)
@@ -3082,6 +3110,64 @@ impl Shot {
     }
 }
 
+impl TradeOffer {
+    /// So many of one item for so many of another, as often as one likes:
+    /// `TradeOffer::new(ItemStack::new("minecraft:emerald", 1), ItemStack::new("minecraft:bread", 6))`.
+    pub fn new(wants: ItemStack, gives: ItemStack) -> TradeOffer {
+        TradeOffer { wants, also: None, gives, uses: 0, max_uses: None, experience: false, villager_experience: 0, price_multiplier: 0.0 }
+    }
+    /// It costs this too.
+    pub fn and(mut self, also: ItemStack) -> TradeOffer {
+        self.also = Some(also);
+        self
+    }
+    /// It can be taken so often; `uses` counts.
+    pub fn times(mut self, most: u32) -> TradeOffer {
+        self.max_uses = Some(most);
+        self
+    }
+    /// The player gets experience for it, as from a villager.
+    pub fn experience(mut self) -> TradeOffer {
+        self.experience = true;
+        self
+    }
+    /// For a villager: how much they learn from it, and how much the price changes with demand
+    /// and with what they think of the player (the game's own trades have 0.05 or 0.2).
+    pub fn villager(mut self, experience: u32, price_multiplier: f32) -> TradeOffer {
+        (self.villager_experience, self.price_multiplier) = (experience, price_multiplier);
+        self
+    }
+    pub fn sold_out(&self) -> bool {
+        self.max_uses.is_some_and(|most| self.uses >= most)
+    }
+}
+
+/// All of it, as it was saved.
+impl Default for TemplatePlacing {
+    fn default() -> TemplatePlacing {
+        TemplatePlacing { turn: TemplateTurn::None, mirror: TemplateMirror::None, integrity: 1.0, entities: true }
+    }
+}
+
+impl TemplatePlacing {
+    pub fn turned(turn: TemplateTurn) -> TemplatePlacing {
+        TemplatePlacing { turn, ..Default::default() }
+    }
+    pub fn mirrored(mut self, mirror: TemplateMirror) -> TemplatePlacing {
+        self.mirror = mirror;
+        self
+    }
+    /// Only so much of it (0.0 to 1.0): a ruin.
+    pub fn integrity(mut self, part: f32) -> TemplatePlacing {
+        self.integrity = part;
+        self
+    }
+    pub fn without_entities(mut self) -> TemplatePlacing {
+        self.entities = false;
+        self
+    }
+}
+
 impl ItemStack {
     /// A plain stack: `ItemStack::new("minecraft:diamond", 3)`, or one of a plugin's own
     /// items: `ItemStack::new("gems:ruby", 3)`.
@@ -3526,6 +3612,18 @@ impl BlockPos {
     pub fn find_biome(&self, what: &str) -> Result<u32, String> {
         server::find_place(*self, PlaceKind::Biome, what)
     }
+    /// Let something of the land grow or lie here, as `/place feature` does: `minecraft:cherry`.
+    pub fn place_feature(&self, id: &str) -> Result<(), String> {
+        server::place_feature(id, *self)
+    }
+    /// Build a whole structure in this chunk, as `/place structure` does: `minecraft:igloo`.
+    pub fn place_structure(&self, id: &str) -> Result<(), String> {
+        server::place_structure(id, *self)
+    }
+    /// Use bone meal on the block. False: nothing came of it.
+    pub fn bone_meal(&self) -> bool {
+        server::bone_meal(*self)
+    }
     /// What this plugin keeps on the block under a key (see [`BlockPos::set_data`]).
     pub fn data(&self, key: &str) -> Option<String> {
         server::get_data(DataHolder::Block(*self), key)
@@ -3596,6 +3694,47 @@ pub mod stash {
     /// The names of the stashes that hold something, in order.
     pub fn names() -> Vec<String> {
         server::stashes()
+    }
+}
+
+/// Pieces of land to put down as often as one likes: the game's templates, those of data packs and
+/// plugins, and those kept in the world with a structure block or with [`template::save`].
+pub mod template {
+    use crate::{BlockPos, Player, ShownBlock, TemplatePlacing, Vec3, server};
+
+    /// The ids of all there are.
+    pub fn ids() -> Vec<String> {
+        server::templates()
+    }
+    /// How large it is before it is turned.
+    pub fn size(id: &str) -> Result<Vec3, String> {
+        server::template_size(id)
+    }
+    /// What it would put where, if placed at `at`.
+    pub fn blocks(id: &str, at: BlockPos, how: TemplatePlacing) -> Result<Vec<(BlockPos, String)>, String> {
+        let list = server::template_blocks(id, how.turn, how.mirror)?;
+        Ok(list.into_iter().map(|(p, block)| (at.offset(p.x, p.y, p.z), block)).collect())
+    }
+    /// Place it: its corner with the smallest x, y and z goes to `at`, and a turned one lies round
+    /// that corner.
+    pub fn place(id: &str, at: BlockPos, how: TemplatePlacing) -> Result<(), String> {
+        server::place_template(id, at, how)
+    }
+    /// Show a player, and nobody else, how it would look, all but its air.
+    /// [`Player::show_real_blocks`] takes it away.
+    pub fn show(player: &Player, id: &str, at: BlockPos, how: TemplatePlacing) -> Result<(), String> {
+        let there = blocks(id, at, how)?.into_iter().filter(|(_, block)| block != "minecraft:air");
+        let list: Vec<ShownBlock> = there.map(|(pos, block)| ShownBlock { pos, block: Some(block) }).collect();
+        server::show_blocks(player.id, &list)
+    }
+    /// Keep the blocks of a box (at most 48 a side) as `<plugin>:<name>`, with what lives in it if
+    /// `entities` is true. It stays with the world.
+    pub fn save(name: &str, from: BlockPos, to: BlockPos, entities: bool) -> Result<(), String> {
+        server::save_template(name, from, to, entities)
+    }
+    /// Throw away one this plugin saved. False: there was none.
+    pub fn remove(name: &str) -> Result<bool, String> {
+        server::remove_template(name)
     }
 }
 
@@ -4319,6 +4458,9 @@ pub mod rt {
         }
         fn on_socket(socket: u32, event: SocketEvent) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_socket(WebSocket(socket), event))
+        }
+        fn on_offer_taken(player: Player, menu: u32, offer: u32) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_offer_taken(player, menu, offer))
         }
         fn on_place_found(request: u32, found: Option<FoundPlace>) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_place_found(request, found))

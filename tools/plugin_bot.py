@@ -5095,6 +5095,69 @@ def duel(op, user, out):
     mod.sock.close(); Bot.online.remove(mod)
     op.run('clear'); op.run('spawn', 0.2); user.run('spawn', 0.2)
 
+def market(op, user):
+    """The market plugin: a trade screen with nobody behind it, coins of its own that villagers
+    take too, and stalls from a template."""
+    MERCHANT_OFFERS, SELECT_TRADE, BLOCK_UPDATE, SECTION = 54, 52, 9, 87
+    fy, x, z = -60, 440, 440
+    op.run('gamemode survival'); op.run('clear'); user.run('clear')
+    op.run(f'tp PlugOp {x}.5 {fy} {z}.5 0 20', 0.8); op.run(f'tp PlugUser {x - 3}.5 {fy} {z}.5', 0.6); user.pump(0.6)
+    op.run(f'fill {x - 8} {fy} {z - 8} {x + 24} {fy + 6} {z + 12} minecraft:air')
+    def shown(bot):
+        """(window, number of offers) for each time offers came."""
+        return [(w, rvi(d, j)[0]) for d in bot.got(MERCHANT_OFFERS) for w, j in [rvi(d, 0)]]
+    op.run('give PlugOp minecraft:emerald 9'); op.run('give PlugOp minecraft:stick 5')
+    op.run('market', 0.6); first = shown(op)
+    expect(len(first) == 1 and first[0] == (op.window, 3), f'/market opens a trade screen with three offers ({first}, {op.window})')
+    # The payment goes in, and every coin there is comes out.
+    op.send(SELECT_TRADE, vi(0)); op.pump(0.3); op.click(2, 0, 1); op.pump(0.4)
+    coins = list(op.run('data get entity @s Inventory', 0.4))
+    expect(any('market:coin' in t and 'count: 36' in t for t in coins) and not any('minecraft:emerald"' in t for t in coins), f'emeralds become coins ({coins})')
+    user.pk.clear(); user.run('market', 0.6); theirs = shown(user)
+    op.send(SELECT_TRADE, vi(2)); op.pump(0.3); user.pk.clear(); user.chat.clear(); op.chat.clear()
+    op.click(2, 0, 1); op.pump(0.6); user.pump(0.5)
+    sold = [t for t in user.chat if "market's swords" in t]
+    expect(len(theirs) == 1 and len(shown(user)) == 1 and sold == ["PlugOp bought one of the market's swords"] * 2, f'who else looks at them is told what is sold ({theirs}, {shown(user)}, {sold})')
+    op.send(SELECT_TRADE, vi(1)); op.pump(0.3); op.close(); op.pump(0.3)
+    left = list(op.run('data get entity @s Inventory', 0.4))
+    expect(any('Market Sword' in t and 'count: 12' in t and 'market:coin' in t for t in left), f'and what lies there goes back to them ({left})')
+    user.close(); user.run('market', 0.5); again = shown(user); user.close()
+    r = list(op.run('market restock'))
+    expect(len(again) == 1 and any('New swords are here' in t for t in r), f'/market restock ({again}, {r})')
+
+    # A farmer who takes the coins.
+    op.run(f'summon minecraft:villager {x}.5 {fy} {z + 2}.5 {{NoAI:1b,PersistenceRequired:1b,Tags:["market"],Xp:1,VillagerData:{{profession:"minecraft:farmer",level:1,type:"minecraft:plains"}}}}', 0.5)
+    r = list(op.run('market clerk')); twice = list(op.run('market clerk'))
+    m = re.search(r'\((\d+) offers\)', ' '.join(r))
+    expect(m and int(m[1]) >= 2 and any('already' in t for t in twice), f'a villager learns to take the coins ({r}, {twice})')
+    r = list(op.run('data get entity @e[tag=market,limit=1] Offers.Recipes[0]', 0.4))
+    expect(any('market:coin' in t and 'minecraft:emerald' in t and 'maxUses: 8' in t for t in r), f'and keeps that offer ({r})')
+    op.run('kill @e[tag=market]', 0.3); op.run('kill @e[type=item]', 0.2)
+
+    # A stall: saved, shown to one player, built a quarter round, and in ruins.
+    op.run('gamemode creative')
+    op.run(f'fill {x - 2} {fy} {z + 2} {x + 2} {fy} {z + 6} minecraft:oak_planks'); op.run(f'setblock {x + 2} {fy + 1} {z + 2} minecraft:gold_block')
+    op.run(f'summon minecraft:armor_stand {x}.5 {fy + 1} {z + 4}.5 {{NoGravity:1b}}', 0.3)
+    r = list(op.run('market save')); far = x + 16
+    op.run(f'tp PlugOp {far}.5 {fy} {z}.5 0 20', 0.8); op.run(f'tp PlugUser {far - 3}.5 {fy} {z}.5', 0.6); user.pump(0.8)
+    # Turned to the right, its corner stays and it reaches west: gold five to the south.
+    gold = (far - 2, fy + 1, z + 6); test = 'if block %d %d %d minecraft:gold_block' % gold
+    [b.pk.clear() for b in (op, user)]; [b.events.clear() for b in (op, user)]
+    show = list(op.run('market show right', 0.6)); user.pump(0.3)
+    told = [len(b.got(BLOCK_UPDATE)) + len(b.got(SECTION)) for b in (op, user)]
+    expect(any('That is what a stall' in t for t in r) and told[0] > 0 and told[1] == 0 and not passed(op, test), f'/market show is for one player only ({r}, {show}, {told})')
+    r = list(op.run('market build right', 0.6))
+    expect(passed(op, test) and passed(op, f'if entity @e[type=armor_stand,x={far - 4},y={fy + 1},z={z + 4},distance=..1.5]'), f'/market build puts it up, who lives in it included ({r})')
+    r = list(op.run('market build ruin', 0.6))
+    n = re.search(r'\d+', ' '.join(op.run(f'fill {far - 2} {fy} {z + 2} {far + 2} {fy} {z + 6} minecraft:stone replace minecraft:oak_planks', 0.4)))
+    expect(n and 0 < int(n[0]) < 25, f'a ruin has only some of it ({r}, {n and n[0]})')
+    op.run('kill @e[type=armor_stand]', 0.2)
+    op.run(f'fill {far - 8} {fy} {z - 8} {far + 8} {fy + 6} {z + 12} minecraft:air')
+    r = list(op.run('market garden', 0.8))
+    expect(any('A tree for the market' in t for t in r) and passed(op, f'if block {far} {fy} {z} minecraft:cherry_log'), f'/market garden lets a cherry tree grow ({r})')
+    op.run(f'fill {far - 8} {fy} {z - 8} {far + 8} {fy + 14} {z + 12} minecraft:air'); op.run('kill @e[type=item]', 0.2)
+    op.run('clear'); op.run('spawn', 0.2); user.run('spawn', 0.2)
+
 def hunt(op, user, out):
     """The hunt plugin's gold, which only the player who looks for it is shown, and their words."""
     fy, x, z = -60, 300, 300
@@ -5272,7 +5335,8 @@ def main():
     has_hunt = any('hunt' in x for x in r)
     has_scout = any('scout' in x for x in r)
     has_duel = any('duel' in x for x in r)
-    count = 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel
+    has_market = any('market' in x for x in r)
+    count = 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market
 
     op.run(f'tp PlugOp 20 {y + 5} 20', 0.4)
     r = op.run('spawn', 0.8)
@@ -5280,7 +5344,7 @@ def main():
 
     # Every part, or those named after the server's folder: with a server each, two halves
     # run at the same time (`gems`, and `warden permissions items menus bank staff`).
-    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'worlds', 'care']
+    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'market', 'worlds', 'care']
     if has_warden and 'warden' in parts:
         warden(op, user, out, folder)
         warden_events(op, folder)
@@ -5340,6 +5404,8 @@ def main():
         scout(op, user)
     if has_duel and 'duel' in parts:
         duel(op, user, out)
+    if has_market and 'market' in parts:
+        market(op, user)
     if has_arena and 'worlds' in parts:
         op, user = worlds(op, user, out)
 

@@ -940,6 +940,34 @@ pub trait Host {
     fn roll_loot(&mut self, table: &str, at: Location, who: Option<i32>, luck: f32) -> Result<Vec<ItemStack>, String> {
         Ok(Vec::new())
     }
+    fn templates(&self) -> Vec<String> {
+        Vec::new()
+    }
+    fn template_size(&self, id: &str) -> Result<Vec3, String> {
+        Err(format!("there is no template {id}"))
+    }
+    fn template_blocks(&self, id: &str, turn: TemplateTurn, mirror: TemplateMirror) -> Result<Vec<(BlockPos, String)>, String> {
+        Err(format!("there is no template {id}"))
+    }
+    fn place_template(&mut self, id: &str, at: BlockPos, how: TemplatePlacing) -> Result<(), String> {
+        Err("there is no land here".into())
+    }
+    /// Keep a box of the world as `plugin`'s template `name`.
+    fn save_template(&mut self, plugin: &str, name: &str, from: BlockPos, to: BlockPos, entities: bool) -> Result<(), String> {
+        Err("there is no land here".into())
+    }
+    fn remove_template(&mut self, plugin: &str, name: &str) -> Result<bool, String> {
+        Ok(false)
+    }
+    fn place_feature(&mut self, id: &str, at: BlockPos) -> Result<(), String> {
+        Err("there is no land here".into())
+    }
+    fn place_structure(&mut self, id: &str, at: BlockPos) -> Result<(), String> {
+        Err("there is no land here".into())
+    }
+    fn bone_meal(&mut self, at: BlockPos) -> bool {
+        false
+    }
     /// What finds the place (it runs on another thread), or why there is nothing to look for.
     fn find_place(&mut self, near: BlockPos, kind: PlaceKind, what: &str) -> Result<Finder, String> {
         Err("there is no land here".into())
@@ -983,6 +1011,20 @@ pub trait Host {
     /// Show player `id` an item menu on behalf of `plugin`: the menu's number, or what
     /// is wrong with it.
     fn show_menu(&mut self, plugin: &str, id: i32, menu: ItemMenu) -> Result<u32, String> {
+        Err("not supported".into())
+    }
+    /// Open a trade screen with `plugin`'s offers for player `id`: the menu's number.
+    fn open_trades(&mut self, plugin: &str, id: i32, title: &str, offers: &[TradeOffer]) -> Result<u32, String> {
+        Err("not supported".into())
+    }
+    fn set_trades(&mut self, plugin: &str, id: i32, offers: &[TradeOffer]) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    /// What a villager or a wandering trader sells.
+    fn villager_trades(&mut self, id: i32) -> Result<Vec<TradeOffer>, String> {
+        Err("not supported".into())
+    }
+    fn set_villager_trades(&mut self, id: i32, offers: &[TradeOffer]) -> Result<(), String> {
         Err("not supported".into())
     }
     fn set_menu_item(&mut self, plugin: &str, id: i32, slot: u32, item: Option<ItemStack>) {}
@@ -1056,6 +1098,8 @@ pub enum News {
     EffectEnd(Player, String),
     /// Slots of an item menu that changed: the plugin that showed it and the menu's number.
     Menu(Player, String, u32, Vec<u32>),
+    /// An offer that was taken on a plugin's trade screen: the plugin, the menu's number, which.
+    Offer(Player, String, u32, u32),
 }
 
 impl News {
@@ -1064,7 +1108,7 @@ impl News {
         match self {
             News::Wake(p, ..) | News::HoldSlot(p, ..) | News::Blow(p, ..) | News::Level(p, ..) | News::Craft(p, ..) | News::Enchant(p, ..) | News::Menu(p, ..) => Some(p.id),
             News::Jump(p) | News::Landed(p) | News::Sprint(p, ..) | News::Wear(p, ..) | News::ItemBreak(p, ..) | News::EffectEnd(p, ..) => Some(p.id),
-            News::Trade(p, ..) | News::Advancement(p, ..) | News::Close(p, ..) | News::Tame(p, ..) => Some(p.id),
+            News::Trade(p, ..) | News::Offer(p, ..) | News::Advancement(p, ..) | News::Close(p, ..) | News::Tame(p, ..) => Some(p.id),
             News::Breed { .. } | News::Dismount(..) | News::Make(..) => None,
         }
     }
@@ -1121,6 +1165,7 @@ pub struct OpenMenu {
     pub window: u8,
     /// What is in its open slots when it closes is the plugin's.
     pub hand_over: bool,
+    pub title: crate::nbt::Tag,
 }
 
 /// A sidebar a plugin shows a player.

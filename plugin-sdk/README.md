@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.65.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.66.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 Flint's official plugins are in their own repository,
@@ -263,6 +263,7 @@ of these again".
 | `on_message` | another plugin published a message | |
 | `on_ask` | another plugin asks this one something and waits for the answer (see [asking another plugin](#asking-another-plugin)) | `Reply` is the answer |
 | `on_http_response`, `on_socket` | an answer to a web request, or news from a web socket (see [web requests](#web-requests)) | |
+| `on_offer_taken` | a player took an offer of the trade screen the plugin opened (see [trade screens](#trade-screens)) | |
 | `on_place_found` | the nearest structure or biome a plugin looked for (see [records, borders and finding places](#records-borders-and-finding-places)) | |
 
 Return `Outcome::Allow` to let it happen or `Outcome::Cancel` to stop it. When several
@@ -391,7 +392,7 @@ own](#worlds-of-your-own)), and calls work in any of them.
 - **Scores and teams:** `set_objective`, `show_objective`, `set_score`, `add_score`,
   `scores`, `set_team`, `join_team`, `team_of` and the rest: see "Scores and teams" below.
 - **The screen:** `show_form` and `close_form`, `show_menu`, `set_menu_item` and
-  `close_menu`, `set_boss_bar` and `remove_boss_bar`, `set_sidebar` and `clear_sidebar`,
+  `close_menu`, `open_trades` and `set_trades`, `set_boss_bar` and `remove_boss_bar`, `set_sidebar` and `clear_sidebar`,
   `set_tab_list`, `show_toast`, `show_book`: see "Menus and the screen" below.
   `show_picture`, `new_map`, `draw_map`: see "Pictures and maps" below. `icon`
   gives the text that shows a picture of the plugin's own: see "Icons in text".
@@ -750,6 +751,35 @@ torches, from the sky, and as a mob feels it now, and `server::roll_loot(table, 
 luck)` gives what a chest, a mob or a data pack's own table would hold.
 
 The [`scout`](examples/scout/src/lib.rs) example has a command for each of these.
+
+### Templates, trees and structures
+
+A template is a piece of land to put down as often as one likes. The server has the game's own
+(every house of every village), those among a plugin's
+[data pack files](#world-generation-and-other-data-pack-files), and those saved in the world with
+a structure block or by a plugin:
+
+```rust
+template::save("stall", corner, corner.offset(4, 3, 4), true)?; // true: with who lives in it
+template::place("market:stall", at, TemplatePlacing::turned(TemplateTurn::Right))?;
+template::place("market:stall", at, TemplatePlacing::default().integrity(0.4))?; // a ruin
+template::show(&player, "market:stall", at, TemplatePlacing::default())?; // only they see it
+```
+
+- `at` is where the corner with the smallest x, y and z goes. A turned template lies round that
+  corner, as with `/place template`, so a quarter to the right reaches to the west of it.
+  `template::blocks` says what would go where: look there first if something is in the way.
+- A template of a plugin's own is called `<plugin>:<name>`, is at most 48 blocks a side, stays
+  with the world, and is there for structure blocks and `/place template` too.
+  `template::remove(name)` throws it away. `template::ids` and `template::size` are about all of
+  them.
+- `pos.place_feature("minecraft:cherry")` lets a tree, a flower patch or a lump of ore grow at a
+  block, `pos.place_structure("minecraft:igloo")` builds a whole structure in its chunk, and
+  `pos.bone_meal()` helps what grows there.
+- All of it needs loaded chunks, and happens at once: a large structure takes the server a
+  moment, in which nothing else happens.
+
+The [`market`](examples/market/src/lib.rs) example saves a stall, shows it and builds it.
 
 ### Looking after players
 
@@ -2783,6 +2813,40 @@ fn on_menu_take(&mut self, player: Player, menu: u32, slot: u32, item: ItemStack
   reward to somebody who is not there, empty a vault. Whoever looks at it sees it change.
 - Bedrock's bigger chest screens (see above) take nothing in the rows the menu does not have.
 
+#### Trade screens
+
+The screen villagers trade on, with offers of the plugin's own. The game does the trading: it
+takes the payment, hands over the goods, and crosses out what is sold out.
+
+```rust
+let offers = [
+    TradeOffer::new(ItemStack::new("minecraft:emerald", 1), ItemStack::new("market:coin", 4)),
+    TradeOffer::new(ItemStack::new("market:coin", 12), sword).and(ItemStack::new("minecraft:stick", 1)).times(2).experience(),
+];
+let menu = player.open_trades("The Market", &offers)?;
+
+fn on_offer_taken(&mut self, player: Player, menu: u32, offer: u32) -> Outcome {
+    // They have paid and have what they bought; `offer` is its place in the list.
+    Outcome::Allow
+}
+```
+
+- Costs and goods can be plugins' items. An item with a name, enchantments or components as a
+  cost takes only items that have the same.
+- An offer without `.times(n)` never runs out. `uses` says how often it was taken: the screen
+  counts for itself, so a plugin that has two swords for everybody counts in `on_offer_taken`
+  and gives the others who look at the screen the new list with `player.set_trades(&offers)`.
+- `on_menu_close` says when the screen is gone, and `player.close_menu()` closes it. A payment
+  that was left lying goes back to the player.
+- **Villagers:** `entity.trades()` is what a villager or a wandering trader sells, and
+  `entity.set_trades(&trades)` changes it: add an offer, take one away, set `uses` to 0. They keep
+  them until they take up another profession, and with each new level a villager learns the offers
+  of that level too. `.villager(experience, price_multiplier)` says what they learn from a trade
+  and how much its price moves. What players buy from them comes as `on_trade`.
+- Bedrock's trade screen needs somebody to trade with, so a Bedrock player is sent a villager too
+  small to see, three blocks below them, while a plugin's trade screen is open. That is what the
+  Geyser proxy does too; Flint's tests check what is sent, not yet a real Bedrock client.
+
 A toast is a short notice that slides in at the top of the screen and leaves by
 itself; a book is pages of text to read:
 
@@ -3156,6 +3220,8 @@ The [`examples/`](examples) folder shows all of this.
   of what one has done, a camp to come back to, and a border that closes in on one player only.
 - [`duel`](examples/duel/src/lib.rs) has a greatsword that lies larger in the hand than the game's
   swords do, three blows of its own that follow each other, and a bow to greet the other.
+- [`market`](examples/market/src/lib.rs) sells on the game's own trade screen for coins of its
+  own, has villagers take them too, and puts up stalls from a template.
 - [`bridge`](examples/bridge/src/lib.rs) links the chat with another service through a web
   socket, and opens the line again when it breaks off.
 - [`flood`](examples/flood/src/lib.rs) raises the sea of new land to y 100: the smallest

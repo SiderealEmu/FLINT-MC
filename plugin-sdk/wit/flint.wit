@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.65.0;
+package flint:plugin@0.66.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -2565,6 +2565,60 @@ interface types {
         pos: block-pos,
     }
 
+    // ----- trading, and pieces of land kept as templates -----
+
+    /// Something somebody sells: on a plugin's own trade screen (`open-trades`) or a villager.
+    record trade-offer {
+        /// What it costs, and how many (at most a stack). Whatever data this has (a name,
+        /// enchantments, components) the payment must have too.
+        wants: item-stack,
+        /// A second item it costs.
+        also: option<item-stack>,
+        /// What the player gets.
+        gives: item-stack,
+        /// How often it was taken so far.
+        uses: u32,
+        /// How often it can be taken. None: as often as one likes.
+        max-uses: option<u32>,
+        /// Whether the player gets experience for it.
+        experience: bool,
+        /// How much the villager learns from it. Nothing on a plugin's own screen.
+        villager-experience: u32,
+        /// How much a villager's price changes with how many buy and how well they think of the
+        /// player: 0 not at all, the game's own have 0.05 or 0.2. Nothing on a plugin's own
+        /// screen.
+        price-multiplier: f32,
+    }
+
+    /// How a template lies in the world, seen from above.
+    enum template-turn {
+        none,
+        /// A quarter clockwise.
+        right,
+        around,
+        /// A quarter anticlockwise.
+        left,
+    }
+
+    enum template-mirror {
+        none,
+        /// North and south change places (the game calls it left and right).
+        left-right,
+        /// East and west do.
+        front-back,
+    }
+
+    /// How to place a template (`place-template`).
+    record template-placing {
+        turn: template-turn,
+        /// Before it is turned.
+        mirror: template-mirror,
+        /// How much of it is placed, 0.0 to 1.0: less than all makes a ruin of it.
+        integrity: f32,
+        /// Whether what lived in it comes too (mobs, item frames, armor stands).
+        entities: bool,
+    }
+
     /// An advancement the server knows (`advancements`).
     record advancement {
         id: string,
@@ -2658,7 +2712,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, known-player, away-player, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, border, light-level, place-kind, advancement, advancement-progress};
+    use types.{trade-offer, template-turn, template-mirror, template-placing, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, known-player, away-player, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, border, light-level, place-kind, advancement, advancement-progress};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -2774,6 +2828,23 @@ interface server {
     menu-items: func(player: s32) -> list<menu-item>;
     /// Close the menu this plugin is showing the player.
     close-menu: func(player: s32);
+    /// Open a trade screen, as a villager's, with offers of the plugin's own (at most 128).
+    /// The game does the trading: it takes the payment and hands over the item, and an offer that
+    /// was taken `max-uses` times is crossed out. The plugin hears of each (`on-offer-taken`) with
+    /// the number this returns, and `on-menu-close` when the screen is gone (with no items; a
+    /// payment that is left lying goes back to the player). It counts as an item menu:
+    /// `close-menu` closes it, and one screen is open at a time.
+    open-trades: func(player: s32, title: string, offers: list<trade-offer>) -> result<u32, string>;
+    /// Change the offers of the trade screen this plugin has open for a player. Fails when there
+    /// is none.
+    set-trades: func(player: s32, offers: list<trade-offer>) -> result<_, string>;
+    /// What a villager or a wandering trader sells. One who has not traded yet makes up their
+    /// mind now. Fails for anything else.
+    villager-trades: func(entity: s32) -> result<list<trade-offer>, string>;
+    /// Give a villager or a wandering trader other things to sell (at most 128). They are kept
+    /// with them, until a villager takes up another profession; one who goes up a level still
+    /// learns the offers of that level. A trade screen that is open on them shows the new ones.
+    set-villager-trades: func(entity: s32, offers: list<trade-offer>) -> result<_, string>;
 
     // ----- stashes -----
 
@@ -3446,6 +3517,34 @@ interface server {
     /// background while the game goes on: the answer comes to `on-place-found` with the number
     /// this returns. Up to 4 at a time.
     find-place: func(near: block-pos, kind: place-kind, what: string) -> result<u32, string>;
+    /// The templates the server has: the game's (`minecraft:village/plains/houses/plains_small_house_1`),
+    /// the data packs' and plugins' (`structure/<name>.nbt` among a plugin's `world-files`), and those
+    /// saved in this world by structure blocks and plugins.
+    templates: func() -> list<string>;
+    /// How large a template is, in blocks along x, y and z before it is turned.
+    template-size: func(id: string) -> result<vec3, string>;
+    /// The blocks of a template as `place-template` would place them, by their way from the block
+    /// it is placed at (`dimension` says nothing): for a preview with `show-blocks`. Air is among
+    /// them if it is part of the template.
+    template-blocks: func(id: string, turn: template-turn, mirror: template-mirror) -> result<list<tuple<block-pos, string>>, string>;
+    /// Place a template. `at` is where its corner with the smallest x, y and z goes; a turned one
+    /// lies round that corner, as with `/place template`. The chunks must be loaded.
+    place-template: func(id: string, at: block-pos, how: template-placing) -> result<_, string>;
+    /// Keep the blocks of a box (at most 48 a side) as a template named `<plugin>:<name>`, with
+    /// what lives in it if `entities` is true. It stays with the world, and structure blocks and
+    /// `/place template` know it too.
+    save-template: func(name: string, %from: block-pos, to: block-pos, entities: bool) -> result<_, string>;
+    /// Throw away a template this plugin saved. False: there was none.
+    remove-template: func(name: string) -> result<bool, string>;
+    /// Let something of the land grow or lie at a block, as `/place feature` does:
+    /// `minecraft:cherry`, `minecraft:pile_melon`. Fails where it cannot stand.
+    place-feature: func(id: string, at: block-pos) -> result<_, string>;
+    /// Build a whole structure in the chunk of a block, as `/place structure` does:
+    /// `minecraft:igloo`. How high it stands is its own matter. The chunks it covers must be
+    /// loaded.
+    place-structure: func(id: string, at: block-pos) -> result<_, string>;
+    /// Use bone meal on a block, as a player or a dispenser would. False: nothing came of it.
+    bone-meal: func(at: block-pos) -> bool;
     /// Whether the chunk holding a position is loaded.
     is-loaded: func(pos: block-pos) -> bool;
     /// Ask for a chunk to be read, or generated if it never was, without anyone going
@@ -4039,6 +4138,10 @@ interface events {
     /// (then this comes before `on-quit`). `items` is what its open slots held; whose they
     /// are now, the menu's `keeping` says.
     on-menu-close: func(player: player, menu: u32, items: list<menu-item>) -> outcome;
+    /// A player took an offer of the trade screen this plugin opened with `open-trades`: `menu` is
+    /// the number that call returned, `offer` its place in the list (from 0). They have paid and
+    /// have what they bought by then. Told once for each time.
+    on-offer-taken: func(player: player, menu: u32, offer: u32) -> outcome;
 
     // ----- plugins -----
 

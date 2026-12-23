@@ -700,6 +700,10 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Fighting, for plugins: every blow as an event with whom it struck and how far the weapon had
   recharged, weapons that are larger in the hand, and animations for players' bodies (Bedrock, and
   Java with the companion mod; other Java players see the nearest movement of the game's).
+- [x] Trade screens with a plugin's own offers, and what villagers and wandering traders sell, for
+  plugins. Tested with scripted clients of both editions.
+- [x] Templates, trees and whole structures put down by plugins: saved, shown to one player,
+  turned, mirrored, in ruins. Tested with scripted clients.
 - [ ] Plugin plants of two blocks, and ones that grow into trees
 - [ ] SDKs and tested examples for languages other than Rust
 

@@ -2645,6 +2645,48 @@ async function duel(c, run, eye, me) {
   await run('/clear')
 }
 
+// A plugin's trade screen (API 0.66), with the market plugin: Bedrock's opens on a villager, here one
+// that nobody sees.
+async function market(c, run, eye, me) {
+  const texts = () => (c.got.text || []).map(t => (t.message || '').replace(/§./g, ''))
+  await run('/gamemode survival'); await run('/clear')
+  for (const n of ['inventory_slot', 'inventory_content', 'add_entity', 'set_entity_link', 'update_trade', 'remove_entity']) c.got[n] = []
+  await run('/item replace entity BedPlug hotbar.0 with minecraft:emerald 3', 600)
+  const emeralds = (c.got.inventory_slot || []).filter(p => p.slot === 0 && p.item && p.item.network_id !== 0).pop()
+  await run('/market', 700)
+  const trade = (c.got.update_trade || [])[0], clerk = (c.got.add_entity || []).find(p => /villager/.test(p.entity_type))
+  const link = (c.got.set_entity_link || []).map(p => p.link).pop()
+  const offers = trade ? trade.offers.value.Recipes.value.value : []
+  // (The library reads the villager's id without its sign, which doubles it.)
+  const scale = clerk && (clerk.metadata.find(m => m.key === 'scale') || {}).value
+  check('a plugin\'s trade screen opens on a villager that nobody sees', trade && clerk && trade.display_name === 'The Market' && offers.length === 3
+    && BigInt(trade.villager_unique_id) / 2n === BigInt(clerk.unique_id) && scale === 0 && link && BigInt(link.ridden_entity_id) === me && BigInt(link.rider_entity_id) === BigInt(clerk.unique_id),
+  short([trade && [trade.display_name, trade.villager_unique_id, offers.length], clerk && [clerk.unique_id, scale], link]))
+  let nextReq = -1301
+  const slot = (container_id, s, stack_id) => ({ slot_type: { container_id }, slot: s, stack_id })
+  const request = async actions => {
+    const id = nextReq; nextReq -= 2
+    c.got.item_stack_response = []
+    c.queue('item_stack_request', { requests: [{ request_id: id, actions, custom_names: [], cause: 'chat_public' }] })
+    await sleep(500)
+    return (c.got.item_stack_response || []).flatMap(p => p.responses).find(x => x.request_id === id)
+  }
+  const put = await request([{ type_id: 'place', legacy_type_id: 1, count: 3, source: slot('hotbar', 0, emeralds ? emeralds.item.stack_id : 0), destination: slot('trade2_ingredient1', 4, 0) }])
+  const g = put && put.containers && put.containers.find(k => k.slot_type.container_id === 'trade2_ingredient1')
+  const netId = offers.length ? offers[0].netId.value : 0
+  const done = await request([{ type_id: 'craft_recipe', legacy_type_id: 10, recipe_network_id: netId, times_crafted: 2 },
+    { type_id: 'consume', legacy_type_id: 5, count: 2, source: slot('trade2_ingredient1', 4, g ? g.slots[0].item_stack_id : 0) },
+    { type_id: 'take', legacy_type_id: 0, count: 8, source: slot('creative_output', 50, 0), destination: slot('hotbar', 3, 0) }])
+  c.queue('container_close', { window_id: trade ? trade.window_id : 0, window_type: 'none', server: false }); await sleep(500)
+  const inv = (await run('/data get entity @s Inventory', 600)).join(' ')
+  check('emeralds become the market\'s coins', done && done.status === 'ok' && /market:coin/.test(inv) && /count: 8/.test(inv) && /emerald/.test(inv), short([put && put.status, done && done.status, inv]))
+  check('and the villager goes with the screen', clerk && (c.got.remove_entity || []).some(p => BigInt(p.entity_id_self) === BigInt(clerk.unique_id)), short(c.got.remove_entity))
+  c.got.text = []
+  const r = [...(await run('/market restock')), ...texts()]
+  check('/market restock', r.some(t => t.includes('New swords are here')), short(r))
+  await run('/clear')
+}
+
 // What only one player sees (API 0.61), with the hunt plugin: gold that is not there, and words.
 async function hunt(c, run, eye, me) {
   const fx = Math.floor(eye.x), fy = Math.round(eye.y - 1.62), fz = Math.floor(eye.z)
@@ -2919,6 +2961,7 @@ async function main() {
   if (has('hunt')) await hunt(c, run, eye, BigInt(start.runtime_entity_id))
   if (has('scout')) await scout(c, run, eye)
   if (has('duel')) await duel(c, run, eye, BigInt(start.runtime_entity_id))
+  if (has('market')) await market(c, run, eye, BigInt(start.runtime_entity_id))
   if (has('arena')) await worlds(c, run)
   if (has('bakery')) await care(c, run, cmds)
 

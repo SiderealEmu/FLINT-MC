@@ -26,7 +26,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.65.0";
+pub const API_VERSION: &str = "0.66.0";
 
 /// The plugin API itself.
 pub const API: &str = include_str!("../../plugin-sdk/wit/flint.wit");
@@ -93,7 +93,8 @@ pub struct State {
     shelf: Weak<Shelf>,
     /// How many plugins wait for the answer of this one, each for the next.
     depth: u32,
-    /// Time it waited for others' answers in this call: not its own.
+    /// Time it waited in this call for others' answers, or for the server to build something: not
+    /// its own.
     waited: Duration,
 }
 
@@ -1108,6 +1109,14 @@ impl Runtime {
         }
     }
 
+    /// A player took an offer of a plugin's trade screen.
+    pub fn on_offer_taken(&mut self, host: &mut (dyn Host + 'static), plugin: &str, player: &Player, menu: u32, offer: u32) {
+        let deadline = self.plugins.deadline;
+        if let Some(mut p) = self.running(plugin) {
+            call(&mut p, host, deadline, None, |b, s| b.flint_plugin_events().call_on_offer_taken(s, player, menu, offer));
+        }
+    }
+
     /// An item menu went from a player's screen, with these items in its open slots. False when
     /// the plugin is not there to hear it.
     pub fn on_menu_close(&mut self, host: &mut (dyn Host + 'static), plugin: &str, player: &Player, menu: u32, items: &[MenuItem]) -> bool {
@@ -1841,6 +1850,14 @@ fn instantiate(engine: &Engine, pre: &bindings::PluginPre<State>, info: &PluginI
 impl State {
     fn host(&mut self) -> &mut dyn Host {
         self.host.get()
+    }
+
+    /// Have the server build something, which may take it longer than a plugin has.
+    fn build<R>(&mut self, work: impl FnOnce(&mut dyn Host) -> R) -> R {
+        let began = Instant::now();
+        let r = work(self.host());
+        self.waited += began.elapsed();
+        r
     }
 
     /// A permission this plugin may declare: well formed, and under its own id.
@@ -2771,6 +2788,44 @@ impl server::Host for State {
         self.host().light(pos)
     }
 
+    fn templates(&mut self) -> Vec<String> {
+        self.host().templates()
+    }
+
+    fn template_size(&mut self, id: String) -> Result<Vec3, String> {
+        self.host().template_size(&id)
+    }
+
+    fn template_blocks(&mut self, id: String, turn: TemplateTurn, mirror: TemplateMirror) -> Result<Vec<(BlockPos, String)>, String> {
+        self.host().template_blocks(&id, turn, mirror)
+    }
+
+    fn place_template(&mut self, id: String, at: BlockPos, how: TemplatePlacing) -> Result<(), String> {
+        self.build(|h| h.place_template(&id, at, how))
+    }
+
+    fn save_template(&mut self, name: String, from: BlockPos, to: BlockPos, entities: bool) -> Result<(), String> {
+        let plugin = self.id.clone();
+        self.build(|h| h.save_template(&plugin, &name, from, to, entities))
+    }
+
+    fn remove_template(&mut self, name: String) -> Result<bool, String> {
+        let plugin = self.id.clone();
+        self.host().remove_template(&plugin, &name)
+    }
+
+    fn place_feature(&mut self, id: String, at: BlockPos) -> Result<(), String> {
+        self.build(|h| h.place_feature(&id, at))
+    }
+
+    fn place_structure(&mut self, id: String, at: BlockPos) -> Result<(), String> {
+        self.build(|h| h.place_structure(&id, at))
+    }
+
+    fn bone_meal(&mut self, at: BlockPos) -> bool {
+        self.host().bone_meal(at)
+    }
+
     fn find_place(&mut self, near: BlockPos, kind: PlaceKind, what: String) -> Result<u32, String> {
         if self.finding >= FINDS_MAX {
             return Err(format!("{FINDS_MAX} places are looked for already: wait for an answer"));
@@ -3059,6 +3114,24 @@ impl server::Host for State {
     fn show_menu(&mut self, player: i32, menu: ItemMenu) -> Result<u32, String> {
         let plugin = self.id.clone();
         self.host().show_menu(&plugin, player, menu)
+    }
+
+    fn open_trades(&mut self, player: i32, title: String, offers: Vec<TradeOffer>) -> Result<u32, String> {
+        let plugin = self.id.clone();
+        self.host().open_trades(&plugin, player, &title, &offers)
+    }
+
+    fn set_trades(&mut self, player: i32, offers: Vec<TradeOffer>) -> Result<(), String> {
+        let plugin = self.id.clone();
+        self.host().set_trades(&plugin, player, &offers)
+    }
+
+    fn villager_trades(&mut self, entity: i32) -> Result<Vec<TradeOffer>, String> {
+        self.host().villager_trades(entity)
+    }
+
+    fn set_villager_trades(&mut self, entity: i32, offers: Vec<TradeOffer>) -> Result<(), String> {
+        self.host().set_villager_trades(entity, &offers)
     }
 
     fn set_menu_item(&mut self, player: i32, slot: u32, item: Option<ItemStack>) {

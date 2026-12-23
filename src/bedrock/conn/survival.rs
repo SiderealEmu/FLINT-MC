@@ -1101,6 +1101,7 @@ impl Conn {
         self.screen = None;
         self.bundle_screen_gone();
         self.fake_chest_restore();
+        self.shopkeeper_gone();
         self.game.send(ToGame::CloseScreen { id: self.id });
         self.send(CONTAINER_CLOSE, |b| {
             b.u8(window);
@@ -1127,6 +1128,7 @@ impl Conn {
             return self.fake_chest_open(window, kind, title);
         }
         self.fake_chest_restore();
+        self.shopkeeper_gone();
         if kind == MenuKind::Merchant {
             // The trading screen opens with its offers (`merchant_offers_event`).
             return;
@@ -1317,6 +1319,7 @@ impl Conn {
             b.bool(true); // server initiated
         });
         self.fake_chest_restore();
+        self.shopkeeper_gone();
     }
 
     pub(super) fn respawn_packet(&mut self, r: &mut Reader) -> DResult<()> {

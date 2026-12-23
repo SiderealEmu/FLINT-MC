@@ -49,11 +49,11 @@ impl Sim {
     }
 
     /// Vanilla `checkLoaded`: every chunk from min to max is loaded.
-    fn check_loaded(&self, min: (i32, i32), max: (i32, i32)) -> CResult<()> {
+    fn check_loaded(&self, min: (i32, i32), max: (i32, i32)) -> Result<(), &'static str> {
         for cz in min.1..=max.1 {
             for cx in min.0..=max.0 {
                 if !self.chunk_there(ChunkPos { x: cx, z: cz }) {
-                    return Err(CmdError::key("argument.pos.unloaded"));
+                    return Err("argument.pos.unloaded");
                 }
             }
         }
@@ -74,13 +74,7 @@ impl Sim {
             _ => return Err(CmdError::key("commands.place.feature.failed")),
         };
         let pos = self.place_pos(a, "pos", src)?;
-        let (cx, cz) = (pos[0] >> 4, pos[2] >> 4);
-        self.check_loaded((cx - 1, cz - 1), (cx + 1, cz + 1))?;
-        let mut random = Random::legacy(fastrand::i64(..));
-        let placed = self.with_gen_region(cx, cz, false, |l| feature.place(feature::Features::get(), l, &mut random, P::new(pos[0], pos[1], pos[2])));
-        if placed != Some(true) {
-            return Err(CmdError::key("commands.place.feature.failed"));
-        }
+        self.grow_feature(&*feature, pos).map_err(CmdError::key)?;
         let (x, y, z) = (Text::plain(pos[0].to_string()), Text::plain(pos[1].to_string()), Text::plain(pos[2].to_string()));
         let msg = match name {
             Some(n) => Text::tr("commands.place.feature.success", vec![t(&n), x, y, z]),
@@ -90,6 +84,15 @@ impl Sim {
         Ok(1)
     }
 
+    /// A feature into the world at `pos`, or the message that says why not.
+    pub(in crate::game::sim) fn grow_feature(&mut self, feature: &feature::Feature, pos: [i32; 3]) -> Result<(), &'static str> {
+        let (cx, cz) = (pos[0] >> 4, pos[2] >> 4);
+        self.check_loaded((cx - 1, cz - 1), (cx + 1, cz + 1))?;
+        let mut random = Random::legacy(fastrand::i64(..));
+        let placed = self.with_gen_region(cx, cz, false, |l| feature.place(feature::Features::get(), l, &mut random, P::new(pos[0], pos[1], pos[2])));
+        if placed == Some(true) { Ok(()) } else { Err("commands.place.feature.failed") }
+    }
+
     fn place_structure(&mut self, a: &Args, src: &Source) -> CResult<i32> {
         let id = a.str("structure").unwrap_or("");
         let reg = structure::registry();
@@ -97,12 +100,20 @@ impl Sim {
             return Err(CmdError::tr("argument.resource.not_found", vec![t(&full(id)), t("minecraft:worldgen/structure")]));
         };
         let pos = self.place_pos(a, "pos", src)?;
+        self.build_structure(d, pos).map_err(CmdError::key)?;
+        let (x, y, z) = (Text::plain(pos[0].to_string()), Text::plain(pos[1].to_string()), Text::plain(pos[2].to_string()));
+        self.ok(src, Text::tr("commands.place.structure.success", vec![t(&full(id)), x, y, z]), true);
+        Ok(1)
+    }
+
+    /// Structure `d` of the registry into the world, from the chunk of `pos`, or the message that
+    /// says why not.
+    pub(in crate::game::sim) fn build_structure(&mut self, d: usize, pos: [i32; 3]) -> Result<(), &'static str> {
+        const FAILED: &str = "commands.place.structure.failed";
         let world = self.world.clone();
-        let Some(g) = world.structure_generator() else { return Err(CmdError::key("commands.place.structure.failed")) };
+        let Some(g) = world.structure_generator() else { return Err(FAILED) };
         // Vanilla `Structure.generate` with a biome check that always passes.
-        let Some(mut start) = structure::generate_anywhere(g, d, pos[0] >> 4, pos[2] >> 4) else {
-            return Err(CmdError::key("commands.place.structure.failed"));
-        };
+        let Some(mut start) = structure::generate_anywhere(g, d, pos[0] >> 4, pos[2] >> 4) else { return Err(FAILED) };
         let bb = start.bounding_box();
         let (min, max) = ((bb.min_x >> 4, bb.min_z >> 4), (bb.max_x >> 4, bb.max_z >> 4));
         self.check_loaded(min, max)?;
@@ -113,9 +124,7 @@ impl Sim {
                 self.with_gen_region(cx, cz, false, |l| start.place_in_chunk(l, g, &mut random, &cbb));
             }
         }
-        let (x, y, z) = (Text::plain(pos[0].to_string()), Text::plain(pos[1].to_string()), Text::plain(pos[2].to_string()));
-        self.ok(src, Text::tr("commands.place.structure.success", vec![t(&full(id)), x, y, z]), true);
-        Ok(1)
+        Ok(())
     }
 
     fn place_template(&mut self, a: &Args, src: &Source) -> CResult<i32> {
@@ -126,7 +135,7 @@ impl Sim {
         };
         let pos = self.place_pos(a, "pos", src)?;
         let size = tpl.size;
-        self.check_loaded((pos[0] >> 4, pos[2] >> 4), ((pos[0] + size.x) >> 4, (pos[2] + size.z) >> 4))?;
+        self.check_loaded((pos[0] >> 4, pos[2] >> 4), ((pos[0] + size.x) >> 4, (pos[2] + size.z) >> 4)).map_err(CmdError::key)?;
         let word = |name: &str| match a.get(name) {
             Some(Arg::Enum(v)) => *v,
             _ => "none",
@@ -147,7 +156,7 @@ impl Sim {
         let seed = a.int("seed").unwrap_or(0) as i64;
         let settings = template::Settings { mirror, rotation, known_shape: strict, ..Default::default() };
         let bb = tpl.bounding_box_for(&settings, P::new(pos[0], pos[1], pos[2]));
-        self.check_loaded((bb.min_x >> 4, bb.min_z >> 4), (bb.max_x >> 4, bb.max_z >> 4))?;
+        self.check_loaded((bb.min_x >> 4, bb.min_z >> 4), (bb.max_x >> 4, bb.max_z >> 4)).map_err(CmdError::key)?;
         if !self.place_template_at(&tpl, pos, mirror, rotation, integrity, seed, strict, false) {
             return Err(CmdError::key("commands.place.template.failed"));
         }
@@ -159,7 +168,7 @@ impl Sim {
     /// `StructureBlockEntity.placeStructure` (also `/place template`): a template into the
     /// world at `pos`. False when nothing could be placed (no blocks, chunks not loaded).
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn place_template_at(&mut self, tpl: &template::Template, pos: [i32; 3], mirror: Mirror, rotation: Rotation, integrity: f32, seed: i64, strict: bool, ignore_entities: bool) -> bool {
+    pub(in crate::game::sim) fn place_template_at(&mut self, tpl: &template::Template, pos: [i32; 3], mirror: Mirror, rotation: Rotation, integrity: f32, seed: i64, strict: bool, ignore_entities: bool) -> bool {
         // `StructureBlockEntity.createRandom`: seed 0 means a random one.
         let seed = if seed == 0 { fastrand::i64(..) } else { seed };
         let mut settings = template::Settings { mirror, rotation, known_shape: strict, ignore_entities, ..Default::default() };
@@ -188,7 +197,7 @@ impl Sim {
         let max_depth = a.int("max_depth").unwrap_or(0);
         let pos = self.place_pos(a, "position", src)?;
         let (cx, cz) = (pos[0] >> 4, pos[2] >> 4);
-        self.check_loaded((cx, cz), (cx, cz))?;
+        self.check_loaded((cx, cz), (cx, cz)).map_err(CmdError::key)?;
         if !self.jigsaw_generate_at(&full(pool), &target, max_depth, pos, false) {
             return Err(CmdError::key("commands.place.jigsaw.failed"));
         }
