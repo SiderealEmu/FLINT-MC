@@ -11,6 +11,7 @@ use crate::plugin::{self as pl, words};
 use crate::world::copy;
 use crate::world::dim::Dim;
 use crate::world::made::Made;
+use crate::world::worldgen::own as lands;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -45,7 +46,7 @@ fn namespaced(id: &str) -> String {
 
 impl Sim {
     /// What a world is to be made of.
-    fn plan_world(&self, w: &pl::NewWorld) -> Result<Made, String> {
+    fn plan_world(&self, plugin: &str, w: &pl::NewWorld) -> Result<Made, String> {
         let kind = w.dimension_type.as_deref().map(namespaced);
         let biome = w.biome.as_deref();
         let of = |generator: Value| json!({"type": kind.as_deref().unwrap_or("minecraft:overworld"), "generator": generator});
@@ -82,6 +83,12 @@ impl Sim {
                 let d = there(*d)?;
                 return self.worlds.made_of(d).ok_or_else(|| format!("nothing says what {} is made of", d.key()));
             }
+            pl::WorldGround::Own(_) if biome.is_some() => return Err("a land of one's own says itself which biomes there are".into()),
+            pl::WorldGround::Own(_) if w.structures => return Err("there are no structures in a land of one's own".into()),
+            pl::WorldGround::Own(l) => {
+                let biomes: Vec<String> = l.biomes.iter().map(|b| namespaced(b)).collect();
+                (of(lands::Plan::to_json(plugin, &l.land, &biomes, l.features)), own)
+            }
             pl::WorldGround::Generator(_) if biome.is_some() => return Err("a generator says itself which biomes there are".into()),
             pl::WorldGround::Generator(text) => (of(serde_json::from_str(text).map_err(|e| format!("the generator is no JSON: {e}"))?), own),
         };
@@ -98,7 +105,7 @@ impl Sim {
             }
             return Ok(d);
         }
-        let made = self.plan_world(w)?;
+        let made = self.plan_world(plugin, w)?;
         let d = if let pl::WorldGround::Copy(from) = &w.ground {
             let from = there(*from)?;
             let d = self.copy_world(&key, made, from)?;

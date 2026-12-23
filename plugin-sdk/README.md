@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.80.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.81.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [JavaScript and TypeScript](js/README.md), and example
 plugins.
 
@@ -2950,8 +2950,8 @@ player.teleport(plots.at(0.5, -59.0, 0.5));
   notes about it. What it was made of the first time stays.
 - **What is in it:** `empty`; `flat` with layers from the lowest block up; `like` another
   dimension (its terrain, by another `seed`; with a `biome`, that one everywhere); `copy`
-  of another ([below](#a-world-as-a-copy)); or
-  `generator`, the JSON a data pack would write into `dimension/<id>.json`, which can name
+  of another ([below](#a-world-as-a-copy)); `own`, land the plugin makes itself
+  ([below](#land-you-make-yourself)); or `generator`, the JSON a data pack would write into `dimension/<id>.json`, which can name
   noise settings and biomes the plugin brings as [files](#world-generation-and-other-data-pack-files).
   Villages and the like are built only with `structures()`.
 - **`dimension_type`** decides about the sky, the height, beds and water: the overworld's,
@@ -2992,6 +2992,66 @@ dimension can be copied, the overworld too, up to a gigabyte of saved land.
   `set_data` is copied. Players, raids and the dragon fight stay where they are.
 - If it cannot be copied after all (the disk is full), the server's log says why, and the
   world is removed again.
+
+#### Land you make yourself
+
+A maze without an end, islands in the sky, a city by your own rules: with `NewWorld::own` the
+game asks the plugin for each chunk as somebody comes near it, and saves it like any other.
+
+```rust
+let hills = NewWorld::own("hills", "gentle").biomes(&["meadow", "cherry_grove"]).features().open()?;
+
+fn make_chunk(chunk: &mut LandChunk) -> Result<(), String> {
+    let hills = Noise::new(chunk.seed(), 4);
+    let stone = chunk.kind("stone");
+    for (x, z) in chunk.columns() {
+        let top = 70 + (hills.at(x as f64 / 200.0, z as f64 / 200.0) * 40.0) as i32;
+        chunk.fill(x, z, ..=top, stone);
+        chunk.biome(x, z, (top > 80) as usize);         // the second biome of the list, up there
+    }
+    chunk.dress();                                      // grass, earth, deepslate and bedrock
+    Ok(())
+}
+```
+
+- **`make_chunk` belongs to no running plugin**: there is no `self`. Several copies of the plugin
+  make chunks on several cores at once, in any order, while the game goes on. The game is not
+  there: no players, no other blocks, nothing to change. So everything has to come from what
+  `chunk` says (its place, the `seed` and the `land` you gave with the world, a name or a
+  few settings as text), and a chunk has to be the same whenever it is made. What takes long to
+  work out can be kept in a `thread_local!`, since a copy is asked for one chunk after another,
+  and the plugin's own folder can be read.
+- **Blocks** go by their place in the world: `set`, `fill` for a column, `fill_box`. What lies
+  outside the chunk is left out, so a house at the edge is simply built by every chunk that it
+  stands in. A block is written as for `set_block`, one of the plugin's own too, and with what is
+  in it: `chest{LootTable:"minecraft:chests/simple_dungeon"}`. `kind` looks a block up once, for
+  those that are put down thousands of times.
+- **`Noise`** gives smooth numbers for hills and caves, **`chunk.dice(salt)`** and `Dice::at`
+  dice that always fall the same way in the same place: is there a tower in this square, how
+  high is it, and the chunk beside it comes to the same answer.
+- **`dress`** has the game put on the `stone` what belongs to the biome, down to snow, sand and
+  bedrock; other blocks stay as they are. **`features()`** has it grow the biomes' trees and
+  flowers and put their ores and other [additions](#ores-and-plants-in-the-land) into the
+  land. There are no caves and no structures but those you build. Mobs come as in the biomes named.
+- **It should take a few milliseconds** a chunk: a player who flies sees a hundred new ones in a
+  few seconds. After ten seconds it is stopped. A chunk that failed (an `Err`, a block nobody knows,
+  a crash) is empty and is not saved, so it is made after all when somebody comes by again after
+  a minute or so; the log says what was wrong. After 16 failures in a row the plugin is not asked again until
+  `/plugins reload`.
+- **Without the plugin** the world stays, with all that was made of it, and new chunks are empty
+  until the plugin is back. Change what `make_chunk` does, and what is made from then on is
+  different while the rest stays: give the new land another name if they would not fit together.
+- **The server's own worlds** can have such land from the first day: a data pack's, or the
+  plugin's own, `minecraft/dimension/overworld.json` says so.
+
+```json
+{
+  "type": "minecraft:overworld",
+  "generator": {"type": "flint:plugin", "plugin": "hills", "land": "gentle", "biomes": ["meadow", "cherry_grove"], "features": true}
+}
+```
+
+The example [`realms`](examples/realms/src/lib.rs) makes a maze and islands in the sky.
 
 #### Chunks that stay loaded
 
@@ -3976,6 +4036,8 @@ The [`examples/`](examples) folder shows all of this.
 - [`almanac`](examples/almanac/src/lib.rs) knows where things come from: `/from` tells what makes,
   drops and sells an item, `/loot-in` what is in a loot table, and `/mix` what the things in your
   hotbar would make.
+- [`realms`](examples/realms/src/lib.rs) makes worlds chunk by chunk: a maze of hedges without an end, and
+  islands in the sky that the game puts grass, trees and ores on.
 - [`survey`](examples/survey/src/lib.rs) counts what the ground around you is made of, thousands of
   chunks if you like, on other cores while the game goes on.
 - [`bridge`](examples/bridge/src/lib.rs) links the chat with another service through a web

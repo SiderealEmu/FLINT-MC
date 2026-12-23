@@ -15,6 +15,7 @@
 //! - `/work <job>`: has a job done: `sum` counts to 100, `spin` never ends, `hog` and `crash` do
 //!   what the commands do, `reach` tries what only the plugin itself can do.
 //! - `/quit <number>`: cancels a job.
+//! - `/ruin <land>`: makes a world of land that `make_chunk` gets wrong in one way or another.
 //!
 //! Asked `back` by another plugin, it asks that one something in turn; asked `slow <ms>`, it takes
 //! that long for its answer, `spin` never ends, and `crash` panics.
@@ -26,7 +27,7 @@ struct Misbehave;
 
 impl Plugin for Misbehave {
     fn enable() -> Result<Self, String> {
-        for name in ["spin", "hog", "crash", "nap", "escape", "files", "badcmd", "order", "orders", "work", "quit"] {
+        for name in ["spin", "hog", "crash", "nap", "escape", "files", "badcmd", "order", "orders", "work", "quit", "ruin"] {
             Command::new(name).register()?;
         }
         Ok(Misbehave)
@@ -87,9 +88,33 @@ impl Plugin for Misbehave {
             }
             "work" => server::reply(&format!("{:?}", server::start_job(args.first().map_or("", String::as_str), &[100]))),
             "quit" => server::reply(&format!("{}", args.first().is_some_and(|n| server::cancel_job(n.parse().unwrap_or(0))))),
+            "ruin" => server::reply(&format!("{:?}", NewWorld::own("ruin", args.first().map_or("", String::as_str)).open())),
             _ => return Outcome::Cancel,
         }
         Outcome::Allow
+    }
+
+    fn make_chunk(chunk: &mut LandChunk) -> Result<(), String> {
+        // (Each copy of the plugin counts for itself.)
+        static MADE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let nth = MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let block = if chunk.land() == "blocks" { "mud_brick" } else { "stone" };
+        chunk.set(chunk.x() * 16, chunk.min_y(), chunk.z() * 16, block);
+        match chunk.land() {
+            "spin" => loop {
+                std::hint::black_box(nth);
+            },
+            "crash" => panic!("on purpose"),
+            "biomes" => chunk.biome(chunk.x() * 16, chunk.z() * 16, 7),
+            "reach" => {
+                let tried = [server::start_job("sum", &[1]).map(|_| ()), server::storage_set("a", "b"), Command::new("again").register()];
+                chunk.set(chunk.x() * 16, chunk.min_y(), chunk.z() * 16, if tried.iter().any(Result::is_ok) { "gold_block" } else { "stone" });
+            }
+            // The first chunk of every copy goes well.
+            "tired" if nth > 0 => return Err("no more".into()),
+            _ => {}
+        }
+        Ok(())
     }
 
     fn run_job(name: String, input: Vec<u8>) -> Result<Vec<u8>, String> {

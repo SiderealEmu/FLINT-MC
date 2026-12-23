@@ -21,6 +21,7 @@ use crate::plugin::HealCause;
 use crate::text::Text;
 use crate::world::{ChunkPos, Near, World};
 use containers::Containers;
+use rustc_hash::FxHashSet;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Duration;
 
@@ -48,6 +49,7 @@ mod bookshelf;
 mod cake;
 mod composter;
 mod containers;
+mod tickers;
 mod flower_pot;
 mod jukebox;
 mod lectern;
@@ -612,6 +614,8 @@ const NEVER_PICKED_UP: i16 = 32767;
 /// The age of an item that is only shown for a moment (`makeFakeItem`).
 const GIFT_AGE: i32 = DESPAWN_AGE - 1;
 const SAVE_INTERVAL: u64 = 6000;
+/// How often containers that change all the time are written to the world's copy.
+const STORE_ALL: u64 = 200;
 
 #[derive(Clone)]
 enum Body {
@@ -793,8 +797,8 @@ struct Sim {
     openers: HashMap<[i32; 3], u16>,
     /// Block entities working on their own this tick (furnaces, brewing stands) near players,
     /// in the order they started ticking, and the same as a set.
-    tickers: Vec<[i32; 3]>,
-    ticking: HashSet<[i32; 3]>,
+    tickers: tickers::Tickers,
+    ticking: FxHashSet<[i32; 3]>,
     /// The world's ticker list version last looked at.
     tickers_seen: u32,
     /// Containers a hopper made live, with the tick it last touched them (hopper.rs).
@@ -1011,6 +1015,7 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
             period = now;
         }
     }
+    crate::world::worldgen::own::close();
     sim.stop_plugins(&[]);
     // Like vanilla's PlayerList.removeAll on shutdown: everyone is told, players take their
     // pearls in the air with them, riders their mounts.
@@ -1061,7 +1066,7 @@ impl Sim {
             }
             settings.gamemode = 3;
         }
-        let mut sim = Sim { rules, sequences, block_answered: None, doer: None, tongues: Default::default(), click: Default::default(), time, world, s: settings, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, arrivals: 0, tick: 0, turns_due: false, online, any_moved: false, near: Near::keeping(), containers: Default::default(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: Default::default(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), aways: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), held: Default::default(), debug: Default::default(), parking: false, land: Default::default() };
+        let mut sim = Sim { rules, sequences, block_answered: None, doer: None, tongues: Default::default(), click: Default::default(), time, world, s: settings, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, arrivals: 0, tick: 0, turns_due: false, online, any_moved: false, near: Near::keeping(), containers: Default::default(), openers: HashMap::new(), tickers: Default::default(), ticking: Default::default(), tickers_seen: u32::MAX, hopper_used: Default::default(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), aways: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), held: Default::default(), debug: Default::default(), parking: false, land: Default::default() };
         sim.entities.sections.clock = sim.mobs.list.sections.clock.clone();
         sim.next_id = sim.s.first_entity_id.max(1);
         sim.apply_rules();
@@ -1147,6 +1152,7 @@ impl Sim {
             self.handle(ToGame::Leave { id: *id });
         }
         self.parking = false;
+        crate::world::worldgen::own::close();
         self.stop_plugins(&in_use);
         self.each_level(|s| s.save_mobs(true));
         self.save_all_blocking();
@@ -1362,8 +1368,8 @@ impl Sim {
     /// Fill a container from its loot table, the first time anyone opens it. Returns the
     /// loot table it rolled.
     fn unpack_loot(&mut self, pos: [i32; 3], by: Option<i32>) -> Option<String> {
+        let table = self.containers.get(&pos)?.rest.str("LootTable")?.to_string();
         let c = self.containers.get_mut(&pos)?;
-        let table = c.rest.str("LootTable").map(str::to_string)?;
         let seed = c.rest.long("LootTableSeed").unwrap_or(0);
         c.rest.remove("LootTable");
         c.rest.remove("LootTableSeed");
@@ -1751,7 +1757,8 @@ impl Sim {
     /// live copy too.
     fn store_container(&mut self, pos: [i32; 3], release: bool) {
         let [x, y, z] = pos;
-        if let Some(c) = self.containers.get_mut(&pos) {
+        self.hopper_settles(&pos);
+        if let Some(c) = self.containers.machine(&pos) {
             let here = crate::data::block_entities::of_block(registry().block_of(self.world.get_block(x, y, z)).name);
             if c.unsaved() && here == Some(c.ty) {
                 c.saved = c.version;
@@ -2827,6 +2834,11 @@ impl Sim {
             self.save_stashes(false);
             self.stats_save_all();
         }
+        // (With nobody left the game may stand still from here on.)
+        let last = self.players.nobody() && !self.awake_while_empty();
+        if self.cmd.control.about_to_save.swap(false, std::sync::atomic::Ordering::AcqRel) || last {
+            self.each_level(|s| s.store_machines());
+        }
         self.tick_aways();
         self.players_hold_chunks();
         self.plugin_tick();
@@ -2956,10 +2968,7 @@ impl Sim {
         }
         self.send_player_moves();
         if self.tick % 20 == 0 {
-            let dirty: Vec<[i32; 3]> = self.containers.iter().filter(|(_, c)| c.version != c.saved).map(|(p, _)| *p).collect();
-            for pos in dirty {
-                self.store_container(pos, false);
-            }
+            self.store_containers(self.tick % STORE_ALL == 0);
         }
         if self.tick % SAVE_INTERVAL == 0 {
             self.save_mobs(false);
@@ -2967,11 +2976,7 @@ impl Sim {
             self.store_listeners();
             self.store_spawners();
             self.save_fight();
-            // Working furnaces' timers too, so the world's copy is never far behind.
-            let busy: Vec<[i32; 3]> = self.containers.iter().filter(|(_, c)| c.unsaved()).map(|(p, _)| *p).collect();
-            for pos in busy {
-                self.store_container(pos, false);
-            }
+            self.store_machines();
         }
         self.tell_places();
         self.scene_rests();
@@ -2991,31 +2996,36 @@ impl Sim {
         self.tickers_seen = v;
         let dist = self.s.simulation_distance + 1;
         let near = self.kept_going();
-        let mut active = HashSet::new();
-        let mut turns = HashMap::new();
-        let mut fresh = Vec::new();
+        let mut turns = Vec::new();
         for (cp, list) in self.world.tickers() {
             if (self.cmd.forced.blocks_tick((cp.x, cp.z)) || near.iter().any(|&(px, pz)| (cp.x - px).abs() <= dist && (cp.z - pz).abs() <= dist)) && self.surrounded(cp) {
-                for (turn, pos) in list {
-                    turns.insert(pos, turn);
-                    if active.insert(pos) && !self.ticking.contains(&pos) {
-                        fresh.push(pos);
-                    }
-                }
+                turns.extend(list);
             }
         }
+        // Hoppers in a row depend on who goes first: the one that was there first.
+        turns.sort_unstable();
+        let active: FxHashSet<[i32; 3]> = turns.iter().map(|t| t.1).collect();
+        let fresh: Vec<[i32; 3]> = turns.iter().map(|t| t.1).filter(|p| !self.ticking.contains(p)).collect();
         let gone: Vec<[i32; 3]> = self.tickers.iter().copied().filter(|p| !active.contains(p)).collect();
         // Game event listeners (sculk sensors, shriekers, catalysts) tick on their own list
         // (gameevent.rs): they only work when they hear something.
         let lost = self.listeners_outside(&active);
-        if gone.is_empty() && fresh.is_empty() && lost.is_empty() {
+        // (One that was broken and built again between two rounds is the last in line now.)
+        if gone.is_empty() && fresh.is_empty() && lost.is_empty() && turns.iter().map(|t| &t.1).filter(|p| self.tickers.has(p)).eq(self.tickers.iter()) {
             return;
         }
-        let fresh = self.listeners_arrived(fresh);
-        self.tickers.retain(|p| active.contains(p));
-        self.tickers.extend(fresh);
-        // Hoppers in a row depend on who goes first: the one that was there first.
-        self.tickers.sort_by_key(|p| turns.get(p));
+        let fresh: FxHashSet<[i32; 3]> = self.listeners_arrived(fresh).into_iter().collect();
+        for pos in &gone {
+            self.wake_machine(pos);
+        }
+        let list = turns.into_iter().map(|t| t.1).filter(|p| self.tickers.has(p) || fresh.contains(p)).collect();
+        self.tickers.set(list);
+        if self.tickers.watched_too_many() {
+            self.world.unwatch_blocks();
+            for pos in self.tickers.sleepers() {
+                self.wake_machine(&pos);
+            }
+        }
         self.ticking = active;
         for pos in lost {
             self.listener_left(pos);
@@ -3034,21 +3044,35 @@ impl Sim {
     fn tick_machines(&mut self) {
         self.spawners_tick_start();
         let border = self.world.border();
-        for i in 0..self.tickers.len() {
+        if self.tickers.begin(border) {
+            // (Nobody sleeps outside, where a wait does not go on.)
+            for pos in self.tickers.sleepers() {
+                self.wake_machine(&pos);
+            }
+        }
+        self.wake_sleepers();
+        self.wake_by_entities();
+        let mut from = 0;
+        loop {
+            // (What the last one did may give those after it something to do in this round.)
+            if self.containers.have_news() || self.world.watched_blocks_changed() {
+                self.wake_sleepers();
+            }
+            let next = self.tickers.next(from);
+            #[cfg(test)]
+            self.sleepers_miss_nothing(from..next.unwrap_or(self.tickers.len()));
+            let Some(i) = next else { break };
+            from = i + 1;
             let pos = self.tickers[i];
             let [x, y, z] = pos;
             // `LevelChunk.isTicking`: nothing works outside the world border.
             if !border.contains_block(pos) {
                 continue;
             }
-            match self.hopper_idles(pos) {
-                hopper::Idle::Yes => continue,
-                hopper::Idle::No => {
-                    self.tick_hopper(pos);
-                    continue;
-                }
-                hopper::Idle::NoHopper => {}
+            if self.hopper_turn(i, pos) {
+                continue;
             }
+            self.tickers.turn(i);
             if !self.containers.contains_key(&pos) {
                 let state = self.world.get_block(x, y, z);
                 if kind::of(state) == Kind::MovingPiston {
@@ -3090,7 +3114,7 @@ impl Sim {
             match m {
                 // (It was read just now, with nothing noted of it yet.)
                 super::machine::Machine::Hopper(_) => {
-                    self.tick_hopper(pos);
+                    self.hopper_turn(i, pos);
                     continue;
                 }
                 super::machine::Machine::Campfire(_) => {
@@ -3134,6 +3158,9 @@ impl Sim {
             }
             if out.changed || m.data() != before {
                 c.machine_dirty = true;
+            } else if out.lit.is_none() && out.bottles.is_none() {
+                // It does nothing with what it holds, and goes on doing so.
+                self.rests(&tickers::Rest::beside(pos));
             }
             if out.changed {
                 self.containers.touch(&pos);
@@ -3170,6 +3197,109 @@ impl Sim {
                 // Vanilla `Containers.dropItemStack` at the block's corner.
                 self.drop_at([x as f64, y as f64, z as f64], d);
             }
+        }
+        self.tickers.end();
+    }
+
+    /// The machine whose turn it is has nothing to do until something changes.
+    fn rests(&mut self, r: &tickers::Rest) {
+        self.tickers.rest(r);
+        for p in &r.seen[..r.n] {
+            self.world.watch_block(*p);
+            self.containers.watch(p);
+        }
+    }
+
+    /// A machine has a turn again, its wait counted up to here.
+    fn wake_machine(&mut self, pos: &[i32; 3]) {
+        self.hopper_settles(pos);
+        if let Some(super::machine::Machine::Hopper(h)) = self.containers.machine(pos).and_then(|c| c.machine.as_mut()) {
+            h.asleep = false;
+        }
+        self.tickers.wake(pos);
+    }
+
+    /// Those that rest beside a block or a container that has changed have a turn again.
+    fn wake_sleepers(&mut self) {
+        for p in self.containers.news() {
+            self.wake_machine(&p);
+            self.tickers.changed(&p);
+        }
+        for p in self.world.watched_changes() {
+            self.tickers.changed(&p);
+        }
+    }
+
+    /// The same for hoppers with an item on them or the chest of a vehicle beside them.
+    fn wake_by_entities(&mut self) {
+        if self.tickers.wants_items() {
+            for e in self.entities.values().filter(|e| matches!(e.body, Body::Item { .. })) {
+                hopper::bowls_under(&e.bb(), |p| self.tickers.item_over(&p));
+            }
+        }
+        if self.tickers.wants_vehicles() {
+            for &ty in mob::vehicle::with_chests() {
+                for m in self.mobs.list.of_kind(ty) {
+                    let b = m.bb();
+                    let [lo, hi] = [b.min.map(|v| v.floor() as i32), b.max.map(|v| v.floor() as i32)];
+                    for x in lo[0]..=hi[0] {
+                        for y in lo[1]..=hi[1] {
+                            for z in lo[2]..=hi[2] {
+                                self.tickers.changed(&[x, y, z]);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Those asleep would do nothing in this round if they were awake.
+    #[cfg(test)]
+    fn sleepers_miss_nothing(&mut self, places: std::ops::Range<usize>) {
+        for i in places {
+            let pos = self.tickers[i];
+            if !self.tickers.rests(&pos) || self.tickers.round() % 3 != 0 {
+                continue;
+            }
+            match self.containers.get(&pos).and_then(|c| Some((c.machine.clone()?, c.items.clone()))) {
+                Some((super::machine::Machine::Hopper(h), _)) => assert!(h.cooldown <= 0 && self.hopper_finds_nothing(pos), "the hopper at {pos:?} sleeps and has something to do"),
+                Some((mut m, mut items)) => {
+                    let was = (m.data(), items.clone());
+                    let out = m.tick(&mut items, crate::plugin::Say::Usual);
+                    assert!(!out.changed && was == (m.data(), items), "the machine at {pos:?} sleeps and has something to do");
+                }
+                None => panic!("what sleeps at {pos:?} is no machine"),
+            }
+        }
+    }
+
+    /// Write back the containers whose contents changed, those that go on changing (a chest being
+    /// filled) only now and then: the world's copy is for the disk, and what is saved is
+    /// brought up to date first (`store_machines`).
+    fn store_containers(&mut self, all: bool) {
+        let mut dirty = Vec::new();
+        for (p, c) in self.containers.each() {
+            if c.version != c.saved {
+                if all || c.looked == c.version || !hopper::unseen(c.ty) {
+                    dirty.push(*p);
+                }
+                c.looked = c.version;
+            }
+        }
+        for pos in dirty {
+            self.store_container(pos, false);
+        }
+    }
+
+    /// Bring the world's copy of all containers up to date, working machines' timers too.
+    fn store_machines(&mut self) {
+        for pos in self.tickers.sleepers() {
+            self.hopper_settles(&pos);
+        }
+        let busy: Vec<[i32; 3]> = self.containers.iter().filter(|(_, c)| c.unsaved()).map(|(p, _)| *p).collect();
+        for pos in busy {
+            self.store_container(pos, false);
         }
     }
 
@@ -5455,10 +5585,7 @@ impl Sim {
         self.store_listeners();
         self.store_spawners();
         self.save_fight();
-        let live: Vec<[i32; 3]> = self.containers.keys().copied().collect();
-        for pos in live {
-            self.store_container(pos, false);
-        }
+        self.store_machines();
     }
 
     fn save_all_blocking(&mut self) {

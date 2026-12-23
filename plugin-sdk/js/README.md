@@ -156,6 +156,37 @@ export default plugin({
 - If it fails or takes too long, `job` throws. `const work = job(...)`, then `work.stop()`, ends one; whoever waits for
   it gets `undefined`.
 
+## Land of your own
+
+`server.createWorld({ name: 'hills', ground: { own: { land: 'gentle', biomes: ['meadow', 'cherry_grove'], features: true } } })`
+makes a world whose [chunks the plugin makes itself](../README.md#land-you-make-yourself), with the function of that name
+in `land`:
+
+```js
+import { plugin, Noise } from 'flint-plugin'
+
+let hills
+export default plugin({
+  land: {
+    gentle(chunk) {
+      hills ??= new Noise(chunk.seed, 4)
+      for (const [x, z] of chunk.columns()) {
+        const top = Math.floor(70 + hills.at(x / 200, z / 200) * 40)
+        chunk.fill(x, z, -Infinity, top, 'stone')
+        chunk.biome(x, z, top > 80 ? 1 : 0)
+      }
+      chunk.dress()            // grass, earth, deepslate and bedrock
+    },
+  },
+})
+```
+
+- Copies of the plugin do this on other cores, as they do jobs: nothing the running plugin has put into its variables is
+  there, and a chunk has to be the same whenever it is made.
+- `chunk.set`, `fill`, `fillBox`, `contents`, `biome`, `biomeAt` and `dress` make it; `chunk.dice()`, `Noise` and `Dice`
+  give the same numbers for the same seed as those of the Rust SDK.
+- JavaScript takes several times as long as Rust for this (about 15 ms for a chunk of hills like these). Fill columns and boxes rather than single blocks.
+
 ## Commands
 
 Each has its name, a `run` and, if you like, `description`, `usage`, `aliases`, `opLevel`, `permission`

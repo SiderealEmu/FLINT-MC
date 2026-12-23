@@ -2957,10 +2957,11 @@ def item_uses(op):
     op.run('effect clear PlugOp minecraft:speed')
     op.use_item(0, 0); op.pump(1.9)
     left = item_at(op, 0, sweet[0])[1] if sweet[0] is not None else None
-    # (The client is told of saturation only along with something it shows, as in vanilla.)
+    # (The client is told of saturation only along with something it shows, as in vanilla. Of the
+    # 9.6 one may be spent again by now, by a player who was hungry from the digging.)
     health = [float(n) for t in op.run('data get entity PlugOp foodSaturationLevel') for n in re.findall(r'(-?[\d.]+)f', t)]
     r = list(op.run('effect clear PlugOp minecraft:speed'))
-    expect(health and health[-1] >= 9.6 and left == 3 and any('Removed' in c for c in r), f'a full player eats the candied ruby: saturation up, one fewer, speed ({health}, {left}, {r})')
+    expect(health and health[-1] >= 8.6 and left == 3 and any('Removed' in c for c in r), f'a full player eats the candied ruby: saturation up, one fewer, speed ({health}, {left}, {r})')
     op.run('gamemode creative'); op.run('clear'); op.run('effect clear PlugOp')
     op.run('setblock %d %d %d minecraft:air' % stone)
     op.send(54, struct.pack('>h', 0)); op.pump(0.2)  # the first hotbar slot in the hand again
@@ -5941,6 +5942,64 @@ def survey(op):
     expect(op.run('survey 99')[0].endswith('/survey [chunks | stop]'), f'and not more than it can ({op.chat})')
     expect(op.run('survey stop') == ['§cYou have no survey under way'], f'none is under way after that ({op.chat})')
 
+def realms(op):
+    """Worlds whose land the plugin makes itself (API 0.81): a maze without an end, and islands the game
+    puts ground, trees and ores on."""
+    def there(what): return passed(op, what)
+    def go(what, far=None):
+        """The dimension the player is sent to, and how many of the nine chunks around came."""
+        op.pk.clear(); op.run(what, 0.2)
+        for _ in range(40):
+            last = max([i for i, (p, _) in enumerate(op.pk) if p == 85], default=0)
+            have = {struct.unpack('>ii', d[:8]) for p, d in op.pk[last:] if p == 47}
+            cx, cz = int(op.pos[0] // 16), int(op.pos[2] // 16)
+            near = sum((cx + i, cz + j) in have for i in (-1, 0, 1) for j in (-1, 0, 1))
+            if near == 9: break
+            op.pump(0.25)
+        to = None
+        for d in op.got(85):
+            _, j = rvi(d, 0); n, j = rvi(d, j); to = d[j:j + n].decode()
+        return to, near
+    def throw(seed, x, z, salt):
+        """The first throw of the SDK's dice for a place: a number below 1."""
+        m = 0xffffffff
+        def mix(h):
+            h = (h ^ h >> 16) * 0x85ebca6b & m; h = (h ^ h >> 13) * 0xc2b2ae35 & m
+            return h ^ h >> 16
+        s = mix(seed ^ mix(0) ^ (x * 0x8da6b343 & m) ^ (salt * 0xd8163841 & m) ^ (z * 0xcb1ab31f & m)) + 0x6d2b79f5 & m
+        t = (s ^ s >> 15) * (s | 1) & m
+        t ^= t + ((t ^ t >> 7) * (t | 61) & m) & m
+        return (t ^ t >> 14) / 2 ** 32
+    op.run('gamemode creative'); op.run('tp PlugOp 3108.5 -60 3108.5', 1.5)
+    r = go('realm maze')
+    maze = [there('if block 0 65 0 #minecraft:leaves'), there('if block 0 68 0 #minecraft:leaves'), there('if block 2 65 2 air'), there('if block 2 60 2 bedrock'), there('if block 2 59 2 air'), there('if biome 2 65 2 flower_forest')]
+    expect(r == ('realms:maze', 9) and all(maze) and abs(op.pos[1] - 65) < 0.1, f'a player goes into a maze the plugin makes ({r}, {maze}, {op.pos})')
+    cell = next((x, z) for x in range(1, 40) for z in range(1, 40) if throw(2026, x, z, 4) < 0.05)
+    at = [c * 4 + 2 for c in cell]
+    r = go(f'tp PlugOp {at[0]}.5 70 {at[1]}.5')
+    expect(there(f'if block {at[0]} 65 {at[1]} barrel{{LootTable:"minecraft:chests/simple_dungeon"}}'), f'with a barrel where the dice say, and what is to be in it ({at})')
+    r = go('tp PlugOp -4002.5 65 4002.5')
+    expect(r[1] == 9 and there('if block -4000 65 4000 #minecraft:leaves') and there('if block -4002 65 4002 air'), f'and it is there as far as one goes ({r})')
+    r = go('realm islands')
+    land = [there('if block ~ ~-1 ~ grass_block') or there('if block ~ ~-1 ~ snow'), there('if block 0 0 0 air'), there('if block ~ ~-2 ~ dirt')]
+    expect(r == ('realms:islands', 9) and all(land), f'the game puts the ground on the stone of the islands ({r}, {land}, {op.pos})')
+    op.pk.clear(); op.run('survey 5', 0.2); wait(op, 'blocks in', 40); op.pump(0.3)
+    r = [re.sub('§.', '', l) for l in op.chat]
+    expect(any('Iron Ore' in l and 'Coal Ore' in l for l in r) and any('Most of it: Stone' in l for l in r), f'and its ores into it ({r})')
+    r = go('realm islands -77')
+    seed = list(op.run('seed'))
+    expect(r == ('realms:islands-m77', 9) and any('[-77]' in l for l in seed), f'others for another seed ({r}, {seed})')
+    # The plugins are loaded again: the land goes on where it was left.
+    op.run('plugins reload', 0.5); wait(op, 'eloaded', 20)
+    r = go('realm maze')
+    r = go('tp PlugOp 6002.5 65 -6002.5')
+    expect(r[1] == 9 and there('if block 6000 65 -6000 #minecraft:leaves'), f'the plugin, loaded again, goes on with it ({r})')
+    r = go('realm home')
+    expect(op.chat and 'nowhere' in op.chat[0], f'(it has forgotten where they came from) ({op.chat})')
+    r = go('execute in minecraft:overworld run tp PlugOp 3108.5 -60 3108.5')
+    go('realm maze'); r = go('realm home')
+    expect(r == ('minecraft:overworld', 9) and abs(op.pos[0] - 3108.5) < 0.6, f'/realm home brings them back ({r}, {op.pos})')
+
 def runes(op, user):
     """Enchantments of a plugin's own: the names a Java game is told, one put on by command, by an enchanting table and at
     an anvil, and what they do."""
@@ -6318,8 +6377,9 @@ def main():
     has_tongues = any('tongues' in x for x in r)
     has_almanac = any('almanac' in x for x in r)
     has_survey = any('survey' in x for x in r)
+    has_realms = any('realms' in x for x in r)
     has_rigging = any('rigging' in x for x in r)
-    count = has_survey + has_almanac + has_tongues + has_rigging + has_vats + has_runes + has_smithy + has_locks + has_graves + 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market + has_fortune
+    count = has_realms + has_survey + has_almanac + has_tongues + has_rigging + has_vats + has_runes + has_smithy + has_locks + has_graves + 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market + has_fortune
 
     op.run(f'tp PlugOp 20 {y + 5} 20', 0.4)
     r = op.run('spawn', 0.8)
@@ -6327,7 +6387,7 @@ def main():
 
     # Every part, or those named after the server's folder: with a server each, two halves
     # run at the same time (`gems`, and `warden permissions items menus bank staff`).
-    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'market', 'worlds', 'fortune', 'graves', 'locks', 'smithy', 'runes', 'vats', 'rigging', 'tongues', 'almanac', 'survey', 'care']
+    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'market', 'worlds', 'fortune', 'graves', 'locks', 'smithy', 'runes', 'vats', 'rigging', 'tongues', 'almanac', 'survey', 'realms', 'care']
     if has_warden and 'warden' in parts:
         warden(op, user, out, folder)
         warden_events(op, folder)
@@ -6461,6 +6521,8 @@ def main():
         almanac(op)
     if has_survey and 'survey' in parts:
         survey(op)
+    if has_realms and 'realms' in parts:
+        realms(op)
     if has_bakery and 'care' in parts:
         return care(op, user, out, folder)
     op.sock.close(); user.sock.close()

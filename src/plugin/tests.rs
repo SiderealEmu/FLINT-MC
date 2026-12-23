@@ -2393,6 +2393,76 @@ fn jobs_are_done_beside_the_game() {
 }
 
 #[test]
+fn plugins_make_land_on_other_threads() {
+    let Some(dir) = folder("land", &["misbehave", "realms", "bank"]) else { return };
+    let mut g = Mock::new();
+    let mut rt = Runtime::load(&settings(&dir)).unwrap();
+    rt.enable_all(&mut g);
+    let makes = |id: &str| rt.plugins.iter().find(|p| p.info.id == id).unwrap().land.as_ref().unwrap().0.clone();
+    let wanted = |land: &str, x: i32, z: i32| Wanted { world: "a:b".into(), land: land.into(), seed: 5, x, z, min_y: -64, height: 384, biomes: 5 };
+    assert!(!rt.has_timers());
+
+    // Several threads ask for the same chunks, each in its own order, and hear the same.
+    let realms = makes("realms");
+    let maze: Vec<Vec<Land>> = std::thread::scope(|s| {
+        let hands: Vec<_> = (0..3)
+            .map(|t| {
+                let (realms, wanted) = (&realms, &wanted);
+                s.spawn(move || {
+                    let mut got: Vec<(i32, Land)> = (0..36).map(|i| (i * 7 + t * 11) % 36).map(|i| (i, realms.make(&wanted("maze", i % 6, i / 6)).unwrap())).collect();
+                    got.sort_by_key(|(i, _)| *i);
+                    got.into_iter().map(|(_, l)| l).collect()
+                })
+            })
+            .collect();
+        hands.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    assert!(maze[0] == maze[1] && maze[1] == maze[2]);
+    assert!((1..=3).contains(&realms.idle.lock().len()));
+    // There is a way from one corner of the maze to all of it.
+    let free = |x: i32, z: i32| (0..96).contains(&x) && (0..96).contains(&z) && maze[0][(z / 16 * 6 + x / 16) as usize].blocks[(129 * 256 + z % 16 * 16 + x % 16) as usize] == 0;
+    let (mut seen, mut next) = (std::collections::BTreeSet::from([(2, 1)]), vec![(2, 1)]);
+    while let Some((x, z)) = next.pop() {
+        for to in [(x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)] {
+            if free(to.0, to.1) && seen.insert(to) {
+                next.push(to);
+            }
+        }
+    }
+    let all = (0..96 * 96).filter(|i| free(i % 96, i / 96)).count();
+    assert!(all > 5000 && all < 7500 && seen.len() == all, "{} of {all}", seen.len());
+    let barrels: usize = maze[0].iter().map(|l| l.contents.len()).sum();
+    assert!((5..60).contains(&barrels), "{barrels}");
+    let isles = realms.make(&wanted("islands", 0, 0)).unwrap();
+    assert!(isles.dressed && isles.biomes.len() == 16 && isles.blocks.len() > 100 * 256);
+    assert_eq!(realms.make(&wanted("moon", 0, 0)), Err(Trouble::Mistake("there is no land moon".into())));
+    assert_eq!(makes("bank").make(&wanted("maze", 0, 0)), Err(Trouble::Hopeless("the plugin makes no land".into())));
+
+    // What goes wrong stays with the copy it goes wrong in.
+    let bad = makes("misbehave");
+    let ask = |land: &str| bad.make(&wanted(land, 0, 0));
+    let stone = crate::data::generated::STONE;
+    assert_eq!(ask("reach").unwrap().blocks[0], stone, "nothing there is to be done but land");
+    assert_eq!(ask("blocks"), Err(Trouble::Mistake("unknown block mud_brick".into())));
+    assert_eq!(ask("tired"), Err(Trouble::Mistake("no more".into())), "it is the same copy as before");
+    let began = Instant::now();
+    assert_eq!(ask("spin"), Err(Trouble::Mistake("it ran for too long".into())));
+    assert!((900..3000).contains(&began.elapsed().as_millis()), "{:?}", began.elapsed());
+    assert!(ask("tired").is_ok(), "a new one");
+    assert!(matches!(ask("crash"), Err(Trouble::Mistake(_))));
+    assert!(ask("tired").is_ok() && rt.list().iter().all(|p| p.2));
+    // They are let go when they have had nothing to do for a while.
+    assert!(rt.has_timers());
+    for land in ["misbehave", "realms", "bank"].map(makes) {
+        for (since, ..) in land.idle.lock().iter_mut() {
+            *since -= ground::IDLE * 2;
+        }
+    }
+    rt.tick(&mut g);
+    assert!(!rt.has_timers());
+}
+
+#[test]
 fn sandbox_holds_against_a_misbehaving_plugin() {
     let Some(dir) = folder("sandbox", &["misbehave", "showcase"]) else { return };
     let mut g = Mock::new();

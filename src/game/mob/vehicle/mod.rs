@@ -116,6 +116,15 @@ pub fn anger_piglins(cx: &mut Cx, d: &Damage) {
     }
 }
 
+/// The types of vehicles that have a chest (`chest`).
+pub fn with_chests() -> &'static [u16] {
+    static OF: std::sync::OnceLock<Vec<u16>> = std::sync::OnceLock::new();
+    OF.get_or_init(|| {
+        let has = |t: &super::MobType| t.base & (super::types_gen::base::ABSTRACTCHESTBOAT | super::types_gen::base::ABSTRACTMINECARTCONTAINER) != 0;
+        super::types_gen::TYPES.iter().enumerate().filter(|(_, t)| has(t)).map(|(i, _)| i as u16).collect()
+    })
+}
+
 /// A vehicle's chest, if it has one.
 pub fn chest(m: &Mob) -> Option<&Chest> {
     match &m.kind {
