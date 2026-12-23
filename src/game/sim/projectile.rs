@@ -698,10 +698,12 @@ impl Sim {
             return;
         }
         let area = grow(&expand_towards(&m.bb(), m.vel), 1.0);
-        let left = match owner.and_then(|o| self.target_of(o.id).map(|t| t.bb).or_else(|| self.mobs.list.get(&o.id).map(|om| om.bb()))) {
-            Some(bb) => !bb.intersects(&area),
-            None => true,
-        };
+        let clear = |id: i32| self.target_of(id).map(|t| t.bb).or_else(|| self.mobs.list.get(&id).map(|o| o.bb())).is_none_or(|bb| !bb.intersects(&area));
+        // (And of what the owner rides, with all who ride along.)
+        let left = owner.is_none_or(|o| {
+            let root = self.root_vehicle(o.id);
+            clear(root) && (root == o.id && self.passengers_of(root).is_empty() || self.indirect_passengers(root).into_iter().all(clear))
+        });
         let p = pj::proj_mut(m).unwrap();
         p.left_owner = left;
         p.left_owner_checked = true;
@@ -711,7 +713,8 @@ impl Sim {
     fn can_hit(&self, m: &Mob, owner: Option<Owner>, t: &Target) -> bool {
         let p = pj::proj(m).unwrap();
         if let Some(o) = owner {
-            if o.id == t.id && !p.left_owner {
+            // (Nor what its owner rides, or who rides along.)
+            if !p.left_owner && (o.id == t.id || self.root_vehicle(o.id) == self.root_vehicle(t.id)) {
                 return false;
             }
             // `Player.canHarmPlayer`: teammates without friendly fire are safe.
@@ -720,6 +723,11 @@ impl Sim {
             }
         }
         if p.pierced.as_ref().is_some_and(|l| l.contains(&t.id)) {
+            return false;
+        }
+        // `AbstractWindCharge.canHitEntity`: not each other, and end crystals neither.
+        let wind = |ty| matches!(ty, ty::WIND_CHARGE | ty::BREEZE_WIND_CHARGE);
+        if wind(m.ty) && !t.player && self.mobs.list.get(&t.id).is_some_and(|o| wind(o.ty) || o.ty == ty::END_CRYSTAL) {
             return false;
         }
         // `AbstractHurtingProjectile` and `ShulkerBullet.canHitEntity`: they pass through
@@ -882,9 +890,16 @@ impl Sim {
         if !crate::data::behavior::air(state) && physics {
             let o = [bp[0] as f64, bp[1] as f64, bp[2] as f64];
             let within = |b: &[f32; 6]| (0..3).all(|a| m.pos[a] >= o[a] + b[a] as f64 && m.pos[a] < o[a] + b[a + 3] as f64);
+            let was = pj::proj(m).unwrap().in_ground;
             if collide::shape_at(state, bp).iter().any(within) || self.world.movers.boxes_at(bp).iter().any(within) {
                 m.vel = [0.0; 3];
                 pj::set_in_ground(m, true);
+                // `onSyncedDataUpdated`: stuck in a block that came to it, it shakes too.
+                let first = m.age <= 1;
+                let p = pj::proj_mut(m).unwrap();
+                if !was && p.shake <= 0 && !first {
+                    p.shake = pj::SHAKE_TIME;
+                }
             }
         }
         {

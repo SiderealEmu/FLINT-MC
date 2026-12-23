@@ -74,6 +74,10 @@ pub(super) enum Ib {
     MovingPiston,
     /// Mob heads, on floors and walls.
     Skull,
+    Banner,
+    Campfire,
+    /// Chests of all kinds and barrels, which count who looks into them.
+    Chest,
     /// Potent sulfur (springs.rs).
     Spring,
     Beacon,
@@ -132,6 +136,9 @@ fn table() -> &'static [Ib] {
                 "DriedGhastBlock" => Ib::DriedGhast,
                 "MovingPistonBlock" => Ib::MovingPiston,
                 c if c.ends_with("SkullBlock") || c.ends_with("HeadBlock") => Ib::Skull,
+                "BannerBlock" | "WallBannerBlock" => Ib::Banner,
+                "CampfireBlock" => Ib::Campfire,
+                "ChestBlock" | "TrappedChestBlock" | "EnderChestBlock" | "BarrelBlock" | "CopperChestBlock" | "WeatheringCopperChestBlock" => Ib::Chest,
                 "PotentSulfurBlock" => Ib::Spring,
                 "BeaconBlock" => Ib::Beacon,
                 _ => Ib::None,
@@ -219,7 +226,7 @@ impl Sim {
             Ib::Shelf => self.shelf_use(id, hand, slot, pos, state, face, cursor),
             Ib::Lectern => self.lectern_use(id, hand, slot, pos, state),
             // A suspicious block has no click of its own: the brush does the work.
-            Ib::Brushable | Ib::Conduit | Ib::CreakingHeart | Ib::Sponge | Ib::WetSponge | Ib::FrostedIce | Ib::BrittleIce | Ib::CoralBlock | Ib::Coral | Ib::SnifferEgg | Ib::Spring | Ib::Beacon | Ib::MossCarpet | Ib::DriedGhast | Ib::Skull => Use::Pass,
+            Ib::Brushable | Ib::Conduit | Ib::CreakingHeart | Ib::Sponge | Ib::WetSponge | Ib::FrostedIce | Ib::BrittleIce | Ib::CoralBlock | Ib::Coral | Ib::SnifferEgg | Ib::Spring | Ib::Beacon | Ib::MossCarpet | Ib::DriedGhast | Ib::Skull | Ib::Banner | Ib::Campfire | Ib::Chest => Use::Pass,
             Ib::Cauldron => self.cauldron_use(id, slot, pos, state),
             // One left behind without its block entity goes at a touch.
             Ib::MovingPiston if self.world.block_entity(pos[0], pos[1], pos[2]).is_none() => {
@@ -250,6 +257,10 @@ impl Sim {
     #[inline]
     pub(super) fn block_tick(&mut self, state: u16, pos: P) -> bool {
         match ib(state) {
+            Ib::Chest => {
+                self.lid_tick(pos, state);
+                true
+            }
             Ib::Composter => {
                 self.composter_tick(state, pos);
                 true
@@ -512,6 +523,21 @@ impl Sim {
         let ev = if ib(state) == Ib::Lectern { self.lectern_actor_event(pos, state) } else { self.block_entity_event(pos, state) };
         if let Some(ev) = ev {
             self.broadcast(ev);
+        } else if let k @ (Ib::Campfire | Ib::Shelf | Ib::Pot | Ib::Skull | Ib::Banner) = ib(state) {
+            // It may stand where another of its kind stood: a Java client keeps what it knew of
+            // that one until it is told, be there nothing to tell.
+            let ty = match k {
+                Ib::Campfire => "campfire",
+                Ib::Shelf => "shelf",
+                Ib::Pot => "decorated_pot",
+                Ib::Skull => "skull",
+                _ => "banner",
+            };
+            let data = Arc::new(self.world.block_entity(pos[0], pos[1], pos[2]).unwrap_or_default());
+            let ev = Arc::new(Event::BlockEntityData { x: pos[0], y: pos[1], z: pos[2], state, ty, data });
+            for p in self.players.values().filter(|p| p.snap.edition == Edition::Java) {
+                let _ = p.tx.send(ev.clone());
+            }
         }
     }
 

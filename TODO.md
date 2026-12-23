@@ -308,6 +308,12 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Sculk at random (`tools/parity/sculk_fuzz.py`): sensors, shriekers and catalysts among wool, wires
   and amethyst, with everything that makes a noise near them; on the way, boats and carts far from
   everybody no longer vanish, and creative players reach as far as in vanilla
+- [x] Blocks people work with at random (`tools/parity/work_fuzz.py`): campfires, hives, lecterns,
+  jukeboxes, shelves, pots, composters, cauldrons, cakes, candles, chests and more, clicked with
+  anything, shot at, blown up, flooded, with hoppers and comparators beside them
+- [x] What flies, at random (`tools/parity/flight_fuzz.py`): arrows, tridents, potions, pearls, wind
+  charges, fireballs, fireworks, items and orbs against any block, frames, boats, mobs and players
+- [x] The world stands still around a player who stays on the death screen: dropped things wait
 - [x] Maps at random (`tools/parity/map_fuzz.py`): every block's colour, all five scales, water depths,
   two carriers, banners, item frames, markers, and maps of the Nether and the End
 - [x] A frozen game (`/tick freeze`): chunks still bring their mobs, and what carries a player moves

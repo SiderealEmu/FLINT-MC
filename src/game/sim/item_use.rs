@@ -78,10 +78,21 @@ impl Sim {
         self.broadcast_near_except(by, pos, 16.0, Event::Sound { java, bedrock: "", pos, volume: 1.0, pitch: 1.0 });
     }
 
+    /// A bucket at a cauldron is one of the sounds of blocks; elsewhere the same ones are the player's.
+    fn cauldron_sound(&self, p: P, java: &'static str) {
+        let pos = center(p);
+        self.broadcast_near_except(None, pos, 16.0, Event::MobSound { java, bedrock: "", pos, volume: 1.0, pitch: 1.0, source: 4, entity: "", baby: false, block: 0 });
+    }
+
     /// The item in a player's hand after an exchange that also counts for creative players
     /// (`ItemUtils.createFilledResult` without the creative limit).
     pub(super) fn swap_one(&mut self, id: i32, slot: usize, new: ItemStack) {
         self.consume_one(id, slot);
+        self.hand_or_give(id, slot, new);
+    }
+
+    /// Something new for the hand, or for the bag if the hand still holds something.
+    pub(super) fn hand_or_give(&mut self, id: i32, slot: usize, new: ItemStack) {
         let Some(p) = self.players.get_mut(&id) else { return };
         if p.inv.slots[slot].is_empty() {
             p.inv.set(slot, new);
@@ -135,7 +146,7 @@ impl Sim {
                 self.award_custom(id, custom::FILL_CAULDRON, 1);
                 let new = kind::default_state(block);
                 self.set_block_flags(p, if block == "lava_cauldron" { new } else { kind::set_int(new, "level", 3) }, fl::ALL);
-                self.java_sound_except(None, p, java);
+                self.cauldron_sound(p, java);
                 self.cauldron_event(p, ev, 3);
                 self.game_event_at(GameEvent::FluidPlace, p, GameCtx { source: None, state: None });
                 true
@@ -149,7 +160,7 @@ impl Sim {
                 self.fill_one(id, slot, stack_of(item));
                 self.award_custom(id, custom::USE_CAULDRON, 1);
                 self.set_block_flags(p, kind::default_state("cauldron"), fl::ALL);
-                self.java_sound_except(None, p, java);
+                self.cauldron_sound(p, java);
                 self.cauldron_event(p, ev, 3);
                 self.game_event_at(GameEvent::FluidPickup, p, GameCtx { source: None, state: None });
                 true

@@ -85,7 +85,8 @@ impl Sim {
         }
         if ((was_on_fire && m.fire_ticks <= 0) || (was_freezing && m.frozen_ticks <= 0)) && m.extinguish_cooldown <= 0 {
             m.extinguish_cooldown = 20;
-            if !m.silent {
+            // (`Fireball` is quiet about it.)
+            if !m.silent && !pj::is_fireball(m.ty) {
                 let pitch = 1.6 + (m.rng.float() - m.rng.float()) * 0.4;
                 self.shot_sound(m, "entity.generic.extinguish_fire", "extinguish.fire", 0.7, pitch);
             }

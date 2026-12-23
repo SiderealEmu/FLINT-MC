@@ -236,3 +236,19 @@ fn moving_blocks_are_no_way_out() {
     let v = way(&mut s, vec![half]);
     assert!(v[0] > 0.0, "east: {v:?}");
 }
+
+/// Vanilla saves the way a moving block goes as a byte; older Flint worlds have an int.
+#[test]
+fn a_moving_block_from_disk_keeps_its_way() {
+    let mut s = level("moving-from-disk");
+    for (z, way) in [(0, crate::nbt::Tag::Byte(5)), (2, crate::nbt::Tag::Int(5))] {
+        let p = [4, -60, z];
+        s.set_block_flags(p, st("moving_piston", &[("facing", "east")]), fl::CLIENTS);
+        let mut c = crate::nbt::Compound::new();
+        c.insert("blockState", crate::world::chunk::state_tag(st("stone", &[])));
+        c.insert("facing", way);
+        s.world.set_block_entity(p[0], p[1], p[2], "piston", c);
+        s.adopt_moving(p);
+        assert_eq!(s.eng.pistons.map[&p].dir, 5);
+    }
+}

@@ -688,7 +688,7 @@ impl Sim {
             return;
         }
         let view = self.s.simulation_distance;
-        let centers: Vec<(i32, i32)> = self.players.values().map(|p| ((p.snap.pos.x.floor() as i32) >> 4, (p.snap.pos.z.floor() as i32) >> 4)).collect();
+        let centers: Vec<(i32, i32)> = self.players.values().map(|p| p.chunk()).collect();
         // Chunks tickets hold (/forceload, portals, ender pearls) keep their entities in the
         // world.
         let mut forced: Vec<(i32, i32)> = self.cmd.forced.held().collect();
@@ -1124,7 +1124,7 @@ impl Sim {
         let rules = AwakeRules {
             world: (!self.land.all_wait()).then(|| self.world.clone()),
             dist: self.s.simulation_distance,
-            near: self.players.values().map(|p| ((p.snap.pos.x.floor() as i32) >> 4, (p.snap.pos.z.floor() as i32) >> 4)).collect(),
+            near: self.kept_going(),
             arena: self.arena_active(),
         };
         Awake { rules, known: Default::default() }
@@ -1252,7 +1252,7 @@ impl Sim {
                     let guard = if is_mob { self.fx_guard(target, &damage) } else { None };
                     if event_only {
                         let at = self.mobs.list.get(&target).map(|m| m.pos);
-                        updates.push(MobUpdate::Damage { id: target, kind: damage.kind, attacker: damage.attacker, direct: damage.direct, pos: damage.pos, at });
+                        updates.push(MobUpdate::Damage { id: target, kind: damage.kind, attacker: super::shield::cause(damage.kind, damage.attacker, damage.direct), direct: damage.direct, pos: damage.pos, at });
                     } else if self.breaking_denied_at(target, damage.attacker) {
                         // A cushion its attacker may not break here.
                     } else if self.mobs.list.contains_key(&target) {

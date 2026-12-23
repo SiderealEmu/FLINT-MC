@@ -1373,6 +1373,9 @@ impl Sim {
         }
         self.trapped_chest_opened(pos, state);
         let Some(snd) = lid_sounds(name) else { return };
+        if prev == 0 && !name.ends_with("shulker_box") {
+            self.schedule_block(pos, r.block_index(state), 5, 0);
+        }
         if snd.block_event || name == "barrel" && (prev == 0 || now == 0) {
             self.broadcast(Event::BlockAction { x, y, z, action: 1, param: now.min(255) as u8, block: r.block_index(state) });
         }
@@ -1410,6 +1413,24 @@ impl Sim {
         // from the middle of the block, as Mojang's server sends it.
         let state = self.world.get_block(x, y, z);
         self.broadcast_near(pos_f(pos), 16.0, Event::LevelSound { pos: middle, name: bedrock, extra: -1, state, entity: "" });
+    }
+
+    /// `ContainerOpenersCounter.recheckOpeners`, five ticks after a chest was opened and as long
+    /// as somebody looks into it: who comes near meanwhile sees it open.
+    fn lid_tick(&mut self, pos: [i32; 3], state: u16) {
+        let r = registry();
+        let open = self.openers.get(&pos).copied().unwrap_or(0);
+        if r.block_of(state).name != "barrel" {
+            let [x, y, z] = pos;
+            let ev = Arc::new(Event::BlockAction { x, y, z, action: 1, param: open.min(255) as u8, block: r.block_index(state) });
+            // (Bedrock's server says it once.)
+            for p in self.players.values().filter(|p| p.snap.edition == Edition::Java) {
+                let _ = p.tx.send(ev.clone());
+            }
+        }
+        if open > 0 {
+            self.schedule_block(pos, r.block_index(state), 5, 0);
+        }
     }
 
     fn after_lid(&mut self, pos: [i32; 3], open: bool, sound: Option<Event>) {
@@ -2888,6 +2909,7 @@ impl Sim {
         self.mobs.poi.apply_changes();
         self.tell_places();
         self.scene_rests();
+        self.world.light_up();
         self.flush();
     }
 
@@ -2902,7 +2924,7 @@ impl Sim {
         }
         self.tickers_seen = v;
         let dist = self.s.simulation_distance;
-        let near: Vec<(i32, i32)> = self.players.values().map(|p| ((p.snap.pos.x.floor() as i32) >> 4, (p.snap.pos.z.floor() as i32) >> 4)).collect();
+        let near = self.kept_going();
         let mut active = HashSet::new();
         let mut turns = HashMap::new();
         let mut fresh = Vec::new();

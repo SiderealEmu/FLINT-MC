@@ -866,6 +866,18 @@ impl Player {
         self.snap.edition == super::Edition::Java && self.body_gone()
     }
 
+    /// Whether the world around the player goes on (`ChunkMap.skipPlayer`, `updatePlayerStatus`): it
+    /// stands still around a body that is gone, so what somebody dropped waits for them, and
+    /// around `spectators` if a game rule says so.
+    pub fn keeps_going(&self, spectators: bool) -> bool {
+        (spectators || self.gamemode != 3) && !self.unseeing()
+    }
+
+    /// The chunk the player is in.
+    pub fn chunk(&self) -> (i32, i32) {
+        ((self.snap.pos.x.floor() as i32) >> 4, (self.snap.pos.z.floor() as i32) >> 4)
+    }
+
     /// The slots that changed since the last look (`Inventory::take_changed`). New items may teach
     /// recipes.
     pub fn inventory_news(&mut self) -> u64 {

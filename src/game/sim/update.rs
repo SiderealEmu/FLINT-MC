@@ -624,15 +624,22 @@ impl Sim {
         }
     }
 
+    /// The chunks of the players around whom this level goes on.
+    pub(super) fn kept_going(&self) -> Vec<(i32, i32)> {
+        let spectators = self.rules.bool("spectators_generate_chunks");
+        self.players.values().filter(|p| p.keeps_going(spectators)).map(|p| p.chunk()).collect()
+    }
+
     /// Whether blocks at a chunk tick: loaded with its neighbours, near a player.
     pub(super) fn chunk_ticks(&self, cp: ChunkPos) -> bool {
         if self.eng.tick_all {
             return self.world.is_loaded(cp);
         }
         let d = self.s.simulation_distance;
+        let spectators = self.rules.bool("spectators_generate_chunks");
         let near = self.cmd.forced.blocks_tick((cp.x, cp.z))
-            || self.players.values().any(|p| {
-                let (px, pz) = ((p.snap.pos.x.floor() as i32) >> 4, (p.snap.pos.z.floor() as i32) >> 4);
+            || self.players.values().filter(|p| p.keeps_going(spectators)).any(|p| {
+                let (px, pz) = p.chunk();
                 (cp.x - px).abs() <= d && (cp.z - pz).abs() <= d
             });
         near && self.world.is_loaded(cp) && self.surrounded(cp)

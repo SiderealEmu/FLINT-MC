@@ -208,6 +208,11 @@ fn smoke_keeps_the_bees_calm() {
     let inv = &t.players[&p].inv;
     assert_eq!(inv.held().count, 1);
     assert_eq!(inv.slots.iter().filter(|s| s.info().name == "honey_bottle").count(), 1);
+    // The bottle is used up in creative mode too.
+    t.players.get_mut(&p).unwrap().gamemode = 1;
+    hive(&mut t, 5, &with_bees(3, 0, ""));
+    click(&mut t, p, HIVE);
+    assert_eq!(t.players[&p].inv.held().info().name, "honey_bottle");
 }
 
 #[test]

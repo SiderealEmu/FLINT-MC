@@ -572,3 +572,19 @@ fn hoppers_reach_a_shelf_and_a_broken_one_spills() {
     s.destroy_block_world(shelf, true, UPDATE_LIMIT);
     assert_eq!(items_on_ground(&s), [("book", 1), ("oak_shelf", 1), ("stone", 2)]);
 }
+
+/// Java clients keep what they knew of a block entity until told otherwise: a plain campfire in
+/// the place of one with food is told to be empty.
+#[test]
+fn a_block_set_anew_loses_its_old_look() {
+    let mut s = sim("block_set_anew");
+    let (_id, mut rx) = super::environment_tests::join(&mut s, [0.5, -60.0, 0.5]);
+    for (p, name) in [([2, -60, 0], "oak_shelf"), ([3, -60, 0], "campfire"), ([4, -60, 0], "decorated_pot"), ([5, -60, 0], "white_banner")] {
+        let block = registry().block(name).unwrap().default;
+        drain(&mut rx);
+        s.set_block_flags(p, block, fl::ALL);
+        s.run(1);
+        let told: Vec<_> = drain(&mut rx).iter().filter_map(|e| if let Event::BlockEntityData { data, .. } = &**e { data.get("Items").is_none_or(|i| matches!(i, Tag::List(_, l) if l.is_empty())).then_some(()) } else { None }).collect();
+        assert_eq!(told.len(), 1, "{name}");
+    }
+}

@@ -326,3 +326,23 @@ fn enchant_works_on_mobs() {
     cmd(&mut s, "summon marker 5 -60 3 {Tags:[m]}");
     assert_eq!(cmd(&mut s, "enchant @e[tag=m] smite"), "Marker is not a valid entity for this command");
 }
+
+/// `ChunkMap.updatePlayerStatus`: around somebody who stays on the death screen the world stands
+/// still once the body is gone, so what they dropped does not vanish meanwhile.
+#[test]
+fn what_the_dead_dropped_waits_for_them() {
+    let mut s = sim("dead-drops-wait");
+    s.eng.tick_all = false;
+    for (cx, cz) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+        s.world.get_block(cx * 16, 0, cz * 16);
+    }
+    let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    let item = s.spawn_entity([3.5, -60.0, 0.5], [0.0; 3], Body::Item { stack: ItemStack::new(1, 1), pickup_delay: 32767 });
+    assert_eq!(s.ticking_entities(), [item]);
+    let p = s.players.get_mut(&id).unwrap();
+    (p.dead, p.death_ticks) = (true, 19);
+    assert_eq!(s.ticking_entities(), [item]);
+    s.players.get_mut(&id).unwrap().death_ticks = 20;
+    assert!(s.ticking_entities().is_empty());
+    assert!(!s.chunk_ticks(crate::world::ChunkPos { x: 0, z: 0 }));
+}

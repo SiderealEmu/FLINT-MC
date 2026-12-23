@@ -216,7 +216,7 @@ impl World {
         if self.far.is_none() {
             return self.java_chunk_ready(pos);
         }
-        self.packed_far(pos, packing::JAVA_FAR, |l| self.java_encoded(l), |f| f.java.read().clone())
+        self.packed_far(pos, packing::JAVA_FAR, |l| self.java_encoded(l, pos), |f| f.java.read().clone())
     }
 
     /// Bedrock chunk packet tail for a chunk far from the player, if it is ready.
@@ -255,7 +255,7 @@ impl World {
         match self.far_source(pos) {
             Some(Ok(live)) => {
                 if java {
-                    self.java_encode(live.clone());
+                    self.java_encode(live.clone(), pos);
                 }
                 if bedrock {
                     self.bedrock_encode(live, pos);

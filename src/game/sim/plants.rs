@@ -340,7 +340,7 @@ impl Sim {
         // Block-ticking chunks (`chunk_ticks`) have their neighbours loaded: plants read
         // across the border.
         let loaded: ChunkSet = chunks.iter().map(|c| (c.x, c.z)).collect();
-        let near = ChunkSet::around(self.players.values().map(|p| ((p.snap.pos.x.floor() as i32) >> 4, (p.snap.pos.z.floor() as i32) >> 4)), self.s.simulation_distance);
+        let near = ChunkSet::around(self.kept_going(), self.s.simulation_distance);
         chunks.retain(|&cp| {
             let c = (cp.x, cp.z);
             (self.eng.tick_all || near.contains(c) || self.cmd.forced.blocks_tick(c)) && loaded.contains_with_neighbours(c)
