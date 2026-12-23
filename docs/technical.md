@@ -98,6 +98,10 @@ what it sends.
   blocks that can stand anywhere in a stream, and that piece goes into the batch of every player
   watching, also when the players see different mobs around it. With 20 Bedrock players
   among 200 mobs the connections cost about a quarter of what they did before.
+- **Leaving and touching the ground costs a third.** Vanilla sends Java players an absolute position
+  (44 bytes) of whoever does. The game does the same with a relative move (14 bytes), so it gets that,
+  and the last bits of the place (1/8192 block, half a degree) once they have stood still for 1.5
+  seconds. 50 players who run and jump: 17% fewer bytes besides chunks (`Owed` in `game/mob/track.rs`).
 - **Path finding remembers the ground.** What a spot is to a walking mob follows from up to 26
   blocks (its own, the one below, and whatever burns, hurts or is wet around it). Each chunk
   keeps the answers, a byte a spot, in slabs of 16 x 8 x 16 blocks made where some mob first
