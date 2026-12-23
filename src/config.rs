@@ -420,7 +420,8 @@ pub struct PluginsConfig {
     /// Load the plugins again by themselves when a file in the folder changes.
     pub watch: bool,
     /// `[plugins.network]`: plugin id (or `*`, every plugin) to the hosts it may send web
-    /// requests and open web sockets to. Plugins have no network access without an entry.
+    /// requests and open web sockets and TCP lines to, and the ports it may listen on
+    /// (`"listen 8192"`). Plugins have no network access without an entry.
     pub network: std::collections::BTreeMap<String, Vec<String>>,
     /// `[plugins.web]`: plugin id to the address its web site is shown on. Plugins show no
     /// web site without an entry.
@@ -852,9 +853,12 @@ watch = false
 # Plugins have no network access unless you list, for a plugin's id, the hosts it may send
 # web requests and open web sockets to ("*" as the id: every plugin). "host" allows the usual port only;
 # "host:8080", "host:*" and "*.example.org" work too. A "*" pattern never reaches this
-# machine or your local network: write such a host out in full to allow it.
+# machine or your local network: write such a host out in full to allow it. For anything but the
+# web (a database) the port has to be there. "listen 8192" lets a plugin take calls on that port,
+# from everyone who can reach this machine; "listen 127.0.0.1:8192" only from this machine.
 [plugins.network]
 # webhooks = ["discord.com", "api.example.org:8443"]
+# votes = ["listen 8192"]
 
 # Some plugins have a web site (a map of the world, a shop). It is shown only when you give it
 # an address here, by the plugin's id. "0.0.0.0:8123" lets everyone in who can reach this

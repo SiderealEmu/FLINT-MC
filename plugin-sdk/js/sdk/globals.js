@@ -1,5 +1,6 @@
 // What JavaScript has everywhere else and the engine plugins run on has not.
 import { readable } from './places.js'
+import { WebSocket } from './lines.js'
 import { later, Promise } from './promise.js'
 import { isRunning, server } from './server.js'
 import { text, utf8 } from './text.js'
@@ -79,6 +80,7 @@ Object.assign(globalThis, {
   clearTimeout: cancel,
   clearInterval: cancel,
   fetch,
+  WebSocket,
   TextEncoder: class TextEncoder {
     encoding = 'utf-8'
     encode = (value = '') => utf8(value)

@@ -183,6 +183,37 @@ export function job<T = any>(name: string, input?: unknown, progress?: (part: an
 /** Looks for the nearest biome or structure of a kind. `undefined`: there is none around. */
 export function findPlace(near: BlockPosLike, kind: PlaceKind, what: string): Promise<FoundPlace | undefined>
 
+/**
+ * A TCP line. Whoever reads waits until enough has come, and gets `undefined` when the line is over
+ * before that.
+ */
+export interface TcpLine {
+  /** Who called, or the host that was called. */
+  readonly address: string
+  readonly port: number
+  /** Why the line is over, `''` when somebody hung up; `undefined` as long as it is not. */
+  readonly closed: string | undefined
+  /** At most 1 MiB at a time. */
+  send(data: string | Uint8Array): void
+  /** Hangs up once what was sent is out. */
+  close(): void
+  /** What has come by now, or as soon as something has. */
+  read(): Promise<Uint8Array | undefined>
+  /** So many bytes, once they are all there. */
+  read(count: number): Promise<Uint8Array | undefined>
+  /** The next line of text, without its end. */
+  readLine(): Promise<string | undefined>
+}
+
+/** TCP lines, for protocols of a plugin's own, where the server's owner allows them in flint.toml. */
+export const tcp: {
+  /** Calls a service and waits until the line is through. An `Error` if it does not come about. */
+  connect(host: string, port: number, options?: { tls?: boolean }): Promise<TcpLine>
+  /** Listens on a port of the server's machine: `called` gets a line for everybody who calls. */
+  listen(port: number, called: (line: TcpLine) => unknown): void
+  stopListening(port: number): void
+}
+
 /** Small things to keep, by name: whatever JSON can say. */
 export const storage: {
   get<T = unknown>(key: string): T | undefined
@@ -239,6 +270,25 @@ declare global {
   const console: Record<'log' | 'info' | 'debug' | 'trace' | 'warn' | 'error', (...values: unknown[]) => void>
   /** A web request, to hosts the server's owner allows this plugin in flint.toml. */
   function fetch(url: string, options?: FetchOptions): Promise<Fetched>
+  /** A web socket, to hosts the server's owner allows. Bytes come as a `Uint8Array`. */
+  class WebSocket {
+    static readonly CONNECTING: 0
+    static readonly OPEN: 1
+    static readonly CLOSING: 2
+    static readonly CLOSED: 3
+    constructor(url: string, options?: { headers?: Record<string, string> | [string, string][] })
+    readonly url: string
+    readonly readyState: 0 | 1 | 2 | 3
+    onopen: ((event: { target: WebSocket; type: 'open' }) => unknown) | null
+    onmessage: ((event: { target: WebSocket; type: 'message'; data: string | Uint8Array }) => unknown) | null
+    /** It broke off or never came about; `onclose` comes after it. */
+    onerror: ((event: { target: WebSocket; type: 'error'; message: string }) => unknown) | null
+    onclose: ((event: { target: WebSocket; type: 'close'; code: number; reason: string; wasClean: boolean }) => unknown) | null
+    send(data: string | Uint8Array): void
+    close(code?: number, reason?: string): void
+    addEventListener(type: 'open' | 'message' | 'error' | 'close', run: (event: any) => unknown): void
+    removeEventListener(type: 'open' | 'message' | 'error' | 'close', run: (event: any) => unknown): void
+  }
   function setTimeout<A extends unknown[]>(run: (...args: A) => unknown, ms?: number, ...args: A): number
   function setInterval<A extends unknown[]>(run: (...args: A) => unknown, ms?: number, ...args: A): number
   function clearTimeout(task: number | undefined): void

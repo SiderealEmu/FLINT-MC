@@ -72,13 +72,15 @@ pub use bindings::flint::plugin::types::{
     LightLevel, LookSetting, LootCondition, LootLine, MachineOutcome, Made, MadeChunk, MadeOutcome, MenuKeeping, MessagePart, NameTag, Named, NewWorld, Npc,
     NpcPose, NpcSkin, Objective, Onlookers, OpenSlot, OreBed, OwnLand, PackEdition, PackFile, PlaceKind, PlainMove, PlayerAnimations, PlayerDrops,
     PlayerDropsOutcome, Product, Rarity, RecipeInfo, RecipePlace, Reply, SaplingSpec, ScorePlace, ScreenSlot, ServerList, Shot, ShownBlock, SkinParts,
-    SlotChange, SlotUse, SocketEnd, SocketEvent, SocketMessage, StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, Team, TeamSide,
-    TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree, WantedChunk, WorldGround,
+    SlotChange, SlotUse, SocketEnd, SocketEvent, SocketMessage, StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, TcpCaller, TcpEvent,
+    Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree, WantedChunk, WorldGround,
 };
 
 mod area;
 mod land;
+pub mod tcp;
 pub use land::{Dice, IntoLandBlock, LandBlock, LandChunk, Noise};
+pub use tcp::{TcpInbox, TcpLine};
 
 impl BlockSounds {
     /// As what the block is made of sounds, until something else is said. A sound is an id
@@ -188,11 +190,11 @@ pub mod prelude {
         FormValue, GameMode, Hand, HttpRequest, HttpResponse, ItemMenu, ItemStack, KnownPlayer, LandAddition, Location, LoginOutcome, LootChange, LootPool,
         MapMarker, MenuClick, MobShape, ModelAxis, ModelPose, Outcome, Player, PlayerItems, PlayerTime, Plugin, PluginInfo, PluginStanding, PluginState,
         ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, ScreenCorner, ScreenPicture, ShieldSpec, ShownBlock, SignOutcome, SocketEnd, SocketEvent,
-        SocketMessage, SoundCategory, StructureBlock, StructureMotion, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, WebSocket,
-        Workstation, WornLook,
+        SocketMessage, SoundCategory, StructureBlock, StructureMotion, TcpCaller, TcpEvent, TcpInbox, TcpLine, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier,
+        Turn, Vec3, Weather, WebSocket, Workstation, WornLook,
     };
     pub use crate::{Dice, LandChunk, Noise};
-    pub use crate::{block_property, db, http, permission, stash, template};
+    pub use crate::{block_property, db, http, permission, stash, tcp, template};
 }
 
 /// Formatting codes for messages (both editions show them).
@@ -787,6 +789,11 @@ pub trait Plugin: 'static {
     /// News from a [`WebSocket`] this plugin opened: it is open, a message came, or it is over
     /// (also if it never came about). One that broke off is not opened again by itself.
     fn on_socket(&mut self, socket: WebSocket, event: SocketEvent) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// News from a [`TcpLine`]: one this plugin opened, or one that somebody opened to a port it
+    /// listens on ([`tcp::listen`]).
+    fn on_tcp(&mut self, line: TcpLine, event: TcpEvent) -> Outcome {
         Outcome::Unhandled
     }
     /// A player took offer number `offer` (from 0) of the trade screen this plugin opened with
@@ -5448,6 +5455,9 @@ pub mod rt {
         }
         fn on_socket(socket: u32, event: SocketEvent) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_socket(WebSocket(socket), event))
+        }
+        fn on_tcp(line: u32, event: TcpEvent) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_tcp(TcpLine(line), event))
         }
         fn on_offer_taken(player: Player, menu: u32, offer: u32) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_offer_taken(player, menu, offer))

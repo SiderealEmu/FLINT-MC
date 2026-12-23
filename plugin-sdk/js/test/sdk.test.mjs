@@ -214,6 +214,68 @@ test('areas of blocks', async () => {
   assert.deepEqual(placed, [[{ dimension: { tag: 'overworld' }, x: 1, y: 2, z: 3 }, 3, { turn: 'right', mirror: 'none', updates: false }, 'Uint16Array']])
 })
 
+test('web sockets and TCP lines', async () => {
+  let line = 0
+  const { plugin, take } = await run(
+    `import { tcp } from 'flint-plugin'
+    export default {
+      enable() {
+        const socket = new WebSocket('wss://chat/', { headers: { a: 'b' } })
+        socket.onopen = () => socket.send('hello')
+        socket.onmessage = ({ data }) => console.log('said', data, socket.readyState)
+        socket.addEventListener('error', ({ message }) => console.log('broken', message))
+        socket.onclose = ({ code, reason, wasClean }) => console.log('closed', code, reason, wasClean, socket.readyState)
+        tcp.listen(8192, async line => {
+          line.send('who is there?\\n')
+          const name = await line.readLine()
+          const [length] = await line.read(1)
+          const rest = await line.read(length)
+          console.log(name, rest, line.address, line.port, await line.read(), await line.readLine(), line.closed)
+        })
+      },
+      async onJoin() {
+        const line = await tcp.connect('db', 3306, { tls: true })
+        line.send(new Uint8Array([1, 2]))
+        line.close()
+        await tcp.connect('nowhere', 1)
+      },
+      onTcp: (line, event) => console.log('not one of the SDK', line, event.tag),
+    }`,
+    { socketOpen: () => 5, tcpConnect: () => ++line },
+  )
+  const { events } = plugin
+  const logged = () => take().filter(c => c[0] === 'log').map(c => c.slice(1).join(' '))
+  const bytes = (...all) => ({ tag: 'data', val: new Uint8Array(all) })
+  plugin.enable()
+  assert.deepEqual(take(), [['socketOpen', 'wss://chat/', [['a', 'b']]], ['tcpListen', 8192]])
+  assert.equal(events.onSocket(5, { tag: 'open' }), 'allow')
+  assert.deepEqual(take(), [['socketSend', 5, { tag: 'text', val: 'hello' }]])
+  events.onSocket(5, { tag: 'message', val: { tag: 'text', val: 'good day' } })
+  events.onSocket(5, { tag: 'message', val: { tag: 'data', val: new Uint8Array([7]) } })
+  events.onSocket(5, { tag: 'closed', val: { code: 1006, reason: 'gone' } })
+  assert.deepEqual(logged(), ['info said good day 1', 'info said [7] 1', 'info broken gone', 'info closed 1006 gone false 3'])
+
+  assert.equal(events.onTcp(70, { tag: 'caller', val: { port: 8192, address: '203.0.113.7' } }), 'allow')
+  assert.deepEqual(take().map(c => [c[0], c[1], Buffer.from(c[2]).toString()]), [['tcpSend', 70, 'who is there?\n']])
+  // In pieces of any size.
+  events.onTcp(70, bytes(66, 111))
+  events.onTcp(70, bytes(98, 13, 10, 3, 1))
+  events.onTcp(70, bytes(2, 3, 9))
+  assert.deepEqual(logged(), [])
+  events.onTcp(70, { tag: 'closed', val: 'broken off' })
+  assert.deepEqual(logged(), ['info Bob [1,2,3] 203.0.113.7 8192 [9] undefined broken off'])
+
+  events.onJoin(player)
+  assert.deepEqual(take(), [['tcpConnect', 'db', 3306, true]])
+  events.onTcp(1, { tag: 'open' })
+  assert.deepEqual(take(), [['tcpSend', 1, new Uint8Array([1, 2])], ['tcpClose', 1], ['tcpConnect', 'nowhere', 1, false]])
+  events.onTcp(1, { tag: 'closed', val: '' })
+  events.onTcp(2, { tag: 'closed', val: 'nobody answers' })
+  assert.match(logged().join(), /nowhere:1: nobody answers/)
+  events.onTcp(9, { tag: 'open' })
+  assert.deepEqual(logged(), ['info not one of the SDK 9 open'])
+})
+
 test('waiting for ticks, forms and the web', async () => {
   let form = 0
   const { plugin, take } = await run(
