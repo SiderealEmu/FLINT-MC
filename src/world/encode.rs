@@ -565,10 +565,10 @@ pub fn bedrock_campfire(x: i32, y: i32, z: i32, be: &crate::nbt::Compound) -> cr
 /// always under water and have no such property (kelp, seagrass, tall seagrass, bubble
 /// columns). On Bedrock none of them is wet by itself: the water is a second block in the
 /// same spot, and without it the game treats the spot as air (players fall through kelp).
-/// Water itself is one block on both.
+/// Water itself is one block on both. A plugin's liquid is water to be in where it is deep.
 pub fn bedrock_water_layer(state: u16) -> bool {
     let r = registry();
-    data::behavior::fluid(state).0 == data::behavior::WATER && r.block_index(state) != r.block_index(ids::WATER)
+    crate::game::mob::fluid::of(state).is_water() && r.block_index(state) != r.block_index(ids::WATER)
 }
 
 /// What follows the head of a chunk with nothing in it, in Bedrock's dimension `dim`: a biome

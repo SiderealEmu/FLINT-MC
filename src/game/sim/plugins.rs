@@ -357,7 +357,7 @@ pub(super) fn api_pos([x, y, z]: [i32; 3], d: Dim) -> pl::BlockPos {
 }
 
 /// The state a plugin names: a block id, or a state with some of its properties.
-pub(super) fn named_state(block: &str) -> Option<u16> {
+pub(crate) fn named_state(block: &str) -> Option<u16> {
     match crate::command::args::parse(&Parser::BlockState, &mut Reader::new(block), &ParseCtx::new(4)) {
         Ok(Arg::Block(b)) => Some(b.state),
         _ => None,
@@ -1664,6 +1664,7 @@ impl Sim {
         if !self.plugins.awaited.is_empty() {
             self.plugin_chunks_tick();
         }
+        self.plugin_liquids_tick();
     }
 
     /// Players break the blocks plugins asked for (`break-block-as`), each like one they dug.
@@ -3282,7 +3283,7 @@ impl pl::Host for Sim {
         let kind = match fluid.strip_prefix("minecraft:").unwrap_or(fluid) {
             "water" => crate::data::behavior::WATER,
             "lava" => crate::data::behavior::LAVA,
-            _ => return Err(format!("{fluid} is not a fluid: it is minecraft:water or minecraft:lava")),
+            own => crate::game::fluid::kind_of(own).ok_or_else(|| format!("{fluid} is not a fluid: it is minecraft:water, minecraft:lava or one of a plugin's"))?,
         };
         let at = self.plug_block(pos)?;
         // (A bucket can be emptied into a source of the same: that would be lost.)

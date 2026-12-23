@@ -629,7 +629,7 @@ side ([guide](plugin-sdk/README.md)).
   Tried in the official Java game; on Bedrock with scripted clients only.
 - [ ] Formulas (Molang) in such mobs' animations, and what they hold and wear
 - [ ] Mobs that find their way on moving structures, and arrows that hit them
-- [ ] Plugin entities that hoppers can feed, fluids of a plugin's own
+- [ ] Plugin entities that hoppers can feed
 - [x] What lies flat, of a plugin's own: rugs and other sheets, pressure plates and rails that work as
   vanilla's do, on both editions, and an event for whoever steps on a pressure plate (API 0.57; Java
   has room for 76 looks of them). Tested with scripted clients, on Java in the official game too.
@@ -784,6 +784,9 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Enchantments of a plugin's own, at enchanting tables, in loot and with librarians, for the
   game's items and plugins'. Tested with scripted clients of both editions; the enchanting table
   and the anvil of a real Bedrock game are still to be looked at with them.
+- [x] Liquids of a plugin's own (honey, oil, acid) that flow, harden where they meet others, go into
+  buckets and dispensers, and can be swum in. Tested with scripted clients of both editions; how
+  they look is still to be seen in the real games.
 - [x] Recipes that ask for a tag take plugins' items in it (a plugin's planks make sticks and
   chests). Tested with scripted clients of both editions.
 - [x] Plugins in JavaScript and TypeScript: an SDK with a build tool, types for editors,

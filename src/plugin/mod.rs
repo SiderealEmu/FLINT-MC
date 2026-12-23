@@ -29,6 +29,7 @@ pub mod flats;
 pub mod in_hand;
 pub mod item_uses;
 pub mod land;
+pub mod liquids;
 mod lists;
 pub mod loot;
 pub mod mobs;
@@ -353,6 +354,7 @@ pub enum Ev {
     PrepareMake,
     Transform,
     ItemDespawn,
+    FluidTouch,
     WeatherChange,
 }
 

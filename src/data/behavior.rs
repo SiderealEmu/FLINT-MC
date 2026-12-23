@@ -16,6 +16,9 @@ pub const UP: u8 = 1;
 pub const EMPTY: u8 = 0;
 pub const WATER: u8 = 1;
 pub const LAVA: u8 = 2;
+/// Those of plugins (`blocks::fluids`) follow in their order, up to `MAX_OWN` of them.
+pub const FIRST_OWN: u8 = 3;
+pub const MAX_OWN: usize = 64;
 
 /// Vanilla `PushReaction`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,7 +37,8 @@ pub enum Push {
 
 #[derive(Clone, Copy, Debug, Default)]
 struct State {
-    fluid: u8,
+    /// The kind, a bit for a source, and the amount (`packed`).
+    fluid: u16,
     sturdy: [u8; 3],
     flags: u8,
     instrument: u8,
@@ -53,6 +57,10 @@ struct Table {
     blocks: Vec<BlockFacts>,
 }
 
+fn packed(kind: u8, amount: u8, source: bool) -> u16 {
+    (kind as u16) << 8 | (source as u16) << 4 | amount as u16
+}
+
 fn table() -> &'static Table {
     static T: OnceLock<Table> = OnceLock::new();
     T.get_or_init(|| {
@@ -60,7 +68,9 @@ fn table() -> &'static Table {
         let mut i = 4;
         let states = (0..n)
             .map(|_| {
-                let s = State { fluid: RAW[i], sturdy: [RAW[i + 1], RAW[i + 2], RAW[i + 3]], flags: RAW[i + 4], instrument: RAW[i + 5], flags2: RAW[i + 6] };
+                // (In the file the kind has the lower two bits, then one for a source.)
+                let fluid = packed(RAW[i] & 3, RAW[i] >> 3 & 15, RAW[i] & 4 != 0);
+                let s = State { fluid, sturdy: [RAW[i + 1], RAW[i + 2], RAW[i + 3]], flags: RAW[i + 4], instrument: RAW[i + 5], flags2: RAW[i + 6] };
                 i += 7;
                 s
             })
@@ -94,17 +104,28 @@ fn table() -> &'static Table {
                 }
                 // One in water holds a source of it, whatever its form.
                 if r.prop(s as u16, "waterlogged") == Some("true") {
-                    states[s].fluid = WATER | 4 | 8 << 3;
+                    states[s].fluid = packed(WATER, 8, true);
                 }
+            }
+        }
+        for (k, (c, base)) in crate::data::blocks::fluids().iter().enumerate() {
+            let shape = c.body().shape;
+            for state in 0..c.body().states() {
+                let level = shape.says(state, "level").parse().unwrap_or(0);
+                states[*base as usize + state].fluid = match level {
+                    _ if shape.is_deep(state) => packed(FIRST_OWN + k as u8, 8, true),
+                    1..=7 => packed(FIRST_OWN + k as u8, 8 - level, false),
+                    _ => packed(FIRST_OWN + k as u8, 8, false),
+                };
             }
         }
         for (custom, template, _) in r.custom() {
             let rank = r.blocks[..r.vanilla_blocks].iter().filter(|b| b.base < template).count();
             let mut facts = blocks[rank];
             let shape = custom.body().shape;
-            if shape.has_power() || shape.is_flat() {
+            if shape.has_power() || shape.is_flat() || shape == crate::data::blocks::Shape::Fluid {
                 // Doors, trapdoors, gates, plates and rails burn as vanilla's do, which is not as
-                // planks do.
+                // planks do. A liquid goes into a bucket.
                 let kin = r.like(r.block(custom.name).map_or(0, |b| b.base)).map_or(template, |like| r.block_of(like).base);
                 facts = blocks[r.blocks[..r.vanilla_blocks].iter().filter(|b| b.base < kin).count()];
             }
@@ -140,7 +161,7 @@ pub fn sturdy(state: u16, face: u8, support: Support) -> bool {
 #[inline]
 pub fn fluid(state: u16) -> (u8, u8, bool) {
     let f = table().states[state as usize].fluid;
-    (f & 3, (f >> 3) & 15, f & 4 != 0)
+    ((f >> 8) as u8, f as u8 & 15, f & 16 != 0)
 }
 
 #[inline]

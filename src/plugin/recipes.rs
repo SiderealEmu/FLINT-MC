@@ -438,7 +438,7 @@ fn result(d: &Def) -> Option<ItemStack> {
 fn category(made: &ItemStack, cooking: bool) -> &'static str {
     let info = made.info();
     let block = match super::content::get().and_then(|c| c.of(made)) {
-        Some(own) => own.block.is_some(),
+        Some(own) => own.block.is_some() && !own.bucket,
         None => info.block != items::NONE,
     };
     match cooking {

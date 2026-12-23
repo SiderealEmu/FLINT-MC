@@ -26,7 +26,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.74.0";
+pub const API_VERSION: &str = "0.75.0";
 
 /// The plugin API itself.
 pub const API: &str = include_str!("../../plugin-sdk/wit/flint.wit");
@@ -1897,6 +1897,11 @@ impl Runtime {
 
     pub fn on_mount(&mut self, host: &mut (dyn Host + 'static), rider: &Entity, vehicle: &Entity) -> bool {
         self.ask(host, Ev::Mount, |b, s| b.flint_plugin_events().call_on_mount(s, rider, vehicle))
+    }
+
+    /// Somebody or something is in a plugin's liquid.
+    pub fn on_fluid_touch(&mut self, host: &mut (dyn Host + 'static), entity: &Entity, pos: BlockPos, fluid: &str, eyes: bool) {
+        self.tell(host, Ev::FluidTouch, |b, s| b.flint_plugin_events().call_on_fluid_touch(s, entity, pos, fluid, eyes));
     }
 
     pub fn on_dismount(&mut self, host: &mut (dyn Host + 'static), rider: &Entity, vehicle: Option<&Entity>) {

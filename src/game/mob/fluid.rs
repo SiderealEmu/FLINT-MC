@@ -1,5 +1,7 @@
 //! Fluid state of a block, as mobs need it (vanilla `BlockState.getFluidState`): water or
 //! lava, its amount (8 = source) and whether it is falling. Precomputed per block state.
+//! A plugin's liquid is water to them where it is deep (`Shape::is_deep`), and nothing where it
+//! flows, as it is to a player's own game.
 
 use crate::data::behavior;
 use crate::data::blocks::registry;
@@ -58,6 +60,12 @@ impl Fluid {
     }
 }
 
+/// Whether this state of a plugin's block is that of a liquid deep enough to be in.
+fn deep(state: u16) -> bool {
+    let (kind, amount, source) = behavior::fluid(state);
+    kind >= behavior::FIRST_OWN && amount == 8 && source
+}
+
 fn table() -> &'static [u8] {
     static T: OnceLock<Vec<u8>> = OnceLock::new();
     T.get_or_init(|| {
@@ -70,6 +78,7 @@ fn table() -> &'static [u8] {
                 "water" => (1u8, reg.prop(s, "level").and_then(|v| v.parse::<u8>().ok()).unwrap_or(0)),
                 "lava" => (2u8, reg.prop(s, "level").and_then(|v| v.parse::<u8>().ok()).unwrap_or(0)),
                 "bubble_column" | "kelp" | "kelp_plant" | "seagrass" | "tall_seagrass" => (1, 0),
+                _ if reg.is_custom(s) && deep(s) => (1, 0),
                 _ if reg.prop(s, "waterlogged") == Some("true") => (1, 0),
                 _ => (0, 0),
             };

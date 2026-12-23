@@ -1223,7 +1223,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_plugin_item_is_a_component_item_in_the_registry() {
-        let wand = content::Item { id: "gems:wand".into(), display: "Magic Wand".into(), max_stack: 1, handheld: true, plant: false, glint: true, bedrock_id: 890, icon: "flint_gems_wand".into(), block: None, uses: None, java: Vec::new(), behaviour: String::new() };
+        let wand = content::Item { id: "gems:wand".into(), display: "Magic Wand".into(), max_stack: 1, handheld: true, plant: false, bucket: false, glint: true, bedrock_id: 890, icon: "flint_gems_wand".into(), block: None, uses: None, java: Vec::new(), behaviour: String::new() };
         let mut b = Vec::new();
         registry_entry(&mut b, &wand);
         let mut r = Reader::new(&b);
@@ -1252,7 +1252,7 @@ pub(crate) mod tests {
         }
 
         // A plain item says nothing about the hand, the glint or its stack size.
-        let ruby = content::Item { id: "gems:ruby".into(), display: "Ruby".into(), max_stack: 64, handheld: false, plant: false, glint: false, bedrock_id: 889, icon: "flint_gems_ruby".into(), block: None, uses: None, java: Vec::new(), behaviour: String::new() };
+        let ruby = content::Item { id: "gems:ruby".into(), display: "Ruby".into(), max_stack: 64, handheld: false, plant: false, bucket: false, glint: false, bedrock_id: 889, icon: "flint_gems_ruby".into(), block: None, uses: None, java: Vec::new(), behaviour: String::new() };
         let (mut b, mut got) = (Vec::new(), Vec::new());
         registry_entry(&mut b, &ruby);
         let mut r = Reader::new(&b);
@@ -1273,7 +1273,7 @@ pub(crate) mod tests {
             fireproof: false,
         };
         let uses = Some(crate::plugin::item_uses::build_of_block(&burns, 1));
-        let planks = content::Item { id: "gems:planks".into(), display: "Planks".into(), max_stack: 64, handheld: false, plant: false, glint: false, bedrock_id: 901, icon: String::new(), block: Some(0), uses, java: Vec::new(), behaviour: String::new() };
+        let planks = content::Item { id: "gems:planks".into(), display: "Planks".into(), max_stack: 64, handheld: false, plant: false, bucket: false, glint: false, bedrock_id: 901, icon: String::new(), block: Some(0), uses, java: Vec::new(), behaviour: String::new() };
         let (mut b, mut got) = (Vec::new(), Vec::new());
         registry_entry(&mut b, &planks);
         let mut r = Reader::new(&b);

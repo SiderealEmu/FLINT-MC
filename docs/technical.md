@@ -1036,6 +1036,12 @@ what it sends.
   Enchantments of plugins' own become data pack files (`src/plugin/enchants.rs`), so that everything
   that knows a pack's enchantments knows them; only which of plugins' items they fit is kept beside
   that, as those share one item of the game's.
+  A liquid of a plugin's own is a block with the states of vanilla's water (`Shape::Fluid` in
+  `src/data/blocks.rs`), and each is a kind of fluid of its own to the code that has water and lava
+  flow (`src/game/fluid.rs`, `src/game/sim/fluids.rs`). Clients draw no liquids but their own two, so
+  it is a box with the picture on it (`src/plugin/liquids.rs`), with water inside where it is deep:
+  players' games then swim by themselves, and the server takes it for water there too. A source has
+  one level more than vanilla's, for when there is more of it on top and it has no surface.
   A moving structure is drawn as block displays, which no game stands on. One made solid
   (`game/sim/structure_solids.rs`) gives each Java player near it unseen shulkers in the places
   of the blocks close to them: their game takes those for ground and walls and walks on them by

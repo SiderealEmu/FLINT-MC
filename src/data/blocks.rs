@@ -132,6 +132,8 @@ pub struct Custom {
     /// It is leaves, which go away far from any trunk. One whose own property `persistent`
     /// says `true` stays: so do those a player places.
     pub decays: bool,
+    /// How it flows, if it is a liquid (its shape is then `Shape::Fluid`).
+    pub fluid: Option<Fluid>,
 }
 
 /// The vanilla block a plugin's plants start as copies of: with its class they stand, break
@@ -189,6 +191,33 @@ pub struct Sapling {
     pub light: u8,
     /// Bone meal helps.
     pub bone_meal: bool,
+}
+
+/// How a plugin's liquid flows, and what becomes of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Fluid {
+    /// How many ticks pass before it flows on by a block.
+    pub pace: u16,
+    /// How many blocks it flows away from a source on level ground, 0 to 7.
+    pub reach: u8,
+    /// A place between two sources becomes one, as with water.
+    pub renews: bool,
+    /// What it turns into where it meets other fluids: those by their ids, with a block's.
+    pub hardens: &'static [(&'static str, &'static str)],
+}
+
+/// A plugin's liquid that has more of itself on top says so with its `level`, one that vanilla's
+/// liquids never have: it is then drawn as high as a block.
+pub const COVERED: &str = "9";
+
+/// The plugins' liquids by their ids, each with its first state (a source).
+pub fn fluids() -> &'static [(&'static Custom, u16)] {
+    static T: OnceLock<Vec<(&'static Custom, u16)>> = OnceLock::new();
+    T.get_or_init(|| {
+        let r = registry();
+        let base = |c: &Custom| r.block(c.name).map(|b| b.base);
+        r.custom().filter(|(c, ..)| c.body().shape == Shape::Fluid).filter_map(|(c, ..)| Some((c, base(c)?))).collect()
+    })
 }
 
 /// A tree, by its id.
@@ -438,9 +467,16 @@ impl Body {
                 ("cobblestone_wall", props)
             }
             // (Theirs is that of `Shape::kin`, state by state.)
-            Shape::Stairs | Shape::Halves | Shape::Door(_) | Shape::Trapdoor(_) | Shape::Gate | Shape::Pane | Shape::Plate(_) | Shape::Rail(_) | Shape::TallPlant => {
-                ("air", Vec::new())
-            }
+            Shape::Stairs
+            | Shape::Halves
+            | Shape::Door(_)
+            | Shape::Trapdoor(_)
+            | Shape::Gate
+            | Shape::Pane
+            | Shape::Plate(_)
+            | Shape::Rail(_)
+            | Shape::TallPlant
+            | Shape::Fluid => ("air", Vec::new()),
         }
     }
 }
@@ -482,6 +518,8 @@ pub enum Shape {
     Plate(Presses),
     /// A rail with the states of vanilla's.
     Rail(Rails),
+    /// A liquid with the states of vanilla's.
+    Fluid,
 }
 
 /// The four sides a fence, a wall or a pane can go on to, clockwise from the north.
@@ -565,6 +603,9 @@ const WALL: &[(&str, &[&str])] = &[
     ("west", &["none", "low", "tall"]),
 ];
 
+/// The one of its liquids: 0 is a source, 1 to 7 is how far it has flowed, and 8 falls.
+const FLUID: &[(&str, &[&str])] = &[("level", &["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15"])];
+
 /// The one of its plants two blocks high.
 const TALL_PLANT: &[(&str, &[&str])] = &[("half", &["upper", "lower"])];
 
@@ -614,6 +655,7 @@ impl Shape {
             Shape::Rail(Rails::Plain) => Some(RAIL),
             Shape::Rail(_) => Some(STRAIGHT_RAIL),
             Shape::TallPlant => Some(TALL_PLANT),
+            Shape::Fluid => Some(FLUID),
             Shape::Cube | Shape::Slab | Shape::Rod | Shape::Plant | Shape::Thin => None,
         }
     }
@@ -654,6 +696,12 @@ impl Shape {
     /// Whether a plate is pressed in one of its states, or a rail has power.
     pub fn is_on(self, state: usize) -> bool {
         self.says(state, "powered") == "true" || !matches!(self.says(state, "power"), "" | "0")
+    }
+
+    /// Whether a liquid fills its block in one of its states, or all but its top: such a one is
+    /// water to whoever is in it. What flows is too shallow for that, and what falls too thin.
+    pub fn is_deep(self, state: usize) -> bool {
+        self == Shape::Fluid && matches!(self.says(state, "level"), "0" | COVERED)
     }
 
     /// The same state with redstone power or without; itself for a shape that has none.
@@ -717,6 +765,7 @@ impl Shape {
             // (The one that nothing can be put in the place of. What bone meal does to it is the
             // plugin's word.)
             Shape::TallPlant => Some("pitcher_plant"),
+            Shape::Fluid => Some("water"),
             Shape::Cube | Shape::Slab | Shape::Rod | Shape::Plant | Shape::Thin => None,
         }
     }
@@ -815,6 +864,7 @@ fn custom_list() -> &'static [Custom] {
             growth: None,
             sapling: None,
             decays: false,
+            fluid: None,
             turn: Turn::Fixed,
             look: Look::SeeThrough,
             shape: Shape::Thin,
@@ -825,7 +875,7 @@ fn custom_list() -> &'static [Custom] {
             lights: &[],
             waterlogs: false,
         };
-        static TEST: [Custom; 27] = [
+        static TEST: [Custom; 29] = [
             // In the order of their ids, as plugin content is.
             Custom {
                 name: TEST_AXLE,
@@ -841,6 +891,7 @@ fn custom_list() -> &'static [Custom] {
                 growth: None,
                 sapling: None,
                 decays: false,
+                fluid: None,
                 turn: Turn::Axis,
                 look: Look::SeeThrough,
                 shape: Shape::Rod,
@@ -865,6 +916,7 @@ fn custom_list() -> &'static [Custom] {
                 growth: None,
                 sapling: None,
                 decays: false,
+                fluid: None,
                 turn: Turn::Facing,
                 look: Look::Solid,
                 shape: Shape::Cube,
@@ -889,6 +941,7 @@ fn custom_list() -> &'static [Custom] {
                 growth: None,
                 sapling: None,
                 decays: false,
+                fluid: None,
                 turn: Turn::Fixed,
                 look: Look::Solid,
                 shape: Shape::Cube,
@@ -913,6 +966,7 @@ fn custom_list() -> &'static [Custom] {
                 growth: Some(Growth { property: "age", one_in: 2, light: 9, bone_meal: true }),
                 sapling: None,
                 decays: false,
+                fluid: None,
                 turn: Turn::Fixed,
                 look: Look::SeeThrough,
                 shape: Shape::Plant,
@@ -937,6 +991,7 @@ fn custom_list() -> &'static [Custom] {
                 growth: None,
                 sapling: None,
                 decays: false,
+                fluid: None,
                 turn: Turn::Fixed,
                 look: Look::Solid,
                 shape: Shape::Cube,
@@ -961,6 +1016,7 @@ fn custom_list() -> &'static [Custom] {
                 growth: None,
                 sapling: None,
                 decays: false,
+                fluid: None,
                 turn: Turn::Axis,
                 look: Look::Unseen,
                 shape: Shape::Cube,
@@ -985,6 +1041,7 @@ fn custom_list() -> &'static [Custom] {
                 growth: None,
                 sapling: None,
                 decays: false,
+                fluid: None,
                 turn: Turn::Horizontal,
                 look: Look::SeeThrough,
                 shape: Shape::Slab,
@@ -1009,6 +1066,7 @@ fn custom_list() -> &'static [Custom] {
                 growth: None,
                 sapling: None,
                 decays: false,
+                fluid: None,
                 turn: Turn::Fixed,
                 look: Look::SeeThrough,
                 shape: Shape::Cube,
@@ -1033,6 +1091,7 @@ fn custom_list() -> &'static [Custom] {
                 growth: None,
                 sapling: None,
                 decays: false,
+                fluid: None,
                 turn: Turn::Horizontal,
                 look: Look::Solid,
                 shape: Shape::Cube,
@@ -1058,6 +1117,7 @@ fn custom_list() -> &'static [Custom] {
                 growth: None,
                 sapling: None,
                 decays: false,
+                fluid: None,
                 turn: Turn::Fixed,
                 look: Look::SeeThrough,
                 shape: Shape::Door(Opens::Wood),
@@ -1082,6 +1142,7 @@ fn custom_list() -> &'static [Custom] {
                 growth: None,
                 sapling: None,
                 decays: false,
+                fluid: None,
                 turn: Turn::Fixed,
                 look: Look::SeeThrough,
                 shape: Shape::Fence,
@@ -1106,6 +1167,7 @@ fn custom_list() -> &'static [Custom] {
                 growth: None,
                 sapling: None,
                 decays: false,
+                fluid: None,
                 turn: Turn::Fixed,
                 look: Look::SeeThrough,
                 shape: Shape::Gate,
@@ -1130,6 +1192,7 @@ fn custom_list() -> &'static [Custom] {
                 growth: None,
                 sapling: None,
                 decays: false,
+                fluid: None,
                 turn: Turn::Fixed,
                 look: Look::SeeThrough,
                 shape: Shape::Trapdoor(Opens::Iron),
@@ -1155,6 +1218,7 @@ fn custom_list() -> &'static [Custom] {
                 growth: None,
                 sapling: None,
                 decays: false,
+                fluid: None,
                 turn: Turn::Fixed,
                 look: Look::SeeThrough,
                 shape: Shape::Pane,
@@ -1184,6 +1248,7 @@ fn custom_list() -> &'static [Custom] {
                 growth: None,
                 sapling: None,
                 decays: false,
+                fluid: None,
                 turn: Turn::Fixed,
                 look: Look::SeeThrough,
                 shape: Shape::Halves,
@@ -1208,6 +1273,7 @@ fn custom_list() -> &'static [Custom] {
                 growth: None,
                 sapling: None,
                 decays: false,
+                fluid: None,
                 turn: Turn::Fixed,
                 look: Look::SeeThrough,
                 shape: Shape::Stairs,
@@ -1232,6 +1298,7 @@ fn custom_list() -> &'static [Custom] {
                 growth: None,
                 sapling: None,
                 decays: false,
+                fluid: None,
                 turn: Turn::Fixed,
                 look: Look::SeeThrough,
                 shape: Shape::Wall,
@@ -1252,6 +1319,7 @@ fn custom_list() -> &'static [Custom] {
                 shape: Shape::Cube,
                 own: &[OwnProperty { name: PERSISTENT, values: &["false", "true"] }],
                 decays: true,
+                fluid: None,
                 ..FLAT_ONE
             },
             Custom {
@@ -1289,6 +1357,27 @@ fn custom_list() -> &'static [Custom] {
                 loot: "flint_test:blocks/yew_sprout",
                 shape: Shape::Plant,
                 plant: Some(Plant { grows_on: &[], replaceable: true, bone_meal: Some(Fed::Into(TEST_SHRUB)) }),
+                ..FLAT_ONE
+            },
+            Custom {
+                name: TEST_SYRUP,
+                hardness: Some(100.0),
+                blast_resistance: Some(100.0),
+                tool: None,
+                fireproof: true,
+                shape: Shape::Fluid,
+                fluid: Some(Fluid { pace: 10, reach: 3, renews: false, hardens: &[("minecraft:lava", "minecraft:sandstone"), (TEST_BRINE, "minecraft:clay")] }),
+                ..FLAT_ONE
+            },
+            Custom {
+                name: TEST_BRINE,
+                hardness: Some(100.0),
+                blast_resistance: Some(100.0),
+                emission: Some(7),
+                tool: None,
+                fireproof: true,
+                shape: Shape::Fluid,
+                fluid: Some(Fluid { pace: 5, reach: 5, renews: true, hardens: &[] }),
                 ..FLAT_ONE
             },
         ];
@@ -1369,6 +1458,12 @@ pub const TEST_SAPLING: &str = "flint_test:yew_sapling";
 pub const TEST_SHRUB: &str = "flint_test:yew_shrub";
 #[cfg(test)]
 pub const TEST_SPROUT: &str = "flint_test:yew_sprout";
+/// Two liquids: one that flows three blocks and hardens where it meets others, and one that flows
+/// five, gives light and makes sources of its own.
+#[cfg(test)]
+pub const TEST_SYRUP: &str = "flint_test:yolk";
+#[cfg(test)]
+pub const TEST_BRINE: &str = "flint_test:zest";
 
 pub mod flag {
     pub const AIR: u32 = 1;
@@ -1575,6 +1670,10 @@ pub fn registry() -> &'static Registry {
                     }
                     if stand.wet {
                         facts.flags |= flag::HAS_FLUID;
+                    }
+                    if body.shape == Shape::Fluid && !body.shape.is_deep(state) {
+                        // (A Java client is shown something dry.)
+                        facts.flags &= !flag::HAS_FLUID;
                     }
                 }
                 facts.flags = if c.requires_tool { facts.flags | flag::REQUIRES_TOOL } else { facts.flags & !flag::REQUIRES_TOOL };
@@ -1916,9 +2015,10 @@ mod tests {
         let r = registry();
         // The axle lies three ways, dry or in water, and the crate turns six: twelve states,
         // before the others' (ids in order). What lies flat comes near the end, then leaves (with a
-        // property of their own), a sapling, a plant of two halves and one that becomes that.
+        // property of their own), a sapling, a plant of two halves and one that becomes that, and
+        // two liquids.
         let flat = 4 + 2 + 16 + 20 + 24 + 24;
-        assert_eq!((r.vanilla_states, r.state_count()), (ids::JAVA_STATE_COUNT, ids::JAVA_STATE_COUNT + 34 + 6 + 80 + 160 + 32 + 32 + 324 + flat + 2 + 1 + 2 + 1));
+        assert_eq!((r.vanilla_states, r.state_count()), (ids::JAVA_STATE_COUNT, ids::JAVA_STATE_COUNT + 34 + 6 + 80 + 160 + 32 + 32 + 324 + flat + 2 + 1 + 2 + 1 + 2 * 16));
         let glow = r.state(TEST_STONE, |_| None).unwrap();
         let planks = r.state(TEST_PLANKS, |_| None).unwrap();
         assert_eq!((glow as usize, planks as usize), (ids::JAVA_STATE_COUNT + 12, ids::JAVA_STATE_COUNT + 16));
@@ -1962,7 +2062,9 @@ mod tests {
                 (TEST_LEAVES, r.block(LEAVES_TEMPLATE).unwrap().default),
                 (TEST_SAPLING, r.block(PLANT_TEMPLATE).unwrap().default),
                 (TEST_SHRUB, r.block(PLANT_TEMPLATE).unwrap().default),
-                (TEST_SPROUT, r.block(PLANT_TEMPLATE).unwrap().default)
+                (TEST_SPROUT, r.block(PLANT_TEMPLATE).unwrap().default),
+                (TEST_SYRUP, ids::STONE),
+                (TEST_BRINE, ids::STONE)
             ]
         );
         assert_eq!(r.props(glow).count(), 0);

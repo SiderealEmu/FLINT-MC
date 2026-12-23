@@ -32,6 +32,11 @@ pub struct Traits {
     leaves_eaten: Option<String>,
 }
 
+/// Those of an item that is good for nothing in particular.
+pub fn none() -> ItemTraits {
+    ItemTraits { description: Vec::new(), rarity: Rarity::Common, burns: 0, composts: 0.0, leaves: Leftover::Nothing, leaves_eaten: None, fireproof: false }
+}
+
 /// What is wrong with an item's traits, if anything.
 pub fn problem(t: &ItemTraits, b: &ItemBehaviour) -> Option<String> {
     let id = |id: &str| !id.starts_with('#') && item_uses::names_an_item(id);

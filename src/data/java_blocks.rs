@@ -52,12 +52,16 @@
 //!   water the only thing with states to spare is the tip of a kelp, whose age nobody sees. Rails
 //!   have many looks and there are few of those, so one past the last of them looks like
 //!   vanilla's in water and like itself out of it.
+//! - A liquid that fills its block, or all but its top, borrows a kelp's too: whoever is in one is
+//!   in water, and swims. The picture around it is a little larger than that water. What flows
+//!   and what falls borrows what lies flat, and one wades through it. One past the last of them
+//!   looks like water.
 //! - A block that is not drawn at all needs one state for all its ways that have one shape
 //!   (and one more in water).
 //!
 //! Without plugin blocks nothing is translated.
 
-use super::blocks::{BlockDef, Body, Look, Opens, Registry, SIDES, Shape, Stand, registry};
+use super::blocks::{BlockDef, Body, COVERED, Look, Opens, Registry, SIDES, Shape, Stand, registry};
 use std::sync::OnceLock;
 
 /// The vanilla block whose spare states carry solid plugin blocks.
@@ -172,7 +176,7 @@ fn like_carriers(shape: Shape) -> (&'static [&'static str], &'static [bool]) {
         Shape::Gate => (&GATES, &[true]),
         Shape::Pane => (&PANE_CARRIERS, &[true]),
         Shape::Cube | Shape::Slab | Shape::Rod | Shape::Plant | Shape::TallPlant | Shape::Fence | Shape::Wall => (&[], &[]),
-        Shape::Thin | Shape::Plate(_) | Shape::Rail(_) => (&[], &[]),
+        Shape::Thin | Shape::Plate(_) | Shape::Rail(_) | Shape::Fluid => (&[], &[]),
     }
 }
 
@@ -223,7 +227,7 @@ pub enum Form {
     Like(Shape, usize),
     /// Fences and walls that go on to these of the four `SIDES`, one at least.
     Barrier([bool; 4]),
-    /// What lies flat on the ground: sheets, pressure plates and rails.
+    /// What lies flat on the ground: sheets, pressure plates and rails, and liquids.
     Flat,
 }
 
@@ -253,6 +257,7 @@ impl Pool {
             (_, Shape::Rod) => Form::Rod(body.axis(stand.way)),
             (_, Shape::Plant | Shape::TallPlant) => Form::Plant,
             (_, Shape::Thin | Shape::Plate(_) | Shape::Rail(_)) => Form::Flat,
+            (_, Shape::Fluid) => return Pool { form: Form::Flat, wet: body.shape.is_deep(stand.way) },
             (_, Shape::Fence | Shape::Wall) => match body.shape.joins(stand.way) {
                 [false, false, false, false] => Form::Rod(1),
                 sides => Form::Barrier(sides),
@@ -338,6 +343,14 @@ fn look_of(body: Body, stand: Stand) -> usize {
         Shape::Fence => 0,
         Shape::Wall => drawn(Shape::Wall, stand.way),
         Shape::Plate(_) => body.shape.is_on(stand.way) as usize,
+        // (Levels past that of one with more of it on top are never there.)
+        Shape::Fluid => {
+            if stand.way > 9 {
+                8
+            } else {
+                stand.way
+            }
+        }
         shape if shape.has_power() => 0,
         _ => stand.way * body.values.max(1) as usize + stand.value,
     }
@@ -378,7 +391,7 @@ pub fn find_room(blocks: &[Body]) -> Vec<Room> {
     };
     let mut out = vec![Room::default(); blocks.len()];
     let mut order: Vec<usize> = (0..blocks.len()).collect();
-    order.sort_by_key(|&k| blocks[k].shape.is_barrier() || matches!(blocks[k].shape, Shape::Plate(_) | Shape::Rail(_)));
+    order.sort_by_key(|&k| blocks[k].shape.is_barrier() || matches!(blocks[k].shape, Shape::Plate(_) | Shape::Rail(_) | Shape::Fluid));
     for k in order {
         let all = pools(blocks[k]);
         out[k] = if blocks[k].shape.is_flat() {
@@ -443,7 +456,7 @@ fn assign(reg: &Registry, blocks: impl Iterator<Item = Body>) -> Vec<Option<u16>
         let mut one = std::collections::BTreeMap::new();
         for stand in (0..body.states()).map(|state| body.stand(state)) {
             let pool = Pool::of(body, stand);
-            let has_room = if stand.wet { room.wet } else { room.dry };
+            let has_room = if pool.wet { room.wet } else { room.dry };
             let next = || if has_room { left.entry(pool).or_insert_with(|| pool.states(reg)).next() } else { None };
             out.push(*one.entry((pool, look_of(body, stand))).or_insert_with(next));
         }
@@ -486,7 +499,9 @@ fn table() -> Option<&'static [u16]> {
 /// stairs, doors and the like as vanilla's of about the same material, another block as the one
 /// it was made from.
 fn look_alike(reg: &Registry, state: u16) -> u16 {
-    reg.like(state).or_else(|| reg.template_of(state)).unwrap_or(0)
+    let like = reg.like(state).or_else(|| reg.template_of(state)).unwrap_or(0);
+    // (A client sees by itself that there is more water above.)
+    if reg.prop(state, "level") == Some(COVERED) && reg.block_of(like).name == "water" { reg.with_prop(like, "level", "0") } else { like }
 }
 
 /// Whether a Java client sees the block's own look for this state of a plugin block. (Not for

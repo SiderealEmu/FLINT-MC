@@ -37,6 +37,7 @@ use super::doors;
 use super::fences;
 use super::flats;
 use super::in_hand;
+use super::liquids;
 use super::mobs::{self, OwnMob};
 use super::models::{self, Model};
 use super::pack_files::{self, Extra};
@@ -70,6 +71,8 @@ const CARRIER: &str = "recovery_compass";
 const CARRIER_STACK: u8 = 64;
 /// Limits on what a plugin may add.
 const MAX_ITEMS: usize = 4096;
+/// (A kind of fluid is told apart by eight bits: `data::behavior::FIRST_OWN` and on.)
+const MAX_LIQUIDS: usize = 200;
 /// The most properties of its own a block can have, the most values one of them can have, and
 /// the most ways to combine their values.
 const MAX_PROPERTIES: usize = 6;
@@ -101,6 +104,8 @@ pub struct Item {
     pub icon: String,
     /// It is the item of a plant.
     pub plant: bool,
+    /// It is a bucket of the plugin's liquid `block`, which is poured out, not placed.
+    pub bucket: bool,
     /// The plugin block this item places (an index into `Registry::blocks`).
     pub block: Option<usize>,
     /// What it does besides being an item (food, a tool, armour), if anything.
@@ -128,8 +133,8 @@ impl Item {
     pub fn tab(&self) -> Tab {
         match self.block {
             _ if self.plant => Tab::Nature,
-            Some(_) => Tab::Construction,
-            None => Tab::Items,
+            Some(_) if !self.bucket => Tab::Construction,
+            _ => Tab::Items,
         }
     }
 }
@@ -204,6 +209,8 @@ pub struct Block {
     /// said it, for `Registry::same_as` (the game goes by `blocks::Custom`).
     pub plant: Option<PlantFacts>,
     pub growth: Option<(String, u32, u8, bool)>,
+    /// The same of how it flows, if it is a liquid.
+    pub fluid: Option<String>,
     /// The trees it turns into, if it is a sapling: what the plugin said, for `Registry::same_as`.
     pub sapling: Option<String>,
     /// It is leaves that go away far from a trunk.
@@ -519,6 +526,7 @@ fn block_problem(b: &CustomBlock) -> Option<String> {
         .or_else(|| (b.light > 15).then(|| "its light must be 0 to 15".into()))
         .or_else(|| b.holds.as_ref().and_then(holds_problem))
         .or_else(|| plant_problem(b))
+        .or_else(|| liquids::problem(b))
         .or_else(|| b.properties.iter().enumerate().find_map(|(i, p)| property_problem(b, i, p)))
         .or_else(|| {
             let ways: usize = b.properties.iter().map(|p| p.values.len()).product();
@@ -565,7 +573,7 @@ fn sapling_problem(b: &CustomBlock) -> Option<String> {
 const MAX_TREES: usize = 64;
 
 /// Whether this is an id with its namespace.
-fn names_something(id: &str) -> bool {
+pub(super) fn names_something(id: &str) -> bool {
     id.split_once(':').is_some_and(|(ns, name)| {
         let ok = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_-./".contains(&b));
         ok(ns) && ok(name)
@@ -815,7 +823,7 @@ fn render_method(b: &CustomBlock, clear: (bool, bool), model: bool) -> &'static 
         (BlockLook::Solid, _) | (BlockLook::Unseen, (false, _)) => "opaque",
         (_, (_, true)) => "blend",
         _ if b.plant.is_some() && !model => "alpha_test_single_sided",
-        (_, (false, _)) if model || b.shape != BlockShape::Cube => "opaque",
+        (_, (false, _)) if model || b.shape != BlockShape::Cube || b.fluid.is_some() => "opaque",
         _ => "alpha_test_single_sided",
     }
 }
@@ -934,6 +942,15 @@ fn settle(plugin: &str, b: &mut CustomBlock, models: &[Model]) {
         (b.look, b.shape, b.needs) = (BlockLook::SeeThrough, BlockShape::Cube, ToolLevel::Hand);
         (b.hardness, b.blast_resistance, b.waterlogs) = (0.0, 0.0, false);
     }
+    if b.fluid.is_some() {
+        // (As vanilla's water and lava.)
+        (b.look, b.needs, b.drops) = (BlockLook::SeeThrough, ToolLevel::Hand, BlockDrops::Nothing);
+        (b.hardness, b.blast_resistance, b.waterlogs, b.fireproof) = (100.0, 100.0, false, true);
+        let traits = b.item_traits.get_or_insert_with(super::traits::none);
+        if matches!(traits.leaves, super::Leftover::Nothing) {
+            traits.leaves = super::Leftover::Item("minecraft:bucket".into());
+        }
+    }
     let of_values = b.properties.iter_mut().flat_map(|p| p.values.iter_mut().map(|v| &mut v.model));
     for model in std::iter::once(&mut b.model).chain(of_values) {
         let Some(name) = model else { continue };
@@ -1008,9 +1025,13 @@ pub fn check(mut declared: Declared) -> Checked {
             settle(&plugin, &mut b, &models);
             if states + body_of(&b).states() > blocks::MAX_CUSTOM {
                 left_out.push(format!(
-                    "the block {id} is left out: the server holds at most {} states of plugin blocks, all plugins together (stairs have 80 of them, a slab has 6, a door or trapdoor 64, a gate, fence or pane 32, a wall 324, a rail 20 or 24)",
+                    "the block {id} is left out: the server holds at most {} states of plugin blocks, all plugins together (stairs have 80 of them, a slab has 6, a door or trapdoor 64, a gate, fence or pane 32, a wall 324, a rail 20 or 24, a liquid 16)",
                     blocks::MAX_CUSTOM
                 ));
+                continue;
+            }
+            if b.fluid.is_some() && blocks.iter().filter(|(_, b)| b.fluid.is_some()).count() >= MAX_LIQUIDS {
+                left_out.push(format!("the liquid {id} is left out: the server holds at most {MAX_LIQUIDS} liquids of plugins"));
                 continue;
             }
             // (There can be more stairs, doors, rails and the like than have room, and what they take
@@ -1096,6 +1117,13 @@ pub fn check(mut declared: Declared) -> Checked {
     let bodies: Vec<blocks::Body> = blocks.iter().map(|(_, b)| body_of(b)).collect();
     for ((id, _), body, room) in blocks.iter().zip(&bodies).zip(java_blocks::find_room(&bodies)).map(|((b, body), room)| (b, body, room)) {
         if room.dry && room.wet {
+            continue;
+        }
+        if body.shape == blocks::Shape::Fluid {
+            log::warn!(
+                "Java players see vanilla's water {} {id}: there is no room left for its look (12 liquids can have one, and what flows shares 76 looks with plates, rails and sheets: a liquid has 8 of them)",
+                if room.wet { "where it flows, in place of" } else { "in place of" },
+            );
             continue;
         }
         if body.shape.is_flat() {
@@ -1193,6 +1221,11 @@ fn spelled(id: &str) -> String {
     id.split(['-', '_']).filter(|w| !w.is_empty()).map(word).collect::<Vec<_>>().join(" ")
 }
 
+/// How many of a block's item fit in a slot: one bucket of a liquid.
+fn block_stack(b: &CustomBlock) -> u8 {
+    if b.fluid.is_some() { 1 } else { 64 }
+}
+
 /// How many of an item fit in a slot: what the plugin said, but one for anything that
 /// wears down.
 fn stack_limit(it: &CustomItem) -> u8 {
@@ -1233,7 +1266,7 @@ impl Checked {
 
     /// Every plugin item (the blocks' items too) and how many fit in a slot.
     pub fn item_stacks(&self) -> Vec<(String, u8)> {
-        self.items.iter().map(|(id, it)| (id.clone(), stack_limit(it))).chain(self.blocks.iter().map(|(id, _)| (id.clone(), 64))).collect()
+        self.items.iter().map(|(id, it)| (id.clone(), stack_limit(it))).chain(self.blocks.iter().map(|(id, b)| (id.clone(), block_stack(b)))).collect()
     }
 
     /// The blocks as the block registry takes them (`data::blocks::install_custom`), in
@@ -1243,7 +1276,11 @@ impl Checked {
         self.blocks
             .iter()
             .map(|(id, b)| {
-                let (template, tool) = if b.plant.is_some() { (blocks::PLANT_TEMPLATE, None) } else { material_facts(b.material) };
+                let (template, tool) = match b {
+                    b if b.plant.is_some() => (blocks::PLANT_TEMPLATE, None),
+                    b if b.fluid.is_some() => (material_facts(BlockMaterial::Stone).0, None),
+                    b => material_facts(b.material),
+                };
                 // Without a tool of its own a block cannot ask for one.
                 let level = if tool.is_some() { b.needs } else { ToolLevel::Hand };
                 Custom {
@@ -1272,6 +1309,12 @@ impl Checked {
                             PlantBoneMeal::Another => blocks::Fed::Another,
                             PlantBoneMeal::Into(id) => blocks::Fed::Into(keep(id.clone())),
                         }),
+                    }),
+                    fluid: b.fluid.as_ref().map(|f| blocks::Fluid {
+                        pace: f.pace,
+                        reach: f.reach,
+                        renews: f.renews,
+                        hardens: Box::leak(f.hardens.iter().map(|m| (keep(m.with.clone()), keep(m.makes.clone()))).collect()),
                     }),
                     growth: b.growth.as_ref().map(|g| blocks::Growth {
                         property: keep(g.property.clone()),
@@ -1361,6 +1404,7 @@ impl Registry {
             .map(|(_, b)| match &b.item_texture {
                 Some(own) => Some(Cow::Borrowed(own.as_slice())),
                 // (Of a tall one the upper half, as of vanilla's.)
+                None if b.fluid.is_some() => Some(Cow::Owned(liquids::bucket(&b.texture))),
                 None if shape_of(b) == blocks::Shape::TallPlant => Some(Cow::Borrowed(b.top.as_ref().unwrap_or(&b.texture).as_slice())),
                 None if b.plant.is_some() || matches!(shape_of(b), blocks::Shape::Pane | blocks::Shape::Rail(_)) => Some(Cow::Borrowed(b.texture.as_slice())),
                 None if b.shape == BlockShape::Door => Some(Cow::Owned(door_icon(&b.texture, b.top.as_ref().unwrap_or(&b.texture)))),
@@ -1390,6 +1434,7 @@ impl Registry {
                             bedrock_id: first_bedrock_id + i as i16,
                             icon: icons[i].clone(),
                             plant: false,
+                            bucket: false,
                             block: None,
                             uses: super::item_uses::build(id, it, carrier),
                             java: vec![super::item_uses::java_cooldown(id), super::traits::java_rarity(it.traits.as_ref())],
@@ -1406,13 +1451,14 @@ impl Registry {
                         let own = flat.is_some() || uses.as_ref().is_some_and(|u| u.traits.need_an_entry(u.info));
                         Item {
                             id: id.to_string(),
-                            display: b.display_name.trim().to_string(),
-                            max_stack: 64,
+                            display: liquids::bucket_name(b).unwrap_or_else(|| b.display_name.trim().to_string()),
+                            max_stack: block_stack(b),
                             handheld: false,
                             glint: false,
                             bedrock_id: if own { first_bedrock_id + i as i16 } else { block_item_id(*k) },
                             icon: if flat.is_some() { icons[i].clone() } else { String::new() },
                             plant: b.plant.is_some(),
+                            bucket: b.fluid.is_some(),
                             block: Some(*k),
                             uses,
                             java: vec![super::item_uses::java_cooldown(id), super::traits::java_rarity(b.item_traits.as_ref())],
@@ -1449,6 +1495,7 @@ impl Registry {
                     drops: drops_of(b),
                     drops_when: drops_when(b),
                     plant: b.plant.as_ref().map(|p| (p.grows_on.clone(), p.replaceable, p.bone_meal.as_ref().map(|does| format!("{does:?}")))),
+                    fluid: b.fluid.as_ref().map(|f| format!("{:?}", (f.pace, f.reach, f.renews, &f.hardens))),
                     growth: b.growth.as_ref().map(|g| (g.property.clone(), g.one_in, g.light, g.bone_meal)),
                     sapling: b.sapling.as_ref().map(|s| format!("{s:?}")),
                     decays: b.decays,
@@ -1491,6 +1538,7 @@ impl Registry {
                                     (None, blocks::Shape::Stairs | blocks::Shape::Halves) => {
                                         cuts::bedrock_geometry(cuts::fills(shape, cuts::dry_states(shape)[0]))
                                     }
+                                    (None, blocks::Shape::Fluid) => format!("geometry.{}", liquids::geometry(0)),
                                     (None, _) if fences::is_joined(shape) => format!("geometry.{}", fences::geometry(shape)),
                                     (None, _) if flats::is_laid(shape) => {
                                         let first = flats::pose(shape, flats::dry_states(shape)[0]);
@@ -1684,8 +1732,9 @@ impl Registry {
     }
 
     /// The state of the plugin block a stack places, if it places one.
+    /// (Not a bucket of a plugin's liquid, which is poured out: `sim::buckets`.)
     pub fn placed_by(&self, s: &ItemStack) -> Option<u16> {
-        self.state_of(&self.blocks[self.of(s)?.block?])
+        self.state_of(Some(&self.blocks[self.of(s)?.block?]).filter(|b| b.shape != blocks::Shape::Fluid)?)
     }
 
     /// The item that places a plugin block, as a stack of one.
@@ -1886,6 +1935,7 @@ impl Registry {
             waterlogs: b.waterlogs,
             fireproof: b.fireproof,
             plant: b.plant.as_ref(),
+            fluid: b.fluid.as_deref(),
             growth: b.growth.as_ref(),
             sapling: b.sapling.as_deref(),
             decays: b.decays,
@@ -1919,6 +1969,7 @@ struct BlockFacts<'a> {
     waterlogs: bool,
     fireproof: bool,
     plant: Option<&'a PlantFacts>,
+    fluid: Option<&'a str>,
     growth: Option<&'a (String, u32, u8, bool)>,
     sapling: Option<&'a str>,
     decays: bool,
@@ -1992,6 +2043,7 @@ fn shape_of(b: &CustomBlock) -> blocks::Shape {
     match b.shape {
         _ if b.plant.as_ref().is_some_and(|p| p.tall) => blocks::Shape::TallPlant,
         _ if b.plant.is_some() => blocks::Shape::Plant,
+        _ if b.fluid.is_some() => blocks::Shape::Fluid,
         BlockShape::Cube => blocks::Shape::Cube,
         BlockShape::Slab => blocks::Shape::Slab,
         BlockShape::Rod => blocks::Shape::Rod,
@@ -2117,6 +2169,8 @@ pub fn shape_box(shape: blocks::Shape, turn: blocks::Turn) -> ([f32; 3], [f32; 3
         (blocks::Shape::Thin, _) => ([0.0; 3], [16.0, 1.0, 16.0]),
         (blocks::Shape::Plate(_), _) => flats::Form::Plate { pressed: false }.pointed(),
         (blocks::Shape::Rail(_), _) => flats::Form::Rail.pointed(),
+        // (Of a source. Nobody points at it: see `custom_blocks`.)
+        (blocks::Shape::Fluid, _) => ([0.0; 3], [16.0, liquids::sixteenths(0), 16.0]),
     }
 }
 
@@ -2330,6 +2384,17 @@ fn java_pack(
                     zip.file(&format!("assets/{ns}/models/block/{folder}{file}.json"), &json(model));
                 }
                 continue;
+            } else if b.shape == blocks::Shape::Fluid {
+                for height in 0..liquids::HEIGHTS {
+                    let model = serde_json::json!({
+                        "parent": "minecraft:block/block",
+                        "ambientocclusion": false,
+                        "textures": { "particle": side, "side": side, "top": top },
+                        "elements": models::java_elements(&liquids::elements(height), &["side", "top"]),
+                    });
+                    zip.file(&format!("assets/{ns}/models/block/{}{file}.json", liquids::java_folder(height)), &json(model));
+                }
+                continue;
             } else if flats::is_laid(b.shape) {
                 let key = if matches!(b.shape, blocks::Shape::Rail(_)) { "rail" } else { "texture" };
                 for (folder, parent, other) in flats::java_models(b.shape) {
@@ -2418,7 +2483,9 @@ fn java_pack(
                     // stairs and gates (whose pictures lie as on any other block all the same).
                     let shape = blocks[k].shape;
                     let locked = matches!(shape, blocks::Shape::Stairs | blocks::Shape::Halves | blocks::Shape::Gate);
+                    let poured = if shape == blocks::Shape::Fluid { liquids::java_folder(liquids::height(stand.way)) } else { String::new() };
                     let (folder, (x, y)) = match shape {
+                        blocks::Shape::Fluid => (poured.as_str(), (0, 0)),
                         blocks::Shape::Stairs | blocks::Shape::Halves => cuts::java_model(shape, stand.way),
                         _ if shape.has_power() => doors::java_model(shape, stand.way),
                         _ if flats::is_laid(shape) => flats::java_model(shape, stand.way),
@@ -2641,6 +2708,13 @@ fn bedrock_pack(
         let mut door_shapes: BTreeMap<String, doors::Pose> = BTreeMap::new();
         let mut joined: BTreeSet<blocks::Shape> = BTreeSet::new();
         let mut laid: BTreeSet<flats::Form> = BTreeSet::new();
+        if blocks.iter().any(|b| b.shape == blocks::Shape::Fluid) {
+            for height in 0..liquids::HEIGHTS {
+                let name = liquids::geometry(height);
+                let geo = models::block_geometry(&format!("geometry.{name}"), &liquids::elements(height), |_| None);
+                files.push((format!("models/blocks/{name}.geo.json"), json(geo)));
+            }
+        }
         for (b, d) in blocks.iter().flat_map(|b| b.drawn.iter().map(move |d| (b, d))) {
             if let Some(m) = d.model.map(|m| &models[m]) {
                 let (ns, name) = split(&m.id);
@@ -2659,13 +2733,13 @@ fn bedrock_pack(
                 for pose in doors::looks(b.shape).into_iter().filter_map(|s| doors::pose(b.shape, s)) {
                     door_shapes.entry(pose.geometry()).or_insert(pose);
                 }
-            } else if b.shape.properties().is_some() && !b.shape.is_plant() {
+            } else if b.shape.properties().is_some() && !b.shape.is_plant() && b.shape != blocks::Shape::Fluid {
                 for way in cuts::dry_states(b.shape).into_iter().map(|s| cuts::fills(b.shape, s)) {
                     if let Some(name) = way.geometry() {
                         cut_shapes.entry(name).or_insert(way);
                     }
                 }
-            } else if b.shape != blocks::Shape::Cube && !b.shape.is_plant() {
+            } else if !matches!(b.shape, blocks::Shape::Cube | blocks::Shape::Fluid) && !b.shape.is_plant() {
                 let (from, to) = shape_box(b.shape, b.turn);
                 let (id, file) = box_geometry(b.shape, b.turn);
                 shapes.entry(file).or_insert_with(|| json(models::block_geometry(id, &models::box_elements(from, to), |_| None)));
@@ -2808,6 +2882,7 @@ pub mod tests {
             sapling: None,
             decays: false,
             item_traits: None,
+            fluid: None,
         }
     }
 
@@ -3018,7 +3093,15 @@ pub mod tests {
                 ..block("yew_shrub", "Yew Shrub")
             };
             let sprout = CustomBlock { plant: grown(false, true, &[], PlantBoneMeal::Into("flint_test:yew_shrub".into())), ..block("yew_sprout", "Yew Sprout") };
-            let blocks = [planks, stone, krate, window, shaft, step, axle, herb, bin].into_iter().chain(yard).chain([leaves, sapling, shrub, sprout]);
+            // Two liquids: a thick one that hardens, and a thin one that shines and renews itself.
+            let flows = |pace, reach, renews, hardens: &[(&str, &str)]| {
+                let hardens = hardens.iter().map(|(with, makes)| crate::plugin::FluidMeeting { with: with.to_string(), makes: makes.to_string() }).collect();
+                Some(crate::plugin::FluidSpec { pace, reach, renews, hardens, bucket_name: None })
+            };
+            let hard = [("minecraft:lava", "minecraft:sandstone"), (blocks::TEST_BRINE, "minecraft:clay")];
+            let yolk = CustomBlock { fluid: flows(10, 3, false, &hard), ..block("yolk", "Yolk") };
+            let zest = CustomBlock { fluid: flows(5, 5, true, &[]), light: 7, top: Some(png(16, [250, 250, 90, 255])), ..block("zest", "Zest") };
+            let blocks = [planks, stone, krate, window, shaft, step, axle, herb, bin].into_iter().chain(yard).chain([leaves, sapling, shrub, sprout, yolk, zest]);
             let declared = Declared {
                 skins: vec![("flint_test".into(), crate::plugin::CustomSkin { name: "keeper".into(), picture: png(64, [120, 80, 40, 255]), slim: true })],
                 player_animations: vec![(
@@ -3640,7 +3723,7 @@ pub mod tests {
         assert!(java.iter().any(|(n, _)| n == "assets/flint_test/textures/block/crate_front.png"));
         let states = parsed(&java, "assets/minecraft/blockstates/note_block.json");
         let ways = plugin_states(&test.blocks);
-        assert_eq!(ways.len(), 34 + 6 + 80 + 160 + 32 + 32 + 324 + (4 + 2 + 16 + 20 + 24 + 24) + 2 + 1 + 2 + 1, "those with the states of vanilla's come after the others");
+        assert_eq!(ways.len(), 34 + 6 + 80 + 160 + 32 + 32 + 324 + (4 + 2 + 16 + 20 + 24 + 24) + 2 + 1 + 2 + 1 + 2 * 16, "those with the states of vanilla's come after the others");
         let carriers = java_blocks::carriers(bodies(&test.blocks));
         let note = carriers.iter().find(|c| c.name == java_blocks::CARRIER).unwrap();
         // (After the six states of the axle, which the note block does not carry.)
@@ -3761,8 +3844,8 @@ pub mod tests {
         assert_eq!(geo["minecraft:geometry"][0]["bones"][0]["cubes"][0]["size"], serde_json::json!([16.0, 8.0, 16.0]));
         // (With 24 for stairs, the upper half of slabs, 8 for doors, 4 each for trapdoors and
         // gates, one each for fences, walls and panes, one each for the items of the first two, and
-        // for what lies flat a sheet, two for plates and three for rails.)
-        assert_eq!(bedrock.iter().filter(|(n, _)| n.starts_with("models/blocks/")).count(), 2 + 25 + 16 + 5 + 6);
+        // for what lies flat a sheet, two for plates and three for rails, and nine for liquids.)
+        assert_eq!(bedrock.iter().filter(|(n, _)| n.starts_with("models/blocks/")).count(), 2 + 25 + 16 + 5 + 6 + 9);
         let terrain = parsed(&bedrock, "textures/terrain_texture.json");
         assert_eq!(terrain["texture_data"]["flint_flint_test_wheel.rim"]["textures"], "textures/blocks/flint_test/model/wheel/rim");
         assert_eq!(file(&bedrock, "textures/blocks/flint_test/model/wheel/rim.png"), png(16, [60, 60, 60, 255]));
@@ -4402,6 +4485,71 @@ pub mod tests {
         assert_eq!(item("assets/flint_test/textures/item/yew_shrub.png"), item(block));
         let lower = serde_json::json!([{ "condition": "minecraft:block_state_property", "block": "flint_test:yew_shrub", "properties": { "half": "lower" } }]);
         assert_eq!(reg.loot_table("flint_test:blocks/yew_shrub").unwrap()["pools"][0]["entries"][0]["conditions"], lower);
+    }
+
+    /// A liquid is as high as it stands on both editions, and its item is a bucket of it.
+    #[test]
+    fn liquids_go_into_both_packs() {
+        let _content = with_test_blocks();
+        let reg = test_content();
+        let b = reg.block("flint_test:yolk").unwrap();
+        assert_eq!((b.shape, plugin_states(std::slice::from_ref(b)).len()), (blocks::Shape::Fluid, 16));
+        let java = crate::plugin::zip::read(&reg.java.zip);
+        for (folder, high) in [("", 14.5), ("liquid_1/", 7.0 * 16.0 / 9.0), ("liquid_7/", 16.0 / 9.0), ("liquid_8/", 16.0)] {
+            let model = parsed(&java, &format!("assets/flint_test/models/block/{folder}yolk.json"));
+            let (from, to) = (&model["elements"][0]["from"], &model["elements"][0]["to"]);
+            assert_eq!((model["elements"].as_array().unwrap().len(), from), (1, &serde_json::json!([0.0, 0.0, 0.0])));
+            assert!((to[1].as_f64().unwrap() - high).abs() < 0.001 && to[0] == 16.0 && to[2] == 16.0, "{folder}: {to}");
+            assert_eq!(model["textures"]["side"], "flint_test:block/yolk");
+        }
+        // The other one has a surface of its own.
+        let model = parsed(&java, "assets/flint_test/models/block/zest.json");
+        assert_eq!((&model["textures"]["side"], &model["textures"]["top"]), (&"flint_test:block/zest".into(), &"flint_test:block/zest_top".into()));
+        assert_eq!(model["elements"][0]["faces"]["up"]["texture"], "#top");
+        // The deep parts are shown on a kelp, and what flows on what lies flat.
+        let shown = |block: &str| String::from_utf8_lossy(file(&java, &format!("assets/minecraft/blockstates/{block}.json"))).into_owned();
+        let kelp = shown("kelp");
+        assert!(kelp.contains("flint_test:block/yolk\"") && kelp.contains("flint_test:block/liquid_8/yolk\""), "{kelp}");
+        let flat: Vec<String> = java.iter().filter(|(n, _)| n.starts_with("assets/minecraft/blockstates/") && !n.ends_with("/kelp.json")).map(|(_, d)| String::from_utf8_lossy(d).into_owned()).collect();
+        for h in 1..=8 {
+            assert!(flat.iter().any(|states| states.contains(&format!("flint_test:block/liquid_{h}/yolk\""))), "height {h}");
+        }
+
+        let bedrock = crate::plugin::zip::read(&reg.bedrock.zip);
+        for (h, high) in [(0, 14.5), (8, 16.0)] {
+            let geo = parsed(&bedrock, &format!("models/blocks/flint_liquid{h}.geo.json"));
+            assert_eq!(geo["minecraft:geometry"][0]["description"]["identifier"], format!("geometry.flint_liquid{h}"));
+            assert_eq!(geo["minecraft:geometry"][0]["bones"][0]["cubes"][0]["size"], serde_json::json!([16.0, high, 16.0]));
+        }
+        // Its item: a bucket with that colour in it, one to a slot.
+        let item = reg.items.iter().find(|i| i.id == "flint_test:yolk").unwrap();
+        assert_eq!((item.bucket, item.display.as_str()), (true, "Yolk Bucket"));
+        let bucket = liquids::bucket(file(&java, "assets/flint_test/textures/block/yolk.png"));
+        assert_eq!(file(&java, "assets/flint_test/textures/item/yolk.png"), bucket);
+        assert!(bedrock.iter().any(|(_, d)| *d == bucket), "Bedrock has the same picture");
+    }
+
+    /// What a liquid cannot be besides.
+    #[test]
+    fn liquids_that_make_no_sense_are_refused() {
+        let spec = || crate::plugin::FluidSpec { pace: 5, reach: 7, renews: false, hardens: Vec::new(), bucket_name: None };
+        let of = |fluid| CustomBlock { fluid: Some(fluid), look: BlockLook::SeeThrough, ..block("oil", "Oil") };
+        let meets = |with: &str, makes: &str| vec![crate::plugin::FluidMeeting { with: with.into(), makes: makes.into() }];
+        assert_eq!(block_problem(&of(spec())), None);
+        assert_eq!(block_problem(&of(crate::plugin::FluidSpec { hardens: meets("vats:honey", "minecraft:oak_log[axis=x]"), ..spec() })), None);
+        for (wrong, why) in [
+            (of(crate::plugin::FluidSpec { pace: 0, ..spec() }), "1 to 1200 ticks"),
+            (of(crate::plugin::FluidSpec { reach: 8, ..spec() }), "0 to 7 blocks"),
+            (of(crate::plugin::FluidSpec { hardens: meets("lava", "minecraft:stone"), ..spec() }), "both are ids"),
+            (CustomBlock { shape: BlockShape::Slab, ..of(spec()) }, "no `shape`"),
+            (CustomBlock { turns: BlockTurn::Facing, ..of(spec()) }, "cannot turn"),
+            (CustomBlock { emits_redstone: true, ..of(spec()) }, "redstone"),
+            (CustomBlock { decays: true, ..of(spec()) }, "neither a plant nor leaves"),
+            (CustomBlock { bottom: Some(png(16, [0, 0, 0, 255])), ..of(spec()) }, "one picture"),
+        ] {
+            let said = block_problem(&wrong).unwrap_or_default();
+            assert!(said.contains(why), "{said:?} does not say {why:?}");
+        }
     }
 
     /// What a sapling and leaves have to say of themselves.

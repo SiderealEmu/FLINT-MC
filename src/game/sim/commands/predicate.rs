@@ -733,7 +733,8 @@ impl Sim {
 
     fn fluid_matches(&self, fp: &FluidPred, b: [i32; 3]) -> bool {
         let f = crate::game::fluid::of(self.world.get_block(b[0], b[1], b[2]));
-        if fp.fluids.as_ref().is_some_and(|h| !h.has(["empty", "water", "lava"][f.kind as usize])) {
+        let name = crate::game::fluid::id_of(f.kind);
+        if fp.fluids.as_ref().is_some_and(|h| !h.has(name.strip_prefix("minecraft:").unwrap_or(name))) {
             return false;
         }
         // (`FlowingFluid.SOURCE` and `LEVEL`; no fluid has no properties.)

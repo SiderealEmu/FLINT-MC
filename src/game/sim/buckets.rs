@@ -20,9 +20,22 @@ pub(super) fn bucket_content(name: &str) -> Option<u8> {
     }
 }
 
+/// The same for a stack: a bucket can hold a plugin's liquid, too.
+pub(super) fn content_of(s: &ItemStack) -> Option<u8> {
+    bucket_content(s.info().name).or_else(|| fluid::kind_of(&crate::plugin::content::get()?.of(s)?.id))
+}
+
 /// Whether `use_bucket` is what a click with this item does (`BucketItem` and `MobBucketItem`).
-pub(super) fn is_bucket(name: &str) -> bool {
-    bucket_content(name).is_some() || mob_bucket(name).is_some()
+pub(super) fn is_bucket(s: &ItemStack) -> bool {
+    content_of(s).is_some() || mob_bucket(s.info().name).is_some()
+}
+
+/// The bucket of this name, as `pickup_block` has it: a plugin's has the id of its liquid.
+pub(super) fn bucket_named(name: &str) -> ItemStack {
+    match crate::plugin::content::get().filter(|_| name.contains(':')).and_then(|c| Some(c.stack(c.item(name)?, 1))) {
+        Some(own) => own,
+        None => ItemStack::new(crate::data::items::item_id(name).unwrap_or(0), 1),
+    }
 }
 
 /// A bucket with a mob in it (vanilla `MobBucketItem`).
@@ -225,14 +238,15 @@ impl Sim {
         let name = r.block_of(state).name;
         match kind::of(state) {
             Kind::Liquid => {
-                if kind::get_int(state, "level") != 0 {
+                let f = fluid::of(state);
+                if !f.source {
                     return None;
                 }
                 self.set_block_flags(p, crate::data::generated::AIR, fl::ALL_IMMEDIATE);
-                Some(if fluid::of(state).kind == LAVA {
-                    ("lava_bucket", "item.bucket.fill_lava", "bucket.fill.lava")
-                } else {
-                    ("water_bucket", "item.bucket.fill", "bucket.fill.water")
+                Some(match fluid::own(f.kind) {
+                    Some(own) => (own.id, "item.bucket.fill", "bucket.fill.water"),
+                    None if f.kind == LAVA => ("lava_bucket", "item.bucket.fill_lava", "bucket.fill.lava"),
+                    None => ("water_bucket", "item.bucket.fill", "bucket.fill.water"),
                 })
             }
             Kind::BubbleColumn => {
@@ -333,7 +347,7 @@ impl Sim {
         let slot = if hand == 0 { pl.inv.selected } else { crate::game::inventory::OFFHAND };
         let mut stack = pl.inv.slots[slot].clone();
         let mob = mob_bucket(stack.info().name);
-        let Some(content) = mob.map(|m| m.fluid).or_else(|| bucket_content(stack.info().name)) else { return };
+        let Some(content) = mob.map(|m| m.fluid).or_else(|| content_of(&stack)) else { return };
         let creative = pl.gamemode == 1;
         let feet = pl.feet();
         if pl.gamemode == 3 {
@@ -343,7 +357,12 @@ impl Sim {
         // a bucket: a Bedrock client says which block it means.)
         let beside = hit.is_none() && pl.env.sneaking;
         let fluids = if content == 0 && mob.is_none() { Fluids::Sources } else { Fluids::None };
-        let Some((pos, face)) = hit.or_else(|| self.player_sees(pl, fluids).map(|s| (s.pos, s.face))) else { return };
+        let sees = || self.player_sees(pl, fluids);
+        // (To a Bedrock client a plugin's liquid is a block one looks through: it says what is
+        // behind it.)
+        let own = |s: &Seen| fluid::of(self.bs(s.pos)).kind >= behavior::FIRST_OWN;
+        let first = if hit.is_some() && fluids == Fluids::Sources { sees().filter(own) } else { None };
+        let Some((pos, face)) = first.map(|s| (s.pos, s.face)).or(hit).or_else(|| sees().map(|s| (s.pos, s.face))) else { return };
         // `level.mayInteract`: spawn protection and the world border.
         if !self.may_interact(id, pos) || !self.may_use_on(id, &stack, pos) {
             return;
@@ -375,7 +394,7 @@ impl Sim {
             let at = feet;
             self.bucket_sound(Some(id), at, java, bedrock);
             self.game_event_at(GameEvent::FluidPickup, pos, GameCtx::by(id));
-            let taken = ItemStack::new(crate::data::items::item_id(item).unwrap(), 1);
+            let taken = bucket_named(item);
             let result = self.filled_result(id, slot, stack.clone(), taken.clone());
             // The bucket is gone from the hand by now, and the full one not there yet.
             let held = |s: &mut Sim, with: ItemStack| s.players.get_mut(&id).map(|p| std::mem::replace(&mut p.inv.slots[slot], with));
