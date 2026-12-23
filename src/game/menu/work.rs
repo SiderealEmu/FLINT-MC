@@ -102,6 +102,9 @@ pub struct Work {
     pub seed: i32,
     pub bookcases: i32,
     pub offers: [i32; 10],
+    /// The same where plugins have a say in it, which `table_asks` tells.
+    pub table: Option<Box<super::judge::Table>>,
+    pub table_asks: bool,
     /// Smithing table: all three inputs are there but nothing can be made.
     pub error: bool,
     /// The player's experience level (anvil and enchanting costs).
@@ -130,7 +133,9 @@ impl Default for Work {
             only_renaming: false,
             seed: 0,
             bookcases: 0,
-            offers: [0, 0, 0, 0, -1, -1, -1, -1, -1, -1],
+            offers: super::judge::no_offers(0),
+            table: None,
+            table_asks: false,
             error: false,
             xp_level: 0,
             patterns: Vec::new(),
@@ -535,9 +540,7 @@ impl View<'_> {
             }
             MenuKind::Enchanting => {
                 let item = self.own(0);
-                let w = &mut self.menu.work;
-                let o = enchant::offers(w.seed, w.bookcases, &item);
-                w.offers = [o.costs[0], o.costs[1], o.costs[2], w.seed, o.clue[0], o.clue[1], o.clue[2], o.level[0], o.level[1], o.level[2]];
+                self.menu.work.offers = self.menu.work.offers_for(&item);
             }
             MenuKind::Loom => self.loom_changed(),
             MenuKind::Cartography => self.cartography_changed(),
@@ -921,7 +924,7 @@ impl View<'_> {
         if w.offers[i] <= 0 || item.is_empty() || (w.xp_level < need || w.xp_level < w.offers[i]) && !self.creative {
             return None;
         }
-        let list = enchant::table_list(w.seed, &item, i, w.offers[i]);
+        let list = w.offered(i, &item);
         if list.is_empty() {
             return None;
         }

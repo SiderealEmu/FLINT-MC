@@ -5703,6 +5703,90 @@ def locks(op, user):
     expect(price[-1:] in ([1], [0]) and 1 in price and left == [4] and number(op.run('clear PlugOp minecraft:iron_sword 0')) == 1, f'an anvil takes half of the two levels ({price}, {left})')
     op.run('clear'); op.run('gamemode creative'); op.run('experience set PlugOp 0 levels'); op.run('gamerule spawn_mobs true'); op.run('kill @e[type=item]')
 
+def smithy(op, user):
+    """What the game does by itself, as the smithy plugin has it: a blast furnace, a campfire, an enchanting table, a worn
+    tool, a villager struck by lightning, diamonds that lie around, and where a portal leads."""
+    fy, x, z = -60, 800, 400
+    op.run('gamerule spawn_mobs false'); op.run('gamemode creative')
+    op.run(f'tp PlugOp {x}.5 {fy} {z}.5', 1.2)
+    op.run(f'fill {x - 6} {fy} {z - 6} {x + 6} {fy + 6} {z + 8} air'); op.run('kill @e[type=item]'); op.run('clear')
+    def said(what): return ' '.join(op.run(what))
+    def face(at): op.look(*op.look_at(at[0] + 0.5, at[1] + 0.5, at[2] + 0.5)); op.pump(0.3)
+
+    # Machines.
+    works = 'cooking_time_spent:%d,cooking_total_time:%d,lit_time_remaining:900,lit_total_time:1600'
+    for i, block in enumerate(('blast_furnace', 'furnace')):
+        op.run(f'setblock {x + 2 + i} {fy} {z + 2} {block}[lit=true]{{Items:[{{Slot:0b,id:"minecraft:raw_iron",count:3}}],{works % (90, 100)}}}')
+    op.run(f'setblock {x - 3} {fy} {z - 3} campfire[lit=true]{{Items:[{{Slot:0b,id:"minecraft:beef",count:1}}],CookingTimes:[I;590,0,0,0],CookingTotalTimes:[I;600,0,0,0]}}')
+    op.pump(1.6)
+    made = [said(f'data get block {x + 2 + i} {fy} {z + 2} Items') for i in range(2)]
+    count = [(re.search(r'count: (\d+), (?:Slot: 2b, )?id: "minecraft:iron_ingot"', m) or re.search(r'id: "minecraft:iron_ingot"[^}]*count: (\d+)', m) or [0, 0])[1] for m in made]
+    expect(count == ['2', '1'], f'a blast furnace makes two ingots of a raw one, a furnace one ({count}, {made})')
+    lies = [passed(op, f'if entity @e[type=item,distance=..12,nbt={{Item:{{id:"minecraft:{i}"}}}}]') for i in ('cooked_beef', 'charcoal')]
+    expect(lies == [True, True], f'a campfire leaves charcoal beside the food ({lies})')
+    op.run('kill @e[type=item]')
+
+    # An enchanting table takes sticks.
+    table = (x, fy, z + 2)
+    op.run('setblock %d %d %d enchanting_table' % table); op.run('gamemode survival'); op.run('experience set PlugOp 30 levels')
+    op.run('item replace entity PlugOp hotbar.0 with minecraft:stick'); op.run('item replace entity PlugOp hotbar.1 with minecraft:lapis_lazuli 9')
+    op.send(54, struct.pack('>h', 8))
+    op.pk.clear(); op.use_on(*table, 1); op.pump(0.6)
+    win = screen(op)[0]
+    if win: op.window = win
+    op.pk.clear()
+    op.click(29, 0, 1); op.click(30, 0, 1); op.pump(0.6)   # (the screen has 2 slots, then the backpack's 27: 29 is hotbar.0)
+    shows = {}
+    for d in op.got(20):
+        _, j = rvi(d, 0); prop, value = struct.unpack('>hh', d[j:j + 4]); shows[prop] = value
+    offers = ([shows.get(i, 0) for i in range(3)], [shows.get(7 + i, -1) for i in range(3)], len({shows.get(4), shows.get(5)}))
+    op.send(17, vi(win or 0) + vi(1)); op.pump(0.6); op.close(); op.pump(0.3)
+    stick = passed(op, 'if items entity PlugOp container.* minecraft:stick[minecraft:enchantments~[{enchantments:"minecraft:knockback",levels:3}]]')
+    left = re.findall(r'has (\d+) experience', said('experience query PlugOp levels'))
+    expect(win and offers == ([1, 5, 0], [1, 3, -1], 1) and stick and left == ['28'], f'an enchanting table offers Knockback for a stick, and gives it ({offers}, {stick}, {left})')
+
+    # A tool on its last legs.
+    op.run('clear'); op.run('item replace entity PlugOp hotbar.0 with minecraft:stone_pickaxe[minecraft:damage=129]'); op.send(54, struct.pack('>h', 0)); op.pump(0.2)
+    worn, stone = [], (x - 2, fy, z + 1)
+    for _ in range(3):
+        op.run('setblock %d %d %d minecraft:netherrack' % stone); face(stone); op.chat.clear()
+        op.dig_seq += 1; op.send(41, vi(0) + javabot.pos_long(*stone) + bytes([1]) + vi(op.dig_seq)); op.pump(0.6)
+        op.dig_seq += 1; op.send(41, vi(3) + javabot.pos_long(*stone) + bytes([1]) + vi(op.dig_seq)); op.pump(0.4)
+        told = any('Your stone pickaxe needs mending' in c for c in op.chat)
+        worn.append((passed(op, 'if block %d %d %d air' % stone), told, (re.findall(r'"minecraft:damage": (\d+)', said('data get entity PlugOp SelectedItem')) or [None])[0]))
+    expect(worn == [(True, False, '130'), (True, True, '130'), (True, True, '130')], f'a tool stops before it breaks ({worn})')
+
+    # A villager under a thundercloud, and a pig.
+    op.run('gamemode creative'); op.run('clear'); at = f'{x}.5 {fy} {z + 5}.5'
+    for mob in ('villager', 'pig'): op.run(f'summon {mob} {at} {{NoAI:1b,Health:900f,Invulnerable:0b,Tags:["struck"]}}')
+    op.run(f'summon lightning_bolt {at}'); op.pump(1.0)
+    there = [passed(op, f'if entity @e[type={m},distance=..12]') for m in ('villager', 'witch', 'pig', 'zombified_piglin')]
+    expect(there == [True, False, False, True], f'lightning makes no witch of a villager ({there})')
+    for m in ('villager', 'witch', 'pig', 'zombified_piglin'): op.run(f'kill @e[type={m},distance=..20]')
+    op.run(f'fill {x - 6} {fy} {z - 6} {x + 6} {fy + 6} {z + 8} air'); op.run('kill @e[type=item]')
+
+    # What lies around for five minutes.
+    for i, item in enumerate(('diamond', 'dirt')): op.run(f'summon item {x + 3}.5 {fy} {z + i * 2}.5 {{Item:{{id:"minecraft:{item}",count:2}},Age:5980s,PickupDelay:32767s}}')
+    op.pump(2.0)
+    lies = [passed(op, f'if entity @e[type=item,distance=..12,nbt={{Item:{{id:"minecraft:{i}"}}}}]') for i in ('diamond', 'dirt')]
+    expect(lies == [True, False], f'diamonds do not vanish, dirt does ({lies})')
+    op.run('kill @e[type=item]')
+
+    # Where a portal leads.
+    portal = (x, fy + 1, z + 3)
+    def build(px, py, pz, d):
+        op.run(f'execute in {d} run fill {px - 1} {py - 1} {pz} {px + 2} {py + 3} {pz} obsidian', 0.5)
+        op.run(f'execute in {d} run fill {px} {py} {pz} {px + 1} {py + 2} {pz} nether_portal[axis=x]', 0.5)
+    op.run(f'execute in the_nether run forceload add {x // 8 - 4} {z // 8 - 4} {x // 8 + 12} {z // 8 + 12}', 3.0)
+    build(*portal, 'overworld'); face(portal)
+    none = list(op.run('beyond', 1.0))
+    build(x // 8 + 5, 70, z // 8 + 3, 'the_nether')
+    leads = list(op.run('beyond', 1.0))
+    said_to = [tuple(map(int, re.findall(r'-?\d+', l.split('leads to')[1])))[:3] for l in leads if 'leads to' in l]
+    expect(any('no portal on the other side' in l for l in none) and said_to in ([(x // 8 + 5, 70, z // 8 + 3)], [(x // 8 + 6, 70, z // 8 + 3)]), f'and a plugin says where a portal leads ({none}, {leads})')
+    op.run(f'execute in the_nether run fill {x // 8 + 4} 69 {z // 8 + 3} {x // 8 + 7} 73 {z // 8 + 3} air'); op.run('execute in the_nether run forceload remove all')
+    op.run(f'fill {x - 6} {fy} {z - 6} {x + 6} {fy + 6} {z + 8} air'); op.run('experience set PlugOp 0 levels'); op.run('gamerule spawn_mobs true')
+
 def main():
     if sys.argv[1] == 'ops':
         print(json.dumps([{'uuid': offline_uuid('PlugOp'), 'name': 'PlugOp', 'level': 4, 'bypassesPlayerLimit': False}], indent=2))
@@ -5817,7 +5901,8 @@ def main():
     has_fortune = any('fortune' in x.lower() for x in r)
     has_graves = any('graves' in x for x in r)
     has_locks = any('locks' in x for x in r)
-    count = has_locks + has_graves + 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market + has_fortune
+    has_smithy = any('smithy' in x for x in r)
+    count = has_smithy + has_locks + has_graves + 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market + has_fortune
 
     op.run(f'tp PlugOp 20 {y + 5} 20', 0.4)
     r = op.run('spawn', 0.8)
@@ -5825,7 +5910,7 @@ def main():
 
     # Every part, or those named after the server's folder: with a server each, two halves
     # run at the same time (`gems`, and `warden permissions items menus bank staff`).
-    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'market', 'worlds', 'fortune', 'graves', 'locks', 'care']
+    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'market', 'worlds', 'fortune', 'graves', 'locks', 'smithy', 'care']
     if has_warden and 'warden' in parts:
         warden(op, user, out, folder)
         warden_events(op, folder)
@@ -5945,6 +6030,8 @@ def main():
         graves(op, user)
     if has_locks and 'locks' in parts:
         locks(op, user)
+    if has_smithy and 'smithy' in parts:
+        smithy(op, user)
     if has_bakery and 'care' in parts:
         return care(op, user, out, folder)
     op.sock.close(); user.sock.close()

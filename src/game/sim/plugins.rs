@@ -3458,6 +3458,10 @@ impl pl::Host for Sim {
         crate::data::start_files::full(id.and_then(|i| registry().biomes.get(i as usize)).map_or("plains", |b| b.0))
     }
 
+    fn portal_exit(&mut self, pos: pl::BlockPos) -> Result<Option<pl::BlockPos>, String> {
+        self.plug_portal_exit(pos)
+    }
+
     fn is_loaded(&mut self, pos: pl::BlockPos) -> bool {
         self.plug_peek(pos.dimension) && self.world.is_loaded(ChunkPos::of_block(pos.x, pos.z))
     }

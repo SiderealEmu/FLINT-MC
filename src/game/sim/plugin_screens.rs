@@ -124,6 +124,7 @@ impl Sim {
         crafter_view(&self.containers, &mut menu, &cont);
         menu.work.xp_level = p.xp_level;
         menu.set_judged(self.results_judged(id));
+        menu.work.table_asks = self.table_asks(id);
         let mut v = View::new(&mut inv, &mut cont, &mut menu, p.gamemode == 1);
         v.only = p.limited_crafting.then_some(&p.book.known);
         let before = lying(&v);
@@ -173,7 +174,7 @@ impl Sim {
     /// Ask plugins about the result that came up on a player's screen, and show what they say.
     /// Whether there was one to ask about, and somebody to ask.
     pub(super) fn ask_results(&mut self, id: i32) -> bool {
-        let mut asked = false;
+        let mut asked = self.ask_table(id);
         for _ in 0..ROUNDS {
             let Some((q, kind, block)) = self.players.get(&id).and_then(|p| Some((p.menu.question()?.clone(), p.menu.kind, p.menu.block))) else { break };
             let told = Told::new([q.result.clone()]);
@@ -213,10 +214,11 @@ impl Sim {
 
     /// Results that came up while no plugin could be asked, in the middle of a plugin's call.
     pub(super) fn ask_late_results(&mut self) {
-        if !self.plugins.subscribed(Ev::PrepareResult) {
+        if !self.plugins.subscribed(Ev::PrepareResult) && !self.plugins.subscribed(Ev::PrepareEnchant) {
             return;
         }
-        let late: Vec<i32> = self.players.all().filter(|p| p.menu.question().is_some()).map(|p| p.snap.id).collect();
+        let waits = |p: &&Player| p.menu.question().is_some() || p.menu.work.table.as_ref().is_some_and(|t| t.says.is_none());
+        let late: Vec<i32> = self.players.all().filter(waits).map(|p| p.snap.id).collect();
         if late.is_empty() {
             return;
         }

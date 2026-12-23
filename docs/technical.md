@@ -1020,6 +1020,10 @@ what it sends.
   away until the click is over, and is worked out again with the answer
   (`src/game/menu/judge.rs`). A Bedrock game works results out for itself: its request waits for
   the answer, and what it took for something else is sent anew.
+  What goes on without a player's click is asked about where it happens
+  (`src/game/sim/plugin_makes.rs`): a machine before the tick it is done in, a mob once the one it
+  turns into is there (which gives everything back if it may not). What wears down while a player's
+  own tick or a fight goes on is put aside, and worn down at their next tick by what plugins say.
   A moving structure is drawn as block displays, which no game stands on. One made solid
   (`game/sim/structure_solids.rs`) gives each Java player near it unseen shulkers in the places
   of the blocks close to them: their game takes those for ground and walls and walks on them by

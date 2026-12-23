@@ -769,6 +769,9 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Plugins have a say on the game's own screens and in hoppers: chests that only give to their
   owner, crafted things changed or kept back, an anvil's price, hoppers with a filter. Tested with
   scripted clients of both editions.
+- [x] Plugins have a say in what the game does by itself: what furnaces, campfires, brewing stands
+  and crafters make, what enchanting tables offer, how tools wear down, mobs that turn into others
+  and items that vanish. Tested with scripted clients of both editions.
 - [x] Recipes that ask for a tag take plugins' items in it (a plugin's planks make sticks and
   chests). Tested with scripted clients of both editions.
 - [x] Plugins in JavaScript and TypeScript: an SDK with a build tool, types for editors,

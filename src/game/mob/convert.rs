@@ -94,6 +94,11 @@ pub fn common(from: &Mob, to: &mut Mob, preserve_loot: bool) {
     }
 }
 
+/// Whether it may turn into something else now: a plugin that said no is not asked again at once.
+pub fn may(m: &Mob, cx: &Cx) -> bool {
+    m.stays_until <= cx.tick
+}
+
 /// `addFreshEntity` for the new mob (it joins `from`'s team) and `discard` of the old one.
 pub fn finish(from: &mut Mob, cx: &mut Cx, to: Mob) {
     cx.push(Action::Converted { from: from.id, team: from.team.clone(), mob: Spawned(Box::new(to)) });

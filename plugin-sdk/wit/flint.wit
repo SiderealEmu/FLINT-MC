@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.72.0;
+package flint:plugin@0.73.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -2642,6 +2642,45 @@ interface types {
         change(made),
     }
 
+    /// One of the three buttons of an enchanting table.
+    record enchant-offer {
+        /// The levels a player must have for it. 0: the button offers nothing.
+        level: u32,
+        /// What the item gets. The button's tooltip names the first of these.
+        enchantments: list<enchantment>,
+    }
+
+    /// A plugin's answer to what an enchanting table offers.
+    variant enchant-outcome {
+        unhandled,
+        allow,
+        /// Nothing is offered.
+        cancel,
+        /// This is offered instead: the first is the upper button, and buttons left out offer
+        /// nothing. Plugins asked after this one see these.
+        change(list<enchant-offer>),
+    }
+
+    /// A plugin's answer to what a machine is about to make.
+    variant machine-outcome {
+        unhandled,
+        allow,
+        /// Nothing is made, and nothing used up (but fuel).
+        cancel,
+        /// This is made instead. Plugins asked after this one see it.
+        change(list<item-stack>),
+    }
+
+    /// A plugin's answer to a number about to change something.
+    variant amount-outcome {
+        unhandled,
+        allow,
+        /// None at all.
+        cancel,
+        /// So much instead. Plugins asked after this one see the new number.
+        change(u32),
+    }
+
     /// A plugin's answer to how long a fish takes to notice a bobber.
     variant fish-wait-outcome {
         unhandled,
@@ -3822,6 +3861,12 @@ interface server {
     place-structure: func(id: string, at: block-pos) -> result<_, string>;
     /// Use bone meal on a block, as a player or a dispenser would. False: nothing came of it.
     bone-meal: func(at: block-pos) -> bool;
+    /// Where a nether portal here leads (`pos` need not be one): a block at the foot of the portal
+    /// nearest to the place in the other dimension, as the game picks it for somebody who goes
+    /// through. None
+    /// when there is none near enough: the game would build a new one there. It looks through
+    /// saved land, which can take a moment, so do not ask in every tick.
+    portal-exit: func(pos: block-pos) -> result<option<block-pos>, string>;
     /// Whether the chunk holding a position is loaded.
     is-loaded: func(pos: block-pos) -> bool;
     /// Ask for a chunk to be read, or generated if it never was, without anyone going
@@ -4103,7 +4148,7 @@ interface server {
 /// Events the server tells a plugin about. Each returns an `outcome`; events that can be
 /// cancelled say so.
 interface events {
-    use types.{made, made-outcome, slot-change, data-holder, blow, hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, drops, drops-outcome, player-drops, player-drops-outcome, heal-cause, heal-outcome, experience-outcome, effect, equipment-slot, form-response, menu-click, http-response, socket-event, found-place, announcement, teleport-cause, weather, structure-click, reply};
+    use types.{enchant-offer, enchant-outcome, machine-outcome, amount-outcome, made, made-outcome, slot-change, data-holder, blow, hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, drops, drops-outcome, player-drops, player-drops-outcome, heal-cause, heal-outcome, experience-outcome, effect, equipment-slot, form-response, menu-click, http-response, socket-event, found-place, announcement, teleport-cause, weather, structure-click, reply};
 
     // ----- players coming and going -----
 
@@ -4177,6 +4222,11 @@ interface events {
     on-wear: func(player: player, slot: equipment-slot, item: option<item-stack>, was: option<item-stack>) -> outcome;
     /// Something a player held or wore is worn out and gone. `item` is what it was.
     on-item-break: func(player: player, item: item-stack) -> outcome;
+    /// Something a player holds or wears is about to wear by `amount` (what Unbreaking spares it is
+    /// taken off already). It breaks when that is `left` or more. Can be cancelled (it does not
+    /// wear), or changed. Told once a tick for each item, for all of that tick. What plugins wear
+    /// down themselves (`wear-item`) is not told.
+    on-item-wear: func(player: player, item: item-stack, amount: u32, left: u32) -> amount-outcome;
     /// A player is about to get an effect they do not have, or a stronger one than the one they
     /// have (that it only lasts longer again, as in the light of a beacon, is not told).
     /// `source` is the entity that gives it, if one does. Can be cancelled. Effects given by a
@@ -4238,12 +4288,26 @@ interface events {
     /// A player enchanted an item at an enchanting table for this many levels: `item` is what
     /// came out.
     on-enchant: func(player: player, item: item-stack, levels: u32) -> outcome;
+    /// An enchanting table (`pos`; none for one a plugin opened) with this many `bookshelves` round
+    /// it is about to offer a player something for `item`: `offers` are its three buttons. Can be
+    /// cancelled (nothing is offered) or changed, also for things the game does not enchant:
+    /// their `offers` are three empty ones. The upper button costs one level and one lapis lazuli,
+    /// the middle one two of each, the lowest three. Asked when an item is put in, and again after
+    /// each enchanting.
+    on-prepare-enchant: func(player: player, pos: option<block-pos>, item: item-stack, bookshelves: u32, offers: list<enchant-offer>) -> enchant-outcome;
     /// A machine made something: a furnace, a smoker, a blast furnace or a campfire cooked, a
     /// brewing stand brewed, a crafter crafted. `used` is what it took for that (for a brewing
     /// stand what went in on top, then the bottles as they were; the fuel is not told), and
     /// `made` what came of it (for a crafter also what is left over, such as empty buckets).
     /// Told once for each time a recipe was used.
     on-make: func(pos: block-pos, block: string, used: list<item-stack>, made: list<item-stack>) -> outcome;
+    /// A machine is about to make something: as `on-make`, which comes after it, but this can be
+    /// cancelled (nothing is made; a furnace, a campfire or a brewing stand starts over, a crafter
+    /// fails) or changed. Of a changed list a furnace takes the first (what does not fit on what
+    /// lies there already is not made); a brewing stand fills the bottles that would have changed
+    /// one after the other; a campfire and a crafter throw out all of it. A list without anything
+    /// uses up what went in for nothing.
+    on-prepare-make: func(pos: block-pos, block: string, used: list<item-stack>, made: list<item-stack>) -> machine-outcome;
     /// A player bought something from a villager or a wandering trader.
     on-trade: func(player: player, trader: entity, item: item-stack) -> outcome;
     /// A player finished an advancement (`minecraft:story/mine_stone`). `title` is what the
@@ -4344,6 +4408,16 @@ interface events {
     on-entity-death: func(entity: entity, killer: option<s32>) -> outcome;
     /// A player tamed an animal, which is theirs now.
     on-tame: func(player: player, entity: entity) -> outcome;
+    /// A mob is about to turn into another: a zombie into a drowned one, a zombie villager into a
+    /// villager it was cured to be, a piglin outside the Nether, a pig or a villager that lightning
+    /// struck, a villager a zombie killed, a tadpole, a shorn mooshroom. `into` is what it would be,
+    /// `minecraft:drowned`. Can be cancelled: it stays what it is, and is asked about again five
+    /// seconds later at the soonest (a villager that was killed is dead then). Not for slimes that
+    /// split.
+    on-transform: func(mob: entity, into: string) -> outcome;
+    /// A dropped item has lain there for five minutes and is about to vanish. Can be cancelled: it
+    /// stays for another five.
+    on-item-despawn: func(item: entity) -> outcome;
     /// Two animals had a young one (or laid eggs: no `child`). `player` fed them, if they are
     /// here. To keep the young one out of the world, cancel its `on-entity-spawn`.
     on-breed: func(player: option<player>, parent: entity, other: entity, child: option<entity>) -> outcome;

@@ -2987,6 +2987,65 @@ async function locks(c, run, eye) {
   await run('/clear'); await run('/gamemode creative'); await run(`/setblock ${where} air`)
 }
 
+// What the game does by itself (API 0.73), with the smithy plugin: an enchanting table that takes
+// sticks, and armour that stops before it breaks.
+async function smithy(c, run, eye) {
+  const fx = Math.floor(eye.x), fy = Math.round(eye.y - 1.62), fz = Math.floor(eye.z), at = { x: fx, y: fy, z: fz + 2 }, spot = `${at.x} ${at.y} ${at.z}`
+  const texts = () => [...(c.got.text || []).map(t => t.message || ''), ...(c.got.set_title || []).map(t => t.text || '')].map(t => t.replace(/§./g, ''))
+  const slot = (container_id, s, stack_id) => ({ slot_type: { container_id }, slot: s, stack_id })
+  let nextReq = -1601
+  const request = async actions => {
+    const id = nextReq; nextReq -= 2
+    c.got.item_stack_response = []
+    c.queue('item_stack_request', { requests: [{ request_id: id, actions, custom_names: [], cause: 'chat_public' }] })
+    await sleep(450)
+    return (c.got.item_stack_response || []).flatMap(p => p.responses).find(x => x.request_id === id)
+  }
+  const idIn = (r, container, index) => (((r && r.containers || []).find(g => g.slot_type.container_id === container) || { slots: [] }).slots.find(s => s.slot === index) || {}).item_stack_id
+  await run('/clear'); await run('/gamemode survival'); await run('/experience set BedPlug 30 levels')
+  await run(`/fill ${fx - 4} ${fy} ${fz - 4} ${fx + 4} ${fy + 3} ${fz + 4} air`); await run(`/tp BedPlug ${fx + 0.5} ${fy} ${fz + 0.5}`, 600)
+  for (let i = 0; i < 4; i++) { input(c, { x: fx + 0.5, y: eye.y, z: fz + 0.5 }, { yaw: 0, head_yaw: 0, pitch: 29 }); await sleep(50) }
+  await run(`/setblock ${spot} minecraft:enchanting_table`)
+  c.got.inventory_slot = []
+  await run('/item replace entity BedPlug hotbar.0 with minecraft:stick'); await run('/item replace entity BedPlug hotbar.1 with minecraft:lapis_lazuli 9', 500)
+  const held = [0, 1].map(i => ((c.got.inventory_slot || []).filter(p => p.slot === i && p.item && p.item.network_id).pop() || { item: {} }).item.stack_id || 0)
+  c.got.container_open = []; c.got.player_enchant_options = []
+  c.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0, legacy_transactions: undefined }, transaction_type: 'item_use', actions: [],
+    transaction_data: { action_type: 'click_block', trigger_type: 'player_input', block_position: at, face: 2, hotbar_slot: 8, hand: 'main_hand',
+      held_item: { network_id: 0, count: 0, metadata: 0, has_stack_id: false, block_runtime_id: 0, extra: { has_nbt: 'false', can_place_on: [], can_destroy: [] } },
+      player_pos: { x: fx + 0.5, y: eye.y, z: fz + 0.5 }, click_pos: { x: 0.5, y: 0.5, z: 0 }, block_runtime_id: 0, client_prediction: 'success', client_cooldown_state: 'off' } } })
+  await sleep(800)
+  const w = (c.got.container_open || [])[0]
+  const place = (n, count, container, s) => request([{ type_id: 'place', legacy_type_id: 1, count, source: slot('hotbar', n, held[n]), destination: slot(container, s, 0) }])
+  const a = idIn(await place(0, 1, 'enchanting_input', 14), 'enchanting_input', 14), b = idIn(await place(1, 9, 'enchanting_lapis', 15), 'enchanting_lapis', 15)
+  await sleep(300)
+  const offers = (c.got.player_enchant_options || []).filter(p => p.options.length > 0).pop()
+  const list = o => ['equip_enchants', 'held_enchants', 'self_enchants'].flatMap(k => o[k] || []).map(e => [e.id, e.level])
+  const seen = offers ? offers.options.map(o => [o.cost, list(o)]) : []
+  const zig = v => v >= 0 ? v * 2 : -v * 2 - 1
+  const r = offers && offers.options[1] && await request([{ type_id: 'craft_recipe', legacy_type_id: 10, recipe_network_id: zig(offers.options[1].option_id), times_crafted: 1 },
+    { type_id: 'consume', legacy_type_id: 5, count: 1, source: slot('enchanting_input', 14, a) },
+    { type_id: 'place', legacy_type_id: 1, count: 1, source: slot('creative_output', 50, 0), destination: slot('enchanting_input', 14, 0) }])
+  if (w) { c.queue('container_close', { window_id: w.window_id, window_type: w.window_type, server: false }); await sleep(500) }
+  const inv = (await run('/data get entity @s Inventory', 600)).join(' ').replace(/§./g, '')
+  // (Knockback is 12 in Bedrock's list.)
+  check('an enchanting table offers a Bedrock player Knockback for a stick, and gives it', w && a && b && short(seen) === '[[1,[[12,1]]],[5,[[12,3]]]]' && r && r.status === 'ok' && /"minecraft:knockback": 3/.test(inv),
+    short([!!w, a, b, seen, r, inv]))
+
+  await run(`/setblock ${spot} air`); await run('/clear'); await run('/effect give @s instant_health 1 5')
+  await run('/item replace entity @s armor.chest with minecraft:iron_chestplate[minecraft:damage=238]', 400)
+  const worn = []
+  for (let i = 0; i < 3; i++) {
+    c.got.text = []; c.got.set_title = []
+    await run('/damage @s 6 minecraft:mob_attack', 900)
+    const said = texts().some(t => t.includes('Your iron chestplate needs mending'))
+    worn.push([said, (/"minecraft:damage": (\d+)/.exec((await run('/data get entity @s equipment.chest', 400)).join(' ').replace(/§./g, '')) || [])[1]])
+    await run('/effect give @s instant_health 1 5', 300)
+  }
+  check('and armour stops before it breaks', short(worn) === '[[false,"239"],[true,"239"],[true,"239"]]', short(worn))
+  await run('/clear'); await run('/gamemode creative'); await run('/experience set BedPlug 0 levels')
+}
+
 // What only one player sees (API 0.61), with the hunt plugin: gold that is not there, and words.
 // The example written in JavaScript (plugin-sdk/js/examples/fortune): its cookie is eaten and the
 // paper in it read a second later, and it waits for the answer to a form.
@@ -3301,6 +3360,7 @@ async function main() {
   if (has('Fortune')) await fortune(c, run, eye, BigInt(start.runtime_entity_id))
   if (has('graves')) await graves(c, run, eye, BigInt(start.runtime_entity_id))
   if (has('locks')) await locks(c, run, eye)
+  if (has('smithy')) await smithy(c, run, eye)
   if (has('bakery')) await care(c, run, cmds)
 
   report()

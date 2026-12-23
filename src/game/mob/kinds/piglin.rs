@@ -1026,7 +1026,7 @@ impl Behavior for Piglin {
         brain::tick(m, cx);
         update_activity(m, cx);
         brain::sync_target(m, cx);
-        if piglin_base::conversion_due(m) {
+        if piglin_base::conversion_due(m) && super::super::convert::may(m, cx) {
             cancel_admiring(m, cx);
             for stack in take_inventory(m) {
                 combat::drop_item(m, cx, stack);

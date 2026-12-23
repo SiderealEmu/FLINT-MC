@@ -65,13 +65,13 @@ pub use bindings::flint::plugin::types::{
 };
 
 pub use bindings::flint::plugin::types::{
-    Advancement, AdvancementProgress, ArmMotion, ArmMotionKind, BedBlock, BlockClick, Blow, Border, BorderMove, Click, CreativeTab, DamageOutcome, DataHolder,
-    Drops, DropsOutcome, ExperienceOutcome, FishOutcome, FishWaitOutcome, FlatLayer, FoundPlace, HealCause, HealOutcome, HeldPose, HeldSpec, HeldStage, InHand,
-    ItemInfo, ItemTraits, ItemUse, KnownPlayer, LayeredOre, Leftover, LightLevel, LookSetting, Made, MadeOutcome, MenuKeeping, MessagePart, NameTag, NewWorld,
-    Npc, NpcPose, NpcSkin, Objective, OpenSlot, OreBed, PackEdition, PackFile, PlaceKind, PlainMove, PlayerAnimations, PlayerDrops, PlayerDropsOutcome, Rarity,
-    RecipeInfo, RecipePlace, Reply, SaplingSpec, ScorePlace, ScreenSlot, ServerList, Shot, ShownBlock, SkinParts, SlotChange, SlotUse, SocketEnd, SocketEvent,
-    SocketMessage, StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing,
-    TemplateTurn, TextColour, TradeOffer, Tree, WorldGround,
+    Advancement, AdvancementProgress, AmountOutcome, ArmMotion, ArmMotionKind, BedBlock, BlockClick, Blow, Border, BorderMove, Click, CreativeTab,
+    DamageOutcome, DataHolder, Drops, DropsOutcome, EnchantOffer, EnchantOutcome, ExperienceOutcome, FishOutcome, FishWaitOutcome, FlatLayer, FoundPlace,
+    HealCause, HealOutcome, HeldPose, HeldSpec, HeldStage, InHand, ItemInfo, ItemTraits, ItemUse, KnownPlayer, LayeredOre, Leftover, LightLevel, LookSetting,
+    MachineOutcome, Made, MadeOutcome, MenuKeeping, MessagePart, NameTag, NewWorld, Npc, NpcPose, NpcSkin, Objective, OpenSlot, OreBed, PackEdition, PackFile,
+    PlaceKind, PlainMove, PlayerAnimations, PlayerDrops, PlayerDropsOutcome, Rarity, RecipeInfo, RecipePlace, Reply, SaplingSpec, ScorePlace, ScreenSlot,
+    ServerList, Shot, ShownBlock, SkinParts, SlotChange, SlotUse, SocketEnd, SocketEvent, SocketMessage, StructureClick, StructureClicks, StructureHit,
+    StructurePos, TagKind, Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree, WorldGround,
 };
 
 impl Tree {
@@ -112,6 +112,13 @@ pub mod server {
 pub mod prelude {
     pub use crate::server;
     pub use crate::{
+        AmountOutcome, ArmMotionKind, BlockClick, Blow, Border, Click, DamageOutcome, DataHolder, Drops, DropsOutcome, EnchantOffer, EnchantOutcome,
+        ExperienceOutcome, FishOutcome, FishWaitOutcome, FoundPlace, HealCause, HealOutcome, HeldPose, HeldSpec, ItemTraits, ItemUse, Leftover, MachineOutcome,
+        Made, MadeOutcome, MenuItem, MessagePart, NameTag, NewWorld, Npc, NpcPose, NpcSkin, Objective, OreBed, PlainMove, PlayerDrops, PlayerDropsOutcome,
+        PressedBy, Rarity, Reply, ScorePlace, ScreenSlot, ServerList, Shot, SkinParts, SlotChange, StructureClick, StructureClicks, StructurePos, TagKind,
+        Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree,
+    };
+    pub use crate::{
         Announcement, ArmourLook, ArmourPiece, ArmourSpec, AwayPlayer, BarColor, BarStyle, BlockBoxesKind, BlockCause, BlockDrops, BlockHolds, BlockInfo,
         BlockLook, BlockMaterial, BlockPos, BlockShape, BlockTurn, BlockValue, Book, BossBar, ChatOutcome, ChunkBlocks, ChunkPos, Command, CommandSender,
         Content, CookingStation, CustomBlock, CustomIcon, CustomItem, CustomMob, CustomModel, CustomRecipe, CustomSound, DbRows, DbValue, Dimension,
@@ -120,13 +127,6 @@ pub mod prelude {
         MenuClick, MobShape, ModelAxis, ModelPose, Outcome, Player, PlayerItems, PlayerTime, Plugin, PluginInfo, PluginStanding, PluginState, ProjectileHit,
         RayBlock, RayHit, RayStops, RayTarget, ScreenCorner, ScreenPicture, ShieldSpec, ShownBlock, SignOutcome, SocketEnd, SocketEvent, SocketMessage,
         SoundCategory, StructureBlock, StructureMotion, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, WebSocket, Workstation, WornLook,
-    };
-    pub use crate::{
-        ArmMotionKind, BlockClick, Blow, Border, Click, DamageOutcome, DataHolder, Drops, DropsOutcome, ExperienceOutcome, FishOutcome, FishWaitOutcome,
-        FoundPlace, HealCause, HealOutcome, HeldPose, HeldSpec, ItemTraits, ItemUse, Leftover, Made, MadeOutcome, MenuItem, MessagePart, NameTag, NewWorld,
-        Npc, NpcPose, NpcSkin, Objective, OreBed, PlainMove, PlayerDrops, PlayerDropsOutcome, PressedBy, Rarity, Reply, ScorePlace, ScreenSlot, ServerList,
-        Shot, SkinParts, SlotChange, StructureClick, StructureClicks, StructurePos, TagKind, Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing,
-        TemplateTurn, TextColour, TradeOffer, Tree,
     };
     pub use crate::{block_property, db, http, permission, stash, template};
 }
@@ -299,6 +299,18 @@ pub trait Plugin: 'static {
     fn on_item_break(&mut self, player: Player, item: ItemStack) -> Outcome {
         Outcome::Unhandled
     }
+    /// Something a player holds or wears is about to wear by `amount`, and breaks if that is
+    /// `left` or more. Can be cancelled, or changed ([`AmountOutcome::Change`]).
+    ///
+    /// ```ignore
+    /// /// Nothing breaks: the last bit of it stays.
+    /// fn on_item_wear(&mut self, _: Player, _: ItemStack, amount: u32, left: u32) -> AmountOutcome {
+    ///     if amount < left { AmountOutcome::Allow } else { AmountOutcome::Change(left.saturating_sub(1)) }
+    /// }
+    /// ```
+    fn on_item_wear(&mut self, player: Player, item: ItemStack, amount: u32, left: u32) -> AmountOutcome {
+        AmountOutcome::Unhandled
+    }
     /// A player is about to get an effect, or a stronger one than they have (cancellable).
     /// `source` is the entity that gives it, if one does.
     fn on_effect(&mut self, player: Player, effect: Effect, source: Option<i32>) -> Outcome {
@@ -392,11 +404,23 @@ pub trait Plugin: 'static {
     fn on_enchant(&mut self, player: Player, item: ItemStack, levels: u32) -> Outcome {
         Outcome::Unhandled
     }
+    /// An enchanting table with so many `bookshelves` round it is about to offer something for
+    /// `item`. Can be cancelled (nothing is offered) or changed, also for things the game does not
+    /// enchant ([`EnchantOffer::new`] makes one; the upper button comes first).
+    fn on_prepare_enchant(&mut self, player: Player, pos: Option<BlockPos>, item: ItemStack, bookshelves: u32, offers: Vec<EnchantOffer>) -> EnchantOutcome {
+        EnchantOutcome::Unhandled
+    }
     /// A machine made something: a furnace, a smoker, a blast furnace or a campfire cooked, a
     /// brewing stand brewed, a crafter crafted. `used` is what it took for that, without the
     /// fuel, and `made` what came of it.
     fn on_make(&mut self, pos: BlockPos, block: String, used: Vec<ItemStack>, made: Vec<ItemStack>) -> Outcome {
         Outcome::Unhandled
+    }
+    /// A machine is about to make something: [`Plugin::on_make`] comes after it. Can be cancelled
+    /// (nothing is made or used up), or changed: a furnace takes the first of the list, a brewing
+    /// stand fills its bottles in that order, a campfire and a crafter throw out all of it.
+    fn on_prepare_make(&mut self, pos: BlockPos, block: String, used: Vec<ItemStack>, made: Vec<ItemStack>) -> MachineOutcome {
+        MachineOutcome::Unhandled
     }
     /// A player bought something from a villager or a wandering trader.
     fn on_trade(&mut self, player: Player, trader: Entity, item: ItemStack) -> Outcome {
@@ -518,6 +542,17 @@ pub trait Plugin: 'static {
     }
     /// A player tamed an animal.
     fn on_tame(&mut self, player: Player, entity: Entity) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A mob is about to turn into another: `into` is `minecraft:drowned`, `minecraft:villager`,
+    /// `minecraft:witch`... Can be cancelled: it stays what it is, and is asked about again five
+    /// seconds later at the soonest.
+    fn on_transform(&mut self, mob: Entity, into: String) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A dropped item is about to vanish after five minutes. Can be cancelled: it stays for
+    /// another five.
+    fn on_item_despawn(&mut self, item: Entity) -> Outcome {
         Outcome::Unhandled
     }
     /// Two animals had a young one (or laid eggs: no `child`).
@@ -3574,6 +3609,17 @@ impl Made {
     }
 }
 
+impl EnchantOffer {
+    /// `EnchantOffer::new(5, [("minecraft:knockback", 2)])`: for players of this level.
+    pub fn new<'a>(level: u32, enchantments: impl IntoIterator<Item = (&'a str, u8)>) -> EnchantOffer {
+        EnchantOffer { level, enchantments: enchantments.into_iter().map(|(id, level)| Enchantment { id: id.to_string(), level }).collect() }
+    }
+    /// A button that offers nothing.
+    pub fn nothing() -> EnchantOffer {
+        EnchantOffer { level: 0, enchantments: Vec::new() }
+    }
+}
+
 impl TradeOffer {
     /// So many of one item for so many of another, as often as one likes:
     /// `TradeOffer::new(ItemStack::new("minecraft:emerald", 1), ItemStack::new("minecraft:bread", 6))`.
@@ -4071,6 +4117,11 @@ impl BlockPos {
     /// How light it is there; none where the world is not loaded.
     pub fn light(&self) -> Option<LightLevel> {
         server::light(*self)
+    }
+    /// Where a nether portal here leads: a block at the foot of the portal on the other side, or
+    /// none if there is none yet. Looks through saved land, so not for every tick.
+    pub fn portal_exit(&self) -> Result<Option<BlockPos>, String> {
+        server::portal_exit(*self)
     }
     /// Look for the nearest structure from here: an id (`minecraft:village_plains`) or a tag
     /// (`#minecraft:village`). The answer comes to [`Plugin::on_place_found`] with the number
@@ -4744,6 +4795,9 @@ pub mod rt {
         fn on_item_break(player: Player, item: ItemStack) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_item_break(player, item))
         }
+        fn on_item_wear(player: Player, item: ItemStack, amount: u32, left: u32) -> AmountOutcome {
+            with(AmountOutcome::Unhandled, |p| p.on_item_wear(player, item, amount, left))
+        }
         fn on_effect(player: Player, effect: Effect, source: Option<i32>) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_effect(player, effect, source))
         }
@@ -4879,6 +4933,12 @@ pub mod rt {
         fn on_enchant(player: Player, item: ItemStack, levels: u32) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_enchant(player, item, levels))
         }
+        fn on_prepare_enchant(player: Player, pos: Option<BlockPos>, item: ItemStack, bookshelves: u32, offers: Vec<EnchantOffer>) -> EnchantOutcome {
+            with(EnchantOutcome::Unhandled, |p| p.on_prepare_enchant(player, pos, item, bookshelves, offers))
+        }
+        fn on_prepare_make(pos: BlockPos, block: String, used: Vec<ItemStack>, made: Vec<ItemStack>) -> MachineOutcome {
+            with(MachineOutcome::Unhandled, |p| p.on_prepare_make(pos, block, used, made))
+        }
         fn on_make(pos: BlockPos, block: String, used: Vec<ItemStack>, made: Vec<ItemStack>) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_make(pos, block, used, made))
         }
@@ -4912,6 +4972,12 @@ pub mod rt {
         }
         fn on_tame(player: Player, entity: Entity) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_tame(player, entity))
+        }
+        fn on_transform(mob: Entity, into: String) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_transform(mob, into))
+        }
+        fn on_item_despawn(item: Entity) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_item_despawn(item))
         }
         fn on_breed(player: Option<Player>, parent: Entity, other: Entity, child: Option<Entity>) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_breed(player, parent, other, child))

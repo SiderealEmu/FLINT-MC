@@ -72,7 +72,7 @@ fn plugin_items_burn_as_long_as_they_say() {
         let mut furnace = Machine::load(block, &mut Compound::new()).unwrap();
         let mut slots = vec![vanilla("raw_iron", 8), what, ItemStack::EMPTY];
         furnace.slot_set(0, &ItemStack::EMPTY, &slots[0].clone());
-        let dropped = furnace.tick(&mut slots).drops;
+        let dropped = furnace.tick(&mut slots, pl::Say::Usual).drops;
         (furnace.data()[1], told(&slots[1]), dropped.iter().map(told).collect::<Vec<_>>())
     };
     let none = (String::new(), 0, 0);

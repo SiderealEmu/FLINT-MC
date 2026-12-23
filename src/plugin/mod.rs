@@ -340,6 +340,11 @@ pub enum Ev {
     MoveItems,
     PrepareResult,
     HopperMove,
+    ItemWear,
+    PrepareEnchant,
+    PrepareMake,
+    Transform,
+    ItemDespawn,
     WeatherChange,
 }
 
@@ -389,6 +394,14 @@ pub enum Verdict {
     Usual,
     Nothing,
     Other(Made),
+}
+
+/// What plugins made of something the game asked them about: as it was, not at all, or this.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Say<T> {
+    Usual,
+    Nothing,
+    Other(T),
 }
 
 /// What plugins made of a line the game is about to announce.
@@ -1024,6 +1037,10 @@ pub trait Host {
     }
     fn bone_meal(&mut self, at: BlockPos) -> bool {
         false
+    }
+    /// The portal somebody who goes through one here comes out of.
+    fn portal_exit(&mut self, pos: BlockPos) -> Result<Option<BlockPos>, String> {
+        Ok(None)
     }
     /// What finds the place (it runs on another thread), or why there is nothing to look for.
     fn find_place(&mut self, near: BlockPos, kind: PlaceKind, what: &str) -> Result<Finder, String> {
@@ -1754,6 +1771,11 @@ impl Ev {
             Ev::MoveItems => "moving items on a screen",
             Ev::PrepareResult => "what a grid or a work block makes",
             Ev::HopperMove => "a hopper moving an item",
+            Ev::ItemWear => "an item wearing down",
+            Ev::PrepareEnchant => "what an enchanting table offers",
+            Ev::PrepareMake => "what a machine makes",
+            Ev::Transform => "a mob turning into another",
+            Ev::ItemDespawn => "a dropped item vanishing",
             _ => "something else",
         }
     }

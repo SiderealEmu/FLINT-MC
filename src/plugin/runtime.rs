@@ -26,7 +26,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.72.0";
+pub const API_VERSION: &str = "0.73.0";
 
 /// The plugin API itself.
 pub const API: &str = include_str!("../../plugin-sdk/wit/flint.wit");
@@ -1762,6 +1762,104 @@ impl Runtime {
         }
     }
 
+    /// Something plugins may change, keep from happening or leave alone: each sees what the one
+    /// before it made of it.
+    fn say<T: Clone, R>(
+        &mut self,
+        host: &mut (dyn Host + 'static),
+        ev: Ev,
+        first: T,
+        mut f: impl FnMut(&Bindings, &mut Store<State>, &T) -> wasmtime::Result<R>,
+        read: impl Fn(&R) -> Heard<T>,
+    ) -> Say<T> {
+        let now: RefCell<Say<T>> = RefCell::new(Say::Usual);
+        self.each(
+            host,
+            ev,
+            |b, s| {
+                let is = if let Say::Other(t) = &*now.borrow() { t.clone() } else { first.clone() };
+                f(b, s, &is)
+            },
+            |r| match read(r) {
+                Heard::Unhandled => Answer::Unhandled,
+                Heard::Allow => Answer::Go,
+                Heard::Cancel => {
+                    now.replace(Say::Nothing);
+                    Answer::Stop
+                }
+                Heard::Change(t) => {
+                    now.replace(Say::Other(t));
+                    Answer::Go
+                }
+            },
+        );
+        now.into_inner()
+    }
+
+    /// By how much an item wears that would break at `left`.
+    pub fn on_item_wear(&mut self, host: &mut (dyn Host + 'static), player: &Player, item: &ItemStack, amount: u32, left: u32) -> Say<u32> {
+        self.say(
+            host,
+            Ev::ItemWear,
+            amount,
+            |b, s, n| b.flint_plugin_events().call_on_item_wear(s, player, item, *n, left),
+            |o| match o {
+                AmountOutcome::Unhandled => Heard::Unhandled,
+                AmountOutcome::Allow => Heard::Allow,
+                AmountOutcome::Cancel => Heard::Cancel,
+                AmountOutcome::Change(n) => Heard::Change(*n),
+            },
+        )
+    }
+
+    /// What the three buttons of an enchanting table offer.
+    pub fn on_prepare_enchant(
+        &mut self,
+        host: &mut (dyn Host + 'static),
+        player: &Player,
+        pos: Option<BlockPos>,
+        item: &ItemStack,
+        bookshelves: u32,
+        offers: Vec<EnchantOffer>,
+    ) -> Say<Vec<EnchantOffer>> {
+        self.say(
+            host,
+            Ev::PrepareEnchant,
+            offers,
+            |b, s, o| b.flint_plugin_events().call_on_prepare_enchant(s, player, pos, item, bookshelves, o),
+            |o| match o {
+                EnchantOutcome::Unhandled => Heard::Unhandled,
+                EnchantOutcome::Allow => Heard::Allow,
+                EnchantOutcome::Cancel => Heard::Cancel,
+                EnchantOutcome::Change(o) => Heard::Change(o.clone()),
+            },
+        )
+    }
+
+    /// What a machine makes of what it uses.
+    pub fn on_prepare_make(&mut self, host: &mut (dyn Host + 'static), pos: BlockPos, block: &str, used: &[ItemStack], made: Vec<ItemStack>) -> Say<Vec<ItemStack>> {
+        self.say(
+            host,
+            Ev::PrepareMake,
+            made,
+            |b, s, m| b.flint_plugin_events().call_on_prepare_make(s, pos, block, used, m),
+            |o| match o {
+                MachineOutcome::Unhandled => Heard::Unhandled,
+                MachineOutcome::Allow => Heard::Allow,
+                MachineOutcome::Cancel => Heard::Cancel,
+                MachineOutcome::Change(m) => Heard::Change(m.clone()),
+            },
+        )
+    }
+
+    pub fn on_transform(&mut self, host: &mut (dyn Host + 'static), mob: &Entity, into: &str) -> bool {
+        self.ask(host, Ev::Transform, |b, s| b.flint_plugin_events().call_on_transform(s, mob, into))
+    }
+
+    pub fn on_item_despawn(&mut self, host: &mut (dyn Host + 'static), item: &Entity) -> bool {
+        self.ask(host, Ev::ItemDespawn, |b, s| b.flint_plugin_events().call_on_item_despawn(s, item))
+    }
+
     pub fn on_hopper_move(&mut self, host: &mut (dyn Host + 'static), from: DataHolder, to: DataHolder, item: &ItemStack) -> bool {
         self.ask(host, Ev::HopperMove, |b, s| b.flint_plugin_events().call_on_hopper_move(s, from, to, item))
     }
@@ -1863,6 +1961,14 @@ enum Answer {
     Unhandled,
     Go,
     Stop,
+}
+
+/// What one plugin says to `Runtime::say`.
+enum Heard<T> {
+    Unhandled,
+    Allow,
+    Cancel,
+    Change(T),
 }
 
 fn answer(o: Outcome) -> Answer {
@@ -3015,6 +3121,10 @@ impl server::Host for State {
         self.find_next = self.find_next.wrapping_add(1).max(1);
         self.finding += 1;
         Ok(number)
+    }
+
+    fn portal_exit(&mut self, pos: BlockPos) -> Result<Option<BlockPos>, String> {
+        self.build(|h| h.portal_exit(pos))
     }
 
     fn is_loaded(&mut self, pos: BlockPos) -> bool {

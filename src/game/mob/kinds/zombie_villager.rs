@@ -130,7 +130,7 @@ pub fn tick(m: &mut Mob, cx: &mut Cx) -> bool {
     let amount = conversion_progress(m, cx);
     let s = st(m);
     s.conversion -= amount;
-    if s.conversion <= 0 {
+    if s.conversion <= 0 && convert::may(m, cx) {
         finish_conversion(m, cx);
         return true;
     }
