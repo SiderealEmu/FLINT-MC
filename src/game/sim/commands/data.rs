@@ -1108,6 +1108,7 @@ impl Sim {
                     c.remove(k);
                 }
                 let was_auto = self.command_block_auto(*pos, state);
+                crate::game::be_data::keep_unread(ty, || self.world.block_entity(x, y, z), &mut c);
                 crate::game::container::settle_items(ty, &mut c);
                 if ty == "lectern" {
                     self.lectern_loaded(*pos, &mut c);
@@ -1193,7 +1194,11 @@ impl Sim {
     fn data_modified(&mut self, target: &DataTarget) -> Text {
         match target {
             DataTarget::Block([x, y, z]) => Text::tr("commands.data.block.modified", vec![t(x), t(y), t(z)]),
-            DataTarget::Entity(id) => Text::tr("commands.data.entity.modified", vec![self.name_anywhere(*id)]),
+            DataTarget::Entity(id) => {
+                // (An item whose stack is nothing any more is gone at once.)
+                let name = self.name_anywhere(*id);
+                Text::tr("commands.data.entity.modified", vec![if name == Text::empty() { Text::key("block.minecraft.air") } else { name }])
+            }
             DataTarget::Storage(id) => Text::tr("commands.data.storage.modified", vec![t(id)]),
         }
     }

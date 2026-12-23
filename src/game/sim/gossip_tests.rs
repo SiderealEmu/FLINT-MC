@@ -57,7 +57,7 @@ fn gossip_fades_once_a_day() {
     let mut c = crate::nbt::Compound::new();
     let m = &t.mobs.list[&v];
     m.b.save(m, &mut c);
-    assert!(c.get("LastGossipDecay").and_then(crate::nbt::Tag::as_i64).is_some_and(|d| d >= 1000 + 24001));
+    assert!(c.int("LastGossipDecay").is_some_and(|d| d >= 1000 + 24001));
 }
 
 #[test]

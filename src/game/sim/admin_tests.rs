@@ -131,11 +131,11 @@ fn numbers_of_several_kinds_make_a_place() {
         run(&format!("data modify entity {at} Pos[1] set value 30"));
         assert_eq!(run(&format!("data get entity {at} Pos")), "[2.5d, 30.0d, 2.5d]");
     }
-    run("data modify storage a:b l set value [1, 'two', {three: 3}, {'': 4}]");
+    run("data modify storage a:b l set value [1, 'two', {three: 3}, 4b]");
     run("data modify storage a:b l append from storage a:b l[1]");
     run("data remove storage a:b l[0]");
     assert_eq!(run("data get storage a:b l[-1]"), "\"two\"");
-    assert_eq!(run("execute if data storage a:b {l: [{'': 4}, 'two']}"), "2");
+    assert_eq!(run("execute if data storage a:b {l: [4b, 'two']}"), "1");
 }
 
 /// What `/waypoint modify` made of a mob's mark on the locator bar is saved with the mob.

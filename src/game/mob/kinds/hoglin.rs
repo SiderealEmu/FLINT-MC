@@ -427,9 +427,9 @@ impl Behavior for Hoglin {
         c.insert("CannotBeHunted", Tag::Byte(s.cannot_be_hunted as i8));
     }
     fn load(&self, m: &mut Mob, c: &Compound) {
-        m.data.set_bool(meta::HOGLIN_IMMUNE_TO_ZOMBIFICATION, c.int("IsImmuneToZombification").unwrap_or(0) != 0);
+        m.data.set_bool(meta::HOGLIN_IMMUNE_TO_ZOMBIFICATION, c.flag("IsImmuneToZombification"));
         let s = st(m);
         s.time_in_overworld = c.int("TimeInOverworld").unwrap_or(0) as i32;
-        s.cannot_be_hunted = c.int("CannotBeHunted").unwrap_or(0) != 0;
+        s.cannot_be_hunted = c.flag("CannotBeHunted");
     }
 }

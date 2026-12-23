@@ -565,25 +565,19 @@ impl Behavior for ArmorStand {
     }
 
     fn load(&self, m: &mut Mob, c: &Compound) {
-        let on = |k: &str| c.get(k).and_then(|t| t.as_i64()).is_some_and(|v| v != 0);
+        let on = |k: &str| c.flag(k);
         set_invisible(m, on("Invisible"));
         set_flag(m, flag::SMALL, on("Small"));
         set_flag(m, flag::ARMS, on("ShowArms"));
         set_flag(m, flag::NO_BASE_PLATE, on("NoBasePlate"));
         set_flag(m, flag::MARKER, on("Marker"));
         if let Some(s) = stand_mut(m) {
-            s.disabled = c.get("DisabledSlots").and_then(|t| t.as_i64()).unwrap_or(0) as i32;
+            s.disabled = c.int("DisabledSlots").unwrap_or(0) as i32;
         }
         m.no_physics = !has_physics(m);
         if let Some(poses) = c.compound("Pose") {
             for (key, id, default) in POSES {
-                let r = match poses.get(key) {
-                    Some(Tag::List(_, l)) if l.len() == 3 => {
-                        let f = |i: usize| l[i].as_f64().unwrap_or(0.0) as f32;
-                        [f(0), f(1), f(2)]
-                    }
-                    _ => default,
-                };
+                let r = poses.numbers::<3>(key).map_or(default, |r| r.map(|v| v as f32));
                 m.data.set(id, Value::Rotations(r));
             }
         }

@@ -49,7 +49,8 @@ pub struct Jukebox {
 #[derive(Clone, Debug, Default)]
 pub struct Crafter {
     pub disabled: [bool; 9],
-    pub triggered: bool,
+    /// 1 while it has a signal (typed data can say any number).
+    pub triggered: i32,
     pub ticks: i32,
 }
 
@@ -181,7 +182,11 @@ pub struct TickOut {
 impl Machine {
     /// The machine kept by a block entity of this type, read from its saved data.
     pub fn load(ty: &str, be: &mut Compound) -> Option<Machine> {
-        let int = |be: &mut Compound, k: &str, d: i32| be.remove(k).and_then(|t| t.as_i64()).map_or(d, |v| v as i32);
+        let int = |be: &mut Compound, k: &str, d: i32| {
+            let v = be.int(k).map_or(d, |v| v as i32);
+            be.remove(k);
+            v
+        };
         let float = |be: &mut Compound, k: &str, d: f32| be.remove(k).and_then(|t| t.as_f64()).map_or(d, |v| v as f32);
         let station = match ty {
             "furnace" => Some(Station::Furnace),
@@ -191,7 +196,7 @@ impl Machine {
         };
         if let Some(station) = station {
             let recipes_used = match be.remove("RecipesUsed") {
-                Some(Tag::Compound(c)) => c.0.iter().filter_map(|(k, v)| Some((k.clone(), v.as_i64()? as i32))).collect(),
+                Some(Tag::Compound(c)) => c.0.iter().filter_map(|(k, v)| Some((k.clone(), v.cut()?))).collect(),
                 _ => Vec::new(),
             };
             return Some(Machine::Furnace(Furnace {
@@ -232,15 +237,16 @@ impl Machine {
                     }
                 }
             }
-            let triggered = int(be, "triggered", 0) == 1;
+            let triggered = int(be, "triggered", 0);
             return Some(Machine::Crafter(Crafter { disabled, triggered, ticks: int(be, "crafting_ticks_remaining", 0) }));
         }
         if ty == "hopper" {
             return Some(Machine::Hopper(Hopper { cooldown: int(be, "TransferCooldown", -1), ticked: 0 }));
         }
         if ty == "jukebox" {
-            let saved_ticks = be.remove("ticks_since_song_started").and_then(|t| t.as_i64());
-            let playlist = be.remove("playlist_position").and_then(|t| t.as_i64()).map(|v| v as i32);
+            let (saved_ticks, playlist) = (be.long("ticks_since_song_started"), be.int("playlist_position").map(|v| v as i32));
+            be.remove("ticks_since_song_started");
+            be.remove("playlist_position");
             return Some(Machine::Jukebox(Jukebox { song: None, ticks: 0, playlist, saved_ticks }));
         }
         if ty == "brewing_stand" {
@@ -332,7 +338,7 @@ impl Machine {
             Machine::Crafter(f) => {
                 c.insert("crafting_ticks_remaining", Tag::Int(f.ticks));
                 c.insert("disabled_slots", Tag::IntArray((0..9).filter(|&i| f.disabled[i as usize]).collect()));
-                c.insert("triggered", Tag::Int(f.triggered as i32));
+                c.insert("triggered", Tag::Int(f.triggered));
             }
             Machine::Jukebox(j) => {
                 if j.song.is_some() {
@@ -360,7 +366,7 @@ impl Machine {
                 for i in 0..9 {
                     d[i] = c.disabled[i] as i32;
                 }
-                d[9] = c.triggered as i32;
+                d[9] = c.triggered;
             }
             // JukeboxMenu's data (the screen of a chest on a jukebox): the playlist slot.
             Machine::Jukebox(j) => d[0] = j.playlist.unwrap_or(-1),

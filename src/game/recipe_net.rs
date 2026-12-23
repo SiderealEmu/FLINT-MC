@@ -278,7 +278,7 @@ fn info(r: &Compound) -> Option<Info<'_>> {
         "crafting_transmute" => {
             let (input, material) = (r.get("input")?, r.get("material")?);
             let (min, max) = material_bounds(r.get("material_count"));
-            let add = r.int("add_material_count_to_result").unwrap_or(0) != 0;
+            let add = r.flag("add_material_count_to_result");
             let res = r.get("result")?;
             let (res_item, res_count, res_components) = match res {
                 Tag::Compound(c) => (c.str("id").and_then(items::item_id), c.int("count").unwrap_or(1) as i32, c.compound("components").cloned()),

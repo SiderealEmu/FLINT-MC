@@ -180,7 +180,7 @@ impl Scoreboard {
                 let display = o.get("DisplayName").map(|t| Text(t.clone())).unwrap_or_else(|| Text::plain(name.clone()));
                 sb.add(Objective {
                     hearts: o.str("RenderType") == Some("hearts"),
-                    display_auto_update: o.int("display_auto_update").unwrap_or(0) != 0,
+                    display_auto_update: o.flag("display_auto_update"),
                     format: o.get("format").cloned(),
                     ..Objective::new(name, o.str("CriteriaName").unwrap_or("dummy").to_string(), display)
                 });
@@ -194,7 +194,7 @@ impl Scoreboard {
                     continue;
                 };
                 sb.score_in(i, &Holder::of(holder), |score, _| {
-                    (score.value, score.locked) = (s.int("Score").unwrap_or(0) as i32, s.int("Locked").unwrap_or(0) != 0);
+                    (score.value, score.locked) = (s.int("Score").unwrap_or(0) as i32, s.flag("Locked"));
                     score.set_look(Look { display: s.get("display").map(|t| Text(t.clone())), format: s.get("format").cloned() });
                 });
             }
@@ -212,8 +212,8 @@ impl Scoreboard {
                 if let Some(col) = c.str("TeamColor") {
                     team.color = crate::command::args::TEAM_COLORS.iter().position(|n| *n == col).unwrap_or(16) as u8;
                 }
-                team.friendly_fire = c.int("AllowFriendlyFire").unwrap_or(1) != 0;
-                team.see_friendly_invisibles = c.int("SeeFriendlyInvisibles").unwrap_or(1) != 0;
+                team.friendly_fire = c.bool("AllowFriendlyFire").unwrap_or(true);
+                team.see_friendly_invisibles = c.bool("SeeFriendlyInvisibles").unwrap_or(true);
                 if let Some(v) = c.str("NameTagVisibility") {
                     team.nametag = v.to_string();
                 }

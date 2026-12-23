@@ -301,7 +301,7 @@ impl Behavior for Ghast {
     /// `isInvulnerableTo`: a fireball a player batted back gets past everything but the
     /// Invulnerable tag.
     fn invulnerable_to(&self, m: &Mob, cx: &Cx, d: &Damage) -> Option<bool> {
-        reflected_fireball(cx, d).then(|| m.removed || (m.invulnerable && !d.kind.bypasses_invulnerability()))
+        reflected_fireball(cx, d).then(|| m.removed || (m.is_invulnerable() && !d.kind.bypasses_invulnerability()))
     }
     /// `hurtServer`: its own fireball, returned, does 1000 damage.
     fn hurt_server(&self, m: &mut Mob, cx: &mut Cx, d: Damage, amount: f32) -> Option<bool> {
@@ -316,6 +316,6 @@ impl Behavior for Ghast {
         c.insert("ExplosionPower", Tag::Byte(explosion_power(m) as i8));
     }
     fn load(&self, m: &mut Mob, c: &Compound) {
-        st(m).explosion_power = c.int("ExplosionPower").map_or(1, |v| v as i8 as i32);
+        st(m).explosion_power = c.byte("ExplosionPower").map_or(1, i32::from);
     }
 }

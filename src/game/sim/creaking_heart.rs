@@ -86,9 +86,7 @@ fn trail_progress(left: i32) -> (f32, i32) {
 
 /// The creaking that a heart's block entity names.
 fn saved_creaking(be: &Compound) -> Option<Uuid> {
-    let Some(Tag::IntArray(a)) = be.get("creaking") else { return None };
-    let ints = <[i32; 4]>::try_from(a.as_slice()).ok()?;
-    Some(Uuid::from_u128(ints.iter().fold(0u128, |u, &v| u << 32 | v as u32 as u128)))
+    crate::game::mob::save::uuid_of(be.get("creaking")?)
 }
 
 impl Sim {

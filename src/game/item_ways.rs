@@ -133,7 +133,7 @@ impl Tool<'_> {
     fn breaks_in_creative(&self) -> Option<bool> {
         match self {
             Tool::Item(_) => None,
-            Tool::Own(c) => Some(c.int("can_destroy_blocks_in_creative").unwrap_or(1) != 0),
+            Tool::Own(c) => Some(c.bool("can_destroy_blocks_in_creative").unwrap_or(true)),
         }
     }
 }
@@ -220,7 +220,7 @@ impl ItemStack {
     /// Whether sculk hears it being used (`use_effects.interact_vibrations`: all but spears).
     pub fn vibrates(&self) -> bool {
         match self.own_object("use_effects") {
-            Ok(c) => c.int("interact_vibrations").unwrap_or(1) != 0,
+            Ok(c) => c.bool("interact_vibrations").unwrap_or(true),
             Err(own) => own && !self.info().name.ends_with("_spear"),
         }
     }
@@ -233,7 +233,7 @@ impl ItemStack {
             Ok(c) => Some(Food {
                 nutrition: c.int("nutrition").unwrap_or(0).clamp(0, 255) as u8,
                 saturation: float(c, "saturation", 0.0),
-                always: c.int("can_always_eat").unwrap_or(0) != 0,
+                always: c.flag("can_always_eat"),
             }),
             Err(true) => self.info().food.clone(),
             Err(false) => None,

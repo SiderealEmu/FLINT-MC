@@ -96,7 +96,7 @@ impl Clock {
             total: c.int("total_ticks")?,
             partial: c.float("partial_tick").unwrap_or(0.0) as f32,
             rate: c.float("rate").map_or(1.0, |r| r as f32).max(f32::MIN_POSITIVE),
-            paused: c.int("paused").unwrap_or(0) != 0,
+            paused: c.flag("paused"),
         })
     }
 }

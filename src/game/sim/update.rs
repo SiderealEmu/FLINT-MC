@@ -284,7 +284,7 @@ impl Sim {
                 self.mark_changed(p);
             }
             // `updatePOIOnBlockStateChange` (job blocks, beds, bells: mob/poi.rs).
-            self.mobs.poi.block_changed(p, prev, state);
+            self.mobs.poi.block_changed(p, prev, state, self.cmd.task);
             if flags & fl::NEIGHBORS != 0 {
                 self.update_neighbors_at(p, kind::block(prev));
                 if behavior::analog_output(state) {

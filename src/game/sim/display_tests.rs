@@ -78,8 +78,8 @@ fn an_interaction_remembers_who_hit_and_who_clicked_it() {
     assert!(s.ent_tags(player).iter().any(|t| t == "hitter"), "{out:?}");
     // Both are saved with the entity.
     let saved = s.ent_nbt(it).unwrap();
-    assert_eq!(saved.compound("attack").and_then(|a| a.get("timestamp").and_then(crate::nbt::Tag::as_i64)), Some(now));
-    assert_eq!(saved.compound("interaction").and_then(|a| a.get("timestamp").and_then(crate::nbt::Tag::as_i64)), Some(now + 2));
+    assert_eq!(saved.compound("attack").and_then(|a| a.int("timestamp")), Some(now));
+    assert_eq!(saved.compound("interaction").and_then(|a| a.int("timestamp")), Some(now + 2));
 }
 
 #[test]

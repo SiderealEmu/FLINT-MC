@@ -90,6 +90,56 @@ impl Tag {
             _ => return self.as_i64().map(|v| v as f64),
         })
     }
+    /// Numbers of any kind as vanilla reads them where a whole one is wanted (`NumericTag`): a
+    /// fraction goes down to the next (and stops at the largest there is), whole ones lose what does
+    /// not fit.
+    pub fn long(&self) -> Option<i64> {
+        Some(match *self {
+            Tag::Float(v) => (v as f64).floor() as i64,
+            Tag::Double(v) => v.floor() as i64,
+            _ => return self.as_i64(),
+        })
+    }
+    pub fn short(&self) -> Option<i16> {
+        let v = self.long()?;
+        Some(if matches!(self, Tag::Float(_) | Tag::Double(_)) { v.clamp(i16::MIN as i64, i16::MAX as i64) as i16 } else { v as i16 })
+    }
+    pub fn byte(&self) -> Option<i8> {
+        let v = self.long()?;
+        Some(if matches!(self, Tag::Float(_) | Tag::Double(_)) { v.clamp(i8::MIN as i64, i8::MAX as i64) as i8 } else { v as i8 })
+    }
+    /// A number of any kind where a codec wants an int: a fraction is cut off.
+    pub fn cut(&self) -> Option<i32> {
+        Some(match *self {
+            Tag::Float(v) => v as i32,
+            Tag::Double(v) => v as i32,
+            _ => self.as_i64()? as i32,
+        })
+    }
+    /// The first `N` of a list or array of numbers, as vanilla's codecs read a position or a UUID:
+    /// nothing if there are fewer or something else is among them.
+    pub fn ints<const N: usize>(&self) -> Option<[i32; N]> {
+        let v: Vec<i32> = match self {
+            Tag::IntArray(v) => return v.first_chunk().copied(),
+            Tag::List(_, l) => l.iter().map(Tag::cut).collect::<Option<_>>()?,
+            Tag::ByteArray(v) => v.iter().map(|&b| b as i8 as i32).collect(),
+            Tag::LongArray(v) => v.iter().map(|&l| l as i32).collect(),
+            _ => return None,
+        };
+        v.first_chunk().copied()
+    }
+    /// The first `N` numbers of a list or array (`Vec3.CODEC` and its like; what is no number in it
+    /// is passed over).
+    pub fn numbers<const N: usize>(&self) -> Option<[f64; N]> {
+        let v: Vec<f64> = match self {
+            Tag::List(_, l) => l.iter().filter_map(Tag::as_f64).take(N).collect(),
+            Tag::IntArray(v) => v.iter().map(|&i| i as f64).collect(),
+            Tag::ByteArray(v) => v.iter().map(|&b| b as i8 as f64).collect(),
+            Tag::LongArray(v) => v.iter().map(|&l| l as f64).collect(),
+            _ => return None,
+        };
+        v.first_chunk().copied()
+    }
     pub fn as_str(&self) -> Option<&str> {
         if let Tag::String(s) = self { Some(s) } else { None }
     }
@@ -122,12 +172,39 @@ impl Compound {
         let i = self.0.iter().position(|(n, _)| n == k)?;
         Some(self.0.remove(i).1)
     }
+    /// Any number as a whole one (`getIntOr`, once it is made an `i32`; see `Tag::long`).
     pub fn int(&self, k: &str) -> Option<i64> {
-        self.get(k)?.as_i64()
+        let t = self.get(k)?;
+        let v = t.long()?;
+        Some(if matches!(t, Tag::Float(_) | Tag::Double(_)) { v.clamp(i32::MIN as i64, i32::MAX as i64) } else { v })
+    }
+    pub fn long(&self, k: &str) -> Option<i64> {
+        self.get(k)?.long()
+    }
+    pub fn short(&self, k: &str) -> Option<i16> {
+        self.get(k)?.short()
+    }
+    pub fn byte(&self, k: &str) -> Option<i8> {
+        self.get(k)?.byte()
+    }
+    /// `getBooleanOr`: any number whose last byte is not 0.
+    pub fn bool(&self, k: &str) -> Option<bool> {
+        self.byte(k).map(|b| b != 0)
+    }
+    /// The same where it is off if nothing is said.
+    pub fn flag(&self, k: &str) -> bool {
+        self.bool(k) == Some(true)
+    }
+    /// See `Tag::ints` and `Tag::numbers`.
+    pub fn ints<const N: usize>(&self, k: &str) -> Option<[i32; N]> {
+        self.get(k)?.ints()
+    }
+    pub fn numbers<const N: usize>(&self, k: &str) -> Option<[f64; N]> {
+        self.get(k)?.numbers()
     }
     /// Any number, cut to a whole one as vanilla's codecs do (`4.9d` is 4).
     pub fn whole(&self, k: &str) -> Option<i64> {
-        self.int(k).or_else(|| self.float(k).map(|f| f as i64))
+        self.get(k)?.cut().map(i64::from)
     }
     pub fn float(&self, k: &str) -> Option<f64> {
         self.get(k)?.as_f64()
@@ -585,7 +662,8 @@ mod tests {
         let wrapped = |t: Tag| Tag::Compound(Compound(vec![(String::new(), t)]));
         let own = Tag::Compound(Compound(vec![("a".into(), Tag::Int(1))]));
         assert_eq!(list_as_written(&[Tag::Int(1), Tag::Int(2)]), (3, vec![Tag::Int(1), Tag::Int(2)].into()));
-        let (ty, v) = list_as_written(&[Tag::Int(1), own.clone(), wrapped(Tag::Int(2))]);
+        let mixed = [Tag::Int(1), own.clone(), wrapped(Tag::Int(2))];
+        let (ty, v) = list_as_written(&mixed);
         assert_eq!((ty, &v[..]), (10, &[wrapped(Tag::Int(1)), own, wrapped(wrapped(Tag::Int(2)))][..]));
         assert_eq!(Tag::List(10, vec![Tag::Int(1)]), Tag::List(3, vec![Tag::Int(1)]));
     }

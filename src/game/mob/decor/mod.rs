@@ -436,7 +436,9 @@ pub fn set_direction(m: &mut Mob, d: u8) {
     let d = if m.ty == id::PAINTING && !horizontal(d) { SOUTH } else { d };
     m.data.set_int(meta::HANGING_ENTITY_DIRECTION, d as i32);
     if horizontal(d) {
-        m.pitch = 0.0;
+        if m.ty != id::PAINTING {
+            m.pitch = 0.0; // (`ItemFrame.setDirection`; a painting's is never looked at)
+        }
         m.yaw = (dir_2d(d) * 90) as f32;
     } else {
         m.pitch = if d == UP { -90.0 } else { 90.0 };
@@ -689,7 +691,7 @@ pub fn knocked_off(m: &mut Mob, cx: &mut Cx) {
 /// `Entity.isInvulnerableToBase`.
 fn invulnerable_to(m: &Mob, cx: &Cx, d: &Damage) -> bool {
     m.removed
-        || (m.invulnerable && !d.kind.bypasses_invulnerability() && !creative(cx, d.attacker))
+        || (m.is_invulnerable() && !d.kind.bypasses_invulnerability() && !creative(cx, d.attacker))
         || (d.kind.is_fire() && m.t.has(super::MobType::FIRE_IMMUNE))
         || (d.kind.is_fall() && m.tagged("fall_damage_immune"))
 }
@@ -834,17 +836,14 @@ impl Behavior for Hanging {
     fn load(&self, m: &mut Mob, c: &Compound) {
         // BlockAttachedEntity: the saved block, unless it is nowhere near the position.
         let at = [m.pos[0].floor() as i32, m.pos[1].floor() as i32, m.pos[2].floor() as i32];
-        let stored = match c.get("block_pos") {
-            Some(Tag::IntArray(v)) if v.len() == 3 => Some([v[0], v[1], v[2]]),
-            _ => None,
-        };
+        let stored = c.ints("block_pos");
         let near = |p: [i32; 3]| (0..3).map(|a| ((p[a] - at[a]) as f64).powi(2)).sum::<f64>() < 256.0;
         let pos = stored.filter(|p| near(*p)).unwrap_or(at);
         if let Some(h) = hang_mut(m) {
             h.pos = pos;
         }
         if m.ty == id::PAINTING {
-            set_direction(m, from_2d(c.int("facing").unwrap_or(0) as i32));
+            set_direction(m, from_2d(c.whole("facing").unwrap_or(0) as i8 as i32));
             if let Some(v) = c.str("variant").and_then(variant_id) {
                 set_variant(m, v);
             }
@@ -854,13 +853,13 @@ impl Behavior for Hanging {
         let stack = c.compound("Item").map(ItemStack::from_nbt).unwrap_or(ItemStack::EMPTY);
         set_item(m, None, stack, false);
         set_rotation(m, None, (c.int("ItemRotation").unwrap_or(0) as i8) as i32, false);
-        let (chance, fixed) = (c.float("ItemDropChance").map_or(1.0, |v| v as f32), c.int("Fixed").is_some_and(|v| v != 0));
+        let (chance, fixed) = (c.float("ItemDropChance").map_or(1.0, |v| v as f32), c.flag("Fixed"));
         if let Some(h) = hang_mut(m) {
             h.drop_chance = chance;
             h.fixed = fixed;
         }
-        set_direction(m, from_3d(c.int("Facing").unwrap_or(0) as i32));
-        m.set_shared_flag(super::data::flag::INVISIBLE, c.int("Invisible").is_some_and(|v| v != 0));
+        set_direction(m, from_3d(c.whole("Facing").unwrap_or(0) as i8 as i32));
+        m.set_shared_flag(super::data::flag::INVISIBLE, c.flag("Invisible"));
         m.old_pos = m.pos;
     }
 }

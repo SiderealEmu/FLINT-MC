@@ -89,7 +89,7 @@ pub fn encode(name: &str, v: &Tag, b: &mut Vec<u8>) -> bool {
                 None => b.bool(false),
             }
             b.var(c.str("color").and_then(crate::game::banner::dye_id).unwrap_or(15) as i32);
-            b.bool(c.int("has_glowing_text").unwrap_or(0) != 0);
+            b.bool(c.flag("has_glowing_text"));
             true
         }
         // `Unit`.
@@ -141,7 +141,7 @@ pub fn encode(name: &str, v: &Tag, b: &mut Vec<u8>) -> bool {
                     None => b.bool(false),
                 }
             }
-            b.bool(c.int("resolved").unwrap_or(0) != 0);
+            b.bool(c.flag("resolved"));
             true
         }
         _ => false,

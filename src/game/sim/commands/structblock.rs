@@ -87,7 +87,7 @@ fn int_or(c: &Compound, k: &str, default: i64) -> i64 {
 }
 
 fn bool_or(c: &Compound, k: &str, default: bool) -> bool {
-    c.get(k).and_then(Tag::as_i64).map_or(default, |v| v as i8 != 0)
+    c.int(k).map_or(default, |v| v as i8 != 0)
 }
 
 /// `StructureBlockEntity`'s fields.

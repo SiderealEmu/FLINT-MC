@@ -462,8 +462,8 @@ fn bedrock_explosion(e: &Compound) -> Compound {
     b.insert("FireworkType", Tag::Byte(shape));
     b.insert("FireworkColor", colors("colors"));
     b.insert("FireworkFade", colors("fade_colors"));
-    b.insert("FireworkTrail", Tag::Byte(e.int("has_trail").is_some_and(|v| v != 0) as i8));
-    b.insert("FireworkFlicker", Tag::Byte(e.int("has_twinkle").is_some_and(|v| v != 0) as i8));
+    b.insert("FireworkTrail", Tag::Byte(e.flag("has_trail") as i8));
+    b.insert("FireworkFlicker", Tag::Byte(e.flag("has_twinkle") as i8));
     b
 }
 

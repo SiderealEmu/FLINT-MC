@@ -835,7 +835,7 @@ const CONTAINER_JIGSAW_EDITOR: u8 = 32;
 /// in Java, so it is always 0).
 pub(in crate::bedrock) fn command_block_actor(pos: [i32; 3], state: u16, data: &Compound) -> Compound {
     let r = crate::data::blocks::registry();
-    let flag = |k: &str, default: bool| Tag::Byte(data.int(k).map_or(default, |v| v != 0) as i8);
+    let flag = |k: &str, default: bool| Tag::Byte(data.bool(k).unwrap_or(default) as i8);
     let plain = |k: &str| Tag::String(data.get(k).map(|t| Text(t.clone()).to_plain()).unwrap_or_default());
     let mode = match r.block_of(state).name {
         "repeating_command_block" => 1,
@@ -843,7 +843,7 @@ pub(in crate::bedrock) fn command_block_actor(pos: [i32; 3], state: u16, data: &
         _ => 0,
     };
     let conditional = Tag::Byte((r.prop(state, "conditional") == Some("true")) as i8);
-    let auto = data.int("auto").is_some_and(|v| v != 0);
+    let auto = data.flag("auto");
     let mut a = Compound::new();
     a.insert("id", Tag::String("CommandBlock".into()));
     a.insert("x", Tag::Int(pos[0]));

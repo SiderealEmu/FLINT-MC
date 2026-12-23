@@ -29,7 +29,9 @@ const PLAYER_NAME: C = Then(&StrOf(0, 16), |t| {
     let bad = t.as_str().is_some_and(|s| s.chars().any(|c| c as u32 <= 32 || c as u32 >= 127));
     if bad { Read::fail(format!("Player name contained disallowed characters: '{}'", t.as_str().unwrap_or_default())) } else { Read::ok(t) }
 });
-const UUID: C = C::Own(|t| ints(t, 4));
+pub(super) const UUID: C = C::Own(|t| ints(t, 4));
+/// `BeehiveBlockEntity.Occupant.LIST_CODEC`.
+pub(super) const BEES: C = C::List(&C::Rec(&[Must("entity_data", ENTITY), Must("ticks_in_hive", C::Int), Must("min_ticks_in_hive", C::Int)]));
 pub(super) const POS: C = C::Own(|t| ints(t, 3));
 
 pub(super) const SHAPES: [&str; 5] = ["small_ball", "large_ball", "star", "creeper", "burst"];
@@ -408,7 +410,7 @@ fn format(name: &str) -> Option<&'static C> {
         "pot_decorations" => &Rec(&[May("back", TEMPLATE), May("left", TEMPLATE), May("right", TEMPLATE), May("front", TEMPLATE)]),
         "container" => &Then(&ListOf(&Rec(&[Must("slot", IntOf(0, 255)), Must("item", TEMPLATE)]), 0, 256), |t| Read::ok(slots(t))),
         "block_state" => &Map(&Str, &Str),
-        "bees" => &List(&Rec(&[Must("entity_data", ENTITY), Must("ticks_in_hive", Int), Must("min_ticks_in_hive", Int)])),
+        "bees" => &BEES,
         "lock" => &C::Own(item_like),
         "container_loot" => &Rec(&[Must("loot_table", Id), Or("seed", Long, D::Long(0))]),
         "break_sound" => &SOUND,

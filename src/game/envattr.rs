@@ -661,7 +661,7 @@ fn timeline(id: String, c: &Compound, markers: &mut Vec<Marker>) -> Timeline {
     let period = c.int("period_ticks").map(|p| p as i32);
     for (name, m) in c.compound("time_markers").into_iter().flat_map(|c| &c.0) {
         let (ticks, show_in_commands) = match m.as_compound() {
-            Some(m) => (m.int("ticks").unwrap_or(0) as i32, m.int("show_in_commands").is_some_and(|v| v != 0)),
+            Some(m) => (m.int("ticks").unwrap_or(0) as i32, m.flag("show_in_commands")),
             None => (m.as_i64().unwrap_or(0) as i32, false),
         };
         markers.push(Marker { name: name.clone(), clock, ticks, period, show_in_commands, timeline: id.clone() });

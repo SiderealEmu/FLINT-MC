@@ -34,7 +34,7 @@ pub fn hurt(m: &mut Mob, cx: &mut Cx, d: &Damage, amount: f32, source_destroys: 
     }
     let creative = d.attacker.and_then(|a| cx.scene.get(a)).is_some_and(|e| e.player && e.has(Ent::CREATIVE));
     // isInvulnerableToBase
-    if (m.invulnerable && !d.kind.bypasses_invulnerability() && !creative)
+    if (m.is_invulnerable() && !d.kind.bypasses_invulnerability() && !creative)
         || (d.kind.is_fire() && m.t.has(super::MobType::FIRE_IMMUNE))
         || (d.kind.is_fall() && m.tagged("fall_damage_immune"))
     {
@@ -183,8 +183,8 @@ impl Chest {
     pub fn load(&mut self, c: &Compound) {
         let size = self.items.len();
         self.items = vec![ItemStack::EMPTY; size];
-        self.loot_table = c.str("LootTable").map(|s| s.to_string());
-        self.loot_seed = c.get("LootTableSeed").and_then(|t| t.as_i64()).unwrap_or(0);
+        self.loot_table = c.str("LootTable").and_then(crate::command::reader::valid_id);
+        self.loot_seed = c.long("LootTableSeed").unwrap_or(0);
         if self.loot_table.is_none() {
             self.items = crate::game::container::read_items(c.list("Items"), size);
         }

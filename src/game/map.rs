@@ -317,7 +317,7 @@ impl MapData {
         if let Some(colors) = c.byte_array("colors").filter(|b| b.len() == SIZE * SIZE) {
             m.colors.copy_from_slice(colors);
         }
-        let flag = |k: &str, d: bool| c.int(k).map_or(d, |v| v != 0);
+        let flag = |k: &str, d: bool| c.bool(k).unwrap_or(d);
         m.tracking = flag("trackingPosition", true);
         m.unlimited = flag("unlimitedTracking", false);
         m.locked = flag("locked", false);
@@ -823,7 +823,7 @@ pub fn info_of(id: i32) -> Option<(u8, bool)> {
     }
     let v = if id >= 0 && !s.0.as_os_str().is_empty() {
         super::player::read_file(&s.0.join(format!("{id}.dat")))
-            .and_then(|c| c.compound("data").map(|d| (d.int("scale").unwrap_or(0).clamp(0, 4) as u8, d.int("locked").unwrap_or(0) != 0)))
+            .and_then(|c| c.compound("data").map(|d| (d.int("scale").unwrap_or(0).clamp(0, 4) as u8, d.flag("locked"))))
     } else {
         None
     };

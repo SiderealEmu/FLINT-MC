@@ -56,7 +56,7 @@ impl Sequences {
         let s = Sequences::new(world_seed);
         let Ok(root) = crate::world::read_gzip_nbt(&dir.join("data/minecraft/random_sequences.dat")) else { return s };
         if let Some(data) = root.compound("data") {
-            let int = |k: &str| data.get(k).and_then(Tag::as_i64);
+            let int = |k: &str| data.int(k);
             let mut st = s.state.lock();
             st.how = How { salt: int("salt").unwrap_or(0) as i32, world_seed: int("include_world_seed") != Some(0), sequence_id: int("include_sequence_id") != Some(0) };
             for (k, v) in data.compound("sequences").iter().flat_map(|c| c.0.iter()) {

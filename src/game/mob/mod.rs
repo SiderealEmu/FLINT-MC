@@ -1314,8 +1314,8 @@ pub struct Mob {
     pub health: f32,
     pub absorption: f32,
     pub dead: bool,
-    pub death_time: u16,
-    pub hurt_time: u16,
+    pub death_time: i32,
+    pub hurt_time: i32,
     pub hurt_duration: u16,
     pub invulnerable_time: i32,
     pub last_hurt: f32,
@@ -1357,7 +1357,14 @@ pub struct Mob {
     pub persistent: bool,
     /// "DeathLootTable" and its seed (kept, not used yet): what it drops in place of its
     /// type's table. `/summon` and map makers set it.
-    pub death_loot: Option<Box<(String, i64)>>,
+    pub death_loot: Option<Box<(Option<String>, i64)>>,
+    /// `invulnerable_time`: nothing hurts it for so long.
+    pub spared: i32,
+    /// `HasVisualFire`: looks as if it burned.
+    pub visual_fire: bool,
+    /// `current_impulse_context_reset_grace_time` and `current_explosion_impact_pos`: only read from
+    /// data, counted down and saved (they are for players).
+    pub impulse: (i32, Option<Box<[f64; 3]>>),
     /// `locator_bar_icon`: what `/waypoint modify` made of its mark (sim/commands/waypoint.rs).
     pub locator_icon: Option<Box<crate::nbt::Compound>>,
     pub no_ai: bool,
@@ -1474,7 +1481,7 @@ crate::clone_fields!(Mob {
     hurt_time, hurt_duration, invulnerable_time, last_hurt, last_hurt_by_mob, last_hurt_by_uuid, last_hurt_by_mob_time, last_hurt_by_player,
     last_hurt_by_player_time, last_hurt_mob, last_hurt_mob_time, last_damage, last_damage_tick, boots_at, fx, fire_ticks, extinguish_cooldown, air,
     frozen_ticks, age, no_action_time, attrs, effects, effects_dirty, equipment, drop_chances, equipment_dirty, gear_version, swing_time, persistent,
-    death_loot, locator_icon, no_ai, left_handed, can_pick_up_loot, silent, no_gravity, glowing, invulnerable, custom_name, custom_data, tags, team, target,
+    death_loot, spared, visual_fire, impulse, locator_icon, no_ai, left_handed, can_pick_up_loot, silent, no_gravity, glowing, invulnerable, custom_name, custom_data, tags, team, target,
     unfit_target, home, leash, leash_spin, passengers, controller, vehicle, controlled_by_mob, steer, boarding_cooldown, portal, controlled, jockey,
     using, stabbed, in_boat, dry_below, ambient_sound_time, xp_reward, spawn_reason, came_as, seen_by, unsaved, baby_age, forced_age, forced_age_timer, age_lock_timer, in_love,
     love_cause, owner, vibration, stuck_things, sitting, anger_end, angry_at, data, tracker, viewers, removed, fresh, ai, kind, raider, b,
@@ -1600,11 +1607,16 @@ impl Mob {
         if self.spawn_reason.returns() { self.came_as.unwrap_or(self.spawn_reason) } else { self.spawn_reason }
     }
 
+    /// `Entity.isInvulnerable`.
+    pub fn is_invulnerable(&self) -> bool {
+        self.invulnerable || self.spared > 0
+    }
+
     /// `getLootTable`: its own, or what its kind drops; none for a type without one.
     pub fn loot_table(&self) -> Option<&str> {
         let own = || self.own.filter(|o| o.drops.is_some());
-        match &self.death_loot {
-            Some(l) => Some(&l.0),
+        match self.death_loot.as_ref().and_then(|l| l.0.as_deref()) {
+            Some(l) => Some(l),
             None if own().is_some() => own().map(|o| o.loot.as_str()),
             None if self.t.loot.is_empty() => None,
             None => Some(self.b.loot_table(self).unwrap_or(self.t.loot)),
@@ -1707,6 +1719,9 @@ impl Mob {
             swing_time: 0,
             persistent: false,
             death_loot: None,
+            spared: 0,
+            visual_fire: false,
+            impulse: (0, None),
             locator_icon: None,
             no_ai: false,
             left_handed: false,

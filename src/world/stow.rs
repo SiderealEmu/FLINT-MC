@@ -13,7 +13,7 @@ use super::bricks::Bricks;
 use super::chunk::{Blocks, Chunk, Light, Packed};
 use super::dim::Dim;
 use super::missing::Missing;
-use crate::nbt::{self, Compound, Tag};
+use crate::nbt::{self, Compound};
 use parking_lot::{MappedRwLockReadGuard, MappedRwLockWriteGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};

@@ -626,12 +626,12 @@ fn registry_id(table: &[&str], name: &str) -> Option<i32> {
 
 /// `MobEffectInstance.Details` (everything but the effect itself), from its saved form.
 pub(super) fn write_effect_details(b: &mut Vec<u8>, c: &Compound, depth: u8) {
-    let particles = c.int("show_particles").map_or(true, |v| v != 0);
+    let particles = c.bool("show_particles").unwrap_or(true);
     b.var(c.int("amplifier").unwrap_or(0) as u8 as i32);
     b.var(c.int("duration").unwrap_or(0) as i32);
-    b.bool(c.int("ambient").unwrap_or(0) != 0);
+    b.bool(c.flag("ambient"));
     b.bool(particles);
-    b.bool(c.int("show_icon").map_or(particles, |v| v != 0));
+    b.bool(c.bool("show_icon").unwrap_or(particles));
     match c.compound("hidden_effect").filter(|_| depth < 8) {
         Some(h) => {
             b.bool(true);
@@ -846,7 +846,7 @@ pub(crate) fn encode_component(name: &str, v: &Tag, b: &mut Vec<u8>) -> bool {
         }
         "tooltip_display" => {
             let Tag::Compound(c) = v else { return false };
-            let flag = |k: &str, default: bool| c.get(k).and_then(|t| t.as_i64()).map_or(default, |x| x != 0);
+            let flag = |k: &str, default: bool| c.int(k).map_or(default, |x| x != 0);
             b.bool(flag("split_lines", true));
             b.bool(flag("hide_tooltip", false));
             let hidden: Vec<i32> = match c.get("hidden_components") {

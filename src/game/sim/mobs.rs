@@ -273,7 +273,7 @@ pub(super) fn mob_ent(m: &Mob) -> Ent {
     set(Ent::SMELTS_LOOT, smelts_loot(&m.equipment[slot::MAINHAND]));
     set(Ent::SPRINTING, m.sprinting);
     set(Ent::CROUCHING, m.crouching);
-    set(Ent::NOT_TARGETABLE, m.invulnerable);
+    set(Ent::NOT_TARGETABLE, m.is_invulnerable());
     set(Ent::IN_LOVE, m.in_love > 0);
     set(Ent::PANICKING, m.ai.goals.running::<mob::goals::basic::Panic>() || m.ai.mind.has(mob::brain::Mem::IsPanicking));
     set(Ent::SITTING, m.in_sitting_pose());
@@ -942,6 +942,7 @@ impl Sim {
             None if old.missing_own.is_none() => _ = c.remove(mob::own::KEY),
             None => {}
         }
+        mob::save::keep_unread(old, &mut c);
         // `Entity.load` ignores Passengers: who rides what stays as it is.
         c.remove("Passengers");
         let Some(mut m) = mob::save::load(&c, id) else { return false };

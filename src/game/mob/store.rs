@@ -23,6 +23,8 @@ enum Job {
     Append(i32, i32, Vec<Compound>),
     /// Replace a chunk's points of interest (a whole `poi` region entry).
     WritePoi(i32, i32, Compound),
+    /// The `poi` region entries of these chunks, of those that have one.
+    ReadPois(Vec<(i32, i32)>, mpsc::Sender<Vec<((i32, i32), Compound)>>),
     Flush(mpsc::Sender<()>),
     /// Copy all there is into another dimension's folder, and what else stands in these chunks.
     Copy(PathBuf, Vec<((i32, i32), Vec<Compound>)>, mpsc::Sender<std::io::Result<()>>),
@@ -91,6 +93,9 @@ impl Store {
                                 log::error!("saving points of interest of chunk {cx} {cz} failed: {e}");
                             }
                         }
+                        Job::ReadPois(of, reply) => {
+                            let _ = reply.send(of.into_iter().filter_map(|c| Some((c, read_poi(&mut pois, c.0, c.1)?))).collect());
+                        }
                         Job::Flush(reply) => {
                             if let Err(e) = regions.flush() {
                                 log::error!("flushing entity region files failed: {e}");
@@ -135,6 +140,14 @@ impl Store {
 
     pub fn write_poi(&self, cx: i32, cz: i32, c: Compound) {
         let _ = self.jobs.send(Job::WritePoi(cx, cz, c));
+    }
+
+    /// The saved points of interest of these chunks, of those that have any. The caller waits
+    /// for the disk (vanilla's `SectionStorage.getOrLoad` does so too).
+    pub fn read_pois(&self, of: Vec<(i32, i32)>) -> Vec<((i32, i32), Compound)> {
+        let (tx, rx) = mpsc::channel();
+        let _ = self.jobs.send(Job::ReadPois(of, tx));
+        rx.recv().unwrap_or_default()
     }
 
     /// Copy everything written so far into the folder `to` of another dimension, with these

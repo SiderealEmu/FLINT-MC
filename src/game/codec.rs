@@ -242,7 +242,7 @@ pub enum D {
 }
 
 impl D {
-    fn tag(&self) -> Tag {
+    pub fn tag(&self) -> Tag {
         match self {
             D::Bool(b) => Tag::Byte(*b as i8),
             D::Byte(v) => Tag::Byte(*v),

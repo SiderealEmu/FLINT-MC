@@ -152,7 +152,7 @@ fn the_song_time_is_saved() {
     s.store_container(B, true);
     let be = s.world.block_entity(B[0], B[1], B[2]).unwrap();
     assert_eq!(be.compound("RecordItem").and_then(|c| c.str("id")), Some("minecraft:music_disc_far"));
-    assert_eq!(be.get("ticks_since_song_started").and_then(|t| t.as_i64()), Some(30));
+    assert_eq!(be.int("ticks_since_song_started"), Some(30));
     assert_eq!(be.get("playlist_position"), None);
     // Still powered while nobody is near, and it carries on where it was.
     assert_eq!((s.jukebox_signal(B), s.jukebox_comparator(B)), (15, 5));

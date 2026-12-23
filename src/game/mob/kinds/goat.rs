@@ -255,7 +255,7 @@ impl Behavior for Goat {
         c.insert("HasRightHorn", Tag::Byte(m.data.bool(meta::GOAT_HAS_RIGHT_HORN) as i8));
     }
     fn load(&self, m: &mut Mob, c: &Compound) {
-        let flag = |name: &str, or: bool| c.get(name).and_then(Tag::as_i64).map_or(or, |v| v != 0);
+        let flag = |name: &str, or: bool| c.int(name).map_or(or, |v| v != 0);
         m.data.set_bool(meta::GOAT_IS_SCREAMING_GOAT, flag("IsScreamingGoat", false));
         m.data.set_bool(meta::GOAT_HAS_LEFT_HORN, flag("HasLeftHorn", true));
         m.data.set_bool(meta::GOAT_HAS_RIGHT_HORN, flag("HasRightHorn", true));

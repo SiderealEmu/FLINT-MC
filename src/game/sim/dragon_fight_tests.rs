@@ -233,8 +233,8 @@ fn killing_the_dragon_lights_the_portal_and_opens_a_gateway() {
     let dir = Dim::End.folder(&t.world.dir);
     let root = crate::world::read_gzip_nbt(&dir.join("data/minecraft/ender_dragon_fight.dat")).unwrap();
     let c = root.compound("data").unwrap();
-    assert_eq!(c.get("dragon_killed").and_then(|t| t.as_i64()), Some(1));
-    assert_eq!(c.get("previously_killed").and_then(|t| t.as_i64()), Some(1));
+    assert_eq!(c.int("dragon_killed"), Some(1));
+    assert_eq!(c.int("previously_killed"), Some(1));
 }
 
 #[test]

@@ -235,6 +235,12 @@ pub fn tropical_look(packed: i32) -> (&'static str, usize, usize) {
     (pattern_name(packed & 0xffff), (packed >> 16 & 15) as usize, (packed >> 24 & 15) as usize)
 }
 
+/// `TropicalFish.Variant` there and back: white for colours there are not, the first pattern.
+fn settled_look(packed: i32) -> i32 {
+    let dye = |v: i32| if v & 255 < 16 { v & 255 } else { 0 };
+    pack(pattern_id(pattern_name(packed & 0xffff)).unwrap_or(0), dye(packed >> 16), dye(packed >> 24))
+}
+
 fn common_variant(i: i32) -> i32 {
     let (p, body, marks) = COMMON[i as usize];
     pack(pattern_id(p).unwrap_or(0), dye_id(body).unwrap_or(0) as i32, dye_id(marks).unwrap_or(0) as i32)
@@ -536,7 +542,7 @@ impl Behavior for Fish {
         }
     }
     fn load(&self, m: &mut Mob, c: &Compound) {
-        self.set_from_bucket(m, c.int("FromBucket").is_some_and(|v| v != 0));
+        self.set_from_bucket(m, c.flag("FromBucket"));
         match m.ty {
             ty::SALMON => {
                 let size = c.str("type").and_then(|t| SALMON_SIZES.iter().position(|s| *s == t)).unwrap_or(1);
@@ -544,7 +550,7 @@ impl Behavior for Fish {
             }
             ty::PUFFERFISH => set_puff_state(m, c.int("PuffState").unwrap_or(0).min(2) as i32),
             ty::TROPICAL_FISH => {
-                m.data.set_int(meta::TROPICAL_FISH_ID_TYPE_VARIANT, c.int("Variant").unwrap_or(0) as i32);
+                m.data.set_int(meta::TROPICAL_FISH_ID_TYPE_VARIANT, settled_look(c.whole("Variant").unwrap_or(0) as i32));
             }
             _ => {}
         }

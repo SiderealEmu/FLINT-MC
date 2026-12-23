@@ -69,7 +69,7 @@ struct Cb {
 }
 
 fn flag(c: &Compound, k: &str, default: bool) -> bool {
-    c.int(k).map_or(default, |v| v != 0)
+    c.bool(k).unwrap_or(default)
 }
 
 impl Cb {

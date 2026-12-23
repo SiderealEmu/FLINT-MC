@@ -238,7 +238,7 @@ impl Sim {
     /// that would grow too long leaves the book as it was. True when the stack changed.
     pub(super) fn book_resolve(&mut self, book: &mut ItemStack, src: Option<&Source>) -> bool {
         let Some(Tag::Compound(c)) = book.component("written_book_content") else { return false };
-        if c.int("resolved").unwrap_or(0) != 0 {
+        if c.flag("resolved") {
             return false;
         }
         let mut c = c.clone();

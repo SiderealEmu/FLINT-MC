@@ -158,7 +158,7 @@ fn typed(c: &Compound) -> Read<Compound> {
     ];
     read_fields(fields, c).then(|c| {
         let typed = c.get("initial").and_then(Tag::as_str).map_or(0, |s| s.encode_utf16().count());
-        if typed as i64 > c.get("max_length").and_then(Tag::as_i64).unwrap_or(32) { Read::fail("Default text length exceeds allowed size") } else { Read::ok(c) }
+        if typed as i64 > c.int("max_length").unwrap_or(32) { Read::fail("Default text length exceeds allowed size") } else { Read::ok(c) }
     })
 }
 

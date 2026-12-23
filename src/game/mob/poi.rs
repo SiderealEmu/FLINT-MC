@@ -7,8 +7,8 @@
 //! with a chunk's entities (before them, so villagers find their claims) and written when
 //! the chunk's entities are put away or saved. Block changes reach it through
 //! `Poi::block_changed`, called from `Sim::set_block_limit` where vanilla's `Level.setBlock`
-//! calls `updatePOIOnBlockStateChange`; like vanilla (`server.execute`) they are applied
-//! once the level's tick is over.
+//! calls `updatePOIOnBlockStateChange`; like vanilla (`server.execute`) they are applied at
+//! once, but for commands of RCON, which run as a task of their own: once those are over.
 //!
 //! Differences from vanilla, on purpose:
 //! - A column read from disk is checked against its blocks every time (vanilla trusts
@@ -293,7 +293,7 @@ struct Column {
     dirty: bool,
 }
 
-/// A block whose point of interest type changed, waiting for the end of the tick.
+/// A block whose point of interest type changed, waiting for `apply_changes`.
 #[derive(Clone, Copy, Debug)]
 struct Change {
     pos: [i32; 3],
@@ -327,6 +327,42 @@ fn dist_sqr(a: [i32; 3], b: [i32; 3]) -> i64 {
     d[0] * d[0] + d[1] * d[1] + d[2] * d[2]
 }
 
+/// The sections of a chunk as they were saved.
+fn unpack(saved: &Compound, cx: i32, cz: i32) -> BTreeMap<i32, Section> {
+    let mut out = BTreeMap::new();
+    for (k, t) in saved.compound("Sections").iter().flat_map(|c| &c.0) {
+        let (Ok(sy), Some(sec)) = (k.parse::<i32>(), t.as_compound()) else { continue };
+        let mut s = Section::default();
+        for r in sec.list("Records").unwrap_or(&[]) {
+            let Some(r) = r.as_compound() else { continue };
+            let pos = match r.get("pos") {
+                Some(Tag::IntArray(v)) if v.len() == 3 => [v[0], v[1], v[2]],
+                _ => continue,
+            };
+            let Some(kind) = r.str("type").and_then(Kind::from_name) else { continue };
+            if sec_of(pos) != (cx, sy, cz) || s.find(pos).is_some() {
+                continue;
+            }
+            let free = r.int("free_tickets").unwrap_or(0) as i32;
+            s.insert(Record { pos, kind, free: free.clamp(0, kind.max_tickets()) });
+        }
+        out.insert(sy, s);
+    }
+    out
+}
+
+/// The points of interest in a chunk as they were saved, from the lowest section up.
+pub fn saved_in(saved: &Compound, cx: i32, cz: i32) -> Vec<Record> {
+    unpack(saved, cx, cz).into_values().flat_map(|s| s.recs).collect()
+}
+
+/// The points of interest among a chunk's blocks, from the lowest section up.
+pub fn built_in(chunk: &Chunk, cx: i32, cz: i32) -> Vec<Record> {
+    let mut col = Column::default();
+    check_with_blocks(&mut col, cx, cz, chunk);
+    col.secs.into_values().flat_map(|s| s.recs).collect()
+}
+
 impl Poi {
     pub const fn empty() -> Poi {
         Poi { cols: BTreeMap::new(), pending: Vec::new(), centers: BTreeSet::new(), past_centers: BTreeSet::new(), version: 0 }
@@ -349,27 +385,7 @@ impl Poi {
     /// against the chunk's blocks when the chunk is loaded.
     pub fn load_column(&mut self, cx: i32, cz: i32, saved: Option<&Compound>, chunk: Option<&Chunk>) {
         self.version += 1;
-        let mut col = Column::default();
-        if let Some(secs) = saved.and_then(|c| c.compound("Sections")) {
-            for (k, t) in &secs.0 {
-                let (Ok(sy), Some(sec)) = (k.parse::<i32>(), t.as_compound()) else { continue };
-                let mut s = Section::default();
-                for r in sec.list("Records").unwrap_or(&[]) {
-                    let Some(r) = r.as_compound() else { continue };
-                    let pos = match r.get("pos") {
-                        Some(Tag::IntArray(v)) if v.len() == 3 => [v[0], v[1], v[2]],
-                        _ => continue,
-                    };
-                    let Some(kind) = r.str("type").and_then(Kind::from_name) else { continue };
-                    if sec_of(pos) != (cx, sy, cz) || s.find(pos).is_some() {
-                        continue;
-                    }
-                    let free = r.int("free_tickets").unwrap_or(0) as i32;
-                    s.insert(Record { pos, kind, free: free.clamp(0, kind.max_tickets()) });
-                }
-                col.secs.insert(sy, s);
-            }
-        }
+        let mut col = Column { secs: saved.map(|c| unpack(c, cx, cz)).unwrap_or_default(), dirty: false };
         if let Some(chunk) = chunk {
             col.dirty |= check_with_blocks(&mut col, cx, cz, chunk);
         }
@@ -403,17 +419,20 @@ impl Poi {
 
     // ------------------------------------------------------------ changes
 
-    /// A block changed (vanilla `updatePOIOnBlockStateChange`): noted, applied by
-    /// `apply_changes` once the tick is over.
+    /// A block changed (vanilla `updatePOIOnBlockStateChange`): applied at once, or with
+    /// `wait` noted for `apply_changes`.
     #[inline]
-    pub fn block_changed(&mut self, pos: [i32; 3], prev: u16, state: u16) {
+    pub fn block_changed(&mut self, pos: [i32; 3], prev: u16, state: u16, wait: bool) {
         let (was, now) = (kind_of(prev), kind_of(state));
         if was != now {
             self.pending.push(Change { pos, was, now });
+            if !wait {
+                self.apply_changes();
+            }
         }
     }
 
-    /// Apply the block changes noted this tick, in order (vanilla's queued server tasks).
+    /// Apply the block changes noted so far, in order (vanilla's queued server tasks).
     pub fn apply_changes(&mut self) {
         for c in std::mem::take(&mut self.pending) {
             if c.was.is_some() {
@@ -793,19 +812,19 @@ mod tests {
     }
 
     #[test]
-    fn changes_wait_for_the_end_of_the_tick() {
+    fn changes_wait_if_told_to() {
         let mut p = with_col();
-        p.block_changed([1, -60, 1], state("air"), state("lectern"));
-        p.block_changed([2, -60, 1], state("stone"), state("dirt"));
+        p.block_changed([1, -60, 1], state("air"), state("lectern"), true);
+        p.block_changed([2, -60, 1], state("stone"), state("dirt"), true);
         assert_eq!(p.kind_at([1, -60, 1]), None);
         p.apply_changes();
         assert_eq!(p.kind_at([1, -60, 1]), Some(Kind::Librarian));
-        p.block_changed([1, -60, 1], state("lectern"), state("air"));
+        p.block_changed([1, -60, 1], state("lectern"), state("air"), true);
         p.apply_changes();
         assert_eq!(p.kind_at([1, -60, 1]), None);
         // A change in a column not in memory is dropped (the column is checked against its
         // blocks when it comes in).
-        p.block_changed([100, -60, 1], state("air"), state("lectern"));
+        p.block_changed([100, -60, 1], state("air"), state("lectern"), true);
         p.apply_changes();
         assert_eq!(p.kind_at([100, -60, 1]), None);
     }

@@ -1203,7 +1203,7 @@ impl Behavior for CartBehavior {
         let display = c.get("DisplayState").and_then(crate::world::chunk::palette_entry).unwrap_or(0);
         m.data.set(meta::ABSTRACT_MINECART_ID_CUSTOM_DISPLAY_BLOCK, super::super::data::Value::State(display));
         m.data.set_int(meta::ABSTRACT_MINECART_ID_DISPLAY_OFFSET, c.int("DisplayOffset").map_or(default_display_offset(m.ty), |v| v as i32));
-        let flag = |k: &str, d: bool| c.get(k).and_then(|t| t.as_i64()).map_or(d, |v| v != 0);
+        let flag = |k: &str, d: bool| c.int(k).map_or(d, |v| v != 0);
         let flipped = flag("FlippedRotation", false);
         let first_tick = flag("HasTicked", false);
         let mut has_fuel = false;
@@ -1233,7 +1233,7 @@ impl Behavior for CartBehavior {
                 cmd.track_output = flag("TrackOutput", true);
                 cmd.last_output = if cmd.track_output { c.get("LastOutput").cloned() } else { None };
                 cmd.update_last_execution = flag("UpdateLastExecution", true);
-                cmd.last_execution = if cmd.update_last_execution { c.get("LastExecution").and_then(|t| t.as_i64()).unwrap_or(-1) } else { -1 };
+                cmd.last_execution = if cmd.update_last_execution { c.long("LastExecution").unwrap_or(-1) } else { -1 };
             }
             // `BaseSpawner.load`, from the spawner's own keys of the cart's data.
             Cargo::Spawner(s) => {

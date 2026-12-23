@@ -848,7 +848,7 @@ impl Chunk {
         let known = ["sections", "Heightmaps", "block_entities", "isLightOn", "DataVersion", "flint:light"];
         ch.extra = Compound(c.0.iter().filter(|(k, _)| !known.contains(&k.as_str())).cloned().collect());
         // Light written by vanilla (isLightOn) or by Flint itself is trusted.
-        let lit = c.int("isLightOn").unwrap_or(0) != 0 || c.get("flint:light").is_some();
+        let lit = c.flag("isLightOn") || c.get("flint:light").is_some();
         if !lit || (dim.has_skylight() && !any_sky) {
             super::light::relight_chunk_standalone(&mut ch);
         }
