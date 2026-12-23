@@ -78,7 +78,9 @@ func farView(url, rconAddr string, view int32, most time.Duration) error {
 				given = p.ChunkRadius
 			case *packet.UpdateBlock:
 				told[p.Position] = true
-				last[p.Position] = p.NewBlockRuntimeID
+				if p.Layer == 0 {
+					last[p.Position] = p.NewBlockRuntimeID
+				}
 			case *packet.NetworkStackLatency:
 				if p.NeedsResponse {
 					_ = conn.WritePacket(&packet.NetworkStackLatency{Timestamp: p.Timestamp})
