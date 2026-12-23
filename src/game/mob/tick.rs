@@ -115,6 +115,7 @@ pub fn finish(m: &mut Mob, cx: &mut Cx) {
         m.tracker.equipment = true;
         m.data.set_saddled(!m.equipment[super::slot::SADDLE].is_empty());
         combat::refresh_equipment(m);
+        m.boots_at = None; // (the new ones look at the block it stands on, too)
         b.equipment_changed(m, cx);
     }
     super::sleep::tick(m, cx);

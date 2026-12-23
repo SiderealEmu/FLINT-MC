@@ -507,6 +507,10 @@ pub trait Host {
     fn hold_still(&mut self, id: i32, still: bool) {}
     fn hide_player(&mut self, id: i32, seen_by: Option<String>) {}
     fn show_player(&mut self, id: i32) {}
+    fn set_unnoticed_by(&mut self, id: i32, by: Onlookers) {}
+    fn unnoticed_by(&self, id: i32) -> Onlookers {
+        Onlookers::empty()
+    }
     fn show_blocks(&mut self, id: i32, blocks: &[ShownBlock]) -> Result<(), String> {
         Err("not supported".into())
     }
@@ -1169,6 +1173,8 @@ pub enum News {
     /// What they made, and the recipe's id.
     Craft(Player, ItemStack, String),
     Enchant(Player, ItemStack, u32),
+    /// The signal at a plugin's block changed while plugins were busy: it was a call of theirs.
+    Redstone { dim: crate::world::dim::Dim, pos: [i32; 3], was: u8 },
     /// Where which machine made something, what it took for it and what came of it.
     Make(BlockPos, String, Vec<ItemStack>, Vec<ItemStack>),
     /// The trader and what was bought.
@@ -1203,7 +1209,7 @@ impl News {
             News::Wake(p, ..) | News::HoldSlot(p, ..) | News::Blow(p, ..) | News::Level(p, ..) | News::Craft(p, ..) | News::Enchant(p, ..) | News::Menu(p, ..) => Some(p.id),
             News::Jump(p) | News::Landed(p) | News::Sprint(p, ..) | News::Wear(p, ..) | News::ItemBreak(p, ..) | News::EffectEnd(p, ..) => Some(p.id),
             News::Trade(p, ..) | News::Offer(p, ..) | News::Advancement(p, ..) | News::Close(p, ..) | News::Tame(p, ..) => Some(p.id),
-            News::Breed { .. } | News::Dismount(..) | News::Make(..) => None,
+            News::Breed { .. } | News::Dismount(..) | News::Make(..) | News::Redstone { .. } => None,
         }
     }
 }

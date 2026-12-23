@@ -21,8 +21,8 @@ use std::time::{Duration, Instant};
 struct Sink(Mutex<BTreeMap<(i32, i32), Chunk>>);
 
 impl Host for Sink {
-    fn existing(&self, pos: ChunkPos) -> Option<Chunk> {
-        self.0.lock().get(&(pos.x, pos.z)).cloned()
+    fn existing(&self, pos: ChunkPos) -> Option<super::pipeline::Found> {
+        self.0.lock().get(&(pos.x, pos.z)).cloned().map(super::pipeline::Found::Full)
     }
     fn deliver(&self, pos: ChunkPos, chunk: Chunk) {
         self.0.lock().insert((pos.x, pos.z), chunk);

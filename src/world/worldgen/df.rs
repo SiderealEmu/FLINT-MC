@@ -891,8 +891,8 @@ impl Compiler {
             Cache(_) => panic!("cache compiled before deduplication"),
             Prepared(p) => Sampler::Cache(p.id, p.input.clone()),
             BlendDensity(i) => Sampler::Blend(b(self.compile(i))),
-            BlendAlpha => Sampler::Const(1.0),
-            BlendOffset => Sampler::Const(0.0),
+            BlendAlpha => Sampler::BlendAlpha,
+            BlendOffset => Sampler::BlendOffset,
             Beardifier => Sampler::Beardifier,
             Upscale(i, ax) => {
                 let input = b(self.compile(i));

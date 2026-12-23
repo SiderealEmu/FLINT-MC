@@ -1314,6 +1314,12 @@ impl TemplatePiece {
         t.insert("Template", Tag::String(self.name.clone()));
     }
 
+    /// A saved piece's name (`Template`) and place.
+    pub fn read(c: &Compound) -> Option<(&str, P)> {
+        let at = |k: &str| c.int(k).unwrap_or(0) as i32;
+        Some((c.str("Template")?, P::new(at("TPX"), at("TPY"), at("TPZ"))))
+    }
+
     /// `postProcess`; `marker` is `handleDataMarker`.
     pub fn place(
         &mut self,

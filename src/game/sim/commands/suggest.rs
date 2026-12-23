@@ -49,7 +49,7 @@ impl Sim {
 
     /// `CommandDispatcher.getCompletionSuggestions` at the end of `line`: the character the
     /// completions begin at, and the completions.
-    pub(super) fn suggestions(&mut self, src: &Source, line: &str) -> Answer {
+    pub(in crate::game::sim) fn suggestions(&mut self, src: &Source, line: &str) -> Answer {
         let own = self.own_command_tree(src);
         let tree = own.as_deref().unwrap_or_else(|| tree());
         let ctx = ParseCtx::new(src.level).with_selectors(self.may_select(src));
@@ -84,7 +84,7 @@ impl Sim {
         match parser {
             Parser::Dimension => b.ids(Dim::all().map(|d| d.key().to_string())),
             Parser::Entity { .. } | Parser::GameProfile | Parser::ScoreHolder { .. } => {
-                let names: Vec<String> = self.players.online().into_iter().map(|p| p.snap.name.to_string()).collect();
+                let names: Vec<String> = self.players.online().into_iter().filter(|p| !self.out_of_reach(src, p.snap.id)).map(|p| p.snap.name.to_string()).collect();
                 complete::selector(b, self.may_select(src), &names);
             }
             Parser::Objective => b.words(self.cmd.scores.objectives.iter().map(|o| &o.name)),
@@ -114,7 +114,7 @@ impl Sim {
         let command = a.st.command();
         let path = a.path();
         let admin = &self.cmd.admin;
-        let online = || self.players.online().into_iter().map(|p| (p.snap.uuid, p.snap.name.to_string()));
+        let online = || self.players.online().into_iter().filter(|p| !self.out_of_reach(src, p.snap.id)).map(|p| (p.snap.uuid, p.snap.name.to_string()));
         match (command, name) {
             ("op", _) => b.words(online().filter(|(uuid, name)| !admin.is_op(*uuid, name)).map(|p| p.1)),
             ("deop", _) => b.words(admin.ops.iter().map(|o| &o.name)),

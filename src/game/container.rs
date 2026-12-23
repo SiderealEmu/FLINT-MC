@@ -326,7 +326,7 @@ pub fn settle_items(ty: &'static str, c: &mut Compound) {
         return;
     }
     c.remove("LootTable");
-    c.remove("LootTableSeed");
+    c.remove("LootTableSeed"); // means nothing alone
     let page = c.whole("Page").filter(|_| one == "Book");
     if one == "Book" {
         c.remove("Page"); // written with a book only
@@ -488,6 +488,7 @@ mod tests {
         };
         for (ty, given, want) in [
             ("chest", r#"{Items:[{id:"dirt",count:2},{Slot:3b,id:"stone",count:5},{Slot:30b,id:"dirt"},{Slot:3b,id:"nope"},{Slot:-1b,id:"dirt"}]}"#, r#"{Items: [{Slot: 0b, count: 2, id: "minecraft:dirt"}, {Slot: 3b, count: 5, id: "minecraft:stone"}]}"#),
+            ("barrel", r#"{LootTableSeed:5L,Items:[{id:"dirt"}]}"#, r#"{Items: [{Slot: 0b, count: 1, id: "minecraft:dirt"}]}"#),
             ("chest", r#"{Items:[{Slot:1.9d,id:"stone",count:4.9d},{Slot:258,id:"stone",count:100},{Slot:3b,id:"stone",count:0}]}"#, r#"{Items: [{Slot: 1b, count: 4, id: "minecraft:stone"}, {Slot: 2b, count: 1, id: "minecraft:stone"}, {Slot: 3b, count: 1, id: "minecraft:stone"}]}"#),
             ("chest", r#"{Items:"x"}"#, "{}"),
             ("chest", r#"{Items:[{id:"dirt"}],LootTable:"chests/igloo_chest"}"#, r#"{LootTable: "minecraft:chests/igloo_chest"}"#),

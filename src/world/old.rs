@@ -3,7 +3,7 @@
 use super::worldgen::biome::{self, NoiseBiomes};
 use super::worldgen::layers::Values;
 use super::{Chunk, ChunkPos, World, datafix};
-use crate::nbt::{self, Compound, Tag};
+use crate::nbt::{Compound, Tag};
 use std::sync::Arc;
 
 /// The statuses of a chunk whose own trees, ores and buildings are in place.
@@ -13,10 +13,21 @@ fn short(id: &str) -> &str {
     id.strip_prefix("minecraft:").unwrap_or(id)
 }
 
+/// How far a saved chunk had been made.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Done {
+    /// Not even its blocks: as good as absent.
+    Nothing,
+    /// Its terrain. Parts of its neighbours' features may be in it.
+    Terrain,
+    /// Its own features too; its neighbours' may be missing.
+    Features,
+    Full,
+}
+
 impl World {
-    /// Upgrades a chunk to today's form. False when vanilla had only partly made it: then it
-    /// is made anew, unless it is of older terrain and as good as whole.
-    pub(super) fn bring_up_to_date(&self, c: &mut Compound) -> bool {
+    /// Upgrades a chunk to today's form, and tells how far it had been made.
+    pub(super) fn bring_up_to_date(&self, c: &mut Compound) -> Done {
         datafix::folder::chunk(c, self.dim.key());
         // What an upgraded chunk had been before its biomes were to be worked out again
         // (`Retrogen`); that is done here at once.
@@ -25,43 +36,35 @@ impl World {
         if let Some(target) = again.and_then(|r| r.get("target_status")).cloned() {
             c.insert("status", target);
         }
+        // (Where its caves were cut is of no use any more.)
+        c.remove("carving_mask");
         let status = short(c.str("status").unwrap_or("full"));
-        if status == "full" {
-            return true;
+        match status {
+            "full" => Done::Full,
+            "terrain" => Done::Terrain,
+            s if DECORATED.contains(&s) => Done::Features,
+            _ => Done::Nothing,
         }
-        if again.is_none() || !DECORATED.contains(&status) {
-            return false;
-        }
-        c.insert("status", Tag::String("minecraft:full".into()));
-        true
     }
 
     /// Older versions noted a biome for every 4x4x4 blocks: those of the blocks are worked
     /// out from them as for new terrain (`ChunkStatusTasks.generateBiomes`).
     pub(super) fn biomes_of_blocks(&self, pos: ChunkPos, c: &Compound, ch: &mut Chunk) {
-        if !sections(c).any(|s| s.get("noise_biomes").is_some()) {
+        // (A half made chunk of this version has both, and its blocks' are made.)
+        if sections(c).any(|s| s.get("biomes").is_some()) {
             return;
         }
-        let Some(own) = self.saved_noise_biomes(c).map(Arc::new) else { return };
-        self.old_biomes.lock().insert(pos, own.clone());
+        let Some(own) = self.cells_of(c).map(Arc::new) else { return };
+        self.past.keep_biomes(pos, own.clone());
         let near = |dx: i32, dz: i32| {
             if (dx, dz) == (0, 0) {
                 return own.clone();
             }
             let at = ChunkPos { x: pos.x + dx, z: pos.z + dz };
-            if let Some(n) = self.old_biomes.lock().get(&at) {
-                return n.clone();
+            match self.generator() {
+                Some(g) => g.noise_biomes(at.x, at.z),
+                None => self.past_biomes(at).unwrap_or_else(|| own.clone()),
             }
-            let bytes = self.store.lock().read_raw(at.x, at.z).ok().flatten().and_then(|r| r.unpack().ok());
-            let saved = bytes.and_then(|b| self.saved_noise_biomes(&nbt::read_root(&b).ok()?)).map(Arc::new);
-            let n = saved.or_else(|| self.generator().map(|g| g.noise_biomes(at.x, at.z))).unwrap_or_else(|| own.clone());
-            let mut known = self.old_biomes.lock();
-            // (They are of use while the chunks next to them are read.)
-            if known.len() >= 2048 {
-                known.clear();
-            }
-            known.insert(at, n.clone());
-            n
         };
         let (min_y, height) = (self.dim.min_y(), self.dim.height());
         biome::with_block_buffer(height, |all| {
@@ -70,6 +73,11 @@ impl World {
                 ch.sections[i].biomes = super::pipeline::pack_section(Values::Each(of), |b| b as u16, super::chunk::BIOME_MIN_BITS);
             }
         });
+    }
+
+    /// The biomes of 4x4x4 blocks of a chunk that still has them.
+    pub(super) fn cells_of(&self, c: &Compound) -> Option<NoiseBiomes> {
+        sections(c).any(|s| s.get("noise_biomes").is_some()).then(|| self.saved_noise_biomes(c)).flatten()
     }
 
     /// The biome of every 4x4x4 blocks in a saved chunk of whatever version.

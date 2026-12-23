@@ -106,3 +106,10 @@ impl Piece for Igloo {
         self.t.pos = old;
     }
 }
+
+/// The piece as it was saved.
+pub fn read(_id: &str, c: &Compound) -> Option<Box<dyn Piece>> {
+    let (name, pos) = TemplatePiece::read(c)?;
+    let s = settings(Rotation::from_name(c.str("Rot")?)?, name);
+    Some(Box::new(Igloo { t: TemplatePiece::new("iglu", 0, name, name.to_string(), s, pos) }))
+}

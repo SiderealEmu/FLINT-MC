@@ -4431,10 +4431,22 @@ def staff(op, user, out):
     expect(said == [34] and any('still listening' in c for c in user.chat), f'what they say still reaches the others, as chat that needs no player ({said}, {user.chat})')
     third = join('PlugLate', out)
     expect(not came(third, op.id) and came(third, user.id), f'who joins later does not see them either')
+    # Nor does anything take notice of them: other people's commands, or a pressure plate.
+    names = [' '.join(b.run('list')) for b in (user, op)]
+    asked = ' '.join(user.run('msg PlugOp hello'))
+    op.run('setblock ~ ~ ~ stone_pressure_plate'); op.pump(0.6)
+    plate = lambda on: passed(op, f'if block ~ ~ ~ stone_pressure_plate[powered={on}]')
+    light = plate('false')
+    expect('PlugOp' not in names[0] and 'PlugLate' in names[0] and 'PlugOp' in names[1] and 'No player' in asked and light,
+           f'commands of others do not find who has vanished, a pressure plate does not feel them ({names}, {asked}, {light})')
     fresh(user); fresh(third)
     fresh(op)
     r = list(op.run('vanish')); user.pump(0.3); third.pump(0.3)
     expect(r == ['Everyone sees you again.'] and came(user, op.id) and came(third, op.id), f'and back they are, for everyone ({r})')
+    op.pump(0.6)
+    listed = ' '.join(third.run('list'))
+    expect(plate('true') and 'PlugOp' in listed, f'and noticed again: by the plate, in the list ({listed})')
+    op.run('setblock ~ ~ ~ air')
     expect((taken, moved, dots(user)) == ([1], [], [0]), f'the locator bar does not give them away meanwhile ({taken}, {moved}, {dots(user)})')
 
     # The plugin's words for coming and going, and nothing about the vanished.

@@ -91,6 +91,23 @@ impl Mask {
         }
     }
 
+    /// Leaves only the carved blocks `keep` is true for (`CarvingMask.applyFilter`).
+    pub fn retain(&mut self, keep: impl Fn(i32, i32, i32) -> bool) {
+        self.any = false;
+        for (w, word) in self.bits.iter_mut().enumerate() {
+            let mut left = *word;
+            while left != 0 {
+                let i = w * 64 + left.trailing_zeros() as usize;
+                let (column, y) = (i as i32 / self.height, i as i32 % self.height);
+                if !keep(column >> 4, y + self.min_y, column & 15) {
+                    *word &= !(1 << (i & 63));
+                }
+                left &= left - 1;
+            }
+            self.any |= *word != 0;
+        }
+    }
+
     pub fn is_empty(&self) -> bool {
         !self.any
     }

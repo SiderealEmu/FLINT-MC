@@ -424,7 +424,7 @@ impl Sim {
         let mut players: Vec<i32> = self
             .players
             .values()
-            .filter(|pl| pl.gamemode != 3 && !pl.dead)
+            .filter(|pl| pl.draws_mobs() && !pl.dead)
             .filter(|pl| {
                 let (dx, dy, dz) = (pl.snap.pos.x - c[0], pl.snap.pos.y - c[1], pl.snap.pos.z - c[2]);
                 dx * dx + dy * dy + dz * dz < 16.0 * 16.0

@@ -5,6 +5,7 @@
 
 use super::*;
 use std::collections::HashMap;
+use std::path::Path;
 use std::time::Duration;
 
 fn wasm_dir() -> Option<PathBuf> {
@@ -291,6 +292,12 @@ impl Host for Mock {
     }
     fn hide_player(&mut self, id: i32, seen_by: Option<String>) {
         self.log.push(format!("hide {id} {seen_by:?}"));
+    }
+    fn set_unnoticed_by(&mut self, id: i32, by: Onlookers) {
+        self.log.push(format!("unnoticed {id} {by:?}"));
+    }
+    fn unnoticed_by(&self, _id: i32) -> Onlookers {
+        Onlookers::MOBS
     }
     fn show_player(&mut self, id: i32) {
         self.log.push(format!("show {id}"));
@@ -1739,11 +1746,13 @@ fn plugins_look_after_single_players() {
     assert_eq!(rt.on_announce(&mut g, &steve, Announcement::Death, "Steve drowned"), say("§4Steve drowned"));
     assert!(g.take().is_empty());
     let gone = run(&mut rt, &mut g, "vanish", &[]);
-    assert_eq!(gone[0], "hide 1 Some(\"staff.vanish\")");
+    let away = [format!("unnoticed 1 {:?}", Onlookers::all()), "hide 1 Some(\"staff.vanish\")".into()];
+    assert_eq!(gone[..2], away);
     assert_eq!(rt.on_announce(&mut g, &steve, Announcement::Quit, "Steve left the game"), Announce::Silent);
     assert_eq!(rt.on_announce(&mut g, &steve, Announcement::Join, "Steve joined the game"), Announce::Silent);
-    assert_eq!(g.take(), ["hide 1 Some(\"staff.vanish\")"], "hidden again before anyone sees them");
-    assert_eq!(run(&mut rt, &mut g, "vanish", &[]), ["show 1", "msg 1 Everyone sees you again."]);
+    assert_eq!(g.take(), away, "hidden again before anyone sees them");
+    let back = format!("unnoticed 1 {:?}", Onlookers::empty());
+    assert_eq!(run(&mut rt, &mut g, "vanish", &[]), ["show 1", back.as_str(), "msg 1 Everyone sees you again."]);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

@@ -232,6 +232,15 @@ impl PieceBase {
         };
     }
 
+    /// A saved piece's base (`StructurePiece(type, tag)`).
+    pub fn read(ty: &'static str, c: &Compound) -> Option<Self> {
+        let Some(Tag::IntArray(bb)) = c.get("BB") else { return None };
+        let mut b = PieceBase::new(ty, c.int("GD").unwrap_or(0) as i32, BoundingBox::from_ints(bb)?);
+        let o = c.int("O").unwrap_or(0) as i32;
+        b.set_orientation((o != -1).then(|| Dir::from_2d(o)));
+        Some(b)
+    }
+
     /// `StructurePiece.createTag` without the piece's own fields.
     pub fn tag(&self) -> Compound {
         let mut c = Compound::new();
@@ -498,4 +507,3 @@ pub fn create_chest(w: &mut Region, chunk_bb: &BoundingBox, r: &mut Random, p: P
     }
     true
 }
-

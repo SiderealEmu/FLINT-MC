@@ -75,7 +75,7 @@ impl Sim {
         self.mobs.customs.phantoms += (60 + rng.int(60)) * 20;
         if env.sky_darken >= 5 || !self.dim().has_skylight() {
             for (id, at) in self.who_is_here() {
-                if self.players[&id].gamemode != 3 {
+                if self.players[&id].draws_mobs() {
                     self.phantoms_over(id, at, env, &mut rng);
                 }
             }
@@ -275,7 +275,7 @@ impl Sim {
     fn set_up_siege(&mut self, cx: &Cx, rng: &mut Rng) -> bool {
         for (id, at) in self.who_is_here() {
             let peaceful_land = || spawn::biome_in(cx.view.biome(at[0], at[1], at[2]), "without_zombie_sieges");
-            if self.players[&id].gamemode == 3 || !self.mobs.poi.is_village(at) || peaceful_land() {
+            if !self.players[&id].draws_mobs() || !self.mobs.poi.is_village(at) || peaceful_land() {
                 continue;
             }
             for _ in 0..10 {

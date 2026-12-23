@@ -778,7 +778,7 @@ impl Sim {
             return;
         }
         let mut now = SleepCount::default();
-        for p in self.players.values().filter(|p| p.gamemode != 3) {
+        for p in self.players.values().filter(|p| p.gamemode != 3 && !p.unnoticed_by.contains(crate::plugin::Onlookers::SLEEPERS)) {
             now.active += 1;
             now.sleeping += p.sleep.bed.is_some() as u32;
         }

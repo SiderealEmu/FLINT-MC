@@ -52,7 +52,7 @@ impl Sim {
             return;
         }
         let p = &self.players[&ids[rng.int(ids.len() as i32) as usize]];
-        if p.gamemode == 3 {
+        if !p.draws_mobs() {
             return;
         }
         let at = [p.snap.pos.x.floor() as i32, p.snap.pos.y.floor() as i32, p.snap.pos.z.floor() as i32];

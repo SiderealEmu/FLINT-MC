@@ -360,7 +360,8 @@ pub(super) fn player_ent(p: &Player, now: u64) -> Ent {
     if p.gamemode == 1 {
         flags |= Ent::CREATIVE;
     }
-    if p.gamemode == 3 {
+    // (Mobs leave alone whom a plugin hides from them, as they do spectators.)
+    if !p.draws_mobs() {
         flags |= Ent::SPECTATOR;
     }
     if p.gamemode == 2 || p.gamemode == 3 {

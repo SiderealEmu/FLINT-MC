@@ -56,6 +56,8 @@ pub struct Ctx<'a> {
     whole: Option<(i32, i32)>,
     grids: Vec<(*const Sampler, Volume, Vec<f32>)>,
     pub beardifier: Option<&'a dyn FieldSampler>,
+    /// What this chunk takes up from land of older versions near it.
+    pub blender: Option<&'a super::blend::Blender>,
 }
 
 impl Drop for Ctx<'_> {
@@ -75,11 +77,11 @@ impl<'a> Ctx<'a> {
     pub fn cached() -> Self {
         let mut pool = KEPT.with_borrow_mut(|k| k.as_mut().map(std::mem::take)).unwrap_or_default();
         let large = pool.extract_if(.., |b| b.capacity() > LARGE).collect();
-        Self { cells: Some(Vec::new()), pool, large, whole: None, grids: Vec::new(), beardifier: None }
+        Self { cells: Some(Vec::new()), pool, large, whole: None, grids: Vec::new(), beardifier: None, blender: None }
     }
     /// `SamplerContext.EMPTY_UNCACHED`.
     pub fn uncached() -> Self {
-        Self { cells: None, pool: Vec::new(), large: Vec::new(), whole: None, grids: Vec::new(), beardifier: None }
+        Self { cells: None, pool: Vec::new(), large: Vec::new(), whole: None, grids: Vec::new(), beardifier: None, blender: None }
     }
 
     /// A buffer of `n` values, to be written in full: what is in it is anything.
@@ -252,6 +254,10 @@ pub enum Gradient {
 /// A compiled density function.
 pub enum Sampler {
     Const(f32),
+    /// How much of the land is its own (1 but near land of older versions), and what is added to
+    /// its height for the rest (`Blender`).
+    BlendAlpha,
+    BlendOffset,
     Noise { n: Arc<NoiseStack>, xz: f64, y: f64 },
     NoiseXz { sx: Box<Sampler>, sz: Box<Sampler>, n: Arc<NoiseStack>, xz: f64, y: f64 },
     NoiseXyz { sx: Box<Sampler>, sy: Box<Sampler>, sz: Box<Sampler>, n: Arc<NoiseStack>, xz: f64, y: f64 },
@@ -385,6 +391,18 @@ impl Sampler {
         use Sampler::*;
         match self {
             Const(v) => out.fill(*v),
+            BlendAlpha | BlendOffset => match ctx.blender {
+                None => out.fill(if matches!(self, BlendAlpha) { 1.0 } else { 0.0 }),
+                Some(b) => {
+                    for x in 0..vol.size_x {
+                        for z in 0..vol.size_z {
+                            let (alpha, offset) = b.offset(vol.block_x(x), vol.block_z(z));
+                            let from = vol.index(x, 0, z);
+                            out[from..from + vol.size_y as usize].fill(if matches!(self, BlendAlpha) { alpha } else { offset });
+                        }
+                    }
+                }
+            },
             Noise { n, xz, y } => {
                 out.fill(0.0);
                 n.add_to_volume(out, vol, *xz, *y, 1.0);
@@ -623,7 +641,20 @@ impl Sampler {
                 ctx.release(ib);
             }
             Cache(id, input) => ctx.volume_cached(*id, input, out, vol),
-            Blend(i) => i.sample_volume(ctx, out, vol),
+            Blend(i) => {
+                i.sample_volume(ctx, out, vol);
+                if let Some(b) = ctx.blender {
+                    let mut i = 0;
+                    for x in 0..vol.size_x {
+                        for z in 0..vol.size_z {
+                            for y in 0..vol.size_y {
+                                out[i] = b.density(vol.block_x(x), vol.block_y(y), vol.block_z(z), out[i]);
+                                i += 1;
+                            }
+                        }
+                    }
+                }
+            }
             Beardifier => match ctx.beardifier {
                 Some(b) => b.sample_volume(out, vol),
                 None => out.fill(0.0),
@@ -803,6 +834,8 @@ impl Sampler {
         use Sampler::*;
         match self {
             Const(v) => *v,
+            BlendAlpha => ctx.blender.map_or(1.0, |b| b.offset(x, z).0),
+            BlendOffset => ctx.blender.map_or(0.0, |b| b.offset(x, z).1),
             Noise { n, xz, y: ys } => n.get(x as f64 * xz, y as f64 * ys, z as f64 * xz),
             NoiseXz { sx, sz, n, xz, y: ys } => {
                 let nx = x as f64 * xz + sx.sample_value(ctx, x, y, z) as f64;
@@ -909,7 +942,10 @@ impl Sampler {
                 samplers[k].sample_value(ctx, x, y, z)
             }
             Cache(id, input) => ctx.value_cached(*id, input, x, y, z),
-            Blend(i) => i.sample_value(ctx, x, y, z),
+            Blend(i) => {
+                let own = i.sample_value(ctx, x, y, z);
+                ctx.blender.map_or(own, |b| b.density(x, y, z, own))
+            }
             Beardifier => ctx.beardifier.map(|b| b.sample_value(x, y, z)).unwrap_or(0.0),
             UpscaleNearest { input, cell } => {
                 input.sample_value(ctx, x.div_euclid(cell[0]) * cell[0], y.div_euclid(cell[1]) * cell[1], z.div_euclid(cell[2]) * cell[2])

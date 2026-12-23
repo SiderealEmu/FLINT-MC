@@ -187,7 +187,7 @@ impl Sim {
             let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
             let c = ((pos[0].floor() as i32) >> 4, (pos[2].floor() as i32) >> 4);
             centers.push(c);
-            let spectator = p.gamemode == 3;
+            let spectator = !p.draws_mobs();
             if !spectator {
                 players.push(pos);
             }

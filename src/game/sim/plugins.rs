@@ -1345,7 +1345,7 @@ impl Sim {
         }
         let mut asked: Vec<(i32, i32, pl::ItemStack)> = Vec::new();
         for p in self.players.values() {
-            if p.dead || p.gamemode == 3 {
+            if p.dead || !p.picks_up() {
                 continue;
             }
             let reach = p.bb().inflate(1.0, 0.5, 1.0);
@@ -1574,7 +1574,7 @@ impl Sim {
     /// Something next to a plugin block changed (vanilla `neighborChanged`): when the
     /// redstone it receives is not what it last heard, the plugins hear of it.
     pub(super) fn plugin_block_neighbor_changed(&mut self, state: u16, p: [i32; 3]) {
-        if !self.plugins.wants(Ev::Redstone) {
+        if !self.plugins.subscribed(Ev::Redstone) {
             return;
         }
         let power = self.best_neighbor_signal(p).clamp(0, 15) as u8;
@@ -1588,7 +1588,29 @@ impl Sim {
         } else {
             self.plugins.redstone.heard.insert(key, power);
         }
+        if self.plugins.busy() {
+            // A plugin's own call: it hears of it once it is done. (What it does then may
+            // reach the next block, so each waits for the next turn, or a ring of them would
+            // never end.)
+            let dim = self.dim();
+            if !self.plugins.news.iter().any(|n| matches!(n, pl::News::Redstone { dim: d, pos, .. } if (*d, *pos) == key)) {
+                self.plugins.news.push(pl::News::Redstone { dim, pos: p, was });
+            }
+            return;
+        }
         let (pos, block) = (api_pos(p, self.dim()), state_string(state));
+        self.with_plugins(|rt, h| rt.on_redstone(h, pos, &block, power, was));
+    }
+
+    /// The signal at a plugin's block changed by a call of a plugin: if it is still another than
+    /// `was`, they hear of it now.
+    pub(super) fn plugin_redstone_told(&mut self, dim: Dim, p: [i32; 3], was: u8) {
+        let power = self.plugins.redstone.heard.get(&(dim, p)).copied().unwrap_or(0);
+        let state = self.in_dim(dim, |s| s.bs(p));
+        if power == was || content::get().is_none_or(|c| c.block_at(state).is_none()) {
+            return;
+        }
+        let (pos, block) = (api_pos(p, dim), state_string(state));
         self.with_plugins(|rt, h| rt.on_redstone(h, pos, &block, power, was));
     }
 
@@ -2106,6 +2128,14 @@ impl pl::Host for Sim {
 
     fn hide_player(&mut self, id: i32, seen_by: Option<String>) {
         self.plug_hide(id, Some(seen_by))
+    }
+
+    fn set_unnoticed_by(&mut self, id: i32, by: pl::Onlookers) {
+        self.plug_unnoticed(id, by)
+    }
+
+    fn unnoticed_by(&self, id: i32) -> pl::Onlookers {
+        self.players.get(&id).map_or(pl::Onlookers::empty(), |p| p.unnoticed_by)
     }
 
     fn show_player(&mut self, id: i32) {

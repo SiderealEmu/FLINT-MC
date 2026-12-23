@@ -311,7 +311,7 @@ impl Sim {
         }
         let (at, state) = self.player_on_pos(pos, width);
         let Some(p) = self.players.get_mut(&id) else { return };
-        let careful = p.env.sneaking;
+        let (careful, stirs) = (p.env.sneaking, p.stirs_blocks());
         match special(state) {
             Special::Magma => {
                 let frost_walker = p.inv.slots[inventory::FEET].enchantment("frost_walker") > 0;
@@ -320,12 +320,12 @@ impl Sim {
                 }
             }
             Special::TurtleEgg => {
-                if !careful && !self.under_spawn_protection(id, at) {
+                if !careful && stirs && !self.under_spawn_protection(id, at) {
                     self.turtle_egg_trample(at, 100);
                 }
             }
-            Special::Sculk => self.sculk_step_on(at, state, id),
-            Special::BrittleIce => self.brittle_ice_step(at, id),
+            Special::Sculk if stirs => self.sculk_step_on(at, state, id),
+            Special::BrittleIce if stirs => self.brittle_ice_step(at, id),
             Special::Slime => {
                 let v = &mut p.melee.server_vel;
                 let dy = v[1].abs();
@@ -334,7 +334,7 @@ impl Sim {
                     (v[0], v[2]) = (v[0] * k, v[2] * k);
                 }
             }
-            _ if !careful && super::redstone_ore::is_redstone_ore(state) => self.redstone_ore_interact(at),
+            _ if !careful && stirs && super::redstone_ore::is_redstone_ore(state) => self.redstone_ore_interact(at),
             _ => {}
         }
     }
@@ -498,6 +498,7 @@ impl OnWay<'_> {
             Special::NetherPortal => self.sim.player_in_portal(id, PortalKind::Nether, p),
             Special::EndPortal => self.sim.player_in_portal(id, PortalKind::End, p),
             Special::EndGateway => self.sim.player_in_portal(id, PortalKind::Gateway, p),
+            _ if !self.player().is_some_and(|p| p.stirs_blocks()) => {}
             _ => {
                 if Sim::reacts_to_entities(s) {
                     self.sim.entity_inside_block(p, s, true, super::redstone::By::Entity(id));

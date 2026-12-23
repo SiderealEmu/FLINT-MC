@@ -300,6 +300,6 @@ mod tests {
         let mut bread = stack("bread", 10);
         stow(&mut c, &mut bread, Some(Face::Up));
         assert_eq!((bread.count, held(&c)), (0, vec![(0, "bread", 10), (1, "bread", 60)]), "the first slot that takes it, as hoppers do");
-        assert_eq!(container::size_of("barrel"), 27);
+        assert_eq!(crate::game::container::size_of("barrel"), 27);
     }
 }
