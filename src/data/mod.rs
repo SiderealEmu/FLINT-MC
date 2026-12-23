@@ -107,14 +107,33 @@ fn with_pack_entries(reg: &str, vanilla: Vec<&str>, water: bool) -> Option<Vec<u
         let data = own.get(&n);
         out.bool(data.is_some());
         if let Some(v) = data {
-            use crate::game::{codec::of_json, dialog_format, predicate::json_tag};
-            // (A dialog's own data has numbers of the smallest kind.)
-            let read = (reg == "dialog").then(|| of_json(|| dialog_format::dialog(&json_tag(v))).result().ok()).flatten();
-            let entry = read.unwrap_or_else(|| crate::world::worldgen::structure::template::json_to_nbt(&network_form(reg, v)));
+            let mut entry = crate::world::worldgen::structure::template::json_to_nbt(&network_form(reg, v));
+            if reg == "dialog" {
+                small_numbers(&mut entry);
+            }
             crate::nbt::write_network(&entry, &mut out);
         }
     }
     Some(out)
+}
+
+/// The data a dialog's button sends along (`additions`) is any there is: from a file its numbers
+/// are of the smallest kind. (Nothing here may ask for a registry: they are being put together.)
+fn small_numbers(t: &mut crate::nbt::Tag) {
+    use crate::nbt::Tag;
+    match t {
+        Tag::List(_, l) => l.iter_mut().for_each(small_numbers),
+        Tag::Compound(c) => {
+            for (k, v) in &mut c.0 {
+                if &**k == "additions" {
+                    *v = crate::game::component_format::smallest(v);
+                } else {
+                    small_numbers(v);
+                }
+            }
+        }
+        _ => {}
+    }
 }
 
 /// What of an entry a client is sent (vanilla's `NETWORK_CODEC`s): how a biome looks and

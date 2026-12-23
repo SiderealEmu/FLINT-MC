@@ -360,17 +360,25 @@ mod tests {
                 ("minecraft/tags/enchantment/non_treasure.json", json!({"values": ["fl:zap", {"id": "fl:gone", "required": false}]})),
                 ("fl/painting_variant/big.json", json!({"asset_id": "fl:big", "width": 3, "height": 2})),
                 ("fl/jukebox_song/hum.json", json!({"comparator_output": 9, "description": "Hum", "length_in_seconds": 12.5, "sound_event": "minecraft:music_disc.cat"})),
+                // (An item in a dialog names entries of registries, and a file does not say of what
+                // kind a number is.)
+                (
+                    "fl/dialog/ask.json",
+                    json!({"type": "notice", "title": "Ask", "body": {"type": "item", "item": {"id": "iron_helmet", "components": {"enchantments": {"fl:zap": 1}}}},
+                        "action": {"label": "go", "action": {"type": "dynamic/custom", "id": "fl:go", "additions": {"n": 1000}}}}),
+                ),
             ],
         );
         read(&dir, None).unwrap();
         check().unwrap();
         assert!(start_files::any() && start_files::fingerprint() != 0);
         // The registries clients are told of have them, in vanilla's order.
-        for (reg, id) in [("enchantment", "fl:zap"), ("painting_variant", "fl:big"), ("jukebox_song", "fl:hum"), ("worldgen/biome", "fl:glow")] {
+        for (reg, id) in [("enchantment", "fl:zap"), ("painting_variant", "fl:big"), ("jukebox_song", "fl:hum"), ("worldgen/biome", "fl:glow"), ("dialog", "fl:ask")] {
             let names = data::java_registry(reg);
             assert!(names.contains(&id), "{reg}");
             assert!(names.is_sorted_by(|a, b| start_files::id_order(a, b).is_lt()), "{reg}: {names:?}");
         }
+        assert!(data::java_config().windows(6).any(|w| w == b"\x02\x00\x01n\x03\xe8"), "1000 is a short");
         let zap = crate::game::enchant::by_key("fl:zap").unwrap();
         assert_eq!((zap.max_level, zap.full_name(2).to_plain().as_str()), (3, "Zap II"));
         assert_eq!(crate::game::enchant::by_key("sharpness").unwrap().max_level, 7);
