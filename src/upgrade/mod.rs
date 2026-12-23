@@ -173,6 +173,16 @@ pub fn register(edition: Edition) -> Registration {
     Registration { id, rx }
 }
 
+/// Give the players' connections a moment to say goodbye when the server stops.
+pub async fn until_all_left() {
+    for _ in 0..100 {
+        if g().conns.lock().is_empty() {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+}
+
 /// Held by a connection while it logs in: an update waits for these to reach play.
 pub struct LoginGuard(());
 

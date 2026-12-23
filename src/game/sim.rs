@@ -18,6 +18,7 @@ use crate::data::generated as ids;
 use crate::data::items::{self, block_extra, tags};
 use crate::data::reloaded::ItemTag;
 use crate::plugin::HealCause;
+use crate::text::Text;
 use crate::world::{ChunkPos, Near, World};
 use containers::Containers;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -535,6 +536,8 @@ mod tag_tests;
 #[cfg(test)]
 mod admin_tests;
 #[cfg(test)]
+mod farewell_tests;
+#[cfg(test)]
 mod suggest_tests;
 #[cfg(test)]
 mod textfilter_tests;
@@ -1007,10 +1010,14 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
         }
     }
     sim.stop_plugins(&[]);
-    // Like vanilla's PlayerList.removeAll on shutdown: players take their pearls in the air
-    // with them, riders their mounts.
+    // Like vanilla's PlayerList.removeAll on shutdown: everyone is told, players take their
+    // pearls in the air with them, riders their mounts.
     let everyone: Vec<i32> = sim.players.all_ids().copied().collect();
+    let closed = Arc::new(Event::Kick(Arc::new(Text::key("multiplayer.disconnect.server_shutdown"))));
     for id in everyone {
+        if let Some(p) = sim.players.get(&id) {
+            let _ = p.tx.send(closed.clone());
+        }
         sim.leave_pearls_on_quit(id);
     }
     sim.each_level(|s| {
@@ -1919,55 +1926,10 @@ impl Sim {
             }
             ToGame::RequestStats { id } => self.stats_request(id),
             ToGame::Ask { id, ask } => self.client_asks(id, ask),
-            ToGame::Leave { id } => {
-                self.cmd.ips.remove(&id);
-                self.cameras_forget(id);
-                self.adv_leave(id);
-                self.cmd.borders.forget(id);
-                self.stats_leave(id);
-                self.leave_bed_on_quit(id);
-                self.block_player_left(id);
-                // Whatever was on the cursor or in a crafting grid goes back in, like vanilla
-                // on disconnect; what does not fit drops where the player stood.
-                self.close_screen(id, false);
-                self.guests_leave(id);
-                self.debug.ask(id, 0);
-                self.plugin_quit(id);
-                // `ServerGamePacketListenerImpl.removePlayerFromWorld`.
-                let line = match self.players.get(&id).map(|p| (p.snap.uuid, p.snap.name.clone())) {
-                    Some((uuid, name)) => {
-                        let msg = crate::text::Text::tr("multiplayer.player.left", vec![self.profile_display_name(uuid, &name)]).color("yellow");
-                        self.plugin_announce(id, crate::plugin::Announcement::Quit, msg)
-                    }
-                    None => None,
-                };
-                self.leave_vehicle_on_quit(id);
-                self.leave_pearls_on_quit(id);
-                self.land.forget(id);
-                self.filter_left(id);
-                if let Some(p) = self.players.remove(&id) {
-                    self.online.store(self.players.total(), Ordering::Relaxed);
-                    if !self.parking {
-                        log::info!("{} left; {} online", p.snap.name, self.players.total());
-                    }
-                    let data = self.save_player(&p, false);
-                    self.away_from_now(p.snap.uuid, data);
-                    // (What they took out of a stash is in their own file now.)
-                    self.save_stashes(false);
-                    self.maps_forget(id);
-                    if !self.parking {
-                        self.cmd.control.notify().send("players/left", || crate::management::player_json(p.snap.uuid, &p.snap.name));
-                    }
-                    self.broadcast(Event::PlayerLeft { id, uuid: p.snap.uuid });
-                    if p.name_tag.is_some() {
-                        self.tag_gone(&p.snap.name);
-                    }
-                    if let Some(line) = line {
-                        self.broadcast_message(line);
-                    }
-                }
-                self.update_sleeping_list();
+            ToGame::Admit { uuid, name, ip, reply } => {
+                let _ = reply.send(self.admit(uuid, &name, ip));
             }
+            ToGame::Leave { id } => self.leave(id),
             ToGame::Move { id, pos, placed } => {
                 if self.players.get_mut(&id).is_some_and(|p| !p.stale_move(placed)) {
                     self.moved(id, pos);
@@ -2414,49 +2376,110 @@ impl Sim {
         self.broadcast(Event::PlayerSkin { player, java: to_java, bedrock: to_bedrock });
     }
 
+    /// `PlayerList.canPlayerLogin`: bans, the whitelist, the player limit.
+    fn login_refusal(&mut self, uuid: Uuid, name: &str, ip: Option<std::net::IpAddr>) -> Option<Text> {
+        let full = self.players.total() >= self.s.max_players && !self.players.all().any(|p| p.snap.uuid == uuid);
+        let reason = self.cmd.admin.login_refusal(uuid, name, ip, full)?;
+        log::info!("{name} was refused: {}", reason.to_plain());
+        Some(reason)
+    }
+
+    /// `ServerLoginPacketListenerImpl.verifyLoginAndFinishConnectionSetup`.
+    fn admit(&mut self, uuid: Uuid, name: &str, ip: std::net::IpAddr) -> Option<Text> {
+        let refused = self.login_refusal(uuid, name, Some(ip));
+        if refused.is_none() {
+            self.send_away_twins(|p| p.snap.uuid == uuid);
+        }
+        refused
+    }
+
+    /// `PlayerList.disconnectAllPlayersWithProfile`: the new login wins.
+    fn send_away_twins(&mut self, twin: impl Fn(&Player) -> bool) {
+        let old: Vec<i32> = self.players.all().filter(|p| twin(p)).map(|p| p.snap.id).collect();
+        for id in old {
+            self.enter_player(id);
+            self.kick(id, Text::key("multiplayer.disconnect.duplicate_login"));
+            self.leave(id);
+        }
+    }
+
+    /// A player's connection is gone.
+    fn leave(&mut self, id: i32) {
+        self.cmd.ips.remove(&id);
+        self.cameras_forget(id);
+        self.adv_leave(id);
+        self.cmd.borders.forget(id);
+        self.stats_leave(id);
+        self.leave_bed_on_quit(id);
+        self.block_player_left(id);
+        // Whatever was on the cursor or in a crafting grid goes back in, like vanilla
+        // on disconnect; what does not fit drops where the player stood.
+        self.close_screen(id, false);
+        self.guests_leave(id);
+        self.debug.ask(id, 0);
+        self.plugin_quit(id);
+        // `ServerGamePacketListenerImpl.removePlayerFromWorld`.
+        let line = match self.players.get(&id).map(|p| (p.snap.uuid, p.snap.name.clone())) {
+            Some((uuid, name)) => {
+                let msg = crate::text::Text::tr("multiplayer.player.left", vec![self.profile_display_name(uuid, &name)]).color("yellow");
+                self.plugin_announce(id, crate::plugin::Announcement::Quit, msg)
+            }
+            None => None,
+        };
+        self.leave_vehicle_on_quit(id);
+        self.leave_pearls_on_quit(id);
+        self.land.forget(id);
+        self.filter_left(id);
+        if let Some(p) = self.players.remove(&id) {
+            self.online.store(self.players.total(), Ordering::Relaxed);
+            if !self.parking {
+                log::info!("{} left; {} online", p.snap.name, self.players.total());
+            }
+            let data = self.save_player(&p, false);
+            self.away_from_now(p.snap.uuid, data);
+            // (What they took out of a stash is in their own file now.)
+            self.save_stashes(false);
+            self.maps_forget(id);
+            if !self.parking {
+                self.cmd.control.notify().send("players/left", || crate::management::player_json(p.snap.uuid, &p.snap.name));
+            }
+            self.broadcast(Event::PlayerLeft { id, uuid: p.snap.uuid });
+            if p.name_tag.is_some() {
+                self.tag_gone(&p.snap.name);
+            }
+            if let Some(line) = line {
+                self.broadcast_message(line);
+            }
+        }
+        self.update_sleeping_list();
+    }
+
     #[allow(clippy::too_many_arguments)]
-    fn join(&mut self, uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, skin: Option<Arc<[u8]>>, ip: Option<std::net::IpAddr>, saved: Option<crate::nbt::Compound>, resume: Option<super::Resume>, tx: EventTx, reply: oneshot::Sender<Result<JoinInfo, String>>) {
+    fn join(&mut self, uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, skin: Option<Arc<[u8]>>, ip: Option<std::net::IpAddr>, saved: Option<crate::nbt::Compound>, resume: Option<super::Resume>, tx: EventTx, reply: oneshot::Sender<Result<JoinInfo, Text>>) {
         // Vanilla reports activity when the session server confirms a login (online mode).
         if resume.is_none() && self.cmd.admin.settings.online_mode {
             self.cmd.control.notify().login_activity();
         }
         // Bans, the whitelist and the player limit (vanilla `PlayerList.canPlayerLogin`). A
         // player a live update carried over was let in before.
-        let full = self.players.total() >= self.s.max_players && !self.players.all().any(|p| p.snap.uuid == uuid);
-        if let Some(reason) = self.cmd.admin.login_refusal(uuid, &name, ip, full).filter(|_| resume.is_none()) {
-            log::info!("{name} was refused: {}", reason.to_plain());
-            let _ = reply.send(Err(reason.to_plain()));
+        if resume.is_none()
+            && let Some(reason) = self.login_refusal(uuid, &name, ip)
+        {
+            let _ = reply.send(Err(reason));
             return;
         }
         if let Some(reason) = self.plugin_login(&name, uuid, edition, ip) {
             log::info!("{name} was refused by a plugin: {reason}");
-            let _ = reply.send(Err(reason));
+            let _ = reply.send(Err(reason.into()));
             return;
         }
+        let known_as = self.cmd.admin.known_as(uuid).unwrap_or_else(|| name.to_string());
         self.cmd.admin.remember(uuid, &name);
-        // Same account again (reconnect after a crash): the new login wins, like vanilla, and
-        // keeps the old session's unsaved state.
-        let mut saved = self.away_back(uuid).or(saved);
+        // The same account again (a Bedrock player, or two logins at once): the new one wins,
+        // and goes on with what the old one had.
+        self.send_away_twins(|p| p.snap.uuid == uuid || *p.snap.name == *name);
+        let saved = self.away_back(uuid).or(saved);
         let language = self.tongue(uuid);
-        let stale: Vec<i32> = self.players.all().filter(|p| p.snap.uuid == uuid || *p.snap.name == *name).map(|p| p.snap.id).collect();
-        for old in stale {
-            self.enter_player(old);
-            self.leave_vehicle_on_quit(old);
-            self.guests_leave(old);
-            self.leave_pearls_on_quit(old);
-            if let Some(p) = self.players.remove(&old) {
-                log::info!("{} logged in again; dropping the old connection", p.snap.name);
-                if p.snap.uuid == uuid {
-                    saved = Some(p.to_nbt());
-                }
-                self.save_player(&p, false);
-                self.cmd.control.notify().send("players/left", || crate::management::player_json(p.snap.uuid, &p.snap.name));
-                self.broadcast(Event::PlayerLeft { id: old, uuid: p.snap.uuid });
-                if p.name_tag.is_some() {
-                    self.tag_gone(&p.snap.name);
-                }
-            }
-        }
         // A resumed player keeps the entity id its client knows itself by.
         let id = match resume {
             Some(r) if r.id > 0 && !self.players.all().any(|p| p.snap.id == r.id) && !self.entities.contains_key(&r.id) => {
@@ -2567,7 +2590,8 @@ impl Sim {
         let line = match resume {
             Some(_) => None,
             None => {
-                let msg = crate::text::Text::tr("multiplayer.player.joined", vec![self.profile_display_name(uuid, &name)]).color("yellow");
+                let shown = self.profile_display_name(uuid, &name);
+                let msg = if known_as.eq_ignore_ascii_case(&name) { Text::tr("multiplayer.player.joined", vec![shown]) } else { Text::tr("multiplayer.player.joined.renamed", vec![shown, Text::plain(known_as)]) }.color("yellow");
                 self.plugin_announce(id, crate::plugin::Announcement::Join, msg)
             }
         };
@@ -4733,7 +4757,7 @@ impl Sim {
     }
 
     fn attack(&mut self, id: i32, target: i32) {
-        if self.spear_attack(id, target) {
+        if self.spear_attack(id, target) || self.cheats(id, target) {
             return;
         }
         if self.mobs.list.contains_key(&target) || self.dragon_part(target).is_some() {
@@ -4747,6 +4771,30 @@ impl Sim {
             return self.post_piercing(id);
         }
         self.attack_player(id, target)
+    }
+
+    /// `handleAttack`: a blow at something no client lets its player hit (oneself, items,
+    /// orbs, arrows) ends the connection.
+    fn cheats(&mut self, id: i32, target: i32) -> bool {
+        let Some(p) = self.players.get(&id).filter(|p| p.snap.edition == Edition::Java && p.gamemode != 3 && p.spawn_protection == 0) else { return false };
+        let bb = if id == target {
+            p.bb()
+        } else if let Some(m) = self.mobs.list.get(&target) {
+            if !matches!(m.t.name, "arrow" | "spectral_arrow" | "trident") {
+                return false;
+            }
+            m.bb()
+        } else if let Some(e) = self.entities.get(&target).filter(|e| matches!(e.body, Body::Item { .. } | Body::Xp { .. })) {
+            e.bb()
+        } else {
+            return false;
+        };
+        if !melee::in_entity_reach(p, &bb, &self.s.combat) {
+            return false;
+        }
+        log::warn!("Player {} tried to attack an invalid entity", p.snap.name);
+        self.kick(id, Text::key("multiplayer.disconnect.invalid_entity_attacked"));
+        true
     }
 
     /// `DamageSource.scalesWithDifficulty` and `Player.hurtServer`: what mobs (and blasts)

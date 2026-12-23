@@ -87,6 +87,7 @@ pub(crate) use sim::special_items::{block_predicates, lodestone_target};
 pub mod plugin_packs;
 pub use sim::{CmdSettings, JigsawRequest, SbRequest, Settings, TibRequest, bedrock_structure_actor, start_packs};
 
+use crate::text::Text;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::sync::oneshot;
@@ -932,7 +933,10 @@ pub enum Dig {
 }
 
 pub enum ToGame {
-    Join { uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, skin: Option<Arc<[u8]>>, ip: Option<std::net::IpAddr>, saved: Option<crate::nbt::Compound>, resume: Option<Resume>, tx: EventTx, reply: oneshot::Sender<Result<JoinInfo, String>> },
+    Join { uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, skin: Option<Arc<[u8]>>, ip: Option<std::net::IpAddr>, saved: Option<crate::nbt::Compound>, resume: Option<Resume>, tx: EventTx, reply: oneshot::Sender<Result<JoinInfo, Text>> },
+    /// Somebody logged in: may they come in (`canPlayerLogin`)? If so, whoever plays with
+    /// their account is sent away first.
+    Admit { uuid: Uuid, name: Arc<str>, ip: std::net::IpAddr, reply: oneshot::Sender<Option<Text>> },
     Leave { id: i32 },
     /// A player's skin for the other edition is ready, or the player changed skins:
     /// `bedrock` is what Bedrock viewers get (`PlayerSnapshot::skin`), `java` the profile
@@ -1150,7 +1154,7 @@ impl ToGame {
             ToGame::Loaded { id } | ToGame::LeaveBed { id } | ToGame::Dismount { id } | ToGame::VehicleInventory { id } | ToGame::Act { id, .. } | ToGame::RequestStats { id } | ToGame::Ask { id, .. } | ToGame::SetCommandBlock { id, .. } => Some(*id),
             ToGame::SetStructureBlock { id, .. } | ToGame::ExportStructure { id, .. } | ToGame::SetJigsawBlock { id, .. } | ToGame::JigsawGenerate { id, .. } | ToGame::SetTestBlock { id, .. } | ToGame::TestInstanceAction { id, .. } => Some(*id),
             ToGame::MoveVehicle { id, .. } | ToGame::Paddle { id, .. } | ToGame::SteerBoat { id, .. } | ToGame::Input { id, .. } | ToGame::RideJump { id, .. } | ToGame::CartCommand { id, .. } | ToGame::LookAt { id, .. } => Some(*id),
-            ToGame::Join { .. } | ToGame::SetSkin { .. } | ToGame::Save { .. } | ToGame::Stop { .. } | ToGame::ServerCommand { .. } | ToGame::Freeze { .. } | ToGame::Thaw | ToGame::Discard { .. } | ToGame::Management { .. } | ToGame::Filtered { .. } | ToGame::Speaks { .. } => None,
+            ToGame::Join { .. } | ToGame::Admit { .. } | ToGame::SetSkin { .. } | ToGame::Save { .. } | ToGame::Stop { .. } | ToGame::ServerCommand { .. } | ToGame::Freeze { .. } | ToGame::Thaw | ToGame::Discard { .. } | ToGame::Management { .. } | ToGame::Filtered { .. } | ToGame::Speaks { .. } => None,
             ToGame::HasPack { id } | ToGame::HasLook { id } | ToGame::TextFiltering { id, .. } | ToGame::DebugSubscriptions { id, .. } => Some(*id),
         }
     }
@@ -1361,7 +1365,7 @@ impl GameHandle {
         self.control.list_entry(self.online())
     }
     #[allow(clippy::too_many_arguments)]
-    pub async fn join(&self, uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, ip: Option<std::net::IpAddr>, tx: EventTx) -> Result<JoinInfo, String> {
+    pub async fn join(&self, uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, ip: Option<std::net::IpAddr>, tx: EventTx) -> Result<JoinInfo, Text> {
         self.join_as(uuid, name, edition, properties, bedrock, None, ip, None, tx).await
     }
 
@@ -1370,19 +1374,25 @@ impl GameHandle {
     /// `skin`: the player's skin for Bedrock viewers when it is not `bedrock`'s (a Java
     /// player's, converted).
     #[allow(clippy::too_many_arguments)]
-    pub async fn join_as(&self, uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, skin: Option<Arc<[u8]>>, ip: Option<std::net::IpAddr>, resume: Option<Resume>, tx: EventTx) -> Result<JoinInfo, String> {
+    pub async fn join_as(&self, uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, skin: Option<Arc<[u8]>>, ip: Option<std::net::IpAddr>, resume: Option<Resume>, tx: EventTx) -> Result<JoinInfo, Text> {
         // Read the save file off the game thread.
         let path = player::data_path(&self.world.dir, &uuid);
         let saved = tokio::task::spawn_blocking(move || player::read_file(&path)).await.ok().flatten();
         let (reply, rx) = oneshot::channel();
         self.send(ToGame::Join { uuid, name: name.clone(), edition, properties, bedrock, skin, ip, saved, resume, tx, reply });
-        let joined = rx.await.map_err(|_| "server shutting down".to_string())?;
+        let joined = rx.await.map_err(|_| Text::key("multiplayer.disconnect.server_shutdown"))?;
         if let Ok(info) = &joined {
             // Java clients tell their listing option during configuration (the front end sets it
             // after joining); Bedrock has none.
             self.listing.lock().push(Listed { id: info.id, uuid, name, allows: edition == Edition::Bedrock });
         }
         joined
+    }
+    /// Why somebody who logged in may not come in (None: they may).
+    pub async fn admit(&self, uuid: Uuid, name: Arc<str>, ip: std::net::IpAddr) -> std::io::Result<Option<Text>> {
+        let (reply, rx) = oneshot::channel();
+        self.send(ToGame::Admit { uuid, name, ip, reply });
+        rx.await.map_err(|_| std::io::ErrorKind::ConnectionAborted.into())
     }
     /// Start a live update: save everything and stand still (see `ToGame::Freeze`).
     pub async fn freeze(&self) -> Option<Frozen> {

@@ -12,6 +12,7 @@ use crate::net::deflate::{Deflater, FINAL_BLOCK, inflate, raw_splice, stored_blo
 use crate::net::pieces::Pieces;
 use crate::looks::SwordPlace;
 use crate::plugin::content::{self, BedrockPack};
+use crate::text::Text;
 use crate::world::ChunkPos;
 use crate::world::dim::Dim;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -1487,10 +1488,11 @@ impl Conn {
         Ok(())
     }
 
-    fn start_game(&mut self, join: Result<crate::game::JoinInfo, String>, rx: crate::game::EventRx) -> Result<(), String> {
+    fn start_game(&mut self, join: Result<crate::game::JoinInfo, Text>, rx: crate::game::EventRx) -> Result<(), String> {
         let join = match join {
             Ok(j) => j,
             Err(reason) => {
+                let reason = reason.to_bedrock();
                 self.send(DISCONNECT, |b| {
                     b.zz32(0);
                     b.uvar(0);
