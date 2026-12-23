@@ -349,13 +349,13 @@ fn a_dragons_fireball_passes_its_own_body() {
     let (mut t, _a, _ra) = end_island("dragon-own-ball");
     let d = until_dragon(&mut t);
     let u = t.mobs.list[&d].uuid;
-    // From the middle of its body, once its own and once nobody's.
+    // Past its body to the other side, inside the big box around it all: once its own and once nobody's.
     for (owner, passes) in [(Some((d, u, false)), true), (None, false)] {
         let body = dragon::dragon(&t.mobs.list[&d]).unwrap().parts[dragon::part::BODY];
-        let mut ball = crate::game::mob::projectile::hurting_at(mob_id::DRAGON_FIREBALL, [body[0], body[1] + 1.0, body[2]], [0.0, 1.0, 0.0]);
+        let mut ball = crate::game::mob::projectile::hurting_at(mob_id::DRAGON_FIREBALL, [body[0] + 5.0, body[1] + 1.0, body[2]], [-1.0, 0.0, 0.0]);
         crate::game::mob::projectile::set_owner(&mut ball, owner);
         let id = t.add_mob(ball);
-        for _ in 0..5 {
+        for _ in 0..8 {
             t.tick += 1;
             t.tick_projectiles();
         }

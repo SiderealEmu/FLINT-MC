@@ -37,7 +37,8 @@ def pack(world):
     for i in range(len(SCENES)):
         open(f'{base}/data/t/function/at{i}.mcfunction', 'w').write('\n'.join([
             'execute store result score @s vy run data get entity @s Motion[1] 1000', 'execute store result score @s y run data get entity @s Pos[1] 1000',
-            f'{s} add S{i} seen 1', f'{s} operation S{i} high += @s y', f'{s} remove @s rest 1',
+            # (How high it floats is asked while no fish pulls at it.)
+            f'{s} add S{i} seen 1', f'{s} remove @s rest 1', f'execute unless score @s rest matches -40.. run {s} operation S{i} high += @s y', f'execute unless score @s rest matches -40.. run {s} add S{i} calm 1',
             f'execute if score @s vy matches ..-180 unless score @s rest matches 1.. run function t:bite{i}']) + '\n')
         open(f'{base}/data/t/function/bite{i}.mcfunction', 'w').write(f'{s} set @s rest 45\ndata modify storage t:s{i} at append value 0\nexecute store result storage t:s{i} at[-1] int 1 run {s} get now go\n')
     open(f'{base}/data/t/function/tick.mcfunction', 'w').write('\n'.join(tick) + '\n')
@@ -49,7 +50,7 @@ def run(kind, folder, where, out):
     pack(f'{folder}/world')
     s = ws.Server(kind, folder, where, 'flat', 'false', far=5)
     s.cmd('tick unfreeze')
-    for o in ('go', 'vy', 'y', 'rest', 'seen', 'high'): s.cmd(f'scoreboard objectives add {o} dummy')
+    for o in ('go', 'vy', 'y', 'rest', 'seen', 'calm', 'high'): s.cmd(f'scoreboard objectives add {o} dummy')
     for c in ('gamerule respawn_radius 0', 'gamerule random_tick_speed 0', 'gamerule advance_time false', 'gamerule advance_weather false', 'time set 6000', 'weather clear'): s.cmd(c)
     who = []
     with ws.JOIN:
@@ -85,7 +86,7 @@ def run(kind, folder, where, out):
         s.cmd('tick freeze')
         for i in range(len(SCENES)):
             s.cmd(f'data modify storage t:s{i} at set value []')
-            for o in ('seen', 'high'): s.cmd(f'scoreboard players set S{i} {o} 0')
+            for o in ('seen', 'calm', 'high'): s.cmd(f'scoreboard players set S{i} {o} 0')
         if wet: s.cmd('weather rain')
         s.cmd('tick unfreeze')
         start = now()
@@ -97,12 +98,13 @@ def run(kind, folder, where, out):
                 if s.run.poll() is not None: sys.exit(f'{kind} stopped')
         for i, (name, _) in enumerate(SCENES):
             at = [int(v) for v in re.findall(r'-?\d+', s.cmd(f'data get storage t:s{i} at').split('contents:')[-1])]
-            got = {k: int(v) for k, v in re.findall(r'\[?(seen|high)\]?: (-?\d+)', s.cmd(f'scoreboard players list S{i}'))}
-            o = out.setdefault((name, wet), [[], 0, 0, 0])
+            got = {k: int(v) for k, v in re.findall(r'\[?(seen|calm|high)\]?: (-?\d+)', s.cmd(f'scoreboard players list S{i}'))}
+            o = out.setdefault((name, wet), [[], 0, 0, 0, 0])
             o[0] += [b - a for a, b in zip(at, at[1:])]
             o[1] += len(at)
             o[2] += got.get('seen', 0)
             o[3] += got.get('high', 0)
+            o[4] += got.get('calm', 0)
     print(kind, 'took', round(time.time() - begin), 's', flush=True)
     for w in who: w.open = False
     s.stop()
@@ -118,7 +120,7 @@ def main():
     def told(o):
         n, m = len(o[0]), sum(o[0]) / max(len(o[0]), 1)
         sd = math.sqrt(sum((v - m) ** 2 for v in o[0]) / max(n - 1, 1))
-        return n, m, sd, o[1], o[2], o[3] / 1000 / max(o[2], 1)
+        return n, m, sd, o[1], o[2], o[3] / 1000 / max(o[4], 1)
     print(f'{"":25} {"bites":>13} {"wait":>15} {"spread":>13} {"ticks seen":>15} {"height":>17}')
     for (name, wet) in sorted(a, key=lambda k: (k[1], [p[0] for p in POOLS].index(k[0]))):
         u, v = told(a[name, wet]), told(b[name, wet])

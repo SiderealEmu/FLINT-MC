@@ -297,3 +297,24 @@ fn bamboo_only_comes_up_in_jungles() {
     assert!(roll("minecraft:bamboo_jungle") > 0);
     assert_eq!(roll("minecraft:plains"), 0);
 }
+
+#[test]
+fn a_bobber_that_came_ashore_stays() {
+    let mut s = sim("fish_ashore");
+    pond(&mut s, -4..=4, 3..=16);
+    let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    s.players.get_mut(&id).unwrap().inv.set(0, stack("fishing_rod", 1));
+    s.use_projectile_item(id, 0);
+    let h = s.fishing_hook_of(id).unwrap();
+    // Thrown straight ahead: no hair to the side.
+    assert_eq!(s.mobs.list[&h].pos[0], 0.5);
+    fly_until(&mut s, h, HookState::Bobbing, 40);
+    s.mobs.list.get_mut(&h).unwrap().pos = [0.5, -60.0, -3.5];
+    let mut ground = 0;
+    for _ in 0..1300 {
+        fly(&mut s, 1);
+        ground += s.mobs.list[&h].on_ground as i32;
+    }
+    // (Nothing pulls it down on the ground, so every other tick it is not "on" it, and the minute never ends.)
+    assert!((500..=800).contains(&ground), "on the ground in {ground} of 1300 ticks");
+}
