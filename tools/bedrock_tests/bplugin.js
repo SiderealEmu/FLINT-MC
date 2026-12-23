@@ -3536,6 +3536,15 @@ function chunkBlocks(p) {
   }
 }
 
+// The votes plugin: a vote (a pretended one here, /votes test) rewards a Bedrock player too.
+async function votes(c, run) {
+  await run('/gamemode creative'); await run('/clear'); c.got.text = []
+  await run('/votes test BedPlug', 800)
+  const told = (c.got.text || []).map(t => t.message), has = await run('/execute if items entity @s container.* minecraft:diamond')
+  check('a vote is told and rewarded on Bedrock too', told.some(t => t.includes('BedPlug') && t.includes('voted')) && has.some(t => t.includes('Test passed')), short([...told, ...has]))
+  await run('/clear')
+}
+
 // Many blocks changed at once (API 0.82), with the small world editor.
 async function mason(c, run, rid) {
   const [X, Y, Z] = [300, -60, 300], here = { x: X + 1.5, y: Y + 1.62, z: Z - 1.5 }
@@ -3766,6 +3775,7 @@ async function main() {
   if (has('survey')) await survey(c, run)
   if (has('realms')) await realms(c, run)
   if (has('mason')) await mason(c, run, BigInt(start.runtime_entity_id))
+  if (has('votes')) await votes(c, run)
   if (has('bakery')) await care(c, run, cmds)
 
   report()
@@ -3781,4 +3791,4 @@ function report () {
 process.on('uncaughtException', e => { report(); console.log('FAIL ' + (e.stack || e)); process.exit(1) })
 process.on('unhandledRejection', e => { report(); console.log('FAIL ' + ((e && e.stack) || e)); process.exit(1) })
 main()
-setTimeout(() => { report(); console.log('TIMEOUT'); process.exit(1) }, 480000)
+setTimeout(() => { report(); console.log('TIMEOUT'); process.exit(1) }, 570000)

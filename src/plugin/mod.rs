@@ -43,6 +43,7 @@ pub mod mods;
 pub mod models;
 pub mod net;
 pub mod sockets;
+pub mod tcp;
 mod older;
 pub mod pack_files;
 pub mod perms;

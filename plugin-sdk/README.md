@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.83.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.84.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [JavaScript and TypeScript](js/README.md), and example
 plugins.
 
@@ -303,7 +303,7 @@ of these again".
 | `on_message` | another plugin published a message | |
 | `on_mod_message` | a mod in a Java player's game said something on a channel the plugin opened (see [mods in players' games](#mods-in-players-games)) | |
 | `on_ask` | another plugin asks this one something and waits for the answer (see [asking another plugin](#asking-another-plugin)) | `Reply` is the answer |
-| `on_http_response`, `on_socket` | an answer to a web request, or news from a web socket (see [web requests](#web-requests)) | |
+| `on_http_response`, `on_socket`, `on_tcp` | an answer to a web request, or news from a web socket or a TCP line (see [web requests](#web-requests)) | |
 | `on_offer_taken` | a player took an offer of the trade screen the plugin opened (see [trade screens](#trade-screens)) | |
 | `on_place_found` | the nearest structure or biome a plugin looked for (see [records, borders and finding places](#records-borders-and-finding-places)) | |
 
@@ -541,7 +541,8 @@ own](#worlds-of-your-own)), and calls work in any of them.
   "A database" below. What belongs to one block or entity is best kept there, with
   `pos.set_data(key, value)`: see ["Blocks that keep data"](#blocks-of-your-own).
 - **The network:** web requests to the hosts the server's owner allowed the plugin: see
-  "Web requests" below. And a web site of the plugin's own: see "A web site" below.
+  "Web requests" below; [web sockets](#web-sockets) and [TCP lines](#tcp-lines), also from
+  outside to a port of the plugin's own; and a web site: see "A web site" below.
 - **Work on other cores:** `start_job(name, input)` has long work done beside the game: see
   [work on other cores](#work-on-other-cores).
 - **The plugins folder:** `plugin_standings` lists every plugin in it, also those that are
@@ -3761,7 +3762,7 @@ self.seen = news.upto;
 `server::look_from_afar(&chunks)`, in a [job](#work-on-other-cores), gives up to 64 chunks as they look
 from far away. What is loaded or saved is as it is. Of the rest Flint makes the surface alone from the
 seed, with trees, structures and what plugins and data packs do to the land, much faster than real chunks,
-and saves none of it. Chunks side by side are quicker than scattered ones. So far only an overworld with
+and saves none of it. The ground is as high as it will be, but a tree may stand elsewhere. Chunks side by side are quicker than scattered ones. So far only an overworld with
 generated land has such a surface; elsewhere it is an error.
 
 ### Work on other cores
@@ -3902,8 +3903,8 @@ db::transaction(|| {
 ### Web requests
 
 A plugin cannot open connections itself. It can ask Flint to make a web request (HTTP or
-HTTPS) or to open a [web socket](#web-sockets), and only to hosts the server's owner listed
-for that plugin in `flint.toml`:
+HTTPS) or to open a [web socket](#web-sockets) or a [TCP line](#tcp-lines), and only to hosts
+the server's owner listed for that plugin in `flint.toml`:
 
 ```toml
 [plugins.network]
@@ -3990,6 +3991,69 @@ fn on_socket(&mut self, socket: WebSocket, event: SocketEvent) -> Outcome {
   update of the server; `enable` opens them again. Sockets do not go through `HTTPS_PROXY`.
 
 The [`bridge`](examples/bridge/src/lib.rs) example links the chat with any such service.
+
+### TCP lines
+
+For protocols that are neither: the database of a network, the console of another server, a
+program of your own beside this one. A plugin calls services, and listens on ports for whoever
+calls it. The server's owner allows both, host by host and port by port:
+
+```toml
+[plugins.network]
+votes = ["listen 8192"]                       # it may listen on this port of the server's machine
+panel = ["listen 127.0.0.1:9000"]             # the same for programs on this machine only
+ranks = ["db.example.org:3306"]               # it may call this port of this host
+```
+
+```rust
+fn enable() -> Result<Self, String> {
+    tcp::listen(9000)?;                                   // `tcp::stop_listening(9000)`
+    let db = TcpLine::connect("db.example.org", 3306)?;   // `connect_tls`: encrypted
+    Ok(Panel { db, inboxes: HashMap::new() })
+}
+
+fn on_tcp(&mut self, line: TcpLine, event: TcpEvent) -> Outcome {
+    match event {
+        TcpEvent::Open => info!("the database is there"),
+        TcpEvent::Caller(who) => {
+            info!("{} calls port {}", who.address, who.port);
+            self.inboxes.insert(line, TcpInbox::default());
+            let _ = line.send("who is there?\n");
+        }
+        TcpEvent::Data(bytes) => {
+            let inbox = self.inboxes.entry(line).or_default();
+            inbox.push(&bytes);
+            while let Some(words) = inbox.line() {
+                let _ = line.send(format!("you said {words}\n"));
+            }
+        }
+        TcpEvent::Closed(why) => { self.inboxes.remove(&line); }
+    }
+    Outcome::Allow
+}
+```
+
+- TCP keeps the order of bytes, but knows no messages: one can come in two pieces, or two in
+  one. A `TcpInbox` puts them together: `push` what comes, then ask it for a whole `line()` of
+  text, or `take(n)` bytes once they are all there.
+- `connect` returns at once. `on_tcp` tells when the line is through and, as the last thing,
+  why it is over: also if nobody answered. What you `send` before it is through goes out then,
+  and `close` hangs up once everything is out.
+- **Whoever can reach the machine can call a port.** Believe nobody who does not prove who they
+  are, put no name that came through a line into a command, and do not let an inbox grow for ever.
+  A port on `127.0.0.1` can be called by programs on the same machine only; use it when that is
+  enough.
+- At most 4 ports and 64 lines a plugin, callers included. When they are all taken and somebody
+  else calls, the caller who was quiet for the longest is hung up on. At most 1 MiB goes out at a
+  time, and up to 256 pieces may wait. If your plugin is slower than the other side, the other
+  side waits.
+- `tcp::allowed(host, port)` says whether the owner allowed a host. `listen` fails when the port
+  is not allowed or something else has it, and says so in words for the owner.
+- Lines and ports close when the plugin stops, also for `/plugins reload` and a live update of the
+  server; `enable` opens them again.
+
+The [`votes`](examples/votes/src/lib.rs) example listens for the lists of servers that tell of
+players' votes, and rewards them.
 
 ### A web site
 
@@ -4124,6 +4188,9 @@ The [`examples/`](examples) folder shows all of this.
   chunks if you like, on other cores while the game goes on.
 - [`outlook`](examples/outlook/src/lib.rs) shows land from far away, before anyone was there: to a mod in
   the player's game, or in the chat.
+- [`votes`](examples/votes/src/lib.rs) rewards players who vote for the server on a list of servers:
+  it listens on a port and speaks version 2 of the Votifier protocol, checks what comes against a
+  token it made up, and keeps the rewards of those who are away.
 - [`bridge`](examples/bridge/src/lib.rs) links the chat with another service through a web
   socket, and opens the line again when it breaks off.
 - [`flood`](examples/flood/src/lib.rs) raises the sea of new land to y 100: the smallest
@@ -4165,8 +4232,9 @@ require_pack = false   # see "Items of your own" and "Blocks of your own"
 java_pack_url = ""
 database_max_mb = 256  # how big each plugin's database may grow
 
-[plugins.network]      # the hosts each plugin may send web requests to (none by default)
+[plugins.network]      # the hosts each plugin may reach, and ports it may listen on (none by default)
 # bank = ["discord.com"]
+# votes = ["listen 8192"]
 
 [plugins.web]          # where each plugin may show its web site (nowhere by default)
 # atlas = "0.0.0.0:8123"

@@ -1503,6 +1503,16 @@ interface types {
         message(socket-message),
         closed(socket-end),
     }
+    record tcp-caller {
+        port: u16,
+        address: string,
+    }
+    variant tcp-event {
+        open,
+        caller(tcp-caller),
+        data(list<u8>),
+        closed(string),
+    }
     variant db-value {
         null,
         integer(s64),
@@ -1775,13 +1785,9 @@ interface server {
     clicked: func() -> option<block-click>;
     show-cracks: func(pos: block-pos, progress: option<f32>) -> result<_, string>;
     read-chunk: func(chunk: chunk-pos) -> option<chunk-blocks>;
-    look-from-afar: func(chunks: list<chunk-pos>) -> result<list<chunk-blocks>, string>;
     saved-regions: func(dimension: dimension) -> list<tuple<s32, s32>>;
     saved-chunks: func(dimension: dimension, region-x: s32, region-z: s32) -> list<chunk-pos>;
     changed-chunks: func(dimension: dimension, since: u64) -> chunk-changes;
-    open-mod-channel: func(channel: string) -> result<_, string>;
-    mod-channels: func(player: s32) -> list<string>;
-    send-to-mod: func(player: s32, channel: string, data: list<u8>) -> result<_, string>;
     spawn-location: func() -> location;
     set-spawn-location: func(to: location) -> result<_, string>;
     get-border: func(dimension: dimension) -> option<border>;
@@ -1833,6 +1839,11 @@ interface server {
     socket-open: func(url: string, headers: list<tuple<string, string>>) -> result<u32, string>;
     socket-send: func(socket: u32, message: socket-message) -> result<_, string>;
     socket-close: func(socket: u32, code: u16, reason: string) -> result<_, string>;
+    tcp-connect: func(host: string, port: u16, tls: bool) -> result<u32, string>;
+    tcp-listen: func(port: u16) -> result<_, string>;
+    tcp-stop-listening: func(port: u16);
+    tcp-send: func(line: u32, data: list<u8>) -> result<_, string>;
+    tcp-close: func(line: u32);
     web-address: func() -> option<string>;
     web-folder: func(path: string, folder: string) -> result<_, string>;
     web-page: func(path: string, content-type: string, body: option<list<u8>>) -> result<_, string>;
@@ -1840,7 +1851,7 @@ interface server {
     ask: func(who: string, question: string, details: string) -> result<option<string>, string>;
 }
 interface events {
-    use types.{wanted-chunk, chunk-outcome, job-end, enchant-offer, enchant-outcome, machine-outcome, amount-outcome, made, made-outcome, slot-change, data-holder, blow, hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, drops, drops-outcome, player-drops, player-drops-outcome, heal-cause, heal-outcome, experience-outcome, effect, equipment-slot, form-response, menu-click, http-response, socket-event, found-place, announcement, teleport-cause, weather, structure-click, reply};
+    use types.{tcp-event, wanted-chunk, chunk-outcome, job-end, enchant-offer, enchant-outcome, machine-outcome, amount-outcome, made, made-outcome, slot-change, data-holder, blow, hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, drops, drops-outcome, player-drops, player-drops-outcome, heal-cause, heal-outcome, experience-outcome, effect, equipment-slot, form-response, menu-click, http-response, socket-event, found-place, announcement, teleport-cause, weather, structure-click, reply};
     on-login: func(name: string, uuid: string, edition: edition, address: option<string>) -> login-outcome;
     on-join: func(player: player) -> outcome;
     on-quit: func(player: player) -> outcome;
@@ -1942,11 +1953,11 @@ interface events {
     on-offer-taken: func(player: player, menu: u32, offer: u32) -> outcome;
     on-timer: func(task: u32) -> outcome;
     on-message: func(%from: string, topic: string, payload: string) -> outcome;
-    on-mod-message: func(player: player, channel: string, data: list<u8>) -> outcome;
     on-ask: func(%from: string, question: string, details: string) -> reply;
     on-http-response: func(request: u32, response: result<http-response, string>) -> outcome;
     on-place-found: func(request: u32, found: option<found-place>) -> outcome;
     on-socket: func(socket: u32, event: socket-event) -> outcome;
+    on-tcp: func(line: u32, event: tcp-event) -> outcome;
     run-job: func(name: string, input: list<u8>) -> job-end;
     on-job-done: func(job: u32, name: string, end: result<list<u8>, string>) -> outcome;
     on-job-progress: func(job: u32, name: string, data: list<u8>) -> outcome;

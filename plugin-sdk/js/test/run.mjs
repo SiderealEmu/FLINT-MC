@@ -51,7 +51,7 @@ export async function run(source, answers = {}) {
     ],
   })
   // The plugin's own Promise, console and timers are not to stay for the tests.
-  const kept = Object.fromEntries(['Promise', 'console', 'setTimeout', 'setInterval', 'clearTimeout', 'clearInterval', 'queueMicrotask', 'fetch', 'TextEncoder', 'TextDecoder'].map(name => [name, globalThis[name]]))
+  const kept = Object.fromEntries(['Promise', 'console', 'setTimeout', 'setInterval', 'clearTimeout', 'clearInterval', 'queueMicrotask', 'fetch', 'WebSocket', 'TextEncoder', 'TextDecoder'].map(name => [name, globalThis[name]]))
   const random = Math.random
   // Its functions go on asking for them by name, so it gets a scope of its own.
   const text = outputFiles[0].text

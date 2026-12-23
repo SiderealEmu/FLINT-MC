@@ -2986,6 +2986,8 @@ impl Sim {
                 if let Some(p) = self.players.get_mut(&id) {
                     p.wear_later.push((thrown.clone(), damage));
                 }
+                // (Told while it is still in the hand.)
+                self.adv_worn(id);
                 thrown.set_damage(damage);
             }
         }

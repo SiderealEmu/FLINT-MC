@@ -29,7 +29,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.83.0";
+pub const API_VERSION: &str = "0.84.0";
 
 /// The plugin API itself.
 pub const API: &str = include_str!("../../plugin-sdk/wit/flint.wit");
@@ -94,6 +94,8 @@ pub struct State {
     finding: u32,
     found: (Sender<Found>, Receiver<Found>),
     sockets: sockets::Sockets,
+    /// Its TCP lines, and the ports it listens on.
+    lines: tcp::Lines,
     /// Work it has done on other cores (`start-job`), who does it, and what it takes to make the
     /// instance of the plugin that a job gets.
     jobs: Jobs,
@@ -154,6 +156,7 @@ impl State {
             finding: 0,
             found: std::sync::mpsc::channel(),
             sockets: Default::default(),
+            lines: Default::default(),
             jobs: Jobs::default(),
             pool: None,
             job: None,
@@ -791,7 +794,7 @@ impl Runtime {
         crate::memory::release();
         log::info!("Loaded {} plugin(s) in {:.0} ms", rt.start.len(), took.as_secs_f64() * 1000.0);
         if !s.network.is_empty() {
-            log::info!("Plugins allowed to send web requests ([plugins.network]): {}", s.network.plugins().join(", "));
+            log::info!("Plugins allowed to use the network ([plugins.network]): {}", s.network.plugins().join(", "));
         }
         Some(rt)
     }
@@ -958,6 +961,7 @@ impl Runtime {
                 call(p, host, deadline, None, |b, s| b.call_disable(s));
                 p.enabled = false;
                 p.store.data_mut().sockets = Default::default();
+                p.store.data_mut().lines = Default::default();
             }
             p.store.data_mut().jobs.stop_all();
             web::site(&p.info.id).clear();
@@ -979,7 +983,7 @@ impl Runtime {
             if p.land.as_ref().is_some_and(|l| l.0.resting()) {
                 return true;
             }
-            p.enabled && !p.failed && (!st.timers.is_empty() || st.storage_dirty || st.net_in_flight > 0 || st.finding > 0 || !st.sockets.is_empty() || !st.jobs.is_empty())
+            p.enabled && !p.failed && (!st.timers.is_empty() || st.storage_dirty || st.net_in_flight > 0 || st.finding > 0 || !st.sockets.is_empty() || !st.lines.is_empty() || !st.jobs.is_empty())
         })
     }
 
@@ -2127,8 +2131,21 @@ impl Runtime {
                 };
                 call(p, host, deadline, None, |b, s| b.flint_plugin_events().call_on_socket(s, socket, &event));
             }
+            // And its TCP lines.
+            let mut left = BTreeMap::new();
+            while !p.failed && !p.store.data().lines.is_empty() {
+                let Some((line, news)) = p.store.data_mut().lines.next(&mut left) else { break };
+                let event = match news {
+                    tcp::News::Open => TcpEvent::Open,
+                    tcp::News::Caller(port, from) => TcpEvent::Caller(TcpCaller { port, address: from.ip().to_string() }),
+                    tcp::News::Data(data) => TcpEvent::Data(data),
+                    tcp::News::Closed(why) => TcpEvent::Closed(why),
+                };
+                call(p, host, deadline, None, |b, s| b.flint_plugin_events().call_on_tcp(s, line, &event));
+            }
             if p.failed {
                 p.store.data_mut().sockets = Default::default();
+                p.store.data_mut().lines = Default::default();
                 continue;
             }
             let due: Vec<u32> = {
@@ -4037,6 +4054,28 @@ impl server::Host for State {
 
     fn socket_close(&mut self, socket: u32, code: u16, reason: String) -> Result<(), String> {
         self.sockets.close(socket, code, &reason)
+    }
+
+    fn tcp_connect(&mut self, host: String, port: u16, tls: bool) -> Result<u32, String> {
+        self.not_in_a_job()?;
+        self.lines.connect(&self.net_policy, &self.id, &host, port, tls)
+    }
+
+    fn tcp_listen(&mut self, port: u16) -> Result<(), String> {
+        self.not_in_a_job()?;
+        self.lines.listen(&self.net_policy, &self.id, port)
+    }
+
+    fn tcp_stop_listening(&mut self, port: u16) {
+        self.lines.stop_listening(port)
+    }
+
+    fn tcp_send(&mut self, line: u32, data: Vec<u8>) -> Result<(), String> {
+        self.lines.send(line, data)
+    }
+
+    fn tcp_close(&mut self, line: u32) {
+        self.lines.close(line)
     }
 
     fn web_address(&mut self) -> Option<String> {

@@ -1,12 +1,13 @@
 //! The network, for plugins: web requests, and only to hosts the server's owner listed
-//! for the plugin (`[plugins.network]` in flint.toml). A plugin has no sockets of its own.
+//! for the plugin (`[plugins.network]` in flint.toml). The same rules say where web sockets
+//! (`sockets`) and TCP lines (`tcp`) go, and on which ports a plugin may listen.
 //!
 //! A request is checked and numbered on the game thread, travels on a thread of its own,
 //! and its answer waits in a channel until the plugin clock hands it to the plugin: the
 //! game never waits for the network.
 
 use std::collections::BTreeMap;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
 use std::time::Duration;
@@ -70,16 +71,25 @@ pub enum Trust {
 pub struct Policy {
     /// By plugin id; `*` holds the rules for every plugin.
     rules: BTreeMap<String, Vec<Rule>>,
+    /// Where each may listen for callers (`"listen 8192"`).
+    listens: BTreeMap<String, Vec<SocketAddr>>,
 }
 
 impl Policy {
     /// From flint.toml: plugin id (or `*`) to the hosts it may reach. Entries that make
     /// no sense are logged and left out.
     pub fn parse(table: &BTreeMap<String, Vec<String>>) -> Policy {
-        let mut rules = BTreeMap::new();
+        let (mut rules, mut listens) = (BTreeMap::new(), BTreeMap::new());
         for (plugin, hosts) in table {
             let mut list = Vec::new();
             for h in hosts {
+                if let Some(at) = h.trim().strip_prefix("listen ") {
+                    match port_to_listen_on(at) {
+                        Ok(at) => listens.entry(plugin.clone()).or_insert_with(Vec::new).push(at),
+                        Err(e) => log::warn!("[plugins.network] {plugin}: \"{h}\" is nothing to listen on ({e})"),
+                    }
+                    continue;
+                }
                 match rule(h) {
                     Ok(r) => list.push(r),
                     Err(e) => log::warn!("[plugins.network] {plugin}: \"{h}\" is not a host this can allow ({e})"),
@@ -89,16 +99,16 @@ impl Policy {
                 rules.insert(plugin.clone(), list);
             }
         }
-        Policy { rules }
+        Policy { rules, listens }
     }
 
     pub fn is_empty(&self) -> bool {
-        self.rules.is_empty()
+        self.rules.is_empty() && self.listens.is_empty()
     }
 
     /// The plugins with rules, for the log.
     pub fn plugins(&self) -> Vec<&str> {
-        self.rules.keys().map(String::as_str).collect()
+        self.rules.keys().chain(self.listens.keys().filter(|p| !self.rules.contains_key(*p))).map(String::as_str).collect()
     }
 
     /// Whether `plugin` may reach `host` on `port` (`usual`: the scheme's own port).
@@ -140,6 +150,16 @@ fn norm(host: &str) -> String {
         Ok(ip) => ip.to_string(),
         Err(_) => h,
     }
+}
+
+/// What follows `listen `: a port, or one of this machine's addresses with a port.
+fn port_to_listen_on(text: &str) -> Result<SocketAddr, String> {
+    let t = text.trim();
+    let at = match t.parse::<u16>() {
+        Ok(port) => SocketAddr::from((Ipv4Addr::UNSPECIFIED, port)),
+        Err(_) => t.parse().map_err(|_| "write a port, or an address and a port: listen 8192, listen 127.0.0.1:8192")?,
+    };
+    if at.port() == 0 { Err("port 0 is none".into()) } else { Ok(at) }
 }
 
 /// One entry of a plugin's list: `host`, `host:port`, `host:*`, `*.domain`, `*`.
@@ -278,6 +298,11 @@ const SOCKET: [&str; 2] = ["ws", "wss"];
 
 /// Whether `plugin` may send a request to this address, or open a socket to it.
 pub fn allowed(policy: &Policy, plugin: &str, url: &str) -> bool {
+    // (A TCP line: the port is always said.)
+    if let Some(to) = url.strip_prefix("tcp://") {
+        let port = to.rsplit_once(':').and_then(|(host, port)| Some((host, port.parse().ok()?)));
+        return port.is_some_and(|(host, port)| port != 0 && policy.allows(plugin, host, port, 0).is_some());
+    }
     let to = target(url, WEB).or_else(|_| target(url, SOCKET));
     to.is_ok_and(|(host, port, usual)| policy.allows(plugin, &host, port, usual).is_some())
 }
@@ -296,10 +321,40 @@ pub fn socket_target(policy: &Policy, plugin: &str, url: &str) -> Result<SocketT
     Ok(SocketTarget { host: norm(&host), port, tls: usual == 443, trust })
 }
 
+/// Where a TCP line goes, once the rules allow it. The entry has to say the port: a host alone
+/// is for the web.
+pub fn line_target(policy: &Policy, plugin: &str, host: &str, port: u16, tls: bool) -> Result<SocketTarget, String> {
+    let host = norm(host);
+    if host.is_empty() || port == 0 {
+        return Err("that is no host and port".into());
+    }
+    if !host.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | ':' | '_')) {
+        return Err(format!("\"{host}\" is not a host"));
+    }
+    let trust = may_reach(policy, plugin, &host, port, 0)?;
+    Ok(SocketTarget { host, port, tls, trust })
+}
+
+/// The address a plugin may listen on for this port, or why it may not.
+pub fn may_listen(policy: &Policy, plugin: &str, port: u16) -> Result<SocketAddr, String> {
+    let found = [plugin, "*"].iter().filter_map(|key| policy.listens.get(*key)).flatten().find(|at| at.port() == port);
+    found.copied().ok_or_else(|| {
+        if policy.listens.contains_key(plugin) {
+            format!("the server's owner has not allowed plugin {plugin} to listen on port {port} (flint.toml, [plugins.network])")
+        } else {
+            format!("plugins listen on no port of this server; its owner can allow it: flint.toml, [plugins.network], {plugin} = [\"listen {port}\"]")
+        }
+    })
+}
+
 /// The rules on one host, or why the plugin may not reach it.
 fn may_reach(policy: &Policy, plugin: &str, host: &str, port: u16, usual: u16) -> Result<Trust, String> {
     policy.allows(plugin, host, port, usual).ok_or_else(|| {
-        let shown = if port == usual { host.to_string() } else { format!("{host}:{port}") };
+        let shown = match (port == usual, host.contains(':')) {
+            (true, _) => host.to_string(),
+            (_, true) => format!("[{}]:{port}", norm(host)),
+            _ => format!("{host}:{port}"),
+        };
         if policy.has_rules_for(plugin) {
             format!("the server's owner has not allowed plugin {plugin} to reach {shown} (flint.toml, [plugins.network])")
         } else {
@@ -505,6 +560,8 @@ mod tests {
         assert!(!allowed(&p, "hooks", "ftp://example.org/"));
         assert!(!allowed(&p, "hooks", "https://user:pw@example.org/"));
         assert!(!allowed(&p, "hooks", "not an address"));
+        assert!(allowed(&p, "hooks", "tcp://api.test:8443") && allowed(&p, "hooks", "tcp://[::1]:9000"));
+        assert!(!allowed(&p, "hooks", "tcp://example.org:443") && !allowed(&p, "hooks", "tcp://example.org"));
     }
 
     #[test]
@@ -519,6 +576,11 @@ mod tests {
         let p = policy(&[("a", &["https://nope", "ok.example"])]);
         assert_eq!(p.allows("a", "ok.example", 443, 443), Some(Trust::Named));
         assert!(policy(&[("a", &["https://nope"])]).is_empty());
+        for bad in ["", "x", "0", "8192x", "example.org:1", "1.2.3.4"] {
+            assert!(port_to_listen_on(bad).is_err(), "{bad:?} should be refused");
+        }
+        let p = policy(&[("votes", &["listen 8192", "listen nothing"]), ("a", &["ok.example"])]);
+        assert!(!p.is_empty() && p.plugins() == ["a", "votes"] && p.listens["votes"].len() == 1);
     }
 
     #[test]

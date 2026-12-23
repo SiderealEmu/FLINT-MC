@@ -116,6 +116,7 @@ its answer comes too late: decide before the first `await`, in a function that i
 | `await sleep(20)` | goes on a second later (20 ticks) |
 | `await ask(player, form)` | asks with a [form](../README.md#menus-and-the-screen): the number of the button, `true` or `false`, or a list with what each field holds; `undefined` when they closed it or left |
 | `await fetch(url, { method, headers, body })` | a [web request](../README.md#web-requests), as in a browser, to the hosts the owner allows |
+| `await tcp.connect(host, port)` | [calls a service](#lines-that-stay-open) that speaks a protocol of its own |
 | `await findPlace(near, 'biome', 'minecraft:desert')` | the nearest [biome or structure](../README.md#records-borders-and-finding-places) |
 | `await job('count', input)` | has [work done on another core](#work-on-other-cores) |
 
@@ -124,6 +125,45 @@ how they are now, or `undefined`.
 
 `after(ticks, f)` and `every(ticks, f)` run something later or again and again, and `cancel(task)` ends it.
 `setTimeout` and `setInterval` are there too, in milliseconds, but nothing runs between two ticks.
+
+## Lines that stay open
+
+[Web sockets](../README.md#web-sockets) are as in a browser. Bytes come as a `Uint8Array`, and headers can be sent along:
+
+```js
+const socket = new WebSocket('wss://chat.example.org/room', { headers: { Authorization: 'Bearer ...' } })
+socket.onopen = () => socket.send('hello')
+socket.onmessage = ({ data }) => server.broadcast(data)
+socket.onclose = ({ code, reason }) => after(200, open)     // try again in ten seconds
+```
+
+[TCP lines](../README.md#tcp-lines) are read with `await`. `line.readLine()` is the next line of text, `line.read(4)` the next
+four bytes and `line.read()` whatever has come. They are `undefined` when the line is over, and `line.closed` says why:
+
+```js
+import { plugin, tcp } from 'flint-plugin'
+
+export default plugin({
+  enable() {
+    tcp.listen(9000, async line => {
+      line.send('who is there?\n')
+      for (let words; (words = await line.readLine()) !== undefined; ) line.send(`you said ${words}\n`)
+      console.log(`${line.address} hung up`)
+    })
+  },
+  commands: {
+    async players({ reply }) {
+      const other = await tcp.connect('lobby.example.org', 9000, { tls: true })
+      other.send('players\n')
+      reply(await other.readLine())
+      other.close()
+    },
+  },
+})
+```
+
+The server's owner has to allow each host and each port. A line is hung up on when more than 4 MiB came
+that the plugin did not read.
 
 ## Work on other cores
 

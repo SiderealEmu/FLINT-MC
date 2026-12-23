@@ -677,8 +677,9 @@ impl Sim {
     }
 
     /// Bring saved entities in around players and put away those far from everyone
-    /// (vanilla entity sections follow chunk loading: entities load with chunks within view
-    /// distance, plus one so mobs at the edge have somewhere to walk, and leave two further out).
+    /// (vanilla: entities are there in every full chunk, two further out than what ticks or is
+    /// shown. Those out there stand still, but they are seen, and they count when new ones want
+    /// to come. Past the furthest that animals and monsters are seen Flint leaves them on the disk).
     fn update_entity_chunks(&mut self, env: &Env) {
         let loaded = self.mobs.store.as_ref().map_or_else(Vec::new, |s| s.take_loaded());
         // For plugins (`on-chunk-load`, `on-chunk-unload`).
@@ -724,7 +725,8 @@ impl Sim {
         if self.tick % 5 != 0 {
             return;
         }
-        let view = self.s.simulation_distance;
+        const SEEN: i32 = 10;
+        let reach = self.s.simulation_distance.max(self.s.view_distance.min(SEEN)) + 2;
         let centers: Vec<(i32, i32)> = self.players.values().map(|p| p.chunk()).collect();
         // Chunks tickets hold (/forceload, portals, ender pearls) keep their entities in the
         // world.
@@ -742,7 +744,7 @@ impl Sim {
         }
         let arena_on = self.arena_active();
         let held: HashSet<(i32, i32)> = forced.iter().copied().collect();
-        let around = ChunkSet::around(centers.iter().copied(), view + 2);
+        let around = ChunkSet::around(centers.iter().copied(), reach + 1);
         let near = |c: (i32, i32)| around.contains(c) || held.contains(&c) || (arena_on && c.0.abs() <= arena && c.1.abs() <= arena);
         // Load.
         let mut want = Vec::new();
@@ -751,7 +753,7 @@ impl Sim {
                 want.push(c);
             }
         }
-        let new = ChunkSet::around(centers.iter().copied(), view + 1);
+        let new = ChunkSet::around(centers.iter().copied(), reach);
         want.extend(new.iter().filter(|&c| !self.mobs.chunks.contains_key(&c) && self.world.is_loaded(ChunkPos { x: c.0, z: c.1 })));
         // A mob that walked into a chunk whose entities are not in the world brings them in,
         // so the chunk is saved whole later.
@@ -2346,12 +2348,14 @@ impl Sim {
         let mut shown: Vec<(i32, Vec<MobSpawn>)> = Vec::new();
         let mut hidden: Vec<(i32, Vec<i32>)> = Vec::new();
         let mut now = Vec::new();
+        let far_out: Vec<i32> = self.shown_on_bedrock(&players).map_or_else(Vec::new, |on| marks.iter().filter(|m| !on.contains(m.chunk)).map(|m| m.id).collect());
         for w in &players {
             let seen = self.mobs.seen.entry(w.id).or_default();
             let (mut new, mut lost) = (Vec::new(), Vec::new());
             let mut kept: Vec<i32> = private.iter().filter(|(_, by)| !by.contains(&w.uuid)).map(|(id, _)| *id).collect();
-            if !w.java && !self.mobs.moving.is_empty() {
+            if !w.java && !(self.mobs.moving.is_empty() && far_out.is_empty()) {
                 kept.extend(self.mobs.shades.beyond(w, seen));
+                kept.extend(&far_out);
                 kept.sort_unstable();
                 kept.dedup();
             }
@@ -2588,6 +2592,18 @@ impl Sim {
                 Watcher { id: p.snap.id, java: p.snap.edition == Edition::Java, pos, chunk: ((pos[0].floor() as i32) >> 4, (pos[2].floor() as i32) >> 4), view, range_pct, uuid: p.snap.uuid }
             })
             .collect()
+    }
+
+    /// The chunks whose entities Bedrock players are shown: as from Mojang's Bedrock server, not
+    /// those that stand still far out. (None: nobody sees that far.)
+    pub(super) fn shown_on_bedrock(&self, watchers: &[Watcher]) -> Option<ChunkSet> {
+        let far = self.s.simulation_distance + 1;
+        if !watchers.iter().any(|w| !w.java && w.view > far) {
+            return None;
+        }
+        let mut on = ChunkSet::around(self.players.values().map(|p| p.chunk()), far);
+        self.cmd.forced.held().for_each(|c| on.insert(c));
+        Some(on)
     }
 }
 

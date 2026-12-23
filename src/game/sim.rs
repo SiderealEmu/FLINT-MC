@@ -5339,13 +5339,14 @@ impl Sim {
         let watchers = self.watchers();
         let mut all = std::mem::take(&mut self.mobs.seen_entities);
         all.retain(|id, _| watchers.iter().any(|w| w.id == *id));
+        let on = self.shown_on_bedrock(&watchers);
         for w in &watchers {
             let seen = all.entry(w.id).or_default();
             // Removed ones: everyone was told (`EntitiesRemoved`).
             seen.retain(|id| self.entities.contains_key(id));
             let (mut shown, mut hidden) = (Vec::new(), Vec::new());
             for (&id, e) in &self.entities {
-                let inside = w.sees(e.tracking(), e.pos) && (w.java || !e.is_gift()) && e.seen_by().is_none_or(|by| by.contains(&w.uuid));
+                let inside = w.sees(e.tracking(), e.pos) && (w.java || !e.is_gift() && on.as_ref().is_none_or(|on| on.contains(e.chunk()))) && e.seen_by().is_none_or(|by| by.contains(&w.uuid));
                 if inside && seen.insert(id) {
                     shown.push(e.snapshot(id));
                 } else if !inside && seen.remove(&id) {
