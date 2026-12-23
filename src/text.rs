@@ -2,15 +2,16 @@
 //! get on the wire, and what `/tellraw` and friends parse from SNBT. Bedrock players and the
 //! console get the same text rendered to a string with vanilla's English translations.
 
+use crate::data::frozen::Texts;
 use crate::nbt::{Compound, Tag};
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
 /// Vanilla's English text for the translation keys commands use (from Mojang's server jar on
 /// first start, see `crate::vanilla`).
-pub fn lang() -> &'static HashMap<String, String> {
-    static T: OnceLock<HashMap<String, String>> = OnceLock::new();
-    T.get_or_init(|| serde_json::from_slice(&crate::vanilla::lang_json()).unwrap_or_default())
+pub fn lang() -> &'static Texts {
+    static T: OnceLock<Texts> = OnceLock::new();
+    T.get_or_init(|| Texts::from_json(&crate::vanilla::lang_json()).unwrap_or_default())
 }
 
 /// English text for keys Flint sends that `lang` does not hold: Java clients translate these
@@ -350,7 +351,7 @@ impl Way<'_> {
     /// when a plugin has them in several languages.)
     fn word(&self, key: &str) -> Option<&str> {
         let own = || crate::plugin::content::get().and_then(|c| c.names.get(key, self.language));
-        self.words.and_then(|w| w.get(key)).or_else(|| lang().get(key).map(String::as_str)).or_else(|| client_only(key)).or_else(own)
+        self.words.and_then(|w| w.get(key)).or_else(|| lang().get(key)).or_else(|| client_only(key)).or_else(own)
     }
 }
 

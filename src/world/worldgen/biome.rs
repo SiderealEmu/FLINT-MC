@@ -37,27 +37,58 @@ impl Param {
         let below = self.min - t;
         if above > 0 { above } else { below.max(0) }
     }
+}
 
-    fn span(self, o: Option<Param>) -> Param {
-        match o {
-            None => self,
-            Some(o) => Param { min: self.min.min(o.min), max: self.max.max(o.max) },
-        }
+/// A `Param` of a parameter point: those are within -2 to 2, 20000 at most when quantized.
+/// (There are 7,600 points with seven each, in the list and again in the search tree.)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Span {
+    min: i16,
+    max: i16,
+}
+
+impl From<Param> for Span {
+    fn from(p: Param) -> Span {
+        let short = |v: i64| i16::try_from(v).expect("a climate parameter is within -2 to 2");
+        Span { min: short(p.min), max: short(p.max) }
+    }
+}
+
+impl Span {
+    fn with(self, o: Span) -> Span {
+        Span { min: self.min.min(o.min), max: self.max.max(o.max) }
     }
 
-    #[inline]
     fn center(self) -> i64 {
-        (self.min + self.max) / 2
+        (self.min as i64 + self.max as i64) / 2
     }
+
+    fn length(self) -> i64 {
+        (self.max as i64 - self.min as i64).abs()
+    }
+}
+
+/// A point in the seven dimensions, or a box around some.
+type Space = [Span; 7];
+
+/// Its squared distance to a target.
+#[inline]
+fn distance(s: &Space, t: &[i64; 7]) -> i64 {
+    let mut d = 0i64;
+    for i in 0..7 {
+        let v = Param { min: s[i].min as i64, max: s[i].max as i64 }.distance(t[i]);
+        d = d.wrapping_add(v.wrapping_mul(v));
+    }
+    d
 }
 
 enum Node {
-    Leaf { space: [Param; 7], value: BiomeId, id: u32 },
-    Sub { space: [Param; 7], children: Vec<Node> },
+    Leaf { space: Space, id: u32 },
+    Sub { space: Space, children: Box<[Node]> },
 }
 
 impl Node {
-    fn space(&self) -> &[Param; 7] {
+    fn space(&self) -> &Space {
         match self {
             Node::Leaf { space, .. } | Node::Sub { space, .. } => space,
         }
@@ -65,13 +96,7 @@ impl Node {
 
     #[inline]
     fn distance(&self, t: &[i64; 7]) -> i64 {
-        let s = self.space();
-        let mut d = 0i64;
-        for i in 0..7 {
-            let v = s[i].distance(t[i]);
-            d = d.wrapping_add(v.wrapping_mul(v));
-        }
-        d
+        distance(self.space(), t)
     }
 }
 
@@ -81,19 +106,19 @@ pub struct RTree {
     /// Made when a biome is first asked for: it takes a few ms, and most servers never open
     /// all the dimensions.
     root: OnceLock<Node>,
-    leaves: Vec<([Param; 7], BiomeId)>,
+    leaves: Box<[(Space, BiomeId)]>,
     key: usize,
 }
 
 /// `Climate.RTree.build`. Vanilla sorts and copies whole nodes; here only the numbers of the
 /// parameter points move (`Builder`), which comes to the same tree.
-fn build(leaves: &[([Param; 7], BiomeId)], per_node: usize) -> Node {
+fn build(leaves: &[(Space, BiomeId)], per_node: usize) -> Node {
     let keys = leaves.iter().map(|(s, _)| Builder::key(s, 0, false)).collect();
     Builder { leaves, keys, per_node }.node((0..leaves.len() as u32).collect())
 }
 
 struct Builder<'a> {
-    leaves: &'a [([Param; 7], BiomeId)],
+    leaves: &'a [(Space, BiomeId)],
     /// The middles of each point's seven spans: `KEY_BITS` bits each, the first one on top.
     keys: Vec<u128>,
     per_node: usize,
@@ -105,7 +130,7 @@ const KEY_BITS: u32 = 18;
 impl Builder<'_> {
     /// What nodes are sorted by: their middles, those of dimension `dim` first and the
     /// dimensions after it next.
-    fn key(space: &[Param; 7], dim: usize, absolute: bool) -> u128 {
+    fn key(space: &Space, dim: usize, absolute: bool) -> u128 {
         (0..7).fold(0, |k, i| {
             let c = space[(dim + i) % 7].center();
             let c = if absolute { c.abs() } else { c } + (1 << (KEY_BITS - 1));
@@ -114,21 +139,18 @@ impl Builder<'_> {
         })
     }
 
-    fn space(&self, of: &[u32]) -> [Param; 7] {
+    fn space(&self, of: &[u32]) -> Space {
         let mut all = self.leaves[of[0] as usize].0;
         for &i in &of[1..] {
             for (a, p) in all.iter_mut().zip(&self.leaves[i as usize].0) {
-                *a = p.span(Some(*a));
+                *a = a.with(*p);
             }
         }
         all
     }
 
     fn sub(&self, of: &[u32]) -> Node {
-        let leaf = |&i: &u32| {
-            let (space, value) = self.leaves[i as usize];
-            Node::Leaf { space, value, id: i }
-        };
+        let leaf = |&i: &u32| Node::Leaf { space: self.leaves[i as usize].0, id: i };
         Node::Sub { space: self.space(of), children: of.iter().map(leaf).collect() }
     }
 
@@ -137,8 +159,10 @@ impl Builder<'_> {
             if of.len() > 1 {
                 of.sort_by_cached_key(|&i| self.leaves[i as usize].0.iter().map(|p| p.center().abs()).sum::<i64>());
             }
-            let Node::Sub { mut children, space } = self.sub(&of) else { unreachable!() };
-            return if children.len() == 1 { children.pop().unwrap() } else { Node::Sub { space, children } };
+            return match of[..] {
+                [one] => Node::Leaf { space: self.leaves[one as usize].0, id: one },
+                _ => self.sub(&of),
+            };
         }
         let per_node = self.per_node as f64;
         let size = per_node.powf(((of.len() as f64 - 0.01).ln() / per_node.ln()).floor()) as usize;
@@ -155,7 +179,7 @@ impl Builder<'_> {
             sorted.sort_by_key(|e| e.0);
             of.clear();
             of.extend(sorted.iter().map(|e| e.1));
-            let cost: i64 = of.chunks(size).flat_map(|b| self.space(b)).map(|p| (p.max - p.min).abs()).sum();
+            let cost: i64 = of.chunks(size).flat_map(|b| self.space(b)).map(Span::length).sum();
             if best.as_ref().is_none_or(|b| b.0 > cost) {
                 best = Some((cost, dim, of.clone()));
             }
@@ -173,9 +197,9 @@ thread_local! {
 }
 
 impl RTree {
-    pub fn new(entries: Vec<([Param; 7], BiomeId)>) -> Self {
+    pub fn new(entries: Vec<(Space, BiomeId)>) -> Self {
         static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
-        RTree { root: OnceLock::new(), leaves: entries, key: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) }
+        RTree { root: OnceLock::new(), leaves: entries.into(), key: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) }
     }
 
     fn root(&self) -> &Node {
@@ -183,13 +207,7 @@ impl RTree {
     }
 
     fn leaf_distance(&self, i: usize, t: &[i64; 7]) -> i64 {
-        let s = &self.leaves[i].0;
-        let mut d = 0i64;
-        for k in 0..7 {
-            let v = s[k].distance(t[k]);
-            d = d.wrapping_add(v.wrapping_mul(v));
-        }
-        d
+        distance(&self.leaves[i].0, t)
     }
 
     fn search_node(&self, n: &Node, t: &[i64; 7], cand: Option<usize>) -> Option<usize> {
@@ -198,7 +216,7 @@ impl RTree {
             Node::Sub { children, .. } => {
                 let mut min = cand.map_or(i64::MAX, |c| self.leaf_distance(c, t));
                 let mut closest = cand;
-                for c in children {
+                for c in children.iter() {
                     let cd = c.distance(t);
                     if min > cd {
                         let leaf = self.search_node(c, t, closest);
@@ -259,13 +277,13 @@ pub fn preset(name: &str) -> Option<Arc<RTree>> {
             for _ in 0..n {
                 let b = biomes[data[i] as usize];
                 i += 1;
-                let v: Vec<i64> = (0..13).map(|k| i16::from_le_bytes([data[i + 2 * k], data[i + 2 * k + 1]]) as i64).collect();
+                let v: [i16; 13] = std::array::from_fn(|k| i16::from_le_bytes([data[i + 2 * k], data[i + 2 * k + 1]]));
                 i += 26;
-                let mut s = [Param { min: 0, max: 0 }; 7];
+                let mut s = [Span { min: 0, max: 0 }; 7];
                 for d in 0..6 {
-                    s[d] = Param { min: v[2 * d], max: v[2 * d + 1] };
+                    s[d] = Span { min: v[2 * d], max: v[2 * d + 1] };
                 }
-                s[6] = Param { min: v[12], max: v[12] };
+                s[6] = Span { min: v[12], max: v[12] };
                 entries.push((s, b));
             }
             out.insert(name, Arc::new(RTree::new(entries)));
@@ -336,7 +354,7 @@ fn parameter_list(v: &serde_json::Value) -> Result<RTree, String> {
             }
         }
     }
-    Ok(RTree::new(out))
+    Ok(RTree::new(out.into_iter().map(|(space, b)| (space.map(Span::from), b)).collect()))
 }
 
 fn biome_named(v: Option<&serde_json::Value>) -> Result<BiomeId, String> {
@@ -895,13 +913,13 @@ mod tests {
     use super::*;
 
     fn sub(children: Vec<Node>) -> Node {
-        let mut space: [Option<Param>; 7] = [None; 7];
+        let mut space: [Option<Span>; 7] = [None; 7];
         for c in &children {
             for d in 0..7 {
-                space[d] = Some(c.space()[d].span(space[d]));
+                space[d] = Some(space[d].map_or(c.space()[d], |s: Span| s.with(c.space()[d])));
             }
         }
-        Node::Sub { space: space.map(|p| p.unwrap()), children }
+        Node::Sub { space: space.map(|p| p.unwrap()), children: children.into() }
     }
 
     fn sort_dim(nodes: &mut [Node], dim: usize, absolute: bool) {
@@ -931,14 +949,14 @@ mod tests {
         buckets
     }
 
-    fn cost(space: &[Param; 7]) -> i64 {
-        space.iter().map(|p| (p.max - p.min).abs()).sum()
+    fn cost(space: &Space) -> i64 {
+        space.iter().map(|p| p.length()).sum()
     }
 
     /// Clone a node tree (bucketize consumes; vanilla keeps sorting the same list).
     fn clone_node(n: &Node) -> Node {
         match n {
-            Node::Leaf { space, value, id } => Node::Leaf { space: *space, value: *value, id: *id },
+            Node::Leaf { space, id } => Node::Leaf { space: *space, id: *id },
             Node::Sub { space, children } => Node::Sub { space: *space, children: children.iter().map(clone_node).collect() },
         }
     }
@@ -969,7 +987,7 @@ mod tests {
         sub(buckets
             .into_iter()
             .map(|b| match b {
-                Node::Sub { children, .. } => as_vanilla(children, per_node),
+                Node::Sub { children, .. } => as_vanilla(children.into_vec(), per_node),
                 leaf => leaf,
             })
             .collect())
@@ -978,8 +996,8 @@ mod tests {
     fn same(a: &Node, b: &Node) -> bool {
         a.space() == b.space()
             && match (a, b) {
-                (Node::Leaf { value: v, id: i, .. }, Node::Leaf { value: w, id: j, .. }) => (v, i) == (w, j),
-                (Node::Sub { children: c, .. }, Node::Sub { children: d, .. }) => c.len() == d.len() && c.iter().zip(d).all(|(c, d)| same(c, d)),
+                (Node::Leaf { id: i, .. }, Node::Leaf { id: j, .. }) => i == j,
+                (Node::Sub { children: c, .. }, Node::Sub { children: d, .. }) => c.len() == d.len() && c.iter().zip(d.iter()).all(|(c, d)| same(c, d)),
                 _ => false,
             }
     }
@@ -992,7 +1010,7 @@ mod tests {
             let t = preset(name).unwrap();
             for n in [1, 2, 19, 20, 361, 362, 1000, t.leaves.len()] {
                 let Some(leaves) = t.leaves.get(..n) else { continue };
-                let nodes = leaves.iter().enumerate().map(|(i, (s, v))| Node::Leaf { space: *s, value: *v, id: i as u32 }).collect();
+                let nodes = leaves.iter().enumerate().map(|(i, (s, _))| Node::Leaf { space: *s, id: i as u32 }).collect();
                 assert!(same(&build(leaves, 19), &as_vanilla(nodes, 19)), "{name}, {n} points");
             }
         }

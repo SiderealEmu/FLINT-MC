@@ -4,6 +4,7 @@
 //! shared shape the Java connection encodes from.
 
 use super::item::ItemStack;
+use crate::nbt::Tag;
 use crate::text::Text;
 use parking_lot::RwLock;
 use std::collections::{HashMap, HashSet};
@@ -46,6 +47,20 @@ pub struct Display {
     pub hidden: bool,
 }
 
+impl Display {
+    /// `Advancement.decorateName`: the title in square brackets in the frame's colour, with
+    /// the title (coloured) and description on hover.
+    fn decorated(&self) -> Text {
+        let mut tip = self.title.clone().into_compound();
+        if tip.get("color").is_none() {
+            tip.insert("color", Tag::String(self.frame.color().into()));
+        }
+        let tooltip = Text(Tag::Compound(tip)).append(Text::plain("\n")).append(self.description.clone());
+        let title = self.title.clone().hover(tooltip);
+        Text::tr("chat.square_brackets", vec![title]).color(self.frame.color())
+    }
+}
+
 #[derive(Default)]
 pub struct Rewards {
     pub experience: i32,
@@ -56,10 +71,11 @@ pub struct Rewards {
 }
 
 pub struct Advancement {
-    pub id: String,
+    pub id: Arc<str>,
     pub parent: Option<usize>,
     pub children: Vec<usize>,
-    pub display: Option<Display>,
+    /// (Boxed: nine of ten teach a recipe and are shown nowhere.)
+    pub display: Option<Box<Display>>,
     /// Criterion names, in the order the requirements first use them.
     pub criteria: Vec<String>,
     /// Lists of criteria (places in `criteria`): every list needs one of its own done.
@@ -69,14 +85,16 @@ pub struct Advancement {
     pub first: u32,
     pub rewards: Rewards,
     pub telemetry: bool,
-    /// The decorated name for chat (`Advancement.name`).
-    pub name: Text,
     /// Position in its tab, set by `TreeNodePosition`.
     pub x: f32,
     pub y: f32,
 }
 
 impl Advancement {
+    /// The decorated name for chat (`Advancement.name`).
+    pub fn name(&self) -> Text {
+        self.display.as_ref().map_or_else(|| Text::plain(&*self.id), |d| d.decorated())
+    }
     /// The place of criterion `name` in `criteria`.
     pub fn criterion(&self, name: &str) -> Option<usize> {
         self.criteria.iter().position(|c| c == name)
@@ -87,7 +105,7 @@ impl Advancement {
 #[derive(Default)]
 pub struct Tree {
     pub list: Vec<Advancement>,
-    pub by_id: HashMap<String, usize>,
+    pub by_id: HashMap<Arc<str>, usize>,
     /// How many criteria all advancements have together.
     pub criteria: usize,
 }
@@ -112,7 +130,7 @@ impl Tree {
             let mut rest = Vec::new();
             for (mut a, parent) in pending {
                 match &parent {
-                    Some(p) => match t.by_id.get(p) {
+                    Some(p) => match t.by_id.get(p.as_str()) {
                         Some(&pi) => {
                             a.parent = Some(pi);
                             let i = t.list.len();
@@ -130,7 +148,7 @@ impl Tree {
             }
             pending = rest;
             if pending.len() == before {
-                let ids: Vec<&str> = pending.iter().map(|p| p.0.id.as_str()).collect();
+                let ids: Vec<&str> = pending.iter().map(|p| &*p.0.id).collect();
                 log::error!("Couldn't load advancements: {ids:?}");
                 break;
             }
@@ -391,8 +409,8 @@ fn layout(t: &mut Tree, root: usize) {
 // ---------------------------------------------------------------- the loaded set
 
 /// The advancements loaded now, for argument parsing (`minecraft:advancement` ids).
-pub fn ids() -> &'static RwLock<Arc<HashSet<String>>> {
-    static IDS: OnceLock<RwLock<Arc<HashSet<String>>>> = OnceLock::new();
+pub fn ids() -> &'static RwLock<Arc<HashSet<Arc<str>>>> {
+    static IDS: OnceLock<RwLock<Arc<HashSet<Arc<str>>>>> = OnceLock::new();
     IDS.get_or_init(|| RwLock::new(Arc::new(HashSet::new())))
 }
 
@@ -414,13 +432,12 @@ mod tests {
             id: id.into(),
             parent: None,
             children: Vec::new(),
-            display: display.then(|| Display { icon: ItemStack::default(), title: Text::plain(id), description: Text::empty(), background: None, frame: Frame::Task, show_toast: true, announce: true, hidden: false }),
+            display: display.then(|| Box::new(Display { icon: ItemStack::default(), title: Text::plain(id), description: Text::empty(), background: None, frame: Frame::Task, show_toast: true, announce: true, hidden: false })),
             criteria: Vec::new(),
             requirements: Vec::new(),
             first: 0,
             rewards: Rewards::default(),
             telemetry: false,
-            name: Text::plain(id),
             x: 0.0,
             y: 0.0,
         }
@@ -455,13 +472,13 @@ mod tests {
         assert!(seen.iter().all(|s| !s.1));
         seen.clear();
         t.visibility(0, &|i| i == 0, &mut |i, v| seen.push((t.list[i].id.clone(), v)));
-        let vis: Vec<&str> = seen.iter().filter(|s| s.1).map(|s| s.0.as_str()).collect();
+        let vis: Vec<&str> = seen.iter().filter(|s| s.1).map(|s| &*s.0).collect();
         // Done root: itself and two levels below.
         assert_eq!(vis, vec!["b", "a", "root"]);
         t.list[1].display.as_mut().unwrap().hidden = true;
         seen.clear();
         t.visibility(0, &|i| i == 0, &mut |i, v| seen.push((t.list[i].id.clone(), v)));
-        let vis: Vec<&str> = seen.iter().filter(|s| s.1).map(|s| s.0.as_str()).collect();
+        let vis: Vec<&str> = seen.iter().filter(|s| s.1).map(|s| &*s.0).collect();
         assert_eq!(vis, vec!["root"]);
     }
 }
