@@ -366,7 +366,7 @@ impl Conn {
                 sub.tune.tuner.latency(Duration::from_millis(ms as u64));
             }
             sub.tune_turn();
-            sub.fake_chest_turn();
+            sub.screens_turn();
             sub.flush_batch();
             let gone = sub.link.closed() || sub.view.kicked;
             for seg in std::mem::take(&mut sub.split.out) {

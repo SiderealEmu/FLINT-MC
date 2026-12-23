@@ -1092,6 +1092,9 @@ impl Conn {
     pub(super) fn container_close(&mut self, r: &mut Reader) -> DResult<()> {
         let window = r.u8()?;
         let mut ty = r.u8()?;
+        if self.close_is_an_answer(window) {
+            return Ok(());
+        }
         if matches!(self.screen, Some((w, _)) if w == window) {
             // BDS answers the close of every screen but the player's own with container type
             // "none" (-9).
@@ -1313,6 +1316,9 @@ impl Conn {
             return;
         }
         self.bundle_screen_gone();
+        if self.screen_shown() {
+            self.closing = Some((window, Instant::now()));
+        }
         self.send(CONTAINER_CLOSE, |b| {
             b.u8(window);
             b.u8(container_type(kind));

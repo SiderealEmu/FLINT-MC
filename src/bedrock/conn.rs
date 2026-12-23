@@ -354,6 +354,9 @@ struct Conn {
     shopkeeper: bool,
     /// The chest this client was shown so that a plugin's item menu can open on it.
     fake_chest: Option<plugin_menu::FakeChest>,
+    /// The screen the server closed last, until the client has answered.
+    closing: Option<(u8, Instant)>,
+    sent_form: Option<plugin_menu::SentForm>,
     dead: bool,
     /// Item and experience-orb entities spawned on this client.
     entities: FxHashSet<i32>,
@@ -650,6 +653,8 @@ impl Conn {
             screen_block: [0; 3],
             shopkeeper: false,
             fake_chest: None,
+            closing: None,
+            sent_form: None,
             dead: false,
             entities: Default::default(),
             tnt: HashSet::new(),
@@ -704,7 +709,8 @@ impl Conn {
         let mut idle = tokio::time::interval(Duration::from_secs(5));
         idle.tick().await;
         loop {
-            let deadline = [self.link.next_deadline(), self.tune_deadline(), self.fake_chest_deadline()].into_iter().flatten().min();
+            let deadline = [self.link.next_deadline(), self.tune_deadline(), self.screens_deadline()];
+            let deadline = deadline.into_iter().chain(self.split.subs.iter().flatten().map(|s| s.screens_deadline())).flatten().min();
             let [sub1, sub2, sub3] = &mut self.split.subs;
             tokio::select! {
                 d = rx.recv() => {
@@ -787,7 +793,7 @@ impl Conn {
                 return Ok(());
             }
             self.tune_turn();
-            self.fake_chest_turn();
+            self.screens_turn();
             self.split_drain();
             self.flush_batch();
             self.flush_net().await?;
@@ -1358,6 +1364,10 @@ impl Conn {
             (Stage::Spawning | Stage::Playing, MODAL_FORM_RESPONSE) => {
                 let form = r.uvar().map_err(derr)?;
                 let data = if r.bool().map_err(derr)? { Some(r.str(65536).map_err(derr)?.to_string()) } else { None };
+                let busy = data.is_none() && r.bool().unwrap_or(false) && r.u8().unwrap_or(0) == 1;
+                if self.form_refused(form, busy) {
+                    return Ok(());
+                }
                 self.game.send(ToGame::FormAnswer { id: self.id, form, answer: crate::game::form::Raw::Bedrock(data) });
             }
             (Stage::Spawning | Stage::Playing, COMMAND_BLOCK_UPDATE) => {
@@ -3140,13 +3150,12 @@ impl Conn {
             }
             // A plugin's form: the game lays it out from JSON and answers with its number.
             Event::Form { id, form } => {
-                let json = form.bedrock();
-                self.send(MODAL_FORM_REQUEST, |b| {
-                    b.uvar(*id);
-                    b.str(&json);
-                });
+                self.form_open(*id, form.bedrock());
             }
-            Event::CloseForm => self.send(CLIENTBOUND_CLOSE_FORM, |_| {}),
+            Event::CloseForm => {
+                self.sent_form = None;
+                self.send(CLIENTBOUND_CLOSE_FORM, |_| {});
+            }
             Event::Toast { title, message, .. } => self.send(TOAST_REQUEST, |b| {
                 b.str(title);
                 b.str(message);
@@ -3156,10 +3165,7 @@ impl Conn {
                 // are shown one below the other in a window. Nobody waits for its answer
                 // (form 0 is no plugin's).
                 let json = serde_json::json!({ "type": "form", "title": title, "content": pages.join("\n\n"), "buttons": [{ "text": "OK" }] });
-                self.send(MODAL_FORM_REQUEST, |b| {
-                    b.uvar(0);
-                    b.str(&json.to_string());
-                });
+                self.form_open(0, json.to_string());
             }
             Event::Cmd(ev) => self.cmd_event(ev),
             Event::Fx(fx) => self.fx_event(fx),
