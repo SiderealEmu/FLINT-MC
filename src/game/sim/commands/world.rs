@@ -175,7 +175,7 @@ impl Sim {
         if !strict {
             self.update_neighbours_on_block_set(pos, old);
         }
-        self.ok(src, Text::tr("commands.setblock.success", vec![t(pos[0]), t(pos[1]), t(pos[2])]), true);
+        ok!(self, src, Text::tr("commands.setblock.success", vec![t(pos[0]), t(pos[1]), t(pos[2])]), true);
         Ok(1)
     }
 
@@ -250,7 +250,7 @@ impl Sim {
         if count == 0 {
             return Err(CmdError::key("commands.fill.failed"));
         }
-        self.ok(src, Text::tr("commands.fill.success", vec![t(count)]), true);
+        ok!(self, src, Text::tr("commands.fill.success", vec![t(count)]), true);
         Ok(count)
     }
 
@@ -330,7 +330,7 @@ impl Sim {
         if count == 0 {
             return Err(CmdError::key("commands.clone.failed"));
         }
-        self.ok(src, Text::tr("commands.clone.success", vec![t(count)]), true);
+        ok!(self, src, Text::tr("commands.clone.success", vec![t(count)]), true);
         Ok(count)
     }
 
@@ -407,7 +407,7 @@ impl Sim {
             self.broadcast(Event::Cmd(Arc::new(command_out::CmdEvent::WorldSpawn(to))));
             self.adjust_world_spawn();
         }
-        self.ok(src, Text::tr("commands.setworldspawn.success", vec![t(pos[0]), t(pos[1]), t(pos[2]), jf(yaw), jf(pitch), t(self.dim().key())]), true);
+        ok!(self, src, Text::tr("commands.setworldspawn.success", vec![t(pos[0]), t(pos[1]), t(pos[2]), jf(yaw), jf(pitch), t(self.dim().key())]), true);
         Ok(1)
     }
 }

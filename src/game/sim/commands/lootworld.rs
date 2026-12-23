@@ -61,7 +61,7 @@ impl loot::World for LootWorld<'_> {
         let of = match source {
             Value::String(of) => of.as_str(),
             // `StorageNbtProvider`
-            o if o["target"].is_null() => return Some(Tag::Compound(self.sim.borrow().cmd.storage.get(o["source"].as_str()?))),
+            o if o["target"].is_null() => return Some(self.sim.borrow().cmd.storage.get(o["source"].as_str()?).clone()),
             o => o["target"].as_str()?,
         };
         let data = match of {
@@ -202,6 +202,7 @@ pub(in crate::game) fn copy_data(target: Compound, from: &Tag, ops: &[Value]) ->
         let path = |k: &str| stored_path(&mut Reader::new(op[k].as_str().unwrap_or(""))).ok();
         let (Some(source), Some(target)) = (path("source"), path("target").filter(|p| !p.nodes.is_empty())) else { continue };
         let Ok(parts) = data::path_get_checked(&source, from) else { continue };
+        let parts: Vec<Tag> = parts.into_iter().map(std::borrow::Cow::into_owned).collect();
         let Some(last) = parts.last() else { continue };
         found = true;
         // (What a path cannot be put to is left out.)

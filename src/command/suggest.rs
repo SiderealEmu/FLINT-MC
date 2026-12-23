@@ -202,7 +202,7 @@ fn selectors(b: &mut Builder) {
 
 /// Completions of a selector or a name (`EntitySelectorParser.fillSuggestions`).
 pub fn selector<S: AsRef<str>>(b: &mut Builder, allowed: bool, names: &[S]) {
-    let mut r = Reader { s: b.input.to_vec(), pos: b.start, hint: Some(Hint::Nothing) };
+    let mut r = Reader { s: b.input.into(), pos: b.start, hint: Some(Hint::Nothing) };
     let _ = super::selector::parse(&mut r, allowed);
     let mut b2 = b.at(r.pos);
     match r.hint.unwrap_or_default() {
@@ -332,7 +332,7 @@ pub fn argument(b: &mut Builder, parser: &Parser) -> bool {
         Parser::TemplateRotation => b.words(args::ROTATIONS),
         Parser::SwingAnimation => b.words(args::SWINGS),
         Parser::Time(_) => {
-            let mut r = Reader { s: b.input.to_vec(), pos: b.start, hint: None };
+            let mut r = Reader { s: b.input.into(), pos: b.start, hint: None };
             if r.read_float().is_ok() {
                 let mut units = b.at(r.pos);
                 units.words(["d", "s", "t", ""]);

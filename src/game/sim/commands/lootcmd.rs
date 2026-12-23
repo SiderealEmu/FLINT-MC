@@ -117,13 +117,16 @@ impl Sim {
                 }
             }
         }
+        if src.silent {
+            return Ok(used.count);
+        }
         let msg = match (&used.first, used.count, &table) {
             (Some(s), 1, Some(tb)) => Text::tr("commands.drop.success.single_with_table", vec![t(s.count), self.item_display(s), t(tb)]),
             (Some(s), 1, None) => Text::tr("commands.drop.success.single", vec![t(s.count), self.item_display(s)]),
             (_, n, Some(tb)) => Text::tr("commands.drop.success.multiple_with_table", vec![t(n), t(tb)]),
             (_, n, None) => Text::tr("commands.drop.success.multiple", vec![t(n)]),
         };
-        self.ok(src, msg, false);
+        ok!(self, src, msg, false);
         Ok(used.count)
     }
 

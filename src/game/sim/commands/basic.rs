@@ -19,7 +19,7 @@ impl Sim {
             None => {
                 let lines = smart_usage(tree, ROOT, src.level);
                 for l in &lines {
-                    self.ok(src, Text::plain(format!("/{l}")), false);
+                    ok!(self, src, Text::plain(format!("/{l}")), false);
                 }
                 Ok(lines.len() as i32)
             }
@@ -28,7 +28,7 @@ impl Sim {
                 let Some(&last) = nodes.last() else { return Err(CmdError::key("commands.help.failed")) };
                 let lines = smart_usage(tree, last, src.level);
                 for l in &lines {
-                    self.ok(src, Text::plain(format!("/{cmd} {l}")), false);
+                    ok!(self, src, Text::plain(format!("/{cmd} {l}")), false);
                 }
                 Ok(lines.len() as i32)
             }
@@ -50,7 +50,7 @@ impl Sim {
             })
             .collect();
         let n = names.len();
-        self.ok(src, Text::tr("commands.list.players", vec![t(n), t(self.s.max_players), Text::list(names)]), false);
+        ok!(self, src, Text::tr("commands.list.players", vec![t(n), t(self.s.max_players), Text::list(names)]), false);
         Ok(n as i32)
     }
 
@@ -171,7 +171,7 @@ impl Sim {
                 }
                 ids.first().map(|&id| self.in_ent_level(id, |s| s.score_name(id)))
             } else {
-                Some(name.to_string())
+                Some(Holder::of(name))
             };
             body = Some(holder.map_or(Text::empty(), |h| self.cmd.scores.shown(&h, obj)));
             c.remove("score");
@@ -225,28 +225,28 @@ impl Sim {
     /// and joined by the separator.
     fn nbt_contents(&mut self, c: &crate::nbt::Compound, path: &str, src: &Source, target: Option<i32>, depth: u32) -> CResult<Text> {
         let on = |k: &str| c.get(k).and_then(Tag::as_i64).is_some_and(|v| v != 0);
-        let mut roots: Vec<crate::nbt::Compound> = Vec::new();
+        let mut roots: Vec<Tag> = Vec::new();
         let source = c.str("source").or_else(|| ["entity", "block", "storage"].into_iter().find(|k| c.get(k).is_some())).unwrap_or("");
         match (source, c.str(source)) {
             ("entity", Some(sel)) => {
                 let s = crate::command::selector::parse(&mut crate::command::reader::Reader::new(sel), true)?;
                 // Each entity is read in its own dimension.
                 for id in self.select(&s, src)? {
-                    roots.extend(self.in_ent_level(id, |s| s.ent_compare_nbt(id)));
+                    roots.extend(self.in_ent_level(id, |s| s.ent_compare_nbt(id)).map(Tag::Compound));
                 }
             }
             ("block", Some(at)) => {
                 let p = self.resolve_pos(&crate::command::args::coords(&mut crate::command::reader::Reader::new(at), false, true)?, src);
                 let b = [p[0].floor() as i32, p[1].floor() as i32, p[2].floor() as i32];
                 if self.chunk_there(ChunkPos::of_block(b[0], b[2])) {
-                    roots.extend(self.block_entity_view(b));
+                    roots.extend(self.block_entity_view(b).map(Tag::Compound));
                 }
             }
-            ("storage", Some(id)) => roots.push(self.cmd.storage.get(id)),
+            ("storage", Some(id)) => roots.push(self.cmd.storage.get(id).clone()),
             _ => {}
         }
         let Ok(path) = crate::command::args::stored_path(&mut crate::command::reader::Reader::new(path)) else { return Ok(Text::empty()) };
-        let found = roots.into_iter().flat_map(|r| super::data::path_get(&path, &Tag::Compound(r)));
+        let found = roots.iter().flat_map(|r| super::data::path_get(&path, r)).map(std::borrow::Cow::into_owned);
         let sep = match c.get("separator") {
             Some(s) => self.resolve_text(&Text(s.clone()), src, target, depth + 1)?,
             None => Text::plain(", "),
@@ -332,7 +332,7 @@ impl Sim {
         let mut all = vec![first];
         all.extend(args);
         let key = format!("{key}.{}", if ids.len() == 1 { "single" } else { "multiple" });
-        self.ok(src, Text::tr(&key, all), broadcast);
+        ok!(self, src, Text::tr(&key, all), broadcast);
     }
 
     pub(super) fn cmd_playsound(&mut self, a: &Args, src: &Source) -> CResult<i32> {
@@ -368,7 +368,7 @@ impl Sim {
         }
         let who = if played.len() == 1 { self.display_name(played[0]) } else { t(played.len()) };
         let key = if played.len() == 1 { "commands.playsound.success.single" } else { "commands.playsound.success.multiple" };
-        self.ok(src, Text::tr(key, vec![t(&sound), who]), true);
+        ok!(self, src, Text::tr(key, vec![t(&sound), who]), true);
         Ok(played.len() as i32)
     }
 
@@ -388,7 +388,7 @@ impl Sim {
             (None, Some(s)) => Text::tr("commands.stopsound.success.sourceless.sound", vec![t(s)]),
             (None, None) => Text::key("commands.stopsound.success.sourceless.any"),
         };
-        self.ok(src, msg, true);
+        ok!(self, src, msg, true);
         Ok(targets.len() as i32)
     }
 
@@ -396,7 +396,7 @@ impl Sim {
         // (Worlds plugins make can have one of their own.)
         let seed = if self.dim().is_spare() { self.world.seed() } else { self.cmd.seed };
         let text = Text::tr("chat.square_brackets", vec![Text::plain(seed.to_string()).color("green").copy_on_click(&seed.to_string()).hover(Text::key("chat.copy.click")).insertion(&seed.to_string())]);
-        self.ok(src, Text::tr("commands.seed.success", vec![text]), false);
+        ok!(self, src, Text::tr("commands.seed.success", vec![text]), false);
         Ok(seed as i32)
     }
 
@@ -420,13 +420,13 @@ impl Sim {
     }
 
     pub(super) fn cmd_stop(&mut self, src: &Source) -> CResult<i32> {
-        self.ok(src, Text::key("commands.stop.stopping"), true);
+        ok!(self, src, Text::key("commands.stop.stopping"), true);
         self.cmd.control.stop.notify_one();
         Ok(1)
     }
 
     pub(super) fn cmd_save_all(&mut self, _a: &Args, src: &Source) -> CResult<i32> {
-        self.ok(src, Text::key("commands.save.saving"), false);
+        ok!(self, src, Text::key("commands.save.saving"), false);
         self.save_all_blocking();
         self.cmd.save();
         // `saveAllChunks` tells management connections.
@@ -437,7 +437,7 @@ impl Sim {
         if crate::world::disk::low(&self.world.dir) {
             self.warn_of_low_disk();
         }
-        self.ok(src, Text::key("commands.save.success"), true);
+        ok!(self, src, Text::key("commands.save.success"), true);
         Ok(1)
     }
 
@@ -449,13 +449,13 @@ impl Sim {
                 return Err(CmdError::key("commands.save.alreadyOn"));
             }
             self.cmd.control.no_autosave.store(false, Relaxed);
-            self.ok(src, Text::key("commands.save.enabled"), true);
+            ok!(self, src, Text::key("commands.save.enabled"), true);
         } else {
             if was_off {
                 return Err(CmdError::key("commands.save.alreadyOff"));
             }
             self.cmd.control.no_autosave.store(true, Relaxed);
-            self.ok(src, Text::key("commands.save.disabled"), true);
+            ok!(self, src, Text::key("commands.save.disabled"), true);
         }
         Ok(1)
     }
@@ -464,9 +464,9 @@ impl Sim {
         let m = a.int("minutes").unwrap_or(0);
         self.cmd.admin.settings.player_idle_timeout = m;
         if m > 0 {
-            self.ok(src, Text::tr("commands.setidletimeout.success", vec![t(m)]), true);
+            ok!(self, src, Text::tr("commands.setidletimeout.success", vec![t(m)]), true);
         } else {
-            self.ok(src, Text::key("commands.setidletimeout.success.disabled"), true);
+            ok!(self, src, Text::key("commands.setidletimeout.success.disabled"), true);
         }
         Ok(m)
     }
@@ -494,7 +494,7 @@ impl Sim {
                     let name = self.source_name(src);
                     self.broadcast_message(Text::tr("commands.random.roll", vec![name, t(v), t(lo), t(hi)]));
                 } else {
-                    self.ok(src, Text::tr("commands.random.sample.success", vec![t(v)]), false);
+                    ok!(self, src, Text::tr("commands.random.sample.success", vec![t(v)]), false);
                 }
                 Ok(v as i32)
             }
@@ -503,11 +503,11 @@ impl Sim {
                 let how = a.int("seed").map(|salt| crate::game::sequences::How { salt, world_seed: on("includeWorldSeed"), sequence_id: on("includeSequenceId") });
                 if let Some(id) = a.str("sequence").map(str::to_string) {
                     self.sequences.reset(&id, how);
-                    self.ok(src, Text::tr("commands.random.reset.success", vec![t(id)]), false);
+                    ok!(self, src, Text::tr("commands.random.reset.success", vec![t(id)]), false);
                     return Ok(1);
                 }
                 let n = self.sequences.clear(how) as i32;
-                self.ok(src, Text::tr("commands.random.reset.all.success", vec![t(n)]), false);
+                ok!(self, src, Text::tr("commands.random.reset.all.success", vec![t(n)]), false);
                 Ok(n)
             }
             _ => Err(CmdError::key("command.unknown.argument")),

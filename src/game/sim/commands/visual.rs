@@ -31,7 +31,7 @@ impl Sim {
         if n == 0 {
             return Err(CmdError::key("commands.particle.failed"));
         }
-        self.ok(src, Text::tr("commands.particle.success", vec![t(id)]), true);
+        ok!(self, src, Text::tr("commands.particle.success", vec![t(id)]), true);
         Ok(n)
     }
 }
@@ -113,9 +113,9 @@ impl Sim {
             let list = self.post_effects(id);
             let name = self.display_name(id);
             if list.is_empty() {
-                self.ok(src, Text::tr("commands.posteffect.list.empty", vec![name]), false);
+                ok!(self, src, Text::tr("commands.posteffect.list.empty", vec![name]), false);
             } else {
-                self.ok(src, Text::tr("commands.posteffect.list.success", vec![name, t(list.len().to_string()), t(list.join(", "))]), false);
+                ok!(self, src, Text::tr("commands.posteffect.list.success", vec![name, t(list.len().to_string()), t(list.join(", "))]), false);
             }
             return Ok(list.len() as i32);
         }
@@ -153,7 +153,7 @@ impl Sim {
             &tr,
             true,
             true,
-            Some(CmdError::key(fail)),
+            Some(fail),
             |name, _| if with_effect { Text::tr(single, vec![e.clone(), name]) } else { Text::tr(single, vec![name]) },
             |n, _| if with_effect { Text::tr(multiple, vec![e2.clone(), t(n.to_string())]) } else { Text::tr(multiple, vec![t(n.to_string())]) },
         )

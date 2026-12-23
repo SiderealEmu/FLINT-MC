@@ -157,7 +157,7 @@ impl Sim {
     /// visibility allows: everyone (logged), only the team, or everyone but the team.
     pub(in crate::game::sim) fn announce_death(&mut self, id: i32, message: &Text) {
         let name = self.score_name(id);
-        let team = self.cmd.scores.team_of(&name).map(|t| (t.death_messages.clone(), t.members.clone()));
+        let team = name.with(|n| self.cmd.scores.team_of(n)).map(|t| (t.death_messages.clone(), t.members.clone()));
         let Some((visibility, members)) = team.filter(|(v, _)| v != "always") else {
             self.broadcast_message(message.clone());
             return;

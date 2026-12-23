@@ -7,6 +7,7 @@
 //! The lists of entities (`moblist.rs`) own it. Nobody has to tell it of a move: an entity lent
 //! out to be changed is looked at again when it is back.
 
+use super::tagged::Tags;
 use crate::data::reloaded::Reloaded;
 use crate::game::mob::types_gen::{self, base, id};
 use crate::game::mob::{Mob, projectile, types};
@@ -66,6 +67,9 @@ pub trait Lives {
     /// Nobody runs into it, stands on it, shoves or hits it: arrows, markers and the like.
     fn aside(&self) -> bool;
     fn gone(&self) -> bool;
+    /// Its scoreboard tags (`tagged.rs`).
+    fn tags(&self) -> &Tags;
+    fn tags_mut(&mut self) -> Option<&mut Tags>;
 }
 
 /// `Lives::aside` for a type of mob.
@@ -107,6 +111,12 @@ impl Lives for Box<Mob> {
     fn gone(&self) -> bool {
         self.removed
     }
+    fn tags(&self) -> &Tags {
+        &self.tags
+    }
+    fn tags_mut(&mut self) -> Option<&mut Tags> {
+        Some(&mut self.tags)
+    }
 }
 
 impl Lives for super::Entity {
@@ -133,6 +143,12 @@ impl Lives for super::Entity {
     }
     fn gone(&self) -> bool {
         false
+    }
+    fn tags(&self) -> &Tags {
+        self.more.as_ref().map_or(Tags::NONE, |m| &m.tags)
+    }
+    fn tags_mut(&mut self) -> Option<&mut Tags> {
+        self.more.as_mut().map(|m| &mut m.tags)
     }
 }
 
@@ -317,18 +333,30 @@ impl Sections {
         }
     }
 
-    /// One comes into the list, new or back.
-    pub fn come<T: Lives>(&mut self, id: i32, e: &mut T) {
+    /// One comes into the list, new (true) or back.
+    pub fn come<T: Lives>(&mut self, id: i32, e: &mut T) -> bool {
         if let Some(i) = self.out.iter().rposition(|o| o.0 == id) {
             let o = self.out.swap_remove(i);
             if e.listed().id == id && e.listed().since == o.1.since && e.uuid() == o.2 && e.kind() == o.3 {
-                return self.had_turn(e);
+                self.had_turn(e);
+                return false;
             }
             // Something else under the same id.
             self.forget(o);
         }
         self.enter(id, section_of(e.at()), self.moment(), e);
         self.note(id, e.uuid(), e.kind());
+        true
+    }
+
+    /// Whether one that is not in the list may be out for its turn only.
+    pub fn is_out(&self, id: i32) -> bool {
+        self.out.iter().any(|o| o.0 == id)
+    }
+
+    /// In how many sections a search has to look at most.
+    pub fn effort(&self, reach: &Reach) -> usize {
+        reach.sections().min(self.cubes.len())
     }
 
     /// By its UUID and its type.

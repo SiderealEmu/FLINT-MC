@@ -26,12 +26,12 @@ impl Sim {
         match (rest.first().copied(), rest.get(1).copied()) {
             (Some("query"), Some("gametime")) => {
                 let g = self.game_time() as i64;
-                self.ok(src, Text::tr("commands.time.query.gametime", vec![t(g)]), false);
+                ok!(self, src, Text::tr("commands.time.query.gametime", vec![t(g)]), false);
                 Ok(wrap_time(g))
             }
             (Some("query"), Some("time")) => {
                 let total = self.clock_ticks(clock);
-                self.ok(src, Text::tr("commands.time.query.absolute", vec![t(name), t(total)]), false);
+                ok!(self, src, Text::tr("commands.time.query.absolute", vec![t(name), t(total)]), false);
                 Ok(wrap_time(total))
             }
             (Some("query"), _) => {
@@ -46,11 +46,11 @@ impl Sim {
                 let total = self.clock_ticks(clock);
                 if rest.last() == Some(&"repetition") {
                     let n = period.map_or(0, |p| total / p);
-                    self.ok(src, Text::tr("commands.time.query.timeline.repetitions", vec![t(tl), t(n)]), false);
+                    ok!(self, src, Text::tr("commands.time.query.timeline.repetitions", vec![t(tl), t(n)]), false);
                     Ok(wrap_time(n))
                 } else {
                     let n = period.map_or(total, |p| total % p);
-                    self.ok(src, Text::tr("commands.time.query.timeline", vec![t(tl), t(n)]), false);
+                    ok!(self, src, Text::tr("commands.time.query.timeline", vec![t(tl), t(n)]), false);
                     Ok(wrap_time(n))
                 }
             }
@@ -60,7 +60,7 @@ impl Sim {
                     return Err(CmdError::tr("commands.time.set.already_at_time", vec![t(name), t(v)]));
                 }
                 self.set_clock(clock, v);
-                self.ok(src, Text::tr("commands.time.set.absolute", vec![t(name), t(v)]), true);
+                ok!(self, src, Text::tr("commands.time.set.absolute", vec![t(name), t(v)]), true);
                 Ok(v as i32)
             }
             (Some("set"), _) => {
@@ -70,14 +70,14 @@ impl Sim {
                     MoveResult::NoMarker => Err(CmdError::tr("commands.time.no_time_marker_found", vec![t(&marker), t(name)])),
                     MoveResult::NotMoved => Err(CmdError::tr("commands.time.set.already_at_time_marker", vec![t(name), t(&marker)])),
                     MoveResult::Moved => {
-                        self.ok(src, Text::tr("commands.time.set.time_marker", vec![t(name), t(&marker)]), true);
+                        ok!(self, src, Text::tr("commands.time.set.time_marker", vec![t(name), t(&marker)]), true);
                         Ok(wrap_time(self.clock_ticks(clock)))
                     }
                 }
             }
             (Some("add"), _) => {
                 let total = self.add_clock(clock, a.int("time").unwrap_or(0));
-                self.ok(src, Text::tr("commands.time.set.absolute", vec![t(name), t(total)]), true);
+                ok!(self, src, Text::tr("commands.time.set.absolute", vec![t(name), t(total)]), true);
                 Ok(wrap_time(total))
             }
             (Some(op @ ("pause" | "resume")), _) => {
@@ -87,7 +87,7 @@ impl Sim {
                     return Err(CmdError::tr(key, vec![t(name)]));
                 }
                 self.set_clock_paused(clock, paused);
-                self.ok(src, Text::tr(if paused { "commands.time.pause" } else { "commands.time.resume" }, vec![t(name)]), true);
+                ok!(self, src, Text::tr(if paused { "commands.time.pause" } else { "commands.time.resume" }, vec![t(name)]), true);
                 Ok(1)
             }
             (Some("rate"), _) => {
@@ -96,7 +96,7 @@ impl Sim {
                     return Err(CmdError::tr("commands.time.rate.already_same", vec![t(name), jf(rate)]));
                 }
                 self.set_clock_rate(clock, rate);
-                self.ok(src, Text::tr("commands.time.rate", vec![t(name), jf(rate)]), true);
+                ok!(self, src, Text::tr("commands.time.rate", vec![t(name), jf(rate)]), true);
                 Ok(1)
             }
             _ => Err(CmdError::key("command.unknown.command")),
@@ -120,15 +120,15 @@ impl Sim {
         match p.get(1).copied() {
             Some("clear") => {
                 self.set_weather(pick(wt::RAIN_DELAY), 0, false, false);
-                self.ok(src, Text::key("commands.weather.set.clear"), true);
+                ok!(self, src, Text::key("commands.weather.set.clear"), true);
             }
             Some("rain") => {
                 self.set_weather(0, pick(wt::RAIN_DURATION), true, false);
-                self.ok(src, Text::key("commands.weather.set.rain"), true);
+                ok!(self, src, Text::key("commands.weather.set.rain"), true);
             }
             _ => {
                 self.set_weather(0, pick(wt::THUNDER_DURATION), true, true);
-                self.ok(src, Text::key("commands.weather.set.thunder"), true);
+                ok!(self, src, Text::key("commands.weather.set.thunder"), true);
             }
         }
         // Vanilla returns the duration typed, -1 when it picked one itself.

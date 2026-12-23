@@ -4,7 +4,9 @@
 
 use super::features::{Features, Flag};
 use crate::nbt::{Compound, Tag};
+use rustc_hash::FxHashMap;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 /// Every vanilla 26.4.1 game rule and its default (bool rules hold 0 or 1), in registry order.
 pub const RULES: &[(&str, bool, i32)] = &[
@@ -102,8 +104,9 @@ pub fn enabled(name: &str, f: Features) -> bool {
 
 /// A rule's position in [`RULES`], by name with or without the `minecraft:` prefix.
 pub fn find(name: &str) -> Option<usize> {
-    let name = name.strip_prefix("minecraft:").unwrap_or(name);
-    RULES.iter().position(|r| r.0 == name)
+    static PLACES: OnceLock<FxHashMap<&str, usize>> = OnceLock::new();
+    let places = PLACES.get_or_init(|| RULES.iter().enumerate().map(|(i, r)| (r.0, i)).collect());
+    places.get(name.strip_prefix("minecraft:").unwrap_or(name)).copied()
 }
 
 impl Rules {
