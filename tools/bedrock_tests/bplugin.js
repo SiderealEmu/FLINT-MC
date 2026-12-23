@@ -2824,6 +2824,23 @@ async function scout(c, run, eye) {
   let r = (await run('/find biome minecraft:plains', 700)).map(t => t.replace(/§./g, ''))
   const all = [...r, ...texts()]
   check('a plugin finds the nearest biome for a Bedrock player', all.some(t => t.includes(`minecraft:plains is 0 blocks to the east, at ${fx} ${fz}`)), short(all))
+
+  // Marks on the locator bar (API 0.88): a flag where the search leads, and one that goes along with
+  // somebody. (They have ids of Flint's, F1173A2C-0000-4000 and on, which the library reads back to front.)
+  const bar = () => (c.got.locator_bar || []).flatMap(p => p.waypoints).filter(w => w.group_handle.startsWith('00400000-2c3a-17f1'))
+    .map(w => ({ action: w.action, at: w.waypoint.world_position && w.waypoint.world_position.position, texture: w.waypoint.texture_path, size: w.waypoint.icon_size, color: w.waypoint.color, id: w.group_handle }))
+  c.got.locator_bar = []
+  const village = [...await run('/find structure #minecraft:village', 6000, ' blocks to the ')].map(t => t.match(/at (-?\d+) (-?\d+)/)).find(m => m)
+  await sleep(300)
+  let marks = bar()
+  const flag = marks.find(m => m.action === 'add') || {}
+  check('a flag leads a Bedrock player to a village', village && flag.at && flag.at.x === +village[1] + 0.5 && flag.at.z === +village[2] + 0.5 && flag.texture === 'textures/flint/marks/scout/flag' &&
+    flag.size && flag.size.x === 1 && (flag.color >>> 0) === 0xffff5555, short(marks) + ' ' + short(village))
+  c.got.locator_bar = []
+  r = await run('/find off', 400)
+  marks = bar()
+  check('until they do not want it any more', marks.length === 1 && marks[0].action === 'remove' && marks[0].id === flag.id, short(marks) + short(r))
+
   r = (await run('/record', 700)).join(' ')
   check('and tells what they have done', /\d+ blocks mined, \d+ mobs killed, \d+ blocks walked/.test(r) && /\d+ of 1\d\d advancements/.test(r), r)
   r = (await run('/camp', 700)).join(' ')
@@ -3683,6 +3700,35 @@ function chunkBlocks(p) {
   }
 }
 
+// The hub plugin (API 0.88): players are sent to other servers (which this client does not go to).
+async function hub(c, run, cmds) {
+  const mine = require('path').join(require('path').dirname(consoleFile), 'plugins', 'hub')
+  fs.mkdirSync(mine, { recursive: true })
+  fs.writeFileSync(mine + '/config.toml', 'creative = "play.example.org:25570, bedrock.example.org:19140"\nsurvival = "survival.example.org"\n')
+  const there = () => cmds().some(d => d.name === 'server')
+  await run('/plugins off hub', 1000)
+  for (let i = 0; i < 100 && there(); i++) await sleep(100)
+  await run('/plugins on hub', 1000)
+  for (let i = 0; i < 100 && !there(); i++) await sleep(100)
+  await sleep(500)
+  c.got.transfer = []
+  let r = await run('/server creative')
+  const one = c.got.transfer.map(p => [p.server_address, p.port, p.reload_world])
+  check('a plugin sends a Bedrock player to the address for them', short(one) === short([['bedrock.example.org', 19140, false]]), short(one) + short(r))
+  c.got.transfer = []; c.got.modal_form_request = []
+  r = await run('/server')
+  const form = c.got.modal_form_request[0]
+  const buttons = form ? JSON.parse(form.data).buttons.map(b => b.text) : []
+  if (form) c.queue('modal_form_response', { form_id: form.form_id, has_response_data: true, data: '1', has_cancel_reason: false })
+  await sleep(500)
+  const two = c.got.transfer.map(p => [p.server_address, p.port])
+  check('or from a menu, at the port Bedrock has by itself', short(buttons) === '["creative","survival"]' && short(two) === '[["survival.example.org",19132]]', short(buttons) + short(two) + short(r))
+  c.got.transfer = []
+  await run('/transfer localhost')
+  const three = c.got.transfer.map(p => [p.server_address, p.port])
+  check('/transfer sends them too', short(three) === '[["localhost",19132]]', short(three))
+}
+
 // The votes plugin: a vote (a pretended one here, /votes test) rewards a Bedrock player too.
 async function votes(c, run) {
   await run('/gamemode creative'); await run('/clear'); c.got.text = []
@@ -3985,6 +4031,7 @@ async function main() {
   if (has('realms')) await realms(c, run)
   if (has('mason')) await mason(c, run, BigInt(start.runtime_entity_id))
   if (has('warps')) await warps(c, run, cmds)
+  if (has('hub')) await hub(c, run, cmds)
   if (has('votes')) await votes(c, run)
   if (has('wagon')) await wagon(c, run)
   if (has('bakery')) await care(c, run, cmds)

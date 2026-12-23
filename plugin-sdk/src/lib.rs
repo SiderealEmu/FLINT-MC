@@ -70,11 +70,11 @@ pub use bindings::flint::plugin::types::{
     Blow, Border, BorderMove, Click, CreativeTab, CustomEnchantment, DamageOutcome, DataHolder, Drops, DropsOutcome, EnchantOffer, EnchantOutcome,
     EnchantmentAttribute, EnchantmentFound, ExperienceOutcome, FishOutcome, FishWaitOutcome, FlatLayer, FluidMeeting, FluidSpec, FoundPlace, HealCause,
     HealOutcome, HeldPose, HeldSpec, HeldStage, InHand, ItemInfo, ItemTraits, ItemUse, KnownPlayer, KnownTrade, LanguageTexts, LayeredOre, Leftover,
-    LightLevel, LookSetting, LootCondition, LootLine, MachineOutcome, Made, MadeChunk, MadeOutcome, MenuKeeping, MessagePart, NameTag, Named, NewWorld, Npc,
-    NpcPose, NpcSkin, Objective, Onlookers, OpenSlot, OreBed, OwnLand, PackEdition, PackFile, PlaceKind, PlainMove, PlayerAnimations, PlayerDrops,
-    PlayerDropsOutcome, Product, Rarity, RecipeInfo, RecipePlace, Reply, SaplingSpec, ScorePlace, ScreenSlot, ServerList, Shot, ShownBlock, SkinParts,
-    SlotChange, SlotUse, SocketEnd, SocketEvent, SocketMessage, StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, TcpCaller, TcpEvent,
-    Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree, WantedChunk, WorldGround,
+    LightLevel, LookSetting, LootCondition, LootLine, MachineOutcome, Made, MadeChunk, MadeOutcome, Mark, MarkPlace, MenuKeeping, MessagePart, NameTag, Named,
+    NewWorld, Npc, NpcPose, NpcSkin, Objective, Onlookers, OpenSlot, OreBed, OwnLand, PackEdition, PackFile, PlaceKind, PlainMove, PlayerAnimations,
+    PlayerDrops, PlayerDropsOutcome, Product, Rarity, RecipeInfo, RecipePlace, Reply, SaplingSpec, ScorePlace, ScreenSlot, ServerList, Shot, ShownBlock,
+    SkinParts, SlotChange, SlotUse, SocketEnd, SocketEvent, SocketMessage, StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, TcpCaller,
+    TcpEvent, Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree, WantedChunk, WorldGround,
 };
 
 mod area;
@@ -180,10 +180,11 @@ pub mod prelude {
     pub use crate::{
         AmountOutcome, AreaPlacing, ArmMotionKind, AttributeChange, BlockArea, BlockClick, Blow, Border, Click, CustomEnchantment, DamageOutcome, DataHolder,
         Drops, DropsOutcome, EnchantOffer, EnchantOutcome, EnchantmentFound, ExperienceOutcome, FishOutcome, FishWaitOutcome, FoundPlace, HealCause,
-        HealOutcome, HeldPose, HeldSpec, ItemTraits, ItemUse, KnownTrade, Leftover, LootCondition, LootLine, MachineOutcome, Made, MadeOutcome, MenuItem,
-        MessagePart, NameTag, Named, NewWorld, Npc, NpcPose, NpcSkin, Objective, Onlookers, OreBed, PlainMove, PlayerDrops, PlayerDropsOutcome, PressedBy,
-        Product, Rarity, RecipeInfo, RecipePlace, Reply, ScorePlace, ScreenSlot, ServerList, Shot, SkinParts, SlotChange, StructureClick, StructureClicks,
-        StructureHit, StructurePos, TagKind, Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree,
+        HealOutcome, HeldPose, HeldSpec, ItemTraits, ItemUse, KnownTrade, Leftover, LootCondition, LootLine, MachineOutcome, Made, MadeOutcome, Mark,
+        MarkPlace, MenuItem, MessagePart, NameTag, Named, NewWorld, Npc, NpcPose, NpcSkin, Objective, Onlookers, OreBed, PlainMove, PlayerDrops,
+        PlayerDropsOutcome, PressedBy, Product, Rarity, RecipeInfo, RecipePlace, Reply, ScorePlace, ScreenSlot, ServerList, Shot, SkinParts, SlotChange,
+        StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn,
+        TextColour, TradeOffer, Tree,
     };
     pub use crate::{
         Announcement, ArmourLook, ArmourPiece, ArmourSpec, AwayPlayer, BarColor, BarStyle, BlockBoxesKind, BlockCause, BlockDrops, BlockHolds, BlockInfo,
@@ -1237,6 +1238,27 @@ impl Book {
     }
 }
 
+impl Mark {
+    /// A mark that points to a block.
+    pub fn at(pos: BlockPos) -> Mark {
+        Mark { at: MarkPlace::Block(pos), color: None, icon: None }
+    }
+    /// A mark that points to an entity or a player, by id, wherever they go.
+    pub fn on(entity: i32) -> Mark {
+        Mark { at: MarkPlace::Entity(entity), color: None, icon: None }
+    }
+    /// Its colour, 0xRRGGBB.
+    pub fn color(mut self, rgb: u32) -> Mark {
+        self.color = Some(rgb);
+        self
+    }
+    /// A picture of a plugin's own (`gems:coin`, a [`CustomIcon`]) in place of the game's dot.
+    pub fn icon(mut self, id: &str) -> Mark {
+        self.icon = Some(id.to_string());
+        self
+    }
+}
+
 impl BossBar {
     /// A purple bar, `progress` full (0 to 1).
     pub fn new(title: &str, progress: f32) -> BossBar {
@@ -1324,6 +1346,14 @@ impl Player {
     }
     pub fn remove_boss_bar(&self, id: &str) {
         server::remove_boss_bar(self.id, id)
+    }
+    /// Put a mark on their locator bar, which points the way to a place or somebody, or change
+    /// the one of this `name` (the plugin's own name for it).
+    pub fn set_mark(&self, name: &str, mark: &Mark) -> Result<(), String> {
+        server::set_mark(self.id, name, mark)
+    }
+    pub fn remove_mark(&self, name: &str) {
+        server::remove_mark(self.id, name)
     }
     /// Show a title and up to 15 lines at the right edge of the screen.
     pub fn set_sidebar(&self, title: &str, lines: &[&str]) {
@@ -1491,6 +1521,11 @@ impl Player {
     }
     pub fn kick(&self, reason: &str) {
         server::kick(self.id, reason)
+    }
+    /// Send them to another server: their game leaves this one and joins that one. (A Java server
+    /// has to accept transfers.) False when they are not here any more.
+    pub fn transfer(&self, host: &str, port: u16) -> bool {
+        server::transfer(self.id, host, port)
     }
     pub fn give(&self, item: &str, count: u8) -> Result<(), String> {
         server::give_item(self.id, &ItemStack::new(item, count))

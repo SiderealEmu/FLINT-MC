@@ -1228,6 +1228,10 @@ what it sends.
   misses a plugin's command waits and is read again once the plugins have added theirs. Functions and
   command blocks were written for the game's own commands, so there these go before a plugin's of the
   same name. `/plugins` and `/perm` have forms of the same kind, all but the list for level 4 only.
+  Marks a plugin puts on a player's locator bar (`game/sim/plugin_marks.rs`) are waypoints like
+  those of players, with ids of their own and always an exact block: the client works out the
+  direction. A mark's icon is a waypoint style in the Java pack and a texture named to the client on
+  Bedrock (`plugin/marks.rs`).
   A mob of a plugin's own is one of the game's mobs with the plugin's id beside it
   (`game/mob/own.rs`). One with a shape of its own (`plugin/shapes.rs` reads what Blockbench
   exports) is an entity type of its own to Bedrock clients, which the pack Flint builds draws
