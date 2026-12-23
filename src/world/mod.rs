@@ -12,6 +12,7 @@ pub mod copy;
 pub mod dim;
 pub mod dimgen;
 pub mod dimtype;
+mod due;
 pub mod disk;
 pub mod encode;
 pub mod light;
@@ -39,7 +40,6 @@ use crate::data::generated as ids;
 use crate::nbt::{self, Compound, Tag};
 use chunk::Chunk;
 use encode::{BedrockChunk, JavaChunk};
-use light::LightView;
 use parking_lot::{Condvar, Mutex, MutexGuard, RwLock};
 use region::RegionStore;
 use std::cell::RefCell;
@@ -372,6 +372,8 @@ pub struct World {
     structures: bool,
     /// Which chunks changed when, once a plugin asked (`changed_chunks`).
     changes: Changes,
+    /// Changed blocks that have not been lit yet.
+    due: due::Due,
     _lock: Option<std::fs::File>,
 }
 
@@ -933,6 +935,7 @@ impl World {
             gen_threads: threads,
             structures,
             changes: Changes::default(),
+            due: Default::default(),
             _lock: Some(lock),
         };
         world.load_map_references();
@@ -1030,6 +1033,7 @@ impl World {
             structures,
             // A plugin that keeps up with the world hears of the first chunks here too.
             changes: Changes { on: AtomicBool::new(overworld.changes.on.load(Ordering::Relaxed)), ..Changes::default() },
+            due: Default::default(),
             _lock: None,
         };
         world.load_map_references();
@@ -1464,6 +1468,7 @@ impl World {
     /// A snapshot of a chunk that is in memory (never loads or generates). Mobs read blocks
     /// through these so a tick takes no locks per block.
     pub fn chunk_if_loaded(&self, pos: ChunkPos) -> Option<Arc<Chunk>> {
+        self.light_up_around(pos);
         self.shards[pos.shard()].read().get(&pos).map(|l| l.chunk.read().clone())
     }
 
@@ -1482,11 +1487,12 @@ impl World {
     /// Java chunk packet tail for `pos` (shared, cheap to clone), waiting for generation.
     #[allow(dead_code)]
     pub fn java_chunk(&self, pos: ChunkPos) -> Arc<JavaChunk> {
-        self.java_encode(self.live(pos))
+        self.java_encode(self.live(pos), pos)
     }
 
     /// The Java encoding of a chunk, if there is one of it as it is now.
-    fn java_encoded(&self, live: &LiveChunk) -> Option<Arc<JavaChunk>> {
+    fn java_encoded(&self, live: &LiveChunk, pos: ChunkPos) -> Option<Arc<JavaChunk>> {
+        self.light_up_around(pos);
         if live.generated.load(Ordering::Acquire) {
             return Some(self.template_java.get_or_init(|| Arc::new(JavaChunk::build(&self.template, self.compression_level, self.java_raw_below))).clone());
         }
@@ -1494,12 +1500,20 @@ impl World {
         live.java.read().clone()
     }
 
-    fn java_encode(&self, live: Arc<LiveChunk>) -> Arc<JavaChunk> {
-        if let Some(e) = self.java_encoded(&live) {
+    fn java_encode(&self, live: Arc<LiveChunk>, pos: ChunkPos) -> Arc<JavaChunk> {
+        if let Some(e) = self.java_encoded(&live, pos) {
             return e;
         }
-        let edits = live.edits.load(Ordering::Acquire);
-        let chunk = live.chunk.glance();
+        let (edits, chunk) = loop {
+            let edits = live.edits.load(Ordering::Acquire);
+            let chunk = live.chunk.glance();
+            // (The game goes on meanwhile. A client is only told of blocks that change later,
+            // so the light has to be that of the blocks it gets.)
+            if !self.due.around(pos) && live.edits.load(Ordering::Acquire) == edits {
+                break (edits, chunk);
+            }
+            self.light_up_around(pos);
+        };
         let e = Arc::new(JavaChunk::build(&chunk, self.compression_level, self.java_raw_below));
         live.keep_encoded(&live.java, &e, edits);
         e
@@ -1863,7 +1877,9 @@ impl World {
         }
         let li = ((y - min_y()) >> 4) as usize + 1;
         let i = (((y & 15) << 8) | ((z & 15) << 4) | (x & 15)) as usize;
-        self.live(ChunkPos::of_block(x, z)).chunk.read().sky[li].get(i)
+        let pos = ChunkPos::of_block(x, z);
+        self.light_up_around(pos);
+        self.live(pos).chunk.read().sky[li].get(i)
     }
 
     /// Block light at a block (0 outside the world).
@@ -1873,7 +1889,9 @@ impl World {
         }
         let li = ((y - min_y()) >> 4) as usize + 1;
         let i = (((y & 15) << 8) | ((z & 15) << 4) | (x & 15)) as usize;
-        self.live(ChunkPos::of_block(x, z)).chunk.read().block_light[li].get(i)
+        let pos = ChunkPos::of_block(x, z);
+        self.light_up_around(pos);
+        self.live(pos).chunk.read().block_light[li].get(i)
     }
 
     /// Vanilla `getRawBrightness(pos, darkening)`: the larger of sky light less `darkening`
@@ -1882,7 +1900,7 @@ impl World {
         (self.sky_light(x, y, z) as i32 - darkening).max(self.block_light(x, y, z) as i32)
     }
 
-    /// Set a block and update light; returns the previous state, or None if out of
+    /// Set a block (its light follows: `due`); returns the previous state, or None if out of
     /// range or unchanged.
     pub fn set_block(&self, x: i32, y: i32, z: i32, state: u16) -> Option<u16> {
         let r = registry();
@@ -1891,61 +1909,31 @@ impl World {
         }
         debug_assert!(!World::searching(), "a search changes a block");
         let center = ChunkPos::of_block(x, z);
-        let center_live = self.live(center);
-        // Most changes (redstone power, crop age, fluid levels) leave light alone: then only
-        // this chunk is touched (vanilla `LightEngine.hasDifferentLightProperties`).
-        let cur = center_live.chunk.read().get(x & 15, y - min_y(), z & 15);
-        if cur == state {
-            return None;
-        }
-        // Vanilla keeps no cave air where a whole section has nothing in it.
-        if [state, cur].iter().all(|&s| r.info(s).has(flag::AIR)) && center_live.chunk.read().sections[(y - min_y()) as usize >> 4].is_empty() {
-            return None;
-        }
-        if !light_differs(cur, state) {
-            let mut g = center_live.chunk.write();
-            let c = Arc::make_mut(&mut *g);
-            let prev = c.set(x & 15, y - min_y(), z & 15, state);
-            if prev == state {
+        let live = self.live(center);
+        let ly = y - min_y();
+        {
+            let c = live.chunk.read();
+            let cur = c.get(x & 15, ly, z & 15);
+            // Vanilla keeps no cave air where a whole section has nothing in it.
+            if cur == state || [state, cur].iter().all(|&s| r.info(s).has(flag::AIR)) && c.sections[ly as usize >> 4].is_empty() {
                 return None;
             }
-            fix_block_entity(c, x, y, z, prev, state);
-            drop(g);
-            self.changed(&center_live);
-            self.changes.mark(center);
-            self.after_set(x, y, z, prev, state);
-            return Some(prev);
         }
-        let lives: Vec<Option<Arc<LiveChunk>>> = (0..9)
-            .map(|i| {
-                let p = ChunkPos { x: center.x + i % 3 - 1, z: center.z + i / 3 - 1 };
-                if i == 4 { Some(center_live.clone()) } else { self.loaded(p) }
-            })
-            .collect();
-        let mut guards: Vec<Option<parking_lot::MappedRwLockWriteGuard<'_, Arc<Chunk>>>> = lives.iter().map(|l| l.as_ref().map(|l| l.chunk.write())).collect();
-        let mut area = Area { cx: center.x, cz: center.z, slots: guards.iter_mut().map(|g| g.as_deref_mut()).collect(), touched: [false; 9] };
-
-        let ly = y - min_y() + 16;
-        let old_src = light::sky_source(&area, x, z);
-        let c = area.chunk_mut(4);
-        let prev = c.set(x & 15, y - min_y(), z & 15, state);
+        let mut g = live.chunk.write();
+        let c = Arc::make_mut(&mut *g);
+        let prev = c.set(x & 15, ly, z & 15, state);
         if prev == state {
             return None;
         }
         fix_block_entity(c, x, y, z, prev, state);
-        let new_src = light::sky_source(&area, x, z);
-        light::on_block_changed(&mut area, x, ly, z, old_src, new_src);
-        area.touched[4] = true;
-        let touched = area.touched;
-        drop(area);
-        drop(guards);
-        for (i, l) in lives.iter().enumerate() {
-            if let (true, Some(l)) = (touched[i], l) {
-                self.changed(l);
-            }
+        // Most changes (redstone power, crop age, fluid levels) leave light alone (vanilla
+        // `LightEngine.hasDifferentLightProperties`); the others are lit together later.
+        if light_differs(prev, state) {
+            self.due.add(x, ly + 16, z, prev);
         }
+        drop(g);
+        self.changed(&live);
         self.changes.mark(center);
-        let _ = r;
         self.after_set(x, y, z, prev, state);
         Some(prev)
     }
@@ -1958,12 +1946,14 @@ impl World {
     /// went.
     #[inline]
     pub fn edits(&self) -> u64 {
+        self.light_up();
         self.edits.load(Ordering::Acquire)
     }
 
     /// Whether a chunk is as it was at a change's number: not loaded then and now, or loaded and
     /// not changed since.
     pub fn same_since(&self, pos: ChunkPos, loaded: bool, edit: u64) -> bool {
+        self.light_up_around(pos);
         match self.shards[pos.shard()].read().get(&pos) {
             Some(l) => loaded && l.edit.load(Ordering::Acquire) <= edit,
             None => !loaded,
@@ -2145,6 +2135,7 @@ impl World {
     /// (a glowing block a plugin added, which the client takes for another block). None
     /// when the chunk is not loaded.
     pub fn java_block_light(&self, pos: ChunkPos, lo_y: i32, hi_y: i32) -> Option<Vec<u8>> {
+        self.light_up_around(pos);
         let slot = self.loaded(pos)?;
         let chunk = slot.chunk.read();
         let li = |y: i32| (((y - min_y()).clamp(-16, height() + 15) >> 4) + 1) as usize;
@@ -2165,6 +2156,7 @@ impl World {
     fn save_chunk(&self, pos: ChunkPos, l: &LiveChunk) {
         // (One at a time: a thread that is behind may not write over what a later one wrote.)
         let _one = self.saving.lock();
+        self.light_up_around(pos);
         if !l.dirty.swap(false, Ordering::AcqRel) {
             return;
         }
@@ -2186,6 +2178,7 @@ impl World {
 
     /// Save every changed chunk. Returns how many were written.
     pub fn save_all(&self) -> usize {
+        self.light_up();
         let mut n = 0;
         for shard in &self.shards {
             let entries: Vec<(ChunkPos, Arc<LiveChunk>)> =
@@ -2223,8 +2216,9 @@ impl World {
             for (p, l) in idle {
                 self.save_chunk(p, &l);
                 let mut w = shard.write();
-                // Only drop it if nobody started using it again meanwhile.
-                if Arc::strong_count(&l) == 2 && !l.dirty.load(Ordering::Relaxed) && now.saturating_sub(l.last_used.load(Ordering::Relaxed)) >= idle_secs {
+                // Only drop it if nobody started using it again meanwhile, and no light of the
+                // chunks beside it is still to come in.
+                if Arc::strong_count(&l) == 2 && !self.due.around(p) && !l.dirty.load(Ordering::Relaxed) && now.saturating_sub(l.last_used.load(Ordering::Relaxed)) >= idle_secs {
                     w.remove(&p);
                     self.next_edit();
                     self.ticks.lock().unload_chunk(p);
@@ -2341,6 +2335,7 @@ fn fix_block_entity(c: &mut Chunk, x: i32, y: i32, z: i32, prev: u16, state: u16
 
 impl pipeline::Host for World {
     fn existing(&self, pos: ChunkPos) -> Option<Chunk> {
+        self.light_up_around(pos);
         if let Some(l) = self.loaded(pos) {
             return Some(Arc::unwrap_or_clone(l.chunk.glance()));
         }
@@ -2388,61 +2383,6 @@ const ASKED_SECS: u32 = 30;
 
 fn asked_lately(asked: Option<u32>, now: u32) -> bool {
     asked.is_some_and(|t| now.saturating_sub(t) < ASKED_SECS)
-}
-
-/// The 3x3 chunks around an edit, for light updates that cross chunk borders.
-struct Area<'a> {
-    cx: i32,
-    cz: i32,
-    slots: Vec<Option<&'a mut Arc<Chunk>>>,
-    touched: [bool; 9],
-}
-
-impl Area<'_> {
-    #[inline]
-    fn slot(&self, x: i32, z: i32) -> Option<usize> {
-        let (dx, dz) = ((x >> 4) - self.cx + 1, (z >> 4) - self.cz + 1);
-        if (0..3).contains(&dx) && (0..3).contains(&dz) { Some((dz * 3 + dx) as usize) } else { None }
-    }
-    #[inline]
-    fn chunk(&self, x: i32, z: i32) -> Option<&Chunk> {
-        self.slot(x, z).and_then(|i| self.slots[i].as_deref()).map(|a| &**a)
-    }
-    fn chunk_mut(&mut self, i: usize) -> &mut Chunk {
-        self.touched[i] = true;
-        Arc::make_mut(self.slots[i].as_deref_mut().expect("loaded"))
-    }
-}
-
-impl LightView for Area<'_> {
-    fn block(&self, x: i32, ly: i32, z: i32) -> Option<u16> {
-        self.chunk(x, z)?.block(x & 15, ly, z & 15)
-    }
-    fn light(&self, sky: bool, x: i32, ly: i32, z: i32) -> u8 {
-        self.chunk(x, z).map_or(0, |c| c.light(sky, x & 15, ly, z & 15))
-    }
-    fn set_light(&mut self, sky: bool, x: i32, ly: i32, z: i32, v: u8) {
-        if let Some(i) = self.slot(x, z) {
-            if self.slots[i].is_some() {
-                self.chunk_mut(i).set_light(sky, x & 15, ly, z & 15, v);
-            }
-        }
-    }
-    fn column_top(&self, x: i32, z: i32) -> i32 {
-        self.chunk(x, z).map_or(i32::MAX, |c| {
-            // (`Chunk::set` keeps the heights; what stands elsewhere in the chunk costs nothing.)
-            let top = c.heightmaps[chunk::HM_WORLD_SURFACE][((z & 15) << 4 | x & 15) as usize] as i32 + 16;
-            #[cfg(test)]
-            assert!((top..c.column_top(x & 15, z & 15)).all(|ly| c.block(x & 15, ly, z & 15).is_none_or(|s| registry().info(s).has(flag::AIR))), "something above the height of {x} {z}");
-            top
-        })
-    }
-    fn has_sky(&self) -> bool {
-        self.slots[4].as_deref().is_none_or(|c| c.dim.has_skylight())
-    }
-    fn lys(&self) -> std::ops::Range<i32> {
-        self.slots.iter().flatten().next().expect("loaded").dim.light_ly()
-    }
 }
 
 /// Every dimension of a world. The overworld is always open; the others open the first time
@@ -2689,6 +2629,7 @@ impl Worlds {
 
 #[cfg(test)]
 mod tests {
+    use super::light::LightView;
     use super::*;
 
     /// Printed by Java: a `HashSet` of positions put into fastutil's map, whose values are

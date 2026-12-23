@@ -2845,6 +2845,7 @@ impl Sim {
         self.mobs.poi.apply_changes();
         self.tell_places();
         self.scene_rests();
+        self.world.light_up();
         self.flush();
     }
 

@@ -144,7 +144,9 @@ What stands in the way (measured Dec 20):
   list that decides block entity order, and `World::loaded_positions` for random ticks.
 - Packets are sent the moment game code produces them, so their order is the run order.
 - One entity id counter and one sub-tick counter for scheduled ticks, both order-sensitive.
-- Light is recomputed inside `World::set_block`, reaching into neighbour chunks.
+- Light reaches into neighbour chunks. (Since Dec 23 `World::set_block` only notes what is to
+  be lit, `src/world/due.rs`; all of it is lit in one pass, on one core, at the end of the
+  tick or when light near it is asked for.)
 
 ## The design
 
@@ -582,7 +584,7 @@ Each stage ships on its own, keeps the one-core result, and is checked by the te
 |---|---|---|
 | 0. Determinism | Keyed random streams, fixed orders everywhere, buffered output joined in order, the state hash, tests 1 and 2 as CI | Low: mechanical |
 | 1. Think in parallel | Mob thinking, what clients are told of mobs, spawning, which blocks have a random tick (all **built**); who sees which mob, encoding on all cores | Low: no shared writes |
-| 2. Light pass and levels | Deferred parallel light; the three levels tick side by side when nothing travels | Medium |
+| 2. Light pass and levels | Light in one pass after the tick (**built**), then on all cores; the three levels tick side by side when nothing travels | Medium |
 | 3. Ledger and tickets | Wrappers, guard, undo record; scheduler for block entities and random ticks, then scheduled ticks and block events with circuits | High: the core of the work |
 | 4. Apply and input | Entity actions and player packets through the scheduler | Medium |
 | 5. Machines | Shards, ghost rims, moving borders, front tier | Its own project |

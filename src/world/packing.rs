@@ -55,7 +55,7 @@ impl Packing {
 impl World {
     /// Java chunk packet tail for `pos` if the chunk is ready (else it is queued).
     pub fn java_chunk_ready(self: &Arc<Self>, pos: ChunkPos) -> Option<Arc<JavaChunk>> {
-        self.packed(pos, JAVA, |l| self.java_encoded(l))
+        self.packed(pos, JAVA, |l| self.java_encoded(l, pos))
     }
 
     /// Bedrock chunk packet tail for `pos` if the chunk is ready (else it is queued).
@@ -153,7 +153,7 @@ impl World {
             // (Unreadable in the files: it is being generated now.)
             if let Some(l) = self.try_live_viewed(pos) {
                 if what & JAVA != 0 {
-                    self.java_encode(l.clone());
+                    self.java_encode(l.clone(), pos);
                 }
                 if what & BEDROCK != 0 {
                     self.bedrock_encode(l, pos);
