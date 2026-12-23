@@ -64,8 +64,10 @@ tokio-tungstenite = { version = "0.30", default-features = false, features = ["h
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 webpki-roots = "1"
 # Plugins: WebAssembly components compiled by Cranelift, with WASI for their data folder.
-wasmtime = { version = "51", default-features = false, features = ["cranelift", "runtime", "component-model", "std", "addr2line"] }
+wasmtime = { version = "51", default-features = false, features = ["cranelift", "parallel-compilation", "runtime", "component-model", "std", "addr2line"] }
 wasmtime-wasi = { version = "51", default-features = false, features = ["p2"] }
+# (On all cores: a plugin in Python takes one core 15 seconds.)
+rayon = "1.12"
 # Plugins built for an older plugin API are wrapped up for this one (the versions wasmtime has).
 wasm-compose = "0.263"
 wasm-encoder = "0.263"

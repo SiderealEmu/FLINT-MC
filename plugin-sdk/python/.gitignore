@@ -1,0 +1,7 @@
+__pycache__/
+*.egg-info/
+build/
+.venv/
+*.wasm
+# Made from flint.wit by `flint-plugin types`.
+flint_plugin/*.pyi

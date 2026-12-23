@@ -1787,9 +1787,13 @@ interface server {
     clicked: func() -> option<block-click>;
     show-cracks: func(pos: block-pos, progress: option<f32>) -> result<_, string>;
     read-chunk: func(chunk: chunk-pos) -> option<chunk-blocks>;
+    look-from-afar: func(chunks: list<chunk-pos>) -> result<list<chunk-blocks>, string>;
     saved-regions: func(dimension: dimension) -> list<tuple<s32, s32>>;
     saved-chunks: func(dimension: dimension, region-x: s32, region-z: s32) -> list<chunk-pos>;
     changed-chunks: func(dimension: dimension, since: u64) -> chunk-changes;
+    open-mod-channel: func(channel: string) -> result<_, string>;
+    mod-channels: func(player: s32) -> list<string>;
+    send-to-mod: func(player: s32, channel: string, data: list<u8>) -> result<_, string>;
     spawn-location: func() -> location;
     set-spawn-location: func(to: location) -> result<_, string>;
     get-border: func(dimension: dimension) -> option<border>;
@@ -1882,7 +1886,6 @@ interface events {
     on-heal: func(player: player, amount: f32, cause: heal-cause) -> heal-outcome;
     on-experience: func(player: player, points: u32) -> experience-outcome;
     on-swap-hands: func(player: player) -> outcome;
-    on-emote: func(player: player, emote: string) -> outcome;
     on-drop-item: func(player: player, item: item-stack) -> outcome;
     on-pickup-item: func(player: player, item: item-stack, entity: s32) -> outcome;
     on-consume: func(player: player, item: item-stack) -> outcome;
@@ -1957,6 +1960,7 @@ interface events {
     on-offer-taken: func(player: player, menu: u32, offer: u32) -> outcome;
     on-timer: func(task: u32) -> outcome;
     on-message: func(%from: string, topic: string, payload: string) -> outcome;
+    on-mod-message: func(player: player, channel: string, data: list<u8>) -> outcome;
     on-ask: func(%from: string, question: string, details: string) -> reply;
     on-http-response: func(request: u32, response: result<http-response, string>) -> outcome;
     on-place-found: func(request: u32, found: option<found-place>) -> outcome;

@@ -92,6 +92,15 @@ async function main() {
   check('the sidebar shows the objective', disp && disp.display_slot === 'sidebar' && disp.objective_name === 'bk' && disp.display_name.includes('Bed Kills'), short(disp))
   check('scores reach the sidebar', score && score.score === 3 && score.entry_type === 'player' && BigInt(score.entity_unique_id) === BigInt(start.entity_id), short(score))
 
+  // The client takes the off hand only as a whole window (Geyser sends it so too).
+  c.got.inventory_content = []
+  await run('/item replace entity BedOp weapon.offhand with minecraft:shield')
+  const off = (c.got.inventory_content || []).filter(p => p.window_id === 'offhand').pop()
+  check('an item put in the off hand shows at once', off && off.input.length === 1 && off.input[0].network_id !== 0, short(off))
+  await run('/item replace entity BedOp weapon.offhand with minecraft:air')
+  const none = (c.got.inventory_content || []).filter(p => p.window_id === 'offhand').pop()
+  check('and goes at once when it is taken', none && none.input.length === 1 && none.input[0].network_id === 0, short(none))
+
   await run('/title BedOp title "Hello"')
   const title = (c.got.set_title || []).find(t => t.type === 'set_title')
   check('/title shows a title', title && title.text.includes('Hello'), short(c.got.set_title))

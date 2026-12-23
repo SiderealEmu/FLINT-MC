@@ -39,6 +39,7 @@ mod finds;
 mod lists;
 pub mod loot;
 pub mod mobs;
+pub mod mods;
 pub mod models;
 pub mod net;
 pub mod sockets;
@@ -377,6 +378,7 @@ pub enum Ev {
     FluidTouch,
     JobDone,
     JobProgress,
+    ModMessage,
     WeatherChange,
 }
 
@@ -1000,6 +1002,14 @@ pub trait Host {
     }
     fn read_chunk(&mut self, chunk: ChunkPos) -> Option<ChunkBlocks> {
         None
+    }
+    /// A channel for mods was opened that was not open before (`mods`).
+    fn channel_opened(&mut self, channel: &str) {}
+    fn mod_channels(&self, id: i32) -> Vec<String> {
+        Vec::new()
+    }
+    fn send_to_mod(&mut self, id: i32, channel: &str, data: Vec<u8>) -> Result<(), String> {
+        Err("not supported".into())
     }
     fn saved_regions(&mut self, dimension: Dimension) -> Vec<(i32, i32)> {
         Vec::new()
