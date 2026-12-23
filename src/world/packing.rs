@@ -222,13 +222,13 @@ mod tests {
             v.look(&w, there, 6);
             square(there, 6).for_each(|p| drop(w.java_chunk_ready(p)));
             let t = Instant::now();
-            while !w.packing.todo.lock().asked.is_empty() {
+            // (A task ends a moment after the last chunk is done.)
+            while !w.packing.todo.lock().asked.is_empty() || w.packing.todo.lock().tasks != 0 {
                 assert!(t.elapsed() < Duration::from_secs(60), "the queue never ran dry");
                 tokio::time::sleep(Duration::from_millis(2)).await;
             }
             assert!(square(there, 6).all(|p| w.java_chunk_ready(p).is_some()), "a chunk in view was forgotten");
-            let todo = w.packing.todo.lock();
-            assert!(todo.queue.is_empty() && todo.tasks == 0);
+            assert!(w.packing.todo.lock().queue.is_empty());
         });
         drop((rt, w));
         let _ = std::fs::remove_dir_all(&dir);
