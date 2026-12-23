@@ -325,15 +325,11 @@ impl Sim {
             return;
         }
         let Some(e) = self.entities.get_mut(&id) else { return };
-        let looked = e.more.as_ref().is_some_and(|m| m.look != EntityLook::default());
+        let was = e.snapshot(id);
         let there = e.read(c);
         (e.sent_pos, e.sent_vel) = (e.pos, e.vel);
         let (pos, vel) = (e.pos, e.vel);
-        let mut snap = e.snapshot(id);
-        if looked && snap.look.is_none() {
-            // Clients still show the old name and outline: take them off.
-            snap.look = Some(Default::default());
-        }
+        let now = e.snapshot(id);
         self.item_index.0 = u64::MAX;
         if !there {
             if let Some(e) = self.remove_light(id) {
@@ -342,7 +338,9 @@ impl Sim {
             self.broadcast(Event::EntitiesRemoved(vec![id]));
             return;
         }
-        self.broadcast(Event::EntityChanged(snap));
+        if !now.shows_as(&was) {
+            self.broadcast(Event::EntityChanged { now, was: Some(Box::new(was)) });
+        }
         self.broadcast(Event::EntitiesMoved(vec![(id, pos, vel)]));
     }
 
