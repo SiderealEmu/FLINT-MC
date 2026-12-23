@@ -79,7 +79,7 @@ fn shaded(texture: &str, method: &str, occlusion: f32) -> Tag {
 fn tags(b: &Block) -> Vec<Tag> {
     let mut out = Vec::new();
     match b.material {
-        _ if b.shape == Shape::Plant => {}
+        _ if b.shape.is_plant() => {}
         BlockMaterial::Stone | BlockMaterial::Metal => out.push(text("minecraft:is_pickaxe_item_destructible")),
         BlockMaterial::Wood => out.push(text("minecraft:is_axe_item_destructible")),
         BlockMaterial::Dirt => out.push(text("minecraft:is_shovel_item_destructible")),
@@ -121,7 +121,8 @@ fn pictures(b: &Block, d: &Drawn) -> Tag {
     materials(d.pictures.iter().map(|(name, texture)| (name.as_str(), shaded(texture, d.render, occlusion(b)))).collect())
 }
 
-/// A plate's or a rail's other picture: pressed, with power, or round a corner.
+/// A plate's, a rail's or a tall plant's other picture: pressed, with power, round a corner, or that
+/// of the upper half.
 fn other_picture(b: &Block) -> Tag {
     let d = &b.drawn[0];
     materials(vec![("*", shaded(&d.textures[1], d.render, occlusion(b)))])
@@ -129,7 +130,7 @@ fn other_picture(b: &Block) -> Tag {
 
 /// How much darker its corners get where blocks meet: nothing for what has no thickness.
 fn occlusion(b: &Block) -> f32 {
-    if matches!(b.shape, Shape::Plant | Shape::Rail(_)) { 0.0 } else { 1.0 }
+    if b.shape.is_plant() || matches!(b.shape, Shape::Rail(_)) { 0.0 } else { 1.0 }
 }
 
 /// A rule for water at a block: whether it can stand in it, and what becomes of the block when
@@ -150,7 +151,7 @@ fn water(stands: bool, touched: &str) -> Tag {
 fn boxes(b: &Block) -> [Tag; 2] {
     let whole = content::shape_box(b.shape, b.turn);
     match b.shape {
-        shape if shape == Shape::Plant || shape.is_flat() => boxes_of(&[], whole),
+        shape if shape.is_plant() || shape.is_flat() => boxes_of(&[], whole),
         Shape::Stairs | Shape::Halves => cut_boxes(cuts::fills(b.shape, cuts::dry_states(b.shape)[0])),
         shape if fences::is_joined(shape) => joined_boxes(shape, fences::ways(shape)[0].0),
         _ => match doors::looks(b.shape).first().and_then(|&s| doors::pose(b.shape, s)) {
@@ -211,7 +212,7 @@ pub fn definition(b: &Block, k: usize) -> Compound {
     // Light loses one level in a cube one can see through and none in anything smaller, as on
     // Java (see `data::blocks::Look`).
     let small = b.shape != Shape::Cube;
-    let plant = b.shape == Shape::Plant;
+    let plant = b.shape.is_plant();
     let dampening = match b.look {
         Look::Solid => 15,
         _ => !small as i8,
@@ -225,7 +226,7 @@ pub fn definition(b: &Block, k: usize) -> Compound {
     // by itself. (It has no word for fences of wood and others, nor for walls and panes alone.)
     let from = match b.shape {
         Shape::Fence if b.material == BlockMaterial::Wood => Some("only_fences"),
-        Shape::Plant | Shape::Door(_) | Shape::Trapdoor(_) | Shape::Fence | Shape::Thin | Shape::Plate(_) | Shape::Rail(_) => Some("none"),
+        Shape::Plant | Shape::TallPlant | Shape::Door(_) | Shape::Trapdoor(_) | Shape::Fence | Shape::Thin | Shape::Plate(_) | Shape::Rail(_) => Some("none"),
         _ => None,
     };
     if let Some(from) = from {
@@ -262,7 +263,7 @@ pub fn definition(b: &Block, k: usize) -> Compound {
     if !plant {
         components.push(("minecraft:redstone_conductivity", conductivity(!b.look.open())));
     }
-    if b.plant.as_ref().is_some_and(|(_, replaceable)| *replaceable) {
+    if b.plant.as_ref().is_some_and(|(_, replaceable, _)| *replaceable) {
         components.push(("minecraft:replaceable", compound(Vec::new())));
     }
     if small {
@@ -306,6 +307,8 @@ pub fn definition(b: &Block, k: usize) -> Compound {
         _ if door => doors::looks(b.shape),
         _ if joined => fences::ways(b.shape).into_iter().map(|(state, _)| state).collect(),
         shape if flats::is_laid(shape) => flats::dry_states(shape),
+        // (The lower half first.)
+        Shape::TallPlant => vec![b.shape.with(0, "half", "lower"), b.shape.with(0, "half", "upper")],
         shape => cuts::dry_states(shape),
     };
     let says = |state: usize, name: &str| b.shape.says(state, name);
@@ -370,6 +373,8 @@ pub fn definition(b: &Block, k: usize) -> Compound {
             _ => {}
         }
         permutation(on, &|| if says(0, "power").is_empty() { is("powered", "true") } else { "query.block_state('flint:power') != '0'".into() });
+    } else if b.shape == Shape::TallPlant {
+        permutation(vec![("minecraft:material_instances", other_picture(b))], &|| is("half", "upper"));
     } else if !vanillas.is_empty() {
         let names: Vec<&str> = vanillas.iter().map(|(name, _)| *name).collect();
         for &state in &states[1..] {
@@ -711,7 +716,7 @@ pub(crate) mod tests {
         let mut b = Vec::new();
         write_definitions(&mut b, VANILLA);
         let list = read_list(&b);
-        assert_eq!(list.len(), 125 + 25);
+        assert_eq!(list.len(), 125 + 27);
         assert_eq!(list[124].0, "minecraft:green_concrete_stairs", "vanilla's come first, untouched");
         let has = |lines: &[String], l: &str| assert!(lines.iter().any(|x| x == l), "no {l} in {lines:#?}");
         // A block that turns: a property of its own with the Java values, and a turn for
@@ -820,7 +825,10 @@ pub(crate) mod tests {
         }
         assert!(!window.iter().any(|l| l.contains("waterlogged") || l.contains("/properties/")), "{window:?}");
         let wet = ["window", "axle", "herb", "yard_fence", "yard_hatch", "yard_pane", "yard_slab", "yard_stairs", "yard_wall"].into_iter();
-        let wet: Vec<String> = wet.chain(["yard_rail", "yard_rail_booster", "yard_rail_detector", "yew_sapling"]).map(|n| format!("flint_test:{n}")).collect();
+        let wet: Vec<String> = wet
+            .chain(["yard_rail", "yard_rail_booster", "yard_rail_detector", "yew_sapling", "yew_shrub", "yew_sprout"])
+            .map(|n| format!("flint_test:{n}"))
+            .collect();
         assert!(list.iter().all(|(n, l)| l.iter().any(|l| l.contains("liquid_detection")) == wet.contains(n) || !n.starts_with("flint_test:")));
 
         // One drawn with a model, and a thin rod to walk against, upright until it is turned

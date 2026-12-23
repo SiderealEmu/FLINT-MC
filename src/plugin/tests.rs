@@ -1006,6 +1006,7 @@ fn plugins_bring_their_own_items() {
             ("crusher", "Gem Crusher", BlockMaterial::Stone, 3.5, 0, ToolLevel::Wood),
             ("wind_rose", "Wind Rose", BlockMaterial::Stone, 1.5, 0, ToolLevel::Hand),
             ("ruby_rose", "Ruby Rose", BlockMaterial::Stone, 0.0, 3, ToolLevel::Hand),
+            ("ruby_rose_bush", "Ruby Rose Bush", BlockMaterial::Stone, 0.0, 5, ToolLevel::Hand),
             ("ruby_wheat", "Ruby Seeds", BlockMaterial::Stone, 0.0, 0, ToolLevel::Hand),
             ("ruby_bricks", "Ruby Bricks", BlockMaterial::Stone, 2.0, 0, ToolLevel::Wood),
             ("ruby_brick_stairs", "Ruby Brick Stairs", BlockMaterial::Stone, 2.0, 0, ToolLevel::Wood),
@@ -1042,6 +1043,7 @@ fn plugins_bring_their_own_items() {
             BlockLook::Solid,
             BlockLook::SeeThrough,
             BlockLook::SeeThrough,
+            BlockLook::SeeThrough,
             BlockLook::Solid,
             BlockLook::Solid,
             BlockLook::Solid,
@@ -1062,7 +1064,7 @@ fn plugins_bring_their_own_items() {
         ]
     );
     // the log is one to the game's rules, and the trees come as a data pack's files
-    let [leaves, sapling] = [&declared.blocks[26].1, &declared.blocks[27].1];
+    let [leaves, sapling] = [&declared.blocks[27].1, &declared.blocks[28].1];
     assert!(leaves.decays && matches!(&leaves.drops, BlockDrops::Several(d) if d.iter().map(|d| d.chance).eq([Some(0.05), Some(0.01)])));
     let trees = sapling.sapling.as_ref().unwrap();
     assert_eq!((trees.trees.len(), trees.big_trees.len(), trees.one_in, trees.light, trees.bone_meal), (1, 1, 14, 9, true));
@@ -1074,11 +1076,11 @@ fn plugins_bring_their_own_items() {
         [(BlockShape::Cube, None), (BlockShape::Rod, Some("shaft")), (BlockShape::Rod, None), (BlockShape::Slab, Some("pedestal"))]
     );
     // the bricks come with stairs and a slab of the same make, and the recipes for those
-    assert_eq!(declared.blocks[12..15].iter().map(|(_, b)| b.shape).collect::<Vec<_>>(), [BlockShape::Cube, BlockShape::Stairs, BlockShape::Halves]);
-    assert!(declared.blocks[12..15].iter().all(|(_, b)| b.texture == declared.blocks[12].1.texture));
+    assert_eq!(declared.blocks[13..16].iter().map(|(_, b)| b.shape).collect::<Vec<_>>(), [BlockShape::Cube, BlockShape::Stairs, BlockShape::Halves]);
+    assert!(declared.blocks[13..16].iter().all(|(_, b)| b.texture == declared.blocks[13].1.texture));
     // a door of two pictures, a trapdoor only redstone opens and a gate
     assert_eq!(
-        declared.blocks[15..25].iter().map(|(_, b)| (b.shape, b.redstone_only, b.top.is_some(), b.waterlogs)).collect::<Vec<_>>(),
+        declared.blocks[16..26].iter().map(|(_, b)| (b.shape, b.redstone_only, b.top.is_some(), b.waterlogs)).collect::<Vec<_>>(),
         [
             (BlockShape::Door, false, true, false),
             (BlockShape::Trapdoor, true, false, true),
@@ -1157,6 +1159,7 @@ fn plugins_bring_their_own_items() {
             "gems:ruby_rail",
             "gems:ruby_rod",
             "gems:ruby_rose",
+            "gems:ruby_rose_bush",
             "gems:ruby_rug",
             "gems:ruby_sapling",
             "gems:ruby_trapdoor",
@@ -1166,8 +1169,8 @@ fn plugins_bring_their_own_items() {
     );
     assert_eq!(
         content::plugin_states(&reg.blocks).len(),
-        2 + 3 + 6 + 4 * 2 + 1 + (6 + 80 + 324 + 1) + (64 + 32 + 32) + 2 + 1 + 32 + 3 + 3 * 2 + 1 + 64 + 3 + 4 * 2 + (24 + 2 + 20 + 4) + (3 + 2 + 1),
-        "a state for each way a block turns, two of the crusher, as many in water, three of the wheat, and one for each way the wind rose points, lit or not; vanilla's for the stairs, the slab, the door, the gate, the trapdoor and what lies flat; the log's three ways, the leaves that stay and those that go, the sapling"
+        2 + 3 + 6 + 4 * 2 + 1 + (6 + 80 + 324 + 1) + (64 + 32 + 32) + 2 + 1 + 32 + 3 + 3 * 2 + 1 + 64 + 3 + 4 * 2 + (24 + 2 + 20 + 4) + (3 + 2 + 1) + 2,
+        "a state for each way a block turns, two of the crusher, as many in water, three of the wheat, and one for each way the wind rose points, lit or not; vanilla's for the stairs, the slab, the door, the gate, the trapdoor and what lies flat; the log's three ways, the leaves that stay and those that go, the sapling, the bush's halves"
     );
     // The wind rose has a letter on each side, and what its two properties say goes together.
     let rose = reg.block("gems:wind_rose").unwrap();

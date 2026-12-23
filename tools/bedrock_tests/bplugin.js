@@ -183,12 +183,12 @@ async function gems(c, run, pack, eye, start) {
   const def = n => { const i = defs.findIndex(b => b.name === n); return i < 0 ? null : { at: i, nbt: full(defs[i].state) } }
   const oreDef = def('gems:ruby_ore'), blockDef = def('gems:ruby_block')
   const has = (d, ...parts) => d && parts.every(p => d.nbt.includes(p))
-  // (twenty-eight of them, in the order of their ids: the crusher, the drive shaft, the gem cutter,
+  // (twenty-nine of them, in the order of their ids: the crusher, the drive shaft, the gem cutter,
   // the pedestal, the block, the powered rail, the slab, the stairs, the wall, the bricks, the door,
   // the fence, the gate, the grate, the leaves, the log, the ore, the pane, the pillar, the plate, the
-  // rail, the rod, the ruby rose, the rug, the sapling, the trapdoor, the wheat, the wind rose)
-  check('the plugin blocks are in the block list of StartGame', oreDef && blockDef && defs.length >= 150 && blockDef.at === defs.length - 24 && oreDef.at === defs.length - 12 &&
-    defs.filter(b => b.name.startsWith('minecraft:')).length === defs.length - 28, defs.length + ' blocks, ore at ' + (oreDef && oreDef.at) + ', block at ' + (blockDef && blockDef.at))
+  // rail, the rod, the ruby rose, its bush, the rug, the sapling, the trapdoor, the wheat, the wind rose)
+  check('the plugin blocks are in the block list of StartGame', oreDef && blockDef && defs.length >= 150 && blockDef.at === defs.length - 25 && oreDef.at === defs.length - 13 &&
+    defs.filter(b => b.name.startsWith('minecraft:')).length === defs.length - 29, defs.length + ' blocks, ore at ' + (oreDef && oreDef.at) + ', block at ' + (blockDef && blockDef.at))
   check('they carry their look, hardness, tool and light', has(oreDef, '"minecraft:material_instances"', '"flint_gems_ruby_ore"', '"minecraft:destructible_by_mining"', '"minecraft:geometry.full_block"',
     '"minecraft:is_pickaxe_item_destructible"', '"minecraft:iron_tier_destructible"', '"requires_correct_tool_for_drops"') && !has(oreDef, '"minecraft:light_emission"') &&
     has(blockDef, '"flint_gems_ruby_block"', '"flint_gems_ruby_block_top"', '"minecraft:light_emission"', '"minecraft:stone_tier_destructible"') && /"value":\{"type":"float","value":3\}/.test(oreDef.nbt) &&
@@ -1136,6 +1136,30 @@ async function gemPlants(c, run, reg, defs, files, eye, rid) {
   await click(flower, below(rose))
   const placed = updates(rose), own = blockHash('gems:ruby_rose') >>> 0
   check('a plant is put on the ground under its own id, by an item that names no block', placed.length >= 1 && placed.every(h => h === own) && flower.item.block_runtime_id === 0 && await is(rose, 'gems:ruby_rose'), short(placed) + ' want ' + own + ' ' + short(flower.item))
+  // Two blocks high (API 0.69): bone meal makes the rose a bush, and the bush drop another one.
+  // Its item puts both halves there, and they go together.
+  const bush = reg.find(i => i.name === 'gems:ruby_rose_bush'), top = { x: rose.x, y: rose.y + 1, z: rose.z }
+  const tall = full(defs.find(b => b.name === 'gems:ruby_rose_bush') || {})
+  check('a tall plant has a picture for each half, and its item that of the upper one', bush && tall.includes("query.block_state('flint:half') == 'upper'") && tall.includes('minecraft:geometry.cross') &&
+    ['ruby_rose_bush', 'ruby_rose_bush_top'].every(n => tall.includes(`"flint_gems_${n}"`) && files[`textures/blocks/gems/${n}.png`]) &&
+    files['textures/items/gems/ruby_rose_bush.png'] && Buffer.compare(files['textures/items/gems/ruby_rose_bush.png'], files['textures/blocks/gems/ruby_rose_bush_top.png']) === 0, tall.slice(0, 2500))
+  const halves = ['lower', 'upper'].map(half => blockHashState('gems:ruby_rose_bush', 'flint:half', half))
+  const last = () => [rose, top].map(q => updates(q).pop())
+  const loose = () => (c.got.add_item_entity || []).map(p => p.item.network_id)
+  const food = await hold('minecraft:bone_meal')
+  c.got.update_block = []; c.got.add_item_entity = []
+  if (food) await click(food, rose)
+  const became = last(), early = loose()
+  if (food) await click(food, top)
+  check('bone meal makes the rose a bush of two halves, and then the bush drop another', short(became) === short(halves) && early.length === 0 && short(loose()) === short([bush.runtime_id]),
+    short(became) + ' want ' + short(halves) + ' ' + short(early) + ' ' + short(loose()))
+  c.got.update_block = []
+  await run(`/setblock ${there(rose)} minecraft:air`)
+  const cut = last(), stem = await hold('gems:ruby_rose_bush', bush.runtime_id)
+  c.got.update_block = []
+  if (stem) await click(stem, below(rose))
+  check('its halves go together, and its item puts both there', cut.every(h => h !== halves[0] && h !== halves[1]) && short(last()) === short(halves), short(cut) + ' ' + short(last()) + ' want ' + short(halves))
+  await run(`/setblock ${there(rose)} minecraft:air`); await run('/kill @e[type=item]')
   const seeds = await hold('gems:ruby_wheat', items[1].runtime_id)
   if (!seeds) { check('the ruby seeds are given', false, short(c.got.inventory_slot)); return }
   await click(seeds, below(crop))

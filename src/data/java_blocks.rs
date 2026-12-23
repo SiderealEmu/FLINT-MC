@@ -45,7 +45,7 @@
 //! - A plant borrows one of a vanilla plant's: nobody bumps into those either, they break at a
 //!   touch, and they are drawn with their holes. A sugar cane and a sapling look the same at
 //!   every age and stage, and a tripwire that hangs free (its outline is half a block high)
-//!   whether it is powered or disarmed.
+//!   whether it is powered or disarmed. One two blocks high takes two, for its halves.
 //! - What lies flat on the ground (a sheet, a pressure plate, a rail) borrows what nobody bumps
 //!   into and lies as low: weighted pressure plates look the same however much they give from 1
 //!   to 15, and tripwires that are tied to their hooks whether they are powered or disarmed. In
@@ -171,7 +171,7 @@ fn like_carriers(shape: Shape) -> (&'static [&'static str], &'static [bool]) {
         Shape::Trapdoor(Opens::Iron) => (&["iron_trapdoor"], &[true]),
         Shape::Gate => (&GATES, &[true]),
         Shape::Pane => (&PANE_CARRIERS, &[true]),
-        Shape::Cube | Shape::Slab | Shape::Rod | Shape::Plant | Shape::Fence | Shape::Wall => (&[], &[]),
+        Shape::Cube | Shape::Slab | Shape::Rod | Shape::Plant | Shape::TallPlant | Shape::Fence | Shape::Wall => (&[], &[]),
         Shape::Thin | Shape::Plate(_) | Shape::Rail(_) => (&[], &[]),
     }
 }
@@ -251,7 +251,7 @@ impl Pool {
             (_, Shape::Cube) => Form::Open,
             (_, Shape::Slab) => Form::Slab,
             (_, Shape::Rod) => Form::Rod(body.axis(stand.way)),
-            (_, Shape::Plant) => Form::Plant,
+            (_, Shape::Plant | Shape::TallPlant) => Form::Plant,
             (_, Shape::Thin | Shape::Plate(_) | Shape::Rail(_)) => Form::Flat,
             (_, Shape::Fence | Shape::Wall) => match body.shape.joins(stand.way) {
                 [false, false, false, false] => Form::Rod(1),

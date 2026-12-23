@@ -743,7 +743,9 @@ side ([guide](plugin-sdk/README.md)).
   look at who comes near, walk, wave and can be clicked. Tested with scripted clients.
 - [x] Trees of a plugin's own: saplings that turn into them, leaves that go away without a trunk,
   things a block drops only now and then. Tested with scripted clients of both editions.
-- [ ] Plugin plants of two blocks
+- [x] Plugin plants two blocks high, and plants that bone meal turns into others or makes more
+  of. Tested with scripted clients of both editions.
+- [ ] Recipes that ask for a tag take plugins' items in it
 - [ ] SDKs and tested examples for languages other than Rust
 
 ## Performance

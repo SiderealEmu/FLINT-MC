@@ -58,10 +58,10 @@ pub use bindings::flint::plugin::types::{
     Edition, Effect, Enchanting, Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormField, FormResponse, FormValue,
     GameMode, Hand, HeldKeys, HttpRequest, HttpResponse, InputForm, ItemBehaviour, ItemMenu, ItemStack, LandAddition, LandPart, Location, LogLevel,
     LoginOutcome, LootChange, LootEdit, LootEntry, LootPool, MapMarker, MenuClick, MenuItem, MobLook, MobShape, MobSounds, MobSpawn, ModelAxis, ModelPose, Ore,
-    OreSpread, OreTarget, Outcome, PermissionSpec, PlantSpec, Player, PlayerItems, PlayerTime, PluginClash, PluginInfo, PluginNeed, PluginStanding,
-    PluginState, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, RecipeInput, ScreenCorner, ScreenPicture, ServerInfo, ShapedInput, ShieldSpec,
-    SignOutcome, SliderField, SmithingInput, SoundCategory, Structure, StructureBlock, StructureMotion, TextField, Toast, ToggleField, ToolKind, ToolLevel,
-    ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation, WorldFile, WorldFileMode, WornLook,
+    OreSpread, OreTarget, Outcome, PermissionSpec, PlantBoneMeal, PlantSpec, Player, PlayerItems, PlayerTime, PluginClash, PluginInfo, PluginNeed,
+    PluginStanding, PluginState, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, RecipeInput, ScreenCorner, ScreenPicture, ServerInfo, ShapedInput,
+    ShieldSpec, SignOutcome, SliderField, SmithingInput, SoundCategory, Structure, StructureBlock, StructureMotion, TextField, Toast, ToggleField, ToolKind,
+    ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation, WorldFile, WorldFileMode, WornLook,
 };
 
 pub use bindings::flint::plugin::types::{
@@ -2342,12 +2342,37 @@ impl CustomBlock {
             hardness: 0.0,
             blast_resistance: 0.0,
             look: BlockLook::SeeThrough,
-            plant: Some(PlantSpec { grows_on: Vec::new(), replaceable: false }),
+            plant: Some(PlantSpec { grows_on: Vec::new(), replaceable: false, tall: false, bone_meal: None }),
             ..CustomBlock::new(name, display_name, texture)
         }
     }
+    /// A plant two blocks high, as vanilla's rose bush is: the pictures of its lower block and of
+    /// its upper one, which is also its item's. The game keeps the two together. It has no
+    /// properties but `half` (`lower` or `upper`), no model, and does not grow.
+    pub fn tall_plant(name: &str, display_name: &str, lower: &[u8], upper: &[u8]) -> CustomBlock {
+        let mut plant = CustomBlock::plant(name, display_name, lower).top(upper);
+        if let Some(p) = &mut plant.plant {
+            p.tall = true;
+        }
+        plant
+    }
+    /// Bone meal makes a plant drop its item once more, as it does with vanilla's rose bush.
+    pub fn bone_meal_multiplies(mut self) -> CustomBlock {
+        if let Some(p) = &mut self.plant {
+            p.bone_meal = Some(PlantBoneMeal::Another);
+        }
+        self
+    }
+    /// Bone meal turns a plant into another one, vanilla's or a plugin's, as it turns short grass
+    /// into tall grass: `"gems:ruby_rose_bush"`. That one has to have room, and ground it can stand on.
+    pub fn bone_meal_turns_into(mut self, plant: &str) -> CustomBlock {
+        if let Some(p) = &mut self.plant {
+            p.bone_meal = Some(PlantBoneMeal::Into(plant.to_string()));
+        }
+        self
+    }
     /// The blocks a plant can stand on (`"minecraft:sand"`, `"gems:ruby_soil"`) and tags of
-    /// blocks (`"#minecraft:dirt"`). Only for a [`CustomBlock::plant`].
+    /// blocks (`"#minecraft:supports_vegetation"`: grass, dirt and farmland). Only for a [`CustomBlock::plant`].
     pub fn grows_on<S: Into<String>>(mut self, blocks: impl IntoIterator<Item = S>) -> CustomBlock {
         if let Some(p) = &mut self.plant {
             p.grows_on = blocks.into_iter().map(Into::into).collect();

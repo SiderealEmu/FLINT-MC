@@ -652,7 +652,7 @@ def gems(op, user, out, host, port):
     except Exception as e:
         rose = seeds = nothing = grate = item = drawn = box = stand = repr(e)
     lies = lambda m: [(m, 0, 0), (m, 90, 0), (m, 90, 90)]
-    want = {'sugar_cane': [(f'gems:block/{n}', 0, 0) for n in ('ruby_rose', 'ruby_sapling', 'ruby_wheat', 'ruby_wheat-1', 'ruby_wheat-2')], 'spruce_leaves': [('gems:block/ruby_grate', 0, 0), ('gems:block/ruby_leaves', 0, 0)], 'waxed_lightning_rod': lies('gems:block/ruby_rod') + [('gems:block/unseen/drive_shaft', 0, 0)],
+    want = {'sugar_cane': [(f'gems:block/{n}', 0, 0) for n in ('plant_top/ruby_rose_bush', 'ruby_rose', 'ruby_rose_bush', 'ruby_sapling', 'ruby_wheat', 'ruby_wheat-1', 'ruby_wheat-2')], 'spruce_leaves': [('gems:block/ruby_grate', 0, 0), ('gems:block/ruby_leaves', 0, 0)], 'waxed_lightning_rod': lies('gems:block/ruby_rod') + [('gems:block/unseen/drive_shaft', 0, 0)],
             'sculk_sensor': [('gems:block/pedestal', 0, y) for y in (0, 90, 180, 270)]}
     # (A fence and a wall that join nothing are posts, on rods that stand.)
     posts = [('gems:block/fence_post/ruby_fence', 0, 0), ('gems:block/wall_post/ruby_brick_wall', 0, 0)]
@@ -1669,8 +1669,8 @@ def wind_rose(op):
     op.events.clear(); op.run('setblock %d %d %d minecraft:note_block' % at)
     harp = (updates(op, at) or [0])[-1]
     op.run('setblock %d %d %d gems:wind_rose' % at)
-    # (Its eight states are on the powered harp's notes 14 to 21.)
-    state = lambda points, lit: harp + 2 * (14 + ['north', 'east', 'south', 'west'].index(points) * 2 + lit) - 1
+    # (Its eight states are on the powered harp's notes 17 to 24.)
+    state = lambda points, lit: harp + 2 * (17 + ['north', 'east', 'south', 'west'].index(points) * 2 + lit) - 1
     seen = []
     for face in (4, 1, 3, 1):
         op.events.clear(); op.use_on(*at, face); op.pump(0.4); seen.append(updates(op, at)[-1:])
@@ -1737,10 +1737,36 @@ def plants(op):
     op.run('setblock %d %d %d minecraft:air' % (rose[0], rose[1] - 1, rose[2])); op.pump(0.5)
     fell = here(rose, 'minecraft:air') and lies('gems:ruby_rose')
     expect(gone and harvest == [True, True, False] and fell, f'a ripe crop breaks at a touch and gives rubies and seeds, and a rose without ground falls ({gone}, {harvest}, {fell})')
-    op.run('gamemode creative'); op.run('kill @e[type=item]'); op.run('clear')
-    for at in (rose, crop, stone):
-        op.run('setblock %d %d %d minecraft:air' % at)
+
+    # Two blocks high (API 0.69): bone meal makes the rose a bush, and the bush drop another one; its
+    # halves go together, and its item puts both there.
+    for at in (rose, crop):
         op.run('setblock %d %d %d minecraft:grass_block' % (at[0], at[1] - 1, at[2]))
+    top = (rose[0], rose[1] + 1, rose[2])
+    halves = [want.get('gems:block/ruby_rose_bush'), want.get('gems:block/plant_top/ruby_rose_bush')]
+    both = lambda: [updates(op, at)[-1:] for at in (rose, top)]
+    bush = lambda: [here(rose, 'gems:ruby_rose_bush[half=lower]'), here(top, 'gems:ruby_rose_bush[half=upper]')]
+    op.run('kill @e[type=item]'); op.run('setblock %d %d %d gems:ruby_rose' % rose)
+    op.run('item replace entity PlugOp hotbar.0 with minecraft:bone_meal 16')
+    op.events.clear()
+    op.use_on(*rose, 1); op.pump(0.4)
+    became, more = (both(), bush()), [lies('gems:ruby_rose_bush')]
+    op.use_on(*top, 1); op.pump(0.4)
+    more += [lies('gems:ruby_rose_bush'), all(bush()), passed(op, 'if items entity PlugOp hotbar.0 minecraft:bone_meal[count=14]')]
+    expect(None not in halves and became == ([[h] for h in halves], [True, True]) and more == [False, True, True, True],
+           f'bone meal makes the rose a bush of two halves, each sent as the state the pack shows it on, and then the bush drop another ({became}, {halves}, {more})')
+    op.run('kill @e[type=item]'); op.run('item replace entity PlugOp hotbar.0 with minecraft:stick')
+    op.dig(*top); op.pump(0.5)
+    cut = here(rose, 'minecraft:air') and here(top, 'minecraft:air') and lies('gems:ruby_rose_bush')
+    op.run('item replace entity PlugOp hotbar.0 with gems:ruby_rose_bush 4'); plant(rose)
+    stands = bush()
+    op.run('setblock %d %d %d minecraft:stone' % top)
+    op.run('setblock %d %d %d minecraft:air' % rose); plant(rose)
+    expect(cut and stands == [True, True] and here(rose, 'minecraft:air'), f'its halves go together, with one drop, its item puts both there, and not under a stone ({cut}, {stands})')
+    op.run('gamemode creative'); op.run('kill @e[type=item]'); op.run('clear')
+    for at in (top, rose, crop, stone):
+        op.run('setblock %d %d %d minecraft:air' % at)
+        if at != top: op.run('setblock %d %d %d minecraft:grass_block' % (at[0], at[1] - 1, at[2]))
 
 def trees(op):
     """Trees of a plugin's own (API 0.68): a ruby sapling is planted, bone meal makes it a tree of
@@ -4612,7 +4638,11 @@ def care(op, user, out, folder):
             except OSError: pass
         import subprocess
         subprocess.run(again, shell=True, timeout=60, stdout=subprocess.DEVNULL)
-        op = join('PlugOp', out); user = join('PlugUser', out)
+        # On a busy machine it may be a while until the server listens.
+        for _ in range(60):
+            try: op = join('PlugOp', out); break
+            except ConnectionRefusedError: time.sleep(0.5)
+        user = join('PlugUser', out)
     os.rename(gems, gems + '.away')
     try:
         restart()

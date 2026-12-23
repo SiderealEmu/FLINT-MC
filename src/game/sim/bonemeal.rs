@@ -124,14 +124,14 @@ impl Sim {
     }
 
     /// Whether a state could stay at a position (`canSurvive` of the placement code).
-    fn survives_here(&self, state: u16, p: P) -> bool {
+    pub(super) fn survives_here(&self, state: u16, p: P) -> bool {
         crate::game::place::can_survive(&self.world, p[0], p[1], p[2], state)
     }
 
     /// `isValidBonemealTarget`.
     fn bonemeal_valid(&mut self, state: u16, p: P) -> bool {
         if registry().is_custom(state) {
-            return self.plugin_bonemeal_valid(state);
+            return self.plugin_bonemeal_valid(state, p);
         }
         if let Some(v) = self.growth_bonemeal_valid(state, p) {
             return v;
@@ -288,7 +288,7 @@ impl Sim {
     }
 
     /// `DoublePlantBlock.placeAt`.
-    fn place_double_plant(&mut self, state: u16, lower: P, flags: u32) {
+    pub(super) fn place_double_plant(&mut self, state: u16, lower: P, flags: u32) {
         let upper = rel(lower, UP);
         let water = |s: &Sim, q: P| behavior::fluid(s.bs(q)).0 == behavior::WATER;
         let mut l = kind::set_str(state, "half", "lower");
