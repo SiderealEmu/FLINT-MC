@@ -719,7 +719,8 @@ for what Flint already does):
 
 ## After vanilla parity
 
-- [ ] Benchmark again against vanilla, Paper, Folia and Pumpkin, with the whole game running
+- [x] Benchmark every week against vanilla, Paper and Pumpkin ([results](docs/benchmarks.md))
+- [ ] Add Folia to the weekly benchmark once it has a build for the version Flint supports
 - [x] Live updates: a new Flint version takes over a running server while Java and Bedrock
   players stay connected ([how it works](docs/live-updates.md))
 - [x] Multi-core ticking, first part: mobs think on every core, with the same results as on one
