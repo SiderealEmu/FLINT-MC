@@ -32,6 +32,8 @@ pub mod loot;
 pub mod mobs;
 pub mod models;
 pub mod net;
+pub mod sockets;
+mod older;
 pub mod pack_files;
 pub mod perms;
 pub mod pictures;
@@ -44,7 +46,7 @@ pub mod stash;
 pub mod web;
 pub mod words;
 pub mod zip;
-pub use runtime::{Ready, Runtime, Standing};
+pub use runtime::{API_VERSION, Ready, Runtime, Standing};
 #[cfg(test)]
 pub(crate) use runtime::tests as runtime_tests;
 
@@ -142,6 +144,12 @@ pub fn collect(s: &Settings) -> Collected {
         plugin_packs::install(packs);
     }
     Collected(Some((rt, declared)))
+}
+
+/// Whether this Flint would run the plugins of a folder: a line for each file, and whether all
+/// that are to run do. (`flint --check-plugins`, for whoever is about to update a server.)
+pub fn check_folder(s: &Settings) -> (Vec<String>, bool) {
+    Ready::make(s).map_or((Vec::new(), true), |r| r.report())
 }
 
 /// The loaded plugins and what they add, between the two steps of the start.
@@ -547,6 +555,9 @@ pub trait Host {
     fn set_equipment(&mut self, id: i32, slot: EquipmentSlot, item: Option<&ItemStack>, drop_chance: Option<f32>) -> Result<(), String> {
         Err("not supported".into())
     }
+    fn killer(&mut self, id: i32) -> Option<i32> {
+        None
+    }
     fn spawn_reason(&mut self, id: i32) -> Option<&'static str> {
         None
     }
@@ -700,6 +711,10 @@ pub trait Host {
     fn break_block(&mut self, pos: BlockPos, drops: bool) -> bool {
         false
     }
+    /// `plugin` asks for it.
+    fn break_block_as(&mut self, plugin: &str, player: i32, pos: BlockPos) -> Result<(), String> {
+        Err("not supported".into())
+    }
     fn block_data(&mut self, pos: BlockPos) -> Option<String> {
         None
     }
@@ -788,6 +803,9 @@ pub trait Host {
         Err("not supported".into())
     }
     fn block_info(&mut self, block: &str) -> Option<BlockInfo> {
+        None
+    }
+    fn block_boxes(&mut self, block: &str, kind: BlockBoxesKind) -> Option<Vec<BlockBox>> {
         None
     }
     fn show_cracks(&mut self, pos: BlockPos, progress: Option<f32>) -> Result<(), String> {
@@ -925,6 +943,17 @@ impl News {
     }
 }
 
+/// A block a plugin wants a player to have broken.
+#[derive(Debug)]
+pub struct BreakAs {
+    pub plugin: String,
+    pub player: i32,
+    pub dim: crate::world::dim::Dim,
+    pub pos: [i32; 3],
+    /// The kind of block it was then (`Registry::block_index`).
+    pub block: u16,
+}
+
 /// An event that happened while plugins were busy, delivered once they return.
 #[derive(Debug)]
 pub enum Queued {
@@ -1058,6 +1087,10 @@ pub struct Plugins {
     pub queue: Vec<Queued>,
     /// What plugins hear of at their next turn.
     pub news: Vec<News>,
+    /// Blocks players are to break, as plugins asked (`break-block-as`).
+    pub breaks: Vec<BreakAs>,
+    /// The plugin a player is breaking a block for right now.
+    pub breaking_for: Option<String>,
     /// The `/plugins` command exists (plugins are switched on).
     pub enabled: bool,
     /// Forms, boss bars and sidebars plugins are showing.
@@ -1170,6 +1203,11 @@ impl Plugins {
     #[inline]
     pub fn wants(&self, ev: Ev) -> bool {
         self.subscribed(ev) && !self.busy
+    }
+
+    /// There are plugins, though maybe none that is switched on.
+    pub fn running(&self) -> bool {
+        self.rt.is_some() || self.busy
     }
 
     /// A plugin wants this event (it may have to wait in the queue while a call runs).

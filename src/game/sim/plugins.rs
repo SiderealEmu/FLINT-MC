@@ -1077,8 +1077,10 @@ impl Sim {
         let Some(p) = self.api_player(id) else { return true };
         let block = state_string(state);
         let dim = self.dim();
-        let ok = self.with_plugins(|rt, h| rt.on_block_break(h, &p, api_pos(pos, dim), &block)).unwrap_or(true);
-        if !ok {
+        let asked_by = self.plugins.breaking_for.clone();
+        let ok = self.with_plugins(|rt, h| rt.on_block_break(h, &p, api_pos(pos, dim), &block, asked_by.as_deref())).unwrap_or(true);
+        // (Nobody was digging what a plugin wanted broken.)
+        if !ok && asked_by.is_none() {
             if let Some(pl) = self.players.get_mut(&id) {
                 (pl.dig, pl.late_dig) = (None, None);
             }
@@ -1638,6 +1640,9 @@ impl Sim {
             }
             self.flush();
         }
+        if !self.plugins.breaks.is_empty() {
+            self.plugin_breaks_tick();
+        }
         if !self.plugins.spinning.is_empty() {
             self.spin_models();
         }
@@ -1652,6 +1657,33 @@ impl Sim {
         }
         if !self.plugins.awaited.is_empty() {
             self.plugin_chunks_tick();
+        }
+    }
+
+    /// Players break the blocks plugins asked for (`break-block-as`), each like one they dug.
+    /// What plugins ask for because of these waits for the next tick.
+    fn plugin_breaks_tick(&mut self) {
+        let back = self.dim();
+        for b in std::mem::take(&mut self.plugins.breaks) {
+            let there = self.players.get(&b.player).is_some_and(|p| p.snap.dim == b.dim && p.health > 0.0);
+            if !there || !self.open_levels().contains(&b.dim) {
+                continue;
+            }
+            if self.dim() != b.dim {
+                self.enter(b.dim);
+            }
+            let [x, y, z] = b.pos;
+            if registry().block_index(self.bs(b.pos)) != b.block {
+                continue;
+            }
+            self.plugins.breaking_for = Some(b.plugin);
+            self.destroy_block(b.player, x, y, z);
+            self.plugins.breaking_for = None;
+        }
+        self.send_block_changes();
+        self.flush();
+        if self.dim() != back {
+            self.enter(back);
         }
     }
 
@@ -2633,11 +2665,21 @@ impl pl::Host for Sim {
         Ok(())
     }
 
+    fn killer(&mut self, id: i32) -> Option<i32> {
+        if !self.plug_find(id) {
+            return None;
+        }
+        match self.mobs.list.get(&id) {
+            Some(m) => self.mob_kill_credit(m),
+            None => self.kill_credit(id),
+        }
+    }
+
     fn spawn_reason(&mut self, id: i32) -> Option<&'static str> {
         if !self.plug_find(id) {
             return None;
         }
-        self.mobs.list.get(&id).filter(|m| m.t.has(mob::MobType::LIVING)).map(|m| m.spawn_reason.name())
+        self.mobs.list.get(&id).filter(|m| m.t.has(mob::MobType::LIVING)).map(|m| m.first_reason().name())
     }
 
     fn walk_to(&mut self, id: i32, to: pl::Vec3, speed: f64) -> Result<bool, String> {
@@ -3150,6 +3192,26 @@ impl pl::Host for Sim {
         broke
     }
 
+    fn break_block_as(&mut self, plugin: &str, player: i32, pos: pl::BlockPos) -> Result<(), String> {
+        let at = self.plug_block(pos)?;
+        let dim = self.dim();
+        let p = self.players.get(&player).ok_or("no such player")?;
+        if p.snap.dim != dim {
+            return Err("the player is in another dimension".into());
+        }
+        let state = self.bs(at);
+        let info = registry().info(state);
+        if info.has(flag::AIR) {
+            return Err("there is no block there".into());
+        }
+        if info.hardness < 0.0 && p.gamemode != 1 || !self.may_break(player, at) {
+            return Err("the player cannot break that block".into());
+        }
+        let block = registry().block_index(state);
+        self.plugins.breaks.push(pl::BreakAs { plugin: plugin.into(), player, dim, pos: at, block });
+        Ok(())
+    }
+
     fn block_data(&mut self, pos: pl::BlockPos) -> Option<String> {
         let at = self.plug_block(pos).ok()?;
         self.data_get_root(&DataTarget::Block(at)).ok().map(snbt)
@@ -3339,6 +3401,16 @@ impl pl::Host for Sim {
             solid: !boxes.is_empty(),
             full_cube: boxes.len() == 1 && boxes[0] == [0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
             replaceable: info.has(flag::REPLACEABLE),
+        })
+    }
+
+    fn block_boxes(&mut self, block: &str, kind: pl::BlockBoxesKind) -> Option<Vec<pl::BlockBox>> {
+        let state = named_state(block)?;
+        let at = |x: f64, y: f64, z: f64| pl::Vec3 { x, y, z };
+        let of = |b: [f64; 6]| pl::BlockBox { from: at(b[0], b[1], b[2]), to: at(b[3], b[4], b[5]) };
+        Some(match kind {
+            pl::BlockBoxesKind::Solid => crate::game::collide::shape_at(state, [0; 3]).iter().map(|b| of(b.map(f64::from))).collect(),
+            pl::BlockBoxesKind::Outline => crate::data::outlines::boxes(state, [0; 3]).map(of).collect(),
         })
     }
 

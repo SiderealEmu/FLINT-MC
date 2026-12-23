@@ -700,7 +700,7 @@ impl Sim {
     fn save_tree(&self, id: i32, depth: u32) -> Option<crate::nbt::Compound> {
         let (mut c, pos, vehicle) = match self.mobs.list.get(&id) {
             Some(m) if m.removed || depth > 0 && !m.t.has(MobType::SAVE) => return None,
-            Some(m) => (mob::save::save(m), m.pos, m.vehicle),
+            Some(m) => (mob::save::save_known(m, self.plugins.running()), m.pos, m.vehicle),
             None => (self.light_nbt(id)?, self.entities.get(&id)?.pos, self.vehicle_of(id)),
         };
         // `saveWithoutId`: a passenger's saved place is its vehicle's, at its own height.

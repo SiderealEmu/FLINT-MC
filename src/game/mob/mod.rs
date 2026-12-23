@@ -1407,6 +1407,9 @@ pub struct Mob {
     pub ambient_sound_time: i32,
     pub xp_reward: i32,
     pub spawn_reason: SpawnReason,
+    /// Why it was in the world at first, for one that was saved or changed worlds since
+    /// (see `first_reason`).
+    pub came_as: Option<SpawnReason>,
 
     // ----- AgeableMob / Animal / TamableAnimal -----
     /// Negative while a baby (vanilla `age`).
@@ -1461,7 +1464,7 @@ crate::clone_fields!(Mob {
     frozen_ticks, age, no_action_time, attrs, effects, effects_dirty, equipment, drop_chances, equipment_dirty, gear_version, swing_time, persistent,
     death_loot, no_ai, left_handed, can_pick_up_loot, silent, no_gravity, glowing, invulnerable, custom_name, custom_data, tags, team, target,
     unfit_target, home, leash, leash_spin, passengers, controller, vehicle, controlled_by_mob, steer, boarding_cooldown, portal, controlled, jockey,
-    using, stabbed, in_boat, dry_below, ambient_sound_time, xp_reward, spawn_reason, baby_age, forced_age, forced_age_timer, age_lock_timer, in_love,
+    using, stabbed, in_boat, dry_below, ambient_sound_time, xp_reward, spawn_reason, came_as, baby_age, forced_age, forced_age_timer, age_lock_timer, in_love,
     love_cause, owner, vibration, stuck_things, sitting, anger_end, angry_at, data, tracker, viewers, removed, fresh, ai, kind, raider, b,
 });
 
@@ -1521,6 +1524,37 @@ pub enum SpawnReason {
 }
 
 impl SpawnReason {
+    pub const ALL: [SpawnReason; 19] = [
+        SpawnReason::Natural,
+        SpawnReason::ChunkGeneration,
+        SpawnReason::Spawner,
+        SpawnReason::Structure,
+        SpawnReason::Breeding,
+        SpawnReason::MobSummoned,
+        SpawnReason::Jockey,
+        SpawnReason::Event,
+        SpawnReason::Conversion,
+        SpawnReason::Reinforcement,
+        SpawnReason::Triggered,
+        SpawnReason::Bucket,
+        SpawnReason::SpawnItemUse,
+        SpawnReason::Command,
+        SpawnReason::Dispenser,
+        SpawnReason::Patrol,
+        SpawnReason::TrialSpawner,
+        SpawnReason::Load,
+        SpawnReason::Dimension,
+    ];
+
+    pub fn named(name: &str) -> Option<SpawnReason> {
+        SpawnReason::ALL.into_iter().find(|r| r.name() == name)
+    }
+
+    /// It is here because it was here before.
+    fn returns(self) -> bool {
+        matches!(self, SpawnReason::Load | SpawnReason::Dimension)
+    }
+
     /// Its name in vanilla's `EntitySpawnReason`, in lowercase (the plugin API's names).
     pub fn name(self) -> &'static str {
         match self {
@@ -1548,6 +1582,12 @@ impl SpawnReason {
 }
 
 impl Mob {
+    /// Why it came into the world in the first place, as far as that is known: being saved with
+    /// its chunk or going through a portal is no news about it.
+    pub fn first_reason(&self) -> SpawnReason {
+        if self.spawn_reason.returns() { self.came_as.unwrap_or(self.spawn_reason) } else { self.spawn_reason }
+    }
+
     /// `getLootTable`: its own, or what its kind drops; none for a type without one.
     pub fn loot_table(&self) -> Option<&str> {
         let own = || self.own.filter(|o| o.drops.is_some());
@@ -1687,6 +1727,7 @@ impl Mob {
             // `Monster` sets 5; other types set their own in `create`.
             xp_reward: if t.is_a(base::MONSTER) { 5 } else { 0 },
             spawn_reason: reason,
+            came_as: None,
             baby_age: 0,
             forced_age: 0,
             forced_age_timer: 0,

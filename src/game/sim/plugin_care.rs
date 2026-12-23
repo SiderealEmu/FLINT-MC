@@ -6,7 +6,7 @@
 use super::plugins::strip_codes;
 use super::*;
 use crate::game::sim::commands::Origin;
-use crate::plugin::{self as pl, Asked, Standing};
+use crate::plugin::{self as pl, API_VERSION, Asked, Standing};
 use crate::text::Text;
 
 const USAGE: &str = "§cUsage: /plugins [list|check|reload|stopped|on <plugin>|off <plugin>|<plugin>]";
@@ -96,6 +96,9 @@ impl Sim {
             (.., Some(why)) => format!("§cIt does not run: {why}"),
             _ => "§cIt does not run".into(),
         });
+        if let Some(older) = &p.older {
+            out.push(format!("§7It was built for plugin API {older}, which still runs on this server's {API_VERSION}"));
+        }
         let list = |optional: bool| {
             let said = i.needs.iter().filter(|n| n.optional == optional).map(|n| {
                 let runs = all.iter().find(|o| o.runs && (o.info.id == n.id || o.info.offers.contains(&n.id)));

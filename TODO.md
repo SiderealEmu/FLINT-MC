@@ -562,6 +562,9 @@ side ([guide](plugin-sdk/README.md)).
   vanilla's do, on both editions, and an event for whoever steps on a pressure plate (API 0.57; Java
   has room for 76 looks of them). Tested with scripted clients, on Java in the official game too.
 - [ ] More shapes for plugin blocks (buttons, torches, beds)
+- [x] Plugins that break many blocks for a player (a whole tree) so that other plugins are asked
+  about each, mobs from spawners that stay known as such after their chunk was put away, and the
+  boxes of any block (API 0.58). Tested with scripted clients.
 - [x] Plugin items that are food, tools and weapons, or armour: they work like the
   vanilla item they are modelled on, with the plugin's own numbers, on both editions.
   Tested with scripted clients.
@@ -603,7 +606,8 @@ side ([guide](plugin-sdk/README.md)).
   come in a window)
 - [x] A SQL database of each plugin's own (SQLite built in, with size and time limits) and
   web requests, only to the hosts the server's owner lists per plugin in flint.toml
-- [ ] Network connections for plugins other than web requests (WebSockets, raw TCP)
+- [x] Web sockets for plugins, to the same hosts: a chat linked with another service (API 0.59)
+- [ ] Raw TCP connections for plugins, and ports they listen on
 - [x] What a server's staff needs, per player: flying in any mode and its speed, hiding
   players (also from everyone without a permission), other players' inventories and ender
   chests open for changes, workstations and a trash chest without a block, a time and
@@ -637,6 +641,8 @@ side ([guide](plugin-sdk/README.md)).
   played in many times). Tested with scripted clients.
 - [x] Plugin recipes in Java's recipe book: learned from what goes into them, laid out by a
   click, taught and taken away by plugins. Tested with scripted clients.
+- [x] Plugins built for an older version of the plugin API run on newer servers without being built
+  again, from API 0.51 on, and a test that a change to the API does not leave them behind.
 - [x] Plugins see the whole plugins folder (what is switched off or cannot run, and why) and
   can switch plugins for an owner from a menu. Tested in unit tests and with scripted clients.
 - [x] Every item and recipe there is, for plugins that look them up (a recipe browser).

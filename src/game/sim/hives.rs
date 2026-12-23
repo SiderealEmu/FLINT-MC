@@ -73,8 +73,8 @@ impl Occupant {
         Tag::Compound(c)
     }
     /// `Occupant.of`: a bee as the hive keeps it.
-    fn of(m: &Mob) -> Occupant {
-        let mut entity = mob::save::save(m);
+    fn of(m: &Mob, plugins: bool) -> Occupant {
+        let mut entity = mob::save::save_known(m, plugins);
         for k in FORGOTTEN.iter().chain(&["UUID"]) {
             entity.remove(k);
         }
@@ -360,7 +360,7 @@ impl Sim {
         self.eject_passengers(id);
         self.leash_drop(id, true);
         let Some(m) = self.mobs.list.get_mut(&id) else { return };
-        let b = Occupant::of(m);
+        let b = Occupant::of(m, self.plugins.running());
         let flower = bee::state(m).and_then(|s| s.flower);
         m.removed = true;
         let hive = &mut self.hive_mut(p).now;
