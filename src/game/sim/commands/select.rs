@@ -48,7 +48,7 @@ impl Ent {
     /// An item, an orb, a falling block or lit TNT.
     fn of_light(id: i32, e: &Entity) -> Ent {
         let size = e.size();
-        Ent { id, uuid: e.uuid, ty: e.type_id(), kind: e.type_id(), pos: e.pos, rot: e.rot, width: size, height: size, eye: size * 0.85, alive: true }
+        Ent { id, uuid: e.uuid, ty: e.type_id(), kind: e.type_id(), pos: e.pos, rot: e.rot, width: size, height: size, eye: e.eye_height(), alive: true }
     }
 }
 
