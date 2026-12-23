@@ -364,7 +364,11 @@ impl Sim {
         if at.is_none() && c.get("Pos").is_none() {
             return None;
         }
-        if !e.read(c) || self.entities.by_uuid(e.uuid).is_some() || self.mobs.list.by_uuid(e.uuid).is_some() {
+        if !e.read(c) {
+            self.load_alone(c, at);
+            return None;
+        }
+        if self.entities.by_uuid(e.uuid).is_some() || self.mobs.list.by_uuid(e.uuid).is_some() {
             return None;
         }
         e.pos = at.unwrap_or(e.pos);
@@ -375,12 +379,25 @@ impl Sim {
         Some(id)
     }
 
+    /// An item with nothing in it is gone at once, but what rides it comes (`addFreshEntity` for
+    /// each of them).
+    fn load_alone(&mut self, c: &Compound, at: Option<[f64; 3]>) {
+        for rider in c.list("Passengers").unwrap_or_default().iter().filter_map(Tag::as_compound) {
+            let at = at.or_else(|| if rider.get("Pos").is_none() { read_pos(c) } else { None });
+            match at {
+                Some(at) => _ = self.summon_with_riders(rider, at),
+                None => _ = self.load_with_passengers(rider),
+            }
+        }
+    }
+
     /// `/summon` of one of these four with its data, at `pos` whatever the data says. `None`
     /// for an item with nothing in it, which is gone before it is there.
     pub(super) fn summon_simple(&mut self, kind: &str, pos: [f64; 3], c: &Compound) -> Option<i32> {
         let mut e = Entity::new(Body::new(kind));
         let uuid = uuid_in(c, "UUID");
         if !e.read(c) {
+            self.load_alone(c, Some(pos));
             return None;
         }
         e.uuid = uuid.unwrap_or(e.uuid);

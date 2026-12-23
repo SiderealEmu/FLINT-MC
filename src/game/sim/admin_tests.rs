@@ -242,3 +242,32 @@ fn a_forced_game_mode_meets_who_joins() {
     s.cmd.admin.settings.force_gamemode = true;
     assert_eq!(join_saved(&mut s, "Forced", c).0.gamemode, 2);
 }
+
+/// An item with nothing in it is gone before it is there; who rides it comes all the same.
+#[test]
+fn riders_of_nothing_come_alone() {
+    let mut s = sim("riders-of-nothing");
+    run(&mut s, "forceload add 0 0 15 15");
+    let count = |s: &mut Sim| run(s, "execute if entity @e[tag=mm]");
+    run(&mut s, "summon item 2.5 -60 5 {Tags:[mm],Passengers:[{id:pig,Tags:[mm],NoAI:1b,Passengers:[{id:marker,Tags:[mm]}]}]}");
+    assert_eq!(count(&mut s), "Test passed. Count: 2");
+    run(&mut s, "summon pig 2.5 -60 9 {Tags:[mm],NoAI:1b,Passengers:[{id:item,Tags:[mm],Passengers:[{id:marker,Tags:[mm]}]}]}");
+    assert_eq!(count(&mut s), "Test passed. Count: 4");
+    assert_eq!(run(&mut s, "execute if entity @e[tag=mm,x=2.5,y=-60,z=9.5,distance=..0.1]"), "Test passed. Count: 2");
+}
+
+/// `updatePlayerAbilities` in a new body: it starts in the world's default mode, a spectator's
+/// flies, and going on in a creative one does not end that.
+#[test]
+fn who_is_reborn_does_not_fly() {
+    let mut s = sim("reborn-flight");
+    let (p, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    let mut again = |default: u8, mode: u8, flying: bool| {
+        s.s.gamemode = default;
+        let pl = s.players.get_mut(&p).unwrap();
+        (pl.gamemode, pl.flying, pl.dead) = (mode, flying, true);
+        s.respawn(p);
+        s.players[&p].flying
+    };
+    assert_eq!([again(0, 1, true), again(1, 0, false), again(0, 3, false), again(3, 1, false), again(3, 0, false)], [false, false, true, true, false]);
+}

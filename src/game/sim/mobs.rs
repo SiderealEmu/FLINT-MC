@@ -1037,6 +1037,11 @@ impl Sim {
         self.load_tree(&c, 0, Some(pos), &mut |m, saved| summoned(m, saved, pos))
     }
 
+    /// Something from data at `pos`, with what rides it.
+    pub(super) fn summon_with_riders(&mut self, c: &crate::nbt::Compound, pos: [f64; 3]) -> Option<i32> {
+        self.load_tree(c, 0, Some(pos), &mut |m, saved| summoned(m, saved, pos))
+    }
+
     /// The `Passengers` in the data of an item, orb, falling block or TNT that was summoned.
     pub(super) fn summon_riders(&mut self, id: i32, c: &crate::nbt::Compound, pos: [f64; 3]) {
         self.load_riders(id, c, 0, Some(pos), &mut |m, saved| summoned(m, saved, pos));

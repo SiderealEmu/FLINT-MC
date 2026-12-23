@@ -351,6 +351,7 @@ impl Sim {
             return;
         }
         p.portal.won_game = false;
+        p.lands_in_a_new_body(self.s.gamemode);
         let from = p.snap.dim;
         let (dim, at, yaw, pitch) = self.respawn_target(id, false, true);
         let pos = Pos { x: at[0], y: at[1], z: at[2], yaw, pitch, on_ground: true };
