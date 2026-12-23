@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.59.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.62.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 Flint's official plugins are in their own repository,
@@ -166,8 +166,9 @@ impl Plugin for Shop {
 - **`named(name)`**: a name for people, such as `"Ruby Gems"`. The id stays.
 
 Everything a plugin adds is under its own id (`gems:ruby`), so two plugins never overwrite
-each other's items and blocks. To work together, plugins send each other messages: see
-the [`bakery`](examples/bakery/src/lib.rs), which sells bread for the coins of the
+each other's items and blocks. To work together, plugins ask each other: see
+[asking another plugin](#asking-another-plugin) and the
+[`bakery`](examples/bakery/src/lib.rs), which sells bread for the coins of the
 [`bank`](examples/bank/src/lib.rs).
 
 ## What a plugin can do
@@ -191,6 +192,7 @@ sending an event that no plugin handles, so unused events cost nothing.
 | `on_player_command` | a player runs any command, vanilla ones too | yes |
 | `on_block_break`, `on_block_place` | a player breaks or places a block (`face`: the side of the clicked block a new one goes against) | yes |
 | `on_block_hit` | a player hits a block, which starts to dig it (`face`: the side they hit) | yes (the block stays whole) |
+| `on_shown_block_click` | a player clicked on a block that only they are shown (`attack`: with the button that hits) | |
 | `on_interact` | a player uses an item or right-clicks a block (`server::clicked()` tells which side, and where on it) | yes |
 | `on_interact_entity` | a player right-clicks a mob or another entity | yes |
 | `on_move` | a player moved (every movement packet, so keep it quick) | yes (they are put back) |
@@ -205,8 +207,10 @@ sending an event that no plugin handles, so unused events cost nothing.
 | `on_sleep`, `on_wake` | a player lies down in a bed, or got up from it | sleeping: yes (they stay up) |
 | `on_hold_slot` | a player turned to another slot of the hotbar | |
 | `on_hunger` | a player is about to lose a point of food | yes |
+| `on_swing` | a player swung their arm at nothing: a click of the attack button with no block or entity in reach (`item` is what they hold; `Player::looking_at` finds what is further away) | |
 | `on_level_change` | a player's experience level changed | |
 | `on_craft` | a player crafted something, at any table that makes things from a recipe (`item` with how many; `recipe` is its id) | |
+| `on_make` | a machine made something: a furnace, a smoker, a blast furnace or a campfire cooked, a brewing stand brewed, a crafter crafted (`used` and `made` are the items; once for each time) | |
 | `on_enchant` | a player enchanted an item at an enchanting table | |
 | `on_trade` | a player bought something from a villager or a wandering trader | |
 | `on_advancement` | a player finished an advancement (its id, and its title when it has a place on the screen) | |
@@ -243,6 +247,7 @@ sending an event that no plugin handles, so unused events cost nothing.
 | `on_menu_take`, `on_menu_change` | a player is about to take what is in a `take_only` slot of such a menu; they changed what is in its open slots | `on_menu_take` |
 | `on_timer` | a task from `server::schedule` is due | |
 | `on_message` | another plugin published a message | |
+| `on_ask` | another plugin asks this one something and waits for the answer (see [asking another plugin](#asking-another-plugin)) | `Reply` is the answer |
 | `on_http_response`, `on_socket` | an answer to a web request, or news from a web socket (see [web requests](#web-requests)) | |
 
 Return `Outcome::Allow` to let it happen or `Outcome::Cancel` to stop it. When several
@@ -356,8 +361,8 @@ own](#worlds-of-your-own)), and calls work in any of them.
 - **One player at a time:** `set_flight` and `get_flight`, `hold_still`, `hide_player`, `show_player` and
   `can_see`, `set_player_time` and `set_player_weather`, `set_list_name`,
   `set_list_order`, `set_name_tag`,
-  `open_inventory`, `open_workstation`, `open_disposal`: see
-  "Looking after players" below.
+  `open_inventory`, `open_workstation`, `open_disposal`, and `known_players` and
+  `get_away_player` for those who are not here: see "Looking after players" below.
 - **Text:** `broadcast`, `send_message`, `send_action_bar`, `send_title`, and `reply` to
   answer whoever ran the current command (a player or the console). Text is a plain string
   with `§` color codes (`flint_plugin::color` has them), which both editions show.
@@ -387,7 +392,7 @@ own](#worlds-of-your-own)), and calls work in any of them.
   player.give_stack(&sword)?;
   ```
 - **Entities:** `entities(dimension)`, `entities_near(center, radius)`, `get_entity`,
-  `spawn_entity(kind, at, data)` (any vanilla entity or a mob of a plugin's own, with optional NBT such as
+  `entity_by_uuid`, `spawn_entity(kind, at, data)` (any vanilla entity or a mob of a plugin's own, with optional NBT such as
   `{CustomName:"Rex",NoAI:1b}`), `remove_entity`, `damage`, `set_health`, `teleport`,
   `velocity`, `set_velocity` and `add_velocity` (on top of how it moves already: a player
   who walks goes on walking), `on_ground`, `set_on_fire` and `fire_ticks`, `eye_location`,
@@ -476,10 +481,57 @@ own](#worlds-of-your-own)), and calls work in any of them.
   `plugin_problems` says what else the owner should know. A plugin for the owner switches
   them with `run_command_as(player, "plugins off gems")`: the player needs the level for it as
   always, and a reload starts all plugins anew, the one that asked too.
-- **Other plugins:** `publish(topic, payload)` sends a message to every other plugin's
-  `on_message`, so plugins can offer each other services without sharing code.
+- **Other plugins:** `ask(who, question, details)` asks one of them and has the answer at
+  once, `publish(topic, payload)` tells all of them something (`on_message`): see
+  [asking another plugin](#asking-another-plugin).
 - **Logging:** `info!`, `warn!`, `error!` write to the server log, labelled with the
   plugin's id.
+
+### Asking another plugin
+
+Plugins offer each other services without sharing code. One asks:
+
+```rust
+match server::ask("economy", "take", &format!("{} 30 a new sign", player.uuid))? {
+    Some(left) => player.send_message(&format!("Paid. You have {left} coins left.")),
+    None => { /* nobody here knows that question */ }
+}
+```
+
+and the other one answers, while the first one waits:
+
+```rust
+fn on_ask(&mut self, from: String, question: String, details: String) -> Reply {
+    match question.as_str() {
+        "balance" => self.balance(&details).into(), // a Result<String, String> is an answer
+        _ => Reply::Pass,                           // not mine
+    }
+}
+```
+
+- `who` is a plugin's id, or something it `offers` (above). If several offer it, they are asked in
+  the order they started until one answers.
+- `Ok(Some(answer))`: it was answered. `Ok(None)`: nobody by that name runs here or knows the
+  question (say [`needs`](#plugins-that-go-together) if you cannot do without the other one).
+  `Err(why)`: it refused (`Reply::Refuse`).
+- Questions, details and answers are text, up to 1 MiB each: words, numbers or JSON, as the two
+  agree. Say in your plugin's own guide which questions it answers.
+- Nothing else happens in the game until the answer is there, so answer from what you know. The
+  time an answer takes counts for the one who answers, not for the one who waits.
+- The one who is asked may ask others, four deep. A plugin that is busy cannot be asked: if A asks
+  B, B cannot ask A back meanwhile, and gets an error.
+- `publish(topic, payload)` is for news that is nobody's in particular: every other plugin hears
+  it in `on_message` a moment later, and nobody answers.
+
+Plugins that offer the same thing should answer the same questions. For **`economy`** these are
+the ones the [`bank`](examples/bank/src/lib.rs) answers. Amounts are whole numbers:
+
+| Question | Details | Answer |
+| --- | --- | --- |
+| `balance` | `<uuid>` | how much the player has |
+| `take` | `<uuid> <amount> <what for>` | how much is left; refused if they have too little |
+| `give` | `<uuid> <amount> <what for>` | how much they have now |
+| `show` | `<amount>` | the amount in words for players, such as `30 coins` |
 
 ### Permissions
 
@@ -653,6 +705,24 @@ p.set_name_tag(Some(&NameTag::new().prefix("[Admin] ").colour(TextColour::Red)))
   hotbar, then armour from the head down and the offhand) or ender chest, wherever its
   owner is. Changes go both ways at once. With `can_change` false nothing can be moved.
   It closes when the owner leaves.
+- **Players who are away** are found with `KnownPlayer::find(name or UUID)`, or
+  `server::known_players()` for the names of everybody the server remembers:
+
+  ```rust
+  let who = KnownPlayer::find("Steve").ok_or("never been here")?;
+  if let Some(a) = who.away() {
+      // a.location, a.game_mode, a.health, a.food, a.level, a.last_seen (seconds since 1970)
+  }
+  let carried = who.items(PlayerItems::Inventory)?;       // 41 slots, or 27 of the ender chest
+  who.set_item(PlayerItems::Inventory, 0, None)?;
+  who.move_to(spawn)?;                                     // they come back there
+  p.open_items_of(&who, PlayerItems::EnderChest, true)?;   // like `open_inventory`
+  ```
+
+  All of these do the same for a player who is online, so a command need not ask. What is
+  changed is in the player's file within a second, and is what they find when they come
+  back, even in the next moment. Each player who is asked for is read from the disk: go
+  through hundreds of them over several ticks, not in one call.
 - **Workstations:** crafting table, anvil, grindstone, cartography table, loom, smithing
   table and stonecutter. What is left in them goes back to the player, and an anvil opened
   this way never wears down.
@@ -669,6 +739,57 @@ p.set_name_tag(Some(&NameTag::new().prefix("[Admin] ").colour(TextColour::Red)))
   clients the player is on a team of their own: the rules of the team they really are on
   (`/team`) stay, but teammates no longer see them while they are invisible.
 - **Lines about players:** answer `on_announce` with other words or with silence.
+
+### What only one player sees
+
+Blocks and entities can be on one player's screen and on nobody else's: the outline of what
+they are about to build, a path to follow, words that float for them, a find that is only
+theirs.
+
+```rust
+p.show_block(pos, Some("minecraft:gold_block"))?;        // nothing in the world changes
+p.show_blocks(outline, Some("minecraft:lime_stained_glass"))?;
+p.show_block(pos, None)?;                                // the real one again
+p.show_real_blocks();                                    // everywhere
+
+let words = server::spawn_entity("minecraft:text_display", over, Some("{billboard:\"center\",text:\"Yours\"}"))?;
+let words = server::get_entity(words).ok_or("gone")?;
+words.show_only_to(&[&p.uuid])?;
+words.set_saved(false)?;                                 // not left behind in the world
+self.words = words.uuid;                                 // server::entity_by_uuid finds it again
+```
+
+```rust
+fn on_shown_block_click(&mut self, player: Player, pos: BlockPos, block: String, attack: bool) -> Outcome {
+    player.show_block(pos, None).ok();
+    Outcome::Allow
+}
+```
+
+- **Blocks** stay on the player's screen whatever happens to the real ones meanwhile, when the
+  player walks away and comes back, and through a trip to another dimension. They go when the
+  plugin shows the real ones, when the plugins stop and when the player leaves. A player can be
+  shown 16384 at a time. Blocks of a plugin's own go too.
+- **They are pictures.** The world, its mobs and its light know nothing of them, and the server
+  goes by the real blocks: a wall shown as air still stops whoever walks into it, and a floor
+  that is only shown does not hold them. For something everybody can stand on, see
+  [Structures that move](#structures-that-move).
+- **Clicks** on them, with either button, do nothing to the world and come as
+  `on_shown_block_click`, to all plugins: compare `pos` with your own.
+- **Entities** of any kind but players (`hide` is for those) can be shown to a list of players,
+  by their UUIDs. Say so in the same call that spawns it, and nobody else catches a glimpse.
+  Others may hear it, and mobs and blocks notice it as ever; an item can be picked up by anyone
+  unless its data names an `Owner`. The world keeps the list with the entity.
+- **Nothing left behind:** the world keeps every entity unless it is told not to. With
+  `set_saved(false)`, which is good for any helper of a plugin's and not only for these, it is
+  gone when its chunk goes out of play and when the server or the plugins stop. Take it away
+  yourself when the player leaves (`remove_entity`).
+- **An entity's id is not for keeping.** It gets another one each time its chunk comes back
+  into play and when it changes dimensions. Remember its UUID and ask `entity_by_uuid`, which
+  is none while the entity is not in play.
+
+The [`hunt`](examples/hunt/src/lib.rs) example is made of these: gold that everybody looks for
+on their own.
 
 ### Items of your own
 
@@ -2851,14 +2972,15 @@ The [`examples/`](examples) folder shows all of this.
   in a transaction, the richest players, each player's history) and posts every payment
   to a web address, such as a Discord webhook, once the owner allows its host.
 - [`bakery`](examples/bakery/src/lib.rs) sells bread for those coins: a plugin that needs
-  another one, and talks to it in messages.
+  another one, and asks it for the coins.
 - [`atlas`](examples/atlas/src/lib.rs) draws the land around a player from whole chunks:
   on a Java player's screen, on a map in anyone's hand and on a web page.
 - [`staff`](examples/staff/src/lib.rs) looks after players: flying, vanishing (and staying
   so after coming back), other players' inventories, workstations and a trash chest
-  anywhere, a sky of one's own, fire and frost, names in the player list, ranks above
-  heads, a call for help with words to click on, another text in the server list, its
-  own lines for joining, leaving and dying, and switching plugins on and off.
+  anywhere, what players who are away carry and where they are (`/peek`, `/seen`, `/bring`), a
+  sky of one's own, fire and frost, names in the player list, ranks above heads,
+  a call for help with words to click on, another text in the server list, its own lines for
+  joining, leaving and dying, and switching plugins on and off.
 - [`herald`](examples/herald/src/lib.rs) tells whoever listens (`/herald listen`) what
   players and their animals get up to, from a bed to a storm, and `/herald forbid containers` (or `sleeping`, `riding`,
   `pressing`, `hunting`...) keeps it from happening: a short example of each of those events.
@@ -2866,6 +2988,8 @@ The [`examples/`](examples) folder shows all of this.
   floor of glass that `/arena new` throws away and makes afresh, `/match`, which has
   everybody in it fight in two teams in a copy of it and counts who struck down whom, and
   `/wild <seed>`, a world like the overworld with another seed.
+- [`hunt`](examples/hunt/src/lib.rs) hides gold that only the player who typed `/hunt` sees,
+  under words that only they can read.
 - [`bridge`](examples/bridge/src/lib.rs) links the chat with another service through a web
   socket, and opens the line again when it breaks off.
 - [`flood`](examples/flood/src/lib.rs) raises the sea of new land to y 100: the smallest
@@ -2882,11 +3006,11 @@ cargo build --release --target wasm32-wasip2 --workspace
 
 ### Not in the API yet
 
-Shields of a plugin's own, other pictures of a held item for Bedrock players, fluids of a
+Other pictures of a held item for Bedrock players, fluids of a
 plugin's own, pictures on a Bedrock player's
-screen or in the lower half of a Java one's, brewing in a bottle of a plugin's own, entity selectors for players below level 2 (`minecraft.command.selector`), and
+screen or in the lower half of a Java one's, brewing in a bottle of a plugin's own, entity selectors for players below level 2 (`minecraft.command.selector`),
 network connections other than web
-requests (WebSockets, raw TCP), events for the blocks of a chunk being loaded (only its
+requests and web sockets (raw TCP), events for the blocks of a chunk being loaded (only its
 entities coming into play are reported), and cancelling a projectile's hit itself
 (cancel the damage it does instead).
 

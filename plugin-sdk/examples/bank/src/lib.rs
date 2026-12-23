@@ -109,14 +109,27 @@ impl Bank {
         Ok(format!("{}You paid {} {coins} coins (payment #{})", color::GREEN, payee.name, db::last_insert_id()))
     }
 
-    /// Another plugin's order: `<player's uuid> <coins> <what for>`.
-    fn charge(&self, order: &str) -> Result<(), String> {
-        let mut words = order.splitn(3, ' ');
-        let player = words.next().and_then(server::player_by_uuid).ok_or("That player is not online")?;
-        let coins: i64 = words.next().and_then(|n| n.parse().ok()).filter(|n| *n >= 0).ok_or("That is not a number of coins")?;
-        self.coins(&player)?;
-        let taken = db::execute("UPDATE accounts SET coins = coins - ?1 WHERE uuid = ?2 AND coins >= ?1", &[coins.into(), player.uuid.as_str().into()])?;
-        if taken == 0 { Err(format!("You do not have {coins} coins for {}", words.next().unwrap_or("that"))) } else { Ok(()) }
+    /// What other plugins ask of an economy (the guide's "Ask another plugin"). `details` is
+    /// `<player's uuid> <coins> <what for>`, or as much of it as the question takes.
+    fn answer(&self, question: &str, details: &str) -> Result<String, String> {
+        let mut words = details.splitn(3, ' ');
+        let mut word = || words.next().unwrap_or_default();
+        if question == "show" {
+            return Ok(format!("{} coins", word()));
+        }
+        let player = server::player_by_uuid(word()).ok_or("That player is not online")?;
+        let had = self.coins(&player)?;
+        let coins = match question {
+            "balance" => return Ok(had.to_string()),
+            _ => word().parse::<i64>().ok().filter(|n| *n >= 0).ok_or("That is not a number of coins")?,
+        };
+        let now = if question == "give" { had.saturating_add(coins) } else { had - coins };
+        if now < 0 {
+            let what_for = Some(word()).filter(|w| !w.is_empty()).unwrap_or("that");
+            return Err(format!("You do not have {coins} coins for {what_for}"));
+        }
+        db::execute("UPDATE accounts SET coins = ? WHERE uuid = ?", &[now.into(), player.uuid.as_str().into()])?;
+        Ok(now.to_string())
     }
 
     fn top(&self) -> Result<Vec<String>, String> {
@@ -186,13 +199,11 @@ impl Plugin for Bank {
         Outcome::Allow
     }
 
-    fn on_message(&mut self, _from: String, topic: String, payload: String) -> Outcome {
-        if topic == "economy/take" {
-            let (order, what) = payload.split_once(' ').unwrap_or((&payload, ""));
-            let answer = self.charge(what).map_or_else(|why| format!("no {why}"), |()| "ok".into());
-            server::publish("economy/taken", &format!("{order} {answer}"));
+    fn on_ask(&mut self, _from: String, question: String, details: String) -> Reply {
+        match question.as_str() {
+            "balance" | "take" | "give" | "show" => self.answer(&question, &details).into(),
+            _ => Reply::Pass,
         }
-        Outcome::Allow
     }
 
     fn on_http_response(&mut self, request: u32, response: Result<HttpResponse, String>) -> Outcome {

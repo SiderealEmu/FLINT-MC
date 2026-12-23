@@ -28,6 +28,8 @@ pub mod sites;
 pub mod ticks;
 pub mod view;
 pub mod walks;
+#[cfg(test)]
+mod wire_bench;
 pub mod worldgen;
 
 use crate::data::blocks::{flag, registry};
@@ -2139,7 +2141,7 @@ impl World {
         if let Some(p) = self.gen_pipeline() {
             p.release_memory();
         }
-        crate::release_free_memory();
+        crate::memory::release();
     }
 }
 

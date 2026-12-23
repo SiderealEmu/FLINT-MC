@@ -1,0 +1,94 @@
+//! What chunks weigh on the network: generates a player's view of real terrain in each
+//! dimension, encodes it for both editions and adds up the bytes a client is sent.
+//!
+//! `cargo test --release chunk_wire_bench -- --ignored --nocapture`
+//! FLINT_WIRE_R: view radius (default 8), FLINT_WIRE_SEEDS (default "12345,777"),
+//! FLINT_WIRE_LEVEL: compression level (default 4), FLINT_WIRE_DUMP: a folder to write the
+//! uncompressed packets to.
+
+use super::ChunkPos;
+use super::chunk::Chunk;
+use super::dim::Dim;
+use super::encode::{BedrockChunk, JavaChunk, bedrock_tail, java_tail};
+use super::pipeline::{Host, Pipeline};
+use super::worldgen::biome::{self, Source};
+use super::worldgen::terrain::Generator;
+use parking_lot::Mutex;
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+struct Sink(Mutex<BTreeMap<(i32, i32), Chunk>>);
+
+impl Host for Sink {
+    fn existing(&self, pos: ChunkPos) -> Option<Chunk> {
+        self.0.lock().get(&(pos.x, pos.z)).cloned()
+    }
+    fn deliver(&self, pos: ChunkPos, chunk: Chunk) {
+        self.0.lock().insert((pos.x, pos.z), chunk);
+    }
+}
+
+fn view(dim: &str, seed: i64, radius: i32) -> BTreeMap<(i32, i32), Chunk> {
+    let (g, dim) = match dim {
+        "nether" => (Generator::new("nether", Source::MultiNoise(biome::preset("nether").unwrap()), seed, 0, 256), Dim::Nether),
+        "end" => (Generator::new("end", Source::the_end(), seed, 0, 256), Dim::End),
+        _ => (Generator::new("overworld", Source::MultiNoise(biome::preset("overworld").unwrap()), seed, -64, 384), Dim::Overworld),
+    };
+    let p = Pipeline::for_dim(g.unwrap(), 4, true, dim);
+    let sink = Arc::new(Sink(Mutex::new(BTreeMap::new())));
+    let host: Arc<dyn Host> = sink.clone();
+    p.set_host(Arc::downgrade(&host));
+    let all: Vec<ChunkPos> = (-radius..=radius).flat_map(|z| (-radius..=radius).map(move |x| ChunkPos { x, z })).collect();
+    all.iter().for_each(|&c| p.request(c));
+    while all.iter().any(|c| !sink.0.lock().contains_key(&(c.x, c.z))) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let mut out = sink.0.lock().clone();
+    out.retain(|k, _| k.0.abs() <= radius && k.1.abs() <= radius);
+    out
+}
+
+#[test]
+#[ignore]
+fn chunk_wire_bench() {
+    let var = |k: &str, d: &str| std::env::var(k).unwrap_or(d.into());
+    let radius: i32 = var("FLINT_WIRE_R", "8").parse().unwrap();
+    let level: u32 = var("FLINT_WIRE_LEVEL", "4").parse().unwrap();
+    let dump = std::env::var("FLINT_WIRE_DUMP").ok();
+    for dim in ["overworld", "nether", "end"] {
+        for seed in var("FLINT_WIRE_SEEDS", "12345,777").split(',').map(|s| s.parse::<i64>().unwrap()) {
+            let chunks = view(dim, seed, radius);
+            let n = chunks.len();
+            for java in [true, false] {
+                let (mut raw, mut wire) = (0, 0);
+                let mut best = Duration::MAX;
+                for _ in 0..3 {
+                    let t = Instant::now();
+                    (raw, wire) = chunks.iter().fold((0, 0), |(raw, wire), (&(x, z), c)| {
+                        let (r, s) = match java {
+                            true => {
+                                let j = JavaChunk::build(c, level, 0);
+                                (j.spliced.len, j.spliced.deflated.len())
+                            }
+                            false => {
+                                let b = BedrockChunk::build(c, level, ChunkPos { x, z });
+                                (b.raw_len, b.spliced.deflated.len())
+                            }
+                        };
+                        (raw + r, wire + s)
+                    });
+                    best = best.min(t.elapsed());
+                }
+                let edition = if java { "java" } else { "bedrock" };
+                eprintln!("{dim} seed {seed} {edition}: {n} chunks, {} bytes each, {} raw, {:.0} us to make", wire / n, raw / n, best.as_secs_f64() * 1e6 / n as f64);
+            }
+            if let Some(dir) = &dump {
+                for (&(x, z), c) in &chunks {
+                    std::fs::write(format!("{dir}/{dim}.{seed}.{x}.{z}.java"), java_tail(c)).unwrap();
+                    std::fs::write(format!("{dir}/{dim}.{seed}.{x}.{z}.bedrock"), bedrock_tail(c, ChunkPos { x, z }).1).unwrap();
+                }
+            }
+        }
+    }
+}

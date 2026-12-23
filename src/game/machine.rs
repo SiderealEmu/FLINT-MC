@@ -167,6 +167,8 @@ pub struct TickOut {
     pub drops: Vec<ItemStack>,
     /// A brew finished (level event 1035).
     pub brewed: bool,
+    /// What was used up for something that is ready now, and what came of it (for plugins).
+    pub made: Option<(Vec<ItemStack>, Vec<ItemStack>)>,
     /// The bottle slots shown on the block changed.
     pub bottles: Option<[bool; 3]>,
 }
@@ -460,6 +462,7 @@ impl Furnace {
                             if self.cook_timer >= self.cook_total {
                                 self.cook_timer = 0;
                                 self.cook_total = self.scaled(time);
+                                out.made = Some((vec![items[0].with_count(1)], vec![result.clone()]));
                                 burn(items, &result);
                                 self.recipe_used(r);
                                 out.changed = true;
@@ -599,7 +602,7 @@ impl Brewing {
         if self.brew_time > 0 {
             self.brew_time -= 1;
             if self.brew_time == 0 && brewable {
-                self.brew(items, &mut out.drops);
+                out.made = Some(self.brew(items, &mut out.drops));
                 out.brewed = true;
             } else if !brewable || items[3].id != self.ingredient {
                 self.brew_time = 0;
@@ -621,17 +624,20 @@ impl Brewing {
         out
     }
 
-    /// `doBrew`.
-    fn brew(&mut self, items: &mut [ItemStack], drops: &mut Vec<ItemStack>) {
+    /// `doBrew`: what went into it, and the bottles that came of it.
+    fn brew(&mut self, items: &mut [ItemStack], drops: &mut Vec<ItemStack>) -> (Vec<ItemStack>, Vec<ItemStack>) {
         let ing = items[3].clone();
+        let (mut used, mut made) = (vec![ing.with_count(1)], Vec::new());
         for i in 0..3 {
             if let Some(r) = brewing_recipe(&items[i], &ing) {
                 if let Kind::Brewing { output, .. } = &recipes().get(r).kind {
-                    items[i] = output.clone();
+                    used.push(std::mem::replace(&mut items[i], output.clone()));
+                    made.push(output.clone());
                 }
             }
         }
         consume_fuel(items, 3, drops);
+        (used, made)
     }
 }
 

@@ -2125,12 +2125,13 @@ async function openMenus(c, run) {
   await close()
   const thanks = (c.got.text || []).map(t => t.message)
   await show('/donations')
-  const there = box.findIndex(i => i.network_id === stone)
+  // (A slot there always is, or the request cannot be written at all.)
+  const found = box.findIndex(i => i.network_id === stone), there = Math.max(found, 0)
   const id = (box[there] || {}).stack_id || 0
   const part = await move('take', 2, slot('container', there, id), slot('cursor', 0, 0))
   const whole = await move('take', 8, slot('container', there, id), slot('cursor', 0, 0))
   check('a donation box of one row takes nothing in the rows below it, keeps what is in it, and gives it out whole', short([r.status, beyond.status, part.status, whole.status]) === short(['ok', 'error', 'error', 'ok'])
-    && short(thanks) === short(['§aThank you for 8 items']) && there >= 0 && box.length === 54, short([r.status, beyond.status, part.status, whole.status]) + ' ' + short(thanks) + ' ' + there + ' ' + box.length)
+    && short(thanks) === short(['§aThank you for 8 items']) && found >= 0 && box.length === 54, short([r.status, beyond.status, part.status, whole.status]) + ' ' + short(thanks) + ' ' + found + ' ' + box.length)
   await close()
   await run('/clear'); await run('/gamemode creative')
   await run('/gamerule spawn_mobs true')
@@ -2195,6 +2196,16 @@ async function staff(c, run) {
   await close(bin.window_id, 'container')
   let r = await run('/clear BedPlug minecraft:apple 0')
   check('/trash takes what is put into it', put === 'ok' && r.length === 1 && !r[0].includes('5'), put + ' ' + short(r) + ' ' + short(apple))
+
+  // Somebody who is away: here the screen of a Bedrock player opens over what is in their file.
+  if ((await run('/seen PlugLate')).some(t => t.includes(' ago, at '))) {
+    clear('container_open', 'inventory_content')
+    await run('/peek PlugLate look', 600)
+    const over = (c.got.container_open || [])[0]
+    const size = (c.got.inventory_content || []).filter(p => over && p.window_id === over.window_id).map(p => p.input.length).pop()
+    if (over) await close(over.window_id, 'container')
+    check('/peek opens the things of who is away on Bedrock', over && over.window_type === 'container' && size === 54, short([over, size]))
+  }
 
   // A time and a weather of one's own.
   await run('/time set 1000')
@@ -2472,6 +2483,11 @@ async function news(c, run, eye, me) {
   const slots = [...await during(() => hold(6)), ...await during(() => hold(0))]
   check('it hears of the slot in a Bedrock hand', JSON.stringify(slots) === '["BedPlug turns from slot 0 to 6","BedPlug turns from slot 6 to 0"]', short(slots))
 
+  // A click (or tap) at nothing, which the game reports as such.
+  await run('/item replace entity BedPlug weapon.mainhand with minecraft:stick')
+  const swung = await during(() => input(c, { x: fx + 0.5, y: eye.y, z: fz + 0.5 }, { input_data: ['vertical_collision', 'missed_swing'] }))
+  check('it hears of a swing at nothing on Bedrock', JSON.stringify(swung) === '["BedPlug swings a stick at nothing"]', short(swung))
+
   const chest = { x: fx + 1, y: fy, z: fz }
   await run(`/setblock ${chest.x} ${chest.y} ${chest.z} minecraft:chest`)
   await run('/herald forbid containers')
@@ -2544,6 +2560,66 @@ async function news(c, run, eye, me) {
   await run('/clear')
 }
 
+// What only one player sees (API 0.61), with the hunt plugin: gold that is not there, and words.
+async function hunt(c, run, eye, me) {
+  const fx = Math.floor(eye.x), fy = Math.round(eye.y - 1.62), fz = Math.floor(eye.z)
+  const spots = [[0, 4], [4, 1], [3, -4], [-3, -4], [-4, 1]].map(([x, z]) => ({ x: fx + x, y: fy, z: fz + z }))
+  const gold = blockHash('minecraft:gold_block'), air = blockHash('minecraft:air')
+  // What each place was last said to hold.
+  const shown = () => spots.map(s => (c.got.update_block || []).filter(p => (p.layer || 0) === 0 && p.position.x === s.x && p.position.y === s.y && p.position.z === s.z).map(p => p.block_runtime_id >>> 0).pop())
+  // The words over the middle: a text display, which Bedrock is sent as a shape with text.
+  const words = () => (c.got.shapes || []).flatMap(t => t.match(/\d blocks? of gold to find/g) || [])
+  const clear = () => { for (const n of ['update_block', 'add_entity', 'shapes', 'remove_entity']) c.got[n] = [] }
+  const none = { network_id: 0, count: 0, metadata: 0, has_stack_id: false, block_runtime_id: 0, extra: { has_nbt: 'false', can_place_on: [], can_destroy: [] } }
+  const hit = async at => {
+    input(c, eye, { block_action: [{ action: 'start_break', position: at, face: 1 }] })
+    for (let i = 0; i < 6; i++) { input(c, eye); await sleep(50) }
+    await sleep(200)
+  }
+  const home = `/tp BedPlug ${fx + 0.5} ${fy} ${fz + 0.5}`
+  await run('/gamemode creative'); await run('/clear'); await run(`/fill ${fx - 5} ${fy} ${fz - 5} ${fx + 5} ${fy + 2} ${fz + 5} air`); await run(home, 600)
+  for (let i = 0; i < 4; i++) { input(c, eye); await sleep(50) }
+  clear()
+  let r = await run('/hunt', 700)
+  const first = shown(), read = words()
+  const real = await run(`/execute if block ${spots[0].x} ${fy} ${spots[0].z} minecraft:air`)
+  check('/hunt shows a Bedrock player blocks that are not there', first.every(s => s === gold) && real.some(t => t.includes('Test passed')), short([r, first, gold, real]))
+  check('and words that float for them', read.includes('5 blocks of gold to find'), short([read, c.got.add_entity]))
+
+  // Away, to where the game forgets it all, and back.
+  await run('/tp BedPlug 2300 100 2300', 1500); clear()
+  await run(home, 2000)
+  // (The words went with their chunk. The next find puts them up again.)
+  const back = shown(), again = words()
+  check('the gold is still there on Bedrock for who comes back', back.every(s => s === gold) && !again.length, short([back, again]))
+  for (let i = 0; i < 6; i++) { input(c, eye); await sleep(50) }
+
+  await run(`/setblock ${spots[1].x} ${fy} ${spots[1].z} minecraft:oak_planks`)
+  clear()
+  await hit(spots[0])
+  const one = shown()[0], left = words()
+  await hit(spots[1])
+  const two = shown()[1]
+  const whole = [await run(`/execute if block ${spots[0].x} ${fy - 1} ${spots[0].z} minecraft:grass_block`), await run(`/execute if block ${spots[1].x} ${fy} ${spots[1].z} minecraft:oak_planks`)]
+  check('a hit finds one, and the real blocks stay', one === air && two === blockHash('minecraft:oak_planks') && left.includes('4 blocks of gold to find') && whole.every(w => w.some(t => t.includes('Test passed'))),
+    short([one, two, left, whole]))
+  // The other button (a tap) finds one too.
+  clear()
+  c.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0, legacy_transactions: undefined }, transaction_type: 'item_use', actions: [],
+    transaction_data: { action_type: 'click_block', trigger_type: 'player_input', block_position: spots[2], face: 1, hotbar_slot: 0, hand: 'main_hand',
+      held_item: none, player_pos: eye, click_pos: { x: 0.5, y: 1, z: 0.5 }, block_runtime_id: 0, client_prediction: 'success', client_cooldown_state: 'off' } } })
+  await sleep(500)
+  const tapped = [shown()[2], words()]
+  check('a tap finds one too', tapped[0] === air && tapped[1].includes('2 blocks of gold to find'), short(tapped))
+  await hit(spots[3])
+  c.got.text = []; clear()
+  await hit(spots[4])
+  const said = (c.got.text || []).map(t => t.message), gone = (c.got.remove_entity || []).length
+  r = await run('/clear BedPlug minecraft:gold_ingot 0')
+  check('who has found all is told so on Bedrock', said.some(t => t.includes('You have found all the gold!')) && gone >= 1 && r.some(t => t.includes('Found 1 ')), short([said, gone, r]))
+  await run(`/setblock ${spots[1].x} ${fy} ${spots[1].z} air`); await run('/clear')
+}
+
 // Worlds made and thrown away while everybody plays (API 0.46), with the arena plugin. For
 // the game they look like the overworld, so going there leads through another dimension.
 async function worlds(c, run) {
@@ -2597,6 +2673,8 @@ async function main() {
   const readPacket = c.readPacket.bind(c)
   c.readPacket = buf => {
     if ((buf[0] & 0x7f) === 63 && buf.length > 1000) skins.push(Buffer.from(buf))
+    // (PrimitiveShapes, 328, which the library reads the old way: the texts of text displays.)
+    if (buf[0] === 0xc8 && buf[1] === 2) { (c.got.shapes = c.got.shapes || []).push(buf.toString()); return }
     return readPacket(buf)
   }
   c.on('packet', (des) => {
@@ -2752,6 +2830,7 @@ async function main() {
   if ((await run('/plugins')).some(t => t.includes('atlas'))) await atlas(c, run)
   if ((await run('/plugins')).some(t => t.includes('staff'))) await staff(c, run)
   if ((await run('/plugins')).some(t => t.includes('herald'))) await news(c, run, eye, BigInt(start.runtime_entity_id))
+  if ((await run('/plugins')).some(t => t.includes('hunt'))) await hunt(c, run, eye, BigInt(start.runtime_entity_id))
   if ((await run('/plugins')).some(t => t.includes('arena'))) await worlds(c, run)
   if ((await run('/plugins')).some(t => t.includes('bakery'))) await care(c, run, cmds)
 
@@ -2764,5 +2843,8 @@ function report () {
   for (const [n, ok, d] of results) { console.log((ok ? 'PASS ' : 'FAIL ') + n + (ok ? '' : ' -- ' + d)); if (ok) pass++ }
   console.log(`${pass}/${results.length} passed`)
 }
+// What was found out so far is told even if the player falls over.
+process.on('uncaughtException', e => { report(); console.log('FAIL ' + (e.stack || e)); process.exit(1) })
+process.on('unhandledRejection', e => { report(); console.log('FAIL ' + ((e && e.stack) || e)); process.exit(1) })
 main()
 setTimeout(() => { report(); console.log('TIMEOUT'); process.exit(1) }, 480000)

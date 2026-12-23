@@ -348,7 +348,7 @@ fn snap(v: f64) -> f64 {
     (v * 4096.0).round() / 4096.0
 }
 
-fn api_loc(p: Pos, d: Dim) -> pl::Location {
+pub(super) fn api_loc(p: Pos, d: Dim) -> pl::Location {
     pl::Location { dimension: api_dim(d), x: snap(p.x), y: snap(p.y), z: snap(p.z), yaw: p.yaw, pitch: p.pitch }
 }
 
@@ -379,7 +379,7 @@ pub(super) fn hopper_side(d: pl::Direction) -> hopper::Face {
     }
 }
 
-fn api_mode(g: u8) -> pl::GameMode {
+pub(super) fn api_mode(g: u8) -> pl::GameMode {
     match g {
         1 => pl::GameMode::Creative,
         2 => pl::GameMode::Adventure,
@@ -1984,6 +1984,34 @@ impl pl::Host for Sim {
         self.players.all().find(|p| p.snap.name.eq_ignore_ascii_case(name)).map(|p| self.to_api(p))
     }
 
+    fn known_player(&self, who: &str) -> Option<pl::KnownPlayer> {
+        self.plug_known_player(who)
+    }
+
+    fn known_players(&self) -> Vec<pl::KnownPlayer> {
+        self.plug_known_players()
+    }
+
+    fn away_player(&mut self, uuid: &str) -> Option<pl::AwayPlayer> {
+        self.plug_away_player(uuid)
+    }
+
+    fn away_items(&mut self, uuid: &str, items: pl::PlayerItems) -> Result<Vec<Option<pl::ItemStack>>, String> {
+        self.plug_away_items(uuid, items)
+    }
+
+    fn set_away_slot(&mut self, uuid: &str, items: pl::PlayerItems, slot: u8, item: Option<&pl::ItemStack>) -> Result<(), String> {
+        self.plug_set_away_slot(uuid, items, slot, item)
+    }
+
+    fn open_away_items(&mut self, viewer: i32, uuid: &str, items: pl::PlayerItems, can_change: bool) -> Result<(), String> {
+        self.plug_open_away_items(viewer, uuid, items, can_change)
+    }
+
+    fn move_away_player(&mut self, uuid: &str, to: pl::Location) -> Result<(), String> {
+        self.plug_move_away_player(uuid, to)
+    }
+
     fn player_by_uuid(&self, uuid: &str) -> Option<pl::Player> {
         let uuid = Uuid::parse_str(uuid).ok()?;
         self.players.all().find(|p| p.snap.uuid == uuid).map(|p| self.to_api(p))
@@ -2061,6 +2089,26 @@ impl pl::Host for Sim {
 
     fn show_player(&mut self, id: i32) {
         self.plug_hide(id, None)
+    }
+
+    fn show_blocks(&mut self, id: i32, blocks: &[pl::ShownBlock]) -> Result<(), String> {
+        self.plug_show_blocks(id, blocks)
+    }
+
+    fn show_real_blocks(&mut self, id: i32) {
+        self.plug_show_real(id)
+    }
+
+    fn set_seen_by(&mut self, id: i32, players: Option<Vec<String>>) -> Result<(), String> {
+        self.plug_set_seen_by(id, players)
+    }
+
+    fn set_saved(&mut self, id: i32, saved: bool) -> Result<(), String> {
+        self.plug_set_saved(id, saved)
+    }
+
+    fn seen_by(&mut self, id: i32) -> Option<Vec<String>> {
+        self.plug_seen_by(id)
     }
 
     fn can_see(&self, viewer: i32, id: i32) -> bool {
@@ -2518,6 +2566,11 @@ impl pl::Host for Sim {
 
     fn entity(&mut self, id: i32) -> Option<pl::Entity> {
         if self.plug_find(id) { self.api_entity(id) } else { None }
+    }
+
+    fn entity_by_uuid(&mut self, uuid: &str) -> Option<pl::Entity> {
+        let id = self.ent_by_uuid_anywhere(Uuid::parse_str(uuid).ok()?)?;
+        self.entity(id)
     }
 
     fn entities(&mut self, dimension: pl::Dimension) -> Vec<pl::Entity> {

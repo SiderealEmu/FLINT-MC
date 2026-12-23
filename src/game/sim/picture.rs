@@ -167,7 +167,8 @@ impl Sim {
     }
 
     /// Bring what was touched since into a kept picture; `None` if a new one has to be made.
-    /// In a new tick that is every player and item, too, and what goes by the time.
+    /// In a new tick that is every player and item, too, and what goes by the time. (Also when
+    /// something went through all of them.)
     fn put_right(&mut self, mut k: Kept) -> Option<Kept> {
         let teams = !self.cmd.scores.teams.is_empty();
         if k.teams != teams {
@@ -175,24 +176,24 @@ impl Sim {
         }
         let new_tick = k.of != self.picture_tick();
         let mobs = self.mobs.list.touched.since(k.read[0])?;
-        if mobs.len() > self.mobs.list.len() || new_tick && (k.scene.worn() || !k.scene.players().map(|p| p.id).eq(self.players.keys().copied())) {
+        let players = self.players.touched.since(k.read[1]).filter(|_| !new_tick);
+        let lights = self.entities.touched.since(k.read[2]).filter(|_| !new_tick);
+        if mobs.len() > self.mobs.list.len() || new_tick && k.scene.worn() || players.is_none() && !k.scene.players().map(|p| p.id).eq(self.players.keys().copied()) {
             return None;
         }
         let now = self.world.game_time();
         // (Copied if somebody up the stack still reads the last one.)
         let s = Arc::make_mut(&mut k.scene);
-        let (players, lights): (Cow<[i32]>, &[i32]) = if new_tick {
+        if new_tick {
             s.new_tick(now as i64);
             s.sequences = Some(self.sequences.clone());
             s.ships = self.ships();
             for id in s.villagers_there() {
                 s.put_kin(id, self.mobs.list.get(&id).filter(|m| !m.removed).map(|m| &**m));
             }
-            (self.players.keys().copied().collect(), &[])
-        } else {
-            (self.players.touched.since(k.read[1])?.into(), self.entities.touched.since(k.read[2])?)
-        };
-        let mut moved = new_tick || !players.is_empty();
+        }
+        let players: Cow<[i32]> = players.map_or_else(|| self.players.keys().copied().collect(), Into::into);
+        let mut moved = new_tick || !players.is_empty() || lights.is_none();
         for &id in &*players {
             match self.players.get(&id).filter(|p| p.snap.dim == self.players.dim) {
                 // Players come before all mobs, in the list's own order.
@@ -249,7 +250,7 @@ impl Sim {
                 None => s.item(*id).is_none(),
             }
         };
-        if new_tick || !lights.iter().all(told) {
+        if !lights.is_some_and(|l| l.iter().all(told)) {
             self.picture_items(s);
         }
         self.finish_picture(s, moved);

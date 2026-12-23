@@ -2,18 +2,7 @@
 
 #[cfg(feature = "mimalloc")]
 #[global_allocator]
-static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
-
-/// Returns the calling thread's freed memory to the OS. mimalloc only does that as the
-/// thread keeps allocating, so threads that go idle after a burst (world generation)
-/// call this, or the memory stays counted against the process.
-pub fn release_free_memory() {
-    #[cfg(feature = "mimalloc")]
-    // SAFETY: mi_collect only touches the calling thread's heap and is safe to call at any time.
-    unsafe {
-        libmimalloc_sys::mi_collect(true)
-    };
-}
+static GLOBAL: memory::Alloc = memory::Alloc;
 
 /// Keeps Linux from backing this process with 2 MB pages. mimalloc asks for them for all its
 /// memory, and then a page that is a tenth used, or that got some of its memory freed, counts
@@ -36,6 +25,7 @@ mod java;
 mod logger;
 mod looks;
 mod management;
+mod memory;
 mod nbt;
 mod net;
 mod plugin;
@@ -134,7 +124,7 @@ fn main() {
     if cfg.worker_threads > 0 {
         rt.worker_threads(cfg.worker_threads);
     }
-    let rt = rt.enable_all().thread_name("flint-worker").build().expect("tokio runtime");
+    let rt = rt.enable_all().thread_name("flint-worker").on_thread_park(memory::rest).build().expect("tokio runtime");
     let code = rt.block_on(run(cfg, plugins));
     if code != 0 {
         std::process::exit(code);
@@ -318,6 +308,10 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings) -> i32 {
                             w.release_memory();
                         }
                     }
+                    if n % 4 == 0 {
+                        world::worldgen::structure::template::tidy();
+                        memory::release();
+                    }
                     if autosave {
                         notify.send_bare("server/saved");
                     }
@@ -461,7 +455,7 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings) -> i32 {
             }
             drop(game);
             drop(worlds);
-            release_free_memory();
+            memory::release();
             return upgrade::relay_until_done(stop_rx).await;
         }
     }

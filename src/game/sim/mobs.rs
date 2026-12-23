@@ -8,7 +8,7 @@ mod raids;
 mod shulkers;
 mod spells;
 mod sulfur;
-mod spawner;
+pub(super) mod spawner;
 mod traders;
 mod withers;
 #[cfg(test)]
@@ -36,9 +36,6 @@ pub(super) struct Mobs {
     /// The minecarts among them (ids; ones that left the list are dropped when the cart
     /// pass next meets them).
     pub carts: std::collections::BTreeSet<i32>,
-    /// The vehicles with a chest among them (chest and hopper minecarts, chest boats), for
-    /// hoppers looking for one; kept like `carts`.
-    pub chests: std::collections::BTreeSet<i32>,
     /// The moving structures among them, and the numbers of the client entities each has
     /// beside its own (`mob::decor::moving`).
     pub moving: BTreeMap<i32, std::ops::Range<i32>>,
@@ -519,9 +516,6 @@ impl Sim {
         if mob::vehicle::minecart::is_minecart(m.ty) {
             self.mobs.carts.insert(id);
         }
-        if mob::vehicle::chest(&m).is_some() {
-            self.mobs.chests.insert(id);
-        }
         let frame = mob::decor::is_frame(m.ty);
         let text = m.ty == mob::types_gen::id::TEXT_DISPLAY;
         self.mobs.list.insert(id, Box::new(m));
@@ -803,7 +797,7 @@ impl Sim {
             if m.removed || !self.saves_as_root(*id) {
                 continue;
             }
-            if !m.dead && m.t.has(mob::MobType::SAVE)
+            if !m.dead && !m.unsaved && m.t.has(mob::MobType::SAVE)
                 && let Some(c) = self.save_with_passengers(*id)
             {
                 out.push(c);
@@ -837,7 +831,7 @@ impl Sim {
         let mut roots: HashMap<(i32, i32), Vec<i32>> = HashMap::new();
         for m in self.mobs.list.values() {
             // Stacks are saved from the bottom mob, with their passengers.
-            if m.removed || m.dead || !m.t.has(mob::MobType::SAVE) || !self.saves_as_root(m.id) {
+            if m.removed || m.dead || m.unsaved || !m.t.has(mob::MobType::SAVE) || !self.saves_as_root(m.id) {
                 continue;
             }
             let c = ((m.pos[0].floor() as i32) >> 4, (m.pos[2].floor() as i32) >> 4);
@@ -850,7 +844,7 @@ impl Sim {
         simple.sort_unstable_by_key(|s| s.0);
         for (id, c) in simple {
             // (Saved with its mount.)
-            if self.mobs.stacked.contains(&id) && !self.saves_as_root(id) {
+            if self.unsaved(id) || self.mobs.stacked.contains(&id) && !self.saves_as_root(id) {
                 continue;
             }
             if let Some(tag) = self.simple_nbt(id) {
@@ -2205,7 +2199,7 @@ impl Sim {
     pub(super) fn track_mobs(&mut self) {
         // One look at them all, on every core: most of them only move.
         let looks = self.mobs.list.of_each(|id, m, out| {
-            let odd = m.removed || m.effects_dirty || !m.passengers.is_empty();
+            let odd = m.removed || m.effects_dirty || !m.passengers.is_empty() || m.seen_by.is_some();
             out.push((Mark::new(id, m.pos, m.t.tracking as i32), odd));
         });
         let odd: Vec<i32> = looks.iter().filter(|l| l.1).map(|l| l.0.id).collect();
@@ -2247,13 +2241,16 @@ impl Sim {
                 marks[i].tracking = self.indirect_passengers(id).into_iter().map(far).fold(marks[i].tracking, i32::max);
             }
         }
+        // What a plugin lets only some players see.
+        let private: Vec<(i32, Arc<[Uuid]>)> = odd.iter().filter_map(|id| Some((*id, self.mobs.list.get(id)?.seen_by.clone()?))).collect();
         let mut shown: Vec<(i32, Vec<MobSpawn>)> = Vec::new();
         let mut hidden: Vec<(i32, Vec<i32>)> = Vec::new();
         let mut now = Vec::new();
         for w in &players {
             let seen = self.mobs.seen.entry(w.id).or_default();
             let (mut new, mut lost) = (Vec::new(), Vec::new());
-            w.look(&marks, seen, &mut now, &mut new, &mut lost);
+            let kept: Vec<i32> = private.iter().filter(|(_, by)| !by.contains(&w.uuid)).map(|(id, _)| *id).collect();
+            w.look(&marks, seen, &kept, &mut now, &mut new, &mut lost);
             std::mem::swap(seen, &mut now);
             if !new.is_empty() {
                 shown.push((w.id, new.iter().map(|id| track::spawn(&self.mobs.list[id])).collect()));
@@ -2359,6 +2356,7 @@ pub(super) struct Watcher {
     pub view: i32,
     /// Vanilla `entity-broadcast-range-percentage`: each type's range scaled by this.
     pub range_pct: i32,
+    pub uuid: Uuid,
 }
 
 impl Watcher {
@@ -2392,8 +2390,9 @@ impl Watcher {
     }
 
     /// Go through all mobs (`marks`) and those this player saw (`seen`), both lowest id first:
-    /// which are in sight `now`, which of them are `new`, and which are `lost`.
-    fn look(&self, marks: &[Mark], seen: &[i32], now: &mut Vec<i32>, new: &mut Vec<i32>, lost: &mut Vec<i32>) {
+    /// which are in sight `now`, which of them are `new`, and which are `lost`. Those in `kept`
+    /// (lowest id first too) are kept from this player.
+    fn look(&self, marks: &[Mark], seen: &[i32], kept: &[i32], now: &mut Vec<i32>, new: &mut Vec<i32>, lost: &mut Vec<i32>) {
         now.clear();
         let mut old = seen.iter().copied().peekable();
         // Few kinds of mob have a range of their own: keep the last one worked out.
@@ -2412,7 +2411,7 @@ impl Watcher {
                 // Markers are for the server alone (a tracking range of nothing).
                 range_sqr = if tracking <= 0 { -1.0 } else { self.reach(tracking).powi(2) };
             }
-            if self.in_chunks(m) && self.dist_sqr(m) <= range_sqr {
+            if self.in_chunks(m) && self.dist_sqr(m) <= range_sqr && (kept.is_empty() || kept.binary_search(&m.id).is_err()) {
                 now.push(m.id);
                 if !had {
                     new.push(m.id);
@@ -2451,14 +2450,15 @@ mod look_tests {
         for _ in 0..300 {
             let at = |r: &mut fastrand::Rng| [(r.f64() - 0.5) * 300.0, 64.0, (r.f64() - 0.5) * 300.0];
             let pos = at(&mut r);
-            let w = Watcher { id: 1, java: true, pos, chunk: ((pos[0].floor() as i32) >> 4, (pos[2].floor() as i32) >> 4), view: r.i32(2..12), range_pct: [100, 50, 250][r.usize(..3)] };
+            let w = Watcher { id: 1, java: true, pos, chunk: ((pos[0].floor() as i32) >> 4, (pos[2].floor() as i32) >> 4), view: r.i32(2..12), range_pct: [100, 50, 250][r.usize(..3)], uuid: Uuid::nil() };
             let ids: Vec<i32> = (0..60).filter(|_| r.bool()).collect();
             let mobs: Vec<(i32, [f64; 3], i32)> = ids.into_iter().map(|id| (id, at(&mut r), [0, 4, 5, 8, 10, 32][r.usize(..6)])).collect();
             let seen: Vec<i32> = (0..70).filter(|_| r.bool()).collect();
             let marks: Vec<Mark> = mobs.iter().map(|&(id, p, t)| Mark::new(id, p, t)).collect();
             let (mut now, mut new, mut lost) = (vec![9], Vec::new(), Vec::new());
-            w.look(&marks, &seen, &mut now, &mut new, &mut lost);
-            let want: Vec<i32> = mobs.iter().filter(|m| w.sees(m.2, m.1)).map(|m| m.0).collect();
+            let kept: Vec<i32> = (0..60).filter(|_| r.u8(..8) == 0).collect();
+            w.look(&marks, &seen, &kept, &mut now, &mut new, &mut lost);
+            let want: Vec<i32> = mobs.iter().filter(|m| w.sees(m.2, m.1) && !kept.contains(&m.0)).map(|m| m.0).collect();
             assert_eq!(now, want);
             assert_eq!(new, want.iter().copied().filter(|i| !seen.contains(i)).collect::<Vec<_>>());
             assert_eq!(lost, seen.iter().copied().filter(|i| !want.contains(i)).collect::<Vec<_>>());
@@ -2479,7 +2479,7 @@ impl Sim {
             .map(|p| {
                 let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
                 let view = if p.chunk_radius > 0 { p.chunk_radius.min(view) } else { view };
-                Watcher { id: p.snap.id, java: p.snap.edition == Edition::Java, pos, chunk: ((pos[0].floor() as i32) >> 4, (pos[2].floor() as i32) >> 4), view, range_pct }
+                Watcher { id: p.snap.id, java: p.snap.edition == Edition::Java, pos, chunk: ((pos[0].floor() as i32) >> 4, (pos[2].floor() as i32) >> 4), view, range_pct, uuid: p.snap.uuid }
             })
             .collect()
     }

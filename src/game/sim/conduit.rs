@@ -209,16 +209,9 @@ impl Sim {
     /// block, picked at random.
     pub(super) fn conduit_pick(&self, pos: P) -> Option<i32> {
         let (min, max) = (pos.map(|v| v as f64 - HUNT_RANGE), pos.map(|v| v as f64 + 1.0 + HUNT_RANGE));
-        // The mob list is ordered by id, so the pick does not depend on how mobs are stored.
-        let found: Vec<i32> = self
-            .mobs
-            .list
-            .values()
-            .filter(|m| !m.removed && m.alive() && m.t.base & mob::types_gen::base::ENEMY != 0)
-            .filter(|m| m.bb().intersects(&crate::game::physics::Aabb { min, max }))
-            .filter(|m| m.in_water() || self.raining_on(m))
-            .map(|m| m.id)
-            .collect();
+        let near = self.mobs.list.near(&crate::game::physics::Aabb { min, max }).into_iter().filter(|m| m.alive() && m.t.base & mob::types_gen::base::ENEMY != 0);
+        let mut found: Vec<i32> = near.filter(|m| m.in_water() || self.raining_on(m)).map(|m| m.id).collect();
+        found.sort_unstable();
         (!found.is_empty()).then(|| found[fastrand::usize(..found.len())])
     }
 

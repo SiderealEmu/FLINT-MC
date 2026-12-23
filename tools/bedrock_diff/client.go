@@ -53,6 +53,8 @@ type Ent struct {
 	Meta       protocol.EntityMetadata
 	Attributes map[string]protocol.AttributeValue
 	Moves      int
+	// What it holds and wears: hand, other hand, helmet, chestplate, leggings, boots, body.
+	Gear [7]protocol.ItemStack
 }
 
 // Controls are the buttons the scripted player is holding.
@@ -126,6 +128,7 @@ type Client struct {
 
 	World     *World
 	Ents      map[uint64]*Ent
+	Rides     map[int64]int64 // who rides what, by unique id
 	Inventory map[uint32][]protocol.ItemInstance
 	HeldSlot  int
 	Texts     []string
@@ -134,7 +137,9 @@ type Client struct {
 	Respawns  int
 
 	// For `load`: what comes is counted, not looked at.
-	raw                  atomic.Bool
+	raw atomic.Bool
+	// For `watch`: only packets that could not be read are kept.
+	forget               bool
 	rawPackets, rawBytes atomic.Int64
 
 	closed chan struct{}
@@ -150,7 +155,7 @@ func Dial(ctx context.Context, server, url, name string, log *slog.Logger) (*Cli
 		Name: name, Server: server, log: log, start: time.Now(), phase: "join",
 		pool: packet.NewServerPool(), cpool: packet.NewClientPool(), Meta: protocol.NewEntityMetadata(),
 		Attributes: map[string]protocol.Attribute{}, World: NewWorld(),
-		Ents: map[uint64]*Ent{}, Inventory: map[uint32][]protocol.ItemInstance{},
+		Ents: map[uint64]*Ent{}, Rides: map[int64]int64{}, Inventory: map[uint32][]protocol.ItemInstance{},
 		closed:    make(chan struct{}),
 		inputMode: packet.InputModeTouch, interaction: packet.InteractionModelTouch,
 	}
@@ -300,7 +305,9 @@ func (c *Client) onPacket(h packet.Header, payload []byte, src, dst net.Addr) {
 			r.Pk = pk
 		}()
 	}
-	c.recs = append(c.recs, r)
+	if !c.forget || r.Err != "" {
+		c.recs = append(c.recs, r)
+	}
 }
 
 // strictDecode decodes a clientbound packet the way a client that tolerates nothing would:
@@ -388,6 +395,7 @@ func (c *Client) handle(p packet.Packet) {
 			}
 		}
 	case *packet.SetActorLink:
+		c.link(pk.EntityLink)
 		if pk.EntityLink.RiderEntityUniqueID == c.UniqueID {
 			c.Riding = 0
 			if pk.EntityLink.Type != protocol.EntityLinkRemove {
@@ -484,15 +492,23 @@ func (c *Client) handle(p packet.Packet) {
 		for _, a := range pk.Attributes {
 			e.Attributes[a.Name] = a
 		}
+		for _, l := range pk.EntityLinks {
+			c.link(l)
+		}
 		c.Ents[pk.EntityRuntimeID] = e
 	case *packet.AddPlayer:
 		e := &Ent{RuntimeID: pk.EntityRuntimeID, UniqueID: pk.AbilityData.EntityUniqueID, Type: "minecraft:player", Pos: pk.Position, Meta: protocol.EntityMetadata{}, Attributes: map[string]protocol.AttributeValue{}}
 		for k, v := range pk.EntityMetadata {
 			e.Meta[k] = v
 		}
+		e.Gear[0] = pk.HeldItem.Stack
 		c.Ents[pk.EntityRuntimeID] = e
 	case *packet.AddItemActor:
 		e := &Ent{RuntimeID: pk.EntityRuntimeID, UniqueID: pk.EntityUniqueID, Type: "minecraft:item", Pos: pk.Position, Meta: protocol.EntityMetadata{}, Attributes: map[string]protocol.AttributeValue{}}
+		for k, v := range pk.EntityMetadata {
+			e.Meta[k] = v
+		}
+		e.Gear[0] = pk.Item.Stack
 		c.Ents[pk.EntityRuntimeID] = e
 	case *packet.RemoveActor:
 		for id, e := range c.Ents {
@@ -521,6 +537,22 @@ func (c *Client) handle(p packet.Packet) {
 			}
 			e.Moves++
 		}
+	case *packet.MobEquipment:
+		if e := c.Ents[pk.EntityRuntimeID]; e != nil {
+			at := 0
+			if pk.WindowID == protocol.WindowIDOffHand {
+				at = 1
+			}
+			e.Gear[at] = pk.NewItem.Stack
+		}
+	case *packet.MobArmourEquipment:
+		if e := c.Ents[pk.EntityRuntimeID]; e != nil {
+			for i, it := range []protocol.ItemInstance{pk.Helmet, pk.Chestplate, pk.Leggings, pk.Boots, pk.Body} {
+				e.Gear[2+i] = it.Stack
+			}
+		}
+	case *packet.BlockActorData:
+		c.World.setActor(pk.NBTData)
 	case *packet.InventoryContent:
 		c.Inventory[pk.WindowID] = append([]protocol.ItemInstance(nil), pk.Content...)
 	case *packet.InventorySlot:
@@ -578,6 +610,15 @@ func (c *Client) handle(p packet.Packet) {
 		c.Opened = append(c.Opened, pk)
 	case *packet.Disconnect:
 		c.Disconnect = "server: " + pk.Message
+	}
+}
+
+// link keeps who rides what.
+func (c *Client) link(l protocol.EntityLink) {
+	if l.Type != protocol.EntityLinkRemove {
+		c.Rides[l.RiderEntityUniqueID] = l.RiddenEntityUniqueID
+	} else if c.Rides[l.RiderEntityUniqueID] == l.RiddenEntityUniqueID {
+		delete(c.Rides, l.RiderEntityUniqueID)
 	}
 }
 
