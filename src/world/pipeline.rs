@@ -1355,9 +1355,13 @@ pub(super) mod tests {
         let size = |c: &Chunk| -> usize {
             let blocks = |b: &Blocks| match b {
                 Blocks::Single(_) => 0,
-                Blocks::Paletted { palette, idx } => palette.len() * 2 + idx.data.len() * 8,
+                Blocks::Paletted { palette, idx } => palette.len() * 2 + idx.size(),
             };
-            let light = |l: &crate::world::chunk::Light| if matches!(l, crate::world::chunk::Light::Uniform(_)) { 0 } else { 2048 };
+            let light = |l: &crate::world::chunk::Light| match l {
+                crate::world::chunk::Light::Uniform(_) => 0,
+                crate::world::chunk::Light::Array(_) => 2048,
+                crate::world::chunk::Light::Bricks(b) => b.size(),
+            };
             c.sections.iter().map(|s| blocks(&s.blocks) + blocks(&s.biomes)).sum::<usize>() + c.sky.iter().chain(c.block_light.iter()).map(light).sum::<usize>()
         };
         let delivered: usize = sink_any.0.lock().values().map(size).sum();
