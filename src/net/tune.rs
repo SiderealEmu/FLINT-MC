@@ -269,6 +269,10 @@ const MAX_RECOVER_EPOCHS: u32 = 240;
 /// Chunks that may be on their way before any speed is known.
 pub const START_WINDOW: usize = 64;
 const MAX_WINDOW: usize = 4096;
+/// How often the room for chunks on their way may be halved (`Tuner::chunk_bytes`).
+const MAX_PACE: u32 = 4;
+/// A view longer than this needs no more chunks a second than this one to keep up.
+const NEED_VIEW: i32 = 32;
 
 /// What a tuner changed at an epoch.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -296,6 +300,10 @@ pub struct Tuner {
     rtt_floor: f32,
     /// Chunks per second the client took in while it had more waiting.
     chunk_rate: Option<f32>,
+    /// Chunks went out since the last epoch (`filling`).
+    filling: bool,
+    /// How often the room for chunks on their way is halved now.
+    pace: u32,
     bad: u32,
     good: u32,
     recover_after: u32,
@@ -307,7 +315,7 @@ pub struct Tuner {
 impl Tuner {
     pub fn new(limits: Limits, device: Device, local: bool) -> Self {
         let class = device.class();
-        Self { limits, device, class, local, requested: 0, client_max: 0, pressure: 0, rtt: None, rtt_floor: f32::INFINITY, chunk_rate: None, bad: 0, good: 0, recover_after: RECOVER_EPOCHS, since_recovery: u32::MAX, next_epoch: None }
+        Self { limits, device, class, local, requested: 0, client_max: 0, pressure: 0, rtt: None, rtt_floor: f32::INFINITY, chunk_rate: None, filling: false, pace: 0, bad: 0, good: 0, recover_after: RECOVER_EPOCHS, since_recovery: u32::MAX, next_epoch: None }
     }
 
     /// The server's view distance is another one now.
@@ -444,15 +452,30 @@ impl Tuner {
         }
     }
 
+    /// Chunks went out to the client: latency may come from those alone. For connections that
+    /// go by [`Tuner::chunk_bytes`].
+    pub fn filling(&mut self) {
+        self.filling = true;
+    }
+
+    /// How much of `most` bytes of chunks may be on their way at once. Less while chunks make
+    /// the client answer late: a long view then takes longer to fill, and is not cut short.
+    pub fn chunk_bytes(&self, most: usize) -> usize {
+        most >> self.pace
+    }
+
+    /// Latency well above this connection's own best means something is queueing.
+    fn lagging(&self) -> bool {
+        self.rtt.is_some_and(|r| r > self.rtt_floor * 2.0 + 150.0)
+    }
+
     fn in_trouble(&self, waiting: bool) -> bool {
         // Chunks: while some are waiting for it, the client should take in a new row of
         // its view in under a second (it needs one every 3 seconds running, every half
-        // second flying).
-        let need = (2 * self.view() + 1) as f32;
-        let slow_chunks = waiting && self.chunk_rate.is_some_and(|r| r < need);
-        // Latency: well above this connection's own best means something is queueing.
-        let lagging = self.rtt.is_some_and(|r| r > self.rtt_floor * 2.0 + 150.0);
-        slow_chunks || lagging
+        // second flying). (Not when they are held back here.)
+        let need = (2 * self.view().min(NEED_VIEW) + 1) as f32;
+        let slow_chunks = waiting && self.pace == 0 && self.chunk_rate.is_some_and(|r| r < need);
+        slow_chunks || self.lagging()
     }
 
     /// Whether an [`EPOCH`] has passed since the last look: time to hand over fresh
@@ -472,7 +495,15 @@ impl Tuner {
         if !self.limits.adaptive {
             return None;
         }
-        let trouble = self.in_trouble(waiting);
+        // Chunks on their way are the first suspect, and slowing them costs no detail.
+        let filling = std::mem::take(&mut self.filling);
+        let slower = filling && self.pace < MAX_PACE && self.lagging();
+        let trouble = !slower && self.in_trouble(waiting);
+        if slower {
+            self.pace += 1;
+        } else if !self.lagging() {
+            self.pace = self.pace.saturating_sub(1);
+        }
         // The best latency seen drifts up slowly, so a route change is not held against
         // the player for ever.
         if self.rtt_floor.is_finite() {
@@ -859,6 +890,41 @@ mod tests {
         assert_eq!(t.view(), 4);
         t.request(3, 0);
         assert_eq!(t.view(), 3, "a request below the floor stands");
+    }
+
+    /// Late answers while chunks go out slow the chunks down before they cost any view; a
+    /// client that still answers late then loses detail as ever.
+    #[test]
+    fn chunks_slow_down_before_the_view_shrinks() {
+        let mut cfg = Config::default();
+        cfg.far_terrain.enabled = true;
+        let mut t = Tuner::new(Limits::of(&cfg), bedrock(7, 4, 96), false);
+        t.request(96, 96);
+        assert_eq!((t.view(), t.chunk_bytes(1 << 18)), (96, 1 << 18));
+        t.latency(Duration::from_millis(20));
+        let mut now = Instant::now();
+        let mut epoch = |t: &mut Tuner, ms: u64, filling: bool| {
+            (0..12).for_each(|_| t.latency(Duration::from_millis(ms)));
+            if filling {
+                t.filling();
+            }
+            now += EPOCH;
+            t.epoch(now, false)
+        };
+        for halved in 1..=MAX_PACE {
+            assert_eq!(epoch(&mut t, 400, true), None);
+            assert_eq!(t.chunk_bytes(1 << 18), 1 << 18 >> halved);
+        }
+        assert_eq!(t.view(), 96);
+        // It helped: the room comes back.
+        for _ in 0..MAX_PACE {
+            assert_eq!(epoch(&mut t, 20, true), None);
+        }
+        assert_eq!((t.view(), t.chunk_bytes(1 << 18)), (96, 1 << 18));
+        // Late without any chunks: something else is wrong.
+        assert_eq!(epoch(&mut t, 400, false), None);
+        assert_eq!(epoch(&mut t, 400, false), Some(Change { from: 0, to: 1 }));
+        assert_eq!(t.view(), 77);
     }
 
     #[test]

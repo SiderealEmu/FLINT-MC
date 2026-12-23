@@ -2176,16 +2176,23 @@ impl Play {
         }
         let n = ready.len() as i32;
         self.c.send(cb::CHUNK_BATCH_FINISHED, |b| b.var(n));
-        for (p, _, near) in &ready {
-            if *near {
-                self.show_mirages(*p, &self.mirages.of_chunk(*p));
-            }
+        for (p, ..) in &ready {
+            self.show_mirages(*p, &self.mirages.of_chunk(*p, &self.world));
+        }
+    }
+
+    /// Show what became of the structures the client sees from afar.
+    fn shades_changed(&mut self, changes: crate::game::shade::Changes) {
+        let list = self.mirages.after(changes, &self.world);
+        for part in list.chunk_by(|(a, _), (b, _)| (a[0] >> 4, a[2] >> 4) == (b[0] >> 4, b[2] >> 4)) {
+            let [x, _, z] = part[0].0;
+            self.show_mirages(ChunkPos::of_block(x, z), part);
         }
     }
 
     /// Show the client blocks that are not there, in a chunk it has as it really is.
     fn show_mirages(&mut self, chunk: ChunkPos, list: &[([i32; 3], u16)]) {
-        if !self.loaded.contains(&chunk) || self.far_sent.contains(&chunk) {
+        if !self.loaded.contains(&chunk) {
             return;
         }
         for &([x, y, z], state) in list {
@@ -2823,6 +2830,10 @@ impl Play {
                 for &(at, ..) in &s.blocks {
                     self.slow_dig_block_changed(s.pos(at));
                 }
+            }
+            Event::Shade(s) => {
+                let changes = self.mirages.shades.set(s);
+                self.shades_changed(changes);
             }
             Event::Mirages(list) => {
                 for &(pos, state) in list.iter() {
