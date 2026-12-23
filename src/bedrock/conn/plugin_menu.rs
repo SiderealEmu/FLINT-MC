@@ -115,6 +115,11 @@ impl Conn {
         true
     }
 
+    /// When a client that does not answer has waited long enough.
+    pub(super) fn fake_chest_deadline(&self) -> Option<Instant> {
+        Some(self.fake_chest.as_ref()?.waiting.as_ref()?.since + PATIENCE)
+    }
+
     /// Runs after every turn of the connection's loop: a client that does not answer
     /// gets its screen all the same.
     pub(super) fn fake_chest_turn(&mut self) {

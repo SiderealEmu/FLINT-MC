@@ -569,7 +569,7 @@ impl Sim {
             let gifts = !got.is_empty();
             for stack in got {
                 let Some(p) = self.players.get_mut(&id) else { return };
-                let left = p.inv.add(stack);
+                let left = p.add_item(stack);
                 if left.is_empty() {
                     self.gift_sound(id);
                 } else {

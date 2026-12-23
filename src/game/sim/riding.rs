@@ -471,7 +471,7 @@ impl Sim {
         let v = self.mobs.list.get(&vehicle);
         let light = self.entities.get(&vehicle);
         let (point, who) = if let Some(p) = self.players.get(&passenger) {
-            (ride::rotate(ride::PLAYER_VEHICLE, p.snap.pos.yaw), mob::types_gen::id::PLAYER)
+            (ride::rotate(ride::player_vehicle(p.scale()), p.snap.pos.yaw), mob::types_gen::id::PLAYER)
         } else if let Some(m) = self.mobs.list.get(&passenger) {
             let width = v.map_or_else(|| light.map_or(0.0, |e| e.size()), |v| v.width());
             (m.b.vehicle_point(m, width), m.ty)
@@ -665,7 +665,7 @@ impl Sim {
                 let point = match self.mobs.list.get(p) {
                     Some(m) => ride::rotate(m.b.vehicle_point(m, v.width()), -m.yaw),
                     None if self.entities.contains_key(p) => [0.0; 3],
-                    None => ride::PLAYER_VEHICLE,
+                    None => ride::player_vehicle(self.players.get(p).map_or(1.0, |p| p.scale())),
                 };
                 [(seat[0] - point[0]) as f32, (seat[1] - point[1]) as f32, (seat[2] - point[2]) as f32]
             })

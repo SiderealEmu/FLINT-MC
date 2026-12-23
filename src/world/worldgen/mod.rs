@@ -15,6 +15,7 @@ pub mod layers;
 pub mod material;
 pub mod mth;
 pub mod noise;
+pub mod own;
 pub mod providers;
 pub mod rand;
 pub mod router;

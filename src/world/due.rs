@@ -28,12 +28,24 @@ pub(super) struct Due {
 
 #[derive(Default)]
 struct List {
-    /// The changed blocks of each chunk, with the state each had before. (That of the first
-    /// entry of a place: it may be in there many times.)
-    cells: rustc_hash::FxHashMap<ChunkPos, Vec<(u32, u16)>>,
+    /// The changed blocks of each chunk.
+    cells: rustc_hash::FxHashMap<ChunkPos, Cells>,
     /// The chunk being worked on, no longer in `cells`.
     now: Option<ChunkPos>,
 }
+
+#[derive(Default)]
+struct Cells {
+    /// Each place with the state it had when it was last lit. (That of its first entry: it may
+    /// be in there many times.)
+    list: Vec<(u32, u16)>,
+    /// So many entries were there when light from next door last came through this chunk.
+    seen: usize,
+}
+
+/// In place of a state: light from next door has come through the block as it was in between,
+/// so the place has to be lit whatever stands there in the end.
+const PASSED: u16 = u16::MAX;
 
 /// A place in a chunk as one number: those of a column follow each other.
 #[inline]
@@ -46,10 +58,40 @@ fn place(c: u32) -> (i32, i32, i32) {
     ((c >> 16 & 15) as i32, (c & 0xffff) as i32, (c >> 20) as i32)
 }
 
-/// Keep the first entry of every place.
-fn tidy(cells: &mut Vec<(u32, u16)>) {
-    cells.sort_by_key(|c| c.0);
-    cells.dedup_by_key(|c| c.0);
+/// Whether a place that had one state and has another needs light.
+#[inline]
+fn differs(old: u16, new: u16) -> bool {
+    old == PASSED || super::light_differs(old, new)
+}
+
+impl Cells {
+    /// Keep the first entry of every place.
+    fn tidy(&mut self) {
+        self.list.sort_by_key(|c| c.0);
+        self.list.dedup_by_key(|c| c.0);
+        self.seen = 0;
+    }
+
+    /// Light from next door is about to come through the chunk, with its blocks as they are now.
+    fn pass(&mut self, c: &Chunk) {
+        if self.seen == self.list.len() {
+            return;
+        }
+        self.tidy();
+        for (at, old) in &mut self.list {
+            let (x, ly, z) = place(*at);
+            if differs(*old, c.block(x, ly, z).unwrap_or(ids::AIR)) {
+                *old = PASSED;
+            }
+        }
+        self.seen = self.list.len();
+    }
+}
+
+/// One of the 3x3 chunks around one, which is number 4.
+#[inline]
+fn beside(pos: ChunkPos, i: usize) -> ChunkPos {
+    ChunkPos { x: pos.x + i as i32 % 3 - 1, z: pos.z + i as i32 / 3 - 1 }
 }
 
 impl Due {
@@ -59,13 +101,13 @@ impl Due {
         let mut l = self.list.lock();
         let cells = l.cells.entry(ChunkPos::of_block(x, z)).or_default();
         // (Something may flicker very often in one tick.)
-        if cells.len() >= 4096 && cells.len() == cells.capacity() {
-            tidy(cells);
-            if cells.len() > cells.capacity() / 2 {
-                cells.reserve(cells.capacity());
+        if cells.list.len() >= 4096 && cells.list.len() == cells.list.capacity() {
+            cells.tidy();
+            if cells.list.len() > cells.list.capacity() / 2 {
+                cells.list.reserve(cells.list.capacity());
             }
         }
-        cells.push((cell(x, ly, z), old));
+        cells.list.push((cell(x, ly, z), old));
         self.waits.store(true, Ordering::Release);
     }
 
@@ -82,7 +124,7 @@ impl Due {
         l.now.as_ref().is_some_and(near)
             || match l.cells.len() {
                 0..9 => l.cells.keys().any(near),
-                _ => (0..9).any(|i| l.cells.contains_key(&ChunkPos { x: pos.x + i % 3 - 1, z: pos.z + i / 3 - 1 })),
+                _ => (0..9).any(|i| l.cells.contains_key(&beside(pos, i))),
             }
     }
 }
@@ -137,18 +179,27 @@ impl World {
             l.now = Some(pos);
             cells
         };
-        tidy(&mut cells);
+        cells.tidy();
+        let mut cells = cells.list;
         // What is as it was, or shines and shades as it did, needs nothing.
         cells.retain(|&(c, old)| {
             let (x, ly, z) = place(c);
-            super::light_differs(old, mid.block(x, ly, z).unwrap_or(ids::AIR))
+            differs(old, mid.block(x, ly, z).unwrap_or(ids::AIR))
         });
         if !cells.is_empty() {
             let lives: [Option<Arc<LiveChunk>>; 9] = std::array::from_fn(|i| match i {
                 4 => None,
-                _ => self.loaded(ChunkPos { x: pos.x + i as i32 % 3 - 1, z: pos.z + i as i32 / 3 - 1 }),
+                _ => self.loaded(beside(pos, i)),
             });
             let mut guards: [Option<MappedRwLockWriteGuard<'_, Arc<Chunk>>>; 9] = std::array::from_fn(|i| lives[i].as_ref().map(|l| l.chunk.write()));
+            {
+                let mut l = self.due.list.lock();
+                for (i, g) in guards.iter().enumerate() {
+                    if let (Some(g), Some(c)) = (g, l.cells.get_mut(&beside(pos, i))) {
+                        c.pass(g);
+                    }
+                }
+            }
             let mut area = Area { cx: pos.x, cz: pos.z, slots: [const { Slot::Away }; 9] };
             for (i, g) in guards.iter_mut().enumerate() {
                 if let Some(g) = g {
@@ -347,6 +398,31 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// One chunk is lit while next door a block is another for a moment.
+    #[test]
+    fn light_does_not_stay_from_what_was_there_for_a_moment() {
+        let (w, dir) = world("moment");
+        let (a, b) = (ChunkPos { x: 0, z: 0 }, ChunkPos { x: 1, z: 0 });
+        let lamp = registry().state("glowstone", |_| None).unwrap();
+        // A lamp comes and goes, light comes through a hole that is closed again.
+        w.set_block(15, -61, 8, ids::STONE);
+        w.set_block(17, -61, 8, ids::STONE);
+        w.light_up();
+        for state in [lamp, ids::AIR] {
+            let was = w.set_block(16, -61, 8, state).unwrap();
+            w.set_block(15, -60, 8, lamp);
+            w.set_block(15, -61, 8, ids::AIR);
+            w.light_chunk(a, &mut w.due.working.lock());
+            assert!(w.due.list.lock().cells.contains_key(&b), "still to be lit");
+            w.set_block(16, -61, 8, was);
+            check(&w);
+            w.set_block(15, -60, 8, ids::AIR);
+            w.set_block(15, -61, 8, ids::STONE);
+            check(&w);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_flicker_does_not_pile_up() {
         let (w, dir) = world("flicker");
@@ -355,7 +431,7 @@ mod tests {
             w.set_block(5, -58, 5, lamp);
             w.set_block(5, -58, 5, ids::AIR);
         }
-        let waiting = w.due.list.lock().cells.values().map(|c| c.len()).sum::<usize>();
+        let waiting = w.due.list.lock().cells.values().map(|c| c.list.len()).sum::<usize>();
         assert!((1..=4096).contains(&waiting), "{waiting}");
         assert_eq!(w.block_light(5, -57, 5), 0);
         w.set_block(5, -58, 5, lamp);

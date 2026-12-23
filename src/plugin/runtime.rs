@@ -2,9 +2,11 @@
 //! their events.
 
 use super::jobs::{self, Jobs, Line, News, Pool, Seen};
-use super::*;
+use super::{ground, *};
 use crate::game::plugin_packs::PluginPack;
 use crate::plugin::older;
+use crate::world::worldgen::own::{self, Land, MakesLand, Trouble, Wanted};
+use parking_lot::Mutex;
 use std::cell::{Cell, Ref, RefCell, RefMut};
 use std::collections::{BTreeMap, BTreeSet};
 use std::marker::PhantomData;
@@ -27,7 +29,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.80.0";
+pub const API_VERSION: &str = "0.81.0";
 
 /// The plugin API itself.
 pub const API: &str = include_str!("../../plugin-sdk/wit/flint.wit");
@@ -98,6 +100,8 @@ pub struct State {
     pool: Option<(Arc<Pool>, Arc<Maker>)>,
     /// In a job: how it talks to the plugin, and what it can read.
     job: Option<(Line, Seen)>,
+    /// This instance only makes land (`make-chunk`).
+    land: bool,
     /// The other plugins (none while this one only says who it is).
     shelf: Weak<Shelf>,
     /// How many plugins wait for the answer of this one, each for the next.
@@ -151,6 +155,7 @@ impl State {
             jobs: Jobs::default(),
             pool: None,
             job: None,
+            land: false,
             shelf: Weak::new(),
             depth: 0,
             let_off: Duration::ZERO,
@@ -196,7 +201,7 @@ impl State {
         if self.db.is_none() {
             let file = self.db_file.clone().ok_or("the database is not available here")?;
             let db = db::Database::open(&file, self.db_max_mb, self.timeout)?;
-            if self.job.is_some() {
+            if self.job.is_some() || self.land {
                 db.wait_longer();
             }
             self.db = Some(db);
@@ -263,6 +268,93 @@ struct Loaded {
     enabled: bool,
     /// It trapped and is not called again.
     failed: bool,
+    /// Makes the land of its worlds. (It goes on with that when the plugin itself has stopped:
+    /// each instance has nothing to do with the others.)
+    land: Option<Landmaker>,
+}
+
+/// Makes land with a plugin: with as many instances of it as threads ask at once.
+struct Copies {
+    maker: Arc<Maker>,
+    /// Those that have nothing to do, and since when; the last one went last.
+    idle: Mutex<Vec<(Instant, Store<State>, Bindings)>>,
+}
+
+/// What a plugin that runs makes land with, until it is gone.
+struct Landmaker(Arc<Copies>);
+
+impl Landmaker {
+    fn new(p: &Loaded) -> Option<Landmaker> {
+        let (_, maker) = p.store.data().pool.clone()?;
+        let copies = Arc::new(Copies { maker, idle: Mutex::default() });
+        own::set_maker(&p.info.id, copies.clone());
+        Some(Landmaker(copies))
+    }
+}
+
+impl Drop for Landmaker {
+    fn drop(&mut self) {
+        let who: Arc<dyn MakesLand> = self.0.clone();
+        own::drop_maker(&self.0.maker.info.id, &who);
+    }
+}
+
+impl MakesLand for Copies {
+    fn make(&self, w: &Wanted) -> Result<Land, Trouble> {
+        let began = Instant::now();
+        let idle = self.idle.lock().pop();
+        let (mut store, bindings) = match idle {
+            Some((_, store, bindings)) => (store, bindings),
+            None => {
+                let state = self.maker.state().map_err(Trouble::Mistake)?;
+                self.maker.make(State { land: true, timeout: ground::TIME, ..state }, 1).map_err(Trouble::Mistake)?
+            }
+        };
+        let chunk = WantedChunk { world: w.world.clone(), land: w.land.clone(), seed: w.seed, x: w.x, z: w.z, min_y: w.min_y, height: w.height as u32 };
+        let said = alone(&mut store, |s| bindings.flint_plugin_events().call_make_chunk(s, &chunk));
+        // (One that went wrong is not asked again: who knows what is left in its memory.)
+        let said = said.map_err(|e| {
+            let why = trapped(&e);
+            log::debug!("plugin {}: making chunk {} {} of {}: {why}", self.maker.info.id, w.x, w.z, w.world);
+            Trouble::Mistake(why.lines().next().unwrap_or_default().to_string())
+        })?;
+        self.idle.lock().push((Instant::now(), store, bindings));
+        log::debug!("plugin {}: chunk {} {} of {} took {:.1} ms", self.maker.info.id, w.x, w.z, w.world, began.elapsed().as_secs_f64() * 1000.0);
+        match said {
+            ChunkOutcome::Unhandled => Err(Trouble::Hopeless("the plugin makes no land".into())),
+            ChunkOutcome::Failed(why) => Err(Trouble::Mistake(why)),
+            ChunkOutcome::Made(made) => ground::land(made).map_err(Trouble::Mistake),
+        }
+    }
+}
+
+impl Copies {
+    fn resting(&self) -> bool {
+        self.idle.try_lock().is_some_and(|i| !i.is_empty())
+    }
+
+    /// Let those go that have had nothing to do for a while.
+    fn tidy(&self) {
+        let gone: Vec<_> = self.idle.try_lock().map_or_else(Vec::new, |mut i| i.extract_if(.., |(since, ..)| since.elapsed() > ground::IDLE).collect());
+        drop(gone);
+    }
+}
+
+/// Have an instance of a plugin that has nothing to do with the game do something.
+fn alone<R>(store: &mut Store<State>, work: impl FnOnce(&mut Store<State>) -> R) -> R {
+    let mut nobody = NoServer;
+    let st = store.data_mut();
+    st.host.set(&mut nobody);
+    st.call_started = Instant::now();
+    st.let_off = Duration::ZERO;
+    store.set_epoch_deadline(1);
+    let end = work(store);
+    let st = store.data_mut();
+    st.host.clear();
+    if let Some(db) = &mut st.db {
+        db.end_call();
+    }
+    end
 }
 
 /// The plugins, in the order they are asked about events; those held back come last. A plugin
@@ -678,6 +770,11 @@ impl Runtime {
                 None => {}
             }
         }
+        for mut p in rt.plugins.iter_mut() {
+            if p.why.is_none() && !p.off {
+                p.land = Landmaker::new(&p);
+            }
+        }
         for n in &rt.notes {
             log::warn!("plugins: {n}");
         }
@@ -876,6 +973,9 @@ impl Runtime {
     pub fn has_timers(&self) -> bool {
         self.plugins.iter().any(|p| {
             let st = p.store.data();
+            if p.land.as_ref().is_some_and(|l| l.0.resting()) {
+                return true;
+            }
             p.enabled && !p.failed && (!st.timers.is_empty() || st.storage_dirty || st.net_in_flight > 0 || st.finding > 0 || !st.sockets.is_empty() || !st.jobs.is_empty())
         })
     }
@@ -1964,6 +2064,9 @@ impl Runtime {
         let deadline = self.plugins.deadline;
         for mut p in self.plugins.iter_mut() {
             let p = &mut *p;
+            if let Some(land) = &p.land {
+                land.0.tidy();
+            }
             if !p.enabled || p.failed {
                 continue;
             }
@@ -2161,7 +2264,7 @@ fn instantiate(engine: &Engine, code: &bindings::PluginPre<State>, info: &Plugin
     let maker = Arc::new(maker);
     state.pool = Some((pool.clone(), maker.clone()));
     let (store, bindings) = maker.make(state, deadline(s))?;
-    Ok(Loaded { info: info.clone(), file: file.to_string(), modified: None, older: None, why: None, off: false, store, bindings, wanted: ALL_EVENTS, enabled: false, failed: false })
+    Ok(Loaded { info: info.clone(), file: file.to_string(), modified: None, older: None, why: None, off: false, store, bindings, wanted: ALL_EVENTS, enabled: false, failed: false, land: None })
 }
 
 impl Maker {
@@ -2203,16 +2306,8 @@ impl Maker {
     fn job(&self, state: State, name: &str, input: &[u8]) -> Result<Vec<u8>, String> {
         let started = Instant::now();
         let (mut store, bindings) = self.make(state, 1)?;
-        let mut nobody = NoServer;
-        let st = store.data_mut();
-        st.host.set(&mut nobody);
-        st.call_started = Instant::now();
-        let end = bindings.flint_plugin_events().call_run_job(&mut store, name, input);
-        let st = store.data_mut();
-        st.host.clear();
-        if let Some(db) = &mut st.db {
-            db.end_call();
-        }
+        let end = alone(&mut store, |s| bindings.flint_plugin_events().call_run_job(s, name, input));
+        let st = store.data();
         log::debug!("plugin {}: job {name} took {:.1} ms", self.info.id, started.elapsed().as_secs_f64() * 1000.0);
         match end {
             Ok(JobEnd::Done(d)) if d.len() > jobs::DATA_MAX => Err(format!("what came out of it is bigger than {} MiB", jobs::DATA_MAX >> 20)),
@@ -2241,7 +2336,11 @@ impl State {
 
     /// An error in a job, for what only the plugin itself can do.
     fn not_in_a_job(&self) -> Result<(), String> {
-        if self.job.is_some() { Err("a job cannot do that: have the plugin do it when the job is done".into()) } else { Ok(()) }
+        match (&self.job, self.land) {
+            (Some(_), _) => Err("a job cannot do that: have the plugin do it when the job is done".into()),
+            (_, true) => Err("the plugin cannot do that while it makes land".into()),
+            _ => Ok(()),
+        }
     }
 
     /// What a job may read, when this is one.

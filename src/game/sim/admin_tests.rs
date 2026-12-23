@@ -271,3 +271,133 @@ fn who_is_reborn_does_not_fly() {
     };
     assert_eq!([again(0, 1, true), again(1, 0, false), again(0, 3, false), again(3, 1, false), again(3, 0, false)], [false, false, true, true, false]);
 }
+
+type Rx = tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>;
+
+fn drain(rx: &mut Rx) -> Vec<Arc<Event>> {
+    std::iter::from_fn(|| rx.try_recv().ok()).collect()
+}
+
+fn said(rx: &mut Rx) -> Vec<crate::text::Text> {
+    drain(rx).iter().filter_map(|e| if let Event::Message { text, .. } = &**e { Some((**text).clone()) } else { None }).collect()
+}
+
+/// `ComponentUtils.resolve`: whose score is meant, notes under the pointer, separators, and
+/// stored values that are no texts.
+#[test]
+fn texts_are_filled_in() {
+    let mut s = sim("filled-in");
+    let (_a, mut ra) = join(&mut s, [0.5, -60.0, 0.5]);
+    let (b, mut rb) = join(&mut s, [3.5, -60.0, 0.5]);
+    for c in ["scoreboard objectives add n dummy", "scoreboard players set p1000 n 5", "scoreboard players set p1001 n 7"] {
+        run(&mut s, c);
+    }
+    let mut both = |s: &mut Sim, text: &str| {
+        (drain(&mut ra), drain(&mut rb));
+        run(s, &format!("execute as p1000 run tellraw @a {text}"));
+        [&mut ra, &mut rb].map(|rx| said(rx).pop().unwrap())
+    };
+    // `@s` runs the command, `*` reads the text; an entity may be named by its UUID.
+    let mut plain = |s: &mut Sim, text: &str| both(s, text).map(|t| t.to_plain());
+    assert_eq!(plain(&mut s, "{score:{name:'@s',objective:n}}"), ["5", "5"]);
+    assert_eq!(plain(&mut s, "{score:{name:'*',objective:n}}"), ["5", "7"]);
+    let uuid = s.players[&b].snap.uuid;
+    assert_eq!(plain(&mut s, &format!("{{score:{{name:'{uuid}',objective:n}}}}")), ["7", "7"]);
+    for text in [
+        "{text:x,hover_event:{action:show_text,value:{score:{name:'*',objective:n}}}}",
+        "{selector:'@a',separator:{score:{name:'*',objective:n}}}",
+        "{object:atlas,sprite:x,fallback:{score:{name:'*',objective:n}}}",
+    ] {
+        let [a, b] = both(&mut s, text).map(|t| format!("{:?}", t.0));
+        assert!(a != b && !a.contains("score") && !b.contains("score"), "{a}\n{b}");
+    }
+    let mut shown = |s: &mut Sim, text: &str| {
+        said(&mut ra);
+        run(s, &format!("tellraw p1000 {text}"));
+        said(&mut ra).iter().map(|t| t.to_plain()).collect::<String>()
+    };
+    run(&mut s, "data merge storage s:a {l:[a,{text:b,color:red},5,{selector:'@q'},{},[],[u,v],{nbt:'l[0]',storage:'s:a'}],o:{a:1}}");
+    assert_eq!(shown(&mut s, "{nbt:'l[]',storage:'s:a',interpret:true}"), "a, b, uv, \"a\"");
+    assert_eq!(shown(&mut s, "{nbt:'l[]',storage:'s:a',interpret:true,separator:{selector:p1001}}"), "ap1001bp1001uvp1001\"a\"");
+    assert_eq!(shown(&mut s, "{nbt:o,storage:'s:a',interpret:true}"), "");
+    // A text that names itself twice comes to an end.
+    run(&mut s, "data modify storage s:a me set value [{nbt:'me[]',storage:'s:a',interpret:true},{nbt:'me[]',storage:'s:a',interpret:true}]");
+    assert!(shown(&mut s, "{nbt:'me[]',storage:'s:a',interpret:true}").contains(", "));
+}
+
+/// A rider of what is moved by a command hears of it (`Entity.teleportSpectators` and the
+/// passengers' own `teleport`), and sits by their size.
+#[test]
+fn riders_are_told_of_a_teleport() {
+    let mut s = sim("rider-teleport");
+    let (p, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    run(&mut s, "summon pig 0.5 -60 0.5 {Tags:[m],NoAI:1b}");
+    run(&mut s, "ride p1000 mount @e[tag=m,limit=1]");
+    let mut trip = |s: &mut Sim, x: f64| {
+        drain(&mut rx);
+        run(s, &format!("tp @e[tag=m] {x} -60 0.5"));
+        let told: Vec<Pos> = drain(&mut rx).iter().filter_map(|e| if let Event::TeleportBy { pos, .. } = &**e { Some(*pos) } else { None }).collect();
+        assert_eq!(told.len(), 1);
+        assert_eq!(told[0].x, x);
+        told[0].y
+    };
+    let small = trip(&mut s, 5.5);
+    run(&mut s, "attribute p1000 scale base set 2");
+    super::decor_tests::step(&mut s, 1);
+    let large = trip(&mut s, 7.5);
+    assert!(s.players[&p].vehicle.is_some());
+    assert!((small - large - 0.6).abs() < 1e-6, "{small} {large}");
+}
+
+/// What a function lets the server say and what it tells stay in order.
+#[test]
+fn chat_keeps_its_place_among_messages() {
+    let mut s = sim("chat-order");
+    let (_p, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    drain(&mut rx);
+    for c in ["say one", "tellraw @a two", "say three", "title @a times 1 2 3"] {
+        run(&mut s, c);
+    }
+    let kinds: Vec<&str> = drain(&mut rx)
+        .iter()
+        .filter_map(|e| match &**e {
+            Event::ChatLine(_) => Some("chat"),
+            Event::Message { .. } => Some("message"),
+            Event::Cmd(_) => Some("title"),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(kinds, ["chat", "message", "chat", "title"]);
+}
+
+/// `Inventory.add`: a full inventory takes everything in creative mode, and a part of a stack
+/// taken from the ground makes no sound and counts for nothing.
+#[test]
+fn full_inventories_take_what_they_can() {
+    let mut s = sim("full-inventory");
+    let (p, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    run(&mut s, "forceload add 0 0");
+    for i in 0..36 {
+        run(&mut s, &format!("item replace entity p1000 container.{i} with stone 64"));
+    }
+    s.set_gamemode(p, 1);
+    run(&mut s, "give p1000 potion 3");
+    run(&mut s, "give p1000 stone 3");
+    run(&mut s, "loot give p1000 loot minecraft:gameplay/panda_sneeze");
+    // (What is given flies to the player for a tick.)
+    super::decor_tests::step(&mut s, 2);
+    assert_eq!(run(&mut s, "execute if entity @e[type=item]"), "Test failed");
+    s.set_gamemode(p, 0);
+    run(&mut s, "item replace entity p1000 container.4 with stone 60");
+    run(&mut s, "summon item 0.5 -60 0.5 {Item:{id:stone,count:10}}");
+    drain(&mut rx);
+    super::decor_tests::step(&mut s, 3);
+    let count = |s: &Sim| s.players[&p].inv.slots.iter().filter(|s| s.id == crate::data::items::item_id("stone").unwrap()).map(|s| s.count as u32).sum::<u32>();
+    assert_eq!(count(&s), 36 * 64);
+    assert!(!drain(&mut rx).iter().any(|e| matches!(**e, Event::TakeItem { .. })));
+    assert!(run(&mut s, "data get entity @e[type=item,limit=1] Item.count").ends_with(": 6"));
+    run(&mut s, "clear p1000 stone 64");
+    super::decor_tests::step(&mut s, 3);
+    assert_eq!(count(&s), 35 * 64 + 6);
+    assert!(drain(&mut rx).iter().any(|e| matches!(**e, Event::TakeItem { count: 6, .. })));
+}

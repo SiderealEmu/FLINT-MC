@@ -435,9 +435,11 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Vanilla's `minecart_improvements` and `trade_rebalance` experiments for new worlds
 - [x] Vanilla's third experiment for new worlds, `redstone_experiments`
 - [x] NoGravity for falling blocks, primed TNT, items and experience orbs
-- [x] Commands compared with vanilla by random input: about 33,000 random commands and 17,000
+- [x] Commands compared with vanilla by random input: about 47,000 random commands and 17,000
   half-typed ones for tab completion (`tools/parity/command_fuzz.py`), with the same answers,
   mistakes and effects on the world, players and scores
+- [x] Commands typed by a player, about 1,100 at random, with every packet that player and another
+  one are sent compared with vanilla (`tools/parity/typed_fuzz.py`)
 - [x] Functions compared with vanilla by random data packs (`tools/parity/function_fuzz.py`):
   `return`, `return run`, `execute if function`, macros, tags, stores, forks, schedules, limits
   and `/debug function` traces, 5,000 chains without a difference in order or result
@@ -708,6 +710,9 @@ side ([guide](plugin-sdk/README.md)).
   make (API 0.60)
 - [x] Jobs: long work of plugins (maps, searches, counting) runs on other cores while the game goes
   on, and can read the world there (API 0.80). Tested with scripted clients.
+- [x] Worlds whose land a plugin makes itself, chunk by chunk on other cores, with the game's
+  ground, trees and ores on it if wanted (API 0.81). Tested with scripted clients.
+- [ ] Structures and caves in the land that plugins make themselves
 - [ ] Raw TCP connections for plugins, and ports they listen on
 - [x] What a server's staff needs, per player: flying in any mode and its speed, hiding
   players (also from everyone without a permission), other players' inventories and ender

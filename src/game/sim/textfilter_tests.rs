@@ -144,7 +144,6 @@ fn messages_in_commands_are_filtered() {
         let mut words = crate::game::chat::Signed::unsigned(uuid, body.into(), 0);
         words.signature = signed.then(|| Box::new([1; 256]).into());
         f.s.handle(ToGame::Command { id: a, line: line.into(), signed: Some(vec![("message".into(), words.clone()), ("action".into(), words)]) });
-        f.s.flush_chat();
     };
     run(&mut f, "msg p1001 so bad", "so bad", true);
     assert!(chat(&mut rb).is_empty());
@@ -160,7 +159,6 @@ fn messages_in_commands_are_filtered() {
     assert_eq!(chat(&mut rb), [line("* p1000 is awful", false)]);
     // So does it with what the console says.
     f.s.console_command("say bad", false);
-    f.s.flush_chat();
     assert_eq!(chat(&mut rb), [line("[Server] bad", false)]);
 
     // Bedrock's clients sign nothing: their players' own words are checked.

@@ -146,6 +146,47 @@ test('jobs for other cores', async () => {
   await assert.rejects(run('export default { jobs: { a: 1 } }'), /jobs.a has to be a function/)
 })
 
+test('land of a plugin of its own', async () => {
+  const wanted = { world: 'a:b', land: 'hills', seed: 7n, x: -1, z: 2, minY: -64, height: 384 }
+  const { plugin } = await run(`import { Dice, Noise } from 'flint-plugin'
+    export default {
+      land: {
+        hills(chunk) {
+          for (const [x, z] of chunk.columns()) chunk.fill(x, z, -Infinity, -60, 'stone')
+          chunk.fillBox([-3, 10, 60], [30.5, 8, 46], 'bricks')
+          chunk.set(-16, 20, 32, 'gold_block')
+          chunk.set(16, 20, 32, 'gold_block')
+          chunk.set(-16, 20, 32, 'air')
+          chunk.contents(-3, 9, 46, { LootTable: 'x' })
+          chunk.biome(-1, 47, 1)
+          chunk.biomeAt(-16, -64, 32, 2)
+          chunk.dress()
+          console.log(chunk.top(-3, 46), chunk.top(-16, 32), chunk.get(-1, -60, 40), chunk.get(0, 0, 0))
+        },
+        numbers(chunk) {
+          chunk.set(0, 0, 0, new Noise((1n << 40n) | 99n, 3).at3(1.25, -7.5, 1000.125).toFixed(12))
+          const dice = new Dice(-1n, 3, -4, 9)
+          chunk.set(0, 0, 0, [dice.throw(), dice.throw(), dice.throw()].join())
+        },
+        async later() {},
+        wrong(chunk) { chunk.set(0, 0, 0, 7) },
+      },
+    }`)
+  const make = land => plugin.events.makeChunk({ ...wanted, land })
+  const { tag, val } = make('hills')
+  assert.deepEqual([tag, val.palette, val.dressed, val.contents], ['made', ['minecraft:air', 'stone', 'bricks', 'gold_block'], true, [[(9 + 64) * 256 + 14 * 16 + 13, '{"LootTable":"x"}']]])
+  assert.deepEqual([val.blocks.length, val.blocks[4 * 256 + 255], val.blocks[5 * 256], val.blocks[74 * 256 + 14 * 16 + 13]], [85 * 256, 1, 0, 2])
+  assert.deepEqual([val.biomes.length, val.biomes[0], val.biomes[15], val.biomes[16], val.biomes[31]], [96 * 16, 2, 1, 0, 1])
+  // The Rust SDK's tests have the same numbers.
+  assert.deepEqual(make('numbers').val.palette.slice(1), ['-0.156054760729', '3256867271,1349137909,1475694183'])
+  assert.match(make('later').val, /cannot be `async`/)
+  assert.match(make('wrong').val, /a block is a text such as 'stone', not 7/)
+  assert.match(make('sea').val, /there is no land.sea, only hills, numbers, later, wrong/)
+  assert.deepEqual((await run('export default {}')).plugin.events.makeChunk(wanted), { tag: 'unhandled' })
+  assert.equal((await run('export default { land: chunk => chunk.set(-1, 0, 32, chunk.land) }')).plugin.events.makeChunk(wanted).val.palette[1], 'hills')
+  await assert.rejects(run('export default { land: { a: 1 } }'), /land.a has to be a function/)
+})
+
 test('waiting for ticks, forms and the web', async () => {
   let form = 0
   const { plugin, take } = await run(

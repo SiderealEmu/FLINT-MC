@@ -257,7 +257,9 @@ impl Admin {
         m.insert("created".into(), json!(b.created));
         m.insert("source".into(), json!(b.source));
         m.insert("expires".into(), json!(b.expires.clone().unwrap_or_else(|| "forever".into())));
-        m.insert("reason".into(), json!(b.reason.clone().unwrap_or_else(|| "Banned by an operator.".into())));
+        if let Some(why) = &b.reason {
+            m.insert("reason".into(), json!(why));
+        }
         Value::Object(m)
     }
     pub fn save_bans(&self) {

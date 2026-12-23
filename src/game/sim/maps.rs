@@ -141,7 +141,7 @@ impl Sim {
             p.inv.set(slot, map);
         } else {
             p.inv.set(slot, stack);
-            let rest = p.inv.add(map);
+            let rest = p.add_item(map);
             if !rest.is_empty() {
                 self.throw_from(id, rest, false);
             }

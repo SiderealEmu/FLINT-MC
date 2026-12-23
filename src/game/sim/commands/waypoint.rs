@@ -742,22 +742,17 @@ impl Sim {
             ok!(self, src, Text::tr("commands.waypoint.list.empty", vec![t(dim)]), false);
             return Ok(0);
         }
-        let mut names = Text::empty();
-        for (i, tx) in txs.iter().enumerate() {
-            if i > 0 {
-                names = names.append(Text::plain(", "));
-            }
-            let b = block_of(tx.pos);
-            let own = self.icon_of(tx.id);
-            let name = self
-                .display_name(tx.id)
+        let name = |tx: &Tx| {
+            let (id, pos) = (tx.id, tx.pos);
+            let b = block_of(pos);
+            self.display_name(id)
                 .suggest(&format!("/execute in {dim} run tp @s {} {} {}", b[0], b[1], b[2]))
                 .hover(Text::key("chat.coordinates.tooltip"))
-                .color(&format!("#{:06X}", own.color.unwrap_or(-1) & 0xFFFFFF));
-            names = names.append(name);
-        }
+                .color(&format!("#{:06X}", self.icon_of(id).color.unwrap_or(-1) & 0xFFFFFF))
+        };
+        let names = Text::list(txs.iter().map(name).collect());
         let n = txs.len();
-        ok!(self, src, Text::tr("commands.waypoint.list.success", vec![t(n.to_string()), t(dim), names]), false);
+        ok!(self, src, Text::tr("commands.waypoint.list.success", vec![t(n), t(dim), names]), false);
         Ok(n as i32)
     }
 }

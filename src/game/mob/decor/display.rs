@@ -171,7 +171,7 @@ pub fn needs_resolving(t: &Tag) -> bool {
     match t {
         Tag::Compound(c) => {
             c.0.iter()
-                .any(|(k, v)| matches!(k.as_str(), "selector" | "score" | "nbt") || matches!(k.as_str(), "extra" | "with" | "separator") && needs_resolving(v))
+                .any(|(k, v)| matches!(k.as_str(), "selector" | "score" | "nbt") || matches!(k.as_str(), "extra" | "with" | "separator" | "fallback" | "hover_event" | "value") && needs_resolving(v))
         }
         Tag::List(_, l) => l.iter().any(needs_resolving),
         _ => false,

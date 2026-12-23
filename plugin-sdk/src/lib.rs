@@ -69,12 +69,15 @@ pub use bindings::flint::plugin::types::{
     Click, CreativeTab, CustomEnchantment, DamageOutcome, DataHolder, Drops, DropsOutcome, EnchantOffer, EnchantOutcome, EnchantmentAttribute,
     EnchantmentFound, ExperienceOutcome, FishOutcome, FishWaitOutcome, FlatLayer, FluidMeeting, FluidSpec, FoundPlace, HealCause, HealOutcome, HeldPose,
     HeldSpec, HeldStage, InHand, ItemInfo, ItemTraits, ItemUse, KnownPlayer, KnownTrade, LanguageTexts, LayeredOre, Leftover, LightLevel, LookSetting,
-    LootCondition, LootLine, MachineOutcome, Made, MadeOutcome, MenuKeeping, MessagePart, NameTag, Named, NewWorld, Npc, NpcPose, NpcSkin, Objective,
-    Onlookers, OpenSlot, OreBed, PackEdition, PackFile, PlaceKind, PlainMove, PlayerAnimations, PlayerDrops, PlayerDropsOutcome, Product, Rarity, RecipeInfo,
-    RecipePlace, Reply, SaplingSpec, ScorePlace, ScreenSlot, ServerList, Shot, ShownBlock, SkinParts, SlotChange, SlotUse, SocketEnd, SocketEvent,
-    SocketMessage, StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing,
-    TemplateTurn, TextColour, TradeOffer, Tree, WorldGround,
+    LootCondition, LootLine, MachineOutcome, Made, MadeChunk, MadeOutcome, MenuKeeping, MessagePart, NameTag, Named, NewWorld, Npc, NpcPose, NpcSkin,
+    Objective, Onlookers, OpenSlot, OreBed, OwnLand, PackEdition, PackFile, PlaceKind, PlainMove, PlayerAnimations, PlayerDrops, PlayerDropsOutcome, Product,
+    Rarity, RecipeInfo, RecipePlace, Reply, SaplingSpec, ScorePlace, ScreenSlot, ServerList, Shot, ShownBlock, SkinParts, SlotChange, SlotUse, SocketEnd,
+    SocketEvent, SocketMessage, StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, Team, TeamSide, TeleportCause, TemplateMirror,
+    TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree, WantedChunk, WorldGround,
 };
+
+mod land;
+pub use land::{Dice, IntoLandBlock, LandBlock, LandChunk, Noise};
 
 impl BlockSounds {
     /// As what the block is made of sounds, until something else is said. A sound is an id
@@ -187,6 +190,7 @@ pub mod prelude {
         SocketMessage, SoundCategory, StructureBlock, StructureMotion, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, WebSocket,
         Workstation, WornLook,
     };
+    pub use crate::{Dice, LandChunk, Noise};
     pub use crate::{block_property, db, http, permission, stash, template};
 }
 
@@ -812,6 +816,20 @@ pub trait Plugin: 'static {
     /// failed.
     fn on_job_done(&mut self, job: u32, name: String, end: Result<Vec<u8>, String>) -> Outcome {
         Outcome::Unhandled
+    }
+    /// Make a chunk of a world whose land is the plugin's own ([`NewWorld::own`]): put blocks into
+    /// `chunk`, which says where it is. It runs in one of several copies of the plugin on other
+    /// cores, so there is no `self`, and the game is not there. A chunk has to be the same whenever
+    /// it is made and whatever was made before it; what is worked out for all of them (a [`Noise`],
+    /// a file that was read) may be kept in a `static` or a `thread_local!`.
+    ///
+    /// It has ten seconds, and should take a few milliseconds: players walk into new land.
+    fn make_chunk(chunk: &mut LandChunk) -> Result<(), String>
+    where
+        Self: Sized,
+    {
+        chunk.nobody = true;
+        Ok(())
     }
     /// A job says how far it is (`server::job_progress`).
     fn on_job_progress(&mut self, job: u32, name: String, data: Vec<u8>) -> Outcome {
@@ -4380,6 +4398,26 @@ impl NewWorld {
     pub fn generator(name: &str, json: &str) -> NewWorld {
         NewWorld::of(name, WorldGround::Generator(json.into()))
     }
+    /// A world whose land the plugin makes itself, chunk by chunk ([`Plugin::make_chunk`]). `land`
+    /// tells it which of its lands this is, and whatever else it has to know.
+    pub fn own(name: &str, land: &str) -> NewWorld {
+        NewWorld::of(name, WorldGround::Own(OwnLand { land: land.into(), biomes: Vec::new(), features: false }))
+    }
+    /// The biomes there are in a land of the plugin's own; the first is everywhere where its
+    /// chunks say nothing ([`LandChunk::biome`]).
+    pub fn biomes(mut self, ids: &[&str]) -> NewWorld {
+        if let WorldGround::Own(l) = &mut self.ground {
+            l.biomes = ids.iter().map(|b| b.to_string()).collect();
+        }
+        self
+    }
+    /// Trees, flowers, ores and the like, as those biomes have them, in a land of the plugin's own.
+    pub fn features(mut self) -> NewWorld {
+        if let WorldGround::Own(l) = &mut self.ground {
+            l.features = true;
+        }
+        self
+    }
     /// What the terrain goes by.
     pub fn seed(mut self, seed: i64) -> NewWorld {
         self.seed = Some(seed);
@@ -5037,6 +5075,11 @@ macro_rules! export {
             <$ty as $crate::Plugin>::run_job(name, input)
         }
         #[doc(hidden)]
+        #[unsafe(no_mangle)]
+        pub fn __flint_plugin_make_chunk(chunk: &mut $crate::LandChunk) -> ::core::result::Result<(), ::std::string::String> {
+            <$ty as $crate::Plugin>::make_chunk(chunk)
+        }
+        #[doc(hidden)]
         use $crate::rt::Shim as __FlintPluginShim;
         $crate::bindings::__export_plugin_world!(__FlintPluginShim);
     };
@@ -5045,7 +5088,7 @@ macro_rules! export {
 #[doc(hidden)]
 pub mod rt {
     use super::*;
-    use crate::bindings::exports::flint::plugin::events::{self, JobEnd};
+    use crate::bindings::exports::flint::plugin::events::{self, ChunkOutcome, JobEnd};
     use std::cell::RefCell;
 
     unsafe extern "Rust" {
@@ -5053,6 +5096,7 @@ pub mod rt {
         safe fn __flint_plugin_info() -> PluginInfo;
         safe fn __flint_plugin_content() -> Content;
         safe fn __flint_plugin_run_job(name: String, input: Vec<u8>) -> Result<Vec<u8>, String>;
+        safe fn __flint_plugin_make_chunk(chunk: &mut LandChunk) -> Result<(), String>;
     }
 
     thread_local! {
@@ -5414,6 +5458,14 @@ pub mod rt {
             match __flint_plugin_run_job(name, input) {
                 Ok(data) => JobEnd::Done(data),
                 Err(why) => JobEnd::Failed(why),
+            }
+        }
+        fn make_chunk(chunk: WantedChunk) -> ChunkOutcome {
+            let mut chunk = LandChunk::new(chunk);
+            match __flint_plugin_make_chunk(&mut chunk) {
+                Ok(()) if chunk.nobody => ChunkOutcome::Unhandled,
+                Ok(()) => ChunkOutcome::Made(chunk.made()),
+                Err(why) => ChunkOutcome::Failed(why),
             }
         }
         fn on_job_done(job: u32, name: String, end: Result<Vec<u8>, String>) -> Outcome {

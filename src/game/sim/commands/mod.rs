@@ -200,6 +200,8 @@ pub(super) struct CmdState {
     pub distances: Option<[i32; 2]>,
     /// Feedback for the console or RCON command being run.
     pub out: Vec<String>,
+    /// How many `nbt` parts the text being resolved has had filled in so far.
+    pub nbt_parts: u32,
     pub scores: scoreboard::Scoreboard,
     pub storage: data::Storage,
     /// Each online player's address (for `ban-ip <player>`).
@@ -229,8 +231,6 @@ pub(super) struct CmdState {
     pub trace: Option<Box<profiling::Tracer>>,
     /// `/test`: the GameTest runner, its ticking tests and the test blocks.
     pub gametest: gametest::GameTests,
-    /// `/say` and `/me` messages waiting for the end of the command or tick.
-    pub pending_chat: Vec<crate::game::chat::Line>,
     /// The signed messages in the command a player is running (`CommandSigningContext`);
     /// set before `player_command`.
     pub signed: crate::game::chat::SignedArgs,
@@ -364,6 +364,7 @@ impl CmdState {
             control,
             distances: None,
             out: Vec::new(),
+            nbt_parts: 0,
             scores: scoreboard::Scoreboard::load(dir),
             storage: data::Storage::load(dir),
             ips: HashMap::new(),
@@ -381,7 +382,6 @@ impl CmdState {
             prof: profiling::Profiling::default(),
             trace: None,
             gametest: gametest::GameTests::load(dir),
-            pending_chat: Vec::new(),
             signed: None,
             typist: None,
             task: false,
@@ -699,18 +699,10 @@ impl Sim {
         }
     }
 
-    /// A chat message from a command (`/say`, `/me`). Vanilla resolves it on a future and
-    /// sends it from the next server task, after the command (or tick) that ran it.
+    /// `PlayerList.broadcastChatMessage`: a chat message from a command (`/say`, `/me`), at once.
     pub(super) fn broadcast_chat(&mut self, line: crate::game::chat::Line) {
-        self.cmd.pending_chat.push(line);
-    }
-
-    /// Send the chat messages commands queued (`PlayerList.broadcastChatMessage`).
-    pub(in crate::game::sim) fn flush_chat(&mut self) {
-        for line in std::mem::take(&mut self.cmd.pending_chat) {
-            line.log();
-            self.broadcast(Event::ChatLine(Arc::new(line)));
-        }
+        line.log();
+        self.broadcast(Event::ChatLine(Arc::new(line)));
     }
 
     /// A player's chat message (`handleChat`): a player chat packet to every Java player.
