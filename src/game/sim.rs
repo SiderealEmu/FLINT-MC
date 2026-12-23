@@ -103,6 +103,8 @@ mod bundle_tests;
 #[cfg(test)]
 mod interact_tests;
 #[cfg(test)]
+mod beacon_tests;
+#[cfg(test)]
 mod recipe_book_tests;
 #[cfg(test)]
 mod jukebox_tests;
@@ -2722,7 +2724,7 @@ impl Sim {
             self.send_dragon_parts();
             self.plugins.cause = None;
         } else {
-            self.track_mobs();
+            self.tick_frozen_entities();
         }
         // What hits and pushes left players with, before they move on.
         self.tell_speeds();
@@ -4703,11 +4705,15 @@ impl Sim {
             self.player_to_blame(id, a, now);
         }
         let Some(p) = self.players.get_mut(&id) else { return false };
+        let pos = p.snap.pos;
         // Fully blocked: no harm, and the attacker's hit "failed" (no knockback, an arrow
         // bounces off). Others hear both the block and the hurt.
         if let Some(b) = blocked.filter(|_| amount <= 0.0) {
             if full {
-                self.on_blocked(id, b);
+                match b.broke {
+                    true => self.broadcast(super::sim::shield::told(id, kind, attacker, from, pos)),
+                    false => self.on_blocked(id, b),
+                }
                 self.player_hurt_sound(id, kind, false);
             }
             self.adv_player_hurt(id, &blow, original, amount, true);
@@ -4767,7 +4773,7 @@ impl Sim {
         let pos = p.snap.pos;
         self.damage_stats(id, resisted, absorbed, dealt);
         match blocked {
-            Some(b) if full => self.on_blocked(id, b),
+            Some(b) if full && !b.broke => self.on_blocked(id, b),
             _ if full => self.broadcast(super::sim::shield::told(id, kind, attacker, from, pos)),
             _ => {}
         }

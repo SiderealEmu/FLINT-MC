@@ -34,7 +34,7 @@ impl Sim {
                 }
             }
         }
-        if self.tick % 80 != 0 {
+        if self.world.game_time() % 80 != 0 {
             return;
         }
         let beam = self.beam_reaches_sky(pos);

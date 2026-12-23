@@ -51,6 +51,8 @@ pub(super) fn told(id: i32, kind: DamageKind, attacker: Option<i32>, from: Optio
 pub(super) struct Blocked {
     pub amount: f32,
     pub sound: Option<&'static str>,
+    /// This blow broke it: that one is seen as any other blow, and nothing sounds like a shield.
+    pub broke: bool,
 }
 
 /// The sounds Flint can name for a blocking item.
@@ -235,19 +237,22 @@ impl Sim {
         // No damage (a snowball or egg, whose weapons knock players back even so): blocked
         // if the shield faces it, at no cost.
         if amount <= 0.0 {
-            return ba.resolve(kind, 1.0, angle).map(|_| Blocked { amount: 0.0, sound });
+            return ba.resolve(kind, 1.0, angle).map(|_| Blocked { amount: 0.0, sound, broke: false });
         }
         let blocked = ba.resolve(kind, amount, angle);
         if blocked.is_some_and(|b| !self.plugin_shield_block(id, &stack, b, kind, attacker)) {
             return None;
         }
+        // `hurtBlockingItem`: a blow counts as a use of the shield, even one that came from behind.
+        self.award_item_stat(id, crate::game::stats::USED, stack.id, 1);
         let p = self.players.get(&id)?;
-        // `hurtBlockingItem`.
         let wear = ba.item_damage(blocked.unwrap_or(0.0));
+        let mut broke = false;
         if wear > 0 {
             let slot = if hand == 0 { p.inv.selected } else { inventory::OFFHAND };
             if let Some(p) = self.players.get_mut(&id) {
                 damage_item(p, slot, wear.min(u16::MAX as i32) as u16);
+                broke = p.inv.slots[slot].is_empty();
             }
         }
         if let (Some(b), Some(attacker)) = (blocked, from.and_then(|f| f.direct_living)) {
@@ -255,7 +260,7 @@ impl Sim {
                 self.block_using_item(id, attacker, &stack, &ba, b >= amount);
             }
         }
-        blocked.map(|amount| Blocked { amount, sound })
+        blocked.map(|amount| Blocked { amount, sound, broke })
     }
 
     /// `Player.blockUsingItem`: a hit that got through pushes the defender (as vanilla's

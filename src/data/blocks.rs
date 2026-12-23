@@ -123,15 +123,24 @@ pub struct Custom {
     /// Water can fill the rest of its place, as it does with a vanilla slab (never of a
     /// solid cube).
     pub waterlogs: bool,
-    /// How it lives, if it is a plant (its shape is then `Shape::Plant`).
+    /// How it lives, if it is a plant (its shape is then `Shape::Plant` or `Shape::TallPlant`).
     pub plant: Option<Plant>,
     /// How it grows by itself, if it does.
     pub growth: Option<Growth>,
+    /// The tree it turns into once it has grown, if it is a sapling.
+    pub sapling: Option<Sapling>,
+    /// It is leaves, which go away far from any trunk. One whose own property `persistent`
+    /// says `true` stays: so do those a player places.
+    pub decays: bool,
 }
 
 /// The vanilla block a plugin's plants start as copies of: with its class they stand, break
 /// and are washed away as flowers do.
 pub const PLANT_TEMPLATE: &str = "dandelion";
+
+/// The one its leaves start as copies of: it has no properties, and sounds, burns and is cut as
+/// leaves are.
+pub const LEAVES_TEMPLATE: &str = "dried_kelp_block";
 
 /// What there is to say of a plugin block that is a plant.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -141,6 +150,17 @@ pub struct Plant {
     pub grows_on: &'static [&'static str],
     /// Another block can be put in its place, as in that of short grass.
     pub replaceable: bool,
+    /// What bone meal does to one that neither grows nor is a sapling.
+    pub bone_meal: Option<Fed>,
+}
+
+/// What bone meal makes of a plugin's plant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fed {
+    /// Its item drops once more, as with vanilla's rose bush.
+    Another,
+    /// It turns into another plant, by its id, as short grass into tall grass.
+    Into(&'static str),
 }
 
 /// How a plugin block grows: at random ticks a property of its own goes from one of its
@@ -156,13 +176,47 @@ pub struct Growth {
     pub bone_meal: bool,
 }
 
+/// What a plugin's sapling turns into.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sapling {
+    /// Its trees, and how often each is taken next to the others.
+    pub trees: &'static [(Tree, i32)],
+    /// What four of them in a square turn into.
+    pub big: &'static [(Tree, i32)],
+    /// One in this many random ticks makes it grow.
+    pub one_in: u32,
+    /// The least light it grows in.
+    pub light: u8,
+    /// Bone meal helps.
+    pub bone_meal: bool,
+}
+
+/// A tree, by its id.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tree {
+    /// A feature of the game's or of a data pack's: `minecraft:cherry`.
+    Feature(&'static str),
+    /// A template: `gems:ruby_tree`.
+    Template(&'static str),
+}
+
+/// The plugin block of this state (None for vanilla's blocks).
+pub fn custom_of(state: u16) -> Option<&'static Custom> {
+    let r = registry();
+    if r.is_custom(state) { custom(r.block_of(state).name) } else { None }
+}
+
+/// The property that says whether a plugin's leaves stay where they are.
+pub const PERSISTENT: &str = "persistent";
+
+/// Whether these are a plugin's leaves that go away far from a trunk.
+pub fn may_decay(state: u16) -> bool {
+    custom_of(state).is_some_and(|c| c.decays) && registry().prop(state, PERSISTENT) != Some("true")
+}
+
 /// How the plugin block of this state grows, if it does (None for vanilla's blocks).
 pub fn growth_of(state: u16) -> Option<&'static Growth> {
-    let r = registry();
-    if !r.is_custom(state) {
-        return None;
-    }
-    custom(r.block_of(state).name)?.growth.as_ref()
+    custom_of(state)?.growth.as_ref()
 }
 
 /// The values a plugin block of this state grows through, and which of them it has. None when
@@ -263,6 +317,13 @@ impl Custom {
         let at = self.own.iter().position(|p| p.name == property)?;
         let follow: usize = self.own[at + 1..].iter().map(|p| p.values.len()).product();
         (value / follow % self.own[at].values.len() + 1 < self.own[at].values.len()).then_some(value + follow)
+    }
+
+    /// What a property of its own says where its values are combined this way.
+    fn own_value(&self, value: usize, property: &str) -> Option<&'static str> {
+        let at = self.own.iter().position(|p| p.name == property)?;
+        let follow: usize = self.own[at + 1..].iter().map(|p| p.values.len()).product();
+        Some(self.own[at].values[value / follow % self.own[at].values.len()])
     }
 
     pub fn body(&self) -> Body {
@@ -377,7 +438,7 @@ impl Body {
                 ("cobblestone_wall", props)
             }
             // (Theirs is that of `Shape::kin`, state by state.)
-            Shape::Stairs | Shape::Halves | Shape::Door(_) | Shape::Trapdoor(_) | Shape::Gate | Shape::Pane | Shape::Plate(_) | Shape::Rail(_) => {
+            Shape::Stairs | Shape::Halves | Shape::Door(_) | Shape::Trapdoor(_) | Shape::Gate | Shape::Pane | Shape::Plate(_) | Shape::Rail(_) | Shape::TallPlant => {
                 ("air", Vec::new())
             }
         }
@@ -395,6 +456,8 @@ pub enum Shape {
     Rod,
     /// A plant: two crossed sheets that nobody bumps into.
     Plant,
+    /// A plant two blocks high, with the states of vanilla's.
+    TallPlant,
     /// Stairs with the states of vanilla's, which decide by themselves how they stand and
     /// which corners they make.
     Stairs,
@@ -502,6 +565,9 @@ const WALL: &[(&str, &[&str])] = &[
     ("west", &["none", "low", "tall"]),
 ];
 
+/// The one of its plants two blocks high.
+const TALL_PLANT: &[(&str, &[&str])] = &[("half", &["upper", "lower"])];
+
 /// Those of its pressure plates, and of the ones that count.
 const PLATE: &[(&str, &[&str])] = &[("powered", &["true", "false"])];
 const COUNTING_PLATE: &[(&str, &[&str])] = &[("power", &["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15"])];
@@ -547,6 +613,7 @@ impl Shape {
             Shape::Plate(_) => Some(PLATE),
             Shape::Rail(Rails::Plain) => Some(RAIL),
             Shape::Rail(_) => Some(STRAIGHT_RAIL),
+            Shape::TallPlant => Some(TALL_PLANT),
             Shape::Cube | Shape::Slab | Shape::Rod | Shape::Plant | Shape::Thin => None,
         }
     }
@@ -572,6 +639,11 @@ impl Shape {
     /// look: doors, trapdoors and fence gates.
     pub fn has_power(self) -> bool {
         matches!(self, Shape::Door(_) | Shape::Trapdoor(_) | Shape::Gate)
+    }
+
+    /// Whether its blocks are plants.
+    pub fn is_plant(self) -> bool {
+        matches!(self, Shape::Plant | Shape::TallPlant)
     }
 
     /// Whether its blocks lie flat on the ground, where nobody bumps into them.
@@ -642,6 +714,9 @@ impl Shape {
             Shape::Rail(Rails::Powered) => Some("powered_rail"),
             Shape::Rail(Rails::Activator) => Some("activator_rail"),
             Shape::Rail(Rails::Detector) => Some("detector_rail"),
+            // (The one that nothing can be put in the place of. What bone meal does to it is the
+            // plugin's word.)
+            Shape::TallPlant => Some("pitcher_plant"),
             Shape::Cube | Shape::Slab | Shape::Rod | Shape::Plant | Shape::Thin => None,
         }
     }
@@ -738,6 +813,8 @@ fn custom_list() -> &'static [Custom] {
             loot: "",
             plant: None,
             growth: None,
+            sapling: None,
+            decays: false,
             turn: Turn::Fixed,
             look: Look::SeeThrough,
             shape: Shape::Thin,
@@ -748,7 +825,7 @@ fn custom_list() -> &'static [Custom] {
             lights: &[],
             waterlogs: false,
         };
-        static TEST: [Custom; 23] = [
+        static TEST: [Custom; 27] = [
             // In the order of their ids, as plugin content is.
             Custom {
                 name: TEST_AXLE,
@@ -762,6 +839,8 @@ fn custom_list() -> &'static [Custom] {
                 loot: "flint_test:blocks/axle",
                 plant: None,
                 growth: None,
+                sapling: None,
+                decays: false,
                 turn: Turn::Axis,
                 look: Look::SeeThrough,
                 shape: Shape::Rod,
@@ -784,6 +863,8 @@ fn custom_list() -> &'static [Custom] {
                 loot: "flint_test:blocks/crate",
                 plant: None,
                 growth: None,
+                sapling: None,
+                decays: false,
                 turn: Turn::Facing,
                 look: Look::Solid,
                 shape: Shape::Cube,
@@ -806,6 +887,8 @@ fn custom_list() -> &'static [Custom] {
                 loot: "flint_test:blocks/glow_stone",
                 plant: None,
                 growth: None,
+                sapling: None,
+                decays: false,
                 turn: Turn::Fixed,
                 look: Look::Solid,
                 shape: Shape::Cube,
@@ -826,8 +909,10 @@ fn custom_list() -> &'static [Custom] {
                 tier: 0,
                 requires_tool: false,
                 loot: "flint_test:blocks/herb",
-                plant: Some(Plant { grows_on: &["minecraft:sand", "#minecraft:supports_vegetation"], replaceable: false }),
+                plant: Some(Plant { grows_on: &["minecraft:sand", "#minecraft:supports_vegetation"], replaceable: false, bone_meal: None }),
                 growth: Some(Growth { property: "age", one_in: 2, light: 9, bone_meal: true }),
+                sapling: None,
+                decays: false,
                 turn: Turn::Fixed,
                 look: Look::SeeThrough,
                 shape: Shape::Plant,
@@ -850,6 +935,8 @@ fn custom_list() -> &'static [Custom] {
                 loot: "flint_test:blocks/planks",
                 plant: None,
                 growth: None,
+                sapling: None,
+                decays: false,
                 turn: Turn::Fixed,
                 look: Look::Solid,
                 shape: Shape::Cube,
@@ -872,6 +959,8 @@ fn custom_list() -> &'static [Custom] {
                 loot: "flint_test:blocks/shaft",
                 plant: None,
                 growth: None,
+                sapling: None,
+                decays: false,
                 turn: Turn::Axis,
                 look: Look::Unseen,
                 shape: Shape::Cube,
@@ -894,6 +983,8 @@ fn custom_list() -> &'static [Custom] {
                 loot: "flint_test:blocks/step",
                 plant: None,
                 growth: None,
+                sapling: None,
+                decays: false,
                 turn: Turn::Horizontal,
                 look: Look::SeeThrough,
                 shape: Shape::Slab,
@@ -916,6 +1007,8 @@ fn custom_list() -> &'static [Custom] {
                 loot: "flint_test:blocks/window",
                 plant: None,
                 growth: None,
+                sapling: None,
+                decays: false,
                 turn: Turn::Fixed,
                 look: Look::SeeThrough,
                 shape: Shape::Cube,
@@ -938,6 +1031,8 @@ fn custom_list() -> &'static [Custom] {
                 loot: "flint_test:blocks/wood_bin",
                 plant: None,
                 growth: None,
+                sapling: None,
+                decays: false,
                 turn: Turn::Horizontal,
                 look: Look::Solid,
                 shape: Shape::Cube,
@@ -961,6 +1056,8 @@ fn custom_list() -> &'static [Custom] {
                 loot: "flint_test:blocks/yard_door",
                 plant: None,
                 growth: None,
+                sapling: None,
+                decays: false,
                 turn: Turn::Fixed,
                 look: Look::SeeThrough,
                 shape: Shape::Door(Opens::Wood),
@@ -983,6 +1080,8 @@ fn custom_list() -> &'static [Custom] {
                 loot: "flint_test:blocks/yard_fence",
                 plant: None,
                 growth: None,
+                sapling: None,
+                decays: false,
                 turn: Turn::Fixed,
                 look: Look::SeeThrough,
                 shape: Shape::Fence,
@@ -1005,6 +1104,8 @@ fn custom_list() -> &'static [Custom] {
                 loot: "flint_test:blocks/yard_gate",
                 plant: None,
                 growth: None,
+                sapling: None,
+                decays: false,
                 turn: Turn::Fixed,
                 look: Look::SeeThrough,
                 shape: Shape::Gate,
@@ -1027,6 +1128,8 @@ fn custom_list() -> &'static [Custom] {
                 loot: "flint_test:blocks/yard_hatch",
                 plant: None,
                 growth: None,
+                sapling: None,
+                decays: false,
                 turn: Turn::Fixed,
                 look: Look::SeeThrough,
                 shape: Shape::Trapdoor(Opens::Iron),
@@ -1050,6 +1153,8 @@ fn custom_list() -> &'static [Custom] {
                 loot: "flint_test:blocks/yard_pane",
                 plant: None,
                 growth: None,
+                sapling: None,
+                decays: false,
                 turn: Turn::Fixed,
                 look: Look::SeeThrough,
                 shape: Shape::Pane,
@@ -1077,6 +1182,8 @@ fn custom_list() -> &'static [Custom] {
                 loot: "flint_test:blocks/yard_slab",
                 plant: None,
                 growth: None,
+                sapling: None,
+                decays: false,
                 turn: Turn::Fixed,
                 look: Look::SeeThrough,
                 shape: Shape::Halves,
@@ -1099,6 +1206,8 @@ fn custom_list() -> &'static [Custom] {
                 loot: "flint_test:blocks/yard_stairs",
                 plant: None,
                 growth: None,
+                sapling: None,
+                decays: false,
                 turn: Turn::Fixed,
                 look: Look::SeeThrough,
                 shape: Shape::Stairs,
@@ -1121,6 +1230,8 @@ fn custom_list() -> &'static [Custom] {
                 loot: "flint_test:blocks/yard_wall",
                 plant: None,
                 growth: None,
+                sapling: None,
+                decays: false,
                 turn: Turn::Fixed,
                 look: Look::SeeThrough,
                 shape: Shape::Wall,
@@ -1130,6 +1241,55 @@ fn custom_list() -> &'static [Custom] {
                 own: &[],
                 lights: &[],
                 waterlogs: true,
+            },
+            Custom {
+                name: TEST_LEAVES,
+                template: LEAVES_TEMPLATE,
+                hardness: Some(0.2),
+                blast_resistance: Some(0.2),
+                tool: Some("hoe"),
+                loot: "flint_test:blocks/yew_leaves",
+                shape: Shape::Cube,
+                own: &[OwnProperty { name: PERSISTENT, values: &["false", "true"] }],
+                decays: true,
+                ..FLAT_ONE
+            },
+            Custom {
+                name: TEST_SAPLING,
+                template: PLANT_TEMPLATE,
+                hardness: Some(0.0),
+                tool: None,
+                loot: "flint_test:blocks/yew_sapling",
+                shape: Shape::Plant,
+                plant: Some(Plant { grows_on: &[], replaceable: false, bone_meal: None }),
+                sapling: Some(Sapling {
+                    trees: &[(Tree::Feature("minecraft:birch"), 1)],
+                    big: &[(Tree::Feature("minecraft:mega_spruce"), 1)],
+                    one_in: 3,
+                    light: 9,
+                    bone_meal: true,
+                }),
+                ..FLAT_ONE
+            },
+            Custom {
+                name: TEST_SHRUB,
+                template: PLANT_TEMPLATE,
+                hardness: Some(0.0),
+                tool: None,
+                loot: "flint_test:blocks/yew_shrub",
+                shape: Shape::TallPlant,
+                plant: Some(Plant { grows_on: &["minecraft:sand", "#minecraft:supports_vegetation"], replaceable: false, bone_meal: Some(Fed::Another) }),
+                ..FLAT_ONE
+            },
+            Custom {
+                name: TEST_SPROUT,
+                template: PLANT_TEMPLATE,
+                hardness: Some(0.0),
+                tool: None,
+                loot: "flint_test:blocks/yew_sprout",
+                shape: Shape::Plant,
+                plant: Some(Plant { grows_on: &[], replaceable: true, bone_meal: Some(Fed::Into(TEST_SHRUB)) }),
+                ..FLAT_ONE
             },
         ];
         &TEST
@@ -1198,6 +1358,17 @@ pub const TEST_RAIL: &str = "flint_test:yard_rail";
 pub const TEST_BOOSTER: &str = "flint_test:yard_rail_booster";
 #[cfg(test)]
 pub const TEST_DETECTOR: &str = "flint_test:yard_rail_detector";
+/// Leaves that go away far from a trunk, and a sapling that turns into one of the game's trees.
+#[cfg(test)]
+pub const TEST_LEAVES: &str = "flint_test:yew_leaves";
+#[cfg(test)]
+pub const TEST_SAPLING: &str = "flint_test:yew_sapling";
+/// A plant two blocks high, on sand too, that bone meal makes more of, and a small one that it
+/// turns into the other.
+#[cfg(test)]
+pub const TEST_SHRUB: &str = "flint_test:yew_shrub";
+#[cfg(test)]
+pub const TEST_SPROUT: &str = "flint_test:yew_sprout";
 
 pub mod flag {
     pub const AIR: u32 = 1;
@@ -1386,6 +1557,8 @@ pub fn registry() -> &'static Registry {
                 if c.look.open() {
                     form = match kin {
                         Some((_, first, _)) if !body.shape.is_barrier() => first + state as u16,
+                        // (Pistons break them, nothing stands on their sides, mobs know them.)
+                        _ if c.decays => blocks[by_name["oak_leaves"] as usize].default,
                         _ => {
                             let (name, props) = body.form(stand);
                             blocks[by_name[name] as usize].state(|k| props.iter().find(|p| p.0 == k).map(|p| p.1))
@@ -1411,7 +1584,8 @@ pub fn registry() -> &'static Registry {
                 if c.plant.is_some_and(|p| p.replaceable) {
                     facts.flags |= flag::REPLACEABLE;
                 }
-                if c.growth.is_some_and(|g| c.next_value(stand.value, g.property).is_some()) {
+                let stays = || c.own_value(stand.value, PERSISTENT) == Some("true");
+                if c.growth.is_some_and(|g| c.next_value(stand.value, g.property).is_some()) || c.sapling.is_some() || c.decays && !stays() {
                     facts.flags |= flag::RANDOM_TICKS;
                 }
                 info.push(facts);
@@ -1741,9 +1915,10 @@ mod tests {
     fn plugin_blocks_come_after_vanilla_as_copies_of_their_template() {
         let r = registry();
         // The axle lies three ways, dry or in water, and the crate turns six: twelve states,
-        // before the others' (ids in order). What lies flat comes last.
+        // before the others' (ids in order). What lies flat comes near the end, then leaves (with a
+        // property of their own), a sapling, a plant of two halves and one that becomes that.
         let flat = 4 + 2 + 16 + 20 + 24 + 24;
-        assert_eq!((r.vanilla_states, r.state_count()), (ids::JAVA_STATE_COUNT, ids::JAVA_STATE_COUNT + 34 + 6 + 80 + 160 + 32 + 32 + 324 + flat));
+        assert_eq!((r.vanilla_states, r.state_count()), (ids::JAVA_STATE_COUNT, ids::JAVA_STATE_COUNT + 34 + 6 + 80 + 160 + 32 + 32 + 324 + flat + 2 + 1 + 2 + 1));
         let glow = r.state(TEST_STONE, |_| None).unwrap();
         let planks = r.state(TEST_PLANKS, |_| None).unwrap();
         assert_eq!((glow as usize, planks as usize), (ids::JAVA_STATE_COUNT + 12, ids::JAVA_STATE_COUNT + 16));
@@ -1783,7 +1958,11 @@ mod tests {
                 (TEST_SCALE, iron),
                 (TEST_HALVES, ids::STONE),
                 (TEST_STAIRS, oak),
-                (TEST_WALL, ids::STONE)
+                (TEST_WALL, ids::STONE),
+                (TEST_LEAVES, r.block(LEAVES_TEMPLATE).unwrap().default),
+                (TEST_SAPLING, r.block(PLANT_TEMPLATE).unwrap().default),
+                (TEST_SHRUB, r.block(PLANT_TEMPLATE).unwrap().default),
+                (TEST_SPROUT, r.block(PLANT_TEMPLATE).unwrap().default)
             ]
         );
         assert_eq!(r.props(glow).count(), 0);

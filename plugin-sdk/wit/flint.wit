@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.67.0;
+package flint:plugin@0.69.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -926,6 +926,8 @@ interface types {
         dirt,
         /// Like wool: no tool helps, and it burns.
         wool,
+        /// Like leaves: a hoe digs it quickly, and it burns.
+        leaves,
     }
 
     /// The least tool that gets a block's drops. The kind of tool is the material's (a
@@ -949,6 +951,8 @@ interface types {
         item: string,
         min: u8,
         max: u8,
+        /// How often it drops at all, from 0 to 1. Without it, always.
+        chance: option<f32>,
     }
 
     /// What a block drops when it is broken.
@@ -957,6 +961,8 @@ interface types {
         itself,
         nothing,
         items(block-drop),
+        /// Several things, each of them by its own chance.
+        several(list<block-drop>),
     }
 
     /// A block of the plugin's own, which exists on this server only: a full cube with
@@ -1045,6 +1051,43 @@ interface types {
         item-texture: option<list<u8>>,
         /// For a `door` or `trapdoor`: only redstone opens it, no hand, as with those of iron.
         redstone-only: bool,
+        /// It is a sapling: once it has grown up (at once, if it does not grow) it turns into a
+        /// tree, if there is room for it.
+        sapling: option<sapling-spec>,
+        /// It is leaves of a tree: it goes away by itself, and drops what it drops, when no
+        /// trunk (a block in the tag `#minecraft:logs`) is within six blocks, from leaves to
+        /// leaves. With a property of its own called `persistent`, whose values are `false` and
+        /// `true`, those that say `true` stay, and so says every one a player places. Whoever
+        /// breaks it with shears or Silk Touch gets the block itself, whatever it drops.
+        decays: bool,
+    }
+
+    /// A tree that a sapling of a plugin's turns into.
+    variant tree {
+        /// A feature of the game's or of a data pack's, those of plugins too (`pack-files`):
+        /// `minecraft:cherry`, `gems:ruby_tree`.
+        feature(string),
+        /// A template (`save-template`, or a file of a data pack's): `gems:ruby_tree`. It is
+        /// turned any way by chance, and the middle of its lowest layer is where the sapling
+        /// was. At most 32 blocks wide.
+        template(string),
+    }
+
+    /// How a sapling of a plugin's grows into a tree.
+    record sapling-spec {
+        /// The trees it can turn into, 1 to 64, and how often each is taken next to the others
+        /// (1 or more).
+        trees: list<tuple<tree, u32>>,
+        /// Those that four of the saplings in a square turn into. With none, each is a tree of
+        /// its own.
+        big-trees: list<tuple<tree, u32>>,
+        /// One in this many random ticks makes it a tree. A block gets a random tick every 68
+        /// seconds on average (vanilla's saplings take 14 of them).
+        one-in: u32,
+        /// The least light it grows in, 0 to 15 (vanilla's want 9).
+        light: u8,
+        /// Bone meal helps, in 45 of 100 cases as with vanilla's.
+        bone-meal: bool,
     }
 
     /// What makes a block of a plugin's own a plant. It is drawn as two crossed sheets with
@@ -1056,14 +1099,32 @@ interface types {
     ///
     /// Java players see a plant as a state of a vanilla one that their game never uses, and
     /// there are 72 of those on one server: a plant takes one for each way to combine the
-    /// values of its properties.
+    /// values of its properties, and a tall one two.
     record plant-spec {
         /// The blocks it can stand on (`minecraft:sand`, `gems:ruby_soil`), and tags of blocks
-        /// (`#minecraft:dirt`). Empty: what vanilla's flowers stand on, which is grass, dirt
-        /// and farmland.
+        /// (`#minecraft:supports_vegetation`: grass, dirt, farmland and the like). Empty: what
+        /// vanilla's flowers stand on, which is that tag.
         grows-on: list<string>,
         /// Another block can be put right in its place, as with vanilla's short grass.
         replaceable: bool,
+        /// It is two blocks high, as vanilla's rose bush is: `texture` is the picture of its lower
+        /// block, `top` that of the upper one and of its item. Their property `half` says which is
+        /// which (`gems:ruby_rose_bush[half=upper]`; `lower` when nothing is said). Placing the
+        /// item puts both there, and when one goes the other goes too; a plugin that places it by
+        /// itself sets both. It has no properties of its own, no model and does not grow.
+        tall: bool,
+        /// What bone meal does to it. Only for one that neither grows nor is a sapling: what it
+        /// does to those is said there.
+        bone-meal: option<plant-bone-meal>,
+    }
+
+    /// What bone meal does to a plant that is already grown.
+    variant plant-bone-meal {
+        /// Its item drops once more, as with vanilla's rose bush.
+        another,
+        /// It turns into another plant, by its id, if that can stand there and has room:
+        /// `gems:ruby_rose_bush`, `minecraft:tall_grass`. Not for a tall one.
+        into(string),
     }
 
     /// How a block of a plugin's own grows by itself: one of its properties goes from one of

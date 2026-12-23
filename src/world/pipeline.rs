@@ -474,7 +474,10 @@ impl Pipeline {
         if let Some((p, prio)) = g.plan_q.pop_front() {
             return Some(Job::Plan(p, prio));
         }
-        let free = |g: &Inner, p: ChunkPos, r: i32| around(p, r).all(|q| g.slots.get(&q).is_some_and(|s| !s.busy));
+        // A step was queued when the chunks it needs had got far enough. Chunks may be forgotten
+        // and begun anew since (`trim`, or a host that lost one): then the step waits for them
+        // again.
+        let ready = |g: &Inner, p: ChunkPos, r: i32, stage: Stage| around(p, r).all(|q| g.slots.get(&q).is_some_and(|s| !s.busy && s.stage >= stage));
         let take = |g: &mut Inner, which: u8| -> Option<ChunkPos> {
             let q = match which {
                 0 => &g.full_q,
@@ -484,8 +487,9 @@ impl Pipeline {
             let found = q.iter().copied().find(|&(_, x, z)| {
                 let p = ChunkPos { x, z };
                 match which {
-                    0 if g.far => free(g, p, 0),
-                    0 | 1 => free(g, p, 1),
+                    0 if g.far => ready(g, p, 0, Stage::Featured),
+                    0 => ready(g, p, 1, Stage::Featured),
+                    1 => ready(g, p, 1, Stage::Terrain),
                     _ => true,
                 }
             })?;
@@ -1179,6 +1183,26 @@ pub(super) mod tests {
             assert_eq!((q.cx, q.cz, q.min_y, q.height, &q.post), (4, -9, -64, height, &vec![5, 9]));
             assert!(q.blocks == blocks && q.biomes == biomes);
             assert_eq!(format!("{:?}", (&q.extra.heights, &q.extra.non_air, &q.extra.fluid_ticks, q.extra.palette)), extra);
+        }
+    }
+
+    /// Features wait for a neighbour that was forgotten and is made again.
+    #[test]
+    fn features_wait_for_terrain_made_again() {
+        let mut g = Inner::default();
+        let slot = |stage| Slot { stage, chunk: None, proto: None, busy: false, lit: false, prio: 1 };
+        let (p, corner) = (ChunkPos { x: 5, z: 5 }, ChunkPos { x: 6, z: 6 });
+        for far in [false, true] {
+            g.far = far;
+            g.slots = around(p, 1).map(|q| (q, slot(Stage::Terrain))).collect();
+            g.features_q.insert(key(1, p));
+            // It went, and another request began it anew.
+            g.slots.insert(corner, slot(Stage::Pending));
+            g.terrain_q.insert(key(1, corner));
+            assert!(matches!(Pipeline::next_job(&mut g), Some(Job::Terrain(q)) if q == corner));
+            assert!(Pipeline::next_job(&mut g).is_none());
+            g.slots.insert(corner, slot(Stage::Terrain));
+            assert!(matches!(Pipeline::next_job(&mut g), Some(Job::Features(q)) if q == p));
         }
     }
 

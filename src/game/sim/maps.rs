@@ -39,7 +39,8 @@ pub(super) fn hidden_from_maps(p: &Player) -> bool {
 
 impl Sim {
     pub(super) fn tick_maps(&mut self, id: i32) {
-        let tick = self.tick;
+        let tick = self.world.game_time();
+        let here = self.dim();
         let Some(p) = self.players.get(&id) else { return };
         if p.dead {
             return;
@@ -63,7 +64,7 @@ impl Sim {
             for other in holders {
                 match players.get(&other) {
                     Some(o) if carries(o, *mid) => {
-                        if data.tracking {
+                        if data.tracking && o.snap.dim.key() == data.dimension {
                             data.add_decoration(map::PLAYER, &o.snap.name, o.snap.pos.x, o.snap.pos.z, o.snap.pos.yaw as f64, None, Some(tick));
                         }
                         if other != id && hidden_from_maps(o) {
@@ -84,8 +85,8 @@ impl Sim {
                     data.add_decoration(ty, key, x, z, rot, None, Some(tick));
                 }
             }
-            if !data.locked && *hand {
-                data.render(&self.world, id, &name, px, pz, false);
+            if !data.locked && *hand && here.key() == data.dimension {
+                data.render(&self.world, id, &name, px, pz, here.has_ceiling());
             }
         }
         let mut updates = Vec::new();
@@ -120,12 +121,13 @@ impl Sim {
 
     /// Vanilla `EmptyMapItem.use`: a new map of the area around the player.
     pub(super) fn use_empty_map(&mut self, id: i32, hand: u8) {
+        let dim = self.dim().key();
         let Some(p) = self.players.get_mut(&id) else { return };
         let slot = if hand == 0 { p.inv.selected } else { inventory::OFFHAND };
         let (bx, bz) = (p.snap.pos.x.floor(), p.snap.pos.z.floor());
         let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
         let creative = p.gamemode == 1;
-        let mid = self.maps.add(MapData::fresh(bx, bz, 0, true, false, "minecraft:overworld"));
+        let mid = self.maps.add(MapData::fresh(bx, bz, 0, true, false, dim));
         let Some(filled) = items::item_id("filled_map") else { return };
         let mut map = ItemStack::new(filled, 1);
         map.set_component("map_id", Tag::Int(mid));

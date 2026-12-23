@@ -1176,15 +1176,26 @@ impl Sim {
                     self.game_master_block_loaded(*pos);
                     return Ok(());
                 }
+                let mut levels = 0;
                 if let Some(old) = self.containers.remove(pos) {
+                    use crate::game::machine::Machine;
                     let mut inv = crate::game::container::BlockInv::load(self.world.block_entity(x, y, z), old.ty);
                     inv.version = old.version.wrapping_add(1);
                     inv.saved = inv.version;
+                    // A beacon's levels are never read, so those it has counted stay.
+                    if let (Some(Machine::Beacon(b)), Some(Machine::Beacon(o))) = (&mut inv.machine, &old.machine) {
+                        (b.levels, b.beam, b.checked) = (o.levels, o.beam, o.checked);
+                        inv.machine_dirty = true;
+                        levels = o.levels;
+                    }
                     self.containers.insert(*pos, inv);
                 }
                 // Comparators read containers.
                 self.contents_changed(*pos);
-                let data = self.world.block_entity(x, y, z).unwrap_or(c);
+                let mut data = self.world.block_entity(x, y, z).unwrap_or(c);
+                if levels > 0 {
+                    data.insert("Levels", Tag::Int(levels));
+                }
                 if ty == "shelf" {
                     self.shelf_heard(*pos);
                 }

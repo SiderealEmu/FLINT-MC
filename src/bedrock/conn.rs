@@ -449,6 +449,7 @@ fn new_conn(sock: Option<Arc<UdpSocket>>, link: Link, cfg: Arc<Config>, game: Ga
 }
 
 pub async fn run(sock: Arc<UdpSocket>, rx: mpsc::Receiver<Datagram>, link: Link, cfg: Arc<Config>, game: GameHandle, shared: Arc<Shared>, login: crate::upgrade::LoginGuard, cleanup: Cleanup) -> io::Result<()> {
+    crate::looks::settled().await;
     let mut c = Conn::new(Some(sock), link, cfg, game, shared, cleanup);
     c.login = Some(login);
     drive(c, rx).await
@@ -549,7 +550,7 @@ impl Conn {
         let radius = cfg.view_distance as i32;
         let chunks_rx = Some(game.world.chunks_ready());
         let world = game.world.clone();
-        let tune = tune::Tune::new(&cfg, link.peer().ip());
+        let tune = tune::Tune::new(&cfg, link.peer().ip(), matches!(link, Link::RakNet(_)));
         let sword_place = cfg.looks.read(&cfg.combat).map_or(SwordPlace::Auto, |l| l.1);
         Conn {
             sock,
@@ -795,7 +796,7 @@ impl Conn {
                 ready = self.missing_chunks(c);
             }
             ready.retain(|p| (p.x - c.x).pow(2) + (p.z - c.z).pow(2) <= r * r && self.wants_chunk(c, *p));
-            ready.sort_by_key(|p| (p.x - c.x).pow(2) + (p.z - c.z).pow(2));
+            crate::world::view::nearest_first(&mut ready, c);
             self.send_chunks(&ready);
             if self.far_more && !self.tune.blocked && self.far_asked.len() < FAR_ASKED / 2 {
                 self.send_missing();

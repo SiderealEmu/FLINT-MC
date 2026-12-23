@@ -2695,9 +2695,7 @@ mod tests {
         use recipe::{Ing, covers};
         let id = |n: &str| item_id(n).unwrap();
         let any = |names: &[&str]| {
-            let mut ids: Vec<u16> = names.iter().map(|n| id(n)).collect();
-            ids.sort_unstable();
-            Ing(ids.into(), None)
+            Ing::new(names.iter().map(|n| id(n)).collect(), Vec::new())
         };
         let (a, b, both) = (any(&["dirt"]), any(&["sand"]), any(&["dirt", "sand"]));
         let (dirt, sand) = (|n| stack("dirt", n), |n| stack("sand", n));

@@ -58,20 +58,31 @@ pub use bindings::flint::plugin::types::{
     Edition, Effect, Enchanting, Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormField, FormResponse, FormValue,
     GameMode, Hand, HeldKeys, HttpRequest, HttpResponse, InputForm, ItemBehaviour, ItemMenu, ItemStack, LandAddition, LandPart, Location, LogLevel,
     LoginOutcome, LootChange, LootEdit, LootEntry, LootPool, MapMarker, MenuClick, MenuItem, MobLook, MobShape, MobSounds, MobSpawn, ModelAxis, ModelPose, Ore,
-    OreSpread, OreTarget, Outcome, PermissionSpec, PlantSpec, Player, PlayerItems, PlayerTime, PluginClash, PluginInfo, PluginNeed, PluginStanding,
-    PluginState, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, RecipeInput, ScreenCorner, ScreenPicture, ServerInfo, ShapedInput, ShieldSpec,
-    SignOutcome, SliderField, SmithingInput, SoundCategory, Structure, StructureBlock, StructureMotion, TextField, Toast, ToggleField, ToolKind, ToolLevel,
-    ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation, WorldFile, WorldFileMode, WornLook,
+    OreSpread, OreTarget, Outcome, PermissionSpec, PlantBoneMeal, PlantSpec, Player, PlayerItems, PlayerTime, PluginClash, PluginInfo, PluginNeed,
+    PluginStanding, PluginState, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, RecipeInput, ScreenCorner, ScreenPicture, ServerInfo, ShapedInput,
+    ShieldSpec, SignOutcome, SliderField, SmithingInput, SoundCategory, Structure, StructureBlock, StructureMotion, TextField, Toast, ToggleField, ToolKind,
+    ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation, WorldFile, WorldFileMode, WornLook,
 };
 
 pub use bindings::flint::plugin::types::{
     Advancement, AdvancementProgress, ArmMotion, ArmMotionKind, BedBlock, BlockClick, Blow, Border, BorderMove, Click, CreativeTab, DamageOutcome, DataHolder,
     ExperienceOutcome, FishOutcome, FishWaitOutcome, FlatLayer, FoundPlace, HealCause, HealOutcome, HeldPose, HeldSpec, HeldStage, InHand, ItemInfo, ItemUse,
     KnownPlayer, LayeredOre, LightLevel, LookSetting, MenuKeeping, MessagePart, NameTag, NewWorld, Npc, NpcPose, NpcSkin, Objective, OpenSlot, OreBed,
-    PackEdition, PackFile, PlaceKind, PlainMove, PlayerAnimations, RecipeInfo, RecipePlace, Reply, ScorePlace, ServerList, Shot, ShownBlock, SkinParts,
-    SlotUse, SocketEnd, SocketEvent, SocketMessage, StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, Team, TeamSide, TeleportCause,
-    TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, WorldGround,
+    PackEdition, PackFile, PlaceKind, PlainMove, PlayerAnimations, RecipeInfo, RecipePlace, Reply, SaplingSpec, ScorePlace, ServerList, Shot, ShownBlock,
+    SkinParts, SlotUse, SocketEnd, SocketEvent, SocketMessage, StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, Team, TeamSide,
+    TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree, WorldGround,
 };
+
+impl Tree {
+    /// A feature of the game's or of a data pack's: `minecraft:cherry`, `gems:ruby_tree`.
+    pub fn feature(id: &str) -> Tree {
+        Tree::Feature(id.to_string())
+    }
+    /// A template: one of a plugin's own ([`template::save`]) or a file of a data pack's.
+    pub fn template(id: &str) -> Tree {
+        Tree::Template(id.to_string())
+    }
+}
 
 /// A plain yes or no works for damage too (`Outcome::Cancel.into()`).
 impl From<Outcome> for DamageOutcome {
@@ -113,7 +124,7 @@ pub mod prelude {
         ArmMotionKind, BlockClick, Blow, Border, Click, DamageOutcome, DataHolder, ExperienceOutcome, FishOutcome, FishWaitOutcome, FoundPlace, HealCause,
         HealOutcome, HeldPose, HeldSpec, ItemUse, MenuItem, MessagePart, NameTag, NewWorld, Npc, NpcPose, NpcSkin, Objective, OreBed, PlainMove, PressedBy,
         Reply, ScorePlace, ServerList, Shot, SkinParts, StructureClick, StructureClicks, StructurePos, TagKind, Team, TeamSide, TeleportCause, TemplateMirror,
-        TemplatePlacing, TemplateTurn, TextColour, TradeOffer,
+        TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree,
     };
     pub use crate::{block_property, db, http, permission, stash, template};
 }
@@ -1588,7 +1599,7 @@ impl Entity {
 
 impl Content {
     /// Nothing yet: add to it with `item`, `block`, `icon`, `recipe`, `loot`, `model`, `land`,
-    /// `world_file`, `sound`, `mob`, `java_file`, `bedrock_file`, `look` and
+    /// `world_file`, `tag`, `sound`, `mob`, `java_file`, `bedrock_file`, `look` and
     /// `player_animations`.
     pub fn new() -> Content {
         Content {
@@ -1649,6 +1660,34 @@ impl Content {
     /// `null` takes a key out, anything else takes the old value's place.
     pub fn merge_world_file(mut self, path: &str, json: impl Into<Vec<u8>>) -> Content {
         self.world_files.push(WorldFile { path: path.into(), contents: json.into(), mode: WorldFileMode::Merge });
+        self
+    }
+    /// Put things into a tag, the game's (`minecraft:logs`) or one of your own: blocks, items,
+    /// kinds of entities and so on, vanilla's, yours and whole tags (`#minecraft:planks`). What
+    /// the tag had stays in it. The game's own rules go by its tags: leaves hold on to blocks in
+    /// `minecraft:logs`, and mobs walk around those in others.
+    pub fn tag(mut self, kind: TagKind, tag: &str, members: &[&str]) -> Content {
+        let folder = match kind {
+            TagKind::Block => "block",
+            TagKind::Item => "item",
+            TagKind::EntityType => "entity_type",
+            TagKind::Fluid => "fluid",
+            TagKind::Biome => "worldgen/biome",
+            TagKind::DamageType => "damage_type",
+        };
+        let tag = tag.trim_start_matches('#');
+        let (namespace, name) = tag.split_once(':').unwrap_or(("minecraft", tag));
+        let path = format!("{namespace}/tags/{folder}/{name}.json");
+        // (No name of a thing has a character that JSON would want escaped.)
+        let members = members.iter().map(|m| format!("\"{m}\"")).collect::<Vec<_>>().join(",");
+        match self.world_files.iter_mut().find(|f| f.path == path && f.contents.starts_with(b"{\"values\":[\"")) {
+            _ if members.is_empty() => {}
+            Some(file) => {
+                file.contents.truncate(file.contents.len() - 2);
+                file.contents.extend(format!(",{members}]}}").into_bytes());
+            }
+            None => return self.world_file(&path, format!("{{\"values\":[{members}]}}")),
+        }
         self
     }
     /// The plugin shows pictures on players' screens (`server::show_picture`).
@@ -1842,7 +1881,12 @@ impl CustomMob {
     /// It drops between `min` and `max` of this item, in place of what the mob it is made
     /// like drops. Say it once for each item.
     pub fn drops(mut self, item: &str, min: u8, max: u8) -> CustomMob {
-        self.drops.get_or_insert_default().push(BlockDrop { item: item.to_string(), min, max });
+        self.drops.get_or_insert_default().push(BlockDrop { item: item.to_string(), min, max, chance: None });
+        self
+    }
+    /// Sometimes it drops one of this item, at a chance from 0 to 1, whatever else it drops.
+    pub fn may_drop(mut self, item: &str, chance: f32) -> CustomMob {
+        self.drops.get_or_insert_default().push(BlockDrop { item: item.to_string(), min: 1, max: 1, chance: Some(chance) });
         self
     }
     /// It drops nothing but what it holds and wears.
@@ -2042,7 +2086,12 @@ impl BlockValue {
     /// What the block drops then in place of its own drops: between `min` and `max` of an item
     /// (the block's own id is its item). Call it again for more items.
     pub fn drops(mut self, item: &str, min: u8, max: u8) -> BlockValue {
-        self.drops.get_or_insert_default().push(BlockDrop { item: item.to_string(), min, max });
+        self.drops.get_or_insert_default().push(BlockDrop { item: item.to_string(), min, max, chance: None });
+        self
+    }
+    /// Sometimes the block drops one of this item then, at a chance from 0 to 1.
+    pub fn may_drop(mut self, item: &str, chance: f32) -> BlockValue {
+        self.drops.get_or_insert_default().push(BlockDrop { item: item.to_string(), min: 1, max: 1, chance: Some(chance) });
         self
     }
     /// The block drops nothing then.
@@ -2110,6 +2159,8 @@ impl CustomBlock {
             growth: None,
             item_texture: None,
             redstone_only: false,
+            sapling: None,
+            decays: false,
         }
     }
     /// Stairs that go with this block: made of the same, as hard, with its pictures. They are
@@ -2291,12 +2342,37 @@ impl CustomBlock {
             hardness: 0.0,
             blast_resistance: 0.0,
             look: BlockLook::SeeThrough,
-            plant: Some(PlantSpec { grows_on: Vec::new(), replaceable: false }),
+            plant: Some(PlantSpec { grows_on: Vec::new(), replaceable: false, tall: false, bone_meal: None }),
             ..CustomBlock::new(name, display_name, texture)
         }
     }
+    /// A plant two blocks high, as vanilla's rose bush is: the pictures of its lower block and of
+    /// its upper one, which is also its item's. The game keeps the two together. It has no
+    /// properties but `half` (`lower` or `upper`), no model, and does not grow.
+    pub fn tall_plant(name: &str, display_name: &str, lower: &[u8], upper: &[u8]) -> CustomBlock {
+        let mut plant = CustomBlock::plant(name, display_name, lower).top(upper);
+        if let Some(p) = &mut plant.plant {
+            p.tall = true;
+        }
+        plant
+    }
+    /// Bone meal makes a plant drop its item once more, as it does with vanilla's rose bush.
+    pub fn bone_meal_multiplies(mut self) -> CustomBlock {
+        if let Some(p) = &mut self.plant {
+            p.bone_meal = Some(PlantBoneMeal::Another);
+        }
+        self
+    }
+    /// Bone meal turns a plant into another one, vanilla's or a plugin's, as it turns short grass
+    /// into tall grass: `"gems:ruby_rose_bush"`. That one has to have room, and ground it can stand on.
+    pub fn bone_meal_turns_into(mut self, plant: &str) -> CustomBlock {
+        if let Some(p) = &mut self.plant {
+            p.bone_meal = Some(PlantBoneMeal::Into(plant.to_string()));
+        }
+        self
+    }
     /// The blocks a plant can stand on (`"minecraft:sand"`, `"gems:ruby_soil"`) and tags of
-    /// blocks (`"#minecraft:dirt"`). Only for a [`CustomBlock::plant`].
+    /// blocks (`"#minecraft:supports_vegetation"`: grass, dirt and farmland). Only for a [`CustomBlock::plant`].
     pub fn grows_on<S: Into<String>>(mut self, blocks: impl IntoIterator<Item = S>) -> CustomBlock {
         if let Some(p) = &mut self.plant {
             p.grows_on = blocks.into_iter().map(Into::into).collect();
@@ -2323,12 +2399,66 @@ impl CustomBlock {
         self.growth = Some(BlockGrowth { property: property.to_string(), one_in, light: 0, bone_meal: false });
         self
     }
-    /// The least light it grows in (vanilla's crops want 9). Call it after `grows`.
+    /// The least light it grows in (vanilla's crops and saplings want 9). Call it after `grows`.
     pub fn least_light(mut self, light: u8) -> CustomBlock {
         if let Some(g) = &mut self.growth {
             g.light = light;
         }
+        if let Some(s) = &mut self.sapling {
+            s.light = light;
+        }
         self
+    }
+    /// A sapling of this plugin's own: a plant that turns into a tree by itself or with bone
+    /// meal, as fast as vanilla's do, when there is room for that tree. The tree is a feature or a
+    /// template; [`CustomBlock::or_tree`] adds others it can become, and [`CustomBlock::big_tree`]
+    /// one that four saplings in a square become.
+    ///
+    /// ```ignore
+    /// CustomBlock::sapling("ruby_sapling", "Ruby Sapling", png, Tree::template("gems:ruby_tree"))
+    ///     .or_tree(Tree::template("gems:tall_ruby_tree"), 3)
+    ///     .big_tree(Tree::feature("minecraft:mega_spruce"), 1);
+    /// ```
+    ///
+    /// One that also [`grows`](CustomBlock::grows) goes through the values of its property first.
+    pub fn sapling(name: &str, display_name: &str, texture: &[u8], tree: Tree) -> CustomBlock {
+        CustomBlock {
+            sapling: Some(SaplingSpec { trees: vec![(tree, 1)], big_trees: Vec::new(), one_in: 14, light: 9, bone_meal: true }),
+            ..CustomBlock::plant(name, display_name, texture)
+        }
+    }
+    /// Another tree a sapling can turn into, `weight` times as often as the first.
+    pub fn or_tree(mut self, tree: Tree, weight: u32) -> CustomBlock {
+        if let Some(s) = &mut self.sapling {
+            s.trees.push((tree, weight));
+        }
+        self
+    }
+    /// A tree that four of the saplings in a square turn into, `weight` times as often as one of
+    /// weight 1. Without any, each of the four is a tree of its own.
+    pub fn big_tree(mut self, tree: Tree, weight: u32) -> CustomBlock {
+        if let Some(s) = &mut self.sapling {
+            s.big_trees.push((tree, weight));
+        }
+        self
+    }
+    /// How soon a sapling turns into its tree: at one in `one_in` random ticks, of which a block
+    /// gets one every 68 seconds on average. It is 14 without this, as for vanilla's.
+    pub fn turns_into_tree(mut self, one_in: u32) -> CustomBlock {
+        if let Some(s) = &mut self.sapling {
+            s.one_in = one_in;
+        }
+        self
+    }
+    /// Leaves of this plugin's own: see-through where the picture is, they go away by themselves
+    /// when no trunk is within six blocks. A trunk is a block in the tag `#minecraft:logs`, one of
+    /// the game's or one of yours ([`Content::tag`]). Those a player places stay: their property
+    /// `persistent` is `true`. They drop nothing but what you say ([`CustomBlock::may_drop`]);
+    /// shears and Silk Touch take them whole.
+    pub fn leaves(name: &str, display_name: &str, texture: &[u8]) -> CustomBlock {
+        CustomBlock { look: BlockLook::SeeThrough, drops: BlockDrops::Nothing, decays: true, ..CustomBlock::new(name, display_name, texture) }
+            .material(BlockMaterial::Leaves)
+            .property("persistent", [BlockValue::new("false"), BlockValue::new("true")])
     }
     /// Bone meal makes it grow too. Call it after `grows`.
     pub fn bone_meal(mut self) -> CustomBlock {
@@ -2338,7 +2468,7 @@ impl CustomBlock {
         self
     }
     /// What it is made of, which also sets how hard it is to that material's usual
-    /// (stone 1.5, wood 2, metal 5, dirt 0.5, wool 0.8). Call `hardness` after this to
+    /// (stone 1.5, wood 2, metal 5, dirt 0.5, wool 0.8, leaves 0.2). Call `hardness` after this to
     /// say otherwise.
     pub fn material(mut self, material: BlockMaterial) -> CustomBlock {
         let (hardness, blast) = match material {
@@ -2347,6 +2477,7 @@ impl CustomBlock {
             BlockMaterial::Metal => (5.0, 6.0),
             BlockMaterial::Dirt => (0.5, 0.5),
             BlockMaterial::Wool => (0.8, 0.8),
+            BlockMaterial::Leaves => (0.2, 0.2),
         };
         self.material = material;
         self.hardness = hardness;
@@ -2494,7 +2625,19 @@ impl CustomBlock {
     /// It drops between `min` and `max` of an item instead of itself, as an ore does:
     /// `.drops("gems:ruby", 1, 3)`.
     pub fn drops(mut self, item: &str, min: u8, max: u8) -> CustomBlock {
-        self.drops = BlockDrops::Items(BlockDrop { item: item.to_string(), min, max });
+        self.drops = BlockDrops::Items(BlockDrop { item: item.to_string(), min, max, chance: None });
+        self
+    }
+    /// Sometimes it drops one of this item, at a chance from 0 to 1. Call it after `drops`, once
+    /// for each such item: what it drops already stays, but it does not drop itself any more.
+    pub fn may_drop(mut self, item: &str, chance: f32) -> CustomBlock {
+        let mut all = match self.drops {
+            BlockDrops::Itself | BlockDrops::Nothing => Vec::new(),
+            BlockDrops::Items(one) => vec![one],
+            BlockDrops::Several(all) => all,
+        };
+        all.push(BlockDrop { item: item.to_string(), min: 1, max: 1, chance: Some(chance) });
+        self.drops = BlockDrops::Several(all);
         self
     }
     /// It drops nothing.

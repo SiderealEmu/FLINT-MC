@@ -297,7 +297,15 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] What counts in the statistics after thousands of random clicks, uses and broken blocks, on
   Flint and on vanilla (`tools/parity/stats_diff.py`): things put up on walls, whatever is
   shift-clicked out of a crafting, furnace or trading result, spears lowered without a blow,
-  and advancements for items that are in a bag for less than a tick
+  and advancements for items that are in a bag for less than a tick; in fights, hits with a
+  weapon and blows stopped by a shield count as uses of them
+- [x] What a blow at a thing costs (`tools/parity/ask_sweep.py ... blows`, 153 kinds of entities):
+  boats, crystals and item frames do not wear a weapon out
+- [x] Beacons and conduits at random (`tools/parity/power_fuzz.py`): pyramids and frames that break
+  and are mended, beams in the way, players at the edge of the range, powers set by commands
+- [x] Maps at random (`tools/parity/map_fuzz.py`): every block's colour, all five scales, water depths,
+  two carriers, banners, item frames, markers, and maps of the Nether and the End
+- [x] A frozen game (`/tick freeze`): chunks still bring their mobs, and what carries a player moves
 - [x] What rolls dice, by numbers: crops, trees, vines, copper, ice, dripstone, coral, bone meal,
   rain and snow in 118 scenes, each a few hundred times over on Flint and on vanilla
   (`tools/parity/growth_stats.py`): everything grows, spreads, melts and weathers as often
@@ -744,7 +752,12 @@ side ([guide](plugin-sdk/README.md)).
   turned, mirrored, in ruins. Tested with scripted clients.
 - [x] People who are no players, for plugins: with a skin of the plugin's own or a player's, who
   look at who comes near, walk, wave and can be clicked. Tested with scripted clients.
-- [ ] Plugin plants of two blocks, and ones that grow into trees
+- [x] Trees of a plugin's own: saplings that turn into them, leaves that go away without a trunk,
+  things a block drops only now and then. Tested with scripted clients of both editions.
+- [x] Plugin plants two blocks high, and plants that bone meal turns into others or makes more
+  of. Tested with scripted clients of both editions.
+- [x] Recipes that ask for a tag take plugins' items in it (a plugin's planks make sticks and
+  chests). Tested with scripted clients of both editions.
 - [ ] SDKs and tested examples for languages other than Rust
 
 ## Performance

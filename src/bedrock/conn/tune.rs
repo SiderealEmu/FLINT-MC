@@ -5,10 +5,15 @@
 use super::*;
 use crate::net::tune::{Throttle, Tuner};
 
-/// Chunks stop being queued once the transport holds this much back. Game packets share
-/// the ordered stream with chunks, so this is also the most that a movement or a hit can
-/// be stuck behind.
-const BACKLOG: usize = 256 * 1024;
+/// Chunks stop being queued once the transport holds back what the connection carries in
+/// this time. Game packets share the ordered stream with chunks, so this is also the most
+/// that a movement or a hit can be stuck behind.
+const BACKLOG_FOR: Duration = Duration::from_millis(100);
+/// The bounds of that in bytes, and what it is before the speed is known.
+const BACKLOG: std::ops::RangeInclusive<usize> = 32 * 1024..=256 * 1024;
+const FIRST_BACKLOG: usize = 128 * 1024;
+/// RakNet's window grows by what is confirmed while it is full, so it is kept full.
+const RAKNET_BACKLOG: usize = 256 * 1024;
 /// How often the client is asked to answer a latency probe, and how long an answer may take.
 const PROBE_EVERY: Duration = Duration::from_secs(5);
 /// The same while chunks are on their way, whose pace goes by the answers.
@@ -21,6 +26,12 @@ pub(super) struct Tune {
     pub throttle: Throttle,
     /// Chunks are ready but the transport is full: they follow as it drains.
     pub blocked: bool,
+    /// How much may wait in the transport, and how much did when chunks were last held
+    /// back and when: how fast that drains says what the connection carries.
+    room: usize,
+    /// `room` goes by what the connection carries.
+    measured: bool,
+    held: Option<(Instant, usize)>,
     /// Since when chunks have been waiting on the transport without a break, and how many
     /// went out since.
     saturated: Option<Instant>,
@@ -48,10 +59,17 @@ impl Tune {
         self.tuner.profile().entity_every <= 1 && self.throttle.is_empty()
     }
 
-    pub fn new(cfg: &Config, peer: std::net::IpAddr) -> Self {
+    pub fn new(cfg: &Config, peer: std::net::IpAddr, raknet: bool) -> Self {
+        let room = if raknet { RAKNET_BACKLOG } else { FIRST_BACKLOG };
         let tuner = Tuner::new(crate::net::tune::Limits::of(cfg), crate::net::tune::Device::unknown(), crate::net::tune::is_local(peer));
-        Self { tuner, throttle: Throttle::default(), blocked: false, saturated: None, sent: 0, probe: None, next_probe: Instant::now() + PROBE_EVERY, unanswered: 0, logged: false, resumed: false }
+        Self { tuner, throttle: Throttle::default(), blocked: false, room, measured: !raknet, held: None, saturated: None, sent: 0, probe: None, next_probe: Instant::now() + PROBE_EVERY, unanswered: 0, logged: false, resumed: false }
     }
+}
+
+/// How much may wait on a connection that took `bytes` in `span`.
+fn backlog_room(bytes: usize, span: Duration) -> usize {
+    let room = bytes as f64 * BACKLOG_FOR.as_secs_f64() / span.as_secs_f64().max(0.001);
+    (room as usize).clamp(*BACKLOG.start(), *BACKLOG.end())
 }
 
 impl Conn {
@@ -125,7 +143,7 @@ impl Conn {
 
     /// Whether another group of chunks may be queued.
     pub(super) fn chunk_room(&mut self) -> bool {
-        self.backlog() < self.tune.tuner.chunk_bytes(BACKLOG)
+        self.backlog() < self.tune.tuner.chunk_bytes(self.tune.room)
     }
 
     /// How far behind the connection is. A split-screen player shares the primary's
@@ -137,6 +155,7 @@ impl Conn {
     /// Chunks were held back because the transport was full.
     pub(super) fn chunks_held(&mut self) {
         self.tune.blocked = true;
+        self.tune.held = Some((Instant::now(), self.backlog()));
         if self.tune.saturated.is_none() {
             self.tune.saturated = Some(Instant::now());
             self.tune.sent = 0;
@@ -152,8 +171,12 @@ impl Conn {
     /// room, lets held-back mob movement go, measures, and adjusts.
     pub(super) fn tune_turn(&mut self) {
         let now = Instant::now();
-        if self.tune.blocked && self.backlog() < self.tune.tuner.chunk_bytes(BACKLOG) / 2 {
+        let left = if self.tune.blocked { self.backlog() } else { 0 };
+        if self.tune.blocked && left < self.tune.tuner.chunk_bytes(self.tune.room) / 2 {
             self.tune.blocked = false;
+            if let Some((since, had)) = self.tune.held.take().filter(|_| self.tune.measured) {
+                self.tune.room = backlog_room(had.saturating_sub(left), now.duration_since(since));
+            }
             self.send_missing();
             if !self.tune.blocked {
                 self.tune.saturated = None;
@@ -252,5 +275,18 @@ impl Conn {
         for v in reseat {
             self.sync_links(v);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_waits_is_a_tenth_of_a_second_of_the_connection() {
+        // 20 Mbit/s: 250 kB in a tenth of a second.
+        assert_eq!(backlog_room(125_000, Duration::from_millis(50)), 250_000);
+        assert_eq!(backlog_room(10_000, Duration::from_secs(1)), 32 * 1024);
+        assert_eq!(backlog_room(1 << 20, Duration::ZERO), 256 * 1024);
     }
 }

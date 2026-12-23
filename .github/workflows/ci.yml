@@ -89,6 +89,10 @@ jobs:
         run: cargo test --profile ci --locked
         env:
           FLINT_REQUIRE_PLUGIN_TESTS: 1
+      # The SCTP library has Flint's own way of sending (vendor/sctp-proto/FLINT.md).
+      - name: Test the SCTP library
+        if: matrix.name == 'linux-x86_64'
+        run: cargo test --locked --manifest-path vendor/sctp-proto/Cargo.toml
       # Main puts them next to its published servers; a new library without one is told here.
       - name: Licenses of the libraries
         if: matrix.name == 'linux-x86_64'

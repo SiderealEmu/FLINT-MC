@@ -48,9 +48,14 @@ class Watcher(jb.Client):
         self.n += 1
         if op == 1:
             self.bar.pop(who, None)
-        else:
-            assert op == 0 or who in self.bar, 'an update of something not tracked'
+        elif op == 0:
             self.bar[who] = (KIND[kind], at, style, colour)
+        else:
+            # As the game (`TrackedWaypoint.update`): the same kind of waypoint, of which only
+            # the place is taken. The icon stays the one it was tracked with.
+            assert who in self.bar, 'an update of something not tracked'
+            assert self.bar[who][0] == KIND[kind], 'an update of another kind'
+            self.bar[who] = (KIND[kind], at) + self.bar[who][2:]
         step = ('track', 'untrack', 'update')[op] + ' ' + KIND[kind]
         if not self.log or self.log[-1] != step:
             self.log.append(step)

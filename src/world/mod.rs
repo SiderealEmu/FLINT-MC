@@ -40,7 +40,7 @@ use crate::nbt::{self, Compound, Tag};
 use chunk::Chunk;
 use encode::{BedrockChunk, JavaChunk};
 use light::LightView;
-use parking_lot::{Mutex, RwLock};
+use parking_lot::{Condvar, Mutex, MutexGuard, RwLock};
 use region::RegionStore;
 use std::cell::RefCell;
 use std::collections::hash_map::Entry;
@@ -331,7 +331,7 @@ pub struct World {
     saving: Mutex<()>,
     #[allow(dead_code)]
     pub dir: PathBuf,
-    spawn: Arc<Mutex<Spawn>>,
+    spawn: Arc<SpawnCell>,
     /// Where each dimension ends (shared by all of them).
     borders: Arc<border::Borders>,
     compression_level: u32,
@@ -585,6 +585,9 @@ pub fn level_difficulty_locked(dir: &Path, set: Option<bool>) -> bool {
 
 /// Change level.dat's `Data` compound in place.
 pub(crate) fn update_level_dat(dir: &Path, f: impl FnOnce(&mut Compound)) -> io::Result<()> {
+    // (One at a time: each writes back what the others left.)
+    static WRITING: Mutex<()> = Mutex::new(());
+    let _writing = WRITING.lock();
     let path = dir.join("level.dat");
     let mut level = read_gzip_nbt(&path)?;
     if let Some(Tag::Compound(data)) = level.get_mut("Data") {
@@ -603,10 +606,13 @@ impl World {
 
     /// Open the world in `dir`, creating it as `gen` says if none exists.
     pub fn open_with(dir: &Path, compression_level: u32, java_threshold: i32, opts: &GenOptions) -> io::Result<Arc<Self>> {
-        Self::open_prepared(dir, compression_level, java_threshold, opts, None)
+        let world = Self::open_prepared(dir, compression_level, java_threshold, opts, None)?;
+        world.search_spawn();
+        Ok(world)
     }
 
-    /// `open_with`, with the terrain generator built ahead (`prepare`) if there is one.
+    /// `open_with`, with the terrain generator built ahead (`prepare`) if there is one. The
+    /// caller sees to it that `search_spawn` runs.
     pub fn open_prepared(dir: &Path, compression_level: u32, java_threshold: i32, opts: &GenOptions, prepared: Option<Prepared>) -> io::Result<Arc<Self>> {
         let level_path = dir.join("level.dat");
         let mut created = false;
@@ -624,6 +630,8 @@ impl World {
                 data.insert("LastPlayed", Tag::Long(now));
                 // A new world starts at game time 0 (the template was saved a little later).
                 data.insert("Time", Tag::Long(0));
+                // Until its spawn is found (vanilla looks again when it was stopped before).
+                data.insert("initialized", Tag::Byte(0));
             }
             write_gzip_nbt(&level_path, &level)?;
             let mut ws = {
@@ -655,17 +663,15 @@ impl World {
         for d in dim::Dim::all().skip(1) {
             dimgen::terrain(prepared.gen_settings.as_ref(), d).map_err(io::Error::other)?;
         }
-        if created {
-            if let Some(f) = &prepared.terrain.flat {
-                let pos = f.spawn(&prepared.terrain.template);
-                update_level_dat(dir, |d| {
-                    if let Some(Tag::Compound(sp)) = d.get_mut("spawn") {
-                        sp.insert("pos", Tag::IntArray(pos.to_vec()));
-                    }
-                })?;
-            }
+        let mut level = read_gzip_nbt(&level_path)?;
+        // `initialized`: the world has its spawn (one that does not say so has).
+        let mut searching = level.compound("Data").and_then(|d| d.int("initialized")) == Some(0);
+        if searching && prepared.terrain.pipeline.is_none() {
+            let pos = prepared.terrain.flat.as_ref().map(|f| f.spawn(&prepared.terrain.template));
+            update_level_dat(dir, |d| spawn_found(d, pos))?;
+            level = read_gzip_nbt(&level_path)?;
+            searching = false;
         }
-        let level = read_gzip_nbt(&level_path)?;
         let data = level.compound("Data").cloned().unwrap_or_default();
         let sp = data.compound("spawn");
         let pos = match sp.and_then(|s| s.get("pos")) {
@@ -680,7 +686,7 @@ impl World {
         let dim = sp.and_then(|s| s.str("dimension")).and_then(dim::Dim::from_key).unwrap_or(dim::Dim::Overworld);
         let spawn = SpawnPoint { dim, pos, yaw: angle("yaw"), pitch: angle("pitch") };
         let region_dir = dim::Dim::Overworld.folder(dir).join("region");
-        Self::open_rest(dir, compression_level, java_threshold, created, level_path, data, spawn, region_dir, prepared)
+        Self::open_rest(dir, compression_level, java_threshold, created, searching, data, spawn, region_dir, prepared)
     }
 }
 
@@ -739,8 +745,12 @@ impl Terrain {
         }
         if let Some(f) = &t.flat {
             t.template = Arc::new(f.template(d));
-            match f.generator(seed, d) {
-                Ok(g) => {
+            // (Without any of these no chunk needs a generator: `structure_generator` makes
+            // one if somebody asks.)
+            let needed = structures || f.lakes || f.features;
+            match needed.then(|| f.generator(seed, d)).transpose() {
+                Ok(None) => {}
+                Ok(Some(g)) => {
                     let builds = structures && !g.structure_state().possible.is_empty();
                     if builds || f.lakes || f.features {
                         log::info!(
@@ -775,6 +785,31 @@ struct Spawn {
     set: SpawnPoint,
     /// See `World::spawn_point`.
     now: SpawnPoint,
+    /// A new world's spawn is not known yet (`World::search_spawn`).
+    searching: bool,
+}
+
+/// The world spawn, shared by its dimensions.
+struct SpawnCell {
+    spawn: Mutex<Spawn>,
+    found: Condvar,
+}
+
+impl SpawnCell {
+    /// The spawn, once it is known.
+    fn lock(&self) -> MutexGuard<'_, Spawn> {
+        let mut s = self.spawn.lock();
+        self.found.wait_while(&mut s, |s| s.searching);
+        s
+    }
+}
+
+/// Note a new world's spawn in level.dat's `Data`.
+fn spawn_found(data: &mut Compound, pos: Option<[i32; 3]>) {
+    if let (Some(pos), Some(Tag::Compound(sp))) = (pos, data.get_mut("spawn")) {
+        sp.insert("pos", Tag::IntArray(pos.to_vec()));
+    }
+    data.insert("initialized", Tag::Byte(1));
 }
 
 /// The part of opening a world that does not touch the saved game: its terrain generator.
@@ -831,7 +866,7 @@ impl World {
         compression_level: u32,
         java_threshold: i32,
         created: bool,
-        level_path: std::path::PathBuf,
+        searching: bool,
         data: Compound,
         spawn: SpawnPoint,
         region_dir: std::path::PathBuf,
@@ -879,7 +914,7 @@ impl World {
             saving: Mutex::new(()),
             store: Mutex::new(RegionStore::new(region_dir)),
             dir: dir.to_path_buf(),
-            spawn: Arc::new(Mutex::new(Spawn { set: spawn, now: spawn })),
+            spawn: Arc::new(SpawnCell { spawn: Mutex::new(Spawn { set: spawn, now: spawn, searching }), found: Condvar::new() }),
             borders: Arc::new(border::Borders::new()),
             compression_level,
             clock: Arc::new(Clock { started: Instant::now(), now: AtomicU32::new(0) }),
@@ -906,21 +941,27 @@ impl World {
             let host: Arc<dyn pipeline::Host> = world.clone();
             p.set_host(Arc::downgrade(&host));
         }
-        if created && world.pipeline.is_some() {
-            let t = Instant::now();
-            let (x, y, z) = world.find_spawn();
-            let at = SpawnPoint { pos: [x, y, z], ..spawn };
-            *world.spawn.lock() = Spawn { set: at, now: at };
-            let mut level = read_gzip_nbt(&level_path)?;
-            if let Some(Tag::Compound(data)) = level.get_mut("Data") {
-                if let Some(Tag::Compound(sp)) = data.get_mut("spawn") {
-                    sp.insert("pos", Tag::IntArray(vec![x, y, z]));
-                }
-            }
-            write_gzip_nbt(&level_path, &level)?;
-            log::info!("Spawn point {x} {y} {z} ({:.1} s)", t.elapsed().as_secs_f64());
-        }
         Ok(world)
+    }
+
+    /// Look for a new world's spawn, if it has none yet: it takes the first chunks of the
+    /// terrain. Whoever asks for the spawn meanwhile waits (`SpawnCell`).
+    pub fn search_spawn(&self) {
+        if !self.spawn.spawn.lock().searching {
+            return;
+        }
+        let t = Instant::now();
+        let (x, y, z) = self.find_spawn();
+        // (Written first: a world that says it has a spawn has the right one.)
+        if let Err(e) = update_level_dat(&self.dir, |d| spawn_found(d, Some([x, y, z]))) {
+            log::warn!("could not save the spawn point: {e}");
+        }
+        let mut s = self.spawn.spawn.lock();
+        let at = SpawnPoint { pos: [x, y, z], ..s.set };
+        *s = Spawn { set: at, now: at, searching: false };
+        drop(s);
+        self.spawn.found.notify_all();
+        log::info!("Spawn point {x} {y} {z} ({:.1} s)", t.elapsed().as_secs_f64());
     }
 
     /// Another dimension of an open world, which holds the session lock for it. Its chunks
@@ -1047,18 +1088,16 @@ impl World {
     /// Move the world spawn (`/setworldspawn`) and record it in level.dat.
     pub fn set_spawn(&self, to: SpawnPoint) {
         let SpawnPoint { dim, pos, yaw, pitch } = to;
-        *self.spawn.lock() = Spawn { set: to, now: to };
-        let level_path = self.dir.join("level.dat");
-        let Ok(mut level) = read_gzip_nbt(&level_path) else { return };
-        if let Some(Tag::Compound(data)) = level.get_mut("Data") {
+        *self.spawn.lock() = Spawn { set: to, now: to, searching: false };
+        let saved = update_level_dat(&self.dir, |data| {
             let mut sp = data.compound("spawn").cloned().unwrap_or_default();
             sp.insert("pos", Tag::IntArray(pos.to_vec()));
             sp.insert("yaw", Tag::Float(yaw));
             sp.insert("pitch", Tag::Float(pitch));
             sp.insert("dimension", Tag::String(dim.key().into()));
             data.insert("spawn", Tag::Compound(sp));
-        }
-        if let Err(e) = write_gzip_nbt(&level_path, &level) {
+        });
+        if let Err(e) = saved {
             log::warn!("could not save the spawn point: {e}");
         }
     }
@@ -1175,6 +1214,8 @@ impl World {
     }
 
     pub fn stop_generation(&self) {
+        // (The search for a new world's spawn needs the generator until it is through.)
+        drop(self.spawn.lock());
         if let Some(p) = self.gen_pipeline() {
             p.stop();
         }

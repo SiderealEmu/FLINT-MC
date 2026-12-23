@@ -115,6 +115,10 @@ what it sends.
   ICE-lite peer with one DTLS certificate per run. Game traffic is encrypted only by DTLS
   (AES-GCM, hardware accelerated), not also by Minecraft's byte-at-a-time AES-CFB8, so online
   mode costs Bedrock players far less on NetherNet than on RakNet.
+- **Lost packets do not slow Bedrock down.** NetherNet runs over SCTP, whose usual sender halves
+  its speed at every lost packet: on Wi-Fi that loses 1% it gets a few percent of the line.
+  Flint's copy of the library ([`vendor/sctp-proto`](../vendor/sctp-proto/FLINT.md)) measures what
+  the line carries and sends that, evenly paced, and finds lost packets by time.
 - **Each player gets what their device and connection can take.** See
   [device-aware tuning](#device-aware-tuning): chunks go out only as fast as a client takes
   them in, so nothing piles up in memory or on the wire for a slow one, and weak or lagging
@@ -1416,14 +1420,17 @@ What does not change with the device:
 - **The game itself.** Tuning only decides what one player is sent. The world ticks the same
   whoever is watching.
 
-Chunk pacing: a Java client may have half a second's worth of chunks on their way (measured
-from its confirmations, at least 64 chunks); a client that never confirms gets everything
-after 10 seconds, as before. A Bedrock connection stops queueing chunks while the transport
-holds back more than 256 KB, so a movement or a hit is never stuck behind megabytes of
-terrain. While chunks go out and the client answers late, that room is halved, down to 16 KB,
-before anything counts as trouble: a view of 96 chunks then takes longer to fill, instead of
-being cut short. Players on the same machine or network get compression level 1 (bandwidth is free
-there, CPU is not); a struggling connection gets two levels more than `compression_level`.
+Chunk pacing: everything else a player is told waits behind the chunks that are on their way, so
+there are never more of them than keep the line busy. For Java that is what the client takes in
+during a quarter of a second and two round trips (measured from its confirmations, at least 16
+chunks, 64 before anything is measured), in several batches so that the next one follows before
+the last is confirmed; a client that never confirms gets everything after 10 seconds. A Bedrock
+connection stops queueing chunks while the transport holds back more than the line carries in a
+tenth of a second (32 to 256 KB, measured by how fast it drains; always 256 KB for RakNet).
+While chunks go out and the client answers late, that room is halved, down to 16 KB, before
+anything counts as trouble: a view of 96 chunks then takes longer to fill, instead of being cut
+short. Players on the same machine or network get compression level 1 (bandwidth is free there,
+CPU is not); a struggling connection gets two levels more than `compression_level`.
 Split-screen players share the first player's device class and connection measurements.
 A Java player is sent the chunks vanilla sends for a view distance (`world/view.rs`, vanilla's
 `ChunkTrackingView`): one further than the distance, because the client only draws a chunk that
@@ -1853,6 +1860,12 @@ identity, so a login naming a player who is already on the console is taken as a
 - **Digging.** [`tools/parity/dig_fuzz.py`](../tools/parity/dig_fuzz.py) digs any block with any
   tool, enchanted, tired or in haste, under water or off the ground, let go too early, given up or
   with a second block in between: when it breaks, how the cracks grow, what it costs.
+- **Beacons and conduits.** [`tools/parity/power_fuzz.py`](../tools/parity/power_fuzz.py) builds six
+  random beacons or conduits at once on both servers, breaks and mends them while the game is
+  frozen and stepped, and compares levels, effects, sounds and what clients are told. `CASES=3/2`
+  plays one of them again, `ONLY=conduit` only that kind.
+- **Maps.** [`tools/parity/map_fuzz.py`](../tools/parity/map_fuzz.py) gives two players the same map over
+  random land on both servers and compares every dot and marker each of them is shown.
 - **What clients ask for.** [`tools/parity/ask_sweep.py`](../tools/parity/ask_sweep.py) sends what
   the game sends from its own menus and debug keys, as an operator and as nobody: another game
   mode, difficulty or game rules, the data of every kind of mob and block entity, what a
@@ -2449,6 +2462,10 @@ identity, so a login naming a player who is already on the console is taken as a
   Unit tests: a tower at the side of a chunk is there from afar and the packet is under half
   the size; a house with a window keeps its inside and a closed one does not
   (`world/hollow.rs`); a data pack's houses stand in the surface chunks as in the real ones.
+- **Bad connections:** `tools/link_bench.py` puts a player (Java, NetherNet or RakNet) behind a
+  simulated line (home, Wi-Fi with 1% loss, mobile, slow, far away) and measures how long the
+  world takes to load and how late everything else comes meanwhile. The SCTP library's tests
+  send 6 MB over such lines with a clock of their own (`vendor/sctp-proto/tests/bad_lines.rs`).
 - **Live updates:** Java, Bedrock (RakNet, also encrypted) and NetherNet bots, and a
   split-screen console with three players, stay connected
   through two updates in a row and through one that is called off; the checks are listed in
@@ -2488,6 +2505,7 @@ src/
   data/              generated ids and mappings (from tools/gen_assets.py)
   plugin/            WebAssembly plugin runtime (wasmtime): loading, sandbox, server calls
   upgrade/           live updates: handing a running server to a new process (docs/live-updates.md)
+vendor/sctp-proto/   the SCTP library with Flint's own sender (see its FLINT.md)
 plugin-sdk/          plugin format (wit/flint.wit), Rust SDK and example plugins
 assets/              generated binary data embedded in the executable
 tools/
@@ -2507,6 +2525,7 @@ tools/
   parity/            runs the same redstone and entity scenarios on vanilla and Flint and compares them
   bedrock_tests/     scripted Bedrock clients (bedrock-protocol) for the same checks
   nethernet_bot/     Go client (gophertunnel) that joins over NetherNet by address or LAN
+  link_bench.py      how a join goes over slow, far and lossy lines (network namespaces, Linux and root)
   tune_bot.py        scripted Java players for the device-aware tuning checks
   far_bot.py         scripted Java player for the far terrain checks
   fly_bot.py         fast flight at large render distances, with slow frames

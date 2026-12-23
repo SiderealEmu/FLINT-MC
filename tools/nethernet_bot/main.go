@@ -50,7 +50,7 @@ import (
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Println("usage: nethernet_bot ping|join|split|skins|lan|lanjoin|blocks|payload|decode|roundtrip|tune|far|farview ...")
+		fmt.Println("usage: nethernet_bot ping|join|split|skins|lan|lanjoin|blocks|payload|decode|roundtrip|tune|far|farview|link ...")
 		os.Exit(2)
 	}
 	if os.Getenv("NN_DEBUG") != "" {
@@ -82,6 +82,8 @@ func main() {
 		err = roundtrip(arg(2, ""))
 	case "skins":
 		err = skins(arg(2, ""), secs(3, 8))
+	case "link":
+		err = link(arg(2, ""), secs(3, 30))
 	case "tune":
 		view, _ := strconv.Atoi(arg(3, "36"))
 		low, _ := strconv.Atoi(arg(4, "0"))

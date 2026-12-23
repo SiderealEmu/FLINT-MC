@@ -205,6 +205,8 @@ pub struct Tags {
     /// Name -> position in `block` / `item` (the first of that name), for lookups by name.
     block_ix: HashMap<&'static str, usize>,
     item_ix: HashMap<&'static str, usize>,
+    /// The plugins' items in each item tag, by their ids, which have no numbers: sorted.
+    own: HashMap<&'static str, Vec<String>>,
 }
 
 impl Tags {
@@ -222,6 +224,31 @@ impl Tags {
         let n = n.strip_prefix("minecraft:").unwrap_or(n);
         self.item_ix.get(n).map(|&i| &self.item[i].1)
     }
+    /// The plugins' items in an item tag, as `item` names it.
+    pub fn own_items(&self, name: &str) -> &[String] {
+        let n = name.trim_start_matches('#');
+        let n = n.strip_prefix("minecraft:").unwrap_or(n);
+        #[cfg(test)]
+        if let Some((_, own)) = OWN_IN_TEST.with(|t| t.get()).iter().find(|(tag, _)| *tag == n) {
+            return own;
+        }
+        self.own.get(n).map_or(&[], Vec::as_slice)
+    }
+}
+
+#[cfg(test)]
+type OwnInTags = &'static [(&'static str, Vec<String>)];
+
+#[cfg(test)]
+thread_local! {
+    static OWN_IN_TEST: std::cell::Cell<OwnInTags> = const { std::cell::Cell::new(&[]) };
+}
+
+/// On this thread, plugins' items are in these item tags (none: as it was).
+#[cfg(test)]
+pub fn put_in_tags(own: &[(&'static str, &str)]) {
+    let own: Vec<_> = own.iter().map(|(tag, id)| (*tag, vec![id.to_string()])).collect();
+    OWN_IN_TEST.with(|t| t.set(Box::leak(own.into_boxed_slice())));
 }
 
 /// The block and item tags in use: vanilla's, or rebuilt with the data packs' changes
@@ -262,8 +289,10 @@ pub fn rebuild_tags(pack_tags: bool, extra: &[(&str, String)]) {
         r.block(n).map(|b| r.block_index(b.default) as usize)
     });
     let item = resolve_tags("item", &names(&base.item, "item"), &|n| item_id(n).map(|i| i as usize));
-    add_plugin_blocks(&mut block);
-    let new = Box::new(Tags::new(block, item));
+    add_plugin_blocks(&mut block.found);
+    let mut tags = Tags::new(block.found, item.found);
+    tags.own = item.own;
+    let new = Box::new(tags);
     CURRENT_TAGS.store(Box::leak(new), Ordering::Release);
 }
 
@@ -275,9 +304,10 @@ pub fn tags_changed() {
 
 /// Each tag's members, read from the data pack JSON (nested tags followed). A tag with a
 /// missing required entry is none, as in vanilla's `TagLoader`: it leaves its place to a
-/// nameless empty one, as tool rules go by the tags' places.
-fn resolve_tags(reg: &str, names: &[&'static str], id: &dyn Fn(&str) -> Option<usize>) -> Vec<(&'static str, Bits)> {
-    fn walk(reg: &str, name: &str, id: &dyn Fn(&str) -> Option<usize>, depth: u8, out: &mut Bits) -> bool {
+/// nameless empty one, as tool rules go by the tags' places. (A plugin's item has no number of its
+/// own to list: those are listed by their ids.)
+fn resolve_tags(reg: &str, names: &[&'static str], id: &dyn Fn(&str) -> Option<usize>) -> Resolved {
+    fn walk(reg: &str, name: &str, id: &dyn Fn(&str) -> Option<usize>, depth: u8, out: &mut Bits, own: &mut Vec<String>) -> bool {
         let Some(j) = datapack_json(&format!("tags/{reg}/{name}")) else { return false };
         for v in j.get("values").and_then(|v| v.as_array()).into_iter().flatten() {
             let (s, required) = match v {
@@ -286,8 +316,18 @@ fn resolve_tags(reg: &str, names: &[&'static str], id: &dyn Fn(&str) -> Option<u
                 _ => continue,
             };
             let ok = match s.strip_prefix('#') {
-                Some(t) => depth < 32 && walk(reg, t.strip_prefix("minecraft:").unwrap_or(t), id, depth + 1, out),
-                None => id(s.strip_prefix("minecraft:").unwrap_or(s)).map(|i| out.set(i)).is_some(),
+                Some(t) => depth < 32 && walk(reg, t.strip_prefix("minecraft:").unwrap_or(t), id, depth + 1, out, own),
+                None => match id(s.strip_prefix("minecraft:").unwrap_or(s)) {
+                    Some(i) => {
+                        out.set(i);
+                        true
+                    }
+                    None if reg == "item" && crate::plugin::content::get().is_some_and(|c| c.item(s).is_some()) => {
+                        own.push(s.to_string());
+                        true
+                    }
+                    None => false,
+                },
             };
             if !ok && required {
                 return false;
@@ -295,25 +335,42 @@ fn resolve_tags(reg: &str, names: &[&'static str], id: &dyn Fn(&str) -> Option<u
         }
         true
     }
-    names
-        .iter()
-        .map(|&n| {
-            let mut bits = Bits(Vec::new());
-            if walk(reg, n, id, 0, &mut bits) { (n, bits) } else { ("", Bits::empty()) }
-        })
-        .collect()
+    let mut out = Resolved { found: Vec::with_capacity(names.len()), own: HashMap::new() };
+    for &n in names {
+        let (mut bits, mut own) = (Bits(Vec::new()), Vec::new());
+        if !walk(reg, n, id, 0, &mut bits, &mut own) {
+            out.found.push(("", Bits::empty()));
+            continue;
+        }
+        out.found.push((n, bits));
+        if !own.is_empty() {
+            own.sort_unstable();
+            own.dedup();
+            out.own.insert(n, own);
+        }
+    }
+    out
+}
+
+/// What `resolve_tags` found: each tag's members, and the plugins' items among them.
+struct Resolved {
+    found: Vec<(&'static str, Bits)>,
+    own: HashMap<&'static str, Vec<String>>,
 }
 
 /// Blocks plugins add are in the tags that say how they are mined (their tool's, and the
 /// ones a vanilla block of the same tool material is in), plants in the one of what water
 /// washes away, stairs, doors and the like in all other ones of the vanilla block they behave
-/// as, and the rest in no other.
+/// as (as leaves and saplings are in those of the oak's), and the rest in no other. (Tall plants
+/// are in no other either: whether bees love them is for their plugin to say.)
 fn add_plugin_blocks(block: &mut [(&'static str, Bits)]) {
     let r = super::blocks::registry();
     let witness = |name: &str| r.block(name).map(|b| r.block_index(b.default));
     for (k, (c, _, _)) in r.custom().enumerate() {
         let needs = tier_witness(c.tier).and_then(witness);
-        let kin = r.kin_of((r.vanilla_blocks + k) as u16);
+        let of_oak = if c.decays { Some("oak_leaves") } else { c.sapling.is_some().then_some("oak_sapling") };
+        let tall = c.body().shape == super::blocks::Shape::TallPlant;
+        let kin = r.kin_of((r.vanilla_blocks + k) as u16).filter(|_| !tall).or_else(|| witness(of_oak?));
         for (name, bits) in block.iter_mut() {
             let tool = name.strip_prefix("mineable/").is_some_and(|t| c.tool == Some(t));
             let of_tier = name.starts_with("needs_") || name.starts_with("incorrect_for_");
@@ -337,7 +394,7 @@ impl Tags {
             m
         };
         let (block_ix, item_ix) = (index(&block), index(&item));
-        Tags { block, item, block_ix, item_ix }
+        Tags { block, item, block_ix, item_ix, own: HashMap::new() }
     }
 }
 
@@ -556,7 +613,7 @@ mod tests {
         let base = vanilla_tags();
         let r = super::super::blocks::registry();
         let names: Vec<&'static str> = base.block.iter().map(|(k, _)| *k).collect();
-        let mut block = resolve_tags("block", &names, &|n| r.block(n).map(|b| r.block_index(b.default) as usize));
+        let mut block = resolve_tags("block", &names, &|n| r.block(n).map(|b| r.block_index(b.default) as usize)).found;
         add_plugin_blocks(&mut block);
         assert_eq!(block.len(), base.block.len());
         for ((n, a), (_, b)) in block.iter().zip(&base.block) {
@@ -565,7 +622,7 @@ mod tests {
             assert_eq!(pad(&a.0), pad(&b.0), "block tag {n}");
         }
         let names: Vec<&'static str> = base.item.iter().map(|(k, _)| *k).collect();
-        let item = resolve_tags("item", &names, &|n| item_id(n).map(|i| i as usize));
+        let item = resolve_tags("item", &names, &|n| item_id(n).map(|i| i as usize)).found;
         assert_eq!(item.len(), base.item.len());
         for ((n, a), (_, b)) in item.iter().zip(&base.item) {
             let len = a.0.len().max(b.0.len());
