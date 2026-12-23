@@ -108,6 +108,8 @@ impl Sim {
             | ToGame::Click { id, .. }
             | ToGame::StackRequest { id, .. }
             | ToGame::Button { id, .. }
+            | ToGame::RequestStats { id }
+            | ToGame::Ask { id, ask: ClientAsk::Spectate(_) | ClientAsk::RuleValues }
             | ToGame::PlaceRecipe { id, .. } => *id,
             _ => return None,
         })

@@ -118,6 +118,7 @@ impl Sim {
                 if ty == "lectern" {
                     self.lectern_loaded(pos, &mut c);
                 }
+                let shelf = (ty == "shelf").then(|| self.block_entity_data(pos));
                 self.containers.remove(&pos);
                 self.world.set_block_entity(pos[0], pos[1], pos[2], ty, c.clone());
                 self.creaking_heart_loaded(pos);
@@ -130,6 +131,9 @@ impl Sim {
                 } else {
                     self.send_block_changes();
                     self.broadcast(Event::BlockEntityData { x: pos[0], y: pos[1], z: pos[2], state: now, ty, data: Arc::new(c) });
+                }
+                if shelf.is_some_and(|had| had != self.block_entity_data(pos)) {
+                    self.shelf_heard(pos);
                 }
                 // (The same data again changes nothing.)
                 affected = affected || self.block_entity_data(pos) != before;

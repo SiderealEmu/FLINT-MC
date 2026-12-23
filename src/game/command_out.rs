@@ -35,7 +35,13 @@ pub enum CmdEvent {
     /// A game rule changed (clients act on a few: immediate respawn, reduced debug info...).
     GameRule { rule: String, value: i32 },
     /// The world's difficulty changed (0 peaceful .. 3 hard).
-    Difficulty(u8),
+    Difficulty { difficulty: u8, locked: bool },
+    /// The disk with the world is nearly full (for operators).
+    LowDiskSpace,
+    /// Every game rule and its value, for the world options of an operator who asked.
+    RuleValues(Vec<(&'static str, String)>),
+    /// An entity's or block entity's data for an operator's question number `query`.
+    QueriedData { query: i32, data: Option<crate::nbt::Compound> },
     /// The player's spawn point was blocked when they respawned (vanilla game event 0).
     NoRespawnBlock,
     /// Chunks whose biomes changed (`/fillbiome`), with their biomes in Java's encoding.

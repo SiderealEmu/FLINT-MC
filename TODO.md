@@ -283,6 +283,10 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Explosions of all kinds next to two players behind random cover, in armour, under effects,
   under water (`tools/parity/blast_fuzz.py`): harm and push are vanilla's to the last digit;
   clients are told what hit whom, the dead are thrown about, fireballs keep their pace
+- [x] What Java's game asks for by itself (`tools/parity/ask_sweep.py`): the game mode switcher
+  (F3+F4), the menus for difficulty and game rules, copied data of blocks and mobs (F3+I),
+  a spectator's clicks on mobs and journeys to players, and the middle mouse button on every
+  kind of block and mob, filled cauldrons and piston heads too
 - [x] Bedrock's recipe book makes any number of stacks with one tap, as on Mojang's server
   (`bedrock_diff` script `bulkcraft`)
 - [x] What a Bedrock player may ask to move in a screen: cursed armour and locked slots of a

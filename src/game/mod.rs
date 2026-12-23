@@ -864,7 +864,27 @@ pub struct JoinInfo {
     pub weather: Option<(f32, f32)>,
     /// The difficulty and the game rules as they are now (not as the settings file has them).
     pub difficulty: u8,
+    pub difficulty_locked: bool,
     pub rules: rules::Values,
+}
+
+/// What a Java client asks for by a key or in a menu: `ToGame::Ask`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ClientAsk {
+    /// F3 + F4 and F3 + N.
+    GameMode(u8),
+    Difficulty(u8),
+    LockDifficulty(bool),
+    /// The game rule screen was opened; and closed with changes (rule by registry id, value).
+    RuleValues,
+    SetRules(Vec<(u16, String)>),
+    /// A spectator clicked on an entity, or on nothing.
+    Spectate(Option<i32>),
+    /// A spectator chose somebody from its list.
+    TeleportTo(uuid::Uuid),
+    /// F3 + I on an entity or a block; the answer carries the same `query`.
+    EntityData { query: i32, target: i32 },
+    BlockData { query: i32, pos: [i32; 3] },
 }
 
 /// What a connection needs to move its player to another dimension.
@@ -1081,6 +1101,8 @@ pub enum ToGame {
     Act { id: i32, act: blockfx::Act },
     /// The Java statistics screen was opened (sim/stats.rs).
     RequestStats { id: i32 },
+    /// A key or menu of a Java client that is no command (sim/commands/client_asks.rs).
+    Ask { id: i32, ask: ClientAsk },
     /// A management server method (its name without `minecraft:`) and its parameter.
     Management { method: &'static str, param: Option<serde_json::Value>, conn: u32, reply: oneshot::Sender<crate::management::RpcResult> },
 }
@@ -1112,7 +1134,7 @@ impl ToGame {
     pub fn player(&self) -> Option<i32> {
         match self {
             ToGame::Leave { id, .. } | ToGame::Move { id, .. } | ToGame::Chat { id, .. } | ToGame::ChatKey { id, .. } | ToGame::Swing { id, .. } | ToGame::SwingFor { id, .. } | ToGame::Ping { id, .. } | ToGame::Stamp { id, .. } | ToGame::Stepped { id } | ToGame::Stab { id } | ToGame::Dig { id, .. } | ToGame::UseItemOn { id, .. } | ToGame::Sneak { id, .. } | ToGame::Flying { id, .. } | ToGame::ViewDistance { id, .. } | ToGame::SkinLayers { id, .. } | ToGame::ChunkRadius { id, .. } | ToGame::SeenAdvancements { id, .. } | ToGame::UseItem { id, .. } | ToGame::ReleaseUse { id, .. } | ToGame::CancelUse { id } | ToGame::SelectSlot { id, .. } | ToGame::SwapHands { id, .. } | ToGame::DropHeld { id, .. } | ToGame::Click { id, .. } | ToGame::CloseScreen { id, .. } | ToGame::Button { id, .. } | ToGame::Rename { id, .. } | ToGame::SelectTrade { id, .. } | ToGame::CrafterSlot { id, .. } | ToGame::MapRequest { id, .. } | ToGame::SetBeacon { id, .. } | ToGame::PlaceRecipe { id, .. } | ToGame::BookSettings { id, .. } | ToGame::RecipeSeen { id, .. } | ToGame::CreativeSet { id, .. } | ToGame::StackRequest { id, .. } | ToGame::PickBlock { id, .. } | ToGame::PickEntity { id, .. } | ToGame::Attack { id, .. } | ToGame::InteractEntity { id, .. } | ToGame::Sprint { id, .. } | ToGame::Glide { id, .. } | ToGame::Respawn { id, .. } | ToGame::Command { id, .. } | ToGame::Suggest { id, .. } | ToGame::FormAnswer { id, .. } => Some(*id),
-            ToGame::Loaded { id } | ToGame::LeaveBed { id } | ToGame::Dismount { id } | ToGame::VehicleInventory { id } | ToGame::Act { id, .. } | ToGame::RequestStats { id } | ToGame::SetCommandBlock { id, .. } => Some(*id),
+            ToGame::Loaded { id } | ToGame::LeaveBed { id } | ToGame::Dismount { id } | ToGame::VehicleInventory { id } | ToGame::Act { id, .. } | ToGame::RequestStats { id } | ToGame::Ask { id, .. } | ToGame::SetCommandBlock { id, .. } => Some(*id),
             ToGame::SetStructureBlock { id, .. } | ToGame::ExportStructure { id, .. } | ToGame::SetJigsawBlock { id, .. } | ToGame::JigsawGenerate { id, .. } | ToGame::SetTestBlock { id, .. } | ToGame::TestInstanceAction { id, .. } => Some(*id),
             ToGame::MoveVehicle { id, .. } | ToGame::Paddle { id, .. } | ToGame::SteerBoat { id, .. } | ToGame::Input { id, .. } | ToGame::RideJump { id, .. } | ToGame::CartCommand { id, .. } | ToGame::LookAt { id, .. } => Some(*id),
             ToGame::Join { .. } | ToGame::SetSkin { .. } | ToGame::Save { .. } | ToGame::Stop { .. } | ToGame::ServerCommand { .. } | ToGame::Freeze { .. } | ToGame::Thaw | ToGame::Discard { .. } | ToGame::Management { .. } | ToGame::Filtered { .. } => None,
@@ -1145,6 +1167,8 @@ pub struct Control {
     pub stop: tokio::sync::Notify,
     /// Cleared by /save-off: the background autosave skips chunks.
     pub no_autosave: std::sync::atomic::AtomicBool,
+    /// The autosave found hardly any room on the disk: operators are to be told.
+    pub low_disk: std::sync::atomic::AtomicBool,
     /// When the game task began the step it is running (`now_millis`), 0 while it waits for
     /// the next tick or packet: what the watchdog (max_tick_time) looks at.
     pub busy_since: std::sync::atomic::AtomicU64,
@@ -1167,6 +1191,7 @@ impl Default for Control {
         Control {
             stop: Default::default(),
             no_autosave: Default::default(),
+            low_disk: Default::default(),
             busy_since: Default::default(),
             tick_millis: Default::default(),
             motd: parking_lot::RwLock::new(Arc::from("A Minecraft Server")),

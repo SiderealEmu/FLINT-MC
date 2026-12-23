@@ -7,7 +7,7 @@ use crate::config::Config;
 use crate::data::java_blocks::shown;
 use crate::data::{self, generated as ids};
 use crate::game::command_out::{CmdEvent, TeamInfo};
-use crate::game::{DamageKind, DebugOf, Dig, Edition, EntityKind, EntitySnapshot, Event, EventRx, GameHandle, PlayerSnapshot, Pos, ToGame, inventory};
+use crate::game::{ClientAsk, DamageKind, DebugOf, Dig, Edition, EntityKind, EntitySnapshot, Event, EventRx, GameHandle, PlayerSnapshot, Pos, ToGame, inventory};
 use crate::net::buf::{Put, Reader};
 use crate::plugin::content;
 use crate::world::{ChunkPos, view::View};
@@ -357,7 +357,7 @@ pub async fn handle(sock: TcpStream, peer: SocketAddr, cfg: Arc<Config>, game: G
     // Anything after a `?` are properties a proxy or launcher added, not the address.
     let (host, query) = split_dialled(r.str(1024)?);
     let allowed = connection_allowed(&cfg.allowed_connection_ids, query);
-    let dialled = Dialled { host: host.to_string(), port: r.u16_be()?, local };
+    let dialled = Dialled { host: host.to_string(), port: r.u16_be()?, local, transferred: false };
     let intent = r.var()?;
     // `ServerHandshakePacketListenerImpl.handleIntention`: allowed-connection-ids closes
     // any other connection before it gets an answer.
@@ -380,7 +380,7 @@ pub async fn handle(sock: TcpStream, peer: SocketAddr, cfg: Arc<Config>, game: G
                 c.disconnect_login_json(serde_json::json!({ "translate": key, "with": [super::VERSION_NAME] })).await?;
                 return Ok(());
             }
-            login(c, peer, cfg, game, shared, logging_in, dialled).await
+            login(c, peer, cfg, game, shared, logging_in, Dialled { transferred: intent == 3, ..dialled }).await
         }
         _ => Err(err("bad intent")),
     }
@@ -485,6 +485,8 @@ struct Dialled {
     host: String,
     port: u16,
     local: Option<SocketAddr>,
+    /// Another server sent the player here.
+    transferred: bool,
 }
 
 /// Where a Java client downloads the pack built from plugin items: the address in the
@@ -872,6 +874,12 @@ async fn login(
     log::debug!("{name} plays on a {}: view distance {view}, asked for {}", tune.tuner.device.describe(), asked.map_or("the default".to_string(), |v| v.to_string()));
     let mut p = Play::new(c, &cfg, &game, &join, name.into(), uuid, properties, view, tune, sim_view, allows_listing);
     p.chat_mode = chat_mode;
+    p.listed = (!dialled.transferred).then(|| {
+        use base64::Engine;
+        let entry = game.list_entry();
+        let icon = entry.own.as_deref().and_then(|l| l.icon.as_deref()).or(shared.favicon.as_deref());
+        (entry.motd.to_string(), icon.and_then(|i| base64::engine::general_purpose::STANDARD.decode(i).ok()))
+    });
     p.skin = worn;
     p.set_text_filter(text_filter);
     p.companion = companion;
@@ -1145,6 +1153,8 @@ mod ser {
 
 struct Play {
     c: Conn,
+    /// What the server list says of this server (text, icon), for the client to keep.
+    listed: Option<(String, Option<Vec<u8>>)>,
     game: GameHandle,
     id: i32,
     name: Arc<str>,
@@ -1153,6 +1163,7 @@ struct Play {
     gamemode: u8,
     flight: crate::game::Flight,
     difficulty: u8,
+    difficulty_locked: bool,
     /// The game rules when the player joined.
     rules: crate::game::rules::Values,
     /// The world is hardcore (hearts and the death screen show it).
@@ -1279,6 +1290,7 @@ impl Play {
         let view = if far.is_some() { view } else { view.min(cfg.view_distance.max(2)) };
         game.send(ToGame::ChunkRadius { id: join.id, radius: far.map_or(view as i32, |o| o.real_distance.min(view as i32)) });
         Play {
+            listed: None,
             c,
             game: game.clone(),
             id: join.id,
@@ -1288,6 +1300,7 @@ impl Play {
             gamemode: join.gamemode,
             flight: Default::default(),
             difficulty: join.difficulty,
+            difficulty_locked: join.difficulty_locked,
             rules: join.rules.clone(),
             hardcore: cfg.hardcore,
             pos: join.spawn,
@@ -1584,10 +1597,10 @@ impl Play {
     fn new_body(&mut self) {
         self.told_health = None;
         self.world_spawn(&self.game.world.spawn_point());
-        let difficulty = self.difficulty;
+        let (difficulty, locked) = (self.difficulty, self.difficulty_locked);
         self.c.send(cb::CHANGE_DIFFICULTY, |b| {
             b.u8(difficulty);
-            b.bool(false); // not locked
+            b.bool(locked);
         });
         self.entity_event(self.id, 24 + self.commands.0.min(4));
     }
@@ -1667,15 +1680,26 @@ impl Play {
             b.bool(false); // online mode
             b.bool(secure); // enforces secure chat
         });
-        let difficulty = self.difficulty;
+        let (difficulty, locked) = (self.difficulty, self.difficulty_locked);
         self.c.send(cb::CHANGE_DIFFICULTY, |b| {
             b.u8(difficulty);
-            b.bool(false); // not locked
+            b.bool(locked);
         });
         self.abilities();
         // Item property sets (furnace inputs...) and the stonecutter's recipe list.
         let r = crate::game::recipe::recipes();
         self.c.send(cb::UPDATE_RECIPES, |b| b.bytes(&r.update_recipes));
+        // `sendServerStatus`.
+        if let Some((motd, icon)) = self.listed.take() {
+            self.c.send(cb::SERVER_DATA, |b| {
+                crate::nbt::write_network(&crate::nbt::Tag::String(motd), b);
+                b.bool(icon.is_some());
+                if let Some(icon) = icon {
+                    b.var(icon.len() as i32);
+                    b.extend_from_slice(&icon);
+                }
+            });
+        }
         // Tab list: ourselves and everyone already online.
         let me = PlayerSnapshot { id: self.id, uuid: self.uuid, name: self.name.clone(), edition: Edition::Java, pos: self.pos, gamemode: self.gamemode, properties: self.properties.clone(), bedrock: None, skin: None, equipment: Arc::new(Default::default()), look: Arc::new(crate::game::effect::Look { skin_parts: self.skin.0, ..Default::default() }), attrs: Default::default(), dim: self.dim, shoulders: [None; 2], list_name: None, list_order: 0, shown_name: None, chat_key: None };
         self.player_info_add(std::iter::once(&me).chain(others.iter()));
@@ -1757,10 +1781,10 @@ impl Play {
         let sim = real.min(self.sim_distance);
         self.c.send(cb::SET_SIMULATION_DISTANCE, |b| b.var(sim));
         self.game_event(3, self.gamemode as f32); // CHANGE_GAME_MODE
-        let difficulty = self.difficulty;
+        let (difficulty, locked) = (self.difficulty, self.difficulty_locked);
         self.c.send(cb::CHANGE_DIFFICULTY, |b| {
             b.u8(difficulty);
-            b.bool(false); // not locked
+            b.bool(locked);
         });
         self.abilities();
         let r = crate::game::recipe::recipes();
@@ -2624,12 +2648,23 @@ impl Play {
                 }
             }
             sb::CLIENT_COMMAND => {
-                // 0 = respawn, 1 = the statistics screen asks for the counters.
+                // 0 = respawn, 1 = the statistics screen asks for the counters, 2 = the world
+                // options ask for the game rules.
                 match r.var()? {
                     0 => self.game.send(ToGame::Respawn { id: me }),
                     1 => self.game.send(ToGame::RequestStats { id: me }),
+                    2 => self.game.send(ToGame::Ask { id: me, ask: ClientAsk::RuleValues }),
                     _ => {}
                 }
+            }
+            sb::CHANGE_GAME_MODE | sb::CHANGE_DIFFICULTY | sb::LOCK_DIFFICULTY | sb::SET_GAME_RULE | sb::SPECTATOR_ACTION | sb::TELEPORT_TO_ENTITY | sb::ENTITY_TAG_QUERY | sb::BLOCK_ENTITY_TAG_QUERY => {
+                let ask = read_ask(id, &mut r)?;
+                self.game.send(ToGame::Ask { id: me, ask });
+            }
+            sb::PLAY_PING_REQUEST => {
+                // The ping chart (F3+3).
+                let time = r.i64_be()?;
+                self.c.send(cb::PLAY_PONG_RESPONSE, |b| b.i64_be(time));
             }
             sb::ACCEPT_TELEPORTATION => {
                 if r.var()? == self.awaiting_tp {
@@ -3993,6 +4028,37 @@ fn put_properties(b: &mut Vec<u8>, props: &[super::auth::Property]) {
             b.str(sig);
         }
     }
+}
+
+/// The packets of `ToGame::Ask`.
+fn read_ask(id: i32, r: &mut Reader) -> io::Result<ClientAsk> {
+    Ok(match id {
+        // (`GameType.STREAM_CODEC`: anything unknown is survival; difficulties go round.)
+        sb::CHANGE_GAME_MODE => ClientAsk::GameMode(u8::try_from(r.var()?).ok().filter(|g| *g < 4).unwrap_or(0)),
+        sb::CHANGE_DIFFICULTY => ClientAsk::Difficulty(r.var()?.rem_euclid(4) as u8),
+        sb::LOCK_DIFFICULTY => ClientAsk::LockDifficulty(r.bool()?),
+        sb::SPECTATOR_ACTION => ClientAsk::Spectate(Some(r.var()?).filter(|n| *n != 0).map(|n| n.wrapping_sub(1))),
+        sb::TELEPORT_TO_ENTITY => ClientAsk::TeleportTo(Uuid::from_slice(r.take(16)?).unwrap_or_default()),
+        sb::ENTITY_TAG_QUERY => ClientAsk::EntityData { query: r.var()?, target: r.var()? },
+        sb::BLOCK_ENTITY_TAG_QUERY => {
+            let query = r.var()?;
+            let (x, y, z) = unpack_block_pos(r.i64_be()?);
+            ClientAsk::BlockData { query, pos: [x, y, z] }
+        }
+        _ => {
+            let bad = |what: &str| io::Error::new(io::ErrorKind::InvalidData, what.to_string());
+            let n = r.var()?;
+            if !(0..=256).contains(&n) {
+                return Err(bad("too many game rules"));
+            }
+            let mut list = Vec::new();
+            for _ in 0..n {
+                let rule = u16::try_from(r.var()?).ok().filter(|i| (*i as usize) < crate::game::rules::RULES.len()).ok_or_else(|| bad("no such game rule"))?;
+                list.push((rule, r.str(64)?.to_string()));
+            }
+            ClientAsk::SetRules(list)
+        }
+    })
 }
 
 /// Vanilla's `LpVec3`: a small vector as three 15-bit fractions of a whole-number scale (one

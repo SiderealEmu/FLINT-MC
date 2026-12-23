@@ -1988,7 +1988,7 @@ impl Sim {
     fn set_difficulty(&mut self, d: u8) {
         if self.s.difficulty != d {
             self.s.difficulty = d;
-            self.broadcast(Event::Cmd(Arc::new(crate::game::command_out::CmdEvent::Difficulty(d))));
+            self.tell_difficulty();
         }
     }
 

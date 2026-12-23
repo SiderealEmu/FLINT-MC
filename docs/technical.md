@@ -1818,6 +1818,11 @@ identity, so a login naming a player who is already on the console is taken as a
 - **Digging.** [`tools/parity/dig_fuzz.py`](../tools/parity/dig_fuzz.py) digs any block with any
   tool, enchanted, tired or in haste, under water or off the ground, let go too early, given up or
   with a second block in between: when it breaks, how the cracks grow, what it costs.
+- **What clients ask for.** [`tools/parity/ask_sweep.py`](../tools/parity/ask_sweep.py) sends what
+  the game sends from its own menus and debug keys, as an operator and as nobody: another game
+  mode, difficulty or game rules, the data of every kind of mob and block entity, what a
+  spectator looks through or travels to, and middle clicks on every block and mob. The
+  answers of both servers are compared (`src/game/sim/commands/client_asks.rs`, `pick.rs`).
 - **Explosions.** [`tools/parity/blast_fuzz.py`](../tools/parity/blast_fuzz.py) lets TNT, creepers,
   crystals, fireballs, skulls, wind charges and fireworks go off next to two players with random
   cover, armour, shields, effects and attributes, under water too: harm, pushes, sounds.

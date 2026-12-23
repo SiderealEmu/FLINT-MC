@@ -695,6 +695,11 @@ impl Entity {
         let look = self.more.as_ref().filter(|m| m.look != EntityLook::default()).map(|m| Box::new(m.look.clone()));
         EntitySnapshot { id, uuid: self.uuid, pos: self.pos, vel: self.vel, no_gravity: self.no_gravity, held: self.rides(), on_fire: self.on_fire, look, kind }
     }
+    /// Its box, if players can point at it (`isPickable`): falling blocks and lit TNT.
+    fn pickable_box(&self) -> Option<super::physics::Aabb> {
+        let size = self.size();
+        matches!(self.body, Body::Falling(_) | Body::Tnt(_)).then(|| super::physics::Aabb::at(self.pos, size, size))
+    }
     fn size(&self) -> f64 {
         match self.body {
             Body::Item { .. } => ITEM_SIZE,
@@ -1789,6 +1794,7 @@ impl Sim {
                 }
             }
             ToGame::RequestStats { id } => self.stats_request(id),
+            ToGame::Ask { id, ask } => self.client_asks(id, ask),
             ToGame::Leave { id } => {
                 self.cmd.ips.remove(&id);
                 self.cameras_forget(id);
@@ -2328,7 +2334,7 @@ impl Sim {
         // In the order they joined, as vanilla lists them.
         let mut others: Vec<PlayerSnapshot> = self.players.all().filter(|o| !p.cannot_see.contains(&o.snap.id)).map(|o| o.snap.clone()).collect();
         others.sort_unstable_by_key(|o| o.id);
-        let info = JoinInfo { id, spawn: p.snap.pos, dim: p.snap.dim, world: self.world.clone(), gamemode: p.gamemode, own: p.spawn_info(), others, time: self.full_time_sync(), weather: self.join_weather(), difficulty: self.s.difficulty, rules: self.rules.values() };
+        let info = JoinInfo { id, spawn: p.snap.pos, dim: p.snap.dim, world: self.world.clone(), gamemode: p.gamemode, own: p.spawn_info(), others, time: self.full_time_sync(), weather: self.join_weather(), difficulty: self.s.difficulty, difficulty_locked: self.cmd.admin.settings.difficulty_locked, rules: self.rules.values() };
         p.limited_crafting = self.rules.bool("limited_crafting");
         if let Some(r) = resume {
             p.sprinting = r.sprinting;
@@ -2599,6 +2605,9 @@ impl Sim {
             self.gametest_tick();
         }
         self.send_tib_changes();
+        if self.tick % 20 == 0 && self.cmd.control.low_disk.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            self.warn_of_low_disk();
+        }
         if self.tick % 6000 == 0 {
             self.save_maps();
         }
