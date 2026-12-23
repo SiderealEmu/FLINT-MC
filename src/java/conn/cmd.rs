@@ -769,7 +769,8 @@ fn write_waypoint(b: &mut Vec<u8>, m: &crate::game::command_out::WaypointMsg) {
     b.bool(true);
     b.extend_from_slice(m.uuid.as_bytes());
     let icon = m.body.as_ref().map(|(i, _)| i);
-    b.str(icon.map_or("minecraft:default", |i| i.style.as_str()));
+    // Clients read an id without a namespace as `minecraft:`: a fifth of the packet.
+    b.str(icon.map_or("default", |i| i.style.strip_prefix("minecraft:").unwrap_or(&i.style)));
     let color = icon.and_then(|i| i.color);
     b.bool(color.is_some());
     if let Some(c) = color {

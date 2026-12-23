@@ -125,6 +125,7 @@ class Client:
                 name = ''
                 if h == 0:
                     n, j = rvi(data, j); name = data[j:j+n].decode()
+                else: name = javabot.SOUNDS.get(h - 1, '')
                 self.events.append(('sound', name))
             elif pid == 21:
                 win, j = rvi(data, 0); sid, j = rvi(data, j); slot = struct.unpack('>h', data[j:j+2])[0]; j += 2

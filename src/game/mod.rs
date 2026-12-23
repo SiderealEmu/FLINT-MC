@@ -74,6 +74,7 @@ pub mod trial;
 pub mod vibration;
 pub mod post;
 mod wire;
+pub use wire::sound_id;
 
 pub use item::ItemStack;
 pub(crate) use sim::api_stack;
