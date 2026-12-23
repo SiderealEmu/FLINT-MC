@@ -452,9 +452,8 @@ impl Sim {
             return;
         }
         let Some(p) = self.players.get_mut(&id) else { return };
-        let left = p.inv.add(stack);
-        // A creative player's full inventory swallows the stack.
-        if !left.is_empty() && p.gamemode != 1 {
+        let left = p.add_item(stack);
+        if !left.is_empty() {
             self.throw_from(id, left, false);
         }
     }

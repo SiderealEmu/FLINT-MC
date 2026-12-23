@@ -28,12 +28,10 @@ impl Sim {
             return Use::Pass;
         }
         let Some(plant) = plant else { return Use::Bare };
-        // The plant goes back to the player (`addItem`, else dropped at their feet); in
-        // creative what does not fit is gone.
+        // The plant goes back to the player (`addItem`, else dropped at their feet).
         let Some(p) = self.players.get_mut(&id) else { return Use::Bare };
-        let creative = p.gamemode == 1;
-        let rest = p.inv.add(ItemStack::new(plant.item, 1));
-        if !rest.is_empty() && !creative {
+        let rest = p.add_item(ItemStack::new(plant.item, 1));
+        if !rest.is_empty() {
             self.throw_from(id, rest, false);
         }
         if let Some(pot) = registry().block("flower_pot") {

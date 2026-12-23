@@ -2549,11 +2549,10 @@ impl Sim {
         }
     }
 
-    /// `Inventory.add`: true only when all of it fit (a partial fit stays in the inventory,
-    /// as vanilla does).
+    /// True only when all of it fit (a partial fit stays in the inventory, as vanilla does).
     fn give_whole(&mut self, pid: i32, stack: ItemStack) -> bool {
         let Some(p) = self.players.get_mut(&pid) else { return false };
-        p.inv.add(stack).is_empty()
+        p.add_item(stack).is_empty()
     }
 
     // ---------- items that fire projectiles ----------

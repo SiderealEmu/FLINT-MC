@@ -18,6 +18,7 @@ Left out: commands that stop, kick, save, load or measure, /test, /place, and wh
 """
 
 import argparse
+import difflib
 import json
 import os
 import random
@@ -646,11 +647,19 @@ class Side:
         # Rules that `prepare` does not set are as they were, afterwards.
         rules = {r: self.rcon.cmd(f"gamerule {r}") for r in sorted(set(re.findall(r"gamerule (\w+) ", " ".join(lines), re.I)))}
         time.sleep(0.15)
-        out = [self.cmd(c) for c in lines]
+        self.begin()
+        out = [self.say(c) for c in lines]
         for r, was in rules.items():
             if " set to " in was:
                 self.rcon.cmd(f"gamerule {r} {was.split(' set to ')[1]}")
         return out
+
+    def begin(self):
+        """The world is prepared."""
+
+    def say(self, c):
+        """One of the random commands."""
+        return self.cmd(c)
 
     def cmd(self, c):
         """Run a command. Who dies of it is back before the next one, on both servers."""
@@ -695,6 +704,17 @@ def both(sides, lines):
         if isinstance(o, Exception):
             raise RuntimeError(f"{sides[i].name}: {o!r} while running {lines}")
     return out
+
+
+def apart(v, f, line=""):
+    """Of answers of many lines only those that are not in both."""
+    if "\n" not in v + f:
+        return v, f
+    out = [[], []]
+    for line in difflib.ndiff(v.split("\n"), f.split("\n")):
+        if line[0] in "-+":
+            out[line[0] == "+"].append(line[2:])
+    return ("\n    ".join(out[0]), "\n    ".join(out[1])) if out != [[], []] else (v, f)
 
 
 def differing(sides, lines):
@@ -945,7 +965,13 @@ def main():
     if a.tab:
         return tab(a)
     crowd = players(a.ports[2:])
-    sides = [Side(a.ports[0], a.ports[2], "vanilla", crowd[:2]), Side(a.ports[1], a.ports[3], "flint", crowd[2:])]
+    batches(a, [Side(a.ports[0], a.ports[2], "vanilla", crowd[:2]), Side(a.ports[1], a.ports[3], "flint", crowd[2:])], PROBES)
+    del crowd
+
+
+def batches(a, sides, probes, left_out=LEFT_OUT):
+    """Batches of random commands on both sides, and what differs of their answers and of `probes`."""
+    only = set(filter(None, a.c.split(",")))
     total, seen = 0, set()
     for n in map(int, a.b.split(",")) if a.b else range(a.n):
         m = Maker(random.Random(a.s * 100000 + n), only)
@@ -956,11 +982,11 @@ def main():
                 c = m.broken(c)
             if re.search(r"random_tick_speed \d{5}", c, re.I):  # (vanilla would be at it for hours)
                 continue
-            if len(c.encode()) < 1300 and "\n" not in c and c.split(" ")[0].lstrip("/") not in LEFT_OUT:
+            if len(c.encode()) < 1300 and "\n" not in c and c.split(" ")[0].lstrip("/") not in left_out:
                 lines.append(c)
         # (A border on its way is read at some moment.)
         moving = any(re.search(r"worldborder (set|add) \S+ \S", c) for c in lines)
-        lines += [c for c in PROBES if not (moving and c == "worldborder get")]
+        lines += [c for c in probes if not (moving and c == "worldborder get")]
         total += a.k
         if a.v:
             print("\n".join(lines[: a.k]))
@@ -971,6 +997,7 @@ def main():
         first = [d for d in first if d[0] in again]
         told = 0
         for i, v, f in first:
+            v, f = apart(v, f, lines[i])
             key = (re.sub(r"[^a-zA-Z ]+", "", v)[:60], re.sub(r"[^a-zA-Z ]+", "", f)[:60], lines[i].split(" ")[0])
             if key in seen or told >= 12:
                 continue
@@ -988,11 +1015,11 @@ def main():
                 for k in sorted(k for k in a_v.keys() | a_f.keys() if a_v.get(k) != a_f.get(k)):
                     print(f"  {k}: V {json.dumps(a_v.get(k))[:300]}  F {json.dumps(a_f.get(k))[:300]}")
                 continue
+            v, f = apart(v, f, short[-1])
             print("  V", v[:5000])
             print("  F", f[:5000])
             sys.stdout.flush()
     print(f"{total} commands, {len(seen)} kinds of differences")
-    del crowd
 
 
 if __name__ == "__main__":

@@ -216,9 +216,9 @@ fn selectors_reach_entities_in_every_level() {
     assert!(t.mobs.list[&zombie].effects.iter().any(|e| e.id == crate::game::effect::by_name("speed").unwrap()));
     t.enter(Dim::Overworld);
     // Everything, overworld first.
-    t.cmd.pending_chat.clear();
+    drain(&mut ra);
     run(&mut t, "say @e[type=!player]");
-    let said: Vec<String> = std::mem::take(&mut t.cmd.pending_chat).iter().map(|m| m.text().to_plain()).collect();
+    let said: Vec<String> = drain(&mut ra).iter().filter_map(|e| if let Event::ChatLine(m) = &**e { Some(m.text().to_plain()) } else { None }).collect();
     assert!(said.iter().any(|s| s.contains("Pig, Zombie, Stick")), "{said:?}");
 
     // `kill` removes the Nether's item there and tells the player in the Nether.
