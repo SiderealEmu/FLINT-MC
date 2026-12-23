@@ -68,6 +68,12 @@ pub struct Navigation {
     sent: bool,
 }
 
+crate::clone_fields!(Navigation {
+    kind, path, speed, tick, last_stuck_check, last_stuck_pos, timeout_node, timeout_timer, last_timeout_check, timeout_limit, max_dist_to_waypoint,
+    delayed_recompute, last_recompute, target, reach, visited_multiplier, stuck, required_len, can_float, can_open_doors, can_pass_doors,
+    can_walk_over_fences, avoid_sun, below_surface, only_water, over_any_block, paused, climb_to, waded, sent,
+});
+
 impl Navigation {
     /// Set up for a mob's navigation kind (from its behaviour).
     pub fn configure(&mut self, m: &Mob) {

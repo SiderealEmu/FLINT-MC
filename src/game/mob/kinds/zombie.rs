@@ -11,6 +11,7 @@
 //! villages, and they stamp on turtle eggs (`goals/zombie.rs`). With a spear in hand they
 //! charge (`goals/spear.rs`).
 
+use crate::game::mob::scene::Kinds;
 use super::super::blocks::PathType;
 use super::super::difficulty::{self, Local};
 use super::super::goals::basic::{LookAtPlayer, LookTarget, RandomLookAround, RandomStroll};
@@ -128,6 +129,7 @@ pub fn set_can_break_doors(m: &mut Mob, on: bool) {
 }
 
 /// The `BreakDoorGoal` of a zombie that can break doors, on Hard.
+#[derive(Clone)]
 struct ZombieBreakDoor(BreakDoor);
 
 impl Goal for ZombieBreakDoor {
@@ -397,9 +399,9 @@ impl Behavior for Zombie {
         m.ai.goals.add(7, RandomStroll::avoiding_water(1.0));
         m.ai.targets.add(1, HurtByTarget::new().alert_others_except(|t| t == ty::ZOMBIFIED_PIGLIN));
         m.ai.targets.add(2, NearestAttackableTarget::players(true));
-        m.ai.targets.add(3, NearestAttackableTarget::of(villager, false));
-        m.ai.targets.add(3, NearestAttackableTarget::of(iron_golem, true));
-        m.ai.targets.add(5, NearestAttackableTarget::of(baby_turtle_on_land, true).interval(10));
+        m.ai.targets.add(3, NearestAttackableTarget::of(villager, false).only(Kinds::Is(base::ABSTRACTVILLAGER)));
+        m.ai.targets.add(3, NearestAttackableTarget::of(iron_golem, true).only(Kinds::One(ty::IRON_GOLEM)));
+        m.ai.targets.add(5, NearestAttackableTarget::of(baby_turtle_on_land, true).only(Kinds::One(ty::TURTLE)).interval(10));
     }
     fn finalize_spawn(&self, m: &mut Mob, cx: &mut Cx, group: &mut Group) {
         if self.v == V::Villager {

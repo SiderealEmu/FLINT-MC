@@ -70,6 +70,7 @@ fn update_activity(m: &mut Mob, cx: &mut Cx) {
 
 /// `PiglinBruteSpecificSensor`: the nearest wither skeleton or wither in sight (its
 /// nemesis), and the grown piglins near it.
+#[derive(Clone)]
 struct BruteSensor;
 
 impl sense::Sense for BruteSensor {

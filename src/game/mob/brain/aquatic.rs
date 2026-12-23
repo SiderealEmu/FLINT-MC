@@ -126,6 +126,7 @@ pub fn only_if(test: fn(&Mob) -> bool) -> Box<dyn Task> {
 // ----- frogs -----
 
 /// `IsInWaterSensor`.
+#[derive(Clone)]
 pub struct IsInWater;
 
 impl Sense for IsInWater {

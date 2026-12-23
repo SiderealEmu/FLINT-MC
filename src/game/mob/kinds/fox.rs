@@ -2,6 +2,7 @@
 //! turtles (stalk, crouch, pounce, now and then head first into the snow), carries an item
 //! in its mouth and eats it, picks berries, and defends the players it trusts.
 
+use crate::game::mob::scene::Kinds;
 use super::super::blocks::PathType;
 use super::super::goal::{Goal, adjusted, flag, reduced};
 use super::super::goals::animal::{Breed, FollowParent};
@@ -126,9 +127,9 @@ fn schooling_fish(_m: &Mob, _cx: &Cx, e: &Ent) -> bool {
 fn set_target_goals(m: &mut Mob) {
     let red = m.data.int(meta::FOX_TYPE) == 0;
     let (land, fish) = if red { (4, 6) } else { (6, 4) };
-    m.ai.targets.add(land, NearestAttackableTarget::of(land_prey, false));
-    m.ai.targets.add(land, NearestAttackableTarget::of(baby_turtle, false));
-    m.ai.targets.add(fish, NearestAttackableTarget::of(schooling_fish, false).interval(20));
+    m.ai.targets.add(land, NearestAttackableTarget::of(land_prey, false).only(Kinds::Few(&[ty::CHICKEN, ty::RABBIT])));
+    m.ai.targets.add(land, NearestAttackableTarget::of(baby_turtle, false).only(Kinds::One(ty::TURTLE)));
+    m.ai.targets.add(fish, NearestAttackableTarget::of(schooling_fish, false).only(Kinds::Few(&[ty::COD, ty::SALMON, ty::TROPICAL_FISH])).interval(20));
 }
 
 /// `Fox.isPathClear`: three blocks of free air above the line to the target.
@@ -201,9 +202,9 @@ impl Behavior for Fox {
         m.ai.goals.add(1, Faceplant { countdown: 0 });
         m.ai.goals.add(2, Panic::new(2.2).only_if(|m| !has(m, DEFENDING)));
         m.ai.goals.add(3, Breed::new(1.0).on_start(start_breeding));
-        m.ai.goals.add(4, AvoidEntity::new(avoids_player, 16.0, 1.6, 1.4));
-        m.ai.goals.add(4, AvoidEntity::new(avoids_wolf, 8.0, 1.6, 1.4));
-        m.ai.goals.add(4, AvoidEntity::new(avoids_bear, 8.0, 1.6, 1.4));
+        m.ai.goals.add(4, AvoidEntity::new(avoids_player, 16.0, 1.6, 1.4).only(Kinds::One(ty::PLAYER)));
+        m.ai.goals.add(4, AvoidEntity::new(avoids_wolf, 8.0, 1.6, 1.4).only(Kinds::One(ty::WOLF)));
+        m.ai.goals.add(4, AvoidEntity::new(avoids_bear, 8.0, 1.6, 1.4).only(Kinds::One(ty::POLAR_BEAR)));
         m.ai.goals.add(5, StalkPrey);
         m.ai.goals.add(6, Pounce);
         m.ai.goals.add(6, SeekShelter { interval: reduced(100), wanted: [0.0; 3] });
@@ -480,6 +481,7 @@ impl Behavior for Fox {
 // ----- goals -----
 
 /// `FoxFloatGoal`: swims in anything deeper than a quarter block, wide awake.
+#[derive(Clone)]
 struct FoxFloat;
 
 impl Goal for FoxFloat {
@@ -504,6 +506,7 @@ impl Goal for FoxFloat {
 }
 
 /// `FaceplantGoal`: stuck head first in the snow for two seconds.
+#[derive(Clone)]
 struct Faceplant {
     countdown: i32,
 }
@@ -531,6 +534,7 @@ impl Goal for Faceplant {
 }
 
 /// `StalkPreyGoal`: walk up to a chicken or rabbit, and crouch six blocks away from it.
+#[derive(Clone)]
 struct StalkPrey;
 
 impl Goal for StalkPrey {
@@ -577,6 +581,7 @@ fn watch(m: &mut Mob, t: &Ent) {
 }
 
 /// `FoxPounceGoal`: from a full crouch, leap at the prey and come down on it.
+#[derive(Clone)]
 struct Pounce;
 
 impl Goal for Pounce {
@@ -657,6 +662,7 @@ impl Goal for Pounce {
 }
 
 /// `SeekShelterGoal`: out of the sun by day (away from villages), out of a storm at once.
+#[derive(Clone)]
 struct SeekShelter {
     interval: i32,
     wanted: [f64; 3],
@@ -735,6 +741,7 @@ fn sheltered(m: &Mob, cx: &Cx) -> bool {
 }
 
 /// `SleepGoal`: curl up in the shade while it is day and nothing is about.
+#[derive(Clone)]
 struct Sleep {
     countdown: i32,
 }
@@ -775,6 +782,7 @@ impl Goal for Sleep {
 }
 
 /// `FoxFollowParentGoal`.
+#[derive(Clone)]
 struct FoxFollowParent(FollowParent);
 
 impl Goal for FoxFollowParent {
@@ -798,6 +806,7 @@ impl Goal for FoxFollowParent {
 }
 
 /// `FoxStrollThroughVillageGoal`: at night, wander through a village close by.
+#[derive(Clone)]
 struct StrollThroughVillage {
     interval: i32,
     wanted: Option<[i32; 3]>,
@@ -854,6 +863,7 @@ impl Goal for StrollThroughVillage {
 
 /// `FoxEatBerriesGoal`: two seconds beside ripe sweet berries or glow berries, then it
 /// picks them.
+#[derive(Clone)]
 struct EatBerries {
     base: MoveToBlock,
     waited: i32,
@@ -935,6 +945,7 @@ impl Goal for EatBerries {
 }
 
 /// `FoxSearchForItemsGoal`: go and fetch something lying around.
+#[derive(Clone)]
 struct SearchForItems;
 
 fn first_item<'a>(m: &Mob, cx: &'a Cx) -> Option<&'a ItemEnt> {
@@ -972,6 +983,7 @@ impl Goal for SearchForItems {
 }
 
 /// `PerchAndSearchGoal`: sit down and look around two to four times.
+#[derive(Clone)]
 struct PerchAndSearch {
     rel: [f64; 2],
     look_time: i32,
@@ -1026,6 +1038,7 @@ impl Goal for PerchAndSearch {
 }
 
 /// `DefendTrustedTargetGoal`: go for whatever hurt a player the fox trusts.
+#[derive(Clone)]
 struct DefendTrusted {
     base: TargetBase,
     trusted: Option<i32>,

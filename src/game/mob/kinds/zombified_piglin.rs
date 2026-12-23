@@ -4,6 +4,7 @@
 //! 6 seconds while they can see it. They spawn with golden swords (rarely spears), never call
 //! reinforcements, and neither drown nor freeze into anything (see `zombie.rs`).
 
+use crate::game::mob::scene::Kinds;
 use super::super::goals::basic::RandomStroll;
 use super::super::goals::combat::MeleeAttack;
 use super::super::goals::spear::SpearUse;
@@ -116,7 +117,7 @@ fn maybe_alert_others(m: &mut Mob, cx: &mut Cx) {
             let area = Aabb { min: p, max: [p[0] + 1.0, p[1] + 1.0, p[2] + 1.0] }.inflate(within, 10.0, within);
             let others: Vec<i32> = cx
                 .scene
-                .near(&area)
+                .near_of(&area, Kinds::One(ty::ZOMBIFIED_PIGLIN))
                 .filter(|o| o.ty == ty::ZOMBIFIED_PIGLIN && o.id != m.id && o.bb.intersects(&area) && !o.has(Ent::SPECTATOR))
                 .filter(|o| o.target.is_none() && !goals::ents_allied(o, &t))
                 .map(|o| o.id)

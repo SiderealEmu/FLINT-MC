@@ -76,7 +76,7 @@ impl Duel {
             p.snap.pos.z += speed;
             p.melee.known = [0.0, 0.0, speed];
             p.melee.known_tick = tick;
-            self.s.spear_charge_tick(a);
+            self.s.spear_charge_tick(a, tick - start);
         }
     }
 }

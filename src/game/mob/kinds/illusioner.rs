@@ -3,6 +3,7 @@
 //! days, and shoot arrows like a skeleton. Bedrock has no illusioner: it is shown as an
 //! evoker.
 
+use crate::game::mob::scene::Kinds;
 use super::super::goals::basic::{Float, LookAtPlayer, LookTarget, RandomStroll};
 use super::super::goals::combat::AvoidEntity;
 use super::super::goals::monster::{RangedBowAttack, bow_hand};
@@ -64,7 +65,7 @@ impl Behavior for Illusioner {
         let float = Float::new(m);
         m.ai.goals.add(0, float);
         m.ai.goals.add(1, CastingSpell);
-        m.ai.goals.add(3, AvoidEntity::new(creaking, 8.0, 1.0, 1.2));
+        m.ai.goals.add(3, AvoidEntity::new(creaking, 8.0, 1.0, 1.2).only(Kinds::One(ty::CREAKING)));
         m.ai.goals.add(4, UseSpell::new(Spell::Disappear));
         m.ai.goals.add(5, UseSpell::new(Spell::Blindness));
         m.ai.goals.add(6, RangedBowAttack::new(0.5, 20, 15.0));
@@ -75,10 +76,10 @@ impl Behavior for Illusioner {
         let mut players = NearestAttackableTarget::players(true);
         players.base.unseen_memory = 300;
         m.ai.targets.add(2, players);
-        let mut villagers = NearestAttackableTarget::of(villager, false);
+        let mut villagers = NearestAttackableTarget::of(villager, false).only(Kinds::Is(base::ABSTRACTVILLAGER));
         villagers.base.unseen_memory = 300;
         m.ai.targets.add(3, villagers);
-        let mut golems = NearestAttackableTarget::of(iron_golem, false);
+        let mut golems = NearestAttackableTarget::of(iron_golem, false).only(Kinds::One(ty::IRON_GOLEM));
         golems.base.unseen_memory = 300;
         m.ai.targets.add(3, golems);
     }

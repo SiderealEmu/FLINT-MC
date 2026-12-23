@@ -36,8 +36,8 @@ impl Sim {
         self.with_view(id, |v| v.bundle_select(slot, index));
     }
 
-    /// `BundleItem.use`: a player starts using the bundle in a hand; the first stack flies
-    /// out at once. True when the item in that hand is a bundle.
+    /// `BundleItem.use`: a player starts using the bundle in a hand. True when the item in
+    /// that hand is a bundle.
     pub(super) fn bundle_use(&mut self, id: i32, hand: u8) -> bool {
         let Some(p) = self.players.get_mut(&id) else { return false };
         let stack = if hand == 0 { p.inv.held() } else { &p.inv.slots[inventory::OFFHAND] };
@@ -50,21 +50,19 @@ impl Sim {
             self.bundle_drop(id, hand);
             return true;
         }
-        p.using = Some(Using { hand, start: self.tick, item: stack.id });
-        self.broadcast(Event::Using { id, hand: Some(hand) });
-        self.bundle_drop(id, hand);
+        self.start_using(id, hand);
         self.swing(id);
         true
     }
 
-    /// `BundleItem.onUseTick` for the ticks after the first: the next stacks follow while
-    /// the player keeps using, and the use ends by itself after ten seconds.
+    /// `BundleItem.onUseTick`: the first stack flies in the player's first tick, the next
+    /// follow while they keep using, and the use ends by itself after ten seconds.
     pub(super) fn bundle_use_tick(&mut self, id: i32) {
         let Some(u) = self.players.get(&id).and_then(|p| p.using.as_ref()) else { return };
         let (held, hand) = (self.tick.saturating_sub(u.start), u.hand);
         if held >= USE_TICKS {
             self.stop_using(id);
-        } else if held > AFTER_FIRST && held % BETWEEN == 0 {
+        } else if held == 1 || held > AFTER_FIRST + 1 && (held - 1) % BETWEEN == 0 {
             self.bundle_drop(id, hand);
         }
     }

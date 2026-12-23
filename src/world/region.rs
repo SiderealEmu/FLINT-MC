@@ -5,8 +5,8 @@
 //! are supported. Writes zlib like vanilla's default, or what `configure` picked (vanilla
 //! region-file-compression and sync-chunk-writes).
 
-use flate2::read::{GzDecoder, ZlibDecoder};
-use flate2::{Compression, write::ZlibEncoder};
+use flate2::read::GzDecoder;
+use flate2::{Compression, Decompress, FlushDecompress, Status, write::ZlibEncoder};
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -197,8 +197,8 @@ impl RegionFile {
         ((x & 31) + (z & 31) * 32) as usize
     }
 
-    /// Uncompressed NBT bytes of a chunk, if present.
-    pub fn read(&mut self, x: i32, z: i32) -> io::Result<Option<Vec<u8>>> {
+    /// What the file has of a chunk, if present.
+    pub fn read(&mut self, x: i32, z: i32) -> io::Result<Option<Raw>> {
         let (off, cnt) = self.locations[Self::index(x, z)];
         if off == 0 || cnt == 0 {
             return Ok(None);
@@ -211,43 +211,22 @@ impl RegionFile {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "bad chunk length"));
         }
         let kind = buf[4];
-        let data: Vec<u8> = if kind & EXTERNAL != 0 {
-            std::fs::read(self.external_path(x, z))?
+        Ok(Some(if kind & EXTERNAL != 0 {
+            Raw { kind: kind & !EXTERNAL, data: std::fs::read(self.external_path(x, z))?, from: 0 }
         } else {
-            buf[5..4 + len].to_vec()
-        };
-        let mut out = Vec::with_capacity(data.len() * 4);
-        match kind & !EXTERNAL {
-            1 => {
-                GzDecoder::new(&data[..]).read_to_end(&mut out)?;
-            }
-            2 => {
-                ZlibDecoder::new(&data[..]).read_to_end(&mut out)?;
-            }
-            3 => out = data,
-            4 => out = lz4_unstream(&data)?,
-            _ => return Err(io::Error::new(io::ErrorKind::InvalidData, "unknown chunk compression")),
-        }
-        Ok(Some(out))
+            buf.truncate(4 + len);
+            Raw { kind, data: buf, from: 5 }
+        }))
     }
 
     fn external_path(&self, x: i32, z: i32) -> PathBuf {
         self.path.with_file_name(format!("c.{x}.{z}.mcc"))
     }
 
-    /// Store a chunk's uncompressed NBT bytes.
-    pub fn write(&mut self, x: i32, z: i32, nbt: &[u8]) -> io::Result<()> {
+    /// Store a chunk (`Raw::pack`).
+    pub fn write(&mut self, x: i32, z: i32, raw: Raw) -> io::Result<()> {
         use std::sync::atomic::Ordering;
-        let kind = WRITE_KIND.load(Ordering::Relaxed);
-        let data = match kind {
-            3 => nbt.to_vec(),
-            4 => lz4_stream(nbt),
-            _ => {
-                let mut enc = ZlibEncoder::new(Vec::with_capacity(nbt.len() / 3), Compression::new(4));
-                enc.write_all(nbt)?;
-                enc.finish()?
-            }
-        };
+        let Raw { kind, data, .. } = raw;
         let idx = Self::index(x, z);
         let (old_off, old_cnt) = self.locations[idx];
         for s in old_off as usize..old_off as usize + old_cnt as usize {
@@ -319,6 +298,67 @@ impl RegionFile {
     pub fn sync(&mut self) -> io::Result<()> {
         self.file.sync_data()
     }
+}
+
+/// A chunk as a region file has it.
+pub struct Raw {
+    kind: u8,
+    data: Vec<u8>,
+    /// Where in `data` it starts.
+    from: usize,
+}
+
+impl Raw {
+    /// A chunk's uncompressed NBT bytes the way they are to be stored.
+    pub fn pack(nbt: &[u8]) -> io::Result<Self> {
+        let kind = WRITE_KIND.load(std::sync::atomic::Ordering::Relaxed);
+        let data = match kind {
+            3 => nbt.to_vec(),
+            4 => lz4_stream(nbt),
+            _ => {
+                let mut enc = ZlibEncoder::new(Vec::with_capacity(nbt.len() / 3), Compression::new(4));
+                enc.write_all(nbt)?;
+                enc.finish()?
+            }
+        };
+        Ok(Self { kind, data, from: 0 })
+    }
+
+    /// The NBT bytes.
+    pub fn unpack(self) -> io::Result<Vec<u8>> {
+        let data = &self.data[self.from..];
+        match self.kind {
+            1 => {
+                let mut out = Vec::with_capacity(data.len() * 4);
+                GzDecoder::new(data).read_to_end(&mut out)?;
+                Ok(out)
+            }
+            2 => inflate(data),
+            3 => Ok(data.to_vec()),
+            4 => lz4_unstream(data),
+            _ => Err(io::Error::new(io::ErrorKind::InvalidData, "unknown chunk compression")),
+        }
+    }
+}
+
+/// A whole zlib stream, unpacked in one go with what the thread keeps for it.
+fn inflate(data: &[u8]) -> io::Result<Vec<u8>> {
+    thread_local!(static INFLATE: std::cell::RefCell<Decompress> = std::cell::RefCell::new(Decompress::new(true)));
+    INFLATE.with_borrow_mut(|z| {
+        z.reset(true);
+        let mut out = Vec::with_capacity((data.len() * 12).max(1 << 12));
+        loop {
+            let (read, had) = (z.total_in() as usize, out.len());
+            match z.decompress_vec(&data[read..], &mut out, FlushDecompress::Finish)? {
+                Status::StreamEnd => return Ok(out),
+                _ if out.len() == out.capacity() => out.reserve(out.len()),
+                _ if z.total_in() as usize == read && out.len() == had => {
+                    return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "the chunk ends too early"));
+                }
+                _ => {}
+            }
+        }
+    })
 }
 
 /// Open region files of one dimension directory (`.../region`).
@@ -399,16 +439,34 @@ impl RegionStore {
         }
     }
 
+    /// Whether there is anything of a chunk.
+    pub fn has(&mut self, cx: i32, cz: i32) -> bool {
+        matches!(self.region(cx, cz, false), Ok(Some(r)) if r.locations[RegionFile::index(cx, cz)].0 != 0)
+    }
+
+    /// Uncompressed NBT bytes of a chunk, if present.
     pub fn read(&mut self, cx: i32, cz: i32) -> io::Result<Option<Vec<u8>>> {
+        self.read_raw(cx, cz)?.map(Raw::unpack).transpose()
+    }
+
+    /// A chunk as the file has it, if present: whoever holds the store's lock can let go of it
+    /// before unpacking, which takes far longer than the reading.
+    pub fn read_raw(&mut self, cx: i32, cz: i32) -> io::Result<Option<Raw>> {
         match self.region(cx, cz, false)? {
             Some(r) => r.read(cx, cz),
             None => Ok(None),
         }
     }
 
+    /// Store a chunk's uncompressed NBT bytes.
     pub fn write(&mut self, cx: i32, cz: i32, nbt: &[u8]) -> io::Result<()> {
+        self.write_raw(cx, cz, Raw::pack(nbt)?)
+    }
+
+    /// Store a chunk that is packed already, which is best done before taking the store's lock.
+    pub fn write_raw(&mut self, cx: i32, cz: i32, raw: Raw) -> io::Result<()> {
         match self.region(cx, cz, true)? {
-            Some(r) => r.write(cx, cz, nbt),
+            Some(r) => r.write(cx, cz, raw),
             None => Ok(()), // closed
         }
     }

@@ -3,6 +3,7 @@
 //!
 //! They have the goals of any fish and a small brain (see `brain`) beside them.
 
+use crate::game::mob::scene::Kinds;
 use super::super::brain::{self, Activity, Brain, Mem, Status, animal as animals, aquatic, sense, tasks};
 use super::super::convert;
 use super::super::free_spot::after_growth;
@@ -99,7 +100,7 @@ impl Behavior for Tadpole {
     }
     fn goals(&self, m: &mut Mob) {
         m.ai.goals.add(0, Panic::new(1.25));
-        m.ai.goals.add(2, AvoidEntity::new(|_, _, e| e.player, 8.0, 1.6, 1.4));
+        m.ai.goals.add(2, AvoidEntity::new(|_, _, e| e.player, 8.0, 1.6, 1.4).only(Kinds::One(ty::PLAYER)));
         m.ai.goals.add(4, random_swimming(1.0, 40));
         make_brain(m);
     }

@@ -3,6 +3,7 @@
 //! distance otherwise, and walk in patrols. One in 300 spawns with a Piercing crossbow.
 //! A pillager carries five slots of loot (white banners, in a raid).
 
+use crate::game::mob::scene::Kinds;
 use super::super::crossbow;
 use super::super::difficulty;
 use super::super::goals::basic::{Float, LookAtPlayer, LookTarget, RandomStroll};
@@ -101,7 +102,7 @@ impl Behavior for Pillager {
         raider::patrol_goals(m);
         let float = Float::new(m);
         m.ai.goals.add(0, float);
-        m.ai.goals.add(1, AvoidEntity::new(creaking, 8.0, 1.0, 1.2));
+        m.ai.goals.add(1, AvoidEntity::new(creaking, 8.0, 1.0, 1.2).only(Kinds::One(ty::CREAKING)));
         m.ai.goals.add(2, HoldGroundAttack::new(10.0));
         m.ai.goals.add(3, RangedCrossbowAttack::new(1.0, 8.0));
         m.ai.goals.add(8, RandomStroll::new(0.6));
@@ -109,8 +110,8 @@ impl Behavior for Pillager {
         m.ai.goals.add(10, LookAtPlayer::new(LookTarget::Base(base::MOB), 15.0));
         m.ai.targets.add(1, HurtByTarget::new().ignoring(raider_type).alert_others());
         m.ai.targets.add(2, NearestAttackableTarget::players(true));
-        m.ai.targets.add(3, NearestAttackableTarget::of(villager, false));
-        m.ai.targets.add(3, NearestAttackableTarget::of(iron_golem, true));
+        m.ai.targets.add(3, NearestAttackableTarget::of(villager, false).only(Kinds::Is(base::ABSTRACTVILLAGER)));
+        m.ai.targets.add(3, NearestAttackableTarget::of(iron_golem, true).only(Kinds::One(ty::IRON_GOLEM)));
     }
     /// `finalizeSpawn`: a crossbow (enchanted as any mob's weapon may be, and one in 300
     /// with Piercing), then the raider's part.

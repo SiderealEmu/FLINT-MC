@@ -58,8 +58,25 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   plus packed indices, so a typical section takes about 2 KB instead of 8 KB, and the Java
   encoding is mostly a copy. Chunks load lazily from the region files and unload once no
   player is near. Terrain that does not exist on disk is one shared, copy-on-write template.
+- **Chunks nobody looks at are packed.** Most chunks around a player are only there to be
+  seen: nothing reads them once they have been sent. Every 5 seconds Flint writes each chunk
+  that was not read since the last round down in one piece and compresses it with LZ4: 80 KB
+  become about 12. That takes 0.08 ms. Whatever reads the chunk next unpacks it in 0.04 ms
+  without knowing about it, and saving, encoding and the generator look at a packed chunk
+  without unpacking it for good. The generator packs what it keeps for later neighbours the
+  same way, network forms nobody was sent for a minute go, and what comes free is given back
+  to the system. One player who sees 32 chunks far (3,725 chunks) in a new world: 830 MB
+  before, 350 MB now ([`src/world/stow.rs`](../src/world/stow.rs)).
 - **Chunks are encoded once.** The network form of a chunk is built once per edition, only
   when a player of that edition needs it, and reused for every player until it changes.
+- **Connections do not prepare chunks.** Reading a chunk from the world's files and building its
+  network form takes a millisecond or so, and a player who joins sees thousands. A connection
+  asks for them and is told when they are ready; the work waits in one queue for each world,
+  nearest chunks first, and as many tasks as there are threads but one take it from there,
+  one chunk at a time, so that every connection has its turn in between. What has left every
+  view meanwhile is called off. A client that sees 32 chunks far has its whole view of a saved
+  world after 1.6 seconds on 4 cores, and the game answers it within 8 ms all the while
+  (measured without whole-program optimisation; [`src/world/packing.rs`](../src/world/packing.rs)).
 - **Chunks are compressed once.** Chunk packets differ only in their X/Z header. Flint
   compresses the shared part a single time, then puts each header in front as an
   uncompressed deflate block. For Java it computes the zlib checksum by combining the two
@@ -234,8 +251,8 @@ built for efficiency. They do not show Flint running the full vanilla game 25 ti
   (src/game/sim/moblist.rs) log whom any code borrows to change and when, and whoever keeps
   something worked out about them reads that log from its own mark on. In tests every search is
   compared with a look at everything.
-  The picture mobs have of everybody around them (src/game/sim/picture.rs) is kept through the
-  tick the same way and only put right: among 3,000 mobs a hit, an effect or a summoning costs
+  The picture mobs have of everybody around them (src/game/sim/picture.rs) is kept from
+  tick to tick the same way and only put right: among 3,000 mobs a hit, an effect or a summoning costs
   0.03 ms where it took 1.5, so a blast that reaches 300 of them no longer holds the game up.
   In tests every kept picture is compared with a new one.
   A player's way is made of the moves its client sent since the last tick and of the step the
@@ -1210,6 +1227,8 @@ world = "world"           # world folder in vanilla format; point it at an exist
 level_type = "normal"     # terrain for a new world: normal (vanilla's) or flat
 seed = ""                 # seed for a new world; empty picks a random one
 generation_threads = 0    # terrain threads; 0 = one fewer than the CPU cores
+multi_core_ticking = true # mobs think on several cores when there are many; the world does the same either way
+tick_threads = 0          # threads a tick may use then; 0 = one per CPU core (at most 12)
 online_mode = true        # verify Mojang / Xbox Live accounts and encrypt; false for LAN or a proxy
 enforce_secure_profile = true   # Java players' chat must be signed with their account's key
 compression_level = 4     # 1-9; chunks are precompressed once, so this mainly affects other packets
@@ -1748,6 +1767,9 @@ identity, so a login naming a player who is already on the console is taken as a
 - **What a click looks and sounds like.** [`tools/parity/hear_fuzz.py`](../tools/parity/hear_fuzz.py)
   plays the same clicks with a second player standing by and compares every packet either of them
   is sent: sounds, arm swings, screens, particles, entity data. `SHOW=1` prints all that was said.
+- **Items held in use.** [`tools/parity/hold_fuzz.py`](../tools/parity/hold_fuzz.py) lets players
+  eat, drink, draw, blow and throw at random, let go, drop or swap hands halfway, and compares
+  health, hunger, effects and belongings tick by tick, and what the player and a watcher are sent.
 - **What rolls dice.** [`tools/parity/growth_stats.py`](../tools/parity/growth_stats.py) stands 118
   small scenes (crops, saplings, vines, copper, ice, dripstone, coral, bone meal, rain and snow)
   a few hundred times over on both servers, gives them their random ticks and compares how often
