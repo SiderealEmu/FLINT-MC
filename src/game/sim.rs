@@ -1841,9 +1841,13 @@ impl Sim {
                     p.attack_ticker = 0;
                     p.melee.meter_armed = true;
                 }
+                if reset {
+                    self.plugin_swing(id);
+                }
             }
             ToGame::SwingFor { id, source } => self.broadcast(Event::SwingFor { id, source, own: false }),
             ToGame::Dig { id, action, x, y, z, face, seq } => {
+                self.plugin_struck(id);
                 self.dig_side(id, action, x, y, z, face);
                 self.ack(id, seq);
             }
@@ -2121,9 +2125,12 @@ impl Sim {
             }
             ToGame::PickBlock { id, x, y, z, data } => self.pick_block(id, [x, y, z], data),
             ToGame::PickEntity { id, target, data } => self.pick_entity(id, target, data),
-            ToGame::Attack { id, target } if self.grip_clicked(id, target, 0, true) => {}
-            ToGame::Attack { id, target } if self.within_border(target) => self.attack(id, target),
-            ToGame::Attack { .. } => {}
+            ToGame::Attack { id, target } => {
+                self.plugin_struck(id);
+                if !self.grip_clicked(id, target, 0, true) && self.within_border(target) {
+                    self.attack(id, target);
+                }
+            }
             ToGame::InteractEntity { id, target, hand, at } => {
                 self.arm_click(id, hand);
                 if !self.grip_clicked(id, target, hand, false) && self.within_border(target) && self.plugin_interact_entity(id, target, hand) {
@@ -2861,6 +2868,9 @@ impl Sim {
                 self.broadcast_near(pos_f(pos), 64.0, Event::LevelEvent { x, y, z, java: 1035, bedrock: 0, data: 0 });
                 let pitch = fastrand::f32() * 0.1 + 0.9;
                 self.broadcast_near(pos_f(pos), 64.0, Event::Sound { java: "", bedrock: "potion.brewed", pos: pos_f(pos), volume: 1.0, pitch });
+            }
+            if let Some((used, made)) = out.made {
+                self.plugin_made(pos, || (used, made));
             }
             for d in out.drops {
                 // Vanilla `Containers.dropItemStack` at the block's corner.

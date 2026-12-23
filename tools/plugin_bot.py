@@ -4460,6 +4460,9 @@ def care(op, user, out, folder):
     expect(any('2 bread for 6 coins' in c for c in r) and any('Removed 2 item' in c for c in op.run('clear PlugOp minecraft:bread')), f'the bakery sells for the coins of the bank ({r})')
     r = list(op.run('bread 64', 0.8))
     expect(any('You do not have 192 coins' in c for c in r), f'and not without them ({r})')
+    r = [list(op.run('ask ' + q)) for q in ('economy show 7', 'bank sing', 'nobody show 7', f'economy take {uuid.UUID(offline_uuid("PlugOp"))} 9999 a_boat')]
+    expect(['economy: 7 coins' in r[0], 'bank has no answer to that' in r[1], 'nobody has no answer to that' in r[2], any('You do not have 9999 coins for a_boat' in c for c in r[3])] == [True] * 4,
+           f'one plugin asks another ({r})')
     r = list(op.run('showcase:hello'))
     expect(any('Hello, PlugOp!' in c for c in r), f'a command goes by its plugin\'s name too ({r})')
 
@@ -4573,6 +4576,36 @@ def news(op):
     op.chat.clear(); op.send(54, struct.pack('>h', 5)); slot = heard()
     op.send(54, struct.pack('>h', 0)); slot += heard()
     expect(slot == ['PlugOp turns from slot 0 to 5', 'PlugOp turns from slot 5 to 0'], f'the slot in the hand ({slot})')
+    # A click at nothing, one at the ground (which the client tells as a dig) and one at a cow.
+    op.run('item replace entity @s weapon.mainhand with minecraft:stick', 0.3)
+    op.run('tp PlugOp %d.5 %d %d.5 0 -20' % (x, y, z), 0.4); op.chat.clear()
+    op.send(46, b''); air = heard()
+    op.run('tp PlugOp %d.5 %d %d.5 0 70' % (x, y, z), 0.4); op.chat.clear()
+    op.send(46, b''); ground = heard()
+    op.run('tp PlugOp %d.5 %d %d.5 0 20' % (x, y, z), 0.4)
+    cow = summon('cow', (x, y, z + 2), '{NoAI:1b,Tags:["news"]}'); op.chat.clear()
+    op.send(1, vi(cow or 0)); op.send(46, b''); hit = heard()
+    op.run('kill @e[tag=news]', 0.3); op.run('tp PlugOp %d.5 %d %d.5 0 0' % (x, y, z), 0.4); op.run('clear')
+    expect(cow and air == ['PlugOp swings a stick at nothing'] and ground == [] and hit == [], f'a swing at nothing is told of, one that hits is not ({air}, {ground}, {hit})')
+
+    # What a furnace, a campfire, a brewing stand and a crafter make.
+    at = '%d %d %d' % (x + 2, y, z)
+    works = [
+        ('furnace[lit=true]', '{Items:[{Slot:0b,id:"minecraft:raw_iron",count:1},{Slot:1b,id:"minecraft:coal",count:1}],cooking_time_spent:195,cooking_total_time:200,lit_time_remaining:100,lit_total_time:1600}',
+         f'the furnace at {at} makes 1 iron ingot of 1 raw iron'),
+        ('campfire[lit=true]', '{Items:[{Slot:0b,id:"minecraft:beef",count:1}],CookingTimes:[I;595,0,0,0],CookingTotalTimes:[I;600,0,0,0]}', f'the campfire at {at} makes 1 cooked beef of 1 beef'),
+        ('brewing_stand', '{Items:[{Slot:0b,id:"minecraft:potion",count:1,components:{"minecraft:potion_contents":{potion:"minecraft:water"}}},{Slot:3b,id:"minecraft:nether_wart",count:2}],BrewTime:5s,Fuel:3b}',
+         f'the brewing stand at {at} makes 1 potion of 1 nether wart and 1 potion'),
+        ('crafter', '{Items:[{Slot:0b,id:"minecraft:oak_log",count:1}]}', f'the crafter at {at} makes 4 oak planks of 1 oak log')]
+    makes = []
+    for block, data, line in works:
+        op.chat.clear()
+        op.run(f'setblock {at} minecraft:{block}{data}', 0.2); lines = told(list(op.chat))
+        if block == 'crafter': lines += do('setblock %d %d %d redstone_block' % (x + 2, y, z + 1))
+        makes.append((lines + heard(1.2), line))
+        op.run('fill %s %d %d %d air' % (at, x + 2, y, z + 1), 0.2)
+    op.run('kill @e[type=item]', 0.2)
+    expect(all([l for l in lines if ' makes ' in l] == [line] for lines, line in makes), f'what machines make ({makes})')
     op.run('experience set PlugOp 0 levels', 0.3)
     levels = do('experience add PlugOp 30 levels')
     expect(levels == ['PlugOp goes from level 0 to 30'], f'levels ({levels})')

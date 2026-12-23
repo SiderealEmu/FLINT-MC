@@ -2472,6 +2472,11 @@ async function news(c, run, eye, me) {
   const slots = [...await during(() => hold(6)), ...await during(() => hold(0))]
   check('it hears of the slot in a Bedrock hand', JSON.stringify(slots) === '["BedPlug turns from slot 0 to 6","BedPlug turns from slot 6 to 0"]', short(slots))
 
+  // A click (or tap) at nothing, which the game reports as such.
+  await run('/item replace entity BedPlug weapon.mainhand with minecraft:stick')
+  const swung = await during(() => input(c, { x: fx + 0.5, y: eye.y, z: fz + 0.5 }, { input_data: ['vertical_collision', 'missed_swing'] }))
+  check('it hears of a swing at nothing on Bedrock', JSON.stringify(swung) === '["BedPlug swings a stick at nothing"]', short(swung))
+
   const chest = { x: fx + 1, y: fy, z: fz }
   await run(`/setblock ${chest.x} ${chest.y} ${chest.z} minecraft:chest`)
   await run('/herald forbid containers')

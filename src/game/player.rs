@@ -155,6 +155,10 @@ pub struct Player {
     pub attack_ticker: u32,
     /// The arm swing under way: the tick it began in and how long it takes (sim/arm.rs).
     pub swinging: Option<(u64, i32)>,
+    /// The ticks it last hit something in (a block, an entity, a structure) and last swung at
+    /// nothing, as plugins hear of it (sim/plugin_news.rs).
+    pub struck: Option<u64>,
+    pub missed: Option<u64>,
     /// What the combat rules keep per player (game/combat.rs).
     pub melee: super::combat::MeleeState,
     pub last_held: (usize, u16),
@@ -566,6 +570,8 @@ impl Player {
             using: None,
             attack_ticker: 0,
             swinging: None,
+            struck: None,
+            missed: None,
             melee: super::combat::MeleeState { grounded, ..Default::default() },
             last_held: (0, 0),
             xp_level: 0,

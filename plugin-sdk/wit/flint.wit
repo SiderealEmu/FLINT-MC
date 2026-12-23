@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.59.0;
+package flint:plugin@0.60.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -2175,6 +2175,18 @@ interface types {
         rewrite(string),
     }
 
+    /// What a plugin says to a question another one asks it (`on-ask`).
+    variant reply {
+        /// This plugin answers no questions: the server stops passing them on to it.
+        unhandled,
+        /// Not a question for this plugin. Another one that goes by the same name may know.
+        pass,
+        /// The answer, in whatever form the two plugins agree on.
+        answer(string),
+        /// It will not or cannot do what was asked, and why.
+        refuse(string),
+    }
+
     /// A plugin's answer to a player writing on a sign.
     variant sign-outcome {
         unhandled,
@@ -3327,12 +3339,22 @@ interface server {
     /// Send a message to every other plugin's `on-message` event, once this call into
     /// the plugin returns. `topic` says what it is about (`economy:paid`).
     publish: func(topic: string, payload: string);
+    /// Ask another plugin something and have its answer at once: the economy for a player's
+    /// balance, whoever looks after land whether somebody may build here. `who` is a plugin's
+    /// id, or something plugins offer (`plugin-info.offers`): then the first that has an answer
+    /// gives it. What `question` and `details` say is between the two plugins; up to 1 MiB.
+    ///
+    /// None: nobody has an answer. There is no such plugin, it does not run (in `enable`, only
+    /// those this plugin needs run already), or it does not know this question. An error is
+    /// that plugin's refusal, or says that it waits for an answer itself (one it asks cannot
+    /// ask it back). What the other plugin's answer takes does not count as this plugin's time.
+    ask: func(who: string, question: string, details: string) -> result<option<string>, string>;
 }
 
 /// Events the server tells a plugin about. Each returns an `outcome`; events that can be
 /// cancelled say so.
 interface events {
-    use types.{hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, form-response, menu-click, http-response, socket-event, announcement, teleport-cause, weather, structure-click};
+    use types.{hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, form-response, menu-click, http-response, socket-event, announcement, teleport-cause, weather, structure-click, reply};
 
     // ----- players coming and going -----
 
@@ -3429,6 +3451,12 @@ interface events {
     /// A player enchanted an item at an enchanting table for this many levels: `item` is what
     /// came out.
     on-enchant: func(player: player, item: item-stack, levels: u32) -> outcome;
+    /// A machine made something: a furnace, a smoker, a blast furnace or a campfire cooked, a
+    /// brewing stand brewed, a crafter crafted. `used` is what it took for that (for a brewing
+    /// stand what went in on top, then the bottles as they were; the fuel is not told), and
+    /// `made` what came of it (for a crafter also what is left over, such as empty buckets).
+    /// Told once for each time a recipe was used.
+    on-make: func(pos: block-pos, block: string, used: list<item-stack>, made: list<item-stack>) -> outcome;
     /// A player bought something from a villager or a wandering trader.
     on-trade: func(player: player, trader: entity, item: item-stack) -> outcome;
     /// A player finished an advancement (`minecraft:story/mine_stone`). `title` is what the
@@ -3441,6 +3469,12 @@ interface events {
     on-open-container: func(player: player, screen: string, block: option<block-pos>, entity: option<s32>) -> outcome;
     /// A player closed such a screen, or it was closed for them.
     on-close-container: func(player: player, screen: string, block: option<block-pos>, entity: option<s32>) -> outcome;
+    /// A player swung their arm at nothing: a click (or tap) of the attack button with no block,
+    /// no entity and no moving structure in reach. `item` is what they hold in that hand. For
+    /// wands and tools that work at a distance; `raycast` finds what they look at. A swing that
+    /// meets a block is `on-block-hit`, one that meets a mob or a player comes as damage.
+    /// Told once a tick at most, and not for a jab with a spear.
+    on-swing: func(player: player, item: option<item-stack>) -> outcome;
     /// A player finished writing on a sign (`front` or back side; `lines` are the four
     /// lines). Can be cancelled (the sign keeps its text) or given other lines.
     on-sign-change: func(player: player, pos: block-pos, front: bool, lines: list<string>) -> sign-outcome;
@@ -3595,6 +3629,9 @@ interface events {
     on-timer: func(task: u32) -> outcome;
     /// Another plugin published a message (`from` is that plugin's id).
     on-message: func(%from: string, topic: string, payload: string) -> outcome;
+    /// Another plugin asks this one something with `ask` (`from` is that plugin's id), and waits
+    /// for the answer. Nothing else happens in the game meanwhile, so be quick.
+    on-ask: func(%from: string, question: string, details: string) -> reply;
     /// A request this plugin sent with `http-send` is over (`request` is the number
     /// that call returned): here is the answer, or why there is none (the host could not
     /// be reached, it took too long, the answer was too big).

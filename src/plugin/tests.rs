@@ -710,7 +710,7 @@ fn plugins_handle_events_and_commands() {
     let cmds = rt.take_commands().expect("commands");
     let mut names: Vec<&str> = cmds.iter().filter(|c| c.shown).map(|c| c.name.as_str()).collect();
     names.sort();
-    assert_eq!(names, ["hello", "kit", "later", "setblock-here", "showcase:hello", "spawn", "where", "whereami"]);
+    assert_eq!(names, ["ask", "hello", "kit", "later", "setblock-here", "showcase:hello", "spawn", "where", "whereami"]);
     assert_eq!(command(&cmds, "hello").plugin, 0);
     assert_eq!((command(&cmds, "hello:hello").plugin, command(&cmds, "showcase:hello").plugin, command(&cmds, "showcase:whereami").plugin), (0, 1, 1));
     assert_eq!(rt.notes(), ["hello and showcase both have the command /hello: it is hello's, and /showcase:hello is showcase's"]);
@@ -2083,13 +2083,11 @@ fn plugins_start_after_what_they_need() {
     let bread = |rt: &mut Runtime, g: &mut Mock, loaves: &str| {
         g.take();
         assert!(rt.on_command(g, command(&cmds, "bread"), CommandSender::Player(steve.clone()), &args(&[loaves])));
-        assert!(rt.has_mail());
-        rt.deliver(g);
         g.take()
     };
     let got = bread(&mut rt, &mut g, "2");
     assert!(got.len() == 2 && got[0].contains("minecraft:bread"), "{got:?}");
-    assert_eq!(got[1], "msg 1 §a2 bread for 6 coins. Enjoy!");
+    assert_eq!(got[1], "msg 1 §a2 bread for 6 coins, 94 are left. Enjoy!");
     assert_eq!(bread(&mut rt, &mut g, "64"), ["msg 1 §cYou do not have 192 coins for 64 bread"]);
 
     // Who did not allow something is known.
@@ -2155,6 +2153,43 @@ fn plugins_start_after_what_they_need() {
     assert_eq!(now[1], held("bakery", "it needs economy, and bank did not start"));
     assert_eq!(now[2..], [runs("gems"), runs("showcase")]);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// One plugin asks another and has the answer at once: by its id or by what it offers. None of
+/// this can hang or stop the one that asks.
+#[test]
+fn plugins_answer_each_other() {
+    let Some(dir) = folder("ask", &["bank", "misbehave", "showcase"]) else { return };
+    let mut g = Mock::new();
+    let mut rt = Runtime::load(&Settings { timeout_ms: 400, ..settings(&dir) }).unwrap();
+    rt.enable_all(&mut g);
+    let cmds = rt.take_commands().unwrap();
+    let steve = g.get(1).unwrap().uuid;
+    let mut ask = |question: &str| {
+        g.take();
+        let words: Vec<&str> = question.split(' ').collect();
+        assert!(rt.on_command(&mut g, command(&cmds, "ask"), CommandSender::Console, &args(&words)));
+        let said: Vec<String> = g.take().iter().map(|l| l.replacen("console ", "", 1)).collect();
+        (said.join(", "), rt.list().iter().filter(|p| p.2).count())
+    };
+    let all = |said: &str| (said.to_string(), 3);
+    assert_eq!(ask(&format!("bank balance {steve}")), all("bank: 100"));
+    assert_eq!(ask(&format!("economy take {steve} 30 a hat")), all("economy: 70"));
+    assert_eq!(ask(&format!("economy take {steve} 71 a hat")), all("§cYou do not have 71 coins for a hat"));
+    assert_eq!(ask(&format!("economy give {steve} 5")), all("economy: 75"));
+    assert_eq!(ask("economy show 5"), all("economy: 5 coins"));
+    assert_eq!(ask("economy weather"), all("economy has no answer to that"));
+    assert_eq!(ask("nobody balance"), all("nobody has no answer to that"));
+    // Not itself, and not one that waits.
+    assert_eq!(ask("showcase joins"), all("showcase has no answer to that"));
+    assert_eq!(ask("misbehave back"), all("misbehave: Err(\"showcase waits for an answer itself\")"));
+    // The time an answer takes is not that of the one who asks: these are 750 ms in one call
+    // that may take 400.
+    assert_eq!(ask("misbehave,misbehave,misbehave slow 250"), all("misbehave: at last, misbehave: at last, misbehave: at last"));
+    // One that breaks stops alone.
+    assert_eq!(ask("misbehave crash"), ("§cmisbehave stopped over it".to_string(), 2));
+    assert_eq!(ask("misbehave slow 1"), ("misbehave has no answer to that".to_string(), 2));
+    assert_eq!(ask(&format!("bank balance {steve}")), ("bank: 75".to_string(), 2));
 }
 
 #[test]

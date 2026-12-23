@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.59.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.60.0). This folder
 also holds the Rust SDK (`flint-plugin`) and example plugins.
 
 Flint's official plugins are in their own repository,
@@ -166,8 +166,9 @@ impl Plugin for Shop {
 - **`named(name)`**: a name for people, such as `"Ruby Gems"`. The id stays.
 
 Everything a plugin adds is under its own id (`gems:ruby`), so two plugins never overwrite
-each other's items and blocks. To work together, plugins send each other messages: see
-the [`bakery`](examples/bakery/src/lib.rs), which sells bread for the coins of the
+each other's items and blocks. To work together, plugins ask each other: see
+[asking another plugin](#asking-another-plugin) and the
+[`bakery`](examples/bakery/src/lib.rs), which sells bread for the coins of the
 [`bank`](examples/bank/src/lib.rs).
 
 ## What a plugin can do
@@ -205,8 +206,10 @@ sending an event that no plugin handles, so unused events cost nothing.
 | `on_sleep`, `on_wake` | a player lies down in a bed, or got up from it | sleeping: yes (they stay up) |
 | `on_hold_slot` | a player turned to another slot of the hotbar | |
 | `on_hunger` | a player is about to lose a point of food | yes |
+| `on_swing` | a player swung their arm at nothing: a click of the attack button with no block or entity in reach (`item` is what they hold; `Player::looking_at` finds what is further away) | |
 | `on_level_change` | a player's experience level changed | |
 | `on_craft` | a player crafted something, at any table that makes things from a recipe (`item` with how many; `recipe` is its id) | |
+| `on_make` | a machine made something: a furnace, a smoker, a blast furnace or a campfire cooked, a brewing stand brewed, a crafter crafted (`used` and `made` are the items; once for each time) | |
 | `on_enchant` | a player enchanted an item at an enchanting table | |
 | `on_trade` | a player bought something from a villager or a wandering trader | |
 | `on_advancement` | a player finished an advancement (its id, and its title when it has a place on the screen) | |
@@ -243,6 +246,7 @@ sending an event that no plugin handles, so unused events cost nothing.
 | `on_menu_take`, `on_menu_change` | a player is about to take what is in a `take_only` slot of such a menu; they changed what is in its open slots | `on_menu_take` |
 | `on_timer` | a task from `server::schedule` is due | |
 | `on_message` | another plugin published a message | |
+| `on_ask` | another plugin asks this one something and waits for the answer (see [asking another plugin](#asking-another-plugin)) | `Reply` is the answer |
 | `on_http_response`, `on_socket` | an answer to a web request, or news from a web socket (see [web requests](#web-requests)) | |
 
 Return `Outcome::Allow` to let it happen or `Outcome::Cancel` to stop it. When several
@@ -476,10 +480,57 @@ own](#worlds-of-your-own)), and calls work in any of them.
   `plugin_problems` says what else the owner should know. A plugin for the owner switches
   them with `run_command_as(player, "plugins off gems")`: the player needs the level for it as
   always, and a reload starts all plugins anew, the one that asked too.
-- **Other plugins:** `publish(topic, payload)` sends a message to every other plugin's
-  `on_message`, so plugins can offer each other services without sharing code.
+- **Other plugins:** `ask(who, question, details)` asks one of them and has the answer at
+  once, `publish(topic, payload)` tells all of them something (`on_message`): see
+  [asking another plugin](#asking-another-plugin).
 - **Logging:** `info!`, `warn!`, `error!` write to the server log, labelled with the
   plugin's id.
+
+### Asking another plugin
+
+Plugins offer each other services without sharing code. One asks:
+
+```rust
+match server::ask("economy", "take", &format!("{} 30 a new sign", player.uuid))? {
+    Some(left) => player.send_message(&format!("Paid. You have {left} coins left.")),
+    None => { /* nobody here knows that question */ }
+}
+```
+
+and the other one answers, while the first one waits:
+
+```rust
+fn on_ask(&mut self, from: String, question: String, details: String) -> Reply {
+    match question.as_str() {
+        "balance" => self.balance(&details).into(), // a Result<String, String> is an answer
+        _ => Reply::Pass,                           // not mine
+    }
+}
+```
+
+- `who` is a plugin's id, or something it `offers` (above). If several offer it, they are asked in
+  the order they started until one answers.
+- `Ok(Some(answer))`: it was answered. `Ok(None)`: nobody by that name runs here or knows the
+  question (say [`needs`](#plugins-that-go-together) if you cannot do without the other one).
+  `Err(why)`: it refused (`Reply::Refuse`).
+- Questions, details and answers are text, up to 1 MiB each: words, numbers or JSON, as the two
+  agree. Say in your plugin's own guide which questions it answers.
+- Nothing else happens in the game until the answer is there, so answer from what you know. The
+  time an answer takes counts for the one who answers, not for the one who waits.
+- The one who is asked may ask others, four deep. A plugin that is busy cannot be asked: if A asks
+  B, B cannot ask A back meanwhile, and gets an error.
+- `publish(topic, payload)` is for news that is nobody's in particular: every other plugin hears
+  it in `on_message` a moment later, and nobody answers.
+
+Plugins that offer the same thing should answer the same questions. For **`economy`** these are
+the ones the [`bank`](examples/bank/src/lib.rs) answers. Amounts are whole numbers:
+
+| Question | Details | Answer |
+| --- | --- | --- |
+| `balance` | `<uuid>` | how much the player has |
+| `take` | `<uuid> <amount> <what for>` | how much is left; refused if they have too little |
+| `give` | `<uuid> <amount> <what for>` | how much they have now |
+| `show` | `<amount>` | the amount in words for players, such as `30 coins` |
 
 ### Permissions
 
@@ -2851,7 +2902,7 @@ The [`examples/`](examples) folder shows all of this.
   in a transaction, the richest players, each player's history) and posts every payment
   to a web address, such as a Discord webhook, once the owner allows its host.
 - [`bakery`](examples/bakery/src/lib.rs) sells bread for those coins: a plugin that needs
-  another one, and talks to it in messages.
+  another one, and asks it for the coins.
 - [`atlas`](examples/atlas/src/lib.rs) draws the land around a player from whole chunks:
   on a Java player's screen, on a map in anyone's hand and on a web page.
 - [`staff`](examples/staff/src/lib.rs) looks after players: flying, vanishing (and staying
@@ -2882,11 +2933,11 @@ cargo build --release --target wasm32-wasip2 --workspace
 
 ### Not in the API yet
 
-Shields of a plugin's own, other pictures of a held item for Bedrock players, fluids of a
+Other pictures of a held item for Bedrock players, fluids of a
 plugin's own, pictures on a Bedrock player's
-screen or in the lower half of a Java one's, brewing in a bottle of a plugin's own, entity selectors for players below level 2 (`minecraft.command.selector`), and
+screen or in the lower half of a Java one's, brewing in a bottle of a plugin's own, entity selectors for players below level 2 (`minecraft.command.selector`),
 network connections other than web
-requests (WebSockets, raw TCP), events for the blocks of a chunk being loaded (only its
+requests and web sockets (raw TCP), events for the blocks of a chunk being loaded (only its
 entities coming into play are reported), and cancelling a projectile's hit itself
 (cancel the damage it does instead).
 

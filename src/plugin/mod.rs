@@ -313,6 +313,9 @@ pub enum Ev {
     Target,
     ShieldBlock,
     PlatePress,
+    Ask,
+    Swing,
+    Make,
     WeatherChange,
 }
 
@@ -919,6 +922,8 @@ pub enum News {
     /// What they made, and the recipe's id.
     Craft(Player, ItemStack, String),
     Enchant(Player, ItemStack, u32),
+    /// Where which machine made something, what it took for it and what came of it.
+    Make(BlockPos, String, Vec<ItemStack>, Vec<ItemStack>),
     /// The trader and what was bought.
     Trade(Player, Entity, ItemStack),
     /// Its id and title.
@@ -938,7 +943,7 @@ impl News {
         match self {
             News::Wake(p, ..) | News::HoldSlot(p, ..) | News::Level(p, ..) | News::Craft(p, ..) | News::Enchant(p, ..) | News::Menu(p, ..) => Some(p.id),
             News::Trade(p, ..) | News::Advancement(p, ..) | News::Close(p, ..) | News::Tame(p, ..) => Some(p.id),
-            News::Breed { .. } | News::Dismount(..) => None,
+            News::Breed { .. } | News::Dismount(..) | News::Make(..) => None,
         }
     }
 }
@@ -1541,7 +1546,7 @@ impl HostPtr {
     pub fn there(&self) -> bool {
         self.0.is_some()
     }
-    pub fn get(&mut self) -> &mut dyn Host {
+    pub fn get(&mut self) -> &mut (dyn Host + 'static) {
         match self.0 {
             // SAFETY: see the type's documentation.
             Some(p) => unsafe { &mut *p.as_ptr() },

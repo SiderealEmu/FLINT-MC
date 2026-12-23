@@ -66,9 +66,9 @@ pub use bindings::flint::plugin::types::{
 
 pub use bindings::flint::plugin::types::{
     BlockClick, Click, CreativeTab, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, FlatLayer, HeldPose, HeldSpec, HeldStage, ItemInfo, ItemUse,
-    LookSetting, MenuKeeping, MessagePart, NameTag, NewWorld, Objective, OpenSlot, PackEdition, PackFile, RecipeInfo, RecipePlace, ScorePlace, ServerList,
-    Shot, SlotUse, SocketEnd, SocketEvent, SocketMessage, StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, Team, TeamSide, TeleportCause,
-    TextColour, WorldGround,
+    LookSetting, MenuKeeping, MessagePart, NameTag, NewWorld, Objective, OpenSlot, PackEdition, PackFile, RecipeInfo, RecipePlace, Reply, ScorePlace,
+    ServerList, Shot, SlotUse, SocketEnd, SocketEvent, SocketMessage, StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, Team, TeamSide,
+    TeleportCause, TextColour, WorldGround,
 };
 
 /// A plain yes or no works for damage too (`Outcome::Cancel.into()`).
@@ -79,6 +79,13 @@ impl From<Outcome> for DamageOutcome {
             Outcome::Allow => DamageOutcome::Allow,
             Outcome::Cancel => DamageOutcome::Cancel,
         }
+    }
+}
+
+/// `Ok` is an answer, `Err` a refusal.
+impl From<Result<String, String>> for Reply {
+    fn from(r: Result<String, String>) -> Reply {
+        r.map_or_else(Reply::Refuse, Reply::Answer)
     }
 }
 
@@ -102,7 +109,8 @@ pub mod prelude {
     };
     pub use crate::{
         BlockClick, Click, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, HeldPose, HeldSpec, ItemUse, MenuItem, MessagePart, NameTag, NewWorld,
-        Objective, PressedBy, ScorePlace, ServerList, Shot, StructureClick, StructureClicks, StructurePos, TagKind, Team, TeamSide, TeleportCause, TextColour,
+        Objective, PressedBy, Reply, ScorePlace, ServerList, Shot, StructureClick, StructureClicks, StructurePos, TagKind, Team, TeamSide, TeleportCause,
+        TextColour,
     };
     pub use crate::{block_property, db, http, permission, stash};
 }
@@ -288,6 +296,12 @@ pub trait Plugin: 'static {
     fn on_teleport(&mut self, player: Player, to: Location, cause: TeleportCause) -> Outcome {
         Outcome::Unhandled
     }
+    /// A player swung their arm at nothing: no block, no entity and no moving structure was in
+    /// reach. `item` is what they hold. For wands and tools that work at a distance
+    /// ([`Player::looking_at`] finds what they look at).
+    fn on_swing(&mut self, player: Player, item: Option<ItemStack>) -> Outcome {
+        Outcome::Unhandled
+    }
     /// A player turned to another slot of their hotbar (0 to 8).
     fn on_hold_slot(&mut self, player: Player, slot: u32, was: u32) -> Outcome {
         Outcome::Unhandled
@@ -306,6 +320,12 @@ pub trait Plugin: 'static {
     }
     /// A player enchanted an item at an enchanting table for `levels` levels.
     fn on_enchant(&mut self, player: Player, item: ItemStack, levels: u32) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A machine made something: a furnace, a smoker, a blast furnace or a campfire cooked, a
+    /// brewing stand brewed, a crafter crafted. `used` is what it took for that, without the
+    /// fuel, and `made` what came of it.
+    fn on_make(&mut self, pos: BlockPos, block: String, used: Vec<ItemStack>, made: Vec<ItemStack>) -> Outcome {
         Outcome::Unhandled
     }
     /// A player bought something from a villager or a wandering trader.
@@ -479,6 +499,12 @@ pub trait Plugin: 'static {
     /// Another plugin published a message with [`server::publish`].
     fn on_message(&mut self, from: String, topic: String, payload: String) -> Outcome {
         Outcome::Unhandled
+    }
+    /// Another plugin asks this one something with [`server::ask`] and waits for the answer:
+    /// `Ok("25".into()).into()`, `Err("too poor".into()).into()`, or [`Reply::Pass`] when it is
+    /// not a question for this plugin.
+    fn on_ask(&mut self, from: String, question: String, details: String) -> Reply {
+        Reply::Unhandled
     }
     /// A player answered a form this plugin showed them: `form` is the number
     /// [`Player::show_form`] returned.
@@ -3796,6 +3822,9 @@ pub mod rt {
         fn on_teleport(player: Player, to: Location, cause: TeleportCause) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_teleport(player, to, cause))
         }
+        fn on_swing(player: Player, item: Option<ItemStack>) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_swing(player, item))
+        }
         fn on_hold_slot(player: Player, slot: u32, was: u32) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_hold_slot(player, slot, was))
         }
@@ -3810,6 +3839,9 @@ pub mod rt {
         }
         fn on_enchant(player: Player, item: ItemStack, levels: u32) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_enchant(player, item, levels))
+        }
+        fn on_make(pos: BlockPos, block: String, used: Vec<ItemStack>, made: Vec<ItemStack>) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_make(pos, block, used, made))
         }
         fn on_trade(player: Player, trader: Entity, item: ItemStack) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_trade(player, trader, item))
@@ -3846,6 +3878,9 @@ pub mod rt {
         }
         fn on_message(from: String, topic: String, payload: String) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_message(from, topic, payload))
+        }
+        fn on_ask(from: String, question: String, details: String) -> Reply {
+            with(Reply::Unhandled, |p| p.on_ask(from, question, details))
         }
         fn on_form_response(player: Player, form: u32, response: FormResponse) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_form_response(player, form, response))

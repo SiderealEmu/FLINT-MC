@@ -1397,8 +1397,11 @@ pub fn spawn(worlds: Arc<crate::world::Worlds>, settings: Settings) -> GameHandl
     // The game runs on its own thread rather than as a tokio task: plugins may block on
     // tokio there (WASI does, for files and output), which a runtime worker may not.
     let rt = tokio::runtime::Handle::current();
+    // (Plugins that ask each other for something run one inside the other, each with a stack of
+    // its own within this thread's.)
     std::thread::Builder::new()
         .name("flint-game".into())
+        .stack_size(8 << 20)
         .spawn(move || {
             let _ctx = rt.enter();
             block_on(sim::run(rx, worlds, online, settings, control));
