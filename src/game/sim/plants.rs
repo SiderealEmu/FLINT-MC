@@ -15,7 +15,7 @@ use super::*;
 use crate::data::behavior::{self, Support, LAVA, WATER};
 use crate::data::blocks::{flag, registry};
 use crate::data::reloaded::FluidTag;
-use crate::game::crew::crew;
+use crate::game::crew::{crew, fetch};
 use crate::game::fluid;
 use crate::game::place::DIR_NAMES;
 use crate::world::LiveChunk;
@@ -320,8 +320,40 @@ impl Draws {
     }
 }
 
+/// The chunks whose blocks tick at random, as long as nothing changes that it goes by. (They are
+/// let go of when nobody is there any more: `Sim::run`, `run_tick`.)
+#[derive(Default, Clone)]
+pub struct Living {
+    /// `World::travel`, where players keep the level going and how far, `Forced::version`, and
+    /// whether every chunk ticks.
+    by: (u64, Vec<(i32, i32)>, i32, u64, bool),
+    chunks: Arc<Vec<ChunkPos>>,
+    /// The chunks themselves.
+    held: Arc<Vec<Option<Arc<LiveChunk>>>>,
+}
+
 impl Sim {
     // ---------- the random tick loop ----------
+
+    /// The chunks where entities tick (`chunk_lives`) and whose neighbours are all loaded: plants
+    /// read across the border.
+    fn chunks_that_live(&mut self) -> Living {
+        let mut going = self.kept_going();
+        going.sort_unstable();
+        going.dedup();
+        let by = (self.world.travel(), going, self.s.simulation_distance, self.cmd.forced.version, self.eng.tick_all);
+        if self.eng.living.by != by {
+            let mut chunks = self.world.loaded_positions();
+            let loaded: ChunkSet = chunks.iter().map(|c| (c.x, c.z)).collect();
+            let near = ChunkSet::around(by.1.iter().copied(), by.2);
+            chunks.retain(|&cp| {
+                let c = (cp.x, cp.z);
+                (by.4 || near.contains(c) || self.cmd.forced.entities_tick(c)) && loaded.contains_with_neighbours(c)
+            });
+            self.eng.living = Living { by, held: Arc::new(self.world.hold_all(&chunks)), chunks: Arc::new(chunks) };
+        }
+        self.eng.living.clone()
+    }
 
     /// Vanilla `ServerLevel.tickChunk` (the block part) for every chunk where entities tick
     /// (`forEachBlockTickingChunk` means those, whatever its name says).
@@ -337,21 +369,14 @@ impl Sim {
         if speed <= 0 {
             return;
         }
-        let mut chunks = self.world.loaded_positions();
-        // Chunks where entities tick (`chunk_lives`), and all their neighbours are loaded: plants
-        // read across the border.
-        let loaded: ChunkSet = chunks.iter().map(|c| (c.x, c.z)).collect();
-        let near = ChunkSet::around(self.kept_going(), self.s.simulation_distance);
-        chunks.retain(|&cp| {
-            let c = (cp.x, cp.z);
-            (self.eng.tick_all || near.contains(c) || self.cmd.forced.entities_tick(c)) && loaded.contains_with_neighbours(c)
-        });
+        let Living { chunks, held, .. } = self.chunks_that_live();
         // Each chunk's dice first: how often snow and ice have a turn (one time in 48 of `speed`),
         // and where its draws begin (vanilla's go on from chunk to chunk).
         let dice: Vec<(u32, i32)> = chunks.iter().map(|_| ((0..speed).filter(|_| fastrand::i32(0..48) == 0).count() as u32, fastrand::i32(..))).collect();
         // Nearly every draw meets a block that does nothing: with many chunks all cores go through
         // the draws first, and tell which chunks have blocks that tick, and where.
         let edits = self.world.edits();
+        let mut changes = self.world.block_changes();
         let crew = (chunks.len() >= MANY).then(crew).filter(|c| c.helpers() > 0);
         let found = crew.map(|crew| {
             let found = Mutex::new(Vec::new());
@@ -360,11 +385,13 @@ impl Sim {
                 let mut mine = Vec::new();
                 loop {
                     let from = next.fetch_add(PIECE, Ordering::Relaxed);
-                    let Some(piece) = chunks.get(from..chunks.len().min(from + PIECE)).filter(|p| !p.is_empty()) else { break };
-                    for (i, &cp) in (from..).zip(piece) {
-                        let Some(c) = world.hold(cp) else { continue };
+                    let Some(piece) = held.get(from..held.len().min(from + PIECE)).filter(|p| !p.is_empty()) else { break };
+                    piece.iter().flatten().for_each(|c| fetch(&**c));
+                    for (i, c) in (from..).zip(piece) {
+                        let Some(c) = c else { continue };
+                        world.still_held(c);
                         let mut draws = Draws::new(speed, dice[i].1);
-                        while let Some(hit) = draws.next(&c) {
+                        while let Some(hit) = draws.next(c) {
                             mine.push((i, draws, hit));
                         }
                     }
@@ -378,30 +405,45 @@ impl Sim {
         });
         let looked = found.is_some();
         let mut found = found.into_iter().flatten().peekable();
-        for (i, cp) in chunks.into_iter().enumerate() {
+        // The chunks in which a block has changed since. (None: it may be any.)
+        let mut touched = Some(rustc_hash::FxHashSet::default());
+        for (i, &cp) in chunks.iter().enumerate() {
             let (snow, start) = dice[i];
             for _ in 0..snow {
                 self.tick_precipitation_chunk(cp);
             }
             // (What they found holds unless something has changed the chunk since.)
             while found.next_if(|f| f.0 < i).is_some() {}
-            if looked && !cfg!(test) && found.peek().is_none_or(|f| f.0 != i) && (self.world.edits() == edits || self.world.same_since(cp, true, edits)) {
-                continue;
+            if looked && found.peek().is_none_or(|f| f.0 != i) {
+                let now = self.world.block_changes();
+                if now != changes {
+                    match (self.world.blocks_changed_since(changes), &mut touched) {
+                        (Some(changed), Some(t)) => t.extend(changed.map(|[x, _, z]| ChunkPos::of_block(x, z))),
+                        _ => touched = None,
+                    }
+                    changes = now;
+                }
+                if touched.as_ref().is_some_and(|t| !t.contains(&cp)) {
+                    #[cfg(test)]
+                    assert!(self.world.hold(cp).is_none_or(|c| Draws::new(speed, start).next(&c).is_none()), "a block ticks that was not found");
+                    continue;
+                }
             }
-            let Some(chunk) = self.world.hold(cp) else { continue };
+            let Some(chunk) = &held[i] else { continue };
+            self.world.still_held(chunk);
             let mut draws = Draws::new(speed, start);
             loop {
                 // (A block that ticks may change the chunk: from then on it is read anew.)
                 let hit = if looked && chunk.same_since(edits) {
                     let known = found.next_if(|f| f.0 == i);
                     #[cfg(test)]
-                    assert_eq!(draws.clone().next(&chunk), known.map(|f| f.2), "another block ticks than was found");
+                    assert_eq!(draws.clone().next(chunk), known.map(|f| f.2), "another block ticks than was found");
                     known.map(|f| {
                         draws = f.1;
                         f.2
                     })
                 } else {
-                    draws.next(&chunk)
+                    draws.next(chunk)
                 };
                 let Some((state, [x, y, z])) = hit else { break };
                 let p = [cp.x * 16 + x, y, cp.z * 16 + z];

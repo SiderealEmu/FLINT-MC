@@ -389,6 +389,8 @@ pub struct World {
     next_turn: AtomicU64,
     /// Bumped whenever `tickers` changes.
     tickers_version: AtomicU32,
+    /// Goes up when a chunk comes or goes.
+    travel: AtomicU64,
     /// Bumped whenever a block entity's data is replaced (`set_block_entity`), so code that
     /// keeps a parsed copy of one (spawners) notices when something else rewrote it.
     be_epoch: AtomicU32,
@@ -980,6 +982,7 @@ impl World {
             portals_known: Mutex::new(HashSet::new()),
             past: past::Known::new(all_new),
             tickers_version: AtomicU32::new(0),
+            travel: Default::default(),
             be_epoch: AtomicU32::new(0),
             ticks: Mutex::new(ticks::Ticks::default()),
             post_pending: Mutex::new(Vec::new()),
@@ -1081,6 +1084,7 @@ impl World {
             portals_known: Mutex::new(HashSet::new()),
             past: past::Known::new(overworld.past.all_new),
             tickers_version: AtomicU32::new(0),
+            travel: Default::default(),
             be_epoch: AtomicU32::new(0),
             ticks: Mutex::new(ticks::Ticks::default()),
             post_pending: Mutex::new(Vec::new()),
@@ -1364,6 +1368,7 @@ impl World {
             ..LiveChunk::new(chunk, self.look_at_clock())
         });
         w.insert(pos, live.clone());
+        self.travel.fetch_add(1, Ordering::Release);
         if generated || dirty {
             self.changes.mark(pos);
         }
@@ -1900,6 +1905,22 @@ impl World {
         Some(l)
     }
 
+    /// The chunks at these places that are in memory. Whoever keeps them for more than a tick has
+    /// to say so again and again (`still_held`), and must let go of them when nobody needs them:
+    /// they do not unload.
+    pub fn hold_all(&self, at: &[ChunkPos]) -> Vec<Option<Arc<LiveChunk>>> {
+        at.iter().map(|&p| self.hold(p)).collect()
+    }
+
+    /// A chunk that somebody has held for longer is still in use.
+    #[inline]
+    pub fn still_held(&self, l: &LiveChunk) {
+        let now = self.now();
+        if l.last_used.load(Ordering::Relaxed) != now {
+            l.last_used.store(now, Ordering::Relaxed);
+        }
+    }
+
     pub fn get_block(&self, x: i32, y: i32, z: i32) -> u16 {
         if !self.dim.contains_y(y) {
             return ids::AIR;
@@ -2292,6 +2313,12 @@ impl World {
         Some(out)
     }
 
+    /// Another number after a chunk has come or gone: `loaded_positions` is the same, in the same
+    /// order, as long as this is.
+    pub fn travel(&self) -> u64 {
+        self.travel.load(Ordering::Acquire)
+    }
+
     /// The positions of the chunks in memory.
     pub fn loaded_positions(&self) -> Vec<ChunkPos> {
         self.shards.iter().flat_map(|s| s.read().keys().copied().collect::<Vec<_>>()).collect()
@@ -2411,6 +2438,7 @@ impl World {
                 // chunks beside it is still to come in.
                 if Arc::strong_count(&l) == 2 && !self.due.around(p) && !l.dirty.load(Ordering::Relaxed) && now.saturating_sub(l.last_used.load(Ordering::Relaxed)) >= idle_secs {
                     w.remove(&p);
+                    self.travel.fetch_add(1, Ordering::Release);
                     self.next_edit();
                     self.ticks.lock().unload_chunk(p);
                     n += 1;

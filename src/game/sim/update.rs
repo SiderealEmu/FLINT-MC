@@ -184,6 +184,8 @@ pub struct Engine {
     /// Vanilla `RedstoneWireBlock.shouldSignal` turned off: wires give no power while a wire
     /// works out its own.
     pub no_wire_signal: bool,
+    /// The chunks whose blocks tick at random.
+    pub living: super::plants::Living,
     /// Tests: every loaded chunk ticks, players or not.
     pub tick_all: bool,
     /// Moving piston block entities.

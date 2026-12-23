@@ -566,14 +566,19 @@ mod tests {
         s.world.ticks.lock().told = Some(Vec::new());
         s.tick_there(k, t);
         let told = s.world.ticks.lock().told.replace(Vec::new()).unwrap_or_default();
-        let mut thought: Vec<P> = out.later[from.later..to.later].iter().map(|l| l.1).collect();
         // (Comparators with another output are told of as well.)
-        let mut told: Vec<P> = told;
-        told.retain(|p| !out.signals[from.signals..to.signals].iter().any(|s| s.0 == *p) || thought.contains(p));
-        if told.len() != thought.len() {
-            thought.retain(|p| told.contains(p));
+        let thought: Vec<P> = out.later[from.later..to.later].iter().map(|l| l.1).collect();
+        let signal = |p: &P| out.signals[from.signals..to.signals].iter().any(|s| s.0 == *p);
+        assert!(told.len() >= thought.len(), "{what}: scheduled {told:?}, thought {thought:?}");
+        let mut left = told.len() - thought.len();
+        let mut told = told.iter();
+        for t in &thought {
+            while let Some(r) = told.next().filter(|r| *r != t) {
+                assert!(signal(r) && left > 0, "{what}: scheduled at {r:?}, thought at {t:?}");
+                left -= 1;
+            }
         }
-        assert_eq!(told, thought, "{what}: scheduled");
+        assert!(told.all(signal), "{what}: scheduled more than was thought");
         assert_eq!(s.eng.pending[marks..], known[..], "{what}: changes to send");
         assert!(s.eng.block_events.iter().skip(had).eq(&events), "{what}: block events");
         for &(p, was, is) in &out.sets[from.sets..to.sets] {
