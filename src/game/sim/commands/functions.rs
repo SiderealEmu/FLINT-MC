@@ -118,7 +118,15 @@ pub(in crate::game::sim) struct Functions {
 
 impl Functions {
     pub fn load(dir: &Path, level: u8, features: Features) -> Functions {
-        let mut f = Functions {
+        let mut f = Functions::blank(dir, level, features);
+        f.load_events();
+        f.reload(None);
+        f
+    }
+
+    /// None yet.
+    pub(super) fn blank(dir: &Path, level: u8, features: Features) -> Functions {
+        Functions {
             dir: dir.to_path_buf(),
             level,
             features,
@@ -137,10 +145,7 @@ impl Functions {
             settled: false,
             unread: Vec::new(),
             tag_files: BTreeMap::new(),
-        };
-        f.load_events();
-        f.reload(None);
-        f
+        }
     }
 
     /// Find the packs again, choose the enabled ones (`selection` from `/datapack`, else

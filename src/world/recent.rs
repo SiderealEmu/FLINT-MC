@@ -72,6 +72,17 @@ impl Changes {
         }
     }
 
+    pub fn count(&self) -> u64 {
+        self.count.load(Ordering::Acquire)
+    }
+
+    /// The blocks that changed after the first `count` changes, if that many are remembered. (To
+    /// be asked by the thread that changes blocks: others may see some of them written over.)
+    pub fn since(&self, count: u64) -> Option<impl Iterator<Item = [i32; 3]>> {
+        let now = self.count();
+        (now - count < LAST as u64).then(|| (count..now).map(|n| block(self.last[n as usize % LAST].load(Ordering::Acquire))))
+    }
+
     fn is_watched(&self, key: u64) -> bool {
         let (at, bit) = bit(key);
         self.watched.get().is_some_and(|w| w[at].load(Ordering::Relaxed) & bit != 0)

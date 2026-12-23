@@ -222,10 +222,12 @@ pub struct Ticks {
     pub blocks: LevelTicks,
     pub fluids: LevelTicks,
     sub: u64,
+    /// Where something was scheduled, or changed that is no block, since this was last emptied, while somebody wants to know.
+    pub told: Option<Vec<[i32; 3]>>,
 }
 
 /// Which queue: blocks or fluids.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Kind {
     Block,
     Fluid,
@@ -242,6 +244,9 @@ impl Ticks {
     pub fn schedule(&mut self, k: Kind, pos: [i32; 3], ty: TickType, trigger: u64, priority: i8) -> bool {
         let sub = self.sub;
         self.sub += 1;
+        if let Some(told) = &mut self.told {
+            told.push(pos);
+        }
         self.level(k).schedule(Scheduled { trigger, priority, sub, pos, ty })
     }
 

@@ -848,7 +848,12 @@ impl Maps {
     pub fn new(world_dir: &Path) -> Maps {
         let dir = world_dir.join("data/minecraft/maps");
         *info().lock() = (dir.clone(), HashMap::new());
-        Maps { dir, loaded: HashMap::new(), last_id: None, last_id_dirty: false }
+        Maps { dir, ..Maps::none() }
+    }
+
+    /// Of a simulation that has none (`Sim::helper`).
+    pub fn none() -> Maps {
+        Maps { dir: PathBuf::new(), loaded: HashMap::new(), last_id: None, last_id_dirty: false }
     }
 
     fn path(&self, id: i32) -> PathBuf {
