@@ -192,6 +192,29 @@ fn carts_bump_each_other_and_scoop_up_mobs() {
     assert!(t.passengers_of(k).is_empty());
 }
 
+/// `Entity.push` from a rolling cart: a player is shoved aside, but not off a ladder.
+#[test]
+fn rolling_carts_shove_players_who_do_not_climb() {
+    let mut t = world("cart-shoves");
+    for (z, ladder) in [(4, false), (8, true)] {
+        rails(&mut t, 1..=5, -60, z, "rail", EW);
+        if ladder {
+            t.set_block(3, -60, z + 2, st("stone", &[]), true);
+            t.set_block(3, -60, z + 1, st("ladder", &[("facing", "north")]), true);
+        }
+        let c = cart(&mut t, "minecart", [2.5, GROUND, z as f64 + 0.5], 0.15, "");
+        let (a, _rx) = join(&mut t, [3.0, GROUND, z as f64 + 1.3]);
+        step(&mut t, 1);
+        let shoved = t.players[&a].melee.server_vel;
+        if ladder {
+            assert_eq!(shoved, [0.0; 3]);
+            assert_eq!(vel(&t, c)[2], 0.0);
+        } else {
+            assert!(shoved[2] > 0.03 && shoved[2] < 0.05, "{shoved:?}");
+        }
+    }
+}
+
 #[test]
 fn players_ride_carts_and_nudge_them_along() {
     let mut t = world("cart-ride");

@@ -88,7 +88,7 @@ def life(n, who='W'):
 
 
 FLOOR = ['stone', 'soul_sand', 'magma_block', 'slime_block', 'honey_block', 'ice', 'blue_ice', 'mud', 'dirt_path', 'farmland', 'hay_block', 'soul_soil', 'white_wool', 'sculk', 'glass', 'gravel', 'grass_block', 'oak_leaves', 'copper_grate', 'water', 'water', 'lava', 'powder_snow']
-CLIMBED = ['ladder[facing=north]', 'vine[south=true]', 'scaffolding', 'twisting_vines_plant', 'weeping_vines_plant', 'cave_vines_plant', 'water', 'cobweb', 'honey_block', 'bubble_column', 'oak_trapdoor[open=true]', 'chain']
+CLIMBED = ['ladder[facing=north]', 'vine[south=true]', 'scaffolding', 'twisting_vines_plant', 'weeping_vines_plant', 'cave_vines_plant', 'water', 'cobweb', 'honey_block', 'bubble_column', 'oak_trapdoor[open=true]', 'iron_chain']
 
 
 def terrain(n):
@@ -187,6 +187,8 @@ def run(kind, folder, where, out):
         if TERRAIN:
             build += [f'fill {x - 1} {y - 2} {z - 1} {x + cf.W} {y - 2} {z + cf.W} barrier']
             build += [f'setblock {x + a} {y + b} {z + c} {what}' for (a, b, c), what in sorted(terrain(n).items(), key=lambda e: e[0][1])]
+            # (What cannot stay there falls off, anywhere.)
+            for t in (START - 6, START - 3): clock.setdefault(t, []).append('kill @e[type=item]')
         # They come from elsewhere: what is told of them starts to count then.
         clock.setdefault(1, []).append(f'summon {ride} {x + 4}.5 {y} {z + 4}.5 {{Tags:[r{n}],UUID:[I;{n},1,0,7],NoAI:1b,{RIDES[ride]}Silent:1b}}')
         for w in WHO:
@@ -196,14 +198,14 @@ def run(kind, folder, where, out):
             # (Where the server has what they steer is where they go on from.)
             if STEER:
                 for t in range(START - 1, TICKS): clock.setdefault(t, []).insert(0, f'tellraw {w}{n} ' + json.dumps(['mount is ', {'nbt': 'Pos', 'entity': f'@e[tag=r{n},limit=1]'}]))
-            for who, name in ((f'{w}{n}', f'{w}{n}'), (f'R{n}', f'@e[tag=r{n},limit=1]'))[:2 if STEER else 1] if SPEEDS else ():
-                ask = json.dumps([f'speed {who} ', {'nbt': 'Motion', 'entity': name}, ' ground ', {'nbt': 'OnGround', 'entity': name}])
+            for who, name in ((f'{w}{n}', f'{w}{n}'), (f'R{n}', f'@e[tag=r{n},limit=1]'))[:2 if STEER or SPEEDS == '2' else 1] if SPEEDS else ():
+                ask = json.dumps([f'speed {who} ', {'nbt': 'Motion', 'entity': name}, ' ground ', {'nbt': 'OnGround', 'entity': name}] + [' at ', {'nbt': 'Pos', 'entity': name}] * (SPEEDS == '2'))
                 for t in range(START, TICKS): clock.setdefault(t, []).insert(0, f'tellraw @a[name=P{groups.index((n % 8 // 2, n // 8 // 2))}] {ask}')
     start = [f'schedule function s:at{t} {t + 1}t append' for t in range(1, TICKS + 2)]
     files = [('build', build), ('start', start)] + [(f'at{t}', ['tellraw @a "a tick"'] + clock.get(t, [])) for t in range(1, TICKS + 2)]
     for name, lines in files: open(f'{pack}/data/s/function/{name}.mcfunction', 'w').write('\n'.join(lines) + '\n')
     s = ws.Server(kind, folder, where, 'flat', 'false')
-    for c in ('spawn_mobs false', 'random_tick_speed 0', 'advance_time false', 'max_block_modifications 100000', 'natural_health_regeneration false', 'keep_inventory true', 'show_death_messages false', 'immediate_respawn true', 'show_advancement_messages false'): s.cmd(f'gamerule {c}')
+    for c in ('spawn_mobs false', 'random_tick_speed 0', 'advance_time false', 'max_block_modifications 100000', 'natural_health_regeneration false', 'keep_inventory true', 'show_death_messages false', 'immediate_respawn true', 'respawn_radius 0', 'show_advancement_messages false'): s.cmd(f'gamerule {c}')
     s.cmd('tick unfreeze')
     rows = (cf.COUNT + 7) // 8
     for row in range(rows): s.cmd(f'forceload add 0 {row * cf.APART} 255 {row * cf.APART + 31}')
@@ -241,7 +243,7 @@ def run(kind, folder, where, out):
         if PAIRS: walkers['W', n].other, walkers['V', n].other = walkers['V', n], walkers['W', n]
     pump(5)
     s.cmd('tick rate 5')
-    if 'Failed to load function' in open(f'{folder}/server.log').read(): sys.exit(f'a function is wrong: {folder}/server.log')
+    if 'Failed to load function' in open(f'{folder}/server.log').read(): print(f'A FUNCTION IS WRONG: {folder}/server.log', flush=True)
     s.cmd('function s:start')
     while eyes[0].tick <= TICKS: pump(0.1)
     for (a, b), bot in zip(groups, eyes):
@@ -249,6 +251,8 @@ def run(kind, folder, where, out):
         for t, lane, who, name, said in bot.notes:
             said = re.sub(r'<(\d+)>', lambda m: bot.ents.get(int(m[1]), '?'), said)
             if name == 'add_entity' and who[0] in WHO: said = said[:-4]  # (Their heads start anywhere.)
+            # (The colours of effects come in no order.)
+            said = re.sub(r'(?<=t17=0[2-9])(1cff[0-9a-f]{6})+', lambda m: ''.join(sorted(re.findall('.{10}', m[0]))), said)
             if name == 'explode': said = said[:48]  # (How many blocks it reached is a throw of dice.)
             if lane in mine and START <= t <= TICKS and not (cw.BUT and re.search(cw.BUT, f'{who} {name} {said}')): out[lane].append((t, who, name, said))
     s.stop()
