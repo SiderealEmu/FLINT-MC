@@ -17,7 +17,7 @@
 //! chest with a close for window 255, and a form with the reason "busy". Neither is the
 //! player's doing, so both are shown again a little later (`AGAIN`). And after the server
 //! closes a screen, the game takes nothing new until it has answered that close, about as
-//! long; a chest waits for the answer (`CLOSING`).
+//! long; a chest or a form waits for the answer (`CLOSING`).
 
 use super::*;
 use crate::data::blocks::registry;
@@ -35,7 +35,7 @@ const AGAIN: [Duration; 6] = [ms(300), ms(300), ms(500), ms(500), ms(1000), ms(2
 /// A refusal comes at once: a close for window 255 this long after the screen is none.
 const REFUSAL: Duration = ms(2000);
 
-/// How long a new chest waits for the client to answer the close of the screen before.
+/// How long a new chest or form waits for the client to answer the close of the screen before.
 const CLOSING: Duration = ms(700);
 
 const fn ms(n: u64) -> Duration {
@@ -89,7 +89,7 @@ pub(super) struct SentForm {
     id: u32,
     json: String,
     refused: usize,
-    /// When it is sent again.
+    /// When it is sent (again), if it waits for that.
     again: Option<Instant>,
 }
 
@@ -190,6 +190,9 @@ impl Conn {
             if self.fake_chest.as_ref().and_then(|f| f.waiting.as_ref()).is_some_and(|w| w.skip.is_none()) && self.fake_chest.as_ref().is_some_and(|f| f.refused == 0) {
                 self.fake_chest_show();
             }
+            if self.sent_form.as_ref().is_some_and(|f| f.again.is_some() && f.refused == 0) {
+                self.form_send();
+            }
             return true;
         }
         let Some(f) = self.fake_chest.as_mut().filter(|_| window == NO_WINDOW) else { return false };
@@ -210,10 +213,14 @@ impl Conn {
         self.fake_chest.as_ref().is_none_or(|f| f.waiting.is_none())
     }
 
-    /// Show a form (form 0: a book's pages, which wait for no answer).
+    /// Show a form (form 0: a book's pages, which wait for no answer), once the client is
+    /// done with the screen that just closed.
     pub(super) fn form_open(&mut self, id: u32, json: String) {
-        self.sent_form = Some(SentForm { id, json, refused: 0, again: None });
-        self.form_send();
+        let again = self.closing.map(|(_, since)| since + CLOSING).filter(|&at| at > Instant::now());
+        self.sent_form = Some(SentForm { id, json, refused: 0, again });
+        if again.is_none() {
+            self.form_send();
+        }
     }
 
     fn form_send(&mut self) {
