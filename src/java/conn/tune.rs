@@ -35,13 +35,29 @@ pub(super) const UNSAID_VIEW: i32 = 10;
 /// The client's "Particles" setting (`ParticleStatus`).
 pub(super) const PARTICLES_MINIMAL: i32 = 2;
 
+/// A chunk batch on its way.
+struct Batch {
+    chunks: usize,
+    sent: Instant,
+    /// What the chunks confirmed from here on are measured from, and how many had been
+    /// confirmed before.
+    from: Instant,
+    before: usize,
+    /// There were no more chunks to send than these.
+    all: bool,
+}
+
 pub(super) struct Tune {
     pub tuner: Tuner,
     pub throttle: Throttle,
     /// The client's "Particles" option: all 0, decreased 1, minimal 2.
     pub particles: i32,
-    /// Chunk batches the client has not confirmed yet: (chunks, when sent).
-    in_flight: VecDeque<(usize, Instant)>,
+    /// Chunk batches the client has not confirmed yet.
+    in_flight: VecDeque<Batch>,
+    /// Since when there has been something for it to confirm.
+    busy: Instant,
+    /// Chunks confirmed so far.
+    confirmed: usize,
     flying: usize,
     /// Ready chunks are waiting for the client to confirm earlier ones.
     pub blocked: bool,
@@ -57,6 +73,12 @@ impl Tune {
     /// How many chunks one batch may have.
     pub fn at_once(&self) -> usize {
         if self.no_acks { usize::MAX } else { MAX_BATCH }
+    }
+
+    /// How many of those are confirmed together. A few batches on the way at a time, so that
+    /// the next follows before the client has run out of chunks.
+    pub fn batch(&self) -> usize {
+        if self.no_acks { usize::MAX } else { self.tuner.chunk_window().div_ceil(4).max(4) }
     }
 
     /// Every mob update passes as it is: nothing is thinned out or held back.
@@ -78,7 +100,7 @@ impl Tune {
     pub fn new(cfg: &Config, peer: std::net::IpAddr, view: i32, particles: i32) -> Self {
         let mut tuner = Tuner::new(crate::net::tune::Limits::of(cfg), crate::net::tune::Device::java(), crate::net::tune::is_local(peer));
         tuner.request(view.min(MAX_VIEW), 0);
-        Self { tuner, throttle: Throttle::default(), particles, in_flight: VecDeque::new(), flying: 0, blocked: false, last_ack: None, acks_seen: false, no_acks: false, keepalive_sent: Instant::now() }
+        Self { tuner, throttle: Throttle::default(), particles, in_flight: VecDeque::new(), busy: Instant::now(), confirmed: 0, flying: 0, blocked: false, last_ack: None, acks_seen: false, no_acks: false, keepalive_sent: Instant::now() }
     }
 }
 
@@ -110,7 +132,14 @@ impl Play {
     /// A chunk batch went out.
     pub(super) fn batch_sent(&mut self, n: usize) {
         if !self.tune.no_acks {
-            self.tune.in_flight.push_back((n, Instant::now()));
+            let sent = Instant::now();
+            // The line and the client are at work from when the first of a row of batches
+            // gets there (and its answer back); then each answer is a point to count from.
+            if self.tune.flying == 0 {
+                self.tune.busy = sent + self.tune.tuner.trip();
+            }
+            let from = self.tune.last_ack.map_or(self.tune.busy, |at| at.max(self.tune.busy));
+            self.tune.in_flight.push_back(Batch { chunks: n, sent, from, before: self.tune.confirmed, all: !self.tune.blocked });
             self.tune.flying += n;
         }
     }
@@ -121,19 +150,15 @@ impl Play {
         // (A client written off as never confirming turns out to be only slow.)
         self.tune.acks_seen = true;
         self.tune.no_acks = false;
-        if let Some((n, sent)) = self.tune.in_flight.pop_front() {
-            self.tune.flying -= n;
-            if n >= MIN_SAMPLE {
-                // The time the client spent on this batch: since it arrived (a one-way
-                // trip after it was sent) or since the batch before it was done.
-                let one_way = Duration::from_millis(self.tune.tuner.latency_ms().unwrap_or(0) as u64 / 2);
-                let mut start = sent + one_way;
-                if let Some(prev) = self.tune.last_ack {
-                    start = start.max(prev);
-                }
-                // The confirmation travels back too.
-                let span = now.saturating_duration_since(start).saturating_sub(one_way);
-                self.tune.tuner.chunk_speed(n, span);
+        if let Some(b) = self.tune.in_flight.pop_front() {
+            self.tune.flying -= b.chunks;
+            self.tune.confirmed += b.chunks;
+            // What was confirmed since this batch went out, not just this batch: answers
+            // that were held up on the way come all at once.
+            let chunks = self.tune.confirmed - b.before;
+            let speed = chunks as f32 / now.saturating_duration_since(b.from).as_secs_f32().max(0.002);
+            if chunks >= MIN_SAMPLE && (!b.all || self.tune.tuner.best_speed().is_none_or(|best| speed > best)) {
+                self.tune.tuner.chunk_speed(chunks, now.saturating_duration_since(b.from));
             }
         }
         self.tune.last_ack = Some(now);
@@ -144,7 +169,7 @@ impl Play {
     /// client takes at once: a look through the whole view costs as much for one chunk as for
     /// a hundred.
     fn pump_chunks(&mut self) {
-        if self.tune.blocked && (self.tune.flying == 0 || self.chunk_room() >= self.tune.tuner.chunk_window() / 4) {
+        if self.tune.blocked && (self.tune.flying == 0 || self.chunk_room() >= (self.tune.tuner.chunk_window() / 4).max(MIN_SAMPLE)) {
             self.tune.blocked = false;
             self.send_missing_chunks();
         }
@@ -236,7 +261,7 @@ impl Play {
     pub(super) fn tune_turn(&mut self) {
         let now = Instant::now();
         // A client that never confirms batches must not wait for ever.
-        if !self.tune.acks_seen && !self.tune.no_acks && self.tune.in_flight.front().is_some_and(|(_, sent)| now.duration_since(*sent) >= ACK_TIMEOUT) {
+        if !self.tune.acks_seen && !self.tune.no_acks && self.tune.in_flight.front().is_some_and(|b| now.duration_since(b.sent) >= ACK_TIMEOUT) {
             self.tune.no_acks = true;
             self.tune.in_flight.clear();
             self.tune.flying = 0;
@@ -251,7 +276,7 @@ impl Play {
             return;
         }
         let was = self.view;
-        let Some(change) = self.tune.tuner.epoch(now, self.tune.blocked) else { return };
+        let Some(change) = self.tune.tuner.epoch(now, self.tune.blocked || self.tune.flying > 0) else { return };
         let (view, profile) = (self.tune.tuner.view(), self.tune.tuner.profile());
         log::info!("{}: detail step {} -> {}{}: view distance {was} -> {view}, far mobs move every {} ticks, particles {}%", self.name, change.from, change.to, self.tune.tuner.latency_ms().map_or(String::new(), |ms| format!(" (latency {ms} ms)")), profile.entity_every, profile.particles);
         self.c.wr.set_level(profile.compression);
@@ -261,7 +286,7 @@ impl Play {
     /// When the loop must wake up for tuning: held-back movement, or the check for a
     /// client that confirms no chunk batches.
     pub(super) fn tune_deadline(&self) -> Option<Instant> {
-        let ack = if !self.tune.acks_seen && !self.tune.no_acks { self.tune.in_flight.front().map(|(_, sent)| *sent + ACK_TIMEOUT) } else { None };
+        let ack = if !self.tune.acks_seen && !self.tune.no_acks { self.tune.in_flight.front().map(|b| b.sent + ACK_TIMEOUT) } else { None };
         match (self.tune.throttle.next_due(), ack) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
@@ -278,6 +303,9 @@ impl Play {
     pub(super) fn keepalive_answered(&mut self) {
         let rtt = self.tune.keepalive_sent.elapsed();
         self.tune.tuner.latency(rtt);
+        if self.tune.flying == 0 {
+            self.tune.tuner.empty_trip(rtt);
+        }
         self.game.send(ToGame::Ping { id: self.id, ms: rtt.as_millis().min(u32::MAX as u128) as u32 });
     }
 

@@ -87,6 +87,11 @@ wit-component = { version = "0.263", features = ["dummy-module"] }
 # Live updates: an old process with nobody left to carry shrinks to a waiter (waitpid, kill).
 libc = "0.2"
 
+# Bedrock's transport (WebRTC data channels, by way of str0m) with a sender of our own: see
+# vendor/sctp-proto/FLINT.md.
+[patch.crates-io]
+sctp-proto = { path = "vendor/sctp-proto" }
+
 [profile.release]
 opt-level = 3
 lto = "fat"

@@ -388,7 +388,9 @@ impl Session {
     /// Datagrams to send now (after running due timers).
     pub fn flush(&mut self) -> Vec<(SocketAddr, Vec<u8>)> {
         let now = Instant::now();
-        if self.timeout.is_some_and(|t| t <= now) {
+        // Also when there is something new to send: SCTP goes by the time it was last told,
+        // and paces and measures with it.
+        if self.dirty || self.timeout.is_some_and(|t| t <= now) {
             if let Err(e) = self.rtc.handle_input(Input::Timeout(now)) {
                 log::debug!("NetherNet {}: {e}", self.peer);
                 self.closed = true;

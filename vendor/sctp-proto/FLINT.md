@@ -1,0 +1,56 @@
+# Flint's copy of sctp-proto
+
+This is [sctp-proto](https://github.com/algesten/sctp-proto) 0.10.9 (MIT or Apache-2.0, see the
+license files here) with another way of sending. Bedrock's NetherNet carries all game traffic
+over one SCTP connection, so what SCTP does with a lost packet is what a player on Wi-Fi feels.
+`[patch.crates-io]` in Flint's `Cargo.toml` puts it in the place of the published one.
+
+## What is different
+
+The bytes on the wire are ordinary SCTP; only when what is sent has changed.
+
+- **How fast to send** (`src/association/path.rs`). The original follows RFC 9260: every lost
+  packet halves the window, which then grows by a packet a round trip. A line that loses 1% without
+  being full gets a few percent of its speed that way. Here the sender measures how fast data
+  arrives and how long an empty line takes (the model of BBR), and only heavy loss (over 10% of
+  a round trip) slows it down.
+- **Pacing.** Packets go out evenly, in groups worth 4 ms, not a whole window at once.
+- **What counts as lost** (`Association::detect_losses`). A packet is lost when one sent
+  sufficiently later has arrived (RACK, RFC 8985). The original waits for three later packets, and
+  can find a packet lost a second time only by a timeout of a second or more.
+- **After a timeout** the window opens again as soon as acknowledgements come, and packets
+  that were not lost after all are not sent twice.
+- **Timeouts.** At least 400 ms (was 1 s), and 1 s before anything was measured (was 3 s), as
+  in Chrome's dcSCTP.
+- **`Stream::buffered_amount`** is what has not been sent yet, as WebRTC defines it. The original
+  adds what is under way.
+
+`tests/bad_lines.rs` sends 6 MB over simulated lines. Seconds, the original and this one:
+
+| line | original | here |
+|---|---:|---:|
+| 50 Mbit/s, 30 ms | 1.2 | 1.2 |
+| 4 Mbit/s, 50 ms | 13.3 | 13.5 |
+| 50 Mbit/s, 250 ms | 7.0 | 3.0 |
+| 50 Mbit/s, 40 ms, 1% lost | 14.7 | 1.2 |
+| 20 Mbit/s, 80 ms, 2% lost in pairs | 30.6 | 3.0 |
+| 20 Mbit/s, 80 ms, 8% lost | over 120 | 3.4 |
+| 50 Mbit/s, 30 ms, nothing gets through for 1.5 s | 5.8 | 4.1 |
+
+Changed files: `association/{mod,path,stream,timer}.rs`, `chunk/chunk_payload_data.rs`,
+`config.rs`, `queue/{outbound,payload}_queue.rs`, and the tests that expected the old window,
+timeouts or buffered amount. `doc/`, `deny.toml` and `.github/` are left out.
+
+## Tests
+
+    cargo test --locked --manifest-path vendor/sctp-proto/Cargo.toml
+    cargo test --release --manifest-path vendor/sctp-proto/Cargo.toml --test bad_lines -- --nocapture
+
+CI runs the first one. `tools/link_bench.py` measures the whole server over such lines.
+
+## Taking a newer version
+
+`str0m` decides which version is needed. Diff this folder against the published 0.10.9 (cargo
+keeps it in `~/.cargo/registry/src`), copy the new version here and apply that diff. When `str0m`
+asks for a version that this copy does not satisfy, cargo warns that the patch is unused and
+takes the published one.
