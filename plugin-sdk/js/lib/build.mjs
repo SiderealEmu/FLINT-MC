@@ -5,14 +5,12 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { readable } from '../sdk/places.js'
-import { declarations, tables } from './generate.mjs'
+import { declarations, tables, witPath } from './generate.mjs'
 import { readWit } from './wit.mjs'
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
 const sdk = join(root, 'sdk')
 
-/** The plugin API: next to this SDK in Flint's repository, or inside it once packed. */
-export const witPath = [join(root, 'wit', 'flint.wit'), join(root, '..', 'wit', 'flint.wit')].find(existsSync)
 const api = () => readWit(readFileSync(witPath, 'utf8'))
 
 /** Writes the types that editors and TypeScript read. */
