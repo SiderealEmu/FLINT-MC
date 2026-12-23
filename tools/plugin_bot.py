@@ -1794,6 +1794,23 @@ def trees(op):
         tagged = [passed(op, 'if items entity PlugOp hotbar.0 #minecraft:logs'), here(sapling, '#minecraft:logs')]
         expect(tagged == [there] * 2, f'{id} is {"" if there else "not "}in the tags of logs, as an item and as a block ({tagged})')
     op.run('setblock %d %d %d minecraft:air' % sapling)
+    # So the game's recipes that ask for logs take it: a campfire of ruby and oak logs, and charcoal
+    # (which is ready at the end of this part).
+    desk, oven = (x + 2, fy, z - 6), (x + 2, fy, z - 7)
+    op.run('setblock %d %d %d minecraft:crafting_table' % desk); op.run('setblock %d %d %d minecraft:furnace' % oven)
+    op.run('item replace block %d %d %d container.0 with gems:ruby_log' % oven)
+    op.run('item replace block %d %d %d container.1 with minecraft:coal' % oven); lit = time.time()
+    for i, what in enumerate(('gems:ruby_log 2', 'minecraft:oak_log 1', 'minecraft:coal 1', 'minecraft:stick 3')):
+        op.run('item replace entity PlugOp hotbar.%d with %s' % (i, what))
+    op.run('tp PlugOp %d.5 %d %d.5 -90 30' % (x, fy, z - 6), 0.4)
+    op.use_on(*desk, 1); op.pump(0.5); w = op.window
+    for held, cells in ((37, (7, 9)), (38, (8,)), (39, (5,)), (40, (2, 4, 6))):
+        op.click(held)
+        for cell in cells: op.click(cell, 1)
+    op.pump(0.4); made = op.slot(0)
+    expect(w and made == (item_id('campfire'), 1), f'and it makes a campfire along with an oak log ({w}, {made})')
+    op.close(); op.run('clear'); op.run('setblock %d %d %d minecraft:air' % desk)
+    op.run('tp PlugOp %d.5 %d %d.5 -90 30' % (x, fy, z), 0.4)
     op.run('item replace entity PlugOp hotbar.0 with gems:ruby_sapling 16')
     op.run('item replace entity PlugOp hotbar.1 with minecraft:bone_meal 64')
     op.run('item replace entity PlugOp hotbar.2 with gems:ruby_leaves 16')
@@ -1836,6 +1853,8 @@ def trees(op):
     took = meal(square[0])
     high = [all(here((at[0], fy + y, at[2]), 'gems:ruby_log[axis=y]') for y in range(8)) for at in square]
     expect(took and all(high), f'four saplings in a square become one large tree ({took}, {high})')
+    op.pump(max(0, lit + 11 - time.time()))
+    expect(passed(op, 'if items block %d %d %d container.2 minecraft:charcoal' % oven), 'and a furnace makes charcoal of a ruby log')
     op.run('fill %d %d %d %d %d %d minecraft:air' % (x - 6, fy, z - 9, x + 9, fy + 20, z + 10))
     op.run('kill @e[type=item]'); op.run('clear')
 
@@ -2539,6 +2558,9 @@ def recipe_book(op):
     op.run('gamemode survival'); op.run('clear'); op.run('recipe take PlugOp *', 0.4); op.pk.clear()
     op.run('give PlugOp minecraft:recovery_compass 5', 0.4)
     ours = [made(e) for e in new() if made(e)]
+    op.pk.clear(); op.run('give PlugOp gems:ruby_log 1', 0.5)
+    learned = [e['makes'] for e in new()]
+    expect(any(item_id('charcoal') in (m if isinstance(m, tuple) else (m,)) for m in learned), f'a ruby log teaches what the game makes of logs ({learned})')
     op.pk.clear(); op.run('give PlugOp gems:ruby 3', 0.5)
     book = {}
     for e in new(): book.setdefault(made(e), e)

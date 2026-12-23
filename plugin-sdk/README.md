@@ -1271,8 +1271,10 @@ shape (see "Models and shapes" below). Any side can have a picture of its own: `
   adds one that comes only now and then: 0.05 is every twentieth time. Explosions drop it
   the way they drop vanilla blocks.
 - **Tags** go with the content: `Content::tag(TagKind::Block, "minecraft:logs", &["gems:ruby_log"])`
-  puts your block among the game's logs, and `TagKind::Item` its item. (Recipes that ask for a tag
-  still take the game's own items only.) See [data pack files](#world-generation-and-other-data-pack-files).
+  puts your block among the game's logs, and `TagKind::Item` its item. The game's own recipes go by
+  those: an item in `minecraft:planks` makes sticks, chests and crafting tables, one in
+  `minecraft:logs_that_burn` charcoal and campfires. See
+  [data pack files](#world-generation-and-other-data-pack-files) and [recipes](#recipes).
 
 In the game these are ordinary blocks. Players dig them at their own speed with the right
 tool, pistons push them, TNT breaks them, mobs walk on them, light spreads from them, and
@@ -1841,7 +1843,9 @@ Content::new()
             .material(BlockMaterial::Wood),
     )
     // The game's rules go by its tags: this makes the log a trunk that leaves hold on to.
-    .tag(TagKind::Block, "minecraft:logs", &["gems:ruby_log"])
+    // (`logs_that_burn` is in `logs`, and the recipes for charcoal and campfires ask for its items.)
+    .tag(TagKind::Block, "minecraft:logs_that_burn", &["gems:ruby_log"])
+    .tag(TagKind::Item, "minecraft:logs_that_burn", &["gems:ruby_log"])
     .block(
         CustomBlock::leaves("ruby_leaves", "Ruby Leaves", include_bytes!("../assets/ruby_leaves.png"))
             .may_drop("gems:ruby_sapling", 0.05),
@@ -2204,8 +2208,10 @@ Content::new()
 ```
 
 - An ingredient is a vanilla item (`minecraft:stick`), a vanilla item tag
-  (`#minecraft:planks`, any item in it) or a plugin item (`gems:ruby`, this plugin's or
-  another's). What a recipe makes is a vanilla item or a plugin item, up to its stack size.
+  (`#minecraft:planks`, any item in it, plugins' items too) or a plugin item (`gems:ruby`, this
+  plugin's or another's). Java players may mix the items of a tag as they like. So may Bedrock
+  players where a recipe has few places for them (sticks, a crafting table); for a chest they take
+  all of the game's planks or all of one plugin's. What a recipe makes is a vanilla item or a plugin item, up to its stack size.
 - A shaped recipe is drawn in one to three rows of one to three characters, all as wide,
   with a space for an empty cell. It works anywhere in the grid, and mirrored too.
   A shapeless one takes one to nine ingredients.
