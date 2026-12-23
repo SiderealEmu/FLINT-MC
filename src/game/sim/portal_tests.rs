@@ -338,11 +338,14 @@ fn spectators_click_on_portals() {
     // (Without vanilla's language file the words are their key.)
     assert!(told(&evs).is_some_and(|t| t == "spectator.cannot_teleport" || t.starts_with("Unable to teleport")));
     // Not inside, not even beside it: a click is enough.
+    // (The End has its platform from the start. A hole in it stays: a spectator makes none anew.)
+    let end = t.worlds.get(Dim::End).clone();
+    end.set_block(98, 48, 2, ids::AIR);
     click(&mut t, 12);
     let evs = drain(&mut ra);
     assert_eq!(change(&evs).map(|c| c.0), Some(Dim::End));
     assert_eq!(told(&evs), None);
-    assert_ne!(t.worlds.get(Dim::End).get_block(98, 48, 2), st("obsidian", &[]), "no platform for a spectator");
+    assert_eq!(end.get_block(98, 48, 2), ids::AIR, "no platform for a spectator");
     // Everybody else has to walk in.
     let (b, mut rb) = join(&mut t, [10.5, -59.0, 6.5]);
     drain(&mut rb);
