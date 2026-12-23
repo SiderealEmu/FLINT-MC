@@ -251,8 +251,9 @@ impl Time {
         t
     }
 
-    /// Save to a world folder (world_clocks.dat, weather.dat, and `game_time` as level.dat `Time`).
-    pub fn save(&self, dir: &Path, game_time: i64) -> io::Result<()> {
+    /// Save to a world folder (world_clocks.dat, weather.dat, and `game_time` as level.dat
+    /// `Time`). `level` puts what else of the running game belongs in level.dat there.
+    pub fn save(&self, dir: &Path, game_time: i64, level: impl FnOnce(&mut Compound)) -> io::Result<()> {
         let mut clocks = Compound::new();
         for (name, clock) in envattr::clocks().iter().zip(&self.clocks) {
             clocks.insert(name.as_str(), Tag::Compound(clock.to_nbt()));
@@ -265,6 +266,7 @@ impl Time {
             for k in ["DayTime", "world_clocks", "weather_data", "clearWeatherTime", "rainTime", "thunderTime", "raining", "thundering"] {
                 d.remove(k);
             }
+            level(d);
         })
     }
 
@@ -610,12 +612,13 @@ mod tests {
         assert_eq!((t.day_time(), t.weather.rain_time), (13000, 77));
         assert!(t.weather.raining && t.is_raining());
         t.set_rate(THE_END, 0.25, true);
-        t.save(&dir, 600).unwrap();
+        t.save(&dir, 600, |d| drop(d.insert("GameType", Tag::Int(2)))).unwrap();
         let u = Time::load(&dir);
         assert_eq!((&u.clocks, u.weather), (&t.clocks, t.weather));
         let level = crate::world::read_gzip_nbt(&dir.join("level.dat")).unwrap();
         assert!(level.compound("Data").unwrap().get("DayTime").is_none());
         assert_eq!(level.compound("Data").unwrap().int("Time"), Some(600));
+        assert_eq!(level.compound("Data").unwrap().int("GameType"), Some(2));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

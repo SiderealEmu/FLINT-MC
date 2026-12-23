@@ -1900,6 +1900,10 @@ identity, so a login naming a player who is already on the console is taken as a
 - **What flies.** [`tools/parity/flight_fuzz.py`](../tools/parity/flight_fuzz.py) sends arrows, tridents,
   potions, pearls, charges, fireballs, fireworks, items and orbs into any blocks and at frames, boats,
   mobs and the player, and compares every value of whatever is there after each step.
+- **Worlds back and forth.** [`tools/parity/world_swap.py`](../tools/parity/world_swap.py) has vanilla
+  save a world full of everything, opens copies in vanilla and in Flint, and then what Flint saved in
+  vanilla. What `/data` says of every entity and block and what every file holds are compared.
+  `LIVED=1500` lets a village be raided and a dragon met first, `FIRST=flint` begins with Flint's world.
 - **Maps.** [`tools/parity/map_fuzz.py`](../tools/parity/map_fuzz.py) gives two players the same map over
   random land on both servers and compares every dot and marker each of them is shown.
 - **The Nether and the End.** [`tools/parity/odd_dims.py`](../tools/parity/odd_dims.py) gives a world two

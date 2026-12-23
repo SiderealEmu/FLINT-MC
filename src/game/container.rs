@@ -142,8 +142,22 @@ fn settle_cost(t: &mut Tag) {
     c.insert("components", read.unwrap_or_else(|| Tag::Compound(Compound::new())));
 }
 
-/// The items in an entity's data as somebody typed them, and in that of its passengers.
+/// Data somebody typed, the way vanilla writes it once it has read it as the component `name`;
+/// none if it cannot be read.
+fn settle_as(name: &str, key: &str, c: &mut Compound) {
+    if let Some(given) = c.get(key) {
+        match super::component_format::component(name, given).val {
+            Some(t) => c.insert(key, t),
+            None => {
+                c.remove(key);
+            }
+        }
+    }
+}
+
+/// The items and names in an entity's data as somebody typed them, and in that of its passengers.
 pub fn settle_entity(c: &mut Compound) {
+    settle_as("custom_name", "CustomName", c);
     for (k, v) in &mut c.0 {
         match (k.as_str(), v) {
             ("Item" | "item" | "weapon" | "FireworksItem", v) => settle_item(v),
@@ -243,6 +257,12 @@ fn known_keys(ty: &str) -> Option<&'static [&'static [&'static str]]> {
 pub fn settle_items(ty: &'static str, c: &mut Compound) {
     if matches!(ty, "sign" | "hanging_sign") {
         return settle_sign(c);
+    }
+    // What is a component on an item is read and written as one.
+    for (name, key) in super::block_data::fields(ty) {
+        if matches!(*name, "custom_name" | "lock" | "banner_patterns" | "pot_decorations" | "profile" | "note_block_sound") {
+            settle_as(name, key, c);
+        }
     }
     // Spawners and vaults: nothing that is as it always is, ranges and names in full.
     let own = match ty {
