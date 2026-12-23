@@ -2939,9 +2939,7 @@ impl Play {
             Event::Sound { java, pos, volume, pitch, .. } => {
                 if !java.is_empty() && self.loaded.contains(&ChunkPos::of_block(pos[0].floor() as i32, pos[2].floor() as i32)) {
                     self.c.send(cb::SOUND, |b| {
-                        b.var(0); // direct sound event: identifier, no fixed range
-                        b.str(&format!("minecraft:{java}"));
-                        b.bool(false);
+                        sounds::put_sound(b, java);
                         b.var(sounds::sound_source(java));
                         b.i32_be((pos[0] * 8.0) as i32);
                         b.i32_be((pos[1] * 8.0) as i32);
@@ -3815,9 +3813,7 @@ impl Play {
                 self.event(&Event::MobSound { java, bedrock: "", pos: *pos, volume: *volume, pitch: *pitch, source: *source, entity: "", baby: false, block: 0 })
             }
             Event::SoundFrom { id, java, volume, pitch, source, .. } => self.c.send(cb::SOUND_ENTITY, |b| {
-                b.var(0); // direct sound event: identifier, no fixed range
-                b.str(&format!("minecraft:{java}"));
-                b.bool(false);
+                sounds::put_sound(b, java);
                 b.var(*source as i32);
                 b.var(*id);
                 b.f32_be(*volume);
@@ -3828,9 +3824,7 @@ impl Play {
                 if !java.is_empty() {
                     let (pos, volume, pitch, source) = (*pos, *volume, *pitch, *source);
                     self.c.send(cb::SOUND, |b| {
-                        b.var(0); // direct sound event: identifier, no fixed range
-                        b.str(&format!("minecraft:{java}"));
-                        b.bool(false);
+                        sounds::put_sound(b, java);
                         b.var(source as i32);
                         b.i32_be((pos[0] * 8.0) as i32);
                         b.i32_be((pos[1] * 8.0) as i32);
