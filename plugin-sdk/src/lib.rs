@@ -65,15 +65,70 @@ pub use bindings::flint::plugin::types::{
 };
 
 pub use bindings::flint::plugin::types::{
-    Advancement, AdvancementProgress, AmountOutcome, ArmMotion, ArmMotionKind, AttributeChange, BedBlock, BlockClick, Blow, Border, BorderMove, Click,
-    CreativeTab, CustomEnchantment, DamageOutcome, DataHolder, Drops, DropsOutcome, EnchantOffer, EnchantOutcome, EnchantmentAttribute, EnchantmentFound,
-    ExperienceOutcome, FishOutcome, FishWaitOutcome, FlatLayer, FluidMeeting, FluidSpec, FoundPlace, HealCause, HealOutcome, HeldPose, HeldSpec, HeldStage,
-    InHand, ItemInfo, ItemTraits, ItemUse, KnownPlayer, LayeredOre, Leftover, LightLevel, LookSetting, MachineOutcome, Made, MadeOutcome, MenuKeeping,
-    MessagePart, NameTag, NewWorld, Npc, NpcPose, NpcSkin, Objective, OpenSlot, OreBed, PackEdition, PackFile, PlaceKind, PlainMove, PlayerAnimations,
-    PlayerDrops, PlayerDropsOutcome, Rarity, RecipeInfo, RecipePlace, Reply, SaplingSpec, ScorePlace, ScreenSlot, ServerList, Shot, ShownBlock, SkinParts,
-    SlotChange, SlotUse, SocketEnd, SocketEvent, SocketMessage, StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, Team, TeamSide,
-    TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree, WorldGround,
+    Advancement, AdvancementProgress, AmountOutcome, ArmMotion, ArmMotionKind, AttributeChange, BedBlock, BlockClick, BlockSounds, Blow, Border, BorderMove,
+    Click, CreativeTab, CustomEnchantment, DamageOutcome, DataHolder, Drops, DropsOutcome, EnchantOffer, EnchantOutcome, EnchantmentAttribute,
+    EnchantmentFound, ExperienceOutcome, FishOutcome, FishWaitOutcome, FlatLayer, FluidMeeting, FluidSpec, FoundPlace, HealCause, HealOutcome, HeldPose,
+    HeldSpec, HeldStage, InHand, ItemInfo, ItemTraits, ItemUse, KnownPlayer, LayeredOre, Leftover, LightLevel, LookSetting, MachineOutcome, Made, MadeOutcome,
+    MenuKeeping, MessagePart, NameTag, NewWorld, Npc, NpcPose, NpcSkin, Objective, OpenSlot, OreBed, PackEdition, PackFile, PlaceKind, PlainMove,
+    PlayerAnimations, PlayerDrops, PlayerDropsOutcome, Rarity, RecipeInfo, RecipePlace, Reply, SaplingSpec, ScorePlace, ScreenSlot, ServerList, Shot,
+    ShownBlock, SkinParts, SlotChange, SlotUse, SocketEnd, SocketEvent, SocketMessage, StructureClick, StructureClicks, StructureHit, StructurePos, TagKind,
+    Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree, WorldGround,
 };
+
+impl BlockSounds {
+    /// As what the block is made of sounds, until something else is said. A sound is an id
+    /// (`minecraft:block.bell.use`, or one of a plugin's own, `gems:clink`), and an empty text is
+    /// silence.
+    pub fn new() -> BlockSounds {
+        BlockSounds { breaks: None, places: None, hits: None, steps: None, falls: None, volume: 1.0, pitch: 1.0 }
+    }
+    /// The same sound for all there is to hear.
+    pub fn all(sound: &str) -> BlockSounds {
+        BlockSounds::new().breaks(sound).places(sound).hits(sound).steps(sound).falls(sound)
+    }
+    /// When it breaks.
+    pub fn breaks(mut self, sound: &str) -> BlockSounds {
+        self.breaks = Some(sound.to_string());
+        self
+    }
+    /// When it is placed.
+    pub fn places(mut self, sound: &str) -> BlockSounds {
+        self.places = Some(sound.to_string());
+        self
+    }
+    /// Again and again while somebody digs it.
+    pub fn hits(mut self, sound: &str) -> BlockSounds {
+        self.hits = Some(sound.to_string());
+        self
+    }
+    /// When somebody walks on it. (Java players hear their own steps as those on the vanilla block
+    /// their game shows it as.)
+    pub fn steps(mut self, sound: &str) -> BlockSounds {
+        self.steps = Some(sound.to_string());
+        self
+    }
+    /// When somebody falls onto it and is hurt.
+    pub fn falls(mut self, sound: &str) -> BlockSounds {
+        self.falls = Some(sound.to_string());
+        self
+    }
+    /// How loud all of them are, 0 to 4: 1 is as recorded.
+    pub fn volume(mut self, volume: f32) -> BlockSounds {
+        self.volume = volume;
+        self
+    }
+    /// How high all of them are, 0.5 to 2.
+    pub fn pitch(mut self, pitch: f32) -> BlockSounds {
+        self.pitch = pitch;
+        self
+    }
+}
+
+impl Default for BlockSounds {
+    fn default() -> BlockSounds {
+        BlockSounds::new()
+    }
+}
 
 impl Tree {
     /// A feature of the game's or of a data pack's: `minecraft:cherry`, `gems:ruby_tree`.
@@ -122,13 +177,14 @@ pub mod prelude {
     };
     pub use crate::{
         Announcement, ArmourLook, ArmourPiece, ArmourSpec, AwayPlayer, BarColor, BarStyle, BlockBoxesKind, BlockCause, BlockDrops, BlockHolds, BlockInfo,
-        BlockLook, BlockMaterial, BlockPos, BlockShape, BlockTurn, BlockValue, Book, BossBar, ChatOutcome, ChunkBlocks, ChunkPos, Command, CommandSender,
-        Content, CookingStation, CustomBlock, CustomIcon, CustomItem, CustomMob, CustomModel, CustomRecipe, CustomSound, DbRows, DbValue, Dimension,
-        DimensionInfo, Direction, Edition, Effect, Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormResponse, FormValue,
-        GameMode, Hand, HttpRequest, HttpResponse, ItemMenu, ItemStack, KnownPlayer, LandAddition, Location, LoginOutcome, LootChange, LootPool, MapMarker,
-        MenuClick, MobShape, ModelAxis, ModelPose, Outcome, Player, PlayerItems, PlayerTime, Plugin, PluginInfo, PluginStanding, PluginState, ProjectileHit,
-        RayBlock, RayHit, RayStops, RayTarget, ScreenCorner, ScreenPicture, ShieldSpec, ShownBlock, SignOutcome, SocketEnd, SocketEvent, SocketMessage,
-        SoundCategory, StructureBlock, StructureMotion, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, WebSocket, Workstation, WornLook,
+        BlockLook, BlockMaterial, BlockPos, BlockShape, BlockSounds, BlockTurn, BlockValue, Book, BossBar, ChatOutcome, ChunkBlocks, ChunkPos, Command,
+        CommandSender, Content, CookingStation, CustomBlock, CustomIcon, CustomItem, CustomMob, CustomModel, CustomRecipe, CustomSound, DbRows, DbValue,
+        Dimension, DimensionInfo, Direction, Edition, Effect, Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormResponse,
+        FormValue, GameMode, Hand, HttpRequest, HttpResponse, ItemMenu, ItemStack, KnownPlayer, LandAddition, Location, LoginOutcome, LootChange, LootPool,
+        MapMarker, MenuClick, MobShape, ModelAxis, ModelPose, Outcome, Player, PlayerItems, PlayerTime, Plugin, PluginInfo, PluginStanding, PluginState,
+        ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, ScreenCorner, ScreenPicture, ShieldSpec, ShownBlock, SignOutcome, SocketEnd, SocketEvent,
+        SocketMessage, SoundCategory, StructureBlock, StructureMotion, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, WebSocket,
+        Workstation, WornLook,
     };
     pub use crate::{block_property, db, http, permission, stash, template};
 }
@@ -2297,6 +2353,8 @@ impl CustomBlock {
             decays: false,
             item_traits: None,
             fluid: None,
+            climbable: false,
+            sounds: None,
         }
     }
     /// Stairs that go with this block: made of the same, as hard, with its pictures. They are
@@ -2435,6 +2493,65 @@ impl CustomBlock {
     /// Only redstone opens this door or trapdoor, no hand, as with those of iron.
     pub fn redstone_only(mut self) -> CustomBlock {
         self.redstone_only = true;
+        self
+    }
+    /// A ladder of this plugin's own, with one picture that has holes between its rungs. It hangs on
+    /// the sides of full blocks, and everybody climbs on it. It starts out like vanilla's.
+    ///
+    /// 18 of them can have a look of their own on Java, all plugins of a server together: they share
+    /// 75 with plants one climbs in ([`CustomBlock::climbable`]) and take 4 each. Those past that look
+    /// like vanilla's to Java players.
+    pub fn ladder(name: &str, display_name: &str, texture: &[u8]) -> CustomBlock {
+        CustomBlock { waterlogs: true, ..CustomBlock::swinging(name, display_name, texture, BlockShape::Ladder) }.hardness(0.4)
+    }
+    /// A chain of this plugin's own, or a rope: it runs along the axis it is placed on and needs
+    /// nothing to hold on to. Its picture is laid out as vanilla's: the first three columns of pixels
+    /// are the links seen from one side, the next three those from the other. It is of metal unless
+    /// [`CustomBlock::material`] says otherwise, and nobody climbs on it unless it is
+    /// [`CustomBlock::climbable`]. Java players can see 4, all plugins of a server together.
+    pub fn chain(name: &str, display_name: &str, texture: &[u8]) -> CustomBlock {
+        CustomBlock { waterlogs: true, ..CustomBlock::swinging(name, display_name, texture, BlockShape::Chain) }.material(BlockMaterial::Metal).hardness(5.0)
+    }
+    /// A lantern of this plugin's own, which stands or hangs. Its picture is laid out as vanilla's: its
+    /// lid and its glass from the side in the upper left corner, their ends below them, the chain on
+    /// the right. It is as bright as vanilla's unless [`CustomBlock::light`] says otherwise. Java
+    /// players can see 4, all plugins of a server together.
+    pub fn lantern(name: &str, display_name: &str, texture: &[u8]) -> CustomBlock {
+        CustomBlock { waterlogs: true, ..CustomBlock::swinging(name, display_name, texture, BlockShape::Lantern) }
+            .material(BlockMaterial::Metal)
+            .hardness(3.5)
+            .light(15)
+    }
+    /// A board that hangs on a wall: a gauge, a picture, a switch. It is three sixteenths of a block
+    /// deep and shows whoever placed it its front ([`CustomBlock::front`]). It may have a model, whose
+    /// back is to the south, and properties, as any block:
+    ///
+    /// ```ignore
+    /// CustomBlock::panel("gauge", "Gauge", frame).property("full", [
+    ///     BlockValue::new("no").front(empty),
+    ///     BlockValue::new("yes").front(full),
+    /// ])
+    /// ```
+    ///
+    /// There is room for 39 looks each way it faces, all plugins of a server together: each way to
+    /// combine the values of its properties is one. One past that is a full cube for everybody.
+    pub fn panel(name: &str, display_name: &str, texture: &[u8]) -> CustomBlock {
+        CustomBlock { turns: BlockTurn::Horizontal, ..CustomBlock::swinging(name, display_name, texture, BlockShape::Panel) }.hardness(1.0)
+    }
+    /// Everybody climbs up and down in this chain or plant, as on a ladder: a rope, a vine. (On a
+    /// [`CustomBlock::ladder`] they do so anyway.)
+    pub fn climbable(mut self) -> CustomBlock {
+        self.climbable = true;
+        self
+    }
+    /// What it sounds like, where that is not like what it is made of.
+    ///
+    /// ```ignore
+    /// CustomBlock::new("bell_stone", "Bell Stone", texture)
+    ///     .sounds(BlockSounds::new().breaks("minecraft:block.bell.use").steps("gems:clink"))
+    /// ```
+    pub fn sounds(mut self, sounds: BlockSounds) -> CustomBlock {
+        self.sounds = Some(sounds);
         self
     }
     fn cut(&self, name: &str, display_name: &str, shape: BlockShape) -> CustomBlock {

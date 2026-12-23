@@ -8,7 +8,7 @@ use super::explosion::Interaction;
 use super::redstone_tests::{sim, st};
 use super::update::*;
 use super::*;
-use crate::data::blocks::{TEST_AXLE, TEST_CRATE, TEST_PLANKS, TEST_SHAFT, TEST_STEP, TEST_STONE, TEST_WINDOW};
+use crate::data::blocks::{TEST_AXLE, TEST_CRATE, TEST_LANTERN, TEST_PLANKS, TEST_SHAFT, TEST_STEP, TEST_STONE, TEST_WINDOW};
 use crate::plugin::content::{self, tests::with_test_blocks};
 
 type Rx = tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>;
@@ -689,8 +689,9 @@ fn light_events(evs: &[Arc<Event>]) -> Vec<Vec<(ChunkPos, i32, i32)>> {
 fn its_glow_is_sent_to_clients_that_cannot_work_it_out() {
     use crate::data::java_blocks::{faintest_glow, hidden_glow};
     let (stone, planks, glowstone) = (st(TEST_STONE, &[]), st(TEST_PLANKS, &[]), st("glowstone", &[]));
-    assert_eq!((hidden_glow(stone), hidden_glow(planks), hidden_glow(glowstone)), (7, 0, 0));
-    assert_eq!(faintest_glow(), Some(7));
+    assert_eq!((hidden_glow(stone), hidden_glow(planks), hidden_glow(glowstone)), (Some((7, 7)), None, None));
+    // A dim lantern is shown as a bright one: its light is wrong wherever any is.
+    assert_eq!((hidden_glow(st(TEST_LANTERN, &[])), faintest_glow()), (Some((4, 15)), Some(4)));
 
     let mut s = sim("plugin_block_glow");
     let (_, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);

@@ -764,7 +764,7 @@ impl Sim {
         let (fk, _, _) = behavior::fluid(state);
         if fk != 0 {
             // Some look first whether they can stay, and leave their water alone if not.
-            if matches!(crate::data::items::block_extra(kind::block(state)).class, "SeagrassBlock" | "SeaPickleBlock" | "LadderBlock" | "HangingRootsBlock" | "CoralPlantBlock" | "CoralFanBlock" | "CoralWallFanBlock" | "WallSignBlock" | "StandingSignBlock" | "CeilingHangingSignBlock")
+            if matches!(crate::data::items::block_extra(kind::block(state)).class, "SeagrassBlock" | "SeaPickleBlock" | "LadderBlock" | crate::data::items::PANEL | "HangingRootsBlock" | "CoralPlantBlock" | "CoralFanBlock" | "CoralWallFanBlock" | "WallSignBlock" | "StandingSignBlock" | "CeilingHangingSignBlock")
                 && place::shape_from(&self.world, p, state, dir, nstate) == crate::data::generated::AIR
             {
                 return crate::data::generated::AIR;

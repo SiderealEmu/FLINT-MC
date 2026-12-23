@@ -46,6 +46,16 @@ use std::sync::Arc;
 const SAFE_MODE_ARG: &str = "--safeMode";
 /// Say whether this Flint runs the server's plugins, and end: 0 if it does, 1 if one cannot run.
 const CHECK_PLUGINS_ARG: &str = "--check-plugins";
+/// Make a folder to write a plugin in, and end.
+const NEW_PLUGIN_ARG: &str = "--new-plugin";
+
+/// What `flint --help` says.
+const HELP: &str = "\
+flint [flint.toml]                     runs the server (the file is made if there is none)
+flint [flint.toml] --safeMode          with vanilla's data pack alone
+flint [flint.toml] --check-plugins     says whether this Flint runs the server's plugins, and ends
+flint --new-plugin <folder>            makes a folder to write a plugin in; once more: renews the SDK in it
+flint --version, flint --help";
 
 /// The `[plugins]` section of the settings.
 fn plugin_settings(cfg: &config::Config) -> plugin::Settings {
@@ -56,6 +66,7 @@ fn plugin_settings(cfg: &config::Config) -> plugin::Settings {
         timeout_ms: cfg.plugins.timeout_ms,
         database_max_mb: cfg.plugins.database_max_mb,
         network: std::sync::Arc::new(plugin::net::Policy::parse(&cfg.plugins.network)),
+        watch: cfg.plugins.watch,
         ..Default::default()
     }
 }
@@ -71,6 +82,21 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some(upgrade::WAIT_ARG) {
         let pid = std::env::args().nth(2).and_then(|p| p.parse().ok()).unwrap_or(0);
         std::process::exit(upgrade::sockets::wait_for(pid));
+    }
+    match std::env::args().nth(1).as_deref() {
+        Some("--help" | "-h") => return println!("{HELP}"),
+        Some("--version" | "-V") => return println!("Flint {} (plugin API {})", env!("CARGO_PKG_VERSION"), plugin::API_VERSION),
+        Some(NEW_PLUGIN_ARG) => {
+            let made = std::env::args().nth(2).ok_or(format!("flint {NEW_PLUGIN_ARG} <folder>: which folder?")).and_then(|f| plugin::starter::make(f.as_ref()));
+            return match made {
+                Ok(said) => println!("{said}"),
+                Err(e) => {
+                    eprintln!("{e}");
+                    std::process::exit(1)
+                }
+            };
+        }
+        _ => {}
     }
     logger::init();
     // Take in the processes that later live updates leave behind, so that an old process

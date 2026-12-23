@@ -121,6 +121,8 @@ mod plugin_fence_tests;
 #[cfg(test)]
 mod plugin_flat_tests;
 #[cfg(test)]
+mod plugin_hung_tests;
+#[cfg(test)]
 mod plugin_liquid_tests;
 #[cfg(test)]
 mod plugin_tool_tests;

@@ -311,6 +311,42 @@ mod tests {
         w.stop_generation();
     }
 
+    /// Bedrock players learn what the packs' own biomes look like from the pack made for what
+    /// plugins add, which is there for that alone too. Java players need none for it.
+    #[test]
+    fn packs_biomes_are_in_bedrocks_resource_pack() {
+        use crate::plugin::{content, zip};
+        let Some(dir) = own_process("packs_biomes_are_in_bedrocks_resource_pack") else { return };
+        let glow = json!({"temperature": 0.3, "effects": {"water_color": "#102030", "grass_color": "#a8b08a"}});
+        pack(
+            &dir,
+            &[
+                ("fl/worldgen/biome/glow.json", changed("worldgen/biome/plains", glow)),
+                ("fl/worldgen/biome/soot.json", changed("worldgen/biome/basalt_deltas", json!({"temperature": 1.5}))),
+                ("minecraft/tags/worldgen/biome/is_nether.json", json!({"values": ["fl:soot"]})),
+                ("minecraft/worldgen/biome/desert.json", changed("worldgen/biome/desert", json!({"temperature": 1.9}))),
+            ],
+        );
+        read(&dir, None).unwrap();
+        let reg = content::Registry::build(content::check(content::Declared::default()), 900).unwrap();
+        assert!(reg.java_pack().is_none());
+        let files: std::collections::HashMap<String, Vec<u8>> = zip::read(&reg.bedrock_pack().unwrap().zip).into_iter().collect();
+        let mut biomes: Vec<&str> = files.keys().map(String::as_str).filter(|n| n.starts_with("biomes/") || n.starts_with("fogs/")).collect();
+        biomes.sort_unstable();
+        assert_eq!(biomes, ["biomes/fl.glow.client_biome.json", "biomes/fl.soot.client_biome.json", "fogs/fl.glow_fog_setting.json", "fogs/fl.soot_fog_setting.json"]);
+        let of = |name: &str| serde_json::from_slice::<Value>(&files[name]).unwrap()["minecraft:client_biome"]["components"].clone();
+        let glow = of("biomes/fl.glow.client_biome.json");
+        assert_eq!(glow["minecraft:grass_appearance"]["color"], "#a8b08a");
+        assert_eq!(glow["minecraft:sky_color"]["sky_color"], "#78a7ff");
+        // Made of vanilla's basalt deltas, it is what Mojang wrote for them on Bedrock.
+        let soot = of("biomes/fl.soot.client_biome.json");
+        assert_eq!((&soot["minecraft:lighting_identifier"]["lighting_identifier"], &soot["minecraft:precipitation"]["white_ash"]), (&json!("minecraft:nether_lighting"), &json!(2.01)));
+        assert_eq!(soot["minecraft:ambient_sounds"]["loop"], "ambient.basalt_deltas.loop");
+        let music: Value = serde_json::from_slice(&files["sounds/music_definitions.json"]).unwrap();
+        assert_eq!(music["fl.soot"]["event_name"], "music.game.basalt_deltas");
+        assert!(music.get("fl.glow").is_none() && glow.get("minecraft:biome_music").is_none(), "plains say nothing of theirs");
+    }
+
     #[test]
     fn packs_entries_reach_the_game() {
         let Some(dir) = own_process("packs_entries_reach_the_game") else { return };

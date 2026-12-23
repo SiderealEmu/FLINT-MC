@@ -547,6 +547,17 @@ fn raw_stick(r: &mut Reader) -> DResult<[f32; 2]> {
     Ok([r.f32_le()?, r.f32_le()?])
 }
 
+/// The experiments that are on, and whether any ever was: none, but for blocks that need one.
+fn put_experiments(b: &mut Vec<u8>) {
+    let needed = super::custom_blocks::needs_experiment();
+    b.u32_le(needed as u32);
+    if needed {
+        b.str(super::custom_blocks::EXPERIMENT);
+        b.bool(true);
+    }
+    b.bool(needed);
+}
+
 impl Conn {
     fn new(sock: Option<Arc<UdpSocket>>, link: Link, cfg: Arc<Config>, game: GameHandle, shared: Arc<Shared>, cleanup: Cleanup) -> Conn {
         let level = cfg.compression_level;
@@ -1137,8 +1148,7 @@ impl Conn {
                 b.str(""); // sub-pack
             }
             b.str("*"); // base game version: any, as Mojang's server sends
-            b.u32_le(0); // experiments
-            b.bool(false);
+            put_experiments(b);
             b.u8(0); // editor pack types
         });
     }
@@ -1582,8 +1592,7 @@ impl Conn {
                     }
                 }
             }
-            b.u32_le(0); // experiments
-            b.bool(false);
+            put_experiments(b);
             b.bool(false); // bonus chest
             b.bool(false); // start with map
             b.u8(1); // permissions: member

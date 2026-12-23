@@ -31,12 +31,14 @@ const COMPANION_HELLO: &str = "flint:hello";
 /// The version of the table this server writes: 1 when note block states carry every
 /// plugin block, 2 when leaves carry some, 3 when blocks of smaller shapes do too, 4 when
 /// plants do, 5 when copper stairs and slabs do, 6 when doors, trapdoors and fence gates do, 7 when
-/// walls and copper bars do, 8 when pressure plates, tied tripwires and kelp do (a mod that only
+/// walls and copper bars do, 8 when pressure plates, tied tripwires and kelp do, 9 when vines, chains,
+/// lanterns and shelves do (a mod that only
 /// knows an earlier one would skip those and dig them as what carries them). The mod answers with it
 /// only when it can read it.
 pub(super) fn companion_version() -> i32 {
     static V: std::sync::OnceLock<i32> = std::sync::OnceLock::new();
     let version = |c: &crate::data::blocks::Custom| match c.body() {
+        b if b.climbs || b.shape.is_hung() || b.shape == crate::data::blocks::Shape::Panel => 9,
         b if b.shape.is_plant() => 4,
         b if b.shape.is_flat() || b.shape == crate::data::blocks::Shape::Fluid => 8,
         b if crate::plugin::fences::is_joined(b.shape) => 7,
@@ -350,18 +352,24 @@ mod tests {
         let data = companion_table().expect("test builds have plugin blocks");
         let mut rd = Reader::new(&data);
         assert_eq!(rd.str(64).unwrap(), "flint:blocks");
-        assert_eq!(rd.var().unwrap(), 8, "a lightning rod, a sculk sensor, a sugar cane, waxed copper, doors, walls and pressure plates carry some of them");
+        assert_eq!(
+            rd.var().unwrap(),
+            9,
+            "vines, shelves, a lightning rod, a sculk sensor, a sugar cane, waxed copper, doors, walls and pressure plates carry some of them"
+        );
         let count = rd.var().unwrap() as usize;
         let mut states: Vec<u16> = (r.vanilla_states as u16..r.state_count() as u16).collect();
         // (Doors look the same with redstone power and without, and walls in states none has by
-        // itself as in others: the first of those that do is told. A rail that found no room in water
-        // is shown as vanilla's there, and not told.)
+        // itself as in others: the first of those that do is told. Two rails that found no room in water
+        // are shown as vanilla's there, and not told.)
         let mut told = std::collections::BTreeSet::new();
         states.retain(|&s| crate::data::java_blocks::has_own_look(s) && told.insert(shown(s)));
-        let flat = 4 + 2 + 2 + 20 + 24 + 12;
+        let flat = 4 + 2 + 2 + 20 + 12 + 12;
         let green = 2 + 1 + 2 + 1;
-        // (A liquid's ten looks. The second one finds no room.)
-        let all = 32 + 6 + 80 + 80 + 32 + 32 + 146 + flat + green + 10;
+        // A chain, a ladder, a lantern, a board and a vine.
+        let hung = 6 + 8 + 4 + 16 + 1;
+        // (And two liquids of ten looks.)
+        let all = 32 + 6 + 80 + 80 + 32 + 32 + 146 + flat + green + hung + 2 * 10;
         assert_eq!((count, states.len()), (all, all));
         let mut seen = Vec::new();
         for state in states {
@@ -386,6 +394,11 @@ mod tests {
                 (crate::data::blocks::TEST_GATE, _) => "oak_fence_gate",
                 (crate::data::blocks::TEST_HATCH, _) => "iron_trapdoor",
                 (crate::data::blocks::TEST_PANE, _) => "waxed_copper_bars",
+                (crate::data::blocks::TEST_CHAIN, _) => "waxed_copper_chain",
+                (crate::data::blocks::TEST_LANTERN, _) => "waxed_copper_lantern",
+                (crate::data::blocks::TEST_PANEL, _) => "crimson_shelf",
+                (crate::data::blocks::TEST_LADDER, _) if r.prop(state, "waterlogged") == Some("true") => "kelp",
+                (crate::data::blocks::TEST_LADDER | crate::data::blocks::TEST_VINE, _) => "cave_vines",
                 (crate::data::blocks::TEST_FENCE | crate::data::blocks::TEST_WALL, _) => {
                     let sides = crate::data::blocks::SIDES.map(|side| r.prop(state, side).is_some_and(|v| v != "false" && v != "none"));
                     let on = r.block_of(carrier as u16).name;

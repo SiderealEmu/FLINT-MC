@@ -103,6 +103,8 @@ class Bot(CommandBot):
         self.moves = 0
         # The registries it was told of while joining, as they came.
         self.registries = []
+        # The tags it was told of while joining, as they came.
+        self.tags = None
         # How often it was told of the team of what shoves nobody (`aboard`): once is enough.
         self.still = 0
         super().__init__(name, out)
@@ -139,6 +141,7 @@ class Bot(CommandBot):
     def on_packet(self, pid, data):
         if self.state == 'play' and pid == SET_TEAM and b'flint.still' in data: self.still += 1
         if self.state == 'config' and data[1:].startswith(b'minecraft:'): self.registries.append(data)
+        if self.state == 'config' and pid == 14: self.tags = data
         if self.state == 'config' and pid == 1:
             t = blocks_table(data)
             if t is not None:
@@ -1065,6 +1068,11 @@ for _plate in FLATS[:2]:
     PROPS[_plate] = [('power', [str(i) for i in range(16)])]
 PROPS['tripwire'] = [(n, FLAG) for n in ('attached', 'disarmed', 'east', 'north', 'powered', 'south', 'west')]
 PROPS['kelp'] = [('age', [str(i) for i in range(26)])]
+# And what carries what hangs and what one climbs.
+PROPS['waxed_copper_chain'] = [('axis', ['x', 'y', 'z']), ('waterlogged', FLAG)]
+PROPS['waxed_copper_lantern'] = [('hanging', FLAG), ('waterlogged', FLAG)]
+PROPS['cave_vines'] = [('age', [str(i) for i in range(26)]), ('berries', FLAG)]
+PROPS['crimson_shelf'] = PROPS['warped_shelf'] = [('facing', ['north', 'south', 'west', 'east']), ('powered', FLAG), ('side_chain', ['unconnected', 'right', 'center', 'left']), ('waterlogged', FLAG)]
 
 def states_of(block):
     """Every state of a block, as commands and packs write it, in the game's order."""
@@ -1522,7 +1530,8 @@ def flat(op):
         """The state the client is told of a block put there as it is."""
         op.run('setblock %d %d %d minecraft:air strict' % at, 0.02); op.events.clear()
         op.run('setblock %d %d %d %s strict' % (at + (block,)), 0.12)
-        return (updates(op, at) or [-100000])[-1]
+        # (The first after the air: water that ran on from a rail before can switch a powered one off.)
+        return next((s for s in updates(op, at) if s), -100000)
     read, drawn = flat_looks(files, put)
     ways = {'north_south': ('rail', 0), 'east_west': ('rail', 90), 'ascending_north': ('rail_north', 0), 'ascending_east': ('rail_north', 90),
             'ascending_south': ('rail_south', 0), 'ascending_west': ('rail_south', 90), 'south_east': ('rail_corner', 0), 'south_west': ('rail_corner', 90),
@@ -5946,6 +5955,116 @@ def vats(op, user):
     area(); op.run(f'fill {x - 8} {fy - 1} {z - 8} {x + 8} {fy - 1} {z + 8} grass_block'); op.run('effect clear PlugOp'); op.run('effect give PlugOp instant_health 1 5')
     op.run('gamerule natural_health_regeneration true'); op.run('gamerule spawn_mobs true')
 
+def tag_blocks(data, tag):
+    """The numbers of the blocks in one of the tags a client was told of."""
+    registries, j = rvi(data, 0)
+    for _ in range(registries):
+        n, j = rvi(data, j); of = data[j:j+n].decode(); j += n
+        tags, j = rvi(data, j)
+        for _ in range(tags):
+            n, j = rvi(data, j); name = data[j:j+n].decode(); j += n
+            count, j = rvi(data, j); ids = []
+            for _ in range(count): i, j = rvi(data, j); ids.append(i)
+            if (of, name) == ('minecraft:block', tag): return set(ids)
+    return set()
+
+def rigging(op, user):
+    """What hangs and what one climbs, of a plugin (API 0.76): how a rope, a ladder, a lantern and a gauge look
+    in every way they hang, that the client climbs in the rope, what they sound like, and what the plugin does with them."""
+    fy, x, z = -60, 960, 400
+    op.run('gamerule spawn_mobs false'); op.run('gamemode creative'); op.run('clear')
+    op.run(f'tp PlugOp {x}.5 {fy} {z + 4}.5 180 0', 1.2)
+    def is_(at, block): return passed(op, 'if block %d %d %d %s' % (*at, block))
+    def area():
+        op.run(f'fill {x - 8} {fy} {z - 8} {x + 8} {fy + 8} {z + 8} air'); op.run('kill @e[type=item]')
+    area(); at = (x, fy + 1, z)
+    def put(block):
+        """The state the client is told of a block put there as it is."""
+        op.run('setblock %d %d %d minecraft:air strict' % at, 0.05); op.events.clear()
+        op.run('setblock %d %d %d %s strict' % (*at, block), 0.15)
+        return (updates(op, at) or [-100000])[-1]
+
+    # Each state is one of a vanilla block no real one is sent as, and the pack draws it as the plugin's.
+    pack = zipfile.ZipFile(io.BytesIO(http(op.pack['url'])[1]))
+    files = {b: json.loads(pack.read(f'assets/minecraft/blockstates/{b}.json')) for b in ('waxed_copper_chain', 'waxed_copper_lantern', 'cave_vines', 'crimson_shelf', 'warped_shelf', 'kelp')}
+    chain, lantern = put('minecraft:waxed_oxidized_copper_chain[axis=x,waterlogged=true]') - 7 * 6, put('minecraft:waxed_oxidized_copper_lantern[hanging=true,waterlogged=true]') - 7 * 4
+    copper = [put(f'minecraft:waxed_copper_{b}') for b in ('chain[axis=x,waterlogged=true]', 'lantern[hanging=true,waterlogged=true]')]
+    first = {'waxed_copper_chain': chain + 4 * 6, 'waxed_copper_lantern': lantern + 4 * 4, 'cave_vines': put('minecraft:cave_vines[age=0,berries=true]'), 'kelp': put('minecraft:kelp[age=0]'),
+             **{b: put(f'minecraft:{b}[facing=north,powered=true,side_chain=unconnected,waterlogged=true]') for b in ('crimson_shelf', 'warped_shelf')}}
+    expect(copper == [chain, lantern], f'a real waxed copper chain or lantern is sent as one without wax ({copper}, {chain}, {lantern})')
+    def drawn(state):
+        """The block a state is one of, whether it stands in water, and the model it is drawn with and how that is turned."""
+        for b, base in first.items():
+            if not base <= state < base + len(states_of(b)): continue
+            props = dict(kv.split('=') for kv in states_of(b)[state - base].split(','))
+            fits = lambda when: all(props.get(k) in str(v).split('|') for k, v in when.items())
+            if 'variants' in files[b]: found = [v for k, v in files[b]['variants'].items() if fits(dict(kv.split('=') for kv in k.split(',') if kv))]
+            else: found = [p['apply'] for p in files[b]['multipart'] if any(map(fits, p.get('when', {'OR': [{}]})['OR']))]
+            return b, b == 'kelp' or props.get('waterlogged') == 'true', [(v['model'], v.get('x', 0), v.get('y', 0)) for v in found]
+        return None, None, state
+    want, turn = {}, {'north': 0, 'east': 90, 'south': 180, 'west': 270}
+    for wet in (False, True):
+        w = f'waterlogged={str(wet).lower()}'
+        for axis, how in (('y', (0, 0)), ('x', (90, 90)), ('z', (90, 0))): want[f'rope[axis={axis},{w}]'] = ('waxed_copper_chain', wet, [('rigging:block/chain/rope', *how)])
+        for f, y in turn.items(): want[f'iron_ladder[facing={f},{w}]'] = ('kelp' if wet else 'cave_vines', wet, [('rigging:block/ladder/iron_ladder', 0, y)])
+        for hanging in FLAG: want[f'ember_lantern[hanging={hanging},{w}]'] = ('waxed_copper_lantern', wet, [('rigging:block/lantern%s/ember_lantern' % ('_hanging' if hanging == 'true' else ''), 0, 0)])
+    for f, y in turn.items():
+        for i, level in enumerate(('empty', 'some', 'most', 'full')): want[f'gauge[facing={f},level={level}]'] = ('warped_shelf' if level == 'full' else 'crimson_shelf', False, [('rigging:block/gauge' + (f'-{i}' if i else ''), 0, y)])
+    seen = {b: put(f'rigging:{b}') for b in want}
+    wrong = [(b, drawn(seen[b]), w) for b, w in want.items() if drawn(seen[b]) != w]
+    expect(not wrong and len(set(seen.values())) == len(want) == 34, f'each way they hang is a state of its own with their picture on it ({len(set(seen.values()))}, {len(wrong)}, {wrong[:4]})')
+    models = {n: json.loads(pack.read(f'assets/rigging/models/block/{n}.json')) for n in ('chain/rope', 'ladder/iron_ladder', 'lantern/ember_lantern')}
+    icons = [struct.unpack('>II', pack.read(f'assets/rigging/textures/item/{n}.png')[16:24]) for n in ('rope', 'ember_lantern')]
+    expect(all(set(m.get('textures', {}).values()) == {f'rigging:block/{n.split("/")[1]}'} and m['parent'].startswith('minecraft:block/') for n, m in models.items()) and icons == [(32, 32)] * 2, f'drawn as the game draws its own, with flat pictures for the items ({models}, {icons})')
+
+    # The client climbs where a tag says so: what ropes are sent as is in it, beside the game's.
+    climbed, chains = tag_blocks(op.tags or b'\0', 'minecraft:climbable'), tag_blocks(op.tags or b'\0', 'minecraft:chains')
+    expect(len(climbed) == 10 and len(climbed & chains) == 1, f'the client is told that one climbs in it ({sorted(climbed)}, {sorted(chains)})')
+
+    # A rope hung from a beam, and let down until it comes to the ground.
+    def hold(item, n=1): op.run(f'item replace entity PlugOp hotbar.0 with rigging:{item} {n}'); op.send(54, struct.pack('>h', 0)); op.pump(0.1)
+    def count(item): return sum(int(n) for l in op.run(f'clear PlugOp rigging:{item} 0') for n in re.findall(r'Found (\d+)', l))
+    area(); op.run('setblock %d %d %d oak_planks' % (x, fy + 4, z)); op.run('gamemode survival'); hold('rope', 10)
+    op.run(f'tp PlugOp {x}.5 {fy} {z + 2}.5 180 0', 0.5)
+    op.sounds.clear(); op.use_on(x, fy + 4, z, 0); op.pump(0.3)
+    heard = [(n, v, p) for n, _, _, v, p in op.sounds if n.startswith('rigging:')]
+    hung = [is_((x, fy + 3, z), 'rigging:rope[axis=y]')]
+    for _ in range(4): op.use_on(x, fy + 3, z, 3); op.pump(0.3)
+    hung += [is_((x, fy + d, z), 'rigging:rope[axis=y]') for d in (2, 1, 0)] + [is_((x, fy + 3, z + 1), 'air'), count('rope') == 6]
+    expect(all(hung), f'a rope is hung up and let down block by block to the ground ({hung})')
+    expect(heard == [('rigging:creak', 1.0, 0.8)], f'and creaks, with the sound of the plugin ({heard})')
+    # Cut at the top: all of it comes down, and somebody else hears it too.
+    op.run(f'tp PlugUser {x + 3}.5 {fy} {z + 2}.5', 0.5)
+    op.run('gamemode creative'); user.catch_up(); user.sounds.clear()
+    had = count('rope'); op.dig(x, fy + 3, z); op.pump(0.8); user.pump(0.4)
+    down = [is_((x, fy + d, z), 'air') for d in range(4)]
+    lies = sum(int(n) for l in op.run('execute as @e[type=item,distance=..12] run data get entity @s Item.count') for n in re.findall(r': (\d+)', l)) + count('rope') - had
+    heard = [n for n, *_ in user.sounds if n == 'rigging:creak']
+    expect(all(down) and lies == 3 and len(heard) >= 1, f'a rope that is cut comes down ({down}, {lies}, {heard})')
+
+    # A ladder on the side of the beam, a lantern under it and a gauge on a chest.
+    area(); op.run('clear'); op.run('setblock %d %d %d oak_planks' % (x, fy + 3, z)); op.run('setblock %d %d %d chest[facing=south]' % (x, fy, z))
+    hold('iron_ladder'); op.use_on(x, fy + 3, z, 3); op.pump(0.2)
+    hold('ember_lantern'); op.use_on(x, fy + 3, z, 0); op.pump(0.2)
+    hold('gauge'); op.sneak(True); op.pump(0.1); op.use_on(x, fy, z, 3); op.pump(0.2); op.sneak(False)
+    gauge = (x, fy, z + 1)
+    there = [is_((x, fy + 3, z + 1), 'rigging:iron_ladder[facing=south]'), is_((x, fy + 2, z), 'rigging:ember_lantern[hanging=true]'), is_(gauge, 'rigging:gauge[facing=south,level=empty]')]
+    expect(all(there), f'a ladder hangs on the side of a block, a lantern under it and a gauge on a chest ({there})')
+    levels = []
+    for slots in (1, 14, 27):
+        for i in range(slots): op.run(f'item replace block {x} {fy} {z} container.{i} with dirt', 0.03)
+        op.pump(1.0); levels.append(next((l for l in ('empty', 'some', 'most', 'full') if is_(gauge, f'rigging:gauge[facing=south,level={l}]')), None))
+    op.pk.clear(); op.use_on(*gauge, 3); op.pump(0.4); told = bars(op)
+    op.run('data remove block %d %d %d Items' % (x, fy, z), 1.0); levels.append(is_(gauge, 'rigging:gauge[level=empty]'))
+    expect(levels == ['some', 'most', 'full', True] and any('27 of 27' in t for t in told), f'the gauge shows how full the chest is ({levels}, {told})')
+    op.sounds.clear(); user.sounds.clear()
+    op.run('setblock %d %d %d air destroy' % (x, fy + 2, z)); user.pump(0.4)
+    fizz = [(n, v, p) for n, _, _, v, p in op.sounds if 'fire.extinguish' in n]
+    op.run('setblock %d %d %d air' % (x, fy, z)); op.run('setblock %d %d %d air' % (x, fy + 3, z), 0.5)
+    gone = [is_(gauge, 'air'), is_((x, fy + 3, z + 1), 'air')]
+    expect(all(gone) and fizz == [('minecraft:block.fire.extinguish', 1.0, 1.12)], f'they drop when what they hang on goes, and a lantern goes out with a hiss ({gone}, {fizz})')
+    area(); op.run('clear'); op.run('gamerule spawn_mobs true')
+
 def main():
     if sys.argv[1] == 'ops':
         print(json.dumps([{'uuid': offline_uuid('PlugOp'), 'name': 'PlugOp', 'level': 4, 'bypassesPlayerLimit': False}], indent=2))
@@ -6063,7 +6182,8 @@ def main():
     has_smithy = any('smithy' in x for x in r)
     has_runes = any('runes' in x for x in r)
     has_vats = any('vats' in x for x in r)
-    count = has_vats + has_runes + has_smithy + has_locks + has_graves + 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market + has_fortune
+    has_rigging = any('rigging' in x for x in r)
+    count = has_rigging + has_vats + has_runes + has_smithy + has_locks + has_graves + 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market + has_fortune
 
     op.run(f'tp PlugOp 20 {y + 5} 20', 0.4)
     r = op.run('spawn', 0.8)
@@ -6071,7 +6191,7 @@ def main():
 
     # Every part, or those named after the server's folder: with a server each, two halves
     # run at the same time (`gems`, and `warden permissions items menus bank staff`).
-    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'market', 'worlds', 'fortune', 'graves', 'locks', 'smithy', 'runes', 'vats', 'care']
+    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'market', 'worlds', 'fortune', 'graves', 'locks', 'smithy', 'runes', 'vats', 'rigging', 'care']
     if has_warden and 'warden' in parts:
         warden(op, user, out, folder)
         warden_events(op, folder)
@@ -6197,6 +6317,8 @@ def main():
         runes(op, user)
     if has_vats and 'vats' in parts:
         vats(op, user)
+    if has_rigging and 'rigging' in parts:
+        rigging(op, user)
     if has_bakery and 'care' in parts:
         return care(op, user, out, folder)
     op.sock.close(); user.sock.close()

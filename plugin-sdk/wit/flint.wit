@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.75.0;
+package flint:plugin@0.76.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -1123,6 +1123,38 @@ interface types {
         item-traits: option<item-traits>,
         /// It is a liquid: honey, oil, acid.
         fluid: option<fluid-spec>,
+        /// Players and mobs climb up and down in it, as on a ladder, and do not fall: a `chain`
+        /// can say so, or a plant (a vine, a rope: nobody bumps into those). Up goes who jumps, or
+        /// walks against something behind it. A `ladder` always does. Java players see such plants
+        /// and ladders as a state of a vanilla vine that looks just like another, of which there
+        /// are 75, all plugins of a server together: a plant takes one for each way its
+        /// properties can be combined, and a ladder 4. A plant past that is left out, and a
+        /// ladder looks like vanilla's to them.
+        climbable: bool,
+        /// What it sounds like. None: like the vanilla block it behaves like (see `material`).
+        sounds: option<block-sounds>,
+    }
+
+    /// What a block of a plugin's own sounds like: ids of the game's sounds
+    /// (`minecraft:block.bell.use`) or the plugins' own (`gems:clink`). None keeps what the
+    /// vanilla block it behaves like has, an empty text is silence.
+    ///
+    /// Java players hear their own steps on it as those of the vanilla block their game shows it
+    /// as (wood for a full cube); everybody else's, and all the rest, they hear as said here.
+    record block-sounds {
+        /// When it breaks.
+        breaks: option<string>,
+        /// When it is placed.
+        places: option<string>,
+        /// Again and again while somebody digs it.
+        hits: option<string>,
+        /// When somebody walks on it.
+        steps: option<string>,
+        /// When somebody falls onto it and is hurt.
+        falls: option<string>,
+        /// How loud and how high all of them are: 1 is as recorded.
+        volume: f32,
+        pitch: f32,
     }
 
     /// What makes a block of a plugin's own a liquid. It flows as water does, one block further
@@ -1429,6 +1461,40 @@ interface types {
         /// A rail that gives off redstone while a cart is on it, as vanilla's detector rail, with
         /// pictures like those of a `powered-rail`.
         detector-rail,
+        /// A ladder, as vanilla's: it hangs on the side of a full block, drops when that goes, and
+        /// everybody climbs on it. Water can stand in it. Its states are vanilla's (`facing`,
+        /// `waterlogged`), so it has no properties of its own, no `turns` and no `model`. It has
+        /// the one picture `texture`, which may have holes, and its item has the same
+        /// (`item-texture` if it says so). Nobody bumps into it. In water it shares the room for
+        /// rails there: see `thin`. `climbable` tells how many Java players can see.
+        ladder,
+        /// A chain, as vanilla's: it runs along the axis it is placed on, and water can stand in
+        /// it. Its states are vanilla's (`axis`, `waterlogged`). `texture` is laid out as that of
+        /// the game's chain: the first three columns of pixels are the links seen from one side,
+        /// the next three those from the other. Its item is a flat picture: `item-texture`, or
+        /// else the links. Java players can see 4 of them, all plugins of a server together; one
+        /// past that looks like vanilla's to them. For the rest it is as `ladder` is, but that
+        /// nobody climbs on it unless it is `climbable`.
+        chain,
+        /// A lantern, as vanilla's: it stands on a block or hangs from one (`hanging`), and drops
+        /// when that goes. Water can stand in it. `light` says how bright it is. `texture` is laid
+        /// out as that of the game's lantern: from the upper left corner its lid and its glass
+        /// from the side, its ends below them, and the chain on the right. Its item is a flat
+        /// picture: `item-texture`, or else its front. Java players can see 4 of them, as of
+        /// chains.
+        lantern,
+        /// A board that hangs on a wall: a gauge, a picture, a switch, a sign. It is three
+        /// sixteenths of a block deep, hangs on the side of a solid block with its front to who
+        /// placed it, and drops when that goes. It always turns (`horizontal`: `facing` is where
+        /// its front is), and may have a `model`, which stands with its back to the south, and
+        /// properties like any other block. Water stands in it if it says so.
+        ///
+        /// Java players see it as a state of a vanilla shelf that looks just like another. There
+        /// are 39 of those for each way it faces, all plugins of a server together: a board takes
+        /// one for each way its properties can be combined. One past that is a full `cube` for
+        /// everyone. As a shelf has, it has a ledge at its top and one at its foot, two
+        /// sixteenths further out, which one bumps into and sees the outline of.
+        panel,
     }
 
     /// How a block of a plugin's own is drawn, and with that whether light goes through

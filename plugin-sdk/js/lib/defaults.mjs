@@ -8,6 +8,7 @@ export const defaults = {
   BlockDrop: { min: 1, max: 1 },
   BlockGrowth: { light: 0 },
   BlockPos: { dimension: 'overworld' },
+  BlockSounds: { volume: 1, pitch: 1 },
   Book: { author: '' },
   Border: { warningBlocks: 5, warningTicks: 300, safeBlocks: 5, damagePerBlock: 0.2 },
   BossBar: { progress: 1, color: 'purple', style: 'solid' },

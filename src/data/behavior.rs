@@ -98,6 +98,10 @@ fn table() -> &'static Table {
                 if r.like(s as u16).is_none() {
                     states[s].flags &= !(8 | 16);
                 }
+                // A board on a wall goes when a piston pushes it, as a sign there does.
+                if crate::data::blocks::custom_of(s as u16).is_some_and(|c| c.shape == crate::data::blocks::Shape::Panel) {
+                    states[s].flags = states[s].flags & !7 | Push::Destroy as u8;
+                }
                 // A comparator reads how full one that holds items is.
                 if r.info(s as u16).has(crate::data::blocks::flag::BLOCK_ENTITY) {
                     states[s].flags |= 16;
@@ -123,8 +127,8 @@ fn table() -> &'static Table {
             let rank = r.blocks[..r.vanilla_blocks].iter().filter(|b| b.base < template).count();
             let mut facts = blocks[rank];
             let shape = custom.body().shape;
-            if shape.has_power() || shape.is_flat() || shape == crate::data::blocks::Shape::Fluid {
-                // Doors, trapdoors, gates, plates and rails burn as vanilla's do, which is not as
+            if shape.has_power() || shape.is_flat() || shape.is_hung() || shape == crate::data::blocks::Shape::Fluid {
+                // Doors, trapdoors, gates, plates, rails, ladders and lanterns burn as vanilla's do, which is not as
                 // planks do. A liquid goes into a bucket.
                 let kin = r.like(r.block(custom.name).map_or(0, |b| b.base)).map_or(template, |like| r.block_of(like).base);
                 facts = blocks[r.blocks[..r.vanilla_blocks].iter().filter(|b| b.base < kin).count()];
