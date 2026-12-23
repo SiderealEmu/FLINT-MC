@@ -2162,6 +2162,7 @@ impl Play {
         self.c.send(cb::CHUNK_BATCH_START, |_| {});
         let mut head = [0u8; 9];
         head[0] = cb::LEVEL_CHUNK_WITH_LIGHT as u8; // single-byte VarInt id
+        self.c.wr.reserve(ready.iter().map(|(_, e, _)| 40 + e.raw.len().max(e.spliced.deflated.len())).sum());
         for (p, enc, near) in &ready {
             head[1..5].copy_from_slice(&p.x.to_be_bytes());
             head[5..9].copy_from_slice(&p.z.to_be_bytes());
@@ -2774,13 +2775,14 @@ impl Play {
             }
             Event::Message { text, overlay } => self.system_chat(text, *overlay),
             Event::ChatLine(line) => self.chat_line(line),
-            Event::Commands { level, tree } => {
+            Event::Commands { level, tree, .. } => {
                 self.commands = (*level, tree.clone());
                 self.send_commands(*level, tree.as_deref());
             }
             Event::ChatKey { uuid, key } => self.chat_key(uuid, key),
             Event::Distances { view, sim } => self.new_distances(*view, *sim),
             Event::Tags(body) => self.c.send(cb::UPDATE_TAGS, |b| b.bytes(body)),
+            Event::CommandLists(_) => {}
             Event::Suggestions { transaction, start, len, list } => self.send_suggestions(*transaction, *start, *len, list),
             Event::Kick(reason) => {
                 self.c.send(cb::DISCONNECT, |b| reason.write_java(b));

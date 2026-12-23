@@ -380,6 +380,28 @@ pub trait Host {
     fn player_by_uuid(&self, uuid: &str) -> Option<Player> {
         self.players().into_iter().find(|p| p.uuid.eq_ignore_ascii_case(uuid))
     }
+    /// Somebody who has been on the server, by name or UUID.
+    fn known_player(&self, who: &str) -> Option<KnownPlayer> {
+        None
+    }
+    fn known_players(&self) -> Vec<KnownPlayer> {
+        Vec::new()
+    }
+    fn away_player(&mut self, uuid: &str) -> Option<AwayPlayer> {
+        None
+    }
+    fn away_items(&mut self, uuid: &str, items: PlayerItems) -> Result<Vec<Option<ItemStack>>, String> {
+        Err("not supported".into())
+    }
+    fn set_away_slot(&mut self, uuid: &str, items: PlayerItems, slot: u8, item: Option<&ItemStack>) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn open_away_items(&mut self, viewer: i32, uuid: &str, items: PlayerItems, can_change: bool) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn move_away_player(&mut self, uuid: &str, to: Location) -> Result<(), String> {
+        Err("not supported".into())
+    }
     fn broadcast(&mut self, msg: &str);
     fn send_message(&mut self, id: i32, msg: &str);
     fn send_action_bar(&mut self, id: i32, msg: &str);
@@ -405,6 +427,12 @@ pub trait Host {
     fn show_real_blocks(&mut self, id: i32) {}
     fn set_seen_by(&mut self, id: i32, players: Option<Vec<String>>) -> Result<(), String> {
         Err("not supported".into())
+    }
+    fn set_saved(&mut self, id: i32, saved: bool) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn entity_by_uuid(&mut self, uuid: &str) -> Option<Entity> {
+        None
     }
     fn seen_by(&mut self, id: i32) -> Option<Vec<String>> {
         None
@@ -1271,7 +1299,7 @@ impl Plugins {
         let s = s.clone();
         let made = std::thread::Builder::new().name("flint-plugin-code".into()).spawn(move || {
             let ready = Ready::make(&s);
-            crate::release_free_memory();
+            crate::memory::release();
             let _ = tx.send(ready);
         });
         if let Err(e) = made {

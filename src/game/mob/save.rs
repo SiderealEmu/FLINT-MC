@@ -50,6 +50,20 @@ const REASON: &str = "flint:spawn_reason";
 /// vanilla's either; only a plugin's entities have it.
 const SEEN_BY: &str = "flint:seen_by";
 
+/// Whether an entity is not kept with its chunk (`Mob::unsaved`). It is told all the same: one that
+/// goes to another dimension is made anew there from this.
+const UNSAVED: &str = "flint:unsaved";
+
+pub fn save_unsaved(c: &mut Compound, unsaved: bool) {
+    if unsaved {
+        c.insert(UNSAVED, Tag::Byte(1));
+    }
+}
+
+pub fn read_unsaved(c: &Compound) -> bool {
+    c.int(UNSAVED).is_some_and(|v| v != 0)
+}
+
 pub fn save_seen_by(c: &mut Compound, by: Option<&[Uuid]>) {
     if let Some(by) = by {
         c.insert(SEEN_BY, Tag::List(11, by.iter().map(|&u| uuid_tag(u)).collect()));
@@ -77,6 +91,7 @@ pub fn save(m: &Mob) -> Compound {
         c.insert(own::KEY, Tag::String(own.into()));
     }
     save_seen_by(&mut c, m.seen_by.as_deref());
+    save_unsaved(&mut c, m.unsaved);
     // Entity
     c.insert("Pos", doubles(m.pos));
     c.insert("Motion", doubles(m.vel));
@@ -272,6 +287,7 @@ pub fn read(c: &Compound, id: i32) -> Option<Mob> {
     m.missing_own = saved.filter(|_| kind.is_none()).map(Into::into);
     m.came_as = c.str(REASON).and_then(SpawnReason::named);
     m.seen_by = read_seen_by(c);
+    m.unsaved = read_unsaved(c);
     m.old_pos = pos;
     if let Some(v) = read_doubles(c, "Motion") {
         m.vel = v.map(|x| if x.abs() > 10.0 { 0.0 } else { x });

@@ -33,15 +33,11 @@ fn in_tag(tag: &str, s: u16) -> bool {
 
 impl Sim {
     /// The `iceandsnow` part of `ServerLevel.tickChunk`: one try in 48 per random tick.
-    pub(super) fn tick_precipitation_chunk(&mut self, cp: ChunkPos, speed: i32) {
-        for _ in 0..speed {
-            if fastrand::i32(0..48) == 0 {
-                // Level.getBlockRandomPos (the y is unused: the heightmap decides).
-                self.eng.rand_value = self.eng.rand_value.wrapping_mul(3).wrapping_add(1013904223);
-                let v = self.eng.rand_value >> 2;
-                self.tick_precipitation(cp.x * 16 + (v & 15), cp.z * 16 + (v >> 8 & 15));
-            }
-        }
+    pub(super) fn tick_precipitation_chunk(&mut self, cp: ChunkPos) {
+        // Level.getBlockRandomPos (the y is unused: the heightmap decides).
+        self.eng.rand_value = self.eng.rand_value.wrapping_mul(3).wrapping_add(1013904223);
+        let v = self.eng.rand_value >> 2;
+        self.tick_precipitation(cp.x * 16 + (v & 15), cp.z * 16 + (v >> 8 & 15));
     }
 
     /// The biome at a block of a loaded chunk.

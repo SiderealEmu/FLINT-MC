@@ -82,3 +82,17 @@ fn joining_twice_and_moving_onto_itself_count() {
     let there = |s: &Sim, x: i32| crate::data::blocks::registry().block_of(s.world.get_block(x, -50, 1)).name;
     assert_eq!([1, 2, 3, 4].map(|x| there(&s, x)), ["air", "stone", "gold_block", "stone"]);
 }
+
+/// Somebody turned further than once around is back within it a tick later.
+#[test]
+fn a_turn_of_more_than_a_circle_is_taken_back() {
+    let mut s = sim("far-turn");
+    let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    s.run_tick();
+    for (turn, left) in [("400", 40.0), ("-400", -40.0), ("200", 200.0)] {
+        run(&mut s, &format!("rotate p{id} {turn} 10"));
+        assert_eq!(s.players[&id].snap.pos.yaw, turn.parse::<f32>().unwrap());
+        s.run_tick();
+        assert_eq!(s.players[&id].snap.pos.yaw, left);
+    }
+}
