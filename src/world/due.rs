@@ -271,7 +271,7 @@ impl LightView for Area<'_> {
     fn column_top(&self, x: i32, z: i32) -> i32 {
         self.slot(x, z).and_then(|i| self.chunk(i)).map_or(i32::MAX, |c| {
             // (`Chunk::set` keeps the heights; what stands elsewhere in the chunk costs nothing.)
-            let top = c.heightmaps[chunk::HM_WORLD_SURFACE][((z & 15) << 4 | x & 15) as usize] as i32 + 16;
+            let top = c.heightmaps.get(chunk::HM_WORLD_SURFACE, ((z & 15) << 4 | x & 15) as usize) as i32 + 16;
             #[cfg(test)]
             {
                 use crate::data::blocks::{flag, registry};

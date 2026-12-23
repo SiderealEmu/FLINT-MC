@@ -1,0 +1,127 @@
+//! Several servers that players go between without leaving the game.
+//!
+//! - `/server` shows a menu of them, and `/server <name>` goes to one at once.
+//! - `/server <name> <who>` sends others there, for operators or whom the owner gives `hub.send`.
+//!
+//! `plugins/hub/config.toml` says which servers there are, one a line: its name, the address where
+//! Java players find it and, if that is another, the one for Bedrock players. The servers they
+//! come to have to let them in: `accepts_transfers = true` in Flint's `flint.toml`.
+
+use flint_plugin::config_text;
+use flint_plugin::prelude::*;
+use std::collections::HashMap;
+
+const CONFIG: &str = "\
+# The servers of the network: name = \"address for Java, address for Bedrock\".
+# Without a port they are found at 25565 (Java) and 19132 (Bedrock). For example:
+# survival = \"survival.example.org\"
+# creative = \"play.example.org:25570, play.example.org:19140\"
+";
+
+/// The list of names the command completes.
+const SERVERS: &str = "servers";
+
+struct Place {
+    name: String,
+    java: (String, u16),
+    bedrock: (String, u16),
+}
+
+struct Hub {
+    places: Vec<Place>,
+    /// The menus that are open, by the numbers `show_form` gave them.
+    menus: HashMap<u32, i32>,
+}
+
+/// `play.example.org:25570` as its two halves.
+fn address(text: &str, port: u16) -> Option<(String, u16)> {
+    let (host, port) = match text.trim().rsplit_once(':') {
+        // (An address with several colons is one of IPv6, in brackets if a port follows.)
+        Some((host, p)) if !host.contains(':') || host.ends_with(']') => (host, p.parse().ok()?),
+        _ => (text.trim(), port),
+    };
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    (!host.is_empty()).then(|| (host.to_string(), port))
+}
+
+/// A line of the config.
+fn place(line: &str) -> Option<Place> {
+    let (name, value) = line.split_once('=')?;
+    let value = value.trim().trim_matches('"');
+    let (java, bedrock) = value.split_once(',').unwrap_or((value, value));
+    // (The one address is for both, but a port in it is Java's.)
+    let bedrock = if value.contains(',') { address(bedrock, 19132)? } else { (address(java, 0)?.0, 19132) };
+    Some(Place { name: name.trim().to_lowercase(), java: address(java, 25565)?, bedrock })
+}
+
+impl Place {
+    fn send(&self, p: &Player) -> bool {
+        let (host, port) = if p.edition == Edition::Java { &self.java } else { &self.bedrock };
+        p.transfer(host, *port)
+    }
+}
+
+impl Hub {
+    fn choose(&mut self, p: &Player) -> Result<(), String> {
+        let menu = self.places.iter().fold(Form::menu("Where to?", ""), |menu, place| menu.button(&place.name));
+        self.menus.insert(p.show_form(&menu)?, p.id);
+        Ok(())
+    }
+}
+
+impl Plugin for Hub {
+    fn enable() -> Result<Self, String> {
+        let config = config_text(CONFIG);
+        let lines = config.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#'));
+        let places = lines.map(|l| place(l).ok_or_else(|| format!("config.toml: {l:?} is no server"))).collect::<Result<Vec<_>, _>>()?;
+        permission::declare("hub.send", "Send others to another server", 2)?;
+        let server = Command::new("server").description("Go to another server");
+        server.form([]).form([part::name("name", SERVERS)]).form([part::name("name", SERVERS), part::players("who")]).register()?;
+        server::set_command_names(SERVERS, &places.iter().map(|p| p.name.clone()).collect::<Vec<_>>())?;
+        Ok(Hub { places, menus: HashMap::new() })
+    }
+
+    fn on_command(&mut self, sender: CommandSender, _command: String, _args: Vec<String>) -> Outcome {
+        let given = Command::given();
+        if self.places.is_empty() {
+            server::refuse("There are no other servers: plugins/hub/config.toml says how to add them");
+            return Outcome::Allow;
+        }
+        let Some(name) = given.text("name") else {
+            match sender.player().map(|p| self.choose(p)) {
+                Some(Ok(())) => {}
+                Some(Err(why)) => server::refuse(&why),
+                None => server::reply(&self.places.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(", ")),
+            }
+            return Outcome::Allow;
+        };
+        let Some(place) = self.places.iter().find(|p| p.name == name.to_lowercase()) else {
+            server::refuse(&format!("There is no server called {name}"));
+            return Outcome::Allow;
+        };
+        if !given.has("who") {
+            match sender.player() {
+                Some(p) => _ = place.send(p),
+                None => server::refuse("Say who is to go there"),
+            }
+        } else if sender.player().is_some_and(|p| !p.has_permission("hub.send")) {
+            server::refuse("You may only go there yourself");
+        } else {
+            let sent = given.players("who").iter().filter(|p| place.send(p)).count();
+            server::reply(&format!("{sent} on the way to {}", place.name));
+        }
+        Outcome::Allow
+    }
+
+    fn on_form_response(&mut self, player: Player, form: u32, response: FormResponse) -> Outcome {
+        if self.menus.remove(&form).is_some()
+            && let FormResponse::Button(n) = response
+            && let Some(place) = self.places.get(n as usize)
+        {
+            place.send(&player);
+        }
+        Outcome::Allow
+    }
+}
+
+flint_plugin::export!(Hub);

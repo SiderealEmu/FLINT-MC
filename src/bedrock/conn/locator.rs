@@ -12,6 +12,7 @@
 
 use super::*;
 use crate::game::command_out::{WaypointBatch, WaypointKind, WaypointMsg};
+use crate::plugin::{content, marks};
 use std::collections::BTreeMap;
 
 /// Textures and sizes of the four dots, nearest first.
@@ -45,6 +46,8 @@ pub(super) struct Dot {
     /// The place the client was told last.
     told: [f32; 3],
     dot: u8,
+    /// A picture of a plugin's own in place of the dot, as large at every distance.
+    picture: Option<Arc<str>>,
     client_moves: bool,
     colour: i32,
     visible: bool,
@@ -57,6 +60,13 @@ pub(super) struct Locator {
     pub dots: BTreeMap<Uuid, Dot>,
     /// Inputs since the distances were last looked at.
     beat: u8,
+}
+
+impl Dot {
+    /// The texture it is drawn with, and its size.
+    fn look(&self) -> (&str, f32) {
+        self.picture.as_deref().map_or(DOTS[self.dot as usize], |p| (p, 1.0))
+    }
 }
 
 /// `WaypointStyle.sprite`: which of the four dots a distance gets.
@@ -99,7 +109,7 @@ fn put_entry(b: &mut Vec<u8>, id: &Uuid, action: u8, flags: u32, dim: i32, d: &D
         b.vec3(d.at[0], d.at[1], d.at[2]);
         b.zz32(dim);
     }
-    let (texture, size) = DOTS[d.dot as usize];
+    let (texture, size) = d.look();
     b.bool(flags & TEXTURE != 0);
     if flags & TEXTURE != 0 {
         b.str(texture);
@@ -154,9 +164,12 @@ impl Conn {
             WaypointKind::Azimuth(a) => [(self.pos.x - a.sin() as f64 * 1000.0) as f32, self.pos.y as f32, (self.pos.z + a.cos() as f64 * 1000.0) as f32],
         };
         let colour = icon.color.map_or_else(|| colour_of(&m.uuid), |c| c | 255 << 24);
+        // (`/waypoint` may name a style that only Java players have.)
+        let own = icon.style != "minecraft:default" && content::get().is_some_and(|c| c.icon(&icon.style).is_some());
+        let picture = own.then(|| marks::bedrock_texture(&icon.style).into());
         let old = self.locator.dots.remove(&m.uuid);
         let actor = self.actor_of(&m.uuid);
-        let mut new = Dot { at, told: at, dot: dot_at(dist(at, self.pos)), client_moves: actor.is_some() && dist(at, self.pos) < SEEN, colour, visible: true, located: old.as_ref().is_some_and(|o| o.located) };
+        let mut new = Dot { at, told: at, dot: dot_at(dist(at, self.pos)), picture, client_moves: actor.is_some() && dist(at, self.pos) < SEEN, colour, visible: true, located: old.as_ref().is_some_and(|o| o.located) };
         let mut flags = 0;
         match &old {
             None => flags = POSITION | VISIBLE | TEXTURE | SIZE | COLOUR | CLIENT_MOVES,
@@ -220,7 +233,7 @@ impl Conn {
 
     /// Someone goes off the bar.
     pub(super) fn forget_waypoint(&mut self, uuid: &Uuid) {
-        let none = Dot { at: [0.0; 3], told: [0.0; 3], dot: 0, client_moves: false, colour: 0, visible: false, located: false };
+        let none = Dot { at: [0.0; 3], told: [0.0; 3], dot: 0, picture: None, client_moves: false, colour: 0, visible: false, located: false };
         self.send_waypoint(uuid, REMOVE, 0, &none, None);
         self.hide_location(uuid);
     }
@@ -238,7 +251,7 @@ impl Conn {
         let mut dots = std::mem::take(&mut self.locator.dots);
         for (id, d) in dots.iter_mut().filter(|(_, d)| d.visible) {
             let far = dist(d.at, self.pos);
-            let mut new = Dot { at: d.at, told: d.told, dot: dot_at(far), client_moves: far < SEEN && self.actor_of(id).is_some(), colour: d.colour, visible: true, located: d.located };
+            let mut new = Dot { at: d.at, told: d.told, dot: dot_at(far), picture: d.picture.clone(), client_moves: far < SEEN && self.actor_of(id).is_some(), colour: d.colour, visible: true, located: d.located };
             let mut flags = distance_flags(d, &new);
             if !new.client_moves && new.told != new.at {
                 flags |= POSITION;
@@ -253,12 +266,13 @@ impl Conn {
     }
 }
 
-/// What a change of distance changes about a dot.
+/// What a change of distance (or of its picture) changes about a dot.
 fn distance_flags(old: &Dot, new: &Dot) -> u32 {
     let mut f = 0;
-    if old.dot != new.dot {
+    let ((old_texture, old_size), (texture, size)) = (old.look(), new.look());
+    if old_texture != texture {
         f |= TEXTURE;
-        if DOTS[old.dot as usize].1 != DOTS[new.dot as usize].1 {
+        if old_size != size {
             f |= SIZE;
         }
     }
@@ -285,7 +299,7 @@ mod tests {
     fn a_new_entry_has_every_field() {
         let id = Uuid::parse_str("2acb47ec-3c04-4a77-90b4-d2ae22cf94bd").unwrap();
         let at = [0.5, -58.38, 0.5];
-        let d = Dot { at, told: at, dot: 3, client_moves: false, colour: -1184275, visible: true, located: true };
+        let d = Dot { at, told: at, dot: 3, picture: None, client_moves: false, colour: -1184275, visible: true, located: true };
         let mut b = Vec::new();
         b.uvar(1);
         put_entry(&mut b, &id, ADD, 63, 0, &d, Some(-4294967295));

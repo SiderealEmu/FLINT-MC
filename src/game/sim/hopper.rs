@@ -822,7 +822,7 @@ impl Sim {
                     *stack = rest;
                 }
                 let snap = e.changed(id);
-                self.broadcast(Event::EntityChanged(snap));
+                self.broadcast(Event::EntityChanged { now: snap, was: None });
             }
         }
         false

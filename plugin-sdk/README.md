@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.87.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.88.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [JavaScript and TypeScript](js/README.md), one for
 [Python](python/README.md), and example plugins.
 
@@ -524,7 +524,8 @@ own](#worlds-of-your-own)), and calls work in any of them.
 - **The screen:** `show_form` and `close_form`, `show_menu`, `set_menu_item` and
   `close_menu`, `open_trades` and `set_trades`, `set_boss_bar` and `remove_boss_bar`, `set_sidebar` and `clear_sidebar`,
   `set_tab_list`, `show_toast`, `show_book`: see "Menus and the screen" below.
-  `show_picture`, `new_map`, `draw_map`: see "Pictures and maps" below. `icon`
+  `show_picture`, `new_map`, `draw_map`: see "Pictures and maps" below. `set_mark` and
+  `remove_mark`: see "Marks on the locator bar" below. `icon`
   gives the text that shows a picture of the plugin's own: see "Icons in text".
 - **Items:** `give_item`, `take_item`, `inventory` and `set_slot` (hotbar 0-8, main 9-35,
   armor 36-39, offhand 40), `held_slot` and `set_held_slot` (which of the hotbar's nine is in the hand), `ender_chest` and `set_ender_slot`, `drop_item` (an item lying
@@ -1058,6 +1059,12 @@ p.set_name_tag(Some(&NameTag::new().prefix("[Admin] ").colour(TextColour::Red)))
   clients the player is on a team of their own: the rules of the team they really are on
   (`/team`) stay, but teammates no longer see them while they are invisible.
 - **Lines about players:** answer `on_announce` with other words or with silence.
+- **Other servers:** `p.transfer("play.example.org", 25565)` sends a player there: their game leaves
+  this server and joins that one by itself, on both editions. Java and Bedrock players most often
+  need another port or address (`p.edition`), and a Java server must let such players in
+  (`accepts_transfers = true` in Flint's `flint.toml`). Nothing goes along with them, so servers that
+  share anything do it themselves, with web requests or a database. The example
+  [`hub`](examples/hub/src/lib.rs) has a menu of servers.
 
 ### What only one player sees
 
@@ -3894,6 +3901,36 @@ server::give_item(p.id, &item)?;
   scripted clients, and seen in the Java game. On Bedrock what a scripted client is sent has
   been drawn again from the pack's files; it has not been seen in a real game yet.
 
+### Marks on the locator bar
+
+The locator bar stands above the hotbar and shows which way others are. A plugin can put marks of
+its own there, for one player at a time: where a quest leads, the place somebody died, a friend.
+
+```rust
+player.set_mark("home", &Mark::at(home))?;                              // the game's dot
+player.set_mark("quest", &Mark::at(cave).icon("quests:star"))?;         // a picture of yours
+player.set_mark("friend", &Mark::on(friend.id).color(0x55_ffff))?;      // goes along with them
+player.remove_mark("quest");
+```
+
+- The name is the plugin's own: the same name again moves the mark or changes its look, and only
+  what changed is sent. A player has at most 64 marks.
+- A mark on a block is there while the player is in the block's dimension. One on an entity or a
+  player goes along, and is not there while they are in another dimension or unloaded; take it away
+  when it is no longer wanted.
+- It shows the direction however far away the place is, with an arrow when it is above or below the
+  screen. The game's dot gets smaller with the distance; an icon does not.
+- An icon is one of `Content::icon`, of this plugin or another (see "Icons in text"). It is drawn
+  9 by 9 pixels of the game's interface, so a square picture of 9x9 or 18x18 is sharpest. `color`
+  tints it: draw it white where the colour should show. A Java player who turned the server's
+  pack down sees the game's dot instead (Bedrock does not tell the server), and so does everybody
+  while no plugin has that icon (one that came with `/plugins reload` waits for the next start).
+- Marks stay through deaths and journeys, and go when the plugin stops or the player leaves. The game
+  rule `locator_bar` is about players and mobs only.
+- The example [`scout`](examples/scout/src/lib.rs) leads players to what `/find` finds, and to one
+  another. Checked with scripted clients of both editions and the code of the Java client; not seen
+  in a real game yet.
+
 ### Many blocks at once
 
 A `BlockArea` is a box of blocks with what is in its chests. Read one from the world, change it,
@@ -4355,8 +4392,10 @@ The [`examples/`](examples) folder shows all of this.
   `/wild <seed>`, a world like the overworld with another seed.
 - [`hunt`](examples/hunt/src/lib.rs) hides gold that only the player who typed `/hunt` sees,
   under words that only they can read.
-- [`scout`](examples/scout/src/lib.rs) is for explorers: the way to the nearest village, a record
-  of what one has done, a camp to come back to, and a border that closes in on one player only.
+- [`hub`](examples/hub/src/lib.rs) takes players from one server of a network to another, from a menu
+  or with `/server <name>`.
+- [`scout`](examples/scout/src/lib.rs) is for explorers: the way to the nearest village, with a flag
+  on the locator bar, marks that go along with friends, a record of what one has done, a camp to come back to, and a border that closes in on one player only.
 - [`duel`](examples/duel/src/lib.rs) has a greatsword that lies larger in the hand than the game's
   swords do, three blows of its own that follow each other, and a bow to greet the other.
 - [`market`](examples/market/src/lib.rs) sells on the game's own trade screen for coins of its

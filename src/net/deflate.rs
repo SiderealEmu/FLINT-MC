@@ -12,6 +12,7 @@
 //! ([`Deflater::part`]): each was compressed by itself and ends on a whole byte, so it can
 //! stand anywhere in a stream.
 
+use super::pack::{self, Packer};
 use flate2::{Compress, Compression, Decompress, FlushCompress, FlushDecompress, Status};
 use std::cell::RefCell;
 
@@ -119,6 +120,7 @@ impl Deflater {
 // one per connection would dominate per-player memory, so each worker thread owns one
 // set and connections borrow it for the duration of a single (synchronous) call.
 thread_local! {
+    static PACKER: RefCell<Packer> = RefCell::default();
     static DEFLATER: RefCell<Vec<(u32, Deflater)>> = const { RefCell::new(Vec::new()) };
     static INFLATE_ZLIB: RefCell<Option<Decompress>> = const { RefCell::new(None) };
     static INFLATE_RAW: RefCell<Option<Decompress>> = const { RefCell::new(None) };
@@ -146,7 +148,7 @@ pub fn keep_buffer(mut b: Vec<u8>) {
 
 /// Levels kept per thread. Players are tuned to a handful of levels (the configured one, a
 /// faster one for local players, a stronger one for struggling connections), and chunks have
-/// their own (`encode::chunk_level`); keeping each avoids rebuilding a compressor whenever two
+/// their own (`SplicedTail`); keeping each avoids rebuilding a compressor whenever two
 /// uses on one thread differ.
 const KEPT_LEVELS: usize = 4;
 
@@ -212,28 +214,45 @@ pub struct SplicedTail {
 pub const FINAL_BLOCK: [u8; 2] = [0x03, 0x00];
 
 impl SplicedTail {
-    /// A tail that more can follow.
-    pub fn new(tail: &[u8], level: u32) -> Self {
-        Self::made(tail, level, Deflater::part)
+    /// A tail that more can follow. `well`: it will go to many, so make it small.
+    pub fn new(tail: &[u8], level: u32, well: bool) -> Self {
+        Self::made(tail, level, well, true)
     }
 
     /// A tail that nothing follows: shorter than [`SplicedTail::new`] with its [`FINAL_BLOCK`]
     /// by the bytes that mark a part's end, which count in a superflat chunk's 130.
-    pub fn last(tail: &[u8], level: u32) -> Self {
-        Self::made(tail, level, Deflater::raw)
+    pub fn last(tail: &[u8], level: u32, well: bool) -> Self {
+        Self::made(tail, level, well, false)
     }
 
-    fn made(tail: &[u8], level: u32, how: fn(&mut Deflater, &[u8], &mut Vec<u8>)) -> Self {
+    /// Compressed once for all who get it, so harder than `level`, the server's: a step up with
+    /// zlib, or, from the default 4 on, by [`Packer`]. That takes less than twice as long and
+    /// beats all of zlib's levels.
+    fn made(tail: &[u8], level: u32, well: bool, more: bool) -> Self {
         // Worst case deflate expansion is tiny; this capacity makes one call sufficient.
         let mut out = take_buffer();
         out.reserve(tail.len() + tail.len() / 8 + 128);
-        with_deflater(level, |d| how(d, tail, &mut out));
+        let packed = well && level >= 4 && tail.len() <= pack::LARGEST;
+        if packed {
+            let enough = if level < 6 { 24 } else { 64 };
+            PACKER.with_borrow_mut(|p| p.pack(tail, enough, more, &mut out));
+        }
+        // It learns from what it packs, and little land says little: there zlib may do better.
+        let made = out.len();
+        if !packed || made < SMALL {
+            let level = if level == 0 { 0 } else { (level + 1).min(9) };
+            with_deflater(level, |d| if more { d.part(tail, &mut out) } else { d.raw(tail, &mut out) });
+        }
+        let second = &out[made..];
         // Kept for as long as the chunk is loaded: no larger than it has to be.
-        let deflated = out.as_slice().to_vec();
+        let deflated = if made == 0 || !second.is_empty() && second.len() < made { second } else { &out[..made] }.to_vec();
         keep_buffer(out);
         Self { deflated, adler: adler32(tail), len: tail.len() }
     }
 }
+
+/// Bytes below which a tail is packed both ways.
+const SMALL: usize = 600;
 
 /// Write a non-final stored deflate block containing `head`.
 #[inline]
@@ -283,17 +302,20 @@ mod tests {
         assert_eq!(adler32_combine(adler32(a), adler32(&b), b.len()), adler32(&all));
     }
 
-    /// Tails made one after the other on a thread share a compressor and a buffer: each comes
-    /// out as from new ones.
+    /// Tails made one after the other on a thread share a compressor and a buffer: zlib's come
+    /// out as from new ones, and those of the packer, which learns, read back all the same.
     #[test]
     fn tails_do_not_know_of_each_other() {
         let tails: Vec<Vec<u8>> = [90_000u32, 10, 300_000, 5_000, 0].iter().map(|n| (0..*n).map(|i| (i * i / 97 % (n % 251 + 5)) as u8).collect()).collect();
-        for level in [1, 6] {
+        for level in [1, 4, 6] {
             for t in &tails {
-                let made = SplicedTail::new(t, level);
+                let made = SplicedTail::new(t, level, true);
                 let mut alone = Vec::new();
-                Deflater::new(level).part(t, &mut alone);
-                assert!(made.deflated == alone && made.len == t.len() && made.adler == adler32(t), "{} at {level}", t.len());
+                Deflater::new(level + 1).part(t, &mut alone);
+                assert!(made.deflated == alone || level > 1, "{} at {level}", t.len());
+                let mut read = Vec::new();
+                flate2::read::DeflateDecoder::new(&[&made.deflated[..], &FINAL_BLOCK].concat()[..]).read_to_end(&mut read).unwrap();
+                assert!(read == *t && made.len == t.len() && made.adler == adler32(t), "{} at {level}", t.len());
             }
         }
     }
@@ -301,7 +323,7 @@ mod tests {
     #[test]
     fn zlib_splice_roundtrip() {
         let tail: Vec<u8> = (0..20_000u32).map(|i| (i % 13) as u8).collect();
-        let t = SplicedTail::last(&tail, 6);
+        let t = SplicedTail::last(&tail, 6, true);
         let head = [1u8, 2, 3, 4, 5, 6, 7, 8, 9];
         let mut out = Vec::new();
         zlib_splice(&head, &t, &mut out);
@@ -340,7 +362,7 @@ mod tests {
     #[test]
     fn raw_splice_roundtrip() {
         let tail: Vec<u8> = (0..5000u32).map(|i| (i % 3) as u8).collect();
-        let t = SplicedTail::new(&tail, 1);
+        let t = SplicedTail::new(&tail, 1, true);
         let mut out = Vec::new();
         raw_splice(b"abc", &t, &mut out);
         raw_splice(b"de", &t, &mut out);

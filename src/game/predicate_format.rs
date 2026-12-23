@@ -80,7 +80,7 @@ fn part(name: &str) -> &'static C {
         "distance" => &DISTANCE,
         "movement" => const { &Rec(&[numbers("x"), numbers("y"), numbers("z"), numbers("speed"), numbers("horizontal_speed"), numbers("vertical_speed"), numbers("fall_distance")]) },
         "effects" => &EFFECTS,
-        "nbt" => &C::Own(items::nbt_like),
+        "nbt" => &items::NBT_LIKE,
         "flags" => &Rec(&[
             May("is_on_ground", Bool),
             May("is_on_fire", Bool),

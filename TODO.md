@@ -459,6 +459,8 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   and `/debug function` traces, 5,000 chains without a difference in order or result
 - [x] Commands of functions timed against vanilla (`tools/parity/command_speed.py`): most
   kinds are faster than there
+- [x] Loot tables compared with vanilla by random ones with chance in every part, 2,600 of them
+  (`tools/parity/loot_fuzz.py`): the same items from the same random sequences
 - [x] Loot tables, item modifiers and their conditions made ready once, not read at each roll
 - [x] Commands on Bedrock are completed while typing: what may follow, players, items, blocks,
   mobs, effects, sounds, recipes, teams, objectives, boss bars, functions
@@ -579,6 +581,8 @@ side ([guide](plugin-sdk/README.md)).
   completed and checked on both editions, and used like the game's own in functions, command blocks
   and behind `/execute` (API 0.87); `/plugins`, `/perm` and plugins' items and blocks in the game's
   commands are completed too
+- [x] Marks of a plugin's own on a player's locator bar, to places, mobs and players, with the plugin's
+  pictures; players sent to another server (API 0.88)
 - [x] Plugins that let shots fly on through somebody, or keep a target or a bell from minding them
 - [x] Player events: login, join, quit, chat, commands, movement, sneaking, damage, death,
   respawn, game mode and dimension changes

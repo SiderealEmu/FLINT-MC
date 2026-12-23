@@ -686,7 +686,7 @@ impl Sim {
         *pickup_delay = (*pickup_delay).max(from_delay);
         t.age = t.age.min(from_age);
         let snap = t.changed(to);
-        self.broadcast(Event::EntityChanged(snap));
+        self.broadcast(Event::EntityChanged { now: snap, was: None });
         let Some(f) = self.entities.get_mut(&from) else { return };
         if let Body::Item { stack, .. } = &mut f.body {
             stack.count -= delta;
@@ -695,7 +695,7 @@ impl Sim {
                 gone.push(from);
             } else {
                 let snap = f.changed(from);
-                self.broadcast(Event::EntityChanged(snap));
+                self.broadcast(Event::EntityChanged { now: snap, was: None });
             }
         }
     }
@@ -719,10 +719,7 @@ impl Sim {
                 e.age = e.age.min(o.age);
             }
         }
-        if let Some(e) = self.entities.get_mut(&id) {
-            let snap = e.changed(id);
-            self.broadcast(Event::EntityChanged(snap));
-        }
+        // (Clients are not told how many it is.)
     }
 
     /// `ExperienceOrb.tryMergeToExisting`: new experience joins an orb of the same value

@@ -1326,7 +1326,7 @@ impl Sim {
         match self.entities.get_mut(&item) {
             Some(e) if matches!(&e.body, Body::Item { stack, .. } if !stack.is_empty()) => {
                 let snap = e.changed(item);
-                self.broadcast(Event::EntityChanged(snap));
+                self.broadcast(Event::EntityChanged { now: snap, was: None });
             }
             _ => {
                 self.remove_light(item);

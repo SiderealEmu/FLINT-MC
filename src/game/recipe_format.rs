@@ -2,7 +2,8 @@
 //! (`Recipe.DIRECT_CODEC`), as tables for `codec::read`.
 
 use super::codec::{C, C::*, D, F, F::*, Read, also, elements, field_with, read};
-use super::component_format::{BOUNDS, ITEM, PATCH, SHAPES, TEMPLATE, TRIM_PATTERN, test};
+use super::component_format::{BOUNDS, ITEM, PATCH, SHAPES, TEMPLATE, TRIM_PATTERN, kept, test};
+use super::predicate;
 use crate::nbt::{Compound, Tag};
 
 /// Kinds of recipes of 26.4.1 (registry `minecraft:recipe_serializer`).
@@ -19,14 +20,23 @@ const INGREDIENT: C = Then(&SetOf("item", &ITEM), |t| match elements(&t) {
     _ => Read::ok(t),
 });
 /// `TransmuteResult`: an item, or what is changed of the one that goes in.
-const CHANGED: C = Either(&Rec(&[May("id", ITEM), Or("count", IntIn(1, 99), D::Int(1)), Or("components", PATCH, D::Empty)]), &ITEM);
+const CHANGED: C = Either(&Rec(&[May("id", ITEM), Or("count", IntIn(1, 99), D::Int(1)), Or("components", C::Own(|t| kept(read(&PATCH, t))), D::Empty)]), &ITEM);
 /// `PotionIngredient`.
 const POTION: C = Rec(&[Must("item", INGREDIENT), May("potion_contents", C::Own(|t| test("potion_contents", t)))]);
 
 const COMMON: F = Or("show_notification", Bool, D::Bool(true));
 const GROUP: F = Or("group", Str, D::Str(""));
 const CRAFTING: F = All(&[COMMON, Or("category", Enum(&["building", "redstone", "equipment", "misc"]), D::Str("misc")), GROUP]);
-const RESULT: F = Must("result", TEMPLATE);
+/// An item with its data, which goes on as JSON.
+const ITEM_MADE: C = Then(&TEMPLATE, |mut t| {
+    if let Tag::Compound(c) = &mut t {
+        if let Some(own) = c.get("components").map(predicate::typed) {
+            c.insert("components", own);
+        }
+    }
+    Read::ok(t)
+});
+const RESULT: F = Must("result", ITEM_MADE);
 const COOKING: &[F] = &[
     COMMON,
     Or("category", Enum(&["food", "blocks", "misc"]), D::Str("misc")),
@@ -71,7 +81,7 @@ pub(super) const RECIPE: C = By("type", &Named("recipe_serializer"), |kind| matc
     "stonecutting" => &[COMMON, Must("ingredient", INGREDIENT), RESULT],
     "smithing_transform" => &[COMMON, May("template", INGREDIENT), Must("base", INGREDIENT), May("addition", INGREDIENT), RESULT],
     "smithing_trim" => &[COMMON, Must("template", INGREDIENT), Must("base", INGREDIENT), Must("addition", INGREDIENT), Must("pattern", TRIM_PATTERN)],
-    "brewing" => &[Must("input", POTION), Must("reagent", POTION), Must("output", TEMPLATE)],
+    "brewing" => &[Must("input", POTION), Must("reagent", POTION), Must("output", ITEM_MADE)],
     // (`crafting_special_repairitem` has nothing to say.)
     _ => &[],
 });

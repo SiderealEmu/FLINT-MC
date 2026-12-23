@@ -51,7 +51,9 @@ what it sends.
   cube of one kind, twelve for one of two kinds. Equal cubes are kept once. Blocks, biomes and
   light take a third of the memory this way, and any single block is still read directly. A
   section that is built in goes back to vanilla's form, and is cut into cubes again a few
-  seconds after the last change.
+  seconds after the last change. New land is cut into cubes by the generator, once, before it
+  is handed over: whoever needs a copy of it copies the small form. Ten players flying over
+  new land: 266 MB at the peak before, 244 MB now.
 - **Chunks nobody looks at are packed.** Most chunks around a player are only there to be
   seen: nothing reads them once they have been sent. Every 5 seconds Flint writes each chunk
   that was not read since the last round down in one piece and compresses it with LZ4: 80 KB
@@ -81,6 +83,13 @@ what it sends.
   to repeat. Both games read wider numbers just as well, so Flint sends whole bytes there (and
   4 bits for 3): the packet is longer before compression and up to a fifth smaller after it. A chunk
   is also compressed one level harder than other packets, since that happens once for everybody.
+- **Chunks have a compressor of their own** (`src/net/pack.rs`). zlib takes the longest repeat it
+  finds at each place. Weighing all the ways to write a chunk against each other makes it 6%
+  shorter for Java and 4% for Bedrock, but the compressors that do so take ten times as long. Flint's
+  takes about twice as long as zlib: it prices every way by the code that suited the chunk before,
+  so it goes over the data once and not several times. Land that keeps changing is left to zlib:
+  where water still runs or leaves fall, a chunk is packed again after each change, often for one
+  or two players. The clients read both the same.
 - **Mob movement is encoded once.** All mob updates of a tick are one shared message. The first
   connection of each edition that needs it writes the packets, and every other one copies the
   ranges its player sees. Clients that are slowed down (far mobs, weak devices) take theirs
@@ -1228,6 +1237,10 @@ what it sends.
   misses a plugin's command waits and is read again once the plugins have added theirs. Functions and
   command blocks were written for the game's own commands, so there these go before a plugin's of the
   same name. `/plugins` and `/perm` have forms of the same kind, all but the list for level 4 only.
+  Marks a plugin puts on a player's locator bar (`game/sim/plugin_marks.rs`) are waypoints like
+  those of players, with ids of their own and always an exact block: the client works out the
+  direction. A mark's icon is a waypoint style in the Java pack and a texture named to the client on
+  Bedrock (`plugin/marks.rs`).
   A mob of a plugin's own is one of the game's mobs with the plugin's id beside it
   (`game/mob/own.rs`). One with a shape of its own (`plugin/shapes.rs` reads what Blockbench
   exports) is an entity type of its own to Bedrock clients, which the pack Flint builds draws
@@ -1360,7 +1373,7 @@ tick_threads = 0          # threads a tick may use then; 0 = one per CPU core (a
 online_mode = true        # verify Mojang / Xbox Live accounts and encrypt; false for LAN or a proxy
 cross_save = true         # players may link their Java and Bedrock accounts to have one save (/link)
 enforce_secure_profile = true   # Java players' chat must be signed with their account's key
-compression_level = 4     # 1-9; chunks are precompressed once (a level higher), so this mainly affects other packets
+compression_level = 4     # 1-9; chunks are precompressed once, harder than this, so it mainly affects other packets
 worker_threads = 0        # 0 = one per CPU core
 op_permission_level = 4   # level /op gives (1-4)
 white_list = false        # only whitelisted players may join

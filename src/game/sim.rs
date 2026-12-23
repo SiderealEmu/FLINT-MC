@@ -291,6 +291,9 @@ mod plugin_items;
 mod plugin_liquids;
 mod plugin_machines;
 mod plugin_mirages;
+mod plugin_marks;
+#[cfg(test)]
+mod plugin_mark_tests;
 mod structure_shades;
 #[cfg(test)]
 mod structure_shade_tests;
@@ -2950,6 +2953,7 @@ impl Sim {
         self.track_lights();
         // The level's locator bar connections (vanilla updates them as entities move).
         self.tick_waypoints();
+        self.tick_plugin_marks();
         self.refresh_tickers();
         if runs {
             self.plugins.cause = Some(crate::plugin::BlockCause::Piston);
@@ -5582,7 +5586,7 @@ impl Sim {
                             // (Nobody hears of a part being taken.)
                             if rest.count < stack.count {
                                 *stack = rest;
-                                events.push(Event::EntityChanged(e.changed(eid)));
+                                events.push(Event::EntityChanged { now: e.changed(eid), was: None });
                             }
                             continue;
                         }
