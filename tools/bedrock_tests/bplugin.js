@@ -618,6 +618,14 @@ async function gemRecipes(c, run, ids) {
   const cut = shapeless.find(r => outIs(r, ids.ruby, 2) && r.block === 'stonecutter' && r.input.length === 1 && r.input[0].name === 'minecraft:redstone_block')
   check('the plugin\'s recipes are in the crafting data with its items under their own ids', fromBlock && toBlock && wand && cut,
     short([fromBlock && fromBlock.network_id, toBlock && toBlock.network_id, wand && wand.input, cut && cut.block]))
+  // The game's recipes that ask for logs take the plugin's: three in a campfire in every mix with the
+  // game's, four in a smoker too, and one that becomes charcoal.
+  const itemId = n => ((((c.got.item_registry || [])[0] || {}).itemstates || []).find(i => i.name === n) || {}).runtime_id
+  const rubies = r => r.input.filter(i => i.name === 'gems:ruby_log').length
+  const mixes = n => shaped.filter(r => r.output[0].network_id === itemId(n)).map(rubies).sort()
+  const coal = shapeless.filter(r => r.output[0].network_id === itemId('minecraft:charcoal') && r.block === 'furnace').map(rubies).sort()
+  check('the game\'s recipes for logs take a plugin\'s log', short([mixes('minecraft:campfire'), mixes('minecraft:smoker'), coal])
+    === short([[0, 1, 1, 1, 2, 2, 2, 3], [0, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 4], [0, 1]]), short([mixes('minecraft:campfire'), mixes('minecraft:smoker'), coal]))
   if (!fromBlock) return
   let nextReq = -301
   const request = async actions => {

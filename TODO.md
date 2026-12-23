@@ -748,7 +748,8 @@ side ([guide](plugin-sdk/README.md)).
   things a block drops only now and then. Tested with scripted clients of both editions.
 - [x] Plugin plants two blocks high, and plants that bone meal turns into others or makes more
   of. Tested with scripted clients of both editions.
-- [ ] Recipes that ask for a tag take plugins' items in it
+- [x] Recipes that ask for a tag take plugins' items in it (a plugin's planks make sticks and
+  chests). Tested with scripted clients of both editions.
 - [ ] SDKs and tested examples for languages other than Rust
 
 ## Performance

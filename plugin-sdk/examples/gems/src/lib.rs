@@ -755,8 +755,9 @@ impl Plugin for Gems {
                     .turns(BlockTurn::Axis)
                     .material(BlockMaterial::Wood),
             )
-            .tag(TagKind::Block, "minecraft:logs", &["gems:ruby_log"])
-            .tag(TagKind::Item, "minecraft:logs", &["gems:ruby_log"])
+            // (`logs_that_burn` is in `logs`: the item makes campfires, smokers and charcoal too.)
+            .tag(TagKind::Block, "minecraft:logs_that_burn", &["gems:ruby_log"])
+            .tag(TagKind::Item, "minecraft:logs_that_burn", &["gems:ruby_log"])
             .block(
                 CustomBlock::leaves("ruby_leaves", "Ruby Leaves", include_bytes!("../assets/ruby_leaves.png"))
                     .may_drop("gems:ruby_sapling", 0.05)
