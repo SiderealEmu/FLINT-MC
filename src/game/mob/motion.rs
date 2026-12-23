@@ -62,8 +62,11 @@ pub fn expand_towards(b: &Aabb, d: [f64; 3]) -> Aabb {
     }
     r
 }
+/// `AABB.deflate`. (What is smaller than that is turned inside out, and a box looks the same
+/// from there: a bolt of lightning, which has no size, touches the block above and below.)
 pub fn deflate(b: &Aabb, e: f64) -> Aabb {
-    b.inflate(-e, -e, -e)
+    let b = b.inflate(-e, -e, -e);
+    Aabb { min: std::array::from_fn(|i| b.min[i].min(b.max[i])), max: std::array::from_fn(|i| b.min[i].max(b.max[i])) }
 }
 /// `Mth.equal` for doubles.
 #[inline]

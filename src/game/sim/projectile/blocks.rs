@@ -14,7 +14,7 @@ impl Sim {
     pub(super) fn projectile_fluids(&mut self, m: &mut Mob) {
         let world = self.world.clone();
         let region = Region::new(&world);
-        let first = pj::proj(m).is_some_and(|p| p.first_tick);
+        let first = pj::proj(m).map_or(m.age <= 1, |p| p.first_tick);
         let pushed = !(pj::class(m.ty) == Some(Class::Arrow) && pj::proj(m).is_some_and(|p| p.in_ground));
         let fast_lava = self.fast_lava();
         motion::fluid_contact(m, &region, fast_lava, pushed, &mut |m| {
@@ -56,7 +56,7 @@ impl Sim {
         let region = Region::new(&world);
         let mut moves = vec![way];
         way::complete(&mut moves, way.from, m.pos);
-        let (was_on_fire, was_freezing, fire_before) = (m.fire_ticks > 0, m.frozen_ticks > 0, m.fire_ticks);
+        let (was_on_fire, was_freezing, fire_before) = (m.on_fire(), m.frozen_ticks > 0, m.fire_ticks);
         let size = [m.width(), m.height()];
         let going = [0, 1, 2].map(|i| m.pos[i] - way.from[i]);
         let mut shot = Shot { sim: self, m, going, effects: Effects::default() };
@@ -83,7 +83,7 @@ impl Sim {
         if m.fire_ticks > 0 && self.shot_in_rain(m) {
             m.fire_ticks = 0;
         }
-        if ((was_on_fire && m.fire_ticks <= 0) || (was_freezing && m.frozen_ticks <= 0)) && m.extinguish_cooldown <= 0 {
+        if ((was_on_fire && !m.on_fire()) || (was_freezing && m.frozen_ticks <= 0)) && m.extinguish_cooldown <= 0 {
             m.extinguish_cooldown = 20;
             // (`Fireball` is quiet about it.)
             if !m.silent && !pj::is_fireball(m.ty) {
@@ -91,7 +91,7 @@ impl Sim {
                 self.shot_sound(m, "entity.generic.extinguish_fire", "extinguish.fire", 0.7, pitch);
             }
         }
-        if m.fire_ticks <= 0 && m.fire_ticks <= fire_before {
+        if !m.on_fire() && m.fire_ticks <= fire_before {
             m.fire_ticks = 0;
         }
     }
@@ -128,12 +128,12 @@ impl Sim {
                 }
             }
             Deed::MeltPowderSnow(p) => {
-                if m.fire_ticks > 0 && self.rules.bool("mob_griefing") {
+                if m.on_fire() && self.rules.bool("mob_griefing") {
                     self.destroy_block_world(p, false, 512);
                 }
             }
             Deed::LowerCauldron(p) => {
-                if m.fire_ticks > 0 {
+                if m.on_fire() {
                     self.doused_in_cauldron(p);
                 }
             }

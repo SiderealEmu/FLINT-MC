@@ -272,7 +272,6 @@ impl Sim {
         let steered = m.controller.filter(|_| !m.controlled_by_mob);
         let pos = m.pos;
         let kind = m.ty;
-        self.reseat_riders_of(id);
         self.hold(trip, pos);
         self.pearl_arrived(kind, pos);
         // `sendTeleportTransitionToPlayers`: whoever steers it has its place on their own
@@ -402,7 +401,6 @@ impl Sim {
             if !as_rider {
                 self.broadcast(Event::EntitiesMoved(vec![(id, trip.pos, vel)]));
             }
-            self.reseat_riders_of(id);
         }
         self.hold(trip, trip.pos);
         // `ItemEntity.teleport`: it joins the stacks lying where it arrives.
