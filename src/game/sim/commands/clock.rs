@@ -11,6 +11,12 @@ fn wrap_time(ticks: i64) -> i32 {
 impl Sim {
     pub(super) fn cmd_time(&mut self, a: &Args, src: &Source) -> CResult<i32> {
         let p = a.path();
+        // (No clock is needed for the world's age: the Nether has none.)
+        if p.get(1..3) == Some(&["query", "gametime"]) {
+            let g = self.game_time() as i64;
+            ok!(self, src, Text::tr("commands.time.query.gametime", vec![t(g)]), false);
+            return Ok(wrap_time(g));
+        }
         // `/time of <clock> ...` names a clock; otherwise the dimension's default clock.
         let (clock, rest) = if p.get(1) == Some(&"of") {
             let id = a.str("clock").unwrap_or("");
@@ -24,11 +30,6 @@ impl Sim {
         };
         let name = envattr::clocks()[clock].as_str();
         match (rest.first().copied(), rest.get(1).copied()) {
-            (Some("query"), Some("gametime")) => {
-                let g = self.game_time() as i64;
-                ok!(self, src, Text::tr("commands.time.query.gametime", vec![t(g)]), false);
-                Ok(wrap_time(g))
-            }
             (Some("query"), Some("time")) => {
                 let total = self.clock_ticks(clock);
                 ok!(self, src, Text::tr("commands.time.query.absolute", vec![t(name), t(total)]), false);

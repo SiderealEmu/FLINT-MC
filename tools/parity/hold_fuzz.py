@@ -201,7 +201,7 @@ class Side:
             x, y, z = place(k)
             r(f'forceload add {x - 16} {z - 16} {x + 16} {z + 16}')
             r(f'gamemode spectator W{k}')
-            r(f'execute in overworld run tp W{k} {x + 0.5} {y} {z - 3.5} 0 0')
+            r(f'execute in {os.environ.get("DIM", "overworld")} run tp W{k} {x + 0.5} {y} {z - 3.5} 0 0')
         self.pump(1.5)
 
     def write(self, name, lines):

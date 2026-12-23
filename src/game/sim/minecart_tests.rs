@@ -618,4 +618,15 @@ fn a_frozen_game_goes_on_for_who_rides() {
     }
     assert!(pos(&t, ridden)[0] > 4.0, "{:?}", pos(&t, ridden));
     assert_eq!(pos(&t, empty)[0], 2.5);
+    // TNT too, whose fuse burns on under its rider.
+    let tnt = t.summon_nbt("tnt", [8.5, GROUND + 1.0, 12.5], &nbt("{fuse:5}")).unwrap();
+    t.tick_frozen_entities();
+    assert!(t.entities.contains_key(&tnt));
+    t.stop_riding(p);
+    assert!(t.start_riding(p, tnt, true));
+    for _ in 0..6 {
+        t.tick += 1;
+        t.tick_frozen_entities();
+    }
+    assert!(!t.entities.contains_key(&tnt));
 }

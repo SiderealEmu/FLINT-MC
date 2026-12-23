@@ -1834,6 +1834,12 @@ identity, so a login naming a player who is already on the console is taken as a
 - **Digging.** [`tools/parity/dig_fuzz.py`](../tools/parity/dig_fuzz.py) digs any block with any
   tool, enchanted, tired or in haste, under water or off the ground, let go too early, given up or
   with a second block in between: when it breaks, how the cracks grow, what it costs.
+- **Beacons and conduits.** [`tools/parity/power_fuzz.py`](../tools/parity/power_fuzz.py) builds six
+  random beacons or conduits at once on both servers, breaks and mends them while the game is
+  frozen and stepped, and compares levels, effects, sounds and what clients are told. `CASES=3/2`
+  plays one of them again, `ONLY=conduit` only that kind.
+- **Maps.** [`tools/parity/map_fuzz.py`](../tools/parity/map_fuzz.py) gives two players the same map over
+  random land on both servers and compares every dot and marker each of them is shown.
 - **What clients ask for.** [`tools/parity/ask_sweep.py`](../tools/parity/ask_sweep.py) sends what
   the game sends from its own menus and debug keys, as an operator and as nobody: another game
   mode, difficulty or game rules, the data of every kind of mob and block entity, what a

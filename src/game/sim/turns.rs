@@ -116,7 +116,17 @@ impl Sim {
             #[cfg(test)]
             Who::Mobs | Who::Shots => (false, true),
         };
-        let lights = if lights { self.lights_to_tick() } else { Vec::new() };
+        let mut mounts = Vec::new();
+        if who == Who::Carrying {
+            mounts.extend(self.players.values().filter_map(|p| p.vehicle).map(|v| self.root_vehicle(v)));
+            mounts.sort_unstable();
+            mounts.dedup();
+        }
+        let lights = match who {
+            Who::Carrying => mounts.iter().copied().filter(|m| self.entities.contains_key(m)).collect(),
+            _ if lights => self.lights_to_tick(),
+            _ => Vec::new(),
+        };
         let newest = self.mobs.list.last_key_value().filter(|_| mobs).map_or(i32::MIN, |l| *l.0);
         if mobs {
             self.stop_dead_spins();
@@ -138,13 +148,9 @@ impl Sim {
         let (mut last, mut next) = (i32::MIN, 0);
         loop {
             if who == Who::Carrying {
-                let mut mounts: Vec<i32> = self.players.values().filter_map(|p| p.vehicle).map(|v| self.root_vehicle(v)).collect();
-                mounts.sort_unstable();
-                mounts.dedup();
+                // (Around players everything is awake.)
                 for id in mounts {
-                    if self.mobs.list.get(&id).is_some_and(|m| !m.removed && t.awake.at(&self.cmd.forced, &t.region, m.pos)) {
-                        self.turn_of(id, &mut t);
-                    }
+                    self.turn_of(id, &mut t);
                 }
                 break;
             }

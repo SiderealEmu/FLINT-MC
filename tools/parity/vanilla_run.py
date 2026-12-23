@@ -19,6 +19,9 @@ class Rcon:
         self.cmd(password, kind=3)
 
     def cmd(self, text, kind=2):
+        # (DIM=fuzz:nether plays the random tests in another dimension: see odd_dims.py.)
+        if kind == 2 and os.environ.get('DIM'):
+            text = f'execute in {os.environ["DIM"]} run {text}'
         self.id += 1
         body = text.encode() + b"\0\0"
         self.s.sendall(struct.pack("<iii", len(body) + 8, self.id, kind) + body)

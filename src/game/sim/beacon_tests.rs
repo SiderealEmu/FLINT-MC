@@ -2,7 +2,7 @@
 
 use super::environment_tests::join;
 use super::interact_tests::*;
-use super::redstone_tests::sim;
+use super::redstone_tests::{sim, TestSim};
 use super::update::P;
 use super::*;
 use crate::game::machine::{Beacon, Machine};
@@ -11,7 +11,7 @@ use crate::game::machine::{Beacon, Machine};
 const B: P = [8, -59, 8];
 
 /// A beacon on one whole layer of iron, giving `power`, and someone beside it.
-fn build(name: &str, power: &str) -> (Sim, i32, Rx) {
+fn build(name: &str, power: &str) -> (TestSim, i32, Rx) {
     let mut s = sim(name);
     let (id, rx) = join(&mut s, [B[0] as f64 + 3.5, -60.0, B[2] as f64 + 0.5]);
     for x in -1..=1 {
@@ -20,6 +20,7 @@ fn build(name: &str, power: &str) -> (Sim, i32, Rx) {
         }
     }
     s.console_command(&format!("setblock {} {} {} beacon{{primary_effect:\"{power}\"}}", B[0], B[1], B[2]), false);
+    s.load_container(B);
     (s, id, rx)
 }
 

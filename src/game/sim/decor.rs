@@ -523,7 +523,7 @@ impl Sim {
         held.sort_unstable_by_key(|h| h.0);
         let mut pids: Vec<i32> = self.players.keys().copied().collect();
         pids.sort_unstable();
-        let tick = self.tick;
+        let tick = self.world.game_time();
         for (frame, mid, pos, rotation, statics) in held {
             for &pid in &pids {
                 let Some(p) = self.players.get(&pid) else { continue };
