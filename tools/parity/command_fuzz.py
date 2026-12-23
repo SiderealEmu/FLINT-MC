@@ -592,7 +592,7 @@ def fields(answer):
             yield way, sorted(v) if way.startswith("recipeBook") and isinstance(v, list) else v
 
     left = CHANCE | SAID if answer.startswith(("Ann ", "Bob ")) else CHANCE
-    return {k: v for k, v in walk(snbt(answer[answer.index("{"):]), "") if k not in left}
+    return {k: v for k, v in walk(snbt(answer[answer.index("{"):]), "") if k not in left and not k.endswith(".duration")}
 
 
 def whole(answer):
