@@ -100,6 +100,8 @@ commands and smaller features are still being finished. The
    - **Bedrock:** add a server with `your-server-address` and port 19132. On your own
      network, Flint also shows up under LAN games. To let players join from the internet,
      forward port 19132 for both UDP and TCP (Bedrock 1.26.60 and newer use both).
+   - **Consoles** can't add a server by address, but there are
+     [ways to join from anywhere](docs/consoles.md).
 
 You can type any vanilla command in the server console, like `op <name>`, `list` or `stop`.
 To change settings, edit `flint.toml`. The [technical details](docs/technical.md#configuration-flinttoml)
@@ -139,6 +141,7 @@ players stay connected) were on this list and are done.
 - [Skins across editions](docs/skins.md): how Java and Bedrock players see each other's
   skins, and the one setting Bedrock skins need.
 - [Cross-save](docs/cross-save.md): one save for a player's Java and Bedrock accounts.
+- [Joining from a console](docs/consoles.md): Xbox, PlayStation and Switch, from any network.
 - [To-do list](TODO.md): what's left before vanilla parity, and what comes after.
 - [Official plugins](https://github.com/SiderealEmu/FLINT-MC-PLUGINS): ready-made plugins for Flint, such as
   a port of the Create mod, maps, waystones, skills, server management and new world

@@ -10,6 +10,7 @@
   "boss-bar": { "progress": 1, "color": "purple", "style": "solid" },
   "button-form": { "body": "" },
   "chunk-pos": { "dimension": "overworld" },
+  "command-part": { "takes": "word" },
   "command-spec": { "description": "", "usage": "", "op-level": 0 },
   "confirm-form": { "body": "", "yes": "Yes", "no": "No" },
   "cooking-input": { "stations": ["furnace"], "cook-ticks": 200, "experience": 0.1 },

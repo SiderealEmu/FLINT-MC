@@ -33,6 +33,9 @@ export default plugin({
   content: { items: [{ name: 'ruby', displayName: 'Ruby', texture: new Uint8Array() }], tags: [{ kind: 'item', tag: 'minecraft:planks', members: [] }] },
   commands: {
     one: ({ player, reply }) => { if (player) reply(player.name) },
+    three: { forms: [['give', { to: 'players' }, { count: { whole: [1, 64] } }], [{ name: 'on', takes: 'yes-no' }]], run: ({ given }) => server.refuse(String(given.count)) },
+    // @ts-expect-error nothing takes that
+    four: { forms: [[{ to: 'everybody' }]], run: () => {} },
     // @ts-expect-error a command has to do something
     two: {},
   },

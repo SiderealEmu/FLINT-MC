@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.86.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.87.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [JavaScript and TypeScript](js/README.md), one for
 [Python](python/README.md), and example plugins.
 
@@ -41,6 +41,9 @@ log, by `/plugins`, and in one line when you join.
 | `/plugins update <plugin>`, `/plugins update all` | gets the newer version and puts it to use |
 | `/plugins back <plugin>` | puts the version back that was there before; once more, and the newer one is back |
 | `/plugins get <address> [<plugin>]` | installs a plugin from the network |
+
+Both editions complete these, and `/perm` below, word by word: the plugins you have, groups and
+permissions included. `/give`, `/setblock` and the like complete plugins' items and blocks.
 
 `flint --check-plugins`, with the server's program and in its folder, says whether that Flint
 runs the plugins that are there, without starting the server: ask a new version before you
@@ -611,7 +614,8 @@ own](#worlds-of-your-own)), and calls work in any of them.
 - **Server:** `get_server_info` (versions, seed, view distance, player limit) and
   `plugins` (what else is loaded).
 - **Commands:** `register_command` (or the `Command` builder) adds a command to both
-  editions' command lists. `op_level(n)` hides it from players below that operator level;
+  editions' command lists; with [forms](#commands-with-parts) the game reads, completes and
+  checks its parts. `op_level(n)` hides it from players below that operator level;
   `permission("myplugin.node")` lets the server's owner decide who may use it instead
   (see "Permissions" below). `run_command` runs any command as the console and returns
   its output. `run_command_as` runs one as a player. (`/plugins` and plugins' commands run
@@ -641,6 +645,70 @@ own](#worlds-of-your-own)), and calls work in any of them.
   [asking another plugin](#asking-another-plugin).
 - **Logging:** `info!`, `warn!`, `error!` write to the server log, labelled with the
   plugin's id.
+
+### Commands with parts
+
+A command that says how it is written is shown, completed and checked by the game, on both
+editions, before the plugin hears of it:
+
+```rust
+Command::new("warp")
+    .description("Go to a place by its name")
+    .form([part::name("name", "places")])
+    .form([part::name("name", "places"), part::players("who")])
+    .register()?;
+
+fn on_command(&mut self, sender: CommandSender, _command: String, _args: Vec<String>) -> Outcome {
+    let given = Command::given();
+    let Some(place) = self.place(given.text("name").unwrap_or_default()) else {
+        server::refuse("There is no such warp");
+        return Outcome::Allow;
+    };
+    for p in given.players("who") { p.teleport(place); }
+    Outcome::Allow
+}
+```
+
+Each `form` is one way to write it, made of parts that each have a name of their own, words included.
+`form([])` is the command alone. A line that fits no form is refused with the game's own words ("Expected
+whole number") and never reaches the plugin.
+
+| Part | Typed | `given.` |
+| --- | --- | --- |
+| `word("give")` | this very word | `has("give")` |
+| `choice("colour", &["red", "blue"])` | one of these words | `text` |
+| `yes_no("on")` | `true`, `false` | `yes_no` |
+| `whole("count", 1..=64)`, `number("chance", 0.0..=1.0)` | a number between the two | `whole`, `number` |
+| `time("for")` | `90s`, `2d`, `40` (ticks) | `whole`, in ticks |
+| `player("to")`, `players("who")` | a name, `@p`, `@a[level=5..]` | `player`, `players` |
+| `entity("what")`, `entities("which")` | the same, and `@e[type=cow]` | `entity`, `entities` |
+| `position("where")`, `block_position("at")` | `10 64 -3.5`, `~ ~1 ~`, `^ ^ ^5` | `position`, `block_position` |
+| `item("item")`, `block("block")` | `diamond`, `gems:ruby`, `oak_stairs[facing=east]` | `item`, `block` |
+| `dimension("world")` | `the_nether`, `arenas:plots` | `dimension` |
+| `name("warp", "places")` | a word or `"several words"`, completed from a list of yours | `text` |
+| `text("title")`, `rest("reason")` | a word or `"several words"`; everything to the end of the line | `text` |
+
+- **Players who are not here** are no answer to `player`: the game says so by itself. A plugin that
+  wants the names of people who are away takes `text` or `name`. Selectors such as `@a` are for
+  operators of level 2 and up, as in the game's own commands.
+- **Lists of names:** `server::set_command_names("places", &names)` says what `name("...", "places")` is
+  completed with. Set it again whenever it changes: Bedrock players' lists follow within two seconds.
+  It is only an offer: the plugin says whether there is such a name.
+- **`text` and `rest`** are completed by the plugin itself, in `on_complete` (Java only).
+- **Refusing:** `server::refuse("why")` tells the player so in red, and the command counts as failed for
+  command blocks, functions and `/execute store success`. `server::reply` is the answer of one that
+  worked.
+- **The place:** `server::command_place()` is where the command is used: at the player's feet, on a
+  command block, or where `/execute at` puts it. `~ ~ ~` means the same place.
+- Bedrock lists what fits its own command screen: a name, a number, a choice, a player. For the
+  rest (items with components, times) it shows a field for text, and Flint reads the line as ever.
+
+Plugins' commands, with forms or without, work wherever commands do: `/execute as @a run warp home`,
+command blocks, functions of data packs, `/schedule`. There the sender is the player the command is
+run as, or else the console. The answer goes to whoever typed the command; a command block keeps it
+as its last output, and in a function nobody reads it. When a plugin's command has the name of one of the game's, players and the console get the
+plugin's; data packs and command blocks, which were written for the game's, keep that one, and reach
+the plugin's as `<plugin>:<command>`. The example `warps` has a command with every kind of part.
 
 ### Asking another plugin
 
@@ -723,7 +791,7 @@ them in `permissions.json` in the server's folder:
 /perm group builders add gems.*           a group: every gems permission
 /perm player Steve group add builders     put a player in a group
 /perm group builders parent add helpers   a group has what another group has
-/perm check Steve gems.give               see whether a player has it, and why not
+/perm check Steve gems.give               see whether a player has it
 /perm player Steve | group builders | groups | nodes | reload
 ```
 

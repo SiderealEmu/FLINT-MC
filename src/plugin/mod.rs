@@ -56,6 +56,7 @@ pub mod shields;
 pub mod skins;
 pub mod sounds;
 pub mod starter;
+pub mod typed;
 pub mod stash;
 pub mod times;
 pub mod traits;
@@ -68,7 +69,8 @@ pub use runtime::{API_VERSION, Ready, Runtime, Standing};
 #[cfg(test)]
 pub(crate) use runtime::tests as runtime_tests;
 
-use crate::command::tree::{Extra, Tree};
+use crate::command::live::OwnLists;
+use crate::command::tree::{Extra, Part, Tree};
 use crate::game::plugin_packs;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -536,8 +538,12 @@ pub trait Host {
     fn send_message(&mut self, id: i32, msg: &str);
     fn send_action_bar(&mut self, id: i32, msg: &str);
     fn send_title(&mut self, id: i32, title: &str, subtitle: &str, times: [u32; 3]);
-    /// A line of output for the console command being run.
-    fn console_reply(&mut self, msg: &str);
+    /// Answer whoever ran the plugin command being done (`to` is on whose behalf).
+    fn reply(&mut self, to: &CommandSender, msg: &str);
+    /// The command being done cannot be done, and why.
+    fn refuse(&mut self, why: &str) {}
+    /// The names there are for a part of commands (already in order, each once).
+    fn set_command_names(&mut self, list: String, names: Vec<String>) {}
     fn kick(&mut self, id: i32, reason: &str);
     fn teleport(&mut self, id: i32, to: Location);
     fn set_game_mode(&mut self, id: i32, mode: GameMode);
@@ -1373,6 +1379,28 @@ pub struct CommandInfo {
     /// Players' command lists have it. (`/<plugin>:<name>` always works, and is listed when
     /// the short name went to another plugin.)
     pub shown: bool,
+    /// The ways to write it; none: its plugin takes any words.
+    pub forms: Arc<[Vec<Part>]>,
+}
+
+/// A plugin's command as it is used.
+#[derive(Clone, Debug)]
+pub struct Used {
+    /// The player it is run by or as, or the console (which stands for command blocks too).
+    pub sender: CommandSender,
+    /// Where it is run from.
+    pub place: Location,
+    /// What its parts were given.
+    pub values: Vec<CommandGiven>,
+}
+
+/// A command without parts, used where its user stands.
+impl From<CommandSender> for Used {
+    fn from(sender: CommandSender) -> Used {
+        let nowhere = Location { dimension: Dimension::Overworld, x: 0.0, y: 0.0, z: 0.0, yaw: 0.0, pitch: 0.0 };
+        let place = if let CommandSender::Player(p) = &sender { p.location } else { nowhere };
+        Used { sender, place, values: Vec::new() }
+    }
 }
 
 impl CommandInfo {
@@ -1436,8 +1464,14 @@ pub struct Plugins {
     commands: HashMap<String, Arc<CommandInfo>>,
     /// Vanilla's command tree with the plugin commands added (None: no plugin commands).
     tree: Option<Arc<Tree>>,
+    /// The same for what no person types: functions and command blocks. There the game's own
+    /// command goes before a plugin's of the same name.
+    quiet_tree: Option<Arc<Tree>>,
     /// Set when the commands changed: players get their command lists again.
     pub commands_changed: bool,
+    /// The names plugins keep for parts of their commands (`set-command-names`), as they are
+    /// typed.
+    pub names: Arc<OwnLists>,
     pub timers: bool,
     /// Plugins being made ready to take the place of these, and who asked for it.
     pub reloading: Option<Reloading>,
@@ -1685,8 +1719,24 @@ impl Plugins {
     pub fn replace(&mut self, rt: Option<Box<Runtime>>) {
         self.rt = rt;
         self.busy = false;
+        self.names = Default::default();
         self.set_commands(Vec::new());
         self.refresh();
+    }
+
+    /// Bring the lists that `/plugins` and `/perm` complete from up to date.
+    pub fn list_names(&mut self) {
+        if !self.enabled || self.busy {
+            return;
+        }
+        let ids = self.runtime().map(|r| r.ids()).unwrap_or_default();
+        let groups = self.perms.groups.keys().cloned().chain([perms::DEFAULT_GROUP.to_string()]).collect();
+        let nodes = self.perms.declared.keys().cloned().collect();
+        for (list, now) in [(typed::PLUGINS, ids), (typed::GROUPS, groups), (typed::PERMISSIONS, nodes)] {
+            if self.names.get(list).is_none_or(|had| !had.iter().eq(&now)) {
+                Arc::make_mut(&mut self.names).insert(list.into(), Arc::new(now.into_iter().collect()));
+            }
+        }
     }
 
     /// Look at the runtime again: wanted events, timers, commands.
@@ -1713,13 +1763,19 @@ impl Plugins {
         self.hidden_trees.clear();
         let mut extra = vec![plugins_command(), perm_command()];
         for c in list {
-            if c.shown {
-                extra.push(Extra { name: c.name.clone(), level: self.shown_level(&c), description: c.description.clone() });
-            }
+            extra.push(extra_of(&c, self.shown_level(&c)));
             self.commands.insert(c.name.clone(), Arc::new(c));
         }
-        self.tree = Some(Arc::new(crate::command::tree::tree().with_extra(&extra)));
+        let vanilla = crate::command::tree::tree();
+        self.tree = Some(Arc::new(vanilla.with_extra(&extra)));
+        extra.retain(|e| self.commands.contains_key(&e.name) && vanilla.command(&e.name).is_none());
+        self.quiet_tree = (!extra.is_empty()).then(|| Arc::new(vanilla.with_extra(&extra)));
         self.commands_changed = true;
+    }
+
+    /// The tree functions' and command blocks' commands are read with (None: vanilla's).
+    pub fn quiet_tree(&self) -> Option<Arc<Tree>> {
+        self.quiet_tree.clone()
     }
 
     /// The plugin command with this name or alias.
@@ -1815,14 +1871,18 @@ impl Plugins {
         }
         // The same commands again, each at the level this player has or lacks.
         let mut extra = vec![plugins_command(), perm_command()];
-        let mut names: Vec<&String> = self.commands.iter().filter(|(_, c)| c.shown).map(|(n, _)| n).collect();
+        let mut names: Vec<&String> = self.commands.keys().collect();
         names.sort();
         for name in names {
             let c = &self.commands[name];
             // Above every level (5) for a command this player may not use, 0 for one they may.
             let usual = self.shown_level(c);
-            let shown_at = if changed.iter().any(|x| &x[1..] == name) { if level >= usual { 5 } else { 0 } } else { usual };
-            extra.push(Extra { name: c.name.clone(), level: shown_at, description: c.description.clone() });
+            let shown_at = match (self.may_use(c, uuid, level), level >= usual) {
+                (false, true) => 5,
+                (true, false) => 0,
+                _ => usual,
+            };
+            extra.push(extra_of(c, shown_at));
         }
         let vanilla_tree = crate::command::tree::tree().with_levels(&Self::change_levels(&vanilla));
         let t = Arc::new(vanilla_tree.with_extra(&extra));
@@ -1927,11 +1987,17 @@ impl Ev {
 
 /// The built-in `/plugins` command (list for everyone; reload for level 4).
 fn plugins_command() -> Extra {
-    Extra { name: "plugins".into(), level: 0, description: "The server's plugins: list, check, reload, get, update, switch on and off".into() }
+    let description = "The server's plugins: list, check, reload, get, update, switch on and off".into();
+    Extra { name: "plugins".into(), level: 0, description, shown: true, forms: typed::plugins_forms() }
 }
 
 fn perm_command() -> Extra {
-    Extra { name: "perm".into(), level: 4, description: "See and change who has which permission".into() }
+    Extra { name: "perm".into(), level: 4, description: "See and change who has which permission".into(), shown: true, forms: typed::perm_forms() }
+}
+
+/// A plugin's command for a command tree, for players from this level on.
+fn extra_of(c: &CommandInfo, level: u8) -> Extra {
+    Extra { name: c.name.clone(), level, description: c.description.clone(), shown: c.shown, forms: c.forms.clone() }
 }
 
 /// The simulation, lent to a plugin for the length of one call.
@@ -2000,7 +2066,7 @@ impl Host for NoServer {
     fn send_message(&mut self, _id: i32, _msg: &str) {}
     fn send_action_bar(&mut self, _id: i32, _msg: &str) {}
     fn send_title(&mut self, _id: i32, _title: &str, _subtitle: &str, _times: [u32; 3]) {}
-    fn console_reply(&mut self, _msg: &str) {}
+    fn reply(&mut self, _to: &CommandSender, _msg: &str) {}
     fn kick(&mut self, _id: i32, _reason: &str) {}
     fn teleport(&mut self, _id: i32, _to: Location) {}
     fn set_game_mode(&mut self, _id: i32, _mode: GameMode) {}

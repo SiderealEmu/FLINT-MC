@@ -18,9 +18,23 @@ export interface CommandCall {
   /** The name it was called by. */
   command: string
 }
-export interface Command extends Omit<CommandSpecLike, 'name'> {
-  /** Runs it. Returning `false` shows how it is used. */
-  run(call: CommandCall & { reply(message: string): void }): boolean | void | Promise<void>
+/**
+ * A part of a command: a word of it (`'give'`), or a name with what is to be typed there:
+ * `{ to: 'players' }`, `{ count: { whole: [1, 64] } }`, `{ warp: { name: 'places' } }`.
+ */
+export type Part = string | { name: string; takes: CommandTakesLike } | { [name: string]: CommandTakesLike }
+export interface Command extends Omit<CommandSpecLike, 'name' | 'forms'> {
+  /**
+   * The ways to write it. Both editions show and complete them, only what fits one of them gets to
+   * `run`, and `given` has what was typed. Without them it takes any words, in `args`.
+   */
+  forms?: Part[][]
+  /**
+   * Runs it. Returning `false` shows how it is used; `server.refuse` says why it cannot be done.
+   * `given`: what each part of a command with `forms` was given, by its name: a number, a player,
+   * a list of players, a place, an item... A part that was not typed is not there.
+   */
+  run(call: CommandCall & { given: Record<string, any>; reply(message: string): void }): boolean | void | Promise<void>
   /** Words that could stand where the last of `args` is; the SDK leaves out those that do not fit. */
   complete?(call: CommandCall): string[] | void
 }
