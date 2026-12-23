@@ -1879,6 +1879,9 @@ identity, so a login naming a player who is already on the console is taken as a
 - **Spawners and vaults.** [`tools/parity/spawner_fuzz.py`](../tools/parity/spawner_fuzz.py) does the
   same with mob spawners, trial spawners and vaults: random settings, players who come, go, drink
   Bad Omen and turn keys. `ONLY=spawner`, `trial` or `vault` plays only that kind.
+- **Sculk.** [`tools/parity/sculk_fuzz.py`](../tools/parity/sculk_fuzz.py) puts sensors, shriekers and
+  catalysts among wool, wires, doors and amethyst, and has players, mobs, shots and blocks make noise
+  around them: which vibration each picks, when it arrives, what it switches and grows.
 - **Maps.** [`tools/parity/map_fuzz.py`](../tools/parity/map_fuzz.py) gives two players the same map over
   random land on both servers and compares every dot and marker each of them is shown.
 - **The Nether and the End.** [`tools/parity/odd_dims.py`](../tools/parity/odd_dims.py) gives a world two

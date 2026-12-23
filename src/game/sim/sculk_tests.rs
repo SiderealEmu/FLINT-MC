@@ -5,6 +5,7 @@ use super::gameevent::{GameCtx, traverse_blocks};
 use super::redstone_tests::{TestSim, sim};
 use super::update::*;
 use super::*;
+use crate::game::command_out::CmdEvent;
 use crate::game::gameevent::GameEvent;
 use crate::nbt::Tag;
 
@@ -366,8 +367,20 @@ fn catalyst_turns_a_death_into_sculk() {
     let p = [0, -60, 0];
     let (mut s, id) = with_block("catalyst", p, "sculk_catalyst");
     let pig = s.summon("pig", [3.5, -60.0, 0.5]).unwrap();
+    let (_, mut seen) = join(&mut s, [8.5, -60.0, 0.5]);
     s.hurt_mob(pig, 100.0, DamageKind::PlayerAttack, Some(id));
     assert_eq!(s.prop(p, "bloom"), "true");
+    let soul = crate::game::particle::by_name("minecraft:sculk_soul").unwrap();
+    let mut souls = 0;
+    while let Ok(e) = seen.try_recv() {
+        if let Event::Cmd(c) = &*e
+            && let CmdEvent::Particle { particle, count, .. } = &**c
+            && particle.ty == soul
+        {
+            souls += count;
+        }
+    }
+    assert_eq!(souls, 2, "two souls rise from it");
     assert!(s.entities.values().all(|e| !matches!(e.body, Body::Xp { .. })), "the catalyst took the experience");
     let l = &s.eng.listeners.blocks[&p];
     assert_eq!(l.cursors.len(), 1);
@@ -444,6 +457,7 @@ fn big_charges_spread_sculk_and_grow_sensors() {
     let saved = be.list("cursors").unwrap();
     let c = saved.last().unwrap().as_compound().unwrap();
     assert_eq!(c.int("charge"), Some(5));
+    assert!(c.get("decay_delay").is_none() && c.get("update_delay").is_none(), "vanilla leaves out what is as ever");
     assert!(matches!(c.get("pos"), Some(Tag::IntArray(a)) if a == &vec![6, -60, 0]));
     assert_eq!(super::sculk::load_cursors(Some(&be)), s.eng.listeners.blocks[&p].cursors);
 }

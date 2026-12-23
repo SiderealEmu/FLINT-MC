@@ -730,10 +730,16 @@ impl Player {
         [self.snap.pos.x, self.snap.pos.y + self.eye_height(), self.snap.pos.z]
     }
 
-    /// `entityInteractionRange`: how far it reaches to mobs. (Vanilla gives creative players
-    /// +2 on the attribute, and +0.5 for blocks.)
+    /// The stack in `slot` is moved elsewhere or replaced as a whole. If it is in use, the end of
+    /// that is heard, as of nothing that is used up.
+    pub fn put_away(&mut self, slot: usize) {
+        self.emit.put_away |= self.emit.using.is_some_and(|u| u.slot == slot);
+    }
+
+    /// `entityInteractionRange`: how far it reaches to mobs. (Creative players have +2 on the
+    /// attribute, and +0.5 for blocks: `attribute::snapshot`.)
     pub fn entity_reach(&self) -> f64 {
-        (self.attr(super::mob::types_gen::attr::ENTITY_INTERACTION_RANGE) + if self.gamemode == 1 { 2.0 } else { 0.0 }).min(64.0)
+        self.attr(super::mob::types_gen::attr::ENTITY_INTERACTION_RANGE)
     }
 
     /// `blockInteractionRange`. A Bedrock client reaches further than a Java one by itself (5
@@ -747,10 +753,9 @@ impl Player {
         }
     }
 
-    /// `blockInteractionRange` for an item that looks for a block itself (buckets, boats). What
-    /// creative players get on top counts towards the attribute's limit.
+    /// `blockInteractionRange` for an item that looks for a block itself (buckets, boats).
     pub fn use_reach(&self) -> f64 {
-        (self.attr(super::mob::types_gen::attr::BLOCK_INTERACTION_RANGE) + if self.gamemode == 1 { 0.5 } else { 0.0 }).min(64.0)
+        self.attr(super::mob::types_gen::attr::BLOCK_INTERACTION_RANGE)
     }
 
     /// `isWithinEntityInteractionRange(box, buffer)`: from the eyes to the nearest point of the

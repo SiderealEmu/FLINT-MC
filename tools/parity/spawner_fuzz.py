@@ -24,7 +24,7 @@ from power_fuzz import LANES, TOP
 
 base.PLAYERS = 2 * LANES
 base.STEPS = [1, 19, 20, 5, 35, 20, 40, 60, 100, 21, 160, 39]
-base.HEARD = {'sound', 'sound_entity', 'update_mob_effect', 'remove_mob_effect', 'block_entity_data', 'entity_event', 'level_event', 'block_event', 'block_update', 'container_set_slot', 'award_stats'}
+base.HEARD = {'block', 'sound', 'sound_entity', 'update_mob_effect', 'remove_mob_effect', 'block_entity_data', 'entity_event', 'level_event', 'block_event', 'block_update', 'container_set_slot', 'award_stats'}
 MOBS = ['cow', 'pig', 'zombie', 'skeleton', 'spider', 'silverfish', 'slime', 'chicken', 'armor_stand', 'bee', 'witch', 'creeper']
 LOOT = ['blocks/stone_bricks', 'blocks/diamond_block', 'blocks/oak_planks', 'entities/player']
 WALLS = ['stone', 'glass', 'air', 'oak_fence', 'tinted_glass', 'copper_grate', 'barrier', 'water', 'oak_leaves', 'iron_bars']
@@ -180,13 +180,17 @@ class Side(base.Side):
         super().unchanged(bot)
         blocks, kept = bot.__dict__.setdefault('blocks', {}), []
         for entry in bot.log:
-            if entry[1] in ('block_update', 'block_entity_data'):
+            if entry[1] in ('block_update', 'section_blocks_update', 'block_entity_data'):
                 at, what = entry[2].split(') ', 1)
                 # (A new block is told what it is anyway.)
                 what = re.sub(r'"next_mob_spawns_at": 0.0(, )?', '', what)
                 if what.endswith(' {}') or what.endswith(' {"shared_data": {}}'): continue
-                if blocks.get((entry[1], at)) == what: continue
-                blocks[entry[1], at] = what
+                # (Whatever nobody spoke of yet is air.)
+                name = entry[1] if entry[1] == 'block_entity_data' else 'block'
+                if blocks.get((name, at), '0' if name == 'block' else None) == what: continue
+                blocks[name, at] = what
+                # (In one packet or in two: Flint answers every command at once.)
+                entry = (entry[0], name, entry[2])
             kept.append(entry)
         bot.log[:] = kept
 

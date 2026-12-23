@@ -310,6 +310,14 @@ impl Sim {
             if let Some(v) = p.vehicle.and_then(|v| self.ent_pos(v)) {
                 c.insert("Pos", Tag::List(6, [v[0], p.snap.pos.y, v[2]].iter().map(|&x| Tag::Double(x)).collect()));
             }
+            // What would leave with the player.
+            if let Some(mount) = self.mount_saved(id) {
+                c.insert("RootVehicle", Tag::Compound(mount));
+            }
+            let pearls = self.pearls_saved(p.snap.uuid);
+            if !pearls.is_empty() {
+                c.insert("ender_pearls", Tag::List(10, pearls.into_iter().map(|(_, c)| c).collect()));
+            }
             return Some(c);
         }
         match self.mobs.list.get(&id) {

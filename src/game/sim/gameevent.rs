@@ -370,7 +370,7 @@ impl Sim {
         });
         let was = std::mem::replace(&mut p.emit.using, using);
         // What was used up is not heard any more (`ItemStack.causeUseVibration` of nothing).
-        let left = was.is_some_and(|w| p.inv.slots[w.slot].id == w.item && !p.inv.slots[w.slot].is_empty());
+        let left = std::mem::take(&mut p.emit.put_away) || was.is_some_and(|w| p.inv.slots[w.slot].id == w.item && !p.inv.slots[w.slot].is_empty());
         let made_to_wear = super::equip::WORN.map(|s| stand::made_for(&p.inv.slots[s]).is_some());
         let armor = super::equip::WORN.map(|s| p.inv.slots[s].id);
         let before = p.emit.armor.replace(armor);
@@ -638,6 +638,7 @@ impl Sim {
         let ls = &mut self.eng.listeners;
         if let Some(l) = ls.blocks.get_mut(&p) {
             l.data.selector.add_candidate(info, now);
+            l.dirty = true;
             ls.queue(p);
         }
     }

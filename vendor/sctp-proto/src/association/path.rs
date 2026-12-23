@@ -223,13 +223,19 @@ impl Path {
             delivered: self.delivered,
             delivered_at: self.delivered_at,
             first_sent: self.first_sent,
-            limited: self.limited_until > self.delivered,
+            limited: self.limited(),
         }
     }
 
     /// Everything there was has been sent and the window has room left.
     pub(crate) fn ran_dry(&mut self, pipe: usize) {
         self.limited_until = (self.delivered + pipe as u64).max(1);
+    }
+
+    /// Whether there was too little to send. It still holds when all of that has arrived and
+    /// the next message follows: a lone one must not count as all that the line carries.
+    fn limited(&self) -> bool {
+        self.limited_until > 0 && self.limited_until >= self.delivered
     }
 
     /// The window (not the pace) holds data back.
@@ -368,7 +374,7 @@ impl Path {
             Phase::Steady(step, since) => {
                 let long = now.saturating_duration_since(since) > min_rtt;
                 let done = match step {
-                    0 => long && (self.lost_in_round > 0 || pipe as f64 >= 1.25 * line || self.limited_until > self.delivered),
+                    0 => long && (self.lost_in_round > 0 || pipe as f64 >= 1.25 * line || self.limited()),
                     1 => long || pipe as f64 <= line,
                     _ => long,
                 };

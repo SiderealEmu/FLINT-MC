@@ -601,6 +601,7 @@ impl Sim {
             if (100..=102).contains(&n) && !stack.is_empty() && equip_slot_of(&stack) != slot::FEET + (n - 100) as u8 {
                 return false;
             }
+            p.put_away(i);
             p.inv.set(i, stack);
             self.tell_inventory(id);
             return true;
