@@ -3646,7 +3646,7 @@ impl Conn {
                     self.pending_entities.insert(e.id, e.clone());
                 }
             }
-            Event::EntityChanged(e) => {
+            Event::EntityChanged { now: e, .. } => {
                 // Only one this client was shown (the game shows each player what is near).
                 if let Some(p) = self.pending_entities.get_mut(&e.id) {
                     *p = e.clone();
@@ -3654,7 +3654,7 @@ impl Conn {
                     self.entity_changed(e);
                 }
             }
-            Event::EntityFlags(e) => {
+            Event::EntityFlags(e) | Event::EntityHeld(e) => {
                 if self.stage == Stage::Playing {
                     self.entity_flags_changed(e);
                 } else if self.pending_entities.contains_key(&e.id) {

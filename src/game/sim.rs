@@ -5583,7 +5583,7 @@ impl Sim {
                             // (Nobody hears of a part being taken.)
                             if rest.count < stack.count {
                                 *stack = rest;
-                                events.push(Event::EntityChanged(e.snapshot(eid)));
+                                events.push(Event::EntityChanged { now: e.snapshot(eid), was: None });
                             }
                             continue;
                         }

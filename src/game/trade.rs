@@ -4,7 +4,7 @@
 //! these; the trading screen (menu/work.rs) works on a copy of it.
 
 use super::item::ItemStack;
-use super::{component_format, enchant, loot};
+use super::{codec, component_format, enchant, loot};
 use crate::data::items;
 use crate::nbt::{Compound, Tag};
 use crate::net::buf::Put;
@@ -279,7 +279,7 @@ pub fn write_java_offers(offers: &[Offer], level: i32, xp: i32, show_progress: b
 /// `ItemStackTemplate`: {id, count, components} in JSON.
 fn template(v: &Value) -> ItemStack {
     let Some(id) = v["id"].as_str().and_then(items::item_id) else { return ItemStack::EMPTY };
-    let patch = (!v["components"].is_null()).then(|| component_format::patch_of(&v["components"]));
+    let patch = (!v["components"].is_null()).then(|| codec::of_json(|| component_format::patch_of(&v["components"])));
     ItemStack::with_patch(id, v["count"].as_u64().unwrap_or(1).clamp(1, 99) as u8, patch)
 }
 
@@ -290,7 +290,7 @@ fn trade_cost(v: &Value, ctx: &loot::Ctx, additional: i32) -> Option<Cost> {
     let count = if v["count"].is_null() { 1 } else { loot::int_value(&v["count"], ctx) };
     let max = items::item(item).max_stack as i64;
     let count = (count as i64 + additional as i64).clamp(0, max) as i32;
-    let components = Some(Box::new(component_format::patch_of(&v["components"]))).filter(|c| !c.0.is_empty());
+    let components = Some(Box::new(codec::of_json(|| component_format::patch_of(&v["components"])))).filter(|c| !c.0.is_empty());
     Some(Cost { item, count, components })
 }
 
