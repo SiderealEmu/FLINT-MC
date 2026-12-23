@@ -150,10 +150,14 @@ fn falling(t: &mut TestSim, kind: &str, y: f64, z: f64) -> (i32, i32) {
     (id, t.mobs.list[&id].passengers[0])
 }
 
-/// The lowest health each mob has while the game runs: a horse now and then heals a point.
+/// The lowest health each mob has while the game runs. A horse heals a point in one tick of
+/// 900, which may be the one it lands in: their dice fall the same in every tick here.
 fn lowest(t: &mut TestSim, ticks: usize, ids: &[i32]) -> Vec<f32> {
     let mut low = vec![f32::MAX; ids.len()];
     for _ in 0..ticks {
+        for id in ids {
+            t.mobs.list.get_mut(id).unwrap().rng = mob::Rng::seeded(1);
+        }
         step(t, 1);
         for (low, &id) in low.iter_mut().zip(ids) {
             *low = low.min(health(t, id));
