@@ -18,6 +18,8 @@ pub enum Terrain {
     Flat(FlatSettings),
     /// `DebugLevelSource`: every block state side by side.
     Debug,
+    /// A plugin makes it.
+    Own(super::worldgen::own::Plan),
 }
 
 /// `NoiseBasedChunkGenerator`: noise settings (an id, or the settings themselves) and biomes.
@@ -170,6 +172,7 @@ pub fn parse_stem(v: &Value) -> Result<Terrain, String> {
             }
         }
         "debug" => Ok(Terrain::Debug),
+        "flint:plugin" => super::worldgen::own::Plan::parse(g).map(Terrain::Own),
         t => Err(format!("unknown generator type {t}")),
     }
 }
@@ -266,6 +269,8 @@ mod tests {
                     Terrain::Noise(n) => n.name().to_string(),
                     Terrain::Flat(_) => "flat".into(),
                     Terrain::Debug => "debug".into(),
+                    Terrain::Own(_) => "own".into(),
+                    Terrain::Own(_) => "own".into(),
                 };
                 let want = match d {
                     Dim::Overworld => want,

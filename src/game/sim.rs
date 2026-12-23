@@ -1011,6 +1011,7 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
             period = now;
         }
     }
+    crate::world::worldgen::own::close();
     sim.stop_plugins(&[]);
     // Like vanilla's PlayerList.removeAll on shutdown: everyone is told, players take their
     // pearls in the air with them, riders their mounts.
@@ -1147,6 +1148,7 @@ impl Sim {
             self.handle(ToGame::Leave { id: *id });
         }
         self.parking = false;
+        crate::world::worldgen::own::close();
         self.stop_plugins(&in_use);
         self.each_level(|s| s.save_mobs(true));
         self.save_all_blocking();

@@ -5,8 +5,10 @@ use super::commands::start_packs::own_process;
 use super::environment_tests::join;
 use super::redstone_tests::{TestSim, sim_of, st};
 use super::*;
-use crate::plugin::{BlockPos, ChunkPos as Chunk, Dimension, FlatLayer, Host, NewWorld, WorldGround};
+use crate::nbt::Tag;
+use crate::plugin::{BlockPos, ChunkPos as Chunk, Dimension, FlatLayer, Host, NewWorld, OwnLand, WorldGround};
 use crate::world::dim::Dim;
+use crate::world::worldgen::own::{self, Land, MakesLand, Trouble, Wanted};
 use crate::world::{GenOptions, World, dim};
 use std::path::Path;
 
@@ -298,4 +300,76 @@ fn a_world_can_be_a_copy() {
     crate::world::made::settle(&dir);
     assert_eq!(read(&dir).keys().collect::<Vec<_>>(), ["pit:again", "pit:round"]);
     assert!(!dir.join("dimensions/pit/half").exists());
+}
+
+/// Land as a plugin would make it: a hill of stone on bricks, with water beside it, and chests.
+struct Hills;
+
+impl MakesLand for Hills {
+    fn make(&self, w: &Wanted) -> Result<Land, Trouble> {
+        assert_eq!((w.world.as_str(), w.land.as_str(), w.seed, w.min_y, w.height, w.biomes), ("pit:hills", "round", 5, -64, 384, 2));
+        if w.x == 3 {
+            return Err(Trouble::Mistake("not this one".into()));
+        }
+        let [stone, bricks, water, chest] = [st("stone", &[]), st("bricks", &[]), st("water", &[]), st("chest", &[])];
+        let mut blocks = Vec::new();
+        for layer in 0..164 {
+            for at in 0..256 {
+                let hill = at % 16 < 12;
+                blocks.push(match layer {
+                    0..100 => stone,
+                    100..120 => bricks,
+                    120..160 if hill => stone,
+                    120..140 => water,
+                    160 if at == 0 => chest,
+                    // A roof with nothing under it.
+                    163 if at == 5 => bricks,
+                    _ => 0,
+                });
+            }
+        }
+        let mut loot = crate::nbt::Compound::default();
+        loot.insert("LootTable", Tag::String("minecraft:chests/simple_dungeon".into()));
+        Ok(Land { blocks, contents: vec![(160 * 256, loot)], biomes: vec![(w.x & 1) as u8; 16], dressed: true })
+    }
+}
+
+#[test]
+fn a_plugin_makes_the_land_itself() {
+    let Some(dir) = own_process(module_path!(), "a_plugin_makes_the_land_itself") else { return };
+    let mut s = game(&dir);
+    let who: Arc<dyn MakesLand> = Arc::new(Hills);
+    own::set_maker("pit", who.clone());
+    let land = OwnLand { land: "round".into(), biomes: vec!["plains".into(), "minecraft:desert".into()], features: false };
+    let hills = NewWorld { seed: Some(5), ..new("hills", WorldGround::Own(land.clone())) };
+    // What does not go together.
+    let no = |s: &mut Sim, w: NewWorld| s.create_world("pit", &NewWorld { name: "no".into(), ..w }).unwrap_err();
+    assert!(no(&mut s, NewWorld { biome: Some("desert".into()), ..hills.clone() }).contains("says itself which biomes"));
+    assert!(no(&mut s, NewWorld { structures: true, ..hills.clone() }).contains("no structures"));
+    let twice = OwnLand { biomes: vec!["plains".into(), "plains".into()], ..land.clone() };
+    assert!(no(&mut s, new("no", WorldGround::Own(twice))).contains("is there twice"));
+    let long = OwnLand { land: "x".repeat(5000), ..land.clone() };
+    assert!(no(&mut s, new("no", WorldGround::Own(long))).contains("at most 4096 bytes"));
+
+    let d = s.create_world("pit", &hills).unwrap();
+    let chunks: Vec<Chunk> = [0, 1, 3].map(|x| Chunk { dimension: d, x, z: 0 }).to_vec();
+    s.hold_chunks("pit", &chunks).unwrap();
+    wait(&mut s);
+    let name = |s: &mut Sim, x: i32, y: i32, z: i32| registry().block_of(s.worlds.get(known(d)).get_block(x, y, z)).name;
+    // The ground of plains on the hill, bedrock and deepslate far below, and what is not stone as it was.
+    let column = [-64, -40, 20, 40, 60, 92, 95, 96, 97].map(|y| name(&mut s, 3, y, 3));
+    assert_eq!(column, ["bedrock", "deepslate", "stone", "bricks", "stone", "stone", "grass_block", "air", "air"]);
+    assert_eq!(name(&mut s, 3, 94, 3), "dirt");
+    assert_eq!([55, 56, 75, 76].map(|y| name(&mut s, 13, y, 3)), ["bricks", "water", "water", "air"]);
+    assert_eq!([95, 94].map(|y| name(&mut s, 16 + 3, y, 3)), ["sand"; 2], "a desert");
+    assert_eq!((name(&mut s, 5, 99, 0), name(&mut s, 0, 96, 0)), ("bricks", "chest"));
+    let w = s.worlds.get(known(d));
+    let c = w.chunk_if_loaded(ChunkPos { x: 0, z: 0 }).expect("there");
+    assert!(c.block_entities.values().any(|e| e.get("LootTable").is_some()), "the chest's loot table");
+    assert!(c.extra.get(crate::world::pipeline::MISSING).is_none());
+    let empty = w.chunk_if_loaded(ChunkPos { x: 3, z: 0 }).expect("there, but empty");
+    assert!(empty.extra.get(crate::world::pipeline::MISSING).is_some());
+    drop(w);
+    assert_eq!(name(&mut s, 50, 0, 0), "air");
+    own::drop_maker("pit", &who);
 }
