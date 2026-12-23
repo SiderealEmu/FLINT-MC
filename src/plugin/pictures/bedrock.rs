@@ -1,0 +1,339 @@
+//! Pictures plugins put on a player's screen, for Bedrock clients.
+//!
+//! Bedrock's screens are drawn from files a pack may add to, and what a server can put in
+//! them is text. So, much as for Java, a picture is text in characters of the pack's own.
+//! There is no colour to give a character (text has the 16 of chat), so each colour has one:
+//! `font/glyph_F0.png` to `glyph_F7.png` hold a pixel of each of 2028 colours, and a
+//! picture's are shown as the nearest. The text goes as a title, the one text of any
+//! length, with a mark in front. `ui/hud_screen.json` of the pack keeps marked titles from
+//! showing as titles, and keeps the last of each mark on the screen, so real titles can
+//! come and go meanwhile. (`Titles` sees to it that a picture does not cut a real one short.)
+//!
+//! It is a pack apart from the one with what plugins add: both that one (a plugin's own
+//! files) and the look's may have a `ui/hud_screen.json`, and the game puts those of
+//! several packs together.
+//!
+//! What is known of the client's text (measured on 1.26.70 by the wujie-minimap project):
+//! a line is 10 units high, a character as wide as what is painted in its cell, and one unit
+//! stands between characters. A pixel painted 9 wide and 10 high is then 10 by 10.
+
+use super::super::content::BedrockPack;
+use super::super::{ScreenCorner, ScreenPicture};
+use super::solid;
+use crate::skin::image::Image;
+use std::sync::LazyLock;
+use std::time::{Duration, Instant};
+
+/// The first of the characters: U+F000, far from plugins' icons (U+E300 to U+E6FF).
+const FIRST: u32 = 0xF000;
+const PAGES: u32 = 8;
+/// How many shades of red, green and blue there are: close to equal, so that greys stay grey.
+const SHADES: [u32; 3] = [13, 13, 12];
+/// The character for a pixel that is seen through.
+const CLEAR: u32 = PAGES * 256 - 1;
+/// How far from the side (either way from the middle for `Top`) a picture may start: the way
+/// there is filled with clear pixels.
+const AWAY: i32 = 96;
+
+/// The marks, by corner: left, middle, right. As in the pack's `ui/hud_screen.json`.
+const MARKS: [&str; 3] = ["flint:pic:l:", "flint:pic:m:", "flint:pic:r:"];
+
+/// The least time between two pictures: the client takes one over in a few frames.
+const APART: Duration = Duration::from_millis(150);
+/// A picture is said again after this long: a screen the client has set up anew has none.
+const AGAIN: Duration = Duration::from_secs(5);
+
+/// The pack that draws pictures, the same for every server.
+pub fn pack() -> &'static BedrockPack {
+    static PACK: LazyLock<BedrockPack> = LazyLock::new(|| {
+        // (Without its comments, which stand on lines of their own.)
+        let hud = include_str!("../../../assets/pictures_on_bedrock/hud_screen.json");
+        let hud: String = hud.lines().filter(|l| !l.trim_start().starts_with("//")).map(|l| format!("{l}\n")).collect();
+        let mut files = vec![("ui/hud_screen.json".to_string(), hud.into_bytes())];
+        for page in 0..PAGES {
+            files.push((format!("font/glyph_{:02X}.png", (FIRST >> 8) + page), sheet(page)));
+        }
+        BedrockPack::seal("Flint pictures", "Draws what this server's plugins show on the screen, a map for one", &files)
+    });
+    &PACK
+}
+
+/// The number of the shown colour nearest to one.
+fn nearest(rgb: u32) -> u32 {
+    let step = |shift: u32, n: u32| ((rgb >> shift & 0xff) * (n - 1) * 2 + 255) / 510;
+    (step(16, SHADES[0]) * SHADES[1] + step(8, SHADES[1])) * SHADES[2] + step(0, SHADES[2])
+}
+
+/// The colour with a number, if there is one.
+fn color(n: u32) -> Option<[u8; 3]> {
+    let part = |v: u32, n: u32| ((v * 255 * 2 + n - 1) / ((n - 1) * 2)) as u8;
+    let [r, g, b] = [n / SHADES[2] / SHADES[1], n / SHADES[2] % SHADES[1], n % SHADES[2]];
+    (r < SHADES[0]).then(|| [part(r, SHADES[0]), part(g, SHADES[1]), part(b, SHADES[2])])
+}
+
+/// 256 characters, in 16 rows of 16 cells of 16 by 16.
+fn sheet(page: u32) -> Vec<u8> {
+    let mut img = Image::new(256, 256);
+    for k in 0..256 {
+        let n = page * 256 + k;
+        let (left, top) = (k % 16 * 16, k / 16 * 16);
+        if let Some([r, g, b]) = color(n) {
+            for (x, y) in (0..10).flat_map(|y| (0..9).map(move |x| (x, y))) {
+                img.set(left + x, top + y, [r, g, b, 255]);
+            }
+        } else if n == CLEAR {
+            // As wide as the others, by a dot nobody sees.
+            img.set(left + 8, top, [0, 0, 0, 1]);
+        }
+    }
+    img.encode_png()
+}
+
+fn corner(p: &ScreenPicture) -> usize {
+    match p.corner {
+        ScreenCorner::TopLeft => 0,
+        ScreenCorner::Top => 1,
+        ScreenCorner::TopRight => 2,
+    }
+}
+
+/// The rows of characters that draw the (checked) pictures of one corner, a later one over
+/// the ones before.
+fn rows(at: usize, pictures: &[&ScreenPicture]) -> String {
+    // Where each begins, from the text's left: as far from its right as it is from the
+    // screen's on that side, and the same room on both sides of the middle.
+    let side = |p: &ScreenPicture| (p.x.clamp(0, AWAY), p.width as i32);
+    let middle = |p: &ScreenPicture| p.x.clamp(-AWAY, AWAY) - p.width as i32 / 2;
+    let half = pictures.iter().map(|p| (-middle(p)).max(middle(p) + p.width as i32)).max().unwrap_or(0);
+    let wide = pictures.iter().map(|p| side(p).0 + side(p).1).max().unwrap_or(0);
+    let w = if at == 1 { half * 2 } else { wide } as usize;
+    let h = pictures.iter().map(|p| p.y as usize + p.height as usize).max().unwrap_or(0);
+    let mut cells = vec![CLEAR; w * h];
+    for p in pictures {
+        let left = match at {
+            0 => side(p).0,
+            1 => half + middle(p),
+            _ => wide - side(p).0 - side(p).1,
+        } as usize;
+        for (i, c) in p.pixels.iter().enumerate().filter(|(_, c)| solid(**c)) {
+            let (x, y) = (i % p.width as usize, i / p.width as usize);
+            cells[(p.y as usize + y) * w + left + x] = nearest(*c);
+        }
+    }
+    let mut out = String::with_capacity(w * h * 3 + h);
+    for (y, row) in cells.chunks(w.max(1)).enumerate() {
+        if y > 0 {
+            out.push('\n');
+        }
+        // (An empty line is as high as any.)
+        if row.iter().any(|c| *c != CLEAR) {
+            out.extend(row.iter().filter_map(|c| char::from_u32(FIRST + c)));
+        }
+    }
+    out
+}
+
+/// What a client's titles are busy with: which pictures it still has to be sent, and when it
+/// may be sent one.
+pub struct Titles {
+    /// The client has the pack.
+    pub on: bool,
+    corners: [Corner; 3],
+    /// Until when a real title shows.
+    busy: Option<Instant>,
+    /// When the last picture went.
+    sent: Option<Instant>,
+    /// Fade in, stay and fade out of real titles, in ticks.
+    times: [i32; 3],
+}
+
+#[derive(Default, Clone)]
+struct Corner {
+    text: String,
+    /// When it has to go to the client (again).
+    due: Option<Instant>,
+}
+
+/// The game's own times of a title.
+const TIMES: [i32; 3] = [10, 70, 20];
+
+impl Default for Titles {
+    fn default() -> Titles {
+        Titles { on: false, corners: Default::default(), busy: None, sent: None, times: TIMES }
+    }
+}
+
+impl Titles {
+    /// The player's pictures are these now.
+    pub fn show(&mut self, pictures: &[ScreenPicture], now: Instant) {
+        if !self.on {
+            return;
+        }
+        for (at, c) in self.corners.iter_mut().enumerate() {
+            let here: Vec<&ScreenPicture> = pictures.iter().filter(|p| corner(p) == at).collect();
+            let text = if here.is_empty() { String::new() } else { rows(at, &here) };
+            if text != c.text {
+                *c = Corner { text, due: Some(now) };
+            }
+        }
+    }
+
+    /// A real title goes to the client, or the subtitle ahead of it.
+    pub fn title(&mut self, now: Instant) {
+        let ticks: i64 = self.times.iter().map(|t| i64::from((*t).max(0))).sum();
+        // (A moment more, for the way there. No title is longer than an hour here.)
+        self.busy = Some(now + Duration::from_millis((ticks * 50 + 250).clamp(0, 3_600_000) as u64));
+    }
+
+    /// The times of the titles to come (-1: left as it is).
+    pub fn times(&mut self, times: [i32; 3]) {
+        for (old, new) in self.times.iter_mut().zip(times) {
+            if new >= 0 {
+                *old = new;
+            }
+        }
+    }
+
+    pub fn clear(&mut self, reset: bool) {
+        self.busy = None;
+        if reset {
+            self.times = TIMES;
+        }
+    }
+
+    /// When the next picture may go, if one has to.
+    pub fn deadline(&self) -> Option<Instant> {
+        let due = self.corners.iter().filter_map(|c| c.due).min()?;
+        Some([self.busy, self.sent.map(|s| s + APART)].into_iter().flatten().fold(due, Instant::max))
+    }
+
+    /// The title to send now, if it is time for one.
+    pub fn next(&mut self, now: Instant) -> Option<String> {
+        if self.deadline()? > now {
+            return None;
+        }
+        // The one that has waited longest.
+        let (at, c) = self.corners.iter_mut().enumerate().filter(|(_, c)| c.due.is_some()).min_by_key(|(_, c)| c.due)?;
+        c.due = (!c.text.is_empty()).then(|| now + AGAIN);
+        self.sent = Some(now);
+        Some(format!("{}{}", MARKS[at], c.text))
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    /// Draw a title as the pack does: the corner's mark, and the pixels by place.
+    pub fn draw(title: &str) -> (&str, BTreeMap<(usize, usize), u32>) {
+        let mark = MARKS.iter().find(|m| title.starts_with(**m)).expect("a mark");
+        let mut out = BTreeMap::new();
+        let rest = &title[mark.len()..];
+        let mut widths = std::collections::BTreeSet::new();
+        for (y, line) in rest.split('\n').enumerate() {
+            if !line.is_empty() {
+                widths.insert(line.chars().count());
+            }
+            for (x, ch) in line.chars().enumerate() {
+                let n = ch as u32 - FIRST;
+                if n != CLEAR {
+                    let [r, g, b] = color(n).expect("a colour");
+                    out.insert((x, y), u32::from_be_bytes([0, r, g, b]));
+                }
+            }
+        }
+        assert!(widths.len() <= 1, "rows are of one width");
+        (mark, out)
+    }
+
+    fn picture(corner: ScreenCorner, x: i32, y: u8, w: u8, rgb: u32) -> ScreenPicture {
+        ScreenPicture { width: w, height: 1, pixels: vec![0xff00_0000 | rgb; w as usize], corner, x, y }
+    }
+
+    #[test]
+    fn every_colour_has_a_near_one_and_greys_stay_grey() {
+        for n in 0..CLEAR {
+            if let Some([r, g, b]) = color(n) {
+                assert_eq!(nearest(u32::from_be_bytes([0, r, g, b])), n);
+            }
+        }
+        let mut rng = fastrand::Rng::with_seed(3);
+        for _ in 0..2000 {
+            let c = rng.u32(..1 << 24);
+            let near = color(nearest(c)).unwrap();
+            for (a, b) in c.to_be_bytes()[1..].iter().zip(near) {
+                assert!(a.abs_diff(b) <= 12, "{c:06x} {near:?}");
+            }
+        }
+        for v in 0..=255 {
+            let [r, g, b] = color(nearest(v * 0x01_0101)).unwrap();
+            assert!(r == g && g.abs_diff(b) <= 24, "{v} {r} {g} {b}");
+        }
+    }
+
+    #[test]
+    fn pictures_stand_where_they_were_put() {
+        let t0 = Instant::now();
+        let mut t = Titles { on: true, ..Default::default() };
+        let mut holes = picture(ScreenCorner::TopRight, 3, 2, 4, 0xffffff);
+        holes.pixels[1] = 0;
+        t.show(&[holes, picture(ScreenCorner::TopRight, 0, 0, 1, 0xff0000), picture(ScreenCorner::Top, 2, 0, 2, 0)], t0);
+        let title = t.next(t0).unwrap();
+        assert_eq!(draw(&title), (MARKS[1], BTreeMap::from([((4, 0), 0), ((5, 0), 0)])));
+        assert_eq!(title.chars().filter(|c| *c as u32 >= FIRST).count(), 6, "3 pixels on either side of the middle");
+        let title = t.next(t0 + APART).unwrap();
+        // 7 wide: a pixel at the very right, four that end 3 before it, one of them clear.
+        let want = [((6, 0), 0xff0000), ((0, 2), 0xffffff), ((2, 2), 0xffffff), ((3, 2), 0xffffff)];
+        assert_eq!(draw(&title), (MARKS[2], BTreeMap::from(want)));
+    }
+
+    #[test]
+    fn pictures_wait_for_titles_and_for_each_other() {
+        let t0 = Instant::now();
+        let ms = |n| t0 + Duration::from_millis(n);
+        let mut t = Titles::default();
+        let red = picture(ScreenCorner::TopLeft, 0, 0, 1, 0xff0000);
+        t.show(&[red.clone()], t0);
+        assert_eq!(t.deadline(), None, "a client without the pack is sent none");
+        t.on = true;
+        t.show(&[red.clone(), picture(ScreenCorner::TopRight, 0, 0, 1, 0)], t0);
+        assert!(t.next(t0).unwrap().starts_with(MARKS[0]));
+        assert_eq!((t.next(ms(100)), t.deadline()), (None, Some(ms(150))));
+        assert!(t.next(ms(150)).unwrap().starts_with(MARKS[2]));
+        // The same is not sent again at once, but after a while.
+        t.show(&[red.clone(), picture(ScreenCorner::TopRight, 0, 0, 1, 0)], ms(400));
+        assert_eq!(t.next(ms(4900)), None);
+        assert!(t.next(ms(5000)).unwrap().starts_with(MARKS[0]));
+        // A real title has its time: 10 + 20 + 10 ticks here.
+        t.times([-1, 20, 10]);
+        t.title(ms(5200));
+        t.show(&[], ms(5300));
+        assert_eq!((t.next(ms(7400)), t.deadline()), (None, Some(ms(7450))));
+        assert_eq!(t.next(ms(7450)).as_deref(), Some(MARKS[0]), "nothing is left there");
+        // Taken away early, it makes room.
+        t.title(ms(7460));
+        t.clear(true);
+        assert_eq!(t.next(ms(7600)).as_deref(), Some(MARKS[2]));
+        assert_eq!((t.deadline(), t.times), (None, TIMES));
+    }
+
+    #[test]
+    fn the_pack_holds_every_character_and_knows_the_marks() {
+        let files: BTreeMap<String, Vec<u8>> = crate::plugin::zip::read(&pack().zip).into_iter().collect();
+        let hud = std::str::from_utf8(&files["ui/hud_screen.json"]).unwrap();
+        for m in MARKS {
+            assert_eq!(hud.matches(&format!("\"$mark\": \"{m}\"")).count(), 1);
+            assert!(m.starts_with("flint:pic:"));
+        }
+        serde_json::from_str::<serde_json::Value>(hud).expect("json without comments");
+        for n in (0..CLEAR + 1).filter(|n| color(*n).is_some() || *n == CLEAR) {
+            assert!(char::from_u32(FIRST + n).is_some());
+        }
+        let sheet = Image::decode_png(&files["font/glyph_F0.png"]).unwrap();
+        assert_eq!((sheet.w, sheet.h), (256, 256));
+        // The second character: painted 9 wide and 10 high, nothing around it.
+        assert_eq!([sheet.get(16, 0)[3], sheet.get(24, 9)[3], sheet.get(25, 0)[3], sheet.get(16, 10)[3]], [255, 255, 0, 0]);
+        assert!(files.contains_key("font/glyph_F7.png"));
+    }
+}

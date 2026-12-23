@@ -3646,7 +3646,7 @@ player.set_tab_list("§6My server", "§7Have fun");   // "" and "" takes it away
 
 ### Pictures and maps
 
-A plugin can draw. On a Java player's screen, over the game like the hotbar:
+A plugin can draw. On a player's screen, over the game like the hotbar:
 
 ```rust
 fn content() -> Content {
@@ -3681,18 +3681,23 @@ server::give_item(p.id, &item)?;
 - The whole picture travels with every change (a map of 64x64 pixels is some 5 to 15 KB
   before packing), so change it a few times a second at most, and draw long runs of one
   colour where you can.
-- It is a Java thing. The game has no such call, so Flint draws the picture as text of a
-  font made of small blocks, in the title of a boss bar whose bar is blank. For that the
+- No game has a call for it, so Flint draws the picture as text, with characters from the
+  server's pack. On Java they are small blocks, in the title of a boss bar whose bar is blank. For that the
   yellow boss bar is given up: players with such a pack see yellow bars as white ones. The
   blank bar is always the first, so pictures stay in place whatever bars come and go;
   while there are pictures, the bars one sees start 19 pixels lower.
-  Bedrock cannot be drawn on from a server this way, so give its players a map.
+- On Bedrock each pixel is a character, in a title that the pack keeps in the corner and
+  never shows as a title. Each pixel is shown in the nearest of some 2000 colours, in the
+  true corner of the window, at most 96 pixels from the side. The game has one title at a
+  time: while a real one shows (`send_title`, `/title`), the picture stays as it is, and
+  changes again after it.
 - A map's picture is 128x128 pixels in the some 240 colours maps have (each pixel gets the
   nearest), with up to 64 of the game's own markers on it. Only what changed is sent, to
   those who carry the map, and the game itself draws nothing on it. The map is kept in the
   world for good, so make few and use them again.
 - Checked with the code of the Java client that lays out text and boss bars, and with
-  scripted clients; pictures on the screen have not been seen in a real game yet.
+  scripted clients, and seen in the Java game. On Bedrock what a scripted client is sent has
+  been drawn again from the pack's files; it has not been seen in a real game yet.
 
 ### Many blocks at once
 
