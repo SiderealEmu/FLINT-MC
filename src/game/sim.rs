@@ -5028,13 +5028,7 @@ impl Sim {
         let keep = self.s.keep_inventory;
         let Some(p) = self.players.get_mut(&id) else { return };
         p.dead = false;
-        // (`updatePlayerAbilities`: of the new body's modes only spectators fly by themselves.)
-        if p.flying && p.gamemode != 3 {
-            p.flying = false;
-            if p.snap.edition == Edition::Bedrock {
-                p.send_flight();
-            }
-        }
+        p.lands_in_a_new_body(self.s.gamemode);
         p.death_ticks = 0;
         p.age = 0;
         self.arrivals = self.arrivals.wrapping_add(1);

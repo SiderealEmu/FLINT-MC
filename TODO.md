@@ -4,7 +4,7 @@ What is left before Flint does everything vanilla Minecraft does on both edition
 comes after that. A ticked box means the work is done and on `main`. Items get ticked as work
 lands, so this page always shows where Flint stands.
 
-Last updated: 22 December 2026.
+Last updated: 23 December 2026.
 
 ## Milestones
 
@@ -828,7 +828,8 @@ for what Flint already does):
 - [x] Encode each mob's movement once for all players watching it, as chunks already are
   (both editions; for Bedrock a farm or crowd is also compressed once)
 - [x] Path finding remembers what the ground is between searches (a path costs about half)
-- [ ] Skip repeated work: per-section counts of ticking blocks, incremental heightmaps and light
+- [x] Skip repeated work: sections know in which layers blocks tick at random, heightmaps follow
+  each change, light is worked out once a tick and only for what changed
 - [ ] SIMD noise for world generation
 - [x] Faster encryption: hardware AES, eight Java players side by side, pipelined decryption
 - [x] Compressed storage for idle chunks, and region files read and unpacked on all cores, off

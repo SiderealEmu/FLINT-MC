@@ -670,6 +670,19 @@ impl Player {
         self.flying && self.may_fly()
     }
 
+    /// A new body flies if it is a spectator's. It starts in the world's `default` mode, and who
+    /// goes on in a creative one from there is still up in the air for the server (vanilla's
+    /// `updatePlayerAbilities`; the client does not fly).
+    pub fn lands_in_a_new_body(&mut self, default: u8) {
+        let java = self.snap.edition == Edition::Java;
+        let flies = self.gamemode == 3 || java && self.gamemode == 1 && default == 3;
+        if self.flying && !flies && !java {
+            self.flying = false;
+            self.send_flight();
+        }
+        self.flying = flies;
+    }
+
     /// Tell the client whether and how it may fly.
     pub fn send_flight(&self) {
         self.send(super::Event::Flight(super::Flight { allowed: self.fly_allowed, flying: self.flying, speed: self.fly_speed, still: self.held_still }));
