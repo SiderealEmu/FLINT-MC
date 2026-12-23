@@ -149,7 +149,7 @@ impl Raid {
         Some(Raid {
             started: c.flag("started"),
             active: c.flag("active"),
-            ticks_active: c.int("ticks_active").unwrap_or(0),
+            ticks_active: c.long("ticks_active").unwrap_or(0),
             omen_level: int("raid_omen_level"),
             groups_spawned: int("groups_spawned"),
             cooldown: int("cooldown_ticks"),

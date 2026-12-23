@@ -288,10 +288,13 @@ pub fn load(c: &Compound, id: i32) -> Option<Mob> {
     if t.has(MobType::SAVE) || t.has(MobType::SUMMON) { read(c, id) } else { None }
 }
 
+/// What stands for "this many ticks from now" in `Mob.anger_end` until `anger_from_now`.
+const ANGER_TIME: i64 = i64::MIN + (1 << 31);
+
 /// A mob that `AngerTime` made angry is so from now on.
 pub fn anger_from_now(m: &mut Mob, now: i64) {
-    if m.anger_end < -1 {
-        m.anger_end = now + (-2 - m.anger_end);
+    if m.anger_end < ANGER_TIME + (1 << 31) {
+        m.anger_end = now + (m.anger_end - ANGER_TIME);
     }
 }
 
@@ -385,16 +388,7 @@ pub fn keep_unread(old: &Mob, c: &mut Compound) {
         id::CREAKING => ("home_pos", c.ints::<3>("home_pos").is_some()),
         id::ARMOR_STAND => ("Pose", c.compound("Pose").is_some()),
         id::MANNEQUIN => ("profile", c.get("profile").and_then(super::decor::mannequin::read_profile).is_some()),
-        id::VILLAGER => {
-            // (New gossip is added to what it knows.)
-            let mut all = super::kinds::villager::gossips(old);
-            all.extend(c.get("Gossips").and_then(super::kinds::villager::read_gossips).unwrap_or_default());
-            if !all.is_empty() {
-                c.insert("Gossips", super::kinds::villager::gossips_tag(all));
-            }
-            ("Inventory", c.list("Inventory").is_some())
-        }
-        id::PILLAGER | id::PIGLIN | id::ALLAY => ("Inventory", c.list("Inventory").is_some()),
+        id::VILLAGER | id::PILLAGER | id::PIGLIN | id::ALLAY => ("Inventory", c.list("Inventory").is_some()),
         _ => return,
     };
     if !read && let Some(t) = save(old).get(key) {
@@ -523,7 +517,7 @@ fn load_living(m: &mut Mob, c: &Compound) {
     }
     if m.t.is_a(base::NEUTRALMOB) {
         // `NeutralMob.readPersistentAngerSaveData`, also as it was before 26.
-        m.anger_end = c.long("anger_end_time").or_else(|| Some(-2 - (c.int("AngerTime")? as i32).max(0) as i64)).unwrap_or(-1);
+        m.anger_end = c.long("anger_end_time").or_else(|| Some(ANGER_TIME + c.int("AngerTime")?)).unwrap_or(-1);
         m.angry_at = c.get("angry_at").and_then(uuid_of);
         // The target is set from angry_at once the mob is in the world.
     }

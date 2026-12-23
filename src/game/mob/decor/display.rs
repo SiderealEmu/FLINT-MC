@@ -659,7 +659,7 @@ mod tests {
         assert!(responds(&m));
         assert_eq!(clicks(&m).unwrap().attack, Some((who, 77)));
         let c = save::save(&m);
-        assert_eq!(c.compound("attack").and_then(|a| a.int("timestamp")), Some(77));
+        assert_eq!(c.compound("attack").and_then(|a| a.long("timestamp")), Some(77));
         assert_eq!(c.get("response"), Some(&Tag::Byte(1)));
     }
 }

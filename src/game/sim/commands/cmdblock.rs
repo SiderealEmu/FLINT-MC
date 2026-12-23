@@ -84,7 +84,7 @@ impl Cb {
             track,
             last_output: if track { c.get("LastOutput").cloned() } else { None },
             update_last,
-            last_exec: if update_last { c.int("LastExecution").unwrap_or(-1) } else { -1 },
+            last_exec: if update_last { c.long("LastExecution").unwrap_or(-1) } else { -1 },
             powered: flag(c, "powered", false),
             condition_met: flag(c, "conditionMet", false),
             auto: flag(c, "auto", false),

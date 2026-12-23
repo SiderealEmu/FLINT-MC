@@ -78,12 +78,7 @@ fn structure_name(s: &str) -> String {
 
 /// `getIntOr`: any number (floats floored), else the default.
 fn int_or(c: &Compound, k: &str, default: i64) -> i64 {
-    match c.get(k) {
-        Some(Tag::Float(v)) => v.floor() as i64,
-        Some(Tag::Double(v)) => v.floor() as i64,
-        Some(t) => t.as_i64().unwrap_or(default),
-        None => default,
-    }
+    c.int(k).unwrap_or(default)
 }
 
 fn bool_or(c: &Compound, k: &str, default: bool) -> bool {

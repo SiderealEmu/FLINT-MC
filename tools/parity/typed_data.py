@@ -61,6 +61,7 @@ GUESSES = [
     "[1.0d,1.0d,1.0d]", "{Name:'minecraft:stone'}", "{id:'minecraft:stone'}", "[{id:'minecraft:stone',count:1}]", "['a','b']", "{a:1}", "true",
 ]
 
+NUMBERS = ["1e10d", "-1e10f", "40000", "-40000.5d", "300.5f", "-200L", "65536", "4294967297L", "2147483648L", "1e300d", "256s", "-129", "0.9d", "-0.1f"]
 VALUES = GUESSES + [
     "0b", "-1b", "127b", "300s", "-5", "0", "1", "2", "3", "15", "16", "100", "70000", "2147483647", "-2147483648", "5000000000L", "-1L", "0.5f",
     "-0.5d", "3.99d", "-3.99f", "1e10d", "1e30f", "1e300d", "false", "''", "'1'", "'true'", "'minecraft:'", "'Bad Name'", "'stone'", "'cow'",
@@ -132,6 +133,8 @@ def held(answer):
 def odd(rng, was, far=True):
     """A value for a field that now is `was`: at random, or what is there, a little off (`far`: or a
     good deal)."""
+    if isinstance(was, str) and re.fullmatch(r"-?[\d.]+(?:[eE][-+]?\d+)?[bslfdBSLFD]?", was) and rng.random() < 0.4:
+        return rng.choice(NUMBERS)  # (for what a small number makes of a large one)
     if was is None or rng.random() < 0.55:
         return rng.choice(VALUES)
 

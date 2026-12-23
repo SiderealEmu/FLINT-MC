@@ -1333,7 +1333,7 @@ impl Sim {
     fn unpack_loot(&mut self, pos: [i32; 3], by: Option<i32>) -> Option<String> {
         let c = self.containers.get_mut(&pos)?;
         let table = c.rest.str("LootTable").map(str::to_string)?;
-        let seed = c.rest.int("LootTableSeed").unwrap_or(0);
+        let seed = c.rest.long("LootTableSeed").unwrap_or(0);
         c.rest.remove("LootTable");
         c.rest.remove("LootTableSeed");
         let mut items = std::mem::take(&mut c.items);
@@ -3889,7 +3889,7 @@ impl Sim {
             if let (Some(table), Some(ty)) = (be.str("LootTable"), crate::data::block_entities::of_block(name)) {
                 let size = super::container::size_of(ty);
                 let mut items = super::container::read_items(be.list("Items"), size);
-                let seed = be.int("LootTableSeed").unwrap_or(0);
+                let seed = be.long("LootTableSeed").unwrap_or(0);
                 self.fill_loot(&mut items, table, seed, [x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5], None);
                 self.drop_contents([x, y, z], items);
                 return;

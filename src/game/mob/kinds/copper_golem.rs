@@ -599,7 +599,7 @@ impl Behavior for CopperGolem {
         c.insert("weather_state", Tag::String(WEATHER[weather(m).clamp(0, 3) as usize].into()));
     }
     fn load(&self, m: &mut Mob, c: &Compound) {
-        st(m).next_weathering = c.int("next_weather_age").unwrap_or(UNSET);
+        st(m).next_weathering = c.long("next_weather_age").unwrap_or(UNSET);
         let saved = c.str("weather_state").and_then(|s| WEATHER.iter().position(|n| *n == s)).unwrap_or(0);
         set_weather(m, saved as i32);
     }

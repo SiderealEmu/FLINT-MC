@@ -138,6 +138,62 @@ fn numbers_of_several_kinds_make_a_place() {
     assert_eq!(run("execute if data storage a:b {l: [4b, 'two']}"), "1");
 }
 
+/// Fields that do not fit are read the way vanilla does it (tools/parity/typed_data.py; the
+/// answers are those of Mojang's server).
+#[test]
+fn data_that_does_not_fit() {
+    /// `what` is `block 0 -50 0` or `entity @e[..]`; "" for what is not there.
+    fn get(s: &mut Sim, what: &str, keys: &[&str]) -> Vec<String> {
+        let one = |k: &&str| run(s, &format!("data get {what} {k}")).split_once("data: ").map_or(String::new(), |a| a.1.to_string());
+        keys.iter().map(one).collect()
+    }
+    let mut s = sim("unfit-data");
+    let s = &mut s;
+    let at = "block 0 -50 0";
+    run(s, "setblock 0 -50 0 furnace{cooking_time_spent:3.9d,lit_time_remaining:-1.5f,cooking_total_time:70000L,CustomName:[1]}");
+    let burn = ["cooking_time_spent", "lit_time_remaining", "cooking_total_time", "lit_total_time", "CustomName"];
+    assert_eq!(get(s, at, &burn), ["3", "-2", "70000", "0", ""]);
+    run(s, "data merge block 0 -50 0 {cooking_time_spent:[],lit_total_time:99999L}");
+    assert_eq!(get(s, at, &burn), ["0", "-2", "70000", "99999", ""]);
+    run(s, "setblock 0 -50 0 trial_spawner{required_player_range:500,target_cooldown_length:100.9d,total_mobs_spawned:'a'}");
+    assert_eq!(get(s, at, &["required_player_range", "target_cooldown_length"]), ["", "100"]);
+    run(s, "setblock 0 -50 0 potent_sulfur{countdown:5}");
+    run(s, "data merge block 0 -50 0 {countdown:'x'}");
+    assert_eq!(get(s, at, &["countdown"]), ["5"], "this one keeps what it had");
+    run(s, "setblock 0 -50 0 air");
+
+    let villager = "entity @e[type=villager,limit=1]";
+    let gossip = |of: u8, kind: &str, value: &str| format!("{{Target:[I;1,2,3,{of}],Type:{kind},Value:{value}}}");
+    let known = |of: u8| format!("[{{Target: [I; 1, 2, 3, {of}], Type: \"trading\", Value: 3}}]");
+    let all = [gossip(4, "trading", "3.7d"), gossip(4, "nope", "3"), "{Type:trading}".into()].join(",");
+    run(s, &format!("summon villager 0 -50 0 {{NoAI:1b,NoGravity:1b,Gossips:[{all}],HasVisualFire:1b,FoodLevel:300,Xp:7}}"));
+    assert_eq!(get(s, villager, &["Gossips", "HasVisualFire", "FoodLevel", "Xp"]), [&known(4), "1b", "44b", "7"]);
+    run(s, &format!("data merge {villager} {{Gossips:[{}],Xp:x}}", gossip(5, "trading", "3")));
+    assert_eq!(get(s, villager, &["Gossips", "Xp"]), [&known(5), "0"], "the old ones go");
+    run(s, &format!("data merge {villager} {{Gossips:5}}"));
+    assert_eq!(get(s, villager, &["Gossips"]), ["[]"]);
+
+    let (arrow, chicken) = ("entity @e[type=arrow,limit=1]", "entity @e[type=chicken,limit=1]");
+    run(s, "summon arrow 0 -50 0 {NoGravity:1b,life:1e9f,shake:-1.5d}");
+    assert_eq!(get(s, arrow, &["life", "shake", "can_break"]), ["32767s", "-2b", ""]);
+    run(s, "summon chicken 2 -50 0 {NoAI:1b,NoGravity:1b,EggLayTime:5000}");
+    run(s, &format!("data merge {chicken} {{EggLayTime:[]}}"));
+    assert_eq!(get(s, chicken, &["EggLayTime"]), ["5000"], "read only if it is a number");
+    // Longs lose what an int cannot hold, flags are the last byte.
+    run(s, "setblock 0 -50 0 structure_block{sizeX:4294967297L,sizeZ:1e10d}");
+    run(s, "setblock 0 -50 1 jigsaw{selection_priority:-1e10f}");
+    run(s, "setblock 0 -50 2 crafter{disabled_slots:[1,2],triggered:4294967297L}");
+    assert_eq!((get(s, at, &["sizeX", "sizeZ"]), get(s, "block 0 -50 1", &["selection_priority"])), (vec!["1".into(), "48".into()], vec!["-2147483648".to_string()]));
+    assert_eq!(get(s, "block 0 -50 2", &["disabled_slots", "triggered"]), ["[I;]", "1"]);
+    run(s, "summon hopper_minecart 4 -50 0 {NoGravity:1b,Enabled:256s,FlippedRotation:257s}");
+    assert_eq!(get(s, "entity @e[type=hopper_minecart,limit=1]", &["Enabled", "FlippedRotation"]), ["0b", "1b"]);
+    // An animal's owner by name.
+    s.cmd.admin.settings.online_mode = false;
+    run(s, "summon wolf 6 -50 0 {NoAI:1b,NoGravity:1b,Owner:Bob}");
+    let id = s.mobs.list.values().find(|m| m.t.name == "wolf").unwrap();
+    assert_eq!(id.owner, Some(crate::game::sim::commands::admin::offline_uuid("bob")));
+}
+
 /// What `/waypoint modify` made of a mob's mark on the locator bar is saved with the mob.
 #[test]
 fn a_mob_keeps_its_mark_on_the_locator_bar() {

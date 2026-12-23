@@ -100,6 +100,10 @@ impl Tag {
             _ => return self.as_i64(),
         })
     }
+    pub fn int(&self) -> Option<i64> {
+        let v = self.long()?;
+        Some(if matches!(self, Tag::Float(_) | Tag::Double(_)) { v.clamp(i32::MIN as i64, i32::MAX as i64) } else { v as i32 as i64 })
+    }
     pub fn short(&self) -> Option<i16> {
         let v = self.long()?;
         Some(if matches!(self, Tag::Float(_) | Tag::Double(_)) { v.clamp(i16::MIN as i64, i16::MAX as i64) as i16 } else { v as i16 })
@@ -172,11 +176,9 @@ impl Compound {
         let i = self.0.iter().position(|(n, _)| n == k)?;
         Some(self.0.remove(i).1)
     }
-    /// Any number as a whole one (`getIntOr`, once it is made an `i32`; see `Tag::long`).
+    /// Any number as a whole one that fits in an `i32` (`getIntOr`; see `Tag::long`).
     pub fn int(&self, k: &str) -> Option<i64> {
-        let t = self.get(k)?;
-        let v = t.long()?;
-        Some(if matches!(t, Tag::Float(_) | Tag::Double(_)) { v.clamp(i32::MIN as i64, i32::MAX as i64) } else { v })
+        self.get(k)?.int()
     }
     pub fn long(&self, k: &str) -> Option<i64> {
         self.get(k)?.long()

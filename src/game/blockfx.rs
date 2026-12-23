@@ -386,7 +386,7 @@ fn brushable_actor(state: u16, x: i32, y: i32, z: i32, be: &Compound) -> Compoun
             _ => "empty_brushable_block",
         };
         c.insert("LootTable", Tag::String(format!("loot_tables/entities/{table}.json")));
-        c.insert("LootTableSeed", Tag::Int(be.int("LootTableSeed").unwrap_or(0) as i32));
+        c.insert("LootTableSeed", Tag::Int(be.long("LootTableSeed").unwrap_or(0) as i32));
     }
     c
 }

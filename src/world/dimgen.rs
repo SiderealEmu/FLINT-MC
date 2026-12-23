@@ -140,7 +140,7 @@ pub fn list(gen_settings: Option<&Compound>) -> Result<Vec<Listed>, String> {
 
 /// The world's seed (0 when nothing is saved).
 pub fn seed(gen_settings: Option<&Compound>) -> i64 {
-    gen_settings.and_then(|g| g.compound("data").unwrap_or(g).int("seed")).unwrap_or(0)
+    gen_settings.and_then(|g| g.compound("data").unwrap_or(g).long("seed")).unwrap_or(0)
 }
 
 /// `LevelStem.CODEC`.

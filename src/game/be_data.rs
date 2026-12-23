@@ -77,6 +77,16 @@ const TEST: C = C::Rec(&[
     Must("status", C::Enum(&["cleared", "running", "finished"])),
     May("error_message", TEXT),
 ]);
+/// The slots of a crafter that are shut (`getIntArray`: a list does not count).
+const SLOTS: C = C::Own(|t| match t {
+    Tag::IntArray(v) => {
+        let mut v: Vec<i32> = v.iter().copied().filter(|i| (0..9).contains(i)).collect();
+        v.sort_unstable();
+        v.dedup();
+        Read::ok(Tag::IntArray(v))
+    }
+    _ => Read::fail("Not an int array"),
+});
 const RECIPES: C = C::Map(&C::Id, &C::Int);
 
 /// The fields of a type, but for its items, names and loot, and what has a file of its own
@@ -98,7 +108,7 @@ fn fields(ty: &str) -> Option<&'static [(&'static str, Field)]> {
         "chiseled_bookshelf" => &[("last_interacted_slot", Int(-1))],
         "comparator" => &[("OutputSignal", Int(0))],
         "conduit" => &[("Target", As(&UUID, None))],
-        "crafter" => &[("triggered", Int(0)), ("crafting_ticks_remaining", Int(0))],
+        "crafter" => &[("triggered", Int(0)), ("crafting_ticks_remaining", Int(0)), ("disabled_slots", As(&SLOTS, Some(D::Tag(|| Tag::IntArray(Vec::new())))))],
         "creaking_heart" => &[("creaking", As(&UUID, None))],
         "end_gateway" => &[("Age", Long(0)), ("exit_portal", As(&POS, None)), ("ExactTeleport", On)],
         "furnace" | "blast_furnace" | "smoker" => &[

@@ -136,7 +136,7 @@ impl Fight {
     /// From the saved data's `data` compound (vanilla `EnderDragonFight.CODEC`).
     pub fn from_nbt(c: &Compound, seed: i64) -> Fight {
         let mut f = Fight::new(0);
-        let flag = |k: &str, def: bool| c.int(k).map_or(def, |v| v != 0);
+        let flag = |k: &str, def: bool| c.bool(k).unwrap_or(def);
         f.needs_scan = flag("needs_state_scanning", true);
         f.killed = flag("dragon_killed", false);
         f.previously_killed = flag("previously_killed", false);

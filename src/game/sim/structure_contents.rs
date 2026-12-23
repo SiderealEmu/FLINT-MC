@@ -108,7 +108,7 @@ impl Sim {
         let ty = kind_of(p.state).filter(|t| reachable(t)).ok_or("that block holds no items")?;
         let mut c = BlockInv::load(p.data.as_deref().cloned(), ty);
         let Some(table) = c.rest.str("LootTable").map(str::to_string) else { return Ok(c) };
-        let seed = c.rest.int("LootTableSeed").unwrap_or(0);
+        let seed = c.rest.long("LootTableSeed").unwrap_or(0);
         c.rest.remove("LootTable");
         c.rest.remove("LootTableSeed");
         let m = self.structure_mut(pos.structure)?;

@@ -100,6 +100,6 @@ impl Behavior for CrystalBehavior {
     fn load(&self, m: &mut Mob, c: &Compound) {
         let t = c.ints("beam_target");
         set_beam_target(m, t);
-        set_show_bottom(m, c.int("ShowBottom").is_none_or(|v| v != 0));
+        set_show_bottom(m, c.bool("ShowBottom") != Some(false));
     }
 }

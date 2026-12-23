@@ -996,9 +996,9 @@ impl Behavior for ProjectileBehavior {
                 set_in_ground(m, flag("inGround"));
                 let last = c.get("inBlockState").and_then(crate::world::chunk::palette_entry);
                 let p = proj_mut(m).unwrap();
-                p.life = c.int("life").unwrap_or(0) as i32;
+                p.life = c.short("life").unwrap_or(0) as i32;
                 p.last_state = last;
-                p.shake = (c.int("shake").unwrap_or(0) & 255) as i32;
+                p.shake = c.byte("shake").unwrap_or(0) as u8 as i32;
                 p.base_damage = c.float("damage").unwrap_or(ARROW_BASE_DAMAGE);
                 p.pickup = match c.int("pickup").unwrap_or(0) {
                     1 => Pickup::Allowed,

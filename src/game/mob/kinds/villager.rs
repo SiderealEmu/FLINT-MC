@@ -1144,12 +1144,8 @@ impl Behavior for Villager {
         s.last_gossip_decay = c.long("LastGossipDecay").unwrap_or(0);
         s.last_restock = c.long("LastRestock").unwrap_or(0);
         s.restocks_today = c.int("RestocksToday").unwrap_or(0) as i32;
-        if let Some(x) = c.int("Xp") {
-            s.xp = x as i32;
-        }
-        if let Some(f) = c.int("FoodLevel") {
-            s.food = f as i32;
-        }
+        s.xp = c.int("Xp").unwrap_or(0) as i32;
+        s.food = c.byte("FoodLevel").unwrap_or(0) as i32;
         if let Some(list) = c.list("Inventory") {
             // `fromItemList`: emptied, then each stack added (so stacks merge).
             s.inventory = Default::default();

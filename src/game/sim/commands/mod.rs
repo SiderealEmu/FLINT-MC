@@ -411,11 +411,11 @@ impl CmdState {
 fn read_seed(dir: &std::path::Path) -> i64 {
     use crate::world::read_gzip_nbt;
     if let Ok(c) = read_gzip_nbt(&dir.join("data/minecraft/world_gen_settings.dat")) {
-        if let Some(s) = c.compound("data").and_then(|d| d.int("seed")) {
+        if let Some(s) = c.compound("data").and_then(|d| d.long("seed")) {
             return s;
         }
     }
-    read_gzip_nbt(&dir.join("level.dat")).ok().and_then(|c| c.compound("Data")?.compound("WorldGenSettings")?.int("seed")).unwrap_or(0)
+    read_gzip_nbt(&dir.join("level.dat")).ok().and_then(|c| c.compound("Data")?.compound("WorldGenSettings")?.long("seed")).unwrap_or(0)
 }
 
 /// A command's arguments for one source: the parsed stage and the tree to name them.

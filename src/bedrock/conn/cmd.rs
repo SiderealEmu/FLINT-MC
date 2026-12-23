@@ -865,7 +865,7 @@ pub(in crate::bedrock) fn command_block_actor(pos: [i32; 3], state: u16, data: &
     a.insert("LPRedstoneMode", Tag::Byte(!auto as i8));
     a.insert("TickDelay", Tag::Int(0));
     a.insert("ExecuteOnFirstTick", Tag::Byte(1));
-    a.insert("LastExecution", Tag::Long(data.int("LastExecution").unwrap_or(0).max(0)));
+    a.insert("LastExecution", Tag::Long(data.long("LastExecution").unwrap_or(0).max(0)));
     a.insert("Version", Tag::Int(38));
     a
 }

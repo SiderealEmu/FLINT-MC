@@ -852,7 +852,7 @@ impl Behavior for Hanging {
         }
         let stack = c.compound("Item").map(ItemStack::from_nbt).unwrap_or(ItemStack::EMPTY);
         set_item(m, None, stack, false);
-        set_rotation(m, None, (c.int("ItemRotation").unwrap_or(0) as i8) as i32, false);
+        set_rotation(m, None, c.byte("ItemRotation").unwrap_or(0) as i32, false);
         let (chance, fixed) = (c.float("ItemDropChance").map_or(1.0, |v| v as f32), c.flag("Fixed"));
         if let Some(h) = hang_mut(m) {
             h.drop_chance = chance;

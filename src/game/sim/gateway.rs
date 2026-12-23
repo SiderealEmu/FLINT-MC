@@ -54,7 +54,7 @@ impl Gateway {
             Some(Tag::IntArray(v)) if v.len() == 3 => Some([v[0], v[1], v[2]]).filter(|&p| spawnable(p)),
             _ => None,
         };
-        Gateway { age: c.int("Age").unwrap_or(0), cooldown: 0, exit, exact: c.flag("ExactTeleport") }
+        Gateway { age: c.long("Age").unwrap_or(0), cooldown: 0, exit, exact: c.flag("ExactTeleport") }
     }
 
     /// `saveAdditional`, over what the block entity already holds.
