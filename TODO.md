@@ -320,6 +320,11 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   strong, names and pot patterns typed in commands are kept as vanilla writes them
 - [x] Maps at random (`tools/parity/map_fuzz.py`): every block's colour, all five scales, water depths,
   two carriers, banners, item frames, markers, and maps of the Nether and the End
+- [x] Worlds saved by older versions of the game, from 1.18 on, are upgraded as vanilla does it
+  (`src/world/datafix`): checked with vanilla's own code on over 20,000 records and with whole worlds made
+  by nine old servers (`tools/parity/old_worlds.py`)
+- [ ] The seam between chunks of an old world and new land next to them is smoothed as in vanilla
+  (terrain blending)
 - [x] A frozen game (`/tick freeze`): chunks still bring their mobs, and what carries a player moves
 - [x] The random tests again under the rules of the Nether and the End (`tools/parity/odd_dims.py`):
   exploding beds, explosions, fights, digging, clicks, dispensers, redstone; and who comes first

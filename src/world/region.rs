@@ -361,6 +361,39 @@ fn inflate(data: &[u8]) -> io::Result<Vec<u8>> {
     })
 }
 
+/// Tells `f` the version each chunk of a region file was saved by (`DataVersion`; -1 where none
+/// is noted), and of those that can't be read, None.
+pub fn versions(path: &Path, f: &mut dyn FnMut(Option<i32>)) {
+    let Ok(mut file) = RegionFile::open(path, false) else { return f(None) };
+    // (What is too large for the file is beside it, under the chunk's own name.)
+    let at = path.file_name().and_then(|n| n.to_str()).map(|n| n.split('.').skip(1).filter_map(|n| n.parse().ok()).collect::<Vec<i32>>());
+    let (rx, rz) = at.filter(|a| a.len() == 2).map_or((0, 0), |a| (a[0].wrapping_mul(32), a[1].wrapping_mul(32)));
+    for i in 0..1024 {
+        let raw = match file.read(rx.wrapping_add(i % 32), rz.wrapping_add(i / 32)) {
+            Ok(None) => continue,
+            Ok(Some(raw)) => raw,
+            Err(_) => {
+                f(None);
+                continue;
+            }
+        };
+        let mut version = -1;
+        let read = raw.unpack().ok().and_then(|bytes| {
+            let through = crate::nbt::read_root_with(&bytes, |r, name, t| {
+                if (name, t) != (b"DataVersion", 3) {
+                    return r.skip(t);
+                }
+                if let crate::nbt::Tag::Int(v) = r.payload(t)? {
+                    version = v;
+                }
+                Err(crate::nbt::NbtError("enough read"))
+            });
+            (through.is_ok() || version >= 0).then_some(version)
+        });
+        f(read);
+    }
+}
+
 /// Open region files of one dimension directory (`.../region`).
 pub struct RegionStore {
     dir: PathBuf,

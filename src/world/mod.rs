@@ -10,6 +10,7 @@ pub mod border;
 pub mod bricks;
 pub mod chunk;
 pub mod copy;
+pub mod datafix;
 pub mod dim;
 pub mod dimgen;
 pub mod dimtype;
@@ -21,6 +22,7 @@ pub mod light;
 mod recent;
 pub mod made;
 pub mod missing;
+mod old;
 pub mod movers;
 pub mod far;
 mod hollow;
@@ -73,6 +75,13 @@ fn make_room(low: i32, high: i32) {
     let (low, high) = (low.min(min_y()), high.max(min_y() + height()));
     ROOM[0].store(low, Ordering::Relaxed);
     ROOM[1].store(high - low, Ordering::Relaxed);
+}
+
+/// The level.dat of a world made now.
+fn new_level() -> Compound {
+    let mut out = Vec::new();
+    flate2::read::GzDecoder::new(NEW_LEVEL_DAT).read_to_end(&mut out).expect("built-in level.dat");
+    nbt::read_root(&out).expect("built-in level.dat")
 }
 
 const SHARDS: usize = 64;
@@ -379,6 +388,8 @@ pub struct World {
     /// after they are unloaded (nothing changes a chunk that isn't loaded), so mobs streaming
     /// through a portal don't have the chunks around its far side read again and again.
     portals_known: Mutex<HashSet<ChunkPos>>,
+    /// The biomes of 4x4x4 blocks near chunks of older versions (see `old`).
+    old_biomes: Mutex<HashMap<ChunkPos, Arc<worldgen::biome::NoiseBiomes>>>,
     /// Boxes of blocks that reach out of their own block for now: open shulker boxes.
     pub lids: Lids,
     /// Blocks on their way with a piston.
@@ -645,11 +656,7 @@ impl World {
         let mut created = false;
         if !level_path.exists() {
             std::fs::create_dir_all(dir.join("data/minecraft"))?;
-            let mut level = {
-                let mut out = Vec::new();
-                flate2::read::GzDecoder::new(NEW_LEVEL_DAT).read_to_end(&mut out)?;
-                nbt::read_root(&out).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?
-            };
+            let mut level = new_level();
             if let Some(Tag::Compound(data)) = level.get_mut("Data") {
                 let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "world".into());
                 data.insert("LevelName", Tag::String(name));
@@ -952,6 +959,7 @@ impl World {
             next_turn: AtomicU64::new(0),
             portals: Mutex::new(HashMap::new()),
             portals_known: Mutex::new(HashSet::new()),
+            old_biomes: Default::default(),
             tickers_version: AtomicU32::new(0),
             be_epoch: AtomicU32::new(0),
             ticks: Mutex::new(ticks::Ticks::default()),
@@ -1050,6 +1058,7 @@ impl World {
             next_turn: AtomicU64::new(0),
             portals: Mutex::new(HashMap::new()),
             portals_known: Mutex::new(HashSet::new()),
+            old_biomes: Default::default(),
             tickers_version: AtomicU32::new(0),
             be_epoch: AtomicU32::new(0),
             ticks: Mutex::new(ticks::Ticks::default()),
@@ -1277,15 +1286,17 @@ impl World {
                 return None;
             }
         };
-        let parsed = nbt::read_root(&bytes).map_err(|e| e.0).and_then(|c| Chunk::from_nbt_in(&c, self.dim).map(|ch| (ch, c)));
-        match parsed {
-            Ok((ch, c)) => {
-                // Chunks vanilla only partly generated (no blocks yet) are treated as absent.
-                if ch.highest_non_empty_section().is_none() && c.str("status").is_some_and(|s| s != "minecraft:full" && s != "full") {
-                    return None;
-                }
-                Some(ch)
+        let parsed = nbt::read_root(&bytes).map_err(|e| e.0).and_then(|mut c| {
+            // What vanilla only partly generated is as good as absent.
+            if !self.bring_up_to_date(&mut c) {
+                return Ok(None);
             }
+            let mut ch = Chunk::from_nbt_in(&c, self.dim)?;
+            self.biomes_of_blocks(pos, &c, &mut ch);
+            Ok(Some(ch))
+        });
+        match parsed {
+            Ok(ch) => ch,
             Err(e) => {
                 log::warn!("chunk {} {} is unreadable ({e}); using generated terrain", pos.x, pos.z);
                 None

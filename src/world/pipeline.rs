@@ -986,7 +986,7 @@ impl LightView for Area<'_> {
 
 /// `pack` for a section of a chunk that was made: one that is the same value throughout (the
 /// air above the ground, the stone below, most biomes) is found without building anything.
-fn pack_section<T: Copy + PartialEq>(vals: Values<T>, to: impl Fn(T) -> u16, min_bits: u8) -> Blocks {
+pub(super) fn pack_section<T: Copy + PartialEq>(vals: Values<T>, to: impl Fn(T) -> u16, min_bits: u8) -> Blocks {
     let vals = match vals {
         Values::All(v) => return Blocks::Single(to(v)),
         Values::Each(vals) => vals,

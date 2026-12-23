@@ -543,6 +543,11 @@ pub struct NoiseBiomes {
 }
 
 impl NoiseBiomes {
+    /// From the biomes of layers of 4x4 cells, the lowest of them at quart y `min_qy`.
+    pub fn from_cells(biomes: Vec<BiomeId>, min_qy: i32) -> NoiseBiomes {
+        NoiseBiomes { qh: biomes.len() as i32 / 16, biomes, min_qy }
+    }
+
     #[inline]
     pub(crate) fn idx(qx: i32, qy: i32, qz: i32) -> usize {
         ((qy * 4 + qz) * 4 + qx) as usize

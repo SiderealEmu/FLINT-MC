@@ -587,7 +587,9 @@ impl Sim {
         if trig.get(kind::INVENTORY_CHANGED).is_empty() {
             return;
         }
-        for slot in 0..crate::game::inventory::CRAFT {
+        // (In the order of the player's screen: the first of several that count is the one noted.)
+        use crate::game::inventory::{FEET, HEAD, OFFHAND};
+        for slot in (FEET..=HEAD).rev().chain(9..FEET).chain(0..9).chain([OFFHAND]) {
             if mask & (1u64 << slot) == 0 {
                 continue;
             }
