@@ -227,3 +227,65 @@ fn it_goes_on_after_a_silence() {
     cut.cut = (Duration::from_millis(400), Duration::from_millis(1900));
     within("nothing for 1.5 s", cut, WORLD, 5.0);
 }
+
+/// After a world has come, a game says a little every tick and now and then a little more.
+/// All of it goes out at once: the few bytes on a quiet line say nothing about how fast it is.
+#[test]
+fn small_messages_on_a_quiet_line_do_not_wait() {
+    const TICK: Duration = Duration::from_millis(50);
+    for (delay_ms, world) in [(0, 0), (0, 1_000_000), (1, 1_000_000), (15, 1_000_000), (60, 1_000_000)] {
+        let (mut a, mut b, addr_a, addr_b) = pair();
+        let (mut down, mut up) = (Way::new(50.0, delay_ms, 200.0), Way::new(10.0, delay_ms, 1000.0));
+        let start = Instant::now();
+        let mut now = Duration::ZERO;
+        let mut left = world;
+        let mut said: VecDeque<Duration> = VecDeque::new();
+        let mut next = Duration::from_secs(2);
+        let mut latest = Duration::ZERO;
+        while now < Duration::from_secs(40) {
+            let at = start + now;
+            while left > 0 && a.assoc.stream(0).unwrap().buffered_amount().unwrap() < 256 * 1024 {
+                a.assoc.stream(0).unwrap().write(&[1; MESSAGE]).unwrap();
+                left -= MESSAGE;
+            }
+            if now >= next {
+                assert_eq!(left, 0, "the world is there");
+                // Every second tick on average; 6 KB about once in two seconds.
+                let size = match (down.random() * 40.0) as u32 {
+                    0 => 6000,
+                    1..20 => 40,
+                    _ => 0,
+                };
+                if size > 0 {
+                    a.assoc.stream(0).unwrap().write(&vec![2; size]).unwrap();
+                    said.push_back(now);
+                }
+                next += TICK;
+            }
+            a.assoc.handle_timeout(at);
+            b.assoc.handle_timeout(at);
+            while down.flying.front().is_some_and(|p| p.0 <= now) {
+                let packet = down.flying.pop_front().unwrap().1;
+                b.receive(at, addr_a, packet);
+            }
+            while up.flying.front().is_some_and(|p| p.0 <= now) {
+                let packet = up.flying.pop_front().unwrap().1;
+                a.receive(at, addr_b, packet);
+            }
+            while let Some(chunks) = b.assoc.stream(0).unwrap().read().unwrap() {
+                if chunks.len() != MESSAGE {
+                    latest = latest.max(now - said.pop_front().unwrap());
+                }
+            }
+            for packet in b.drain(at) {
+                up.send(now, packet);
+            }
+            for packet in a.drain(at) {
+                down.send(now, packet);
+            }
+            now += Duration::from_micros(500);
+        }
+        println!("{delay_ms} ms, {world} bytes before: at most {latest:?} late");
+        assert!(latest <= Duration::from_millis(delay_ms + 10), "{delay_ms} ms away, a message came {latest:?} late");
+    }
+}
