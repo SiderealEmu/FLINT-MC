@@ -14,6 +14,8 @@ pub mod dimgen;
 pub mod dimtype;
 pub mod disk;
 pub mod encode;
+mod flood;
+mod recent;
 pub mod light;
 pub mod made;
 pub mod missing;
@@ -221,17 +223,28 @@ pub struct Near {
     chunks: RefCell<[Option<(ChunkPos, Arc<LiveChunk>)>; 64]>,
     /// The places taken, a bit for each.
     taken: std::cell::Cell<u64>,
+    /// The blocks read last, if they are kept (`Near::keeping`).
+    read: Option<recent::Read>,
 }
 
 impl Default for Near {
     fn default() -> Near {
-        Near { chunks: RefCell::new([const { None }; 64]), taken: Default::default() }
+        Near { chunks: RefCell::new([const { None }; 64]), taken: Default::default(), read: None }
     }
 }
 
 impl Near {
+    /// One that also keeps the blocks themselves, for who reads the same ones often. It is for
+    /// one world until `forget`.
+    pub fn keeping() -> Near {
+        Near { read: Some(Default::default()), ..Default::default() }
+    }
+
     /// Let go of all chunks.
     pub fn forget(&self) {
+        if let Some(r) = &self.read {
+            r.forget();
+        }
         let mut taken = self.taken.take();
         if taken != 0 {
             let mut chunks = self.chunks.borrow_mut();
@@ -316,6 +329,8 @@ pub struct World {
     java_raw_below: usize,
     /// How many changes chunks had, also by coming and going.
     edits: AtomicU64,
+    /// Which blocks changed last (for `Near::keeping`).
+    recent: recent::Changes,
     shards: Vec<RwLock<rustc_hash::FxHashMap<ChunkPos, Arc<LiveChunk>>>>,
     /// Chunks asked of the generator and not delivered yet (sharded like `shards`), with the
     /// time in seconds the game last asked for them itself (None: only for players to see).
@@ -906,6 +921,7 @@ impl World {
             template_bedrock: OnceLock::new(),
             java_raw_below: if java_threshold < 0 { usize::MAX } else { java_threshold as usize },
             edits: AtomicU64::new(0),
+            recent: Default::default(),
             shards: (0..SHARDS).map(|_| RwLock::default()).collect(),
             pending: (0..SHARDS).map(|_| Mutex::new(Default::default())).collect(),
             views: Default::default(),
@@ -1004,6 +1020,7 @@ impl World {
             template_bedrock: OnceLock::new(),
             java_raw_below: overworld.java_raw_below,
             edits: AtomicU64::new(0),
+            recent: Default::default(),
             shards: (0..SHARDS).map(|_| RwLock::default()).collect(),
             pending: (0..SHARDS).map(|_| Mutex::new(Default::default())).collect(),
             views: Default::default(),
@@ -1818,6 +1835,12 @@ impl World {
         self.lids.stand_in([x, y, z]).or_else(|| self.movers.holds([x, y, z])).unwrap_or_else(|| self.get_block(x, y, z))
     }
 
+    /// `support` for many reads close together.
+    #[inline]
+    pub fn support_near(&self, near: &Near, x: i32, y: i32, z: i32) -> u16 {
+        self.lids.stand_in([x, y, z]).or_else(|| self.movers.holds([x, y, z])).unwrap_or_else(|| self.block_near(near, x, y, z))
+    }
+
     /// `get_block` for many reads close together.
     #[inline]
     pub fn block_near(&self, near: &Near, x: i32, y: i32, z: i32) -> u16 {
@@ -1835,6 +1858,14 @@ impl World {
         if !self.dim.contains_y(y) {
             return Some(ids::AIR);
         }
+        match &near.read {
+            Some(r) => r.get(&self.recent, x, y, z, || self.read_chunk_near(near, x, y, z, find)),
+            None => self.read_chunk_near(near, x, y, z, find),
+        }
+    }
+
+    #[inline]
+    fn read_chunk_near(&self, near: &Near, x: i32, y: i32, z: i32, find: impl FnOnce(ChunkPos) -> Option<Arc<LiveChunk>>) -> Option<u16> {
         let pos = ChunkPos::of_block(x, z);
         let mut chunks = near.chunks.borrow_mut();
         let i = ((pos.x & 7) << 3 | (pos.z & 7)) as usize;
@@ -1911,6 +1942,7 @@ impl World {
             }
             fix_block_entity(c, x, y, z, prev, state);
             drop(g);
+            self.recent.add(x, y, z);
             self.changed(&center_live);
             self.changes.mark(center);
             self.after_set(x, y, z, prev, state);
@@ -1939,6 +1971,7 @@ impl World {
         let touched = area.touched;
         drop(area);
         drop(guards);
+        self.recent.add(x, y, z);
         for (i, l) in lives.iter().enumerate() {
             if let (true, Some(l)) = (touched[i], l) {
                 self.changed(l);
@@ -2398,50 +2431,26 @@ struct Area<'a> {
     touched: [bool; 9],
 }
 
-impl Area<'_> {
-    #[inline]
-    fn slot(&self, x: i32, z: i32) -> Option<usize> {
-        let (dx, dz) = ((x >> 4) - self.cx + 1, (z >> 4) - self.cz + 1);
-        if (0..3).contains(&dx) && (0..3).contains(&dz) { Some((dz * 3 + dx) as usize) } else { None }
-    }
-    #[inline]
-    fn chunk(&self, x: i32, z: i32) -> Option<&Chunk> {
-        self.slot(x, z).and_then(|i| self.slots[i].as_deref()).map(|a| &**a)
-    }
-    fn chunk_mut(&mut self, i: usize) -> &mut Chunk {
-        self.touched[i] = true;
-        Arc::make_mut(self.slots[i].as_deref_mut().expect("loaded"))
-    }
-}
-
 impl LightView for Area<'_> {
-    fn block(&self, x: i32, ly: i32, z: i32) -> Option<u16> {
-        self.chunk(x, z)?.block(x & 15, ly, z & 15)
+    #[inline]
+    fn chunk(&self, slot: usize) -> Option<&Chunk> {
+        self.slots[slot].as_deref().map(|a| &**a)
     }
-    fn light(&self, sky: bool, x: i32, ly: i32, z: i32) -> u8 {
-        self.chunk(x, z).map_or(0, |c| c.light(sky, x & 15, ly, z & 15))
+    fn chunk_mut(&mut self, slot: usize) -> &mut Chunk {
+        self.touched[slot] = true;
+        Arc::make_mut(self.slots[slot].as_deref_mut().expect("loaded"))
     }
-    fn set_light(&mut self, sky: bool, x: i32, ly: i32, z: i32, v: u8) {
-        if let Some(i) = self.slot(x, z) {
-            if self.slots[i].is_some() {
-                self.chunk_mut(i).set_light(sky, x & 15, ly, z & 15, v);
-            }
-        }
+    fn corner(&self) -> (i32, i32) {
+        (self.cx * 16, self.cz * 16)
     }
     fn column_top(&self, x: i32, z: i32) -> i32 {
-        self.chunk(x, z).map_or(i32::MAX, |c| {
+        self.slot(x, z).and_then(|i| self.chunk(i)).map_or(i32::MAX, |c| {
             // (`Chunk::set` keeps the heights; what stands elsewhere in the chunk costs nothing.)
             let top = c.heightmaps[chunk::HM_WORLD_SURFACE][((z & 15) << 4 | x & 15) as usize] as i32 + 16;
             #[cfg(test)]
             assert!((top..c.column_top(x & 15, z & 15)).all(|ly| c.block(x & 15, ly, z & 15).is_none_or(|s| registry().info(s).has(flag::AIR))), "something above the height of {x} {z}");
             top
         })
-    }
-    fn has_sky(&self) -> bool {
-        self.slots[4].as_deref().is_none_or(|c| c.dim.has_skylight())
-    }
-    fn lys(&self) -> std::ops::Range<i32> {
-        self.slots.iter().flatten().next().expect("loaded").dim.light_ly()
     }
 }
 

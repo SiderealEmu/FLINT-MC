@@ -19,6 +19,7 @@ use crate::data::items::{self, block_extra, tags};
 use crate::data::reloaded::ItemTag;
 use crate::plugin::HealCause;
 use crate::world::{ChunkPos, Near, World};
+use containers::Containers;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Duration;
 
@@ -45,6 +46,7 @@ mod bundle;
 mod bookshelf;
 mod cake;
 mod composter;
+mod containers;
 mod flower_pot;
 mod jukebox;
 mod lectern;
@@ -194,7 +196,7 @@ mod commands;
 mod dispenser;
 mod effects;
 mod fluids;
-mod hopper;
+pub(super) mod hopper;
 mod maps;
 mod melee;
 #[cfg(test)]
@@ -743,9 +745,6 @@ impl Entity {
     }
 }
 
-/// Live block inventories by place.
-type Containers = rustc_hash::FxHashMap<[i32; 3], BlockInv>;
-
 struct Sim {
     /// The active level's world (see levels.rs).
     world: Arc<World>,
@@ -776,7 +775,7 @@ struct Sim {
     ticking: HashSet<[i32; 3]>,
     /// The world's ticker list version last looked at.
     tickers_seen: u32,
-    /// Containers a hopper made live, with the tick it last touched them.
+    /// Containers a hopper made live, with the tick it last touched them (hopper.rs).
     hopper_used: rustc_hash::FxHashMap<[i32; 3], u64>,
     /// Dropped items by the block they are in, and the tick that was worked out on.
     item_index: (u64, HashMap<[i32; 3], Vec<i32>>),
@@ -1030,7 +1029,7 @@ impl Sim {
             }
             settings.gamemode = 3;
         }
-        let mut sim = Sim { rules, sequences, block_answered: None, click: Default::default(), time, world, s: settings, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, arrivals: 0, tick: 0, turns_due: false, online, any_moved: false, near: Default::default(), containers: Default::default(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: Default::default(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), aways: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), held: Default::default(), debug: Default::default(), parking: false, land: Default::default() };
+        let mut sim = Sim { rules, sequences, block_answered: None, click: Default::default(), time, world, s: settings, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, arrivals: 0, tick: 0, turns_due: false, online, any_moved: false, near: Near::keeping(), containers: Default::default(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: Default::default(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), aways: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), held: Default::default(), debug: Default::default(), parking: false, land: Default::default() };
         sim.entities.sections.clock = sim.mobs.list.sections.clock.clone();
         sim.next_id = sim.s.first_entity_id.max(1);
         sim.apply_rules();
@@ -2910,6 +2909,14 @@ impl Sim {
             if !border.contains_block(pos) {
                 continue;
             }
+            match self.hopper_idles(pos) {
+                hopper::Idle::Yes => continue,
+                hopper::Idle::No => {
+                    self.tick_hopper(pos);
+                    continue;
+                }
+                hopper::Idle::NoHopper => {}
+            }
             if !self.containers.contains_key(&pos) {
                 let state = self.world.get_block(x, y, z);
                 if kind::of(state) == Kind::MovingPiston {
@@ -2945,9 +2952,10 @@ impl Sim {
                 }
                 self.load_container(pos);
             }
-            let Some(c) = self.containers.get_mut(&pos) else { continue };
+            let Some(c) = self.containers.machine(&pos) else { continue };
             let Some(m) = &mut c.machine else { continue };
             match m {
+                // (It was read just now, with nothing noted of it yet.)
                 super::machine::Machine::Hopper(_) => {
                     self.tick_hopper(pos);
                     continue;
@@ -2995,6 +3003,7 @@ impl Sim {
                 c.machine_dirty = true;
             }
             if out.changed {
+                self.containers.touch(&pos);
                 self.contents_changed(pos);
             }
             if !crackles.is_empty() {

@@ -10,16 +10,23 @@
 //! from the sides; a crafter takes items only into switched-on slots, spreading them over
 //! its grid. A double chest is one 54-slot inventory, right half first, and hoppers
 //! reach it even when a block on top keeps it from opening.
+//!
+//! Most hoppers have nothing to do most of the time. One whose turn moved nothing notes what
+//! it looked at (`Rest`), and as long as all of that is as it was its turns end there.
 
 use super::sections::turn;
 use super::*;
 use crate::game::container;
-use crate::game::machine::{self, Machine};
+use crate::game::machine::{self, Hopper, Machine};
 
 /// Ticks a hopper waits after moving an item (vanilla `MOVE_ITEM_SPEED`).
 const MOVE_ITEM_SPEED: i32 = 8;
 /// A container a hopper touched stays loaded this long after the last touch.
 const KEEP_LOADED: u64 = 100;
+
+/// A resting hopper looks at everything again this often all the same: that is what keeps the
+/// containers next to it loaded.
+const REST_FOR: i64 = 16;
 
 /// Slot numbers 0..54, to hand out as slices (a double chest has 54 slots).
 static ALL_SLOTS: [usize; 54] = {
@@ -105,6 +112,57 @@ impl Inv {
     }
 }
 
+/// What a hopper's turn came to nothing by. The next turn would too while the blocks are the
+/// same, nobody has touched the containers and no vehicle or item is where one would count.
+#[derive(Clone, Debug)]
+pub(crate) struct Rest {
+    /// Itself, and both halves of what it would give to and of what it would take from.
+    seen: [Seen; 5],
+    n: u8,
+    /// There is no container in this block, so the chest of a vehicle would do.
+    vehicle: [Option<[i32; 3]>; 2],
+    /// Items could lie on it.
+    items: bool,
+}
+
+/// What a hopper's next turn is like.
+pub(super) enum Idle {
+    /// Nothing happened in it, and it is over.
+    Yes,
+    No,
+    NoHopper,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Seen {
+    pos: [i32; 3],
+    state: u16,
+    /// `BlockInv::touched`, 0 where there is no container.
+    touched: u64,
+}
+
+impl Rest {
+    fn saw(&mut self, seen: Seen) {
+        self.seen[self.n as usize] = seen;
+        self.n += 1;
+    }
+}
+
+/// The type of the block entity of a block if hoppers move items in and out of it.
+fn reachable_block(state: u16) -> Option<&'static str> {
+    static OF: std::sync::OnceLock<Vec<Option<&'static str>>> = std::sync::OnceLock::new();
+    let r = registry();
+    let of = OF.get_or_init(|| r.blocks.iter().map(|b| crate::data::block_entities::of_block(b.name).filter(|ty| reachable(ty))).collect());
+    of[r.block_index(state) as usize]
+}
+
+/// The place an area's items stand in: they are 0.25 wide and tall.
+fn item_blocks(area: &Aabb) -> impl Iterator<Item = [i32; 3]> {
+    let lo = [(area.min[0] - 0.125).floor() as i32, (area.min[1] - 0.25).floor() as i32, (area.min[2] - 0.125).floor() as i32];
+    let hi = [(area.max[0] + 0.125).floor() as i32, area.max[1].floor() as i32, (area.max[2] + 0.125).floor() as i32];
+    (lo[0]..=hi[0]).flat_map(move |x| (lo[1]..=hi[1]).flat_map(move |y| (lo[2]..=hi[2]).map(move |z| [x, y, z])))
+}
+
 /// Block entity types hoppers move items in and out of.
 pub(super) fn reachable(ty: &str) -> bool {
     crate::data::block_entities::plugin_container(ty) || matches!(ty, "chest" | "trapped_chest" | "barrel" | "shulker_box" | "dispenser" | "dropper" | "hopper" | "furnace" | "blast_furnace" | "smoker" | "brewing_stand" | "crafter" | "jukebox" | "decorated_pot" | "chiseled_bookshelf" | "shelf")
@@ -165,10 +223,7 @@ impl Sim {
         if let Some(ty) = super::composter::container_of(state) {
             return Some(Inv::one(pos, ty));
         }
-        let ty = crate::data::block_entities::of_block(r.block_of(state).name)?;
-        if !reachable(ty) {
-            return None;
-        }
+        let ty = reachable_block(state)?;
         let mut inv = Inv::one(pos, ty);
         if ty == "chest" || ty == "trapped_chest" {
             if let Some(other) = double_chest_partner(&self.world, pos, state) {
@@ -201,6 +256,9 @@ impl Sim {
     /// chest fills it.
     pub(super) fn vehicle_inv(&mut self, c: [f64; 3]) -> Option<Inv> {
         let area = Aabb { min: [c[0] - 0.5, c[1] - 0.5, c[2] - 0.5], max: [c[0] + 0.5, c[1] + 0.5, c[2] + 0.5] };
+        if !self.chest_rides_by(&area) {
+            return None;
+        }
         let mut found: Vec<i32> = self.mobs.list.near(&area).iter().filter(|m| mob::vehicle::chest(m).is_some()).map(|m| m.id).collect();
         found.sort_unstable();
         let id = match found.len() {
@@ -211,6 +269,20 @@ impl Sim {
         self.unpack_vehicle_loot(id, None);
         let slots = self.mobs.list.get(&id).and_then(|m| mob::vehicle::chest(m)).map(|c| c.items.len())?;
         Some(Inv::of_vehicle(id, slots))
+    }
+
+    /// Whether a vehicle with a chest touches an area.
+    fn chest_rides_by(&self, area: &Aabb) -> bool {
+        self.mobs.list.any_near(area, |m| mob::vehicle::chest(m).is_some())
+    }
+
+    /// The slots of blocks that hold stacks (a composter and a vehicle do not).
+    fn block_stacks(&self, inv: &Inv) -> Option<[&[ItemStack]; 2]> {
+        if inv.vehicle.is_some() || inv.ty.starts_with("composter") {
+            return None;
+        }
+        let of = |p| self.containers.get(p).map_or(&[][..], |c| &c.items[..]);
+        Some([of(&inv.parts[0]), if inv.double { of(&inv.parts[1]) } else { &[] }])
     }
 
     pub(super) fn inv_get(&self, inv: &Inv, slot: usize) -> ItemStack {
@@ -270,6 +342,13 @@ impl Sim {
 
     /// Vanilla `isFullContainer`: every slot reachable through the face holds a full stack.
     fn inv_full(&self, inv: &Inv, face: Face) -> bool {
+        if let Some(parts) = self.block_stacks(inv) {
+            let (n, slots) = (container::size_of(inv.ty), inv.slots(face));
+            return slots.iter().all(|&s| {
+                let st = if inv.double && s >= n { parts[1].get(s - n) } else { parts[0].get(s) };
+                st.is_some_and(|st| !st.is_empty() && st.count >= st.max_stack())
+            });
+        }
         inv.slots(face).iter().all(|&s| {
             let st = self.inv_get(inv, s);
             !st.is_empty() && st.count >= st.max_stack()
@@ -355,14 +434,44 @@ impl Sim {
         stack
     }
 
+    /// The turns of a hopper in which nothing can happen: it waits after moving an item, or it
+    /// rests. That is most of them, so this looks for it once.
+    pub(super) fn hopper_idles(&mut self, pos: [i32; 3]) -> Idle {
+        let tick = self.tick;
+        let Some(c) = self.containers.machine(&pos) else { return Idle::NoHopper };
+        let Some(Machine::Hopper(h)) = &mut c.machine else { return Idle::NoHopper };
+        if h.cooldown > 1 {
+            h.cooldown -= 1;
+            h.ticked = tick;
+            c.machine_dirty = true;
+            return Idle::Yes;
+        }
+        let Some(rest) = &h.rest else { return Idle::No };
+        if (tick as i64 + pos.iter().map(|v| *v as i64).sum::<i64>()).rem_euclid(REST_FOR) == 0 {
+            return Idle::No;
+        }
+        if rest.items {
+            self.index_items();
+        }
+        let Some(Machine::Hopper(Hopper { rest: Some(rest), .. })) = self.containers.get(&pos).and_then(|c| c.machine.as_ref()) else { return Idle::No };
+        if !self.hopper_rests(rest) {
+            return Idle::No;
+        }
+        if let Some(Machine::Hopper(h)) = self.containers.machine(&pos).and_then(|c| c.machine.as_mut()) {
+            h.ticked = tick;
+        }
+        Idle::Yes
+    }
+
     /// One tick of a hopper (vanilla `pushItemsTick`).
     pub(super) fn tick_hopper(&mut self, pos: [i32; 3]) {
         let tick = self.tick;
-        let Some(c) = self.containers.get_mut(&pos) else { return };
+        let Some(c) = self.containers.machine(&pos) else { return };
         let Some(Machine::Hopper(h)) = &mut c.machine else { return };
+        h.rest = None;
+        h.ticked = tick;
         let before = h.cooldown;
         h.cooldown -= 1;
-        h.ticked = tick;
         if h.cooldown > 0 {
             c.machine_dirty = true;
             return;
@@ -371,7 +480,84 @@ impl Sim {
         if before != 0 {
             c.machine_dirty = true;
         }
-        self.hopper_move(pos, Self::hopper_suck);
+        if !self.hopper_move(pos, Self::hopper_suck) {
+            let rest = self.hopper_rest(pos).map(Box::new);
+            if let Some(Machine::Hopper(h)) = self.containers.machine(&pos).and_then(|c| c.machine.as_mut()) {
+                h.rest = rest;
+            }
+        }
+    }
+
+    fn hopper_sees(&self, pos: [i32; 3]) -> Seen {
+        Seen { pos, state: self.bs(pos), touched: self.containers.get(&pos).map_or(0, |c| c.touched) }
+    }
+
+    /// Whether everything is still as a hopper's turn found it when it moved nothing.
+    fn hopper_rests(&self, rest: &Rest) -> bool {
+        rest.seen[..rest.n as usize].iter().all(|s| self.hopper_sees(s.pos) == *s)
+            && !rest.vehicle.iter().flatten().any(|&[x, y, z]| {
+                let min = [x as f64, y as f64, z as f64];
+                self.chest_rides_by(&Aabb { min, max: min.map(|v| v + 1.0) })
+            })
+            && !(rest.items && self.items_stand_in(&suck_area(rest.seen[0].pos)))
+    }
+
+    /// What the hopper at `pos` has just moved nothing by. None: that is not easily told (a
+    /// composter, a crafter).
+    fn hopper_rest(&self, pos: [i32; 3]) -> Option<Rest> {
+        let mut rest = Rest { seen: Default::default(), n: 0, vehicle: [None; 2], items: false };
+        rest.saw(self.hopper_sees(pos));
+        let r = registry();
+        let state = rest.seen[0].state;
+        if r.block_of(state).name != "hopper" {
+            return None;
+        }
+        // (Switched off, it looks at nothing else.)
+        if r.prop(state, "enabled") == Some("false") {
+            return Some(rest);
+        }
+        let [x, y, z] = pos;
+        let me = Inv::one(pos, "hopper");
+        let mut look = |at: [i32; 3], i: usize| {
+            let seen = self.hopper_sees(at);
+            let ty = reachable_block(seen.state);
+            if matches!(ty, Some("crafter" | "jukebox")) || super::composter::container_of(seen.state).is_some() {
+                return None;
+            }
+            rest.saw(seen);
+            if ty.is_none() {
+                rest.vehicle[i] = Some(at);
+            } else if seen.touched == 0 {
+                return None;
+            }
+            if matches!(ty, Some("chest" | "trapped_chest")) && r.prop(seen.state, "type") != Some("single") {
+                let other = self.hopper_sees(double_chest_partner(&self.world, at, seen.state)?);
+                if other.touched == 0 {
+                    return None;
+                }
+                rest.saw(other);
+            }
+            Some((seen.state, ty.is_some()))
+        };
+        if !self.inv_empty(&me) {
+            let (dx, dy, dz) = place::facing_step(r.prop(state, "facing").unwrap_or("down"));
+            look([x + dx, y + dy, z + dz], 0)?;
+        }
+        if !self.hopper_is_full(&me) {
+            let (above, container) = look([x, y + 1, z], 1)?;
+            rest.items = !container && !Self::shut_by(above);
+        }
+        Some(rest)
+    }
+
+    /// Whether no item falls into a hopper under this block.
+    fn shut_by(above: u16) -> bool {
+        full_block(above) && !tags().block("does_not_block_hoppers").is_some_and(|t| t.contains(registry().block_index(above)))
+    }
+
+    /// `inventoryFull`.
+    fn hopper_is_full(&self, me: &Inv) -> bool {
+        self.containers.get(&me.parts[0]).is_some_and(|c| c.items.iter().all(|s| !s.is_empty() && s.count == s.max_stack()))
     }
 
     /// `HopperBlockEntity.entityInside`: an item that moves through a hopper's bowl goes in
@@ -388,24 +574,20 @@ impl Sim {
     }
 
     /// `tryMoveItems` of a hopper that is not cooling down: one item out of it, and in what
-    /// `take` finds.
-    fn hopper_move(&mut self, pos: [i32; 3], take: impl FnOnce(&mut Sim, &Inv) -> bool) {
+    /// `take` finds. Says whether anything moved.
+    fn hopper_move(&mut self, pos: [i32; 3], take: impl FnOnce(&mut Sim, &Inv) -> bool) -> bool {
         let [x, y, z] = pos;
         let state = self.world.get_block(x, y, z);
         let r = registry();
         if r.block_of(state).name != "hopper" || r.prop(state, "enabled") == Some("false") {
-            return;
+            return false;
         }
         let me = Inv::one(pos, "hopper");
         let mut changed = false;
         if !self.inv_empty(&me) {
             changed = self.hopper_eject(&me, r.prop(state, "facing").unwrap_or("down"));
         }
-        let full = (0..5).all(|i| {
-            let s = self.inv_get(&me, i);
-            !s.is_empty() && s.count == s.max_stack()
-        });
-        if !full {
+        if !self.hopper_is_full(&me) {
             changed |= take(self, &me);
         }
         if changed {
@@ -418,6 +600,7 @@ impl Sim {
             }
             self.contents_changed(pos);
         }
+        changed
     }
 
     /// Vanilla `ejectItems`: one item of the first stack that fits into the block faced.
@@ -451,16 +634,32 @@ impl Sim {
             return self.inv_pull(&src, me);
         }
         let above = self.world.get_block(x, y + 1, z);
-        if full_block(above) && !tags().block("does_not_block_hoppers").is_some_and(|t| t.contains(registry().block_index(above))) {
+        if Self::shut_by(above) {
             return false;
         }
         self.inv_take_items(me, &suck_area([x, y, z]))
     }
 
+    /// The first of `slots` from the one with number `from` on that has something in it (or may
+    /// have).
+    fn next_stack(&self, inv: &Inv, slots: &[usize], from: usize) -> Option<usize> {
+        let Some(parts) = self.block_stacks(inv) else { return (from < slots.len()).then_some(from) };
+        let n = container::size_of(inv.ty);
+        (from..slots.len()).find(|&k| {
+            let slot = slots[k];
+            let stack = if inv.double && slot >= n { parts[1].get(slot - n) } else { parts[0].get(slot) };
+            stack.is_some_and(|s| !s.is_empty())
+        })
+    }
+
     /// The first half of `suckInItems`: one item out of a container's first stack that the
     /// taker has room for (`tryTakeInItemFromSlot` over the slots its bottom gives).
     fn inv_pull(&mut self, src: &Inv, me: &Inv) -> bool {
-        for &slot in src.slots(Face::Down) {
+        let slots = src.slots(Face::Down);
+        let mut next = 0;
+        while let Some(k) = self.next_stack(src, slots, next) {
+            next = k + 1;
+            let slot = slots[k];
             let s = self.inv_get(src, slot);
             if s.is_empty() || !Self::inv_gives(src, slot, &s, Face::Down) {
                 continue;
@@ -483,34 +682,37 @@ impl Sim {
         false
     }
 
+    /// Finds the dropped items by block, once a tick for all hoppers.
+    fn index_items(&mut self) {
+        if self.item_index.0 == self.tick {
+            return;
+        }
+        let mut index: HashMap<[i32; 3], Vec<i32>> = HashMap::new();
+        for (id, e) in &self.entities {
+            if matches!(e.body, Body::Item { .. }) {
+                index.entry(e.pos.map(|v| v.floor() as i32)).or_default().push(*id);
+            }
+        }
+        self.item_index = (self.tick, index);
+    }
+
+    /// Whether an item may touch an area: some stood in its blocks when they were looked for.
+    fn items_stand_in(&self, area: &Aabb) -> bool {
+        !self.item_index.1.is_empty() && item_blocks(area).any(|at| self.item_index.1.contains_key(&at))
+    }
+
     /// Dropped items touching an area go into an inventory, in the order vanilla finds them, until one goes
     /// in whole (`HopperBlockEntity.addItem(container, itemEntity)` over the items found).
     fn inv_take_items(&mut self, me: &Inv, area: &Aabb) -> bool {
-        if self.item_index.0 != self.tick {
-            // Dropped items by block, built once a tick for all hoppers.
-            let mut index: HashMap<[i32; 3], Vec<i32>> = HashMap::new();
-            for (id, e) in &self.entities {
-                if matches!(e.body, Body::Item { .. }) {
-                    index.entry(e.pos.map(|v| v.floor() as i32)).or_default().push(*id);
-                }
-            }
-            self.item_index = (self.tick, index);
-        }
-        if self.item_index.1.is_empty() {
+        self.index_items();
+        if !self.items_stand_in(area) {
             return false;
         }
-        // An item is 0.25 wide and tall, so one touching the area stands in these blocks.
-        let lo = [(area.min[0] - 0.125).floor() as i32, (area.min[1] - 0.25).floor() as i32, (area.min[2] - 0.125).floor() as i32];
-        let hi = [(area.max[0] + 0.125).floor() as i32, area.max[1].floor() as i32, (area.max[2] + 0.125).floor() as i32];
         let mut found = Vec::new();
-        for bx in lo[0]..=hi[0] {
-            for by in lo[1]..=hi[1] {
-                for bz in lo[2]..=hi[2] {
-                    for id in self.item_index.1.get(&[bx, by, bz]).into_iter().flatten() {
-                        if let Some(e) = self.entities.get(id).filter(|e| e.bb().intersects(area)) {
-                            found.push((turn(&e.listed, e.pos), *id));
-                        }
-                    }
+        for at in item_blocks(area) {
+            for id in self.item_index.1.get(&at).into_iter().flatten() {
+                if let Some(e) = self.entities.get(id).filter(|e| e.bb().intersects(area)) {
+                    found.push((turn(&e.listed, e.pos), *id));
                 }
             }
         }
