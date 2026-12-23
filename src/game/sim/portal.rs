@@ -534,7 +534,7 @@ impl Sim {
 
     /// `PortalForcer.findClosestPortalPosition` in the active level: the nearest portal block
     /// in the square (then the lowest).
-    fn find_exit_portal(&self, d: Dim, approx: P) -> Option<P> {
+    pub(super) fn find_exit_portal(&self, d: Dim, approx: P) -> Option<P> {
         let to_nether = d == Dim::Nether;
         let r = if to_nether { 16 } else { 128 };
         let chunks = Self::search_chunks(approx, to_nether);

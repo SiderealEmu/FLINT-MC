@@ -60,14 +60,16 @@ pub(super) fn village(name: &str) -> redstone_tests::TestSim {
     // A creative watcher: entities and points of interest load round players.
     let (w, _rx) = join(&mut t, [0.5, GROUND, -6.5]);
     t.players.get_mut(&w).unwrap().gamemode = 1;
-    for _ in 0..400 {
+    // All of the test's chunks: with a slow disk, a bed in the next one was not known yet.
+    let there = |t: &Sim| (-2..=2).all(|cx| (-2..=2).all(|cz| t.mobs.poi.is_loaded(cx, cz)));
+    for _ in 0..2000 {
         step(&mut t, 1);
-        if t.mobs.poi.is_loaded(0, 0) {
+        if there(&t) {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
-    assert!(t.mobs.poi.is_loaded(0, 0), "the points of interest never came in");
+    assert!(there(&t), "the points of interest never came in");
     t.set_and_update(BELL, st("bell", &[]));
     t.mobs.poi.apply_changes();
     assert!(t.mobs.poi.acquire(BELL));
@@ -398,10 +400,11 @@ fn a_captain_drops_an_ominous_bottle_only_away_from_raids() {
     assert_eq!(items_named(&t, "white_banner").len(), 1);
 }
 
-/// A villager standing in the village whose meeting point is the bell.
+/// A villager standing in the village whose meeting point is the bell. No raider's axe can end
+/// a test early.
 fn villager(t: &mut Sim, pos: [f64; 3]) -> i32 {
     let brain = "Brain:{memories:{\"minecraft:meeting_point\":{value:{dimension:\"minecraft:overworld\",pos:[I;0,-60,0]}}}}";
-    t.summon_nbt("villager", pos, &nbt(&format!("{{PersistenceRequired:1b,{brain}}}"))).unwrap()
+    t.summon_nbt("villager", pos, &nbt(&format!("{{PersistenceRequired:1b,Invulnerable:1b,{brain}}}"))).unwrap()
 }
 
 fn activity(t: &Sim, id: i32) -> Option<Activity> {
@@ -430,7 +433,8 @@ fn villagers_ring_the_bell_before_a_raid_and_hide_once_the_raiders_come() {
     let (_p, mut rx, raid) = start_raid(&mut t, 0);
     // A long wait for the first wave, so the bell surely rings before it.
     t.raid_set_cooldown(raid, 2000);
-    assert!(step_until(&mut t, 200, |t| activity(t, v) == Some(Activity::PreRaid)), "a raid is coming: {:?}", activity(&t, v));
+    // (It looks 1 tick in 20.)
+    assert!(step_until(&mut t, 1000, |t| activity(t, v) == Some(Activity::PreRaid)), "a raid is coming: {:?} at {:?}, {:?}", activity(&t, v), t.mobs.list[&v].pos, t.raid_infos().iter().map(|r| (r.center, r.active, r.status)).collect::<Vec<_>>());
     let mut rang = false;
     for _ in 0..1000 {
         step(&mut t, 1);
@@ -446,7 +450,7 @@ fn villagers_ring_the_bell_before_a_raid_and_hide_once_the_raiders_come() {
     assert!(t.raid_infos()[0].groups_spawned == 0, "all before the first wave");
     t.raid_set_cooldown(raid, 5);
     assert!(until_wave(&mut t, raid, 50));
-    assert!(step_until(&mut t, 300, |t| activity(t, v) == Some(Activity::Raid)), "the raiders are here: {:?}", activity(&t, v));
+    assert!(step_until(&mut t, 1000, |t| activity(t, v) == Some(Activity::Raid)), "the raiders are here: {:?}", activity(&t, v));
     let hiding = |t: &Sim| match t.mobs.list[&v].ai.mind.get(Mem::HidingPlace) {
         Some(Val::Global(_, p)) => Some(*p),
         _ => None,

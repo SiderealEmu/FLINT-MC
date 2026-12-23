@@ -323,7 +323,8 @@ impl Sim {
                 ok!(self, src, Text::tr("commands.debug.stopped", vec![t(format!("{secs:.2}")), t(ticks), t(tps_text)]), true);
                 Ok(if tps.is_finite() { tps as i32 } else { 0 })
             }
-            _ => self.debug_function(a, src),
+            // (`/debug function` runs in chain.rs.)
+            _ => Ok(0),
         }
     }
 
@@ -518,7 +519,8 @@ fn write_zip(path: &std::path::Path, files: &[(&str, Vec<u8>)]) -> std::io::Resu
 /// indentation and quirks (an error line is not ended before the next command).
 #[derive(Default)]
 pub(in crate::game::sim) struct Tracer {
-    out: String,
+    pub out: String,
+    path: std::path::PathBuf,
     last_indent: i32,
     waiting: bool,
 }
@@ -577,8 +579,8 @@ impl Tracer {
 
 impl Sim {
     /// `/debug function <name>` (vanilla `DebugCommand.TraceCustomExecutor`).
-    fn debug_function(&mut self, a: &Args, src: &Source) -> CResult<i32> {
-        if src.returning {
+    pub(super) fn debug_function(&mut self, frame: &Arc<chain::Frame>, a: &Args, src: &Source, returning: bool) -> CResult<()> {
+        if returning {
             return Err(CmdError::key("commands.debug.function.noReturnRun"));
         }
         if self.cmd.trace.is_some() {
@@ -586,42 +588,37 @@ impl Sim {
         }
         let (_, list) = self.function_arg(a, "name")?;
         let file = format!("debug-trace-{}.txt", file_stamp("_", "", true));
-        let mut bodies = super::functions::Called::with_capacity(list.len());
-        for f in &list {
-            match self.instantiate(f, None) {
-                Ok(body) => bodies.push((f.clone(), body)),
-                Err(e) => self.fail(src, e),
-            }
-        }
-        let total: usize = bodies.iter().map(|(_, b)| b.len()).sum();
-        let tsrc = Source { origin: Origin::Trace, level: src.level.max(2), stores: Vec::new(), forked: false, returning: false, ..src.clone() };
-        self.cmd.trace = Some(Tracer::default());
-        let depth = std::mem::replace(&mut self.cmd.depth, 0);
-        for (f, body) in &bodies {
-            if let Some(tr) = self.cmd.trace.as_mut() {
-                tr.out.push_str(&f.id);
-                tr.out.push('\n');
-            }
-            self.call_function(&f.id, body, &tsrc);
-            self.cmd.ret = None;
-            if self.cmd.aborted {
-                break;
-            }
-        }
-        self.cmd.depth = depth;
-        let out = self.cmd.trace.take().map(|t| t.out).unwrap_or_default();
-        let written = std::fs::create_dir_all("debug").and_then(|_| std::fs::write(std::path::Path::new("debug").join(&file), out));
-        if let Err(e) = written {
+        let mut bodies = functions::Called::with_capacity(list.len());
+        let path = std::path::Path::new("debug").join(&file);
+        if let Err(e) = std::fs::create_dir_all("debug").and_then(|_| std::fs::write(&path, "")) {
             log::warn!("Tracing failed: {e}");
             self.fail(src, Text::key("commands.debug.function.traceFailed"));
+        } else {
+            self.cmd.trace = Some(Box::new(Tracer { path, ..Tracer::default() }));
+            for f in &list {
+                match self.instantiate(f, None) {
+                    Ok(body) => bodies.push(body),
+                    Err(e) => self.fail(src, e),
+                }
+            }
         }
+        let total: usize = bodies.iter().map(|b| b.len()).sum();
         let msg = if bodies.len() == 1 {
-            Text::tr("commands.debug.function.success.single", vec![t(total), t(&bodies[0].0.id), t(&file)])
+            Text::tr("commands.debug.function.success.single", vec![t(total), t(&bodies[0].id), t(&file)])
         } else {
             Text::tr("commands.debug.function.success.multiple", vec![t(total), t(bodies.len()), t(&file)])
         };
-        ok!(self, src, msg, true);
-        Ok(total as i32)
+        let by = Source { origin: Origin::Trace, level: src.level.max(2), ..src.clone() };
+        self.chain_traced(frame, bodies, by, (src.clone(), msg));
+        Ok(())
+    }
+
+    /// The chain ended, and with it the trace.
+    pub(super) fn trace_end(&mut self) {
+        let Some(tr) = self.cmd.trace.take() else { return };
+        if let Err(e) = std::fs::write(&tr.path, &tr.out) {
+            log::warn!("Tracing failed: {e}");
+        }
     }
 
     /// A command failed while `/debug function` traces.

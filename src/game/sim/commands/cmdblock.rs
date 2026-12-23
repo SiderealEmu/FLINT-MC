@@ -12,7 +12,6 @@
 //! writes the block itself and schedules its own tick.
 
 use super::super::update::{P, fl, opposite, rel};
-use super::execute::{Store, StoreTarget};
 use super::*;
 use crate::game::command_out::CmdEvent;
 use crate::game::kind;
@@ -406,9 +405,7 @@ impl Sim {
             rot: [yaw, 0.0],
             eyes: false,
             silent: false,
-            stores: Vec::new(),
-            forked: false,
-            returning: false,
+            told: Default::default(),
             dim,
         };
         let name = cb.name.clone().map_or_else(|| Text::plain("@"), Text);
@@ -425,16 +422,10 @@ impl Sim {
     pub(in crate::game::sim) fn run_as_command_block(&mut self, mut src: Source, command: &str, track: bool, name: Text) -> (i32, Option<Tag>) {
         let dim = self.world.dim();
         src.origin = Origin::Block;
-        src.stores = vec![Store { success: true, target: StoreTarget::CommandBlock }];
+        src.told = chain::counted();
         let outer = self.cmd.block.replace(Run { track, name, out: None, successes: 0 });
         let cause = self.plugins.cause;
-        // A chain of its own (vanilla starts a new execution context), inside whatever is
-        // running.
-        let (quota, aborted) = (self.cmd.quota, self.cmd.aborted);
-        self.begin_chain();
-        self.run_command(src, command);
-        self.cmd.ret = None;
-        (self.cmd.quota, self.cmd.aborted) = (quota, aborted);
+        self.own_chain(|s| s.run_command(src, command));
         self.plugins.cause = cause;
         self.enter(dim);
         let run = std::mem::replace(&mut self.cmd.block, outer);

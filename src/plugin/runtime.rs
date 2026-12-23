@@ -26,7 +26,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.69.0";
+pub const API_VERSION: &str = "0.73.0";
 
 /// The plugin API itself.
 pub const API: &str = include_str!("../../plugin-sdk/wit/flint.wit");
@@ -1284,6 +1284,85 @@ impl Runtime {
         now.get()
     }
 
+    /// What a block drops now (None: nobody touched it). Each plugin sees what the one before
+    /// it made of it.
+    pub fn on_block_drops(&mut self, host: &mut (dyn Host + 'static), player: Option<&Player>, pos: BlockPos, block: &str, drops: Drops) -> Option<Drops> {
+        self.on_drops(host, Ev::BlockDrops, drops, |b, s, d| b.flint_plugin_events().call_on_block_drops(s, player, pos, block, d))
+    }
+
+    /// What a mob drops now.
+    pub fn on_entity_drops(&mut self, host: &mut (dyn Host + 'static), entity: &Entity, killer: Option<i32>, drops: Drops) -> Option<Drops> {
+        self.on_drops(host, Ev::EntityDrops, drops, |b, s, d| b.flint_plugin_events().call_on_entity_drops(s, entity, killer, d))
+    }
+
+    fn on_drops(
+        &mut self,
+        host: &mut (dyn Host + 'static),
+        ev: Ev,
+        drops: Drops,
+        mut f: impl FnMut(&Bindings, &mut Store<State>, &Drops) -> wasmtime::Result<DropsOutcome>,
+    ) -> Option<Drops> {
+        let (now, touched) = (RefCell::new(drops), Cell::new(false));
+        self.each(
+            host,
+            ev,
+            |b, s| {
+                let d = now.borrow().clone();
+                f(b, s, &d)
+            },
+            |o| {
+                let (d, answer) = match o {
+                    DropsOutcome::Unhandled => return Answer::Unhandled,
+                    DropsOutcome::Allow => return Answer::Go,
+                    DropsOutcome::Cancel => (Drops { items: Vec::new(), experience: 0 }, Answer::Stop),
+                    DropsOutcome::Change(d) => (d.clone(), Answer::Go),
+                };
+                now.replace(d);
+                touched.set(true);
+                answer
+            },
+        );
+        touched.get().then(|| now.into_inner())
+    }
+
+    /// What a dying player leaves behind, and what they keep.
+    pub fn on_player_drops(&mut self, host: &mut (dyn Host + 'static), player: &Player, drops: PlayerDrops) -> Parting {
+        let (now, left) = (RefCell::new(drops), Cell::new(Some(false)));
+        self.each(
+            host,
+            Ev::PlayerDrops,
+            |b, s| {
+                let d = now.borrow().clone();
+                b.flint_plugin_events().call_on_player_drops(s, player, &d)
+            },
+            |o| match o {
+                PlayerDropsOutcome::Unhandled => Answer::Unhandled,
+                PlayerDropsOutcome::Allow => Answer::Go,
+                PlayerDropsOutcome::Cancel => {
+                    left.set(None);
+                    Answer::Stop
+                }
+                PlayerDropsOutcome::Change(d) => {
+                    now.replace(d.clone());
+                    left.set(Some(true));
+                    Answer::Go
+                }
+            },
+        );
+        match left.get() {
+            None => Parting::KeepAll,
+            Some(false) => Parting::Usual,
+            Some(true) => Parting::Changed(now.into_inner()),
+        }
+    }
+
+    /// Whether a tree may grow.
+    pub fn on_tree_grow(&mut self, host: &mut (dyn Host + 'static), player: Option<&Player>, pos: BlockPos, block: &str, blocks: &[BlockPos]) -> bool {
+        let mut go = true;
+        self.each(host, Ev::TreeGrow, |b, s| b.flint_plugin_events().call_on_tree_grow(s, player, pos, block, blocks), |o| cancel(*o, &mut go));
+        go
+    }
+
     /// How much health a player gets back (None: a plugin cancelled). Each plugin sees what the
     /// one before it made of it.
     pub fn on_heal(&mut self, host: &mut (dyn Host + 'static), player: &Player, amount: f32, cause: HealCause) -> Option<f32> {
@@ -1632,6 +1711,159 @@ impl Runtime {
         self.ask(host, Ev::OpenContainer, |b, s| b.flint_plugin_events().call_on_open_container(s, player, screen, block, entity))
     }
 
+    pub fn on_move_items(
+        &mut self,
+        host: &mut (dyn Host + 'static),
+        player: &Player,
+        screen: &str,
+        (block, entity): (Option<BlockPos>, Option<i32>),
+        changes: &[SlotChange],
+        dropped: &[ItemStack],
+    ) -> bool {
+        self.ask(host, Ev::MoveItems, |b, s| b.flint_plugin_events().call_on_move_items(s, player, screen, block, entity, changes, dropped))
+    }
+
+    /// What comes out of a grid or a work block. Each plugin sees what the one before it made of it.
+    pub fn on_prepare_result(
+        &mut self,
+        host: &mut (dyn Host + 'static),
+        player: &Player,
+        screen: &str,
+        block: Option<BlockPos>,
+        inputs: &[Option<ItemStack>],
+        made: Made,
+    ) -> Verdict {
+        let (now, said) = (RefCell::new(made), Cell::new(Some(false)));
+        self.each(
+            host,
+            Ev::PrepareResult,
+            |b, s| {
+                let m = now.borrow().clone();
+                b.flint_plugin_events().call_on_prepare_result(s, player, screen, block, inputs, &m)
+            },
+            |o| match o {
+                MadeOutcome::Unhandled => Answer::Unhandled,
+                MadeOutcome::Allow => Answer::Go,
+                MadeOutcome::Cancel => {
+                    said.set(None);
+                    Answer::Stop
+                }
+                MadeOutcome::Change(m) => {
+                    now.replace(m.clone());
+                    said.set(Some(true));
+                    Answer::Go
+                }
+            },
+        );
+        match said.get() {
+            None => Verdict::Nothing,
+            Some(false) => Verdict::Usual,
+            Some(true) => Verdict::Other(now.into_inner()),
+        }
+    }
+
+    /// Something plugins may change, keep from happening or leave alone: each sees what the one
+    /// before it made of it.
+    fn say<T: Clone, R>(
+        &mut self,
+        host: &mut (dyn Host + 'static),
+        ev: Ev,
+        first: T,
+        mut f: impl FnMut(&Bindings, &mut Store<State>, &T) -> wasmtime::Result<R>,
+        read: impl Fn(&R) -> Heard<T>,
+    ) -> Say<T> {
+        let now: RefCell<Say<T>> = RefCell::new(Say::Usual);
+        self.each(
+            host,
+            ev,
+            |b, s| {
+                let is = if let Say::Other(t) = &*now.borrow() { t.clone() } else { first.clone() };
+                f(b, s, &is)
+            },
+            |r| match read(r) {
+                Heard::Unhandled => Answer::Unhandled,
+                Heard::Allow => Answer::Go,
+                Heard::Cancel => {
+                    now.replace(Say::Nothing);
+                    Answer::Stop
+                }
+                Heard::Change(t) => {
+                    now.replace(Say::Other(t));
+                    Answer::Go
+                }
+            },
+        );
+        now.into_inner()
+    }
+
+    /// By how much an item wears that would break at `left`.
+    pub fn on_item_wear(&mut self, host: &mut (dyn Host + 'static), player: &Player, item: &ItemStack, amount: u32, left: u32) -> Say<u32> {
+        self.say(
+            host,
+            Ev::ItemWear,
+            amount,
+            |b, s, n| b.flint_plugin_events().call_on_item_wear(s, player, item, *n, left),
+            |o| match o {
+                AmountOutcome::Unhandled => Heard::Unhandled,
+                AmountOutcome::Allow => Heard::Allow,
+                AmountOutcome::Cancel => Heard::Cancel,
+                AmountOutcome::Change(n) => Heard::Change(*n),
+            },
+        )
+    }
+
+    /// What the three buttons of an enchanting table offer.
+    pub fn on_prepare_enchant(
+        &mut self,
+        host: &mut (dyn Host + 'static),
+        player: &Player,
+        pos: Option<BlockPos>,
+        item: &ItemStack,
+        bookshelves: u32,
+        offers: Vec<EnchantOffer>,
+    ) -> Say<Vec<EnchantOffer>> {
+        self.say(
+            host,
+            Ev::PrepareEnchant,
+            offers,
+            |b, s, o| b.flint_plugin_events().call_on_prepare_enchant(s, player, pos, item, bookshelves, o),
+            |o| match o {
+                EnchantOutcome::Unhandled => Heard::Unhandled,
+                EnchantOutcome::Allow => Heard::Allow,
+                EnchantOutcome::Cancel => Heard::Cancel,
+                EnchantOutcome::Change(o) => Heard::Change(o.clone()),
+            },
+        )
+    }
+
+    /// What a machine makes of what it uses.
+    pub fn on_prepare_make(&mut self, host: &mut (dyn Host + 'static), pos: BlockPos, block: &str, used: &[ItemStack], made: Vec<ItemStack>) -> Say<Vec<ItemStack>> {
+        self.say(
+            host,
+            Ev::PrepareMake,
+            made,
+            |b, s, m| b.flint_plugin_events().call_on_prepare_make(s, pos, block, used, m),
+            |o| match o {
+                MachineOutcome::Unhandled => Heard::Unhandled,
+                MachineOutcome::Allow => Heard::Allow,
+                MachineOutcome::Cancel => Heard::Cancel,
+                MachineOutcome::Change(m) => Heard::Change(m.clone()),
+            },
+        )
+    }
+
+    pub fn on_transform(&mut self, host: &mut (dyn Host + 'static), mob: &Entity, into: &str) -> bool {
+        self.ask(host, Ev::Transform, |b, s| b.flint_plugin_events().call_on_transform(s, mob, into))
+    }
+
+    pub fn on_item_despawn(&mut self, host: &mut (dyn Host + 'static), item: &Entity) -> bool {
+        self.ask(host, Ev::ItemDespawn, |b, s| b.flint_plugin_events().call_on_item_despawn(s, item))
+    }
+
+    pub fn on_hopper_move(&mut self, host: &mut (dyn Host + 'static), from: DataHolder, to: DataHolder, item: &ItemStack) -> bool {
+        self.ask(host, Ev::HopperMove, |b, s| b.flint_plugin_events().call_on_hopper_move(s, from, to, item))
+    }
+
     pub fn on_close_container(&mut self, host: &mut (dyn Host + 'static), player: &Player, screen: &str, block: Option<BlockPos>, entity: Option<i32>) {
         self.tell(host, Ev::CloseContainer, |b, s| b.flint_plugin_events().call_on_close_container(s, player, screen, block, entity));
     }
@@ -1729,6 +1961,14 @@ enum Answer {
     Unhandled,
     Go,
     Stop,
+}
+
+/// What one plugin says to `Runtime::say`.
+enum Heard<T> {
+    Unhandled,
+    Allow,
+    Cancel,
+    Change(T),
 }
 
 fn answer(o: Outcome) -> Answer {
@@ -2337,6 +2577,14 @@ impl server::Host for State {
         self.host().set_slot(player, slot, item.as_ref())
     }
 
+    fn held_slot(&mut self, player: i32) -> Option<u32> {
+        self.host().held_slot(player)
+    }
+
+    fn set_held_slot(&mut self, player: i32, slot: u32) -> Result<(), String> {
+        self.host().set_held_slot(player, slot)
+    }
+
     fn ender_chest(&mut self, player: i32) -> Vec<Option<ItemStack>> {
         self.host().ender_chest(player)
     }
@@ -2873,6 +3121,10 @@ impl server::Host for State {
         self.find_next = self.find_next.wrapping_add(1).max(1);
         self.finding += 1;
         Ok(number)
+    }
+
+    fn portal_exit(&mut self, pos: BlockPos) -> Result<Option<BlockPos>, String> {
+        self.build(|h| h.portal_exit(pos))
     }
 
     fn is_loaded(&mut self, pos: BlockPos) -> bool {

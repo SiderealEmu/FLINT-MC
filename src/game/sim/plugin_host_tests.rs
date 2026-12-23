@@ -238,24 +238,41 @@ fn models_stand_and_spin() {
     let pig = s.summon("pig", [3.5, -60.0, 3.5]).unwrap();
     assert!(s.model_of(pig).is_none() && s.pose_model(pig, pl::ModelPose { x: 0.0, y: 0.0 }).is_err());
 
+    // The angle comes from the world's age, so the test ages it a tick each tick (the
+    // server does that before plugins tick).
+    let tick = |s: &mut Sim| {
+        let t = s.worlds.overworld.game_time();
+        s.worlds.overworld.set_game_time(t + 1);
+        s.plugin_tick();
+    };
+    s.worlds.overworld.set_game_time(0);
     // Nine degrees a tick: each update reaches ten ticks (a quarter turn) ahead.
     s.spin_model(id, pl::ModelAxis::Y, 9.0).unwrap();
     assert_eq!(Look::of(display::item(&s.mobs.list[&id])).unwrap().spin, 9.0);
-    s.plugin_tick();
+    tick(&mut s);
     assert_eq!((quat(&s, meta::DISPLAY_LEFT_ROTATION), glide(&s)), (models::left_rotation([90.0, 90.0], 1, 99.0), 10));
     for _ in 0..9 {
-        s.plugin_tick();
+        tick(&mut s);
     }
     assert_eq!(quat(&s, meta::DISPLAY_LEFT_ROTATION), models::left_rotation([90.0, 90.0], 1, 99.0), "nothing new until it gets there");
-    s.plugin_tick();
+    tick(&mut s);
     assert_eq!(quat(&s, meta::DISPLAY_LEFT_ROTATION), models::left_rotation([90.0, 90.0], 1, 189.0));
     assert_eq!(s.plugins.spinning[&id].angle, 99.0);
 
     // A new pose: at once, from where the spin has got to, and the spin goes on from it.
     s.pose_model(id, pl::ModelPose { x: 0.0, y: -90.0 }).unwrap();
     assert_eq!((quat(&s, meta::DISPLAY_LEFT_ROTATION), glide(&s)), (models::left_rotation([0.0, 270.0], 1, 99.0), 0));
-    s.plugin_tick();
+    tick(&mut s);
     assert_eq!((quat(&s, meta::DISPLAY_LEFT_ROTATION), glide(&s)), (models::left_rotation([0.0, 270.0], 1, 198.0), 10));
+
+    // A second model set spinning later stands where the first one does: both follow the
+    // world's clock, not the time since each began.
+    let other = s.spawn_model("flint_test:wheel", loc, pl::ModelPose { x: 0.0, y: -90.0 }).unwrap();
+    s.spin_model(other, pl::ModelAxis::Y, 9.0).unwrap();
+    tick(&mut s);
+    assert_eq!(s.plugins.spinning[&other].angle, s.plugins.spinning[&id].angle);
+    s.mobs.list.get_mut(&other).unwrap().removed = true;
+    tick(&mut s);
 
     // Its chunk comes back (the world was saved and loaded): it spins on.
     s.plugins.spinning.clear();

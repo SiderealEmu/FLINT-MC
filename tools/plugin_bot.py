@@ -47,6 +47,10 @@
 # With the bakery plugin (plugin-sdk/examples/bakery) too, it looks after the plugins as an
 # owner does: what needs what, /plugins check, off and on, and, when FLINT_RESTART holds a
 # command that starts the server again with the same world, a plugin that is away for a while.
+# With the fortune plugin (plugin-sdk/js/examples/fortune), which is written in JavaScript, it
+# eats a cookie, reads the paper in it and writes one.
+# With the graves plugin (plugin-sdk/examples/graves) it dies, finds its gravestone and gets back
+# what is in it, and what the showcase plugin has blocks and mobs drop is looked at too.
 # The optional companion mod (companion/) is played by a bot too: every client is sent the
 # table of plugin blocks while it joins, the mod answers it, and then digs them itself.
 #
@@ -54,7 +58,7 @@
 # ops.json naming PlugOp at level 4:
 #   python3 tools/plugin_bot.py ops > <server folder>/ops.json
 #   python3 tools/plugin_bot.py host port outdir <server folder> [part ...]
-# The parts are warden, gems, permissions, items, menus, bank, bridge, staff, names, news, hunt, scout, worlds and care;
+# The parts are warden, gems, permissions, items, menus, bank, bridge, staff, names, news, hunt, scout, worlds, fortune, graves and care;
 # all of them when none is named (beetle and cart are pieces of gems). Each needs only what it names, so with a server each they can run at the same time.
 import sys, os, io, re, json, math, struct, time, uuid, hashlib, zipfile, urllib.request, urllib.error
 sys.path.insert(0, os.path.dirname(__file__))
@@ -213,8 +217,24 @@ def patch(raw):
         elif t == 0: out['custom_data'], j = nbt(raw, j + 1, raw[j])
         elif t == 26: out['use_cooldown'], j = use_cooldown(raw, j)
         else:
-            out['?'] = t; break
+            known = good_for(raw, j, t, out)
+            if known is None: out['?'] = t; break
+            j = known
     return out
+
+def good_for(d, j, t, out):
+    """The components that say what an item is good for and how rare it is, into `out`; the
+    index after it, or None for any other component."""
+    if t == 12: r, j = rvi(d, j); out['rarity'] = ('common', 'uncommon', 'rare', 'epic')[r]
+    elif t == 25:   # what is left after eating it: an item, how many, and no components
+        item, j = rvi(d, j); n, j = rvi(d, j); add, j = rvi(d, j); rem, j = rvi(d, j)
+        if add or rem: raise ValueError('a remainder with components')
+        out['use_remainder'] = (item, n)
+    elif t == 27: out['damage_resistant'], j = holder_set(d, j)
+    elif t == 85: out['compostable'] = struct.unpack('>i', d[j+1:j+5])[0]; j += 5
+    elif t == 86: out['cooking_fuel'] = (struct.unpack('>i', d[j+1:j+5])[0], struct.unpack('>f', d[j+6:j+10])[0]); j += 10
+    else: return None
+    return j
 
 def use_cooldown(d, j):
     """Seconds, and the cooldown group an item shares with others of its kind."""
@@ -762,13 +782,13 @@ def gems(op, user, out, host, port):
     carrier = item_id('recovery_compass')
     wand, ruby = op.slots.get((0, 36)), op.slots.get((0, 37))
     wp, rp = patch(op.comps.get((0, 36), b'\0\0')), patch(op.comps.get((0, 37), b'\0\0'))
-    expect(wand == (carrier, 1) and wp == {'item_model': 'gems:wand', 'item_name': 'Magic Wand', 'max_stack_size': 1, 'glint': True, 'custom_data': {'flint:item': 'gems:wand'}, 'use_cooldown': (0.05, 'gems:wand')},
+    expect(wand == (carrier, 1) and wp == {'item_model': 'gems:wand', 'item_name': 'Magic Wand', 'max_stack_size': 1, 'glint': True, 'custom_data': {'flint:item': 'gems:wand'}, 'use_cooldown': (0.05, 'gems:wand'), 'rarity': 'common'},
            f'the wand arrives with its model, name, stack size of 1 and glint ({wand}, {wp})')
-    expect(ruby == (carrier, 8) and rp == {'item_model': 'gems:ruby', 'item_name': 'Ruby', 'custom_data': {'flint:item': 'gems:ruby'}, 'use_cooldown': (0.05, 'gems:ruby')}, f'the rubies arrive as one stack with their model and name ({ruby}, {rp})')
+    expect(ruby == (carrier, 8) and rp == {'item_model': 'gems:ruby', 'item_name': 'Ruby', 'custom_data': {'flint:item': 'gems:ruby'}, 'use_cooldown': (0.05, 'gems:ruby'), 'rarity': 'common'}, f'the rubies arrive as one stack with their model and name ({ruby}, {rp})')
     ore, block = op.slots.get((0, 38)), op.slots.get((0, 39))
     op_, bp = patch(op.comps.get((0, 38), b'\0\0')), patch(op.comps.get((0, 39), b'\0\0'))
-    expect(ore == (carrier, 4) and op_ == {'item_model': 'gems:ruby_ore', 'item_name': 'Ruby Ore', 'custom_data': {'flint:item': 'gems:ruby_ore'}, 'use_cooldown': (0.05, 'gems:ruby_ore')}
-           and block == (carrier, 4) and bp == {'item_model': 'gems:ruby_block', 'item_name': 'Block of Ruby', 'custom_data': {'flint:item': 'gems:ruby_block'}, 'use_cooldown': (0.05, 'gems:ruby_block')},
+    expect(ore == (carrier, 4) and op_ == {'item_model': 'gems:ruby_ore', 'item_name': 'Ruby Ore', 'custom_data': {'flint:item': 'gems:ruby_ore'}, 'use_cooldown': (0.05, 'gems:ruby_ore'), 'rarity': 'common'}
+           and block == (carrier, 4) and bp == {'item_model': 'gems:ruby_block', 'item_name': 'Block of Ruby', 'custom_data': {'flint:item': 'gems:ruby_block'}, 'use_cooldown': (0.05, 'gems:ruby_block'), 'rarity': 'common'},
            f'the blocks arrive as items with their model and name ({ore}, {op_}, {block}, {bp})')
     r = list(op.run('gems count'))
     expect(any('You hold 8 rubies' in x for x in r), f'the plugin finds its items in an inventory by id ({r})')
@@ -867,6 +887,7 @@ def gems(op, user, out, host, port):
     wind_rose(op)
     plants(op)
     trees(op)
+    used_up(op)
 
     # Players without the operator level get the plugin's answer, not its items...
     user.catch_up()  # with what happened while the operator played
@@ -1858,6 +1879,54 @@ def trees(op):
     op.run('fill %d %d %d %d %d %d minecraft:air' % (x - 6, fy, z - 9, x + 9, fy + 20, z + 10))
     op.run('kill @e[type=item]'); op.run('clear')
 
+def used_up(op):
+    """What a plugin's items are good for (API 0.70): the ruby crown says what it is and lava
+    spares it, a ruby sapling burns, ruby leaves go into a composter, the ruby pickaxe stays in
+    the crafting grid and wears, and the tonic leaves its bottle."""
+    x, fy, z = 110, int(round(op.pos[1])), 150
+    here = lambda at, block: passed(op, 'if block %d %d %d %s' % (*at, block))
+    at = (x + 2, fy, z)
+    op.run('gamemode survival'); op.run('tp PlugOp %d.5 %d %d.5 -90 30' % (x, fy, z), 0.5); op.run('clear')
+    op.run('give PlugOp gems:ruby_crown', 0.4)
+    got = [item_at(op, 0, k) for k in range(36, 45)]
+    crown = next((s[2] for s in got if s[2].get('item_model') == 'gems:ruby_crown'), {})
+    expect(crown.get('rarity') == 'epic' and crown.get('damage_resistant') == 'minecraft:is_fire' and crown.get('lore') == ['Fit for a king of the hill.', '§cOpen at the top: no shade.'],
+           f'the crown comes with two lines, a rare name and nothing to fear from fire ({crown})')
+
+    # Shift-clicked, a sapling goes where fuel goes, and the furnace lights.
+    op.run('clear'); op.run('setblock %d %d %d minecraft:furnace' % at)
+    op.run('item replace block %d %d %d container.0 with minecraft:raw_iron 4' % at)
+    op.run('item replace entity PlugOp hotbar.0 with gems:ruby_sapling 2')
+    op.use_on(*at, 1); op.pump(0.4); op.click(30, 0, 1); op.pump(0.4); op.close()
+    lit = here(at, 'minecraft:furnace[lit=true]')
+    left = passed(op, 'if items block %d %d %d container.1 gems:ruby_sapling' % at)
+    expect(lit and left, f'a ruby sapling is fuel: the furnace burns one of two ({lit}, {left})')
+
+    op.run('setblock %d %d %d minecraft:composter' % at)
+    op.run('item replace entity PlugOp hotbar.0 with gems:ruby_leaves 3')
+    op.send(54, struct.pack('>h', 0)); op.pump(0.2); op.use_on(*at, 1); op.pump(0.4)
+    layer, said = here(at, 'minecraft:composter[level=1]'), list(op.run('clear PlugOp gems:ruby_leaves 0'))
+    expect(layer and any('Found 2 matching' in t for t in said), f'ruby leaves go into a composter ({layer}, {said})')
+
+    # Two lots of ore split with one pickaxe: it stays in its place and is worn by eight each time.
+    op.run('clear'); op.run('setblock %d %d %d minecraft:crafting_table' % at)
+    op.run('item replace entity PlugOp hotbar.0 with gems:ruby_pickaxe'); op.run('item replace entity PlugOp hotbar.1 with gems:ruby_ore 2')
+    op.use_on(*at, 1); op.pump(0.4)
+    for slot in (37, 1, 38, 2): op.click(slot)
+    op.pump(0.3); makes = op.slot(0)
+    op.click(0, 0, 1); op.pump(0.4); grid = [op.slot(k) for k in (0, 1, 2)]
+    op.close()
+    worn = passed(op, 'if items entity PlugOp container.* minecraft:recovery_compass[minecraft:damage=16]')
+    said = list(op.run('clear PlugOp gems:ruby 0'))
+    carrier = item_id('recovery_compass')
+    expect(makes == (carrier, 2) and grid[1] == (carrier, 1) and not grid[0][1] and not grid[2][1] and worn and any('Found 4 matching' in t for t in said),
+           f'the ruby pickaxe splits ore in the grid, stays there and wears ({makes}, {grid}, {worn}, {said})')
+
+    op.run('clear'); op.run('item replace entity PlugOp hotbar.0 with gems:ruby_tonic')
+    op.send(54, struct.pack('>h', 0)); op.pump(0.2); op.use_item(0, 0); op.pump(2.2)
+    expect(passed(op, 'if items entity PlugOp hotbar.0 minecraft:glass_bottle'), 'the bottle is left of the tonic')
+    op.run('setblock %d %d %d minecraft:air' % at); op.run('clear'); op.run('effect clear PlugOp'); op.run('gamemode creative')
+
 def land(op):
     """Newly made land has the plugin's ore in it, where the plugin says."""
     home = op.pos
@@ -2588,7 +2657,8 @@ def recipe_book(op):
     w = op.window
     in_furnace = next((e for e in smelt if e['page'] in (4, 5, 6)), None)
     if in_furnace: place(w, in_furnace, True)
-    expect(len(smelt) == 2 and w and in_furnace and op.slot(0) == (carrier, 5) and mark(w, 0) == 'gems:ruby_ore', f'a click in the furnace\'s book puts the ore in ({smelt}, {op.slot(0)})')
+    # (Smelted, blasted, or broken in the grid with a ruby pickaxe.)
+    expect(sorted(e['page'] for e in smelt) == [3, 6, 8] and w and in_furnace and op.slot(0) == (carrier, 5) and mark(w, 0) == 'gems:ruby_ore', f'a click in the furnace\'s book puts the ore in ({smelt}, {op.slot(0)})')
     op.close(); op.run(f'setblock {x} {y} {z} minecraft:air'); op.run('kill @e[type=item]'); op.run('clear'); op.pk.clear()
     said = list(op.run('gems recipe', 0.4)); gone = [rvi(d, rvi(d, 0)[1])[0] for d in op.got(77)]
     op.pk.clear(); again = list(op.run('gems recipe', 0.4)); back = [made(e) for e in new()]
@@ -3856,6 +3926,7 @@ def stack_at(d, j):
             out['enchantments' if t == 13 else 'stored_enchantments'] = have
         elif t == 19: out['repair_cost'], j = rvi(d, j)
         elif t == 33: out['repairable'], j = holder_set(d, j)
+        elif t in (12, 25, 27, 85, 86): j = good_for(d, j, t, out)
         elif t == 43: out['block_transformer'], j = rvi(d, j)
         elif t == 32:
             slot_, j = rvi(d, j)
@@ -4935,9 +5006,11 @@ def news(op):
     forbid('experience'); dull = seen('summon experience_orb ~ ~ ~ {Value:7}', 1.0); allow('experience')
     expect(learnt == ['PlugOp learns 7'] and dull == ['PlugOp learns 7, but that is forbidden'], f'who learns, and who may not ({learnt}, {dull})')
     op.run('item replace entity @s weapon.mainhand with minecraft:snowball 3', 0.3); op.chat.clear()
-    op.pk.clear(); op.use_item(0, -60); shot = heard(); balls = len(op.got(1))
-    forbid('shooting'); op.pk.clear(); op.chat.clear(); op.use_item(0, -60); shot += heard(); balls = (balls, len(op.got(1))); allow('shooting')
-    expect(shot == ['PlugOp shoots a snowball', 'PlugOp shoots a snowball, but that is forbidden'] and balls == (1, 0), f'who shoots, and who may not ({shot}, {balls})')
+    came = lambda: [rvi(d, rvi(d, 0)[1] + 16)[0] for d in op.got(1)]
+    op.pk.clear(); op.use_item(0, -60); shot = heard(); balls = came()
+    forbid('shooting'); op.pk.clear(); op.chat.clear(); op.use_item(0, -60); shot += heard(); balls = (balls, came()); allow('shooting')
+    # (Something else may come near meanwhile.)
+    expect(shot == ['PlugOp shoots a snowball', 'PlugOp shoots a snowball, but that is forbidden'] and len(balls[0]) > 0 and balls[0][0] not in balls[1], f'who shoots, and who may not ({shot}, {balls})')
     op.run('gamerule spawn_mobs true', 0.2); op.run('clear', 0.3)
 
     # The sky.
@@ -5393,6 +5466,327 @@ def hunt(op, user, out):
            f'/hunt stop shows the real blocks again ({r}, {ended})')
     op.run('clear'); user.pump(0.2)
 
+def fortune(op, user):
+    """The example written in JavaScript: an item with a recipe, a command with its completion, a
+    form the plugin waits for, its database, its store, and a paper that is read a second later."""
+    ate = lambda: next((int(m[1]) for l in op.run('fortune eaters') for m in [re.search(r'PlugOp§r ate (\d+)', l)] if m), 0)
+    before = ate()
+    op.run('gamemode survival'); op.run('clear')
+    op.run('fortune', 0.6)
+    at = next((k for k in range(36, 45) if item_at(op, 0, k)[2].get('custom_data', {}).get('flint:item') == 'fortune:cookie'), None)
+    expect(at is not None and item_at(op, 0, at)[1] == 4, f'a plugin in JavaScript hands out its own item ({at})')
+    if at is None: return
+    op.send(54, struct.pack('>h', at - 36)); op.pump(0.2)
+    op.chat.clear(); op.use_item(0, 0); op.pump(1.1)
+    early, left = [l for l in op.chat if l.startswith('§o')], item_at(op, 0, at)[1]
+    op.pump(1.4)
+    late = [l for l in op.chat if l.startswith('§o')]
+    expect(left == 3 and not early and len(late) == 1 and re.match(r'§o".+"$', late[0]), f'whoever eats it reads their fortune a second later ({left}, {early}, {late})')
+    after = ate()
+    expect(after == before + 1, f'its database counts who ate how many ({before}, {after})')
+    r = user.run('fortune', 0.5)
+    expect(any('Bake them' in l for l in r), f'and it knows who may not have them for nothing ({r})')
+    r = op.run('fortune nonsense')
+    expect(any('/fortune [write|eaters]' in l for l in r), f'a command it does not know shows how it is used ({r})')
+
+    # A form, and what the plugin does once it is answered.
+    def ask():
+        op.run('fortune write', 0.6)
+        d = dialog(op) or {}
+        return d, (d.get('actions') or [{}])[0].get('action', {}).get('additions', {}).get('form', -1)
+    d, form = ask()
+    r = press(op, {'form': form, 'f0': 'You will pass this test.', 'f1': True})
+    expect(d.get('title') == 'A new fortune' and [i.get('type') for i in d.get('inputs', [])] == ['minecraft:text', 'minecraft:boolean'] and r == ['§6Somebody will find it in a cookie.'],
+           f'it waits for the answer to a form ({d}, {r})')
+    d, form = ask()
+    r = press(op, {'form': form, 'closed': True})
+    expect(r == ['§7The paper stays empty.'], f'also for the one that is closed ({r})')
+    r = op.run('recipe give PlugOp fortune:cookie')
+    expect(any('Unlocked 1' in l or 'No new recipes' in l for l in r), f'its item has a recipe ({r})')
+    op.run('plugins reload', 1.5)
+    again = ate()
+    expect(again == after, f'and it is all there after a reload ({again})')
+    op.run('gamemode creative'); op.run('clear')
+
+def graves(op, user):
+    """What blocks, mobs and dying players leave behind, as the showcase and the graves plugin have it."""
+    fy, x, z = -60, 360, 360
+    there = 'tp %s %d.5 %d %d.5 0 0'
+    def lies():
+        """What lies on the ground."""
+        found = [re.search(r'id: "([^"]+)"', l) and (re.search(r'id: "([^"]+)"', l)[1], int((re.search(r'count: (\d+)', l) or [0, 1])[1])) for l in op.run('execute as @e[type=item] run data get entity @s Item')]
+        return sorted(f for f in found if f)
+    def experience():
+        """The operator's (levels, points on the way to the next)."""
+        return tuple(int((re.findall(r'has (\d+) experience', ' '.join(op.run(f'experience query PlugOp {what}'))) or [-1])[0]) for what in ('levels', 'points'))
+    def bars(bot, words): return [c for c in bot.chat if words in c]
+    op.run('gamerule spawn_mobs false'); op.run('gamerule respawn_radius 0'); op.run('spawnpoint PlugOp 0 -60 0'); op.run('effect clear PlugOp')
+    user.send(12, vi(0)); user.pump(0.5)   # (main() has had them killed)
+    op.run(there % ('PlugOp', x, fy, z), 1.0); op.run(there % ('PlugUser', x, fy, z - 3), 0.8); user.pump(0.5)
+    op.run('kill @e[type=!player]'); op.run('clear'); op.run('clear PlugUser'); op.run('gamemode survival'); op.run('experience set PlugOp 0 levels'); op.run('experience set PlugOp 0 points')
+    op.run('item replace entity PlugOp hotbar.0 with minecraft:diamond_pickaxe[enchantments={"minecraft:efficiency":5}]')
+    op.run('item replace entity PlugOp hotbar.1 with minecraft:shears')
+
+    # Blocks.
+    def dug(block, slot, secs):
+        at = (x + 3, fy, z)
+        op.run('kill @e[type=item]'); op.run('setblock %d %d %d %s' % (*at, block))
+        op.send(54, struct.pack('>h', slot)); op.pump(0.2)
+        op.dig(*at); op.pump(secs)
+        op.dig_seq += 1; op.send(41, vi(3) + javabot.pos_long(*at) + bytes([1]) + vi(op.dig_seq)); op.pump(0.5)
+        gone = passed(op, 'if block %d %d %d minecraft:air' % at)
+        return lies() if gone else 'still there'
+    glass, iron, web, stone = dug('minecraft:glass', 0, 0.7), dug('minecraft:iron_ore', 0, 0.4), dug('minecraft:cobweb', 1, 0.7), dug('minecraft:stone', 0, 0.2)
+    points = experience()
+    expect(glass == [('minecraft:glass', 1)] and iron == [('minecraft:iron_ingot', 1)] and web == [] and stone == [('minecraft:cobblestone', 1)],
+           f'a plugin decides what blocks drop: glass itself, iron ore an ingot, a cobweb nothing ({glass}, {iron}, {web}, {stone})')
+    expect(points == (0, 1), f'and the experience that comes out ({points})')
+
+    # Mobs.
+    def left(kind, data, dx):
+        op.run('kill @e[type=item]'); op.run(f'summon {kind} {x + dx}.5 {fy} {z + 4}.5 {data}')
+        op.run(f'kill @e[type={kind}]', 0.6)
+        return lies(), list(op.chat)
+    held = 'equipment:{mainhand:{id:"minecraft:golden_hoe",count:1}},drop_chances:{mainhand:2.0f}'
+    named, plain_one = left('zombie', '{NoAI:1b,CustomName:"Bob",%s}' % held, 0), left('zombie', '{NoAI:1b,%s}' % held, 0)
+    expect(named[0] == [('minecraft:name_tag', 1)] and any('"Bob"' in l for l in named[1]) and ('minecraft:golden_hoe', 1) in plain_one[0] and ('minecraft:candle', 1) not in plain_one[0],
+           f'a mob with a name leaves a tag with it, one without what it has ({named}, {plain_one[0]})')
+
+    # Trees.
+    def fed(sapling, dx):
+        """What became of a sapling after a lot of bone meal, and what was said over the hotbar."""
+        at = (x + dx, fy, z + 6)
+        op.run('gamemode creative'); op.run('item replace entity PlugOp hotbar.2 with minecraft:bone_meal 64'); op.send(54, struct.pack('>h', 2)); op.pump(0.2)
+        op.run('setblock %d %d %d minecraft:dirt' % (at[0], fy - 1, at[2])); op.run('setblock %d %d %d minecraft:%s[stage=1]' % (*at, sapling))
+        op.chat.clear()
+        for _ in range(24):
+            op.use_on(*at, 1); op.pump(0.08)
+        op.pump(0.3); said = list(op.chat)
+        same = passed(op, 'if block %d %d %d minecraft:%s' % (*at, sapling))
+        op.run(f'fill {x - 6} {fy} {z + 1} {x + 9} {fy + 14} {z + 12} minecraft:air'); op.run('kill @e[type=item]'); op.run('gamemode survival')
+        return same, said
+    birch = fed('birch_sapling', 2)
+    oak = fed('oak_sapling', 2)
+    expect(birch[0] and any('Atchoo' in c for c in birch[1]) and not oak[0], f'no birch grows, whatever one does ({birch}, {oak[0]})')
+
+    # Something bound to its owner, and a grave for the rest.
+    op.run('clear'); op.run('item replace entity PlugOp hotbar.3 with minecraft:diamond_sword'); op.send(54, struct.pack('>h', 3)); op.pump(0.2)
+    poor = list(op.run('soulbound'))
+    op.run('experience set PlugOp 5 levels'); op.run('experience set PlugOp 0 points'); op.pk.clear()
+    r = list(op.run('soulbound')); sword = item_at(op, 0, 39)
+    levels = experience()
+    expect(any('A bond takes 3 levels' in l for l in poor) and any('Not even death will part you' in l for l in r) and 'Soulbound' in str(sword[2].get('lore')) and levels == (2, 0),
+           f'/soulbound binds the item in the hand, for three levels ({poor}, {r}, {sword}, {levels})')
+    op.run('give PlugOp minecraft:dirt 64'); op.run('give PlugOp minecraft:bread 3'); op.run('item replace entity PlugOp armor.head with minecraft:iron_helmet')
+    op.events.clear(); user.events.clear()
+    r = list(op.run('kill PlugOp', 0.6)); user.pump(0.3)
+    fell, stands = lies(), passed(op, f'if block {x} {fy} {z} graves:grave[facing=south]')
+    expect(any(f'Your things wait for you at {x} {fy} {z}' in l for l in r) and fell == [] and stands, f'a gravestone stands where a player died, and nothing lies there ({r}, {fell})')
+    expect(updates(user, (x, fy, z))[-1:] and updates(user, (x, fy, z))[-1] != 0, f'which others see ({updates(user, (x, fy, z))})')
+    op.pk.clear(); op.send(12, vi(0)); op.pump(1.5)
+    have = [(i, item_at(op, 0, i)[1]) for i in range(5, 46) if item_at(op, 0, i)[1]]
+    expect(have == [(39, 1)] and 'Soulbound' in str(item_at(op, 0, 39)[2].get('lore')), f'who comes back has what is bound to them, where it was ({have})')
+
+    # Only for the one who lies there.
+    user.chat.clear(); user.pk.clear()
+    user.use_on(x, fy, z, 1); user.pump(0.5); looked = (bars(user, 'Here lies PlugOp'), screen(user)[0])
+    user.chat.clear(); user.dig(x, fy, z); user.pump(0.5)
+    expect(looked[0] and looked[1] is None and bars(user, 'Here lies PlugOp') and passed(op, f'if block {x} {fy} {z} graves:grave'), f'nobody else may look into it or break it ({looked}, {user.chat})')
+    # (Nearer than the other one: the orbs fly to whoever is.)
+    op.run(there % ('PlugOp', x, fy, z - 2), 0.8); op.pk.clear()
+    op.use_on(x, fy, z, 1); op.pump(0.6)
+    win, stacks, _ = screen(op)
+    expect(win and len(stacks) >= 54 and sorted(s[1] for s in stacks[:54] if s[1]) == [1, 3, 64], f'they do: it holds what they had ({win}, {[s for s in stacks[:54] if s[1]]})')
+    if win: op.window = win; op.close(); op.pump(0.2)
+    near = left('zombie', '{NoAI:1b,%s}' % held, 2)
+    op.run('gamemode creative'); op.run('item replace entity PlugOp hotbar.2 with minecraft:bone_meal 64'); op.send(54, struct.pack('>h', 2)); op.pump(0.2)
+    op.run(f'setblock {x + 2} {fy - 1} {z - 2} minecraft:dirt'); op.run(f'setblock {x + 2} {fy} {z - 2} minecraft:oak_sapling[stage=1]'); op.chat.clear()
+    for _ in range(24):
+        op.use_on(x + 2, fy, z - 2, 1); op.pump(0.08)
+    op.pump(0.3); said = bars(op, 'Nothing grows near a grave')
+    expect(('minecraft:candle', 1) in near[0] and said and passed(op, f'if block {x + 2} {fy} {z - 2} minecraft:oak_sapling'), f'the undead leave a candle near it, and no tree grows there ({near[0]}, {said})')
+    op.run('kill @e[type=item]'); op.run(f'setblock {x + 2} {fy} {z - 2} minecraft:air'); op.run('item replace entity PlugOp hotbar.2 with minecraft:air')
+    op.run('gamemode survival'); op.send(54, struct.pack('>h', 8)); op.pump(0.2)
+    op.dig(x, fy, z)
+    for _ in range(20):
+        op.pump(0.4)
+        if updates(op, (x, fy, z))[-1:] == [0]: break
+    op.pump(0.4)
+    for _ in range(6):   # (the orbs come flying)
+        op.pump(1.0); points = experience()
+        if points == (1, 7): break
+    back = {}   # (a stack falls out in pieces, as from a chest, and some may be picked up already)
+    for item, n in lies(): back[item] = back.get(item, 0) + n
+    for item in ('minecraft:bread', 'minecraft:dirt', 'minecraft:iron_helmet'): back[item] = back.get(item, 0) + number(op.run(f'clear PlugOp {item} 0'))
+    expect(back == {'minecraft:bread': 3, 'minecraft:dirt': 64, 'minecraft:iron_helmet': 1}, f'broken, it gives all of it back ({back})')
+    expect(points == (1, 7), f'and the experience, 14 points for the two levels ({points})')
+    op.run('kill @e[type=item]'); op.run('clear'); op.run('gamemode creative'); op.run('gamerule spawn_mobs true'); op.run('experience set PlugOp 0 levels'); op.run('experience set PlugOp 0 points')
+
+def locks(op, user):
+    """A chest with an owner, hoppers that ask, and what a grid and an anvil make as the locks plugin has it."""
+    fy, x, z = -60, 400, 400
+    chest, hopper, table = (x + 2, fy + 1, z), (x + 2, fy, z), (x - 2, fy, z)
+    def bars(bot, words): return [c for c in bot.chat if words in c]
+    def inside(at):
+        """What a block holds: {slot: (item, count)}."""
+        said = ' '.join(op.run('data get block %d %d %d Items' % at))
+        return {int(s): (i, int(n)) for one in re.findall(r'\{[^{}]*\}', said)
+                for s, i, n in [(re.search(r'Slot: (\d+)', one)[1], re.search(r'id: "minecraft:(\w+)"', one)[1], (re.search(r'count: (\d+)', one) or [0, 1])[1])]}
+    def open_(bot, at):
+        bot.pk.clear(); bot.use_on(*at, 1); bot.pump(0.6)
+        win = screen(bot)[0]
+        if win: bot.window = win
+        return win
+    op.run('gamerule spawn_mobs false')
+    user.send(12, vi(0)); user.pump(0.5)   # (main() has had them killed)
+    op.run(f'fill {x - 6} {fy} {z - 6} {x + 6} {fy + 4} {z + 6} air'); op.run('kill @e[type=item]')
+    def face(at): op.look(*op.look_at(at[0] + 0.5, at[1] + 0.6, at[2] + 0.5)); op.pump(0.3)
+    op.run(f'tp PlugOp {x}.5 {fy} {z}.5', 1.0); op.run(f'tp PlugUser {x}.5 {fy} {z - 1}.5', 0.8); user.pump(0.5)
+    for who in ('PlugOp', 'PlugUser'): op.run(f'clear {who}'); op.run(f'gamemode survival {who}')
+    op.run('setblock %d %d %d minecraft:hopper[facing=down]' % hopper); op.run('setblock %d %d %d minecraft:stone' % (hopper[0], fy - 1, hopper[2]))
+    op.run('setblock %d %d %d minecraft:barrel' % chest)
+    face(chest); r = list(op.run('lock'))
+    for slot, what in enumerate(('diamond 5', 'bread 3')): op.run('item replace block %d %d %d container.%d with minecraft:%s' % (*chest, slot, what))
+    full = {0: ('diamond', 5), 1: ('bread', 3)}
+    op.pump(1.5)
+    expect(any('Only you take things out' in l for l in r) and inside(chest) == full and inside(hopper) == {}, f'a hopper gets nothing out of a locked barrel ({r}, {inside(chest)}, {inside(hopper)})')
+
+    # Somebody else.
+    op.run('item replace entity PlugUser hotbar.0 with minecraft:dirt 4'); user.chat.clear()
+    win = open_(user, chest)
+    tries = []
+    for button, mode in ((0, 1), (0, 0), (1, 4), (3, 2)):
+        user.pk.clear(); user.chat.clear(); user.click(0, button, mode); user.pump(0.4)
+        again = screen(user)
+        tries.append((len(bars(user, "This is PlugOp's")), again[0] == win and again[1][0][1], again[2] and again[2][1]))
+    expect(win and tries == [(1, 5, 0)] * 4 and inside(chest) == full, f'another player gets nothing out of it, and their screen is put right ({win}, {tries}, {inside(chest)})')
+    user.chat.clear(); user.click(27 + 27, 0, 1); user.pump(0.4); user.close(); user.pump(0.2)
+    expect(inside(chest) == {**full, 2: ('dirt', 4)} and not bars(user, 'This is'), f'but may leave something there ({inside(chest)}, {user.chat})')
+    user.chat.clear(); user.dig(*chest); user.pump(0.4)
+    r = list(user.run('unlock'))
+    expect(passed(op, 'if block %d %d %d minecraft:barrel' % chest), 'nobody else breaks it')
+
+    # Its owner, and the hopper with a filter.
+    win = open_(op, chest); op.click(0, 0, 1); op.pump(0.4); op.close(); op.pump(0.2)
+    expect(number(op.run('clear PlugOp minecraft:diamond 0')) == 5 and 0 not in inside(chest), f'its owner does ({win}, {inside(chest)})')
+    op.run('clear'); op.run('item replace entity PlugOp hotbar.0 with minecraft:dirt'); op.send(54, struct.pack('>h', 0))
+    face(hopper); said = list(op.run('filter'))
+    face(chest); said += op.run('unlock'); op.pump(2.5)
+    expect(any('It takes only minecraft:dirt' in l for l in said) and any("It is anybody's again" in l for l in said) and inside(hopper) == {0: ('dirt', 4)} and inside(chest) == {1: ('bread', 3)},
+           f'a hopper with a filter takes that one thing, once the barrel is open to all ({said}, {inside(hopper)}, {inside(chest)})')
+
+    # What comes out of a grid.
+    op.run('setblock %d %d %d minecraft:crafting_table' % table); op.run('clear')
+    for slot, what in enumerate(('diamond 2', 'stick', 'gunpowder 5', 'sand 4')): op.run(f'item replace entity PlugOp hotbar.{slot} with minecraft:{what}')
+    win = open_(op, table)
+    op.click(37); op.click(2, 1); op.click(5, 1); op.pump(0.1)   # (the diamonds: slot 37 is hotbar.0)
+    op.click(38); op.click(8, 1); op.pump(0.5)
+    shows = item_at(op, win, 0)
+    op.pk.clear(); op.click(0, 0, 1); op.pump(0.5)
+    has = passed(op, 'if items entity PlugOp container.* minecraft:diamond_sword[minecraft:lore~{size:{min:1}}]') or any('Made by PlugOp' in l for l in op.run('data get entity PlugOp Inventory'))
+    expect(win and shows[:2] == (item_id('diamond_sword'), 1) and 'Made by PlugOp' in str(shows[2].get('lore')) and has, f'a sword says who made it, on the screen and in the hand ({shows}, {has})')
+    op.pk.clear()
+    op.click(39); [op.click(s, 1) for s in (1, 3, 5, 7, 9)]; op.click(40); [op.click(s, 1) for s in (2, 4, 6, 8)]; op.pump(0.5)
+    grid, made = [item_at(op, win, s)[1] or op.slot(s)[1] for s in range(1, 10)], op.slot(0)
+    op.click(0); op.pump(0.4)
+    expect(not made[1] and not number(op.run('clear PlugOp minecraft:tnt 0')), f'nobody makes TNT ({grid}, {made})')
+    op.close(); op.pump(0.2)
+
+    # And of an anvil.
+    op.run('clear'); op.run('setblock %d %d %d minecraft:anvil' % table); op.run('experience set PlugOp 5 levels')
+    for slot in (0, 1): op.run(f'item replace entity PlugOp hotbar.{slot} with minecraft:iron_sword[minecraft:damage=200]')
+    win = open_(op, table); op.pk.clear()
+    op.click(30, 0, 1); op.click(31, 0, 1); op.pump(0.5)
+    price = [struct.unpack('>h', d[rvi(d, 0)[1] + 2:][:2])[0] for d in op.got(20) if struct.unpack('>h', d[rvi(d, 0)[1]:][:2])[0] == 0]
+    op.click(2, 0, 1); op.pump(0.5); op.close(); op.pump(0.2)
+    left = number(op.run('experience query PlugOp levels')) or [int(n) for l in op.run('experience query PlugOp levels') for n in re.findall(r'has (\d+) experience', l)]
+    expect(price[-1:] in ([1], [0]) and 1 in price and left == [4] and number(op.run('clear PlugOp minecraft:iron_sword 0')) == 1, f'an anvil takes half of the two levels ({price}, {left})')
+    op.run('clear'); op.run('gamemode creative'); op.run('experience set PlugOp 0 levels'); op.run('gamerule spawn_mobs true'); op.run('kill @e[type=item]')
+
+def smithy(op, user):
+    """What the game does by itself, as the smithy plugin has it: a blast furnace, a campfire, an enchanting table, a worn
+    tool, a villager struck by lightning, diamonds that lie around, and where a portal leads."""
+    fy, x, z = -60, 800, 400
+    op.run('gamerule spawn_mobs false'); op.run('gamemode creative')
+    op.run(f'tp PlugOp {x}.5 {fy} {z}.5', 1.2)
+    op.run(f'fill {x - 6} {fy} {z - 6} {x + 6} {fy + 6} {z + 8} air'); op.run('kill @e[type=item]'); op.run('clear')
+    def said(what): return ' '.join(op.run(what))
+    def face(at): op.look(*op.look_at(at[0] + 0.5, at[1] + 0.5, at[2] + 0.5)); op.pump(0.3)
+
+    # Machines.
+    works = 'cooking_time_spent:%d,cooking_total_time:%d,lit_time_remaining:900,lit_total_time:1600'
+    for i, block in enumerate(('blast_furnace', 'furnace')):
+        op.run(f'setblock {x + 2 + i} {fy} {z + 2} {block}[lit=true]{{Items:[{{Slot:0b,id:"minecraft:raw_iron",count:3}}],{works % (90, 100)}}}')
+    op.run(f'setblock {x - 3} {fy} {z - 3} campfire[lit=true]{{Items:[{{Slot:0b,id:"minecraft:beef",count:1}}],CookingTimes:[I;590,0,0,0],CookingTotalTimes:[I;600,0,0,0]}}')
+    op.pump(1.6)
+    made = [said(f'data get block {x + 2 + i} {fy} {z + 2} Items') for i in range(2)]
+    count = [(re.search(r'count: (\d+), (?:Slot: 2b, )?id: "minecraft:iron_ingot"', m) or re.search(r'id: "minecraft:iron_ingot"[^}]*count: (\d+)', m) or [0, 0])[1] for m in made]
+    expect(count == ['2', '1'], f'a blast furnace makes two ingots of a raw one, a furnace one ({count}, {made})')
+    lies = [passed(op, f'if entity @e[type=item,distance=..12,nbt={{Item:{{id:"minecraft:{i}"}}}}]') for i in ('cooked_beef', 'charcoal')]
+    expect(lies == [True, True], f'a campfire leaves charcoal beside the food ({lies})')
+    op.run('kill @e[type=item]')
+
+    # An enchanting table takes sticks.
+    table = (x, fy, z + 2)
+    op.run('setblock %d %d %d enchanting_table' % table); op.run('gamemode survival'); op.run('experience set PlugOp 30 levels')
+    op.run('item replace entity PlugOp hotbar.0 with minecraft:stick'); op.run('item replace entity PlugOp hotbar.1 with minecraft:lapis_lazuli 9')
+    op.send(54, struct.pack('>h', 8))
+    op.pk.clear(); op.use_on(*table, 1); op.pump(0.6)
+    win = screen(op)[0]
+    if win: op.window = win
+    op.pk.clear()
+    op.click(29, 0, 1); op.click(30, 0, 1); op.pump(0.6)   # (the screen has 2 slots, then the backpack's 27: 29 is hotbar.0)
+    shows = {}
+    for d in op.got(20):
+        _, j = rvi(d, 0); prop, value = struct.unpack('>hh', d[j:j + 4]); shows[prop] = value
+    offers = ([shows.get(i, 0) for i in range(3)], [shows.get(7 + i, -1) for i in range(3)], len({shows.get(4), shows.get(5)}))
+    op.send(17, vi(win or 0) + vi(1)); op.pump(0.6); op.close(); op.pump(0.3)
+    stick = passed(op, 'if items entity PlugOp container.* minecraft:stick[minecraft:enchantments~[{enchantments:"minecraft:knockback",levels:3}]]')
+    left = re.findall(r'has (\d+) experience', said('experience query PlugOp levels'))
+    expect(win and offers == ([1, 5, 0], [1, 3, -1], 1) and stick and left == ['28'], f'an enchanting table offers Knockback for a stick, and gives it ({offers}, {stick}, {left})')
+
+    # A tool on its last legs.
+    op.run('clear'); op.run('item replace entity PlugOp hotbar.0 with minecraft:stone_pickaxe[minecraft:damage=129]'); op.send(54, struct.pack('>h', 0)); op.pump(0.2)
+    worn, stone = [], (x - 2, fy, z + 1)
+    for _ in range(3):
+        op.run('setblock %d %d %d minecraft:netherrack' % stone); face(stone); op.chat.clear()
+        op.dig_seq += 1; op.send(41, vi(0) + javabot.pos_long(*stone) + bytes([1]) + vi(op.dig_seq)); op.pump(0.6)
+        op.dig_seq += 1; op.send(41, vi(3) + javabot.pos_long(*stone) + bytes([1]) + vi(op.dig_seq)); op.pump(0.4)
+        told = any('Your stone pickaxe needs mending' in c for c in op.chat)
+        worn.append((passed(op, 'if block %d %d %d air' % stone), told, (re.findall(r'"minecraft:damage": (\d+)', said('data get entity PlugOp SelectedItem')) or [None])[0]))
+    expect(worn == [(True, False, '130'), (True, True, '130'), (True, True, '130')], f'a tool stops before it breaks ({worn})')
+
+    # A villager under a thundercloud, and a pig.
+    op.run('gamemode creative'); op.run('clear'); at = f'{x}.5 {fy} {z + 5}.5'
+    for mob in ('villager', 'pig'): op.run(f'summon {mob} {at} {{NoAI:1b,Health:900f,Invulnerable:0b,Tags:["struck"]}}')
+    op.run(f'summon lightning_bolt {at}'); op.pump(1.0)
+    there = [passed(op, f'if entity @e[type={m},distance=..12]') for m in ('villager', 'witch', 'pig', 'zombified_piglin')]
+    expect(there == [True, False, False, True], f'lightning makes no witch of a villager ({there})')
+    for m in ('villager', 'witch', 'pig', 'zombified_piglin'): op.run(f'kill @e[type={m},distance=..20]')
+    op.run(f'fill {x - 6} {fy} {z - 6} {x + 6} {fy + 6} {z + 8} air'); op.run('kill @e[type=item]')
+
+    # What lies around for five minutes.
+    for i, item in enumerate(('diamond', 'dirt')): op.run(f'summon item {x + 3}.5 {fy} {z + i * 2}.5 {{Item:{{id:"minecraft:{item}",count:2}},Age:5980s,PickupDelay:32767s}}')
+    op.pump(2.0)
+    lies = [passed(op, f'if entity @e[type=item,distance=..12,nbt={{Item:{{id:"minecraft:{i}"}}}}]') for i in ('diamond', 'dirt')]
+    expect(lies == [True, False], f'diamonds do not vanish, dirt does ({lies})')
+    op.run('kill @e[type=item]')
+
+    # Where a portal leads.
+    portal = (x, fy + 1, z + 3)
+    def build(px, py, pz, d):
+        op.run(f'execute in {d} run fill {px - 1} {py - 1} {pz} {px + 2} {py + 3} {pz} obsidian', 0.5)
+        op.run(f'execute in {d} run fill {px} {py} {pz} {px + 1} {py + 2} {pz} nether_portal[axis=x]', 0.5)
+    op.run(f'execute in the_nether run forceload add {x // 8 - 4} {z // 8 - 4} {x // 8 + 12} {z // 8 + 12}', 3.0)
+    build(*portal, 'overworld'); face(portal)
+    none = list(op.run('beyond', 1.0))
+    build(x // 8 + 5, 70, z // 8 + 3, 'the_nether')
+    leads = list(op.run('beyond', 1.0))
+    said_to = [tuple(map(int, re.findall(r'-?\d+', l.split('leads to')[1])))[:3] for l in leads if 'leads to' in l]
+    expect(any('no portal on the other side' in l for l in none) and said_to in ([(x // 8 + 5, 70, z // 8 + 3)], [(x // 8 + 6, 70, z // 8 + 3)]), f'and a plugin says where a portal leads ({none}, {leads})')
+    op.run(f'execute in the_nether run fill {x // 8 + 4} 69 {z // 8 + 3} {x // 8 + 7} 73 {z // 8 + 3} air'); op.run('execute in the_nether run forceload remove all')
+    op.run(f'fill {x - 6} {fy} {z - 6} {x + 6} {fy + 6} {z + 8} air'); op.run('experience set PlugOp 0 levels'); op.run('gamerule spawn_mobs true')
+
 def main():
     if sys.argv[1] == 'ops':
         print(json.dumps([{'uuid': offline_uuid('PlugOp'), 'name': 'PlugOp', 'level': 4, 'bypassesPlayerLimit': False}], indent=2))
@@ -5504,7 +5898,11 @@ def main():
     has_scout = any('scout' in x for x in r)
     has_duel = any('duel' in x for x in r)
     has_market = any('market' in x for x in r)
-    count = 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market
+    has_fortune = any('fortune' in x.lower() for x in r)
+    has_graves = any('graves' in x for x in r)
+    has_locks = any('locks' in x for x in r)
+    has_smithy = any('smithy' in x for x in r)
+    count = has_smithy + has_locks + has_graves + 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market + has_fortune
 
     op.run(f'tp PlugOp 20 {y + 5} 20', 0.4)
     r = op.run('spawn', 0.8)
@@ -5512,7 +5910,7 @@ def main():
 
     # Every part, or those named after the server's folder: with a server each, two halves
     # run at the same time (`gems`, and `warden permissions items menus bank staff`).
-    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'market', 'worlds', 'care']
+    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'market', 'worlds', 'fortune', 'graves', 'locks', 'smithy', 'care']
     if has_warden and 'warden' in parts:
         warden(op, user, out, folder)
         warden_events(op, folder)
@@ -5626,6 +6024,14 @@ def main():
         starts = [int(x.rsplit('#', 1)[1]) for x in r if 'start #' in x]
         expect(starts and starts[0] >= 2, f'the plugin counts its starts in its store ({r})')
 
+    if has_fortune and 'fortune' in parts:
+        fortune(op, user)
+    if has_graves and 'graves' in parts:
+        graves(op, user)
+    if has_locks and 'locks' in parts:
+        locks(op, user)
+    if has_smithy and 'smithy' in parts:
+        smithy(op, user)
     if has_bakery and 'care' in parts:
         return care(op, user, out, folder)
     op.sock.close(); user.sock.close()

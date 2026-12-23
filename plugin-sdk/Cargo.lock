@@ -64,7 +64,7 @@ checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
 
 [[package]]
 name = "flint-plugin"
-version = "0.69.0"
+version = "0.73.0"
 dependencies = [
  "wit-bindgen",
 ]
@@ -84,6 +84,13 @@ checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
 name = "gems"
+version = "0.1.0"
+dependencies = [
+ "flint-plugin",
+]
+
+[[package]]
+name = "graves"
 version = "0.1.0"
 dependencies = [
  "flint-plugin",
@@ -154,6 +161,13 @@ name = "leb128fmt"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "09edd9e8b54e49e587e4f6295a7d29c3ea94d469cb40ab8ca70b288248a81db2"
+
+[[package]]
+name = "locks"
+version = "0.1.0"
+dependencies = [
+ "flint-plugin",
+]
 
 [[package]]
 name = "log"
@@ -284,6 +298,13 @@ dependencies = [
 
 [[package]]
 name = "showcase"
+version = "0.1.0"
+dependencies = [
+ "flint-plugin",
+]
+
+[[package]]
+name = "smithy"
 version = "0.1.0"
 dependencies = [
  "flint-plugin",

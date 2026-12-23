@@ -7,6 +7,7 @@ use super::gameevent::GameCtx;
 use super::*;
 use crate::game::gameevent::GameEvent;
 use crate::game::machine::{self, Machine};
+use crate::plugin::Say;
 
 pub(super) fn is_campfire(name: &str) -> bool {
     name == "campfire" || name == "soul_campfire"
@@ -24,6 +25,11 @@ pub(super) fn can_light(state: u16) -> bool {
     unlit && ((in_block_tag("campfires", state) && dry) || (in_block_tag("candles", state) && dry) || in_block_tag("candle_cakes", state))
 }
 
+/// What lies on a campfire when it is done.
+pub(super) fn cooks_to(raw: &ItemStack) -> ItemStack {
+    machine::campfire_recipe(raw).map_or_else(|| raw.clone(), |(result, _)| result)
+}
+
 impl Sim {
     /// One tick of a campfire: vanilla `cookTick` while lit, `cooldownTick` while out.
     pub(super) fn tick_campfire(&mut self, pos: [i32; 3]) {
@@ -38,6 +44,7 @@ impl Sim {
         if lit && fastrand::u8(..50) == 0 {
             self.bedrock_sound(pos, "block.campfire.crackle");
         }
+        let mut says = self.campfire_says(pos, lit);
         let Some(c) = self.containers.get_mut(&pos) else { return };
         let Some(Machine::Campfire(f)) = &mut c.machine else { return };
         let mut changed = false;
@@ -50,9 +57,15 @@ impl Sim {
                 changed = true;
                 f.progress[i] += 1;
                 if f.progress[i] >= f.total[i] {
-                    let item = std::mem::take(&mut c.items[i]);
-                    let result = machine::campfire_recipe(&item).map_or_else(|| item.clone(), |(result, _)| result);
-                    cooked.push((item, result));
+                    let made = match std::mem::replace(&mut says[i], Say::Usual) {
+                        Say::Nothing => {
+                            f.progress[i] = 0;
+                            continue;
+                        }
+                        Say::Usual => vec![cooks_to(&c.items[i])],
+                        Say::Other(list) => list,
+                    };
+                    cooked.push((std::mem::take(&mut c.items[i]), made));
                 }
             } else if f.progress[i] > 0 {
                 changed = true;
@@ -64,9 +77,11 @@ impl Sim {
         }
         if !cooked.is_empty() {
             c.version = c.version.wrapping_add(1);
-            for (raw, item) in cooked {
-                self.plugin_made(pos, || (vec![raw], vec![item.clone()]));
-                self.drop_at([x as f64, y as f64, z as f64], item);
+            for (raw, made) in cooked {
+                self.plugin_made(pos, || (vec![raw], made.clone()));
+                for item in made {
+                    self.drop_at([x as f64, y as f64, z as f64], item);
+                }
                 self.game_event_at(GameEvent::BlockChange, pos, GameCtx::block(state));
             }
             self.campfire_updated(pos);

@@ -544,6 +544,12 @@ impl Sim {
             self.item_splash(id);
         }
         if self.entities.get(&id).is_some_and(|e| e.age >= DESPAWN_AGE) {
+            if !self.plugin_despawn(id) {
+                if let Some(e) = self.entities.get_mut(&id) {
+                    e.age = 0;
+                }
+                return;
+            }
             self.remove_light(id);
             room.gone.push(id);
         }

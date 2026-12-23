@@ -494,12 +494,18 @@ pub fn die(m: &mut Mob, cx: &mut Cx, d: Damage) {
             cx.push(Action::WitherRose { pos: m.pos, by: k.id });
         }
     }
+    falls_dead(m, cx);
+}
+
+/// What players see of a mob's death.
+pub fn falls_dead(m: &mut Mob, cx: &mut Cx) {
     cx.push(Action::EntityEvent { id: m.id, event: 3 });
     m.set_pose(super::data::pose::DYING);
 }
 
 /// `dropAllDeathLoot`: loot table, equipment, experience.
 fn drop_all_loot(m: &mut Mob, cx: &mut Cx, d: &Damage) {
+    cx.push(Action::Dying { id: m.id });
     let by_player = m.last_hurt_by_player_time > 0;
     let looting = d.attacker.and_then(|a| cx.scene.get(a)).map_or(0, |e| e.looting);
     if m.b.drops_loot(m) && cx.mob_drops {

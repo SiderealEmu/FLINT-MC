@@ -6,13 +6,13 @@
 //! in order when the plugins have their turn in the tick, so no plugin runs in the middle
 //! of, say, a crafting click or a fight; it finds the world as it is by then.
 
-use crate::game::mob::motion::view_vector;
 use super::plugins::{api_dim, api_pos, api_stack, state_string};
 use super::projectile::{Target, clip_aabb, contains};
 use super::redstone::By;
 use super::*;
 use crate::game::menu::{MenuKind, Store};
 use crate::game::mob::errand::{self, Hunt};
+use crate::game::mob::motion::view_vector;
 use crate::plugin::{self as pl, Ev, News, Weather};
 use crate::world::dim::Dim;
 
@@ -25,6 +25,7 @@ const KEPT_UP: u64 = 20;
 impl Sim {
     /// Plugins hear what happened since their last turn.
     pub(super) fn plugin_news(&mut self) {
+        self.ask_late_results();
         for news in std::mem::take(&mut self.plugins.news) {
             if news.player().is_some_and(|p| !self.players.all_ids().any(|&id| id == p)) {
                 continue;
@@ -175,6 +176,25 @@ impl Sim {
         {
             self.plugins.news.push(News::HoldSlot(p, slot as u32, was as u32));
         }
+    }
+
+    /// A plugin turns a player to another slot of their hotbar.
+    pub(super) fn plug_hold_slot(&mut self, id: i32, slot: u32) -> Result<(), String> {
+        let p = self.players.get_mut(&id).ok_or("no such player")?;
+        if slot > 8 {
+            return Err(format!("the hotbar has slots 0 to 8, not {slot}"));
+        }
+        let was = std::mem::replace(&mut p.inv.selected, slot as usize);
+        if was == slot as usize {
+            return Ok(());
+        }
+        p.send(Event::SelectSlot(slot as u8));
+        if p.using.as_ref().is_some_and(|u| u.hand == 0) {
+            p.using = None;
+            self.broadcast(Event::Using { id, hand: None });
+        }
+        self.plugin_hold_slot(id, was);
+        Ok(())
     }
 
     /// How far a player's weapon has recharged.

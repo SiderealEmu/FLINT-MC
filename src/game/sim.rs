@@ -121,6 +121,8 @@ mod plugin_flat_tests;
 #[cfg(test)]
 mod plugin_tool_tests;
 #[cfg(test)]
+mod plugin_trait_tests;
+#[cfg(test)]
 mod plugin_shield_tests;
 #[cfg(test)]
 mod plugin_host_tests;
@@ -260,8 +262,11 @@ mod plants_tests;
 mod growth_tests;
 mod plugin_care;
 mod plugin_doings;
+mod plugin_drops;
 #[cfg(test)]
 mod plugin_doings_tests;
+#[cfg(test)]
+mod plugin_drop_tests;
 mod plugin_items;
 mod plugin_machines;
 mod plugin_mirages;
@@ -302,6 +307,12 @@ mod plugin_templates;
 mod plugin_records_tests;
 mod plugin_worlds;
 mod plugin_scores;
+mod plugin_makes;
+#[cfg(test)]
+mod plugin_makes_tests;
+mod plugin_screens;
+#[cfg(test)]
+mod plugin_screens_tests;
 mod plugin_slots;
 mod player_tracking;
 mod debug_views;
@@ -829,9 +840,13 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
     sim.cmd.control.tick_millis.store(period.0.as_millis() as u32, std::sync::atomic::Ordering::Relaxed);
     // Keeps the chunks around players loaded (everything else unloads when idle).
     let mut keep = tokio::time::interval(Duration::from_secs(5));
+    // Whether the land is there for those who want to join.
+    let mut door = tokio::time::interval(Duration::from_millis(5));
+    door.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut stopped = None;
     enum Turn {
         Mail(Option<ToGame>),
+        Door,
         Keep,
         Tick { sprint: bool },
     }
@@ -856,6 +871,7 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
             None => tokio::select! {
                 msg = rx.recv() => Turn::Mail(msg),
                 _ = keep.tick(), if !sim.players.nobody() || sim.has_forced_chunks() => Turn::Keep,
+                _ = door.tick(), if sim.land.at_the_door() => Turn::Door,
                 // Plugin timers keep running while nobody is online (the game itself waits).
                 // With nobody online the game runs for pause_when_empty_seconds, then only plugin
                 // timers and profilers keep the loop going.
@@ -931,6 +947,13 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
                             }
                         }
                     }
+                }
+            }
+            Turn::Door => {
+                sim.cmd.control.begin();
+                if sim.let_in() {
+                    sim.flush_chat();
+                    sim.players.ring(None);
                 }
             }
             Turn::Keep => {
@@ -1470,13 +1493,27 @@ impl Sim {
 
     /// Apply something to a player's open screen with the storage behind it.
     fn with_view<R>(&mut self, id: i32, f: impl FnOnce(&mut menu::View) -> R) -> Option<R> {
+        let r = self.on_view(id, |v| {
+            v.judge_anew();
+            f(v)
+        });
+        self.ask_results(id);
+        r
+    }
+
+    /// The same, leaving what plugins are to be asked about the result for later.
+    fn on_view<R>(&mut self, id: i32, f: impl FnOnce(&mut menu::View) -> R) -> Option<R> {
+        let (judged, table_asks) = (self.results_judged(id), self.table_asks(id));
         let guest = self.guest_items(id);
         let p = self.players.get_mut(&id)?;
         let mut buf = gather(&self.containers, &self.mobs.list, &p.ender, &guest, &p.menu);
         crafter_view(&self.containers, &mut p.menu, &buf);
         let creative = p.gamemode == 1;
         p.menu.work.xp_level = p.xp_level;
+        p.menu.set_judged(judged);
+        p.menu.work.table_asks = table_asks;
         let mut view = menu::View::new(&mut p.inv, &mut buf, &mut p.menu, creative);
+        view.only = p.limited_crafting.then_some(&p.book.known);
         view.maps = Some(&mut self.maps);
         let r = f(&mut view);
         let fx = std::mem::take(&mut view.fx);
@@ -2040,13 +2077,15 @@ impl Sim {
                 let click = |v: &mut menu::View| v.click(slot, button, mode);
                 // (A number key moves whole stacks.)
                 let used = p.emit.using.filter(|_| mode == mode::SWAP).map(|u| (u.slot, p.inv.slots[u.slot].id));
-                let drops = if theirs { self.plugin_menu_use(id, click) } else { self.with_view(id, click) }.unwrap_or_default();
+                let drops = if theirs { self.plugin_menu_use(id, click) } else { self.use_screen(id, click) };
+                let kept = drops.is_none();
+                let drops = drops.unwrap_or_default();
                 if let (Some((s, item)), Some(p)) = (used, self.players.get_mut(&id))
                     && p.inv.slots[s].id != item
                 {
                     p.put_away(s);
                 }
-                if theirs || stale || mode == mode::QUICK_CRAFT || mode == mode::PICKUP_ALL {
+                if theirs || kept || stale || mode == mode::QUICK_CRAFT || mode == mode::PICKUP_ALL {
                     // The client's view may differ from ours: resend everything.
                     self.resync(id);
                 }
@@ -2098,7 +2137,7 @@ impl Sim {
                         if self.plugin_menu_open(id) {
                             self.plugin_menu_use(id, act).unwrap_or(Err("the plugin keeps it"))
                         } else {
-                            self.with_view(id, act).unwrap_or(Err("gone"))
+                            self.use_screen(id, act).unwrap_or(Err("a plugin does not let them"))
                         }
                     }
                 };
@@ -2106,6 +2145,7 @@ impl Sim {
                 match result {
                     Ok((slots, drops)) => {
                         p.send(Event::StackResponse { req, ok: true, slots });
+                        self.screen_surprise(id);
                         for d in drops {
                             self.toss(id, d);
                         }
@@ -2128,7 +2168,8 @@ impl Sim {
                 }
                 // (Vanilla says nothing when a button does nothing; a Bedrock client is put right.)
                 let bedrock = p.snap.edition == Edition::Bedrock;
-                if self.with_view(id, |v| v.button(button)) == Some(false) && bedrock {
+                let done = self.use_screen(id, |v| v.button(button));
+                if done.is_none() || done == Some(false) && bedrock {
                     self.resync(id);
                 }
             }
@@ -2167,7 +2208,9 @@ impl Sim {
                 if p.dead || p.menu.kind != MenuKind::Beacon {
                     return;
                 }
-                self.with_view(id, |v| v.set_beacon(primary, secondary));
+                if self.use_screen(id, |v| v.set_beacon(primary, secondary)).is_none() {
+                    self.resync(id);
+                }
             }
             ToGame::PlaceRecipe { id, window, display, max } => {
                 let Some(p) = self.players.get_mut(&id) else { return };
@@ -2179,7 +2222,7 @@ impl Sim {
                     return;
                 }
                 let recipe = d.recipe;
-                let Some((ghost, drops)) = self.with_view(id, |v| v.place_recipe(recipe, max)) else { return };
+                let Some((ghost, drops)) = self.use_screen(id, |v| v.place_recipe(recipe, max)) else { return self.resync(id) };
                 let Some(p) = self.players.get(&id) else { return };
                 if ghost {
                     p.send(Event::GhostRecipe { window, display });
@@ -2209,6 +2252,11 @@ impl Sim {
                     if item.count as i32 > item.max_stack() as i32 {
                         return;
                     }
+                    let place = slot.map(|i| i as usize);
+                    if !self.creative_may(id, place, &item) {
+                        return self.resync(id);
+                    }
+                    let Some(p) = self.players.get_mut(&id) else { return };
                     match slot {
                         Some(i) if (i as usize) < inventory::SIZE && i as usize != inventory::RESULT => {
                             let i = i as usize;
@@ -2959,6 +3007,7 @@ impl Sim {
                 }
                 self.load_container(pos);
             }
+            let says = self.machine_says(pos);
             let Some(c) = self.containers.get_mut(&pos) else { continue };
             let Some(m) = &mut c.machine else { continue };
             match m {
@@ -2985,7 +3034,7 @@ impl Sim {
                 _ => {}
             }
             let before = m.data();
-            let out = m.tick(&mut c.items);
+            let out = m.tick(&mut c.items, says);
             // A lit furnace crackles every one to five seconds (a Java client does that itself).
             let mut crackles = "";
             if let super::machine::Machine::Furnace(f) = m {
@@ -3247,6 +3296,7 @@ impl Sim {
 
         // `ServerPlayer.tickRegeneration`: in peace health, food and what lies behind it
         // come back on their own.
+        self.plugin_item_wear(id);
         if self.players.get(&id).is_some_and(|p| !p.dead && p.changed_clothes()) {
             self.plugin_wears(id);
         }
@@ -3393,7 +3443,7 @@ impl Sim {
                             let item = p.menu.own[0].clone();
                             let options = (0..3)
                                 .filter(|&i| data[i] > 0)
-                                .map(|i| (i as u8, data[i], super::enchant::table_list(p.menu.work.seed, &item, i, data[i])))
+                                .map(|i| (i as u8, data[i], p.menu.work.offered(i, &item)))
                                 .collect();
                             p.send(Event::EnchantOptions(options));
                         }
@@ -3690,9 +3740,12 @@ impl Sim {
         // still stand.
         let tall_plant = matches!(items::block_extra(block).class, "DoublePlantBlock" | "TallFlowerBlock" | "SmallDripleafBlock" | "TallSeagrassBlock" | "PitcherCropBlock");
         if tall_plant && survival {
-            for d in self.block_loot(state, [x, y, z], Some(id), tool.clone(), None, None) {
+            let items = self.block_loot(state, [x, y, z], Some(id), tool.clone(), None, None);
+            let (items, xp) = self.plugin_block_drops(Some(id), [x, y, z], state, items, 0, true);
+            for d in items {
                 self.pop_resource(x, y, z, d);
             }
+            self.pop_experience([x, y, z], xp);
         }
         // The other half of a door, bed or tall plant breaks by itself once this one is gone,
         // with its own loot. Where nothing may drop, the half that has the loot goes first
@@ -3750,13 +3803,17 @@ impl Sim {
                 self.spill_block_entity([x, y, z], state, be);
             }
         }
+        if survival && !harvest && changed && !tall_plant {
+            // (Plugins may have it drop something after all.)
+            let (items, xp) = self.plugin_block_drops(Some(id), [x, y, z], state, Vec::new(), 0, true);
+            for d in items {
+                self.pop_resource(x, y, z, d);
+            }
+            self.pop_experience([x, y, z], xp);
+        }
         if survival && harvest && changed {
             // The player is the loot's "this" entity (chorus flowers and snow check for one).
-            if !tall_plant {
-                for d in self.block_loot(state, [x, y, z], Some(id), tool.clone(), None, Some(be.clone())) {
-                    self.pop_resource(x, y, z, d);
-                }
-            }
+            let items = if tall_plant { Vec::new() } else { self.block_loot(state, [x, y, z], Some(id), tool.clone(), None, Some(be.clone())) };
             // `EnchantmentHelper.processBlockExperience`: Silk Touch leaves none (a spawner's
             // is not asked about).
             let mut xp = ore_xp(reg.block_of(state).name);
@@ -3764,10 +3821,11 @@ impl Sim {
                 let kept = if tool.enchantment("silk_touch") > 0 { 0 } else { xp };
                 xp = enchant_fx::of_item(super::enchant_fx::What::BlockXp, &tool, &tool, xp as f32, &mut fastrand::f32).map_or(kept, |v| v as i32);
             }
-            // `Block.popExperience` follows the same rule as the drops.
-            if xp > 0 && self.rules.bool("block_drops") {
-                self.award_xp([x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5], xp);
+            let (items, xp) = if tall_plant { (items, xp) } else { self.plugin_block_drops(Some(id), [x, y, z], state, items, xp, true) };
+            for d in items {
+                self.pop_resource(x, y, z, d);
             }
+            self.pop_experience([x, y, z], xp);
             // `spawnAfterBreak` (silverfish leave infested blocks).
             self.infested_broken([x, y, z], state, Some(&tool));
             // `Block.playerDestroy` overrides.
@@ -4197,7 +4255,10 @@ impl Sim {
             // sturdy face. Creative players keep their bone meal.
             let at = [x, y, z];
             let front = update::rel(at, face);
-            let used = if self.grow_crop(at) {
+            self.plugins.gardener = Some(id);
+            let grown = self.grow_crop(at);
+            self.plugins.gardener = None;
+            let used = if grown {
                 self.bonemeal_particles(at);
                 true
             } else if crate::data::behavior::sturdy(clicked, face, crate::data::behavior::Support::Full) && self.grow_water_plant(front, Some(face)) {
@@ -4872,31 +4933,7 @@ impl Sim {
         let at = p.died_here();
         p.send(Event::YouDied { message: Arc::new(message.clone()), at });
         self.player_loot(id, blow);
-        let Some(p) = self.players.get_mut(&id) else { return };
-        let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
-        let mut drops = Vec::new();
-        let mut xp = 0;
-        let mut fx_xp = None;
-        if !keep {
-            for i in 0..inventory::SIZE {
-                if !p.inv.slots[i].is_empty() {
-                    let s = std::mem::take(&mut p.inv.slots[i]);
-                    p.inv.set(i, ItemStack::EMPTY);
-                    p.forget_worn(i);
-                    if !super::enchant_fx::prevents_drop(&s) {
-                        drops.push(s);
-                    }
-                }
-            }
-            drops.extend(std::mem::take(&mut p.inv.tack).into_iter().filter(|s| !s.is_empty() && !super::enchant_fx::prevents_drop(s)));
-            p.inv.all_dirty();
-            xp = p.death_xp();
-            fx_xp = blow.attacker;
-            p.xp_level = 0;
-            p.xp_progress = 0.0;
-            p.xp_total = 0;
-            p.xp_dirty = true;
-        }
+        let (pos, drops, xp) = self.part_with_belongings(id, keep, blow.attacker);
         if shown {
             self.plugin_announce_death(id, message.clone());
         }
@@ -4911,7 +4948,6 @@ impl Sim {
             self.wither_rose(pos);
         }
         // `LivingEntity.die`: the death is heard (a sculk catalyst nearby takes the experience).
-        let xp = fx_xp.map_or(xp, |a| self.fx_mob_xp(a, id, xp));
         self.entity_died(id, pos, xp, true);
         self.plugin_death(id, &message.to_plain());
         self.combat_recheck(id);
@@ -5521,11 +5557,18 @@ fn damage_item(p: &mut Player, slot: usize, amount: u16) {
 
 /// The same for wear that may also be less than none, which mends (data packs' enchantments).
 fn wear_item(p: &mut Player, slot: usize, amount: i32) {
-    let mut s = p.inv.slots[slot].clone();
-    let n = enchant_fx::wear(&s, amount, &mut fastrand::f32);
-    if n == 0 {
-        return;
+    let n = enchant_fx::wear(&p.inv.slots[slot], amount, &mut fastrand::f32);
+    if n > 0 && p.wear_asks {
+        // Plugins have a say in it, later in this tick (sim/plugin_makes.rs).
+        p.wear_asked.push((slot, p.inv.slots[slot].clone(), n));
+    } else if n != 0 {
+        wear_by(p, slot, n);
     }
+}
+
+/// Wear an item down by just that.
+fn wear_by(p: &mut Player, slot: usize, n: i32) {
+    let mut s = p.inv.slots[slot].clone();
     let d = (s.damage() as i32 + n).clamp(0, u16::MAX as i32) as u16;
     p.wear_later.push((s.clone(), d));
     if d >= s.max_damage() {

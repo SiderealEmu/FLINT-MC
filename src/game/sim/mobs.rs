@@ -1363,9 +1363,13 @@ impl Sim {
                     if let Some(m) = self.mobs.list.get_mut(&r.id) {
                         (r.then.0)(m, &mut env.cx(region, &scene, &mut more), got);
                     }
+                    if self.plugins.dying.is_some() {
+                        // (It dies: this belongs to what it drops.)
+                        more.retain(|a| !matches!(a, Action::DropItem { pos, stack, vel: None } if self.mob_drop_waits(*pos, stack, false)));
+                    }
                 }
                 Action::DropItem { pos, stack, vel } => {
-                    if !stack.is_empty() {
+                    if !stack.is_empty() && !self.mob_drop_waits(pos, &stack, false) {
                         let vel = vel.unwrap_or_else(|| [fastrand::f64() * 0.2 - 0.1, 0.2, fastrand::f64() * 0.2 - 0.1]);
                         self.spawn_entity(pos, vel, Body::Item { stack, pickup_delay: 10 });
                     }
@@ -1373,12 +1377,11 @@ impl Sim {
                 Action::EffectsEnd(who, effects) => self.effects_end(who, &effects),
                 Action::Infested(l) => self.infested_out(l.into_iter().map(|m| *m.0).collect()),
                 Action::DropLasting { pos, stack } => {
-                    let vel = [fastrand::f64() * 0.2 - 0.1, 0.2, fastrand::f64() * 0.2 - 0.1];
-                    let id = self.spawn_entity(pos, vel, Body::Item { stack, pickup_delay: 10 });
-                    if let Some(e) = self.entities.get_mut(&id) {
-                        e.age = -DESPAWN_AGE;
+                    if !self.mob_drop_waits(pos, &stack, true) {
+                        self.drop_from_mob(pos, stack, true);
                     }
                 }
+                Action::Dying { id } => self.mob_dying(id),
                 Action::PopResource { pos: [x, y, z], stack } => self.pop_resource(x, y, z, stack),
                 Action::AllayDrop { player, pos, stack } => self.adv_block_used(player, super::commands::triggers::kind::ALLAY_DROP_ITEM_ON_BLOCK, pos, &stack),
                 Action::EnterHive { bee, pos } => self.bee_enters_hive(bee, pos),
@@ -1407,6 +1410,7 @@ impl Sim {
                 Action::Died { id, pos, xp, drop } => {
                     let killer = self.mobs.list.get(&id).and_then(|m| m.last_damage).and_then(|d| d.attacker);
                     let xp = killer.map_or(xp, |k| self.fx_mob_xp(k, id, xp));
+                    let (xp, drop) = self.mob_died_dropping(id, pos, xp, drop);
                     self.entity_died(id, pos, xp, drop)
                 }
                 Action::Damaged { id, damage, amount, fall, in_water } => self.record_mob_damage(id, damage, amount, fall, in_water),
@@ -1702,6 +1706,9 @@ impl Sim {
                     self.explode(pos, power, fire, how, by, by);
                 }
                 Action::Converted { from, team, mut mob } => {
+                    if !self.plugin_transform(from, &mut mob.0) {
+                        continue;
+                    }
                     self.turned_villager_offers(from, &mut mob.0);
                     let curer = self.adv_curer(from, &mob.0);
                     if let Some(t) = team {

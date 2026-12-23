@@ -15,6 +15,7 @@ use super::sections::turn;
 use super::*;
 use crate::game::container;
 use crate::game::machine::{self, Machine};
+use crate::plugin::{DataHolder, Ev};
 
 /// Ticks a hopper waits after moving an item (vanilla `MOVE_ITEM_SPEED`).
 const MOVE_ITEM_SPEED: i32 = 8;
@@ -314,6 +315,59 @@ impl Sim {
         stack
     }
 
+    /// The slot of an inventory that would take one of these, if one does.
+    fn room_in(&self, inv: &Inv, s: &ItemStack, face: Option<Face>) -> Option<usize> {
+        let slots = face.map_or(&ALL_SLOTS[..inv.size().min(54)], |f| inv.slots(f));
+        let one = s.with_count(1);
+        let room = |now: ItemStack| now.is_empty() || now.count < now.max_stack() && now.stacks_with(&one);
+        slots.iter().copied().find(|&slot| self.inv_accepts(inv, slot, &one) && room(self.inv_get(inv, slot)))
+    }
+
+    /// What holds a slot, as plugins are told.
+    fn holder(&self, inv: &Inv, slot: usize) -> DataHolder {
+        match inv.vehicle {
+            Some((id, _)) => DataHolder::Entity(id),
+            None => DataHolder::Block(super::plugins::api_pos(inv.cell(slot).0, self.dim())),
+        }
+    }
+
+    /// Whether an inventory is still where it was: a plugin had its say meanwhile.
+    fn inv_there(&self, inv: &Inv) -> bool {
+        match inv.vehicle {
+            Some((id, _)) => self.mobs.list.get(&id).is_some_and(|m| !m.removed),
+            None if inv.ty.starts_with("composter") => super::composter::container_of(self.bs(inv.parts[0])) == Some(inv.ty),
+            None => inv.cells().iter().all(|p| self.containers.contains_key(p)),
+        }
+    }
+
+    /// Whether plugins let one item out of a slot into another inventory. When that has no room for
+    /// it nobody is asked. `kept` is what they did not let pass this time.
+    pub(super) fn lets_pass(&mut self, (src, slot): (&Inv, usize), s: &ItemStack, into: &Inv, face: Option<Face>, kept: &mut Vec<ItemStack>) -> bool {
+        if !self.plugins.wants(Ev::HopperMove) {
+            return true;
+        }
+        if kept.iter().any(|k| k.stacks_with(s)) {
+            return false;
+        }
+        let Some(there) = self.room_in(into, s, face) else { return true };
+        let (from, to) = (self.holder(src, slot), self.holder(into, there));
+        if !self.hopper_may(from, to, &s.with_count(1)) {
+            kept.push(s.clone());
+            return false;
+        }
+        self.inv_there(src) && self.inv_there(into) && self.inv_get(src, slot) == *s
+    }
+
+    /// The same for a dropper, which has made up its mind which item it is.
+    pub(super) fn dropper_may(&mut self, src: &Inv, into: &Inv, s: &ItemStack, face: Face) -> bool {
+        if !self.plugins.wants(Ev::HopperMove) {
+            return true;
+        }
+        let Some(there) = self.room_in(into, s, Some(face)) else { return true };
+        let (from, to) = (self.holder(src, 0), self.holder(into, there));
+        self.hopper_may(from, to, &s.with_count(1)) && self.inv_there(src) && self.inv_there(into)
+    }
+
     /// Vanilla `tryMoveInItem`.
     fn try_move_in(&mut self, from: Option<&Inv>, inv: &Inv, mut stack: ItemStack, slot: usize) -> ItemStack {
         if !self.inv_accepts(inv, slot, &stack) {
@@ -398,6 +452,7 @@ impl Sim {
         }
         let me = Inv::one(pos, "hopper");
         let mut changed = false;
+        self.plugins.hopper_kept = false;
         if !self.inv_empty(&me) {
             changed = self.hopper_eject(&me, r.prop(state, "facing").unwrap_or("down"));
         }
@@ -407,6 +462,15 @@ impl Sim {
         });
         if !full {
             changed |= take(self, &me);
+        }
+        if std::mem::take(&mut self.plugins.hopper_kept)
+            && !changed
+            && let Some(c) = self.containers.get_mut(&pos)
+            && let Some(Machine::Hopper(h)) = &mut c.machine
+        {
+            // (A plugin that keeps it from something is asked again after the usual pause.)
+            h.cooldown = MOVE_ITEM_SPEED;
+            c.machine_dirty = true;
         }
         if changed {
             if let Some(c) = self.containers.get_mut(&pos) {
@@ -430,9 +494,10 @@ impl Sim {
         if self.inv_full(&target, face) {
             return false;
         }
+        let mut kept = Vec::new();
         for slot in 0..me.size() {
             let s = self.inv_get(me, slot);
-            if s.is_empty() {
+            if s.is_empty() || !self.lets_pass((me, slot), &s, &target, Some(face), &mut kept) {
                 continue;
             }
             if self.inv_add(Some(me), &target, s.with_count(1), Some(face)).is_empty() {
@@ -460,6 +525,7 @@ impl Sim {
     /// The first half of `suckInItems`: one item out of a container's first stack that the
     /// taker has room for (`tryTakeInItemFromSlot` over the slots its bottom gives).
     fn inv_pull(&mut self, src: &Inv, me: &Inv) -> bool {
+        let mut kept = Vec::new();
         for &slot in src.slots(Face::Down) {
             let s = self.inv_get(src, slot);
             if s.is_empty() || !Self::inv_gives(src, slot, &s, Face::Down) {
@@ -467,6 +533,9 @@ impl Sim {
             }
             // A jukebox only gives its disc to a taker with an empty slot (`canTakeItem`).
             if src.ty == "jukebox" && !(0..me.size()).any(|i| self.inv_get(me, i).is_empty()) {
+                continue;
+            }
+            if !self.lets_pass((src, slot), &s, me, None, &mut kept) {
                 continue;
             }
             if self.inv_add(Some(src), me, s.with_count(1), None).is_empty() {
@@ -522,6 +591,14 @@ impl Sim {
     fn inv_take_item(&mut self, me: &Inv, id: i32) -> bool {
         let Some(Body::Item { stack, .. }) = self.entities.get(&id).map(|e| &e.body) else { return false };
         let stack = stack.clone();
+        if self.plugins.wants(Ev::HopperMove)
+            && let Some(slot) = self.room_in(me, &stack, None)
+        {
+            let to = self.holder(me, slot);
+            if !self.hopper_may(DataHolder::Entity(id), to, &stack) || !self.inv_there(me) || !self.entities.get(&id).is_some_and(|e| matches!(&e.body, Body::Item { stack: s, .. } if *s == stack)) {
+                return false;
+            }
+        }
         let rest = self.inv_add(None, me, stack.clone(), None);
         if rest.is_empty() {
             self.remove_light(id);
@@ -544,6 +621,15 @@ impl Sim {
     /// item out of the container over it, or else items lying over it, or else items it
     /// touches.
     pub(super) fn hopper_cart_suck(&mut self, id: i32) {
+        if self.cart_rests(id) {
+            return;
+        }
+        self.plugins.hopper_kept = false;
+        self.cart_sucks(id);
+        self.cart_had_turn(id, MOVE_ITEM_SPEED as u64);
+    }
+
+    fn cart_sucks(&mut self, id: i32) {
         let Some(m) = self.mobs.list.get(&id).filter(|m| !m.removed) else { return };
         let Some(slots) = mob::vehicle::chest(m).map(|c| c.items.len()) else { return };
         let (at, bb) = (m.pos, m.bb());

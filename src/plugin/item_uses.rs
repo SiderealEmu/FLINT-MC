@@ -33,9 +33,10 @@
 //! its own be held. To the server it is never food: `Sim::hold_item` starts the use, and it
 //! ends when the player lets go or after `lasts`.
 //!
-//! Shields are in `plugin::shields`.
+//! Shields are in `plugin::shields`, what an item is good for besides (fuel, compost, a
+//! description) in `plugin::traits`.
 
-use super::{ArmMotion, ArmMotionKind, ArmourLook, ArmourPiece, ArmourSpec, CustomItem, FoodSpec, HeldPose, HeldSpec, HeldStage, ItemBehaviour, ShieldSpec, ToolKind, ToolSpec, ToolTier, WornLook, content, shields};
+use super::{ArmMotion, ArmMotionKind, ArmourLook, ArmourPiece, ArmourSpec, CustomItem, FoodSpec, HeldPose, HeldSpec, HeldStage, ItemBehaviour, ItemTraits, ShieldSpec, ToolKind, ToolSpec, ToolTier, WornLook, content, shields, traits};
 use crate::data::items::{self, Food, ItemInfo};
 use crate::game::attribute;
 use crate::nbt::{Compound, Tag};
@@ -68,6 +69,8 @@ pub struct Uses {
     pub acts_as: u16,
     /// The vanilla item whose enchantments it takes (0: it takes none).
     pub enchants_as: u16,
+    /// What it is good for besides, and what its tooltip says.
+    pub traits: traits::Traits,
 }
 
 impl std::fmt::Debug for Uses {
@@ -78,7 +81,7 @@ impl std::fmt::Debug for Uses {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Kind {
-    /// Nothing by itself, but it takes enchantments.
+    /// Nothing by itself, but it takes enchantments, burns or is described.
     Plain,
     Food { drink: bool },
     Tool(ToolKind, ToolTier),
@@ -207,7 +210,7 @@ pub fn care_problem(it: &CustomItem) -> Option<String> {
 
 /// Whether this can be the name of an item or an item tag. (Whether a plugin has an item of
 /// that name, or a data pack such a tag, is not known this early.)
-fn names_an_item(name: &str) -> bool {
+pub(super) fn names_an_item(name: &str) -> bool {
     let part = |s: &str, more: &[u8]| !s.is_empty() && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_.-".contains(&b) || more.contains(&b));
     let (tag, id) = name.strip_prefix('#').map_or((false, name), |id| (true, id));
     let Some((space, path)) = id.split_once(':') else { return false };
@@ -239,7 +242,7 @@ fn worn_problem(w: &WornLook) -> Option<String> {
 /// What the item does as text, to see whether a reload changed it. The pictures are left out:
 /// they are in the packs, which are compared too.
 pub fn describe(it: &CustomItem) -> String {
-    format!("{}, repaired by {:?}, enchanted as {:?}", behaviour_text(&it.behaviour), it.repaired_by, it.enchanting)
+    format!("{}, repaired by {:?}, enchanted as {:?}, {}", behaviour_text(&it.behaviour), it.repaired_by, it.enchanting, traits::describe(it.traits.as_ref()))
 }
 
 fn behaviour_text(b: &ItemBehaviour) -> String {
@@ -338,7 +341,7 @@ pub fn build(id: &str, it: &CustomItem, carrier: u16) -> Option<Uses> {
     let base = items::item(carrier);
     let mut info = base.clone();
     let kind = match b {
-        ItemBehaviour::Plain if it.enchanting.is_none() => return None,
+        ItemBehaviour::Plain if it.enchanting.is_none() && it.traits.is_none() => return None,
         ItemBehaviour::Plain => Kind::Plain,
         ItemBehaviour::Food(f) => {
             food_info(&mut info, f);
@@ -380,6 +383,7 @@ pub fn build(id: &str, it: &CustomItem, carrier: u16) -> Option<Uses> {
     if let Some(l) = &it.repaired_by {
         info.repairable = Box::leak(l.join(" ").into_boxed_str());
     }
+    let traits = traits::Traits::of(it.traits.as_ref(), &mut info);
     let info: &'static ItemInfo = Box::leak(Box::new(info));
     let (own_look, shades) = match b {
         ItemBehaviour::Armour(a) => (a.worn.is_some().then(|| id.to_string()), a.shades),
@@ -389,7 +393,15 @@ pub fn build(id: &str, it: &CustomItem, carrier: u16) -> Option<Uses> {
         ItemBehaviour::Tool(t) => t.swing.as_ref().map(motion),
         _ => None,
     };
-    Some(Uses { kind, swing, info, java: OnceLock::new(), own_look, shades, acts_as, enchants_as })
+    Some(Uses { kind, swing, info, java: OnceLock::new(), own_look, shades, acts_as, enchants_as, traits })
+}
+
+/// The same for the item of a plugin's block, which does nothing but place it.
+pub fn build_of_block(t: &ItemTraits, carrier: u16) -> Uses {
+    let mut info = items::item(carrier).clone();
+    let traits = traits::Traits::of(Some(t), &mut info);
+    let info = Box::leak(Box::new(info));
+    Uses { kind: Kind::Plain, swing: None, info, java: OnceLock::new(), own_look: None, shades: true, acts_as: 0, enchants_as: 0, traits }
 }
 
 impl Uses {
@@ -397,7 +409,11 @@ impl Uses {
     /// when the first is sent: some name things of registries that data packs add to, and those
     /// are read after the plugins.
     pub fn java(&self) -> &[(u16, Vec<u8>)] {
-        self.java.get_or_init(|| java_components(self.kind, self.info, self.own_look.as_deref(), self.swing))
+        self.java.get_or_init(|| {
+            let mut out = java_components(self.kind, self.info, self.own_look.as_deref(), self.swing);
+            out.extend(self.traits.java(self.info).into_iter().filter_map(|(name, v)| Some((component(name), coded(name, &v)?))));
+            out
+        })
     }
 }
 
@@ -451,7 +467,7 @@ fn armour_info(info: &mut ItemInfo, from: &ItemInfo, a: &ArmourSpec) {
 
 // ---------- Java ----------
 
-fn component(name: &str) -> u16 {
+pub(super) fn component(name: &str) -> u16 {
     crate::game::item::component_id(name).unwrap_or(0)
 }
 
@@ -618,7 +634,7 @@ fn java_components(
 }
 
 /// A component as Flint's own codec writes it.
-fn coded(name: &str, v: &Tag) -> Option<Vec<u8>> {
+pub(super) fn coded(name: &str, v: &Tag) -> Option<Vec<u8>> {
     let mut b = Vec::new();
     crate::game::item::encode_component(name, v, &mut b).then_some(b)
 }
@@ -861,6 +877,7 @@ pub fn bedrock(id: &str, u: &Uses, comps: &mut Compound, props: &mut Compound, t
         }
         Kind::Shield(_) => {}
     }
+    u.traits.bedrock(info, comps);
 }
 
 /// The cooldown a Bedrock item has: a category of its own, for `set-item-cooldown` to name.
@@ -1036,6 +1053,7 @@ mod tests {
             repaired_by: None,
             enchanting: None,
             in_hand: None,
+            traits: None,
         }
     }
 

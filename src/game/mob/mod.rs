@@ -918,6 +918,10 @@ pub enum Action {
         pos: [i32; 3],
         by: i32,
     },
+    /// A mob dies: what it drops from here to its `Died` belongs together (plugins are asked).
+    Dying {
+        id: i32,
+    },
     /// `LivingEntity.die`: the death is heard (`GameEvent.ENTITY_DIE`), and its experience
     /// (`xp`, 0 when the mob gives none) drops as orbs if `drop`, unless a sculk catalyst
     /// that heard it takes it.
@@ -1247,6 +1251,8 @@ pub struct Mob {
     pub errand: Option<Box<errand::Errand>>,
     /// Whom it was after when plugins last heard, while one listens (`Cx::ask_targets`).
     pub hunt: Option<errand::Hunt>,
+    /// Until when (in game time) it turns into nothing else, as a plugin wants it (`convert::may`).
+    pub stays_until: u64,
     pub rng: Rng,
 
     // ----- position and motion (Entity) -----
@@ -1459,7 +1465,7 @@ pub struct Mob {
 
 // (Every field: a new one goes in here too.)
 crate::clone_fields!(Mob {
-    id, uuid, ty, t, own, body, missing_own, errand, hunt, rng, pos, listed, old_pos, last_known_pos, known_speed, vel, yaw, pitch, old_yaw,
+    id, uuid, ty, t, own, body, missing_own, errand, hunt, stays_until, rng, pos, listed, old_pos, last_known_pos, known_speed, vel, yaw, pitch, old_yaw,
     head_yaw, body_yaw, on_ground, h_collision, v_collision, v_collision_below, minor_h_collision, fall_distance, support, on_ground_no_blocks,
     stuck, water, lava, in_powder_snow, move_dist, fly_dist, next_step, crystal_intensity, last_crystal_tick, was_in_powder_snow, swimming,
     sprinting, crouching, moves, no_physics, fitted, solid, jumping, no_jump_delay, xxa, yya, zza, speed, health, absorption, dead, death_time,
@@ -1620,6 +1626,7 @@ impl Mob {
             missing_own: None,
             errand: None,
             hunt: None,
+            stays_until: 0,
             rng: Rng::new(),
             pos,
             listed: Default::default(),

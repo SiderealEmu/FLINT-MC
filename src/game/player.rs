@@ -224,6 +224,10 @@ pub struct Player {
     /// Items worn down since the last tick: the stack before and its new damage (for the
     /// item_durability_changed advancement trigger; sim/commands/triggers.rs).
     pub wear_later: Vec<(super::item::ItemStack, u16)>,
+    /// Whether plugins have a say in how things wear, and what waits for them: the slot, what was
+    /// in it and by how much (sim/plugin_makes.rs).
+    pub wear_asks: bool,
+    pub wear_asked: Vec<(usize, super::item::ItemStack, i32)>,
     /// The slots (`Event::ItemBroke`) in which something broke and what it was, to tell the others.
     pub broke_later: Vec<(u8, super::item::ItemStack)>,
     /// Step, fall and gear state behind the player's game events (sim/gameevent.rs).
@@ -607,6 +611,8 @@ impl Player {
             stats: Default::default(),
             stats_later: Vec::new(),
             wear_later: Vec::new(),
+            wear_asks: false,
+            wear_asked: Vec::new(),
             broke_later: Vec::new(),
             emit: Default::default(),
             touch: Touch::default(),

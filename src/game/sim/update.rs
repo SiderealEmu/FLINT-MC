@@ -355,9 +355,7 @@ impl Sim {
     }
 
     fn drop_block_resources_by(&mut self, state: u16, p: P, by: Option<i32>) {
-        for d in self.block_loot(state, p, by, ItemStack::EMPTY, None, None) {
-            self.pop_resource(p[0], p[1], p[2], d);
-        }
+        self.drop_loot_of(state, p, by);
         // `spawnAfterBreak`.
         self.infested_broken(p, state, None);
     }
