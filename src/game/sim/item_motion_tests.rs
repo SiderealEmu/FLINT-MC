@@ -2,6 +2,7 @@
 //! y = -61, so things rest at y = -60). The exact numbers come from vanilla 26.4.1
 //! (tools/parity/entities/item_motion.txt compares whole runs).
 
+use super::environment_tests::join;
 use super::redstone_tests::{sim, st, stack};
 use super::update::*;
 use super::*;
@@ -137,7 +138,12 @@ fn orbs_merge_only_forty_ids_apart() {
     }
     let c = orb(&mut s, [0.5, -60.0, 0.5]);
     assert_eq!(c - a, 40);
+    let (_, mut heard) = join(&mut s, [4.5, -60.0, 4.5]);
+    while heard.try_recv().is_ok() {}
     s.tick_entities();
+    while let Ok(e) = heard.try_recv() {
+        assert!(!matches!(&*e, Event::EntityChanged { .. }), "nobody is told of a count that no client shows");
+    }
     assert!(!s.entities.contains_key(&c), "40 ids apart: merged into the first");
     assert!(s.entities.contains_key(&b), "1 id apart: left alone");
     match s.entities[&a].body {

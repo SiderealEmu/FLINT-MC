@@ -2956,7 +2956,7 @@ impl pl::Host for Sim {
             *stack = new;
         }
         let snap = e.snapshot(id);
-        Sim::broadcast(self, Event::EntityChanged(snap));
+        Sim::broadcast(self, Event::EntityChanged { now: snap, was: None });
         Ok(())
     }
 

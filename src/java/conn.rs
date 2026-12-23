@@ -1257,6 +1257,90 @@ mod ser {
     pub const HUMANOID_ARM: i32 = 42;
 }
 
+/// What a client has of an entity whose data is to be told (`Play::entity_data`).
+#[derive(Clone, Copy)]
+enum Since<'a> {
+    /// It just appeared: the type's defaults.
+    Nothing,
+    /// What it was.
+    Was(&'a EntitySnapshot),
+    /// All of it but what it holds.
+    Stack,
+}
+
+/// The entity's data values: at spawn those away from their defaults (vanilla's
+/// `getNonDefaultValues`), after a change those that are others now.
+fn entity_values(e: &EntitySnapshot, since: Since) -> Vec<u8> {
+    let plain = Default::default();
+    let look = e.look.as_deref().unwrap_or(&plain);
+    let (flags, old, gravity) = match since {
+        Since::Nothing => (0, &plain, false),
+        Since::Was(w) => (w.java_flags(), w.look.as_deref().unwrap_or(&plain), w.no_gravity),
+        Since::Stack => (e.java_flags(), look, e.no_gravity),
+    };
+    let mut b = Vec::new();
+    if e.java_flags() != flags {
+        // Entity data 0: the shared flags (burning, glowing).
+        b.u8(0);
+        b.var(ser::BYTE);
+        b.u8(e.java_flags());
+    }
+    // Entity data 2, 3, 4 and 5: the custom name, whether it always shows, Silent, NoGravity.
+    if look.name != old.name {
+        b.u8(2);
+        b.var(crate::game::mob::types_gen::ser::OPTIONAL_COMPONENT);
+        b.bool(look.name.is_some());
+        if let Some(n) = &look.name {
+            crate::nbt::write_network(n, &mut b);
+        }
+    }
+    for (i, on, was) in [(3, look.name_visible, old.name_visible), (4, look.silent, old.silent), (5, e.no_gravity, gravity)] {
+        if on != was {
+            b.u8(i);
+            b.var(ser::BOOLEAN);
+            b.bool(on);
+        }
+    }
+    let was = match since {
+        Since::Was(w) => Some(&w.kind),
+        _ => None,
+    };
+    match &e.kind {
+        kind if was == Some(kind) => {}
+        EntityKind::Item(s) => {
+            b.u8(8);
+            b.var(ser::ITEM_STACK);
+            s.write_java_plain(&mut b);
+        }
+        EntityKind::Xp(v) => {
+            if was.is_some() || *v != 0 {
+                b.u8(8);
+                b.var(ser::INT);
+                b.var(*v as i32);
+            }
+        }
+        EntityKind::FallingBlock(_) => {}
+        EntityKind::Tnt { fuse, state } => {
+            // Data 8 is the fuse, 9 the block it shows (`PrimedTnt`).
+            let (old_fuse, old_state) = match was {
+                Some(EntityKind::Tnt { fuse, state }) => (*fuse, *state),
+                _ => (80, data::blocks::registry().block("tnt").map_or(0, |b| b.default)),
+            };
+            if *fuse != old_fuse {
+                b.u8(8);
+                b.var(ser::INT);
+                b.var(*fuse);
+            }
+            if *state != old_state {
+                b.u8(9);
+                b.var(ser::BLOCK_STATE);
+                b.var(shown(*state) as i32);
+            }
+        }
+    }
+    b
+}
+
 struct Play {
     c: Conn,
     /// The entity the player looks through while a plugin has their camera (`scene`).
@@ -2201,74 +2285,19 @@ impl Play {
             b.u8(0);
             b.var(spawn_data);
         });
-        self.entity_data(e, false);
+        self.entity_data(e, Since::Nothing);
     }
 
-    /// The entity's data values: at spawn only those away from their defaults (vanilla
-    /// `getNonDefaultValues`), after a change (`changed`) NoGravity either way.
-    fn entity_data(&mut self, e: &EntitySnapshot, changed: bool) {
-        let falling = matches!(e.kind, EntityKind::FallingBlock(_));
-        let gravity_value = changed || e.no_gravity;
-        let (flags, look) = (e.java_flags(), e.look.as_deref());
-        if falling && !gravity_value && flags == 0 && look.is_none() {
-            return;
+    /// Tell the client the entity's data values, those it does not know yet.
+    fn entity_data(&mut self, e: &EntitySnapshot, since: Since) {
+        let values = entity_values(e, since);
+        if !values.is_empty() {
+            self.c.send(cb::SET_ENTITY_DATA, |b| {
+                b.var(e.id);
+                b.bytes(&values);
+                b.u8(0xff);
+            });
         }
-        self.c.send(cb::SET_ENTITY_DATA, |b| {
-            b.var(e.id);
-            if if changed { look.is_some() } else { flags != 0 } {
-                // Entity data 0: the shared flags (burning, glowing).
-                b.u8(0);
-                b.var(ser::BYTE);
-                b.u8(flags);
-            }
-            if let Some(l) = look {
-                // Entity data 2, 3 and 4: the custom name, whether it always shows, Silent.
-                if changed || l.name.is_some() {
-                    b.u8(2);
-                    b.var(crate::game::mob::types_gen::ser::OPTIONAL_COMPONENT);
-                    b.bool(l.name.is_some());
-                    if let Some(n) = &l.name {
-                        crate::nbt::write_network(n, b);
-                    }
-                }
-                for (i, on) in [(3, l.name_visible), (4, l.silent)] {
-                    if changed || on {
-                        b.u8(i);
-                        b.var(ser::BOOLEAN);
-                        b.bool(on);
-                    }
-                }
-            }
-            if gravity_value {
-                // Entity data 5: NoGravity.
-                b.u8(5);
-                b.var(ser::BOOLEAN);
-                b.bool(e.no_gravity);
-            }
-            if !falling {
-                b.u8(8);
-            }
-            match &e.kind {
-                EntityKind::Item(s) => {
-                    b.var(ser::ITEM_STACK);
-                    s.write_java_plain(b);
-                }
-                EntityKind::Xp(v) => {
-                    b.var(ser::INT);
-                    b.var(*v as i32);
-                }
-                EntityKind::FallingBlock(_) => {}
-                EntityKind::Tnt { fuse, state } => {
-                    // Data 8 is the fuse, 9 the block it shows (`PrimedTnt`).
-                    b.var(ser::INT);
-                    b.var(*fuse);
-                    b.u8(9);
-                    b.var(ser::BLOCK_STATE);
-                    b.var(shown(*state) as i32);
-                }
-            }
-            b.u8(0xff);
-        });
     }
 
     /// A player's body plays one of the plugins' animations, or is done with it (None): the
@@ -3299,10 +3328,10 @@ impl Play {
                     self.c.send(super::mobs::id::SET_PASSENGERS, |b| super::mobs::passengers(b, *vehicle, riders));
                 }
             }
-            Event::SeatsMoved(_) => {} // for Bedrock
-            Event::EntityChanged(e) => {
-                if self.entities.contains(&e.id) {
-                    self.entity_data(e, true);
+            Event::SeatsMoved(_) | Event::EntityHeld(_) => {} // for Bedrock
+            Event::EntityChanged { now, was } => {
+                if self.entities.contains(&now.id) {
+                    self.entity_data(now, was.as_deref().map_or(Since::Stack, Since::Was));
                 }
             }
             Event::EntityFlags(e) => {
@@ -4331,6 +4360,31 @@ mod tests {
         assert!(close(read(&[250, 255, 127, 255, 217, 149]), [0.0, 1.7, 0.0]));
         assert!(close(read(&[97, 102, 140, 203, 252, 197]), [-0.3, 0.9875, 0.1]));
         assert!(close(read(&[149, 25, 255, 252, 230, 102, 1]), [0.25, -0.5, 5.0]));
+    }
+
+    /// Only what is unlike the defaults at first, and what is another later (as vanilla 26.4.1).
+    #[test]
+    fn an_entitys_values_are_told_once() {
+        let mut e = EntitySnapshot { id: 7, uuid: Uuid::nil(), pos: [0.0; 3], vel: [0.0; 3], no_gravity: false, held: false, on_fire: false, look: None, kind: EntityKind::Xp(0) };
+        assert!(entity_values(&e, Since::Nothing).is_empty(), "an orb worth nothing");
+        e.kind = EntityKind::Xp(3);
+        assert_eq!(entity_values(&e, Since::Nothing), [8, 1, 3]);
+        let was = e.clone();
+        assert!(entity_values(&e, Since::Was(&was)).is_empty());
+        e.kind = EntityKind::Xp(0);
+        e.no_gravity = true;
+        assert_eq!(entity_values(&e, Since::Was(&was)), [5, 8, 1, 8, 1, 0]);
+        let mut named = e.clone();
+        named.look = Some(Box::new(crate::game::EntityLook { silent: true, glowing: true, ..Default::default() }));
+        assert_eq!(entity_values(&named, Since::Was(&e)), [0, 0, 0x40, 4, 8, 1]);
+        assert_eq!(entity_values(&e, Since::Was(&named)), [0, 0, 0, 4, 8, 0], "and taken off again");
+        named.kind = EntityKind::Item(crate::game::item::ItemStack::new(1, 5));
+        assert_eq!(entity_values(&named, Since::Stack)[..2], [8, 7], "a stack alone");
+        let state = data::blocks::registry().block("tnt").unwrap().default;
+        let lit = |fuse, state| EntitySnapshot { kind: EntityKind::Tnt { fuse, state }, ..was.clone() };
+        assert!(entity_values(&lit(80, state), Since::Nothing).is_empty());
+        assert_eq!(entity_values(&lit(60, state), Since::Nothing), [8, 1, 60]);
+        assert_eq!(entity_values(&lit(60, 1), Since::Was(&lit(60, state))), [9, 14, 1]);
     }
 
     /// Values compared with a vanilla 26.4.1 server (tools/config_bot.py).

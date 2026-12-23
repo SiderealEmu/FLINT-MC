@@ -1323,7 +1323,7 @@ impl Sim {
         // `LivingEntity.take`: the item flies to the mob on every client.
         self.broadcast(Event::TakeItem { collector: id, item, count: taken, orb: None });
         match self.entities.get(&item) {
-            Some(e) if matches!(&e.body, Body::Item { stack, .. } if !stack.is_empty()) => self.broadcast(Event::EntityChanged(e.snapshot(item))),
+            Some(e) if matches!(&e.body, Body::Item { stack, .. } if !stack.is_empty()) => self.broadcast(Event::EntityChanged { now: e.snapshot(item), was: None }),
             _ => {
                 self.remove_light(item);
                 self.broadcast(Event::EntitiesRemoved(vec![item]));

@@ -96,9 +96,16 @@ impl Sim {
                         return Err(CmdError::tr("commands.item.target.no_such_slot", vec![t(start)]));
                     }
                     for i in 0..count {
-                        let s = drops.get(i as usize).cloned().unwrap_or_default();
-                        if self.container_put(pos, start + i, s.clone()) {
-                            used.track(&s);
+                        let (s, slot) = (drops.get(i as usize).cloned().unwrap_or_default(), start + i);
+                        let put = if slot < size { self.container_put(pos, slot, s.clone()) } else { self.put_past_the_end(pos, &s) };
+                        match put {
+                            Some(true) => used.track(&s),
+                            Some(false) => {}
+                            None => {
+                                self.item_blocks_done(&blocks);
+                                self.break_chain(&format!("Index {slot} out of bounds for length {size}"));
+                                return Ok(0);
+                            }
                         }
                     }
                     self.item_blocks_done(&blocks);
@@ -243,8 +250,24 @@ impl Sim {
     }
 
     /// Put a stack in a container slot if the slot takes it (vanilla `canPlaceItem`).
-    fn container_put(&mut self, pos: [i32; 3], slot: i32, s: ItemStack) -> bool {
-        let takes = self.containers.get(&pos).is_some_and(|c| (slot as usize) < c.items.len() && hopper::takes(c, slot as usize, &s));
-        takes && self.block_slot_set(pos, slot, s)
+    fn container_put(&mut self, pos: [i32; 3], slot: i32, s: ItemStack) -> Option<bool> {
+        let takes = self.containers.get(&pos).is_some_and(|c| hopper::takes(c, slot as usize, &s));
+        Some(takes && self.block_slot_set(pos, slot, s))
+    }
+
+    /// The same for a slot after a container's last one, where vanilla does not stop. What has
+    /// one slot loses the stack and says it took it; others say no to some items, and all else
+    /// is an error that ends every command under way (None).
+    fn put_past_the_end(&self, pos: [i32; 3], s: &ItemStack) -> Option<bool> {
+        match self.containers.get(&pos)?.ty {
+            "decorated_pot" => Some(true),
+            "jukebox" => Some(crate::game::blockfx::tables::song_of(s).is_some()),
+            "chiseled_bookshelf" if !crate::game::sim::bookshelf::is_book(s) => Some(false),
+            "brewing_stand" if !crate::game::machine::is_potion_input(s) => Some(false),
+            "shulker_box" if s.info().name.ends_with("shulker_box") => Some(false),
+            // A plugin's own.
+            ty if blocks::holds(ty).is_some() => Some(false),
+            _ => None,
+        }
     }
 }

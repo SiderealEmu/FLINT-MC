@@ -70,7 +70,7 @@ impl Sim {
     fn light_held(&mut self, id: i32) {
         if let Some(e) = self.entities.get(&id) {
             let snap = e.snapshot(id);
-            self.broadcast(Event::EntityFlags(snap));
+            self.broadcast(Event::EntityHeld(snap));
         }
     }
 
