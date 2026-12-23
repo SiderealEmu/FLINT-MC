@@ -168,6 +168,15 @@ impl Attrs {
         }
         self.recompute(a);
     }
+    /// The attributes of a mob that was read anew (`AttributeInstance.apply`): what `old` has that is
+    /// not saved, from worn things and the like, goes on.
+    pub fn keep_transient(&mut self, old: &Attrs) {
+        for m in old.mods.iter().filter(|m| m.transient) {
+            if self.modifier(m.attr, &m.id).is_none() {
+                self.put(m.attr, m.id.clone(), m.amount, m.op, true, m.from_equipment);
+            }
+        }
+    }
     /// The viewers know `old`: only what is different from it is news.
     pub fn told_like(&mut self, old: &Attrs) {
         let mods = |l: &[Modifier], a: u8| l.iter().filter(|m| m.attr == a).map(|m| (m.id.clone(), m.amount, m.op)).collect::<Vec<_>>();

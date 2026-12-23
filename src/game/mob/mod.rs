@@ -230,6 +230,9 @@ pub struct OnHit {
     /// The blow of a weapon (`Mob.doHurtTarget`): what data packs' enchantments on it make of
     /// the blow is found out when it lands.
     pub weapon: bool,
+    /// What the target's own base tick does to it (fire, drowning), which had to wait for the
+    /// simulation: what counts down in that tick has done so already (`combat::hurt_late`).
+    pub late: bool,
     /// Give the target an effect (husks: hunger).
     pub effect: Option<Effect>,
     /// Play a sound (a slime's attack).
@@ -1404,8 +1407,8 @@ pub struct Mob {
     pub spared: i32,
     /// `HasVisualFire`: looks as if it burned.
     pub visual_fire: bool,
-    /// `current_impulse_context_reset_grace_time` and `current_explosion_impact_pos`: only read from
-    /// data, counted down and saved (they are for players).
+    /// `current_impulse_context_reset_grace_time` and `current_explosion_impact_pos`: counted down and
+    /// saved, nothing more (they are for players).
     pub impulse: (i32, Option<Box<[f64; 3]>>),
     /// `locator_bar_icon`: what `/waypoint modify` made of its mark (sim/commands/waypoint.rs).
     pub locator_icon: Option<Box<crate::nbt::Compound>>,

@@ -341,12 +341,13 @@ impl Sim {
 
     fn tick_mob(&mut self, id: i32, t: &mut Turns) {
         self.worn_things_act(id, t.fx);
-        let scene = self.scene_now();
+        let mut scene = self.scene_now();
         // A rider steering its mount gets the mount lent for the tick: its goals plan and move
         // with the mount's navigation (jockeys).
         let mount = self.mobs.list.get(&id).and_then(|m| m.vehicle).filter(|v| self.mobs.list.get(v).is_some_and(|v| v.controlled_by_mob && v.controller == Some(id)));
         let mut lent = mount.and_then(|v| self.mobs.list.remove(&v));
-        let start = t.out.len();
+        let gear = t.fx && lent.is_none() && self.mobs.list.get(&id).is_some_and(|m| fx_gear_on(m));
+        let mut start = t.out.len();
         if let Some(m) = self.mobs.list.get_mut(&id).filter(|m| !m.removed) {
             m.controlled = lent;
             let hives = &self.eng.spawners.hive;
@@ -354,13 +355,35 @@ impl Sim {
             let mut cx = t.env.cx(&t.region, &scene, &mut t.out);
             cx.poi = &self.mobs.poi;
             cx.hive_full = &hive_full;
-            mob::tick::tick(m, &mut cx);
-            lent = m.controlled.take();
+            if !gear {
+                mob::tick::tick(m, &mut cx);
+            } else if mob::tick::begin(m, &mut cx) {
+                // What packs' enchantments do as soon as they are put on, or come into another place.
+                if t.out.len() > start {
+                    self.act_now(t);
+                    start = 0;
+                }
+                self.fx_gear(id);
+                drop(scene);
+                scene = self.scene_now();
+                if let Some(m) = self.mobs.list.get_mut(&id).filter(|m| !m.removed) {
+                    let hives = &self.eng.spawners.hive;
+                    let hive_full = |p: [i32; 3]| hives.get(&p).is_some_and(|h| h.full());
+                    let mut cx = t.env.cx(&t.region, &scene, &mut t.out);
+                    cx.poi = &self.mobs.poi;
+                    cx.hive_full = &hive_full;
+                    mob::tick::lives(m, &mut cx);
+                }
+            }
+            lent = self.mobs.list.get_mut(&id).and_then(|m| m.controlled.take());
         }
         if let Some(v) = lent {
             self.mobs.list.insert(v.id, v);
         }
         drop(scene);
+        if t.fx && !gear {
+            self.fx_gear(id);
+        }
         if t.out.len() > start && self.mobs.shoves.collect(&mut t.out, start, t.quiet) {
             self.act_now(t);
         }
@@ -428,7 +451,13 @@ fn alone(m: &Mob, fx: bool) -> bool {
 /// Whether what a mob wears has something to do before the mob moves.
 #[inline]
 fn worn_comes_first(m: &Mob, fx: bool) -> bool {
-    m.t.has(MobType::LIVING) && (boots_step(m) || fx && (m.fx.is_some() || m.equipment.iter().any(crate::game::enchant_fx::has_any)))
+    m.t.has(MobType::LIVING) && (boots_step(m) || fx && fx_gear_on(m))
+}
+
+/// Whether enchantments of data packs are at work on it.
+#[inline]
+fn fx_gear_on(m: &Mob) -> bool {
+    m.t.has(MobType::LIVING) && (m.fx.is_some() || m.equipment.iter().any(crate::game::enchant_fx::has_any))
 }
 
 /// Whether its boots are on another block than last tick.

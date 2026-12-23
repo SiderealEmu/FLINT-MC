@@ -6,6 +6,7 @@ use super::*;
 use crate::command::args::{Coords, ItemInput, ItemPredicate, ItemTest};
 use crate::game::effect::{self, Effect};
 use crate::game::mob::angle_of;
+use crate::game::mob::view::Region;
 
 /// Vanilla `CommandResponseTracker`: per-target values, reported as `.single` (naming the
 /// one target) or `.multiple` (with the count).
@@ -255,12 +256,14 @@ impl Sim {
         if let Some(l) = look {
             self.turn_to(id, l);
         }
+        let world = self.world.clone();
+        let v = Region::new(&world);
         if let Some(e) = self.entities.get_mut(&id) {
             e.vel[1] = 0.0;
-            e.on_ground = true;
+            e.stands(&v);
         } else if let Some(m) = self.mob_mut(id) {
             m.vel[1] = 0.0;
-            m.on_ground = true;
+            mob::motion::stands(m, &v);
             m.ai.nav.stop();
         }
     }
