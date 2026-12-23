@@ -244,7 +244,7 @@ impl Sim {
         let corner = pos_f(pos);
         let near = |p: &Player| {
             let d = [p.snap.pos.x - corner[0], p.snap.pos.y - corner[1], p.snap.pos.z - corner[2]];
-            p.gamemode != 3 && d.iter().map(|v| v * v).sum::<f64>() < PLAYER_WITHIN * PLAYER_WITHIN
+            p.draws_mobs() && d.iter().map(|v| v * v).sum::<f64>() < PLAYER_WITHIN * PLAYER_WITHIN
         };
         if !self.players.values().any(near) {
             return;

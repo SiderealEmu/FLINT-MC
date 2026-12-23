@@ -416,6 +416,9 @@ pub struct Menu {
     drag: Drag,
     /// What plugins say about its results (None: nobody asked to).
     pub judge: Option<Box<judge::Judge>>,
+    /// The lid stays shut over it: others are not to notice who looks in
+    /// (`Onlookers::PLAYERS`).
+    pub unseen: bool,
 }
 
 /// The player's main inventory and hotbar as screen slots (Java order: main, then hotbar).
@@ -441,6 +444,7 @@ impl Menu {
             filters: Vec::new(),
             drag: Drag::default(),
             judge: None,
+            unseen: false,
         }
     }
 

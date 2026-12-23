@@ -69,7 +69,7 @@ pub use bindings::flint::plugin::types::{
     Click, CreativeTab, CustomEnchantment, DamageOutcome, DataHolder, Drops, DropsOutcome, EnchantOffer, EnchantOutcome, EnchantmentAttribute,
     EnchantmentFound, ExperienceOutcome, FishOutcome, FishWaitOutcome, FlatLayer, FluidMeeting, FluidSpec, FoundPlace, HealCause, HealOutcome, HeldPose,
     HeldSpec, HeldStage, InHand, ItemInfo, ItemTraits, ItemUse, KnownPlayer, LayeredOre, Leftover, LightLevel, LookSetting, MachineOutcome, Made, MadeOutcome,
-    MenuKeeping, MessagePart, NameTag, NewWorld, Npc, NpcPose, NpcSkin, Objective, OpenSlot, OreBed, PackEdition, PackFile, PlaceKind, PlainMove,
+    MenuKeeping, MessagePart, NameTag, NewWorld, Npc, NpcPose, NpcSkin, Objective, Onlookers, OpenSlot, OreBed, PackEdition, PackFile, PlaceKind, PlainMove,
     PlayerAnimations, PlayerDrops, PlayerDropsOutcome, Rarity, RecipeInfo, RecipePlace, Reply, SaplingSpec, ScorePlace, ScreenSlot, ServerList, Shot,
     ShownBlock, SkinParts, SlotChange, SlotUse, SocketEnd, SocketEvent, SocketMessage, StructureClick, StructureClicks, StructureHit, StructurePos, TagKind,
     Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree, WorldGround,
@@ -171,9 +171,9 @@ pub mod prelude {
         AmountOutcome, ArmMotionKind, AttributeChange, BlockClick, Blow, Border, Click, CustomEnchantment, DamageOutcome, DataHolder, Drops, DropsOutcome,
         EnchantOffer, EnchantOutcome, EnchantmentFound, ExperienceOutcome, FishOutcome, FishWaitOutcome, FoundPlace, HealCause, HealOutcome, HeldPose,
         HeldSpec, ItemTraits, ItemUse, Leftover, MachineOutcome, Made, MadeOutcome, MenuItem, MessagePart, NameTag, NewWorld, Npc, NpcPose, NpcSkin, Objective,
-        OreBed, PlainMove, PlayerDrops, PlayerDropsOutcome, PressedBy, Rarity, RecipePlace, Reply, ScorePlace, ScreenSlot, ServerList, Shot, SkinParts,
-        SlotChange, StructureClick, StructureClicks, StructurePos, TagKind, Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn,
-        TextColour, TradeOffer, Tree,
+        Onlookers, OreBed, PlainMove, PlayerDrops, PlayerDropsOutcome, PressedBy, Rarity, RecipePlace, Reply, ScorePlace, ScreenSlot, ServerList, Shot,
+        SkinParts, SlotChange, StructureClick, StructureClicks, StructurePos, TagKind, Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing,
+        TemplateTurn, TextColour, TradeOffer, Tree,
     };
     pub use crate::{
         Announcement, ArmourLook, ArmourPiece, ArmourSpec, AwayPlayer, BarColor, BarStyle, BlockBoxesKind, BlockCause, BlockDrops, BlockHolds, BlockInfo,
@@ -1371,6 +1371,24 @@ impl Player {
     }
     pub fn show(&self) {
         server::show_player(self.id)
+    }
+    /// Say who and what takes no notice of them (`Onlookers::empty()`: all do, as at first).
+    pub fn set_unnoticed_by(&self, by: Onlookers) {
+        server::set_unnoticed_by(self.id, by)
+    }
+    pub fn unnoticed_by(&self) -> Onlookers {
+        server::unnoticed_by(self.id)
+    }
+    /// Gone for everyone without a permission (none: for everybody): nobody sees them, mobs,
+    /// blocks and commands take no notice of them, and nothing they do is heard.
+    pub fn vanish(&self, seen_by: Option<&str>) {
+        self.set_unnoticed_by(Onlookers::all());
+        self.hide(seen_by)
+    }
+    /// The end of [`Player::vanish`].
+    pub fn appear(&self) {
+        self.show();
+        self.set_unnoticed_by(Onlookers::empty())
     }
     pub fn can_see(&self, other: &Player) -> bool {
         server::can_see(self.id, other.id)

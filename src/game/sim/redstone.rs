@@ -1502,7 +1502,7 @@ impl Sim {
     fn entities_touching(&self, bb: &physics::Aabb, living_only: bool, limit: usize) -> usize {
         let mut n = 0;
         for pl in self.players.values() {
-            if pl.dead || pl.gamemode == 3 {
+            if pl.dead || !pl.stirs_blocks() {
                 continue;
             }
             let b = pl.bb();

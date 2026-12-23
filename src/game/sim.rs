@@ -272,6 +272,8 @@ mod plugin_drops;
 #[cfg(test)]
 mod plugin_doings_tests;
 #[cfg(test)]
+mod plugin_unnoticed_tests;
+#[cfg(test)]
 mod plugin_drop_tests;
 mod plugin_items;
 mod plugin_liquids;
@@ -804,6 +806,9 @@ struct Sim {
     sequences: Arc<super::sequences::Sequences>,
     /// The click on a block being handled did something (`use_item_on`).
     block_answered: Option<(usize, [i32; 3], ItemStack)>,
+    /// The hidden player whose doing this is, when others are not to notice it
+    /// (sim/plugin_players.rs).
+    doer: Option<i32>,
     /// The hand of the right click being handled, for the swing it ends in (sim/arm.rs).
     click: arm::Click,
     /// World clocks (day/night) and weather.
@@ -1042,7 +1047,7 @@ impl Sim {
             }
             settings.gamemode = 3;
         }
-        let mut sim = Sim { rules, sequences, block_answered: None, click: Default::default(), time, world, s: settings, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, arrivals: 0, tick: 0, turns_due: false, online, any_moved: false, near: Near::keeping(), containers: Default::default(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: Default::default(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), aways: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), held: Default::default(), debug: Default::default(), parking: false, land: Default::default() };
+        let mut sim = Sim { rules, sequences, block_answered: None, doer: None, click: Default::default(), time, world, s: settings, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, arrivals: 0, tick: 0, turns_due: false, online, any_moved: false, near: Near::keeping(), containers: Default::default(), openers: HashMap::new(), tickers: Vec::new(), ticking: HashSet::new(), tickers_seen: u32::MAX, hopper_used: Default::default(), item_index: (u64::MAX, HashMap::new()), maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), aways: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), held: Default::default(), debug: Default::default(), parking: false, land: Default::default() };
         sim.entities.sections.clock = sim.mobs.list.sections.clock.clone();
         sim.next_id = sim.s.first_entity_id.max(1);
         sim.apply_rules();
@@ -1106,6 +1111,13 @@ fn rand_range(lo: f64, hi: f64) -> f64 {
 
 impl Sim {
     fn broadcast(&self, ev: Event) {
+        if self.doer.is_some() && self.players.values().any(|p| !self.notices(p, &ev)) {
+            let ev = Arc::new(ev);
+            for p in self.players.values().filter(|p| in_earshot(p, &ev) && self.notices(p, &ev)) {
+                let _ = p.tx.send(ev.clone());
+            }
+            return;
+        }
         broadcast_to(&self.players, ev);
     }
 
@@ -1299,7 +1311,9 @@ impl Sim {
         // is shown one of its own: `plugin_menu.rs`.)
         p.send(Event::OpenScreen { window, kind, block: (!plugins).then_some(block), title, entity: None });
         self.resync(id);
-        if !spectator {
+        if self.doer.is_some() {
+            self.players.get_mut(&id).unwrap().menu.unseen = true;
+        } else if !spectator {
             // Lids open: each chest half, the ender chest or shulker box itself.
             let lids: Vec<[i32; 3]> = match kind {
                 MenuKind::EnderChest => vec![block],
@@ -1459,7 +1473,7 @@ impl Sim {
         let ev = Arc::new(ev);
         for p in self.players.values() {
             let (dx, dy, dz) = (p.snap.pos.x - pos[0], p.snap.pos.y - pos[1], p.snap.pos.z - pos[2]);
-            if dx * dx + dy * dy + dz * dz <= range * range {
+            if dx * dx + dy * dy + dz * dz <= range * range && self.notices(p, &ev) {
                 let _ = p.tx.send(ev.clone());
             }
         }
@@ -1473,7 +1487,7 @@ impl Sim {
         let ev = Arc::new(ev);
         for (&id, p) in self.players.iter() {
             let (dx, dy, dz) = (p.snap.pos.x - pos[0], p.snap.pos.y - pos[1], p.snap.pos.z - pos[2]);
-            if Some(id) != except && dx * dx + dy * dy + dz * dz <= range * range {
+            if Some(id) != except && dx * dx + dy * dy + dz * dz <= range * range && self.notices(p, &ev) {
                 let _ = p.tx.send(ev.clone());
             }
         }
@@ -1669,7 +1683,7 @@ impl Sim {
         let merchant = self.trading_with(id);
         let Some(p) = self.players.get_mut(&id) else { return };
         let sources = std::mem::take(&mut p.menu.sources);
-        let (kind, block, spectator) = (p.menu.kind, p.menu.block, p.gamemode == 3);
+        let (kind, block, unseen) = (p.menu.kind, p.menu.block, p.gamemode == 3 || p.menu.unseen);
         let (drops, closed) = p.close_menu();
         if let (true, Some(window)) = (tell, closed) {
             p.send(Event::ScreenClosed { window });
@@ -1686,7 +1700,7 @@ impl Sim {
         if let Some(s) = screen {
             self.plugin_closed(id, s);
         }
-        if !spectator {
+        if !unseen {
             let lids: Vec<[i32; 3]> = match (kind, block) {
                 (MenuKind::EnderChest, Some(b)) => vec![b],
                 _ => sources.iter().filter_map(|s| if let Store::Block(p) = s { Some(*p) } else { None }).collect(),
@@ -1793,6 +1807,13 @@ impl Sim {
     }
 
     fn handle(&mut self, msg: ToGame) {
+        match msg.player() {
+            Some(id) => self.doing(id, |s| s.take(msg)),
+            None => self.take(msg),
+        }
+    }
+
+    fn take(&mut self, msg: ToGame) {
         // Everything a player does happens in their own dimension; the console and RCON
         // run in the overworld.
         match msg.player() {
@@ -2860,23 +2881,25 @@ impl Sim {
                 if self.trip_goes_on(id) || !self.has_land(id) {
                     continue;
                 }
-                self.sleep_tick(id);
-                self.boots_tick(id);
-                self.player_base_tick(id);
-                self.player_event_tick(id);
-                self.fx_tick(id);
-                self.compass_tick(id);
-                self.player_stats_tick(id);
-                self.player_fall_flying(id);
-                self.player_surroundings(id);
-                self.player_meets(id, &by_x);
-                self.player_food_tick(id);
-                self.stance_tick(id);
-                self.player_shoulders(id);
-                self.tick_maps(id);
-                self.count_floating(id);
-                // Last: a portal may take the player to another level.
-                self.player_portal_tick(id);
+                self.doing(id, |s| {
+                    s.sleep_tick(id);
+                    s.boots_tick(id);
+                    s.player_base_tick(id);
+                    s.player_event_tick(id);
+                    s.fx_tick(id);
+                    s.compass_tick(id);
+                    s.player_stats_tick(id);
+                    s.player_fall_flying(id);
+                    s.player_surroundings(id);
+                    s.player_meets(id, &by_x);
+                    s.player_food_tick(id);
+                    s.stance_tick(id);
+                    s.player_shoulders(id);
+                    s.tick_maps(id);
+                    s.count_floating(id);
+                    // Last: a portal may take the player to another level.
+                    s.player_portal_tick(id);
+                });
             }
             self.pickups();
             self.projectile_pickups();
@@ -3151,7 +3174,7 @@ impl Sim {
         if p.dead {
             return;
         }
-        self.dig_tick(id);
+        self.doing(id, |s| s.dig_tick(id));
     }
 
     /// `ServerPlayerGameMode.tick`: the crack others see grows, and a block whose client was
@@ -3184,7 +3207,7 @@ impl Sim {
             for d in p.dig.iter_mut().chain(&mut p.late_dig) {
                 d.stage = stage;
             }
-            broadcast_to(&self.players, Event::BreakProgress { by: id, x, y, z, stage, ticks: (1.0 / per_tick.max(1e-4)).ceil().min(60000.0) as u16 });
+            self.broadcast(Event::BreakProgress { by: id, x, y, z, stage, ticks: (1.0 / per_tick.max(1e-4)).ceil().min(60000.0) as u16 });
         }
         if through {
             if let Some(p) = self.players.get_mut(&id) {
@@ -5272,7 +5295,7 @@ impl Sim {
         let mut events = Vec::new();
         // Items someone threw: who took them, who threw them, and the stack.
         let mut thrown: Vec<(i32, Uuid, ItemStack)> = Vec::new();
-        let mut takers: Vec<i32> = self.players.values().filter(|p| !p.dead && p.gamemode != 3).map(|p| p.snap.id).collect();
+        let mut takers: Vec<i32> = self.players.values().filter(|p| !p.dead && p.picks_up()).map(|p| p.snap.id).collect();
         // (Who joined first has their turn first.)
         takers.sort_unstable();
         for id in takers {

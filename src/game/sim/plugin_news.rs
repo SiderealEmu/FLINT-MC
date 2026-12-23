@@ -30,6 +30,10 @@ impl Sim {
             if news.player().is_some_and(|p| !self.players.all_ids().any(|&id| id == p)) {
                 continue;
             }
+            if let News::Redstone { dim, pos, was } = news {
+                self.plugin_redstone_told(dim, pos, was);
+                continue;
+            }
             let young = match &news {
                 News::Breed { child: Some(id), .. } if self.plug_find(*id) => self.api_entity(*id),
                 _ => None,
@@ -56,6 +60,7 @@ impl Sim {
                 News::EffectEnd(p, effect) => rt.on_effect_end(h, p, effect),
                 News::Offer(p, plugin, number, offer) => rt.on_offer_taken(h, plugin, p, *number, *offer),
                 News::Menu(p, plugin, number, slots) => rt.on_menu_change(h, plugin, p, *number, slots),
+                News::Redstone { .. } => {}
             });
         }
     }

@@ -375,7 +375,7 @@ impl Sim {
         let armor = super::equip::WORN.map(|s| p.inv.slots[s].id);
         let before = p.emit.armor.replace(armor);
         let glide = p.fall_flying && p.fall_fly_ticks > 0 && p.fall_fly_ticks % 10 == 0;
-        if p.dead || p.gamemode == 3 {
+        if p.dead || !p.stirs_blocks() {
             return;
         }
         if before.is_some_and(|b| b != armor) {
@@ -514,7 +514,7 @@ impl Sim {
 
     fn source_info(&self, id: i32) -> Option<SourceInfo> {
         if let Some(p) = self.players.get(&id) {
-            return Some(SourceInfo { spectator: p.gamemode == 3, careful: p.env.sneaking, dampens: false });
+            return Some(SourceInfo { spectator: !p.stirs_blocks(), careful: p.env.sneaking, dampens: false });
         }
         if let Some(m) = self.mobs.list.get(&id) {
             return Some(SourceInfo { spectator: false, careful: m.crouching, dampens: m.ty == crate::game::mob::types_gen::id::WARDEN });

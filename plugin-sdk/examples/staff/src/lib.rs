@@ -2,7 +2,8 @@
 //!
 //! - `/fly [speed]` lets you fly in any game mode (again: back on your feet), up to ten
 //!   times as fast as creative mode;
-//! - `/vanish` takes you out of the sight of everyone who may not use it. You stay hidden
+//! - `/vanish` takes you out of the sight of everyone who may not use it, and out of the notice
+//!   of mobs, pressure plates, commands and the like (`Player::vanish`). You stay hidden
 //!   when you come back later, and nobody is told that you left or joined;
 //! - `/peek <player> [ender] [look]` opens another player's inventory or ender chest, to
 //!   move things in or (with `look`) only to see. They need not be online;
@@ -79,11 +80,11 @@ impl Staff {
                 let key = format!("vanished:{}", p.uuid);
                 if vanished(p) {
                     storage::delete(&key);
-                    p.show();
+                    p.appear();
                     "Everyone sees you again.".into()
                 } else {
                     storage::set(&key, true)?;
-                    p.hide(Some("staff.vanish"));
+                    p.vanish(Some("staff.vanish"));
                     let seen = server::online_players().iter().filter(|o| o.id != p.id && o.can_see(p)).count();
                     format!("You are gone. {seen} still see you.")
                 }
@@ -242,7 +243,7 @@ impl Plugin for Staff {
         Command::new("vanish").description("Disappear, or come back").op_level(2).permission("staff.vanish").register()?;
         // After a reload: whoever had vanished still has.
         for p in server::online_players().iter().filter(|p| vanished(p)) {
-            p.hide(Some("staff.vanish"));
+            p.vanish(Some("staff.vanish"));
         }
         Ok(Staff { scouted: Vec::new() })
     }
@@ -250,7 +251,7 @@ impl Plugin for Staff {
     fn on_announce(&mut self, player: Player, kind: Announcement, message: String) -> ChatOutcome {
         if vanished(&player) {
             if kind == Announcement::Join {
-                player.hide(Some("staff.vanish"));
+                player.vanish(Some("staff.vanish"));
             }
             return ChatOutcome::Cancel;
         }

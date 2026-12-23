@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.76.0;
+package flint:plugin@0.77.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -2641,6 +2641,28 @@ interface types {
         speed: f32,
     }
 
+    /// Who and what takes no notice of a player (`set-unnoticed-by`).
+    flags onlookers {
+        /// Mobs do not see them, follow them, attack them or run from them, and none come into
+        /// the world on their account: no monsters around them at night, none from spawners,
+        /// no phantoms, patrols or wardens.
+        mobs,
+        /// Pressure plates, tripwires and vaults do not feel them, sculk does not hear them,
+        /// and farmland, turtle eggs, dripleaves and redstone ore stay as they are under their feet.
+        blocks,
+        /// Items, arrows and experience on the ground stay where they are.
+        items,
+        /// The others can sleep the night away without them.
+        sleepers,
+        /// Commands given by players who may not see them (`hide-player`) do not find them, by
+        /// name or by selector; `/list` leaves them out and no name is offered while typing.
+        commands,
+        /// Players who may not see them (`hide-player`) do not hear what they do or see the
+        /// cracks and the splinters where they dig, and no lid opens when they look into a chest. (A
+        /// block they place or break is there or gone for everybody.)
+        players,
+    }
+
     /// A work block whose screen can be opened without the block (`open-workstation`).
     enum workstation { crafting-table, anvil, grindstone, cartography-table, loom, smithing-table, stonecutter }
 
@@ -3217,7 +3239,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{npc, trade-offer, template-turn, template-mirror, template-placing, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, known-player, away-player, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, border, light-level, place-kind, advancement, advancement-progress};
+    use types.{onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, permission-spec, known-player, away-player, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, border, light-level, place-kind, advancement, advancement-progress};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -3531,8 +3553,15 @@ interface server {
     /// nothing. It lasts until `show-player`, until they leave or until the plugins stop.
     /// Only sight is changed: chat, join and quit lines (`on-announce`) and commands such as
     /// `/list` still name them, mobs still attack them, and what they do to blocks is seen.
+    /// `set-unnoticed-by` is for the rest.
     hide-player: func(player: s32, seen-by: option<string>);
     show-player: func(player: s32);
+    /// Say who and what takes no notice of a player: with `hide-player`, a moderator who is
+    /// really gone. It takes the place of what was said before (nothing: all notice them as
+    /// ever). It lasts until it is changed, until they leave or until the plugins stop.
+    set-unnoticed-by: func(player: s32, by: onlookers);
+    /// Who and what takes no notice of a player.
+    unnoticed-by: func(player: s32) -> onlookers;
     /// Whether `viewer` may see `player` (false only for one hidden from them).
     can-see: func(viewer: s32, player: s32) -> bool;
     /// Show one player other blocks than the ones that are there: the outline of what they are
@@ -4706,7 +4735,8 @@ interface events {
     /// `power` (0 to 15) and got `was`. A lever or a button next to it, dust leading to
     /// it, or a powered block beside it changed. It is heard when something next to the
     /// block changes, as vanilla's blocks hear it, so a block placed where there is power
-    /// already hears nothing until then: ask `redstone-power` in `on-block-place`.
+    /// already hears nothing until then: ask `redstone-power` in `on-block-place`. What a
+    /// plugin's own calls bring about is told at its next turn, a tick later at most.
     on-redstone: func(pos: block-pos, block: string, power: u8, was: u8) -> outcome;
     /// The items in a block of a plugin's own (`custom-block.holds`) changed: a hopper, a
     /// player or a command put something in or took something out. It comes at the end of

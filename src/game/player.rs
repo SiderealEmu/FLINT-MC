@@ -5,6 +5,7 @@ use super::inventory::{self, Inventory};
 use super::item::ItemStack;
 use super::{Edition, EventTx, PlayerSnapshot, Pos};
 use crate::nbt::{self, Compound, Tag};
+use crate::plugin::Onlookers;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -246,6 +247,8 @@ pub struct Player {
     /// A plugin took them out of the others' sight: of everyone (`Some(None)`), or of
     /// everyone without a permission.
     pub hidden: Option<Option<String>>,
+    /// Who and what takes no notice of them (a plugin's doing).
+    pub unnoticed_by: Onlookers,
     /// The hidden players this one may not see, sorted.
     pub cannot_see: Vec<i32>,
     /// The blocks plugins show this player in place of the real ones, and since when it digs at
@@ -624,6 +627,7 @@ impl Player {
             fly_speed: 1.0,
             held_still: false,
             hidden: None,
+            unnoticed_by: Onlookers::empty(),
             cannot_see: Vec::new(),
             mirages: Default::default(),
             at_mirage: None,
@@ -635,6 +639,21 @@ impl Player {
             #[cfg(test)]
             all_ears: false,
         }
+    }
+
+    /// Whether mobs take notice of the player, and come into the world on their account.
+    pub fn draws_mobs(&self) -> bool {
+        self.gamemode != 3 && !self.unnoticed_by.contains(Onlookers::MOBS)
+    }
+
+    /// Whether pressure plates, sculk and the ground take notice of the player.
+    pub fn stirs_blocks(&self) -> bool {
+        self.gamemode != 3 && !self.unnoticed_by.contains(Onlookers::BLOCKS)
+    }
+
+    /// Whether the player picks up what lies about.
+    pub fn picks_up(&self) -> bool {
+        self.gamemode != 3 && !self.unnoticed_by.contains(Onlookers::ITEMS)
     }
 
     /// Creative and spectator players may fly, and whom a plugin lets

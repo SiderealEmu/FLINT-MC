@@ -136,7 +136,7 @@ impl Sim {
         let mut near: Vec<(i32, Uuid)> = self
             .players
             .values()
-            .filter(|q| q.gamemode != 3)
+            .filter(|q| q.stirs_blocks())
             .filter(|q| {
                 let d = [q.snap.pos.x.floor() - p[0] as f64, q.snap.pos.y.floor() - p[1] as f64, q.snap.pos.z.floor() - p[2] as f64];
                 d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < r2

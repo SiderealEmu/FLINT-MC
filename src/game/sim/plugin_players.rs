@@ -57,6 +57,24 @@ pub(super) fn shows(ev: &Event) -> Option<i32> {
     }
 }
 
+/// What only tells that somebody is at something: a sound, a crack, splinters.
+fn gives_away(ev: &Event) -> bool {
+    matches!(
+        ev,
+        Event::Sound { .. }
+            | Event::SoundFrom { .. }
+            | Event::LevelSound { .. }
+            | Event::PlayerSound { .. }
+            | Event::PlayerBlockSound { .. }
+            | Event::LevelEvent { .. }
+            | Event::BedrockLevelEvent { .. }
+            | Event::BedrockItemBreak { .. }
+            | Event::BlockBroken { .. }
+            | Event::BreakProgress { .. }
+            | Event::Dug { .. }
+    )
+}
+
 impl Sim {
     // ---------- flying ----------
 
@@ -94,6 +112,37 @@ impl Sim {
             p.hidden = seen_by;
             self.refresh_sight();
         }
+    }
+
+    /// Who and what takes no notice of a player from now on.
+    pub(super) fn plug_unnoticed(&mut self, id: i32, by: pl::Onlookers) {
+        let Some(p) = self.players.get_mut(&id) else { return };
+        let was = std::mem::replace(&mut p.unnoticed_by, by);
+        if was.contains(pl::Onlookers::SLEEPERS) != by.contains(pl::Onlookers::SLEEPERS) {
+            self.in_ent_level(id, |s| s.update_sleeping_list());
+        }
+    }
+
+    /// Whether the commands of `src` do not find a player: one its player may not see, and whom
+    /// a plugin has hidden from commands too.
+    pub(super) fn out_of_reach(&self, src: &super::commands::Source, of: i32) -> bool {
+        src.entity.and_then(|id| self.players.get(&id)).is_some_and(|p| p.cannot_see.contains(&of))
+            && self.players.get(&of).is_some_and(|p| p.unnoticed_by.contains(pl::Onlookers::COMMANDS))
+    }
+
+    /// Do what a player brings about: what others hear and see of it is not for those they are
+    /// hidden from, if a plugin says so (`Onlookers::PLAYERS`).
+    pub(super) fn doing<R>(&mut self, id: i32, f: impl FnOnce(&mut Sim) -> R) -> R {
+        let quiet = self.players.get(&id).is_some_and(|p| p.hidden.is_some() && p.unnoticed_by.contains(pl::Onlookers::PLAYERS));
+        let was = std::mem::replace(&mut self.doer, quiet.then_some(id));
+        let r = f(self);
+        self.doer = was;
+        r
+    }
+
+    /// Whether `p` gets to know of what is going on right now (`doing`).
+    pub(super) fn notices(&self, p: &Player, ev: &Event) -> bool {
+        self.doer.is_none_or(|id| !p.cannot_see.contains(&id) || !gives_away(ev))
     }
 
     /// The hidden players someone may not see.
@@ -355,6 +404,7 @@ impl Sim {
                 self.in_ent_level(id, |s| s.close_screen(id, true));
             }
             self.plug_hide(id, None);
+            self.plug_unnoticed(id, pl::Onlookers::empty());
             self.plug_list_name(id, None);
         }
     }
