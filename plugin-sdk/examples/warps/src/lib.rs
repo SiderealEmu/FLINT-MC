@@ -5,7 +5,7 @@
 //!   forgets it. Both are for operators, or for whom the owner gives `warps.edit`.
 //! - `/warp <name> <who>` sends others there. It is for a permission of its own, `warps.send`, and
 //!   works in command blocks too: `warp arena @a[distance=..5]` behind a pressure plate is a gate.
-//! - `/what <kind> <value>` shows what the server makes of each kind of part that a command can
+//! - `/parts <kind> <value>` shows what the server makes of each kind of part that a command can
 //!   have, before a plugin hears of it.
 //!
 //! The commands say how they are written (`Command::form`). So both editions show their parts and
@@ -108,7 +108,7 @@ impl Plugin for Warps {
             .form([part::name("name", PLACES), part::position("where")])
             .register()?;
         Command::new("delwarp").description("Forget a place").op_level(2).permission("warps.edit").form([part::name("name", PLACES)]).register()?;
-        Command::new("what")
+        Command::new("parts")
             .description("What a plugin hears of a part of its command")
             .form([part::word("choice"), part::choice("value", &["red", "green", "blue"])])
             .form([part::word("yes-no"), part::yes_no("value")])
@@ -167,7 +167,7 @@ impl Plugin for Warps {
         Outcome::Allow
     }
 
-    /// Only `/what text` has parts the server asks a plugin about.
+    /// Only `/parts text` has parts the server asks a plugin about.
     fn on_complete(&mut self, _sender: CommandSender, _command: String, args: Vec<String>) -> Option<Vec<String>> {
         let words: &[&str] = if args.len() == 2 { &["hello", "good morning"] } else { &["everybody", "moon"] };
         Some(words.iter().map(|w| w.to_string()).collect())

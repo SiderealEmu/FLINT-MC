@@ -68,7 +68,7 @@
 #   python3 tools/plugin_bot.py host port outdir <server folder> [part ...]
 # The parts are warden, gems, permissions, items, menus, bank, bridge, staff, names, news, hunt, scout, worlds, fortune, quiz, graves and care;
 # all of them when none is named (beetle and cart are pieces of gems). Each needs only what it names, so with a server each they can run at the same time.
-import sys, os, io, re, json, math, struct, time, uuid, hashlib, zipfile, urllib.request, urllib.error, http.server, threading
+import sys, os, io, re, json, math, select, struct, time, uuid, hashlib, zipfile, urllib.request, urllib.error, http.server, threading
 sys.path.insert(0, os.path.dirname(__file__))
 import javabot
 from javabot import vi, rvi, st
@@ -142,7 +142,7 @@ class Bot(CommandBot):
         while time.time() < end:
             before = self.seq
             self.pump(0.05)
-            if self.seq - before < 50: break
+            if self.seq - before < 50 and not select.select([self.sock], [], [], 0)[0]: break
 
     def run(self, cmd, secs=0.5):
         self.others()
@@ -6197,7 +6197,7 @@ def warps(op, user, out, folder):
     expect(any('Unknown or incomplete command' in c for c in r), f'who may not give names has no such command ({r})')
     r, hint = said(user, 'warp gate', 0.6), suggestions(user, '/warp ')
     expect(r[-1:] == ['PlugUser is at gate now'] and at(user) == (x + 9, y, z + 9) and hint == (6, ['gate', 'home']), f'a player goes there, and the names are completed ({r}, {user.pos}, {hint})')
-    hint = [suggestions(op, line) for line in ('/what whole 1', '/what choice b', '/what te', '/what text he', '/what text x a', '/execute as @a run warp h')]
+    hint = [suggestions(op, line) for line in ('/parts whole 1', '/parts choice b', '/parts te', '/parts text he', '/parts text x a', '/execute as @a run warp h')]
     expect([h and h[1] for h in hint] == [[], ['blue'], ['text'], ['hello'], [], ['home']], f'so are the words of a command ({hint})')
     hint = [suggestions(op, line) for line in ('/plugins off wa', '/perm player PlugUser group add def', '/perm group default add warps.')]
     expect([h and h[1] for h in hint] == [['warden', 'warps'], ['default'], ['warps.edit', 'warps.send']], f'/plugins and /perm are completed with what there is ({hint})')
@@ -6205,16 +6205,16 @@ def warps(op, user, out, folder):
     expect(all('gems:ruby' in h[1] for h in hint[:1]) and 'gems:ruby_block' in hint[1][1] and hint[2] == (0, []), f'and plugins\' items and blocks, which a game does not know ({hint})')
     r = said(user, 'warp home PlugOp')
     expect(r == ['You may only go there yourself'], f'but sends nobody else there ({r})')
-    r = said(op, 'warp nowhere') + said(op, 'what whole 65') + said(op, 'what player nobody') + said(op, 'what')
+    r = said(op, 'warp nowhere') + said(op, 'parts whole 65') + said(op, 'parts player nobody') + said(op, 'parts')
     expect(r[0] == 'There is no warp called nowhere: /warps lists them' and 'must not be more than 64' in ' '.join(r) and 'No player was found' in ' '.join(r) and 'incomplete command' in ' '.join(r), f'what does not fit is told by the game ({r})')
-    r = [said(op, 'what ' + w) for w in ('whole 7', 'item diamond_sword[damage=3]', 'players @a[name=PlugUser]', 'position ~ ~1 ~', 'time 3s', 'text "a b" and more', 'dimension the_end')]
+    r = [said(op, 'parts ' + w) for w in ('whole 7', 'item diamond_sword[damage=3]', 'players @a[name=PlugUser]', 'position ~ ~1 ~', 'time 3s', 'text "a b" and more', 'dimension the_end')]
     expect(r == [['whole: 7'], ['item: minecraft:diamond_sword, damaged by 3'], ['players: players: PlugUser'], [f'position: {x}.50 {y + 1}.00 {z}.50 in minecraft:overworld'], ['time: 60'],
                  ['text: the text "a b" and the text "and more"'], ['dimension: minecraft:the_end']], f'and what does is worked out before the plugin has it ({r})')
 
     # Behind /execute, in a command block, and in a function of a data pack.
     r = said(op, 'execute as PlugUser run warp home', 0.6); user.pump(0.3)
     expect(r == ['PlugUser is at home now'] and at(user) == (x, y, z), f'/execute as sends somebody else ({r}, {user.pos})')
-    r = said(op, 'execute positioned ~3 ~ ~ run what here')
+    r = said(op, 'execute positioned ~3 ~ ~ run parts here')
     expect(r == [f'PlugOp is at {x + 3}.50 {y}.00 {z}.50 in minecraft:overworld'], f'and its place is the command\'s ({r})')
     op.run(f'setblock {x} {y} {z + 4} command_block{{Command:"warp gate @a[name=PlugUser]",auto:1b}}', 0.8); user.pump(0.3)
     last = ' '.join(said(op, f'data get block {x} {y} {z + 4} LastOutput'))

@@ -62,7 +62,7 @@ fn what_is_typed_reaches_the_plugin_worked_out() {
     let Some((mut s, id, mut rx)) = world("commands-parts", &["warps"]) else { return };
     summon(&mut s, "cow", [3.5, -60.0, 0.5], "Tags:[\"it\"]");
     let me = s.players[&id].snap.name.to_string();
-    let mut what = |line: &str| typed(&mut s, id, &mut rx, format!("what {line}").trim());
+    let mut what = |line: &str| typed(&mut s, id, &mut rx, format!("parts {line}").trim());
     for (line, answer) in [
         ("choice red", "choice: the text \"red\"".to_string()),
         ("yes-no true", "yes-no: true".into()),
@@ -82,7 +82,7 @@ fn what_is_typed_reaches_the_plugin_worked_out() {
         ("text \"good morning\" dear all", "text: the text \"good morning\" and the text \"dear all\"".into()),
         ("here", format!("{me} is at 0.50 -60.00 0.50 in minecraft:overworld")),
     ] {
-        assert_eq!(what(line), answer, "/what {line}");
+        assert_eq!(what(line), answer, "/parts {line}");
     }
     // What fits no form is the game's to say, and the plugin hears nothing of it.
     for (line, why) in [
@@ -97,7 +97,7 @@ fn what_is_typed_reaches_the_plugin_worked_out() {
         ("", "Unknown or incomplete command"),
     ] {
         let said = what(line);
-        assert!(said.contains(why), "/what {line}: {said}");
+        assert!(said.contains(why), "/parts {line}: {said}");
     }
 }
 
@@ -189,7 +189,7 @@ fn command_blocks_and_functions_use_plugins_commands() {
         }
         std::fs::write(root.join("pack.mcmeta"), r#"{"pack": {"min_format": 129, "max_format": 129, "description": "test"}}"#).unwrap();
     };
-    write(&s, &[("go", "warp gate @a\n"), ("to", "$warp $(to) @a\n"), ("odd", "warp\n"), ("typed", "what whole 3\nsay done\n")]);
+    write(&s, &[("go", "warp gate @a\n"), ("to", "$warp $(to) @a\n"), ("odd", "warp\n"), ("typed", "parts whole 3\nsay done\n")]);
     console(&mut s, "reload");
     console(&mut s, "datapack enable \"file/p\"");
     console(&mut s, "function t:go");
@@ -225,12 +225,12 @@ fn both_editions_are_shown_how_commands_go_on() {
     assert_eq!(completed(&mut s, id, "warp ho"), ["home"]);
     assert_eq!(completed(&mut s, guest, "warp "), ["home", "\"old town\""]);
     assert!(completed(&mut s, id, "warp home ").contains(&"@a".to_string()));
-    assert_eq!(completed(&mut s, id, "what choice "), ["blue", "green", "red"]);
-    assert_eq!(completed(&mut s, id, "what yes-no "), ["false", "true"]);
-    assert_eq!(completed(&mut s, id, "what text "), ["\"good morning\"", "hello"]);
-    assert_eq!(completed(&mut s, id, "what text hello all m"), ["moon"]);
+    assert_eq!(completed(&mut s, id, "parts choice "), ["blue", "green", "red"]);
+    assert_eq!(completed(&mut s, id, "parts yes-no "), ["false", "true"]);
+    assert_eq!(completed(&mut s, id, "parts text "), ["\"good morning\"", "hello"]);
+    assert_eq!(completed(&mut s, id, "parts text hello all m"), ["moon"]);
     assert_eq!(completed(&mut s, id, "execute as @a run warp h"), ["home"]);
-    assert!(completed(&mut s, id, "what ").contains(&"block-position".to_string()));
+    assert!(completed(&mut s, id, "parts ").contains(&"block-position".to_string()));
 
     // The tree Java players are sent, and the lists Bedrock players are told.
     while rx.try_recv().is_ok() {}
@@ -241,7 +241,7 @@ fn both_editions_are_shown_how_commands_go_on() {
         path.iter().fold(ROOT, |at, name| *tree.node(at).children.iter().find(|&&c| &*tree.node(c).name == *name).unwrap_or_else(|| panic!("no {name}")))
     };
     assert!(tree.node(node(&["warp", "name"])).executable && tree.node(node(&["warp", "name", "who"])).executable);
-    assert!(!tree.node(node(&["what", "whole"])).executable);
+    assert!(!tree.node(node(&["parts", "whole"])).executable);
     s.players.get_mut(&guest).unwrap().snap.edition = Edition::Bedrock;
     assert_eq!(**s.command_lists(guest, None).unwrap().get(Live::Own("warps:places")), ["home", "\"old town\""]);
     console(&mut s, "delwarp home");

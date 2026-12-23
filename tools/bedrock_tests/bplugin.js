@@ -3778,7 +3778,7 @@ async function warps(c, run, cmds) {
   await run('/tp BedPlug 700.5 -60 700.5', 800)
   for (const n of ['home', 'dock']) await run('/delwarp ' + n, 150)
   const who = ((cmds().find(d => d.name === 'warp') || {}).overloads || [])[0]
-  check('a command is listed with each way to write it', forms('warp')[0] === 'name who' && who.parameters.map(p => p.optional).join() === 'false,true' && forms('what').includes('position value') && forms('what').length > 5, short(forms('warp')) + ' ' + short(forms('what')))
+  check('a command is listed with each way to write it', forms('warp')[0] === 'name who' && who.parameters.map(p => p.optional).join() === 'false,true' && forms('parts').includes('position value') && forms('parts').length > 5, short(forms('warp')) + ' ' + short(forms('parts')))
   c.got.update_soft_enum = []
   let r = await plain('/setwarp home', 2600)
   const told = (c.got.update_soft_enum || []).slice(-1)[0]
@@ -3787,7 +3787,7 @@ async function warps(c, run, cmds) {
   c.got.move_player = []
   r = await plain('/warp dock')
   check('goes there', r.some(t => t === 'BedPlug is at dock now') && await (async () => (await run('/execute if entity @s[x=720,y=-60,z=720,dx=0,dy=1,dz=0]')).some(t => t.includes('Test passed')))(), short(r))
-  r = [...await plain('/what whole 12'), ...await plain('/what item diamond_sword'), ...await plain('/what players @a[name=BedPlug]'), ...await plain('/what text "a b" c d'), ...await plain('/what whole 99')]
+  r = [...await plain('/parts whole 12'), ...await plain('/parts item diamond_sword'), ...await plain('/parts players @a[name=BedPlug]'), ...await plain('/parts text "a b" c d'), ...await plain('/parts whole 99')]
   check('and what they type is worked out', ['whole: 12', 'item: minecraft:diamond_sword, damaged by 0', 'players: players: BedPlug', 'text: the text "a b" and the text "c d"'].every(w => r.includes(w)) && r.some(t => t.includes('must not be more than 64')), short(r))
   r = await plain('/warp nowhere')
   check('or refused by the plugin', r.includes('There is no warp called nowhere: /warps lists them'), short(r))
