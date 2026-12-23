@@ -666,12 +666,15 @@ impl Sim {
         } else {
             m.moved
         };
+        // (An arm that is all the way back is one whole block with its base (`Shapes.or`): whoever
+        // stood on the base is inside that now, and nothing holds them up.)
+        let whole = base.is_some() && m.progress >= 1.0;
         self.world.movers.put(
             p,
             Mover {
                 way: (m.progress < 1.0).then(|| m.push_dir()),
-                still: base.map_or(Vec::new(), |b| boxes(b, 0.0)),
-                moving: boxes(block, m.offset()),
+                still: base.map_or(Vec::new(), |b| boxes(if whole { m.moved } else { b }, 0.0)),
+                moving: if whole { Vec::new() } else { boxes(block, m.offset()) },
                 // (On its way a block leaves no side whole that anything could lean on, but for the
                 // one it comes from.)
                 holds: if m.progress >= 1.0 { Some(if base.is_some() { m.moved } else { block }) } else { base },

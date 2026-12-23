@@ -252,3 +252,21 @@ fn a_moving_block_from_disk_keeps_its_way() {
         assert_eq!(s.eng.pistons.map[&p].dir, 5);
     }
 }
+
+/// The base of a piston holds up what stands on it until its arm is back: then the two are one whole
+/// block, and what stood there is inside it.
+#[test]
+fn an_arm_that_is_back_leaves_no_ledge() {
+    let mut s = level("pistons-no-ledge");
+    let p = [4, 100, 4];
+    piston(&mut s, p, "piston", "up");
+    power(&mut s, [5, 100, 4], true);
+    (0..4).for_each(|_| tick(&mut s));
+    power(&mut s, [5, 100, 4], false);
+    tick(&mut s);
+    assert!(s.world.movers.boxes_at(p).iter().any(|b| b[4] == 0.75), "the base alone");
+    tick(&mut s);
+    assert_eq!(s.world.movers.boxes_at(p), [[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]]);
+    tick(&mut s);
+    assert!(s.world.movers.boxes_at(p).is_empty());
+}
