@@ -2414,6 +2414,54 @@ fn bad_plugin_files_are_refused() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The example written in JavaScript, whose engine comes along in its file:
+///   cd plugin-sdk/js && npm install && npm run examples
+/// Skipped where it is not built, unless FLINT_REQUIRE_JS_PLUGIN is set (CI).
+#[test]
+fn a_plugin_in_javascript_runs_as_any_other() {
+    if !wasm_dir().is_some_and(|d| d.join("fortune.wasm").is_file()) {
+        assert!(std::env::var_os("FLINT_REQUIRE_JS_PLUGIN").is_none(), "build the JavaScript example: cd plugin-sdk/js && npm install && npm run examples");
+        return;
+    }
+    let dir = folder("javascript", &["fortune"]).unwrap();
+    let mut g = Mock::new();
+    let mut rt = Runtime::load(&settings(&dir)).expect("plugins load");
+    let declared = rt.content();
+    let (plugin, cookie) = &declared.items[0];
+    assert_eq!((plugin.as_str(), cookie.name.as_str(), cookie.max_stack), ("fortune", "cookie", 16));
+    assert!(cookie.texture.starts_with(b"\x89PNG") && matches!(&cookie.behaviour, ItemBehaviour::Food(f) if f.nutrition == 2 && f.eat_ticks == 16));
+    assert!(matches!(&declared.recipes[0].1.input, RecipeInput::Shapeless(from) if from.len() == 3));
+    rt.enable_all(&mut g);
+    assert_eq!(rt.list(), vec![("Fortune Cookies".into(), "0.1.0".into(), true)]);
+    let cmds = rt.take_commands().expect("commands");
+    let (steve, alex) = (g.get(1).unwrap(), g.get(2).unwrap());
+    let run = |rt: &mut Runtime, g: &mut Mock, who: &Player, words: &[&str]| {
+        assert!(rt.on_command(g, command(&cmds, "fortune"), CommandSender::Player(who.clone()), &args(words)));
+        g.take()
+    };
+    let steve = Player { op_level: 2, ..steve };
+    assert_eq!(run(&mut rt, &mut g, &steve, &[]), ["give 1 fortune:cookie 4"]);
+    assert_eq!(run(&mut rt, &mut g, &alex, &[]), ["msg 2 §cBake them: wheat, cocoa beans and paper."]);
+
+    // Eating one: a line at once, and what is on the paper a second later, out of the same function.
+    assert!(rt.on_consume(&mut g, &steve, &stack("fortune:cookie", 1)));
+    assert_eq!(g.take(), ["bar 1 §7There is a paper in it..."]);
+    rt.tick(&mut g);
+    assert!(g.take().is_empty(), "not a second yet");
+    std::thread::sleep(Duration::from_millis(1100));
+    rt.tick(&mut g);
+    let log = g.take();
+    assert!(log.len() == 1 && log[0].starts_with("msg 1 §o\"") && log[0].ends_with('"'), "{log:?}");
+    assert_eq!(run(&mut rt, &mut g, &steve, &["eaters"]), ["msg 1 §6Steve§r ate 1"]);
+
+    // A form it waits for.
+    assert!(run(&mut rt, &mut g, &steve, &["write"]).is_empty());
+    let answer = FormResponse::Values(vec![FormValue::Text("You are being tested.".into()), FormValue::Toggle(true)]);
+    rt.on_form_response(&mut g, "fortune", &steve, 1, &answer);
+    assert_eq!(g.take(), ["msg 1 §6Somebody will find it in a cookie."]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn no_plugins_means_no_runtime() {
     let dir = std::env::temp_dir().join(format!("flint-plugins-empty-{}", std::process::id()));

@@ -757,7 +757,10 @@ side ([guide](plugin-sdk/README.md)).
   of. Tested with scripted clients of both editions.
 - [x] Recipes that ask for a tag take plugins' items in it (a plugin's planks make sticks and
   chests). Tested with scripted clients of both editions.
-- [ ] SDKs and tested examples for languages other than Rust
+- [x] Plugins in JavaScript and TypeScript: an SDK with a build tool, types for editors,
+  `async`/`await`, an example and a guide ([page](plugin-sdk/js/README.md)). Tested with scripted
+  clients of both editions.
+- [ ] SDKs and tested examples for more languages (C#, Go, Python)
 
 ## Performance
 

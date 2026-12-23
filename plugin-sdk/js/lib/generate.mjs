@@ -1,0 +1,242 @@
+// Makes two things from the plugin API: the tables the SDK goes by inside a plugin (what each
+// call takes, what is filled in, what a wrong value is told), and its types for editors and
+// TypeScript.
+import { defaults } from './defaults.mjs'
+import { camel, pascal } from './wit.mjs'
+
+/** The numbers of players and other entities: these take the player or the entity as well. */
+const ENTITIES = new Set(['attacker', 'entity', 'id', 'ignore', 'only', 'owner', 'player', 'shooter', 'target', 'vehicle', 'viewer', 'who'])
+
+const known = (api, type) => {
+  const found = api.types.get(type.name)
+  if (!found) throw new Error(`flint.wit has no type "${type.name}"`)
+  return found
+}
+/** The type itself, where it is only another name for one. */
+const real = (api, type) => {
+  while (type?.is === 'named' && known(api, type).kind === 'alias') type = known(api, type).type
+  return type
+}
+
+/** A picture, a file, pixels: nothing that is empty unless one says so. */
+const isNumbers = (api, type) => /^[usf]\d/.test(real(api, type.of).is)
+
+/** What a field is when it is left out: `undefined` if it has to be given. */
+function whenLeftOut(api, record, field) {
+  const own = defaults[pascal(record)]?.[camel(field.name)]
+  if (own !== undefined) return own
+  const type = real(api, field.type)
+  if (type.is === 'option') return null
+  if (type.is === 'list') return isNumbers(api, type) ? undefined : []
+  if (type.is === 'bool') return false
+  if (type.is === 'named' && known(api, type).kind === 'flags') return []
+  // A field that came later says what it is to plugins from before it.
+  const older = field.doc.map(line => /@older: (\S+)$/.exec(line)?.[1]).find(Boolean)
+  if (older === undefined) return undefined
+  return /^-?[\d.]+$/.test(older) ? Number(older) : older
+}
+
+// ----- the tables -----
+
+function compact(api, type) {
+  type = real(api, type)
+  if (!type) return null
+  if (type.is === 'named') return pascal(type.name)
+  if (type.is === 'list') return real(api, type.of).is === 'u8' ? 'bytes' : ['list', compact(api, type.of)]
+  if (type.is === 'option') return ['option', compact(api, type.of)]
+  if (type.is === 'tuple') return ['tuple', ...type.of.map(t => compact(api, t))]
+  if (type.is === 'result') return ['result', compact(api, type.ok), compact(api, type.err)]
+  return type.is
+}
+
+/** The module `flint:tables`, which the SDK imports. */
+export function tables(api) {
+  const types = {}
+  for (const type of api.types.values()) {
+    const { kind, name, members } = type
+    if (kind === 'alias') continue
+    const read = {
+      record: () => Object.fromEntries(members.map(m => {
+        const left = whenLeftOut(api, name, m)
+        return [camel(m.name), left === undefined ? [compact(api, m.type)] : [compact(api, m.type), left]]
+      })),
+      variant: () => Object.fromEntries(members.map(m => [m.name, compact(api, m.type)])),
+      enum: () => members.map(m => m.name),
+      flags: () => members.map(m => camel(m.name)),
+    }[kind]
+    types[pascal(name)] = [kind, read()]
+  }
+  const functions = Object.fromEntries(api.functions.map(f => [camel(f.name), f.params.map(p => [camel(p.name), compact(api, p.type)])]))
+  const events = Object.fromEntries(api.events.map(e => [camel(e.name), compact(api, e.result)]))
+  const out = { version: api.version, types, functions, events }
+  return Object.entries(out).map(([name, value]) => `export const ${name} = ${JSON.stringify(value)}\n`).join('')
+}
+
+// ----- the types -----
+
+/** Which types plugins are told, and which they say. */
+function uses(api) {
+  const [told, said] = [new Set(), new Set()]
+  const walk = (type, seen) => {
+    type = real(api, type)
+    if (!type) return
+    if (type.is === 'named') {
+      if (seen.has(type.name)) return
+      seen.add(type.name)
+      for (const m of known(api, type).members) walk(m.type, seen)
+    } else if (type.is === 'result') {
+      walk(type.ok, seen)
+      walk(type.err, seen)
+    } else {
+      for (const of of [type.of ?? []].flat()) walk(of, seen)
+    }
+  }
+  for (const f of api.functions) {
+    walk(f.result, told)
+    for (const p of f.params) walk(p.type, said)
+  }
+  for (const e of api.events) {
+    walk(e.result, said)
+    for (const p of e.params) walk(p.type, told)
+  }
+  for (const name of ['content', 'plugin-info']) walk({ is: 'named', name }, said)
+  return { told, said }
+}
+
+const comment = (lines, indent = '') => {
+  const text = lines.map(line => line.replaceAll('*/', '* /'))
+  if (text.length === 0) return ''
+  if (text.length === 1) return `${indent}/** ${text[0]} */\n`
+  return `${indent}/**\n${text.map(line => `${indent} *${line && ' '}${line}\n`).join('')}${indent} */\n`
+}
+const quoted = text => `'${text}'`
+
+/** The declarations of the API's own types, calls and events. */
+export function declarations(api) {
+  const { told, said } = uses(api)
+  const looser = new Map()
+  // Whether a plugin may say it in more ways than it is told.
+  const isLooser = type => {
+    type = real(api, type)
+    if (!type) return false
+    if (type.is !== 'named') return type.is === 'result' ? isLooser(type.ok) || isLooser(type.err) : ['u64', 's64'].includes(type.is) || [type.of ?? []].flat().some(isLooser) || (type.is === 'list' && real(api, type.of).is === 'u8')
+    if (!looser.has(type.name)) {
+      looser.set(type.name, false)
+      const { kind, name, members } = known(api, type)
+      looser.set(type.name, kind === 'variant' || kind === 'flags' || (kind === 'record' && members.some(m => whenLeftOut(api, name, m) !== undefined || isLooser(m.type))))
+    }
+    return looser.get(type.name)
+  }
+  const both = name => told.has(name) && said.has(name) && isLooser({ is: 'named', name })
+  const nameOf = (name, saying) => pascal(name) + (saying && both(name) ? 'Like' : '')
+
+  function ts(type, saying) {
+    type = real(api, type)
+    if (!type) return 'void'
+    const of = type.of
+    switch (type.is) {
+      case 'named':
+        return saying && type.name === 'item-stack' ? 'ItemLike' : nameOf(type.name, saying)
+      case 'string':
+      case 'char':
+        return 'string'
+      case 'bool':
+        return 'boolean'
+      case 'u64':
+      case 's64':
+        return saying ? 'number | bigint' : 'bigint'
+      case 'option':
+        return `${ts(of, saying)} | undefined`
+      case 'tuple':
+        return `[${of.map(t => ts(t, saying)).join(', ')}]`
+      case 'result':
+        return `{ tag: 'ok', val: ${ts(type.ok, saying)} } | { tag: 'err', val: ${ts(type.err, saying)} }`
+      case 'list': {
+        const item = real(api, of)
+        if (item.is === 'u8') return saying ? 'Bytes' : 'Uint8Array'
+        const numbers = { u16: 'Uint16Array', u32: 'Uint32Array', s32: 'Int32Array', f32: 'Float32Array', f64: 'Float64Array' }[item.is]
+        if (numbers) return saying ? `ArrayLike<number>` : numbers
+        const inner = ts(of, saying)
+        const list = /[|{]/.test(inner) ? `Array<${inner}>` : `${inner}[]`
+        // Pairs can be written as an object.
+        if (saying && item.is === 'tuple' && item.of.length === 2 && ['string', 'char'].includes(item.of[0].is)) return `${list} | Record<string, ${ts(item.of[1], saying)}>`
+        return list
+      }
+      default:
+        return 'number'
+    }
+  }
+
+  function declare(type, saying) {
+    const { kind, name, members, doc } = type
+    const head = comment(doc)
+    const as = nameOf(name, saying)
+    if (kind === 'enum') return `${head}export type ${as} = ${members.map(m => quoted(m.name)).join(' | ')}\n`
+    if (kind === 'flags') {
+      const fields = members.map(m => `${comment(m.doc, '  ')}  ${camel(m.name)}${saying ? '?' : ''}: boolean\n`).join('')
+      return `${head}export ${saying ? 'type' : 'interface'} ${as} ${saying ? '= ' : ''}{\n${fields}}${saying ? ` | Array<${members.map(m => quoted(camel(m.name))).join(' | ')}>` : ''}\n`
+    }
+    if (kind === 'variant') {
+      const cases = members.map(m => {
+        const val = m.type && ts(m.type, saying)
+        const said = saying && (val ? ` | { ${/-/.test(m.name) ? quoted(m.name) : m.name}: ${val} }` : ` | ${quoted(m.name)}`)
+        return `${comment(m.doc, '  ')}  | { tag: ${quoted(m.name)}${val ? `, val: ${val}` : ''} }${said || ''}\n`
+      })
+      return `${head}export type ${as} =\n${cases.join('')}`
+    }
+    const fields = members.map(m => {
+      const left = saying ? whenLeftOut(api, name, m) : undefined
+      const none = real(api, m.type).is === 'option'
+      const doc = [...m.doc]
+      if (left !== undefined && left !== null && left !== false && !(Array.isArray(left) && !left.length)) {
+        doc.push(...(doc.length ? [''] : []), `@default ${left.sameAs ? `the same as \`${left.sameAs}\`` : JSON.stringify(left).replaceAll('"', "'")}`)
+      }
+      const is = none ? ts(real(api, m.type).of, saying) : ts(m.type, saying)
+      return `${comment(doc, '  ')}  ${camel(m.name)}${left !== undefined || none ? '?' : ''}: ${is}\n`
+    })
+    return `${head}export interface ${as} {\n${fields.join('')}}\n`
+  }
+
+  // What can be left out at the end of a call.
+  const spare = type => ['option', 'bool'].includes(type.is) || (type.is === 'list' && !isNumbers(api, type))
+  function params(list, saying) {
+    let optional = saying
+    const out = []
+    for (const p of [...list].reverse()) {
+      const type = real(api, p.type)
+      optional &&= spare(type)
+      const entity = saying && ENTITIES.has(p.name) && (type.is === 's32' || (type.is === 'option' && real(api, type.of).is === 's32'))
+      let is = entity ? (type.is === 'option' ? 'HasId | undefined' : 'HasId') : ts(p.type, saying)
+      if (optional) is = is.replace(/ \| undefined$/, '')
+      out.unshift(`${camel(p.name).replace(/^(new|default)$/, '$1_')}${optional ? '?' : ''}: ${is}`)
+    }
+    return out.join(', ')
+  }
+
+  const parts = [`/** The version of the plugin API these types are of. */\nexport const apiVersion: string\n`]
+  for (const type of api.types.values()) {
+    if (type.kind === 'alias') continue
+    const [out, into] = [told.has(type.name), said.has(type.name)]
+    if (into && (!out || both(type.name))) parts.push(declare(type, true))
+    if (out) parts.push(declare(type, false))
+  }
+  const calls = api.functions.map(f => {
+    const result = f.result?.is === 'result' ? f.result.ok : f.result
+    const doc = [...f.doc, ...(f.result?.is === 'result' ? ['', '@throws An `Error` that says why it cannot be done.'] : [])]
+    return `${comment(doc[0] === '' ? doc.slice(1) : doc, '  ')}  ${camel(f.name)}(${params(f.params, true)}): ${ts(result, false)}\n`
+  })
+  parts.push(`/** Everything a plugin can ask the server for. */\nexport interface Server {\n${calls.join('')}}\n`)
+  const events = api.events.map(e => {
+    const answer = ts(e.result, true)
+    const yes = real(api, e.result).is === 'named' ? ' | boolean' : ''
+    return `${comment(e.doc, '  ')}  ${camel(e.name)}?(${params(e.params, false)}): ${answer}${yes} | void | Promise<void>\n`
+  })
+  parts.push(`/** What a plugin can be told of. */\nexport interface Events {\n${events.join('')}}\n`)
+  return parts.join('\n')
+}
+
+/** Names in `defaults.mjs` that the API does not have, for the tests. */
+export function strayDefaults(api) {
+  const all = new Map([...api.types.values()].filter(t => t.kind === 'record').map(t => [pascal(t.name), new Set(t.members.map(m => camel(m.name)))]))
+  return Object.entries(defaults).flatMap(([type, fields]) => Object.keys(fields).filter(field => !all.get(type)?.has(field)).map(field => `${type}.${field}`))
+}
