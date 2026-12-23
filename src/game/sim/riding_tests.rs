@@ -255,6 +255,22 @@ fn summon_with_passengers() {
     assert!(mpos(&t, chicken)[1] > mpos(&t, pig)[1] && mpos(&t, pig)[1] > mpos(&t, cow)[1]);
 }
 
+/// Turning into a spectator gets a player off; one that is put on something stays there.
+#[test]
+fn a_spectator_rides_what_a_command_puts_it_on() {
+    let mut t = sim("riding-spectator");
+    let cow = mob_at(&mut t, "cow", [0.5, -60.0, 0.5]);
+    let (a, _ra) = join(&mut t, [4.5, -60.0, 0.5]);
+    assert!(t.start_riding(a, cow, true));
+    t.set_gamemode(a, 3);
+    assert_eq!(t.players[&a].vehicle, None);
+    assert!(t.start_riding(a, cow, true));
+    for _ in 0..3 {
+        t.tick_mobs();
+    }
+    assert_eq!(t.players[&a].vehicle, Some(cow));
+}
+
 #[test]
 fn a_player_takes_their_mount_when_leaving() {
     let mut t = sim("riding-leave");
@@ -264,6 +280,9 @@ fn a_player_takes_their_mount_when_leaving() {
     assert!(t.start_riding(pig, cow, true));
     assert!(t.start_riding(a, cow, true));
     let cow_uuid = t.mobs.list[&cow].uuid;
+    // `/data get entity` shows it all along.
+    let said = t.console_command("data get entity @p RootVehicle.Entity.Passengers[0].id", false);
+    assert!(said.iter().any(|l| l.contains("minecraft:pig")), "{said:?}");
     t.leave_vehicle_on_quit(a);
     let rv = t.players[&a].root_vehicle.clone().unwrap();
     assert_eq!(rv.get("Attach").and_then(crate::game::mob::save::uuid_of), Some(cow_uuid));

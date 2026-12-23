@@ -30,9 +30,9 @@ fn a_players_reach_is_an_attribute() {
     };
     // Three blocks and three more, from the eyes to the cow's box (0.45 to each side).
     assert_eq!((fed(&mut t, 6.5), fed(&mut t, 7.2)), (true, false));
-    t.players.get_mut(&p).unwrap().gamemode = 1;
+    t.set_gamemode(p, 1);
     assert_eq!((fed(&mut t, 8.5), fed(&mut t, 9.2)), (true, false), "two blocks more in creative mode");
-    t.players.get_mut(&p).unwrap().gamemode = 0;
+    t.set_gamemode(p, 0);
     t.console_command("attribute @p entity_interaction_range base set 20", false);
     assert_eq!((fed(&mut t, 22.5), fed(&mut t, 26.0)), (true, false));
 }

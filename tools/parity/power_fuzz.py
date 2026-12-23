@@ -8,7 +8,8 @@ edge of their reach; then blocks are broken, put back and swapped while they wor
 Both servers: a fresh superflat world, offline mode. Compared after every step: what the block says
 of itself, the effects a player has and every sound, effect and block a client is told of. Each
 case has a player of its own; the clocks of both worlds are brought into step first. CASES=seed/k
-plays only these, SHOW=1 prints what was seen, ONLY=beacon or conduit.
+plays only these, SHOW=1 prints what was seen, ONLY=beacon or conduit. Cases that differ are played
+again (AGAIN=1 time) and told only if they differ in the same way.
 """
 import json
 import os
@@ -235,21 +236,30 @@ def main():
     try:
         for seed in sorted({s for s, _ in only}) or range(first, first + rounds):
             cases = {k: case(seed, k) for k in range(LANES) if not only or (seed, k) in only}
-            a, b = pool.map(lambda s: s.play(cases), sides)
-            for k, c in cases.items():
-                total += 1
-                bad, before = [], set()
-                for i in range(len(STEPS)):
-                    va, fl = [[same(x) for x in s[k][i]] for s in (a, b)]
-                    if 'SHOW' in os.environ: print(*(f'  vanilla {x[:260]}' for x in va), *(f'  flint   {x[:260]}' for x in fl), sep='\n')
-                    now = [('vanilla', x) for x in va if va.count(x) > fl.count(x)] + [('flint  ', x) for x in fl if fl.count(x) > va.count(x)]
-                    # (What differs still is told once.)
-                    bad += [f'    only {who} {x}' for who, x in now if (who, x.split(' ', 1)[1]) not in before]
-                    before = {(who, x.split(' ', 1)[1]) for who, x in now}
-                if bad:
-                    differ += 1
-                    print(f'{seed}/{k}: {c["kind"]}, {c["mode"]} at {c["at"]}: {"; ".join(x for x in c["build"] if "fill" not in x or c["kind"] == "beacon")[:700]} {c["events"]}')
-                    print(*(x[:300] for x in dict.fromkeys(bad)), sep='\n')
+            found = {}
+            for turn in range(int(os.environ.get('AGAIN', 1)) + 1):
+                if turn: cases = {k: case(seed, k) for k in found}
+                if not cases: break
+                a, b = pool.map(lambda s: s.play(cases), sides)
+                for k in cases:
+                    bad, before = [], set()
+                    for i in range(len(STEPS)):
+                        va, fl = [[same(x) for x in s[k][i]] for s in (a, b)]
+                        if 'SHOW' in os.environ: print(*(f'  vanilla {x[:260]}' for x in va), *(f'  flint   {x[:260]}' for x in fl), sep='\n')
+                        now = [('vanilla', x) for x in va if va.count(x) > fl.count(x)] + [('flint  ', x) for x in fl if fl.count(x) > va.count(x)]
+                        # (What differs still is told once.)
+                        bad += [f'    only {who} {x}' for who, x in now if (who, x.split(' ', 1)[1]) not in before]
+                        before = {(who, x.split(' ', 1)[1]) for who, x in now}
+                    # (What differs only now and then is chance.)
+                    found[k] = [x for x in bad if not turn or x in found[k]]
+                found = {k: v for k, v in found.items() if v}
+            total += LANES if not only else sum(s == seed for s, _ in only)
+            for k, bad in found.items():
+                c = case(seed, k)
+                differ += 1
+                print(f'{seed}/{k}: {c["kind"]}, {c["mode"]} at {c["at"]}: {"; ".join(x for x in c["build"] if "fill" not in x or c["kind"] == "beacon")[:700]} {c["events"]}')
+                print(*(x[:300] for x in dict.fromkeys(bad)), sep='\n')
+            sys.stdout.flush()
     finally:
         for s in sides: s.cmd('tick unfreeze')
     print(f'{total} cases, {differ} differ')

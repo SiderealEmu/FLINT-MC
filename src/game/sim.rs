@@ -1975,6 +1975,8 @@ impl Sim {
                     }
                     let (h, o) = (p.inv.held().clone(), p.inv.slots[inventory::OFFHAND].clone());
                     let sel = p.inv.selected;
+                    p.put_away(sel);
+                    p.put_away(inventory::OFFHAND);
                     p.inv.set(sel, o);
                     p.inv.set(inventory::OFFHAND, h);
                     if p.using.take().is_some() {
@@ -2015,7 +2017,14 @@ impl Sim {
                 // In a plugin's item menu it has a say, and clients know nothing of its rules.
                 let theirs = self.plugin_menu_open(id);
                 let click = |v: &mut menu::View| v.click(slot, button, mode);
+                // (A number key moves whole stacks.)
+                let used = p.emit.using.filter(|_| mode == mode::SWAP).map(|u| (u.slot, p.inv.slots[u.slot].id));
                 let drops = if theirs { self.plugin_menu_use(id, click) } else { self.with_view(id, click) }.unwrap_or_default();
+                if let (Some((s, item)), Some(p)) = (used, self.players.get_mut(&id))
+                    && p.inv.slots[s].id != item
+                {
+                    p.put_away(s);
+                }
                 if theirs || stale || mode == mode::QUICK_CRAFT || mode == mode::PICKUP_ALL {
                     // The client's view may differ from ours: resend everything.
                     self.resync(id);
@@ -2182,6 +2191,7 @@ impl Sim {
                     match slot {
                         Some(i) if (i as usize) < inventory::SIZE && i as usize != inventory::RESULT => {
                             let i = i as usize;
+                            p.put_away(i);
                             p.inv.set(i, item);
                             // (`setRemoteSlot`: the client has it there already.)
                             if p.menu.kind == menu::MenuKind::Inventory {

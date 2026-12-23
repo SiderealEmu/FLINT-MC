@@ -6,6 +6,7 @@
 use super::environment_tests::join;
 use super::redstone_tests::{sim, st, TestSim};
 use super::*;
+use crate::game::mob::track::MobUpdate;
 use crate::game::mob::types_gen::id as ty;
 use crate::game::mob::vehicle::{self, minecart::{self as mc, Cargo}};
 
@@ -647,4 +648,31 @@ fn a_summoned_cart_splashes_in_water() {
         assert_eq!(splashes, heard, "{says}");
         t.console_command("kill @e[type=minecart]", false);
     }
+}
+
+/// Summoned, hurt and killed before anybody met it: whoever sees it is told so all the same,
+/// after they were shown the mob (its cry is the client's to make).
+#[test]
+fn a_mob_killed_as_it_comes_is_seen_dying() {
+    let mut t = world("newborn-dies");
+    let (_p, mut rx) = super::environment_tests::join(&mut t, [2.5, -60.0, 6.5]);
+    step(&mut t, 2);
+    super::interact_tests::drain(&mut rx);
+    let id = t.summon_nbt("cow", [4.5, GROUND, 4.5], &nbt("{NoAI:1b}")).unwrap();
+    t.console_command("damage @e[type=cow,limit=1] 1 generic", false);
+    t.console_command("kill @e[type=cow]", false);
+    step(&mut t, 2);
+    let mut told = Vec::new();
+    for e in super::interact_tests::drain(&mut rx) {
+        match &*e {
+            Event::MobsShown(l) if l.iter().any(|m| m.id == id) => told.push("shown"),
+            Event::MobUpdates(l) => told.extend(l.iter().filter(|u| u.id() == id).filter_map(|u| match u {
+                MobUpdate::Damage { .. } => Some("hurt"),
+                MobUpdate::Event { event: 3, .. } => Some("dies"),
+                _ => None,
+            })),
+            _ => {}
+        }
+    }
+    assert_eq!(told, ["shown", "hurt", "hurt", "dies"]);
 }

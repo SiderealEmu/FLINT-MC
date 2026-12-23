@@ -570,7 +570,7 @@ impl Sim {
         let id = self.add_mob(m);
         // `spawnAnim`: a puff of smoke, once players see it.
         if let Some(m) = self.mobs.list.get_mut(&id) {
-            m.tracker.events.push(20);
+            m.tracker.early.push(MobUpdate::Event { id, event: 20 });
         }
     }
 
@@ -1867,6 +1867,16 @@ impl Sim {
             }
             queue.extend(more);
         }
+        // Whoever just came to life is not known to clients yet: they are told right after they
+        // meet it (summoned and struck down by the same command block, say).
+        updates.retain(|u| {
+            if !matches!(u, MobUpdate::Event { .. } | MobUpdate::JavaEvent { .. } | MobUpdate::Damage { .. }) {
+                return true;
+            }
+            let Some(m) = self.mobs.list.get_mut(&u.id()).filter(|m| m.tracker.ticks == 0) else { return true };
+            m.tracker.early.push(u.clone());
+            false
+        });
         if !updates.is_empty() {
             match &mut self.mobs.updates {
                 Some(all) => all.append(&mut updates),

@@ -14,16 +14,17 @@ pub fn tick(m: &mut Mob, cx: &mut Cx) {
     if m.removed {
         return;
     }
-    // Living entities that are no `Mob` (armor stands) never despawn, make no ambient
-    // sound and have no AI.
-    let is_mob = !m.t.has(MobType::LIVING) || m.t.is_a(base::MOB);
-    let inert = super::decor::display::is_inert(m.ty, m.t.base);
-    if is_mob && !inert {
+    // `Entity.checkDespawn`: only a `Mob` goes when it is far from everybody. Boats, carts and
+    // arrows stay where they are, and so do armor stands.
+    if m.t.is_a(base::MOB) {
         check_despawn(m, cx);
-        if m.removed {
-            return;
-        }
+    } else if m.ty == super::types_gen::id::SHULKER_BULLET && cx.difficulty == Difficulty::Peaceful {
+        m.removed = true;
     }
+    if m.removed {
+        return;
+    }
+    let inert = super::decor::display::is_inert(m.ty, m.t.base);
     // setOldPosAndRot, tickCount++
     m.old_pos = m.pos;
     m.old_yaw = m.yaw;
