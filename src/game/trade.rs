@@ -309,7 +309,7 @@ pub fn roll_trade(t: &Value, ctx: &loot::Ctx) -> Option<Offer> {
         return None;
     }
     if !t["given_item_modifier"].is_null() {
-        result = loot::modify_stack(&t["given_item_modifier"], ctx, result);
+        result = loot::Modifier::of(&t["given_item_modifier"]).apply(ctx, result);
         if result.is_empty() {
             return None;
         }

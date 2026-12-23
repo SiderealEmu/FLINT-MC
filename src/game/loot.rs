@@ -473,10 +473,18 @@ pub fn exists(kind: &str, name: &str) -> bool {
     load(kind, name).is_some()
 }
 
-/// Apply an item modifier (one function, a list of them, or an `item_modifier` id) to one
-/// stack, as `/item modify` does. The result may be empty (`discard`).
-pub fn modify_stack(modifier: &Value, ctx: &Ctx, stack: ItemStack) -> ItemStack {
-    Steps::of(modifier).run(ctx, Rolled::new(stack)).stack
+/// An item modifier: one function, a list of them, or an `item_modifier` id.
+pub struct Modifier(Steps);
+
+impl Modifier {
+    pub fn of(m: &Value) -> Modifier {
+        Modifier(Steps::of(m))
+    }
+
+    /// What it makes of one stack, as `/item modify` does: nothing may be left (`discard`).
+    pub fn apply(&self, ctx: &Ctx, stack: ItemStack) -> ItemStack {
+        self.0.run(ctx, Rolled::new(stack)).stack
+    }
 }
 
 /// Vanilla `LootTable.fill`: rolled items go to random empty slots, stacks split up to
