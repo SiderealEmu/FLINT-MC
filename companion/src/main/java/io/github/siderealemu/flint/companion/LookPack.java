@@ -21,16 +21,17 @@ final class LookPack {
     private static final String HOME = "/flint_look/";
     private static final String[] FILES = {
         "shaders.properties", "block.properties", "lang/en_US.lang", "lib/common.glsl", "lib/sky.glsl", "lib/shadow.glsl", "lib/light.glsl", "lib/material.glsl",
-        "lib/water.glsl", "program/solid.glsl", "program/clear.glsl", "program/shadow.glsl", "program/screen.vsh.glsl", "program/deferred.glsl",
-        "program/composite.glsl", "program/final.glsl", "program/sky.glsl", "program/weather.glsl",
+        "lib/water.glsl", "lib/depth.glsl", "program/solid.glsl", "program/clear.glsl", "program/shadow.glsl", "program/screen.vsh.glsl", "program/deferred.glsl",
+        "program/composite.glsl", "program/final.glsl", "program/sky.glsl", "program/weather.glsl", "program/far.glsl",
     };
     /** The programs of the pack: which of the files above each is made of, and with what. */
     private static final String[][] PROGRAMS = {
-        {"gbuffers_basic", "solid", "PLAIN"}, {"gbuffers_line", "solid", "PLAIN"}, {"gbuffers_textured", "solid"}, {"gbuffers_textured_lit", "solid"},
+        {"gbuffers_basic", "solid", "PLAIN"}, {"gbuffers_line", "solid", "PLAIN"}, {"gbuffers_textured", "solid"}, {"gbuffers_textured_lit", "solid"}, {"gbuffers_clouds", "solid", "CLOUDS"},
         {"gbuffers_particles", "solid"}, {"gbuffers_terrain", "solid", "TERRAIN"}, {"gbuffers_block", "solid"}, {"gbuffers_beaconbeam", "solid", "GLOWS"},
         {"gbuffers_entities", "solid", "CREATURE"}, {"gbuffers_entities_glowing", "solid", "CREATURE"}, {"gbuffers_spidereyes", "solid", "GLOWS"},
         {"gbuffers_lightning", "solid", "PLAIN", "GLOWS"}, {"gbuffers_hand", "solid", "HAND"}, {"gbuffers_water", "clear"}, {"gbuffers_hand_water", "clear"},
         {"gbuffers_weather", "weather"}, {"gbuffers_skybasic", "sky"}, {"gbuffers_skytextured", "sky"}, {"shadow", "shadow"},
+        {"dh_terrain", "far"}, {"dh_water", "far", "CLEAR"},
     };
     private static final String[] SCREENS = {"deferred", "composite", "final"};
     private static final Pattern NUMBER = Pattern.compile("-?[0-9]{1,6}(\\.[0-9]{1,9})?");
