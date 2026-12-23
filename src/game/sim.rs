@@ -325,6 +325,9 @@ mod structure_shot_tests;
 mod structure_solid_tests;
 mod structure_contents;
 mod plugin_reads;
+mod plugin_rights;
+#[cfg(test)]
+mod plugin_rights_tests;
 mod plugin_records;
 mod plugin_npcs;
 mod plugin_trades;
@@ -3071,9 +3074,13 @@ impl Sim {
                 self.doing(id, |s| {
                     s.sleep_tick(id);
                     s.boots_tick(id);
+                    s.fx_tick(id);
                     s.player_base_tick(id);
                     s.player_event_tick(id);
-                    s.fx_tick(id);
+                    s.fx_gear(id);
+                    if let Some(p) = s.players.get_mut(&id) {
+                        p.impulse_grace = p.impulse_grace.saturating_sub(1);
+                    }
                     s.compass_tick(id);
                     s.player_stats_tick(id);
                     s.player_fall_flying(id);
@@ -3579,7 +3586,6 @@ impl Sim {
         }
         p.attack_ticker = p.attack_ticker.saturating_add(1);
         melee::melee_tick(p, &combat_rules, aims);
-        p.impulse_grace = p.impulse_grace.saturating_sub(1);
         p.spawn_protection = p.spawn_protection.saturating_sub(1);
         p.xp_delay = p.xp_delay.saturating_sub(1);
         // (`lastItemInMainHand`: another slot with the same in it is no change.)
@@ -5074,7 +5080,6 @@ impl Sim {
         let from = self.eng.damage_from.take();
         let direct = self.take_direct();
         let shot = from.and_then(|f| f.shot);
-        let breach = from.map_or(0, |f| f.breach).max(self.breach_of(kind, attacker));
         let Some(p) = self.players.get_mut(&id) else { return false };
         if p.dead || amount <= 0.0 {
             return false;
@@ -5107,8 +5112,10 @@ impl Sim {
         }
         // What data packs' enchantments make of it.
         let near = attacker.filter(|a| !kind.is_projectile() || self.weapon_says(*a, kind));
+        let hit_by = shot.or(from.and_then(|f| f.direct_living)).or(near);
         let doer = attacker.or(shot.filter(|_| matches!(kind, DamageKind::Arrow | DamageKind::Trident)));
-        let guard = self.fx_guard(id, &mob::Damage { direct: shot.or(near), attacker: doer, ..mob::Damage::of(kind) });
+        let guard = self.fx_guard(id, &mob::Damage { direct: hit_by, attacker: doer, ..mob::Damage::of(kind) });
+        let breach = from.map_or(0, |f| f.breach).max(self.breach_of(hit_by));
         if guard.as_ref().is_some_and(|g| g.immune) {
             return false;
         }
@@ -5121,7 +5128,7 @@ impl Sim {
         let Some(amount) = self.plugin_damage(id, amount, kind, attacker) else { return false };
         self.wake_up(id);
         // What the advancement triggers see of the damage (the shooter, the direct entity).
-        let blow = mob::Damage { kind, attacker, direct: shot.or(from.and_then(|f| f.direct_living)).or(near), pos: None, breach: 0 };
+        let blow = mob::Damage { kind, attacker, direct: hit_by, pos: None, breach: 0 };
         let original = amount;
         // A raised shield takes what it can (`applyItemBlocking`).
         let blocked = self.apply_item_blocking(id, amount, kind, attacker, from);

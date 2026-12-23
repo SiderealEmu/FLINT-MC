@@ -133,4 +133,19 @@ fn breach_goes_through_armour() {
         let dealt = deal(&format!("mace_breach{level}"), level);
         assert!((dealt - 9.0 * (1.0 - stops)).abs() < 1e-3, "breach {level}: {dealt}");
     }
+    // Also in the hand of a mob, and whatever kind of harm it deals.
+    let mut t = redstone_tests::sim("mace_breach_mob");
+    let (_a, _arx) = join(&mut t, [0.5, -60.0, 0.5]);
+    for kind in ["mob_attack", "arrow"] {
+        for (held, left) in [("stone", 92.0), ("mace[enchantments={breach:4}]", 90.0)] {
+            t.mobs.list.clear();
+            for (tag, z) in [("by", 2), ("of", 4)] {
+                t.console_command(&format!("summon husk 0.5 -60 {z}.5 {{Tags:[{tag}],NoAI:1b,Health:100f,attributes:[{{id:max_health,base:100}},{{id:armor,base:10}}]}}"), false);
+            }
+            t.console_command(&format!("item replace entity @e[tag=by] weapon.mainhand with {held}"), false);
+            t.console_command(&format!("damage @e[tag=of,limit=1] 10 {kind} by @e[tag=by,limit=1]"), false);
+            let of = t.mobs.list.values().find(|m| m.tags.iter().any(|t| t == "of")).unwrap();
+            assert!((of.health - left).abs() < 0.9, "{kind} with {held}: {}", of.health);
+        }
+    }
 }

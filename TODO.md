@@ -463,6 +463,8 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   (`tools/parity/loot_fuzz.py`): the same items from the same random sequences
 - [x] Random predicates about 65 mobs, items, vehicles and other entities asked on both servers
   (`tools/parity/predicate_fuzz.py`): the same entities found by all of them
+- [x] Random enchantments of data packs, worn and wielded, against vanilla
+  (`tools/parity/enchant_random.py`): mobs, blocks and functions the same after each step
 - [x] Loot tables, item modifiers and their conditions made ready once, not read at each roll
 - [x] Commands on Bedrock are completed while typing: what may follow, players, items, blocks,
   mobs, effects, sounds, recipes, teams, objectives, boss bars, functions
@@ -592,6 +594,7 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Skins that plugins give players while they play: their own, anybody's or signed ones (API 0.91)
 - [x] Music discs with songs of a plugin's own, goat horns with calls of its own, and paintings, on both
   editions (API 0.92); goat horns of data packs sound too
+- [x] Bans, the allow list, operators and the server's settings for plugins, and events for them (API 0.93)
 - [x] Plugins that let shots fly on through somebody, or keep a target or a bell from minding them
 - [x] Player events: login, join, quit, chat, commands, movement, sneaking, damage, death,
   respawn, game mode and dimension changes
