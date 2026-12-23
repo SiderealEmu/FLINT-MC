@@ -2328,6 +2328,8 @@ impl Sim {
     /// living entities inside the radius that it has not affected lately (instant effects at
     /// half strength), shrinking or shortening with each one.
     fn cloud_tick(&mut self, m: &mut Mob) {
+        // (`baseTick`: nothing burns it.)
+        m.fire_ticks = m.fire_ticks.min(0);
         let tick = m.age as i32;
         let Some(c) = cl::cloud(m) else { return };
         if c.duration != -1 && tick - c.wait_time >= c.duration {

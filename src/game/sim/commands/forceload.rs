@@ -427,7 +427,7 @@ impl Sim {
     }
 
     /// Whether tickets or players hold a chunk, be it in memory yet or not.
-    pub(super) fn chunk_held(&self, c: ChunkPos) -> bool {
+    pub(in crate::game::sim) fn chunk_held(&self, c: ChunkPos) -> bool {
         self.cmd.forced.players.is_none() || self.chunk_level(c) <= LOADED
     }
 

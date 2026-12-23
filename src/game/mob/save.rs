@@ -319,6 +319,7 @@ pub fn read(c: &Compound, id: i32) -> Option<Mob> {
         (m.old_yaw, m.head_yaw, m.body_yaw) = (y, y, y);
         m.yaw = y % 360.0;
         m.pitch = (p % 360.0).clamp(-90.0, 90.0);
+        m.old_look[1] = m.pitch;
     }
     m.fall_distance = c.float("fall_distance").or_else(|| c.float("FallDistance")).unwrap_or(0.0);
     m.fire_ticks = c.short("Fire").unwrap_or(0) as i32;
