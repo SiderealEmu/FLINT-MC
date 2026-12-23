@@ -75,7 +75,7 @@ impl Sim {
             let mut out = Vec::new();
             let ok = {
                 let mut cx = env.cx(&region, &scene, &mut out);
-                if spawn::mob_spawn_rules(&m, &cx) && spawn::spawn_obstruction_ok(&m, &cx, &[]) {
+                if spawn::mob_spawn_rules(&m, &cx) && spawn::spawn_obstruction_ok(&m, &cx, Some(&[])) {
                     let b = m.b;
                     b.finalize_spawn(&mut m, &mut cx, &mut spawn::Group::default());
                     crate::game::mob::tick::play_ambient_sound(&mut m, &mut cx);

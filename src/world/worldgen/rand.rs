@@ -120,6 +120,22 @@ impl Random {
             _ => None,
         }
     }
+    /// Where any source is now, for `resumed`.
+    pub fn state(&self) -> Vec<i64> {
+        match self.kind {
+            Kind::Xoro(x) | Kind::BitXoro(x) => vec![x.lo, x.hi],
+            Kind::Legacy(s) => vec![s as i64],
+        }
+    }
+    /// A Xoroshiro or legacy source that goes on from a `state`.
+    pub fn resumed(state: &[i64]) -> Option<Self> {
+        let kind = match *state {
+            [lo, hi] => Kind::Xoro(Xoroshiro { lo, hi }),
+            [s] => Kind::Legacy(s as u64 & LCG_MASK),
+            _ => return None,
+        };
+        Some(Self { kind, next_gaussian: None })
+    }
     /// `new WorldgenRandom(new XoroshiroRandomSource(seed))`, the feature decoration random.
     pub fn worldgen_xoro(seed: i64) -> Self {
         let (lo, hi) = upgrade_seed(seed);

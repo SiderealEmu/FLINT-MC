@@ -391,18 +391,9 @@ impl Sim {
                     self.schedule_fluid(at(i), k, d.max(0) as u32);
                 }
             }
+            let mut dice = Default::default();
             for e in &p.extra.entities {
-                let Some(id) = e.str("id") else { continue };
-                let pos: Vec<f64> = e.list("Pos").map(|l| l.iter().filter_map(|t| t.as_f64()).collect()).unwrap_or_default();
-                if pos.len() != 3 {
-                    continue;
-                }
-                let mut c = e.clone();
-                for k in ["id", "Pos", "UUID"] {
-                    c.remove(k);
-                }
-                let id = id.to_string();
-                self.summon_nbt(&id, [pos[0], pos[1], pos[2]], &c);
+                self.add_generated(e, &mut dice);
             }
         }
     }
