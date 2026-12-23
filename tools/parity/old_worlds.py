@@ -252,6 +252,9 @@ def look(s, count, rules):
         out[f'entity {u}'] = s.cmd(f'data get entity {h[:8]}-{h[8:12]}-{h[12:16]}-{h[16:20]}-{h[20:]}')
     for i, (n, _) in enumerate(BLOCKS): out[f'block {n} #{i}'] = s.cmd(f'data get block {i % 40 * 3 + 2} {HIGH} {-8 - i // 40 * 4}')
     s.join()
+    for _ in range(80):  # (its chunks may be slow to load)
+        if 'entity data' in s.cmd('data get entity P0 Pos'): break
+        s.pump(0.25)
     out['player'] = s.cmd('data get entity P0')
     for a in ws.ASK: out[a] = s.cmd(a)
     for g in rules: out[f'gamerule {g}'] = s.cmd(f'gamerule {g}')

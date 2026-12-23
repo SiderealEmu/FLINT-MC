@@ -174,6 +174,7 @@ impl Made {
 }
 
 /// Bytes in a compressed piece.
+#[derive(Clone)]
 pub(super) struct Small {
     body: Box<[u8]>,
     /// How many they are unpacked.

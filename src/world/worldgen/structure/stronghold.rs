@@ -1006,3 +1006,30 @@ impl SPiece {
         }
     }
 }
+
+/// The piece as it was saved.
+pub fn read(id: &str, c: &Compound) -> Option<Box<dyn Piece>> {
+    let (name, kind) = match id {
+        "shcc" => ("shcc", Kind::ChestCorridor { chest: c.flag("Chest") }),
+        "shfc" => ("shfc", Kind::Filler { steps: c.int("Steps").unwrap_or(0) as i32 }),
+        "sh5c" => {
+            let kind = Kind::FiveCrossing { left_low: c.flag("leftLow"), left_high: c.flag("leftHigh"), right_low: c.flag("rightLow"), right_high: c.flag("rightHigh") };
+            ("sh5c", kind)
+        }
+        "shlt" => ("shlt", Kind::LeftTurn),
+        "shrt" => ("shrt", Kind::RightTurn),
+        "shli" => ("shli", Kind::Library { tall: c.flag("Tall") }),
+        "shpr" => ("shpr", Kind::PortalRoom { mob: c.flag("Mob") }),
+        "shph" => ("shph", Kind::PrisonHall),
+        "shrc" => ("shrc", Kind::RoomCrossing { ty: c.int("Type").unwrap_or(0) as i32 }),
+        "shsd" => ("shsd", Kind::StairsDown { source: c.flag("Source") }),
+        "shstart" => ("shstart", Kind::StairsDown { source: c.flag("Source") }),
+        "shs" => ("shs", Kind::Straight { left: c.flag("Left"), right: c.flag("Right") }),
+        "shssd" => ("shssd", Kind::StraightStairsDown),
+        _ => return None,
+    };
+    let door = [Door::Opening, Door::WoodDoor, Door::Grates, Door::IronDoor].into_iter().find(|d| c.str("EntryDoor") == Some(d.name()))?;
+    let b = PieceBase::read(name, c)?;
+    b.orientation()?;
+    Some(Box::new(SPiece { b, door, kind }))
+}

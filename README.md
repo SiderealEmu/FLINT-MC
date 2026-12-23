@@ -36,7 +36,7 @@ Supports **Java Edition 26.4.1** and **Bedrock Edition 1.26.71**.
   each as a full player.
 - **Your worlds just work.** Flint reads and saves worlds in vanilla's own format, so you
   can bring an existing world and take it back to vanilla any time. Worlds from older versions
-  (1.18 and later) are upgraded as vanilla does it.
+  (1.18 and later) are upgraded as vanilla does it, and new land joins their old land smoothly.
 - **Tuned to each player's device.** Every player gets the full render distance their own
   game asks for (a phone, a Switch, an Xbox Series X and a gaming PC each have their own
   maximum), without the world running any farther than usual. Flint also watches how each

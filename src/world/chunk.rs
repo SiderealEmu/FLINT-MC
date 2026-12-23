@@ -83,7 +83,7 @@ impl<T, const N: usize> std::ops::IndexMut<usize> for Stack<T, N> {
 }
 
 #[inline]
-fn bits_for(n: usize) -> u8 {
+pub fn bits_for(n: usize) -> u8 {
     if n <= 1 { 0 } else { (usize::BITS - (n - 1).leading_zeros()) as u8 }
 }
 

@@ -374,3 +374,22 @@ impl Piece for RuinedPortal {
         }
     }
 }
+
+/// The piece as it was saved.
+pub fn read(_id: &str, c: &Compound) -> Option<Box<dyn Piece>> {
+    let (name, pos) = TemplatePiece::read(c)?;
+    let size = super::template::get(name).size;
+    let p = c.compound("Properties")?;
+    let props = Props {
+        cold: p.flag("cold"),
+        mossiness: p.float("mossiness").unwrap_or(0.0) as f32,
+        air_pocket: p.flag("air_pocket"),
+        overgrown: p.flag("overgrown"),
+        vines: p.flag("vines"),
+        blackstone: p.flag("replace_with_blackstone"),
+    };
+    let placement = Placement::parse(c.str("VerticalPlacement")?);
+    let (mirror, rotation) = (Mirror::from_name(c.str("Mirror")?)?, Rotation::from_name(c.str("Rotation")?)?);
+    let s = settings(mirror, rotation, placement, P::new(size.x / 2, 0, size.z / 2), &props);
+    Some(Box::new(RuinedPortal { t: TemplatePiece::new("rupo", 0, name, name.to_string(), s, pos), placement, props }))
+}

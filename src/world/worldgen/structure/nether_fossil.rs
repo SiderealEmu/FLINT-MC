@@ -84,3 +84,10 @@ impl Piece for NetherFossil {
         }
     }
 }
+
+/// The piece as it was saved.
+pub fn read(_id: &str, c: &Compound) -> Option<Box<dyn Piece>> {
+    let (name, pos) = TemplatePiece::read(c)?;
+    let s = settings(Rotation::from_name(c.str("Rot")?)?);
+    Some(Box::new(NetherFossil { t: TemplatePiece::new("nefos", 0, name, name.to_string(), s, pos) }))
+}

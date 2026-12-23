@@ -61,9 +61,9 @@ struct State {
 }
 
 impl pipeline::Host for State {
-    fn existing(&self, pos: ChunkPos) -> Option<Chunk> {
+    fn existing(&self, pos: ChunkPos) -> Option<pipeline::Found> {
         let f = self.chunks.lock().get(&pos).cloned();
-        f.map(|f| Arc::unwrap_or_clone(f.chunk.glance()))
+        f.map(|f| pipeline::Found::Full(Arc::unwrap_or_clone(f.chunk.glance())))
     }
 
     fn deliver(&self, pos: ChunkPos, chunk: Chunk) {

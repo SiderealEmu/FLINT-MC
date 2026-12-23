@@ -177,6 +177,16 @@ pub fn generate(gc: &mut Gc) -> Option<Vec<Box<dyn Piece>>> {
     Some(vec![Box::new(Monument::new(r, gc.cx * 16 - 29, y, gc.cz * 16 - 29, d))])
 }
 
+/// `OceanMonumentStructure.regeneratePiecesAfterLoad`: the building's saved piece says where it
+/// stands and which way; its rooms are made again from the seed.
+pub fn read(seed: i64, cx: i32, cz: i32, c: &Compound) -> Option<Box<dyn Piece>> {
+    let b = PieceBase::read("omb", c)?;
+    let mut r = Random::legacy(0);
+    r.set_large_feature_seed(seed, cx, cz);
+    let d = Dir::random_horizontal(&mut r);
+    Some(Box::new(Monument::new(&mut r, b.bb.min_x, b.bb.min_y, b.bb.min_z, b.orientation().unwrap_or(d))))
+}
+
 impl Monument {
     /// `MonumentBuilding(random, west, north, direction)`, `y` being 39 in vanilla.
     fn new(r: &mut Random, west: i32, y: i32, north: i32, o: Dir) -> Monument {

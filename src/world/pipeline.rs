@@ -14,11 +14,11 @@
 //! order of distance to the nearest player (`Pipeline::tidy`).
 
 use super::ChunkPos;
-use super::chunk::{BIOME_MIN_BITS, BLOCK_MIN_BITS, Blocks, Chunk};
+use super::chunk::{BIOME_MIN_BITS, BLOCK_MIN_BITS, Blocks, Chunk, Packed};
 use super::light::{self, LightView};
 use super::stow::{self, Made, Small};
 use super::worldgen::biome::BiomeId;
-use super::worldgen::feature::level::facts;
+use super::worldgen::feature::level::{Hm, facts};
 use super::worldgen::layers::{Layers, Values};
 use super::worldgen::sampler::{FieldSampler, keep_buffers};
 use super::worldgen::structure::beard::Beardifier;
@@ -62,6 +62,8 @@ struct Slot {
     busy: bool,
     /// Standalone light computed (done once its blocks are final).
     lit: bool,
+    /// What was saved of it half made is all there is (`Pipeline::save_begun`).
+    saved: bool,
     /// Most urgent request that needs this chunk (lower is sooner).
     prio: u64,
 }
@@ -84,6 +86,7 @@ enum Held {
     Packed(Box<PackedProto>),
 }
 
+#[derive(Clone)]
 struct PackedProto {
     cx: i32,
     cz: i32,
@@ -154,10 +157,19 @@ struct Inner {
     far: bool,
 }
 
+/// What the world has of a chunk.
+pub enum Found {
+    /// The chunk: it is never generated over.
+    Full(Chunk),
+    /// What was saved of it before it was done: made up to its terrain, or (`true`) with its
+    /// own features too.
+    Begun(Box<Proto>, bool),
+}
+
 /// The world the pipeline works for.
 pub trait Host: Send + Sync {
-    /// A full chunk that already exists (loaded or saved), so it is never generated over.
-    fn existing(&self, pos: ChunkPos) -> Option<Chunk>;
+    /// What already exists of a chunk (loaded or saved).
+    fn existing(&self, pos: ChunkPos) -> Option<Found>;
     /// A requested chunk is finished: it becomes part of the world.
     fn deliver(&self, pos: ChunkPos, chunk: Chunk);
     /// Which requests still matter. None: every one of them, always.
@@ -279,7 +291,7 @@ impl Pipeline {
         self.host.get()?.upgrade()
     }
 
-    fn existing(&self, pos: ChunkPos) -> Option<Chunk> {
+    fn existing(&self, pos: ChunkPos) -> Option<Found> {
         self.host()?.existing(pos)
     }
 
@@ -380,7 +392,7 @@ impl Pipeline {
             }
             match g.slots.get_mut(&q) {
                 None => {
-                    g.slots.insert(q, Slot { stage: Stage::Pending, chunk: None, proto: None, busy: true, lit: false, prio });
+                    g.slots.insert(q, Slot { stage: Stage::Pending, chunk: None, proto: None, busy: true, lit: false, saved: false, prio });
                     out.push(q);
                 }
                 Some(s) if s.prio > prio => {
@@ -401,17 +413,24 @@ impl Pipeline {
 
     /// Finish planning once the missing chunks were looked up. Returns the chunk itself if
     /// it is already full, for delivery.
-    fn plan(&self, g: &mut Inner, pos: ChunkPos, prio: u64, found: Vec<(ChunkPos, Option<Chunk>)>) -> Option<Chunk> {
+    fn plan(&self, g: &mut Inner, pos: ChunkPos, prio: u64, found: Vec<(ChunkPos, Option<Found>)>) -> Option<Chunk> {
         let mut existing = Vec::new();
         for (q, c) in found {
             let s = g.slots.get_mut(&q).unwrap();
             s.busy = false;
             match c {
-                Some(c) => {
+                Some(Found::Full(c)) => {
                     existing.push(q);
                     s.stage = Stage::Full;
                     s.lit = true;
                     s.chunk = Some(Arc::new(Mutex::new(Made::new(c))));
+                    g.open.insert(q);
+                }
+                Some(Found::Begun(p, featured)) => {
+                    existing.push(q);
+                    s.stage = if featured { Stage::Featured } else { Stage::Terrain };
+                    s.proto = Some(Held::Open(p));
+                    s.saved = true;
                     g.open.insert(q);
                 }
                 None => {
@@ -537,7 +556,7 @@ impl Pipeline {
     fn world_chunk(&self, q: ChunkPos, proto: &Proto) -> Chunk {
         let mut c = to_chunk(proto, self.dim);
         // (A surface chunk is never saved: it needs no record of them.)
-        if let (Some(st), false) = (&self.structures, self.far) {
+        if let (Some(st), false, true) = (&self.structures, self.far, c.extra.get("structures").is_none()) {
             c.extra.insert("structures", Tag::Compound(st.chunk_tag(&self.generator, q.x, q.z)));
         }
         c
@@ -586,8 +605,8 @@ impl Pipeline {
                     // Generated before and dropped here: the world has it (memory or disk).
                     if self.inner.lock().full_gone.contains(&pos) {
                         match self.existing(pos) {
-                            Some(c) => self.deliver(pos, c),
-                            None => {
+                            Some(Found::Full(c)) => self.deliver(pos, c),
+                            _ => {
                                 let mut g = self.inner.lock();
                                 g.full_gone.remove(&pos);
                                 g.plan_q.push_back((pos, prio));
@@ -600,7 +619,7 @@ impl Pipeline {
                         let mut g = self.inner.lock();
                         self.missing(&mut g, pos, prio)
                     };
-                    let found: Vec<(ChunkPos, Option<Chunk>)> = missing.into_iter().map(|q| (q, self.existing(q))).collect();
+                    let found: Vec<(ChunkPos, Option<Found>)> = missing.into_iter().map(|q| (q, self.existing(q))).collect();
                     let full = {
                         let mut g = self.inner.lock();
                         self.plan(&mut g, pos, prio, found)
@@ -673,6 +692,7 @@ impl Pipeline {
                                 let s = g.slots.get_mut(&q).unwrap();
                                 s.proto = Some(Held::Open(proto));
                                 s.busy = false;
+                                s.saved = false;
                                 g.open.insert(q);
                             }
                         }
@@ -688,6 +708,7 @@ impl Pipeline {
                         let s = g.slots.get_mut(&q).unwrap();
                         s.chunk = Some(Arc::new(Mutex::new(Made::new(chunk))));
                         s.busy = false;
+                        s.saved = false;
                         g.open.insert(q);
                     }
                     let wanted: Vec<ChunkPos> = around(p, 2).filter(|q| g.wanted.contains_key(q)).collect();
@@ -954,6 +975,56 @@ impl Pipeline {
         self.work.notify_all();
     }
 
+    /// Hands to `save` what there is of every chunk that is half made and would not come out the
+    /// same if it were begun anew: parts of its neighbours' features are in it, and those are
+    /// done. (Only what changed since it was last asked for.) A chunk is not touched while it is
+    /// being saved. With it come its `TERRAIN_HEIGHTS`, if they can still be asked for.
+    pub fn save_begun(&self, save: impl Fn(ChunkPos, Chunk, Option<[[i32; 256]; 2]>)) -> usize {
+        let has_features = |s: &Slot| matches!(s.stage, Stage::Decorating | Stage::Featured);
+        let mut list: Vec<ChunkPos> = {
+            let g = self.inner.lock();
+            let touched = |p: ChunkPos| around(p, 1).any(|q| g.slots.get(&q).is_some_and(has_features));
+            g.slots.iter().filter(|(p, s)| !s.saved && s.stage != Stage::Pending && s.stage != Stage::Full && touched(**p)).map(|(p, _)| *p).collect()
+        };
+        list.sort_unstable_by_key(|p| (p.x, p.z));
+        let mut n = 0;
+        for p in list {
+            let mut g = self.inner.lock();
+            let taken = loop {
+                match g.slots.get_mut(&p) {
+                    None => break None,
+                    Some(s) if s.stage == Stage::Full => break None,
+                    // (A step takes some milliseconds, and tells when it is through.)
+                    Some(s) if s.busy => drop(self.work.wait_for(&mut g, Duration::from_millis(50))),
+                    Some(s) => {
+                        s.busy = true;
+                        break Some((s.proto.take(), s.chunk.clone(), s.stage));
+                    }
+                }
+            };
+            drop(g);
+            let Some((proto, chunk, stage)) = taken else { continue };
+            let of = |proto: &Proto| (self.world_chunk(p, proto), Some(TERRAIN_HEIGHTS.map(|(h, _)| proto.extra.heights[h as usize])));
+            let (mut c, heights) = match (&chunk, &proto) {
+                (Some(c), _) => (c.lock().copy(), None),
+                (None, Some(Held::Open(proto))) => of(proto),
+                (None, Some(Held::Packed(k))) => of(&Held::Packed(k.clone()).open()),
+                (None, None) => unreachable!("a begun chunk has blocks"),
+            };
+            c.extra.insert("status", Tag::String(if stage == Stage::Featured { "minecraft:features" } else { "minecraft:terrain" }.into()));
+            save(p, c, heights);
+            let mut g = self.inner.lock();
+            let s = g.slots.get_mut(&p).unwrap();
+            s.proto = proto;
+            s.busy = false;
+            s.saved = true;
+            drop(g);
+            self.work.notify_all();
+            n += 1;
+        }
+        n
+    }
+
     /// (chunks in the pipeline, chunks asked for) for diagnostics.
     pub fn stats(&self) -> (usize, usize) {
         let g = self.inner.lock();
@@ -1057,7 +1128,14 @@ pub fn to_chunk(p: &Proto, dim: super::dim::Dim) -> Chunk {
             continue;
         }
         let mut be = match data {
-            Some(d) => d.clone(),
+            Some(d) => {
+                // A structure's template may say more than the block keeps.
+                let mut be = d.clone();
+                if let Some(ty) = crate::data::block_entities::of_block(r.block_of(state).name) {
+                    crate::game::container::settle_items(ty, &mut be);
+                }
+                be
+            }
             None => match crate::data::block_entities::of_block(r.block_of(state).name) {
                 Some(ty) => {
                     let mut be = Compound::new();
@@ -1110,7 +1188,59 @@ pub fn to_chunk(p: &Proto, dim: super::dim::Dim) -> Chunk {
     // proto chunk keeps them until the chunk is live. Always present (maybe empty) so the
     // mob code knows the chunk is new and runs vanilla's chunk generation spawns once.
     c.extra.insert("entities", Tag::List(10, p.extra.entities.iter().cloned().map(Tag::Compound).collect()));
+    for (k, v) in &p.extra.kept.0 {
+        match (v, c.extra.get_mut(k)) {
+            (Tag::List(_, had), Some(Tag::List(_, new))) => {
+                // The ticks it had come first, and those for the same block and place count.
+                let same = |a: &Tag, b: &Tag| a.as_compound().zip(b.as_compound()).is_some_and(|(a, b)| ["i", "x", "y", "z"].iter().all(|k| a.get(k) == b.get(k)));
+                new.retain(|t| !had.iter().any(|h| same(h, t)));
+                new.splice(0..0, had.iter().cloned());
+            }
+            _ => drop(c.extra.insert(k, v.clone())),
+        }
+    }
     c
+}
+
+/// The heightmaps of the terrain before all features, as they are saved.
+pub const TERRAIN_HEIGHTS: [(Hm, &str); 2] = [(Hm::WorldSurfaceWg, "WORLD_SURFACE_WG"), (Hm::OceanFloorWg, "OCEAN_FLOOR_WG")];
+
+/// A chunk that was saved half made, to go on with (`Found::Begun`). `heights`: its saved
+/// heightmaps, of which two are of the terrain as it was before all features.
+pub fn begun(mut c: Chunk, heights: Option<&Compound>, cx: i32, cz: i32) -> Proto {
+    let mut p = from_chunk(&c, cx, cz);
+    let shift = (c.dim.first_section() as u32 * 16) << 8;
+    for (k, be) in std::mem::take(&mut c.block_entities) {
+        // (One that says nothing but where it is, is made with its block.)
+        if k >= shift && be.0.len() > 4 {
+            p.extra.block_entities.insert(k - shift, Some(be));
+        }
+    }
+    if let Some(Tag::List(_, sections)) = c.extra.remove("PostProcessing") {
+        for (s, list) in sections.iter().enumerate().take(c.dim.sections()) {
+            let Tag::List(_, list) = list else { continue };
+            for t in list {
+                let Tag::Short(at) = t else { continue };
+                let at = *at as u32;
+                p.post.push(s as u32 * 4096 + ((at >> 4 & 15) << 8 | (at >> 8 & 15) << 4 | at & 15));
+            }
+        }
+    }
+    if let Some(Tag::List(_, entities)) = c.extra.remove("entities") {
+        p.extra.entities = entities.into_iter().filter_map(|t| if let Tag::Compound(e) = t { Some(e) } else { None }).collect();
+    }
+    for k in ["structures", "blending_data", "block_ticks", "fluid_ticks", "InhabitedTime"] {
+        if let Some(t) = c.extra.remove(k) {
+            p.extra.kept.insert(k, t);
+        }
+    }
+    for (hm, name) in TERRAIN_HEIGHTS {
+        let longs = heights.and_then(|h| h.long_array(name)).and_then(|d| Packed::from_longs(c.dim.heightmap_bits(), d, 256));
+        if let Some(l) = longs {
+            p.extra.heights[hm as usize] = std::array::from_fn(|i| l.get(i) as i32 + p.min_y);
+        }
+    }
+    p
 }
 
 /// A world chunk as a proto chunk, for a neighbour's features step to read. Its blocks are
@@ -1139,6 +1269,9 @@ pub fn from_chunk(c: &Chunk, cx: i32, cz: i32) -> Proto {
         if k >= shift {
             p.extra.block_entities.insert(k - shift, None);
         }
+    }
+    if let Some(b) = c.extra.get("blending_data") {
+        p.extra.kept.insert("blending_data", b.clone());
     }
     p
 }
@@ -1175,7 +1308,7 @@ pub(super) mod tests {
     #[test]
     fn features_wait_for_terrain_made_again() {
         let mut g = Inner::default();
-        let slot = |stage| Slot { stage, chunk: None, proto: None, busy: false, lit: false, prio: 1 };
+        let slot = |stage| Slot { stage, chunk: None, proto: None, busy: false, lit: false, saved: false, prio: 1 };
         let (p, corner) = (ChunkPos { x: 5, z: 5 }, ChunkPos { x: 6, z: 6 });
         for far in [false, true] {
             g.far = far;
@@ -1193,8 +1326,8 @@ pub(super) mod tests {
 
     struct Sink(Mutex<HashMap<ChunkPos, Chunk>>);
     impl Host for Sink {
-        fn existing(&self, pos: ChunkPos) -> Option<Chunk> {
-            self.0.lock().get(&pos).cloned()
+        fn existing(&self, pos: ChunkPos) -> Option<Found> {
+            self.0.lock().get(&pos).cloned().map(Found::Full)
         }
         fn deliver(&self, pos: ChunkPos, chunk: Chunk) {
             self.0.lock().insert(pos, chunk);

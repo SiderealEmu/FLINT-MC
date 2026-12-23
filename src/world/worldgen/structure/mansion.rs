@@ -837,3 +837,9 @@ impl Piece for MansionPiece {
         });
     }
 }
+
+/// The piece as it was saved.
+pub fn read(_id: &str, c: &Compound) -> Option<Box<dyn Piece>> {
+    let (name, pos) = TemplatePiece::read(c)?;
+    Some(Box::new(MansionPiece::new(name, pos, Rotation::from_name(c.str("Rot")?)?, Mirror::from_name(c.str("Mi")?)?)))
+}

@@ -3,6 +3,7 @@
 
 use super::aquifer::{AIR, Aquifer, FluidPicker, SOLID, WAY_BELOW_MIN_Y};
 use super::biome::{self, BiomeId, NoiseBiomes, Source};
+use super::blend::{Blender, Past};
 use super::carver::{Carver, Mask};
 use super::df::Loader;
 use super::layers::Layers;
@@ -68,6 +69,8 @@ pub struct Generator {
     pub rules: Rules,
     pub(super) picker: FluidPicker,
     noise_biomes: Mutex<HashMap<(i32, i32), Arc<NoiseBiomes>>>,
+    /// The land of older versions that new chunks blend into (`set_past`).
+    past: std::sync::OnceLock<std::sync::Weak<dyn Past>>,
     carver_biomes: CarverBiomes,
     /// `ground_heights` looked up before: the structures of a set ask about the same columns.
     heights: Mutex<HashMap<(i32, i32), (i32, i32)>>,
@@ -214,7 +217,7 @@ impl Generator {
             }
             spawn_target.push(list);
         }
-        Ok(Generator { seed, min_y, height, settings, rs, source, rules, picker, noise_biomes: Mutex::new(HashMap::new()), carver_biomes: Default::default(), heights: Default::default(), decorator: Default::default(), added: Vec::new(), structures: Default::default(), spawn_target, flat: None, flat_blocks: None, flat_sets: None, flat_features: None, debug: None })
+        Ok(Generator { seed, min_y, height, settings, rs, source, rules, picker, noise_biomes: Mutex::new(HashMap::new()), past: Default::default(), carver_biomes: Default::default(), heights: Default::default(), decorator: Default::default(), added: Vec::new(), structures: Default::default(), spawn_target, flat: None, flat_blocks: None, flat_sets: None, flat_features: None, debug: None })
     }
 
     /// The debug world's generator (vanilla `DebugLevelSource`).
@@ -333,12 +336,28 @@ impl Generator {
         if let Some(n) = self.noise_biomes.lock().unwrap().get(&(cx, cz)) {
             return n.clone();
         }
-        let n = Arc::new(self.source.chunk_noise_biomes(&self.rs, cx, cz, self.min_y, self.height));
+        let past = self.past();
+        let n = past.as_ref().and_then(|p| p.noise_biomes(cx, cz)).unwrap_or_else(|| {
+            let mut n = self.source.chunk_noise_biomes(&self.rs, cx, cz, self.min_y, self.height);
+            if let Some(b) = past.as_ref().and_then(|p| Blender::of(&**p, cx, cz)) {
+                b.blend_biomes(cx, cz, &mut n);
+            }
+            Arc::new(n)
+        });
         let mut m = self.noise_biomes.lock().unwrap();
         if m.len() > 4096 {
             m.clear();
         }
         m.entry((cx, cz)).or_insert(n).clone()
+    }
+
+    /// Set once, for the generator of a world that may hold chunks of older versions.
+    pub fn set_past(&self, past: std::sync::Weak<dyn Past>) {
+        let _ = self.past.set(past);
+    }
+
+    pub fn past(&self) -> Option<Arc<dyn Past>> {
+        self.past.get()?.upgrade()
     }
 
     /// Noise biomes of a chunk holding at least the quart layers `q0..q1` (surface chunks,
@@ -452,7 +471,8 @@ impl Generator {
         }
         p.biomes = self.block_biomes(cx, cz);
         if self.settings.height > 0 {
-            self.build_terrain(&mut p, beardifier);
+            let blender = self.past().and_then(|past| Blender::of(&*past, cx, cz));
+            self.build_terrain(&mut p, beardifier, blender.as_ref());
         }
         p.prime();
         let nb = self.noise_biomes(cx, cz);
@@ -506,6 +526,7 @@ impl Generator {
             log: None,
         };
         self.decorator().decorate_steps(&mut region, structures.map(|r| (self, r)), steps, &self.added);
+        super::blend::border_ticks(&mut region.chunks);
     }
 
     /// `NoiseBasedChunkGenerator.getBaseColumn` at a block column: the noise blocks (`AIR`,
@@ -601,13 +622,14 @@ impl Generator {
         (water.unwrap_or(s.min_y), s.min_y)
     }
 
-    fn build_terrain(&self, p: &mut Proto, beardifier: Option<&dyn sampler::FieldSampler>) {
+    fn build_terrain(&self, p: &mut Proto, beardifier: Option<&dyn sampler::FieldSampler>, blender: Option<&Blender>) {
         let s = &self.settings;
         let rs = &self.rs;
         let (cx, cz) = (p.cx, p.cz);
         let vol = Volume::blocks(16, s.height, 16, cx << 4, s.min_y, cz << 4);
         let mut ctx = Ctx::cached();
         ctx.beardifier = beardifier;
+        ctx.blender = blender;
         // NoiseChunk: aquifer first, then the density volume and each column's top.
         let mut aquifer = Aquifer::new(rs, &mut ctx, &vol, self.picker);
         // Everything above the ground and the water is air, whatever the noise there.
@@ -636,7 +658,16 @@ impl Generator {
         }
         let max_y_of = |x: i32, z: i32| max_ys[(x + z * 16) as usize];
         // Carvers.
-        let mask = self.carving_mask(&mut ctx, cx, cz);
+        let mask = match blender {
+            None => self.carving_mask(&mut ctx, cx, cz),
+            // (Its caves are the usual ones, as far as old land lets them through.)
+            Some(b) => self.carving_mask(&mut Ctx::cached(), cx, cz).and_then(|mut m| {
+                if let Some(open) = b.caves() {
+                    m.retain(open);
+                }
+                (!m.is_empty()).then_some(m)
+            }),
+        };
         // ChunkTerrainBuilder: compiling the rules prefills the ore vein densities.
         let top = *max_ys.iter().max().unwrap();
         let with_blocks = Volume::blocks(16, (vol.block_y(top) - vol.min_y + 1).max(1), 16, vol.min_x, vol.min_y, vol.min_z);

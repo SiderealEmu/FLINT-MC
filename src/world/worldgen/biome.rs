@@ -560,6 +560,24 @@ impl NoiseBiomes {
         self.biomes[Self::idx(qx & 3, y, qz & 3)]
     }
 
+    /// As a chunk saves them: by section, a palette and the cells (`noise_biomes`).
+    pub fn to_sections(&self) -> HashMap<i32, crate::nbt::Compound> {
+        use crate::nbt::{Compound, Tag};
+        let r = registry();
+        let one = |(i, cells): (usize, &[BiomeId; 64])| {
+            let mut pal: Vec<BiomeId> = Vec::new();
+            let idx: Vec<u16> = cells.iter().map(|b| pal.iter().position(|p| p == b).unwrap_or_else(|| (pal.push(*b), pal.len() - 1).1) as u16).collect();
+            let mut c = Compound::new();
+            c.insert("palette", Tag::List(8, pal.iter().map(|&b| Tag::String(crate::data::start_files::full(r.biomes[b as usize].0))).collect()));
+            if pal.len() > 1 {
+                let bits = crate::world::chunk::bits_for(pal.len());
+                c.insert("data", Tag::LongArray(crate::world::chunk::Packed::pack(bits, &idx).longs().iter().map(|&l| l as i64).collect()));
+            }
+            ((self.min_qy >> 2) + i as i32, c)
+        };
+        self.biomes.as_chunks::<64>().0.iter().enumerate().map(one).collect()
+    }
+
     /// The quart layers held: from..to.
     pub fn layers(&self) -> (i32, i32) {
         (self.min_qy, self.min_qy + self.qh)
