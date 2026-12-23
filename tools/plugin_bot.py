@@ -39,6 +39,7 @@
 # craft, trade, ride, tame, starve...) and checks that the plugin hears of it and can stop it.
 # With the bridge plugin (plugin-sdk/examples/bridge) too, it is the service at the other end of
 # the plugin's web socket.
+# With the hunt plugin (plugin-sdk/examples/hunt) too, it looks for gold that only it is shown.
 # With the arena plugin (plugin-sdk/examples/arena) too, it goes into worlds made and thrown
 # away on the spot, and back.
 # With the bakery plugin (plugin-sdk/examples/bakery) too, it looks after the plugins as an
@@ -51,7 +52,7 @@
 # ops.json naming PlugOp at level 4:
 #   python3 tools/plugin_bot.py ops > <server folder>/ops.json
 #   python3 tools/plugin_bot.py host port outdir <server folder> [part ...]
-# The parts are warden, gems, permissions, items, menus, bank, bridge, staff, names, news, worlds and care;
+# The parts are warden, gems, permissions, items, menus, bank, bridge, staff, names, news, hunt, worlds and care;
 # all of them when none is named (beetle and cart are pieces of gems). Each needs only what it names, so with a server each they can run at the same time.
 import sys, os, io, re, json, math, struct, time, uuid, hashlib, zipfile, urllib.request, urllib.error
 sys.path.insert(0, os.path.dirname(__file__))
@@ -1935,6 +1936,7 @@ def gem_beetle(op, host, port):
     op.run('kill @e[type=item]', 0.2); op.run('clear', 0.2); op.run('effect clear PlugOp', 0.2)
 
 SET_PASSENGERS, MOVE_POS, POSITION_SYNC, BLOCK_DISPLAY = 110, 55, 36, 15
+TEXT_DISPLAY = 137
 
 def notes(op):
     """Data a plugin keeps on a block or a mob (API 0.33): /gems note leaves words on what PlugOp
@@ -4460,6 +4462,9 @@ def care(op, user, out, folder):
     expect(any('2 bread for 6 coins' in c for c in r) and any('Removed 2 item' in c for c in op.run('clear PlugOp minecraft:bread')), f'the bakery sells for the coins of the bank ({r})')
     r = list(op.run('bread 64', 0.8))
     expect(any('You do not have 192 coins' in c for c in r), f'and not without them ({r})')
+    r = [list(op.run('ask ' + q)) for q in ('economy show 7', 'bank sing', 'nobody show 7', f'economy take {uuid.UUID(offline_uuid("PlugOp"))} 9999 a_boat')]
+    expect(['economy: 7 coins' in r[0], 'bank has no answer to that' in r[1], 'nobody has no answer to that' in r[2], any('You do not have 9999 coins for a_boat' in c for c in r[3])] == [True] * 4,
+           f'one plugin asks another ({r})')
     r = list(op.run('showcase:hello'))
     expect(any('Hello, PlugOp!' in c for c in r), f'a command goes by its plugin\'s name too ({r})')
 
@@ -4573,6 +4578,35 @@ def news(op):
     op.chat.clear(); op.send(54, struct.pack('>h', 5)); slot = heard()
     op.send(54, struct.pack('>h', 0)); slot += heard()
     expect(slot == ['PlugOp turns from slot 0 to 5', 'PlugOp turns from slot 5 to 0'], f'the slot in the hand ({slot})')
+    # A click at nothing, one at the ground (which the client tells as a dig) and one at a cow.
+    op.run('item replace entity @s weapon.mainhand with minecraft:stick', 0.3)
+    op.run('tp PlugOp %d.5 %d %d.5 0 -20' % (x, y, z), 0.4); op.chat.clear()
+    op.send(46, b''); air = heard()
+    op.run('tp PlugOp %d.5 %d %d.5 0 70' % (x, y, z), 0.4); op.chat.clear()
+    op.send(46, b''); ground = heard()
+    op.run('tp PlugOp %d.5 %d %d.5 0 20' % (x, y, z), 0.4)
+    cow = summon('cow', (x, y, z + 2), '{NoAI:1b,Tags:["news"]}'); op.chat.clear()
+    op.send(1, vi(cow or 0)); op.send(46, b''); hit = heard()
+    op.run('kill @e[tag=news]', 0.3); op.run('tp PlugOp %d.5 %d %d.5 0 0' % (x, y, z), 0.4); op.run('clear')
+    expect(cow and air == ['PlugOp swings a stick at nothing'] and ground == [] and hit == [], f'a swing at nothing is told of, one that hits is not ({air}, {ground}, {hit})')
+
+    # What a furnace, a campfire, a brewing stand and a crafter make.
+    at = '%d %d %d' % (x + 2, y, z)
+    works = [
+        ('furnace[lit=true]', '{Items:[{Slot:0b,id:"minecraft:raw_iron",count:1},{Slot:1b,id:"minecraft:coal",count:1}],cooking_time_spent:195,cooking_total_time:200,lit_time_remaining:100,lit_total_time:1600}',
+         f'the furnace at {at} makes 1 iron ingot of 1 raw iron'),
+        ('campfire[lit=true]', '{Items:[{Slot:0b,id:"minecraft:beef",count:1}],CookingTimes:[I;595,0,0,0],CookingTotalTimes:[I;600,0,0,0]}', f'the campfire at {at} makes 1 cooked beef of 1 beef'),
+        ('brewing_stand', '{Items:[{Slot:0b,id:"minecraft:potion",count:1,components:{"minecraft:potion_contents":{potion:"minecraft:water"}}},{Slot:3b,id:"minecraft:nether_wart",count:2}],BrewTime:5s,Fuel:3b}',
+         f'the brewing stand at {at} makes 1 potion of 1 nether wart and 1 potion'),
+        ('crafter', '{Items:[{Slot:0b,id:"minecraft:oak_log",count:1}]}', f'the crafter at {at} makes 4 oak planks of 1 oak log')]
+    makes = []
+    for block, data, line in works:
+        op.run(f'setblock {at} minecraft:{block}{data}', 0.2)
+        if block == 'crafter': op.run('setblock %d %d %d redstone_block' % (x + 2, y, z + 1), 0.2)
+        makes.append((heard(1.2), line))
+        op.run('fill %s %d %d %d air' % (at, x + 2, y, z + 1), 0.2)
+    op.run('kill @e[type=item]', 0.2)
+    expect(all([l for l in lines if ' makes ' in l] == [line] for lines, line in makes), f'what machines make ({makes})')
     op.run('experience set PlugOp 0 levels', 0.3)
     levels = do('experience add PlugOp 30 levels')
     expect(levels == ['PlugOp goes from level 0 to 30'], f'levels ({levels})')
@@ -4838,6 +4872,72 @@ def worlds(op, user, out):
     op.run('effect clear PlugOp')   # (/wild lets one fall slowly)
     return op, user
 
+def hunt(op, user, out):
+    """The hunt plugin's gold, which only the player who looks for it is shown, and their words."""
+    fy, x, z = -60, 300, 300
+    gold = [(x, fy, z + 4), (x + 4, fy, z + 1), (x + 3, fy, z - 4), (x - 3, fy, z - 4), (x - 4, fy, z + 1)]
+    there = 'tp @s %d.5 %d %d.5 0 0' % (x, fy, z)
+    def said(bot): return {p: updates(bot, p) for p in gold if updates(bot, p)}
+    def clear(): op.events.clear(); user.events.clear(); op.pk.clear(); user.pk.clear()
+    def words(bot):
+        """(the text displays that came, the words they were given)."""
+        came = [rvi(d, 0)[0] for d in bot.got(1) if rvi(d, rvi(d, 0)[1] + 16)[0] == TEXT_DISPLAY]
+        read = [m.decode() for d in bot.got(SET_ENTITY_DATA) for m in re.findall(rb'\d blocks? of gold to find', d)]
+        return came, read
+    op.run(there, 1.0); user.run('spawn', 0.2)
+    op.run('tp PlugUser %d.5 %d %d.5' % (x, fy, z + 1), 1.0); user.pump(1.0)
+    op.run('clear'); op.run('give PlugOp minecraft:stone 4')
+    clear()
+    op.run(f'setblock {x} {fy} {z + 8} minecraft:gold_block'); looks = updates(op, (x, fy, z + 8))[-1]; op.run(f'setblock {x} {fy} {z + 8} minecraft:air'); user.pump(0.3)
+    clear()
+    r = list(op.run('hunt', 0.8)); user.pump(0.3)
+    mine, theirs, (came, read), others = said(op), said(user), words(op), words(user)
+    expect(mine == {p: [looks] for p in gold} and not theirs and passed(op, f'if block {x} {fy} {z + 4} minecraft:air'), f'/hunt shows a player blocks that nobody else sees ({r}, {mine}, {theirs})')
+    expect(len(came) == 1 and read == ['5 blocks of gold to find'] and others == ([], []), f'and words that only they can read ({came}, {read}, {others})')
+
+    # Whatever becomes of the real block: this player sees gold, the other one what is there.
+    clear()
+    op.run(f'setblock {x + 4} {fy} {z + 1} minecraft:oak_planks'); user.pump(0.3)
+    planks = said(user).get(gold[1])
+    expect(said(op) == {gold[1]: [looks]} and planks and planks[0] != looks, f'a real block set there is shown to the others only ({said(op)}, {said(user)})')
+    # They go away, to where the client forgets it all, and to another dimension.
+    op.run('tp PlugOp 2300 100 2300', 1.5); clear()
+    op.run(there, 2.0)
+    far, (came, read) = said(op), words(op)
+    op.run('execute in minecraft:the_nether run tp PlugOp 0 200 0', 1.5); clear()
+    op.run('execute in minecraft:overworld run ' + there.replace('@s', 'PlugOp'), 2.0)
+    back = said(op)
+    expect(all(m.get(p, [None])[-1] == looks for m in (far, back) for p in gold) and len(came) == 1 and read[-1:] == ['5 blocks of gold to find'],
+           f'it is all still there for who comes back ({far}, {back}, {came}, {read})')
+
+    # Found with either button, and nothing in the world changes.
+    clear()
+    op.dig(*gold[0]); op.pump(0.5)
+    hit, (_, read) = said(op), words(op)
+    expect(hit.get(gold[0], [looks])[-1] != looks and read[-1:] == ['4 blocks of gold to find'] and passed(op, f'if block {x} {fy - 1} {z + 4} minecraft:grass_block'),
+           f'a hit finds one, and the ground under it is whole ({hit}, {read})')
+    clear()
+    op.dig(*gold[1]); op.pump(0.5)
+    expect(said(op).get(gold[1]) and said(op)[gold[1]][-1] == planks[0] and passed(op, f'if block {x + 4} {fy} {z + 1} minecraft:oak_planks'),
+           f'under another there is the real block, whole ({said(op)}, {planks})')
+    clear()
+    op.use_on(*gold[2], 1); op.pump(0.5)
+    expect(said(op).get(gold[2], [looks])[-1] != looks and passed(op, f'if block {x + 3} {fy + 1} {z - 4} minecraft:air') and holds(op, 'minecraft:stone') == 4,
+           f'the other button finds one too, and no block is put against it ({said(op)})')
+    clear()
+    op.dig(*gold[3]); op.pump(0.3); one = words(op)[1]; op.chat.clear()
+    op.dig(*gold[4]); op.pump(0.6)
+    done, gone = list(op.chat), [d for d in op.got(REMOVE_ENTITIES)]
+    expect(one[-1:] == ['1 block of gold to find'] and any('You have found all the gold!' in c for c in done) and gone and holds(op, 'minecraft:gold_ingot') == 1,
+           f'who has found all is told so and gets gold, and the words go ({one}, {done}, {len(gone)})')
+    r = list(op.run('hunt stop'))
+    op.run('hunt'); clear()
+    r += op.run('hunt stop', 0.6)
+    ended = said(op)
+    expect(r == ['You are not looking for anything', 'The hunt is over'] and sorted(ended) == sorted(gold) and all(v[-1] != looks for v in ended.values()) and op.got(REMOVE_ENTITIES),
+           f'/hunt stop shows the real blocks again ({r}, {ended})')
+    op.run(f'setblock {x + 4} {fy} {z + 1} minecraft:air'); op.run('clear'); user.pump(0.2)
+
 def main():
     if sys.argv[1] == 'ops':
         print(json.dumps([{'uuid': offline_uuid('PlugOp'), 'name': 'PlugOp', 'level': 4, 'bypassesPlayerLimit': False}], indent=2))
@@ -4945,7 +5045,8 @@ def main():
     has_herald = any('herald' in x for x in r)
     has_arena = any('arena' in x for x in r)
     has_bridge = any('bridge' in x for x in r)
-    count = 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge
+    has_hunt = any('hunt' in x for x in r)
+    count = 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt
 
     op.run(f'tp PlugOp 20 {y + 5} 20', 0.4)
     r = op.run('spawn', 0.8)
@@ -4953,7 +5054,7 @@ def main():
 
     # Every part, or those named after the server's folder: with a server each, two halves
     # run at the same time (`gems`, and `warden permissions items menus bank staff`).
-    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'worlds', 'care']
+    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'worlds', 'care']
     if has_warden and 'warden' in parts:
         warden(op, user, out, folder)
         warden_events(op, folder)
@@ -5007,6 +5108,8 @@ def main():
         names(op, user, out, host, port)
     if has_herald and 'news' in parts:
         news(op)
+    if has_hunt and 'hunt' in parts:
+        hunt(op, user, out)
     if has_arena and 'worlds' in parts:
         op, user = worlds(op, user, out)
 
@@ -5014,10 +5117,11 @@ def main():
 
     # Fall damage is cancelled (after spawn protection runs out): fall ten blocks.
     # Slimes spawn in flat worlds and would hurt a survival player too.
-    op.run('kill @e[type=slime]')
+    # So do zombies, once the server has been up for long enough that it is night.
+    op.run('time set noon'); op.run('kill @e[type=!player,distance=..80]')
     op.run('gamemode survival')
     op.pump(3.2)
-    op.run('kill @e[type=slime]')   # and any that came in the meantime
+    op.run('kill @e[type=!player,distance=..80]')   # and any that came in the meantime
     x, y0, z = op.pos
     op.run(f'tp PlugOp {x} {y0 + 10} {z}', 0.5)
     op.chat.clear()

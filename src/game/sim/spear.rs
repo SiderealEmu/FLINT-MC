@@ -521,7 +521,7 @@ impl Sim {
     pub(super) fn spear_lower(&mut self, id: i32, hand: u8) {
         let Some(p) = self.players.get_mut(&id) else { return };
         let stack = if hand == 0 { p.inv.held() } else { &p.inv.slots[inventory::OFFHAND] };
-        let (item, name, java) = (stack.id, stack.info().name, sound_of(stack, "kinetic_weapon", "sound"));
+        let (name, java) = (stack.info().name, sound_of(stack, "kinetic_weapon", "sound"));
         if p.using.is_none() || p.snap.edition == Edition::Bedrock {
             p.spear.touched.clear();
         }
@@ -532,7 +532,6 @@ impl Sim {
             self.broadcast_near_except(Some(id), pos, 16.0, Event::Sound { java, bedrock: "", pos, volume: 1.0, pitch: 1.0 });
         }
         self.broadcast_near_except(Some(id), pos, 16.0, Event::PlayerSound { id, pos: [pos[0], pos[1] + 0.9, pos[2]], name: bedrock[0], extra: -1 });
-        self.award_item_stat(id, crate::game::stats::USED, item, 1);
     }
 
     /// Each tick with a lowered spear (`KineticWeapon.damageEntities`).

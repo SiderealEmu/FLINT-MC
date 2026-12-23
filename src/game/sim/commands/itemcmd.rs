@@ -591,6 +591,7 @@ impl Sim {
                 return false;
             }
             p.inv.set(i, stack);
+            self.tell_inventory(id);
             return true;
         }
         self.unpack_vehicle_loot(id, None);

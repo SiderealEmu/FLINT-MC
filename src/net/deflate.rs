@@ -145,9 +145,10 @@ pub fn keep_buffer(mut b: Vec<u8>) {
 }
 
 /// Levels kept per thread. Players are tuned to a handful of levels (the configured one, a
-/// faster one for local players, a stronger one for struggling connections); keeping each
-/// avoids rebuilding a compressor whenever two players on one thread differ.
-const KEPT_LEVELS: usize = 3;
+/// faster one for local players, a stronger one for struggling connections), and chunks have
+/// their own (`encode::chunk_level`); keeping each avoids rebuilding a compressor whenever two
+/// uses on one thread differ.
+const KEPT_LEVELS: usize = 4;
 
 /// Run `f` with this thread's compressor for `level`.
 pub fn with_deflater<R>(level: u32, f: impl FnOnce(&mut Deflater) -> R) -> R {

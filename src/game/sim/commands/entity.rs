@@ -394,6 +394,7 @@ impl Sim {
                 stack.count = size as u8;
                 let Some(p) = self.players.get_mut(&id) else { break };
                 let left = p.inv.add(stack);
+                self.tell_inventory(id);
                 if left.is_empty() {
                     self.show_gift(id, proto.clone());
                     self.gift_sound(id);
@@ -505,6 +506,7 @@ impl Sim {
                 }
             }
             tr.track(id, removed);
+            self.tell_inventory(id);
         }
         if tr.total() == 0 {
             return Err(if targets.len() == 1 { CmdError::tr("clear.failed.single", vec![self.display_name(targets[0])]) } else { CmdError::tr("clear.failed.multiple", vec![t(targets.len())]) });

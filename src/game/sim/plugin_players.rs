@@ -336,6 +336,7 @@ impl Sim {
                 self.plug_set_flight(id, pl::Flight { allowed: false, flying: p.is_flying(), speed: 1.0 });
             }
             self.plug_hold_still(id, false);
+            self.plug_show_real(id);
             let Some(p) = self.players.get(&id) else { continue };
             let (time, weather) = (p.own_time.is_some(), p.own_weather.is_some());
             let screen = p.menu.kind != MenuKind::Inventory && p.menu.block.is_none() && !matches!(p.menu.sources.first(), Some(Store::Entity(_))) && p.menu.kind != MenuKind::Merchant;

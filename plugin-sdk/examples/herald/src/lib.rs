@@ -22,7 +22,13 @@ struct Herald {
 
 /// `minecraft:oak_boat` is an oak boat, and `gems:ruby_knight` a ruby knight.
 fn plain(id: &str) -> String {
-    id.rsplit(':').next().unwrap_or(id).replace('_', " ")
+    let name = id.split('[').next().unwrap_or(id);
+    name.rsplit(':').next().unwrap_or(name).replace('_', " ")
+}
+
+/// `2 iron ingot and 1 bucket`.
+fn list(items: &[ItemStack]) -> String {
+    items.iter().map(|i| format!("{} {}", i.count, plain(&i.id))).collect::<Vec<_>>().join(" and ")
 }
 
 /// Whoever or whatever it is, by its name.
@@ -142,6 +148,16 @@ impl Plugin for Herald {
 
     fn on_craft(&mut self, player: Player, item: ItemStack, recipe: String) -> Outcome {
         self.say(&format!("{} makes {} {} ({recipe})", player.name, item.count, plain(&item.id)));
+        Outcome::Allow
+    }
+
+    fn on_make(&mut self, pos: BlockPos, block: String, used: Vec<ItemStack>, made: Vec<ItemStack>) -> Outcome {
+        self.say(&format!("the {} at {} makes {} of {}", plain(&block), at(&pos), list(&made), list(&used)));
+        Outcome::Allow
+    }
+
+    fn on_swing(&mut self, player: Player, item: Option<ItemStack>) -> Outcome {
+        self.say(&format!("{} swings {} at nothing", player.name, item.map_or("an empty hand".into(), |i| format!("a {}", plain(&i.id)))));
         Outcome::Allow
     }
 

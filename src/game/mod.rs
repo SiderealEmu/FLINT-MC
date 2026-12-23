@@ -51,6 +51,7 @@ pub mod predicate_format;
 pub mod machine;
 pub mod map;
 pub mod menu;
+pub mod mirage;
 pub mod mob;
 pub mod particle;
 pub mod physics;
@@ -74,6 +75,7 @@ pub mod trial;
 pub mod vibration;
 pub mod post;
 mod wire;
+pub use wire::sound_id;
 
 pub use item::ItemStack;
 pub(crate) use sim::api_stack;
@@ -443,6 +445,9 @@ pub enum Event {
     BlockChanged { x: i32, y: i32, z: i32, state: u16, layer: bool },
     /// Two or more blocks of one chunk section that changed together.
     BlocksChanged(SectionChange),
+    /// Blocks this player is shown in place of the real ones from now on, whatever becomes of
+    /// those (None: no longer; the real one follows). In the dimension they are in.
+    Mirages(Arc<[([i32; 3], Option<u16>)]>),
     /// Block light as the server worked it out, for clients that cannot work it out
     /// themselves (`Sim::plugin_glow_keep`): chunks, each with the lowest and the highest
     /// block height whose light is to be sent again.
@@ -1397,8 +1402,11 @@ pub fn spawn(worlds: Arc<crate::world::Worlds>, settings: Settings) -> GameHandl
     // The game runs on its own thread rather than as a tokio task: plugins may block on
     // tokio there (WASI does, for files and output), which a runtime worker may not.
     let rt = tokio::runtime::Handle::current();
+    // (Plugins that ask each other for something run one inside the other, each with a stack of
+    // its own within this thread's.)
     std::thread::Builder::new()
         .name("flint-game".into())
+        .stack_size(8 << 20)
         .spawn(move || {
             let _ctx = rt.enter();
             block_on(sim::run(rx, worlds, online, settings, control));

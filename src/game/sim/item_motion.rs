@@ -647,7 +647,7 @@ impl Sim {
     fn try_merge(&mut self, id: i32, other: i32, gone: &mut Vec<i32>) {
         let (Some(a), Some(b)) = (self.entities.get(&id), self.entities.get(&other)) else { return };
         let (Body::Item { stack: sa, .. }, Body::Item { stack: sb, .. }) = (&a.body, &b.body) else { return };
-        if a.owner() != b.owner() || sa.count as u32 + sb.count as u32 > sb.max_stack() as u32 || !sa.stacks_with(sb) {
+        if a.owner() != b.owner() || a.seen_by() != b.seen_by() || sa.count as u32 + sb.count as u32 > sb.max_stack() as u32 || !sa.stacks_with(sb) {
             return;
         }
         let (to, from) = if sb.count < sa.count { (id, other) } else { (other, id) };

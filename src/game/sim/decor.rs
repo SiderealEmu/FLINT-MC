@@ -87,6 +87,7 @@ impl Sim {
         self.game_event(GameEvent::EntityPlace, at, GameCtx::by(id));
         let hung = self.add_mob(m);
         self.index_frame(hung);
+        self.used_stat(id, slot);
         if let Some(p) = self.players.get_mut(&id) {
             if !creative {
                 let mut s = p.inv.slots[slot].clone();
@@ -149,6 +150,7 @@ impl Sim {
         self.add_mob(m);
         self.stand_placed_sound(at);
         self.game_event(GameEvent::EntityPlace, at, GameCtx::by(id));
+        self.used_stat(id, slot);
         if let Some(p) = self.players.get_mut(&id) {
             if !creative {
                 let mut s = p.inv.slots[slot].clone();
@@ -388,6 +390,7 @@ impl Sim {
             self.cushion_sound_at(cushion, spot, "entity.cushion.place", 0.75, 0.8, 4);
         }
         self.game_event(GameEvent::EntityPlace, spot, GameCtx::by(id));
+        self.used_stat(id, slot);
         if let Some(p) = self.players.get_mut(&id) {
             if !creative {
                 let mut s = p.inv.slots[slot].clone();

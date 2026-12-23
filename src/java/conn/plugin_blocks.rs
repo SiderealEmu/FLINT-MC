@@ -138,7 +138,7 @@ impl Play {
         self.end_slow_dig();
         self.slow_broke = None;
         let state = self.world.get_block(pos[0], pos[1], pos[2]);
-        if !self.digs_slowly(state) {
+        if !self.digs_slowly(state) || self.mirages.at(pos).is_some() {
             return false;
         }
         self.slow_dig = Some(pos);
@@ -270,9 +270,7 @@ impl Play {
             return;
         }
         self.c.send(cb::SOUND, |b| {
-            b.var(0); // direct sound event: identifier, no fixed range
-            b.str(&format!("minecraft:{name}"));
-            b.bool(false);
+            super::sounds::put_sound(b, name);
             b.var(4); // SoundSource.BLOCKS
             for v in pos {
                 b.i32_be(v * 8 + 4);

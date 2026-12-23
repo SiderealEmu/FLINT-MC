@@ -1160,6 +1160,8 @@ struct Play {
     /// The chunks of `loaded` that were sent as seen from afar (surface chunks, mostly): the
     /// real chunk follows when the player comes near.
     far_sent: HashSet<ChunkPos>,
+    /// The blocks the client is shown in place of the real ones.
+    mirages: crate::game::mirage::Mirages,
     /// Tells the world which chunks are wanted here (the generator drops the rest).
     viewer: crate::world::view::Viewer,
     /// Generated chunks as they become ready (None in superflat worlds).
@@ -1286,6 +1288,7 @@ impl Play {
             center: ChunkPos::of_block(join.spawn.x.floor() as i32, join.spawn.z.floor() as i32),
             loaded: Default::default(),
             far_sent: HashSet::new(),
+            mirages: Default::default(),
             viewer: Default::default(),
             chunks_rx: Some(join.world.chunks_ready()),
             dim: join.dim,
@@ -1526,6 +1529,7 @@ impl Play {
         self.chunks_rx = Some(c.world.chunks_ready());
         self.loaded.clear();
         self.far_sent.clear();
+        self.mirages.clear();
         self.view_for_world();
         self.entities.clear();
         self.mobs.clear();
@@ -2172,6 +2176,24 @@ impl Play {
         }
         let n = ready.len() as i32;
         self.c.send(cb::CHUNK_BATCH_FINISHED, |b| b.var(n));
+        for (p, _, near) in &ready {
+            if *near {
+                self.show_mirages(*p, &self.mirages.of_chunk(*p));
+            }
+        }
+    }
+
+    /// Show the client blocks that are not there, in a chunk it has as it really is.
+    fn show_mirages(&mut self, chunk: ChunkPos, list: &[([i32; 3], u16)]) {
+        if !self.loaded.contains(&chunk) || self.far_sent.contains(&chunk) {
+            return;
+        }
+        for &([x, y, z], state) in list {
+            self.c.send(cb::BLOCK_UPDATE, |b| {
+                b.block_pos(x, y, z);
+                b.var(shown(state) as i32);
+            });
+        }
     }
 
     fn handle(&mut self, id: i32, data: &[u8]) -> io::Result<()> {
@@ -2769,9 +2791,10 @@ impl Play {
             Event::Fx(fx) => self.fx_event(fx),
             Event::BlockChanged { x, y, z, state, .. } => {
                 if self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
+                    let state = self.mirages.shown([*x, *y, *z], *state);
                     self.c.send(cb::BLOCK_UPDATE, |b| {
                         b.block_pos(*x, *y, *z);
-                        b.var(shown(*state) as i32);
+                        b.var(shown(state) as i32);
                     });
                 }
                 self.slow_dig_block_changed([*x, *y, *z]);
@@ -2791,12 +2814,26 @@ impl Play {
                         b.i64_be((sx as i64 & 0x3f_ffff) << 42 | (sz as i64 & 0x3f_ffff) << 20 | (sy as i64 & 0xf_ffff));
                         b.var(s.blocks.len() as i32);
                         for &(at, state, _) in &s.blocks {
+                            let state = self.mirages.shown(s.pos(at), state);
                             b.uvar64((shown(state) as u64) << 12 | at as u64);
                         }
                     });
                 }
                 for &(at, ..) in &s.blocks {
                     self.slow_dig_block_changed(s.pos(at));
+                }
+            }
+            Event::Mirages(list) => {
+                for &(pos, state) in list.iter() {
+                    self.mirages.set(pos, state);
+                    let chunk = ChunkPos::of_block(pos[0], pos[2]);
+                    if let Some(state) = state {
+                        self.show_mirages(chunk, &[(pos, state)]);
+                    } else if !self.world.is_loaded(chunk) && self.loaded.remove(&chunk) {
+                        // The game does not have the real one at hand: the client gets the whole
+                        // chunk again when it is there.
+                        self.update_chunks(true);
+                    }
                 }
             }
             Event::BlockLight(list) => self.plugin_block_light(list),
@@ -2855,7 +2892,7 @@ impl Play {
                     });
                 }
             }
-            Event::BlockEntityData { x, y, z, ty, data, .. } => {
+            Event::BlockEntityData { x, y, z, ty, data, .. } if self.mirages.at([*x, *y, *z]).is_none() => {
                 if !crate::data::block_entities::of_plugin(ty) && self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
                     let tag = crate::world::encode::java_update_tag(ty, data);
                     let id = ids::BLOCK_ENTITY_TYPES.iter().position(|t| t == ty).unwrap_or(0);
@@ -2866,6 +2903,8 @@ impl Play {
                     });
                 }
             }
+            // (Something else is shown there.)
+            Event::BlockEntityData { .. } => {}
             Event::LevelEvent { x, y, z, java, data, .. } => {
                 if *java != 0 && self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
                     self.c.send(cb::LEVEL_EVENT, |b| {
@@ -2901,9 +2940,7 @@ impl Play {
             Event::Sound { java, pos, volume, pitch, .. } => {
                 if !java.is_empty() && self.loaded.contains(&ChunkPos::of_block(pos[0].floor() as i32, pos[2].floor() as i32)) {
                     self.c.send(cb::SOUND, |b| {
-                        b.var(0); // direct sound event: identifier, no fixed range
-                        b.str(&format!("minecraft:{java}"));
-                        b.bool(false);
+                        sounds::put_sound(b, java);
                         b.var(sounds::sound_source(java));
                         b.i32_be((pos[0] * 8.0) as i32);
                         b.i32_be((pos[1] * 8.0) as i32);
@@ -3777,9 +3814,7 @@ impl Play {
                 self.event(&Event::MobSound { java, bedrock: "", pos: *pos, volume: *volume, pitch: *pitch, source: *source, entity: "", baby: false, block: 0 })
             }
             Event::SoundFrom { id, java, volume, pitch, source, .. } => self.c.send(cb::SOUND_ENTITY, |b| {
-                b.var(0); // direct sound event: identifier, no fixed range
-                b.str(&format!("minecraft:{java}"));
-                b.bool(false);
+                sounds::put_sound(b, java);
                 b.var(*source as i32);
                 b.var(*id);
                 b.f32_be(*volume);
@@ -3790,9 +3825,7 @@ impl Play {
                 if !java.is_empty() {
                     let (pos, volume, pitch, source) = (*pos, *volume, *pitch, *source);
                     self.c.send(cb::SOUND, |b| {
-                        b.var(0); // direct sound event: identifier, no fixed range
-                        b.str(&format!("minecraft:{java}"));
-                        b.bool(false);
+                        sounds::put_sound(b, java);
                         b.var(source as i32);
                         b.i32_be((pos[0] * 8.0) as i32);
                         b.i32_be((pos[1] * 8.0) as i32);

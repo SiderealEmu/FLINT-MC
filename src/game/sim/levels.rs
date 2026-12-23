@@ -420,6 +420,10 @@ impl Sim {
         p.send(Event::ChangeDimension(Box::new(change)));
         // `PlayerList.sendLevelInfo`: every level has a border of its own.
         p.send(border);
+        if let Some(p) = self.players.get(&id) {
+            self.mirages_there(p, to);
+        }
+        let Some(p) = self.players.get_mut(&id) else { return };
         // The client starts the new dimension with nothing: everything about the player goes
         // out again (vanilla resends abilities, experience, health and effects).
         p.inv.all_dirty();

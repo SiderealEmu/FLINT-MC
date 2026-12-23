@@ -3,7 +3,7 @@
 //! and `/summon` takes, and how the entity files keep them with their chunks.
 
 use super::*;
-use crate::game::mob::save::{uuid_of, uuid_tag};
+use crate::game::mob::save::{read_seen_by, save_seen_by, uuid_of, uuid_tag};
 use crate::nbt::{Compound, Tag};
 
 /// The age of an item that never despawns (`ItemEntity.setUnlimitedLifetime`).
@@ -24,6 +24,8 @@ pub(super) struct More {
     pub owner: Option<Uuid>,
     /// `ItemEntity.thrower`: who threw it.
     pub thrower: Option<Uuid>,
+    /// The only players who are shown it (`Mob::seen_by`).
+    pub seen_by: Option<Arc<[Uuid]>>,
     /// `PrimedTnt.owner` as saved, until that entity is in the world.
     pub lit_by: Option<Uuid>,
     /// `FallingBlockEntity.blockData`: what the block entity gets where it lands.
@@ -114,6 +116,11 @@ impl Entity {
         self.more.as_ref().and_then(|m| m.owner)
     }
 
+    /// The only players who are shown it, if a plugin said so.
+    pub(super) fn seen_by(&self) -> Option<&Arc<[Uuid]>> {
+        self.more.as_ref()?.seen_by.as_ref()
+    }
+
     /// `Entity.saveWithoutId` and the type's `addAdditionalSaveData`, with the `id`.
     /// `lit_by`: the UUID of who lit the TNT.
     fn save(&self, lit_by: Option<Uuid>) -> Compound {
@@ -159,6 +166,7 @@ impl Entity {
             if let Some(d) = &m.data {
                 c.insert("data", Tag::Compound(d.clone()));
             }
+            save_seen_by(&mut c, m.seen_by.as_deref());
         }
         match &self.body {
             Body::Item { stack, pickup_delay } => {
@@ -233,6 +241,7 @@ impl Entity {
             look,
             frozen: c.int("TicksFrozen").unwrap_or(0) as i32,
             data: c.compound("data").filter(|d| !d.0.is_empty()).cloned(),
+            seen_by: read_seen_by(c),
             ..More::default()
         };
         let short = |k: &str, d: i16| c.int(k).map_or(d, |v| v as i16);
