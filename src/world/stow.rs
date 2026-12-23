@@ -409,6 +409,45 @@ mod tests {
         }
     }
 
+    /// A chunk laid out in cubes is saved, sent, stowed away and written to as it was before.
+    #[test]
+    fn settled_chunks_are_the_same() {
+        let mut rng = fastrand::Rng::with_seed(11);
+        let mut smaller = 0;
+        for i in 0..60 {
+            let mut plain = mixed_up(&mut rng, [Dim::Overworld, Dim::Nether, Dim::End][i % 3]);
+            let mut settled = plain.clone();
+            for _ in 0..3 {
+                settled.settle();
+                smaller += settled.sections.iter().filter(|s| matches!(&s.blocks, Blocks::Paletted { idx, .. } if idx.bricks().is_some())).count();
+                let stowed = Stowed::pack(&settled).unwrap().unpack();
+                assert_eq!(whole(&stowed), whole(&settled));
+                for c in [&settled, &stowed] {
+                    assert_eq!(format!("{:?}", c.to_nbt(3, -4)), format!("{:?}", plain.to_nbt(3, -4)));
+                    assert_eq!(encode::java_tail(c), encode::java_tail(&plain));
+                    for (a, b) in c.sections.iter().zip(plain.sections.iter()) {
+                        assert!((0..4096).all(|i| a.blocks.get(i) == b.blocks.get(i) && a.biomes.get(i) == b.biomes.get(i)));
+                    }
+                    for (a, b) in c.sky.iter().chain(c.block_light.iter()).zip(plain.sky.iter().chain(plain.block_light.iter())) {
+                        assert!((0..4096).all(|i| a.get(i) == b.get(i)) && a.lowest_layer() == b.lowest_layer() && a.to_bytes() == b.to_bytes());
+                    }
+                }
+                // What has not changed stays in cubes, the rest is written to.
+                for _ in 0..rng.usize(..40) {
+                    let (x, y, z) = (rng.i32(0..16), rng.i32(0..plain.sections.len() as i32 * 16), rng.i32(0..16));
+                    let (state, level, at) = (rng.u16(..300), rng.u8(..16), rng.usize(..4096));
+                    let light = rng.usize(..plain.sky.len());
+                    for c in [&mut settled, &mut plain] {
+                        c.set(x, y, z, state);
+                        c.sky[light].set(at, level);
+                        c.block_light[light].set(at, level);
+                    }
+                }
+            }
+        }
+        assert!(smaller > 100, "{smaller}");
+    }
+
     /// A chunk nobody looks into is stowed away the second time around, and is there again for
     /// whoever reads it. One that somebody holds on to stays.
     #[test]
@@ -474,6 +513,20 @@ mod tests {
         *live(at).java.write() = None;
         assert_eq!(w.java_chunk(at).spliced.deflated, body.spliced.deflated);
         assert!(live(at).chunk.is_stowed());
+
+        // While somebody looks in again and again it stays open, and small all the same.
+        let cubes = || {
+            let k = &live(at).chunk;
+            let n = k.read().sections.iter().filter(|s| matches!(&s.blocks, Blocks::Paletted { idx, .. } if idx.bricks().is_some())).count();
+            (n, k.read().sections.iter().filter(|s| matches!(s.blocks, Blocks::Paletted { .. })).count())
+        };
+        assert_eq!(cubes().0, 0);
+        for _ in 0..3 {
+            w.stow_idle();
+            assert!(cubes().1 > 0);
+        }
+        assert_eq!(cubes().0, cubes().1, "all of it is in cubes");
+        assert_eq!(w.java_chunk(at).spliced.deflated, body.spliced.deflated);
 
         // Built in: the light next door is right.
         assert_eq!(w.get_block(at.x * 16 + 15, 80, at.z * 16), lamp);
