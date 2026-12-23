@@ -4,10 +4,9 @@
 //! Mojang the first time and kept in the cache; `FLINT_BEDROCK_SAMPLES` names a folder with
 //! Mojang's samples to read the definitions from instead.
 
-use super::{dir, write_atomic};
+use super::{dir, get, write_atomic};
 use std::fs;
 use std::path::PathBuf;
-use std::time::Duration;
 
 /// The samples of Bedrock 1.26.70 (their tag v1.26.70.3).
 const SAMPLES_URL: &str = "https://raw.githubusercontent.com/Mojang/bedrock-samples/8f675ac1018d3c170a8cc1027421275c7867ad2b/";
@@ -76,9 +75,7 @@ fn keep(file: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
 
 fn fetch(url: &str) -> Result<Vec<u8>, String> {
     let fail = |e: String| format!("cannot fetch {url}: {e}");
-    let _ = rustls::crypto::ring::default_provider().install_default();
-    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(20))).build().into();
-    let mut resp = agent.get(url).call().map_err(|e| fail(e.to_string()))?;
+    let mut resp = get(url, 20).call().map_err(|e| fail(e.to_string()))?;
     resp.body_mut().with_config().limit(MAX).read_to_vec().map_err(|e| fail(e.to_string()))
 }
 
