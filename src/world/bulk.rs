@@ -99,7 +99,10 @@ impl World {
             }),
         );
         drop(g);
-        self.recent.many();
+        self.recent.many(out.was.iter().map(|&(i, _)| {
+            let (x, y, z) = place(i);
+            [x0 + x, sy * 16 + y, z0 + z]
+        }));
         self.changed(&live);
         self.changes.mark(pos);
         // What is around those that are something else to walk on.

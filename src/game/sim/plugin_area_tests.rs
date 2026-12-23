@@ -222,3 +222,17 @@ fn clients_get_blocks_or_the_whole_chunk() {
     s.set_blocks(at(0, -30, 0), &stone(20, 8, 16), QUIET).unwrap();
     assert_eq!(heard(&mut rx), (vec![(0, 0)], 4 * 8 * 16), "few blocks lie in the second chunk");
 }
+
+/// Machines sleep until a block beside them changes: they hear of these too.
+#[test]
+fn who_watches_a_block_hears_of_it() {
+    let mut s = sim("area_watch");
+    let changes = |s: &TestSim| s.world.watched_changes().into_iter().filter(|p| p[1] == -50).collect::<Vec<_>>();
+    s.world.watch_block([5, -50, 5]);
+    s.world.watch_block([17, -50, 5]);
+    changes(&s);
+    Host::set_blocks(&mut *s, at(0, -52, 0), &area([12, 4, 12], &["stone"], |_, _, _| 0), QUIET).unwrap();
+    assert!(changes(&s).contains(&[5, -50, 5]));
+    Host::set_blocks(&mut *s, at(0, -52, 0), &area([12, 4, 12], &["stone"], |_, _, _| 0), QUIET).unwrap();
+    assert_eq!(changes(&s), Vec::<[i32; 3]>::new(), "nothing changed");
+}
