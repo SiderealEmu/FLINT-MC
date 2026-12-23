@@ -5333,6 +5333,7 @@ impl Sim {
         // Those around the old body stay for whoever comes back: its chunks were let go of at once.
         self.mobs.watched_from.remove(&id);
         let keep = self.s.keep_inventory;
+        self.item_cooldowns.retain(|(who, _), _| *who != id);
         let Some(p) = self.players.get_mut(&id) else { return };
         p.dead = false;
         p.lands_in_a_new_body(self.s.gamemode);

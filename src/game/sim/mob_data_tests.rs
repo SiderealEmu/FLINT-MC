@@ -405,6 +405,15 @@ fn of_data_that_is_partly_wrong_mobs_take_the_rest() {
     let props = block.as_compound().unwrap().compound("properties").unwrap().clone();
     assert_eq!(["facing", "half", "waterlogged"].map(|k| props.str(k)), [Some("west"), Some("bottom"), Some("true")]);
     assert_eq!(merged("enderman", &[r#"{carriedBlockState:{Name:"minecraft:stone"}}"#], "carriedBlockState"), None);
+    // A cube is given what its size makes of it before the attributes in the data are read.
+    let mut health = |kind: &str, then: &str| {
+        let has = merged(kind, &[r#"{Size:1,attributes:[{id:"max_health",base:30}]}"#, then], "attributes").unwrap();
+        has.as_list().unwrap().iter().find_map(|a| a.as_compound().filter(|a| a.str("id") == Some("minecraft:max_health"))?.float("base"))
+    };
+    for (kind, by_size) in [("slime", 4.0), ("magma_cube", 4.0), ("sulfur_cube", 8.0)] {
+        assert_eq!(health(kind, "{Health:3f}"), Some(30.0), "{kind}");
+        assert_eq!(health(kind, r#"{attributes:[{id:"cow",base:5}]}"#), Some(by_size), "{kind}");
+    }
     // Any new data settles what kind of villager one is, since it says so.
     for (kind, data, settled) in [("villager", None, "0b"), ("villager", Some("{Health:5f}"), "1b"), ("zombie_villager", Some("{Health:5f}"), "1b")] {
         assert_eq!(merged(kind, data.as_slice(), "VillagerDataFinalized"), is(settled), "{kind}");

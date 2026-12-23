@@ -283,6 +283,30 @@ fn who_is_reborn_does_not_fly() {
     assert_eq!([again(0, 1, true), again(1, 0, false), again(0, 3, false), again(3, 1, false), again(3, 0, false)], [false, false, true, true, false]);
 }
 
+/// A new body: the arm of the old one, its glide and what it had to wait for are gone with it.
+#[test]
+fn who_is_reborn_is_done_with_everything() {
+    let mut s = sim("reborn-idle");
+    let (p, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    let horn = ItemStack::new(items::item_id("goat_horn").unwrap(), 1);
+    s.start_cooldown(p, &horn, 140);
+    let mut swings = |s: &mut Sim| {
+        drain(&mut rx);
+        run(s, "swing @p mainhand whack 1d");
+        drain(&mut rx).iter().any(|e| matches!(&**e, Event::Cmd(c) if matches!(&**c, crate::game::command_out::CmdEvent::SwingArm { .. })))
+    };
+    assert!(swings(&mut s));
+    s.tick += 2;
+    assert!(!swings(&mut s), "still at it");
+    let pl = s.players.get_mut(&p).unwrap();
+    (pl.fall_flying, pl.portal.cooldown, pl.dead) = (true, 200, true);
+    s.respawn(p);
+    let pl = &s.players[&p];
+    assert_eq!((pl.fall_flying, pl.portal.cooldown), (false, 0));
+    assert!(!s.on_cooldown(p, &horn));
+    assert!(swings(&mut s));
+}
+
 type Rx = tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>;
 
 fn drain(rx: &mut Rx) -> Vec<Arc<Event>> {

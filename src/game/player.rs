@@ -713,6 +713,10 @@ impl Player {
             self.send_flight();
         }
         self.flying = flies;
+        // It knows nothing of what the old one was at.
+        self.swinging = None;
+        (self.fall_flying, self.fall_fly_ticks) = (false, 0);
+        (self.impulse_grace, self.boarding_cooldown, self.portal.cooldown) = (0, 0, 0);
     }
 
     /// Tell the client whether and how it may fly.

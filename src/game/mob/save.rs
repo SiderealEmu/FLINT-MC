@@ -374,6 +374,7 @@ pub fn keep_unread(old: &Mob, c: &mut Compound) {
     if old.t.has(MobType::LIVING) {
         // `AttributeMap.apply`: attributes and modifiers it says nothing about stay.
         let mut all = old.attrs.clone();
+        super::kinds::cube::attrs_before(old.ty, &mut all, c);
         all.load_nbt(c.list("attributes").unwrap_or(&[]));
         c.insert("attributes", all.to_nbt(old.t, |_| None));
         // (Of one that can be read, only the memories it names are left.)
