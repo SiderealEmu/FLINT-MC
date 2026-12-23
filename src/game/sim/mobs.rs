@@ -1072,6 +1072,21 @@ impl Sim {
         self.tick_village_siege(&env);
         self.tick_trader_spawner();
         self.eject_from_removed();
+        self.steerers_look();
+    }
+
+    /// What of the entities goes on while the game is frozen: chunks bring theirs and take them
+    /// along (`PersistentEntitySectionManager.tick`), and what carries a player moves.
+    pub(super) fn tick_frozen_entities(&mut self) {
+        let env = self.mob_env();
+        self.update_entity_chunks(&env);
+        self.eject_from_removed();
+        self.steerers_look();
+        self.entities_have_their_turns(super::turns::Who::Carrying);
+        self.track_mobs();
+    }
+
+    fn steerers_look(&mut self) {
         for p in self.players.values_mut() {
             p.boarding_cooldown = (p.boarding_cooldown - 1).max(0);
         }

@@ -367,3 +367,40 @@ fn blocks_that_change_together_are_sent_together() {
     assert_eq!(one, [([-2, -33, -3], stone), ([5, -50, 5], stone)]);
     assert_eq!(many, [([-1, -4, -1], vec![([-1, -50, -3], dirt), ([-16, -49, -16], stone)])]);
 }
+
+/// `MapItem.update` and `tickCarriedBy`: a map shows its own dimension only, the Nether as the
+/// speckles of its roof, and a carrier who goes elsewhere leaves their marker where it was.
+#[test]
+fn a_map_keeps_to_its_dimension() {
+    let mut t = sim("mapdims");
+    let (a, _ra) = join(&mut t, [0.5, -60.0, 0.5]);
+    let map = |t: &mut Sim, a: i32| {
+        let p = t.players.get_mut(&a).unwrap();
+        let slot = p.inv.selected;
+        p.inv.slots[slot] = ItemStack::new(items::item_id("map").unwrap(), 1);
+        t.use_empty_map(a, 0);
+        super::maps::map_id(&t.players[&a].inv.slots[slot]).unwrap()
+    };
+    let first = map(&mut t, a);
+    t.tick_maps(a);
+    let shown = t.maps.get(first).unwrap().save();
+    let name = t.players[&a].snap.name.clone();
+    assert!(t.maps.get(first).unwrap().has_decoration(&name));
+    t.change_dimension(a, Dim::Nether, Pos { x: 20.5, y: 70.0, z: 8.5, yaw: 0.0, pitch: 0.0, on_ground: false }, false);
+    t.enter(Dim::Nether);
+    for _ in 0..16 {
+        t.tick_maps(a);
+    }
+    assert_eq!(t.maps.get(first).unwrap().save(), shown, "nothing of the Nether on it");
+    let second = map(&mut t, a);
+    for _ in 0..16 {
+        t.tick_maps(a);
+    }
+    let saved = t.maps.get(second).unwrap().save();
+    let saved = saved.compound("data").unwrap_or(&saved);
+    assert_eq!(saved.str("dimension"), Some("minecraft:the_nether"));
+    let mut kinds: Vec<u8> = saved.byte_array("colors").unwrap().iter().map(|c| c / 4).collect();
+    kinds.sort_unstable();
+    kinds.dedup();
+    assert_eq!(kinds, [0, 10, 11], "dirt and stone, whatever lies below");
+}

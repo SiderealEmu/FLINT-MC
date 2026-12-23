@@ -162,7 +162,7 @@ class Side:
     def __init__(self, port, password, world):
         self.rcon = Rcon(int(port), password)
         self.world = world
-        self.region = os.path.join(world, 'dimensions', 'minecraft', 'overworld', 'region')
+        self.region = os.path.join(world, 'dimensions', *os.environ.get('DIM', 'minecraft:overworld').split(':'), 'region')
         self.pack = os.path.join(world, 'datapacks', 'block_fuzz', 'data', 'b', 'function')
         os.makedirs(self.pack, exist_ok=True)
         with open(os.path.join(world, 'datapacks', 'block_fuzz', 'pack.mcmeta'), 'w') as f:

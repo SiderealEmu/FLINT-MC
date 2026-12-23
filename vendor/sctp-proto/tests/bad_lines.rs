@@ -1,0 +1,229 @@
+//! How fast data gets through lines that are slow, far, lossy or cut for a while, in a
+//! simulation with a clock of its own: the same every time.
+
+use bytes::Bytes;
+use sctp_proto::{Association, AssociationHandle, ClientConfig, DatagramEvent};
+use sctp_proto::{Endpoint, EndpointConfig, Payload, PayloadProtocolIdentifier};
+use sctp_proto::{TransportConfig, generate_snap_token};
+use std::collections::VecDeque;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+struct Peer {
+    ep: Endpoint,
+    assoc: Association,
+    handle: AssociationHandle,
+}
+
+impl Peer {
+    fn receive(&mut self, now: Instant, from: SocketAddr, bytes: Bytes) {
+        match self.ep.handle(now, from, None, None, bytes) {
+            Some((_, DatagramEvent::AssociationEvent(e))) => self.assoc.handle_event(e),
+            _ => panic!("not for this association"),
+        }
+    }
+
+    fn drain(&mut self, now: Instant) -> Vec<Bytes> {
+        while self.assoc.poll().is_some() {}
+        while let Some(e) = self.assoc.poll_endpoint_event() {
+            if let Some(e) = self.ep.handle_event(self.handle, e) {
+                self.assoc.handle_event(e);
+            }
+        }
+        let mut out = vec![];
+        while let Some(t) = self.assoc.poll_transmit(now) {
+            match t.payload {
+                Payload::RawEncode(p) => out.extend(p),
+                _ => panic!("nothing parsed goes out"),
+            }
+        }
+        out
+    }
+}
+
+fn pair() -> (Peer, Peer, SocketAddr, SocketAddr) {
+    let tc = Arc::new(TransportConfig::default());
+    let (ta, tb) = (generate_snap_token(&tc).unwrap(), generate_snap_token(&tc).unwrap());
+    let addr = |port| SocketAddr::from(([127, 0, 0, 1], port));
+    let peer = |config, remote| {
+        let mut ep = Endpoint::new(Arc::new(EndpointConfig::new()), None);
+        let (handle, mut assoc) = ep.connect(config, remote).unwrap();
+        assoc.open_stream(0, PayloadProtocolIdentifier::Binary).unwrap();
+        Peer { ep, assoc, handle }
+    };
+    let a = peer(ClientConfig::new().with_snap(ta.clone(), tb.clone()), addr(2));
+    let b = peer(ClientConfig::new().with_snap(tb, ta), addr(1));
+    (a, b, addr(1), addr(2))
+}
+
+/// One direction of a line.
+struct Way {
+    /// Bytes a second, one-way delay, and how many bytes may wait in front of it.
+    speed: f64,
+    delay: Duration,
+    buffer: f64,
+    /// Share of packets that get lost, and how many in a row.
+    loss: f64,
+    burst: u32,
+    /// Nothing gets through from the first to the second time.
+    cut: (Duration, Duration),
+    seed: u64,
+    losing: u32,
+    free_at: Duration,
+    flying: VecDeque<(Duration, Bytes)>,
+    overflowed: usize,
+    carried: usize,
+}
+
+impl Way {
+    fn new(mbit: f64, delay_ms: u64, buffer_ms: f64) -> Self {
+        let speed = mbit * 125_000.0;
+        Way {
+            speed,
+            delay: Duration::from_millis(delay_ms),
+            buffer: speed * buffer_ms / 1000.0,
+            loss: 0.0,
+            burst: 1,
+            cut: (Duration::ZERO, Duration::ZERO),
+            seed: 1,
+            losing: 0,
+            free_at: Duration::ZERO,
+            flying: VecDeque::new(),
+            overflowed: 0,
+            carried: 0,
+        }
+    }
+
+    fn random(&mut self) -> f64 {
+        // xorshift64*
+        self.seed ^= self.seed >> 12;
+        self.seed ^= self.seed << 25;
+        self.seed ^= self.seed >> 27;
+        (self.seed.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 11) as f64 / (1u64 << 53) as f64
+    }
+
+    fn send(&mut self, now: Duration, packet: Bytes) {
+        let starts = self.free_at.max(now);
+        if (starts - now).as_secs_f64() * self.speed > self.buffer {
+            self.overflowed += 1;
+            return;
+        }
+        // UDP, IP and DTLS add about 70 bytes.
+        let size = packet.len() + 70;
+        self.free_at = starts + Duration::from_secs_f64(size as f64 / self.speed);
+        self.carried += size;
+        if self.losing == 0 && self.random() < self.loss / f64::from(self.burst) {
+            self.losing = self.burst;
+        }
+        if self.losing > 0 {
+            self.losing -= 1;
+            return;
+        }
+        if (self.cut.0..self.cut.1).contains(&now) {
+            return;
+        }
+        self.flying.push_back((self.free_at + self.delay, packet));
+    }
+}
+
+const MESSAGE: usize = 10_000;
+
+/// Sends `bytes` down the line and returns how long that took.
+fn transfer(name: &str, mut down: Way, bytes: usize) -> Duration {
+    let (mut a, mut b, addr_a, addr_b) = pair();
+    let mut up = Way::new(10.0, 0, 1000.0);
+    (up.delay, up.loss, up.seed) = (down.delay, down.loss, 99);
+    let start = Instant::now();
+    let mut now = Duration::ZERO;
+    let (mut written, mut read) = (0, 0);
+    let count = bytes / MESSAGE;
+    while read < count {
+        assert!(now < Duration::from_secs(120), "{name}: stuck with {read} of {count} read");
+        let at = start + now;
+        while written < count && a.assoc.stream(0).unwrap().buffered_amount().unwrap() < 256 * 1024 {
+            let mut message = vec![written as u8; MESSAGE];
+            message[..4].copy_from_slice(&(written as u32).to_be_bytes());
+            a.assoc.stream(0).unwrap().write(&message).unwrap();
+            written += 1;
+        }
+        a.assoc.handle_timeout(at);
+        b.assoc.handle_timeout(at);
+        while down.flying.front().is_some_and(|p| p.0 <= now) {
+            let packet = down.flying.pop_front().unwrap().1;
+            b.receive(at, addr_a, packet);
+            for packet in b.drain(at) {
+                up.send(now, packet);
+            }
+        }
+        while up.flying.front().is_some_and(|p| p.0 <= now) {
+            let packet = up.flying.pop_front().unwrap().1;
+            a.receive(at, addr_b, packet);
+        }
+        while let Some(chunks) = b.assoc.stream(0).unwrap().read().unwrap() {
+            let mut data = vec![0; chunks.len()];
+            chunks.read(&mut data).unwrap();
+            assert_eq!(data.len(), MESSAGE);
+            assert_eq!(data[..4], (read as u32).to_be_bytes(), "{name}: in order");
+            assert!(data[4..].iter().all(|x| *x == read as u8), "{name}: whole");
+            read += 1;
+        }
+        for packet in b.drain(at) {
+            up.send(now, packet);
+        }
+        for packet in a.drain(at) {
+            down.send(now, packet);
+        }
+        // Timers in the server are good to about a millisecond.
+        now += Duration::from_micros(500);
+    }
+    let took = now.as_secs_f64();
+    let best = bytes as f64 / down.speed;
+    println!(
+        "{name:28} {took:6.2} s, {:4.0}% of the line, {:4.1}% sent twice, {} packets too many for its buffer",
+        100.0 * best / took,
+        100.0 * (down.carried as f64 / (bytes as f64 * 1.08) - 1.0),
+        down.overflowed
+    );
+    now
+}
+
+/// Seconds, at most.
+fn within(name: &str, down: Way, bytes: usize, most: f64) {
+    let took = transfer(name, down, bytes).as_secs_f64();
+    assert!(took <= most, "{name}: took {took:.2} s, more than {most}");
+}
+
+const WORLD: usize = 6_000_000;
+
+#[test]
+fn a_clean_line_is_filled() {
+    within("home, 50 Mbit, 30 ms", Way::new(50.0, 15, 100.0), WORLD, 1.5);
+    within("slow, 4 Mbit, 50 ms", Way::new(4.0, 25, 300.0), WORLD, 15.0);
+    within("far, 50 Mbit, 250 ms", Way::new(50.0, 125, 200.0), WORLD, 5.0);
+}
+
+#[test]
+fn a_few_lost_packets_do_not_slow_it_down() {
+    let mut wifi = Way::new(50.0, 20, 100.0);
+    wifi.loss = 0.01;
+    within("wifi, 1% lost", wifi, WORLD, 2.0);
+    let mut mobile = Way::new(20.0, 40, 300.0);
+    (mobile.loss, mobile.burst) = (0.02, 2);
+    within("mobile, 2% lost in pairs", mobile, WORLD, 5.0);
+    let mut bad = Way::new(20.0, 40, 300.0);
+    bad.loss = 0.08;
+    within("very bad, 8% lost", bad, WORLD, 8.0);
+}
+
+#[test]
+fn a_small_buffer_is_not_flooded() {
+    within("20 ms of buffer", Way::new(50.0, 20, 20.0), WORLD, 2.0);
+}
+
+#[test]
+fn it_goes_on_after_a_silence() {
+    let mut cut = Way::new(50.0, 15, 100.0);
+    cut.cut = (Duration::from_millis(400), Duration::from_millis(1900));
+    within("nothing for 1.5 s", cut, WORLD, 5.0);
+}

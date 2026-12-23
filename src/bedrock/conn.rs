@@ -550,7 +550,7 @@ impl Conn {
         let radius = cfg.view_distance as i32;
         let chunks_rx = Some(game.world.chunks_ready());
         let world = game.world.clone();
-        let tune = tune::Tune::new(&cfg, link.peer().ip());
+        let tune = tune::Tune::new(&cfg, link.peer().ip(), matches!(link, Link::RakNet(_)));
         let sword_place = cfg.looks.read(&cfg.combat).map_or(SwordPlace::Auto, |l| l.1);
         Conn {
             sock,

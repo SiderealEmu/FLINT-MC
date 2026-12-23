@@ -114,6 +114,7 @@ dependencies = [
  "flate2",
  "hkdf",
  "hmac",
+ "libc",
  "ring",
  "sha2",
  "tokio",

@@ -103,6 +103,8 @@ mod bundle_tests;
 #[cfg(test)]
 mod interact_tests;
 #[cfg(test)]
+mod beacon_tests;
+#[cfg(test)]
 mod recipe_book_tests;
 #[cfg(test)]
 mod jukebox_tests;
@@ -2724,7 +2726,7 @@ impl Sim {
             self.send_dragon_parts();
             self.plugins.cause = None;
         } else {
-            self.track_mobs();
+            self.tick_frozen_entities();
         }
         // What hits and pushes left players with, before they move on.
         self.tell_speeds();

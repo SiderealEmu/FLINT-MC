@@ -301,6 +301,11 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   weapon and blows stopped by a shield count as uses of them
 - [x] What a blow at a thing costs (`tools/parity/ask_sweep.py ... blows`, 153 kinds of entities):
   boats, crystals and item frames do not wear a weapon out
+- [x] Beacons and conduits at random (`tools/parity/power_fuzz.py`): pyramids and frames that break
+  and are mended, beams in the way, players at the edge of the range, powers set by commands
+- [x] Maps at random (`tools/parity/map_fuzz.py`): every block's colour, all five scales, water depths,
+  two carriers, banners, item frames, markers, and maps of the Nether and the End
+- [x] A frozen game (`/tick freeze`): chunks still bring their mobs, and what carries a player moves
 - [x] What rolls dice, by numbers: crops, trees, vines, copper, ice, dripstone, coral, bone meal,
   rain and snow in 118 scenes, each a few hundred times over on Flint and on vanilla
   (`tools/parity/growth_stats.py`): everything grows, spreads, melts and weathers as often
