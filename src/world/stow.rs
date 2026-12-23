@@ -103,9 +103,11 @@ impl Keep {
     /// and nobody has it in their hands (many chunks can be one and the same: a superflat
     /// world's). Whether it was stowed now.
     pub fn stow(&self) -> bool {
-        if self.looked.swap(false, Ordering::Relaxed) {
-            return false;
-        }
+        !self.looked.swap(false, Ordering::Relaxed) && self.put_away()
+    }
+
+    /// Stow the chunk away now, unless somebody has it in their hands.
+    pub fn put_away(&self) -> bool {
         let Some(mut g) = self.what.try_write() else { return false };
         let What::Open(c) = &mut *g else { return false };
         if Arc::strong_count(c) > 1 {

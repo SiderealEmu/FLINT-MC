@@ -388,6 +388,7 @@ impl Sim {
         self.cease_using(id);
         self.mobs.seen.remove(&id);
         self.mobs.grips.remove(&id);
+        self.mobs.shades.forget(id);
         self.mobs.solids.feet.remove(&id);
         self.mobs.seen_entities.remove(&id);
         self.debug.forget(id);
