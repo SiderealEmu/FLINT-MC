@@ -336,3 +336,53 @@ impl Ready {
         (done, start.elapsed().as_secs_f64(), busy)
     }
 }
+
+/// The kernel of `rays`, with the land it looks through.
+pub struct Looker {
+    pipeline: wgpu::ComputePipeline,
+    group: wgpu::BindGroup,
+    pairs: wgpu::Buffer,
+    seen: wgpu::Buffer,
+    size: wgpu::Buffer,
+    back: wgpu::Buffer,
+}
+
+impl Gpu {
+    pub fn looker(&self, land: &[u32], pairs: usize) -> Looker {
+        use wgpu::BufferUsages as U;
+        let module = self.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: None, source: wgpu::ShaderSource::Wgsl(include_str!("rays.wgsl").into()) });
+        let pipeline = self.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: None, layout: None, module: &module, entry_point: Some("look"), compilation_options: Default::default(), cache: None });
+        let solid = self.buffer(land.len() * 4, U::STORAGE | U::COPY_DST);
+        self.queue.write_buffer(&solid, 0, bytemuck::cast_slice(land));
+        let from = self.buffer(pairs * 48, U::STORAGE | U::COPY_DST);
+        let seen = self.buffer(pairs * 4, U::STORAGE | U::COPY_SRC);
+        let size = self.buffer(16, U::UNIFORM | U::COPY_DST);
+        let back = self.buffer(pairs * 4, U::MAP_READ | U::COPY_DST);
+        let entries: Vec<_> = [&solid, &from, &seen, &size].iter().enumerate().map(|(i, b)| wgpu::BindGroupEntry { binding: i as u32, resource: b.as_entire_binding() }).collect();
+        let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &pipeline.get_bind_group_layout(0), entries: &entries });
+        Looker { pipeline, group, pairs: from, seen, size, back }
+    }
+}
+
+impl Looker {
+    /// Every pair (12 numbers each): 1 where the one sees the other.
+    pub fn run(&self, gpu: &Gpu, size: [i32; 4], pairs: &[u8]) -> Vec<u32> {
+        gpu.queue.write_buffer(&self.size, 0, bytemuck::cast_slice(&size));
+        gpu.queue.write_buffer(&self.pairs, 0, pairs);
+        let mut e = gpu.device.create_command_encoder(&Default::default());
+        {
+            let mut c = e.begin_compute_pass(&Default::default());
+            c.set_bind_group(0, &self.group, &[]);
+            c.set_pipeline(&self.pipeline);
+            c.dispatch_workgroups((size[3] as u32).div_ceil(64), 1, 1);
+        }
+        let bytes = size[3] as u64 * 4;
+        e.copy_buffer_to_buffer(&self.seen, 0, &self.back, 0, bytes);
+        let sent = gpu.queue.submit([e.finish()]).expect("the GPU is gone");
+        self.back.map_async(wgpu::MapMode::Read, ..bytes, |r| r.unwrap());
+        gpu.device.poll(wgpu::PollType::Wait { submission_index: Some(sent), timeout: None }).unwrap();
+        let out = bytemuck::cast_slice(&self.back.get_mapped_range(..bytes).unwrap()).to_vec();
+        self.back.unmap();
+        out
+    }
+}

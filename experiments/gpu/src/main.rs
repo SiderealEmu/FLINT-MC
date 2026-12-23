@@ -9,6 +9,7 @@
 
 mod formula;
 mod gpu;
+mod rays;
 
 use formula::{Grid, Layer, Program, f32_of, f64_of, read};
 use std::collections::HashMap;
@@ -117,6 +118,11 @@ fn main() {
             let c = chunk_at(x as i32 / 16, z as i32 / 16, 16 * 384 * 16) + (z % 16 + x % 16 * 16) * 384;
             (got[i], want[c..c + 384].iter().rposition(|d| *d > 0.0).map_or(-1.0, |y| y as f32))
         }));
+    }
+
+    // Not of the land, but on it: lines of sight (needs a good stretch of land).
+    if n >= 16 {
+        rays::measure(&gpu, n, &floats(dir.join("density.bin")));
     }
 
     // 2. How fast is it? Many tiles, several under way at once, what the server needs read back.

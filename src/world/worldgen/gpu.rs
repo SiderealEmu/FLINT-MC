@@ -212,6 +212,23 @@ fn gpu_far_parts() {
         }
     }
     let features = t.elapsed().as_secs_f64() * 1e3 / made as f64;
+    // What is left to do with them before a player has one: the world's form, light, the packet.
+    let done: Vec<_> = (1..n - 1).flat_map(|z| (1..n - 1).map(move |x| (z * n + x) as usize)).collect();
+    let each = |t: Instant| t.elapsed().as_secs_f64() * 1e3 / done.len() as f64;
+    let t = Instant::now();
+    let mut world: Vec<_> = done.iter().map(|&i| crate::world::pipeline::to_chunk(&protos[i], crate::world::dim::Dim::Overworld)).collect();
+    let form = each(t);
+    let t = Instant::now();
+    for c in &mut world {
+        c.extra = Default::default();
+        crate::world::light::relight_chunk_standalone(c);
+        c.sky.iter_mut().chain(c.block_light.iter_mut()).for_each(|l| l.normalize());
+    }
+    let light = each(t);
+    let t = Instant::now();
+    let bytes: usize = world.iter().map(|c| crate::world::JavaChunk::build(c, 4, true, 0).spliced.deflated.len()).sum();
+    let packet = each(t);
+    eprintln!("then the world's form {form:.3}, light {light:.3}, Java's packet {packet:.3} ({} bytes)", bytes / done.len());
     // The band's density alone, and the biome cells alone, each on a new generator.
     let g = make();
     let t = Instant::now();

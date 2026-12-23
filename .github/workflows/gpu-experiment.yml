@@ -45,7 +45,7 @@ jobs:
         run: |
           sysctl -n machdep.cpu.brand_string hw.ncpu
           export FLINT_GPU_OUT=$PWD/data
-          for i in 1 2 3; do ./cpu/flint-tests gpu_far_parts --ignored --nocapture 2>&1 | grep "surface chunk"; done
+          for i in 1 2 3; do ./cpu/flint-tests gpu_far_parts --ignored --nocapture 2>&1 | grep -E "surface chunk|then the"; done
           for i in 1 2 3; do ./cpu/flint-tests gpu_export --ignored --nocapture 2>&1 | grep "ms a"; done
       - uses: Swatinem/rust-cache@v2
         with:
