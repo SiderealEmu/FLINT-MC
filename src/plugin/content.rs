@@ -105,8 +105,9 @@ pub struct Item {
     pub block: Option<usize>,
     /// What it does besides being an item (food, a tool, armour), if anything.
     pub uses: Option<super::item_uses::Uses>,
-    /// The component that tells Java clients its cooldown group (`use_cooldown`).
-    pub java_cooldown: (u16, Vec<u8>),
+    /// The components Java clients are told of every item: its cooldown group (`use_cooldown`)
+    /// and how rare it is.
+    pub java: Vec<(u16, Vec<u8>)>,
     /// The behaviour as the plugin wrote it, to see whether a reload changed it.
     pub behaviour: String,
 }
@@ -115,6 +116,12 @@ impl Item {
     /// Whether it is worn as armour.
     pub fn is_armour(&self) -> bool {
         self.uses.as_ref().is_some_and(|u| matches!(u.kind, super::item_uses::Kind::Armour(..)))
+    }
+
+    /// Whether Bedrock's game makes it from its block and is told no more of it than its name.
+    /// (A plant's item, or that of a block that burns, is one of its own that places the block.)
+    pub fn is_of_block(&self) -> bool {
+        self.block.is_some_and(|k| self.bedrock_id == block_item_id(k))
     }
 
     /// The tab of Bedrock's creative inventory it is in.
@@ -484,6 +491,7 @@ fn problem(it: &CustomItem) -> Option<String> {
         .or_else(|| texture_problem("texture", &it.texture))
         .or_else(|| super::item_uses::problem(&it.behaviour))
         .or_else(|| super::item_uses::care_problem(it))
+        .or_else(|| super::traits::problem(it.traits.as_ref()?, &it.behaviour))
         .or_else(|| {
             it.in_hand
                 .as_ref()
@@ -502,6 +510,7 @@ fn block_problem(b: &CustomBlock) -> Option<String> {
                 .then(|| "a slab lies flat: it can only turn as \"horizontal\", or not at all".into())
         })
         .or_else(|| like_problem(b))
+        .or_else(|| super::traits::problem(b.item_traits.as_ref()?, &super::ItemBehaviour::Plain))
         .or_else(|| b.item_texture.as_ref().and_then(|png| texture_problem("item's texture", png)))
         .or_else(|| (!b.hardness.is_finite() || b.hardness > 1.0e6).then(|| "its hardness is not a number the game can use".into()))
         .or_else(|| {
@@ -1378,7 +1387,7 @@ impl Registry {
                             plant: false,
                             block: None,
                             uses: super::item_uses::build(id, it, carrier),
-                            java_cooldown: super::item_uses::java_cooldown(id),
+                            java: vec![super::item_uses::java_cooldown(id), super::traits::java_rarity(it.traits.as_ref())],
                             behaviour: super::item_uses::describe(it),
                         }
                     }
@@ -1387,24 +1396,33 @@ impl Registry {
                         let b = &declared[*k].1;
                         let flat = flat[*k].as_deref();
                         item_art.push(flat.map(|icon| ItemArt { icon, worn: None, held: None, shield: None, in_hand: None }));
+                        let uses = b.item_traits.as_ref().map(|t| super::item_uses::build_of_block(t, carrier));
+                        // (Bedrock's game knows nothing of an item it makes from a block.)
+                        let own = flat.is_some() || uses.as_ref().is_some_and(|u| u.traits.need_an_entry(u.info));
                         Item {
                             id: id.to_string(),
                             display: b.display_name.trim().to_string(),
                             max_stack: 64,
                             handheld: false,
                             glint: false,
-                            bedrock_id: if flat.is_some() { first_bedrock_id + i as i16 } else { block_item_id(*k) },
+                            bedrock_id: if own { first_bedrock_id + i as i16 } else { block_item_id(*k) },
                             icon: if flat.is_some() { icons[i].clone() } else { String::new() },
                             plant: b.plant.is_some(),
                             block: Some(*k),
-                            uses: None,
-                            java_cooldown: super::item_uses::java_cooldown(id),
-                            behaviour: String::new(),
+                            uses,
+                            java: vec![super::item_uses::java_cooldown(id), super::traits::java_rarity(b.item_traits.as_ref())],
+                            behaviour: super::traits::describe(b.item_traits.as_ref()),
                         }
                     }
                 }
             })
             .collect();
+        for it in &items {
+            let known = |id: &str| id.strip_prefix("minecraft:").is_some_and(|v| items::item_id(v).is_some()) || all.iter().any(|(own, _)| *own == id);
+            for id in it.uses.iter().flat_map(|u| u.traits.unknown(known)) {
+                log::warn!("{} leaves \"{id}\" behind, which no plugin here has: it will leave nothing", it.id);
+            }
+        }
         let block_names = atlas_names(declared.iter().map(|(id, _)| id.as_str()));
         let model_names = atlas_names(models.iter().map(|m| m.id.as_str()));
         let clear_models: Vec<(bool, bool)> = models.iter().map(|m| any_clear(m.textures.iter().map(|png| clear_places(png)))).collect();
@@ -2784,6 +2802,7 @@ pub mod tests {
             redstone_only: false,
             sapling: None,
             decays: false,
+            item_traits: None,
         }
     }
 
@@ -3060,7 +3079,30 @@ pub mod tests {
             repaired_by: None,
             enchanting: None,
             in_hand: None,
+            traits: None,
         }
+    }
+
+    #[test]
+    fn a_block_that_burns_has_an_item_of_its_own_on_bedrock() {
+        use crate::plugin::{ItemTraits, Leftover, Rarity};
+        let none = ItemTraits { description: Vec::new(), rarity: Rarity::Common, burns: 0, composts: 0.0, leaves: Leftover::Nothing, leaves_eaten: None, fireproof: false };
+        let with = |name: &str, traits: Option<ItemTraits>| ("gems".to_string(), CustomBlock { item_traits: traits, ..block(name, name) });
+        let blocks = vec![
+            with("bricks", Some(ItemTraits { description: vec!["Of ruby".into()], ..none.clone() })),
+            with("planks", Some(ItemTraits { burns: 300, ..none.clone() })),
+            with("stone", None),
+            with("wrong", Some(ItemTraits { composts: 2.0, ..none })),
+        ];
+        let reg = Registry::build(check(Declared { blocks, ..Default::default() }), 900).unwrap();
+        let of = |id: &str| reg.item(id).map(|it| (it.is_of_block(), it.bedrock_id, it.icon.as_str()));
+        // (What a tooltip says goes with each stack.)
+        assert_eq!(of("gems:bricks"), Some((true, block_item_id(0), "")));
+        assert_eq!(of("gems:planks"), Some((false, 901, "")));
+        assert_eq!(of("gems:stone"), Some((true, block_item_id(2), "")));
+        assert_eq!(of("gems:wrong"), None, "refused");
+        let fuel = |id: &str| reg.item(id).unwrap().uses.as_ref().map(|u| u.info.fuel);
+        assert_eq!((fuel("gems:planks"), fuel("gems:bricks"), fuel("gems:stone")), (Some([300, 150]), Some([0, 0]), None));
     }
 
     #[test]

@@ -158,6 +158,20 @@ fn put_tree(id: &str, l: &mut Region, r: &mut Random, p: wl::P, wide: i32) -> bo
     true
 }
 
+/// What a feature changed, from below and from the north west.
+fn changes(protos: &[Proto], before: &[Layers<u16>]) -> Vec<(P, u16)> {
+    let mut changed: Vec<(P, u16)> = Vec::new();
+    for (pr, old) in protos.iter().zip(before) {
+        for (j, (&a, &b)) in old.iter().zip(pr.blocks.iter()).enumerate() {
+            if a != b {
+                changed.push(([pr.cx * 16 + (j & 15) as i32, pr.min_y + (j >> 8) as i32, pr.cz * 16 + ((j >> 4) & 15) as i32], b));
+            }
+        }
+    }
+    changed.sort_by_key(|(p, _)| (p[1], p[2], p[0]));
+    changed
+}
+
 /// How wide a template can be that a sapling turns into.
 const TREE_WIDE: i32 = 32;
 
@@ -264,6 +278,15 @@ impl Sim {
     /// Runs `f` on a worldgen region copied from the 3x3 loaded chunks around `center`; when it
     /// returns true the changes are written back. False if a chunk there is not loaded.
     pub(super) fn in_region(&mut self, center: P, f: impl FnOnce(&mut Region, &mut Random) -> bool) -> bool {
+        self.in_region_if(center, |_, _| true, f)
+    }
+
+    /// The same for a tree that grows out of the block at `p`, if the plugins let it.
+    fn tree_in_region(&mut self, p: P, center: P, f: impl FnOnce(&mut Region, &mut Random) -> bool) -> bool {
+        self.in_region_if(center, |s, changed| s.plugin_tree_grow(p, changed.iter().map(|&(q, _)| q)), f)
+    }
+
+    fn in_region_if(&mut self, center: P, may: impl FnOnce(&mut Self, &[(P, u16)]) -> bool, f: impl FnOnce(&mut Region, &mut Random) -> bool) -> bool {
         let cc = ChunkPos::of_block(center[0], center[2]);
         let mut protos: Vec<Proto> = Vec::with_capacity(9);
         for dz in -1..=1 {
@@ -294,24 +317,20 @@ impl Sim {
             };
             f(&mut region, &mut rand)
         };
-        if ok {
-            self.apply_region(&protos, &before);
+        if !ok {
+            return false;
         }
-        ok
+        let changed = changes(&protos, &before);
+        if !may(self, &changed) {
+            return false;
+        }
+        self.apply_region(&protos, &changed);
+        true
     }
 
     /// Writes what a feature changed into the world.
-    fn apply_region(&mut self, protos: &[Proto], before: &[Layers<u16>]) {
-        let mut changed: Vec<(P, u16)> = Vec::new();
-        for (pr, old) in protos.iter().zip(before) {
-            for (j, (&a, &b)) in old.iter().zip(pr.blocks.iter()).enumerate() {
-                if a != b {
-                    changed.push(([pr.cx * 16 + (j & 15) as i32, pr.min_y + (j >> 8) as i32, pr.cz * 16 + ((j >> 4) & 15) as i32], b));
-                }
-            }
-        }
-        changed.sort_by_key(|(p, _)| (p[1], p[2], p[0]));
-        for &(p, s) in &changed {
+    fn apply_region(&mut self, protos: &[Proto], changed: &[(P, u16)]) {
+        for &(p, s) in changed {
             self.set_block_flags(p, s, fl::NEIGHBORS | fl::CLIENTS | fl::KNOWN_SHAPE);
         }
         for pr in protos {
@@ -339,7 +358,7 @@ impl Sim {
         }
         // StructureTemplate.updateShapeAtEdge (update mode 3).
         let set: HashSet<P> = changed.iter().map(|c| c.0).collect();
-        for &(p, _) in &changed {
+        for &(p, _) in changed {
             for d in ALL_DIRS {
                 let q = rel(p, d);
                 if set.contains(&q) {
@@ -394,7 +413,7 @@ impl Sim {
         if let Some(mega) = pick(g.mega, &mut r) {
             if let Some((dx, dz)) = self.two_by_two(state, p) {
                 let seed = r.next_long();
-                return self.in_region(p, |l, rr| {
+                return self.tree_in_region(p, p, |l, rr| {
                     rr.set_seed(seed);
                     for (ox, oz) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
                         remove_sapling(l, gp([p[0] + dx + ox, p[1], p[2] + dz + oz]));
@@ -407,7 +426,7 @@ impl Sim {
         let list = if flowers && !g.flowers.is_empty() { g.flowers } else { g.trees };
         let Some(name) = pick(list, &mut r) else { return false };
         let seed = r.next_long();
-        self.in_region(p, |l, rr| {
+        self.tree_in_region(p, p, |l, rr| {
             rr.set_seed(seed);
             remove_sapling(l, gp(p));
             place_configured(name, l, rr, gp(p))
@@ -425,7 +444,7 @@ impl Sim {
         };
         let Some(tree) = wf::pick_weighted(list, &mut r) else { return false };
         let seed = r.next_long();
-        self.in_region(corner, |l, rr| {
+        self.tree_in_region(p, corner, |l, rr| {
             rr.set_seed(seed);
             for (ox, oz) in [(0, 0), (1, 0), (0, 1), (1, 1)].into_iter().filter(|&(ox, oz)| ox < wide && oz < wide) {
                 remove_sapling(l, gp([corner[0] + ox, corner[1], corner[2] + oz]));
@@ -598,7 +617,7 @@ impl Sim {
             }
             "MushroomBlock" => {
                 let name = if registry().block_of(state).name == "red_mushroom" { "huge_red_mushroom" } else { "huge_brown_mushroom" };
-                self.in_region(p, |l, r| {
+                self.tree_in_region(p, p, |l, r| {
                     let rest = crate::game::fluid::legacy_block(state);
                     l.set(gp(p), rest, 3);
                     place_configured(name, l, r, gp(p))
@@ -606,7 +625,7 @@ impl Sim {
             }
             "NetherFungusBlock" => {
                 let name = if registry().block_of(state).name == "warped_fungus" { "warped_fungus_planted" } else { "crimson_fungus_planted" };
-                self.in_region(p, |l, r| place_configured(name, l, r, gp(p)));
+                self.tree_in_region(p, p, |l, r| place_configured(name, l, r, gp(p)));
             }
             "BonemealableFeaturePlacerBlock" => {
                 let name = if registry().block_of(state).name == "pale_moss_block" { "pale_moss_patch_bonemeal" } else { "moss_patch_bonemeal" };

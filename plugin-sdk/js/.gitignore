@@ -1,0 +1,4 @@
+node_modules/
+*.wasm
+/flint-plugin.d.ts
+/wit/

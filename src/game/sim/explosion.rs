@@ -421,7 +421,10 @@ impl Sim {
             self.creaking_heart_broken(p, state, blast_damage(damage, by));
             let mut be = if registry().info(state).has(flag::BLOCK_ENTITY) { self.take_block_entity(p) } else { None };
             if !tnt {
-                for mut s in self.block_loot(state, p, source, ItemStack::EMPTY, radius, None) {
+                let items = self.block_loot(state, p, source, ItemStack::EMPTY, radius, None);
+                let (items, xp) = self.plugin_block_drops(None, p, state, items, 0, false);
+                self.pop_experience(p, xp);
+                for mut s in items {
                     // `addOrAppendStack`.
                     for (_, c) in stacks.iter_mut() {
                         if s.is_empty() {

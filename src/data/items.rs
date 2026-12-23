@@ -247,7 +247,8 @@ thread_local! {
 /// On this thread, plugins' items are in these item tags (none: as it was).
 #[cfg(test)]
 pub fn put_in_tags(own: &[(&'static str, &str)]) {
-    let own: Vec<_> = own.iter().map(|(tag, id)| (*tag, vec![id.to_string()])).collect();
+    let in_tag = |tag: &str| own.iter().filter(|o| o.0 == tag).map(|o| o.1.to_string()).collect::<Vec<_>>();
+    let own: Vec<_> = own.iter().map(|(tag, _)| (*tag, in_tag(tag))).collect();
     OWN_IN_TEST.with(|t| t.set(Box::leak(own.into_boxed_slice())));
 }
 

@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.69.0;
+package flint:plugin@0.71.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -629,6 +629,64 @@ interface types {
         /// How it lies in a hand. None: as an item of its size does, a tool upright and
         /// anything else flat. Not for armour and shields.
         in-hand: option<in-hand>,
+        /// What it is good for besides (fuel, compost, a mould that is used again) and what
+        /// its tooltip says. None: nothing more than its name.
+        traits: option<item-traits>,
+    }
+
+    /// What an item of a plugin's own is good for besides its behaviour, and what its tooltip
+    /// says of it. Both editions show and honour all of it: a player can put the item into a
+    /// furnace's fuel slot, a hopper brings it there, a composter takes it.
+    record item-traits {
+        /// Lines under its name in the tooltip, at most 16 of up to 128 characters each. They
+        /// are grey unless `§` codes in them say otherwise. A stack's own `lore` comes below.
+        description: list<string>,
+        /// How rare it is: the colour of its name in the tooltip, and in the chat where the
+        /// game names it.
+        rarity: rarity,
+        /// For how many ticks one burns as fuel in a furnace: 100 a stick, 300 planks, 1600 a
+        /// lump of coal, 16000 a block of it. Smokers and blast furnaces, which cook twice as
+        /// fast, burn it in half the time. 0: it is no fuel.
+        burns: u16,
+        /// The chance, to a hundredth, that one of it fills a composter by a layer: 0.3
+        /// seeds, 0.65 a crop, 0.85 bread, 1 a cake. 0: a composter does not take it.
+        composts: f32,
+        /// What stays where one is used up to make something: in the grid of a crafting table
+        /// or a crafter, as fuel in a furnace, as the reagent of a brewing stand.
+        leaves: leftover,
+        /// What is left in the hand of who eats or drinks one, by id: `minecraft:bowl` of a
+        /// stew. Of food only.
+        leaves-eaten: option<string>,
+        /// Fire and lava do not destroy it where it lies on the ground, as anything of
+        /// netherite.
+        fireproof: bool,
+    }
+
+    /// How rare an item is, as vanilla has it.
+    enum rarity {
+        /// Its name is white: most things.
+        common,
+        /// Yellow: a totem of undying.
+        uncommon,
+        /// Light blue: a trident.
+        rare,
+        /// Pink: a mace.
+        epic,
+    }
+
+    /// What stays of an item that was used to make something.
+    variant leftover {
+        /// Nothing: it is used up.
+        nothing,
+        /// Another item, by id: `minecraft:bucket` of anything in a bucket.
+        item(string),
+        /// The item itself, as it was: a mould, a pattern. (As fuel it never burns up.)
+        itself,
+        /// The item itself, worn down by so many points: a hammer, a saw. It breaks when it has
+        /// none left. Only for an item that wears down (a tool, or a held item with a
+        /// durability). Unbreaking does not help it here. Two of them in a grid with nothing
+        /// else are one repaired, as ever.
+        worn(u16),
     }
 
     /// How an item lies in the hand of whoever holds it: larger than the game's own, for a
@@ -1060,6 +1118,9 @@ interface types {
         /// `true`, those that say `true` stay, and so says every one a player places. Whoever
         /// breaks it with shears or Silk Touch gets the block itself, whatever it drops.
         decays: bool,
+        /// What its item is good for besides placing it (planks that burn, leaves for a
+        /// composter) and what its tooltip says. None: nothing more than its name.
+        item-traits: option<item-traits>,
     }
 
     /// A tree that a sapling of a plugin's turns into.
@@ -2501,6 +2562,49 @@ interface types {
         replace(item-stack),
     }
 
+    /// What a block or a mob is about to drop.
+    record drops {
+        items: list<item-stack>,
+        /// Points of experience, which come as orbs.
+        experience: u32,
+    }
+
+    /// A plugin's answer to `drops`.
+    variant drops-outcome {
+        unhandled,
+        allow,
+        /// Nothing drops.
+        cancel,
+        /// This drops instead.
+        change(drops),
+    }
+
+    /// What a dying player is about to leave behind, and what they keep.
+    record player-drops {
+        /// What falls to the ground: all they carried and wore, less what the Curse of Vanishing
+        /// takes.
+        items: list<item-stack>,
+        /// What they have again when they come back, each in the slot it was in. (Something they did
+        /// not have goes wherever there is room.) Nothing, or all they had where the game rule
+        /// `keep_inventory` is on.
+        keep: list<item-stack>,
+        /// Points of experience, which come as orbs.
+        experience: u32,
+        /// They come back with the levels they had.
+        keep-levels: bool,
+    }
+
+    /// A plugin's answer to `player-drops`.
+    variant player-drops-outcome {
+        unhandled,
+        allow,
+        /// Nothing drops: they keep all they had, and their levels.
+        cancel,
+        /// It goes this way instead. To let them keep something, move it from `items` to `keep`:
+        /// what is in neither is gone.
+        change(player-drops),
+    }
+
     /// A plugin's answer to how long a fish takes to notice a bobber.
     variant fish-wait-outcome {
         unhandled,
@@ -3253,6 +3357,11 @@ interface server {
     knows-recipe: func(player: s32, recipe: string) -> bool;
     /// Replace one slot (numbered as in `inventory`); none empties it.
     set-slot: func(player: s32, slot: u8, item: option<item-stack>) -> result<_, string>;
+    /// The slot of the hotbar a player has turned to, 0 to 8: `held-item` is what is in that slot
+    /// of `inventory`. None: no such player.
+    held-slot: func(player: s32) -> option<u32>;
+    /// Turn a player to another slot of their hotbar (0 to 8).
+    set-held-slot: func(player: s32, slot: u32) -> result<_, string>;
     /// The 27 slots of the player's ender chest.
     ender-chest: func(player: s32) -> list<option<item-stack>>;
     set-ender-slot: func(player: s32, slot: u8, item: option<item-stack>) -> result<_, string>;
@@ -3957,7 +4066,7 @@ interface server {
 /// Events the server tells a plugin about. Each returns an `outcome`; events that can be
 /// cancelled say so.
 interface events {
-    use types.{blow, hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, heal-cause, heal-outcome, experience-outcome, effect, equipment-slot, form-response, menu-click, http-response, socket-event, found-place, announcement, teleport-cause, weather, structure-click, reply};
+    use types.{blow, hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, drops, drops-outcome, player-drops, player-drops-outcome, heal-cause, heal-outcome, experience-outcome, effect, equipment-slot, form-response, menu-click, http-response, socket-event, found-place, announcement, teleport-cause, weather, structure-click, reply};
 
     // ----- players coming and going -----
 
@@ -4132,6 +4241,22 @@ interface events {
     /// and rain and a roof over the water still change the pace. Can be changed.
     on-fish-wait: func(player: player, at: location, ticks: u32) -> fish-wait-outcome;
 
+    // ----- what is left behind -----
+
+    /// A block that goes drops this. `player` broke it (or a plugin did for them); without one it
+    /// was an explosion, water, a piston, or it had nothing to stand on any more. When a player
+    /// breaks a block in survival mode this comes even if it drops nothing, as glass does, or ore
+    /// under the wrong tool. What was in a chest or a machine falls out by itself and is not told,
+    /// and the game rule `block_drops` has the last word. Can be cancelled or changed.
+    on-block-drops: func(player: option<player>, pos: block-pos, block: string, drops: drops) -> drops-outcome;
+    /// A mob dies and drops this: what its loot table gives, what it carried and wore, and its
+    /// experience. `killer` is the entity id of who killed it, if anybody did. Comes before
+    /// `on-entity-death`, and not when there is nothing. Can be cancelled or changed.
+    on-entity-drops: func(entity: entity, killer: option<s32>, drops: drops) -> drops-outcome;
+    /// A player dies and leaves this behind. Comes before `on-death`. Can be cancelled (they keep
+    /// everything) or changed: let them keep some of it, or their levels.
+    on-player-drops: func(player: player, drops: player-drops) -> player-drops-outcome;
+
     // ----- life and death -----
 
     /// A player is about to take damage (`cause` is the vanilla damage type, such as
@@ -4208,6 +4333,11 @@ interface events {
     /// enderman taking a block. `cause` says why, and whether it can be cancelled (the
     /// block then stays as it was). Busy worlds send many of these, so keep it quick.
     on-block-change: func(pos: block-pos, old: string, new: string, cause: block-cause) -> outcome;
+    /// A sapling, a mushroom or a fungus is about to turn into a tree (or a huge mushroom):
+    /// `blocks` are all those that will change, its own among them. `player` is who used bone meal
+    /// on it, if it did not grow by itself. Can be cancelled: it stays as it is and tries again
+    /// some other time. (`on-block-change` is told of each block, once this one lets it grow.)
+    on-tree-grow: func(player: option<player>, pos: block-pos, block: string, blocks: list<block-pos>) -> outcome;
     /// A piston is about to push blocks (`extending`) or pull them back; `blocks` are the
     /// ones it moves, where they are now (none when it moves only its own head). Can be
     /// cancelled: nothing moves (a sticky piston that is pulling back still retracts).

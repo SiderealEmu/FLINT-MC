@@ -1,0 +1,64 @@
+// What a plugin imports: `import { server, after } from 'flint-plugin'`.
+import { version } from 'flint:tables'
+import { server } from './server.js'
+import { waitFor } from './waiting.js'
+
+export { server } from './server.js'
+export { after, cancel, every, sleep } from './time.js'
+export { text, utf8 } from './text.js'
+export const apiVersion = version
+
+/** Nothing but its argument: it is there for editors, which then know what belongs in it. */
+export const plugin = is => is
+
+/**
+ * Asks a player something and waits for the answer: `await ask(player, { confirm: { title: 'Sure?' } })`.
+ * It is `undefined` when they closed the form or left; the number of the button; true or false;
+ * or a list with what each field holds.
+ */
+export const ask = (player, form) =>
+  waitFor('form', server.showForm(player, form), typeof player === 'number' ? player : player.id)
+
+/** Looks for the nearest biome or structure of a kind and waits for it. `undefined`: there is none. */
+export const findPlace = (near, kind, what) => waitFor('place', server.findPlace(near, kind, what))
+
+/** Small things to keep, by name: numbers, texts, lists, objects, whatever JSON can say. */
+export const storage = {
+  get(key, otherwise) {
+    const kept = server.storageGet(key)
+    if (kept === undefined) return otherwise
+    try {
+      return JSON.parse(kept)
+    } catch {
+      return kept
+    }
+  },
+  set: (key, value) => server.storageSet(key, JSON.stringify(value)),
+  delete: key => server.storageDelete(key),
+  keys: (prefix = '') => server.storageKeys(prefix),
+}
+
+const toDb = value => {
+  if (value === null || value === undefined) return 'null'
+  if (typeof value === 'boolean') return { integer: value ? 1 : 0 }
+  if (typeof value === 'bigint' || Number.isSafeInteger(value)) return { integer: value }
+  if (typeof value === 'number') return { real: value }
+  return typeof value === 'string' ? { text: value } : { blob: value }
+}
+const fromDb = ({ tag, val }) => (tag === 'null' ? null : tag === 'integer' && Number.isSafeInteger(Number(val)) ? Number(val) : val)
+
+/** The plugin's own database (SQLite): `db.all('SELECT * FROM homes WHERE owner = ?', player.uuid)`. */
+export const db = {
+  /** Every row a query finds, as an object with its columns. */
+  all(sql, ...values) {
+    const { columns, rows } = server.dbQuery(sql, values.map(toDb))
+    return rows.map(row => Object.fromEntries(row.map((value, i) => [columns[i], fromDb(value)])))
+  },
+  /** The first row, or `undefined`. */
+  get: (sql, ...values) => db.all(sql, ...values)[0],
+  /** Changes something; returns how many rows. */
+  run: (sql, ...values) => Number(server.dbExecute(sql, values.map(toDb))),
+  /** Several statements at once, such as those that make the tables. */
+  batch: sql => server.dbBatch(sql),
+}
+

@@ -1,0 +1,25 @@
+{
+  "name": "flint-plugin",
+  "version": "0.1.0",
+  "description": "Write plugins for the Flint Minecraft server in JavaScript or TypeScript",
+  "license": "MIT OR Apache-2.0",
+  "private": true,
+  "type": "module",
+  "bin": { "flint-plugin": "flint-plugin.mjs" },
+  "types": "./flint-plugin.d.ts",
+  "scripts": {
+    "prepare": "node flint-plugin.mjs types",
+    "examples": "node flint-plugin.mjs build examples/fortune --out ../target/wasm32-wasip2/release/fortune.wasm",
+    "test": "node --test test/wit.test.mjs test/sdk.test.mjs"
+  },
+  "dependencies": {
+    "componentize-qjs": "0.7.0",
+    "esbuild": "0.28.2"
+  },
+  "devDependencies": {
+    "typescript": "7.1.2"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
