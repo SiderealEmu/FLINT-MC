@@ -988,6 +988,13 @@ what it sends.
   game had seen when the player took their next steps, so a slow connection does not blur where
   they stand. Bedrock's blocks are entities that can be stood on, and players there are taken along
   by their speed. Mobs and items see the structure's boxes among the world's when they move.
+  Clients draw entities only so far (Java's game is sent a structure within 160 blocks, and
+  Bedrock's is said to draw entities up to 64 to 90 blocks), but blocks to the end of their view.
+  So from further away a player is shown a structure as blocks, which only their game knows, where
+  the world has air (`game/shade.rs`): standing the nearest way blocks can, and moved on once a
+  second, or every two for more than 500 blocks. One that was put away with its chunk stays in
+  sight where it was last; that is kept in `data/minecraft/flint_structures.dat`
+  (`game/sim/structure_shades.rs`).
   A block can
   have properties of its own (`lit`, `age`) beside the way it is turned, with pictures, a
   model and light for each value: they are states like any other in the block tables, one for
@@ -1293,7 +1300,7 @@ min_view_distance = 4     # live adjustment never goes below this
 [far_terrain]             # far terrain, see below (off by default)
 enabled = false
 real_distance = 8         # chunks around each player that are real: loaded, ticking, top to bottom
-view_distance = 36        # the most a player sees, surface chunks included (replaces view_distance when on)
+view_distance = 96        # the most a player sees, surface chunks included (replaces view_distance when on)
 
 [upgrade]                 # live updates, see docs/live-updates.md
 watch = false             # update by itself when the binary on disk changes
@@ -1329,7 +1336,7 @@ Flint sorts devices into three classes:
 | high | memory tier 3 and up; Xbox, PlayStation, Windows, macOS, Linux; every Java client | none |
 
 By default no class has a limit of its own: every player gets the render distance their own
-game asks for, up to `view_distance` (36). That request is already fitted to the device,
+game asks for, up to `view_distance` (36; with [far terrain](#far-terrain) 96). That request is already fitted to the device,
 because the game only lets a player set what their device can show: a Switch asks for far
 less than an Xbox Series X, and a Java client for at most 32. A player who wants less
 lowers the render distance in their video settings. A server that wants to spare weak
@@ -1350,7 +1357,7 @@ distances, as vanilla tells them.
 (Java: keep-alive round trips; Bedrock: RakNet's own measure and a NetworkStackLatency probe
 every 5 seconds) and how fast chunks are taken in (Java: the client confirms every batch;
 Bedrock: how fast the transport drains). Every 2 seconds it looks at both. Chunks arriving
-slower than a new row of the view per second while more are waiting, or latency well above
+slower than a new row of the view (of 32 chunks at most) per second while more are waiting, or latency well above
 the connection's own best (twice the best plus 150 ms), count as trouble. Four seconds of
 trouble take detail down a step; 30 quiet seconds bring a step back, and the wait doubles
 each time a returned step does not hold.
@@ -1383,7 +1390,9 @@ Chunk pacing: a Java client may have half a second's worth of chunks on their wa
 from its confirmations, at least 64 chunks); a client that never confirms gets everything
 after 10 seconds, as before. A Bedrock connection stops queueing chunks while the transport
 holds back more than 256 KB, so a movement or a hit is never stuck behind megabytes of
-terrain. Players on the same machine or network get compression level 1 (bandwidth is free
+terrain. While chunks go out and the client answers late, that room is halved, down to 16 KB,
+before anything counts as trouble: a view of 96 chunks then takes longer to fill, instead of
+being cut short. Players on the same machine or network get compression level 1 (bandwidth is free
 there, CPU is not); a struggling connection gets two levels more than `compression_level`.
 Split-screen players share the first player's device class and connection measurements.
 A Java player is sent the chunks vanilla sends for a view distance (`world/view.rs`, vanilla's
@@ -1436,8 +1445,23 @@ when that is shorter: the world runs no farther than both).
 Limits: the ground is the same height as the real chunk's in over 99 % of columns; what
 differs is cave mouths and ravines (they appear when the real chunk arrives). Trees are the
 same kinds in the same biomes, but in some chunks they stand elsewhere than in the real
-chunk. Places someone visited before are shown as they were left. Only the overworld has surface chunks: in the Nether,
-the End and flat worlds the view stays at `view_distance`.
+chunk. Only the overworld has surface chunks: in the Nether, the End and flat worlds the
+view stays at `view_distance`.
+
+**What was built is seen from afar.** Places someone visited before are shown as they were
+left, without loading them. Of such a chunk only what can be seen from outside is sent
+(`world/hollow.rs`): every block daylight reaches and those right behind it, with stone in the
+place of the rest, so caves and ores cost far players nothing. Blocks that change while a
+player looks on from afar change on their screen as they do near by. Structures of data packs
+and plugins are in the surface chunks whatever generation step they are in, as that says
+little about where a structure of theirs stands.
+
+**How far.** Each player gets what their own game asks for: the slider in its video settings,
+which every device has another end for (Bedrock on a PC 96, consoles 16 to 36, Java 32). No
+server can make a game show more. A view of 96 chunks is 29,000 of them, eight times one of
+36: a chunk is compressed in memory once its packet is made, a packet is dropped a minute
+after it was last sent, and a player asks for 1,024 at a time, so that players who come to new
+land at the same time take turns.
 
 ### Split screen
 
@@ -2356,7 +2380,11 @@ identity, so a login naming a player who is already on the console is taken as a
   `nethernet_bot far` (Bedrock) join a server with a real distance of 4 and a view of 16:
   the whole view arrives, each chunk once, chunks past the real distance are surface
   chunks, and after a teleport of five chunks exactly the 45 chunks that came within the
-  real distance are sent again as real chunks.
+  real distance are sent again as real chunks. `nethernet_bot farview` (Bedrock) asks for 96
+  chunks, times them, and has a tower built 72 chunks away, of which every block must arrive.
+  Unit tests: a tower at the side of a chunk is there from afar and the packet is under half
+  the size; a house with a window keeps its inside and a closed one does not
+  (`world/hollow.rs`); a data pack's houses stand in the surface chunks as in the real ones.
 - **Live updates:** Java, Bedrock (RakNet, also encrypted) and NetherNet bots, and a
   split-screen console with three players, stay connected
   through two updates in a row and through one that is called off; the checks are listed in

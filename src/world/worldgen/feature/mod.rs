@@ -491,11 +491,12 @@ impl Decorator {
         let total = self.steps.len().max(11);
         let mut todo: Vec<i32> = Vec::new();
         for step in 0..total {
+            // (Of a step that does not run there may still be structures: `Def::shows`.)
+            if let Some((g, refs)) = structures.filter(|(_, refs)| !refs.is_empty()) {
+                super::structure::place_step(g, l, refs, step, &mut random, dec);
+            }
             if steps >> step & 1 == 0 {
                 continue;
-            }
-            if let Some((g, refs)) = structures {
-                super::structure::place_step(g, l, refs, step, &mut random, dec);
             }
             todo.clear();
             let none = Default::default();

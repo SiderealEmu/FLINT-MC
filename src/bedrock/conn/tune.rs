@@ -11,6 +11,8 @@ use crate::net::tune::{Throttle, Tuner};
 const BACKLOG: usize = 256 * 1024;
 /// How often the client is asked to answer a latency probe, and how long an answer may take.
 const PROBE_EVERY: Duration = Duration::from_secs(5);
+/// The same while chunks are on their way, whose pace goes by the answers.
+const PROBE_FILLING: Duration = Duration::from_secs(1);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// One connection's tuning state.
@@ -123,7 +125,7 @@ impl Conn {
 
     /// Whether another group of chunks may be queued.
     pub(super) fn chunk_room(&mut self) -> bool {
-        self.backlog() < BACKLOG
+        self.backlog() < self.tune.tuner.chunk_bytes(BACKLOG)
     }
 
     /// How far behind the connection is. A split-screen player shares the primary's
@@ -143,19 +145,16 @@ impl Conn {
 
     pub(super) fn chunks_sent(&mut self, n: usize) {
         self.tune.sent += n;
+        self.tune.tuner.filling();
     }
 
     /// Runs after every turn of the connection's loop: sends chunks that were waiting for
     /// room, lets held-back mob movement go, measures, and adjusts.
     pub(super) fn tune_turn(&mut self) {
         let now = Instant::now();
-        if self.tune.blocked && self.backlog() < BACKLOG / 2 {
+        if self.tune.blocked && self.backlog() < self.tune.tuner.chunk_bytes(BACKLOG) / 2 {
             self.tune.blocked = false;
-            if let Some(c) = self.center {
-                let mut want = self.missing_chunks(c);
-                want.sort_by_key(|p| (p.x - c.x).pow(2) + (p.z - c.z).pow(2));
-                self.send_chunks(&want);
-            }
+            self.send_missing();
             if !self.tune.blocked {
                 self.tune.saturated = None;
             }
@@ -165,6 +164,7 @@ impl Conn {
             return;
         }
         // Latency: the transport's own measure, and a probe the client's game answers.
+        let early = if self.tune.blocked || !self.far_asked.is_empty() { PROBE_EVERY - PROBE_FILLING } else { Duration::ZERO };
         if let Some(sent) = self.tune.probe {
             if now.duration_since(sent) > PROBE_TIMEOUT {
                 self.tune.probe = None;
@@ -172,7 +172,7 @@ impl Conn {
             }
         } else if self.split.sub != 0 {
             // A split-screen player: the primary measures the connection they share.
-        } else if now >= self.tune.next_probe && self.tune.unanswered < 2 {
+        } else if now + early >= self.tune.next_probe && self.tune.unanswered < 2 {
             self.tune.probe = Some(now);
             self.tune.next_probe = now + PROBE_EVERY;
             self.send(NETWORK_STACK_LATENCY, |b| {

@@ -724,6 +724,9 @@ for what Flint already does):
 - [x] A game loop that never waits on chunk generation (only commands to new land still do)
 - [x] Java players get the same chunks as from vanilla for a view distance: one further than it,
   with the corners rounded off
+- [x] Up to 96 chunks of view for Bedrock (`[far_terrain]`), with plugins' and packs' structures in
+  the distant land and moving structures shown as blocks from afar. Tested with scripted clients;
+  how it looks on real devices still needs checking.
 - [x] Device-aware tuning: each player's view distance, chunk pacing, far-away mob
   movement, particles and compression follow their device (Bedrock tells the server what it
   runs on) and how their connection copes (both editions). Tested with scripted clients;

@@ -39,7 +39,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 /// Fewer mobs than this are not worth waking anybody for. (Tests want to see it at work.)
 const LEAST: usize = if cfg!(test) { 1 } else { 32 };
 /// The most that are thought ahead at once.
-const MOST: usize = 1024;
+const MOST: usize = 8192;
 /// So many in vain in a row, and the others are thought again.
 const VAIN: u32 = 12;
 /// So many turns before it is needed, the memory of a thought is asked for.
@@ -111,6 +111,8 @@ pub(super) struct Ahead {
     /// The number of the last change to a chunk before, and to the points of interest.
     edits: u64,
     poi: u64,
+    /// `Forced::version` then.
+    forced: u64,
     /// How many thoughts in a row were in vain.
     vain: u32,
 }
@@ -120,54 +122,60 @@ pub(super) struct Ahead {
 /// the clock tells. (It decides who does the work, never what comes of it.)
 #[derive(Default)]
 struct Worth {
-    trial: Trial,
+    /// Ticks left until the next trial, or of the one that is on.
     left: u32,
-    /// Nanoseconds a mob, of the trial that is on.
-    took: Vec<u64>,
-    alone: u64,
+    trial: bool,
     ahead: bool,
-}
-
-#[derive(Default, Clone, Copy, PartialEq)]
-enum Trial {
-    #[default]
-    None,
-    Alone,
-    Ahead,
+    /// How long to stay alone when all cores were no quicker.
+    rest: u32,
+    /// Nanoseconds a mob in the ticks of the trial, alone and ahead.
+    took: [Vec<u64>; 2],
 }
 
 impl Worth {
     /// Mobs' turns shorter than this on one core are left to it.
     const LEAST_NS: u64 = 4_000_000;
-    const TICKS: u32 = 8;
+    /// Both ways take turns, so that whatever else the computer is at slows both down.
+    const TRIAL: u32 = 24;
+
+    /// The ways of a trial: twice alone, twice ahead, and so on (goals are gone over every other
+    /// tick).
+    fn way(left: u32) -> bool {
+        left % 4 < 2
+    }
 
     /// A tick begins: whether to think ahead in it.
     fn next(&mut self, mobs: usize) -> bool {
         if self.left == 0 {
-            self.took.sort_unstable();
-            let middle = self.took.get(self.took.len() / 2).copied().unwrap_or(0);
-            self.took.clear();
-            (self.trial, self.left) = match self.trial {
-                Trial::None => (Trial::Alone, Worth::TICKS),
-                Trial::Alone => {
-                    (self.alone, self.ahead) = (middle, false);
-                    if middle * mobs as u64 >= Worth::LEAST_NS { (Trial::Ahead, Worth::TICKS) } else { (Trial::None, 100) }
-                }
-                Trial::Ahead => {
-                    self.ahead = middle * 10 < self.alone * 9;
-                    (Trial::None, if self.ahead { 1200 } else { 200 })
-                }
-            };
+            if self.trial {
+                let [alone, ahead] = &mut self.took;
+                self.ahead = middle(ahead) * 20 < middle(alone) * 19;
+                // (Perhaps something else kept the cores busy, players who came all at once: asked
+                // again soon, and less and less often.)
+                self.rest = if self.ahead { 0 } else { (self.rest * 2).clamp(40, 1200) };
+            }
+            self.took = Default::default();
+            self.trial = !self.trial;
+            self.left = if self.trial { Worth::TRIAL } else if self.ahead { 1200 } else { self.rest };
+        }
+        // (With so few, one core is quick enough: no need to try the other way.)
+        if self.trial && self.took[0].len() == 2 && self.took[0][1].min(self.took[0][0]) * (mobs as u64) < Worth::LEAST_NS {
+            (self.trial, self.ahead, self.left) = (false, false, 100);
         }
         self.left -= 1;
-        self.trial == Trial::Ahead || self.trial == Trial::None && self.ahead
+        if self.trial { Worth::way(self.left) } else { self.ahead }
     }
 
     fn took(&mut self, ns: u64, mobs: usize) {
-        if self.trial != Trial::None {
-            self.took.push(ns / mobs.max(1) as u64);
+        if self.trial {
+            self.took[Worth::way(self.left) as usize].push(ns / mobs.max(1) as u64);
         }
     }
+}
+
+fn middle(of: &mut [u64]) -> u64 {
+    of.sort_unstable();
+    of.get(of.len() / 2).copied().unwrap_or(0)
 }
 
 /// What is known from the ticks before.
@@ -211,15 +219,17 @@ pub(super) struct Look<'a> {
     pub world: &'a World,
     pub poi: &'a Poi,
     pub hives: &'a BTreeMap<[i32; 3], HiveLive>,
+    /// `Forced::version`.
+    pub forced: u64,
 }
 
 impl Ahead {
     pub fn new(newest: i32, mobs: usize, luck: &mut Luck) -> Ahead {
         let crew = (mobs >= LEAST && !luck.never).then(crew).filter(|c| c.helpers() > 0).filter(|_| luck.worth.next(mobs) || cfg!(test));
-        if crew.is_none() {
+        if crew.is_none() && !luck.worth.trial {
             luck.pools = Vec::new();
         }
-        Ahead { crew, newest, upto: i32::MIN, thoughts: VecDeque::new(), ground: None, edits: 0, poi: 0, vain: 0 }
+        Ahead { crew, newest, upto: i32::MIN, thoughts: VecDeque::new(), ground: None, edits: 0, poi: 0, forced: 0, vain: 0 }
     }
 
     /// Whether mobs should be thought ahead before the turn of `id`.
@@ -240,7 +250,7 @@ impl Ahead {
         luck.window = if luck.window == 0 { MOST } else { next.clamp(LEAST * 2, MOST) };
         let window = luck.window;
         self.ground = Some(Ground::of(look.world, list));
-        (self.edits, self.poi) = (look.world.edits(), look.poi.version());
+        (self.edits, self.poi, self.forced) = (look.world.edits(), look.poi.version(), look.forced);
         // (The mobs themselves are only looked at by those who think them.)
         let mut jobs: Vec<Job> = Vec::with_capacity(window.min(list.len()));
         self.upto = self.newest;
@@ -284,7 +294,8 @@ impl Ahead {
 
     /// The turn of a mob has come: if it was thought ahead and nothing it looked at has changed,
     /// it is what the thought came to now. What it did goes to `out`, and how the others see
-    /// it comes back (`None`: it is gone).
+    /// it comes back (`None`: it is gone). Whether a place is `awake` was asked before thinking,
+    /// and only matters again when other chunks are kept by now.
     #[inline]
     pub fn turn(&mut self, id: i32, m: &mut Box<Mob>, scene: &Scene, shoves: &Shoves, look: &Look, luck: &mut Luck, out: &mut Vec<Action>, awake: impl Fn([f64; 3]) -> bool) -> Option<Option<Ent>> {
         while self.thoughts.front().is_some_and(|t| t.0 < id) {
@@ -293,11 +304,11 @@ impl Ahead {
         }
         let (_, mut t) = self.thoughts.pop_front_if(|t| t.0 == id)?;
         self.look_forward(scene);
-        if t.lent != m.listed.lent || shoves.wait_for(id) || !awake(t.from) || !self.holds(&t.notes, scene, look) {
+        if t.lent != m.listed.lent || shoves.wait_for(id) || self.forced != look.forced && !awake(t.from) || !self.holds(&t.notes, scene, look) {
             self.vain += 1;
             // The more often in vain, the longer it is left alone.
             m.listed.vain = (m.listed.vain + 1).min(4);
-            m.listed.rest = if cfg!(test) { 0 } else { (1 << m.listed.vain) - 2 };
+            m.listed.rest = if cfg!(test) { 0 } else { m.listed.vain - 1 };
             luck.done_with(id, t);
             return None;
         }
