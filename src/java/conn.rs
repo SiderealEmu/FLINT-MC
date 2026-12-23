@@ -1173,6 +1173,8 @@ struct Play {
     /// The chunks of `loaded` that were sent as seen from afar (surface chunks, mostly): the
     /// real chunk follows when the player comes near.
     far_sent: HashSet<ChunkPos>,
+    /// The blocks the client is shown in place of the real ones.
+    mirages: crate::game::mirage::Mirages,
     /// Tells the world which chunks are wanted here (the generator drops the rest).
     viewer: crate::world::view::Viewer,
     /// Generated chunks as they become ready (None in superflat worlds).
@@ -1303,6 +1305,7 @@ impl Play {
             center: ChunkPos::of_block(join.spawn.x.floor() as i32, join.spawn.z.floor() as i32),
             loaded: Default::default(),
             far_sent: HashSet::new(),
+            mirages: Default::default(),
             viewer: Default::default(),
             chunks_rx: Some(join.world.chunks_ready()),
             dim: join.dim,
@@ -1546,6 +1549,7 @@ impl Play {
         self.chunks_rx = Some(c.world.chunks_ready());
         self.loaded.clear();
         self.far_sent.clear();
+        self.mirages.clear();
         self.view_for_world();
         self.entities.clear();
         self.mobs.clear();
@@ -2217,6 +2221,7 @@ impl Play {
         self.c.send(cb::CHUNK_BATCH_START, |_| {});
         let mut head = [0u8; 9];
         head[0] = cb::LEVEL_CHUNK_WITH_LIGHT as u8; // single-byte VarInt id
+        self.c.wr.reserve(ready.iter().map(|(_, e, _)| 40 + e.raw.len().max(e.spliced.deflated.len())).sum());
         for (p, enc, near) in &ready {
             head[1..5].copy_from_slice(&p.x.to_be_bytes());
             head[5..9].copy_from_slice(&p.z.to_be_bytes());
@@ -2230,6 +2235,24 @@ impl Play {
         }
         let n = ready.len() as i32;
         self.c.send(cb::CHUNK_BATCH_FINISHED, |b| b.var(n));
+        for (p, _, near) in &ready {
+            if *near {
+                self.show_mirages(*p, &self.mirages.of_chunk(*p));
+            }
+        }
+    }
+
+    /// Show the client blocks that are not there, in a chunk it has as it really is.
+    fn show_mirages(&mut self, chunk: ChunkPos, list: &[([i32; 3], u16)]) {
+        if !self.loaded.contains(&chunk) || self.far_sent.contains(&chunk) {
+            return;
+        }
+        for &([x, y, z], state) in list {
+            self.c.send(cb::BLOCK_UPDATE, |b| {
+                b.block_pos(x, y, z);
+                b.var(shown(state) as i32);
+            });
+        }
     }
 
     fn handle(&mut self, id: i32, data: &[u8]) -> io::Result<()> {
@@ -2811,13 +2834,14 @@ impl Play {
             }
             Event::Message { text, overlay } => self.system_chat(text, *overlay),
             Event::ChatLine(line) => self.chat_line(line),
-            Event::Commands { level, tree } => {
+            Event::Commands { level, tree, .. } => {
                 self.commands = (*level, tree.clone());
                 self.send_commands(*level, tree.as_deref());
             }
             Event::ChatKey { uuid, key } => self.chat_key(uuid, key),
             Event::Distances { view, sim } => self.new_distances(*view, *sim),
             Event::Tags(body) => self.c.send(cb::UPDATE_TAGS, |b| b.bytes(body)),
+            Event::CommandLists(_) => {}
             Event::Suggestions { transaction, start, len, list } => self.send_suggestions(*transaction, *start, *len, list),
             Event::Kick(reason) => {
                 self.c.send(cb::DISCONNECT, |b| reason.write_java(b));
@@ -2827,9 +2851,10 @@ impl Play {
             Event::Fx(fx) => self.fx_event(fx),
             Event::BlockChanged { x, y, z, state, .. } => {
                 if self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
+                    let state = self.mirages.shown([*x, *y, *z], *state);
                     self.c.send(cb::BLOCK_UPDATE, |b| {
                         b.block_pos(*x, *y, *z);
-                        b.var(shown(*state) as i32);
+                        b.var(shown(state) as i32);
                     });
                 }
                 self.slow_dig_block_changed([*x, *y, *z]);
@@ -2849,12 +2874,26 @@ impl Play {
                         b.i64_be((sx as i64 & 0x3f_ffff) << 42 | (sz as i64 & 0x3f_ffff) << 20 | (sy as i64 & 0xf_ffff));
                         b.var(s.blocks.len() as i32);
                         for &(at, state, _) in &s.blocks {
+                            let state = self.mirages.shown(s.pos(at), state);
                             b.uvar64((shown(state) as u64) << 12 | at as u64);
                         }
                     });
                 }
                 for &(at, ..) in &s.blocks {
                     self.slow_dig_block_changed(s.pos(at));
+                }
+            }
+            Event::Mirages(list) => {
+                for &(pos, state) in list.iter() {
+                    self.mirages.set(pos, state);
+                    let chunk = ChunkPos::of_block(pos[0], pos[2]);
+                    if let Some(state) = state {
+                        self.show_mirages(chunk, &[(pos, state)]);
+                    } else if !self.world.is_loaded(chunk) && self.loaded.remove(&chunk) {
+                        // The game does not have the real one at hand: the client gets the whole
+                        // chunk again when it is there.
+                        self.update_chunks(true);
+                    }
                 }
             }
             Event::BlockLight(list) => self.plugin_block_light(list),
@@ -2913,7 +2952,7 @@ impl Play {
                     });
                 }
             }
-            Event::BlockEntityData { x, y, z, ty, data, .. } => {
+            Event::BlockEntityData { x, y, z, ty, data, .. } if self.mirages.at([*x, *y, *z]).is_none() => {
                 if !crate::data::block_entities::of_plugin(ty) && self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
                     let tag = crate::world::encode::java_update_tag(ty, data);
                     let id = ids::BLOCK_ENTITY_TYPES.iter().position(|t| t == ty).unwrap_or(0);
@@ -2924,6 +2963,8 @@ impl Play {
                     });
                 }
             }
+            // (Something else is shown there.)
+            Event::BlockEntityData { .. } => {}
             Event::LevelEvent { x, y, z, java, data, .. } => {
                 if *java != 0 && self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
                     self.c.send(cb::LEVEL_EVENT, |b| {

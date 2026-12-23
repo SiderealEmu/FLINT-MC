@@ -6,7 +6,9 @@
 //! in order when the plugins have their turn in the tick, so no plugin runs in the middle
 //! of, say, a crafting click or a fight; it finds the world as it is by then.
 
-use super::plugins::{api_dim, api_pos, api_stack};
+use super::buckets::view_vector;
+use super::plugins::{api_dim, api_pos, api_stack, state_string};
+use super::projectile::{Target, clip_aabb, contains};
 use super::redstone::By;
 use super::*;
 use crate::game::menu::{MenuKind, Store};
@@ -38,6 +40,7 @@ impl Sim {
                 News::Level(p, level, was) => rt.on_level_change(h, p, *level, *was),
                 News::Craft(p, item, recipe) => rt.on_craft(h, p, item, recipe),
                 News::Enchant(p, item, levels) => rt.on_enchant(h, p, item, *levels),
+                News::Make(pos, block, used, made) => rt.on_make(h, *pos, block, used, made),
                 News::Trade(p, trader, item) => rt.on_trade(h, p, trader, item),
                 News::Advancement(p, id, title) => rt.on_advancement(h, p, id, title.as_deref()),
                 News::Close(p, screen, block, entity) => rt.on_close_container(h, p, screen, *block, *entity),
@@ -68,6 +71,74 @@ impl Sim {
             let at = api_pos(bed, self.dim());
             self.plugins.news.push(News::Wake(p, at));
         }
+    }
+
+    // ---------- swings at nothing ----------
+
+    /// A player hits something (a block, an entity, a structure): the swing its client tells of
+    /// next goes with that.
+    pub(super) fn plugin_struck(&mut self, id: i32) {
+        let now = self.tick;
+        if let Some(p) = self.players.get_mut(&id) {
+            p.struck = Some(now);
+        }
+    }
+
+    /// A player swings, with this much of the recharge done. Plugins hear of it when it is at
+    /// nothing.
+    pub(super) fn plugin_swing(&mut self, id: i32, charge: f32) {
+        if !self.plugins.wants(Ev::Swing) && !self.plugins.subscribed(Ev::Blow) {
+            return;
+        }
+        let now = self.tick;
+        let Some(p) = self.players.get(&id).filter(|p| !p.dead && p.gamemode != 3) else { return };
+        let just = |t: Option<u64>, ago: u64| t.is_some_and(|t| now - t <= ago);
+        // The swing may come in the tick after the hit it belongs to.
+        if just(p.struck, 1) || just(p.missed, 0) || p.dig.is_some() || p.at_mirage || !self.swings_at_nothing(p) {
+            return;
+        }
+        let item = api_stack(p.inv.held());
+        let Some(player) = self.api_player(id) else { return };
+        if let Some(p) = self.players.get_mut(&id) {
+            p.missed = Some(now);
+        }
+        self.plugin_blow(id, None, charge);
+        if self.plugins.wants(Ev::Swing) {
+            self.with_plugins(|rt, h| rt.on_swing(h, &player, item.as_ref()));
+        }
+    }
+
+    /// Whether nothing a player could hit is on the line they look along. A Bedrock client has
+    /// looked for itself; a Java client swings on while it digs, also in the moment between
+    /// two blocks, and at blocks it may not break in adventure mode.
+    fn swings_at_nothing(&self, p: &Player) -> bool {
+        let from = p.eye();
+        let look = view_vector(p.snap.pos.yaw, p.snap.pos.pitch);
+        let to = |far: f64| -> [f64; 3] { std::array::from_fn(|a| from[a] + look[a] * far) };
+        let end = to(p.block_reach());
+        if self.structure_on_line(from, end, |_| true).is_some() {
+            return false;
+        }
+        if p.snap.edition == Edition::Bedrock {
+            return true;
+        }
+        let (id, reach) = (p.snap.id, to(p.entity_reach()));
+        let area = Aabb { min: std::array::from_fn(|a| from[a].min(reach[a])), max: std::array::from_fn(|a| from[a].max(reach[a])) };
+        let hit = |t: &Target| t.id != id && p.vehicle != Some(t.id) && (contains(&t.bb, from) || clip_aabb(&t.bb, from, reach).is_some());
+        self.first_on_line(from, end, true, false, false, None).is_none() && !self.targets_in(&area).iter().any(hit)
+    }
+
+    // ---------- machines ----------
+
+    /// A machine used up some items and made others of them.
+    pub(super) fn plugin_made(&mut self, pos: [i32; 3], what: impl FnOnce() -> (Vec<ItemStack>, Vec<ItemStack>)) {
+        if !self.plugins.subscribed(Ev::Make) {
+            return;
+        }
+        let (used, made) = what();
+        let list = |items: Vec<ItemStack>| items.iter().filter_map(api_stack).collect();
+        let (at, block) = (api_pos(pos, self.dim()), state_string(self.bs(pos)));
+        self.plugins.news.push(News::Make(at, block, list(used), list(made)));
     }
 
     // ---------- what players do ----------
@@ -106,32 +177,6 @@ impl Sim {
                 p.attr(crate::game::attribute::ATTACK_SPEED),
             )
         })
-    }
-
-    /// A player struck at an entity.
-    pub(super) fn plugin_struck(&mut self, id: i32, target: i32, charge: f32) {
-        if self.plugins.subscribed(Ev::Blow) {
-            self.plugins.struck.insert(id, self.tick);
-            self.plugin_swing(id, Some(target), charge);
-        }
-    }
-
-    /// A player's arm swung. A Java client says so after each blow at somebody too, and all the
-    /// while it digs.
-    pub(super) fn plugin_swung_at_nothing(&mut self, id: i32) {
-        if !self.plugins.subscribed(Ev::Blow)
-            || self.players.get(&id).is_none_or(|p| p.dig.is_some())
-        {
-            return;
-        }
-        if self
-            .plugins
-            .struck
-            .remove(&id)
-            .is_none_or(|at| self.tick > at + 1)
-        {
-            self.plugin_swing(id, None, self.charge_of(id));
-        }
     }
 
     /// Have a player's body play one of the plugins' animations, or stop it.
@@ -178,21 +223,14 @@ impl Sim {
         }
     }
 
-    /// A player swung their arm, at `target` or at nothing, with this much of the recharge done.
-    pub(super) fn plugin_swing(&mut self, id: i32, target: Option<i32>, charge: f32) {
-        if !self.plugins.subscribed(Ev::Blow)
-            || self
-                .players
-                .get(&id)
-                .is_none_or(|p| p.dead || p.gamemode == 3)
-        {
+    /// A player's blow, at `target` or at nothing, with this much of the recharge done.
+    pub(super) fn plugin_blow(&mut self, id: i32, target: Option<i32>, charge: f32) {
+        if !self.plugins.subscribed(Ev::Blow) || self.players.get(&id).is_none_or(|p| p.dead || p.gamemode == 3) {
             return;
         }
         let target = target.and_then(|t| self.api_entity(t));
         if let Some(p) = self.api_player(id) {
-            self.plugins
-                .news
-                .push(News::Blow(p, pl::Blow { target, charge }));
+            self.plugins.news.push(News::Blow(p, pl::Blow { target, charge }));
         }
     }
 

@@ -205,7 +205,7 @@ impl Sim {
     // ---------- screens ----------
 
     /// Put a screen without a block in front of a player.
-    fn plug_screen(&mut self, id: i32, title: Option<Tag>, menu: impl FnOnce(u8) -> Menu) -> Result<(), String> {
+    pub(super) fn plug_screen(&mut self, id: i32, title: Option<Tag>, menu: impl FnOnce(u8) -> Menu) -> Result<(), String> {
         match self.players.get(&id) {
             None => return Err("that player is not online".into()),
             Some(p) if p.dead => return Err("that player is dead".into()),
@@ -272,13 +272,17 @@ impl Sim {
             Some(Store::Stash(s)) => return self.plugins.stashes.items(*s).to_vec(),
             _ => return Vec::new(),
         };
-        let Some(o) = self.players.get(id) else { return Vec::new() };
+        let Some(o) = self.players.get(id).or_else(|| self.away_body(*id)) else { return Vec::new() };
         if *ender { o.ender.clone() } else { (0..menu::GUEST_SLOTS).map(|i| o.inv.slots[menu::guest_slot(i)].clone()).collect() }
     }
 
     /// Put back what a viewer moved in another player's items: the places that changed.
     pub(super) fn guest_changed(&mut self, owner: i32, ender: bool, was: &[ItemStack], now: &[ItemStack]) {
-        let Some(o) = self.players.get_mut(&owner) else { return };
+        let o = match self.players.contains_key(&owner) {
+            true => self.players.get_mut(&owner),
+            false => self.away_body_mut(owner),
+        };
+        let Some(o) = o else { return };
         for (i, (_, b)) in was.iter().zip(now).enumerate().filter(|(_, (a, b))| a != b) {
             if ender {
                 o.ender[i] = b.clone();
@@ -329,6 +333,7 @@ impl Sim {
     pub(super) fn plugin_players_clear(&mut self) {
         self.plugin_names_clear();
         self.plugin_chunks_clear();
+        self.plugin_entities_clear();
         let ids: Vec<i32> = self.players.all_ids().copied().collect();
         for id in ids {
             let Some(p) = self.players.get(&id) else { continue };
@@ -336,6 +341,7 @@ impl Sim {
                 self.plug_set_flight(id, pl::Flight { allowed: false, flying: p.is_flying(), speed: 1.0 });
             }
             self.plug_hold_still(id, false);
+            self.plug_show_real(id);
             let Some(p) = self.players.get(&id) else { continue };
             let (time, weather) = (p.own_time.is_some(), p.own_weather.is_some());
             let screen = p.menu.kind != MenuKind::Inventory && p.menu.block.is_none() && !matches!(p.menu.sources.first(), Some(Store::Entity(_))) && p.menu.kind != MenuKind::Merchant;

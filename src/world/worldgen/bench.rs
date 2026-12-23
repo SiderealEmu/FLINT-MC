@@ -21,6 +21,7 @@ fn fnv(h: &mut u64, bytes: impl Iterator<Item = u8>) {
 #[test]
 #[ignore]
 fn gen_bench() {
+    super::sampler::keep_buffers(true); // as the threads do that make chunks
     let var = |k: &str, d: &str| std::env::var(k).unwrap_or(d.into());
     let dim = var("FLINT_BENCH_DIM", "overworld");
     let seed: i64 = var("FLINT_BENCH_SEED", "12345").parse().unwrap();
@@ -82,6 +83,26 @@ fn gen_bench() {
         fnv(&mut h, protos[k].blocks.iter().flat_map(|b| b.to_le_bytes()));
     }
     eprintln!("features hash {h:016x}");
+}
+
+/// Threads that make chunks hand their buffers from one to the next, with what the last chunk
+/// left in them: none of it may show.
+#[test]
+fn kept_buffers_leave_no_trace() {
+    for (dim, source, min_y, height) in [("overworld", "overworld", -64, 384), ("nether", "nether", 0, 256)] {
+        let g = Generator::new(dim, Source::MultiNoise(biome::preset(source).unwrap()), 12345, min_y, height).unwrap();
+        let make = |cx, cz| {
+            let mut p = g.generate(cx, cz);
+            p.post.sort();
+            (p.blocks, p.biomes, p.post)
+        };
+        super::sampler::keep_buffers(false);
+        let fresh = [make(2, -6), make(300, 41)];
+        super::sampler::keep_buffers(true);
+        make(-90, 77);
+        assert!(fresh == [make(2, -6), make(300, 41)], "{dim}");
+        super::sampler::keep_buffers(false);
+    }
 }
 
 /// How fast far terrain could be sketched straight from the seed (the idea behind seed-based

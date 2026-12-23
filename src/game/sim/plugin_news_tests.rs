@@ -91,43 +91,30 @@ fn plugins_may_keep_players_where_they_are() {
     assert_eq!((told(&mut s, &mut rx).len(), s.mobs.list[&pig].pos[0]), (0, 6.5));
 }
 
+/// A blow is told of with whom it struck and how far the weapon had recharged before it.
 #[test]
 fn plugins_hear_of_blows() {
-    let Some((mut s, id, mut rx)) = heralded("news-swing") else {
-        return;
-    };
+    let Some((mut s, id, mut rx)) = heralded("news-blow") else { return };
+    let ready = |s: &mut Sim, ticks| s.players.get_mut(&id).unwrap().attack_ticker = ticks;
+    let mut blows = |s: &mut Sim| told(s, &mut rx).into_iter().filter(|t| t.contains("strikes")).collect::<Vec<_>>();
     let pig = s.summon("pig", [0.5, -60.0, 2.0]).unwrap();
-    s.players.get_mut(&id).unwrap().attack_ticker = 100;
+    ready(&mut s, 100);
     // A Java client says that its arm swung after each blow.
     s.handle(ToGame::Attack { id, target: pig });
     s.handle(ToGame::Swing { id, reset: true });
-    assert_eq!(
-        told(&mut s, &mut rx),
-        ["p1000 strikes at a pig (100% ready)"]
-    );
+    assert_eq!(blows(&mut s), ["p1000 strikes at a pig (100% ready)"]);
+    console(&mut s, "kill @e[type=pig]");
     s.tick += 2;
-    s.players.get_mut(&id).unwrap().attack_ticker = 2;
+    s.mobs.list.clear();
+    ready(&mut s, 2);
     s.handle(ToGame::Swing { id, reset: true });
-    assert_eq!(
-        told(&mut s, &mut rx),
-        ["p1000 strikes at nobody (50% ready)"]
-    );
+    assert_eq!(blows(&mut s), ["p1000 strikes at nobody (50% ready)"]);
     // Digging is no blow, and neither is an arm that only moves.
-    s.handle(ToGame::Dig {
-        id,
-        action: Dig::Start,
-        x: 0,
-        y: -61,
-        z: 1,
-        face: 1,
-        seq: 0,
-    });
+    s.tick += 2;
+    s.handle(ToGame::Dig { id, action: Dig::Start, x: 0, y: -61, z: 1, face: 1, seq: 0 });
     s.handle(ToGame::Swing { id, reset: true });
-    s.handle(ToGame::SwingFor {
-        id,
-        source: "interact",
-    });
-    assert!(told(&mut s, &mut rx).is_empty());
+    s.handle(ToGame::SwingFor { id, source: "interact" });
+    assert!(blows(&mut s).is_empty());
 }
 
 #[test]
@@ -190,10 +177,7 @@ fn plugins_hear_what_is_crafted_and_who_looks_into_what() {
     assert_eq!(told(&mut s, &mut rx), ["p1000 makes 4 stick (minecraft:stick)"; 2]);
     // Another screen takes this one's place.
     use_block(&mut s, id, [-1, -60, 2]);
-    assert_eq!(
-        told(&mut s, &mut rx),
-        ["p1000 looks into the chest[facing=north,type=single,waterlogged=false] at -1 -60 2 (minecraft:generic_9x3)", "p1000 closes it (minecraft:crafting)"]
-    );
+    assert_eq!(told(&mut s, &mut rx), ["p1000 looks into the chest at -1 -60 2 (minecraft:generic_9x3)", "p1000 closes it (minecraft:crafting)"]);
     s.close_screen(id, true);
     assert_eq!(told(&mut s, &mut rx), ["p1000 closes it (minecraft:generic_9x3)"]);
     console(&mut s, "herald forbid containers");
@@ -367,4 +351,94 @@ fn plugins_hear_who_steps_on_plates_and_may_keep_them_up() {
         s.tick_entities();
     }
     assert_eq!((told(&mut s, &mut rx), powered(&s, [5, -60, 2])), (vec!["an item steps on the oak pressure plate at 5 -60 2".to_string()], true));
+}
+
+/// A click with nothing in reach is told of, with what is in the hand. One that hits a block or
+/// a mob is not, nor the swings of a Java client while it digs.
+#[test]
+fn plugins_hear_of_swings_at_nothing() {
+    let Some((mut s, id, mut rx)) = heralded("news-swing") else { return };
+    let look = |s: &mut Sim, yaw: f32, pitch: f32| {
+        let p = s.players.get_mut(&id).unwrap();
+        (p.snap.pos.yaw, p.snap.pos.pitch) = (yaw, pitch);
+    };
+    let mut swing = |s: &mut Sim| {
+        s.tick += 2;
+        s.handle(ToGame::Swing { id, reset: true });
+        s.tick += 1;
+        told(s, &mut rx).into_iter().filter(|t| t.contains("swings")).collect::<Vec<_>>()
+    };
+    let miss = |what: &str| vec![format!("p1000 swings {what} at nothing")];
+    look(&mut s, 0.0, 0.0);
+    assert_eq!(swing(&mut s), miss("an empty hand"));
+    put(&mut s, id, 0, "stick", 1);
+    assert_eq!(swing(&mut s), miss("a stick"));
+    // The ground is in reach, and so is a cow, but only up to three blocks away.
+    look(&mut s, 0.0, 60.0);
+    assert!(swing(&mut s).is_empty());
+    look(&mut s, 0.0, 10.0);
+    let cow = s.summon("cow", [0.5, -60.0, 2.5]).unwrap();
+    assert!(swing(&mut s).is_empty());
+    s.mobs.list.get_mut(&cow).unwrap().pos = [0.5, -60.0, 5.0];
+    look(&mut s, 0.0, 0.0);
+    assert_eq!(swing(&mut s), miss("a stick"));
+    // The swing after a hit belongs to it, even if the block is gone by then.
+    let (x, y, z) = (0, -59, 2);
+    s.set_block(x, y, z, st("short_grass", &[]), false);
+    s.tick += 2;
+    for action in [Dig::Start, Dig::Finish] {
+        s.handle(ToGame::Dig { id, action, x, y, z, face: 2, seq: 0 });
+    }
+    s.handle(ToGame::Swing { id, reset: true });
+    assert!(registry().info(s.bs([x, y, z])).has(flag::AIR));
+    // Two clicks in one tick are told of once, and the dead and spectators swing at nobody.
+    s.tick += 2;
+    s.handle(ToGame::Swing { id, reset: true });
+    assert_eq!(swing(&mut s).len(), 2);
+    s.tick += 2;
+    s.handle(ToGame::Swing { id, reset: true });
+    s.handle(ToGame::Swing { id, reset: true });
+    assert_eq!(swing(&mut s).len(), 2);
+    s.players.get_mut(&id).unwrap().gamemode = 3;
+    assert!(swing(&mut s).is_empty());
+}
+
+/// Furnaces, campfires, brewing stands and crafters tell what they made, and of what.
+#[test]
+fn plugins_hear_what_machines_make() {
+    let Some((mut s, _, mut rx)) = heralded("news-make") else { return };
+    let item = |slot: u8, id: &str, n: u8| format!("{{Slot:{slot}b,id:\"minecraft:{id}\",count:{n}}}");
+    let water =
+        |slot: u8| format!("{{Slot:{slot}b,id:\"minecraft:potion\",count:1,components:{{\"minecraft:potion_contents\":{{potion:\"minecraft:water\"}}}}}}");
+    let mut works = |s: &mut Sim, block: &str, data: String| {
+        console(s, "setblock 3 -60 0 air");
+        console(s, &format!("setblock 3 -60 0 {block}{data}"));
+        told(s, &mut rx);
+        s.refresh_tickers();
+        for _ in 0..3 {
+            s.tick += 1;
+            s.tick_machines();
+        }
+        told(s, &mut rx)
+    };
+    let fire = "cooking_time_spent:198,cooking_total_time:200,lit_time_remaining:100,lit_total_time:1600";
+    let said = works(&mut s, "furnace[lit=true]", format!("{{Items:[{},{}],{fire}}}", item(0, "raw_iron", 2), item(1, "coal", 1)));
+    assert_eq!(said, ["the furnace at 3 -60 0 makes 1 iron ingot of 1 raw iron"]);
+    let said = works(
+        &mut s,
+        "campfire[lit=true]",
+        format!("{{Items:[{},{}],CookingTimes:[I;599,599,0,0],CookingTotalTimes:[I;600,600,0,0]}}", item(0, "beef", 1), item(1, "potato", 1)),
+    );
+    assert_eq!(said, ["the campfire at 3 -60 0 makes 1 cooked beef of 1 beef", "the campfire at 3 -60 0 makes 1 baked potato of 1 potato"]);
+    let said = works(&mut s, "brewing_stand", format!("{{Items:[{},{},{}],BrewTime:2s,Fuel:3b}}", water(0), water(2), item(3, "nether_wart", 5)));
+    assert_eq!(said, ["the brewing stand at 3 -60 0 makes 1 potion and 1 potion of 1 nether wart and 1 potion and 1 potion"]);
+    // A crafter's cake leaves the buckets of its milk.
+    let cake = ["milk_bucket", "milk_bucket", "milk_bucket", "sugar", "egg", "sugar", "wheat", "wheat", "wheat"];
+    let cake: Vec<String> = cake.iter().enumerate().map(|(i, id)| item(i as u8, id, 1)).collect();
+    works(&mut s, "crafter", format!("{{Items:[{}]}}", cake.join(",")));
+    console(&mut s, "setblock 3 -60 1 redstone_block");
+    s.run(5);
+    let said = told(&mut s, &mut rx);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].starts_with("the crafter at 3 -60 0 makes 1 cake and 1 bucket and 1 bucket and 1 bucket of 1 milk bucket and"), "{said:?}");
 }

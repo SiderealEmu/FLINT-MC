@@ -619,6 +619,9 @@ side ([guide](plugin-sdk/README.md)).
 - [x] A SQL database of each plugin's own (SQLite built in, with size and time limits) and
   web requests, only to the hosts the server's owner lists per plugin in flint.toml
 - [x] Web sockets for plugins, to the same hosts: a chat linked with another service (API 0.59)
+- [x] Plugins that ask one another and have the answer at once (a shop asks the economy for the
+  coins), clicks at nothing (wands), and what furnaces, campfires, brewing stands and crafters
+  make (API 0.60)
 - [ ] Raw TCP connections for plugins, and ports they listen on
 - [x] What a server's staff needs, per player: flying in any mode and its speed, hiding
   players (also from everyone without a permission), other players' inventories and ender
@@ -681,6 +684,11 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Plants of a plugin's own: flowers and crops that stand on the ground they need, grow at
   random ticks in enough light, take bone meal, give something else when ripe, and can be
   part of newly made land. Tested with scripted clients.
+- [x] Blocks and entities that only one player sees, for plugins: previews, words for one
+  player, clicks on what is not there. Tested with scripted clients of both editions.
+- [x] Players who are away, for plugins: when they were last here and where, their items (also
+  on another player's screen) and another place to come back to. And entities the world does
+  not keep. Tested with scripted clients.
 - [ ] Plugin plants of two blocks, and ones that grow into trees
 - [ ] SDKs and tested examples for languages other than Rust
 

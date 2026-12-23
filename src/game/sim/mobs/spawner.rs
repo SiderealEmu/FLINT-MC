@@ -1,19 +1,26 @@
 //! Natural spawning: the spawning half of vanilla `ServerChunkCache.tickChunks` and
 //! `NaturalSpawner` (mob caps, spawn potentials, groups), and the animals a freshly
 //! generated chunk starts with (`NaturalSpawner.spawnMobsForChunkGeneration`).
+//!
+//! Around many players that is a search in thousands of chunks every tick, and nearly all of
+//! them find no place. So with several cores they all look first (`Places::maybe`), and then only
+//! the chunks where one of them came upon a place have their turn, in the same order as ever
+//! and with the same dice: a chunk's dice are its own.
 
 use super::{Env, Saved};
 use crate::game::envattr::{self, Attr};
 use crate::game::mob::spawn::{self, Entry, Group, Level, List, Rand};
 use crate::game::mob::types::{self, Category, Heightmap, MobType};
 use crate::game::mob::view::{self, BlockView, Region};
+use crate::game::crew::{Crew, crew};
 use crate::game::mob::{self, Cx, Difficulty, Mob, Rng, SpawnReason, own};
 use crate::game::physics::Aabb;
 use crate::game::sim::Sim;
-use crate::game::sim::near::{ChunkSet, NearestFrom, Nearby};
-use crate::world::ChunkPos;
+use crate::game::sim::near::{ChunkSet, NearestFrom, Nearby, dist_sqr};
+use crate::world::{ChunkPos, World};
 use crate::world::worldgen::rand::Random;
 use crate::world::worldgen::structure;
+use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 
 /// Chunks one player counts for in the caps (17 x 17).
 const MAGIC_NUMBER: i32 = 289;
@@ -30,11 +37,52 @@ struct State<'a> {
     players: &'a Nearby,
     /// Mob counts near each of `players`.
     local: Vec<[i32; 8]>,
-    /// Chunks whose entities tick (within simulation distance of anyone).
-    ticking: ChunkSet,
-    /// What turns up in each biome here and now.
-    biomes: spawn::Biomes,
 }
+
+/// Where mobs may turn up at all: nothing of it changes while a tick's mobs are added.
+struct Places<'a> {
+    env: &'a Env,
+    world: &'a World,
+    scene: &'a mob::scene::Scene,
+    lv: Level,
+    /// Non-spectator players.
+    players: &'a Nearby,
+    /// Chunks whose entities are loaded and tick (within simulation distance of anyone).
+    open: ChunkSet,
+    /// What turns up in each biome here and now.
+    biomes: &'a spawn::Biomes,
+    /// The world's spawn point, which keeps mobs away.
+    spawn_point: [f64; 3],
+    /// The tick's dice: each chunk's are made of them.
+    dice: u64,
+}
+
+/// A place where a mob of a type may stand, but for the others.
+struct Place<'a> {
+    entry: Entry,
+    at: [i32; 3],
+    spot: [f64; 3],
+    biome: u8,
+    too_far: bool,
+    /// How many of the group are there already.
+    size: i32,
+    near: &'a NearestFrom<'a>,
+}
+
+/// What came of a place that was found.
+enum Then {
+    /// Nothing: on with the group.
+    Not,
+    /// A mob is there: how many of them may come of one search, and whether its group is full.
+    Placed { most: i32, full: bool },
+    /// Enough looked for here.
+    Stop,
+}
+
+/// From this many chunks on the cores look side by side.
+const MANY: usize = if cfg!(test) { 2 } else { 1024 };
+/// How many a core takes at a time.
+const PIECE: usize = 16;
 
 impl State<'_> {
     fn euclid_sqr(c: (i32, i32), p: [f64; 3]) -> f64 {
@@ -107,15 +155,6 @@ impl Sim {
         Level { seed: self.world.seed(), sea_level: self.world.sea_level(), worldgen: false }
     }
 
-    /// Chunks where mobs may be added: entities loaded and ticking (within simulation
-    /// distance).
-    fn can_spawn_in(&self, c: (i32, i32), ticking: &ChunkSet, region: &Region) -> bool {
-        ticking.contains(c)
-            && matches!(self.mobs.chunks.get(&c), Some(Saved::Loaded { .. }))
-            && region.loaded(c.0 * 16, c.1 * 16)
-            && region.border().contains_chunk(c.0, c.1)
-    }
-
     /// The chunks around players count how long somebody has been near
     /// (`ServerChunkCache.tickSpawningChunk`): what makes monsters stronger where people live.
     /// Vanilla adds one each tick; 20 a second come to the same, for difficulty grows over 50 hours.
@@ -166,25 +205,21 @@ impl Sim {
             charges: Vec::new(),
             players: &players,
             local: vec![[0; 8]; n],
-            ticking: ChunkSet::around(centers.iter().copied(), view),
-            biomes: spawn::biome_settings(self.dim(), Some(&self.now())),
         };
+        let biomes = spawn::biome_settings(self.dim(), Some(&self.now()));
         let world = self.world.clone();
         let region = Region::new(&world);
-        for m in self.mobs.list.values() {
-            if m.removed || m.persistent || m.b.requires_persistence(m) {
-                continue;
-            }
-            let cat = m.t.category;
-            if cat == Category::Misc {
-                continue;
+        let counted_mobs = self.mobs.list.of_each(|_, m, counted| {
+            if m.removed || m.persistent || m.t.category == Category::Misc || m.b.requires_persistence(m) {
+                return;
             }
             let p = m.block_pos();
-            if !region.loaded(p[0], p[2]) {
-                continue;
-            }
-            if let Some(cost) = st.biomes[region.biome(p[0], p[1], p[2]) as usize].cost(m.ty) {
-                st.add_charge(p, cost.charge);
+            let Some(biome) = world.with_loaded_chunk(ChunkPos::of_block(p[0], p[2]), |c| c.biome(p[0], p[1], p[2])) else { return };
+            counted.push((m.t.category, p, biomes[biome as usize].cost(m.ty).map(|c| c.charge)));
+        });
+        for (cat, p, charge) in counted_mobs {
+            if let Some(charge) = charge {
+                st.add_charge(p, charge);
             }
             st.add_local((p[0] >> 4, p[2] >> 4), cat);
             st.counts[cat.index()] += 1;
@@ -198,188 +233,96 @@ impl Sim {
         if cats.is_empty() {
             return;
         }
-        // `collectSpawningChunks`: ticking chunks a player is close enough to, shuffled.
+        let ticking = ChunkSet::around(centers.iter().copied(), view);
+        // `collectSpawningChunks`: ticking chunks, shuffled. (Whether a player is close enough and
+        // whether it is loaded is seen when its turn comes.)
         let around = ChunkSet::around(centers, view + 1);
-        let mut chunks: Vec<(i32, i32)> = counted
-            .iter()
-            .filter(|&c| around.contains(c) && State::players_near(st.players, c).next().is_some() && region.loaded(c.0 * 16, c.1 * 16))
-            .collect();
+        let mut chunks: Vec<(i32, i32)> = counted.iter().filter(|&c| around.contains(c)).collect();
         chunks.sort_unstable();
         let mut rng = std::mem::take(&mut self.mobs.rng);
         for i in (1..chunks.len()).rev() {
             chunks.swap(i, rng.int(i as i32 + 1) as usize);
         }
+        let dice = rng.u64();
+        self.mobs.rng = rng;
         let scene = self.scene_now();
-        let lv = self.spawn_level();
+        let spawn_point = {
+            let s = self.world.spawn_point();
+            // Another dimension's keeps nothing away here.
+            if s.dim == self.dim() { [s.pos[0] as f64 + 0.5, s.pos[1] as f64 + 0.5, s.pos[2] as f64 + 0.5] } else { [f64::INFINITY; 3] }
+        };
+        let open = self.mobs.chunks.iter().filter(|(c, saved)| matches!(saved, Saved::Loaded { .. }) && ticking.contains(**c)).map(|(&c, _)| c).collect();
+        let places = Places { env, world: &world, scene: &scene, lv: self.spawn_level(), players: &players, open, biomes: &biomes, spawn_point, dice };
+        // Every core looks: which kinds may find a place in which chunk.
+        let crew = (chunks.len() >= MANY).then(crew).filter(|c| c.helpers() > 0);
+        let maybe = crew.map(|crew| places.maybe(crew, &chunks, &cats, &st));
+        let edits = world.edits();
         let mut out = Vec::new();
         let mut fresh = Vec::new();
-        let floor = self.dim().min_y();
-        for c in chunks {
-            if !self.can_spawn_in(c, &st.ticking, &region) {
+        for (i, &c) in chunks.iter().enumerate() {
+            // (A plugin that hears of a new mob may change blocks. The rest is asked anew then.)
+            let known = maybe.as_ref().filter(|_| world.edits() == edits).map(|m| m[i].load(Ordering::Relaxed));
+            if known == Some(0) && !cfg!(test) || State::players_near(&players, c).next().is_none() || !places.open(c, &region) {
                 continue;
             }
             for &cat in &cats {
-                if !st.local_ok(cat, c) {
+                let none = known.is_some_and(|k| k >> cat.index() & 1 == 0);
+                if none && !cfg!(test) || !st.local_ok(cat, c) {
                     continue;
                 }
-                // `getRandomPosWithin`.
-                let x = c.0 * 16 + rng.int(16);
-                let z = c.1 * 16 + rng.int(16);
-                let top = region.height(view::HM_WORLD_SURFACE, x, z);
-                let y = rng.int(top - floor + 1) + floor;
-                if y < floor + 1 {
-                    continue;
-                }
-                self.spawn_at(env, &region, &scene, &lv, &mut st, &mut rng, &mut out, &mut fresh, cat, c, [x, y, z]);
+                places.search(&region, &mut out, cat, c, |place, rng, group, out| {
+                    assert!(!none, "a place for a mob nobody had found");
+                    self.fill(&places, &region, &mut st, place, rng, group, out, &mut fresh)
+                });
             }
         }
-        self.mobs.rng = rng;
+        drop(places);
         if !out.is_empty() {
             drop(scene);
             self.run_mob_actions(env, &region, out);
         }
     }
 
-    /// The structure part of `NaturalSpawner.mobsAt` and `ChunkGenerator.getMobsAt`: what a
-    /// structure at the spot has come, perhaps nothing at all. None where the biome decides.
-    pub(in crate::game::sim) fn mobs_in_structure(&self, region: &Region, cat: Category, p: [i32; 3]) -> Option<&'static List> {
-        self.world.with_sites(ChunkPos::of_block(p[0], p[2]), |sites| {
-            if sites.is_empty() {
-                return None;
-            }
-            // `isInNetherFortressBounds`.
-            if cat == Category::Monster && region.block(p[0], p[1] - 1, p[2]) == crate::game::kind::default_state("nether_bricks") {
-                let fortress = structure::registry().def("fortress");
-                if sites.iter().any(|s| Some(s.def) == fortress && s.holds(p)) {
-                    return Some(spawn::fortress_enemies());
-                }
-            }
-            sites.iter().find_map(|s| {
-                let own = spawn::in_structure(s.def, cat)?;
-                (if own.pieces { s.piece_at(p) } else { s.holds(p) }).then_some(&own.mobs)
-            })
-        })?
-    }
-
-    /// `NaturalSpawner.spawnCategoryForPosition`: up to three groups around a spot.
+    /// The end of `NaturalSpawner.spawnCategoryForPosition`: a mob comes to a place, if the others
+    /// leave it room.
     #[allow(clippy::too_many_arguments)]
-    fn spawn_at(
-        &mut self,
-        env: &Env,
-        region: &Region,
-        scene: &mob::scene::Scene,
-        lv: &Level,
-        st: &mut State,
-        rng: &mut Rng,
-        out: &mut Vec<mob::Action>,
-        fresh: &mut Vec<Aabb>,
-        cat: Category,
-        chunk: (i32, i32),
-        start: [i32; 3],
-    ) {
-        if crate::data::blocks::registry().info(region.block(start[0], start[1], start[2])).has(crate::data::blocks::flag::CONDUCTOR) {
-            return;
+    fn fill(&mut self, places: &Places, region: &Region, st: &mut State, place: &Place, rng: &mut Rng, group: &mut Group, out: &mut Vec<mob::Action>, fresh: &mut Vec<Aabb>) -> Then {
+        let &Place { entry: e, at: p, spot, biome, too_far, size, near } = place;
+        let (t, biomes) = (types::get(e.ty), places.biomes);
+        let cost = biomes[biome as usize].cost(e.ty);
+        if !st.potential_ok(cost, p) {
+            return Then::Not;
         }
-        let y0 = start[1];
-        let spawn_point = {
-            let s = self.world.spawn_point();
-            // Another dimension's keeps nothing away here.
-            if s.dim == self.dim() { [s.pos[0] as f64 + 0.5, s.pos[1] as f64 + 0.5, s.pos[2] as f64 + 0.5] } else { [f64::INFINITY; 3] }
-        };
-        // The nearest player to any spot tried below: they all lie close to the start.
-        let near = NearestFrom::new(st.players, [start[0] as f64 + 0.5, y0 as f64, start[2] as f64 + 0.5]);
-        let mut cluster = 0;
-        for _ in 0..3 {
-            let (mut x, mut z) = (start[0], start[2]);
-            let mut data: Option<Entry> = None;
-            let mut group = Group::default();
-            let mut max = (rng.float() * 4.0).ceil() as i32;
-            let mut size = 0;
-            let mut ll = 0;
-            while ll < max {
-                ll += 1;
-                x += rng.int(6) - rng.int(6);
-                z += rng.int(6) - rng.int(6);
-                let p = [x, y0, z];
-                let (xx, zz) = (x as f64 + 0.5, z as f64 + 0.5);
-                let spot = [xx, y0 as f64, zz];
-                // `isRightDistanceToPlayerAndSpawnPoint`.
-                if near.nobody() || !near.beyond(spot, 24.0) {
-                    continue;
-                }
-                let dsp = (spawn_point[0] - xx).powi(2) + (spawn_point[1] - y0 as f64).powi(2) + (spawn_point[2] - zz).powi(2);
-                if dsp < 576.0 {
-                    continue;
-                }
-                let pc = (x >> 4, z >> 4);
-                if pc != chunk && !self.can_spawn_in(pc, &st.ticking, region) {
-                    continue;
-                }
-                let biome = region.biome(x, y0, z);
-                let mobs = self.mobs_in_structure(region, cat, p).unwrap_or_else(|| st.biomes[biome as usize].mobs(cat));
-                if data.is_none() {
-                    // `getRandomSpawnMobAt`.
-                    let pick = if cat == Category::WaterAmbient && spawn::biome_in(biome, "reduce_water_ambient_spawns") && rng.float() < 0.98 {
-                        None
-                    } else {
-                        mobs.random(rng)
-                    };
-                    let Some(e) = pick else { break };
-                    data = Some(e);
-                    max = e.count.sample(rng);
-                }
-                let e = data.unwrap();
-                let t = types::get(e.ty);
-                let mut cx = env.cx(region, scene, out);
-                let too_far = near.beyond(spot, t.category.despawn_distance() as f64);
-                if !valid_spawn_position(t, &cx, lv, rng, mobs, &e, p, xx, zz, too_far) {
-                    continue;
-                }
-                let cost = st.biomes[biome as usize].cost(e.ty);
-                if !st.potential_ok(cost, p) {
-                    continue;
-                }
-                if !can_create(t, &cx) {
-                    return;
-                }
-                let mut m = Mob::new_of(e.ty, e.own, 0, [xx, y0 as f64, zz], SpawnReason::Natural);
-                let yaw = mob::wrap_degrees(rng.float() * 360.0);
-                m.yaw = yaw;
-                m.head_yaw = yaw;
-                m.body_yaw = yaw;
-                if too_far && m.b.remove_when_far_away(&m, near.exact_sqr(spot)) {
-                    continue;
-                }
-                if !spawn::mob_spawn_rules(&m, &cx) || !spawn::spawn_obstruction_ok(&m, &cx, fresh) {
-                    continue;
-                }
-                // A school of fish follows its first one, so it needs its id now.
-                if m.t.is_a(mob::types_gen::base::ABSTRACTSCHOOLINGFISH) {
-                    drop(cx);
-                    m.id = self.alloc_id();
-                    cx = env.cx(region, scene, out);
-                }
-                own::finalize_spawn(&mut m, &mut cx, &mut group);
-                cluster += 1;
-                size += 1;
-                let bp = m.block_pos();
-                let max_cluster = spawn::max_cluster(&m);
-                let full = spawn::group_full(&m, size);
-                fresh.push(m.bb());
-                // `SpawnState.afterSpawn`.
-                st.add_charge(bp, if bp == p { cost.map_or(0.0, |c| c.charge) } else { st.biomes[region.biome(bp[0], bp[1], bp[2]) as usize].cost(m.ty).map_or(0.0, |c| c.charge) });
-                st.counts[t.category.index()] += 1;
-                st.add_local((bp[0] >> 4, bp[2] >> 4), t.category);
-                drop(cx);
-                self.add_mob(m);
-                if cluster >= max_cluster {
-                    return;
-                }
-                if full {
-                    break;
-                }
-            }
+        let mut cx = places.env.cx(region, places.scene, out);
+        if !can_create(t, &cx) {
+            return Then::Stop;
         }
+        let mut m = Mob::new_of(e.ty, e.own, 0, spot, SpawnReason::Natural);
+        let yaw = mob::wrap_degrees(rng.float() * 360.0);
+        m.yaw = yaw;
+        m.head_yaw = yaw;
+        m.body_yaw = yaw;
+        if too_far && m.b.remove_when_far_away(&m, near.exact_sqr(spot)) {
+            return Then::Not;
+        }
+        if !spawn::mob_spawn_rules(&m, &cx) || !spawn::spawn_obstruction_ok(&m, &cx, fresh) {
+            return Then::Not;
+        }
+        // A school of fish follows its first one, so it needs its id now.
+        if m.t.is_a(mob::types_gen::base::ABSTRACTSCHOOLINGFISH) {
+            m.id = self.alloc_id();
+        }
+        own::finalize_spawn(&mut m, &mut cx, group);
+        let bp = m.block_pos();
+        let then = Then::Placed { most: spawn::max_cluster(&m), full: spawn::group_full(&m, size + 1) };
+        fresh.push(m.bb());
+        // `SpawnState.afterSpawn`.
+        st.add_charge(bp, if bp == p { cost.map_or(0.0, |c| c.charge) } else { biomes[region.biome(bp[0], bp[1], bp[2]) as usize].cost(m.ty).map_or(0.0, |c| c.charge) });
+        st.counts[t.category.index()] += 1;
+        st.add_local((bp[0] >> 4, bp[2] >> 4), t.category);
+        drop(cx);
+        self.add_mob(m);
+        then
     }
 
     /// Vanilla `NaturalSpawner.spawnMobsForChunkGeneration`: the animals a freshly generated
@@ -463,6 +406,145 @@ impl Sim {
         }
         added
     }
+}
+
+impl Places<'_> {
+    /// Chunks where mobs may be added: entities loaded and ticking.
+    fn open(&self, c: (i32, i32), region: &Region) -> bool {
+        self.open.contains(c) && region.loaded(c.0 * 16, c.1 * 16) && region.border().contains_chunk(c.0, c.1)
+    }
+
+    /// For each chunk the kinds (a bit each) that come upon a place there, as far as the world
+    /// goes: found on every core.
+    fn maybe(&self, crew: &Crew, chunks: &[(i32, i32)], cats: &[Category], st: &State) -> Vec<AtomicU8> {
+        let found: Vec<AtomicU8> = chunks.iter().map(|_| AtomicU8::new(0)).collect();
+        let next = AtomicUsize::new(0);
+        crew.run(&|_| {
+            let (region, mut out) = (Region::new(self.world), Vec::new());
+            loop {
+                let from = next.fetch_add(PIECE, Ordering::Relaxed);
+                let Some(piece) = chunks.get(from..chunks.len().min(from + PIECE)).filter(|p| !p.is_empty()) else { break };
+                for (&c, found) in piece.iter().zip(&found[from..]) {
+                    if State::players_near(self.players, c).next().is_none() || !self.open(c, &region) {
+                        continue;
+                    }
+                    let mut kinds = 0;
+                    // (Counts only go up while mobs are added: who has no room now gets none.)
+                    for &cat in cats.iter().filter(|&&cat| st.local_ok(cat, c)) {
+                        self.search(&region, &mut out, cat, c, |_, _, _, _| {
+                            kinds |= 1 << cat.index();
+                            Then::Stop
+                        });
+                    }
+                    found.store(kinds, Ordering::Relaxed);
+                }
+            }
+            debug_assert!(out.is_empty(), "looking for a place did something");
+        });
+        found
+    }
+
+    /// `NaturalSpawner.spawnCategoryForPosition`: up to three groups around a spot of the chunk.
+    /// `fill` is told of each place, and says what became of it.
+    fn search(&self, region: &Region, out: &mut Vec<mob::Action>, cat: Category, chunk: (i32, i32), mut fill: impl FnMut(&Place, &mut Rng, &mut Group, &mut Vec<mob::Action>) -> Then) {
+        let mut rng = Rng::of(self.dice, [chunk.0, chunk.1, cat.index() as i32]);
+        let rng = &mut rng;
+        // `getRandomPosWithin`.
+        let floor = self.world.dim.min_y();
+        let start_x = chunk.0 * 16 + rng.int(16);
+        let start_z = chunk.1 * 16 + rng.int(16);
+        let top = region.height(view::HM_WORLD_SURFACE, start_x, start_z);
+        let y0 = rng.int(top - floor + 1) + floor;
+        if y0 < floor + 1 {
+            return;
+        }
+        if crate::data::blocks::registry().info(region.block(start_x, y0, start_z)).has(crate::data::blocks::flag::CONDUCTOR) {
+            return;
+        }
+        // The nearest player to any spot tried below: they all lie close to the start.
+        let near = NearestFrom::new(self.players, [start_x as f64 + 0.5, y0 as f64, start_z as f64 + 0.5]);
+        let mut cluster = 0;
+        for _ in 0..3 {
+            let (mut x, mut z) = (start_x, start_z);
+            let mut data: Option<Entry> = None;
+            let mut group = Group::default();
+            let mut max = (rng.float() * 4.0).ceil() as i32;
+            let (mut ll, mut size) = (0, 0);
+            while ll < max {
+                ll += 1;
+                x += rng.int(6) - rng.int(6);
+                z += rng.int(6) - rng.int(6);
+                let p = [x, y0, z];
+                let (xx, zz) = (x as f64 + 0.5, z as f64 + 0.5);
+                let spot = [xx, y0 as f64, zz];
+                // `isRightDistanceToPlayerAndSpawnPoint`.
+                if near.nobody() || !near.beyond(spot, 24.0) {
+                    continue;
+                }
+                if dist_sqr(self.spawn_point, spot) < 576.0 {
+                    continue;
+                }
+                let pc = (x >> 4, z >> 4);
+                if pc != chunk && !self.open(pc, region) {
+                    continue;
+                }
+                let biome = region.biome(x, y0, z);
+                let mobs = mobs_in_structure(self.world, region, cat, p).unwrap_or_else(|| self.biomes[biome as usize].mobs(cat));
+                if data.is_none() {
+                    // `getRandomSpawnMobAt`.
+                    let pick = if cat == Category::WaterAmbient && spawn::biome_in(biome, "reduce_water_ambient_spawns") && rng.float() < 0.98 {
+                        None
+                    } else {
+                        mobs.random(rng)
+                    };
+                    let Some(e) = pick else { break };
+                    data = Some(e);
+                    max = e.count.sample(rng);
+                }
+                let e = data.unwrap();
+                let t = types::get(e.ty);
+                let too_far = near.beyond(spot, t.category.despawn_distance() as f64);
+                if !valid_spawn_position(t, &self.env.cx(region, self.scene, out), &self.lv, rng, mobs, &e, p, xx, zz, too_far) {
+                    continue;
+                }
+                match fill(&Place { entry: e, at: p, spot, biome, too_far, size, near: &near }, rng, &mut group, out) {
+                    Then::Not => {}
+                    Then::Stop => return,
+                    Then::Placed { most, full } => {
+                        cluster += 1;
+                        size += 1;
+                        if cluster >= most {
+                            return;
+                        }
+                        if full {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The structure part of `NaturalSpawner.mobsAt` and `ChunkGenerator.getMobsAt`: what a
+/// structure at the spot has come, perhaps nothing at all. None where the biome decides.
+pub(in crate::game::sim) fn mobs_in_structure(world: &World, region: &Region, cat: Category, p: [i32; 3]) -> Option<&'static List> {
+    world.with_sites(ChunkPos::of_block(p[0], p[2]), |sites| {
+        if sites.is_empty() {
+            return None;
+        }
+        // `isInNetherFortressBounds`.
+        if cat == Category::Monster && region.block(p[0], p[1] - 1, p[2]) == crate::game::kind::default_state("nether_bricks") {
+            let fortress = structure::registry().def("fortress");
+            if sites.iter().any(|s| Some(s.def) == fortress && s.holds(p)) {
+                return Some(spawn::fortress_enemies());
+            }
+        }
+        sites.iter().find_map(|s| {
+            let own = spawn::in_structure(s.def, cat)?;
+            (if own.pieces { s.piece_at(p) } else { s.holds(p) }).then_some(&own.mobs)
+        })
+    })?
 }
 
 /// `NaturalSpawner.isValidSpawnPostitionForType`.

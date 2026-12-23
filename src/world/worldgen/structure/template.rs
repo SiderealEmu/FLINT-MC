@@ -15,6 +15,7 @@ use crate::world::worldgen::providers::IntP;
 use crate::world::worldgen::rand::{Random, pos_seed};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, RwLock};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -72,17 +73,54 @@ fn sources() -> &'static RwLock<Sources> {
     S.with(|s| *s)
 }
 
-/// `StructureTemplateManager.structureRepository` (full ids; `None` = known to be missing).
+/// What is known of a template that was asked for.
+enum Known {
+    /// There is none.
+    Missing,
+    Here {
+        template: Arc<Template>,
+        /// It can be read again at any time: it came from the data packs or the vanilla jar,
+        /// neither of which changes without the whole repository being cleared.
+        shipped: bool,
+        /// Someone asked for it since `tidy` last looked.
+        used: AtomicBool,
+    },
+    /// A shipped one that nobody asked for in a while.
+    Away,
+}
+
+impl Known {
+    fn new(found: Option<(Arc<Template>, bool)>) -> Known {
+        found.map_or(Known::Missing, |(template, shipped)| Known::Here { template, shipped, used: AtomicBool::new(true) })
+    }
+}
+
+/// `StructureTemplateManager.structureRepository` (full ids).
+type Repository = RwLock<HashMap<String, Known>>;
+
 #[cfg(not(test))]
-fn cache() -> &'static RwLock<HashMap<String, Option<Arc<Template>>>> {
-    static CACHE: OnceLock<RwLock<HashMap<String, Option<Arc<Template>>>>> = OnceLock::new();
+fn cache() -> &'static Repository {
+    static CACHE: OnceLock<Repository> = OnceLock::new();
     CACHE.get_or_init(Default::default)
 }
 
 #[cfg(test)]
-fn cache() -> &'static RwLock<HashMap<String, Option<Arc<Template>>>> {
-    thread_local!(static CACHE: &'static RwLock<HashMap<String, Option<Arc<Template>>>> = Box::leak(Box::default()));
+fn cache() -> &'static Repository {
+    thread_local!(static CACHE: &'static Repository = Box::leak(Box::default()));
     CACHE.with(|c| *c)
+}
+
+/// Lets go of the shipped templates nobody asked for since the last call. Vanilla keeps every
+/// one it ever read; a village alone reads hundreds, and most are only looked at to see what
+/// would fit.
+pub fn tidy() {
+    for k in cache().write().unwrap().values_mut() {
+        if let Known::Here { template, shipped: true, used } = k {
+            if !std::mem::take(used.get_mut()) && Arc::strong_count(template) == 1 {
+                *k = Known::Away;
+            }
+        }
+    }
 }
 
 fn full_id(name: &str) -> String {
@@ -171,17 +209,33 @@ pub fn get(name: &str) -> Arc<Template> {
 /// the vanilla jar.
 pub fn find(name: &str) -> Option<Arc<Template>> {
     let key = full_id(name);
-    if let Some(t) = cache().read().unwrap().get(&key) {
-        return t.clone();
+    let away = match cache().read().unwrap().get(&key) {
+        Some(Known::Missing) => return None,
+        Some(Known::Here { template, used, .. }) => {
+            used.store(true, Ordering::Relaxed);
+            return Some(template.clone());
+        }
+        Some(Known::Away) => true,
+        None => false,
+    };
+    let found = if away { load_shipped(&key).map(|t| (t, true)) } else { load(&key) };
+    let found = Known::new(found.map(|(t, shipped)| (Arc::new(t), shipped)));
+    let mut all = cache().write().unwrap();
+    let known = all.entry(key).or_insert(Known::Away);
+    if matches!(known, Known::Away) {
+        *known = found;
     }
-    let t = load(&key).map(Arc::new);
-    cache().write().unwrap().entry(key).or_insert(t).clone()
+    // (Someone else may have been quicker: then theirs is the one.)
+    match known {
+        Known::Here { template, .. } => Some(template.clone()),
+        _ => None,
+    }
 }
 
 /// `StructureTemplateManager.store`: keep a template made in game under `id`.
 pub fn store(id: &str, t: Template) -> Arc<Template> {
     let t = Arc::new(t);
-    cache().write().unwrap().insert(full_id(id), Some(t.clone()));
+    cache().write().unwrap().insert(full_id(id), Known::new(Some((t.clone(), false))));
     t
 }
 
@@ -192,7 +246,10 @@ pub fn forget(id: &str) {
 
 /// `StructureTemplateManager.save`: write a stored template to `generated/<ns>/structure/`.
 pub fn save(id: &str) -> bool {
-    let Some(Some(t)) = cache().read().unwrap().get(&full_id(id)).cloned() else { return false };
+    if !cache().read().unwrap().contains_key(&full_id(id)) {
+        return false;
+    }
+    let Some(t) = find(id) else { return false };
     let Some(path) = generated_path(id) else { return false };
     let Some(parent) = path.parent() else { return false };
     if std::fs::create_dir_all(parent).is_err() {
@@ -230,29 +287,36 @@ pub fn write_state(state: u16) -> Compound {
     c
 }
 
-fn load(id: &str) -> Option<Template> {
-    let bytes = (|| {
-        if let Some(path) = generated_path(id) {
-            if let Ok(b) = std::fs::read(&path) {
-                return Some(b);
-            }
-        }
-        let s = sources().read().unwrap();
-        if let Some(b) = s.packs.get(id) {
-            return Some(b.to_vec());
-        }
-        if s.vanilla_off {
-            return None;
-        }
-        crate::vanilla::structures().get(id.strip_prefix("minecraft:")?)
-    })()?;
+/// Reads a template: the world's own, else a shipped one (told by the flag).
+fn load(id: &str) -> Option<(Template, bool)> {
+    match generated_path(id).and_then(|path| std::fs::read(path).ok()) {
+        Some(b) => Some((parse(&b)?, false)),
+        None => Some((load_shipped(id)?, true)),
+    }
+}
+
+/// Reads a template of the data packs or the vanilla jar.
+fn load_shipped(id: &str) -> Option<Template> {
+    let s = sources().read().unwrap();
+    if let Some(b) = s.packs.get(id).cloned() {
+        drop(s);
+        return parse(&b);
+    }
+    if s.vanilla_off {
+        return None;
+    }
+    drop(s);
+    parse(&crate::vanilla::structures().get(id.strip_prefix("minecraft:")?)?)
+}
+
+fn parse(bytes: &[u8]) -> Option<Template> {
     let tag = if bytes.starts_with(&[0x1f, 0x8b]) {
         use std::io::Read as _;
         let mut raw = Vec::new();
-        flate2::read::GzDecoder::new(&bytes[..]).read_to_end(&mut raw).ok()?;
+        flate2::read::GzDecoder::new(bytes).read_to_end(&mut raw).ok()?;
         crate::nbt::read_root(&raw).ok()?
     } else {
-        crate::nbt::read_root(&bytes).ok()?
+        crate::nbt::read_root(bytes).ok()?
     };
     Some(Template::from_nbt(&tag))
 }
@@ -585,9 +649,12 @@ fn load_palette(palette: &[Tag], list: &[Tag]) -> Vec<BlockInfo> {
     full.sort_by_key(key);
     other.sort_by_key(key);
     entities.sort_by_key(key);
-    full.extend(other);
-    full.extend(entities);
-    full
+    // (The three grew as they were filled: the one that stays has no room to spare.)
+    let mut all = Vec::with_capacity(full.len() + other.len() + entities.len());
+    all.append(&mut full);
+    all.append(&mut other);
+    all.append(&mut entities);
+    all
 }
 
 /// Block entity types that are `RandomizableContainer`s (they get a loot seed when placed).
@@ -1248,6 +1315,30 @@ mod tests {
             assert_eq!(back.palettes, t.palettes, "{id}");
             assert_eq!(back.entities.len(), t.entities.len(), "{id}");
         }
+    }
+
+    #[test]
+    fn tidy_drops_what_can_be_read_again() {
+        let (id, own) = ("minecraft:igloo/top", "test:tidy_own");
+        let before = Template::from_nbt(&get(id).save());
+        store(own, Template::from_nbt(&before.save()));
+        let here = |id: &str| matches!(cache().read().unwrap()[id], Known::Here { .. });
+        tidy();
+        assert!(here(id), "asked for since the last look");
+        let held = get("minecraft:igloo/bottom");
+        tidy();
+        assert!(!here(id) && here(own), "unused: the shipped one goes, the world's own stays");
+        tidy();
+        assert!(here("minecraft:igloo/bottom"), "someone still has it");
+        drop(held);
+        tidy();
+        assert!(!here("minecraft:igloo/bottom"));
+        let again = get(id);
+        assert_eq!((again.size, &again.palettes, again.entities.len()), (before.size, &before.palettes, before.entities.len()));
+        assert!(Arc::ptr_eq(&again, &get(id)));
+        assert!(find("minecraft:no/such").is_none());
+        tidy();
+        assert!(find("minecraft:no/such").is_none());
     }
 
     #[test]

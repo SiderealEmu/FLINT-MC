@@ -155,6 +155,10 @@ pub struct Player {
     pub attack_ticker: u32,
     /// The arm swing under way: the tick it began in and how long it takes (sim/arm.rs).
     pub swinging: Option<(u64, i32)>,
+    /// The ticks it last hit something in (a block, an entity, a structure) and last swung at
+    /// nothing, as plugins hear of it (sim/plugin_news.rs).
+    pub struck: Option<u64>,
+    pub missed: Option<u64>,
     /// What the combat rules keep per player (game/combat.rs).
     pub melee: super::combat::MeleeState,
     pub last_held: (usize, u16),
@@ -236,6 +240,10 @@ pub struct Player {
     pub hidden: Option<Option<String>>,
     /// The hidden players this one may not see, sorted.
     pub cannot_see: Vec<i32>,
+    /// The blocks plugins show this player in place of the real ones, and whether it digs at
+    /// one of them (sim/plugin_mirages.rs).
+    pub mirages: std::collections::BTreeMap<(crate::world::dim::Dim, [i32; 3]), u16>,
+    pub at_mirage: bool,
     /// The time of day and the weather (rain, thunder) a plugin shows them.
     pub(in crate::game) own_time: Option<super::sim::OwnTime>,
     pub own_weather: Option<(f32, f32)>,
@@ -259,7 +267,7 @@ pub struct Touch {
 }
 
 /// Where it is saved which of the worlds plugins made the player is in (`Dim::made`).
-const WORLD_NUMBER: &str = "flint:world";
+pub(super) const WORLD_NUMBER: &str = "flint:world";
 
 /// The order vanilla writes a player's fields in (`saveWithoutId` and each class's
 /// `addAdditionalSaveData`): `/data get` shows fields that share a hash bucket in it.
@@ -566,6 +574,8 @@ impl Player {
             using: None,
             attack_ticker: 0,
             swinging: None,
+            struck: None,
+            missed: None,
             melee: super::combat::MeleeState { grounded, ..Default::default() },
             last_held: (0, 0),
             xp_level: 0,
@@ -599,6 +609,8 @@ impl Player {
             held_still: false,
             hidden: None,
             cannot_see: Vec::new(),
+            mirages: Default::default(),
+            at_mirage: false,
             own_time: None,
             own_weather: None,
             name_tag: None,

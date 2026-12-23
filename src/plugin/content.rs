@@ -1467,6 +1467,11 @@ impl Registry {
         self.sounds.binary_search_by(|s| s.id.as_str().cmp(id)).ok().map(|i| &self.sounds[i])
     }
 
+    /// By id.
+    pub fn sounds(&self) -> &[Sound] {
+        &self.sounds
+    }
+
     /// A plugin's own mob by its id (`gems:ruby_knight`).
     pub fn mob(&self, id: &str) -> Option<&OwnMob> {
         self.mobs.binary_search_by(|m| m.id.as_str().cmp(id)).ok().map(|i| &self.mobs[i])

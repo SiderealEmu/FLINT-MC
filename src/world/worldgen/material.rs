@@ -359,6 +359,11 @@ impl<'r> State<'r> {
         Self::build(rules, rs, ctx, vol, true)
     }
 
+    /// The chunk is done: gives its buffers back.
+    pub fn release(self, ctx: &mut Ctx) {
+        self.getters.into_iter().filter_map(|g| g.0).for_each(|b| ctx.release(b));
+    }
+
     fn build(rules: &'r Rules, rs: &RandomState, ctx: &mut Ctx, vol: Volume, prefill: bool) -> Self {
         let vol2d = Volume::stepped(vol.size_x, 1, vol.size_z, vol.min_x, 0, vol.min_z, vol.step_x, 1, vol.step_z);
         let start = -9223372036854775807i64;
@@ -367,7 +372,7 @@ impl<'r> State<'r> {
         for &g in rules.prefill.iter().filter(|_| prefill) {
             let gv = &rules.getters[g];
             let pv = if gv.is2d { &vol2d } else { &vol };
-            let mut buf = vec![0f32; pv.size()];
+            let mut buf = ctx.acquire(pv.size());
             gv.sampler.sample_volume(ctx, &mut buf, pv);
             never_positive[g] = buf.iter().all(|&v| v <= 0.0);
             getters[g].0 = Some(buf);
