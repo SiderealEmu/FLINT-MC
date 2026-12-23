@@ -11,8 +11,11 @@
 //! common with the one before it (the same height, say) is written as a reference to that one.
 //! Where a client is not sent the packet before, it gets the packet in a second form that
 //! stands by itself.
+//!
+//! Whoever is sent all of them (a few players around the same animals) gets one block that zlib
+//! made for everybody: it finds more that the packets have in common.
 
-use super::deflate::stored_block;
+use super::deflate::{stored_block, with_deflater};
 use std::ops::Range;
 use std::sync::OnceLock;
 
@@ -38,6 +41,8 @@ pub struct Pieces {
     /// Where each packet ends.
     ends: Vec<u32>,
     coded: OnceLock<Coded>,
+    /// All of them, compressed by zlib.
+    whole: OnceLock<Vec<u8>>,
 }
 
 /// The packets in a Huffman code of their own.
@@ -80,8 +85,20 @@ impl Pieces {
     }
 
     /// The packets `picks` (in rising order) as a piece of a deflate stream that starts and
-    /// ends at a whole byte, and that is not the stream's last.
-    pub fn deflate(&self, picks: &[u32], out: &mut Vec<u8>) {
+    /// ends at a whole byte, and that is not the stream's last. `level` is how hard zlib is to
+    /// try the first time that somebody gets all of them.
+    pub fn deflate(&self, picks: &[u32], level: u32, out: &mut Vec<u8>) {
+        if picks.len() == self.ends.len() {
+            let whole = self.whole.get_or_init(|| {
+                let mut whole = Vec::new();
+                match self.bytes.len() {
+                    n if n <= 16 => stored_block(&self.bytes, &mut whole),
+                    _ => with_deflater(level, |d| d.part(&self.bytes, &mut whole)),
+                }
+                whole
+            });
+            return out.extend_from_slice(whole);
+        }
         let coded = self.coded.get_or_init(|| Coded::new(self));
         let raw = self.len_of(picks);
         let mut bits = coded.head.len() + coded.end.1 as usize + 3 + 7;
@@ -400,7 +417,7 @@ impl<'a> Writer<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::net::deflate::{FINAL_BLOCK, with_deflater};
+    use crate::net::deflate::FINAL_BLOCK;
     use std::io::Read;
 
     fn inflate(piece: &[u8]) -> Vec<u8> {
@@ -465,10 +482,10 @@ mod tests {
                 let picks = picks(&mut rng, n, out_of);
                 let (mut plain, mut packed) = (Vec::new(), vec![0xaa]);
                 p.copy(&picks, &mut plain);
-                p.deflate(&picks, &mut packed);
+                p.deflate(&picks, 4, &mut packed);
                 assert_eq!(inflate(&packed[1..]), plain);
                 assert_eq!(plain.len(), p.len_of(&picks));
-                assert!(packed.len() <= plain.len() + 6);
+                assert!(packed.len() <= plain.len() + 16);
             }
         }
     }
@@ -487,7 +504,7 @@ mod tests {
             let (mut plain, mut packed) = (Vec::new(), Vec::new());
             for picks in [&[0, 1, 2, 3, 4, 5, 6, 7][..], &[1, 3, 4], &[]] {
                 p.copy(picks, &mut plain);
-                p.deflate(picks, &mut packed);
+                p.deflate(picks, 4, &mut packed);
             }
             assert_eq!(inflate(&packed), plain, "{len}");
         }
@@ -505,7 +522,7 @@ mod tests {
                 let picks: Vec<u32> = (0..n as u32).filter(|i| *i != own).collect();
                 let (mut plain, mut a, mut b) = (Vec::new(), Vec::new(), Vec::new());
                 p.copy(&picks, &mut plain);
-                p.deflate(&picks, &mut a);
+                p.deflate(&picks, 4, &mut a);
                 with_deflater(4, |d| d.part(&plain, &mut b));
                 (ours, zlib, raw) = (ours + a.len(), zlib + b.len(), raw + plain.len());
             }
@@ -539,7 +556,7 @@ mod tests {
             });
             time("pieces for one client", &mut || {
                 out.clear();
-                p.deflate(&picks, &mut out);
+                p.deflate(&picks, 4, &mut out);
             });
             time("the code of a tick", &mut || {
                 std::hint::black_box(Coded::new(&p));

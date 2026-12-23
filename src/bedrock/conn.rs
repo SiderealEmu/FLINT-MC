@@ -2508,7 +2508,8 @@ impl Conn {
     /// Queues packets that were made for everybody.
     fn send_pieces(&mut self, all: &Pieces, picks: &[u32]) {
         if self.compression && all.len_of(picks) >= self.cfg.bedrock.compression_threshold as usize {
-            self.splice(|out| all.deflate(picks, out));
+            let level = self.level;
+            self.splice(|out| all.deflate(picks, level, out));
         } else {
             all.copy(picks, &mut self.batch);
         }
