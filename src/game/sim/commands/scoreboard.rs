@@ -172,10 +172,8 @@ impl Scoreboard {
         let Some(data) = root.compound("data") else { return sb };
         if let Some(Tag::List(_, list)) = data.get("Objectives") {
             for o in list.iter().filter_map(|t| if let Tag::Compound(c) = t { Some(c) } else { None }) {
-                let name = o.str("Name").unwrap_or("").to_string();
-                if name.is_empty() {
-                    continue;
-                }
+                // (A name of nothing is one: `/scoreboard objectives add  dummy`.)
+                let Some(name) = o.str("Name").map(str::to_string) else { continue };
                 if sb.place(&name).is_some() {
                     continue;
                 }
@@ -559,5 +557,26 @@ impl Sim {
     /// A holder's score in an objective.
     pub(in crate::game::sim) fn score_of(&self, holder: &Holder, obj: &str) -> Option<i32> {
         self.cmd.scores.score(holder, obj)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An objective may have no name (`/scoreboard objectives add  dummy`), and is kept as well.
+    #[test]
+    fn an_objective_without_a_name_is_kept() {
+        let dir = std::env::temp_dir().join(format!("flint-nameless-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("data/minecraft")).unwrap();
+        let mut sb = Scoreboard::load(&dir);
+        for name in ["", "a"] {
+            sb.add(Objective::new(name.into(), "dummy".into(), Text::plain("shown".to_string())));
+        }
+        sb.dirty = true;
+        sb.save();
+        let sb = Scoreboard::load(&dir);
+        assert!(sb.place("").is_some() && sb.place("a").is_some());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -1320,7 +1320,7 @@ impl Play {
             uuid,
             properties,
             gamemode: join.gamemode,
-            flight: Default::default(),
+            flight: crate::game::Flight { flying: join.flying, ..Default::default() },
             difficulty: join.difficulty,
             difficulty_locked: join.difficulty_locked,
             rules: join.rules.clone(),
