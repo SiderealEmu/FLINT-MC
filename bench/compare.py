@@ -281,6 +281,23 @@ def results_dir(work):
     os.makedirs(d, exist_ok=True)
     return d
 
+def first_player(about, server, d):
+    """Seconds from starting a server on a new world until a player who tries at once is in it.
+
+    What a server's own "ready" means differs: some have the new world's spawn point by then,
+    others take players in and let them wait for it."""
+    srv = start(about, server, d)
+    try:
+        while srv.startup is None:
+            if srv.p.poll() is not None or time.time() - srv.t0 > 600:
+                return None
+            time.sleep(0.002)
+        t = time.time() - srv.t0
+        bot = run_bench.run_bots(PORT, 1, 8, 'hover:0', 50, 'first')
+        return round(t + bot['join_ms_p50'] / 1000, 2) if bot.get('joined') == 1 else None
+    finally:
+        srv.stop()
+
 def run(work, servers, rounds, minutes):
     if not os.path.exists(run_bench.BENCH):
         sys.exit('build the bots first: cargo build --release --manifest-path tools/bench/Cargo.toml')
@@ -302,10 +319,17 @@ def run(work, servers, rounds, minutes):
                     time.sleep(2)
                 d = new_world(work, s, w)
                 os.environ.update(about[s].get('env', {}))
+                first = None
                 try:
+                    if w == 'terrain':
+                        first = first_player(about[s], s, d)
+                        new_world(work, s, w)
+                        time.sleep(3)
                     res, log = run_bench.measure(s, PORT, READY[s], d, about[s]['cmd'], [p for _, p in phases])
                 except Exception as e:  # it died while it was being measured
                     res, log = {'server': s, 'error': repr(e)}, []
+                if first is not None:
+                    res['first_player_s'] = first
                 with open(path + '.log', 'w') as f:
                     f.writelines(log)
                 with open(path, 'w') as f:
@@ -333,6 +357,8 @@ def scenarios(work, server, r):
         if 'error' in res:
             wrong.append(f"round {r}: {res['error']}")
         out['start-' + w] = {'startup_s': res['startup_s'], 'ram_mb': res['idle']['rss_mb_avg'], 'cpu_pct': res['idle']['cpu_pct']}
+        if 'first_player_s' in res:
+            out['start-' + w]['first_player_s'] = res['first_player_s']
         for (name, _), p in zip(phases, res['phases']):
             c = p['client']
             if c.get('joined') != p['bots']:
@@ -384,6 +410,7 @@ UNITS = {'%': lambda v: num(v, ' %', 1 if v < 10 else 0), 'MB': lambda v: num(v,
          's': lambda v: num(v, ' s', 2 if v < 1 else 1), 'MB/s': lambda v: num(v, ' MB/s', 1), 'world': lambda v: num(v / 1000, ' s', 1), '/s': lambda v: num(v, ' a second')}
 SHORT = [
     ('Starting up with a new world', 'start-terrain', 'startup_s', 's'),
+    ('Until the first player is in the new world', 'start-terrain', 'first_player_s', 's'),
     ('Memory with nobody online', 'start-terrain', 'ram_mb', 'MB'),
     ('CPU with 100 players', 'near100', 'cpu_pct', '%'),
     ('Memory with 100 players', 'near100', 'ram_mb', 'MB'),
@@ -395,6 +422,7 @@ CHUNKS = ('Chunks sent', 'chunks_s', '/s')
 FULL = [
     ('Starting up, with nobody online', [
         ('Starting up, new superflat world', 'start-flat', 'startup_s', 's'), ('Starting up, new normal world', 'start-terrain', 'startup_s', 's'),
+        ('Until the first player is in the new normal world', 'start-terrain', 'first_player_s', 's'),
         ('Memory, superflat world', 'start-flat', 'ram_mb', 'MB'), ('Memory, normal world', 'start-terrain', 'ram_mb', 'MB'), ('CPU, normal world', 'start-terrain', 'cpu_pct', '%')]),
     ('Normal world, 25 players join a new world at once', [('World around a player loaded after', 'near25', 'world_ms', 'world')] + [(a, 'near25', b, c) for a, b, c in LOAD]),
     ('Normal world, 100 players near spawn', [(a, 'near100', b, c) for a, b, c in LOAD]),
@@ -409,6 +437,8 @@ def table(doc, rows):
     out = ['| | ' + ' | '.join(NAMES[s] for s in servers) + ' |', '|---|' + '---:|' * len(servers)]
     for label, scenario, metric, unit in rows:
         v = {s: doc['results'][s].get(scenario, {}).get(metric, [None])[0] for s in servers}
+        if not any(x is not None for x in v.values()):
+            continue  # not measured yet back then
         best = min((x for x in v.values() if x is not None), default=None) if metric not in ('sent_mb_s', 'chunks_s') else None
         cells = ['n/a' if v[s] is None else f'**{UNITS[unit](v[s])}**' if v[s] == best else UNITS[unit](v[s]) for s in servers]
         out.append(f'| {label} | ' + ' | '.join(cells) + ' |')
@@ -464,6 +494,9 @@ them more of the world on the way.
   in view and move around. All servers run in offline mode with view and simulation distance
   {VIEW} and the same seed, and each run starts on a new world. The other settings are the
   servers' own defaults, apart from the ones that would throw out or slow down a crowd of bots.
+- **Starting up** ends when the server says that it is ready. That does not mean the same
+  everywhere: some servers are ready while they still look for a new world's spawn point. The
+  row for the first player is the time from the start until somebody who joins at once is in.
 - **The builds people download:** Flint's development build, Paper's newest build, Pumpkin's
   nightly build. Vanilla and Paper run with `{' '.join(HEAP)}`.
 - **Same machine:** {d['machine']}.
