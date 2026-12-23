@@ -55,6 +55,7 @@ impl Sim {
                         if left.count < d.count {
                             used.track(d);
                         }
+                        self.tell_inventory(id);
                     }
                 }
             }

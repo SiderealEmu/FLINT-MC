@@ -1202,6 +1202,18 @@ mod tests {
     }
 
     /// Items, kills, damage and dimension changes earn vanilla's advancements.
+    /// An item that a second command of the same tick takes away again was there.
+    #[test]
+    fn what_was_in_the_bag_for_a_moment_counts() {
+        let mut s = sim("adv-moment");
+        let (p, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+        s.adv_join(p);
+        let chest = 102;
+        assert!(s.set_entity_slot(p, chest, stack("elytra")));
+        assert!(s.set_entity_slot(p, chest, stack("iron_chestplate")));
+        assert!(done(&s, p, "minecraft:end/elytra") && done(&s, p, "minecraft:story/obtain_armor"));
+    }
+
     #[test]
     fn game_events_earn_vanilla_advancements() {
         use crate::game::DamageKind;

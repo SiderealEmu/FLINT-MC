@@ -95,30 +95,34 @@ def load(d):
         pos, c = parse(open(f, 'rb').read()); out[pos] = c
     return out
 
-a, b = load(sys.argv[1]), load(sys.argv[2])
-common = sorted(set(a) & set(b))
-print(f'{len(a)} vs {len(b)} chunks, {len(common)} in common')
-blk_diff = bio_diff = hm_diff = be_diff = cnt_diff = 0
-sky_cells = sky_bad = bl_cells = bl_bad = 0
-for p in common:
-    A, B = a[p], b[p]
-    for s in range(24):
-        if A['secs'][s][2] != B['secs'][s][2]: blk_diff += sum(1 for u, v in zip(A['secs'][s][2], B['secs'][s][2]) if u != v)
-        if A['secs'][s][3] != B['secs'][s][3]: bio_diff += 1
-        if A['secs'][s][:2] != B['secs'][s][:2]: cnt_diff += 1
-    for t in A['hm']:
-        if A['hm'][t] != B['hm'].get(t): hm_diff += 1
-    if A['bes'] != B['bes']: be_diff += 1
-    for kind, ck in (('sky', 0), ('blk', 1)):
-        for li in range(26):
-            ua = A[kind].get(li); ub = B[kind].get(li)
-            if ua is None and ub is None: continue
-            za = ua or bytes(2048) if kind == 'blk' else ua; zb = ub or bytes(2048) if kind == 'blk' else ub
-            if za is None or zb is None: continue
-            for k in range(4096):
-                va, vb = nib(za, k), nib(zb, k)
-                if kind == 'sky': sky_cells += 1; sky_bad += va != vb
-                else: bl_cells += 1; bl_bad += va != vb
-print(f'block state mismatches: {blk_diff} (of {len(common) * 24 * 4096})')
-print(f'biome section mismatches: {bio_diff}, section count mismatches: {cnt_diff}, heightmap mismatches: {hm_diff}, block-entity list mismatches: {be_diff}')
-print(f'sky light cells differing: {sky_bad}/{sky_cells}, block light cells differing: {bl_bad}/{bl_cells}')
+def main():
+    a, b = load(sys.argv[1]), load(sys.argv[2])
+    common = sorted(set(a) & set(b))
+    print(f'{len(a)} vs {len(b)} chunks, {len(common)} in common')
+    blk_diff = bio_diff = hm_diff = be_diff = cnt_diff = 0
+    sky_cells = sky_bad = bl_cells = bl_bad = 0
+    for p in common:
+        A, B = a[p], b[p]
+        for s in range(24):
+            if A['secs'][s][2] != B['secs'][s][2]: blk_diff += sum(1 for u, v in zip(A['secs'][s][2], B['secs'][s][2]) if u != v)
+            if A['secs'][s][3] != B['secs'][s][3]: bio_diff += 1
+            if A['secs'][s][:2] != B['secs'][s][:2]: cnt_diff += 1
+        for t in A['hm']:
+            if A['hm'][t] != B['hm'].get(t): hm_diff += 1
+        if A['bes'] != B['bes']: be_diff += 1
+        for kind, ck in (('sky', 0), ('blk', 1)):
+            for li in range(26):
+                ua = A[kind].get(li); ub = B[kind].get(li)
+                if ua is None and ub is None: continue
+                za = ua or bytes(2048) if kind == 'blk' else ua; zb = ub or bytes(2048) if kind == 'blk' else ub
+                if za is None or zb is None: continue
+                for k in range(4096):
+                    va, vb = nib(za, k), nib(zb, k)
+                    if kind == 'sky': sky_cells += 1; sky_bad += va != vb
+                    else: bl_cells += 1; bl_bad += va != vb
+    print(f'block state mismatches: {blk_diff} (of {len(common) * 24 * 4096})')
+    print(f'biome section mismatches: {bio_diff}, section count mismatches: {cnt_diff}, heightmap mismatches: {hm_diff}, block-entity list mismatches: {be_diff}')
+    print(f'sky light cells differing: {sky_bad}/{sky_cells}, block light cells differing: {bl_bad}/{bl_cells}')
+
+if __name__ == '__main__':
+    main()
