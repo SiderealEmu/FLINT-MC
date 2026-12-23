@@ -36,10 +36,12 @@ pub struct BlockInv {
     pub ty: &'static str,
     /// Bumped on every change; screens compare it to skip unchanged containers.
     pub version: u32,
-    /// Grows with whatever may have changed it (`sim::containers`).
-    pub touched: u64,
+    /// A machine rests beside it that hears of its next change (`sim::containers`).
+    pub watched: bool,
     /// The version last written to the world.
     pub saved: u32,
+    /// The version when it was last looked at for whether to write it (`Sim::store_containers`).
+    pub looked: u32,
     /// The block entity's other saved fields (CustomName, Lock, LootTable...), kept as is.
     pub rest: Compound,
     /// A furnace's or brewing stand's working state.
@@ -80,7 +82,7 @@ impl BlockInv {
         if let Some(m) = &mut machine {
             m.loaded(&items);
         }
-        BlockInv { items, ty, version: 0, touched: 0, saved: 0, rest, machine, machine_dirty: false }
+        BlockInv { items, ty, version: 0, watched: false, saved: 0, looked: 0, rest, machine, machine_dirty: false }
     }
 
     /// The block entity as saved (without id and position, which the world adds).

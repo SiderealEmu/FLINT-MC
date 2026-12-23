@@ -2016,6 +2016,27 @@ impl World {
         Some(prev)
     }
 
+    /// `watched_changes` tells when this block becomes another one.
+    pub fn watch_block(&self, p: [i32; 3]) {
+        self.recent.watch(p);
+    }
+
+    /// Whether `watched_changes` has something to tell.
+    #[inline]
+    pub fn watched_blocks_changed(&self) -> bool {
+        self.recent.watched_one_changed()
+    }
+
+    /// The watched blocks that have changed since the last call (and maybe some others).
+    pub fn watched_changes(&self) -> Vec<[i32; 3]> {
+        self.recent.watched_changes()
+    }
+
+    /// No block is watched any more.
+    pub fn unwatch_blocks(&self) {
+        self.recent.unwatch();
+    }
+
     fn next_edit(&self) -> u64 {
         self.edits.fetch_add(1, Ordering::AcqRel) + 1
     }

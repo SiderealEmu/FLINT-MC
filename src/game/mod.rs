@@ -1184,6 +1184,9 @@ pub struct Control {
     pub stop: tokio::sync::Notify,
     /// Cleared by /save-off: the background autosave skips chunks.
     pub no_autosave: std::sync::atomic::AtomicBool,
+    /// The autosave waits a moment for the game to bring the world's copy of the containers up to
+    /// date.
+    pub about_to_save: std::sync::atomic::AtomicBool,
     /// The autosave found hardly any room on the disk: operators are to be told.
     pub low_disk: std::sync::atomic::AtomicBool,
     /// When the game task began the step it is running (`now_millis`), 0 while it waits for
@@ -1208,6 +1211,7 @@ impl Default for Control {
         Control {
             stop: Default::default(),
             no_autosave: Default::default(),
+            about_to_save: Default::default(),
             low_disk: Default::default(),
             busy_since: Default::default(),
             tick_millis: Default::default(),
@@ -1252,6 +1256,20 @@ impl ListEntry {
 }
 
 impl Control {
+    /// Before an autosave: the game writes what machines and chests hold to the world at the end
+    /// of its tick. (It does not run while nobody is there, and has nothing to write then.)
+    pub fn await_containers(&self) {
+        use std::sync::atomic::Ordering;
+        self.about_to_save.store(true, Ordering::Release);
+        for _ in 0..30 {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            if !self.about_to_save.load(Ordering::Acquire) {
+                return;
+            }
+        }
+        self.about_to_save.store(false, Ordering::Release);
+    }
+
     /// Milliseconds since the server started, never 0.
     pub fn now_millis() -> u64 {
         static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();

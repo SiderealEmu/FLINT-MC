@@ -186,6 +186,21 @@ pub struct Engine {
     pub actor: Option<i32>,
 }
 
+/// Whether a block without a behaviour of its own in redstone does something all the same when a
+/// neighbour changes: a table, because stone and the like are told far more often than anything
+/// else.
+fn hears(state: u16) -> bool {
+    static T: std::sync::OnceLock<Vec<bool>> = std::sync::OnceLock::new();
+    T.get_or_init(|| {
+        let of = |b: &crate::data::blocks::BlockDef| {
+            use super::interact::Ib;
+            matches!(super::interact::ib(b.default), Ib::Sponge | Ib::FrostedIce | Ib::Skull)
+                || matches!(b.name, "big_dripleaf" | "test_block" | "command_block" | "chain_command_block" | "repeating_command_block" | "structure_block")
+        };
+        registry().blocks.iter().map(of).collect()
+    })[kind::block(state) as usize]
+}
+
 impl Sim {
     // ---------- reading ----------
 
@@ -582,10 +597,7 @@ impl Sim {
     pub(super) fn update_neighbour_for_output_signal(&mut self, p: P, block: u16) {
         for d in HORIZONTAL {
             let mut np = rel(p, d);
-            if !self.world.is_loaded(ChunkPos::of_block(np[0], np[2])) {
-                continue;
-            }
-            let s = self.bs(np);
+            let Some(s) = self.world.loaded_block_near(&self.near, np[0], np[1], np[2]) else { continue };
             if kind::of(s) == Kind::Comparator {
                 self.neighbor_changed_state(s, np, block, false);
             } else if conductor(self.carrier(np)) {
@@ -728,6 +740,7 @@ impl Sim {
         }
         match kind::of(state) {
             Kind::Air => {}
+            Kind::Other if !hears(state) => {}
             Kind::Other => {
                 self.flora_neighbor_changed(state, p);
                 self.block_neighbor_changed(state, p, block);

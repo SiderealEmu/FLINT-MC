@@ -1,6 +1,5 @@
-//! The containers in memory by their block, with a number on each that grows whenever somebody
-//! may have changed it. A hopper at rest compares those numbers instead of looking through the
-//! containers again (hopper.rs).
+//! The containers in memory by their block. A machine that rests beside one (tickers.rs) has it
+//! watched, and hears of it whenever somebody may have changed it.
 
 use crate::game::container::BlockInv;
 use rustc_hash::FxHashMap;
@@ -9,17 +8,17 @@ use std::ops::Deref;
 #[derive(Default)]
 pub(super) struct Containers {
     map: FxHashMap<[i32; 3], BlockInv>,
-    /// The last number given out. No two changes get the same one, also when a container is
-    /// let go and read again.
-    last: u64,
+    /// Watched ones that may have changed, and machines that were let go.
+    news: Vec<[i32; 3]>,
 }
 
 impl Containers {
     /// To change what a container holds (whoever gets it is taken to do so).
     pub fn get_mut(&mut self, pos: &[i32; 3]) -> Option<&mut BlockInv> {
         let c = self.map.get_mut(pos)?;
-        self.last += 1;
-        c.touched = self.last;
+        if std::mem::take(&mut c.watched) {
+            self.news.push(*pos);
+        }
         Some(c)
     }
 
@@ -33,14 +32,43 @@ impl Containers {
         self.get_mut(pos);
     }
 
-    pub fn insert(&mut self, pos: [i32; 3], mut c: BlockInv) -> Option<BlockInv> {
-        self.last += 1;
-        c.touched = self.last;
-        self.map.insert(pos, c)
+    /// All of them, to note something that does not count as a change.
+    pub fn each(&mut self) -> impl Iterator<Item = (&[i32; 3], &mut BlockInv)> {
+        self.map.iter_mut()
+    }
+
+    /// `news` tells of the next change of this one.
+    pub fn watch(&mut self, pos: &[i32; 3]) {
+        if let Some(c) = self.map.get_mut(pos) {
+            c.watched = true;
+        }
+    }
+
+    /// Whether there are any `news`.
+    #[inline]
+    pub fn have_news(&self) -> bool {
+        !self.news.is_empty()
+    }
+
+    /// The containers that may have changed since they were watched.
+    pub fn news(&mut self) -> Vec<[i32; 3]> {
+        std::mem::take(&mut self.news)
+    }
+
+    pub fn insert(&mut self, pos: [i32; 3], c: BlockInv) -> Option<BlockInv> {
+        let old = self.map.insert(pos, c);
+        if old.as_ref().is_some_and(|c| c.watched || c.machine.is_some()) {
+            self.news.push(pos);
+        }
+        old
     }
 
     pub fn remove(&mut self, pos: &[i32; 3]) -> Option<BlockInv> {
-        self.map.remove(pos)
+        let c = self.map.remove(pos)?;
+        if c.watched || c.machine.is_some() {
+            self.news.push(*pos);
+        }
+        Some(c)
     }
 
     #[cfg(test)]

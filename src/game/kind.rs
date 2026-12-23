@@ -129,22 +129,48 @@ pub fn of_block(block: u16) -> Kind {
     table()[block as usize]
 }
 
-/// What redstone asks of every state: its block's behaviour, and its "power".
-fn states() -> &'static [(Kind, u8)] {
-    static T: OnceLock<Vec<(Kind, u8)>> = OnceLock::new();
-    T.get_or_init(|| (0..registry().state_count()).map(|s| (of_block(block(s as u16)), get_int(s as u16, "power") as u8)).collect())
+/// What redstone asks of every state.
+struct State {
+    /// Its block's behaviour.
+    kind: Kind,
+    /// Its "power".
+    power: u8,
+    /// Its "facing", 255 if it has none.
+    facing: u8,
+    /// Whether it is "powered".
+    powered: bool,
+}
+
+fn states() -> &'static [State] {
+    static T: OnceLock<Vec<State>> = OnceLock::new();
+    T.get_or_init(|| {
+        let of = |s: u16| State { kind: of_block(block(s)), power: get_int(s, "power") as u8, facing: get_dir(s, "facing").unwrap_or(255), powered: get_bool(s, "powered") };
+        (0..registry().state_count()).map(|s| of(s as u16)).collect()
+    })
 }
 
 /// The behaviour of a state's block.
 #[inline]
 pub fn of(state: u16) -> Kind {
-    states()[state as usize].0
+    states()[state as usize].kind
 }
 
 /// `get_int(state, "power")`: how much a wire, a target or the like carries.
 #[inline]
 pub fn power(state: u16) -> i32 {
-    states()[state as usize].1 as i32
+    states()[state as usize].power as i32
+}
+
+/// `get_dir(state, "facing")`.
+#[inline]
+pub fn facing(state: u16) -> Option<u8> {
+    Some(states()[state as usize].facing).filter(|d| *d != 255)
+}
+
+/// `get_bool(state, "powered")`.
+#[inline]
+pub fn powered(state: u16) -> bool {
+    states()[state as usize].powered
 }
 
 /// A state's block index.

@@ -488,6 +488,94 @@ fn hoppers_fill_and_empty_carts_and_boats() {
     assert_eq!((block_count(&mut t, [1, -60, 12], 0), block_count(&mut t, [1, -60, 16], 0)), (3, 3));
 }
 
+/// A hopper with nothing to do sleeps, and whatever would give it something to do wakes it for
+/// the very next tick.
+#[test]
+fn a_sleeping_hopper_wakes_for_whatever_comes() {
+    let mut t = world("hopper-sleeps");
+    let h = [1, -59, 4];
+    let under = [1, -60, 4];
+    let cooldown = |t: &mut TestSim| {
+        t.hopper_settles(&h);
+        match t.containers.get(&h).and_then(|c| c.machine.clone()) {
+            Some(crate::game::machine::Machine::Hopper(h)) => h.cooldown,
+            _ => panic!("no hopper"),
+        }
+    };
+    let asleep = |t: &mut TestSim, when: &str| {
+        step(t, 9);
+        assert!(t.tickers.rests(&h), "awake {when}");
+    };
+    t.set_block(h[0], h[1], h[2], st("hopper", &[("facing", "down")]), false);
+    asleep(&mut t, "empty, over nothing");
+    // An item falls into it, with nowhere to go on to.
+    let drop = |t: &mut TestSim, item: &str, n: u8| {
+        t.spawn_entity([1.5, -58.2, 4.5], [0.0; 3], Body::Item { stack: ItemStack::new(items::item_id(item).unwrap(), n), pickup_delay: 10 });
+    };
+    drop(&mut t, "stone", 3);
+    step(&mut t, 1);
+    assert_eq!((block_count(&mut t, h, 0), cooldown(&mut t)), (3, 7));
+    // Its wait is counted while nobody looks.
+    step(&mut t, 3);
+    assert_eq!(cooldown(&mut t), 4);
+    asleep(&mut t, "full of stone, over nothing");
+    // A chest is put under it.
+    t.set_block(under[0], under[1], under[2], st("chest", &[]), false);
+    step(&mut t, 1);
+    assert_eq!((block_count(&mut t, h, 0), block_count(&mut t, under, 0), cooldown(&mut t)), (2, 1, 8));
+    step(&mut t, 20);
+    assert_eq!((block_count(&mut t, h, 0), block_count(&mut t, under, 0)), (0, 3));
+    asleep(&mut t, "empty, over a chest");
+    // The chest is full, and then somebody takes something out of it.
+    (0..27).for_each(|n| fill_block(&mut t, under, n, "stone", 64));
+    fill_block(&mut t, h, 0, "stone", 5);
+    asleep(&mut t, "over a full chest");
+    fill_block(&mut t, under, 26, "stone", 63);
+    step(&mut t, 1);
+    assert_eq!((block_count(&mut t, h, 0), block_count(&mut t, under, 26)), (4, 64));
+    asleep(&mut t, "over the chest that is full again");
+    // Power holds it back, and a cart with a chest comes to stand over it meanwhile.
+    t.command_setblock([2, -59, 4], "redstone_block");
+    fill_block(&mut t, under, 26, "stone", 60);
+    asleep(&mut t, "switched off");
+    assert_eq!(block_count(&mut t, h, 0), 4);
+    t.command_setblock([2, -59, 4], "air");
+    step(&mut t, 40);
+    assert_eq!((block_count(&mut t, h, 0), block_count(&mut t, under, 26)), (0, 64));
+    asleep(&mut t, "empty once more");
+    let over = t.summon_nbt("chest_minecart", [1.5, -58.0, 4.5], &nbt(r#"{NoGravity:1b,Items:[{Slot:3b,id:"minecraft:dirt",count:2}]}"#)).unwrap();
+    step(&mut t, 1);
+    assert_eq!((block_count(&mut t, h, 0), chest_count(&t, over, 3)), (1, 1));
+}
+
+/// A hopper broken and built again before anybody had a turn is the last in line.
+#[test]
+fn a_hopper_built_again_goes_last() {
+    let mut t = world("hopper-again");
+    let (a, b) = ([1, -60, 4], [1, -60, 6]);
+    t.command_setblock(a, "hopper");
+    t.command_setblock(b, "hopper");
+    step(&mut t, 1);
+    assert_eq!(t.tickers.to_vec(), [a, b]);
+    t.command_setblock(a, "air");
+    t.command_setblock(a, "hopper");
+    step(&mut t, 1);
+    assert_eq!(t.tickers.to_vec(), [b, a]);
+}
+
+/// Several things that do not stack, in one item (only `/summon` makes those): vanilla puts all
+/// into the first free slot, which holds one, and the rest is gone.
+#[test]
+fn a_hopper_loses_what_a_slot_does_not_hold() {
+    let mut t = world("hopper-oversized");
+    let h = [1, -60, 4];
+    t.set_block(h[0], h[1], h[2], st("hopper", &[("facing", "down")]), false);
+    t.spawn_entity([1.5, -59.2, 4.5], [0.0; 3], Body::Item { stack: ItemStack::new(items::item_id("iron_sword").unwrap(), 5), pickup_delay: 10 });
+    step(&mut t, 12);
+    assert_eq!((0..5).map(|n| block_count(&mut t, h, n)).collect::<Vec<_>>(), [1, 0, 0, 0, 0]);
+    assert_eq!(items(&t, "iron_sword"), 0);
+}
+
 #[test]
 fn a_hopper_cart_pulls_from_above_and_picks_up_items() {
     let mut t = world("cart-hopper-cart");

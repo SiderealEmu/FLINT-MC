@@ -5,7 +5,8 @@
 
 use parking_lot::Mutex;
 use std::cell::Cell;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 /// How many changes a world remembers.
 const LAST: usize = 64;
@@ -20,6 +21,19 @@ fn key(x: i32, y: i32, z: i32) -> u64 {
     (x as u64 & 0x3ff_ffff) << 38 | (z as u64 & 0x3ff_ffff) << 12 | y as u64 & 0xfff
 }
 
+/// The block of a key.
+fn block(key: u64) -> [i32; 3] {
+    let part = |v: u64, bits: u32| ((v << (64 - bits)) as i64 >> (64 - bits)) as i32;
+    [part(key >> 38, 26), part(key, 12), part(key >> 12, 26)]
+}
+
+/// Where a key's bit is among those of the watched blocks.
+#[inline]
+fn bit(key: u64) -> (usize, u64) {
+    let h = key.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 48;
+    (h as usize >> 6, 1 << (h & 63))
+}
+
 #[inline]
 fn place(key: u64) -> usize {
     ((key >> 38 & 15) | (key >> 12 & 15) << 4 | (key & 3) << 8) as usize
@@ -30,22 +44,68 @@ pub struct Changes {
     /// How many there have been.
     count: AtomicU64,
     last: [AtomicU64; LAST],
-    writing: Mutex<()>,
+    /// The watched blocks that changed since somebody asked (and some that share a bit with one).
+    writing: Mutex<Vec<u64>>,
+    /// There are some.
+    seen_to_change: AtomicBool,
+    /// A bit for each watched block.
+    watched: OnceLock<Box<[AtomicU64; 1024]>>,
 }
 
 impl Default for Changes {
     fn default() -> Changes {
-        Changes { count: AtomicU64::new(0), last: [const { AtomicU64::new(NOWHERE) }; LAST], writing: Mutex::new(()) }
+        Changes { count: AtomicU64::new(0), last: [const { AtomicU64::new(NOWHERE) }; LAST], writing: Mutex::new(Vec::new()), seen_to_change: AtomicBool::new(false), watched: OnceLock::new() }
     }
 }
 
 impl Changes {
     /// A block has changed (its chunk holds the new one already).
     pub fn add(&self, x: i32, y: i32, z: i32) {
-        let _one = self.writing.lock();
+        let mut watched = self.writing.lock();
         let n = self.count.load(Ordering::Relaxed);
-        self.last[n as usize % LAST].store(key(x, y, z), Ordering::Release);
+        let key = key(x, y, z);
+        self.last[n as usize % LAST].store(key, Ordering::Release);
         self.count.store(n + 1, Ordering::Release);
+        if self.is_watched(key) {
+            watched.push(key);
+            self.seen_to_change.store(true, Ordering::Release);
+        }
+    }
+
+    fn is_watched(&self, key: u64) -> bool {
+        let (at, bit) = bit(key);
+        self.watched.get().is_some_and(|w| w[at].load(Ordering::Relaxed) & bit != 0)
+    }
+
+    /// `watched_changes` tells of this block from now on.
+    pub fn watch(&self, [x, y, z]: [i32; 3]) {
+        let (at, bit) = bit(key(x, y, z));
+        let w = &self.watched.get_or_init(|| Box::new([const { AtomicU64::new(0) }; 1024]))[at];
+        if w.load(Ordering::Relaxed) & bit == 0 {
+            w.fetch_or(bit, Ordering::Relaxed);
+        }
+    }
+
+    /// No block is watched any more.
+    pub fn unwatch(&self) {
+        if let Some(w) = self.watched.get() {
+            w.iter().for_each(|w| w.store(0, Ordering::Relaxed));
+        }
+    }
+
+    #[inline]
+    pub fn watched_one_changed(&self) -> bool {
+        self.seen_to_change.load(Ordering::Acquire)
+    }
+
+    /// The watched blocks that changed since the last call, and now and then another one.
+    pub fn watched_changes(&self) -> Vec<[i32; 3]> {
+        if !self.watched_one_changed() {
+            return Vec::new();
+        }
+        let mut w = self.writing.lock();
+        self.seen_to_change.store(false, Ordering::Relaxed);
+        w.drain(..).map(block).collect()
     }
 }
 
@@ -149,8 +209,24 @@ mod tests {
     }
 
     #[test]
+    fn whoever_watches_a_block_hears_of_it() {
+        let world = Changes::default();
+        world.add(1, 2, 3);
+        world.watch([1, 2, 3]);
+        assert!(world.watched_changes().is_empty());
+        (0..100).for_each(|_| world.add(1, 2, 3));
+        world.add(-500, 2, 3);
+        assert_eq!(world.watched_changes(), vec![[1, 2, 3]; 100]);
+        assert!(world.watched_changes().is_empty());
+        world.unwatch();
+        world.add(1, 2, 3);
+        assert!(world.watched_changes().is_empty());
+    }
+
+    #[test]
     fn places_far_apart_are_told_apart() {
         let far = [-30_000_000, -1, 0, 1, 16, 29_999_999];
+        assert!(far.iter().all(|&x| far.iter().all(|&z| [-64, -1, 0, 3, 319].iter().all(|&y| block(key(x, y, z)) == [x, y, z]))));
         let all: Vec<u64> = far.iter().flat_map(|&x| far.iter().flat_map(move |&z| [-64, -1, 0, 3, 319].map(|y| key(x, y, z)))).collect();
         assert!(!all.contains(&NOWHERE));
         assert_eq!(all.iter().collect::<std::collections::HashSet<_>>().len(), all.len());
