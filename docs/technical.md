@@ -1950,6 +1950,10 @@ identity, so a login naming a player who is already on the console is taken as a
   with a world an older server made, over its edge, and compares every block and biome.
 - **Who lives where.** [`tools/parity/dwellers.py`](../tools/parity/dwellers.py) has vanilla and Flint make
   the land around each kind of structure from one seed and compares every chest, spawner, animal and guard.
+- **A whole day.** [`tools/parity/days.py`](../tools/parity/days.py) lets vanilla and Flint go on with the same
+  villages and wild land for a day and compares who lives there, what the land became and how villagers fared.
+- **Goodbyes.** [`tools/parity/farewell.py`](../tools/parity/farewell.py) ends connections in some fifty ways on
+  both servers (bans, a second login, broken packets, a server that stops) and compares what players are told.
 - **Maps.** [`tools/parity/map_fuzz.py`](../tools/parity/map_fuzz.py) gives two players the same map over
   random land on both servers and compares every dot and marker each of them is shown.
 - **The Nether and the End.** [`tools/parity/odd_dims.py`](../tools/parity/odd_dims.py) gives a world two

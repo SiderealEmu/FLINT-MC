@@ -183,12 +183,15 @@ def cases(port, cmd):
         def hit(g, thing=thing, data=data):
             x, z = 300 + sum(map(ord, thing)) % 97 * 8, 300
             cmd(f'tp {g.name} {x} -60 {z}')
-            g.listen(1)
+            g.listen(3)  # (a client that does not say that it is ready counts as such after 60 ticks)
             g.ids = []
             seen = g.on_packet
 
             def look(pid, d):
-                if pid == 1: g.ids.append(rvi(d, 0)[0])
+                if pid == 1:
+                    i, at = rvi(d, 0)
+                    at = rvi(d, at + 16)[1]
+                    if all(abs(a - b) <= 1 for a, b in zip(struct.unpack('>ddd', d[at:at + 24]), (x, -59.5, z + 1))): g.ids.append(i)
                 seen(pid, d)
             g.on_packet = look
             cmd(f'summon {thing} {x} -59.5 {z + 1} {data}')

@@ -937,6 +937,9 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
                                 Some(ToGame::Join { reply, .. }) => {
                                     let _ = reply.send(Err("The server is updating. Please join again in a moment.".into()));
                                 }
+                                Some(ToGame::Admit { reply, .. }) => {
+                                    let _ = reply.send(Some("The server is updating. Please join again in a moment.".into()));
+                                }
                                 Some(ToGame::Freeze { reply }) => {
                                     let _ = reply.send(super::Frozen { next_entity_id: sim.next_id, players: Vec::new() });
                                 }
@@ -2205,8 +2208,11 @@ impl Sim {
                 if p.dead || p.menu.kind != MenuKind::Beacon {
                     return;
                 }
-                if self.use_screen(id, |v| v.set_beacon(primary, secondary)).is_none() {
-                    self.resync(id);
+                match self.use_screen(id, |v| v.set_beacon(primary, secondary)) {
+                    None => self.resync(id),
+                    // `handleSetBeaconPacket`: no client asks for what it can't have.
+                    Some(false) => self.kick(id, Text::key("multiplayer.disconnect.generic")),
+                    Some(true) => {}
                 }
             }
             ToGame::PlaceRecipe { id, window, display, max } => {

@@ -542,8 +542,8 @@ async fn login_packet(c: &mut Conn, id: i32) -> io::Result<Vec<u8>> {
 fn read_key(data: &[u8]) -> io::Result<(Vec<u8>, Vec<u8>)> {
     let mut r = Reader::new(data);
     let n = r.var()? as usize;
-    if n > 512 {
-        return Err(err("client key too long"));
+    if n == 0 || n > 512 {
+        return Err(err("no client key"));
     }
     Ok((r.take(n)?.to_vec(), r.take(super::keys::SIGNATURE_LEN)?.to_vec()))
 }

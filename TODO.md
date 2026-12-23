@@ -330,6 +330,10 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Who lives in generated structures and on new land, and what their chests, vaults and spawners hold,
   is what vanilla makes of the same seed (`tools/parity/dwellers.py`, all 52 kinds of structures): village
   cats, armed vindicators and brutes, drowned with tridents, striders, herds with their colours and calves
+- [x] What players are told when their connection ends (the server stops, a second login, bans, the
+  whitelist, broken packets) is what vanilla tells them (`tools/parity/farewell.py`)
+- [x] A day in villages and wild land goes as in vanilla (`tools/parity/days.py`); machines, falling
+  sand and fluids go on one chunk further out than entities
 - [x] A frozen game (`/tick freeze`): chunks still bring their mobs, and what carries a player moves
 - [x] The random tests again under the rules of the Nether and the End (`tools/parity/odd_dims.py`):
   exploding beds, explosions, fights, digging, clicks, dispensers, redstone; and who comes first

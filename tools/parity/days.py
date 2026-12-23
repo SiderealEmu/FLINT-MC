@@ -75,6 +75,11 @@ def live(kind, folder, where, base):
             while not (w.pos and w.id): time.sleep(0.02)
             s.cmd(f'gamemode creative P{i}')
             s.cmd(f'tp P{i} {x} {y} {z}')
+    # (Vanilla takes its time to load all this, and what is not there yet has no turns.)
+    for x, _, z in at.values():
+        for i in range((2 * FAR + 3) ** 2):
+            dx, dz = (v - FAR - 1 for v in divmod(i, 2 * FAR + 3))
+            while 'passed' not in s.cmd(f'execute if loaded {x + dx * 16} 0 {z + dz * 16}'): time.sleep(0.05)
     time.sleep(3)
     counts, began, sprint = {k: collections.Counter() for k in at}, time.time(), 0
     for n in range(int(DAYS * 24000 / STEP)):
