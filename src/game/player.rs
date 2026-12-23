@@ -541,7 +541,6 @@ impl Player {
             attr_values: super::attribute::values(&[]),
             attrs_sent: Vec::new(),
             attrs_changed: false,
-            attrs_used: 0,
             age: 0,
             view: 0,
             chunk_radius: 0,
