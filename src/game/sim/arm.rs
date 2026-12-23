@@ -125,6 +125,7 @@ impl Sim {
         let begins = self.arm_begins(id, motion);
         if begins {
             self.broadcast(Event::Swing { id, offhand, motion, own });
+            self.disguise_swings(id, offhand, Some(motion));
         }
         begins
     }

@@ -1,0 +1,299 @@
+#!/usr/bin/env python3
+"""The tracks, streams and pistons of course_fuzz.py, and what a player who watches them is told, tick by tick.
+
+  course_watch.py WORK_DIR VANILLA_DIR FLINT_BINARY [SEED] [COUNT] REPORTS
+
+A Java client hangs between every four lanes (so 80 lanes at most) and notes each packet about what is in them: where a
+cart is said to be and how fast, what it looks like, who sits in it, blocks, sounds and particles. A second vanilla runs
+beside, and lanes in which those two disagree are left out. ONLY=zoo stands every kind of entity there instead (40 lanes
+show all), ONLY=deeds has commands move, hurt, dress and mount them as well. LANE, ONLY and NEW_CARTS=1 as in course_fuzz.py,
+SHOW=1 prints all that was said of the lane, LINES=n how much of each lane is shown, BUT=regex leaves out lines.
+"""
+import collections
+import os
+import re
+import shutil
+import struct
+import sys
+import threading
+import time
+
+import course_fuzz as cf
+import world_swap as ws
+import java_diff
+import json
+import javabot
+from javabot import rvi
+
+LANE, SHOW, LINES = os.environ.get('LANE'), os.environ.get('SHOW'), int(os.environ.get('LINES', 6))
+TICKS = 112
+BUT = os.environ.get('BUT')
+# (Chunks are chunk_compare.py's; the rest is told by the clock.)
+SKIP = set('''set_time keep_alive level_chunk_with_light light_update chunk_batch_start chunk_batch_finished forget_level_chunk bundle_delimiter
+set_chunk_cache_center set_chunk_cache_radius chunks_biomes commands server_data player_info_update ticking_state ticking_step'''.split())
+
+
+def zoo(r, n):
+    """Four kinds of entity side by side on a floor, without a will."""
+    kinds = ZOO[n * 4 % len(ZOO):][:4]
+    blocks = [((x, y, z), 'stone') for x in range(cf.W) for z in range(cf.W) for y in ((0, 1, 2) if x in (3, 7, 10) or z in (0, 6) else (0,))]
+    return blocks, [cf.thing(r, f't{n}x{k}', kind, (1.5 + 3.5 * k, 1, 3.5), (r.choice((0, 0.1)), 0, r.choice((0, 0.1)))) for k, kind in enumerate(kinds)], []
+
+
+DEEDS = ['tp {w} ~{a} ~{b} ~{c}', 'tp {w} ~ ~{b} ~ {yaw} {pitch}', 'rotate {w} {yaw} {pitch}', 'tp {w} {o}', 'data merge entity {w} {{Motion:[{x}d,{y}d,{z}d]}}', 'damage {w} {hurt}',
+         'damage {w} {hurt} player_attack at ~5 ~2 ~5', 'effect give {w} {effect} {long} {n}', 'effect clear {w}', 'ride {w} mount {o}', 'ride {w} dismount', 'attribute {w} scale base set {scale}',
+         'attribute {w} movement_speed base set {scale}', 'attribute {w} max_health base set {hearts}', 'item replace entity {w} {slot} with {item}', 'data merge entity {w} {{CustomName:"{long}",CustomNameVisible:{bit}b}}',
+         'data merge entity {w} {{Glowing:{bit}b}}', 'data merge entity {w} {{Fire:{long}s}}', 'data merge entity {w} {{HasVisualFire:{bit}b}}', 'data merge entity {w} {{NoGravity:{bit}b}}', 'data merge entity {w} {{Silent:{bit}b}}',
+         'data merge entity {w} {{Invulnerable:0b}}', 'data merge entity {w} {{Air:{long}s}}', 'data merge entity {w} {{Health:{hearts}f}}', 'data merge entity {w} {{TicksFrozen:{long}}}', 'data merge entity {w} {{NoAI:{bit}b}}',
+         'summon tnt ~{far} ~2 ~{far} {{fuse:0,explosion_power:{scale}f}}', 'kill {w}', 'data merge entity {w} {{Tags:["{w1}","t"]}}', 'data merge entity {w} {{Rotation:[{yaw}f,{pitch}f]}}', 'data merge entity {w} {{Age:-{long},IsBaby:{bit}b}}',
+         'data merge entity {w} {{fall_distance:{hearts}d}}', 'enchant {w} sharpness', 'data merge entity {w} {{OnGround:{bit}b}}', 'data merge entity {w} {{Pos:[0d,0d,0d]}}', 'summon creeper ~7 ~1 ~4 {{Fuse:0s,ExplosionRadius:1b,ignited:1b}}']
+EFFECTS, SLOTS = 'speed slowness invisibility glowing levitation slow_falling poison regeneration absorption wither instant_health instant_damage fire_resistance health_boost infested oozing'.split(), 'armor.head armor.chest armor.legs armor.feet weapon.mainhand weapon.offhand armor.body saddle contents'.split()
+
+
+def deeds(r, n):
+    """The same, and what commands do to them, one after the other."""
+    r.shuffle(LOT := list(range(len(ZOO))))
+    names, clock = [f't{n}x{k}' for k in range(4)], []
+    kinds = [ZOO[(n * 4 + k) % len(ZOO)] for k in range(2)] + [ZOO[k] for k in LOT[:2]]
+    things = [cf.thing(r, w, kind, (1.5 + 3.5 * k, 1, 3.5), (0, 0, 0)) for k, (w, kind) in enumerate(zip(names, kinds))]
+    for t in range(4, 100, 4):
+        w, o = r.sample(names, 2)
+        cmd = r.choice(DEEDS)
+        if cmd.startswith('kill') and r.random() < 0.7: continue
+        if 'Pos:' in cmd: cmd = 'data get entity {w} Pos'
+        some = lambda k: round(r.uniform(-k, k), 3)
+        cmd = cmd.format(w=f'@e[tag={w},limit=1]', o=f'@e[tag={o},limit=1]', w1=w, a=some(3), b=round(r.uniform(0, 2), 3), c=some(3), yaw=some(180), pitch=some(80), x=some(.5), y=some(.5), z=some(.5), hurt=r.choice((0.5, 1, 3)),
+                         effect=r.choice(EFFECTS), long=r.randrange(1, 300), n=r.randrange(3), scale=r.choice((0.5, 1, 1.5, 0.3)), hearts=r.randrange(1, 30), slot=r.choice(SLOTS),
+                         item=r.choice(('stone', 'iron_helmet', 'elytra', 'bow', 'iron_sword', 'saddle', 'wolf_armor', 'air', 'diamond_horse_armor', 'carved_pumpkin')), bit=r.randrange(2), far=r.choice((3, 5, 7)))
+        clock.append((t, None, f'execute at @e[tag={w},limit=1] run {cmd}'))
+    blocks, _, _ = zoo(r, 0)
+    return blocks, things, clock
+
+
+ZOO = []
+cf.SCENE_OF['zoo'] = zoo
+cf.SCENE_OF['deeds'] = deeds
+
+
+def corner(n): return n % 8 * cf.APART + 1, cf.BASE, n // 8 * cf.APART + 1
+
+
+def lane_at(x, z):
+    n = int(z // cf.APART) * 8 + int(x // cf.APART)
+    return n if x >= 0 and z >= 0 and x < 8 * cf.APART else None
+
+
+def way(name, d, usual):
+    """Where a thing went, as text. One step that took as long as clients give it anyway is the same as none."""
+    if name == 'entity_position_sync':
+        if d[0]:
+            n, j = rvi(d, 1)
+            steps = []
+            for _ in range(n):
+                t, k = rvi(d, j + 24)
+                steps.append((d[j:j + 24], t))
+                j = k
+            now, rest = d[j], d[j + 1:]
+        else: steps, now, rest = [(d[1:25], usual)], 0, d[25:]
+        places = [(' '.join(f'{v:.4f}' for v in struct.unpack('>ddd', p)), t) for p, t in steps]
+        rest = ' '.join(f'{v:.2f}' for v in struct.unpack('>fff', rest[:12])) + f' ground {rest[12]}'
+    else:
+        props, j = rvi(d, 0)
+        if props >> 1:
+            now, steps = d[j], []
+            j += 1
+            for _ in range(props >> 1):
+                t, j = rvi(d, j)
+                steps.append((d[j:j + 6], t))
+                j += 6
+        else: steps, now, j = [(d[j:j + 6], usual)], 0, j + 6
+        places = [(' '.join(map(str, struct.unpack('>hhh', p))), t) for p, t in steps]
+        rest = f'{d[j:].hex()} ground {props & 1}'
+    return ', '.join(p + (f' in {t}' if now or len(places) > 1 or t != usual else '') for p, t in places) + (' at once' if now else '') + f' {rest}'
+
+
+class Watcher(java_diff.Bot):
+    """Notes (tick, lane, of whom, packet, what it says)."""
+
+    def __init__(self, name):
+        self.tick, self.notes, self.lane_of, self.told, self.usual = 0, [], {}, {}, {}
+        super().__init__(name)
+
+    def note(self, lane, who, name, said):
+        # (Vanilla tells values again that are what they were.)
+        if name in ('set_entity_data', 'update_attributes') and ('=' in said):
+            what, value = said.split('=', 1)
+            if self.told.get((who, name, what)) == value: return
+            self.told[who, name, what] = value
+        if self.tick and lane is not None: self.notes.append((self.tick, lane, who, name, said))
+
+    def ent(self, i):
+        # (Who rides is told before the rider is: `run` puts the name in.)
+        return super().ent(i) if i == self.id or i in self.ents else f'<{i}>'
+
+    def norm(self, name, d):
+        if name == 'system_chat':
+            if b'a tick' in d: self.tick += 1
+        elif name == 'add_entity':
+            i, j = rvi(d, 0)
+            a, b, c, mark = struct.unpack_from('>iiii', d, j)
+            kind, k = rvi(d, j + 16)
+            x, y, z = struct.unpack_from('>ddd', d, k)
+            named = mark == 7 and 0 <= a < 999
+            self.ents[i] = f't{a}x{b}' + 'p' * c if named else self.one_of('entity_type', kind).removeprefix('minecraft:') + '?'
+            if self.one_of('entity_type', kind) in ('minecraft:mannequin', 'minecraft:player'): self.usual[i] = 2
+            self.lane_of[i] = a if named else lane_at(x, z)
+            self.note(self.lane_of[i], self.ents[i], name, f'at {x:.4f} {y:.4f} {z:.4f} {d[k + 24:].hex()}')
+        elif name == 'remove_entities':
+            n, j = rvi(d, 0)
+            for _ in range(n):
+                e, j = rvi(d, j)
+                self.note(self.lane_of.get(e), self.ent(e), name, '')
+        elif name in ('entity_position_sync', 'move_entity_pos', 'move_entity_pos_rot'):
+            e, j = rvi(d, 0)
+            self.note(self.lane_of.get(e), self.ent(e), name, way(name, d[j:], self.usual.get(e, 3)))
+        elif name == 'teleport_entity':
+            e, j = rvi(d, 0)
+            self.note(self.lane_of.get(e), self.ent(e), name, d[j:].hex())
+        elif name in ('entity_event', 'set_entity_link'):
+            e = struct.unpack_from('>i', d)[0]
+            self.note(self.lane_of.get(e), self.ent(e), name, super().norm(name, d))
+        elif name in ('move_entity_rot', 'rotate_head', 'set_entity_motion', 'move_minecart_along_track') or name in java_diff.BY_ENTITY:
+            e, j = rvi(d, 0)
+            said = super().norm(name, d) if name in java_diff.BY_ENTITY else d[j:].hex()
+            for one in said if isinstance(said, list) else [said]: self.note(self.lane_of.get(e), self.ent(e), name, one)
+        elif name == 'sound_entity':
+            said = super().norm(name, d)
+            _, j = self.sound(d)
+            e, _ = rvi(d, rvi(d, j)[1])
+            self.note(self.lane_of.get(e), self.ent(e), name, said)
+        else:
+            said = super().norm(name, d)
+            for one in said if isinstance(said, list) else [said]:
+                at = re.search(r'at \(?(-?[\d.]+),? (-?[\d.]+),? (-?[\d.]+)|^\((-?\d+), (-?\d+), (-?\d+)\)', one)
+                if at:
+                    x, z = float(at[1] or at[4]), float(at[3] or at[6])
+                elif name == 'level_particles' and len(d) > 26:
+                    x, z = struct.unpack_from('>d', d, 2)[0], struct.unpack_from('>d', d, 18)[0]
+                elif name == 'explode':
+                    x, z = struct.unpack_from('>d', d, 0)[0], struct.unpack_from('>d', d, 16)[0]
+                else: continue
+                self.note(lane_at(x, z), '-', name, one)
+        return []
+
+
+def run(kind, folder, where, out):
+    shutil.rmtree(folder, ignore_errors=True)
+    pack = f'{folder}/world/datapacks/s'
+    os.makedirs(f'{pack}/data/s/function')
+    os.makedirs(f'{pack}/data/minecraft/tags/function')
+    open(f'{pack}/pack.mcmeta', 'w').write('{"pack": {"description": "", "min_format": 1, "max_format": 999}}')
+    build, go, clock = [], [], {}
+    for n, ((blocks, things, beats), _) in enumerate(cf.plan()):
+        if LANE and n != int(LANE): continue
+        x, y, z = corner(n)
+        build += [f'fill {x - 1} {y - 1} {z - 1} {x + cf.W} {y + cf.H} {z + cf.W} barrier', f'fill {x} {y} {z} {x + cf.W - 1} {y + cf.H - 1} {z + cf.W - 1} air']
+        put = lambda p, b: f'setblock {x + p[0]} {y + p[1]} {z + p[2]} {b}'
+        build += [put(p, b) for p, b in blocks if 0 <= p[0] < cf.W and 0 <= p[1] < cf.H and 0 <= p[2] < cf.W]
+        for _, s in things:
+            s = re.sub(r'Tags:\[t(\d+)x(\d+)(p?),t\]', lambda m: f'{m[0]},UUID:[I;{m[1]},{m[2]},{len(m[3])},7]', s)
+            go.append(f'execute positioned {x}.0 {y}.0 {z}.0 run ' + re.sub(r'(summon \w+) (\S+) (\S+) (\S+)', r'\1 ~\2 ~\3 ~\4', s))
+        for t, p, b in beats: clock.setdefault(t, []).append(put(p, b) if p else b)
+    # What a tick holds stands behind its mark.
+    clock[1] = go + clock.get(1, [])
+    start = [f'schedule function s:at{t} {t + 1}t append' for t in range(1, TICKS + 2)]
+    files = [('build', build), ('start', start)] + [(f'at{t}', ['tellraw @a "a tick"'] + clock.get(t, [])) for t in range(1, TICKS + 2)]
+    for name, lines in files: open(f'{pack}/data/s/function/{name}.mcfunction', 'w').write('\n'.join(lines) + '\n')
+    s = ws.Server(kind, folder, where, 'flat', 'false', packs='vanilla,minecart_improvements' if os.environ.get('NEW_CARTS') else 'vanilla')
+    for c in ('spawn_mobs false', 'random_tick_speed 0', 'advance_time false', 'max_block_modifications 100000', 'max_entity_cramming 0', 'command_block_output false', 'spectators_generate_chunks true'): s.cmd(f'gamerule {c}')
+    s.cmd('tick unfreeze')
+    rows = (cf.COUNT + 7) // 8
+    for row in range(rows): s.cmd(f'forceload add 0 {row * cf.APART} 255 {row * cf.APART + 31}')
+    for i in range(16 * rows * 2):
+        for _ in range(200):
+            if 'passed' in s.cmd(f'execute if loaded {i % 16 * 16} 0 {i // 16 * 16}'): break
+            time.sleep(0.1)
+    # One watcher to four lanes: a row of two and the two behind them.
+    groups = sorted({(n % 8 // 2, n // 8 // 2) for n in range(cf.COUNT) if not LANE or n == int(LANE)})
+    bots = []
+
+    def pump(secs):
+        end = time.time() + secs
+        while time.time() < end:
+            for b in bots: b.pump(0.002)
+    for i, (a, b) in enumerate(groups):
+        with ws.JOIN:
+            javabot.HOST, javabot.PORT = '127.0.0.1', ws.PORTS[kind][0]
+            bots.append(Watcher(f'P{i}'))
+        bots[-1].sock.settimeout(0.002)
+        while not bots[-1].pos: pump(0.1)
+        pump(0.3)
+        s.cmd(f'gamemode spectator P{i}')
+        s.cmd(f'tp P{i} {(a * 2 + 1) * cf.APART - 0.5} {cf.BASE + 3} {(b * 2 + 1) * cf.APART - 0.5}')
+    pump(5)
+    s.cmd('tick freeze')
+    now = lambda: int(re.search(r'is (\d+)', s.cmd('time query gametime'))[1])
+
+    def step(n):
+        end = now() + n
+        s.cmd(f'tick step {n}')
+        while now() < end: pump(0.05)
+        pump(0.4)
+    if 'Failed to load function' in open(f'{folder}/server.log').read(): sys.exit(f'a function is wrong: {folder}/server.log')
+    s.cmd('function s:build')
+    step(60)
+    s.cmd('function s:start')
+    step(TICKS + 4)
+    for (a, b), bot in zip(groups, bots):
+        mine = {b * 16 + a * 2, b * 16 + a * 2 + 1, b * 16 + 8 + a * 2, b * 16 + 9 + a * 2}
+        for t, lane, who, name, said in bot.notes:
+            said = re.sub(r'<(\d+)>', lambda m: bot.ents.get(int(m[1]), '?'), said)
+            if lane in mine and t <= TICKS and not (BUT and re.search(BUT, f'{who} {name} {said}')): out[lane].append((t, who, name, said))
+    s.stop()
+
+
+def compare(said, title, kind_of):
+    """What vanilla and Flint said of each lane, where a second vanilla said the same as the first."""
+    differ, dice, kinds = 0, 0, collections.Counter()
+    a, twin, b = said
+    for n in range(cf.COUNT):
+        if LANE and n != int(LANE): continue
+        if sorted(a[n]) != sorted(twin[n]): dice += 1
+        va, vt, vb = (collections.Counter(x[n]) for x in (a, twin, b))
+        if va != vt and not LANE: continue
+        lines = [(l, 'only vanilla') for l in (va - vb).elements()] + [(l, 'only flint  ') for l in (vb - va).elements()]
+        if SHOW: lines += [(l, 'both        ') for l in (va & vb).elements()]
+        if not lines: continue
+        differ += 1
+        lines.sort()
+        kinds.update({(l[2], side) for l, side in lines})
+        print(f'lane {n} ({title(n)}), {len(lines)} lines')
+        for (t, who, name, x), side in lines[:None if SHOW else LINES]: print(f'  {t:3} {side} {who} {kind_of(n, who)} {name} {x[:150]}')
+    for (name, side), c in kinds.most_common(): print(f'{c:4} lanes: {side} {name}')
+    print(f'seed {cf.SEED}: {differ} of {cf.COUNT} lanes differ, dice in {dice}, {sum(len(v) for v in a.values())} things said')
+
+
+def read_reports(reports):
+    packets = json.load(open(f'{reports}/packets.json'))
+    Watcher.names = {v['protocol_id']: k.removeprefix('minecraft:') for k, v in packets['play']['clientbound'].items()}
+    for r, v in json.load(open(f'{reports}/registries.json')).items():
+        Watcher.kinds[r.removeprefix('minecraft:')] = {e['protocol_id']: n for n, e in v['entries'].items()}
+    ZOO.extend(sorted(k.removeprefix('minecraft:') for k in Watcher.kinds['entity_type'].values() if k not in ('minecraft:player', 'minecraft:fishing_bobber', 'minecraft:lightning_bolt')))
+    java_diff.SKIP.clear()
+    java_diff.SKIP.update(SKIP)
+
+
+def main():
+    work, vanilla, flint = sys.argv[1:4]
+    read_reports(sys.argv[6])
+    said = [collections.defaultdict(list) for _ in range(3)]
+    jobs = [threading.Thread(target=run, args=j) for j in ((k, f'{work}/{k}', w, o) for k, w, o in zip(('vanilla', 'twin', 'flint'), (vanilla, vanilla, flint), said))]
+    for j in jobs: j.start()
+    for j in jobs: j.join()
+    plans = cf.plan()
+    kinds = [{w: s.split()[1] for w, s in things} for (_, things, _), _ in plans]
+    compare(said, lambda n: plans[n][1], lambda n, who: kinds[n].get(who.rstrip('p'), ''))
+
+
+if __name__ == '__main__':
+    main()

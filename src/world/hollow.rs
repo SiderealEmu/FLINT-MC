@@ -11,7 +11,7 @@ use crate::data::blocks::{flag, registry};
 use crate::data::generated::STONE;
 
 /// A bit for each block of a layer, by z and then x.
-type Layer = [u16; 16];
+pub(super) type Layer = [u16; 16];
 
 /// How far below the lowest place in the chunk that sees daylight the blocks at its sides
 /// stay. What is beside them is in the next chunk, and may be open.
@@ -23,13 +23,60 @@ fn clear(state: u16) -> (bool, bool) {
     (!i.has(flag::SOLID_RENDER), i.has(flag::HAS_FLUID))
 }
 
-/// Put stone where nobody outside can see. The chunk is only good to be looked at after this.
+/// Put stone (deep down, deepslate) where nobody outside can see. The chunk is only good to be
+/// looked at after this.
 pub fn hollow(c: &mut Chunk) {
     // What the game does with a chunk is of no use here, and can be larger than its blocks.
     c.extra = Default::default();
     c.missing = None;
+    let Some(seen) = seen(c) else { return };
+    let deepslate = registry().block("deepslate").map_or(STONE, |b| b.default);
+    for (si, keep) in seen.chunks_exact(16).enumerate() {
+        if keep.iter().flatten().all(|&r| r == !0) {
+            continue;
+        }
+        let s = &mut c.sections[si];
+        let (palette, idx) = s.blocks.compact();
+        let of = |state: u16| {
+            let at = palette.iter().position(|&v| v == state)? as u16;
+            Some(idx.as_ref().map_or(4096, |v| v.iter().filter(|&&i| i == at).count()))
+        };
+        let ground = if of(deepslate) > of(STONE) { deepslate } else { STONE };
+        if keep.iter().flatten().all(|&r| r == 0) {
+            s.blocks = Blocks::Single(ground);
+            // (The borders of biomes are ragged and take more room than all that is seen. The one
+            // in the middle does for the fog and the sounds of who comes and digs down.)
+            s.biomes = Blocks::Single(s.biomes.get(8 << 8 | 8 << 4 | 8));
+            for l in [&mut c.sky[si + 1], &mut c.block_light[si + 1]] {
+                *l = Light::Uniform(0);
+            }
+        } else {
+            for (dy, layer) in keep.iter().enumerate() {
+                for (z, row) in layer.iter().enumerate() {
+                    let mut hidden = !row;
+                    while hidden != 0 {
+                        let x = hidden.trailing_zeros() as usize;
+                        hidden &= hidden - 1;
+                        s.blocks.set(dy << 8 | z << 4 | x, ground, super::chunk::BLOCK_MIN_BITS);
+                    }
+                }
+            }
+            let (palette, idx) = s.blocks.compact();
+            s.blocks = Blocks::from_compact(palette, idx, super::chunk::BLOCK_MIN_BITS);
+        }
+        s.recount();
+    }
+    c.block_entities.retain(|&key, _| {
+        let (y, z, x) = ((key >> 8) as usize, (key >> 4 & 15) as usize, key & 15);
+        seen.get(y).is_some_and(|l| l[z] >> x & 1 != 0)
+    });
+}
+
+/// What someone outside can see of a chunk: all that daylight reaches, and what is right behind
+/// it. None: that cannot be said, as it has no daylight.
+pub(super) fn seen(c: &Chunk) -> Option<Vec<Layer>> {
     if !c.dim.has_skylight() {
-        return;
+        return None;
     }
     let n = c.sections.len();
     // Which blocks daylight is in, and which hold water or lava.
@@ -57,7 +104,7 @@ pub fn hollow(c: &mut Chunk) {
             }
         }
     }
-    let Some(lowest) = open.iter().position(|l| l.iter().any(|&r| r != 0)) else { return };
+    let lowest = open.iter().position(|l| l.iter().any(|&r| r != 0))?;
     let sides_from = lowest.saturating_sub(SIDES_BELOW);
     // The sea is deeper than daylight reaches, and clear: down to its floor it counts as lit.
     for y in (0..n * 16 - 1).rev() {
@@ -66,58 +113,22 @@ pub fn hollow(c: &mut Chunk) {
         }
     }
     let none = [0; 16];
-    for si in (0..n).rev() {
-        let keep: [Layer; 16] = std::array::from_fn(|dy| {
-            let y = si * 16 + dy;
-            let l = &open[y];
-            let (below, above) = (if y > 0 { &open[y - 1] } else { &none }, open.get(y + 1).unwrap_or(&none));
-            std::array::from_fn(|z| {
-                let beside = if z > 0 { l[z - 1] } else { 0 } | if z < 15 { l[z + 1] } else { 0 };
-                let side = if y < sides_from {
-                    0
-                } else if z == 0 || z == 15 {
-                    !0
-                } else {
-                    0x8001
-                };
-                l[z] | l[z] << 1 | l[z] >> 1 | beside | below[z] | above[z] | side
-            })
-        });
-        if keep.iter().flatten().all(|&r| r == !0) {
-            continue;
-        }
-        let above = c.sections.get(si + 1).map(|s| s.biomes.clone());
-        let s = &mut c.sections[si];
-        if keep.iter().flatten().all(|&r| r == 0) {
-            s.blocks = Blocks::Single(STONE);
-            // (Nobody sees which biome it is either, and the same one again costs nothing.)
-            if let Some(b) = above {
-                s.biomes = b;
-            }
-            for l in [&mut c.sky[si + 1], &mut c.block_light[si + 1]] {
-                *l = Light::Uniform(0);
-            }
-        } else {
-            for (dy, layer) in keep.iter().enumerate() {
-                for (z, row) in layer.iter().enumerate() {
-                    let mut hidden = !row;
-                    while hidden != 0 {
-                        let x = hidden.trailing_zeros() as usize;
-                        hidden &= hidden - 1;
-                        s.blocks.set(dy << 8 | z << 4 | x, STONE, super::chunk::BLOCK_MIN_BITS);
-                    }
-                }
-            }
-            let (palette, idx) = s.blocks.compact();
-            s.blocks = Blocks::from_compact(palette, idx, super::chunk::BLOCK_MIN_BITS);
-        }
-        s.recount();
-    }
-    let sections = &c.sections;
-    c.block_entities.retain(|&key, _| {
-        let (y, i) = ((key >> 8) as usize, (key & 0xff) as usize);
-        sections.get(y >> 4).is_some_and(|s| s.blocks.get((y & 15) << 8 | i) != STONE)
-    });
+    let around = |y: usize| {
+        let l = &open[y];
+        let (below, above) = (if y > 0 { &open[y - 1] } else { &none }, open.get(y + 1).unwrap_or(&none));
+        std::array::from_fn(|z| {
+            let beside = if z > 0 { l[z - 1] } else { 0 } | if z < 15 { l[z + 1] } else { 0 };
+            let side = if y < sides_from {
+                0
+            } else if z == 0 || z == 15 {
+                !0
+            } else {
+                0x8001
+            };
+            l[z] | l[z] << 1 | l[z] >> 1 | beside | below[z] | above[z] | side
+        })
+    };
+    Some((0..n * 16).map(around).collect())
 }
 
 #[cfg(test)]

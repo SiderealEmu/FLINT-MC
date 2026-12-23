@@ -4,7 +4,7 @@
 // descriptions), replies, the chat filter, protected gold blocks, no TNT, timers, /plugins.
 // The server runs in creative mode on a flat world without Java's look (`[looks]` style = "off",
 // so that the plugins' pack is the only one), reading console commands from a file:
-//   node bplugin.js <port> <console file>      (appends "op BedPlug" to it partway through)
+//   node bplugin.js <port> <console file> [parts]      (appends "op BedPlug" to it partway through)
 // With the warden plugin (plugin-sdk/examples/warden) loaded as well, it also checks the
 // world side of the API on Bedrock: refused logins, homes kept in the plugin's store,
 // sounds, mobs, rich items, effects, containers, particles, sneaking, dropped items,
@@ -42,6 +42,8 @@ const zlib = require('zlib')
 const crypto = require('crypto')
 const port = +process.argv[2]
 const consoleFile = process.argv[3]
+// The parts to run, by the names of their plugins (all of those that are there without any).
+const only = process.argv.slice(4)
 const results = []
 // Player list packets that hold a skin, as they came.
 const skins = []
@@ -3730,6 +3732,91 @@ async function hub(c, run, cmds) {
   check('/transfer sends them too', short(three) === '[["localhost",19132]]', short(three))
 }
 
+// The cinema plugin (API 0.89): Bedrock's own camera flies along places, by one instruction for each.
+async function cinema(c, run, eye) {
+  const seen = () => (c.got.camera_instruction || []).map(p => p.fade ? { dark: [p.fade.fade_in_duration, p.fade.wait_duration, p.fade.fade_out_duration, p.fade.color_rgb].map(v => typeof v === 'number' ? +v.toFixed(2) : v) }
+    : p.clear ? 'clear'
+      : p.instruction_set ? { at: Object.values(p.instruction_set.position).map(v => +v.toFixed(2)), look: Object.values(p.instruction_set.rotation), preset: p.instruction_set.runtime_id, ease: p.instruction_set.ease_data && [p.instruction_set.ease_data.type, p.instruction_set.ease_data.duration] } : p)
+  const hud = () => (c.got.set_hud || []).map(p => [p.elements.length, p.visibility])
+  const locks = () => (c.got.update_client_input_locks || []).map(p => Number(typeof p.locks === 'object' ? p.locks._value : p.locks))
+  await run('/gamemode creative'); await run('/scene remove tour')
+  await run('/tp BedPlug 300.5 -50 340.5 0 0', 700); let r = [...await run('/scene add tour')]
+  await run('/tp BedPlug 310.5 -48 340.5 90 20', 700); r = [...r, ...await run('/scene add tour 30t 5t')]
+  check('a Bedrock player makes a scene', r.some(t => t.includes('Place 1 of the scene tour')) && r.some(t => t.includes('Place 2 of')), short(r))
+  c.got.camera_instruction = []; c.got.set_hud = []; c.got.update_client_input_locks = []; c.got.set_title = []
+  r = await run('/scene play tour', 1500)
+  const s = seen()
+  check('the screen goes dark, the camera is put at the first place and the dark clears', short(s.slice(0, 3)) === short([{ dark: [0.6, 5, 0.6, { x: 0, y: 0, z: 0 }] },
+    { dark: [0, 0.1, 0.6, { x: 0, y: 0, z: 0 }] }, { at: [300.5, -48.38, 340.5], look: [0, 0], preset: 3 }]), short(s) + short(r))
+  check('and flies to the next in one go', short(s[3]) === short({ at: [310.5, -46.38, 340.5], look: [20, 90], preset: 3, ease: ['InOutSine', 1.5] }), short(s[3]))
+  check('while the player stands still, with nothing but the scene on the screen', short(hud()) === '[[13,"hide"]]' && locks().length === 1 && locks()[0] !== 0, short([hud(), locks()]))
+  await sleep(3500)
+  check('and then has their own eyes back', seen().includes('clear') && short(hud()) === '[[13,"hide"],[13,"reset"]]' && locks()[1] === 0, short([seen().slice(4), hud(), locks()]))
+  await run('/scene remove tour'); await run(`/tp BedPlug ${eye.x} ${(eye.y - 1.62).toFixed(2)} ${eye.z}`, 700)
+}
+
+// The masks plugin (API 0.90): who puts a mask on is a mob or somebody else to everybody but themself.
+async function masks(c, run, eye) {
+  const [X, Y, Z] = [340, -60, 340]
+  await run('/gamemode survival'); await run('/clear'); await run(`/tp BedPlug ${X + 0.5} ${Y} ${Z + 0.5} 0 0`, 900)
+  const d = bedrock.createClient({ host: '127.0.0.1', port, offline: true, username: 'BedMask', raknetBackend: 'jsp-raknet', version: '1.26.70' })
+  d.got = {}
+  d.on('error', e => console.log('ERR', e && e.message))
+  d.on('packet', des => { const n = des.data.name; (d.got[n] = d.got[n] || []).push(des.data.params) })
+  await new Promise(ok => d.once('spawn', ok))
+  await sleep(900)
+  const own = BigInt(d.got.start_game[0].runtime_entity_id), mine = BigInt(c.got.start_game[0].runtime_entity_id)
+  await run('/effect give BedMask resistance infinite 3 true'); await run('/gamemode survival BedMask')
+  c.got.add_player = []; await run(`/tp BedMask ${X + 0.5} ${Y} ${Z + 3.5} 180 0`, 900)
+  const fresh = x => { for (const n of ['add_player', 'add_entity', 'remove_entity', 'move_entity', 'move_entity_delta', 'move_player', 'animate', 'entity_event', 'set_entity_data', 'mob_equipment', 'text']) x.got[n] = [] }
+  const came = (x, id) => [...(x.got.add_player || []).filter(p => BigInt(p.runtime_id) === id).map(p => 'player ' + p.username), ...(x.got.add_entity || []).filter(p => BigInt(p.runtime_id) === id).map(p => p.entity_type)]
+  const went = (x, id) => (x.got.remove_entity || []).filter(p => BigInt(p.entity_id_self) === id).length
+  const name = m => ((m || []).find(x => x.key === 'nametag') || {}).value
+  const wear = async what => { fresh(c); fresh(d); await run(`/item replace entity BedMask armor.head with ${what}`, 700) }
+
+  await wear('masks:fox_mask')
+  const fox = (c.got.add_entity || []).find(p => BigInt(p.runtime_id) === own)
+  check('somebody with the fox mask on is a fox to other Bedrock players', went(c, own) === 1 && short(came(c, own)) === short(['minecraft:fox']) && !name(fox.metadata), short([went(c, own), came(c, own), fox && name(fox.metadata)]))
+  check('and not to themself', !came(d, own).length && !went(d, own), short([came(d, own), went(d, own)]))
+  fresh(c)
+  for (let i = 1; i <= 10; i++) { input(d, { x: X + 0.5, y: Y + 1.62, z: Z + 3.5 - i * 0.1 }, { pitch: 0, yaw: 180, head_yaw: 180, delta: { x: 0, y: 0, z: -0.1 }, move_vector: { x: 0, z: 1 } }); await sleep(50) }
+  await sleep(300)
+  const moves = [...(c.got.move_entity || []), ...(c.got.move_entity_delta || [])].filter(p => BigInt(p.runtime_entity_id) === own)
+  const last = (c.got.move_entity_delta || []).filter(p => BigInt(p.runtime_entity_id) === own && p.z !== undefined).pop() || {}
+  const at = last.z !== undefined ? last.z : ((c.got.move_entity || []).filter(p => BigInt(p.runtime_entity_id) === own).pop() || { position: {} }).position.z
+  check('it goes where they go', moves.length > 3 && Math.abs(at - (Z + 2.5)) < 0.15 && !(c.got.move_player || []).some(p => BigInt(p.runtime_id) === own), short([moves.length, at]))
+  fresh(c); fresh(d)
+  c.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0, legacy_transactions: undefined }, transaction_type: 'item_use_on_entity', actions: [],
+    transaction_data: { entity_runtime_id: own, action_type: 'attack', hotbar_slot: 0, hand: 'main_hand',
+      held_item: { network_id: 0, count: 0, metadata: 0, has_stack_id: false, block_runtime_id: 0, extra: undefined }, player_pos: { x: X + 0.5, y: Y + 1.62, z: Z + 0.5 }, click_pos: { x: 0, y: 0, z: 0 } } } })
+  await sleep(500)
+  const hurt = x => (x.got.entity_event || []).filter(p => BigInt(p.runtime_entity_id) === own).map(p => p.event_id)
+  check('who hits the fox hits the player', hurt(c).includes('hurt_animation') && hurt(d).includes('hurt_animation'), short([hurt(c), hurt(d)]))
+
+  skins.length = 0
+  await wear('masks:stranger_mask')
+  // (A person's skin follows them, once their game has been heard from again.)
+  for (let i = 0; i < 6; i++) { input(c, { x: X + 0.5, y: Y + 1.62, z: Z + 0.5 }, { pitch: 0 }); await sleep(50) }
+  check('another mask makes a stranger of them, in the plugin\'s skin', went(c, own) === 1 && short(came(c, own)) === short(['player ']) && skins.some(b => b.includes(Buffer.from('masks:stranger'))), short([went(c, own), came(c, own), skins.length]))
+  await wear('minecraft:air')
+  check('without the mask they are themself', went(c, own) === 1 && short(came(c, own)) === short(['player BedMask']), short([went(c, own), came(c, own)]))
+
+  fresh(d)
+  let r = await run('/mask as gems:ruby_beetle', 600)
+  if (r.some(t => t.includes('no kind of creature'))) console.log('note  no gems here')
+  else {
+    const kinds = came(d, mine)
+    check('/mask as: another plugin\'s mob', r.some(t => t.includes('takes you for a gems:ruby_beetle')) && short(kinds) === short(['gems:mob_ruby_beetle']), short([r, kinds]))
+  }
+  fresh(d); r = await run('/mask as sheep {Color:14b}', 600)
+  const sheep = (d.got.add_entity || []).find(p => BigInt(p.runtime_id) === mine)
+  check('or a sheep with the player\'s name over it', sheep && sheep.entity_type === 'minecraft:sheep' && name(sheep.metadata) === 'BedPlug', short([r, sheep && sheep.entity_type, sheep && name(sheep.metadata)]))
+  fresh(d); await run('/mask off', 600)
+  check('and /mask off ends it', short(came(d, mine)) === short(['player BedPlug']), short(came(d, mine)))
+  d.close()
+  await run('/gamemode creative'); await run(`/tp BedPlug ${eye.x} ${(eye.y - 1.62).toFixed(2)} ${eye.z}`, 700)
+}
+
 // The votes plugin: a vote (a pretended one here, /votes test) rewards a Bedrock player too.
 async function votes(c, run) {
   await run('/gamemode creative'); await run('/clear'); c.got.text = []
@@ -3999,7 +4086,7 @@ async function main() {
 
   r = await run('/plugins', 5000, 'showcase')
   check('/plugins lists the plugin', r.some(t => t.includes('showcase 0.1.0')), short(r))
-  const there = [...r], has = name => there.some(t => t.includes(name))
+  const there = [...r], has = name => there.some(t => t.includes(name)) && (!only.length || only.includes(name))
   await run(`/tp BedPlug ${bx + 15} ${by + 3} ${bz + 15}`, 500)
   c.got.move_player = []
   r = await run('/spawn', 600)
@@ -4033,6 +4120,8 @@ async function main() {
   if (has('mason')) await mason(c, run, BigInt(start.runtime_entity_id))
   if (has('warps')) await warps(c, run, cmds)
   if (has('hub')) await hub(c, run, cmds)
+  if (has('cinema')) await cinema(c, run, eye)
+  if (has('masks')) await masks(c, run, eye)
   if (has('votes')) await votes(c, run)
   if (has('wagon')) await wagon(c, run)
   if (has('bakery')) await care(c, run, cmds)

@@ -67,9 +67,9 @@ pub use bindings::flint::plugin::types::{
 
 pub use bindings::flint::plugin::types::{
     Advancement, AdvancementProgress, AmountOutcome, AreaPlacing, ArmMotion, ArmMotionKind, AttributeChange, BedBlock, BlockArea, BlockClick, BlockSounds,
-    Blow, Border, BorderMove, Click, CreativeTab, CustomEnchantment, DamageOutcome, DataHolder, Drops, DropsOutcome, EnchantOffer, EnchantOutcome,
-    EnchantmentAttribute, EnchantmentFound, ExperienceOutcome, FishOutcome, FishWaitOutcome, FlatLayer, FluidMeeting, FluidSpec, FoundPlace, HealCause,
-    HealOutcome, HeldPose, HeldSpec, HeldStage, InHand, ItemInfo, ItemTraits, ItemUse, KnownPlayer, KnownTrade, LanguageTexts, LayeredOre, Leftover,
+    Blow, Border, BorderMove, CameraShot, Click, CreativeTab, CustomEnchantment, DamageOutcome, DataHolder, Disguise, Drops, DropsOutcome, Ease, EnchantOffer,
+    EnchantOutcome, EnchantmentAttribute, EnchantmentFound, ExperienceOutcome, FishOutcome, FishWaitOutcome, FlatLayer, FluidMeeting, FluidSpec, FoundPlace,
+    HealCause, HealOutcome, HeldPose, HeldSpec, HeldStage, InHand, ItemInfo, ItemTraits, ItemUse, KnownPlayer, KnownTrade, LanguageTexts, LayeredOre, Leftover,
     LightLevel, LookSetting, LootCondition, LootLine, MachineOutcome, Made, MadeChunk, MadeOutcome, Mark, MarkPlace, MenuKeeping, MessagePart, NameTag, Named,
     NewWorld, Npc, NpcPose, NpcSkin, Objective, Onlookers, OpenSlot, OreBed, OwnLand, PackEdition, PackFile, PlaceKind, PlainMove, PlayerAnimations,
     PlayerDrops, PlayerDropsOutcome, Product, Rarity, RecipeInfo, RecipePlace, Reply, SaplingSpec, ScorePlace, ScreenSlot, ServerList, Shot, ShownBlock,
@@ -178,13 +178,13 @@ pub mod server {
 pub mod prelude {
     pub use crate::server;
     pub use crate::{
-        AmountOutcome, AreaPlacing, ArmMotionKind, AttributeChange, BlockArea, BlockClick, Blow, Border, Click, CustomEnchantment, DamageOutcome, DataHolder,
-        Drops, DropsOutcome, EnchantOffer, EnchantOutcome, EnchantmentFound, ExperienceOutcome, FishOutcome, FishWaitOutcome, FoundPlace, HealCause,
-        HealOutcome, HeldPose, HeldSpec, ItemTraits, ItemUse, KnownTrade, Leftover, LootCondition, LootLine, MachineOutcome, Made, MadeOutcome, Mark,
-        MarkPlace, MenuItem, MessagePart, NameTag, Named, NewWorld, Npc, NpcPose, NpcSkin, Objective, Onlookers, OreBed, PlainMove, PlayerDrops,
-        PlayerDropsOutcome, PressedBy, Product, Rarity, RecipeInfo, RecipePlace, Reply, ScorePlace, ScreenSlot, ServerList, Shot, SkinParts, SlotChange,
-        StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn,
-        TextColour, TradeOffer, Tree,
+        AmountOutcome, AreaPlacing, ArmMotionKind, AttributeChange, BlockArea, BlockClick, Blow, Border, CameraShot, Click, CustomEnchantment, DamageOutcome,
+        DataHolder, Disguise, Drops, DropsOutcome, Ease, EnchantOffer, EnchantOutcome, EnchantmentFound, ExperienceOutcome, FishOutcome, FishWaitOutcome,
+        FoundPlace, HealCause, HealOutcome, HeldPose, HeldSpec, ItemTraits, ItemUse, KnownTrade, Leftover, LootCondition, LootLine, MachineOutcome, Made,
+        MadeOutcome, Mark, MarkPlace, MenuItem, MessagePart, NameTag, Named, NewWorld, Npc, NpcPose, NpcSkin, Objective, Onlookers, OreBed, PlainMove,
+        PlayerDrops, PlayerDropsOutcome, PressedBy, Product, Rarity, RecipeInfo, RecipePlace, Reply, ScorePlace, ScreenSlot, ServerList, Shot, SkinParts,
+        SlotChange, StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing,
+        TemplateTurn, TextColour, TradeOffer, Tree,
     };
     pub use crate::{
         Announcement, ArmourLook, ArmourPiece, ArmourSpec, AwayPlayer, BarColor, BarStyle, BlockBoxesKind, BlockCause, BlockDrops, BlockHolds, BlockInfo,
@@ -1238,6 +1238,52 @@ impl Book {
     }
 }
 
+impl Disguise {
+    /// A creature of the game (`minecraft:fox`) or of a plugin's (`knight`, `hollow:knight`).
+    pub fn of(kind: &str) -> Disguise {
+        Disguise { kind: kind.to_string(), data: String::new(), skin: None, name: None }
+    }
+    /// A person with this skin.
+    pub fn person(skin: NpcSkin) -> Disguise {
+        Disguise { skin: Some(skin), ..Disguise::of("minecraft:mannequin") }
+    }
+    /// More about it, as `/summon` takes it: `{Color:14b}`.
+    pub fn data(mut self, snbt: &str) -> Disguise {
+        self.data = snbt.to_string();
+        self
+    }
+    /// The name over their head (without this, their own).
+    pub fn name(mut self, name: &str) -> Disguise {
+        self.name = Some(name.to_string());
+        self
+    }
+    /// No name over their head.
+    pub fn nameless(self) -> Disguise {
+        self.name("")
+    }
+}
+
+impl CameraShot {
+    /// The camera is here at once.
+    pub fn cut(at: &Location) -> CameraShot {
+        CameraShot { at: *at, ticks: 0, ease: Ease::Linear, stay: 0 }
+    }
+    /// It flies here in so many ticks, slowly at first and at the end.
+    pub fn fly(at: &Location, ticks: u32) -> CameraShot {
+        CameraShot { at: *at, ticks, ease: Ease::Smooth, stay: 0 }
+    }
+    /// How the flight gathers speed and slows down.
+    pub fn ease(mut self, ease: Ease) -> CameraShot {
+        self.ease = ease;
+        self
+    }
+    /// How many ticks it stays before the next shot.
+    pub fn stay(mut self, ticks: u32) -> CameraShot {
+        self.stay = ticks;
+        self
+    }
+}
+
 impl Mark {
     /// A mark that points to a block.
     pub fn at(pos: BlockPos) -> Mark {
@@ -1355,6 +1401,24 @@ impl Player {
     pub fn remove_mark(&self, name: &str) {
         server::remove_mark(self.id, name)
     }
+    /// Show them the world through a camera that goes from shot to shot, until
+    /// [`Player::release_camera`]. Their body stays where it is and does nothing meanwhile.
+    pub fn move_camera(&self, shots: &[CameraShot]) -> Result<(), String> {
+        server::move_camera(self.id, shots)
+    }
+    /// Give them their own eyes back.
+    pub fn release_camera(&self) {
+        server::release_camera(self.id)
+    }
+    /// Where their camera is, while a plugin has it.
+    pub fn camera(&self) -> Option<Location> {
+        server::get_camera(self.id)
+    }
+    /// Cover their screen with a colour (0xRRGGBB): ticks until it is all there, ticks it stays,
+    /// ticks until it is gone. False when their game draws none.
+    pub fn fade_screen(&self, color: u32, fade_in: u32, stay: u32, fade_out: u32) -> bool {
+        server::fade_screen(self.id, color, fade_in, stay, fade_out)
+    }
     /// Show a title and up to 15 lines at the right edge of the screen.
     pub fn set_sidebar(&self, title: &str, lines: &[&str]) {
         server::set_sidebar(self.id, title, &lines.iter().map(|l| l.to_string()).collect::<Vec<_>>())
@@ -1433,6 +1497,19 @@ impl Player {
     }
     pub fn show(&self) {
         server::show_player(self.id)
+    }
+    /// Make them look like something else to everybody but themself:
+    /// `p.disguise(&Disguise::of("minecraft:fox").nameless())?`.
+    pub fn disguise(&self, disguise: &Disguise) -> Result<(), String> {
+        server::set_disguise(self.id, Some(disguise))
+    }
+    /// They look like themself again.
+    pub fn undisguise(&self) {
+        let _ = server::set_disguise(self.id, None);
+    }
+    /// What they are disguised as.
+    pub fn disguised_as(&self) -> Option<Disguise> {
+        server::get_disguise(self.id)
     }
     /// Say who and what takes no notice of them (`Onlookers::empty()`: all do, as at first).
     pub fn set_unnoticed_by(&self, by: Onlookers) {
@@ -4316,6 +4393,13 @@ impl Location {
     pub fn direction(&self) -> Vec3 {
         let (yaw, pitch) = ((self.yaw as f64).to_radians(), (self.pitch as f64).to_radians());
         Vec3 { x: -yaw.sin() * pitch.cos(), y: -pitch.sin(), z: yaw.cos() * pitch.cos() }
+    }
+    /// The same place, turned to look at a point (of the same dimension).
+    pub fn facing(&self, at: Vec3) -> Location {
+        let (dx, dy, dz) = (at.x - self.x, at.y - self.y, at.z - self.z);
+        let yaw = (-dx).atan2(dz).to_degrees() as f32;
+        let pitch = (-dy).atan2(dx.hypot(dz)).to_degrees() as f32;
+        Location { yaw, pitch, ..*self }
     }
     /// The point alone, for calls that know the dimension (`server::walk_to`).
     pub fn point(&self) -> Vec3 {

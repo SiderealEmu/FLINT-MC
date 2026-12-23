@@ -821,7 +821,7 @@ impl Sim {
                 if let Body::Item { stack, .. } = &mut e.body {
                     *stack = rest;
                 }
-                let snap = e.snapshot(id);
+                let snap = e.changed(id);
                 self.broadcast(Event::EntityChanged { now: snap, was: None });
             }
         }

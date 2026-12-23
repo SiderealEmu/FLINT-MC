@@ -1076,6 +1076,8 @@ pub fn carry_over(old: &Mob, new: &mut Mob) {
     if let Kind::Shulker(_) | Kind::Wither(_) = old.kind {
         new.kind = old.kind.clone();
     }
+    super::projectile::carry_over(old, new);
+    super::vehicle::carry_over(old, new);
 }
 
 /// `Mob.getBaseExperienceReward`: the mob's xp plus 1..3 for each equipped item that can drop.

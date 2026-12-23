@@ -1,5 +1,6 @@
 //! TNT and explosions on the flat test world (bedrock at y = -64, dirt, grass top at -61).
 
+use super::brain_tests::nbt;
 use super::environment_tests::join;
 use super::explosion::Interaction;
 use super::redstone_tests::{sim, stack};
@@ -306,4 +307,27 @@ fn blasts_are_told_to_those_who_are_there() {
     assert_eq!(told(&mut s), (None, true, true));
     s.players.get_mut(&p).unwrap().death_ticks = 20;
     assert_eq!(told(&mut s), (None, false, false));
+}
+
+#[test]
+fn silent_ones_blow_up_without_a_sound() {
+    for silent in [false, true] {
+        let mut s = sim("silent_blasts");
+        let (_id, mut rx) = join(&mut s, [20.5, -60.0, 0.5]);
+        for (ty, how) in [
+            ("creeper", "ignited:1b,Fuse:1s"),
+            ("tnt", "fuse:1"),
+            ("tnt_minecart", "fuse:1"),
+            ("fireball", "Motion:[0.0,-1.0,0.0]"),
+            ("wither_skull", "Motion:[0.0,-1.0,0.0]"),
+            ("wind_charge", "Motion:[0.0,-1.0,0.0]"),
+        ] {
+            drain(&mut rx);
+            let data = nbt(&format!("{{Silent:{}b,{how}}}", silent as u8));
+            s.summon_nbt(ty, [0.5, -58.0, 0.5], &data).unwrap();
+            (0..40).for_each(|_| s.run_tick());
+            let blasts: Vec<bool> = drain(&mut rx).iter().filter_map(|e| if let Event::Explosion { silent, .. } = **e { Some(silent) } else { None }).collect();
+            assert_eq!(blasts, [silent], "{ty}");
+        }
+    }
 }

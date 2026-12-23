@@ -609,8 +609,10 @@ pub fn show_parts(m: &Mob, out: &mut Vec<MobSpawn>) {
             // Made from the structure's own, so that no two entities share one.
             uuid: Uuid::from_u128(m.uuid.as_u128() ^ (n as u128 + 1) << 64),
             ty: m.ty,
-            pos: m.tracker.base,
+            // (See `mob::body::show`.)
+            pos: m.pos,
             vel: [0.0; 3],
+            told_vel: [0.0; 3],
             yaw: 0.0,
             pitch: 0.0,
             head_yaw: 0.0,

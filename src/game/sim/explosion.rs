@@ -143,6 +143,8 @@ pub(in crate::game) struct Special {
     /// The exploding entity stood in water (asked of a source that is gone by the time it
     /// goes off, like primed TNT): what hangs on walls sits the blast out.
     pub source_in_water: bool,
+    /// The exploding entity makes no sounds (asked of a source that is out of the lists).
+    pub silent: bool,
 }
 
 /// An entity the blast can reach.
@@ -255,7 +257,9 @@ impl Sim {
         }
         self.send_block_changes();
         let small = power < 2.0 || mode == Mode::Keep;
-        let ev = Event::Explosion { center, radius: power, blocks: blocks.len() as i32, small, blast };
+        // (`Level.explode`: a silent source's blast makes no sound.)
+        let silent = special.silent || source.is_some_and(|id| self.is_silent(id));
+        let ev = Event::Explosion { center, radius: power, blocks: blocks.len() as i32, small, blast, silent };
         // (To the level's players: whose body is gone is none of them.)
         let ev = Arc::new(ev);
         for p in self.players.values().filter(|p| !p.body_gone()) {
@@ -264,6 +268,12 @@ impl Sim {
                 let _ = p.tx.send(ev.clone());
             }
         }
+    }
+
+    /// `Entity.isSilent`.
+    fn is_silent(&self, id: i32) -> bool {
+        let light = || self.entities.get(&id).and_then(|e| e.more.as_ref()).is_some_and(|m| m.look.silent);
+        self.mobs.list.get(&id).map_or_else(light, |m| m.silent)
     }
 
     /// `ServerExplosion.hurtEntities`.
@@ -418,6 +428,7 @@ impl Sim {
                     let Some(e) = self.entities.get_mut(&id) else { continue };
                     e.vel = [e.vel[0] + dir[0] * push, e.vel[1] + dir[1] * push, e.vel[2] + dir[2] * push];
                     e.sent_vel = [f64::NAN; 3];
+                    e.told.due = true;
                 }
             }
         }

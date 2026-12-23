@@ -1248,6 +1248,17 @@ what it sends.
   those of players, with ids of their own and always an exact block: the client works out the
   direction. A mark's icon is a waypoint style in the Java pack and a texture named to the client on
   Bedrock (`plugin/marks.rs`).
+  Scenes (`game/scene.rs`, `game/sim/plugin_scenes.rs`): the server knows where a player's camera is
+  at every tick. A Java client looks through an empty item display that only it was told of, moved
+  every tick, and takes itself for a spectator meanwhile, which hides the hotbar and the hand
+  (`java/conn/scene.rs`); a Bedrock client gets one `CameraInstruction` for each flight. What the
+  player's body does in a scene is dropped as it comes in (`only_watches`). A colour over the screen is
+  Bedrock's own camera fade, and on Java one enormous character of a font in the pack, as the title of
+  a blank boss bar, sent again for each of its 32 strengths (`plugin/pictures.rs`).
+  A disguised player (`game/disguise.rs`, `game/sim/plugin_disguises.rs`) is a mob to every other
+  client: one that is in no world, copied from the player once a tick and told by the same code as real
+  mobs (`game/mob/track.rs`), under the player's own entity id. So clicks and blows on it reach the
+  player by themselves, and clients pass over what they hear of a player's body that they do not have.
   A mob of a plugin's own is one of the game's mobs with the plugin's id beside it
   (`game/mob/own.rs`). One with a shape of its own (`plugin/shapes.rs` reads what Blockbench
   exports) is an entity type of its own to Bedrock clients, which the pack Flint builds draws
@@ -1584,7 +1595,8 @@ and everything above it as the seed gives it (real heights, biomes, seas and riv
 and plants, villages and the other structures that stand on the ground), with plain
 stone below and no caves or ores. They are ordinary chunk packets,
 so Java and Bedrock clients show them with no mod. When a player comes within
-`real_distance` of one, the real chunk is sent in its place.
+`real_distance` of one, a Java client is sent the real chunk in its place, and a Bedrock
+client what is different in it (see "No flashing" below).
 
 A surface chunk takes about a quarter of the time of a real one to make (2.5 ms against
 10 ms on one core), is about half the size on the wire for Java and a fifth for Bedrock, is
@@ -1613,6 +1625,15 @@ server can make a game show more. A view of 96 chunks is 29,000 of them, eight t
 36: a chunk is compressed in memory once its packet is made, a packet is dropped a minute
 after it was last sent, and a player asks for 1,024 at a time, so that players who come to new
 land at the same time take turns.
+
+**No flashing.** Bedrock seems to throw a chunk away and draw it anew when it is sent whole a
+second time, which looks like a flash at the edge of the real chunks as one walks. So a Bedrock
+player is only told of the blocks that differ (`world/reveal.rs` finds them,
+`bedrock/conn/unveil.rs` sends them): those that can be seen from outside, usually a few leaves
+or a cave mouth, when the chunk comes within `real_distance`, and the caves and ores in the
+ground once the player is within four chunks (six where no daylight is), the nearest first and
+about a thousand at a time. A chunk with more than 16,384 blocks to change in plain sight is sent
+whole.
 
 ### Split screen
 
@@ -2602,7 +2623,9 @@ identity, so a login naming a player who is already on the console is taken as a
   `nethernet_bot far` (Bedrock) join a server with a real distance of 4 and a view of 16:
   the whole view arrives, each chunk once, chunks past the real distance are surface
   chunks, and after a teleport of five chunks exactly the 45 chunks that came within the
-  real distance are sent again as real chunks. `nethernet_bot farview` (Bedrock) asks for 96
+  real distance are sent again as real chunks (Java) or none is, and the blocks that differ are
+  told of (Bedrock). `nethernet_bot farwalk` walks through a wide view and then compares every
+  block near it with those a player gets who has just joined there. `nethernet_bot farview` (Bedrock) asks for 96
   chunks, times them, and has a tower built 72 chunks away, of which every block must arrive.
   Unit tests: a tower at the side of a chunk is there from afar and the packet is under half
   the size; a house with a window keeps its inside and a closed one does not

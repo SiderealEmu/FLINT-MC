@@ -961,7 +961,8 @@ impl Sim {
                 self.close_screen(id, true);
             }
         }
-        let sc = std::mem::take(&mut self.plugins.screens);
+        let mut sc = std::mem::take(&mut self.plugins.screens);
+        self.plugin_scenes_gone(&mut sc);
         for id in sc.forms.keys() {
             if let Some(p) = self.players.get(id) {
                 p.send(Event::CloseForm);
@@ -1018,6 +1019,8 @@ impl Sim {
     pub(super) fn plugin_quit(&mut self, id: i32) {
         // What plugins had on this player's screen went with the connection.
         let sc = &mut self.plugins.screens;
+        sc.scenes.remove(&id);
+        sc.fades.remove(&id);
         if !(sc.forms.is_empty() && sc.bars.is_empty() && sc.sidebars.is_empty() && sc.menus.is_empty() && sc.pictures.is_empty() && sc.marks.is_empty()) {
             sc.menus.remove(&id);
             sc.forms.remove(&id);
@@ -2954,7 +2957,7 @@ impl pl::Host for Sim {
         if let Body::Item { stack, .. } = &mut e.body {
             *stack = new;
         }
-        let snap = e.snapshot(id);
+        let snap = e.changed(id);
         Sim::broadcast(self, Event::EntityChanged { now: snap, was: None });
         Ok(())
     }
@@ -4115,6 +4118,30 @@ impl pl::Host for Sim {
 
     fn remove_mark(&mut self, plugin: &str, id: i32, name: &str) {
         self.plug_remove_mark(plugin, id, name)
+    }
+
+    fn set_disguise(&mut self, plugin: &str, id: i32, disguise: Option<&pl::Disguise>) -> Result<(), String> {
+        self.plug_set_disguise(plugin, id, disguise)
+    }
+
+    fn disguise(&self, id: i32) -> Option<pl::Disguise> {
+        self.plug_disguise(id)
+    }
+
+    fn move_camera(&mut self, plugin: &str, id: i32, shots: &[pl::CameraShot]) -> Result<(), String> {
+        self.plug_move_camera(plugin, id, shots)
+    }
+
+    fn release_camera(&mut self, plugin: &str, id: i32) {
+        self.plug_release_camera(plugin, id)
+    }
+
+    fn camera(&self, id: i32) -> Option<pl::Location> {
+        self.plug_camera(id)
+    }
+
+    fn fade_screen(&mut self, id: i32, color: u32, ticks: [u32; 3]) -> bool {
+        self.plug_fade(id, color, ticks)
     }
 
     fn set_sidebar(&mut self, plugin: &str, id: i32, title: &str, lines: &[String]) {

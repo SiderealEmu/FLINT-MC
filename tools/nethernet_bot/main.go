@@ -96,6 +96,9 @@ func main() {
 	case "farview":
 		view, _ := strconv.Atoi(arg(4, "96"))
 		err = farView(arg(2, ""), arg(3, "127.0.0.1:25575"), int32(view), secs(5, 120))
+	case "farwalk":
+		n := func(i int, def string) int32 { v, _ := strconv.Atoi(arg(i, def)); return int32(v) }
+		err = farWalk(arg(2, ""), arg(3, "127.0.0.1:25575"), n(4, "32"), n(5, "160"), n(6, "10"), n(7, "10"), n(8, "100"))
 	default:
 		err = fmt.Errorf("unknown command %q", os.Args[1])
 	}

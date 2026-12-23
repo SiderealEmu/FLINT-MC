@@ -99,6 +99,8 @@ pub struct Record {
     pictures: String,
     /// A plugin held the player still: the client leaves its walking keys alone until it is told.
     held_still: bool,
+    /// A plugin had the camera.
+    in_scene: bool,
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Default, Clone)]
@@ -437,6 +439,7 @@ impl Conn {
             java_look: self.java_look,
             pictures: if self.titles.on { pictures::pack().id.to_string() } else { String::new() },
             held_still: self.flight.still,
+            in_scene: self.in_scene,
         }
     }
 
@@ -499,6 +502,8 @@ impl Conn {
         // The player's own state, as after a join.
         self.flight.flying = join.flying;
         self.game_mode_event(join.gamemode);
+        self.in_scene = rec.in_scene;
+        self.scene_over();
         if rec.held_still {
             // (The plugins start anew, and hold whom they want to hold.)
             self.flight.still = true;
@@ -515,7 +520,7 @@ impl Conn {
         // The world again (the same blocks, from this game's chunks).
         self.loaded.clear();
         self.border_resume();
-        self.far_sent.clear();
+        self.unveil.clear();
         self.far_asked.clear();
         // (The client keeps the last seat of its own player.)
         self.seats_sent.insert(self.id, super::super::mobs::Sent::default());

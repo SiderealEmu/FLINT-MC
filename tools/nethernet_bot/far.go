@@ -2,9 +2,9 @@ package main
 
 // far: far terrain (src/world/far.rs) on Bedrock. Joins as a console that asks for 16
 // chunks and checks that the whole view arrives, each chunk once, that the chunks past
-// the real distance are surface chunks (smaller packets), and that after a teleport the
-// chunks that come within the real distance are sent again as real chunks and no other
-// chunk is sent twice.
+// the real distance are surface chunks (smaller packets), and that after a teleport no
+// chunk is sent twice: of those that come within the real distance only the blocks that are
+// others than in the surface chunk are told of (farwalk compares them all).
 //
 //	nethernet_bot far http://HOST:19132 HOST:25575 [real distance, default 4] [view, default 16]
 //	nethernet_bot far raknet:HOST:19132 HOST:25575 ...
@@ -140,7 +140,8 @@ func far(url, rconAddr string, real, view int32) error {
 
 	// Every LevelChunk since spawning: its size each time it came.
 	sizes := map[protocol.ChunkPos][]int{}
-	order := []protocol.ChunkPos{}
+	// How many blocks of each chunk were told of by themselves.
+	told := map[protocol.ChunkPos]int{}
 	listen := func(quiet time.Duration, most time.Duration) {
 		end := time.Now().Add(most)
 		last := time.Now()
@@ -153,8 +154,13 @@ func far(url, rconAddr string, real, view int32) error {
 			switch p := pk.(type) {
 			case *packet.LevelChunk:
 				sizes[p.Position] = append(sizes[p.Position], len(p.RawPayload))
-				order = append(order, p.Position)
 				last = time.Now()
+			case *packet.UpdateBlock:
+				told[protocol.ChunkPos{p.Position[0] >> 4, p.Position[2] >> 4}]++
+			case *packet.UpdateSubChunkBlocks:
+				for _, b := range p.Blocks {
+					told[protocol.ChunkPos{b.BlockPos[0] >> 4, b.BlockPos[2] >> 4}]++
+				}
 			case *packet.NetworkStackLatency:
 				if p.NeedsResponse {
 					_ = conn.WritePacket(&packet.NetworkStackLatency{Timestamp: p.Timestamp})
@@ -203,43 +209,33 @@ func far(url, rconAddr string, real, view int32) error {
 	mn, mf := median(near), median(farSizes)
 	check(len(farSizes) > 0 && mf*10 < mn*8, "surface chunks are smaller: median %d bytes against %d for real chunks", mf, mn)
 
-	// Five chunks east: the chunks now within the real distance that were sent as surface
-	// chunks come again as the real ones; nothing else comes twice.
-	before := map[protocol.ChunkPos]int{}
-	for p, s := range sizes {
-		before[p] = s[0]
+	// Five chunks east: nothing comes twice, and of the surface chunks that are now within the
+	// real distance the blocks are told of that can be seen and are others than in the real ones.
+	before := map[protocol.ChunkPos]bool{}
+	for p := range sizes {
+		before[p] = true
 	}
 	moved := protocol.ChunkPos{center[0] + 5, center[1]}
+	told = map[protocol.ChunkPos]int{}
 	if _, err := rcon(rconAddr, fmt.Sprintf("tp FarBot %.1f 200 %.1f", x+80, z)); err != nil {
 		return fmt.Errorf("rcon: %w", err)
 	}
-	order = order[:0]
 	listen(4*time.Second, 40*time.Second)
-	swapped, wrong, bigger, missing := 0, 0, 0, 0
+	again, came, changed, blocks := 0, 0, 0, 0
 	for p, s := range sizes {
-		_, had := before[p]
-		expect := had && cheb(p, center) > real && cheb(p, moved) <= real
-		again := had && len(s) > 1
-		switch {
-		case expect && again:
-			swapped++
-			// Against the usual surface chunk: one shown from the world's files (a place
-			// someone visited before) is the same size both times.
-			if s[len(s)-1]*10 > mf*13 {
-				bigger++
-			}
-		case expect:
-			missing++
-		case again:
-			wrong++
+		if len(s) > 1 {
+			again++
 		}
-		if len(s) > 2 {
-			wrong++
+		if before[p] && cheb(p, center) > real && cheb(p, moved) <= real {
+			came++
+			blocks += told[p]
+			if told[p] > 0 {
+				changed++
+			}
 		}
 	}
-	check(swapped == 45 && missing == 0, "after moving 5 chunks, %d surface chunks that came within the real distance were sent again as real chunks (want 45, %d missing)", swapped, missing)
-	check(wrong == 0, "no other chunk was sent again (%d were)", wrong)
-	check(bigger*10 >= swapped*8, "%d of those %d are well over a surface chunk's size (a real chunk has caves and ores)", bigger, swapped)
+	check(again == 0, "after moving 5 chunks no chunk was sent again (%d were)", again)
+	check(came == 45 && changed > 0, "of the %d surface chunks that came within the real distance (want 45), %d have other blocks: %d were told of", came, changed, blocks)
 	newView := 0
 	for p := range sizes {
 		dx, dz := p[0]-moved[0], p[1]-moved[1]

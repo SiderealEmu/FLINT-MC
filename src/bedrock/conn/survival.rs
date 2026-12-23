@@ -1831,7 +1831,7 @@ impl Conn {
 
     /// Vanilla's explosion packet as Geyser translates it: the block explosion level event
     /// (BDS sends it), the explosion particle and the explode sound.
-    pub(super) fn explosion(&mut self, center: [f64; 3], small: bool, blast: crate::game::Blast) {
+    pub(super) fn explosion(&mut self, center: [f64; 3], small: bool, blast: crate::game::Blast, silent: bool) {
         use crate::game::Blast;
         if !self.loaded.contains(&ChunkPos::of_block(center[0].floor() as i32, center[2].floor() as i32)) {
             return;
@@ -1890,6 +1890,9 @@ impl Conn {
                 b.str(particle);
                 b.bool(false);
             });
+        }
+        if silent {
+            return;
         }
         if let Some(o) = own {
             if let Some(id) = &o.sound {
