@@ -968,7 +968,7 @@ impl Sim {
     }
 
     /// The listeners that are not among the ticking block entities any more.
-    pub(super) fn listeners_outside(&self, active: &HashSet<P>) -> Vec<P> {
+    pub(super) fn listeners_outside(&self, active: &rustc_hash::FxHashSet<P>) -> Vec<P> {
         if self.eng.listeners.blocks.is_empty() {
             return Vec::new();
         }

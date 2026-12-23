@@ -303,6 +303,8 @@ pub enum Source {
     Fixed(BiomeId),
     /// `CheckerboardColumnBiomeSource`: biomes in turn on squares of `1 << shift` quarts.
     Checkerboard { biomes: Vec<BiomeId>, shift: u32 },
+    /// These, wherever the plugin wants them that makes the land (`own`).
+    Named(Vec<BiomeId>),
 }
 
 /// `Climate.Parameter.CODEC`: a number, `[min, max]` or `{"min", "max"}`, each within -2..2.
@@ -405,6 +407,7 @@ impl Source {
     pub fn possible_biomes(&self) -> Vec<BiomeId> {
         match self {
             Source::Fixed(b) => vec![*b],
+            Source::Named(all) => all.clone(),
             Source::Checkerboard { biomes, .. } => {
                 let mut out: Vec<BiomeId> = Vec::new();
                 for b in biomes {
@@ -436,6 +439,8 @@ impl Source {
     pub fn noise_biome(&self, rs: &RandomState, ctx: &mut Ctx, qx: i32, qy: i32, qz: i32) -> BiomeId {
         match self {
             Source::Fixed(b) => *b,
+            // (Whoever wants to know better asks for the chunk.)
+            Source::Named(all) => all[0],
             Source::Checkerboard { biomes, shift } => {
                 let cell = |q: i32| q >> (shift & 31);
                 biomes[cell(qx).wrapping_add(cell(qz)).rem_euclid(biomes.len() as i32) as usize]

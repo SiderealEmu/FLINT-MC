@@ -93,6 +93,8 @@ pub struct Generator {
     flat_features: Option<FlatFeatures>,
     /// The debug world: a grid of every block state (`DebugLevelSource`).
     debug: Option<DebugGrid>,
+    /// The land is made by a plugin.
+    pub own: Option<super::own::Own>,
 }
 
 /// See `Features::for_flat`.
@@ -217,7 +219,7 @@ impl Generator {
             }
             spawn_target.push(list);
         }
-        Ok(Generator { seed, min_y, height, settings, rs, source, rules, picker, noise_biomes: Mutex::new(HashMap::new()), past: Default::default(), carver_biomes: Default::default(), heights: Default::default(), decorator: Default::default(), added: Vec::new(), structures: Default::default(), spawn_target, flat: None, flat_blocks: None, flat_sets: None, flat_features: None, debug: None })
+        Ok(Generator { seed, min_y, height, settings, rs, source, rules, picker, noise_biomes: Mutex::new(HashMap::new()), past: Default::default(), carver_biomes: Default::default(), heights: Default::default(), decorator: Default::default(), added: Vec::new(), structures: Default::default(), spawn_target, flat: None, flat_blocks: None, flat_sets: None, flat_features: None, debug: None, own: None })
     }
 
     /// The debug world's generator (vanilla `DebugLevelSource`).
@@ -235,7 +237,7 @@ impl Generator {
     /// Whether the terrain has a surface that shows from far above (`worldgen::far`): its
     /// settings say where the surface is.
     pub fn seen_from_above(&self) -> bool {
-        self.debug.is_none() && self.flat.is_none() && self.settings.surface_varies()
+        self.debug.is_none() && self.flat.is_none() && self.own.is_none() && self.settings.surface_varies()
     }
 
     /// A superflat world's generator (vanilla `FlatLevelSource`): its layers are the terrain
@@ -292,7 +294,7 @@ impl Generator {
     /// `NoiseSpawnFinder.findSpawnPosition`: the block x/z the spawn search starts from
     /// (0, 0 for settings without spawn targets).
     pub fn spawn_origin(&self) -> (i32, i32) {
-        if self.spawn_target.is_empty() {
+        if self.spawn_target.is_empty() || self.own.is_some() {
             return (0, 0);
         }
         let mut ctx = Ctx::cached();
@@ -333,6 +335,9 @@ impl Generator {
 
     /// Noise biomes of a chunk, computed once and kept while neighbours may need them.
     pub fn noise_biomes(&self, cx: i32, cz: i32) -> Arc<NoiseBiomes> {
+        if let Some(own) = &self.own {
+            return own.biomes(self.seed, self.min_y, self.height, cx, cz);
+        }
         if let Some(n) = self.noise_biomes.lock().unwrap().get(&(cx, cz)) {
             return n.clone();
         }
@@ -440,6 +445,9 @@ impl Generator {
     /// `generate` with the density structures add around themselves (`Beardifier`, see
     /// structure::beard), when any shape this chunk.
     pub fn generate_shaped(&self, cx: i32, cz: i32, beardifier: Option<&dyn sampler::FieldSampler>) -> Proto {
+        if let Some(own) = &self.own {
+            return self.own_land(own, cx, cz);
+        }
         let mut p = Proto::new(cx, cz, self.min_y, self.height);
         if let (Some(grid), Source::Fixed(biome)) = (&self.debug, &self.source) {
             let b = *biome;
@@ -481,6 +489,83 @@ impl Generator {
         p
     }
 
+    /// A chunk of the land a plugin makes.
+    fn own_land(&self, own: &super::own::Own, cx: i32, cz: i32) -> Proto {
+        use super::feature::level::has_block_entity;
+        let made = own.chunk(self.seed, self.min_y, self.height, cx, cz);
+        let land = made.land;
+        let mut p = Proto::new(cx, cz, self.min_y, self.height);
+        match &self.source {
+            Source::Fixed(b) => p.biomes.fill(*b),
+            _ => p.biomes = self.block_biomes(cx, cz),
+        }
+        let mut blocks = land.blocks;
+        // What is in chests and the like: nothing, where the plugin says nothing.
+        let holds = blocks.iter().enumerate().filter(|(_, s)| has_block_entity(**s));
+        p.extra.block_entities.extend(holds.map(|(i, _)| (i as u32, None)));
+        blocks.resize(self.height as usize * 256, AIR);
+        p.blocks = Layers::from_slice(&blocks);
+        if land.dressed {
+            self.dress(&mut p, &blocks);
+        }
+        p.prime();
+        let min_y = self.min_y;
+        p.collect_palette(|i| made.biomes.get(0, (min_y + 16 * i as i32) >> 2, 0));
+        p.extra.missing = made.missing;
+        for (i, data) in land.contents {
+            if let Some(ty) = crate::data::block_entities::of_block(registry().block_of(p.blocks[i as usize]).name) {
+                let mut data = data;
+                data.insert("id", crate::nbt::Tag::String(crate::data::block_entities::full_id(ty)));
+                p.extra.block_entities.insert(i, Some(data));
+            }
+        }
+        p
+    }
+
+    /// Give the stone of a plugin's land the ground that belongs to its biomes, as the material
+    /// rules do for the game's own: grass, sand or snow where it is open above, deepslate and
+    /// bedrock far down. `blocks` is what the plugin made; its other blocks stay.
+    fn dress(&self, p: &mut Proto, blocks: &[u16]) {
+        let s = &self.settings;
+        let base = ((s.min_y - self.min_y) * 256) as usize;
+        let Some(top) = blocks[base..base + (s.height * 256) as usize].iter().rposition(|&b| b != AIR).map(|i| i as i32 / 256) else { return };
+        let vol = Volume::blocks(16, s.height, 16, p.cx << 4, s.min_y, p.cz << 4);
+        let with_blocks = Volume::blocks(16, top + 1, 16, vol.min_x, vol.min_y, vol.min_z);
+        let mut ctx = Ctx::cached();
+        // (Only carved caves ask it anything, and there are none here.)
+        let mut aquifer = Aquifer::new(&self.rs, &mut ctx, &vol, self.picker);
+        let mut st = State::new(&self.rules, &self.rs, &mut ctx, with_blocks);
+        st.open_everywhere();
+        st.see_biomes(&p.biomes);
+        // The columns as the noise would have left them. A block that is neither stone nor a
+        // fluid is nothing to the rules.
+        let stone = self.default_block();
+        let cell = |x: i32, y: i32, z: i32| match blocks[base + ((y * 16 + z) * 16 + x) as usize] {
+            b if b == stone => SOLID,
+            b if super::feature::level::liquid(b) => b,
+            _ => AIR,
+        };
+        let tops: [i32; 256] = std::array::from_fn(|i| (0..=top).rev().find(|&y| cell(i as i32 & 15, y, i as i32 >> 4) != AIR).unwrap_or(-1));
+        let top_of = |x: i32, z: i32| tops[(x + z * 16) as usize];
+        let mut column = vec![AIR; top as usize + 1];
+        let still = vec![false; top as usize + 1];
+        for z in 0..16 {
+            for x in 0..16 {
+                (0..=top).for_each(|y| column[y as usize] = cell(x, y, z));
+                let grad_x = top_of((x + 1).min(15), z) - top_of((x - 1).max(0), z);
+                let grad_z = top_of(x, (z + 1).min(15)) - top_of(x, (z - 1).max(0));
+                self.fill_column(p, &mut st, &mut ctx, &mut aquifer, &column, &still, top_of(x, z), x, z, grad_x, grad_z, None, None, 0);
+            }
+        }
+        st.release(&mut ctx);
+    }
+
+    /// `default_block`: what the ground is before the rules see it.
+    fn default_block(&self) -> u16 {
+        let named = self.settings.json.get("default_block").and_then(|b| b.as_str().or_else(|| b.get("Name")?.as_str()));
+        named.and_then(|b| registry().state(b, |_| None)).unwrap_or(crate::data::generated::STONE)
+    }
+
     /// The biome of every block of a chunk.
     pub(super) fn block_biomes(&self, cx: i32, cz: i32) -> Layers<BiomeId> {
         biome::with_block_buffer(self.height, |all| {
@@ -507,7 +592,7 @@ impl Generator {
     /// `decorate` for the generation steps whose bit is set in `steps` (see
     /// `Decorator::decorate_steps`).
     pub fn decorate_steps(&self, chunks: Vec<&mut Proto>, structures: Option<&[(usize, Vec<super::structure::Shared>)]>, steps: u32) {
-        if self.debug.is_some() {
+        if self.debug.is_some() || self.own.as_ref().is_some_and(|o| !o.plan.features) {
             return;
         }
         let (cx, cz) = (chunks[4].cx, chunks[4].cz);

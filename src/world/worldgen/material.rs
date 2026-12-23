@@ -387,6 +387,8 @@ pub struct State<'r> {
     surface_depth: i32,
     secondary: (i64, f64),
     min_surface: (i64, i32),
+    /// See `open_everywhere`.
+    open: bool,
     biome: Option<BiomeId>,
     /// Which biomes the chunk has (`see_biomes`).
     biomes: Vec<BiomeId>,
@@ -443,6 +445,7 @@ impl<'r> State<'r> {
             surface_depth: 0,
             secondary: (start - 1, 0.0),
             min_surface: (start - 1, 0),
+            open: false,
             biome: None,
             biomes: Vec::new(),
             block_y: 0,
@@ -493,7 +496,16 @@ impl<'r> State<'r> {
         self.secondary.1
     }
 
+    /// Wherever stone is open above there is a surface, however deep: the noise knows nothing
+    /// of this land.
+    pub fn open_everywhere(&mut self) {
+        self.open = true;
+    }
+
     pub fn min_surface_level(&mut self, ctx: &mut Ctx) -> i32 {
+        if self.open {
+            return i32::MIN;
+        }
         if self.min_surface.0 != self.update_xz {
             let level = match self.vol2d.index_of_block(self.block_x, 0, self.block_z) {
                 Some(i) => {

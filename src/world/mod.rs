@@ -774,6 +774,10 @@ impl Terrain {
                 log::info!("{title}: every block state (the debug world)");
                 t.pipeline = Some(pipeline::Pipeline::for_dim(worldgen::terrain::Generator::debug(seed, d.min_y(), d.height())?, threads, false, d));
             }
+            Some(dimgen::Terrain::Own(plan)) => {
+                log::info!("{title}: made by the plugin {}, seed {seed}, {threads} generator thread(s)", plan.plugin);
+                t.pipeline = Some(pipeline::Pipeline::for_dim(plan.generator(seed, d)?, threads, false, d));
+            }
             Some(dimgen::Terrain::Flat(f)) => t.flat = Some(f),
             // A world from before Flint saved its settings is a default superflat one.
             None if main => t.flat = Some(flat::FlatSettings::default_preset()),
@@ -2012,6 +2016,27 @@ impl World {
         Some(prev)
     }
 
+    /// `watched_changes` tells when this block becomes another one.
+    pub fn watch_block(&self, p: [i32; 3]) {
+        self.recent.watch(p);
+    }
+
+    /// Whether `watched_changes` has something to tell.
+    #[inline]
+    pub fn watched_blocks_changed(&self) -> bool {
+        self.recent.watched_one_changed()
+    }
+
+    /// The watched blocks that have changed since the last call (and maybe some others).
+    pub fn watched_changes(&self) -> Vec<[i32; 3]> {
+        self.recent.watched_changes()
+    }
+
+    /// No block is watched any more.
+    pub fn unwatch_blocks(&self) {
+        self.recent.unwatch();
+    }
+
     fn next_edit(&self) -> u64 {
         self.edits.fetch_add(1, Ordering::AcqRel) + 1
     }
@@ -2235,6 +2260,9 @@ impl World {
             return;
         }
         let chunk = l.chunk.glance();
+        if chunk.extra.get(pipeline::MISSING).is_some() {
+            return;
+        }
         let mut buf = Vec::with_capacity(16 * 1024);
         let mut c = chunk.to_nbt(pos.x, pos.z);
         c.insert("InhabitedTime", Tag::Long(l.inhabited.load(Ordering::Relaxed) as i64));

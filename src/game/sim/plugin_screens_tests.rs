@@ -189,11 +189,14 @@ fn hoppers_ask_what_they_may_move() {
     turns(&mut s, 20);
     assert_eq!((inside(&s, chest), inside(&s, under(chest))), (vec!["0: dirt 9".to_string()], vec![]));
     // (It pauses as after a move, and does not ask in every tick.)
-    let pause = |s: &Sim, p: [i32; 3]| if let Some(super::super::machine::Machine::Hopper(h)) = &s.containers[&p].machine { h.cooldown } else { 0 };
+    let pause = |s: &mut Sim, p: [i32; 3]| {
+        s.hopper_settles(&p);
+        if let Some(super::super::machine::Machine::Hopper(h)) = &s.containers[&p].machine { h.cooldown } else { 0 }
+    };
     let seen: Vec<i32> = (0..8)
         .map(|_| {
             s.run_tick();
-            pause(&s, under(chest))
+            pause(&mut s, under(chest))
         })
         .collect();
     assert!((1..=8).all(|n| seen.contains(&n)), "{seen:?}");

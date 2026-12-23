@@ -11,23 +11,21 @@
 //! its grid. A double chest is one 54-slot inventory, right half first, and hoppers
 //! reach it even when a block on top keeps it from opening.
 //!
-//! Most hoppers have nothing to do most of the time. One whose turn moved nothing notes what
-//! it looked at (`Rest`), and as long as all of that is as it was its turns end there.
+//! Most hoppers have nothing to do most of the time. One that has moved an item sleeps through
+//! its wait, and one whose turn moved nothing until something it looked at changes
+//! (tickers.rs).
 
 use super::sections::turn;
+use super::tickers::Rest;
 use super::*;
 use crate::game::container;
-use crate::game::machine::{self, Hopper, Machine};
+use crate::game::machine::{self, Machine};
 use crate::plugin::{DataHolder, Ev};
 
 /// Ticks a hopper waits after moving an item (vanilla `MOVE_ITEM_SPEED`).
 const MOVE_ITEM_SPEED: i32 = 8;
 /// A container a hopper touched stays loaded this long after the last touch.
 const KEEP_LOADED: u64 = 100;
-
-/// A resting hopper looks at everything again this often all the same: that is what keeps the
-/// containers next to it loaded.
-const REST_FOR: i64 = 16;
 
 /// Slot numbers 0..54, to hand out as slices (a double chest has 54 slots).
 static ALL_SLOTS: [usize; 54] = {
@@ -113,42 +111,6 @@ impl Inv {
     }
 }
 
-/// What a hopper's turn came to nothing by. The next turn would too while the blocks are the
-/// same, nobody has touched the containers and no vehicle or item is where one would count.
-#[derive(Clone, Debug)]
-pub(crate) struct Rest {
-    /// Itself, and both halves of what it would give to and of what it would take from.
-    seen: [Seen; 5],
-    n: u8,
-    /// There is no container in this block, so the chest of a vehicle would do.
-    vehicle: [Option<[i32; 3]>; 2],
-    /// Items could lie on it.
-    items: bool,
-}
-
-/// What a hopper's next turn is like.
-pub(super) enum Idle {
-    /// Nothing happened in it, and it is over.
-    Yes,
-    No,
-    NoHopper,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct Seen {
-    pos: [i32; 3],
-    state: u16,
-    /// `BlockInv::touched`, 0 where there is no container.
-    touched: u64,
-}
-
-impl Rest {
-    fn saw(&mut self, seen: Seen) {
-        self.seen[self.n as usize] = seen;
-        self.n += 1;
-    }
-}
-
 /// The type of the block entity of a block if hoppers move items in and out of it.
 fn reachable_block(state: u16) -> Option<&'static str> {
     static OF: std::sync::OnceLock<Vec<Option<&'static str>>> = std::sync::OnceLock::new();
@@ -172,6 +134,22 @@ pub(super) fn reachable(ty: &str) -> bool {
 /// Where a hopper takes dropped items from: its bowl up to the top of the block above it.
 fn suck_area([x, y, z]: [i32; 3]) -> Aabb {
     Aabb { min: [x as f64, y as f64 + 0.6875, z as f64], max: [x as f64 + 1.0, y as f64 + 2.0, z as f64 + 1.0] }
+}
+
+/// The hoppers whose `suck_area` a box may touch.
+pub(super) fn bowls_under(b: &Aabb, mut f: impl FnMut([i32; 3])) {
+    for x in b.min[0].floor() as i32..=b.max[0].floor() as i32 {
+        for z in b.min[2].floor() as i32..=b.max[2].floor() as i32 {
+            for y in (b.min[1] - 2.0).floor() as i32..=(b.max[1] - 0.6875).floor() as i32 {
+                f([x, y, z]);
+            }
+        }
+    }
+}
+
+/// Block entities that keep to themselves what they hold: nobody is sent it but who opens them.
+pub(super) fn unseen(ty: &str) -> bool {
+    matches!(ty, "chest" | "trapped_chest" | "barrel" | "shulker_box" | "dispenser" | "dropper" | "hopper" | "furnace" | "blast_furnace" | "smoker" | "brewing_stand" | "crafter")
 }
 
 /// Vanilla `BlockState.isCollisionShapeFullBlock`.
@@ -217,8 +195,7 @@ pub(super) fn most(ty: &str, s: &ItemStack) -> u8 {
 impl Sim {
     /// The inventory hoppers reach at a block, made live (vanilla `getBlockContainer`).
     pub(super) fn hopper_inv(&mut self, pos: [i32; 3]) -> Option<Inv> {
-        let [x, y, z] = pos;
-        let state = self.world.get_block(x, y, z);
+        let state = self.bs(pos);
         let r = registry();
         // A composter has no block entity, yet hoppers fill and empty it (composter.rs).
         if let Some(ty) = super::composter::container_of(state) {
@@ -458,7 +435,8 @@ impl Sim {
         if current.is_empty() {
             let n = stack.count.min(most(inv.ty, &stack));
             self.inv_put(inv, slot, stack.with_count(n));
-            stack.shrink(n);
+            // What does not fit is lost, as in vanilla (16 swords in one item, by `/summon`).
+            stack = ItemStack::EMPTY;
             moved = true;
         } else if current.count <= current.max_stack() && current.stacks_with(&stack) {
             let n = stack.count.min(stack.max_stack().saturating_sub(current.count));
@@ -475,6 +453,7 @@ impl Sim {
                 Some(Machine::Hopper(h)) => Some(h.ticked),
                 _ => None,
             });
+            self.wake_machine(&inv.parts[0]);
             if let Some(c) = self.containers.get_mut(&inv.parts[0]) {
                 if let Some(Machine::Hopper(h)) = &mut c.machine {
                     if h.cooldown <= MOVE_ITEM_SPEED {
@@ -488,81 +467,75 @@ impl Sim {
         stack
     }
 
-    /// The turns of a hopper in which nothing can happen: it waits after moving an item, or it
-    /// rests. That is most of them, so this looks for it once.
-    pub(super) fn hopper_idles(&mut self, pos: [i32; 3]) -> Idle {
-        let tick = self.tick;
-        let Some(c) = self.containers.machine(&pos) else { return Idle::NoHopper };
-        let Some(Machine::Hopper(h)) = &mut c.machine else { return Idle::NoHopper };
+    /// One turn of a hopper (vanilla `pushItemsTick`), the machine at place `i` in the order.
+    /// False: there is no hopper. Afterwards it sleeps while it waits, or while nothing it
+    /// looked at changes.
+    pub(super) fn hopper_turn(&mut self, i: usize, pos: [i32; 3]) -> bool {
+        let round = self.tickers.round();
+        let Some(c) = self.containers.machine(&pos) else { return false };
+        let Some(Machine::Hopper(h)) = &mut c.machine else { return false };
+        if std::mem::take(&mut h.asleep) && h.cooldown > 0 {
+            // The turns it slept through.
+            h.cooldown -= (round - 1).saturating_sub(h.ticked) as i32;
+            c.machine_dirty = true;
+        }
+        self.tickers.turn(i);
+        h.ticked = round;
         if h.cooldown > 1 {
             h.cooldown -= 1;
-            h.ticked = tick;
+            h.asleep = true;
             c.machine_dirty = true;
-            return Idle::Yes;
+            self.tickers.wait(h.cooldown);
+            return true;
         }
-        let Some(rest) = &h.rest else { return Idle::No };
-        if (tick as i64 + pos.iter().map(|v| *v as i64).sum::<i64>()).rem_euclid(REST_FOR) == 0 {
-            return Idle::No;
-        }
-        if rest.items {
-            self.index_items();
-        }
-        let Some(Machine::Hopper(Hopper { rest: Some(rest), .. })) = self.containers.get(&pos).and_then(|c| c.machine.as_ref()) else { return Idle::No };
-        if !self.hopper_rests(rest) {
-            return Idle::No;
-        }
-        if let Some(Machine::Hopper(h)) = self.containers.machine(&pos).and_then(|c| c.machine.as_mut()) {
-            h.ticked = tick;
-        }
-        Idle::Yes
-    }
-
-    /// One tick of a hopper (vanilla `pushItemsTick`).
-    pub(super) fn tick_hopper(&mut self, pos: [i32; 3]) {
-        let tick = self.tick;
-        let Some(c) = self.containers.machine(&pos) else { return };
-        let Some(Machine::Hopper(h)) = &mut c.machine else { return };
-        h.rest = None;
-        h.ticked = tick;
-        let before = h.cooldown;
-        h.cooldown -= 1;
-        if h.cooldown > 0 {
-            c.machine_dirty = true;
-            return;
-        }
-        h.cooldown = 0;
-        if before != 0 {
+        if h.cooldown != 0 {
+            h.cooldown = 0;
             c.machine_dirty = true;
         }
-        if !self.hopper_move(pos, Self::hopper_suck) {
-            let rest = self.hopper_rest(pos).map(Box::new);
+        if self.hopper_move(pos, Self::hopper_suck) {
+            if let Some(Machine::Hopper(h)) = self.containers.machine(&pos).and_then(|c| c.machine.as_mut())
+                && h.cooldown > 0
+            {
+                h.asleep = true;
+                self.tickers.wait(h.cooldown);
+            }
+        } else if let Some(rest) = self.hopper_rest(pos) {
             if let Some(Machine::Hopper(h)) = self.containers.machine(&pos).and_then(|c| c.machine.as_mut()) {
-                h.rest = rest;
+                h.asleep = true;
+                self.rests(&rest);
             }
         }
+        true
     }
 
-    fn hopper_sees(&self, pos: [i32; 3]) -> Seen {
-        Seen { pos, state: self.bs(pos), touched: self.containers.get(&pos).map_or(0, |c| c.touched) }
+    /// Count the turns a sleeping hopper has slept through, for who wants to know how long it
+    /// still waits.
+    pub(super) fn hopper_settles(&mut self, pos: &[i32; 3]) {
+        if let Some(c) = self.containers.machine(pos)
+            && let Some(Machine::Hopper(h)) = &mut c.machine
+            && h.asleep
+            && let Some(last) = self.tickers.last_turn(pos)
+            && last > h.ticked
+        {
+            if h.cooldown > 0 {
+                h.cooldown -= (last - h.ticked) as i32;
+                c.machine_dirty = true;
+            }
+            h.ticked = last;
+        }
     }
 
-    /// Whether everything is still as a hopper's turn found it when it moved nothing.
-    fn hopper_rests(&self, rest: &Rest) -> bool {
-        rest.seen[..rest.n as usize].iter().all(|s| self.hopper_sees(s.pos) == *s)
-            && !rest.vehicle.iter().flatten().any(|&[x, y, z]| {
-                let min = [x as f64, y as f64, z as f64];
-                self.chest_rides_by(&Aabb { min, max: min.map(|v| v + 1.0) })
-            })
-            && !(rest.items && self.items_stand_in(&suck_area(rest.seen[0].pos)))
+    #[cfg(test)]
+    pub(super) fn hopper_finds_nothing(&mut self, pos: [i32; 3]) -> bool {
+        !self.hopper_move(pos, Self::hopper_suck)
     }
 
     /// What the hopper at `pos` has just moved nothing by. None: that is not easily told (a
     /// composter, a crafter).
     fn hopper_rest(&self, pos: [i32; 3]) -> Option<Rest> {
-        let mut rest = Rest { seen: Default::default(), n: 0, vehicle: [None; 2], items: false };
-        rest.saw(self.hopper_sees(pos));
+        let mut rest = Rest::beside(pos);
         let r = registry();
-        let state = rest.seen[0].state;
+        let state = self.bs(pos);
         if r.block_of(state).name != "hopper" {
             return None;
         }
@@ -572,33 +545,33 @@ impl Sim {
         }
         let [x, y, z] = pos;
         let me = Inv::one(pos, "hopper");
-        let mut look = |at: [i32; 3], i: usize| {
-            let seen = self.hopper_sees(at);
-            let ty = reachable_block(seen.state);
-            if matches!(ty, Some("crafter" | "jukebox")) || super::composter::container_of(seen.state).is_some() {
+        let mut look = |at: [i32; 3]| {
+            let state = self.bs(at);
+            let ty = reachable_block(state);
+            if matches!(ty, Some("crafter" | "jukebox")) || super::composter::container_of(state).is_some() {
                 return None;
             }
-            rest.saw(seen);
+            rest.saw(at);
             if ty.is_none() {
-                rest.vehicle[i] = Some(at);
-            } else if seen.touched == 0 {
+                rest.vehicles = true;
+            } else if !self.containers.contains_key(&at) {
                 return None;
             }
-            if matches!(ty, Some("chest" | "trapped_chest")) && r.prop(seen.state, "type") != Some("single") {
-                let other = self.hopper_sees(double_chest_partner(&self.world, at, seen.state)?);
-                if other.touched == 0 {
+            if matches!(ty, Some("chest" | "trapped_chest")) && r.prop(state, "type") != Some("single") {
+                let other = double_chest_partner(&self.world, at, state)?;
+                if !self.containers.contains_key(&other) {
                     return None;
                 }
                 rest.saw(other);
             }
-            Some((seen.state, ty.is_some()))
+            Some((state, ty.is_some()))
         };
         if !self.inv_empty(&me) {
             let (dx, dy, dz) = place::facing_step(r.prop(state, "facing").unwrap_or("down"));
-            look([x + dx, y + dy, z + dz], 0)?;
+            look([x + dx, y + dy, z + dz])?;
         }
         if !self.hopper_is_full(&me) {
-            let (above, container) = look([x, y + 1, z], 1)?;
+            let (above, container) = look([x, y + 1, z])?;
             rest.items = !container && !Self::shut_by(above);
         }
         Some(rest)
@@ -622,6 +595,7 @@ impl Sim {
         if !there || self.hopper_inv(pos).is_none() {
             return;
         }
+        self.wake_machine(&pos);
         if self.containers.get(&pos).is_some_and(|c| matches!(&c.machine, Some(Machine::Hopper(h)) if h.cooldown <= 0)) {
             self.hopper_move(pos, |s, me| s.inv_take_item(me, id));
         }
@@ -630,8 +604,7 @@ impl Sim {
     /// `tryMoveItems` of a hopper that is not cooling down: one item out of it, and in what
     /// `take` finds. Says whether anything moved, or would have but for a plugin.
     fn hopper_move(&mut self, pos: [i32; 3], take: impl FnOnce(&mut Sim, &Inv) -> bool) -> bool {
-        let [x, y, z] = pos;
-        let state = self.world.get_block(x, y, z);
+        let state = self.bs(pos);
         let r = registry();
         if r.block_of(state).name != "hopper" || r.prop(state, "enabled") == Some("false") {
             return false;
@@ -699,7 +672,7 @@ impl Sim {
         if let Some(src) = self.container_at([x, y + 1, z]) {
             return self.inv_pull(&src, me);
         }
-        let above = self.world.get_block(x, y + 1, z);
+        let above = self.bs([x, y + 1, z]);
         if Self::shut_by(above) {
             return false;
         }
@@ -866,6 +839,11 @@ impl Sim {
         let tick = self.tick;
         let idle: Vec<[i32; 3]> = self.hopper_used.iter().filter(|(_, t)| tick - **t >= KEEP_LOADED).map(|(p, _)| *p).collect();
         for pos in idle {
+            if self.tickers.is_watched(&pos) {
+                // A hopper sleeps beside it.
+                self.hopper_used.insert(pos, tick);
+                continue;
+            }
             self.hopper_used.remove(&pos);
             let viewed = self.players.values().any(|p| p.menu.sources.contains(&Store::Block(pos)));
             if !self.ticking.contains(&pos) && !viewed {

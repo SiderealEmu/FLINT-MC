@@ -44,6 +44,13 @@ export interface Plugin extends Partial<Omit<PluginInfoLike, 'authors'>>, Events
   commands?: Record<string, Command | Command['run']>
   /** Work for other cores, by its name: `job` has it done, in a copy of the plugin that knows nothing of what this one keeps. */
   jobs?: Record<string, Job>
+  /**
+   * Makes the chunks of worlds whose land is the plugin's own (`server.createWorld` with
+   * `ground: { own: { land: 'maze' } }`): a function for each land by its name, or one for all.
+   * Several copies of the plugin do it on other cores, and the game is not there. A chunk has to
+   * be the same whenever it is made.
+   */
+  land?: Record<string, (chunk: LandChunk) => void> | ((chunk: LandChunk) => void)
   /** The server starts, or the plugin is loaded again. If this throws, the plugin does not run. */
   enable?(): void | Promise<void>
   /** The server stops, or the plugin is loaded again: the last chance to save something. */
@@ -51,6 +58,63 @@ export interface Plugin extends Partial<Omit<PluginInfoLike, 'authors'>>, Events
 }
 /** A piece of work. What it is given and gives back is whatever JSON can say, or bytes. */
 export type Job = (input: any, at: { progress(part: unknown): void }) => unknown
+/**
+ * A chunk of a world whose land the plugin makes. Blocks go by their place in the world; what lies
+ * in another chunk is left out, so a tower at the edge can be built by each of the chunks it
+ * stands in, whole. A block is written as `setBlock` takes it.
+ */
+export interface LandChunk {
+  /** The world's id, and which land it is to be. */
+  readonly world: string
+  readonly land: string
+  readonly seed: bigint
+  /** Which chunk: its blocks begin at 16 times this. */
+  readonly x: number
+  readonly z: number
+  /** The lowest y, and how many blocks there are from there up. */
+  readonly minY: number
+  readonly height: number
+  /** The [x, z] of all its 256 columns, in the world. */
+  columns(): Iterable<[x: number, z: number]>
+  /** Dice for this chunk, which fall the same way whenever it is made. Another `salt` for other things. */
+  dice(salt?: number): Dice
+  set(x: number, y: number, z: number, block: string): void
+  /** A column from one y to another, both included: `chunk.fill(x, z, -Infinity, 60, 'stone')`. */
+  fill(x: number, z: number, low: number, high: number, block: string): void
+  /** A box from one corner to the other, both included. */
+  fillBox(from: [x: number, y: number, z: number], to: [x: number, y: number, z: number], block: string): void
+  /** What was put there. `undefined`: it is in another chunk. */
+  get(x: number, y: number, z: number): string | undefined
+  /** The highest block of a column that is not air. */
+  top(x: number, z: number): number | undefined
+  /** What is in a block that was put there: `{ LootTable: 'minecraft:chests/simple_dungeon' }`. */
+  contents(x: number, y: number, z: number, data: string | object): void
+  /** The biome of a column, by its place in the world's `biomes`; `biomeAt` for one height alone. */
+  biome(x: number, z: number, biome: number): void
+  biomeAt(x: number, y: number, z: number, biome: number): void
+  /** Has the game put the ground on all `stone` that belongs to the biome: grass, earth, sand, bedrock. */
+  dress(): void
+}
+/** Numbers between -1 and 1 that change smoothly from place to place: for hills and caves. */
+export class Noise {
+  /** Each next octave is twice as fine and counts half as much: 1 is round hills, 5 rough ones. */
+  constructor(seed: number | bigint, octaves?: number)
+  at(x: number, z: number): number
+  at3(x: number, y: number, z: number): number
+}
+/** Dice that fall the same way each time they are thrown in the same place of the same world. */
+export class Dice {
+  constructor(seed: number | bigint, x: number, z: number, salt?: number)
+  /** Any whole number up to 4294967295. */
+  throw(): number
+  /** From 0 to below `n`. */
+  below(n: number): number
+  /** From one number to another, both included. */
+  between(low: number, high: number): number
+  /** True this often: 0.25 is one time in four. */
+  chance(often: number): boolean
+  pick<T>(of: readonly T[]): T
+}
 /** Gives back what it is given. It is there for editors, which then know what belongs in it. */
 export function plugin<T extends Plugin>(is: T & ThisType<T>): T
 

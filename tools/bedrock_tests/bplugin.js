@@ -3486,6 +3486,29 @@ async function survey(c, run) {
   await run(`/fill ${x} -50 ${z} ${x + 2} -50 ${z} minecraft:air`)
 }
 
+// Worlds whose land the plugin makes itself (API 0.81), with the realms plugin.
+async function realms(c, run) {
+  const went = () => (c.got.change_dimension || []).map(p => p.dimension)
+  const go = async cmd => {
+    c.got.change_dimension = []; c.got.level_chunk = []
+    await run(cmd)
+    for (let i = 0; i < 100 && went().length < 2; i++) await sleep(100)
+    await sleep(2500)
+    const chunks = (c.got.level_chunk || []).filter(k => k.sub_chunk_count !== 0 && Math.abs(k.x) <= 2 && Math.abs(k.z) <= 2)
+    return [went(), new Set(chunks.map(k => k.x + ' ' + k.z)).size]
+  }
+  const is = async test => (await run('/execute ' + test)).some(t => t.includes('Test passed'))
+  await run('/gamemode creative'); await run('/tp BedPlug 60.5 -60 30.5', 800)
+  let g = await go('/realm maze')
+  const maze = [await is('if dimension realms:maze'), await is('if block 0 65 0 #minecraft:leaves'), await is('if block 2 65 2 air'), await is('if biome 2 65 2 flower_forest')]
+  check('a Bedrock player goes into a maze the plugin makes', short(g[0]) === '[2,0]' && g[1] > 8 && maze.every(Boolean), short([g, maze]))
+  g = await go('/realm islands')
+  const land = [await is('if dimension realms:islands'), await is('if block ~ ~-1 ~ grass_block'), await is('if block ~ ~-2 ~ dirt'), await is('if block 0 0 0 air')]
+  check('and onto islands with the ground of their biomes', short(g[0]) === '[2,0]' && g[1] > 8 && land.every(Boolean), short([g, land]))
+  g = await go('/realm home')
+  check('/realm home brings them back', short(g[0]) === '[2,0]' && await is('if dimension minecraft:overworld') && await is('positioned 60.5 -60 30.5 if entity @s[distance=..1]'), short(g))
+}
+
 async function main() {
   fs.appendFileSync(consoleFile, 'deop BedPlug\n') // a clean start after an earlier run
   await sleep(300)
@@ -3668,6 +3691,7 @@ async function main() {
   if (has('tongues')) await tongues(c, run, pack, eye)
   if (has('almanac')) await almanac(c, run)
   if (has('survey')) await survey(c, run)
+  if (has('realms')) await realms(c, run)
   if (has('bakery')) await care(c, run, cmds)
 
   report()
