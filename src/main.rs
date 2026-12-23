@@ -167,10 +167,13 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings) -> i32 {
     };
     game::crew::set_threads(if cfg.multi_core_ticking { cfg.tick_threads } else { 1 });
     let prepared = world::World::prepare(std::path::Path::new(&cfg.world), &gen_opts);
+    // Otherwise nobody waits for the last bits but the first player: what takes a moment is
+    // made on threads of its own while the rest starts.
+    let aside = !upgrade::taking_over();
     if cfg.bedrock.enabled {
-        bedrock::warm(&cfg);
+        bedrock::warm(&cfg, aside);
     }
-    looks::prepare(&cfg);
+    looks::prepare(&cfg, aside);
     // Started by a running server to replace it (a live update)? Then that server holds the
     // ports and the players, and hands both over now that this process is ready: it pauses
     // its game, saves, and says who is online.
@@ -198,6 +201,11 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings) -> i32 {
             return 1;
         }
     };
+    // A new world's spawn is looked for while the rest starts; the game waits for it.
+    {
+        let world = world.clone();
+        std::thread::Builder::new().name("spawn-search".into()).spawn(move || world.search_spawn()).expect("a thread for the spawn search");
+    }
     cfg.hardcore = world::level_hardcore(std::path::Path::new(&cfg.world), fresh.then_some(cfg.hardcore));
     // The experiments: a world made now takes them from its initial packs, and keeps them.
     let features = game::features::level_features(std::path::Path::new(&cfg.world), fresh.then(|| config::pack_list(&cfg.initial_enabled_packs)).as_deref());

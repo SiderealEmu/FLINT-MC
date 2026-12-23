@@ -81,16 +81,32 @@ fn shared(cfg: &Config) -> Arc<conn::Shared> {
 }
 
 /// Build now what the listener needs and takes a moment to make (the shared packets are
-/// compressed, NetherNet makes a DTLS certificate), before anyone waits for it.
-pub fn warm(cfg: &Config) {
-    shared(cfg);
-    if cfg.bedrock.nethernet {
-        *WARM_NETHERNET.lock() = nethernet_of(cfg);
+/// compressed, NetherNet makes a DTLS certificate), before anyone waits for it: at once, or
+/// `aside` on threads of their own.
+pub fn warm(cfg: &Config, aside: bool) {
+    let nethernet = |cfg: &Config| {
+        if cfg.bedrock.nethernet {
+            WARM_NETHERNET.get_or_init(|| Mutex::new(nethernet_of(cfg)));
+        }
+    };
+    if !aside {
+        shared(cfg);
+        return nethernet(cfg);
     }
+    let thread = |name: &str| std::thread::Builder::new().name(name.into());
+    let (a, b) = (cfg.clone(), cfg.clone());
+    thread("bedrock-packets").spawn(move || drop(shared(&a))).expect("a thread for Bedrock's packets");
+    thread("nethernet-keys").spawn(move || nethernet(&b)).expect("a thread for NetherNet's keys");
 }
 
 /// NetherNet's keys, made ahead by `warm` until the listener takes them.
-static WARM_NETHERNET: Mutex<Option<nethernet::NetherNet>> = Mutex::new(None);
+static WARM_NETHERNET: OnceLock<Mutex<Option<nethernet::NetherNet>>> = OnceLock::new();
+
+/// What `warm` made, once it is there.
+fn warmed(cfg: &Config) -> (Arc<conn::Shared>, Option<nethernet::NetherNet>) {
+    let nn = cfg.bedrock.nethernet.then(|| WARM_NETHERNET.get_or_init(|| Mutex::new(None)).lock().take().or_else(|| nethernet_of(cfg)));
+    (shared(cfg), nn.flatten())
+}
 
 /// NetherNet with the server's key (`nethernet-key.pem`, made on the first start).
 fn nethernet_of(cfg: &Config) -> Option<nethernet::NetherNet> {
@@ -236,129 +252,136 @@ pub async fn listen(cfg: Arc<Config>, game: GameHandle) -> std::io::Result<Socke
     let guid: u64 = fastrand::u64(..);
     let sessions: Sessions = Arc::new(Mutex::new(HashMap::new()));
     let _ = SESSIONS.set(sessions.clone());
-    let shared = shared(&cfg);
-    if let Some(keys) = shared.oidc.clone() {
-        // Load Xbox Live signing keys in the background so the first login is quick.
-        tokio::task::spawn_blocking(move || keys.ensure(None));
-    }
-    let nn = if cfg.bedrock.nethernet {
-        let ahead = WARM_NETHERNET.lock().take();
-        ahead.or_else(|| nethernet_of(&cfg))
-    } else {
-        None
-    };
-    let hub = Arc::new(Hub {
-        sock: sock.clone(),
-        addr,
-        cfg: cfg.clone(),
-        game: game.clone(),
-        shared: shared.clone(),
-        sessions: sessions.clone(),
-        nn,
-        lan_nonce: format!("{:016x}", fastrand::u64(..)),
-    });
-    if let Some(nn) = &hub.nn {
-        // Signaling: the same port number, over TCP.
-        let bind = SocketAddr::new(addr.ip(), addr.port());
-        match crate::upgrade::tcp_listener("bedrock-signaling", &bind.to_string()).await {
-            Ok(listener) => match nethernet::signaling::tls_acceptor(&cfg.bedrock.tls_cert, &cfg.bedrock.tls_key) {
-                Ok(tls) => {
-                    log::info!(
-                        "Bedrock NetherNet signaling on {bind}/tcp ({}); server key fingerprint {}",
-                        if tls.is_some() { "HTTP and HTTPS" } else { "HTTP" },
-                        nn.key.fingerprint()
-                    );
-                    tokio::spawn(nethernet::signaling::serve(hub.clone(), listener, tls));
-                }
-                Err(e) => log::error!("NetherNet signaling is off: bad TLS certificate or key: {e}"),
-            },
-            Err(e) => log::error!("NetherNet signaling is off: cannot listen on {bind}/tcp: {e}"),
+    // Signaling: the same port number, over TCP.
+    let bind = SocketAddr::new(addr.ip(), addr.port());
+    let signaling = if cfg.bedrock.nethernet { Some(crate::upgrade::tcp_listener("bedrock-signaling", &bind.to_string()).await) } else { None };
+    let lan = SocketAddr::new(if addr.is_ipv4() { std::net::Ipv4Addr::UNSPECIFIED.into() } else { std::net::Ipv6Addr::UNSPECIFIED.into() }, nethernet::lan::PORT);
+    let lan_sock = if cfg.bedrock.nethernet && cfg.bedrock.lan_visibility { Some(crate::upgrade::udp_socket("bedrock-lan", &lan.to_string()).await) } else { None };
+    // What `warm` makes may take a moment longer than the rest of the start. What clients
+    // send meanwhile waits in the sockets, and so does a live update.
+    let starting = crate::upgrade::login();
+    let serve = async move {
+        let (shared, nn) = {
+            let cfg = cfg.clone();
+            tokio::task::spawn_blocking(move || warmed(&cfg)).await.expect("what Bedrock's listener needs")
+        };
+        if let Some(keys) = shared.oidc.clone() {
+            // Load Xbox Live signing keys in the background so the first login is quick.
+            tokio::task::spawn_blocking(move || keys.ensure(None));
         }
-        if cfg.bedrock.lan_visibility {
-            let lan = SocketAddr::new(if addr.is_ipv4() { std::net::Ipv4Addr::UNSPECIFIED.into() } else { std::net::Ipv6Addr::UNSPECIFIED.into() }, nethernet::lan::PORT);
-            match crate::upgrade::udp_socket("bedrock-lan", &lan.to_string()).await {
-                Ok(s) => {
+        let hub = Arc::new(Hub {
+            sock: sock.clone(),
+            addr,
+            cfg: cfg.clone(),
+            game: game.clone(),
+            shared: shared.clone(),
+            sessions: sessions.clone(),
+            nn,
+            lan_nonce: format!("{:016x}", fastrand::u64(..)),
+        });
+        if let Some(nn) = &hub.nn {
+            match signaling {
+                None => {}
+                Some(Ok(listener)) => match nethernet::signaling::tls_acceptor(&cfg.bedrock.tls_cert, &cfg.bedrock.tls_key) {
+                    Ok(tls) => {
+                        log::info!(
+                            "Bedrock NetherNet signaling on {bind}/tcp ({}); server key fingerprint {}",
+                            if tls.is_some() { "HTTP and HTTPS" } else { "HTTP" },
+                            nn.key.fingerprint()
+                        );
+                        tokio::spawn(nethernet::signaling::serve(hub.clone(), listener, tls));
+                    }
+                    Err(e) => log::error!("NetherNet signaling is off: bad TLS certificate or key: {e}"),
+                },
+                Some(Err(e)) => log::error!("NetherNet signaling is off: cannot listen on {bind}/tcp: {e}"),
+            }
+            match lan_sock {
+                None => {}
+                Some(Ok(s)) => {
                     tokio::spawn(nethernet::lan::serve(hub.clone(), s));
                 }
-                Err(e) => log::warn!("Not visible to Bedrock LAN games lists: cannot listen on {lan}/udp: {e}"),
+                Some(Err(e)) => log::warn!("Not visible to Bedrock LAN games lists: cannot listen on {lan}/udp: {e}"),
             }
         }
-    }
-    // After a live update the next process reads the socket and passes this one's
-    // datagrams back.
-    {
-        let hub = hub.clone();
-        crate::upgrade::set_udp_feed(move |peer, data| {
-            if !data.is_empty() {
-                hub.deliver(peer, data);
-            }
-        });
-    }
-    tokio::spawn(async move {
-        let mut buf = vec![0u8; 2048];
-        let mut gate = crate::upgrade::gate();
-        loop {
-            // During a live update the sessions that exist are still served, but nobody
-            // new is taken; afterwards the socket is the next process's to read.
-            let Some(open) = crate::upgrade::reading(&mut gate).await else { return };
-            let received = tokio::select! {
-                r = sock.recv_from(&mut buf) => r,
-                _ = gate.changed() => continue,
-            };
-            let (n, peer) = match received {
-                Ok(v) => v,
-                Err(e) => {
-                    // Windows reports ICMP "port unreachable" as a recv error (WSAECONNRESET).
-                    log::trace!("udp recv: {e}");
-                    continue;
+        // After a live update the next process reads the socket and passes this one's
+        // datagrams back.
+        {
+            let hub = hub.clone();
+            crate::upgrade::set_udp_feed(move |peer, data| {
+                if !data.is_empty() {
+                    hub.deliver(peer, data);
                 }
-            };
-            let data = &buf[..n];
-            if n == 0 || hub.deliver(peer, data) || !open {
-                continue;
-            }
-            let motd = || {
-                let entry = game.list_entry();
-                let (name, second) = entry.lines();
-                format!(
-                    "MCPE;{};{};{};{};{};{};{};Creative;1;{};{};0;",
-                    name.replace(';', ""),
-                    PROTOCOL,
-                    VERSION_NAME,
-                    entry.online,
-                    entry.max_players,
-                    guid,
-                    second.unwrap_or(LEVEL_NAME).replace(';', ""),
-                    addr.port(),
-                    addr.port()
-                )
-            };
-            if let Some((reply, mtu)) = raknet::offline(data, &peer, guid, motd) {
-                let _ = sock.send_to(&reply, peer).await;
-                if let Some(mtu) = mtu {
-                    let mut map = sessions.lock();
-                    if map.contains_key(&peer) {
+            });
+        }
+        tokio::spawn(async move {
+            let mut buf = vec![0u8; 2048];
+            let mut gate = crate::upgrade::gate();
+            loop {
+                // During a live update the sessions that exist are still served, but nobody
+                // new is taken; afterwards the socket is the next process's to read.
+                let Some(open) = crate::upgrade::reading(&mut gate).await else { return };
+                let received = tokio::select! {
+                    r = sock.recv_from(&mut buf) => r,
+                    _ = gate.changed() => continue,
+                };
+                let (n, peer) = match received {
+                    Ok(v) => v,
+                    Err(e) => {
+                        // Windows reports ICMP "port unreachable" as a recv error (WSAECONNRESET).
+                        log::trace!("udp recv: {e}");
                         continue;
                     }
-                    let (tx, rx) = mpsc::channel(1024);
-                    map.insert(peer, Route { tx, nethernet: false });
-                    drop(map);
-                    let login = crate::upgrade::login();
-                    let (sock, cfg, game, shared, sessions) = (sock.clone(), cfg.clone(), game.clone(), shared.clone(), sessions.clone());
-                    let done = conn::Cleanup::new(move || {
-                        sessions.lock().remove(&peer);
-                        crate::upgrade::route(&peer, false);
-                    });
-                    tokio::spawn(async move {
-                        let session = raknet::Session::new(peer, mtu);
-                        if let Err(e) = conn::run(sock, rx, Link::RakNet(session), cfg, game, shared, login, done).await {
-                            log::debug!("bedrock {peer}: {e}");
+                };
+                let data = &buf[..n];
+                if n == 0 || hub.deliver(peer, data) || !open {
+                    continue;
+                }
+                let motd = || {
+                    let entry = game.list_entry();
+                    let (name, second) = entry.lines();
+                    format!(
+                        "MCPE;{};{};{};{};{};{};{};Creative;1;{};{};0;",
+                        name.replace(';', ""),
+                        PROTOCOL,
+                        VERSION_NAME,
+                        entry.online,
+                        entry.max_players,
+                        guid,
+                        second.unwrap_or(LEVEL_NAME).replace(';', ""),
+                        addr.port(),
+                        addr.port()
+                    )
+                };
+                if let Some((reply, mtu)) = raknet::offline(data, &peer, guid, motd) {
+                    let _ = sock.send_to(&reply, peer).await;
+                    if let Some(mtu) = mtu {
+                        let mut map = sessions.lock();
+                        if map.contains_key(&peer) {
+                            continue;
                         }
-                    });
+                        let (tx, rx) = mpsc::channel(1024);
+                        map.insert(peer, Route { tx, nethernet: false });
+                        drop(map);
+                        let login = crate::upgrade::login();
+                        let (sock, cfg, game, shared, sessions) = (sock.clone(), cfg.clone(), game.clone(), shared.clone(), sessions.clone());
+                        let done = conn::Cleanup::new(move || {
+                            sessions.lock().remove(&peer);
+                            crate::upgrade::route(&peer, false);
+                        });
+                        tokio::spawn(async move {
+                            let session = raknet::Session::new(peer, mtu);
+                            if let Err(e) = conn::run(sock, rx, Link::RakNet(session), cfg, game, shared, login, done).await {
+                                log::debug!("bedrock {peer}: {e}");
+                            }
+                        });
+                    }
                 }
             }
-        }
-    });
+        });
+        drop(starting);
+    };
+    // (In a live update everything was made before the old process let go.)
+    if crate::upgrade::taking_over() { serve.await } else { drop(tokio::spawn(serve)) }
     Ok(addr)
 }
 
