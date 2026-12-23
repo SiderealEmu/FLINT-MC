@@ -320,6 +320,11 @@ fn sounds() -> &'static (Vec<&'static str>, HashMap<&'static str, i32>) {
     })
 }
 
+/// A sound event's registry id, by its name without `minecraft:`.
+pub fn sound_id(name: &str) -> Option<i32> {
+    sounds().1.get(name).copied()
+}
+
 /// The number of a registry's entry, as Java clients count them.
 fn number(reg: &str, name: &str) -> Option<i32> {
     let n = strip(name);

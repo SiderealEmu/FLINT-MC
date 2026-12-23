@@ -26,6 +26,7 @@ mod blockfx;
 mod border;
 mod bundle;
 pub(in crate::bedrock) mod cmd;
+mod cmdlist;
 mod decor;
 mod locator;
 mod mob_list;
@@ -268,6 +269,8 @@ struct Conn {
     /// The chunks of `loaded` that were sent as seen from afar (surface chunks, mostly): the
     /// real chunk follows when the player comes near.
     far_sent: HashSet<ChunkPos>,
+    /// The blocks the client is shown in place of the real ones.
+    mirages: crate::game::mirage::Mirages,
     /// Tells the world which chunks are wanted here (the generator drops the rest).
     viewer: crate::world::view::Viewer,
     /// Generated chunks as they become ready (None in superflat worlds).
@@ -565,6 +568,7 @@ impl Conn {
             center: None,
             loaded: Default::default(),
             far_sent: HashSet::new(),
+            mirages: Default::default(),
             viewer: Default::default(),
             chunks_rx,
             dim: Dim::Overworld,
@@ -2660,6 +2664,7 @@ impl Conn {
         if !self.loaded.contains(&ChunkPos::of_block(x, z)) {
             return;
         }
+        let state = self.mirages.shown([x, y, z], state);
         self.update_block(x, y, z, state, layer);
         if let Some(a) = crate::world::encode::bedrock_block_actor(x, y, z, state, None) {
             self.send(BLOCK_ACTOR_DATA, |b| {
@@ -2746,6 +2751,7 @@ impl Conn {
         self.chunks_rx = Some(c.world.chunks_ready());
         self.loaded.clear();
         self.far_sent.clear();
+        self.mirages.clear();
         self.border_forget();
         self.radius_for_world();
         self.center = None;
@@ -2944,8 +2950,21 @@ impl Conn {
             self.send_sealed(out);
             let sent: Vec<ChunkPos> = group.iter().map(|(p, _, _)| *p).collect();
             self.border_chunks_sent(&sent);
+            for p in &sent {
+                self.show_mirages(*p, &self.mirages.of_chunk(*p));
+            }
             self.decor_in_chunks(&sent);
             self.entities_in_chunks(&sent);
+        }
+    }
+
+    /// Show the client blocks that are not there, in a chunk it has as it really is.
+    fn show_mirages(&mut self, chunk: ChunkPos, list: &[([i32; 3], u16)]) {
+        if !self.loaded.contains(&chunk) || self.far_sent.contains(&chunk) {
+            return;
+        }
+        for &([x, y, z], state) in list {
+            self.block_changed([x, y, z], state, true);
         }
     }
 
@@ -2970,7 +2989,8 @@ impl Conn {
             Event::Message { text, overlay } => self.message_event(text, *overlay),
             Event::ChatLine(line) => self.message_event(&line.text(), false),
             Event::Distances { view, .. } => self.new_view_distance(*view),
-            Event::Commands { level, tree } => self.commands_event(*level, tree.as_deref()),
+            Event::Commands { level, tree, lists } => self.commands_event(*level, tree.as_deref(), lists.as_ref()),
+            Event::CommandLists(lists) => self.command_lists(lists),
             Event::Kick(reason) => self.kick_event(reason),
             // A data pack reload changed the recipes: the new table replaces the old one (the
             // packet clears the client's recipes first). Before the spawn, the spawn sends it.
@@ -3016,7 +3036,21 @@ impl Conn {
                     self.block_changed(s.pos(at), state, layer);
                 }
             }
-            Event::BlockEntityData { x, y, z, state, data, .. } => {
+            Event::Mirages(list) => {
+                for &(pos, state) in list.iter() {
+                    self.mirages.set(pos, state);
+                    let chunk = ChunkPos::of_block(pos[0], pos[2]);
+                    if let Some(state) = state {
+                        self.show_mirages(chunk, &[(pos, state)]);
+                    } else if !self.world.is_loaded(chunk) && self.loaded.remove(&chunk) {
+                        // The game does not have the real one at hand: the client gets the whole
+                        // chunk again when it is there.
+                        self.center = None;
+                        self.update_chunks();
+                    }
+                }
+            }
+            Event::BlockEntityData { x, y, z, state, data, .. } if self.mirages.at([*x, *y, *z]).is_none() => {
                 if self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
                     if let Some(mut a) = crate::world::encode::bedrock_block_actor(*x, *y, *z, *state, Some(data)) {
                         if self.exports.contains(&[*x, *y, *z]) && a.str("id") == Some("StructureBlock") {

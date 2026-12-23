@@ -66,9 +66,9 @@ pub use bindings::flint::plugin::types::{
 
 pub use bindings::flint::plugin::types::{
     BlockClick, Click, CreativeTab, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, FlatLayer, HeldPose, HeldSpec, HeldStage, ItemInfo, ItemUse,
-    LookSetting, MenuKeeping, MessagePart, NameTag, NewWorld, Objective, OpenSlot, PackEdition, PackFile, RecipeInfo, RecipePlace, ScorePlace, ServerList,
-    Shot, SlotUse, SocketEnd, SocketEvent, SocketMessage, StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, Team, TeamSide, TeleportCause,
-    TextColour, WorldGround,
+    LookSetting, MenuKeeping, MessagePart, NameTag, NewWorld, Objective, OpenSlot, PackEdition, PackFile, RecipeInfo, RecipePlace, Reply, ScorePlace,
+    ServerList, Shot, ShownBlock, SlotUse, SocketEnd, SocketEvent, SocketMessage, StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, Team,
+    TeamSide, TeleportCause, TextColour, WorldGround,
 };
 
 /// A plain yes or no works for damage too (`Outcome::Cancel.into()`).
@@ -79,6 +79,13 @@ impl From<Outcome> for DamageOutcome {
             Outcome::Allow => DamageOutcome::Allow,
             Outcome::Cancel => DamageOutcome::Cancel,
         }
+    }
+}
+
+/// `Ok` is an answer, `Err` a refusal.
+impl From<Result<String, String>> for Reply {
+    fn from(r: Result<String, String>) -> Reply {
+        r.map_or_else(Reply::Refuse, Reply::Answer)
     }
 }
 
@@ -97,12 +104,13 @@ pub mod prelude {
         Direction, Edition, Effect, Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormResponse, FormValue, GameMode, Hand,
         HttpRequest, HttpResponse, ItemMenu, ItemStack, LandAddition, Location, LoginOutcome, LootChange, LootPool, MapMarker, MenuClick, MobShape, ModelAxis,
         ModelPose, Outcome, Player, PlayerItems, PlayerTime, Plugin, PluginInfo, PluginStanding, PluginState, ProjectileHit, RayBlock, RayHit, RayStops,
-        RayTarget, ScreenCorner, ScreenPicture, ShieldSpec, SignOutcome, SocketEnd, SocketEvent, SocketMessage, SoundCategory, StructureBlock, StructureMotion,
-        Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, WebSocket, Workstation, WornLook,
+        RayTarget, ScreenCorner, ScreenPicture, ShieldSpec, ShownBlock, SignOutcome, SocketEnd, SocketEvent, SocketMessage, SoundCategory, StructureBlock,
+        StructureMotion, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, WebSocket, Workstation, WornLook,
     };
     pub use crate::{
         BlockClick, Click, DamageOutcome, DataHolder, FishOutcome, FishWaitOutcome, HeldPose, HeldSpec, ItemUse, MenuItem, MessagePart, NameTag, NewWorld,
-        Objective, PressedBy, ScorePlace, ServerList, Shot, StructureClick, StructureClicks, StructurePos, TagKind, Team, TeamSide, TeleportCause, TextColour,
+        Objective, PressedBy, Reply, ScorePlace, ServerList, Shot, StructureClick, StructureClicks, StructurePos, TagKind, Team, TeamSide, TeleportCause,
+        TextColour,
     };
     pub use crate::{block_property, db, http, permission, stash};
 }
@@ -241,6 +249,12 @@ pub trait Plugin: 'static {
     fn on_block_hit(&mut self, player: Player, pos: BlockPos, block: String, face: Direction) -> Outcome {
         Outcome::Unhandled
     }
+    /// A player clicked on a block that only they are shown ([`Player::show_block`]): to hit or
+    /// dig it (`attack`), or with the button that uses things. `block` is what they see there.
+    /// Nothing else comes of the click.
+    fn on_shown_block_click(&mut self, player: Player, pos: BlockPos, block: String, attack: bool) -> Outcome {
+        Outcome::Unhandled
+    }
     /// A player started or stopped sneaking.
     fn on_toggle_sneak(&mut self, player: Player, sneaking: bool) -> Outcome {
         Outcome::Unhandled
@@ -288,6 +302,12 @@ pub trait Plugin: 'static {
     fn on_teleport(&mut self, player: Player, to: Location, cause: TeleportCause) -> Outcome {
         Outcome::Unhandled
     }
+    /// A player swung their arm at nothing: no block, no entity and no moving structure was in
+    /// reach. `item` is what they hold. For wands and tools that work at a distance
+    /// ([`Player::looking_at`] finds what they look at).
+    fn on_swing(&mut self, player: Player, item: Option<ItemStack>) -> Outcome {
+        Outcome::Unhandled
+    }
     /// A player turned to another slot of their hotbar (0 to 8).
     fn on_hold_slot(&mut self, player: Player, slot: u32, was: u32) -> Outcome {
         Outcome::Unhandled
@@ -306,6 +326,12 @@ pub trait Plugin: 'static {
     }
     /// A player enchanted an item at an enchanting table for `levels` levels.
     fn on_enchant(&mut self, player: Player, item: ItemStack, levels: u32) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A machine made something: a furnace, a smoker, a blast furnace or a campfire cooked, a
+    /// brewing stand brewed, a crafter crafted. `used` is what it took for that, without the
+    /// fuel, and `made` what came of it.
+    fn on_make(&mut self, pos: BlockPos, block: String, used: Vec<ItemStack>, made: Vec<ItemStack>) -> Outcome {
         Outcome::Unhandled
     }
     /// A player bought something from a villager or a wandering trader.
@@ -479,6 +505,12 @@ pub trait Plugin: 'static {
     /// Another plugin published a message with [`server::publish`].
     fn on_message(&mut self, from: String, topic: String, payload: String) -> Outcome {
         Outcome::Unhandled
+    }
+    /// Another plugin asks this one something with [`server::ask`] and waits for the answer:
+    /// `Ok("25".into()).into()`, `Err("too poor".into()).into()`, or [`Reply::Pass`] when it is
+    /// not a question for this plugin.
+    fn on_ask(&mut self, from: String, question: String, details: String) -> Reply {
+        Reply::Unhandled
     }
     /// A player answered a form this plugin showed them: `form` is the number
     /// [`Player::show_form`] returned.
@@ -1087,6 +1119,21 @@ impl Player {
     pub fn can_see(&self, other: &Player) -> bool {
         server::can_see(self.id, other.id)
     }
+    /// Show them, and nobody else, another block than the one at `pos` (none: the real one
+    /// again). Nothing in the world changes. A click on it comes as
+    /// [`Plugin::on_shown_block_click`].
+    pub fn show_block(&self, pos: BlockPos, block: Option<&str>) -> Result<(), String> {
+        server::show_blocks(self.id, &[ShownBlock { pos, block: block.map(Into::into) }])
+    }
+    /// The same block at many places at once.
+    pub fn show_blocks(&self, places: impl IntoIterator<Item = BlockPos>, block: Option<&str>) -> Result<(), String> {
+        let list: Vec<ShownBlock> = places.into_iter().map(|pos| ShownBlock { pos, block: block.map(Into::into) }).collect();
+        server::show_blocks(self.id, &list)
+    }
+    /// They see every block as it is again.
+    pub fn show_real_blocks(&self) {
+        server::show_real_blocks(self.id)
+    }
     /// Milliseconds a message takes to them and back.
     pub fn ping(&self) -> Option<u32> {
         server::ping(self.id)
@@ -1228,6 +1275,16 @@ impl Entity {
     }
     pub fn teleport(&self, to: Location) {
         server::teleport(self.id, to)
+    }
+    /// Let only these players see it, by their UUIDs: for everybody else it is not on the
+    /// screen. Say so in the same call that spawns it and nobody else sees it at all.
+    pub fn show_only_to<S: ToString>(&self, uuids: &[S]) -> Result<(), String> {
+        let uuids: Vec<String> = uuids.iter().map(|u| u.to_string()).collect();
+        server::set_seen_by(self.id, Some(&uuids))
+    }
+    /// Everybody sees it.
+    pub fn show_to_all(&self) -> Result<(), String> {
+        server::set_seen_by(self.id, None)
     }
     /// Shoot or throw something from its eyes ([`Shot::new`]). Returns what flies, by its
     /// entity id: `server::set_data(DataHolder::Entity(id), ..)` marks it for
@@ -3703,6 +3760,9 @@ pub mod rt {
         fn on_block_hit(player: Player, pos: BlockPos, block: String, face: Direction) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_block_hit(player, pos, block, face))
         }
+        fn on_shown_block_click(player: Player, pos: BlockPos, block: String, attack: bool) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_shown_block_click(player, pos, block, attack))
+        }
         fn on_toggle_sneak(player: Player, sneaking: bool) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_toggle_sneak(player, sneaking))
         }
@@ -3796,6 +3856,9 @@ pub mod rt {
         fn on_teleport(player: Player, to: Location, cause: TeleportCause) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_teleport(player, to, cause))
         }
+        fn on_swing(player: Player, item: Option<ItemStack>) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_swing(player, item))
+        }
         fn on_hold_slot(player: Player, slot: u32, was: u32) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_hold_slot(player, slot, was))
         }
@@ -3810,6 +3873,9 @@ pub mod rt {
         }
         fn on_enchant(player: Player, item: ItemStack, levels: u32) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_enchant(player, item, levels))
+        }
+        fn on_make(pos: BlockPos, block: String, used: Vec<ItemStack>, made: Vec<ItemStack>) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_make(pos, block, used, made))
         }
         fn on_trade(player: Player, trader: Entity, item: ItemStack) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_trade(player, trader, item))
@@ -3846,6 +3912,9 @@ pub mod rt {
         }
         fn on_message(from: String, topic: String, payload: String) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_message(from, topic, payload))
+        }
+        fn on_ask(from: String, question: String, details: String) -> Reply {
+            with(Reply::Unhandled, |p| p.on_ask(from, question, details))
         }
         fn on_form_response(player: Player, form: u32, response: FormResponse) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_form_response(player, form, response))

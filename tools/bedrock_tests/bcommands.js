@@ -47,10 +47,24 @@ async function main() {
   const aliasEnum = tpCmd && tp.enums[tpCmd.alias]
   const aliases = aliasEnum ? aliasEnum.values.map(i => tp.enum_values[i]) : []
   check('aliases are listed (tp for teleport)', aliases.includes('tp'), short(aliases))
+  // What may follow a command: its parameters, and the names it takes.
+  const command = n => tp.command_data.find(d => d.name === n) || { overloads: [] }
+  const params = (n, i) => ((command(n).overloads[i] || {}).parameters || []).map(p => p.parameter_name)
+  check('/give takes whom, an item and a count, or any text', short(params('give', 0)) === '["targets","item","count"]' && short(params('give', 1)) === '["args"]', short(command('give').overloads))
+  const words = n => { const e = tp.enums.find(e => e.name === n); return e ? e.values.map(i => tp.enum_values[i]) : [] }
+  check('items, blocks, mobs, effects and sounds are listed', words('item_name').includes('diamond_sword') && words('block_name').includes('oak_stairs') && words('mob_name').includes('creeper') && words('mob_effect_name').includes('speed') && words('sound_name').includes('block.anvil.land'), ['item_name', 'block_name', 'mob_name', 'mob_effect_name', 'sound_name'].map(n => words(n).length).join(' '))
+  const live = n => (tp.dynamic_enums.find(e => e.name === n) || {}).values || []
+  check('names of this world are listed', live('time_name').includes('day') && live('operator_name').includes('BedOp') && live('function_name').length > 0, tp.dynamic_enums.map(e => e.name + ' ' + e.values.length).join(', '))
 
   r = await run('/gamemode creative')
   const gm = (c.got.set_player_game_type || []).slice(-1)[0]
   check('/gamemode creative switches the game mode', r.some(t => t.includes('Set own game mode to Creative Mode')) && gm, short(r) + ' ' + short(gm))
+
+  c.got.update_soft_enum = []
+  await run('/team add fresh', 2600)
+  const told = c.got.update_soft_enum
+  check('a new team is told to the client', told.length === 1 && told[0].enum_type === 'team_name' && told[0].options.includes('fresh') && told[0].action_type === 'update', short(told))
+  await run('/team remove fresh')
 
   // The keys held on foot, as a data pack's condition sees them.
   const press = (move, flags) => c.queue('player_auth_input', {

@@ -250,6 +250,9 @@ mod growth_tests;
 mod plugin_care;
 mod plugin_items;
 mod plugin_machines;
+mod plugin_mirages;
+#[cfg(test)]
+mod plugin_mirage_tests;
 mod plugin_names;
 mod plugin_news;
 mod plugin_perms;
@@ -1851,12 +1854,19 @@ impl Sim {
                     p.attack_ticker = 0;
                     p.melee.meter_armed = true;
                 }
+                if reset {
+                    self.plugin_swing(id);
+                }
             }
             ToGame::SwingFor { id, source } => self.broadcast(Event::SwingFor { id, source, own: false }),
             ToGame::Dig { id, action, x, y, z, face, seq } => {
-                self.dig_side(id, action, x, y, z, face);
+                self.plugin_struck(id);
+                if !self.mirage_dug(id, [x, y, z], action) {
+                    self.dig_side(id, action, x, y, z, face);
+                }
                 self.ack(id, seq);
             }
+            ToGame::UseItemOn { id, hand, x, y, z, face, seq, .. } if self.mirage_used(id, hand, [x, y, z], face) => self.ack(id, seq),
             ToGame::UseItemOn { id, hand, x, y, z, face, cursor, sneaking, seq } => {
                 // Vanilla `handleUseItemOn` resends the clicked block and the one beside it
                 // after every click in reach and in the build range, so a client that guessed
@@ -2134,9 +2144,12 @@ impl Sim {
             }
             ToGame::PickBlock { id, x, y, z, data } => self.pick_block(id, [x, y, z], data),
             ToGame::PickEntity { id, target, data } => self.pick_entity(id, target, data),
-            ToGame::Attack { id, target } if self.grip_clicked(id, target, 0, true) => {}
-            ToGame::Attack { id, target } if self.within_border(target) => self.attack(id, target),
-            ToGame::Attack { .. } => {}
+            ToGame::Attack { id, target } => {
+                self.plugin_struck(id);
+                if !self.grip_clicked(id, target, 0, true) && self.within_border(target) {
+                    self.attack(id, target);
+                }
+            }
             ToGame::InteractEntity { id, target, hand, at } => {
                 self.arm_click(id, hand);
                 if !self.grip_clicked(id, target, hand, false) && self.within_border(target) && self.plugin_interact_entity(id, target, hand) {
@@ -2343,7 +2356,9 @@ impl Sim {
             p.send(Event::YouDied { message: Arc::new(crate::text::Text::tr("death.attack.generic", vec![crate::text::Text::plain(name.to_string())])), at: p.spawn_info().death_place().unwrap_or_default() });
         }
         let level = self.cmd.admin.level(uuid, &name);
-        p.send(Event::Commands { level, tree: self.plugins.tree_for(uuid, level) });
+        if edition == Edition::Java {
+            p.send(Event::Commands { level, tree: self.plugins.tree_for(uuid, level), lists: None });
+        }
         if self.cmd.distances.is_some() {
             p.send(Event::Distances { view: self.s.view_distance, sim: self.s.simulation_distance });
         }
@@ -2383,6 +2398,9 @@ impl Sim {
             self.cmd.ips.insert(id, ip);
         }
         self.cmd.conns.insert(id, Default::default());
+        if edition == Edition::Bedrock {
+            self.send_commands(id);
+        }
         self.online.store(self.players.total(), Ordering::Relaxed);
         self.join_with_team(id);
         self.scoreboard_sync(id);
@@ -2875,6 +2893,9 @@ impl Sim {
                 self.broadcast_near(pos_f(pos), 64.0, Event::LevelEvent { x, y, z, java: 1035, bedrock: 0, data: 0 });
                 let pitch = fastrand::f32() * 0.1 + 0.9;
                 self.broadcast_near(pos_f(pos), 64.0, Event::Sound { java: "", bedrock: "potion.brewed", pos: pos_f(pos), volume: 1.0, pitch });
+            }
+            if let Some((used, made)) = out.made {
+                self.plugin_made(pos, || (used, made));
             }
             for d in out.drops {
                 // Vanilla `Containers.dropItemStack` at the block's corner.
@@ -4836,9 +4857,9 @@ impl Sim {
     /// at the end of the tick (`track_entities`).
     pub(super) fn show_entity(&mut self, id: i32) {
         let Some(e) = self.entities.get(&id) else { return };
-        let (tracking, pos, snap, gift) = (e.tracking(), e.pos, e.snapshot(id), e.is_gift());
+        let (tracking, pos, snap, gift, only) = (e.tracking(), e.pos, e.snapshot(id), e.is_gift(), e.seen_by().cloned());
         for w in self.watchers() {
-            if w.sees(tracking, pos) && !(gift && !w.java) && self.mobs.seen_entities.entry(w.id).or_default().insert(id) {
+            if w.sees(tracking, pos) && !(gift && !w.java) && only.as_deref().is_none_or(|by| by.contains(&w.uuid)) && self.mobs.seen_entities.entry(w.id).or_default().insert(id) {
                 if let Some(p) = self.players.get(&w.id) {
                     p.send(Event::EntitySpawned(snap.clone()));
                 }
@@ -4864,7 +4885,7 @@ impl Sim {
             seen.retain(|id| self.entities.contains_key(id));
             let (mut shown, mut hidden) = (Vec::new(), Vec::new());
             for (&id, e) in &self.entities {
-                let inside = w.sees(e.tracking(), e.pos) && (w.java || !e.is_gift());
+                let inside = w.sees(e.tracking(), e.pos) && (w.java || !e.is_gift()) && e.seen_by().is_none_or(|by| by.contains(&w.uuid));
                 if inside && seen.insert(id) {
                     shown.push(e.snapshot(id));
                 } else if !inside && seen.remove(&id) {

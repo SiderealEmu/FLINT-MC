@@ -51,7 +51,8 @@ impl Sim {
                 f.progress[i] += 1;
                 if f.progress[i] >= f.total[i] {
                     let item = std::mem::take(&mut c.items[i]);
-                    cooked.push(machine::campfire_recipe(&item).map_or(item, |(result, _)| result));
+                    let result = machine::campfire_recipe(&item).map_or_else(|| item.clone(), |(result, _)| result);
+                    cooked.push((item, result));
                 }
             } else if f.progress[i] > 0 {
                 changed = true;
@@ -63,7 +64,8 @@ impl Sim {
         }
         if !cooked.is_empty() {
             c.version = c.version.wrapping_add(1);
-            for item in cooked {
+            for (raw, item) in cooked {
+                self.plugin_made(pos, || (vec![raw], vec![item.clone()]));
                 self.drop_at([x as f64, y as f64, z as f64], item);
                 self.game_event_at(GameEvent::BlockChange, pos, GameCtx::block(state));
             }

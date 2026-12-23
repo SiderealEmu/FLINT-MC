@@ -532,6 +532,18 @@ is done. If something has, the mob has its turn as ever.
 - In tests every thought that is taken is also had again in the mob's turn and compared, and a
   world with 24 kinds of mobs has to come out the same with one thread and with many.
 
+**Looking for spawn places and for blocks that tick** (src/game/sim/mobs/spawner.rs, plants.rs).
+Around 30 players who are apart that is a search in 10,000 chunks a tick, and nearly every one
+of them finds nothing. From 1,024 chunks on all cores search first, reading only. Then the
+chunks where one of them found something have their turn in the same order as ever.
+
+- A chunk's dice are its own: for spawning they are made of the tick's, the chunk and the kind of
+  mob (`Rng::of`), for random ticks each chunk's draws begin at a number of its own. So a chunk
+  that finds nothing can be left out, and nobody after it throws anything else.
+- A chunk that was changed since the search (a plant grew over its border) is searched again in
+  its turn.
+- In tests every chunk that was left out is searched again, and must find nothing.
+
 **What clients are told of mobs** (`track_mobs`) is worked out on every core too, and the picture
 of all entities is kept from one tick to the next.
 
@@ -544,6 +556,10 @@ Measured with `python3 tools/bench_mobs.py`, one player, four virtual cores, mil
 | 1,500 animals of ten kinds | 6.5 | 5.8 | 5.4 |
 | 1,000 zombies | 5.5 | 4.6 | 3.4 |
 
+With 30 players spread over natural land and 4,000 natural mobs (hard, at night) a tick took 81 to
+98 ms before the searches were shared and 55 to 65 ms after, both on four cores that also had to
+serve the players.
+
 What holds it back now is the ordered part, about 1 microsecond a mob on one thread, and the
 copying. Taking over many thoughts at once, where nobody in between needs a turn of its own, is
 the next step there.
@@ -555,7 +571,7 @@ Each stage ships on its own, keeps the one-core result, and is checked by the te
 | Stage | What | Risk |
 |---|---|---|
 | 0. Determinism | Keyed random streams, fixed orders everywhere, buffered output joined in order, the state hash, tests 1 and 2 as CI | Low: mechanical |
-| 1. Think in parallel | Mob thinking (**built**), what clients are told of mobs (**built**), who sees which mob, spawning proposals, encoding on all cores | Low: no shared writes |
+| 1. Think in parallel | Mob thinking, what clients are told of mobs, spawning, which blocks have a random tick (all **built**); who sees which mob, encoding on all cores | Low: no shared writes |
 | 2. Light pass and levels | Deferred parallel light; the three levels tick side by side when nothing travels | Medium |
 | 3. Ledger and tickets | Wrappers, guard, undo record; scheduler for block entities and random ticks, then scheduled ticks and block events with circuits | High: the core of the work |
 | 4. Apply and input | Entity actions and player packets through the scheduler | Medium |

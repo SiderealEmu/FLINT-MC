@@ -105,6 +105,17 @@ impl Rng {
     pub fn seeded(seed: u64) -> Rng {
         Rng(fastrand::Rng::with_seed(seed))
     }
+    /// Dice of one's own for a thing at a place, made of a tick's: whoever throws them, and
+    /// when, they fall the same.
+    pub fn of(dice: u64, key: [i32; 3]) -> Rng {
+        Rng::seeded(key.iter().fold(dice, |h, &k| {
+            // (The end of SplitMix64: every bit of what goes in changes half of what comes out.)
+            let h = (h ^ k as u32 as u64).wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let h = (h ^ h >> 30).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            let h = (h ^ h >> 27).wrapping_mul(0x94D0_49BB_1331_11EB);
+            h ^ h >> 31
+        }))
+    }
     /// 0..n (n > 0; 0 for n <= 0).
     #[inline]
     pub fn int(&mut self, n: i32) -> i32 {
@@ -1399,6 +1410,8 @@ pub struct Mob {
     /// Why it was in the world at first, for one that was saved or changed worlds since
     /// (see `first_reason`).
     pub came_as: Option<SpawnReason>,
+    /// The only players who are shown it, if a plugin said so.
+    pub seen_by: Option<std::sync::Arc<[uuid::Uuid]>>,
 
     // ----- AgeableMob / Animal / TamableAnimal -----
     /// Negative while a baby (vanilla `age`).
@@ -1453,7 +1466,7 @@ crate::clone_fields!(Mob {
     frozen_ticks, age, no_action_time, attrs, effects, effects_dirty, equipment, drop_chances, equipment_dirty, gear_version, swing_time, persistent,
     death_loot, no_ai, left_handed, can_pick_up_loot, silent, no_gravity, glowing, invulnerable, custom_name, custom_data, tags, team, target,
     unfit_target, home, leash, leash_spin, passengers, controller, vehicle, controlled_by_mob, steer, boarding_cooldown, portal, controlled, jockey,
-    using, stabbed, in_boat, dry_below, ambient_sound_time, xp_reward, spawn_reason, came_as, baby_age, forced_age, forced_age_timer, age_lock_timer, in_love,
+    using, stabbed, in_boat, dry_below, ambient_sound_time, xp_reward, spawn_reason, came_as, seen_by, baby_age, forced_age, forced_age_timer, age_lock_timer, in_love,
     love_cause, owner, vibration, stuck_things, sitting, anger_end, angry_at, data, tracker, viewers, removed, fresh, ai, kind, raider, b,
 });
 
@@ -1717,6 +1730,7 @@ impl Mob {
             xp_reward: if t.is_a(base::MONSTER) { 5 } else { 0 },
             spawn_reason: reason,
             came_as: None,
+            seen_by: None,
             baby_age: 0,
             forced_age: 0,
             forced_age_timer: 0,

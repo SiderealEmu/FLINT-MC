@@ -1678,6 +1678,44 @@ mod tests {
         assert_eq!(r.biomes[r.biome("plains").unwrap() as usize].1, 1);
     }
 
+    /// The companion mod's look lets the bright parts of a lit block shine
+    /// (companion/.../flint_look/block.properties, kinds 3 and 4). It has to know every block
+    /// that gives light, and none that is dark, so a new Minecraft's lamps are not forgotten.
+    #[test]
+    fn the_companion_look_knows_the_blocks_that_give_light() {
+        // Light without a flame or a lamp to show for it: their picture stays as it is, only
+        // what is around them is lit.
+        const NO_LAMP: &[&str] = &[
+            "amethyst_cluster", "large_amethyst_bud", "medium_amethyst_bud", "small_amethyst_bud", "ice_crystal", // stones that shine as gems do
+            "brown_mushroom", "firefly_bush", "brewing_stand", "enchanting_table", "ender_chest", "dragon_egg", "end_portal_frame", // too faint
+            "redstone_ore", "deepslate_redstone_ore", "sculk_catalyst", "sculk_sensor", "calibrated_sculk_sensor", // pale stone and bone would shine, not the ore
+            "nether_portal", "end_portal", "end_gateway", "light", // not drawn as blocks are
+        ];
+        let r = registry();
+        let list = include_str!("../../companion/src/main/resources/flint_look/block.properties");
+        let mut shines = std::collections::HashSet::new();
+        for line in list.lines() {
+            let Some((kind, names)) = line.strip_prefix("block.").and_then(|l| l.split_once('=')) else { continue };
+            for name in names.split(' ') {
+                let mut parts = name.split(':');
+                let block = r.block(parts.next().unwrap()).unwrap_or_else(|| panic!("no block {name}"));
+                let props: Vec<(&str, &str)> = parts.map(|p| p.split_once('=').unwrap()).collect();
+                let states: Vec<u16> = (block.base..block.base + block.state_count()).filter(|&s| props.iter().all(|(k, v)| r.prop(s, k) == Some(v))).collect();
+                assert!(!states.is_empty(), "no state is {name}");
+                if matches!(kind, "10003" | "10004") {
+                    // (Glow lichen on no side at all is dark, and not there to be seen.)
+                    assert!(block.name == "glow_lichen" || states.iter().all(|&s| r.info(s).emission > 0), "{name} shines but gives no light");
+                    shines.extend(states);
+                }
+            }
+        }
+        for s in (0..r.vanilla_states as u16).filter(|&s| r.info(s).emission > 0 && !shines.contains(&s)) {
+            let name = r.block_of(s).name;
+            let faint = NO_LAMP.contains(&name) || name.ends_with("candle_cake") || (name == "vault" && r.prop(s, "vault_state") == Some("inactive"));
+            assert!(faint, "{name} {:?} gives light {} but does not shine in the look", r.props(s).collect::<Vec<_>>(), r.info(s).emission);
+        }
+    }
+
     /// A block with a property of its own has a state for each value in each way it can be
     /// turned: here four ways, dark or lit.
     #[test]
