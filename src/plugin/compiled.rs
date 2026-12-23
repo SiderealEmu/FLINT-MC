@@ -98,7 +98,7 @@ pub fn component(engine: &Engine, file: &Path, folder: &Path) -> Result<Componen
         Carried::AsItIs => wasm,
         Carried::From(_, wrapped) => wrapped,
     };
-    let code = engine.precompile_component(&wasm).map_err(|e| format!("not a WebAssembly component: {e}"))?;
+    let code = compile(engine, &wasm).map_err(|e| format!("not a WebAssembly component: {e}"))?;
     drop(wasm);
     match keep(&plugin, &from, &code, folder) {
         // From its file from now on: that takes less memory than the code just made.
@@ -111,6 +111,16 @@ pub fn component(engine: &Engine, file: &Path, folder: &Path) -> Result<Componen
     }
     // SAFETY: wasmtime has just made these bytes itself.
     unsafe { Component::deserialize(engine, &code) }.map_err(|e| format!("cannot be made ready: {e}"))
+}
+
+/// Turns WebAssembly into code for this machine, on all cores: with Python inside it takes one of
+/// them 15 seconds. The threads are for this alone, so the memory they worked in goes when they do.
+fn compile(engine: &Engine, wasm: &[u8]) -> wasmtime::Result<Vec<u8>> {
+    let threads = rayon::ThreadPoolBuilder::new().thread_name(|_| "flint-plugin-code".into()).start_handler(|_| super::jobs::step_back());
+    match threads.build() {
+        Ok(threads) => threads.install(|| engine.precompile_component(wasm)),
+        Err(_) => engine.precompile_component(wasm),
+    }
 }
 
 /// The code in a kept file, if the file holds what its name says.

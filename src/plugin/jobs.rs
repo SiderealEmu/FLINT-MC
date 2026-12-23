@@ -254,7 +254,7 @@ impl Pool {
 }
 
 /// The game goes first: a job gets what it leaves of the processor.
-fn step_back() {
+pub(super) fn step_back() {
     #[cfg(target_os = "linux")]
     // SAFETY: for the calling thread alone (0), which Linux gives a priority of its own.
     unsafe {
