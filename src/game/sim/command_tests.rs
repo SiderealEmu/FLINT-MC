@@ -212,4 +212,15 @@ fn a_new_mob_swings_once_it_is_seen() {
         }
     }
     assert_eq!(seen, ["shown", "swings"]);
+
+#[test]
+fn the_source_itself_has_to_be_in_the_box() {
+    let mut s = sim("command-source-box");
+    cmd(&mut s, "forceload add 0 0");
+    cmd(&mut s, "summon pig 2.5 -60 2.5 {NoAI:1b,Tags:[\"a\"]}");
+    cmd(&mut s, "summon item 2.5 -60 2.5 {Item:{id:\"stone\"},Tags:[\"a\"]}");
+    for (only, both) in [("x=2,y=-60,z=2,dx=0,dy=0,dz=0", 2), ("x=2,y=-59.5,z=2,dx=0,dy=0,dz=0", 1), ("x=2,y=-300,z=2,dx=0", 0), ("x=6,dx=5,dy=300", 0)] {
+        let said = cmd(&mut s, &format!("execute as @e[tag=a] at @s if entity @s[{only}]"));
+        assert_eq!(said.matches("Test passed").count(), both, "{only}: {said}");
+    }
 }

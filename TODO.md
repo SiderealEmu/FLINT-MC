@@ -654,8 +654,10 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Moving structures one can stand on, ride and bump into: lifts, ships, trains (API 0.55).
   Tried in the official Java game; on Bedrock with scripted clients only.
 - [ ] Formulas (Molang) in such mobs' animations, and what they hold and wear
-- [ ] Mobs that find their way on moving structures, and arrows that hit them
-- [ ] Plugin entities that hoppers can feed
+- [x] Shots hit solid moving structures, and arrows stick in them and go along; hoppers, droppers and
+  crafters fill and empty the chests on a structure that lets them (API 0.84; tried with scripted
+  clients only)
+- [ ] Mobs that find their way on moving structures
 - [x] What lies flat, of a plugin's own: rugs and other sheets, pressure plates and rails that work as
   vanilla's do, on both editions, and an event for whoever steps on a pressure plate (API 0.57; Java
   has room for 76 looks of them). Tested with scripted clients, on Java in the official game too.

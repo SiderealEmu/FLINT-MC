@@ -44,6 +44,20 @@ pub(super) struct BlockHit {
     pub inside: bool,
     /// Not a block, but the end of the world (`BlockHitResult.isWorldBorderHit`).
     pub border: bool,
+    /// Not a block of the world, but one of a moving structure (`block` is the place behind
+    /// the face that was met).
+    pub aboard: Option<Aboard>,
+}
+
+/// The block of a moving structure a shot meets.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Aboard {
+    pub structure: i32,
+    /// Its place in the structure, and the side of it as it was before any turn.
+    pub at: [i32; 3],
+    pub face: u8,
+    /// How far the shot came in this tick.
+    pub far: f64,
 }
 
 /// A player's riptide spin attack (`LivingEntity.autoSpinAttackTicks`, `autoSpinAttackDmg`,
@@ -221,7 +235,7 @@ pub(super) fn clip_flight(world: &World, who: &Who, from: [f64; 3], to: [f64; 3]
 }
 
 /// A projectile, as blocks see it: powder snow stops one that has fallen for a while.
-fn shot_who(m: &Mob) -> Who<'static> {
+pub(super) fn shot_who(m: &Mob) -> Who<'static> {
     Who { fallen: m.fall_distance, ..Who::thing(m.pos[1]) }
 }
 
@@ -229,7 +243,7 @@ fn or_border(world: &World, from: [f64; 3], to: [f64; 3], hit: Option<BlockHit>)
     let to = hit.map_or(to, |h| h.pos);
     let Some(pos) = world.border().stops(from, to) else { return hit };
     let face = facing_back([from[0] - to[0], from[1] - to[1], from[2] - to[2]]);
-    Some(BlockHit { pos, block: pos.map(|v| v.floor() as i32), face, inside: false, border: true })
+    Some(BlockHit { pos, block: pos.map(|v| v.floor() as i32), face, inside: false, border: true, aboard: None })
 }
 
 /// `AbstractArrow.shouldFall`: the block it was in is gone.
@@ -241,6 +255,7 @@ fn arrow_should_fall(world: &World, m: &Mob) -> bool {
 /// `AbstractArrow.startFalling`.
 fn arrow_falls(m: &mut Mob) {
     pj::set_in_ground(m, false);
+    pj::proj_mut(m).unwrap().stuck = None;
     let (a, b, c) = (m.rng.float() * 0.2, m.rng.float() * 0.2, m.rng.float() * 0.2);
     m.vel = [m.vel[0] * a as f64, m.vel[1] * b as f64, m.vel[2] * c as f64];
     pj::proj_mut(m).unwrap().life = 0;
@@ -249,7 +264,7 @@ fn arrow_falls(m: &mut Mob) {
 /// `AbstractArrow.move`: a stuck arrow that something else has moved falls unless there is a
 /// block around it. (Nothing for all others.)
 pub(super) fn arrow_moved(world: &World, m: &mut Mob) {
-    if pj::proj(m).is_some_and(|p| p.in_ground) && arrow_should_fall(world, m) {
+    if pj::proj(m).is_some_and(|p| p.in_ground && p.stuck.is_none()) && arrow_should_fall(world, m) {
         arrow_falls(m);
     }
 }
@@ -275,7 +290,7 @@ pub(super) fn clip_blocks_for(world: &World, who: &Who, from: [f64; 3], to: [f64
         let tp = [from[0] + diff[0] * 0.001, from[1] + diff[1] * 0.001, from[2] + diff[2] * 0.001];
         let inside = boxes.iter().any(|b| (0..3).all(|a| tp[a] - o[a] >= b[a] as f64 && tp[a] - o[a] < b[a + 3] as f64));
         if inside {
-            return Some(BlockHit { pos: tp, block: p, face: facing_back(diff), inside: true, border: false });
+            return Some(BlockHit { pos: tp, block: p, face: facing_back(diff), inside: true, border: false, aboard: None });
         }
         let mut best: Option<(f64, u8)> = None;
         for b in boxes {
@@ -287,7 +302,7 @@ pub(super) fn clip_blocks_for(world: &World, who: &Who, from: [f64; 3], to: [f64
                 }
             }
         }
-        best.map(|(t, f)| BlockHit { pos: [from[0] + diff[0] * t, from[1] + diff[1] * t, from[2] + diff[2] * t], block: p, face: f, inside: false, border: false })
+        best.map(|(t, f)| BlockHit { pos: [from[0] + diff[0] * t, from[1] + diff[1] * t, from[2] + diff[2] * t], block: p, face: f, inside: false, border: false, aboard: None })
     };
     let lerp = |t: f64, a: f64, b: f64| a + t * (b - a);
     let (tx, ty_, tz) = (lerp(-1.0e-7, to[0], from[0]), lerp(-1.0e-7, to[1], from[1]), lerp(-1.0e-7, to[2], from[2]));
@@ -714,8 +729,8 @@ impl Sim {
     fn can_hit(&self, m: &Mob, owner: Option<Owner>, t: &Target) -> bool {
         let p = pj::proj(m).unwrap();
         if let Some(o) = owner {
-            // (Nor what its owner rides, or who rides along.)
-            if !p.left_owner && (o.id == t.id || self.root_vehicle(o.id) == self.root_vehicle(t.id)) {
+            // (Nor what its owner rides, or who rides along, or the dragon's own body.)
+            if !p.left_owner && (o.id == t.id || self.root_vehicle(self.whole(o.id)) == self.root_vehicle(self.whole(t.id))) {
                 return false;
             }
             // `Player.canHarmPlayer`: teammates without friendly fire are safe.
@@ -744,7 +759,7 @@ impl Sim {
     fn hit_on_move_vector(&self, m: &Mob, owner: Option<Owner>) -> Option<Hit> {
         let from = m.pos;
         let mut to = add(from, m.vel);
-        let mut hit = clip_flight(&self.world, &shot_who(m), from, to).map(Hit::Block);
+        let mut hit = self.clip_way(m, from, to).map(Hit::Block);
         if let Some(h) = hit {
             to = h.pos();
         }
@@ -914,8 +929,16 @@ impl Sim {
         }
         let in_ground = pj::proj(m).unwrap().in_ground;
         if in_ground && physics {
-            let last = pj::proj(m).unwrap().last_state;
-            if last != Some(state) && arrow_should_fall(&self.world, m) {
+            let p = pj::proj(m).unwrap();
+            let loose = match &p.stuck {
+                Some(on) => !self.holds_shot(on),
+                None => p.last_state != Some(state),
+            };
+            if loose {
+                // (Of a structure that is gone the blocks may stand in the world now.)
+                pj::proj_mut(m).unwrap().stuck = None;
+            }
+            if loose && arrow_should_fall(&self.world, m) && !self.stick_again(m) {
                 arrow_falls(m);
             } else {
                 // `tickDespawn` (a returning trident someone may pick up never despawns).
@@ -951,7 +974,7 @@ impl Sim {
         self.check_left_owner(m, owner);
         if physics {
             let to = add(origin, movement);
-            let block = clip_flight(&self.world, &shot_who(m), origin, to);
+            let block = self.clip_way(m, origin, to);
             self.step_move_and_hit(m, owner, block, to);
         } else {
             m.pos = add(origin, movement);
@@ -1030,6 +1053,17 @@ impl Sim {
     /// `Projectile.hitTargetOrDeflectSelf`: hit, unless it is air. Returns whether the
     /// projectile was deflected.
     fn hit_target_or_deflect(&mut self, m: &mut Mob, owner: Option<Owner>, hit: Hit) -> bool {
+        if let Hit::Block(BlockHit { aboard: Some(on), .. }) = hit {
+            // A block of a moving structure does nothing by itself; plugins say what comes of it.
+            if let Some(state) = self.structure_stops(m, owner.map(|o| o.id), &on, hit.pos()) {
+                if pj::class(m.ty) == Some(Class::Arrow) {
+                    pj::proj_mut(m).unwrap().last_state = Some(state);
+                }
+                self.projectile_on_hit(m, owner, hit);
+                self.game_event_from(GameEvent::ProjectileLand, hit.pos(), m, Some(state));
+            }
+            return false;
+        }
         if let Hit::Block(b) = hit {
             let state = self.world.get_block(b.block[0], b.block[1], b.block[2]);
             if b.border && matches!(pj::class(m.ty), Some(Class::Arrow | Class::Bobber)) {
@@ -1608,7 +1642,7 @@ impl Sim {
     }
 
     /// `AbstractArrow.onHitBlock`: stick in, back off a hair, and go quiet.
-    fn arrow_hit_block(&mut self, m: &mut Mob, _b: BlockHit) {
+    fn arrow_hit_block(&mut self, m: &mut Mob, b: BlockHit) {
         let v = m.vel;
         m.pos =
             [m.pos[0] - sign(v[0]) as f64 * 0.05_f32 as f64, m.pos[1] - sign(v[1]) as f64 * 0.05_f32 as f64, m.pos[2] - sign(v[2]) as f64 * 0.05_f32 as f64];
@@ -1624,6 +1658,9 @@ impl Sim {
         p.sound = "entity.arrow.hit";
         p.pierced = None;
         p.pierced_killed = None;
+        if let Some(on) = b.aboard {
+            self.stick_to(m, &on);
+        }
     }
 
     // ---------- what projectiles do to blocks ----------
@@ -1841,7 +1878,7 @@ impl Sim {
         // `ProjectileUtil.getHitResultOnMoveVector`.
         let from = m.pos;
         let mut to = add(from, m.vel);
-        let mut hit = clip_flight(&self.world, &shot_who(m), from, to).map(Hit::Block);
+        let mut hit = self.clip_way(m, from, to).map(Hit::Block);
         if let Some(h) = hit {
             to = h.pos();
         }
@@ -1910,7 +1947,7 @@ impl Sim {
         }
         let from = m.pos;
         let mut to = add(from, m.vel);
-        let mut hit = clip_flight(&self.world, &shot_who(m), from, to).map(Hit::Block);
+        let mut hit = self.clip_way(m, from, to).map(Hit::Block);
         if let Some(h) = hit {
             to = h.pos();
         }
@@ -2003,7 +2040,8 @@ impl Sim {
                 }
             }
             Hit::Block(b) => {
-                if owner.is_some_and(|o| !o.player) && !self.rules.bool("mob_griefing") {
+                // (No fire beside a moving structure: it would hang in the air.)
+                if b.aboard.is_some() || owner.is_some_and(|o| !o.player) && !self.rules.bool("mob_griefing") {
                     return;
                 }
                 let (dx, dy, dz) = crate::game::place::DIRS[b.face as usize];

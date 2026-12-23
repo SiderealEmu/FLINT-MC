@@ -585,6 +585,7 @@ fn restitute(m: &mut Mob, cx: &mut Cx, effect_state: u16, xc: bool, zc: bool, mv
             let p = pos_below(m, cx.view);
             cx.sound("block.shelf_mushroom.bounce", "", [p[0] as f64 + 0.5, p[1] as f64 + 0.5, p[2] as f64 + 0.5], 1.0, 1.0);
         }
+        cx.push(super::Action::GameEvent { event: GameEvent::Bounce, pos: m.pos, by: Some(m.id), state: None });
         m.mark_moved();
     }
     m.vel = after;

@@ -75,6 +75,7 @@ impl Sim {
                 self.take_along(id, was, now);
             }
         }
+        self.carry_shots();
         self.trail_structures();
     }
 

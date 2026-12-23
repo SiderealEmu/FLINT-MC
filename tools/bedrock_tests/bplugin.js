@@ -3545,6 +3545,37 @@ async function votes(c, run) {
   await run('/clear')
 }
 
+// Freight wagons (API 0.84): an arrow in a moving structure goes along, and players see both go.
+async function wagon(c, run) {
+  const [X, Y, Z] = [340, -60, 340]
+  const is = async test => (await run('/execute ' + test, 250)).some(t => t.includes('Test passed'))
+  await run('/gamemode creative'); await run(`/tp BedPlug ${X + 0.5} ${Y} ${Z + 0.5} -90 0`, 1500)
+  await run(`/fill ${X - 4} ${Y} ${Z - 8} ${X + 20} ${Y + 6} ${Z + 8} air`)
+  await run(`/setblock ${X + 3} ${Y + 1} ${Z} hopper[facing=down]{Items:[{Slot:0b,id:"minecraft:apple",count:3}]}`)
+  c.got.add_entity = []; c.got.move_entity = []; c.got.move_entity_delta = []; c.got.text = []
+  await run('/wagon 8', 2500)
+  const blocks = (c.got.add_entity || []).filter(p => p.entity_type === 'minecraft:falling_block').map(p => String(p.runtime_id))
+  check('a Bedrock player gets a wagon, and a hopper loads it', blocks.length >= 9 && await is(`unless items block ${X + 3} ${Y + 1} ${Z} container.* *`), short([blocks.length, (c.got.text || []).map(t => t.message)]))
+  // (It leaves five seconds after it came. The arrow comes from the side, below its target.)
+  await run(`/summon arrow ${X + 4.5} ${Y + 0.5} ${Z + 5} {Motion:[0.0,0.0,-2.5],NoGravity:1b,pickup:1b}`, 600)
+  const arrow = (c.got.add_entity || []).find(p => p.entity_type === 'minecraft:arrow')
+  const id = arrow && String(arrow.runtime_id)
+  const near = async x => is(`if entity @e[type=arrow,x=${x},y=${Y + 0.5},z=${Z + 2.05},distance=..0.1]`)
+  const before = await near(X + 4.5)
+  await sleep(4500)
+  const after = await near(X + 12.5)
+  const last = (c.got.move_entity || []).filter(p => String(p.runtime_entity_id) === id).pop()
+  const way = (c.got.move_entity_delta || []).filter(p => String(p.runtime_entity_id) === id).pop()
+  const at = last ? last.position : way
+  check('an arrow sticks in it and goes along', before && after, short([before, after]))
+  check('and a Bedrock player sees it there', at && Math.abs(at.x - (X + 12.5)) < 0.1 && Math.abs(at.z - (Z + 2.05)) < 0.1, short([id, last, way]))
+  await run(`/tp BedPlug ${X + 12.5} ${Y + 1} ${Z + 0.5} -90 0`, 400)
+  const gone = await run('/wagon gone', 500)
+  check('and /wagon gone takes it away', gone.some(t => t.includes('It is gone')), short(gone))
+  await run('/kill @e[type=arrow]'); await run('/kill @e[type=item]'); await run('/clear')
+  await run(`/fill ${X - 4} ${Y} ${Z - 8} ${X + 20} ${Y + 6} ${Z + 8} air`); await run('/tp BedPlug 0 -60 0', 800)
+}
+
 // Many blocks changed at once (API 0.82), with the small world editor.
 async function mason(c, run, rid) {
   const [X, Y, Z] = [300, -60, 300], here = { x: X + 1.5, y: Y + 1.62, z: Z - 1.5 }
@@ -3776,6 +3807,7 @@ async function main() {
   if (has('realms')) await realms(c, run)
   if (has('mason')) await mason(c, run, BigInt(start.runtime_entity_id))
   if (has('votes')) await votes(c, run)
+  if (has('wagon')) await wagon(c, run)
   if (has('bakery')) await care(c, run, cmds)
 
   report()
