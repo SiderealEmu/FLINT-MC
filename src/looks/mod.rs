@@ -20,7 +20,8 @@ use crate::plugin::content::{BedrockPack, JavaPack};
 use std::collections::HashSet;
 use std::io::Write;
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::sync::{LazyLock, OnceLock};
+use tokio::sync::watch;
 use uuid::Uuid;
 
 /// Whose look everyone gets.
@@ -45,16 +46,37 @@ static JAVA: OnceLock<JavaPack> = OnceLock::new();
 /// The look of this server, and whose numbers its weapons go by.
 static STYLE: OnceLock<(Style, Flavor)> = OnceLock::new();
 
-/// Puts the packs this server needs together. Blocks: the first time it reads a few pictures
-/// from the network.
-pub fn prepare(cfg: &Config) {
+/// Whether the packs are put together, or will not be (`settled`).
+static SETTLED: LazyLock<watch::Sender<bool>> = LazyLock::new(|| watch::Sender::new(true));
+
+/// Puts the packs this server needs together: at once, or `aside` on a thread of its own
+/// (players wait for it in `settled`). The first time it reads a few pictures from the
+/// network.
+pub fn prepare(cfg: &Config, aside: bool) {
     let Ok((Some(style), _)) = cfg.looks.read(&cfg.combat) else { return };
     let _ = STYLE.set((style, cfg.combat.rules().map_or(Flavor::Java, |r| r.damage)));
-    match style {
-        Style::Java if cfg.bedrock.enabled => prepare_bedrock(),
-        Style::Java => {}
-        Style::Bedrock => prepare_java(),
+    let build = match style {
+        Style::Java if cfg.bedrock.enabled => prepare_bedrock,
+        Style::Java => return,
+        Style::Bedrock => prepare_java,
+    };
+    if !aside {
+        return build();
     }
+    SETTLED.send_replace(false);
+    std::thread::Builder::new()
+        .name("looks".into())
+        .spawn(move || {
+            build();
+            SETTLED.send_replace(true);
+        })
+        .expect("a thread for the looks");
+}
+
+/// Waits until it is known which packs there are. Every player who logs in comes by here
+/// before anything asks for a pack.
+pub async fn settled() {
+    let _ = SETTLED.subscribe().wait_for(|done| *done).await;
 }
 
 /// Whether this server gives everyone that edition's look.

@@ -7,7 +7,7 @@ use crate::command::args::stored_path;
 use crate::command::reader::Reader;
 use crate::game::loot::{self, ExploreMap};
 use crate::game::mob::from_item;
-use crate::game::predicate::{self, Target, json_tag};
+use crate::game::predicate::{Cond, FloatP, IntP, Target};
 use crate::nbt::{Compound, Tag};
 use serde_json::Value;
 use std::cell::RefCell;
@@ -25,16 +25,16 @@ impl LootWorld<'_> {
 }
 
 impl loot::World for LootWorld<'_> {
-    fn holds(&self, condition: &Value) -> bool {
-        predicate::condition(&json_tag(condition)).is_ok_and(|c| self.sim.borrow().test_cond(&c, &self.at, 0))
+    fn holds(&self, condition: &Cond) -> bool {
+        self.sim.borrow().test_cond(condition, &self.at, 0)
     }
 
-    fn int(&self, provider: &Value) -> i32 {
-        predicate::int_provider(&json_tag(provider)).map_or(0, |p| self.sim.borrow().get_int(&p, &self.at, 0))
+    fn int(&self, provider: &IntP) -> i32 {
+        self.sim.borrow().get_int(provider, &self.at, 0)
     }
 
-    fn float(&self, provider: &Value) -> f32 {
-        predicate::float_provider(&json_tag(provider)).map_or(0.0, |p| self.sim.borrow().get_float(&p, &self.at, 0))
+    fn float(&self, provider: &FloatP) -> f32 {
+        self.sim.borrow().get_float(provider, &self.at, 0)
     }
 
     fn attackers_level(&self, enchantment: &str) -> i32 {
@@ -167,7 +167,7 @@ impl Sim {
     /// are written.
     pub(in crate::game::sim) fn entity_components(&self, id: i32) -> Vec<(&'static str, Tag)> {
         let Some(saved) = self.ent_nbt(id) else { return Vec::new() };
-        let mut all = from_item::components(self.mob(id).map(|m| m.ty), &saved);
+        let mut all = from_item::components(self.mobs.list.get(&id).map(|m| m.ty), &saved);
         for (name, v) in &mut all {
             if let Some(as_written) = crate::game::component_format::component(name, v).val {
                 *v = as_written;
@@ -185,12 +185,12 @@ fn alone(ctx: &loot::Ctx) -> LootCtx {
 }
 
 /// A number provider worked out where there is no world to ask.
-pub(in crate::game) fn loot_float(provider: &Value, ctx: &loot::Ctx) -> f32 {
-    predicate::float_provider(&json_tag(provider)).map_or(0.0, |p| get_float(None, &p, &alone(ctx), 0))
+pub(in crate::game) fn loot_float(provider: &FloatP, ctx: &loot::Ctx) -> f32 {
+    get_float(None, provider, &alone(ctx), 0)
 }
 
-pub(in crate::game) fn loot_int(provider: &Value, ctx: &loot::Ctx) -> i32 {
-    predicate::int_provider(&json_tag(provider)).map_or(0, |p| get_int(None, &p, &alone(ctx), 0))
+pub(in crate::game) fn loot_int(provider: &IntP, ctx: &loot::Ctx) -> i32 {
+    get_int(None, provider, &alone(ctx), 0)
 }
 
 /// `CopyCustomDataFunction`: parts of some data put into the data of an item. None if nothing of

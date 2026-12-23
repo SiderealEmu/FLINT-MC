@@ -199,22 +199,35 @@ pub fn inflate(zlib: bool, input: &[u8], out: &mut Vec<u8>, max: usize) -> bool 
 
 /// A payload compressed once and shared, ready to be spliced behind a small header.
 pub struct SplicedTail {
-    /// Raw deflate blocks of the tail, sync-flushed (byte aligned, *not* final), so
-    /// several spliced pieces can be chained in one stream before [`FINAL_BLOCK`].
+    /// Raw deflate blocks of the tail. From [`SplicedTail::new`] they are sync-flushed (byte
+    /// aligned, *not* final), so several spliced pieces can be chained in one stream before
+    /// [`FINAL_BLOCK`]; from [`SplicedTail::last`] they end the stream.
     pub deflated: Vec<u8>,
     pub adler: u32,
     pub len: usize,
 }
 
-/// An empty, final stored block: terminates a spliced deflate stream.
-pub const FINAL_BLOCK: [u8; 5] = [0x01, 0x00, 0x00, 0xff, 0xff];
+/// An empty, final block (of the fixed code, the shortest there is): terminates a spliced
+/// deflate stream.
+pub const FINAL_BLOCK: [u8; 2] = [0x03, 0x00];
 
 impl SplicedTail {
+    /// A tail that more can follow.
     pub fn new(tail: &[u8], level: u32) -> Self {
+        Self::made(tail, level, Deflater::part)
+    }
+
+    /// A tail that nothing follows: shorter than [`SplicedTail::new`] with its [`FINAL_BLOCK`]
+    /// by the bytes that mark a part's end, which count in a superflat chunk's 130.
+    pub fn last(tail: &[u8], level: u32) -> Self {
+        Self::made(tail, level, Deflater::raw)
+    }
+
+    fn made(tail: &[u8], level: u32, how: fn(&mut Deflater, &[u8], &mut Vec<u8>)) -> Self {
         // Worst case deflate expansion is tiny; this capacity makes one call sufficient.
         let mut out = take_buffer();
         out.reserve(tail.len() + tail.len() / 8 + 128);
-        with_deflater(level, |d| d.part(tail, &mut out));
+        with_deflater(level, |d| how(d, tail, &mut out));
         // Kept for as long as the chunk is loaded: no larger than it has to be.
         let deflated = out.as_slice().to_vec();
         keep_buffer(out);
@@ -236,15 +249,15 @@ pub fn stored_block(head: &[u8], out: &mut Vec<u8>) {
 /// Length of the zlib stream produced by [`zlib_splice`] for a given head length.
 #[inline]
 pub fn zlib_splice_len(head_len: usize, tail: &SplicedTail) -> usize {
-    2 + 5 + head_len + tail.deflated.len() + FINAL_BLOCK.len() + 4
+    2 + 5 + head_len + tail.deflated.len() + 4
 }
 
-/// zlib stream = header + stored(head) + precompressed tail + Adler-32(head ++ tail).
+/// zlib stream = header + stored(head) + precompressed tail + Adler-32(head ++ tail). The tail
+/// ends the stream ([`SplicedTail::last`]).
 pub fn zlib_splice(head: &[u8], tail: &SplicedTail, out: &mut Vec<u8>) {
     out.extend_from_slice(&[0x78, 0x01]);
     stored_block(head, out);
     out.extend_from_slice(&tail.deflated);
-    out.extend_from_slice(&FINAL_BLOCK);
     let adler = adler32_combine(adler32(head), tail.adler, tail.len);
     out.extend_from_slice(&adler.to_be_bytes());
 }
@@ -288,7 +301,7 @@ mod tests {
     #[test]
     fn zlib_splice_roundtrip() {
         let tail: Vec<u8> = (0..20_000u32).map(|i| (i % 13) as u8).collect();
-        let t = SplicedTail::new(&tail, 6);
+        let t = SplicedTail::last(&tail, 6);
         let head = [1u8, 2, 3, 4, 5, 6, 7, 8, 9];
         let mut out = Vec::new();
         zlib_splice(&head, &t, &mut out);
