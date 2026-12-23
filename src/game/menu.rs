@@ -11,6 +11,7 @@ use super::recipe::{self, recipes};
 use crate::data::items::slot;
 
 pub mod bundle;
+pub mod judge;
 mod work;
 #[cfg(test)]
 pub(crate) use work::{anvil, grindstone};
@@ -413,6 +414,8 @@ pub struct Menu {
     /// What the `Rule::Open` slots let in.
     filters: Vec<Filter>,
     drag: Drag,
+    /// What plugins say about its results (None: nobody asked to).
+    pub judge: Option<Box<judge::Judge>>,
 }
 
 /// The player's main inventory and hotbar as screen slots (Java order: main, then hotbar).
@@ -437,6 +440,7 @@ impl Menu {
             bundle_sel: None,
             filters: Vec::new(),
             drag: Drag::default(),
+            judge: None,
         }
     }
 
@@ -854,6 +858,7 @@ impl View<'_> {
         let Some((grid, w, res)) = self.menu.grid() else { return };
         let items: Vec<ItemStack> = grid.iter().map(|&a| self.at(a).clone()).collect();
         let out = recipes().craft(&items, w).filter(|c| self.may_craft(c.0)).map(|(_, s)| s).unwrap_or_default();
+        let (out, _) = self.judged(items, out, 0);
         self.put(res, out);
     }
 
@@ -1032,6 +1037,7 @@ impl View<'_> {
         let items: Vec<ItemStack> = grid.iter().map(|&a| self.at(a).clone()).collect();
         let rem = match recipes().craft(&items, w) {
             Some((r, made)) => {
+                let (made, _) = self.judged(items.clone(), made, 0);
                 self.fx.push(Fx::Crafted(r, items.clone(), made));
                 recipes().remaining(r, &items)
             }
@@ -2009,9 +2015,26 @@ impl View<'_> {
         let mut spare = 0u32;
         let mut work = false;
         let creative = self.creative;
+        if let Some(j) = &mut self.menu.judge {
+            (j.open, j.surprise) = (None, false);
+        }
         let mut run = |v: &mut Self| -> Result<(), &'static str> {
             for a in actions {
                 match *a {
+                    // What a plugin has come out is not what the client saw: it fits where there
+                    // is room for it.
+                    StackAction::Move { count, from: ReqSlot::Created, to } if v.surprise() && !created.is_empty() => {
+                        let n = count.min(created.count);
+                        let (out, dst) = (created.with_count(n), v.req_get(to, &created));
+                        created.shrink(n);
+                        let there = if dst.stacks_with(&out) { dst.count } else { 0 };
+                        if v.req_accepts(to, &out) && (dst.is_empty() || there > 0) && there as u32 + n as u32 <= v.req_max(to, &out) as u32 {
+                            v.req_set(to, out.with_count(there + n), &mut created);
+                        } else {
+                            v.hand_out(out, &mut drops);
+                        }
+                        changed.push(to);
+                    }
                     StackAction::Move { count, from, to } => {
                         let mut src = v.req_get(from, &created);
                         let mut dst = v.req_get(to, &created);
@@ -2133,12 +2156,17 @@ impl View<'_> {
                             Some(r) => r,
                             None => recipes().craft(&items, w).ok_or("the grid makes nothing")?.0,
                         };
+                        // What goes into it, for plugins: out of the grid, or from wherever the
+                        // recipe book takes it.
+                        let mut inputs = items.clone();
                         if !v.may_craft(recipe) {
                             return Err("an unknown recipe");
                         }
                         let out = if auto {
                             // The recipe book: ingredients come straight from the inventory
                             // (the consume actions); check them once all are known.
+                            let taken = actions.iter().filter_map(|a| if let StackAction::Consume { from, .. } = a { Some(v.req_get(*from, &created)) } else { None });
+                            inputs = taken.collect();
                             match &recipes().get(recipe).kind {
                                 recipe::Kind::Shaped { w: rw, h: rh, result, .. } if *rw as usize <= w && *rh as usize * w <= grid.len() => result.clone(),
                                 recipe::Kind::Shapeless { ings, result } if ings.len() <= grid.len() => result.clone(),
@@ -2152,6 +2180,7 @@ impl View<'_> {
                             }
                             out
                         };
+                        let out = v.judged_now(inputs, out)?;
                         // (The book makes nine stacks of nuggets with one tap: more than a stack counts.)
                         let total = out.count as u32 * times as u32;
                         created = out.with_count(total.min(255) as u8);
@@ -2184,6 +2213,10 @@ impl View<'_> {
             }
             if let Some(c) = &craft {
                 v.finish_craft(c, &mut drops)?;
+            }
+            if v.surprise() {
+                // More came out than the client had a place for.
+                v.hand_out(std::mem::take(&mut created), &mut drops);
             }
             Ok(())
         };
@@ -2218,6 +2251,19 @@ impl View<'_> {
                 self.menu.own = saved_own;
                 self.menu.work = saved_work;
                 Err(e)
+            }
+        }
+    }
+
+    /// Into the inventory, or out into the world.
+    fn hand_out(&mut self, s: ItemStack, drops: &mut Drops) {
+        let mut left = s;
+        while !left.is_empty() {
+            // (More than a stack of something may have been made at once.)
+            let one = left.split(left.max_stack());
+            let rest = self.inv.add(one);
+            if !rest.is_empty() {
+                drops.push(rest);
             }
         }
     }

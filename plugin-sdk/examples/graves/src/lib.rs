@@ -64,17 +64,23 @@ impl Grave {
 struct Graves(Vec<Grave>);
 
 impl Graves {
-    fn at(&self, pos: BlockPos) -> Option<&Grave> {
-        self.0.iter().find(|g| g.at == pos)
-    }
-
-    fn near(&self, pos: BlockPos, blocks: i32) -> bool {
-        self.0.iter().any(|g| g.at.dimension == pos.dimension && [g.at.x - pos.x, g.at.y - pos.y, g.at.z - pos.z].iter().all(|d| d.abs() <= blocks))
+    /// A grave at most this many blocks from there. Those that are no more (somebody took them
+    /// away with a command, or in creative mode, where blocks drop nothing) are forgotten.
+    fn near(&mut self, pos: BlockPos, blocks: i32) -> Option<&Grave> {
+        let is_near = |g: &Grave| g.at.dimension == pos.dimension && [g.at.x - pos.x, g.at.y - pos.y, g.at.z - pos.z].iter().all(|d| d.abs() <= blocks);
+        self.0.retain(|g| {
+            let stands = !is_near(g) || server::get_block(g.at).starts_with(GRAVE);
+            if !stands {
+                storage::delete(&Grave::key(g.at));
+            }
+            stands
+        });
+        self.0.iter().find(|g| is_near(g))
     }
 
     /// Whether they are kept from a grave (and told so).
-    fn closed_to(&self, p: &Player, pos: BlockPos) -> bool {
-        let Some(g) = self.at(pos).filter(|g| !g.is_for(p)) else { return false };
+    fn closed_to(&mut self, p: &Player, pos: BlockPos) -> bool {
+        let Some(g) = self.near(pos, 0).filter(|g| !g.is_for(p)) else { return false };
         p.send_action_bar(&format!("{}Here lies {}. Let them rest.", color::GRAY, g.name));
         true
     }
@@ -185,7 +191,7 @@ impl Plugin for Graves {
     }
 
     fn on_entity_drops(&mut self, entity: Entity, _killer: Option<i32>, mut drops: Drops) -> DropsOutcome {
-        if !UNDEAD.contains(&entity.kind.trim_start_matches("minecraft:")) || !self.near(entity.location.block(), 8) {
+        if !UNDEAD.contains(&entity.kind.trim_start_matches("minecraft:")) || self.near(entity.location.block(), 8).is_none() {
             return DropsOutcome::Allow;
         }
         drops.items.push(ItemStack::new("minecraft:candle", 1));
@@ -194,7 +200,7 @@ impl Plugin for Graves {
     }
 
     fn on_tree_grow(&mut self, player: Option<Player>, pos: BlockPos, _block: String, _blocks: Vec<BlockPos>) -> Outcome {
-        if !self.near(pos, 4) {
+        if self.near(pos, 4).is_none() {
             return Outcome::Allow;
         }
         if let Some(p) = player {

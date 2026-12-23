@@ -10,7 +10,7 @@ use crate::plugin::{self as pl, DroppedItem, DyingMob, Ev};
 const MOST_XP: u32 = 1_000_000;
 
 /// Things as the game has them, with what a plugin was told they are.
-struct Told(Vec<(pl::ItemStack, ItemStack)>);
+pub(super) struct Told(Vec<(pl::ItemStack, ItemStack)>);
 
 fn same_thing(a: &pl::ItemStack, b: &pl::ItemStack) -> bool {
     let enchants = |s: &pl::ItemStack| s.enchantments.iter().map(|e| (e.id.clone(), e.level)).collect::<Vec<_>>();
@@ -18,11 +18,11 @@ fn same_thing(a: &pl::ItemStack, b: &pl::ItemStack) -> bool {
 }
 
 impl Told {
-    fn new(items: impl IntoIterator<Item = ItemStack>) -> Told {
+    pub(super) fn new(items: impl IntoIterator<Item = ItemStack>) -> Told {
         Told(items.into_iter().filter_map(|s| Some((api_stack(&s)?, s))).collect())
     }
 
-    fn list(&self) -> Vec<pl::ItemStack> {
+    pub(super) fn list(&self) -> Vec<pl::ItemStack> {
         self.0.iter().map(|(told, _)| told.clone()).collect()
     }
 
@@ -33,7 +33,7 @@ impl Told {
     }
 
     /// What a plugin handed back, as the game has it: what it was, where it was that already.
-    fn back(&self, taken: &mut [bool], s: &pl::ItemStack) -> Option<(Option<usize>, ItemStack)> {
+    pub(super) fn back(&self, taken: &mut [bool], s: &pl::ItemStack) -> Option<(Option<usize>, ItemStack)> {
         if s.count == 0 {
             return None;
         }
@@ -44,7 +44,7 @@ impl Told {
         match game_stack(s) {
             Ok(stack) => Some((None, stack)),
             Err(e) => {
-                log::warn!("a plugin has something impossible dropped: {e}");
+                log::warn!("a plugin puts something in place of an item that is none: {e}");
                 None
             }
         }

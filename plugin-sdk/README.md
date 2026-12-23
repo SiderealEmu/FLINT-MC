@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.71.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.73.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [JavaScript and TypeScript](js/README.md), and example
 plugins.
 
@@ -226,10 +226,16 @@ of these again".
 | `on_level_change` | a player's experience level changed | |
 | `on_craft` | a player crafted something, at any table that makes things from a recipe (`item` with how many; `recipe` is its id) | |
 | `on_make` | a machine made something: a furnace, a smoker, a blast furnace or a campfire cooked, a brewing stand brewed, a crafter crafted (`used` and `made` are the items; once for each time) | |
+| `on_prepare_make` | one of those machines is done and about to give what it made (see [what the game does by itself](#what-the-game-does-by-itself)) | `MachineOutcome::Cancel` (it makes nothing and starts anew), or other items (`Change`) |
 | `on_enchant` | a player enchanted an item at an enchanting table | |
+| `on_prepare_enchant` | an enchanting table is about to offer a player something for the item in it (see [what the game does by itself](#what-the-game-does-by-itself)) | `EnchantOutcome::Cancel` (it offers nothing), or other offers (`Change`) |
+| `on_item_wear` | something a player holds or wears is about to wear down by `amount`, with `left` until it breaks | `AmountOutcome::Cancel` (it does not), or another amount (`Change`) |
 | `on_trade` | a player bought something from a villager or a wandering trader | |
 | `on_advancement` | a player finished an advancement (its id, and its title when it has a place on the screen) | |
 | `on_open_container`, `on_close_container` | a player looks into a block or an entity: a chest, a furnace, a cart, a villager's trades (`screen` is the game's name for it, `minecraft:generic_9x3`); or closed that screen | opening: yes (it stays shut) |
+| `on_move_items` | a player is about to move items on a screen of the game's, their own inventory too (`changes` are the slots that will hold something else; see [the game's own screens](#the-games-own-screens)) | yes (nothing moves) |
+| `on_prepare_result` | something is about to come out of a crafting grid, an anvil or another work block (see [the game's own screens](#the-games-own-screens)) | `MadeOutcome::Cancel` (nothing does), or something else (`Change`) |
+| `on_hopper_move` | a hopper, a cart with a hopper or a dropper is about to move an item from one block or entity into another | yes (it stays, and a hopper asks again after its usual pause) |
 | `on_damage` | a player is about to be hurt (`cause` is the vanilla damage type, `amount` is before armor) | `DamageOutcome::Cancel`, or another amount (`Change`) |
 | `on_shield_block` | a player's raised shield, vanilla's or a plugin's, is about to stop `amount` of a hit (`on_damage` came before) | yes (the hit goes past the shield, which takes no harm) |
 | `on_player_drops` | a player died and is about to drop what they had (see [what is left behind](#what-is-left-behind)) | `PlayerDropsOutcome::Cancel` (they keep it all), or some of it (`Change`) |
@@ -237,6 +243,8 @@ of these again".
 | `on_entity_spawn` | a mob, dropped item, projectile or other entity appears | yes |
 | `on_entity_damage`, `on_entity_death` | a mob is about to be hurt (by a player, a mob, an explosion, a fall, fire, lava or drowning), or died (with its killer) | damage: `Cancel`, or another amount (`Change`) |
 | `on_target` | a mob goes after someone now | yes (it leaves them alone, and asks again after five seconds at the earliest) |
+| `on_transform` | a mob is about to turn into another: a villager into a zombie villager, a pig struck by lightning, a zombie under water, a tadpole that grows up (`into` is the kind) | yes (it stays what it is, and asks again after five seconds at the earliest) |
+| `on_item_despawn` | an item has lain on the ground for five minutes and is about to vanish | yes (it lies there for another five) |
 | `on_mount`, `on_dismount` | a player or a mob is about to get on something, or got off | getting on: yes |
 | `on_plate_press` | somebody or something is about to press a pressure plate, vanilla's or a plugin's (a player comes as an entity of the kind `minecraft:player` with their player id) | yes (it stays up, and asks about the same one again after a second) |
 | `on_tame` | a player tamed an animal | |
@@ -2403,6 +2411,113 @@ fn on_player_drops(&mut self, _player: Player, drops: PlayerDrops) -> PlayerDrop
   what a dead player had, items bound to their owner, and ground where no tree grows.
 - Checked with scripted clients of both editions; not yet in a real game.
 
+### The game's own screens
+
+Chests, crafting tables, anvils and the inventory itself stay the game's, and a plugin has a
+say in them. Two examples from [`locks`](examples/locks/src/lib.rs):
+
+```rust
+// Others may leave something in a locked chest, but not take anything out of it.
+fn on_move_items(&mut self, player: Player, _screen: String, block: Option<BlockPos>, _entity: Option<i32>, changes: Vec<SlotChange>, _dropped: Vec<ItemStack>) -> Outcome {
+    let theirs = block.is_none_or(|b| self.owner(b) == Some(player.uuid));
+    Outcome::allow_if(theirs || !changes.iter().any(SlotChange::takes_out))
+}
+
+// Swords say who made them.
+fn on_prepare_result(&mut self, player: Player, _screen: String, _block: Option<BlockPos>, _inputs: Vec<Option<ItemStack>>, made: Made) -> MadeOutcome {
+    if !made.item.id.ends_with("_sword") {
+        return MadeOutcome::Allow;
+    }
+    let mut item = made.item;
+    item.lore.push(format!("§7Made by {}", player.name));
+    MadeOutcome::Change(Made::new(item).for_levels(made.levels))
+}
+```
+
+- **`on_move_items`** comes before anything moves, however they do it: a click, a drag over
+  several slots, a double click that gathers a stack, a number key, the recipe book, the button
+  of an enchanting table. `changes` has every slot that will hold something else, with what is in
+  it now (`before`) and what will be (`after`): `ScreenSlot::Inventory` is the player's own slot,
+  numbered as in `inventory`, `ScreenSlot::Screen` one of the chest or the work block, and
+  `ScreenSlot::Cursor` what hangs on the mouse pointer. `dropped` is what they throw out of the
+  screen. `takes_out()` and `puts_in()` say which way things go in a slot of the screen.
+- `screen`, `block` and `entity` are as in `on_open_container`; the inventory is
+  `minecraft:inventory`, and what is in its small grid is `Screen(0)` to `Screen(3)`. In creative
+  mode, what a player takes out of nowhere is told too. A plugin's own item menus and trade
+  screens have events of their own, and do not come here.
+- Cancel it and the player's screen is put right: for them the items jump back. The event comes
+  for every click that moves something, so be quick, and look at `block` first.
+- **`on_prepare_result`** comes when the game has something to make of what lies in a crafting
+  grid (also the small one), an anvil, a smithing table, a grindstone, a stonecutter, a loom or
+  a cartography table. `inputs` are the slots, `made.item` is the result and `made.levels` what an
+  anvil takes for it. Change either, or cancel it and nothing comes out. When several plugins
+  change it, each sees what the one before made of it.
+- It is asked once for what lies there, not for each piece that is taken: how many of a thing
+  lie in a slot does not matter. An anvil takes one level at least.
+- It cannot make something of what the game makes nothing of: that is what
+  [recipes](#recipes) are for.
+- A Bedrock player's game works out the result by itself, and the screen shows that one until
+  they take it: then they have yours. What you cancel, they cannot take.
+- **`on_hopper_move`** has `from` and `to` as `DataHolder`s, the same that `server::get_data`
+  takes: blocks, or entities for carts and for an item that lies on a hopper. A hopper that is
+  kept from one thing tries the next it has, so this makes a filter too. It comes only when
+  there is room for the item. What a plugin's own block may take and give at all is better said
+  once, with `BlockHolds`.
+- Checked with scripted clients of both editions; not yet in a real game.
+
+### What the game does by itself
+
+Furnaces cook, enchanting tables offer, tools wear down, mobs turn into others. A plugin is asked
+before any of it happens. From [`smithy`](examples/smithy/src/lib.rs):
+
+```rust
+// A blast furnace makes two ingots of a raw one.
+fn on_prepare_make(&mut self, _pos: BlockPos, block: String, _used: Vec<ItemStack>, mut made: Vec<ItemStack>) -> MachineOutcome {
+    if !block.starts_with("minecraft:blast_furnace") {
+        return MachineOutcome::Allow;
+    }
+    made.iter_mut().filter(|i| i.id.ends_with("_ingot")).for_each(|i| i.count *= 2);
+    MachineOutcome::Change(made)
+}
+
+// An enchanting table takes sticks.
+fn on_prepare_enchant(&mut self, _player: Player, _pos: Option<BlockPos>, item: ItemStack, _bookshelves: u32, _offers: Vec<EnchantOffer>) -> EnchantOutcome {
+    if item.id != "minecraft:stick" || !item.enchantments.is_empty() {
+        return EnchantOutcome::Allow;
+    }
+    EnchantOutcome::Change(vec![EnchantOffer::new(1, [("minecraft:knockback", 1)]), EnchantOffer::new(5, [("minecraft:knockback", 3)])])
+}
+
+// Nothing breaks: its last bit stays.
+fn on_item_wear(&mut self, _player: Player, _item: ItemStack, amount: u32, left: u32) -> AmountOutcome {
+    if amount < left { AmountOutcome::Allow } else { AmountOutcome::Change(left.saturating_sub(1)) }
+}
+```
+
+- **`on_prepare_make`** comes from furnaces, smokers, blast furnaces, campfires, brewing stands and
+  crafters, each time one is done. `used` is what goes into it and `made` what comes out: the
+  bottles of a brewing stand in their order, a crafter's result before the buckets it leaves.
+- What you put into `made` has to fit where the machine puts it. A furnace has one slot for it, so
+  only the first item counts, and it waits while there is no room; a stand has its bottles, in the
+  places they had. A campfire and a crafter throw out as many as you like.
+- An empty list uses up what goes in and gives nothing. `Cancel` keeps it: a furnace or a campfire
+  starts to cook the same again, a stand to brew, and a crafter clicks as it does for no recipe.
+- **`on_prepare_enchant`** comes when an item is put into an enchanting table, and again when the
+  number of bookshelves around it changes. `offers` are the three buttons from top to bottom, each with the
+  level it asks for and all the enchantments it would give; `EnchantOffer::nothing()` is a button
+  without an offer. The first enchantment is the one the button names to the player.
+- The first button takes one level and one lapis lazuli, the second two, the third three, whatever level
+  it asks for. An offer may have enchantments the item cannot have otherwise, and higher levels
+  than the game gives. (An item of a plugin's own can be made to take enchantments by the game's
+  rules: see [enchanting and repairing](#enchanting-and-repairing).)
+- **`on_item_wear`** comes after Unbreaking had its say, at the player's next tick: what wore down
+  several times since the last one comes once, with the sum. `server::wear_item` does not ask.
+- **`on_transform`** does not come for slimes that split, nor for mobs a command changes. A
+  villager who stays a villager was still killed by that zombie, and dies.
+- **`BlockPos::portal_exit`** tells where a nether portal at that place would lead: the portal on
+  the other side, or none if one would have to be built. (It loads land that exists there to look.)
+- Checked with scripted clients of both editions; not yet in a real game.
+
 ### Ores and plants in the land
 
 A plugin can put things into land as it is made: ore in the stone, flowers on the ground.
@@ -3441,6 +3556,11 @@ The [`examples/`](examples) folder shows all of this.
   template.
 - [`graves`](examples/graves/src/lib.rs) puts up a gravestone where a player dies, with all in it
   that they had, for them alone for an hour; `/soulbound` has them keep the item in their hand.
+- [`locks`](examples/locks/src/lib.rs) has chests that only give to their owner (`/lock`), hoppers
+  that take one thing only (`/filter`), tools that say who made them, and anvils at half price.
+- [`smithy`](examples/smithy/src/lib.rs) has blast furnaces that give two ingots of one, an enchanting
+  table that takes sticks, tools that stop before they break, villagers who never turn, and
+  diamonds that do not vanish; `/beyond` tells where a portal leads.
 - [`bridge`](examples/bridge/src/lib.rs) links the chat with another service through a web
   socket, and opens the line again when it breaks off.
 - [`flood`](examples/flood/src/lib.rs) raises the sea of new land to y 100: the smallest

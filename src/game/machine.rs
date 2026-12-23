@@ -12,6 +12,7 @@ use super::item::ItemStack;
 use super::recipe::{recipes, Kind, Station};
 use crate::data::items::{self, tags};
 use crate::nbt::{Compound, Tag};
+use crate::plugin::Say;
 
 /// Vanilla `Container.MAX_STACK`: what a block container slot holds at most.
 const MAX_STACK: u8 = 99;
@@ -381,12 +382,24 @@ impl Machine {
         }
     }
 
-    pub fn tick(&mut self, items: &mut [ItemStack]) -> TickOut {
+    /// `says` is what plugins make of what comes out in this tick (see `makes_next`).
+    pub fn tick(&mut self, items: &mut [ItemStack], says: Say<Vec<ItemStack>>) -> TickOut {
         match self {
-            Machine::Furnace(f) => f.tick(items),
-            Machine::Brewing(b) => b.tick(items),
+            Machine::Furnace(f) => f.tick(items, says),
+            Machine::Brewing(b) => b.tick(items, says),
             Machine::Hopper(_) | Machine::Campfire(_) | Machine::Beacon(_) | Machine::Crafter(_) | Machine::Jukebox(_) => TickOut::default(),
         }
+    }
+
+    /// What a furnace or a brewing stand will use up in its next tick, and make of it, if it is
+    /// done then.
+    pub fn makes_next(&self, items: &[ItemStack]) -> Option<(Vec<ItemStack>, Vec<ItemStack>)> {
+        let done = match self {
+            Machine::Furnace(f) => f.cook_timer + 1 >= f.cook_total,
+            Machine::Brewing(b) => b.brew_time == 1,
+            _ => false,
+        };
+        if done { self.clone().tick(&mut items.to_vec(), Say::Usual).made } else { None }
     }
 }
 
@@ -426,7 +439,7 @@ impl Furnace {
     }
 
     /// Vanilla `AbstractFurnaceBlockEntity.serverTick`.
-    fn tick(&mut self, items: &mut [ItemStack]) -> TickOut {
+    fn tick(&mut self, items: &mut [ItemStack], says: Say<Vec<ItemStack>>) -> TickOut {
         let mut out = TickOut::default();
         let was_lit = self.lit_remaining > 0;
         let mut is_lit = false;
@@ -462,10 +475,19 @@ impl Furnace {
                             if self.cook_timer >= self.cook_total {
                                 self.cook_timer = 0;
                                 self.cook_total = self.scaled(time);
-                                out.made = Some((vec![items[0].with_count(1)], vec![result.clone()]));
-                                burn(items, &result);
-                                self.recipe_used(r);
-                                out.changed = true;
+                                let result = match says {
+                                    Say::Usual => Some(result),
+                                    Say::Nothing => None,
+                                    // (Nothing in the list: it burns up.)
+                                    Say::Other(list) => Some(list.into_iter().next().unwrap_or_default()).filter(|s| s.is_empty() || can_burn(&items[2], s)),
+                                };
+                                if let Some(result) = result {
+                                    let made = if result.is_empty() { Vec::new() } else { vec![result.clone()] };
+                                    out.made = Some((vec![items[0].with_count(1)], made));
+                                    burn(items, &result);
+                                    self.recipe_used(r);
+                                    out.changed = true;
+                                }
                             }
                         } else {
                             self.cook_timer = 0;
@@ -532,7 +554,7 @@ fn can_burn(output: &ItemStack, result: &ItemStack) -> bool {
 fn burn(items: &mut [ItemStack], result: &ItemStack) {
     if items[2].is_empty() {
         items[2] = result.clone();
-    } else {
+    } else if !result.is_empty() {
         items[2].count += result.count;
     }
     let sponge = items[0].info().name == "wet_sponge";
@@ -587,7 +609,7 @@ impl Brewing {
     }
 
     /// Vanilla `BrewingStandBlockEntity.serverTick`.
-    fn tick(&mut self, items: &mut [ItemStack]) -> TickOut {
+    fn tick(&mut self, items: &mut [ItemStack], says: Say<Vec<ItemStack>>) -> TickOut {
         let mut out = TickOut::default();
         if self.fuel <= 0
             && let Some((uses, speed)) = items[4].brewing_fuel()
@@ -602,8 +624,10 @@ impl Brewing {
         if self.brew_time > 0 {
             self.brew_time -= 1;
             if self.brew_time == 0 && brewable {
-                out.made = Some(self.brew(items, &mut out.drops));
-                out.brewed = true;
+                if says != Say::Nothing {
+                    out.made = Some(self.brew(items, &mut out.drops, says));
+                    out.brewed = true;
+                }
             } else if !brewable || items[3].id != self.ingredient {
                 self.brew_time = 0;
             }
@@ -625,14 +649,18 @@ impl Brewing {
     }
 
     /// `doBrew`: what went into it, and the bottles that came of it.
-    fn brew(&mut self, items: &mut [ItemStack], drops: &mut Vec<ItemStack>) -> (Vec<ItemStack>, Vec<ItemStack>) {
+    fn brew(&mut self, items: &mut [ItemStack], drops: &mut Vec<ItemStack>, says: Say<Vec<ItemStack>>) -> (Vec<ItemStack>, Vec<ItemStack>) {
         let ing = items[3].clone();
+        let mut others = if let Say::Other(list) = says { Some(list.into_iter()) } else { None };
         let (mut used, mut made) = (vec![ing.with_count(1)], Vec::new());
         for i in 0..3 {
             if let Some(r) = brewing_recipe(&items[i], &ing) {
                 if let Kind::Brewing { output, .. } = &recipes().get(r).kind {
+                    let output = others.as_mut().map_or_else(|| output.clone(), |o| o.next().unwrap_or_default());
                     used.push(std::mem::replace(&mut items[i], output.clone()));
-                    made.push(output.clone());
+                    if !output.is_empty() {
+                        made.push(output);
+                    }
                 }
             }
         }
@@ -665,12 +693,12 @@ mod tests {
         let mut items = vec![stack("raw_iron", 2), stack("coal", 1), ItemStack::EMPTY];
         m.slot_set(0, &ItemStack::EMPTY, &items[0].clone());
         assert_eq!(m.data()[3], 200);
-        let first = m.tick(&mut items);
+        let first = m.tick(&mut items, Say::Usual);
         assert_eq!(first.lit, Some(true));
         assert!(items[1].is_empty());
         assert_eq!(m.data()[..2], [1600, 1600]);
         for _ in 0..199 {
-            m.tick(&mut items);
+            m.tick(&mut items, Say::Usual);
         }
         assert_eq!(items[2].info().name, "iron_ingot");
         assert_eq!(items[0].count, 1);
@@ -680,16 +708,16 @@ mod tests {
         let mut b = Machine::Furnace(Furnace { station: Station::Blast, lit_remaining: 0, lit_total: 0, cook_timer: 0, cook_total: 0, speed: 1.0, crackle: 0, recipes_used: Vec::new() });
         let mut items = vec![stack("raw_iron", 1), stack("coal", 1), ItemStack::EMPTY];
         b.slot_set(0, &ItemStack::EMPTY, &items[0].clone());
-        b.tick(&mut items);
+        b.tick(&mut items, Say::Usual);
         assert_eq!(b.data()[1], 800);
         for _ in 0..99 {
-            b.tick(&mut items);
+            b.tick(&mut items, Say::Usual);
         }
         assert_eq!(items[2].info().name, "iron_ingot");
         // A lava bucket leaves its bucket behind.
         let mut items = vec![stack("raw_iron", 1), stack("lava_bucket", 1), ItemStack::EMPTY];
         let mut f = Machine::Furnace(Furnace { station: Station::Furnace, lit_remaining: 0, lit_total: 0, cook_timer: 0, cook_total: 200, speed: 1.0, crackle: 0, recipes_used: Vec::new() });
-        f.tick(&mut items);
+        f.tick(&mut items, Say::Usual);
         assert_eq!(items[1].info().name, "bucket");
     }
 
@@ -704,12 +732,12 @@ mod tests {
         let mut items = vec![water.clone(), ItemStack::EMPTY, water, stack("nether_wart", 2), stack("blaze_powder", 1)];
         assert!(is_reagent(&items[3]) && is_potion_input(&items[0]) && is_brewing_fuel(&items[4]));
         let mut m = Machine::Brewing(Brewing { brew_time: 0, total_brew_time: 0, fuel: 0, total_fuel: 0, speed: 1.0, ingredient: 0, bottles: None });
-        let first = m.tick(&mut items);
+        let first = m.tick(&mut items, Say::Usual);
         assert_eq!(first.bottles, Some([true, false, true]));
         assert_eq!(m.data()[..4], [400, 19, 400, 20]);
         let mut brewed = false;
         for _ in 0..400 {
-            brewed |= m.tick(&mut items).brewed;
+            brewed |= m.tick(&mut items, Say::Usual).brewed;
         }
         assert!(brewed);
         assert_eq!(items[0].component("potion_contents").and_then(|t| t.as_compound()?.str("potion")), Some("minecraft:awkward"));

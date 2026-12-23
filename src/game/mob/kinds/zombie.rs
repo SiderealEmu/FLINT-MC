@@ -278,7 +278,7 @@ impl Zombie {
             if start {
                 m.data.set_bool(flag, true);
             }
-            if done {
+            if done && convert::may(m, cx) {
                 let (to, event, bedrock) = self.conversion(freezing);
                 let mut new = convert::single(m, to, convert::Params { keep_equipment: true, preserve_loot: true });
                 let special = difficulty::at(cx, new.block_pos()).special();

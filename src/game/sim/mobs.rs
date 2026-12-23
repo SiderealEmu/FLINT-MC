@@ -1706,6 +1706,9 @@ impl Sim {
                     self.explode(pos, power, fire, how, by, by);
                 }
                 Action::Converted { from, team, mut mob } => {
+                    if !self.plugin_transform(from, &mut mob.0) {
+                        continue;
+                    }
                     self.turned_villager_offers(from, &mut mob.0);
                     let curer = self.adv_curer(from, &mob.0);
                     if let Some(t) = team {

@@ -25,6 +25,7 @@ const KEPT_UP: u64 = 20;
 impl Sim {
     /// Plugins hear what happened since their last turn.
     pub(super) fn plugin_news(&mut self) {
+        self.ask_late_results();
         for news in std::mem::take(&mut self.plugins.news) {
             if news.player().is_some_and(|p| !self.players.all_ids().any(|&id| id == p)) {
                 continue;
