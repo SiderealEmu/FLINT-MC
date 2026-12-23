@@ -66,6 +66,16 @@ jobs:
         with:
           path: cache
           key: vanilla-26.4.1-v2
+      # Plugins that were built for a version of the plugin API go on running, so what such a
+      # version was does not change once it is on main: a change takes the next number.
+      - name: Versions of the plugin API on main are unchanged
+        if: github.ref != 'refs/heads/main' && runner.os == 'Linux'
+        run: |
+          git fetch --quiet --depth=1 origin main
+          git diff --exit-code --diff-filter=M FETCH_HEAD HEAD -- plugin-sdk/older || {
+            echo "::error::plugin-sdk/older has another version of the plugin API than main under the same number. Give your change the next number (plugin-sdk/README.md, 'Versions of the API')."
+            exit 1
+          }
       # The plugin runtime's tests run these example plugins (hello, showcase, warden, gems, menus, bank, atlas, staff, flood, herald, arena, misbehave).
       - name: Build example plugins
         run: cargo build --release --locked --target wasm32-wasip2 --workspace
@@ -76,6 +86,11 @@ jobs:
         run: cargo test --profile ci --locked
         env:
           FLINT_REQUIRE_PLUGIN_TESTS: 1
+      # Main puts them next to its published servers; a new library without one is told here.
+      - name: Licenses of the libraries
+        if: matrix.name == 'linux-x86_64'
+        run: .github/scripts/library_licenses.py | tail -c 200
+        shell: bash
       # The server stops on a panic and tests cannot, so its dependencies are compiled apart
       # from theirs. When a new cache is about to be saved, make them too: branches need both.
       - name: Compile the quick server's dependencies for the cache
@@ -381,6 +396,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
       - uses: actions/download-artifact@v4
         with:
           pattern: flint-*

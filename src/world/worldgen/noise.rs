@@ -126,6 +126,15 @@ impl Perlin {
         }
     }
 
+    /// No value is further from 0 than this. A value is the mean of eight corners, weighted by
+    /// the smoothstep of the place in the cube, and a corner gives at most the sum of the two
+    /// largest distances to it along the axes. The most that comes to is 1.0364, and 1.5353
+    /// when the height the corners see is anything below the one the weights use (smeared).
+    /// `noise_stays_in_its_bound` goes over the cube.
+    fn bound(&self) -> f32 {
+        if self.fudge_y.is_none() { 1.04 } else { 1.56 }
+    }
+
     pub fn get2(&self, x: f64, y: f64) -> f32 {
         self.get(wrap(x), 0.0, wrap(y))
     }
@@ -373,6 +382,7 @@ impl Simplex {
 pub struct NoiseStack {
     pub layers: Vec<(Perlin, f64, f32)>,
     range: Interval,
+    bound: Interval,
 }
 
 impl NoiseStack {
@@ -381,7 +391,14 @@ impl NoiseStack {
         for (n, _, amp) in &layers {
             range = Interval::add(range, Interval::mul(n.range(), Interval::exact(*amp)));
         }
-        Self { layers, range }
+        let bound = Interval::symmetric(layers.iter().map(|(n, _, amp)| n.bound() * amp.abs()).sum());
+        Self { layers, range, bound }
+    }
+
+    /// No value is outside this. Tighter than `range`, which is vanilla's and decides how
+    /// formulas are compiled.
+    pub fn bound(&self) -> Interval {
+        self.bound
     }
 
     pub fn range(&self) -> Interval {
@@ -649,6 +666,46 @@ pub fn instantiate(params: &NormalNoise, random: &Positional, id: &str) -> Noise
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `Perlin::bound`, over the whole cube: the corners' largest dot products, weighted.
+    #[test]
+    fn noise_stays_in_its_bound() {
+        // A value for the place (rx, rz) and the weights' height `ay`, with corners seen from `ry`.
+        let most = |rx: f32, ay: f32, ry: f32, rz: f32| {
+            let mut sum = 0.0;
+            for i in 0..8 {
+                let far = [i & 1, i >> 1 & 1, i >> 2].map(|c| c as f32);
+                let d = [(rx - far[0]).abs(), (ry - far[1]).abs(), (rz - far[2]).abs()];
+                let dot = d[0] + d[1] + d[2] - d[0].min(d[1]).min(d[2]);
+                let w = |at: f32, far: f32| if far == 1.0 { smoothstep(at) } else { 1.0 - smoothstep(at) };
+                sum += w(rx, far[0]) * w(ay, far[1]) * w(rz, far[2]) * dot;
+            }
+            sum
+        };
+        let (mut plain, mut smeared) = (0f32, 0f32);
+        let at = |i: i32| i as f32 / 40.0;
+        for x in 0..=40 {
+            for z in 0..=40 {
+                for y in 0..=40 {
+                    plain = plain.max(most(at(x), at(y), at(y), at(z)));
+                    for ry in 0..=y {
+                        smeared = smeared.max(most(at(x), at(y), at(ry), at(z)));
+                    }
+                }
+            }
+        }
+        assert!((1.03..1.038).contains(&plain) && (1.53..1.54).contains(&smeared), "{plain} {smeared}");
+        // And real noises keep to it.
+        let mut r = Random::legacy(5);
+        for (n, bound) in [(Perlin::new(&mut r), 1.04), (Perlin::smeared(&mut r, 2.0), 1.56), (Perlin::smeared(&mut r, 0.1), 1.56)] {
+            assert_eq!(n.bound(), bound);
+            for i in 0..100_000 {
+                let v = n.get(i as f64 * 0.137, i as f64 * -0.0713, i as f64 * 0.0919);
+                assert!(v.abs() <= bound);
+            }
+        }
+    }
+
     use crate::world::worldgen::rand::tests::dump;
 
     fn points() -> Vec<[i32; 3]> {

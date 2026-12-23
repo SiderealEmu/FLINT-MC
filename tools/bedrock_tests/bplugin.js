@@ -183,12 +183,12 @@ async function gems(c, run, pack, eye, start) {
   const def = n => { const i = defs.findIndex(b => b.name === n); return i < 0 ? null : { at: i, nbt: full(defs[i].state) } }
   const oreDef = def('gems:ruby_ore'), blockDef = def('gems:ruby_block')
   const has = (d, ...parts) => d && parts.every(p => d.nbt.includes(p))
-  // (twenty-one of them, in the order of their ids: the crusher, the drive shaft, the gem cutter,
-  // the pedestal, the block, the slab, the stairs, the wall, the bricks, the door, the fence, the
-  // gate, the grate, the ore, the pane, the pillar, the rod, the ruby rose, the trapdoor, the wheat,
-  // the wind rose)
-  check('the plugin blocks are in the block list of StartGame', oreDef && blockDef && defs.length >= 146 && blockDef.at === defs.length - 17 && oreDef.at === defs.length - 8 &&
-    defs.filter(b => b.name.startsWith('minecraft:')).length === defs.length - 21, defs.length + ' blocks, ore at ' + (oreDef && oreDef.at) + ', block at ' + (blockDef && blockDef.at))
+  // (twenty-five of them, in the order of their ids: the crusher, the drive shaft, the gem cutter,
+  // the pedestal, the block, the powered rail, the slab, the stairs, the wall, the bricks, the door,
+  // the fence, the gate, the grate, the ore, the pane, the pillar, the plate, the rail, the rod, the
+  // ruby rose, the rug, the trapdoor, the wheat, the wind rose)
+  check('the plugin blocks are in the block list of StartGame', oreDef && blockDef && defs.length >= 150 && blockDef.at === defs.length - 21 && oreDef.at === defs.length - 11 &&
+    defs.filter(b => b.name.startsWith('minecraft:')).length === defs.length - 25, defs.length + ' blocks, ore at ' + (oreDef && oreDef.at) + ', block at ' + (blockDef && blockDef.at))
   check('they carry their look, hardness, tool and light', has(oreDef, '"minecraft:material_instances"', '"flint_gems_ruby_ore"', '"minecraft:destructible_by_mining"', '"minecraft:geometry.full_block"',
     '"minecraft:is_pickaxe_item_destructible"', '"minecraft:iron_tier_destructible"', '"requires_correct_tool_for_drops"') && !has(oreDef, '"minecraft:light_emission"') &&
     has(blockDef, '"flint_gems_ruby_block"', '"flint_gems_ruby_block_top"', '"minecraft:light_emission"', '"minecraft:stone_tier_destructible"') && /"value":\{"type":"float","value":3\}/.test(oreDef.nbt) &&
@@ -1350,6 +1350,20 @@ async function gemWork(c, run, eye, reg, rid) {
   const bare = (await run(`/execute if block ${spot} minecraft:stripped_oak_log`)).some(t => t.includes('Test passed'))
   const worn = await has(0, 'gems:ruby_axe[minecraft:damage=1]')
   check('the ruby axe strips a log and wears down', bare && worn, bare + ' ' + worn + ' ' + short((c.got.level_sound_event || []).map(p => p.sound_id)))
+  // A trunk of three at one blow while sneaking (`break-block-as`), a use for each log.
+  await run(`/fill ${at.x} ${at.y} ${at.z} ${at.x} ${at.y + 2} ${at.z} minecraft:oak_log`, 300)
+  const low = more => Object.assign({ input_data: ['vertical_collision', 'sneaking', 'sneak_down'] }, more)
+  const blow = action => low({ block_action: [{ action, position: at, face: 1 }] })
+  for (let i = 0; i < 3; i++) { input(c, eye, low()); await sleep(50) }
+  c.got.level_event = []
+  input(c, eye, blow('start_break'))
+  for (let i = 1; i < 16; i++) { await sleep(50); input(c, eye, i < 12 ? blow('crack_break') : i === 12 ? blow('predict_break') : low()) }
+  await sleep(300)
+  const broke = (c.got.level_event || []).filter(e => e.event === 'particle_destroy_block' || e.event === 2001).map(e => Math.floor(e.position.y) - at.y).sort()
+  const cut = (await run(`/execute if blocks ${at.x} ${at.y} ${at.z} ${at.x} ${at.y + 2} ${at.z} ${at.x + 1} ${at.y} ${at.z} all`)).some(t => t.includes('Test passed'))
+  const tired = await has(0, 'gems:ruby_axe[minecraft:damage=4]')
+  check('sneaking with the ruby axe takes a whole trunk, a use for each log', cut && tired, cut + ' ' + tired + ' ' + short(broke) + ' ' + short([...new Set((c.got.level_event || []).map(e => e.event))]))
+  for (let i = 0; i < 2; i++) { input(c, eye); await sleep(50) }
   await run('/gamemode creative BedPlug'); await run('/effect clear BedPlug'); await run(area); await run('/clear')
 }
 
@@ -1510,7 +1524,7 @@ async function gemShapes(c, run, eye, defs, files) {
     JSON.stringify(box(stand)) === '[1,[[0,0,0,16,8,16]],1,[-8,0,-8],[16,8,16]]' && !box(grate), short([box(rod), box(stand), box(shaft), box(grate)]))
   const geo = {}, files_ = Object.keys(files).filter(f => f.startsWith('models/blocks/') && f.endsWith('.json')).sort()
   for (const f of files_) { try { const g = JSON.parse(files[f])['minecraft:geometry'][0]; geo[g.description.identifier] = g.bones[0].cubes } catch (e) { console.log('ERR', f, e.message) } }
-  check('the pack has the geometry of each', JSON.stringify(Object.keys(geo).filter(n => !/^geometry\.flint_(slab|stairs|door|trapdoor|gate|fence|wall|pane)/.test(n)).sort()) === '["geometry.flint_gems_pedestal","geometry.flint_gems_shaft","geometry.flint_rod"]' &&
+  check('the pack has the geometry of each', JSON.stringify(Object.keys(geo).filter(n => !/^geometry\.flint_(slab|stairs|door|trapdoor|gate|fence|wall|pane|sheet|plate|rail)/.test(n)).sort()) === '["geometry.flint_gems_pedestal","geometry.flint_gems_shaft","geometry.flint_rod"]' &&
     rod['minecraft:geometry'].identifier === 'geometry.flint_rod' && stand['minecraft:geometry'].identifier === 'geometry.flint_gems_pedestal' &&
     JSON.stringify([geo['geometry.flint_rod'][0].origin, geo['geometry.flint_rod'][0].size]) === '[[-2,0,-2],[4,16,4]]' && geo['geometry.flint_gems_pedestal'].length === 4, short(files_) + ' ' + short(Object.keys(geo)))
   // Every picture the faces name is one of the block's materials, which is in the atlas and

@@ -976,6 +976,12 @@ impl World {
         self.flat.is_some()
     }
 
+    /// The one biome that everything is made with here (`FixedBiomeSource`), if it is so.
+    pub fn fixed_biome(&self) -> Option<u8> {
+        let name = if self.debug { "plains" } else { &self.flat.as_ref()?.biome };
+        registry().biome(name).or_else(|| registry().biome("plains"))
+    }
+
     /// The world counts as superflat (clients draw a flat-world horizon): its overworld is.
     pub fn is_flat_world(&self) -> bool {
         self.flat_world

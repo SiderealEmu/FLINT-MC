@@ -2,6 +2,7 @@
 //! `EntitySelectorParser`. Matching against the world happens in the game.
 
 use super::reader::{CResult, CmdError, Reader, t};
+use super::suggest::Hint;
 use crate::nbt::Compound;
 use uuid::Uuid;
 
@@ -113,14 +114,30 @@ impl Selector {
 
 /// Number ranges (`1..5`, `..3`, `2`), vanilla `MinMaxBounds`.
 pub fn read_range_f64(r: &mut Reader) -> CResult<Range<f64>> {
-    read_range(r, |s| s.parse::<f64>().ok().filter(|_| !s.ends_with('.') || s.len() > 1), "parsing.double.invalid")
+    sorted_range(r, super::reader::java_double, "parsing.double.invalid")
+}
+
+/// A range of angles: `170..-170` goes over the back.
+fn read_range_degrees(r: &mut Reader) -> CResult<Range<f32>> {
+    read_range(r, |s| super::reader::java_double(s).map(|_| s.parse::<f32>().unwrap_or_default()), "parsing.float.invalid")
 }
 
 pub fn read_range_i64(r: &mut Reader) -> CResult<Range<i64>> {
-    read_range(r, |s| s.parse::<i32>().ok().map(|v| v as i64), "parsing.int.invalid")
+    sorted_range(r, |s| s.parse::<i32>().ok().map(|v| v as i64), "parsing.int.invalid")
 }
 
-fn read_range<T: Copy + PartialOrd>(r: &mut Reader, conv: impl Fn(&str) -> Option<T>, invalid: &str) -> CResult<Range<T>> {
+fn sorted_range<T: Copy + PartialOrd>(r: &mut Reader, conv: impl Fn(&str) -> Option<T>, invalid: &str) -> CResult<Range<T>> {
+    let start = r.pos;
+    match read_range(r, conv, invalid)? {
+        (Some(a), Some(b)) if a > b => {
+            r.pos = start;
+            Err(CmdError::key("argument.range.swapped").at(r))
+        }
+        range => Ok(range),
+    }
+}
+
+fn read_range<T: Copy>(r: &mut Reader, conv: impl Fn(&str) -> Option<T>, invalid: &str) -> CResult<Range<T>> {
     if !r.can_read() {
         return Err(CmdError::key("argument.range.empty").at(r));
     }
@@ -139,8 +156,7 @@ fn read_range<T: Copy + PartialOrd>(r: &mut Reader, conv: impl Fn(&str) -> Optio
         if text.is_empty() {
             return Ok(None);
         }
-        let fixed = if text.starts_with('.') { format!("0{text}") } else if text.starts_with("-.") { text.replacen("-.", "-0.", 1) } else { text.clone() };
-        conv(&fixed).map(Some).ok_or_else(|| CmdError::tr(invalid, vec![t(&text)]).at(r))
+        conv(&text).map(Some).ok_or_else(|| CmdError::tr(invalid, vec![t(&text)]).at(r))
     };
     let res = (|| {
         let min = num(r)?;
@@ -152,11 +168,6 @@ fn read_range<T: Copy + PartialOrd>(r: &mut Reader, conv: impl Fn(&str) -> Optio
         };
         if min.is_none() && max.is_none() {
             return Err(CmdError::key("argument.range.empty").at(r));
-        }
-        if let (Some(a), Some(b)) = (min, max) {
-            if a > b {
-                return Err(CmdError::key("argument.range.swapped").at(r));
-            }
         }
         Ok((min, max))
     })();
@@ -171,7 +182,7 @@ pub fn in_range<T: PartialOrd>(r: &Range<T>, v: T) -> bool {
     r.0.as_ref().is_none_or(|lo| v >= *lo) && r.1.as_ref().is_none_or(|hi| v <= *hi)
 }
 
-const GAMEMODES: [&str; 4] = ["survival", "creative", "adventure", "spectator"];
+pub const GAMEMODES: [&str; 4] = ["survival", "creative", "adventure", "spectator"];
 
 pub fn gamemode_by_name(s: &str) -> Option<u8> {
     GAMEMODES.iter().position(|g| *g == s).map(|i| i as u8)
@@ -181,15 +192,20 @@ pub fn gamemode_by_name(s: &str) -> Option<u8> {
 #[derive(Default)]
 struct Invertable {
     positive: bool,
-    negative: bool,
+    /// Negated values, or tags.
+    several: bool,
 }
 impl Invertable {
+    /// Whether another value can follow, negated at least.
+    fn any(&self) -> bool {
+        !self.positive
+    }
     fn can(&self, inverted: bool) -> bool {
-        if inverted { !self.positive } else { !self.positive && !self.negative }
+        if inverted { !self.positive } else { !self.positive && !self.several }
     }
     fn mark(&mut self, inverted: bool) {
         if inverted {
-            self.negative = true;
+            self.several = true;
         } else {
             self.positive = true;
         }
@@ -199,11 +215,13 @@ impl Invertable {
 /// Parse a selector, name or UUID. `allow_selectors`: the source may use `@` selectors.
 pub fn parse(r: &mut Reader, allow_selectors: bool) -> CResult<Selector> {
     let start = r.pos;
+    r.hint(|| Hint::NameOrSelector(allow_selectors));
     if r.can_read() && r.peek() == '@' {
         if !allow_selectors {
             return Err(CmdError::key("argument.entity.selector.not_allowed").at(r));
         }
         r.skip();
+        r.hint(|| Hint::Selector);
         if !r.can_read() {
             return Err(CmdError::key("argument.entity.selector.missing").at(r));
         }
@@ -243,6 +261,7 @@ pub fn parse(r: &mut Reader, allow_selectors: bool) -> CResult<Selector> {
                 return Err(CmdError::tr("argument.entity.selector.unknown", vec![t(format!("@{c}"))]).at(r));
             }
         }
+        r.hint(|| Hint::Open);
         if r.can_read() && r.peek() == '[' {
             r.skip();
             options(r, &mut s)?;
@@ -252,8 +271,11 @@ pub fn parse(r: &mut Reader, allow_selectors: bool) -> CResult<Selector> {
     }
     // A name or UUID.
     let s0 = r.pos;
+    if r.can_read() {
+        r.hint(|| Hint::Name(s0));
+    }
     let name = r.read_string()?;
-    if let Ok(u) = Uuid::parse_str(&name).map_err(|_| ()).and_then(|u| if name.contains('-') { Ok(u) } else { Err(()) }) {
+    if let Some(u) = super::reader::java_uuid(&name) {
         let mut s = Selector::new(Target::Uuid(u));
         s.include_entities = true;
         return Ok(s);
@@ -265,10 +287,42 @@ pub fn parse(r: &mut Reader, allow_selectors: bool) -> CResult<Selector> {
     Ok(Selector::new(Target::Name(name)))
 }
 
+/// Vanilla's selector options (`EntitySelectorOptions`).
+const OPTIONS: [&str; 21] = [
+    "name", "distance", "level", "x", "y", "z", "dx", "dy", "dz", "x_rotation", "y_rotation", "limit", "sort", "gamemode", "team", "type", "tag", "nbt", "scores", "advancements", "predicate",
+];
+
 fn options(r: &mut Reader, s: &mut Selector) -> CResult<()> {
     let (mut name_st, mut gm_st, mut team_st, mut type_st) = (Invertable::default(), Invertable::default(), Invertable::default(), Invertable::default());
     let (mut limited, mut sorted, mut scores, mut advancements) = (false, false, false, false);
     let mut type_tags: Vec<String> = Vec::new();
+    // Whether an option can still be given.
+    macro_rules! can {
+        ($key:expr) => {
+            match $key {
+                    "name" => name_st.any(),
+                    "gamemode" => gm_st.any(),
+                    "team" => team_st.any(),
+                    "type" => type_st.any(),
+                    "distance" => s.distance.is_none(),
+                    "level" => s.level.is_none(),
+                    "x" => s.pos[0].is_none(),
+                    "y" => s.pos[1].is_none(),
+                    "z" => s.pos[2].is_none(),
+                    "dx" => s.delta[0].is_none(),
+                    "dy" => s.delta[1].is_none(),
+                    "dz" => s.delta[2].is_none(),
+                    "x_rotation" => s.rot_x.is_none(),
+                    "y_rotation" => s.rot_y.is_none(),
+                    "limit" => !s.current && !limited,
+                    "sort" => !s.current && !sorted,
+                    "scores" => !scores,
+                    "advancements" => !advancements,
+                    _ => true,
+            }
+        };
+    }
+    r.hint(|| Hint::Keys(OPTIONS.into_iter().filter(|k| can!(*k)).collect()));
     r.skip_ws();
     while r.can_read() && r.peek() != ']' {
         r.skip_ws();
@@ -278,10 +332,12 @@ fn options(r: &mut Reader, s: &mut Selector) -> CResult<()> {
             r.pos = at;
             Err(CmdError::tr("argument.entity.options.inapplicable", vec![t(opt)]).at(r))
         };
-        let known = ["name", "distance", "level", "x", "y", "z", "dx", "dy", "dz", "x_rotation", "y_rotation", "limit", "sort", "gamemode", "team", "type", "tag", "nbt", "scores", "advancements", "predicate"];
-        if !known.contains(&key.as_str()) {
+        if !OPTIONS.contains(&key.as_str()) {
             r.pos = start;
             return Err(CmdError::tr("argument.entity.options.unknown", vec![t(&key)]).at(r));
+        }
+        if !can!(key.as_str()) {
+            return inapplicable(r, start, &key);
         }
         r.skip_ws();
         if !r.can_read() || r.peek() != '=' {
@@ -290,6 +346,7 @@ fn options(r: &mut Reader, s: &mut Selector) -> CResult<()> {
         }
         r.skip();
         r.skip_ws();
+        r.hint(|| Hint::Nothing);
         let vstart = r.pos;
         match key.as_str() {
             "name" => {
@@ -302,9 +359,6 @@ fn options(r: &mut Reader, s: &mut Selector) -> CResult<()> {
                 s.filters.push(Filter::Name(v, inv));
             }
             "distance" => {
-                if s.distance.is_some() {
-                    return inapplicable(r, start, "distance");
-                }
                 let v = read_range_f64(r)?;
                 if v.0.is_some_and(|x| x < 0.0) || v.1.is_some_and(|x| x < 0.0) {
                     r.pos = vstart;
@@ -314,9 +368,6 @@ fn options(r: &mut Reader, s: &mut Selector) -> CResult<()> {
                 s.world_limited = true;
             }
             "level" => {
-                if s.level.is_some() {
-                    return inapplicable(r, start, "level");
-                }
                 let v = read_range_i64(r)?;
                 if v.0.is_some_and(|x| x < 0) || v.1.is_some_and(|x| x < 0) {
                     r.pos = vstart;
@@ -332,15 +383,11 @@ fn options(r: &mut Reader, s: &mut Selector) -> CResult<()> {
                     _ => 2,
                 };
                 let slot = if key.starts_with('d') { &mut s.delta[i] } else { &mut s.pos[i] };
-                if slot.is_some() {
-                    return inapplicable(r, start, &key);
-                }
                 *slot = Some(r.read_double()?);
                 s.world_limited = true;
             }
             "x_rotation" | "y_rotation" => {
-                let v = read_range_f64(r)?;
-                let v = (v.0.map(|x| x as f32), v.1.map(|x| x as f32));
+                let v = read_range_degrees(r)?;
                 if key == "x_rotation" {
                     s.rot_x = Some(v);
                 } else {
@@ -348,9 +395,6 @@ fn options(r: &mut Reader, s: &mut Selector) -> CResult<()> {
                 }
             }
             "limit" => {
-                if s.current || limited {
-                    return inapplicable(r, start, "limit");
-                }
                 let n = r.read_int()?;
                 if n < 1 {
                     r.pos = vstart;
@@ -360,10 +404,8 @@ fn options(r: &mut Reader, s: &mut Selector) -> CResult<()> {
                 limited = true;
             }
             "sort" => {
-                if s.current || sorted {
-                    return inapplicable(r, start, "sort");
-                }
                 let v = r.read_unquoted();
+                r.hint(|| Hint::Sort);
                 s.order = match v.as_str() {
                     "nearest" => Order::Nearest,
                     "furthest" => Order::Furthest,
@@ -377,6 +419,7 @@ fn options(r: &mut Reader, s: &mut Selector) -> CResult<()> {
                 sorted = true;
             }
             "gamemode" => {
+                r.hint(|| Hint::GameMode { plain: gm_st.can(false), negated: gm_st.can(true) });
                 let inv = invert(r);
                 if !gm_st.can(inv) {
                     return inapplicable(r, vstart, "gamemode");
@@ -400,15 +443,17 @@ fn options(r: &mut Reader, s: &mut Selector) -> CResult<()> {
                 s.filters.push(Filter::Team(v, inv));
             }
             "type" => {
+                r.hint(|| Hint::Type { plain: type_st.can(false), negated: type_st.can(true), tags: type_tags.clone() });
                 let inv = invert(r);
                 r.skip_ws();
                 if r.can_read() && r.peek() == '#' {
                     r.skip();
                     r.skip_ws();
                     let id = r.read_id()?;
-                    if type_st.positive || type_tags.contains(&id) {
+                    if type_tags.contains(&id) {
                         return inapplicable(r, vstart, "type");
                     }
+                    type_st.several = true;
                     type_tags.push(id.clone());
                     s.filters.push(Filter::TypeTag(id, inv));
                 } else {
@@ -416,7 +461,7 @@ fn options(r: &mut Reader, s: &mut Selector) -> CResult<()> {
                         return inapplicable(r, vstart, "type");
                     }
                     let id = r.read_id()?;
-                    if !crate::data::java_registry("entity_type").is_empty() && !crate::data::java_registry("entity_type").contains(&super::reader::short_id(&id)) && !super::args::entity_type_exists(&id) {
+                    if !super::args::entity_type_exists(&id) {
                         r.pos = vstart;
                         return Err(CmdError::tr("argument.entity.options.type.invalid", vec![t(&id)]).at(r));
                     }
@@ -441,9 +486,6 @@ fn options(r: &mut Reader, s: &mut Selector) -> CResult<()> {
                 s.filters.push(Filter::Nbt(c, inv));
             }
             "scores" => {
-                if scores {
-                    return inapplicable(r, start, "scores");
-                }
                 r.expect('{')?;
                 r.skip_ws();
                 let mut list = Vec::new();
@@ -453,7 +495,7 @@ fn options(r: &mut Reader, s: &mut Selector) -> CResult<()> {
                     r.skip_ws();
                     r.expect('=')?;
                     r.skip_ws();
-                    list.push((name, read_range_i64(r)?));
+                    last_wins(&mut list, name, read_range_i64(r)?);
                     r.skip_ws();
                     if r.can_read() && r.peek() == ',' {
                         r.skip();
@@ -466,9 +508,6 @@ fn options(r: &mut Reader, s: &mut Selector) -> CResult<()> {
                 scores = true;
             }
             "advancements" => {
-                if advancements {
-                    return inapplicable(r, start, "advancements");
-                }
                 r.expect('{')?;
                 r.skip_ws();
                 let mut list = Vec::new();
@@ -488,7 +527,7 @@ fn options(r: &mut Reader, s: &mut Selector) -> CResult<()> {
                             r.skip_ws();
                             r.expect('=')?;
                             r.skip_ws();
-                            crit.push((c, r.read_bool()?));
+                            last_wins(&mut crit, c, r.read_bool()?);
                             r.skip_ws();
                             if r.can_read() && r.peek() == ',' {
                                 r.skip();
@@ -497,9 +536,9 @@ fn options(r: &mut Reader, s: &mut Selector) -> CResult<()> {
                         r.skip_ws();
                         r.expect('}')?;
                         r.skip_ws();
-                        list.push((id, AdvancementCheck::Criteria(crit)));
+                        last_wins(&mut list, id, AdvancementCheck::Criteria(crit));
                     } else {
-                        list.push((id, AdvancementCheck::Done(r.read_bool()?)));
+                        last_wins(&mut list, id, AdvancementCheck::Done(r.read_bool()?));
                     }
                     r.skip_ws();
                     if r.can_read() && r.peek() == ',' {
@@ -521,9 +560,13 @@ fn options(r: &mut Reader, s: &mut Selector) -> CResult<()> {
             _ => unreachable!(),
         }
         r.skip_ws();
+        r.hint(|| Hint::NextOrClose);
         if r.can_read() {
             match r.peek() {
-                ',' => r.skip(),
+                ',' => {
+                    r.skip();
+                    r.hint(|| Hint::Keys(OPTIONS.into_iter().filter(|k| can!(*k)).collect()));
+                }
                 ']' => break,
                 _ => return Err(CmdError::key("argument.entity.options.unterminated").at(r)),
             }
@@ -531,9 +574,18 @@ fn options(r: &mut Reader, s: &mut Selector) -> CResult<()> {
     }
     if r.can_read() {
         r.skip();
+        r.hint(|| Hint::Nothing);
         Ok(())
     } else {
         Err(CmdError::key("argument.entity.options.unterminated").at(r))
+    }
+}
+
+/// What `scores` and `advancements` ask, by name: said twice, the last one counts.
+fn last_wins<K: PartialEq, V>(list: &mut Vec<(K, V)>, key: K, value: V) {
+    match list.iter_mut().find(|(k, _)| *k == key) {
+        Some((_, v)) => *v = value,
+        None => list.push((key, value)),
     }
 }
 

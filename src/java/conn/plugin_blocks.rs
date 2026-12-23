@@ -244,19 +244,41 @@ impl Play {
             let particle = crate::game::particle::Particle { ty, java, bedrock: "", always: false };
             self.cmd_event(&crate::game::command_out::CmdEvent::Particle { particle, force: false, pos: centre, delta: [0.25; 3], speed: 0.0, count: 48 });
         }
-        if let Some(snd) = crate::data::sounds::block_sounds(state).filter(|s| !s.break_sound.is_empty()) {
-            self.c.send(cb::SOUND, |b| {
-                super::sounds::put_sound(b, snd.break_sound);
-                b.var(4); // SoundSource.BLOCKS
-                for v in centre {
-                    b.i32_be((v * 8.0) as i32);
-                }
-                b.f32_be((snd.volume + 1.0) / 2.0);
-                b.f32_be(snd.pitch * 0.8);
-                b.i64_be(fastrand::i64(..));
-            });
+        if let Some(snd) = crate::data::sounds::block_sounds(state) {
+            self.block_sound(pos, snd.break_sound, (snd.volume + 1.0) / 2.0, snd.pitch * 0.8);
         }
         true
+    }
+
+    /// The sound of a blow on the plugin block at `pos`, which someone digs, for the same reason:
+    /// the game's own (level event 2020) is that of the block the client was shown. False when no
+    /// plugin block is there.
+    pub(super) fn plugin_hit_sound(&mut self, pos: [i32; 3]) -> bool {
+        let state = self.world.get_block(pos[0], pos[1], pos[2]);
+        if !registry().is_custom(state) {
+            return false;
+        }
+        if let Some(snd) = crate::data::sounds::block_sounds(state) {
+            self.block_sound(pos, snd.hit, (snd.volume + 1.0) / 8.0, snd.pitch * 0.5);
+        }
+        true
+    }
+
+    /// A sound at a block, by the name of its event ("" for none).
+    fn block_sound(&mut self, pos: [i32; 3], name: &str, volume: f32, pitch: f32) {
+        if name.is_empty() {
+            return;
+        }
+        self.c.send(cb::SOUND, |b| {
+            super::sounds::put_sound(b, name);
+            b.var(4); // SoundSource.BLOCKS
+            for v in pos {
+                b.i32_be(v * 8 + 4);
+            }
+            b.f32_be(volume);
+            b.f32_be(pitch);
+            b.i64_be(fastrand::i64(..));
+        });
     }
 
     /// Light around glowing plugin blocks, as the server worked it out
