@@ -136,7 +136,7 @@ impl Sim {
             p.send(Event::HurtTilt { yaw: (mob::atan2(z, x) * (180.0 / std::f32::consts::PI) as f64 - p.snap.pos.yaw as f64) as f32 });
         }
         match self.s.combat.knockback {
-            Flavor::Java => self.knock_player(id, 0.4, x, z),
+            Flavor::Java => self.knock_player(id, mob::combat::KNOCKBACK, x, z),
             Flavor::Bedrock => {
                 let Some(t) = self.knock_target_bedrock(id) else { return };
                 let turn = fastrand::f64() * std::f64::consts::TAU;

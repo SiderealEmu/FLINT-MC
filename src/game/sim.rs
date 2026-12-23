@@ -2982,9 +2982,13 @@ impl Sim {
                 self.doing(id, |s| {
                     s.sleep_tick(id);
                     s.boots_tick(id);
+                    s.fx_tick(id);
                     s.player_base_tick(id);
                     s.player_event_tick(id);
-                    s.fx_tick(id);
+                    s.fx_gear(id);
+                    if let Some(p) = s.players.get_mut(&id) {
+                        p.impulse_grace = p.impulse_grace.saturating_sub(1);
+                    }
                     s.compass_tick(id);
                     s.player_stats_tick(id);
                     s.player_fall_flying(id);
@@ -3484,7 +3488,6 @@ impl Sim {
         }
         p.attack_ticker = p.attack_ticker.saturating_add(1);
         melee::melee_tick(p, &combat_rules, aims);
-        p.impulse_grace = p.impulse_grace.saturating_sub(1);
         p.spawn_protection = p.spawn_protection.saturating_sub(1);
         p.xp_delay = p.xp_delay.saturating_sub(1);
         let held = (p.inv.selected, p.inv.held().id);

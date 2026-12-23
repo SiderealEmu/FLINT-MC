@@ -1963,7 +1963,6 @@ pub fn base_tick(m: &mut Mob, cx: &mut Cx) {
     if m.invulnerable_time > 0 {
         m.invulnerable_time -= 1;
     }
-    m.impulse.0 -= (m.impulse.0 > 0) as i32;
 }
 
 pub fn set_air(m: &mut Mob, air: i32) {

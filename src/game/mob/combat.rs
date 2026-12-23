@@ -408,6 +408,9 @@ impl Blow {
     }
 }
 
+/// How hard an ordinary blow throws (a `float` in vanilla).
+pub const KNOCKBACK: f64 = 0.4f32 as f64;
+
 /// `LivingEntity.dealDefaultKnockback`: the push every hit gives, away from its source.
 pub fn default_knockback(m: &mut Mob, cx: &Cx, d: &Damage, amount: f32) {
     let (mut xd, mut zd) = (0.0, 0.0);
@@ -415,7 +418,7 @@ pub fn default_knockback(m: &mut Mob, cx: &Cx, d: &Damage, amount: f32) {
         xd = p[0] - m.pos[0];
         zd = p[2] - m.pos[2];
     }
-    knockback(m, 0.4, xd, zd, Blow::of(cx, d.attacker, amount, false));
+    knockback(m, KNOCKBACK, xd, zd, Blow::of(cx, d.attacker, amount, false));
 }
 
 /// `LivingEntity.knockback`, dealt by `blow` when someone is to blame for it.
@@ -515,6 +518,8 @@ fn drop_all_loot(m: &mut Mob, cx: &mut Cx, d: &Damage) {
             let seed = m.death_loot.as_ref().map_or(0, |l| l.1);
             drops::drop(m, cx, &table, About::Death { damage: *d, killer, seed });
         }
+        // `Mob.dropFromLootTable`: once.
+        m.death_loot = m.death_loot.take().filter(|l| l.1 != 0).map(|l| Box::new((None, l.1)));
         m.b.drop_custom_loot(m, cx, d, by_player, looting);
         // Looting works on this for players alone (and by the tables in `cx.guard`, on a
         // weapon that has enchantments of a data pack).

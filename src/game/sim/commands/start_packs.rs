@@ -487,6 +487,9 @@ mod tests {
                     "minecraft:equipment_drops": [{"enchanted": "victim", "effect": {"type": "minecraft:set", "value": 0}}]}))),
                 ("e/enchantment/fan.json", own(json!({"minecraft:projectile_count": one("add", "value", 2.0), "minecraft:ammo_use": [{"effect": {"type": "minecraft:set", "value": 0}}],
                     "minecraft:projectile_spawned": [{"effect": {"type": "minecraft:ignite", "duration": 10}}]}))),
+                ("e/enchantment/soft.json", own(json!({"minecraft:damage": [{"effect": {"type": "minecraft:multiply", "factor": 0}}]}))),
+                ("e/enchantment/here.json", own(json!({"minecraft:location_changed": [{"effect": slow}],
+                    "minecraft:tick": [{"effect": {"type": "minecraft:apply_impulse", "direction": [0, 0, 0], "coordinate_scale": [1, 1, 1], "magnitude": 1}}]}))),
             ],
         );
         read(&dir, None).unwrap();
@@ -521,6 +524,37 @@ mod tests {
             assert_eq!(run(&mut s, &format!("data get entity {T} active_effects[0].id")), "\"minecraft:slowness\"");
             assert_eq!(s.players[&id].inv.held().damage(), 3);
         }
+
+        // Even a blow whose harm an enchantment takes away is one: it throws and wears the sword.
+        summon(&mut s, "zombie", "");
+        run(&mut s, r#"item replace entity p1000 weapon.mainhand with iron_sword[enchantments={"e:soft":1}]"#);
+        ready(&mut s);
+        let m = *s.mobs.list.keys().next().unwrap();
+        s.attack(id, m);
+        let it = &s.mobs.list[&m];
+        assert_eq!((it.health, it.vel, s.players[&id].inv.held().damage()), (100.0, [0.0, 0.0, 0.4f32 as f64], 1));
+
+        // What begins in a place has begun once its other effects have had their tick when it has
+        // just put the thing on, and before that when it is in another block. New data takes nothing
+        // of it away, nor the armour of what it wears.
+        summon(&mut s, "zombie", "");
+        s.run_tick();
+        run(&mut s, &format!(r#"item replace entity {T} armor.chest with iron_chestplate[enchantments={{"e:here":1}}]"#));
+        let lasts = |s: &mut Sim| run(s, &format!("data get entity {T} active_effects[0].duration"));
+        s.run_tick();
+        assert_eq!(lasts(&mut s), "100");
+        s.run_tick();
+        assert_eq!(lasts(&mut s), "99");
+        run(&mut s, &format!("tp {T} 0.5 -60 3.5"));
+        s.run_tick();
+        assert_eq!(lasts(&mut s), "99");
+        s.run_tick();
+        run(&mut s, &format!("data merge entity {T} {{Motion:[0d,0d,0d]}}"));
+        assert_eq!(run(&mut s, &format!("attribute {T} armor get")).rsplit(' ').next(), Some("6.0"));
+        assert_eq!(run(&mut s, &format!("data get entity {T} current_impulse_context_reset_grace_time")), "9");
+        s.run_tick();
+        assert_eq!(run(&mut s, &format!("attribute {T} armor get")).rsplit(' ').next(), Some("6.0"));
+        assert_eq!(lasts(&mut s), "97");
 
         // Worn by a zombie: more health, armour while it stands on stone, a fifth of the harm
         // less and none from fire, and whoever hits it burns. Its boots stay as new, and drop:

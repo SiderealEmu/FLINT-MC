@@ -275,7 +275,7 @@ impl Sim {
             sharp: enchant_bonus(rules.damage, &weapon, None),
             weapon,
         };
-        if sw.total <= 0.0 {
+        if !sw.strikes {
             return None;
         }
         if sw.sprint_knock {
@@ -481,7 +481,7 @@ impl Sim {
                 if self.hurt(pid, dmg, h.kind, Some(id), 0.0) {
                     // The hurt's own push, then 0.4 along the swing.
                     match rules.knockback {
-                        Flavor::Java => self.knock_player(pid, 0.4, h.look[0], h.look[1]),
+                        Flavor::Java => self.knock_player(pid, mob::combat::KNOCKBACK, h.look[0], h.look[1]),
                         Flavor::Bedrock => self.knock_player_bedrock(pid, h.apos, h.look, false, 0, old),
                     }
                     self.post_attack(pid, &d, None);
@@ -504,7 +504,7 @@ impl Sim {
             if self.hurt_mob(mid, dmg, h.kind, Some(id)) {
                 if let Some(m) = self.mobs.list.get_mut(&mid) {
                     let blow = me.as_ref().map(|e| mob::combat::Blow::by(e, dmg, false));
-                    mob::combat::knockback(m, 0.4, h.look[0], h.look[1], blow);
+                    mob::combat::knockback(m, mob::combat::KNOCKBACK, h.look[0], h.look[1], blow);
                 }
                 self.post_attack(mid, &d, None);
             }
