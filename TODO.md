@@ -727,6 +727,8 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Plugins that change hundreds of thousands of blocks at once (world editors, arenas that are as
   they were before the round), with a small world editor as the example (API 0.82). Tested with
   scripted clients.
+- [x] Plugins that talk with mods in Java players' games (custom payload channels), and look at land from
+  afar that nobody has been to (API 0.85). Tested with scripted clients and the Distant Horizons mod.
 - [ ] Structures and caves in the land that plugins make themselves
 - [x] TCP connections for plugins, and ports they listen on, where the server's owner allows them,
   with a plugin that rewards votes from server lists as the example (API 0.83). Tested with a
@@ -845,7 +847,9 @@ side ([guide](plugin-sdk/README.md)).
   clients of both editions.
 - [x] `flint --new-plugin <folder>` makes a folder to write a Rust plugin in, with the SDK and the
   guide in it, and `[plugins] watch` loads plugins again when their files change
-- [ ] SDKs and tested examples for more languages (C#, Go, Python)
+- [x] Plugins in Python: an SDK with a build tool, commands made of functions, types for editors, `async`/`await`,
+  an example and a guide ([page](plugin-sdk/python/README.md)). Tested with scripted clients of both editions.
+- [ ] SDKs and tested examples for more languages (C#, Go)
 
 ## Performance
 

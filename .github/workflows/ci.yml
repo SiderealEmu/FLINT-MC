@@ -88,6 +88,17 @@ jobs:
         run: npm ci --no-audit --no-fund && npm test && npm run examples
         shell: bash
         working-directory: plugin-sdk/js
+      # Plugins in Python: the same (quiz). mypy looks whether the example goes by the types.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Python plugin SDK
+        run: |
+          pip install --disable-pip-version-check --quiet . mypy==2.5.0
+          python -m unittest discover -s tests
+          flint-plugin build examples/quiz --out ../target/wasm32-wasip2/release/quiz.wasm
+        shell: bash
+        working-directory: plugin-sdk/python
       - name: Build tests
         run: cargo test --profile ci --locked --no-run
       - name: Test
@@ -95,6 +106,7 @@ jobs:
         env:
           FLINT_REQUIRE_PLUGIN_TESTS: 1
           FLINT_REQUIRE_JS_PLUGIN: 1
+          FLINT_REQUIRE_PYTHON_PLUGIN: 1
       # The SCTP library has Flint's own way of sending (vendor/sctp-proto/FLINT.md).
       - name: Test the SCTP library
         if: matrix.name == 'linux-x86_64'

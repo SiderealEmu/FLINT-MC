@@ -3312,6 +3312,35 @@ async function fortune(c, run, eye, rid) {
   await run('/gamemode creative'); await run('/clear')
 }
 
+// The example written in Python (plugin-sdk/python/examples/quiz): a question in the chat whose
+// answer it waits for, a trophy for it, and a question of one's own on a form.
+async function quiz(c, run, chat) {
+  const texts = () => (c.got.text || []).map(t => t.message || '')
+  const reg = ((c.got.item_registry || [])[0] || {}).itemstates || []
+  const trophy = reg.find(e => e.name === 'quiz:trophy')
+  const file = process.env.FLINT_QUIZ || require('path').join(__dirname, '../../plugin-sdk/python/examples/quiz/questions.txt')
+  const known = new Map(fs.readFileSync(file, 'utf8').trim().split('\n').map(line => line.split('|').map(part => part.trim())).map(([q, ...a]) => [q, a]))
+  known.set('Who asks here?', ['a robot', 'robot'])
+  await run('/clear BedPlug quiz:trophy')
+  c.got.inventory_slot = []
+  const asked = ((await run('/quiz', 600)).find(t => t.startsWith('§eQuiz: ')) || '').slice(8)
+  const answers = known.get(asked) || ['?']
+  const early = (await chat('no idea, really')).filter(t => t.includes('knew'))
+  const late = (await chat(answers[answers.length - 1].toUpperCase())).filter(t => t.includes('knew'))
+  const slot = (c.got.inventory_slot || []).filter(p => trophy && p.item && p.item.network_id === trophy.runtime_id).pop()
+  check('a plugin in Python hears the right answer and gives its trophy', known.has(asked) && !early.length && late.length === 1 && late[0] === `§6BedPlug§r knew it: ${answers[0]}` && slot && slot.item.count === 1,
+    short([asked, early, late, slot && slot.item]))
+  c.got.modal_form_request = []
+  await run('/quiz add', 600)
+  const form = (c.got.modal_form_request || []).pop()
+  const shown = form ? JSON.parse(form.data) : {}
+  c.got.text = []
+  if (form) c.queue('modal_form_response', { form_id: form.form_id, has_response_data: true, data: '["Who asks here?","A robot, robot"]\n', has_cancel_reason: false })
+  await sleep(500)
+  check('its form takes a question', shown.title === 'A new question' && (shown.content || []).length === 2 && texts().includes('§aIt will be asked.'), short([shown, texts()]))
+  await run('/clear BedPlug quiz:trophy')
+}
+
 // What only one player sees (API 0.61), with the hunt plugin: gold that is not there, and words.
 async function hunt(c, run, eye, me) {
   const fx = Math.floor(eye.x), fy = Math.round(eye.y - 1.62), fz = Math.floor(eye.z)
@@ -3795,6 +3824,7 @@ async function main() {
   if (has('market')) await market(c, run, eye, BigInt(start.runtime_entity_id))
   if (has('arena')) await worlds(c, run)
   if (has('Fortune')) await fortune(c, run, eye, BigInt(start.runtime_entity_id))
+  if (has('quiz')) await quiz(c, run, chat)
   if (has('graves')) await graves(c, run, eye, BigInt(start.runtime_entity_id))
   if (has('locks')) await locks(c, run, eye)
   if (has('smithy')) await smithy(c, run, eye)

@@ -198,6 +198,7 @@ pub mod sb {
     pub const CONTAINER_BUTTON_CLICK: i32 = 17;
     pub const CONTAINER_CLICK: i32 = 18;
     pub const COOKIE_RESPONSE: i32 = 21;
+    pub const CUSTOM_PAYLOAD: i32 = 22;
     pub const RENAME_ITEM: i32 = 49;
     pub const SELECT_TRADE: i32 = 52;
     pub const SEEN_ADVANCEMENTS: i32 = 51;

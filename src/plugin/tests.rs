@@ -178,6 +178,10 @@ impl Host for Mock {
     fn reads(&mut self) -> Option<Arc<dyn jobs::Reads>> {
         self.land.clone()
     }
+    fn send_to_mod(&mut self, player: i32, channel: &str, data: Vec<u8>) -> Result<(), String> {
+        self.log.push(format!("mod {player} {channel} {} bytes {:?}", data.len(), &data[..data.len().min(10)]));
+        Ok(())
+    }
     fn server_info(&self) -> ServerInfo {
         ServerInfo {
             version: "9.9.9".into(),
@@ -2408,6 +2412,9 @@ impl jobs::Reads for Plains {
             surface_biomes: vec![0; 256],
         })
     }
+    fn look_from_afar(&self, _: Dimension, chunks: &[ChunkPos], _: &dyn Fn() -> bool) -> Result<Vec<ChunkBlocks>, String> {
+        chunks.iter().map(|c| self.read_chunk(ChunkPos { x: c.x.max(0), ..*c }).ok_or("no land".into())).collect()
+    }
     fn saved_regions(&self, _: Dimension) -> Vec<(i32, i32)> {
         Vec::new()
     }
@@ -2466,6 +2473,30 @@ fn a_plugin_changes_many_blocks_at_once() {
     assert!(run(&mut rt, &mut g, &steve, "copy").iter().any(|l| l.contains("8 blocks copied")));
     // It turns round whoever pastes it: 3 to the west is 3 to the north.
     assert_eq!(sets(run(&mut rt, &mut g, &steve, "paste right noair")), ["set 2 of 4x2x1 at 33 64 2 ( minecraft:stone) TemplateTurn::Right 1"]);
+}
+
+#[test]
+fn mods_in_players_games_are_answered() {
+    let Some(dir) = folder("mods", &["outlook", "misbehave"]) else { return };
+    let mut g = Mock { land: Some(Arc::new(Plains)), ..Mock::new() };
+    let mut rt = Runtime::load(&Settings { job_threads: 2, ..settings(&dir) }).unwrap();
+    rt.enable_all(&mut g);
+    let open = || mods::open_channels().is_some_and(|c| c.split(|b| *b == 0).any(|c| c == b"outlook:land"));
+    assert!(open());
+    g.take();
+    let steve = g.get(1).unwrap();
+    // Something that is no question, and a channel nobody opened.
+    rt.on_mod_message(&mut g, &steve, "outlook:land", b"what?");
+    rt.on_mod_message(&mut g, &steve, "outlook:sea", &[0; 8]);
+    rt.on_mod_message(&mut g, &steve, "outlook:land", &[0, 0, 0, 7, 0, 0, 0, 0]);
+    // The chunk's two numbers, and 256 heights.
+    assert_eq!(wait_for(&mut rt, &mut g, 1), ["mod 1 outlook:land 520 bytes [0, 0, 0, 7, 0, 0, 0, 0, 0, 15]"]);
+    let cmds = rt.take_commands().unwrap();
+    rt.on_command(&mut g, command(&cmds, "outlook"), CommandSender::Player(steve), &[]);
+    let said = wait_for(&mut rt, &mut g, 4);
+    assert!(said.len() == 4 && said[1].contains("East: minecraft:plains, "), "{said:?}");
+    drop(rt);
+    assert!(!open());
 }
 
 #[test]
@@ -3015,6 +3046,61 @@ fn a_plugin_in_javascript_runs_as_any_other() {
     let steve = Player { location: Location { x: 3.0, z: -20.0, ..steve.location.clone() }, ..steve };
     assert!(run(&mut rt, &mut g, &steve, &["wheat"]).is_empty());
     assert_eq!(wait_for(&mut rt, &mut g, 1), ["msg 1 §6The ripe wheat around is good for 600 cookies."]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The example written in Python, which comes along in its file:
+///   pip install ./plugin-sdk/python
+///   flint-plugin build plugin-sdk/python/examples/quiz --out plugin-sdk/target/wasm32-wasip2/release/quiz.wasm
+/// Skipped where it is not built, unless FLINT_REQUIRE_PYTHON_PLUGIN is set (CI).
+#[test]
+fn a_plugin_in_python_runs_as_any_other() {
+    if !wasm_dir().is_some_and(|d| d.join("quiz.wasm").is_file()) {
+        assert!(std::env::var_os("FLINT_REQUIRE_PYTHON_PLUGIN").is_none(), "build the Python example: see plugin-sdk/python/README.md");
+        return;
+    }
+    let dir = folder("python", &["quiz"]).unwrap();
+    let mut g = Mock { land: Some(Arc::new(Plains)), ..Mock::new() };
+    let mut rt = Runtime::load(&settings(&dir)).expect("plugins load");
+    let declared = rt.content();
+    let (plugin, trophy) = &declared.items[0];
+    assert_eq!((plugin.as_str(), trophy.name.as_str(), trophy.max_stack, trophy.glint), ("quiz", "trophy", 16, true));
+    assert!(trophy.texture.starts_with(b"\x89PNG") && matches!(&trophy.traits, Some(t) if t.rarity == Rarity::Rare && t.description == ["For somebody who knew"]));
+    rt.enable_all(&mut g);
+    assert_eq!(rt.list(), vec![("quiz".into(), "0.1.0".into(), true)]);
+    let cmds = rt.take_commands().expect("commands");
+    let (steve, alex) = (g.get(1).unwrap(), g.get(2).unwrap());
+    let run = |rt: &mut Runtime, g: &mut Mock, who: &Player, words: &[&str]| {
+        let known = rt.on_command(g, command(&cmds, "quiz"), CommandSender::Player(who.clone()), &args(words));
+        (known, g.take())
+    };
+    assert_eq!(run(&mut rt, &mut g, &steve, &["top"]), (true, vec!["msg 1 Nobody has won yet.".into()]));
+
+    // A question for everybody, and the first who knows it: a function that waits for the chat.
+    let (_, asked) = run(&mut rt, &mut g, &steve, &[]);
+    let question = asked[0].strip_prefix("broadcast §eQuiz: ").unwrap_or_else(|| panic!("{asked:?}"));
+    let known = include_str!("../../plugin-sdk/python/examples/quiz/questions.txt").lines().find_map(|l| l.strip_prefix(question)).expect("a question of its own");
+    let answers: Vec<&str> = known.trim_start_matches(" |").split('|').map(str::trim).collect();
+    assert_eq!(run(&mut rt, &mut g, &alex, &[]).1, ["msg 2 §cOne question at a time."]);
+    rt.on_chat(&mut g, &steve, "I have no idea".into());
+    assert!(g.take().is_empty());
+    rt.on_chat(&mut g, &alex, format!(" {}", answers.last().unwrap().to_uppercase()));
+    assert_eq!(g.take(), [format!("broadcast §6Alex§r knew it: {}", answers[0]), "give 2 quiz:trophy 1".into()]);
+    assert_eq!(run(&mut rt, &mut g, &steve, &["top"]).1, ["msg 1 §6Alex§r knew 1"]);
+
+    // A form it waits for, kept in its store.
+    assert_eq!(run(&mut rt, &mut g, &steve, &["add"]).1, ["msg 1 §cOnly operators in the game write questions."]);
+    let steve = Player { op_level: 2, ..steve };
+    assert!(run(&mut rt, &mut g, &steve, &["add"]).1.is_empty());
+    let answer = FormResponse::Values(vec![FormValue::Text("Who?".into()), FormValue::Text("Me, I".into())]);
+    rt.on_form_response(&mut g, "quiz", &steve, 1, &answer);
+    assert_eq!(g.take(), ["msg 1 §aIt will be asked."]);
+
+    // Work on another core, in a copy of the plugin.
+    let steve = Player { location: Location { x: 3.0, z: 3.0, ..steve.location.clone() }, ..steve };
+    assert!(run(&mut rt, &mut g, &steve, &["land"]).1.is_empty());
+    let asked = wait_for(&mut rt, &mut g, 1);
+    assert_eq!(asked, ["broadcast §eQuiz: how high is the highest place around Steve? You have 20 seconds to guess"]);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
