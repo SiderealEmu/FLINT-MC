@@ -21,10 +21,28 @@ pub struct Mover {
     pub holds: Option<u16>,
 }
 
+/// How many blocks there are for each of so many keys: most places are asked about in vain, and
+/// this tells without a lock.
+struct Count(Box<[AtomicU32; 1024]>);
+
+impl Default for Count {
+    fn default() -> Count {
+        Count(Box::new([const { AtomicU32::new(0) }; 1024]))
+    }
+}
+
+impl Count {
+    #[inline]
+    fn of(&self, [x, y, z]: [i32; 3]) -> &AtomicU32 {
+        &self.0[((x & 15) | (z & 15) << 4 | (y & 3) << 8) as usize]
+    }
+}
+
 /// All of a level's.
 #[derive(Default)]
 pub struct Movers {
     any: AtomicBool,
+    count: Count,
     all: RwLock<All>,
     /// Goes up with every change.
     pub version: AtomicU64,
@@ -49,7 +67,10 @@ impl Movers {
         let here = all.at.entry(section(p)).or_default();
         match here.iter_mut().find(|o| o.0 == p) {
             Some(o) => o.1 = m,
-            None => here.push((p, m)),
+            None => {
+                here.push((p, m));
+                self.count.of(p).fetch_add(1, Ordering::Relaxed);
+            }
         }
         self.any.store(true, Ordering::Relaxed);
     }
@@ -59,7 +80,9 @@ impl Movers {
             self.version.fetch_add(1, Ordering::Relaxed);
             let mut all = self.all.write();
             if let Some(here) = all.at.get_mut(&section(p)) {
+                let had = here.len();
                 here.retain(|o| o.0 != p);
+                self.count.of(p).fetch_sub((had - here.len()) as u32, Ordering::Relaxed);
                 if here.is_empty() {
                     all.at.remove(&section(p));
                 }
@@ -88,7 +111,7 @@ impl Movers {
     /// `Mover::holds` of the one that will be at `p`.
     #[inline]
     pub fn holds(&self, p: [i32; 3]) -> Option<u16> {
-        if !self.any.load(Ordering::Relaxed) {
+        if self.count.of(p).load(Ordering::Relaxed) == 0 {
             return None;
         }
         self.all.read().at.get(&section(p))?.iter().find(|o| o.0 == p)?.1.holds
@@ -98,7 +121,7 @@ impl Movers {
     /// them are sixteenths, which floats hold exactly.)
     #[inline]
     pub fn boxes_at(&self, p: [i32; 3]) -> Vec<[f32; 6]> {
-        if !self.any.load(Ordering::Relaxed) {
+        if self.count.of(p).load(Ordering::Relaxed) == 0 {
             return Vec::new();
         }
         let all = self.all.read();

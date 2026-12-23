@@ -9,7 +9,9 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 /// How many changes a world remembers.
-const LAST: usize = 64;
+const LAST: usize = 1024;
+/// After more changes than this it is quicker to forget all blocks than to look which are meant.
+const FEW: u64 = 64;
 /// How many blocks are kept: 16 by 16, 4 high (those further on take the place of others).
 const KEPT: usize = 16 * 16 * 4;
 /// No block is here: the world ends long before.
@@ -177,7 +179,7 @@ impl Read {
     fn catch_up(&self, changes: &Changes, count: u64) {
         let seen = self.seen.replace(Some(count));
         if let Some(seen) = seen
-            && count.wrapping_sub(seen) < LAST as u64
+            && count.wrapping_sub(seen) < FEW
         {
             for n in seen..count {
                 let key = changes.last[n as usize % LAST].load(Ordering::Acquire);
@@ -211,10 +213,10 @@ mod tests {
             let mut at = || (rng.i32(-20..20), rng.i32(-3..4), rng.i32(-20..20));
             let (x, y, z) = at();
             let changes = match step % 1000 {
-                0 => 200,
-                1 => 64,
-                2 => 63,
-                _ => (step % 7 == 0) as i32,
+                0 => 2 * LAST,
+                1 => FEW as usize,
+                2 => FEW as usize - 1,
+                _ => (step % 7 == 0) as usize,
             };
             for _ in 0..changes {
                 let p = at();

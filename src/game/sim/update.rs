@@ -221,7 +221,7 @@ pub struct Engine {
 /// Whether a block without a behaviour of its own in redstone does something all the same when a
 /// neighbour changes: a table, because stone and the like are told far more often than anything
 /// else.
-fn hears(state: u16) -> bool {
+pub(super) fn hears(state: u16) -> bool {
     static T: std::sync::OnceLock<Vec<bool>> = std::sync::OnceLock::new();
     T.get_or_init(|| {
         let of = |b: &crate::data::blocks::BlockDef| {
@@ -777,7 +777,7 @@ impl Sim {
 
     /// Vanilla `neighborChanged`.
     fn exec_neighbor_changed(&mut self, state: u16, p: P, block: u16, way: Way, moved: bool) {
-        if kind::of(state) != Kind::Other && self.beyond_thought_of(state) || kind::of(state) == Kind::Other && self.helper.is_some() && (hears(state) || registry().is_custom(state)) && self.beyond_thought() {
+        if self.hears_beyond_thought(state) {
             return;
         }
         if registry().is_custom(state) {

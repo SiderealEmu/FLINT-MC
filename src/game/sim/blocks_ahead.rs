@@ -182,7 +182,9 @@ impl Round {
 struct Known {
     /// Its scheduled tick.
     ticks: bool,
-    /// What it does when a neighbour changes, when it is put down and when it goes.
+    /// What it does when a neighbour changes.
+    hears: bool,
+    /// What it does when it is put down and when it goes.
     acts: bool,
 }
 
@@ -200,7 +202,8 @@ fn of_kind(block: usize, state: u16) -> Known {
         Other => (false, interact::ib(state) == interact::Ib::None && plain()),
         _ => (false, false),
     };
-    Known { ticks, acts }
+    let hears = acts && kind::of(state) != Other || matches!(kind::of(state), PistonHead | MovingPiston) || kind::of(state) == Other && !super::update::hears(state);
+    Known { ticks, hears, acts }
 }
 
 impl Sim {
@@ -228,6 +231,12 @@ impl Sim {
     #[inline]
     pub(super) fn beyond_thought_of(&self, state: u16) -> bool {
         self.helper.is_some() && !known(state).acts && self.beyond_thought()
+    }
+
+    /// The same for what it does when a neighbour changes.
+    #[inline]
+    pub(super) fn hears_beyond_thought(&self, state: u16) -> bool {
+        self.helper.is_some() && !known(state).hears && self.beyond_thought()
     }
 
     /// In a thought: whether a block that takes another's place has to do with more than blocks.
