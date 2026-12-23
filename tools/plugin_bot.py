@@ -5109,10 +5109,10 @@ def news(op):
         op.run(f'summon arrow {x + 0.5} {y + 0.5} {z + 0.5} {{Motion:[1.5,0.0,0.0],NoGravity:1b}}', 0.6)
         said = heard()
         return said, passed(op, f'if block {x + 6} {y} {z} target[power=0]'), any('10.0f' in c for c in op.run('data get entity @e[type=pig,tag=shot_at,limit=1] Health'))
-    forbid('hitting'); spared = shot_at(); allow('hitting'); struck = shot_at()
+    forbid('hitting'); spared = shot_at(); allow('hitting'); pierced = shot_at()
     op.run('kill @e[type=pig,tag=shot_at]', 0.2); rung = shot_at()
-    expect(spared == (['an arrow hits a pig, but that is forbidden', f'an arrow hits the block at {x + 6} {y} {z}, but that is forbidden'], True, True) and struck[1:] == (True, False) and not rung[1],
-           f'a plugin lets shots fly through whoever is in their way, and a target does not mind them ({spared}, {struck}, {rung})')
+    expect(spared == (['an arrow hits a pig, but that is forbidden', f'an arrow hits the block at {x + 6} {y} {z}, but that is forbidden'], True, True) and pierced[1:] == (True, False) and not rung[1],
+           f'a plugin lets shots fly through whoever is in their way, and a target does not mind them ({spared}, {pierced}, {rung})')
     op.run(f'setblock {x + 6} {y} {z} air', 0.2); op.run('kill @e[type=arrow]', 0.2)
     op.run('gamerule spawn_mobs true', 0.2); op.run('clear', 0.3)
 
