@@ -109,8 +109,6 @@ struct Rx {
 
 #[derive(Default)]
 pub(in crate::game::sim) struct Waypoints {
-    /// Icons set by `/waypoint` on mobs (players keep theirs in their save).
-    pub mob_icons: HashMap<i32, Icon>,
     /// Mobs whose icon `/waypoint modify` changed: they are tracked from then on, also those
     /// that nobody sees for they transmit no farther than 0.
     by_hand: Vec<i32>,
@@ -498,7 +496,7 @@ impl Sim {
             }
             let range = m.attrs.get(mob_attr::WAYPOINT_TRANSMIT_RANGE);
             if range > 0.0 || self.cmd.waypoints.by_hand.contains(&id) {
-                let icon = self.cmd.waypoints.mob_icons.get(&id).cloned().unwrap_or_default();
+                let icon = m.locator_icon.as_deref().map(Icon::from_nbt).unwrap_or_default();
                 tx.push(Tx { id, uuid: m.uuid, pos: m.pos, spectator: false, range, icon: self.waypoint_icon(id, &icon) });
             }
         }
@@ -626,7 +624,7 @@ impl Sim {
     fn icon_of(&self, id: i32) -> Icon {
         match self.players.get(&id) {
             Some(p) => p.extra.compound("locator_bar_icon").map(Icon::from_nbt).unwrap_or_default(),
-            None => self.cmd.waypoints.mob_icons.get(&id).cloned().unwrap_or_default(),
+            None => self.mobs.list.get(&id).and_then(|m| m.locator_icon.as_deref()).map(Icon::from_nbt).unwrap_or_default(),
         }
     }
 
@@ -645,10 +643,8 @@ impl Sim {
                 by_hand.retain(|&m| m != id && self.ent_anywhere(m).is_some());
                 by_hand.push(id);
                 self.cmd.waypoints.by_hand = by_hand;
-                if icon.has_data() {
-                    self.cmd.waypoints.mob_icons.insert(id, icon);
-                } else {
-                    self.cmd.waypoints.mob_icons.remove(&id);
+                if let Some(m) = self.mob_mut(id) {
+                    m.locator_icon = icon.has_data().then(|| Box::new(icon.to_nbt()));
                 }
             }
         }

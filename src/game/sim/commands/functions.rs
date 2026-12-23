@@ -1119,6 +1119,21 @@ mod tests {
         s.console_command(&format!("scoreboard players get {who} s"), false).concat().split(" has ").nth(1)?.split(' ').next()?.parse().ok()
     }
 
+    /// A result stored in scores that only the game writes ends everything (vanilla throws).
+    #[test]
+    fn storing_in_a_read_only_objective_ends_it_all() {
+        let mut s = with_functions("store-read-only", &[
+            ("t:in", "execute store result score #x h run scoreboard players add #ran s 1\nscoreboard players add #ran s 1\n"),
+            ("t:out", "function t:in\nscoreboard players add #ran s 1\n"),
+        ]);
+        s.console_command("scoreboard objectives add h health", false);
+        let said = s.console_command("function t:out", false).concat();
+        assert_eq!((score(&mut s, "#ran"), said.as_str()), (Some(1), "Running function t:outAn unexpected error occurred while trying to execute that command"));
+        assert!(s.console_command("scoreboard players get #x h", false).concat().starts_with("Can't get value"));
+        s.console_command("scoreboard players add #ran s 1", false);
+        assert_eq!(score(&mut s, "#ran"), Some(2));
+    }
+
     /// `return run` ends the function before its command runs: also when that fails. A
     /// function that returned nothing leaves nothing to `execute store`, one whose command
     /// failed 0; if there was no such command (a macro without its arguments), nothing again.

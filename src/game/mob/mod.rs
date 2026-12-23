@@ -1356,6 +1356,8 @@ pub struct Mob {
     /// "DeathLootTable" and its seed (kept, not used yet): what it drops in place of its
     /// type's table. `/summon` and map makers set it.
     pub death_loot: Option<Box<(String, i64)>>,
+    /// `locator_bar_icon`: what `/waypoint modify` made of its mark (sim/commands/waypoint.rs).
+    pub locator_icon: Option<Box<crate::nbt::Compound>>,
     pub no_ai: bool,
     pub left_handed: bool,
     pub can_pick_up_loot: bool,
@@ -1470,7 +1472,7 @@ crate::clone_fields!(Mob {
     hurt_time, hurt_duration, invulnerable_time, last_hurt, last_hurt_by_mob, last_hurt_by_uuid, last_hurt_by_mob_time, last_hurt_by_player,
     last_hurt_by_player_time, last_hurt_mob, last_hurt_mob_time, last_damage, last_damage_tick, boots_at, fx, fire_ticks, extinguish_cooldown, air,
     frozen_ticks, age, no_action_time, attrs, effects, effects_dirty, equipment, drop_chances, equipment_dirty, gear_version, swing_time, persistent,
-    death_loot, no_ai, left_handed, can_pick_up_loot, silent, no_gravity, glowing, invulnerable, custom_name, custom_data, tags, team, target,
+    death_loot, locator_icon, no_ai, left_handed, can_pick_up_loot, silent, no_gravity, glowing, invulnerable, custom_name, custom_data, tags, team, target,
     unfit_target, home, leash, leash_spin, passengers, controller, vehicle, controlled_by_mob, steer, boarding_cooldown, portal, controlled, jockey,
     using, stabbed, in_boat, dry_below, ambient_sound_time, xp_reward, spawn_reason, came_as, seen_by, unsaved, baby_age, forced_age, forced_age_timer, age_lock_timer, in_love,
     love_cause, owner, vibration, stuck_things, sitting, anger_end, angry_at, data, tracker, viewers, removed, fresh, ai, kind, raider, b,
@@ -1702,6 +1704,7 @@ impl Mob {
             swing_time: 0,
             persistent: false,
             death_loot: None,
+            locator_icon: None,
             no_ai: false,
             left_handed: false,
             can_pick_up_loot: false,

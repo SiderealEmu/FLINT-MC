@@ -864,6 +864,8 @@ pub struct JoinInfo {
     pub dim: crate::world::dim::Dim,
     pub world: Arc<crate::world::World>,
     pub gamemode: u8,
+    /// In the air as when they left (spectators always).
+    pub flying: bool,
     pub own: SpawnInfo,
     pub others: Vec<PlayerSnapshot>,
     /// The game time and every world clock.

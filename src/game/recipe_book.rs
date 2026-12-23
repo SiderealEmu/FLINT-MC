@@ -200,8 +200,9 @@ impl RecipeBook {
         c.insert("recipes", keys(&self.known));
         c.insert("toBeDisplayed", keys(&self.highlight));
         for (names, vals) in SETTINGS.iter().zip(self.settings) {
-            for (n, v) in names.iter().zip(vals) {
-                c.insert(*n, Tag::Byte(v as i8));
+            // (Only what is on is saved.)
+            for (n, _) in names.iter().zip(vals).filter(|(_, on)| *on) {
+                c.insert(*n, Tag::Byte(1));
             }
         }
         c

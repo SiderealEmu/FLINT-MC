@@ -303,9 +303,6 @@ impl Sim {
             self.cmd.saved_away.insert(id);
         }
         self.watchers_along(id, trip);
-        if let Some(icon) = self.cmd.waypoints.mob_icons.remove(&id) {
-            self.cmd.waypoints.mob_icons.insert(new.id, icon);
-        }
         self.enter(trip.dim);
         let new = self.arrive_in(new, trip);
         for r in along {
