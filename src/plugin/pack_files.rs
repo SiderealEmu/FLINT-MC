@@ -91,7 +91,8 @@ fn problem(f: &PackFile) -> Option<String> {
 }
 
 /// The files and settings with nothing wrong. Where two plugins bring the same one, the first
-/// plugin's counts.
+/// plugin's counts, which is worth a word only when they differ: plugins that share a library
+/// bring the same files.
 pub fn check(files: Vec<(String, PackFile)>, look: Vec<(String, LookSetting)>) -> Extra {
     let mut out = Extra::default();
     let mut bytes = 0;
@@ -101,6 +102,9 @@ pub fn check(files: Vec<(String, PackFile)>, look: Vec<(String, LookSetting)>) -
             PackEdition::Java => (&mut out.java, format!("assets/{}", f.path)),
             PackEdition::Bedrock => (&mut out.bedrock, f.path.clone()),
         };
+        if into.get(&path) == Some(&f.contents) {
+            continue;
+        }
         let why = problem(&f).or_else(|| match () {
             _ if into.contains_key(&path) => Some("another one has that path; the first one counts".into()),
             _ if into.len() >= MAX_FILES => Some(format!("a pack holds at most {MAX_FILES} files of plugins")),
@@ -189,6 +193,10 @@ mod tests {
         let mut r = Reader::new(&data);
         assert_eq!((r.str(64).unwrap(), r.var().unwrap(), r.var().unwrap()), ("flint:look", 1, 1));
         assert_eq!((r.str(64).unwrap(), r.str(256).unwrap(), r.remaining()), ("sun.warmth", "0.5", 0));
+        // Two plugins with the same library: one copy.
+        let shared = [file(Bedrock, "ui/panel.json", b"{}"), file(Java, "panels/font/a.json", b"{}")];
+        let e = check([shared.clone(), shared].concat(), vec![]);
+        assert_eq!((e.java.len(), e.bedrock.len()), (1, 1));
         assert!(Extra::default().look_payload().is_none() && Extra::default().is_empty());
     }
 }
