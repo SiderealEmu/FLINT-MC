@@ -113,22 +113,22 @@ pub(in crate::game::sim) mod kind {
 pub(in crate::game::sim) enum F {
     Cond(Cond),
     Conds(Vec<Cond>),
-    Item(ItemPred),
+    /// Boxed, as all are that are much larger than the others.
+    Item(Box<ItemPred>),
     Items(Vec<ItemPred>),
     Bounds(Bounds),
     Int(i32),
     Holders(Holders),
-    Component(pred::CompPred),
+    Component(Box<pred::CompPred>),
     State(Vec<(String, StateMatch)>),
     Id(String),
     Effects(Vec<(String, EffectPred)>),
-    Damage(DamagePred),
-    Source(DmgSrcPred),
-    Distance(Distance),
-    /// Boxed, as it is much larger than the others.
+    Damage(Box<DamagePred>),
+    Source(Box<DmgSrcPred>),
+    Distance(Box<Distance>),
     Location(Box<LocPred>),
     /// occupied, full, empty
-    Slots([Bounds; 3]),
+    Slots(Box<[Bounds; 3]>),
 }
 
 fn ns(id: &str) -> String {
@@ -162,7 +162,7 @@ fn field(k: K, t: &Tag) -> Result<F, String> {
             Tag::List(_, l) => F::Conds(exact(l.iter().map(pred::condition).collect::<Result<_, _>>()?)),
             _ => return Err("Not a list".into()),
         },
-        K::Item => F::Item(pred::item_pred(t)?),
+        K::Item => F::Item(Box::new(pred::item_pred(t)?)),
         K::Items => match t {
             Tag::List(_, l) => F::Items(exact(l.iter().map(pred::item_pred).collect::<Result<_, _>>()?)),
             _ => return Err("Not a list".into()),
@@ -177,17 +177,17 @@ fn field(k: K, t: &Tag) -> Result<F, String> {
         K::Potion => {
             // (Read as the same test of an item is: short ids and the like.)
             let test = |ty: &str, v: Tag| Tag::Compound(crate::nbt::Compound(vec![(ty.into(), v)]));
-            F::Component(pred::item_pred(&test("predicates", test("potion_contents", t.clone())))?.partial.pop().ok_or("Not a potion test")?)
+            F::Component(Box::new(pred::item_pred(&test("predicates", test("potion_contents", t.clone())))?.partial.pop().ok_or("Not a potion test")?))
         }
         K::Effects => F::Effects(pred::effects(t)?),
-        K::Damage => F::Damage(pred::damage(t)?),
-        K::Source => F::Source(pred::damage_source(t)?),
-        K::Distance => F::Distance(pred::distance(t)?),
+        K::Damage => F::Damage(Box::new(pred::damage(t)?)),
+        K::Source => F::Source(Box::new(pred::damage_source(t)?)),
+        K::Distance => F::Distance(Box::new(pred::distance(t)?)),
         K::Location => F::Location(Box::new(pred::location(t)?)),
         K::Slots => {
             let Tag::Compound(c) = t else { return Err("Not a map".into()) };
             let b = |k: &str| c.get(k).map(pred::bounds).transpose().map(Option::unwrap_or_default);
-            F::Slots([b("occupied")?, b("full")?, b("empty")?])
+            F::Slots(Box::new([b("occupied")?, b("full")?, b("empty")?]))
         }
     })
 }
@@ -318,7 +318,7 @@ pub(super) fn read(id: &str, name: &str, place: usize, c: &serde_json::Value) ->
 pub(super) fn build(tree: &Tree, mut read: HashMap<String, Vec<(usize, Crit)>>) -> Triggers {
     let mut t = Triggers { by: (0..TRIGGERS.len()).map(|_| Vec::new()).collect(), ..Default::default() };
     for (i, a) in tree.list.iter().enumerate() {
-        for (k, mut c) in read.remove(&a.id).unwrap_or_default() {
+        for (k, mut c) in read.remove(&*a.id).unwrap_or_default() {
             c.adv = i;
             c.number = a.first + c.place as u32;
             t.by[k].push(c);
@@ -618,7 +618,8 @@ impl Sim {
             }
             only.sort_unstable();
             self.fire(id, kind::INVENTORY_CHANGED, Some(&only), |s, e| {
-                if let Some(F::Slots([o, f, em])) = e.crit.get("slots") {
+                if let Some(F::Slots(slots)) = e.crit.get("slots") {
+                    let [o, f, em] = &**slots;
                     if !(o.matches(occupied as f64) && f.matches(full as f64) && em.matches(empty as f64)) {
                         return false;
                     }
@@ -713,7 +714,7 @@ impl Sim {
     /// `BrewedPotionTrigger`: a potion taken out of a brewing stand.
     pub(in crate::game::sim) fn adv_brewed(&mut self, id: i32, contents: &Tag) {
         self.fire(id, kind::BREWED_POTION, None, |_, e| match e.crit.get("potion") {
-            Some(F::Component(p)) => crate::game::component_tests::matchers(None, std::slice::from_ref(p), &|_| Some(std::borrow::Cow::Borrowed(contents))),
+            Some(F::Component(p)) => crate::game::component_tests::matchers(None, std::slice::from_ref(&**p), &|_| Some(std::borrow::Cow::Borrowed(contents))),
             _ => true,
         });
     }
