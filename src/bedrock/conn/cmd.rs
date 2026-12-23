@@ -586,7 +586,7 @@ impl Conn {
                 self.title(5, "", times);
             }
             CmdEvent::ClearTitle { reset } => {
-                self.titles.clear(*reset);
+                self.titles.clear(*reset, Instant::now());
                 self.title(if *reset { 1 } else { 0 }, "", [-1; 3]);
             }
             CmdEvent::Pictures(list) => self.titles.show(list, Instant::now()),

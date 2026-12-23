@@ -464,8 +464,7 @@ impl Conn {
         self.tell_look();
         self.titles.on = !rec.pictures.is_empty() && rec.pictures == pictures::pack().id.to_string();
         if self.titles.on {
-            // It may still have a picture's times: the next real title brings its own.
-            self.titles.picture();
+            self.titles.resumed();
         }
         self.tell_pictures();
         if rec.dim != join.dim.key() {

@@ -151,8 +151,8 @@ pub struct Titles {
     sent: Option<Instant>,
     /// Fade in, stay and fade out of real titles, in ticks.
     times: [i32; 3],
-    /// The client has a picture's times in place of those.
-    for_pictures: bool,
+    /// Whether the client has a picture's times in place of those, if that is known.
+    for_pictures: Option<bool>,
 }
 
 #[derive(Default, Clone)]
@@ -167,7 +167,7 @@ const TIMES: [i32; 3] = [10, 70, 20];
 
 impl Default for Titles {
     fn default() -> Titles {
-        Titles { on: false, corners: Default::default(), busy: None, sent: None, times: TIMES, for_pictures: false }
+        Titles { on: false, corners: Default::default(), busy: None, sent: None, times: TIMES, for_pictures: Some(false) }
     }
 }
 
@@ -186,18 +186,30 @@ impl Titles {
         }
     }
 
+    /// The client carries on from another server process: whose times it has is not known.
+    pub fn resumed(&mut self) {
+        self.for_pictures = None;
+    }
+
+    /// Something else had the screen: every picture is said again as soon as there is room,
+    /// and not only when it would have been.
+    fn again(&mut self, now: Instant) {
+        self.corners.iter_mut().filter(|c| !c.text.is_empty()).for_each(|c| c.due = Some(now));
+    }
+
     /// A real title goes to the client, or the subtitle ahead of it. The times to send first,
     /// if the client has others.
     pub fn title(&mut self, now: Instant) -> Option<[i32; 3]> {
         let ticks: i64 = self.times.iter().map(|t| i64::from((*t).max(0))).sum();
         // (A moment more, for the way there. No title is longer than an hour here.)
         self.busy = Some(now + Duration::from_millis((ticks * 50 + 250).clamp(0, 3_600_000) as u64));
-        std::mem::take(&mut self.for_pictures).then_some(self.times)
+        self.again(now);
+        (self.for_pictures.replace(false) != Some(false)).then_some(self.times)
     }
 
     /// A picture's title goes to the client. The same, for its times.
     pub fn picture(&mut self) -> Option<[i32; 3]> {
-        (!std::mem::replace(&mut self.for_pictures, true)).then_some(PICTURE_TIMES)
+        (self.for_pictures.replace(true) != Some(true)).then_some(PICTURE_TIMES)
     }
 
     /// The times of the titles to come (-1: left as it is), all of them known.
@@ -207,15 +219,17 @@ impl Titles {
                 *old = new;
             }
         }
-        self.for_pictures = false;
+        self.for_pictures = Some(false);
         self.times
     }
 
-    pub fn clear(&mut self, reset: bool) {
+    /// The title on the screen is taken off it, whichever it is.
+    pub fn clear(&mut self, reset: bool, now: Instant) {
         self.busy = None;
+        self.again(now);
         if reset {
             self.times = TIMES;
-            self.for_pictures = false;
+            self.for_pictures = Some(false);
         }
     }
 
@@ -334,9 +348,32 @@ pub(crate) mod tests {
         t.picture();
         // Taken away early, it makes room.
         assert_eq!((t.title(ms(7460)), t.title(ms(7460))), (Some([10, 20, 10]), None));
-        t.clear(true);
+        t.clear(true, ms(7470));
         assert_eq!(t.next(ms(7600)).as_deref(), Some(MARKS[2]));
         assert_eq!((t.deadline(), t.times), (None, TIMES));
+    }
+
+    /// However short the title was that took its place, a picture is back right after it.
+    #[test]
+    fn pictures_come_back_as_soon_as_there_is_room() {
+        let t0 = Instant::now();
+        let ms = |n: u64| t0 + Duration::from_millis(n);
+        let mut t = Titles { on: true, ..Default::default() };
+        t.show(&[picture(ScreenCorner::TopRight, 0, 0, 1, 0xff0000)], t0);
+        assert!(t.next(t0).is_some() && t.picture() == Some(PICTURE_TIMES));
+        t.times([0, 10, 0]);
+        t.title(ms(400));
+        assert_eq!((t.next(ms(1100)), t.deadline()), (None, Some(ms(1150))));
+        assert!(t.next(ms(1150)).unwrap().starts_with(MARKS[2]) && t.picture() == Some(PICTURE_TIMES));
+        // `/title clear` takes the picture off, too.
+        assert_eq!(t.deadline(), Some(ms(4150)));
+        t.clear(false, ms(2000));
+        assert_eq!((t.deadline(), t.times), (Some(ms(2000)), [0, 10, 0]));
+        // After a live update both kinds say their times once more.
+        t.resumed();
+        assert_eq!((t.title(ms(2100)), t.title(ms(2100))), (Some([0, 10, 0]), None));
+        t.resumed();
+        assert_eq!((t.picture(), t.picture()), (Some(PICTURE_TIMES), None));
     }
 
     #[test]
