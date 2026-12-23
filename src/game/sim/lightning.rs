@@ -101,7 +101,8 @@ impl Sim {
 
     /// `LightningBolt.tick`.
     pub(super) fn lightning_tick(&mut self, m: &mut Mob) {
-        let Some(b) = lt::bolt(m) else { return };
+        self.projectile_base_tick(m);
+        let Some(b) = lt::bolt(m).filter(|_| !m.removed) else { return };
         let (pos, visual_only) = (m.pos, b.visual_only);
         if b.life == 2 {
             if matches!(self.s.difficulty, 2 | 3) {

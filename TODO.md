@@ -461,6 +461,8 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   kinds are faster than there
 - [x] Loot tables compared with vanilla by random ones with chance in every part, 2,600 of them
   (`tools/parity/loot_fuzz.py`): the same items from the same random sequences
+- [x] Random predicates about 65 mobs, items, vehicles and other entities asked on both servers
+  (`tools/parity/predicate_fuzz.py`): the same entities found by all of them
 - [x] Loot tables, item modifiers and their conditions made ready once, not read at each roll
 - [x] Commands on Bedrock are completed while typing: what may follow, players, items, blocks,
   mobs, effects, sounds, recipes, teams, objectives, boss bars, functions

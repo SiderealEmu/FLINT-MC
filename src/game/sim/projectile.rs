@@ -903,8 +903,9 @@ impl Sim {
         best.map(|(_, t, p)| (t, p))
     }
 
-    /// `Entity.baseTick` for a projectile in flight: portals, water and lava, burning down.
-    fn projectile_base_tick(&mut self, m: &mut Mob) {
+    /// `Entity.baseTick` for a projectile in flight (a bolt, an item spawner): portals, water
+    /// and lava, burning down.
+    pub(super) fn projectile_base_tick(&mut self, m: &mut Mob) {
         if self.projectile_portal(m) {
             return;
         }
@@ -2417,10 +2418,9 @@ impl Sim {
     /// living entities inside the radius that it has not affected lately (instant effects at
     /// half strength), shrinking or shortening with each one.
     fn cloud_tick(&mut self, m: &mut Mob) {
-        // (`baseTick`: nothing burns it.)
-        m.fire_ticks = m.fire_ticks.min(0);
+        self.projectile_base_tick(m);
         let tick = m.age as i32;
-        let Some(c) = cl::cloud(m) else { return };
+        let Some(c) = cl::cloud(m).filter(|_| !m.removed) else { return };
         if c.duration != -1 && tick - c.wait_time >= c.duration {
             m.removed = true;
             return;

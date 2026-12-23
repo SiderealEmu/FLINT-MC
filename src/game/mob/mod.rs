@@ -1994,8 +1994,14 @@ impl Mob {
         let held = &self.equipment[if offhand { slot::OFFHAND } else { slot::MAINHAND }];
         Action::Swing { id: self.id, offhand, motion: Motion::attack(held) }
     }
+    /// `Entity.isOnFire`, and who sees it otherwise: a blaze about to shoot burns, a wither
+    /// skull and a shulker bullet never do.
     pub fn on_fire(&self) -> bool {
-        self.fire_ticks > 0 && !self.fire_immune()
+        match self.ty {
+            types_gen::id::WITHER_SKULL | types_gen::id::SHULKER_BULLET => false,
+            types_gen::id::BLAZE => kinds::blaze::is_charged(self),
+            _ => self.fire_ticks > 0 && !self.fire_immune(),
+        }
     }
     pub fn fire_immune(&self) -> bool {
         self.own.is_some_and(|o| o.fireproof) || self.b.fire_immune(self)

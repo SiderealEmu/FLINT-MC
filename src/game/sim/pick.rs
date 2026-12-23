@@ -67,10 +67,6 @@ impl Sim {
                         stack.set_component(k.strip_prefix("minecraft:").unwrap_or(&k), v);
                     }
                 }
-                // (Nothing says that the item of a copper chest is empty, but the block.)
-                if data && name.ends_with("copper_chest") && stack.component("container").is_none() {
-                    stack.set_component("container", Tag::List(10, vec![]));
-                }
                 if let Some(t) = block_data::rest(ty, &be).filter(|_| data) {
                     stack.set_component("block_entity_data", t);
                 }

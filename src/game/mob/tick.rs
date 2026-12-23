@@ -42,6 +42,11 @@ pub fn tick(m: &mut Mob, cx: &mut Cx) {
         b.tick(m, cx);
         return;
     }
+    // Nor has an end crystal's, which feels blocks and portals all the same.
+    if m.ty == super::types_gen::id::END_CRYSTAL {
+        b.tick(m, cx);
+        return;
+    }
     b.pre_tick(m, cx);
     // (Also a creeper that blew up: it moves and shoves no more.)
     if m.removed || matches!(cx.out.last(), Some(super::Action::Remove(id)) if *id == m.id) {
@@ -58,8 +63,7 @@ pub fn tick(m: &mut Mob, cx: &mut Cx) {
     if m.boarding_cooldown > 0 {
         m.boarding_cooldown -= 1;
     }
-    // (End crystals do it after they felt the blocks they are in: crystal.rs.)
-    if m.ty != super::types_gen::id::END_CRYSTAL && super::portal::handle(m, cx) {
+    if super::portal::handle(m, cx) {
         return;
     }
     finish(m, cx);

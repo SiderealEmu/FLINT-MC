@@ -252,3 +252,103 @@ fn conditions_hold() {
         assert_eq!(run(&mut s, &format!("execute as @e[tag=who] at @s if predicate {condition}")), *answer, "{condition}");
     }
 }
+
+/// What stands a block below the feet, and a block below that: whether vanilla smells smoke.
+/// Whatever stands in the way of the smoke hides a fire, unless it lies right on top of it.
+#[test]
+fn smoke_gets_past_what_lies_on_the_fire() {
+    let mut s = scene("smoke");
+    for (blocks, smells) in [
+        (["air", "campfire"], true),
+        (["air", "campfire[lit=false]"], false),
+        (["stone", "campfire"], true),
+        (["oak_slab", "soul_campfire"], true),
+        (["campfire[lit=false]", "campfire"], true),
+        (["campfire", "stone"], true),
+        (["stone", "air"], false),
+        (["stone", "fire"], false),
+    ] {
+        for (y, block) in [(-52, blocks[1]), (-51, blocks[0])] {
+            run(&mut s, &format!("setblock 6 {y} 6 {block}"));
+        }
+        let said = run(&mut s, "execute positioned 6 -50 6 if predicate {type:location_check,predicate:{smokey:1b}}");
+        assert_eq!(said == "Test passed", smells, "{blocks:?}: {said}");
+        run(&mut s, "fill 6 -52 6 6 -51 6 air");
+    }
+    // Two blocks above the fire it is stopped.
+    for c in ["setblock 6 -53 6 campfire", "setblock 6 -51 6 stone"] {
+        run(&mut s, c);
+    }
+    assert_ne!(run(&mut s, "execute positioned 6 -50 6 if predicate {type:location_check,predicate:{smokey:1b}}"), "Test passed");
+}
+
+/// A block entity tells of what it holds also when that is nothing, and an item which is
+/// given that keeps it, unless it is as the item is anyway.
+#[test]
+fn empty_blocks_say_that_they_are_empty() {
+    let mut s = scene("empty-blocks");
+    let blank = "{color:black,has_glowing_text:0b,messages:['','','','']}";
+    let sides = format!("{{sign_text_front:{blank},sign_text_back:{blank}}}");
+    let bricks = "{pot_decorations:{back:{id:brick},left:{id:brick},right:{id:brick},front:{id:brick}},container:[]}";
+    for (block, components) in [
+        ("barrel", "{container:[]}"),
+        ("furnace", "{container:[]}"),
+        ("campfire", "{container:[]}"),
+        ("oak_shelf", "{container:[]}"),
+        ("decorated_pot", "{container:[],pot_decorations:{}}"),
+        ("decorated_pot{sherds:{back:brick,left:brick,right:brick,front:brick}}", bricks),
+        ("bee_nest", "{bees:[]}"),
+        ("red_banner", "{banner_patterns:[]}"),
+        ("oak_sign", &sides),
+        ("oak_wall_hanging_sign", &sides),
+    ] {
+        run(&mut s, &format!("setblock 6 -50 6 {block}"));
+        let said = run(&mut s, &format!("execute positioned 6 -50 6 if predicate {{type:location_check,predicate:{{block:{{components:{components}}}}}}}"));
+        assert_eq!(said, "Test passed", "{block}");
+        run(&mut s, "setblock 6 -50 6 air");
+    }
+    let sized = |n: &str| format!("execute positioned 6 -50 6 if predicate {{type:location_check,predicate:{{block:{{predicates:{{container:{{items:{{size:{n}}}}}}}}}}}}}");
+    run(&mut s, "setblock 6 -50 6 barrel");
+    assert_eq!(run(&mut s, &sized("0")), "Test passed");
+    run(&mut s, "item replace block 6 -50 6 container.3 with stone");
+    assert_eq!((run(&mut s, &sized("0")).as_str(), run(&mut s, &sized("1")).as_str()), ("Test failed", "Test passed"));
+
+    use crate::data::items;
+    use crate::game::item::ItemStack;
+    let empty = crate::game::block_data::collect("barrel", &Default::default());
+    for (item, keeps) in [("stone", true), ("copper_chest", true), ("barrel", false), ("white_shulker_box", false)] {
+        let mut stack = ItemStack::new(items::item_id(item).unwrap(), 1);
+        for (name, v) in &empty.0 {
+            stack.put(name.strip_prefix("minecraft:").unwrap(), v.clone());
+        }
+        assert_eq!(stack.component("container").is_some(), keeps, "{item}");
+    }
+}
+
+/// Whose tick asks how deep it is in water (`Entity.baseTick`), and who burns to see.
+#[test]
+fn who_feels_water_and_who_burns() {
+    let mut s = scene("who-feels-water");
+    run(&mut s, "forceload add 0 0");
+    let flag = |s: &mut Sim, name: &str| {
+        let ask = format!("execute as @e[tag=wet] if predicate {{type:entity_properties,entity:this,predicate:{{'minecraft:flags':{{{name}:1b}}}}}}");
+        run(s, &ask).starts_with("Test passed")
+    };
+    for (kind, feels) in [("end_crystal", false), ("marker", false), ("lightning_bolt", true), ("ominous_item_spawner", true), ("area_effect_cloud", true), ("armor_stand", true), ("ender_dragon", true)] {
+        run(&mut s, "fill 5 -50 5 7 -48 7 water");
+        run(&mut s, &format!("summon {kind} 6.5 -49.5 6.5 {{Tags:[wet],NoGravity:1b,Fire:50s,spawn_item_after_ticks:100L,Duration:100}}"));
+        s.run_tick();
+        s.run_tick();
+        let is = run(&mut s, "data get entity @e[tag=wet,limit=1]");
+        assert_eq!(flag(&mut s, "is_in_water"), feels, "{kind}: {is}");
+        run(&mut s, "kill @e[tag=wet]");
+        s.run_tick();
+    }
+    run(&mut s, "fill 5 -50 5 7 -48 7 air");
+    for (kind, burns) in [("wither_skull", false), ("snowball", true), ("blaze", false)] {
+        run(&mut s, &format!("summon {kind} 6.5 -49.5 6.5 {{Tags:[wet],NoGravity:1b,NoAI:1b,Fire:50s}}"));
+        assert_eq!(flag(&mut s, "is_on_fire"), burns, "{kind}");
+        run(&mut s, "kill @e[tag=wet]");
+        s.run_tick();
+    }
+}
