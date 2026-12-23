@@ -916,7 +916,7 @@ mod tests {
         // Every state with water in it is either water or gets the layer: nothing is left out. (A
         // plugin's liquid has it where it is deep, so that one swims in it.)
         for s in 0..r.state_count() as u16 {
-            let has_water = data::behavior::fluid(s).0 == data::behavior::WATER || crate::game::fluid::felt(s).kind == crate::game::fluid::WATER;
+            let has_water = data::behavior::fluid(s).0 == data::behavior::WATER || crate::game::fluid::felt(s).kind == data::behavior::WATER;
             assert_eq!(bedrock_water_layer(s), has_water && r.block_of(s).name != "water", "{}", r.block_of(s).name);
         }
 
