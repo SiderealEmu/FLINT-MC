@@ -9,7 +9,7 @@ use std::time::Duration;
 
 fn wasm_dir() -> Option<PathBuf> {
     let d = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("plugin-sdk/target/wasm32-wasip2/release");
-    if ["hello", "showcase", "misbehave", "warden", "gems", "menus", "bank", "atlas", "staff", "flood", "herald", "arena"].iter().all(|n| d.join(format!("{n}.wasm")).is_file()) {
+    if ["hello", "showcase", "misbehave", "warden", "gems", "menus", "bank", "atlas", "staff", "flood", "herald", "arena", "bridge"].iter().all(|n| d.join(format!("{n}.wasm")).is_file()) {
         return Some(d);
     }
     let how = "build the example plugins: cd plugin-sdk && cargo build --release --target wasm32-wasip2 --workspace";
@@ -146,6 +146,8 @@ struct Mock {
     clicked: Option<BlockClick>,
     /// What blocks hold, by where they are.
     held: HashMap<(i32, i32, i32), Vec<Option<ItemStack>>>,
+    /// Who gets the credit when someone dies.
+    killer: Option<i32>,
     /// The number of a data pack's dimension, `mypack:moon`, if the world has it.
     moon: Option<u32>,
     /// The worlds plugins made.
@@ -224,6 +226,12 @@ impl Host for Mock {
             Some(&(_, _, allowed)) => allowed,
             None => self.get(id).is_some_and(|p| p.op_level >= 2),
         }
+    }
+    fn killer(&mut self, _id: i32) -> Option<i32> {
+        self.killer
+    }
+    fn entity(&mut self, id: i32) -> Option<Entity> {
+        self.get(id).map(|p| entity(id, "minecraft:player", Some(&p.name)))
     }
     fn broadcast(&mut self, msg: &str) {
         self.log.push(format!("broadcast {msg}"));
@@ -1872,6 +1880,83 @@ fn storage_survives_restarts_and_plugins_talk() {
             "msg 1 Flint 9.9.9 for Java 26.4.1 and Bedrock 1.26.70; time 0 weather Weather::Clear keep_inventory=false; biome minecraft:plains top y=?; plugins: showcase,warden; start #2"
         ]
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The bridge says over its web socket what is said and who comes, goes and dies, says in the
+/// chat what comes back, and opens a line that broke off again after a while.
+#[test]
+fn a_plugin_keeps_a_line_to_a_service() {
+    use sockets::tests::{Said, service};
+    let Some(dir) = folder("bridge", &["bridge"]) else { return };
+    let (port, said) = service(false);
+    std::fs::create_dir_all(dir.join("bridge")).unwrap();
+    std::fs::write(dir.join("bridge/config.toml"), format!("address = \"ws://127.0.0.1:{port}/room\"\ntoken = \"s3cret\"\n")).unwrap();
+    let allowed: std::collections::BTreeMap<String, Vec<String>> = [("bridge".to_string(), vec![format!("127.0.0.1:{port}")])].into();
+    let mut g = Mock::new();
+    let mut rt = Runtime::load(&Settings { network: Arc::new(net::Policy::parse(&allowed)), ..settings(&dir) }).expect("plugins load");
+    rt.enable_all(&mut g);
+    let cmds = rt.take_commands().expect("commands");
+    // (What is said in the chat meanwhile stays to be looked at.)
+    let bridge = |rt: &mut Runtime, g: &mut Mock, a: &[&str]| -> Vec<String> {
+        assert!(rt.on_command(g, command(&cmds, "bridge"), CommandSender::Console, &args(a)));
+        let (answer, rest) = g.take().into_iter().partition(|l| l.starts_with("console"));
+        g.log = rest;
+        answer
+    };
+    // Turns of the plugin clock until the other side heard something, or the chat did.
+    let turn = |rt: &mut Runtime, g: &mut Mock| {
+        std::thread::sleep(Duration::from_millis(5));
+        rt.tick(g);
+    };
+    let hears = |rt: &mut Runtime, g: &mut Mock| {
+        for _ in 0..2000 {
+            if let Ok(s) = said.try_recv() {
+                return s;
+            }
+            turn(rt, g);
+        }
+        panic!("the service hears nothing");
+    };
+    assert!(rt.has_timers(), "an open socket keeps the plugin clock running");
+    let hello = || Said::Hello(["/room".into(), format!("127.0.0.1:{port}"), "Flint-plugin/bridge".into(), "Bearer s3cret".into()]);
+    assert_eq!(hears(&mut rt, &mut g), hello());
+    assert_eq!(hears(&mut rt, &mut g), Said::Text("+ 2 players are here".into()));
+    assert_eq!(bridge(&mut rt, &mut g, &[]), [format!("console The bridge to ws://127.0.0.1:{port}/room is open")]);
+    let (steve, alex) = (g.get(1).unwrap(), g.get(2).unwrap());
+    assert_eq!(rt.on_chat(&mut g, &steve, "hello there".into()), Some("hello there".into()));
+    assert_eq!(hears(&mut rt, &mut g), Said::Text("<Steve> hello there".into()));
+    g.killer = Some(2);
+    rt.on_death(&mut g, &steve, "Steve hit the ground too hard");
+    assert_eq!(hears(&mut rt, &mut g), Said::Text("x Steve hit the ground too hard (the work of Alex)".into()));
+    // The service says it all back, which is chat here.
+    let mut chat = Vec::new();
+    for _ in 0..2000 {
+        chat.extend(g.take());
+        if chat.len() == 3 {
+            break;
+        }
+        turn(&mut rt, &mut g);
+    }
+    assert_eq!(chat, ["+ 2 players are here", "<Steve> hello there", "x Steve hit the ground too hard (the work of Alex)"].map(|l| format!("broadcast §b[bridge]§r {l}")));
+    // It hangs up: the plugin knows why, and calls again five seconds later.
+    rt.on_chat(&mut g, &alex, "bye".into());
+    assert_eq!(hears(&mut rt, &mut g), Said::Text("<Alex> bye".into()));
+    let mut told: Vec<String> = Vec::new();
+    for _ in 0..2000 {
+        told = bridge(&mut rt, &mut g, &[]);
+        if !told[0].ends_with("is open") {
+            break;
+        }
+        turn(&mut rt, &mut g);
+    }
+    assert_eq!(told, ["console The bridge broke off (as you wish, code 4001). Next try in 5 seconds"]);
+    assert_eq!(hears(&mut rt, &mut g), Said::Left(4001, "as you wish".into()));
+    assert_eq!(hears(&mut rt, &mut g), hello());
+    // And it says goodbye when the plugin stops.
+    assert_eq!(hears(&mut rt, &mut g), Said::Text("+ 2 players are here".into()));
+    rt.disable_all(&mut g);
+    assert_eq!(said.recv_timeout(Duration::from_secs(10)).unwrap(), Said::Left(1001, String::new()));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
