@@ -2,6 +2,7 @@
 //! Java id (`/playsound`, plugins). The table is GeyserMC's (MIT), packed by
 //! tools/gen_sounds.py; an id that is not in it has the same name in both editions.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::io::Read;
 use std::sync::OnceLock;
@@ -39,6 +40,17 @@ pub fn bedrock(java: &str) -> (&str, f32, f32) {
         Some(&(name, pitch, volume)) => (name, pitch, volume),
         None => (id, 1.0, 1.0),
     }
+}
+
+/// The same for a sound that is heard so many blocks away, whatever is usual for it: a song, a
+/// horn's call.
+pub fn carried(java: &str, blocks: f32) -> (Cow<'_, str>, f32, f32) {
+    let (name, pitch, volume) = bedrock(java);
+    if let Some(own) = crate::plugin::content::get().and_then(|c| c.sound(java)) {
+        let name = if own.far.is_some() { crate::plugin::sounds::far_name(name).into() } else { name.into() };
+        return (name, pitch, (blocks.max(own.range as f32) / 16.0).max(1.0));
+    }
+    (name.into(), pitch, volume * (blocks / 16.0).max(1.0))
 }
 
 /// The Java ids of the sounds that Bedrock has too, and of plugins' own.

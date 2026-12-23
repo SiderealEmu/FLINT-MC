@@ -48,9 +48,12 @@ pub(super) fn playlist_data(containers: &super::Containers, jukebox: P) -> [i32;
     d
 }
 
-/// Whether a jukebox's saved data says a song is playing.
-fn playing(inv: &BlockInv) -> bool {
-    matches!(&inv.machine, Some(Machine::Jukebox(j)) if j.song.is_some())
+/// The song a jukebox plays, by its saved data.
+fn playing(inv: &BlockInv) -> Option<u16> {
+    match &inv.machine {
+        Some(Machine::Jukebox(j)) => j.song,
+        _ => None,
+    }
 }
 
 impl Sim {
@@ -176,8 +179,10 @@ impl Sim {
         self.broadcast_near(corner, 64.0, Event::LevelEvent { x, y, z, java: 1010, bedrock: 0, data: id as i32 });
         if let Some(s) = song(id) {
             // Bedrock plays a record by its level sound and names it in a popup.
-            self.broadcast_near(corner, 64.0, Event::LevelSound { pos: pos_f(pos), name: s.bedrock, extra: -1, state: 0, entity: "" });
-            self.broadcast_near(corner, 64.0, Event::Fx(Fx::NowPlaying { song: id }));
+            if let Some(name) = s.bedrock {
+                self.broadcast_near(corner, 64.0, Event::LevelSound { pos: pos_f(pos), name, extra: -1, state: 0, entity: "" });
+            }
+            self.broadcast_near(corner, 64.0, Event::Fx(Fx::Record { pos, song: id }));
         }
         self.jukebox_song_changed(pos);
     }
@@ -185,21 +190,21 @@ impl Sim {
     /// `JukeboxSongPlayer.stop`.
     fn jukebox_stop(&mut self, pos: P, state: u16) {
         let Some(j) = self.juke_state(pos) else { return };
-        if j.song.take().is_none() {
-            return;
-        }
+        let Some(song) = j.song.take() else { return };
         j.ticks = 0;
-        self.jukebox_silence(pos, state);
+        self.jukebox_silence(pos, state, Some(song));
         self.jukebox_song_changed(pos);
     }
 
     /// The music of the jukebox at `pos` stops for everyone near (and is heard to stop).
-    fn jukebox_silence(&mut self, pos: P, state: u16) {
+    /// `song`: what it played, if it is known to have.
+    fn jukebox_silence(&mut self, pos: P, state: u16, song: Option<u16>) {
         self.game_event_at(GameEvent::JukeboxStopPlay, pos, GameCtx::block(state));
         let [x, y, z] = pos;
         let corner = pos.map(|v| v as f64);
         self.broadcast_near(corner, 64.0, Event::LevelEvent { x, y, z, java: 1011, bedrock: 0, data: 0 });
         self.broadcast_near(corner, 64.0, Event::LevelSound { pos: pos_f(pos), name: "record.null", extra: -1, state: 0, entity: "" });
+        self.broadcast_near(corner, 64.0, Event::Fx(Fx::RecordEnds { pos, song }));
     }
 
     /// `onSongChanged`: a playlist moves on when the music stops; the blocks around hear
@@ -311,9 +316,9 @@ impl Sim {
     /// `ownSignal`: full power while a song plays.
     pub(super) fn jukebox_signal(&self, pos: P) -> i32 {
         let plays = match self.containers.get(&pos) {
-            Some(c) => playing(c),
+            Some(c) => playing(c).is_some(),
             // Out of everyone's range: as saved.
-            None => self.world.block_entity(pos[0], pos[1], pos[2]).is_some_and(|be| playing(&BlockInv::load(Some(be), "jukebox"))),
+            None => self.world.block_entity(pos[0], pos[1], pos[2]).is_some_and(|be| playing(&BlockInv::load(Some(be), "jukebox")).is_some()),
         };
         if plays { 15 } else { 0 }
     }
@@ -366,7 +371,7 @@ impl Sim {
                 self.jukebox_left(pos, old, disc, plays);
             }
         }
-        self.jukebox_silence(pos, old);
+        self.jukebox_silence(pos, old, None);
     }
 
     /// What a broken jukebox's saved data leaves behind, for the ways of breaking that take
@@ -378,12 +383,12 @@ impl Sim {
     }
 
     /// `popOutTheItem` of a jukebox that is going away: the music stops, the disc drops.
-    fn jukebox_left(&mut self, pos: P, state: u16, disc: ItemStack, plays: bool) {
+    fn jukebox_left(&mut self, pos: P, state: u16, disc: ItemStack, plays: Option<u16>) {
         if disc.is_empty() {
             return;
         }
-        if plays {
-            self.jukebox_silence(pos, state);
+        if plays.is_some() {
+            self.jukebox_silence(pos, state, plays);
             self.update_neighbors_at(pos, kind::block(state));
         }
         self.jukebox_drop(pos, disc);

@@ -17,6 +17,7 @@
 //! allowed it ([`net`]) and show a web site where the owner lets it ([`web`]); none of
 //! these goes through the simulation.
 
+pub mod arts;
 mod biome_looks;
 mod compiled;
 mod fit;

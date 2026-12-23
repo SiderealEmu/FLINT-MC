@@ -2248,6 +2248,33 @@ pub fn dragon_parts(id: i32, pos: [f64; 3]) -> Vec<(u32, Vec<u8>)> {
     out
 }
 
+/// An actor of the kind `kind` that is nothing but something to look at: nobody can hit it and
+/// it is in nobody's way. `pos` is the middle of its foot.
+pub fn picture(id: i32, kind: &str, pos: [f32; 3], yaw: f32) -> (u32, Vec<u8>) {
+    let mut b = Vec::with_capacity(96);
+    b.zz64(id as i64);
+    b.uvar64(id as u64);
+    b.str(kind);
+    b.vec3(pos[0], pos[1], pos[2]);
+    b.vec3(0.0, 0.0, 0.0);
+    for angle in [0.0, yaw, yaw, yaw] {
+        b.f32_le(angle); // pitch, yaw, head yaw, body yaw
+    }
+    b.uvar(0); // attributes
+    let mut meta = Meta::default();
+    meta.put(key::FLAGS, META_T_I64, |b| b.zz64(1 << bf::SILENT | 1 << bf::FIRE_IMMUNE));
+    meta.put(key::NAME, META_T_STRING, |b| b.str(""));
+    meta.put(key::SCALE, META_T_F32, |b| b.f32_le(1.0));
+    meta.put(key::WIDTH, META_T_F32, |b| b.f32_le(0.0));
+    meta.put(key::HEIGHT, META_T_F32, |b| b.f32_le(0.0));
+    meta.write(&mut b);
+    b.uvar(0); // int properties
+    b.uvar(0); // float properties
+    b.uvar(0); // links
+    b.bool(false); // not riding a block
+    (ADD_ACTOR, b)
+}
+
 /// Moves for a dragon's parts (bottom centres of their boxes).
 pub fn dragon_part_moves(id: i32, parts: &[[f32; 3]; 8]) -> Vec<(u32, Vec<u8>)> {
     parts

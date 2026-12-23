@@ -27,7 +27,7 @@ const MAX_LANGUAGES: usize = 256;
 
 const ENGLISH: &str = "en_us";
 /// What plugins add that has a name, and so what the keys of names start with.
-const KINDS: [&str; 4] = ["item", "block", "entity", "enchantment"];
+const KINDS: [&str; 7] = ["item", "block", "entity", "enchantment", "song", "horn", "painting"];
 
 /// Java's languages that are spoken in more than one place. (Those of the same tongue stand in
 /// for one another. English does not need it: a game falls back to that of the United States.)

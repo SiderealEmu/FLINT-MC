@@ -242,7 +242,8 @@ fn worn_problem(w: &WornLook) -> Option<String> {
 /// What the item does as text, to see whether a reload changed it. The pictures are left out:
 /// they are in the packs, which are compared too.
 pub fn describe(it: &CustomItem) -> String {
-    format!("{}, repaired by {:?}, enchanted as {:?}, {}", behaviour_text(&it.behaviour), it.repaired_by, it.enchanting, traits::describe(it.traits.as_ref()))
+    let song = it.song.as_ref().map_or(String::new(), |s| format!(", plays {s}"));
+    format!("{}, repaired by {:?}, enchanted as {:?}, {}{song}", behaviour_text(&it.behaviour), it.repaired_by, it.enchanting, traits::describe(it.traits.as_ref()))
 }
 
 fn behaviour_text(b: &ItemBehaviour) -> String {
@@ -1054,6 +1055,7 @@ mod tests {
             enchanting: None,
             in_hand: None,
             traits: None,
+            song: None,
         }
     }
 

@@ -15,9 +15,15 @@ pub enum Fx {
     /// A sound Bedrock only has by its resource pack name (PlaySound). Java players get
     /// `Event::Sound`.
     BedrockSound { name: &'static str, pos: [f64; 3], volume: f32, pitch: f32 },
-    /// A jukebox started a song (its `jukebox_song` registry id). Bedrock players are told
-    /// its name in a popup; Java clients work that out from the level event they get.
-    NowPlaying { song: u16 },
+    /// The jukebox at `pos` started a song (its `jukebox_song` registry id). Bedrock players
+    /// are told its name in a popup, and are played it if it is none of their game's records;
+    /// Java clients work both out from the level event they get.
+    Record { pos: [i32; 3], song: u16 },
+    /// The jukebox at `pos` fell silent; `song` is what it played, where that is known.
+    RecordEnds { pos: [i32; 3], song: Option<u16> },
+    /// A goat horn sounds for Bedrock players, whose game does not have its call: the sound by
+    /// its Java name, and how far it carries.
+    Call { sound: &'static str, pos: [f64; 3], range: f32 },
     /// Open the written book a Java player holds (`open_book`); the client reads the pages
     /// from the stack in that hand. Bedrock clients open their books themselves.
     OpenBook { offhand: bool },

@@ -3,9 +3,13 @@
 
 use crate::data::interact_gen::{Bv, COMPOSTABLE, DISCS, POTTED};
 use crate::game::item::ItemStack;
+use crate::game::item_ways::kept_sound;
 use crate::data::items::{ITEMS, item_id};
 use crate::nbt::{Compound, Tag};
 use crate::data::blocks::registry;
+use crate::text::Text;
+use std::borrow::Cow;
+use std::collections::HashMap;
 use std::sync::OnceLock;
 
 /// The chance in percent that the item adds a layer to a composter (0: not compostable).
@@ -106,10 +110,13 @@ pub struct Song {
     pub ticks: i64,
     /// What a comparator reads from a jukebox that holds the song's disc.
     pub comparator: u8,
-    /// The Bedrock level sound that plays it ("record.13").
-    pub bedrock: &'static str,
-    /// Its name as Bedrock players read it: their game's own text, or a data pack's.
-    pub bedrock_name: String,
+    /// The sound it is, as Java has it ("music_disc.13", "gems:waltz").
+    pub sound: &'static str,
+    /// The Bedrock level sound that plays it ("record.13"). None: Bedrock has no record of it
+    /// and is played the sound itself.
+    pub bedrock: Option<&'static str>,
+    /// What a data pack or a plugin calls it. None for the game's own songs.
+    pub title: Option<Text>,
 }
 
 impl Song {
@@ -117,13 +124,35 @@ impl Song {
     pub fn finished(&self, ticks: i64) -> bool {
         ticks >= self.ticks + 20
     }
+
+    /// Its name as Bedrock players read it: their game's own text, or a data pack's.
+    pub fn bedrock_name(&self) -> String {
+        self.title.as_ref().map_or_else(|| format!("%item.record_{}.desc", self.name), Text::to_bedrock)
+    }
+}
+
+/// The sound a data pack's file names in `sound_event`, by its id or as a sound of its own
+/// (`{"sound_id": ...}`), without `minecraft:`.
+fn sound_event(file: &serde_json::Value) -> Option<&str> {
+    let sound = &file["sound_event"];
+    sound.as_str().or_else(|| sound["sound_id"].as_str()).map(|s| s.strip_prefix("minecraft:").unwrap_or(s))
+}
+
+fn kept(s: String) -> &'static str {
+    Box::leak(s.into_boxed_str())
+}
+
+/// What a data pack or a plugin says a thing in `folder` is called.
+fn title(folder: &str, name: &str) -> Option<Text> {
+    let own = crate::data::start_files::get(&format!("{folder}/{name}")).flatten()?;
+    Some(Text(crate::game::predicate::json_tag(own.get("description")?)))
 }
 
 struct Songs {
     /// In network order: a song's index is its registry id (the data of level event 1010).
     list: Vec<Song>,
     /// By item: the song + 1 its `jukebox_playable` component names.
-    by_item: Vec<u8>,
+    by_item: Vec<u16>,
 }
 
 fn song_table() -> &'static Songs {
@@ -138,19 +167,15 @@ fn song_table() -> &'static Songs {
                 // `Mth.ceil(lengthInSeconds * 20.0F)`, in float as vanilla does.
                 let ticks = (num("length_in_seconds") as f32 * 20.0).ceil() as i64;
                 // A data pack's song may play a vanilla disc's music under a name of its own.
-                let own = crate::data::start_files::get(&format!("jukebox_song/{name}")).flatten();
-                let sound = own.and_then(|j| j["sound_event"].as_str()?.strip_prefix("minecraft:music_disc.")).unwrap_or(name);
-                let bedrock_name = match own.and_then(|j| j.get("description")).map(|d| crate::text::Text(crate::game::predicate::json_tag(d)).to_plain()) {
-                    Some(n) => n,
-                    None => format!("%item.record_{name}.desc"),
-                };
-                Song { name, ticks, comparator: num("comparator_output") as u8, bedrock: Box::leak(format!("record.{sound}").into_boxed_str()), bedrock_name }
+                let sound = kept(json.as_ref().and_then(sound_event).map_or_else(|| format!("music_disc.{name}"), str::to_string));
+                let bedrock = sound.strip_prefix("music_disc.").map(|disc| kept(format!("record.{disc}")));
+                Song { name, ticks, comparator: num("comparator_output") as u8, sound, bedrock, title: title("jukebox_song", name) }
             })
             .collect();
         let mut by_item = vec![0; ITEMS.len()];
         for &(item, song) in DISCS {
             if let (Some(i), Some(s)) = (item_id(item), list.iter().position(|s| s.name == song)) {
-                by_item[i as usize] = s as u8 + 1;
+                by_item[i as usize] = s as u16 + 1;
             }
         }
         Songs { list, by_item }
@@ -169,7 +194,8 @@ pub fn song_by_name(name: &str) -> Option<u16> {
 }
 
 /// The song an item plays in a jukebox (`JukeboxSong.fromStack`): its `jukebox_playable`
-/// component, which music discs have from the start and any item can be given.
+/// component, which music discs have from the start and any item can be given, or what a
+/// plugin says of its item.
 pub fn song_of(stack: &ItemStack) -> Option<u16> {
     if stack.is_empty() {
         return None;
@@ -182,10 +208,69 @@ pub fn song_of(stack: &ItemStack) -> Option<u16> {
             return None;
         }
     }
+    if let Some(song) = crate::plugin::content::get().and_then(|c| c.of(stack)).and_then(|it| it.song.as_deref()) {
+        return song_by_name(song);
+    }
     match song_table().by_item.get(stack.id as usize).copied().unwrap_or(0) {
         0 => None,
-        i => Some(i as u16 - 1),
+        i => Some(i - 1),
     }
+}
+
+/// What a goat horn sounds (vanilla `Instrument`).
+#[derive(Clone)]
+pub struct Horn {
+    /// As Java has it ("item.goat_horn.sound.0").
+    pub sound: &'static str,
+    /// The Bedrock level sound for it. None: Bedrock is played the sound itself.
+    pub bedrock: Option<&'static str>,
+    /// How long it is held up, and until any horn sounds again.
+    pub ticks: i32,
+    /// In blocks.
+    pub range: f32,
+    /// How much a horn that can wear down does with each call.
+    pub wear: i32,
+    /// What a data pack or a plugin calls it. None for the game's own.
+    pub title: Option<Text>,
+}
+
+impl Horn {
+    fn read(file: &serde_json::Value, title: Option<Text>) -> Horn {
+        const CALLS: [&str; 8] = ["horn_call0", "horn_call1", "horn_call2", "horn_call3", "horn_call4", "horn_call5", "horn_call6", "horn_call7"];
+        let sound = sound_event(file).and_then(kept_sound).unwrap_or_default();
+        let number = sound.strip_prefix("item.goat_horn.sound.").and_then(|n| n.parse::<usize>().ok());
+        let num = |k: &str| file[k].as_f64().unwrap_or(0.0) as f32;
+        Horn {
+            sound,
+            bedrock: number.and_then(|n| CALLS.get(n).copied()),
+            ticks: (num("use_duration") * 20.0).floor() as i32,
+            range: num("range"),
+            wear: num("durability_damage") as i32,
+            title,
+        }
+    }
+}
+
+/// What a goat horn sounds (its `instrument` component; the first of all where it says nothing).
+/// None: nothing, or an instrument that is not there.
+pub fn horn_of(stack: &ItemStack) -> Option<Cow<'static, Horn>> {
+    static T: OnceLock<HashMap<&'static str, Horn>> = OnceLock::new();
+    if stack.components.as_ref().is_some_and(|c| c.get("!minecraft:instrument").is_some()) {
+        return None;
+    }
+    let name = match stack.component("instrument") {
+        Some(Tag::Compound(own)) => {
+            let file = crate::game::predicate::tag_json(&Tag::Compound(own.clone()));
+            return Some(Cow::Owned(Horn::read(&file, own.get("description").cloned().map(Text))));
+        }
+        Some(t) => t.as_str()?,
+        None => "ponder_goat_horn",
+    };
+    let table = T.get_or_init(|| {
+        let read = |&name: &&'static str| Some((name, Horn::read(&crate::data::items::datapack_json(&format!("instrument/{name}"))?, title("instrument", name))));
+        crate::data::java_registry("instrument").iter().filter_map(read).collect()
+    });
+    table.get(name.strip_prefix("minecraft:").unwrap_or(name)).map(Cow::Borrowed)
 }
 
 /// The block state version of the Bedrock 1.26.70 block table these states come from.
@@ -220,7 +305,8 @@ mod tests {
         assert_eq!(DISCS.iter().filter(|(i, _)| song_of(&ItemStack::new(item_id(i).unwrap(), 1)).is_some()).count(), DISCS.len());
         assert!(song_table().list.iter().all(|s| s.ticks > 0 && s.comparator > 0));
         let thirteen = song(song_of(&ItemStack::new(item_id("music_disc_13").unwrap(), 1)).unwrap()).unwrap();
-        assert_eq!((thirteen.name, thirteen.ticks, thirteen.comparator, thirteen.bedrock), ("13", 3560, 1, "record.13"));
+        assert_eq!((thirteen.name, thirteen.ticks, thirteen.comparator, thirteen.bedrock), ("13", 3560, 1, Some("record.13")));
+        assert_eq!((thirteen.sound, thirteen.bedrock_name().as_str()), ("music_disc.13", "%item.record_13.desc"));
         assert!(!thirteen.finished(3579) && thirteen.finished(3580));
         // Any item can be made playable, and a disc can lose its song.
         let mut stick = ItemStack::new(item_id("stick").unwrap(), 1);

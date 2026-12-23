@@ -356,6 +356,8 @@ mod plugin_makes;
 mod plugin_makes_tests;
 #[cfg(test)]
 mod plugin_enchant_tests;
+#[cfg(test)]
+mod plugin_art_tests;
 mod plugin_screens;
 #[cfg(test)]
 mod plugin_screens_tests;
