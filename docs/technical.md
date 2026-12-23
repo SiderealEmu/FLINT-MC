@@ -997,7 +997,8 @@ what it sends.
   only checks the time, as for any block.
   A plugin can add files of its own to both packs (`src/plugin/pack_files.rs`): Flint checks their
   paths and that JSON and PNG are what they say, its own files win, and of two plugins the first
-  one counts. The Bedrock pack declares `pbr`, without which players cannot turn Vibrant Visuals
+  one counts (without a word in the log when both bring the same file, as plugins that share a
+  library do). The Bedrock pack declares `pbr`, without which players cannot turn Vibrant Visuals
   on while they are on the server. Look settings, names with numbers, go to Java players on
   `flint:look` before they join; the companion mod puts them into its own shaders.
   For machines a plugin can follow a line to the first block or entity on it, put items
