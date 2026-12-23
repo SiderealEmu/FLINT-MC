@@ -14,7 +14,7 @@ macro_rules! ok {
 }
 
 pub(super) mod admin;
-mod advcmd;
+pub(super) mod advcmd;
 mod stopwatch;
 pub(in crate::game::sim) mod waypoint;
 mod attrcmd;
@@ -141,6 +141,8 @@ pub struct CmdSettings {
     /// The world's difficulty was locked in the world options (level.dat).
     pub difficulty_locked: bool,
     pub online_mode: bool,
+    /// Players may link their Java and Bedrock accounts to have one save (`game/links.rs`).
+    pub cross_save: bool,
     pub log_ips: bool,
     pub accepts_transfers: bool,
     /// Vanilla `pause-when-empty-seconds` (0: never pause).
@@ -178,6 +180,7 @@ impl Default for CmdSettings {
             hardcore: false,
             difficulty_locked: false,
             online_mode: true,
+            cross_save: true,
             log_ips: true,
             accepts_transfers: false,
             pause_when_empty_seconds: 60,
@@ -553,7 +556,7 @@ impl Sim {
         if !self.plugin_player_command(id, line) {
             return;
         }
-        if self.try_plugin_command(Some(id), line) {
+        if self.try_plugin_command(Some(id), line) || self.try_cross_save(Origin::Player(id), line) {
             return;
         }
         self.settle_tickets();
@@ -566,7 +569,7 @@ impl Sim {
     pub(super) fn console_command(&mut self, line: &str, rcon: bool) -> Vec<String> {
         let src = self.server_source(if rcon { Origin::Rcon } else { Origin::Console });
         self.cmd.out.clear();
-        if self.try_plugin_command(None, line) {
+        if self.try_plugin_command(None, line) || self.try_cross_save(src.origin, line) {
             return std::mem::take(&mut self.cmd.out);
         }
         self.settle_tickets();

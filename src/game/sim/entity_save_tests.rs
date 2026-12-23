@@ -263,6 +263,25 @@ fn monsters_do_not_wait_where_nobody_is() {
     assert_eq!(count(&s, "zombie"), 3, "the named ones");
 }
 
+/// Mobs come up to eight chunks from a player also where nothing ticks, as far as the view goes, and stand still there.
+#[test]
+fn mobs_come_past_the_simulation_distance() {
+    let mut s = sim("come-far-out");
+    s.eng.tick_all = false;
+    s.rules.set("spawn_mobs", 1);
+    s.s.simulation_distance = 2;
+    s.s.difficulty = 3;
+    cmd(&mut s, "time set midnight");
+    for (cx, cz) in (-7..=7).flat_map(|x| (-7..=7).map(move |z| (x, z))) {
+        s.world.get_block(cx * 16, 0, cz * 16);
+    }
+    let (p, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    s.players.get_mut(&p).unwrap().gamemode = 1;
+    let far = |s: &Sim| s.mobs.list.values().filter(|m| m.pos[0].abs().max(m.pos[2].abs()) > 64.0).map(|m| m.age).collect::<Vec<_>>();
+    until(&mut s, "some are far out", |s| far(s).len() > 3);
+    assert!(far(&s).iter().all(|&age| age == 0));
+}
+
 /// What a full inventory leaves of `/give` is for that player alone.
 #[test]
 fn a_gift_is_for_its_player() {

@@ -1344,6 +1344,7 @@ generation_threads = 0    # terrain threads; 0 = one fewer than the CPU cores
 multi_core_ticking = true # mobs think on several cores when there are many; the world does the same either way
 tick_threads = 0          # threads a tick may use then; 0 = one per CPU core (at most 12)
 online_mode = true        # verify Mojang / Xbox Live accounts and encrypt; false for LAN or a proxy
+cross_save = true         # players may link their Java and Bedrock accounts to have one save (/link)
 enforce_secure_profile = true   # Java players' chat must be signed with their account's key
 compression_level = 4     # 1-9; chunks are precompressed once (a level higher), so this mainly affects other packets
 worker_threads = 0        # 0 = one per CPU core

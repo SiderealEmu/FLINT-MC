@@ -40,6 +40,7 @@ pub mod fluid;
 pub mod form;
 pub mod gameevent;
 pub mod ids;
+pub mod links;
 pub mod inventory;
 pub mod item;
 pub mod item_defaults;
@@ -1208,6 +1209,8 @@ pub struct Control {
     pub enable_status: std::sync::atomic::AtomicBool,
     pub hide_online_players: std::sync::atomic::AtomicBool,
     pub accepts_transfers: std::sync::atomic::AtomicBool,
+    /// Whose Java and Bedrock accounts are one player.
+    pub links: links::Links,
     /// The management server's notifications, once it runs.
     pub notify: std::sync::OnceLock<crate::management::Notifier>,
 }
@@ -1227,6 +1230,7 @@ impl Default for Control {
             enable_status: std::sync::atomic::AtomicBool::new(true),
             hide_online_players: Default::default(),
             accepts_transfers: Default::default(),
+            links: Default::default(),
             notify: Default::default(),
         }
     }
@@ -1477,6 +1481,8 @@ pub fn spawn(worlds: Arc<crate::world::Worlds>, settings: Settings) -> GameHandl
     }
     let online = Arc::new(AtomicUsize::new(0));
     let control = Arc::new(Control::default());
+    // (Before anybody can join.)
+    control.links.load(&sim::admin_dir(&world.dir), settings.cmd.cross_save);
     let handle = GameHandle { tx, world: world.clone(), worlds: worlds.clone(), online: online.clone(), max_players: settings.max_players, control: control.clone(), listing: Default::default() };
     // The game runs on its own thread rather than as a tokio task: plugins may block on
     // tokio there (WASI does, for files and output), which a runtime worker may not.
