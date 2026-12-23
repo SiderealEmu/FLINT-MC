@@ -22,6 +22,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Duration;
 
 pub mod arm;
+mod ahead;
 mod beacon;
 mod hives;
 mod bonemeal;
@@ -2684,7 +2685,7 @@ impl Sim {
         // server tasks, run once the tick is over).
         self.mobs.poi.apply_changes();
         self.tell_places();
-        self.forget_scene();
+        self.scene_rests();
         self.flush();
     }
 

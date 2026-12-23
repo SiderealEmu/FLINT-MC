@@ -249,6 +249,7 @@ impl Behavior for Turtle {
 }
 
 /// `TurtleLayEggGoal`: find sand near home, dig for ten seconds and leave one to four eggs.
+#[derive(Clone)]
 struct LayEgg(MoveToBlock);
 
 fn nest(_m: &Mob, cx: &Cx, p: [i32; 3]) -> bool {
@@ -314,6 +315,7 @@ impl Goal for LayEgg {
 }
 
 /// `TurtleGoToWaterGoal`: off the beach and into the sea (babies first of all).
+#[derive(Clone)]
 struct GoToWater(MoveToBlock);
 
 fn sea(_m: &Mob, cx: &Cx, p: [i32; 3]) -> bool {
@@ -347,6 +349,7 @@ impl Goal for GoToWater {
 }
 
 /// `TurtleGoHomeGoal`: back to its beach with an egg, or now and then from far away.
+#[derive(Clone)]
 struct GoHome {
     stuck: bool,
     close_ticks: i32,
@@ -393,6 +396,7 @@ impl Goal for GoHome {
 }
 
 /// `TurtleTravelGoal`: swim to somewhere far off in the sea.
+#[derive(Clone)]
 struct Travel {
     stuck: bool,
 }

@@ -1,6 +1,7 @@
 //! `PolarBear`: leaves players alone until they come near a cub or hit it, rears up before it
 //! strikes, and hunts foxes.
 
+use crate::game::mob::scene::Kinds;
 use super::super::goal::{Goal, flag};
 use super::super::goals::animal::FollowParent;
 use super::super::goals::basic::{Float, LookAtPlayer, Panic, PanicCause, RandomLookAround, RandomStroll};
@@ -89,7 +90,7 @@ impl Behavior for PolarBear {
         near_cub.base.range_scale = 0.5;
         m.ai.targets.add(2, DefendCub(near_cub));
         m.ai.targets.add(3, NearestAttackableTarget::players(true).selector(angry_at));
-        m.ai.targets.add(4, NearestAttackableTarget::of(fox, true).must_reach().selector(grown));
+        m.ai.targets.add(4, NearestAttackableTarget::of(fox, true).only(Kinds::One(ty::FOX)).must_reach().selector(grown));
         m.ai.targets.add(5, ResetUniversalAnger::new(false));
     }
     fn finalize_spawn(&self, m: &mut Mob, cx: &mut Cx, group: &mut Group) {
@@ -128,6 +129,7 @@ impl Behavior for PolarBear {
 }
 
 /// `PolarBearHurtByTargetGoal`: a cub does not hit back, it calls the grown bears.
+#[derive(Clone)]
 struct BearHurtBy(HurtByTarget);
 
 impl Goal for BearHurtBy {
@@ -154,6 +156,7 @@ impl Goal for BearHurtBy {
 }
 
 /// `PolarBearAttackPlayersGoal`: goes for a player close by when a cub is around.
+#[derive(Clone)]
 struct DefendCub(NearestAttackableTarget);
 
 impl Goal for DefendCub {
@@ -165,7 +168,7 @@ impl Goal for DefendCub {
             return false;
         }
         let area = m.bb().inflate(8.0, 4.0, 8.0);
-        cx.scene.near(&area).any(|e| e.ty == ty::POLAR_BEAR && !e.player && e.has(Ent::BABY) && e.bb.intersects(&area))
+        cx.scene.near_of(&area, Kinds::One(ty::POLAR_BEAR)).any(|e| e.ty == ty::POLAR_BEAR && !e.player && e.has(Ent::BABY) && e.bb.intersects(&area))
     }
     fn can_continue(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
         self.0.can_continue(m, cx)

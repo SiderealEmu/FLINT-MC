@@ -188,6 +188,7 @@ fn can_reach(m: &Mob, cx: &Cx, travel: [f64; 3]) -> bool {
 // ----- the goals of a grown one -----
 
 /// `HappyGhastFloatGoal`.
+#[derive(Clone)]
 struct FloatUp(Float);
 
 impl Goal for FloatUp {
@@ -208,6 +209,7 @@ impl Goal for FloatUp {
 
 /// `TemptGoal.ForNonPathfinders`: a harness or a snowball draws it to within seven blocks;
 /// with a harness on, only a snowball.
+#[derive(Clone)]
 struct FlyAfterFood(Tempt);
 
 impl Goal for FlyAfterFood {

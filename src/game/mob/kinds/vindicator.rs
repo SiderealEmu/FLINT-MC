@@ -3,6 +3,7 @@
 //! goes on they plan paths through doors, and those in it open them or, on Normal and
 //! Hard, break them down.
 
+use crate::game::mob::scene::Kinds;
 use super::super::difficulty;
 use super::super::goal::{Goal, flag, reduced};
 use super::super::goals::basic::{Float, LookAtPlayer, LookTarget, RandomStroll};
@@ -53,6 +54,7 @@ fn attackable(_: &Mob, _: &Cx, e: &Ent) -> bool {
 
 /// `VindicatorJohnnyAttackGoal`: Johnny attacks the nearest living thing it can see and
 /// reach, players included, checking every tick.
+#[derive(Clone)]
 struct JohnnyAttack(NearestAttackableTarget);
 
 impl Goal for JohnnyAttack {
@@ -76,6 +78,7 @@ impl Goal for JohnnyAttack {
 }
 
 /// `Vindicator.VindicatorBreakDoorGoal`: in a raid going on, now and then.
+#[derive(Clone)]
 struct RaidBreakDoor(BreakDoor);
 
 impl Goal for RaidBreakDoor {
@@ -105,6 +108,7 @@ impl Goal for RaidBreakDoor {
 }
 
 /// `AbstractIllager.RaiderOpenDoorGoal` (only vindicators have it).
+#[derive(Clone)]
 struct RaidOpenDoor(OpenDoor);
 
 impl Goal for RaidOpenDoor {
@@ -137,15 +141,15 @@ impl Behavior for Vindicator {
         raider::patrol_goals(m);
         let float = Float::new(m);
         m.ai.goals.add(0, float);
-        m.ai.goals.add(1, AvoidEntity::new(creaking, 8.0, 1.0, 1.2));
+        m.ai.goals.add(1, AvoidEntity::new(creaking, 8.0, 1.0, 1.2).only(Kinds::One(ty::CREAKING)));
         m.ai.goals.add(2, RaidBreakDoor(BreakDoor::new(|d| matches!(d, Difficulty::Normal | Difficulty::Hard))));
         m.ai.goals.add(3, RaidOpenDoor(OpenDoor::new(false)));
         m.ai.goals.add(4, HoldGroundAttack::new(10.0));
         m.ai.goals.add(5, MeleeAttack::new(1.0, false));
         m.ai.targets.add(1, HurtByTarget::new().ignoring(raider_type).alert_others());
         m.ai.targets.add(2, NearestAttackableTarget::players(true));
-        m.ai.targets.add(3, NearestAttackableTarget::of(villager, true));
-        m.ai.targets.add(3, NearestAttackableTarget::of(iron_golem, true));
+        m.ai.targets.add(3, NearestAttackableTarget::of(villager, true).only(Kinds::Is(base::ABSTRACTVILLAGER)));
+        m.ai.targets.add(3, NearestAttackableTarget::of(iron_golem, true).only(Kinds::One(ty::IRON_GOLEM)));
         m.ai.targets.add(4, JohnnyAttack(NearestAttackableTarget::living(attackable, true).interval(0).must_reach()));
         m.ai.goals.add(8, RandomStroll::new(0.6));
         m.ai.goals.add(9, LookAtPlayer::new(LookTarget::Player, 3.0).probability(1.0));

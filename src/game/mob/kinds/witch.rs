@@ -8,6 +8,7 @@
 //! healing or regeneration) and, for ten seconds after it picks one to heal, leaves players
 //! alone.
 
+use crate::game::mob::scene::Kinds;
 use super::super::goals::basic::{Float, LookAtPlayer, LookTarget, RandomLookAround, RandomStroll};
 use super::super::goals::monster::RangedAttack;
 use super::super::goal::{Goal, reduced};
@@ -54,6 +55,7 @@ fn heal_cooldown(m: &mut Mob) -> &mut i32 {
 /// `NearestHealableRaiderTargetGoal`: in a raid, half the times it looks (and not within
 /// ten seconds of the last), the nearest raider it can see that is not a witch becomes its
 /// target, to be healed.
+#[derive(Clone)]
 struct HealRaiders(NearestAttackableTarget);
 
 impl Goal for HealRaiders {
@@ -81,6 +83,7 @@ impl Goal for HealRaiders {
 
 /// `NearestAttackableWitchTargetGoal`: players, but only while the healing goal is not
 /// cooling down (`setCanAttack` in `aiStep`).
+#[derive(Clone)]
 struct AttackPlayers(NearestAttackableTarget);
 
 impl Goal for AttackPlayers {
@@ -153,7 +156,7 @@ impl Behavior for Witch {
         m.ai.targets.add(1, HurtByTarget::new().ignoring(|t| TYPES[t as usize].is_a(base::RAIDER)));
         let raider = |_: &Mob, _: &Cx, e: &Ent| TYPES[e.ty as usize].is_a(base::RAIDER);
         let healable = |m: &Mob, cx: &Cx, e: &Ent| super::raider::has_active_raid(m, cx) && e.ty != ty::WITCH;
-        m.ai.targets.add(2, HealRaiders(NearestAttackableTarget::of(raider, true).selector(healable).interval(0)));
+        m.ai.targets.add(2, HealRaiders(NearestAttackableTarget::of(raider, true).only(Kinds::Is(base::RAIDER)).selector(healable).interval(0)));
         m.ai.targets.add(3, AttackPlayers(NearestAttackableTarget::players(true)));
     }
     /// `Raider.finalizeSpawn`: a witch that spawns naturally never joins a raid; it may

@@ -9,6 +9,7 @@
 //! from 47999, unless they are tamed, held by someone else, ridden by one player, age-locked
 //! or kept by a name. They stand up for the trader, and nobody rides one it still holds.
 
+use crate::game::mob::scene::Kinds;
 use super::animal::{self, ItemTag};
 use super::horse::{self, RunAround, State};
 use super::tame::{can_heal_naturally, heal_naturally};
@@ -73,6 +74,7 @@ fn spit(m: &mut Mob, cx: &mut Cx, target: &Ent) {
 }
 
 /// `LlamaHurtByTargetGoal`: one spit settles it.
+#[derive(Clone)]
 struct SpitBack(HurtByTarget);
 
 impl Goal for SpitBack {
@@ -109,6 +111,7 @@ fn illager(_: &Mob, _: &Cx, e: &Ent) -> bool {
 }
 
 /// `TraderLlamaDefendWanderingTraderGoal`: whoever hurt the trader that holds its lead.
+#[derive(Clone)]
 struct DefendTrader {
     base: TargetBase,
     picked: Option<i32>,
@@ -156,6 +159,7 @@ impl Goal for DefendTrader {
 /// `LlamaFollowCaravanGoal`: a llama with nobody at its lead falls in behind the last of a
 /// caravan, or behind a llama on a lead, and keeps two blocks behind it. Who walks behind a
 /// llama is read off those that follow it (`Scene::llama_tail`), never stored on it.
+#[derive(Clone)]
 struct Caravan {
     speed: f64,
     patience: i32,
@@ -183,6 +187,9 @@ impl Goal for Caravan {
     }
     fn can_use(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
         if m.leash.is_some() || horse::state(m).is_some_and(|s| s.caravan.is_some()) {
+            return false;
+        }
+        if !cx.scene.llamas_led() {
             return false;
         }
         let area = m.bb().inflate(9.0, 4.0, 9.0);
@@ -324,12 +331,12 @@ impl Behavior for Llama {
         m.ai.goals.add(8, LookAtPlayer::new(LookTarget::Player, 6.0));
         m.ai.goals.add(9, RandomLookAround::new());
         m.ai.targets.add(1, SpitBack(HurtByTarget::new()));
-        m.ai.targets.add(2, NearestAttackableTarget::of(wild_wolf, false).must_reach().interval(16).range_scale(0.25));
+        m.ai.targets.add(2, NearestAttackableTarget::of(wild_wolf, false).only(Kinds::One(ty::WOLF)).must_reach().interval(16).range_scale(0.25));
         if m.ty == ty::TRADER_LLAMA {
             m.ai.goals.add(1, Panic::new(2.0));
             m.ai.targets.add(1, DefendTrader::new());
-            m.ai.targets.add(2, NearestAttackableTarget::of(zombie, true));
-            m.ai.targets.add(2, NearestAttackableTarget::of(illager, true));
+            m.ai.targets.add(2, NearestAttackableTarget::of(zombie, true).only(Kinds::Is(base::ZOMBIE)));
+            m.ai.targets.add(2, NearestAttackableTarget::of(illager, true).only(Kinds::Is(base::ABSTRACTILLAGER)));
         }
     }
     /// `Llama.finalizeSpawn`: a random strength, and one coat for the whole group. (One the

@@ -54,6 +54,7 @@ pub fn beam_target(m: &Mob) -> i32 {
 }
 
 /// The stroll of a guardian, which a hit or the end of an attack starts at once.
+#[derive(Clone)]
 struct Stroll(RandomStroll);
 
 impl Goal for Stroll {
@@ -77,6 +78,7 @@ impl Goal for Stroll {
 }
 
 /// `GuardianAttackGoal`: the beam.
+#[derive(Clone)]
 struct Beam {
     /// `attackTime`: from 10 ticks before the beam to when it hurts.
     time: i32,

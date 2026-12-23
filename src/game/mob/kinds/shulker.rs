@@ -7,6 +7,7 @@
 //! takes another one or teleports up to eight blocks; so it does when badly hurt, and when
 //! another shulker's bullet hits it open it may leave a new shulker behind.
 
+use crate::game::mob::scene::Kinds;
 use super::super::combat;
 use super::super::goal::{Goal, flag, reduced};
 use super::super::goals::basic::{LookAtPlayer, LookTarget, RandomLookAround};
@@ -277,7 +278,7 @@ fn hit_by_bullet(m: &mut Mob, cx: &mut Cx) {
     if closed(m) || !teleport(m, cx) {
         return;
     }
-    let others = cx.scene.near(&area).filter(|e| e.ty == ty::SHULKER && e.id != m.id && e.alive() && e.bb.intersects(&area)).count();
+    let others = cx.scene.near_of(&area, Kinds::One(ty::SHULKER)).filter(|e| e.ty == ty::SHULKER && e.id != m.id && e.alive() && e.bb.intersects(&area)).count();
     let own = m.bb().intersects(&area) as usize;
     let fails = (others + own) as f32 - 1.0;
     if m.rng.float() < fails / 5.0 {
@@ -293,7 +294,7 @@ fn hit_by_bullet(m: &mut Mob, cx: &mut Cx) {
 
 /// `ShulkerAttackGoal`: open up and shoot at the target within 20 blocks, every one to six
 /// seconds.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Attack {
     time: i32,
 }
@@ -337,7 +338,7 @@ impl Goal for Attack {
 }
 
 /// `ShulkerPeekGoal`: look out for one to three seconds.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Peek {
     time: i32,
 }
@@ -374,6 +375,7 @@ fn enemy_in_front(m: &Mob, _cx: &Cx, e: &Ent) -> bool {
 }
 
 /// `ShulkerDefenseAttackGoal`: a shulker on a team shoots monsters.
+#[derive(Clone)]
 struct Defend(NearestAttackableTarget);
 
 impl Goal for Defend {

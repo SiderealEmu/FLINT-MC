@@ -1,6 +1,7 @@
 //! `Ocelot`: a wild jungle cat that runs from players until fed raw fish while it stalks
 //! them; then it trusts players and stops fleeing. Hunts chickens and baby turtles.
 
+use crate::game::mob::scene::Kinds;
 use super::animal::{ItemTag, animal_interact, use_item};
 use super::cat::feline_pose;
 use super::{Behavior, Interact};
@@ -47,6 +48,7 @@ fn player(_m: &Mob, _cx: &Cx, e: &Ent) -> bool {
 }
 
 /// `OcelotTemptGoal`: a trusting ocelot is no longer scared off by sudden moves.
+#[derive(Clone)]
 pub struct OcelotTempt(Tempt);
 
 impl Goal for OcelotTempt {
@@ -84,9 +86,9 @@ impl Behavior for Ocelot {
         m.ai.goals.add(10, RandomStroll::avoiding_water_with(0.8, 1.0000001E-5));
         m.ai.goals.add(11, LookAtPlayer::new(LookTarget::Player, 10.0));
         // reassessTrustingGoals: runs from players until it trusts them (added last).
-        m.ai.goals.add(4, AvoidEntity::new(player, 16.0, 0.8, 1.33).only_if(|m| !trusting(m)));
-        m.ai.targets.add(1, NearestAttackableTarget::of(chicken, false));
-        m.ai.targets.add(1, NearestAttackableTarget::of(baby_turtle_on_land, false));
+        m.ai.goals.add(4, AvoidEntity::new(player, 16.0, 0.8, 1.33).only(Kinds::One(ty::PLAYER)).only_if(|m| !trusting(m)));
+        m.ai.targets.add(1, NearestAttackableTarget::of(chicken, false).only(Kinds::One(ty::CHICKEN)));
+        m.ai.targets.add(1, NearestAttackableTarget::of(baby_turtle_on_land, false).only(Kinds::One(ty::TURTLE)));
     }
     fn finalize_spawn(&self, m: &mut Mob, cx: &mut Cx, group: &mut Group) {
         if !group.started {

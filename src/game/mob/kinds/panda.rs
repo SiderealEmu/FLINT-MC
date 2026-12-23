@@ -2,6 +2,7 @@
 //! or normal). It sits down to eat bamboo, rolls, sneezes, lies on its back, and breeds only
 //! where bamboo grows.
 
+use crate::game::mob::scene::Kinds;
 use super::super::goal::{Goal, adjusted, flag, reduced};
 use super::super::goals::animal::{Breed, FollowParent, Tempt};
 use super::super::goals::basic::{Float, Panic, PanicCause, RandomLookAround, RandomStroll};
@@ -201,7 +202,7 @@ fn sound(m: &Mob, cx: &mut Cx, java: &'static str, bedrock: &'static str) {
 fn after_sneeze(m: &mut Mob, cx: &mut Cx) {
     sound(m, cx, "entity.panda.sneeze", "sneeze");
     let area = m.bb().inflate(10.0, 10.0, 10.0);
-    let near: Vec<i32> = cx.scene.near(&area).filter(|e| e.ty == ty::PANDA && !e.player && !e.has(Ent::BABY) && e.bb.intersects(&area)).map(|e| e.id).collect();
+    let near: Vec<i32> = cx.scene.near_of(&area, Kinds::One(ty::PANDA)).filter(|e| e.ty == ty::PANDA && !e.player && !e.has(Ent::BABY) && e.bb.intersects(&area)).map(|e| e.id).collect();
     for id in near {
         cx.push(Action::Tell {
             id,
@@ -282,8 +283,8 @@ impl Behavior for Panda {
         m.ai.goals.add(2, Breed::new(1.0).only_if(may_breed));
         m.ai.goals.add(3, MeleeAttack::new(1.2_f32 as f64, true).start_if(can_act));
         m.ai.goals.add(4, Tempt::new(1.0, panda_food, false));
-        m.ai.goals.add(6, AvoidEntity::new(player, 8.0, 2.0, 2.0).start_if(|m| variant(m) == WORRIED && can_act(m)));
-        m.ai.goals.add(6, AvoidEntity::new(monster, 4.0, 2.0, 2.0).start_if(|m| variant(m) == WORRIED && can_act(m)));
+        m.ai.goals.add(6, AvoidEntity::new(player, 8.0, 2.0, 2.0).only(Kinds::One(ty::PLAYER)).start_if(|m| variant(m) == WORRIED && can_act(m)));
+        m.ai.goals.add(6, AvoidEntity::new(monster, 4.0, 2.0, 2.0).only(Kinds::Is(base::MONSTER)).start_if(|m| variant(m) == WORRIED && can_act(m)));
         m.ai.goals.add(7, Sit { cooldown: 0 });
         m.ai.goals.add(8, LieOnBack { cooldown: 0 });
         m.ai.goals.add(8, Sneeze);
@@ -491,6 +492,7 @@ impl Behavior for Panda {
 // ----- goals -----
 
 /// `PandaHurtByTargetGoal`: over as soon as it got bamboo or bit back.
+#[derive(Clone)]
 struct PandaHurtBy(HurtByTarget);
 
 impl Goal for PandaHurtBy {
@@ -523,6 +525,7 @@ fn stays(m: &mut Mob) -> bool {
 }
 
 /// `PandaSitGoal`: fetch bamboo from the ground, sit down and eat it.
+#[derive(Clone)]
 struct Sit {
     cooldown: i32,
 }
@@ -572,6 +575,7 @@ impl Goal for Sit {
 }
 
 /// `PandaLieOnBackGoal`.
+#[derive(Clone)]
 struct LieOnBack {
     cooldown: i32,
 }
@@ -595,6 +599,7 @@ impl Goal for LieOnBack {
 }
 
 /// `PandaSneezeGoal`: cubs sneeze, weak ones often.
+#[derive(Clone)]
 struct Sneeze;
 
 impl Goal for Sneeze {
@@ -611,6 +616,7 @@ impl Goal for Sneeze {
 }
 
 /// `PandaRollGoal`: cubs and playful pandas roll about, and over any edge.
+#[derive(Clone)]
 struct Roll;
 
 impl Goal for Roll {
@@ -641,6 +647,7 @@ impl Goal for Roll {
 }
 
 /// `PandaLookAtPlayerGoal`: like any animal's, but it keeps whom it was told to look at.
+#[derive(Clone)]
 struct Look {
     time: i32,
 }

@@ -5,6 +5,7 @@
 //! and one spider in a hundred spawns with a skeleton riding it. Cave spiders poison what
 //! they bite and skip all of the spawn extras.
 
+use crate::game::mob::scene::Kinds;
 use super::super::difficulty;
 use super::super::goals::basic::{Float, LookAtPlayer, LookTarget, RandomLookAround, RandomStroll};
 use super::super::goals::combat::{AvoidEntity, LeapAtTarget, MeleeAttack};
@@ -62,7 +63,7 @@ impl Behavior for Spider {
     fn goals(&self, m: &mut Mob) {
         let float = Float::new(m);
         m.ai.goals.add(1, float);
-        m.ai.goals.add(2, AvoidEntity::new(calm_armadillo, 6.0, 1.0, 1.2));
+        m.ai.goals.add(2, AvoidEntity::new(calm_armadillo, 6.0, 1.0, 1.2).only(Kinds::One(ty::ARMADILLO)));
         m.ai.goals.add(3, LeapAtTarget::new(0.4));
         m.ai.goals.add(4, MeleeAttack::new(1.0, true).spider());
         m.ai.goals.add(5, RandomStroll::avoiding_water(0.8));
@@ -70,7 +71,7 @@ impl Behavior for Spider {
         m.ai.goals.add(6, RandomLookAround::new());
         m.ai.targets.add(1, HurtByTarget::new());
         m.ai.targets.add(2, NearestAttackableTarget::players(true).dark_only());
-        m.ai.targets.add(3, NearestAttackableTarget::of(iron_golem, true).dark_only());
+        m.ai.targets.add(3, NearestAttackableTarget::of(iron_golem, true).only(Kinds::One(ty::IRON_GOLEM)).dark_only());
     }
     fn finalize_spawn(&self, m: &mut Mob, cx: &mut Cx, group: &mut Group) {
         // CaveSpider.finalizeSpawn returns the group data untouched, without the Mob part.
