@@ -1,18 +1,20 @@
 //! `/plugins`: what an owner does with the plugins from inside the game. Everyone may see
 //! which there are. The rest is for level 4: why one does not run and what to do about it,
-//! what a changed folder would bring, switching plugins on and off, and which plugin kept
-//! something from happening. (`/plugins times` is in `plugin_times.rs`.)
+//! what a changed folder would bring, switching plugins on and off, which plugin kept something
+//! from happening, and getting plugins and their newer versions from the network. (`/plugins
+//! times` is in `plugin_times.rs`.)
 
 use super::plugins::strip_codes;
 use super::*;
 use crate::game::sim::commands::Origin;
-use crate::plugin::{self as pl, API_VERSION, Asked, AskedBy, Standing};
+use crate::plugin::updates::{self, Answer, Have, Wish};
+use crate::plugin::{self as pl, API_VERSION, Asked, AskedBy, Downloads, Standing};
 use crate::text::Text;
 
-const USAGE: &str = "§cUsage: /plugins [list|check|reload|stopped|times [<plugin>]|on <plugin>|off <plugin>|<plugin>]";
+const USAGE: &str = "§cUsage: /plugins [list|check|reload|stopped|times [<plugin>]|on <plugin>|off <plugin>|updates|update <plugin>|update all|back <plugin>|get <address> [<plugin>]|<plugin>]";
 
 /// What `/plugins` takes besides plugins' names.
-const WORDS: [&str; 7] = ["check", "list", "off", "on", "reload", "stopped", "times"];
+const WORDS: [&str; 11] = ["back", "check", "get", "list", "off", "on", "reload", "stopped", "times", "update", "updates"];
 
 /// `3 s`, `5 min`, `2 h`.
 fn ago(secs: u64) -> String {
@@ -36,6 +38,12 @@ impl Sim {
             ["times"] => self.plugin_times(),
             ["times", id] => self.times_of_plugin(id),
             [way @ ("on" | "off"), id] => return self.switch_plugin(origin, id, way == "on"),
+            ["updates"] => return self.fetch_plugins(origin, Wish::Look(self.plugins_here(|_| true))),
+            ["update", "all"] => return self.fetch_plugins(origin, Wish::Update(self.plugins_here(|_| true))),
+            ["update", id] => return self.fetch_plugins(origin, Wish::Update(self.plugins_here(|p| p.info.id == id))),
+            ["get", address] => return self.fetch_plugins(origin, Wish::Get(address.into(), None)),
+            ["get", address, id] => return self.fetch_plugins(origin, Wish::Get(address.into(), Some(id.into()))),
+            ["back", id] => return self.plugin_back(origin, id),
             [id] => self.about_plugin(id),
             _ => vec![USAGE.into()],
         };
@@ -56,6 +64,8 @@ impl Sim {
             [way, _] if way == "on" => ids(&|p| p.off),
             [way, _] if way == "off" => ids(&|p| !p.off),
             [way, _] if way == "times" => ids(&|p| p.runs),
+            [way, _] if way == "update" => ids(&|_| true).into_iter().chain(["all".to_string()]).collect(),
+            [way, _] if way == "back" => updates::kept(&self.plugin_settings),
             _ => Vec::new(),
         }
     }
@@ -134,6 +144,9 @@ impl Sim {
         if !p.commands.is_empty() {
             out.push(format!("Commands: /{}", p.commands.join(", /")));
         }
+        if let Some(from) = updates::source(&self.plugin_settings, i) {
+            out.push(format!("Newer versions: {from}"));
+        }
         out
     }
 
@@ -161,6 +174,91 @@ impl Sim {
         match answer {
             Ok(()) => self.load_plugins_again(origin, false),
             Err(why) => self.send_to(origin, Text::plain(format!("§c{why}"))),
+        }
+    }
+
+    /// The plugins there are, as far as getting newer ones goes.
+    fn plugins_here(&self, which: impl Fn(&Standing) -> bool) -> Vec<Have> {
+        let all = self.plugins.runtime().map(|r| r.standings()).unwrap_or_default();
+        all.into_iter().filter(|p| which(p)).map(|p| Have { id: p.info.id, version: p.info.version, file: p.file, updates: p.info.updates }).collect()
+    }
+
+    /// Get plugins from the network, or ask there about newer versions, if the owner lets
+    /// whoever asks for it. The game goes on meanwhile.
+    fn fetch_plugins(&mut self, origin: Origin, wish: Wish) {
+        let by = if let Origin::Player(id) = origin { AskedBy::Player(id) } else { AskedBy::Console };
+        let no = match (self.plugin_settings.downloads, &wish) {
+            (Downloads::Nobody, _) => Some("flint.toml says that nobody gets plugins from here ([plugins], downloads)"),
+            (Downloads::Console, Wish::Get(..)) if by != AskedBy::Console => {
+                Some("New plugins are got from the server's console (or flint.toml, [plugins], lets operators: downloads = \"operators\")")
+            }
+            (_, Wish::Look(all) | Wish::Update(all)) if all.is_empty() => Some("There is no such plugin"),
+            _ if self.plugins.fetching.is_some() => Some("That is being done already: try again in a moment"),
+            _ => None,
+        };
+        let answer = match (no, &wish) {
+            (Some(no), _) => format!("§c{no}"),
+            (_, Wish::Look(_)) => "§7Asking for newer versions".into(),
+            (_, Wish::Update(all)) if all.len() == 1 => format!("§7Getting {}", all[0].id),
+            (_, Wish::Update(_)) => "§7Getting newer versions".into(),
+            (_, Wish::Get(address, _)) => format!("§7Getting the plugin at {address}"),
+        };
+        if no.is_none() {
+            // (RCON gets what is said by now, and nothing later.)
+            let answer = if by == AskedBy::Console { format!("{answer}: the log says what comes of it") } else { answer };
+            let s = self.plugin_settings.clone();
+            self.plugins.start_fetching(&s, by, wish);
+            return self.send_to(origin, Text::plain(answer));
+        }
+        self.send_to(origin, Text::plain(answer));
+    }
+
+    /// What was got from the network is here: put it in the folder and say what came of it.
+    pub(super) fn plugins_fetched(&mut self, answer: Answer, by: AskedBy) {
+        let s = self.plugin_settings.clone();
+        let mut lines = answer.lines;
+        let mut changed = false;
+        for got in answer.got {
+            let here = self.plugins_here(|p| p.info.id == got.id).pop();
+            match (updates::put(&s, &got, here.as_ref().map(|h| h.file.as_str())), here) {
+                (Err(why), _) => lines.push(format!("§c{why}")),
+                (Ok(()), here) => {
+                    changed = true;
+                    lines.push(match here {
+                        Some(h) if h.version == got.version => format!("§a{} {} is installed anew", got.id, got.version),
+                        Some(h) => format!("§a{} goes from {} to {} (/plugins back {} undoes that)", got.id, h.version, got.version, got.id),
+                        None => format!("§a{} {} is installed", got.id, got.version),
+                    });
+                }
+            }
+        }
+        for l in lines {
+            self.tell_who_asked(by, l);
+        }
+        if changed {
+            self.plugins.start_reload(&s, by, false);
+        }
+    }
+
+    /// Put the version of a plugin back that an update took the place of.
+    fn plugin_back(&mut self, origin: Origin, id: &str) {
+        let here = self.plugins_here(|p| p.info.id == id).pop();
+        let done = if self.plugins.reloading.is_some() || self.plugins.fetching.is_some() {
+            Err("The plugins are being changed: try again in a moment".into())
+        } else {
+            updates::back(&self.plugin_settings, id, here.as_ref().map(|h| h.file.as_str()))
+        };
+        match done {
+            Ok(()) => self.load_plugins_again(origin, false),
+            Err(why) => self.send_to(origin, Text::plain(format!("§c{why}"))),
+        }
+    }
+
+    /// Tell whoever asked for something how it went, later on.
+    fn tell_who_asked(&mut self, by: AskedBy, line: String) {
+        match by {
+            AskedBy::Player(id) => self.send_to(Origin::Player(id), Text::plain(line)),
+            _ => log::info!("{}", strip_codes(&line)),
         }
     }
 
@@ -215,10 +313,7 @@ impl Sim {
             lines.insert(0, "What /plugins reload would do:".into());
         }
         for l in lines {
-            match asked.by {
-                AskedBy::Player(id) => self.send_to(Origin::Player(id), Text::plain(l)),
-                _ => log::info!("{}", strip_codes(&l)),
-            }
+            self.tell_who_asked(asked.by, l);
         }
     }
 

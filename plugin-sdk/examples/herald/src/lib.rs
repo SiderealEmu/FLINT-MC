@@ -5,7 +5,8 @@
 //! - `/herald forbid <what>` has it stopped from now on, `/herald allow <what>` lets it be
 //!   again. What can be forbidden: sleeping, teleporting, hunger, containers, riding, hunting
 //!   (mobs going after players), pressing (pressure plates), weather (rain and thunder), flying,
-//!   gliding, effects, healing, experience and shooting.
+//!   gliding, effects, healing, experience, shooting and hitting (shots fly through whoever is in
+//!   their way, and blocks do not mind them).
 //!
 //! Each event is one method: this is what a plugin that counts, rewards or forbids any of
 //! them starts from.
@@ -13,7 +14,7 @@
 use flint_plugin::prelude::*;
 use flint_plugin::storage;
 
-const RULES: [&str; 14] = [
+const RULES: [&str; 15] = [
     "sleeping",
     "teleporting",
     "hunger",
@@ -28,6 +29,7 @@ const RULES: [&str; 14] = [
     "healing",
     "experience",
     "shooting",
+    "hitting",
 ];
 
 struct Herald {
@@ -229,6 +231,18 @@ impl Plugin for Herald {
 
     fn on_launch(&mut self, projectile: Entity, shooter: Entity) -> Outcome {
         self.judge("shooting", &format!("{} shoots {}", who(&shooter), who(&projectile)))
+    }
+
+    fn on_projectile_hit(&mut self, projectile: Entity, _shooter: Option<i32>, hit: ProjectileHit) -> Outcome {
+        // (Told of only when it is stopped: there are many.)
+        if self.forbidden.iter().any(|f| f == "hitting") {
+            let what = match &hit {
+                ProjectileHit::Block(b) => format!("the block at {}", at(b)),
+                ProjectileHit::Entity(e) => who(e),
+            };
+            return self.judge("hitting", &format!("{} hits {what}", who(&projectile)));
+        }
+        Outcome::Allow
     }
 
     fn on_blow(&mut self, player: Player, swing: Blow) -> Outcome {

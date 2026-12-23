@@ -567,6 +567,9 @@ side ([guide](plugin-sdk/README.md)).
   the blocks of a plugin that is missing. Tested with scripted clients.
 - [x] `/plugins times`: how much of each tick every plugin takes and what for, and a line in
   the log when one of them slows the game down
+- [x] Plugins and their newer versions from inside the game: `/plugins get`, `updates`, `update` and
+  `back`, from releases on GitHub or any web site, only when somebody asks (API 0.86)
+- [x] Plugins that let shots fly on through somebody, or keep a target or a bell from minding them
 - [x] Player events: login, join, quit, chat, commands, movement, sneaking, damage, death,
   respawn, game mode and dimension changes
 - [x] Item events and calls: dropping, picking up, eating, swapping hands; inventories,

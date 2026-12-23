@@ -67,7 +67,7 @@ impl Sim {
             let Some(on) = moving::of(s).filter(|s| s.solid().is_some()) else { continue };
             // (A structure goes no further than that in a tick, but for one that is sent
             // somewhere at once.)
-            if long(minus(s.pos, from)) > on.radius() + way + 16.0 || pj::proj(m).is_some_and(|p| p.pierced.as_ref().is_some_and(|l| l.contains(&id))) {
+            if long(minus(s.pos, from)) > on.radius() + way + 16.0 || pj::proj(m).is_some_and(|p| p.passed.contains(&id)) {
                 continue;
             }
             let Some((met, at)) = on.stops(s.pos, from, to).filter(|(met, _)| met.t < best) else { continue };
@@ -103,7 +103,7 @@ impl Sim {
         let stops = self.with_plugins(|rt, h| rt.on_structure_shot(h, &projectile, shooter, &hit)).unwrap_or(true);
         self.plugins.hitting = None;
         if !stops {
-            pj::proj_mut(m)?.pierced.get_or_insert_default().push(on.structure);
+            pj::proj_mut(m)?.passed.push(on.structure);
             return None;
         }
         // (Plugins may have taken the block away.)

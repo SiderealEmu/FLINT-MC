@@ -77,6 +77,7 @@ fn plugin_settings(cfg: &config::Config) -> plugin::Settings {
         database_max_mb: cfg.plugins.database_max_mb,
         network: std::sync::Arc::new(plugin::net::Policy::parse(&cfg.plugins.network)),
         watch: cfg.plugins.watch,
+        downloads: cfg.plugins.downloads,
         ..Default::default()
     }
 }

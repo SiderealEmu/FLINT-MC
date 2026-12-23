@@ -68,7 +68,7 @@
 #   python3 tools/plugin_bot.py host port outdir <server folder> [part ...]
 # The parts are warden, gems, permissions, items, menus, bank, bridge, staff, names, news, hunt, scout, worlds, fortune, quiz, graves and care;
 # all of them when none is named (beetle and cart are pieces of gems). Each needs only what it names, so with a server each they can run at the same time.
-import sys, os, io, re, json, math, struct, time, uuid, hashlib, zipfile, urllib.request, urllib.error
+import sys, os, io, re, json, math, struct, time, uuid, hashlib, zipfile, urllib.request, urllib.error, http.server, threading
 sys.path.insert(0, os.path.dirname(__file__))
 import javabot
 from javabot import vi, rvi, st
@@ -4756,6 +4756,36 @@ def care(op, user, out, folder):
            f'and what one of them does with it ({one})')
     expect(any('There is no plugin nobody' in c for c in none) and any('Usage: /plugins' in c for c in not_for), f'not of one there is not, and not to everybody ({none}, {not_for})')
 
+    # A newer version from the network, and back to the one before.
+    file, sources = (os.path.join(folder, 'plugins', name) for name in ('bakery.wasm', 'sources.txt'))
+    old = open(file, 'rb').read()
+    new = old.replace(b'0.1.0', b'0.2.0')
+    there = {'/new/list.json': json.dumps({'version': '0.2.0', 'file': 'bakery.wasm', 'sha256': hashlib.sha256(new).hexdigest(), 'news': 'Warm bread'}).encode(), '/new/bakery.wasm': new}
+    class Site(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = there.get(self.path)
+            self.send_response(200 if body else 404); self.send_header('Content-Length', str(len(body or b''))); self.end_headers()
+            self.wfile.write(body or b'')
+        def log_message(self, *a): pass
+    site = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Site)
+    threading.Thread(target=site.serve_forever, daemon=True).start()
+    address = f'http://127.0.0.1:{site.server_port}/new/list.json'
+    with open(sources, 'w') as f: f.write(f'bakery {address}\n')
+    try:
+        r = plugins('updates', 'Nobody says where')
+        expect(any('bakery 0.2.0 is there, you have 0.1.0 (Warm bread)' in c for c in r) and any('bank' in c and 'Nobody says where' in c for c in r), f'/plugins updates finds a newer version ({r})')
+        r = plugins('update bakery', 'Reloaded')
+        expect(any('bakery goes from 0.1.0 to 0.2.0' in c for c in r) and any('bakery 0.2.0' in c for c in user.run('plugins')) and open(file, 'rb').read() == new, f'/plugins update puts it to use ({r})')
+        expect(any('2 bread' in c for c in op.run('bread 2', 0.8)), f'and it works ({op.chat})')
+        r = plugins('back bakery', 'Reloaded')
+        expect(any('bakery 0.1.0' in c for c in user.run('plugins')) and open(file, 'rb').read() == old, f'/plugins back brings the one before ({r})')
+        r = plugins(f'get {address}', 'console')
+        expect(any("New plugins are got from the server's console" in c for c in r), f'an operator gets no new ones unless the owner says so ({r})')
+    finally:
+        with open(file, 'wb') as f: f.write(old)
+        os.remove(sources)
+        site.shutdown()
+
     # Without the bank there is no bakery, and that is said, not only logged.
     op.pk.clear()
     r = plugins('off bank', 'Reloaded')
@@ -5071,6 +5101,19 @@ def news(op):
     forbid('shooting'); op.pk.clear(); op.chat.clear(); op.use_item(0, -60); shot += heard(); balls = (balls, came()); allow('shooting')
     # (Something else may come near meanwhile.)
     expect(shot == ['PlugOp shoots a snowball', 'PlugOp shoots a snowball, but that is forbidden'] and len(balls[0]) > 0 and balls[0][0] not in balls[1], f'who shoots, and who may not ({shot}, {balls})')
+    # Whom shots hit: a pig in front of a target, in the air.
+    x, y, z = int(op.pos[0]) + 3, int(op.pos[1]) + 8, int(op.pos[2])
+    op.run(f'setblock {x + 6} {y} {z} target', 0.2); op.run(f'summon pig {x + 3} {y} {z + 0.5} {{NoAI:1b,Silent:1b,Tags:["shot_at"]}}', 0.2)
+    def shot_at():
+        op.chat.clear()
+        op.run(f'summon arrow {x + 0.5} {y + 0.5} {z + 0.5} {{Motion:[1.5,0.0,0.0],NoGravity:1b}}', 0.6)
+        said = heard()
+        return said, passed(op, f'if block {x + 6} {y} {z} target[power=0]'), any('10.0f' in c for c in op.run('data get entity @e[type=pig,tag=shot_at,limit=1] Health'))
+    forbid('hitting'); spared = shot_at(); allow('hitting'); struck = shot_at()
+    op.run('kill @e[type=pig,tag=shot_at]', 0.2); rung = shot_at()
+    expect(spared == (['an arrow hits a pig, but that is forbidden', f'an arrow hits the block at {x + 6} {y} {z}, but that is forbidden'], True, True) and struck[1:] == (True, False) and not rung[1],
+           f'a plugin lets shots fly through whoever is in their way, and a target does not mind them ({spared}, {struck}, {rung})')
+    op.run(f'setblock {x + 6} {y} {z} air', 0.2); op.run('kill @e[type=arrow]', 0.2)
     op.run('gamerule spawn_mobs true', 0.2); op.run('clear', 0.3)
 
     # The sky.
