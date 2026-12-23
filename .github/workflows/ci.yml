@@ -16,6 +16,7 @@ name: CI
 # - Changes that only touch docs or the branch cleanup skip CI.
 on:
   push:
+    branches-ignore: ['claude/project-thread-omyove']
     paths-ignore:
       - '**.md'
       - 'docs/**'

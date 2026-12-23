@@ -1,0 +1,57 @@
+name: GPU experiment
+
+# Only for the branch of the GPU experiment: is there a GPU on GitHub's machines, and how
+# fast is distant terrain on it? Not for main.
+on:
+  push:
+    branches: ['claude/project-thread-omyove']
+
+concurrency:
+  group: gpu-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, macos-15, macos-26]
+    timeout-minutes: 10
+    steps:
+      - run: |
+          sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize
+          system_profiler SPDisplaysDataType || true
+          cat > p.swift <<'S'
+          import Metal
+          let ds = MTLCopyAllDevices()
+          print("devices:", ds.map { "\($0.name) unified=\($0.hasUnifiedMemory) maxbuf=\($0.maxBufferLength) ws=\($0.recommendedMaxWorkingSetSize)" })
+          guard let d = MTLCreateSystemDefaultDevice() else { print("no device"); exit(0) }
+          for f in [MTLGPUFamily.apple5, .apple6, .apple7, .apple8, .mac2, .metal3] { print("family", f.rawValue, d.supportsFamily(f)) }
+          let src = """
+          #include <metal_stdlib>
+          using namespace metal;
+          kernel void k(device float* o [[buffer(0)]], uint i [[thread_position_in_grid]]) {
+            float4 a = float4(i) * 1e-7f, b = float4(0.3f, 0.4f, 0.5f, 0.6f);
+            for (int n = 0; n < 1024; n++) { a = fma(a, b, float4(0.1f)); b = fma(b, a, float4(0.01f)) * 0.5f; }
+            o[i] = a.x + a.y + b.z + b.w;
+          }
+          """
+          let lib = try! d.makeLibrary(source: src, options: nil)
+          let p = try! d.makeComputePipelineState(function: lib.makeFunction(name: "k")!)
+          let q = d.makeCommandQueue()!
+          let n = 1 << 20
+          let buf = d.makeBuffer(length: n * 4, options: .storageModeShared)!
+          for _ in 0..<4 {
+            let c = q.makeCommandBuffer()!, e = c.makeComputeCommandEncoder()!
+            e.setComputePipelineState(p); e.setBuffer(buf, offset: 0, index: 0)
+            e.dispatchThreads(MTLSize(width: n, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: p.maxTotalThreadsPerThreadgroup, height: 1, depth: 1))
+            e.endEncoding(); c.commit(); c.waitUntilCompleted()
+            let t = c.gpuEndTime - c.gpuStartTime
+            print("status", c.status.rawValue, "ms", t * 1e3, "GFLOPS", Double(n) * 1024 * 20 / t / 1e9)
+          }
+          S
+          swiftc -O p.swift -o p && ./p
