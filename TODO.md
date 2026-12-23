@@ -785,6 +785,9 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Plugins have a say in what the game does by itself: what furnaces, campfires, brewing stands
   and crafters make, what enchanting tables offer, how tools wear down, mobs that turn into others
   and items that vanish. Tested with scripted clients of both editions.
+- [x] Enchantments of a plugin's own, at enchanting tables, in loot and with librarians, for the
+  game's items and plugins'. Tested with scripted clients of both editions; the enchanting table
+  and the anvil of a real Bedrock game are still to be looked at with them.
 - [x] Recipes that ask for a tag take plugins' items in it (a plugin's planks make sticks and
   chests). Tested with scripted clients of both editions.
 - [x] Plugins in JavaScript and TypeScript: an SDK with a build tool, types for editors,

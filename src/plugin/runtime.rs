@@ -26,7 +26,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.73.0";
+pub const API_VERSION: &str = "0.74.0";
 
 /// The plugin API itself.
 pub const API: &str = include_str!("../../plugin-sdk/wit/flint.wit");
@@ -697,6 +697,7 @@ impl Runtime {
     pub fn content(&mut self) -> content::Declared {
         let deadline = self.plugins.deadline;
         let mut out = content::Declared::default();
+        let mut enchantments = Vec::new();
         for mut p in self.plugins.iter_mut() {
             let p = &mut *p;
             if let Some(c) = call(p, &mut NoServer, deadline, None, |b, s| b.call_content(s)) {
@@ -705,6 +706,9 @@ impl Runtime {
                 out.blocks.extend(c.blocks.into_iter().map(|b| (p.info.id.clone(), b)));
                 out.icons.extend(c.icons.into_iter().map(|ic| (p.info.id.clone(), ic)));
                 out.models.extend(c.models.into_iter().map(|m| (p.info.id.clone(), m)));
+                if !c.enchantments.is_empty() {
+                    enchantments.push((p.info.clone(), c.enchantments, !p.off && p.why.is_none()));
+                }
                 if p.off || p.why.is_some() {
                     continue;
                 }
@@ -723,6 +727,21 @@ impl Runtime {
                 out.look.extend(c.look.into_iter().map(|s| (p.info.id.clone(), s)));
             }
         }
+        for (info, list, run) in enchantments {
+            let has_tag = |tag: &str| {
+                let (space, name) = tag.trim_start_matches('#').split_once(':').unwrap_or(("minecraft", tag));
+                let path = format!("{space}/tags/item/{name}.json");
+                space == "minecraft" && crate::vanilla::datapack().contains(&format!("tags/item/{name}")) || out.world_files.iter().any(|p| p.files.contains_key(&path))
+            };
+            let (files, fits) = super::enchants::files(&info.id, list, run, has_tag, &mut out.notes);
+            out.enchantments.extend(fits);
+            let at = out.world_files.iter().position(|p| p.plugin() == info.id).unwrap_or_else(|| {
+                out.world_files.push(PluginPack::new(&info.id, &info.name, Vec::new()));
+                out.world_files.len() - 1
+            });
+            files.into_iter().for_each(|(path, json)| out.world_files[at].add(path, json));
+        }
+        out.world_files.retain(|p| !p.files.is_empty() || !p.merges.is_empty());
         // As they start, not as they are asked: what a plugin needs comes before it.
         let starts = |pack: &PluginPack| self.start.iter().position(|&i| self.plugins.at(i).info.id == pack.plugin());
         out.world_files.sort_by_key(starts);
@@ -2728,6 +2747,10 @@ impl server::Host for State {
 
     fn attribute(&mut self, entity: i32, name: String) -> Option<f64> {
         self.host().attribute(entity, &name)
+    }
+
+    fn enchantment_level(&mut self, entity: i32, id: String) -> u8 {
+        self.host().enchantment_level(entity, &id)
     }
 
     fn set_attribute(&mut self, entity: i32, name: String, base: f64) -> Result<(), String> {

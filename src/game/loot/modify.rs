@@ -487,7 +487,7 @@ fn change_enchantments(s: &mut ItemStack, change: impl FnOnce(&mut Vec<(u16, i32
 fn enchant_randomly(f: &Value, ctx: &Ctx, s: &mut ItemStack) {
     let check = !is(s, "book") && f["only_compatible"].as_bool() != Some(false);
     let all = enchant::all();
-    let pool: Vec<u16> = enchantment_set(&f["options"]).into_iter().filter(|&e| !check || all[e as usize].supports(s.enchants_as())).collect();
+    let pool: Vec<u16> = enchantment_set(&f["options"]).into_iter().filter(|&e| !check || all[e as usize].fits(s)).collect();
     if pool.is_empty() {
         return;
     }

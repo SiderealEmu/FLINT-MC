@@ -141,6 +141,18 @@ impl Sim {
         }
     }
 
+    /// Whether a player's client has another's body (viewer, then the other), for asking about
+    /// everyone at once.
+    pub(super) fn bodies(&self) -> impl Fn(i32, i32) -> bool + '_ {
+        let Sight { eyes, rows } = &self.mobs.sight;
+        let words = eyes.len().div_ceil(64);
+        let place: rustc_hash::FxHashMap<i32, usize> = eyes.iter().enumerate().map(|(i, e)| (e.id, i)).collect();
+        move |viewer, id| match (place.get(&viewer), place.get(&id)) {
+            (Some(v), Some(i)) => rows[v * words + i / 64] >> (i % 64) & 1 != 0,
+            _ => false,
+        }
+    }
+
     /// A player's body for someone who did not have it, with what it is doing.
     fn show_body(&self, viewer: i32, id: i32) {
         let (Some(to), Some(p)) = (self.players.get(&viewer), self.players.get(&id)) else { return };

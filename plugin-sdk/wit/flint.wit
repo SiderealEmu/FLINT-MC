@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.73.0;
+package flint:plugin@0.74.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -1984,6 +1984,97 @@ interface types {
         value: string,
     }
 
+    /// Where an enchantment of a plugin's own turns up by itself. Commands and plugins can give
+    /// it to an item wherever it is found.
+    flags enchantment-found {
+        /// Enchanting tables offer it.
+        table,
+        /// It is on things in chests and other loot.
+        loot,
+        /// Librarians sell books with it. One that is not at the table costs twice as much, like
+        /// the game's treasures (Mending).
+        trades,
+        /// Mobs that come with enchanted things may have it on them, and so may the tools and
+        /// armour that villagers sell.
+        gear,
+    }
+
+    /// What an enchantment does to an attribute of whoever holds or wears the item.
+    enum attribute-change {
+        /// So much more: `minecraft:max_health` by 2 is one heart.
+        add,
+        /// By a share of what it was at first: 0.2 is a fifth of it more.
+        add-share,
+        /// By a share of what everything else has made of it.
+        multiply,
+    }
+
+    record enchantment-attribute {
+        /// `minecraft:jump_strength`.
+        attribute: string,
+        change: attribute-change,
+        /// By how much, at level 1. Less than 0 takes away.
+        amount: f32,
+        /// And by how much more with every further level.
+        per-level: f32,
+    }
+
+    /// An enchantment of a plugin's own. Items carry it as they do the game's: the name stands on
+    /// them, an anvil joins two of a level, a grindstone takes it off, `/enchant` knows it.
+    ///
+    /// What it does is up to the plugin, in its events (`server.enchantment-level`), and up to
+    /// `attributes` and `effects`, which the game sees to by itself.
+    ///
+    /// Bedrock's game knows no enchantments but its own. Its players read the name on the item as
+    /// Java's do, but the button of an enchanting table does not say it, and their anvil may show
+    /// no result until the item gets a new name as well.
+    ///
+    /// Enchantments are there from the start of the server on. While the plugin is switched off
+    /// they stay on their items and do nothing.
+    record custom-enchantment {
+        /// Its name within the plugin: the plugin `runes` with an enchantment `ember` makes
+        /// `runes:ember`.
+        name: string,
+        /// The name players see, to which the game adds the level (`Ember Touch II`).
+        display-name: string,
+        /// The highest level that comes by itself, 1 to 255.
+        max-level: u8,
+        /// The items that take it: the game's (`minecraft:bow`), plugins' (`gems:ruby_wand`) and
+        /// item tags (`#minecraft:enchantable/mining`, `#minecraft:swords`). A plugin's tool,
+        /// armour or shield is also taken for the vanilla item it enchants like. An enchanting
+        /// table takes a plugin's item only if that has a `value` in `enchanting`.
+        fits: list<string>,
+        /// Those of them that an enchanting table gives it to, where that is not all of them (the
+        /// game offers Thorns for chestplates, and takes books of it on all armour).
+        at-table: option<list<string>>,
+        found: enchantment-found,
+        /// How often it comes next to others, 1 to 1024: 10 as Sharpness, 5 as Unbreaking, 2 as
+        /// Looting, 1 as Silk Touch.
+        weight: u16,
+        /// How strong an enchantment has to be at the table to be this one at level 1. (With 15
+        /// bookshelves, the lowest button reaches about 30 to 45.)
+        cost: u16,
+        /// How much stronger for every further level.
+        cost-per-level: u16,
+        /// Over how wide a range from there on it can come.
+        cost-span: u16,
+        /// What it adds to the price at an anvil, for each level: 1 as Sharpness, 8 as Silk Touch.
+        anvil-cost: u8,
+        /// Its name is red, and no grindstone takes it off.
+        curse: bool,
+        /// Enchantments that do not go together with it on one item, the game's and plugins', and
+        /// tags of them (`#minecraft:exclusive_set/mining`).
+        excludes: list<string>,
+        /// Where the item has to be for `attributes`, `effects` and `server.enchantment-level`:
+        /// a sword's in the main hand, a boot's on the feet. Empty: anywhere.
+        works-in: list<equipment-slot>,
+        attributes: list<enchantment-attribute>,
+        /// More for the game to do: what a data pack's enchantment has in `effects`, as JSON
+        /// (`{"minecraft:damage": [...]}`). A mistake in it stops the start of the server with a
+        /// report, like one in `world-files`.
+        effects: option<string>,
+    }
+
     /// What a plugin adds to the game itself.
     record content {
         items: list<custom-item>,
@@ -2028,6 +2119,8 @@ interface types {
         player-animations: list<player-animations>,
         /// Skins for people (`server.spawn-npc`).
         skins: list<custom-skin>,
+        /// Enchantments for items, the game's and plugins'.
+        enchantments: list<custom-enchantment>,
     }
 
     // ----- words and names -----
@@ -3578,6 +3671,9 @@ interface server {
     /// player or a mob, with what they wear and effects counted in. None when they have none
     /// such.
     attribute: func(entity: s32, name: string) -> option<f64>;
+    /// The highest level of an enchantment (`minecraft:looting`, `runes:ember`) on what a player
+    /// or a mob holds and wears, counting only what is where the enchantment works. 0: none.
+    enchantment-level: func(entity: s32, id: string) -> u8;
     /// Set an attribute's base value, before what they wear and effects are counted in. The
     /// world keeps it. Fails for an unknown attribute or one the entity does not have.
     set-attribute: func(entity: s32, name: string, base: f64) -> result<_, string>;
