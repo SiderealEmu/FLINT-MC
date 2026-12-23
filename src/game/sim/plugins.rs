@@ -1638,6 +1638,9 @@ impl Sim {
         if !self.plugins.news.is_empty() {
             self.plugin_news();
         }
+        if self.plugins.folder_changed() {
+            self.plugins_folder_changed();
+        }
         if self.plugins.timers {
             self.with_plugins(|rt, h| rt.tick(h));
             if let Some((ready, asked)) = self.plugins.reload_ready() {
@@ -1871,9 +1874,15 @@ impl Sim {
     }
 
     /// Put plugins that were made ready in the place of the ones there are (the end of
-    /// `/plugins reload`), and tell the player who asked for it and the log.
-    pub(super) fn reload_plugins(&mut self, ready: Option<pl::Ready>, player: Option<i32>) {
-        let origin = player.map_or(Origin::Quiet, Origin::Player);
+    /// `/plugins reload`), and tell the player who asked for it and the log. Nobody asked
+    /// when a file changed by itself: the owners who are here hear of it then.
+    pub(super) fn reload_plugins(&mut self, ready: Option<pl::Ready>, by: pl::AskedBy) {
+        let told: Vec<i32> = match by {
+            pl::AskedBy::Player(id) => vec![id],
+            pl::AskedBy::Console => Vec::new(),
+            pl::AskedBy::Folder => self.players.all_ids().copied().filter(|id| self.level_of(*id) >= 4).collect(),
+        };
+        let tell = |s: &mut Sim, what: String| told.iter().for_each(|id| s.send_to(Origin::Player(*id), Text::plain(what.clone())));
         self.stop_plugins(&[]);
         let s = self.plugin_settings.clone();
         let mut rt = ready.and_then(|r| pl::Runtime::start(&s, r)).map(Box::new);
@@ -1885,7 +1894,7 @@ impl Sim {
         if rt.as_mut().is_some_and(|r| pl::content_differs(r)) {
             let note = "What plugins add to the game (items, blocks, sounds, recipes, loot, ores, data pack files) has changed: restart the server to apply that. Until then it keeps what it started with";
             log::warn!("{note}");
-            self.send_to(origin, Text::plain(format!("§e{note}")));
+            tell(self, format!("§e{note}"));
         }
         self.plugins.replace(rt);
         self.with_plugins(|rt, h| rt.enable_all(h));
@@ -1904,9 +1913,9 @@ impl Sim {
         self.enter(back);
         let n = self.plugins.list().iter().filter(|(.., runs)| *runs).count();
         log::info!("Reloaded {n} plugin(s)");
-        self.send_to(origin, Text::plain(format!("§aReloaded {n} plugin(s)")));
+        tell(self, format!("§aReloaded {n} plugin(s)"));
         for t in self.plugins.troubles() {
-            self.send_to(origin, Text::plain(format!("§c{t}")));
+            tell(self, format!("§c{t}"));
         }
     }
 

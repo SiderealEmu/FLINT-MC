@@ -17,6 +17,7 @@
 //! allowed it ([`net`]) and show a web site where the owner lets it ([`web`]); none of
 //! these goes through the simulation.
 
+mod biome_looks;
 mod compiled;
 mod fit;
 pub mod content;
@@ -48,8 +49,10 @@ pub mod shapes;
 pub mod shields;
 pub mod skins;
 pub mod sounds;
+pub mod starter;
 pub mod stash;
 pub mod traits;
+mod watch;
 pub mod web;
 pub mod words;
 pub mod zip;
@@ -94,6 +97,8 @@ pub struct Settings {
     pub database_max_mb: u32,
     /// The hosts each plugin may send web requests to.
     pub network: Arc<net::Policy>,
+    /// Load the plugins again by themselves when a file in the folder changes.
+    pub watch: bool,
     /// The plugins `collect` loaded before the world opened, until the game takes them.
     pub preloaded: Preloaded,
 }
@@ -108,6 +113,7 @@ impl Default for Settings {
             timeout_ms: 1000,
             database_max_mb: 256,
             network: Arc::default(),
+            watch: false,
             preloaded: Preloaded::default(),
         }
     }
@@ -1302,10 +1308,20 @@ impl CommandInfo {
     }
 }
 
+/// Who wants the plugins loaded again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AskedBy {
+    Player(i32),
+    /// Someone else, such as the console, who reads the log.
+    Console,
+    /// Nobody: a file in the folder changed (`[plugins] watch`).
+    Folder,
+}
+
 /// A reload under way (see `Plugins::start_reload`).
 pub struct Reloading {
     ready: std::sync::mpsc::Receiver<Option<Ready>>,
-    pub player: Option<i32>,
+    pub by: AskedBy,
     /// Only say what it would change (`/plugins check`).
     pub only_look: bool,
 }
@@ -1351,6 +1367,8 @@ pub struct Plugins {
     pub timers: bool,
     /// Plugins being made ready to take the place of these, and who asked for it.
     pub reloading: Option<Reloading>,
+    /// Hears of changes in the plugins folder (`[plugins] watch`).
+    changes: Option<std::sync::mpsc::Receiver<()>>,
     /// Events that happened while plugins were busy.
     pub queue: Vec<Queued>,
     /// What plugins hear of at their next turn.
@@ -1464,9 +1482,18 @@ impl Plugins {
             let ahead = s.preloaded.0.lock().take();
             p.rt = if s.preloaded.1.swap(false, std::sync::atomic::Ordering::AcqRel) { ahead } else { ahead.or_else(|| Runtime::load(s).map(Box::new)) };
             p.set_commands(Vec::new());
+            if s.watch {
+                p.changes = watch::start(s.folder.clone());
+            }
         }
         p.refresh();
         p
+    }
+
+    /// Whether a plugin's file changed since this was last asked, and the plugins can be
+    /// loaded again now (a change waits for a reload that is under way).
+    pub fn folder_changed(&self) -> bool {
+        self.changes.as_ref().is_some_and(|c| self.reloading.is_none() && !self.busy && c.try_recv().is_ok())
     }
 
     /// Whether any plugin wants this kind of event and can take it now (false while
@@ -1514,11 +1541,10 @@ impl Plugins {
         self.refresh();
     }
 
-    /// Make the plugins in the folder ready on a thread of its own, for a reload that
-    /// `player` asked for (None: someone else, such as the console), or only to look at what
-    /// that would change. The ones there are go on meanwhile. False when one is under way
-    /// already.
-    pub fn start_reload(&mut self, s: &Settings, player: Option<i32>, only_look: bool) -> bool {
+    /// Make the plugins in the folder ready on a thread of its own, for a reload, or only to
+    /// look at what that would change. The ones there are go on meanwhile. False when one is
+    /// under way already.
+    pub fn start_reload(&mut self, s: &Settings, by: AskedBy, only_look: bool) -> bool {
         if self.reloading.is_some() {
             return false;
         }
@@ -1533,7 +1559,7 @@ impl Plugins {
             log::error!("cannot reload the plugins: {e}");
             return false;
         }
-        self.reloading = Some(Reloading { ready, player, only_look });
+        self.reloading = Some(Reloading { ready, by, only_look });
         self.timers = true;
         true
     }

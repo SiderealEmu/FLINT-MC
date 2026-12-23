@@ -410,6 +410,9 @@ pub struct Registry {
     loot: HashMap<String, Arc<serde_json::Value>>,
     pub carrier: u16,
     first_bedrock_id: i16,
+    /// There are only biomes, which Java players need no pack for.
+    only_biomes: bool,
+    /// Asked for with `java_pack`: there may be nothing in it.
     pub java: JavaPack,
     /// Asked for with `bedrock_pack`: there may be nothing in it.
     pub bedrock: BedrockPack,
@@ -1288,6 +1291,11 @@ fn loot_name(id: &str) -> String {
 
 impl Checked {
     pub fn is_empty(&self) -> bool {
+        self.adds_nothing() && !super::biome_looks::any()
+    }
+
+    /// Nothing but, maybe, biomes, whose looks Bedrock players need a pack for.
+    fn adds_nothing(&self) -> bool {
         self.items.is_empty()
             && self.blocks.is_empty()
             && self.icons.is_empty()
@@ -1436,6 +1444,7 @@ impl Registry {
         if checked.is_empty() {
             return None;
         }
+        let only_biomes = checked.adds_nothing();
         let Checked { names, order, items: plain, blocks: declared, icons: pictures, models, pictures: on_screen, sounds, mut mobs, extra, moves, skins, .. } = checked;
         // Items and the blocks' items in one list, by id.
         enum Src<'a> {
@@ -1645,7 +1654,7 @@ impl Registry {
         }
         let mut reg = Registry {
             java: java_pack(&items, &item_art, &blocks, &block_textures, &icons, &icon_textures, &models, &sounds, &mobs, &skins, on_screen, &extra.java),
-            bedrock: bedrock_pack(&items, &item_art, &blocks, &block_textures, &icons, &icon_textures, &models, &sounds, &mobs, &categories, &moves, &extra.bedrock),
+            bedrock: bedrock_pack(&items, &item_art, &blocks, &block_textures, &icons, &icon_textures, &models, &sounds, &mobs, &categories, &moves, &super::biome_looks::own(), &extra.bedrock),
             carrier,
             items,
             categories,
@@ -1665,6 +1674,7 @@ impl Registry {
             icon_by_id,
             loot: HashMap::new(),
             first_bedrock_id,
+            only_biomes,
         };
         let of_blocks = reg.blocks.iter().filter_map(|b| Some((loot_name(&b.id), Arc::new(reg.loot_of(b)?))));
         let of_mobs = reg.mobs.iter().filter_map(|m| Some((m.loot.clone(), Arc::new(reg.loot_of_mob(m)?))));
@@ -1672,10 +1682,15 @@ impl Registry {
         Some(reg)
     }
 
+    /// The pack Java clients get: none when all there is are biomes.
+    pub fn java_pack(&self) -> Option<&JavaPack> {
+        (!self.only_biomes).then_some(&self.java)
+    }
+
     /// The pack Bedrock clients get: none when all that plugins add is for Java (pictures,
     /// skins).
     pub fn bedrock_pack(&self) -> Option<&BedrockPack> {
-        (!(self.items.is_empty() && self.icons.is_empty() && self.models.is_empty() && self.sounds.is_empty() && self.extra.bedrock.is_empty() && self.moves.is_empty() && mobs::shapes_of(&self.mobs).next().is_none())).then_some(&self.bedrock)
+        (!(self.items.is_empty() && self.icons.is_empty() && self.models.is_empty() && self.sounds.is_empty() && self.extra.bedrock.is_empty() && self.moves.is_empty() && mobs::shapes_of(&self.mobs).next().is_none()) || super::biome_looks::any()).then_some(&self.bedrock)
     }
 
     /// What the companion mod is told of how the world looks (`plugin::pack_files`).
@@ -2717,6 +2732,7 @@ fn bedrock_pack(
     own_mobs: &[OwnMob],
     categories: &[Category],
     moves: &[Move],
+    biomes: &[super::biome_looks::OwnBiome],
     own_files: &BTreeMap<String, Vec<u8>>,
 ) -> BedrockPack {
     let mut lang = String::new();
@@ -2725,6 +2741,8 @@ fn bedrock_pack(
         lang.push_str(&format!("{key}={display}\n"));
     }
     let mut files: Vec<(String, Vec<u8>)> = Vec::new();
+    // `sounds.json`: the blocks' and the biomes' part of it.
+    let mut heard = serde_json::Value::Null;
     let mut atlas = serde_json::Map::new();
     for (it, art) in items.iter().zip(item_art) {
         let Some(art) = art else { continue };
@@ -2885,8 +2903,15 @@ fn bedrock_pack(
             Some((b.id.as_str(), b.sounds?.over("", like)))
         });
         if let Some(own) = sounds::bedrock_blocks(own, added_sounds) {
-            files.push(("sounds.json".into(), json(own)));
+            heard = own;
         }
+    }
+    let named = super::biome_looks::bedrock_files(biomes, added_sounds, own_files, &mut files);
+    if !named.is_empty() {
+        heard["individual_named_sounds"] = serde_json::json!({ "sounds": named });
+    }
+    if !heard.is_null() {
+        files.push(("sounds.json".into(), json(heard)));
     }
     // 256 icons to a sheet: `glyph_E3.png` holds the characters U+E300 to U+E3FF.
     for (page, pictures) in icon_textures.chunks(256).enumerate() {

@@ -37,6 +37,10 @@ log, by `/plugins`, and in one line when you join.
 | `/plugins off <plugin>`, `/plugins on <plugin>` | switches one off, or on again, without touching its file (`plugins/off.txt` has the list) |
 | `/plugins stopped` | which plugin kept something from happening lately, such as a block that would not break |
 
+`flint --check-plugins`, with the server's program and in its folder, says whether that Flint
+runs the plugins that are there, without starting the server: ask a new version before you
+update to it.
+
 What Flint sorts out by itself:
 
 - **Two copies of a plugin.** The newer version runs, whatever the files are called.
@@ -62,7 +66,29 @@ What Flint sorts out by itself:
 
 ## Writing a plugin in Rust
 
-You need Rust 1.85 or newer and the WebAssembly target:
+You need [Rust](https://rustup.rs) 1.89 or newer and the server's program, which makes a
+folder to write a plugin in:
+
+```sh
+flint --new-plugin my-plugin
+cd my-plugin
+cargo build --release
+```
+
+That is a whole plugin already: `target/wasm32-wasip2/release/my_plugin.wasm` greets players
+and has a command. The folder holds the plugin's code (`src/lib.rs`), a copy of the SDK as this
+Flint has it, with this guide (`flint-plugin/`), and the settings that make `cargo` build
+WebAssembly. With a newer Flint, `flint --new-plugin my-plugin` renews the SDK in the folder and
+touches nothing else. The folder's name is the plugin's id: lowercase letters, digits, `-` and
+`_`.
+
+While you write, let the server take in every change by itself: set `watch = true` under
+`[plugins]` in `flint.toml` and link the built file into its `plugins` folder
+(`ln -s "$PWD/target/wasm32-wasip2/release/my_plugin.wasm" /path/to/server/plugins/`). Half a
+second after a build the plugins are loaded again, and operators who are in the game are told.
+What a plugin adds to the game, such as items and blocks, changes only with a restart.
+
+Without the server's program at hand, the same by hand:
 
 ```sh
 rustup target add wasm32-wasip2
@@ -2815,6 +2841,12 @@ Content::new()
   generation, dimensions and the other registries `/reload` leaves alone.
   Tags go in with `world_file`, which adds to them already, or in short with
   `tag(kind, tag, members)`: `.tag(TagKind::Biome, "minecraft:is_overworld", &["gems:ruby_cave"])`.
+- Biomes look the same on both editions: Java players are told their colours, fog, sounds, music
+  and what floats in the air, and for Bedrock players Flint writes the same into the resource
+  pack it builds (their game has no other way to learn it): the colours of grass, leaves, sky and
+  water, the fog, the ambient sounds, the music, ash and spores. A sound of your own can be among
+  them, by its id (`gems:hum`). To say it better for Bedrock, add the biome's file yourself with
+  `bedrock_file`, under `biomes/`: Flint leaves out its own then.
 - To lay out biomes in the overworld, merge into `minecraft/dimension/overworld.json`:
   `{"generator": {"biome_source": {...}}}`. This changes what the world's own settings say
   for as long as the plugin is there, and is never saved in the world. (When the old source

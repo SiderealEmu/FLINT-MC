@@ -1530,7 +1530,8 @@ def flat(op):
         """The state the client is told of a block put there as it is."""
         op.run('setblock %d %d %d minecraft:air strict' % at, 0.02); op.events.clear()
         op.run('setblock %d %d %d %s strict' % (at + (block,)), 0.12)
-        return (updates(op, at) or [-100000])[-1]
+        # (The first after the air: water that ran on from a rail before can switch a powered one off.)
+        return next((s for s in updates(op, at) if s), -100000)
     read, drawn = flat_looks(files, put)
     ways = {'north_south': ('rail', 0), 'east_west': ('rail', 90), 'ascending_north': ('rail_north', 0), 'ascending_east': ('rail_north', 90),
             'ascending_south': ('rail_south', 0), 'ascending_west': ('rail_south', 90), 'south_east': ('rail_corner', 0), 'south_west': ('rail_corner', 90),
