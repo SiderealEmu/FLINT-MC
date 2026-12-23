@@ -345,6 +345,25 @@ fn dragon_fireballs_leave_dragons_breath_to_bottle() {
 }
 
 #[test]
+fn a_dragons_fireball_passes_its_own_body() {
+    let (mut t, _a, _ra) = end_island("dragon-own-ball");
+    let d = until_dragon(&mut t);
+    let u = t.mobs.list[&d].uuid;
+    // From the middle of its body, once its own and once nobody's.
+    for (owner, passes) in [(Some((d, u, false)), true), (None, false)] {
+        let body = dragon::dragon(&t.mobs.list[&d]).unwrap().parts[dragon::part::BODY];
+        let mut ball = crate::game::mob::projectile::hurting_at(mob_id::DRAGON_FIREBALL, [body[0], body[1] + 1.0, body[2]], [0.0, 1.0, 0.0]);
+        crate::game::mob::projectile::set_owner(&mut ball, owner);
+        let id = t.add_mob(ball);
+        for _ in 0..5 {
+            t.tick += 1;
+            t.tick_projectiles();
+        }
+        assert_eq!(t.mobs.list.get(&id).is_some_and(|m| !m.removed), passes, "its own: {}", owner.is_some());
+    }
+}
+
+#[test]
 fn kill_command_removes_the_dragon_and_ends_the_fight() {
     let (mut t, _a, mut ra) = end_island("dragon-kill-cmd");
     let d = until_dragon(&mut t);

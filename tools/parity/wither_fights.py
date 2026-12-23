@@ -5,6 +5,7 @@
 
 Like dragon_fights.py: each scene has a wither and a player who holds still, a function counts every tick what goes on.
 Told is each scene's numbers on both servers, * marks what is far apart. 12000 ticks (the default) take a minute or two.
+SAME='in the rock' plays one scene eight times, for those that go one way or another by chance.
 """
 import json
 import math
@@ -28,6 +29,7 @@ SCENES = {
     'half dead, hit': (True, 140, 12, None), 'player behind walls': (True, 300, 12, 'walls'), 'half dead, walls': (True, 140, 0, 'walls'),
     'a herd': (False, 300, 0, 'herd'), 'in the rock': (True, 300, 12, 'rock'),
 }
+if os.environ.get('SAME'): SCENES = {f"{os.environ['SAME']} {i}": SCENES[os.environ['SAME']] for i in range(8)}
 NUMBERS = ['y', 'far', 'fast', 'health', 'hits', 'withered', 'skulls', 'blue', 'flying']
 
 
@@ -132,7 +134,9 @@ def main():
     for j in jobs: j.start()
     for j in jobs: j.join()
     json.dump([a, b], open(f'{work}/out.json', 'w'))
-    for name in SCENES:
+    if os.environ.get('SAME'):
+        for d in (a, b): d['all'] = {k: sum(r[k] for r in d.values()) / len(d) for k in list(d.values())[0]}
+    for name in a:
         print(name)
         for k in a[name]:
             u, v = a[name][k], b[name][k]
