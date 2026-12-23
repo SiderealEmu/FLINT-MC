@@ -741,7 +741,11 @@ pub fn set_effect_modifier(m: &mut Mob, id: u8, amplifier: Option<u8>) {
 
 /// Attribute modifiers from equipment (armor points, attack damage...).
 pub fn refresh_equipment(m: &mut Mob) {
-    let ids: Vec<(u8, String)> = m.attrs.modifiers().iter().filter(|md| md.from_equipment).map(|md| (md.attr, md.id.to_string())).collect();
+    // What Soul Speed gives comes and goes with the block it stands on (`Sim::mob_boots`), not with
+    // a scratch on the boots.
+    let souls = m.equipment[slot::FEET].enchantment("soul_speed") > 0;
+    let kept = |id: &str| souls && id == "minecraft:enchantment.soul_speed/feet";
+    let ids: Vec<(u8, String)> = m.attrs.modifiers().iter().filter(|md| md.from_equipment && !kept(&md.id)).map(|md| (md.attr, md.id.to_string())).collect();
     for (a, id) in ids {
         m.attrs.remove_modifier(a, &id);
     }

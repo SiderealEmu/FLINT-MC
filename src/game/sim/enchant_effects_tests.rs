@@ -211,8 +211,8 @@ fn soul_speed_runs_on_soul_blocks_only() {
 fn mobs_wear_the_boots_too() {
     let mut s = sim("mob_boots");
     fill(&mut s, -50, 4, st("soul_sand", &[]));
-    // Not `spawn_mob`: a baby may come riding a chicken.
-    let z = s.summon_nbt("zombie", [0.5, -49.0, 0.5], &crate::nbt::Compound::new()).unwrap();
+    // With data, so that it is no baby that comes riding a chicken.
+    let z = s.summon_nbt("zombie", [0.5, -49.0, 0.5], &crate::nbt::Compound(vec![("IsBaby".into(), crate::nbt::Tag::Byte(0))])).unwrap();
     let speed = |s: &Sim| s.mobs.list[&z].attrs.get(attr::MOVEMENT_SPEED);
     let plain = speed(&s);
     let m = s.mobs.list.get_mut(&z).unwrap();
@@ -220,6 +220,8 @@ fn mobs_wear_the_boots_too() {
     m.on_ground = true;
     s.mob_boots(z);
     assert!(speed(&s) > plain);
+    mob::combat::refresh_equipment(s.mobs.list.get_mut(&z).unwrap());
+    assert!(speed(&s) > plain, "a scratch on the boots");
     fill(&mut s, -50, 4, st("water", &[("level", "0")]));
     let m = s.mobs.list.get_mut(&z).unwrap();
     m.equipment[mob::slot::FEET] = enchanted("iron_boots", "frost_walker", 1);

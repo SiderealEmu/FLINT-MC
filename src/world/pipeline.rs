@@ -1128,7 +1128,14 @@ pub fn to_chunk(p: &Proto, dim: super::dim::Dim) -> Chunk {
             continue;
         }
         let mut be = match data {
-            Some(d) => d.clone(),
+            Some(d) => {
+                // A structure's template may say more than the block keeps.
+                let mut be = d.clone();
+                if let Some(ty) = crate::data::block_entities::of_block(r.block_of(state).name) {
+                    crate::game::container::settle_items(ty, &mut be);
+                }
+                be
+            }
             None => match crate::data::block_entities::of_block(r.block_of(state).name) {
                 Some(ty) => {
                     let mut be = Compound::new();
