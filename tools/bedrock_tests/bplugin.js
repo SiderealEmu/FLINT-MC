@@ -3046,6 +3046,72 @@ async function smithy(c, run, eye) {
   await run('/clear'); await run('/gamemode creative'); await run('/experience set BedPlug 0 levels')
 }
 
+// Enchantments of a plugin's own (API 0.74), with the runes plugin: how they look on an item, one
+// from an enchanting table, and higher jumps.
+async function runes(c, run, eye, rid) {
+  const fx = Math.floor(eye.x), fy = Math.round(eye.y - 1.62), fz = Math.floor(eye.z), at = { x: fx, y: fy, z: fz + 2 }, spot = `${at.x} ${at.y} ${at.z}`
+  const slot = (container_id, s, stack_id) => ({ slot_type: { container_id }, slot: s, stack_id })
+  let nextReq = -1801
+  const request = async actions => {
+    const id = nextReq; nextReq -= 2
+    c.got.item_stack_response = []
+    c.queue('item_stack_request', { requests: [{ request_id: id, actions, custom_names: [], cause: 'chat_public' }] })
+    await sleep(450)
+    return (c.got.item_stack_response || []).flatMap(p => p.responses).find(x => x.request_id === id)
+  }
+  const idIn = (r, container, index) => (((r && r.containers || []).find(g => g.slot_type.container_id === container) || { slots: [] }).slots.find(s => s.slot === index) || {}).item_stack_id
+  const inSlot = i => ((c.got.inventory_slot || []).filter(p => p.slot === i && p.item && p.item.network_id).pop() || { item: {} }).item
+  const written = i => short((((i.extra || {}).nbt || {}).nbt || {}).value || (i.extra || {}).nbt || {}).replace(/§./g, '')
+  await run('/clear'); await run('/gamemode survival'); await run('/experience set BedPlug 30 levels')
+  await run(`/fill ${fx - 4} ${fy} ${fz - 4} ${fx + 4} ${fy + 3} ${fz + 4} air`); await run(`/tp BedPlug ${fx + 0.5} ${fy} ${fz + 0.5}`, 600)
+  c.got.inventory_slot = []
+  await run('/item replace entity BedPlug hotbar.0 with minecraft:iron_boots', 400)
+  c.queue('mob_equipment', { runtime_entity_id: rid, item: inSlot(0), slot: 0, selected_slot: 0, window_id: 'inventory' }); await sleep(300)
+  c.got.inventory_slot = []
+  const said = (await run('/enchant BedPlug runes:leap 3', 500)).join(' ').replace(/§./g, '')
+  const boots = written(inSlot(0))
+  check('a Bedrock player reads the name of a plugin\'s enchantment on an item, which shimmers', /Leap III/.test(said) && /"Lore":.*Leap III/.test(boots) && /"ench":/.test(boots), short([said, boots]))
+
+  // Higher jumps come as Jump Boost, and with a real one on top.
+  const jumps = () => (c.got.mob_effect || []).filter(e => e.effect_id === 8).map(e => [e.event_id, e.event_id === 'remove' ? 0 : e.amplifier])
+  c.got.mob_effect = []
+  await run('/item replace entity @s armor.feet with minecraft:iron_boots[enchantments={"runes:leap":3}]', 500)
+  const worn = jumps(); c.got.mob_effect = []
+  await run('/effect give @s jump_boost 60 0', 400)
+  const both = jumps(); c.got.mob_effect = []
+  await run('/effect clear @s', 400)
+  const one = jumps(); c.got.mob_effect = []
+  await run('/item replace entity @s armor.feet with air', 500)
+  check('boots with Leap III have them jump higher, by itself and with Jump Boost', short([worn, both, one, jumps()]) === '[[["add",2]],[["add",3]],[["update",2]],[["remove",0]]]', short([worn, both, one, jumps()]))
+
+  // A wand at an enchanting table.
+  await run('/clear'); await run(`/setblock ${spot} minecraft:enchanting_table`)
+  for (let i = 0; i < 4; i++) { input(c, { x: fx + 0.5, y: eye.y, z: fz + 0.5 }, { yaw: 0, head_yaw: 0, pitch: 29 }); await sleep(50) }
+  c.got.inventory_slot = []
+  await run('/item replace entity BedPlug hotbar.0 with runes:wand'); await run('/item replace entity BedPlug hotbar.1 with minecraft:lapis_lazuli 9', 500)
+  const held = [0, 1].map(i => inSlot(i).stack_id || 0)
+  c.got.container_open = []; c.got.player_enchant_options = []
+  c.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0, legacy_transactions: undefined }, transaction_type: 'item_use', actions: [],
+    transaction_data: { action_type: 'click_block', trigger_type: 'player_input', block_position: at, face: 2, hotbar_slot: 8, hand: 'main_hand',
+      held_item: { network_id: 0, count: 0, metadata: 0, has_stack_id: false, block_runtime_id: 0, extra: { has_nbt: 'false', can_place_on: [], can_destroy: [] } },
+      player_pos: { x: fx + 0.5, y: eye.y, z: fz + 0.5 }, click_pos: { x: 0.5, y: 0.5, z: 0 }, block_runtime_id: 0, client_prediction: 'success', client_cooldown_state: 'off' } } })
+  await sleep(800)
+  const w = (c.got.container_open || [])[0]
+  const place = (n, count, container, s) => request([{ type_id: 'place', legacy_type_id: 1, count, source: slot('hotbar', n, held[n]), destination: slot(container, s, 0) }])
+  const a = idIn(await place(0, 1, 'enchanting_input', 14), 'enchanting_input', 14), b = idIn(await place(1, 9, 'enchanting_lapis', 15), 'enchanting_lapis', 15)
+  await sleep(300)
+  const offers = (c.got.player_enchant_options || []).filter(p => p.options.length > 0).pop()
+  const last = offers && offers.options[offers.options.length - 1]
+  const zig = v => v >= 0 ? v * 2 : -v * 2 - 1
+  const r = last && await request([{ type_id: 'craft_recipe', legacy_type_id: 10, recipe_network_id: zig(last.option_id), times_crafted: 1 },
+    { type_id: 'consume', legacy_type_id: 5, count: 1, source: slot('enchanting_input', 14, a) },
+    { type_id: 'place', legacy_type_id: 1, count: 1, source: slot('creative_output', 50, 0), destination: slot('enchanting_input', 14, 0) }])
+  if (w) { c.queue('container_close', { window_id: w.window_id, window_type: w.window_type, server: false }); await sleep(500) }
+  const inv = (await run('/data get entity @s Inventory', 600)).join(' ').replace(/§./g, '')
+  check('an enchanting table gives a wand the enchantment that is for it alone', w && a && b && r && r.status === 'ok' && /"runes:echo": [1-4]/.test(inv), short([!!w, a, b, offers && offers.options.map(o => o.cost), r && r.status, inv]))
+  await run(`/setblock ${spot} air`); await run('/clear'); await run('/gamemode creative'); await run('/experience set BedPlug 0 levels')
+}
+
 // What only one player sees (API 0.61), with the hunt plugin: gold that is not there, and words.
 // The example written in JavaScript (plugin-sdk/js/examples/fortune): its cookie is eaten and the
 // paper in it read a second later, and it waits for the answer to a form.
@@ -3361,6 +3427,7 @@ async function main() {
   if (has('graves')) await graves(c, run, eye, BigInt(start.runtime_entity_id))
   if (has('locks')) await locks(c, run, eye)
   if (has('smithy')) await smithy(c, run, eye)
+  if (has('runes')) await runes(c, run, eye, BigInt(start.runtime_entity_id))
   if (has('bakery')) await care(c, run, cmds)
 
   report()

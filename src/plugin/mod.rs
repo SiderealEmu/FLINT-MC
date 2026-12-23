@@ -23,6 +23,7 @@ pub mod content;
 pub mod cuts;
 pub mod db;
 pub mod doors;
+pub mod enchants;
 pub mod fences;
 pub mod flats;
 pub mod in_hand;
@@ -137,6 +138,13 @@ pub fn collect(s: &Settings) -> Collected {
     runtime::tidy_code(s);
     let Some(mut rt) = Runtime::load(s) else { return Collected(None) };
     let mut declared = rt.content();
+    for n in std::mem::take(&mut declared.notes) {
+        rt.add_note(n);
+    }
+    if !declared.enchantments.is_empty() {
+        log::info!("Plugins add {} enchantment(s)", declared.enchantments.len());
+        enchants::install(std::mem::take(&mut declared.enchantments));
+    }
     let packs = std::mem::take(&mut declared.world_files);
     if !packs.is_empty() {
         for p in &packs {
@@ -232,7 +240,7 @@ fn install(s: &Settings, mut rt: Runtime, mut declared: content::Declared) {
 /// started with, which stays as it is until a restart.
 pub fn content_differs(rt: &mut Runtime) -> bool {
     let mut declared = rt.content();
-    if declared.world_files != plugin_packs::get() {
+    if declared.world_files != plugin_packs::get() || !enchants::same(&declared.enchantments) {
         return true;
     }
     let declared_recipes = std::mem::take(&mut declared.recipes);
@@ -733,6 +741,9 @@ pub trait Host {
     }
     fn attribute(&mut self, entity: i32, name: &str) -> Option<f64> {
         None
+    }
+    fn enchantment_level(&mut self, entity: i32, id: &str) -> u8 {
+        0
     }
     fn set_attribute(&mut self, entity: i32, name: &str, base: f64) -> Result<(), String> {
         Err("not supported".into())

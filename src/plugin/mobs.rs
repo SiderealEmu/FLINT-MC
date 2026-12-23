@@ -100,7 +100,7 @@ fn base_type(name: &str) -> Result<u16, String> {
     if fits { Ok(ty) } else { Err(format!("a mob cannot be made like {name}")) }
 }
 
-fn attribute(name: &str) -> Option<u8> {
+pub(super) fn attribute(name: &str) -> Option<u8> {
     let short = name.strip_prefix("minecraft:").unwrap_or(name);
     attr::INFO.iter().position(|i| i.0 == short).map(|i| i as u8)
 }

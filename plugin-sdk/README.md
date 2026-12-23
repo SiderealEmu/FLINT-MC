@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.73.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.74.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [JavaScript and TypeScript](js/README.md), and example
 plugins.
 
@@ -442,6 +442,7 @@ own](#worlds-of-your-own)), and calls work in any of them.
 - **Telling mobs what to do:** `walk_to`, `is_walking`, `stop_walking`, `look_at`,
   `swing_arm`, `attack_target` and `set_attack_target`; `attribute` and `set_attribute` for
   the strengths of mobs and players: see [mobs of your own](#mobs-of-your-own).
+  `enchantment` of a player or an entity is the level of one on what they hold and wear.
 - **People who are no players:** `Npc::new("Otto").spawn(at)` puts somebody into the world
   with a skin of your own or a player's, `Entity::npc` and `set_npc` read and change them:
   see [people](#people-who-are-no-players).
@@ -1128,6 +1129,83 @@ Content::new()
 - **What an enchantment does** is the game's business for a tool, a weapon and armour. For an
   item held in use it is the plugin's: read it with `item.enchantment("minecraft:power")`
   (the example's bow does). Unbreaking and Mending work by themselves.
+
+### Enchantments of your own
+
+A plugin can bring enchantments that nobody has seen before. They are enchantments like the
+game's: they stand on the item in both editions, turn up at enchanting tables, in chests and with
+librarians, go from book to tool at an anvil and come off at a grindstone, and `/enchant` knows
+them (`/enchant @s runes:ember`). From [`runes`](examples/runes/src/lib.rs):
+
+```rust
+Content::new()
+    // For everything that digs. Never together with Silk Touch.
+    .enchantment(CustomEnchantment::new("ember", "Ember Touch", &["#minecraft:enchantable/mining"])
+        .cost(15, 0, 50).weight(2).anvil_cost(4)
+        .excludes(&["minecraft:silk_touch"])
+        .works_in(&[EquipmentSlot::MainHand]))
+    // The game does all of this one.
+    .enchantment(CustomEnchantment::new("leap", "Leap", &["#minecraft:enchantable/foot_armor"])
+        .levels(3)
+        .works_in(&[EquipmentSlot::Feet])
+        .attribute("minecraft:jump_strength", AttributeChange::AddShare, 0.2, 0.2)
+        .attribute("minecraft:safe_fall_distance", AttributeChange::Add, 2.0, 2.0))
+    // For an item of the plugin's own.
+    .enchantment(CustomEnchantment::new("echo", "Echo", &["runes:wand"]).levels(4).cost(1, 8, 40))
+```
+
+**What it does** is said in one of three ways, or in all of them:
+
+- **In your events.** `player.enchantment("runes:ember")` (and the same of an `Entity`) is the
+  highest level of it on what they hold and wear, counting only where it `works_in`. When an event
+  hands you the item, ask that: `item.enchantment("runes:rust")`. Both know the game's
+  enchantments too.
+
+  ```rust
+  fn on_block_drops(&mut self, player: Option<Player>, _pos: BlockPos, _block: String, mut drops: Drops) -> DropsOutcome {
+      if player.is_none_or(|p| p.enchantment("runes:ember") == 0) {
+          return DropsOutcome::Allow;
+      }
+      // ... what a furnace makes of each item in `drops.items`
+      DropsOutcome::Change(drops)
+  }
+  ```
+
+- **With `attribute(name, change, amount, per_level)`**: a strength of whoever has the item where it
+  works is more or less by `amount` at level 1 and by `per_level` more for every level after that.
+  The game sees to it, and players' own games know it: a higher jump feels like one.
+- **With `effects(json)`**: whatever a data pack's enchantment can do, as it stands under `effects`
+  in its file (more damage to some mobs, fire on arrows, a sound). A mistake in there stops the
+  start of the server with a report, as one in a data pack does.
+
+**Who takes it and where it is found:**
+
+- `fits` names items (`"minecraft:bow"`), plugins' items (`"runes:wand"`) and item tags
+  (`"#minecraft:swords"`). A plugin's own tool, armour or shield also takes what the vanilla item it
+  is modelled on takes. For an enchanting table to accept any other item of a plugin's, the item
+  needs a value: `.enchanting("minecraft:stick", 15)` gives it one and none of the game's
+  enchantments. `at_table` narrows down what the table gives it to.
+- `found(...)` says where it turns up: `EnchantmentFound::TABLE`, `LOOT`, `TRADES` and `GEAR`
+  (on what mobs carry), joined with `|`; everywhere unless you say. Without `TABLE` it is a treasure
+  as Mending is. `EnchantmentFound::empty()`: only from commands and plugins.
+- `weight` is how often it comes next to others, `cost(first, per_level, span)` how strong an
+  enchantment must be to be this one. For the table to say exactly what you want, answer
+  [`on_prepare_enchant`](#what-the-game-does-by-itself).
+- `curse()` makes it red, and no grindstone takes it off.
+
+**On Bedrock** the game itself only knows its own enchantments. Flint writes a plugin's under the
+item's name, lets the item shimmer, and does all the rest on the server. Higher jumps come as Jump Boost
+(whole levels of 0.1, and its icon shows); other strengths that only Java's game knows, such as
+`gravity` and `step_height`, change nothing for Bedrock players. Two more things they
+do without: the button of an enchanting table does not say that it is a plugin's enchantment, and
+their anvil may show no result for a book that has only such ones, as it works that out by itself
+(giving the item a new name at the same time should bring the result up; tested with scripted
+players only). An enchanting table there takes only what Bedrock's own takes, and plugins' items
+that have a value.
+
+Enchantments are fixed when the server starts, like the rest of `content`. While a plugin is
+switched off its enchantments stay on their items and do nothing. If it is gone for good, they are
+no longer shown, and are there again should it come back.
 
 ### What an item is good for, and what its tooltip says
 
@@ -3561,6 +3639,8 @@ The [`examples/`](examples) folder shows all of this.
 - [`smithy`](examples/smithy/src/lib.rs) has blast furnaces that give two ingots of one, an enchanting
   table that takes sticks, tools that stop before they break, villagers who never turn, and
   diamonds that do not vanish; `/beyond` tells where a portal leads.
+- [`runes`](examples/runes/src/lib.rs) has enchantments of its own: tools that smelt what they dig,
+  boots that leap, blades that heal who swings them, a curse, and one for its own wand.
 - [`bridge`](examples/bridge/src/lib.rs) links the chat with another service through a web
   socket, and opens the line again when it breaks off.
 - [`flood`](examples/flood/src/lib.rs) raises the sea of new land to y 100: the smallest

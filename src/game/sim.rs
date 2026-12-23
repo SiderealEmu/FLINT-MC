@@ -310,6 +310,8 @@ mod plugin_scores;
 mod plugin_makes;
 #[cfg(test)]
 mod plugin_makes_tests;
+#[cfg(test)]
+mod plugin_enchant_tests;
 mod plugin_screens;
 #[cfg(test)]
 mod plugin_screens_tests;

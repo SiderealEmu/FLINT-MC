@@ -421,7 +421,7 @@ pub fn anvil(input: &ItemStack, addition: &ItemStack, name: Option<&str>, creati
                 let current = ench.iter().find(|&&(e, _)| e == id).map_or(0, |&(_, l)| l);
                 let mut level = if current == lvl { lvl + 1 } else { lvl.max(current) };
                 let e = &all[id as usize];
-                let mut ok = e.supports(input.enchants_as()) || creative || input.info().name == "enchanted_book";
+                let mut ok = e.fits(input) || creative || input.info().name == "enchanted_book";
                 for &(other, _) in &ench {
                     if other != id && !enchant::compatible(id, other) {
                         ok = false;
