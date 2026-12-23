@@ -18,6 +18,8 @@ pub(super) struct More {
     /// told them.
     pub look: EntityLook,
     pub frozen: i32,
+    /// Air that is gone (`Air` is 300 less this): only data says so for what never breathes.
+    pub airless: i32,
     /// `data`: custom data.
     pub data: Option<Compound>,
     /// `ItemEntity.target`: the only player who may pick it up (`/give` to a full inventory).
@@ -138,7 +140,7 @@ impl Entity {
         c.insert("Rotation", Tag::List(5, vec![Tag::Float(self.rot[0]), Tag::Float(self.rot[1])]));
         c.insert("fall_distance", Tag::Double(self.fall));
         c.insert("Fire", Tag::Short(self.fire as i16));
-        c.insert("Air", Tag::Short(300));
+        c.insert("Air", Tag::Short((300 - self.more.as_ref().map_or(0, |m| m.airless)) as i16));
         c.insert("OnGround", flag(self.on_ground));
         c.insert("Invulnerable", flag(self.invulnerable));
         c.insert("PortalCooldown", Tag::Int(self.portal.cooldown));
@@ -248,6 +250,7 @@ impl Entity {
             tags: c.list("Tags").map_or_else(Default::default, |l| l.iter().filter_map(|t| t.as_str().map(str::to_string)).collect()),
             look,
             frozen: c.int("TicksFrozen").unwrap_or(0) as i32,
+            airless: 300 - c.int("Air").unwrap_or(300) as i32,
             data: c.compound("data").filter(|d| !d.0.is_empty()).cloned(),
             seen_by: read_seen_by(c),
             unsaved: read_unsaved(c),
@@ -300,6 +303,7 @@ impl More {
         self.tags.is_empty()
             && self.look == EntityLook::default()
             && self.frozen == 0
+            && self.airless == 0
             && self.data.is_none()
             && self.owner.is_none()
             && self.thrower.is_none()
@@ -433,7 +437,7 @@ impl Sim {
     /// despawns or falls in a chunk nobody is near.
     pub(super) fn ticking_entities(&self) -> Vec<i32> {
         let dist = self.s.simulation_distance;
-        let near: Vec<(i32, i32)> = self.players.values().map(|p| ((p.snap.pos.x.floor() as i32) >> 4, (p.snap.pos.z.floor() as i32) >> 4)).collect();
+        let near = self.kept_going();
         let forced = &*self.cmd.forced;
         let arena = if self.arena_active() { dragon_fight::ARENA_RADIUS - 2 } else { -1 };
         let ticks = |(cx, cz): (i32, i32)| {

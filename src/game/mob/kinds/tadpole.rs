@@ -48,7 +48,7 @@ pub fn eats(m: &Mob, item: &ItemStack) -> bool {
 /// `setAge`: old enough, it becomes a frog.
 fn set_age(m: &mut Mob, cx: &mut Cx, age: i32) {
     m.kind = Kind::Tadpole(age);
-    if age < TICKS_TO_BE_FROG || m.removed {
+    if age < TICKS_TO_BE_FROG || m.removed || !convert::may(m, cx) {
         return;
     }
     let mut frog = convert::single(m, ty::FROG, convert::Params { keep_equipment: false, preserve_loot: false });

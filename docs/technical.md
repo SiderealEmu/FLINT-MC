@@ -1006,7 +1006,8 @@ what it sends.
   only checks the time, as for any block.
   A plugin can add files of its own to both packs (`src/plugin/pack_files.rs`): Flint checks their
   paths and that JSON and PNG are what they say, its own files win, and of two plugins the first
-  one counts. The Bedrock pack declares `pbr`, without which players cannot turn Vibrant Visuals
+  one counts (without a word in the log when both bring the same file, as plugins that share a
+  library do). The Bedrock pack declares `pbr`, without which players cannot turn Vibrant Visuals
   on while they are on the server. Look settings, names with numbers, go to Java players on
   `flint:look` before they join; the companion mod puts them into its own shaders.
   For machines a plugin can follow a line to the first block or entity on it, put items
@@ -1021,6 +1022,20 @@ what it sends.
   (`flint:plugins`, one compound for each plugin), so saving, `/clone`, `/data` and moving
   structures take it along with no code of its own; a plugin block that only `keeps-data`
   has a block entity for it. Clients are sent none of it.
+  What a player does on a screen is done on a copy first when a plugin wants to hear of it: what
+  is different then is what the plugin is told, and only what it allows is done for real
+  (`src/game/sim/plugin_screens.rs`). A screen works out what its grid or work block makes in
+  the middle of a click, where nobody can be asked, so a result no plugin has judged yet stays
+  away until the click is over, and is worked out again with the answer
+  (`src/game/menu/judge.rs`). A Bedrock game works results out for itself: its request waits for
+  the answer, and what it took for something else is sent anew.
+  What goes on without a player's click is asked about where it happens
+  (`src/game/sim/plugin_makes.rs`): a machine before the tick it is done in, a mob once the one it
+  turns into is there (which gives everything back if it may not). What wears down while a player's
+  own tick or a fight goes on is put aside, and worn down at their next tick by what plugins say.
+  Enchantments of plugins' own become data pack files (`src/plugin/enchants.rs`), so that everything
+  that knows a pack's enchantments knows them; only which of plugins' items they fit is kept beside
+  that, as those share one item of the game's.
   A moving structure is drawn as block displays, which no game stands on. One made solid
   (`game/sim/structure_solids.rs`) gives each Java player near it unseen shulkers in the places
   of the blocks close to them: their game takes those for ground and walls and walks on them by
@@ -1879,6 +1894,16 @@ identity, so a login naming a player who is already on the console is taken as a
 - **Sculk.** [`tools/parity/sculk_fuzz.py`](../tools/parity/sculk_fuzz.py) puts sensors, shriekers and
   catalysts among wool, wires, doors and amethyst, and has players, mobs, shots and blocks make noise
   around them: which vibration each picks, when it arrives, what it switches and grows.
+- **Blocks people work with.** [`tools/parity/work_fuzz.py`](../tools/parity/work_fuzz.py) does it with
+  campfires, bells, hives, lecterns, jukeboxes, shelves, pots, composters, cauldrons, cakes, candles
+  and chests: clicks with anything, hoppers, shots, blasts and water. `ONLY=campfire` plays one kind.
+- **What flies.** [`tools/parity/flight_fuzz.py`](../tools/parity/flight_fuzz.py) sends arrows, tridents,
+  potions, pearls, charges, fireballs, fireworks, items and orbs into any blocks and at frames, boats,
+  mobs and the player, and compares every value of whatever is there after each step.
+- **Worlds back and forth.** [`tools/parity/world_swap.py`](../tools/parity/world_swap.py) has vanilla
+  save a world full of everything, opens copies in vanilla and in Flint, and then what Flint saved in
+  vanilla. What `/data` says of every entity and block and what every file holds are compared.
+  `LIVED=1500` lets a village be raided and a dragon met first, `FIRST=flint` begins with Flint's world.
 - **Maps.** [`tools/parity/map_fuzz.py`](../tools/parity/map_fuzz.py) gives two players the same map over
   random land on both servers and compares every dot and marker each of them is shown.
 - **The Nether and the End.** [`tools/parity/odd_dims.py`](../tools/parity/odd_dims.py) gives a world two

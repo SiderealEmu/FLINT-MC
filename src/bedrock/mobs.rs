@@ -393,6 +393,9 @@ pub struct Shown {
     pub held: Option<Box<Told>>,
     /// The actor was taken away and came anew: who rides it, or it, has to be told again.
     pub anew: bool,
+    /// When the client last drew the actor anew (`models::wall_ticks`): a plugin model's
+    /// spin animation counts from then.
+    pub seen: u64,
     /// The name an actor of its own shows over this one (`display::name_tag`).
     pub tag: Option<(std::sync::Arc<crate::nbt::Tag>, f64)>,
     /// How much an armor stand's head is turned over its pose (`stand_pose`).
@@ -439,6 +442,7 @@ impl Shown {
             form,
             held: held(&s.data, form, s.yaw, s.pitch, shift),
             anew: false,
+            seen: crate::plugin::models::wall_ticks(),
             tag: super::display::name_tag(&s.data, form),
             head: stand_pose(&s.data).map_or([0.0; 3], |p| p.1),
             any_pose: false,
@@ -2016,7 +2020,8 @@ pub fn add_actor(s: &MobSpawn) -> Vec<(u32, Vec<u8>)> {
     }
     meta.write(&mut b);
     match &model {
-        Some((_, look)) => crate::plugin::models::write_properties(&mut b, look),
+        // (AddActor: the client draws it from now.)
+        Some((_, look)) => crate::plugin::models::write_properties(&mut b, look, crate::plugin::models::wall_ticks()),
         None => super::properties::write(&mut b, &s.data),
     }
     b.uvar(0); // links: sent on their own (the connection seats passengers it shows)
@@ -2548,6 +2553,7 @@ fn update_display(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)
         shown.held = held(&data, form, shown.yaw, shown.pitch, shown.shift);
         if form != Form::Hidden {
             shown.sent = metadata(&data, id, [shown.yaw, shown.pitch]).prints();
+            shown.seen = crate::plugin::models::wall_ticks();
             out.extend(add_actor(&spawned(id, data.clone(), shown.pos, [shown.yaw, shown.pitch])));
             // (The name follows: it may have changed as well.)
             let tag = shown.tag.take();
@@ -2838,7 +2844,7 @@ fn changed_data(id: i32, data: &Synced, shown: &mut Shown) -> Option<(u32, Vec<u
     meta.write(&mut b);
     match model {
         // A plugin model's pose and spin.
-        Some((_, look)) => crate::plugin::models::write_properties(&mut b, &look),
+        Some((_, look)) => crate::plugin::models::write_properties(&mut b, &look, shown.seen),
         None if new_props => {
             b.extend_from_slice(&props);
             shown.props = props.into();

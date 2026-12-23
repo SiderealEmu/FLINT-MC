@@ -127,7 +127,7 @@ impl Skeleton {
         if start {
             m.data.set_bool(meta::SKELETON_STRAY_CONVERSION, true);
         }
-        if done {
+        if done && convert::may(m, cx) {
             let new = convert::single(m, ty::STRAY, convert::Params { keep_equipment: true, preserve_loot: true });
             if !new.silent {
                 cx.push(Action::LevelEvent { pos: new.block_pos(), java: 1048, bedrock: 0, data: 0 });

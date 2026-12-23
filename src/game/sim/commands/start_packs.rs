@@ -39,7 +39,8 @@ pub fn read(world: &Path, fresh: Option<(&[String], &[String])>) -> Result<Vec<S
                 ));
                 log::warn!("plugins: {}", notes[notes.len() - 1]);
             }
-            for p in found.iter().filter(|p| p.of_plugin() && !enabled.contains(&p.id)) {
+            let shapes_land = |id: &str| plugin_packs::get().iter().any(|p| p.id == id && p.shapes_land());
+            for p in found.iter().filter(|p| p.of_plugin() && !enabled.contains(&p.id) && shapes_land(&p.id)) {
                 log::warn!(
                     "plugins: {} is new to this world: land that is already there stays as it is, only new land has what the plugin adds",
                     &p.id[plugin_packs::PREFIX.len()..]

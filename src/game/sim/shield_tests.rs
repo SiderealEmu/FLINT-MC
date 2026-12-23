@@ -230,3 +230,14 @@ fn a_blocked_blow_is_heard_and_remembered() {
     let p = &s.players[&id];
     assert_eq!((p.health, p.hurt_by.map(|h| h.0)), (20.0, Some(zombie)));
 }
+
+/// Clients are told an arrow that nobody shot as its own cause.
+#[test]
+fn an_arrow_nobody_shot_is_its_own_cause() {
+    let mut s = sim("arrow_own_cause");
+    let (_id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    let a = arrow(&mut s, [0.5, -59.0, 6.5], [0.0, 0.0, -1.0]);
+    fly(&mut s, 6);
+    let hurt = drain(&mut rx).iter().find_map(|e| if let Event::Hurt { attacker, direct, .. } = &**e { Some((*attacker, *direct)) } else { None });
+    assert_eq!(hurt, Some((Some(a), Some(a))));
+}

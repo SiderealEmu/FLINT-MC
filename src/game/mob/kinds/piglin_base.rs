@@ -105,7 +105,7 @@ pub fn finish_conversion(m: &mut Mob, cx: &mut Cx, converted_sound: (&'static st
 
 /// Both halves for a piglin with nothing of its own to do first.
 pub fn conversion_tick(m: &mut Mob, cx: &mut Cx, converted_sound: (&'static str, &'static str)) {
-    if conversion_due(m) {
+    if conversion_due(m) && convert::may(m, cx) {
         finish_conversion(m, cx, converted_sound);
     }
 }

@@ -750,3 +750,55 @@ fn riptide_spins_the_thrower_into_what_they_fly_at() {
     assert_eq!(s.mobs.list[&near].health, 2.0, "a block ahead");
     assert!(s.players[&id].melee.server_vel[2] < 0.0, "thrown back a little");
 }
+
+/// `AbstractWindCharge.canHitEntity`: wind charges fly through each other and end crystals.
+#[test]
+fn wind_charges_leave_each_other_and_end_crystals_alone() {
+    let mut s = sim("proj_wind_through");
+    let (_id, _rx) = join(&mut s, [12.5, -60.0, 12.5]);
+    let crystal = s.summon("end_crystal", [0.5, -60.0, 4.5]).unwrap();
+    let charge = |s: &mut Sim, z: f64, vz: f64| {
+        let mut m = pj::new(ty::WIND_CHARGE, [0.5, -59.5, z]);
+        m.vel = [0.0, 0.0, vz];
+        s.add_mob(m)
+    };
+    let a = charge(&mut s, 1.5, 0.5);
+    let b = charge(&mut s, 6.5, -0.5);
+    fly(&mut s, 8);
+    assert!(s.mobs.list.contains_key(&crystal));
+    assert!(s.mobs.list[&a].pos[2] > 5.0 && s.mobs.list[&b].pos[2] < 3.0);
+}
+
+/// `isPartOfSameEntityGraph`: a jockey's arrow does not hit what the jockey sits on.
+#[test]
+fn a_jockeys_arrow_spares_its_mount() {
+    let mut s = sim("proj_jockey");
+    let (_id, _rx) = join(&mut s, [12.5, -60.0, 12.5]);
+    let spider = s.summon("spider", [0.5, -60.0, 0.5]).unwrap();
+    let archer = s.summon("skeleton", [0.5, -60.0, 0.5]).unwrap();
+    assert!(s.start_riding(archer, spider, true));
+    let health = s.mobs.list[&spider].health;
+    let mut m = pj::new(ty::ARROW, [0.5, -58.5, 0.5]);
+    m.vel = [0.0, -1.0, 0.0];
+    let uuid = s.mobs.list[&archer].uuid;
+    pj::set_owner(&mut m, Some((archer, uuid, false)));
+    let a = s.add_mob(m);
+    fly(&mut s, 4);
+    assert_eq!(s.mobs.list[&spider].health, health);
+    assert!(pj::proj(&s.mobs.list[&a]).unwrap().in_ground, "it went through to the ground");
+}
+
+/// A block that comes to an arrow in the air holds it, and it shakes as after a hit.
+#[test]
+fn an_arrow_in_a_new_block_shakes() {
+    let mut s = sim("proj_block_comes");
+    let (_id, _rx) = join(&mut s, [12.5, -60.0, 12.5]);
+    let mut m = pj::new(ty::ARROW, [2.5, -55.5, 2.5]);
+    m.no_gravity = true;
+    let a = s.add_mob(m);
+    fly(&mut s, 2);
+    s.set_block(2, -56, 2, registry().block("stone").unwrap().default, false);
+    fly(&mut s, 1);
+    let p = pj::proj(&s.mobs.list[&a]).unwrap();
+    assert_eq!((p.in_ground, p.shake), (true, pj::SHAKE_TIME - 1));
+}

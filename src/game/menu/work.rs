@@ -102,6 +102,9 @@ pub struct Work {
     pub seed: i32,
     pub bookcases: i32,
     pub offers: [i32; 10],
+    /// The same where plugins have a say in it, which `table_asks` tells.
+    pub table: Option<Box<super::judge::Table>>,
+    pub table_asks: bool,
     /// Smithing table: all three inputs are there but nothing can be made.
     pub error: bool,
     /// The player's experience level (anvil and enchanting costs).
@@ -130,7 +133,9 @@ impl Default for Work {
             only_renaming: false,
             seed: 0,
             bookcases: 0,
-            offers: [0, 0, 0, 0, -1, -1, -1, -1, -1, -1],
+            offers: super::judge::no_offers(0),
+            table: None,
+            table_asks: false,
             error: false,
             xp_level: 0,
             patterns: Vec::new(),
@@ -416,7 +421,7 @@ pub fn anvil(input: &ItemStack, addition: &ItemStack, name: Option<&str>, creati
                 let current = ench.iter().find(|&&(e, _)| e == id).map_or(0, |&(_, l)| l);
                 let mut level = if current == lvl { lvl + 1 } else { lvl.max(current) };
                 let e = &all[id as usize];
-                let mut ok = e.supports(input.enchants_as()) || creative || input.info().name == "enchanted_book";
+                let mut ok = e.fits(input) || creative || input.info().name == "enchanted_book";
                 for &(other, _) in &ench {
                     if other != id && !enchant::compatible(id, other) {
                         ok = false;
@@ -491,7 +496,7 @@ fn valid_name(name: &str) -> Option<String> {
 }
 
 impl View<'_> {
-    fn own(&self, i: usize) -> ItemStack {
+    pub(super) fn own(&self, i: usize) -> ItemStack {
         self.menu.own.get(i).cloned().unwrap_or_default()
     }
 
@@ -516,24 +521,26 @@ impl View<'_> {
             MenuKind::Smithing => {
                 let (t, b, a) = (self.own(0), self.own(1), self.own(2));
                 let out = smithing(&t, &b, &a).map(|(_, s)| s).unwrap_or_default();
+                let (out, _) = self.judged(vec![t.clone(), b.clone(), a.clone()], out, 0);
                 self.set_own(3, out.clone());
                 self.menu.work.error = !t.is_empty() && !b.is_empty() && !a.is_empty() && out.is_empty();
             }
             MenuKind::Grindstone => {
-                let out = grindstone(&self.own(0), &self.own(1));
+                let (a, b) = (self.own(0), self.own(1));
+                let out = grindstone(&a, &b);
+                let (out, _) = self.judged(vec![a, b], out, 0);
                 self.set_own(2, out);
             }
             MenuKind::Anvil => {
                 let o = anvil(&self.own(0), &self.own(1), self.menu.work.name.as_deref(), self.creative);
+                let (result, cost) = self.judged(vec![self.own(0), self.own(1)], o.result, o.cost);
                 let w = &mut self.menu.work;
-                (w.cost, w.repair_count, w.only_renaming) = (o.cost, o.repair_count, o.only_renaming);
-                self.set_own(2, o.result);
+                (w.cost, w.repair_count, w.only_renaming) = (cost, o.repair_count, o.only_renaming);
+                self.set_own(2, result);
             }
             MenuKind::Enchanting => {
                 let item = self.own(0);
-                let w = &mut self.menu.work;
-                let o = enchant::offers(w.seed, w.bookcases, &item);
-                w.offers = [o.costs[0], o.costs[1], o.costs[2], w.seed, o.clue[0], o.clue[1], o.clue[2], o.level[0], o.level[1], o.level[2]];
+                self.menu.work.offers = self.menu.work.offers_for(&item);
             }
             MenuKind::Loom => self.loom_changed(),
             MenuKind::Cartography => self.cartography_changed(),
@@ -662,6 +669,7 @@ impl View<'_> {
             "map" => map.with_count(2),
             _ => ItemStack::EMPTY,
         };
+        let (out, _) = self.judged(vec![map, extra], out, 0);
         self.set_own(2, out);
     }
 
@@ -732,16 +740,18 @@ impl View<'_> {
 
     fn loom_result(&mut self, pattern: u16) {
         let out = Self::loom_make(&self.own(0), &self.own(1), pattern);
+        let (out, _) = self.judged(vec![self.own(0), self.own(1), self.own(2)], out, 0);
         self.set_own(3, out);
     }
 
     /// The stonecutter's result for the selected recipe (`setupResultSlot`).
-    fn stonecutter_result(&mut self) {
+    pub(super) fn stonecutter_result(&mut self) {
         let w = &self.menu.work;
         let out = match usize::try_from(w.selected).ok().and_then(|i| w.recipes.get(i)) {
             Some(&r) if !self.own(0).is_empty() => stonecut(r),
             _ => ItemStack::EMPTY,
         };
+        let (out, _) = self.judged(vec![self.own(0)], out, 0);
         self.set_own(1, out);
     }
 
@@ -766,7 +776,7 @@ impl View<'_> {
             MenuKind::Stonecutter => {
                 let w = &self.menu.work;
                 if let Some(&r) = usize::try_from(w.selected).ok().and_then(|i| w.recipes.get(i)) {
-                    let made = stonecut(r);
+                    let (made, _) = self.judged(vec![self.own(0)], stonecut(r), 0);
                     self.fx.push(Fx::Crafted(r, vec![self.own(0)], made));
                 }
                 let mut input = self.own(0);
@@ -781,6 +791,7 @@ impl View<'_> {
             MenuKind::Smithing => {
                 let used = vec![self.own(0), self.own(1), self.own(2)];
                 if let Some((r, made)) = smithing(&used[0], &used[1], &used[2]) {
+                    let (made, _) = self.judged(used.clone(), made, 0);
                     self.fx.push(Fx::Crafted(r, used, made));
                 }
                 for i in 0..3 {
@@ -913,7 +924,7 @@ impl View<'_> {
         if w.offers[i] <= 0 || item.is_empty() || (w.xp_level < need || w.xp_level < w.offers[i]) && !self.creative {
             return None;
         }
-        let list = enchant::table_list(w.seed, &item, i, w.offers[i]);
+        let list = w.offered(i, &item);
         if list.is_empty() {
             return None;
         }
@@ -992,6 +1003,7 @@ impl View<'_> {
                 if times == 0 || input.count < times {
                     return Err("not enough input for that many crafts");
                 }
+                let result = self.judged_now(vec![input.clone()], result)?;
                 self.set_own(0, input.with_count(input.count - times));
                 self.work_changed();
                 self.fx.push(Fx::Sound("ui.stonecutter.take_result", ""));
@@ -1010,14 +1022,16 @@ impl View<'_> {
                 if out.is_empty() {
                     return Err("nothing to make");
                 }
+                let out = self.judged_now(vec![t, b, a], out)?;
                 self.work_take();
                 Ok(out)
             }
             (MenuKind::Grindstone, WorkReq::Grindstone) => {
                 let out = self.own(2);
                 if out.is_empty() {
-                    return Err("nothing to grind");
+                    return Err(if self.menu.question().is_some() { judge::ASK } else { "nothing to grind" });
                 }
+                self.surprised(&grindstone(&self.own(0), &self.own(1)), &out);
                 self.work_take();
                 Ok(out)
             }
@@ -1031,8 +1045,9 @@ impl View<'_> {
                 self.work_changed();
                 let out = self.own(2);
                 if out.is_empty() || !self.work_may_take() {
-                    return Err("the anvil cannot make that");
+                    return Err(if self.menu.question().is_some() { judge::ASK } else { "the anvil cannot make that" });
                 }
+                self.surprised(&anvil(&self.own(0), &self.own(1), self.menu.work.name.as_deref(), self.creative).result, &out);
                 self.set_own(2, ItemStack::EMPTY);
                 self.work_take();
                 Ok(out)
@@ -1058,7 +1073,8 @@ impl View<'_> {
                 if banner::layers(b.component("banner_patterns")).len() >= banner::MAX_LAYERS {
                     return Err("the banner is full");
                 }
-                let out = Self::loom_make(&b, &d, pattern).with_count(times);
+                let out = self.judged_now(vec![b.clone(), d.clone(), p], Self::loom_make(&b, &d, pattern))?;
+                let out = out.with_count(out.count.saturating_mul(times));
                 self.set_own(0, b.with_count(b.count - times));
                 self.set_own(1, d.with_count(d.count - times));
                 self.work_changed();
@@ -1074,7 +1090,7 @@ impl View<'_> {
             (MenuKind::Cartography, WorkReq::Cartography) => {
                 let mut out = self.own(2);
                 if out.is_empty() {
-                    return Err("the cartography table cannot make that");
+                    return Err(if self.menu.question().is_some() { judge::ASK } else { "the cartography table cannot make that" });
                 }
                 self.set_own(2, ItemStack::EMPTY);
                 self.work_take();

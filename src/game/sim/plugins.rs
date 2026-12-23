@@ -1710,7 +1710,10 @@ impl Sim {
                 self.plugins.spinning.remove(&id);
                 continue;
             };
-            s.angle = models::wrap(s.angle + look.spin);
+            // Every model's angle comes from one clock, the world's age, so models spinning
+            // alike stand alike however long each has spun (Create works out its parts'
+            // angles the same way).
+            s.angle = models::clock_angle(look.spin, self.worlds.overworld.game_time());
             if s.due == 0 {
                 let n = models::glide_ticks(look.spin);
                 if let Some(e) = self.mobs.list.get_mut(&id) {
@@ -2808,6 +2811,23 @@ impl pl::Host for Sim {
         self.attr_value(id, name)
     }
 
+    fn enchantment_level(&mut self, id: i32, enchantment: &str) -> u8 {
+        if !self.plug_find(id) {
+            return 0;
+        }
+        let Some(e) = crate::game::enchant::by_key(enchantment.strip_prefix("minecraft:").unwrap_or(enchantment)) else { return 0 };
+        let slots = crate::game::enchant_fx::slots(e.key);
+        let highest = |worn: &[ItemStack]| {
+            let there = worn.iter().enumerate().filter(|(slot, _)| slots & 1 << slot != 0);
+            there.map(|(_, s)| crate::game::enchant::level(s, e.key)).max().unwrap_or(0).clamp(0, 255) as u8
+        };
+        match (self.players.get(&id), self.mobs.list.get(&id)) {
+            (Some(p), _) => highest(&p.equipment()),
+            (_, Some(m)) => highest(&m.equipment[..=mob::slot::HEAD]),
+            _ => 0,
+        }
+    }
+
     fn set_attribute(&mut self, id: i32, name: &str, base: f64) -> Result<(), String> {
         if !self.plug_find(id) {
             return Err("no such entity".into());
@@ -3453,6 +3473,10 @@ impl pl::Host for Sim {
             None
         };
         crate::data::start_files::full(id.and_then(|i| registry().biomes.get(i as usize)).map_or("plains", |b| b.0))
+    }
+
+    fn portal_exit(&mut self, pos: pl::BlockPos) -> Result<Option<pl::BlockPos>, String> {
+        self.plug_portal_exit(pos)
     }
 
     fn is_loaded(&mut self, pos: pl::BlockPos) -> bool {

@@ -196,7 +196,8 @@ pub fn kind_of(state: u16) -> Option<Kind> {
         }
         let names: Vec<&'static str> = r.blocks.iter().map(|b| b.name).collect();
         for n in &names {
-            if n.ends_with("_bed") {
+            // (Nobody makes their home by a straw bed.)
+            if n.ends_with("_bed") && *n != "straw_bed" {
                 set(n, Kind::Home, true);
             }
             // Every lightning rod, the waxed and weathered copper ones too.
@@ -701,7 +702,9 @@ fn pack(col: &Column) -> Compound {
                 let mut c = Compound::new();
                 c.insert("pos", Tag::IntArray(r.pos.to_vec()));
                 c.insert("type", Tag::String(format!("minecraft:{}", r.kind.name())));
-                c.insert("free_tickets", Tag::Int(r.free));
+                if r.free != 0 {
+                    c.insert("free_tickets", Tag::Int(r.free));
+                }
                 Tag::Compound(c)
             })
             .collect();
@@ -738,6 +741,8 @@ mod tests {
         let bed = r.block("red_bed").unwrap();
         let heads = (bed.base..bed.base + bed.state_count()).filter(|&s| kind_of(s) == Some(Kind::Home)).count();
         assert_eq!(heads as u16 * 2, bed.state_count(), "only the head of a bed counts");
+        let straw = r.block("straw_bed").unwrap();
+        assert!((straw.base..straw.base + straw.state_count()).all(|s| kind_of(s).is_none()), "a straw bed is no home");
         assert_eq!(kind_of(state("waxed_oxidized_lightning_rod")), Some(Kind::LightningRod));
         assert!(Kind::Weaponsmith.is_job_site() && !Kind::Home.is_job_site() && Kind::Home.is_village() && !Kind::Beehive.is_village());
         assert_eq!(Kind::from_name("minecraft:bee_nest"), Some(Kind::BeeNest));

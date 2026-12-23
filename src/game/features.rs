@@ -97,7 +97,12 @@ pub fn level_features(dir: &Path, initial: Option<&[String]>) -> Features {
         let f = Features::from_packs(packs);
         let names = f.names();
         let r = crate::world::update_level_dat(dir, |d| {
-            d.insert("enabled_features", Tag::List(8, names.into_iter().map(Tag::String).collect()));
+            // (Vanilla's own go without saying.)
+            if f == Features::VANILLA {
+                d.remove("enabled_features");
+            } else {
+                d.insert("enabled_features", Tag::List(8, names.into_iter().map(Tag::String).collect()));
+            }
         });
         if let Err(e) = r {
             log::warn!("could not save the world's feature flags in level.dat: {e}");

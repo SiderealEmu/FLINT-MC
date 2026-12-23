@@ -494,6 +494,11 @@ pub fn die(m: &mut Mob, cx: &mut Cx, d: Damage) {
             cx.push(Action::WitherRose { pos: m.pos, by: k.id });
         }
     }
+    falls_dead(m, cx);
+}
+
+/// What players see of a mob's death.
+pub fn falls_dead(m: &mut Mob, cx: &mut Cx) {
     cx.push(Action::EntityEvent { id: m.id, event: 3 });
     m.set_pose(super::data::pose::DYING);
 }

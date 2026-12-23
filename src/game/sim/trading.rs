@@ -235,7 +235,9 @@ impl Sim {
         if !self.merchant_still_valid(player) {
             return;
         }
-        self.with_view(player, |v| v.select_trade(item));
+        if self.use_screen(player, |v| v.select_trade(item)).is_none() {
+            self.resync(player);
+        }
     }
 
     /// What the trading screen did outside itself: a trade (`MerchantResultSlot.onTake`:

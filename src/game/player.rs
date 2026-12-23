@@ -226,6 +226,10 @@ pub struct Player {
     /// Items worn down since the last tick: the stack before and its new damage (for the
     /// item_durability_changed advancement trigger; sim/commands/triggers.rs).
     pub wear_later: Vec<(super::item::ItemStack, u16)>,
+    /// Whether plugins have a say in how things wear, and what waits for them: the slot, what was
+    /// in it and by how much (sim/plugin_makes.rs).
+    pub wear_asks: bool,
+    pub wear_asked: Vec<(usize, super::item::ItemStack, i32)>,
     /// The slots (`Event::ItemBroke`) in which something broke and what it was, to tell the others.
     pub broke_later: Vec<(u8, super::item::ItemStack)>,
     /// Step, fall and gear state behind the player's game events (sim/gameevent.rs).
@@ -611,6 +615,8 @@ impl Player {
             stats: Default::default(),
             stats_later: Vec::new(),
             wear_later: Vec::new(),
+            wear_asks: false,
+            wear_asked: Vec::new(),
             broke_later: Vec::new(),
             emit: Default::default(),
             touch: Touch::default(),
@@ -865,6 +871,18 @@ impl Player {
         self.snap.edition == super::Edition::Java && self.body_gone()
     }
 
+    /// Whether the world around the player goes on (`ChunkMap.skipPlayer`, `updatePlayerStatus`): it
+    /// stands still around a body that is gone, so what somebody dropped waits for them, and
+    /// around `spectators` if a game rule says so.
+    pub fn keeps_going(&self, spectators: bool) -> bool {
+        (spectators || self.gamemode != 3) && !self.unseeing()
+    }
+
+    /// The chunk the player is in.
+    pub fn chunk(&self) -> (i32, i32) {
+        ((self.snap.pos.x.floor() as i32) >> 4, (self.snap.pos.z.floor() as i32) >> 4)
+    }
+
     /// The slots that changed since the last look (`Inventory::take_changed`). New items may teach
     /// recipes.
     pub fn inventory_news(&mut self) -> u64 {
@@ -1066,12 +1084,8 @@ impl Player {
             }
         }
         c.insert("SelectedItemSlot", Tag::Int(self.inv.selected as i32));
-        // The held stack, for commands to read (vanilla writes it and never reads it back).
-        if self.inv.held().is_empty() {
-            c.remove("SelectedItem");
-        } else {
-            c.insert("SelectedItem", Tag::Compound(self.inv.held().to_nbt()));
-        }
+        // (`/data` shows the held stack too, the file does not: `Sim::ent_compare_nbt`.)
+        c.remove("SelectedItem");
         let (inv, eq) = self.inv.to_nbt();
         c.insert("Inventory", inv);
         // (`PlayerEquipment.isEmpty` asks the hand, which is not among them, as well.)
