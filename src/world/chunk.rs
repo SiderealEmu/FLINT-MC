@@ -9,6 +9,7 @@ use crate::data::blocks::{flag, registry};
 use crate::data::generated as ids;
 use crate::data::reloaded::{BlockTag, Reloaded};
 use super::bricks::Bricks;
+use super::heights::Heights;
 use super::missing::{self, Missing};
 use crate::nbt::{Compound, Tag};
 use std::borrow::Cow;
@@ -559,7 +560,7 @@ pub struct Chunk {
     pub block_light: Stack<Light, USUAL_LIGHT>,
     /// Per column: (height of the first free block above the top match) - `world::min_y()`
     /// (`top` has the height itself).
-    pub heightmaps: [[u16; 256]; 4],
+    pub heightmaps: Heights,
     /// Keyed by (y - `world::min_y()`) << 8 | z << 4 | x.
     pub block_entities: BTreeMap<u32, Compound>,
     /// Vanilla chunk fields Flint does not interpret, written back unchanged.
@@ -578,13 +579,14 @@ pub fn be_key(x: i32, y: i32, z: i32) -> u32 {
 
 impl Chunk {
     /// Lay everything out in cubes (`Bricks`) that has not been, since it was made or written
-    /// to last. Nothing about the chunk is another for it.
+    /// to last, and the height maps in bytes. Nothing about the chunk is another for it.
     pub fn settle(&mut self) {
         for s in self.sections.iter_mut() {
             s.blocks.settle();
             s.biomes.settle();
         }
         self.sky.iter_mut().chain(self.block_light.iter_mut()).for_each(Light::settle);
+        self.heightmaps.settle();
     }
 
     pub fn empty(biome: u8) -> Self {
@@ -592,7 +594,7 @@ impl Chunk {
             sections: Stack::new(sections(), || Section::empty(biome)),
             sky: Stack::new(light_sections(), || Light::Uniform(15)),
             block_light: Stack::new(light_sections(), || Light::Uniform(0)),
-            heightmaps: [[0; 256]; 4],
+            heightmaps: Heights::new(),
             block_entities: BTreeMap::new(),
             extra: Compound::new(),
             missing: None,
@@ -626,7 +628,7 @@ impl Chunk {
     /// The height of the first free block above the column's top match of heightmap `kind`.
     #[inline]
     pub fn top(&self, kind: usize, x: i32, z: i32) -> i32 {
-        self.heightmaps[kind][(((z & 15) << 4) | (x & 15)) as usize] as i32 + super::min_y()
+        self.heightmaps.get(kind, (((z & 15) << 4) | (x & 15)) as usize) as i32 + super::min_y()
     }
 
     /// Set a block (y as for `get`); keeps counts and heightmaps current.
@@ -661,17 +663,17 @@ impl Chunk {
         }
         let col = (z * 16 + x) as usize;
         for kind in 0..4 {
-            let h = self.heightmaps[kind][col] as i32;
+            let h = self.heightmaps.get(kind, col) as i32;
             if hm_test(kind, v) {
                 if y + 1 > h {
-                    self.heightmaps[kind][col] = (y + 1) as u16;
+                    self.heightmaps.plain()[kind][col] = (y + 1) as u16;
                 }
             } else if y + 1 == h {
                 let mut ny = y - 1;
                 while ny >= 0 && !hm_test(kind, self.get(x, ny, z)) {
                     ny -= 1;
                 }
-                self.heightmaps[kind][col] = (ny + 1) as u16;
+                self.heightmaps.plain()[kind][col] = (ny + 1) as u16;
             }
         }
         old
@@ -679,6 +681,7 @@ impl Chunk {
 
     pub fn recompute_heightmaps(&mut self) {
         let top = self.highest_non_empty_section().map(|s| (s as i32 + 1) * 16).unwrap_or(0);
+        let mut heights = [[0; 256]; 4];
         for z in 0..16 {
             for x in 0..16 {
                 let col = (z * 16 + x) as usize;
@@ -687,10 +690,11 @@ impl Chunk {
                     while y >= 0 && !hm_test(kind, self.get(x, y, z)) {
                         y -= 1;
                     }
-                    self.heightmaps[kind][col] = (y + 1) as u16;
+                    heights[kind][col] = (y + 1) as u16;
                 }
             }
         }
+        *self.heightmaps.plain() = heights;
     }
 
     pub fn highest_non_empty_section(&self) -> Option<usize> {
@@ -699,7 +703,7 @@ impl Chunk {
 
     /// Highest non-air absolute Y, or the world bottom.
     pub fn top_y(&self) -> i32 {
-        let m = self.heightmaps[HM_WORLD_SURFACE].iter().copied().max().unwrap_or(0) as i32;
+        let m = self.heightmaps.of(HM_WORLD_SURFACE).into_iter().max().unwrap_or(0) as i32;
         m - 1 + super::min_y()
     }
 
@@ -846,9 +850,8 @@ impl Chunk {
         if let Some(hm) = c.compound("Heightmaps") {
             for (k, name) in HM_NAMES.iter().enumerate() {
                 if let Some(p) = hm.long_array(name).and_then(|d| Packed::from_longs(dim.heightmap_bits(), d, 256)) {
-                    for i in 0..256 {
-                        ch.heightmaps[k][i] = p.get(i) as u16 + off;
-                    }
+                    let to = &mut ch.heightmaps.plain()[k];
+                    to.iter_mut().enumerate().for_each(|(i, to)| *to = p.get(i) as u16 + off);
                     have += 1;
                 }
             }
@@ -944,8 +947,8 @@ impl Chunk {
         let mut hm = Compound::new();
         for (k, name) in HM_NAMES.iter().enumerate() {
             let mut p = Packed::new(dim.heightmap_bits(), 256);
-            for i in 0..256 {
-                p.set(i, self.heightmaps[k][i].saturating_sub(dim.heightmap_offset()) as u32);
+            for (i, h) in self.heightmaps.of(k).into_iter().enumerate() {
+                p.set(i, h.saturating_sub(dim.heightmap_offset()) as u32);
             }
             hm.insert(*name, Tag::LongArray(p.longs().iter().map(|&l| l as i64).collect()));
         }

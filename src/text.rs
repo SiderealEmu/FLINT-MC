@@ -4,7 +4,6 @@
 
 use crate::data::frozen::Texts;
 use crate::nbt::{Compound, Tag};
-use std::collections::HashMap;
 use std::sync::OnceLock;
 
 /// Vanilla's English text for the translation keys commands use (from Mojang's server jar on

@@ -158,7 +158,7 @@ pub fn java_tail(c: &Chunk) -> Vec<u8> {
         let bits = c.dim.heightmap_bits();
         out.var(256usize.div_ceil(64 / bits as usize) as i32);
         let off = c.dim.heightmap_offset();
-        pack_longs(&mut out, c.heightmaps[k].iter().map(|&h| h.saturating_sub(off) as u64), bits as u32, 256);
+        pack_longs(&mut out, c.heightmaps.of(k).into_iter().map(|h| h.saturating_sub(off) as u64), bits as u32, 256);
     }
     // Sections (the dimension's range). A Java client is sent the states it knows: a
     // plugin's block goes as the vanilla state that carries its look (`java_blocks`).

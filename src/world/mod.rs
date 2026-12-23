@@ -28,6 +28,7 @@ mod past;
 pub mod movers;
 pub mod far;
 mod hollow;
+mod heights;
 pub mod flat;
 mod packing;
 pub mod pipeline;
@@ -2512,7 +2513,9 @@ impl pipeline::Host for World {
     fn deliver(&self, pos: ChunkPos, chunk: Chunk) {
         let mut w = self.shards[pos.shard()].write();
         // New terrain is saved when it unloads, like vanilla.
-        self.insert(&mut w, pos, Arc::new(chunk), false, true);
+        let live = self.insert(&mut w, pos, Arc::new(chunk), false, true);
+        // (The generator has settled it.)
+        live.settled.store(live.edit.load(Ordering::Relaxed), Ordering::Relaxed);
         self.pending[pos.shard()].lock().remove(&pos);
         for f in self.fars() {
             f.forget(pos);
