@@ -69,7 +69,7 @@ pub use bindings::flint::plugin::types::{
     Drops, DropsOutcome, ExperienceOutcome, FishOutcome, FishWaitOutcome, FlatLayer, FoundPlace, HealCause, HealOutcome, HeldPose, HeldSpec, HeldStage, InHand,
     ItemInfo, ItemTraits, ItemUse, KnownPlayer, LayeredOre, Leftover, LightLevel, LookSetting, MenuKeeping, MessagePart, NameTag, NewWorld, Npc, NpcPose,
     NpcSkin, Objective, OpenSlot, OreBed, PackEdition, PackFile, PlaceKind, PlainMove, PlayerAnimations, PlayerDrops, PlayerDropsOutcome, Rarity, RecipeInfo,
-    RecipePlace, Reply, SaplingSpec, ScorePlace, ServerList, Shot, ShownBlock, SkinParts, SlotUse, SocketEnd, SocketEvent, SocketMessage, StructureClick,
+    Made, MadeOutcome, RecipePlace, Reply, SaplingSpec, ScorePlace, ScreenSlot, ServerList, Shot, ShownBlock, SkinParts, SlotChange, SlotUse, SocketEnd, SocketEvent, SocketMessage, StructureClick,
     StructureClicks, StructureHit, StructurePos, TagKind, Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer,
     Tree, WorldGround,
 };
@@ -123,8 +123,8 @@ pub mod prelude {
     };
     pub use crate::{
         ArmMotionKind, BlockClick, Blow, Border, Click, DamageOutcome, DataHolder, Drops, DropsOutcome, ExperienceOutcome, FishOutcome, FishWaitOutcome,
-        FoundPlace, HealCause, HealOutcome, HeldPose, HeldSpec, ItemTraits, ItemUse, Leftover, MenuItem, MessagePart, NameTag, NewWorld, Npc, NpcPose, NpcSkin,
-        Objective, OreBed, PlainMove, PlayerDrops, PlayerDropsOutcome, PressedBy, Rarity, Reply, ScorePlace, ServerList, Shot, SkinParts, StructureClick,
+        FoundPlace, HealCause, HealOutcome, HeldPose, HeldSpec, ItemTraits, ItemUse, Leftover, Made, MadeOutcome, MenuItem, MessagePart, NameTag, NewWorld, Npc, NpcPose, NpcSkin,
+        Objective, OreBed, PlainMove, PlayerDrops, PlayerDropsOutcome, PressedBy, Rarity, Reply, ScorePlace, ScreenSlot, ServerList, Shot, SkinParts, SlotChange, StructureClick,
         StructureClicks, StructurePos, TagKind, Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree,
     };
     pub use crate::{block_property, db, http, permission, stash, template};
@@ -412,6 +412,32 @@ pub trait Plugin: 'static {
     }
     /// A player closed the screen of a block or an entity.
     fn on_close_container(&mut self, player: Player, screen: String, block: Option<BlockPos>, entity: Option<i32>) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A player is about to move items on a screen of the game's (their inventory is one too:
+    /// `minecraft:inventory`): `changes` are the slots that will hold something else, `dropped`
+    /// is what they throw out of it. Can be cancelled: nothing moves.
+    ///
+    /// ```ignore
+    /// /// Nobody but its owner takes anything out of a chest.
+    /// fn on_move_items(&mut self, player: Player, _: String, block: Option<BlockPos>, _: Option<i32>, changes: Vec<SlotChange>, _: Vec<ItemStack>) -> Outcome {
+    ///     let theirs = block.is_none_or(|b| self.owner(b) == Some(player.uuid));
+    ///     Outcome::allow_if(theirs || !changes.iter().any(SlotChange::takes_out))
+    /// }
+    /// ```
+    #[allow(clippy::too_many_arguments)]
+    fn on_move_items(&mut self, player: Player, screen: String, block: Option<BlockPos>, entity: Option<i32>, changes: Vec<SlotChange>, dropped: Vec<ItemStack>) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// `made` is about to come out of a crafting grid, an anvil or another work block, of these
+    /// `inputs`. Can be cancelled (nothing comes out) or changed ([`MadeOutcome::Change`]). A
+    /// Bedrock player sees the game's own result until they take it, and then gets yours.
+    fn on_prepare_result(&mut self, player: Player, screen: String, block: Option<BlockPos>, inputs: Vec<Option<ItemStack>>, made: Made) -> MadeOutcome {
+        MadeOutcome::Unhandled
+    }
+    /// A hopper, a cart with a hopper or a dropper is about to move an item. Can be cancelled: it
+    /// stays where it is.
+    fn on_hopper_move(&mut self, from: DataHolder, to: DataHolder, item: ItemStack) -> Outcome {
         Outcome::Unhandled
     }
     /// A player finished writing on a sign (`front` or back; the four lines). Cancel to
@@ -3497,6 +3523,48 @@ impl PlayerDrops {
     }
 }
 
+impl Outcome {
+    /// `Allow` if this holds, `Cancel` if not.
+    pub fn allow_if(fine: bool) -> Outcome {
+        if fine { Outcome::Allow } else { Outcome::Cancel }
+    }
+}
+
+impl SlotChange {
+    /// The slot of the screen (a chest's, say) this is about, if it is one.
+    pub fn on_screen(&self) -> Option<u32> {
+        if let ScreenSlot::Screen(n) = self.slot { Some(n) } else { None }
+    }
+    /// Something leaves a slot of the screen: all of it, some of it, or for something else.
+    pub fn takes_out(&self) -> bool {
+        self.on_screen().is_some() && less(&self.before, &self.after)
+    }
+    /// Something comes into a slot of the screen.
+    pub fn puts_in(&self) -> bool {
+        self.on_screen().is_some() && less(&self.after, &self.before)
+    }
+}
+
+/// Whether some of `a` is not in `b`.
+fn less(a: &Option<ItemStack>, b: &Option<ItemStack>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) if ItemStack { count: 1, ..a.clone() } == ItemStack { count: 1, ..b.clone() } => a.count > b.count,
+        (a, _) => a.is_some(),
+    }
+}
+
+impl Made {
+    /// This comes out, for no levels.
+    pub fn new(item: ItemStack) -> Made {
+        Made { item, levels: 0 }
+    }
+    /// What an anvil takes for it.
+    pub fn for_levels(mut self, levels: u32) -> Made {
+        self.levels = levels;
+        self
+    }
+}
+
 impl TradeOffer {
     /// So many of one item for so many of another, as often as one likes:
     /// `TradeOffer::new(ItemStack::new("minecraft:emerald", 1), ItemStack::new("minecraft:bread", 6))`.
@@ -4816,6 +4884,15 @@ pub mod rt {
         }
         fn on_close_container(player: Player, screen: String, block: Option<BlockPos>, entity: Option<i32>) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_close_container(player, screen, block, entity))
+        }
+        fn on_move_items(player: Player, screen: String, block: Option<BlockPos>, entity: Option<i32>, changes: Vec<SlotChange>, dropped: Vec<ItemStack>) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_move_items(player, screen, block, entity, changes, dropped))
+        }
+        fn on_prepare_result(player: Player, screen: String, block: Option<BlockPos>, inputs: Vec<Option<ItemStack>>, made: Made) -> MadeOutcome {
+            with(MadeOutcome::Unhandled, |p| p.on_prepare_result(player, screen, block, inputs, made))
+        }
+        fn on_hopper_move(from: DataHolder, to: DataHolder, item: ItemStack) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_hopper_move(from, to, item))
         }
         fn on_tame(player: Player, entity: Entity) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_tame(player, entity))

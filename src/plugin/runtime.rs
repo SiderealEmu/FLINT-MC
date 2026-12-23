@@ -26,7 +26,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.71.0";
+pub const API_VERSION: &str = "0.72.0";
 
 /// The plugin API itself.
 pub const API: &str = include_str!("../../plugin-sdk/wit/flint.wit");
@@ -1709,6 +1709,61 @@ impl Runtime {
 
     pub fn on_open_container(&mut self, host: &mut (dyn Host + 'static), player: &Player, screen: &str, block: Option<BlockPos>, entity: Option<i32>) -> bool {
         self.ask(host, Ev::OpenContainer, |b, s| b.flint_plugin_events().call_on_open_container(s, player, screen, block, entity))
+    }
+
+    pub fn on_move_items(
+        &mut self,
+        host: &mut (dyn Host + 'static),
+        player: &Player,
+        screen: &str,
+        (block, entity): (Option<BlockPos>, Option<i32>),
+        changes: &[SlotChange],
+        dropped: &[ItemStack],
+    ) -> bool {
+        self.ask(host, Ev::MoveItems, |b, s| b.flint_plugin_events().call_on_move_items(s, player, screen, block, entity, changes, dropped))
+    }
+
+    /// What comes out of a grid or a work block. Each plugin sees what the one before it made of it.
+    pub fn on_prepare_result(
+        &mut self,
+        host: &mut (dyn Host + 'static),
+        player: &Player,
+        screen: &str,
+        block: Option<BlockPos>,
+        inputs: &[Option<ItemStack>],
+        made: Made,
+    ) -> Verdict {
+        let (now, said) = (RefCell::new(made), Cell::new(Some(false)));
+        self.each(
+            host,
+            Ev::PrepareResult,
+            |b, s| {
+                let m = now.borrow().clone();
+                b.flint_plugin_events().call_on_prepare_result(s, player, screen, block, inputs, &m)
+            },
+            |o| match o {
+                MadeOutcome::Unhandled => Answer::Unhandled,
+                MadeOutcome::Allow => Answer::Go,
+                MadeOutcome::Cancel => {
+                    said.set(None);
+                    Answer::Stop
+                }
+                MadeOutcome::Change(m) => {
+                    now.replace(m.clone());
+                    said.set(Some(true));
+                    Answer::Go
+                }
+            },
+        );
+        match said.get() {
+            None => Verdict::Nothing,
+            Some(false) => Verdict::Usual,
+            Some(true) => Verdict::Other(now.into_inner()),
+        }
+    }
+
+    pub fn on_hopper_move(&mut self, host: &mut (dyn Host + 'static), from: DataHolder, to: DataHolder, item: &ItemStack) -> bool {
+        self.ask(host, Ev::HopperMove, |b, s| b.flint_plugin_events().call_on_hopper_move(s, from, to, item))
     }
 
     pub fn on_close_container(&mut self, host: &mut (dyn Host + 'static), player: &Player, screen: &str, block: Option<BlockPos>, entity: Option<i32>) {

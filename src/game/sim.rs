@@ -307,6 +307,9 @@ mod plugin_templates;
 mod plugin_records_tests;
 mod plugin_worlds;
 mod plugin_scores;
+mod plugin_screens;
+#[cfg(test)]
+mod plugin_screens_tests;
 mod plugin_slots;
 mod player_tracking;
 mod debug_views;
@@ -1454,13 +1457,26 @@ impl Sim {
 
     /// Apply something to a player's open screen with the storage behind it.
     fn with_view<R>(&mut self, id: i32, f: impl FnOnce(&mut menu::View) -> R) -> Option<R> {
+        let r = self.on_view(id, |v| {
+            v.judge_anew();
+            f(v)
+        });
+        self.ask_results(id);
+        r
+    }
+
+    /// The same, leaving what plugins are to be asked about the result for later.
+    fn on_view<R>(&mut self, id: i32, f: impl FnOnce(&mut menu::View) -> R) -> Option<R> {
+        let judged = self.results_judged(id);
         let guest = self.guest_items(id);
         let p = self.players.get_mut(&id)?;
         let mut buf = gather(&self.containers, &self.mobs.list, &p.ender, &guest, &p.menu);
         crafter_view(&self.containers, &mut p.menu, &buf);
         let creative = p.gamemode == 1;
         p.menu.work.xp_level = p.xp_level;
+        p.menu.set_judged(judged);
         let mut view = menu::View::new(&mut p.inv, &mut buf, &mut p.menu, creative);
+        view.only = p.limited_crafting.then_some(&p.book.known);
         view.maps = Some(&mut self.maps);
         let r = f(&mut view);
         let fx = std::mem::take(&mut view.fx);
@@ -2020,8 +2036,10 @@ impl Sim {
                 // In a plugin's item menu it has a say, and clients know nothing of its rules.
                 let theirs = self.plugin_menu_open(id);
                 let click = |v: &mut menu::View| v.click(slot, button, mode);
-                let drops = if theirs { self.plugin_menu_use(id, click) } else { self.with_view(id, click) }.unwrap_or_default();
-                if theirs || stale || mode == mode::QUICK_CRAFT || mode == mode::PICKUP_ALL {
+                let drops = if theirs { self.plugin_menu_use(id, click) } else { self.use_screen(id, click) };
+                let kept = drops.is_none();
+                let drops = drops.unwrap_or_default();
+                if theirs || kept || stale || mode == mode::QUICK_CRAFT || mode == mode::PICKUP_ALL {
                     // The client's view may differ from ours: resend everything.
                     self.resync(id);
                 }
@@ -2073,7 +2091,7 @@ impl Sim {
                         if self.plugin_menu_open(id) {
                             self.plugin_menu_use(id, act).unwrap_or(Err("the plugin keeps it"))
                         } else {
-                            self.with_view(id, act).unwrap_or(Err("gone"))
+                            self.use_screen(id, act).unwrap_or(Err("a plugin does not let them"))
                         }
                     }
                 };
@@ -2081,6 +2099,7 @@ impl Sim {
                 match result {
                     Ok((slots, drops)) => {
                         p.send(Event::StackResponse { req, ok: true, slots });
+                        self.screen_surprise(id);
                         for d in drops {
                             self.toss(id, d);
                         }
@@ -2103,7 +2122,8 @@ impl Sim {
                 }
                 // (Vanilla says nothing when a button does nothing; a Bedrock client is put right.)
                 let bedrock = p.snap.edition == Edition::Bedrock;
-                if self.with_view(id, |v| v.button(button)) == Some(false) && bedrock {
+                let done = self.use_screen(id, |v| v.button(button));
+                if done.is_none() || done == Some(false) && bedrock {
                     self.resync(id);
                 }
             }
@@ -2142,7 +2162,9 @@ impl Sim {
                 if p.dead || p.menu.kind != MenuKind::Beacon {
                     return;
                 }
-                self.with_view(id, |v| v.set_beacon(primary, secondary));
+                if self.use_screen(id, |v| v.set_beacon(primary, secondary)).is_none() {
+                    self.resync(id);
+                }
             }
             ToGame::PlaceRecipe { id, window, display, max } => {
                 let Some(p) = self.players.get_mut(&id) else { return };
@@ -2154,7 +2176,7 @@ impl Sim {
                     return;
                 }
                 let recipe = d.recipe;
-                let Some((ghost, drops)) = self.with_view(id, |v| v.place_recipe(recipe, max)) else { return };
+                let Some((ghost, drops)) = self.use_screen(id, |v| v.place_recipe(recipe, max)) else { return self.resync(id) };
                 let Some(p) = self.players.get(&id) else { return };
                 if ghost {
                     p.send(Event::GhostRecipe { window, display });
@@ -2184,6 +2206,11 @@ impl Sim {
                     if item.count as i32 > item.max_stack() as i32 {
                         return;
                     }
+                    let place = slot.map(|i| i as usize);
+                    if !self.creative_may(id, place, &item) {
+                        return self.resync(id);
+                    }
+                    let Some(p) = self.players.get_mut(&id) else { return };
                     match slot {
                         Some(i) if (i as usize) < inventory::SIZE && i as usize != inventory::RESULT => {
                             let i = i as usize;

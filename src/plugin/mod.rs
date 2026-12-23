@@ -337,6 +337,9 @@ pub enum Ev {
     EntityDrops,
     PlayerDrops,
     TreeGrow,
+    MoveItems,
+    PrepareResult,
+    HopperMove,
     WeatherChange,
 }
 
@@ -378,6 +381,14 @@ pub enum Parting {
     /// They keep it all.
     KeepAll,
     Changed(PlayerDrops),
+}
+
+/// What plugins made of what is about to come out of a grid or a work block.
+#[derive(Clone, Debug)]
+pub enum Verdict {
+    Usual,
+    Nothing,
+    Other(Made),
 }
 
 /// What plugins made of a line the game is about to announce.
@@ -1296,6 +1307,10 @@ pub struct Plugins {
     pub dying: Option<Box<DyingMob>>,
     /// Who is using bone meal right now.
     pub gardener: Option<i32>,
+    /// A plugin kept the hopper that has its turn from moving something.
+    pub hopper_kept: bool,
+    /// Until when carts with a hopper that were kept from it do not ask again, by entity id.
+    pub cart_rests: std::collections::BTreeMap<i32, u64>,
     /// Plugin commands and aliases by name.
     commands: HashMap<String, Arc<CommandInfo>>,
     /// Vanilla's command tree with the plugin commands added (None: no plugin commands).
@@ -1736,6 +1751,9 @@ impl Ev {
             Ev::EntityDrops => "what a mob drops",
             Ev::PlayerDrops => "what a dying player drops",
             Ev::TreeGrow => "a tree growing",
+            Ev::MoveItems => "moving items on a screen",
+            Ev::PrepareResult => "what a grid or a work block makes",
+            Ev::HopperMove => "a hopper moving an item",
             _ => "something else",
         }
     }

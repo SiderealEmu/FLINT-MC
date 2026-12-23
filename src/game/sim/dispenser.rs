@@ -301,6 +301,9 @@ impl Sim {
             }
             Behavior::InsertIntoContainer => {
                 let Some(into) = self.container_at(src.front()) else { return Res::Failure };
+                if !self.dropper_may(&src.inv, &into, stack, entry_face(src.facing)) {
+                    return Res::Stop;
+                }
                 let rest = self.inv_add(Some(&src.inv), &into, stack.with_count(1), Some(entry_face(src.facing)));
                 if rest.is_empty() {
                     let mut left = stack.clone();

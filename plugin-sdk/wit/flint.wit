@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.71.0;
+package flint:plugin@0.72.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -2605,6 +2605,43 @@ interface types {
         change(player-drops),
     }
 
+    /// Where an item is while a player has a screen open.
+    variant screen-slot {
+        /// A slot of their own inventory, counted as `inventory` does: hotbar 0-8, main 9-35,
+        /// armor feet..head 36-39, offhand 40.
+        inventory(u32),
+        /// A slot of the screen itself, from 0: of a chest or a furnace as `container` counts
+        /// them, of a crafting table 0-8 (row by row), of the small grid in the inventory 0-3, of
+        /// an anvil 0 and 1.
+        screen(u32),
+        /// What hangs on their mouse pointer (or finger).
+        cursor,
+    }
+
+    /// What a slot held and what it is about to hold.
+    record slot-change {
+        slot: screen-slot,
+        before: option<item-stack>,
+        after: option<item-stack>,
+    }
+
+    /// What comes out of a crafting grid or a work block.
+    record made {
+        item: item-stack,
+        /// The levels it costs: for an anvil, and 0 everywhere else.
+        levels: u32,
+    }
+
+    /// A plugin's answer to `made`.
+    variant made-outcome {
+        unhandled,
+        allow,
+        /// Nothing comes out.
+        cancel,
+        /// This comes out instead.
+        change(made),
+    }
+
     /// A plugin's answer to how long a fish takes to notice a bobber.
     variant fish-wait-outcome {
         unhandled,
@@ -4066,7 +4103,7 @@ interface server {
 /// Events the server tells a plugin about. Each returns an `outcome`; events that can be
 /// cancelled say so.
 interface events {
-    use types.{blow, hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, drops, drops-outcome, player-drops, player-drops-outcome, heal-cause, heal-outcome, experience-outcome, effect, equipment-slot, form-response, menu-click, http-response, socket-event, found-place, announcement, teleport-cause, weather, structure-click, reply};
+    use types.{made, made-outcome, slot-change, data-holder, blow, hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, drops, drops-outcome, player-drops, player-drops-outcome, heal-cause, heal-outcome, experience-outcome, effect, equipment-slot, form-response, menu-click, http-response, socket-event, found-place, announcement, teleport-cause, weather, structure-click, reply};
 
     // ----- players coming and going -----
 
@@ -4219,6 +4256,27 @@ interface events {
     on-open-container: func(player: player, screen: string, block: option<block-pos>, entity: option<s32>) -> outcome;
     /// A player closed such a screen, or it was closed for them.
     on-close-container: func(player: player, screen: string, block: option<block-pos>, entity: option<s32>) -> outcome;
+    /// A player is about to move items on a screen of the game's: with a click, a drag, a key, the
+    /// recipe book, or by enchanting. `changes` are all the slots that will hold something else,
+    /// and `dropped` is what they throw out of the screen. Their own inventory is a screen too
+    /// (`minecraft:inventory`); the rest is as in `on-open-container`. Can be cancelled: nothing
+    /// moves. The result a grid or a work block shows is no change until it is taken
+    /// (`on-prepare-result` is about that one). A plugin's own menus have `on-menu-click`,
+    /// `on-menu-take` and `on-menu-change`.
+    on-move-items: func(player: player, screen: string, block: option<block-pos>, entity: option<s32>, changes: list<slot-change>, dropped: list<item-stack>) -> outcome;
+    /// Something is about to come out of a crafting grid, an anvil, a smithing table, a grindstone,
+    /// a stonecutter, a loom or a cartography table (`screen`, as in `on-open-container`): `made`,
+    /// of the `inputs` in its slots. Can be cancelled (nothing comes out) or changed. Asked when
+    /// the game knows something to make of what lies there, and again when that is something else;
+    /// how many of each lie there does not matter, so decide by what they are. A Bedrock player's
+    /// own game works out what the screen shows them: they see the game's result until they take
+    /// it, and then get yours.
+    on-prepare-result: func(player: player, screen: string, block: option<block-pos>, inputs: list<option<item-stack>>, made: made) -> made-outcome;
+    /// A hopper, a cart with a hopper or a dropper is about to move an item from one block or
+    /// entity into another; `%from` is a dropped item where a hopper picks one up. Can be
+    /// cancelled: it stays where it is. A hopper then tries what else it has, and asks again
+    /// after its usual pause of 8 ticks.
+    on-hopper-move: func(%from: data-holder, to: data-holder, item: item-stack) -> outcome;
     /// A player swung their arm at nothing: a click (or tap) of the attack button with no block,
     /// no entity and no moving structure in reach. `item` is what they hold in that hand. For
     /// wands and tools that work at a distance; `raycast` finds what they look at. A swing that
