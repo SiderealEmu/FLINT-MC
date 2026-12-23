@@ -4,7 +4,7 @@ What is left before Flint does everything vanilla Minecraft does on both edition
 comes after that. A ticked box means the work is done and on `main`. Items get ticked as work
 lands, so this page always shows where Flint stands.
 
-Last updated: 22 December 2026.
+Last updated: 23 December 2026.
 
 ## Milestones
 
@@ -327,6 +327,9 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   (terrain blending), and structures that began in old land go on there (`tools/parity/seam.py`)
 - [x] Chunks at the edge of explored land are saved half made, with the parts of trees and ores their
   neighbours already put into them, and gone on with after a restart
+- [x] Who lives in generated structures and on new land, and what their chests, vaults and spawners hold,
+  is what vanilla makes of the same seed (`tools/parity/dwellers.py`, all 52 kinds of structures): village
+  cats, armed vindicators and brutes, drowned with tridents, striders, herds with their colours and calves
 - [x] A frozen game (`/tick freeze`): chunks still bring their mobs, and what carries a player moves
 - [x] The random tests again under the rules of the Nether and the End (`tools/parity/odd_dims.py`):
   exploding beds, explosions, fights, digging, clicks, dispensers, redstone; and who comes first
@@ -652,6 +655,9 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Plugins that make a player vanish for good: mobs, sculk, plates, sleepers, commands of others and
   the player list take no notice of them, and plugins that are told of redstone their own calls cause
   (API 0.77). Tested with scripted clients.
+- [x] Names of what plugins add, texts of their own and the game's names of things in each player's
+  language, on both editions (API 0.78). Tested with scripted clients.
+- [ ] What the server says in the chat (deaths, commands) in each Bedrock player's language
 - [x] Plugins that break many blocks for a player (a whole tree) so that other plugins are asked
   about each, mobs from spawners that stay known as such after their chunk was put away, and the
   boxes of any block (API 0.58). Tested with scripted clients.
@@ -700,6 +706,8 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Plugins that ask one another and have the answer at once (a shop asks the economy for the
   coins), clicks at nothing (wands), and what furnaces, campfires, brewing stands and crafters
   make (API 0.60)
+- [x] Jobs: long work of plugins (maps, searches, counting) runs on other cores while the game goes
+  on, and can read the world there (API 0.80). Tested with scripted clients.
 - [ ] Raw TCP connections for plugins, and ports they listen on
 - [x] What a server's staff needs, per player: flying in any mode and its speed, hiding
   players (also from everyone without a permission), other players' inventories and ender
@@ -740,6 +748,9 @@ side ([guide](plugin-sdk/README.md)).
   can switch plugins for an owner from a menu. Tested in unit tests and with scripted clients.
 - [x] Every item and recipe there is, for plugins that look them up (a recipe browser).
   Tested in unit tests and, through a plugin, with scripted clients of both editions.
+- [x] Where things come from, for plugins: what each loot table gives and how likely, which tables
+  give an item, what traders may sell, and what a crafting grid or a furnace would make of
+  something (API 0.79). Tested in unit tests and with scripted clients of both editions.
 - [x] Permissions beyond operator levels: plugins declare their own, commands may need
   one, the owner sets them per player and group with `/perm` (permissions.json), and each
   player's command list shows what they may use. Tested with scripted clients.
@@ -822,7 +833,8 @@ for what Flint already does):
 - [x] Encode each mob's movement once for all players watching it, as chunks already are
   (both editions; for Bedrock a farm or crowd is also compressed once)
 - [x] Path finding remembers what the ground is between searches (a path costs about half)
-- [ ] Skip repeated work: per-section counts of ticking blocks, incremental heightmaps and light
+- [x] Skip repeated work: sections know in which layers blocks tick at random, heightmaps follow
+  each change, light is worked out once a tick and only for what changed
 - [ ] SIMD noise for world generation
 - [x] Faster encryption: hardware AES, eight Java players side by side, pipelined decryption
 - [x] Compressed storage for idle chunks, and region files read and unpacked on all cores, off

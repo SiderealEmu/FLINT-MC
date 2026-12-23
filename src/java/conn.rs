@@ -865,6 +865,8 @@ async fn login(
     let properties: Arc<[super::auth::Property]> = properties.into();
     let look = crate::skin::Look::new(&properties, uuid, worn.0);
     let skin = skin_for_bedrock(&look);
+    let language = crate::vanilla::languages::named(&locale);
+    game.send(ToGame::Speaks { uuid, language: language.clone() });
     let join = match game.join_as(uuid, name.clone().into(), Edition::Java, properties.clone(), None, skin.clone().flatten(), Some(peer.ip()), None, tx).await {
         Ok(j) => j,
         Err(reason) => {
@@ -895,6 +897,7 @@ async fn login(
         (entry.motd.to_string(), icon.and_then(|i| base64::engine::general_purpose::STANDARD.decode(i).ok()))
     });
     p.skin = worn;
+    p.language = language;
     p.set_text_filter(text_filter);
     p.companion = companion;
     p.animates = animates;
@@ -942,6 +945,8 @@ pub struct Record {
     /// and whether the player is left-handed.
     #[serde(default = "all_layers")]
     skin: (u8, bool),
+    /// The language of its game (`de_de`).
+    language: String,
     /// The debug subscriptions it asked for (sim/debug_views.rs).
     debug: u16,
     chat_mode: u8,
@@ -1076,6 +1081,8 @@ async fn resume(mut c: Conn, rec: Record, mut resume_game: crate::game::Resume, 
     let (tx, rx) = crate::game::post::post();
     let look = crate::skin::Look::new(&properties, uuid, rec.skin.0);
     let skin = skin_for_bedrock(&look);
+    let language = crate::vanilla::languages::named(&rec.language);
+    game.send(ToGame::Speaks { uuid, language: language.clone() });
     let join = match game.join_as(uuid, name.clone(), Edition::Java, properties.clone(), None, skin.clone().flatten(), Some(peer.ip()), Some(resume_game), tx).await {
         Ok(j) => j,
         Err(reason) => {
@@ -1265,6 +1272,8 @@ struct Play {
     listing: bool,
     /// What its settings say of its skin: the layers that show, and left-handedness.
     skin: (u8, bool),
+    /// The language of its game (`de_de`).
+    language: String,
     /// The debug subscriptions the client asked for.
     debug: u16,
     /// The client's chat setting (0 shown, 1 commands only, 2 hidden), and the number of
@@ -1367,6 +1376,7 @@ impl Play {
             stamped: 0,
             kicked: false,
             chat_mode: 0,
+            language: String::new(),
             chat_index: 0,
             text_filter: false,
             chat: Box::new(signed::State { secure: super::services::enforce_secure_chat(), ..Default::default() }),
@@ -1402,6 +1412,7 @@ impl Play {
             particles: self.tune.particles,
             allows_listing: self.listing,
             skin: self.skin,
+            language: self.language.clone(),
             debug: self.debug,
             chat_mode: self.chat_mode,
             chat_index: self.chat_index,
@@ -2438,7 +2449,11 @@ impl Play {
                 self.game.send(ToGame::Suggest { id: me, transaction, text });
             }
             sb::CLIENT_INFORMATION => {
-                let _locale = r.str(16)?;
+                let language = crate::vanilla::languages::named(r.str(16)?);
+                if self.language != language {
+                    self.language = language.clone();
+                    self.game.send(ToGame::Speaks { uuid: self.uuid, language });
+                }
                 let (v, allows, particles, chat, skin, filter) = tune::client_information(&mut r)?;
                 if self.skin != skin {
                     if self.skin.0 != skin.0 {

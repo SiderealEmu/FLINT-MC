@@ -53,7 +53,7 @@ pub fn picture(path: &str) -> Result<Vec<u8>, String> {
 
 /// A sound of the Java game by its name and the SHA-1 it goes by at Mojang.
 pub fn sound(name: &str, sha1: &str) -> Result<Vec<u8>, String> {
-    let right = |b: &Vec<u8>| crate::skin::hex(&<sha1::Sha1 as sha1::Digest>::digest(b)) == sha1;
+    let right = |b: &Vec<u8>| super::sha1_of(b) == sha1;
     let file = dir().join("sounds").join(format!("{name}.ogg"));
     if let Some(b) = fs::read(&file).ok().filter(right) {
         return Ok(b);

@@ -8,6 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
+use super::codec::java_escape;
+
 /// Stat types in `minecraft:stat_type` registry order (the ids the award packet uses).
 pub const MINED: u8 = 0;
 pub const CRAFTED: u8 = 1;
@@ -273,8 +275,8 @@ pub fn criteria_name(c: &str) -> Result<String, Option<String>> {
         let full = format!("{}:{path}", if space.is_empty() { "minecraft" } else { space });
         let allowed = |s: &str, more: &str| s.chars().all(|c| c.is_ascii_digit() || c.is_ascii_lowercase() || more.contains(c));
         match () {
-            _ if !allowed(space, "_.-") => Err(Some(format!("Non [a-z0-9_.-] character in namespace of identifier: {full}"))),
-            _ if !allowed(path, "/._-") => Err(Some(format!("Non [a-z0-9/._-] character in path of location: {full}"))),
+            _ if !allowed(space, "_.-") => Err(Some(format!("Non [a-z0-9_.-] character in namespace of identifier: {}", java_escape(&full)))),
+            _ if !allowed(path, "/._-") => Err(Some(format!("Non [a-z0-9/._-] character in path of location: {}", java_escape(&full)))),
             _ => Ok(full),
         }
     };
@@ -425,6 +427,7 @@ mod tests {
         assert_eq!(criteria_name("custom:nothing"), Err(None));
         assert_eq!(criteria_name("nothing:Jump"), Err(None));
         assert_eq!(criteria_name("minecraft.custom:minecraft.jump'").unwrap_err().unwrap(), "Non [a-z0-9/._-] character in path of location: minecraft:jump'");
+        assert_eq!(criteria_name("minecraft.mined:minecraft.sto\"ne").unwrap_err().unwrap(), r#"Non [a-z0-9/._-] character in path of location: minecraft:sto\"ne"#);
         assert_eq!(CUSTOM_NAMES[custom::JUMP as usize], "jump");
         assert_eq!(CUSTOM_NAMES[custom::CROUCH_TIME as usize], "sneak_time");
         assert_eq!(CUSTOM_NAMES[custom::INTERACT_WITH_SMITHING_TABLE as usize], "interact_with_smithing_table");

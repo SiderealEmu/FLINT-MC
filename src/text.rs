@@ -101,6 +101,14 @@ impl Text {
     pub fn key(key: &str) -> Text {
         Text::tr(key, Vec::new())
     }
+    /// The same with what stands in for it where nobody knows the key.
+    pub fn key_or(key: &str, fallback: &str) -> Text {
+        Text::key(key).or(fallback)
+    }
+    /// What stands in for a translated message where nobody knows its key.
+    pub fn or(self, fallback: &str) -> Text {
+        self.with("fallback", Tag::String(fallback.to_string()))
+    }
     pub fn is_empty(&self) -> bool {
         matches!(&self.0, Tag::String(s) if s.is_empty())
     }
@@ -240,19 +248,27 @@ impl Text {
     /// The text without formatting, translated to English.
     pub fn to_plain(&self) -> String {
         let mut s = String::new();
-        render(&self.0, &mut s, Codes::None, &mut Vec::new());
+        render(&self.0, &mut s, Codes::None.into(), &mut Vec::new());
         s
     }
     /// The text with Java's legacy `§` formatting codes (what plugins read and write).
     pub fn to_legacy(&self) -> String {
         let mut s = String::new();
-        render(&self.0, &mut s, Codes::Java, &mut Vec::new());
+        render(&self.0, &mut s, Codes::Java.into(), &mut Vec::new());
+        s
+    }
+    /// `to_legacy` in a language (`de_de`), as far as its words are there
+    /// (`vanilla::languages`).
+    pub fn to_legacy_in(&self, language: &str) -> String {
+        let words = crate::vanilla::languages::words(language);
+        let mut s = String::new();
+        render(&self.0, &mut s, Way { codes: Codes::Java, language, words: words.as_deref() }, &mut Vec::new());
         s
     }
     /// The text with the `§` codes of Bedrock clients.
     pub fn to_bedrock(&self) -> String {
         let mut s = String::new();
-        render(&self.0, &mut s, Codes::Bedrock, &mut Vec::new());
+        render(&self.0, &mut s, Codes::Bedrock.into(), &mut Vec::new());
         s
     }
     /// The same for text that stands alone where the client draws in a style of its own
@@ -260,7 +276,7 @@ impl Text {
     pub fn to_bedrock_on(&self, base: Style) -> String {
         let mut s = String::new();
         let end = base.codes(Codes::Bedrock);
-        render(&self.0, &mut s, Codes::Bedrock, &mut vec![base]);
+        render(&self.0, &mut s, Codes::Bedrock.into(), &mut vec![base]);
         // What goes back to the style at the very end colours nothing.
         while s.ends_with(&end) {
             s.truncate(s.len() - end.len());
@@ -312,6 +328,30 @@ enum Codes {
     /// Bedrock has colours of its own and neither underlined nor struck text: `§m` and `§n`
     /// are two of the colours there.
     Bedrock,
+}
+
+/// How a text is written: with which codes and in which language.
+#[derive(Clone, Copy)]
+struct Way<'a> {
+    codes: Codes,
+    language: &'a str,
+    /// The game's words in that language. English takes the place of those that are missing.
+    words: Option<&'a crate::vanilla::languages::Words>,
+}
+
+impl From<Codes> for Way<'static> {
+    fn from(codes: Codes) -> Self {
+        Way { codes, language: "en_us", words: None }
+    }
+}
+
+impl Way<'_> {
+    /// The text behind a key. (Names of what plugins add are under keys too, `item.gems.ruby`,
+    /// when a plugin has them in several languages.)
+    fn word(&self, key: &str) -> Option<&str> {
+        let own = || crate::plugin::content::get().and_then(|c| c.names.get(key, self.language));
+        self.words.and_then(|w| w.get(key)).or_else(|| lang().get(key).map(String::as_str)).or_else(|| client_only(key)).or_else(own)
+    }
 }
 
 /// The colours behind the codes both editions have.
@@ -398,9 +438,10 @@ impl Style {
     }
 }
 
-fn render(t: &Tag, out: &mut String, codes: Codes, stack: &mut Vec<Style>) {
+fn render(t: &Tag, out: &mut String, way: Way, stack: &mut Vec<Style>) {
     match t {
         Tag::Compound(c) => {
+            let codes = way.codes;
             let parent = stack.last().cloned().unwrap_or_default();
             let mut st = parent.clone();
             if let Some(col) = c.str("color") {
@@ -421,8 +462,8 @@ fn render(t: &Tag, out: &mut String, codes: Codes, stack: &mut Vec<Style>) {
                 out.push_str(s);
             } else if let Some(key) = c.str("translate") {
                 let args: Vec<&Tag> = c.list("with").map(|l| l.iter().collect()).unwrap_or_default();
-                let fmt = lang().get(key).map(String::as_str).or_else(|| client_only(key)).or(c.str("fallback")).unwrap_or(key);
-                format_into(fmt, &args, out, codes, stack);
+                let fmt = way.word(key).or(c.str("fallback")).unwrap_or(key);
+                format_into(fmt, &args, out, way, stack);
             } else if let Some(k) = c.str("keybind") {
                 out.push_str(k);
             } else if let Some(sc) = c.compound("score") {
@@ -433,7 +474,7 @@ fn render(t: &Tag, out: &mut String, codes: Codes, stack: &mut Vec<Style>) {
             } else if let Some(sprite) = c.str("sprite") {
                 // A picture from an atlas: its fallback, or its name in brackets.
                 match c.get("fallback") {
-                    Some(f) => render(f, out, codes, stack),
+                    Some(f) => render(f, out, way, stack),
                     None => {
                         let short = |s: &str| s.strip_prefix("minecraft:").unwrap_or(s).to_string();
                         let atlas = c.str("atlas").map(short).filter(|a| a != "blocks").map_or(String::new(), |a| format!("@{a}"));
@@ -443,7 +484,7 @@ fn render(t: &Tag, out: &mut String, codes: Codes, stack: &mut Vec<Style>) {
             } else if c.get("player").is_some() || c.str("object") == Some("player") {
                 // An object component (a player head): its fallback, or vanilla's default.
                 match c.get("fallback") {
-                    Some(f) => render(f, out, codes, stack),
+                    Some(f) => render(f, out, way, stack),
                     None => match c.compound("player").and_then(|p| p.str("name")).or(c.str("player")) {
                         Some(name) => out.push_str(&format!("[{name} head]")),
                         None => out.push_str("[unknown player head]"),
@@ -452,7 +493,7 @@ fn render(t: &Tag, out: &mut String, codes: Codes, stack: &mut Vec<Style>) {
             }
             if let Some(extra) = c.list("extra") {
                 for e in extra {
-                    render(e, out, codes, stack);
+                    render(e, out, way, stack);
                 }
             }
             stack.pop();
@@ -462,7 +503,7 @@ fn render(t: &Tag, out: &mut String, codes: Codes, stack: &mut Vec<Style>) {
         }
         Tag::List(_, items) => {
             for i in items {
-                render(i, out, codes, stack);
+                render(i, out, way, stack);
             }
         }
         other => out.push_str(&tag_plain(other)),
@@ -471,7 +512,7 @@ fn render(t: &Tag, out: &mut String, codes: Codes, stack: &mut Vec<Style>) {
 
 /// Java `String.format`-style `%s` / `%1$s` / `%%` substitution, as vanilla's
 /// `TranslatableContents` does it.
-fn format_into(fmt: &str, args: &[&Tag], out: &mut String, codes: Codes, stack: &mut Vec<Style>) {
+fn format_into(fmt: &str, args: &[&Tag], out: &mut String, way: Way, stack: &mut Vec<Style>) {
     let b = fmt.as_bytes();
     let mut i = 0;
     let mut next = 0usize;
@@ -508,7 +549,7 @@ fn format_into(fmt: &str, args: &[&Tag], out: &mut String, codes: Codes, stack: 
             j += 1;
         }
         if let Some(a) = args.get(idx) {
-            render(a, out, codes, stack);
+            render(a, out, way, stack);
         }
         i = j;
         lit = i;

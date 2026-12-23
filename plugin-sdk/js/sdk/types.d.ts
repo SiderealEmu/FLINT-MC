@@ -42,11 +42,15 @@ export interface Plugin extends Partial<Omit<PluginInfoLike, 'authors'>>, Events
   content?: Adds | (() => Adds)
   /** Commands by their names. */
   commands?: Record<string, Command | Command['run']>
+  /** Work for other cores, by its name: `job` has it done, in a copy of the plugin that knows nothing of what this one keeps. */
+  jobs?: Record<string, Job>
   /** The server starts, or the plugin is loaded again. If this throws, the plugin does not run. */
   enable?(): void | Promise<void>
   /** The server stops, or the plugin is loaded again: the last chance to save something. */
   disable?(): void
 }
+/** A piece of work. What it is given and gives back is whatever JSON can say, or bytes. */
+export type Job = (input: any, at: { progress(part: unknown): void }) => unknown
 /** Gives back what it is given. It is there for editors, which then know what belongs in it. */
 export function plugin<T extends Plugin>(is: T & ThisType<T>): T
 
@@ -65,6 +69,16 @@ export function ask(player: HasId, form: { buttons: ButtonForm }): Promise<numbe
 export function ask(player: HasId, form: { confirm: ConfirmForm }): Promise<boolean | undefined>
 /** Asks for texts, numbers and choices: one value for each field. `undefined`: they closed the form or left. */
 export function ask(player: HasId, form: { input: InputForm }): Promise<(string | number | boolean | undefined)[] | undefined>
+
+/** A job that is being done. `stop()` ends it: whoever waits for it gets `undefined`. */
+export interface RunningJob<T> extends Promise<T> {
+  stop(): void
+}
+/**
+ * Has one of the plugin's `jobs` done on another core, while the game goes on, and waits for what
+ * comes out of it. `progress` hears of what the job tells on the way. An `Error` if it fails.
+ */
+export function job<T = any>(name: string, input?: unknown, progress?: (part: any) => void): RunningJob<T>
 
 /** Looks for the nearest biome or structure of a kind. `undefined`: there is none around. */
 export function findPlace(near: BlockPosLike, kind: PlaceKind, what: string): Promise<FoundPlace | undefined>

@@ -1,0 +1,92 @@
+//! What plugins read of the world that needs no turn of the game: whole chunks, what is saved, what
+//! things are called. Their jobs ask from other threads (`plugin::jobs`), so nothing here may
+//! touch the simulation.
+
+use super::plugin_languages;
+use super::plugins::{game_dim, state_string};
+use crate::data::blocks::registry;
+use crate::game::game_stack;
+use crate::game::map;
+use crate::plugin::{self as pl, jobs::Reads};
+use crate::world::{ChunkPos, Worlds};
+use std::collections::HashMap;
+
+impl Reads for Worlds {
+    fn read_chunk(&self, at: pl::ChunkPos) -> Option<pl::ChunkBlocks> {
+        let chunk = self.saved(game_dim(at.dimension))?.peek_chunk(ChunkPos { x: at.x, z: at.z })?;
+        Some(chunk_blocks(&chunk))
+    }
+
+    fn saved_regions(&self, dimension: pl::Dimension) -> Vec<(i32, i32)> {
+        self.saved(game_dim(dimension)).map_or_else(Vec::new, |w| w.saved_regions())
+    }
+
+    fn saved_chunks(&self, dimension: pl::Dimension, region_x: i32, region_z: i32) -> Vec<pl::ChunkPos> {
+        let Some(w) = self.saved(game_dim(dimension)) else { return Vec::new() };
+        w.saved_chunks(region_x, region_z).into_iter().map(|p| pl::ChunkPos { dimension, x: p.x, z: p.z }).collect()
+    }
+
+    fn changed_chunks(&self, dimension: pl::Dimension, since: u64) -> pl::ChunkChanges {
+        let (upto, list) = Worlds::changed_chunks(self, game_dim(dimension), since);
+        pl::ChunkChanges { upto, chunks: list.into_iter().map(|p| pl::ChunkPos { dimension, x: p.x, z: p.z }).collect() }
+    }
+
+    fn name_of(&self, what: pl::Named, id: &str, language: &str) -> String {
+        plugin_languages::name_of(what, id).to_legacy_in(language)
+    }
+
+    fn stack_name(&self, item: &pl::ItemStack, language: &str) -> String {
+        game_stack(item).map_or_else(|_| item.id.clone(), |s| super::commands::select::item_name(&s).to_legacy_in(language))
+    }
+}
+
+/// A chunk as plugins get it whole (`read-chunk`).
+fn chunk_blocks(c: &crate::world::chunk::Chunk) -> pl::ChunkBlocks {
+    use crate::world::chunk::HM_WORLD_SURFACE;
+    let first = c.dim.first_section();
+    let end = c.highest_non_empty_section().map_or(first, |s| s + 1).max(first);
+    let count = (end - first) * 4096;
+    let mut states: Vec<u16> = Vec::new();
+    let mut place: HashMap<u16, u16> = HashMap::new();
+    let mut number = |s: u16| {
+        *place.entry(s).or_insert_with(|| {
+            states.push(s);
+            (states.len() - 1) as u16
+        })
+    };
+    let mut blocks: Vec<u16> = Vec::with_capacity(count);
+    let mut light: Vec<u8> = Vec::with_capacity(count);
+    for s in first..end {
+        let (pal, idx) = c.sections[s].blocks.compact();
+        let pal: Vec<u16> = pal.into_iter().map(&mut number).collect();
+        match idx {
+            None => blocks.resize(blocks.len() + 4096, pal[0]),
+            Some(idx) => blocks.extend(idx.into_iter().map(|i| pal[i as usize])),
+        }
+        // Light sections start one below the world's.
+        let (sky, glow) = (&c.sky[s + 1], &c.block_light[s + 1]);
+        light.extend((0..4096).map(|i| sky.get(i) << 4 | glow.get(i) & 15));
+    }
+    let bottom = c.dim.min_y();
+    let surface: Vec<i32> = (0..256).map(|i| (c.top(HM_WORLD_SURFACE, i & 15, i >> 4) - 1).max(bottom - 1)).collect();
+    let mut seen: Vec<u8> = Vec::new();
+    let surface_biomes = (0..256)
+        .map(|i| {
+            let b = c.biome(i & 15, surface[i as usize], i >> 4);
+            seen.iter().position(|s| *s == b).unwrap_or_else(|| {
+                seen.push(b);
+                seen.len() - 1
+            }) as u8
+        })
+        .collect();
+    pl::ChunkBlocks {
+        min_y: bottom,
+        palette: states.iter().map(|s| state_string(*s)).collect(),
+        map_colors: states.iter().map(|s| map::plain_rgb(*s)).collect(),
+        blocks,
+        light,
+        surface,
+        biomes: seen.iter().map(|b| crate::data::start_files::full(registry().biomes.get(*b as usize).map_or("plains", |b| b.0))).collect(),
+        surface_biomes,
+    }
+}

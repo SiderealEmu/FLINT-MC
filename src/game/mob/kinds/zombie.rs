@@ -173,8 +173,7 @@ fn chicken_jockey(m: &mut Mob, cx: &mut Cx) {
     } else if m.rng.float() < 0.05 {
         let mut c = Mob::new(ty::CHICKEN, 0, m.pos, SpawnReason::Jockey);
         (c.yaw, c.head_yaw, c.body_yaw) = (m.yaw, m.yaw, m.yaw);
-        let b = c.b;
-        b.finalize_spawn(&mut c, cx, &mut Group::default());
+        m.finalize_other(&mut c, cx, &mut Group::default());
         super::animal::set_chicken_jockey(&mut c, true);
         m.jockey = Some(super::super::Jockey::RideNew(Box::new(c)));
     }
@@ -437,7 +436,10 @@ impl Behavior for Zombie {
             difficulty::equip(m, slot::HEAD, head);
             m.drop_chances[slot::HEAD] = 0.0;
         }
+        // (With its own dice, not the land's.)
+        let land = m.rng.land.take();
         handle_attributes(m, special, reason);
+        m.rng.land = land;
         if self.v == V::Drowned {
             super::drowned::finalize_spawn(m, cx);
         }

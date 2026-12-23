@@ -35,6 +35,11 @@ use crate::nbt::{Compound, Tag};
 use serde_json::Value;
 use std::sync::OnceLock;
 
+/// Says of an entity in a generated chunk that it still has to get what a new mob gets
+/// (`finalizeSpawn`: looks, gear, a villager's clothes); done as it joins the world
+/// (`Sim::add_generated`).
+pub const FINALIZE: &str = "flint:finalize";
+
 fn strip(s: &str) -> &str {
     s.strip_prefix("minecraft:").unwrap_or(s)
 }

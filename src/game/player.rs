@@ -249,6 +249,8 @@ pub struct Player {
     pub hidden: Option<Option<String>>,
     /// Who and what takes no notice of them (a plugin's doing).
     pub unnoticed_by: Onlookers,
+    /// The language of the game they play with (`de_de`).
+    pub language: String,
     /// The hidden players this one may not see, sorted.
     pub cannot_see: Vec<i32>,
     /// The blocks plugins show this player in place of the real ones, and since when it digs at
@@ -628,6 +630,7 @@ impl Player {
             held_still: false,
             hidden: None,
             unnoticed_by: Onlookers::empty(),
+            language: "en_us".into(),
             cannot_see: Vec::new(),
             mirages: Default::default(),
             at_mirage: None,
@@ -665,6 +668,19 @@ impl Player {
     /// Flying, if they may (`getAbilities().flying`).
     pub fn is_flying(&self) -> bool {
         self.flying && self.may_fly()
+    }
+
+    /// A new body flies if it is a spectator's. It starts in the world's `default` mode, and who
+    /// goes on in a creative one from there is still up in the air for the server (vanilla's
+    /// `updatePlayerAbilities`; the client does not fly).
+    pub fn lands_in_a_new_body(&mut self, default: u8) {
+        let java = self.snap.edition == Edition::Java;
+        let flies = self.gamemode == 3 || java && self.gamemode == 1 && default == 3;
+        if self.flying && !flies && !java {
+            self.flying = false;
+            self.send_flight();
+        }
+        self.flying = flies;
     }
 
     /// Tell the client whether and how it may fly.

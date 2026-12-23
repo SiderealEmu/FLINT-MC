@@ -7,6 +7,7 @@ use crate::chunk::chunk_abort::ChunkAbort;
 use crate::chunk::chunk_cookie_ack::ChunkCookieAck;
 use crate::chunk::chunk_cookie_echo::ChunkCookieEcho;
 use crate::chunk::chunk_error::ChunkError;
+use crate::chunk::chunk_header::CHUNK_HEADER_SIZE;
 use crate::chunk::chunk_forward_tsn::{ChunkForwardTsn, ChunkForwardTsnStream};
 use crate::chunk::chunk_heartbeat::ChunkHeartbeat;
 use crate::chunk::chunk_heartbeat_ack::ChunkHeartbeatAck;
@@ -324,6 +325,8 @@ pub struct Association {
 
     pub(crate) stats: AssociationStats,
     ack_state: AckState,
+    /// Data that came since the last acknowledgement went out.
+    unacked: usize,
 
     // for testing
     pub(crate) ack_mode: AckMode,
@@ -422,6 +425,7 @@ impl Default for Association {
 
             stats: AssociationStats::default(),
             ack_state: AckState::default(),
+            unacked: 0,
 
             // for testing
             ack_mode: AckMode::default(),
@@ -2422,6 +2426,8 @@ impl Association {
         self.stats.inc_datas();
 
         let can_push = self.payload_queue.can_push(d, self.peer_last_tsn);
+        // (Whoever sends something twice is waiting for an answer.)
+        self.unacked += if can_push { d.user_data.len() } else { self.mtu as usize };
         let mut stream_handle_data = false;
         let mut defer_stream_data = false;
         if can_push && self.data_is_above_pending_reset(d) {
@@ -2917,9 +2923,11 @@ impl Association {
             && self.ack_mode == AckMode::Normal)
             || self.ack_mode == AckMode::AlwaysDelay
         {
+            // Whoever sends much needs to hear of it soon to go on. A few small messages can wait
+            // for something that goes back anyway (`bundle_with_sack`), or for the timer.
             if self.ack_state == AckState::Idle {
                 self.delayed_ack_triggered = true;
-            } else {
+            } else if self.unacked >= self.mtu as usize {
                 self.immediate_ack_triggered = true;
             }
         } else {
@@ -3605,7 +3613,7 @@ impl Association {
         if !chunks.is_empty() {
             self.timers
                 .start(Timer::T3RTX, now, self.rto_mgr.get_rto());
-            for p in &self.bundle_data_chunks_into_packets(chunks) {
+            for p in &self.bundle_with_sack(chunks) {
                 if let Ok(raw) = p.marshal() {
                     raw_packets.push(raw);
                 } else {
@@ -3634,7 +3642,7 @@ impl Association {
             self.timers
                 .restart_if_stale(Timer::T3RTX, now, self.rto_mgr.get_rto());
 
-            for p in &self.bundle_data_chunks_into_packets(chunks) {
+            for p in &self.bundle_with_sack(chunks) {
                 if let Ok(raw) = p.marshal() {
                     raw_packets.push(raw);
                 } else {
@@ -3726,7 +3734,7 @@ impl Association {
 
     fn gather_outbound_sack_packets(&mut self, mut raw_packets: Vec<Bytes>) -> Vec<Bytes> {
         if self.ack_state == AckState::Immediate {
-            self.ack_state = AckState::Idle;
+            self.sack_sent();
             let sack = self.create_selective_ack_chunk();
             trace!("[{}] sending SACK: {}", self.side, sack);
             if let Ok(raw) = self.create_packet(vec![Box::new(sack)]).marshal() {
@@ -3942,6 +3950,34 @@ impl Association {
         }
 
         packets
+    }
+
+    /// The packets for `chunks`, one of which also says what has arrived here, if that is due and
+    /// there is room (RFC 9260 section 6.1 asks for it): a packet less.
+    fn bundle_with_sack(&mut self, chunks: Vec<ChunkPayloadData>) -> Vec<Packet> {
+        let mut packets = self.bundle_data_chunks_into_packets(chunks);
+        if self.ack_state == AckState::Idle {
+            return packets;
+        }
+        // (The last one is the least full.)
+        let Some(last) = packets.last_mut() else { return packets };
+        let used: usize = last.chunks.iter().map(|c| (CHUNK_HEADER_SIZE + c.value_length()).next_multiple_of(4)).sum();
+        let gaps = self.payload_queue.get_gap_ack_blocks(self.peer_last_tsn).len();
+        let sack = 16 + 4 * (gaps + self.payload_queue.duplicates());
+        if COMMON_HEADER_SIZE as usize + used + sack > self.mtu as usize {
+            return packets;
+        }
+        let sack = self.create_selective_ack_chunk();
+        trace!("[{}] sending SACK with data: {}", self.side, sack);
+        last.chunks.insert(0, Box::new(sack));
+        self.sack_sent();
+        packets
+    }
+
+    fn sack_sent(&mut self) {
+        self.ack_state = AckState::Idle;
+        self.unacked = 0;
+        self.timers.stop(Timer::Ack);
     }
 
     /// generate_next_rsn returns the my_next_rsn and increases it. The caller should hold the lock.

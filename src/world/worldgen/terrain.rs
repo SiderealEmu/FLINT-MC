@@ -521,12 +521,17 @@ impl Generator {
             sea_level: self.settings.sea_level,
             seed: self.seed,
             anchors: self.settings.anchors(),
-            random: self.rs.factory("minecraft:worldgen_region_random").at(cx * 16, 0, cz * 16),
+            random: self.region_random(cx, cz),
             frozen_wg: None,
             log: None,
         };
         self.decorator().decorate_steps(&mut region, structures.map(|r| (self, r)), steps, &self.added);
         super::blend::border_ticks(&mut region.chunks);
+    }
+
+    /// `WorldGenRegion.getRandom` at the start of each step of a chunk's making.
+    pub fn region_random(&self, cx: i32, cz: i32) -> super::rand::Random {
+        self.rs.factory("minecraft:worldgen_region_random").at(cx * 16, 0, cz * 16)
     }
 
     /// `NoiseBasedChunkGenerator.getBaseColumn` at a block column: the noise blocks (`AIR`,

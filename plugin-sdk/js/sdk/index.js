@@ -3,6 +3,7 @@ import { version } from 'flint:tables'
 import { server } from './server.js'
 import { waitFor } from './waiting.js'
 
+export { job } from './jobs.js'
 export { server } from './server.js'
 export { after, cancel, every, sleep } from './time.js'
 export { text, utf8 } from './text.js'

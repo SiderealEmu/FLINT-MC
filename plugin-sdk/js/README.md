@@ -117,12 +117,44 @@ its answer comes too late: decide before the first `await`, in a function that i
 | `await ask(player, form)` | asks with a [form](../README.md#menus-and-the-screen): the number of the button, `true` or `false`, or a list with what each field holds; `undefined` when they closed it or left |
 | `await fetch(url, { method, headers, body })` | a [web request](../README.md#web-requests), as in a browser, to the hosts the owner allows |
 | `await findPlace(near, 'biome', 'minecraft:desert')` | the nearest [biome or structure](../README.md#records-borders-and-finding-places) |
+| `await job('count', input)` | has [work done on another core](#work-on-other-cores) |
 
 After a wait the world has moved on: a player may have left. `server.getPlayer(player.id)` says
 how they are now, or `undefined`.
 
 `after(ticks, f)` and `every(ticks, f)` run something later or again and again, and `cancel(task)` ends it.
 `setTimeout` and `setInterval` are there too, in milliseconds, but nothing runs between two ticks.
+
+## Work on other cores
+
+A plugin runs between two ticks, and the game waits for it. What takes longer than a moment (drawing a map, searching
+the land, counting) goes into `jobs`, and `job` has it done [on another core](../README.md#work-on-other-cores):
+
+```js
+export default plugin({
+  jobs: {
+    ores({ dimension, x, z }, { progress }) {
+      const chunk = server.readChunk({ dimension, x, z })   // what a job can ask is in the guide
+      ...
+      progress('half of it')                                // if you like
+      return { iron: 12, gold: 3 }
+    },
+  },
+  commands: {
+    async ores({ player, reply }) {
+      const found = await job('ores', { dimension: 'overworld', x: 3, z: -2 }, part => reply(part))
+      reply(`${found.iron} iron`)
+    },
+  },
+})
+```
+
+- A job gets and gives back whatever JSON can say, or bytes (a `Uint8Array`).
+- It runs in a fresh copy of the plugin, as it was built: `enable` was not called there, and nothing the plugin has
+  put into its variables since is there. Give it what it has to know.
+- Nothing comes later in a job: no ticks, forms or web requests. It is over when the function returns.
+- If it fails or takes too long, `job` throws. `const work = job(...)`, then `work.stop()`, ends one; whoever waits for
+  it gets `undefined`.
 
 ## Commands
 

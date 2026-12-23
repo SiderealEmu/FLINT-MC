@@ -17,7 +17,7 @@ use crate::game::mob::{self, Cx, Difficulty, Mob, Rng, SpawnReason, own};
 use crate::game::physics::Aabb;
 use crate::game::sim::Sim;
 use crate::game::sim::near::{ChunkSet, NearestFrom, Nearby, dist_sqr};
-use crate::world::{ChunkPos, World};
+use crate::world::{ChunkPos, World, dim::Dim};
 use crate::world::worldgen::rand::Random;
 use crate::world::worldgen::structure;
 use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
@@ -321,7 +321,7 @@ impl Sim {
         if too_far && m.b.remove_when_far_away(&m, near.exact_sqr(spot)) {
             return Then::Not;
         }
-        if !spawn::mob_spawn_rules(&m, &cx) || !spawn::spawn_obstruction_ok(&m, &cx, fresh) {
+        if !spawn::mob_spawn_rules(&m, &cx) || !spawn::spawn_obstruction_ok(&m, &cx, Some(fresh)) {
             return Then::Not;
         }
         // A school of fish follows its first one, so it needs its id now.
@@ -361,9 +361,9 @@ impl Sim {
         let lv = Level { worldgen: true, ..self.spawn_level() };
         let mut r = Random::legacy(0);
         r.set_decoration_seed(world.seed(), xo, zo);
-        let mut level_rng = Rng::new();
+        // `WorldGenRegion.getRandom`: what the animals look like comes of the seed, too.
+        let mut level_rng = world.generator().map_or_else(Rng::new, |g| Rng::of_land(g.region_random(cx_, cz_)));
         let mut out = Vec::new();
-        let mut fresh = Vec::new();
         let mut added = 0;
         let probability = envattr::in_worldgen(self.dim(), Attr::CREATURE_WORLD_GEN_SPAWN_PROBABILITY, biome).as_f32();
         while r.float() < probability {
@@ -379,7 +379,7 @@ impl Sim {
                 let mut attempts = 0;
                 while !success && attempts < 4 {
                     attempts += 1;
-                    let p = top_non_colliding(t, &region, x, z);
+                    let p = top_non_colliding(t, &region, x, z, self.dim());
                     if t.has(MobType::SUMMON) && spawn::placement_ok(t, &region, p) {
                         let w = t.width as f64;
                         let fx = (x as f64).clamp(xo as f64 + w, xo as f64 + 16.0 - w);
@@ -397,10 +397,11 @@ impl Sim {
                         m.yaw = yaw;
                         m.head_yaw = yaw;
                         m.body_yaw = yaw;
-                        if spawn::mob_spawn_rules(&m, &cx) && spawn::spawn_obstruction_ok(&m, &cx, &fresh) {
+                        if spawn::mob_spawn_rules(&m, &cx) && spawn::spawn_obstruction_ok(&m, &cx, None) {
+                            std::mem::swap(&mut m.rng.land, &mut level_rng.land);
                             own::finalize_spawn(&mut m, &mut cx, &mut group);
+                            std::mem::swap(&mut m.rng.land, &mut level_rng.land);
                             log::debug!("chunk generation spawn: {} at {fx} {} {fz} in {cx_} {cz_}", t.name, p[1]);
-                            fresh.push(m.bb());
                             drop(cx);
                             self.add_mob(m);
                             added += 1;
@@ -585,7 +586,46 @@ fn valid_spawn_position(t: &MobType, cx: &Cx, lv: &Level, rng: &mut Rng, list: &
 }
 
 /// `NaturalSpawner.getTopNonCollidingPos`.
-fn top_non_colliding(t: &MobType, v: &dyn BlockView, x: i32, z: i32) -> [i32; 3] {
-    let y = v.height(heightmap_index(t.heightmap), x, z);
+fn top_non_colliding(t: &MobType, v: &dyn BlockView, x: i32, z: i32, dim: Dim) -> [i32; 3] {
+    let mut y = v.height(heightmap_index(t.heightmap), x, z);
+    if dim.has_ceiling() {
+        // Below the Nether's roof: down to the first air, and on to what lies under it.
+        let air = |y| crate::world::worldgen::feature::level::is_air(v.block(x, y, z));
+        loop {
+            y -= 1;
+            if air(y) || y <= dim.min_y() {
+                break;
+            }
+        }
+        loop {
+            y -= 1;
+            if !air(y) || y <= dim.min_y() {
+                break;
+            }
+        }
+    }
     spawn::adjust_position(t, v, [x, y, z])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Below the Nether's roof animals look for the first ground (striders: lava) under the air.
+    #[test]
+    fn new_nether_land_is_looked_at_from_below_its_roof() {
+        let mut v = view::TestView::new();
+        for y in 0..128 {
+            match y {
+                0..=31 => v.set(0, y, 0, "lava"),
+                90..=99 | 120..=127 => v.set(0, y, 0, "netherrack"),
+                _ => {}
+            }
+        }
+        let strider = types::get(types::by_name("strider").unwrap());
+        assert_eq!(top_non_colliding(strider, &v, 0, 0, Dim::Nether)[1], 99);
+        (90..100).for_each(|y| v.set(0, y, 0, "air"));
+        let p = top_non_colliding(strider, &v, 0, 0, Dim::Nether);
+        assert!(p[1] == 31 && spawn::placement_ok(strider, &v, p), "{p:?}");
+    }
 }

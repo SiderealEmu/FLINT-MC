@@ -19,6 +19,7 @@ use crate::nbt::Tag;
 use crate::world::dim::Dim;
 use crate::world::worldgen::feature::predicate::parse_biomes;
 use crate::world::worldgen::providers::IntP;
+use crate::world::worldgen::rand::Random;
 use crate::world::worldgen::structure;
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
@@ -44,6 +45,12 @@ impl Rand for super::Rng {
     }
     fn bool(&mut self) -> bool {
         super::Rng::bool(self)
+    }
+    fn provided(&mut self, by: &IntP) -> i32 {
+        match &mut self.land {
+            Some(r) => by.sample(r),
+            None => by.sample(&mut Random::xoroshiro(self.u64() as i64)),
+        }
     }
 }
 
@@ -774,13 +781,16 @@ pub fn mob_spawn_rules(m: &Mob, cx: &Cx) -> bool {
 }
 
 /// No living entity (or one spawned this tick) overlaps the mob (`isUnobstructed`).
-fn unobstructed(m: &Mob, cx: &Cx, fresh: &[Aabb]) -> bool {
+fn unobstructed(m: &Mob, cx: &Cx, fresh: Option<&[Aabb]>) -> bool {
+    let Some(fresh) = fresh else { return true };
     let bb = m.bb();
     !cx.scene.touching(&bb).any(|e| e.living() && e.id != m.id && !e.has(Ent::SPECTATOR)) && !fresh.iter().any(|b| b.intersects(&bb))
 }
 
-/// `Mob.checkSpawnObstruction` and its overrides.
-pub fn spawn_obstruction_ok(m: &Mob, cx: &Cx, fresh: &[Aabb]) -> bool {
+/// `Mob.checkSpawnObstruction` and its overrides. `fresh`: who came this tick; `None` for the
+/// animals of new land, where nobody sees the others (`WorldGenRegion.getEntities` is empty):
+/// two of a herd may stand on one spot.
+pub fn spawn_obstruction_ok(m: &Mob, cx: &Cx, fresh: Option<&[Aabb]>) -> bool {
     let liquid = || super::motion::contains_liquid(cx.view, &m.bb());
     let t = m.t;
     if t.is_a(base::WATERANIMAL) || t.is_a(base::AGEABLEWATERCREATURE) {

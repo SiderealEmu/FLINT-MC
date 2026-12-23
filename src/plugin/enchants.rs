@@ -58,6 +58,7 @@ pub fn fits(enchantment: &str, s: &ItemStack, at_table: bool) -> bool {
 pub fn files(
     plugin: &str,
     list: Vec<CustomEnchantment>,
+    names: &super::languages::Names,
     run: bool,
     has_tag: impl Fn(&str) -> bool,
     notes: &mut Vec<String>,
@@ -79,7 +80,7 @@ pub fn files(
         let cost = |more: u16| json!({"base": e.cost as i64 + more as i64, "per_level_above_first": e.cost_per_level});
         let slots: Vec<&str> = if e.works_in.is_empty() { vec!["any"] } else { e.works_in.iter().map(|s| slot(*s)).collect() };
         let mut j = json!({
-            "description": e.display_name,
+            "description": names.shown_json("enchantment", &id, &e.display_name),
             "supported_items": takes,
             "weight": e.weight,
             "max_level": e.max_level,

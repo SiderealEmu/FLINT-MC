@@ -137,7 +137,7 @@ fn matches(typed: &str, name: &str) -> bool {
 }
 
 /// `SuggestionContext.filterResources`.
-fn id_matches(typed: &str, id: &str) -> bool {
+pub fn id_matches(typed: &str, id: &str) -> bool {
     if typed.contains(':') {
         return matches(typed, id);
     }

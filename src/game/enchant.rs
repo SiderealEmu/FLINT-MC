@@ -51,11 +51,16 @@ pub struct Ench {
 }
 
 impl Ench {
-    /// Vanilla `Enchantment.getFullname`.
-    pub fn full_name(&self, level: i32) -> Text {
+    /// What it is called.
+    pub fn name(&self) -> Text {
         // A data pack's enchantment names itself.
         let own = crate::data::start_files::get(&format!("enchantment/{}", self.key)).flatten().and_then(|j| j.get("description"));
-        let mut name = own.map_or_else(|| Text::key(&format!("enchantment.minecraft.{}", self.key)), |d| Text(super::predicate::json_tag(d)));
+        own.map_or_else(|| Text::key(&format!("enchantment.minecraft.{}", self.key)), |d| Text(super::predicate::json_tag(d)))
+    }
+
+    /// Vanilla `Enchantment.getFullname`.
+    pub fn full_name(&self, level: i32) -> Text {
+        let mut name = self.name();
         if level != 1 || self.max_level != 1 {
             name = name.append(Text::plain(" ")).append(Text::key(&format!("enchantment.level.{level}")));
         }

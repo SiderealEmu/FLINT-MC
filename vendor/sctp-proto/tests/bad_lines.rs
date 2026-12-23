@@ -289,3 +289,50 @@ fn small_messages_on_a_quiet_line_do_not_wait() {
         assert!(latest <= Duration::from_millis(delay_ms + 10), "{delay_ms} ms away, a message came {latest:?} late");
     }
 }
+
+/// Two who both say a little every tick: what arrived is told along with what is said, not in
+/// packets of its own. Where only one side talks, the other answers now and then.
+#[test]
+fn acknowledgements_travel_with_what_is_said() {
+    for (b_talks, delay_ms) in [(true, 0), (true, 30), (false, 0), (false, 30)] {
+        let (mut a, mut b, addr_a, addr_b) = pair();
+        let (mut down, mut up) = (Way::new(50.0, delay_ms, 200.0), Way::new(10.0, delay_ms, 1000.0));
+        let start = Instant::now();
+        let (mut now, mut next) = (Duration::ZERO, Duration::from_millis(100));
+        let (mut packets, mut heard, mut said) = (0, 0, 0);
+        while now < Duration::from_secs(20) {
+            let at = start + now;
+            if now >= next {
+                a.assoc.stream(0).unwrap().write(&[1; 100]).unwrap();
+                if b_talks {
+                    b.assoc.stream(0).unwrap().write(&[2; 60]).unwrap();
+                }
+                said += 1;
+                next += Duration::from_millis(50);
+            }
+            a.assoc.handle_timeout(at);
+            b.assoc.handle_timeout(at);
+            while down.flying.front().is_some_and(|p| p.0 <= now) {
+                b.receive(at, addr_a, down.flying.pop_front().unwrap().1);
+            }
+            while up.flying.front().is_some_and(|p| p.0 <= now) {
+                a.receive(at, addr_b, up.flying.pop_front().unwrap().1);
+            }
+            while b.assoc.stream(0).unwrap().read().unwrap().is_some() {
+                heard += 1;
+            }
+            while a.assoc.stream(0).unwrap().read().unwrap().is_some() {}
+            for packet in b.drain(at) {
+                packets += 1;
+                up.send(now, packet);
+            }
+            for packet in a.drain(at) {
+                down.send(now, packet);
+            }
+            now += Duration::from_micros(500);
+        }
+        println!("b talks: {b_talks}, {delay_ms} ms away: {packets} packets back for {said}");
+        assert!(heard + 2 >= said, "{heard} of {said}");
+        assert!(packets <= if b_talks { said + 2 } else { said / 4 + 2 }, "{packets} packets for {said}");
+    }
+}
