@@ -355,18 +355,12 @@ fn engine() -> wasmtime::Result<Engine> {
     // Moves the epoch on while the engine lives; a call past its deadline traps.
     let weak = engine.weak();
     let _ = std::thread::Builder::new().name("flint-plugin-clock".into()).spawn(move || {
-        let mut last = Instant::now();
         loop {
-            std::thread::sleep(Duration::from_millis(EPOCH_MS));
-            let Some(e) = weak.upgrade() else { break };
-            // On a busy machine this thread sleeps longer than it asked for: two epochs then, or
-            // plugins get more time than they may have. (Not more than two: when the whole
-            // machine stood still, so did the plugin.)
-            let due = (last.elapsed().as_millis() as u64 / EPOCH_MS).clamp(1, 2);
-            for _ in 0..due {
-                e.increment_epoch();
+            std::thread::sleep(std::time::Duration::from_millis(EPOCH_MS));
+            match weak.upgrade() {
+                Some(e) => e.increment_epoch(),
+                None => break,
             }
-            last = (last + Duration::from_millis(due * EPOCH_MS)).max(Instant::now() - Duration::from_millis(EPOCH_MS));
         }
     });
     Ok(engine)
