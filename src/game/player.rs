@@ -257,6 +257,8 @@ pub struct Player {
     /// one of them, and whether that takes it any time (sim/plugin_mirages.rs).
     pub mirages: std::collections::BTreeMap<(crate::world::dim::Dim, [i32; 3]), u16>,
     pub at_mirage: Option<(u64, bool)>,
+    /// The channels that mods in their game listen to (`plugin::mods`).
+    pub mod_channels: Vec<String>,
     /// The time of day and the weather (rain, thunder) a plugin shows them.
     pub(in crate::game) own_time: Option<super::sim::OwnTime>,
     pub own_weather: Option<(f32, f32)>,
@@ -636,6 +638,7 @@ impl Player {
             cannot_see: Vec::new(),
             mirages: Default::default(),
             at_mirage: None,
+            mod_channels: Vec::new(),
             own_time: None,
             own_weather: None,
             name_tag: None,

@@ -1,8 +1,20 @@
 // Makes two things from the plugin API: the tables the SDK goes by inside a plugin (what each
 // call takes, what is filled in, what a wrong value is told), and its types for editors and
 // TypeScript.
-import { defaults } from './defaults.mjs'
+import { existsSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { camel, pascal } from './wit.mjs'
+
+/** The plugin API: next to this SDK in Flint's repository, or inside it once packed. */
+const root = dirname(dirname(fileURLToPath(import.meta.url)))
+const api = [root, dirname(root)].find(folder => existsSync(join(folder, 'wit', 'flint.wit')))
+export const witPath = join(api, 'wit', 'flint.wit')
+
+// What the fields of the API's types are when a plugin leaves them out: what the Rust SDK starts
+// from too. A list, a flag and an optional field are not there: they are empty, false and none
+// unless that file says otherwise. Whatever else is missing in it has to be given.
+const defaults = JSON.parse(readFileSync(join(api, 'defaults.json'), 'utf8'))
 
 /** The numbers of players and other entities: these take the player or the entity as well. */
 const ENTITIES = new Set(['attacker', 'entity', 'id', 'ignore', 'only', 'owner', 'player', 'shooter', 'target', 'vehicle', 'viewer', 'who'])
@@ -23,7 +35,8 @@ const isNumbers = (api, type) => /^[usf]\d/.test(real(api, type.of).is)
 
 /** What a field is when it is left out: `undefined` if it has to be given. */
 function whenLeftOut(api, record, field) {
-  const own = defaults[pascal(record)]?.[camel(field.name)]
+  const own = defaults[record]?.[field.name]
+  if (own?.['same-as']) return { sameAs: camel(own['same-as']) }
   if (own !== undefined) return own
   const type = real(api, field.type)
   if (type.is === 'option') return null
@@ -235,8 +248,8 @@ export function declarations(api) {
   return parts.join('\n')
 }
 
-/** Names in `defaults.mjs` that the API does not have, for the tests. */
+/** Names in `defaults.json` that the API does not have, for the tests. */
 export function strayDefaults(api) {
-  const all = new Map([...api.types.values()].filter(t => t.kind === 'record').map(t => [pascal(t.name), new Set(t.members.map(m => camel(m.name)))]))
+  const all = new Map([...api.types.values()].filter(t => t.kind === 'record').map(t => [t.name, new Set(t.members.map(m => m.name))]))
   return Object.entries(defaults).flatMap(([type, fields]) => Object.keys(fields).filter(field => !all.get(type)?.has(field)).map(field => `${type}.${field}`))
 }

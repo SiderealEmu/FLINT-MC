@@ -1,0 +1,352 @@
+"""What a plugin says, made into exactly what the server takes: shorter ways to say a thing are
+spelled out, and whatever cannot be meant is told in words. (A wrong value that got past here could
+stop the plugin.)"""
+
+import json
+import math
+from collections.abc import Mapping
+from copy import copy
+
+import _flint_tables as tables
+import flint_types as raw
+from componentize_py_types import Err, Ok
+
+# Where a value belongs is worked out only when something is wrong with it: the first time round
+# `where` is None.
+
+
+class Again(Exception):
+    pass
+
+
+def shown(value) -> str:
+    """A value as an error message shows it."""
+    text = repr(value)
+    return text if len(text) <= 60 else f"{text[:60]}..."
+
+
+def wrong(where, wanted: str, value):
+    if where is None:
+        raise Again
+    raise TypeError(f"{where} is {shown(value)}, not {wanted}")
+
+
+def inside(where, name: str):
+    return None if where is None else f"{where}.{name}"
+
+
+def some(names) -> str:
+    names = [str(name) for name in names]
+    return ", ".join(names[:12]) + ("..." if len(names) > 12 else "")
+
+
+def spelled(name: str) -> str:
+    """`main-hand`, `main_hand` and `MAIN_HAND` are the same."""
+    return name.replace("-", "_").upper()
+
+
+# ----- numbers, texts, files -----
+
+
+def whole(least: int, most: int, entity: bool = False):
+    def to(value, where):
+        if type(value) is not int:
+            if isinstance(value, int) and not isinstance(value, bool):
+                value = int(value)
+            elif isinstance(value, float) and value.is_integer():
+                value = int(value)
+            # A player or an entity stands for its number.
+            elif entity and type(getattr(value, "id", None)) is int:
+                value = value.id
+            else:
+                wrong(where, "a player or its id" if entity and where and where.endswith("player") else "a whole number", value)
+        if not least <= value <= most:
+            wrong(where, f"a whole number from {least} to {most}", value)
+        return value
+
+    return to
+
+
+def number(value, where):
+    if type(value) is float and value == value:
+        return value
+    if not isinstance(value, (int, float)) or isinstance(value, bool) or value != value:
+        wrong(where, "a number", value)
+    return float(value)
+
+
+def boolean(value, where):
+    if type(value) is not bool:
+        wrong(where, "True or False", value)
+    return value
+
+
+def in_json(value, where) -> str:
+    try:
+        return json.dumps(value, ensure_ascii=False)
+    except (TypeError, ValueError):
+        return wrong(where, "something JSON can say", value)
+
+
+def text(value, where):
+    if type(value) is not str:
+        if isinstance(value, str):
+            value = str(value)
+        elif isinstance(value, (Mapping, list, tuple, bool)):
+            value = in_json(value, where)
+        elif isinstance(value, (int, float, Exception)):
+            value = str(value)
+        else:
+            wrong(where, "a text", value)
+    # (Half of a character is no text elsewhere.)
+    return value if value.isascii() else value.encode("utf-8", "replace").decode()
+
+
+def character(value, where):
+    if not isinstance(value, str) or len(value) != 1:
+        wrong(where, "one character", value)
+    return value
+
+
+def data(value, where):
+    if type(value) is bytes:
+        return value
+    if isinstance(value, (bytearray, memoryview)):
+        return bytes(value)
+    if isinstance(value, str):
+        return value.encode("utf-8", "replace")
+    if isinstance(value, (Mapping, list, tuple)):
+        return in_json(value, where).encode()
+    return wrong(where, "a file, as bytes or a text", value)
+
+
+simple = {
+    **{f"{sign}{bits}": whole(*((0, (1 << bits) - 1) if sign == "u" else (-(1 << bits - 1), (1 << bits - 1) - 1)), entity=(sign, bits) == ("s", 32)) for sign in "us" for bits in (8, 16, 32, 64)},
+    "f32": number,
+    "f64": number,
+    "bool": boolean,
+    "string": text,
+    "char": character,
+    "bytes": data,
+}
+bounds = {"u16": (0, 0xFFFF), "u32": (0, 0xFFFFFFFF), "s32": (-(1 << 31), (1 << 31) - 1), "u64": (0, (1 << 64) - 1), "s64": (-(1 << 63), (1 << 63) - 1)}
+
+
+# ----- several of something -----
+
+
+def list_of(of):
+    to = converter(of)
+    pairs = type(of) is tuple and of[0] == "tuple" and len(of) == 3
+    least, most = bounds.get(of, (0, -1)) if type(of) is str else (0, -1)
+
+    def convert(value, where):
+        if type(value) is not list:
+            if pairs and isinstance(value, Mapping):
+                value = list(value.items())
+            elif isinstance(value, (str, bytes, Mapping)):
+                wrong(where, "a list", value)
+            else:
+                try:
+                    value = list(value)
+                except TypeError:
+                    wrong(where, "a list", value)
+        # (Many numbers are looked at all at once.)
+        if least <= most and value and set(map(type, value)) == {int} and min(value) >= least and max(value) <= most:
+            return value
+        if where is None:
+            return [to(one, None) for one in value]
+        return [to(one, f"{where}[{i}]") for i, one in enumerate(value)]
+
+    return convert
+
+
+def option_of(of):
+    to = converter(of)
+    return lambda value, where: None if value is None else to(value, where)
+
+
+def tuple_of(*of):
+    all = [converter(one) for one in of]
+
+    def convert(value, where):
+        if not isinstance(value, (tuple, list)) or len(value) != len(all):
+            wrong(where, f"{len(all)} values", value)
+        return tuple([to(one, where and f"{where}[{i}]") for i, (to, one) in enumerate(zip(all, value))])
+
+    return convert
+
+
+def result_of(ok, err):
+    to = {Ok: ok and converter(ok), Err: err and converter(err)}
+
+    def convert(value, where):
+        if type(value) not in to:
+            wrong(where, "Ok(...) or Err(...)", value)
+        inner = to[type(value)]
+        return type(value)(inner(value.value, inside(where, "value")) if inner else None)
+
+    return convert
+
+
+several = {"list": list_of, "option": option_of, "tuple": tuple_of, "result": result_of}
+
+
+# ----- the API's own types -----
+
+
+def place(value, count: int):
+    """The numbers of a place, however it is said: `(1, 64, 3)`, or anything with an x, y and z."""
+    if isinstance(value, (tuple, list)):
+        return value if len(value) == count else None
+    names = "xyz" if count == 3 else "xz"
+    return [getattr(value, name) for name in names] if all(hasattr(value, name) for name in names) else None
+
+
+def in_block(value):
+    return math.floor(value) if type(value) is float and math.isfinite(value) else value
+
+
+def as_place(name: str, count: int):
+    def convert(value):
+        elsewhere = getattr(value, "dimension", None)
+        # (`(1, 64, 3, "nether")` says where as well.)
+        if isinstance(value, tuple) and len(value) == count + 1 and name != "Vec3":
+            *value, elsewhere = value
+        at = place(value, count)
+        if at is None:
+            return None
+        return getattr(raw, name)(*at) if name == "Vec3" or elsewhere is None else getattr(raw, name)(*at, dimension=elsewhere)
+
+    return convert
+
+
+# Types that take more than their own fields.
+also_takes = {
+    "PluginNeed": lambda value: raw.PluginNeed(id=value) if isinstance(value, str) else None,
+    "ItemStack": lambda value: raw.ItemStack(id=value) if isinstance(value, str) else None,
+    "BlockPos": as_place("BlockPos", 3),
+    "Location": as_place("Location", 3),
+    "Vec3": as_place("Vec3", 3),
+    "ChunkPos": as_place("ChunkPos", 2),
+}
+
+
+def record(name: str, fields):
+    cls = getattr(raw, name)
+    parts = [(field, converter(type)) for field, type, *_ in fields]
+    if name == "BlockPos":
+        parts = [(field, (lambda value, where, to=to: to(in_block(value), where)) if field in "xyz" else to) for field, to in parts]
+    names = [field for field, *_ in fields]
+    other = also_takes.get(name, lambda value: None)
+
+    def convert(value, where):
+        if type(value) is not cls:
+            given = value
+            if isinstance(value, dict):
+                for key in value:
+                    if key not in names:
+                        if where is None:
+                            raise Again
+                        raise TypeError(f"{where} has {key!r}, which means nothing there: it can have {some(names)}")
+                value = cls(**value)
+            else:
+                value = other(value)
+            if value is None:
+                wrong(where, f"{'an' if name[0] in 'AEIOU' else 'a'} {name}", given)
+        out = value
+        for field, to in parts:
+            now = getattr(value, field)
+            new = to(now, None if where is None else f"{where}.{field}")
+            if new is not now:
+                if out is value:
+                    out = copy(value)
+                setattr(out, field, new)
+        return out
+
+    return convert
+
+
+def variant(name: str, cases):
+    of_case = {case: getattr(raw, f"{name}_{of}", None) or getattr(raw, f"{name}_{of}_") for case, of, _ in cases}
+    with_something = {of_case[case]: converter(type) for case, _, type in cases if type is not None}
+    plain = {case: of_case[case]() for case, _, type in cases if type is None}
+    empty = {type(value) for value in plain.values()}
+    # `FoodSpec(...)` alone says that it is `ItemBehaviour.Food`.
+    held = [type for _, _, type in cases if type in tables.types and tables.types[type][0] == "record"]
+    speaks_for = {getattr(raw, type): of_case[case] for case, _, type in cases if held.count(type) == 1}
+    ways = [f"{name}.{case}{'' if type is None else '(...)'}" for case, _, type in cases]
+
+    def convert(value, where):
+        kind = type(value)
+        if kind in empty:
+            return value
+        if to := with_something.get(kind):
+            new = to(value.value, None if where is None else f"{where}.value")
+            return value if new is value.value else kind(new)
+        if of := speaks_for.get(kind):
+            return convert(of(value), where)
+        if isinstance(value, str) and (found := plain.get(spelled(value))) is not None:
+            return found
+        return wrong(where, f"one of {some(ways)}", value)
+
+    return convert
+
+
+def enum(name: str, cases):
+    cls = getattr(raw, name)
+    known = {case: getattr(cls, case) for case in cases}
+
+    def convert(value, where):
+        if type(value) is cls:
+            return value
+        if isinstance(value, str) and (found := known.get(spelled(value))) is not None:
+            return found
+        return wrong(where, f"one of {some(f'{name}.{case}' for case in cases)}", value)
+
+    return convert
+
+
+def flags(name: str, cases):
+    cls = getattr(raw, name)
+    one_of = enum(name, cases)
+
+    def convert(value, where):
+        if type(value) is cls:
+            return value
+        if value is None or isinstance(value, (str, bytes)):
+            wrong(where, f"some of {some(f'{name}.{case}' for case in cases)}", value)
+        out = cls(0)
+        for one in value:
+            out |= one_of(one, where)
+        return out
+
+    return convert
+
+
+kinds = {"record": record, "variant": variant, "enum": enum, "flags": flags}
+made = {}
+
+
+def converter(type_):
+    """What makes a value into one of this type of the tables: `(value, where) -> value`."""
+    if type(type_) is tuple:
+        return several[type_[0]](*type_[1:])
+    if type_ in simple:
+        return simple[type_]
+    if type_ not in made:
+        # (Types can hold themselves.)
+        made[type_] = lambda value, where: made[type_](value, where)
+        kind, of = tables.types[type_]
+        made[type_] = kinds[kind](type_, of)
+    return made[type_]
+
+
+def convert(type_, value, where: str):
+    """A value as the server takes it. `where` is what the plugin would call it."""
+    to = converter(type_)
+    try:
+        return to(value, None)
+    except Again:
+        pass
+    return to(value, where)

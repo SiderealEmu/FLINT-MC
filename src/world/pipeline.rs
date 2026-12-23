@@ -255,6 +255,12 @@ impl Pipeline {
         Self::start(generator, threads, real.structures.is_some(), super::dim::Dim::Overworld, Some(real.clone()), real.ready.clone())
     }
 
+    /// The same for somebody who is no player: nobody else hears of its chunks.
+    pub fn scouting(generator: Generator, threads: usize, real: &Arc<Pipeline>) -> Arc<Self> {
+        let (ready, _) = tokio::sync::broadcast::channel(1);
+        Self::start(generator, threads, real.structures.is_some(), super::dim::Dim::Overworld, Some(real.clone()), ready)
+    }
+
     /// A surface chunk's structure references: this pipeline's own starts, made with the
     /// real chunks' generator (which holds what placing structures needs worked out once).
     fn far_structures(&self, p: ChunkPos) -> Option<Vec<(usize, Vec<super::worldgen::structure::Shared>)>> {

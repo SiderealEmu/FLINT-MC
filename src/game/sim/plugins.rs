@@ -23,7 +23,7 @@ use crate::game::turn;
 use crate::nbt::{Compound, Tag};
 use crate::plugin::models::{self, Look};
 use crate::game::map;
-use crate::plugin::pictures;
+use crate::plugin::{mods, pictures};
 use crate::plugin::{self as pl, Blast, BlockCause, CommandSender, Ev, Queued, content};
 use crate::text::Text;
 use commands::Origin;
@@ -3588,6 +3588,24 @@ impl pl::Host for Sim {
     }
 
     // ---------- pictures and maps ----------
+
+    fn channel_opened(&mut self, channel: &str) {
+        // (Those who join later are told as they do.)
+        Sim::broadcast(self, Event::ToMod { channel: mods::REGISTER.into(), data: channel.as_bytes().into() });
+    }
+
+    fn mod_channels(&self, id: i32) -> Vec<String> {
+        self.players.get(&id).map_or_else(Vec::new, |p| p.mod_channels.clone())
+    }
+
+    fn send_to_mod(&mut self, id: i32, channel: &str, data: Vec<u8>) -> Result<(), String> {
+        let p = self.players.get(&id).ok_or("no such player")?;
+        if p.snap.edition != Edition::Java {
+            return Err("only Java's game can have mods".into());
+        }
+        p.send(Event::ToMod { channel: channel.into(), data: data.into() });
+        Ok(())
+    }
 
     fn show_picture(&mut self, plugin: &str, id: i32, name: &str, picture: &pl::ScreenPicture) -> Result<(), String> {
         if !self.can_show_pictures(id) {

@@ -154,6 +154,9 @@ impl<'a> Reader<'a> {
         self.take(n).map(|_| ())
     }
     #[inline]
+    pub fn peek_rest(&self) -> &'a [u8] {
+        self.buf
+    }
     pub fn rest(&mut self) -> &'a [u8] {
         std::mem::take(&mut self.buf)
     }

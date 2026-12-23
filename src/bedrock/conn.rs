@@ -3700,6 +3700,7 @@ impl Conn {
                 });
             }
             Event::PlayerMove { id, play } => self.player_move(*id, *play),
+            Event::ToMod { .. } => {}
             Event::SpinAttack { id, on } => self.spin_attack(*id, *on),
             Event::Shoulders { id, shoulders } => {
                 let playing = self.stage == Stage::Playing;

@@ -1,0 +1,308 @@
+# Flint plugins in Python
+
+A plugin written in Python is a `.wasm` file like any other: it runs on every system Flint runs
+on, for Java and Bedrock players, and nobody installs anything but that file. Python itself (3.15,
+with nearly all of its standard library) is inside it, which makes it about 25 MB.
+
+Everything in the [plugin guide](../README.md) goes for these plugins too: what there is to
+know about items, blocks, events, menus and so on is written there once, with examples in Rust.
+This page says how the same things look in Python.
+
+## A first plugin
+
+You need [Python](https://www.python.org) 3.11 or newer and Flint's repository.
+
+```sh
+git clone https://github.com/SiderealEmu/FLINT-MC
+python3 -m venv flint-python
+. flint-python/bin/activate            # Windows: flint-python\Scripts\activate
+pip install ./FLINT-MC/plugin-sdk/python
+
+flint-plugin new my-plugin
+flint-plugin build my-plugin
+```
+
+That makes `my-plugin/my-plugin.wasm`. Put it into the server's `plugins/` folder and type
+`/plugins reload`. While you work on it, let every change go straight there:
+
+```sh
+flint-plugin build my-plugin --watch --out /path/to/server/plugins/my-plugin.wasm
+```
+
+(`/plugins reload` puts the new file to use.)
+
+This is what `plugin.py` can look like:
+
+```python
+from flint_plugin import ConfirmForm, CustomItem, ItemTraits, ask, command, content, file, on, server, sleep, storage
+
+content(items=[CustomItem("ruby", "Ruby", file("ruby.png"), traits=ItemTraits(rarity="rare"))])
+
+
+@command
+async def ruby(call):
+    """A ruby for whoever dares"""
+    if not call.player:
+        return call.reply("Only for players.")
+    if not await ask(call.player, ConfirmForm("Do you dare?")):
+        return call.reply("No ruby, then.")
+    await sleep(40)
+    server.give_item(call.player, "my-plugin:ruby")
+
+
+@on.join
+def welcome(player):
+    visits = storage.get(player.uuid, 0) + 1
+    storage[player.uuid] = visits
+    server.send_message(player, f"§eWelcome, {player.name}! Visit number {visits}.")
+
+
+@on.block_break
+def keep_gold(player, pos, block):
+    return block != "minecraft:gold_block"
+```
+
+The plugin's id, version, description and authors come from `[project]` in `pyproject.toml`. What players see it called,
+and `needs`, `clashes`, `offers` and `asked` (see [Plugins that go together](../README.md#plugins-that-go-together)) are said
+with `about(name="Rubies", needs=["bank"])`. It starts with `plugin.py` or `main.py`, or with the module that
+`[tool.flint] main = "..."` names, and may have as many other files and packages as you like. A single file can be built
+too: `flint-plugin build ruby.py`.
+
+[`examples/quiz`](examples/quiz/plugin.py) is a whole plugin: questions in the chat, a trophy, a form to write
+questions on and a database with the scores.
+
+## How things are named and written
+
+Names are those of [`flint.wit`](../wit/flint.wit) and of the guide, the way Python writes them.
+
+| In the guide | In Python |
+| --- | --- |
+| `server::send_message(..)` | `server.send_message(...)` |
+| `Item { name, max_stack, .. }`, `CustomItem::new(..).max_stack(16)` | `CustomItem("ruby", "Ruby", picture, max_stack=16)`. What you leave out is what the Rust SDK starts from. |
+| `Direction::North`, `Rarity::Epic` | `Direction.NORTH`, or just `"north"`; `"main-hand"` and `"main_hand"` are the same |
+| `ItemBehaviour::Food(FoodSpec::new(2, 0.4))` | `ItemBehaviour.Food(FoodSpec(2, 0.4))`, or just `FoodSpec(2, 0.4)` where nothing else can be meant |
+| `match event { TcpEvent::Data(bytes) => .. }` | `match event: case TcpEvent.Data(data): ...`, or `isinstance(event, TcpEvent.Data)` and `event.value` |
+| `Option<String>`: `None` | `None`, or left out |
+| `Vec<u8>`, `include_bytes!("ruby.png")` | `bytes`, `file("ruby.png")`, a text, or a dict or list, which becomes JSON |
+| a list of pairs, `&[("a", 1)]` | a dict, `{"a": 1}`, or a list of pairs |
+| `Result<T, String>` | the `T`; what cannot be done raises a `ServerError` that says why |
+
+- Where a player or an entity is asked for, give the object or its `id`.
+- Where an item stack is asked for, `"minecraft:diamond"` is one diamond.
+- Where a place is asked for, any place will do: `server.get_block(player.location)`, `server.get_block((1, 64, 3))` or
+  `(1, 64, 3, "nether")`. Without a dimension it is the overworld, and in the classes the dimension comes last:
+  `BlockPos(1, 64, 3, "nether")`.
+- A record can also be written as a dict: `{"id": "minecraft:bread", "count": 3}`.
+- A name the API does not have, or a value it cannot take, is an error in the log that says what is wrong and in which
+  line of your file. Nothing else stops because of it.
+
+## Events
+
+`@on.join` before a function has it called whenever a player joins; `on.` with the names of the guide, without their
+`on_`. Several functions can hear of the same event. What one returns decides:
+
+- nothing (or `True`): it happens, as if the plugin were not there;
+- `False`: it does not, where the event can be cancelled;
+- for those that take more, what they take: `return ChatOutcome.Rewrite(message.upper())`, `return LoginOutcome.Deny("Closed today")`.
+
+`@on.enable` is for what is to happen when the server starts (or the plugin is loaded again), `@on.disable` for when it
+stops. If `on.enable` raises something, the plugin does not run. If another function does, the error is logged and the
+event goes on.
+
+An event cannot wait. An `async` function may do whatever it likes for as long as it likes, but its answer comes too
+late: decide in a function that is not `async`.
+
+## Commands
+
+A command is a function. Its name is the command's, the first line of its text is the description, and its parameters are the
+words that come after the command:
+
+```python
+@command(op_level=2, aliases=["prize"])
+def reward(call, who: Player, count: int = 1, *, reason: str = "for being there"):
+    """Gives somebody diamonds"""
+    server.give_item(who, ItemStack("minecraft:diamond", count))
+    server.broadcast(f"§b{who.name} gets {count} diamonds {reason}")
+```
+
+`/reward Steve 3 for the bridge` calls it. `int`, `float` and `bool` are read as such, a `Player` is somebody who is here,
+`Literal["on", "off"]` is one of these words (all of them are completed while typing), `*words: str` is any number of
+words, and what comes after a lone `*` gets the rest of the line as one text. Whoever types something else is shown how
+the command is used, as they are when the function returns `False`. `raise Refuse("§cNot now")` tells them why not.
+
+`call.reply(...)` answers whoever ran it, also after an `await`; `call.player` is the player, or `None` for the console
+and command blocks. Other completions:
+
+```python
+@command
+def home(call, name: str = "home"): ...
+
+@home.complete
+def homes(call):
+    return [row["name"] for row in db.all("SELECT name FROM homes WHERE owner = ?", call.player.uuid)]
+```
+
+The other options are `description`, `usage` and `permission`; `@command("name")` where the function is called something else.
+
+## Waiting
+
+`async` and `await` work, and the game goes on meanwhile:
+
+| | |
+| --- | --- |
+| `await sleep(20)` | goes on a second later (20 ticks) |
+| `await ask(player, form)` | asks with a [form](../README.md#menus-and-the-screen): the number of the button, `True` or `False`, or a list with what each field holds; `None` when they closed it or left |
+| `await fetch(url, method="POST", headers={...}, body={...})` | a [web request](../README.md#web-requests) to the hosts the owner allows: `.ok`, `.status`, `.headers`, `.text`, `.json()`, `.body` |
+| `await websocket(url)`, `await tcp.connect(host, port)` | [lines that stay open](#lines-that-stay-open) |
+| `await find_place(near, "biome", "minecraft:desert")` | the nearest [biome or structure](../README.md#records-borders-and-finding-places) |
+| `await count(x, z)` | has a `@job` [done on another core](#work-on-other-cores) |
+
+After a wait the world has moved on: a player may have left. `server.get_player(player.id)` says how they are now, or `None`.
+
+`after(ticks, f)` runs something later, `every(ticks, f)` again and again, and `.cancel()` on what they return ends it.
+`@every(20)` before a function does the same from the start of the plugin on.
+
+This is Python's own `asyncio`, turned by the server's ticks: `asyncio.create_task`, `gather`, `timeout`, `Queue`, `Event` and
+the like all work (`asyncio.sleep` counts seconds). What does not is whatever wants the network or a thread of its own;
+use `fetch` and `tcp` for the one and jobs for the other.
+
+## Lines that stay open
+
+[Web sockets](../README.md#web-sockets) and [TCP lines](../README.md#tcp-lines) are read with `await`, or with `async for` until they end:
+
+```python
+async def listen():
+    chat = await websocket("wss://chat.example.org/room", headers={"Authorization": "Bearer ..."})
+    chat.send("hello")
+    async for message in chat:                     # a str, or bytes
+        server.broadcast(message)
+    print("the line is closed:", chat.closed)
+
+
+async def guest(line):
+    line.send("who is there?\n")
+    async for words in line:                       # line by line
+        line.send(f"you said {words}\n")
+
+
+@on.enable
+def open_up():
+    tcp.listen(9000, guest)
+    asyncio.create_task(listen())
+```
+
+`await line.read(4)` is the next four bytes, `await line.read()` whatever has come and `await line.read_line()` the next line
+of text; they are `None` when the line is over, and `line.closed` says why. The server's owner has to allow each host and each port. A line is hung up on
+when more than 4 MiB came that the plugin did not read.
+
+## Work on other cores
+
+A plugin runs between two ticks, and the game waits for it. What takes longer than a moment (drawing a map, searching the
+land, counting) is a `@job`, which is done [on another core](../README.md#work-on-other-cores):
+
+```python
+@job
+def count(block, x, z):
+    chunk = server.read_chunk((x, z))              # what a job can ask is in the guide
+    progress("read it")                            # if you like
+    return chunk.blocks.count(chunk.palette.index(block)) if chunk and block in chunk.palette else 0
+
+
+@command
+async def wheat(call):
+    ripe = await count("minecraft:wheat[age=7]", 3, -2).heard(call.reply)
+    call.reply(f"{ripe} are ripe")
+```
+
+- A job gets and gives back whatever `pickle` can keep: numbers, texts, lists, dicts, the server's own shapes, and
+  classes of your own.
+- It runs in a fresh copy of the plugin, as it was built: `on.enable` was not called there, and nothing the plugin has put
+  into its variables since is there. Give it what it has to know.
+- Nothing comes later in a job: no ticks, forms or web requests. It is over when the function returns.
+- If it fails or takes too long, `await` raises a `JobError`. `work = count(...)`, then `work.stop()`, ends one; whoever
+  waits for it gets `None`. `count.run(...)` does the work here and now.
+
+## Land of your own
+
+`server.create_world(NewWorld("hills", WorldGround.Own(OwnLand("gentle", ["meadow", "cherry_grove"], features=True))))` makes
+a world whose [chunks the plugin makes itself](../README.md#land-you-make-yourself), with the `@land` function of that name:
+
+```python
+@land
+def gentle(chunk):
+    hills = Noise(chunk.seed, 4)
+    for x, z in chunk.columns():
+        top = math.floor(70 + hills.at(x / 200, z / 200) * 40)
+        chunk.fill(x, z, -math.inf, top, "stone")
+        chunk.biome(x, z, 1 if top > 80 else 0)
+    chunk.dress()                                  # grass, earth, deepslate and bedrock
+```
+
+- Copies of the plugin do this on other cores, as they do jobs: nothing the running plugin has put into its variables is
+  there, and a chunk has to be the same whenever it is made.
+- `chunk.set`, `fill`, `fill_box`, `contents`, `biome`, `biome_at` and `dress` make it; `chunk.dice()`, `Noise` and `Dice`
+  give the same numbers for the same seed as those of the Rust SDK.
+- Python takes many times as long as Rust for this (about 15 ms for a chunk of hills like these). Fill columns and boxes rather than single blocks.
+
+## Many blocks at once
+
+An `Area` is a box of blocks with what is in its chests: read one, change it, and put it down there or elsewhere. It is
+many times as fast as block after block ([what to know](../README.md#many-blocks-at-once)).
+
+```python
+before = Area.read(corner, other_corner)           # up to 1,048,576 blocks
+now = before.copy()
+now.replace("oak_planks", "birch_planks")
+now[0, 0, 0] = "lantern"                           # counted from its lowest corner
+now.place(corner)                                  # how many blocks changed
+before.place(corner)                               # as if nothing had been
+before.place(elsewhere, turn="right")
+```
+
+`fill`, `replace`, `count` and `place` are nearly as fast as Rust's; going through every block one after the other is not.
+
+## Keeping things
+
+`storage` is a dict that is still there after a restart, for whatever JSON can say: `storage["round"] = 3`,
+`storage.get(player.uuid, 0)`. A list or a dict that you change has to be put back to be kept. For more, there is the
+[database](../README.md#a-database):
+
+```python
+db.batch("CREATE TABLE IF NOT EXISTS homes (owner TEXT, name TEXT, x REAL, y REAL, z REAL, PRIMARY KEY (owner, name))")
+db.run("INSERT OR REPLACE INTO homes VALUES (?, ?, ?, ?, ?)", player.uuid, "home", at.x, at.y, at.z)
+for row in db.all("SELECT name, x FROM homes WHERE owner = ?", player.uuid): ...
+home = db.get("SELECT * FROM homes WHERE owner = ? AND name = ?", player.uuid, "home")   # a dict, or None
+```
+
+The plugin's folder on the server is the current one: `open("settings.json")` reads the file there.
+
+## What the plugin adds
+
+`content(...)` takes lists, by the names of [`Content`](../README.md#items-of-your-own): `items`, `blocks`, `recipes`, `loot`,
+`sounds`, `mobs`, `land`, `world_files` and so on. It can be called several times. `tags` is there for ease:
+`content(tags={"block": {"minecraft:logs": ["my-plugin:log"]}})`.
+
+**Your files run once, when the plugin is built**, and what they made is kept in the `.wasm`: big tables and pictures cost the
+server no time at the start. The server is not there yet then: ask it things from `on.enable` on. `file("name")` reads one
+of the plugin's own files at that time.
+
+For the same reason a module has to be imported somewhere in your files to be there later (inside a function will do):
+`importlib.import_module` with a name that is only known later finds nothing.
+
+## Editors and types
+
+`flint-plugin build` writes every call, event and class with its description where editors, mypy and pyright find them, so an
+editor in which the `venv` from above is chosen completes and explains them.
+
+Packages from PyPI work as long as they are written in Python alone and need neither threads nor the network: install them
+into the same `venv`, and what you import goes into the plugin.
+
+## What it costs
+
+Python is a good deal slower than Rust. On the machine this was written on, a call such as `server.get_block` takes about
+6 microseconds and a loop of a million steps some 65 milliseconds. That is plenty for commands, menus, shops, claims and
+most games. For work on every block of a chunk, use the calls that do many at once (`Area`, `server.fill_blocks`,
+`server.read_chunk`), jobs, or Rust.
+
+The first time Flint sees a new plugin it makes machine code of it, which takes some seconds for one with Python in it (all
+cores help); after that it starts in less than a tenth of a second. It takes about 25 MB of memory while it runs.

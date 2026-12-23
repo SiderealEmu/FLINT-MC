@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "flint-plugin"
+version = "0.1.0"
+description = "Write plugins for the Flint Minecraft server in Python"
+readme = "README.md"
+license = "MIT OR Apache-2.0"
+requires-python = ">=3.11"
+dependencies = ["componentize-py==0.26.0"]
+
+[project.urls]
+Repository = "https://github.com/SiderealEmu/FLINT-MC"
+
+[project.scripts]
+flint-plugin = "flint_plugin_build.__main__:main"
+
+[tool.setuptools]
+packages = ["flint_plugin", "flint_plugin_build"]
+
+[tool.setuptools.package-data]
+flint_plugin = ["*.pyi", "py.typed"]
+flint_plugin_build = ["*.wit", "*.json"]

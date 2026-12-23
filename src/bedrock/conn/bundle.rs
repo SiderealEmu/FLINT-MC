@@ -225,13 +225,7 @@ impl Conn {
     /// The bundle's own slot, with its id.
     fn bundle_own_slot(&mut self, at: usize, holder: &ItemStack, stack: i32, id: u32) {
         let Some((window, slot)) = self.tracked_window_slot(at) else { return };
-        self.send(INVENTORY_SLOT, |b| {
-            b.uvar(window);
-            b.uvar(slot);
-            b.bool(false); // no container name
-            b.bool(false); // no storage item
-            item::write_instance_bundle(b, holder, stack, Some(id));
-        });
+        self.window_slot_event(window, slot, holder, stack, Some(id));
     }
 
     /// What is inside a bundle now, slot by slot in Bedrock's order, each stack with the
