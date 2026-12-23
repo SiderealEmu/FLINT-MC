@@ -209,7 +209,7 @@ impl Sim {
         let scene = Arc::make_mut(&mut kept.scene);
         let hives = &self.eng.spawners.hive;
         let hive_full = |p: [i32; 3]| hives.get(&p).is_some_and(|h| h.full());
-        let look = Look { env: &t.env, world: t.region.world(), poi: &self.mobs.poi, hives };
+        let look = Look { env: &t.env, world: t.region.world(), poi: &self.mobs.poi, hives, forced: self.cmd.forced.version };
         let (mut stop, mut carried) = (None, false);
         t.ahead.go_on(look.world, &self.mobs.list);
         loop {

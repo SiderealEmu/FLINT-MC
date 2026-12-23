@@ -31,10 +31,17 @@ thread_local! {
 }
 
 /// The smallest buffer worth keeping (in values).
-const WORTH_KEEPING: usize = 16 * 1024;
+const WORTH_KEEPING: usize = 2 * 1024;
+
+/// How many blocks along x `sample_in_parts` takes at a time: a cell of the noise.
+const PART: i32 = 4;
+
+/// Buffers with more values than this are for whole chunks and are kept apart: were they
+/// mixed, the many for one part would each grow to that size in time.
+const LARGE: usize = PART as usize * 16 * 384;
 
 /// Whether this thread hands buffers from one context to the next. A chunk of terrain fills
-/// some 3 MB of them, so a thread that makes many keeps them, until it has nothing to do.
+/// some 1 MB of them, so a thread that makes many keeps them, until it has nothing to do.
 pub fn keep_buffers(on: bool) {
     KEPT.set(on.then(Vec::new));
 }
@@ -43,6 +50,11 @@ pub fn keep_buffers(on: bool) {
 pub struct Ctx<'a> {
     cells: Option<Vec<CacheCell>>,
     pool: Vec<Vec<f32>>,
+    large: Vec<Vec<f32>>,
+    /// While a volume is sampled in parts: where the whole of it starts along x, its size,
+    /// and the grids sampled for the whole of it (whose sampler, where, the values).
+    whole: Option<(i32, i32)>,
+    grids: Vec<(*const Sampler, Volume, Vec<f32>)>,
     pub beardifier: Option<&'a dyn FieldSampler>,
 }
 
@@ -51,6 +63,7 @@ impl Drop for Ctx<'_> {
         KEPT.with_borrow_mut(|k| {
             if let Some(kept) = k {
                 self.clear_caches();
+                kept.extend(self.large.drain(..).take(8));
                 kept.extend(self.pool.drain(..).filter(|b| b.capacity() >= WORTH_KEEPING).take(64));
             }
         });
@@ -60,25 +73,27 @@ impl Drop for Ctx<'_> {
 impl<'a> Ctx<'a> {
     /// A context with caches, like the one each `NoiseChunk` uses.
     pub fn cached() -> Self {
-        let pool = KEPT.with_borrow_mut(|k| k.as_mut().map(std::mem::take)).unwrap_or_default();
-        Self { cells: Some(Vec::new()), pool, beardifier: None }
+        let mut pool = KEPT.with_borrow_mut(|k| k.as_mut().map(std::mem::take)).unwrap_or_default();
+        let large = pool.extract_if(.., |b| b.capacity() > LARGE).collect();
+        Self { cells: Some(Vec::new()), pool, large, whole: None, grids: Vec::new(), beardifier: None }
     }
     /// `SamplerContext.EMPTY_UNCACHED`.
     pub fn uncached() -> Self {
-        Self { cells: None, pool: Vec::new(), beardifier: None }
+        Self { cells: None, pool: Vec::new(), large: Vec::new(), whole: None, grids: Vec::new(), beardifier: None }
     }
 
     /// A buffer of `n` values, to be written in full: what is in it is anything.
     pub fn acquire(&mut self, n: usize) -> Vec<f32> {
-        let mut v = self.pool.pop().unwrap_or_default();
+        let mut v = if n > LARGE { self.large.pop() } else { self.pool.pop() }.unwrap_or_default();
         v.resize(n, 0.0);
         v.truncate(n);
         v
     }
 
     pub fn release(&mut self, v: Vec<f32>) {
-        if self.pool.len() < 64 {
-            self.pool.push(v);
+        let pool = if v.capacity() > LARGE { &mut self.large } else { &mut self.pool };
+        if pool.len() < 64 {
+            pool.push(v);
         }
     }
 
@@ -87,7 +102,7 @@ impl<'a> Ctx<'a> {
             let mut cells = cells;
             for c in cells.iter_mut() {
                 if let Some(b) = c.buf.take() {
-                    self.pool.push(b);
+                    self.release(b);
                 }
                 c.value = f32::NAN;
                 c.volume = None;
@@ -338,6 +353,25 @@ macro_rules! map_in_place {
 }
 
 impl Sampler {
+    /// `sample_volume` for a chunk's blocks, a few columns at a time: the many buffers this
+    /// takes are only as large as one part. What the parts share, the noise at the corners
+    /// of the cells, is sampled once for the whole volume (`upscale_planned`).
+    pub fn sample_in_parts(&self, ctx: &mut Ctx, out: &mut [f32], vol: &Volume) {
+        if vol.size_x <= PART || vol.size_y == 1 || vol.step_x != 1 || ctx.whole.is_some() {
+            return self.sample_volume(ctx, out, vol);
+        }
+        ctx.whole = Some((vol.min_x, vol.size_x));
+        for (i, out) in out.chunks_mut(PART as usize * vol.stride_x()).enumerate() {
+            let x = i as i32 * PART;
+            let part = Volume { min_x: vol.min_x + x, size_x: PART.min(vol.size_x - x), ..*vol };
+            self.sample_volume(ctx, out, &part);
+        }
+        ctx.whole = None;
+        while let Some((_, _, b)) = ctx.grids.pop() {
+            ctx.release(b);
+        }
+    }
+
     pub fn sample_volume(&self, ctx: &mut Ctx, out: &mut [f32], vol: &Volume) {
         use Sampler::*;
         match self {
@@ -1021,14 +1055,40 @@ fn upscale_planned(
         py.sample_step,
         pz.sample_step,
     );
+    let mut upscale = |cells: &[f32]| {
+        if up.matches([px, py, pz]) {
+            up.upscale(px, py, pz, out, vol, cells, &cv);
+        } else {
+            // Mixed exact/interpolated axes use an upscaler made for those plans (vanilla's cache).
+            upscale::get([px.mode, py.mode, pz.mode], [px.cell_size, py.cell_size, pz.cell_size]).upscale(px, py, pz, out, vol, cells, &cv);
+        }
+    };
+    // One part of a larger volume: its corners are a stretch of the whole volume's.
+    if let Some((min_x, size_x)) = ctx.whole
+        && let Some(wx) = upscale::plan(mode[0], cell[0], min_x, size_x, 1)
+        && !wx.exact
+        && wx.sample_step == px.sample_step
+        && px.sample_min >= wx.sample_min
+        && (px.sample_min - wx.sample_min) % wx.sample_step == 0
+        && (px.sample_min - wx.sample_min) / wx.sample_step + px.sample_count <= wx.sample_count
+    {
+        let grid = Volume { size_x: wx.sample_count, min_x: wx.sample_min, ..cv };
+        let at = match ctx.grids.iter().position(|g| std::ptr::eq(g.0, input) && g.1 == grid) {
+            Some(at) => at,
+            None => {
+                let mut b = ctx.acquire(grid.size());
+                let whole = ctx.whole.take();
+                input.sample_volume(ctx, &mut b, &grid);
+                ctx.whole = whole;
+                ctx.grids.push((input, grid, b));
+                ctx.grids.len() - 1
+            }
+        };
+        let from = ((px.sample_min - wx.sample_min) / wx.sample_step) as usize * grid.stride_x();
+        return upscale(&ctx.grids[at].2[from..from + cv.size()]);
+    }
     let mut cb = ctx.acquire(cv.size());
     input.sample_volume(ctx, &mut cb, &cv);
-    if up.matches([px, py, pz]) {
-        up.upscale(px, py, pz, out, vol, &cb, &cv);
-    } else {
-        // Mixed exact/interpolated axes use an upscaler made for those plans (vanilla's cache).
-        upscale::get([px.mode, py.mode, pz.mode], [px.cell_size, py.cell_size, pz.cell_size]).upscale(px, py, pz, out, vol, &cb, &cv);
-    }
-    let _ = (mode, cell);
+    upscale(&cb);
     ctx.release(cb);
 }

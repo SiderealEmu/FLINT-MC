@@ -487,11 +487,12 @@ impl Decorator {
         let total = self.steps.len().max(11);
         let mut todo: Vec<i32> = Vec::new();
         for step in 0..total {
+            // (Of a step that does not run there may still be structures: `Def::shows`.)
+            if let Some((g, refs)) = structures.filter(|(_, refs)| !refs.is_empty()) {
+                super::structure::place_step(g, l, refs, step, &mut random, dec);
+            }
             if steps >> step & 1 == 0 {
                 continue;
-            }
-            if let Some((g, refs)) = structures {
-                super::structure::place_step(g, l, refs, step, &mut random, dec);
             }
             todo.clear();
             let none = Default::default();
@@ -951,7 +952,7 @@ mod order_probe {
         for dz in -1..=1 {
             for dx in -1..=1 {
                 let k = (c.0 + dx, c.1 + dz);
-                let n = a[&k].blocks.iter().zip(&b[&k].blocks).filter(|(x, y)| x != y).count();
+                let n = a[&k].blocks.iter().zip(b[&k].blocks.iter()).filter(|(x, y)| x != y).count();
                 eprintln!("chunk {:?}: {n} blocks differ between orders", k);
             }
         }

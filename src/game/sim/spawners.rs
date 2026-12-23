@@ -306,7 +306,7 @@ impl Sim {
                 break;
             };
             if saved.get("UUID").is_none() {
-                m.uuid = uuid::Uuid::new_v4();
+                m.uuid = crate::game::ids::new_uuid();
             }
             m.spawn_reason = SpawnReason::Spawner;
             m.pos = pos;
@@ -348,7 +348,7 @@ impl Sim {
                     m.old_pos = pos;
                     m.spawn_reason = SpawnReason::Spawner;
                     if saved.get("UUID").is_none() {
-                        m.uuid = uuid::Uuid::new_v4();
+                        m.uuid = crate::game::ids::new_uuid();
                     }
                 });
                 if let Some(r) = r {

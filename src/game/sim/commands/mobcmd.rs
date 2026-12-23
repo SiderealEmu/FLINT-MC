@@ -19,7 +19,7 @@ impl Sim {
             }
             .unwrap_or_else(|| Text::tr("block.minecraft.air", vec![])),
         };
-        self.ok(src, Text::tr("commands.summon.success", vec![name]), true);
+        ok!(self, src, Text::tr("commands.summon.success", vec![name]), true);
         Ok(1)
     }
 

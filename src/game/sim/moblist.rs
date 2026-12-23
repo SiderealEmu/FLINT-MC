@@ -6,6 +6,7 @@
 
 use super::Entity;
 use super::sections::{Lives, Reach, Sections, turn};
+use super::tagged::{MOST, Tagged};
 use crate::game::crew::{Shares, crew};
 use crate::game::mob::Mob;
 use crate::game::physics::Aabb;
@@ -85,6 +86,8 @@ macro_rules! logged {
             pub touched: Touched,
             /// Where they are.
             pub sections: Sections,
+            /// Who has which scoreboard tag.
+            tagged: Tagged,
             /// Goes up when all were lent out at once. (Of one lent out alone, its own
             /// `Listed::lent` tells.)
             pub swept: u64,
@@ -114,9 +117,13 @@ macro_rules! logged {
             }
             pub fn insert(&mut self, id: i32, mut e: $of) -> Option<$of> {
                 self.touched.one(id);
-                self.sections.come(id, &mut e);
+                let arrived = self.sections.come(id, &mut e);
                 let new = (e.uuid(), e.kind());
+                let tags = e.tags_mut().filter(|t| !t.is_empty() && (arrived || !t.noted())).is_some();
                 let old = self.map.insert(id, e);
+                if tags {
+                    self.note_tags(id);
+                }
                 if let Some(o) = &old {
                     self.sections.replaced(id, o, new);
                 }
@@ -172,6 +179,9 @@ macro_rules! logged {
                 for id in loose.drain(..) {
                     if let Some(e) = self.map.get_mut(&id) {
                         self.sections.settle(e);
+                        if e.tags_mut().is_some_and(|t| !t.noted()) {
+                            self.note_tags(id);
+                        }
                     }
                 }
                 self.sections.loose = loose;
@@ -179,12 +189,80 @@ macro_rules! logged {
 
             fn settle_all(&mut self) {
                 self.sections.renew(self.map.iter_mut().map(|(&id, e)| (id, e)));
+                let new: Vec<i32> = self.map.iter().filter(|(_, e)| !e.tags().noted()).map(|(&id, _)| id).collect();
+                new.into_iter().for_each(|id| self.note_tags(id));
+            }
+
+            #[cold]
+            fn note_tags(&mut self, id: i32) {
+                let Some(mut tags) = self.map.get_mut(&id).and_then(|e| e.tags_mut()).map(std::mem::take) else { return };
+                let mut tagged = std::mem::take(&mut self.tagged);
+                tagged.note(id, &mut tags, |id, tag| self.keeps_tag(id, tag));
+                self.tagged = tagged;
+                if let Some(t) = self.map.get_mut(&id).and_then(|e| e.tags_mut()) {
+                    *t = tags;
+                }
+            }
+
+            /// Whether one has a tag. Those that are out for their turn may.
+            fn keeps_tag(&self, id: i32, tag: &str) -> bool {
+                self.map.get(&id).map_or_else(|| self.sections.is_out(id), |e| has_tag(e, tag))
+            }
+
+            /// Gives one a scoreboard tag, or takes it away, which moves nobody. Whether that
+            /// changed anything; None if it is not here, or has nothing to keep tags in.
+            pub fn set_tag(&mut self, id: i32, tag: &str, on: bool) -> Option<bool> {
+                let e = self.map.get_mut(&id).filter(|e| !e.gone())?;
+                e.tags_mut()?;
+                if has_tag(e, tag) == on || on && e.tags().len() >= MOST {
+                    return Some(false);
+                }
+                self.touched.one(id);
+                e.listed_mut().lent = self.sections.moment();
+                let tags = e.tags_mut()?;
+                if !on {
+                    tags.take_away(tag);
+                } else if tags.push(tag) {
+                    let mut tagged = std::mem::take(&mut self.tagged);
+                    tagged.add(id, tag, &|id, tag| self.keeps_tag(id, tag));
+                    self.tagged = tagged;
+                } else {
+                    self.note_tags(id);
+                }
+                Some(true)
+            }
+
+            /// No more than so many have a scoreboard tag, and `with_tag` finds them.
+            pub fn tag_count(&self, tag: &str) -> usize {
+                if self.sections.adrift { usize::MAX } else { self.tagged.with(tag).len() + self.sections.loose.len() }
+            }
+
+            /// Those with a scoreboard tag, in the order they joined. Not for a list of which any
+            /// may have changed (`tag_count`).
+            pub fn with_tag(&self, tag: &str) -> Vec<&$of> {
+                let loose = &self.sections.loose;
+                let here = |id: &i32| self.map.get(id).filter(|e| !e.gone() && has_tag(*e, tag)).map(|e| (*id, e));
+                let mut found: Vec<(i32, &$of)> = self.tagged.with(tag).iter().filter(|id| !loose.contains(id)).filter_map(here).collect();
+                let known = found.len();
+                found.extend(loose.iter().filter_map(here));
+                if found.len() > known {
+                    found.sort_unstable_by_key(|e| e.0);
+                    found.dedup_by_key(|e| e.0);
+                }
+                #[cfg(test)]
+                {
+                    let mut all: Vec<i32> = self.map.iter().filter(|(_, e)| !e.gone() && has_tag(*e, tag)).map(|(&id, _)| id).collect();
+                    all.sort_unstable();
+                    assert_eq!(found.iter().map(|e| e.0).collect::<Vec<_>>(), all, "a search by tag found others than a look at everything");
+                }
+                found.into_iter().map(|e| e.1).collect()
             }
 
             /// Calls `f` with those whose box touches `area`, in no order, until it says so.
-            fn look<'a>(&'a self, area: &Aabb, aside: bool, mut f: impl FnMut(&'a $of) -> bool) -> bool {
+            /// Only those are asked about their box that `want` lets pass.
+            fn look<'a>(&'a self, area: &Aabb, aside: bool, want: impl Fn(&$of) -> bool, mut f: impl FnMut(&'a $of) -> bool) -> bool {
                 let reach = Reach::of(area);
-                let touches = |e: &&$of| !e.gone() && e.bb().intersects(area) && (aside || !e.aside());
+                let touches = |e: &&$of| !e.gone() && want(e) && e.bb().intersects(area) && (aside || !e.aside());
                 if self.sections.adrift {
                     return self.map.values().filter(|e| reach.holds(e.at())).filter(touches).any(f);
                 }
@@ -193,19 +271,17 @@ macro_rules! logged {
                     || (0..loose.len()).filter(|&i| !loose[..i].contains(&loose[i])).filter_map(|i| self.map.get(&loose[i])).filter(|e| reach.holds(e.at())).filter(touches).any(f)
             }
 
-            fn found(&self, area: &Aabb, aside: bool) -> Vec<&$of> {
+            fn found(&self, area: &Aabb, aside: bool, want: impl Fn(&$of) -> bool) -> Vec<&$of> {
                 let mut found = Vec::new();
-                self.look(area, aside, |e| {
+                self.look(area, aside, &want, |e| {
                     found.push(e);
                     false
                 });
-                if found.len() > 1 {
-                    found.sort_by_cached_key(|e| turn(e.listed(), e.at()));
-                }
+                self.in_turn(&mut found);
                 #[cfg(test)]
                 {
                     let (reach, mut b) = (Reach::of(area), found.iter().map(|e| e.listed().id).collect::<Vec<_>>());
-                    let is = |e: &$of| reach.holds(e.at()) && !e.gone() && e.bb().intersects(area) && (aside || !e.aside());
+                    let is = |e: &$of| reach.holds(e.at()) && !e.gone() && want(e) && e.bb().intersects(area) && (aside || !e.aside());
                     let mut a: Vec<i32> = self.map.iter().filter(|(_, e)| is(e)).map(|(&id, _)| id).collect();
                     a.sort_unstable();
                     b.sort_unstable();
@@ -214,21 +290,42 @@ macro_rules! logged {
                 found
             }
 
+            /// In the order of a search by place.
+            fn in_turn(&self, found: &mut Vec<&$of>) {
+                if found.len() > 1 {
+                    found.sort_by_cached_key(|e| turn(e.listed(), e.at()));
+                }
+            }
+
+            /// `near`, of those that `want` lets pass. With a scoreboard tag those without it may be
+            /// missing.
+            pub fn near_that(&self, area: &Aabb, tag: Option<&str>, want: impl Fn(&$of) -> bool) -> Vec<&$of> {
+                let reach = Reach::of(area);
+                let few = 16 + self.sections.effort(&reach);
+                let Some(tag) = tag.filter(|t| self.tag_count(t) <= few) else {
+                    return self.found(area, true, want);
+                };
+                let mut found = self.with_tag(tag);
+                found.retain(|e| want(e) && reach.holds(e.at()) && e.bb().intersects(area));
+                self.in_turn(&mut found);
+                found
+            }
+
             /// Those whose box touches `area`, in the order vanilla finds them
             /// (`Level.getEntities`).
             pub fn near(&self, area: &Aabb) -> Vec<&$of> {
-                self.found(area, true)
+                self.found(area, true, |_| true)
             }
 
             /// The same without arrows, markers and the like (`Lives::aside`).
             #[allow(dead_code)]
             pub fn bodies_near(&self, area: &Aabb) -> Vec<&$of> {
-                self.found(area, false)
+                self.found(area, false, |_| true)
             }
 
             /// Whether one of those is such a one.
             pub fn any_near(&self, area: &Aabb, mut f: impl FnMut(&$of) -> bool) -> bool {
-                self.look(area, true, |e| f(e))
+                self.look(area, true, |_| true, |e| f(e))
             }
 
             /// The one with this UUID.
@@ -282,6 +379,10 @@ logged!(
     Entity,
     hash_map
 );
+
+fn has_tag(e: &impl Lives, tag: &str) -> bool {
+    e.tags().iter().any(|t| t == tag)
+}
 
 /// With fewer mobs than this, looking at each is done sooner than sharing them out.
 const FEW: usize = if cfg!(test) { 8 } else { 1024 };

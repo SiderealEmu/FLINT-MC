@@ -93,7 +93,7 @@ impl Occupant {
         if !bee::lives_in_hives(m.ty) {
             return None;
         }
-        m.uuid = uuid::Uuid::new_v4();
+        m.uuid = crate::game::ids::new_uuid();
         m.no_gravity = true;
         if m.ty != ty::BEE {
             return Some(m); // let in by a data pack

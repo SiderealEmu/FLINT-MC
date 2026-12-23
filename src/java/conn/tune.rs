@@ -210,7 +210,7 @@ impl Play {
     }
 
     pub(super) fn real_chunks(&self) -> View {
-        View::java(self.center, self.real_radius())
+        View::java(self.center, self.real_radius()).seeing(self.view as i32)
     }
 
     /// Use the tuned view distance, telling the client and the game when it changed.

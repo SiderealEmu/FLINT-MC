@@ -16,6 +16,7 @@ use crate::data::blocks::{flag, registry};
 use crate::world::worldgen::feature::level::{self as wl, Region};
 use crate::world::worldgen::feature::{self as wf, Features};
 use crate::world::worldgen::rand::Random;
+use crate::world::worldgen::layers::Layers;
 use crate::world::worldgen::terrain::Proto;
 use serde_json::Value;
 use std::collections::HashSet;
@@ -230,7 +231,7 @@ impl Sim {
                 protos.push(crate::world::pipeline::from_chunk(&c, cp.x, cp.z));
             }
         }
-        let before: Vec<Vec<u16>> = protos.iter().map(|p| p.blocks.clone()).collect();
+        let before: Vec<Layers<u16>> = protos.iter().map(|p| p.blocks.clone()).collect();
         let mut rand = Random::legacy(fastrand::i64(..));
         let sea_level = self.world.sea_level();
         let dim = self.dim();
@@ -258,7 +259,7 @@ impl Sim {
     }
 
     /// Writes what a feature changed into the world.
-    fn apply_region(&mut self, protos: &[Proto], before: &[Vec<u16>]) {
+    fn apply_region(&mut self, protos: &[Proto], before: &[Layers<u16>]) {
         let mut changed: Vec<(P, u16)> = Vec::new();
         for (pr, old) in protos.iter().zip(before) {
             for (j, (&a, &b)) in old.iter().zip(pr.blocks.iter()).enumerate() {
