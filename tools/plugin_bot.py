@@ -6153,6 +6153,7 @@ def votes(op, user, out, folder):
     config(port); reload(op); before = os.path.getmtime(os.path.join(mine, 'token.txt'))
     with open(os.path.join(mine, 'token.txt')) as f: token = f.read().strip()
     r = re.sub('§.', '', ' '.join(op.run('votes')))
+    def counted(name, before=r): return int(m[1]) if (m := re.search(rf'{name} (\d+)', before)) else 0   # (votes of earlier runs stay)
     expect(re.fullmatch('[a-z2-7]{32}', token) and f'Votes come in on port {port}' in r, f'a plugin listens on the port its owner allowed, with a token it made up ({r})')
 
     fresh(); s, challenge = call(); ok = answer(s, message('pluguser', 'Best Servers', challenge, token))
@@ -6181,7 +6182,7 @@ def votes(op, user, out, folder):
     wait(away, 'Thank you', 4.0); got = owned('PlugAway')
     expect(r == [{'status': 'ok'}] * 2 and any('Thank you for 2 votes while you were away!' in c for c in away.chat) and got == '4', f'who was away gets it when they come ({r}, {away.chat[-2:]}, {got})')
     away.run('clear'); r = re.sub('§.', '', ' '.join(away.run('votes')))
-    expect('PlugUser 3' in r and 'Yours: 2' in r and 'token' not in r, f'/votes tells who votes the most, and no secrets ({r})')
+    expect(f'PlugUser {counted("PlugUser") + 3}' in r and f'Yours: {counted("plugaway") + 2}' in r and 'token' not in r, f'/votes tells who votes the most, and no secrets ({r})')
     r = away.run('votes test PlugOp', 0.5); no = owned('PlugOp'); op.run('votes test PlugOp', 0.5)
     expect(not no and owned('PlugOp') == '2', f'operators can try it out, and only they ({r}, {owned("PlugOp")})')
     away.sock.close()
