@@ -102,6 +102,8 @@ mod bundle_tests;
 #[cfg(test)]
 mod interact_tests;
 #[cfg(test)]
+mod recipe_book_tests;
+#[cfg(test)]
 mod jukebox_tests;
 #[cfg(test)]
 mod plugin_block_tests;
@@ -2147,11 +2149,26 @@ impl Sim {
                     }
                     match slot {
                         Some(i) if (i as usize) < inventory::SIZE && i as usize != inventory::RESULT => {
-                            p.inv.set(i as usize, item);
+                            let i = i as usize;
+                            p.inv.set(i, item);
+                            // (`setRemoteSlot`: the client has it there already.)
+                            if p.menu.kind == menu::MenuKind::Inventory {
+                                p.inv.dirty &= !(1 << i);
+                            }
+                            if i >= inventory::CRAFT {
+                                self.with_view(id, |v| v.update_result());
+                            }
                             self.tell_inventory(id);
                         }
                         Some(_) => {}
                         None => {
+                            // `dropSpamThrottler`.
+                            let thrown = &mut self.cmd.conns.entry(id).or_default().thrown;
+                            if *thrown >= 1480 {
+                                log::warn!("Player {} was dropping items too fast in creative mode, ignoring.", self.players[&id].snap.name);
+                                return;
+                            }
+                            *thrown += 20;
                             if !item.is_empty() {
                                 self.toss(id, item);
                             }

@@ -2416,7 +2416,7 @@ impl Play {
             sb::SET_CREATIVE_MODE_SLOT => {
                 let slot = r.i16_be()?;
                 let item = crate::game::ItemStack::read_java_untrusted(&mut r)?;
-                let slot = if slot < 0 { None } else { Some(inventory::from_java(slot).ok_or_else(|| err("bad slot"))? as u8) };
+                let slot = if slot < 0 { None } else { Some(inventory::from_java(slot).map_or(u8::MAX, |s| s as u8)) };
                 self.game.send(ToGame::CreativeSet { id: me, slot, item });
             }
             sb::CONTAINER_CLICK => {

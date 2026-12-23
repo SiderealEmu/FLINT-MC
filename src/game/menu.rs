@@ -1723,13 +1723,12 @@ impl View<'_> {
         };
         let gh = grid.len() / gw;
         let r = recipes();
+        // (What a furnace takes in a crafting grid, or the other way round, is a client's error.)
         let mut ings: Vec<&recipe::Ing> = Vec::new();
         let mut slot_ing: Vec<i32> = Vec::new();
         let (rw, rh) = match &r.get(recipe).kind {
             recipe::Kind::Shaped { w, h, cells, .. } => {
-                if *w as usize > gw || *h as usize > gh {
-                    return (false, drops);
-                }
+                // (One too big for the grid is laid out as far as it goes. Clients offer none.)
                 for c in cells.iter() {
                     match c {
                         Some(i) => {
@@ -1758,7 +1757,7 @@ impl View<'_> {
                 ings.extend((0..9).map(|i| if i == 4 { source } else { material }));
                 (gw, gh)
             }
-            recipe::Kind::Cooking { station, ing, .. } if self.menu.kind.is_furnace() && *station == self.station() => {
+            recipe::Kind::Cooking { ing, .. } if self.menu.kind.is_furnace() => {
                 ings.push(ing);
                 (1, 1)
             }
@@ -1790,6 +1789,7 @@ impl View<'_> {
         let assign = |n: u32| -> Option<Vec<Stock>> { pick(&ings, &counts, n) };
         if assign(1).is_none() {
             self.clear_grid(&clear, &mut drops);
+            self.update_result();
             return (true, drops);
         }
         let items: Vec<ItemStack> = grid.iter().map(|&a| self.at(a).clone()).collect();

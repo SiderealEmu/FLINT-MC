@@ -4,6 +4,7 @@ game rules in the world options, data of mobs and blocks (F3 + I), a spectator's
 button on every block and every mob.
 
   ask_sweep.py VANILLA_PORT:RCON FLINT_PORT:RCON PASSWORD REPORTS [menus] [data] [spectate] [blocks] [mobs]
+               [creative] [writing]
 
 Both servers: a fresh superflat world, offline mode, spawn protection off. After every question a player asks for the data
 of a block that has none, with a number of its own: what comes before that answer belongs to the question. ONLY=text plays
@@ -26,7 +27,7 @@ from javabot import rvi, st, vi
 from vanilla_run import Rcon, nbt
 
 ME, OTHER = 'Asker', 'Friend'
-ALL = ['menus', 'data', 'spectate', 'blocks', 'mobs']
+ALL = ['menus', 'data', 'spectate', 'blocks', 'mobs', 'creative', 'writing']
 # (What a player hears of all the time.)
 NOISE = 'set_time move_entity_pos move_entity_rot move_entity_pos_rot rotate_head set_entity_motion entity_position_sync system_chat_ player_info_update waypoint level_chunk_with_light set_chunk_cache_center'.split()
 SPOT = (0, -60, 0)
@@ -272,6 +273,75 @@ def javabot_uuid(name):
     return bytes(h)
 
 
+def creative(sides):
+    item = {n.removeprefix('minecraft:'): i for i, n in Bot.kinds['item'].items()}
+
+    def stack(name, count=1): return vi(count) + vi(item[name]) + b'\0\0' if count else b'\0'
+    asks = [(f'{n} x{c} in {slot}', slot, stack(n, c)) for slot, n, c in (
+        (36, 'stone', 1), (36, 'stone', 64), (36, 'stone', 65), (36, 'stone', 99), (36, 'stone', 1), (36, 'air', 0), (0, 'stone', 5), (1, 'stone', 5), (4, 'oak_log', 5), (1, 'air', 0), (4, 'air', 0),
+        (45, 'shield', 1), (45, 'shield', 2), (45, 'torch', 3), (45, 'air', 0), (46, 'stone', 1), (200, 'stone', 1), (5, 'iron_helmet', 1), (5, 'iron_helmet', 1), (5, 'diamond_helmet', 1), (5, 'dirt', 5),
+        (5, 'carved_pumpkin', 1), (6, 'elytra', 1), (6, 'golden_chestplate', 1), (6, 'air', 0), (7, 'leather_leggings', 1), (8, 'netherite_boots', 1), (8, 'iron_helmet', 1), (5, 'air', 0), (7, 'air', 0), (8, 'air', 0),
+        (9, 'map', 1), (35, 'egg', 16), (35, 'egg', 17), (35, 'ender_pearl', 16), (44, 'clock', 64), (40, 'bundle', 1), (40, 'air', 0), (-1, 'stone', 3), (-999, 'egg', 17), (-1, 'air', 0), (-2, 'iron_sword', 1))]
+    asks = wanted(asks)
+    for mode in 'creative', 'survival':
+        both(sides, lambda s: (s.cmd(f'op {ME}'), s.cmd(f'recipe give {ME} *'), s.cmd(f'clear {ME}'), s.cmd('kill @e[type=item]'), s.cmd(f'gamemode {mode} {ME}'), s.wait(1)))
+        # (Each alone: some of it comes at the end of the tick, and somebody watches.)
+        heard = both(sides, lambda s: [one_slot(s, slot, stack) for _, slot, stack in asks])
+        told(f'put into a slot, {mode}', [a[0] for a in asks], heard)
+    # Thrown as fast as can be: how many come out?
+    both(sides, lambda s: (s.cmd('tick unfreeze'), s.cmd(f'gamemode creative {ME}'), s.wait(5), s.cmd('kill @e[type=item]')))
+    both(sides, lambda s: [s.send('set_creative_mode_slot', struct.pack('>h', -1) + stack('stone', 1 + i % 64)) for i in range(200)])
+    both(sides, lambda s: s.wait(1))
+    print('thrown at once:', *both(sides, lambda s: s.cmd('execute store result score n n run data get entity @e[type=item,limit=1] Item.count') and s.cmd('execute if entity @e[type=item]')))
+
+
+def writing(sides):
+    book = lambda slot, pages, title=None: ('edit_book', vi(slot) + vi(len(pages)) + b''.join(map(st, pages)) + (b'\1' + st(title) if title is not None else b'\0'))
+    long = 'Ünicode ' * 100
+    texts = (['a'], [], ['', 'two', ''], ['a\nb', '§cred§r', '{"text":"x"}', '\t\x07'], [long[:1024]], ['p'] * 100)
+    held = ('writable_book', 'written_book', 'writable_book[custom_name="Diary",writable_book_content={pages:["old"]}]', 'stick[writable_book_content={pages:["old"]}]', 'stick', 'writable_book[lore=["l"],enchantments={sharpness:3},max_stack_size=16] 5')
+    asks = [(f'{h} in {slot}: {len(t)} pages, title {title!r}', h, slot, book(slot, t, title)) for h in held for slot in (0, 3, 40) for t in texts[:3] for title in (None, 'Mine')]
+    asks += [(f'pages {i}, title {title!r}', held[0], 0, book(0, t, title)) for i, t in enumerate(texts) for title in (None, '', '§aA' + 'x' * 28, ' Mine ')]
+    asks += [(f'slot {n}', held[0], 9, book(n, ['a'])) for n in (9, 36, 41, -1, 100)]
+    asks = wanted(asks)
+
+    def one_book(s, a):
+        where = f'container.{a[2]}' if a[2] != 40 else 'weapon.offhand'
+        s.cmd(f'clear {ME}')
+        s.cmd(f'item replace entity {ME} {where} with {a[1]}')
+        s.bot.pump(0.03)
+        return s.ask(a[3])[0] + [s.cmd(f'data get entity {ME} Inventory'), s.cmd(f'data get entity {ME} equipment')]
+    both(sides, lambda s: (s.cmd(f'op {ME}'), s.cmd(f'recipe give {ME} *'), s.cmd(f'gamemode survival {ME}'), s.wait(1)))
+    told('books written', [a[0] for a in asks], both(sides, lambda s: [one_book(s, a) for a in asks]), lambda x: '' if x.startswith(('update_adv', 'recipe_book')) else x)
+
+    at = (2, -60, 0)
+    sign = lambda lines, side=1, at=at: ('sign_update', javabot.pos_long(*at) + b''.join(map(st, lines)) + vi(side))
+    signs = ('oak_sign', 'oak_sign{front_text:{messages:[{text:"x",color:"red",bold:true},"b","c","d"],color:"blue",has_glowing_text:1b}}', 'oak_hanging_sign', 'oak_sign{is_waxed:1b}', 'stone')
+    lines = (['a', 'b', 'c', 'd'], ['', '', '', ''], ['§cred', '{"text":"x"}', 'x' * 384, ' a '], ['§k§l', 'ü\n', '\x07', '§'])
+    asks = [(f'{b}, {"clicked" if c else "not clicked"}, side {side}, lines {i}', b, c, sign(l, side)) for b in signs for c in (1, 0) for side in (0, 1) for i, l in enumerate(lines)]
+    asks = wanted(asks)
+
+    def one_sign(s, a):
+        s.cmd('setblock {} {} {} air strict'.format(*at))
+        s.cmd('setblock {} {} {} {} strict'.format(*at, a[1]))
+        # (Seen from its front, or not at all.)
+        if a[2]: s.bot.use_on(*at, face=3)
+        s.bot.pump(0.03)
+        first = s.ask(a[3])[0]
+        return first + ['again: ' + x for x in s.ask(a[3])[0]] + [s.cmd('data get block {} {} {}'.format(*at))]
+    both(sides, lambda s: (s.cmd(f'clear {ME}'), s.wait(0.3)))
+    told('signs written', [a[0] for a in asks], both(sides, lambda s: [one_sign(s, a) for a in asks]))
+    both(sides, lambda s: s.cmd('setblock {} {} {} air strict'.format(*at)))
+
+
+def one_slot(s, slot, stack):
+    s.friend.log.clear()
+    out = s.ask(('set_creative_mode_slot', struct.pack('>h', slot) + stack))[0]
+    s.friend.pump(0.06)
+    skip = lambda x: x.startswith(('block_update', 'update_advancements', 'recipe_book_add', 'level_particles'))
+    return [x for x in out if not skip(x)] + ['watcher: ' + x for x in (f'{n} {x}' for _, n, x in s.friend.log) if not skip(x)]
+
+
 def main():
     global KINDS, REPORTS
     vanilla, flint, password, REPORTS, *what = sys.argv[1:]
@@ -282,7 +352,7 @@ def main():
         Bot.kinds[reg.removeprefix('minecraft:')] = {e['protocol_id']: n for n, e in v['entries'].items()}
     KINDS = sorted(n.removeprefix('minecraft:') for n in Bot.kinds['entity_type'].values())
     sides = [Side(vanilla, password), Side(flint, password)]
-    for w in what or ALL: {'menus': menus, 'data': data, 'spectate': spectate, 'blocks': blocks, 'mobs': picks}[w](sides)
+    for w in what or ALL: {'menus': menus, 'data': data, 'spectate': spectate, 'blocks': blocks, 'mobs': picks, 'creative': creative, 'writing': writing}[w](sides)
 
 
 if __name__ == '__main__':
