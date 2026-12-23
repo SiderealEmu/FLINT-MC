@@ -10,7 +10,7 @@ use crate::net::tune::{Throttle, Tuner};
 /// that a movement or a hit can be stuck behind.
 const BACKLOG_FOR: Duration = Duration::from_millis(100);
 /// The bounds of that in bytes, and what it is before the speed is known.
-const BACKLOG: std::ops::RangeInclusive<usize> = 32 * 1024..=512 * 1024;
+const BACKLOG: std::ops::RangeInclusive<usize> = 32 * 1024..=256 * 1024;
 const FIRST_BACKLOG: usize = 128 * 1024;
 /// RakNet's window grows by what is confirmed while it is full, so it is kept full.
 const RAKNET_BACKLOG: usize = 256 * 1024;
@@ -287,6 +287,6 @@ mod tests {
         // 20 Mbit/s: 250 kB in a tenth of a second.
         assert_eq!(backlog_room(125_000, Duration::from_millis(50)), 250_000);
         assert_eq!(backlog_room(10_000, Duration::from_secs(1)), 32 * 1024);
-        assert_eq!(backlog_room(1 << 20, Duration::ZERO), 512 * 1024);
+        assert_eq!(backlog_room(1 << 20, Duration::ZERO), 256 * 1024);
     }
 }

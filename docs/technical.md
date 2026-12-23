@@ -1407,7 +1407,7 @@ during a quarter of a second and two round trips (measured from its confirmation
 chunks, 64 before anything is measured), in several batches so that the next one follows before
 the last is confirmed; a client that never confirms gets everything after 10 seconds. A Bedrock
 connection stops queueing chunks while the transport holds back more than the line carries in a
-tenth of a second (32 to 512 KB, measured by how fast it drains; always 256 KB for RakNet).
+tenth of a second (32 to 256 KB, measured by how fast it drains; always 256 KB for RakNet).
 While chunks go out and the client answers late, that room is halved, down to 16 KB, before
 anything counts as trouble: a view of 96 chunks then takes longer to fill, instead of being cut
 short. Players on the same machine or network get compression level 1 (bandwidth is free there,
