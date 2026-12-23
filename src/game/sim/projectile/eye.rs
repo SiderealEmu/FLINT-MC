@@ -78,8 +78,15 @@ impl Sim {
                 return false;
             }
         }
-        // `startUsingItem`: over in the next tick, and heard if any eye is left then.
-        self.start_vibration(id, slot);
+        // `startUsingItem`: the hand is up until the button is let go (Bedrock games raise none). It is
+        // heard now, and at the end if any eye is left then.
+        let java = p.snap.edition == Edition::Java;
+        if !java || p.using.is_none() {
+            self.start_vibration(id, slot);
+        }
+        if java {
+            self.start_using(id, hand);
+        }
         let Some(target) = self.nearest_eye_structure([s.pos[0].floor() as i32, s.pos[1].floor() as i32, s.pos[2].floor() as i32]) else {
             return true;
         };
@@ -92,9 +99,14 @@ impl Sim {
         let pitch = 0.33 + fastrand::f32() * (0.5 - 0.33);
         self.projectile_sound(s.pos, "entity.ender_eye.launch", 1.0, pitch);
         if !creative {
-            let mut st = stack;
+            let (mut st, st_id) = (stack.clone(), stack.id);
             st.shrink(1);
             if let Some(p) = self.players.get_mut(&id) {
+                // (The last one thrown, the player goes on using nothing.)
+                if let Some(u) = p.using.as_mut().filter(|u| st.is_empty() && u.item == st_id) {
+                    u.item = 0;
+                    p.emit.using = None;
+                }
                 p.inv.set(slot, st);
             }
         }

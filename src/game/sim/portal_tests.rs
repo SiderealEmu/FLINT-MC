@@ -316,6 +316,15 @@ fn spectators_click_on_portals() {
     let click = |t: &mut Sim, x: i32| {
         t.enter_player(a);
         t.handle(ToGame::UseItemOn { id: a, hand: 0, x, y: -59, z: 8, face: 2, cursor: [0.5; 3], sneaking: false, seq: 1 });
+        // (The far side takes a moment to be there.)
+        for _ in 0..200 {
+            if t.players[&a].portal.trip.is_none() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            t.enter_player(a);
+            t.trip_goes_on(a);
+        }
         t.flush();
     };
     let told = |evs: &[Arc<Event>]| evs.iter().find_map(|e| match &**e {

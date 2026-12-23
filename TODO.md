@@ -334,6 +334,10 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   whitelist, broken packets) is what vanilla tells them (`tools/parity/farewell.py`)
 - [x] A day in villages and wild land goes as in vanilla (`tools/parity/days.py`); machines, falling
   sand and fluids go on one chunk further out than entities
+- [x] Every message, sound, effect and tag that vanilla's code names is there: spectators go through a
+  portal by clicking on it, waxed hanging signs have a thud of their own, the hand stays up after an
+  eye of ender until the button is let go; every advancement trigger was set off on both
+  (`tools/parity/triggers.py`)
 - [x] A frozen game (`/tick freeze`): chunks still bring their mobs, and what carries a player moves
 - [x] The random tests again under the rules of the Nether and the End (`tools/parity/odd_dims.py`):
   exploding beds, explosions, fights, digging, clicks, dispensers, redstone; and who comes first
