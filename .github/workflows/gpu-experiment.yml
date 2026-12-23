@@ -21,8 +21,9 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
       # What the CPU makes of the land, and how long it takes: Flint's own code, built once.
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
         id: cpu
         with:
           path: cpu
@@ -35,6 +36,11 @@ jobs:
           cargo test --release --no-run --message-format=json 2>/dev/null > built.json || cargo test --release --no-run
           mkdir -p cpu
           cp "$(python3 -c 'import json;print([j["executable"] for j in map(json.loads,open("built.json")) if j.get("executable")][-1])')" cpu/flint-tests
+      - if: steps.cpu.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: cpu
+          key: ${{ steps.cpu.outputs.cache-primary-key }}
       - name: The processor's side
         run: |
           sysctl -n machdep.cpu.brand_string hw.ncpu
