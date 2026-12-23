@@ -31,6 +31,9 @@ pub enum Check {
 /// Something a screen action does outside the screen, carried out by the game loop.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Fx {
+    /// What had no room in the inventory (a bucket left over from a cake, a result taken at
+    /// once): it falls out, and nobody threw it (`Player.drop` without `thrownFromHand`).
+    Spill(ItemStack),
     /// A furnace's output was taken (its stored experience pops out).
     FurnaceOutput,
     /// Take this many experience levels from the player.

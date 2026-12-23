@@ -379,7 +379,7 @@ impl View<'_> {
             // `tryTransfer`: only as much as fits leaves the slot.
             let mut n = 0;
             if let (Some(w), true) = (item_weight(clicked), fits(clicked)) {
-                let mut taken = self.safe_take(i, clicked.count, c.room_for(w), drops);
+                let mut taken = self.safe_take(i, clicked.count, c.room_for(w));
                 n = c.try_insert(&mut taken);
             }
             self.fx.push(Fx::Bundle(if n > 0 { INSERT } else { INSERT_FAIL }));

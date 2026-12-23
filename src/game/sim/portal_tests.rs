@@ -335,7 +335,8 @@ fn spectators_click_on_portals() {
     click(&mut t, 8);
     let evs = drain(&mut ra);
     assert!(change(&evs).is_none(), "there is no portal in the Nether yet, and a spectator makes none");
-    assert!(told(&evs).is_some_and(|t| t.starts_with("Unable to teleport")));
+    // (Without vanilla's language file the words are their key.)
+    assert!(told(&evs).is_some_and(|t| t == "spectator.cannot_teleport" || t.starts_with("Unable to teleport")));
     // Not inside, not even beside it: a click is enough.
     click(&mut t, 12);
     let evs = drain(&mut ra);

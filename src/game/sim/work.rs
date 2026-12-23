@@ -85,6 +85,7 @@ impl Sim {
                         self.beacon_chosen(b, primary, secondary);
                     }
                 }
+                Fx::Spill(stack) => self.throw_from(id, stack, false),
                 Fx::Stat(stat, n) => self.award_stat(id, stat, n),
                 Fx::Bundle(kind) => self.bundle_sound(id, kind),
                 Fx::Brewed(contents) => self.adv_brewed(id, &contents),

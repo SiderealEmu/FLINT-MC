@@ -2225,13 +2225,10 @@ impl Sim {
                     return;
                 }
                 let recipe = d.recipe;
-                let Some((ghost, drops)) = self.use_screen(id, |v| v.place_recipe(recipe, max)) else { return self.resync(id) };
+                let Some(ghost) = self.use_screen(id, |v| v.place_recipe(recipe, max)) else { return self.resync(id) };
                 let Some(p) = self.players.get(&id) else { return };
                 if ghost {
                     p.send(Event::GhostRecipe { window, display });
-                }
-                for s in drops {
-                    self.throw_from(id, s, false);
                 }
             }
             ToGame::BookSettings { id, book, open, filtering } => {
