@@ -448,6 +448,44 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Someone goes back and forth for a while: what is behind them is forgotten and asked for
+    /// again while steps next to it wait and run. Every worker lives through it, and in the end
+    /// all of the view is there.
+    #[test]
+    fn far_views_come_and_go() {
+        if !std::path::Path::new("cache").exists() && std::env::var("FLINT_CACHE").is_err() {
+            eprintln!("skipped: no vanilla data");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("flint-far-walk-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let opts = GenOptions { structures: false, level_type: "normal".into(), seed: "12345".into(), threads: 3, far: Some(FarOptions { real_distance: 2, view_distance: 5 }), generator_settings: None };
+        let w = World::open_with(&dir, 1, 256, &opts).unwrap();
+        let far = w.far.as_ref().unwrap();
+        let workers = Arc::strong_count(&far.pipeline);
+        let mut rng = fastrand::Rng::with_seed(7);
+        let mut at = ChunkPos { x: 40, z: -30 };
+        let end = Instant::now() + Duration::from_secs(4);
+        let mut now = 0;
+        while Instant::now() < end {
+            at = ChunkPos { x: 40 + rng.i32(-9..=9), z: -30 + rng.i32(-9..=9) };
+            for dz in -5..=5 {
+                for dx in -5..=5 {
+                    let _ = w.java_far_ready(ChunkPos { x: at.x + dx, z: at.z + dz });
+                }
+            }
+            std::thread::sleep(Duration::from_millis(rng.u64(1..12)));
+            // (By now nobody remembers the last place.)
+            now += GONE_SECS;
+            far.evict([(at, 5)].into_iter(), now);
+            assert_eq!(Arc::strong_count(&far.pipeline), workers, "a worker died");
+        }
+        wait_far(&w, at, 5);
+        w.stop_generation();
+        drop(w);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     fn rss_mb() -> f64 {
         let statm = std::fs::read_to_string("/proc/self/statm").unwrap_or_default();
         statm.split(' ').nth(1).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0) * 4096.0 / 1e6
