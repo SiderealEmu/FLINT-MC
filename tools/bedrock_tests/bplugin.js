@@ -2892,6 +2892,99 @@ async function graves(c, run, eye, rid) {
   await run('/kill @e[type=item]'); await run('/clear'); await run('/experience set BedPlug 0 levels'); await run('/gamemode creative'); await run('/gamerule spawn_mobs true')
 }
 
+// The game's own screens (API 0.72), with the locks plugin: a chest of somebody else's, and what
+// comes out of a crafting table, which the client works out for itself.
+async function locks(c, run, eye) {
+  const fx = Math.floor(eye.x), fy = Math.round(eye.y - 1.62), fz = Math.floor(eye.z)
+  const plain = o => JSON.stringify(o, (k, v) => typeof v === 'bigint' ? String(v) : v)
+  const texts = () => (c.got.text || []).map(t => (t.message || '').replace(/§./g, ''))
+  await run('/clear'); await run('/gamemode survival')
+  await run(`/fill ${fx - 4} ${fy} ${fz - 4} ${fx + 4} ${fy + 3} ${fz + 4} air`); await run(`/tp BedPlug ${fx + 0.5} ${fy} ${fz + 0.5} facing ${fx + 0.5} ${fy + 0.5} ${fz + 2.5}`, 600)
+  // (Eyes at 1.62, the middle of the block 2 away and half a block up: 29 degrees down.)
+  for (let i = 0; i < 4; i++) { input(c, { x: fx + 0.5, y: eye.y, z: fz + 0.5 }, { yaw: 0, head_yaw: 0, pitch: 29 }); await sleep(50) }
+  let nextReq = -1501
+  const slot = (container_id, s, stack_id) => ({ slot_type: { container_id }, slot: s, stack_id })
+  const request = async actions => {
+    const id = nextReq; nextReq -= 2
+    c.got.item_stack_response = []; c.got.text = []; c.got.inventory_content = []; c.got.set_title = []
+    c.queue('item_stack_request', { requests: [{ request_id: id, actions, custom_names: [], cause: 'chat_public' }] })
+    await sleep(500)
+    return (c.got.item_stack_response || []).flatMap(p => p.responses).find(x => x.request_id === id)
+  }
+  const open = async at => {
+    c.got.container_open = []; c.got.inventory_content = []
+    c.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0, legacy_transactions: undefined }, transaction_type: 'item_use', actions: [],
+      transaction_data: { action_type: 'click_block', trigger_type: 'player_input', block_position: at, face: 2, hotbar_slot: 8, hand: 'main_hand',
+        held_item: { network_id: 0, count: 0, metadata: 0, has_stack_id: false, block_runtime_id: 0, extra: { has_nbt: 'false', can_place_on: [], can_destroy: [] } },
+        player_pos: { x: fx + 0.5, y: eye.y, z: fz + 0.5 }, click_pos: { x: 0.5, y: 0.5, z: 0 }, block_runtime_id: 0, client_prediction: 'success', client_cooldown_state: 'off' } } })
+    await sleep(800)
+    return (c.got.container_open || [])[0]
+  }
+  const shut = async w => { if (w) { c.queue('container_close', { window_id: w.window_id, window_type: 'none', server: false }); await sleep(400) } }
+  const holding = async () => (await run('/data get entity @s Inventory', 600)).join(' ').replace(/§./g, '')
+
+  const box = { x: fx, y: fy, z: fz + 2 }, where = `${box.x} ${box.y} ${box.z}`
+  await run(`/setblock ${where} minecraft:barrel`)
+  let r = await run('/lock')
+  const kept = (await run(`/data get block ${where}`)).join(' ').replace(/§./g, '')
+  const uuid = (/owner: "([0-9a-f-]+) BedPlug"/.exec(kept) || [])[1]
+  // (Now it is Steve's.)
+  await run(`/setblock ${where} air`); await run(`/setblock ${where} minecraft:barrel`)
+  const path = kept.includes('minecraft:custom_data') ? 'components."minecraft:custom_data"."flint:plugins".locks.owner' : '"flint:plugins".locks.owner'
+  await run(`/data modify block ${where} ${path} set value "00000000-0000-0000-0000-000000000001 Steve"`)
+  await run(`/item replace block ${where} container.0 with minecraft:diamond 5`)
+  await run('/item replace entity BedPlug hotbar.0 with minecraft:dirt 4', 500)
+  const dirt = (c.got.inventory_slot || []).filter(p => p.slot === 0 && p.item && p.item.network_id).pop()
+  let w = await open(box)
+  const there = (c.got.inventory_content || []).filter(p => w && p.window_id === w.window_id).pop()
+  const gem = there && there.input[0]
+  const took = await request([{ type_id: 'take', legacy_type_id: 0, count: 5, source: slot('barrel', 0, gem ? gem.stack_id : 0), destination: slot('hotbar', 3, 0) }])
+  const said = [...texts(), ...(c.got.set_title || []).map(t => plain(t).replace(/§./g, ''))]
+  const put = await request([{ type_id: 'place', legacy_type_id: 1, count: 4, source: slot('hotbar', 0, dirt ? dirt.item.stack_id : 0), destination: slot('barrel', 1, 0) }])
+  await shut(w)
+  const inside = (await run(`/data get block ${where} Items`)).join(' ').replace(/§./g, '')
+  check('a Bedrock player gets nothing out of a barrel somebody locked', r.some(t => t.includes('Only you take things out')) && uuid && gem && gem.count === 5 && took && took.status !== 'ok' && said.some(t => t.includes("This is Steve's")),
+    short([r, kept, gem, took, said]))
+  check('but may leave something there', put && put.status === 'ok' && /count: 5[^}]*"minecraft:diamond"/.test(inside) && /dirt/.test(inside), short([put, inside]))
+  await run('/clear')
+
+  // A sword at a table: the client shows its own, and is told of the one it has.
+  const table = { x: fx, y: fy, z: fz + 2 }
+  await run(`/setblock ${where} minecraft:crafting_table`)
+  const cd = (c.got.crafting_data || [])[0] || {}, reg = ((c.got.item_registry || [])[0] || {}).itemstates || []
+  const itemId = n => (reg.find(i => i.name === n) || {}).runtime_id
+  const recipe = n => (cd.shaped_recipes || []).find(x => x.output[0].network_id === itemId(n) && x.block === 'crafting_table')
+  const lay = async (what, cells) => {
+    c.got.inventory_slot = []
+    for (let i = 0; i < what.length; i++) await run(`/item replace entity BedPlug hotbar.${i} with minecraft:${what[i]}`, 300)
+    const ids = what.map((_, i) => ((c.got.inventory_slot || []).filter(p => p.slot === i && p.item && p.item.network_id).pop() || { item: {} }).item.stack_id || 0)
+    w = await open(table)
+    const r = await request(cells.map(([cell, from]) => ({ type_id: 'place', legacy_type_id: 1, count: 1, source: slot('hotbar', from, ids[from]), destination: slot('crafting_input', 32 + cell, 0) })))
+    const g = r && r.containers && r.containers.find(k => k.slot_type.container_id === 'crafting_input')
+    return { r, uses: cells.map(([cell]) => ({ type_id: 'consume', legacy_type_id: 5, count: 1, source: slot('crafting_input', 32 + cell, ((g && g.slots.find(k => k.slot === 32 + cell)) || {}).item_stack_id || 0) })) }
+  }
+  const make = (n, uses) => {
+    c.got.inventory_slot = []
+    return request([{ type_id: 'craft_recipe', legacy_type_id: 10, recipe_network_id: (recipe(n) || {}).network_id || 0, times_crafted: 1 }, ...uses,
+      { type_id: 'take', legacy_type_id: 0, count: 1, source: slot('creative_output', 50, 0), destination: slot('hotbar', 7, 0) }])
+  }
+  let laid = await lay(['diamond 2', 'stick'], [[1, 0], [4, 0], [7, 1]])
+  const sword = await make('minecraft:diamond_sword', laid.uses)
+  const told = (c.got.inventory_slot || []).filter(p => p.slot === 7 && p.item && p.item.network_id).pop() || (c.got.inventory_content || []).filter(p => p.window_id === 'inventory').map(p => ({ item: p.input[7] })).pop()
+  const inHand = told && told.item
+  await shut(w)
+  let inv = await holding()
+  check('a sword from a Bedrock player\'s table says who made it', sword && sword.status === 'ok' && /Made by BedPlug/.test(inv) && inHand && plain(inHand).includes('Made by BedPlug'),
+    short([laid.r && laid.r.status, sword && sword.status, inv, inHand, (c.got.inventory_content || []).map(p => p.window_id)]))
+  await run('/clear')
+  laid = await lay(['gunpowder 5', 'sand 4'], [0, 1, 2, 3, 4, 5, 6, 7, 8].map(i => [i, i % 2]))
+  const tnt = await make('minecraft:tnt', laid.uses)
+  await shut(w)
+  inv = await holding()
+  check('and nobody makes TNT', laid.r && laid.r.status === 'ok' && recipe('minecraft:tnt') && tnt && tnt.status !== 'ok' && !/tnt/.test(inv) && /gunpowder/.test(inv) && /sand/.test(inv), short([laid.r, tnt, inv]))
+  await run('/clear'); await run('/gamemode creative'); await run(`/setblock ${where} air`)
+}
+
 // What only one player sees (API 0.61), with the hunt plugin: gold that is not there, and words.
 // The example written in JavaScript (plugin-sdk/js/examples/fortune): its cookie is eaten and the
 // paper in it read a second later, and it waits for the answer to a form.
@@ -3205,6 +3298,7 @@ async function main() {
   if (has('arena')) await worlds(c, run)
   if (has('Fortune')) await fortune(c, run, eye, BigInt(start.runtime_entity_id))
   if (has('graves')) await graves(c, run, eye, BigInt(start.runtime_entity_id))
+  if (has('locks')) await locks(c, run, eye)
   if (has('bakery')) await care(c, run, cmds)
 
   report()

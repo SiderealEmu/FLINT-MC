@@ -230,6 +230,9 @@ of these again".
 | `on_trade` | a player bought something from a villager or a wandering trader | |
 | `on_advancement` | a player finished an advancement (its id, and its title when it has a place on the screen) | |
 | `on_open_container`, `on_close_container` | a player looks into a block or an entity: a chest, a furnace, a cart, a villager's trades (`screen` is the game's name for it, `minecraft:generic_9x3`); or closed that screen | opening: yes (it stays shut) |
+| `on_move_items` | a player is about to move items on a screen of the game's, their own inventory too (`changes` are the slots that will hold something else; see [the game's own screens](#the-games-own-screens)) | yes (nothing moves) |
+| `on_prepare_result` | something is about to come out of a crafting grid, an anvil or another work block (see [the game's own screens](#the-games-own-screens)) | `MadeOutcome::Cancel` (nothing does), or something else (`Change`) |
+| `on_hopper_move` | a hopper, a cart with a hopper or a dropper is about to move an item from one block or entity into another | yes (it stays, and a hopper asks again after its usual pause) |
 | `on_damage` | a player is about to be hurt (`cause` is the vanilla damage type, `amount` is before armor) | `DamageOutcome::Cancel`, or another amount (`Change`) |
 | `on_shield_block` | a player's raised shield, vanilla's or a plugin's, is about to stop `amount` of a hit (`on_damage` came before) | yes (the hit goes past the shield, which takes no harm) |
 | `on_player_drops` | a player died and is about to drop what they had (see [what is left behind](#what-is-left-behind)) | `PlayerDropsOutcome::Cancel` (they keep it all), or some of it (`Change`) |
@@ -2403,6 +2406,60 @@ fn on_player_drops(&mut self, _player: Player, drops: PlayerDrops) -> PlayerDrop
   what a dead player had, items bound to their owner, and ground where no tree grows.
 - Checked with scripted clients of both editions; not yet in a real game.
 
+### The game's own screens
+
+Chests, crafting tables, anvils and the inventory itself stay the game's, and a plugin has a
+say in them. Two examples from [`locks`](examples/locks/src/lib.rs):
+
+```rust
+// Others may leave something in a locked chest, but not take anything out of it.
+fn on_move_items(&mut self, player: Player, _screen: String, block: Option<BlockPos>, _entity: Option<i32>, changes: Vec<SlotChange>, _dropped: Vec<ItemStack>) -> Outcome {
+    let theirs = block.is_none_or(|b| self.owner(b) == Some(player.uuid));
+    Outcome::allow_if(theirs || !changes.iter().any(SlotChange::takes_out))
+}
+
+// Swords say who made them.
+fn on_prepare_result(&mut self, player: Player, _screen: String, _block: Option<BlockPos>, _inputs: Vec<Option<ItemStack>>, made: Made) -> MadeOutcome {
+    if !made.item.id.ends_with("_sword") {
+        return MadeOutcome::Allow;
+    }
+    let mut item = made.item;
+    item.lore.push(format!("§7Made by {}", player.name));
+    MadeOutcome::Change(Made::new(item).for_levels(made.levels))
+}
+```
+
+- **`on_move_items`** comes before anything moves, however they do it: a click, a drag over
+  several slots, a double click that gathers a stack, a number key, the recipe book, the button
+  of an enchanting table. `changes` has every slot that will hold something else, with what is in
+  it now (`before`) and what will be (`after`): `ScreenSlot::Inventory` is the player's own slot,
+  numbered as in `inventory`, `ScreenSlot::Screen` one of the chest or the work block, and
+  `ScreenSlot::Cursor` what hangs on the mouse pointer. `dropped` is what they throw out of the
+  screen. `takes_out()` and `puts_in()` say which way things go in a slot of the screen.
+- `screen`, `block` and `entity` are as in `on_open_container`; the inventory is
+  `minecraft:inventory`, and what is in its small grid is `Screen(0)` to `Screen(3)`. In creative
+  mode, what a player takes out of nowhere is told too. A plugin's own item menus and trade
+  screens have events of their own, and do not come here.
+- Cancel it and the player's screen is put right: for them the items jump back. The event comes
+  for every click that moves something, so be quick, and look at `block` first.
+- **`on_prepare_result`** comes when the game has something to make of what lies in a crafting
+  grid (also the small one), an anvil, a smithing table, a grindstone, a stonecutter, a loom or
+  a cartography table. `inputs` are the slots, `made.item` is the result and `made.levels` what an
+  anvil takes for it. Change either, or cancel it and nothing comes out. When several plugins
+  change it, each sees what the one before made of it.
+- It is asked once for what lies there, not for each piece that is taken: how many of a thing
+  lie in a slot does not matter. An anvil takes one level at least.
+- It cannot make something of what the game makes nothing of: that is what
+  [recipes](#recipes) are for.
+- A Bedrock player's game works out the result by itself, and the screen shows that one until
+  they take it: then they have yours. What you cancel, they cannot take.
+- **`on_hopper_move`** has `from` and `to` as `DataHolder`s, the same that `server::get_data`
+  takes: blocks, or entities for carts and for an item that lies on a hopper. A hopper that is
+  kept from one thing tries the next it has, so this makes a filter too. It comes only when
+  there is room for the item. What a plugin's own block may take and give at all is better said
+  once, with `BlockHolds`.
+- Checked with scripted clients of both editions; not yet in a real game.
+
 ### Ores and plants in the land
 
 A plugin can put things into land as it is made: ore in the stone, flowers on the ground.
@@ -3441,6 +3498,8 @@ The [`examples/`](examples) folder shows all of this.
   template.
 - [`graves`](examples/graves/src/lib.rs) puts up a gravestone where a player dies, with all in it
   that they had, for them alone for an hour; `/soulbound` has them keep the item in their hand.
+- [`locks`](examples/locks/src/lib.rs) has chests that only give to their owner (`/lock`), hoppers
+  that take one thing only (`/filter`), tools that say who made them, and anvils at half price.
 - [`bridge`](examples/bridge/src/lib.rs) links the chat with another service through a web
   socket, and opens the line again when it breaks off.
 - [`flood`](examples/flood/src/lib.rs) raises the sea of new land to y 100: the smallest

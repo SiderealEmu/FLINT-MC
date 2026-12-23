@@ -67,11 +67,11 @@ pub use bindings::flint::plugin::types::{
 pub use bindings::flint::plugin::types::{
     Advancement, AdvancementProgress, ArmMotion, ArmMotionKind, BedBlock, BlockClick, Blow, Border, BorderMove, Click, CreativeTab, DamageOutcome, DataHolder,
     Drops, DropsOutcome, ExperienceOutcome, FishOutcome, FishWaitOutcome, FlatLayer, FoundPlace, HealCause, HealOutcome, HeldPose, HeldSpec, HeldStage, InHand,
-    ItemInfo, ItemTraits, ItemUse, KnownPlayer, LayeredOre, Leftover, LightLevel, LookSetting, MenuKeeping, MessagePart, NameTag, NewWorld, Npc, NpcPose,
-    NpcSkin, Objective, OpenSlot, OreBed, PackEdition, PackFile, PlaceKind, PlainMove, PlayerAnimations, PlayerDrops, PlayerDropsOutcome, Rarity, RecipeInfo,
-    Made, MadeOutcome, RecipePlace, Reply, SaplingSpec, ScorePlace, ScreenSlot, ServerList, Shot, ShownBlock, SkinParts, SlotChange, SlotUse, SocketEnd, SocketEvent, SocketMessage, StructureClick,
-    StructureClicks, StructureHit, StructurePos, TagKind, Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer,
-    Tree, WorldGround,
+    ItemInfo, ItemTraits, ItemUse, KnownPlayer, LayeredOre, Leftover, LightLevel, LookSetting, Made, MadeOutcome, MenuKeeping, MessagePart, NameTag, NewWorld,
+    Npc, NpcPose, NpcSkin, Objective, OpenSlot, OreBed, PackEdition, PackFile, PlaceKind, PlainMove, PlayerAnimations, PlayerDrops, PlayerDropsOutcome, Rarity,
+    RecipeInfo, RecipePlace, Reply, SaplingSpec, ScorePlace, ScreenSlot, ServerList, Shot, ShownBlock, SkinParts, SlotChange, SlotUse, SocketEnd, SocketEvent,
+    SocketMessage, StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing,
+    TemplateTurn, TextColour, TradeOffer, Tree, WorldGround,
 };
 
 impl Tree {
@@ -123,9 +123,10 @@ pub mod prelude {
     };
     pub use crate::{
         ArmMotionKind, BlockClick, Blow, Border, Click, DamageOutcome, DataHolder, Drops, DropsOutcome, ExperienceOutcome, FishOutcome, FishWaitOutcome,
-        FoundPlace, HealCause, HealOutcome, HeldPose, HeldSpec, ItemTraits, ItemUse, Leftover, Made, MadeOutcome, MenuItem, MessagePart, NameTag, NewWorld, Npc, NpcPose, NpcSkin,
-        Objective, OreBed, PlainMove, PlayerDrops, PlayerDropsOutcome, PressedBy, Rarity, Reply, ScorePlace, ScreenSlot, ServerList, Shot, SkinParts, SlotChange, StructureClick,
-        StructureClicks, StructurePos, TagKind, Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree,
+        FoundPlace, HealCause, HealOutcome, HeldPose, HeldSpec, ItemTraits, ItemUse, Leftover, Made, MadeOutcome, MenuItem, MessagePart, NameTag, NewWorld,
+        Npc, NpcPose, NpcSkin, Objective, OreBed, PlainMove, PlayerDrops, PlayerDropsOutcome, PressedBy, Rarity, Reply, ScorePlace, ScreenSlot, ServerList,
+        Shot, SkinParts, SlotChange, StructureClick, StructureClicks, StructurePos, TagKind, Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing,
+        TemplateTurn, TextColour, TradeOffer, Tree,
     };
     pub use crate::{block_property, db, http, permission, stash, template};
 }
@@ -426,7 +427,15 @@ pub trait Plugin: 'static {
     /// }
     /// ```
     #[allow(clippy::too_many_arguments)]
-    fn on_move_items(&mut self, player: Player, screen: String, block: Option<BlockPos>, entity: Option<i32>, changes: Vec<SlotChange>, dropped: Vec<ItemStack>) -> Outcome {
+    fn on_move_items(
+        &mut self,
+        player: Player,
+        screen: String,
+        block: Option<BlockPos>,
+        entity: Option<i32>,
+        changes: Vec<SlotChange>,
+        dropped: Vec<ItemStack>,
+    ) -> Outcome {
         Outcome::Unhandled
     }
     /// `made` is about to come out of a crafting grid, an anvil or another work block, of these
@@ -4885,7 +4894,14 @@ pub mod rt {
         fn on_close_container(player: Player, screen: String, block: Option<BlockPos>, entity: Option<i32>) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_close_container(player, screen, block, entity))
         }
-        fn on_move_items(player: Player, screen: String, block: Option<BlockPos>, entity: Option<i32>, changes: Vec<SlotChange>, dropped: Vec<ItemStack>) -> Outcome {
+        fn on_move_items(
+            player: Player,
+            screen: String,
+            block: Option<BlockPos>,
+            entity: Option<i32>,
+            changes: Vec<SlotChange>,
+            dropped: Vec<ItemStack>,
+        ) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_move_items(player, screen, block, entity, changes, dropped))
         }
         fn on_prepare_result(player: Player, screen: String, block: Option<BlockPos>, inputs: Vec<Option<ItemStack>>, made: Made) -> MadeOutcome {

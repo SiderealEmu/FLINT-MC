@@ -139,7 +139,8 @@ impl Sim {
         let entity = p.menu.sources.iter().find_map(|s| if let Store::Entity(e) | Store::Mount(e) = s { Some(*e) } else { None });
         let place = (p.menu.block.map(|b| api_pos(b, self.dim())), entity.or_else(|| self.trading_with(id)));
         let screen = p.menu.kind.name();
-        let changes: Vec<pl::SlotChange> = changes.iter().map(|(slot, a, b)| pl::SlotChange { slot: *slot, before: api_stack(a), after: api_stack(b) }).collect();
+        let changes: Vec<pl::SlotChange> =
+            changes.iter().map(|(slot, a, b)| pl::SlotChange { slot: *slot, before: api_stack(a), after: api_stack(b) }).collect();
         let thrown: Vec<pl::ItemStack> = thrown.iter().filter_map(api_stack).collect();
         self.with_plugins(|rt, h| rt.on_move_items(h, &player, screen, place, &changes, &thrown)).unwrap_or(true) && self.players.contains_key(&id)
     }
@@ -202,8 +203,10 @@ impl Sim {
 
     /// A Bedrock client worked out something else than what came out of its request.
     pub(super) fn screen_surprise(&mut self, id: i32) {
-        let surprised = |p: &mut Player| p.menu.judge.as_mut().is_some_and(|j| std::mem::take(&mut j.surprise));
-        if self.players.get_mut(&id).is_some_and(surprised) {
+        let Some(p) = self.players.get_mut(&id) else { return };
+        if p.menu.judge.as_mut().is_some_and(|j| std::mem::take(&mut j.surprise)) {
+            // (The screen alone would leave out their own slots.)
+            p.inv.all_dirty();
             self.resync(id);
         }
     }

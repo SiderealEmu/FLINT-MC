@@ -207,7 +207,10 @@ fn hoppers_ask_what_they_may_move() {
     filled(&mut s, to, "barrel", &[], &[]);
     keep(&mut s, sorts, "only", Some("minecraft:gravel"));
     turns(&mut s, 40);
-    assert_eq!((inside(&s, from), inside(&s, sorts), inside(&s, to)), (vec!["0: dirt 3".to_string(), "1: dirt 3".into()], vec![], vec!["0: gravel 2".to_string()]));
+    assert_eq!(
+        (inside(&s, from), inside(&s, sorts), inside(&s, to)),
+        (vec!["0: dirt 3".to_string(), "1: dirt 3".into()], vec![], vec!["0: gravel 2".to_string()])
+    );
     s.set_block(from[0], from[1], from[2], 0, false);
     s.entities.clear();
     for name in ["dirt", "gravel"] {
@@ -312,7 +315,8 @@ fn what_a_grid_makes_is_what_plugins_say() {
     s.handle(ToGame::StackRequest { id: b, req: 7, actions: make(1, ReqSlot::Slot(3)) });
     let evs = drain(&mut rb);
     assert!(evs.iter().any(|e| matches!(&**e, Event::StackResponse { ok: true, .. })));
-    assert!(evs.iter().any(|e| matches!(&**e, Event::ScreenContent { .. })), "its guess is put right");
+    let theirs = &s.players[&b].inv;
+    assert!(evs.iter().any(|e| matches!(&**e, Event::ScreenContent { .. })) && theirs.dirty >> 3 & 1 == 1, "its guess is put right");
     assert_eq!(lore(&s.players[&b].inv.slots[3]), mark(&s, b));
     assert_eq!(own(&s, b)[..9], ["-", "diamond 1", "-", "-", "diamond 1", "-", "-", "stick 1", "-"]);
     for (i, slot) in s.players.get_mut(&b).unwrap().menu.own[..9].iter_mut().enumerate() {

@@ -28,7 +28,8 @@ fn other_half(pos: BlockPos) -> Option<BlockPos> {
         return None;
     };
     // Left and right are as the chest sees them, looking out of its front.
-    let (x, z) = ["facing=north", "facing=south", "facing=west", "facing=east"].iter().position(|f| block.contains(f)).map(|i| [(-1, 0), (1, 0), (0, 1), (0, -1)][i])?;
+    let (x, z) =
+        ["facing=north", "facing=south", "facing=west", "facing=east"].iter().position(|f| block.contains(f)).map(|i| [(-1, 0), (1, 0), (0, 1), (0, -1)][i])?;
     Some(pos.offset(x * right, 0, z * right))
 }
 

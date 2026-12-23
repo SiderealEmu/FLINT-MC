@@ -5620,6 +5620,87 @@ def graves(op, user):
     expect(points == (1, 7), f'and the experience, 14 points for the two levels ({points})')
     op.run('kill @e[type=item]'); op.run('clear'); op.run('gamemode creative'); op.run('gamerule spawn_mobs true'); op.run('experience set PlugOp 0 levels'); op.run('experience set PlugOp 0 points')
 
+def locks(op, user):
+    """A chest with an owner, hoppers that ask, and what a grid and an anvil make as the locks plugin has it."""
+    fy, x, z = -60, 400, 400
+    chest, hopper, table = (x + 2, fy + 1, z), (x + 2, fy, z), (x - 2, fy, z)
+    def bars(bot, words): return [c for c in bot.chat if words in c]
+    def inside(at):
+        """What a block holds: {slot: (item, count)}."""
+        said = ' '.join(op.run('data get block %d %d %d Items' % at))
+        return {int(s): (i, int(n)) for one in re.findall(r'\{[^{}]*\}', said)
+                for s, i, n in [(re.search(r'Slot: (\d+)', one)[1], re.search(r'id: "minecraft:(\w+)"', one)[1], (re.search(r'count: (\d+)', one) or [0, 1])[1])]}
+    def open_(bot, at):
+        bot.pk.clear(); bot.use_on(*at, 1); bot.pump(0.6)
+        win = screen(bot)[0]
+        if win: bot.window = win
+        return win
+    op.run('gamerule spawn_mobs false')
+    user.send(12, vi(0)); user.pump(0.5)   # (main() has had them killed)
+    op.run(f'fill {x - 6} {fy} {z - 6} {x + 6} {fy + 4} {z + 6} air'); op.run('kill @e[type=item]')
+    def face(at): op.look(*op.look_at(at[0] + 0.5, at[1] + 0.6, at[2] + 0.5)); op.pump(0.3)
+    op.run(f'tp PlugOp {x}.5 {fy} {z}.5', 1.0); op.run(f'tp PlugUser {x}.5 {fy} {z - 1}.5', 0.8); user.pump(0.5)
+    for who in ('PlugOp', 'PlugUser'): op.run(f'clear {who}'); op.run(f'gamemode survival {who}')
+    op.run('setblock %d %d %d minecraft:hopper[facing=down]' % hopper); op.run('setblock %d %d %d minecraft:stone' % (hopper[0], fy - 1, hopper[2]))
+    op.run('setblock %d %d %d minecraft:barrel' % chest)
+    face(chest); r = list(op.run('lock'))
+    for slot, what in enumerate(('diamond 5', 'bread 3')): op.run('item replace block %d %d %d container.%d with minecraft:%s' % (*chest, slot, what))
+    full = {0: ('diamond', 5), 1: ('bread', 3)}
+    op.pump(1.5)
+    expect(any('Only you take things out' in l for l in r) and inside(chest) == full and inside(hopper) == {}, f'a hopper gets nothing out of a locked barrel ({r}, {inside(chest)}, {inside(hopper)})')
+
+    # Somebody else.
+    op.run('item replace entity PlugUser hotbar.0 with minecraft:dirt 4'); user.chat.clear()
+    win = open_(user, chest)
+    tries = []
+    for button, mode in ((0, 1), (0, 0), (1, 4), (3, 2)):
+        user.pk.clear(); user.chat.clear(); user.click(0, button, mode); user.pump(0.4)
+        again = screen(user)
+        tries.append((len(bars(user, "This is PlugOp's")), again[0] == win and again[1][0][1], again[2] and again[2][1]))
+    expect(win and tries == [(1, 5, 0)] * 4 and inside(chest) == full, f'another player gets nothing out of it, and their screen is put right ({win}, {tries}, {inside(chest)})')
+    user.chat.clear(); user.click(27 + 27, 0, 1); user.pump(0.4); user.close(); user.pump(0.2)
+    expect(inside(chest) == {**full, 2: ('dirt', 4)} and not bars(user, 'This is'), f'but may leave something there ({inside(chest)}, {user.chat})')
+    user.chat.clear(); user.dig(*chest); user.pump(0.4)
+    r = list(user.run('unlock'))
+    expect(passed(op, 'if block %d %d %d minecraft:barrel' % chest), 'nobody else breaks it')
+
+    # Its owner, and the hopper with a filter.
+    win = open_(op, chest); op.click(0, 0, 1); op.pump(0.4); op.close(); op.pump(0.2)
+    expect(number(op.run('clear PlugOp minecraft:diamond 0')) == 5 and 0 not in inside(chest), f'its owner does ({win}, {inside(chest)})')
+    op.run('clear'); op.run('item replace entity PlugOp hotbar.0 with minecraft:dirt'); op.send(54, struct.pack('>h', 0))
+    face(hopper); said = list(op.run('filter'))
+    face(chest); said += op.run('unlock'); op.pump(2.5)
+    expect(any('It takes only minecraft:dirt' in l for l in said) and any("It is anybody's again" in l for l in said) and inside(hopper) == {0: ('dirt', 4)} and inside(chest) == {1: ('bread', 3)},
+           f'a hopper with a filter takes that one thing, once the barrel is open to all ({said}, {inside(hopper)}, {inside(chest)})')
+
+    # What comes out of a grid.
+    op.run('setblock %d %d %d minecraft:crafting_table' % table); op.run('clear')
+    for slot, what in enumerate(('diamond 2', 'stick', 'gunpowder 5', 'sand 4')): op.run(f'item replace entity PlugOp hotbar.{slot} with minecraft:{what}')
+    win = open_(op, table)
+    op.click(37); op.click(2, 1); op.click(5, 1); op.pump(0.1)   # (the diamonds: slot 37 is hotbar.0)
+    op.click(38); op.click(8, 1); op.pump(0.5)
+    shows = item_at(op, win, 0)
+    op.pk.clear(); op.click(0, 0, 1); op.pump(0.5)
+    has = passed(op, 'if items entity PlugOp container.* minecraft:diamond_sword[minecraft:lore~{size:{min:1}}]') or any('Made by PlugOp' in l for l in op.run('data get entity PlugOp Inventory'))
+    expect(win and shows[:2] == (item_id('diamond_sword'), 1) and 'Made by PlugOp' in str(shows[2].get('lore')) and has, f'a sword says who made it, on the screen and in the hand ({shows}, {has})')
+    op.pk.clear()
+    op.click(39); [op.click(s, 1) for s in (1, 3, 5, 7, 9)]; op.click(40); [op.click(s, 1) for s in (2, 4, 6, 8)]; op.pump(0.5)
+    grid, made = [item_at(op, win, s)[1] or op.slot(s)[1] for s in range(1, 10)], op.slot(0)
+    op.click(0); op.pump(0.4)
+    expect(not made[1] and not number(op.run('clear PlugOp minecraft:tnt 0')), f'nobody makes TNT ({grid}, {made})')
+    op.close(); op.pump(0.2)
+
+    # And of an anvil.
+    op.run('clear'); op.run('setblock %d %d %d minecraft:anvil' % table); op.run('experience set PlugOp 5 levels')
+    for slot in (0, 1): op.run(f'item replace entity PlugOp hotbar.{slot} with minecraft:iron_sword[minecraft:damage=200]')
+    win = open_(op, table); op.pk.clear()
+    op.click(30, 0, 1); op.click(31, 0, 1); op.pump(0.5)
+    price = [struct.unpack('>h', d[rvi(d, 0)[1] + 2:][:2])[0] for d in op.got(20) if struct.unpack('>h', d[rvi(d, 0)[1]:][:2])[0] == 0]
+    op.click(2, 0, 1); op.pump(0.5); op.close(); op.pump(0.2)
+    left = number(op.run('experience query PlugOp levels')) or [int(n) for l in op.run('experience query PlugOp levels') for n in re.findall(r'has (\d+) experience', l)]
+    expect(price[-1:] in ([1], [0]) and 1 in price and left == [4] and number(op.run('clear PlugOp minecraft:iron_sword 0')) == 1, f'an anvil takes half of the two levels ({price}, {left})')
+    op.run('clear'); op.run('gamemode creative'); op.run('experience set PlugOp 0 levels'); op.run('gamerule spawn_mobs true'); op.run('kill @e[type=item]')
+
 def main():
     if sys.argv[1] == 'ops':
         print(json.dumps([{'uuid': offline_uuid('PlugOp'), 'name': 'PlugOp', 'level': 4, 'bypassesPlayerLimit': False}], indent=2))
@@ -5733,7 +5814,8 @@ def main():
     has_market = any('market' in x for x in r)
     has_fortune = any('fortune' in x.lower() for x in r)
     has_graves = any('graves' in x for x in r)
-    count = has_graves + 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market + has_fortune
+    has_locks = any('locks' in x for x in r)
+    count = has_locks + has_graves + 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market + has_fortune
 
     op.run(f'tp PlugOp 20 {y + 5} 20', 0.4)
     r = op.run('spawn', 0.8)
@@ -5741,7 +5823,7 @@ def main():
 
     # Every part, or those named after the server's folder: with a server each, two halves
     # run at the same time (`gems`, and `warden permissions items menus bank staff`).
-    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'market', 'worlds', 'fortune', 'graves', 'care']
+    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'market', 'worlds', 'fortune', 'graves', 'locks', 'care']
     if has_warden and 'warden' in parts:
         warden(op, user, out, folder)
         warden_events(op, folder)
@@ -5859,6 +5941,8 @@ def main():
         fortune(op, user)
     if has_graves and 'graves' in parts:
         graves(op, user)
+    if has_locks and 'locks' in parts:
+        locks(op, user)
     if has_bakery and 'care' in parts:
         return care(op, user, out, folder)
     op.sock.close(); user.sock.close()

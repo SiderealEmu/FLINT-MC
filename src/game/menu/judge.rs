@@ -139,7 +139,9 @@ impl View<'_> {
 
     /// The client worked out `was` and gets `out`.
     pub(super) fn surprised(&mut self, was: &ItemStack, out: &ItemStack) {
-        if was != out && let Some(j) = self.menu.judge.as_deref_mut() {
+        if was != out
+            && let Some(j) = self.menu.judge.as_deref_mut()
+        {
             j.surprise = true;
         }
     }

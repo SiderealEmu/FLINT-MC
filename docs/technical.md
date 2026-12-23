@@ -1013,6 +1013,13 @@ what it sends.
   (`flint:plugins`, one compound for each plugin), so saving, `/clone`, `/data` and moving
   structures take it along with no code of its own; a plugin block that only `keeps-data`
   has a block entity for it. Clients are sent none of it.
+  What a player does on a screen is done on a copy first when a plugin wants to hear of it: what
+  is different then is what the plugin is told, and only what it allows is done for real
+  (`src/game/sim/plugin_screens.rs`). A screen works out what its grid or work block makes in
+  the middle of a click, where nobody can be asked, so a result no plugin has judged yet stays
+  away until the click is over, and is worked out again with the answer
+  (`src/game/menu/judge.rs`). A Bedrock game works results out for itself: its request waits for
+  the answer, and what it took for something else is sent anew.
   A moving structure is drawn as block displays, which no game stands on. One made solid
   (`game/sim/structure_solids.rs`) gives each Java player near it unseen shulkers in the places
   of the blocks close to them: their game takes those for ground and walls and walks on them by
