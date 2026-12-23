@@ -171,10 +171,78 @@ pub fn settle_entity(c: &mut Compound) {
     }
 }
 
+/// A side of a sign nobody has written on.
+pub fn blank_side() -> Tag {
+    let mut c = Compound::new();
+    c.insert("messages", Tag::List(8, vec![Tag::String(String::new()); 4]));
+    c.insert("color", Tag::String("black".into()));
+    c.insert("has_glowing_text", Tag::Byte(0));
+    Tag::Compound(c)
+}
+
+/// A sign's data as vanilla writes it once it has read it: both sides and the wax, always,
+/// and nothing it does not know.
+fn settle_sign(c: &mut Compound) {
+    for side in ["front_text", "back_text"] {
+        let read = c.get(side).and_then(|t| super::component_format::component("sign_text_front", t).val);
+        c.insert(side, read.unwrap_or_else(blank_side));
+    }
+    for flag in ["is_waxed", "allow_op_features"] {
+        let on = c.int(flag).is_some_and(|v| v as i8 != 0);
+        c.insert(flag, Tag::Byte(on as i8));
+        if flag == "allow_op_features" && !on {
+            c.remove(flag);
+        }
+    }
+    c.0.retain(|(k, _)| matches!(k.as_str(), "front_text" | "back_text" | "is_waxed" | "allow_op_features" | "components" | "id" | "x" | "y" | "z"));
+}
+
+/// What a block entity reads of its data (`loadAdditional`); None: not looked at here.
+fn known_keys(ty: &str) -> Option<&'static [&'static [&'static str]]> {
+    const HOLDS: &[&str] = &["Items", "CustomName", "lock"];
+    const LOOT: &[&str] = &["LootTable", "LootTableSeed"];
+    Some(match ty {
+        "chest" | "trapped_chest" | "barrel" | "shulker_box" | "dispenser" | "dropper" => &[HOLDS, LOOT],
+        "crafter" => &[HOLDS, LOOT, &["disabled_slots", "crafting_ticks_remaining", "triggered"]],
+        "hopper" => &[HOLDS, LOOT, &["TransferCooldown"]],
+        "furnace" | "blast_furnace" | "smoker" => &[HOLDS, &["cooking_time_spent", "cooking_total_time", "lit_time_remaining", "lit_total_time", "speed_multiplier", "RecipesUsed"]],
+        "brewing_stand" => &[HOLDS, &["BrewTime", "Fuel", "total_brew_time", "total_fuel", "speed_multiplier"]],
+        "campfire" => &[&["Items", "CookingTimes", "CookingTotalTimes"]],
+        "shelf" => &[&["Items", "align_items_to_bottom"]],
+        "chiseled_bookshelf" => &[&["Items", "last_interacted_slot"]],
+        "banner" => &[&["CustomName", "patterns"]],
+        "beacon" => &[&["CustomName", "lock", "Levels", "primary_effect", "secondary_effect"]],
+        "beehive" => &[&["bees", "flower_pos"]],
+        "brushable_block" => &[LOOT, &["item", "hit_direction"]],
+        "command_block" => &[&["Command", "SuccessCount", "CustomName", "TrackOutput", "LastOutput", "UpdateLastExecution", "LastExecution", "auto", "conditionMet", "powered"]],
+        "comparator" => &[&["OutputSignal"]],
+        "creaking_heart" => &[&["creaking"]],
+        "decorated_pot" => &[LOOT, &["item", "sherds"]],
+        "enchanting_table" => &[&["CustomName"]],
+        "jigsaw" => &[&["name", "target", "pool", "final_state", "joint", "placement_priority", "selection_priority"]],
+        "jukebox" => &[&["RecordItem", "ticks_since_song_started", "playlist_position"]],
+        "lectern" => &[&["Book", "Page"]],
+        "potent_sulfur" => &[&["countdown"]],
+        "sculk_sensor" | "calibrated_sculk_sensor" => &[&["last_vibration_frequency", "listener"]],
+        "sculk_shrieker" => &[&["warning_level", "listener"]],
+        "skull" => &[&["custom_name", "note_block_sound", "profile"]],
+        "mob_spawner" => &[&["Delay", "MinSpawnDelay", "MaxSpawnDelay", "SpawnCount", "MaxNearbyEntities", "RequiredPlayerRange", "SpawnRange", "SpawnData", "SpawnPotentials"]],
+        "end_gateway" => &[&["Age", "exit_portal", "ExactTeleport"]],
+        "bed" | "bell" | "conduit" | "copper_golem_statue" | "daylight_detector" | "end_portal" | "ender_chest" => &[],
+        _ => return None,
+    })
+}
+
 /// The items in a block entity's data as somebody typed them (`/setblock`, `/data`), the
 /// way they are after vanilla has read them: full ids, a count and a slot each, components
 /// in full, and nothing that is no item or has no place.
 pub fn settle_items(ty: &'static str, c: &mut Compound) {
+    if matches!(ty, "sign" | "hanging_sign") {
+        return settle_sign(c);
+    }
+    if let Some(known) = known_keys(ty) {
+        c.0.retain(|(k, _)| matches!(k.as_str(), "id" | "x" | "y" | "z" | "components") || known.iter().any(|g| g.contains(&k.as_str())));
+    }
     fn item(mut t: Tag) -> Option<Compound> {
         settle_item(&mut t);
         if let Tag::Compound(c) = t { Some(c) } else { None }

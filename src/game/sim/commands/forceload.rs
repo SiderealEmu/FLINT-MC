@@ -55,6 +55,12 @@ pub(in crate::game::sim) struct Forced {
     timed: BTreeMap<(Ticket, i32, i32), i64>,
     /// The chunks plugins keep, and which plugins do (`plugin_worlds.rs`). Never saved.
     plugins: BTreeMap<(i32, i32), BTreeSet<Box<str>>>,
+    /// The chunks players keep loading around them, as of the last tick (vanilla's
+    /// `PLAYER_LOADING` tickets); None before the first.
+    players: Option<Vec<(i32, i32)>>,
+    /// `levels` as commands see them (`settle`), and whether they have changed since.
+    settled: BTreeMap<(i32, i32), i32>,
+    unsettled: bool,
     /// The level of every chunk a ticket reaches (33 and below).
     levels: BTreeMap<(i32, i32), i32>,
     /// Tickets of kinds Flint does not use read from the file, written back unchanged.
@@ -127,6 +133,9 @@ impl Forced {
             timed: BTreeMap::new(),
             plugins: BTreeMap::new(),
             levels: BTreeMap::new(),
+            players: None,
+            settled: BTreeMap::new(),
+            unsettled: true,
             other: Vec::new(),
             path: path.to_path_buf(),
             dirty: false,
@@ -178,6 +187,7 @@ impl Forced {
     }
 
     fn refresh_all(&mut self, at: &[(i32, i32)]) {
+        self.unsettled = true;
         let around = |&(x, z): &(i32, i32)| (-3..=3).flat_map(move |dx| (-3..=3).map(move |dz| (x + dx, z + dz)));
         for c in at.iter().flat_map(around).collect::<BTreeSet<_>>() {
             let l = self.level_of(c);
@@ -228,6 +238,21 @@ impl Forced {
     /// Whether tickets make a chunk's blocks and block entities tick.
     pub fn blocks_tick(&self, c: (i32, i32)) -> bool {
         !self.levels.is_empty() && self.levels.get(&c).is_some_and(|&l| l <= BLOCK_TICKING)
+    }
+
+    /// `DistanceManager.runAllUpdates`: from now on chunks have the levels tickets give them.
+    /// Within one command nothing that was just forced is there yet.
+    fn settle(&mut self) {
+        if std::mem::take(&mut self.unsettled) {
+            self.settled.clone_from(&self.levels);
+        }
+    }
+
+    /// The level tickets and players give a chunk (vanilla `ChunkHolder.getTicketLevel`).
+    fn ticket_level(&self, c: (i32, i32), view: i32) -> i32 {
+        let far = |&(x, z): &(i32, i32)| (x - c.0).abs().max((z - c.1).abs());
+        let near = self.players.iter().flatten().map(far).min().map_or(LOADED + 1, |d| FORCED_LEVEL + (d - view).max(0));
+        near.min(self.settled.get(&c).copied().unwrap_or(LOADED + 1))
     }
 
     /// Every chunk tickets keep loaded.
@@ -348,6 +373,55 @@ impl Sim {
                 }
             }
         }
+    }
+
+    /// Where the players are now, for `chunk_there` (at the end of each tick, as vanilla's
+    /// tickets follow a player's tick).
+    pub(in crate::game::sim) fn players_hold_chunks(&mut self) {
+        let spectators = self.rules.bool("spectators_generate_chunks");
+        self.settle_tickets();
+        for f in &mut self.cmd.forced.by_dim {
+            f.players.get_or_insert_default().clear();
+        }
+        for p in self.players.all() {
+            if spectators || p.gamemode != 3 {
+                let at = ((p.snap.pos.x.floor() as i32) >> 4, (p.snap.pos.z.floor() as i32) >> 4);
+                self.cmd.forced.by_dim[p.snap.dim.index()].players.get_or_insert_default().push(at);
+            }
+        }
+    }
+
+    /// What came in between ticks finds the chunks that were forced before it.
+    pub(super) fn settle_tickets(&mut self) {
+        self.cmd.forced.by_dim.iter_mut().for_each(Forced::settle);
+    }
+
+    /// The level tickets give a chunk of the active dimension.
+    fn chunk_level(&self, c: ChunkPos) -> i32 {
+        let arena = if self.arena_active() { ENTITY_TICKING + (c.x.abs().max(c.z.abs()) - super::super::dragon_fight::ARENA_RADIUS + 2).max(0) } else { LOADED + 1 };
+        self.cmd.forced.ticket_level((c.x, c.z), self.s.view_distance).min(arena)
+    }
+
+    /// `ServerChunkCache.hasChunk`, what commands ask before they touch blocks: a chunk
+    /// that only happens to be in memory still does not count. (Before the first tick what
+    /// is in memory does.)
+    pub(in crate::game::sim) fn chunk_there(&self, c: ChunkPos) -> bool {
+        if self.cmd.forced.players.is_none() {
+            return self.world.is_loaded(c);
+        }
+        if self.chunk_level(c) > LOADED {
+            return false;
+        }
+        // (Vanilla waits for it too.)
+        if !self.world.is_loaded(c) {
+            self.world.read_chunk(c, |_| ());
+        }
+        true
+    }
+
+    /// `ExecuteCommand.isChunkLoaded`: its entities tick, or would if someone were near.
+    pub(super) fn chunk_running(&self, c: ChunkPos) -> bool {
+        self.world.is_loaded(c) && (self.cmd.forced.players.is_none() || self.chunk_level(c) <= ENTITY_TICKING)
     }
 
     /// Count the active level's tickets down (once per level tick).

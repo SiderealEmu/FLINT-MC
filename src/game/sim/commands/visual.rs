@@ -97,17 +97,11 @@ impl Sim {
         p.send(Event::Cmd(Arc::new(command_out::CmdEvent::PostEffects(list))));
     }
 
-    /// Send a player their post effects: on joining and after a dimension change (vanilla
-    /// sends them on the first tick and from `teleport`).
+    /// Send a player their post effects: on joining, after a dimension change and to a new
+    /// body, which keeps them.
     pub(in crate::game::sim) fn send_post_effects(&mut self, id: i32) {
         let list = self.post_effects(id);
         self.set_post_effects(id, list);
-    }
-
-    /// A respawned player starts without post effects (vanilla makes a new `ServerPlayer`
-    /// and does not copy them).
-    pub(in crate::game::sim) fn reset_post_effects(&mut self, id: i32) {
-        self.set_post_effects(id, Vec::new());
     }
 
     /// `/posteffect add|remove|clear|list` (vanilla `PostEffectCommand`).

@@ -202,6 +202,7 @@ fn the_vanilla_pack_can_be_switched_off() {
         (loot(s), recipe("minecraft:stick"), recipe("a:r"), !s.cmd.adv.tree.list.is_empty(), template)
     };
     run(&mut s, "datapack list");
+    run(&mut s, "forceload add 0 0");
     s.set_block_flags([1, -60, 1], st("oak_log", &[]), 2 | 16);
     assert_eq!((on(&mut s).as_str(), there(&mut s)), ("[vanilla]", (true, true, false, true, true)));
     assert_eq!(run(&mut s, "datapack disable vanilla"), "Disabling data pack [vanilla (built-in)]");

@@ -117,11 +117,19 @@ pub fn jd(v: f64) -> Text {
 pub struct Reader {
     pub s: Vec<char>,
     pub pos: usize,
+    /// Where tab completion asks: what may follow in the entity selector being read.
+    pub hint: Option<super::suggest::Hint>,
 }
 
 impl Reader {
     pub fn new(s: &str) -> Self {
-        Reader { s: s.chars().collect(), pos: 0 }
+        Reader { s: s.chars().collect(), pos: 0, hint: None }
+    }
+    /// What may follow here, if someone asks.
+    pub fn hint(&mut self, hint: impl FnOnce() -> super::suggest::Hint) {
+        if self.hint.is_some() {
+            self.hint = Some(hint());
+        }
     }
     pub fn string(&self) -> String {
         self.s.iter().collect()
@@ -335,14 +343,25 @@ pub fn valid_id(s: &str) -> Option<String> {
     (ns_ok && path_ok).then(|| format!("{ns}:{path}"))
 }
 
+/// Java's `UUID.fromString`: five groups of hex digits, which may leave zeros in front out.
+pub fn java_uuid(s: &str) -> Option<uuid::Uuid> {
+    if s.len() > 36 {
+        return None;
+    }
+    let groups: Vec<u128> = s.split('-').map(|g| i64::from_str_radix(g, 16).ok().map(|v| v as u128)).collect::<Option<_>>()?;
+    let [a, b, c, d, e] = groups[..] else { return None };
+    let bits = |v: u128, n: u32| v & ((1 << n) - 1);
+    Some(uuid::Uuid::from_u128(bits(a, 32) << 96 | bits(b, 16) << 80 | bits(c, 16) << 64 | bits(d, 16) << 48 | bits(e, 48)))
+}
+
 /// The path of an id in the `minecraft` namespace, or the whole id.
 pub fn short_id(id: &str) -> &str {
     id.strip_prefix("minecraft:").unwrap_or(id)
 }
 
 /// Java's `Double.parseDouble` for the characters Brigadier allows (digits, '.', '-').
-fn java_double(s: &str) -> Option<f64> {
-    if s == "." || s == "-" || s == "-." || s.matches('.').count() > 1 || s[1.min(s.len())..].contains('-') {
+pub fn java_double(s: &str) -> Option<f64> {
+    if s.is_empty() || s == "." || s == "-" || s == "-." || s.matches('.').count() > 1 || s[1.min(s.len())..].contains('-') {
         return None;
     }
     let fixed = if let Some(r) = s.strip_prefix("-.") { format!("-0.{r}") } else if s.starts_with('.') { format!("0{s}") } else { s.to_string() };

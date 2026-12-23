@@ -19,8 +19,8 @@ Last updated: 22 December 2026.
   [Blocks and items](#blocks-and-items))
 - [x] **8. The Nether and the End:** portals, end gateways, beds, respawn anchors, the
   ender dragon fight
-- [ ] **9. Commands:** every vanilla command exists; the gaps under
-  [Commands and data packs](#commands-and-data-packs) remain
+- [x] **9. Commands:** every vanilla command, compared with vanilla by random input;
+  see [Commands and data packs](#commands-and-data-packs)
 - [x] **10. Both editions together:** Java and Bedrock players see each other, build and chat
 
 ## Mobs
@@ -357,6 +357,9 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Vanilla's `minecart_improvements` and `trade_rebalance` experiments for new worlds
 - [x] Vanilla's third experiment for new worlds, `redstone_experiments`
 - [x] NoGravity for falling blocks, primed TNT, items and experience orbs
+- [x] Commands compared with vanilla by random input: about 16,000 random commands and 12,000
+  half-typed ones for tab completion (`tools/parity/command_fuzz.py`), with the same answers,
+  mistakes and effects on the world, players and scores
 - [x] Command blocks (impulse, chain and repeating) with their editor on Java and Bedrock,
   and the game rules command_blocks_work, command_block_output, block_drops and
   respawn_radius (new players scatter around the world spawn)
