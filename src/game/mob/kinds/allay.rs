@@ -11,6 +11,7 @@ use super::animal::{ItemTag, use_item};
 use super::{Behavior, Interact, Kind, tame};
 use crate::game::ItemStack;
 use crate::game::gameevent::GameEvent;
+use crate::game::sim::arm::Motion;
 use crate::game::vibration::{Data, Heard, User};
 use crate::nbt::{Compound, Tag};
 
@@ -336,7 +337,7 @@ impl Behavior for Allay {
             let held = hand(m).clone();
             m.set_item(slot::MAINHAND, ItemStack::EMPTY);
             sound(m, cx, "entity.allay.item_taken", "item_taken");
-            cx.push(Action::Swing { id: m.id, offhand: false, motion: Default::default() });
+            cx.push(Action::Swing { id: m.id, offhand: false, motion: Motion::interact(&held) });
             let rest = std::mem::take(&mut st(m).inventory);
             tasks::throw_item(m, cx, rest, m.pos);
             m.ai.mind.erase(Mem::LikedPlayer);

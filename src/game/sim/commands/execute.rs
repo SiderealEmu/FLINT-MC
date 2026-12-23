@@ -386,7 +386,7 @@ impl Sim {
             };
             return Some(m.equipment[e].clone());
         }
-        match &self.entities.get(&id)?.body {
+        match &self.light_ent(id)?.body {
             Body::Item { stack, .. } if slot == 0 => Some(stack.clone()),
             _ => None,
         }
