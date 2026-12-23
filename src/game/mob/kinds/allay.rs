@@ -397,11 +397,8 @@ impl Behavior for Allay {
         c.insert("DuplicationCooldown", Tag::Long(s.map_or(0, |s| s.duplication_cooldown)));
     }
     fn load(&self, m: &mut Mob, c: &Compound) {
-        st(m).inventory = match c.list("Inventory").and_then(|l| l.first()) {
-            Some(Tag::Compound(i)) => ItemStack::from_nbt(i),
-            _ => ItemStack::EMPTY,
-        };
-        m.vibration = Some(Box::new(Data::load(c.compound("listener"))));
+        super::villager::fill(std::slice::from_mut(&mut st(m).inventory), c.list("Inventory").unwrap_or(&[]));
+        m.vibration = Some(Box::new(Data::load(c.get("listener"))));
         set_cooldown(m, c.int("DuplicationCooldown").unwrap_or(0) as i32 as i64);
     }
 }

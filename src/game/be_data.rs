@@ -25,10 +25,7 @@ enum Field {
 use Field::*;
 
 const POS: C = C::Own(|t| codec::ints(t, 3));
-const VEC3: C = C::Own(|t| match t.numbers::<3>() {
-    Some(v) => Read::ok(Tag::List(6, v.map(Tag::Double).to_vec())),
-    None => Read::fail("Input is not a list of 3 doubles"),
-});
+const VEC3: C = C::Own(|t| codec::doubles(t, 3).map(|v| Tag::List(6, v.into_iter().map(Tag::Double).collect())));
 /// `VibrationInfo.CODEC`.
 const VIBRATION: C = C::Rec(&[
     Must("game_event", C::Reg("game_event")),
@@ -38,7 +35,7 @@ const VIBRATION: C = C::Rec(&[
     Lenient("projectile_owner", UUID),
 ]);
 /// `VibrationSystem.Data.CODEC`.
-const LISTENER: C = C::Rec(&[
+pub(super) const LISTENER: C = C::Rec(&[
     Lenient("event", VIBRATION),
     Must("selector", C::Then(&C::Rec(&[Lenient("event", VIBRATION), Must("tick", C::Long)]), |t| {
         // (Nothing was heard, so no tick is kept.)

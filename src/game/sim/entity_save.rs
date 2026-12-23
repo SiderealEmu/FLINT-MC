@@ -57,21 +57,6 @@ fn uuid_in(c: &Compound, k: &str) -> Option<Uuid> {
     c.get(k).and_then(uuid_of)
 }
 
-/// 26.x `BlockState.CODEC`: a block name, or `{id, properties}` (the older `Name` and
-/// `Properties` are not read; an entity then falls back to its default block).
-fn block_state_codec(t: &Tag) -> Option<u16> {
-    let r = registry();
-    match t {
-        Tag::String(name) => r.block(name).map(|b| b.default),
-        Tag::Compound(c) => {
-            let name = c.str("id")?;
-            let props = c.compound("properties");
-            r.state(name, |k| props.and_then(|p| p.str(k)))
-        }
-        _ => None,
-    }
-}
-
 impl Body {
     /// A new one of a type, as its constructor leaves it.
     pub(super) fn new(kind: &str) -> Body {
@@ -268,13 +253,13 @@ impl Entity {
             }
             Body::Tnt(t) => {
                 t.fuse = short("fuse", 80) as i32;
-                t.state = c.get("block_state").and_then(block_state_codec).unwrap_or_else(|| default_state("tnt"));
+                t.state = c.get("block_state").and_then(crate::world::chunk::state_of).unwrap_or_else(|| default_state("tnt"));
                 t.power = c.float("explosion_power").map_or(4.0, |p| (p as f32).clamp(0.0, 128.0));
                 t.owner = None;
                 more.lit_by = uuid_in(c, "owner");
             }
             Body::Falling(f) => {
-                f.state = c.get("BlockState").and_then(block_state_codec).unwrap_or_else(|| default_state("sand"));
+                f.state = c.get("BlockState").and_then(crate::world::chunk::state_of).unwrap_or_else(|| default_state("sand"));
                 f.time = c.int("Time").unwrap_or(0) as i32;
                 let anvil = falling::fallable(f.state) == Some(falling::Fb::Anvil);
                 let hurts = c.bool("HurtEntities").unwrap_or(anvil);

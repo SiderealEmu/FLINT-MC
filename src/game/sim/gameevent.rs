@@ -941,11 +941,11 @@ impl Sim {
             match kind {
                 BlockListener::Sensor | BlockListener::Calibrated => {
                     l.last_frequency = be.and_then(|c| c.int("last_vibration_frequency")).unwrap_or(0) as i32;
-                    l.data = Data::load(be.and_then(|c| c.compound("listener")));
+                    l.data = Data::load(be.and_then(|c| c.get("listener")));
                 }
                 BlockListener::Shrieker => {
                     l.warning_level = be.and_then(|c| c.int("warning_level")).unwrap_or(0) as i32;
-                    l.data = Data::load(be.and_then(|c| c.compound("listener")));
+                    l.data = Data::load(be.and_then(|c| c.get("listener")));
                 }
                 BlockListener::Catalyst => l.cursors = super::sculk::load_cursors(be),
             }

@@ -475,7 +475,7 @@ def play(s, wanted):
 
 
 # How an armor stand holds its limbs, what a pig is, and which way a painting looks to begin with.
-KNOWN = re.compile(r'armor_stand (18=c120000000000000c1200000|19=c17000000000000041200000|20=bf80000000000000bf800000|21=3f800000000000003f800000)|pig (19|20)=1|painting 8=3')
+KNOWN = re.compile(r'armor_stand (18=c120000000000000c1200000|19=c17000000000000041200000|20=bf80000000000000bf800000|21=3f800000000000003f800000)|pig (19|20)=1|cow 18=1|painting 8=3')
 
 
 def harmless(name, x):

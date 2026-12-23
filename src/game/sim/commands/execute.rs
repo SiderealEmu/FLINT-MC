@@ -258,7 +258,13 @@ impl Sim {
                             }
                             let (dx, dy, dz) = (dest[0] + x - lo[0], dest[1] + y - lo[1], dest[2] + z - lo[2]);
                             let b1 = self.world.get_block(dx, dy, dz);
-                            if a1 != b1 || self.world.block_entity(x, y, z).map(strip_pos) != self.world.block_entity(dx, dy, dz).map(strip_pos) {
+                            if a1 != b1 {
+                                return Ok(0);
+                            }
+                            // (Chests at work and the like hold more than was last written down.)
+                            if registry().info(a1).has(flag::BLOCK_ENTITY)
+                                && self.block_entity_data([x, y, z]).map(strip_pos) != self.block_entity_data([dx, dy, dz]).map(strip_pos)
+                            {
                                 return Ok(0);
                             }
                             count += 1;

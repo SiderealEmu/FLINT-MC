@@ -400,12 +400,7 @@ impl Behavior for WanderingTrader {
             villager::set_offers_tag(s, o);
         }
         if let Some(list) = c.list("Inventory") {
-            s.inventory = Default::default();
-            for t in list {
-                if let Some(item) = t.as_compound().map(ItemStack::from_nbt) {
-                    villager::add(&mut s.inventory, item);
-                }
-            }
+            villager::fill(&mut s.inventory, list);
         }
         s.despawn_delay = c.int("DespawnDelay").unwrap_or(0) as i32;
         s.wander_target = c.ints("wander_target");

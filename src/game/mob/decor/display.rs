@@ -178,29 +178,6 @@ pub fn needs_resolving(t: &Tag) -> bool {
     }
 }
 
-/// `BlockState.CODEC` (26.x) read back (`chunk::state_tag` writes it): anything else (the chunk palette's `Name` form too) is no block, air.
-/// Properties that do not fit the block are ignored (`lenientOptionalFieldOf`): the default
-/// state.
-pub fn read_block(t: &Tag) -> u16 {
-    let r = crate::data::blocks::registry();
-    match t {
-        Tag::String(name) => r.block(name).map_or(0, |b| b.default),
-        Tag::Compound(c) => {
-            let Some(b) = c.str("id").and_then(|n| r.block(n)) else { return 0 };
-            match c.get("properties") {
-                None => b.default,
-                Some(Tag::Compound(p)) => {
-                    // Every property of the block that is given must hold one of its values.
-                    let fits = b.props.iter().all(|q| p.get(q.name).is_none_or(|v| matches!(v, Tag::String(v) if q.values.contains(&v.as_str()))));
-                    if fits { r.state(c.str("id").unwrap_or(""), |k| p.str(k)).unwrap_or(b.default) } else { b.default }
-                }
-                Some(_) => b.default,
-            }
-        }
-        _ => 0,
-    }
-}
-
 fn int(c: &Compound, k: &str, default: i32) -> i32 {
     c.int(k).map_or(default, |v| v as i32)
 }
@@ -341,7 +318,7 @@ impl Behavior for Display {
         m.data.set_int(meta::DISPLAY_BRIGHTNESS_OVERRIDE, read_brightness(c.get("brightness")));
         match m.ty {
             id::BLOCK_DISPLAY => {
-                let state = c.get("block_state").map_or(0, read_block);
+                let state = c.get("block_state").and_then(crate::world::chunk::state_of).unwrap_or(0);
                 m.data.set(meta::BLOCK_DISPLAY_BLOCK_STATE, Value::State(state));
                 super::moving::load(m, c);
             }

@@ -24,7 +24,6 @@ use super::super::kinds::Kind;
 use super::super::track::{MobSpawn, MobUpdate};
 use super::super::types_gen::{id, meta};
 use super::super::{Mob, slot};
-use super::display::read_block;
 use super::solid::Shape;
 use crate::data::blocks::{flag, registry};
 use crate::data::{behavior, outlines};
@@ -32,7 +31,7 @@ use crate::game::ItemStack;
 use crate::game::collide;
 use crate::game::turn::{self, NO_TURN, Quarter, Quat};
 use crate::nbt::{Compound, Tag};
-use crate::world::chunk::{palette_entry, state_tag};
+use crate::world::chunk::{state_of, state_tag};
 use crate::world::missing;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
@@ -740,8 +739,8 @@ pub fn load(m: &mut Mob, c: &Compound) {
         // (A block that is not known any more is left out, but not one of a plugin that is
         // missing.)
         let block = o.get("block")?;
-        let was = (palette_entry(block).is_none() && missing::stranger(block).is_some()).then(|| Box::new(block.clone()));
-        let state = if was.is_some() { missing::STAND_IN } else { read_block(block) };
+        let was = (state_of(block).is_none() && missing::stranger(block).is_some()).then(|| Box::new(block.clone()));
+        let state = if was.is_some() { missing::STAND_IN } else { state_of(block).unwrap_or(0) };
         if behavior::air(state) {
             return None;
         }

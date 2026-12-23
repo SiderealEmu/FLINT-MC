@@ -393,7 +393,7 @@ pub struct PortalState {
 
 impl Default for Env {
     fn default() -> Env {
-        Env { fire: -20, air: 300, steps: Default::default(), frozen: 0, in_powder_snow: false, in_water: false, under: false, in_lava: false, sneaking: false, extinguish_cooldown: 0, moves: Vec::new(), moves_since: 0, held: [0.0; 3], touched_water: false, lava_depth: 0.0, air_sent: 300, arrows: 0, stingers: 0, stuck: Default::default() }
+        Env { fire: 0, air: 300, steps: Default::default(), frozen: 0, in_powder_snow: false, in_water: false, under: false, in_lava: false, sneaking: false, extinguish_cooldown: 0, moves: Vec::new(), moves_since: 0, held: [0.0; 3], touched_water: false, lava_depth: 0.0, air_sent: 300, arrows: 0, stingers: 0, stuck: Default::default() }
     }
 }
 
@@ -989,7 +989,7 @@ impl Player {
         self.exhaustion = c.float("foodExhaustionLevel").unwrap_or(0.0).clamp(0.0, 40.0) as f32;
         self.food_timer = c.int("foodTickTimer").unwrap_or(0).max(0) as u32;
         self.fall_distance = c.float("fall_distance").unwrap_or(0.0).max(0.0);
-        self.env.fire = c.int("Fire").unwrap_or(-20) as i32;
+        self.env.fire = c.int("Fire").unwrap_or(0) as i32;
         self.env.air = c.int("Air").unwrap_or(300).clamp(-20, 300) as i32;
         self.fall_flying = c.flag("FallFlying");
         self.env.frozen = c.int("TicksFrozen").unwrap_or(0).clamp(0, 140) as i32;

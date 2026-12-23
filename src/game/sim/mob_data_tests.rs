@@ -364,3 +364,45 @@ fn mobs_mind_fire_water_and_lava_as_in_vanilla() {
         assert_eq!([Fire, FireInNeighbor, Water, Lava].map(|p| ai.malus(p)), want, "{kind}");
     }
 }
+
+#[test]
+fn of_data_that_is_partly_wrong_mobs_take_the_rest() {
+    let mut t = sim("mob-data-wrong");
+    // What `/data merge entity` does, and a field of what the mob then has.
+    let mut merged = |kind: &str, data: &[&str], key: &str| {
+        let id = t.summon_nbt(kind, [0.5, -60.0, 0.5], &nbt("{NoAI:1b}")).unwrap();
+        for d in data {
+            let mut c = t.mob_nbt(id).unwrap();
+            crate::game::spawner::merge(&mut c, &nbt(d));
+            crate::game::container::settle_entity(&mut c);
+            assert!(t.load_mob_nbt(id, &c));
+        }
+        t.mob_nbt(id).unwrap().get(key).cloned()
+    };
+    let is = |s: &str| Some(crate::command::snbt::parse_str(s).ok().unwrap());
+    // A modifier stays until another takes its place, and one of no known operation is none.
+    let first = r#"{attributes:[{id:"max_health",base:30,modifiers:[{id:"a:b",amount:2,operation:"add_value"},{id:"c",amount:1,operation:"nope"}]}]}"#;
+    let then = r#"{attributes:[{id:"max_health",base:10,modifiers:[{id:"a:d",amount:3,operation:"add_value"},{amount:4,operation:"add_value"}]}]}"#;
+    let has = merged("cow", &[first, then], "attributes").unwrap();
+    let health = has.as_list().unwrap().iter().find(|a| a.as_compound().unwrap().str("id") == Some("minecraft:max_health")).cloned();
+    assert_eq!(
+        health,
+        is(r#"{id:"minecraft:max_health",base:10d,modifiers:[{id:"a:b",amount:2d,operation:"add_value"},{id:"a:d",amount:3d,operation:"add_value"}]}"#)
+    );
+    assert_eq!(merged("allay", &[r#"{Inventory:[{count:3},{id:"bread",count:4},{id:"bread",count:2}]}"#], "Inventory"), is(r#"[{id:"minecraft:bread",count:6}]"#));
+    assert_eq!(merged("warden", &[r#"{anger:{suspects:[{uuid:[I;1,2,3,4],anger:5}]}}"#], "anger"), is("{suspects:[{uuid:[I;1,2,3,4],anger:5}]}"));
+    assert_eq!(merged("warden", &[r#"{anger:{suspects:[{uuid:[I;1,2,3,4],anger:5},{anger:6}]}}"#], "anger"), is("{}"));
+    // Lists of numbers that are too long count as far as they go, but for what is heard.
+    let heard = |pos: &str| format!(r#"{{listener:{{event:{{game_event:"step",distance:1f,pos:{pos}}},selector:{{tick:-1L}},event_delay:3}}}}"#);
+    let event = |t: Option<Tag>| t.unwrap().as_compound().unwrap().get("event").is_some();
+    assert!(event(merged("allay", &[&heard("[1d,2d,3d]")], "listener")));
+    assert!(!event(merged("allay", &[&heard("[1d,2d,3d,4d]")], "listener")));
+    let shape = merged("text_display", &["{transformation:{translation:[1,2,3,4],scale:[2,2,2],left_rotation:[0,0,0,1],right_rotation:[0,0,0,1,5]}}"], "transformation");
+    assert_eq!(shape.unwrap().as_compound().unwrap().get("translation").cloned(), is("[1f,2f,3f]"));
+    assert_eq!(merged("text_display", &[r#"{text:"a"}"#, "{text:{text:{b:1}}}"], "text"), is(r#""a""#));
+    let block = r#"{block_state:{id:"oak_stairs",properties:{facing:"west",half:[1,2],waterlogged:"true"}}}"#;
+    let block = merged("block_display", &[block], "block_state").unwrap();
+    let props = block.as_compound().unwrap().compound("properties").unwrap().clone();
+    assert_eq!(["facing", "half", "waterlogged"].map(|k| props.str(k)), [Some("west"), Some("bottom"), Some("true")]);
+    assert_eq!(merged("enderman", &[r#"{carriedBlockState:{Name:"minecraft:stone"}}"#], "carriedBlockState"), None);
+}

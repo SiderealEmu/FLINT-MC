@@ -148,15 +148,16 @@ impl Suspects {
         c
     }
 
+    /// (One suspect that cannot be read, and there are none.)
     pub fn load(c: Option<&Compound>) -> Suspects {
+        use crate::game::{codec::{self, C, F}, component_format::UUID};
+        const LIST: C = C::List(&C::Rec(&[F::Must("uuid", UUID), F::Must("anger", C::NotNegative)]));
         let mut s = Suspects::default();
-        if let Some(Tag::List(_, l)) = c.and_then(|c| c.get("suspects")) {
-            for t in l {
-                let Tag::Compound(t) = t else { continue };
-                if let (Some(uuid), Some(anger)) = (t.get("uuid").and_then(super::save::uuid_of), t.int("anger").filter(|a| *a >= 0)) {
-                    s.away.retain(|a| a.0 != uuid);
-                    s.away.push((uuid, anger as i32));
-                }
+        let list = c.and_then(|c| c.get("suspects")).and_then(|t| codec::read(&LIST, t).result().ok());
+        for t in list.iter().flat_map(|l| l.as_list().unwrap_or_default()) {
+            if let Some((uuid, anger)) = t.as_compound().and_then(|t| Some((t.get("uuid").and_then(super::save::uuid_of)?, t.int("anger")? as i32))) {
+                s.away.retain(|a| a.0 != uuid);
+                s.away.push((uuid, anger));
             }
         }
         s

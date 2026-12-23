@@ -940,10 +940,17 @@ impl Sim {
     }
 
     /// The same without writing anything back first: what a reader that may not change
-    /// the world sees (an `nbt` text component). A container somebody has open, or a
-    /// running spawner, shows what was last stored.
+    /// the world sees (an `nbt` text component). A running spawner shows what was last stored.
     pub(in crate::game::sim) fn block_entity_view(&self, pos: [i32; 3]) -> Option<Compound> {
-        let c = self.world.block_entity(pos[0], pos[1], pos[2])?;
+        let mut c = self.world.block_entity(pos[0], pos[1], pos[2])?;
+        // (And so would a container.)
+        if let Some(live) = self.containers.get(&pos).filter(|l| l.unsaved() && c.str("id").is_some_and(|id| crate::command::reader::short_id(id) == l.ty)) {
+            let place = ["id", "x", "y", "z"].map(|k| (k, c.remove(k)));
+            c = live.to_nbt();
+            for (k, v) in place {
+                v.map(|v| c.insert(k, v));
+            }
+        }
         Some(self.block_entity_as_saved(c, self.bs(pos)))
     }
 
