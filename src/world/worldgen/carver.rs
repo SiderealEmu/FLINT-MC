@@ -68,8 +68,50 @@ impl Mask {
         self.bits[i >> 6] >> (i & 63) & 1 != 0
     }
 
+    /// The highest carved block of a column from `low` to `high`.
+    pub fn highest_carved(&self, x: i32, low: i32, high: i32, z: i32) -> Option<i32> {
+        let (low, high) = (low.max(self.min_y), high.min(self.max_y));
+        if low > high {
+            return None;
+        }
+        let column = (z + (x << 4)) * self.height - self.min_y;
+        let (first, mut last) = ((column + low) as usize, (column + high) as usize);
+        loop {
+            // The bits of the last word up to `last`, moved to its top.
+            let word = self.bits[last >> 6] << (63 - (last & 63));
+            if word != 0 {
+                let at = last - word.leading_zeros() as usize;
+                return (at >= first).then(|| at as i32 - column);
+            }
+            let start = last & !63;
+            if start <= first {
+                return None;
+            }
+            last = start - 1;
+        }
+    }
+
     pub fn is_empty(&self) -> bool {
         !self.any
+    }
+}
+
+#[cfg(test)]
+mod mask_tests {
+    use super::Mask;
+
+    #[test]
+    fn highest_carved_is_what_a_walk_down_finds() {
+        let mut m = Mask::new(-63, 312);
+        let mut r = fastrand::Rng::with_seed(7);
+        for _ in 0..600 {
+            m.carve(r.i32(0..16), r.i32(-63..=312), r.i32(0..16));
+        }
+        for _ in 0..20_000 {
+            let (x, z, a, b) = (r.i32(0..16), r.i32(0..16), r.i32(-70..320), r.i32(-70..320));
+            let (low, high) = (a.min(b), a.max(b));
+            assert_eq!(m.highest_carved(x, low, high, z), (low..=high).rev().find(|&y| m.is_carved(x, y, z)), "{x} {low} {high} {z}");
+        }
     }
 }
 
