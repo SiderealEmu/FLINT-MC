@@ -5942,6 +5942,44 @@ def survey(op):
     expect(op.run('survey 99')[0].endswith('/survey [chunks | stop]'), f'and not more than it can ({op.chat})')
     expect(op.run('survey stop') == ['§cYou have no survey under way'], f'none is under way after that ({op.chat})')
 
+def outlook(op, out):
+    """A mod in the player's game that talks with a plugin (API 0.83), and land from afar: the bot is the mod."""
+    channel = 'outlook:land'
+    def says(data): op.send(22, st(channel) + data)
+    def heard(name, by=op):
+        found = []
+        for d in by.got(25):
+            n, j = rvi(d, 0)
+            if d[j:j + n].decode() == name: found.append(d[j + n:])
+        return found
+    new = join('Modded', out)
+    expect(any(channel in d.decode().split('\0') for d in heard('minecraft:register', new)), 'a game that joins is told which channels are open')
+    new.sock.close()
+    x, z = 110, 10
+    op.pk.clear()
+    says(b'what?'); says(struct.pack('>ii', x, z))
+    for _ in range(40):
+        if heard(channel): break
+        op.pump(0.25)
+    r = heard(channel)
+    expect(len(r) == 1 and struct.unpack('>ii', r[0][:8]) == (x, z), f'the mod gets one answer, about what it asked for ({[len(d) for d in r]})')
+    op.pk.clear(); op.run('outlook', 0.2)
+    for _ in range(40):
+        if len(op.chat) >= 4 or any('no surface' in l for l in op.chat): break
+        op.pump(0.25)
+    if any('no surface' in l for l in op.chat):
+        return expect(len(r[0]) == 8, 'a flat world has no land to see from afar')
+    expect(len(op.chat) == 4 and all(re.match(r'(North|East|South|West): \S+, \S+ at y -?\d+$', l) for l in op.chat), f'/outlook tells what lies far away ({op.chat})')
+    # The real chunk has the same land (what stands or lies on it may differ a little).
+    seen = struct.unpack('>256h', r[0][8:])
+    op.run('gamemode spectator'); op.run(f'tp PlugOp {x * 16 + 8} 250 {z * 16 + 8}', 4.0)
+    def top(i):
+        r = ' '.join(op.run(f'execute positioned {x * 16 + i % 16} 0 {z * 16 + i // 16} positioned over world_surface run tp PlugOp ~ ~ ~', 0.2))
+        m = re.search(r', (-?[\d.]+), ', r)
+        return m and float(m[1]) - 1
+    tops = [(top(i), seen[i]) for i in range(0, 256, 37)]
+    expect(sum(a == b for a, b in tops) >= len(tops) - 1, f'and it is what one finds there ({tops})')
+
 def realms(op):
     """Worlds whose land the plugin makes itself (API 0.81): a maze without an end, and islands the game
     puts ground, trees and ores on."""
@@ -6478,10 +6516,11 @@ def main():
     has_tongues = any('tongues' in x for x in r)
     has_almanac = any('almanac' in x for x in r)
     has_survey = any('survey' in x for x in r)
+    has_outlook = any('outlook' in x for x in r)
     has_realms = any('realms' in x for x in r)
     has_mason = any('mason' in x for x in r)
     has_rigging = any('rigging' in x for x in r)
-    count = has_mason + has_realms + has_survey + has_almanac + has_tongues + has_rigging + has_vats + has_runes + has_smithy + has_locks + has_graves + 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market + has_fortune
+    count = has_mason + has_realms + has_outlook + has_survey + has_almanac + has_tongues + has_rigging + has_vats + has_runes + has_smithy + has_locks + has_graves + 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market + has_fortune
 
     op.run(f'tp PlugOp 20 {y + 5} 20', 0.4)
     r = op.run('spawn', 0.8)
@@ -6489,7 +6528,7 @@ def main():
 
     # Every part, or those named after the server's folder: with a server each, two halves
     # run at the same time (`gems`, and `warden permissions items menus bank staff`).
-    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'market', 'worlds', 'fortune', 'graves', 'locks', 'smithy', 'runes', 'vats', 'rigging', 'tongues', 'almanac', 'survey', 'realms', 'mason', 'care']
+    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'market', 'worlds', 'fortune', 'graves', 'locks', 'smithy', 'runes', 'vats', 'rigging', 'tongues', 'almanac', 'survey', 'outlook', 'realms', 'mason', 'care']
     if has_warden and 'warden' in parts:
         warden(op, user, out, folder)
         warden_events(op, folder)
@@ -6623,6 +6662,8 @@ def main():
         almanac(op)
     if has_survey and 'survey' in parts:
         survey(op)
+    if has_outlook and 'outlook' in parts:
+        outlook(op, out)
     if has_realms and 'realms' in parts:
         realms(op)
     if has_mason and 'mason' in parts:
