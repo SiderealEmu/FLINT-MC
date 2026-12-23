@@ -332,6 +332,18 @@ impl Sim {
         }
     }
 
+    /// `ejectPassengers` in the middle of the vehicle's turn: it was `at` then, and may have moved on.
+    pub(super) fn eject_at(&mut self, vehicle: i32, at: [f64; 3]) {
+        let Some(now) = self.mobs.list.get_mut(&vehicle).map(|m| std::mem::replace(&mut m.pos, at)) else { return };
+        self.eject_passengers(vehicle);
+        if let Some(m) = self.mobs.list.get_mut(&vehicle) {
+            m.pos = now;
+            if let Some(c) = mob::vehicle::minecart::cart_mut(m) {
+                c.threw = None;
+            }
+        }
+    }
+
     /// `AbstractBoat.modifyPassengerFluidInteractionBox`: water and lava touch who sits in a
     /// boat only above the boat's sides, as long as the boat is not under water itself.
     pub(super) fn dry_below(&self, vehicle: i32) -> Option<f64> {
@@ -340,9 +352,15 @@ impl Sim {
         (!b.under_water()).then(|| v.bb().max[1])
     }
 
-    /// `Entity.setRemoved`: whoever rides `id` gets off if it has just gone.
+    /// `Entity.setRemoved`: if `id` has just gone, it leaves its seat and whoever rides it gets
+    /// off. (A cart that has its turn later in the tick rolls as an empty one.)
     pub(super) fn riders_off_the_gone(&mut self, id: i32) {
-        if self.mobs.list.get(&id).is_some_and(|m| m.removed && !m.passengers.is_empty()) {
+        let Some(m) = self.mobs.list.get(&id).filter(|m| m.removed) else { return };
+        let (rides, ridden) = (m.vehicle.is_some(), !m.passengers.is_empty());
+        if rides {
+            self.stop_riding(id);
+        }
+        if ridden {
             for p in self.passengers_of(id) {
                 self.stop_riding(p);
             }

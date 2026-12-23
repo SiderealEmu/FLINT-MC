@@ -228,3 +228,16 @@ fn a_pushed_cart_picks_up_a_pig() {
     // in one tick. The next tick took it 0.51 further.
     assert!(near(pos(&t, c), [7.27, GROUND, 4.5], 1e-6), "{:?}", pos(&t, c));
 }
+
+/// `DetectorRailBlock.entityInside` between two stretches of the way: the powered rail behind it
+/// is live when the cart gets there in the same tick.
+#[test]
+fn a_detector_rail_powers_the_next_one_before_the_cart_is_there() {
+    let mut t = new_world("cart-new-detector");
+    rails(&mut t, 5..=5, -60, 4, "detector_rail", EW);
+    rails(&mut t, 6..=6, -60, 4, "powered_rail", &[("shape", "east_west"), ("powered", "false")]);
+    rails(&mut t, 7..=12, -60, 4, "rail", EW);
+    let a = cart(&mut t, "minecart", [5.8, GROUND, 4.5], 0.3, "");
+    step(&mut t, 1);
+    assert!(vel(&t, a)[0] > 0.3, "{:?}", vel(&t, a));
+}

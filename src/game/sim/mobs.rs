@@ -1917,6 +1917,7 @@ impl Sim {
                 Action::Fight(ev) => self.fight_event(ev),
                 Action::Mount { passenger, vehicle, force } => self.mount(passenger, vehicle, force),
                 Action::Dismount { id } => self.stop_riding(id),
+                Action::Unseat { id } => self.remove_vehicle(id),
                 Action::Tamed { id, player } => {
                     self.adv_entity(player, super::commands::triggers::kind::TAME_ANIMAL, id);
                     self.plugin_tame(player, id);
@@ -1935,7 +1936,7 @@ impl Sim {
                         }
                     }
                 }
-                Action::Eject { vehicle } => self.eject_passengers(vehicle),
+                Action::Eject { vehicle, at } => self.eject_at(vehicle, at),
                 Action::Spill { pos, mut items, loot } => {
                     if let Some((table, seed)) = loot {
                         self.fill_loot(&mut items, &table, seed, pos, None);
