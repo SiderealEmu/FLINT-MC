@@ -175,6 +175,7 @@ fn an_entity_runs_commands_in_another_level() {
     let (_, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
     cmd(&mut s, "execute in the_nether run forceload add 0 0");
     cmd(&mut s, "summon pig 2 -60 2 {NoAI:1b,CustomName:\"Bacon\"}");
+    let eye = s.mobs.list.values().next().unwrap().eye_height();
     cmd(&mut s, "summon item 2 -60 4 {Item:{id:\"stone\"}}");
     cmd(&mut s, "execute in the_nether run summon marker 0 90 0 {Tags:[\"mark\"]}");
     while rx.try_recv().is_ok() {}
@@ -188,7 +189,6 @@ fn an_entity_runs_commands_in_another_level() {
     }
     assert_eq!(said, ["* Bacon waves", "Stone whispers to you: psst"]);
     cmd(&mut s, "execute as @e[type=pig] at @s anchored eyes in the_nether run tp @e[tag=mark] ^ ^ ^");
-    let eye = s.mobs.list.values().find(|m| m.t.tracking != 0).unwrap().eye_height();
     assert_eq!(cmd(&mut s, "data get entity @e[tag=mark,limit=1] Pos[1] 1000"), format!("Pos[1] on Marker after scale factor of 1000.00 is {}", ((eye - 60.0) * 1000.0).floor()));
     let loot = cmd(&mut s, "execute as @e[type=pig] in the_nether run loot spawn 0 100 0 kill @s");
     assert!(loot.contains("minecraft:entities/pig"), "{loot}");
@@ -212,6 +212,7 @@ fn a_new_mob_swings_once_it_is_seen() {
         }
     }
     assert_eq!(seen, ["shown", "swings"]);
+}
 
 #[test]
 fn the_source_itself_has_to_be_in_the_box() {
