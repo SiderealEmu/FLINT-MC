@@ -145,7 +145,7 @@ mod tests {
         let ore = places(&with, emerald);
         assert!((30..120).contains(&ore.len()), "ten veins of size 9: {}", ore.len());
         let other = |a: &[Proto], b: &[Proto], but: &[u16]| {
-            a.iter().zip(b).flat_map(|(a, b)| a.blocks.iter().zip(&b.blocks)).filter(|(x, y)| x != y && !but.contains(x) && !but.contains(y)).count()
+            a.iter().zip(b).flat_map(|(a, b)| a.blocks.iter().zip(b.blocks.iter())).filter(|(x, y)| x != y && !but.contains(x) && !but.contains(y)).count()
         };
         assert_eq!(other(&plain, &with, &[emerald]), 0, "all else is where it was");
         // A second one leaves the first where it is, and has places of its own.
@@ -196,7 +196,7 @@ mod tests {
         // Only in those stones, and all else is as it was.
         let was = |c: usize, i: usize| registry().block_of(plain[c].blocks[i]).name;
         assert!(green.iter().chain(&yellow).all(|&(c, i)| matches!(was(c, i), "stone" | "deepslate")));
-        let changed = plain.iter().zip(&with).flat_map(|(a, b)| a.blocks.iter().zip(&b.blocks)).filter(|(a, b)| a != b);
+        let changed = plain.iter().zip(&with).flat_map(|(a, b)| a.blocks.iter().zip(b.blocks.iter())).filter(|(a, b)| a != b);
         let others: Vec<_> =
             changed.map(|(a, b)| [a, b].map(|&s| registry().block_of(s).name)).filter(|[_, b]| !matches!(*b, "emerald_block" | "gold_block")).collect();
         assert!(others.iter().flatten().all(|&b| matches!(b, "glow_lichen" | "water" | "air" | "cave_air")), "but for what grows on the stone: {others:?}");

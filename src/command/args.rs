@@ -89,11 +89,16 @@ impl ItemInput {
     /// So many of the item, if there can be such a stack (`ItemInput.createItemStack`).
     pub fn stack(&self, count: i32) -> CResult<ItemStack> {
         let stack = ItemStack::with_patch(self.id, count.clamp(1, 99) as u8, self.components.clone());
-        let max = stack.max_stack() as i32;
+        let max = ItemInput::most(&stack);
         if count > max {
             return Err(CmdError::tr("arguments.item.overstacked", vec![t(format!("minecraft:{}", crate::data::items::item(self.id).name)), t(max)]));
         }
         stack.wrong().map_or(Ok(stack), |e| Err(CmdError::tr("arguments.item.malformed", vec![t(e)])))
+    }
+    /// How many of it a stack holds. An empty one has no components that could say (vanilla
+    /// `getComponents`), whatever was typed: one.
+    pub fn most(stack: &ItemStack) -> i32 {
+        if stack.is_empty() { 1 } else { stack.max_stack() as i32 }
     }
 }
 
@@ -124,7 +129,7 @@ pub enum MessagePart {
 #[derive(Clone, Debug, PartialEq)]
 pub enum ScoreHolder {
     All,
-    Name(String),
+    Name(std::sync::Arc<str>),
     /// A UUID as typed: the entity with it, or that text as a name when there is none.
     Uuid(Uuid, String),
     Selector(Selector),
@@ -329,7 +334,7 @@ pub fn parse(p: &Parser, r: &mut Reader, ctx: &ParseCtx) -> CResult<Arg> {
                 } else if let Some(u) = java_uuid(&name) {
                     Arg::ScoreHolder(ScoreHolder::Uuid(u, name))
                 } else {
-                    Arg::ScoreHolder(ScoreHolder::Name(name))
+                    Arg::ScoreHolder(ScoreHolder::Name(name.into()))
                 }
             }
         }

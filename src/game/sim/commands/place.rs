@@ -11,13 +11,14 @@ use crate::world::worldgen::df::Anchors;
 use crate::world::worldgen::feature::{self, level::{FrozenWg, P, Region}};
 use crate::world::worldgen::rand::Random;
 use crate::world::worldgen::structure::{self, piece::{Mirror, Rotation}, template, BoundingBox};
+use crate::world::worldgen::layers::Layers;
 use crate::world::worldgen::terrain::Proto;
 
 /// Proto copies of the 3x3 chunks around a chunk, with their blocks as they were. Chunks
 /// that are not loaded are empty stand-ins whose changes are dropped.
 struct Area {
     protos: Vec<Proto>,
-    before: Vec<Option<Vec<u16>>>,
+    before: Vec<Option<Layers<u16>>>,
 }
 
 fn strip(s: &str) -> &str {
@@ -80,7 +81,7 @@ impl Sim {
             Some(n) => Text::tr("commands.place.feature.success", vec![t(&n), x, y, z]),
             None => Text::tr("commands.place.feature.success.inline", vec![x, y, z]),
         };
-        self.ok(src, msg, true);
+        ok!(self, src, msg, true);
         Ok(1)
     }
 
@@ -102,7 +103,7 @@ impl Sim {
         let pos = self.place_pos(a, "pos", src)?;
         self.build_structure(d, pos).map_err(CmdError::key)?;
         let (x, y, z) = (Text::plain(pos[0].to_string()), Text::plain(pos[1].to_string()), Text::plain(pos[2].to_string()));
-        self.ok(src, Text::tr("commands.place.structure.success", vec![t(&full(id)), x, y, z]), true);
+        ok!(self, src, Text::tr("commands.place.structure.success", vec![t(&full(id)), x, y, z]), true);
         Ok(1)
     }
 
@@ -161,7 +162,7 @@ impl Sim {
             return Err(CmdError::key("commands.place.template.failed"));
         }
         let (x, y, z) = (Text::plain(pos[0].to_string()), Text::plain(pos[1].to_string()), Text::plain(pos[2].to_string()));
-        self.ok(src, Text::tr("commands.place.template.success", vec![t(&name), x, y, z]), true);
+        ok!(self, src, Text::tr("commands.place.template.success", vec![t(&name), x, y, z]), true);
         Ok(1)
     }
 
@@ -202,7 +203,7 @@ impl Sim {
             return Err(CmdError::key("commands.place.jigsaw.failed"));
         }
         let (x, y, z) = (Text::plain(pos[0].to_string()), Text::plain(pos[1].to_string()), Text::plain(pos[2].to_string()));
-        self.ok(src, Text::tr("commands.place.jigsaw.success", vec![x, y, z]), true);
+        ok!(self, src, Text::tr("commands.place.jigsaw.success", vec![x, y, z]), true);
         Ok(1)
     }
 

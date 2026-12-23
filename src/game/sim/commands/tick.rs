@@ -152,7 +152,7 @@ impl Sim {
         let previous = tr.previous_frozen;
         let msg = Text::tr("commands.tick.sprint.report", vec![t(tps), t(mspt)]);
         match src {
-            Some(s) => self.ok(s, msg, true),
+            Some(s) => ok!(self, s, msg, true),
             // Vanilla `sendSuccessAsServer`: the log, and operators when the console's
             // commands are broadcast to them.
             None => {
@@ -195,7 +195,7 @@ impl Sim {
                 lines.push(Text::tr("commands.tick.query.percentiles", vec![t(ms(s[n / 2])), t(ms(s[(n as f64 * 0.95) as usize])), t(ms(s[(n as f64 * 0.99) as usize])), t(n)]));
                 let r = tr.rate as i32;
                 for l in lines {
-                    self.ok(src, l, false);
+                    ok!(self, src, l, false);
                 }
                 Ok(r)
             }
@@ -203,7 +203,7 @@ impl Sim {
                 let rate = a.float("rate").unwrap_or(20.0).max(1.0);
                 self.cmd.tick.rate = rate;
                 self.tick_state_changed();
-                self.ok(src, Text::tr("commands.tick.rate.success", vec![t(format!("{rate:.1}"))]), true);
+                ok!(self, src, Text::tr("commands.tick.rate.success", vec![t(format!("{rate:.1}"))]), true);
                 Ok(rate as i32)
             }
             Some("step") => {
@@ -213,7 +213,7 @@ impl Sim {
                     }
                     self.cmd.tick.frozen_ticks_to_run = 0;
                     self.tick_steps_changed();
-                    self.ok(src, Text::key("commands.tick.step.stop.success"), true);
+                    ok!(self, src, Text::key("commands.tick.step.stop.success"), true);
                     return Ok(1);
                 }
                 let n = a.int("time").unwrap_or(1);
@@ -222,7 +222,7 @@ impl Sim {
                 }
                 self.cmd.tick.frozen_ticks_to_run = n;
                 self.tick_steps_changed();
-                self.ok(src, Text::tr("commands.tick.step.success", vec![t(n)]), true);
+                ok!(self, src, Text::tr("commands.tick.step.success", vec![t(n)]), true);
                 Ok(1)
             }
             Some("sprint") => {
@@ -231,7 +231,7 @@ impl Sim {
                         return Err(CmdError::key("commands.tick.sprint.stop.fail"));
                     }
                     self.finish_sprint(Some(src));
-                    self.ok(src, Text::key("commands.tick.sprint.stop.success"), true);
+                    ok!(self, src, Text::key("commands.tick.sprint.stop.success"), true);
                     return Ok(1);
                 }
                 let n = a.int("time").unwrap_or(1) as i64;
@@ -243,9 +243,9 @@ impl Sim {
                 tr.previous_frozen = tr.frozen;
                 self.set_frozen(false);
                 if interrupted {
-                    self.ok(src, Text::key("commands.tick.sprint.stop.success"), true);
+                    ok!(self, src, Text::key("commands.tick.sprint.stop.success"), true);
                 }
-                self.ok(src, Text::key("commands.tick.status.sprinting"), true);
+                ok!(self, src, Text::key("commands.tick.status.sprinting"), true);
                 Ok(1)
             }
             Some(which @ ("freeze" | "unfreeze")) => {
@@ -260,7 +260,7 @@ impl Sim {
                     }
                 }
                 self.set_frozen(freeze);
-                self.ok(src, Text::key(if freeze { "commands.tick.status.frozen" } else { "commands.tick.status.running" }), true);
+                ok!(self, src, Text::key(if freeze { "commands.tick.status.frozen" } else { "commands.tick.status.running" }), true);
                 Ok(freeze as i32)
             }
             _ => Err(CmdError::key("command.unknown.command")),

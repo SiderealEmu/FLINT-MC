@@ -115,7 +115,8 @@ pub fn jd(v: f64) -> Text {
 
 #[derive(Clone, Debug)]
 pub struct Reader {
-    pub s: Vec<char>,
+    /// (Shared: the parser tries each branch with a reader of its own.)
+    pub s: std::sync::Arc<[char]>,
     pub pos: usize,
     /// Where tab completion asks: what may follow in the entity selector being read.
     pub hint: Option<super::suggest::Hint>,

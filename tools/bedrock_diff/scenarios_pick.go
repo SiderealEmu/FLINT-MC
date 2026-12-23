@@ -20,6 +20,8 @@ type pickCase struct {
 	// What stands there: a block ("chest" with an item put in when nbt is set) or a mob.
 	block, mob string
 	nbt        bool
+	// The block's name on Flint if it is another.
+	java string
 }
 
 var pickCases = []pickCase{
@@ -55,6 +57,10 @@ var pickCases = []pickCase{
 	{what: "an armor stand", mob: "armor_stand"},
 	{what: "an end crystal", mob: "ender_crystal"},
 	{what: "a boat", mob: "boat"},
+	{what: "a cauldron of water", block: `cauldron ["cauldron_liquid"="water","fill_level"=6]`, java: "water_cauldron[level=3]"},
+	{what: "a cauldron of lava", block: `cauldron ["cauldron_liquid"="lava","fill_level"=6]`, java: "lava_cauldron"},
+	{what: "the head of a piston", block: "piston_arm_collision", java: "piston_head"},
+	{what: "the head of a sticky piston", block: "sticky_piston_arm_collision", java: "piston_head[type=sticky]"},
 }
 
 func fullBar() (l []string) {
@@ -112,7 +118,11 @@ func init() {
 						return unique != 0
 					})
 				} else {
-					e.Console("setblock %d %d %d %s", at[0], at[1], at[2], tc.block)
+					name := tc.block
+					if flint && tc.java != "" {
+						name = tc.java
+					}
+					e.Console("setblock %d %d %d %s", at[0], at[1], at[2], name)
 					if tc.block == "chest" {
 						if flint {
 							e.Console("item replace block %d %d %d container.3 with diamond 2", at[0], at[1], at[2])

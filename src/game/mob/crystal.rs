@@ -44,7 +44,7 @@ fn destroyed(m: &Mob, cx: &mut Cx, attacker: Option<i32>) {
 
 impl Behavior for CrystalBehavior {
     fn create(&self, m: &mut Mob) {
-        set_show_bottom(m, true);
+        m.data.define(meta::END_CRYSTAL_SHOW_BOTTOM, super::data::Value::Bool(true));
         m.solid = false;
     }
     fn pushable(&self, _m: &Mob) -> bool {

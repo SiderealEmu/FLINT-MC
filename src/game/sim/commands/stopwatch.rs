@@ -110,20 +110,20 @@ impl Sim {
                 }
                 sw.watches.insert(id.clone(), Watch { created: now_ms(), before: 0 });
                 sw.dirty = true;
-                self.ok(src, Text::tr("commands.stopwatch.create.success", vec![t(&id)]), true);
+                ok!(self, src, Text::tr("commands.stopwatch.create.success", vec![t(&id)]), true);
                 Ok(1)
             }
             Some("query") => {
                 let secs = sw.elapsed_secs(&id)?;
                 let scale = a.double("scale").unwrap_or(1.0);
-                self.ok(src, Text::tr("commands.stopwatch.query", vec![t(&id), jd(secs)]), true);
+                ok!(self, src, Text::tr("commands.stopwatch.query", vec![t(&id), jd(secs)]), true);
                 Ok((secs * scale) as i32)
             }
             Some("restart") => {
                 let Some(w) = sw.watches.get_mut(&id) else { return Err(missing(&id)) };
                 *w = Watch { created: now_ms(), before: 0 };
                 sw.dirty = true;
-                self.ok(src, Text::tr("commands.stopwatch.restart.success", vec![t(&id)]), true);
+                ok!(self, src, Text::tr("commands.stopwatch.restart.success", vec![t(&id)]), true);
                 Ok(1)
             }
             _ => {
@@ -131,7 +131,7 @@ impl Sim {
                     return Err(missing(&id));
                 }
                 sw.dirty = true;
-                self.ok(src, Text::tr("commands.stopwatch.remove.success", vec![t(&id)]), true);
+                ok!(self, src, Text::tr("commands.stopwatch.remove.success", vec![t(&id)]), true);
                 Ok(1)
             }
         }

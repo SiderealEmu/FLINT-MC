@@ -287,3 +287,72 @@ fn digging_goes_on() {
     let back = std::iter::from_fn(|| rx.try_recv().ok()).any(|e| matches!(*e, Event::BlockChanged { x, y, z, .. } if [x, y, z] == P0));
     assert!(back && s.players[&id].dig.is_none());
 }
+
+/// `ServerLevel.destroyBlockProgress` and `Block.playerDestroy`: cracks count on past the ninth
+/// stage where nobody says the block is through, and are told less than 32 blocks around; only
+/// what the tool is right for makes hungry; whoever has gone far away can still give up.
+#[test]
+fn digging_makes_cracks_and_hungry() {
+    use super::redstone_tests::stack;
+    let mut s = sim("place-cracks");
+    let (id, _rx) = super::environment_tests::join(&mut s, [2.5, -58.0, 0.5]);
+    let (_near, mut near) = super::environment_tests::join(&mut s, [20.5, -58.0, 0.5]);
+    let (_far, mut far) = super::environment_tests::join(&mut s, [40.5, -58.0, 0.5]);
+    let mut cracks = |s: &mut Sim, n: u32| {
+        for _ in 0..n {
+            s.tick += 1;
+            s.dig_tick(id);
+        }
+        assert!(!std::iter::from_fn(|| far.try_recv().ok()).any(|e| matches!(*e, Event::BreakProgress { stage: 0.., .. })));
+        std::iter::from_fn(|| near.try_recv().ok()).filter_map(|e| if let Event::BreakProgress { stage, .. } = *e { Some(stage) } else { None }).collect::<Vec<i8>>()
+    };
+    let hold = |s: &mut Sim, item: &str| {
+        let p = s.players.get_mut(&id).unwrap();
+        let slot = p.inv.selected;
+        p.inv.set(slot, stack(item, 1));
+        p.exhaustion = 0.0;
+    };
+    // Stone with a stone pickaxe takes 11.25 ticks.
+    around(&mut s, &[([0, 0, 0], "stone")]);
+    hold(&mut s, "stone_pickaxe");
+    s.dig(id, Dig::Start, P0[0], P0[1], P0[2]);
+    assert_eq!(cracks(&mut s, 14), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
+    s.dig(id, Dig::Finish, P0[0], P0[1], P0[2]);
+    assert_eq!(cracks(&mut s, 1), [-1]);
+    assert_eq!((s.bs(P0), s.players[&id].exhaustion), (ids::AIR, 0.005));
+    // With the wrong tool it breaks all the same, for nothing.
+    around(&mut s, &[([0, 0, 0], "stone")]);
+    hold(&mut s, "stick");
+    s.dig(id, Dig::Start, P0[0], P0[1], P0[2]);
+    cracks(&mut s, 150);
+    s.dig(id, Dig::Finish, P0[0], P0[1], P0[2]);
+    assert_eq!((s.bs(P0), s.players[&id].exhaustion), (ids::AIR, 0.0));
+    around(&mut s, &[([0, 0, 0], "stone")]);
+    s.dig(id, Dig::Start, P0[0], P0[1], P0[2]);
+    s.players.get_mut(&id).unwrap().snap.pos.x += 20.0;
+    s.dig(id, Dig::Abort, P0[0], P0[1], P0[2]);
+    assert!(s.players[&id].dig.is_none());
+}
+
+/// Nothing goes on when a player digs where only their own game sees a block, and whoever has no
+/// speed at all does not even break a flower.
+#[test]
+fn digging_what_is_not_there() {
+    let mut s = sim("place-dig-air");
+    let (id, _rx) = super::environment_tests::join(&mut s, [2.5, -58.0, 0.5]);
+    around(&mut s, &[([0, 0, 0], "stone")]);
+    s.dig(id, Dig::Start, P0[0], P0[1], P0[2]);
+    let air = rel(P0, UP);
+    s.dig(id, Dig::Start, air[0], air[1], air[2]);
+    assert_eq!(s.players[&id].dig.as_ref().map(|d| [d.x, d.y, d.z]), Some(air));
+    s.tick += 1;
+    s.dig_tick(id);
+    assert!(s.players[&id].dig.is_none());
+    around(&mut s, &[([0, -1, 0], "grass_block"), ([0, 0, 0], "allium")]);
+    super::trigger_tests::run(&mut s, "attribute @p block_break_speed base set 0");
+    s.dig(id, Dig::Start, P0[0], P0[1], P0[2]);
+    assert_eq!(s.bs(P0), state("allium"));
+    super::trigger_tests::run(&mut s, "attribute @p block_break_speed base reset");
+    s.dig(id, Dig::Start, P0[0], P0[1], P0[2]);
+    assert_eq!(s.bs(P0), ids::AIR);
+}

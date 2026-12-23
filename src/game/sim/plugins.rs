@@ -2176,7 +2176,7 @@ impl pl::Host for Sim {
     }
 
     fn score(&self, holder: &str, objective: &str) -> Option<i32> {
-        self.score_of(holder, objective)
+        self.score_of(&commands::Holder::of(holder), objective)
     }
 
     fn set_score(&mut self, holder: &str, objective: &str, value: i32, add: bool) -> Result<i32, String> {
@@ -2407,7 +2407,7 @@ impl pl::Host for Sim {
         if changed.is_empty() {
             return Ok(false);
         }
-        p.send(if known { Event::RecipesUnlocked(changed) } else { Event::RecipesRemoved(changed) });
+        self.recipe_book_changed(id, changed, known);
         Ok(true)
     }
 

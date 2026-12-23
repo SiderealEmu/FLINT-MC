@@ -300,11 +300,15 @@ impl Sim {
         let changed: Vec<(i32, i32)> = tr.items.iter().filter(|x| x.1 != 0).copied().collect();
         if changed.is_empty() {
             return Err(match known {
-                Some(s) => CmdError::tr("commands.item.target.failed.known_item", vec![self.item_display(s)]),
+                // (`ItemStack.toString`)
+                Some(s) => CmdError::tr("commands.item.target.failed.known_item", vec![t(format!("{} minecraft:{}", s.count, s.info().name))]),
                 None => CmdError::key("commands.item.target.failed"),
             });
         }
         let total = tr.total();
+        if src.silent {
+            return Ok(total);
+        }
         let item = known.map(|s| self.item_display(s));
         let suffix = if item.is_some() { ".known_item" } else { "" };
         let msg = if kind == "block" {
@@ -321,7 +325,7 @@ impl Sim {
             args.extend(item);
             Text::tr(&format!("commands.item.entity.{what}.success.multiple{suffix}"), args)
         };
-        self.ok(src, msg, true);
+        ok!(self, src, msg, true);
         Ok(total)
     }
 
@@ -447,8 +451,8 @@ impl Sim {
         Ok(())
     }
 
-    /// Done with container blocks: comparators look again, and copies nobody else uses are
-    /// written back and let go.
+    /// Done with container blocks: comparators look again, and what changed is written back.
+    /// They stay at hand for a while, as after a hopper: the next command often wants the same.
     pub(super) fn item_blocks_done(&mut self, blocks: &[[i32; 3]]) {
         for &pos in blocks {
             let Some(c) = self.containers.get(&pos) else { continue };
@@ -457,10 +461,10 @@ impl Sim {
             if c.unsaved() && c.ty != "decorated_pot" {
                 self.contents_changed(pos);
             }
-            let viewed = self.players.values().any(|p| p.menu.sources.contains(&crate::game::menu::Store::Block(pos)));
-            if !viewed && !self.ticking.contains(&pos) && !self.hopper_used.contains_key(&pos) {
-                self.store_container(pos, true);
+            if !self.ticking.contains(&pos) {
+                self.hopper_used.insert(pos, self.tick);
             }
+            self.store_container(pos, false);
         }
     }
 
@@ -578,6 +582,13 @@ impl Sim {
                         p.ender_version = p.ender_version.wrapping_add(1);
                     }
                     return true;
+                }
+                105 | 106 => {
+                    let fits = stack.is_empty() || equip_slot_of(&stack) == slot::BODY + (n - 105) as u8;
+                    if fits {
+                        p.inv.tack[n as usize - 105] = stack;
+                    }
+                    return fits;
                 }
                 499 => {
                     p.inv.set_cursor(stack);

@@ -6,7 +6,7 @@
 //! in order when the plugins have their turn in the tick, so no plugin runs in the middle
 //! of, say, a crafting click or a fight; it finds the world as it is by then.
 
-use super::buckets::view_vector;
+use crate::game::mob::motion::view_vector;
 use super::plugins::{api_dim, api_pos, api_stack, state_string};
 use super::projectile::{Target, clip_aabb, contains};
 use super::redstone::By;
@@ -122,7 +122,7 @@ impl Sim {
     /// two blocks, and at blocks it may not break in adventure mode.
     fn swings_at_nothing(&self, p: &Player) -> bool {
         let from = p.eye();
-        let look = view_vector(p.snap.pos.yaw, p.snap.pos.pitch);
+        let look = view_vector(p.snap.pos.pitch, p.snap.pos.yaw);
         let to = |far: f64| -> [f64; 3] { std::array::from_fn(|a| from[a] + look[a] * far) };
         let end = to(p.block_reach());
         if self.structure_on_line(from, end, |_| true).is_some() {

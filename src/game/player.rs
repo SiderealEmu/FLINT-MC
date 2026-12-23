@@ -65,6 +65,8 @@ pub struct Player {
     /// The open screen (the inventory screen when nothing else is open).
     pub menu: super::menu::Menu,
     pub book: super::recipe_book::RecipeBook,
+    /// The rule `limited_crafting`: only recipes in the book can be crafted.
+    pub limited_crafting: bool,
     /// Last container id handed out (1..=99, shared by both editions' numbering).
     pub window: u8,
     /// The ender chest inventory (27 slots, vanilla `EnderItems`).
@@ -187,7 +189,7 @@ pub struct Player {
     /// was last sent, and whether they changed since.
     pub attrs: Vec<super::attribute::Attr>,
     /// What the attributes count as worn (`lastEquipmentItems`, in the order of `equipment`).
-    pub worn: [ItemStack; 6],
+    pub worn: [ItemStack; 8],
     pub attr_values: [f64; super::attribute::COUNT],
     pub attrs_sent: Vec<super::attribute::Attr>,
     pub attrs_changed: bool,
@@ -400,7 +402,9 @@ impl Player {
     /// The open screen with the storage behind it, for applying clicks.
     pub fn view(&mut self) -> super::menu::View<'_> {
         let creative = self.gamemode == 1;
-        super::menu::View::new(&mut self.inv, &mut [], &mut self.menu, creative)
+        let mut v = super::menu::View::new(&mut self.inv, &mut [], &mut self.menu, creative);
+        v.only = self.limited_crafting.then_some(&self.book.known);
+        v
     }
 
     /// Close the open screen: the cursor and any crafting grid go back into the inventory.
@@ -478,7 +482,8 @@ impl Player {
     /// `LivingEntity.detectEquipmentUpdates`: what is worn and held counts for the attributes
     /// from the player's tick on, not from the moment it is put on.
     pub fn dress(&mut self) {
-        self.worn = self.equipment();
+        let mut worn = self.equipment().into_iter().chain(self.inv.tack.iter().cloned());
+        self.worn = std::array::from_fn(|_| worn.next().unwrap_or(ItemStack::EMPTY));
         self.refresh_attrs();
     }
 
@@ -486,7 +491,7 @@ impl Player {
     pub fn changed_clothes(&self) -> bool {
         let s = &self.inv.slots;
         let now = [self.inv.held(), &s[inventory::OFFHAND], &s[inventory::FEET], &s[inventory::LEGS], &s[inventory::CHEST], &s[inventory::HEAD]];
-        now.iter().zip(&self.worn).any(|(a, b)| *a != b)
+        now.into_iter().chain(&self.inv.tack).zip(&self.worn).any(|(a, b)| a != b)
     }
 
     /// What goes with the login and every respawn.
@@ -516,6 +521,7 @@ impl Player {
             ender_version: 0,
             window: 0,
             book: Default::default(),
+            limited_crafting: false,
             gamemode,
             team: None,
             health: 20.0,
@@ -672,6 +678,11 @@ impl Player {
         (l.left_handed, l.skin_parts) = (self.left_handed, self.skin_parts);
         (l.absorption, l.score) = (self.absorption, self.score);
         l.spectator = self.gamemode == 3;
+        if l.spectator {
+            // `ServerPlayer.updateInvisibilityStatus`: no swirls around somebody nobody sees.
+            l.particles.clear();
+            (l.ambient, l.bedrock) = (false, 0);
+        }
         l
     }
 
@@ -680,18 +691,23 @@ impl Player {
         [self.snap.pos.x, self.snap.pos.y, self.snap.pos.z]
     }
 
+    /// `EntityDimensions.scale`, which counts in small numbers.
+    fn scaled(&self, d: f64) -> f64 {
+        (d as f32 * self.scale() as f32) as f64
+    }
+
     /// `getDimensions(pose)`: the width of the box; sleepers are small cubes, not scaled.
     pub fn width(&self) -> f64 {
-        super::stance::width(self.stance.pose) * self.scale()
+        self.scaled(super::stance::width(self.stance.pose))
     }
 
     /// The height of the box: lower for sneaking, crawling, swimming and gliding players.
     pub fn height(&self) -> f64 {
-        super::stance::height(self.stance.pose) * self.scale()
+        self.scaled(super::stance::height(self.stance.pose))
     }
 
     pub fn eye_height(&self) -> f64 {
-        super::stance::eye_height(self.stance.pose) * self.scale()
+        self.scaled(super::stance::eye_height(self.stance.pose))
     }
 
     /// The `scale` attribute (a sleeper's box ignores it).
@@ -711,18 +727,24 @@ impl Player {
     /// `entityInteractionRange`: how far it reaches to mobs. (Vanilla gives creative players
     /// +2 on the attribute, and +0.5 for blocks.)
     pub fn entity_reach(&self) -> f64 {
-        self.attr(super::mob::types_gen::attr::ENTITY_INTERACTION_RANGE) + if self.gamemode == 1 { 2.0 } else { 0.0 }
+        (self.attr(super::mob::types_gen::attr::ENTITY_INTERACTION_RANGE) + if self.gamemode == 1 { 2.0 } else { 0.0 }).min(64.0)
     }
 
     /// `blockInteractionRange`. A Bedrock client reaches further than a Java one by itself (5
     /// blocks, and 12 in creative): what its own client lets it do must not be refused.
     pub fn block_reach(&self) -> f64 {
         let creative = self.gamemode == 1;
-        let reach = self.attr(super::mob::types_gen::attr::BLOCK_INTERACTION_RANGE) + if creative { 0.5 } else { 0.0 };
+        let reach = self.use_reach();
         match self.snap.edition {
             Edition::Bedrock => reach.max(if creative { 12.0 } else { 5.0 }),
             Edition::Java => reach,
         }
+    }
+
+    /// `blockInteractionRange` for an item that looks for a block itself (buckets, boats). What
+    /// creative players get on top counts towards the attribute's limit.
+    pub fn use_reach(&self) -> f64 {
+        (self.attr(super::mob::types_gen::attr::BLOCK_INTERACTION_RANGE) + if self.gamemode == 1 { 0.5 } else { 0.0 }).min(64.0)
     }
 
     /// `isWithinEntityInteractionRange(box, buffer)`: from the eyes to the nearest point of the

@@ -645,7 +645,7 @@ impl Sim {
 
     /// `RecipeUnlockedTrigger` for the recipes the player learned since the last look
     /// (vanilla fires it from `ServerRecipeBook.addRecipes`, wherever the recipe came from).
-    fn adv_new_recipes(&mut self, id: i32) {
+    pub(super) fn adv_new_recipes(&mut self, id: i32) {
         let Some(p) = self.players.get(&id) else { return };
         let known = &p.book.known;
         let Some(t) = self.cmd.adv.track(id) else { return };

@@ -10,6 +10,7 @@ pub mod df;
 pub mod far;
 pub mod feature;
 pub mod interval;
+pub mod layers;
 pub mod material;
 pub mod mth;
 pub mod noise;

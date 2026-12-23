@@ -443,7 +443,7 @@ impl Sim {
                 let [x, z] = self.column_pos(a, "pos", src)?;
                 let (cx, cz) = (x >> 4, z >> 4);
                 if self.cmd.forced.chunks.contains(&(cx, cz)) {
-                    self.ok(src, Text::tr("commands.forceload.query.success", vec![t(chunk_str(cx, cz)), t(dimension)]), false);
+                    ok!(self, src, Text::tr("commands.forceload.query.success", vec![t(chunk_str(cx, cz)), t(dimension)]), false);
                     Ok(1)
                 } else {
                     Err(CmdError::tr("commands.forceload.query.failure", vec![t(chunk_str(cx, cz)), t(dimension)]))
@@ -459,7 +459,7 @@ impl Sim {
                 }
                 let joined = list.iter().map(|&(x, z)| chunk_str(x, z)).collect::<Vec<_>>().join(", ");
                 let msg = if n == 1 { Text::tr("commands.forceload.list.single", vec![t(dimension), t(joined)]) } else { Text::tr("commands.forceload.list.multiple", vec![t(n), t(dimension), t(joined)]) };
-                self.ok(src, msg, false);
+                ok!(self, src, msg, false);
                 Ok(n as i32)
             }
             Some("remove") if path.get(2) == Some(&"all") => {
@@ -467,7 +467,7 @@ impl Sim {
                 for (x, z) in all {
                     self.cmd.forced.set(x, z, false);
                 }
-                self.ok(src, Text::tr("commands.forceload.removed.all", vec![t(dimension)]), true);
+                ok!(self, src, Text::tr("commands.forceload.removed.all", vec![t(dimension)]), true);
                 Ok(0)
             }
             Some(op) => {
@@ -499,11 +499,11 @@ impl Sim {
                     0 => Err(CmdError::key(&format!("commands.forceload.{key}.failure"))),
                     1 => {
                         let (x, z) = changed[0];
-                        self.ok(src, Text::tr(&format!("commands.forceload.{key}.single"), vec![t(chunk_str(x, z)), t(dimension)]), true);
+                        ok!(self, src, Text::tr(&format!("commands.forceload.{key}.single"), vec![t(chunk_str(x, z)), t(dimension)]), true);
                         Ok(1)
                     }
                     n => {
-                        self.ok(src, Text::tr(&format!("commands.forceload.{key}.multiple"), vec![t(n), t(dimension), t(chunk_str(cx0, cz0)), t(chunk_str(cx1, cz1))]), true);
+                        ok!(self, src, Text::tr(&format!("commands.forceload.{key}.multiple"), vec![t(n), t(dimension), t(chunk_str(cx0, cz0)), t(chunk_str(cx1, cz1))]), true);
                         Ok(n as i32)
                     }
                 }

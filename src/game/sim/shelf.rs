@@ -226,6 +226,11 @@ impl Sim {
         self.mark_changed(pos);
     }
 
+    /// `ShelfBlockEntity.setChanged`, when a command gave the shelf other data.
+    pub(in crate::game::sim) fn shelf_heard(&mut self, pos: P) {
+        self.game_event_at(GameEvent::BlockActivate, pos, GameCtx::block(self.bs(pos)));
+    }
+
     /// A slot set from outside (a hopper, `/item`): `setItem`, then `setChanged`.
     pub(super) fn shelf_set(&mut self, pos: P, n: usize, stack: ItemStack) {
         let Some(c) = self.stored(pos) else { return };

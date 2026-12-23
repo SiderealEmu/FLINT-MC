@@ -4,6 +4,7 @@
 use super::*;
 use crate::command::args::{NbtPath, PathNode};
 use crate::nbt::{Compound, Tag};
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 /// What `/data` and `execute store|if data` read and write.
@@ -171,43 +172,48 @@ fn resolve_index(index: i32, len: usize) -> Option<usize> {
     (0..len as i64).contains(&i).then_some(i as usize)
 }
 
+/// An element of a list or number array: arrays hold bare numbers, so theirs are made.
+fn element(t: &Tag, i: usize) -> Option<Cow<'_, Tag>> {
+    match t {
+        Tag::List(_, v) => v.get(i).map(|e| Cow::Borrowed(unwrap(e))),
+        _ => collection_get(t, i).map(Cow::Owned),
+    }
+}
+
 /// One node's matches below one parent (vanilla `Node.getTag`).
-fn node_get(node: &PathNode, parent: &Tag, out: &mut Vec<Tag>) {
+fn node_get<'a>(node: &PathNode, parent: &'a Tag, out: &mut Vec<Cow<'a, Tag>>) {
     match node {
         PathNode::Child(name) => {
             if let Tag::Compound(c) = parent {
-                if let Some(v) = c.get(name) {
-                    out.push(v.clone());
-                }
+                out.extend(c.get(name).map(Cow::Borrowed));
             }
         }
         PathNode::MatchChild(name, pattern) => {
             if let Tag::Compound(c) = parent {
-                if matches_ref(pattern, c.get(name)) {
-                    out.push(c.get(name).unwrap().clone());
-                }
+                let v = c.get(name);
+                out.extend(v.filter(|_| matches_ref(pattern, v)).map(Cow::Borrowed));
             }
         }
         PathNode::Index(i) => {
             if let Some(len) = collection_len(parent) {
                 if let Some(i) = resolve_index(*i, len) {
-                    out.extend(collection_get(parent, i));
+                    out.extend(element(parent, i));
                 }
             }
         }
         PathNode::All => {
             if let Some(len) = collection_len(parent) {
-                out.extend((0..len).filter_map(|i| collection_get(parent, i)));
+                out.extend((0..len).filter_map(|i| element(parent, i)));
             }
         }
         PathNode::MatchElements(pattern) => {
             if let Tag::List(_, v) = parent {
-                out.extend(v.iter().map(unwrap).filter(|t| matches(pattern, t)).cloned());
+                out.extend(v.iter().map(unwrap).filter(|t| matches(pattern, t)).map(Cow::Borrowed));
             }
         }
         PathNode::MatchRoot(pattern) => {
             if matches!(parent, Tag::Compound(_)) && matches(pattern, parent) {
-                out.push(parent.clone());
+                out.push(Cow::Borrowed(parent));
             }
         }
     }
@@ -223,23 +229,31 @@ fn preferred_parent(node: &PathNode) -> Tag {
 
 /// Every tag a path finds, without an error for finding nothing (`countMatching` uses
 /// the length).
-pub(in crate::game::sim) fn path_get(path: &NbtPath, root: &Tag) -> Vec<Tag> {
-    path_get_checked(path, root).unwrap_or_default()
+pub(in crate::game::sim) fn path_get<'a>(path: &NbtPath, root: &'a Tag) -> Vec<Cow<'a, Tag>> {
+    path_find(path, root).unwrap_or_default()
 }
 
 /// Every tag a path finds (vanilla `NbtPath.get`): "Found no elements matching ..." when
 /// a node finds nothing.
-pub(in crate::game::sim) fn path_get_checked(path: &NbtPath, root: &Tag) -> CResult<Vec<Tag>> {
-    let mut cur = vec![root.clone()];
+pub(in crate::game::sim) fn path_get_checked<'a>(path: &NbtPath, root: &'a Tag) -> CResult<Vec<Cow<'a, Tag>>> {
+    path_find(path, root).map_err(|i| not_found(path, i))
+}
+
+/// The same, or the node that found nothing.
+fn path_find<'a>(path: &NbtPath, root: &'a Tag) -> Result<Vec<Cow<'a, Tag>>, usize> {
+    let mut cur = vec![Cow::Borrowed(root)];
+    let mut next = Vec::new();
     for (i, node) in path.nodes.iter().enumerate() {
-        let mut next = Vec::new();
-        for t in &cur {
-            node_get(node, t, &mut next);
+        for t in cur.drain(..) {
+            // (Below a number made for an array there is nothing.)
+            if let Cow::Borrowed(t) = t {
+                node_get(node, t, &mut next);
+            }
         }
         if next.is_empty() {
-            return Err(not_found(path, i));
+            return Err(i);
         }
-        cur = next;
+        std::mem::swap(&mut cur, &mut next);
     }
     Ok(cur)
 }
@@ -480,8 +494,8 @@ pub(in crate::game::sim) fn path_set(path: &NbtPath, root: &mut Tag, value: Tag)
     if too_deep(&value, path.nodes.len()) {
         return Err(CmdError::key("arguments.nbtpath.too_deep"));
     }
-    let last = path.nodes.last().unwrap().clone();
-    with_parents(path, root, &mut |p| Ok(node_set(&last, p, &value)))
+    let last = path.nodes.last().expect("a path has nodes");
+    with_parents(path, root, &mut |p| Ok(node_set(last, p, &value)))
 }
 
 /// `NbtPath.remove`: the number of tags removed (no parents are made).
@@ -527,6 +541,14 @@ pub(in crate::game::sim) fn path_remove(path: &NbtPath, root: &mut Tag) -> i32 {
 
 /// `getOrCreate` then run `f` on every tag the full path finds (made with `default`
 /// when missing).
+/// Calls `f` for one element. (That of an array is made anew for each who asks.)
+fn in_collection(t: &mut Tag, i: usize, f: &mut dyn FnMut(&mut Tag) -> CResult<i32>) -> CResult<i32> {
+    match t {
+        Tag::List(_, v) => f(unwrap_mut(&mut v[i])),
+        t => collection_get(t, i).map_or(Ok(0), |mut e| f(&mut e)),
+    }
+}
+
 fn path_each(path: &NbtPath, root: &mut Tag, default: Tag, f: &mut dyn FnMut(&mut Tag) -> CResult<i32>) -> CResult<i32> {
     let last = path.nodes.last().unwrap().clone();
     with_parents(path, root, &mut |p| {
@@ -551,10 +573,8 @@ fn path_each(path: &NbtPath, root: &mut Tag, default: Tag, f: &mut dyn FnMut(&mu
                 }
             }
             PathNode::Index(i) => {
-                if let Tag::List(_, v) = p {
-                    if let Some(j) = resolve_index(*i, v.len()) {
-                        n += f(unwrap_mut(&mut v[j]))?;
-                    }
+                if let Some(j) = collection_len(p).and_then(|len| resolve_index(*i, len)) {
+                    n += in_collection(p, j, f)?;
                 }
             }
             PathNode::All => {
@@ -562,10 +582,8 @@ fn path_each(path: &NbtPath, root: &mut Tag, default: Tag, f: &mut dyn FnMut(&mu
                     if len == 0 {
                         collection_insert(p, 0, default.clone());
                     }
-                    if let Tag::List(_, v) = p {
-                        for e in v.iter_mut() {
-                            n += f(unwrap_mut(e))?;
-                        }
+                    for j in 0..collection_len(p).unwrap_or(0) {
+                        n += in_collection(p, j, f)?;
                     }
                 }
             }
@@ -654,6 +672,22 @@ pub(in crate::game::sim) fn merge(into: &mut Compound, from: &Compound) {
             _ => into.insert(k.clone(), v.clone()),
         }
     }
+}
+
+/// `merge`, and whether anything is different now.
+fn merge_in(into: &mut Compound, from: &Compound) -> bool {
+    let mut changed = false;
+    for (k, v) in &from.0 {
+        changed |= match (into.get_mut(k), v) {
+            (Some(Tag::Compound(a)), Tag::Compound(b)) => merge_in(a, b),
+            (Some(a), b) if a == b => false,
+            _ => {
+                into.insert(k.clone(), v.clone());
+                true
+            }
+        };
+    }
+    changed
 }
 
 /// A tag as `data modify ... string` reads it: a string's value, a number's SNBT.
@@ -830,8 +864,8 @@ pub(in crate::game::sim) fn pretty_plain(t: &Tag) -> Text {
 /// Vanilla `CommandStorage`: `data/<namespace>/command_storage.dat` per namespace.
 pub(in crate::game::sim) struct Storage {
     dir: std::path::PathBuf,
-    /// namespace -> path -> contents.
-    spaces: BTreeMap<String, BTreeMap<String, Compound>>,
+    /// namespace -> path -> contents (a compound each).
+    spaces: BTreeMap<String, BTreeMap<String, Tag>>,
     dirty: std::collections::BTreeSet<String>,
 }
 
@@ -846,10 +880,8 @@ impl Storage {
                 let Ok(root) = crate::world::read_gzip_nbt(&file) else { continue };
                 let mut map = BTreeMap::new();
                 if let Some(contents) = root.compound("data").and_then(|d| d.compound("contents")) {
-                    for (k, v) in &contents.0 {
-                        if let Tag::Compound(c) = v {
-                            map.insert(k.clone(), c.clone());
-                        }
+                    for (k, v) in contents.0.iter().filter(|(_, v)| matches!(v, Tag::Compound(_))) {
+                        map.insert(k.clone(), v.clone());
                     }
                 }
                 spaces.insert(ns, map);
@@ -858,25 +890,40 @@ impl Storage {
         Storage { dir, spaces, dirty: Default::default() }
     }
 
-    pub fn get(&self, id: &str) -> Compound {
+    /// What a storage holds: an empty compound if there is none.
+    pub fn get(&self, id: &str) -> &Tag {
+        static NONE: Tag = Tag::Compound(Compound(Vec::new()));
         let (ns, path) = split_id(id);
-        self.spaces.get(ns).and_then(|m| m.get(path)).cloned().unwrap_or_default()
+        self.spaces.get(ns).and_then(|m| m.get(path)).unwrap_or(&NONE)
     }
 
-    pub fn has(&self, id: &str) -> bool {
+    /// Change a storage where it is: `f` says how many tags it changed. A storage that was there
+    /// is changed as a path is followed, also when that comes to nothing in the end; a new one
+    /// is only kept when something was. (Vanilla works on the compound in the map, too.)
+    fn change(&mut self, id: &str, f: impl FnOnce(&mut Tag) -> CResult<i32>) -> CResult<i32> {
         let (ns, path) = split_id(id);
-        self.spaces.get(ns).is_some_and(|m| m.contains_key(path))
-    }
-
-    pub fn set(&mut self, id: &str, c: Compound) {
-        let (ns, path) = split_id(id);
-        let m = self.spaces.entry(ns.to_string()).or_default();
-        if c.0.is_empty() {
-            m.remove(path);
-        } else {
-            m.insert(path.to_string(), c);
+        if let Some(root) = self.spaces.get_mut(ns).and_then(|m| m.get_mut(path)) {
+            let n = f(root);
+            let empty = root.as_compound().is_none_or(|c| c.0.is_empty());
+            if empty && let Some(m) = self.spaces.get_mut(ns) {
+                m.remove(path);
+            }
+            self.stained(ns);
+            return n;
         }
-        self.dirty.insert(ns.to_string());
+        let mut root = Tag::Compound(Compound::new());
+        let n = f(&mut root)?;
+        if n > 0 && root.as_compound().is_some_and(|c| !c.0.is_empty()) {
+            self.spaces.entry(ns.to_string()).or_default().insert(path.to_string(), root);
+            self.stained(ns);
+        }
+        Ok(n)
+    }
+
+    fn stained(&mut self, ns: &str) {
+        if !self.dirty.contains(ns) {
+            self.dirty.insert(ns.to_string());
+        }
     }
 
     /// Every storage id, for suggestions.
@@ -889,7 +936,7 @@ impl Storage {
             let Some(m) = self.spaces.get(&ns) else { continue };
             let mut contents = Compound::new();
             for (k, v) in m {
-                contents.insert(k.clone(), Tag::Compound(v.clone()));
+                contents.insert(k.clone(), v.clone());
             }
             let mut data = Compound::new();
             data.insert("contents", Tag::Compound(contents));
@@ -1072,8 +1119,32 @@ impl Sim {
         match target {
             DataTarget::Block(pos) => self.block_entity_data(*pos).ok_or_else(|| CmdError::key("commands.data.block.invalid")),
             DataTarget::Entity(id) => self.in_ent_level(*id, |s| s.ent_compare_nbt(*id)).ok_or_else(|| CmdError::key("argument.entity.notfound.entity")),
-            DataTarget::Storage(id) => Ok(self.cmd.storage.get(id)),
+            DataTarget::Storage(id) => Ok(self.cmd.storage.get(id).as_compound().cloned().unwrap_or_default()),
         }
+    }
+
+    /// Looks at a target's data: that of a storage is not copied for it.
+    pub(in crate::game::sim) fn with_data<R>(&mut self, target: &DataTarget, f: impl FnOnce(&Tag) -> CResult<R>) -> CResult<R> {
+        match target {
+            DataTarget::Storage(id) => f(self.cmd.storage.get(id)),
+            _ => f(&Tag::Compound(self.data_get_root(target)?)),
+        }
+    }
+
+    /// Changes a target's data; `f` says how many tags it changed. A block or an entity is
+    /// only told when it was any.
+    fn change_data(&mut self, target: &DataTarget, f: impl FnOnce(&mut Tag) -> CResult<i32>) -> CResult<i32> {
+        if let DataTarget::Storage(id) = target {
+            return self.cmd.storage.change(id, f);
+        }
+        let mut root = Tag::Compound(self.data_get_root(target)?);
+        let n = f(&mut root)?;
+        if n > 0
+            && let Tag::Compound(c) = root
+        {
+            self.data_put_root(target, c)?;
+        }
+        Ok(n)
     }
 
     /// Replace a target's data (vanilla `DataAccessor.setData`).
@@ -1114,6 +1185,9 @@ impl Sim {
                 // Comparators read containers.
                 self.contents_changed(*pos);
                 let data = self.world.block_entity(x, y, z).unwrap_or(c);
+                if ty == "shelf" {
+                    self.shelf_heard(*pos);
+                }
                 self.send_block_changes();
                 self.broadcast(Event::BlockEntityData { x, y, z, state, ty, data: Arc::new(data) });
                 Ok(())
@@ -1135,10 +1209,10 @@ impl Sim {
                 });
                 Ok(())
             }
-            DataTarget::Storage(id) => {
-                self.cmd.storage.set(id, c);
-                Ok(())
-            }
+            DataTarget::Storage(id) => self.cmd.storage.change(id, |root| {
+                *root = Tag::Compound(c);
+                Ok(1)
+            }).map(drop),
         }
     }
 
@@ -1154,25 +1228,7 @@ impl Sim {
 
     /// Set a path in a target (`execute store`): the number of tags changed.
     pub(in crate::game::sim) fn data_set_path(&mut self, target: &DataTarget, path: &NbtPath, value: Tag) -> CResult<i32> {
-        let mut root = Tag::Compound(self.data_get_root(target)?);
-        let n = path_set(path, &mut root, value);
-        let Tag::Compound(c) = root else { unreachable!() };
-        if matches!(n, Ok(n) if n > 0) {
-            self.data_put_root(target, c)?;
-        } else {
-            self.data_left(target, c);
-        }
-        n
-    }
-
-    /// What a change that came to nothing leaves behind: a storage that was there is changed
-    /// as the path is followed, a block or an entity only at the end.
-    fn data_left(&mut self, target: &DataTarget, c: Compound) {
-        if let DataTarget::Storage(id) = target
-            && self.cmd.storage.has(id)
-        {
-            self.cmd.storage.set(id, c);
-        }
+        self.change_data(target, |root| path_set(path, root, value))
     }
 
     fn data_modified(&mut self, target: &DataTarget) -> Text {
@@ -1209,62 +1265,60 @@ impl Sim {
         }
         let kind = p.get(2).copied().unwrap_or("storage");
         let target = self.data_target(a, kind, "target", src)?;
-        let data = self.data_get_root(&target)?;
         match op {
             "get" => {
+                let loud = !src.silent;
                 let Some(Arg::Path(path)) = a.get("path") else {
-                    let msg = self.data_query(&target, &Tag::Compound(data));
-                    self.ok(src, msg, false);
+                    let all = self.with_data(&target, |root| Ok(loud.then(|| root.clone())))?;
+                    if let Some(all) = all {
+                        ok!(self, src, self.data_query(&target, &all), false);
+                    }
                     return Ok(1);
                 };
-                let found = path_get_checked(path, &Tag::Compound(data))?;
-                if found.len() > 1 {
-                    return Err(CmdError::key("commands.data.get.multiple"));
+                let scale = a.has("scale").then(|| a.double("scale").unwrap_or(1.0));
+                let (result, found) = self.with_data(&target, |root| {
+                    let found = path_get_checked(path, root)?;
+                    let [tag] = &found[..] else { return Err(CmdError::key("commands.data.get.multiple")) };
+                    if let Some(scale) = scale {
+                        let Some(v) = numeric(tag) else { return Err(CmdError::tr("commands.data.get.invalid", vec![t(&path.text)])) };
+                        return Ok(((v * scale).floor() as i32, None));
+                    }
+                    let result = match &**tag {
+                        Tag::Compound(c) => c.0.len() as i32,
+                        Tag::String(s) => s.encode_utf16().count() as i32,
+                        t => collection_len(t).map(|n| n as i32).or_else(|| numeric(t).map(|v| v.floor() as i32)).unwrap_or(0),
+                    };
+                    Ok((result, loud.then(|| tag.clone().into_owned())))
+                })?;
+                if let Some(scale) = scale {
+                    ok!(self, src, self.data_numeric(&target, path, scale, result), false);
+                } else if let Some(tag) = found {
+                    ok!(self, src, self.data_query(&target, &tag), false);
                 }
-                let tag = &found[0];
-                if a.has("scale") {
-                    let scale = a.double("scale").unwrap_or(1.0);
-                    let Some(v) = numeric(tag) else { return Err(CmdError::tr("commands.data.get.invalid", vec![t(&path.text)])) };
-                    let result = (v * scale).floor() as i32;
-                    let msg = self.data_numeric(&target, path, scale, result);
-                    self.ok(src, msg, false);
-                    return Ok(result);
-                }
-                let result = match tag {
-                    Tag::Compound(c) => c.0.len() as i32,
-                    Tag::String(s) => s.encode_utf16().count() as i32,
-                    t => collection_len(t).map(|n| n as i32).or_else(|| numeric(t).map(|v| v.floor() as i32)).unwrap_or(0),
-                };
-                let msg = self.data_query(&target, tag);
-                self.ok(src, msg, false);
                 Ok(result)
             }
             "merge" => {
                 let Some(Arg::Compound(nbt)) = a.get("nbt") else { return Err(CmdError::key("command.unknown.argument")) };
-                if too_deep(&Tag::Compound(nbt.clone()), 0) {
+                if nbt.0.iter().any(|(_, v)| too_deep(v, 1)) {
                     return Err(CmdError::key("arguments.nbtpath.too_deep"));
                 }
-                let mut result = data.clone();
-                merge(&mut result, nbt);
-                if result == data {
+                let n = self.change_data(&target, |root| {
+                    let Tag::Compound(c) = root else { return Ok(0) };
+                    Ok(merge_in(c, nbt) as i32)
+                })?;
+                if n == 0 {
                     return Err(CmdError::key("commands.data.merge.failed"));
                 }
-                self.data_put_root(&target, result)?;
-                let msg = self.data_modified(&target);
-                self.ok(src, msg, true);
+                ok!(self, src, self.data_modified(&target), true);
                 Ok(1)
             }
             "remove" => {
                 let Some(Arg::Path(path)) = a.get("path") else { return Err(CmdError::key("command.unknown.argument")) };
-                let mut root = Tag::Compound(data);
-                let n = path_remove(path, &mut root);
+                let n = self.change_data(&target, |root| Ok(path_remove(path, root)))?;
                 if n == 0 {
                     return Err(CmdError::key("commands.data.merge.failed"));
                 }
-                let Tag::Compound(c) = root else { unreachable!() };
-                self.data_put_root(&target, c)?;
-                let msg = self.data_modified(&target);
-                self.ok(src, msg, true);
+                ok!(self, src, self.data_modified(&target), true);
                 Ok(n)
             }
             _ => Err(CmdError::key("command.unknown.argument")),
@@ -1286,11 +1340,12 @@ impl Sim {
             "from" | "string" => {
                 let skind = p.get(src_at + 1).copied().unwrap_or("storage");
                 let st = self.data_target(a, skind, "source", src)?;
-                let sdata = Tag::Compound(self.data_get_root(&st)?);
-                let tags = match a.get("sourcePath") {
-                    Some(Arg::Path(sp)) => path_get_checked(sp, &sdata)?,
-                    _ => vec![sdata],
-                };
+                let tags: Vec<Tag> = self.with_data(&st, |root| {
+                    Ok(match a.get("sourcePath") {
+                        Some(Arg::Path(sp)) => path_get_checked(sp, root)?.into_iter().map(Cow::into_owned).collect(),
+                        _ => vec![root.clone()],
+                    })
+                })?;
                 if how == "string" {
                     let start = a.int("start");
                     let end = a.int("end");
@@ -1311,22 +1366,12 @@ impl Sim {
             _ => vec![self.computed(a, &p[src_at..], src)?],
         };
         let target = self.data_target(a, p.get(2).copied().unwrap_or("storage"), "target", src)?;
-        let mut root = Tag::Compound(self.data_get_root(&target)?);
-        let n = data_change(a, op, tpath, &source, &mut root);
-        let Tag::Compound(c) = root else { unreachable!() };
-        match n {
-            Ok(n) if n > 0 => {
-                self.data_put_root(&target, c)?;
-                let msg = self.data_modified(&target);
-                self.ok(src, msg, true);
-                Ok(n)
-            }
-            _ => {
-                self.data_left(&target, c);
-                n?;
-                Err(CmdError::key("commands.data.merge.failed"))
-            }
+        let n = self.change_data(&target, |root| data_change(a, op, tpath, &source, root))?;
+        if n == 0 {
+            return Err(CmdError::key("commands.data.merge.failed"));
         }
+        ok!(self, src, self.data_modified(&target), true);
+        Ok(n)
     }
 }
 
@@ -1352,9 +1397,7 @@ fn data_change(a: &Args, op: &str, tpath: &NbtPath, source: &[Tag], root: &mut T
                 let Tag::Compound(c) = target else {
                     return Err(CmdError::tr("commands.data.modify.expected_object", vec![t(crate::command::snbt::to_snbt(target))]));
                 };
-                let before = c.clone();
-                merge(c, &combined);
-                Ok((*c != before) as i32)
+                Ok(merge_in(c, &combined) as i32)
             })
         }
         "insert" => path_insert(tpath, root, a.int("index").unwrap_or(0), source),
@@ -1390,16 +1433,19 @@ mod tests {
     fn show(t: &Tag) -> String {
         crate::command::snbt::to_snbt(t)
     }
+    fn got(path: &NbtPath, root: &Tag) -> Vec<Tag> {
+        path_get(path, root).into_iter().map(Cow::into_owned).collect()
+    }
 
     #[test]
     fn gets_like_vanilla() {
         let root = snbt("{a:{b:[1,2,3]},l:[{k:1},{k:2,x:5}],arr:[I;7,8]}");
-        assert_eq!(path_get(&path("a.b[1]"), &root), vec![Tag::Int(2)]);
-        assert_eq!(path_get(&path("a.b[-1]"), &root), vec![Tag::Int(3)]);
+        assert_eq!(got(&path("a.b[1]"), &root), vec![Tag::Int(2)]);
+        assert_eq!(got(&path("a.b[-1]"), &root), vec![Tag::Int(3)]);
         assert_eq!(path_get(&path("a.b[]"), &root).len(), 3);
-        assert_eq!(path_get(&path("l[{k:2}].x"), &root), vec![Tag::Int(5)]);
-        assert_eq!(path_get(&path("arr[1]"), &root), vec![Tag::Int(8)]);
-        assert_eq!(path_get(&path("{a:{}}.a.b[0]"), &root), vec![Tag::Int(1)]);
+        assert_eq!(got(&path("l[{k:2}].x"), &root), vec![Tag::Int(5)]);
+        assert_eq!(got(&path("arr[1]"), &root), vec![Tag::Int(8)]);
+        assert_eq!(got(&path("{a:{}}.a.b[0]"), &root), vec![Tag::Int(1)]);
         let err = path_get_checked(&path("nope.deeper"), &root).unwrap_err();
         assert_eq!(err.msg.to_plain(), "Found no elements matching nope");
         let err = path_get_checked(&path("a.b[5]"), &root).unwrap_err();
@@ -1414,9 +1460,14 @@ mod tests {
         assert_eq!(path_set(&path("list"), &mut root, snbt("[1,2,3]")).unwrap(), 1);
         assert_eq!(path_insert(&path("list"), &mut root, -1, &[Tag::String("a".into())]).unwrap(), 1);
         assert_eq!(show(&root), r#"{list:[1,2,3,"a"],x:1}"#);
-        assert_eq!(path_get(&path("list[3]"), &root), vec![Tag::String("a".into())]);
+        assert_eq!(got(&path("list[3]"), &root), vec![Tag::String("a".into())]);
+        // What is in an array is no list either.
+        assert_eq!(path_set(&path("array"), &mut root, snbt("[I;1,2]")).unwrap(), 1);
+        assert!(path_insert(&path("array[0]"), &mut root, 3, &[Tag::Int(1)]).is_err());
+        assert_eq!(path_insert(&path("array[7]"), &mut root, 3, &[Tag::Int(1)]).unwrap(), 0);
+        path_remove(&path("array"), &mut root);
         assert_eq!(path_set(&path("a.b.c"), &mut root, Tag::Byte(1)).unwrap(), 1);
-        assert_eq!(path_get(&path("a.b.c"), &root), vec![Tag::Byte(1)]);
+        assert_eq!(got(&path("a.b.c"), &root), vec![Tag::Byte(1)]);
         let mut r2 = snbt("{h:[{k:1},{k:2}]}");
         assert_eq!(path_set(&path("h[]"), &mut r2, Tag::Int(5)).unwrap(), 2);
         assert_eq!(show(&r2), "{h:[5,5]}");
@@ -1426,7 +1477,7 @@ mod tests {
         assert_eq!(path_set(&path("l[{id:b}].n"), &mut r3, Tag::Int(3)).unwrap(), 1);
         assert_eq!(show(&r3), r#"{l:[{id:"a"},{id:"b",n:3}]}"#);
         assert_eq!(path_set(&path("m[{id:c}].n"), &mut r3, Tag::Int(4)).unwrap(), 1);
-        assert_eq!(path_get(&path("m[0].id"), &r3), vec![Tag::String("c".into())]);
+        assert_eq!(got(&path("m[0].id"), &r3), vec![Tag::String("c".into())]);
     }
 
     #[test]

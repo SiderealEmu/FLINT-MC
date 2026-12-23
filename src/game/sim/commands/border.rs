@@ -377,7 +377,7 @@ impl Sim {
         match (p.get(1).copied(), p.get(2).copied()) {
             (Some("get"), _) => {
                 let size = self.cmd.borders.0[i].size();
-                self.ok(src, Text::tr("commands.worldborder.get", vec![t(java_fixed(size, 0))]), false);
+                ok!(self, src, Text::tr("commands.worldborder.get", vec![t(java_fixed(size, 0))]), false);
                 Ok((size + 0.5).floor() as i32)
             }
             (Some(op @ ("set" | "add")), _) => {
@@ -406,12 +406,12 @@ impl Sim {
                     self.border_moved(d);
                     self.border_send(d, BorderOp::Lerp { old: from, new: target, ticks });
                     let key = if target > from { "commands.worldborder.set.grow" } else { "commands.worldborder.set.shrink" };
-                    self.ok(src, Text::tr(key, vec![shown, secs(ticks)]), true);
+                    ok!(self, src, Text::tr(key, vec![shown, secs(ticks)]), true);
                 } else {
                     self.cmd.borders.0[i].lerp_between(target, target, 0);
                     self.border_moved(d);
                     self.border_send(d, BorderOp::Size(target));
-                    self.ok(src, Text::tr("commands.worldborder.set.immediate", vec![shown]), true);
+                    ok!(self, src, Text::tr("commands.worldborder.set.immediate", vec![shown]), true);
                 }
                 Ok((target - from) as i32)
             }
@@ -428,7 +428,7 @@ impl Sim {
                 self.cmd.borders.0[i].dirty = true;
                 self.border_moved(d);
                 self.border_send(d, BorderOp::Center([x, z]));
-                self.ok(src, Text::tr("commands.worldborder.center.success", vec![f2(x as f32 as f64), f2(z as f32 as f64)]), true);
+                ok!(self, src, Text::tr("commands.worldborder.center.success", vec![f2(x as f32 as f64), f2(z as f32 as f64)]), true);
                 Ok(0)
             }
             (Some("damage"), Some("amount")) => {
@@ -438,7 +438,7 @@ impl Sim {
                 }
                 self.cmd.borders.0[i].damage_per_block = v;
                 self.cmd.borders.0[i].dirty = true;
-                self.ok(src, Text::tr("commands.worldborder.damage.amount.success", vec![f2(v)]), true);
+                ok!(self, src, Text::tr("commands.worldborder.damage.amount.success", vec![f2(v)]), true);
                 Ok(v as i32)
             }
             (Some("damage"), Some("buffer")) => {
@@ -448,7 +448,7 @@ impl Sim {
                 }
                 self.cmd.borders.0[i].safe_zone = v;
                 self.cmd.borders.0[i].dirty = true;
-                self.ok(src, Text::tr("commands.worldborder.damage.buffer.success", vec![f2(v)]), true);
+                ok!(self, src, Text::tr("commands.worldborder.damage.buffer.success", vec![f2(v)]), true);
                 Ok(v as i32)
             }
             (Some("warning"), Some("time")) => {
@@ -459,7 +459,7 @@ impl Sim {
                 self.cmd.borders.0[i].warning_time = v;
                 self.cmd.borders.0[i].dirty = true;
                 self.border_send(d, BorderOp::WarningTime(v));
-                self.ok(src, Text::tr("commands.worldborder.warning.time.success", vec![secs(v as i64)]), true);
+                ok!(self, src, Text::tr("commands.worldborder.warning.time.success", vec![secs(v as i64)]), true);
                 Ok(v)
             }
             (Some("warning"), Some("distance")) => {
@@ -470,7 +470,7 @@ impl Sim {
                 self.cmd.borders.0[i].warning_blocks = v;
                 self.cmd.borders.0[i].dirty = true;
                 self.border_send(d, BorderOp::WarningBlocks(v));
-                self.ok(src, Text::tr("commands.worldborder.warning.distance.success", vec![t(v)]), true);
+                ok!(self, src, Text::tr("commands.worldborder.warning.distance.success", vec![t(v)]), true);
                 Ok(v)
             }
             _ => Err(CmdError::key("command.unknown.command")),

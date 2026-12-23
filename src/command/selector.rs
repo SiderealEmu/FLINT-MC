@@ -16,12 +16,26 @@ pub enum Order {
     Random,
 }
 
+/// An entity type somebody asks for.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TypeName {
+    pub id: String,
+    /// Its number (`mob::types`), if it is one of vanilla's.
+    pub ty: Option<u16>,
+}
+
+impl From<&str> for TypeName {
+    fn from(id: &str) -> TypeName {
+        TypeName { id: id.to_string(), ty: crate::game::mob::types::by_name(id) }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Filter {
     Name(String, bool),
     Gamemode(u8, bool),
     Team(String, bool),
-    Type(String, bool),
+    Type(TypeName, bool),
     TypeTag(String, bool),
     Tag(String, bool),
     Nbt(Compound, bool),
@@ -63,7 +77,7 @@ pub struct Selector {
     pub rot_y: Option<Range<f32>>,
     pub filters: Vec<Filter>,
     /// The entity type the selector can only match (`@a`, `type=pig`).
-    pub only_type: Option<String>,
+    pub only_type: Option<TypeName>,
     /// `@`-selectors are restricted to permission level 2 in vanilla.
     pub uses_selectors: bool,
     /// `@e` and `@n` match only living entities.
@@ -71,6 +85,22 @@ pub struct Selector {
 }
 
 impl Selector {
+    /// Just `@s`: the source, whoever it is.
+    #[inline]
+    pub fn is_source(&self) -> bool {
+        self.current
+            && self.include_entities
+            && matches!(self.target, Target::Selector(_))
+            && self.filters.is_empty()
+            && self.only_type.is_none()
+            && self.pos == [None; 3]
+            && self.delta == [None; 3]
+            && self.distance.is_none()
+            && self.level.is_none()
+            && self.rot_x.is_none()
+            && self.rot_y.is_none()
+            && !self.alive_only
+    }
     fn new(target: Target) -> Self {
         Selector {
             target,
@@ -469,10 +499,10 @@ fn options(r: &mut Reader, s: &mut Selector) -> CResult<()> {
                         s.include_entities = false;
                     }
                     if !inv {
-                        s.only_type = Some(id.clone());
+                        s.only_type = Some(id.as_str().into());
                     }
                     type_st.mark(inv);
-                    s.filters.push(Filter::Type(id, inv));
+                    s.filters.push(Filter::Type(id.as_str().into(), inv));
                 }
             }
             "tag" => {
@@ -610,7 +640,7 @@ mod tests {
         assert_eq!(s.order, Order::Nearest);
         assert_eq!(s.distance, Some((None, Some(5.0))));
         assert!(s.filters.contains(&Filter::Tag("a".into(), true)));
-        assert_eq!(s.only_type.as_deref(), Some("minecraft:pig"));
+        assert_eq!(s.only_type, Some("pig".into()).map(|t: TypeName| TypeName { id: "minecraft:pig".into(), ..t }));
         let s = parse(&mut Reader::new("Steve"), true).unwrap();
         assert_eq!(s.target, Target::Name("Steve".into()));
         assert!(parse(&mut Reader::new("@s[limit=1]"), true).is_err());
