@@ -9,6 +9,7 @@ use crate::nbt::{Compound, Tag};
 
 type Names = &'static [(&'static str, &'static str)];
 
+const SHULKER: Names = &[("purple_shulker_box", "shulker_box")];
 const SEAGRASS: Names = &[("sea_grass", "seagrass"), ("tall_sea_grass", "tall_seagrass")];
 const PRISMARINE: Names = &[("prismarine_bricks_slab", "prismarine_brick_slab"), ("prismarine_bricks_stairs", "prismarine_brick_stairs")];
 const KELP: Names = &[("kelp_top", "kelp"), ("kelp", "kelp_plant")];
@@ -125,6 +126,8 @@ macro_rules! blocks {
 
 pub const STEPS: &[&[(i32, Do)]] = &[
     &[
+        (1450, All(State, flattened)),
+        (1474, Each(State, |t| blocks::state_name(t, SHULKER))),
         (1484, Each(State, |t| blocks::state_name(t, SEAGRASS))),
         (1487, Each(State, |t| blocks::state_name(t, PRISMARINE))),
         (1488, Each(State, |t| blocks::state_name(t, KELP))),
@@ -259,6 +262,41 @@ pub const STEPS: &[&[(i32, Do)]] = &[
     &blocks!(2717, AZALEA),
     &[(2717, Rename(ItemName, AZALEA))],
 ];
+
+/// `BlockStateData.upgradeBlockStateTag` for states that are written as they were before 1.13:
+/// what a block's few bits could not say was not in the world, so it becomes what is usual.
+/// (States of before 1.13 that look different from today's are not known here.)
+fn flattened(s: &mut Compound) {
+    const SIDES: &[&str] = &["east", "north", "south", "west", "up", "down"];
+    let block = walk::short(s.str("Name").unwrap_or("")).to_string();
+    s.inner("Properties", |p| {
+        // (All of them have to be there.)
+        let sides = |p: &mut Compound, n: usize, v: &str| {
+            if p.0.len() == n {
+                SIDES.iter().for_each(|side| p.change(side, |_| string(v)));
+            }
+        };
+        let set = |p: &mut Compound, n: usize, to: &[(&str, &str)]| {
+            if p.0.len() == n {
+                to.iter().for_each(|(k, v)| p.change(k, |_| string(*v)));
+            }
+        };
+        match block.as_str() {
+            "iron_door" | "spruce_door" | "birch_door" | "jungle_door" | "acacia_door" | "dark_oak_door" => match p.str("half") {
+                Some("lower") => set(p, 5, &[("hinge", "right"), ("powered", "false")]),
+                _ => set(p, 5, &[("facing", "east"), ("open", "false")]),
+            },
+            "spruce_fence_gate" | "birch_fence_gate" | "jungle_fence_gate" | "acacia_fence_gate" | "dark_oak_fence_gate" => set(p, 4, &[("in_wall", "false")]),
+            "chorus_plant" | "fire" => sides(p, 6, "false"),
+            "tripwire" => sides(p, 7, "false"),
+            "redstone_wire" => sides(p, 5, "none"),
+            "vine" => set(p, 5, &[("up", "true")]),
+            "piston_head" => set(p, 3, &[("short", "false")]),
+            "mycelium" => set(p, 1, &[("snowy", "false")]),
+            _ => {}
+        }
+    });
+}
 
 fn is(state: &Compound, block: &str) -> bool {
     state.str("Name").is_some_and(|n| walk::short(n) == block)

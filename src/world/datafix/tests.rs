@@ -278,5 +278,5 @@ fn old_structures() {
 
     // No version: as old as can be, so kelp is a plant of its top; ids of today were none then.
     let c = up("{palette:[{Name:'minecraft:kelp'}],blocks:[{nbt:{id:'minecraft:jigsaw',name:'a:b'}}]}");
-    assert_eq!(c, nbt("{palette:[{Name:'minecraft:kelp_plant'}],blocks:[{nbt:{id:'minecraft:jigsaw',name:'a:b'}}]}"));
+    assert_eq!(c, nbt("{palette:[{id:'minecraft:kelp_plant'}],blocks:[{nbt:{id:'minecraft:jigsaw',name:'a:b'}}]}"));
 }
