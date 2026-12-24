@@ -1517,6 +1517,11 @@ keep_days = 7             # one of each of so many days,
 keep_weeks = 4            # and one of each of so many weeks
 folder = "backups"        # where they go (a folder in it for each world)
 
+[history]                 # who changed what, and taking it back, see docs/rollbacks.md
+enabled = false
+keep_days = 30            # what is older goes; 0 = nothing ever does
+folder = "history"        # where it is kept (a file in it for each world)
+
 [skins]                   # skins across editions, see docs/skins.md
 java_to_bedrock = true    # Bedrock players see Java skins and capes
 bedrock_to_java = true    # Java players see Bedrock skins (needs a signing service)
@@ -2692,6 +2697,9 @@ identity, so a login naming a player who is already on the console is taken as a
   [live-updates.md](live-updates.md#how-it-is-checked).
 - **Backups:** Java and Bedrock bots stay connected while the world goes back to a backup and
   forward again ([backups.md](backups.md#how-it-is-checked)).
+- **Rollbacks:** a Java and a Bedrock player dig, build and steal beside another one who builds;
+  what they did is taken back, what the other one did stays (`tools/history_bot.py`,
+  `tools/bedrock_tests/bhistory.js`; [rollbacks.md](rollbacks.md)).
 - **Bedrock, against Mojang's own server.** [`tools/bedrock_diff`](../tools/bedrock_diff)
   plays eleven scripted sessions (join, movement with a second player watching, digging and
   placing, fall damage, inventory moves, game modes, death and respawn, time and weather, 36
@@ -2728,6 +2736,7 @@ src/
   data/              generated ids and mappings (from tools/gen_assets.py)
   plugin/            WebAssembly plugin runtime (wasmtime): loading, sandbox, server calls
   backup/            backups of the running world, and going back to one (docs/backups.md)
+  history/           who changed what, and taking it back (docs/rollbacks.md)
   upgrade/           live updates: handing a running server to a new process (docs/live-updates.md)
 vendor/sctp-proto/   the SCTP library with Flint's own sender (see its FLINT.md)
 plugin-sdk/          plugin format (wit/flint.wit), Rust SDK and example plugins

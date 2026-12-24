@@ -458,7 +458,7 @@ smelting@*/*/InventorySlot[window * slot *] (only-flint)  # the slots the machin
 smelting@*/*/BlockActorData[*] (never-sent)  # Mojang sends a furnace's block actor when it lights and goes out; nothing in it is drawn
 smelting@*/*/LevelSoundEvent[block.*] (*)  # the crackle comes at random, every one to five seconds, on both
 smelting@*/empty */AddActor[mob the *]* (*)  # the experience: how much an item gives is drawn by chance; Flint puts the orb at the player's feet, as Java does, Mojang at the eyes, with all the data of a mob
-smelting@*/empty */LevelEvent[event 1051]* (*)  # the same orb picked up
+smelting@*/*/LevelEvent[event 1051]* (*)  # the same orb picked up: it flies about at random, so that can be some steps later
 smelting@Cook/empty */UpdateAttributes[self]* (*)  # the same experience
 
 # ---------------------------------------------------------------- beacons

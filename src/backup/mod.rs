@@ -182,6 +182,14 @@ pub fn restored(backups: &Path, n: u32) {
     }
 }
 
+/// If the world was taken back to a backup and there was none since: what tells this time from
+/// others, and the moment the backup shows.
+pub fn came_from(s: &Settings, world: &Path) -> Option<(u64, u64)> {
+    let dir = folder(s, world);
+    let (n, mark) = store::restored(&dir)?;
+    Some((mark, Place::read(&dir, n).ok()?.0.at))
+}
+
 /// Take the running server's world back to a backup, with everybody on it: another process takes
 /// over, as for a live update, and finds the world as it was.
 pub fn begin_restore(n: u32, who: Option<Uuid>, by: Option<String>) -> Result<(), String> {

@@ -189,6 +189,15 @@ pub fn set_base(dir: &Path, n: Option<u32>) -> io::Result<()> {
     }
 }
 
+/// The backup the world was last taken back to, if there was none since, and when that was (in
+/// nanoseconds, which tells one time from another).
+pub fn restored(dir: &Path) -> Option<(u32, u64)> {
+    let file = dir.join(BASE);
+    let n = std::fs::read_to_string(&file).ok()?.trim().parse().ok()?;
+    let at = std::fs::metadata(&file).ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
+    Some((n, at.as_nanos() as u64))
+}
+
 /// The folder of a world's backups.
 pub struct Place {
     pub dir: PathBuf,
@@ -254,7 +263,7 @@ impl Place {
 
     /// The backup the next one is compared with.
     pub fn base(&self) -> Option<(Head, Body)> {
-        let restored = std::fs::read_to_string(self.dir.join(BASE)).ok().and_then(|n| n.trim().parse().ok());
+        let restored = restored(&self.dir).map(|r| r.0);
         let last = || Self::list(&self.dir).last().map(|h| h.number);
         restored.and_then(|n| Self::read(&self.dir, n).ok()).or_else(|| Self::read(&self.dir, last()?).inspect_err(|e| log::warn!("The last backup cannot be read, so the next one is made without it: {e}")).ok())
     }
