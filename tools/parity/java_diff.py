@@ -269,6 +269,18 @@ class Bot(javabot.Client):
                 name, j = text(d, 17)
                 return f'bar {d[16]} {name} {d[j:].hex()}'
             return 'bar ' + d[16:].hex()
+        if name in ('set_score', 'set_objective'):
+            # (A holder's or an objective's name may be a text: its keys come in any order.)
+            names, j = [], 0
+            for _ in range(2 if name == 'set_score' else 1):
+                n, j = rvi(d, j)
+                names.append(d[j:j + n].decode())
+                j += n
+            v, j = rvi(d, j)
+            shown = ''
+            if d[j] if name == 'set_score' else v != 1:
+                shown, j = text(d, j + (name == 'set_score'))
+            return f'{" ".join(names)} {v} {shown} {d[j:].hex()}'
         if name == 'level_event':
             e, p, x = struct.unpack_from('>iqi', d)
             return f'{e} at {javabot.unpos(p)} data {x} {d[16]}'

@@ -3644,7 +3644,8 @@ async function tongues(c, run, pack, eye) {
   const what = async (...language) => {
     d.got.text = []
     d.queue('command_request', { command: ['/what', ...language].join(' '), origin: { type: 'player', uuid: '00000000-0000-0000-0000-000000000000', request_id: '', player_entity_id: 0n }, internal: false, version: '1' })
-    await sleep(400)
+    // (The first time, the plugin fetches the game's own words in that language.)
+    for (let i = 0; i < 25 && heard().length < 2; i++) await sleep(400)
     return heard()
   }
   let r = await what()

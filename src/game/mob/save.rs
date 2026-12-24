@@ -522,7 +522,7 @@ fn load_living(m: &mut Mob, c: &Compound) {
             }
         }
     }
-    m.locator_icon = c.compound("locator_bar_icon").filter(|i| i.str("style").is_some()).map(|i| Box::new(i.clone()));
+    m.locator_icon = c.compound("locator_bar_icon").and_then(crate::game::component_format::waypoint_icon).map(Box::new);
     if !m.t.is_a(base::MOB) {
         return;
     }

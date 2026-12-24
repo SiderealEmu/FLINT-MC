@@ -58,7 +58,7 @@ impl Shared {
                 },
                 MobUpdate::Head { id, head_yaw, .. } if moved == Some((*id, *head_yaw)) => Entry::Along,
                 MobUpdate::Head { id, head_yaw, at } if !own_way(at.ty) => s.add(MOVE_ACTOR_ABSOLUTE, |b| mobs::put_move(b, *id, at, *head_yaw, false)),
-                MobUpdate::Motion { id, vel } => s.add(SET_ACTOR_MOTION, |b| mobs::put_motion(b, *id, *vel)),
+                MobUpdate::Motion { id, vel } | MobUpdate::Unfelt { id, vel } => s.add(SET_ACTOR_MOTION, |b| mobs::put_motion(b, *id, *vel)),
                 _ => Entry::Own,
             };
             s.entries.push(entry);

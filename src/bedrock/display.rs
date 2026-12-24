@@ -7,9 +7,9 @@
 //!   players can hit and use it.
 //! - A block display is a falling block that does not fall (no gravity, and no AI, without
 //!   which the client drops it all the same), when the block is drawn unturned and at one
-//!   size on every axis. Any other, and an item display, is an invisible
-//!   fox that holds the block or the item (`held`): Bedrock cannot turn or stretch a falling
-//!   block. Blocks with no item that looks like them stay falling blocks: a yaw moves them
+//!   size on every axis. Any other, and an item display, is an entity of Flint's own that
+//!   holds the block or the item (`hand`; for a client without Flint's packs an invisible fox:
+//!   `held`): Bedrock cannot turn or stretch a falling block. Blocks with no item that looks like them stay falling blocks: a yaw moves them
 //!   round but leaves them square to the world, and tipped or stretched ones are there at no
 //!   size.
 //! - The name of a display or an interaction is an armor stand at no size of its own
@@ -59,7 +59,7 @@ pub enum Form {
     Hidden,
     /// The actor of its type (`bedrock_type`), or a plugin model's.
     Own,
-    /// A fox that holds it.
+    /// Something that holds it: Flint's own `hand`, or a fox.
     Held,
 }
 
@@ -225,6 +225,8 @@ pub fn shift(d: &Synced, yaw: f32, pitch: f32) -> [f64; 3] {
 /// (invisible flag, gravity flag, scale, width, height, block variant).
 pub struct Look {
     pub invisible: bool,
+    /// Something else holds it up (`Form::Held`), which alone is why it is invisible.
+    pub held: bool,
     pub gravity: bool,
     pub scale: f32,
     pub width: f32,
@@ -237,19 +239,19 @@ pub struct Look {
 pub fn look(d: &Synced, yaw: f32, pitch: f32) -> Option<Look> {
     if let Some(Piece::Block { state, tall, .. }) = d.piece {
         let block = crate::data::java_to_bedrock()[state as usize] as i32;
-        return Some(Look { invisible: false, gravity: false, scale: 1.0, width: if tall > 0.0 { 1.0 } else { 0.0 }, height: tall, variant: Some(block), nameless: true });
+        return Some(Look { held: false, invisible: false, gravity: false, scale: 1.0, width: if tall > 0.0 { 1.0 } else { 0.0 }, height: tall, variant: Some(block), nameless: true });
     }
     match d.ty {
-        // The fox is not to be seen or hit; what it holds shows all the same.
+        // Not to be seen or hit; what it holds is to show all the same.
         ty::BLOCK_DISPLAY | ty::ITEM_DISPLAY if form(d, yaw, pitch) == Form::Held => {
-            Some(Look { invisible: true, gravity: false, scale: 1.0, width: 0.0, height: 0.0, variant: None, nameless: true })
+            Some(Look { held: true, invisible: true, gravity: false, scale: 1.0, width: 0.0, height: 0.0, variant: None, nameless: true })
         }
         // No body, no box: only the text shape shows.
-        ty::TEXT_DISPLAY => Some(Look { invisible: false, gravity: false, scale: 0.0, width: 0.0, height: 0.0, variant: None, nameless: true }),
+        ty::TEXT_DISPLAY => Some(Look { held: false, invisible: false, gravity: false, scale: 0.0, width: 0.0, height: 0.0, variant: None, nameless: true }),
         // Invisible, with the Java box to hit and use (Bedrock dislikes very tall boxes).
         ty::INTERACTION => {
             let (w, h) = (d.get(m::INTERACTION_WIDTH).as_float(), d.get(m::INTERACTION_HEIGHT).as_float());
-            Some(Look { invisible: true, gravity: false, scale: 1.0, width: w, height: h.min(64.0), variant: None, nameless: true })
+            Some(Look { held: false, invisible: true, gravity: false, scale: 1.0, width: w, height: h.min(64.0), variant: None, nameless: true })
         }
         ty::BLOCK_DISPLAY => {
             let state = match d.get(m::BLOCK_DISPLAY_BLOCK_STATE) {
@@ -258,10 +260,10 @@ pub fn look(d: &Synced, yaw: f32, pitch: f32) -> Option<Look> {
             };
             let block = crate::data::java_to_bedrock()[state as usize] as i32;
             let scale = if state == 0 { 0.0 } else { block_size(d, pitch).unwrap_or(0.0) };
-            Some(Look { invisible: false, gravity: false, scale, width: 0.0, height: 0.0, variant: Some(block), nameless: true })
+            Some(Look { held: false, invisible: false, gravity: false, scale, width: 0.0, height: 0.0, variant: Some(block), nameless: true })
         }
         ty::ITEM_DISPLAY if model(d).is_some() => {
-            Some(Look { invisible: false, gravity: false, scale: model_size(d), width: 0.0, height: 0.0, variant: None, nameless: true })
+            Some(Look { held: false, invisible: false, gravity: false, scale: model_size(d), width: 0.0, height: 0.0, variant: None, nameless: true })
         }
         _ => None,
     }

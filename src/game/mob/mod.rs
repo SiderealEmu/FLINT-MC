@@ -40,6 +40,7 @@ pub mod cloud;
 pub mod lightning;
 pub mod crystal;
 pub mod fangs;
+mod felt;
 pub mod decor;
 mod defaults;
 pub mod ominous;
@@ -1279,6 +1280,8 @@ pub struct FluidContact {
     pub eyes: bool,
     pub was_in: bool,
     pub touched: bool,
+    /// At its edge, inside or out (water only; `felt::by_the_edge`).
+    pub near: bool,
     /// A block of this fluid the mob touches.
     pub pos: Option<[i32; 3]>,
 }

@@ -225,6 +225,7 @@ fn main() {
         plugins.code_folder = code.clone();
     }
     plugin::web::configure(&cfg.plugins.web);
+    bedrock::hand::configure(cfg.bedrock.display_entity);
     let collected = plugin::collect(&plugins);
     // The data packs' files (the plugins' among them) that are read once, before anything
     // else looks at the game's data: world generation, dimensions, enchantments...
@@ -246,6 +247,8 @@ fn main() {
         log::error!("cannot open world \"{}\": {e}", cfg.world);
         std::process::exit(1);
     }
+    // (They help with reading the packs.)
+    game::crew::set_threads(if cfg.multi_core_ticking { cfg.tick_threads } else { 1 });
     let initial = (!world_dir.join("level.dat").exists()).then(|| (config::pack_list(&cfg.initial_enabled_packs), config::pack_list(&cfg.initial_disabled_packs)));
     let broken_packs = |e: String| -> ! {
         log::error!("{e}");
@@ -304,7 +307,6 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings, test: Option<Ar
         far: cfg.far_terrain.options(),
         generator_settings: Some(generator_settings),
     };
-    game::crew::set_threads(if cfg.multi_core_ticking { cfg.tick_threads } else { 1 });
     let prepared = world::World::prepare(std::path::Path::new(&cfg.world), &gen_opts);
     // Otherwise nobody waits for the last bits but the first player: what takes a moment is
     // made on threads of its own while the rest starts.
@@ -407,6 +409,7 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings, test: Option<Ar
         },
         plugins,
         first_entity_id: takeover.as_ref().map_or(0, |t| t.first_entity_id()),
+        first_tick: takeover.as_ref().map_or(0, |t| t.first_tick()),
         features,
         text_filter,
         playtest: test,

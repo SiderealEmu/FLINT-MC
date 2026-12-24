@@ -89,6 +89,14 @@ Any of the random tests in `tools/parity` can be the command (`use_fuzz.py` with
 `block_fuzz.py` with `-at "8 131 40"`). The server needs `view_distance = 8` or more. A pot that shakes is
 left out (the shake passes), and so are riders' places (their seat holds them).
 
+### Listening: is everything a client could read?
+
+`bedrock_diff listen -url http://<ip>:19132 -for 60s` joins a running Flint server, reads all it
+sends as strictly as the scripts do, and prints each way in which something was wrong once, with
+the bytes: packets that do not decode or have bytes left over, numbers that are none (NaN) and
+texts that are no text. It joins again when it is sent away. `tools/plugin_fuzz` gives it
+something to read.
+
 ## Reading a difference
 
 ```
