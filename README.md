@@ -8,6 +8,8 @@
 **A fast, lightweight Minecraft server where Java and Bedrock players play together, with
 true-to-vanilla gameplay, console split screen and plugins that work on both editions.**
 
+Website: **[flintmc.app](https://flintmc.app)**
+
 > [!WARNING]
 > **Flint is in early, heavy development, and there are still lots of issues.** Expect bugs
 > and missing features, and keep a backup of any world you open with it. The
