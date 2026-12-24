@@ -77,7 +77,8 @@ chmod +x flint
 
 ### What you should see
 
-The first start downloads Minecraft's own server files from Mojang (about 65 MB, once). Then it
+The first start downloads Minecraft's own server files from Mojang (about 65 MB, once). It also measures for a
+second or two how fast your computer is, and [chooses settings that fit it](technical.md#fitting-the-machine). Then it
 makes a new world, and a line says:
 
 ```
@@ -123,20 +124,15 @@ fights look the same on both editions.
 
 ## 4. Make yourself an operator
 
-An operator may use commands such as `/gamemode` and `/tp` in the game. **Join the server once first**,
-because Flint only knows the names of players who have been there. Then type this in the server's
-console, with your own name:
+An operator may use commands such as `/gamemode` and `/tp` in the game. Type this in the server's console, with
+your own name:
 
 ```
 op Steve
 ```
 
-It answers `Made Steve a server operator`. For a Bedrock name with a space in it, stay in the game and
-write it like this:
-
-```
-op @a[name="Two Words"]
-```
+It answers `Made Steve a server operator`. If you play on Bedrock, join the server once first, because Flint can't look
+up Bedrock names. A name with a space in it works like any other: `op Two Words`.
 
 `deop Steve` takes the rights away again.
 
@@ -145,13 +141,14 @@ spawn. Minecraft's own server does that, too. Set `spawn_protection = 0` in the 
 
 ### Only let in people you know
 
-Do this before you open the server to the internet:
+Do this before you open the server to the internet. In the console:
 
-1. Let your friends join once while the server is still open to everyone.
-2. Type `whitelist add Alex` for each of them, and for yourself. (For names with a space, use the same trick as above.)
-3. Set `white_list = true` in `flint.toml` and restart the server.
+1. Type `whitelist add Steve` with your own name, and the same for each friend who plays on Java.
+2. Type `whitelist on`. From now on only people on the list can join. It stays on when you restart the server.
+3. Ask your friends on Bedrock to try to join. They are turned away, and the console shows the line that lets them in, such
+   as `whitelist add "Two Words"`. Type it, and they can join.
 
-There is a command `whitelist on` as well, but it only lasts until the server restarts.
+`whitelist off` opens the server to everyone again.
 
 To remove someone for good, type `ban Alex`. `pardon Alex` lets them back in.
 
@@ -170,13 +167,12 @@ These are the ones most people change:
 | `gamemode = "survival"` | `survival`, `creative`, `adventure` or `spectator`, for new players. |
 | `difficulty = "easy"` | `peaceful`, `easy`, `normal` or `hard`. |
 | `pvp = true` | `false`: players can't hurt each other. |
-| `white_list = false` | `true`: only people on the list may join. |
-| `view_distance = 36` | How far players can see, in chunks. A lower number saves memory and bandwidth. |
+| `view_distance = "auto"` | How far players can see, in chunks. `"auto"` fits your computer. A low number such as `10` saves memory and bandwidth. |
 | `world = "world"` | The world's folder. Another name makes a new world and leaves the old one alone. |
 | `seed = ""` | The seed. It only counts for a new world. |
 
-Keep the quotation marks where there are some, and check your spelling: Flint does not tell you about a
-setting it doesn't know, or a word it doesn't expect.
+Keep the quotation marks where there are some. When you start the server, look for lines that say `flint.toml`: Flint tells you
+about settings it doesn't know, such as misspelled ones, but not about every wrong value.
 
 Leave `online_mode = true` as it is. It makes sure that players are who they say they are.
 
@@ -319,15 +315,16 @@ Terminal* (on Windows 10: hold Shift while you right-click, and choose *Open Pow
 | `another program already uses port ...` | Usually another Minecraft server is still running, or Flint itself. Stop it and start Flint again. If only one edition's port is taken, Flint runs, but players of that edition can't join until you do this. |
 | `world is in use by another server` | Flint is still running. On a Mac or Linux it goes on when you close its window. `pkill flint` stops it and saves the world. On Windows, look for it in the Task Manager. |
 | `Permission denied` on a Mac or Linux | Type `chmod +x flint` first. |
-| `That player does not exist` after `op` or `whitelist add` | The player has to join once before Flint knows the name. |
-| `Incorrect argument for command` after a name with a space | Write it as `@a[name="Two Words"]` while that player is online. |
-| You are not on the list ("not white-listed") | Set `white_list = false` in `flint.toml`, restart, and follow [these steps](#only-let-in-people-you-know). |
+| `there is no setting ...` | A setting in `flint.toml` is misspelled or in the wrong section. The message has the line and often the right name. |
+| `That player does not exist` | There is no Java player of that name, or it is a Bedrock player who has not tried to join yet. |
+| `Mojang did not answer who ... is` | Try again in a moment. |
+| You are not on the list ("not white-listed") | Type `whitelist add` and your name in the console. |
 | The server is not in the game's list | Add it by its address. Both devices have to be on the same network, and guest Wi-Fi often keeps devices apart. |
 | It works at home, but not for friends elsewhere | Check the [port forwarding](#7-let-friends-in-from-the-internet). Bedrock needs port 19132 for both TCP and UDP. |
 | A message about an old client or server | The game and the server are on different versions. Update the older one of the two. |
 | Friends can't build near the spawn | That is the [spawn protection](#4-make-yourself-an-operator). |
 | A plugin is `not used` | The message says why. If it needs a newer Flint, [update](#10-update). |
-| The game stutters | Lower `view_distance` in `flint.toml`. With plugins, type `plugins times` to see whether one is slow. |
+| The game stutters | Set `view_distance` in `flint.toml` to a lower number, such as `10`. With plugins, type `plugins times` to see whether one is slow. |
 | The computer crashed | Start Flint again. It saves every five minutes, so at most the last few minutes are lost. |
 
 ### Tell us about it
