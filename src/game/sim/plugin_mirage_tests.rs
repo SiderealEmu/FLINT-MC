@@ -117,6 +117,13 @@ fn a_boat_floats_on_the_water_its_driver_is_shown() {
             s.tick_mobs();
         }
         assert_eq!(s.players[&a].vehicle, lower.then_some(boat));
+        // For a moment nothing else is shown there: a wave went by.
+        if lower {
+            s.plug_show_blocks(a, &[shown(at(0, -58, 0), None)]).unwrap();
+            s.tick += 1;
+            s.tick_mobs();
+            assert_eq!(s.players[&a].vehicle, Some(boat));
+        }
     }
 }
 

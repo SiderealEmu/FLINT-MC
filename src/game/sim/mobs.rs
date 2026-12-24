@@ -2027,7 +2027,12 @@ impl Sim {
                         }
                     }
                 }
-                Action::Eject { vehicle, .. } if self.floats_on_shown(vehicle) => {}
+                Action::Eject { vehicle, .. } if self.floats_on_shown(vehicle) => {
+                    // It counts anew, for the moments when the two are the same.
+                    if let Some(b) = self.mobs.list.get_mut(&vehicle).and_then(mob::vehicle::boat::boat_mut) {
+                        b.out_of_control = 0.0;
+                    }
+                }
                 Action::Eject { vehicle, at } => self.eject_at(vehicle, at),
                 Action::Spill { pos, mut items, loot } => {
                     if let Some((table, seed)) = loot {
