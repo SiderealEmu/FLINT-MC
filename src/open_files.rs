@@ -3,6 +3,22 @@
 //! 256 of them unless it asks for more. Beyond that nothing works any more: no chunk is saved,
 //! nobody can join, and no new version can be started for a live update.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// How many region files one folder of a world may keep open.
+static STORE: AtomicUsize = AtomicUsize::new(MOST_IN_A_STORE);
+const MOST_IN_A_STORE: usize = 256;
+
+/// How many region files one folder of a world may keep open. A world has several such folders,
+/// two for each dimension: where few files are allowed, they must leave some for the rest.
+pub fn for_one_store() -> usize {
+    STORE.load(Ordering::Relaxed)
+}
+
+fn share_of(limit: u64) -> usize {
+    (limit / 16).clamp(8, MOST_IN_A_STORE as u64) as usize
+}
+
 /// As many as are ever needed, by far.
 #[cfg(unix)]
 const WANTED: u64 = 65536;
@@ -17,6 +33,7 @@ pub fn allow_many() {
         return;
     }
     let before = now.rlim_cur;
+    STORE.store(share_of(before as u64), Ordering::Relaxed);
     // (macOS says "unlimited", but refuses more than its own limit for a process, and in some
     // versions more than 10240.)
     for most in [WANTED, 10240, 4096] {
@@ -25,6 +42,7 @@ pub fn allow_many() {
             break;
         }
         if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &libc::rlimit { rlim_cur: most, rlim_max: now.rlim_max }) } == 0 {
+            STORE.store(share_of(most as u64), Ordering::Relaxed);
             log::debug!("up to {most} open files (it was {before})");
             return;
         }
@@ -54,5 +72,6 @@ mod tests {
         assert!(after.rlim_cur >= (4096 as libc::rlim_t).min(after.rlim_max));
         super::allow_many();
         assert_eq!(limit().rlim_cur, after.rlim_cur);
+        assert_eq!([0, 256, 1024, 4096, 65536, u64::MAX].map(super::share_of), [8, 16, 64, 256, 256, 256]);
     }
 }

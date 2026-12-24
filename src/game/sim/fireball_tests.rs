@@ -6,6 +6,7 @@ use super::environment_tests::join;
 use super::redstone_tests::sim;
 use super::*;
 use crate::game::mob::projectile as pj;
+use crate::game::mob::track::MobUpdate;
 use crate::game::mob::types_gen::{id as ty, meta};
 
 /// Projectile ticks, clearing what was removed.
@@ -15,6 +16,12 @@ fn fly(s: &mut Sim, n: u32) {
         s.tick_projectiles();
         s.mobs.list.retain(|_, m| !m.removed);
     }
+}
+
+/// A tick in which players are told of what flies, too.
+fn turn(s: &mut Sim) {
+    s.tick_projectiles();
+    super::decor_tests::step(s, 1);
 }
 
 fn speed(v: [f64; 3]) -> f64 {
@@ -221,4 +228,108 @@ fn dragon_fireballs_leave_a_growing_cloud_of_breath_on_whoever_is_near() {
         crate::game::mob::data::Value::Particle(p) => assert_eq!((p.ty, f32::from_bits(p.color as u32)), (dragon_breath, 1.0)),
         v => panic!("{v:?}"),
     }
+}
+
+/// What `summon` would make of `what`, flying at `vel`.
+fn summoned(s: &mut Sim, what: &str, at: [f64; 3], vel: [f64; 3], more: &str) -> i32 {
+    let nbt = format!("{{Motion:[{}d,{}d,{}d]{more}}}", vel[0], vel[1], vel[2]);
+    let nbt = crate::command::snbt::parse_str(&nbt).ok().unwrap().as_compound().unwrap().clone();
+    s.summon_nbt(what, at, &nbt).unwrap()
+}
+
+#[test]
+fn a_shot_nobody_fired_answers_for_itself_or_nobody() {
+    let mut s = sim("fb_nobody");
+    let (_id, mut rx) = join(&mut s, [0.5, -60.0, -3.5]);
+    for (x, what, cause, direct) in [(0.5, "small_fireball", true, true), (10.5, "wither_skull", false, false), (20.5, "arrow", true, true)] {
+        let cow = s.summon("cow", [x, -60.0, 5.5]).unwrap();
+        s.mobs.list.get_mut(&cow).unwrap().no_ai = true;
+        turn(&mut s); // (The player sees the cow.)
+        let shot = summoned(&mut s, what, [x, -59.5, 2.5], [0.0, 0.0, 1.0], "");
+        let mut first = None;
+        for _ in 0..6 {
+            turn(&mut s);
+            // (The skull blows up beside it right after.)
+            let hurts = |e: &Event| match e {
+                Event::MobUpdates(l) => l.iter().find_map(|u| if let MobUpdate::Damage { id, attacker, direct, .. } = u { (*id == cow).then_some((*attacker, *direct)) } else { None }),
+                _ => None,
+            };
+            first = first.or_else(|| std::iter::from_fn(|| rx.try_recv().ok()).find_map(|e| hurts(&e)));
+        }
+        assert_eq!(first, Some((cause.then_some(shot), direct.then_some(shot))), "{what}");
+    }
+}
+
+#[test]
+fn a_dragon_fireball_that_reaches_its_owner_leaves_its_cloud() {
+    let mut s = sim("fb_dragon_own");
+    let _p = join(&mut s, [0.5, -60.0, -8.5]);
+    let cow = s.summon("cow", [0.5, -60.0, 5.5]).unwrap();
+    let m = s.mobs.list.get_mut(&cow).unwrap();
+    m.no_ai = true;
+    let uuid = m.uuid;
+    let ball = summoned(&mut s, "dragon_fireball", [0.5, -59.5, 0.9], [0.0, 0.0, 1.0], "");
+    pj::set_owner(s.mobs.list.get_mut(&ball).unwrap(), Some((cow, uuid, false)));
+    fly(&mut s, 10);
+    assert_eq!(s.mobs.list.values().filter(|m| m.ty == ty::AREA_EFFECT_CLOUD).count(), 1);
+}
+
+#[test]
+fn fire_that_burns_a_shot_has_its_motion_told() {
+    let mut s = sim("fb_burns");
+    let _p = join(&mut s, [0.5, -60.0, -3.5]);
+    let ball = summoned(&mut s, "snowball", [0.5, -58.5, 1.5], [0.0, 0.0, 0.2], ",Fire:41s");
+    // (`markHurt`, once a second.)
+    let told = [0; 3].map(|_| {
+        fly(&mut s, 1);
+        std::mem::take(&mut s.mobs.list.get_mut(&ball).unwrap().tracker.sync_velocity)
+    });
+    assert_eq!(told, [false, true, false]);
+}
+
+#[test]
+fn what_is_shot_into_shallow_water_splashes_where_it_ends() {
+    let mut s = sim("fb_splash");
+    let (_id, mut rx) = join(&mut s, [0.5, -60.0, -3.5]);
+    for x in [0, 10] {
+        // (A sheet of water an eighth of a block high before a wall.)
+        s.command_setblock([x, -60, 5], "water[level=7]");
+        s.command_setblock([x, -60, 6], "stone");
+    }
+    // A wind charge's box reaches below where it is, a spent arrow still ends its turn.
+    let cow = s.summon("cow", [10.5, -60.0, 5.5]).unwrap();
+    s.mobs.list.get_mut(&cow).unwrap().no_ai = true;
+    while rx.try_recv().is_ok() {}
+    for (x, what, at, vel) in [(0.5, "wind_charge", -59.8, 1.0), (10.5, "arrow", -59.95, 2.0)] {
+        summoned(&mut s, what, [x, at, 1.5], [0.0, 0.0, vel], ",NoGravity:1b");
+        fly(&mut s, 6);
+        let mut n = 0;
+        while let Ok(e) = rx.try_recv() {
+            n += matches!(&*e, Event::MobSound { java: "entity.generic.splash", source: 6, .. }) as i32;
+        }
+        assert_eq!(n, 1, "{what}");
+    }
+}
+
+#[test]
+fn a_rocket_along_a_wall_is_heard_walking_and_told_of_each_tick() {
+    let mut s = sim("fb_rocket_walks");
+    let (_id, mut rx) = join(&mut s, [0.5, -60.0, -3.5]);
+    for x in 0..12 {
+        s.command_setblock([x, -60, 5], "stone");
+    }
+    let r = summoned(&mut s, "firework_rocket", [0.5, -59.99, 4.5], [0.4, -0.1, 0.5], ",LifeTime:40,ShotAtAngle:1b");
+    fly(&mut s, 3);
+    while rx.try_recv().is_ok() {}
+    s.mobs.list.get_mut(&r).unwrap().tracker.force = false;
+    fly(&mut s, 10);
+    let m = &s.mobs.list[&r];
+    assert!(m.on_ground && m.h_collision && m.tracker.force, "it pushes against floor and wall");
+    let mut steps = Vec::new();
+    while let Ok(e) = rx.try_recv() {
+        if let Event::MobSound { java, bedrock, source, .. } = &*e {
+            steps.push((*java, *bedrock, *source));
+        }
+    }
+    assert!(steps.len() >= 2 && steps.iter().all(|s| s.0.ends_with(".step") && s.1.is_empty() && s.2 == 6), "{steps:?}");
 }

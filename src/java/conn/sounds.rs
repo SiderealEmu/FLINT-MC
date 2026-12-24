@@ -38,7 +38,7 @@ pub(super) fn sound_source(name: &str) -> i32 {
         ("entity", "turtle") if rest.contains(".egg_") => BLOCKS,
         ("entity", "firework_rocket") if rest.ends_with("shoot") => BLOCKS,
         ("entity", "firework_rocket") if rest.ends_with("launch") => AMBIENT,
-        ("entity", "silverfish" | "zombie") => HOSTILE,
+        ("entity", "silverfish" | "zombie" | "shulker_bullet") => HOSTILE,
         ("entity", "arrow") if rest.ends_with("shoot") || rest.ends_with("hit_player") => PLAYERS,
         ("entity", "ice_ball") if rest.ends_with("break") => NEUTRAL,
         ("entity", "egg" | "ice_ball" | "splash_potion" | "player" | "generic" | "item") => PLAYERS,

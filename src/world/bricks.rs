@@ -118,6 +118,25 @@ impl Bricks {
         self.0[at - values as usize / 2 + (n >> 1) as usize] >> ((n & 1) * 8) & 0xff
     }
 
+    /// Sixteen of them in a line from block `at` on, four bits each: from west to east, or from
+    /// north to south.
+    pub fn line(&self, at: usize, east: bool) -> u64 {
+        let step = if east { 1 } else { 16 };
+        let mut line = 0;
+        for four in 0..4 {
+            let (cube, first) = place(at + four * 4 * step);
+            let head = self.0[cube];
+            let v = head & (VALUES - 1);
+            let part = if head < VALUES {
+                v as u64 * 0x1111
+            } else {
+                (0..4).rev().fold(0, |all, i| all << 4 | self.within(head >> AT, v as usize, first + if east { i } else { i * 4 }) as u64)
+            };
+            line |= part << (four * 16);
+        }
+        line
+    }
+
     pub fn unpack(&self, out: &mut [u16; 4096]) {
         for n in 0..CUBES {
             let (at, head) = (first(n), self.0[n]);

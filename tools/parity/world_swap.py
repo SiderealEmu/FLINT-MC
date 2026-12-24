@@ -133,7 +133,7 @@ class Server:
             jars = [os.path.join(d, f) for top in ('libraries', 'versions') for d, _, fs in os.walk(f'{where}/{top}', followlinks=True) for f in fs if f.endswith('.jar')]
             run = [JAVA, '-Xmx1500M', '-cp', ':'.join(jars), 'net.minecraft.server.Main', '--nogui']
         else:
-            open(f'{folder}/flint.toml', 'w').write(f'online_mode = false\ninitial_enabled_packs = "{packs}"\nlevel_type = "{terrain}"\nseed = "12345"\nview_distance = {far}\nsimulation_distance = {ticks or far}\nspawn_protection = 0\ngenerate_structures = {structures}\npause_when_empty_seconds = 0\n[java]\nbind = "127.0.0.1:{port}"\n[bedrock]\nenabled = false\n[rcon]\nenabled = true\nbind = "127.0.0.1:{rcon}"\npassword = "parity"\n[tuning]\nenabled = false\n')
+            open(f'{folder}/flint.toml', 'w').write(f'online_mode = false\ninitial_enabled_packs = "{packs}"\nlevel_type = "{terrain}"\nseed = "12345"\nview_distance = {far}\nsimulation_distance = {ticks or far}\nspawn_protection = 0\ngenerate_structures = {structures}\npause_when_empty_seconds = 0\n[java]\nbind = "127.0.0.1:{port}"\n[bedrock]\nenabled = false\n[rcon]\nenabled = true\nbind = "127.0.0.1:{rcon}"\npassword = "parity"\n[tuning]\nenabled = false\n[anticheat]\nenabled = false\n')
             run = [os.path.abspath(where)]
         self.log = open(f'{folder}/server.log', 'w')
         self.run = subprocess.Popen(run, cwd=folder, stdout=self.log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)

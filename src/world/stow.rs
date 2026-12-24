@@ -21,6 +21,18 @@ use parking_lot::{MappedRwLockReadGuard, MappedRwLockWriteGuard, RwLock, RwLockR
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+/// A chunk as it was at one moment, open or stowed away.
+pub struct AsIs(What);
+
+impl AsIs {
+    pub fn open(self) -> Arc<Chunk> {
+        match self.0 {
+            What::Open(c) => c,
+            What::Stowed(s) => Arc::new(s.unpack()),
+        }
+    }
+}
+
 /// A chunk's contents, open or stowed away.
 pub(super) struct Keep {
     what: RwLock<What>,
@@ -96,6 +108,14 @@ impl Keep {
             What::Open(c) => c.clone(),
             What::Stowed(s) => Arc::new(s.unpack()),
         }
+    }
+
+    /// The chunk as it is now, at no cost: a stowed one is unpacked by whoever wants to see it.
+    pub fn as_is(&self) -> AsIs {
+        AsIs(match &*self.what.read() {
+            What::Open(c) => What::Open(c.clone()),
+            What::Stowed(s) => What::Stowed(s.clone()),
+        })
     }
 
     /// Whether this is the chunk as it is now. (Whoever asks has it in their hands, so it has
@@ -238,6 +258,7 @@ impl Small {
 }
 
 /// A chunk written down in one piece.
+#[derive(Clone)]
 pub(super) struct Stowed {
     body: Small,
     dim: Dim,

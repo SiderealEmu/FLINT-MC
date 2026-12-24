@@ -463,6 +463,14 @@ fn what_data_does_not_know_stays() {
     merge(&mut t, cat, "{active_effects:[]}");
     run(&mut t, 2);
     assert!(t.mobs.list[&cat].effects.is_empty() && swirls(&t) && hidden(&t));
+    // Not so the glow, once data is read again.
+    let glows = |t: &TestSim| t.mobs.list[&cat].data.flag(meta::ENTITY_SHARED_FLAGS, flag::GLOWING);
+    merge(&mut t, cat, "{active_effects:[{id:\"minecraft:glowing\",duration:100}]}");
+    run(&mut t, 1);
+    merge(&mut t, cat, "{active_effects:[]}");
+    assert!(glows(&t));
+    merge(&mut t, cat, "{Air:200s}");
+    assert!(!glows(&t));
     // Nobody glides without wings.
     merge(&mut t, cat, "{FallFlying:1b}");
     let glides = |t: &TestSim| t.mobs.list[&cat].data.flag(meta::ENTITY_SHARED_FLAGS, flag::FALL_FLYING);

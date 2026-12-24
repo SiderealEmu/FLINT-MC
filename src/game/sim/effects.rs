@@ -24,7 +24,8 @@ impl Sim {
             return false;
         }
         let Some(p) = self.players.get_mut(&id) else { return false };
-        if p.laid_to_rest() {
+        // (A Java player whose body is gone still gets effects, until it has a new one.)
+        if p.laid_to_rest() && p.snap.edition == Edition::Bedrock {
             return false;
         }
         let mut changed = false;
@@ -147,7 +148,7 @@ impl Sim {
         let ask = self.plugins.wants(crate::plugin::Ev::Heal);
         let Some(mut p) = self.players.get_mut(&id) else { return };
         // (`tickDeath` comes first: with the body go its effects.)
-        if p.effects.is_empty() || p.laid_to_rest() || p.dead && p.death_ticks == 19 {
+        if p.effects.is_empty() || p.laid_to_rest() && p.snap.edition == Edition::Bedrock || p.dead && p.death_ticks == 19 {
             return;
         }
         let age = p.age as i32;

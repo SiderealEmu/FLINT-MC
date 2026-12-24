@@ -138,6 +138,27 @@ fn a_dead_players_effects_end_with_the_body_or_the_respawn() {
     }
 }
 
+/// `/effect give` reaches a player whose body is gone, and its client is told.
+#[test]
+fn who_looks_at_the_death_screen_still_gets_effects() {
+    let mut s = sim("who_looks_at_the_death_screen_still_gets_effects");
+    let (id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    survival(&mut s, id);
+    s.hurt(id, 1000.0, DamageKind::Kill, None, 0.0);
+    for _ in 0..25 {
+        s.tick += 1;
+        s.tick_player(id);
+    }
+    drain(&mut rx);
+    s.add_effect(id, Effect::new(effect::INSTANT_HEALTH, 1, 0));
+    s.tick_player(id);
+    s.tick_player(id);
+    let all = drain(&mut rx);
+    assert!(all.iter().any(|e| matches!(&**e, Event::EffectSet { effect: effect::INSTANT_HEALTH, .. })));
+    assert!(all.iter().any(|e| matches!(&**e, Event::EffectRemoved { effect: effect::INSTANT_HEALTH, .. })));
+    assert!(s.players[&id].dead && s.players[&id].health <= 0.0, "it does not help");
+}
+
 /// Hunger goes on for a body that lies there, and its client hears of it; what runs out as the
 /// body goes is not told.
 #[test]

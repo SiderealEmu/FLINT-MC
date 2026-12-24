@@ -138,8 +138,13 @@ b = javabot.join('Bob')
 check(a.id and b.id and a.id != b.id, f'both bots joined (entities {a.id}, {b.id})')
 ids = (a.id, b.id)
 # New players appear somewhere around the spawn point (the respawn_radius game rule): the
-# script works at the spawn point itself.
-a.move(0.5, -60.0, 0.5); b.move(0.5, -60.0, 0.5)
+# script works at the spawn point itself. They walk there: more than ten blocks in one go is
+# "moved too quickly", and the server puts them back.
+starts = [list(c.pos) for c in (a, b)]
+for step in range(1, 6):
+    for c, (x, _, z) in zip((a, b), starts):
+        c.move(x + (0.5 - x) * step / 5, -60.0, z + (0.5 - z) * step / 5)
+    pump_both(a, b, 0.1)
 pump_both(a, b, 0.3)
 a.creative(37, 'diamond', 7)
 pump_both(a, b, 0.3)

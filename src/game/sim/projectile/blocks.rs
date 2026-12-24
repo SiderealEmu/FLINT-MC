@@ -64,6 +64,10 @@ impl Sim {
         let region = Region::new(&world);
         let mut moves = vec![way];
         way::complete(&mut moves, way.from, m.pos);
+        let sunk = m.sunk();
+        for w in moves.iter_mut().filter(|_| sunk != 0.0) {
+            (w.from[1], w.to[1]) = (w.from[1] - sunk, w.to[1] - sunk);
+        }
         let (was_on_fire, was_freezing, fire_before) = (m.on_fire(), m.frozen_ticks > 0, m.fire_ticks);
         let size = [m.width(), m.height()];
         let going = [0, 1, 2].map(|i| m.pos[i] - way.from[i]);
@@ -127,10 +131,10 @@ impl Sim {
             Deed::Is(EffectKind::Extinguish) => m.fire_ticks = m.fire_ticks.min(0),
             Deed::Is(_) => {}
             Deed::Burn(_) => {
-                self.shot_hurt(m);
+                self.shot_hurt(m, true);
             }
             Deed::LavaHurt => {
-                if !m.fire_immune() && self.shot_hurt(m) && !m.silent {
+                if !m.fire_immune() && self.shot_hurt(m, true) && !m.silent {
                     let pitch = 2.0 + m.rng.float() * 0.4;
                     self.shot_sound(m, "entity.generic.burn", "fizz", 0.4, pitch);
                 }
@@ -149,8 +153,15 @@ impl Sim {
     }
 
     /// Harm that is no hit: only shulker bullets mind, and go. Whether it was hurt.
-    pub(super) fn shot_hurt(&mut self, m: &mut Mob) -> bool {
-        if m.ty != ty::SHULKER_BULLET || m.removed {
+    pub(super) fn shot_hurt(&mut self, m: &mut Mob, fire: bool) -> bool {
+        if m.removed {
+            return false;
+        }
+        if m.ty != ty::SHULKER_BULLET {
+            // `Projectile.hurtServer`: `markHurt`.
+            if pj::marks_hurt(m.ty) && !m.invulnerable && !(fire && m.fire_immune()) {
+                m.tracker.sync_velocity = true;
+            }
             return false;
         }
         m.removed = true;
@@ -202,7 +213,7 @@ impl Sim {
                 }
             }
             Special::Cactus => {
-                self.shot_hurt(m);
+                self.shot_hurt(m, false);
             }
             Special::Honey if motion::honey_sliding(m, p) => motion::honey_slide(m),
             Special::BubbleColumn if met.precise => self.bubbles_move(m, p, state),

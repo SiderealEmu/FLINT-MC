@@ -257,14 +257,6 @@ impl Packed {
     }
     /// The first `out.len()` values.
     pub fn unpack(&self, out: &mut [u16]) {
-        // (For the usual widths the compiler gets to see how many values a word has.)
-        #[inline(always)]
-        fn words(bits: usize, data: &[u64], out: &mut [u16]) {
-            let mask = (1u64 << bits) - 1;
-            for (o, &w) in out.chunks_mut(64 / bits).zip(data) {
-                o.iter_mut().enumerate().for_each(|(i, o)| *o = (w >> (i * bits) & mask) as u16);
-            }
-        }
         let data = match &self.form {
             Form::Longs(d) => d,
             Form::Bricks(b) => {
@@ -275,7 +267,20 @@ impl Packed {
                 return;
             }
         };
-        match self.bits {
+        Self::values(self.bits, data, out);
+    }
+    /// The values of some of its longs.
+    #[inline]
+    fn values(bits: u8, data: &[u64], out: &mut [u16]) {
+        // (For the usual widths the compiler gets to see how many values a word has.)
+        #[inline(always)]
+        fn words(bits: usize, data: &[u64], out: &mut [u16]) {
+            let mask = (1u64 << bits) - 1;
+            for (o, &w) in out.chunks_mut(64 / bits).zip(data) {
+                o.iter_mut().enumerate().for_each(|(i, o)| *o = (w >> (i * bits) & mask) as u16);
+            }
+        }
+        match bits {
             1 => words(1, data, out),
             2 => words(2, data, out),
             3 => words(3, data, out),
@@ -284,6 +289,22 @@ impl Packed {
             6 => words(6, data, out),
             b => words(b as usize, data, out),
         }
+    }
+    /// The 256 values of layer `y` of a section, which are put somewhere in `room`.
+    pub(super) fn layer<'a>(&self, y: usize, room: &'a mut [u16; 320]) -> &'a [u16; 256] {
+        let from = match &self.form {
+            Form::Longs(data) => {
+                // (They may begin and end inside a long.)
+                let (word, sh) = Self::place(self.bits, y << 8);
+                Self::values(self.bits, &data[word..], room);
+                sh / self.bits as usize
+            }
+            Form::Bricks(b) => {
+                room[..256].iter_mut().enumerate().for_each(|(i, o)| *o = b.get(y << 8 | i));
+                0
+            }
+        };
+        room[from..from + 256].as_array().expect("256 of them")
     }
     pub fn from_longs(bits: u8, longs: &[i64], len: usize) -> Option<Self> {
         if longs.len() != Self::words(bits, len) {
@@ -312,6 +333,16 @@ impl Blocks {
         match self {
             Blocks::Single(s) => *s,
             Blocks::Paletted { palette, idx } => palette[idx.get(i) as usize],
+        }
+    }
+    /// Layer `y` of a section: a number for each block, and what the numbers stand for.
+    pub(super) fn layer<'a>(&'a self, y: usize, room: &'a mut [u16; 320]) -> (&'a [u16; 256], &'a [u16]) {
+        match self {
+            Blocks::Single(s) => {
+                room[..256].fill(0);
+                (room[..256].as_array().expect("256 of them"), std::slice::from_ref(s))
+            }
+            Blocks::Paletted { palette, idx } => (idx.layer(y, room), palette),
         }
     }
 
@@ -444,6 +475,16 @@ impl Light {
             *self = Light::Bricks(b);
         }
     }
+    /// All of them, two in a byte, to be written to.
+    pub fn array_mut(&mut self) -> &mut [u8; 2048] {
+        match self {
+            Light::Array(_) => {}
+            Light::Uniform(v) => *self = Light::Array(Box::new([*v << 4 | *v; 2048])),
+            Light::Bricks(b) => *self = Light::Array(Self::array(b)),
+        }
+        let Light::Array(a) = self else { unreachable!("just laid out so") };
+        a
+    }
     /// Two levels in a byte, as vanilla has them.
     fn array(b: &Bricks) -> Box<[u8; 2048]> {
         let mut a = Box::new([0; 2048]);
@@ -493,6 +534,22 @@ impl Light {
             Light::Uniform(v) => Some(*v),
             Light::Array(a) => (a[0] & 15 == a[0] >> 4 && a[..128].iter().all(|&b| b == a[0])).then_some(a[0] & 15),
             Light::Bricks(b) => (1..256).all(|i| b.get(i) == b.get(0)).then(|| b.get(0) as u8),
+        }
+    }
+    /// Those of layer `y` along a side of the section (its face: 5 and 4 are the last and first
+    /// in x, 3 and 2 those in z), four bits each.
+    #[inline]
+    pub fn edge(&self, y: usize, side: usize) -> u64 {
+        match (self, side) {
+            (Light::Uniform(v), _) => *v as u64 * 0x1111_1111_1111_1111,
+            (Light::Array(a), 2 | 3) => u64::from_le_bytes(*a.as_chunks::<8>().0[y * 16 + (side & 1) * 15..].first().expect("a row")),
+            (Light::Array(a), _) => {
+                // (The first or the last of each row's eight bytes.)
+                let sh = (side & 1) * 4;
+                a[y * 128..][..128].as_chunks::<8>().0.iter().rev().fold(0, |all, row| all << 4 | (row[(side & 1) * 7] >> sh & 15) as u64)
+            }
+            (Light::Bricks(b), 2 | 3) => b.line(y << 8 | (side & 1) * 0xf0, true),
+            (Light::Bricks(b), _) => b.line(y << 8 | (side & 1) * 15, false),
         }
     }
     /// All of them, two in a byte.

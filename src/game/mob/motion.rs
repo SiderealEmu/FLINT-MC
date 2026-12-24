@@ -1159,7 +1159,9 @@ pub fn fluid_contact(m: &mut Mob, v: &dyn BlockView, fast_lava: bool, pushed: bo
     reset(&mut m.water);
     reset(&mut m.lava);
     // `getFluidInteractionBox`
-    let mut bb = deflate(&m.bb(), 0.001);
+    let mut bb = m.bb();
+    let entity_y = bb.min[1];
+    bb = deflate(&bb, 0.001);
     if let Some(top) = m.dry_below.filter(|_| m.vehicle.is_some()) {
         if top >= bb.max[1] {
             return;
@@ -1171,7 +1173,6 @@ pub fn fluid_contact(m: &mut Mob, v: &dyn BlockView, fast_lava: bool, pushed: bo
     if !v.loaded(x0 - 1, z0 - 1) || !v.loaded(x1 + 1, z1 + 1) {
         return;
     }
-    let entity_y = m.pos[1];
     let (ex, ez) = (m.pos[0].floor() as i32, m.pos[2].floor() as i32);
     let eye_y = m.pos[1] + m.eye_height();
     // (height, flow sum, count) per fluid for currents.
@@ -1681,6 +1682,14 @@ pub fn honey_slide(m: &mut Mob) {
 fn crushes_eggs(m: &Mob, cx: &Cx) -> bool {
     use super::types_gen::id;
     cx.mob_griefing && m.t.has(super::MobType::LIVING) && m.ty != id::TURTLE && m.ty != id::BAT
+}
+
+/// `applyEffectsFromBlocks`: who stands on a block lets it know.
+pub fn stands_on(m: &mut Mob, cx: &mut Cx) {
+    if m.on_ground {
+        let p = on_pos_legacy(m, cx.view);
+        step_on(m, cx, p, state_at(cx.view, p));
+    }
 }
 
 /// `Block.stepOn`.

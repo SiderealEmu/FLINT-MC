@@ -454,6 +454,10 @@ pub fn carry_on(mut old: Mob, new: &mut Mob) {
         data.become_like(&new.data, &same);
         data
     };
+    if new.effects.is_empty() && old.effects.is_empty() {
+        // (`setGlowingTag`: the glow of an effect that data took away goes with the next data.)
+        new.set_shared_flag(super::data::flag::GLOWING, new.glowing);
+    }
     if new.t.is_a(base::TAMABLEANIMAL) {
         // (Reading makes those sit at once that were told to.)
         new.set_in_sitting_pose(new.sitting);

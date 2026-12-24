@@ -1962,11 +1962,15 @@ impl Mob {
         use types_gen::base;
         self.t.is_a(base::VEHICLEENTITY) || self.t.is_a(base::BLOCKATTACHEDENTITY) || self.ty == types_gen::id::END_CRYSTAL
     }
+    /// How far its box reaches below where it is (`AbstractWindCharge.makeBoundingBox`).
+    pub fn sunk(&self) -> f64 {
+        if matches!(self.ty, types_gen::id::WIND_CHARGE | types_gen::id::BREEZE_WIND_CHARGE) { 0.15_f32 as f64 } else { 0.0 }
+    }
     pub fn bb_at(&self, pos: [f64; 3]) -> Aabb {
         if self.ty == types_gen::id::SHULKER {
             return kinds::shulker::bb(self, pos);
         }
-        Aabb::at(pos, self.width(), self.height())
+        Aabb::at([pos[0], pos[1] - self.sunk(), pos[2]], self.width(), self.height())
     }
     pub fn eye(&self) -> [f64; 3] {
         [self.pos[0], self.pos[1] + self.eye_height(), self.pos[2]]
