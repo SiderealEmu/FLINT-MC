@@ -435,6 +435,7 @@ impl Sim {
         self.cmd.control.notify().send_bare("server/saving");
         let saved: usize = self.worlds.open().iter().map(|w| w.save_all()).sum();
         self.cmd.control.notify().send_bare("server/saved");
+        crate::files::settle(true);
         log::info!("Saved {saved} chunk(s)");
         if crate::world::disk::low(&self.world.dir) {
             self.warn_of_low_disk();

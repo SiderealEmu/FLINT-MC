@@ -901,7 +901,12 @@ async fn run_inner(ctx: &Ctx, exe: PathBuf, rewind: Option<Rewind>) -> Result<St
     };
     let io = ctx.io.clone().lock_owned().await;
     let open = ctx.game.worlds.open();
-    let saved = tokio::task::spawn_blocking(move || open.iter().map(|w| w.save_all()).sum::<usize>()).await.unwrap_or(0);
+    let save = move || {
+        let saved = open.iter().map(|w| w.save_all()).sum::<usize>();
+        crate::files::settle(false);
+        saved
+    };
+    let saved = tokio::task::spawn_blocking(save).await.unwrap_or(0);
     let world = ctx.game.world.dir.clone();
     let rewound = match &rewind {
         None => Ok(()),

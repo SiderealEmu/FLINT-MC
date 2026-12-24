@@ -943,6 +943,14 @@ impl Sim {
         }
     }
 
+    /// `save_mobs` of the running game, which waits for no disk.
+    pub(super) fn save_mobs_soon(&mut self) {
+        let _ = self.write_mobs(false);
+        if let Some(s) = &self.mobs.store {
+            s.flush_soon();
+        }
+    }
+
     /// `save_mobs`, without waiting for the disk. Returns those that are not saved, since they
     /// stand in chunks still being read.
     pub(super) fn write_mobs(&mut self, shutdown: bool) -> Vec<((i32, i32), Vec<crate::nbt::Compound>)> {

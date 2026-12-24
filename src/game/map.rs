@@ -836,6 +836,11 @@ pub fn scale_of(id: i32) -> Option<u8> {
     info_of(id).map(|(scale, _)| scale)
 }
 
+fn save(file: &Path, c: &Compound) -> std::io::Result<()> {
+    file.parent().map_or(Ok(()), std::fs::create_dir_all)?;
+    crate::world::write_gzip_nbt(file, c)
+}
+
 /// Every map the server has loaded, and the id counter.
 pub struct Maps {
     dir: PathBuf,
@@ -907,7 +912,7 @@ impl Maps {
             let mut root = Compound::new();
             root.insert("data", Tag::Compound(d));
             root.insert("DataVersion", Tag::Int(ids::DATA_VERSION));
-            match super::player::write_file(&self.dir.join("last_id.dat"), &root) {
+            match save(&self.dir.join("last_id.dat"), &root) {
                 Ok(()) => self.last_id_dirty = false,
                 Err(e) => log::warn!("could not save the map counter: {e}"),
             }
@@ -918,7 +923,7 @@ impl Maps {
             if !m.dirty {
                 continue;
             }
-            match super::player::write_file(&dir.join(format!("{id}.dat")), &m.save()) {
+            match save(&dir.join(format!("{id}.dat")), &m.save()) {
                 Ok(()) => m.dirty = false,
                 Err(e) => log::warn!("could not save map {id}: {e}"),
             }

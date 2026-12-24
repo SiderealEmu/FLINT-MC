@@ -265,6 +265,15 @@ what it sends.
   per-block biomes, light and block entities) and saves changes back in the same format,
   every 5 minutes and on shutdown. It holds vanilla's `session.lock`, so two servers never
   write one world.
+- A world outlives a crash, a power cut and a full disk: whatever happens while Flint saves, each
+  file has what it had before or what it was to have, never half of either. Small files are made
+  beside the old ones and take their places once they are on the disk (`src/files.rs`; a thread
+  waits for the disk, the game does not). A chunk goes beside its older self in the region file,
+  whose header names the new one once it is on the disk (`src/world/region.rs`). Players, mobs,
+  chunks, scores and plugins' data are saved together, so what went from a chest to a player is in
+  one of them. A player's file or `level.dat` that cannot be read is kept under another name, and
+  the one before it is used. `tools/crash` tests this: it kills the server at random moments and at
+  chosen system calls, fills its disk, and cuts its power (a file system that is shut down at once).
 - Worlds of older versions: a world saved by 1.18 or later is upgraded as vanilla does it
   (`src/world/datafix`). The files go to their new places and the small ones are upgraded at the
   first start; chunks and mobs when they are read. `level.dat` is written last, so an upgrade

@@ -133,7 +133,7 @@ impl Permissions {
     pub fn load(dir: &Path) -> Permissions {
         let file = dir.join(FILE);
         let mut p = Permissions { file: Some(file.clone()), ..Default::default() };
-        let text = match std::fs::read_to_string(&file) {
+        let text = match crate::files::read_text(&file) {
             Ok(t) => t,
             Err(_) => return p,
         };
@@ -177,7 +177,7 @@ impl Permissions {
             players.insert(uuid.to_string(), json!({"name": m.name, "groups": m.groups, "permissions": m.permissions}));
         }
         let text = serde_json::to_string_pretty(&json!({"groups": groups, "players": players})).unwrap_or_default();
-        if let Err(e) = std::fs::write(file, text) {
+        if let Err(e) = crate::files::write(file, text.into_bytes()) {
             log::warn!("could not save {}: {e}", file.display());
         }
     }

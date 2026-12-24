@@ -102,7 +102,12 @@ async fn client(mut sock: TcpStream, ticket: Ticket, password: &str, game: &Game
     let (mut authed, mut wrong, mut ticket) = (false, 0, Some(ticket));
     let until = tokio::time::Instant::now() + LOGIN_TIME;
     loop {
-        let buf = if authed { read(&mut sock).await? } else { tokio::time::timeout_at(until, read(&mut sock)).await?? };
+        let next = async { if authed { read(&mut sock).await } else { tokio::time::timeout_at(until, read(&mut sock)).await? } };
+        let buf = tokio::select! {
+            biased;
+            b = next => b?,
+            _ = crate::upgrade::handed_over() => return Ok(()),
+        };
         let id = i32::from_le_bytes(buf[0..4].try_into().unwrap());
         let ty = i32::from_le_bytes(buf[4..8].try_into().unwrap());
         let body = &buf[8..];
@@ -136,6 +141,11 @@ async fn client(mut sock: TcpStream, ticket: Ticket, password: &str, game: &Game
                 };
                 for piece in pieces(&out) {
                     send(&mut sock, id, RESPONSE, piece).await?;
+                }
+                // (The next one to connect reaches the server that runs the game now. A program
+                // that keeps its connection would not notice otherwise.)
+                if crate::upgrade::is_handed_over() {
+                    return Ok(());
                 }
             }
             COMMAND => send(&mut sock, -1, AUTH_RESPONSE, "").await?,

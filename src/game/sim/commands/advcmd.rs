@@ -285,6 +285,8 @@ pub(in crate::game::sim) struct PlayerAdv {
     progress: Progress,
     visible: Bits,
     changed: BTreeSet<usize>,
+    /// Other than their file says.
+    unsaved: bool,
     roots: BTreeSet<usize>,
     first: bool,
     tab: Option<usize>,
@@ -339,12 +341,12 @@ pub(in crate::game::sim) fn path(dir: &std::path::Path, uuid: &Uuid) -> std::pat
 
 impl PlayerAdv {
     fn new(uuid: Uuid, tree: &Tree) -> Self {
-        PlayerAdv { uuid, progress: Progress::new(tree), visible: Bits::new(tree.list.len()), changed: BTreeSet::new(), roots: BTreeSet::new(), first: true, tab: None, track: triggers::Track::default() }
+        PlayerAdv { uuid, progress: Progress::new(tree), visible: Bits::new(tree.list.len()), changed: BTreeSet::new(), unsaved: false, roots: BTreeSet::new(), first: true, tab: None, track: triggers::Track::default() }
     }
 
     /// Read the player's file (`load` + `applyFrom`).
     fn load(&mut self, tree: &Tree, file: &std::path::Path) {
-        let Ok(text) = std::fs::read_to_string(file) else { return };
+        let Ok(text) = crate::files::read_text(file) else { return };
         let json: serde_json::Value = match serde_json::from_str(&text) {
             Ok(v) => v,
             Err(e) => {
@@ -418,14 +420,17 @@ impl Sim {
         if let Some(pa) = self.cmd.adv.players.remove(&id) {
             let file = path(&self.world.dir, &pa.uuid);
             let text = pa.to_json(&self.cmd.adv.tree);
-            self.write_out(move || write_file(&file, &text));
+            write_file(&file, &text);
         }
     }
 
-    /// Save every online player's progress now.
+    /// Save the progress of every online player whose file is out of date.
     pub(in crate::game::sim) fn adv_save_all(&mut self) {
-        for pa in self.cmd.adv.players.values() {
-            write_file(&path(&self.world.dir, &pa.uuid), &pa.to_json(&self.cmd.adv.tree));
+        let adv = &mut self.cmd.adv;
+        for pa in adv.players.values_mut() {
+            if std::mem::take(&mut pa.unsaved) {
+                write_file(&path(&self.world.dir, &pa.uuid), &pa.to_json(&adv.tree));
+            }
         }
     }
 
@@ -526,6 +531,7 @@ impl Sim {
         }
         let was_done = pa.progress.is_done(i);
         pa.progress.set(&tree, i, criterion, Some(now_ms()));
+        pa.unsaved = true;
         pa.changed.insert(i);
         if !was_done && pa.progress.is_done(i) {
             pa.roots.insert(tree.root(i));
@@ -552,6 +558,7 @@ impl Sim {
         }
         let was_done = pa.progress.is_done(i);
         pa.progress.set(&tree, i, criterion, None);
+        pa.unsaved = true;
         pa.changed.insert(i);
         if was_done && !pa.progress.is_done(i) {
             pa.roots.insert(tree.root(i));
@@ -763,9 +770,7 @@ fn write_file(path: &std::path::Path, text: &str) {
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    let tmp = path.with_extension("json.tmp");
-    crate::backup::gate::pass();
-    if let Err(e) = std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, path)) {
+    if let Err(e) = crate::files::write(path, text.into()) {
         log::error!("Couldn't save player advancements to {}: {e}", path.display());
     }
 }
