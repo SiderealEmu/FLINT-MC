@@ -8,6 +8,7 @@ use super::*;
 use crate::nbt::{Compound, Tag};
 use crate::world::ChunkPos;
 use crate::world::dim::Dim;
+use parking_lot::Mutex;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -66,6 +67,8 @@ pub(in crate::game::sim) struct Forced {
     /// What was settled before a command made it so again (`settle_now`): a chunk that only now
     /// is there has no entities yet.
     before: BTreeMap<(i32, i32), i32>,
+    /// Those of them that were waited for since.
+    waited: Mutex<Vec<(i32, i32)>>,
     /// The levels asked for last (`ticket_level`), until players or tickets change: a place for
     /// each chunk of an area of 4 x 4, with the rest of its numbers (26 bits each), the view
     /// distance (9 bits) and the level (31 to 34 as 1 to 4; 0: none here).
@@ -155,6 +158,7 @@ impl Forced {
             settled: BTreeMap::new(),
             unsettled: Vec::new(),
             before: BTreeMap::new(),
+            waited: Default::default(),
             asked: Default::default(),
             other: Vec::new(),
             path: path.to_path_buf(),
@@ -269,6 +273,7 @@ impl Forced {
     fn settle(&mut self) {
         self.settle_now();
         self.before.clear();
+        self.waited.get_mut().clear();
     }
 
     /// The same in the middle of a command or function, as when `/forceload add` waits for a
@@ -290,6 +295,19 @@ impl Forced {
     /// Whether a chunk that is there now was so already before `settle_now`.
     fn was_there(&self, c: (i32, i32), view: i32) -> bool {
         self.before.get(&c).is_none_or(|l| *l <= LOADED) || self.near_players(c, view) <= LOADED
+    }
+
+    /// A command waits for a chunk to be finished. Whether it was so already.
+    fn wait_for(&self, c: (i32, i32), view: i32) -> bool {
+        if self.was_there(c, view) {
+            return true;
+        }
+        let mut waited = self.waited.lock();
+        let already = waited.contains(&c);
+        if !already {
+            waited.push(c);
+        }
+        already
     }
 
     /// The level tickets and players give a chunk (vanilla `ChunkHolder.getTicketLevel`), told
@@ -478,6 +496,7 @@ impl Sim {
             return false;
         }
         // (Vanilla waits for it too.)
+        self.forced.wait_for((c.x, c.z), self.s.view_distance);
         if !self.near.has(c) && !self.world.is_loaded(c) {
             self.world.read_chunk(c, |_| ());
         }
@@ -487,6 +506,11 @@ impl Sim {
     /// Whether tickets or players hold a chunk, be it in memory yet or not.
     pub(in crate::game::sim) fn chunk_held(&self, c: ChunkPos) -> bool {
         self.forced.players.is_none() || self.chunk_level(c) <= LOADED
+    }
+
+    /// Whether the entities in a chunk can be found: not yet in the tick a command waited for it.
+    pub(super) fn chunk_shown(&self, c: ChunkPos) -> bool {
+        self.chunk_held(c) && self.forced.was_there((c.x, c.z), self.s.view_distance)
     }
 
     /// `ExecuteCommand.isChunkLoaded`: its entities tick, or would if someone were near.
@@ -555,11 +579,12 @@ impl Sim {
                         if self.forced.set(x, z, add) {
                             changed.push((x, z));
                             // (`ServerLevel.setChunkForced` waits for the chunk: if it is not there
-                            // yet, or not finished, all that was forced is there from now on. Flint
-                            // waits when somebody looks at its blocks.)
-                            let c = ChunkPos { x, z };
-                            if add && self.forced.players.is_some() && (self.chunk_level(c) > LOADED || !self.world.is_loaded(c)) {
+                            // yet, or came in this tick and is not finished, all that was forced is
+                            // there from now on. Flint waits when somebody looks at its blocks.)
+                            let view = self.s.view_distance;
+                            if add && self.forced.players.is_some() && !(self.chunk_level(ChunkPos { x, z }) <= LOADED && self.forced.wait_for((x, z), view)) {
                                 self.forced.settle_now();
+                                self.forced.wait_for((x, z), view);
                             }
                         }
                     }

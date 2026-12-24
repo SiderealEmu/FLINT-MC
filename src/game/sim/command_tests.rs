@@ -340,8 +340,11 @@ fn a_forced_chunk_is_there_at_once() {
         "forceload add 3000 3000\n".into(),
         look("g", 3000, 3000) + &look("h", 984, 1000) + &look("i", 1064, 1000),
         "setblock 3000 0 3000 stone\nexecute if block 3000 0 3000 stone run scoreboard players set set o 1\n".into(),
+        // (Who is in a chunk that came just now is not found before the next tick.)
+        "summon armor_stand 3000 1 3000 {Tags:[\"zz\"],NoGravity:1b}\nscoreboard players set found o 0\nexecute if entity @e[tag=zz] run scoreboard players add found o 1\n".into(),
     ];
     let second = [
+        "execute if entity @e[tag=zz] run scoreboard players add found o 2\n".into(),
         look("a", 3000, 3000) + &look("b", 3032, 3000),
         "forceload add 3032 3000\n".into(),
         look("c", 3032, 3000),
@@ -365,10 +368,10 @@ fn a_forced_chunk_is_there_at_once() {
         names.split(' ').map(|n| cmd(s, &format!("scoreboard players get {n} o")).split(' ').nth(2).unwrap_or("?").to_string()).collect()
     };
     cmd(&mut s, "function a:first");
-    assert_eq!(scores(&mut s, "a b c d e f g h i set"), "0110011011");
+    assert_eq!(scores(&mut s, "a b c d e f g h i set found"), "01100110110");
     s.run_tick();
     cmd(&mut s, "function a:second");
-    assert_eq!(scores(&mut s, "a b c d e f"), "311313");
+    assert_eq!(scores(&mut s, "a b c d e f found"), "3113132");
     s.run_tick();
     cmd(&mut s, "function a:third");
     assert_eq!(scores(&mut s, "a b c d"), "1010");
