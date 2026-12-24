@@ -6735,6 +6735,65 @@ def brawl(op, user):
     for name in ('PlugOp', 'PlugUser'): op.run(f'clear {name}')
     op.run('gamemode creative PlugOp')
 
+def garrison(op, user):
+    """The garrison plugin (API 0.100): guards who fight, come along and walk a round, and a baker who runs away."""
+    ADD, SWING, WEARS, ARROW, STRANGER = 1, 124, 105, 6, 86
+    x, y, z = 620, -60, 340
+    plain = lambda lines: [re.sub('§.', '', l) for l in lines]
+    user.send(12, vi(0)); user.pump(0.3)   # (main() has had them killed)
+    op.run('gamemode creative PlugOp'); op.run('time set noon'); op.run('difficulty easy'); op.run('kill @e[type=mannequin]')
+    op.run(f'tp PlugUser {x - 8}.5 {y} {z}.5', 0.2); op.run(f'tp PlugOp {x}.5 {y} {z}.5 0 0', 0.8); op.run(f'fill {x - 4} {y} {z - 4} {x + 16} {y + 2} {z + 6} air')
+    guard = lambda px, far: passed(op, f'positioned {px}.5 {y} {z}.5 if entity @e[type=mannequin,distance=..{far}]')
+    heard, seen = [], []
+    def fresh():
+        for all in (heard, seen, op.chat, op.pk): all.clear()
+    def keep():
+        """(A command forgets what came before it.)"""
+        heard.extend(plain(op.chat)); seen.extend(op.pk); op.chat.clear(); op.pk.clear()
+    def until(ok, seconds):
+        """Whether it comes to that in time."""
+        for _ in range(int(seconds * 2)):
+            op.pump(0.4); keep()
+            if ok(): return True
+        return False
+    def hire(what):
+        op.pk.clear(); r = plain(op.run(f'guard {what}')); op.pump(0.3)
+        ids = [rvi(d, 0)[0] for d in op.got(ADD) if rvi(d, rvi(d, 0)[1] + 16)[0] == STRANGER]
+        return r, ids[0] if ids else None
+    def gone(kind): return lambda: passed(op, f'positioned {x} {y} {z} unless entity @e[type={kind},distance=..60]')
+    r, eid = hire('sword')
+    held = [d for d in op.got(WEARS) if rvi(d, 0)[0] == eid]
+    expect(r == ['Guard on duty'] and eid is not None and held, f'/guard sword puts a guard there, with something in the hand ({r}, {eid}, {len(held)})')
+    fresh(); op.run(f'summon husk {x + 6}.5 {y} {z}.5 {{NoAI:1b}}'); won = until(gone('husk'), 12)
+    blows = [d for p, d in seen if p == SWING and rvi(d, 0)[0] == eid]
+    expect(won and 'Guard: Halt, husk!' in heard, f'who calls out and kills a monster ({won}, {heard})')
+    expect(4 <= len(blows) <= 6, f'with the few blows that takes, which are seen ({len(blows)})')
+    expect(until(lambda: guard(x, 1.5), 8), 'and goes back to the post')
+    op.run('guard dismiss')
+    r, eid = hire('bow'); fresh()
+    op.run(f'summon husk {x + 10}.5 {y} {z}.5 {{NoAI:1b}}'); won = until(gone('husk'), 20)
+    arrows = sum(p == ADD and rvi(d, rvi(d, 0)[1] + 16)[0] == ARROW for p, d in seen)
+    expect(won and arrows >= 3 and guard(x, 1.5), f'/guard bow: an archer does it from where they stand ({won}, {arrows} arrows)')
+    op.run('guard dismiss')
+    hire('sword'); r = plain(op.run('guard follow'))
+    op.run(f'tp PlugOp {x + 12}.5 {y} {z}.5 0 0', 0.3)
+    expect(r == ['They are with you'] and until(lambda: guard(x + 12, 7), 8), f'/guard follow: they come along ({r})')
+    op.run('gamemode survival PlugOp'); op.run(f'summon cow {x + 12}.5 {y} {z + 2}.5 {{NoAI:1b}}', 0.6)
+    prey = [rvi(d, 0)[0] for d in op.got(ADD) if rvi(d, rvi(d, 0)[1] + 16)[0] == 30]
+    fresh()
+    if prey: op.send(1, vi(prey[-1])); op.send(46, vi(0))
+    won = until(gone('cow'), 12)
+    expect(prey and won and 'Guard: Halt, cow!' in heard, f'and fight whom one fights oneself ({prey}, {won}, {heard})')
+    op.run('gamemode creative PlugOp'); op.run(f'tp PlugOp {x}.5 {y} {z}.5 0 0', 0.3); op.run('guard mark')
+    op.run(f'tp PlugOp {x + 5}.5 {y} {z}.5 0 0', 0.3); op.run('guard mark'); r = plain(op.run('guard round')); fresh()
+    out = until(lambda: guard(x + 5, 1.2), 20); back = until(lambda: guard(x, 1.2), 12)
+    expect(r == ['They are on their round'] and out and back and until(lambda: 'Guard: All is quiet' in heard, 8), f'/guard round: from one place to the other and back ({r}, {out}, {back}, {heard})')
+    op.run('guard dismiss')
+    hire('baker'); op.run(f'summon husk {x + 8}.5 {y} {z}.5 {{NoAI:1b}}')
+    fled = until(lambda: not guard(x + 8, 9), 12)
+    expect(fled and not gone('husk')(), f'a baker runs from monsters ({fled})')
+    op.run('kill @e[type=mannequin]'); op.run('kill @e[type=husk]'); op.run(f'kill @e[type=item,x={x},y={y},z={z},distance=..60]')
+
 def kennel(op, user):
     """The kennel plugin (API 0.98): pets and horses that only their owner leads, rides and hurts, and that come,
     stay and change hands."""
@@ -7650,11 +7709,12 @@ def main():
     has_claims = any('claims' in x for x in r)
     has_kennel = any('kennel' in x for x in r)
     has_brawl = any('brawl' in x for x in r)
+    has_garrison = any('garrison' in x for x in r)
     has_gallery = any('gallery' in x for x in r)
     has_sheriff = any('sheriff' in x for x in r)
     has_wagon = any('wagon' in x for x in r)
     has_rigging = any('rigging' in x for x in r)
-    count = has_brawl + has_kennel + has_claims + has_watchman + has_sheriff + has_gallery + has_wardrobe + has_masks + has_cinema + has_hub + has_warps + has_quiz + has_wagon + has_votes + has_mason + has_realms + has_outlook + has_survey + has_almanac + has_tongues + has_rigging + has_vats + has_runes + has_smithy + has_locks + has_graves + 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market + has_fortune
+    count = has_garrison + has_brawl + has_kennel + has_claims + has_watchman + has_sheriff + has_gallery + has_wardrobe + has_masks + has_cinema + has_hub + has_warps + has_quiz + has_wagon + has_votes + has_mason + has_realms + has_outlook + has_survey + has_almanac + has_tongues + has_rigging + has_vats + has_runes + has_smithy + has_locks + has_graves + 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market + has_fortune
 
     op.run(f'tp PlugOp 20 {y + 5} 20', 0.4)
     r = op.run('spawn', 0.8)
@@ -7662,7 +7722,7 @@ def main():
 
     # Every part, or those named after the server's folder: with a server each, two halves
     # run at the same time (`gems`, and `warden permissions items menus bank staff`).
-    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'market', 'worlds', 'fortune', 'quiz', 'graves', 'locks', 'smithy', 'runes', 'vats', 'rigging', 'tongues', 'almanac', 'survey', 'outlook', 'realms', 'mason', 'warps', 'hub', 'cinema', 'masks', 'wardrobe', 'gallery', 'sheriff', 'watchman', 'claims', 'kennel', 'brawl', 'votes', 'wagon', 'care']
+    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'market', 'worlds', 'fortune', 'quiz', 'graves', 'locks', 'smithy', 'runes', 'vats', 'rigging', 'tongues', 'almanac', 'survey', 'outlook', 'realms', 'mason', 'warps', 'hub', 'cinema', 'masks', 'wardrobe', 'gallery', 'sheriff', 'watchman', 'claims', 'kennel', 'brawl', 'garrison', 'votes', 'wagon', 'care']
     if has_warden and 'warden' in parts:
         warden(op, user, out, folder)
         warden_events(op, folder)
@@ -7820,6 +7880,8 @@ def main():
         kennel(op, user)
     if has_brawl and 'brawl' in parts:
         brawl(op, user)
+    if has_garrison and 'garrison' in parts:
+        garrison(op, user)
     if has_wardrobe and 'wardrobe' in parts:
         user = wardrobe(op, user, out, folder)
     if has_gallery and 'gallery' in parts:

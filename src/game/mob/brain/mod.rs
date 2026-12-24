@@ -548,8 +548,12 @@ impl Brain {
     }
 }
 
-/// `Brain.tick`: forget what has expired, sense, start what can start, run what runs.
+/// `Brain.tick`: forget what has expired, sense, start what can start, run what runs. It rests
+/// while the mob fights for a plugin, whose orders move it then (`duty`).
 pub fn tick(m: &mut Mob, cx: &mut Cx) {
+    if super::duty::strikes(m) {
+        return;
+    }
     let Some(mut brain) = m.ai.brain.take() else { return };
     m.ai.mind.forget_outdated();
     for s in &mut brain.sensors {

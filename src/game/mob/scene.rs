@@ -16,6 +16,8 @@ pub struct Ent {
     pub uuid: Uuid,
     /// Entity type (`types_gen::id`), `PLAYER` for players.
     pub ty: u16,
+    /// The id of a plugin's own mob (`gems:knight`).
+    pub own: Option<&'static str>,
     pub player: bool,
     pub pos: [f64; 3],
     pub vel: [f64; 3],
