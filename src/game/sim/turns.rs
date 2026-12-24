@@ -178,7 +178,9 @@ impl Sim {
                 None => {
                     let Some(id) = light else { break };
                     next += 1;
-                    if self.mobs.stacked.contains(&id) {
+                    if self.item_rests(id, &t.lights) {
+                        // (It only grew older.)
+                    } else if self.mobs.stacked.contains(&id) {
                         self.turn_of(id, &mut t);
                     } else {
                         self.tick_entity(id, &mut t);

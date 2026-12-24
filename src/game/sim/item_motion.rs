@@ -49,6 +49,10 @@ pub(super) struct Track {
 pub(super) struct Wet([Track; 2], bool);
 
 impl Wet {
+    /// Neither is there, nor was a moment ago.
+    pub(super) fn is_dry(&self) -> bool {
+        !self.1 && self.0.iter().all(|t| !t.live)
+    }
     /// `isInWater` / `isInLava`.
     pub(super) fn is_in(&self, i: usize) -> bool {
         self.0[i].live && self.0[i].height > 0.0
@@ -98,7 +102,7 @@ pub(super) struct Hit {
 }
 
 #[inline]
-fn len2(v: [f64; 3]) -> f64 {
+pub(super) fn len2(v: [f64; 3]) -> f64 {
     v[0] * v[0] + v[1] * v[1] + v[2] * v[2]
 }
 
@@ -538,10 +542,12 @@ impl Sim {
             self.light_move(id, old, room);
             let Some(e) = self.entities.get_mut(&id) else { return };
             let ground = e.ground_friction(&room.v) as f64;
+            let factor = e.speed_factor(&room.v) as f64;
             e.vel = [e.vel[0] * ground, e.vel[1] * AIR_DRAG as f64, e.vel[2] * ground];
             if e.on_ground && e.vel[1] < 0.0 {
                 e.vel[1] *= -0.5;
             }
+            self.item_settles(id, old, h2, factor, ground);
         }
         let Some(e) = self.entities.get(&id) else { return };
         let moved = floor3(old) != floor3(e.pos);
@@ -835,6 +841,7 @@ impl Sim {
     /// a resting item feels the last bit of it up to three times, as in vanilla.
     fn light_block_effects(&mut self, id: i32, v: &Live) {
         let Some(e) = self.entities.get_mut(&id) else { return };
+        e.felt_nothing = false;
         if e.no_physics {
             return;
         }
@@ -861,10 +868,11 @@ impl Sim {
         if ore {
             self.redstone_ore_interact(ep);
         }
-        let mut on_way = OnWay { sim: self, id, v, effects: Effects::default() };
+        let mut on_way = OnWay { sim: self, id, v, effects: Effects::default(), met: false };
         way::walk(v, &moves, [size, size], &mut on_way);
-        let effects = on_way.effects;
+        let (effects, met) = (on_way.effects, on_way.met);
         if let Some(e) = self.entities.get_mut(&id) {
+            e.felt_nothing = !met && !ore && !matches!(step, Special::Slime | Special::Sculk);
             e.moves = moves;
         }
         self.apply_light_effects(id, effects, before, was_on_fire);
@@ -1011,6 +1019,8 @@ struct OnWay<'s, 'v> {
     id: i32,
     v: &'s Live<'v>,
     effects: Effects,
+    /// There was something that does more than to be there.
+    met: bool,
 }
 
 impl way::Walker for OnWay<'_, '_> {
@@ -1027,6 +1037,7 @@ impl way::Walker for OnWay<'_, '_> {
         self.sim.passed(p, how);
     }
     fn meet(&mut self, met: &Met) {
+        self.met |= met.fluid.is_some() || !super::projectile::blocks::leaves_shots_alone(met.state);
         if met.block {
             self.sim.light_inside(self.id, self.v, met);
             self.effects.meet_block(met);
