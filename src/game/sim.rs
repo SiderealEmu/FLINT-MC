@@ -429,6 +429,8 @@ mod entity_fire;
 #[cfg(test)]
 mod entity_fire_tests;
 mod item_motion;
+mod item_rest;
+mod meanwhile;
 mod light_tracker;
 #[cfg(test)]
 mod light_tracker_tests;
@@ -751,6 +753,10 @@ struct Entity {
     stuck: [f64; 3],
     /// `fallDistance`.
     fall: f64,
+    /// The blocks of its last moves did nothing to it.
+    felt_nothing: bool,
+    /// An item that lies still (sim/item_rest.rs).
+    rest: Option<item_rest::Resting>,
     /// `noPhysics`: an item stuck inside blocks moves out without colliding.
     no_physics: bool,
     /// The player an orb flies to (`followingPlayer`).
@@ -796,6 +802,8 @@ impl Entity {
             support: None,
             no_blocks: false,
             stuck: [0.0; 3],
+            felt_nothing: false,
+            rest: None,
             fall: 0.0,
             no_physics: false,
             following: None,

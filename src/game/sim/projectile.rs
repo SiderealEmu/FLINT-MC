@@ -28,7 +28,7 @@ use crate::game::player::PortalKind;
 use crate::plugin::{Behind, ShotOutcome};
 use crate::nbt::Tag;
 
-mod blocks;
+pub(super) mod blocks;
 mod bullet;
 mod eye;
 mod firework;

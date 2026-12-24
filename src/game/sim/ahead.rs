@@ -19,21 +19,20 @@
 //! again. Mobs whose thoughts keep being in vain, in a crowd that shoves, are left out for a
 //! few ticks.
 
-use super::hives::HiveLive;
+use super::meanwhile::Early;
 use super::mobs::{Env, Known, mob_ent};
 use super::moblist::MobList;
+use super::sections::turn;
 use super::shoves::Shoves;
 use super::*;
-use crate::game::crew::{Crew, Shares, crew, fetch, fetch_at, home};
+use crate::game::crew::{Crew, Shares, crew, fetch, fetch_at};
 use crate::game::mob::notes::{self, Notes, part};
 use crate::game::mob::poi::Poi;
 use crate::game::mob::scene::Ent;
 use crate::game::mob::view::Region;
 use crate::game::mob::{self, Action, Mob, Scene};
 use crate::world::border::Edges;
-use parking_lot::Mutex;
-use rustc_hash::FxHashMap;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Fewer mobs than this are not worth waking anybody for. (Tests want to see it at work.)
@@ -46,7 +45,7 @@ const VAIN: u32 = 12;
 const FORESIGHT: usize = 8;
 
 /// A mob as it is after its turn, if nothing changes until then.
-struct Thought {
+pub(super) struct Thought {
     /// When it was last lent out to be changed (`Listed::lent`).
     lent: u64,
     /// Where it was, and its place in the scene.
@@ -56,36 +55,46 @@ struct Thought {
     listed: usize,
     mob: Box<Mob>,
     ent: Option<Ent>,
+    /// To the others it is the same as before.
+    same: bool,
     out: Vec<Action>,
     notes: Notes,
 }
 
-/// Thoughts that are done with, by the type of mob: the next ones are written over them, so that
-/// a copy of a mob with all its goals takes no new memory. Each thread has its own.
-#[derive(Default)]
-pub struct Pool {
-    by_type: FxHashMap<u16, Vec<Box<Thought>>>,
-    len: usize,
+impl Thought {
+    /// Whether it may be written over for this one.
+    pub fn is_of(&self, m: &Mob) -> bool {
+        self.mob.ty == m.ty
+    }
 }
 
-impl Pool {
-    fn put(&mut self, t: Box<Thought>) {
-        if self.len < MOST {
-            self.by_type.entry(t.mob.ty).or_default().push(t);
-            self.len += 1;
-        }
-    }
-    fn get(&mut self, ty: u16) -> Option<Box<Thought>> {
-        let t = self.by_type.get_mut(&ty)?.pop()?;
-        self.len -= 1;
-        Some(t)
-    }
+/// What a round came to for a mob.
+enum State {
+    Thought(Box<Thought>),
+    /// Nobody thought of it: only its memory is here, for the next time.
+    Left(Box<Thought>),
+    /// It stands where nothing ticks. (`Listed::lent` then.)
+    Asleep(u64),
+}
+
+/// What a mob's turn came to, if that is known already.
+pub(super) enum Taken {
+    /// It has its turn as ever.
+    No,
+    /// It has none.
+    Asleep,
+    /// It is what the thought came to, and the others see it like this.
+    Now(Ent),
+    /// The same, and to the others nothing about it has changed.
+    Same,
+    /// It is gone.
+    Gone,
 }
 
 /// What thoughts rest on beside the scene, the chunks and the mob itself. It changes so rarely
 /// during the turns of mobs that all of them are given up then.
 #[derive(Clone, PartialEq)]
-struct Ground {
+pub(super) struct Ground {
     lids: u64,
     movers: u64,
     border: Edges,
@@ -94,19 +103,21 @@ struct Ground {
 }
 
 impl Ground {
-    fn of(world: &World, list: &MobList) -> Ground {
+    pub fn of(world: &World, list: &MobList) -> Ground {
         Ground { lids: world.lids.version.load(Ordering::Relaxed), movers: world.movers.version.load(Ordering::Relaxed), border: world.border(), swept: list.swept, tags: crate::data::items::overlay_load() }
     }
 }
 
 /// The thoughts of a tick.
 pub(super) struct Ahead {
+    /// What was thought before the first turn.
+    early: Option<Early>,
     crew: Option<&'static Crew>,
     /// The highest id whose turn comes in this tick.
     newest: i32,
     /// All that are worth it up to this id have been thought ahead.
     upto: i32,
-    thoughts: VecDeque<(i32, Box<Thought>)>,
+    thoughts: VecDeque<(i32, State)>,
     ground: Option<Ground>,
     /// The number of the last change to a chunk before, and to the points of interest.
     edits: u64,
@@ -206,7 +217,18 @@ pub struct Luck {
     pub made: u64,
     pub used: u64,
     pub rounds: u64,
-    pools: Vec<Mutex<Pool>>,
+    /// Thoughts that are done with, by the mobs' ids: of the tick before, and of this one. Each mob's
+    /// next thought is written over its last, so that a copy of a mob with all its goals takes no new
+    /// memory, and finds what it writes to in the same core's cache.
+    old: VecDeque<(i32, Box<Thought>)>,
+    done: VecDeque<(i32, Box<Thought>)>,
+    /// Whether to think ahead in this tick, if it has been asked.
+    begun: Option<Option<&'static Crew>>,
+    /// How many were thought while blocks had their turns, and how many of these held.
+    pub meanwhile: (u64, u64),
+    /// Blocks wait for their turns until all mobs are thought.
+    #[cfg(test)]
+    pub patient: bool,
 }
 
 impl Luck {
@@ -215,9 +237,25 @@ impl Luck {
         self.worth.took(time.as_nanos() as u64, mobs);
     }
 
+    /// A tick begins: who helps to think ahead in it, if that is worth it.
+    pub fn begin(&mut self, mobs: usize) -> Option<&'static Crew> {
+        let crew = (mobs >= LEAST && !self.never).then(crew).filter(|c| c.helpers() > 0).filter(|_| self.worth.next(mobs) || cfg!(test));
+        if crew.is_none() && !self.worth.trial {
+            (self.old, self.done) = Default::default();
+        } else if !self.done.is_empty() {
+            self.old = std::mem::take(&mut self.done);
+        }
+        self.begun = Some(crew);
+        crew
+    }
+
+    /// The last thought of a mob, to be written over. (They are asked for by rising ids.)
+    pub fn last_of(&mut self, id: i32) -> Option<Box<Thought>> {
+        next_of(&mut self.old, id)
+    }
+
     fn done_with(&mut self, id: i32, t: Box<Thought>) {
-        let n = self.pools.len();
-        self.pools[home(id, n)].get_mut().put(t);
+        self.done.push_back((id, t));
     }
 }
 
@@ -225,7 +263,26 @@ impl Luck {
 struct Job<'a> {
     id: i32,
     mob: &'a mut Box<Mob>,
+    /// Its last thought, and then the new one.
     thought: Option<Box<Thought>>,
+    /// That was thought in this tick already: it may still hold.
+    new: bool,
+    is: Is,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Is {
+    Left,
+    Thought,
+    Asleep,
+}
+
+/// The one of `id` from the front of a list by ids. Those before it are not needed any more.
+fn next_of(list: &mut VecDeque<(i32, Box<Thought>)>, id: i32) -> Option<Box<Thought>> {
+    while list.front()?.0 < id {
+        list.pop_front();
+    }
+    list.pop_front_if(|t| t.0 == id).map(|t| t.1)
 }
 
 /// What of the level mobs read, for one round.
@@ -233,18 +290,19 @@ pub(super) struct Look<'a> {
     pub env: &'a Env,
     pub world: &'a World,
     pub poi: &'a Poi,
-    pub hives: &'a BTreeMap<[i32; 3], HiveLive>,
+    pub hive_full: &'a (dyn Fn([i32; 3]) -> bool + Sync),
     /// `Forced::version`.
     pub forced: u64,
 }
 
 impl Ahead {
-    pub fn new(newest: i32, mobs: usize, luck: &mut Luck) -> Ahead {
-        let crew = (mobs >= LEAST && !luck.never).then(crew).filter(|c| c.helpers() > 0).filter(|_| luck.worth.next(mobs) || cfg!(test));
-        if crew.is_none() && !luck.worth.trial {
-            luck.pools = Vec::new();
-        }
-        Ahead { crew, newest, upto: i32::MIN, thoughts: VecDeque::new(), ground: None, edits: 0, poi: 0, forced: 0, vain: 0 }
+    pub fn new(newest: i32, mobs: usize, luck: &mut Luck, early: Option<Early>) -> Ahead {
+        let crew = luck.begun.take().unwrap_or_else(|| {
+            let crew = luck.begin(mobs);
+            luck.begun = None;
+            crew
+        });
+        Ahead { early, crew, newest, upto: i32::MIN, thoughts: VecDeque::new(), ground: None, edits: 0, poi: 0, forced: 0, vain: 0 }
     }
 
     /// Whether mobs should be thought ahead before the turn of `id`.
@@ -254,70 +312,122 @@ impl Ahead {
     }
 
     /// Think the next mobs after `last` ahead, of those that have a turn in the mobs' loop
-    /// (`has_turn`).
-    pub fn think(&mut self, last: i32, list: &mut MobList, scene: &mut Scene, luck: &mut Luck, look: &Look, has_turn: impl Fn(&Mob, &Region, &mut Known) -> bool + Sync) {
+    /// (`has_turn`; `None`: they have none at all in this tick).
+    pub fn think(&mut self, last: i32, list: &mut MobList, scene: &mut Scene, luck: &mut Luck, look: &Look, has_turn: impl Fn(&Mob, &Region, &mut Known) -> Option<bool> + Sync) {
         let Some(crew) = self.crew else { return };
-        self.forget(luck);
+        // (Those that were given up are thought again: into the same memory.)
+        let mut again: VecDeque<_> = std::mem::take(&mut self.thoughts).into_iter().filter_map(|(id, s)| if let State::Thought(t) | State::Left(t) = s { Some((id, t)) } else { None }).collect();
         self.vain = 0;
         // Twice as many as did well last time, or twice as many as were asked for if all did.
         let (made, used) = std::mem::take(&mut luck.last);
         let next = if used * 8 >= made * 7 { luck.window * 2 } else { used * 2 };
         luck.window = if luck.window == 0 { MOST } else { next.clamp(LEAST * 2, MOST) };
-        let window = luck.window;
+        // (To look whether a thought still holds takes next to no time.)
+        let window = if self.early.is_some() { MOST } else { luck.window };
         self.ground = Some(Ground::of(look.world, list));
         (self.edits, self.poi, self.forced) = (look.world.edits(), look.poi.version(), look.forced);
         // (The mobs themselves are only looked at by those who think them.)
         let mut jobs: Vec<Job> = Vec::with_capacity(window.min(list.len()));
         self.upto = self.newest;
+        let mut early = self.early.take();
+        // (Without the same ground none of them holds.)
+        let since = early.as_ref().filter(|e| Some(&e.ground) == self.ground.as_ref() && e.env == *look.env).map(|e| (e.edits, e.poi));
+        let mut thought_early = |id: i32| {
+            let e = &mut early.as_mut()?.thoughts;
+            while e.front()?.0 < id {
+                e.pop_front();
+            }
+            e.pop_front_if(|t| t.0 == id).map(|t| (t.1, t.2 && since.is_some()))
+        };
         for (id, mob) in list.turns(last, self.newest).0 {
             if jobs.len() == window {
                 self.upto = jobs.last().map_or(last, |j| j.id);
                 break;
             }
-            jobs.push(Job { id, mob, thought: None });
+            let (thought, new) = match thought_early(id) {
+                Some((t, new)) => (Some(t), new),
+                None => (next_of(&mut again, id).or_else(|| next_of(&mut luck.old, id)), false),
+            };
+            jobs.push(Job { id, mob, thought, new, is: Is::Left });
+        }
+        // (Those beyond the window are thought anew, over these.)
+        if let Some(rest) = early.filter(|e| !e.thoughts.is_empty()) {
+            luck.old.extend(rest.thoughts.into_iter().map(|t| (t.0, t.1)));
         }
         if jobs.len() < LEAST {
             return;
         }
-        scene.think_ahead();
-        let scene = &*scene;
-        let threads = crew.helpers() + 1;
-        luck.pools.resize_with(threads, Default::default);
+        let was_new = jobs.iter().filter(|j| j.new).count();
+        let held = AtomicUsize::new(0);
         {
-            let pools = &luck.pools;
-            let shares = Shares::new(threads, &mut jobs, |j| j.id);
+            let scene = &*scene;
+            let shares = Shares::new(crew.helpers() + 1, &mut jobs, |j| j.id);
             crew.run(&|me| {
                 let (region, mut known) = (Region::new(look.world), Known::default());
-                shares.work(me, |home, piece| {
+                shares.work(me, |_, piece| {
                     for j in piece {
                         let m = &mut *j.mob;
                         if m.listed.rest > 0 {
                             m.listed.rest -= 1;
-                        } else if !mob::decor::display::is_inert(m.ty, m.t.base) && mob::decor::moving::of(m).is_none() && has_turn(m, &region, &mut known) {
-                            let old = pools[home].lock().get(m.ty);
-                            j.thought = Some(think(m, old, scene, &region, look));
+                        } else if dull(m) {
+                        } else if let Some(turn) = has_turn(m, &region, &mut known) {
+                            if turn && j.new && let (Some(t), Some((edits, poi))) = (&mut j.thought, since) && t.lent == m.listed.lent && holds(&t.notes, scene, look, edits, poi) {
+                                t.same &= scene.still(m.id);
+                                j.is = Is::Thought;
+                                held.fetch_add(1, Ordering::Relaxed);
+                            } else if turn {
+                                j.thought = Some(think(m, j.thought.take().filter(|t| t.is_of(m)), scene, &region, look));
+                                j.is = Is::Thought;
+                            }
+                        } else {
+                            j.is = Is::Asleep;
                         }
                     }
                 });
             });
         }
-        self.thoughts = jobs.into_iter().filter_map(|j| Some((j.id, j.thought?))).collect();
+        scene.think_ahead();
+        luck.meanwhile.0 += was_new as u64;
+        luck.meanwhile.1 += held.into_inner() as u64;
+        let mut made = 0;
+        self.thoughts = jobs
+            .into_iter()
+            .filter_map(|j| {
+                let state = match (j.is, j.thought) {
+                    (Is::Asleep, _) => State::Asleep(j.mob.listed.lent),
+                    (Is::Thought, Some(t)) => {
+                        made += 1;
+                        State::Thought(t)
+                    }
+                    (_, t) => State::Left(t?),
+                };
+                Some((j.id, state))
+            })
+            .collect();
         luck.rounds += 1;
-        luck.made += self.thoughts.len() as u64;
-        luck.last = (self.thoughts.len(), 0);
+        luck.made += made as u64;
+        luck.last = (made, 0);
     }
 
     /// The turn of a mob has come: if it was thought ahead and nothing it looked at has changed,
-    /// it is what the thought came to now. What it did goes to `out`, and how the others see
-    /// it comes back (`None`: it is gone). Whether a place is `awake` was asked before thinking,
-    /// and only matters again when other chunks are kept by now.
+    /// it is what the thought came to now. What it did goes to `out`. Whether a place is `awake`
+    /// was asked before thinking, and only matters again when other chunks are kept by now.
     #[inline]
-    pub fn turn(&mut self, id: i32, m: &mut Box<Mob>, scene: &Scene, shoves: &Shoves, look: &Look, luck: &mut Luck, out: &mut Vec<Action>, awake: impl Fn([f64; 3]) -> bool) -> Option<Option<Ent>> {
+    pub fn turn(&mut self, id: i32, m: &mut Box<Mob>, scene: &Scene, shoves: &Shoves, look: &Look, luck: &mut Luck, out: &mut Vec<Action>, awake: impl Fn([f64; 3]) -> bool) -> Taken {
         while self.thoughts.front().is_some_and(|t| t.0 < id) {
-            let (id, t) = self.thoughts.pop_front()?;
-            luck.done_with(id, t);
+            if let Some((id, State::Thought(t) | State::Left(t))) = self.thoughts.pop_front() {
+                luck.done_with(id, t);
+            }
         }
-        let (_, mut t) = self.thoughts.pop_front_if(|t| t.0 == id)?;
+        let mut t = match self.thoughts.pop_front_if(|t| t.0 == id) {
+            None => return Taken::No,
+            Some((_, State::Asleep(lent))) => return if lent == m.listed.lent && self.forced == look.forced { Taken::Asleep } else { Taken::No },
+            Some((_, State::Left(t))) => {
+                luck.done_with(id, t);
+                return Taken::No;
+            }
+            Some((_, State::Thought(t))) => t,
+        };
         self.look_forward(scene);
         if t.lent != m.listed.lent || shoves.wait_for(id) || self.forced != look.forced && !awake(t.from) || !self.holds(&t.notes, scene, look) {
             self.vain += 1;
@@ -325,7 +435,7 @@ impl Ahead {
             m.listed.vain = (m.listed.vain + 1).min(4);
             m.listed.rest = if cfg!(test) { 0 } else { m.listed.vain - 1 };
             luck.done_with(id, t);
-            return None;
+            return Taken::No;
         }
         #[cfg(test)]
         tests::same_as_now(m, &t, scene, look);
@@ -335,31 +445,29 @@ impl Ahead {
         out.append(&mut t.out);
         luck.used += 1;
         luck.last.1 += 1;
-        let ent = t.ent.take();
+        let taken = if t.same && scene.still(id) { Taken::Same } else { t.ent.take().map_or(Taken::Gone, Taken::Now) };
         luck.done_with(id, t);
-        Some(ent)
+        taken
     }
 
     /// What the next turns need was written by other cores: it is on its way when it is needed.
     #[inline]
     fn look_forward(&self, scene: &Scene) {
-        if let Some((_, t)) = self.thoughts.get(FORESIGHT * 2) {
+        if let Some((_, State::Thought(t))) = self.thoughts.get(FORESIGHT * 2) {
             fetch(&**t);
         }
-        if let Some((_, t)) = self.thoughts.get(FORESIGHT) {
+        if let Some((_, State::Thought(t))) = self.thoughts.get(FORESIGHT) {
             t.notes.fetch();
-            scene.glance(t.spot);
+            if !t.same {
+                scene.glance(t.spot);
+            }
             fetch(&t.mob.listed);
             fetch_at(t.listed as *const u8);
         }
     }
 
     fn holds(&self, n: &Notes, scene: &Scene, look: &Look) -> bool {
-        !n.spoiled
-            && scene.holds(n)
-            && (look.world.edits() == self.edits || n.chunks.iter().all(|&(x, z, loaded)| look.world.same_since(ChunkPos { x, z }, loaded, self.edits)))
-            && (n.parts & part::POI == 0 || look.poi.version() == self.poi)
-            && n.hives.iter().all(|&(p, full)| look.hives.get(&p).is_some_and(|h| h.full()) == full)
+        holds(n, scene, look, self.edits, self.poi)
     }
 
     /// Something else happened since the last mob's turn: is it still worth going on with them?
@@ -368,28 +476,37 @@ impl Ahead {
             self.vain = VAIN;
         }
     }
-
-    /// Nobody can tell what has changed (a command ran): all thoughts are given up.
-    pub fn forget(&mut self, luck: &mut Luck) {
-        self.thoughts.drain(..).for_each(|(id, t)| luck.done_with(id, t));
-    }
 }
 
+/// Whether all is as it was where a mob looked: `edits` and `poi` were the numbers of the last
+/// changes when it did.
+fn holds(n: &Notes, scene: &Scene, look: &Look, edits: u64, poi: u64) -> bool {
+    !n.spoiled
+        && scene.holds(n)
+        && (look.world.edits() == edits || n.chunks.iter().all(|&(x, z, loaded)| look.world.same_since(ChunkPos { x, z }, loaded, edits)))
+        && (n.parts & part::POI == 0 || look.poi.version() == poi)
+        && n.hives.iter().all(|&(p, full)| (look.hive_full)(p) == full)
+}
+
+/// It has no thoughts: it only grows older, or goes where a plugin has it go.
+pub(super) fn dull(m: &Mob) -> bool {
+    mob::decor::display::is_inert(m.ty, m.t.base) || mob::decor::moving::of(m).is_some()
+}
 
 /// A copy of `m` has its turn. It is written over an `old` thought, if there is one.
-fn think(m: &Mob, old: Option<Box<Thought>>, scene: &Scene, region: &Region, look: &Look) -> Box<Thought> {
+pub(super) fn think(m: &Mob, old: Option<Box<Thought>>, scene: &Scene, region: &Region, look: &Look) -> Box<Thought> {
     region.another();
     let mut t = match old {
         Some(mut t) => {
             t.mob.as_mut().clone_from(m);
             t
         }
-        None => Box::new(Thought { lent: 0, from: m.pos, spot: 0, listed: 0, mob: Box::new(m.clone()), ent: None, out: Vec::new(), notes: Notes::default() }),
+        None => Box::new(Thought { lent: 0, from: m.pos, spot: 0, listed: 0, mob: Box::new(m.clone()), ent: None, same: false, out: Vec::new(), notes: Notes::default() }),
     };
     (t.lent, t.from, t.spot, t.listed) = (m.listed.lent, m.pos, scene.spot(m.id), &raw const m.listed as usize);
     t.out.clear();
     let hive_full = |p: [i32; 3]| {
-        let full = look.hives.get(&p).is_some_and(|h| h.full());
+        let full = (look.hive_full)(p);
         notes::hive(p, full);
         full
     };
@@ -401,7 +518,18 @@ fn think(m: &Mob, old: Option<Box<Thought>>, scene: &Scene, region: &Region, loo
         mob::tick::tick(mob, &mut cx);
     });
     t.ent = (!t.mob.removed).then(|| mob_ent(&t.mob));
+    t.same = t.ent.as_ref().is_some_and(|e| scene.shows(t.spot, e, turn(&m.listed, m.pos), &t.mob));
     t
+}
+
+/// Tests: the others see a mob that had its turn as the scene has it.
+#[cfg(test)]
+pub(super) fn nothing_new(m: &Mob, scene: &mut Scene) {
+    let old = scene.get(m.id).cloned();
+    let mut e = mob_ent(m);
+    e.turn = turn(&m.listed, m.pos);
+    scene.had_turn(m, e);
+    assert!(scene.get(m.id) == old.as_ref() && scene.still(m.id), "something about a {} changed after all", m.t.name);
 }
 
 #[cfg(test)]
@@ -433,7 +561,7 @@ mod tests {
     }
 
     /// A world with a bit of everything that walks, flies, swims, fights, shoves and trades.
-    fn zoo(name: &str, never: bool) -> (Vec<String>, u64, u64) {
+    fn zoo(name: &str, never: bool, patient: bool) -> (Vec<String>, [u64; 4]) {
         use super::super::redstone_tests::sim;
         const KINDS: [&str; 24] = [
             "pig", "cow", "sheep", "chicken", "zombie", "skeleton", "creeper", "spider", "villager", "iron_golem", "wolf", "cat", "bee", "slime", "llama",
@@ -441,7 +569,7 @@ mod tests {
         ];
         fastrand::seed(11);
         let mut s = sim(name);
-        s.mobs.luck.never = never;
+        (s.mobs.luck.never, s.mobs.luck.patient) = (never, patient);
         // (When mobs begin to spawn in a chunk depends on how fast the disk is.)
         s.rules.set("spawn_mobs", 0);
         let mut rng = mob::Rng::seeded(5);
@@ -465,32 +593,43 @@ mod tests {
         }
         let mut seen = Vec::new();
         for tick in 0..240 {
+            if tick % 4 == 0 {
+                // It falls when blocks have their turns: on whoever stands there.
+                let at = [rng.int(56) - 28, -56, rng.int(56) - 28];
+                s.put(at, super::super::redstone_tests::st("sand", &[]));
+            }
             s.run_tick();
             let mobs: Vec<String> = s.mobs.list.values().map(|m| format!("{} {} {:?} {:?} {:?} {} {:?}", m.id, m.t.name, m.pos, m.vel, m.rng, m.health, m.target)).collect();
             let mut items: Vec<String> = s.entities.iter().map(|(id, e)| format!("{id} {:?}", e.pos)).collect();
             items.sort_unstable();
             seen.push(format!("tick {tick} dice {}\n{}\n{}", fastrand::get_seed(), mobs.join("\n"), items.join("\n")));
         }
-        (seen, s.mobs.luck.made, s.mobs.luck.used)
+        let l = &s.mobs.luck;
+        (seen, [l.made, l.used, l.meanwhile.0, l.meanwhile.1])
     }
 
     /// The same world, ticked by one thread and by many, is the same world.
     #[test]
     fn many_threads_come_to_the_same_world_as_one() {
-        let (one, made, _) = zoo("ahead-one", true);
+        let (one, [made, _, early, _]) = zoo("ahead-one", true, false);
         let same = |one: &[String], other: &[String]| {
             for (a, b) in one.iter().zip(other) {
                 let odd: Vec<_> = a.lines().zip(b.lines()).filter(|(a, b)| a != b).take(4).collect();
                 assert!(odd.is_empty(), "{}: {odd:#?}", a.lines().next().unwrap());
             }
         };
-        let (again, _, _) = zoo("ahead-one-again", true);
+        let (again, _) = zoo("ahead-one-again", true, false);
         same(&one, &again);
-        assert_eq!(made, 0);
-        let (many, made, used) = zoo("ahead-many", false);
+        assert_eq!((made, early), (0, 0));
+        let (many, [made, used, ..]) = zoo("ahead-many", false, false);
         same(&one, &many);
         // Most thoughts were of use.
         eprintln!("{used} of {made} thoughts were of use");
         assert!(made > 10_000 && used * 3 > made, "{used} of {made}");
+        // Also if all are thought before the first block has its turn.
+        let (many, [.., early, held]) = zoo("ahead-early", false, true);
+        same(&one, &many);
+        eprintln!("{held} of {early} still held when their turns came");
+        assert!(early > 10_000 && held * 2 > early && held < early, "{held} of {early}");
     }
 }

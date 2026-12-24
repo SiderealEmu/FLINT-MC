@@ -200,3 +200,97 @@ fn items_and_orbs_land_on_a_boat() {
     assert_eq!(s.mobs.list[&under].pos[1], -60.0);
     assert_eq!(lowest, -59.4375);
 }
+
+/// All there is to tell about an item, but for what it remembers of its last turn.
+fn all_of(e: &Entity) -> String {
+    let body = match &e.body {
+        Body::Item { stack, pickup_delay } => (stack.count, *pickup_delay),
+        _ => (0, 0),
+    };
+    let motion = (e.pos, e.vel.map(f64::to_bits), e.on_ground, e.support, e.no_blocks, e.stuck, e.fall, e.no_physics);
+    let burns = (e.fire, e.on_fire, e.health, e.extinguish_cooldown, e.invulnerable_time, e.wet.is_dry());
+    format!("{motion:?} {burns:?} {body:?} {} {} {:?} {:?} {:?}", e.age, e.ticks, e.told, e.moves, e.portal.inside)
+}
+
+/// An item that lies still only counts on (`item_rests`). Whatever happens around it, that comes to
+/// the same as its whole turn, and it never rests when a whole turn would do something.
+#[test]
+fn resting_items_miss_nothing() {
+    let mut s = sim("items_rest");
+    let (_, mut rx) = join(&mut s, [30.5, -60.0, 0.5]);
+    let names = [
+        "air", "air", "stone", "stone", "oak_slab", "oak_fence", "water", "lava", "fire", "cobweb", "powder_snow", "tall_grass", "stone_pressure_plate", "oak_trapdoor", "honey_block", "big_dripleaf", "campfire", "snow",
+        "white_carpet", "nether_portal", "bubble_column", "sweet_berry_bush", "soul_sand", "ice", "blue_ice", "slime_block", "red_bed", "hopper", "cactus", "redstone_ore", "sculk_sensor", "farmland", "dirt_path", "tripwire",
+        "scaffolding", "mud", "light_weighted_pressure_plate", "cobblestone_wall", "shelf_mushroom",
+    ];
+    let blocks: Vec<u16> = names.iter().map(|n| block(n)).collect();
+    let mut rng = fastrand::Rng::with_seed(29);
+    let (mut rested, mut turns, mut woken, mut gone) = (0, 0, 0, 0);
+    for round in 0..1000 {
+        // (Mostly quiet ground, and now and then a heap of anything.)
+        let odds = [40, 12, 3][rng.usize(0..3)];
+        for n in 0..7 * 5 * 7 {
+            let p = [n % 7 - 3, n / 49 - 60, n / 7 % 7 - 3];
+            let state = if rng.u32(0..odds) == 0 { blocks[rng.usize(0..blocks.len())] } else { 0 };
+            s.world.set_block(p[0], p[1], p[2], state);
+        }
+        s.tick += 1;
+        let at = [rng.f64() * 4.0 - 2.0, -56.0 - rng.f64(), rng.f64() * 4.0 - 2.0];
+        let delay = [0, 10, 100, 32767][rng.usize(0..4)];
+        let id = drop_stick(&mut s, at, [rng.f64() * 0.4 - 0.2, 0.0, rng.f64() * 0.4 - 0.2], 1 + rng.u8(0..64), delay);
+        if let Some(e) = s.entities.get_mut(&id) {
+            e.age = [0, 5800, entity_save::UNLIMITED_AGE][rng.usize(0..3)];
+        }
+        let mut was = false;
+        for t in 0..300 {
+            s.tick += 1;
+            let Some(e) = s.entities.get_mut(&id) else {
+                gone += 1;
+                break;
+            };
+            if t > 60 && rng.u32(0..50) == 0 {
+                match rng.u32(0..14) {
+                    0 => e.vel[rng.usize(0..3)] += rng.f64() * 0.4 - 0.2,
+                    1 => e.vel[rng.usize(0..3)] = [1.0e-6, -1.0e-4, 0.0, 0.03][rng.usize(0..4)],
+                    2 => e.pos[rng.usize(0..3)] += rng.f64() * 0.2 - 0.1,
+                    3 => e.fire = 25,
+                    4 => e.no_gravity ^= true,
+                    5 => e.visual_fire ^= true,
+                    6 => e.invulnerable_time = 5,
+                    7 => e.portal.cooldown = 5,
+                    _ => {
+                        let at = e.pos.map(|c| (c + (rng.f64() - 0.5) * 2.0).floor() as i32);
+                        s.world.set_block(at[0], at[1].max(-61), at[2], blocks[rng.usize(0..blocks.len())]);
+                    }
+                }
+            }
+            drain(&mut rx);
+            let before = s.entities[&id].clone();
+            let mut pass = s.light_pass(true);
+            fastrand::seed(round * 1000 + t);
+            let quick = s.item_rests(id, &pass).then(|| (all_of(&s.entities[&id]), fastrand::u64(..)));
+            assert!(quick.is_none() || drain(&mut rx).is_empty());
+            s.entities.remove(&id);
+            s.entities.insert(id, before);
+            fastrand::seed(round * 1000 + t);
+            s.tick_light(id, &mut pass);
+            turns += 1;
+            woken += (was && quick.is_none() && t % 40 != 0) as u32;
+            was = quick.is_some();
+            if let Some(quick) = quick {
+                let whole = s.entities.get(&id).map(all_of).unwrap_or_default();
+                assert_eq!(quick, (whole, fastrand::u64(..)), "round {round}, tick {t}");
+                assert!(drain(&mut rx).is_empty(), "round {round}, tick {t}: a whole turn told something");
+                rested += 1;
+            }
+        }
+        s.entities.clear();
+        // (Fires and the like that it set off are over.)
+        s.world.set_block(0, -61, 0, block("grass_block"));
+    }
+    assert!(rested > 30_000 && woken > 1_000 && gone > 20, "{rested} of {turns} rested, {woken} woken, {gone} gone");
+}
+
+fn drain(rx: &mut tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>) -> Vec<Arc<Event>> {
+    std::iter::from_fn(|| rx.try_recv().ok()).collect()
+}

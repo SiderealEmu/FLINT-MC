@@ -15,7 +15,7 @@ pub mod flag {
 
 /// A vanilla goal. `can_use` and `can_continue` may update the goal's own state (most pick
 /// a target there), as vanilla's do.
-pub trait Goal: Send + Any + CopyGoal {
+pub trait Goal: Send + Sync + Any + CopyGoal {
     fn flags(&self) -> u8 {
         0
     }
