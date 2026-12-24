@@ -13,6 +13,7 @@ use crate::game::blockfx::components::filterable_tag;
 use crate::game::command_out::{BossOp, CmdEvent};
 use crate::game::effect;
 use crate::game::form;
+use crate::plugin::pictured::Picture;
 use crate::game::mob::data::Value as DataValue;
 use crate::game::mob::decor::display as shown;
 use crate::game::mob::decor::moving::{self, Motion};
@@ -360,7 +361,15 @@ fn xp_for_level(level: i32) -> i32 {
 fn game_form(f: pl::Form) -> form::Form {
     use form::Field;
     match f {
-        pl::Form::Buttons(b) => form::Form::Buttons { title: b.title, body: b.body, buttons: b.buttons },
+        pl::Form::Buttons(b) => {
+            let picture = |p: Option<pl::ButtonPicture>| {
+                p.map(|p| match p {
+                    pl::ButtonPicture::Item(id) => Picture::Item(id),
+                    pl::ButtonPicture::Icon(id) => Picture::Icon(id),
+                })
+            };
+            form::Form::Buttons { title: b.title, body: b.body, buttons: b.buttons, pictures: b.pictures.into_iter().map(picture).collect() }
+        }
         pl::Form::Confirm(c) => form::Form::Confirm { title: c.title, body: c.body, yes: c.yes, no: c.no },
         pl::Form::Input(i) => form::Form::Input {
             title: i.title,

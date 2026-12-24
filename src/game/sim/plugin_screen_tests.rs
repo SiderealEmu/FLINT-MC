@@ -64,7 +64,7 @@ fn hud(evs: &[Arc<Event>]) -> Vec<String> {
 }
 
 fn menu(title: &str) -> pl::Form {
-    pl::Form::Buttons(pl::ButtonForm { title: title.into(), body: "Pick".into(), buttons: vec!["A".into(), "B".into()] })
+    pl::Form::Buttons(pl::ButtonForm { title: title.into(), body: "Pick".into(), buttons: vec!["A".into(), "B".into()], pictures: vec![] })
 }
 
 /// A Bedrock game shows no form while a chest is open; Java shows it over the chest.
@@ -127,7 +127,7 @@ fn a_player_has_one_form_and_only_its_answers_count() {
     assert!(s.plugins.screens.forms.is_empty());
 
     // A form with a mistake is refused with the reason, and so is one for nobody.
-    let empty = pl::Form::Buttons(pl::ButtonForm { title: "t".into(), body: String::new(), buttons: vec![] });
+    let empty = pl::Form::Buttons(pl::ButtonForm { title: "t".into(), body: String::new(), buttons: vec![], pictures: vec![] });
     assert_eq!(s.show_form("menus", id, empty), Err("a form has 1 to 32 buttons, not 0".into()));
     assert_eq!(s.show_form("menus", id + 50, menu("x")), Err("that player is not online".into()));
     assert!(forms(&drain(&mut rx)).is_empty());

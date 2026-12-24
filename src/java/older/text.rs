@@ -1,7 +1,7 @@
 //! Texts for older versions: words they lack come along in English, and what a text does when
 //! clicked or pointed at is said their way.
 
-use super::{Tables, V1_20_3, V1_21_5, V1_21_6, V1_21_9};
+use super::{Tables, V1_20_3, V1_21_5, V1_21_6, V1_21_9, V1_21_11, V26_2};
 use crate::nbt::{Compound, Tag};
 use crate::net::buf::{DResult, Put, Reader};
 
@@ -52,7 +52,8 @@ fn turn_one(t: &'static Tables, c: &mut Compound) {
         }
     }
     // A picture in a text (1.21.9): its own fallback, or nothing.
-    if t.protocol < V1_21_9 && (c.get("object").is_some() || c.get("sprite").is_some() || c.get("player").is_some()) {
+    let sprite = c.str("sprite").map(|s| sprite(t, s));
+    if t.protocol < V1_21_9 && (c.get("object").is_some() || sprite.is_some() || c.get("player").is_some()) || sprite == Some(None) {
         let instead = c.remove("fallback");
         ["type", "object", "sprite", "atlas", "player", "hat"].iter().for_each(|k| drop(c.remove(k)));
         c.insert("text", Tag::String(String::new()));
@@ -65,6 +66,12 @@ fn turn_one(t: &'static Tables, c: &mut Compound) {
                 _ => vec![f],
             };
             c.insert("extra", Tag::List(extra[0].id(), extra));
+        }
+    } else if let Some(Some(name)) = sprite {
+        c.insert("sprite", Tag::String(name));
+        // (Items had no atlas of their own before.)
+        if t.protocol < V1_21_11 && c.str("atlas").is_some_and(|a| a.trim_start_matches("minecraft:") == "items") {
+            c.insert("atlas", Tag::String("minecraft:blocks".into()));
         }
     }
     for k in ["with", "extra", "separator", "fallback"] {
@@ -82,6 +89,24 @@ fn turn_one(t: &'static Tables, c: &mut Compound) {
             c.insert(if t.protocol < V1_21_5 { "clickEvent" } else { "click_event" }, Tag::Compound(e));
         }
     }
+}
+
+/// What a version calls one of the game's pictures of today, or nothing where it has none: it would
+/// draw a square of black and pink.
+fn sprite(t: &Tables, name: &str) -> Option<String> {
+    let plain = name.strip_prefix("minecraft:").unwrap_or(name);
+    let items = crate::plugin::pictured::shown_by(plain);
+    if !items.is_empty() && !items.iter().any(|&i| t.exact("item", i as i32).is_some()) {
+        return None;
+    }
+    match plain {
+        _ if t.protocol >= V26_2 => {}
+        // (Beds were drawn like mobs.)
+        _ if plain.starts_with("block/") && plain.ends_with("_bed_head_up") => return None,
+        "block/purpur_pillar_side" | "block/quartz_pillar_side" => return Some(format!("minecraft:{}", plain.trim_end_matches("_side"))),
+        _ => {}
+    }
+    Some(name.to_string())
 }
 
 fn click(t: &'static Tables, mut e: Compound) -> Option<Compound> {
