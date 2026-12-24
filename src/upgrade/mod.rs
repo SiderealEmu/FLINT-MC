@@ -16,7 +16,7 @@ pub mod relay;
 pub mod sockets;
 
 use crate::config::Config;
-use crate::game::{Edition, GameHandle, Resume};
+use crate::game::{Edition, GameHandle, Resume, Whereabouts};
 use parking_lot::Mutex;
 use relay::Mux;
 use std::collections::{HashMap, HashSet};
@@ -395,8 +395,44 @@ struct Session {
     edition: String,
     sprinting: bool,
     sneaking: bool,
+    /// Where it was, if the world is another one now (`/backup restore`).
+    from: Option<At>,
     /// The edition's own record (see `java::Record`, `bedrock::Record`).
     record: serde_json::Value,
+}
+
+/// `game::Whereabouts` on its way to another process.
+#[derive(serde::Serialize, serde::Deserialize, Default, Clone)]
+#[serde(default)]
+pub struct At {
+    dim: String,
+    pos: [f64; 3],
+    yaw: f32,
+    pitch: f32,
+    dead: bool,
+}
+
+impl From<Whereabouts> for At {
+    fn from(w: Whereabouts) -> At {
+        At { dim: w.dim.key().to_string(), pos: w.pos, yaw: w.yaw, pitch: w.pitch, dead: w.dead }
+    }
+}
+
+impl At {
+    /// (None: the world has no such dimension now.)
+    pub fn there(&self) -> Option<Whereabouts> {
+        let dim = crate::world::dim::Dim::from_key(&self.dim)?;
+        Some(Whereabouts { dim, pos: self.pos, yaw: self.yaw, pitch: self.pitch, dead: self.dead })
+    }
+}
+
+/// The new process is to find the world as it is in a backup.
+pub struct Rewind {
+    /// The folder of the world's backups, and which one.
+    pub backups: PathBuf,
+    pub number: u32,
+    /// Nobody else is at the backups meanwhile.
+    pub busy: crate::backup::Busy,
 }
 
 /// A server being taken over: connected to the old process, not yet committed.
@@ -515,7 +551,7 @@ impl Takeover {
         });
         set_gate(Gate::Open);
         for (s, link) in carried {
-            let resume = Resume { id: 0, sprinting: s.sprinting, sneaking: s.sneaking };
+            let resume = Resume { id: 0, sprinting: s.sprinting, sneaking: s.sneaking, from: s.from.and_then(|a| a.there()) };
             match link {
                 Carry::Java(stream) => crate::java::resume_relayed(stream, s.record, resume, cfg.clone(), game.clone()),
                 Carry::Bedrock(rx) => crate::bedrock::resume_relayed(mux.clone(), s.sid, rx, s.record, resume, cfg.clone(), game.clone()),
@@ -586,6 +622,11 @@ async fn tell_in_order(mut list: mpsc::UnboundedReceiver<Answer>, patience: Dura
 
 /// Hand the server to a new binary (`exe`, or the path this process was started from).
 pub async fn run(exe: Option<PathBuf>) -> Result<String, String> {
+    run_with(exe, None).await
+}
+
+/// `run`, and the new process gets the world as it is in a backup.
+pub async fn run_with(exe: Option<PathBuf>, rewind: Option<Rewind>) -> Result<String, String> {
     let g = g();
     let ctx = g.ctx.lock().clone().ok_or("the server is still starting")?;
     if *g.handed.borrow() {
@@ -594,7 +635,13 @@ pub async fn run(exe: Option<PathBuf>) -> Result<String, String> {
     if g.busy.swap(true, Ordering::AcqRel) {
         return Err("an update is already running".into());
     }
-    let r = run_inner(&ctx, exe.unwrap_or_else(|| ctx.exe.clone())).await;
+    // (A backup that is being made is given up, and there is no other until this is over.)
+    let none = if rewind.is_none() { Some(crate::backup::hold_off().await) } else { None };
+    let r = run_inner(&ctx, exe.unwrap_or_else(|| ctx.exe.clone()), rewind).await;
+    if r.is_ok() {
+        // (The world and its backups are the new process's from now on.)
+        std::mem::forget(none);
+    }
     g.busy.store(false, Ordering::Release);
     if let Err(e) = &r {
         log::error!("Update failed, still running the old version: {e}");
@@ -631,7 +678,7 @@ async fn preflight(exe: &std::path::Path) -> Result<Check, String> {
     Ok(Check { version: v["version"].as_str().unwrap_or("?").to_string(), java: v["java"] == crate::java::PROTOCOL, bedrock: v["bedrock"] == crate::bedrock::PROTOCOL })
 }
 
-async fn run_inner(ctx: &Ctx, exe: PathBuf) -> Result<String, String> {
+async fn run_inner(ctx: &Ctx, exe: PathBuf, rewind: Option<Rewind>) -> Result<String, String> {
     let g = g();
     let started = Instant::now();
     let check = preflight(&exe).await?;
@@ -708,29 +755,48 @@ async fn run_inner(ctx: &Ctx, exe: PathBuf) -> Result<String, String> {
     let io = ctx.io.clone().lock_owned().await;
     let open = ctx.game.worlds.open();
     let saved = tokio::task::spawn_blocking(move || open.iter().map(|w| w.save_all()).sum::<usize>()).await.unwrap_or(0);
+    let world = ctx.game.world.dir.clone();
+    let rewound = match &rewind {
+        None => Ok(()),
+        Some(r) => {
+            // What the game changed since the files were put together (`backup::restore`), and
+            // the word that they are the world now.
+            let (backups, number, world) = (r.backups.clone(), r.number, world.clone());
+            let go = move || {
+                crate::world::region::RegionStore::let_go(&world);
+                let stop = AtomicBool::new(false);
+                crate::backup::restore::stage(&backups, number, &world, &stop).and_then(|()| crate::backup::restore::commit(&backups, number, &world))
+            };
+            tokio::task::spawn_blocking(go).await.map_err(|e| e.to_string()).and_then(|r| r.map_err(|e| e.to_string()))
+        }
+    };
     // The child opens the world next: it needs the session lock.
     ctx.game.world.set_session_lock(false);
     let saved_at = Instant::now();
 
-    let transient: HashMap<i32, (bool, bool)> = frozen.players.iter().map(|&(id, sprint, sneak)| (id, (sprint, sneak))).collect();
     let mut sessions = Vec::new();
     for (sid, p) in parked.iter_mut().enumerate() {
         let (edition, id, record) = match p {
             Parked::Java(p) => ("java", p.entity_id(), p.record()),
             Parked::Bedrock(p) => {
-                p.note_transient(&transient);
+                p.note_transient(&frozen.players, rewind.is_some());
                 ("bedrock", p.entity_id(), p.record())
             }
         };
-        let (sprinting, sneaking) = transient.get(&id).copied().unwrap_or_default();
-        sessions.push(Session { sid: sid as u32, edition: edition.into(), sprinting, sneaking, record });
+        let was = frozen.players.get(&id).copied().unwrap_or_default();
+        let from = rewind.is_some().then(|| was.at.into());
+        sessions.push(Session { sid: sid as u32, edition: edition.into(), sprinting: was.sprinting, sneaking: was.sneaking, from, record });
     }
     let mut routes: Vec<String> = crate::bedrock::route_addrs().iter().map(|a| a.to_string()).collect();
     routes.extend(g.legacy.lock().iter().map(|a| a.to_string()));
     routes.sort();
     let handoff = Handoff { handoff: HANDOFF, next_entity_id: frozen.next_entity_id, routes, sessions };
 
-    let child = match hand_over(&mut stream, child, &handoff).await {
+    let handed = match rewound {
+        Ok(()) => hand_over(&mut stream, child, &handoff).await,
+        Err(e) => Err((e, Some(child))),
+    };
+    let child = match handed {
         Ok(child) => child,
         Err((e, child)) => {
             // Called off: this process carries on as if nothing happened.
@@ -738,13 +804,21 @@ async fn run_inner(ctx: &Ctx, exe: PathBuf) -> Result<String, String> {
                 let _ = child.kill();
                 let _ = child.wait();
             }
+            if rewind.is_some() {
+                if crate::backup::restore::begun(&world) {
+                    // The world is not the one this process knows any more.
+                    log::error!("{e}. The world is (or, once the server starts again, will be) as it was in the backup: start the server again.");
+                    std::process::exit(1);
+                }
+                crate::backup::restore::forget(&world);
+            }
             if !ctx.game.world.set_session_lock(true) {
                 log::warn!("could not take the world's session lock back");
             }
             ctx.game.thaw();
             drop(io);
             for (p, s) in parked.into_iter().zip(handoff.sessions) {
-                let resume = Resume { id: 0, sprinting: s.sprinting, sneaking: s.sneaking };
+                let resume = Resume { id: 0, sprinting: s.sprinting, sneaking: s.sneaking, from: None };
                 match p {
                     Parked::Java(p) => p.resume_here(resume, ctx.cfg.clone(), ctx.game.clone()),
                     Parked::Bedrock(p) => p.resume_here(resume, ctx.game.clone()),
@@ -792,6 +866,10 @@ async fn run_inner(ctx: &Ctx, exe: PathBuf) -> Result<String, String> {
             }
         }
     });
+    if let Some(r) = rewind {
+        crate::backup::restored(&r.backups, r.number);
+        std::mem::forget(r.busy);
+    }
     let pid = child.id();
     *g.child.lock() = Some(child);
     if sockets::notify_main_pid(pid) {

@@ -755,6 +755,7 @@ fn write_file(path: &std::path::Path, text: &str) {
         let _ = std::fs::create_dir_all(dir);
     }
     let tmp = path.with_extension("json.tmp");
+    crate::backup::gate::pass();
     if let Err(e) = std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, path)) {
         log::error!("Couldn't save player advancements to {}: {e}", path.display());
     }
