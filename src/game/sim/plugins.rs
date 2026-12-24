@@ -3137,7 +3137,7 @@ impl pl::Host for Sim {
         match self.players.get_mut(&id) {
             // A player's own client moves them: it is told to take this speed.
             Some(p) => p.thrown([v.x, v.y, v.z]),
-            None => self.set_entity_velocity(id, [v.x, v.y, v.z]),
+            None => self.throw_entity(id, [v.x, v.y, v.z]),
         }
     }
 

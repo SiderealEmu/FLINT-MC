@@ -4840,6 +4840,8 @@ interface server {
     set-entity-name: func(id: s32, name: option<string>);
     /// Blocks per tick.
     velocity: func(id: s32) -> option<vec3>;
+    /// Blocks per tick. A player, and the boat or the mount a player steers, is moved by that
+    /// player's own game, which is told to take this speed: `velocity` does not show it.
     set-velocity: func(id: s32, velocity: vec3);
     /// Add to a player's or an entity's speed, blocks per tick, and leave what it has: a
     /// player who walks goes on walking. Each call counts once. The speed wears off as any
