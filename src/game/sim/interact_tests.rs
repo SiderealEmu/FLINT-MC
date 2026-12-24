@@ -389,6 +389,26 @@ fn bedrock_gets_the_plant_in_the_pot_block_actor() {
     assert!(has(b"FlowerPot") && has(b"minecraft:oak_sapling"));
 }
 
+/// Bedrock has one block for all beds and none for the way a head on the floor looks: Mojang's
+/// server tells both in block actors, with a change of the block and in the chunk.
+#[test]
+fn bedrock_is_told_the_colour_of_beds_and_how_heads_lie() {
+    use crate::nbt::Tag;
+    let mut s = sim("beds_heads");
+    s.command_setblock(B, "lime_bed[facing=east,part=head]");
+    let up = [B[0], B[1] + 1, B[2]];
+    s.command_setblock(up, "dragon_head[rotation=5,powered=true]");
+    let actor = |at: [i32; 3]| crate::world::encode::bedrock_block_actor(at[0], at[1], at[2], s.bs(at), None).unwrap();
+    let (bed, head) = (actor(B), actor(up));
+    assert_eq!((bed.str("id"), bed.get("color")), (Some("Bed"), Some(&Tag::Byte(5))));
+    assert_eq!((head.str("id"), head.get("Rotation"), head.get("DoingAnimation"), head.get("SkullType")), (Some("Skull"), Some(&Tag::Float(112.5)), Some(&Tag::Byte(1)), Some(&Tag::Byte(-1))));
+    let pos = crate::world::ChunkPos { x: 0, z: 0 };
+    let (_, tail) = crate::world::encode::bedrock_tail(&s.world.chunk_if_loaded(pos).unwrap(), pos);
+    let count = |needle: &[u8]| tail.windows(needle.len()).filter(|w| *w == needle).count();
+    assert_eq!((count(b"\x03Bed"), count(b"\x05Skull")), (1, 1));
+    assert!(crate::world::encode::bedrock_block_actor(0, 0, 0, registry().block("straw_bed").unwrap().default, None).is_none());
+}
+
 /// `/clear <player> <item> 0` only counts (the bots read inventories with it).
 #[test]
 fn clear_with_a_count_of_zero_counts() {

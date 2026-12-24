@@ -462,3 +462,59 @@ fn a_spectator_never_jumps() {
     s.moved(id, at(-59.6, false));
     assert!(!s.players[&id].tracker.force);
 }
+
+/// A move that asks for neither up nor down but climbs a step leaves the fall as it was, unless
+/// the player stood on something the last time it went down (`verticalCollision`).
+#[test]
+fn a_step_climbed_sideways_does_not_stop_a_fall() {
+    let mut w = two("motion-step");
+    w.go([0.5, -50.0, 0.5], false);
+    let mut left = |stood: bool, moved: [f64; 3]| {
+        let went = super::player_moves::Went { to: [0.9, -49.5, 0.5], asked: [0.4, 0.0, 0.0], moved, fine: true };
+        w.t.players.get_mut(&w.a).unwrap().melee.stopped_below = stood;
+        w.t.rebound(&w.t.players[&w.a], [0.1, 0.3, 0.0], &went, [0.5, -50.0, 0.5], 0.08).0[1]
+    };
+    assert_eq!(left(false, [0.4, 0.5, 0.0]), 0.3);
+    assert_eq!(left(true, [0.4, 0.5, 0.0]), 0.3, "it ran into nothing");
+    assert_eq!(left(true, [0.2, 0.0, 0.0]), 0.0);
+}
+
+/// Others are told how much air a diver has, tick by tick.
+#[test]
+fn others_hear_of_a_divers_breath() {
+    let mut w = two("motion-breath");
+    let water = st("water", &[("level", "0")]);
+    for y in -60..-57 {
+        w.t.set_block(0, y, 0, water, false);
+    }
+    while w.other.try_recv().is_ok() {}
+    let mut short = Vec::new();
+    for _ in 0..4 {
+        w.t.run_tick();
+        while let Ok(e) = w.other.try_recv() {
+            if let Event::Look { id, look } = &*e
+                && *id == w.a
+            {
+                short.push(look.breathless);
+            }
+        }
+    }
+    assert!(short.len() >= 2 && short.windows(2).all(|s| s[1] == s[0] + 1), "{short:?}");
+}
+
+/// A teleport turns the head to where it turns the body. What the client says after that turns
+/// the body alone until the player's own turn.
+#[test]
+fn the_head_stays_where_a_teleport_turned_it() {
+    let mut w = two("motion-head");
+    w.t.run_tick();
+    let at = |yaw: f32| Pos { x: 0.5, y: -60.0, z: 0.5, yaw, pitch: 0.0, on_ground: true };
+    let p = w.t.players.get_mut(&w.a).unwrap();
+    p.snap.pos = at(30.0);
+    p.send(Event::Teleport(at(30.0)));
+    w.t.moved(w.a, at(90.0));
+    w.t.tell_of_players();
+    assert_eq!((w.t.players[&w.a].tracker.facing, w.t.players[&w.a].snap.pos.yaw), (30.0, 90.0));
+    w.t.head_follows(w.a);
+    assert_eq!(w.t.players[&w.a].tracker.facing, 90.0);
+}

@@ -2290,7 +2290,9 @@ impl Play {
         let (send_arrows, send_stingers) = (old.arrows != look.arrows, old.stingers != look.stingers);
         let (send_hand, send_parts) = (old.left_handed != look.left_handed, old.skin_parts != look.skin_parts);
         let (send_absorption, send_score) = (old.absorption != look.absorption && id != self.id, old.score != look.score);
-        if !(send_hand || send_parts || send_absorption || send_score || send_flags || send_pose || send_frozen || send_health || send_particles || send_ambient || send_arrows || send_stingers) {
+        // (Its own player hears of its air as it happens: `Event::Air`.)
+        let send_air = old.breathless != look.breathless && id != self.id;
+        if !(send_air || send_hand || send_parts || send_absorption || send_score || send_flags || send_pose || send_frozen || send_health || send_particles || send_ambient || send_arrows || send_stingers) {
             return;
         }
         self.c.send(cb::SET_ENTITY_DATA, |b| {
@@ -2299,6 +2301,11 @@ impl Play {
                 b.u8(0); // Entity.DATA_SHARED_FLAGS_ID
                 b.var(ser::BYTE);
                 b.u8(flags(look));
+            }
+            if send_air {
+                b.u8(1); // Entity.DATA_AIR_SUPPLY_ID
+                b.var(ser::INT);
+                b.var(crate::game::player::MAX_AIR - look.breathless);
             }
             if send_pose {
                 b.u8(6); // Entity.DATA_POSE
@@ -3098,7 +3105,7 @@ impl Play {
     }
 
     fn event(&mut self, ev: &Event) {
-        self.placed = self.placed.wrapping_add(ev.places() as u32);
+        self.placed = self.placed.wrapping_add(ev.places().is_some() as u32);
         match ev {
             Event::PlayerJoined(p) => self.player_info_add(std::iter::once(p)),
             // Another player's profile changed (a Bedrock player's skin came back signed): a

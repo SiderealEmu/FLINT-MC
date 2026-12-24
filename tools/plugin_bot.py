@@ -57,6 +57,7 @@
 # With the tongues plugin (plugin-sdk/examples/tongues) a player whose game is in German joins, is
 # spoken to in German and chooses Spanish then.
 # With the almanac plugin (plugin-sdk/examples/almanac) it asks where things come from.
+# With the sheriff plugin (plugin-sdk/examples/sheriff) somebody is warned, banned and let in again.
 # With the gallery plugin (plugin-sdk/examples/gallery) there is a disc to play, a horn to blow and paintings to hang.
 # With the wardrobe plugin (plugin-sdk/examples/wardrobe) players wear other skins; with the settings that
 # `skin_bot.py config <port>` prints in the server's flint.toml it is Mojang and MineSkin, too.
@@ -73,7 +74,7 @@
 #   python3 tools/plugin_bot.py host port outdir <server folder> [part ...]
 # The parts are warden, gems, permissions, items, menus, bank, bridge, staff, names, news, hunt, scout, worlds, fortune, quiz, graves and care;
 # all of them when none is named (beetle and cart are pieces of gems). Each needs only what it names, so with a server each they can run at the same time.
-import sys, os, io, re, json, math, base64, select, struct, time, uuid, hashlib, zipfile, urllib.request, urllib.error, http.server, threading
+import sys, os, io, re, json, gzip, math, base64, select, struct, time, uuid, hashlib, zipfile, urllib.request, urllib.error, http.server, threading
 sys.path.insert(0, os.path.dirname(__file__))
 import javabot
 from javabot import vi, rvi, st
@@ -195,6 +196,8 @@ class Bot(CommandBot):
             content, j = text(data, 0)
             j = rvi(data, j)[1]
             self.chat.append('%s %s' % (text(data, j)[0], content))
+        # Refused at the door: the reason as JSON.
+        if self.state == 'login' and pid == 0: self.kicked = data[rvi(data, 0)[1]:].decode()
         before = self.state
         super().on_packet(pid, data)
         if self.language and before == 'login' and self.state == 'config': self.speak(self.language)
@@ -6292,7 +6295,7 @@ def warps(op, user, out, folder):
     expect(r == ['There is no gate any more', 'There is no warp called gate'] and hint == (6, ['home']), f'a forgotten name is no longer completed ({r}, {hint})')
     return op, user
 
-def mason(op, user):
+def mason(op, user, folder):
     """Many blocks changed at once (API 0.82), with the small world editor."""
     x, y, z = 1196, -60, 1196
     def said(): return re.sub('§.', '', ' '.join(op.chat))
@@ -6360,6 +6363,76 @@ def mason(op, user):
     ok = changed('mason set nonsense', 'nothing', 1); r = said()
     expect('nonsense' in r, f'a block that is none is told ({r})')
     changed('mason set air', '24,576'); op.run('gamerule random_tick_speed 3'); op.run('clear'); op.run('kill @e[type=item]')
+    buildings(op, os.path.join(folder, 'plugins', 'mason', 'buildings'), changed)
+
+def nbt_file(root):
+    """A file of NBT. Every value goes with its type: a compound is {name: (type, value)}, a list
+    (type, [values])."""
+    def put(t, v):
+        if t <= 6: return struct.pack('>' + ' bhiqfd'[t], v)
+        if t == 7: return struct.pack('>i', len(v)) + bytes(v)
+        if t == 8: return struct.pack('>H', len(v.encode())) + v.encode()
+        if t == 9: return bytes([v[0]]) + struct.pack('>i', len(v[1])) + b''.join(put(v[0], x) for x in v[1])
+        if t == 10: return b''.join(bytes([k]) + put(8, name) + put(k, x) for name, (k, x) in v.items()) + b'\0'
+        return struct.pack(f'>i{len(v)}i', len(v), *v)
+    return gzip.compress(b'\x0a\0\0' + put(10, root))
+
+def buildings(op, files, changed):
+    """Files of other programs (API 0.94): `/mason load` and `save`."""
+    x, y, z = 1196, -60, 1240
+    def said(): return re.sub('§.', '', ' '.join(op.chat))
+    def there(what): return passed(op, what)
+    os.makedirs(files, exist_ok=True)
+    for f in os.listdir(files): os.remove(os.path.join(files, f))
+    op.run(f'tp PlugOp {x}.5 {y} {z}.5', 1.0); op.run(f'fill {x - 4} {y} {z - 4} {x + 44} {y + 5} {z + 14} air'); op.run('kill @e[type=armor_stand]')
+
+    # As MCEdit wrote them before 1.13: blocks are numbers. Two fences, a sign, wool, a bed, a chest.
+    blocks, data = [85, 85, 63, 26, 26, 54, 0, 0, 0, 0, 0, 35], [0, 0, 4, 3, 11, 3, 0, 0, 0, 0, 0, 5]
+    old = {'Width': (2, 3), 'Height': (2, 2), 'Length': (2, 2), 'Materials': (8, 'Alpha'), 'Blocks': (7, blocks), 'Data': (7, data),
+           'WEOffsetX': (3, 2), 'WEOffsetY': (3, 0), 'WEOffsetZ': (3, -3),
+           'TileEntities': (9, (10, [{'id': (8, 'Sign'), 'x': (3, 2), 'y': (3, 0), 'z': (3, 0), 'Text1': (8, '{"text":"Hello"}'), 'Text2': (8, '""'), 'Text3': (8, '""'), 'Text4': (8, '""')},
+                                     {'id': (8, 'Chest'), 'x': (3, 2), 'y': (3, 0), 'z': (3, 1), 'Items': (9, (10, [{'Slot': (1, 1), 'id': (8, 'minecraft:dye'), 'Damage': (2, 4), 'Count': (1, 7)}]))}])),
+           'Entities': (9, (10, [{'id': (8, 'ArmorStand'), 'Pos': (9, (6, [0.5, 1.0, 0.5])), 'CustomName': (8, 'Old Bob'), 'NoGravity': (1, 1)}]))}
+    with open(os.path.join(files, 'old.schematic'), 'wb') as f: f.write(nbt_file(old))
+    op.run('mason files'); r = said()
+    op.run('mason load old.schematic'); r2 = said()
+    ok = changed('mason paste', 7); a, c = x + 2, z - 3
+    stands = [there(f'if block {a} {y} {c} oak_fence[east=true,west=false]'), there(f'if block {a + 1} {y} {c} oak_fence[west=true]'), there(f'if block {a + 2} {y} {c} oak_sign[rotation=4]{{front_text:{{messages:["Hello","","",""]}}}}'),
+              there(f'if block {a} {y} {c + 1} red_bed[facing=east,part=foot]'), there(f'if block {a + 1} {y} {c + 1} red_bed[facing=east,part=head]'),
+              there(f'if block {a + 2} {y} {c + 1} chest[facing=south]{{Items:[{{Slot:1b,id:"minecraft:lapis_lazuli",count:7}}]}}'), there(f'if block {a + 2} {y + 1} {c + 1} lime_wool'),
+              there(f'positioned {a}.5 {y + 1} {c}.5 if entity @e[type=armor_stand,distance=..0.1,name="Old Bob"]')]
+    expect('old.schematic' in r and '3 x 2 x 2 with 1 living in it' in r2 and ok and all(stands), f'a file from before 1.13 comes to stand where it was from its copier ({r}, {r2}, {said()}, {stands})')
+
+    # A newer one, with a block of a mod's in it.
+    new = {'Version': (3, 2), 'DataVersion': (3, 3465), 'Width': (2, 3), 'Height': (2, 1), 'Length': (2, 1), 'Palette': (10, {'minecraft:grass[]': (3, 0), 'create:cogwheel[axis=x]': (3, 1), 'minecraft:oak_log[axis=z]': (3, 2)}),
+           'PaletteMax': (3, 3), 'BlockData': (7, [0, 1, 2])}
+    with open(os.path.join(files, 'new.schem'), 'wb') as f: f.write(nbt_file(new))
+    op.run(f'tp PlugOp {x}.5 {y} {z + 3}.5', 0.3); op.run(f'fill {x + 1} {y - 1} {z + 4} {x + 3} {y - 1} {z + 4} grass_block'); op.run(f'setblock {x + 2} {y} {z + 4} glass')
+    op.run('mason load new.schem'); r = said(); ok = changed('mason paste', 2)
+    expect('3 x 1 x 1' in r and 'create:cogwheel 1' in r.replace('[axis=x]', '') and ok and there(f'if block {x + 1} {y} {z + 4} short_grass') and there(f'if block {x + 2} {y} {z + 4} glass') and there(f'if block {x + 3} {y} {z + 4} oak_log[axis=z]'),
+           f'blocks nobody knows are told and left out, others have the names of today ({r}, {said()})')
+
+    # Out of the world into every kind of file, and back.
+    op.run(f'setblock {a + 1} {y + 1} {c + 1} player_head[rotation=5]'); op.run(f'setblock {a} {y + 1} {c + 1} oak_slab[type=top]')
+    # (A sign of today: an old one keeps a mark that Bedrock knows nothing of, as nothing there floats.)
+    op.run(f'setblock {a + 2} {y} {c} air'); op.run(f'setblock {a + 2} {y} {c} oak_sign[rotation=4]{{front_text:{{messages:["Hello","","",""],color:"red"}}}}')
+    op.run(f'tp PlugOp {a}.5 {y} {c}.5', 0.3); op.run('mason 1'); op.run(f'tp PlugOp {a + 2}.5 {y + 1} {c + 1}.5', 0.3); op.run('mason 2')
+    op.run(f'tp PlugOp {a - 2}.5 {y} {c}.5', 0.3); op.run('mason copy'); kinds = []
+    for i, ending in enumerate(['schem', 'litematic', 'nbt', 'mcstructure']):
+        op.run(f'mason save house.{ending}', 0.6); wrote = said(); op.run(f'mason load house.{ending}', 0.6); got = said()
+        tx = a + 8 * (i + 1); ahead = (2, 0) if ending == 'schem' else (1, 1)   # (only WorldEdit's says where from)
+        op.run(f'tp PlugOp {tx - ahead[0]}.5 {y} {c - ahead[1]}.5', 0.4); ok = changed('mason paste', 9)
+        same = there(f'if blocks {a} {y} {c} {a + 2} {y + 1} {c + 1} {tx} {y} {c} all')
+        bob = there(f'positioned {tx}.5 {y + 1} {c}.5 if entity @e[type=armor_stand,distance=..{1.5 if ending == 'mcstructure' else 0.1},name="Old Bob"]')
+        kinds.append((ending, f'house.{ending}: ' in wrote and '3 x 2 x 2 with 1 living in it' in got, bool(ok), same, bob, wrote[:60], got[:80], said()[:80]))
+    expect(all(all(k[1:5]) for k in kinds), f'what was copied goes into the files of WorldEdit, Litematica and both editions, and comes back the same ({kinds})')
+
+    with open(os.path.join(files, 'broken.schem'), 'wb') as f: f.write(nbt_file(old)[:90])
+    r = []
+    for what in ['load broken.schem', 'load none.schem', 'load ../config.toml', 'save house.png']:
+        op.run('mason ' + what); r.append(said())
+    expect('no file none.schem' in r[1] and 'no name of a file' in r[2] and 'ends in .schem' in r[3] and r[0] and 'living' not in r[0], f'what is no building is told ({r})')
+    op.run('kill @e[type=armor_stand]'); op.run(f'fill {x - 4} {y} {z - 4} {x + 44} {y + 5} {z + 14} air'); op.run('kill @e[type=item]')
 
 def hub(op, user, folder):
     """The hub plugin: players are sent to other servers (which this client does not go to)."""
@@ -6713,6 +6786,75 @@ def gallery(op, user):
     own = passed(op, 'if items entity @s container.* minecraft:painting[painting/variant="gallery:spark"]') or any('gallery:spark' in c for c in op.run('data get entity @e[type=item,limit=1,sort=nearest] Item'))
     expect(spark and plain and not own, f'the common one comes off as a plain painting ({spark}, {plain}, {own})')
     op.run(f'fill {x - 4} {y} {z - 4} {x + 6} {y + 4} {z + 6} air'); op.run('kill @e[type=item]'); op.run('clear PlugOp')
+
+def sheriff(op, user, out, folder):
+    """The sheriff plugin (API 0.93): bans, the allow list, operators and the server's settings. Returns the second
+    player, who is sent away more than once. (Everybody here plays from one address, so none is banned.)"""
+    plain = lambda t: re.sub('\u00a7.', '', t)
+    user.send(12, vi(0)); user.pump(0.5)   # (main() has had them killed)
+    said = lambda bot: [plain(c) for c in bot.chat]
+    def console(line, secs=0.6):
+        with open(folder + '/console.txt', 'a') as f: f.write(line + '\n')
+        op.pump(secs)
+    def leaves(bot):
+        try: bot.pump(0.6)
+        except (EOFError, OSError): pass
+        return plain(bot.kicked or '')
+    def comes():
+        global EXTRA_JOINS
+        bot = Bot('PlugUser', f'{out}/PlugUser')
+        try:
+            for _ in range(60):
+                bot.pump(0.05)
+                if bot.kicked or bot.pos and bot.id: break
+        except (EOFError, OSError): pass
+        EXTRA_JOINS += 1 if bot.id else 0
+        return bot
+    for line in ('pardon PlugUser', 'whitelist remove PlugUser', 'whitelist add PlugOp'): console(line, 0.2)
+
+    op.chat.clear(); console('op PlugUser')
+    expect('[Sheriff] PlugUser is an operator of level 4 now (was 0)' in said(op), f'the plugin hears of a new operator ({said(op)})')
+    r = [plain(c) for c in user.run('sheriff record PlugOp', 0.4)]
+    expect(any('PlugOp may come in' in c for c in r), f'and an operator may ask the sheriff ({r})')
+    op.chat.clear(); console('deop PlugUser')
+    expect('[Sheriff] PlugUser is no operator any more' in said(op), f'and of one who is none any more ({said(op)})')
+
+    first = [plain(c) for c in op.run('warn PlugUser too loud')]; user.pump(0.3)
+    second = [plain(c) for c in op.run('warn pluguser still loud')]
+    expect(any('PlugUser has 1 of 3 warnings' in c for c in first) and any('has 2 of 3' in c for c in second) and not user.kicked and user.got(117), f'a warning is counted, by a name in any case, and shown ({first}, {second})')
+    third = [plain(c) for c in op.run('warn PlugUser far too loud')]
+    why = leaves(user)
+    expect('Too many warnings: too loud, still loud, far too loud' in why and any('[Sheriff] PlugOp banned PlugUser 1 d' in c for c in third), f'the third sends them away with the reason ({why}, {third})')
+    user = comes()
+    expect(user.id is None and 'Too many warnings' in (user.kicked or '') and 'banned.expiration' in user.kicked, f'who comes back reads it again, and until when ({user.kicked})')
+    r = [plain(c) for c in op.run('banlist players')]
+    expect(any('PlugUser was banned by PlugOp: Too many warnings' in c for c in r), f'the game\'s own list has it ({r})')
+
+    # The list in a form: pressing the name lifts the ban.
+    op.run('sheriff bans', 0.5); shown = op.got(144)
+    expect(shown and b'PlugUser (1 d): Too many warnings' in shown[-1], f'the bans are in a menu ({shown and shown[-1][:300]})')
+    op.chat.clear(); console('pardon PlugUser')
+    expect('[Sheriff] PlugUser may come in again' in said(op), f'a pardon by the console is heard of ({said(op)})')
+    user = comes(); expect(user.id is not None, 'and they are back in')
+
+    # A ban that ends by itself.
+    op.run('timeout PlugUser 3s calm down'); why = leaves(user)
+    user = comes(); out_now = user.id is None
+    op.pump(3.2); user = comes()
+    expect('calm down' in why and out_now and user.id is not None, f'a timeout ends by itself ({why}, {out_now})')
+
+    # Guests, and what a plugin says of the settings.
+    r = [plain(c) for c in op.run('sheriff guests false')]
+    user.sock.close(); op.pump(0.6); user = comes()
+    expect(any('Only who is on the allow list may come in' in c for c in r) and user.id is None and 'not_whitelisted' in (user.kicked or ''), f'a server closed to guests lets in who is on the list ({r}, {user.kicked})')
+    console('whitelist add PlugUser'); user = comes()
+    expect(user.id is not None, f'as they are now ({user.kicked})')
+    r = [plain(c) for c in op.run('sheriff guests true')]
+    kept = open(folder + '/flint.toml').read()
+    expect(any('Everybody may come in' in c for c in r) and re.search(r'(?m)^white_list = false', kept), f'the setting is in the server\'s file ({r})')
+    for line in ('whitelist remove PlugUser', 'whitelist remove PlugOp'): console(line, 0.2)
+    user.pump(0.3)
+    return user
 
 def votes(op, user, out, folder):
     """The votes plugin (API 0.83): it listens on a port the server's flint.toml allows it
@@ -7284,9 +7426,10 @@ def main():
     has_masks = any('masks' in x for x in r)
     has_wardrobe = any('wardrobe' in x for x in r)
     has_gallery = any('gallery' in x for x in r)
+    has_sheriff = any('sheriff' in x for x in r)
     has_wagon = any('wagon' in x for x in r)
     has_rigging = any('rigging' in x for x in r)
-    count = has_gallery + has_wardrobe + has_masks + has_cinema + has_hub + has_warps + has_quiz + has_wagon + has_votes + has_mason + has_realms + has_outlook + has_survey + has_almanac + has_tongues + has_rigging + has_vats + has_runes + has_smithy + has_locks + has_graves + 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market + has_fortune
+    count = has_sheriff + has_gallery + has_wardrobe + has_masks + has_cinema + has_hub + has_warps + has_quiz + has_wagon + has_votes + has_mason + has_realms + has_outlook + has_survey + has_almanac + has_tongues + has_rigging + has_vats + has_runes + has_smithy + has_locks + has_graves + 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market + has_fortune
 
     op.run(f'tp PlugOp 20 {y + 5} 20', 0.4)
     r = op.run('spawn', 0.8)
@@ -7294,7 +7437,7 @@ def main():
 
     # Every part, or those named after the server's folder: with a server each, two halves
     # run at the same time (`gems`, and `warden permissions items menus bank staff`).
-    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'market', 'worlds', 'fortune', 'quiz', 'graves', 'locks', 'smithy', 'runes', 'vats', 'rigging', 'tongues', 'almanac', 'survey', 'outlook', 'realms', 'mason', 'warps', 'hub', 'cinema', 'masks', 'wardrobe', 'gallery', 'votes', 'wagon', 'care']
+    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'market', 'worlds', 'fortune', 'quiz', 'graves', 'locks', 'smithy', 'runes', 'vats', 'rigging', 'tongues', 'almanac', 'survey', 'outlook', 'realms', 'mason', 'warps', 'hub', 'cinema', 'masks', 'wardrobe', 'gallery', 'sheriff', 'votes', 'wagon', 'care']
     if has_warden and 'warden' in parts:
         warden(op, user, out, folder)
         warden_events(op, folder)
@@ -7435,7 +7578,7 @@ def main():
     if has_realms and 'realms' in parts:
         realms(op)
     if has_mason and 'mason' in parts:
-        mason(op, user)
+        mason(op, user, folder)
     if has_warps and 'warps' in parts:
         op, user = warps(op, user, out, folder)
     if has_hub and 'hub' in parts:
@@ -7448,6 +7591,8 @@ def main():
         user = wardrobe(op, user, out, folder)
     if has_gallery and 'gallery' in parts:
         gallery(op, user)
+    if has_sheriff and 'sheriff' in parts:
+        user = sheriff(op, user, out, folder)
     if has_votes and 'votes' in parts:
         votes(op, user, out, folder)
     if has_wagon and 'wagon' in parts:

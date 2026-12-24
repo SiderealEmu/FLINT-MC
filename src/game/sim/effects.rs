@@ -24,7 +24,7 @@ impl Sim {
             return false;
         }
         let Some(p) = self.players.get_mut(&id) else { return false };
-        if p.dead {
+        if p.laid_to_rest() {
             return false;
         }
         let mut changed = false;
@@ -146,7 +146,7 @@ impl Sim {
         // (Plugins are asked about healing once all effects had their turn.)
         let ask = self.plugins.wants(crate::plugin::Ev::Heal);
         let Some(mut p) = self.players.get_mut(&id) else { return };
-        if p.effects.is_empty() || p.dead {
+        if p.effects.is_empty() || p.laid_to_rest() {
             return;
         }
         let age = p.age as i32;
@@ -166,7 +166,7 @@ impl Sim {
                         let max = p.max_health();
                         if ask {
                             heals.push((1.0, HealCause::Regeneration));
-                        } else if p.health < max {
+                        } else if p.health > 0.0 && p.health < max {
                             p.health = (p.health + 1.0).min(max);
                             p.health_dirty = true;
                         }
@@ -189,7 +189,7 @@ impl Sim {
                         }
                     }
                     effect::INSTANT_HEALTH if ask => heals.push((effect::heal_amount(amp).max(0) as f32, HealCause::Healing)),
-                    effect::INSTANT_HEALTH => {
+                    effect::INSTANT_HEALTH if p.health > 0.0 => {
                         let max = p.max_health();
                         p.health = (p.health + effect::heal_amount(amp).max(0) as f32).min(max);
                         p.health_dirty = true;

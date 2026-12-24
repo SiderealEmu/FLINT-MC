@@ -115,6 +115,7 @@ mod tests {
                         pos: true,
                         rot: true,
                         sync,
+                        near: false,
                         yaw: at.yaw,
                         pitch: 0.0,
                         head_yaw: 7.0,

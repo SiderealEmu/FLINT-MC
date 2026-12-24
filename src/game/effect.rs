@@ -396,6 +396,8 @@ pub struct Look {
     /// Absorption hearts and the score on the death screen (Java entity data 17 and 18).
     pub absorption: f32,
     pub score: i32,
+    /// How much air it is short of (Java entity data 1 is what it has).
+    pub breathless: i32,
 }
 
 impl Look {

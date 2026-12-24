@@ -84,7 +84,7 @@ pub(crate) mod wire;
 pub use wire::sound_id;
 
 pub use item::ItemStack;
-pub(crate) use sim::{api_stack, game_stack};
+pub(crate) use sim::{api_stack, block_input, game_stack, state_string};
 pub(crate) use sim::splash_data;
 pub(crate) use sim::special_items::{block_predicates, lodestone_target};
 pub mod plugin_packs;
@@ -882,8 +882,12 @@ impl Event {
     }
 
     /// The player is put somewhere else: what its client said before it knew no longer counts.
-    pub fn places(&self) -> bool {
-        matches!(self, Event::Teleport(_) | Event::TeleportBy { .. } | Event::ChangeDimension(_) | Event::YouRespawned { .. })
+    pub fn places(&self) -> Option<&Pos> {
+        match self {
+            Event::Teleport(pos) | Event::TeleportBy { pos, .. } | Event::YouRespawned { pos, .. } => Some(pos),
+            Event::ChangeDimension(d) => Some(&d.pos),
+            _ => None,
+        }
     }
 }
 

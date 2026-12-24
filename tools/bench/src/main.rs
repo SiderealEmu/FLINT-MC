@@ -12,6 +12,7 @@
 //!
 //! Modes:
 //!   walk             circles on the ground where the server put the bot (default)
+//!   run              the same circles, sprinting and jumping all the way as players do to travel
 //!   explore          a straight line on the ground at 10 blocks/s (flat worlds)
 //!   hover[:H]        rises H blocks (default 30) above its spawn point, then circles in the
 //!                    air; for generated terrain, needs a creative-mode server
@@ -78,6 +79,7 @@ const VIEW_CHUNKS: u64 = 300;
 #[derive(Clone, Copy)]
 enum Mode {
     Walk,
+    Run,
     Explore,
     Hover(f64),
     Fly(f64, f64),
@@ -88,6 +90,7 @@ fn parse_mode(s: &str) -> Option<Mode> {
     let num = |v: Option<&str>, d: f64| v.map(|x| x.parse().ok()).unwrap_or(Some(d));
     Some(match it.next()? {
         "walk" => Mode::Walk,
+        "run" => Mode::Run,
         "explore" => Mode::Explore,
         "hover" => Mode::Hover(num(it.next(), 30.0)?),
         "fly" => Mode::Fly(num(it.next(), 280.0)?, num(it.next(), 10.0)?),
@@ -345,6 +348,8 @@ async fn bot(addr: String, name: String, secs: u64, mode: Mode, session: Option<
     let dir = fastrand::f64() * std::f64::consts::TAU;
     // Height the bot climbs to before it moves sideways (hover and fly modes).
     let mut climb_to: Option<f64> = None;
+    // A jump: how far above the ground, and how fast it goes up.
+    let (mut above, mut rise) = (0.0, 0.0);
     let mut my_chunks = 0u64;
     let mut acks: Vec<Vec<u8>> = Vec::new();
     // Stand still until the first chunk batch has arrived (or 3 s have passed): vanilla
@@ -439,7 +444,7 @@ async fn bot(addr: String, name: String, secs: u64, mode: Mode, session: Option<
                                 x += dir.cos() * speed / 20.0;
                                 z += dir.sin() * speed / 20.0;
                             }
-                            Mode::Walk | Mode::Hover(_) => {
+                            Mode::Walk | Mode::Run | Mode::Hover(_) => {
                                 // Walk to the circle first (also after the server moved the bot
                                 // back), so no single step is longer than a player's.
                                 let (dx, dz) = (cx + angle.cos() * 6.0 - x, cz + angle.sin() * 6.0 - z);
@@ -455,11 +460,19 @@ async fn bot(addr: String, name: String, secs: u64, mode: Mode, session: Option<
                             }
                         }
                     }
+                    if let Mode::Run = mode {
+                        // Up with a jump and down again, tick by tick as the game moves a player.
+                        if above == 0.0 {
+                            rise = 0.42;
+                        }
+                        above = f64::max(above + rise, 0.0);
+                        rise = (rise - 0.08) * 0.98;
+                    }
                     let mut b = Vec::new();
-                    for v in [x, y, z] { b.extend_from_slice(&v.to_be_bytes()); }
+                    for v in [x, y + above, z] { b.extend_from_slice(&v.to_be_bytes()); }
                     b.extend_from_slice(&((angle.to_degrees() as f32) % 360.0).to_be_bytes());
                     b.extend_from_slice(&0f32.to_be_bytes());
-                    b.push(if climb_to.is_some() { 0 } else { 1 }); // on the ground unless flying
+                    b.push(if climb_to.is_some() || above > 0.0 { 0 } else { 1 }); // on the ground unless flying or jumping
                     c.queue(31, &b);
                     c.queue(13, &[]); // client_tick_end
                     c.flush().await?;
@@ -473,7 +486,7 @@ async fn bot(addr: String, name: String, secs: u64, mode: Mode, session: Option<
 async fn main() {
     let a: Vec<String> = std::env::args().collect();
     if a.len() < 4 {
-        eprintln!("usage: flint-bench <host:port> <bots> <seconds> [walk|explore|hover[:H]|fly[:Y[:SPEED]]] [join_interval_ms] [name_prefix] [session host:port]");
+        eprintln!("usage: flint-bench <host:port> <bots> <seconds> [walk|run|explore|hover[:H]|fly[:Y[:SPEED]]] [join_interval_ms] [name_prefix] [session host:port]");
         std::process::exit(2);
     }
     let addr = a[1].clone();

@@ -254,7 +254,7 @@ impl Sim {
                 let sync = long(minus(pos, from)) > 7.0;
                 let ty = mob::types_gen::id::INTERACTION;
                 let (yaw, pitch, head_yaw) = (0.0, 0.0, 0.0);
-                updates.push(MobUpdate::Move { id, ty, from, to: pos, pos: true, rot: false, sync, yaw, pitch, head_yaw, on_ground: false, path: Default::default() });
+                updates.push(MobUpdate::Move { id, ty, from, to: pos, pos: true, rot: false, sync, near: false, yaw, pitch, head_yaw, on_ground: false, path: Default::default() });
                 had.pos = pos;
             }
             if (0..2).any(|i| (had.size[i] - size[i]).abs() > 0.04) {

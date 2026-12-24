@@ -23,6 +23,7 @@ import course_fuzz as cf
 import world_swap as ws
 import java_diff
 import json
+import math
 import javabot
 from javabot import rvi
 
@@ -87,33 +88,51 @@ def lane_at(x, z):
     return n if x >= 0 and z >= 0 and x < 8 * cf.APART else None
 
 
-def way(name, d, usual):
-    """Where a thing went, as text. One step that took as long as clients give it anyway is the same as none."""
-    if name == 'entity_position_sync':
-        if d[0]:
-            n, j = rvi(d, 1)
-            steps = []
-            for _ in range(n):
-                t, k = rvi(d, j + 24)
-                steps.append((d[j:j + 24], t))
-                j = k
-            now, rest = d[j], d[j + 1:]
-        else: steps, now, rest = [(d[1:25], usual)], 0, d[25:]
-        places = [(' '.join(f'{v:.4f}' for v in struct.unpack('>ddd', p)), t) for p, t in steps]
-        rest = ' '.join(f'{v:.2f}' for v in struct.unpack('>fff', rest[:12])) + f' ground {rest[12]}'
-    else:
-        props, j = rvi(d, 0)
-        if props >> 1:
-            now, steps = d[j], []
-            j += 1
-            for _ in range(props >> 1):
-                t, j = rvi(d, j)
-                steps.append((d[j:j + 6], t))
+class Stands:
+    """Where a client has a thing after what it was told: places in 1/4096 of a block and angles in 1/256 of a turn, as
+    moves say them. (Flint tells the living that leave or touch the ground by a relative move where vanilla sends an
+    absolute place, and the last bits of it once they rest: a client ends up with the same.)"""
+
+    def __init__(self, at, turned, head): self.at, self.turned, self.head, self.ground = self.units(at), turned, head, None
+
+    @staticmethod
+    def units(p): return tuple(math.floor(v * 4096 + 0.5) for v in p)
+
+    @staticmethod
+    def angle(v): return math.floor(v * 256 / 360) & 255
+
+    def go(self, name, d, usual):
+        """Takes in a packet that moves it: what that says, as text, and whether its head turned as well. A step that took as long
+        as clients give it anyway is the same as none."""
+        was, head, now, steps, j = (self.at, self.turned, self.ground), self.head, 0, [], 0
+        if name == 'entity_position_sync':
+            if d[0]:
+                n, j = rvi(d, 1)
+                for _ in range(n):
+                    p = self.units(struct.unpack_from('>ddd', d, j))
+                    t, j = rvi(d, j + 24)
+                    steps.append((p, t))
+                now, j = d[j], j + 1
+            else: steps, j = [(self.units(struct.unpack_from('>ddd', d, 1)), usual)], 25
+            yaw, pitch, head = (self.angle(v) for v in struct.unpack_from('>fff', d, j))
+            self.turned, self.ground = (yaw, pitch), d[j + 12]
+        else:
+            props, j = rvi(d, 0)
+            if props >> 1: now, j = d[j], j + 1
+            p = self.at
+            for _ in range(max(props >> 1, 1)):
+                t = usual
+                if props >> 1: t, j = rvi(d, j)
+                p = tuple(a + b for a, b in zip(p, struct.unpack_from('>hhh', d, j)))
+                steps.append((p, t))
                 j += 6
-        else: steps, now, j = [(d[j:j + 6], usual)], 0, j + 6
-        places = [(' '.join(map(str, struct.unpack('>hhh', p))), t) for p, t in steps]
-        rest = f'{d[j:].hex()} ground {props & 1}'
-    return ', '.join(p + (f' in {t}' if now or len(places) > 1 or t != usual else '') for p, t in places) + (' at once' if now else '') + f' {rest}'
+            if name == 'move_entity_pos_rot': self.turned = d[j], d[j + 1]
+            self.ground = props & 1
+        self.at, turned, self.head = steps[-1][0], self.head is not None and head != self.head, head
+        # (An absolute place where it stands already says nothing.)
+        if name == 'entity_position_sync' and was == (self.at, self.turned, self.ground) and not now: return None, turned
+        said = ', '.join(' '.join(f'{v / 4096:.4f}' for v in p) + (f' in {t}' if now or len(steps) > 1 or t != usual else '') for p, t in steps)
+        return said + (' at once' if now else '') + f' turned {self.turned[0]} {self.turned[1]} ground {self.ground}', turned
 
 
 def pieces(d):
@@ -125,7 +144,7 @@ class Watcher(java_diff.Bot):
     """Notes (tick, lane, of whom, packet, what it says)."""
 
     def __init__(self, name):
-        self.tick, self.notes, self.lane_of, self.told, self.usual = 0, [], {}, {}, {}
+        self.tick, self.notes, self.lane_of, self.told, self.usual, self.stands = 0, [], {}, {}, {}, {}
         super().__init__(name)
 
     def note(self, lane, who, name, said):
@@ -159,6 +178,11 @@ class Watcher(java_diff.Bot):
             if self.one_of('entity_type', kind) in ('minecraft:mannequin', 'minecraft:player'): self.usual[i] = 2
             if old and self.one_of('entity_type', kind) == 'minecraft:player': self.ents[i] = old
             self.lane_of[i] = a if named else lane_at(x, z)
+            # (Its motion is one byte, or six and perhaps more of the scale.)
+            m = k + 24
+            m = m + 1 if not d[m] else rvi(d, m + 6)[1] if d[m] & 4 else m + 6
+            # (Vanilla's players have their heads anywhere at first.)
+            self.stands[i] = Stands((x, y, z), (d[m + 1], d[m]), None if self.one_of('entity_type', kind) == 'minecraft:player' else d[m + 2])
             self.note(self.lane_of[i], self.ents[i], name, f'at {x:.4f} {y:.4f} {z:.4f} {d[k + 24:].hex()}')
         elif name == 'remove_entities':
             n, j = rvi(d, 0)
@@ -167,15 +191,21 @@ class Watcher(java_diff.Bot):
                 self.note(self.lane_of.get(e), self.ent(e), name, '')
         elif name in ('entity_position_sync', 'move_entity_pos', 'move_entity_pos_rot'):
             e, j = rvi(d, 0)
-            self.note(self.lane_of.get(e), self.ent(e), name, way(name, d[j:], self.usual.get(e, 3)))
+            if e not in self.stands: return []
+            said, turned = self.stands[e].go(name, d[j:], self.usual.get(e, 3))
+            if said: self.note(self.lane_of.get(e), self.ent(e), 'moved', said)
+            if turned: self.note(self.lane_of.get(e), self.ent(e), 'rotate_head', f'{self.stands[e].head:02x}')
         elif name == 'teleport_entity':
             e, j = rvi(d, 0)
             self.note(self.lane_of.get(e), self.ent(e), name, d[j:].hex())
+            if e in self.stands: self.stands[e].at = Stands.units(struct.unpack_from('>ddd', d, j))
         elif name in ('entity_event', 'set_entity_link'):
             e = struct.unpack_from('>i', d)[0]
             self.note(self.lane_of.get(e), self.ent(e), name, super().norm(name, d))
         elif name in ('move_entity_rot', 'rotate_head', 'set_entity_motion', 'move_minecart_along_track') or name in java_diff.BY_ENTITY:
             e, j = rvi(d, 0)
+            if name == 'move_entity_rot' and e in self.stands: self.stands[e].ground, self.stands[e].turned = d[j], (d[j + 1], d[j + 2])
+            if name == 'rotate_head' and e in self.stands: self.stands[e].head = d[j]
             said = super().norm(name, d) if name in java_diff.BY_ENTITY else d[j:].hex()
             for one in said if isinstance(said, list) else [said]: self.note(self.lane_of.get(e), self.ent(e), name, one)
         elif name == 'sound_entity':
@@ -277,9 +307,13 @@ def compare(said, title, kind_of):
         if LANE and n != int(LANE): continue
         if sorted(a[n]) != sorted(twin[n]): dice += 1
         va, vt, vb = (collections.Counter(x[n]) for x in (a, twin, b))
-        if va != vt and not LANE: continue
+        apart = sorted(((va - vt) + (vt - va)).elements())
+        # (From where chance had its say, nothing can be said.)
+        chance = apart[0][0] if apart else 9999
+        if not LANE: va, vb = (collections.Counter({l: k for l, k in c.items() if l[0] < chance}) for c in (va, vb))
         lines = [(l, 'only vanilla') for l in (va - vb).elements()] + [(l, 'only flint  ') for l in (vb - va).elements()]
         if SHOW: lines += [(l, 'both        ') for l in (va & vb).elements()]
+        if apart: print(f'  dice in lane {n} from {chance}: {" ".join(map(str, apart[0][1:]))[:130]}')
         if not lines: continue
         differ += 1
         lines.sort()
