@@ -263,7 +263,7 @@ class Field:
     def __init__(self, work, name):
         with open(os.path.join(work, 'servers.json')) as f:
             self.about = json.load(f)[name]
-        self.work, self.name, self.bots, self.marks = work, name, 0, 0
+        self.work, self.name, self.bots, self.marks, self.playing = work, name, 0, 0, []
         d = os.path.join(work, 'run', f'{name}-stress')
         if not os.path.exists(d):
             shutil.copytree(os.path.join(work, 'run', f'{name}-flat'), d, ignore=shutil.ignore_patterns('world*', 'logs'))
@@ -311,9 +311,18 @@ class Field:
 
     def players(self, n, mode, seconds):
         self.bots += 1
-        t = threading.Thread(target=lambda: run_bench.run_bots(compare.PORT, n, seconds, mode, 50, f's{self.bots}x'), daemon=True)
-        t.start()
-        return t
+        cmd = [run_bench.BENCH, f'127.0.0.1:{compare.PORT}', str(n), str(seconds), mode, '50', f's{self.bots}x']
+        p = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.playing.append(p)
+        return p
+
+    def stop(self):
+        if self.srv.p.poll() is None:
+            self.srv.stop(20)
+        for p in self.playing:
+            p.kill()
+            p.wait()
+        self.playing = []
 
     def clear(self, everything=False):
         self.ask('kill @e[type=!player]', 'gamerule random_tick_speed 0')
@@ -417,7 +426,7 @@ class Field:
         if ticker:
             ticker.join()
         if extra:
-            extra.join()
+            extra.wait()
         return out
 
     def trace(self, scene, ticks=64):
@@ -458,14 +467,12 @@ def each(field, scenes, seconds, use):
                 out[name] = {'error': str(e)[-300:]}
                 if field.srv.p.poll() is None:
                     field.srv.p.kill()
+                field.stop()
                 up = False
                 time.sleep(3)
             print(time.strftime('%H:%M:%S'), field.name, name, out[name] if isinstance(out[name], dict) else '', flush=True)
     finally:
-        if up:
-            field.srv.stop(20)
-        elif field.srv.p.poll() is None:
-            field.srv.p.kill()
+        field.stop()
     return out
 
 def run(work, servers, scenes, rounds, minutes):
