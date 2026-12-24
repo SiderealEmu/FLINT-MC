@@ -101,6 +101,9 @@ impl Older {
             cb::RESPAWN => {
                 self.spawn_info(p)?;
                 self.loaded = false;
+                if p.v < V1_20_2 {
+                    p.r.rest();
+                }
             }
             cb::SET_TIME => return self.set_time(p),
             cb::SET_DEFAULT_SPAWN_POSITION if p.v < V1_21_9 => {
@@ -577,7 +580,23 @@ impl Older {
         silence.var(0);
         silence.str("minecraft:intentionally_empty");
         silence.bool(false);
+        // Before 1.20.3 a blast always was loud and full of smoke: one that only pushes is
+        // somewhere far below.
+        let at = if v < V1_20_3 && sound.is_none() { [at[0], -100_000.0, at[2]] } else { at };
         let (particle, sound) = (particle.unwrap_or(&nothing), sound.unwrap_or(&silence));
+        // And until 1.20.5 its sound went by name.
+        let mut named = Vec::new();
+        if v < V1_20_5 {
+            let mut r = Reader::new(sound);
+            match r.var()? {
+                0 => named.bytes(r.rest()),
+                n => {
+                    named.str(&format!("minecraft:{}", t.their_name("sound_event", crate::game::wire::sound_names(), n - 1).ok_or(NOTHING)?));
+                    named.bool(false);
+                }
+            }
+        }
+        let sound = if v < V1_20_5 { &named } else { sound };
         self.packet("explode", |b| {
             at.iter().for_each(|c| b.f64_be(*c));
             if v < V1_21_2 {
@@ -631,7 +650,47 @@ impl Older {
             Ok(Some(std::mem::take(&mut p.w)))
         };
         let particle = part(p, |p| p.particle())?;
+        let mut named = p.r.clone();
         let sound = part(p, |p| p.sound())?;
+        if p.v < V1_20_3 && sound.is_some() {
+            // Any other blast than the usual: what it sounds and looks like by itself.
+            named.bool()?;
+            let usual = match named.var()? {
+                0 => named.str(32767)? == "minecraft:entity.generic.explode",
+                n => crate::game::wire::sound_names().get(n as usize - 1) == Some(&"entity.generic.explode"),
+            };
+            if !usual {
+                p.r.rest();
+                if let Some(b) = &sound {
+                    let l = self.packet("sound", |w| {
+                        w.bytes(b);
+                        w.var(4); // blocks
+                        at.iter().for_each(|c| w.i32_be((c * 8.0) as i32));
+                        w.f32_be(4.0);
+                        w.f32_be(1.0);
+                        w.i64_be(0);
+                    })?;
+                    self.more.push(l);
+                }
+                if let Some(b) = &particle {
+                    let mut r = Reader::new(b);
+                    let n = r.var()?;
+                    let l = self.packet("level_particles", |w| {
+                        w.var(n);
+                        w.bool(true);
+                        at.iter().for_each(|c| w.f64_be(*c));
+                        w.f32_be(1.0);
+                        w.f32_be(0.0);
+                        w.f32_be(0.0);
+                        w.f32_be(0.0);
+                        w.i32_be(1);
+                        w.bytes(r.rest());
+                    })?;
+                    self.more.push(l);
+                }
+                return Ok(false);
+            }
+        }
         p.w.clear();
         p.explosion_particles()?;
         let b = self.blast(p.t, at, None, radius, blocks, particle.as_deref(), sound.as_deref(), &p.w, sound.is_some())?;
@@ -799,6 +858,10 @@ impl Older {
         p.w.u8(if p.v >= V26_3 { before as u8 } else { (before - 1) as i8 as u8 });
         p.w.bool(false); // no debug world
         p.bool()?; // flat
+        if p.v < V1_20_2 {
+            // What the player keeps came before the place of the last death.
+            p.w.u8(p.r.peek_rest().last().copied().unwrap_or(0));
+        }
         p.opt(|p| {
             p.str()?;
             p.bytes(8).map(drop)
