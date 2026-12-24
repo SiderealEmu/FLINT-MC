@@ -2629,7 +2629,7 @@ impl Sim {
     /// A player's skin for the other edition arrived after they joined (it had to be
     /// downloaded or signed first), or a Bedrock player changed skins: everyone who shows
     /// the player is told, in every dimension (the player list is global).
-    fn skin_ready(&mut self, id: i32, bedrock: Option<Arc<[u8]>>, java: Option<Arc<[crate::java::auth::Property]>>) {
+    fn skin_ready(&mut self, id: i32, bedrock: Option<SkinData>, java: Option<Arc<[crate::java::auth::Property]>>) {
         if self.plugins.skins.keep_own(id, &java, &bedrock) {
             return;
         }
@@ -2737,7 +2737,7 @@ impl Sim {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn join(&mut self, uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, skin: Option<Arc<[u8]>>, ip: Option<std::net::IpAddr>, saved: Option<crate::nbt::Compound>, resume: Option<super::Resume>, tx: EventTx, reply: oneshot::Sender<Result<JoinInfo, Text>>) {
+    fn join(&mut self, uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, skin: Option<SkinData>, ip: Option<std::net::IpAddr>, saved: Option<crate::nbt::Compound>, resume: Option<super::Resume>, tx: EventTx, reply: oneshot::Sender<Result<JoinInfo, Text>>) {
         // Vanilla reports activity when the session server confirms a login (online mode).
         if resume.is_none() && self.cmd.admin.settings.online_mode {
             self.cmd.control.notify().login_activity();
