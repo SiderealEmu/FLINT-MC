@@ -475,14 +475,14 @@ fn bedrock_name(m: &Model) -> String {
 
 /// The pictures of a model in one: each scaled to the largest one's size, one under the
 /// other. Returns the PNG and the size of one picture.
-fn atlas(m: &Model) -> (Vec<u8>, u32) {
+fn atlas(m: &Model) -> (Image, u32) {
     let images: Vec<Image> = m.textures.iter().filter_map(|png| Image::decode_png(png).ok()).collect();
     let side = images.iter().map(|i| i.w).max().unwrap_or(16);
     let mut sheet = Image::new(side, side * images.len().max(1) as u32);
     for (k, img) in images.iter().enumerate() {
         sheet.blit(img, [0, 0, img.w, img.h], [0, k as u32 * side, side, side], false);
     }
-    (sheet.encode_png(), side)
+    (sheet, side)
 }
 
 /// Where a face's picture starts on Bedrock, and how far it goes. On a block (`flipped`) up
@@ -599,7 +599,9 @@ pub fn bedrock_files(models: &[Model], files: &mut Vec<(String, Vec<u8>)>) {
     }
     for m in models {
         let name = bedrock_name(m);
-        let (png, side) = atlas(m);
+        let (sheet, side) = atlas(m);
+        // (As for blocks with such pictures: the other material leaves a pixel out or draws it solid.)
+        let translucent = (0..sheet.h).any(|y| (0..sheet.w).any(|x| (26..=229).contains(&sheet.get(x, y)[3])));
         let geometry = format!("geometry.flint.{name}");
         let pivot = json!([0, 8, 0]);
         let cubes: Vec<Json> = m.elements.iter().map(|e| cube(e, side)).collect();
@@ -626,7 +628,7 @@ pub fn bedrock_files(models: &[Model], files: &mut Vec<(String, Vec<u8>)>) {
             "minecraft:client_entity": {
                 "description": {
                     "identifier": m.id,
-                    "materials": { "default": "entity_alphatest" },
+                    "materials": { "default": if translucent { "entity_alphablend" } else { "entity_alphatest" } },
                     "textures": { "default": format!("textures/entity/flint/{name}") },
                     "geometry": { "default": geometry },
                     "animations": { "turn": "animation.flint.model" },
@@ -635,7 +637,7 @@ pub fn bedrock_files(models: &[Model], files: &mut Vec<(String, Vec<u8>)>) {
                 }
             }
         });
-        files.push((format!("textures/entity/flint/{name}.png"), png));
+        files.push((format!("textures/entity/flint/{name}.png"), sheet.encode_png()));
         files.push((format!("models/entity/flint_{name}.geo.json"), to_bytes(&geo)));
         files.push((format!("entity/flint_{name}.entity.json"), to_bytes(&entity)));
     }
@@ -845,5 +847,19 @@ mod tests {
         assert_eq!((c["pivot"].clone(), c["rotation"].clone()), (json!([0.0, 8.0, 0.0]), json!([0.0, -22.5, 0.0])));
         // A Java east face turned half round is a Bedrock west face drawn half round.
         assert_eq!(c["uv"]["west"], json!({ "uv": [4.0, 64.0], "uv_size": [-4.0, -32.0] }));
+    }
+
+    #[test]
+    fn half_clear_pictures_are_blended_on_bedrock() {
+        let material = |alpha: u8| {
+            let picture = Image::from_rgba(1, 1, &[60, 110, 220, alpha]).unwrap().encode_png();
+            let m = Model { id: "sea:tile".into(), elements: parse(COG, &keys()).unwrap(), keys: keys(), textures: vec![picture.clone(), picture], rid: 0 };
+            let mut files = Vec::new();
+            bedrock_files(&[m], &mut files);
+            let entity = files.iter().find(|f| f.0.starts_with("entity/")).unwrap();
+            let entity: Json = serde_json::from_slice(&entity.1).unwrap();
+            entity["minecraft:client_entity"]["description"]["materials"]["default"].as_str().unwrap().to_string()
+        };
+        assert_eq!([0, 215, 255].map(material), ["entity_alphatest", "entity_alphablend", "entity_alphatest"]);
     }
 }

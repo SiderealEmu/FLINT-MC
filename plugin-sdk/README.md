@@ -2734,6 +2734,8 @@ server::spin_model(cog, ModelAxis::Y, 0.0)?;
   `merge_entity_data(id, "{transformation:{scale:[4f,4f,4f]}}")`. Bedrock's entities have one
   size for every direction, so they take the middle number (up and down). Players on both
   editions then see the same size, and one model can stand for a picture many blocks wide.
+- Pictures may be half see-through, as water or coloured glass is; both editions blend them
+  with what is behind.
 - A model is lit by the block its middle is in. Inside a solid block it is drawn dark on
   Java, so make the block of a machine `unseen()` or `see_through()` when the model stands
   in its place (the gems example's drive shaft), or put the model beside it (its gem
