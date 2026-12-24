@@ -240,7 +240,21 @@ impl Older {
                 self.cutter = cuts.then_some((window, crate::game::ItemStack::EMPTY));
                 p.text()?;
             }
-            cb::MOUNT_SCREEN_OPEN => drop(p.window()?),
+            cb::MOUNT_SCREEN_OPEN => {
+                p.window()?;
+                if p.v < V1_21 {
+                    // How many slots there are, not how many columns: the saddle's, the armour's
+                    // (which is not counted since 1.20.5) and the chest's.
+                    let columns = p.r.var()?;
+                    p.w.var(3 * columns + if p.v < V1_20_5 { 2 } else { 1 });
+                }
+            }
+            cb::FORGET_LEVEL_CHUNK if p.v < V1_20_2 => {
+                // Two numbers, and x comes first; as one number z does.
+                let at = p.r.i64_be()?;
+                p.w.i32_be(at as i32);
+                p.w.i32_be((at >> 32) as i32);
+            }
             cb::MERCHANT_OFFERS => screens::offers(p)?,
             cb::UPDATE_RECIPES => return screens::recipes(p),
             cb::RECIPE_BOOK_ADD | cb::RECIPE_BOOK_SETTINGS | cb::RECIPE_BOOK_REMOVE if p.v < V1_21_2 => return self.old_book(id, p),

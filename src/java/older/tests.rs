@@ -1,5 +1,5 @@
 use super::*;
-use crate::java::packets::{JavaPut, sb};
+use crate::java::packets::{JavaPut, cb, sb};
 use crate::net::buf::Put;
 use std::collections::BTreeMap;
 
@@ -13,12 +13,36 @@ fn turn_recordings() {
     let only = std::env::var("FLINT_PROTOCOLS").unwrap_or_default();
     let mut files: Vec<_> = std::fs::read_dir(from).unwrap().map(|f| f.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "bin")).collect();
     files.sort();
+    // The newest version's as they are, to hold the others against (tools/older/values.py).
+    let mut out = Vec::new();
+    for f in &files {
+        let name = f.file_stem().unwrap().to_str().unwrap();
+        let mut parts = name.split('_').skip(1);
+        let phase = match parts.next().unwrap() {
+            "login" => Phase::Login,
+            "config" => Phase::Configuration,
+            _ => Phase::Play,
+        };
+        let mut b = {
+            let id = i32::from_str_radix(parts.next().unwrap(), 16).unwrap();
+            bytes(|b| b.var(id))
+        };
+        b.extend(std::fs::read(f).unwrap());
+        out.push(phase as u8);
+        out.extend_from_slice(&(b.len() as u32).to_be_bytes());
+        out.extend_from_slice(&b);
+    }
+    let now = crate::java::PROTOCOL;
+    std::fs::write(format!("{to}/{now}.bin"), out).unwrap();
+    std::fs::write(format!("{to}/{now}.from"), (0..files.len()).map(|n| format!("{n}\n")).collect::<String>()).unwrap();
     for protocol in protocols().filter(|p| if only.is_empty() { *p >= OLDEST } else { only.split(',').any(|o| o == p.to_string()) }) {
         let mut o = Older::new(protocol).unwrap();
         let mut out = Vec::new();
         let mut wrong: BTreeMap<(String, &str), (usize, String)> = BTreeMap::new();
         let mut time = std::time::Duration::ZERO;
-        for f in &files {
+        // Which recorded packet each came from (tools/older/values.py).
+        let mut from = String::new();
+        for (n, f) in files.iter().enumerate() {
             let name = f.file_stem().unwrap().to_str().unwrap().to_string();
             let mut parts = name.split('_').skip(1);
             let (phase, id) = (parts.next().unwrap(), i32::from_str_radix(parts.next().unwrap(), 16).unwrap());
@@ -38,6 +62,7 @@ fn turn_recordings() {
                 std::mem::take(&mut o.more)
             });
             for b in l {
+                from.push_str(&format!("{n}\n"));
                 // (1.20.1 has no configuration state.)
                 out.push(if protocol < V1_20_2 && phase == Phase::Configuration { Phase::Play } else { phase } as u8);
                 out.extend_from_slice(&(b.len() as u32).to_be_bytes());
@@ -49,6 +74,7 @@ fn turn_recordings() {
             println!("  {id}: {e} ({n} times, first {first})");
         }
         std::fs::write(format!("{to}/{protocol}.bin"), out).unwrap();
+        std::fs::write(format!("{to}/{protocol}.from"), from).unwrap();
     }
 }
 
@@ -200,6 +226,36 @@ fn answers_to_teleports() {
 }
 
 /// Before 1.21.2 recipes had names, and clients put the cuts of a stonecutter in order themselves.
+/// Numbers that changed places or meaning, not length: a packet with them reads well and is wrong.
+#[test]
+fn same_length_other_meaning() {
+    for protocol in protocols().filter(|p| *p >= OLDEST) {
+        let mut o = Older::new(protocol).unwrap();
+        o.out = Phase::Play;
+        let mut told = |id: i32, data: Vec<u8>| {
+            let l = o.turned_out(id, &data).unwrap();
+            assert_eq!(l.len(), 1);
+            let mut r = Reader::new(&l[0]);
+            r.var().unwrap();
+            r.rest().to_vec()
+        };
+        // A chunk that is out of sight: x and z of their own, or both in one number.
+        let gone = told(cb::FORGET_LEVEL_CHUNK, bytes(|b| b.i64_be(3 | (-7i64 << 32))));
+        let two = |a: i32, b: i32| [a.to_be_bytes(), b.to_be_bytes()].concat();
+        assert_eq!(gone, if protocol < V1_20_2 { two(3, -7) } else { two(-7, 3) }, "{protocol}");
+        // A horse's screen: how many slots it has, or how many columns.
+        for (columns, slots) in [(0, 1), (5, 16)] {
+            let screen = told(cb::MOUNT_SCREEN_OPEN, bytes(|b| {
+                b.var(9);
+                b.var(columns);
+                b.i32_be(77);
+            }));
+            let size = if protocol >= V1_21 { columns } else if protocol >= V1_20_5 { slots } else { slots + 1 };
+            assert_eq!(screen, [9, size as u8, 0, 0, 0, 77], "{protocol}");
+        }
+    }
+}
+
 #[test]
 fn recipes_by_name() {
     use crate::game::recipe::{Kind, recipes};
