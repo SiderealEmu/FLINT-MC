@@ -112,7 +112,7 @@ what it sends.
   Flint sorts them by state and then by place, which makes neighbours look alike, and packs them with
   the chunks' compressor. The first connection does so, the others copy the bytes
   (`src/java/sections.rs`). With 12,400 repeaters passing signals on, a packet has 135 bytes; vanilla's
-  has 184.
+  has 186.
 - **Mob movement is encoded once.** All mob updates of a tick are one shared message. The first
   connection of each edition that needs it writes the packets, and every other one copies the
   ranges its player sees. Clients that are slowed down (far mobs, weak devices) take theirs
