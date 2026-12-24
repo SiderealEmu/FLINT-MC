@@ -102,7 +102,7 @@ impl Shades {
             c.insert("cells", Tag::IntArray(cells));
             c.insert("palette", Tag::List(TAG_COMPOUND, palette.into_iter().map(|s| Tag::Compound(entry(s))).collect()));
             if let Some(only) = &k.only {
-                mob::save::save_seen_by(&mut c, Some(only));
+                c.insert(mob::save::SEEN_BY, mob::save::uuid_list(only));
             }
             Tag::Compound(c)
         };

@@ -6,7 +6,7 @@ use super::*;
 use crate::game::chat;
 use crate::command::dispatch::{parse_prefix, smart_usage};
 use crate::command::tree::ROOT;
-use crate::nbt::Tag;
+use crate::nbt::{Tag, Want};
 
 /// Sound categories in Java `SoundSource` order.
 pub(in crate::game::sim) const SOUND_SOURCES: [&str; 11] = ["master", "music", "record", "weather", "block", "hostile", "neutral", "player", "ambient", "voice", "ui"];
@@ -241,7 +241,7 @@ impl Sim {
                 let s = crate::command::selector::parse(&mut crate::command::reader::Reader::new(sel), true)?;
                 // Each entity is read in its own dimension.
                 for id in self.select(&s, src)? {
-                    roots.extend(self.in_ent_level(id, |s| s.ent_compare_nbt(id)).map(Tag::Compound));
+                    roots.extend(self.in_ent_level(id, |s| s.ent_compare_nbt(id, Want::ALL)).map(Tag::Compound));
                 }
             }
             ("block", Some(at)) => {

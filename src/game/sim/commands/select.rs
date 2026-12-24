@@ -7,7 +7,7 @@ use crate::command::selector::{AdvancementCheck, Filter, Order, Target, TypeName
 use crate::game::mob::Mob;
 use crate::game::sim::sections::turn;
 use crate::game::sim::tagged::MOST;
-use crate::nbt::{Compound, Tag};
+use crate::nbt::{Compound, Picked, Tag, Want};
 use smallvec::SmallVec;
 use std::borrow::Cow;
 
@@ -66,7 +66,7 @@ pub(in crate::game::sim) fn ints_uuid(a: &[i32]) -> Option<Uuid> {
 /// Vanilla `NbtUtils.compareNbt` with partial lists: everything in `expected` is in `actual`.
 pub(in crate::game) fn nbt_matches(expected: &Tag, actual: &Tag) -> bool {
     match (expected, actual) {
-        (Tag::Compound(e), Tag::Compound(a)) => e.0.iter().all(|(k, v)| a.get(k).is_some_and(|av| nbt_matches(v, av))),
+        (Tag::Compound(e), Tag::Compound(a)) => compound_matches(e, a),
         (Tag::List(_, e), Tag::List(_, a)) => {
             if e.is_empty() {
                 a.is_empty()
@@ -76,6 +76,10 @@ pub(in crate::game) fn nbt_matches(expected: &Tag, actual: &Tag) -> bool {
         }
         _ => expected == actual,
     }
+}
+
+fn compound_matches(expected: &Compound, actual: &Compound) -> bool {
+    expected.0.iter().all(|(k, v)| actual.get(k).is_some_and(|av| nbt_matches(v, av)))
 }
 
 pub(in crate::game::sim) use crate::game::mob::own::type_id as mob_type_id;
@@ -299,28 +303,66 @@ impl Sim {
 
     /// An entity's saved data (what `/data get entity` and `nbt=` see).
     pub(in crate::game::sim) fn ent_nbt(&self, id: i32) -> Option<Compound> {
+        self.ent_some(id, Want::ALL)
+    }
+
+    /// The fields of an entity's saved data that somebody asks for.
+    fn ent_some(&self, id: i32, want: Want) -> Option<Compound> {
         if let Some(p) = self.players.get(&id) {
-            let mut c = p.to_nbt();
+            let mut c = Picked { data: p.save_some(want), want };
             // `saveWithoutId`: a rider's saved place is its mount's, at its own height.
-            if let Some(v) = p.vehicle.and_then(|v| self.ent_pos(v)) {
-                c.insert("Pos", Tag::List(6, [v[0], p.snap.pos.y, v[2]].iter().map(|&x| Tag::Double(x)).collect()));
-            }
+            c.put_some("Pos", || {
+                let v = p.vehicle.and_then(|v| self.ent_pos(v))?;
+                Some(Tag::List(6, [v[0], p.snap.pos.y, v[2]].iter().map(|&x| Tag::Double(x)).collect()))
+            });
             // What would leave with the player.
-            if let Some(mount) = self.mount_saved(id) {
-                c.insert("RootVehicle", Tag::Compound(mount));
-            }
-            let pearls = self.pearls_saved(p.snap.uuid);
-            if !pearls.is_empty() {
-                c.insert("ender_pearls", Tag::List(10, pearls.into_iter().map(|(_, c)| c).collect()));
-            }
-            return Some(c);
+            c.put_some("RootVehicle", || self.mount_saved(id).map(Tag::Compound));
+            c.put_some("ender_pearls", || {
+                let pearls = self.pearls_saved(p.snap.uuid);
+                (!pearls.is_empty()).then(|| Tag::List(10, pearls.into_iter().map(|(_, c)| c).collect()))
+            });
+            return Some(c.data);
         }
         match self.mobs.list.get(&id) {
             // Gone in this very moment (a villager that turned), and still asked about, as `ent`.
-            Some(m) if m.removed => Some(crate::game::mob::save::save_known(m, self.plugins.running())),
-            Some(_) => self.mob_nbt(id),
-            None => self.simple_nbt(id),
+            Some(m) if m.removed => Some(crate::game::mob::save::save_some(m, self.plugins.running(), want)),
+            Some(_) => self.save_some(id, want),
+            None => self.simple_some(id, want),
         }
+    }
+
+    /// What `/data` and `nbt=` see of an entity (`NbtPredicate.getEntityTagToCompare`), as far as
+    /// somebody asks for it.
+    pub(in crate::game::sim) fn ent_compare_nbt(&self, id: i32, want: Want) -> Option<Compound> {
+        // (Something just taken out of the world can still be looked at.)
+        let mut n = match self.mobs.list.get(&id) {
+            Some(m) if m.removed => crate::game::mob::save::save_some(m, false, want),
+            _ => self.ent_some(id, want)?,
+        };
+        // `saveWithoutId`: only riders carry their type.
+        n.remove("id");
+        if let Some(p) = self.players.get(&id)
+            && want.has("SelectedItem")
+        {
+            let held = p.inv.held();
+            if !held.is_empty() {
+                n.insert("SelectedItem", Tag::Compound(held.to_nbt()));
+            }
+        }
+        #[cfg(test)]
+        if !want.all() {
+            let whole = self.ent_compare_nbt(id, Want::ALL).unwrap();
+            for name in want.names() {
+                assert_eq!(format!("{:?}", n.get(name)), format!("{:?}", whole.get(name)), "{name} asked for alone");
+            }
+        }
+        Some(n)
+    }
+
+    /// Whether an entity has all of this data.
+    pub(super) fn ent_has_nbt(&self, id: i32, wanted: &Compound) -> bool {
+        let names: SmallVec<[&str; 8]> = wanted.0.iter().map(|e| &*e.0).collect();
+        self.ent_compare_nbt(id, Want::only(&names)).is_some_and(|is| compound_matches(wanted, &is))
     }
 
     /// Entities a selector matches for this source (vanilla `findEntities`), sorted and
@@ -416,7 +458,7 @@ impl Sim {
             if let Filter::TypeTag(tag, inv) = f {
                 let tag = crate::data::entity_tags::get(tag);
                 if !inv {
-                    l.only(tag.names().iter().filter_map(|n| mob::types::by_name(n)).collect(), false);
+                    l.only(tag.types().into(), false);
                 }
                 l.tags.push(tag);
             }
@@ -562,7 +604,7 @@ impl Sim {
         sel.filters.iter().all(|f| match f {
             Filter::Gamemode(g, inv) => player.is_some_and(|p| (p.gamemode == *g) != *inv),
             Filter::Type(ty, inv) => e.is(ty) != *inv,
-            Filter::TypeTag(_, inv) => tags.next().is_some_and(|t| t.has(e.ty())) != *inv,
+            Filter::TypeTag(_, inv) => tags.next().is_some_and(|t| t.types().contains(&e.type_number())) != *inv,
             Filter::Tag(tag, inv) => e.has_tag(tag) != *inv,
             _ => true,
         }) && (sel.current || self.in_sight(look, e))
@@ -593,7 +635,7 @@ impl Sim {
         match f {
             Filter::Name(n, inv) => self.is_named(look, e, n) != *inv,
             Filter::Team(team, inv) => (self.entity_team(id).map_or("", |t| t.name.as_str()) == team) != *inv,
-            Filter::Nbt(c, inv) => self.ent_compare_nbt(id).is_some_and(|a| look.has_nbt(c, a)) != *inv,
+            Filter::Nbt(c, inv) => self.ent_has_nbt(id, c) != *inv,
             Filter::Scores(list) => {
                 let holder = match e {
                     Seen::Player(p) => Holder::Name(p.snap.name.clone()),
@@ -772,23 +814,20 @@ impl Seen<'_> {
             Seen::Mob(m) => m.bb(),
         }
     }
-    fn ty(&self) -> &'static str {
+    /// Its type, or the one a plugin's mob is made from.
+    fn type_number(&self) -> u16 {
         match self {
-            Seen::Player(_) => "minecraft:player",
-            Seen::Light(e) => e.type_id(),
-            Seen::Mob(m) => mob_type_id(m.ty),
+            Seen::Player(_) => mob::types_gen::id::PLAYER,
+            Seen::Light(e) => e.ty(),
+            Seen::Mob(m) => m.ty,
         }
     }
     /// Whether it is of a type. (A plugin's mob is not of the one it is made from.)
     fn is(&self, ty: &TypeName) -> bool {
-        use mob::types_gen::id;
-        let is = match self {
-            Seen::Player(_) => id::PLAYER,
-            Seen::Light(e) => e.ty(),
-            Seen::Mob(m) if m.own.is_none() => m.ty,
-            Seen::Mob(m) => return m.kind_id() == ty.id,
-        };
-        ty.ty == Some(is)
+        match self {
+            Seen::Mob(m) if m.own.is_some() => m.kind_id() == ty.id,
+            e => ty.ty == Some(e.type_number()),
+        }
     }
     fn alive(&self) -> bool {
         match self {
@@ -896,10 +935,6 @@ impl Look<'_> {
             Kinds::Some(have) => have.retain(|t| tys.contains(t)),
             all => *all = Kinds::Some(tys),
         }
-    }
-
-    fn has_nbt(&self, wanted: &Compound, is: Compound) -> bool {
-        nbt_matches(&Tag::Compound(wanted.clone()), &Tag::Compound(is))
     }
 
     /// `sortAndLimit`.

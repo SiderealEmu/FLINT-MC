@@ -855,7 +855,7 @@ impl Sim {
         let kind = p.get(i + 1).copied().unwrap_or("storage");
         let target = self.data_target(a, kind, "source", src)?;
         let Some(Arg::Path(path)) = a.get("path") else { return Ok(Some(self.data_get_root(&target)?)) };
-        self.with_data(&target, |root| single_compound(path, root)).map(Some)
+        self.with_data(&target, Some(path), |root| single_compound(path, root)).map(Some)
     }
 
     pub(super) fn cmd_function(&mut self, frame: &Arc<chain::Frame>, a: &Args, src: &Source, shared: Option<&Arc<Source>>, alone: bool, returning: bool) -> CResult<()> {

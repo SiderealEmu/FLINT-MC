@@ -176,6 +176,73 @@ impl Tag {
     }
 }
 
+/// Which of a thing's data somebody asks for: all of it, or what goes by these names. Commands mostly
+/// look at one field of an entity, and working out all the others would be the most of the work.
+#[derive(Clone, Copy, Debug)]
+pub struct Want<'a>(Option<&'a [&'a str]>);
+
+impl<'a> Want<'a> {
+    pub const ALL: Want<'static> = Want(None);
+
+    pub fn only(names: &'a [&'a str]) -> Want<'a> {
+        Want(Some(names))
+    }
+    pub fn has(self, name: &str) -> bool {
+        self.0.is_none_or(|w| w.contains(&name))
+    }
+    pub fn all(self) -> bool {
+        self.0.is_none()
+    }
+    #[cfg(test)]
+    pub fn names(self) -> &'a [&'a str] {
+        self.0.unwrap_or_default()
+    }
+    /// Whether something is asked for that is not among these.
+    pub fn beyond(self, names: &[&str]) -> bool {
+        self.0.is_none_or(|w| w.iter().any(|n| !names.contains(n)))
+    }
+}
+
+/// Data being gathered for somebody who may want only some of it (`Want`).
+pub struct Picked<'a> {
+    pub data: Compound,
+    pub want: Want<'a>,
+}
+
+impl<'a> Picked<'a> {
+    pub fn new(want: Want<'a>) -> Picked<'a> {
+        Picked { data: Compound::new(), want }
+    }
+    /// What is already written, as far as it is wanted.
+    pub fn from(data: &Compound, want: Want<'a>) -> Picked<'a> {
+        let data = if want.all() { data.clone() } else { Compound(data.0.iter().filter(|e| want.has(&e.0)).cloned().collect()) };
+        Picked { data, want }
+    }
+    /// A field, worked out if it is wanted.
+    pub fn put(&mut self, name: &str, value: impl FnOnce() -> Tag) {
+        if self.want.has(name) {
+            self.data.insert(name, value());
+        }
+    }
+    /// A field that is only there with a value.
+    pub fn put_some(&mut self, name: &str, value: impl FnOnce() -> Option<Tag>) {
+        if self.want.has(name)
+            && let Some(v) = value()
+        {
+            self.data.insert(name, v);
+        }
+    }
+    /// The same, where an older value may stand.
+    pub fn put_or_remove(&mut self, name: &str, value: impl FnOnce() -> Option<Tag>) {
+        if self.want.has(name) {
+            match value() {
+                Some(v) => self.data.insert(name, v),
+                None => _ = self.data.remove(name),
+            }
+        }
+    }
+}
+
 impl Compound {
     pub fn new() -> Self {
         Self(Vec::new())

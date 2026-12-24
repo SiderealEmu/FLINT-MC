@@ -177,6 +177,16 @@ pub struct NbtPath {
     pub ends: Vec<usize>,
 }
 
+impl NbtPath {
+    /// The one field of the whole that all it finds is in, if there is only one.
+    pub fn field(&self) -> Option<&str> {
+        match self.nodes.first()? {
+            PathNode::Child(name) | PathNode::MatchChild(name, _) => Some(name),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Operation {
     Set,

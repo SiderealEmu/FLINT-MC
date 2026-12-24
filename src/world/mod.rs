@@ -2376,6 +2376,10 @@ impl World {
         }
     }
 
+    pub fn has_block_entity(&self, x: i32, y: i32, z: i32) -> bool {
+        self.dim.contains_y(y) && self.live(ChunkPos::of_block(x, z)).chunk.read().block_entities.contains_key(&chunk::be_key(x, y, z))
+    }
+
     /// A block entity's saved data (vanilla form, with id and position), if any.
     pub fn block_entity(&self, x: i32, y: i32, z: i32) -> Option<crate::nbt::Compound> {
         if !self.dim.contains_y(y) {

@@ -320,7 +320,7 @@ impl Sim {
             "data" => {
                 let target = self.data_target(a, p.get(1).copied().unwrap_or("storage"), "source", src)?;
                 let Some(Arg::Path(path)) = a.get("path") else { return Ok(0) };
-                self.with_data(&target, |root| Ok(super::data::path_get(path, root).len() as i32))
+                self.with_data(&target, Some(path), |root| Ok(super::data::path_get(path, root).len() as i32))
             }
             "items" | "slots" => {
                 let (stacks, size) = self.exec_slots(a, p.get(1).copied().unwrap_or("entity"), src)?;

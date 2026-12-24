@@ -4,7 +4,7 @@
 use super::inventory::{self, Inventory};
 use super::item::ItemStack;
 use super::{Edition, EventTx, PlayerSnapshot, Pos};
-use crate::nbt::{self, Compound, Tag};
+use crate::nbt::{self, Compound, Picked, Tag, Want};
 use crate::plugin::Onlookers;
 use std::borrow::Cow;
 use std::io::{Read, Write};
@@ -1188,133 +1188,107 @@ impl Player {
     }
 
     pub fn to_nbt(&self) -> Compound {
-        let mut c = self.extra.clone();
+        self.save_some(Want::ALL)
+    }
+
+    /// The fields of the save that somebody asks for.
+    pub fn save_some(&self, want: Want) -> Compound {
+        let mut c = Picked::from(&self.extra, want);
         // (Whoever watches something is saved as they were before.)
         let back = self.watching.as_ref().map(|w| w.back);
         let p = back.map_or(self.snap.pos, |b| b.pos);
         let (dim, world) = back.map_or_else(|| (self.snap.dim, self.snap.dim.made()), |b| (b.dim, b.world));
         let (gamemode, before) = back.map_or((self.gamemode, self.previous_gamemode), |b| (b.gamemode, b.before));
-        c.insert("DataVersion", Tag::Int(crate::data::generated::DATA_VERSION));
-        c.insert("Pos", Tag::List(6, vec![Tag::Double(p.x), Tag::Double(p.y), Tag::Double(p.z)]));
-        c.insert("Rotation", Tag::List(5, vec![Tag::Float(p.yaw), Tag::Float(p.pitch)]));
+        c.put("DataVersion", || Tag::Int(crate::data::generated::DATA_VERSION));
+        c.put("Pos", || Tag::List(6, vec![Tag::Double(p.x), Tag::Double(p.y), Tag::Double(p.z)]));
+        c.put("Rotation", || Tag::List(5, vec![Tag::Float(p.yaw), Tag::Float(p.pitch)]));
         // The speed the server knows of (joining sets it to nothing, so it is never read back).
-        c.insert("Motion", Tag::List(6, self.melee.server_vel.iter().map(|&v| Tag::Double(v)).collect()));
-        c.insert("OnGround", Tag::Byte(self.melee.grounded as i8));
-        c.insert("Dimension", Tag::String(dim.key().into()));
-        match world {
-            0 => _ = c.remove(WORLD_NUMBER),
-            n => c.insert(WORLD_NUMBER, Tag::Long(n as i64)),
-        }
+        c.put("Motion", || Tag::List(6, self.melee.server_vel.iter().map(|&v| Tag::Double(v)).collect()));
+        c.put("OnGround", || Tag::Byte(self.melee.grounded as i8));
+        c.put("Dimension", || Tag::String(dim.key().into()));
+        c.put_or_remove(WORLD_NUMBER, || (world != 0).then_some(Tag::Long(world as i64)));
         let u = self.snap.uuid.as_u128();
-        c.insert("UUID", Tag::IntArray(vec![(u >> 96) as i32, (u >> 64) as i32, (u >> 32) as i32, u as i32]));
-        c.insert("Health", Tag::Float(self.health));
-        c.insert("warden_spawn_tracker", Tag::Compound(self.warden.save()));
-        c.insert("AbsorptionAmount", Tag::Float(self.absorption));
-        if let Some(r) = &self.root_vehicle {
-            c.insert("RootVehicle", Tag::Compound(r.clone()));
-        }
-        if !self.pearls.is_empty() {
-            c.insert("ender_pearls", Tag::List(10, self.pearls.clone()));
-        }
+        c.put("UUID", || Tag::IntArray(vec![(u >> 96) as i32, (u >> 64) as i32, (u >> 32) as i32, u as i32]));
+        c.put("Health", || Tag::Float(self.health));
+        c.put("warden_spawn_tracker", || Tag::Compound(self.warden.save()));
+        c.put("AbsorptionAmount", || Tag::Float(self.absorption));
+        c.put_some("RootVehicle", || self.root_vehicle.clone().map(Tag::Compound));
+        c.put_some("ender_pearls", || (!self.pearls.is_empty()).then(|| Tag::List(10, self.pearls.clone())));
         for (i, k) in SHOULDER_KEYS.iter().enumerate() {
-            if self.shoulder[i].0.is_empty() {
-                c.remove(k);
-            } else {
-                c.insert(*k, Tag::Compound(self.shoulder[i].clone()));
-            }
+            c.put_or_remove(k, || (!self.shoulder[i].0.is_empty()).then(|| Tag::Compound(self.shoulder[i].clone())));
         }
-        if self.effects.is_empty() {
-            c.remove("active_effects");
-        } else {
-            c.insert("active_effects", Tag::List(10, self.effects.iter().map(|e| Tag::Compound(e.write())).collect()));
-            super::attribute::put_effect_modifiers(self, &mut c);
+        c.put_or_remove("active_effects", || (!self.effects.is_empty()).then(|| Tag::List(10, self.effects.iter().map(|e| Tag::Compound(e.write())).collect())));
+        if want.has("attributes") {
+            super::attribute::put_effect_modifiers(self, &mut c.data);
+            super::attribute::put_used(self, &mut c.data);
         }
-        super::attribute::put_used(self, &mut c);
-        c.insert("foodLevel", Tag::Int(self.food as i32));
-        c.insert("foodSaturationLevel", Tag::Float(self.saturation));
-        c.insert("foodExhaustionLevel", Tag::Float(self.exhaustion));
-        c.insert("foodTickTimer", Tag::Int(self.food_timer as i32));
-        c.insert("fall_distance", Tag::Double(self.fall_distance));
-        c.insert("Fire", Tag::Short(self.env.fire.clamp(-32768, 32767) as i16));
-        c.insert("Air", Tag::Short(self.env.air as i16));
-        c.insert("HurtTime", Tag::Short(self.hurt_time as i16));
-        c.insert("DeathTime", Tag::Short(self.death_ticks.min(20) as i16));
-        c.insert("FallFlying", Tag::Byte(self.fall_flying as i8));
-        if self.env.frozen > 0 {
-            c.insert("TicksFrozen", Tag::Int(self.env.frozen));
-        } else {
-            c.remove("TicksFrozen");
-        }
-        c.insert("PortalCooldown", Tag::Int(self.portal.cooldown));
-        c.insert("SleepTimer", Tag::Short(self.sleep.counter as i16));
-        match self.sleep.bed {
-            Some(b) => c.insert("sleeping_pos", Tag::IntArray(b.to_vec())),
-            None => {
-                c.remove("sleeping_pos");
-            }
-        }
-        c.insert("XpLevel", Tag::Int(self.xp_level));
-        c.insert("XpP", Tag::Float(self.xp_progress));
-        c.insert("XpTotal", Tag::Int(self.xp_total));
-        c.insert("Score", Tag::Int(self.score));
-        c.insert("playerGameType", Tag::Int(gamemode as i32));
-        match before {
-            Some(g) => c.insert("previousPlayerGameType", Tag::Int(g as i32)),
-            None => {
-                c.remove("previousPlayerGameType");
-            }
-        }
-        match &self.last_death {
-            Some((dim, pos)) => {
-                let mut d = Compound::new();
-                d.insert("dimension", Tag::String(dim.clone()));
-                d.insert("pos", Tag::IntArray(pos.to_vec()));
-                c.insert("LastDeathLocation", Tag::Compound(d));
-            }
-            None => {
-                c.remove("LastDeathLocation");
-            }
-        }
-        c.insert("SelectedItemSlot", Tag::Int(self.inv.selected as i32));
+        c.put("foodLevel", || Tag::Int(self.food as i32));
+        c.put("foodSaturationLevel", || Tag::Float(self.saturation));
+        c.put("foodExhaustionLevel", || Tag::Float(self.exhaustion));
+        c.put("foodTickTimer", || Tag::Int(self.food_timer as i32));
+        c.put("fall_distance", || Tag::Double(self.fall_distance));
+        c.put("Fire", || Tag::Short(self.env.fire.clamp(-32768, 32767) as i16));
+        c.put("Air", || Tag::Short(self.env.air as i16));
+        c.put("HurtTime", || Tag::Short(self.hurt_time as i16));
+        c.put("DeathTime", || Tag::Short(self.death_ticks.min(20) as i16));
+        c.put("FallFlying", || Tag::Byte(self.fall_flying as i8));
+        c.put_or_remove("TicksFrozen", || (self.env.frozen > 0).then_some(Tag::Int(self.env.frozen)));
+        c.put("PortalCooldown", || Tag::Int(self.portal.cooldown));
+        c.put("SleepTimer", || Tag::Short(self.sleep.counter as i16));
+        c.put_or_remove("sleeping_pos", || self.sleep.bed.map(|b| Tag::IntArray(b.to_vec())));
+        c.put("XpLevel", || Tag::Int(self.xp_level));
+        c.put("XpP", || Tag::Float(self.xp_progress));
+        c.put("XpTotal", || Tag::Int(self.xp_total));
+        c.put("Score", || Tag::Int(self.score));
+        c.put("playerGameType", || Tag::Int(gamemode as i32));
+        c.put_or_remove("previousPlayerGameType", || before.map(|g| Tag::Int(g as i32)));
+        c.put_or_remove("LastDeathLocation", || {
+            let (dim, pos) = self.last_death.as_ref()?;
+            let mut d = Compound::new();
+            d.insert("dimension", Tag::String(dim.clone()));
+            d.insert("pos", Tag::IntArray(pos.to_vec()));
+            Some(Tag::Compound(d))
+        });
+        c.put("SelectedItemSlot", || Tag::Int(self.inv.selected as i32));
         // (`/data` shows the held stack too, the file does not: `Sim::ent_compare_nbt`.)
-        c.remove("SelectedItem");
-        let (inv, eq) = self.inv.to_nbt();
-        c.insert("Inventory", inv);
-        // (`PlayerEquipment.isEmpty` asks the hand, which is not among them, as well.)
-        if eq.0.is_empty() && self.inv.held().is_empty() {
-            c.remove("equipment");
-        } else {
-            c.insert("equipment", Tag::Compound(eq));
+        c.put_or_remove("SelectedItem", || None);
+        if want.has("Inventory") || want.has("equipment") {
+            let (inv, eq) = self.inv.to_nbt();
+            c.put("Inventory", || inv);
+            // (`PlayerEquipment.isEmpty` asks the hand, which is not among them, as well.)
+            c.put_or_remove("equipment", || (!eq.0.is_empty() || !self.inv.held().is_empty()).then_some(Tag::Compound(eq)));
         }
-        c.insert("recipeBook", Tag::Compound(self.book.to_nbt()));
+        c.put("recipeBook", || Tag::Compound(self.book.to_nbt()));
         // What vanilla always writes, though nothing of it is ever so for a player here.
-        let mut brain = Compound::new();
-        brain.insert("memories", Tag::Compound(Compound::new()));
-        c.insert("Brain", Tag::Compound(brain));
-        for k in ["Invulnerable", "seenCredits", "spawn_extra_particles_on_fall"] {
-            if c.get(k).is_none() {
-                c.insert(k, Tag::Byte(0));
+        c.put("Brain", || {
+            let mut brain = Compound::new();
+            brain.insert("memories", Tag::Compound(Compound::new()));
+            Tag::Compound(brain)
+        });
+        let usual = [("Invulnerable", Tag::Byte(0)), ("seenCredits", Tag::Byte(0)), ("spawn_extra_particles_on_fall", Tag::Byte(0)), ("current_impulse_context_reset_grace_time", Tag::Int(0))];
+        for (k, v) in usual {
+            if c.data.get(k).is_none() {
+                c.put(k, || v);
             }
         }
-        if c.get("current_impulse_context_reset_grace_time").is_none() {
-            c.insert("current_impulse_context_reset_grace_time", Tag::Int(0));
+        c.put("EnderItems", || super::container::write_items(&self.ender));
+        if want.has("abilities") {
+            let creative = self.gamemode == 1;
+            let spectator = self.gamemode == 3;
+            let mut ab = c.data.compound("abilities").cloned().unwrap_or_default();
+            ab.insert("invulnerable", Tag::Byte((creative || spectator) as i8));
+            ab.insert("mayfly", Tag::Byte((creative || spectator) as i8));
+            ab.insert("instabuild", Tag::Byte(creative as i8));
+            ab.insert("mayBuild", Tag::Byte((self.gamemode != 2 && !spectator) as i8));
+            ab.insert("flying", Tag::Byte(self.is_flying() as i8));
+            if ab.get("flySpeed").is_none() {
+                ab.insert("flySpeed", Tag::Float(0.05));
+                ab.insert("walkSpeed", Tag::Float(0.1));
+            }
+            c.data.insert("abilities", Tag::Compound(ab));
         }
-        c.insert("EnderItems", super::container::write_items(&self.ender));
-        let creative = self.gamemode == 1;
-        let spectator = self.gamemode == 3;
-        let mut ab = c.compound("abilities").cloned().unwrap_or_default();
-        ab.insert("invulnerable", Tag::Byte((creative || spectator) as i8));
-        ab.insert("mayfly", Tag::Byte((creative || spectator) as i8));
-        ab.insert("instabuild", Tag::Byte(creative as i8));
-        ab.insert("mayBuild", Tag::Byte((self.gamemode != 2 && !spectator) as i8));
-        ab.insert("flying", Tag::Byte(self.is_flying() as i8));
-        if ab.get("flySpeed").is_none() {
-            ab.insert("flySpeed", Tag::Float(0.05));
-            ab.insert("walkSpeed", Tag::Float(0.1));
-        }
-        c.insert("abilities", Tag::Compound(ab));
-        c.0.sort_by_key(|(k, _)| FIELDS.iter().position(|f| f == k).unwrap_or(FIELDS.len()));
-        c
+        c.data.0.sort_by_cached_key(|(k, _)| FIELDS.iter().position(|f| f == k).unwrap_or(FIELDS.len()));
+        c.data
     }
 }
 
