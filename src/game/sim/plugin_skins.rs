@@ -6,6 +6,7 @@
 //! reads what its own player wears just once for each body, so it is given a new one (`Skins::anew`).
 
 use super::*;
+use crate::bedrock::skin::SkinData;
 use crate::game::disguise::Costume;
 use crate::game::menu::MenuKind;
 use crate::java::auth::Property;
@@ -18,7 +19,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// The profile properties that show a skin to Java games.
 type ForJava = Arc<[Property]>;
 /// The same skin for Bedrock games (None: the one a Bedrock player joined with, or the built-in).
-type ForBedrock = Option<Arc<[u8]>>;
+type ForBedrock = Option<SkinData>;
 
 /// What plugins have players wear.
 #[derive(Default)]
@@ -149,7 +150,7 @@ impl Sim {
             None => (p.snap.properties.clone(), p.snap.skin.clone()),
         };
         if bedrock.is_none() {
-            bedrock = p.snap.bedrock.as_ref().map(|b| b.skin.clone().into());
+            bedrock = p.snap.bedrock.as_ref().map(|b| b.skin.clone());
         }
         let (bedrock, errand) = match bedrock {
             Some(b) => (Some(Some(b)), None),

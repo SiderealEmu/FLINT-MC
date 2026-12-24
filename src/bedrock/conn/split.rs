@@ -318,7 +318,7 @@ impl Conn {
         sub.name = name.into();
         (sub.uuid, sub.own_id) = (uuid, uuid);
         sub.profile = Some(Arc::new(BedrockProfile {
-            skin: id.skin.unwrap_or_else(|| super::super::skin::default_skin().into()),
+            skin: id.skin.unwrap_or_else(|| super::super::skin::default_skin().clone()),
             xuid: if signed_in { id.xuid.clone() } else { String::new() },
             platform: id.platform,
             device_id: id.device_id.clone(),
