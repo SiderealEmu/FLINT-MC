@@ -359,6 +359,8 @@ pub(super) struct Apart {
     out: Vec<Part>,
     /// Its level is in areas, and it has one of them.
     split: bool,
+    /// All of its level is together for now (`Sim::with_whole_level`).
+    pub all_of_it: bool,
     /// Those in other areas who see what blocks change here.
     onlookers: Arc<[i32]>,
     pub seen: Seen,
@@ -376,6 +378,11 @@ impl Apart {
     /// This has an area of a level.
     pub fn in_areas(&self) -> bool {
         self.split
+    }
+
+    /// Whether it goes on with its area whenever it comes to level `d`.
+    pub fn has_area_of(&self, d: Dim) -> bool {
+        self.split && !self.all_of_it && self.relay.parts[self.me].dim == d
     }
 }
 
@@ -508,7 +515,7 @@ impl Sim {
                 s.sequences = Arc::new(sequences.behind(move || at.let_those_before_finish(me)));
                 let out = parts.iter().copied().enumerate().filter(|o| o.0 != me).map(|o| o.1).collect();
                 let (split, onlookers) = (onlookers[me].is_some(), onlookers[me].clone().unwrap_or_default());
-                s.apart = Some(Box::new(Apart { relay: relay.clone(), me, whole: false, out, split, onlookers, seen: seen.clone(), was: None, husk: None, told: Default::default(), away: away.clone() }));
+                s.apart = Some(Box::new(Apart { relay: relay.clone(), me, whole: false, out, split, all_of_it: false, onlookers, seen: seen.clone(), was: None, husk: None, told: Default::default(), away: away.clone() }));
             }
         }
         let rest = slow.iter().sum::<f32>() - slow.iter().fold(0.0f32, |a, &b| a.max(b));
@@ -859,7 +866,7 @@ impl Sim {
         self.swap_level(&mut husk);
         self.levels[d.index()] = Some(husk);
         // (Whoever wanted to see all of a level has put it together.)
-        Dim::all().filter(|&o| o != d).for_each(|o| self.deal_out(o));
+        Dim::all().for_each(|o| self.deal_out(o));
         let mut pieces = Vec::new();
         for (i, &p) in a.relay.parts.iter().enumerate() {
             if !a.out.contains(&p) {

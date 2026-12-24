@@ -385,7 +385,11 @@ impl Sim {
         if from == d {
             return;
         }
-        self.join_areas(d);
+        // (Whoever ticks an area comes back to that, and to nothing else.)
+        let area = self.apart.as_ref().is_some_and(|a| a.has_area_of(d));
+        if !area {
+            self.join_areas(d);
+        }
         let mut l = match self.levels[d.index()].take() {
             Some(l) => l,
             None => Box::new(Level::new(self.worlds.get(d), fastrand::u64(..))),
@@ -394,6 +398,7 @@ impl Sim {
         self.levels[from.index()] = Some(l);
         self.players.dim = d;
         self.players.area = self.area_here(d);
+        debug_assert!(!area || self.areas[d.index()].as_ref().is_some_and(|a| a.here.is_some()), "the areas of {d:?} are gone");
         self.forced.active = d.index();
     }
 

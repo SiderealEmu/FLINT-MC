@@ -36,6 +36,8 @@ fn without_uuids(s: &str) -> String {
 /// What a tick has come to, in lines.
 fn picture(s: &mut Sim, places: &[Place], tick: usize, heard: &mut [Rx], out: &mut Vec<String>) {
     out.push(format!("tick {tick} next id {} ({} times side by side, {} times the whole server)", s.next_id, s.sides.ticks, s.sides.reached));
+    // (`BLOCKS=<tick>`: which ones.)
+    let all_blocks = std::env::var("BLOCKS").is_ok_and(|t| t.parse() == Ok(tick));
     for &(d, [mx, mz]) in places {
         s.enter(d);
         let mut blocks = 0u64;
@@ -43,6 +45,9 @@ fn picture(s: &mut Sim, places: &[Place], tick: usize, heard: &mut [Rx], out: &m
             for z in mz - 24..mz + 24 {
                 for y in FLOOR - 2..FLOOR + 6 {
                     blocks = (blocks ^ s.world.get_block(x, y, z) as u64).wrapping_mul(0x100_0000_01b3).rotate_left(23);
+                    if all_blocks {
+                        out.push(format!("{d:?} {x} {y} {z} {}", super::redstone_tests::state_string(s.world.get_block(x, y, z))));
+                    }
                 }
             }
         }
@@ -50,6 +55,9 @@ fn picture(s: &mut Sim, places: &[Place], tick: usize, heard: &mut [Rx], out: &m
     }
     for d in Dim::all().filter(|d| places.iter().any(|p| p.0 == *d)) {
         s.enter(d);
+        if let Some(Some(a)) = s.areas.get(d.index()) {
+            out.push(format!("{d:?} areas {:?} dice {:?}", a.taken(), a.parts.iter().map(|l| l.as_ref().map(|l| l.dice)).collect::<Vec<_>>()));
+        }
         for m in s.mobs.list.values() {
             out.push(format!("{d:?} {} {} {:?} {:?} {:?} {} {:?}", m.id, m.t.name, m.pos, m.vel, m.rng, m.health, m.target));
         }
@@ -108,6 +116,8 @@ fn places(places: &[Place], name: &str, seed: u64, alone: bool, plugins: &[&str]
     s.sides.restless = true;
     s.blocks.never = alone;
     s.s.simulation_distance = 3;
+    // (Nobody looks past the land that is loaded here.)
+    s.s.view_distance = 5;
     // (When mobs begin to spawn in a chunk depends on how fast the disk is.)
     s.rules.set("spawn_mobs", 0);
     s.rules.set("random_tick_speed", 20);
@@ -199,10 +209,11 @@ fn places(places: &[Place], name: &str, seed: u64, alone: bool, plugins: &[&str]
                     let by = players[rng.int(who) as usize].0;
                     s.spawn_primed_tnt(at, Some(by), Some(20));
                 }
-                6 if tick > 60 => {
+                // (Only to land that is there: new land comes when it is done.)
+                6 if tick > 60 && [mx, mz] == [0, 0] => {
                     s.set_block_flags(p, st("nether_portal", &[]), 2);
                 }
-                7 if tick > 60 && d != Dim::End => {
+                7 if tick > 60 && d != Dim::End && places.iter().any(|p| p.0 == Dim::End) => {
                     s.set_block_flags(p, st("end_portal", &[]), 2);
                 }
                 8 => {
@@ -283,6 +294,14 @@ fn places(places: &[Place], name: &str, seed: u64, alone: bool, plugins: &[&str]
             let m = there.get(far).filter(|_| tick > 20).unwrap_or(&there[0]).map(|v| v as f64);
             (pos.x, pos.z) = ((pos.x + step[0] as f64 * 0.3).clamp(m[0] - 21.0, m[0] + 21.0), (pos.z + step[1] as f64 * 0.3).clamp(m[1] - 21.0, m[1] + 21.0));
         }
+        // (Nor is it up to the disk when mobs come back that were put away.)
+        for d in Dim::all() {
+            s.enter(d);
+            if let Some(store) = &s.mobs.store {
+                store.wait_read();
+            }
+        }
+        s.enter(Dim::Overworld);
         s.run_tick();
         out.areas = s.areas.iter().flatten().map(|a| a.taken().len()).max().unwrap_or(0).max(out.areas);
         picture(&mut s, places, tick, &mut heard, &mut out.lines);
@@ -304,6 +323,9 @@ fn same(seed: u64, a: &[String], b: &[String]) {
         return;
     };
     let tick = a[..=at].iter().rfind(|l| l.starts_with("tick")).unwrap();
+    if std::env::var("BLOCKS").is_ok() {
+        a.iter().zip(b).filter(|(a, b)| a != b).take(40).for_each(|(a, b)| eprintln!("ONE {a}\nMANY {b}"));
+    }
     panic!("seed {seed}, {tick}:\n{}\nagainst\n{}", a[at..].iter().take(4).cloned().collect::<Vec<_>>().join("\n"), b[at..].iter().take(4).cloned().collect::<Vec<_>>().join("\n"));
 }
 

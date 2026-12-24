@@ -912,8 +912,10 @@ impl Sim {
             self.mob_store().read(c.0, c.1);
         }
         // Unload.
-        let far: Vec<((i32, i32), Saved)> = self.mobs.chunks.iter().filter(|(c, _)| !near(**c)).map(|(c, s)| (*c, *s)).collect();
-        let mut by_chunk: HashMap<(i32, i32), Vec<i32>> = HashMap::new();
+        // (In order of place: everybody is told of it.)
+        let mut far: Vec<((i32, i32), Saved)> = self.mobs.chunks.iter().filter(|(c, _)| !near(**c)).map(|(c, s)| (*c, *s)).collect();
+        far.sort_unstable_by_key(|f| f.0);
+        let mut by_chunk: BTreeMap<(i32, i32), Vec<i32>> = BTreeMap::new();
         for (id, m) in &self.mobs.list {
             if m.removed {
                 continue;
@@ -1105,7 +1107,9 @@ impl Sim {
             self.mob_store().write_poi(c.0, c.1, poi);
         }
         if shutdown && !by_chunk.is_empty() {
-            for c in by_chunk.keys() {
+            let mut left: Vec<(i32, i32)> = by_chunk.keys().copied().collect();
+            left.sort_unstable();
+            for c in &left {
                 for id in roots.remove(c).unwrap_or_default() {
                     self.remove_with_passengers(id);
                 }

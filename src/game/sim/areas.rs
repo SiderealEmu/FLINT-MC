@@ -514,8 +514,11 @@ impl Sim {
         let Some(at) = self.areas.get(i).and_then(|a| a.as_ref()?.here) else { return f(self) };
         self.put_aside(|s| s.join_areas(d));
         self.players.area = 0;
+        let all_of_it = |s: &mut Sim, on| s.apart.as_mut().expect("it has an area").all_of_it = on;
+        all_of_it(self, true);
         let r = f(self);
         self.enter(d);
+        all_of_it(self, false);
         self.put_aside(|s| {
             s.deal_out(d);
             if at > 0 && let Some(a) = &mut s.areas[i] {
