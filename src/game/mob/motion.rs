@@ -1563,7 +1563,7 @@ fn entity_inside(m: &mut Mob, cx: &mut Cx, met: &Met) {
             combat::hurt(m, cx, Damage::of(DamageKind::Cactus), 1.0);
         }
         Special::WitherRose if m.t.has(super::MobType::LIVING) => {
-            if cx.difficulty != super::Difficulty::Peaceful && !combat::invulnerable_to(m, cx, DamageKind::Wither) {
+            if cx.difficulty != super::Difficulty::Peaceful && !combat::invulnerable_to(m, cx, &Damage::of(DamageKind::Wither)) {
                 combat::add_effect(m, crate::game::effect::Effect::new(effect::WITHER, 40, 0));
             }
         }

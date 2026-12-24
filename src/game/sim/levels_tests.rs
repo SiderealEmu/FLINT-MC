@@ -368,6 +368,21 @@ fn blocks_that_change_together_are_sent_together() {
     assert_eq!(many, [([-1, -4, -1], vec![([-1, -50, -3], dirt), ([-16, -49, -16], stone)])]);
 }
 
+/// A piston's head has no more to say than its block (`ChunkHolder.broadcastBlockEntityIfNeeded`),
+/// other than a mob's.
+#[test]
+fn a_piston_head_is_no_skull() {
+    let mut t = sim("heads");
+    let (_a, mut rx) = join(&mut t, [0.5, -60.0, 0.5]);
+    for (block, told) in [("piston_head", 0), ("zombie_head", 1), ("skeleton_wall_skull", 1)] {
+        drain(&mut rx);
+        t.set_block_flags([3, -50, 3], st(block, &[]), 2);
+        t.flush();
+        let data = drain(&mut rx).iter().filter(|e| matches!(&***e, Event::BlockEntityData { .. })).count();
+        assert_eq!(data, told, "{block}");
+    }
+}
+
 /// `MapItem.update` and `tickCarriedBy`: a map shows its own dimension only, the Nether as the
 /// speckles of its roof, and a carrier who goes elsewhere leaves their marker where it was.
 #[test]

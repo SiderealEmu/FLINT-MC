@@ -52,9 +52,12 @@ pub fn frost_walker(m: &Mob) -> bool {
 }
 
 /// `isInvulnerableTo`.
-pub fn invulnerable_to(m: &Mob, cx: &Cx, kind: DamageKind) -> bool {
+pub fn invulnerable_to(m: &Mob, cx: &Cx, d: &Damage) -> bool {
+    let kind = d.kind;
+    // (`isCreativePlayer`.)
+    let creative = || d.attacker.and_then(|a| cx.scene.get(a)).is_some_and(|e| e.player && e.has(super::scene::Ent::CREATIVE));
     m.removed
-        || (m.is_invulnerable() && !kind.bypasses_invulnerability())
+        || (m.is_invulnerable() && !kind.bypasses_invulnerability() && !creative())
         || (kind.is_fire() && m.fire_immune())
         || (kind.is_fall() && m.tagged("fall_damage_immune"))
         || (kind.burns_from_stepping() && !kind.bypasses_invulnerability() && frost_walker(m))
@@ -64,7 +67,7 @@ pub fn invulnerable_to(m: &Mob, cx: &Cx, kind: DamageKind) -> bool {
 
 /// `isInvulnerableTo` for a whole damage source: the type's own answer when it has one.
 pub fn invulnerable_to_source(m: &Mob, cx: &Cx, d: &Damage) -> bool {
-    m.b.invulnerable_to(m, cx, d).unwrap_or_else(|| invulnerable_to(m, cx, d.kind))
+    m.b.invulnerable_to(m, cx, d).unwrap_or_else(|| invulnerable_to(m, cx, d))
 }
 
 /// Where the damage came from, for knockback (`DamageSource.getSourcePosition`).

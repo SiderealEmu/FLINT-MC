@@ -461,7 +461,7 @@ impl Sim {
             let i = match sections.last() {
                 Some(s) if s.section == section => sections.len() - 1,
                 _ => *index.entry(section).or_insert_with(|| {
-                    sections.push(SectionChange { section, blocks: Vec::new() });
+                    sections.push(SectionChange::new(section, Vec::new()));
                     sections.len() - 1
                 }),
             };

@@ -142,7 +142,8 @@ These come after vanilla parity, in roughly this order:
 
 - [Technical details](docs/technical.md): how Flint works, everything it does, how it's tested
   and all settings.
-- [Benchmarks](docs/benchmarks.md): all the numbers, measured again every week.
+- [Benchmarks](docs/benchmarks.md): all the numbers, measured again every week, and the
+  [stress scenes](docs/stress.md): big redstone machines, blasts, floods and crowds of mobs.
 - [To-do list](TODO.md): what's done and what's left.
 - Guides: [skins](docs/skins.md), [cross-save](docs/cross-save.md), [combat](docs/combat.md),
   [anti-cheat](docs/anti-cheat.md), [replays](docs/replays.md), [consoles](docs/consoles.md),
