@@ -166,7 +166,7 @@ fn read(plugin: &str, m: CustomMob) -> Result<(OwnMob, Option<Vec<u8>>), String>
     }
     let mut data = match &m.data {
         Some(s) if !s.trim().is_empty() => {
-            snbt::parse_compound(&mut Reader::new(s.trim())).map_err(|e| format!("its data cannot be read: {}", e.msg.to_plain()))?
+            snbt::parse_compound(&mut Reader::new(s.trim())).map_err(|e| format!("its data cannot be read: {}", e.msg().to_plain()))?
         }
         _ => Compound::new(),
     };

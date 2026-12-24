@@ -369,10 +369,11 @@ impl Conn {
                 if sub.stage == Stage::Playing && sub.tune.tuner.latency_ms() != Some(ms) {
                     sub.tell_ping(Duration::from_millis(ms as u64));
                 }
-                sub.tune.tuner.latency(Duration::from_millis(ms as u64));
+                sub.tune.tuner.share_latency(&self.tune.tuner);
             }
             sub.tune_turn();
             sub.unveil_turn();
+            sub.steps_turn();
             sub.screens_turn();
             sub.own_body_turn();
             sub.pictures_turn();

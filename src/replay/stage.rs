@@ -519,7 +519,7 @@ pub fn sound(ev: &Event) -> bool {
         at(&e.pos)
             && at(&e.java.pos)
             && match e.kind {
-                crate::game::EntityKind::FallingBlock(s) | crate::game::EntityKind::Tnt { state: s, .. } => state(s),
+                crate::game::EntityKind::FallingBlock(s, _) | crate::game::EntityKind::Tnt { state: s, .. } => state(s),
                 _ => true,
             }
     };

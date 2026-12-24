@@ -825,12 +825,15 @@ What a table does not show, it says nothing about. Missing for Minecraft {d['min
   mods people add to make it faster, all that have a build for this version and work together.
 - **Same machine:** {d['machine']}{', ' + d['system'] if 'system' in d else ''}.
   It is {WHERE[where]}, and the bots run on it too. {rounds}
-  Nothing else was using the CPU; what was measured while something did was measured again. Machines and days differ: compare the servers within one table
-  first, and a server's own numbers from different days only roughly.
+  Nothing else was using the CPU; what was measured while something did was measured again.
+  Machines and days differ: compare the servers within one table first, and a server's own numbers
+  from different days only roughly.
 - **A small machine.** A server that uses about as much CPU as the bots leave of the machine is
   out of breath. Its ticks take long because of that, and would take less on a bigger machine.
-- **Not the same amount of game.** Flint and Pumpkin are still being built and leave out parts of
-  what the others do ([what is left for Flint](../TODO.md)). The bots on this
+- **Not exactly the same game.** No feature of vanilla is known to be missing from Flint, but small
+  differences remain ([what is left](../TODO.md)). Pumpkin lists parts of vanilla as still
+  [in progress](https://github.com/Pumpkin-MC/Pumpkin#features). Paper and what is made from it
+  change some of vanilla's rules to save time. The bots on this
   page only move: they do not fight, build or run farms. The [stress scenes]({stress}) show how
   the servers do with big machines, building and crowds of mobs.
 
@@ -883,8 +886,9 @@ def write_pages():
     put_between(os.path.join(REPO, 'README.md'), f'''{short}
 
 Measured on {day:%B} {day.day}, {day.year} with bots on a normal world; 100 % CPU is one
-core fully busy. Flint does not do everything vanilla does yet. The [benchmark page](docs/benchmarks.md)
-is updated every week and has more numbers, how they are measured, and which servers are missing.''')
+core fully busy. No feature of vanilla is known to be missing from Flint, but small differences
+remain. The [benchmark page](docs/benchmarks.md) is updated every week and has more numbers, how
+they are measured, and which servers are missing.''')
     put_between(os.path.join(docs_dir, 'technical.md'), f'{short}\n\nMeasured on {day:%B} {day.day}, {day.year}.')
 
 
