@@ -13,8 +13,8 @@ tested, and how the repository is laid out. What is left to do is on the
 
 ## Performance
 
-Flint is measured every week against vanilla, Paper and Pumpkin, with the same bots on the same
-machine. All results, the settings and the past weeks are on the [benchmark page](benchmarks.md).
+Flint is measured every week against vanilla and the fastest other servers that run the same
+version of Minecraft, with the same bots on the same machine. All results, the settings and the past weeks are on the [benchmark page](benchmarks.md).
 
 <!-- benchmark:start (written by bench/compare.py) -->
 | | Flint | Vanilla | Paper | Pumpkin |
@@ -367,7 +367,8 @@ what it sends.
   opened, with a message that says how Minecraft's own server brings them up to date. Make a copy
   of a world first, as with vanilla: older versions can't open it afterwards. Checked with vanilla's own
   code on more than 20,000 records, and with whole worlds made by nine old servers
-  (`tools/parity/old_worlds.py`).
+  (`tools/parity/old_worlds.py`). Structure files of data packs may be older, from 1.14 on
+  (`src/world/datafix/early.rs`).
   New land next to old land rises and falls to meet it, takes over its biomes at the rim, has no
   cave openings cut right into it, and structures that began in old land go on as they were begun
   (vanilla's terrain blending, `src/world/worldgen/blend.rs` and `src/world/past.rs`), checked with
@@ -1182,16 +1183,19 @@ what it sends.
   bare ones) or a sculk sensor's (which looks the same whatever its power). A plugin's plant
   is sent as one of 72 states of vanilla plants that all look alike (a sugar cane's age, a
   sapling's stage, most of a tripwire's), which players walk through and break at a touch, as
-  they do the plant; its item is a flat picture on both editions. Where plugins have more full
-  cubes or plants than there are such states, those with the most looks are all sent as one state
-  of which the pack draws nothing, and each has an item display that holds its look
+  they do the plant; its item is a flat picture on both editions. Where plugins have more blocks
+  of any shape than there are such states, those with the most looks are all sent as the first of
+  them, of which the pack then draws nothing, and each has an item display that holds its look
   (`src/java/conn/apart.rs`): only Java players are told of it, only while other blocks do not shut
   the block in, and it stands beside a solid block, since the client draws an entity in the light
-  at its feet. Moving structures' parts go the same way. Stairs and slabs of a plugin
+  at its feet. Moving structures' parts go the same way. A display can turn a model as a block state
+  does, but not the pictures back on it, and a wall has 324 states: so stairs, fences, walls and
+  panes are one item each, put together from all the pieces the shape can have, and the stack says
+  which are there (`src/plugin/pieces.rs`). Stairs and slabs of a plugin
   have vanilla's states and go through vanilla's code for placing, corners, merging and water
   (they are read as a vanilla block of the same form, `Shape::kin`), and are sent as waxed cut
   copper, whose real blocks are sent without the wax, which looks the same: room for four kinds
-  of each; any more are sent as the vanilla block they are read as. Doors, trapdoors and fence
+  of each. Doors, trapdoors and fence
   gates go the same way: whether one has redstone power changes nothing in its look, so each
   is sent as the powered states of a vanilla door that opens by the same hand and with the same
   sound (eight kinds of wood, four of waxed copper with power and without, one of iron), and
@@ -3054,8 +3058,9 @@ tools/
   fly_bot.py         fast flight at large render distances, with slow frames
   bedrock_diff/      compares Flint with Mojang's Bedrock server, packet by packet (see its README)
 bench/run_bench.py   benchmark harness (Linux; reads /proc)
-bench/compare.py     the weekly benchmark: sets up and measures Flint, vanilla, Paper and Pumpkin,
+bench/compare.py     the weekly benchmark: sets up and measures Flint and the other servers,
                      writes docs/benchmarks.md
+bench/minestom/      a small Minestom server for it
 bench/stress.py      the weekly stress scenes: big machines, blasts, floods and crowds on the same
                      servers, writes docs/stress.md
 ```

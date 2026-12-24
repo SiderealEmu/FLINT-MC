@@ -494,7 +494,7 @@ fn load_living(m: &mut Mob, c: &Compound) {
     if let Some(a) = c.float("AbsorptionAmount") {
         m.absorption = a as f32;
     }
-    m.effects = c.list("active_effects").map_or_else(Vec::new, |l| l.iter().filter_map(|t| crate::game::effect::Effect::read(t.as_compound()?)).collect());
+    m.effects = crate::game::effect::Effect::read_all(c);
     m.effects_dirty = !m.effects.is_empty();
     if m.effects_dirty {
         // Clients see their particles. (What they do to its attributes is saved with those.)

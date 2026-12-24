@@ -1239,8 +1239,7 @@ fn asked(s: &mut Sim, rx: &mut tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>,
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     let said = |e: Arc<Event>| if let Event::Message { text, .. } = &*e { Some(plugins::strip_codes(&text.to_plain())) } else { None };
-    // (The blocks that every test build has take the last of the room for some kinds.)
-    std::iter::from_fn(|| rx.try_recv().ok()).filter_map(said).filter(|t| !t.ends_with("nearly taken: /plugins room")).collect()
+    std::iter::from_fn(|| rx.try_recv().ok()).filter_map(said).collect()
 }
 
 /// Newer versions of plugins come from the network when the owner asks for them, and the one

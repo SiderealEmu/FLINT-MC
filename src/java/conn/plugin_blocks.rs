@@ -369,9 +369,9 @@ mod tests {
         let mut states: Vec<u16> = (r.vanilla_states as u16..r.state_count() as u16).collect();
         // (Doors look the same with redstone power and without, and walls in states none has by
         // itself as in others: the first of those that do is told. Two rails that found no room in water
-        // are shown as vanilla's there, and not told.)
+        // are entities' looks there, and not told.)
         let mut told = std::collections::BTreeSet::new();
-        states.retain(|&s| crate::data::java_blocks::has_own_look(s) && told.insert(shown(s)));
+        states.retain(|&s| crate::data::java_blocks::is_known_by_look(s) && told.insert(shown(s)));
         let flat = 4 + 2 + 2 + 20 + 12 + 12;
         let green = 2 + 1 + 2 + 1;
         // A chain, a ladder, a lantern, a board and a vine.

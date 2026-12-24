@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stress scenes: the same big machines, blasts, floods and crowds on Flint, vanilla, Paper and Pumpkin.
+"""Stress scenes: the same big machines, blasts, floods and crowds on Flint and other servers.
 
 usage: stress.py run    [options]   measure the scenes (what is already measured is skipped)
        stress.py check  [options]   look tick by tick whether each server's machines do what
@@ -9,11 +9,14 @@ usage: stress.py run    [options]   measure the scenes (what is already measured
        stress.py list               name the scenes
 
 options: --work DIR       the folder `compare.py setup` made (default ~/flint-bench): run that first
-         --servers LIST   default flint,vanilla,paper,pumpkin
+         --servers LIST   default: those of compare.py that can (SERVERS below)
          --scenes LIST    default all of them
          --rounds N       how often everything is measured (default 3); the page shows the median
          --minutes N      `run` starts no other server after N minutes: exit code 3 means there is
                           more to do
+         --machine NAME   which machine this is, as for compare.py
+
+As with compare.py nothing else may use the CPU meanwhile (exit code 4 if something does).
 
 Every scene is built by commands on a superflat world, in a field of 192 by 192 blocks around the
 spawn point, while the game is frozen; ten players hover over it. The clocks start at the same
@@ -31,6 +34,9 @@ REPO = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 import compare, run_bench
 
+# Folia and Canvas have no `tick` command to freeze and step the game with, and Minestom has no
+# redstone, no mobs and no blasts.
+SERVERS = [s for s in compare.SERVERS if s not in ('folia', 'canvas', 'minestom')]
 Y = -60  # the first block above a flat world's ground
 LOW, HIGH = -96, 95  # the field, in x and z
 TOP = Y + 27
@@ -510,7 +516,7 @@ def run(work, servers, scenes, rounds, minutes):
             if minutes and time.time() - t0 > minutes * 60:
                 print('out of time, run again for the rest')
                 sys.exit(3)
-            new = each(field, todo, 60 * len(todo) + 60, lambda n, scene: field.measure(scene))
+            new, _ = compare.undisturbed(lambda: each(field, todo, 60 * len(todo) + 60, lambda n, scene: field.measure(scene)))
             with open(path, 'w') as f:
                 json.dump(old | new, f, indent=1)
 
@@ -567,10 +573,10 @@ WHAT = {
     'cpu_pct': "CPU in percent of one core. (Flint carries out commands and clicks between its ticks and the others within them, so times per tick would not be fair here.)",
 }
 
-def collect(work, servers, rounds):
+def collect(work, servers, rounds, where):
     with open(os.path.join(work, 'servers.json')) as f:
         about = json.load(f)
-    doc = {'date': datetime.date.today().isoformat(), 'minecraft': compare.supported_version(), 'machine': compare.machine(), 'rounds': rounds,
+    doc = {'date': datetime.date.today().isoformat(), 'minecraft': compare.supported_version(), 'where': where, 'machine': compare.machine(), 'system': compare.system(), 'rounds': rounds,
            'servers': {s: about[s]['about'] for s in servers}, 'results': {}, 'failed': []}
     for s in servers:
         seen = {}
@@ -608,7 +614,7 @@ def cell(metric, r, why):
     return text + (f' ({why})' if why else f' ({tps:.1f} ticks a second)' if tps < 19 else '')
 
 def table(doc, names, metric):
-    servers = [s for s in compare.SERVERS if s in doc['results']]
+    servers = [s for s in SERVERS if s in doc['results']]
     out = ['| | ' + ' | '.join(compare.NAMES[s] for s in servers) + ' |', '|---|' + '---:|' * len(servers)]
     for n in names:
         got = {s: doc['results'][s].get(n) for s in servers}
@@ -626,7 +632,7 @@ LATER = {'furnaces': 'furnaces that made 3 or 4 ingots in 30 seconds', 'crops': 
 
 def work_done(doc):
     """What was left at the end of a scene, for those where it can be counted."""
-    servers = [s for s in compare.SERVERS if s in doc['results']]
+    servers = [s for s in SERVERS if s in doc['results']]
     out = ['| | ' + ' | '.join(compare.NAMES[s] for s in servers) + ' |', '|---|' + '---:|' * len(servers)]
     for n, scene in SCENES.items():
         found = doc['check'].get(n, {})
@@ -639,7 +645,8 @@ def work_done(doc):
                 out.append(f'| {scene.title}: {label} | ' + ' | '.join(f'{v[s][0]:,.0f}' if v[s] else 'n/a' for s in servers) + ' |')
     return '\n'.join(out)
 
-def page(doc):
+def page(doc, where, others):
+    """The page of one machine. `others`: the machines that have one too."""
     parts = []
     for title, metric, names in GROUPS:
         parts.append(f'## {title}\n\n{WHAT[metric]}\n\n{table(doc, names, metric)}')
@@ -648,11 +655,13 @@ def page(doc):
     versions = '\n'.join(f'- **{compare.NAMES[s]}:** {a}' for s, a in doc['servers'].items())
     failed = ''.join(f'\n- {w}' for w in doc['failed'])
     failed = f'\n\nWhat went wrong:\n{failed}' if failed else ''
-    return f"""# Stress scenes
+    folder = 'stress' + ('' if where == compare.HOME else '/' + where)
+    elsewhere = ''.join(f'\nThe same on {compare.WHERE[o]}: [{name}]({name}).' for o in others for name in [compare.page_name(o, 'stress')])
+    return f"""# Stress scenes{'' if where == compare.HOME else f': {compare.WHERE[where]}'}
 
-Big machines, blasts, floods and crowds on Flint, vanilla, Paper and Pumpkin. This page is written
+Big machines, blasts, floods and crowds on Flint and other servers. This page is written
 by [`bench/stress.py`](../bench/stress.py); the numbers behind it, with memory and data sent, are in
-[`stress/`](stress). How the servers do with many players is on the [benchmark page](benchmarks.md).
+[`{folder}/`]({folder}). How the servers do with many players is on the [benchmark page]({compare.page_name(where)}).{elsewhere}
 
 Measured on {doc['date']}, Minecraft {doc['minecraft']}, {doc['rounds']} {'round' if doc['rounds'] == 1 else 'rounds (the tables show the median)'}:
 
@@ -681,39 +690,45 @@ in them, so small differences there are normal.
   their default settings. Paper's leave out some of the work for mobs far from players and set
   off at most 100 TNT a tick, which spreads a big blast out.
 - "Work not done": the check above found less than half of what vanilla got done.
-- **Same machine:** {doc['machine']}, a virtual machine in the cloud. Players and server share it.
+- **Not here:** Folia and Canvas have no `tick` command to freeze and step the game with, and Minestom
+  has no redstone, mobs or blasts of its own.
+- **Same machine:** {doc['machine']}{', ' + doc['system'] if 'system' in doc else ''}, {compare.WHERE[where]}.
+  Players and server share it.
 
 To run it yourself: `bench/compare.py setup`, then `bench/stress.py check`, `run` and `report`.
 """
 
-def write_page():
-    docs = os.path.join(REPO, 'docs')
-    newest = max(glob.glob(os.path.join(docs, 'stress', '*.json')))
-    with open(newest) as f:
-        text = page(json.load(f))
-    with open(os.path.join(docs, 'stress.md'), 'w') as f:
-        f.write(text)
+def write_pages():
+    docs = {w: found[0] for w in compare.WHERE if (found := compare.results_of(w, 'stress'))}
+    for w, doc in docs.items():
+        with open(os.path.join(REPO, 'docs', compare.page_name(w, 'stress')), 'w') as f:
+            f.write(page(doc, w, [o for o in docs if o != w]))
 
-def report(work, servers, rounds):
-    doc = collect(work, servers, rounds)
-    d = os.path.join(REPO, 'docs', 'stress')
-    os.makedirs(d, exist_ok=True)
-    with open(os.path.join(d, doc['date'] + '.json'), 'w') as f:
+def report(work, servers, rounds, where):
+    doc = collect(work, servers, rounds, where)
+    with open(os.path.join(compare.folder_of(where, 'stress'), doc['date'] + '.json'), 'w') as f:
         json.dump(doc, f, indent=1)
         f.write('\n')
-    write_page()
+    write_pages()
 
 
 def main():
     a = sys.argv[1:]
     if not a or a[0] not in ('run', 'check', 'report', 'page', 'list') or len(a) % 2 == 0:
         sys.exit(__doc__)
-    opts = {'--work': os.path.expanduser('~/flint-bench'), '--servers': ','.join(compare.SERVERS), '--scenes': ','.join(SCENES), '--rounds': '3', '--minutes': '0'}
+    opts = {'--work': os.path.expanduser('~/flint-bench'), '--servers': ','.join(SERVERS), '--scenes': ','.join(SCENES), '--rounds': '3', '--minutes': '0', '--machine': compare.HOME}
     for k, v in zip(a[1::2], a[2::2]):
         if k not in opts:
             sys.exit(__doc__)
         opts[k] = v
     work, servers, scenes = os.path.abspath(opts['--work']), opts['--servers'].split(','), opts['--scenes'].split(',')
+    if opts['--machine'] not in compare.WHERE:
+        sys.exit(f"--machine is one of {', '.join(compare.WHERE)} (WHERE in compare.py has them)")
+    if a[0] in ('run', 'check'):
+        compare.use_port(work, '')
+        with open(os.path.join(work, 'servers.json')) as f:
+            known = json.load(f)
+        servers = [s for s in servers if s in known]
     if a[0] == 'run':
         if not shutil.which('ss'):
             sys.exit('needs `ss` (Ubuntu: apt-get install iproute2)')
@@ -721,9 +736,9 @@ def main():
     elif a[0] == 'check':
         check(work, servers, scenes)
     elif a[0] == 'report':
-        report(work, servers, int(opts['--rounds']))
+        report(work, servers, int(opts['--rounds']), opts['--machine'])
     elif a[0] == 'page':
-        write_page()
+        write_pages()
     else:
         for n, s in SCENES.items():
             print(f'{n:12} {s.title}')

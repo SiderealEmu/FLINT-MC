@@ -28,6 +28,8 @@ fn an_owner_sees_which_plugin_takes_the_time() {
     assert!(said.iter().filter(|l| l.contains("gems") || l.contains("showcase")).all(|l| !l.contains("misbehave")), "{said:?}");
     let said = plugins(&mut s, "times misbehave");
     assert!(said[0].starts_with("In the last 2 s misbehave took ") && said[1].starts_with("on_ask ") && said[1].contains(" ms a tick: 1 call, "), "{said:?}");
+    let start = said.last().unwrap().strip_prefix("It took ").and_then(|l| l.strip_suffix(" ms to start")).unwrap_or_else(|| panic!("{said:?}"));
+    assert!(start.parse::<f64>().is_ok_and(|t| t < 5000.0), "{start}");
     assert_eq!(plugins(&mut s, "times nobody"), ["There is no plugin nobody"]);
     // It does not take enough to be spoken of without being asked for.
     let slows = |s: &mut Sim| plugins(s, "").iter().any(|l| l.contains("of every tick: /plugins times misbehave"));
