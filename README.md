@@ -20,7 +20,8 @@ world directly, with no proxy and no plugins needed.
 It runs on Windows, macOS and Linux as a single file (45 to 60 MB). You don't need to install
 Java.
 
-Supports **Java Edition 26.4.1** and **Bedrock Edition 1.26.71**.
+Supports **Java Edition 26.4.1** and **Bedrock Edition 1.26.71**. Java players on 26.1 to 26.4
+can join too, with nothing to install ([how](docs/older-java.md)).
 
 ## Why Flint?
 

@@ -44,6 +44,8 @@ pub struct Shared {
     /// before vanilla's tags, its tags, and the frames after them (data packs that change
     /// tags send their own in its place).
     config_frames: [Vec<u8>; 3],
+    /// The oldest protocol that may join.
+    oldest: i32,
     /// Online mode: check Java accounts with the 26.4 key exchange and Mojang's session server.
     pub online: bool,
     /// server-icon.png (or the world's icon.png), base64, for the server list.
@@ -187,7 +189,7 @@ impl Shared {
         let [a, b, c] = parts;
         let w_out = [a.out, b.out, c.out];
         let bug_report_link = (!cfg.bug_report_link.trim().is_empty()).then(|| cfg.bug_report_link.trim().to_string());
-        Self { config_frames: w_out, online: cfg.online_mode, favicon: load_icon(cfg), status: Default::default(), bug_report_link, code_of_conduct: read_codes_of_conduct(cfg), resource_pack: ResourcePack::from_config(cfg) }
+        Self { config_frames: w_out, oldest: super::older::oldest(&cfg.java.oldest_version), online: cfg.online_mode, favicon: load_icon(cfg), status: Default::default(), bug_report_link, code_of_conduct: read_codes_of_conduct(cfg), resource_pack: ResourcePack::from_config(cfg) }
     }
 }
 
@@ -298,11 +300,9 @@ impl Conn {
     async fn read_packet(&mut self) -> io::Result<(i32, Vec<u8>)> {
         self.last = None;
         loop {
-            if let Some(p) = self.rd.next()? {
-                let mut r = Reader::new(p.as_slice());
-                let id = r.var()?;
+            if let Some((id, body)) = self.next()? {
                 self.last = Some(id);
-                return Ok((id, r.rest().to_vec()));
+                return Ok((id, body));
             }
             let start = self.rd.buf.len();
             if self.sock.read_buf(&mut self.rd.buf).await? == 0 {
@@ -310,6 +310,28 @@ impl Conn {
             }
             self.rd.decrypt_from(start);
         }
+    }
+
+    /// The next packet of those that are here already; (id, payload). What a client of an
+    /// older version says is turned into today's words (`older`).
+    fn next(&mut self) -> io::Result<Option<(i32, Vec<u8>)>> {
+        loop {
+            if let Some(p) = self.wr.older.as_mut().and_then(|o| o.waiting.pop_front()) {
+                return Ok(Some(p));
+            }
+            let Some(p) = self.rd.next()? else { return Ok(None) };
+            let mut r = Reader::new(p.as_slice());
+            let id = r.var()?;
+            match &mut self.wr.older {
+                None => return Ok(Some((id, r.rest().to_vec()))),
+                Some(o) => o.incoming(id, r.rest())?,
+            }
+        }
+    }
+
+    /// The protocol the client speaks.
+    fn protocol(&self) -> i32 {
+        self.wr.older.as_ref().map_or(super::PROTOCOL, |o| o.protocol())
     }
 
     fn send(&mut self, id: i32, f: impl FnOnce(&mut Vec<u8>)) {
@@ -372,12 +394,15 @@ pub async fn handle(sock: TcpStream, peer: SocketAddr, cfg: Arc<Config>, game: G
     match intent {
         // enable-status = false: vanilla closes the connection instead of answering.
         1 if !status_on => Ok(()),
-        1 => status(&mut c, &cfg, &game, &shared).await,
+        1 => status(&mut c, &cfg, &game, &shared, if shared.oldest <= protocol { protocol } else { super::PROTOCOL }).await,
         3 if !live.accepts_transfers.load(std::sync::atomic::Ordering::Relaxed) => {
             c.goodbye(&crate::text::Text::key("multiplayer.disconnect.transfers_disabled")).await
         }
         2 | 3 => {
-            if protocol != super::PROTOCOL {
+            if protocol != super::PROTOCOL && protocol >= shared.oldest {
+                c.wr.older = super::older::Older::new(protocol);
+            }
+            if protocol != c.protocol() {
                 // Vanilla `beginLogin`: clients older than 1.16.4 (protocol 754) are told to
                 // update; the rest that the server can't take them.
                 let key = if protocol < 754 { "multiplayer.disconnect.outdated_client" } else { "multiplayer.disconnect.incompatible" };
@@ -390,7 +415,8 @@ pub async fn handle(sock: TcpStream, peer: SocketAddr, cfg: Arc<Config>, game: G
     }
 }
 
-async fn status(c: &mut Conn, cfg: &Config, game: &GameHandle, shared: &Shared) -> io::Result<()> {
+/// `protocol`: the client's where it may join, so that its list says so.
+async fn status(c: &mut Conn, cfg: &Config, game: &GameHandle, shared: &Shared, protocol: i32) -> io::Result<()> {
     let mut asked = false;
     loop {
         let (id, data) = tokio::time::timeout(Duration::from_secs(10), c.read_packet()).await.map_err(|_| err("status timeout"))??;
@@ -419,7 +445,12 @@ async fn status(c: &mut Conn, cfg: &Config, game: &GameHandle, shared: &Shared) 
                         }
                     }
                 };
-                c.send(cb::STATUS_RESPONSE, |b| b.str(&json));
+                let ours = format!("\"protocol\":{}", super::PROTOCOL);
+                match protocol {
+                    super::PROTOCOL => c.send(cb::STATUS_RESPONSE, |b| b.str(&json)),
+                    p if super::older::of(p).is_some() => c.send(cb::STATUS_RESPONSE, |b| b.str(&json.replacen(&ours, &format!("\"protocol\":{p}"), 1))),
+                    _ => c.send(cb::STATUS_RESPONSE, |b| b.str(&json)),
+                }
             }
             sb::PING_REQUEST => {
                 c.send(cb::PONG_RESPONSE, |b| b.bytes(&data));
@@ -549,6 +580,63 @@ fn read_key(data: &[u8]) -> io::Result<(Vec<u8>, Vec<u8>)> {
     Ok((r.take(n)?.to_vec(), r.take(super::keys::SIGNATURE_LEN)?.to_vec()))
 }
 
+/// 26.4 key exchange: we send an X25519 key and a salt, the client answers with its own
+/// key and an HMAC over the whole exchange, and both sides derive the same keys. The
+/// session server check comes next; encryption only starts once the client has
+/// acknowledged apply_options.
+async fn exchange_keys(c: &mut Conn, name: &str) -> io::Result<super::keys::SessionKeys> {
+    let exchange = super::keys::ServerExchange::new().ok_or_else(|| err("key generation failed"))?;
+    c.send(cb::KEY, |b| {
+        b.i64_be(exchange.salt);
+        b.str(super::keys::SERVER_NAME);
+        b.var(exchange.public.len() as i32);
+        b.bytes(&exchange.public);
+        b.bool(true); // should authenticate
+    });
+    c.flush().await?;
+    let data = login_packet(c, sb::KEY).await?;
+    let (client_public, signature) = read_key(&data)?;
+    match exchange.finish(name, &client_public, c.protocol(), true) {
+        Some(k) if k.verify(&signature) => Ok(k),
+        _ => Err(farewell::illegal("Protocol error")),
+    }
+}
+
+/// The exchange before 26.4: the client makes the secret both sides encrypt with. Returns
+/// what the session server knows the connection by.
+async fn rsa_exchange(c: &mut Conn) -> io::Result<String> {
+    use super::older::rsa_key::RsaKey;
+    let key = tokio::task::spawn_blocking(RsaKey::get).await.map_err(|_| err("key task"))?;
+    let mut challenge = [0; 4];
+    ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut challenge).map_err(|_| err("no random numbers"))?;
+    let asks = c.protocol() >= super::older::V1_20_5;
+    c.send(cb::KEY, |b| {
+        b.str("");
+        b.var(key.public.len() as i32);
+        b.bytes(&key.public);
+        b.var(challenge.len() as i32);
+        b.bytes(&challenge);
+        if asks {
+            b.bool(true); // should authenticate
+        }
+    });
+    c.flush().await?;
+    let data = login_packet(c, sb::KEY).await?;
+    let mut r = Reader::new(&data);
+    let mut part = || -> io::Result<Option<Vec<u8>>> {
+        let n = r.uvar()? as usize;
+        Ok(key.open(r.take(n)?))
+    };
+    let (secret, answer) = (part()?, part()?);
+    let secret: [u8; 16] = match (secret, answer) {
+        (Some(s), Some(a)) if a == challenge => s.try_into().map_err(|_| farewell::illegal("Protocol error"))?,
+        _ => return Err(farewell::illegal("Protocol error")),
+    };
+    c.rd.enable_encryption(&secret, &secret);
+    c.wr.enable_encryption(&secret, &secret);
+    Ok(key.server_hash(&secret))
+}
+
 /// The login state: who is it, and may they come in?
 async fn log_in(c: &mut Conn, peer: SocketAddr, cfg: &Config, game: &GameHandle, shared: &Shared) -> io::Result<Account> {
     let data = login_packet(c, sb::HELLO).await?;
@@ -564,26 +652,14 @@ async fn log_in(c: &mut Conn, peer: SocketAddr, cfg: &Config, game: &GameHandle,
     let mut uuid = offline_uuid(&name);
     let mut properties: Vec<super::auth::Property> = Vec::new();
     if shared.online {
-        // 26.4 key exchange: we send an X25519 key and a salt, the client answers with its own
-        // key and an HMAC over the whole exchange, and both sides derive the same keys. The
-        // session server check comes next; encryption only starts once the client has
-        // acknowledged apply_options.
-        let exchange = super::keys::ServerExchange::new().ok_or_else(|| err("key generation failed"))?;
-        c.send(cb::KEY, |b| {
-            b.i64_be(exchange.salt);
-            b.str(super::keys::SERVER_NAME);
-            b.var(exchange.public.len() as i32);
-            b.bytes(&exchange.public);
-            b.bool(true); // should authenticate
-        });
-        c.flush().await?;
-        let data = login_packet(c, sb::KEY).await?;
-        let (client_public, signature) = read_key(&data)?;
-        let keys = match exchange.finish(&name, &client_public, super::PROTOCOL, true) {
-            Some(k) if k.verify(&signature) => k,
-            _ => return Err(farewell::illegal("Protocol error")),
+        // Until 26.4 a client sent its secret under the server's RSA key, and all that followed
+        // was encrypted at once.
+        let (hash, keys) = if c.protocol() < super::older::V26_4 {
+            (rsa_exchange(c).await?, None)
+        } else {
+            let keys = exchange_keys(c, &name).await?;
+            (keys.server_id.clone(), Some(keys))
         };
-        let hash = keys.server_id.clone();
         let (base, who) = (cfg.java.session_server.clone(), name.clone());
         let ip = cfg.prevent_proxy_connections.then(|| peer.ip());
         match tokio::task::spawn_blocking(move || super::auth::has_joined(&base, &who, &hash, ip)).await.map_err(|_| err("auth task"))? {
@@ -602,11 +678,13 @@ async fn log_in(c: &mut Conn, peer: SocketAddr, cfg: &Config, game: &GameHandle,
             }
         }
         // Switch encryption on: apply_options is the last plain packet each way.
-        c.send(cb::APPLY_OPTIONS, |b| b.u8(1)); // ConnectionOptionsPacket.FLAG_ENCRYPTION
-        c.flush().await?;
-        login_packet(c, sb::OPTIONS_APPLIED).await?;
-        c.rd.enable_encryption(&keys.client_to_server_key, &keys.client_to_server_iv);
-        c.wr.enable_encryption(&keys.server_to_client_key, &keys.server_to_client_iv);
+        if let Some(keys) = keys {
+            c.send(cb::APPLY_OPTIONS, |b| b.u8(1)); // ConnectionOptionsPacket.FLAG_ENCRYPTION
+            c.flush().await?;
+            login_packet(c, sb::OPTIONS_APPLIED).await?;
+            c.rd.enable_encryption(&keys.client_to_server_key, &keys.client_to_server_iv);
+            c.wr.enable_encryption(&keys.server_to_client_key, &keys.server_to_client_iv);
+        }
         super::services::ready().await;
     }
 
@@ -630,6 +708,12 @@ async fn log_in(c: &mut Conn, peer: SocketAddr, cfg: &Config, game: &GameHandle,
     if compress {
         c.send(cb::SETUP_COMPRESSION, |b| b.var(cfg.java.compression_threshold));
     }
+    // (Before 26.4 from this packet on.)
+    let at_once = c.protocol() < super::older::V26_4;
+    if compress && at_once {
+        c.rd.enable_compression();
+        c.wr.set_threshold(cfg.java.compression_threshold as usize);
+    }
     c.send(cb::LOGIN_FINISHED, |b| {
         b.uuid(&uuid);
         b.str(&name);
@@ -643,7 +727,7 @@ async fn log_in(c: &mut Conn, peer: SocketAddr, cfg: &Config, game: &GameHandle,
     login_packet(c, sb::LOGIN_ACKNOWLEDGED).await?;
     // Answered at once and with nothing else on the way: how far away the player is.
     let trip = told.elapsed();
-    if compress {
+    if compress && !at_once {
         c.rd.enable_compression();
         c.wr.set_threshold(cfg.java.compression_threshold as usize);
     }
@@ -783,12 +867,24 @@ async fn configure(c: &mut Conn, peer: SocketAddr, cfg: &Config, shared: &Shared
                 }
                 // Registries + tags: identical for every client, framed once at startup
                 // (tags the data packs changed are framed for each client).
-                c.wr.out.extend_from_slice(&shared.config_frames[0]);
-                match data::java_tags() {
-                    Some(body) => c.send(cb::CFG_UPDATE_TAGS, |b| b.bytes(&body)),
-                    None => c.wr.out.extend_from_slice(&shared.config_frames[1]),
+                if c.wr.older.is_some() {
+                    let mut r = Reader::new(data::java_config());
+                    while r.remaining() > 0 {
+                        let n = r.uvar()? as usize;
+                        let body = r.take(n)?;
+                        match data::java_tags() {
+                            Some(tags) if body.first() == Some(&(cb::CFG_UPDATE_TAGS as u8)) => c.send(cb::CFG_UPDATE_TAGS, |b| b.bytes(&tags)),
+                            _ => c.wr.frame(body),
+                        }
+                    }
+                } else {
+                    c.wr.out.extend_from_slice(&shared.config_frames[0]);
+                    match data::java_tags() {
+                        Some(body) => c.send(cb::CFG_UPDATE_TAGS, |b| b.bytes(&body)),
+                        None => c.wr.out.extend_from_slice(&shared.config_frames[1]),
+                    }
+                    c.wr.out.extend_from_slice(&shared.config_frames[2]);
                 }
-                c.wr.out.extend_from_slice(&shared.config_frames[2]);
                 next_task = true;
             }
             sb::CFG_ACCEPT_CODE_OF_CONDUCT if current == Some(CfgTask::CodeOfConduct) => next_task = true,
@@ -1059,6 +1155,8 @@ pub struct Record {
     /// Stream cipher key and state for each direction (hex), in online mode.
     read_cipher: Option<(String, String)>,
     write_cipher: Option<(String, String)>,
+    /// The client is of an older version.
+    older: Option<super::older::Kept>,
 }
 
 /// A number that tells one set of tags from another (FNV-1a over the packet).
@@ -1137,13 +1235,20 @@ pub fn resume_relayed(stream: crate::upgrade::relay::Stream, record: serde_json:
     // The client's frames keep their login-time shape; which packets get compressed is
     // this process's choice.
     let threshold = rec.compression.then(|| usize::try_from(cfg.java.compression_threshold).unwrap_or(usize::MAX));
-    let conn = Conn {
+    let mut conn = Conn {
         sock: Sock::Relay(stream),
         rd: FrameReader::resume(&unhex(&rec.buffered), rec.compression, cipher_unhex(&rec.read_cipher)),
         wr: FrameWriter::resume(cfg.compression_level, threshold, cipher_unhex(&rec.write_cipher)),
         stage: Stage::Play,
         last: None,
     };
+    if let Some(k) = &rec.older {
+        conn.wr.older = super::older::Older::resume(k);
+        if conn.wr.older.is_none() {
+            log::warn!("{} plays on a Java version that cannot join any more: dropped", rec.name);
+            return;
+        }
+    }
     tokio::spawn(async move {
         if let Err(e) = resume(conn, rec, resume_game, peer, cfg, game).await {
             log::debug!("java {peer}: {e}");
@@ -1493,6 +1598,9 @@ impl Play {
     fn new(c: Conn, cfg: &Config, game: &GameHandle, join: &crate::game::JoinInfo, name: Arc<str>, uuid: Uuid, properties: Arc<[super::auth::Property]>, view: u32, tune: tune::Tune, sim_view: i32, listing: bool) -> Play {
         let mut c = c;
         c.wr.set_level(tune.tuner.profile().compression);
+        if let Some(o) = &mut c.wr.older {
+            o.grows_from(join.world.seed());
+        }
         // Past the server's view distance there are only surface chunks, in worlds that have them.
         let far = join.world.far_options();
         let view = if far.is_some() { view } else { view.min(cfg.view_distance.max(2)) };
@@ -1616,6 +1724,7 @@ impl Play {
             buffered: hex(&self.c.rd.buf),
             read_cipher: cipher_hex(self.c.rd.cipher_state()),
             write_cipher: cipher_hex(self.c.wr.cipher_state()),
+            older: self.c.wr.older.as_ref().map(|o| o.keep()),
         }
     }
 
@@ -1640,10 +1749,7 @@ impl Play {
         self.c.flush().await?;
         // What the previous process had read but not handled.
         if resumed.is_some() {
-            while let Some(p) = self.c.rd.next()? {
-                let mut r = Reader::new(p.as_slice());
-                let id = r.var()?;
-                let body = r.rest().to_vec();
+            while let Some((id, body)) = self.c.next()? {
                 self.take_in(id, &body)?;
             }
             self.c.flush().await?;
@@ -1664,11 +1770,8 @@ impl Play {
                     if n == 0 { return Ok(()); }
                     let start = self.c.rd.buf.len() - n;
                     self.c.rd.decrypt_from(start);
-                    while let Some(p) = self.c.rd.next()? {
+                    while let Some((id, body)) = self.c.next()? {
                         received += 1;
-                        let mut r = Reader::new(p.as_slice());
-                        let id = r.var()?;
-                        let body = r.rest().to_vec();
                         self.take_in(id, &body)?;
                     }
                 }
@@ -1922,7 +2025,7 @@ impl Play {
             b.bool(!rule[1]); // respawn screen
             b.bool(rule[2]); // limited crafting
             b.extend_from_slice(&info);
-            b.bool(false); // online mode
+            b.bool(super::services::online());
             b.bool(secure); // enforces secure chat
         });
         let (difficulty, locked) = (self.difficulty, self.difficulty_locked);
@@ -2519,7 +2622,7 @@ impl Play {
                     return Ok(());
                 }
                 self.pos = Pos { x, y, z, yaw, pitch, on_ground: flags & 1 != 0 };
-                self.game.send(ToGame::Move { id: me, pos: self.pos, placed: self.placed });
+                self.game.send(ToGame::Move { id: me, pos: self.pos, placed: self.placed, turns: id == sb::MOVE_PLAYER_POS_ROT });
                 self.update_chunks(false);
             }
             sb::CLIENT_TICK_END => {
@@ -2541,7 +2644,7 @@ impl Play {
                     self.only_turns(yaw, pitch);
                 } else {
                     (self.pos.yaw, self.pos.pitch, self.pos.on_ground) = (yaw, pitch, on_ground);
-                    self.game.send(ToGame::Move { id: me, pos: self.pos, placed: self.placed });
+                    self.game.send(ToGame::Move { id: me, pos: self.pos, placed: self.placed, turns: true });
                 }
             }
             sb::MOVE_PLAYER_STATUS_ONLY if self.awaiting_tp == 0 => {
@@ -2549,7 +2652,7 @@ impl Play {
                 // (Said again it still counts: the server may have thought the player falls.)
                 if !self.dead {
                     self.pos.on_ground = on_ground;
-                    self.game.send(ToGame::Move { id: me, pos: self.pos, placed: self.placed });
+                    self.game.send(ToGame::Move { id: me, pos: self.pos, placed: self.placed, turns: false });
                 }
             }
             sb::KEEP_ALIVE => {
@@ -2956,7 +3059,7 @@ impl Play {
                         }
                         let [yaw, pitch] = turned(yaw, pitch);
                         self.pos = Pos { x: at[0].clamp(-3.0e7, 3.0e7), y: at[1].clamp(-2.0e7, 2.0e7), z: at[2].clamp(-3.0e7, 3.0e7), yaw, pitch, on_ground: false };
-                        self.game.send(ToGame::Move { id: me, pos: self.pos, placed: self.placed });
+                        self.game.send(ToGame::Move { id: me, pos: self.pos, placed: self.placed, turns: false });
                     }
                 }
             }
@@ -4346,7 +4449,7 @@ fn read_ask(id: i32, r: &mut Reader) -> io::Result<ClientAsk> {
 
 /// Vanilla's `LpVec3`: a small vector as three 15-bit fractions of a whole-number scale (one
 /// zero byte for nothing at all).
-fn read_lp_vec3(r: &mut Reader) -> crate::net::buf::DResult<[f64; 3]> {
+pub(super) fn read_lp_vec3(r: &mut Reader) -> crate::net::buf::DResult<[f64; 3]> {
     let low = r.u8()? as u64;
     if low == 0 {
         return Ok([0.0; 3]);

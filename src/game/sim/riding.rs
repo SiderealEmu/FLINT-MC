@@ -185,6 +185,7 @@ impl Sim {
         // ServerPlayer.startRiding: on the seat now, and the client is told where. Others get
         // there with their first turn as a rider.
         if is_player {
+            self.face_in_boat(vehicle, passenger);
             if let Some(pos) = self.seat_position(vehicle, passenger)
                 && let Some(p) = self.players.get_mut(&passenger)
             {
@@ -197,7 +198,6 @@ impl Sim {
                 // The client goes on facing where it does.
                 p.send(Event::TeleportBy { pos: np, by: Pos { yaw: 0.0, pitch: 0.0, ..np }, rel: super::commands::KEEP_TURN });
                 self.any_moved = true;
-                self.face_in_boat(vehicle, passenger);
             }
             self.tell_rider(passenger, vehicle);
         }

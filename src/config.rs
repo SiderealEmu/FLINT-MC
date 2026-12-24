@@ -476,6 +476,8 @@ pub struct JavaConfig {
     pub compression_threshold: i32,
     /// Announce the server to the LAN games list of Java clients (multicast, UDP 4445).
     pub lan_visibility: bool,
+    /// The oldest Java version whose players may join.
+    pub oldest_version: String,
     /// Mojang session server (only changed for testing).
     pub session_server: String,
     /// Where Mojang's keys for signed chat come from (only changed for testing).
@@ -595,7 +597,7 @@ impl Default for Config {
 
 impl Default for JavaConfig {
     fn default() -> Self {
-        Self { enabled: true, bind: "0.0.0.0:25565".into(), compression_threshold: 256, lan_visibility: true, session_server: "https://sessionserver.mojang.com".into(), services_server: "https://api.minecraftservices.com".into() }
+        Self { enabled: true, bind: "0.0.0.0:25565".into(), compression_threshold: 256, lan_visibility: true, oldest_version: "1.20".into(), session_server: "https://sessionserver.mojang.com".into(), services_server: "https://api.minecraftservices.com".into() }
     }
 }
 
@@ -795,6 +797,11 @@ compression_threshold = 256
 # game scans for LAN games (Flint announces itself there every 1.5 seconds, UDP 4445). Not
 # while enable_status is off or allowed_connection_ids is set.
 lan_visibility = true
+# The oldest Java version whose players may join, with nothing installed. What their game does
+# not know (new blocks, items and mobs) they see as the closest thing it has. Versions that
+# Flint does not speak yet stay out: this Flint speaks 26.1 and later. "26.4.1" lets only the
+# newest version in.
+oldest_version = "1.20"
 
 [bedrock]
 enabled = true

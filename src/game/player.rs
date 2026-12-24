@@ -957,6 +957,28 @@ impl Player {
         self.melee.grounded
     }
 
+    /// The server turns its body and head.
+    pub fn faces(&mut self, rot: [f32; 2]) {
+        [self.snap.pos.yaw, self.snap.pos.pitch] = rot;
+        self.moved = true;
+        // (Later than any teleport before it.)
+        self.tracker.facing = rot[0];
+        self.tracker.placed = self.placed.load(std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// What it stands on is to be looked for here: where it was last asked, or right below it if
+    /// it was put elsewhere since. Nowhere for who is in the air.
+    pub fn footing(&self) -> Option<super::combat::Footing> {
+        let (f, at) = (self.melee.footing, self.feet());
+        let near = (0..3).all(|a| (f.at[a] - at[a]).abs() < 1.0);
+        self.melee.grounded.then_some(if near { f } else { super::combat::Footing { at, came: [0.0; 3] } })
+    }
+
+    /// `Entity.setOnGroundWithMovement`, after a move by `came` to `at`.
+    pub fn stands(&mut self, on_ground: bool, at: [f64; 3], came: [f64; 3]) {
+        (self.melee.grounded, self.melee.footing) = (on_ground, super::combat::Footing { at, came });
+    }
+
     /// Experience dropped on death (vanilla: 7 per level, at most 100).
     pub fn death_xp(&self) -> i32 {
         (self.xp_level * 7).min(100)
