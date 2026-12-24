@@ -2296,7 +2296,7 @@ identity, so a login naming a player who is already on the console is taken as a
   things up while game rules change, [`states_fuzz.py`](../tools/parity/states_fuzz.py) does things
   to players who are dead, asleep, riding, spectating, blocking, eating or flying,
   and [`made_fuzz.py`](../tools/parity/made_fuzz.py) plays with items that data packs could make: any
-  item with any of its 104 components changed (`WIRE=1` compares how each value is sent). [`guess_fuzz.py`](../tools/parity/guess_fuzz.py) clicks in
+  item with one to three of its components changed (`WIRE=1` compares how each value is sent). [`guess_fuzz.py`](../tools/parity/guess_fuzz.py) clicks in
   screens as the real game does, which tells the server what it thinks each click has changed.
 - **What rolls dice.** [`tools/parity/growth_stats.py`](../tools/parity/growth_stats.py) stands 118
   small scenes (crops, saplings, vines, copper, ice, dripstone, coral, bone meal, rain and snow)
