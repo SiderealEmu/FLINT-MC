@@ -2,7 +2,7 @@
 
 This page has the details behind the [README](../README.md): how Flint was measured, why it
 is cheap to run, everything that works so far, every configuration option, how it was
-tested, and how the repository is laid out. What is still missing is on the
+tested, and how the repository is laid out. What is left to do is on the
 [to-do list](../TODO.md).
 
 | | Version | Protocol |
@@ -30,8 +30,8 @@ machine. All results, the settings and the past weeks are on the [benchmark page
 Measured on December 24, 2026.
 <!-- benchmark:end -->
 
-**This is not a like-for-like comparison of features.** Vanilla and Paper simulate the whole
-game, and Flint still leaves out some of it (see the [to-do list](../TODO.md)). The benchmark
+**The servers are not exactly alike.** No feature of vanilla is known to be missing from Flint, but
+small differences remain (see the [to-do list](../TODO.md)). The benchmark
 runs in offline mode; with online mode on, every Java server also spends CPU time encrypting
 what it sends.
 
@@ -61,7 +61,24 @@ what it sends.
   section that is built in goes back to vanilla's form, and is cut into cubes again a few
   seconds after the last change. New land is cut into cubes by the generator, once, before it
   is handed over: whoever needs a copy of it copies the small form. Ten players flying over
-  new land: 266 MB at the peak before, 244 MB now.
+  new land: 266 MB at the peak before, 244 MB now. All cubes of a chunk lie in one block of memory
+  that its copies share ([`src/world/bricks.rs`](../src/world/bricks.rs)): as some thirty blocks
+  of all sizes they left gaps between them.
+- **The edge of explored land stays packed until it is needed.** To go on with the land beside a
+  chunk, the generator has to know which of the 48 chunks around it exist, and how far they were
+  made. It used to open all of them, for every player at once. Now each stays the few kilobytes
+  it is in its file, and is only opened by a step that reads or builds in it. New land that waits
+  for its neighbours takes one, two or four bits for a block instead of sixteen while many
+  chunks wait ([`src/world/worldgen/layers.rs`](../src/world/worldgen/layers.rs)). Thirty players who
+  come back to thirty places of a world: 1,200 MB at the peak before, 700 MB now.
+- **A Bedrock skin is compressed once, for everybody.** Whoever joins is sent the skins of all
+  players, and one from the character creator is some 350 KB with its model. Each connection
+  used to write all of them down for itself and compress that: with 90 such players the server
+  took 276 MB at its peak. Now a skin is compressed when its player joins and lies in memory
+  only like that ([`SkinData`](../src/bedrock/skin.rs)). A deflate stream can be put together
+  from parts, so a player list is a row of references to those parts with a few bytes of its own
+  between them, and a part is only copied when its turn on the line comes. The peak is 138 MB,
+  and the same players take a third of the processor time to get in.
 - **Chunks nobody looks at are packed.** Most chunks around a player are only there to be
   seen: nothing reads them once they have been sent. Every 5 seconds Flint writes each chunk
   that was not read since the last round down in one piece and compresses it with LZ4: 80 KB
@@ -122,6 +139,12 @@ what it sends.
   the chunks' compressor. The first connection does so, the others copy the bytes
   (`src/java/sections.rs`). With 12,400 repeaters passing signals on, a packet has 135 bytes; vanilla's
   has 186.
+  Bedrock is told of every block by a packet of its own, and shows nothing before it has read all
+  packets of the tick. When 64 blocks or more change in a tick, those packets are sorted by the
+  kind of block, then by height and row, so that most differ from the one before in a single byte, and
+  they are packed once for all players who have the same of those chunks (`src/bedrock/blocks.rs`). Beside the
+  same repeaters a Bedrock player gets 208 KB a second instead of 274. Fewer blocks, such as the two
+  halves of a door, go out in the order they changed.
 - **Mob movement is encoded once.** All mob updates of a tick are one shared message. The first
   connection of each edition that needs it writes the packets, and every other one copies the
   ranges its player sees. Clients that are slowed down (far mobs, weak devices) take theirs
@@ -134,6 +157,16 @@ what it sends.
   (44 bytes) of whoever does. The game does the same with a relative move (14 bytes), so it gets that,
   and the last bits of the place (1/8192 block, half a degree) once they have stood still for 1.5
   seconds. 50 players who run and jump: 17% fewer bytes besides chunks (`Owed` in `game/mob/track.rs`).
+- **A step back over a chunk border costs nothing.** Vanilla has a Java client drop a chunk as soon as
+  it is out of view, and sends it all again when the player steps back, as somebody does all day who
+  works around one place. The client has room for two more rows of chunks on each side than it is
+  sent. Flint lets it keep them (`src/java/conn/held.rs`): it draws none of them, hears of the blocks
+  that change in there like in every other chunk, and needs nothing when they come back into view.
+  20 players who go about within 24 blocks of one place for 90 seconds get 113 MB, with all they are
+  sent on joining; it was 172, and is 254 to 268 with vanilla. Light can reach a chunk at the edge
+  of what a client has from land it does not have. Vanilla sends such a chunk's light every time it
+  changes. A client draws a chunk once it has all those around it, so Flint sends the light once, at
+  that moment.
 - **Path finding remembers the ground.** What a spot is to a walking mob follows from up to 26
   blocks (its own, the one below, and whatever burns, hurts or is wet around it). Each chunk
   keeps the answers, a byte a spot, in slabs of 16 x 8 x 16 blocks made where some mob first
@@ -185,16 +218,29 @@ what it sends.
   vanilla's time, and every hopper still moves its item in the same tick as vanilla's
   (`tools/parity/sleep_fuzz.py`). Redstone asks for the same
   blocks again and again, so the game keeps the ones it has just read and asks the world only
-  which have changed since (`src/world/recent.rs`): one plain read, no lock. A line of dust that
-  blinks takes less than half of vanilla's time (`tools/parity/machine_speed.py` times the same
-  machines on several servers).
+  which have changed since (`src/world/recent.rs`): one plain read, no lock.
+  `tools/parity/machine_speed.py` times the same machines on several servers.
+- **Redstone dust that knows its neighbours.** In vanilla a wire whose power changes tells 42
+  blocks, and each wire among them asks some 40 blocks for its power. A square of 8 by 8 wires that
+  goes on comes to more than 200 changes that way, most of them undone again. In Flint a wire
+  that has changed once remembers who can give it power and who of the 42 does anything when told
+  (`src/game/sim/dust.rs`), until something is built there. The changes still run in vanilla's
+  order, wire by wire, so repeaters and pistons hear of them in the same order and find the same
+  power. Where nobody but dust listens, that order cannot be seen, and a field that takes long
+  is worked out in one go, from the strongest wire down. Fields of dust take about a sixtieth of
+  vanilla's time, lines a thirtieth, dust with lamps and repeaters all along it an eighth. Tests
+  hold it to the plain way in random piles, and `FAMILY=dust tools/parity/block_fuzz.py` to vanilla.
 - **Blasts, flowing water and stuck arrows.** A blast sends 1,352 rays through the blocks around it.
   Flint keeps what each block does to a ray in one small cube around the blast, so a block is looked
   up once and a step of a ray costs a few additions (`src/game/sim/explosion.rs`). Flowing water looks
-  for the nearest drop one ring of blocks at a time and visits each block once, where vanilla tries
-  every way there is (`slope_distance` in `src/game/sim/fluids.rs`). An arrow that sticks in a block
+  for the nearest drop a whole ring of blocks at a time, kept as the bits of one number, where vanilla
+  tries every way there is (`slope_by_sets` in `src/game/sim/fluids.rs`). An arrow that sticks in a block
   only grows older until something beside it changes (`arrow_waits` in `src/game/sim/projectile.rs`).
   Tests hold all three to vanilla's own way of doing it, on random worlds.
+- **A pile of sand is told in one go.** When thousands of blocks start to fall in a tick, what a
+  player is told of each is made once for everyone who sees it, the blocks that went are one list, and
+  so are those that land. Who sees which item or falling block is a sorted list, gone through side by
+  side with the entities. 5,000 blocks of sand before 10 players: the slowest tick went from 52 to 29 ms.
 - **Functions run in vanilla's order without vanilla's queue.** Vanilla puts every command into a
   queue and takes it out again. Flint keeps the same queue
   ([`chain.rs`](../src/game/sim/commands/chain.rs)) for what has to wait, and runs what would be
@@ -203,6 +249,38 @@ what it sends.
   puts the rest of itself into the queue. `tools/parity/function_fuzz.py` makes data packs of
   random functions that call each other in every way and compares what is left behind, step by
   step, with a vanilla server.
+- **What a data pack asks every tick is asked once, and only for what it needs.** Packs that do
+  something every tick mostly find out that there is nothing to do: line after line begins with
+  the same `execute as @a at @s if score ...`. When a function is loaded, Flint notes which
+  lines begin alike and what each command can change. What a beginning came to is kept for the
+  lines below until something it depends on changes, and where nobody is left, all lines that
+  share it are passed over in one step ([`share.rs`](../src/game/sim/commands/share.rs)). A look
+  at an entity's or a block's data (`if data`, `@e[nbt={...}]`, `if items`) works out the fields
+  it names instead of the whole save file entry, `/data` compares without copying, predicates
+  become checks when the packs load, and whether a place is loaded is remembered until players
+  or forced chunks move. With five popular packs, one player and nothing going on, a tick takes
+  4.7 instead of 27.1 ms, 3.4 instead of 5.9, 2.4 instead of 4.9, 1.7 instead of 3.9 and 1.2
+  instead of 1.3; the vanilla server takes 26.3, 6.1, 6.2, 7.5 and 2.6. Test builds work
+  the looks out the long way as well and compare. A selector starts from the shortest list there
+  is: those with the tag, of the kind, near the place or with the score it asks for, and it passes
+  over dimensions where nobody is. Advancements that only ask for the player's other advancements
+  are looked at when one of those changed, not every tick. The words of an answer or an error are
+  put together only if there is somebody to hear them.
+- **Data is shared until somebody changes it.** Items, command storage, texts and saved entities
+  are trees of named values, and copying them was a quarter of the work of packs whose items
+  carry much data. A copy now shares its branches with the original; the first change gives the
+  changed branch entries of its own and leaves the rest shared ([`nbt.rs`](../src/nbt.rs)). Two
+  copies nobody touched are known to be equal without looking inside.
+- **The commands of data packs are read once and kept once.** The lines of a pack are made of the
+  same parts over and over. A part that was read before (`as @a[tag=x]`, `run return 0`) is
+  kept once and shared by every line that has it, so a pack with 165,000 commands takes 80 MB
+  instead of 800 ([`dispatch.rs`](../src/command/dispatch.rs), `Pool`). A function macro gets its commands from
+  values that are only known when it runs. The line reader follows the only path that can match without
+  copies, plain data is read at a look and only text that is wrong goes through the full
+  grammar (which is what finds the words for the error), lines whose values stayed the same are taken
+  over, and a macro that is asked for the same values again and again gets room for up
+  to 256 of them, where vanilla keeps 8
+  ([`made.rs`](../src/game/sim/commands/made.rs)).
 - **Compression state lives per thread, not per player.** zlib state takes hundreds of KB.
   Each worker thread keeps one copy that every connection borrows.
 - **The game loop sleeps when nothing happens.** It wakes on events, and runs at 20 Hz only
@@ -265,6 +343,23 @@ what it sends.
   per-block biomes, light and block entities) and saves changes back in the same format,
   every 5 minutes and on shutdown. It holds vanilla's `session.lock`, so two servers never
   write one world.
+- Backups of the running world: `/backup now` takes one while everybody plays on, and
+  `/backup restore` goes back to one with nobody disconnected ([Backups](backups.md)).
+- A history of who changed what, off by default: `/rollback` takes back what one player did, or what
+  was done in one area, and leaves the rest alone ([History and rollbacks](rollbacks.md)).
+- Replays and spectating: `/replay` records the game and plays it back inside the game, and
+  `/watch` looks through a player's eyes live, for both editions ([Replays](replays.md)).
+- Live updates: `upgrade` hands the running server to a new version while Java and Bedrock players
+  stay connected ([Live updates](live-updates.md)).
+- A world outlives a crash, a power cut and a full disk: whatever happens while Flint saves, each
+  file has what it had before or what it was to have, never half of either. Small files are made
+  beside the old ones and take their places once they are on the disk (`src/files.rs`; a thread
+  waits for the disk, the game does not). A chunk goes beside its older self in the region file,
+  whose header names the new one once it is on the disk (`src/world/region.rs`). Players, mobs,
+  chunks, scores and plugins' data are saved together, so what went from a chest to a player is in
+  one of them. A player's file or `level.dat` that cannot be read is kept under another name, and
+  the one before it is used. `tools/crash` tests this: it kills the server at random moments and at
+  chosen system calls, fills its disk, and cuts its power (a file system that is shut down at once).
 - Worlds of older versions: a world saved by 1.18 or later is upgraded as vanilla does it
   (`src/world/datafix`). The files go to their new places and the small ones are upgraded at the
   first start; chunks and mobs when they are read. `level.dat` is written last, so an upgrade
@@ -398,7 +493,7 @@ what it sends.
   where the server got, or is inside something it was not in before, is put back. The rules
   `player_movement_check` and `elytra_movement_check` turn the first of these off. Test
   clients have to walk: a jump of 20 blocks is refused on Flint now as on vanilla. Bedrock
-  clients are only held to the world border so far.
+  clients are held to the world border, and the [anti-cheat](anti-cheat.md) watches how they move.
 - Lighting: sky light and block light, updated incrementally as blocks change,
   including across chunk borders. Light stops at a face a block covers whole, as in vanilla:
   under a snow layer, a slab, stairs, a dirt path or farmland the sky light is cut, and two
@@ -437,8 +532,8 @@ what it sends.
   honoured, contents spill when the block breaks (shulker boxes keep theirs), and everything
   is saved in vanilla's block entity format. Loot chests get vanilla's item functions:
   random enchantments (single or by levels), potions, names, stew effects, goat horn
-  instruments and ominous bottle strength. Explorer maps wait for structures; until then,
-  as in vanilla when nothing is found, they are left out.
+  instruments and ominous bottle strength, and explorer and treasure maps that lead to the
+  structure they name (`sim/explore.rs`).
 - Furnaces, blast furnaces, smokers and brewing stands (both editions): fuel and cooking
   times come from vanilla's data-driven values (smokers and blast furnaces cook twice as fast
   and burn fuel twice as fast), progress bars, the lit block, experience and recipe unlocks
@@ -492,8 +587,7 @@ what it sends.
   banner markers added by using a map on a banner. The cartography table copies, locks and
   zooms out maps, and so do the crafting recipes (paper around a map, empty maps to copy).
   Maps are saved in vanilla's format and its map id counter. Bedrock players get the
-  same maps as pixels. Item frames showing maps come with entities, explorer maps with
-  structures.
+  same maps as pixels. Maps hang in item frames, and explorer maps show where their structure is.
 - Signs and hanging signs (both editions): placing one opens its editor, each side keeps its
   own four lines, formatting codes typed into them are dropped, dyes colour the text, glow
   ink sacs light it and ink sacs put it out, honeycomb seals the sign, and one player edits
@@ -737,10 +831,8 @@ what it sends.
   `minecraft.mined:minecraft.stone`) follow the counters. Other code reads a counter
   with `Sim::stat_value` (phantoms need the time since the last rest) and adds to one
   with `Sim::award_stat`, or `Player::stat_later` where only the player is at hand.
-  Not counted yet, because the features themselves are still to come: cauldron use (and
-  the cleaning of armour, banners and shulker boxes in one), villagers and raids. A few
-  "item used" counts are open too: spyglasses, armour put on with a
-  right-click and a raised shield.
+  `tools/parity/stats_diff.py` plays the same random session on vanilla and Flint and compares
+  what both counted.
 - Goat horns, lodestone compasses, the debug stick, the knowledge book and adventure
   mode's `can_break` / `can_place_on` (`sim/special_items.rs`). Bedrock asks the server
   where a lodestone compass points: its item carries a tracking handle (a hash of the
@@ -754,8 +846,7 @@ what it sends.
   and magma blocks. Water and lava placed by world generation start flowing when their
   chunk first ticks. Buckets pick up and pour water, lava and powder snow for players
   (with a server-side line of sight check, as vanilla does) and dispensers, putting out
-  campfires and candles. Mobs swimming, being pushed by currents and burning in lava, and
-  crops, fire spread and random ticks are next.
+  campfires and candles.
 - Boats, chest boats and rafts (both editions), ported from vanilla 26.4.1: they float,
   sink under still water, slide on land by the blocks under the hull (far on ice), ride
   streams, waterfalls and bubble columns (which shake them and throw riders out), and pull
@@ -875,7 +966,10 @@ what it sends.
   text (Bedrock's own text shape, the primitive shapes packet, on an invisible holder, placed
   and wrapped with Java's maths and glyph widths), for a block display that stands straight (a
   falling block that does not fall, at its size; the client drops one without gravity too,
-  unless it has the "no AI" flag as well) and for an interaction (an invisible stand
+  unless it has the "no AI" flag as well, and then never moves it, whatever it is told: one
+  that moves or turns into another block is sent anew where it is now, in steps of a quarter
+  block or more, five times a second at most, and the old one goes when the new one is drawn;
+  `bedrock/conn/steps.rs`) and for an interaction (an invisible stand
   with the same box, so a tap on it reaches the server and swings the arm). Item displays, and
   block displays that are turned or stretched, are shown the way Bedrock's map makers do it,
   without a resource pack (`bedrock/held.rs`): an invisible fox holds the item, and animations
@@ -1064,7 +1158,7 @@ what it sends.
   `.wasm` file into `plugins/` and it works for Java and Bedrock players alike, with nothing
   installed on their side: plugin commands appear in both editions' command lists, and
   messages, titles, items, mobs, blocks, sounds and particles reach each edition as its own
-  packets. Plugins handle more than 30 kinds of events, most of them cancellable: logins, chat,
+  packets. Plugins handle more than a hundred kinds of events, many of them cancellable: logins, chat,
   commands with tab completion, what players do (blocks, items, movement, sneaking, game
   modes, dimensions), mobs spawning, being hurt and dying, explosions, and blocks changing
   by themselves (growth, fire, fluids, redstone), which goes through one check at the
@@ -1341,7 +1435,8 @@ what it sends.
   client glide there. A bone that stands still costs nothing, nor does a mob no Java player
   sees.
   An event no plugin handles costs one bit test. Each runs sandboxed: memory cap, time limit per
-  event, no sockets, no files outside its folder and its database. A plugin that crashes is
+  event, no network but what the owner allows it in `[plugins.network]`, no files outside its folder
+  and its database. A plugin that crashes is
   disabled and the server carries on. `/plugins` lists them and `/plugins reload` reloads them.
   A clock runs during each call (`src/plugin/times.rs`): `/plugins times` adds up the last
   1,200 ticks, and a plugin that waits for another one's answer is not charged for it.
@@ -1398,7 +1493,7 @@ what it sends.
 
 ## Not done yet
 
-The [to-do list](../TODO.md) has everything that is still missing, by area, with what is
+The [to-do list](../TODO.md) has everything that is left to do, by area, with what is
 being worked on now.
 
 ## Running and configuration
@@ -1480,6 +1575,10 @@ everybody could join. `/whitelist on` and `off`, `/setidletimeout`, `/difficulty
 `/defaultgamemode` (these two when somebody types them, not when a function does) change their
 line in the file, and leave the rest as it is.
 
+These are Flint's own settings and the most used of vanilla's. The other ones of vanilla's
+`server.properties` (`spawn_protection`, `resource_pack`, `hardcore`, `enable_query` and so on) are
+in the file under the same names with `_`, with comments that explain them.
+
 ```toml
 motd = "A Flint server"
 max_players = 100
@@ -1511,6 +1610,7 @@ enabled = true
 bind = "0.0.0.0:25565"
 compression_threshold = 256   # -1 disables compression (good on a LAN)
 lan_visibility = true         # announce the server to LAN games lists (multicast, UDP 4445)
+oldest_version = "1.20"       # the oldest Java version that may join, see docs/older-java.md
 
 [bedrock]
 enabled = true
@@ -1567,8 +1667,12 @@ job_threads = 0           # plugins' jobs that run at once beside the game (0: h
 job_seconds = 60          # longest one of them may take
 require_pack = false      # true: players must accept the pack built from plugin items and blocks
 java_pack_url = ""        # where Java clients fetch that pack; empty = this server's Java port
+database_max_mb = 256     # how big each plugin's own SQL database may grow
 watch = false             # true: load the plugins again when a file in the folder changes (for whoever writes one)
 downloads = "console"     # who installs plugins from the network (/plugins get): console | operators | nobody
+
+[plugins.network]         # which hosts a plugin may reach, by plugin id (none by default)
+# webhooks = ["discord.com", "api.example.org:8443"]
 
 [plugins.web]             # where a plugin may show its web site, by plugin id (nowhere by default)
 # maps = "0.0.0.0:8123"
@@ -1589,7 +1693,7 @@ view_distance = 96        # the most a player sees, surface chunks included (rep
 watch = false             # update by itself when the binary on disk changes
 binary = ""               # the binary an update starts; empty = the one that is running
 
-[log]                     # logs/latest.log and the older logs beside it, see "Logs" below
+[log]                     # logs/latest.log and the older logs beside it, see "Logs" above
 enabled = true
 max_mb = 100              # the most room all logs together take; the oldest go first
 
@@ -1707,14 +1811,15 @@ distances, as vanilla tells them.
 every 5 seconds) and how fast chunks are taken in (Java: the client confirms every batch;
 Bedrock: how fast the transport drains). Every 2 seconds it looks at both. Chunks arriving
 slower than a new row of the view (of 32 chunks at most) per second while more are waiting, or latency well above
-the connection's own best (twice the best plus 150 ms), count as trouble. Four seconds of
+the connection's own best (twice the best plus 150 ms) in two answers in a row, count as trouble.
+(One late answer is none: a game stands still while it builds the world.) Four seconds of
 trouble take detail down a step; 30 quiet seconds bring a step back, and the wait doubles
 each time a returned step does not hold.
 
 | Step | View distance | Far-away mobs | Particles |
 |---|---|---|---|
 | 0 | full | every update | all |
-| 1 | 80 % | beyond 32 blocks: every 6 ticks | 50 % |
+| 1 | 80 % (full for a client that only answers late) | beyond 32 blocks: every 6 ticks | 50 % |
 | 2 | 60 % | beyond 24 blocks: every 9 ticks | 25 % |
 | 3 | 45 % | beyond 16 blocks: every 12 ticks | 10 % |
 
@@ -1772,9 +1877,8 @@ Bedrock player there and not here.
 request, as before. `adaptive = false` keeps the device classes and the pacing but never
 changes anything while a player plays.
 
-Not built: resource pack variants per device. Flint can offer Java players one resource
-pack (`resource_pack`), but Java clients say nothing about their device, and Flint does not
-serve Bedrock packs yet, which is where a lighter pack for weak devices would matter.
+Not built: resource pack variants per device. Every Bedrock player gets the same packs,
+though a lighter one would suit weak devices. Java clients say nothing about their device.
 
 ### Far terrain
 
@@ -1819,10 +1923,20 @@ land at the same time take turns.
 **No flashing.** Bedrock seems to throw a chunk away and draw it anew when it is sent whole a
 second time, which looks like a flash at the edge of the real chunks as one walks. So a Bedrock
 player is only told of the blocks that differ (`world/reveal.rs` finds them,
-`bedrock/conn/unveil.rs` sends them): those that can be seen from outside, usually a few leaves
-or a cave mouth, when the chunk comes within `real_distance`, and the caves and ores in the
-ground once the player is within four chunks (six where no daylight is), the nearest first and
-about a thousand at a time. A chunk with more than 16,384 blocks to change in plain sight is sent
+`bedrock/conn/unveil.rs` sends them), about a thousand at a time:
+
+- What can be seen from outside, usually a few leaves or a cave mouth, when the chunk comes within
+  `real_distance`.
+- Caves before they come into sight. Those within five sections that are open to where the player
+  is are told of at once (each section knows through which of its sides one can see to which other,
+  as the game's own hiding of caves does). In the dark the server also looks from the player's eyes
+  in 1,000 directions ten times a second, as far as `real_distance`, and from where they will be in
+  a second.
+- What is in the rock (ores, other kinds of stone: five sixths of all that differs) is seen by
+  nobody. It is told of within a section of the player, and within three once they stay for a
+  second.
+
+A chunk with more than 16,384 blocks to change in plain sight is sent
 whole.
 
 ### Split screen
@@ -1886,10 +2000,10 @@ identity, so a login naming a player who is already on the console is taken as a
   completed an encrypted Bedrock login and spawn. Unit tests cover the Java key derivation
   against the known answers Velocity and Gate test their ports with, AES-CFB8 against
   OpenSSL, the Bedrock key exchange, and token signatures (valid, wrong audience, unknown
-  key, forged client data). `flint-bench` still speaks the RSA login from before 26.4, so
-  its online mode no longer works against Flint. The real Mojang and Xbox Live
-  services could not be reached from the test machine, so a login with real accounts is
-  still to be confirmed.
+  key, forged client data). `flint-bench` logs in to online mode servers with 26.4's key exchange,
+  too. The test machine cannot reach the real Mojang and Xbox Live services. A real Xbox has
+  joined Flint in online mode with Microsoft accounts; a login with a real Java account is still
+  to be written down here.
 - **Signed chat.** [`tools/signed_chat_bot.py`](../tools/signed_chat_bot.py) plays three
   accounts against [`tools/fake_services.py`](../tools/fake_services.py), a local stand-in for
   Mojang's session and key services that a vanilla server can be pointed at too. They send
@@ -1925,7 +2039,7 @@ identity, so a login naming a player who is already on the console is taken as a
   other packet. Mojang's Bedrock Dedicated Server 1.26.71 served as the reference for the
   signaling, SDP answers and LAN packets. The RakNet survival checks still pass. Unit tests
   cover the identity assertions (Flint's verifies the way a client checks it) and the LAN
-  packet encryption. Not yet tried with the official game.
+  packet encryption. An iPhone and an Xbox have joined with the official game since.
 - **Survival, Java.** [`tools/survival_bot.py`](../tools/survival_bot.py) runs two Java
   players through mining, pickup, placing, dropping, fall damage, PvP, void death and
   respawn (11 checks), and records every packet. Vanilla's codecs, loaded with the full
@@ -2177,6 +2291,9 @@ identity, so a login naming a player who is already on the console is taken as a
   or a crowd of every mob to which things happen
   ([`tools/parity/crowd.py`](../tools/parity/crowd.py)), and compares all it was told with what a
   second player is told who joins afterwards.
+  [`tools/parity/roam_watch.py`](../tools/parity/roam_watch.py) has a Java player go to and fro over
+  chunk borders while blocks and lamps change in and out of view, and works out with vanilla's own
+  light engine whether both end up with the same blocks and light.
 - **What is somebody told on arrival?** [`tools/parity/join_fuzz.py`](../tools/parity/join_fuzz.py)
   changes a player (effects, attributes, experience, recipes ...), and once they left the world
   (rules, difficulty, border, scores, teams, boss bars, the clock ...), at random on both servers,
@@ -2242,6 +2359,28 @@ identity, so a login naming a player who is already on the console is taken as a
 - **What is counted.** [`tools/parity/stats_diff.py`](../tools/parity/stats_diff.py) runs any of
   these random tests and compares how much every statistic of the players grew on both servers and
   which advancement criteria they met.
+- **What is a player's game told?** A family of tests runs two vanilla servers and Flint side by
+  side, lets two players and a watcher in another dimension do random things on all three, and
+  compares every packet; what the two vanillas disagree about counts as chance.
+  [`told_fuzz.py`](../tools/parity/told_fuzz.py) runs random commands,
+  [`forms_fuzz.py`](../tools/parity/forms_fuzz.py) fills in editors, signs and books and clicks
+  through menus, [`edges_fuzz.py`](../tools/parity/edges_fuzz.py) plays at the world border and at
+  the top and bottom of the world, [`decor_fuzz.py`](../tools/parity/decor_fuzz.py) hangs up, clicks,
+  hits and shoots at frames, paintings, armor stands, leads, boats and carts,
+  [`rules_fuzz.py`](../tools/parity/rules_fuzz.py) lets players fight, die, dig, craft, sleep and blow
+  things up while game rules change, [`states_fuzz.py`](../tools/parity/states_fuzz.py) does things
+  to players who are dead, asleep, riding, spectating, blocking, eating or flying,
+  and [`made_fuzz.py`](../tools/parity/made_fuzz.py) plays with items that data packs could make: any
+  item with one to three of its components changed (`WIRE=1` compares how each value is sent).
+  [`rush_fuzz.py`](../tools/parity/rush_fuzz.py) sends what games on slow connections send: several
+  things in one go, and clicks in screens that have just closed or whose block is gone (`WITH=mobs`: the same with traders,
+  donkeys, and carts and boats with chests).
+  [`brew_fuzz.py`](../tools/parity/brew_fuzz.py) puts effects on players and mobs in every way there is:
+  commands, potions, arrows, clouds, food, milk, totems.
+  [`herd_fuzz.py`](../tools/parity/herd_fuzz.py) lets two players feed, tame, dye, saddle, leash, ride and hit
+  mobs that have anything written into them (`KIND=wolf,cat` picks kinds).
+  [`guess_fuzz.py`](../tools/parity/guess_fuzz.py) clicks in screens as the real game does, which
+  tells the server what it thinks each click has changed.
 - **What rolls dice.** [`tools/parity/growth_stats.py`](../tools/parity/growth_stats.py) stands 118
   small scenes (crops, saplings, vines, copper, ice, dripstone, coral, bone meal, rain and snow)
   a few hundred times over on both servers, gives them their random ticks and compares how often
@@ -2666,7 +2805,7 @@ identity, so a login naming a player who is already on the console is taken as a
   Files that are not plugins, and plugins built for a newer API version, are refused.
   A plugin of every API version since 0.51, made in the test from what is kept of that version
   (`plugin-sdk/older`) and using all of it, is fitted to this server's (`src/plugin/older.rs`).
-  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (518 checks) and `bplugin.js` (223 checks)
+  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (518 checks) and `bplugin.js` (225 checks)
   play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs),
   [`warden`](../plugin-sdk/examples/warden/src/lib.rs),
   [`gems`](../plugin-sdk/examples/gems/src/lib.rs),
@@ -2815,7 +2954,9 @@ identity, so a login naming a player who is already on the console is taken as a
   chunks, and after a teleport of five chunks exactly the 45 chunks that came within the
   real distance are sent again as real chunks (Java) or none is, and the blocks that differ are
   told of (Bedrock). `nethernet_bot farwalk` walks through a wide view and then compares every
-  block near it with those a player gets who has just joined there. `nethernet_bot farview` (Bedrock) asks for 96
+  block near it with those a player gets who has just joined there. `nethernet_bot cavefly` flies
+  through the longest cave it finds and looks in 1,500 directions at every step: at most 1
+  look in 2,000 may end at rock that is a cave on a second server without far terrain. `nethernet_bot farview` (Bedrock) asks for 96
   chunks, times them, and has a tower built 72 chunks away, of which every block must arrive.
   Unit tests: a tower at the side of a chunk is there from afar and the packet is under half
   the size; a house with a window keeps its inside and a closed one does not
@@ -2850,7 +2991,9 @@ identity, so a login naming a player who is already on the console is taken as a
 - **Real game clients.** The official Java game (26.4.1) and Bedrock on an iPhone (1.26.71)
   have joined and played. Java showed no problems. The first Bedrock sessions found packet
   ids, player physics flags and block shapes the earlier bots had let through, which is why
-  `bedrock_diff` exists: run against that build it reports each of them.
+  `bedrock_diff` exists: run against that build it reports each of them. An Xbox (1.26.71) has
+  joined from the LAN list since, in split screen too. The real Java games from 1.20 on have been
+  played with mouse and keys by a script (`tools/java_client`).
 
 ## Repository layout
 
@@ -2868,9 +3011,14 @@ src/
   bedrock/           RakNet, NetherNet (WebRTC, signaling, LAN discovery), login/StartGame/play
   data/              generated ids and mappings (from tools/gen_assets.py)
   plugin/            WebAssembly plugin runtime (wasmtime): loading, sandbox, server calls
+  replay/            recording the game and playing it back (docs/replays.md)
   backup/            backups of the running world, and going back to one (docs/backups.md)
   history/           who changed what, and taking it back (docs/rollbacks.md)
   upgrade/           live updates: handing a running server to a new process (docs/live-updates.md)
+  management/        vanilla's management server (JSON-RPC over WebSocket)
+  playtest/          tests of plugins without a game (flint --test-plugin)
+  skin/, looks/      skins across editions, and each edition's look for the other's players
+  machine/           measuring the machine at the first start
 vendor/sctp-proto/   the SCTP library with Flint's own sender (see its FLINT.md)
 plugin-sdk/          plugin format (wit/flint.wit), Rust SDK and example plugins
 assets/              generated binary data embedded in the executable
@@ -2897,6 +3045,7 @@ tools/
   tune_bot.py        scripted Java players for the device-aware tuning checks
   far_bot.py         scripted Java player for the far terrain checks
   anticheat_bot.py   scripted cheats, and honest players on bad lines, against the anti-cheat
+  crash/             kills the server at random moments, fills its disk, cuts its power
   fly_bot.py         fast flight at large render distances, with slow frames
   bedrock_diff/      compares Flint with Mojang's Bedrock server, packet by packet (see its README)
 bench/run_bench.py   benchmark harness (Linux; reads /proc)

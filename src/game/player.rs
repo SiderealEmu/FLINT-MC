@@ -4,7 +4,7 @@
 use super::inventory::{self, Inventory};
 use super::item::ItemStack;
 use super::{Edition, EventTx, PlayerSnapshot, Pos};
-use crate::nbt::{self, Compound, Tag};
+use crate::nbt::{self, Compound, Picked, Tag, Want};
 use crate::plugin::Onlookers;
 use std::borrow::Cow;
 use std::io::{Read, Write};
@@ -173,6 +173,8 @@ pub struct Player {
     /// A block the client said it finished before the server agreed: it breaks when its
     /// progress reaches 1, whatever is dug by then (`hasDelayedDestroy`).
     pub late_dig: Option<Dig>,
+    /// Items whose rest a Java client has yet to be told the end of, and the tick of it.
+    pub resting: Vec<(std::borrow::Cow<'static, str>, u64)>,
     pub using: Option<Using>,
     /// Ticks since the last attack or held-item change (attack cooldown).
     pub attack_ticker: u32,
@@ -195,6 +197,8 @@ pub struct Player {
     /// Bad words are hidden from this player if the server has a chat filter (sim/textfilter.rs).
     pub text_filter: bool,
     pub xp_delay: u8,
+    /// What the client thinks the click that comes next will come to.
+    pub guess: Option<Box<crate::game::hashed::Guess>>,
     pub health_dirty: bool,
     pub xp_dirty: bool,
     /// The player's age at the last level-up sound, and that sound's volume until it is heard.
@@ -466,21 +470,34 @@ impl Player {
         v
     }
 
+    /// The grid beside the inventory was changed by something other than a click
+    /// (`InventoryMenu.slotsChanged`): what it makes now.
+    pub fn own_grid_changed(&mut self) {
+        let mut own = super::menu::Menu::inventory();
+        let mut v = super::menu::View::new(&mut self.inv, &mut [], &mut own, false);
+        v.only = self.limited_crafting.then_some(&self.book.known);
+        v.update_result();
+    }
+
     /// Close the open screen: the cursor and any crafting grid go back into the inventory.
     /// Returns what did not fit, and the window of the container screen closed (None when
-    /// it was the inventory screen).
-    pub fn close_menu(&mut self) -> (inventory::Drops, Option<u8>) {
-        let drops = self.view().close();
+    /// it was the inventory screen). `gone`: the player goes too, and nothing goes back.
+    pub fn close_menu(&mut self, gone: bool) -> (inventory::Drops, Option<u8>) {
+        let drops = self.view().close(gone);
         let closed = (self.menu.kind != super::menu::MenuKind::Inventory).then_some(self.menu.window);
         if closed.is_some() {
             self.menu = super::menu::Menu::inventory();
+            if self.snap.edition == Edition::Java {
+                self.inv.take_back();
+            }
         }
         (drops, closed)
     }
 
-    /// The next container id (1..=99, like vanilla's 1..=100 but valid for Bedrock too).
+    /// The next container id (vanilla's 1..=100; Bedrock's end at 99).
     pub fn next_window(&mut self) -> u8 {
-        self.window = self.window % 99 + 1;
+        let most = if self.snap.edition == Edition::Java { 100 } else { 99 };
+        self.window = self.window % most + 1;
         self.window
     }
 
@@ -537,6 +554,13 @@ impl Player {
     pub fn forget_worn(&mut self, slot: usize) {
         if let (Some(a), Some(i)) = (self.emit.armor.as_mut(), super::sim::equip::WORN.iter().position(|s| *s == slot)) {
             a[i] = 0;
+        }
+    }
+
+    /// What is in this slot now got there without `onEquipItem`: nobody hears of it.
+    pub fn hush_worn(&mut self, slot: usize) {
+        if let (Some(a), Some(i)) = (self.emit.armor.as_mut(), super::sim::equip::WORN.iter().position(|s| *s == slot)) {
+            a[i] = self.inv.at(slot).id;
         }
     }
 
@@ -646,6 +670,7 @@ impl Player {
             dig: None,
             dug: Default::default(),
             late_dig: None,
+            resting: Vec::new(),
             using: None,
             attack_ticker: 0,
             swinging: None,
@@ -661,6 +686,7 @@ impl Player {
             text_filter: false,
             score: 0,
             xp_delay: 0,
+            guess: None,
             health_dirty: true,
             xp_dirty: true,
             level_up_age: 0,
@@ -735,6 +761,7 @@ impl Player {
     /// goes on in a creative one from there is still up in the air for the server (vanilla's
     /// `updatePlayerAbilities`; the client does not fly).
     pub fn lands_in_a_new_body(&mut self, default: u8) {
+        self.resting.clear();
         let java = self.snap.edition == Edition::Java;
         let flies = self.gamemode == 3 || java && self.gamemode == 1 && default == 3;
         if self.flying && !flies && !java {
@@ -746,6 +773,11 @@ impl Player {
         self.swinging = None;
         (self.fall_flying, self.fall_fly_ticks) = (false, 0);
         (self.impulse_grace, self.boarding_cooldown, self.portal.cooldown) = (0, 0, 0);
+        // Its screens are counted anew.
+        if java {
+            self.window = 0;
+            self.inv.count_anew();
+        }
     }
 
     /// Tell the client whether and how it may fly.
@@ -766,12 +798,16 @@ impl Player {
 
     #[inline]
     pub fn send(&self, ev: super::Event) {
+        self.send_shared(Arc::new(ev));
+    }
+
+    /// Send what others are sent as well.
+    pub fn send_shared(&self, ev: Arc<super::Event>) {
         if let Some(pos) = ev.places() {
             self.placed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             self.placed_facing.store(pos.yaw.to_bits(), std::sync::atomic::Ordering::Relaxed);
         }
         self.guard.hears(&ev);
-        let ev = Arc::new(ev);
         if let Some(t) = &self.tape {
             t.take_shown(self.snap.id, self.snap.dim, &ev);
         }
@@ -1071,14 +1107,15 @@ impl Player {
     }
 
     /// The slots that changed since the last look (`Inventory::take_changed`). New items may teach
-    /// recipes.
+    /// plugins' recipes.
     pub fn inventory_news(&mut self) -> u64 {
         let screen = if self.menu.kind == super::menu::MenuKind::Inventory { 0 } else { self.menu.window };
-        let shown = screen == 0 || self.menu.slots.last().is_some_and(|s| matches!(s.at, super::menu::At::Inv(_)));
+        // (Mostly at the end; a crafter has its result behind them.)
+        let shown = screen == 0 || self.menu.slots.iter().rev().any(|s| matches!(s.at, super::menu::At::Inv(_)));
         let news = self.inv.take_changed(screen, shown);
         let changed: Vec<u16> = (0..41).filter(|&i| news & (1u64 << i) != 0 && !self.inv.slots[i].is_empty()).map(|i| self.inv.slots[i].id).collect();
         if !changed.is_empty() {
-            let new = self.book.check_inventory(&self.inv, &changed);
+            let new = self.book.taught(&self.inv, &changed);
             if !new.is_empty() {
                 self.send(super::Event::RecipesUnlocked(new));
             }
@@ -1188,133 +1225,107 @@ impl Player {
     }
 
     pub fn to_nbt(&self) -> Compound {
-        let mut c = self.extra.clone();
+        self.save_some(Want::ALL)
+    }
+
+    /// The fields of the save that somebody asks for.
+    pub fn save_some(&self, want: Want) -> Compound {
+        let mut c = Picked::from(&self.extra, want);
         // (Whoever watches something is saved as they were before.)
         let back = self.watching.as_ref().map(|w| w.back);
         let p = back.map_or(self.snap.pos, |b| b.pos);
         let (dim, world) = back.map_or_else(|| (self.snap.dim, self.snap.dim.made()), |b| (b.dim, b.world));
         let (gamemode, before) = back.map_or((self.gamemode, self.previous_gamemode), |b| (b.gamemode, b.before));
-        c.insert("DataVersion", Tag::Int(crate::data::generated::DATA_VERSION));
-        c.insert("Pos", Tag::List(6, vec![Tag::Double(p.x), Tag::Double(p.y), Tag::Double(p.z)]));
-        c.insert("Rotation", Tag::List(5, vec![Tag::Float(p.yaw), Tag::Float(p.pitch)]));
+        c.put("DataVersion", || Tag::Int(crate::data::generated::DATA_VERSION));
+        c.put("Pos", || Tag::List(6, vec![Tag::Double(p.x), Tag::Double(p.y), Tag::Double(p.z)]));
+        c.put("Rotation", || Tag::List(5, vec![Tag::Float(p.yaw), Tag::Float(p.pitch)]));
         // The speed the server knows of (joining sets it to nothing, so it is never read back).
-        c.insert("Motion", Tag::List(6, self.melee.server_vel.iter().map(|&v| Tag::Double(v)).collect()));
-        c.insert("OnGround", Tag::Byte(self.melee.grounded as i8));
-        c.insert("Dimension", Tag::String(dim.key().into()));
-        match world {
-            0 => _ = c.remove(WORLD_NUMBER),
-            n => c.insert(WORLD_NUMBER, Tag::Long(n as i64)),
-        }
+        c.put("Motion", || Tag::List(6, self.melee.server_vel.iter().map(|&v| Tag::Double(v)).collect()));
+        c.put("OnGround", || Tag::Byte(self.melee.grounded as i8));
+        c.put("Dimension", || Tag::String(dim.key().into()));
+        c.put_or_remove(WORLD_NUMBER, || (world != 0).then_some(Tag::Long(world as i64)));
         let u = self.snap.uuid.as_u128();
-        c.insert("UUID", Tag::IntArray(vec![(u >> 96) as i32, (u >> 64) as i32, (u >> 32) as i32, u as i32]));
-        c.insert("Health", Tag::Float(self.health));
-        c.insert("warden_spawn_tracker", Tag::Compound(self.warden.save()));
-        c.insert("AbsorptionAmount", Tag::Float(self.absorption));
-        if let Some(r) = &self.root_vehicle {
-            c.insert("RootVehicle", Tag::Compound(r.clone()));
-        }
-        if !self.pearls.is_empty() {
-            c.insert("ender_pearls", Tag::List(10, self.pearls.clone()));
-        }
+        c.put("UUID", || Tag::IntArray(vec![(u >> 96) as i32, (u >> 64) as i32, (u >> 32) as i32, u as i32]));
+        c.put("Health", || Tag::Float(self.health));
+        c.put("warden_spawn_tracker", || Tag::Compound(self.warden.save()));
+        c.put("AbsorptionAmount", || Tag::Float(self.absorption));
+        c.put_some("RootVehicle", || self.root_vehicle.clone().map(Tag::Compound));
+        c.put_some("ender_pearls", || (!self.pearls.is_empty()).then(|| Tag::List(10, self.pearls.clone())));
         for (i, k) in SHOULDER_KEYS.iter().enumerate() {
-            if self.shoulder[i].0.is_empty() {
-                c.remove(k);
-            } else {
-                c.insert(*k, Tag::Compound(self.shoulder[i].clone()));
-            }
+            c.put_or_remove(k, || (!self.shoulder[i].0.is_empty()).then(|| Tag::Compound(self.shoulder[i].clone())));
         }
-        if self.effects.is_empty() {
-            c.remove("active_effects");
-        } else {
-            c.insert("active_effects", Tag::List(10, self.effects.iter().map(|e| Tag::Compound(e.write())).collect()));
-            super::attribute::put_effect_modifiers(self, &mut c);
+        c.put_or_remove("active_effects", || (!self.effects.is_empty()).then(|| Tag::List(10, self.effects.iter().map(|e| Tag::Compound(e.write())).collect())));
+        if want.has("attributes") {
+            super::attribute::put_effect_modifiers(self, &mut c.data);
+            super::attribute::put_used(self, &mut c.data);
         }
-        super::attribute::put_used(self, &mut c);
-        c.insert("foodLevel", Tag::Int(self.food as i32));
-        c.insert("foodSaturationLevel", Tag::Float(self.saturation));
-        c.insert("foodExhaustionLevel", Tag::Float(self.exhaustion));
-        c.insert("foodTickTimer", Tag::Int(self.food_timer as i32));
-        c.insert("fall_distance", Tag::Double(self.fall_distance));
-        c.insert("Fire", Tag::Short(self.env.fire.clamp(-32768, 32767) as i16));
-        c.insert("Air", Tag::Short(self.env.air as i16));
-        c.insert("HurtTime", Tag::Short(self.hurt_time as i16));
-        c.insert("DeathTime", Tag::Short(self.death_ticks.min(20) as i16));
-        c.insert("FallFlying", Tag::Byte(self.fall_flying as i8));
-        if self.env.frozen > 0 {
-            c.insert("TicksFrozen", Tag::Int(self.env.frozen));
-        } else {
-            c.remove("TicksFrozen");
-        }
-        c.insert("PortalCooldown", Tag::Int(self.portal.cooldown));
-        c.insert("SleepTimer", Tag::Short(self.sleep.counter as i16));
-        match self.sleep.bed {
-            Some(b) => c.insert("sleeping_pos", Tag::IntArray(b.to_vec())),
-            None => {
-                c.remove("sleeping_pos");
-            }
-        }
-        c.insert("XpLevel", Tag::Int(self.xp_level));
-        c.insert("XpP", Tag::Float(self.xp_progress));
-        c.insert("XpTotal", Tag::Int(self.xp_total));
-        c.insert("Score", Tag::Int(self.score));
-        c.insert("playerGameType", Tag::Int(gamemode as i32));
-        match before {
-            Some(g) => c.insert("previousPlayerGameType", Tag::Int(g as i32)),
-            None => {
-                c.remove("previousPlayerGameType");
-            }
-        }
-        match &self.last_death {
-            Some((dim, pos)) => {
-                let mut d = Compound::new();
-                d.insert("dimension", Tag::String(dim.clone()));
-                d.insert("pos", Tag::IntArray(pos.to_vec()));
-                c.insert("LastDeathLocation", Tag::Compound(d));
-            }
-            None => {
-                c.remove("LastDeathLocation");
-            }
-        }
-        c.insert("SelectedItemSlot", Tag::Int(self.inv.selected as i32));
+        c.put("foodLevel", || Tag::Int(self.food as i32));
+        c.put("foodSaturationLevel", || Tag::Float(self.saturation));
+        c.put("foodExhaustionLevel", || Tag::Float(self.exhaustion));
+        c.put("foodTickTimer", || Tag::Int(self.food_timer as i32));
+        c.put("fall_distance", || Tag::Double(self.fall_distance));
+        c.put("Fire", || Tag::Short(self.env.fire.clamp(-32768, 32767) as i16));
+        c.put("Air", || Tag::Short(self.env.air as i16));
+        c.put("HurtTime", || Tag::Short(self.hurt_time as i16));
+        c.put("DeathTime", || Tag::Short(self.death_ticks.min(20) as i16));
+        c.put("FallFlying", || Tag::Byte(self.fall_flying as i8));
+        c.put_or_remove("TicksFrozen", || (self.env.frozen > 0).then_some(Tag::Int(self.env.frozen)));
+        c.put("PortalCooldown", || Tag::Int(self.portal.cooldown));
+        c.put("SleepTimer", || Tag::Short(self.sleep.counter as i16));
+        c.put_or_remove("sleeping_pos", || self.sleep.bed.map(|b| Tag::IntArray(b.to_vec())));
+        c.put("XpLevel", || Tag::Int(self.xp_level));
+        c.put("XpP", || Tag::Float(self.xp_progress));
+        c.put("XpTotal", || Tag::Int(self.xp_total));
+        c.put("Score", || Tag::Int(self.score));
+        c.put("playerGameType", || Tag::Int(gamemode as i32));
+        c.put_or_remove("previousPlayerGameType", || before.map(|g| Tag::Int(g as i32)));
+        c.put_or_remove("LastDeathLocation", || {
+            let (dim, pos) = self.last_death.as_ref()?;
+            let mut d = Compound::new();
+            d.insert("dimension", Tag::String(dim.clone()));
+            d.insert("pos", Tag::IntArray(pos.to_vec()));
+            Some(Tag::Compound(d))
+        });
+        c.put("SelectedItemSlot", || Tag::Int(self.inv.selected as i32));
         // (`/data` shows the held stack too, the file does not: `Sim::ent_compare_nbt`.)
-        c.remove("SelectedItem");
-        let (inv, eq) = self.inv.to_nbt();
-        c.insert("Inventory", inv);
-        // (`PlayerEquipment.isEmpty` asks the hand, which is not among them, as well.)
-        if eq.0.is_empty() && self.inv.held().is_empty() {
-            c.remove("equipment");
-        } else {
-            c.insert("equipment", Tag::Compound(eq));
+        c.put_or_remove("SelectedItem", || None);
+        if want.has("Inventory") || want.has("equipment") {
+            let (inv, eq) = self.inv.to_nbt();
+            c.put("Inventory", || inv);
+            // (`PlayerEquipment.isEmpty` asks the hand, which is not among them, as well.)
+            c.put_or_remove("equipment", || (!eq.0.is_empty() || !self.inv.held().is_empty()).then_some(Tag::Compound(eq)));
         }
-        c.insert("recipeBook", Tag::Compound(self.book.to_nbt()));
+        c.put("recipeBook", || Tag::Compound(self.book.to_nbt()));
         // What vanilla always writes, though nothing of it is ever so for a player here.
-        let mut brain = Compound::new();
-        brain.insert("memories", Tag::Compound(Compound::new()));
-        c.insert("Brain", Tag::Compound(brain));
-        for k in ["Invulnerable", "seenCredits", "spawn_extra_particles_on_fall"] {
-            if c.get(k).is_none() {
-                c.insert(k, Tag::Byte(0));
+        c.put("Brain", || {
+            let mut brain = Compound::new();
+            brain.insert("memories", Tag::Compound(Compound::new()));
+            Tag::Compound(brain)
+        });
+        let usual = [("Invulnerable", Tag::Byte(0)), ("seenCredits", Tag::Byte(0)), ("spawn_extra_particles_on_fall", Tag::Byte(0)), ("current_impulse_context_reset_grace_time", Tag::Int(0))];
+        for (k, v) in usual {
+            if c.data.get(k).is_none() {
+                c.put(k, || v);
             }
         }
-        if c.get("current_impulse_context_reset_grace_time").is_none() {
-            c.insert("current_impulse_context_reset_grace_time", Tag::Int(0));
+        c.put("EnderItems", || super::container::write_items(&self.ender));
+        if want.has("abilities") {
+            let creative = self.gamemode == 1;
+            let spectator = self.gamemode == 3;
+            let mut ab = c.data.compound("abilities").cloned().unwrap_or_default();
+            ab.insert("invulnerable", Tag::Byte((creative || spectator) as i8));
+            ab.insert("mayfly", Tag::Byte((creative || spectator) as i8));
+            ab.insert("instabuild", Tag::Byte(creative as i8));
+            ab.insert("mayBuild", Tag::Byte((self.gamemode != 2 && !spectator) as i8));
+            ab.insert("flying", Tag::Byte(self.is_flying() as i8));
+            if ab.get("flySpeed").is_none() {
+                ab.insert("flySpeed", Tag::Float(0.05));
+                ab.insert("walkSpeed", Tag::Float(0.1));
+            }
+            c.data.insert("abilities", Tag::Compound(ab));
         }
-        c.insert("EnderItems", super::container::write_items(&self.ender));
-        let creative = self.gamemode == 1;
-        let spectator = self.gamemode == 3;
-        let mut ab = c.compound("abilities").cloned().unwrap_or_default();
-        ab.insert("invulnerable", Tag::Byte((creative || spectator) as i8));
-        ab.insert("mayfly", Tag::Byte((creative || spectator) as i8));
-        ab.insert("instabuild", Tag::Byte(creative as i8));
-        ab.insert("mayBuild", Tag::Byte((self.gamemode != 2 && !spectator) as i8));
-        ab.insert("flying", Tag::Byte(self.is_flying() as i8));
-        if ab.get("flySpeed").is_none() {
-            ab.insert("flySpeed", Tag::Float(0.05));
-            ab.insert("walkSpeed", Tag::Float(0.1));
-        }
-        c.insert("abilities", Tag::Compound(ab));
-        c.0.sort_by_key(|(k, _)| FIELDS.iter().position(|f| f == k).unwrap_or(FIELDS.len()));
-        c
+        c.data.0.sort_by_cached_key(|(k, _)| FIELDS.iter().position(|f| f == k).unwrap_or(FIELDS.len()));
+        c.data
     }
 }
 
@@ -1322,17 +1333,38 @@ pub fn data_path(world: &Path, uuid: &uuid::Uuid) -> PathBuf {
     world.join("players/data").join(format!("{}.dat", uuid.hyphenated()))
 }
 
+/// Whether there is a player's file, or the one before it.
+pub fn is_there(path: &Path) -> bool {
+    path.exists() || path.with_extension("dat_old").exists()
+}
+
+/// What was saved of a player.
 pub fn read_file(path: &Path) -> Option<Compound> {
-    let raw = std::fs::read(path).ok()?;
-    let mut out = Vec::new();
-    flate2::read::GzDecoder::new(&raw[..]).read_to_end(&mut out).ok()?;
-    match nbt::read_root(&out) {
-        Ok(c) => Some(c),
-        Err(e) => {
-            log::warn!("{}: unreadable player data ({e})", path.display());
-            None
-        }
+    let read = |path: &Path| -> std::io::Result<Compound> {
+        let raw = crate::files::read(path)?;
+        let mut out = Vec::new();
+        flate2::read::GzDecoder::new(&raw[..]).read_to_end(&mut out)?;
+        nbt::read_root(&out).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+    };
+    let wrong = match read(path) {
+        Ok(c) => return Some(c),
+        Err(e) => e,
+    };
+    // The one before is all there is if the server was cut off while it saved (vanilla looks
+    // there as well).
+    let there = wrong.kind() != std::io::ErrorKind::NotFound;
+    let old = read(&path.with_extension("dat_old")).ok();
+    if there {
+        // (It is out of the way of the next save, which would put it in the place of the old one.)
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let name = path.file_stem().map_or_else(Default::default, |n| n.to_string_lossy().into_owned());
+        let aside = path.with_file_name(format!("{name}_corrupted_{now}.dat"));
+        let kept = std::fs::rename(path, &aside).map_or_else(|e| format!("and cannot be set aside ({e})"), |()| format!("and is kept as {}", aside.display()));
+        log::error!("{} cannot be read ({wrong}), {kept}{}", path.display(), if old.is_some() { "; the one before it is used" } else { "" });
+    } else if old.is_some() {
+        log::warn!("{} is missing; the one before it is used", path.display());
     }
+    old
 }
 
 /// Write a save file the way vanilla does: to a temporary file, keeping the previous one as
@@ -1346,13 +1378,7 @@ pub fn write_file(path: &Path, c: &Compound) -> std::io::Result<()> {
     let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
     gz.write_all(&raw)?;
     let bytes = gz.finish()?;
-    let tmp = path.with_extension("dat_tmp");
-    crate::backup::gate::pass();
-    std::fs::write(&tmp, &bytes)?;
-    if path.exists() {
-        let _ = std::fs::rename(path, path.with_extension("dat_old"));
-    }
-    std::fs::rename(&tmp, path)
+    crate::files::replace_keeping(path, bytes, &path.with_extension("dat_old"))
 }
 
 #[cfg(test)]
@@ -1383,6 +1409,34 @@ mod tests {
             dim: Default::default(),
         };
         Player::new(snap, super::super::post::post().0, 0)
+    }
+
+    /// A player whose file is missing or broken is who they were one save before, and the broken
+    /// file is kept.
+    #[test]
+    fn the_file_before_is_used() {
+        let dir = std::env::temp_dir().join(format!("flint-player-old-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("p.dat");
+        let of = |n: i32| Compound::of([("n".into(), Tag::Int(n))].into_iter().collect());
+        let n = |path: &Path| read_file(path).and_then(|c| c.get("n")?.as_i64());
+        assert!(!is_there(&path) && n(&path).is_none());
+        write_file(&path, &of(1)).unwrap();
+        write_file(&path, &of(2)).unwrap();
+        assert_eq!(n(&path), Some(2));
+        // Cut off between two renames.
+        std::fs::remove_file(&path).unwrap();
+        assert!(is_there(&path));
+        assert_eq!(n(&path), Some(1));
+        write_file(&path, &of(3)).unwrap();
+        // Half a file.
+        std::fs::write(&path, &std::fs::read(&path).unwrap()[..20]).unwrap();
+        assert_eq!(n(&path), Some(1));
+        write_file(&path, &of(4)).unwrap();
+        assert_eq!((n(&path), n(&dir.join("p.dat_old"))), (Some(4), Some(1)));
+        let aside = std::fs::read_dir(&dir).unwrap().flatten().filter(|f| f.file_name().to_string_lossy().contains("_corrupted_"));
+        assert_eq!(aside.map(|f| f.metadata().unwrap().len()).collect::<Vec<_>>(), [20]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// However the fields were ordered in the file, they are written as vanilla writes them.

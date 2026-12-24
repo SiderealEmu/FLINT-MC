@@ -93,6 +93,12 @@ fn parse(id: &str, v: &serde_json::Value) -> Result<Loaded, String> {
     Ok(Loaded { adv, parent, criteria })
 }
 
+/// A text as the game writes it once it has read it: `{"text":"a"}` is only `"a"`.
+fn display_text(v: &serde_json::Value) -> Text {
+    let as_file = packs::json_text(v);
+    crate::game::component_format::component("custom_name", &as_file.0).val.map_or(as_file, Text)
+}
+
 fn parse_display(d: &serde_json::Value) -> Result<Display, String> {
     let icon = match d.get("icon") {
         Some(serde_json::Value::String(s)) => {
@@ -109,8 +115,8 @@ fn parse_display(d: &serde_json::Value) -> Result<Display, String> {
     if icon.is_empty() {
         return Err("Unknown icon item".into());
     }
-    let title = packs::json_text(d.get("title").ok_or("No key title")?);
-    let description = packs::json_text(d.get("description").ok_or("No key description")?);
+    let title = display_text(d.get("title").ok_or("No key title")?);
+    let description = display_text(d.get("description").ok_or("No key description")?);
     let frame = match d.get("frame").and_then(|f| f.as_str()).unwrap_or("task") {
         "task" => Frame::Task,
         "challenge" => Frame::Challenge,
@@ -204,11 +210,13 @@ struct Progress {
     /// By advancement: every requirement is met.
     done: Bits,
     times: BTreeMap<u32, i64>,
+    /// How often something changed.
+    changes: u64,
 }
 
 impl Progress {
     fn new(tree: &Tree) -> Progress {
-        Progress { criteria: Bits::new(tree.criteria), done: Bits::new(tree.list.len()), times: BTreeMap::new() }
+        Progress { criteria: Bits::new(tree.criteria), done: Bits::new(tree.list.len()), times: BTreeMap::new(), changes: 0 }
     }
     fn has(&self, a: &Advancement, place: usize) -> bool {
         self.criteria.get(a.first as usize + place)
@@ -220,6 +228,7 @@ impl Progress {
     fn set(&mut self, tree: &Tree, i: usize, place: usize, time: Option<i64>) {
         let a = &tree.list[i];
         let n = a.first + place as u32;
+        self.changes += 1;
         self.criteria.set(n as usize, time.is_some());
         match time {
             Some(t) => self.times.insert(n, t),
@@ -285,6 +294,8 @@ pub(in crate::game::sim) struct PlayerAdv {
     progress: Progress,
     visible: Bits,
     changed: BTreeSet<usize>,
+    /// Other than their file says.
+    unsaved: bool,
     roots: BTreeSet<usize>,
     first: bool,
     tab: Option<usize>,
@@ -295,7 +306,7 @@ pub(in crate::game::sim) struct PlayerAdv {
 /// The loaded advancements and every online player's progress.
 pub(in crate::game::sim) struct Advancements {
     pub tree: Arc<Tree>,
-    players: HashMap<i32, PlayerAdv>,
+    players: rustc_hash::FxHashMap<i32, PlayerAdv>,
     generation: u64,
     /// Every criterion's conditions, by trigger (triggers.rs).
     pub trig: Arc<Triggers>,
@@ -303,7 +314,7 @@ pub(in crate::game::sim) struct Advancements {
 
 impl Advancements {
     pub fn new() -> Self {
-        Advancements { tree: Arc::new(Tree::default()), players: HashMap::new(), generation: u64::MAX, trig: Arc::new(Triggers::default()) }
+        Advancements { tree: Arc::new(Tree::default()), players: Default::default(), generation: u64::MAX, trig: Arc::new(Triggers::default()) }
     }
 
     pub fn has_player(&self, id: i32) -> bool {
@@ -314,6 +325,11 @@ impl Advancements {
     /// nor its advancement is done (`PlayerAdvancements.registerListeners`).
     pub fn listening(&self, id: i32, i: usize, number: u32) -> bool {
         self.players.get(&id).is_some_and(|p| !p.progress.criteria.get(number as usize) && !p.progress.is_done(i))
+    }
+
+    /// How often `id`'s progress changed since their advancements were loaded.
+    pub fn changes(&self, id: i32) -> Option<u64> {
+        self.players.get(&id).map(|p| p.progress.changes)
     }
 
     pub fn track(&mut self, id: i32) -> Option<&mut triggers::Track> {
@@ -339,12 +355,12 @@ pub(in crate::game::sim) fn path(dir: &std::path::Path, uuid: &Uuid) -> std::pat
 
 impl PlayerAdv {
     fn new(uuid: Uuid, tree: &Tree) -> Self {
-        PlayerAdv { uuid, progress: Progress::new(tree), visible: Bits::new(tree.list.len()), changed: BTreeSet::new(), roots: BTreeSet::new(), first: true, tab: None, track: triggers::Track::default() }
+        PlayerAdv { uuid, progress: Progress::new(tree), visible: Bits::new(tree.list.len()), changed: BTreeSet::new(), unsaved: false, roots: BTreeSet::new(), first: true, tab: None, track: triggers::Track::default() }
     }
 
     /// Read the player's file (`load` + `applyFrom`).
     fn load(&mut self, tree: &Tree, file: &std::path::Path) {
-        let Ok(text) = std::fs::read_to_string(file) else { return };
+        let Ok(text) = crate::files::read_text(file) else { return };
         let json: serde_json::Value = match serde_json::from_str(&text) {
             Ok(v) => v,
             Err(e) => {
@@ -418,14 +434,17 @@ impl Sim {
         if let Some(pa) = self.cmd.adv.players.remove(&id) {
             let file = path(&self.world.dir, &pa.uuid);
             let text = pa.to_json(&self.cmd.adv.tree);
-            self.write_out(move || write_file(&file, &text));
+            write_file(&file, &text);
         }
     }
 
-    /// Save every online player's progress now.
+    /// Save the progress of every online player whose file is out of date.
     pub(in crate::game::sim) fn adv_save_all(&mut self) {
-        for pa in self.cmd.adv.players.values() {
-            write_file(&path(&self.world.dir, &pa.uuid), &pa.to_json(&self.cmd.adv.tree));
+        let adv = &mut self.cmd.adv;
+        for pa in adv.players.values_mut() {
+            if std::mem::take(&mut pa.unsaved) {
+                write_file(&path(&self.world.dir, &pa.uuid), &pa.to_json(&adv.tree));
+            }
         }
     }
 
@@ -450,6 +469,7 @@ impl Sim {
                 let Some((uuid, track)) = self.cmd.adv.players.get_mut(&id).map(|p| (p.uuid, std::mem::take(&mut p.track))) else { continue };
                 let mut pa = PlayerAdv::new(uuid, &tree);
                 pa.track = track;
+                pa.track.asked = Default::default();
                 pa.load(&tree, &path(&self.world.dir, &uuid));
                 self.cmd.adv.players.insert(id, pa);
             }
@@ -468,6 +488,10 @@ impl Sim {
                 continue;
             }
             self.in_ent_level(id, |s| s.combat_tick(id));
+            // (`ServerPlayer.tick`: what is earned behind the death screen shows after it.)
+            if self.players.get(&id).is_some_and(|p| p.body_gone()) {
+                continue;
+            }
             self.adv_player_tick(id);
             self.adv_flush(id, true);
         }
@@ -526,6 +550,7 @@ impl Sim {
         }
         let was_done = pa.progress.is_done(i);
         pa.progress.set(&tree, i, criterion, Some(now_ms()));
+        pa.unsaved = true;
         pa.changed.insert(i);
         if !was_done && pa.progress.is_done(i) {
             pa.roots.insert(tree.root(i));
@@ -552,6 +577,7 @@ impl Sim {
         }
         let was_done = pa.progress.is_done(i);
         pa.progress.set(&tree, i, criterion, None);
+        pa.unsaved = true;
         pa.changed.insert(i);
         if was_done && !pa.progress.is_done(i) {
             pa.roots.insert(tree.root(i));
@@ -701,14 +727,17 @@ impl Sim {
             }
             tr.track(id, n);
         }
+        if self.unheard(src) {
+            return tr.quietly();
+        }
         let key = if grant { "grant" } else { "revoke" };
         if list.len() == 1 {
             let name = tree.list[list[0]].name();
             if tr.total() == 0 {
                 return Err(if targets.len() == 1 {
-                    CmdError::tr(&format!("commands.advancement.{key}.one.to.one.failure"), vec![name, self.display_name(targets[0])])
+                    CmdError::tr(format!("commands.advancement.{key}.one.to.one.failure"), vec![name, self.display_name(targets[0])])
                 } else {
-                    CmdError::tr(&format!("commands.advancement.{key}.one.to.many.failure"), vec![name, t(targets.len())])
+                    CmdError::tr(format!("commands.advancement.{key}.one.to.many.failure"), vec![name, t(targets.len())])
                 });
             }
             let n2 = name.clone();
@@ -717,9 +746,9 @@ impl Sim {
             let count = list.len();
             if tr.total() == 0 {
                 return Err(if targets.len() == 1 {
-                    CmdError::tr(&format!("commands.advancement.{key}.many.to.one.failure"), vec![t(count), self.display_name(targets[0])])
+                    CmdError::tr(format!("commands.advancement.{key}.many.to.one.failure"), vec![t(count), self.display_name(targets[0])])
                 } else {
-                    CmdError::tr(&format!("commands.advancement.{key}.many.to.many.failure"), vec![t(count), t(targets.len())])
+                    CmdError::tr(format!("commands.advancement.{key}.many.to.many.failure"), vec![t(count), t(targets.len())])
                 });
             }
             self.respond(src, &tr, true, true, None, |p, _| Text::tr(&format!("commands.advancement.{key}.many.to.one.success"), vec![t(count), p]), |c, _| Text::tr(&format!("commands.advancement.{key}.many.to.many.success"), vec![t(count), t(c)]))
@@ -729,21 +758,24 @@ impl Sim {
     /// Grant or revoke one criterion (`performCriterion`).
     fn adv_perform_criterion(&mut self, src: &Source, targets: &[i32], grant: bool, i: usize, criterion: &str) -> CResult<i32> {
         let tree = self.cmd.adv.tree.clone();
-        let name = tree.list[i].name();
         let Some(place) = tree.list[i].criterion(criterion) else {
-            return Err(CmdError::tr("commands.advancement.criterionNotFound", vec![name, t(criterion)]));
+            return Err(CmdError::tr("commands.advancement.criterionNotFound", vec![tree.list[i].name(), t(criterion)]));
         };
         let mut tr = Tracker::new();
         for &id in targets {
             let ok = if grant { self.award(id, i, place) } else { self.revoke(id, i, place) };
             tr.track(id, ok as i32);
         }
+        if self.unheard(src) {
+            return tr.quietly();
+        }
+        let name = tree.list[i].name();
         let key = if grant { "grant" } else { "revoke" };
         if tr.total() == 0 {
             return Err(if targets.len() == 1 {
-                CmdError::tr(&format!("commands.advancement.{key}.criterion.to.one.failure"), vec![t(criterion), name, self.display_name(targets[0])])
+                CmdError::tr(format!("commands.advancement.{key}.criterion.to.one.failure"), vec![t(criterion), name, self.display_name(targets[0])])
             } else {
-                CmdError::tr(&format!("commands.advancement.{key}.criterion.to.many.failure"), vec![t(criterion), name, t(targets.len())])
+                CmdError::tr(format!("commands.advancement.{key}.criterion.to.many.failure"), vec![t(criterion), name, t(targets.len())])
             });
         }
         let n2 = name.clone();
@@ -763,9 +795,7 @@ fn write_file(path: &std::path::Path, text: &str) {
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    let tmp = path.with_extension("json.tmp");
-    crate::backup::gate::pass();
-    if let Err(e) = std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, path)) {
+    if let Err(e) = crate::files::write(path, text.into()) {
         log::error!("Couldn't save player advancements to {}: {e}", path.display());
     }
 }
@@ -779,6 +809,16 @@ pub(super) fn load_tree_for_tests() -> (Tree, Triggers) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Clients get texts as the game writes them, not as the file has them.
+    #[test]
+    fn texts_are_written_shortly() {
+        let d = parse_display(&serde_json::json!({"icon": {"id": "stone"}, "title": {"text": "", "extra": [{"text": "a"}, {"text": "b", "color": "red"}]}, "description": {"text": "..."}})).unwrap();
+        assert_eq!(d.description.0, Tag::String("...".into()));
+        let Tag::List(_, extra) = d.title.0.as_compound().unwrap().get("extra").unwrap() else { panic!() };
+        assert_eq!(extra.len(), 2);
+    }
+
 
     #[test]
     fn dates_round_trip() {

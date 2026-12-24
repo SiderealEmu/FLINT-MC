@@ -13,6 +13,7 @@ import { nowRunning, server } from './server.js'
 import { dueTask } from './time.js'
 import { arrived, gone } from './waiting.js'
 import { answered } from './web.js'
+import { own, sayWord } from './words.js'
 
 const plugin = module.default ?? module
 if (plugin === null || typeof plugin !== 'object') throw new TypeError('the plugin has to `export default` an object')
@@ -64,6 +65,19 @@ for (const [name, command] of Object.entries(plugin.commands ?? {})) {
   commands.set(name, { run, complete, typed: Boolean(forms?.length), spec: convert('CommandSpec', written, `commands.${name}`) })
 }
 
+// Words that texts can hold in braces, by what stands behind the plugin's id and a dot.
+const words = new Map()
+for (const [name, word] of Object.entries(plugin.words ?? {})) {
+  const { say, description = '' } = typeof word === 'function' ? { say: word } : word
+  if (typeof say !== 'function') throw new TypeError(`words.${name} has no \`say\``)
+  words.set(`${self.id}.${name}`, { say, description })
+}
+own.names = new Set(words.keys())
+own.say = (word, detail, about) => {
+  const known = words.get(word)
+  return known && call(`the word ${word}`, () => known.say.call(plugin, about, detail))
+}
+
 const jobs = plugin.jobs ?? {}
 for (const name in jobs) if (typeof jobs[name] !== 'function') throw new TypeError(`jobs.${name} has to be a function`)
 
@@ -96,7 +110,7 @@ function call(what, run) {
 /** What a handler returned, as the answer the event wants. Nothing: let it happen. */
 function answer(event, value) {
   const type = known[event]
-  if (event === 'onComplete') return value === undefined || value === null ? undefined : convert(type, value, event)
+  if (event === 'onComplete' || event === 'onWord') return value === undefined || value === null ? undefined : convert(type, value, event)
   const yes = event === 'onAsk' ? 'pass' : 'allow'
   try {
     return convert(type, value === undefined || value === true ? yes : value === false ? 'cancel' : value, `what ${event} returns`)
@@ -149,6 +163,7 @@ function tell(what, listeners) {
 const first = {
   onCommand: runCommand,
   onComplete: completeCommand,
+  onWord: sayWord,
   onTimer: task => {
     const due = dueTask(task)
     if (!due) return undefined
@@ -172,7 +187,7 @@ export const events = Object.fromEntries(
   Object.keys(known).map(event => {
     const [mine, theirs] = [first[event], plugin[event]]
     // An event nobody here wants is one Flint need not send again.
-    if (!mine && typeof theirs !== 'function') return [event, () => (event === 'onComplete' ? undefined : convert(known[event], 'unhandled', event))]
+    if (!mine && typeof theirs !== 'function') return [event, () => (event === 'onComplete' || event === 'onWord' ? undefined : convert(known[event], 'unhandled', event))]
     return [
       event,
       (...args) => {
@@ -233,6 +248,7 @@ export function enable() {
   for (const line of early) server.log('info', line)
   try {
     for (const { spec } of commands.values()) server.registerCommand(spec)
+    for (const [name, { description }] of words) server.registerWord({ name, description })
     const result = plugin.enable?.()
     // An `enable` that waits for something goes on later: from then on its errors are logged.
     let started = false

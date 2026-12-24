@@ -34,6 +34,10 @@ pub fn full_form(name: &str, v: Tag) -> Tag {
 
 /// Give the keys of `c` that lack a namespace Minecraft's (also after the `!` of a removal).
 fn named(c: &mut Compound) {
+    // (What only looks is not given data of its own.)
+    if c.0.iter().all(|(k, _)| k.contains(':')) {
+        return;
+    }
     for (k, _) in c.0.iter_mut().filter(|(k, _)| !k.contains(':')) {
         let (not, name) = k.strip_prefix('!').map_or(("", k.as_str()), |n| ("!", n));
         *k = format!("{not}minecraft:{name}").into();
@@ -278,6 +282,20 @@ impl ItemStack {
         c
     }
 
+    /// Whether its saved form (`to_nbt`) has this in the field `name`, without making that form.
+    pub fn shows(&self, name: &str, wanted: &Tag) -> bool {
+        match (name, wanted) {
+            _ if self.is_empty() => false,
+            ("id", Tag::String(id)) => id.strip_prefix("minecraft:") == Some(self.info().name),
+            ("count", Tag::Int(n)) => *n == self.count as i32,
+            ("components", Tag::Compound(all)) => self.components.as_ref().is_some_and(|have| {
+                let saved = |k: &str| k != "minecraft:map_post_processing";
+                have.0.iter().any(|(k, _)| saved(k)) && all.0.iter().all(|(k, v)| saved(k) && have.get(k).is_some_and(|is| crate::nbt::has_all(v, is)))
+            }),
+            _ => false,
+        }
+    }
+
     /// The same as an `ItemStackTemplate`, for items inside of components: a count of one is
     /// left out.
     pub fn to_template(&self) -> Compound {
@@ -306,16 +324,16 @@ impl ItemStack {
             let mut c = Box::new(c.clone());
             // Ids typed without a namespace (`/summon`, `/data`) are Minecraft's own.
             named(&mut c);
-            for (_, v) in c.0.iter_mut().filter(|(k, _)| k == "minecraft:enchantments" || k == "minecraft:stored_enchantments") {
-                if let Tag::Compound(e) = v {
-                    match e.0.iter_mut().find(|(k, _)| k == "levels") {
-                        Some((_, Tag::Compound(l))) => named(l),
+            for k in ["minecraft:enchantments", "minecraft:stored_enchantments"] {
+                if let Some(Tag::Compound(e)) = c.get_mut(k) {
+                    match e.get_mut("levels") {
+                        Some(Tag::Compound(l)) => named(l),
                         _ => named(e),
                     }
                 }
             }
-            for (k, v) in c.0.iter_mut().filter(|(k, _)| k == "minecraft:potion_contents") {
-                *v = full_form(&k[10..], std::mem::replace(v, Tag::Byte(0)));
+            if let Some(v) = c.get_mut("minecraft:potion_contents") {
+                *v = full_form("potion_contents", std::mem::replace(v, Tag::Byte(0)));
             }
             c
         });
@@ -567,32 +585,6 @@ impl ItemStack {
             components: (!comp.0.is_empty()).then(|| Box::new(comp)),
         })
     }
-}
-
-/// Skip a `HashedStack` (container_click): the server is authoritative, so the client's
-/// view of the result is only read past.
-pub fn skip_hashed_stack(r: &mut Reader) -> DResult<()> {
-    if !r.bool()? {
-        return Ok(());
-    }
-    r.var()?; // item
-    r.var()?; // count
-    let added = r.var()?;
-    if !(0..=256).contains(&added) {
-        return Err(DecodeError("bad hashed stack"));
-    }
-    for _ in 0..added {
-        r.var()?;
-        r.i32_be()?;
-    }
-    let removed = r.var()?;
-    if !(0..=256).contains(&removed) {
-        return Err(DecodeError("bad hashed stack"));
-    }
-    for _ in 0..removed {
-        r.var()?;
-    }
-    Ok(())
 }
 
 /// `DataComponentExactPredicate.STREAM_CODEC` (a trade's cost): the components a stack
@@ -933,16 +925,6 @@ pub(crate) fn encode_component(name: &str, v: &Tag, b: &mut Vec<u8>) -> bool {
             b.f32_be(v.as_f64().unwrap_or(1.0) as f32);
             true
         }
-        "banner_patterns" => {
-            // Layers: pattern holder (registry id + 1) and dye colour id.
-            let layers = super::banner::layers(Some(v));
-            b.var(layers.len() as i32);
-            for (p, d) in layers {
-                b.var(p as i32 + 1);
-                b.var(d as i32);
-            }
-            true
-        }
         "base_color" => match v {
             Tag::String(c) => match super::banner::dye_id(c) {
                 Some(d) => {
@@ -1075,20 +1057,6 @@ pub(crate) fn decode_component(name: &str, r: &mut Reader) -> DResult<Tag> {
         "rarity" => Tag::String(["common", "uncommon", "rare", "epic"].get(r.var()? as usize).copied().unwrap_or("common").into()),
         "potion_contents" => full_form(name, read_potion_contents(r)?),
         "potion_duration_scale" => Tag::Float(r.f32_be()?),
-        "banner_patterns" => {
-            let n = r.var()?;
-            if !(0..=64).contains(&n) {
-                return Err(DecodeError("too many banner layers"));
-            }
-            let mut layers = Vec::with_capacity(n as usize);
-            for _ in 0..n {
-                let p = r.var()? - 1;
-                let p = u16::try_from(p).ok().filter(|&p| (p as usize) < super::banner::patterns().len()).ok_or(DecodeError("inline banner pattern"))?;
-                let d = u8::try_from(r.var()?).ok().filter(|&d| d < 16).ok_or(DecodeError("bad dye"))?;
-                layers.push((p, d));
-            }
-            super::banner::layers_tag(&layers)
-        }
         "base_color" => Tag::String(super::banner::DYES.get(r.var()? as usize).ok_or(DecodeError("bad dye"))?.to_string()),
         "ominous_bottle_amplifier" => Tag::Int(r.var()?.clamp(0, 4)),
         "suspicious_stew_effects" => {

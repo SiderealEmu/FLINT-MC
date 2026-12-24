@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.102.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.106.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [JavaScript and TypeScript](js/README.md), one for
 [Python](python/README.md), and example plugins.
 
@@ -41,6 +41,7 @@ log, by `/plugins`, and in one line when you join.
 | `/plugins update <plugin>`, `/plugins update all` | gets the newer version and puts it to use |
 | `/plugins back <plugin>` | puts the version back that was there before; once more, and the newer one is back |
 | `/plugins get <address> [<plugin>]` | installs a plugin from the network |
+| `/plugins words`, `/plugins words <text>` | lists the [words](#words-that-stand-for-something) texts can hold, such as `{player.health}`, or says what becomes of a text |
 | `/plugins forbid <plugin> <what>`, `/plugins allow <plugin> <what>` | what a plugin may not do, such as ban players, and that it may again |
 
 Both editions complete these, and `/perm` below, word by word: the plugins you have, groups and
@@ -88,7 +89,7 @@ is more than most plugins need. `/plugins <plugin>` says which of these a plugin
 | `<what>` | A plugin that has it may |
 | --- | --- |
 | `commands` | type any command, as the console or as a player |
-| `operators` | make operators |
+| `operators` | make operators and change permissions (`set-group`, `set-member`) |
 | `bans` | kick and ban players and change the allow list |
 | `settings` | change server settings and game rules |
 | `worlds` | make worlds of its own |
@@ -306,7 +307,7 @@ tests/kits.test
 plugins and tests, as files or folders, and words that are in a test's name
 (`flint --test-plugin shop.wasm tests/kits.test backpack`). It ends with an error if a test fails,
 so it works in GitHub's checks and the like as well. The first time it gets the game's data, as a
-server does.
+server does. The [example plugins](examples) have tests to look at.
 
 **What players do**
 
@@ -358,8 +359,9 @@ remark.
 
 What to know:
 
-- A line that looks waits for it, up to five seconds of the game. `does not see` looks for one
-  second. What players see counts from the last line in which something was done.
+- A line that looks waits for it, up to five seconds of the game, and longer while a job or an answer
+  from the web is still to come. `does not see` looks for one second. What players see counts from the
+  last line in which something was done.
 - The world is flat, and the grass is at `y = -61`. Players join in the middle, at `0 -60 0`; what is
   32 blocks around it is there before anybody joins. It is noon, the weather is fine, and no animals or
   monsters come by themselves.
@@ -467,7 +469,7 @@ of these again".
 | `on_login` | someone is about to join (name, UUID, edition, address) | `LoginOutcome::Deny(reason)` |
 | `on_join`, `on_quit` | a player joined or is leaving | |
 | `on_announce` | the server is about to tell everyone that a player joined, left or died (`Announcement`) | yes (nothing is said), or other words (`ChatOutcome::Rewrite`) |
-| `on_chat` | a chat message | yes, or rewrite it (`ChatOutcome::Rewrite`) |
+| `on_chat` | a chat message | yes, or rewrite it (`ChatOutcome::Rewrite`), or say how the whole line looks (`ChatOutcome::Format("§6[VIP] Alex§7: §f{message}")`) |
 | `on_command`, `on_complete` | one of your commands is used, or tab-completed (Java) | `Cancel` shows the usage |
 | `on_player_command` | a player runs any command, vanilla ones too | yes |
 | `on_block_break`, `on_block_place` | a player breaks or places a block, or pours out a bucket (`face`: the side of the clicked block a new one goes against) | yes |
@@ -558,7 +560,8 @@ of these again".
 | `on_structure_arrive` | a moving structure got to where `move_structure` sent it (see [structures](#structures-that-move)) | |
 | `on_structure_click` | a player clicked, with either button, on a block of a moving structure that can be clicked on (see [structures](#clicks-and-chests-on-the-way)) | |
 | `on_structure_shot` | an arrow, trident, snowball or other projectile hit a block of a solid moving structure (see [structures](#shots-and-hoppers)) | it flies on through that structure |
-| `on_chunks_ready` | chunks the plugin asked for with `hold_chunks` are all there (only that plugin hears of it) | |
+| `on_chunks_ready` | chunks the plugin asked for with `hold_chunks` are all there, with who lives in them (only that plugin hears of it) | |
+| `on_followed_blocks` | blocks the plugin follows with `follow_blocks` came, went or turned, whatever did it, or the land they are in came into play or left it (only that plugin hears of it; see [where your machines are](#where-your-machines-are)) | |
 | `on_chunk_load`, `on_chunk_unload` | a chunk came into play because a player came near (`new` when it was just made), or left play | |
 | `on_form_response` | a player answered or closed a form the plugin showed (see below) | |
 | `on_menu_click`, `on_menu_close` | a player clicked a slot of an item menu the plugin showed, or the menu went from their screen | |
@@ -595,7 +598,8 @@ block before and after and a `BlockCause`:
 | `Piston`, `Other` | pistons, commands and everything else: reported, but not cancellable (stop a piston with `on_piston`) |
 
 Blocks that players break or place come through `on_block_break` and `on_block_place`
-instead, and blocks a plugin changes are not reported back to plugins.
+instead, and blocks a plugin changes are not reported back to plugins. To know where all blocks of
+a kind are, whatever put them there, [follow them](#where-your-machines-are).
 
 `server::get_origin()` tells, inside such an event, what is behind it: `block` is the block whose turn
 it is (the water that flows on, the fire that spreads, the catalyst under the sculk) and `entity` whoever
@@ -779,7 +783,8 @@ own](#worlds-of-your-own)), and calls work in any of them.
   water a Java player still swims, slowly. (The gems example's `/gems steer`.)
 - **Effects:** `add_effect`, `remove_effect`, `clear_effects`, `effects`, for players and
   mobs (`Effect::new("minecraft:speed", seconds, amplifier)`).
-- **Blocks:** `get_block`, `set_block`, `set_block_property`, `break_block` (with or without drops),
+- **Blocks:** `get_block` (air where the land is still to be made; `is_loaded` tells), `set_block`,
+  `set_block_property`, `break_block` (with or without drops),
   `block_data` and `merge_block_data` (signs, spawners and other block entities),
   `container` and `set_container_slot` (chests, barrels, hoppers, furnaces, jukeboxes,
   campfires, bookshelves, shelves, pots and lecterns, and blocks of your own that hold
@@ -787,7 +792,8 @@ own](#worlds-of-your-own)), and calls work in any of them.
   `insert_item` and `extract_item` (as a hopper does; see [machines](#machines)),
   `highest_block`, `biome`, `is_loaded`, `load_chunk` (asks for a chunk nobody is near; it
   is there a moment later), `hold_chunks` and `release_chunks` (keep them loaded; see
-  [worlds](#chunks-that-stay-loaded)), `fill_blocks` (a whole box at once, up to 32,768
+  [worlds](#chunks-that-stay-loaded)), `follow_blocks` (hear of every block of some kinds,
+  wherever it is; see [where your machines are](#where-your-machines-are)), `fill_blocks` (a whole box at once, up to 32,768
   blocks), `redstone_power` (the power a block there would receive, 0 to
   15), `set_redstone_output` (the signal a block of your own gives off),
   `set_side_redstone_output` and `side_redstone_power` (the same for one side only, as a
@@ -847,6 +853,8 @@ own](#worlds-of-your-own)), and calls work in any of them.
 - **Other plugins:** `ask(who, question, details)` asks one of them and has the answer at
   once, `publish(topic, payload)` tells all of them something (`on_message`): see
   [asking another plugin](#asking-another-plugin).
+- **Words in texts:** `words::fill_in` puts in what stands for `{player}` or `{bank.balance}`,
+  whoever knows it: see [words that stand for something](#words-that-stand-for-something).
 - **Logging:** `info!`, `warn!`, `error!` write to the server log, labelled with the
   plugin's id.
 
@@ -996,6 +1004,7 @@ them in `permissions.json` in the server's folder:
 /perm player Steve group add builders     put a player in a group
 /perm group builders parent add helpers   a group has what another group has
 /perm check Steve gems.give               see whether a player has it
+/perm group builders delete               a group is gone, and nobody is in it
 /perm player Steve | group builders | groups | nodes | reload
 ```
 
@@ -1019,6 +1028,71 @@ editions, also through `/execute`. Inside a command vanilla's own rules still ho
 player below level 2 cannot use entity selectors such as `@p`, so they give names or
 coordinates. A `*` entry covers vanilla's commands as well. The console, RCON, command
 blocks and functions keep their own levels.
+
+**What there is to say about a group or a player** is kept there, too: a prefix, a suffix, or anything
+else under a name of its own. It gives nobody a right; plugins show it.
+
+```
+/perm group vip set prefix "&6[VIP] "     &6 is a colour; the quotes keep the space at the end
+/perm player Steve set prefix "&c[Boss] " a player's own comes before their groups'
+/perm player Steve unset prefix           and the group's is back
+```
+
+Plugins read them with `player.value("prefix")`, which goes by the same order as permissions, or
+with `{player.prefix}` in a text (below). `set_value` says something about a player, such as a title
+they earned. `player.groups()`, `join_group` and `leave_group` are for shops that sell ranks and
+the like; `server::groups`, `set_group`, `remove_group`, `get_member` and `set_member` are all
+there is, for players who are away as well. An owner can forbid a plugin to change permissions and
+groups (`/plugins forbid shop operators`).
+
+### Words that stand for something
+
+An owner writes in your plugin's settings: `Hello {player}, you have {bank.balance} coins`. You have
+never heard of a bank, but one is running, and it knows. One call puts it all in:
+
+```rust
+let line = words::fill_in(self, &self.greeting, Some(&player));
+```
+
+- The game has words of its own: `{player}`, `{player.health}`, `{player.world}`, `{player.ping}`,
+  `{player.prefix}`, `{player.score:kills}`, `{player.statistic:custom/deaths}`, `{server.online}`,
+  `{server.tps}`, `{server.time}` and more. `/plugins words` lists them with those of all plugins,
+  and `/plugins words Hello {player}` tries a text out. `server::known_words` has the list.
+- `{word|otherwise}` says what stands there when there is nothing to say, or no such word:
+  `{bank.balance|no bank}`. Without that, a word nobody knows stays as it is, so a mistake is
+  seen; so do braces that are no word, such as JSON.
+- `{word:more}` tells the word more: which score, which place on a list.
+- The last value is the player the text is about, if there is one.
+- Fill in what owners and plugins wrote, never what a player typed: they could ask about others.
+  What a word stands for is not looked through again, so a name with braces in it does nothing.
+
+A plugin that knows something others may want to show has words, too. Their names begin with its id
+and a dot:
+
+```rust
+fn enable() -> Result<Self, String> {
+    words::register("bank.balance", "how many coins the player has")?;
+    // …
+}
+
+fn on_word(&mut self, word: String, detail: String, about: Option<Player>) -> Option<String> {
+    match word.as_str() {
+        "bank.balance" => Some(self.coins(&about?).to_string()),
+        "bank.richest" => self.richest(detail.parse().unwrap_or(1)), // {bank.richest:3}
+        _ => None, // nothing to say
+    }
+}
+```
+
+- What a plugin `offers` works as well: whatever bank a server has, `{economy.balance}` is the
+  `balance` of the one that offers an `economy`.
+- Answer from what you know: texts on the screen are filled in again and again.
+- `fill_in` does your own words itself. `server::fill_in` leaves them as they are, because a plugin
+  cannot be called while it is calling.
+- A plugin that waits for an answer itself cannot be asked meanwhile: its words are unknown then.
+
+The [`board`](examples/board/src/lib.rs) example is all this at once: a sidebar, the player list, names
+above heads and lines of chat, as the owner writes them in a text file.
 
 ### Words to click on
 
@@ -1447,7 +1521,7 @@ Good to know:
   square PNG, the same name twice) is left out with an error in the log, and the rest of
   the plugin still loads.
 - Checked so far with scripted clients of both editions, which read the packs and the
-  items as the games would. They have not been seen in a real game yet.
+  items as the games would, and seen in the real Java game. Not yet looked at in a real Bedrock game.
 
 ### Food, tools, armour and shields
 
@@ -1528,7 +1602,7 @@ Good to know:
   the cold out and gold calms piglins. `server::has_tag(TagKind::Item, ..)`, commands and data
   packs see it in that item's tags (`#minecraft:axes`). It is still an item of its own: no
   vanilla recipe takes it in that one's place.
-- Checked with scripted clients of both editions; not yet seen in a real game.
+- Checked with scripted clients of both editions, and seen in the real Java game, not yet in a real Bedrock game.
 
 ### Larger in the hand
 
@@ -1951,7 +2025,9 @@ fn on_block_place(&mut self, player: Player, pos: BlockPos, block: String, face:
   A model that does not fit, or that the plugin does not have, is left off with an error in
   the log, and the block is a cube with its pictures.
 - `shape(BlockShape::Slab)` is the lower half of a cube: things stand on it half a block up.
-  It can turn as `Horizontal` or not at all.
+  It can turn as `Horizontal` or not at all. A model for it has to cover all of the ground it
+  stands on, if only with a thin plate: Java's game draws no ground under a slab, so one would
+  look into the depths beside a smaller foot. (The log warns of such a model.)
 - `shape(BlockShape::Rod)` is a thin rod through the middle, a quarter of a block thick,
   along the way the block lies or faces, and upright for one that does not turn.
 - The two go together or alone. A model does not change what one walks against: a statue
@@ -2415,10 +2491,64 @@ Good to know:
 - Checked so far with scripted clients of both editions: they place the blocks (a block
   that turns facing them), read the states and ids the server sends, dig them and
   collect the drops, and one plays the
-  companion mod's part (reads the table, answers, digs at the real speed). They have not
-  been seen in a real game yet, the mod has not run in a real game yet, and the Bedrock block definitions follow the form the
+  companion mod's part (reads the table, answers, digs at the real speed). They were
+  seen in the real Java game, without the mod. The Bedrock block definitions follow the form the
   official server uses for its own blocks and, for the ones light goes through, for an
   add-on's blocks, not a custom block seen working in a game.
+
+#### Furniture: blocks larger than a block, and seats
+
+A table two blocks long, a wardrobe, a statue, a large machine: a block with a
+[model](#models-that-turn-and-spin) can take more places than its own (API 0.105). `takes` says
+how far each of the others is from it, -1 to 1 to the east, up and to the south, as the model
+stands as made: with its front to the north, so that the east is to the left of who looks at it.
+
+```rust
+CustomBlock::new("sofa", "Sofa", include_bytes!("../assets/cloth.png"))
+    .model("sofa") // 32 sixteenths wide
+    .turns(BlockTurn::Horizontal)
+    .takes(&[(1, 0, 0)])
+    .seat(0.5, 0.45, 0.4)
+    .seat(1.5, 0.45, 0.4)
+```
+
+It is one block with one item, and Flint does what is to be done for that:
+
+- It is placed where there is room for all of it: with one of its lowest places on the ground that
+  was clicked (its own, if there is room for the others then), or its highest under a ceiling.
+- Whichever of its places is dug, blown up or replaced, it goes as a whole and drops once. Pistons
+  do not move it.
+- Its model goes over all its places, so it can be up to three blocks wide each way. A picture
+  shows again in every block a box goes through, unless the face has a `uv` of its own.
+- In a slot it is a picture that Flint draws of the model, or your `item_texture`.
+- Players walk against a full cube in each of its places. Name those the model fills: the others
+  may stay out (the space under a table's end, say, cannot be walked through if you name it).
+
+In the world each place is a block with the property `part`: `0` is its own, `1` the first of the
+list and so on. All that belongs to the block is in the first one: its data, its items, the
+redstone it gives. Every event tells of that one, whichever was clicked, and the calls about data,
+items and redstone find it from any of them, so most plugins never look at `part`.
+`server::whole_block(pos)` tells all its places, and `server::set_block` puts it down whole (over
+whatever is there). Only `on_block_place` is asked for each place, so that protected land stays
+protected.
+
+**Seats.** Any block can have up to 16, of one place or several: `seat(x, y, z)` is a point in
+blocks from the lower corner of its own place, where whoever sits has their seat. A right click
+without sneaking takes the free seat nearest to it, and sneaking gets up again, to a free place
+before the block or beside it. They look to the block's front as they sit down; `seat_turned(x, y, z,
+180.0)` is a seat that looks the other way, for a table with a bench on both sides. A block that opens
+(`holds`) opens instead. What a plugin can do:
+
+- `server::sit_down(entity, pos, 0)` seats a player or a mob, `server::sitters(pos)` tells who sits
+  on each seat, and `server::dismount(entity)` has them get up.
+- Who sits rides something nobody sees, so `on_mount` is asked first and can say no, and
+  `on_dismount` tells that they got up. It is gone when they do, and never saved: whoever leaves the
+  game sitting comes back standing beside the block.
+
+On Java the whole model is drawn at the first place, and the others are barriers, which look like
+nothing; the server does the digging. On Bedrock each place draws its part of the model. The example
+[`parlour`](examples/parlour/src/lib.rs) has a table, a sofa, an armchair, a wardrobe, a clock and a
+statue, and has creatures sit down beside you.
 
 ### Plants and crops
 
@@ -2489,7 +2619,7 @@ CustomBlock::tall_plant(
   first 24 sound like grass to break, the others like stone; the real canes, saplings and
   tripwires keep working and look as always. **Bedrock** players get real plants of
   the plugin's, as many as there are.
-- Checked with unit tests and scripted clients of both editions; not yet seen in a real game.
+- Checked with unit tests and scripted clients of both editions, and seen in the real Java game, not yet in a real Bedrock game.
 
 ### Liquids of your own
 
@@ -2550,7 +2680,7 @@ Honey, oil, acid: `CustomBlock::fluid` makes a block that flows. From
   as a pressed plate, and aim at it as at those: a click on it reaches what is behind it all the
   same. **Bedrock** players see as many as there are, and look right through them.
 - Liquids that new land comes with (a data pack's lake) flow once something next to them changes.
-- Checked with unit tests and scripted clients of both editions; not yet seen in a real game.
+- Checked with unit tests and scripted clients of both editions, and seen in the real Java game, not yet in a real Bedrock game.
 
 ### Trees
 
@@ -2602,7 +2732,7 @@ Content::new()
   the gems example does in birch forests, or put one down at any time with `server::place_feature`.
 - Leaves take two of Java's places for blocks light goes through, and a sapling one of those for
   plants.
-- Checked with unit tests and scripted clients of both editions; not yet seen in a real game.
+- Checked with unit tests and scripted clients of both editions, and seen in the real Java game, not yet in a real Bedrock game.
 
 ### Models that turn and spin
 
@@ -2669,7 +2799,7 @@ server::spin_model(cog, ModelAxis::Y, 0.0)?;
 - Checked so far with scripted clients of both editions: Java gets the display, the
   pack's files and rotations a quarter turn apart every five ticks; Bedrock gets the
   entity type in its list, the properties, the pack's files and the entity with its
-  pose and spin. Neither has been seen in a real game yet; the Bedrock geometry's
+  pose and spin. Seen in the real Java game, not yet in a real Bedrock game; the Bedrock geometry's
   directions follow Mojang's sample models and Blockbench's export. On Bedrock a spin
   that changes speed jumps to a new angle.
 
@@ -2743,6 +2873,49 @@ if self.progress < 1.0 {
 - Checked so far with tests on the server and scripted clients of both editions. A Bedrock
   game moves cracks on by itself, so the server tells it the pace the machine has kept;
   one whose speed changes a lot is up to a step ahead or behind for a moment.
+
+#### Where your machines are
+
+A machine gets into the world in many ways: a player places it, `/setblock` or `/fill` does, a building
+or another plugin brings it along, a piston pushes it, it was there last year. And it goes in as many.
+Instead of an event for each of these, follow the blocks:
+
+```rust
+fn enable() -> Result<Self, String> {
+    server::follow_blocks(&["sprinkler:sprinkler"], true)?;
+    Ok(Self::default())
+}
+
+fn on_followed_blocks(&mut self, blocks: Vec<FollowedBlock>) -> Outcome {
+    for b in blocks {
+        match b.news {
+            // It is there now, or its chunk came into play. / Its state is another one (`true` above).
+            BlockNews::Here | BlockNews::Turned => _ = self.machines.insert(b.pos, b.block),
+            // It is not there any more. / Its chunk left play.
+            BlockNews::Gone | BlockNews::Away => _ = self.machines.remove(&b.pos),
+        }
+    }
+    Outcome::Allow
+}
+```
+
+- That is all there is to it: `machines` holds every one of them in the land that is in play, with its
+  state, after a restart and after `/plugins reload` too. A list in a file is not needed, and what a
+  machine has to remember is best kept on its block (`BlockPos::set_data`).
+- Kinds are ids of blocks, yours, the game's or another plugin's, and block tags (`#minecraft:beds`).
+  Another call takes the place of the one before; with an empty list you hear of nothing any more.
+- It is told at the beginning of the next tick, before the timers, as things are then: what came and
+  went within one tick is not among it, and nothing is told twice. What you do yourself is told as
+  well. With `false` you do not hear of a block that only turns into another state of its own: say so
+  if your plugin changes the states of many machines all the time and has no use for it.
+- It is for blocks that stand here and there, not for stone: a plugin can follow 100,000 at a time. One
+  that has more is told of none from then on, and the log says so. While nobody follows blocks this costs
+  nothing, and else next to nothing for all the other blocks that change.
+- To *stop* something from changing a block, use the events that ask: `on_block_place`,
+  `on_block_break`, `on_block_change`, `on_piston`, `on_explode`.
+
+The example [`sprinkler`](examples/sprinkler/src/lib.rs) is a machine that keeps fields wet, in some
+hundred lines.
 
 ### Structures that move
 
@@ -3006,8 +3179,8 @@ Content::new()
   shows what is missing.
 - Checked with scripted clients of both editions (crafting in the inventory grid on both,
   Java's recipe book, a blast furnace, the stonecutter's list and cut, a smithing table and a brewing stand
-  on Java, the smithing and brewing recipes a Bedrock game is sent); not yet in a real
-  game.
+  on Java, the smithing and brewing recipes a Bedrock game is sent). The recipe book and the
+  inventory grid were seen in the real Java game.
 
 A plugin can also look up what there is, for a recipe browser, a shop or a machine that
 crafts:
@@ -3539,7 +3712,8 @@ the game's caves and villages in them.
 
 Blocks can only be read and changed where the land is loaded, and nobody is in a new world
 yet. `hold_chunks` brings chunks in, made anew if need be, and keeps them loaded and running
-as `/forceload` does; `on_chunks_ready` gives the same list back when all of them are there:
+as `/forceload` does; `on_chunks_ready` gives the same list back when all of them are there,
+with the creatures and things that are in them:
 
 ```rust
 fn enable() -> Result<Self, String> {
@@ -3593,7 +3767,7 @@ player.set_sidebar("§6Bank", &[&format!("§f{coin} §e12")]);
   (see "Items of your own") keeps such players out.
 - Up to 1,024 icons on a server. Like items, they are fixed until the server restarts.
 - Checked so far by reading both packs back (the font entry and file for Java, the
-  glyph sheet for Bedrock). They have not been seen in a real game yet.
+  glyph sheet for Bedrock), and seen in the real Java game. Not yet looked at in a real Bedrock game.
 
 ### Several languages
 
@@ -4218,7 +4392,9 @@ and the answer comes back the same from both.
 
 ```rust
 // A menu of buttons.
-let form = Form::menu("Starter kits", "Pick the kit you want.").button("Miner").button("Farmer");
+let form = Form::menu("Starter kits", "Pick the kit you want.")
+    .button("Miner").with_item("minecraft:iron_pickaxe")    // a picture beside its words
+    .button("Farmer").with_item("minecraft:wheat_seeds");
 let number = player.show_form(&form)?;
 
 // A yes-or-no question.
@@ -4251,6 +4427,12 @@ fn on_form_response(&mut self, player: Player, form: u32, response: FormResponse
 
 - A field's value is `FormValue::Text`, `Toggle`, `Choice` (the option's number, from 0)
   or `Number`; a label's is `FormValue::Empty`, so the values line up with the fields.
+- `with_item` puts the picture of an item beside the words of the button before it: one of the game's,
+  or a plugin's (`gems:ruby`), blocks among them. `with_icon` does the same with an icon of a plugin's
+  own (`gems:coin`, see [Icons in text](#icons-in-text)). Java draws it as high as the words, Bedrock
+  larger, on the left. The game's own blocks show one side, as neither game can draw them turned
+  there; a plugin's block with a model is seen as in a slot. An item nobody has is an error. Players on
+  Java versions before 1.21.9 see the words alone.
 - A player has one form at a time. A new one closes the one before, whose plugin hears
   `Closed`. Closing a question counts as "no", and closing a menu with a single button
   counts as that button. A player who leaves the server answers nothing.
@@ -4447,8 +4629,8 @@ player.set_tab_list("§6My server", "§7Have fun");   // "" and "" takes it away
   call does nothing for its players.
 - What a plugin put on a screen goes away when the plugin stops or is reloaded.
 - Checked so far with scripted clients of both editions, and Java's dialogs, menu
-  screens, toasts and books were read with the game's own code. They have not been
-  seen in a real game yet. Some details rest on how the games are known to behave, not
+  screens, toasts and books were read with the game's own code and seen in the
+  real Java game. Not yet looked at in a real Bedrock game. Some details rest on how the games are known to behave, not
   on a test: how a Java game writes a switch and a slider into its answer (Flint reads
   the plausible forms), whether a Bedrock game leaves labels out of its answer (Flint
   reads both), the chest a Bedrock item menu opens on (the method Geyser uses for
@@ -4537,8 +4719,8 @@ player.remove_mark("quest");
 - Marks stay through deaths and journeys, and go when the plugin stops or the player leaves. The game
   rule `locator_bar` is about players and mobs only.
 - The example [`scout`](examples/scout/src/lib.rs) leads players to what `/find` finds, and to one
-  another. Checked with scripted clients of both editions and the code of the Java client; not seen
-  in a real game yet.
+  another. Checked with scripted clients of both editions and in the real
+  Java game, not yet in a real Bedrock game.
 
 ### Scenes: the camera and the dark
 
@@ -4582,8 +4764,8 @@ player.fade_screen(0x000000, 10, 20, 10);   // black in half a second, for a sec
   maps"); `fade_screen` returns false for a Java player who turned the pack down.
 - The example [`cinema`](examples/cinema/src/lib.rs) makes scenes in the game: stand somewhere,
   `/scene add intro`, stand somewhere else, `/scene add intro 5s`, and `/scene play intro`.
-  Checked with scripted clients of both editions and the code of the Java client; not seen in a
-  real game yet.
+  Checked with scripted clients of both editions and in the real Java game,
+  not yet in a real Bedrock game.
 
 ### Many blocks at once
 
@@ -5151,6 +5333,13 @@ The [`examples/`](examples) folder shows all of this.
 - [`mason`](examples/mason/src/lib.rs) is a small world editor: mark a box with an axe, then `/mason set`,
   `replace`, `walls`, `copy`, `paste right` and `undo`; `load` and `save` for the files of WorldEdit,
   Litematica and structure blocks of both editions.
+- [`board`](examples/board/src/lib.rs) shows a sidebar, texts around the player list, names and lines
+  of chat as the owner writes them in `plugins/board/board.txt`, with [words](#words-that-stand-for-something)
+  such as `{bank.balance}` that any other plugin fills in.
+- [`parlour`](examples/parlour/src/lib.rs) is furniture larger than a block and seats: a table, a sofa,
+  a wardrobe, a statue, and `/invite` has the nearest creature sit down beside you.
+- [`sprinkler`](examples/sprinkler/src/lib.rs) is a machine that keeps the field around it wet, and
+  knows of every sprinkler however it got there (see [where your machines are](#where-your-machines-are)).
 - [`survey`](examples/survey/src/lib.rs) counts what the ground around you is made of, thousands of
   chunks if you like, on other cores while the game goes on.
 - [`outlook`](examples/outlook/src/lib.rs) shows land from far away, before anyone was there: to a mod in
@@ -5182,7 +5371,8 @@ cargo build --release --target wasm32-wasip2 --workspace
 
 Other pictures of a held item for Bedrock players, pictures in the lower half of the screen,
 brewing in a bottle of a plugin's own, entity selectors for players below level 2
-(`minecraft.command.selector`) and UDP.
+(`minecraft.command.selector`), furniture over several blocks in buildings that are pasted mirrored
+(turned ones have it) and UDP.
 
 ## Limits and the sandbox
 

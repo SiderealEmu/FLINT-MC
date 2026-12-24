@@ -76,6 +76,19 @@ pub struct BlockPredicate {
     pub tag: bool,
     pub props: Vec<(String, String)>,
     pub nbt: Option<Compound>,
+    /// Of a block, not a tag (whose blocks change with the packs): its first state, and a bit
+    /// for each of its states, set if it has the properties.
+    pub fits: Option<(u16, Box<[u64]>)>,
+}
+
+impl BlockPredicate {
+    /// Whether a state is of this block with these properties; `None` for a tag.
+    #[inline]
+    pub fn fits(&self, state: u16) -> Option<bool> {
+        let (first, bits) = self.fits.as_ref()?;
+        let n = state.wrapping_sub(*first) as usize;
+        Some(bits.get(n >> 6).is_some_and(|w| w >> (n & 63) & 1 != 0))
+    }
 }
 
 /// `item_stack`: an item with its component patch.
@@ -155,7 +168,7 @@ pub enum ScoreHolder {
     Name(std::sync::Arc<str>),
     /// A UUID as typed: the entity with it, or that text as a name when there is none.
     Uuid(Uuid, String),
-    Selector(Selector),
+    Selector(Box<Selector>),
 }
 
 /// An NBT path node (`foo`, `foo[0]`, `foo[]`, `foo{a:1}`, `[{a:1}]`, `{a:1}`).
@@ -175,6 +188,16 @@ pub struct NbtPath {
     pub nodes: Vec<PathNode>,
     /// Where each node ends in `text` ("Found no elements matching <text up to it>").
     pub ends: Vec<usize>,
+}
+
+impl NbtPath {
+    /// The one field of the whole that all it finds is in, if there is only one.
+    pub fn field(&self) -> Option<&str> {
+        match self.nodes.first()? {
+            PathNode::Child(name) | PathNode::MatchChild(name, _) => Some(name),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -197,6 +220,40 @@ pub enum IdOrInline {
     Inline(Tag),
 }
 
+/// A predicate written out in a command. It is read when it is first asked, and again only once the
+/// data packs were loaded anew: `execute if predicate {...}` may run for every mob in every tick.
+#[derive(Debug)]
+pub struct Test {
+    tag: Tag,
+    read: parking_lot::RwLock<Option<(u64, TestRead)>>,
+}
+
+type TestRead = Result<std::sync::Arc<crate::game::predicate::Cond>, String>;
+
+impl PartialEq for Test {
+    fn eq(&self, other: &Test) -> bool {
+        self.tag == other.tag
+    }
+}
+
+impl Test {
+    pub fn new(tag: Tag) -> Test {
+        Test { tag, read: Default::default() }
+    }
+
+    pub fn cond(&self) -> TestRead {
+        let load = crate::data::items::overlay_load();
+        if let Some((of, read)) = &*self.read.read()
+            && *of == load
+        {
+            return read.clone();
+        }
+        let read = crate::game::predicate::direct_condition(&crate::game::predicate::plain(&self.tag)).map(std::sync::Arc::new);
+        *self.read.write() = Some((load, read.clone()));
+        read
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Arg {
     Bool(bool),
@@ -210,15 +267,16 @@ pub enum Arg {
     Id(String),
     /// A tag (`#minecraft:logs`), normalised without `#`.
     TagId(String),
-    Entity(Selector),
-    Profiles(Selector),
+    /// (Large things are boxed: most arguments are small, and packs have many.)
+    Entity(Box<Selector>),
+    Profiles(Box<Selector>),
     ScoreHolder(ScoreHolder),
     Pos(Coords),
     /// A rotation: yaw and pitch.
     Rotation([Coord; 2]),
     Angle(Coord),
     Block(BlockInput),
-    BlockPred(BlockPredicate),
+    BlockPred(Box<BlockPredicate>),
     Item(ItemInput),
     ItemPred(ItemPredicate),
     Text(Text),
@@ -245,6 +303,7 @@ pub enum Arg {
     NamedSlots(String, Vec<i32>),
     Enum(&'static str),
     Inline(IdOrInline),
+    Test(std::sync::Arc<Test>),
 }
 
 pub const TEAM_COLORS: [&str; 17] = [
@@ -277,13 +336,13 @@ pub fn entity_type_exists(id: &str) -> bool {
 }
 
 /// A player's name in quotes (Bedrock players' names may have blanks; vanilla, which knows no
-/// such names, reads up to the first blank). Without a closing quote it is none, and nothing is
-/// read.
-fn quoted_name(r: &mut Reader) -> Option<String> {
+/// such names, reads up to the first blank). Without a closing quote, or if it does not fit, it is
+/// none, and nothing is read.
+fn quoted_name(r: &mut Reader, fits: fn(&str) -> bool) -> Option<String> {
     let start = r.pos;
     if r.can_read() && r.peek() == '"' {
         if let Ok(name) = r.read_quoted()
-            && !name.is_empty()
+            && fits(&name)
             && (!r.can_read() || r.peek() == ' ')
         {
             return Some(name);
@@ -347,7 +406,7 @@ pub fn parse(p: &Parser, r: &mut Reader, ctx: &ParseCtx) -> CResult<Arg> {
                 r.pos = 0;
                 return Err(CmdError::key("argument.player.entities").at(r));
             }
-            Arg::Entity(s)
+            Arg::Entity(s.into())
         }
         Parser::GameProfile => {
             if r.can_read() && r.peek() == '@' {
@@ -355,15 +414,15 @@ pub fn parse(p: &Parser, r: &mut Reader, ctx: &ParseCtx) -> CResult<Arg> {
                 if s.include_entities {
                     return Err(CmdError::key("argument.player.entities").at(r));
                 }
-                Arg::Profiles(s)
-            } else if let Some(name) = quoted_name(r) {
-                Arg::Profiles(Selector::named(name))
+                Arg::Profiles(s.into())
+            } else if let Some(name) = quoted_name(r, |n| !n.is_empty()) {
+                Arg::Profiles(Selector::named(name).into())
             } else {
                 let start = r.pos;
                 while r.can_read() && r.peek() != ' ' {
                     r.skip();
                 }
-                Arg::Profiles(Selector::named(r.slice(start, r.pos)))
+                Arg::Profiles(Selector::named(r.slice(start, r.pos)).into())
             }
         }
         Parser::ScoreHolder { multiple } => {
@@ -372,8 +431,8 @@ pub fn parse(p: &Parser, r: &mut Reader, ctx: &ParseCtx) -> CResult<Arg> {
                 if !multiple && s.max > 1 {
                     return Err(CmdError::key("argument.entity.toomany").at(r));
                 }
-                Arg::ScoreHolder(ScoreHolder::Selector(s))
-            } else if let Some(name) = quoted_name(r).filter(|n| n.contains(' ')) {
+                Arg::ScoreHolder(ScoreHolder::Selector(s.into()))
+            } else if let Some(name) = quoted_name(r, |n| n.contains(' ')) {
                 Arg::ScoreHolder(ScoreHolder::Name(name.into()))
             } else {
                 let start = r.pos;
@@ -410,7 +469,7 @@ pub fn parse(p: &Parser, r: &mut Reader, ctx: &ParseCtx) -> CResult<Arg> {
             Arg::Angle(if relative { Coord::Rel(v as f64) } else { Coord::Abs(v as f64) })
         }
         Parser::BlockState => Arg::Block(block_state(r)?),
-        Parser::BlockPredicate => Arg::BlockPred(block_predicate(r)?),
+        Parser::BlockPredicate => Arg::BlockPred(block_predicate(r)?.into()),
         Parser::ItemStack => Arg::Item(item_input(r)?),
         Parser::ItemPredicate => Arg::ItemPred(item_predicate(r)?),
         Parser::Component => {
@@ -651,10 +710,24 @@ pub fn parse(p: &Parser, r: &mut Reader, ctx: &ParseCtx) -> CResult<Arg> {
                 IdOrInline::Id(id)
             }
         }),
-        Parser::Feature => Arg::Inline(id_or_inline(r)?),
+        Parser::Feature => Arg::Inline(match id_or_inline(r)? {
+            IdOrInline::Id(id) => {
+                if crate::data::items::datapack_json(&format!("worldgen/feature/{}", short_id(&id))).is_none() {
+                    return Err(CmdError::tr("argument.resource_or_id.no_such_element", vec![t(&id), t("minecraft:worldgen/feature")]).at(r));
+                }
+                IdOrInline::Id(id)
+            }
+            IdOrInline::Inline(tag) => match feature(&tag) {
+                Ok(()) => IdOrInline::Inline(tag),
+                Err(e) => return Err(CmdError::tr("argument.resource_or_id.failed_to_parse", vec![t(&e)]).at(r)),
+            },
+        }),
         Parser::LootTable(place) => loot_entry(r, "loot_table", loot_format::table, *place)?,
         Parser::LootModifier(place) => loot_entry(r, "item_modifier", loot_format::modifier, *place)?,
-        Parser::LootPredicate(place) => loot_entry(r, "predicate", loot_format::condition, *place)?,
+        Parser::LootPredicate(place) => match loot_entry(r, "predicate", loot_format::condition, *place)? {
+            Arg::Inline(IdOrInline::Inline(tag)) => Arg::Test(std::sync::Arc::new(Test::new(tag))),
+            by_id => by_id,
+        },
         Parser::ContextIntProvider(place) => loot_entry(r, "context_int_provider", loot_format::int_provider, *place)?,
         Parser::ContextFloatProvider(place) => loot_entry(r, "context_float_provider", loot_format::float_provider, *place)?,
         Parser::SlotSource(place) => {
@@ -688,6 +761,20 @@ fn id_or_inline(r: &mut Reader) -> CResult<IdOrInline> {
     }
     r.pos = start;
     Ok(IdOrInline::Inline(snbt::parse_tag(r)?))
+}
+
+/// Whether a feature of world generation written out in a command can be read: vanilla's words for
+/// the mistakes in its outermost part, world generation's own for those further in.
+fn feature(tag: &Tag) -> Result<(), String> {
+    let show = || crate::game::predicate::show(tag);
+    let map = tag.as_compound().ok_or_else(|| format!("Not a map: {}", show()))?;
+    let kind = map.get("type").ok_or_else(|| format!("No key type in MapLike[{}]", show()))?;
+    codec::read(&codec::C::Named("worldgen/feature_type"), kind).result()?;
+    let read = crate::world::worldgen::feature::configured(&crate::game::predicate::tag_json(tag));
+    read.map(|_| ()).map_err(|e| match e.strip_prefix("missing field ") {
+        Some(k) if map.get(k).is_none() => format!("No key {k} in MapLike[{}]", show()),
+        _ => e,
+    })
 }
 
 /// Vanilla `ResourceOrIdArgument` of what the data packs or vanilla have, or written out and read
@@ -792,13 +879,13 @@ fn bound_check<T: PartialOrd + crate::command::reader::TrArg + Copy>(r: &mut Rea
     if let Some(lo) = lo {
         if v < lo {
             r.pos = start;
-            return Err(CmdError::tr(&format!("argument.{kind}.low"), vec![t(lo), t(v)]).at(r));
+            return Err(CmdError::tr(format!("argument.{kind}.low"), vec![t(lo), t(v)]).at(r));
         }
     }
     if let Some(hi) = hi {
         if v > hi {
             r.pos = start;
-            return Err(CmdError::tr(&format!("argument.{kind}.big"), vec![t(hi), t(v)]).at(r));
+            return Err(CmdError::tr(format!("argument.{kind}.big"), vec![t(hi), t(v)]).at(r));
         }
     }
     Ok(())
@@ -925,7 +1012,7 @@ fn flat_coords(r: &mut Reader, center: bool, int: bool) -> CResult<Coords> {
     Ok(Coords::Flat([left, local(r, start)?]))
 }
 
-fn coords2(r: &mut Reader, center: bool, int: bool, incomplete_key: &str) -> CResult<[Coord; 2]> {
+fn coords2(r: &mut Reader, center: bool, int: bool, incomplete_key: &'static str) -> CResult<[Coord; 2]> {
     let start = r.pos;
     if !r.can_read() {
         return Err(CmdError::key(incomplete_key).at(r));
@@ -1050,7 +1137,14 @@ fn block_predicate(r: &mut Reader) -> CResult<BlockPredicate> {
     }
     let props = if r.can_read() && r.peek() == '[' { props(r, def, &id)? } else { Vec::new() };
     let nbt = if r.can_read() && r.peek() == '{' { Some(snbt::parse_compound(r)?) } else { None };
-    Ok(BlockPredicate { id: name, tag, props, nbt })
+    let fits = def.map(|d| {
+        let mut bits = vec![0; (d.state_count() as usize).div_ceil(64)].into_boxed_slice();
+        for n in (0..d.state_count()).filter(|n| props.iter().all(|(k, v)| reg.prop(d.base + n, k) == Some(v.as_str()))) {
+            bits[n as usize >> 6] |= 1u64 << (n & 63);
+        }
+        (d.base, bits)
+    });
+    Ok(BlockPredicate { id: name, tag, props, nbt, fits })
 }
 
 /// The name of a component an item can be given (`ItemParser.readComponentType`).
@@ -1282,7 +1376,7 @@ impl Grammar<'_> {
         snbt::parse_tag(self.r).map_err(|e| self.complain(start, e)).ok()
     }
 
-    fn checked(&mut self, name: &str, key: &str, read: codec::Read) -> Option<Tag> {
+    fn checked(&mut self, name: &str, key: &'static str, read: codec::Read) -> Option<Tag> {
         read.result().map_err(|m| self.complain(self.r.pos, CmdError::tr(key, vec![t(name), t(m)]))).ok()
     }
 }
@@ -1430,6 +1524,11 @@ mod tests {
         assert_eq!(p(Parser::Time(Some(0)), "2.5s").unwrap(), Arg::Time(50));
         let Arg::Path(path) = p(Parser::NbtPath, "Inventory[0].components.\"minecraft:damage\"").unwrap() else { panic!() };
         assert_eq!(path.nodes.len(), 4);
+        // Quotes are a part of a score holder's name, but for names with blanks.
+        let holder = |s| p(Parser::ScoreHolder { multiple: true }, s).unwrap();
+        for (given, name) in [("\"q\" 5", "\"q\""), ("\"\"", "\"\""), ("\"q", "\"q"), ("\"a b\" 5", "a b")] {
+            assert_eq!(holder(given), Arg::ScoreHolder(ScoreHolder::Name(name.into())));
+        }
         assert_eq!(p(Parser::ItemSlot, "armor.head").unwrap(), Arg::Slots(vec![103]));
         assert_eq!(p(Parser::IntRange, "1..").unwrap(), Arg::IntRange((Some(1), None)));
         assert!(matches!(p(Parser::Component, "{text:\"hi\",color:red}").unwrap(), Arg::Text(_)));
@@ -1440,7 +1539,7 @@ mod tests {
     /// thousands of them).
     #[test]
     fn wrong_values_are_refused_in_vanillas_words() {
-        let said = |parser: Parser, s: &str| p(parser, s).unwrap_err().msg.to_plain();
+        let said = |parser: Parser, s: &str| p(parser, s).unwrap_err().msg().to_plain();
         for (given, want) in [
             ("max_stack_size=500", "Malformed 'minecraft:max_stack_size' component: 'Value must be within range [1;99]: 500'"),
             ("food={nutrition:-1}", "Malformed 'minecraft:food' component: 'No key saturation in MapLike[{nutrition:-1}]; Value must be non-negative: -1'"),
@@ -1453,9 +1552,38 @@ mod tests {
             assert_eq!(said(Parser::ItemStack, &format!("stone[{given}]")), want);
         }
         let Arg::Item(both) = p(Parser::ItemStack, "stone[max_damage=5,max_stack_size=5]").unwrap() else { panic!() };
-        assert_eq!(both.stack(1).unwrap_err().msg.to_plain(), "Malformed item: 'Item cannot be both damageable and stackable'");
+        assert_eq!(both.stack(1).unwrap_err().msg().to_plain(), "Malformed item: 'Item cannot be both damageable and stackable'");
         assert_eq!(said(Parser::Component, "{text:a,click_event:{action:open_url,url:'ftp://a.b'}}"), "Invalid chat component 'Unsupported protocol in URI: ftp://a.b: ftp://a.b'");
         assert_eq!(said(Parser::Component, "{text:a,click_event:{action:open_url,url:'https://a b/c'}}"), "Invalid chat component 'Illegal character in authority at index 9: https://a b/c'");
         assert_eq!(said(Parser::Style, "{color:nope}"), "Invalid style 'Invalid color name: nope'");
+    }
+
+    /// `/place feature`: a feature is looked up when the command is read, so a function that names
+    /// none that exists is not run at all.
+    #[test]
+    fn features_are_looked_up_at_once() {
+        let said = |s: &str| p(Parser::Feature, s).unwrap_err().msg().to_plain();
+        assert_eq!(said("1"), "Can't find element 'minecraft:1' in registry 'minecraft:worldgen/feature'");
+        for (given, want) in [
+            ("Oak", "Not a map: \"Oak\""),
+            ("[]", "Not a map: []"),
+            ("{}", "No key type in MapLike[{}]"),
+            ("{type:1}", "Not a string"),
+            ("{type:'no op'}", "Not a valid resource location: no op Non [a-z0-9/._-] character in path of location: minecraft:no op"),
+            ("{type:nope}", "Unknown registry key in ResourceKey[minecraft:root / minecraft:worldgen/feature_type]: minecraft:nope"),
+            ("{type:simple_block}", "No key to_place in MapLike[{type:\"simple_block\"}]"),
+        ] {
+            assert_eq!(said(given), format!("Failed to parse structure: {want}"));
+        }
+        let all = crate::command::suggest::registry("worldgen/feature");
+        assert!(all.len() > 100, "{}", all.len());
+        for id in &all {
+            let file = crate::data::items::datapack_json(&format!("worldgen/feature/{}", short_id(id))).unwrap();
+            let kind = file["type"].as_str().unwrap();
+            assert!(codec::known("worldgen/feature_type", kind), "{id}: {kind}");
+        }
+        for good in ["oak", "minecraft:oak", "{type:no_op}", "{type:\"minecraft:no_op\",config:{}}"] {
+            assert!(matches!(p(Parser::Feature, good), Ok(Arg::Inline(_))), "{good}");
+        }
     }
 }

@@ -114,6 +114,8 @@ mod shelf;
 #[cfg(test)]
 mod storage_tests;
 #[cfg(test)]
+mod guess_tests;
+#[cfg(test)]
 mod books_tests;
 #[cfg(test)]
 mod brush_tests;
@@ -161,6 +163,8 @@ mod plugin_name_tests;
 mod plugin_command_tests;
 #[cfg(test)]
 mod plugin_news_tests;
+#[cfg(test)]
+mod plugin_word_tests;
 #[cfg(test)]
 mod plugin_world_tests;
 #[cfg(test)]
@@ -384,6 +388,10 @@ mod plugin_building_tests;
 mod plugin_area_tests;
 #[cfg(test)]
 mod plugin_records_tests;
+mod plugin_words;
+mod plugin_follow;
+#[cfg(test)]
+mod plugin_follow_tests;
 mod plugin_worlds;
 mod plugin_disguises;
 pub mod plugin_skins;
@@ -562,6 +570,9 @@ mod goat_tests;
 #[cfg(test)]
 mod water_mob_tests;
 mod redstone;
+mod dust;
+#[cfg(test)]
+mod dust_tests;
 #[cfg(test)]
 mod redstone_tests;
 mod tripwire;
@@ -590,6 +601,9 @@ mod stats_tests;
 mod trial;
 mod playtest;
 mod vault;
+mod whole;
+#[cfg(test)]
+mod whole_tests;
 #[cfg(test)]
 mod spawners_tests;
 #[cfg(test)]
@@ -849,7 +863,7 @@ impl Entity {
         let kind = match &self.body {
             Body::Item { stack, .. } => EntityKind::Item(stack.clone()),
             Body::Xp { value, .. } => EntityKind::Xp(*value),
-            Body::Falling(f) => EntityKind::FallingBlock(f.state),
+            Body::Falling(f) => EntityKind::FallingBlock(f.state, f.start),
             Body::Tnt(t) => EntityKind::Tnt { fuse: t.fuse, state: t.state },
         };
         let look = self.more.as_ref().filter(|m| m.look != EntityLook::default()).map(|m| Box::new(m.look.clone()));
@@ -1174,6 +1188,7 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
     sim.each_level(|s| s.save_mobs(true));
     sim.save_all_blocking();
     sim.save_cmd();
+    crate::files::settle(true);
     if let Some(reply) = stopped {
         let _ = reply.send(());
     }
@@ -1256,6 +1271,11 @@ fn in_earshot(p: &Player, ev: &Event) -> bool {
         let (dx, dy, dz) = (p.snap.pos.x - x as f64, p.snap.pos.y - y as f64, p.snap.pos.z - z as f64);
         return by == p.snap.id || dx * dx + dy * dy + dz * dz < 1024.0;
     }
+    // (`ChunkMap.getPlayers`: nobody watches the chunks around a body that is gone. All of them
+    // come anew with the next one.)
+    if p.body_gone() && matches!(ev, Event::BlockChanged { .. } | Event::BlocksChanged { .. } | Event::BlockLight { .. } | Event::BlockEntityData { .. }) {
+        return false;
+    }
     let (pos, range) = match *ev {
         // (`ServerLevel.levelEvent`, from the block's corner.)
         Event::LevelEvent { x, y, z, .. } => ([x, y, z].map(f64::from), 64.0),
@@ -1306,6 +1326,8 @@ impl Sim {
     /// A live update starts (`ToGame::Freeze`): take everyone out as if they had left, but
     /// quietly, and save everything.
     fn freeze(&mut self) -> super::Frozen {
+        // (Players wait: the next process finds the files as this one left them, on the disk or not.)
+        let _hurry = crate::files::hurry();
         self.shows_end();
         self.recordings_end();
         let of = |p: &Player| {
@@ -1326,6 +1348,7 @@ impl Sim {
         self.each_level(|s| s.save_mobs(true));
         self.save_all_blocking();
         self.save_cmd();
+        crate::files::settle(false);
         self.history_rests();
         log::info!("Game saved and paused for the update ({} player(s) carried over)", players.len());
         super::Frozen { next_entity_id: self.next_id, players }
@@ -1398,7 +1421,8 @@ impl Sim {
                 }
             }
             MenuKind::ShulkerBox => {
-                if !self.eng.box_lids.contains_key(&block) && self.lid_blocked(block, state) {
+                // (`getMenuProvider`, which spectators go by, does not ask.)
+                if !spectator && !self.eng.box_lids.contains_key(&block) && self.lid_blocked(block, state) {
                     return;
                 }
                 sources.push(Store::Block(block));
@@ -1411,7 +1435,9 @@ impl Sim {
                 self.load_container(pos);
             }
         }
-        self.open_stats(id, kind, state);
+        if !spectator {
+            self.open_stats(id, kind, state);
+        }
         // Piglins mind who opens a chest, barrel, shulker box or ender chest.
         let plugins = registry().is_custom(state);
         if !plugins && matches!(kind, MenuKind::Chest(_) | MenuKind::Playlist | MenuKind::ShulkerBox | MenuKind::EnderChest) {
@@ -1474,7 +1500,19 @@ impl Sim {
             _ => [0; 3],
         };
         let (seed, bookcases) = if kind == MenuKind::Enchanting { (self.xp_seed(id), self.bookcases(block)) } else { (0, 0) };
+        // `PlayerEnderChestContainer`: an ender chest opened over an ender chest's screen has no
+        // block any more once that has closed (`activeChest`). Its lid stays shut.
+        let blind = kind == MenuKind::EnderChest && self.players.get(&id).is_some_and(|p| p.snap.edition == Edition::Java && p.menu.kind == kind);
         self.close_for_next(id);
+        // (If that was a screen of the same block, what is in it was just put away.)
+        for s in &sources {
+            if let Store::Block(pos) = *s {
+                self.load_container(pos);
+            }
+        }
+        if kind == MenuKind::Beacon {
+            self.load_container(block);
+        }
         let Some(p) = self.players.get_mut(&id) else { return };
         let window = p.next_window();
         p.menu = match kind {
@@ -1484,6 +1522,9 @@ impl Sim {
         };
         (p.menu.work.seed, p.menu.work.bookcases) = (seed, bookcases);
         p.menu.work.beacon = beacon;
+        if blind {
+            p.menu.block = None;
+        }
         if kind == MenuKind::Enchanting {
             p.menu.work.offers[3] = seed;
         }
@@ -1497,6 +1538,7 @@ impl Sim {
         } else if !spectator {
             // Lids open: each chest half, the ender chest or shulker box itself.
             let lids: Vec<[i32; 3]> = match kind {
+                MenuKind::EnderChest if blind => Vec::new(),
                 MenuKind::EnderChest => vec![block],
                 _ => sources.iter().filter_map(|s| if let Store::Block(p) = s { Some(*p) } else { None }).collect(),
             };
@@ -1853,33 +1895,102 @@ impl Sim {
         let Some(p) = self.players.get_mut(&id) else { return };
         if p.menu.kind == MenuKind::Inventory {
             p.inv.all_dirty();
+            if p.snap.edition == Edition::Java {
+                // (At once: the next click may open a screen that does not show all of it.)
+                let (slots, _) = p.inv.take_dirty();
+                let slots = slots.into_iter().map(|i| (i as u8, p.inv.slots[i].clone())).collect();
+                let state_id = p.inv.next_state(p.menu.window);
+                p.send(Event::Inventory { window: p.menu.window, slots, cursor: Some(p.inv.cursor.clone()), state_id });
+            }
             return;
         }
         let cont = gather(&self.containers, &self.mobs.list, &p.ender, &guest, &p.menu);
         crafter_view(&self.containers, &mut p.menu, &cont);
         let slots = p.menu.contents(&cont, &p.inv);
         p.menu.seen = source_versions(&self.containers, &self.mobs.list, p);
-        p.send(Event::ScreenContent { window: p.menu.window, state_id: p.inv.state_id, slots, cursor: p.inv.cursor.clone() });
+        let state_id = p.inv.next_state(p.menu.window);
+        if p.snap.edition == Edition::Java {
+            // (The slots of the inventory and the cursor are in there.)
+            p.inv.dirty &= !p.menu.shows();
+            p.inv.cursor_dirty = false;
+        }
+        p.send(Event::ScreenContent { window: p.menu.window, state_id, slots, cursor: p.inv.cursor.clone() });
+        // (`sendInitialData`: its numbers too.)
+        if p.snap.edition == Edition::Java
+            && let Some((data, n)) = screen_data(&self.containers, &p.menu)
+        {
+            p.menu.data_sent = data;
+            p.send(Event::ScreenData { window: p.menu.window, data, changed: (1 << n) - 1 });
+        }
     }
 
     /// `ServerPlayer.openMenu` closes the screen that is still open first, and tells a Java
     /// client so. (Bedrock's takes the next screen for a change of this one.)
+    /// What a Java player holds on the cursor of the inventory's screen, or has in its crafting
+    /// grid, stays there meanwhile.
     fn close_for_next(&mut self, id: i32) {
-        self.lectern_told_closed(id);
         let java = self.players.get(&id).is_some_and(|p| p.snap.edition == Edition::Java);
-        self.close_screen(id, java);
+        if !java || self.has_screen(id) {
+            self.close_top_screen(id, java);
+        }
+        if let Some(p) = self.players.get_mut(&id).filter(|_| java) {
+            p.inv.put_aside();
+        }
     }
 
-    /// Close a player's screen; `tell` when the server (not the client) closes it.
+    /// Whether a player has another screen open than the inventory's (`hasContainerOpen`).
+    fn has_screen(&self, id: i32) -> bool {
+        self.players.get(&id).is_some_and(|p| p.menu.kind != MenuKind::Inventory) || self.reads_lectern(id)
+    }
+
+    /// Close whatever screens a player has open, the inventory's too: what is on the cursor and
+    /// in crafting grids goes back to them. `tell` when the server (not the client) closes them.
     fn close_screen(&mut self, id: i32, tell: bool) {
+        if self.has_screen(id) {
+            self.close_top_screen(id, tell);
+        }
+        self.close_top_screen(id, tell);
+    }
+
+    /// The player leaves the world, or the body does (`Player.remove`): what is on the cursor and
+    /// in crafting grids falls to the ground there.
+    fn screens_go(&mut self, id: i32) {
+        let other = self.has_screen(id);
+        let Some(p) = self.players.get_mut(&id) else { return };
+        // (Under a lectern's screen it is on the cursor as ever.)
+        let inventory = p.menu.kind == MenuKind::Inventory;
+        let over = if inventory { ItemStack::EMPTY } else { std::mem::take(&mut p.inv.cursor) };
+        if !inventory {
+            p.inv.take_back();
+        }
+        let own = [std::mem::take(&mut p.inv.cursor)].into_iter().chain(p.inv.empty_grid());
+        let own: Vec<_> = own.filter(|s| !s.is_empty()).collect();
+        p.inv.cursor = over;
+        // (Nobody sees an arm swing: the body is gone.)
+        for s in own {
+            self.throw_from(id, s, false);
+        }
+        if other {
+            self.close_top_screen_of(id, false, true);
+        }
+    }
+
+    /// Close the screen on top: a container's, or else the inventory's.
+    fn close_top_screen(&mut self, id: i32, tell: bool) {
+        self.close_top_screen_of(id, tell, false);
+    }
+
+    fn close_top_screen_of(&mut self, id: i32, tell: bool, gone: bool) {
+        if self.reads_lectern(id) {
+            return if tell { self.lectern_told_closed(id) } else { self.lectern_closed(id) };
+        }
         let screen = self.plugin_screen(id);
         self.plugin_menu_closing(id);
-        self.lectern_closed(id);
         let merchant = self.trading_with(id);
         let Some(p) = self.players.get_mut(&id) else { return };
         let sources = std::mem::take(&mut p.menu.sources);
         let (kind, block, unseen) = (p.menu.kind, p.menu.block, p.gamemode == 3 || p.menu.unseen);
-        let (drops, closed) = p.close_menu();
+        let (drops, closed) = p.close_menu(gone);
         if let (true, Some(window)) = (tell, closed) {
             p.send(Event::ScreenClosed { window });
         }
@@ -1887,7 +1998,10 @@ impl Sim {
             self.trading_screen_closed(id, v);
         }
         for d in drops {
-            self.lets_go(id, d, true);
+            match gone {
+                true => self.throw_from(id, d, false),
+                false => self.lets_go(id, d, true),
+            }
         }
         if closed.is_none() {
             return;
@@ -1957,49 +2071,41 @@ impl Sim {
         if self.tick % 5 == 0 && !self.bx.golem_lids.is_empty() {
             self.golem_lids_tick();
         }
-        let world = self.world.clone();
-        let mut close = Vec::new();
-        for p in self.players.values() {
-            if p.menu.kind == MenuKind::Merchant {
-                if !self.merchant_still_valid(p.snap.id) {
-                    close.push(p.snap.id);
-                }
-                continue;
-            }
-            if let Some(Store::Entity(v) | Store::Mount(v)) = p.menu.sources.first() {
-                // ContainerEntity.isChestVehicleStillValid: the vehicle is there and within
-                // the player's entity reach plus four blocks.
-                // A mount's screen also closes when its chest came or went (`hasInventoryChanged`).
-                let kept = |m: &mob::Mob| match p.menu.kind {
-                    MenuKind::Mount { columns, .. } => m.alive() && mob::gear::columns(m) == columns as usize,
-                    _ => true,
-                };
-                let near = self.mobs.list.get(v).filter(|m| !m.removed && kept(m)).is_some_and(|m| p.reaches_entity(&m.bb(), 4.0));
-                if p.dead || !near {
-                    close.push(p.snap.id);
-                }
-                continue;
-            }
-            let Some([x, y, z]) = p.menu.block else {
-                // Nothing to be near to: a screen a plugin opened (or none but the own inventory).
-                if p.dead && p.menu.kind != MenuKind::Inventory {
-                    close.push(p.snap.id);
-                }
-                continue;
-            };
-            // `Container.stillValidBlockEntity`: the block (both of a double chest) within the
-            // player's block reach plus four blocks.
-            let far = p.menu.sources.iter().any(|s| matches!(*s, Store::Block(at) if !p.reaches_block(at, 4.0)));
-            let kind = p.menu.kind;
-            let here = |x: i32, y: i32, z: i32| menu::screen_of(registry().block_of(world.get_block(x, y, z)).name).is_some_and(|k| k.same(kind));
-            let gone = !here(x, y, z) || p.menu.sources.iter().any(|s| matches!(*s, Store::Block([sx, sy, sz]) if !here(sx, sy, sz)));
-            if p.dead || far || !p.reaches_block([x, y, z], 4.0) || gone {
-                close.push(p.snap.id);
-            }
-        }
+        let close: Vec<i32> = self.players.values().filter(|p| self.screen_ends(p)).map(|p| p.snap.id).collect();
         for id in close {
-            self.close_screen(id, true);
+            self.close_top_screen(id, true);
         }
+    }
+
+    /// Whether what a player looks into is gone or out of reach (vanilla `stillValid`, the other
+    /// way round): the screen closes, and clicks in it no longer count.
+    fn screen_ends(&self, p: &Player) -> bool {
+        // (A dead Java player's screen lasts as long as the body.)
+        let dead = p.dead && p.snap.edition == Edition::Bedrock;
+        if p.menu.kind == MenuKind::Merchant {
+            return !self.merchant_still_valid(p.snap.id);
+        }
+        if let Some(Store::Entity(v) | Store::Mount(v)) = p.menu.sources.first() {
+            // ContainerEntity.isChestVehicleStillValid: the vehicle is there and within
+            // the player's entity reach plus four blocks.
+            // A mount's screen also closes when its chest came or went (`hasInventoryChanged`).
+            let kept = |m: &mob::Mob| match p.menu.kind {
+                MenuKind::Mount { columns, .. } => m.alive() && mob::gear::columns(m) == columns as usize,
+                _ => true,
+            };
+            return dead || !self.mobs.list.get(v).filter(|m| !m.removed && kept(m)).is_some_and(|m| p.reaches_entity(&m.bb(), 4.0));
+        }
+        let Some([x, y, z]) = p.menu.block else {
+            // Nothing to be near to: a screen a plugin opened (or none but the own inventory).
+            return p.dead && p.menu.kind != MenuKind::Inventory;
+        };
+        // `Container.stillValidBlockEntity`: the block (both of a double chest) within the
+        // player's block reach plus four blocks.
+        let far = p.menu.sources.iter().any(|s| matches!(*s, Store::Block(at) if !p.reaches_block(at, 4.0)));
+        let kind = p.menu.kind;
+        let here = |x: i32, y: i32, z: i32| menu::screen_of(registry().block_of(self.world.get_block(x, y, z)).name).is_some_and(|k| k.same(kind));
+        let gone = !here(x, y, z) || p.menu.sources.iter().any(|s| matches!(*s, Store::Block([sx, sy, sz]) if !here(sx, sy, sz)));
+        dead || far || !p.reaches_block([x, y, z], 4.0) || gone
     }
 
     fn handle(&mut self, msg: ToGame) {
@@ -2022,6 +2128,16 @@ impl Sim {
         }
         self.on_packet(&msg);
         if self.only_watches(&msg) {
+            return;
+        }
+        // (Clicks are looked at where they are handled: the dead get an answer to theirs.)
+        if let ToGame::Button { id, .. } | ToGame::SelectTrade { id, .. } | ToGame::Rename { id, .. } | ToGame::SetBeacon { id, .. } | ToGame::PlaceRecipe { id, .. } = &msg
+            && self.players.get(id).is_some_and(|p| self.screen_ends(p))
+        {
+            return;
+        }
+        // Nobody has land loaded or made by naming a block in it.
+        if msg.edits().is_some_and(|p| !self.world.is_loaded(crate::world::ChunkPos::of_block(p[0], p[2]))) {
             return;
         }
         // Vanilla counts chat and commands against the spam limits after handling them.
@@ -2137,8 +2253,8 @@ impl Sim {
             }
             ToGame::Turn { id, yaw, pitch } => self.only_turned(id, yaw, pitch),
             ToGame::Chat { id, msg, signed } => {
-                if let Some(msg) = self.plugin_chat(id, msg) {
-                    self.player_chat(id, msg, signed);
+                if let Some((msg, format)) = self.plugin_chat(id, msg) {
+                    self.player_chat(id, msg, format, signed);
                 }
             }
             ToGame::ChatKey { id, key } => self.chat_key(id, key),
@@ -2267,32 +2383,50 @@ impl Sim {
                         return;
                     }
                     let sel = p.inv.selected;
-                    let n = if all { 64 } else { 1 };
-                    let s = p.inv.remove(sel, n);
+                    let s = p.inv.remove(sel, if all { u8::MAX } else { 1 });
+                    // (`setRemoteSlot`: a Java client has done it already.)
+                    if p.snap.edition == Edition::Java {
+                        p.inv.dirty &= !(1 << sel);
+                    }
+                    // (`ServerPlayer.drop`: with nothing to drop too.)
+                    p.attack_ticker = 0;
                     if !s.is_empty() {
-                        p.attack_ticker = 0;
                         self.toss(id, s);
                     }
                 }
             }
+            ToGame::Guess { id, guess } => {
+                if let Some(p) = self.players.get_mut(&id) {
+                    p.guess = Some(guess);
+                }
+                return;
+            }
             ToGame::Click { id, window, state_id, slot, button, mode } => {
-                let Some(p) = self.players.get(&id) else { return };
-                if p.dead || window != p.menu.window {
+                // (With a lectern's screen open the inventory's is not, and that one has nothing to click.)
+                let lectern = self.reads_lectern(id);
+                let Some(p) = self.players.get_mut(&id) else { return };
+                let guess = p.guess.take();
+                if window != p.menu.window || lectern || p.dead && p.snap.edition == Edition::Bedrock {
                     return;
                 }
-                if p.gamemode == 3 {
-                    // Spectators may look but not touch.
+                if p.gamemode == 3 || p.dead {
+                    // Spectators and the dead may look but not touch.
                     self.resync(id);
+                    return;
+                }
+                // (`isValidSlotIndex`: -1 and -999 are beside the slots.)
+                let no_slot = !(matches!(slot, -1 | -999) || (0..p.menu.slots.len() as i16).contains(&slot));
+                if no_slot || self.players.get(&id).is_some_and(|p| self.screen_ends(p)) {
                     return;
                 }
                 // Nor does anyone in a plugin's item menu: the plugin hears the click.
                 if self.plugin_menu_click(id, slot, button, mode) {
                     return;
                 }
-                let Some(p) = self.players.get(&id) else { return };
-                let stale = state_id != p.inv.state_id;
                 // In a plugin's item menu it has a say, and clients know nothing of its rules.
                 let theirs = self.plugin_menu_open(id);
+                let Some(p) = self.players.get_mut(&id) else { return };
+                let stale = state_id != p.inv.state(window);
                 let click = |v: &mut menu::View| v.click(slot, button, mode);
                 // (A number key moves whole stacks.)
                 let used = p.emit.using.filter(|_| mode == mode::SWAP).map(|u| (u.slot, p.inv.slots[u.slot].id));
@@ -2304,9 +2438,23 @@ impl Sim {
                 {
                     p.put_away(s);
                 }
-                if theirs || kept || stale || mode == mode::QUICK_CRAFT || mode == mode::PICKUP_ALL {
+                // (The key for the other hand puts things there without the sound of a shield.)
+                if (mode, button) == (mode::SWAP, inventory::OFFHAND as u8)
+                    && let Some(p) = self.players.get_mut(&id)
+                {
+                    p.hush_worn(inventory::OFFHAND);
+                }
+                match guess {
+                    Some(guess) if !(theirs || kept || stale) => {
+                        let guest = self.guest_items(id);
+                        if let Some(p) = self.players.get_mut(&id) {
+                            let cont = gather(&self.containers, &self.mobs.list, &p.ender, &guest, &p.menu);
+                            p.menu.guessed(&guess, &cont, &mut p.inv);
+                        }
+                    }
                     // The client's view may differ from ours: resend everything.
-                    self.resync(id);
+                    _ if theirs || kept || stale || mode == mode::QUICK_CRAFT || mode == mode::PICKUP_ALL => self.resync(id),
+                    _ => {}
                 }
                 for d in drops {
                     self.toss(id, d);
@@ -2375,7 +2523,7 @@ impl Sim {
                     }
                 }
             }
-            ToGame::CloseScreen { id } => self.close_screen(id, false),
+            ToGame::CloseScreen { id } => self.close_top_screen(id, false),
             ToGame::Button { id, window, button } => {
                 // A lectern's screen is kept outside the menu framework (lectern.rs).
                 if self.lectern_button(id, window, button) {
@@ -2434,6 +2582,7 @@ impl Sim {
                     Some(true) => {}
                 }
             }
+            ToGame::PlaceRecipe { id, .. } if self.reads_lectern(id) => {}
             ToGame::PlaceRecipe { id, window, display, max } => {
                 let Some(p) = self.players.get_mut(&id) else { return };
                 if p.dead || p.gamemode == 3 || window != p.menu.window {
@@ -2574,6 +2723,7 @@ impl Sim {
                 self.each_level(|s| s.save_mobs(true));
                 self.save_all_blocking();
                 self.save_cmd();
+                crate::files::settle(true);
                 let _ = reply.send(());
             }
             ToGame::Hold { dirs, reply } => _ = reply.send(self.this_moment(dirs)),
@@ -2594,7 +2744,7 @@ impl Sim {
     /// A player's skin for the other edition arrived after they joined (it had to be
     /// downloaded or signed first), or a Bedrock player changed skins: everyone who shows
     /// the player is told, in every dimension (the player list is global).
-    fn skin_ready(&mut self, id: i32, bedrock: Option<Arc<[u8]>>, java: Option<Arc<[crate::java::auth::Property]>>) {
+    fn skin_ready(&mut self, id: i32, bedrock: Option<SkinData>, java: Option<Arc<[crate::java::auth::Property]>>) {
         if self.plugins.skins.keep_own(id, &java, &bedrock) {
             return;
         }
@@ -2646,9 +2796,7 @@ impl Sim {
         for id in old {
             self.enter_player(id);
             self.kick(id, why.clone());
-            self.cmd.back_at_once = true;
             self.leave(id);
-            self.cmd.back_at_once = false;
         }
     }
 
@@ -2661,9 +2809,12 @@ impl Sim {
         self.stats_leave(id);
         self.leave_bed_on_quit(id);
         self.block_player_left(id);
-        // Whatever was on the cursor or in a crafting grid goes back in, like vanilla
-        // on disconnect; what does not fit drops where the player stood.
-        self.close_screen(id, false);
+        // Whatever is on the cursor or in a crafting grid stays behind (but for a restart that
+        // the player does not notice).
+        match self.players.get(&id).is_some_and(|p| p.snap.edition == Edition::Java) && !self.parking {
+            true => self.screens_go(id),
+            false => self.close_screen(id, false),
+        }
         self.guests_leave(id);
         self.debug.ask(id, 0);
         self.plugin_quit(id);
@@ -2704,7 +2855,7 @@ impl Sim {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn join(&mut self, uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, skin: Option<Arc<[u8]>>, ip: Option<std::net::IpAddr>, saved: Option<crate::nbt::Compound>, resume: Option<super::Resume>, tx: EventTx, reply: oneshot::Sender<Result<JoinInfo, Text>>) {
+    fn join(&mut self, uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, skin: Option<SkinData>, ip: Option<std::net::IpAddr>, saved: Option<crate::nbt::Compound>, resume: Option<super::Resume>, tx: EventTx, reply: oneshot::Sender<Result<JoinInfo, Text>>) {
         // Vanilla reports activity when the session server confirms a login (online mode).
         if resume.is_none() && self.cmd.admin.settings.online_mode {
             self.cmd.control.notify().login_activity();
@@ -2832,9 +2983,8 @@ impl Sim {
         }
         let recipes = p.book.known.iter().map(|&r| (r, p.book.highlight.contains(&r))).collect();
         p.send(Event::RecipeBook { settings: p.book.settings, recipes });
-        let mut new = p.book.check_tick();
         let held: Vec<u16> = p.inv.slots.iter().filter(|s| !s.is_empty()).map(|s| s.id).collect();
-        new.extend(p.book.check_inventory(&p.inv, &held));
+        let new = p.book.taught(&p.inv, &held);
         if !new.is_empty() {
             p.send(Event::RecipesUnlocked(new));
         }
@@ -2928,7 +3078,8 @@ impl Sim {
         // The blocks the action changed go first, so the client never rolls back to stale ones.
         self.send_block_changes();
         if seq > 0 {
-            if let Some(p) = self.players.get(&id) {
+            // (`hasClientLoaded`: whatever the dead do goes unanswered.)
+            if let Some(p) = self.players.get(&id).filter(|p| !p.dead) {
                 p.send(Event::BlockAck(seq));
             }
         }
@@ -3022,6 +3173,11 @@ impl Sim {
             }
             (pos, Some(went))
         } else {
+            let far = (pos.x - old.x).abs().max((pos.y - old.y).abs()).max((pos.z - old.z).abs());
+            if far > super::LONGEST_MOVE && self.rules.bool("player_movement_check") {
+                self.put_back(id, old);
+                return;
+            }
             (self.border_stop(id, pos), None)
         };
         if self.plugins.wants(crate::plugin::Ev::Move) && !self.plugin_move(id, old, pos) {
@@ -3171,6 +3327,10 @@ impl Sim {
             self.save_time();
             self.save_stashes(false);
             self.stats_save_all();
+            self.adv_save_all();
+            self.save_beside();
+            // (All of one tick, so that what went from a chest to a player is in one of them.)
+            self.cmd.control.save_chunks.notify_one();
         }
         // (With nobody left the game may stand still from here on.)
         let last = self.players.nobody() && !self.awake_while_empty();
@@ -3329,7 +3489,7 @@ impl Sim {
         self.send_player_moves();
         self.store_containers();
         if self.tick % SAVE_INTERVAL == 0 {
-            self.save_mobs(false);
+            self.save_mobs_soon();
             self.store_gateways();
             self.store_listeners();
             self.store_spawners();
@@ -3710,9 +3870,19 @@ impl Sim {
     /// `ServerPlayer.tick`, which comes with the level's entities: what a player digs goes on.
     fn player_in_level(&mut self, id: i32) {
         let Some(p) = self.players.get_mut(&id) else { return };
+        if p.body_gone() {
+            return;
+        }
         // (Before anything that hurts, or a hit would protect for a tick less than it should.)
         p.age = p.age.wrapping_add(1);
         p.invulnerable = p.invulnerable.saturating_sub(1);
+        // `ServerItemCooldowns.onCooldownEnded`.
+        if !p.resting.is_empty() {
+            let over = self.tick + 1;
+            for (group, _) in p.resting.extract_if(.., |(_, until)| *until <= over).collect::<Vec<_>>() {
+                p.send(Event::Cooldown { group, ticks: 0 });
+            }
+        }
         // (The dead go on with it for as long as their body is there.)
         if p.laid_to_rest() {
             return;
@@ -3793,7 +3963,6 @@ impl Sim {
         let regen = self.s.natural_regeneration;
         let combat_rules = self.s.combat;
         let tick = self.tick;
-        let world = self.world.clone();
         let aims = self.indicator_aims(id);
         let Some(p) = self.players.get_mut(&id) else { return };
         if p.dead {
@@ -3807,6 +3976,7 @@ impl Sim {
                 // The body vanishes for everyone else in a puff of smoke (`tickDeath`).
                 self.broadcast(Event::Poof { id });
                 self.body_off_its_seat(id);
+                self.screens_go(id);
                 self.body_vanishes(id);
                 self.player_effects_end(id);
             }
@@ -3821,17 +3991,6 @@ impl Sim {
         if held != p.last_held {
             p.last_held = held;
             p.attack_ticker = 0;
-        }
-        // Boat recipes are learned by standing in water (vanilla enter_block).
-        if tick % 10 == (id as u64 % 10) && p.book.wants_water() {
-            let pos = p.snap.pos;
-            let feet = world.get_block(pos.x.floor() as i32, pos.y.floor() as i32, pos.z.floor() as i32);
-            if registry().block_of(feet).name == "water" {
-                let new = p.book.check_water();
-                if !new.is_empty() {
-                    p.send(Event::RecipesUnlocked(new));
-                }
-            }
         }
 
         // `ServerPlayer.updateUsingItem`: using_item, each tick of a use.
@@ -4002,24 +4161,11 @@ impl Sim {
                     p.menu.seen = source_versions(&self.containers, &self.mobs.list, p);
                     let slots = p.menu.take_changes(&cont, &p.inv);
                     if !slots.is_empty() {
-                        p.send(Event::ScreenSlots { window: p.menu.window, state_id: p.inv.state_id, slots });
+                        let state_id = p.inv.next_state(p.menu.window);
+                        p.send(Event::ScreenSlots { window: p.menu.window, state_id, slots });
                     }
                 }
-                let data = if p.menu.kind.has_data() {
-                    match p.menu.sources.first() {
-                        Some(Store::Block(pos)) => self.containers.get(pos).and_then(|c| c.machine.as_ref()).map(|m| (m.data(), if p.menu.kind == MenuKind::Crafter { 10 } else { 4 })),
-                        _ => None,
-                    }
-                } else if p.menu.kind == MenuKind::Playlist {
-                    // The jukebox under the chest says which slot its disc came from.
-                    match p.menu.sources.first() {
-                        Some(Store::Block([x, y, z])) => Some((jukebox::playlist_data(&self.containers, [*x, *y - 1, *z]), 1)),
-                        _ => None,
-                    }
-                } else {
-                    p.menu.work_data()
-                };
-                if let Some((data, n)) = data {
+                if let Some((data, n)) = screen_data(&self.containers, &p.menu) {
                     let mut mask = 0u16;
                     for i in 0..n {
                         if data[i] != p.menu.data_sent[i] {
@@ -4045,12 +4191,19 @@ impl Sim {
             if news != 0 {
                 inv_changed.push((p.snap.id, news));
             }
+            // (A Java player hears of what the open screen doesn't show once it is closed.)
+            let behind = if p.menu.window != 0 && p.snap.edition == Edition::Java { p.inv.dirty & !p.menu.shows() } else { 0 };
+            p.inv.dirty &= !behind;
             if p.inv.dirty != 0 || p.inv.cursor_dirty {
                 let (slots, cursor) = p.inv.take_dirty();
+                // (The cursor alone goes without a state.)
+                let window = p.menu.window;
+                let state_id = if slots.is_empty() { p.inv.state(window) } else { p.inv.next_state(window) };
                 let slots = slots.into_iter().map(|i| (i as u8, p.inv.slots[i].clone())).collect();
                 let cursor = cursor.then(|| p.inv.cursor.clone());
-                p.send(Event::Inventory { slots, cursor, state_id: p.inv.state_id });
+                p.send(Event::Inventory { window, slots, cursor, state_id });
             }
+            p.inv.dirty |= behind;
             let now = p.equipment();
             if *p.snap.equipment != now {
                 let old = std::mem::replace(&mut p.snap.equipment, Arc::new(now));
@@ -4270,6 +4423,8 @@ impl Sim {
 
     /// A player breaks a block: drops, experience, tool wear, hunger.
     fn destroy_block(&mut self, id: i32, x: i32, y: i32, z: i32) {
+        // (A plugin block that takes several places breaks at its first one, whichever was dug.)
+        let [x, y, z] = self.first_place([x, y, z]);
         let world = self.world.clone();
         let reg = registry();
         let state = world.get_block(x, y, z);
@@ -4505,7 +4660,7 @@ impl Sim {
         self.openers.remove(&pos);
         let viewers: Vec<i32> = self.players.values().filter(|p| p.menu.block == Some(pos) || p.menu.sources.contains(&Store::Block(pos))).map(|p| p.snap.id).collect();
         for v in viewers {
-            self.close_screen(v, true);
+            self.close_top_screen(v, true);
         }
         self.store_container(pos, true);
         self.flush_spawner(pos);
@@ -4584,13 +4739,30 @@ impl Sim {
         let before = in_hand(self);
         self.block_answered = None;
         (self.click.done, self.click.item) = (false, false);
+        // A Java player is told of the build height, where a click is past it or could not
+        // place anything for it.
+        let d = self.world.dim();
+        let told = self.players.get(&id).is_some_and(|p| p.snap.edition == Edition::Java && !p.dead && p.reaches_block([x, y, z], self.s.combat.block_reach_buffer));
+        if told && !(d.min_y()..d.max_y()).contains(&y) {
+            return self.build_limit_message(id, y >= d.max_y());
+        }
         self.click_block(id, hand, x, y, z, face, cursor, sneaking);
+        if told && self.block_answered.is_none() && (face == 1 && y == d.max_y() - 1 || face == 0 && y == d.min_y()) && self.may_interact(id, [x, y, z]) && self.would_place(id, &before) {
+            self.build_limit_message(id, face == 1);
+        }
         if self.click.done && self.click.item {
             let slot = self.players.get(&id).map_or(0, |p| if hand == 0 { p.inv.selected } else { inventory::OFFHAND });
             self.after_use(id, slot, &before, false);
         }
         // (What is left of the stack that was used: nothing, if it became something else.)
         self.adv_click_over(id, |s| Some(in_hand(s)).filter(|left| left.id == before.id).unwrap_or(ItemStack::EMPTY));
+    }
+
+    /// `wasBlockPlacementAttempt`: an item that places something, if it is not cooling down.
+    fn would_place(&self, id: i32, stack: &ItemStack) -> bool {
+        let i = stack.info();
+        let places = i.block != crate::data::items::NONE || i.name.ends_with("_bucket") && i.name != "milk_bucket" || matches!(i.name, "flint_and_steel" | "fire_charge");
+        !stack.is_empty() && places && !self.on_cooldown(id, stack)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -4613,15 +4785,22 @@ impl Sim {
             }
             return;
         }
-        if !self.plugin_interact(id, hand, Some([x, y, z])) {
+        // (Of a plugin block that takes several places, the first one is meant, whichever is clicked.)
+        let first = self.first_place([x, y, z]);
+        if !self.plugin_interact(id, hand, Some(first)) {
             return;
         }
         let Some(p) = self.players.get_mut(&id) else { return };
         if p.gamemode == 3 {
             let java = p.snap.edition == Edition::Java;
             // Spectators can look into containers and go through portals, nothing else.
-            if let Some(kind) = menu::screen_of(registry().block_of(world.get_block(x, y, z)).name) {
-                self.open_screen(id, kind, [x, y, z]);
+            let state = world.get_block(x, y, z);
+            // (An ender chest is no `MenuProvider`.)
+            if let Some(kind) = menu::screen_of(registry().block_of(state).name).filter(|k| !java || *k != MenuKind::EnderChest) {
+                self.open_screen(id, kind, first);
+                self.block_answered = Some((commands::triggers::kind::ANY_BLOCK_USE, [x, y, z], ItemStack::EMPTY));
+            } else if lectern::has_book(state) {
+                self.lectern_open(id, [x, y, z]);
                 self.block_answered = Some((commands::triggers::kind::ANY_BLOCK_USE, [x, y, z], ItemStack::EMPTY));
             } else if java && self.spectator_uses_portal(id, [x, y, z]) {
                 self.block_answered = Some((commands::triggers::kind::ANY_BLOCK_USE, [x, y, z], ItemStack::EMPTY));
@@ -4665,17 +4844,24 @@ impl Sim {
                 interact::Use::Pass => {}
             }
             // Command blocks hand their data to operators in creative mode (cmdblock.rs).
-            if self.command_block_use(id, [x, y, z], clicked) || self.game_master_block_use(id, [x, y, z], clicked) {
+            // (From here on what `useWithoutItem` does, but for vaults and ore: with the main hand
+            // alone.)
+            let bare = hand == 0;
+            if bare && (self.command_block_use(id, [x, y, z], clicked) || self.game_master_block_use(id, [x, y, z], clicked)) {
                 self.swing_java(id);
                 return self.adv_block_answers([x, y, z]);
             }
-            if let Some(kind) = menu::screen_of(registry().block_of(clicked).name) {
-                self.open_screen(id, kind, [x, y, z]);
+            if let Some(kind) = menu::screen_of(registry().block_of(clicked).name).filter(|_| bare) {
+                self.open_screen(id, kind, first);
+                self.swing_java(id);
+                return self.adv_block_answers([x, y, z]);
+            }
+            if bare && self.sit_where_clicked(id, first, [x as f64 + cursor[0] as f64, y as f64 + cursor[1] as f64, z as f64 + cursor[2] as f64]) {
                 self.swing_java(id);
                 return self.adv_block_answers([x, y, z]);
             }
             let may_build = self.players.get(&id).is_some_and(|p| p.gamemode != 2);
-            if self.redstone_use([x, y, z], clicked, may_build) {
+            if bare && self.redstone_use([x, y, z], clicked, may_build) {
                 // (A button that is in already takes the click without an answer.)
                 if kind::of(clicked) != Kind::Button || !kind::get_bool(clicked, "powered") {
                     self.swing_java(id);
@@ -4686,11 +4872,11 @@ impl Sim {
                 self.swing_server(id);
                 return self.adv_used_on_block([x, y, z], &stack);
             }
-            if self.bell_use([x, y, z], clicked, face, cursor[1] as f64) {
+            if bare && self.bell_use([x, y, z], clicked, face, cursor[1] as f64) {
                 self.swing(id);
                 return self.adv_block_answers([x, y, z]);
             }
-            if self.plant_use([x, y, z], clicked, &stack, Some(id)) {
+            if bare && self.plant_use([x, y, z], clicked, &stack, Some(id)) {
                 self.swing(id);
                 return self.adv_block_answers([x, y, z]);
             }
@@ -4705,7 +4891,7 @@ impl Sim {
                     return self.adv_used_on_block([x, y, z], &stack);
                 }
             }
-            if let Some(changes) = place::interact(&world, x, y, z, clicked, &c) {
+            if let Some(changes) = bare.then(|| place::interact(&world, x, y, z, clicked, &c)).flatten() {
                 // Doors and gates: vanilla flags 10 (no neighbour updates; the other half
                 // follows through its shape update); trapdoors flag 2.
                 let flags = match super::kind::of(clicked) {
@@ -4934,6 +5120,19 @@ impl Sim {
         let main = changes[0];
         if !self.plugin_block_place(id, [main.0, main.1, main.2], main.3, c.face, slot) {
             return;
+        }
+        let whole = crate::data::places::of(main.3).is_some();
+        if whole {
+            // Each of the places of a plugin block that takes several is asked for.
+            for &(x, y, z, s) in &changes[1..] {
+                if !self.plugin_block_place(id, [x, y, z], s, c.face, slot) {
+                    return;
+                }
+            }
+            let all: Vec<_> = changes.drain(..).map(|(x, y, z, s)| ([x, y, z], s)).collect();
+            if !self.put_whole(&all, update::fl::ALL | update::fl::IMMEDIATE) {
+                return;
+            }
         }
         if info.class == "DoubleHighBlockItem" {
             // The upper half's block goes first, unseen by its neighbours: water stays water,
@@ -5182,6 +5381,13 @@ impl Sim {
         let let_go = self.item_let_go(id);
         let Some(p) = self.players.get_mut(&id) else { return };
         let Some(u) = p.using.take() else { return };
+        // (Those of bows and tridents: `release_projectile_item`.)
+        let slot = if u.hand == 0 { p.inv.selected } else { inventory::OFFHAND };
+        let used = Some(p.inv.slots[slot].clone()).filter(|s| s.id == u.item);
+        if let Some(used) = used.filter(|s| s.info().name == "spyglass" || s.info().name == "crossbow" && !projectile::charged(s).is_empty()) {
+            self.after_use(id, slot, &used, false);
+        }
+        let Some(p) = self.players.get(&id) else { return };
         if crate::data::items::item(u.item).name == "spyglass" {
             // `SpyglassItem.stopUsing`.
             let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
@@ -5534,8 +5740,11 @@ impl Sim {
         let keep = self.s.keep_inventory || self.players.get(&id).is_some_and(|p| p.gamemode == 3);
         self.drop_shoulder_parrots(id);
         self.wake_up(id);
-        // The open screen closes: cursor and grid go back in first.
-        self.close_screen(id, true);
+        // The open screen closes: cursor and grid go back in first. (A Java player's stays, until
+        // the body goes.)
+        if self.players.get(&id).is_some_and(|p| p.snap.edition == Edition::Bedrock) {
+            self.close_screen(id, true);
+        }
         // Statistics (sim/stats.rs): what killed the player, the death, and the killer's kill.
         let credit = self.kill_credit(id);
         let killer_type = credit.and_then(|a| if self.players.contains_key(&a) { Some(items::entity_type("player")) } else { self.mobs.list.get(&a).map(|m| m.ty as i32) });
@@ -5557,7 +5766,8 @@ impl Sim {
         (p.stance.crouching, p.stance.sprinting) = (p.env.sneaking, p.sprinting);
         p.death_ticks = 0;
         p.health = 0.0;
-        p.using = None;
+        // (`updatingUsingItem`: what it ate or held up falls out of its hands.)
+        let lets_go = p.using.take().is_some() && !keep && p.snap.edition == Edition::Java;
         p.fall_distance = 0.0;
         (p.env.fire, p.env.burns, p.env.frozen) = (0, false, 0);
         p.health_dirty = true;
@@ -5570,6 +5780,9 @@ impl Sim {
         }
         for s in drops {
             self.throw_from(id, s, true);
+        }
+        if lets_go {
+            self.broadcast(Event::Using { id, hand: None });
         }
         if killer_type == Some(mob::types_gen::id::WITHER as i32) {
             self.wither_rose(pos);
@@ -5611,7 +5824,9 @@ impl Sim {
         // A spawn point, if it still works (an anchor loses a charge), else the world spawn
         // (portal.rs).
         let (to, [sx, sy, sz], spawn_yaw, spawn_pitch) = self.respawn_target(id, true, true);
-        // Back before the body was gone: its effects end now (`Player.remove`).
+        // Back before the body was gone: its effects end now (`Player.remove`), and what it had on
+        // the cursor falls.
+        self.screens_go(id);
         self.player_effects_end(id);
         self.take_effects(id);
         self.adv_levitates(id, false);
@@ -5623,7 +5838,7 @@ impl Sim {
         p.dead = false;
         p.lands_in_a_new_body(self.s.gamemode);
         p.death_ticks = 0;
-        p.age = 0;
+        (p.age, p.level_up_age) = (0, 0);
         self.arrivals = self.arrivals.wrapping_add(1);
         let place = Some((self.next_id.wrapping_sub(1), self.arrivals));
         (p.place, p.listed) = (super::player::Place { online: place, level: place }, Default::default());
@@ -5730,11 +5945,18 @@ impl Sim {
     /// at the end of the tick (`track_entities`).
     pub(super) fn show_entity(&mut self, id: i32) {
         let Some(e) = self.entities.get(&id) else { return };
-        let (tracking, pos, snap, gift, only) = (e.tracking(), e.pos, e.snapshot(id), e.is_gift(), e.seen_by().cloned());
+        let mut told = None;
         for w in self.watchers() {
-            if w.sees(tracking, pos) && !(gift && !w.java) && only.as_deref().is_none_or(|by| by.contains(&w.uuid)) && self.mobs.seen_entities.entry(w.id).or_default().insert(id) {
+            if w.sees(e.tracking(), e.pos) && !(e.is_gift() && !w.java) && e.seen_by().is_none_or(|by| by.contains(&w.uuid)) {
+                let seen = self.mobs.seen_entities.entry(w.id).or_default();
+                // (Mostly the newest of all.)
+                let at = if seen.last().is_none_or(|l| *l < id) { seen.len() } else { seen.partition_point(|s| *s < id) };
+                if seen.get(at) == Some(&id) {
+                    continue;
+                }
+                seen.insert(at, id);
                 if let Some(p) = self.players.get(&w.id) {
-                    p.send(Event::EntitySpawned(snap.clone()));
+                    p.send_shared(told.get_or_insert_with(|| Arc::new(Event::EntitySpawned(e.snapshot(id)))).clone());
                 }
             }
         }
@@ -5753,31 +5975,41 @@ impl Sim {
         let mut all = std::mem::take(&mut self.mobs.seen_entities);
         all.retain(|id, _| watchers.iter().any(|w| w.id == *id));
         let on = self.shown_on_bedrock(&watchers);
+        if watchers.is_empty() {
+            self.mobs.seen_entities = all;
+            return;
+        }
+        // In id order, the order they were made. What is told of one to many is made once.
+        let mut here: Vec<(i32, &Entity, Option<Arc<Event>>)> = self.entities.iter().map(|(&id, e)| (id, e, None)).collect();
+        here.sort_unstable_by_key(|e| e.0);
         for w in &watchers {
             let seen = all.entry(w.id).or_default();
-            // Removed ones: everyone was told (`EntitiesRemoved`).
-            seen.retain(|id| self.entities.contains_key(id));
+            let before = std::mem::replace(seen, Vec::with_capacity(seen.len()));
+            // (Those of `before` that are gone: everyone was told, `EntitiesRemoved`.)
+            let mut before = before.into_iter().peekable();
             let (mut shown, mut hidden) = (Vec::new(), Vec::new());
-            for (&id, e) in &self.entities {
+            for (i, &(id, e, _)) in here.iter().enumerate() {
+                while before.next_if(|b| *b < id).is_some() {}
+                let known = before.next_if_eq(&id).is_some();
                 let inside = w.sees(e.tracking(), e.pos) && (w.java || !e.is_gift() && on.as_ref().is_none_or(|on| on.contains(e.chunk()))) && e.seen_by().is_none_or(|by| by.contains(&w.uuid));
-                if inside && seen.insert(id) {
-                    shown.push(e.snapshot(id));
-                } else if !inside && seen.remove(&id) {
+                if inside {
+                    seen.push(id);
+                    if !known {
+                        shown.push(i);
+                    }
+                } else if known {
                     hidden.push(id);
                 }
             }
             let Some(p) = self.players.get(&w.id) else { continue };
-            // In id order (the order they were made), whatever order the map holds them in.
-            shown.sort_by_key(|s| s.id);
-            for snap in shown {
-                let id = snap.id;
-                p.send(Event::EntitySpawned(snap));
-                for ev in self.stack_events(id) {
+            for i in shown {
+                let (id, e, told) = &mut here[i];
+                p.send_shared(told.get_or_insert_with(|| Arc::new(Event::EntitySpawned(e.snapshot(*id)))).clone());
+                for ev in self.stack_events(*id) {
                     p.send(ev);
                 }
             }
             if !hidden.is_empty() {
-                hidden.sort_unstable();
                 p.send(Event::EntitiesRemoved(hidden));
             }
         }
@@ -6014,12 +6246,21 @@ impl Sim {
         self.store_machines();
     }
 
+    /// Have what is kept beside the world saved with it.
+    fn save_beside(&mut self) {
+        self.with_plugins(|rt, _| rt.save());
+        if let Some(l) = &self.log {
+            l.save();
+        }
+    }
+
     fn save_all_blocking(&mut self) {
         self.save_all_with(|s| s.save_mobs(false));
     }
 
     /// `mobs` saves the entities of each level.
     fn save_all_with(&mut self, mut mobs: impl FnMut(&mut Sim)) {
+        self.save_beside();
         self.adv_save_all();
         self.stats_save_all();
         self.save_maps();
@@ -6081,6 +6322,21 @@ fn crafter_view(containers: &Containers, menu: &mut Menu, cont: &[ItemStack]) {
     }
     if cont.len() >= 9 {
         menu.own[0] = recipe::recipes().craft(&cont[..9], 3).map(|(_, s)| s).unwrap_or_default();
+    }
+}
+
+/// The numbers of a screen (vanilla `DataSlot`s), and how many of them it has.
+fn screen_data(containers: &Containers, menu: &Menu) -> Option<([i32; 10], usize)> {
+    if menu.kind.has_data() {
+        let Some(Store::Block(pos)) = menu.sources.first() else { return None };
+        let m = containers.get(pos)?.machine.as_ref()?;
+        Some((m.data(), if menu.kind == MenuKind::Crafter { 10 } else { 4 }))
+    } else if menu.kind == MenuKind::Playlist {
+        // The jukebox under the chest says which slot its disc came from.
+        let Some(&Store::Block([x, y, z])) = menu.sources.first() else { return None };
+        Some((jukebox::playlist_data(containers, [x, y - 1, z]), 1))
+    } else {
+        menu.work_data()
     }
 }
 

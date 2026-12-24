@@ -232,6 +232,45 @@ pub fn java_light(c: &Chunk, out: &mut Vec<u8>) {
     }
 }
 
+/// Whether a chunk has light of its own in sections with no blocks in or beside them: it comes
+/// from the chunks around it. A client only keeps it while it has those (`java_light` sends it
+/// besides what the client works out).
+pub fn has_light_from_beside(c: &Chunk) -> bool {
+    let lr = c.dim.light_range();
+    let blocks = |li: usize| li > 0 && c.sections.get(li - 1).is_some_and(|s| !s.is_empty());
+    let mut worked_out = Some(15);
+    lr.rev().any(|li| {
+        let level = c.sky[li].uniform();
+        let other = c.dim.has_skylight() && (level.is_none() || level != worked_out);
+        worked_out = c.sky[li].lowest_layer();
+        let near = blocks(li) || blocks(li + 1) || li > 0 && blocks(li - 1);
+        !near && (other || c.block_light[li].uniform() != Some(0))
+    })
+}
+
+/// All of a chunk's light, as the body of a Java light update after the chunk's position: it
+/// names every section, as the client keeps the light it has for one that is left out (and has
+/// no use for one it does not keep light for).
+pub fn java_all_light(c: &Chunk, out: &mut Vec<u8>) {
+    let lr = c.dim.light_range();
+    let lights = [(c.dim.has_skylight(), &c.sky), (true, &c.block_light)];
+    let (mut masks, mut dark) = ([Bits::default(), Bits::default()], [Bits::default(), Bits::default()]);
+    for (i, (has, light)) in lights.iter().enumerate() {
+        for li in lr.clone().filter(|_| *has) {
+            let to = if light[li].uniform() == Some(0) { &mut dark[i] } else { &mut masks[i] };
+            to.set(li - lr.start);
+        }
+    }
+    masks.iter().chain(&dark).for_each(|m| m.write(out));
+    for (mask, (_, light)) in masks.iter().zip(lights) {
+        out.var(mask.count() as i32);
+        for li in lr.clone().filter(|li| mask.has(li - lr.start)) {
+            out.var(2048);
+            light[li].write(out);
+        }
+    }
+}
+
 /// A chunk's block light alone, for the light sections `lo..=hi` (indices into
 /// `Chunk::block_light`), as the body of a Java light update after the chunk's position.
 /// The client keeps the light it has for every section that is left out.
@@ -761,6 +800,31 @@ mod tests {
             above = got[..128].to_vec();
         }
         assert!([7, 10, n - 1].iter().all(|li| !sky.contains_key(li)), "nothing is sent for what the client knows");
+
+        // A light update for a chunk the client has leaves nothing to it.
+        let mut b = Vec::new();
+        java_all_light(&c, &mut b);
+        let mut at = 0;
+        let told = read_light(&b, &mut at);
+        assert_eq!(at, b.len());
+        for (told, is) in told.iter().zip([&c.sky, &c.block_light]) {
+            assert!(told.len() == n && told.iter().all(|(&li, l)| *l == is[li].to_bytes()));
+        }
+    }
+
+    /// Light in the open that comes from the chunks around is what a client loses with them.
+    #[test]
+    fn light_from_beside_is_told_from_the_chunks_own() {
+        let mut c = flat_template();
+        assert!(!has_light_from_beside(&c), "open land");
+        c.block_light[1] = Light::Uniform(7);
+        c.sky[2] = Light::Uniform(9);
+        assert!(!has_light_from_beside(&c), "the ground is close by");
+        c.block_light[9] = Light::Uniform(3);
+        assert!(has_light_from_beside(&c), "a lamp on a cliff");
+        c.block_light[9] = Light::Uniform(0);
+        c.sky[9] = Light::Uniform(14);
+        assert!(has_light_from_beside(&c), "the shade of a roof");
     }
 
     fn varint(b: &[u8], at: &mut usize) -> u32 {

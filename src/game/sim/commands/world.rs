@@ -53,23 +53,16 @@ impl Laying {
 impl Sim {
     /// Whether the block at a position matches a block predicate (block or tag, states, data).
     pub(in crate::game::sim) fn block_matches(&mut self, p: &BlockPredicate, pos: [i32; 3]) -> bool {
-        let r = registry();
-        let state = self.world.get_block(pos[0], pos[1], pos[2]);
-        let name = r.block_of(state).name;
-        let hit = if p.tag {
-            tags().block(crate::command::reader::short_id(&p.id)).is_some_and(|b| b.contains(r.block_index(state)))
-        } else {
-            crate::command::reader::short_id(&p.id) == name
-        };
+        let state = self.bs(pos);
+        let hit = p.fits(state).unwrap_or_else(|| {
+            let r = registry();
+            tags().block(&p.id).is_some_and(|b| b.contains(r.block_index(state))) && p.props.iter().all(|(k, v)| r.prop(state, k) == Some(v.as_str()))
+        });
         if !hit {
             return false;
         }
-        if !p.props.iter().all(|(k, v)| r.prop(state, k) == Some(v.as_str())) {
-            return false;
-        }
         if let Some(nbt) = &p.nbt {
-            let be = self.block_entity_data(pos);
-            return be.is_some_and(|c| select::nbt_matches(&Tag::Compound(nbt.clone()), &Tag::Compound(c)));
+            return self.block_entity_has(pos, nbt);
         }
         true
     }
@@ -116,8 +109,10 @@ impl Sim {
                 }
                 crate::game::be_data::keep_unread(ty, || self.world.block_entity(pos[0], pos[1], pos[2]), &mut c);
                 crate::game::container::settle_items(ty, &mut c);
-                if ty == "lectern" {
-                    self.lectern_loaded(pos, &mut c);
+                match ty {
+                    "lectern" => self.lectern_loaded(pos, &mut c),
+                    "sign" | "hanging_sign" => self.sign_loaded(pos, &mut c),
+                    _ => {}
                 }
                 let shelf = (ty == "shelf").then(|| self.block_entity_data(pos));
                 self.containers.remove(&pos);
@@ -170,7 +165,10 @@ impl Sim {
             place = !registry().info(b.state).has(flag::AIR) || !registry().info(self.world.get_block(pos[0], pos[1], pos[2])).has(flag::AIR);
         }
         let old = self.world.get_block(pos[0], pos[1], pos[2]);
-        if place && !self.place_input(&b, pos, strict) {
+        // (A plugin block that takes several places is put down whole.)
+        let whole = if place && !strict { self.whole_changes(pos, b.state) } else { None };
+        let put = whole.is_some_and(|all| all.iter().any(|&(p, s)| self.bs(p) != s) && self.put_whole(&all, super::update::fl::CLIENTS));
+        if place && !self.place_input(&b, pos, strict) && !put {
             return Err(CmdError::key("commands.setblock.failed"));
         }
         if !strict {

@@ -94,7 +94,7 @@ pub fn interact(m: &mut Mob, cx: &mut Cx, player: &Ent, item: &ItemStack) -> Int
         return Interact::Pass;
     }
     if !m.has_effect(effect::WEAKNESS) {
-        return Interact::Success;
+        return Interact::Silent;
     }
     let mut left = item.clone();
     left.shrink(1);
@@ -118,12 +118,25 @@ fn convert(m: &mut Mob, starter: Option<Uuid>, time: i32) {
 /// plays (entity event 16 on Java, the remedy sound on Bedrock as Geyser does).
 fn start_converting(m: &mut Mob, cx: &mut Cx, starter: Option<Uuid>, time: i32) {
     convert(m, starter, time);
+    begin_heard(m, cx);
+}
+
+/// What tells of a cure that begins.
+fn begin_heard(m: &mut Mob, cx: &mut Cx) {
     cx.push(Action::EntityEvent { id: m.id, event: 16 });
     if !m.silent {
         let pos = [m.pos[0], m.eye()[1], m.pos[2]];
         let volume = 1.0 + m.rng.float();
         let pitch = m.rng.float() * 0.7 + 0.3;
         cx.push(Action::Sound { java: "", bedrock: "remedy", pos, volume, pitch, source: m.b.sound_source(m), mob: Some((m.ty, m.is_baby())), block: 0 });
+    }
+}
+
+/// Data was written into one that is in the world (`readAdditionalSaveData`): a cure that is under
+/// way starts anew, and is heard to.
+pub fn data_read(m: &mut Mob, cx: &mut Cx) {
+    if converting(m) {
+        begin_heard(m, cx);
     }
 }
 
@@ -326,7 +339,7 @@ pub fn load(m: &mut Mob, c: &Compound) {
     s.gossips = gossips;
     s.xp = xp;
     if time != -1 {
-        convert(m, starter, time); // (No sound: nobody is told of it yet.)
+        convert(m, starter, time); // (The sound: `data_read`, for one that somebody sees.)
     } else {
         s.conversion = -1;
         m.data.set_bool(meta::ZOMBIE_VILLAGER_CONVERTING, false);

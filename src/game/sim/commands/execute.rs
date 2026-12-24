@@ -132,9 +132,7 @@ impl Sim {
             // `spawnEntityAndRedirect`: position and rotation stay the source's.
             "summon" => out.extend(self.summon_from(&a, &src)?.map(|id| Source { entity: Some(id), ..src })),
             "if" | "unless" => {
-                let want = p[0] == "if";
-                let n = self.condition(&a, &p[1..], &src)?;
-                if (n > 0) == want {
+                if self.passes(st, &src)? {
                     out.push(src);
                 }
             }
@@ -146,6 +144,15 @@ impl Sim {
             other => return Err(CmdError::new(Text::plain(format!("execute {other} is not available on Flint yet")))),
         }
         Ok(())
+    }
+
+    /// Whether a source goes on after an `if` or `unless`.
+    pub(super) fn passes(&mut self, st: &Stage, src: &Source) -> CResult<bool> {
+        // Conditions look at the source's dimension.
+        self.enter(src.dim);
+        let a = Args { st };
+        let p = exec_path(&a);
+        Ok((self.condition(&a, &p[1..], src)? > 0) == (p[0] == "if"))
     }
 
     /// Where an entity in any level is, and its turn (yaw, pitch).
@@ -252,12 +259,12 @@ impl Sim {
                 for y in lo[1]..=hi[1] {
                     for z in lo[2]..=hi[2] {
                         for x in lo[0]..=hi[0] {
-                            let a1 = self.world.get_block(x, y, z);
+                            let a1 = self.bs([x, y, z]);
                             if masked && registry().info(a1).has(flag::AIR) {
                                 continue;
                             }
                             let (dx, dy, dz) = (dest[0] + x - lo[0], dest[1] + y - lo[1], dest[2] + z - lo[2]);
-                            let b1 = self.world.get_block(dx, dy, dz);
+                            let b1 = self.bs([dx, dy, dz]);
                             if a1 != b1 {
                                 return Ok(0);
                             }
@@ -313,7 +320,7 @@ impl Sim {
             "data" => {
                 let target = self.data_target(a, p.get(1).copied().unwrap_or("storage"), "source", src)?;
                 let Some(Arg::Path(path)) = a.get("path") else { return Ok(0) };
-                self.with_data(&target, |root| Ok(super::data::path_get(path, root).len() as i32))
+                self.with_data(&target, Some(path), |root| Ok(super::data::path_get(path, root).len() as i32))
             }
             "items" | "slots" => {
                 let (stacks, size) = self.exec_slots(a, p.get(1).copied().unwrap_or("entity"), src)?;
@@ -325,11 +332,8 @@ impl Sim {
             }
             "predicate" => {
                 let cond = match a.get("predicate") {
-                    Some(Arg::Inline(crate::command::args::IdOrInline::Id(id))) => crate::game::predicate::Cond::Ref(id.clone()),
-                    Some(Arg::Inline(crate::command::args::IdOrInline::Inline(t))) => match crate::game::predicate::direct_condition(&crate::game::predicate::plain(t)) {
-                        Ok(c) => c,
-                        Err(e) => return Err(CmdError::tr("argument.resource_or_id.failed_to_parse", vec![Text::plain(e)])),
-                    },
+                    Some(Arg::Inline(crate::command::args::IdOrInline::Id(id))) => Arc::new(crate::game::predicate::Cond::Ref(id.clone())),
+                    Some(Arg::Test(test)) => test.cond().map_err(|e| CmdError::tr("argument.resource_or_id.failed_to_parse", vec![Text::plain(e)]))?,
                     _ => return Ok(0),
                 };
                 let ctx = super::predicate::LootCtx { this: src.entity, origin: Some(src.pos), ..Default::default() };

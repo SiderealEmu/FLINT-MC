@@ -247,7 +247,9 @@ impl World {
             drop(area);
             drop(guards);
             for i in written {
-                self.changed(lives[i].as_ref().expect("it was written"));
+                let live = lives[i].as_ref().expect("it was written");
+                self.changed(live);
+                live.lit.store(live.edit.load(Ordering::Acquire), Ordering::Release);
             }
         }
         self.due.list.lock().now.clear();
@@ -442,6 +444,25 @@ mod tests {
     }
 
     /// One chunk is lit while next door a block is another for a moment.
+    /// The game looks at a chunk, and waits for a helper meanwhile who needs light there.
+    #[test]
+    fn who_looks_at_a_chunk_keeps_nobody_waiting() {
+        let (w, dir) = world("looked");
+        let pos = ChunkPos { x: 0, z: 0 };
+        let mut lamp = -50;
+        let mut others = |c: &Chunk| {
+            lamp += 1;
+            let was = c.at(8, lamp, 8);
+            w.set_block(8, lamp, 8, blocks()[5]);
+            assert_eq!(std::thread::scope(|s| s.spawn(|| w.block_light(8, lamp, 8)).join().unwrap()), 15);
+            assert_eq!(c.at(8, lamp, 8), was, "it looks at the chunk as it was");
+        };
+        w.read_chunk(pos, &mut others);
+        w.with_loaded_chunk(pos, &mut others).unwrap();
+        w.with_existing_chunk(pos, &mut others).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn light_does_not_stay_from_what_was_there_for_a_moment() {
         let (w, dir) = world("moment");

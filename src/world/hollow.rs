@@ -18,7 +18,7 @@ pub(super) type Layer = [u16; 16];
 const SIDES_BELOW: usize = 16;
 
 /// Whether light can pass a block, and whether there is water or lava in it.
-fn clear(state: u16) -> (bool, bool) {
+pub(super) fn clear(state: u16) -> (bool, bool) {
     let i = registry().info(state);
     (!i.has(flag::SOLID_RENDER), i.has(flag::HAS_FLUID))
 }

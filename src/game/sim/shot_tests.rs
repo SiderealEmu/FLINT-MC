@@ -76,6 +76,32 @@ fn water_bottles_give_axolotls_air() {
 }
 
 #[test]
+fn a_splash_keeps_what_never_ends_and_freezing_freezes() {
+    let mut t = scene("shot-endless");
+    let cow = t.summon_nbt("cow", [0.5, -60.0, 2.5], &nbt("{NoAI:1b}")).unwrap();
+    let brew = r#"[{id:"minecraft:night_vision",duration:-1},{id:"minecraft:freezing",duration:-1},{id:"minecraft:luck",duration:400}]"#;
+    shoot(&mut t, "splash_potion", &format!(r#",Item:{{id:"minecraft:splash_potion",count:1,components:{{potion_contents:{{custom_effects:{brew}}}}}}}"#));
+    run(&mut t, 4);
+    use crate::game::effect;
+    let left = |t: &TestSim, id: u8| t.mobs.list[&cow].effects.iter().find(|e| e.id == id).map(|e| e.duration);
+    assert_eq!((left(&t, effect::NIGHT_VISION), left(&t, effect::FREEZING)), (Some(-1), Some(-1)));
+    assert!(left(&t, effect::LUCK).is_some_and(|d| d < 396), "farther off it lasts less long");
+    assert!(t.mobs.list[&cow].frozen_ticks > 0);
+    run(&mut t, 200);
+    let c = &t.mobs.list[&cow];
+    assert!(c.frozen_ticks >= 139 && c.health < 10.0, "{} {}", c.frozen_ticks, c.health);
+}
+
+#[test]
+fn an_arrow_has_the_colour_of_the_effects_one_can_see() {
+    let of = |effects: &str| crate::game::mob::projectile::potion_color(Some(&crate::nbt::Tag::Compound(nbt(&format!("{{custom_effects:[{effects}]}}")))));
+    let seen = r#"{id:"minecraft:nausea",duration:100}"#;
+    let hidden = r#"{id:"minecraft:night_vision",duration:5,amplifier:1,show_particles:0b}"#;
+    assert_eq!(of(&format!("{hidden},{seen}")), of(seen));
+    assert_eq!(of(hidden), of(""), "nothing to see: the colour of a bottle of water");
+}
+
+#[test]
 fn blasts_and_who_sits_them_out() {
     let mut t = scene("shot-blasts");
     t.console_command("gamerule mob_griefing false", false);

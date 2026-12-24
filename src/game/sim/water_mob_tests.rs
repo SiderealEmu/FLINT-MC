@@ -63,7 +63,7 @@ pub(super) fn sounds(rp: &mut tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>) 
     let mut out = Vec::new();
     while let Ok(e) = rp.try_recv() {
         match &*e {
-            Event::MobSound { java, .. } | Event::Sound { java, .. } => out.push(*java),
+            Event::MobSound { java, .. } | Event::Sound { java, .. } | Event::SoundFrom { java, .. } => out.push(*java),
             _ => {}
         }
     }

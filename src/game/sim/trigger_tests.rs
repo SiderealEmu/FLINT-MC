@@ -206,6 +206,14 @@ fn what_screens_tell_of() {
     assert!(w.told().is_empty(), "a chest's screen has no slot for it");
     w.s.close_screen(w.p, true);
     assert_eq!(w.told(), ["egg"]);
+    // A crafter's screen has its result behind the player's own slots.
+    w.s.set_block(3, -60, 0, st("crafter", &[]), false);
+    w.click([3, -60, 0], 1);
+    assert_eq!(w.told(), ["stick"]);
+    put(&mut w, 5, "egg");
+    assert_eq!(w.told(), ["egg"]);
+    w.s.close_screen(w.p, true);
+    w.told();
     // What is sent again is no news, and air is nothing.
     w.s.players.get_mut(&w.p).unwrap().inv.all_dirty();
     assert!(w.told().is_empty());
@@ -288,6 +296,49 @@ fn a_recipe_learned_and_forgotten_was_learned() {
     assert_eq!(w.told(), ["chest", "stick"]);
     run(&mut w.s, "recipe give @a stick");
     assert!(w.told().is_empty(), "known already");
+}
+
+/// Recipes are the rewards of advancements, so what is taken away does not come back with the next
+/// item of the same kind.
+#[test]
+fn recipes_are_learned_once() {
+    let mut s = sim("trigger-recipes-once");
+    let (p, _) = join(&mut s, [0.5, -60.0, 0.5]);
+    s.adv_join(p);
+    let r = crate::game::recipe::recipes();
+    let [stick, boat] = ["minecraft:stick", "minecraft:oak_boat"].map(|k| r.by_key[k]);
+    run(&mut s, "give @a oak_planks");
+    s.flush();
+    assert!(s.players[&p].book.known.contains(&stick) && !s.players[&p].book.known.contains(&boat));
+    run(&mut s, "recipe take @a *");
+    run(&mut s, "clear @a");
+    s.flush();
+    run(&mut s, "give @a oak_planks");
+    s.flush();
+    assert!(s.players[&p].book.known.is_empty());
+}
+
+/// A plugin's item counts by its own name, alone or among others (a plugin's log teaches what logs
+/// are for), and never as the item it is made of.
+#[test]
+fn plugins_items_count_by_their_names() {
+    let _content = crate::plugin::content::tests::with_test_blocks();
+    let made_of = ItemStack::new(crate::plugin::content::carrier().unwrap(), 1).info().name;
+    let having = |items: Value| json!({"items": [{"items": items}]});
+    let watch = [
+        ("own", "inventory_changed", having(json!("flint_test:planks"))),
+        ("among", "inventory_changed", having(json!(["minecraft:oak_planks", "flint_test:planks"]))),
+        ("made_of", "inventory_changed", having(json!(format!("minecraft:{made_of}")))),
+    ];
+    let mut w = Watched::new("trigger-own-items", &watch);
+    run(&mut w.s, "give @a flint_test:shard");
+    assert!(w.told().is_empty());
+    run(&mut w.s, "give @a flint_test:planks");
+    assert_eq!(w.told(), ["own", "among"]);
+    run(&mut w.s, "give @a oak_planks");
+    assert_eq!(w.told(), ["among"]);
+    run(&mut w.s, &format!("give @a {made_of}"));
+    assert_eq!(w.told(), ["made_of"]);
 }
 
 /// `ServerPlayer.updateInvisibilityStatus`: effects make no particles around spectators.

@@ -7,7 +7,9 @@ The commands and the world they run in are command_fuzz.py's; three clients (Ann
 Cid, who watches from the Nether) note every packet. After each command they wait for four ticks and for a mark, so
 that each packet belongs to one command. Told is what only one server said, but for commands where the two vanillas
 differ (chance). ONLY=title,bossbar: only these commands. LENGTH=40: commands in a batch. FAST=3: ticks to wait. BATCH=3,5: only these
-(SHOW=1 prints its commands). TELL=item: all that is said with this in it.
+(SHOW=1 prints its commands). TELL=item: all that is said with this in it. NEAR=1: what comes one command sooner or later is the same
+(for what happens every so many ticks), and commands with chance in them are looked at too: told is what both vanillas say or neither.
+SKIP=slime|silverfish: nothing with this in it is told.
 """
 import collections
 import json
@@ -33,6 +35,7 @@ from javabot import rvi, vi
 SEED, BATCHES = int(sys.argv[4]), int(sys.argv[5])
 LENGTH, WAIT = int(os.environ.get('LENGTH', 40)), float(os.environ.get('FAST', 4))
 RATE = int(os.environ.get('RATE', 60))
+NEAR = bool(os.environ.get('NEAR'))
 SKIP = set('''keep_alive level_chunk_with_light light_update chunk_batch_start chunk_batch_finished forget_level_chunk bundle_delimiter
 set_chunk_cache_center chunks_biomes commands server_data ticking_state ticking_step move_minecart_along_track'''.split())
 MARK = 'the mark'
@@ -49,6 +52,7 @@ class Ear(java_diff.Bot):
     def __init__(self, name):
         self.at, self.marks, self.notes, self.died, self.stands, self.was, self.held, self.teams, self.turning, self.hurting, self.dots, self.shown = (-1, 0), 0, [], False, {}, {}, {}, {}, False, False, {}, {}
         self.level, self.clocks, self.book, self.blocks = 0, {}, [], {}
+        self.on, self.was_on = {}, {}  # who is on which team
         super().__init__(name)
 
     def back(self):
@@ -66,11 +70,15 @@ class Ear(java_diff.Bot):
                 self.notes.append((*self.at, 'stands', f'{self.ent(i)} {at} {looks if self.turning else ""}'))
         for who, dot in self.dots.items():
             if self.shown.get(who) != dot: self.notes.append((*self.at, 'waypoint', f'{who} {dot}'))
+        self.notes += [(*self.at, 'waypoint', f'{who} gone') for who in self.shown if who not in self.dots]
         self.shown = dict(self.dots)
         if self.book: self.notes.append((*self.at, 'recipe_book_add', f'{len(self.book)} {sum(self.book)}'))
         self.book = []
         for team, said in self.teams.items(): self.notes.append((*self.at, 'set_player_team', f'{team}: {said}'))
         self.teams.clear()
+        for who in sorted(self.on.keys() | self.was_on.keys()):
+            if self.on.get(who) != self.was_on.get(who): self.notes.append((*self.at, 'set_player_team', f'{who if len(who) < 36 else 'an entity'} on {self.on.get(who)}'))
+        self.was_on = dict(self.on)
 
     def waypoint(self, d):
         """The dots on the locator bar: what is told of one that is there may be said in two ways."""
@@ -93,6 +101,9 @@ class Ear(java_diff.Bot):
             if COME.match(one): continue
             # (What the commands themselves make has any name.)
             one = re.sub(r'(?!00000000-0000-00)[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}', 'a uuid', one)
+            one = re.sub(r'"uuid": \{"extra": \[[^]]*\][^}]*\}', '"uuid": "a uuid"', one)
+            # (Mobs make themselves heard by chance.)
+            if name == 'sound' and re.search(r'\.(ambient|pant|growl|whine) source [56] ', one): continue
             self.notes.append((*self.at, name, one))
         return []
 
@@ -125,8 +136,11 @@ class Ear(java_diff.Bot):
             one = super().norm(name, d)
             return [] if re.match('(pig|cow) kind 22', one) and not self.hurting else one
         if name == 'disguised_chat':
+            # (What is said; which kind of chat; who says it, and to whom.)
             t, j = java_diff.text(d)
-            return f'{t} {d[j:].hex()}'
+            kind, j = rvi(d, j)
+            name, j = java_diff.text(d, j)
+            return f'{t} kind {kind} by {name} to {java_diff.text(d, j + 1)[0] if d[j] else None}'
         # (Flint leaves out namespaces, and the icons of what moves or goes, which clients don't read.)
         if name == 'waypoint': return self.waypoint(d)
         # (Vanilla tells of a new team and then of its name.)
@@ -138,6 +152,15 @@ class Ear(java_diff.Bot):
         if name == 'set_player_team':
             i, j = rvi(d, 0)
             team, how = d[j:j + i].decode(), d[j + i]
+            if how in (3, 4):
+                # (Who joins the team it is on leaves it first on vanilla. Flint says nothing.)
+                n, j = rvi(d, j + i + 1)
+                for _ in range(n):
+                    i, j = rvi(d, j)
+                    who, j = d[j:j + i].decode(), j + i
+                    if how == 3: self.on[who] = team
+                    elif self.on.get(who) == team: del self.on[who]
+                return []
             if how in (0, 2):
                 j, texts = j + i + 1, []
                 for _ in range(3):
@@ -147,6 +170,7 @@ class Ear(java_diff.Bot):
                 self.teams[team] = f"{texts} {rest[:-2] if how == 0 and rest.endswith('00') else rest}"
                 return []
             self.teams.pop(team, None)
+            self.on = {who: t for who, t in self.on.items() if t != team}
         if name == 'container_set_slot' and d[0] == 0 and d[2:] == bytes(3): return []  # (Nothing comes of what they craft.)
         if name == 'block_entity_data':
             # (What clients take for granted Flint leaves out.)
@@ -176,8 +200,11 @@ class Ear(java_diff.Bot):
                 self.blocks[where] = state
             return []
         if name == 'test_instance_block_status':
+            # (What is said; which kind of chat; who says it, and to whom.)
             t, j = java_diff.text(d)
-            return f'{t} {d[j:].hex()}'
+            kind, j = rvi(d, j)
+            name, j = java_diff.text(d, j)
+            return f'{t} kind {kind} by {name} to {java_diff.text(d, j + 1)[0] if d[j] else None}'
         if name == 'add_entity':
             i, j = rvi(d, 0)
             kind, k = rvi(d, j + 16)
@@ -218,7 +245,7 @@ class Ear(java_diff.Bot):
                     continue
                 # (Vanilla tells of a mob's speed in its first tick, and which voice it has is chance.)
                 if re.fullmatch('(cow|pig) 9', what) and not self.hurting: continue
-                if re.fullmatch(r'(cow|pig) (.*movement_speed|19|2\d)', what) and (e, name, what) not in self.held:
+                if re.fullmatch(r'(cow|pig) (.*movement_speed|19|2\d)', what) and (e, name, what) not in self.held and not value.endswith(']'):
                     self.held[e, name, what] = value
                     continue
                 if self.held.get((e, name, what), '0' if name == 'set_entity_data' else None) != value:
@@ -334,6 +361,12 @@ def main(Side=Side, commands=commands, show=str):
             sides[k].run(lines)
             for b in sides[k].bots: b.at = (-1, 0)
         each(play)
+        told = {k: collections.defaultdict(set) for k in sides}
+        for k, s in sides.items() if NEAR else ():
+            for b in s.bots:
+                for x in list(b.notes):
+                    if x[0] == n: told[k][x[1]].add((b.name, *x[2:]))
+            for j, y in s.answers: told[k][j].add(('rcon', 'answer', y))
         for i, line in enumerate(lines, 1):
             heard = {k: collections.Counter({(b.name, *x[2:]) for b in s.bots for x in list(b.notes) if x[:2] == (n, i)} | {('rcon', 'answer', y) for j, y in s.answers if j == i}) for k, s in sides.items()}
             a, t, f = heard['vanilla'], heard['twin'], heard['flint']
@@ -350,12 +383,20 @@ def main(Side=Side, commands=commands, show=str):
                 lines_ = [(x, 'only flint  ') for x in f if x not in a and x not in t] if os.environ.get('DICE') else []
             else:
                 lines_ = [(x, 'only vanilla') for x in a if x not in f] + [(x, 'only flint  ') for x in f if x not in a]
+            if NEAR:
+                around = {k: {y for m in (i - 1, i, i + 1) for y in by.get(m, ())} for k, by in told.items()}
+                lines_ = [(x, 'only vanilla') for x in a if x in around['twin'] and x not in around['flint']] + [(x, 'only flint  ') for x in f if x not in around['vanilla'] and x not in around['twin']]
+            # (The parts of an item and what stands in a text come in any order.)
+            same = lambda x: (*x[:2], *(w if len(w) < 12 else ''.join(sorted(re.findall('..', w))) for w in x[2].split(' ')))
+            twice = collections.Counter(same(x) for x, s in lines_ if s.startswith('only v')) & collections.Counter(same(x) for x, s in lines_ if s.startswith('only f'))
+            lines_ = [x for x in lines_ if same(x[0]) not in twice]
+            if skip := os.environ.get('SKIP'): lines_ = [x for x in lines_ if not re.search(skip, ' '.join(x[0]))]
             # (Who becomes a spectator is out of others' sight at once on Flint, on vanilla once somebody moves; invisible till then.)
             if line.startswith('gamemode spectator'): lines_ = [x for x in lines_ if not x[0][2].startswith('player') and not x[0][2] == 'player']
             if not lines_: continue
             key = (line.split(' ')[0], tuple(sorted({(x[1], s) for x, s in lines_})))
             seen[key] += 1
-            if seen[key] > 3: continue
+            if seen[key] > int(os.environ.get('MANY', 3)): continue
             print(f'--- batch {n} command {i}: {show(line)[:300]}')
             for x, s in sorted(lines_)[:14]: print(f'  {s} {x[0]} {x[1]} {x[2][:200]}')
         for s in sides.values():

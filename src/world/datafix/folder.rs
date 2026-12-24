@@ -23,6 +23,7 @@ fn refuse(why: String) -> io::Error {
 /// is not done twice: when it is stopped halfway, the next start goes on.
 pub fn upgrade_world(dir: &Path) -> io::Result<()> {
     let level_path = dir.join("level.dat");
+    super::super::find_level_dat(dir)?;
     if !level_path.exists() {
         return Ok(());
     }
@@ -198,7 +199,7 @@ fn write_data(path: &Path, data: Tag) -> io::Result<()> {
     if let Some(p) = path.parent() {
         fs::create_dir_all(p)?;
     }
-    write_gzip_nbt(path, &Compound(vec![("data".into(), data), ("DataVersion".into(), Tag::Int(FILES))]))
+    write_gzip_nbt(path, &Compound::of(vec![("data".into(), data), ("DataVersion".into(), Tag::Int(FILES))]))
 }
 
 /// `LevelDatToSavedDataFileFix`: most of what was in `level.dat` has a file of its own.

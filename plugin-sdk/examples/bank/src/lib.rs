@@ -10,6 +10,9 @@
 //! webhook shows as a message). The server's owner has to allow that host for this plugin
 //! in flint.toml, `[plugins.network]` `bank = ["discord.com"]`: plugins reach nothing else.
 //!
+//! Texts of any plugin can show `{bank.balance}`, a player's coins, and `{bank.richest:1}`, who has
+//! the most (`:2`: the second, and so on); see the board example.
+//!
 //! Other plugins can charge for things: the bank offers `economy`, which they can need, and
 //! answers their `economy/take` messages (see the bakery example).
 
@@ -178,6 +181,8 @@ impl Plugin for Bank {
                 "the server's owner has not allowed this plugin to reach {webhook}: payments are not posted until [plugins.network] in flint.toml lists its host"
             );
         }
+        words::register("bank.balance", "how many coins the player has")?;
+        words::register("bank.richest", "who has the most coins, and how many; {bank.richest:2} is the second")?;
         Command::new("bank").description("Your coins, payments and the richest players").usage("/bank [pay <player> <coins> | top | history]").register()?;
         Ok(Bank { start, webhook, posts: HashMap::new() })
     }
@@ -204,6 +209,16 @@ impl Plugin for Bank {
             "balance" | "take" | "give" | "show" => self.answer(&question, &details).into(),
             _ => Reply::Pass,
         }
+    }
+
+    fn on_word(&mut self, word: String, detail: String, about: Option<Player>) -> Option<String> {
+        if word == "bank.balance" {
+            return self.coins(&about?).ok().map(|c| c.to_string());
+        }
+        let place = if detail.is_empty() { 1 } else { detail.parse::<i64>().ok().filter(|n| *n > 0)? };
+        let found = db::query("SELECT name, coins FROM accounts ORDER BY coins DESC, name LIMIT 1 OFFSET ?", &[(place - 1).into()]).ok()?;
+        let row = found.rows.first()?;
+        Some(format!("{} ({})", row[0].as_str()?, row[1].as_i64()?))
     }
 
     fn on_http_response(&mut self, request: u32, response: Result<HttpResponse, String>) -> Outcome {

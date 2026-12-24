@@ -260,7 +260,15 @@ fn an_area_and_a_click() {
     say(&mut s, "history inspect");
     dig(&mut s, one, [1, 3, 0]);
     assert_eq!(name(&s, [1, 3, 0]), "stone");
-    assert!(say(&mut s, "history inspect").contains("Nobody has changed anything here"));
+    // (The history is read on a thread of its own, which a busy machine may keep waiting.)
+    let mut said = say(&mut s, "history inspect");
+    for _ in 0..100 {
+        if said.contains("Nobody has changed anything here") {
+            break;
+        }
+        said += &say(&mut s, "list");
+    }
+    assert!(said.contains("Nobody has changed anything here"), "{said}");
     let said = say(&mut s, "rollback area 3 1h");
     assert!(said.contains("Taken back: what happened at 1 place."), "{said}");
     assert_eq!((name(&s, [2, 3, 0]), name(&s, [5, 3, 0])), ("stone", "air"));

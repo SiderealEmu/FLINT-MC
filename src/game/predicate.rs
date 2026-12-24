@@ -168,7 +168,7 @@ pub fn typed(t: &Tag) -> Tag {
 pub fn plain(t: &Tag) -> Tag {
     match t {
         Tag::String(s) => s.strip_prefix(TYPED).and_then(|s| snbt::parse_str(s).ok()).unwrap_or_else(|| t.clone()),
-        Tag::Compound(c) => Tag::Compound(Compound(c.0.iter().map(|(k, v)| (k.clone(), plain(v))).collect())),
+        Tag::Compound(c) => Tag::Compound(Compound::of(c.0.iter().map(|(k, v)| (k.clone(), plain(v))).collect())),
         Tag::List(_, l) => super::codec::list_of(l.iter().map(plain).collect()),
         t => t.clone(),
     }
@@ -311,7 +311,7 @@ pub enum FloatP {
 #[derive(Clone, Debug)]
 pub enum ScoreHolder {
     Context(Target),
-    Fixed(String),
+    Fixed(std::sync::Arc<str>),
 }
 
 #[derive(Clone, Debug)]
@@ -452,6 +452,28 @@ pub struct PlayerPred {
     pub advancements: Vec<(String, AdvCheck)>,
     pub looking_at: Option<EntityPred>,
     pub input: Vec<(usize, bool)>,
+}
+
+impl PlayerPred {
+    /// Asks for nothing but the player's advancements.
+    fn only_advancements(&self) -> bool {
+        let PlayerPred { level, food, saturation, gamemodes, stats, recipes, advancements: _, looking_at, input } = self;
+        let any = [level, food, saturation].iter().all(|b| b.any());
+        any && gamemodes.is_none() && stats.is_empty() && recipes.is_empty() && looking_at.is_none() && input.is_empty()
+    }
+}
+
+impl Cond {
+    /// Whether what it comes to for a player (`this`) hangs on nothing but the player's own
+    /// advancements.
+    pub fn only_advancements(&self) -> bool {
+        match self {
+            Cond::AllOf(l) | Cond::AnyOf(l) => l.iter().all(Cond::only_advancements),
+            Cond::Inverted(c) => c.only_advancements(),
+            Cond::Entity { target: Target::This, pred: Some(p) } => p.parts.iter().all(|p| matches!(p, EPart::Player(p) if p.only_advancements())),
+            _ => false,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -1121,7 +1143,7 @@ fn score_holder(t: &Tag) -> DR<ScoreHolder> {
     either(target(t).map(ScoreHolder::Context), || {
         let c = map(t)?;
         let ty = dispatch_type(c, "loot_score_provider_type", &["fixed", "context"])?;
-        Ok(if ty == "fixed" { ScoreHolder::Fixed(string(req(c, "name")?)?.to_string()) } else { ScoreHolder::Context(target(req(c, "target")?)?) })
+        Ok(if ty == "fixed" { ScoreHolder::Fixed(string(req(c, "name")?)?.into()) } else { ScoreHolder::Context(target(req(c, "target")?)?) })
     })
 }
 
@@ -1370,7 +1392,7 @@ fn nbt_compound(t: &Tag) -> DR<Compound> {
         Tag::String(s) => match snbt::parse_str(s) {
             Ok(Tag::Compound(c)) => Ok(c),
             Ok(_) => Err(format!("Expected compound tag: {s}")),
-            Err(e) => Err(e.msg.to_plain()),
+            Err(e) => Err(e.msg().to_plain()),
         },
         _ => Err(format!("Not a map: {}", show(t))),
     }

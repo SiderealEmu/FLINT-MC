@@ -6,6 +6,7 @@
 use super::near::ChunkSet;
 use super::*;
 use crate::data::behavior::{self, Support};
+use crate::game::Landing;
 use crate::game::kind::{self, Kind};
 use crate::world::ticks;
 
@@ -88,12 +89,14 @@ pub fn axis(d: u8) -> u8 {
 }
 
 #[derive(Clone, Copy, Debug)]
-enum Upd {
+pub(super) enum Upd {
     Shape { dir: u8, nstate: u16, pos: P, npos: P, flags: u32, limit: i32 },
     Simple { pos: P, block: u16, way: Way },
     Full { state: u16, pos: P, block: u16, way: Way, moved: bool },
     /// Neighbours of `src` in update order, skipping `skip` (6 = none); `idx` is the next one.
     Multi { src: P, block: u16, way: Way, skip: u8, idx: u8 },
+    /// Wires that go on telling of their changes (`dust.rs`), those from `base` on.
+    Dust { base: u32, moved: u32 },
 }
 
 /// Which way an update travels, where the world has `redstone_experiments`.
@@ -104,7 +107,29 @@ pub(super) type Way = Option<super::wire_experiment::Orientation>;
 pub struct Updater {
     stack: Vec<Upd>,
     added: Vec<Upd>,
+    /// How long the longest chain was.
+    #[cfg(test)]
+    pub longest: u32,
     count: u32,
+}
+
+impl Updater {
+    pub(super) fn nothing_added(&self) -> bool {
+        self.added.is_empty()
+    }
+
+    /// Something that was counted already is to be done after what was added so far.
+    pub(super) fn go_on(&mut self, u: Upd) {
+        self.added.push(u);
+    }
+
+    /// Count so many updates more, if the chain may still get as long as that (`most` below 0: it
+    /// always may).
+    pub(super) fn takes(&mut self, more: u32, most: i64) -> bool {
+        let fits = most < 0 || self.count as i64 + more as i64 <= most;
+        self.count += if fits { more } else { 0 };
+        fits
+    }
 }
 
 /// The block held water in itself (waterlogged, kelp, seagrass, a bubble column): on Bedrock
@@ -167,6 +192,8 @@ impl Toggles {
 #[derive(Default)]
 pub struct Engine {
     pub upd: Updater,
+    /// What wires know of their neighbours.
+    pub dust: super::dust::Dust,
     /// Positions whose blocks changed and are not sent yet (vanilla sends each changed block
     /// once, with its state at that moment, after the tick's block work).
     pub pending: Vec<P>,
@@ -175,6 +202,8 @@ pub struct Engine {
     pub pending_set: rustc_hash::FxHashSet<P>,
     /// Positions of block entities whose data changed and is not sent yet.
     pub pending_data: Vec<P>,
+    /// Falling blocks that became blocks: the clients hear of it with the blocks.
+    pub landed: Vec<Landing>,
     /// Of those, the ones that held water before the change (`WAS_*` bits, looked up only):
     /// Bedrock clients keep water in a second block layer that has to be sent as well.
     pub pending_water: rustc_hash::FxHashMap<P, u8>,
@@ -223,6 +252,9 @@ pub struct Engine {
     pub dying: Option<(i32, i32)>,
     /// The player whose click is being handled: the cause of the game events it leads to.
     pub actor: Option<i32>,
+    /// What stands at the seats of plugin blocks that somebody sits on (sim/whole.rs), with the
+    /// first place of the block and which of its seats it is.
+    pub seats: std::collections::BTreeMap<i32, super::whole::Seat>,
 }
 
 /// Whether a block without a behaviour of its own in redstone does something all the same when a
@@ -356,6 +388,9 @@ impl Sim {
                 }
             }
             if flags & fl::KNOWN_SHAPE == 0 && limit > 0 {
+                if registry().info(prev).has(flag::WHOLE) {
+                    self.whole_changed(p, prev, state, flags, limit - 1);
+                }
                 let nf = flags & !(fl::NEIGHBORS | fl::SUPPRESS_DROPS);
                 self.update_indirect_neighbour_shapes(prev, p, nf, limit - 1);
                 self.update_neighbour_shapes(state, p, nf, limit - 1);
@@ -386,6 +421,7 @@ impl Sim {
 
     /// `destroyBlock` with the entity that broke the block (the loot's "this").
     pub(super) fn destroy_block_by(&mut self, p: P, drop: bool, limit: i32, by: Option<i32>) -> bool {
+        let p = self.first_place(p);
         let state = self.bs(p);
         if registry().info(state).has(flag::AIR) || self.beyond_thought() {
             return false;
@@ -451,6 +487,16 @@ impl Sim {
 
     /// Send the blocks changed since the last call, and the block entities whose data did.
     pub(super) fn send_block_changes(&mut self) {
+        self.tell_block_changes();
+        if !self.eng.landed.is_empty() {
+            let landed = std::mem::take(&mut self.eng.landed);
+            let gone = landed.iter().map(|l| l.id).collect();
+            self.broadcast(Event::FallsLanded(landed));
+            self.broadcast(Event::EntitiesRemoved(gone));
+        }
+    }
+
+    fn tell_block_changes(&mut self) {
         if self.eng.pending.is_empty() {
             if !self.eng.pending_data.is_empty() {
                 self.send_data(&[]);
@@ -479,6 +525,10 @@ impl Sim {
                 }),
             };
             sections[i].blocks.push((SectionChange::pack(p), state, layer));
+        }
+        let together = list.len() >= ManyBlocks::FROM;
+        if together {
+            self.broadcast(Event::ManyBlocks(ManyBlocks { sections: std::mem::take(&mut sections), bedrock: Default::default() }));
         }
         for s in sections {
             match s.blocks[..] {
@@ -570,7 +620,12 @@ impl Sim {
         }
         self.eng.upd.stack.clear();
         self.eng.upd.added.clear();
+        #[cfg(test)]
+        {
+            self.eng.upd.longest = self.eng.upd.longest.max(self.eng.upd.count);
+        }
         self.eng.upd.count = 0;
+        self.eng.dust.stop();
     }
 
     /// The blocks the update on top is about to reach, for operators who look at them
@@ -579,6 +634,7 @@ impl Sim {
         let Some(&top) = self.eng.upd.stack.last() else { return };
         match top {
             Upd::Shape { pos, .. } | Upd::Simple { pos, .. } | Upd::Full { pos, .. } => self.tell_update(pos),
+            Upd::Dust { .. } => {}
             Upd::Multi { src, skip, .. } => UPDATE_ORDER.iter().filter(|&&d| d != skip).for_each(|&d| self.tell_update(rel(src, d))),
         }
     }
@@ -598,6 +654,13 @@ impl Sim {
             Upd::Full { state, pos, block, way, moved } => {
                 self.exec_neighbor_changed(state, pos, block, way, moved);
                 false
+            }
+            Upd::Dust { base, mut moved } => {
+                let more = self.dust_goes_on(base as usize, &mut moved);
+                if let Upd::Dust { moved: known, .. } = &mut self.eng.upd.stack[i] {
+                    *known = moved;
+                }
+                more
             }
             Upd::Multi { src, block, way, skip, idx } => {
                 let dir = UPDATE_ORDER[idx as usize];
@@ -666,7 +729,7 @@ impl Sim {
         }
     }
 
-    fn exec_shape_update(&mut self, dir: u8, p: P, npos: P, nstate: u16, flags: u32, limit: i32) {
+    pub(super) fn exec_shape_update(&mut self, dir: u8, p: P, npos: P, nstate: u16, flags: u32, limit: i32) {
         let cur = self.bs(p);
         if flags & fl::SKIP_SHAPE_ON_WIRE == 0 || kind::of(cur) != Kind::Wire {
             let new = self.update_shape(cur, p, dir, npos, nstate);
@@ -790,6 +853,7 @@ impl Sim {
             return;
         }
         self.post_process_chunks();
+        self.dust_rests();
         self.think_meanwhile();
         self.eng.pistons.handling_tick = true;
         let near = ChunkSet::around(self.kept_going(), self.s.simulation_distance + 1);
@@ -837,7 +901,7 @@ impl Sim {
     // ---------- behaviour dispatch ----------
 
     /// Vanilla `neighborChanged`.
-    fn exec_neighbor_changed(&mut self, state: u16, p: P, block: u16, way: Way, moved: bool) {
+    pub(super) fn exec_neighbor_changed(&mut self, state: u16, p: P, block: u16, way: Way, moved: bool) {
         if self.hears_beyond_thought(state) {
             return;
         }
@@ -868,6 +932,10 @@ impl Sim {
     pub(super) fn update_shape(&mut self, state: u16, p: P, dir: u8, npos: P, nstate: u16) -> u16 {
         if self.helper.is_some() && super::interact::ib(state) != super::interact::Ib::None && self.beyond_thought() {
             return state;
+        }
+        // (A piece of a plugin block next to which another piece of it is gone.)
+        if !self.whole_holds(state, p, npos, nstate) {
+            return super::super::fluid::legacy_block(state);
         }
         // Plants handle their own fluids (kelp, waterlogged leaves).
         if let Some(s) = self.plant_update_shape(state, p, dir, nstate) {

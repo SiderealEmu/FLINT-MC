@@ -174,7 +174,7 @@ fn hidden_players_are_gone_for_who_may_not_see_them() {
     assert_eq!(seen(&mut s, &mut rb), gone);
     assert!(!s.can_see(b, a) && s.can_see(a, b) && s.can_see(a, a));
     // Nothing brings the body back: not a skin, another game mode, a trip to the Nether and home, or a respawn.
-    s.skin_ready(a, Some(Arc::new([1])), None);
+    s.skin_ready(a, Some(crate::bedrock::skin::SkinData::new(&[1])), None);
     s.set_gamemode(a, 1);
     s.change_dimension(a, Dim::Nether, Pos { x: 0.5, y: 60.0, z: 0.5, yaw: 0.0, pitch: 0.0, on_ground: false }, false);
     s.change_dimension(a, Dim::Overworld, Pos { x: 0.5, y: -60.0, z: 0.5, yaw: 0.0, pitch: 0.0, on_ground: false }, false);

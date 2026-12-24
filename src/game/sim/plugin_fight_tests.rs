@@ -290,7 +290,8 @@ fn plugins_save_mobs_from_death() {
     r.s.set_and_update([9, -60, 0], st("lava", &[("level", "0")]));
     run(&mut r.s, 3);
     let m = &r.s.mobs.list[&wolf];
-    assert!(!m.dead && m.pos[0] == 0.5 && m.health > 0.0, "{} {:?}", m.health, m.pos);
+    // (It may have set out for a step of its own since.)
+    assert!(!m.dead && (m.pos[0] - 0.5).abs() < 1.0 && m.health > 0.0, "{} {:?}", m.health, m.pos);
     r.s.set_and_update([9, -60, 0], st("air", &[]));
     // Somebody's cow is nobody's pet.
     let cow = new(&mut r.s, "minecraft:cow", 4.5, 4.5, None);

@@ -35,6 +35,9 @@ pub enum Fx {
     /// once): it falls out, and nobody threw it (`Player.drop` without `thrownFromHand`).
     /// (Whether the player's own client could not foresee it.)
     Spill(ItemStack, bool),
+    /// A recipe from the book laid out in a furnace, or one that can't be: what goes in was
+    /// taken out first, so it cooks from the beginning.
+    Emptied,
     /// A furnace's output was taken (its stored experience pops out).
     FurnaceOutput,
     /// Take this many experience levels from the player.

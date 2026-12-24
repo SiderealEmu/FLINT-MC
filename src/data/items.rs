@@ -6,7 +6,7 @@
 //! deflated one by one and inflated only when something asks for them.
 #![allow(dead_code)] // some fields are used by later milestones (enchanting, furnaces...)
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
@@ -144,7 +144,7 @@ pub fn item(id: u16) -> &'static ItemInfo {
 
 /// Java item id by name (with or without `minecraft:`).
 pub fn item_id(name: &str) -> Option<u16> {
-    static M: OnceLock<HashMap<&'static str, u16>> = OnceLock::new();
+    static M: OnceLock<FxHashMap<&'static str, u16>> = OnceLock::new();
     let m = M.get_or_init(|| ITEMS.iter().enumerate().map(|(i, it)| (it.name, i as u16)).collect());
     m.get(name.strip_prefix("minecraft:").unwrap_or(name)).copied()
 }
@@ -204,8 +204,8 @@ pub struct Tags {
     block: Vec<(&'static str, Bits)>,
     item: Vec<(&'static str, Bits)>,
     /// Name -> position in `block` / `item` (the first of that name), for lookups by name.
-    block_ix: HashMap<&'static str, usize>,
-    item_ix: HashMap<&'static str, usize>,
+    block_ix: FxHashMap<&'static str, usize>,
+    item_ix: FxHashMap<&'static str, usize>,
     /// The plugins' items in each item tag, by their ids, which have no numbers: sorted.
     own: HashMap<&'static str, Vec<String>>,
 }
@@ -390,7 +390,7 @@ fn add_plugin_blocks(block: &mut [(&'static str, Bits)]) {
 impl Tags {
     fn new(block: Vec<(&'static str, Bits)>, item: Vec<(&'static str, Bits)>) -> Tags {
         let index = |v: &[(&'static str, Bits)]| {
-            let mut m = HashMap::new();
+            let mut m = FxHashMap::default();
             for (i, (k, _)) in v.iter().enumerate().filter(|(_, (k, _))| !k.is_empty()) {
                 m.entry(*k).or_insert(i);
             }

@@ -518,7 +518,7 @@ pub fn sign_sides(c: &mut Compound) {
     let lines = |c: &Compound, what: &str| -> Vec<Option<Tag>> { (1..5).map(|i| c.get(&format!("{what}{i}")).cloned()).collect() };
     let text: Vec<Tag> = lines(c, "Text").into_iter().map(|l| l.unwrap_or_else(|| string(EMPTY))).collect();
     let filtered = lines(c, "FilteredText");
-    let mut front = Compound(vec![
+    let mut front = Compound::of(vec![
         ("messages".into(), walk::list(text.clone())),
         ("color".into(), c.get("Color").cloned().unwrap_or_else(|| string("black"))),
         ("has_glowing_text".into(), c.get("GlowingText").cloned().unwrap_or(Tag::Byte(0))),
@@ -670,9 +670,9 @@ fn trial_like(&(name, mob, at_once, more, ticks, gear): &(&str, &str, f64, f64, 
     let float = |v: f64| Tag::Float(v as f32);
     let spawns = |gear: &str| {
         let one = |fields: Vec<(&'static str, Tag)>, weight: i32| {
-            let mut entity = Compound(fields.into_iter().map(|(k, v)| (k.to_string(), v)).collect());
+            let mut entity = Compound::of(fields.into_iter().map(|(k, v)| (k.to_string(), v)).collect());
             entity.insert("id", string(format!("minecraft:{mob}")));
-            let mut data = Compound(vec![("entity".into(), Tag::Compound(entity))]);
+            let mut data = Compound::of(vec![("entity".into(), Tag::Compound(entity))]);
             if !gear.is_empty() {
                 let table = string(format!("minecraft:equipment/trial_chamber_{gear}"));
                 data.insert("equipment", compound([("loot_table", table), ("slot_drop_chances", Tag::Float(0.0))]));
@@ -685,7 +685,7 @@ fn trial_like(&(name, mob, at_once, more, ticks, gear): &(&str, &str, f64, f64, 
             _ => vec![one(vec![], 1)],
         })
     };
-    let mut plain = Compound(vec![
+    let mut plain = Compound::of(vec![
         ("simultaneous_mobs".into(), float(at_once)),
         ("simultaneous_mobs_added_per_player".into(), float(more)),
         ("spawn_potentials".into(), spawns("")),
@@ -699,7 +699,7 @@ fn trial_like(&(name, mob, at_once, more, ticks, gear): &(&str, &str, f64, f64, 
         return false;
     }
     let loot = |table: &str, weight| compound([("data", string(format!("minecraft:spawners/ominous/trial_chamber/{table}"))), ("weight", Tag::Int(weight))]);
-    let mut hard = Compound(vec![("loot_tables_to_eject".into(), walk::list(vec![loot("key", 3), loot("consumables", 7)]))]);
+    let mut hard = Compound::of(vec![("loot_tables_to_eject".into(), walk::list(vec![loot("key", 3), loot("consumables", 7)]))]);
     if !gear.is_empty() {
         hard.insert("spawn_potentials", spawns(gear));
     } else if name == "breeze" {
@@ -759,7 +759,7 @@ pub fn particle(t: &mut Tag) {
     let Tag::String(s) = &*t else { return };
     let (id, rest) = s.split_once(' ').map_or((s.as_str(), None), |(a, b)| (a, Some(b)));
     let id = if id.contains(':') { id.to_string() } else { format!("minecraft:{id}") };
-    let mut c = Compound(vec![("type".into(), string(&*id))]);
+    let mut c = Compound::of(vec![("type".into(), string(&*id))]);
     if let Some(rest) = rest {
         let floats: Option<Vec<f32>> = rest.split(' ').map(|w| w.parse().ok()).collect();
         let floats = floats.unwrap_or_default();
@@ -795,10 +795,10 @@ pub fn particle(t: &mut Tag) {
 fn typed_state(s: &str) -> Tag {
     let (name, props) = s.split_once('[').map_or((s, ""), |(a, b)| (a, b.trim_end_matches(']')));
     let name = if name.contains(':') { name.to_string() } else { format!("minecraft:{name}") };
-    let mut c = Compound(vec![("Name".into(), Tag::String(name))]);
+    let mut c = Compound::of(vec![("Name".into(), Tag::String(name))]);
     let props: Vec<_> = props.split(',').filter_map(|p| p.split_once('=')).map(|(k, v)| (k.trim().to_string(), string(v.trim().trim_matches('"')))).collect();
     if !props.is_empty() {
-        c.insert("Properties", Tag::Compound(Compound(props)));
+        c.insert("Properties", Tag::Compound(Compound::of(props)));
     }
     Tag::Compound(c)
 }

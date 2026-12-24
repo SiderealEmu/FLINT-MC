@@ -836,6 +836,8 @@ pub struct Start {
     pub cz: i32,
     pub references: i32,
     pub pieces: Vec<Box<dyn Piece>>,
+    /// Something of it has been built, and its pieces may have learned from that.
+    begun: bool,
 }
 
 impl Start {
@@ -858,6 +860,7 @@ impl Start {
         let ref_pos = P::new(c.x, fb.min_y, c.z);
         for (_i, p) in self.pieces.iter_mut().enumerate() {
             if p.bb().intersects(cbb) {
+                self.begun = true;
                 #[cfg(test)]
                 super::feature::level::TRACE_WHAT.with(|t| *t.borrow_mut() = format!("{} piece {_i} {}", registry().defs[self.structure].id, p.base().ty));
                 p.place(w, g, r, cbb, ref_pos);
@@ -880,7 +883,7 @@ impl Start {
         // (Of a monument the first piece is enough.)
         let saved = &saved[..if ty == "ocean_monument" { saved.len().min(1) } else { saved.len() }];
         let pieces: Vec<Box<dyn Piece>> = saved.iter().filter_map(|t| if let Tag::Compound(p) = t { read_piece(seed, cx, cz, p) } else { None }).collect();
-        (!pieces.is_empty()).then_some(Start { structure, cx, cz, references: at("references"), pieces })
+        (!pieces.is_empty()).then_some(Start { structure, cx, cz, references: at("references"), pieces, begun: false })
     }
 
     /// `StructureStart.createTag` (saved under the structure's id).
@@ -957,7 +960,7 @@ pub fn generate_one(g: &Generator, d: usize, cx: i32, cz: i32) -> Option<Start> 
     let build = builder(&def.ty)?;
     let mut gc = Gc::new(g, def, cx, cz);
     let pieces = build(&mut gc)?;
-    (!pieces.is_empty()).then_some(Start { structure: d, cx, cz, references: 0, pieces })
+    (!pieces.is_empty()).then_some(Start { structure: d, cx, cz, references: 0, pieces, begun: false })
 }
 
 /// `StructureSet.tryGenerateStartInChunk`.
@@ -999,7 +1002,7 @@ pub fn generate_anywhere(g: &Generator, d: usize, cx: i32, cz: i32) -> Option<St
     let mut gc = Gc::new(g, def, cx, cz);
     gc.any_biome = true;
     let pieces = build(&mut gc)?;
-    (!pieces.is_empty()).then_some(Start { structure: d, cx, cz, references: 0, pieces })
+    (!pieces.is_empty()).then_some(Start { structure: d, cx, cz, references: 0, pieces, begun: false })
 }
 
 /// The structure starts of a chunk (`createStructures`): at most one per structure (a later
@@ -1267,6 +1270,40 @@ impl Store {
         self.patches.lock().unwrap().retain(|(x, z), _| keep(x * PATCH + PATCH / 2, z * PATCH + PATCH / 2));
     }
 
+    /// Forget the starts of the chunks that `near` does not want, or a server keeps those of every
+    /// chunk it ever made. They come out the same when they are made again. What the pieces of one
+    /// learned while it was built is saved with its chunk: one that is built in part stays until
+    /// `saved` finds it there.
+    pub fn forget(&self, near: impl Fn(i32, i32) -> bool, saved: impl Fn(i32, i32) -> bool) {
+        use std::sync::Arc;
+        let mut begun = Vec::new();
+        self.map.lock().unwrap().retain(|&(x, z), cell| {
+            // (Whoever has the cell is about to use it.)
+            if near(x, z) || Arc::strong_count(cell) > 1 {
+                return true;
+            }
+            let used = |s: &Shared| Arc::strong_count(s) > 1 || s.try_lock().is_ok_and(|s| s.begun);
+            let stays = cell.starts.get().is_some_and(|l| l.iter().any(used));
+            if stays {
+                begun.push((x, z));
+            }
+            stays
+        });
+        begun.retain(|&(x, z)| saved(x, z));
+        let mut map = self.map.lock().unwrap();
+        for at in begun {
+            if let std::collections::hash_map::Entry::Occupied(e) = map.entry(at)
+                && Arc::strong_count(e.get()) == 1
+                && e.get().starts.get().is_some_and(|l| l.iter().all(|s| Arc::strong_count(s) == 1))
+            {
+                e.remove();
+            }
+        }
+        if map.capacity() > 4096 && map.len() * 4 < map.capacity() {
+            map.shrink_to_fit();
+        }
+    }
+
     /// The start of `structure` made in chunk (cx, cz), if there is one.
     pub fn start_of(&self, g: &Generator, cx: i32, cz: i32, structure: usize) -> Option<Shared> {
         self.starts(g, cx, cz).into_iter().find(|s| s.lock().unwrap().structure == structure)
@@ -1531,7 +1568,7 @@ pub(crate) mod tests {
         // (All but the kinds that stand in the Nether and the End.)
         assert!(kinds.len() >= 13, "{kinds:?}");
         let mut none = Compound::new();
-        none.insert("minecraft:igloo", Tag::Compound(Compound(vec![("id".into(), Tag::String("INVALID".into()))])));
+        none.insert("minecraft:igloo", Tag::Compound(Compound::of(vec![("id".into(), Tag::String("INVALID".into()))])));
         assert!(saved_starts(&g, &none, u32::MAX).is_empty());
     }
 

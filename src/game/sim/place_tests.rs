@@ -278,7 +278,7 @@ fn digging_goes_on() {
     super::falling_tests::step(&mut s, 20);
     let top = rel(P0, UP);
     let sand = state("sand");
-    assert!(std::iter::from_fn(|| rx.try_recv().ok()).any(|e| matches!(*e, Event::FallLanded { x, y, z, state } if [x, y, z] == top && state == sand)));
+    assert!(std::iter::from_fn(|| rx.try_recv().ok()).any(|e| matches!(&*e, Event::FallsLanded(l) if l.iter().any(|l| (l.at, l.state) == (top, sand)))));
     // A block that cannot be broken goes back to the client.
     around(&mut s, &[([0, 0, 0], "stone")]);
     s.players.get_mut(&id).unwrap().gamemode = 2;

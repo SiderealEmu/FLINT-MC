@@ -50,6 +50,7 @@ bedrock_diff run -flint <binary> [-bds <dir>] [-only join,move] [-out dir] [-exp
 bedrock_diff report [-out dir] [-expected file]     # report an earlier run again
 bedrock_diff list                                   # the scripts
 bedrock_diff load -flint <binary> -players 30 -mobs 200   # Flint alone: the processor time that many Bedrock players among mobs cost
+bedrock_diff load -flint <binary> -players 10 -mobs 0 -do machine.txt   # the same around whatever these console commands build
 ```
 
 - `-shard 2/6` plays the second of six parts of about the same length (CI plays the six

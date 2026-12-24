@@ -1,7 +1,7 @@
 //! Players in several dimensions at once (levels.rs).
 
 use super::environment_tests::join;
-use super::redstone_tests::{sim, st};
+use super::redstone_tests::{TestSim, sim, st};
 use super::*;
 
 type Rx = tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>;
@@ -113,7 +113,7 @@ fn a_new_skin_reaches_every_dimension() {
     drain(&mut rb);
 
     // The Bedrock form of a skin: others on Bedrock are told, Java players need not be.
-    let skin: Arc<[u8]> = Arc::from(&b"pixels"[..]);
+    let skin = crate::bedrock::skin::SkinData::new(b"pixels");
     t.skin_ready(a, Some(skin.clone()), None);
     t.flush();
     let seen = |evs: Vec<Arc<Event>>| -> Vec<(bool, bool)> {
@@ -126,7 +126,7 @@ fn a_new_skin_reaches_every_dimension() {
     };
     assert_eq!(seen(drain(&mut rb)), vec![(false, true)], "a player in the Nether hears about it too");
     assert_eq!(seen(drain(&mut ra)), vec![(false, true)]);
-    assert_eq!(t.players[&a].snap.skin.as_deref(), Some(&skin[..]), "later joiners get the new skin");
+    assert_eq!(t.players[&a].snap.skin.as_ref(), Some(&skin), "later joiners get the new skin");
 
     // The signed Java form arrives later and leaves the Bedrock form alone.
     let signed: Arc<[crate::java::auth::Property]> = Arc::new([crate::java::auth::Property { name: "textures".into(), value: "v".into(), signature: Some("s".into()) }]);
@@ -134,7 +134,7 @@ fn a_new_skin_reaches_every_dimension() {
     t.flush();
     assert_eq!(seen(drain(&mut rb)), vec![(true, false)]);
     assert_eq!(t.players[&a].snap.properties.len(), 1);
-    assert_eq!(t.players[&a].snap.skin.as_deref(), Some(&skin[..]));
+    assert_eq!(t.players[&a].snap.skin.as_ref(), Some(&skin));
 
     // Someone who left in the meantime is simply skipped.
     t.skin_ready(9999, Some(skin), None);
@@ -366,6 +366,39 @@ fn blocks_that_change_together_are_sent_together() {
     }
     assert_eq!(one, [([-2, -33, -3], stone), ([5, -50, 5], stone)]);
     assert_eq!(many, [([-1, -4, -1], vec![([-1, -50, -3], dirt), ([-16, -49, -16], stone)])]);
+}
+
+/// Many blocks go out all together, by section as few do; one fewer than many do not.
+#[test]
+fn many_blocks_are_sent_as_one() {
+    let mut t = sim("many");
+    let (_a, mut rx) = join(&mut t, [0.5, -60.0, 0.5]);
+    let (stone, dirt) = (st("stone", &[]), st("dirt", &[]));
+    for count in [ManyBlocks::FROM as i32 - 1, ManyBlocks::FROM as i32, 300] {
+        drain(&mut rx);
+        let places: Vec<[i32; 3]> = (0..count).map(|i| [i * 7 % 40 - 20, -50 + i / 40, i % 3 * 9]).collect();
+        let state = |t: &TestSim, p: [i32; 3]| if t.world.get_block(p[0], p[1], p[2]) == stone { dirt } else { stone };
+        let want: HashMap<[i32; 3], u16> = places.iter().map(|&p| (p, state(&t, p))).collect();
+        assert_eq!(want.len(), count as usize);
+        for (&p, &state) in &want {
+            t.set_block_flags(p, state, 2);
+        }
+        t.flush();
+        let (mut few, mut many) = (Vec::new(), Vec::new());
+        for e in drain(&mut rx) {
+            match &*e {
+                Event::BlockChanged { x, y, z, state, .. } => few.push(([*x, *y, *z], *state)),
+                Event::BlocksChanged(s) => few.extend(s.blocks.iter().map(|b| (s.pos(b.0), b.1))),
+                Event::ManyBlocks(m) => many.push(m.sections.iter().flat_map(|s| s.blocks.iter().map(|b| (s.pos(b.0), b.1))).collect::<Vec<_>>()),
+                _ => {}
+            }
+        }
+        assert_eq!(many.len(), (count >= ManyBlocks::FROM as i32) as usize);
+        let told = many.pop().unwrap_or_else(|| std::mem::take(&mut few));
+        assert!(few.is_empty());
+        assert_eq!(told.len(), want.len());
+        assert_eq!(told.into_iter().collect::<HashMap<_, _>>(), want);
+    }
 }
 
 /// A piston's head has no more to say than its block (`ChunkHolder.broadcastBlockEntityIfNeeded`),

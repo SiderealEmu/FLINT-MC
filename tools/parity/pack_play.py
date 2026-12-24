@@ -74,6 +74,15 @@ class Pack:
         return " {" + ",".join(f"{n}:1" for n in names) + "}" if names else ""
 
 
+def unordered(x):
+    """Effects and enchantments lie in tables by address in vanilla, another order in each run: the
+    particles of a mob's effects (17: how many, each 1c and a colour) and an item's enchantments (0d:
+    how many, each a number and a level) are put in order here."""
+    in_order = lambda m, size: m[1] + "".join(sorted(m[2][i:i + size] for i in range(0, len(m[2]), size)))
+    x = re.sub(r"(t17=0[2-9])((?:1cff[0-9a-f]{6}){2,})", lambda m: in_order(m, 10), x)
+    return re.sub(r"(0d0([2-9]))([0-9a-f]+)", lambda m: m[1] + "".join(sorted(m[3][i:i + 4] for i in range(0, 4 * int(m[2]), 4))) + m[3][4 * int(m[2]):] if x.startswith("set_equipment") else m[0], x)
+
+
 class Watcher(tf.Bot):
     """Keeps what it hears of each entity together: what is left of it counts, not in which order
     the entities were told, nor what came and went at once."""
@@ -84,6 +93,8 @@ class Watcher(tf.Bot):
 
     def norm(self, name, d):
         said = super().norm(name, d)
+        if name == "respawn":  # (The client forgets them all; vanilla takes each away first.)
+            self.now.clear()
         if name not in ("add_entity", "set_entity_data", "remove_entities"):
             return said
         if name == "remove_entities":
@@ -94,6 +105,7 @@ class Watcher(tf.Bot):
             return []
         e = self.now.setdefault(rvi(d, 0)[0], {})
         if name == "add_entity":
+            e.clear()
             e["new"] = said
         for x in said if name == "set_entity_data" else ():
             m = re.match(r"(\S+) (\d+)(.*)", x, re.S)
@@ -118,7 +130,7 @@ class Watcher(tf.Bot):
 
 class Side:
     def __init__(self, name, rcon, game, pack):
-        self.name, self.r, self.pack = name, cf.Rcon(rcon), pack
+        self.name, self.r, self.pack, self.long = name, cf.Rcon(rcon), pack, {}
         for c in ("tick unfreeze", "tick rate 20", "gamerule advance_time false", "gamerule advance_weather false", "gamerule spawn_mobs false", "gamerule random_tick_speed 0", "gamerule respawn_radius 0", "gamerule immediate_respawn true",
                   "gamerule natural_health_regeneration false", "gamerule spawn_phantoms false", "gamerule max_command_sequence_length 20000", "time set 18000", "weather clear 1000000", "difficulty normal", "setworldspawn 0 -60 0", "forceload add -16 -16 15 15"):
             self.r.cmd(c)
@@ -134,14 +146,18 @@ class Side:
     def join(self):
         self.bot, self.seen = tf.join(self.game, ("Ann",), Watcher)[0], 0
 
+    def now(self):
+        # (Vanilla puts what RCON asks while a function waits for land into that function's queue, says
+        # nothing, and gives all the answers at once later.)
+        return int((re.findall(r"is (\d+) tick", self.r.cmd("time query gametime")) or [0])[-1])
+
     def step(self, n):
         """So many ticks."""
-        now = lambda: int(re.sub(r"\D", "", self.r.cmd("time query gametime")) or 0)
-        goal = now() + n
+        goal = self.now() + n
         self.r.cmd(f"tick step {n}")
-        for _ in range(400):
+        for _ in range(400 + n):
             time.sleep(0.004)
-            if now() >= goal:
+            if self.now() >= goal:
                 break
         if self.bot.died:
             self.bot.back()
@@ -208,7 +224,13 @@ class Side:
             else:
                 out[f"scores of {n}"] = said
         for s in sorted(self.pack.storages):
-            out[f"storage {s}"] = r(f"data get storage {s}")
+            # (Vanilla's text ends after 65,536 pieces, Flint's does not. Tables that long are not looked at every time.)
+            wait, said = self.long.get(s, (0, ""))
+            if wait == 0:
+                said = r(f"data get storage {s}")[:65000]
+                wait = 30 if len(said) > 20000 else 0
+            self.long[s] = (max(wait - 1, 0), said)
+            out[f"storage {s}"] = said
         for kind in ("bossbar", "team"):
             listed = r(f"{kind} list")
             out[kind] = listed.split(": ")[0] + ": " + ", ".join(sorted(re.findall(r"\[[^\]]*\]", listed)))
@@ -233,6 +255,7 @@ class Side:
         log = [x for x in log if x[1] != "recipe_book_add"] + [("", "recipe_book_add", f"{len(new)} bytes, sum {sum(new)}")] * bool(new)
         log += [("", *x) for x in self.bot.heard()]
         out["told"] = sorted(f"{n} {x}" for n, x in java_diff.heard([x for x in log if x[1] != "set_entity_data"], "")) + sorted(f"{n} {x}" for _, n, x in log if n == "set_entity_data")
+        out["told"] = [unordered(x) for x in out["told"]]
         return {k: "\n".join(v) if isinstance(v, list) else self.nameless(v) for k, v in out.items()}
 
     def nameless(self, x):
@@ -254,6 +277,7 @@ class Side:
 
     def reset(self):
         """Back to how it was, with the packs' own `load` once more."""
+        self.long.clear()
         r = self.r.cmd
         if self.bot.gone:
             self.join()
@@ -402,6 +426,9 @@ def main():
     pool = concurrent.futures.ThreadPoolExecutor(2)
     sides = list(pool.map(lambda i: Side(("vanilla", "flint")[i], a.ports[i], a.ports[i + 2], pack), (0, 1)))
     both = lambda f: list(pool.map(f, sides))  # noqa: E731
+    # The worlds were not made at the same moment: the younger one catches up, for packs that count.
+    ages = both(lambda s: s.now())
+    both(lambda s: s.step(max(ages) - ages[sides.index(s)]) if s.now() < max(ages) else None)
     r = random.Random(a.s)
     todo = [] if a.a or a.o else list(scenes(r))
     names = sorted(pack.functions)

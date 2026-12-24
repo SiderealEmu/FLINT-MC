@@ -214,7 +214,7 @@ mod tests {
     fn features_as_data_packs_write_them() {
         let gold = block("gold_block");
         let parse = |json: Value| Added::parse("t:x", "minecraft:overworld", VEGETAL_DECORATION, &json, &[]);
-        let lump = |mods: Value| json!({"feature": {"type": "minecraft:simple_block", "to_place": {"type": "minecraft:simple", "state": {"Name": "minecraft:gold_block"}}}, "placement": mods});
+        let lump = |mods: Value| json!({"feature": {"type": "minecraft:simple_block", "to_place": {"type": "minecraft:simple", "state": {"id": "minecraft:gold_block"}}}, "placement": mods});
         let ground = json!({"type": "minecraft:heightmap", "heightmap": "WORLD_SURFACE_WG"});
         let on_top = decorated(vec![parse(lump(json!([{"type": "minecraft:in_square"}, ground]))).unwrap()]);
         assert_eq!(places(&on_top, gold).len(), 1, "one on the ground");

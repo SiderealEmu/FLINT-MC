@@ -194,7 +194,7 @@ fn data_may_name_a_plugins_item() {
 fn what_an_egg_says_goes_to_a_plugins_mob() {
     let (mut s, _content) = town("own_mob_egg_parts");
     let (p, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
-    let named = |n: &str| Tag::Compound(crate::nbt::Compound(vec![("id".into(), Tag::String(n.into()))]));
+    let named = |n: &str| Tag::Compound(crate::nbt::Compound::of(vec![("id".into(), Tag::String(n.into()))]));
     let reg = content::get().unwrap();
     let guard = reg.stack(reg.item("town:guard_spawn_egg").unwrap(), 4);
     let mut hatch = |stack: ItemStack| {

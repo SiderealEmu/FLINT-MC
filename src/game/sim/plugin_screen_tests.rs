@@ -64,7 +64,7 @@ fn hud(evs: &[Arc<Event>]) -> Vec<String> {
 }
 
 fn menu(title: &str) -> pl::Form {
-    pl::Form::Buttons(pl::ButtonForm { title: title.into(), body: "Pick".into(), buttons: vec!["A".into(), "B".into()] })
+    pl::Form::Buttons(pl::ButtonForm { title: title.into(), body: "Pick".into(), buttons: vec!["A".into(), "B".into()], pictures: vec![] })
 }
 
 /// A Bedrock game shows no form while a chest is open; Java shows it over the chest.
@@ -127,14 +127,14 @@ fn a_player_has_one_form_and_only_its_answers_count() {
     assert!(s.plugins.screens.forms.is_empty());
 
     // A form with a mistake is refused with the reason, and so is one for nobody.
-    let empty = pl::Form::Buttons(pl::ButtonForm { title: "t".into(), body: String::new(), buttons: vec![] });
+    let empty = pl::Form::Buttons(pl::ButtonForm { title: "t".into(), body: String::new(), buttons: vec![], pictures: vec![] });
     assert_eq!(s.show_form("menus", id, empty), Err("a form has 1 to 32 buttons, not 0".into()));
     assert_eq!(s.show_form("menus", id + 50, menu("x")), Err("that player is not online".into()));
     assert!(forms(&drain(&mut rx)).is_empty());
 
     // The Java answer of the same form reads the same.
     assert_eq!(s.show_form("menus", id, menu("Fourth")), Ok(4));
-    let payload = crate::nbt::Tag::Compound(crate::nbt::Compound(vec![("form".into(), crate::nbt::Tag::Int(4)), ("button".into(), crate::nbt::Tag::Int(0))]));
+    let payload = crate::nbt::Tag::Compound(crate::nbt::Compound::of(vec![("form".into(), crate::nbt::Tag::Int(4)), ("button".into(), crate::nbt::Tag::Int(0))]));
     assert_eq!(s.plugins.screens.forms[&id].form.answer(4, &Raw::Java(Some(payload.clone()))), Some(form::Answer::Button(0)));
     s.plugin_form_answer(id, 4, Raw::Java(Some(payload)));
     assert!(s.plugins.screens.forms.is_empty());

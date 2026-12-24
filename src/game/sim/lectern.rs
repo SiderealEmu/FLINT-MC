@@ -20,7 +20,7 @@ use crate::game::blockfx::Fx;
 use crate::game::container::BlockInv;
 use crate::nbt::{Compound, Tag};
 
-fn has_book(state: u16) -> bool {
+pub(super) fn has_book(state: u16) -> bool {
     kind::get_bool(state, "has_book")
 }
 
@@ -39,14 +39,6 @@ fn signal(book: &ItemStack, page: i32) -> i32 {
 
 fn page_of(c: &BlockInv) -> i32 {
     c.rest.int("Page").unwrap_or(0) as i32
-}
-
-/// `Container.stillValidBlockEntity`: close enough to keep reading (the rule the other
-/// screens use).
-fn within(p: &Player, pos: P) -> bool {
-    let at = &p.snap.pos;
-    let (dx, dy, dz) = (pos[0] as f64 + 0.5 - at.x, pos[1] as f64 + 0.5 - at.y, pos[2] as f64 + 0.5 - at.z);
-    dx * dx + dy * dy + dz * dz <= 64.0
 }
 
 impl Sim {
@@ -71,6 +63,7 @@ impl Sim {
         if hand != 0 {
             return Use::Pass;
         }
+        self.award_custom(id, crate::game::stats::custom::INTERACT_WITH_LECTERN, 1);
         self.lectern_open(id, pos);
         self.swing(id);
         Use::Bare
@@ -173,19 +166,25 @@ impl Sim {
 
     /// `openScreen`: a Java player gets the lectern's screen. A Bedrock client has opened
     /// the book itself, from the lectern's block actor.
-    fn lectern_open(&mut self, id: i32, pos: P) {
+    pub(super) fn lectern_open(&mut self, id: i32, pos: P) {
         let Some(c) = self.stored(pos) else { return };
         let (book, page) = (c.items[0].clone(), page_of(c));
-        self.award_custom(id, crate::game::stats::custom::INTERACT_WITH_LECTERN, 1);
         if self.players.get(&id).is_none_or(|p| p.snap.edition != crate::game::Edition::Java) {
             return;
         }
         self.close_for_next(id);
         let Some(p) = self.players.get_mut(&id) else { return };
+        // (Nothing can be clicked meanwhile: what is on the cursor stays there.)
+        p.inv.take_back();
         let window = p.next_window();
         p.using = None;
         p.send(Event::Fx(Fx::OpenLectern { window, book: Box::new(book), page }));
         self.bx.lectern_viewers.push((id, window, pos));
+    }
+
+    /// Whether a player has a lectern's screen open.
+    pub(super) fn reads_lectern(&self, id: i32) -> bool {
+        self.bx.lectern_viewers.iter().any(|v| v.0 == id)
     }
 
     /// A player's screen closed (any screen: a lectern's is the only one a player has).
@@ -207,13 +206,13 @@ impl Sim {
     }
 
     /// Lectern screens that may not stay open close (`LecternMenu.stillValid`): the reader
-    /// went away, or the book did.
+    /// went away, or the book did. (Not when the reader dies: `Sim::screens_go`.)
     pub(super) fn lectern_viewers_tick(&mut self) {
         let open = self.bx.lectern_viewers.clone();
         let gone: Vec<(i32, u8)> = open
             .iter()
             .filter(|&&(id, _, pos)| {
-                let near = self.players.get(&id).is_some_and(|p| !p.dead && p.snap.dim == self.players.dim && within(p, pos));
+                let near = self.players.get(&id).is_some_and(|p| p.snap.dim == self.players.dim && p.reaches_block(pos, 4.0));
                 let book = self.stored(pos).is_some_and(|c| is_readable(&c.items[0]));
                 !near || !book || super::interact::ib(self.bs(pos)) != super::interact::Ib::Lectern
             })
@@ -270,7 +269,7 @@ impl Sim {
 
     /// Bedrock `LecternUpdate`: the page a player turned the book to.
     pub(super) fn lectern_page_bedrock(&mut self, id: i32, pos: P, page: i32) {
-        let near = self.players.get(&id).is_some_and(|p| !p.dead && p.gamemode != 3 && within(p, pos));
+        let near = self.players.get(&id).is_some_and(|p| !p.dead && p.gamemode != 3 && p.reaches_block(pos, 4.0));
         let state = self.bs(pos);
         if near && super::interact::ib(state) == super::interact::Ib::Lectern && has_book(state) {
             self.lectern_set_page(pos, page);

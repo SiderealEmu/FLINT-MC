@@ -7,6 +7,7 @@
 //! encryption state, who the player is, and what the client was shown and must forget.
 
 use super::*;
+use crate::bedrock::skin::SkinData;
 use crate::game::Resume;
 use crate::upgrade::relay::Mux;
 use base64::Engine;
@@ -322,7 +323,7 @@ impl Conn {
         self.own_id = rec.own_id.as_deref().and_then(|u| Uuid::parse_str(u).ok()).unwrap_or(uuid);
         self.name = rec.name.as_str().into();
         self.profile = rec.profile.as_ref().map(|p| {
-            Arc::new(BedrockProfile { xuid: p.xuid.clone(), skin: STANDARD_NO_PAD.decode(&p.skin).unwrap_or_default().into(), platform: p.platform, device_id: p.device_id.clone(), sub: p.sub })
+            Arc::new(BedrockProfile { xuid: p.xuid.clone(), skin: SkinData::new(&STANDARD_NO_PAD.decode(&p.skin).unwrap_or_default()), platform: p.platform, device_id: p.device_id.clone(), sub: p.sub })
         });
         self.id = rec.entity_id;
         self.radius = rec.radius.clamp(2, (self.cfg.max_view() as i32).max(2));
@@ -387,7 +388,7 @@ impl Conn {
         actors.extend(self.decor.actors());
         for (i, m) in self.mobs.iter() {
             if m.form != super::Form::Hidden {
-                actors.push(i as i64);
+                actors.push(crate::bedrock::mobs::actor(i, m) as i64);
             }
             if m.tag.is_some() {
                 actors.push(crate::bedrock::mobs::tag_actor(i) as i64);
@@ -396,6 +397,7 @@ impl Conn {
                 actors.extend((1..=8).map(|k| (i + k) as i64));
             }
         }
+        actors.extend(self.steps.left().map(|i| i as i64));
         if playing {
             actors.extend(self.others.keys().map(|&id| id as i64));
         }
@@ -410,7 +412,7 @@ impl Conn {
             uuid: self.uuid.to_string(),
             own_id: (self.own_id != self.uuid).then(|| self.own_id.to_string()),
             name: self.name.to_string(),
-            profile: self.profile.as_ref().map(|p| Profile { xuid: p.xuid.clone(), skin: STANDARD_NO_PAD.encode(&p.skin), platform: p.platform, device_id: p.device_id.clone(), sub: p.sub }),
+            profile: self.profile.as_ref().map(|p| Profile { xuid: p.xuid.clone(), skin: STANDARD_NO_PAD.encode(p.skin.encoded()), platform: p.platform, device_id: p.device_id.clone(), sub: p.sub }),
             entity_id: self.id,
             playing,
             spawn_sent: self.spawn_sent,

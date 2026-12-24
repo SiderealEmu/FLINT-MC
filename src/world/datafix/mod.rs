@@ -101,7 +101,7 @@ fn string(s: impl Into<String>) -> Tag {
 }
 
 fn compound(fields: impl IntoIterator<Item = (&'static str, Tag)>) -> Tag {
-    Tag::Compound(Compound(fields.into_iter().map(|(k, v)| (k.to_string(), v)).collect()))
+    Tag::Compound(Compound::of(fields.into_iter().map(|(k, v)| (k.to_string(), v)).collect()))
 }
 
 /// The elements of a list; of a number array too.

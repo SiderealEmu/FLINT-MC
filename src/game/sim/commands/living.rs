@@ -31,6 +31,9 @@ impl Sim {
         let pos = if a.has("location") { Some(self.arg_pos(a, "location", src)?) } else { entity.and_then(|e| self.entity_pos(e)) };
         // The target is hurt in its own level.
         self.enter_ent(target);
+        if entity.or(cause).is_none() {
+            self.note_nobody();
+        }
         let hurt = if self.is_player(target) {
             self.eng.damage_from = pos.map(|pos| DamageFrom { shot: entity.filter(|&e| Some(e) != attacker), ..DamageFrom::at(pos, entity.filter(|&e| Some(e) == attacker)) });
             self.hurt(target, amount, kind, attacker, 0.0)
@@ -45,6 +48,7 @@ impl Sim {
             // blocks and lit TNT take no damage.
             self.entity_hurt(target, kind, amount, None)
         };
+        self.take_direct();
         self.enter(src.dim);
         if !hurt {
             return Err(CmdError::key("commands.damage.invulnerable"));
@@ -208,7 +212,7 @@ impl Sim {
         }
         let kind = if teams { "teams" } else { "entities" };
         if iteration >= 10_000 {
-            return Err(CmdError::tr(&format!("commands.spreadplayers.failed.{kind}"), vec![t(pos.len()), jf(center[0] as f32), jf(center[1] as f32), t(format!("{min_dist:.2}"))]));
+            return Err(CmdError::tr(format!("commands.spreadplayers.failed.{kind}"), vec![t(pos.len()), jf(center[0] as f32), jf(center[1] as f32), t(format!("{min_dist:.2}"))]));
         }
 
         let mut avg = 0.0;

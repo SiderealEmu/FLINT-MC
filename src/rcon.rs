@@ -67,11 +67,12 @@ async fn send(sock: &mut TcpStream, id: i32, ty: i32, body: &str) -> io::Result<
     sock.write_all(&b).await
 }
 
-/// An answer in the pieces it is sent in, at least one. Java counts in UTF-16.
+/// An answer in the pieces it is sent in, at least one. Java counts in UTF-16. A piece with more to
+/// follow is never shorter than the 4096 bytes some programs tell that by.
 fn pieces(text: &str) -> Vec<&str> {
     let (mut out, mut start, mut units) = (Vec::new(), 0, 0);
     for (i, c) in text.char_indices() {
-        if units + c.len_utf16() > MAX_REPLY {
+        if units >= MAX_REPLY {
             out.push(&text[start..i]);
             (start, units) = (i, 0);
         }
@@ -102,7 +103,12 @@ async fn client(mut sock: TcpStream, ticket: Ticket, password: &str, game: &Game
     let (mut authed, mut wrong, mut ticket) = (false, 0, Some(ticket));
     let until = tokio::time::Instant::now() + LOGIN_TIME;
     loop {
-        let buf = if authed { read(&mut sock).await? } else { tokio::time::timeout_at(until, read(&mut sock)).await?? };
+        let next = async { if authed { read(&mut sock).await } else { tokio::time::timeout_at(until, read(&mut sock)).await? } };
+        let buf = tokio::select! {
+            biased;
+            b = next => b?,
+            _ = crate::upgrade::handed_over() => return Ok(()),
+        };
         let id = i32::from_le_bytes(buf[0..4].try_into().unwrap());
         let ty = i32::from_le_bytes(buf[4..8].try_into().unwrap());
         let body = &buf[8..];
@@ -137,6 +143,11 @@ async fn client(mut sock: TcpStream, ticket: Ticket, password: &str, game: &Game
                 for piece in pieces(&out) {
                     send(&mut sock, id, RESPONSE, piece).await?;
                 }
+                // (The next one to connect reaches the server that runs the game now. A program
+                // that keeps its connection would not notice otherwise.)
+                if crate::upgrade::is_handed_over() {
+                    return Ok(());
+                }
             }
             COMMAND => send(&mut sock, -1, AUTH_RESPONSE, "").await?,
             // Clients send one of these after a command, to see where its answer ends.
@@ -162,8 +173,8 @@ mod tests {
         let long = "é".repeat(4097);
         assert_eq!(pieces(&long).iter().map(|p| p.chars().count()).collect::<Vec<_>>(), [4096, 1]);
         assert_eq!(pieces(&long[..4096 * 2]).len(), 1);
-        // Two halves of one character stay together.
-        let smile = format!("{}😀", "a".repeat(4095));
-        assert_eq!(pieces(&smile).iter().map(|p| p.len()).collect::<Vec<_>>(), [4095, 4]);
+        // Two halves of one character stay together, and no piece looks like the last one before it is.
+        let smile = format!("{}😀b", "a".repeat(4095));
+        assert_eq!(pieces(&smile).iter().map(|p| p.len()).collect::<Vec<_>>(), [4099, 1]);
     }
 }

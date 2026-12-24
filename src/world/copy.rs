@@ -33,7 +33,7 @@ pub fn saved(folder: &Path) -> u64 {
 /// Copy the files of a dimension nobody writes in.
 pub fn files(from: &Path, to: &Path, parts: &[&str]) -> io::Result<()> {
     parts.iter().try_for_each(|p| {
-        let s = RegionStore::new(from.join(p));
+        let mut s = RegionStore::new(from.join(p));
         s.regions().into_iter().try_for_each(|r| s.copy(r, &to.join(p)))
     })
 }
@@ -89,7 +89,7 @@ fn renew(k: &str, t: &mut Tag, known: &HashSet<[i32; 4]>, mix: u64, dims: [&str;
             }
         }
         Tag::String(s) if k == "dimension" && s == dims[0] => *s = dims[1].to_string(),
-        Tag::Compound(Compound(all)) => all.iter_mut().for_each(|(k, t)| renew(k, t, known, mix, dims)),
+        Tag::Compound(all) => all.0.iter_mut().for_each(|(k, t)| renew(k, t, known, mix, dims)),
         Tag::List(_, all) => all.iter_mut().for_each(|t| renew("", t, known, mix, dims)),
         _ => {}
     }
@@ -112,7 +112,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("flint-copy-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let (a, b, player) = (vec![1, 2, 3, 4], vec![5, 6, 7, 8], vec![9, 9, 9, 9]);
-        let one = |pairs: Vec<(&str, Tag)>| Compound(pairs.into_iter().map(|(k, t)| (k.to_string(), t)).collect());
+        let one = |pairs: Vec<(&str, Tag)>| Compound::of(pairs.into_iter().map(|(k, t)| (k.to_string(), t)).collect());
         let home = |d: &str| Tag::Compound(one(vec![("dimension", Tag::String(d.into())), ("pos", Tag::IntArray(vec![1, 2, 3]))]));
         let rider = one(vec![("UUID", Tag::IntArray(b.clone())), ("Owner", Tag::IntArray(player.clone())), ("home", home("minecraft:overworld"))]);
         let boat = one(vec![

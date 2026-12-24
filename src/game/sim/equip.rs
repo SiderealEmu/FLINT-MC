@@ -7,29 +7,28 @@ use crate::game::mob::decor::stand;
 use crate::game::mob::slot;
 use crate::nbt::Tag;
 
-/// The slots whose changes are heard: feet, legs, chest, head and the other hand.
-pub(in crate::game) const WORN: [usize; 5] = [inventory::FEET, inventory::LEGS, inventory::CHEST, inventory::HEAD, inventory::OFFHAND];
+/// The slots whose changes are heard: feet, legs, chest, head and the other hand; and what
+/// horses wear.
+pub(in crate::game) const WORN: [usize; 7] =
+    [inventory::FEET, inventory::LEGS, inventory::CHEST, inventory::HEAD, inventory::OFFHAND, inventory::BODY, inventory::SADDLE];
 
 /// The inventory slot for an equipment slot (`EquipmentSlot`), if players have it.
-fn inventory_slot(s: usize) -> Option<usize> {
+pub(super) fn inventory_slot(s: usize) -> Option<usize> {
     Some(match s {
         slot::HEAD => inventory::HEAD,
         slot::CHEST => inventory::CHEST,
         slot::LEGS => inventory::LEGS,
         slot::FEET => inventory::FEET,
         slot::OFFHAND => inventory::OFFHAND,
+        slot::BODY => inventory::BODY,
+        slot::SADDLE => inventory::SADDLE,
         _ => return None,
     })
 }
 
 /// `Equippable.canBeEquippedBy` a player.
-fn for_players(c: &crate::nbt::Compound) -> bool {
-    let player = |s: &str| s.strip_prefix("minecraft:").unwrap_or(s) == "player";
-    match c.get("allowed_entities") {
-        Some(Tag::String(s)) => player(s),
-        Some(Tag::List(_, l)) => l.iter().any(|t| matches!(t, Tag::String(s) if player(s))),
-        _ => true,
-    }
+fn for_players(stack: &ItemStack) -> bool {
+    stand::made_for(stack).is_some_and(|s| mob::pickup::fits_player(stack, s as u8 + 1))
 }
 
 /// Where using this item puts it: the slot of an `equippable` component that is `swappable`
@@ -40,9 +39,6 @@ fn swap_slot(stack: &ItemStack, selected: usize) -> Option<usize> {
         // (Only packs make things for the main hand.)
         to_hand = matches!(c.get("slot"), Some(Tag::String(s)) if s == "mainhand").then_some(selected);
         if matches!(c.get("swappable"), Some(Tag::Byte(0))) {
-            return None;
-        }
-        if !for_players(c) {
             return None;
         }
     } else {
@@ -61,9 +57,9 @@ impl Sim {
         let (Some(p), Some(t)) = (self.players.get(&id), self.players.get(&target)) else { return false };
         let from = if hand == 0 { p.inv.selected } else { inventory::OFFHAND };
         let held = p.inv.slots[from].clone();
-        let made = matches!(held.component("equippable"), Some(Tag::Compound(c)) if for_players(c)) && mob::gear::equips_on_interact(&held);
+        let made = for_players(&held) && mob::gear::equips_on_interact(&held);
         let Some(to) = stand::made_for(&held).filter(|_| made).map(|s| inventory_slot(s).unwrap_or(t.inv.selected)) else { return false };
-        if t.dead || !t.inv.slots[to].is_empty() {
+        if t.dead || !t.inv.at(to).is_empty() {
             return false;
         }
         let creative = p.gamemode == 1;
@@ -87,7 +83,11 @@ impl Sim {
         let held = p.inv.slots[from].clone();
         let Some(to) = swap_slot(&held, p.inv.selected) else { return false };
         let creative = p.gamemode == 1;
-        let worn = p.inv.slots[to].clone();
+        let worn = p.inv.at(to).clone();
+        // (Something made for others is not put on, and does nothing else either.)
+        if !for_players(&held) {
+            return true;
+        }
         // `PREVENT_ARMOR_CHANGE` (Curse of Binding); the same piece again does nothing.
         if to == from || !creative && crate::game::enchant_fx::prevents_change(&worn) || worn.with_count(1) == held.with_count(1) {
             return true;
@@ -119,11 +119,11 @@ impl Sim {
 
     /// The sounds of newly worn items: Java's at the feet; on Mojang's Bedrock server at the
     /// height of the piece.
-    pub(super) fn worn_changed(&self, id: i32, before: [u16; 5], now: [u16; 5]) {
+    pub(super) fn worn_changed(&self, id: i32, before: [u16; 7], now: [u16; 7]) {
         let Some(p) = self.players.get(&id) else { return };
         let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
         for (i, slot) in WORN.into_iter().enumerate() {
-            let stack = &p.inv.slots[slot];
+            let stack = p.inv.at(slot);
             if before[i] == now[i] || stack.is_empty() || stand::made_for(stack).and_then(inventory_slot) != Some(slot) {
                 continue;
             }

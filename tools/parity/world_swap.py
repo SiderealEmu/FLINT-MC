@@ -129,11 +129,11 @@ class Server:
         port, rcon = PORTS[kind]
         if kind != 'flint':
             open(f'{folder}/eula.txt', 'w').write('eula=true')
-            open(f'{folder}/server.properties', 'w').write(f'server-port={port}\nserver-ip=127.0.0.1\nenable-rcon=true\nrcon.port={rcon}\nrcon.password=parity\nonline-mode=false\nwhite-list=false\nenforce-whitelist=false\nlevel-type={terrain}\nlevel-seed=12345\nspawn-protection=0\nenable-command-block=true\nview-distance={far}\nsimulation-distance={ticks or far}\npause-when-empty-seconds=0\nmax-tick-time=-1\ngenerate-structures={structures}\nsync-chunk-writes=false\ninitial-enabled-packs={packs}\n')
+            open(f'{folder}/server.properties', 'w').write(f'server-port={port}\nserver-ip=127.0.0.1\nallow-flight=true\nenable-rcon=true\nrcon.port={rcon}\nrcon.password=parity\nonline-mode=false\nwhite-list=false\nenforce-whitelist=false\nlevel-type={terrain}\nlevel-seed=12345\nspawn-protection=0\nenable-command-block=true\nview-distance={far}\nsimulation-distance={ticks or far}\npause-when-empty-seconds=0\nmax-tick-time=-1\ngenerate-structures={structures}\nsync-chunk-writes=false\ninitial-enabled-packs={packs}\n')
             jars = [os.path.join(d, f) for top in ('libraries', 'versions') for d, _, fs in os.walk(f'{where}/{top}', followlinks=True) for f in fs if f.endswith('.jar')]
             run = [JAVA, '-Xmx1500M', '-cp', ':'.join(jars), 'net.minecraft.server.Main', '--nogui']
         else:
-            open(f'{folder}/flint.toml', 'w').write(f'online_mode = false\ninitial_enabled_packs = "{packs}"\nlevel_type = "{terrain}"\nseed = "12345"\nview_distance = {far}\nsimulation_distance = {ticks or far}\nspawn_protection = 0\ngenerate_structures = {structures}\npause_when_empty_seconds = 0\n[java]\nbind = "127.0.0.1:{port}"\n[bedrock]\nenabled = false\n[rcon]\nenabled = true\nbind = "127.0.0.1:{rcon}"\npassword = "parity"\n[tuning]\nenabled = false\n[anticheat]\nenabled = false\n')
+            open(f'{folder}/flint.toml', 'w').write(f'online_mode = false\ninitial_enabled_packs = "{packs}"\nlevel_type = "{terrain}"\nseed = "12345"\nview_distance = {far}\nsimulation_distance = {ticks or far}\nspawn_protection = 0\nallow_flight = true\ngenerate_structures = {structures}\npause_when_empty_seconds = 0\n[java]\nbind = "127.0.0.1:{port}"\n[bedrock]\nenabled = false\n[rcon]\nenabled = true\nbind = "127.0.0.1:{rcon}"\npassword = "parity"\n[tuning]\nenabled = false\n[anticheat]\nenabled = false\n')
             run = [os.path.abspath(where)]
         self.log = open(f'{folder}/server.log', 'w')
         self.run = subprocess.Popen(run, cwd=folder, stdout=self.log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)

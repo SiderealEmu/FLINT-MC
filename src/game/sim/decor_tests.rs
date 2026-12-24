@@ -446,3 +446,22 @@ fn spawn_protection_keeps_players_from_breaking_cushions() {
     assert!(s.hurt_mob(near, 1.0, DamageKind::PlayerAttack, Some(op)));
     assert!(!alive(&s, near), "an operator breaks one anywhere");
 }
+
+/// Data written into a frame puts what is in it there anew (`ItemFrame.readAdditionalSaveData`), and
+/// that is heard, whatever the data changed.
+#[test]
+fn data_written_into_a_frame_is_heard() {
+    let mut t = world("decor_data_heard");
+    let (_, mut rx) = join(&mut t, [2.5, GROUND as f64, 4.5]);
+    let s = &mut *t;
+    s.set_block(2, GROUND, 1, st("stone", &[]), false);
+    hang(s, "item_frame", [2, GROUND, 2], "{Facing:3b}");
+    let mut heard = |s: &mut Sim, change: &str| {
+        while rx.try_recv().is_ok() {}
+        s.console_command(&format!("data modify entity @e[type=item_frame,limit=1] {change}"), false);
+        noticed(&mut rx).iter().filter(|n| *n == "entity.item_frame.add_item").count()
+    };
+    assert_eq!(heard(s, "Invisible set value 1b"), 0, "nothing is in it");
+    assert_eq!(heard(s, "Item set value {id:\"minecraft:clock\"}"), 1);
+    assert_eq!(heard(s, "ItemRotation set value 3b"), 1);
+}

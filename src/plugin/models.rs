@@ -186,7 +186,7 @@ pub fn parse(model: &str, keys: &[String]) -> Result<Vec<Element>, String> {
                 (angle != 0.0).then_some((axis, angle, origin))
             }
         };
-        let mut faces = Vec::new();
+        let (mut faces, mut plain) = (Vec::new(), Vec::new());
         if let Some(fs) = e.get("faces").and_then(Json::as_object) {
             for (name, face) in FACES {
                 let Some(f) = fs.get(name) else { continue };
@@ -196,7 +196,10 @@ pub fn parse(model: &str, keys: &[String]) -> Result<Vec<Element>, String> {
                     return Err(bad(&format!("has a {name} face with the picture \"{key}\", which the model was not given")));
                 };
                 let uv = match f.get("uv") {
-                    None => face.default_uv(from, to),
+                    None => {
+                        plain.push(face);
+                        face.default_uv(from, to)
+                    }
                     Some(u) => match floats::<4>(Some(u)) {
                         Some(uv) if uv.iter().all(|c| (0.0..=16.0).contains(c)) => uv,
                         _ => return Err(bad(&format!("has a {name} face whose \"uv\" is not four numbers from 0 to 16"))),
@@ -209,7 +212,7 @@ pub fn parse(model: &str, keys: &[String]) -> Result<Vec<Element>, String> {
                 faces.push((face, FaceTex { key: k, uv, rotation }));
             }
         }
-        out.push(Element { from, to, rotation, faces });
+        out.extend(super::whole::tiled(Element { from, to, rotation, faces }, &plain));
     }
     Ok(out)
 }
@@ -274,6 +277,14 @@ pub fn block_problem(elements: &[Element]) -> Option<String> {
     } else {
         None
     }
+}
+
+/// Whether these boxes leave no part of the ground bare that a block stands on.
+pub fn covers_ground(elements: &[Element]) -> bool {
+    let on = |e: &&Element| e.rotation.is_none() && e.from[1] <= 0.0;
+    let feet: Vec<&Element> = elements.iter().filter(on).collect();
+    let middles = || (0..16).map(|i| i as f32 + 0.5);
+    middles().all(|x| middles().all(|z| feet.iter().any(|e| (e.from[0]..e.to[0]).contains(&x) && (e.from[2]..e.to[2]).contains(&z))))
 }
 
 /// The picture keys of `box_elements`: a block's own pictures.
@@ -732,6 +743,18 @@ mod tests {
 
     fn keys() -> Vec<String> {
         vec!["face".into(), "teeth".into()]
+    }
+
+    #[test]
+    fn a_slabs_foot_covers_the_ground() {
+        let part = |from, to| Element { from, to, rotation: None, faces: Vec::new() };
+        assert!(covers_ground(&[part([0.0; 3], [16.0, 0.1, 16.0]), part([5.0, 0.0, 5.0], [11.0, 8.0, 11.0])]));
+        assert!(covers_ground(&[part([-2.0, -1.0, 0.0], [8.0, 2.0, 16.0]), part([8.0, 0.0, 0.0], [16.0, 5.0, 16.0])]));
+        assert!(!covers_ground(&[part([1.0, 0.0, 1.0], [15.0, 2.0, 15.0]), part([0.0, 2.0, 0.0], [16.0, 8.0, 16.0])]));
+        let turned = Element { rotation: Some((1, 45.0, [8.0; 3])), ..part([0.0; 3], [16.0, 1.0, 16.0]) };
+        assert!(!covers_ground(&[turned]));
+        let pedestal = parse(include_str!("../../plugin-sdk/examples/gems/assets/pedestal.json"), &["stone".into(), "ruby".into()]);
+        assert!(covers_ground(&pedestal.unwrap()));
     }
 
     #[test]

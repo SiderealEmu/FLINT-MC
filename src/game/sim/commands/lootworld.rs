@@ -8,7 +8,7 @@ use crate::command::reader::Reader;
 use crate::game::loot::{self, ExploreMap};
 use crate::game::mob::from_item;
 use crate::game::predicate::{Cond, FloatP, IntP, Target};
-use crate::nbt::{Compound, Tag};
+use crate::nbt::{Compound, Tag, Want};
 use serde_json::Value;
 use std::cell::RefCell;
 
@@ -47,7 +47,7 @@ impl loot::World for LootWorld<'_> {
 
     fn name_of(&self, of: &str) -> Option<Option<Tag>> {
         let id = self.who(of)?;
-        Some(self.sim.borrow().ent_nbt(id)?.get("CustomName").cloned())
+        Some(self.sim.borrow().ent_compare_nbt(id, Want::only(&["CustomName"]))?.get("CustomName").cloned())
     }
 
     fn profile_of(&self, of: &str) -> Option<Tag> {
@@ -71,7 +71,7 @@ impl loot::World for LootWorld<'_> {
             },
             of => {
                 let id = self.who(of)?;
-                self.sim.borrow().ent_compare_nbt(id)
+                self.sim.borrow().ent_compare_nbt(id, Want::ALL)
             }
         };
         data.map(Tag::Compound)

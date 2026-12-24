@@ -1,0 +1,21 @@
+# With a plugin that offers an economy beside it: the bank.
+before every test
+  Alex joins in survival
+
+test Bread for coins
+  Alex runs /bread 4
+  Alex sees "4 bread for 12 coins, 88 are left. Enjoy!"
+  Alex has 4 minecraft:bread
+  Alex runs /bread
+  Alex sees "1 bread for 3 coins, 85 are left. Enjoy!"
+  Alex has 5 minecraft:bread
+
+test No coins, no bread
+  Alex runs /bread 60
+  Alex sees "You do not have 180 coins"
+  Alex has no minecraft:bread
+
+test Nobody eats that many
+  Alex runs /bread 65
+  Alex does not see "Enjoy"
+  Alex has no minecraft:bread

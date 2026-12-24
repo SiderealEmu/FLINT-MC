@@ -24,6 +24,14 @@ impl Tracker {
     pub fn total(&self) -> i32 {
         self.items.iter().map(|i| i.1).sum()
     }
+    /// What a command comes to that nobody hears of (`Sim::unheard`): how much it did, or that
+    /// it did nothing.
+    pub fn quietly(&self) -> CResult<i32> {
+        match self.total() {
+            0 => Err(CmdError::key("command.failed")),
+            n => Ok(n),
+        }
+    }
     /// Targets counted: all of them, or (`nonzero`) those with a value.
     fn counted(&self, nonzero: bool) -> Vec<i32> {
         self.items.iter().filter(|i| !nonzero || i.1 != 0).map(|i| i.0).collect()
@@ -38,7 +46,7 @@ pub(in crate::game::sim) fn fmt_f(v: f64) -> String {
 impl Sim {
     /// Send a tracker's feedback: `single(name, total)` for one target, else
     /// `multiple(count, total)`. Fails with `zero` when nothing was counted.
-    pub(in crate::game::sim) fn respond(&mut self, src: &Source, tr: &Tracker, nonzero: bool, broadcast: bool, zero: Option<&str>, single: impl Fn(Text, i32) -> Text, multiple: impl Fn(usize, i32) -> Text) -> CResult<i32> {
+    pub(in crate::game::sim) fn respond(&mut self, src: &Source, tr: &Tracker, nonzero: bool, broadcast: bool, zero: Option<&'static str>, single: impl Fn(Text, i32) -> Text, multiple: impl Fn(usize, i32) -> Text) -> CResult<i32> {
         if let Some(e) = zero
             && !tr.items.iter().any(|i| !nonzero || i.1 != 0)
         {
@@ -505,9 +513,10 @@ impl Sim {
         for &id in &targets {
             let Some(p) = self.players.get_mut(&id) else { continue };
             let mut removed = 0i32;
-            // (Body armour and saddle come after the other hand.)
-            let (tack, craft) = (p.inv.slots.len(), crate::game::inventory::CRAFT);
-            for i in (0..craft).chain([tack, tack + 1]).chain(craft..tack) {
+            // (Body armour and saddle come after the other hand. What the grid makes is not theirs yet.)
+            use crate::game::inventory::{CRAFT, RESULT};
+            let tack = p.inv.slots.len();
+            for i in (0..CRAFT).chain([tack, tack + 1]).chain(CRAFT..RESULT) {
                 let s = p.inv.slots.get(i).unwrap_or_else(|| &p.inv.tack[i - tack]);
                 if s.is_empty() || !pred.as_ref().is_none_or(|pr| item_matches(pr, s)) {
                     continue;
@@ -538,8 +547,14 @@ impl Sim {
                     p.inv.set_cursor(if c.count == 0 { ItemStack::default() } else { c });
                 }
             }
+            if !counting {
+                p.own_grid_changed();
+            }
             tr.track(id, removed);
             self.tell_inventory(id);
+        }
+        if self.unheard(src) {
+            return tr.quietly();
         }
         if tr.total() == 0 {
             return Err(if targets.len() == 1 { CmdError::tr("clear.failed.single", vec![self.display_name(targets[0])]) } else { CmdError::tr("clear.failed.multiple", vec![t(targets.len())]) });
@@ -703,6 +718,9 @@ impl Sim {
                     tr.track(id, n);
                 }
                 self.enter(src.dim);
+                if self.unheard(src) {
+                    return tr.quietly();
+                }
                 if tr.total() == 0 {
                     return Err(if targets.len() == 1 { CmdError::tr("commands.effect.clear.specific.failed.single", vec![self.display_name(targets[0])]) } else { CmdError::tr("commands.effect.clear.specific.failed.multiple", vec![t(targets.len())]) });
                 }
@@ -712,10 +730,10 @@ impl Sim {
     }
 
     pub(super) fn cmd_tag(&mut self, a: &Args, src: &Source) -> CResult<i32> {
-        let targets = self.arg_entities(a, "targets", src)?;
         let path = a.path();
         let op = path.get(2).copied().unwrap_or("");
         let name = a.str("name").unwrap_or("");
+        let targets = if op == "remove" && self.unheard(src) { self.arg_tagged(a, "targets", src, name)? } else { self.arg_entities(a, "targets", src)? };
         let mut tr = Tracker::new();
         if matches!(op, "add" | "remove") {
             for &id in &targets {

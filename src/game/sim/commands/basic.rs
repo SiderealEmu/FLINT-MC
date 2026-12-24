@@ -6,7 +6,7 @@ use super::*;
 use crate::game::chat;
 use crate::command::dispatch::{parse_prefix, smart_usage};
 use crate::command::tree::ROOT;
-use crate::nbt::Tag;
+use crate::nbt::{Tag, Want};
 
 /// Sound categories in Java `SoundSource` order.
 pub(in crate::game::sim) const SOUND_SOURCES: [&str; 11] = ["master", "music", "record", "weather", "block", "hostile", "neutral", "player", "ambient", "voice", "ui"];
@@ -79,7 +79,9 @@ impl Sim {
             let to = self.display_name(id);
             let out = chat::Line::new(chat::Kind::MsgOutgoing, from.clone(), Some(to), msg.clone()).signed(signed.clone());
             match player {
-                Some(p) => lines.push((Some(p), out)),
+                // (In a function they are not told, `CommandSourceStack.sendChatMessage`.)
+                Some(p) if !src.silent => lines.push((Some(p), out)),
+                Some(_) => {}
                 None => self.tell(src, out.text()),
             }
             lines.push((Some(id), chat::Line::new(chat::Kind::MsgIncoming, from.clone(), None, msg.clone()).signed(signed.clone())));
@@ -241,7 +243,7 @@ impl Sim {
                 let s = crate::command::selector::parse(&mut crate::command::reader::Reader::new(sel), true)?;
                 // Each entity is read in its own dimension.
                 for id in self.select(&s, src)? {
-                    roots.extend(self.in_ent_level(id, |s| s.ent_compare_nbt(id)).map(Tag::Compound));
+                    roots.extend(self.in_ent_level(id, |s| s.ent_compare_nbt(id, Want::ALL)).map(Tag::Compound));
                 }
             }
             ("block", Some(at)) => {
@@ -435,6 +437,7 @@ impl Sim {
         self.cmd.control.notify().send_bare("server/saving");
         let saved: usize = self.worlds.open().iter().map(|w| w.save_all()).sum();
         self.cmd.control.notify().send_bare("server/saved");
+        crate::files::settle(true);
         log::info!("Saved {saved} chunk(s)");
         if crate::world::disk::low(&self.world.dir) {
             self.warn_of_low_disk();

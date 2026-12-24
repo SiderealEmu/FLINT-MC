@@ -8,6 +8,10 @@ Servers: flat world, RCON password `parity`, `pause_when_empty_seconds` 0, nobod
 is built once in a field of 96 by 96 blocks and then sprints a few times. What counts is the
 median time of a tick, less that of the empty field. (Java compiles while it runs: give it
 5 rounds or more.)
+
+With `-w` it is the slowest tick instead, the hitch that players feel: the game stands still and
+goes on tick by tick, each with a time of its own. (The median of the rounds; behind it, which
+tick that was.)
 """
 import os, re, statistics, sys, time
 
@@ -34,6 +38,19 @@ def dust_field():
     for x, z in grid(12, 12):
         yield f'fill {x} {Y} {z} {x + 7} {Y} {z + 7} redstone_wire'
         yield from clock(x + 8, z + 4)
+
+
+def dust_works():
+    # Dust with others listening: lamps along it, repeaters out of it, a torch at its end.
+    for x, z in grid(14, 7):
+        yield f'fill {x} {Y} {z} {x + 9} {Y} {z} redstone_wire'
+        yield from clock(x + 10, z)
+        for i in (1, 4, 7):
+            yield f'setblock {x + i} {Y} {z + 1} repeater[facing=north]'
+            yield f'setblock {x + i} {Y} {z - 1} redstone_lamp'
+        yield f'fill {x} {Y} {z + 2} {x + 8} {Y} {z + 3} redstone_wire'
+        yield f'setblock {x + 9} {Y} {z + 2} stone'
+        yield f'setblock {x + 10} {Y} {z + 2} redstone_wall_torch[facing=east]'
 
 
 def repeaters():
@@ -216,6 +233,7 @@ CASES = {
     'nothing': (lambda: [], 400, False),
     'dust': (dust, 200, False),
     'dust_field': (dust_field, 100, False),
+    'dust_works': (dust_works, 200, False),
     'repeaters': (repeaters, 200, False),
     'lamps': (lamps, 200, False),
     'bulbs': (bulbs, 240, False),
@@ -272,9 +290,15 @@ class Server:
                 return float(got[1])
         sys.exit('the sprint did not end')
 
+    def slowest(self, ticks):
+        """The time of the slowest of so many ticks, and which it was."""
+        return max((self.sprint(1), i) for i in range(1, ticks + 1))
+
 
 def main():
     args = sys.argv[1:]
+    if '-w' in args:
+        return worst(args)
     opts = {a: args[args.index(a) + 1] for a in ('-r', '-c') if a in args}
     servers = {a.split('=')[0]: a.split('=')[1].split(':', 1) for a in args if '=' in a}
     servers = {name: Server(int(port), log) for name, (port, log) in servers.items()}
@@ -301,6 +325,28 @@ def main():
         if case == 'nothing':
             empty = mid
         print(f'{case:14}' + ''.join(f'{v - (0 if case == "nothing" else empty[n]):12.3f}' for n, v in mid.items()), flush=True)
+    for s in servers.values():
+        s.clear()
+
+
+def worst(args):
+    servers = {a.split('=')[0]: Server(int(a.split('=')[1].split(':', 1)[0]), a.split(':', 1)[1]) for a in args if '=' in a}
+    cases = args[args.index('-c') + 1].split(',') if '-c' in args else [n for n, c in CASES.items() if c[2]]
+    rounds = int(args[args.index('-r') + 1]) if '-r' in args else 5
+    print(f'{"slowest, ms":14}' + ''.join(f'{n:>18}' for n in servers), flush=True)
+    for case in cases:
+        build, ticks, _ = CASES[case]
+        took = {n: [] for n in servers}
+        for _ in range(rounds):
+            for n, s in servers.items():
+                s.clear()
+                s.rcon.cmd('tick freeze')
+                for c in build():
+                    s.rcon.cmd(c)
+                took[n].append(s.slowest(ticks))
+                s.rcon.cmd('tick unfreeze')
+        mid = {n: sorted(t)[len(t) // 2] for n, t in took.items()}
+        print(f'{case:14}' + ''.join(f'{f"{v:.1f} ({i})":>18}' for v, i in mid.values()), flush=True)
     for s in servers.values():
         s.clear()
 

@@ -29,6 +29,7 @@ pub mod over;
 mod past;
 pub mod movers;
 pub mod far;
+pub mod follow;
 mod hollow;
 pub mod reveal;
 mod heights;
@@ -122,6 +123,11 @@ impl ChunkPos {
 /// How long a chunk's network encodings are kept after a player was sent one.
 const ENCODED_SECS: u32 = 60;
 
+/// The same where nobody else is within `NOBODY_NEAR` chunks of seeing it: no one will ask for it
+/// again soon, and players who live far apart have some hundred such chunks each.
+const ENCODED_SECS_ALONE: u32 = 3;
+const NOBODY_NEAR: i32 = 2;
+
 /// At most so many chunks are packed harder at once (`stow::Keep::harden`).
 const HARDENED: usize = 300;
 
@@ -163,6 +169,8 @@ pub struct LiveChunk {
     walks: RwLock<Option<Arc<walks::Walks>>>,
     /// The number of its last change (`World::edits`).
     edit: AtomicU64,
+    /// The one with which its light last changed, or it came.
+    lit: AtomicU64,
     /// The `edit` after which its contents were laid out in cubes (`Chunk::settle`), or one
     /// of `FRESH` and `STAYING`.
     settled: AtomicU64,
@@ -219,6 +227,18 @@ struct Ticking {
 }
 
 impl LiveChunk {
+    fn is_encoded(&self) -> bool {
+        self.java.read().is_some() || self.bedrock.read().is_some()
+    }
+
+    /// Lay out a chunk in cubes that came from a file and was not changed since (`Chunk::settle`).
+    fn settle_new(&self) {
+        let edit = self.edit.load(Ordering::Acquire);
+        if self.settled.load(Ordering::Relaxed) >= STAYING && self.chunk.settle() {
+            self.settled.store(edit, Ordering::Relaxed);
+        }
+    }
+
     fn new(chunk: Arc<Chunk>, now: u32) -> LiveChunk {
         LiveChunk {
             inhabited: AtomicU64::new(0),
@@ -236,6 +256,7 @@ impl LiveChunk {
             sites: Default::default(),
             walks: RwLock::new(None),
             edit: AtomicU64::new(0),
+            lit: AtomicU64::new(0),
             settled: AtomicU64::new(FRESH),
             in_passing: AtomicBool::new(false),
             ticking: Default::default(),
@@ -334,6 +355,15 @@ impl Near {
     /// One for who only reads in thoughts (`over`).
     pub fn thinking() -> Near {
         Near { thinks: true, ..Default::default() }
+    }
+
+    /// Whether it holds this chunk.
+    pub fn has(&self, pos: ChunkPos) -> bool {
+        self.chunks.borrow()[Near::place(pos)].as_ref().is_some_and(|(p, _)| *p == pos)
+    }
+
+    fn place(pos: ChunkPos) -> usize {
+        ((pos.x & 7) << 3 | (pos.z & 7)) as usize
     }
 
     /// Let go of all chunks.
@@ -493,6 +523,8 @@ pub struct World {
     structures: bool,
     /// Which chunks changed when, once a plugin asked (`changed_chunks`).
     changes: Changes,
+    /// What becomes of the blocks that plugins follow.
+    pub follow: follow::Follow,
     /// Changed blocks that have not been lit yet.
     due: due::Due,
     _lock: Option<std::fs::File>,
@@ -647,7 +679,7 @@ fn java_load_order(all: &mut Vec<[i32; 3]>) {
 }
 
 pub(crate) fn read_gzip_nbt(path: &Path) -> io::Result<Compound> {
-    let raw = std::fs::read(path)?;
+    let raw = crate::files::read(path)?;
     let mut out = Vec::new();
     flate2::read::GzDecoder::new(&raw[..]).read_to_end(&mut out)?;
     nbt::read_root(&out).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
@@ -658,10 +690,7 @@ pub(crate) fn write_gzip_nbt(path: &Path, c: &Compound) -> io::Result<()> {
     nbt::write_root(c, &mut raw);
     let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
     gz.write_all(&raw)?;
-    let tmp = path.with_extension("dat_new");
-    crate::backup::gate::pass();
-    std::fs::write(&tmp, gz.finish()?)?;
-    std::fs::rename(tmp, path)
+    crate::files::write(path, gz.finish()?)
 }
 
 /// Write vanilla saved data: `data/minecraft/<name>.dat` = `{data: ..., DataVersion}`.
@@ -707,6 +736,25 @@ pub fn level_difficulty_locked(dir: &Path, set: Option<bool>) -> bool {
     read_gzip_nbt(&dir.join("level.dat")).ok().and_then(|l| l.compound("Data")?.compound("difficulty_settings")?.get("locked")?.as_i64()).is_some_and(|v| v != 0)
 }
 
+/// See to it that a world's level.dat can be read: if it cannot, or is not there, the one before
+/// it takes its place, as in vanilla. (Without one, a new world would be made over the old.)
+pub fn find_level_dat(dir: &Path) -> io::Result<()> {
+    let (level, old) = (dir.join("level.dat"), dir.join("level.dat_old"));
+    let wrong = match read_gzip_nbt(&level) {
+        Ok(_) => return Ok(()),
+        Err(e) => e,
+    };
+    let missing = wrong.kind() == io::ErrorKind::NotFound;
+    if read_gzip_nbt(&old).is_err() {
+        return if missing { Ok(()) } else { Err(io::Error::new(wrong.kind(), format!("{} cannot be read: {wrong}", level.display()))) };
+    }
+    log::error!("{} {}: the one before it is used", level.display(), if missing { "is missing".into() } else { format!("cannot be read ({wrong})") });
+    if !missing {
+        std::fs::rename(&level, dir.join("level.dat_corrupted"))?;
+    }
+    crate::files::replace(&level, &std::fs::read(&old)?)
+}
+
 /// Change level.dat's `Data` compound in place.
 pub(crate) fn update_level_dat(dir: &Path, f: impl FnOnce(&mut Compound)) -> io::Result<()> {
     // (One at a time: each writes back what the others left.)
@@ -739,6 +787,7 @@ impl World {
     /// caller sees to it that `search_spawn` runs.
     pub fn open_prepared(dir: &Path, compression_level: u32, java_threshold: i32, opts: &GenOptions, prepared: Option<Prepared>) -> io::Result<Arc<Self>> {
         let level_path = dir.join("level.dat");
+        find_level_dat(dir)?;
         let mut created = false;
         if !level_path.exists() {
             std::fs::create_dir_all(dir.join("data/minecraft"))?;
@@ -754,7 +803,6 @@ impl World {
                 data.insert("initialized", Tag::Byte(0));
                 data.insert(past::ALL_NEW, Tag::Byte(1));
             }
-            write_gzip_nbt(&level_path, &level)?;
             let mut ws = {
                 let mut out = Vec::new();
                 flate2::read::GzDecoder::new(NEW_WORLD_GEN).read_to_end(&mut out)?;
@@ -772,6 +820,8 @@ impl World {
                 data.insert("generate_structures", Tag::Byte(opts.structures as i8));
             }
             write_gzip_nbt(&dir.join("data/minecraft/world_gen_settings.dat"), &ws)?;
+            // (Last: with it, there is a world here.)
+            write_gzip_nbt(&level_path, &level)?;
             created = true;
         }
         let prepared = match prepared {
@@ -953,6 +1003,13 @@ impl Prepared {
         // The terrain generator: from data/minecraft/world_gen_settings.dat, or level.dat's
         // WorldGenSettings in worlds older than 26.x.
         let gen_settings = gen_settings_of(dir);
+        let file = dir.join("data/minecraft/world_gen_settings.dat");
+        if file.exists()
+            && let Err(e) = read_gzip_nbt(&file)
+        {
+            // (With other settings new land would not fit the land that is there.)
+            return Err(format!("{} cannot be read ({e}). It says what the world's land is made of: put it back from a backup", file.display()));
+        }
         // (Tests share a process: only those with packs, in one of their own, differ.)
         if cfg!(not(test)) || crate::data::start_files::any() {
             dim::install(&dimgen::list(gen_settings.as_ref())?)?;
@@ -983,6 +1040,7 @@ impl World {
     /// there is no such world yet (opening creates it), or when its settings cannot be used
     /// (opening says why).
     pub fn prepare(dir: &Path, opts: &GenOptions) -> Option<Prepared> {
+        find_level_dat(dir).ok()?;
         dir.join("level.dat").exists().then(|| Prepared::new(dir, opts).ok()).flatten()
     }
 
@@ -1066,6 +1124,7 @@ impl World {
             gen_threads: threads,
             structures,
             changes: Changes::default(),
+            follow: Default::default(),
             due: Default::default(),
             _lock: Some(lock),
         };
@@ -1171,6 +1230,7 @@ impl World {
             structures,
             // A plugin that keeps up with the world hears of the first chunks here too.
             changes: Changes { on: AtomicBool::new(overworld.changes.on.load(Ordering::Relaxed)), ..Changes::default() },
+            follow: overworld.follow.beside(),
             due: Default::default(),
             _lock: None,
         };
@@ -1375,6 +1435,23 @@ impl World {
         }
     }
 
+    /// The world is another process's now (a live update): what this one holds of it goes, though
+    /// connections still know the world. Nothing is saved.
+    pub fn let_go(&self) {
+        self.stop_generation();
+        self.store.lock().close();
+        self.gen_pipeline().iter().for_each(|p| p.let_go());
+        self.fars().for_each(|f| f.let_go());
+        for shard in &self.shards {
+            let chunks = std::mem::take(&mut *shard.write());
+            drop(chunks);
+        }
+        *self.ticks.lock() = Default::default();
+        *self.tickers.lock() = Default::default();
+        *self.portals.lock() = Default::default();
+        *self.portals_known.lock() = Default::default();
+    }
+
     /// Seconds since the server started, as of the last look at the clock. Every read of a block
     /// notes this, and the computer's clock takes longer than the read.
     #[inline]
@@ -1397,14 +1474,18 @@ impl World {
     /// not all the way. `whole`: only a whole one is of use.
     fn load_part(&self, pos: ChunkPos, whole: bool) -> Option<(Chunk, old::Done, Option<Compound>)> {
         let raw = self.store.lock().read_raw(pos.x, pos.z);
-        let bytes = match raw.and_then(|r| r.map(region::Raw::unpack).transpose()) {
-            Ok(b) => b?,
+        match raw.and_then(|r| r.map(region::Raw::unpack).transpose()) {
+            Ok(b) => self.read_part(pos, &b?, whole),
             Err(e) => {
                 log::warn!("chunk {} {}: {e}", pos.x, pos.z);
-                return None;
+                None
             }
-        };
-        let parsed = nbt::read_root(&bytes).map_err(|e| e.0).and_then(|mut c| {
+        }
+    }
+
+    /// The same from its bytes.
+    fn read_part(&self, pos: ChunkPos, bytes: &[u8], whole: bool) -> Option<(Chunk, old::Done, Option<Compound>)> {
+        let parsed = nbt::read_root(bytes).map_err(|e| e.0).and_then(|mut c| {
             let done = self.bring_up_to_date(&mut c);
             if done == old::Done::Nothing || whole && done != old::Done::Full {
                 return Ok(None);
@@ -1447,11 +1528,13 @@ impl World {
         let found = if generated { Vec::new() } else { find_tickers(&chunk) };
         let portals = if generated { Vec::new() } else { find_portals(pos, &chunk) };
         let inhabited = chunk.extra.long("InhabitedTime").unwrap_or(0).max(0) as u64;
+        let came = self.next_edit();
         let live = Arc::new(LiveChunk {
             inhabited: AtomicU64::new(inhabited),
             generated: AtomicBool::new(generated),
             dirty: AtomicBool::new(dirty),
-            edit: AtomicU64::new(self.next_edit()),
+            edit: AtomicU64::new(came),
+            lit: AtomicU64::new(came),
             ..LiveChunk::new(chunk, self.look_at_clock())
         });
         w.insert(pos, live.clone());
@@ -1762,10 +1845,10 @@ impl World {
         near >= 0 && !self.views.near(pos, near + 1)
     }
 
-    /// Look at a whole chunk (loading it if needed) under one read lock.
+    /// Look at a whole chunk as it is now (loading it if needed). `f` holds no lock: it may
+    /// wait for others who want to change the chunk, or light it.
     pub fn read_chunk<R>(&self, pos: ChunkPos, f: impl FnOnce(&Chunk) -> R) -> R {
-        let live = self.live(pos);
-        let c = live.chunk.read();
+        let c = self.live(pos).chunk.read().clone();
         f(&c)
     }
 
@@ -1994,18 +2077,16 @@ impl World {
         }
     }
 
-    /// Look at a chunk under one read lock if it is in memory (never loads it).
+    /// `read_chunk` if the chunk is in memory (never loads it).
     pub fn with_loaded_chunk<R>(&self, pos: ChunkPos, f: impl FnOnce(&Chunk) -> R) -> Option<R> {
-        let l = self.loaded(pos)?;
-        let c = l.chunk.read();
+        let c = self.loaded(pos)?.chunk.read().clone();
         Some(f(&c))
     }
 
     /// Like `with_loaded_chunk`, reading the chunk from disk when it is not in memory
     /// (never generates one): vanilla's structure lookups load the chunks holding starts.
     pub fn with_existing_chunk<R>(&self, pos: ChunkPos, f: impl FnOnce(&Chunk) -> R) -> Option<R> {
-        let l = self.existing(pos)?;
-        let c = l.chunk.read();
+        let c = self.existing(pos)?.chunk.read().clone();
         Some(f(&c))
     }
 
@@ -2091,7 +2172,7 @@ impl World {
     fn read_chunk_near(&self, near: &Near, x: i32, y: i32, z: i32, find: impl FnOnce(ChunkPos) -> Option<Arc<LiveChunk>>) -> Option<u16> {
         let pos = ChunkPos::of_block(x, z);
         let mut chunks = near.chunks.borrow_mut();
-        let i = ((pos.x & 7) << 3 | (pos.z & 7)) as usize;
+        let i = Near::place(pos);
         let place = &mut chunks[i];
         let l = match place {
             Some((p, l)) if *p == pos => l,
@@ -2175,10 +2256,11 @@ impl World {
             self.due.add(x, ly + 16, z, prev);
         }
         drop(g);
-        self.recent.add(x, y, z);
+        self.recent.add(x, y, z, !crate::game::kind::only_power(prev, state));
         self.changed(&live);
         self.touch(center, &live);
         self.changes.mark(center);
+        self.follow.changed([x, y, z], prev, state);
         self.after_set(x, y, z, prev, state);
         Some(prev)
     }
@@ -2235,6 +2317,18 @@ impl World {
         self.recent.since(count)
     }
 
+    /// How many blocks have been changed so far, and how many of these changes were more than power
+    /// that came or went.
+    #[inline]
+    pub fn changes_and_built(&self) -> (u64, u64) {
+        (self.recent.count(), self.recent.built())
+    }
+
+    /// `blocks_changed_since` for those that were more than that.
+    pub fn blocks_built_since(&self, count: u64) -> Option<impl Iterator<Item = [i32; 3]>> {
+        self.recent.built_since(count)
+    }
+
     /// `watched_changes` tells when this block becomes another one.
     pub fn watch_block(&self, p: [i32; 3]) {
         self.recent.watch(p);
@@ -2266,6 +2360,26 @@ impl World {
     pub fn edits(&self) -> u64 {
         self.light_up();
         self.edits.load(Ordering::Acquire)
+    }
+
+    /// The number of the last change so far, without the light that is still to follow from it:
+    /// that gets a later one.
+    #[inline]
+    pub fn edits_begun(&self) -> u64 {
+        self.edits.load(Ordering::Acquire)
+    }
+
+    /// Whether a loaded chunk's light has changed since then.
+    pub fn light_since(&self, pos: ChunkPos, edit: u64) -> bool {
+        self.light_up_around(pos);
+        self.shards[pos.shard()].read().get(&pos).is_some_and(|l| l.lit.load(Ordering::Acquire) > edit)
+    }
+
+    /// Whether a loaded chunk has light that a client forgets with the chunks around it
+    /// (`encode::has_light_from_beside`).
+    pub fn light_from_beside(&self, pos: ChunkPos) -> bool {
+        self.light_up_around(pos);
+        self.loaded(pos).is_some_and(|l| encode::has_light_from_beside(&l.chunk.read()))
     }
 
     /// Whether a chunk is as it was at a change's number: not loaded then and now, or loaded and
@@ -2376,6 +2490,10 @@ impl World {
         }
     }
 
+    pub fn has_block_entity(&self, x: i32, y: i32, z: i32) -> bool {
+        self.dim.contains_y(y) && self.live(ChunkPos::of_block(x, z)).chunk.read().block_entities.contains_key(&chunk::be_key(x, y, z))
+    }
+
     /// A block entity's saved data (vanilla form, with id and position), if any.
     pub fn block_entity(&self, x: i32, y: i32, z: i32) -> Option<crate::nbt::Compound> {
         if !self.dim.contains_y(y) {
@@ -2468,6 +2586,16 @@ impl World {
         Some(out)
     }
 
+    /// All of a loaded chunk's light as the body of a Java light update.
+    pub fn java_light(&self, pos: ChunkPos) -> Option<Vec<u8>> {
+        self.light_up_around(pos);
+        let slot = self.loaded(pos)?;
+        let chunk = slot.chunk.read();
+        let mut out = Vec::with_capacity(16 << 10);
+        encode::java_all_light(&chunk, &mut out);
+        Some(out)
+    }
+
     /// Another number after a chunk has come or gone: `loaded_positions` is the same, in the same
     /// order, as long as this is.
     pub fn travel(&self) -> u64 {
@@ -2519,13 +2647,14 @@ impl World {
     /// Save the chunks at the rim of the generated land that are half made: what their
     /// neighbours' features put into them is nowhere else.
     fn save_begun(&self) {
-        self.save_begun_too(&|_, _| {});
+        self.save_begun_too(false, &|_, _| {});
     }
 
-    /// The same, and `also` gets each of them the way it is saved.
-    fn save_begun_too(&self, also: &dyn Fn(ChunkPos, &region::Raw)) {
+    /// The same, and `also` gets each of them the way it is saved. `only_idle`: only of those
+    /// that nobody needs, which can be forgotten then.
+    fn save_begun_too(&self, only_idle: bool, also: &dyn Fn(ChunkPos, &region::Raw)) {
         let Some(p) = self.gen_pipeline() else { return };
-        p.save_begun(|pos, chunk, heights| {
+        p.save_begun(only_idle, |pos, chunk, heights| {
             let mut c = chunk.to_nbt(pos.x, pos.z);
             // (Its light comes last of all.)
             c.remove("flint:light");
@@ -2554,10 +2683,19 @@ impl World {
                 also(pos, &r);
                 self.store.lock().write_raw(pos.x, pos.z, r)
             };
-            if let Err(e) = region::Raw::pack(&buf).and_then(write) {
+            let saved = region::Raw::pack(&buf).and_then(write);
+            if let Err(e) = &saved {
                 log::error!("saving the begun chunk {} {} failed: {e}", pos.x, pos.z);
             }
+            saved.is_ok()
         });
+    }
+
+    /// What was saved is on the disk, and there to stay.
+    fn flush_regions(&self) {
+        if let Err(e) = self.store.lock().flush() {
+            log::error!("flushing region files failed: {e}");
+        }
     }
 
     /// Save every changed chunk. Returns how many were written.
@@ -2573,9 +2711,7 @@ impl World {
             }
         }
         self.save_begun();
-        if let Err(e) = self.store.lock().flush() {
-            log::error!("flushing region files failed: {e}");
-        }
+        self.flush_regions();
         self.save_map_references();
         n
     }
@@ -2593,6 +2729,12 @@ impl World {
         self.packing.unlike.lock().retain(|p, _| self.views.contain(*p));
         if let Some(p) = self.gen_pipeline() {
             p.tidy();
+            // Half made chunks nobody needs are forgotten once they are saved. (A backup under
+            // way does that itself: `Held::begun`.)
+            let _one = self.saving.lock();
+            if !self.store.lock().is_frozen() {
+                self.save_begun_too(true, &|_, _| {});
+            }
         }
         for shard in &self.shards {
             let idle: Vec<(ChunkPos, Arc<LiveChunk>)> = shard
@@ -2624,6 +2766,8 @@ impl World {
                 }
             }
         }
+        self.flush_regions();
+        self.forget_starts();
         n
     }
 
@@ -2632,6 +2776,9 @@ impl World {
     /// for the next player who comes along. Returns how many chunks were stowed away.
     pub fn stow_idle(&self) -> usize {
         let now = self.look_at_clock();
+        let views = self.views.all();
+        // (The game holds a view for each player beside that of their connection.)
+        let alone = |p: ChunkPos| views.iter().filter(|v| v.has(p, NOBODY_NEAR)).nth(2).is_none();
         let (mut n, mut hard) = (0, 0);
         for shard in &self.shards {
             let all: Vec<(ChunkPos, Arc<LiveChunk>)> = shard.read().iter().map(|(p, l)| (*p, l.clone())).collect();
@@ -2651,14 +2798,15 @@ impl World {
                         l.settled.store(edit, Ordering::Relaxed);
                     }
                 }
-                if now.saturating_sub(l.sent.load(Ordering::Relaxed)) >= ENCODED_SECS {
+                let quiet = now.saturating_sub(l.sent.load(Ordering::Relaxed));
+                if quiet >= ENCODED_SECS || quiet >= ENCODED_SECS_ALONE && l.is_encoded() && alone(pos) {
                     l.java.write().take();
                     l.bedrock.write().take();
                     l.java_uses.store(MANY_USES, Ordering::Relaxed);
                     l.bedrock_uses.store(MANY_USES, Ordering::Relaxed);
-                    if hard < HARDENED && l.chunk.harden() {
-                        hard += 1;
-                    }
+                }
+                if quiet >= ENCODED_SECS && hard < HARDENED && l.chunk.harden() {
+                    hard += 1;
                 }
             }
         }
@@ -2751,9 +2899,30 @@ impl pipeline::Host for World {
     fn existing(&self, pos: ChunkPos) -> Option<pipeline::Found> {
         self.light_up_around(pos);
         if let Some(l) = self.loaded(pos) {
-            return Some(pipeline::Found::Full(Arc::unwrap_or_clone(l.chunk.glance())));
+            // (Whether somebody made it is only asked where plugins make the land.)
+            return Some(match self.generator() {
+                Some(g) if g.own.is_none() => pipeline::Found::Shut(l.chunk.stowed()),
+                _ => pipeline::Found::Full(Arc::unwrap_or_clone(l.chunk.glance())),
+            });
         }
-        let (chunk, done, heights) = self.load_part(pos, false)?;
+        let raw = match self.store.lock().read_raw(pos.x, pos.z) {
+            Ok(raw) => raw?,
+            Err(e) => {
+                log::warn!("chunk {} {}: {e}", pos.x, pos.z);
+                return None;
+            }
+        };
+        // The few kilobytes it takes in the file are all there is of it until a step looks into it.
+        match raw.clone().unpack().ok().and_then(|b| old::how_far(&b)) {
+            Some(old::Done::Full) => Some(pipeline::Found::Shut(stow::Made::Filed(raw))),
+            Some(done) => Some(pipeline::Found::Filed(raw, done == old::Done::Features)),
+            None => self.unfold(pos, raw),
+        }
+    }
+
+    fn unfold(&self, pos: ChunkPos, raw: region::Raw) -> Option<pipeline::Found> {
+        let bytes = raw.unpack().inspect_err(|e| log::warn!("chunk {} {}: {e}", pos.x, pos.z)).ok()?;
+        let (chunk, done, heights) = self.read_part(pos, &bytes, false)?;
         Some(match done {
             old::Done::Full => pipeline::Found::Full(chunk),
             _ => pipeline::Found::Begun(Box::new(pipeline::begun(chunk, heights.as_ref(), pos.x, pos.z)), done == old::Done::Features),
@@ -3093,6 +3262,30 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A world without its level.dat, or with a broken one, goes on with the one before it, and
+    /// is not made anew.
+    #[test]
+    fn the_level_dat_before_is_used() {
+        let dir = std::env::temp_dir().join(format!("flint-level-old-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        drop(World::open(&dir, 1, 256).unwrap());
+        let (level, old) = (dir.join("level.dat"), dir.join("level.dat_old"));
+        update_level_dat(&dir, |d| _ = d.insert("LevelName", Tag::String("mine".into()))).unwrap();
+        let name = || read_gzip_nbt(&level).unwrap().compound("Data").unwrap().get("LevelName").cloned();
+        let mine = name();
+        std::fs::rename(&level, &old).unwrap();
+        drop(World::open(&dir, 1, 256).unwrap());
+        assert_eq!(name(), mine);
+        std::fs::write(&level, b"half").unwrap();
+        drop(World::open(&dir, 1, 256).unwrap());
+        assert_eq!((name(), std::fs::read(dir.join("level.dat_corrupted")).unwrap()), (mine, b"half".to_vec()));
+        // Neither can be read: that is no reason to make a new world over this one.
+        std::fs::write(&level, b"half").unwrap();
+        std::fs::write(&old, b"half").unwrap();
+        assert!(World::open(&dir, 1, 256).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn create_edit_save_reload() {
         let dir = std::env::temp_dir().join(format!("flint-world-test-{}", std::process::id()));
@@ -3155,6 +3348,65 @@ mod tests {
         assert!(has_block_above_grass, "village buildings stand on the grass");
         let plain = w.live(ChunkPos { x: 3, z: 3 });
         assert!(Arc::ptr_eq(&plain.chunk.read(), &w.template), "an empty chunk stays the template");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The starts of structures far from everybody are forgotten, and a village that was half built
+    /// then is the same in the end as one built in one go.
+    #[test]
+    fn a_village_goes_on_where_it_was_left() {
+        let build = |name: &str, leave: bool| {
+            let (dir, w) = flat_world(name, true, None);
+            let held = || w.structure_store().unwrap().len();
+            let part = |xs: std::ops::Range<i32>| xs.flat_map(|x| (-3..14).map(move |z| ChunkPos { x, z })).for_each(|p| w.read_chunk(p, |_| ()));
+            part(13..21);
+            if leave {
+                let before = held();
+                w.save_all();
+                // (What the generator still has in hand is let go of once it is saved.)
+                for _ in 0..3 {
+                    w.unload_idle(0);
+                }
+                assert!(before > 400 && held() == 0, "{before}, then {}", held());
+            }
+            part(21..30);
+            let mut blocks = Vec::new();
+            for p in (13..30).flat_map(|x| (-3..14).map(move |z| ChunkPos { x, z })) {
+                w.read_chunk(p, |c| blocks.extend((0..height()).flat_map(|y| (0..256).map(move |i| (y, i))).map(|(y, i)| c.get(i & 15, y, i >> 4))));
+            }
+            let _ = std::fs::remove_dir_all(&dir);
+            blocks
+        };
+        let (left, whole) = (build("flat-left", true), build("flat-whole", false));
+        assert!(left == whole, "{} blocks differ", left.iter().zip(&whole).filter(|(a, b)| a != b).count());
+        let grass = whole.iter().filter(|b| **b == ids::GRASS_BLOCK).count();
+        assert!(grass < 17 * 17 * 256, "there is a village");
+    }
+
+    /// A saved chunk that looks whole and can't be read is made anew when somebody wants it, and is
+    /// no hindrance to the land beside it.
+    #[test]
+    fn a_chunk_that_can_not_be_read_is_made_anew() {
+        let (dir, w) = flat_world("flat-broken", true, None);
+        let (broken, beside) = (ChunkPos { x: 21, z: 5 }, ChunkPos { x: 22, z: 5 });
+        let blocks = |w: &World, p| w.read_chunk(p, |c| (0..height()).flat_map(|y| (0..256).map(move |i| (y, i))).map(|(y, i)| c.get(i & 15, y, i >> 4)).collect::<Vec<_>>());
+        let was = blocks(&w, broken);
+        w.save_all();
+        (0..3).for_each(|_| drop(w.unload_idle(0)));
+        let raw = w.store.lock().read_raw(broken.x, broken.z).unwrap().unwrap();
+        let mut c = nbt::read_root(&raw.unpack().unwrap()).unwrap();
+        let Some(Tag::List(_, sections)) = c.get_mut("sections") else { panic!("it has sections") };
+        for s in sections {
+            let Tag::Compound(s) = s else { panic!("a section") };
+            s.insert("block_states", Tag::Compound(Compound::new()));
+        }
+        let mut bytes = Vec::new();
+        nbt::write_root(&c, &mut bytes);
+        assert_eq!(old::how_far(&bytes), Some(old::Done::Full));
+        w.store.lock().write(broken.x, broken.z, &bytes).unwrap();
+        assert!(blocks(&w, beside).contains(&ids::GRASS_BLOCK));
+        (0..3).for_each(|_| drop(w.unload_idle(0)));
+        assert!(blocks(&w, broken) == was);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

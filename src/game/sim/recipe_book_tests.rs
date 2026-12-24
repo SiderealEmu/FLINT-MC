@@ -61,6 +61,50 @@ fn recipes_go_where_the_client_asks() {
     assert_eq!(words(&s.stored([2, -60, 0]).unwrap().items), [("beef", 7)]);
 }
 
+/// The input is taken out before the recipe is laid out, so it cooks from the beginning.
+#[test]
+fn a_recipe_from_the_book_starts_a_furnace_anew() {
+    let at = [2, -60, 0];
+    let mut s = sim("recipe_book_furnace");
+    let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    survival(&mut s, id);
+    s.command_setblock(at, "furnace");
+    s.use_item_on(id, 0, 2, -60, 0, 1, [0.5, 1.0, 0.5], false);
+    let cooks = |s: &Sim| match &s.containers[&at].machine {
+        Some(crate::game::machine::Machine::Furnace(f)) => (f.cook_timer, f.cook_total),
+        _ => panic!("no furnace"),
+    };
+    assert_eq!(cooks(&s), (0, 0));
+    // Nothing to lay out: the furnace knows how long nothing would take all the same.
+    click(&mut s, id, "copper_ingot_from_smelting_raw_copper", false);
+    assert_eq!(cooks(&s), (0, 200));
+    put(&mut s, id, 1, "raw_copper", 7);
+    click(&mut s, id, "copper_ingot_from_smelting_raw_copper", false);
+    if let Some(crate::game::machine::Machine::Furnace(f)) = &mut s.containers.get_mut(&at).unwrap().machine {
+        f.cook_timer = 90;
+    }
+    click(&mut s, id, "copper_ingot_from_smelting_raw_copper", false);
+    assert_eq!((cooks(&s), s.containers[&at].items[0].count), ((0, 200), 2));
+}
+
+/// Whoever drops what they hold has taken it off their screen already (`ServerPlayer.drop`).
+#[test]
+fn a_drop_is_not_told_to_who_drops() {
+    let mut s = sim("drop_told");
+    let (id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    survival(&mut s, id);
+    let mut many = ItemStack::new(items::item_id("stick").unwrap(), 99);
+    many.set_component("max_stack_size", crate::nbt::Tag::Int(99));
+    s.players.get_mut(&id).unwrap().inv.set(0, many);
+    s.run_tick();
+    drain(&mut rx);
+    for (all, left) in [(false, 98), (true, 0)] {
+        s.handle(ToGame::DropHeld { id, all });
+        assert_eq!(s.players[&id].inv.slots[0].count, left);
+        assert!(!drain(&mut rx).iter().any(|e| matches!(&**e, Event::Inventory { .. })));
+    }
+}
+
 /// `handleSetCreativeModeSlot`: the client knows what it put there and is not told; a changed
 /// grid makes something else; a stack that is too big is none; twenty a second may be thrown.
 #[test]
@@ -92,4 +136,25 @@ fn creative_slots_are_believed() {
         s.handle(ToGame::CreativeSet { id, slot: None, item: stack("stone", 1) });
     }
     assert_eq!(decor_tests::items(&s, "stone"), 74);
+}
+
+/// Recipes are what vanilla's advancements for them give, once: `/recipe take` is not undone by the
+/// next plank in the bag, but an advancement taken away can be earned, and paid, again.
+#[test]
+fn recipes_taken_away_stay_away() {
+    let mut s = sim("recipe_book_taken");
+    let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    s.adv_join(id);
+    let name = s.players[&id].snap.name.clone();
+    let knows = |s: &Sim| s.players[&id].book.known.contains(&recipes().by_key["minecraft:stick"]);
+    let mut planks = |s: &mut Sim, slot| {
+        put(s, id, slot, "oak_planks", 1);
+        s.flush();
+        knows(s)
+    };
+    assert!(planks(&mut s, 1), "learned with the first planks");
+    s.console_command(&format!("recipe take {name} *"), false);
+    assert!(!planks(&mut s, 2), "the advancement is there already");
+    s.console_command(&format!("advancement revoke {name} only minecraft:recipes/misc/stick"), false);
+    assert!(planks(&mut s, 3));
 }

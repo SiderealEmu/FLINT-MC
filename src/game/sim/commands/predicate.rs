@@ -5,7 +5,7 @@ use super::*;
 use crate::game::loot::Rand;
 use crate::game::envattr::{self, Attr, Val};
 use crate::game::predicate::*;
-use crate::nbt::{Compound, Tag};
+use crate::nbt::{Compound, Tag, Want};
 
 /// What a loot context holds (vanilla `LootParams`): commands give the origin and maybe
 /// the executing entity, `/compute block` a block and `/compute entity` a target.
@@ -193,7 +193,7 @@ pub(super) fn loot_entity(s: Option<&Sim>, t: Target, ctx: &LootCtx) -> Option<i
         Target::AttackingPlayer => ctx.killer,
         Target::InteractingEntity => ctx.interacting,
     }
-    .filter(|id| s.is_some_and(|s| s.ent(*id).is_some()))
+    .filter(|id| s.is_some_and(|s| s.has_ent(*id)))
 }
 
 fn int_range_test(s: Option<&Sim>, r: &IntRange, v: i32, ctx: &LootCtx, d: u8) -> bool {
@@ -413,10 +413,10 @@ pub(in crate::game::sim) fn eval_int(s: Option<&Sim>, p: &IntP, ctx: &LootCtx, d
         IntP::Score(holder, obj, fallback) => {
             let Some(sim) = s else { return f(fallback) };
             let name = match holder {
-                ScoreHolder::Fixed(n) => Some(Holder::of(n)),
+                ScoreHolder::Fixed(n) => Some(Holder::of_shared(n)),
                 ScoreHolder::Context(t) => loot_entity(s, *t, ctx).map(|e| sim.score_name(e)),
             };
-            match name.filter(|_| sim.cmd.scores.objective(obj).is_some()).and_then(|n| sim.score_of(&n, obj)) {
+            match name.and_then(|n| sim.score_of(&n, obj)) {
                 Some(v) => v,
                 None => f(fallback)?,
             }
@@ -463,11 +463,11 @@ impl Sim {
         if d > MAX_DEPTH {
             return false;
         }
-        let Some(e) = self.ent(id) else { return false };
+        let Some(e) = self.who(id) else { return false };
         p.parts.iter().all(|part| self.entity_part(part, origin, &e, d))
     }
 
-    fn entity_part(&self, part: &EPart, origin: Option<[f64; 3]>, e: &select::Ent, d: u8) -> bool {
+    fn entity_part(&self, part: &EPart, origin: Option<[f64; 3]>, e: &select::Who, d: u8) -> bool {
         let player = self.players.get(&e.id);
         let mob = self.mobs.list.get(&e.id);
         let living = player.is_some() || mob.is_some_and(|m| m.t.has(crate::game::mob::types::MobType::LIVING));
@@ -501,7 +501,7 @@ impl Sim {
                     ep.amplifier.matches(x.amplifier as f64) && ep.duration.matches(x.duration as f64) && ep.ambient.is_none_or(|a| a == x.ambient) && ep.visible.is_none_or(|v| v == x.particles)
                 })
             }
-            EPart::Nbt(c) => self.ent_compare_nbt(e.id).is_some_and(|n| select::nbt_matches(&Tag::Compound(c.clone()), &Tag::Compound(n))),
+            EPart::Nbt(c) => self.ent_has_nbt(e.id, c),
             EPart::Flags(flags) => flags.iter().all(|(f, want)| self.flag_is(e.id, *f, *want)),
             EPart::Equipment(slots) => living && slots.iter().all(|(n, ip)| self.item_pred_matches(ip, &self.entity_slot(e.id, *n).unwrap_or_default())),
             EPart::Periodic(n) => {
@@ -530,7 +530,7 @@ impl Sim {
             },
             EPart::CubeMob(b) => match mob {
                 Some(_) if matches!(e.ty, "minecraft:slime" | "minecraft:magma_cube" | "minecraft:sulfur_cube") => {
-                    let size = self.ent_compare_nbt(e.id).and_then(|n| n.int("Size")).unwrap_or(0) + 1;
+                    let size = self.ent_compare_nbt(e.id, Want::only(&["Size"])).and_then(|n| n.int("Size")).unwrap_or(0) + 1;
                     b.matches(size as f64)
                 }
                 _ => false,
@@ -547,26 +547,6 @@ impl Sim {
             EPart::FishingHook(open) => open.is_none_or(|o| mob.and_then(|m| crate::game::mob::projectile::hook(m)).is_some_and(|h| o == h.open_water)),
         }
     }
-
-    /// The entity data an `nbt` predicate compares and `/data get` shows (vanilla
-    /// `NbtPredicate.getEntityTagToCompare`: players add `SelectedItem`).
-    pub(super) fn ent_compare_nbt(&self, id: i32) -> Option<Compound> {
-        // (Something just taken out of the world can still be looked at.)
-        let mut n = match self.mobs.list.get(&id) {
-            Some(m) if m.removed => crate::game::mob::save::save(m),
-            _ => self.ent_nbt(id)?,
-        };
-        // `saveWithoutId`: only riders carry their type.
-        n.remove("id");
-        if let Some(p) = self.players.get(&id) {
-            let held = p.inv.held();
-            if !held.is_empty() {
-                n.insert("SelectedItem", Tag::Compound(held.to_nbt()));
-            }
-        }
-        Some(n)
-    }
-
     /// The components an entity has (its name, data, `sheep/color`, variants) against exact
     /// values and tests.
     fn entity_shows(&self, id: i32, exact: Option<&Compound>, tests: &[CompPred]) -> bool {
@@ -712,7 +692,7 @@ impl Sim {
     /// nobody looks at what they say of components.
     pub(in crate::game::sim) fn block_pred_at(&self, p: &BlockPred, pos: [i32; 3]) -> bool {
         self.block_state_matches(p, self.world.get_block(pos[0], pos[1], pos[2]))
-            && p.nbt.as_ref().is_none_or(|n| self.block_entity_view(pos).is_some_and(|be| select::nbt_matches(&Tag::Compound(n.clone()), &Tag::Compound(be))))
+            && p.nbt.as_ref().is_none_or(|n| self.block_entity_view(pos).is_some_and(|be| be.holds(n)))
     }
 
     fn block_state_matches(&self, p: &BlockPred, state: u16) -> bool {
@@ -734,7 +714,7 @@ impl Sim {
         };
         let Some(be) = be else { return false };
         if let Some(n) = &p.nbt {
-            if !select::nbt_matches(&Tag::Compound(n.clone()), &Tag::Compound(be.clone())) {
+            if !be.holds(n) {
                 return false;
             }
         }

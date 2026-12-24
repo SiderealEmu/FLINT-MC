@@ -1,0 +1,32 @@
+before every test
+  Alex joins in survival
+
+test Ember Touch smelts what it digs
+  console runs /setblock 2 -60 0 minecraft:iron_ore
+  console runs /give Alex minecraft:iron_pickaxe[enchantments={"runes:ember":1}]
+  Alex breaks 2 -60 0
+  Alex walks to 2 -60 0
+  Alex has 1 minecraft:iron_ingot
+  Alex has no minecraft:raw_iron
+
+test Thirst gives back health
+  console runs /summon pig 2 -60 0 {NoAI:1b}
+  console runs /give Alex minecraft:iron_sword[enchantments={"runes:thirst":3}]
+  console runs /gamerule natural_health_regeneration false
+  console runs /damage Alex 10
+  Alex hits @e[type=pig]
+  check entity @a[name=Alex,nbt={Health:13f}]
+
+test The Curse of Rust wears things out twice as fast
+  console runs /setblock 2 -60 0 minecraft:dirt
+  console runs /give Alex minecraft:iron_shovel[enchantments={"runes:rust":1}]
+  Alex breaks 2 -60 0
+  check entity @a[name=Alex,nbt={SelectedItem:{components:{"minecraft:damage":2}}}]
+
+test Echo shoots once more for each level
+  console runs /give Alex runes:wand[enchantments={"runes:echo":3}]
+  Alex uses
+  check entity @e[type=snowball,limit=4]
+  console runs /execute store result storage t:t n int 1 if entity @e[type=snowball]
+  console runs /data get storage t:t n
+  console sees "4"

@@ -181,6 +181,20 @@ impl Sim {
         }
     }
 
+    /// A command wrote other offers into a villager (`postDataManipulated`): its trading player
+    /// gets them. A wandering trader's sees nothing of it, though the next choice is among those.
+    pub(super) fn offers_read(&mut self, villager: i32) {
+        let Some(m) = self.mobs.list.get(&villager) else { return };
+        let Some(player) = villager::trading(m) else { return };
+        let (offers, level, xp) = (villager::offers(m).to_vec(), villager::get(m).level, villager::xp(m));
+        if let Some(t) = self.players.get_mut(&player).and_then(|p| p.menu.work.trade.as_mut()).filter(|t| t.merchant == villager) {
+            (t.offers, t.level, t.xp) = (offers, level, xp);
+        }
+        if !self.is_wandering_trader(villager) {
+            self.update_special_prices(villager, player);
+        }
+    }
+
     /// The villager's prices changed (a restock, a new day): its trading player gets them
     /// (`updateSpecialPrices` again).
     pub(super) fn trades_changed(&mut self, villager: i32) {
@@ -194,7 +208,7 @@ impl Sim {
         let Some(m) = self.mobs.list.get_mut(&villager) else { return };
         let Some(player) = villager::st(m).trading.take() else { return };
         if self.trading_with(player) == Some(villager) {
-            self.close_screen(player, true);
+            self.close_top_screen(player, true);
         }
     }
 
@@ -223,7 +237,7 @@ impl Sim {
             return !p.dead && self.plugin_menu(player).is_some();
         }
         let Some(m) = self.mobs.list.get(&v).filter(|m| !m.removed && m.health > 0.0) else { return false };
-        if villager::trading(m) != Some(player) || p.dead {
+        if villager::trading(m) != Some(player) || p.dead && p.snap.edition == Edition::Bedrock {
             return false;
         }
         p.reaches_entity(&m.bb(), 4.0)

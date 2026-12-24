@@ -3,8 +3,8 @@
 //! and `/summon` takes, and how the entity files keep them with their chunks.
 
 use super::*;
-use crate::game::mob::save::{read_motion, read_pos, read_seen_by, read_tags, read_unsaved, save_seen_by, save_unsaved, uuid_of, uuid_tag};
-use crate::nbt::{Compound, Tag};
+use crate::game::mob::save::{read_motion, read_pos, read_seen_by, read_tags, read_unsaved, save_seen_by, save_unsaved, tag_list, uuid_of, uuid_tag};
+use crate::nbt::{Compound, Picked, Tag, Want};
 
 /// The age of an item that never despawns (`ItemEntity.setUnlimitedLifetime`).
 pub(super) const UNLIMITED_AGE: i32 = -32768;
@@ -67,6 +67,7 @@ impl Body {
             "tnt" => Body::Tnt(Box::new(explosion::Tnt { fuse: 80, power: 4.0, owner: None, state: default_state("tnt"), used_portal: false })),
             _ => Body::Falling(Box::new(falling::Falling {
                 state: default_state("sand"),
+                start: [0; 3],
                 time: 0,
                 drop_item: true,
                 cancel_drop: false,
@@ -108,97 +109,68 @@ impl Entity {
 
     /// `Entity.saveWithoutId` and the type's `addAdditionalSaveData`, with the `id`.
     /// `lit_by`: the UUID of who lit the TNT.
-    fn save(&self, lit_by: Option<Uuid>) -> Compound {
-        let mut c = Compound::new();
-        c.insert("id", Tag::String(self.type_id().into()));
-        c.insert("Pos", Tag::List(6, self.pos.iter().map(|&v| Tag::Double(v)).collect()));
-        c.insert("Motion", Tag::List(6, self.vel.iter().map(|&v| Tag::Double(v)).collect()));
-        c.insert("Rotation", Tag::List(5, vec![Tag::Float(self.rot[0]), Tag::Float(self.rot[1])]));
-        c.insert("fall_distance", Tag::Double(self.fall));
-        c.insert("Fire", Tag::Short(self.fire as i16));
-        c.insert("Air", Tag::Short((300 - self.more.as_ref().map_or(0, |m| m.airless)) as i16));
-        c.insert("OnGround", flag(self.on_ground));
-        c.insert("Invulnerable", flag(self.invulnerable));
-        c.insert("PortalCooldown", Tag::Int(self.portal.cooldown));
-        if self.invulnerable_time > 0 {
-            c.insert("invulnerable_time", Tag::Int(self.invulnerable_time));
-        }
-        c.insert("UUID", uuid_tag(self.uuid));
-        if self.no_gravity {
-            c.insert("NoGravity", flag(true));
-        }
-        if self.visual_fire {
-            c.insert("HasVisualFire", flag(true));
-        }
+    fn save(&self, lit_by: Option<Uuid>, want: Want) -> Compound {
+        let mut c = Picked::new(want);
+        c.put("id", || Tag::String(self.type_id().into()));
+        c.put("Pos", || Tag::List(6, self.pos.iter().map(|&v| Tag::Double(v)).collect()));
+        c.put("Motion", || Tag::List(6, self.vel.iter().map(|&v| Tag::Double(v)).collect()));
+        c.put("Rotation", || Tag::List(5, vec![Tag::Float(self.rot[0]), Tag::Float(self.rot[1])]));
+        c.put("fall_distance", || Tag::Double(self.fall));
+        c.put("Fire", || Tag::Short(self.fire as i16));
+        c.put("Air", || Tag::Short((300 - self.more.as_ref().map_or(0, |m| m.airless)) as i16));
+        c.put("OnGround", || flag(self.on_ground));
+        c.put("Invulnerable", || flag(self.invulnerable));
+        c.put("PortalCooldown", || Tag::Int(self.portal.cooldown));
+        c.put_some("invulnerable_time", || (self.invulnerable_time > 0).then_some(Tag::Int(self.invulnerable_time)));
+        c.put("UUID", || uuid_tag(self.uuid));
+        c.put_some("NoGravity", || self.no_gravity.then(|| flag(true)));
+        c.put_some("HasVisualFire", || self.visual_fire.then(|| flag(true)));
         let more = self.more.as_deref();
         if let Some(m) = more {
-            if let Some(n) = &m.look.name {
-                c.insert("CustomName", (**n).clone());
-            }
+            c.put_some("CustomName", || m.look.name.as_ref().map(|n| (**n).clone()));
             for (k, v) in [("CustomNameVisible", m.look.name_visible), ("Silent", m.look.silent), ("Glowing", m.look.glowing)] {
-                if v {
-                    c.insert(k, flag(true));
-                }
+                c.put_some(k, || v.then(|| flag(true)));
             }
-            if m.frozen > 0 {
-                c.insert("TicksFrozen", Tag::Int(m.frozen));
-            }
-            if !m.tags.is_empty() {
-                let mut tags = m.tags.to_vec();
-                crate::nbt::java_set_order(&mut tags);
-                c.insert("Tags", Tag::List(8, tags.into_iter().map(Tag::String).collect()));
-            }
-            if let Some(d) = &m.data {
-                c.insert("data", Tag::Compound(d.clone()));
-            }
+            c.put_some("TicksFrozen", || (m.frozen > 0).then_some(Tag::Int(m.frozen)));
+            c.put_some("Tags", || tag_list(&m.tags));
+            c.put_some("data", || m.data.clone().map(Tag::Compound));
             save_seen_by(&mut c, m.seen_by.as_deref());
             save_unsaved(&mut c, m.unsaved);
         }
         match &self.body {
             Body::Item { stack, pickup_delay } => {
-                c.insert("Health", Tag::Short(self.health));
-                c.insert("Age", Tag::Short(self.age as i16));
-                c.insert("PickupDelay", Tag::Short(*pickup_delay));
-                for (k, u) in [("Thrower", more.and_then(|m| m.thrower)), ("Owner", self.owner())] {
-                    if let Some(u) = u {
-                        c.insert(k, uuid_tag(u));
-                    }
-                }
-                if !stack.is_empty() {
-                    c.insert("Item", Tag::Compound(stack.to_nbt()));
-                }
+                c.put("Health", || Tag::Short(self.health));
+                c.put("Age", || Tag::Short(self.age as i16));
+                c.put("PickupDelay", || Tag::Short(*pickup_delay));
+                c.put_some("Thrower", || more.and_then(|m| m.thrower).map(uuid_tag));
+                c.put_some("Owner", || self.owner().map(uuid_tag));
+                c.put_some("Item", || (!stack.is_empty()).then(|| Tag::Compound(stack.to_nbt())));
             }
             Body::Xp { value, count } => {
-                c.insert("Health", Tag::Short(self.health));
-                c.insert("Age", Tag::Short(self.age as i16));
-                c.insert("Value", Tag::Short(*value as i16));
-                c.insert("Count", Tag::Int(*count as i32));
+                c.put("Health", || Tag::Short(self.health));
+                c.put("Age", || Tag::Short(self.age as i16));
+                c.put("Value", || Tag::Short(*value as i16));
+                c.put("Count", || Tag::Int(*count as i32));
             }
             Body::Tnt(t) => {
-                c.insert("fuse", Tag::Short(t.fuse as i16));
-                c.insert("block_state", crate::world::chunk::state_tag(t.state));
-                if t.power != 4.0 {
-                    c.insert("explosion_power", Tag::Float(t.power));
-                }
-                if let Some(u) = lit_by {
-                    c.insert("owner", uuid_tag(u));
-                }
+                c.put("fuse", || Tag::Short(t.fuse as i16));
+                c.put("block_state", || crate::world::chunk::state_tag(t.state));
+                c.put_some("explosion_power", || (t.power != 4.0).then_some(Tag::Float(t.power)));
+                c.put_some("owner", || lit_by.map(uuid_tag));
             }
             Body::Falling(f) => {
-                c.insert("BlockState", crate::world::chunk::state_tag(f.state));
-                c.insert("Time", Tag::Int(f.time));
-                c.insert("DropItem", flag(f.drop_item));
-                c.insert("HurtEntities", flag(f.hurt.is_some()));
+                c.put("BlockState", || crate::world::chunk::state_tag(f.state));
+                c.put("Time", || Tag::Int(f.time));
+                c.put("DropItem", || flag(f.drop_item));
+                c.put("HurtEntities", || flag(f.hurt.is_some()));
                 let (amount, max) = f.hurt.or(more.and_then(|m| m.harmless)).unwrap_or((0.0, 40));
-                c.insert("FallHurtAmount", Tag::Float(amount));
-                c.insert("FallHurtMax", Tag::Int(max));
-                if let Some(t) = more.and_then(|m| m.tile.as_ref()) {
-                    c.insert("TileEntityData", Tag::Compound(t.clone()));
-                }
-                c.insert("CancelDrop", flag(f.cancel_drop));
+                c.put("FallHurtAmount", || Tag::Float(amount));
+                c.put("FallHurtMax", || Tag::Int(max));
+                c.put_some("TileEntityData", || more.and_then(|m| m.tile.clone()).map(Tag::Compound));
+                c.put("CancelDrop", || flag(f.cancel_drop));
             }
         }
-        c
+        c.data
     }
 
     /// `Entity.load` and the type's `readAdditionalSaveData`: what the data leaves out goes
@@ -298,7 +270,12 @@ impl Sim {
     /// The saved form of an item, orb, falling block or lit TNT, with what rides it under
     /// `Passengers`.
     pub(super) fn simple_nbt(&self, id: i32) -> Option<Compound> {
-        if self.light_ent(id).is_some() { self.save_with_passengers(id) } else { None }
+        self.simple_some(id, Want::ALL)
+    }
+
+    /// The same, as far as somebody asks for it.
+    pub(super) fn simple_some(&self, id: i32, want: Want) -> Option<Compound> {
+        if self.light_ent(id).is_some() { self.save_some(id, want) } else { None }
     }
 
     /// Whether an entity is not kept with its chunk.
@@ -307,13 +284,13 @@ impl Sim {
     }
 
     /// The same without its riders.
-    pub(super) fn light_nbt(&self, id: i32) -> Option<Compound> {
+    pub(super) fn light_nbt(&self, id: i32, want: Want) -> Option<Compound> {
         let e = self.light_ent(id)?;
         let lit_by = match &e.body {
             Body::Tnt(t) => t.owner.and_then(|o| self.uuid_and_name(o).map(|p| p.0).or_else(|| self.ent(o).map(|o| o.uuid))).or_else(|| e.more.as_ref().and_then(|m| m.lit_by)),
             _ => None,
         };
-        Some(e.save(lit_by))
+        Some(e.save(lit_by, want))
     }
 
     /// `Entity.load` on an item, orb, falling block or lit TNT already here (`/data merge`,

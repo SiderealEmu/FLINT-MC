@@ -6,6 +6,7 @@
 use super::item_motion::{AIR_DRAG, Room};
 use super::update::*;
 use super::*;
+use crate::game::Landing;
 use crate::game::mob::MobType;
 
 /// The falling block entity's width and height.
@@ -15,6 +16,8 @@ pub(super) const SIZE: f64 = 0.98_f32 as f64;
 #[derive(Clone)]
 pub(super) struct Falling {
     pub state: u16,
+    /// Where it began to fall; one that was summoned or loaded does not know.
+    pub start: P,
     pub time: i32,
     pub drop_item: bool,
     pub cancel_drop: bool,
@@ -158,10 +161,8 @@ impl Sim {
             // The block stays (a plugin kept it): nothing falls.
             return None;
         }
-        let f = Falling { state: carried, time: 0, drop_item: true, cancel_drop: false, hurt };
+        let f = Falling { state: carried, start: p, time: 0, drop_item: true, cancel_drop: false, hurt };
         let pos = [p[0] as f64 + 0.5, p[1] as f64, p[2] as f64 + 0.5];
-        // The client must see the block go before the entity appears in its place.
-        self.send_block_changes();
         Some(self.spawn_entity(pos, [0.0; 3], Body::Falling(Box::new(f))))
     }
 
@@ -264,10 +265,9 @@ impl Sim {
                 }
             }
             if self.set_and_update(bp, state) {
-                self.send_block_changes();
-                self.broadcast_near(pos_f(bp), 160.0, Event::FallLanded { x: bp[0], y: bp[1], z: bp[2], state: self.bs(bp) });
-                let tile = self.entities.get_mut(&id).and_then(|e| e.more.as_mut()).and_then(|m| m.tile.take());
-                self.remove_falling(id, false);
+                // (The clients lose the entity once they have the block.)
+                self.eng.landed.push(Landing { id, at: bp, state: self.bs(bp) });
+                let tile = self.remove_light(id).and_then(|mut e| e.more.as_mut().and_then(|m| m.tile.take()));
                 self.on_land(state, bp, here);
                 if let Some(t) = tile {
                     self.falling_tile(bp, t);

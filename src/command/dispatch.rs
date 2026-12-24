@@ -4,30 +4,24 @@
 
 use super::args::{self, Arg, ParseCtx};
 use super::reader::{CResult, CmdError, Reader, t};
-use super::tree::{Kind, Parser, ROOT, Tree};
+use super::tree::{Kind, Node, Parser, ROOT, Tree};
+use rustc_hash::{FxHashMap, FxHasher};
 use smallvec::{SmallVec, smallvec};
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-/// One Brigadier context: the nodes parsed from `root`, and the arguments among them.
+/// One Brigadier context, read: the arguments among its nodes, and what it is to the runner of
+/// commands. Nothing in it says where in the input it stood, so that all lines of a function
+/// that have a part in common can share it.
 #[derive(Clone, Debug, Default)]
 pub struct Stage {
     /// The node parsing started from (the tree root, or a redirect target).
     pub root: u32,
-    pub nodes: Vec<u32>,
-    pub args: Vec<(&'static str, Arg)>,
+    pub args: Box<[(&'static str, Arg)]>,
     /// The names of the nodes in order (literals and argument names alike), starting with the
     /// command's own also when the stage began at a redirect (`/xp add` gives `experience`,
     /// `add`...).
     pub words: Box<[&'static str]>,
-    /// Character range of the stage in the input.
-    pub start: usize,
-    pub end: usize,
-    /// Where the last node begins.
-    pub last_start: usize,
-    /// The last node runs a command.
-    pub executable: bool,
-    /// The message argument and where its text starts (it runs to the end of the input).
-    pub message: Option<(u32, usize)>,
     /// What it is to the runner of commands, when another stage follows.
     pub step: Step,
     /// `function`, `return` or `debug function`: what queues commands or ends a function.
@@ -79,15 +73,8 @@ impl Stage {
     pub fn command(&self) -> &'static str {
         self.words.first().copied().unwrap_or("")
     }
-    /// Notes what the stage is to the runner. `input`: all that was read.
-    fn settle(&mut self, tree: &Tree, input: &Reader) {
-        let start = Some(self.root).filter(|&r| r != ROOT);
-        self.words = start.iter().chain(&self.nodes).map(|&n| tree.node(n).name).collect();
-        if self.root == ROOT && self.nodes.first().is_some_and(|&n| tree.node(n).of_plugin()) {
-            let kinds = self.nodes.iter().filter_map(|&n| if let Kind::Argument(p) = &tree.node(n).kind { Some(p.clone()) } else { None });
-            self.own = Some(Arc::new(Typed { text: input.slice(self.start, self.end).into(), kinds: kinds.collect() }));
-            return;
-        }
+    /// Notes what the stage is to the runner.
+    fn settle(&mut self) {
         self.step = match self.command() {
             "execute" => Step::Modifier,
             "return" => Step::Return,
@@ -113,6 +100,11 @@ impl Stage {
             _ => (Step::Modifier, false),
         };
     }
+    /// `execute if` or `execute unless`.
+    #[inline]
+    pub fn is_condition(&self) -> bool {
+        self.step == Step::Modifier && self.words.get(1).is_some_and(|w| matches!(*w, "if" | "unless"))
+    }
     /// Whether a literal or argument with this name was parsed.
     pub fn has(&self, name: &str) -> bool {
         self.words[(self.root != ROOT) as usize..].contains(&name)
@@ -122,21 +114,58 @@ impl Stage {
     pub fn arg(&self, name: &str) -> Option<&Arg> {
         self.args.iter().find(|(n, _)| *n == name).map(|(_, a)| a)
     }
-    /// The last node parsed.
-    pub fn last(&self) -> u32 {
-        self.nodes.last().copied().unwrap_or(self.root)
+}
+
+/// A stage while it is read.
+#[derive(Clone, Default)]
+struct Draft {
+    root: u32,
+    nodes: SmallVec<[u32; 8]>,
+    args: Vec<(&'static str, Arg)>,
+    /// Character range of the stage in the input.
+    start: usize,
+    end: usize,
+    /// Where the last node begins.
+    last_start: usize,
+    /// The last node runs a command.
+    executable: bool,
+    /// The message argument and where its text starts (it runs to the end of the input).
+    message: Option<(u32, usize)>,
+}
+
+impl Draft {
+    /// `input`: all that was read.
+    fn done(self, tree: &Tree, input: &Reader) -> Stage {
+        let start = Some(self.root).filter(|&r| r != ROOT);
+        let words = start.iter().chain(&self.nodes).map(|&n| tree.node(n).name).collect();
+        let mut stage = Stage { root: self.root, args: self.args.into(), words, ..Default::default() };
+        if self.root == ROOT && self.nodes.first().is_some_and(|&n| tree.node(n).of_plugin()) {
+            let kinds = self.nodes.iter().filter_map(|&n| if let Kind::Argument(p) = &tree.node(n).kind { Some(p.clone()) } else { None });
+            stage.own = Some(Arc::new(Typed { text: input.slice(self.start, self.end).into(), kinds: kinds.collect() }));
+        } else {
+            stage.settle();
+        }
+        stage
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 struct Ctx {
-    stage: Stage,
+    stage: Draft,
     child: Option<Box<Ctx>>,
+}
+
+impl Ctx {
+    /// Where reading starts.
+    fn root() -> Ctx {
+        Ctx { stage: Draft { root: ROOT, ..Default::default() }, child: None }
+    }
 }
 
 struct Outcome {
     ctx: Ctx,
-    reader: Reader,
+    /// How far it could be read.
+    pos: usize,
     errors: Vec<(u32, CmdError)>,
 }
 
@@ -172,13 +201,15 @@ fn parse_one(tree: &Tree, child: u32, r: &mut Reader, pctx: &ParseCtx) -> CResul
     }
 }
 
-impl Stage {
+impl Draft {
     /// Adds the node read from `start` to `end`.
     fn add(&mut self, tree: &Tree, node: u32, arg: Option<Arg>, start: usize, end: usize) {
         if let Some(a) = arg {
             if matches!(a, Arg::Message(_)) {
                 self.message = Some((node, start));
             }
+            // (Most have one or two.)
+            self.args.reserve_exact(1);
             self.args.push((tree.node(node).name, a));
         }
         if self.nodes.is_empty() {
@@ -190,108 +221,187 @@ impl Stage {
     }
 }
 
-fn parse_nodes(tree: &Tree, node: u32, reader: &Reader, mut so_far: Ctx, pctx: &ParseCtx) -> Outcome {
+/// Reads one node and sees that it ends where a word ends.
+fn parse_word(tree: &Tree, child: u32, r: &mut Reader, pctx: &ParseCtx) -> CResult<Option<Arg>> {
+    let arg = parse_one(tree, child, r, pctx)?;
+    if r.can_read() && r.peek() != ' ' {
+        return Err(CmdError::key("command.expected.separator").at(r));
+    }
+    Ok(arg)
+}
+
+/// Whether more follows what was read of this node; the reader then stands at it.
+fn goes_on(cn: &Node, r: &mut Reader) -> bool {
+    let more = r.can_read_n(if cn.redirect.is_none() { 2 } else { 1 });
+    if more {
+        r.skip();
+    }
+    more
+}
+
+/// What follows a node that leads to another part of the tree.
+fn parse_redirect(tree: &Tree, target: u32, r: &mut Reader, mut ctx: Ctx, pctx: &ParseCtx) -> Outcome {
+    let child = Ctx { stage: Draft { root: target, start: r.pos, end: r.pos, ..Default::default() }, child: None };
+    let sub = parse_nodes(tree, target, r, child, pctx);
+    ctx.child = Some(Box::new(sub.ctx));
+    Outcome { ctx, pos: sub.pos, errors: sub.errors }
+}
+
+fn parse_nodes(tree: &Tree, mut node: u32, r: &mut Reader, mut so_far: Ctx, pctx: &ParseCtx) -> Outcome {
+    // Nearly everywhere only one node can follow: no way back is kept, and nothing copied.
+    let children = loop {
+        let children = relevant(tree, node, r);
+        let [child] = children[..] else { break children };
+        let (cn, start) = (tree.node(child), r.pos);
+        if cn.level > pctx.level {
+            return Outcome { ctx: so_far, pos: start, errors: Vec::new() };
+        }
+        let arg = match parse_word(tree, child, r, pctx) {
+            Ok(a) => a,
+            Err(e) => return Outcome { ctx: so_far, pos: start, errors: vec![(child, e)] },
+        };
+        so_far.stage.add(tree, child, arg, start, r.pos);
+        so_far.stage.executable = cn.executable;
+        if !goes_on(cn, r) {
+            return Outcome { ctx: so_far, pos: r.pos, errors: Vec::new() };
+        }
+        if let Some(target) = cn.redirect {
+            return parse_redirect(tree, target, r, so_far, pctx);
+        }
+        node = child;
+    };
+    let (start, end) = (r.pos, r.s.len());
     let mut errors = Vec::new();
     let mut potentials: SmallVec<[Outcome; 1]> = SmallVec::new();
-    let children = relevant(tree, node, reader);
     for (i, &child) in children.iter().enumerate() {
         let cn = tree.node(child);
         if cn.level > pctx.level {
             continue;
         }
-        let mut r = reader.clone();
-        let arg = match parse_one(tree, child, &mut r, pctx) {
+        r.pos = start;
+        let arg = match parse_word(tree, child, r, pctx) {
             Ok(a) => a,
             Err(e) => {
                 errors.push((child, e));
                 continue;
             }
         };
-        if r.can_read() && r.peek() != ' ' {
-            errors.push((child, CmdError::key("command.expected.separator").at(&r)));
-            continue;
-        }
         // From here on there is an outcome: the last child has no need for a copy.
         let mut ctx = if i + 1 == children.len() { std::mem::take(&mut so_far) } else { so_far.clone() };
-        ctx.stage.add(tree, child, arg, reader.pos, r.pos);
+        ctx.stage.add(tree, child, arg, start, r.pos);
         ctx.stage.executable = cn.executable;
-        let need = if cn.redirect.is_none() { 2 } else { 1 };
-        if r.can_read_n(need) {
-            r.skip();
-            if let Some(target) = cn.redirect {
-                let child_ctx = Ctx { stage: Stage { root: target, start: r.pos, end: r.pos, ..Default::default() }, child: None };
-                let sub = parse_nodes(tree, target, &r, child_ctx, pctx);
-                ctx.child = Some(Box::new(sub.ctx));
-                return Outcome { ctx, reader: sub.reader, errors: sub.errors };
-            }
-            potentials.push(parse_nodes(tree, child, &r, ctx, pctx));
+        potentials.push(if !goes_on(cn, r) {
+            Outcome { ctx, pos: r.pos, errors: Vec::new() }
+        } else if let Some(target) = cn.redirect {
+            return parse_redirect(tree, target, r, ctx, pctx);
         } else {
-            potentials.push(Outcome { ctx, reader: r, errors: Vec::new() });
-        }
+            parse_nodes(tree, child, r, ctx, pctx)
+        });
     }
     if !potentials.is_empty() {
         // Brigadier's order: fully consumed input first, then parses without errors.
-        potentials.sort_by_key(|o| (o.reader.can_read(), !o.errors.is_empty()));
+        potentials.sort_by_key(|o| (o.pos < end, !o.errors.is_empty()));
         return potentials.swap_remove(0);
     }
-    Outcome { ctx: so_far, reader: reader.clone(), errors }
+    Outcome { ctx: so_far, pos: start, errors }
 }
 
 /// Parse a command line (without the leading `/`) into its stages: the `execute` parts that
 /// lead to the command, then the command itself.
 pub fn parse(tree: &Tree, input: &str, pctx: &ParseCtx) -> CResult<Vec<Stage>> {
-    let r = Reader::new(input);
-    let root = Ctx { stage: Stage { root: ROOT, ..Default::default() }, child: None };
-    let out = parse_nodes(tree, ROOT, &r, root, pctx);
-    if out.reader.can_read() {
+    parse_parts(tree, input, pctx).map(|all| all.into_iter().map(|p| p.stage).collect())
+}
+
+/// A stage and the characters of the input that it was read from.
+pub struct Part {
+    pub stage: Stage,
+    pub start: usize,
+    pub end: usize,
+}
+
+/// `parse`, with where each stage stands.
+pub fn parse_parts(tree: &Tree, input: &str, pctx: &ParseCtx) -> CResult<Vec<Part>> {
+    let mut r = Reader::new(input);
+    let out = parse_nodes(tree, ROOT, &mut r, Ctx::root(), pctx);
+    r.pos = out.pos;
+    if r.can_read() {
         if out.errors.len() == 1 {
             return Err(out.errors.into_iter().next().unwrap().1);
         }
         let key = if out.ctx.stage.nodes.is_empty() { "command.unknown.command" } else { "command.unknown.argument" };
-        return Err(CmdError::key(key).at(&out.reader));
+        return Err(CmdError::key(key).at(&r));
     }
-    let mut stages = Vec::new();
+    let (mut parts, mut executable) = (Vec::new(), false);
     let mut cur = Some(Box::new(out.ctx));
-    while let Some(mut c) = cur {
-        c.stage.settle(tree, &r);
-        stages.push(c.stage);
-        cur = c.child;
+    while let Some(c) = cur {
+        (executable, cur) = (c.stage.executable, c.child);
+        parts.push(Part { start: c.stage.start, end: c.stage.end, stage: c.stage.done(tree, &r) });
     }
-    if !stages.last().is_some_and(|s| s.executable) {
-        return Err(CmdError::key("command.unknown.command").at(&out.reader));
+    if !executable {
+        return Err(CmdError::key("command.unknown.command").at(&r));
     }
-    Ok(stages)
+    Ok(parts)
+}
+
+/// Stages that were read already, by their text: the lines of data packs are made of the same
+/// parts over and over.
+#[derive(Default)]
+pub struct Pool {
+    known: FxHashMap<u64, SmallVec<[(Arc<str>, std::ops::Range<u32>, Arc<Stage>); 1]>>,
+}
+
+impl Pool {
+    /// The stages of a line, each the same as that of a line before where the text is the same.
+    pub fn share(&mut self, line: &Arc<str>, parts: Vec<Part>) -> Arc<[Arc<Stage>]> {
+        // (Places in the text are counted in characters.)
+        let ascii = line.is_ascii();
+        let byte = |at: usize| if ascii { at } else { line.char_indices().nth(at).map_or(line.len(), |(i, _)| i) };
+        parts
+            .into_iter()
+            .map(|Part { stage, start, end }| {
+                let (start, end) = (byte(start), byte(end));
+                let text = &line[start..end];
+                let mut h = FxHasher::default();
+                (stage.root, text).hash(&mut h);
+                let alike = self.known.entry(h.finish()).or_default();
+                // (`tp @s` at the end of a line and before a place are different nodes.)
+                if let Some((.., s)) = alike.iter().find(|(l, at, s)| l[at.start as usize..at.end as usize] == *text && s.root == stage.root && s.words == stage.words) {
+                    return s.clone();
+                }
+                let stage = Arc::new(stage);
+                alike.push((line.clone(), start as u32..end as u32, stage.clone()));
+                stage
+            })
+            .collect()
+    }
 }
 
 /// The first stage's nodes as far as the input parses (for `/help <command>`): empty when
 /// not even the command name parses.
 pub fn parse_prefix(tree: &Tree, input: &str, pctx: &ParseCtx) -> Vec<u32> {
-    let r = Reader::new(input);
-    let root = Ctx { stage: Stage { root: ROOT, ..Default::default() }, child: None };
-    parse_nodes(tree, ROOT, &r, root, pctx).ctx.stage.nodes
+    parse_nodes(tree, ROOT, &mut Reader::new(input), Ctx::root(), pctx).ctx.stage.nodes.into_vec()
 }
 
 /// Where a command that is still being typed goes on (Brigadier's `findSuggestionContext` at the
 /// end of the input): one of `parent`'s children, from the character `start` on.
 pub struct Spot {
-    /// What was read before it since the last redirect.
+    /// What was read before it since the last redirect, and where that begins.
     pub stage: Stage,
+    pub from: usize,
     pub parent: u32,
     pub start: usize,
 }
 
 pub fn spot(tree: &Tree, input: &str, pctx: &ParseCtx) -> Spot {
-    let r = Reader::new(input);
+    let mut r = Reader::new(input);
     let end = r.s.len();
-    let root = Ctx { stage: Stage { root: ROOT, ..Default::default() }, child: None };
-    let mut ctx = parse_nodes(tree, ROOT, &r, root, pctx).ctx;
+    let mut ctx = parse_nodes(tree, ROOT, &mut r, Ctx::root(), pctx).ctx;
     while ctx.stage.end < end
         && let Some(child) = ctx.child.take()
     {
         ctx = *child;
     }
-    let mut stage = ctx.stage;
-    stage.settle(tree, &r);
+    let stage = ctx.stage;
     let (parent, start) = match stage.nodes[..] {
         [] => (stage.root, stage.start),
         // Read to its end already: something else could still stand in its place.
@@ -299,16 +409,15 @@ pub fn spot(tree: &Tree, input: &str, pctx: &ParseCtx) -> Spot {
         [_] if stage.end >= end => (stage.root, stage.last_start),
         [.., last] => (last, stage.end + 1),
     };
-    Spot { stage, parent, start }
+    Spot { from: stage.start, stage: stage.done(tree, &r), parent, start }
 }
 
 /// `SignableCommand.of`: the arguments a Java client signs when it sends this command (the
 /// messages of /say, /msg and the like), by name, with their text. What `execute ... run`
 /// leads to is not signed.
 pub fn signables(tree: &Tree, input: &str, pctx: &ParseCtx) -> Vec<(Box<str>, String)> {
-    let r = Reader::new(input);
-    let root = Ctx { stage: Stage { root: ROOT, ..Default::default() }, child: None };
-    let ctx = parse_nodes(tree, ROOT, &r, root, pctx).ctx;
+    let mut r = Reader::new(input);
+    let ctx = parse_nodes(tree, ROOT, &mut r, Ctx::root(), pctx).ctx;
     let mut out = Vec::new();
     let mut cur = Some(&ctx);
     while let Some(c) = cur {
@@ -377,9 +486,8 @@ fn usage_of(tree: &Tree, n: u32, level: u8, optional: bool, deep: bool) -> Optio
 pub fn error_lines(e: &CmdError, line: &str) -> Vec<crate::text::Text> {
     use crate::text::Text;
     // Both lines go out through `sendFailure`, which colours them red.
-    let mut out = vec![e.msg.clone()];
-    if let Some(input) = &e.input {
-        let chars: Vec<char> = input.chars().collect();
+    let mut out = vec![e.msg()];
+    if let Some(chars) = &e.input {
         let cursor = e.cursor.min(chars.len());
         let mut ctx = Text::empty().color("gray").suggest(&format!("/{line}"));
         if cursor > 10 {
@@ -437,12 +545,12 @@ mod tests {
         assert_eq!(st[1].words[..], ["execute", "at", "targets"]);
         // Errors.
         let e = p("gamemode", 4).unwrap_err();
-        assert_eq!(e.msg, crate::text::Text::key("command.unknown.command"));
+        assert_eq!(e.msg(), crate::text::Text::key("command.unknown.command"));
         let e = p("nosuch", 4).unwrap_err();
-        assert_eq!(e.msg, crate::text::Text::key("command.unknown.command"));
+        assert_eq!(e.msg(), crate::text::Text::key("command.unknown.command"));
         assert_eq!(e.cursor, 0);
         let e = p("gamemode bogus", 4).unwrap_err();
-        assert_eq!(e.msg, crate::text::Text::tr("argument.gamemode.invalid", vec![crate::text::Text::plain("bogus")]));
+        assert_eq!(e.msg(), crate::text::Text::tr("argument.gamemode.invalid", vec![crate::text::Text::plain("bogus")]));
         assert_eq!(e.cursor, 14);
         // Permission: a level-0 player cannot see gamemode at all.
         assert!(p("gamemode creative", 0).is_err());

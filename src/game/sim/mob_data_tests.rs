@@ -7,8 +7,9 @@ use super::redstone_tests::{TestSim, sim};
 use crate::game::damage::DamageKind;
 use crate::game::effect::{self, Effect};
 use crate::game::mob::combat::can_be_affected;
+use crate::game::mob::types;
 use crate::game::mob::types_gen::attr;
-use crate::nbt::Tag;
+use crate::nbt::{Tag, Want};
 
 #[test]
 fn mobs_save_what_vanilla_saves() {
@@ -516,4 +517,64 @@ fn a_frame_is_turned_by_data() {
         }
     }
     assert!(turned);
+}
+
+/// A command that looks at one field of an entity gets what the whole save has there, of every type
+/// (`ent_compare_nbt` compares the two in tests).
+#[test]
+fn only_what_is_asked_for() {
+    let mut t = sim("mob-data-asked");
+    calm(&mut t);
+    let (p, _rx) = join(&mut t, [20.5, -60.0, 20.5]);
+    for c in ["effect give @p speed 100 1", "item replace entity @p weapon.mainhand with stick", "item replace entity @p armor.head with stone", "xp add @p 5 levels"] {
+        t.console_command(c, false);
+    }
+    let rich = "CustomName:x,CustomNameVisible:1b,Silent:1b,NoGravity:1b,Glowing:1b,TicksFrozen:5,HasVisualFire:1b,Tags:[a,b,c],data:{a:1},Invulnerable:1b,invulnerable_time:7,\
+        NoAI:1b,PersistenceRequired:1b,LeftHanded:1b,DeathLootTable:\"minecraft:blocks/stone\",DeathLootTableSeed:4L,drop_chances:{head:1f},equipment:{mainhand:{id:stick,count:1}},\
+        active_effects:[{id:\"minecraft:speed\",duration:99}],InLove:5,Age:-100,Owner:[I;1,2,3,4],LoveCause:[I;1,2,3,4],leash:[I;1,-60,1],home_pos:[I;1,-60,1],home_radius:3,\
+        anger_end_time:500L,angry_at:[I;1,2,3,4],Passengers:[{id:\"minecraft:marker\"}],Item:{id:\"minecraft:stone\",count:2},Value:3,fuse:50,explosion_power:3f,PatrolLeader:1b";
+    let mut all = vec![p];
+    for ty in 0..types::get_count() {
+        let name = types::get(ty).name;
+        for (k, data) in ["", rich].iter().enumerate() {
+            t.console_command(&format!("summon {name} 0.5 -60 0.5 {{UUID:[I;7,7,{k},{ty}],{data}}}"), false);
+            all.extend(t.ent_by_uuid(uuid::Uuid::from_u128(7 << 96 | 7 << 64 | (k as u128) << 32 | ty as u128)));
+        }
+    }
+    assert!(all.len() > 280, "{}", all.len());
+    let names: std::collections::BTreeSet<String> = all.iter().flat_map(|&id| t.ent_compare_nbt(id, Want::ALL).unwrap().0).map(|e| e.0).chain(["nothing".into()]).collect();
+    assert!(names.len() > 200, "{}", names.len());
+    for &id in &all {
+        for name in &names {
+            t.ent_compare_nbt(id, Want::only(&[name]));
+        }
+        t.ent_compare_nbt(id, Want::only(&["Pos", "Health", "nothing"]));
+    }
+    // What it is asked whether it has, it is asked in many ways (`ent_has_nbt` compares as well).
+    for &id in &all {
+        let whole = t.ent_compare_nbt(id, Want::ALL).unwrap();
+        for (k, v) in &whole.0 {
+            let ask = |v: Tag| crate::nbt::Compound::of(vec![(k.clone(), v)]);
+            assert!(t.ent_has_nbt(id, &ask(v.clone())) || matches!(v, Tag::Float(f) if f.is_nan()), "{k}: {v:?}");
+            let mut others = vec![Tag::Int(1), Tag::String("a".into()), Tag::Compound(Default::default()), Tag::List(0, vec![])];
+            match v {
+                Tag::Compound(c) => others.extend(c.0.iter().flat_map(|(n, x)| {
+                    let one = |x: Tag| Tag::Compound(crate::nbt::Compound::of(vec![(n.clone(), x)]));
+                    [one(x.clone()), one(Tag::Int(7)), one(Tag::Compound(Default::default())), one(Tag::Compound(nbt("{id:\"minecraft:stone\"}")))]
+                })),
+                Tag::List(ty, l) => others.extend(l.iter().map(|x| Tag::List(*ty, vec![x.clone()])).chain([Tag::List(8, vec![Tag::String("q".into())]), Tag::List(10, vec![Tag::Compound(nbt("{Slot:0b}"))])])),
+                _ => {}
+            }
+            for o in others {
+                t.ent_has_nbt(id, &ask(o));
+            }
+        }
+        t.ent_has_nbt(id, &nbt("{}"));
+        t.ent_has_nbt(id, &nbt("{Tags:[b],Item:{count:2},item:{},equipment:{mainhand:{id:\"minecraft:stick\"}},OnGround:0b,SelectedItem:{}}"));
+    }
+    let mut told = |c: &str| t.console_command(c, false).concat();
+    assert!(told("data get entity @p SelectedItem.id").contains("minecraft:stick"));
+    assert!(told("data get entity @p equipment.head.id").contains("minecraft:stone"));
+    assert!(told("execute if entity @a[nbt={XpLevel:5,SelectedItem:{id:\"minecraft:stick\"}}]").contains("passed"));
+    assert!(told("execute if entity @a[nbt={XpLevel:4,SelectedItem:{id:\"minecraft:stick\"}}]").contains("failed"));
 }

@@ -280,8 +280,8 @@ fn long(t: &Tag) -> Read<i64> {
 
 fn float(t: &Tag) -> Read<f32> {
     match t {
-        Tag::Float(v) => Read::ok(*v),
-        Tag::Double(v) => Read::ok(*v as f32),
+        Tag::Float(v) => Read::ok(*v + 0.0),
+        Tag::Double(v) => Read::ok(*v as f32 + 0.0),
         _ => t.as_i64().filter(|_| !no_number(t)).map_or_else(|| not("a number", t), |v| Read::ok(v as f32)),
     }
 }
@@ -359,22 +359,23 @@ const DIALOG_ACTIONS: [&str; 9] = [
     "show_dialog",
     "suggest_command",
 ];
-const COMPONENT_TESTS: [&str; 15] = [
-    "attribute_modifiers",
-    "bundle_contents",
-    "container",
-    "custom_data",
+/// The registry of tests for components, by number.
+pub(super) const COMPONENT_TESTS: [&str; 15] = [
     "damage",
     "enchantments",
+    "stored_enchantments",
+    "potion_contents",
+    "custom_data",
+    "container",
+    "bundle_contents",
     "firework_explosion",
     "fireworks",
-    "jukebox_playable",
-    "potion_contents",
-    "stored_enchantments",
-    "trim",
-    "villager/variant",
     "writable_book_content",
     "written_book_content",
+    "attribute_modifiers",
+    "trim",
+    "jukebox_playable",
+    "villager/variant",
 ];
 const DISPENSE_KINDS: [&str; 24] = [
     "brush_armadillo",
@@ -473,7 +474,7 @@ pub fn known(reg: &str, id: &str) -> bool {
         ("loot_nbt_provider_type", s) => matches!(s, Some("context" | "storage")),
         ("loot_score_provider_type", s) => matches!(s, Some("context" | "fixed")),
         ("enchantment_level_based_value_type", s) => s.is_some_and(|s| ["clamped", "exponent", "fraction", "levels_squared", "linear", "lookup"].contains(&s)),
-        ("loot_table" | "item_modifier", _) => super::loot::exists(reg, id),
+        ("loot_table" | "item_modifier" | "slot_source", _) => super::loot::exists(reg, id),
         ("recipe", _) => super::recipe::recipes().by_name(id).is_some(),
         ("recipe_serializer", s) => s.is_some_and(|s| super::recipe_format::KINDS.contains(&s)),
         ("trigger_type", s) => s.is_some_and(|s| super::advancement_format::TRIGGERS.contains(&s)),
@@ -481,6 +482,7 @@ pub fn known(reg: &str, id: &str) -> bool {
         ("activity", s) => s.is_some_and(super::env_format::is_activity),
         ("particle_type", _) => super::particle::by_name(id).is_some(),
         ("position_source_type", s) => matches!(s, Some("block" | "entity")),
+        ("worldgen/feature_type", _) => crate::world::worldgen::feature::has_type(id),
         ("int_provider_type", s) => {
             s.is_some_and(|s| ["constant", "uniform", "biased_to_bottom", "very_biased_to_bottom", "clamped", "weighted_list", "clamped_normal", "trapezoid"].contains(&s))
         }
@@ -573,10 +575,10 @@ fn entries(c: &Compound) -> Vec<(String, Tag)> {
     if is_json() {
         return c.0.iter().map(|(k, v)| (k.to_string(), v.clone())).collect();
     }
-    let mut t = Tag::Compound(Compound(c.0.iter().map(|(k, v)| (k.clone(), v.clone())).collect()));
+    let mut t = Tag::Compound(Compound::of(c.0.iter().map(|(k, v)| (k.clone(), v.clone())).collect()));
     crate::nbt::java_map_order(&mut t);
     match t {
-        Tag::Compound(c) => c.0,
+        Tag::Compound(c) => c.0.into_iter().collect(),
         _ => Vec::new(),
     }
 }

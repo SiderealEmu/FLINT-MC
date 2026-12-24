@@ -15,13 +15,7 @@ static NAME_TAG: ItemRef = ItemRef::new("name_tag");
 /// Whether an item goes on a mob's saddle slot when a player uses it on the mob (the
 /// `equippable` component: slot `saddle` with `equip_on_interact`, which saddles have).
 fn saddle_item(item: &ItemStack) -> bool {
-    match item.component("equippable") {
-        Some(Tag::Compound(c)) => {
-            c.str("slot").is_some_and(|s| s.strip_prefix("minecraft:").unwrap_or(s) == "saddle") && c.get("equip_on_interact").is_some_and(|t| matches!(t, Tag::Byte(1)))
-        }
-        Some(_) => false,
-        None => !item.is_empty() && item.info().equip_slot as usize == slot::SADDLE + 1,
-    }
+    !item.is_empty() && super::decor::stand::made_for(item) == Some(slot::SADDLE) && super::gear::equips_on_interact(item)
 }
 
 /// `Equippable.equipOnTarget` for saddles, the last thing pigs and striders try in

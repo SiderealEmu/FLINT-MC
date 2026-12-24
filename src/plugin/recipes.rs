@@ -897,7 +897,7 @@ pub mod tests {
         let mut learned = |held: &str| {
             let mut inv = Inventory::default();
             inv.slots[5] = stack(held, 1);
-            let new = book.check_inventory(&inv, &[inv.slots[5].id]);
+            let new = book.taught(&inv, &[inv.slots[5].id]);
             new.iter().filter_map(|&i| r.get(i).key.strip_prefix("flint_test:")).collect::<Vec<_>>()
         };
         assert!(learned("minecraft:recovery_compass").is_empty() && learned("minecraft:stick").is_empty());

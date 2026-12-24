@@ -10,9 +10,9 @@ Each batch writes a pack of random functions that call each other in every way t
 macros with arguments from everywhere, tags, `execute if function`, stores, forks over several
 entities, return in all its forms, schedules), with low limits for forks and for the length of a
 chain now and then. Every step leaves its name in a storage, so the list there tells in which order
-things were done. Then functions are started from the console in many ways, and the answer, the list,
-the scores and what was stored have to be the same. A difference is made small by taking away lines
-as long as it stays.
+things were done. In half of the functions most lines begin like the one before. Then functions are
+started from the console in many ways, and the answer, the list, the scores and what was stored have
+to be the same. A difference is made small by taking away lines as long as it stays.
 """
 
 import argparse
@@ -44,6 +44,7 @@ class Maker:
         self.r, self.later = r, later
         self.fn = ""
         self.line = 0
+        self.alike, self.parts = False, []
 
     def pick(self, *weighted):
         return self.r.choices([w[1] for w in weighted], [w[0] for w in weighted])[0]()
@@ -124,6 +125,10 @@ class Maker:
     def execute(self, depth):
         r = self.r
         parts = [self.modifier() for _ in range(r.choice([1, 1, 1, 2, 2, 3]))]
+        if self.alike and depth == 0:
+            # It begins like the one before it (Flint works that out only once).
+            parts = self.parts[:r.randint(0, 3)] + parts[: r.randint(0 if self.parts else 1, 2)] or parts
+            self.parts = parts
         if r.random() < 0.08:
             # (Without `run` a condition has to be the last.)
             return "execute " + " ".join(parts + [self.condition(True)])
@@ -200,8 +205,9 @@ class Maker:
         self.fn = "b%d" % i
         lines = []
         macros = r.random() < 0.3
-        for self.line in range(r.randint(1, 8)):
-            line = self.command()
+        self.alike, self.parts = r.random() < 0.5, []
+        for self.line in range(r.randint(1, 14 if self.alike else 8)):
+            line = self.execute(0) if self.alike and r.random() < 0.6 else self.command()
             if macros and r.random() < 0.5:
                 line = self.macro(line)
             if r.random() < 0.03:
@@ -213,7 +219,7 @@ class Maker:
 
     def root(self):
         r = self.r
-        self.fn, self.line = "root", 0
+        self.fn, self.line, self.alike = "root", 0, False
         command = self.pick(
             (6, self.function),
             (1, lambda: "function " + self.one()),

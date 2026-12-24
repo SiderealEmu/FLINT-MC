@@ -595,7 +595,7 @@ pub(crate) fn smallest(t: &Tag) -> Tag {
         Tag::Double(d) if d.fract() == 0.0 && (-(2f64.powi(63))..2f64.powi(63)).contains(d) => whole(*d as i64),
         Tag::Double(d) if *d as f32 as f64 == *d => Tag::Float(*d as f32),
         Tag::List(_, l) => super::codec::list_of(l.iter().map(smallest).collect()),
-        Tag::Compound(c) => Tag::Compound(Compound(c.0.iter().map(|(k, v)| (k.clone(), smallest(v))).collect())),
+        Tag::Compound(c) => Tag::Compound(Compound::of(c.0.iter().map(|(k, v)| (k.clone(), smallest(v))).collect())),
         t => t.clone(),
     }
 }
@@ -638,11 +638,10 @@ fn typed_data(t: &Tag, reg: &'static str) -> Read {
 
 /// `CommandSyntaxException.getMessage`.
 pub fn syntax_message(e: &CmdError) -> String {
-    let mut s = e.msg.to_plain();
+    let mut s = e.msg().to_plain();
     if let Some(input) = &e.input {
-        let at = e.cursor.min(input.chars().count());
-        let from = at.saturating_sub(10);
-        let near: String = input.chars().skip(from).take(at - from).collect();
+        let at = e.cursor.min(input.len());
+        let near: String = input[at.saturating_sub(10)..at].iter().collect();
         s.push_str(&format!(" at position {}: {}{near}<--[HERE]", e.cursor, if at > 10 { "..." } else { "" }));
     }
     s

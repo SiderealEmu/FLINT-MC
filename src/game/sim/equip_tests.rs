@@ -94,3 +94,75 @@ fn a_shield_put_in_the_other_hand_is_heard_on_java() {
     s.player_event_tick(id);
     assert_eq!(sounds(&drain(&mut rx)), ["item.armor.equip_generic"]);
 }
+
+/// A stick that says where it is worn, and by whom.
+fn made_to_wear(says: &str) -> ItemStack {
+    let mut s = stack("stick", 1);
+    s.set_component("equippable", crate::command::snbt::parse_str(says).ok().unwrap());
+    s
+}
+
+#[test]
+fn what_an_item_says_of_itself_decides_where_it_is_worn() {
+    let (mut s, id, _rx) = player("equip_made");
+    let sel = s.players[&id].inv.selected;
+    let shift = |s: &mut Sim, i: ItemStack| {
+        let p = s.players.get_mut(&id).unwrap();
+        p.inv.set(sel, i);
+        let state_id = p.inv.state(0);
+        s.handle(ToGame::Click { id, window: 0, state_id, slot: 36 + sel as i16, button: 0, mode: inventory::mode::QUICK_MOVE });
+    };
+    // One goes on, the others where they always go.
+    shift(&mut s, made_to_wear(r#"{slot:"chest"}"#).with_count(3));
+    let inv = &s.players[&id].inv;
+    assert_eq!((inv.slots[inventory::CHEST].count, inv.slots[9].count, inv.slots[sel].count), (1, 2, 0));
+    // Made for skeletons: a player neither puts it on nor moves it with a shift-click.
+    let bones = made_to_wear(r##"{slot:"legs",allowed_entities:"#minecraft:skeletons"}"##);
+    shift(&mut s, bones.clone());
+    assert_eq!((s.players[&id].inv.slots[inventory::LEGS].count, s.players[&id].inv.slots[sel].count), (0, 1));
+    s.use_item(id, 0);
+    assert_eq!((s.players[&id].inv.slots[inventory::LEGS].count, s.players[&id].inv.slots[sel].count), (0, 1));
+    assert!(!s.players[&id].inv.may_place(inventory::LEGS, &bones));
+    // A helmet that lost its `equippable` goes nowhere.
+    let mut hat = stack("iron_helmet", 1);
+    hat.components.get_or_insert_with(Default::default).insert("!minecraft:equippable", crate::nbt::Tag::Compound(Default::default()));
+    assert!(!s.players[&id].inv.may_place(inventory::HEAD, &hat));
+}
+
+#[test]
+fn players_put_on_body_armour_made_for_them() {
+    let (mut s, id, mut rx) = player("equip_body");
+    let sel = s.players[&id].inv.selected;
+    s.players.get_mut(&id).unwrap().inv.set(sel, made_to_wear(r#"{slot:"body",equip_sound:"minecraft:entity.cat.purr"}"#));
+    assert_eq!(wear(&mut s, id, &mut rx).0, ["entity.cat.purr"]);
+    let inv = &s.players[&id].inv;
+    assert_eq!((inv.at(inventory::BODY).info().name, inv.slots[sel].count), ("stick", 0));
+}
+
+/// The key for the other hand, over a slot of a screen: a shield goes there without a sound.
+#[test]
+fn a_shield_swapped_in_a_screen_is_not_heard() {
+    let (mut s, id, mut rx) = player("equip_swap_key");
+    s.players.get_mut(&id).unwrap().inv.set(9, stack("shield", 1));
+    let click = |s: &mut Sim, slot, button, mode| {
+        let state_id = s.players.get_mut(&id).unwrap().inv.state(0);
+        s.take(ToGame::Click { id, window: 0, state_id, slot, button, mode });
+        s.player_event_tick(id);
+    };
+    click(&mut s, 9, 40, 2);
+    assert_eq!(worn(&s, id, inventory::OFFHAND), "shield");
+    assert!(sounds(&drain(&mut rx)).is_empty());
+    // Taken out and put back by hand it is.
+    click(&mut s, 45, 0, 0);
+    click(&mut s, 45, 0, 0);
+    assert_eq!(sounds(&drain(&mut rx)), ["item.armor.equip_generic"]);
+}
+
+/// The key that drops the held item starts the next blow anew, even with an empty hand.
+#[test]
+fn dropping_nothing_costs_the_blow_its_strength() {
+    let (mut s, id, _rx) = player("drop_nothing");
+    s.players.get_mut(&id).unwrap().attack_ticker = 50;
+    s.take(ToGame::DropHeld { id, all: false });
+    assert_eq!(s.players[&id].attack_ticker, 0);
+}

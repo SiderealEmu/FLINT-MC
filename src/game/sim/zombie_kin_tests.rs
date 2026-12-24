@@ -2,7 +2,7 @@
 //! it) on the flat test world (players stand at y = -60 on grass, in a plains biome).
 
 use super::environment_tests::join;
-use super::redstone_tests::{sim, st, stack};
+use super::redstone_tests::{TestSim, sim, st, stack};
 use super::*;
 use crate::game::damage::DamageKind;
 use crate::game::effect::{self, Effect};
@@ -150,6 +150,28 @@ fn a_golden_apple_cures_a_weakened_zombie_villager() {
         gossips.iter().filter_map(|g| g.as_compound()).map(|g| (g.str("Type").unwrap().to_string(), g.int("Value").unwrap())).collect();
     assert!(kinds.contains(&("major_positive".into(), 20)) && kinds.contains(&("minor_positive".into(), 25)), "likes its curer: {kinds:?}");
     assert_eq!(vs.compound("VillagerData").and_then(|d| d.str("profession")), Some("minecraft:librarian"));
+}
+
+#[test]
+fn a_cure_a_command_starts_is_heard() {
+    let mut t = sim("zvil-command");
+    night(&mut t);
+    let (_p, mut rx) = join(&mut t, [1.5, -60.0, 0.5]);
+    let z = t.summon_nbt("zombie_villager", [0.5, -60.0, 0.5], &nbt("{NoAI:1b,ConversionTime:900}")).unwrap();
+    t.run_tick();
+    let mut heard = |t: &mut TestSim| {
+        t.run_tick();
+        let mut n = 0;
+        while let Ok(e) = rx.try_recv() {
+            if let Event::MobUpdates(u) = &*e {
+                n += u.iter().filter(|u| matches!(u, crate::game::mob::track::MobUpdate::Event { id, event: 16 } if *id == z)).count();
+            }
+        }
+        n
+    };
+    assert_eq!(heard(&mut t), 0, "nobody saw it yet when it was summoned");
+    t.console_command("data merge entity @e[type=zombie_villager,limit=1] {ConversionTime:700}", false);
+    assert_eq!(heard(&mut t), 1);
 }
 
 #[test]

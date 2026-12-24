@@ -14,6 +14,9 @@ pub const OFFHAND: usize = 40;
 pub const CRAFT: usize = 41; // 41..45: the 2×2 grid
 pub const RESULT: usize = 45;
 pub const SIZE: usize = 46;
+/// Behind them, for `at` and `set` alone: what is in `Inventory::tack`.
+pub const BODY: usize = SIZE;
+pub const SADDLE: usize = SIZE + 1;
 const TACK: [&str; 2] = ["body", "saddle"];
 
 /// Java container_click modes.
@@ -31,13 +34,20 @@ pub mod mode {
 pub struct Inventory {
     pub slots: Vec<ItemStack>,
     /// What horses wear: body armour and saddle. Players have these places too, but no screen
-    /// shows them: only commands get there.
+    /// shows them: only commands, dispensers and items made for it get there.
     pub tack: [ItemStack; 2],
     /// The stack held by the mouse (Java) while a screen is open.
     pub cursor: ItemStack,
+    /// What is on the cursor of the inventory's own screen while another is open over it, and
+    /// whether the client has yet to be told of it (`InventoryMenu.carried`).
+    aside: (ItemStack, bool),
     pub selected: usize,
-    /// Bumped on every change; Java clients echo it so stale clicks can be detected.
+    /// How often a Java client was told of slots of the screen `counted` (`incrementStateId`);
+    /// it says the number with each click, so that one from before the last news is noticed.
     pub state_id: i32,
+    counted: u8,
+    /// The count of the own inventory's screen while another is open.
+    own_state: i32,
     /// Slots the client has to be told of (bit per internal slot), and the cursor.
     pub dirty: u64,
     pub cursor_dirty: bool,
@@ -91,7 +101,7 @@ pub type Drops = Vec<ItemStack>;
 
 impl Default for Inventory {
     fn default() -> Self {
-        Inventory { slots: vec![ItemStack::EMPTY; SIZE], tack: [ItemStack::EMPTY; 2], cursor: ItemStack::EMPTY, selected: 0, state_id: 0, dirty: 0, cursor_dirty: false, changed: 0, behind: 0, screen: 0 }
+        Inventory { slots: vec![ItemStack::EMPTY; SIZE], tack: [ItemStack::EMPTY; 2], cursor: ItemStack::EMPTY, aside: Default::default(), selected: 0, state_id: 0, counted: 0, own_state: 0, dirty: 0, cursor_dirty: false, changed: 0, behind: 0, screen: 0 }
     }
 }
 
@@ -137,16 +147,24 @@ fn armor_kind(i: usize) -> Option<u8> {
 }
 
 impl Inventory {
+    /// What a slot holds, body armour and saddle included.
+    pub fn at(&self, i: usize) -> &ItemStack {
+        self.slots.get(i).unwrap_or_else(|| &self.tack[i - SIZE])
+    }
+
     pub fn set(&mut self, i: usize, mut s: ItemStack) {
         // (Some air is no more than none.)
         if s.is_empty() {
             s = ItemStack::EMPTY;
         }
+        if i >= SIZE {
+            self.tack[i - SIZE] = s;
+            return;
+        }
         if self.slots[i] != s {
             self.slots[i] = s;
             self.dirty |= 1 << i;
             self.changed |= 1 << i;
-            self.state_id = self.state_id.wrapping_add(1) & 0x7fff;
         }
     }
 
@@ -154,8 +172,46 @@ impl Inventory {
         if self.cursor != s {
             self.cursor = s;
             self.cursor_dirty = true;
-            self.state_id = self.state_id.wrapping_add(1) & 0x7fff;
         }
+    }
+
+    /// Another screen opens over the inventory's: that one starts with nothing on the cursor.
+    pub fn put_aside(&mut self) {
+        self.aside = (std::mem::take(&mut self.cursor), std::mem::take(&mut self.cursor_dirty));
+    }
+
+    /// It has closed, and the cursor holds again what it held before.
+    pub fn take_back(&mut self) {
+        (self.cursor, self.cursor_dirty) = std::mem::take(&mut self.aside);
+    }
+
+    /// What lies in the crafting grid beside the inventory is taken out.
+    pub fn empty_grid(&mut self) -> Vec<ItemStack> {
+        self.set(RESULT, ItemStack::EMPTY);
+        (CRAFT..CRAFT + 4).map(|i| std::mem::take(&mut self.slots[i])).collect()
+    }
+
+    /// The state number of the open screen `window`: each has its own count.
+    pub fn state(&mut self, window: u8) -> i32 {
+        if window != self.counted {
+            if self.counted == 0 {
+                self.own_state = self.state_id;
+            }
+            self.state_id = if window == 0 { self.own_state } else { 0 };
+            self.counted = window;
+        }
+        self.state_id
+    }
+
+    /// A new body's inventory: nothing was told of it yet.
+    pub fn count_anew(&mut self) {
+        (self.state_id, self.counted, self.own_state) = (0, 0, 0);
+    }
+
+    /// The same, one further: the client is about to be told of slots.
+    pub fn next_state(&mut self, window: u8) -> i32 {
+        self.state_id = (self.state(window) + 1) & 0x7fff;
+        self.state_id
     }
 
     pub fn held(&self) -> &ItemStack {
@@ -208,7 +264,7 @@ impl Inventory {
         match i {
             RESULT => false,
             _ => match armor_kind(i) {
-                Some(k) => s.info().equip_slot == k,
+                Some(k) => crate::game::mob::pickup::fits_player(s, k),
                 None => true,
             },
         }

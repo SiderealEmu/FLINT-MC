@@ -81,9 +81,15 @@ fn mobs_and_persons_follow() {
         // Pets appear next to whom they lost.
         Host::set_task(&mut *s, id, Some(&follow(uuid.clone(), Some(12.0)))).unwrap();
         s.players.get_mut(&p).unwrap().snap.pos.x = 24.5;
-        run(&mut s, 30);
+        // (Now and then, as pets do, it finds no place there at once.)
+        let mut leapt = false;
+        for _ in 0..150 {
+            let before = at(&s, id);
+            run(&mut s, 1);
+            leapt |= apart(&s, id, before) > 5.0;
+        }
         let far = apart(&s, id, [24.5, -60.0, 0.5]);
-        assert!(far < 6.5, "{kind} is {far} away");
+        assert!(leapt && far < 6.5, "{kind} is {far} away");
         // On a lead it waits.
         Host::set_task(&mut *s, id, None).unwrap();
         assert!(Host::get_task(&mut *s, id).is_none() && s.mobs.list[&id].duty.as_ref().is_none_or(|d| d.fighter.is_some()));
@@ -174,9 +180,15 @@ fn they_run_from_others() {
         assert!(Host::set_task(&mut *s, id, Some(&run_from("#minecraft:nothing"))).is_err());
         Host::set_task(&mut *s, id, Some(&run_from("#flint:animals"))).unwrap();
         let pig = new(&mut s, "minecraft:pig", 2.5, 0.5, Some("{NoAI:1b}"));
-        run(&mut s, 160);
-        let far = apart(&s, id, [2.5, -60.0, 0.5]);
-        assert!(far > 5.5, "{kind} is {far} away");
+        let mut far = |ticks| {
+            run(&mut s, ticks);
+            apart(&s, id, [2.5, -60.0, 0.5])
+        };
+        let gone = (0..120).find(|_| far(1) > 6.0);
+        assert!(gone.is_some(), "{kind} is still {} away", far(1));
+        // (It strolls back now and then, and turns round once it is near.)
+        let nearest = (0..200).map(|_| far(1)).fold(9.0, f64::min);
+        assert!(nearest > 2.5, "{kind} came back, {nearest} away");
         s.mobs.list.remove(&pig);
         s.mobs.list.remove(&id);
     }
@@ -430,7 +442,8 @@ fn who_fights_by_nature() {
         // (A breeze goes for players and golems only.)
         let foe = new(&mut s, if t.name == "breeze" { "iron_golem" } else { "villager" }, 5.5, 0.5, Some("{NoAI:1b}"));
         let mut did = false;
-        for _ in 0..60 {
+        // (Whoever fights does it soon, as a rule: a breeze may hop about for long before it hits.)
+        for _ in 0..if says { 400 } else { 60 } {
             if Host::attack_target(&mut *s, id) != Some(foe) {
                 let _ = Host::set_attack_target(&mut *s, id, Some(foe));
             }

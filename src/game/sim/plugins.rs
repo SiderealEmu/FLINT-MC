@@ -13,6 +13,7 @@ use crate::game::blockfx::components::filterable_tag;
 use crate::game::command_out::{BossOp, CmdEvent};
 use crate::game::effect;
 use crate::game::form;
+use crate::plugin::pictured::Picture;
 use crate::game::mob::data::Value as DataValue;
 use crate::game::mob::decor::display as shown;
 use crate::game::mob::decor::moving::{self, Motion};
@@ -168,7 +169,7 @@ pub(super) fn snbt(c: Compound) -> String {
 }
 
 pub(super) fn parse_snbt(s: &str) -> Result<Compound, String> {
-    parse_compound(&mut Reader::new(s.trim())).map_err(|e| format!("bad data: {}", e.msg.to_plain()))
+    parse_compound(&mut Reader::new(s.trim())).map_err(|e| format!("bad data: {}", e.msg().to_plain()))
 }
 
 /// An item stack as plugins see it: the name, lore, enchantments and damage as fields,
@@ -259,7 +260,7 @@ pub(crate) fn game_stack(s: &pl::ItemStack) -> Result<ItemStack, String> {
     };
     if let Some(c) = &s.components {
         let named = parse_snbt(c)?.0.into_iter().map(|(k, v)| (if k.starts_with('!') { k } else { namespaced(&k) }, v));
-        stack.add_components(Compound(named.collect()));
+        stack.add_components(Compound::of(named.collect()));
     }
     if let Some(n) = &s.name {
         stack.set_component("custom_name", Tag::String(n.clone()));
@@ -360,7 +361,15 @@ fn xp_for_level(level: i32) -> i32 {
 fn game_form(f: pl::Form) -> form::Form {
     use form::Field;
     match f {
-        pl::Form::Buttons(b) => form::Form::Buttons { title: b.title, body: b.body, buttons: b.buttons },
+        pl::Form::Buttons(b) => {
+            let picture = |p: Option<pl::ButtonPicture>| {
+                p.map(|p| match p {
+                    pl::ButtonPicture::Item(id) => Picture::Item(id),
+                    pl::ButtonPicture::Icon(id) => Picture::Icon(id),
+                })
+            };
+            form::Form::Buttons { title: b.title, body: b.body, buttons: b.buttons, pictures: b.pictures.into_iter().map(picture).collect() }
+        }
         pl::Form::Confirm(c) => form::Form::Confirm { title: c.title, body: c.body, yes: c.yes, no: c.no },
         pl::Form::Input(i) => form::Form::Input {
             title: i.title,
@@ -524,6 +533,7 @@ impl Sim {
         if std::mem::take(&mut self.plugins.commands_changed) {
             self.plugin_commands_changed();
         }
+        self.perms_settle();
         for q in std::mem::take(&mut self.plugins.queue) {
             match q {
                 Queued::Join(id) => self.plugin_join(id),
@@ -672,11 +682,16 @@ impl Sim {
         Ok([pos.x, pos.y, pos.z])
     }
 
+    /// `plug_block` where all that belongs to the block there is (its first place).
+    fn plug_block_itself(&mut self, pos: pl::BlockPos) -> Result<[i32; 3], String> {
+        self.plug_block(pos).map(|p| self.first_place(p))
+    }
+
     /// Read the custom data of a block entity or an entity, where plugins keep theirs.
     fn kept_data<R>(&mut self, on: pl::DataHolder, read: impl Fn(&Compound) -> Option<R>) -> Option<R> {
         match on {
             pl::DataHolder::Block(pos) => {
-                let p = self.plug_block(pos).ok()?;
+                let p = self.plug_block_itself(pos).ok()?;
                 let of = |be: &Compound| read(be.compound("components")?.compound("minecraft:custom_data")?);
                 match self.containers.get(&p) {
                     Some(c) => of(&c.rest),
@@ -703,7 +718,7 @@ impl Sim {
 
     /// The live inventory of a container block (its loot unpacked), if it is one.
     fn plug_container(&mut self, pos: pl::BlockPos) -> Result<[i32; 3], String> {
-        let at = self.plug_block(pos)?;
+        let at = self.plug_block_itself(pos)?;
         let ty = crate::data::block_entities::of_block(registry().block_of(self.world.get_block(at[0], at[1], at[2])).name);
         if !ty.is_some_and(|t| commands::itemcmd::is_container(t) || matches!(t, "campfire" | "lectern")) {
             return Err("that block holds no items".into());
@@ -1063,14 +1078,15 @@ impl Sim {
         self.with_plugins(|rt, h| rt.on_quit(h, &p));
     }
 
-    /// The chat message to send (None: a plugin cancelled it).
-    pub(super) fn plugin_chat(&mut self, id: i32, msg: String) -> Option<String> {
+    /// The chat message to send, and the line it is to stand in if a plugin has one (None: a plugin
+    /// cancelled it).
+    pub(super) fn plugin_chat(&mut self, id: i32, msg: String) -> Option<(String, Option<String>)> {
         if !self.plugins.wants(Ev::Chat) || self.plugins.busy() {
-            return Some(msg);
+            return Some((msg, None));
         }
-        let Some(p) = self.api_player(id) else { return Some(msg) };
+        let Some(p) = self.api_player(id) else { return Some((msg, None)) };
         let fallback = msg.clone();
-        self.with_plugins(|rt, h| rt.on_chat(h, &p, msg)).unwrap_or(Some(fallback))
+        self.with_plugins(|rt, h| rt.on_chat(h, &p, msg)).unwrap_or(Some((fallback, None)))
     }
 
     /// A player is breaking a block: false when a plugin cancelled (they get it back).
@@ -1597,13 +1613,22 @@ impl Sim {
 
     // ---------- redstone at plugin blocks ----------
 
+    /// The strongest power a block gets, at any of its places.
+    fn power_at_block(&self, p: [i32; 3]) -> u8 {
+        if crate::data::places::of(self.bs(p)).is_none() {
+            return self.best_neighbor_signal(p).clamp(0, 15) as u8;
+        }
+        self.all_places(p).into_iter().map(|at| self.best_neighbor_signal(at).clamp(0, 15) as u8).max().unwrap_or(0)
+    }
+
     /// Something next to a plugin block changed (vanilla `neighborChanged`): when the
     /// redstone it receives is not what it last heard, the plugins hear of it.
     pub(super) fn plugin_block_neighbor_changed(&mut self, state: u16, p: [i32; 3]) {
         if !self.plugins.subscribed(Ev::Redstone) {
             return;
         }
-        let power = self.best_neighbor_signal(p).clamp(0, 15) as u8;
+        let (power, p) = (self.power_at_block(p), self.first_place(p));
+        let state = if crate::data::places::is_other(state) { self.bs(p) } else { state };
         let key = (self.dim(), p);
         let was = self.plugins.redstone.heard.get(&key).copied().unwrap_or(0);
         if power == was {
@@ -1690,6 +1715,10 @@ impl Sim {
         if self.plugins.folder_changed() {
             self.plugins_folder_changed();
         }
+        if self.plugins.perms_told.changed && self.tick % 100 == 0 {
+            self.perms_kept();
+        }
+        self.plugin_follow_tick();
         if self.plugins.timers {
             self.with_plugins(|rt, h| rt.tick(h));
             if let Some((ready, asked)) = self.plugins.reload_ready() {
@@ -1910,7 +1939,7 @@ impl Sim {
         let src = who.map_or_else(|| Some(self.server_source(origin)), |id| self.player_source(id));
         let Some(src) = src else { return true };
         if let Err(e) = self.use_plugin_command(&cmd, &src, &args, Vec::new()) {
-            self.fail(&src, e.msg);
+            self.fail(&src, e.into_msg());
         }
         true
     }
@@ -2032,6 +2061,10 @@ impl pl::Host for Sim {
 
     fn release_chunks(&mut self, plugin: &str, chunks: &[pl::ChunkPos]) {
         self.plug_release_chunks(plugin, chunks)
+    }
+
+    fn follow_blocks(&mut self, plugin: &str, kinds: &[String], turns: bool) -> Result<(), String> {
+        self.plug_follow_blocks(plugin, kinds, turns)
     }
 
     // ---------- players ----------
@@ -2658,14 +2691,14 @@ impl pl::Host for Sim {
 
     fn insert_item(&mut self, pos: pl::BlockPos, item: &pl::ItemStack, side: Option<pl::Direction>) -> Result<Option<pl::ItemStack>, String> {
         let stack = game_stack(item)?;
-        let at = self.plug_block(pos)?;
+        let at = self.plug_block_itself(pos)?;
         let left = self.put_into(at, stack, side.map(hopper_side)).ok_or("nothing there holds items")?;
         self.send_block_changes();
         Ok(api_stack(&left))
     }
 
     fn extract_item(&mut self, pos: pl::BlockPos, id: Option<&str>, count: u8, side: Option<pl::Direction>) -> Result<Option<pl::ItemStack>, String> {
-        let at = self.plug_block(pos)?;
+        let at = self.plug_block_itself(pos)?;
         let wanted = id.map(|i| if i.contains(':') { i.to_string() } else { format!("minecraft:{i}") });
         let yes = |s: &ItemStack| wanted.as_ref().is_none_or(|w| item_name(s) == *w);
         let out = self.take_out_of(at, count, side.map(hopper_side), yes).ok_or("nothing there holds items")?;
@@ -2750,16 +2783,14 @@ impl pl::Host for Sim {
         if !self.plug_peek(dimension) {
             return Vec::new();
         }
-        self.all_ents(false).iter().filter_map(|e| self.api_entity(e.id)).collect()
+        self.all_ids(false).into_iter().filter_map(|id| self.api_entity(id)).collect()
     }
 
     fn entities_near(&mut self, center: pl::Location, radius: f64) -> Vec<pl::Entity> {
         if !self.plug_peek(center.dimension) {
             return Vec::new();
         }
-        let at = [center.x, center.y, center.z];
-        let near = |p: [f64; 3]| (0..3).map(|i| (p[i] - at[i]).powi(2)).sum::<f64>() <= radius * radius;
-        self.all_ents(false).iter().filter(|e| near(e.pos)).filter_map(|e| self.api_entity(e.id)).collect()
+        self.ids_near([center.x, center.y, center.z], radius).into_iter().filter_map(|id| self.api_entity(id)).collect()
     }
 
     fn spawn_entity(&mut self, kind: &str, at: pl::Location, data: Option<&str>) -> Result<i32, String> {
@@ -2848,7 +2879,7 @@ impl pl::Host for Sim {
         }
         let mut root = self.ent_nbt(id).ok_or("no such entity")?;
         commands::data::merge(&mut root, &patch);
-        self.data_put_root(&DataTarget::Entity(id), root).map_err(|e| e.msg.to_plain())
+        self.data_put_root(&DataTarget::Entity(id), root).map_err(|e| e.msg().to_plain())
     }
 
     fn set_entity_name(&mut self, id: i32, name: Option<&str>) {
@@ -3487,12 +3518,18 @@ impl pl::Host for Sim {
         if !self.plug_peek(pos.dimension) {
             return "minecraft:air".into();
         }
-        state_string(self.world.get_block(pos.x, pos.y, pos.z))
+        // (Nobody waits for land that is still to be made because a plugin looks at it. It is on its way then.)
+        let state = crate::world::ready::without_waiting(|| self.world.get_block(pos.x, pos.y, pos.z));
+        state_string(state.unwrap_or(ids::AIR))
     }
 
     fn set_block(&mut self, pos: pl::BlockPos, block: &str) -> Result<(), String> {
         let at = self.plug_block(pos)?;
         let b = block_input(block)?;
+        if let Some(done) = self.plug_set_whole(at, b.state) {
+            self.send_block_changes();
+            return done;
+        }
         let old = self.world.get_block(pos.x, pos.y, pos.z);
         self.place_input(&b, at, false);
         self.update_neighbours_on_block_set(at, old);
@@ -3533,6 +3570,18 @@ impl pl::Host for Sim {
             self.send_block_changes();
         }
         Ok(())
+    }
+
+    fn whole_block(&mut self, pos: pl::BlockPos) -> Vec<pl::BlockPos> {
+        self.plug_whole_block(pos)
+    }
+
+    fn sit_down(&mut self, id: i32, pos: pl::BlockPos, seat: u32) -> Result<(), String> {
+        self.plug_sit_down(id, pos, seat)
+    }
+
+    fn sitters(&mut self, pos: pl::BlockPos) -> Vec<Option<i32>> {
+        self.plug_sitters(pos)
     }
 
     fn fluid(&mut self, pos: pl::BlockPos) -> Option<pl::Fluid> {
@@ -3590,16 +3639,16 @@ impl pl::Host for Sim {
     }
 
     fn block_data(&mut self, pos: pl::BlockPos) -> Option<String> {
-        let at = self.plug_block(pos).ok()?;
+        let at = self.plug_block_itself(pos).ok()?;
         self.data_get_root(&DataTarget::Block(at)).ok().map(snbt)
     }
 
     fn merge_block_data(&mut self, pos: pl::BlockPos, data: &str) -> Result<(), String> {
         let patch = parse_snbt(data)?;
-        let target = DataTarget::Block(self.plug_block(pos)?);
+        let target = DataTarget::Block(self.plug_block_itself(pos)?);
         let mut root = self.data_get_root(&target).map_err(|_| "that block has no data".to_string())?;
         commands::data::merge(&mut root, &patch);
-        self.data_put_root(&target, root).map_err(|e| e.msg.to_plain())
+        self.data_put_root(&target, root).map_err(|e| e.msg().to_plain())
     }
 
     fn get_data(&mut self, plugin: &str, on: pl::DataHolder, key: &str) -> Option<String> {
@@ -3612,7 +3661,7 @@ impl pl::Host for Sim {
         }
         match on {
             pl::DataHolder::Block(pos) => {
-                let p @ [x, y, z] = self.plug_block(pos)?;
+                let p @ [x, y, z] = self.plug_block_itself(pos)?;
                 let block = registry().block_of(self.bs(p)).name;
                 let ty = crate::data::block_entities::of_block(block).ok_or_else(|| format!("{block} keeps no data"))?;
                 // (One in use is saved from its live copy.)
@@ -3671,11 +3720,11 @@ impl pl::Host for Sim {
 
     fn redstone_power(&mut self, pos: pl::BlockPos) -> u8 {
         let Ok(at) = self.plug_block(pos) else { return 0 };
-        self.best_neighbor_signal(at).clamp(0, 15) as u8
+        self.power_at_block(at)
     }
 
     fn set_redstone_output(&mut self, pos: pl::BlockPos, power: u8) -> Result<(), String> {
-        let at = self.plug_block(pos)?;
+        let at = self.plug_block_itself(pos)?;
         let state = self.bs(at);
         if !registry().is_custom(state) || !Sim::plugin_emits(state) {
             return Err(format!("{} does not give off redstone", state_string(state)));
@@ -3696,7 +3745,7 @@ impl pl::Host for Sim {
     }
 
     fn set_side_redstone_output(&mut self, pos: pl::BlockPos, side: pl::Direction, power: u8) -> Result<(), String> {
-        let at = self.plug_block(pos)?;
+        let at = self.plug_block_itself(pos)?;
         let state = self.bs(at);
         if !registry().is_custom(state) || !Sim::plugin_emits(state) {
             return Err(format!("{} does not give off redstone", state_string(state)));
@@ -3796,7 +3845,7 @@ impl pl::Host for Sim {
     }
 
     fn show_cracks(&mut self, pos: pl::BlockPos, progress: Option<f32>) -> Result<(), String> {
-        let at = self.plug_block(pos)?;
+        let at = self.plug_block_itself(pos)?;
         match progress {
             None => self.machine_cracks_gone(at),
             Some(_) if registry().info(self.bs(at)).has(flag::AIR) => return Err("there is no block there".into()),
@@ -4368,7 +4417,7 @@ impl pl::Host for Sim {
             display: Text::plain(title),
             hearts: false,
             // Java shows the lines without the numbers that order them.
-            format: Some(Tag::Compound(Compound(vec![("type".into(), Tag::String("minecraft:blank".into()))]))),
+            format: Some(Tag::Compound(Compound::of(vec![("type".into(), Tag::String("minecraft:blank".into()))]))),
         };
         let old = self.plugins.screens.sidebars.get(&id);
         match old {
@@ -4447,7 +4496,7 @@ impl pl::Host for Sim {
         // One screen at a time: a chest or menu closes, a form is answered `closed`.
         self.close_screen(id, true);
         self.plugin_form_close(id, None);
-        let Some(p) = self.players.get(&id) else { return Err("that player is not online".into()) };
+        let Some(p) = self.players.get_mut(&id) else { return Err("that player is not online".into()) };
         if p.snap.edition == crate::game::Edition::Bedrock {
             // Bedrock opens a book only from the player's own hand: it gets the pages to
             // show in a window of its own.
@@ -4464,11 +4513,11 @@ impl pl::Host for Sim {
         c.insert("pages", Tag::List(10, book.pages.iter().map(|p| filterable_tag(Tag::String(p.clone()), None)).collect()));
         c.insert("resolved", Tag::Byte(1));
         written.set_component("written_book_content", Tag::Compound(c));
-        let (slot, state_id) = (p.inv.selected, p.inv.state_id);
+        let (slot, state_id) = (p.inv.selected, p.inv.next_state(p.menu.window));
         let held = p.inv.slots[slot].clone();
-        p.send(Event::Inventory { slots: vec![(slot as u8, written)], cursor: None, state_id });
+        p.send(Event::Inventory { window: p.menu.window, slots: vec![(slot as u8, written)], cursor: None, state_id });
         p.send(Event::Fx(Fx::OpenBook { offhand: false }));
-        p.send(Event::Inventory { slots: vec![(slot as u8, held)], cursor: None, state_id });
+        p.send(Event::Inventory { window: p.menu.window, slots: vec![(slot as u8, held)], cursor: None, state_id });
         Ok(())
     }
 
@@ -4487,6 +4536,42 @@ impl pl::Host for Sim {
 
     fn has_permission(&self, id: i32, node: &str) -> bool {
         self.players.get(&id).is_some_and(|p| self.plugins.perms.has(p.snap.uuid, self.cmd.admin.level(p.snap.uuid, &p.snap.name), node))
+    }
+
+    fn groups(&self) -> Vec<pl::PlayerGroup> {
+        self.plug_groups()
+    }
+
+    fn set_group(&mut self, group: pl::PlayerGroup) -> Result<(), String> {
+        self.plug_set_group(group)
+    }
+
+    fn remove_group(&mut self, name: &str) -> bool {
+        self.plug_remove_group(name)
+    }
+
+    fn member(&self, uuid: &str) -> Option<pl::GroupMember> {
+        self.plug_member(uuid)
+    }
+
+    fn set_member(&mut self, member: pl::GroupMember) -> Result<(), String> {
+        self.plug_set_member(member)
+    }
+
+    fn value_of(&self, uuid: &str, name: &str) -> Option<String> {
+        self.plug_value_of(uuid, name)
+    }
+
+    fn set_value(&mut self, uuid: &str, name: &str, value: Option<&str>) -> Result<(), String> {
+        self.plug_set_value(uuid, name, value)
+    }
+
+    fn word(&mut self, name: &str, detail: &str, about: Option<i32>) -> pl::fill::Said {
+        self.plug_word(name, detail, about)
+    }
+
+    fn known_words(&self) -> Vec<pl::WordSpec> {
+        self.plug_known_words()
     }
 }
 
@@ -4619,6 +4704,9 @@ impl Sim {
     /// list in chunk order.
     pub(super) fn plugin_chunks(&mut self, mut loaded: Vec<(i32, i32, bool)>, mut unloaded: Vec<(i32, i32)>) {
         let d = api_dim(self.dim());
+        if self.world.follow.any() {
+            loaded.iter().map(|&(x, z, _)| (x, z)).chain(unloaded.iter().copied()).for_each(|(x, z)| self.world.follow.chunk(x, z));
+        }
         if !loaded.is_empty() && content::get().is_some_and(|r| !r.models.is_empty()) {
             // Spinning models that come back with their chunks spin on.
             let dim = self.dim();

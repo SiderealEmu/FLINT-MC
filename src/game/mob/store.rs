@@ -14,6 +14,9 @@ use std::sync::mpsc;
 /// Data version written with entity chunks (26.4.1).
 pub const DATA_VERSION: i32 = 5141;
 
+/// So long after the last job what was written goes to the disk.
+const FLUSH_AFTER: std::time::Duration = std::time::Duration::from_millis(250);
+
 enum Job {
     Read(i32, i32),
     /// Replace a chunk's entities.
@@ -64,7 +67,22 @@ impl Store {
             .spawn(move || {
                 let (regions, pois) = files;
                 let mut next = None;
-                while let Some(job) = next.take().or_else(|| rx.recv().ok()) {
+                // What is written is there to stay after a `flush`: one for all that comes together.
+                let get = || match rx.recv_timeout(FLUSH_AFTER) {
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        for (files, what) in [(&regions, "entity"), (&pois, "point of interest")] {
+                            let mut files = files.lock();
+                            if files.waits()
+                                && let Err(e) = files.flush()
+                            {
+                                log::error!("flushing {what} region files failed: {e}");
+                            }
+                        }
+                        rx.recv().ok()
+                    }
+                    job => job.ok(),
+                };
+                while let Some(job) = next.take().or_else(get) {
                     match job {
                         Job::Read(cx, cz) => {
                             let poi = read_poi(&mut pois.lock(), cx, cz);
@@ -108,8 +126,8 @@ impl Store {
                             let _ = reply.send(());
                         }
                         Job::Copy(to, more, reply) => {
-                            let all = |s: &RegionStore, to: PathBuf| s.regions().into_iter().try_for_each(|r| s.copy(r, &to));
-                            let copied = all(&regions.lock(), to.join("entities")).and_then(|()| all(&pois.lock(), to.join("poi")));
+                            let all = |s: &mut RegionStore, to: PathBuf| s.regions().into_iter().try_for_each(|r| s.copy(r, &to));
+                            let copied = all(&mut regions.lock(), to.join("entities")).and_then(|()| all(&mut pois.lock(), to.join("poi")));
                             let mut there = RegionStore::new(to.join("entities"));
                             for ((cx, cz), list) in more {
                                 append(&mut there, cx, cz, list);
@@ -156,6 +174,13 @@ impl Store {
         rx.recv().unwrap_or_default()
     }
 
+    /// Wait for the chunks that were asked for, if any: `take_loaded` has them all then.
+    pub fn wait_read(&self) {
+        if !self.asked.borrow().is_empty() {
+            self.read_pois(Vec::new());
+        }
+    }
+
     /// Copy everything written so far into the folder `to` of another dimension, with these
     /// entities besides, and say so when it is there.
     pub fn copy(&self, to: PathBuf, more: Vec<((i32, i32), Vec<Compound>)>, done: mpsc::Sender<std::io::Result<()>>) {
@@ -199,6 +224,11 @@ impl Store {
         if self.thread.join().is_err() {
             log::error!("the thread that keeps entities had stopped");
         }
+    }
+
+    /// Have everything queued so far on the disk soon.
+    pub fn flush_soon(&self) {
+        let _ = self.jobs.send(Job::Flush(mpsc::channel().0));
     }
 
     /// Wait until everything queued so far is on disk.

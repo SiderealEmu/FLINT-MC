@@ -1,9 +1,11 @@
 //! One Bedrock connection: network settings → login → resource packs → start game → play.
 
+use super::blocks::{liquid, put_update};
 use super::display::Form;
 use super::packets::*;
-use super::link::{Datagram, Link};
+use super::link::{self, Datagram, Link, Listed, Piece};
 use super::raknet::ID_GAME;
+use super::skin::SkinData;
 use crate::config::Config;
 use crate::data;
 use crate::game::{BedrockProfile, Dig, Edition, EntitySnapshot, Event, GameHandle, ItemStack, PlayerSnapshot, Pos, ToGame};
@@ -39,6 +41,7 @@ mod plugin_menu;
 mod resume;
 mod scene;
 mod split;
+mod steps;
 mod survival;
 mod trade;
 mod tune;
@@ -73,6 +76,8 @@ const REPLAY: Duration = Duration::from_millis(1000);
 const EMOTE_EVERY: Duration = Duration::from_millis(500);
 /// A batch that others' compressed parts go into has its own packets as they are up to this size.
 const STORED_BELOW: usize = 100;
+/// The room for packets that a connection keeps from batch to batch.
+const BATCH_KEPT: usize = 16 * 1024;
 
 /// The height of the feet for an eye height the client sent. Whoever stands on something
 /// reads a hair too low, which would put the feet in the block below: heights that close to
@@ -408,6 +413,8 @@ struct Conn {
     delayed_links: Vec<(Instant, i32, Vec<u8>)>,
     /// Displays whose animations are played again, and when (`flush_replays`).
     replays: Vec<(Instant, i32)>,
+    /// Blocks that moved.
+    steps: steps::Steps,
     /// Other players whose shield just moved: when TransitionBlocking changes, and to what.
     shield_turns: Vec<(Instant, i32, bool)>,
     /// Mannequins shown here (Bedrock players see them as players): their uuid and the
@@ -729,6 +736,7 @@ impl Conn {
             my_shoulders: [None; 2],
             delayed_links: Vec::new(),
             replays: Vec::new(),
+            steps: Default::default(),
             shield_turns: Vec::new(),
             mannequins: HashMap::new(),
             skins_found: mpsc::unbounded_channel(),
@@ -783,8 +791,8 @@ impl Conn {
             // A client that said more than anybody has to say is listened to more slowly.
             let rest = self.pace.wait();
             let (hear, more) = (rest.is_none() && self.inbox.is_empty(), rest.is_none() && !self.inbox.is_empty());
-            let deadline = [rest.map(|d| Instant::now() + d), self.link.next_deadline(), self.tune_deadline(), self.unveil_deadline(), self.screens_deadline()];
-            let deadline = deadline.into_iter().chain(self.split.subs.iter().flatten().flat_map(|s| [s.screens_deadline(), s.unveil_deadline()])).flatten().min();
+            let deadline = [rest.map(|d| Instant::now() + d), self.link.next_deadline(), self.tune_deadline(), self.unveil_deadline(), self.screens_deadline(), self.steps_deadline()];
+            let deadline = deadline.into_iter().chain(self.split.subs.iter().flatten().flat_map(|s| [s.screens_deadline(), s.unveil_deadline(), s.steps_deadline()])).flatten().min();
             let [sub1, sub2, sub3] = &mut self.split.subs;
             tokio::select! {
                 d = rx.recv(), if hear => {
@@ -846,6 +854,7 @@ impl Conn {
             self.tune_turn();
             self.unveil_turn();
             self.screens_turn();
+            self.steps_turn();
             self.own_body_turn();
             self.pictures_turn();
             self.pieces_turn()?;
@@ -1080,7 +1089,7 @@ impl Conn {
         } else {
             out.extend_from_slice(&self.batch);
         }
-        self.batch.clear();
+        self.clear_batch();
         self.send_sealed(out);
     }
 
@@ -1104,7 +1113,14 @@ impl Conn {
             1..STORED_BELOW => stored_block(&self.batch, out),
             _ => with_deflater(self.level, |d| d.part(&self.batch, out)),
         }
+        self.clear_batch();
+    }
+
+    /// The batch is on its way. Joining fills it with hundreds of KB, playing with a few: the
+    /// room for the former is not kept.
+    fn clear_batch(&mut self) {
         self.batch.clear();
+        self.batch.shrink_to(BATCH_KEPT);
     }
 
     fn send_raw_batch(&mut self, b: Vec<u8>) {
@@ -1184,7 +1200,7 @@ impl Conn {
             None => log::info!("{}: no usable skin in the login; others see the built-in one", id.name),
         }
         self.profile = Some(Arc::new(BedrockProfile {
-            skin: id.skin.unwrap_or_else(|| super::skin::default_skin().into()),
+            skin: id.skin.unwrap_or_else(|| super::skin::default_skin().clone()),
             xuid: id.xuid.clone(),
             platform: id.platform,
             device_id: id.device_id.clone(),
@@ -1898,7 +1914,7 @@ impl Conn {
             gamemode: self.gamemode,
             properties: Vec::new().into(),
             bedrock: self.profile.clone(),
-            skin: self.profile.as_ref().and_then(|p| super::skin::own_view(&p.skin)).map(Arc::from),
+            skin: self.profile.as_ref().and_then(|p| p.skin.own_view()),
             equipment: Arc::new(Default::default()),
             look: Default::default(),
             attrs: Default::default(),
@@ -1945,10 +1961,10 @@ impl Conn {
         let Some(skins) = crate::skin::service().filter(|s| s.bedrock_to_java()) else { return none() };
         let Some(profile) = &self.profile else { return none() };
         // The built-in skin is what Java clients would draw anyway.
-        if *profile.skin == *super::skin::default_skin() {
+        if profile.skin == *super::skin::default_skin() {
             return none();
         }
-        let Some(java) = super::skin::java_form(&profile.skin) else {
+        let Some(java) = super::skin::java_form(&profile.skin.encoded()) else {
             log::debug!("{}'s skin cannot be shown to Java players", self.name);
             return none();
         };
@@ -1990,39 +2006,80 @@ impl Conn {
         // The profile is what a live update carries over.
         self.profile = Some(Arc::new(BedrockProfile { skin: encoded.clone(), xuid: old.xuid.clone(), platform: old.platform, device_id: old.device_id.clone(), sub: old.sub }));
         let java = self.java_skin();
-        self.game.send(ToGame::SetSkin { id: self.id, bedrock: Some(encoded.into()), java: (!java.is_empty()).then_some(java) });
+        self.game.send(ToGame::SetSkin { id: self.id, bedrock: Some(encoded), java: (!java.is_empty()).then_some(java) });
         self.sign_skin();
     }
 
     // ---------- other players ----------
 
-    /// PlayerList entries (with skins), flushed in batches of a bounded size.
+    /// PlayerList entries (with skins), in batches of a bounded size.
     fn player_list_add<'a>(&mut self, players: impl Iterator<Item = &'a PlayerSnapshot>) {
-        let mut pending: Vec<&PlayerSnapshot> = Vec::new();
+        let mut pending = Vec::new();
         let mut joined = Vec::new();
         let mut bytes = 0;
         let mut players = players.peekable();
         while let Some(p) = players.next() {
             bytes += skin_of(p).len();
-            pending.push(p);
+            pending.push(list_entry(p));
             if p.id != self.id {
                 self.listed.insert(p.id, p.uuid);
             }
             joined.push((p.id, p.name.to_string()));
             if bytes >= SKIN_BYTES_PER_BATCH || players.peek().is_none() {
-                let list = std::mem::take(&mut pending);
-                self.send(PLAYER_LIST, |b| {
-                    b.uvar(list.len() as u32);
-                    for p in &list {
-                        put_list_entry(b, p);
-                    }
-                });
-                self.flush_batch();
+                self.send_listed(std::mem::take(&mut pending));
                 bytes = 0;
             }
         }
         for (id, name) in joined {
             self.score_holder_joined(&name, id);
+        }
+    }
+
+    /// One PlayerList packet, in a batch of its own around the skins as they were compressed for
+    /// everybody.
+    fn send_listed(&mut self, list: Vec<Listed>) {
+        let mut own = Vec::new();
+        own.uvar(PLAYER_LIST | split::addressee(self.split.sub));
+        own.uvar(list.len() as u32);
+        // The packets of a sub-client travel in batches of another player, and before the
+        // client agreed to compression nothing is compressed.
+        if self.split.sub != 0 || !self.compression {
+            for e in &list {
+                own.bytes(&e.before);
+                own.bytes(&e.skin.encoded());
+                own.bytes(&e.after);
+            }
+            self.batch.uvar(own.len() as u32);
+            self.batch.extend_from_slice(&own);
+            self.flush_batch();
+            return;
+        }
+        self.flush_batch();
+        if self.stage != Stage::Playing {
+            log::debug!("bedrock {}: sent the player list ({} entries)", self.link.peer(), list.len());
+        }
+        let len = own.len() + list.iter().map(|e| e.before.len() + e.skin.len() + e.after.len()).sum::<usize>();
+        let mut head = Vec::with_capacity(128);
+        head.uvar(len as u32);
+        head.extend_from_slice(&own);
+        let mut out = vec![ID_GAME, 0x00];
+        let mut pieces = Vec::with_capacity(list.len() * 2 + 1);
+        for e in list {
+            head.extend_from_slice(&e.before);
+            stored_block(&head, &mut out);
+            pieces.push(Piece::Own(std::mem::take(&mut out)));
+            head.clear();
+            head.extend_from_slice(e.skin.rest());
+            head.extend_from_slice(&e.after);
+            pieces.push(Piece::Skin(e.skin));
+        }
+        stored_block(&head, &mut out);
+        out.extend_from_slice(&FINAL_BLOCK);
+        pieces.push(Piece::Own(out));
+        if self.seal.is_none() && self.link.takes_pieces() {
+            self.link.send_pieces(pieces);
+        } else {
+            self.send_sealed(link::joined(&pieces));
         }
     }
 
@@ -2036,14 +2093,11 @@ impl Conn {
         let mut p = p.clone();
         if own {
             p.uuid = self.own_id;
-            p.skin = self.profile.as_ref().and_then(|p| super::skin::own_view(&p.skin)).map(Arc::from);
+            p.skin = self.profile.as_ref().and_then(|p| p.skin.own_view());
         } else if let Some(o) = self.others.get_mut(&p.id) {
             o.list_name = p.list_name.clone();
         }
-        self.send(PLAYER_LIST, |b| {
-            b.uvar(1);
-            put_list_entry(b, &p);
-        });
+        self.send_listed(vec![list_entry(&p)]);
     }
 
     /// Another name above a player's head.
@@ -2212,10 +2266,10 @@ impl Conn {
                 continue;
             }
             let uuid = *uuid;
-            let skin = skin.as_deref().unwrap_or(super::skin::default_skin());
-            for (pid, body) in super::mannequin::skin_packets(&uuid, id, skin) {
-                self.send(pid, |b| b.extend_from_slice(&body));
-            }
+            let skin = skin.as_ref().unwrap_or(super::skin::default_skin());
+            let (entry, remove) = super::mannequin::skin_entry(&uuid, id, skin);
+            self.send_listed(vec![entry]);
+            self.send(PLAYER_LIST, |b| b.extend_from_slice(&remove));
         }
     }
 
@@ -2583,9 +2637,8 @@ impl Conn {
     /// A mob this client shows goes, with a dragon's part hit boxes.
     fn hide_mob(&mut self, id: i32, shown: &super::mobs::Shown) {
         self.mannequins.remove(&id);
-        for (pid, body) in super::mobs::gone(id, shown) {
-            self.send(pid, |b| b.extend_from_slice(&body));
-        }
+        let left = self.steps.forget(id).into_iter().map(super::mobs::remove);
+        self.send_all(left.chain(super::mobs::gone(id, shown)));
     }
 
     /// What changed on mobs this tick.
@@ -2659,7 +2712,11 @@ impl Conn {
         let id = u.id();
         let Some(shown) = self.mobs.get_mut(&id) else { return };
         super::mobs::update(u, shown, out);
+        self.note_step(id);
+        let Some(shown) = self.mobs.get_mut(&id) else { return };
         if std::mem::take(&mut shown.anew) {
+            // (First of all: the new actor may have the number of one that was to go.)
+            out.splice(..0, self.steps.forget(id).into_iter().map(super::mobs::remove));
             if shown.held.is_some() {
                 self.replays.push((Instant::now() + REPLAY, id));
             }
@@ -2870,11 +2927,12 @@ impl Conn {
         // stands still (stance.rs).
         let stopped = !stale && std::mem::replace(&mut self.stepping, moved) && !moved;
         if self.stage == Stage::Playing && !stale && (moved || turned || stopped || on_ground != self.pos.on_ground) {
+            let near = (pos.x - self.pos.x).abs().max((pos.z - self.pos.z).abs()) <= crate::game::LONGEST_MOVE;
             self.pos = pos;
             let tick = self.clock.moves();
             self.tell_clock(tick);
             self.game.send(ToGame::Move { id: self.id, pos, placed: self.placed, turns: false });
-            if moved {
+            if moved && near {
                 self.update_chunks();
             }
         }
@@ -2980,6 +3038,30 @@ impl Conn {
         }
     }
 
+    /// Many blocks changed. Who is shown them all as they are gets the packets made for
+    /// everybody.
+    fn many_blocks_changed(&mut self, m: &crate::game::ManyBlocks) {
+        let frames = &self.decor.frame_at;
+        let own_way = self.split.sub != 0
+            || !self.mirages.is_empty()
+            || self.border.covers(m)
+            || !self.cracking.is_empty() && m.any(|[x, y, z]| self.cracking.contains_key(&(x, y, z)))
+            || !frames.is_empty() && m.any(|[x, y, z]| frames.contains_key(&(x, y, z)));
+        if own_way {
+            for s in &m.sections {
+                for &(at, state, layer) in &s.blocks {
+                    self.block_changed(s.pos(at), state, layer);
+                }
+            }
+            return;
+        }
+        let shared = m.bedrock.get_or_init(|| super::blocks::Shared::new(&m.sections));
+        let level = self.compression.then_some(self.cfg.compression_level);
+        if let Some(packed) = shared.pick(&self.loaded, level, &mut self.batch) {
+            self.splice(|out| out.extend_from_slice(packed.get().map_or(&[], |p| p)));
+        }
+    }
+
     /// Show a block. `layer`: also say what the spot's second block layer holds, which is
     /// water where the block is wet on Java (waterlogged, kelp, seagrass, bubble columns) and
     /// nothing otherwise. The layer keeps what an earlier block left there, and the game
@@ -2992,21 +3074,9 @@ impl Conn {
         if hash == data::java_to_bedrock()[0] && self.decor_block_changed((x, y, z)) {
             return;
         }
-        self.send(UPDATE_BLOCK, |b| {
-            b.block_pos(x, y, z);
-            b.uvar(hash);
-            b.uvar(0b11); // neighbours | network
-            b.uvar(0);
-        });
+        self.send(UPDATE_BLOCK, |b| put_update(b, [x, y, z], hash, false));
         if layer {
-            let water = crate::world::encode::bedrock_water_layer(state);
-            let liquid = data::java_to_bedrock()[if water { data::generated::WATER } else { data::generated::AIR } as usize];
-            self.send(UPDATE_BLOCK, |b| {
-                b.block_pos(x, y, z);
-                b.uvar(liquid);
-                b.uvar(0b11);
-                b.uvar(1);
-            });
+            self.send(UPDATE_BLOCK, |b| put_update(b, [x, y, z], liquid(state), true));
         }
     }
 
@@ -3023,7 +3093,7 @@ impl Conn {
         self.records_end();
         for (i, m) in std::mem::take(&mut self.mobs).iter() {
             if m.form != Form::Hidden {
-                gone.push(i as i64);
+                gone.push(super::mobs::actor(i, m) as i64);
             }
             if m.tag.is_some() {
                 gone.push(super::mobs::tag_actor(i) as i64);
@@ -3032,6 +3102,7 @@ impl Conn {
                 gone.extend((1..=8).map(|k| (i + k) as i64));
             }
         }
+        gone.extend(self.steps.clear().into_iter().map(|i| i as i64));
         gone.extend(self.others.drain().map(|(id, _)| id as i64));
         self.bodies.clear();
         for id in gone {
@@ -3391,6 +3462,7 @@ impl Conn {
                     self.block_changed(s.pos(at), state, layer);
                 }
             }
+            Event::ManyBlocks(m) => self.many_blocks_changed(m),
             Event::Shade(s) => {
                 let changes = self.mirages.shades.set(s);
                 self.shades_changed(changes);
@@ -3645,7 +3717,7 @@ impl Conn {
             Event::PlayerSkin { player: p, bedrock, .. } => {
                 let told = if p.id == self.id {
                     // (Its own skin it knows, unless it was told of another.)
-                    let others = self.profile.as_ref().is_some_and(|own| *own.skin != *skin_of(p));
+                    let others = self.profile.as_ref().is_some_and(|own| own.skin != *skin_of(p));
                     std::mem::replace(&mut self.dressed, others) || others
                 } else {
                     self.listed.contains_key(&p.id)
@@ -3962,7 +4034,7 @@ impl Conn {
 /// The skin Bedrock viewers see on a player: the one made for them (a Java player's skin,
 /// converted, or the one a Bedrock player changed to), else the one the Bedrock player
 /// logged in with, else the built-in one.
-fn skin_of(p: &PlayerSnapshot) -> &[u8] {
+fn skin_of(p: &PlayerSnapshot) -> &SkinData {
     match (&p.skin, &p.bedrock) {
         (Some(s), _) => s,
         (None, Some(b)) => &b.skin,
@@ -3972,7 +4044,7 @@ fn skin_of(p: &PlayerSnapshot) -> &[u8] {
 
 /// A mannequin's skin, found: the mannequin, the profile and layers it was found for, and the
 /// skin (`None`: Flint's plain one).
-type FoundSkin = (i32, Arc<crate::nbt::Tag>, u8, Option<Arc<[u8]>>);
+type FoundSkin = (i32, Arc<crate::nbt::Tag>, u8, Option<SkinData>);
 
 /// The background task that gets a skin signed; dropping it stops the wait.
 struct SkinTask(tokio::task::JoinHandle<()>);
@@ -3984,8 +4056,9 @@ impl Drop for SkinTask {
 }
 
 /// One PlayerList "add" entry.
-fn put_list_entry(b: &mut Vec<u8>, p: &PlayerSnapshot) {
+fn list_entry(p: &PlayerSnapshot) -> Listed {
     let bp = p.bedrock.as_deref();
+    let mut b = Vec::with_capacity(96);
     b.uvar(1); // add
     b.u8(0); // legacy action byte: add
     b.b_uuid(&p.uuid);
@@ -3995,11 +4068,12 @@ fn put_list_entry(b: &mut Vec<u8>, p: &PlayerSnapshot) {
     b.str(""); // PlayFab id
     b.str(""); // platform chat id
     b.i32_le(bp.map_or(-1, |b| b.platform));
-    b.bytes(skin_of(p));
-    b.bool(false); // teacher
-    b.bool(false); // host
-    b.bool(bp.is_some_and(|b| b.sub != 0)); // a split-screen sub-client
-    b.bytes(&[0, 0, 0, 0xff]); // player colour
+    let mut after = Vec::with_capacity(8);
+    after.bool(false); // teacher
+    after.bool(false); // host
+    after.bool(bp.is_some_and(|b| b.sub != 0)); // a split-screen sub-client
+    after.bytes(&[0, 0, 0, 0xff]); // player colour
+    Listed { before: b, skin: skin_of(p).clone(), after }
 }
 
 /// An empty ItemInstance.

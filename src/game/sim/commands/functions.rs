@@ -7,6 +7,7 @@
 
 use super::packs::{self, Pack};
 use super::packcheck;
+use super::share::Share;
 use super::packtags;
 use super::*;
 use crate::command::args::NbtPath;
@@ -15,7 +16,7 @@ use crate::game::plugin_packs;
 use crate::nbt::{Compound, Tag};
 use rustc_hash::FxHashMap;
 use smallvec::{SmallVec, smallvec};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 pub(super) type Body = Arc<Commands>;
@@ -24,16 +25,20 @@ pub(super) type Body = Arc<Commands>;
 #[derive(Clone)]
 pub(in crate::game::sim) struct Line {
     pub text: Arc<str>,
-    /// (Shared by all that is made of a macro.)
-    pub stages: Arc<[Stage]>,
+    /// (Lines share those that they have in common.)
+    pub stages: Arc<[Arc<Stage>]>,
     /// What runs the last of them.
     pub run: Runner,
+    /// What that may change (`share`).
+    pub changes: super::share::Kinds,
 }
 
 /// The commands of a function.
 pub(super) struct Commands {
     pub id: Arc<str>,
     lines: Vec<Line>,
+    /// What each line has in common with those around it (empty: nothing).
+    shares: Box<[Share]>,
     /// Made of a macro: a number for the names of its arguments (`List.hashCode`), which is
     /// in the name that `/debug function` writes.
     pub made: Option<i32>,
@@ -47,9 +52,14 @@ impl std::ops::Deref for Commands {
 }
 
 impl Commands {
-    /// Just a command somebody typed.
-    pub fn one(line: Line) -> Commands {
-        Commands { id: "".into(), lines: vec![line], made: None }
+    pub fn new(id: Arc<str>, lines: Vec<Line>, made: Option<i32>) -> Commands {
+        Commands { id, shares: super::share::shares(&lines), lines, made }
+    }
+
+    /// What a line has in common with those around it, if anything.
+    #[inline]
+    pub fn share(&self, line: u32) -> Option<Share> {
+        self.shares.get(line as usize).copied().filter(|s| s.same != 0 || s.keep != 0)
     }
 }
 
@@ -100,8 +110,8 @@ pub(in crate::game::sim) struct Functions {
     events: Vec<Event>,
     seq: u64,
     events_dirty: bool,
-    /// The last few instantiations of each macro function (vanilla keeps 8).
-    macros: FxHashMap<Arc<str>, VecDeque<(Vec<String>, Body)>>,
+    /// What was made of macro functions lately.
+    macros: super::made::Macros,
     /// Advancement files from the enabled packs (id -> JSON bytes), and a counter bumped by
     /// every reload so the advancements know to rebuild.
     pub adv_files: BTreeMap<String, serde_json::Value>,
@@ -238,7 +248,8 @@ impl Functions {
         let mut tag_lists: BTreeMap<(String, String), Vec<(usize, serde_json::Value)>> = BTreeMap::new();
         // "ns:name" -> (pack, JSON).
         let mut recipe_files: BTreeMap<String, (String, serde_json::Value)> = BTreeMap::new();
-        let packs::Counting { files, gone, gone_templates, .. } = packs::counting(found, selected);
+        let packs::Counting { files, gone, gone_templates, ignored, .. } = packs::counting(found, selected);
+        ignored.iter().for_each(|why| log::warn!("{why}"));
         for (path, stack) in files {
             let Some((ns, rest)) = path.split_once('/') else { continue };
             if let Some(name) = rest.strip_prefix("tags/function/").and_then(|r| r.strip_suffix(".json")) {
@@ -265,11 +276,7 @@ impl Functions {
             let named = |d: &str| rest.strip_prefix(d).and_then(|r| r.strip_prefix('/')).and_then(|r| r.strip_suffix(".json"));
             if let Some(name) = rest.strip_prefix("function/").and_then(|r| r.strip_suffix(".mcfunction")) {
                 let fid = format!("{ns}:{name}");
-                if valid_id(&fid) {
-                    sources.insert(fid, String::from_utf8_lossy(&bytes).into_owned());
-                } else {
-                    log::error!("Invalid function name {fid} in data pack {id}");
-                }
+                sources.insert(fid, String::from_utf8_lossy(&bytes).into_owned());
             } else if let Some((dir, name)) = crate::game::predicate::PACK_DIRS.iter().find_map(|d| Some((*d, named(d)?))) {
                 let key = format!("{dir}/{ns}:{name}");
                 if let Some(v) = json(dir, name, &mut errors) {
@@ -390,7 +397,7 @@ impl Functions {
             self.tell_unread();
         }
         crate::world::worldgen::structure::template::set_sources(self.dir.join("generated"), structures, vanilla_at.is_none(), gone_templates);
-        self.macros.clear();
+        self.macros = Default::default();
         self.post_reload = true;
         self.generation += 1;
         if !self.fns.is_empty() {
@@ -404,9 +411,9 @@ impl Functions {
         let own = self.tree.clone();
         let tree = own.as_deref().unwrap_or_else(|| tree());
         let ctx = ParseCtx::new(self.level);
-        let mut read = 0;
+        let (mut read, mut pool) = (0, Pool::default());
         for (id, text, _) in std::mem::take(&mut self.unread) {
-            match parse_function(&id, &text, tree, &ctx) {
+            match parse_function(&id, &text, tree, &ctx, &mut pool) {
                 Ok(f) => {
                     self.fns.insert(f.id.clone(), Arc::new(f));
                     read += 1;
@@ -450,8 +457,15 @@ impl Functions {
             let (Some(trigger), Some(id), Some(cb)) = (e.long("trigger_time"), e.str("id"), e.compound("callback")) else { continue };
             let tag = cb.str("type") == Some("minecraft:function_tag");
             let Some(name) = cb.str("id") else { continue };
+            self.schedule(trigger, id.to_string(), tag, name.to_string());
+        }
+    }
+
+    /// `TimerQueue.schedule`: what is already to come at that very time does not come twice.
+    fn schedule(&mut self, trigger: i64, id: String, tag: bool, name: String) {
+        if !self.events.iter().any(|e| e.trigger == trigger && e.id == id) {
             self.seq += 1;
-            self.events.push(Event { trigger, id: id.to_string(), tag, name: name.to_string(), seq: self.seq });
+            self.events.push(Event { trigger, id, tag, name, seq: self.seq });
         }
     }
 
@@ -502,15 +516,6 @@ impl Functions {
     }
 }
 
-/// Vanilla `Identifier.isValidNamespace`/`isValidPath`.
-fn valid_id(id: &str) -> bool {
-    let Some((ns, path)) = id.split_once(':') else { return false };
-    !ns.is_empty()
-        && !path.is_empty()
-        && ns.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "_-.".contains(c))
-        && path.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "_-./".contains(c))
-}
-
 /// `BufferedReader.readLine`: a line ends with "\n", "\r" or both.
 fn lines(mut text: &str) -> Vec<&str> {
     let mut list = Vec::new();
@@ -528,7 +533,7 @@ fn trim(line: &str) -> &str {
 }
 
 /// Vanilla `CommandFunction.fromLines`.
-fn parse_function(id: &str, text: &str, tree: &Tree, ctx: &ParseCtx) -> Result<Function, String> {
+fn parse_function(id: &str, text: &str, tree: &Tree, ctx: &ParseCtx, pool: &mut Pool) -> Result<Function, String> {
     let lines = lines(text);
     let mut entries = Vec::new();
     let mut params: Vec<String> = Vec::new();
@@ -573,14 +578,16 @@ fn parse_function(id: &str, text: &str, tree: &Tree, ctx: &ParseCtx) -> Result<F
                 entries.push(Entry::Macro { segs, vars });
             }
             _ => {
-                let stages = dispatch::parse(tree, &line, ctx).map_err(|e| format!("Whilst parsing command on line {number}: {}", e.message()))?;
-                entries.push(Entry::Cmd(Line::new(&line, stages)));
+                let parts = dispatch::parse_parts(tree, &line, ctx).map_err(|e| format!("Whilst parsing command on line {number}: {}", e.message()))?;
+                let line = Arc::from(line);
+                let stages = pool.share(&line, parts);
+                entries.push(Entry::Cmd(Line::of(line, stages)));
             }
         }
     }
     let plain = if entries.iter().all(|e| matches!(e, Entry::Cmd(_))) {
         let lines = entries.iter().map(|e| if let Entry::Cmd(s) = e { s.clone() } else { unreachable!() }).collect();
-        Some(Arc::new(Commands { id: id.into(), lines, made: None }))
+        Some(Arc::new(Commands::new(id.into(), lines, None)))
     } else {
         None
     };
@@ -779,21 +786,20 @@ impl Sim {
             let Some(v) = args.get(p) else { return Err(Text::tr("commands.function.error.missing_argument", vec![t(&f.id), t(p)])) };
             values.push(stringify(v));
         }
-        if let Some(cache) = self.cmd.fns.macros.get_mut(&f.id) {
-            if let Some(i) = cache.iter().position(|(k, _)| *k == values) {
-                let hit = cache.remove(i).expect("cached");
-                let body = hit.1.clone();
-                cache.push_back(hit);
-                return Ok(body);
-            }
+        if let Some(body) = self.cmd.fns.macros.find(&f.id, &values) {
+            return Ok(body);
         }
         let own = self.cmd.fns.tree.clone();
         let tree = own.as_deref().unwrap_or_else(|| tree());
         let ctx = ParseCtx::new(self.cmd.admin.settings.function_permission_level);
-        let mut out = Vec::with_capacity(f.entries.len());
+        let mut out: Vec<Line> = Vec::with_capacity(f.entries.len());
+        let last = self.cmd.fns.macros.last(&f.id);
+        let mut pool = Pool::default();
         for e in &f.entries {
             match e {
                 Entry::Cmd(l) => out.push(l.clone()),
+                // One whose values are those of the last time is the same line again.
+                Entry::Macro { vars, .. } if let Some((was, body)) = last && vars.iter().all(|&v| was[v] == values[v]) => out.push(body[out.len()].clone()),
                 Entry::Macro { segs, vars } => {
                     let mut line = String::new();
                     for (i, &v) in vars.iter().enumerate() {
@@ -803,20 +809,20 @@ impl Sim {
                     if segs.len() > vars.len() {
                         line.push_str(&segs[segs.len() - 1]);
                     }
-                    match dispatch::parse(tree, &line, &ctx) {
-                        Ok(s) => out.push(Line::new(&line, s)),
+                    match dispatch::parse_parts(tree, &line, &ctx) {
+                        Ok(parts) => {
+                            let line = Arc::from(line);
+                            let stages = pool.share(&line, parts);
+                            out.push(Line::of(line, stages));
+                        }
                         Err(err) => return Err(Text::tr("commands.function.error.parse", vec![t(&f.id), t(&line), t(err.message())])),
                     }
                 }
             }
         }
         let made = f.params.iter().fold(1i32, |h, v| h.wrapping_mul(31).wrapping_add(super::hashorder::java_hash(v)));
-        let body: Body = Arc::new(Commands { id: f.id.clone(), lines: out, made: Some(made) });
-        let cache = self.cmd.fns.macros.entry(f.id.clone()).or_default();
-        if cache.len() >= 8 {
-            cache.pop_front();
-        }
-        cache.push_back((values, body.clone()));
+        let body: Body = Arc::new(Commands::new(f.id.clone(), out, Some(made)));
+        self.cmd.fns.macros.keep(&f.id, values, body.clone());
         Ok(body)
     }
 
@@ -845,7 +851,7 @@ impl Sim {
         let kind = p.get(i + 1).copied().unwrap_or("storage");
         let target = self.data_target(a, kind, "source", src)?;
         let Some(Arg::Path(path)) = a.get("path") else { return Ok(Some(self.data_get_root(&target)?)) };
-        self.with_data(&target, |root| single_compound(path, root)).map(Some)
+        self.with_data(&target, Some(path), |root| single_compound(path, root)).map(Some)
     }
 
     pub(super) fn cmd_function(&mut self, frame: &Arc<chain::Frame>, a: &Args, src: &Source, shared: Option<&Arc<Source>>, alone: bool, returning: bool) -> CResult<()> {
@@ -968,9 +974,7 @@ impl Sim {
         if !a.has("append") {
             self.cmd.fns.events.retain(|e| e.id != key);
         }
-        self.cmd.fns.seq += 1;
-        let seq = self.cmd.fns.seq;
-        self.cmd.fns.events.push(Event { trigger, id: key, tag, name: name.clone(), seq });
+        self.cmd.fns.schedule(trigger, key, tag, name.clone());
         self.cmd.fns.events_dirty = true;
         let msg = if tag { "commands.schedule.created.tag" } else { "commands.schedule.created.function" };
         ok!(self, src, Text::tr(msg, vec![t(&name), t(time), t(trigger)]), true);
@@ -1177,26 +1181,26 @@ mod tests {
     fn parses_functions() {
         let tree = tree();
         let ctx = ParseCtx::new(2);
-        let f = parse_function("t:a", "# comment\n\nsay hi\nscoreboard players \\\n  set x y 1\n$say $(v)\n", tree, &ctx).unwrap();
+        let f = parse_function("t:a", "# comment\n\nsay hi\nscoreboard players \\\n  set x y 1\n$say $(v)\n", tree, &ctx, &mut Pool::default()).unwrap();
         assert!(f.is_macro());
         assert_eq!(f.params, vec!["v"]);
         assert_eq!(f.entries.len(), 3);
-        assert!(parse_function("t:b", "/say hi", tree, &ctx).err().unwrap().contains("preceding forwards slash"));
-        assert!(parse_function("t:c", "notacommand", tree, &ctx).err().unwrap().contains("line 1"));
-        assert!(parse_function("t:d", "say hi", tree, &ctx).unwrap().plain.is_some());
+        assert!(parse_function("t:b", "/say hi", tree, &ctx, &mut Pool::default()).err().unwrap().contains("preceding forwards slash"));
+        assert!(parse_function("t:c", "notacommand", tree, &ctx, &mut Pool::default()).err().unwrap().contains("line 1"));
+        assert!(parse_function("t:d", "say hi", tree, &ctx, &mut Pool::default()).unwrap().plain.is_some());
         // Lines may end as they did on old Macs.
-        assert_eq!(parse_function("t:e", "say hi\rsay \\\r\n\t ho\r\nseed\r", tree, &ctx).unwrap().entries.len(), 3);
+        assert_eq!(parse_function("t:e", "say hi\rsay \\\r\n\t ho\r\nseed\r", tree, &ctx, &mut Pool::default()).unwrap().entries.len(), 3);
         assert_eq!(lines("a\n\rb\r\n\r"), ["a", "", "b", ""]);
         // What Java does not trim is part of the command.
-        assert!(parse_function("t:f", "seed\u{a0}", tree, &ctx).is_err());
-        assert!(parse_function("t:g", "\u{feff}seed", tree, &ctx).is_err());
+        assert!(parse_function("t:f", "seed\u{a0}", tree, &ctx, &mut Pool::default()).is_err());
+        assert!(parse_function("t:g", "\u{feff}seed", tree, &ctx, &mut Pool::default()).is_err());
     }
 
     /// A world with these functions and the objective `s`.
     fn with_functions(name: &str, list: &[(&str, &str)]) -> crate::game::sim::redstone_tests::TestSim {
         let mut s = crate::game::sim::redstone_tests::sim(name);
         for (id, text) in list {
-            let f = parse_function(id, text, tree(), &ParseCtx::new(2)).unwrap();
+            let f = parse_function(id, text, tree(), &ParseCtx::new(2), &mut Pool::default()).unwrap();
             s.cmd.fns.fns.insert((*id).into(), Arc::new(f));
         }
         s.console_command("scoreboard objectives add s dummy", false);
@@ -1274,6 +1278,22 @@ mod tests {
         assert_eq!(score(&mut s, "#ran"), Some(2));
     }
 
+    /// `execute store` keeps what its path made on the way also where the value found no place;
+    /// `/data modify` does not (both as vanilla).
+    #[test]
+    fn a_store_keeps_the_way_to_nowhere() {
+        let mut s = with_functions("store-nowhere", &[]);
+        let mut said = |c: &str| s.console_command(c, false).concat();
+        said("summon marker 0 1 0 {Tags:[m],data:{k:1}}");
+        for (to, name) in [("storage t:new", "Storage t:new"), ("entity @e[tag=m,limit=1]", "Marker")] {
+            let at = if name == "Marker" { "data." } else { "" };
+            said(&format!("data modify {to} {at}x.y[2] set value 1"));
+            assert!(!said(&format!("data get {to}")).contains("x: "), "{name}");
+            said(&format!("execute store result {to} {at}a.b[2] int 1 run seed"));
+            assert!(said(&format!("data get {to}")).contains("a: {b: []}"), "{name}");
+        }
+    }
+
     /// `return run` ends the function before its command runs: also when that fails. A
     /// function that returned nothing leaves nothing to `execute store`, one whose command
     /// failed 0; if there was no such command (a macro without its arguments), nothing again.
@@ -1299,6 +1319,82 @@ mod tests {
         s.console_command("scoreboard players set #ran s 10", false);
         s.console_command("execute store result score #r s run function t:first", false);
         assert_eq!((score(&mut s, "#r"), score(&mut s, "#ran"), score(&mut s, "#after")), (Some(11), Some(11), None));
+    }
+
+    /// Lines that begin the same way work that out once (`share`). Random functions do all that
+    /// they do where each line stands for itself, and end at the same command of the chain.
+    #[test]
+    fn shared_beginnings_change_nothing() {
+        const PARTS: &[&str] = &[
+            "as @e[tag=many,sort=nearest]", "as @e[tag=odd,sort=nearest]", "at @s", "if score #a s matches 1..2", "if score #a s matches 3", "unless score @s s matches 1..",
+            "if score #a s < #b s", "if data storage t:t x", "if data storage t:t {x:1}", "unless entity @e[tag=odd]", "if entity @s[scores={s=1..}]", "positioned ~1 ~ ~",
+            "if block ~ -61 ~ stone", "in the_nether", "store result score #b s", "store success storage t:t x int 1", "if function t:one", "if predicate {type:random_chance,chance:1}",
+            "as @s[tag=many]", "if entity @s[nbt={Tags:[odd]}]", "rotated 10 20", "align xz", "as @e[tag=many,sort=nearest,limit=1]", "if score #none s matches 1",
+        ];
+        const ENDS: &[&str] = &[
+            "scoreboard players add #a s 1", "scoreboard players remove #a s 2", "scoreboard players add @s s 1", "scoreboard players set #a s 1", "tag @s add odd", "tag @s remove odd",
+            "data modify storage t:t x set value 1", "data remove storage t:t x", "setblock ~ -61 ~ stone", "setblock ~ -61 ~ dirt", "tp @s ~1 ~ ~", "function t:inner", "return 3",
+            "return run scoreboard players get #a s", "return fail", "particle flame ~ ~ ~", "scoreboard players get #a s", "function t:last", "tag @s add many", "kill @s",
+        ];
+        let mut r = fastrand::Rng::with_seed(std::env::var("SHARE").ok().and_then(|s| s.parse().ok()).unwrap_or(7));
+        let mut made = |lines: usize| {
+            let (mut text, mut parts) = (String::new(), Vec::<&str>::new());
+            for i in 0..lines {
+                if r.u8(..8) == 0 {
+                    text.push_str("scoreboard players add #a s 1\n");
+                }
+                // Most of what the line before began with, and something of its own.
+                parts.truncate(if r.u8(..4) == 0 { r.usize(..=parts.len()) } else { parts.len().saturating_sub(r.usize(..3)) });
+                for _ in 0..r.usize(..3) {
+                    parts.push(PARTS[r.usize(..PARTS.len())]);
+                }
+                let end = if r.u8(..3) == 0 { ENDS[r.usize(..ENDS.len())].to_string() } else { format!("data modify storage t:t l append value {i}") };
+                // (`store` wants a command, a condition may be the end.)
+                match parts.last() {
+                    None => text.push_str(if end.starts_with("return") { "function t:one" } else { &end }),
+                    Some(p) if (p.starts_with("if") || p.starts_with("unless")) && !p.contains("function") && r.u8(..9) == 0 => text.push_str(&format!("execute {}", parts.join(" "))),
+                    Some(_) => text.push_str(&format!("execute {} run {end}", parts.join(" "))),
+                }
+                text.push('\n');
+            }
+            text
+        };
+        let (mut shared, mut passed) = (0, 0);
+        for round in 0..150 {
+            let texts = [("t:outer", made(24)), ("t:inner", made(10)), ("t:last", made(6)), ("t:one", "return 1\n".to_string())];
+            let list: Vec<(&str, &str)> = texts.iter().map(|(a, b)| (*a, b.as_str())).collect();
+            let limit = [5000, 300, 60, 17][round % 4];
+            let mut ran = |alone: bool| {
+                let mut s = with_functions(&format!("shared-{round}-{alone}"), &list);
+                for f in s.cmd.fns.fns.values_mut() {
+                    let body = Arc::get_mut(f).and_then(|f| Arc::get_mut(f.plain.as_mut()?)).expect("nobody runs it");
+                    shared += body.shares.iter().filter(|s| s.same > 0).count();
+                    if alone {
+                        body.shares = Box::default();
+                    }
+                }
+                for c in ["scoreboard players set #a s 1", "scoreboard players set #b s 3", "data modify storage t:t l set value []"] {
+                    s.console_command(c, false);
+                }
+                for x in 0..3 {
+                    s.console_command(&format!("summon marker {x} 1 0 {{Tags:[many],UUID:[I;1,2,3,{x}]}}"), false);
+                }
+                s.console_command(&format!("gamerule max_command_sequence_length {limit}"), false);
+                s.console_command("gamerule max_command_forks 40", false);
+                let mut said = s.console_command("execute positioned 0 1 0 run function t:outer", false).concat();
+                let left = s.cmd.chain.left();
+                s.console_command("gamerule max_command_sequence_length 65536", false);
+                for c in ["data get storage t:t", "scoreboard players get #a s", "scoreboard players get #b s", "execute as @e[type=marker,sort=nearest] run data get entity @s", "scoreboard players list"] {
+                    said.push_str(&s.console_command(c, false).concat());
+                    said.push('\n');
+                }
+                passed += said.matches("Tags").count();
+                (left, said)
+            };
+            let (a, b) = (ran(false), ran(true));
+            assert_eq!(a, b, "round {round}, limit {limit}:\n{}", list.iter().map(|(n, t)| format!("--- {n}\n{t}")).collect::<String>());
+        }
+        assert!(shared > 5000 && passed > 300, "{shared} {passed}");
     }
 
     /// What a function calls is done before its next line, for each of several entities and
@@ -1395,7 +1491,7 @@ mod tests {
     #[test]
     fn scheduled_functions_run_inside_the_tick() {
         let mut s = crate::game::sim::redstone_tests::sim("scheduled");
-        let f = parse_function("t:a", "setblock 0 1 0 cactus\n", tree(), &ParseCtx::new(2)).unwrap();
+        let f = parse_function("t:a", "setblock 0 1 0 cactus\n", tree(), &ParseCtx::new(2), &mut Pool::default()).unwrap();
         s.cmd.fns.fns.insert("t:a".into(), Arc::new(f));
         s.console_command("schedule function t:a 1t", false);
         let there = |s: &Sim| registry().block_of(s.bs([0, 1, 0])).name;
@@ -1404,6 +1500,20 @@ mod tests {
         assert_eq!(there(&s), "cactus");
         s.run(1);
         assert_eq!(there(&s), "air");
+    }
+
+    /// `append` twice for the same time is one call, as in vanilla's table of them.
+    #[test]
+    fn scheduled_twice_for_one_time_runs_once() {
+        let mut s = with_functions("scheduled-twice", &[("t:a", "scoreboard players add ran s 1\n"), ("t:b", "scoreboard players add ran s 100\n")]);
+        for c in ["schedule function t:a 2t append", "schedule function t:a 2t append", "schedule function t:b 2t append", "schedule function t:a 3t append"] {
+            s.console_command(c, false);
+        }
+        assert_eq!(s.cmd.fns.events.len(), 3);
+        s.run(2);
+        assert_eq!(score(&mut s, "ran"), Some(101));
+        s.run(1);
+        assert_eq!(score(&mut s, "ran"), Some(102));
     }
 
     /// `#minecraft:tick` runs before the clocks go on, and not at all while the game is frozen.

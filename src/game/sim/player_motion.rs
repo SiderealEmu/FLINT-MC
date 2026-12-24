@@ -132,7 +132,8 @@ impl Sim {
             let seen = &p.snap.look;
             let moved = p.health.max(0.0) != seen.health || p.absorption != seen.absorption || p.score != seen.score;
             let again = std::mem::take(&mut p.flags_again);
-            if std::mem::take(&mut p.effects_dirty) || moved || again {
+            // (Nobody follows a body that is gone; the next one is looked at anew.)
+            if (std::mem::take(&mut p.effects_dirty) || moved || again) && !p.unseeing() {
                 let look = p.look();
                 if again || *p.snap.look != look {
                     p.tracker.data_changed |= again || !look.same_for_java(&p.snap.look);

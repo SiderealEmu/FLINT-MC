@@ -52,18 +52,20 @@ pub mod bindings {
 
 pub use bindings::flint::plugin::types::{
     Announcement, ArmourLook, ArmourPiece, ArmourSpec, Asked, AwayPlayer, BarColor, BarStyle, BlockBox, BlockBoxesKind, BlockCause, BlockDrop, BlockDrops,
-    BlockGrowth, BlockHolds, BlockInfo, BlockLook, BlockMaterial, BlockPos, BlockProperty, BlockShape, BlockTurn, BlockValue, Book, BossBar, BrewingInput,
-    ButtonForm, ChatOutcome, ChunkBlocks, ChunkChanges, ChunkPos, CommandGiven, CommandPart, CommandSender, CommandSpec, CommandTakes, CommandValue,
-    ConfirmForm, Content, CookingInput, CookingStation, CustomBlock, CustomHorn, CustomIcon, CustomItem, CustomMob, CustomModel, CustomPainting, CustomRecipe,
-    CustomSkin, CustomSong, CustomSound, DbRows, DbValue, Dimension, DimensionInfo, Direction, DropdownField, Edition, Effect, Enchanting, Enchantment, Entity,
-    EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormField, FormResponse, FormValue, GameMode, Hand, HeldKeys, HttpRequest, HttpResponse,
-    InputForm, ItemBehaviour, ItemMenu, ItemStack, LandAddition, LandPart, Location, LogLevel, LoginOutcome, LootChange, LootEdit, LootEntry, LootPool,
-    MapMarker, MenuClick, MenuItem, MobLook, MobShape, MobSounds, MobSpawn, ModelAxis, ModelPose, Ore, OreSpread, OreTarget, Outcome, PermissionSpec,
-    PlantBoneMeal, PlantSpec, Player, PlayerItems, PlayerTime, PluginClash, PluginInfo, PluginNeed, PluginStanding, PluginState, ProjectileHit, RayBlock,
-    RayHit, RayStops, RayTarget, RecipeInput, ScreenCorner, ScreenPicture, ServerInfo, ShapedInput, ShieldSpec, SignOutcome, SliderField, SmithingInput,
-    SoundCategory, Structure, StructureBlock, StructureMotion, TextField, Toast, ToggleField, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather,
-    Workstation, WorldFile, WorldFileMode, WornLook,
+    BlockGrowth, BlockHolds, BlockInfo, BlockLook, BlockMaterial, BlockPos, BlockProperty, BlockSeat, BlockShape, BlockTurn, BlockValue, Book, BossBar,
+    BrewingInput, ButtonForm, ButtonPicture, ChatOutcome, ChunkBlocks, ChunkChanges, ChunkPos, CommandGiven, CommandPart, CommandSender, CommandSpec,
+    CommandTakes, CommandValue, ConfirmForm, Content, CookingInput, CookingStation, CustomBlock, CustomHorn, CustomIcon, CustomItem, CustomMob, CustomModel,
+    CustomPainting, CustomRecipe, CustomSkin, CustomSong, CustomSound, DbRows, DbValue, Dimension, DimensionInfo, Direction, DropdownField, Edition, Effect,
+    Enchanting, Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormField, FormResponse, FormValue, GameMode, Hand,
+    HeldKeys, HttpRequest, HttpResponse, InputForm, ItemBehaviour, ItemMenu, ItemStack, LandAddition, LandPart, Location, LogLevel, LoginOutcome, LootChange,
+    LootEdit, LootEntry, LootPool, MapMarker, MenuClick, MenuItem, MobLook, MobShape, MobSounds, MobSpawn, ModelAxis, ModelPose, Ore, OreSpread, OreTarget,
+    Outcome, PermissionSpec, PlantBoneMeal, PlantSpec, Player, PlayerItems, PlayerTime, PluginClash, PluginInfo, PluginNeed, PluginStanding, PluginState,
+    ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, RecipeInput, ScreenCorner, ScreenPicture, ServerInfo, ShapedInput, ShieldSpec, SignOutcome,
+    SliderField, SmithingInput, SoundCategory, Structure, StructureBlock, StructureMotion, TextField, Toast, ToggleField, ToolKind, ToolLevel, ToolSpec,
+    ToolTier, Turn, Vec3, Weather, Workstation, WorldFile, WorldFileMode, WornLook,
 };
+
+pub use bindings::flint::plugin::types::{BlockNews, FollowedBlock, GroupMember, PlayerGroup, WordSpec};
 
 pub use bindings::flint::plugin::types::{
     Advancement, AdvancementProgress, AmountOutcome, AreaPlacing, ArmMotion, ArmMotionKind, AttributeChange, AvoidTask, Ban, BedBlock, BlockArea, BlockClick,
@@ -84,6 +86,7 @@ mod building;
 mod command;
 mod land;
 pub mod tcp;
+pub mod words;
 pub use command::{Command, Given, part};
 pub use land::{Dice, IntoLandBlock, LandBlock, LandChunk, Noise};
 pub use tcp::{TcpInbox, TcpLine};
@@ -175,6 +178,15 @@ impl From<Result<String, String>> for Reply {
 /// What a plugin can ask of the server.
 pub mod server {
     pub use crate::bindings::flint::plugin::server::*;
+
+    /// Hear of every block of these kinds in the land that is in play, wherever it is and whatever
+    /// put it there or took it away ([`Plugin::on_followed_blocks`](crate::Plugin::on_followed_blocks)).
+    /// `kinds`: ids of blocks and block tags (`"#minecraft:beds"`). `turns`: hear of a block whose
+    /// state changes, too. This takes the place of what the plugin followed before.
+    pub fn follow_blocks(kinds: &[&str], turns: bool) -> Result<(), String> {
+        let kinds: Vec<String> = kinds.iter().map(|k| k.to_string()).collect();
+        crate::bindings::flint::plugin::server::follow_blocks(&kinds, turns)
+    }
 }
 
 /// Everything a plugin usually needs.
@@ -202,8 +214,8 @@ pub mod prelude {
         StructureBlock, StructureMotion, TcpCaller, TcpEvent, TcpInbox, TcpLine, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather,
         WebSocket, Workstation, WornLook,
     };
-    pub use crate::{Dice, LandChunk, Noise};
-    pub use crate::{block_property, db, http, part, permission, stash, tcp, template};
+    pub use crate::{BlockNews, Dice, FollowedBlock, GroupMember, LandChunk, Noise, PlayerGroup};
+    pub use crate::{block_property, db, http, part, permission, stash, tcp, template, words};
 }
 
 /// Formatting codes for messages (both editions show them).
@@ -230,6 +242,18 @@ pub mod color {
     pub const UNDERLINE: &str = "§n";
     pub const ITALIC: &str = "§o";
     pub const RESET: &str = "§r";
+
+    /// A text as people type it, with `&6` for a colour and `&l` for a style (Java's chat takes no
+    /// `§`): the same with `§`. An `&` that is no such code stays.
+    pub fn codes(text: &str) -> String {
+        let mut out = String::with_capacity(text.len() + 4);
+        let mut all = text.chars().peekable();
+        while let Some(c) = all.next() {
+            let code = c == '&' && all.peek().is_some_and(|n| matches!(n, '0'..='9' | 'a'..='f' | 'k'..='o' | 'r'));
+            out.push(if code { '§' } else { c });
+        }
+        out
+    }
 }
 
 /// A Flint plugin. Implement the events you need; the rest are left out for you.
@@ -323,6 +347,7 @@ pub trait Plugin: 'static {
     /// A player is placing a block (cancellable). `face` is the side of the clicked block
     /// it goes against: `Up` for one put on the floor. A bucket that is poured out comes here too, with
     /// water or lava for `block`. A bed is asked about at its foot: [`server::other_half`] is its head.
+    /// Of a block that takes several places ([`CustomBlock::takes`]) each is asked about.
     fn on_block_place(&mut self, player: Player, pos: BlockPos, block: String, face: Direction) -> Outcome {
         Outcome::Unhandled
     }
@@ -842,8 +867,13 @@ pub trait Plugin: 'static {
         Outcome::Unhandled
     }
     /// Chunks this plugin asked for with [`server::hold_chunks`] are all there (the same list
-    /// comes back): now blocks can be read and changed in them.
+    /// comes back), with the creatures in them: now blocks can be read and changed there.
     fn on_chunks_ready(&mut self, chunks: Vec<ChunkPos>) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// Blocks this plugin follows ([`server::follow_blocks`]) came, went or turned, or the land
+    /// they are in came into play or left it: before the timers of the next tick, as things are then.
+    fn on_followed_blocks(&mut self, blocks: Vec<FollowedBlock>) -> Outcome {
         Outcome::Unhandled
     }
     /// A task from [`server::schedule`] is due.
@@ -864,6 +894,13 @@ pub trait Plugin: 'static {
     /// not a question for this plugin.
     fn on_ask(&mut self, from: String, question: String, details: String) -> Reply {
         Reply::Unhandled
+    }
+    /// What to put into a text for one of this plugin's words ([`words::register`]): `word` is its
+    /// name, `detail` what stood behind a colon (`{bank.richest:3}`; mostly empty), `about` the
+    /// player the text is about, if any. None: there is nothing to say. Somebody waits for the
+    /// answer, so be quick.
+    fn on_word(&mut self, word: String, detail: String, about: Option<Player>) -> Option<String> {
+        None
     }
     /// A player answered a form this plugin showed them: `form` is the number
     /// [`Player::show_form`] returned.
@@ -965,7 +1002,7 @@ impl Form {
     /// A text with buttons under it; add them with [`Form::button`]. The answer is
     /// [`FormResponse::Button`] with the button's place, counted from 0.
     pub fn menu(title: &str, body: &str) -> Form {
-        Form::Buttons(ButtonForm { title: title.to_string(), body: body.to_string(), buttons: Vec::new() })
+        Form::Buttons(ButtonForm { title: title.to_string(), body: body.to_string(), buttons: Vec::new(), pictures: Vec::new() })
     }
     /// A question with two answers. The answer is [`FormResponse::Confirmed`].
     pub fn confirm(title: &str, body: &str, yes: &str, no: &str) -> Form {
@@ -984,6 +1021,25 @@ impl Form {
             b.buttons.push(text.to_string());
         }
         self
+    }
+    fn picture(mut self, p: ButtonPicture) -> Form {
+        if let Form::Buttons(b) = &mut self {
+            if let Some(last) = b.buttons.len().checked_sub(1) {
+                b.pictures.resize(last, None);
+                b.pictures.push(Some(p));
+            }
+        }
+        self
+    }
+    /// The button added last shows this item beside its words: one of the game's
+    /// (`minecraft:diamond`) or a plugin's (`gems:ruby`), blocks among them.
+    pub fn with_item(self, id: &str) -> Form {
+        self.picture(ButtonPicture::Item(id.to_string()))
+    }
+    /// The button added last shows this icon of a plugin's (`gems:coin`, see
+    /// [`Content::icon`]) beside its words.
+    pub fn with_icon(self, id: &str) -> Form {
+        self.picture(ButtonPicture::Icon(id.to_string()))
     }
     fn field(mut self, f: FormField) -> Form {
         if let Form::Input(i) = &mut self {
@@ -1471,6 +1527,39 @@ impl Player {
     /// Whether the player has a permission (see [`permission`]).
     pub fn has_permission(&self, node: &str) -> bool {
         server::has_permission(self.id, node)
+    }
+    /// What the server's owner says about them under a name such as `prefix`, or else about their
+    /// groups (`/perm group vip set prefix "§6[VIP] "`).
+    pub fn value(&self, name: &str) -> Option<String> {
+        server::get_value(&self.uuid, name)
+    }
+    /// Say something about them under a name, or nothing any more.
+    pub fn set_value(&self, name: &str, value: Option<&str>) -> Result<(), String> {
+        server::set_value(&self.uuid, name, value)
+    }
+    /// The groups they are in, the most important one first, `default` last.
+    pub fn groups(&self) -> Vec<String> {
+        let mut groups = server::get_member(&self.uuid).groups;
+        groups.push("default".into());
+        groups
+    }
+    /// Put them into a group, as its last or (`first`) before their others: whose prefix they have
+    /// is decided in that order.
+    pub fn join_group(&self, group: &str, first: bool) -> Result<(), String> {
+        let mut member = server::get_member(&self.uuid);
+        member.groups.retain(|g| g != group);
+        member.groups.insert(if first { 0 } else { member.groups.len() }, group.into());
+        server::set_member(&member)
+    }
+    /// Take them out of a group: whether they were in it.
+    pub fn leave_group(&self, group: &str) -> Result<bool, String> {
+        let mut member = server::get_member(&self.uuid);
+        let had = member.groups.len();
+        member.groups.retain(|g| g != group);
+        if member.groups.len() == had {
+            return Ok(false);
+        }
+        server::set_member(&member).map(|()| true)
     }
     /// Show the player a toast: a notice at the top of the screen that leaves by itself.
     pub fn show_toast(&self, toast: &Toast) -> Result<(), String> {
@@ -2950,6 +3039,8 @@ impl CustomBlock {
             fluid: None,
             climbable: false,
             sounds: None,
+            places: Vec::new(),
+            seats: Vec::new(),
         }
     }
     /// Stairs that go with this block: made of the same, as hard, with its pictures. They are
@@ -3137,6 +3228,39 @@ impl CustomBlock {
     /// [`CustomBlock::ladder`] they do so anyway.)
     pub fn climbable(mut self) -> CustomBlock {
         self.climbable = true;
+        self
+    }
+    /// It takes more than one place: a table two blocks long, a wardrobe, a statue. The places are
+    /// told as how far each is from the one it is put at, -1 to 1 to the east, up and to the south, as
+    /// its model stands as made: with its front to the north, so that the east is to the left of who
+    /// looks at it. The model goes over all of them.
+    ///
+    /// ```ignore
+    /// CustomBlock::new("sofa", "Sofa", cloth)
+    ///     .model("sofa")
+    ///     .turns(BlockTurn::Horizontal)
+    ///     .takes(&[(1, 0, 0)])
+    ///     .seat(0.5, 0.5, 0.5)
+    ///     .seat(1.5, 0.5, 0.5)
+    /// ```
+    ///
+    /// It is placed where there is room for all of it, breaks as a whole and drops once. Events
+    /// tell of its first place, whichever a player clicked, and [`server::whole_block`] tells all
+    /// of them.
+    pub fn takes(mut self, places: &[(i8, i8, i8)]) -> CustomBlock {
+        self.places.extend_from_slice(places);
+        self
+    }
+    /// One can sit on it, there: a point in blocks from the lower corner of its own place, as its
+    /// model stands as made. Whoever right-clicks the block sits down, looking to where its front is,
+    /// and gets up by sneaking. Call it again for more seats, up to 16. See [`server::sit_down`] too.
+    pub fn seat(self, x: f64, y: f64, z: f64) -> CustomBlock {
+        self.seat_turned(x, y, z, 0.0)
+    }
+    /// A [`seat`](CustomBlock::seat) that looks another way than the block's front: so many degrees
+    /// clockwise from there, seen from above. (180 for the bench on the far side of a table.)
+    pub fn seat_turned(mut self, x: f64, y: f64, z: f64, turned: f32) -> CustomBlock {
+        self.seats.push(BlockSeat { at: Vec3 { x, y, z }, turned });
         self
     }
     /// What it sounds like, where that is not like what it is made of.
@@ -6030,6 +6154,9 @@ pub mod rt {
         fn on_chunks_ready(chunks: Vec<ChunkPos>) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_chunks_ready(chunks))
         }
+        fn on_followed_blocks(blocks: Vec<FollowedBlock>) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_followed_blocks(blocks))
+        }
         fn on_entity_spawn(entity: Entity) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_entity_spawn(entity))
         }
@@ -6189,6 +6316,9 @@ pub mod rt {
         }
         fn on_ask(from: String, question: String, details: String) -> Reply {
             with(Reply::Unhandled, |p| p.on_ask(from, question, details))
+        }
+        fn on_word(word: String, detail: String, about: Option<Player>) -> Option<String> {
+            with(None, |p| p.on_word(word, detail, about))
         }
         fn on_form_response(player: Player, form: u32, response: FormResponse) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_form_response(player, form, response))

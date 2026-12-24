@@ -42,6 +42,37 @@ struct Names {
     washed: Vec<bool>,
 }
 
+/// Whoever looks for the nearest drop may go through a block without a shape, or fall into one from
+/// above; or the block has a shape that lets it through on some sides.
+const OPEN: u8 = 1;
+const DROP: u8 = 2;
+const ODD: u8 = 4;
+
+fn cell_of(kind: u8, state: u16) -> u8 {
+    const AIR: u16 = crate::data::generated::AIR;
+    let f = fluid::of(state);
+    let flows = FluidState::flowing(kind, 8);
+    let holds = can_hold_fluid(state, flows);
+    let way = |d| can_pass_through_wall(d, AIR, state);
+    let through = match holds && !(f.kind == kind && f.source) {
+        true if behavior::empty_shape(state) => OPEN,
+        true if HORIZONTAL.into_iter().any(way) => ODD,
+        _ => 0,
+    };
+    through | if way(DOWN) && (f.kind == kind || holds) { DROP } else { 0 }
+}
+
+#[inline]
+fn cell(kind: u8, state: u16) -> u8 {
+    static CELLS: Reloaded<[Vec<u8>; 2]> = Reloaded::new();
+    let of = |kind| (0..registry().state_count()).map(|s| cell_of(kind, s as u16)).collect();
+    match kind {
+        WATER => CELLS.get_or_init(|| [of(WATER), of(LAVA)])[0][state as usize],
+        LAVA => CELLS.get_or_init(|| [of(WATER), of(LAVA)])[1][state as usize],
+        _ => cell_of(kind, state),
+    }
+}
+
 fn names() -> &'static Names {
     static N: Reloaded<Names> = Reloaded::new();
     N.get_or_init(|| {
@@ -232,7 +263,72 @@ impl SpreadCtx {
     }
 }
 
+/// The blocks around a fluid that looks for the nearest drop, a bit for each (see `SpreadCtx::at`).
+struct Floor {
+    ctx: SpreadCtx,
+    kind: u8,
+    /// Looked at so far; those it can flow through, and those of them (or beside it) with a drop.
+    known: u128,
+    open: u128,
+    drops: u128,
+    /// Something with a shape of its own is among them.
+    odd: bool,
+}
+
+/// A step to every side. (Nobody gets further than the edge.)
+#[inline]
+fn all_beside(set: u128) -> u128 {
+    set << 1 | set >> 1 | set << SLOPE_SIDE | set >> SLOPE_SIDE
+}
+
+impl Floor {
+    #[inline]
+    fn look(&mut self, sim: &Sim, set: u128) {
+        let mut new = set & !self.known;
+        self.known |= new;
+        while new != 0 {
+            let i = new.trailing_zeros() as i32;
+            new &= new - 1;
+            let p = [self.ctx.from[0] + i % SLOPE_SIDE - SLOPE_REACH, self.ctx.from[1], self.ctx.from[2] + i / SLOPE_SIDE - SLOPE_REACH];
+            let is = cell(self.kind, sim.bs(p));
+            self.odd |= is & ODD != 0;
+            if is & OPEN != 0 {
+                self.open |= 1 << i;
+                self.drops |= ((cell(self.kind, sim.bs(rel(p, DOWN))) & DROP != 0) as u128) << i;
+            }
+        }
+    }
+}
+
 impl Sim {
+    /// `slope_distance` from `p`, a block without a shape that lies next to the fluid, or 0 with a
+    /// drop right there: all places a step away at once. None if some block in reach has a shape of
+    /// its own that may let the fluid through or not.
+    fn slope_by_sets(&self, p: P, floor: &mut Floor) -> Option<i32> {
+        let start = 1u128 << floor.ctx.at(p);
+        if cell(floor.kind, self.bs(rel(p, DOWN))) & DROP != 0 {
+            return Some(0);
+        }
+        let (mut seen, mut edge) = (start, start);
+        for pass in 1..=self.slope_find_distance(floor.kind) {
+            let back = if pass == 1 { 1 << floor.ctx.at(floor.ctx.from) } else { 0 };
+            edge = all_beside(edge) & !seen & !back;
+            floor.look(self, edge);
+            if floor.odd {
+                return None;
+            }
+            if edge & floor.drops != 0 {
+                return Some(pass);
+            }
+            edge &= floor.open;
+            if edge == 0 {
+                break;
+            }
+            seen |= edge;
+        }
+        Some(1000)
+    }
+
     #[inline]
     fn fluid_at(&self, p: P) -> FluidState {
         fluid::of(self.bs(p))
@@ -406,7 +502,7 @@ impl Sim {
     fn get_spread(&self, kind: u8, p: P, state: u16) -> Vec<(u8, FluidState)> {
         let mut lowest = 1000;
         let mut result: Vec<(u8, FluidState)> = Vec::new();
-        let mut ctx: Option<SpreadCtx> = None;
+        let mut floor: Option<Floor> = None;
         for d in HORIZONTAL {
             let tp = rel(p, d);
             let ts = self.bs(tp);
@@ -418,8 +514,12 @@ impl Sim {
             if !can_hold_specific(ts, nf) {
                 continue;
             }
-            let ctx = ctx.get_or_insert_with(|| SpreadCtx::new(p));
-            let distance = if self.is_hole(ctx, kind, tp, ts) { 0 } else { self.slope_distance(kind, tp, opposite(d), ts, ctx) };
+            let floor = floor.get_or_insert_with(|| Floor { ctx: SpreadCtx::new(p), kind, known: 0, open: 0, drops: 0, odd: false });
+            let quick = if behavior::empty_shape(ts) && !floor.odd { self.slope_by_sets(tp, floor) } else { None };
+            let distance = quick.unwrap_or_else(|| {
+                let ctx = &mut floor.ctx;
+                if self.is_hole(ctx, kind, tp, ts) { 0 } else { self.slope_distance(kind, tp, opposite(d), ts, ctx) }
+            });
             if distance < lowest {
                 result.clear();
             }
@@ -808,7 +908,7 @@ mod tests {
             registry().block("tall_grass").unwrap().default,
             registry().block("glass_pane").unwrap().default,
         ];
-        let mut found = [0; 6];
+        let (mut found, mut by_sets) = ([0; 6], [0; 6]);
         for round in 0..1500 {
             let p = [rng.i32(-20..20), -50, rng.i32(-20..20)];
             let (holes, thick) = (rng.u32(0..12), rng.u32(0..60));
@@ -822,9 +922,18 @@ mod tests {
             }
             for kind in [WATER, LAVA] {
                 let mut ctx = SpreadCtx::new(p);
+                let mut floor = Floor { ctx: SpreadCtx::new(p), kind, known: 0, open: 0, drops: 0, odd: false };
                 for d in HORIZONTAL {
                     let tp = rel(p, d);
                     let state = s.bs(tp);
+                    if behavior::empty_shape(state) {
+                        let hole = s.is_water_hole(kind, state, s.bs(rel(tp, DOWN)));
+                        let vanilla = if hole { 0 } else { every_way(&s, kind, tp, 1, opposite(d), state) };
+                        if let Some(at_once) = s.slope_by_sets(tp, &mut floor) {
+                            assert_eq!(at_once, vanilla, "round {round}, {kind} at {p:?}, side {d}, by sets");
+                            by_sets[at_once.min(5) as usize] += 1;
+                        }
+                    }
                     if s.is_hole(&mut ctx, kind, tp, state) {
                         continue; // (Nobody asks further.)
                     }
@@ -835,6 +944,7 @@ mod tests {
             }
         }
         assert!(found[1..].iter().all(|&n| n > 100), "{found:?}");
+        assert!(by_sets.iter().all(|&n| n > 50), "{by_sets:?}");
     }
 
     fn st(name: &str, props: &[(&str, &str)]) -> u16 {

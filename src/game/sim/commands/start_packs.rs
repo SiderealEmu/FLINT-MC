@@ -88,7 +88,7 @@ fn gather(found: &[Pack], selected: &[String]) -> Result<Gathered, String> {
     let mut structures = std::collections::HashMap::new();
     let (mut tags, mut own_tags): (TagFiles, TagFiles) = Default::default();
     let mut errors: BTreeMap<&str, Vec<String>> = BTreeMap::new();
-    let packs::Counting { files: counting, merges, gone, gone_templates } = packs::counting(found, selected);
+    let packs::Counting { files: counting, merges, gone, gone_templates, .. } = packs::counting(found, selected);
     // Each whole file's pack, by its place.
     let mut from: BTreeMap<String, usize> = BTreeMap::new();
     for (path, stack) in counting {
@@ -111,10 +111,6 @@ fn gather(found: &[Pack], selected: &[String]) -> Result<Gathered, String> {
         }
         let Some((reg, name)) = rest.strip_suffix(".json").and_then(registry_of) else { continue };
         let id = &selected[at];
-        if crate::command::reader::valid_id(&format!("{ns}:{name}")).is_none() {
-            log::error!("Invalid path in data pack {id}: {path}, ignoring");
-            continue;
-        }
         let key = format!("{reg}/{}", start_files::key(ns, name));
         match crate::data::packjson::read(&bytes) {
             Ok(v) => {
@@ -176,8 +172,9 @@ fn gather(found: &[Pack], selected: &[String]) -> Result<Gathered, String> {
 }
 
 /// A file's registry and its name in it, from its path below the namespace without `.json`.
+/// (A file may be called just `.json`: what is in it has an empty name, `pack:`.)
 fn registry_of(rest: &str) -> Option<(&'static str, &str)> {
-    start_files::REGISTRIES.into_iter().find_map(|r| rest.strip_prefix(r)?.strip_prefix('/').filter(|n| !n.is_empty()).map(|n| (r, n)))
+    start_files::REGISTRIES.into_iter().find_map(|r| Some((r, rest.strip_prefix(r)?.strip_prefix('/')?)))
 }
 
 /// Vanilla's `printFullDetailsToLog`: the errors, by registry.
@@ -202,6 +199,18 @@ pub fn check() -> Result<(), String> {
         return Ok(());
     }
     let mut errors: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    // Vanilla's biomes and kinds of dimensions are named by the game itself: a pack may bring its
+    // own files for them, but not take them away.
+    for reg in ["dimension_type", "worldgen/biome"] {
+        let of_reg = |path: &&str| path.strip_prefix(reg).is_some_and(|n| n.starts_with('/'));
+        let gone: Vec<String> = crate::vanilla::datapack().names().filter(of_reg).filter(|p| start_files::gone(p)).map(|p| format!("minecraft:{}", &p[reg.len() + 1..])).collect();
+        if !gone.is_empty() {
+            errors.entry("root").or_default().push(format!("minecraft:{reg}: Unbound values in registry ResourceKey[minecraft:root / minecraft:{reg}]: [{}]", gone.join(", ")));
+        }
+    }
+    if !errors.is_empty() {
+        return Err(report(&errors));
+    }
     let records = crate::data::entry_check::check_packs();
     let mut world = crate::world::worldgen::check_packs();
     world.extend(crate::game::enchant_fx::check_packs().into_iter().map(|(id, e)| ("enchantment", id, e)));
@@ -400,7 +409,10 @@ mod tests {
             &dir,
             &[
                 ("fl/worldgen/biome/glow.json", changed("worldgen/biome/plains", json!({"temperature": 0.3}))),
-                ("minecraft/dimension/overworld.json", overworld(json!({"type": "minecraft:fixed", "biome": "fl:glow"}))),
+                // (The name of what is in a file called just `.json` is empty.)
+                ("fl/worldgen/biome/.json", changed("worldgen/biome/plains", json!({"temperature": 0.4}))),
+                ("fl/tags/worldgen/biome/.json", json!({"values": ["fl:"]})),
+                ("minecraft/dimension/overworld.json", overworld(json!({"type": "minecraft:fixed", "biome": "fl:"}))),
                 ("fl/enchantment/zap.json", changed("enchantment/sharpness", json!({"description": {"text": "Zap"}, "max_level": 3}))),
                 ("minecraft/enchantment/sharpness.json", changed("enchantment/sharpness", json!({"max_level": 7}))),
                 ("minecraft/tags/enchantment/non_treasure.json", json!({"values": ["fl:zap", {"id": "fl:gone", "required": false}]})),
@@ -419,7 +431,7 @@ mod tests {
         check().unwrap();
         assert!(start_files::any() && start_files::fingerprint() != 0);
         // The registries clients are told of have them, in vanilla's order.
-        for (reg, id) in [("enchantment", "fl:zap"), ("painting_variant", "fl:big"), ("jukebox_song", "fl:hum"), ("worldgen/biome", "fl:glow"), ("dialog", "fl:ask")] {
+        for (reg, id) in [("enchantment", "fl:zap"), ("painting_variant", "fl:big"), ("jukebox_song", "fl:hum"), ("worldgen/biome", "fl:glow"), ("worldgen/biome", "fl:"), ("dialog", "fl:ask")] {
             let names = data::java_registry(reg);
             assert!(names.contains(&id), "{reg}");
             assert!(names.is_sorted_by(|a, b| start_files::id_order(a, b).is_lt()), "{reg}: {names:?}");
@@ -430,6 +442,8 @@ mod tests {
         assert_eq!(crate::game::enchant::by_key("sharpness").unwrap().max_level, 7);
         let tag = start_files::tag_ids("enchantment", "non_treasure").unwrap();
         assert_eq!((tag.last().map(String::as_str), tag.iter().any(|t| t == "fl:gone")), (Some("fl:zap"), false));
+        let nameless = "fl:";
+        assert_eq!(start_files::tag_ids("worldgen/biome", nameless).as_deref(), Some(&[nameless.to_string()][..]));
         let song = crate::game::blockfx::tables::song(crate::game::blockfx::tables::song_by_name("fl:hum").unwrap()).unwrap();
         assert_eq!((song.ticks, song.comparator, song.bedrock, song.bedrock_name().as_str()), (250, 9, Some("record.cat"), "Hum"));
         // And the world is made of the pack's biome.
@@ -445,7 +459,7 @@ mod tests {
             biomes.insert(b);
             b
         });
-        assert_eq!(biomes.into_iter().collect::<Vec<_>>(), [data::blocks::registry().biome("fl:glow").unwrap()]);
+        assert_eq!(biomes.into_iter().collect::<Vec<_>>(), [data::blocks::registry().biome("fl:").unwrap()]);
     }
 
     /// Damage types a data pack brings, and what it puts into vanilla's tags of them. (The whole
@@ -1202,6 +1216,17 @@ mod tests {
         read(&dir, None).unwrap();
         let e = check().unwrap_err();
         assert!(e.contains("fl:none") && e.contains("No key weight") && e.contains("fl:bad") && e.contains("Not a number: \"hot\""), "{e}");
+    }
+
+    #[test]
+    fn no_land_without_its_biomes() {
+        let Some(dir) = own_process("no_land_without_its_biomes") else { return };
+        pack(&dir, &[("minecraft/worldgen/biome/plains.json", changed("worldgen/biome/plains", json!({})))]);
+        let filter = json!({"block": [{"path": "worldgen/biome/(plains|desert)\\.json"}, {"path": "dimension_type/the_end"}]});
+        std::fs::write(dir.join("datapacks/p/pack.mcmeta"), json!({"pack": {"min_format": 129, "max_format": 129, "description": "test"}, "filter": filter}).to_string()).unwrap();
+        read(&dir, None).unwrap();
+        let e = check().unwrap_err();
+        assert!(e.contains("minecraft:worldgen/biome]: [minecraft:desert]") && e.contains("minecraft:dimension_type]: [minecraft:the_end]"), "{e}");
     }
 
     /// `trade_rebalance` brings its own trades, and only to worlds made with it.

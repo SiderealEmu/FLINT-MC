@@ -10,7 +10,7 @@ use super::worldgen::blend::{AROUND, OldLand, Past, Rim};
 use super::{Chunk, ChunkPos, World};
 use crate::nbt::{self, Compound, NbtError, Tag};
 use parking_lot::Mutex;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 /// Chunks with another generation than this version's have less than this for a `DataVersion`.
@@ -53,6 +53,14 @@ impl Known {
         let (region, i) = Self::at(p);
         let v = 1 | (a.made as u8) << 1 | (a.old as u8) << 2 | (a.has_cells as u8) << 3 | (a.has_starts as u8) << 4;
         self.regions.lock().entry(region).or_insert_with(|| Box::new([0; 1024]))[i] = v;
+    }
+
+    /// A chunk may have been made since it was last looked at.
+    fn look_again(&self, p: ChunkPos) {
+        let (region, i) = Self::at(p);
+        if let Some(r) = self.regions.lock().get_mut(&region) {
+            r[i] = 0;
+        }
     }
 
     pub(super) fn keep_biomes(&self, p: ChunkPos, b: Arc<NoiseBiomes>) {
@@ -167,6 +175,34 @@ impl World {
         let mut c = nbt::read_root(&raw.unpack().ok()?).ok()?;
         let done = self.bring_up_to_date(&mut c);
         Some((c, done))
+    }
+
+    /// Let go of the structures' starts that are far from all chunks in memory and in the making.
+    pub(super) fn forget_starts(&self) {
+        let Some(p) = self.gen_pipeline() else { return };
+        let Some(starts) = &p.structures else { return };
+        // By squares of 16 chunks: a structure reaches 8 chunks far, and the chunks beside one that
+        // is made are looked at as well.
+        const REACH: i32 = 12;
+        let mut near = HashSet::new();
+        let mut mark = |p: ChunkPos| {
+            for x in (p.x - REACH) >> 4..=(p.x + REACH) >> 4 {
+                for z in (p.z - REACH) >> 4..=(p.z + REACH) >> 4 {
+                    near.insert((x, z));
+                }
+            }
+        };
+        p.each_begun(&mut mark);
+        for shard in &self.shards {
+            shard.read().keys().for_each(|p| mark(*p));
+        }
+        starts.forget(
+            |x, z| near.contains(&(x >> 4, z >> 4)),
+            |x, z| {
+                self.past.look_again(ChunkPos { x, z });
+                Past::starts(self, x, z).is_some_and(|s| !s.0.is_empty())
+            },
+        );
     }
 
     pub(super) fn is_old(&self, pos: ChunkPos) -> bool {
@@ -292,17 +328,30 @@ mod tests {
 
     /// The rim of the made land is half made when a world closes: its chunks have parts of
     /// their neighbours' trees and ores in them. Opened again, it goes on as if it had never
-    /// closed.
+    /// closed. So it does when nobody was near for a while and they were forgotten.
     #[test]
     fn half_made_chunks_go_on() {
-        let run = |name: &str, closes: bool| -> Vec<Chunk> {
+        let run = |name: &str| -> Vec<Chunk> {
             let dir = std::env::temp_dir().join(format!("flint-half-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             let opts = GenOptions { structures: true, level_type: "normal".into(), seed: "12345".into(), threads: 1, far: None, generator_settings: None };
             let mut w = World::open_with(&dir, 1, 256, &opts).unwrap();
             let look = |w: &World, x: i32| w.read_chunk(ChunkPos { x, z: 100 }, |c| c.clone());
             look(&w, 100);
-            if closes {
+            if name == "left" {
+                let kept = || w.gen_pipeline().unwrap().stats().0;
+                assert!(kept() > 0);
+                // (The first time saves them.)
+                for _ in 0..600 {
+                    w.unload_idle(0);
+                    if kept() == 0 {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+                assert_eq!(kept(), 0, "half made chunks stay in memory");
+            }
+            if name == "closed" {
                 // (As a server does it.)
                 w.stop_generation();
                 w.save_all();
@@ -319,8 +368,8 @@ mod tests {
             let _ = std::fs::remove_dir_all(&dir);
             out
         };
-        let (want, got) = (run("open", false), run("closed", true));
-        for (x, (a, b)) in want.iter().zip(&got).enumerate() {
+        let (want, closed, left) = (run("open"), run("closed"), run("left"));
+        for (x, (a, b)) in want.iter().zip(&closed).enumerate().chain(want.iter().zip(&left).enumerate()) {
             let states = |c: &Chunk| c.sections.iter().map(|s| (0..4096).map(|i| s.blocks.get(i)).collect::<Vec<_>>()).collect::<Vec<_>>();
             assert!(states(a) == states(b), "blocks of chunk {x}");
             assert!(a.block_entities == b.block_entities, "block entities of chunk {x}");

@@ -318,7 +318,7 @@ impl Conn {
         sub.name = name.into();
         (sub.uuid, sub.own_id) = (uuid, uuid);
         sub.profile = Some(Arc::new(BedrockProfile {
-            skin: id.skin.unwrap_or_else(|| super::super::skin::default_skin().into()),
+            skin: id.skin.unwrap_or_else(|| super::super::skin::default_skin().clone()),
             xuid: if signed_in { id.xuid.clone() } else { String::new() },
             platform: id.platform,
             device_id: id.device_id.clone(),
@@ -369,10 +369,11 @@ impl Conn {
                 if sub.stage == Stage::Playing && sub.tune.tuner.latency_ms() != Some(ms) {
                     sub.tell_ping(Duration::from_millis(ms as u64));
                 }
-                sub.tune.tuner.latency(Duration::from_millis(ms as u64));
+                sub.tune.tuner.share_latency(&self.tune.tuner);
             }
             sub.tune_turn();
             sub.unveil_turn();
+            sub.steps_turn();
             sub.screens_turn();
             sub.own_body_turn();
             sub.pictures_turn();
@@ -477,34 +478,34 @@ mod tests {
     #[test]
     fn who_a_sub_client_plays_as() {
         let host = Uuid::from_u128(1);
-        let taken = [(Arc::<str>::from("Wilson"), host)];
-        let who = |id: &Identity, online: bool, number: usize, taken: &[(Arc<str>, Uuid)]| sub_identity(id, "HOST", online, ("Wilson", host), number, taken);
+        let taken = [(Arc::<str>::from("Steve"), host)];
+        let who = |id: &Identity, online: bool, number: usize, taken: &[(Arc<str>, Uuid)]| sub_identity(id, "HOST", online, ("Steve", host), number, taken);
         // Online, signed in to their own account: themselves.
         let kid = identity("Kid", Uuid::from_u128(2), true, "PF2");
         assert_eq!(who(&kid, true, 2, &taken), ("Kid".to_string(), Uuid::from_u128(2), false));
         // Online, "sign in as guest" on an Xbox: the login carries the primary's own Xbox
         // identity. The primary's guest, with an id of its own that stays the same.
-        let xbox_guest = identity("Wilson", host, true, "HOST");
+        let xbox_guest = identity("Steve", host, true, "HOST");
         let (name, uuid, guest) = who(&xbox_guest, true, 2, &taken);
-        assert_eq!((name.as_str(), guest), ("Wilson(2)", true));
+        assert_eq!((name.as_str(), guest), ("Steve(2)", true));
         assert_ne!(uuid, host);
         assert_eq!(uuid, who(&xbox_guest, true, 2, &taken).1);
         // A second guest of the same console is another player again.
-        let both = [taken[0].clone(), (Arc::<str>::from("Wilson(2)"), uuid)];
+        let both = [taken[0].clone(), (Arc::<str>::from("Steve(2)"), uuid)];
         let (name3, uuid3, _) = who(&xbox_guest, true, 3, &both);
-        assert_eq!(name3, "Wilson(3)");
+        assert_eq!(name3, "Steve(3)");
         assert!(uuid3 != uuid && uuid3 != host);
         // A guest with a PlayFab id of its own is found again by it, in any slot.
-        let own = identity("Wilson", host, true, "PF9");
+        let own = identity("Steve", host, true, "PF9");
         assert_eq!(who(&own, true, 2, &taken).1, who(&own, true, 3, &taken).1);
         assert_ne!(who(&own, true, 2, &taken).1, uuid);
         // Two guests who send the same PlayFab id still are two players.
         let pf = who(&own, true, 2, &taken).1;
-        assert_ne!(who(&own, true, 3, &[taken[0].clone(), (Arc::<str>::from("Wilson(2)"), pf)]).1, pf);
+        assert_ne!(who(&own, true, 3, &[taken[0].clone(), (Arc::<str>::from("Steve(2)"), pf)]).1, pf);
         // Online, no Xbox identity at all: a guest too, whatever name was sent.
         let anon = identity("Notch", Uuid::new_v4(), false, "PF3");
         let (name, uuid, guest) = who(&anon, true, 2, &taken);
-        assert_eq!((name.as_str(), guest), ("Wilson(2)", true));
+        assert_eq!((name.as_str(), guest), ("Steve(2)", true));
         assert_eq!(uuid, who(&identity("Jeb", Uuid::new_v4(), false, "PF3"), true, 3, &taken).1);
         // A guest without even a PlayFab id: by the primary and the controller slot.
         let a = who(&identity("", Uuid::new_v4(), false, ""), true, 2, &taken).1;
@@ -512,10 +513,10 @@ mod tests {
         assert_ne!(a, b);
         // Offline: the name sent, unless it is missing or already playing on this console.
         assert_eq!(who(&identity("Alex", Uuid::from_u128(5), false, ""), false, 2, &taken), ("Alex".to_string(), Uuid::from_u128(5), false));
-        let (name, uuid, guest) = who(&identity("Wilson", host, false, ""), false, 2, &taken);
-        assert_eq!((name.as_str(), guest), ("Wilson(2)", true));
+        let (name, uuid, guest) = who(&identity("Steve", host, false, ""), false, 2, &taken);
+        assert_eq!((name.as_str(), guest), ("Steve(2)", true));
         assert_ne!(uuid, host);
-        assert_eq!(who(&identity("", Uuid::from_u128(6), false, ""), false, 4, &taken).0, "Wilson(4)");
+        assert_eq!(who(&identity("", Uuid::from_u128(6), false, ""), false, 4, &taken).0, "Steve(4)");
         // Long names keep room for the number.
         assert_eq!(guest_name(&"x".repeat(40), 3).chars().count(), 32);
     }

@@ -108,9 +108,7 @@ impl Links {
         let Some(file) = self.file.lock().clone() else { return Ok(()) };
         let one = |a: &Account| json!({ "uuid": a.uuid.to_string(), "name": &*a.name });
         let all: Vec<Value> = list.values().map(|l| json!({ "java": one(&l.java), "bedrock": one(&l.bedrock) })).collect();
-        let tmp = file.with_extension("json_tmp");
-        std::fs::write(&tmp, serde_json::to_string_pretty(&all)?)?;
-        std::fs::rename(&tmp, &file)
+        crate::files::replace(&file, serde_json::to_string_pretty(&all)?.as_bytes())
     }
 }
 

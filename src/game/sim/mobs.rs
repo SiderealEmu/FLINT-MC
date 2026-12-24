@@ -78,9 +78,9 @@ pub(super) struct Mobs {
     pub frames: BTreeMap<[i32; 3], Vec<i32>>,
     /// The mobs each player has been shown, lowest id first.
     pub seen: FxHashMap<i32, Vec<i32>>,
-    /// The items, orbs, falling blocks and lit TNT each player has been shown
+    /// The items, orbs, falling blocks and lit TNT each player has been shown, lowest id first
     /// (`Sim::track_entities`). Kept here so that it goes with the level.
-    pub seen_entities: HashMap<i32, HashSet<i32>>,
+    pub seen_entities: FxHashMap<i32, Vec<i32>>,
     /// The items, orbs, falling blocks and lit TNT that ride something or carry something
     /// (sim/stacks.rs), and those that got off since clients last heard.
     pub stacked: BTreeSet<i32>,
@@ -129,9 +129,18 @@ impl Mobs {
         self.chunks.insert(chunk, Saved::Loaded { had: false });
     }
 
+    #[cfg(test)]
+    pub(super) fn out_of_play(&mut self, chunk: (i32, i32)) {
+        self.chunks.remove(&chunk);
+    }
+
     /// The chunks whose entities are in the world, or about to be (in no order).
     pub(super) fn chunks_in_play(&self) -> Vec<(i32, i32)> {
         self.chunks.keys().copied().collect()
+    }
+
+    pub(super) fn in_play(&self, chunk: (i32, i32)) -> bool {
+        self.chunks.contains_key(&chunk)
     }
 
     /// Finish with the entity files: the dimension goes for good.
@@ -641,20 +650,20 @@ impl Sim {
 
     /// `finalizeSpawn` for a mob as it comes from its constructor, then `last`, then the world.
     fn finish_spawn(&mut self, mut m: Mob, reason: SpawnReason, last: impl FnOnce(Mob) -> Mob) -> i32 {
+        // EntityType.spawn: only a Mob gets finalizeSpawn (markers, display entities and the
+        // like have no mob data to set up, and look at nobody).
+        if !m.t.is_a(mob::types_gen::base::MOB) {
+            self.mobs.list.settle();
+            return self.add_mob(last(m));
+        }
         let env = self.mob_env();
         let scene = self.scene_now();
         let world = self.world.clone();
         let region = Region::new(&world);
         let mut out = Vec::new();
-        // EntityType.spawn: only a Mob gets finalizeSpawn (markers, display entities and the
-        // like have no mob data to set up).
-        let is_mob = m.t.is_a(mob::types_gen::base::MOB);
-        if is_mob {
-            let mut cx = env.cx(&region, &scene, &mut out);
-            mob::own::finalize_spawn(&mut m, &mut cx, &mut mob::spawn::Group::default());
-        }
+        mob::own::finalize_spawn(&mut m, &mut env.cx(&region, &scene, &mut out), &mut mob::spawn::Group::default());
         m = last(m);
-        if is_mob && (matches!(reason, SpawnReason::SpawnItemUse | SpawnReason::Dispenser)) {
+        if matches!(reason, SpawnReason::SpawnItemUse | SpawnReason::Dispenser) {
             mob::tick::play_ambient_sound(&mut m, &mut env.cx(&region, &scene, &mut out));
         }
         let id = self.add_mob(m);
@@ -703,6 +712,12 @@ impl Sim {
             self.mobs.store = Some(mob::store::Store::open(self.world.entities_dir()));
         }
         self.mobs.store.as_ref().unwrap()
+    }
+
+    /// Whether the entities of a chunk of the active level are in the world. They come a few ticks
+    /// after its blocks.
+    pub(super) fn entities_came(&self, chunk: (i32, i32)) -> bool {
+        matches!(self.mobs.chunks.get(&chunk), Some(Saved::Loaded { .. }))
     }
 
     /// Bring saved entities in around players and put away those far from everyone
@@ -921,7 +936,10 @@ impl Sim {
             if m.removed || !self.saves_as_root(*id) {
                 continue;
             }
-            if !m.dead && !m.unsaved && m.t.has(mob::MobType::SAVE)
+            if m.unsaved {
+                // (What rides it is kept all the same.)
+                out.extend(self.riders(*id).iter().filter_map(|&p| self.save_with_passengers(p)));
+            } else if !m.dead && m.t.has(mob::MobType::SAVE)
                 && let Some(c) = self.save_with_passengers(*id)
             {
                 out.push(c);
@@ -940,6 +958,14 @@ impl Sim {
         let _ = self.write_mobs(shutdown);
         if let Some(s) = &self.mobs.store {
             s.flush();
+        }
+    }
+
+    /// `save_mobs` of the running game, which waits for no disk.
+    pub(super) fn save_mobs_soon(&mut self) {
+        let _ = self.write_mobs(false);
+        if let Some(s) = &self.mobs.store {
+            s.flush_soon();
         }
     }
 
@@ -1112,6 +1138,11 @@ impl Sim {
             (old.vehicle, old.passengers.clone(), old.controller, old.controlled_by_mob, old.boarding_cooldown);
         mob::decor::carry_over(old, &mut m);
         mob::kinds::carry_over(old, &mut m);
+        // Whoever looks into it sees what is in it now.
+        m.gear_version = m.gear_version.wrapping_add(mob::gear::version(old)).wrapping_add(1);
+        if let (Some(was), Some(chest)) = (mob::vehicle::chest(old), mob::vehicle::chest_mut(&mut m)) {
+            chest.version = chest.version.wrapping_add(was.version);
+        }
         m.removed = old.removed;
         m.fitted = old.fitted;
         if m.fitted != [0.0; 2] {
@@ -1125,7 +1156,7 @@ impl Sim {
         } else if let Some(old) = self.mobs.list.remove(&id) {
             mob::save::carry_on(*old, &mut m);
         }
-        let removed = m.removed;
+        let (ty, removed) = (m.ty, m.removed);
         self.mobs.list.insert(id, Box::new(m));
         if removed {
             // Killed just now: only the commands that go on as it still see it.
@@ -1135,6 +1166,12 @@ impl Sim {
         if inert {
             self.resolve_display_text(id);
         }
+        if mob::decor::is_frame(ty) {
+            self.with_mob(id, mob::decor::data_read);
+        } else if ty == mob::types_gen::id::ZOMBIE_VILLAGER {
+            self.with_mob(id, mob::kinds::zombie_villager::data_read);
+        }
+        self.offers_read(id);
         true
     }
 
@@ -1262,6 +1299,7 @@ impl Sim {
             self.tick_framed_maps();
         }
         self.structures_tick();
+        self.seats_tick();
         self.gone_mobs_go();
     }
 

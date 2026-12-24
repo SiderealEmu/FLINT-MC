@@ -259,7 +259,10 @@ class Bot(javabot.Client):
             _, j = rvi(d, 0)
             if name == 'open_screen':
                 k, j = rvi(d, j)
-                return f'{self.one_of("menu", k)} {text(d, j)[0]}'
+                return f'{f"{rvi(d, 0)[0]}: " if os.environ.get("IDS") else ""}{self.one_of("menu", k)} {text(d, j)[0]}'
+            if name == 'mount_screen_open':
+                columns, j = rvi(d, j)
+                return f'{columns} columns, {self.ent(int.from_bytes(d[j:j + 4], "big"))}'
             return d[j:].hex()
         if name == 'boss_event':
             if d[16] in (0, 3):  # (A new one, or its name.)
@@ -376,10 +379,16 @@ class Bot(javabot.Client):
             elif t in (5, 6):
                 j += t == 6
                 v, j = text(d, j) if t == 5 or d[j - 1] else (None, j)
-            elif t == 17 and all(d[j + 1 + 5 * i] == 28 for i in range(d[j])):
-                # (Effects, each a colour.)
-                v, j = d[j:j + 1 + 5 * d[j]].hex(), j + 1 + 5 * d[j]
-                out.append(f'{self.ent(e)} {key}:t{t}={v}')
+            elif t == 17:
+                # (What effects look like, in any order; the plain one has a colour.)
+                n, j = rvi(d, j)
+                dots = []
+                for _ in range(n):
+                    p, i = rvi(d, j)
+                    i += 4 if p == 28 else 0
+                    dots.append(d[j:i].hex())
+                    j = i
+                out.append(f'{self.ent(e)} {key}:t{t}={n} {" ".join(sorted(dots))}')
                 continue
             else:
                 out.append(f'{self.ent(e)} {key}:t{t}={d[j:-1].hex()}')

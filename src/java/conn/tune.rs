@@ -270,6 +270,8 @@ impl Play {
         if view == self.view {
             return;
         }
+        // (With less to see the client drops chunks by where it was last told the player is.)
+        self.update_chunks(false);
         self.view = view;
         self.send_view();
         self.update_chunks(true);

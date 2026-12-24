@@ -47,7 +47,8 @@ use super::player_moves::{self, Move};
 use super::arts::{self, Painting};
 use super::skins::{self, OwnSkin};
 use super::sounds::{self, Sound};
-use super::runtime::bindings::flint::plugin::types::{PlantBoneMeal, Tree as PluginTree};
+use super::runtime::bindings::flint::plugin::types::{BlockSeat, PlantBoneMeal, Tree as PluginTree, Vec3};
+use super::whole;
 use super::zip::Zip;
 use super::{
     BlockDrop, BlockDrops, BlockHolds, BlockLook, BlockMaterial, BlockProperty, BlockShape, BlockTurn, BlockValue, CustomBlock, CustomIcon, CustomItem, CustomModel,
@@ -55,7 +56,7 @@ use super::{
 };
 use crate::data::blocks::{self, Custom};
 use crate::data::sounds::Said;
-use crate::data::{items, java_blocks};
+use crate::data::{items, java_blocks, places};
 use crate::game::ItemStack;
 use crate::game::mob::spawn::{self, Biomes, Settings};
 use crate::nbt::{Compound, Tag};
@@ -219,6 +220,9 @@ pub struct Block {
     pub keeps_data: bool,
     /// The names of the properties of its own it has, and their values.
     pub own: Vec<(String, Vec<String>)>,
+    /// The places it takes besides its own, and where one sits on it (the bits of the numbers).
+    pub places: Vec<[i8; 3]>,
+    pub seats: Vec<[u64; 4]>,
     /// Water can fill the rest of its place.
     pub waterlogs: bool,
     /// How it lives, if it is a plant, and how it grows by itself, if it does: as the plugin
@@ -264,6 +268,8 @@ pub struct Drawn {
     /// The model it is drawn with in place of its pictures (an index into
     /// `Registry::models`).
     pub model: Option<usize>,
+    /// Which of its block's places this is. (Java draws all of it in the first.)
+    pub part: usize,
     /// Its geometry on Bedrock, and the pictures that go on it: for each, what the geometry
     /// calls it (a side, or `*` for every side that is not named) and its name in the block
     /// atlas.
@@ -282,6 +288,7 @@ impl Drawn {
             parts: Default::default(),
             textures: [(); 7].map(|_| texture.to_string()),
             model: None,
+            part: 0,
             geometry: FULL_CUBE.into(),
             pictures: vec![("*".into(), texture.into())],
             render: "opaque",
@@ -292,9 +299,19 @@ impl Drawn {
     pub fn looks_like(&self, o: &Drawn) -> bool {
         (&self.parts, self.model) == (&o.parts, o.model)
     }
+
+    /// The same to a Bedrock client, which draws each place of a block with what is in it.
+    pub fn looks_like_on_bedrock(&self, o: &Drawn) -> bool {
+        self.looks_like(o) && self.geometry == o.geometry
+    }
 }
 
 impl Block {
+    /// Drawn with a model, and drawn at all.
+    fn has_model(&self) -> bool {
+        self.look != blocks::Look::Unseen && self.drawn[0].model.is_some()
+    }
+
     /// The properties of its own, each with the value it has in the `i`th of the ways the
     /// block is drawn.
     pub fn values_in(&self, i: usize) -> impl Iterator<Item = (&str, &str)> {
@@ -583,6 +600,7 @@ fn block_problem(b: &CustomBlock) -> Option<String> {
                 .then(|| "a slab lies flat: it can only turn as \"horizontal\", or not at all".into())
         })
         .or_else(|| like_problem(b))
+        .or_else(|| places_problem(b))
         .or_else(|| super::traits::problem(b.item_traits.as_ref()?, &super::ItemBehaviour::Plain))
         .or_else(|| b.item_texture.as_ref().and_then(|png| texture_problem("item's texture", png)))
         .or_else(|| (!b.hardness.is_finite() || b.hardness > 1.0e6).then(|| "its hardness is not a number the game can use".into()))
@@ -612,6 +630,48 @@ fn block_problem(b: &CustomBlock) -> Option<String> {
             (!p.values.iter().map(|v| v.name.as_str()).eq(["false", "true"]))
                 .then(|| format!("the values of the property \"{}\" of leaves are \"false\" and \"true\"", p.name))
         })
+}
+
+/// What is wrong with the places a block takes besides its own, or with its seats, if anything.
+fn places_problem(b: &CustomBlock) -> Option<String> {
+    let places = places_of(b);
+    if !places.is_empty() && (b.plant.is_some() || b.fluid.is_some() || b.decays) {
+        return Some("a plant, leaves and a liquid take one place each".into());
+    }
+    let wrong = |(i, p): (usize, &[i8; 3])| {
+        let [x, y, z] = p;
+        if p.iter().any(|v| !(-1..=1).contains(v)) || *p == [0; 3] {
+            return Some(format!("it cannot take the place {x} {y} {z}: those besides its own are next to it, -1 to 1 each way"));
+        }
+        places[..i].contains(p).then(|| format!("it takes the place {x} {y} {z} twice"))
+    };
+    if let Some(why) = places.iter().enumerate().find_map(wrong) {
+        return Some(why);
+    }
+    if !places.is_empty() && b.properties.iter().any(|p| p.name == places::PART) {
+        return Some(format!("it takes several places, so it cannot have a property of its own called \"{}\": that one says which of them it is", places::PART));
+    }
+    if b.seats.len() > MAX_SEATS {
+        return Some(format!("it has {} seats: it can have {MAX_SEATS}", b.seats.len()));
+    }
+    let out = |seat: &BlockSeat| [seat.at.x, seat.at.y, seat.at.z].iter().any(|v| !(-1.0..=2.0).contains(v));
+    if b.seats.iter().any(|s| !s.turned.is_finite()) {
+        return Some("its seats must be turned by a number of degrees".into());
+    }
+    b.seats.iter().any(out).then(|| "its seats must be within a block of its own place, -1 to 2 each way".into())
+}
+
+/// A seat as `data::blocks::Custom` has it.
+fn seat_numbers(s: &BlockSeat) -> [f64; 4] {
+    [s.at.x, s.at.y, s.at.z, s.turned as f64]
+}
+
+/// The most seats a block can have.
+const MAX_SEATS: usize = 16;
+
+/// The places a block takes besides its own.
+fn places_of(b: &CustomBlock) -> Vec<[i8; 3]> {
+    b.places.iter().map(|&(x, y, z)| [x, y, z]).collect()
 }
 
 /// What is wrong with a block as a sapling, if it is one and anything is. (Whether the trees
@@ -813,7 +873,12 @@ fn property_problem(b: &CustomBlock, i: usize, p: &BlockProperty) -> Option<Stri
 
 /// How many ways there are to combine the values of a block's own properties (1 without any).
 fn ways(b: &CustomBlock) -> usize {
-    b.properties.iter().map(|p| p.values.len()).product()
+    b.properties.iter().map(|p| p.values.len()).product::<usize>() * parts(b)
+}
+
+/// How many places the block takes.
+fn parts(b: &CustomBlock) -> usize {
+    1 + b.places.len()
 }
 
 /// The value each of some properties has in the `i`th of the ways to combine them, by its
@@ -841,6 +906,8 @@ struct With<'a> {
 /// A block as it is in the `i`th way to combine the values of its own properties: what the
 /// last of them to say anything says, and the block's own word for the rest.
 fn with_values(b: &CustomBlock, i: usize) -> With<'_> {
+    // (Which of its places it is in goes on first: see `own_properties`.)
+    let i = i / parts(b);
     let sizes: Vec<usize> = b.properties.iter().map(|p| p.values.len()).collect();
     let said: Vec<(usize, usize, &BlockValue)> = split_ways(&sizes, i).into_iter().enumerate().rev().map(|(p, v)| (p, v, &b.properties[p].values[v])).collect();
     let side = |k: usize| -> Option<Picture> {
@@ -1049,18 +1116,42 @@ fn settle(plugin: &str, b: &mut CustomBlock, models: &[Model]) {
             traits.leaves = super::Leftover::Item("minecraft:bucket".into());
         }
     }
+    let others = places_of(b);
+    if !others.is_empty() {
+        if b.shape != BlockShape::Cube {
+            log::warn!("plugin {plugin}: block \"{}\" is a full cube in each of the places it takes: only a cube can take several", b.name);
+            b.shape = BlockShape::Cube;
+        }
+        if matches!(b.turns, BlockTurn::Axis | BlockTurn::Facing) {
+            log::warn!("plugin {plugin}: block \"{}\" turns four ways: a block that takes several places always stands upright", b.name);
+            b.turns = BlockTurn::Horizontal;
+        }
+    }
     let of_values = b.properties.iter_mut().flat_map(|p| p.values.iter_mut().map(|v| &mut v.model));
     for model in std::iter::once(&mut b.model).chain(of_values) {
         let Some(name) = model else { continue };
         let id = format!("{plugin}:{name}");
         let why = match models.iter().find(|m| m.id == id) {
             None => Some("the plugin has no such model (or it was left out)".to_string()),
-            Some(m) => models::block_problem(&m.elements),
+            Some(m) => {
+                // (What carries a slab on Java covers the ground, so the game draws none there.)
+                if b.shape == BlockShape::Slab && !models::covers_ground(&m.elements) {
+                    log::warn!(
+                        "plugin {plugin}: Java players look under the ground beside block \"{}\": as it is a slab, its model \"{name}\" has to cover all of the ground it stands on",
+                        b.name
+                    );
+                }
+                if others.is_empty() { models::block_problem(&m.elements) } else { whole::problem(&m.elements, &others) }
+            }
         };
         if let Some(why) = why {
             log::error!("plugin {plugin}: block \"{}\" is drawn without its model \"{name}\": {why}", b.name);
             *model = None;
         }
+    }
+    if !others.is_empty() && b.model.is_none() && b.look != BlockLook::Unseen {
+        log::error!("plugin {plugin}: block \"{}\" takes one place only: it needs a model to be drawn over several", b.name);
+        b.places.clear();
     }
     let climbs = matches!(b.shape, BlockShape::Ladder | BlockShape::Chain) || b.plant.as_ref().is_some_and(|p| !p.tall);
     if b.climbable && !climbs {
@@ -1447,7 +1538,9 @@ impl Checked {
                     decays: b.decays,
                     holds: b.holds.as_ref().map(holds_of),
                     keeps_data: b.keeps_data,
-                    own: Box::leak(b.properties.iter().map(own_property).collect()),
+                    own: Box::leak(own_properties(b).into_iter().map(own_property).collect()),
+                    places: Box::leak(places_of(b).into_boxed_slice()),
+                    seats: Box::leak(b.seats.iter().map(seat_numbers).collect()),
                     lights: match b.properties.iter().flat_map(|p| &p.values).any(|v| v.light.is_some()) {
                         true => Box::leak((0..ways(b)).map(|i| Some(with_values(b, i).light)).collect()),
                         false => &[],
@@ -1544,13 +1637,17 @@ impl Registry {
         // that has a picture for it.
         let flat: Vec<Option<Cow<[u8]>>> = declared
             .iter()
-            .map(|(_, b)| match &b.item_texture {
+            .map(|(id, b)| match &b.item_texture {
                 Some(own) => Some(Cow::Borrowed(own.as_slice())),
                 // (Of a tall one the upper half, as of vanilla's.)
                 None if b.fluid.is_some() => Some(Cow::Owned(liquids::bucket(&b.texture))),
                 None if shape_of(b) == blocks::Shape::TallPlant => Some(Cow::Borrowed(b.top.as_ref().unwrap_or(&b.texture).as_slice())),
                 None if shape_of(b).is_hung() => Some(Cow::Owned(hung::icon(shape_of(b), &b.texture))),
                 None if b.plant.is_some() || matches!(shape_of(b), blocks::Shape::Pane | blocks::Shape::Rail(_)) => Some(Cow::Borrowed(b.texture.as_slice())),
+                None if !b.places.is_empty() => {
+                    let id = with_values(b, 0).model.map(|name| format!("{}:{name}", split(id).0));
+                    models.iter().find(|m| Some(&m.id) == id.as_ref()).map(|m| Cow::Owned(whole::icon(m)))
+                }
                 None if b.shape == BlockShape::Door => Some(Cow::Owned(door_icon(&b.texture, b.top.as_ref().unwrap_or(&b.texture)))),
                 None => None,
             })
@@ -1630,6 +1727,7 @@ impl Registry {
             .enumerate()
             .map(|(k, (id, b))| {
                 let (shape, turn) = (shape_of(b), turn_of(b.turns));
+                let others = places_of(b);
                 // (Each picture is looked at once, however many ways the block is drawn.)
                 let seen: HashMap<String, (bool, bool)> =
                     block_files(b).into_iter().map(|(part, png)| (own_part(&block_names, k, part), clear_places(png))).collect();
@@ -1654,11 +1752,14 @@ impl Registry {
                     shape,
                     holds: b.holds.as_ref().map(holds_of),
                     keeps_data: b.keeps_data,
-                    own: b.properties.iter().map(|p| (p.name.clone(), p.values.iter().map(|v| v.name.clone()).collect())).collect(),
+                    own: own_properties(b),
+                    places: places_of(b),
+                    seats: b.seats.iter().map(|s| seat_numbers(s).map(f64::to_bits)).collect(),
                     waterlogs: b.waterlogs,
                     drawn: (0..ways(b))
                         .map(|i| {
                             let with = with_values(b, i);
+                            let part = i % parts(b);
                             let parts = with.pictures.each_ref().map(|(part, _)| own_part(&block_names, k, part.clone()));
                             let textures = parts.clone().map(|part| format!("{}{part}", block_names[k]));
                             let model = with.model.and_then(|name| {
@@ -1666,7 +1767,11 @@ impl Registry {
                                 models.iter().position(|m| m.id == want)
                             });
                             let mut pictures = vec![("*".to_string(), textures[0].clone())];
+                            // (Bedrock draws each place of a block with the part of the model that is in it.)
+                            let whole = model.filter(|_| !others.is_empty()).map(|m| whole::split(&models[m].elements, &others));
+                            let empty = whole.is_some_and(|parts| parts[part].is_empty());
                             match model {
+                                _ if empty => pictures = vec![("*".to_string(), UNSEEN.to_string())],
                                 Some(m) => pictures.extend(models[m].keys.iter().map(|key| (key.clone(), model_picture(&model_names[m], key)))),
                                 None if matches!(shape, blocks::Shape::Door(_)) => pictures.push((doors::UPPER.into(), textures[1].clone())),
                                 None if shape == blocks::Shape::Pane => pictures.push((fences::EDGE.into(), textures[1].clone())),
@@ -1680,6 +1785,8 @@ impl Registry {
                             Drawn {
                                 light: with.light,
                                 geometry: match (model, shape) {
+                                    _ if empty => FULL_CUBE.into(),
+                                    (Some(m), _) if !others.is_empty() => format!("geometry.{}.{}.{part}", model_names[m], block_names[k]),
                                     (Some(m), _) => format!("geometry.{}", model_names[m]),
                                     (None, blocks::Shape::Cube) => FULL_CUBE.into(),
                                     (None, blocks::Shape::Plant | blocks::Shape::TallPlant) => CROSS.into(),
@@ -1704,8 +1811,11 @@ impl Registry {
                                 },
                                 textures,
                                 model,
+                                part,
                                 pictures,
-                                render: {
+                                render: if empty {
+                                    HOLES
+                                } else {
                                     let clear = model.map_or_else(|| any_clear(parts.iter().map(|p| seen[p])), |m| clear_models[m]);
                                     render_method(b, clear, model.is_some())
                                 },
@@ -1737,9 +1847,15 @@ impl Registry {
                 s.actor.push('_');
             }
         }
+        // What a button of a form shows of a block that is drawn with a model: the model as in a slot.
+        let slots: Vec<(&str, Vec<u8>)> = blocks
+            .iter()
+            .filter(|b| items[b.item].icon.is_empty() && b.has_model())
+            .filter_map(|b| Some((b.id.as_str(), whole::icon(&models[b.drawn[0].model?]))))
+            .collect();
         let mut reg = Registry {
-            java: java_pack(&items, &item_art, &blocks, &block_textures, &icons, &icon_textures, &models, &sounds, &mobs, &skins, &paintings, on_screen, &translated, &extra.java),
-            bedrock: bedrock_pack(&items, &item_art, &blocks, &block_textures, &icons, &icon_textures, &models, &sounds, &mobs, &paintings, &categories, &moves, &super::biome_looks::own(), looks_of_players.as_ref(), &translated, &extra.bedrock),
+            java: java_pack(&items, &item_art, &blocks, &block_textures, &slots, &icons, &icon_textures, &models, &sounds, &mobs, &skins, &paintings, on_screen, &translated, &extra.java),
+            bedrock: bedrock_pack(&items, &item_art, &blocks, &block_textures, &slots, &icons, &icon_textures, &models, &sounds, &mobs, &paintings, &categories, &moves, &super::biome_looks::own(), looks_of_players.as_ref(), &translated, &extra.bedrock),
             carrier,
             items,
             categories,
@@ -1769,6 +1885,28 @@ impl Registry {
         let of_mobs = reg.mobs.iter().filter_map(|m| Some((m.loot.clone(), Arc::new(reg.loot_of_mob(m)?))));
         reg.loot = of_blocks.chain(of_mobs).collect();
         Some(reg)
+    }
+
+    /// Where the picture of a plugin's item is, for the button of a form: the sprite in Java's pack
+    /// (`gems:item/ruby`) and the path in Bedrock's.
+    pub fn slot_picture(&self, id: &str) -> Option<(String, String)> {
+        let it = &self.items[*self.by_id.get(id)?];
+        let (ns, name) = split(&it.id);
+        let flat = |file: String| (format!("{ns}:item/{file}"), format!("textures/items/{ns}/{file}"));
+        let Some(b) = it.block.map(|k| &self.blocks[k]).filter(|_| it.icon.is_empty()) else { return Some(flat(name.into())) };
+        if b.has_model() {
+            return Some(flat(format!("slot/{name}")));
+        }
+        let [side, _, _, front, ..] = &b.drawn[0].parts;
+        let part = if b.shape == blocks::Shape::Cube { front } else { side };
+        Some((format!("{ns}:block/{name}{part}"), format!("textures/blocks/{ns}/{name}{part}")))
+    }
+
+    /// The path of one of their icons in Bedrock's pack. (On Java it is a character.)
+    pub fn icon_picture(&self, id: &str) -> Option<String> {
+        self.icon(id)?;
+        let (ns, name) = split(id);
+        Some(format!("textures/items/{ns}/icon/{name}"))
     }
 
     /// The pack Java clients get: none when all there is are biomes.
@@ -1985,6 +2123,14 @@ impl Registry {
     /// a file for it. None when it drops nothing.
     fn loot_of(&self, b: &Block) -> Option<serde_json::Value> {
         let mut pools: Vec<serde_json::Value> = Vec::new();
+        // What a block of several places drops comes from its first.
+        let of_first = |pool: &mut serde_json::Value| {
+            let first = serde_json::json!({ "condition": "minecraft:block_state_property", "block": b.id, "properties": { (places::PART): "0" } });
+            match pool["conditions"].as_array_mut() {
+                Some(conditions) => conditions.insert(0, first),
+                None => pool["conditions"] = serde_json::json!([first]),
+            }
+        };
         if b.drops_when.is_empty() {
             pools.extend(b.drops.iter().filter_map(|d| self.loot_pool(b, d)));
         }
@@ -2038,6 +2184,9 @@ impl Registry {
                 }
             }
             pools.push(serde_json::json!({ "rolls": 1.0, "bonus_rolls": 0.0, "entries": [self.loot_entry(&b.id)], "conditions": [whole] }));
+        }
+        if !b.places.is_empty() {
+            pools.iter_mut().for_each(of_first);
         }
         (!pools.is_empty()).then(|| serde_json::json!({ "type": "minecraft:block", "pools": pools }))
     }
@@ -2116,6 +2265,7 @@ impl Registry {
             holds: b.holds,
             keeps_data: b.keeps_data,
             own: &b.own,
+            places: (&b.places, &b.seats),
             waterlogs: b.waterlogs,
             fireproof: b.fireproof,
             plant: b.plant.as_ref(),
@@ -2152,6 +2302,7 @@ struct BlockFacts<'a> {
     holds: Option<blocks::Holds>,
     keeps_data: bool,
     own: &'a [(String, Vec<String>)],
+    places: (&'a [[i8; 3]], &'a [[u64; 4]]),
     waterlogs: bool,
     fireproof: bool,
     plant: Option<&'a PlantFacts>,
@@ -2319,7 +2470,8 @@ fn body_of(b: &CustomBlock) -> blocks::Body {
         look: look_of(b.look),
         shape,
         turn: turn_of(b.turns),
-        values: ways(b) as u8,
+        values: ways(b) as u16,
+        parts: parts(b) as u8,
         wet: b.waterlogs,
         climbs: b.climbable || shape == blocks::Shape::Ladder,
     }
@@ -2327,9 +2479,19 @@ fn body_of(b: &CustomBlock) -> blocks::Body {
 
 /// A property of a block's own for the block table, which keeps it for as long as the server
 /// runs.
-fn own_property(p: &BlockProperty) -> blocks::OwnProperty {
+fn own_property((name, values): (String, Vec<String>)) -> blocks::OwnProperty {
     let keep = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
-    blocks::OwnProperty { name: keep(p.name.clone()), values: Box::leak(p.values.iter().map(|v| keep(v.name.clone())).collect()) }
+    blocks::OwnProperty { name: keep(name), values: Box::leak(values.into_iter().map(keep).collect()) }
+}
+
+/// The names of a block's own properties, with those of their values. The last one says which of
+/// its places a state is in, for a block that takes several.
+fn own_properties(b: &CustomBlock) -> Vec<(String, Vec<String>)> {
+    let mut own: Vec<_> = b.properties.iter().map(|p| (p.name.clone(), p.values.iter().map(|v| v.name.clone()).collect())).collect();
+    if !b.places.is_empty() {
+        own.push((places::PART.into(), (0..parts(b)).map(|part| part.to_string()).collect()));
+    }
+    own
 }
 
 /// Blocks as the table of what carries them on Java takes them.
@@ -2338,7 +2500,8 @@ fn bodies(blocks: &[Block]) -> impl Iterator<Item = blocks::Body> + '_ {
         look: b.look,
         shape: b.shape,
         turn: b.turn,
-        values: b.own.iter().map(|(_, values)| values.len() as u8).product(),
+        values: b.own.iter().map(|(_, values)| values.len() as u16).product(),
+        parts: 1 + b.places.len() as u8,
         wet: b.waterlogs,
         climbs: b.climbs,
     })
@@ -2462,6 +2625,7 @@ fn java_pack(
     item_art: &[Option<ItemArt>],
     blocks: &[Block],
     block_textures: &[Vec<(String, &[u8])>],
+    slots: &[(&str, Vec<u8>)],
     icons: &[Icon],
     icon_textures: &[&[u8]],
     models: &[Model],
@@ -2762,6 +2926,10 @@ fn java_pack(
         super::pictures::java_files(&mut zip);
     }
     sounds::java_files(sounds, &mut zip);
+    for (id, png) in slots {
+        let (ns, name) = split(id);
+        zip.file(&format!("assets/{ns}/textures/item/slot/{name}.png"), png);
+    }
     mobs::java_files(own_mobs, &mut zip);
     skins::java_files(own_skins, &mut zip);
     arts::java_files(paintings, &mut zip);
@@ -2793,6 +2961,8 @@ fn java_pack(
 /// The name in Bedrock's block atlas of the picture of nothing, which a block that is not
 /// drawn has on all sides. (No block's own picture can be called that.)
 pub const UNSEEN: &str = "flint_unseen";
+/// How it is drawn there: not at all.
+pub const HOLES: &str = "alpha_test_single_sided";
 
 /// How a block sounds on Bedrock (a sound set of `blocks.json`). The game takes the sound of a
 /// door from the same set, so one has the set of vanilla's that open like it.
@@ -2843,6 +3013,7 @@ fn bedrock_pack(
     item_art: &[Option<ItemArt>],
     blocks: &[Block],
     block_textures: &[Vec<(String, &[u8])>],
+    slots: &[(&str, Vec<u8>)],
     icons: &[Icon],
     icon_textures: &[&[u8]],
     models: &[Model],
@@ -2912,6 +3083,14 @@ fn bedrock_pack(
             ));
         }
     }
+    for (id, png) in slots.iter().map(|(id, png)| (*id, png.as_slice())) {
+        let (ns, name) = split(id);
+        files.push((format!("textures/items/{ns}/slot/{name}.png"), png.to_vec()));
+    }
+    for (ic, png) in icons.iter().zip(icon_textures) {
+        let (ns, name) = split(&ic.id);
+        files.push((format!("textures/items/{ns}/icon/{name}.png"), png.to_vec()));
+    }
     if !atlas.is_empty() {
         files.push((
             "textures/item_texture.json".into(),
@@ -2936,6 +3115,7 @@ fn bedrock_pack(
         // The geometry of blocks that are not drawn as a cube, once for all that share it,
         // and the pictures of the models among it.
         let mut shapes: BTreeMap<&str, Vec<u8>> = BTreeMap::new();
+        let mut pictured: BTreeSet<&str> = BTreeSet::new();
         let mut cut_shapes: BTreeMap<String, cuts::Fills> = BTreeMap::new();
         let mut door_shapes: BTreeMap<String, doors::Pose> = BTreeMap::new();
         let mut joined: BTreeSet<blocks::Shape> = BTreeSet::new();
@@ -2952,9 +3132,17 @@ fn bedrock_pack(
             if let Some(m) = d.model.map(|m| &models[m]) {
                 let (ns, name) = split(&m.id);
                 let file = d.geometry.strip_prefix("geometry.").unwrap_or(&d.geometry);
-                if shapes.insert(file, json(models::block_geometry(&d.geometry, &m.elements, |k| Some(m.keys[k].clone())))).is_none() {
+                if d.geometry == FULL_CUBE || shapes.contains_key(file) {
+                    continue;
+                }
+                // (All of the model, or what of it is in one of the block's places.)
+                let part = (!b.places.is_empty()).then(|| whole::split(&m.elements, &b.places).swap_remove(d.part));
+                let elements = part.as_deref().unwrap_or(&m.elements);
+                shapes.insert(file, json(models::block_geometry(&d.geometry, elements, |k| Some(m.keys[k].clone()))));
+                let atlas = file.split('.').next().unwrap_or(file);
+                if pictured.insert(atlas) {
                     for (key, png) in m.keys.iter().zip(&m.textures) {
-                        terrain.insert(model_picture(file, key), serde_json::json!({ "textures": format!("textures/blocks/{ns}/model/{name}/{key}") }));
+                        terrain.insert(model_picture(atlas, key), serde_json::json!({ "textures": format!("textures/blocks/{ns}/model/{name}/{key}") }));
                         files.push((format!("textures/blocks/{ns}/model/{name}/{key}.png"), png.clone()));
                     }
                 }
@@ -2980,7 +3168,7 @@ fn bedrock_pack(
                 shapes.entry(file).or_insert_with(|| json(models::block_geometry(id, &models::box_elements(from, to), |_| None)));
             }
         }
-        files.extend(shapes.into_iter().map(|(file, geo)| (format!("models/blocks/{file}.geo.json"), geo)));
+        files.extend(shapes.into_iter().map(|(file, geo)| (format!("models/blocks/{}.geo.json", file.replace('.', "-")), geo)));
         for (name, pose) in door_shapes {
             let geo = models::block_geometry(&format!("geometry.{name}"), &pose.elements(), |picture| (picture == 1).then(|| doors::UPPER.to_string()));
             files.push((format!("models/blocks/{name}.geo.json"), json(geo)));
@@ -3008,7 +3196,8 @@ fn bedrock_pack(
                 files.push((path, geo));
             }
         }
-        if blocks.iter().any(|b| b.look == blocks::Look::Unseen) {
+        let nothing = |d: &Drawn| d.pictures.iter().any(|(_, picture)| picture == UNSEEN);
+        if blocks.iter().any(|b| b.look == blocks::Look::Unseen || b.drawn.iter().any(nothing)) {
             // What a block that is not drawn is drawn with.
             terrain.insert(UNSEEN.into(), serde_json::json!({ "textures": "textures/blocks/flint_unseen" }));
             files.push(("textures/blocks/flint_unseen.png".into(), Image::new(16, 16).encode_png()));
@@ -3141,6 +3330,8 @@ pub mod tests {
             fluid: None,
             climbable: false,
             sounds: None,
+            places: Vec::new(),
+            seats: Vec::new(),
         }
     }
 
@@ -3158,6 +3349,19 @@ pub mod tests {
             name: "wheel".into(),
             model: r##"{"elements": [{"from": [1, 7, 1], "to": [15, 9, 15], "faces": {"up": {"texture": "#side"}, "north": {"texture": "#rim"}}}]}"##.into(),
             textures: vec![("side".into(), png(16, [120, 120, 120, 255])), ("rim".into(), png(16, [60, 60, 60, 255]))],
+        }
+    }
+
+    /// The model of the block of several places every test build has: a seat over two of them and
+    /// a post.
+    fn bench_model() -> CustomModel {
+        let faces = r##"{"up": {"texture": "#wood"}, "north": {"texture": "#wood"}, "south": {"texture": "#wood"}, "east": {"texture": "#wood"}, "west": {"texture": "#wood"}}"##;
+        CustomModel {
+            name: "zinc_bench".into(),
+            model: format!(
+                r#"{{"elements": [{{"from": [0, 0, 0], "to": [32, 8, 16], "faces": {faces}}}, {{"from": [20, 8, 4], "to": [28, 32, 12], "faces": {faces}}}]}}"#
+            ),
+            textures: vec![("wood".into(), png(16, [150, 110, 60, 255]))],
         }
     }
 
@@ -3387,7 +3591,21 @@ pub mod tests {
             let hard = [("minecraft:lava", "minecraft:sandstone"), (blocks::TEST_BRINE, "minecraft:clay")];
             let yolk = CustomBlock { fluid: flows(10, 3, false, &hard), ..block("yolk", "Yolk") };
             let zest = CustomBlock { fluid: flows(5, 5, true, &[]), light: 7, top: Some(png(16, [250, 250, 90, 255])), ..block("zest", "Zest") };
-            let blocks = [planks, stone, krate, window, shaft, step, axle, herb, bin].into_iter().chain(yard).chain([leaves, sapling, shrub, sprout, vine, yolk, zest]);
+            // Two places wide, with a post on the second of them.
+            let bench = CustomBlock {
+                material: BlockMaterial::Wood,
+                hardness: 2.0,
+                blast_resistance: 3.0,
+                turns: BlockTurn::Horizontal,
+                model: Some("zinc_bench".into()),
+                places: vec![(1, 0, 0), (1, 1, 0)],
+                seats: [(0.5, 0.0), (1.5, 90.0)].map(|(x, turned)| BlockSeat { at: Vec3 { x, y: 0.5, z: 0.5 }, turned }).to_vec(),
+                keeps_data: true,
+                waterlogs: true,
+                properties: vec![BlockProperty { name: "used".into(), values: vec![value("false"), value("true")] }],
+                ..block("zinc_bench", "Zinc Bench")
+            };
+            let blocks = [planks, stone, krate, window, shaft, step, axle, herb, bin].into_iter().chain(yard).chain([leaves, sapling, shrub, sprout, vine, yolk, zest, bench]);
             let declared = Declared {
                 skins: vec![("flint_test".into(), crate::plugin::CustomSkin { name: "keeper".into(), picture: png(64, [120, 80, 40, 255]), slim: true })],
                 player_animations: vec![(
@@ -3406,7 +3624,7 @@ pub mod tests {
                 icons: Vec::new(),
                 recipes: Vec::new(),
                 loot: Vec::new(),
-                models: vec![("flint_test".into(), test_model())],
+                models: vec![("flint_test".into(), test_model()), ("flint_test".into(), bench_model())],
                 ..Default::default()
             };
             Registry::build(check(declared), 900).expect("test content")
@@ -4020,7 +4238,7 @@ pub mod tests {
         assert!(java.iter().any(|(n, _)| n == "assets/flint_test/textures/block/crate_front.png"));
         let states = parsed(&java, "assets/minecraft/blockstates/note_block.json");
         let ways = plugin_states(&test.blocks);
-        assert_eq!(ways.len(), 34 + 6 + 80 + 160 + 32 + 32 + 324 + (4 + 2 + 16 + 20 + 24 + 24) + 2 + 1 + 2 + 1 + 2 * 16 + 6 + 8 + 4 + 16 + 1, "those with the states of vanilla's come after the others");
+        assert_eq!(ways.len(), 34 + 6 + 80 + 160 + 32 + 32 + 324 + (4 + 2 + 16 + 20 + 24 + 24) + 2 + 1 + 2 + 1 + 2 * 16 + 6 + 8 + 4 + 16 + 1 + 48, "those with the states of vanilla's come after the others");
         let carriers = java_blocks::carriers(bodies(&test.blocks));
         let note = carriers.iter().find(|c| c.name == java_blocks::CARRIER).unwrap();
         // (After the six states of the axle, which the note block does not carry.)
@@ -4049,11 +4267,18 @@ pub mod tests {
         let mut leaves: std::collections::BTreeMap<&str, usize> = Default::default();
         for v in states["variants"].as_object().unwrap().values() {
             *leaves.entry(v["model"].as_str().unwrap()).or_default() += 1;
-            assert_eq!(v.as_object().unwrap().len(), 1, "{v}");
+            // (Of these only the bench turns.)
+            assert!(v.as_object().unwrap().len() == 1 || v["model"] == "flint_test:block/zinc_bench", "{v}");
         }
         assert_eq!(
             leaves.into_iter().collect::<Vec<_>>(),
-            [("flint_test:block/unseen/shaft", 1), ("flint_test:block/window", 2), ("flint_test:block/yew_leaves", 2), ("minecraft:block/spruce_leaves", 23)]
+            [
+                ("flint_test:block/unseen/shaft", 1),
+                ("flint_test:block/window", 2),
+                ("flint_test:block/yew_leaves", 2),
+                ("flint_test:block/zinc_bench", 16),
+                ("minecraft:block/spruce_leaves", 7)
+            ]
         );
         assert_eq!(
             parsed(&java, "assets/flint_test/models/block/unseen/shaft.json"),
@@ -4142,8 +4367,8 @@ pub mod tests {
         // (With 24 for stairs, the upper half of slabs, 8 for doors, 4 each for trapdoors and
         // gates, one each for fences, walls and panes, one each for the items of the first two, and
         // for what lies flat a sheet, two for plates and three for rails, nine for liquids, and five for a ladder,
-        // a chain, a lantern in both ways and a board.)
-        assert_eq!(bedrock.iter().filter(|(n, _)| n.starts_with("models/blocks/")).count(), 2 + 25 + 16 + 5 + 6 + 9 + 5);
+        // a chain, a lantern in both ways and a board. And three for the places of the bench.)
+        assert_eq!(bedrock.iter().filter(|(n, _)| n.starts_with("models/blocks/")).count(), 2 + 25 + 16 + 5 + 6 + 9 + 5 + 3);
         let terrain = parsed(&bedrock, "textures/terrain_texture.json");
         assert_eq!(terrain["texture_data"]["flint_flint_test_wheel.rim"]["textures"], "textures/blocks/flint_test/model/wheel/rim");
         assert_eq!(file(&bedrock, "textures/blocks/flint_test/model/wheel/rim.png"), png(16, [60, 60, 60, 255]));
@@ -4155,6 +4380,73 @@ pub mod tests {
             let real = crate::data::outlines::bounds(def.default, [0; 3]).unwrap();
             assert_eq!(real.map(|c| c as f32 * 16.0), [from[0], from[1], from[2], to[0], to[1], to[2]], "{id}");
         }
+    }
+
+    /// Of a block that takes several places Java draws all in the first and nothing in the others,
+    /// and Bedrock in each what is in it. In a slot it is a picture of the model.
+    #[test]
+    fn a_block_of_several_places_goes_into_both_packs() {
+        let test = test_content();
+        let java = super::super::zip::read(&test.java.zip);
+        let bench = blocks::registry().block(blocks::TEST_BENCH).unwrap();
+        let states = parsed(&java, "assets/minecraft/blockstates/spruce_leaves.json");
+        for (facing, turned) in [("north", None), ("east", Some(90)), ("south", Some(180)), ("west", Some(270))] {
+            let state = bench.state(|k| (k == "facing").then_some(facing));
+            let shown = &states["variants"][java_blocks::variant(blocks::registry(), java_blocks::shown(state))];
+            assert_eq!((shown["model"].as_str(), shown["y"].as_u64()), (Some("flint_test:block/zinc_bench"), turned), "{facing}");
+        }
+        let model = parsed(&java, "assets/flint_test/models/model/zinc_bench.json");
+        let reach = |to: &str| model["elements"].as_array().unwrap().iter().map(|e| e[to][0].as_f64().unwrap()).fold(0.0, f64::max);
+        assert_eq!(reach("to"), 32.0, "all of it");
+        assert!(!java.iter().any(|(n, _)| n.ends_with("blockstates/barrier.json")), "a barrier looks like nothing by itself");
+
+        let b = test.block(blocks::TEST_BENCH).unwrap();
+        let bedrock = super::super::zip::read(&test.bedrock.zip);
+        // (The first is the half of the seat over it, the second the other half and the lower part of
+        // the post, the third the rest of the post.)
+        for (part, boxes) in [vec![[16.0, 8.0, 16.0]], vec![[16.0, 8.0, 16.0], [8.0, 8.0, 8.0]], vec![[8.0, 16.0, 8.0]]].into_iter().enumerate() {
+            assert_eq!(b.drawn[part].part, part);
+            let id = &b.drawn[part].geometry;
+            let mut all = bedrock.iter().filter(|(n, _)| n.starts_with("models/blocks/")).map(|(n, _)| parsed(&bedrock, n));
+            let geo = all.find(|geo| geo["minecraft:geometry"][0]["description"]["identifier"] == **id).unwrap_or_else(|| panic!("no {id}"));
+            let bones = geo["minecraft:geometry"][0]["bones"].as_array().unwrap();
+            let mut sizes: Vec<_> = bones.iter().flat_map(|bone| bone["cubes"].as_array().into_iter().flatten()).map(|c| c["size"].clone()).collect();
+            sizes.sort_by_key(|size| std::cmp::Reverse(size[0].as_f64().unwrap() as i32));
+            assert_eq!(serde_json::json!(sizes), serde_json::json!(boxes), "{part}");
+        }
+        // The item: a picture on both.
+        let item = &test.items[b.item];
+        assert_eq!(parsed(&java, "assets/flint_test/items/zinc_bench.json")["model"]["type"], "minecraft:model");
+        let picture = Image::decode_png(file(&java, "assets/flint_test/textures/item/zinc_bench.png")).unwrap();
+        assert!(picture.w >= 64 && picture.rgba.chunks(4).filter(|p| p[3] == 255).count() > 500, "{}", picture.w);
+        let atlas = parsed(&bedrock, "textures/item_texture.json");
+        assert!(!item.icon.is_empty() && atlas["texture_data"][&item.icon].is_object(), "{:?}", item.icon);
+    }
+
+    /// What the button of a form shows of a plugin's item or icon is there for both editions.
+    #[test]
+    fn pictures_for_buttons_are_in_both_packs() {
+        let gems = Declared { items: vec![("gems".into(), item("ruby", "Ruby"))], icons: vec![("gems".into(), icon("coin", 16, 16, [255, 200, 0, 255]))], ..Default::default() };
+        let gems = Registry::build(check(gems), 900).unwrap();
+        for reg in [test_content(), &gems] {
+            let (java, bedrock) = (super::super::zip::read(&reg.java.zip), super::super::zip::read(&reg.bedrock.zip));
+            for it in &reg.items {
+                let (sprite, path) = reg.slot_picture(&it.id).unwrap();
+                let (ns, sprite) = sprite.split_once(':').unwrap();
+                assert_eq!(file(&java, &format!("assets/{ns}/textures/{sprite}.png")), file(&bedrock, &format!("{path}.png")), "{}", it.id);
+            }
+            for ic in &reg.icons {
+                assert!(!file(&bedrock, &format!("{}.png", reg.icon_picture(&ic.id).unwrap())).is_empty());
+            }
+        }
+        assert_eq!(gems.slot_picture("gems:ruby").unwrap(), ("gems:item/ruby".into(), "textures/items/gems/ruby".into()));
+        assert_eq!(gems.icon_picture("gems:coin").unwrap(), "textures/items/gems/icon/coin");
+        assert_eq!((gems.slot_picture("gems:coin"), gems.icon_picture("gems:ruby")), (None, None));
+        // A block with a model as one sees it in a slot, one without by its front.
+        let test = test_content();
+        let modelled = test.blocks.iter().find(|b| b.has_model() && test.items[b.item].icon.is_empty()).unwrap();
+        assert!(test.slot_picture(&modelled.id).unwrap().0.contains(":item/slot/"), "{}", modelled.id);
+        assert!(test.slot_picture("flint_test:crate").unwrap().0.starts_with("flint_test:block/crate"));
     }
 
     /// Stairs and slabs are drawn with the game's own models on Java, turned as it turns them,

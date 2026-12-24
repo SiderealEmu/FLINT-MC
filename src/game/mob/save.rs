@@ -5,7 +5,7 @@
 use super::types_gen::{base, meta};
 use super::{DROP_CHANCE, Leash, Mob, MobType, SpawnReason, own, slot, types};
 use crate::game::ItemStack;
-use crate::nbt::{Compound, Tag};
+use crate::nbt::{Compound, Picked, Tag, Want};
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -54,26 +54,26 @@ const REASON: &str = "flint:spawn_reason";
 
 /// The only players who are shown an entity (`Mob::seen_by`): a list of UUIDs. Not a field of
 /// vanilla's either; only a plugin's entities have it.
-const SEEN_BY: &str = "flint:seen_by";
+pub const SEEN_BY: &str = "flint:seen_by";
 
 /// Whether an entity is not kept with its chunk (`Mob::unsaved`). It is told all the same: one that
 /// goes to another dimension is made anew there from this.
 const UNSAVED: &str = "flint:unsaved";
 
-pub fn save_unsaved(c: &mut Compound, unsaved: bool) {
-    if unsaved {
-        c.insert(UNSAVED, Tag::Byte(1));
-    }
+pub fn save_unsaved(c: &mut Picked, unsaved: bool) {
+    c.put_some(UNSAVED, || unsaved.then_some(Tag::Byte(1)));
 }
 
 pub fn read_unsaved(c: &Compound) -> bool {
     c.flag(UNSAVED)
 }
 
-pub fn save_seen_by(c: &mut Compound, by: Option<&[Uuid]>) {
-    if let Some(by) = by {
-        c.insert(SEEN_BY, Tag::List(11, by.iter().map(|&u| uuid_tag(u)).collect()));
-    }
+pub fn save_seen_by(c: &mut Picked, by: Option<&[Uuid]>) {
+    c.put_some(SEEN_BY, || by.map(uuid_list));
+}
+
+pub fn uuid_list(all: &[Uuid]) -> Tag {
+    Tag::List(11, all.iter().map(|&u| uuid_tag(u)).collect())
 }
 
 pub fn read_seen_by(c: &Compound) -> Option<Arc<[Uuid]>> {
@@ -82,101 +82,95 @@ pub fn read_seen_by(c: &Compound) -> Option<Arc<[Uuid]>> {
 
 /// `save`, and why it came where `plugins` run, which may ask for it when it is back.
 pub fn save_known(m: &Mob, plugins: bool) -> Compound {
-    let mut c = save(m);
-    if plugins && m.t.has(MobType::LIVING) && m.first_reason() != SpawnReason::Load {
-        c.insert(REASON, Tag::String(m.first_reason().name().into()));
-    }
-    c
+    save_some(m, plugins, Want::ALL)
 }
 
 /// A mob as vanilla saves it, with its `id`.
 pub fn save(m: &Mob) -> Compound {
-    let mut c = Compound::new();
-    c.insert("id", Tag::String(format!("minecraft:{}", m.t.name)));
-    if let Some(own) = m.own.map(|o| o.id.as_str()).or(m.missing_own.as_deref()) {
-        c.insert(own::KEY, Tag::String(own.into()));
-    }
+    save_some(m, false, Want::ALL)
+}
+
+/// What every entity and living thing writes here itself; all else may come from its kind.
+/// (`only_what_is_asked_for` holds it against every kind.)
+const GENERAL: &[&str] = &[
+    "id", "Pos", "Motion", "Rotation", "fall_distance", "Fire", "Air", "OnGround", "Invulnerable", "PortalCooldown", "invulnerable_time", "UUID", "CustomName",
+    "CustomNameVisible", "Silent", "NoGravity", "Glowing", "TicksFrozen", "HasVisualFire", "Tags", "data", "Health", "HurtTime", "DeathTime", "AbsorptionAmount", "attributes",
+    "active_effects", "equipment", "NoAI", "PersistenceRequired", "Brain", "Passengers",
+];
+
+/// The fields of a mob's save that somebody asks for (there may be more). `plugins`: also why it
+/// was in the world at first.
+pub fn save_some(m: &Mob, plugins: bool, want: Want) -> Compound {
+    let mut c = Picked::new(want);
+    c.put("id", || Tag::String(format!("minecraft:{}", m.t.name)));
+    c.put_some(own::KEY, || Some(Tag::String(m.own.map(|o| o.id.as_str()).or(m.missing_own.as_deref())?.into())));
     save_seen_by(&mut c, m.seen_by.as_deref());
     save_unsaved(&mut c, m.unsaved);
     // Entity
-    c.insert("Pos", doubles(m.pos));
-    c.insert("Motion", doubles(m.vel));
-    c.insert("Rotation", Tag::List(5, vec![Tag::Float(m.yaw), Tag::Float(m.pitch)]));
-    c.insert("fall_distance", Tag::Double(m.fall_distance));
-    c.insert("Fire", Tag::Short(m.fire_ticks as i16));
-    c.insert("Air", Tag::Short(m.air as i16));
-    c.insert("OnGround", byte(m.on_ground));
-    c.insert("Invulnerable", byte(m.invulnerable));
-    c.insert("PortalCooldown", Tag::Int(m.portal.cooldown));
-    if m.spared > 0 {
-        c.insert("invulnerable_time", Tag::Int(m.spared));
-    }
-    c.insert("UUID", uuid_tag(m.uuid));
-    if let Some(n) = &m.custom_name {
-        c.insert("CustomName", (**n).clone());
-    }
-    if m.data.bool(meta::ENTITY_CUSTOM_NAME_VISIBLE) {
-        c.insert("CustomNameVisible", byte(true));
-    }
-    if m.silent {
-        c.insert("Silent", byte(true));
-    }
-    if m.no_gravity {
-        c.insert("NoGravity", byte(true));
-    }
-    if m.glowing {
-        c.insert("Glowing", byte(true));
-    }
-    if m.frozen_ticks > 0 {
-        c.insert("TicksFrozen", Tag::Int(m.frozen_ticks));
-    }
-    if m.visual_fire {
-        c.insert("HasVisualFire", byte(true));
-    }
-    if !m.tags.is_empty() {
-        // Vanilla keeps them in a HashSet and saves them in its order.
-        let mut tags = m.tags.to_vec();
-        crate::nbt::java_set_order(&mut tags);
-        c.insert("Tags", Tag::List(8, tags.into_iter().map(Tag::String).collect()));
-    }
-    if let Some(d) = &m.custom_data {
-        c.insert("data", Tag::Compound((**d).clone()));
-    }
+    c.put("Pos", || doubles(m.pos));
+    c.put("Motion", || doubles(m.vel));
+    c.put("Rotation", || Tag::List(5, vec![Tag::Float(m.yaw), Tag::Float(m.pitch)]));
+    c.put("fall_distance", || Tag::Double(m.fall_distance));
+    c.put("Fire", || Tag::Short(m.fire_ticks as i16));
+    c.put("Air", || Tag::Short(m.air as i16));
+    c.put("OnGround", || byte(m.on_ground));
+    c.put("Invulnerable", || byte(m.invulnerable));
+    c.put("PortalCooldown", || Tag::Int(m.portal.cooldown));
+    c.put_some("invulnerable_time", || (m.spared > 0).then(|| Tag::Int(m.spared)));
+    c.put("UUID", || uuid_tag(m.uuid));
+    c.put_some("CustomName", || m.custom_name.as_ref().map(|n| (**n).clone()));
+    c.put_some("CustomNameVisible", || m.data.bool(meta::ENTITY_CUSTOM_NAME_VISIBLE).then(|| byte(true)));
+    c.put_some("Silent", || m.silent.then(|| byte(true)));
+    c.put_some("NoGravity", || m.no_gravity.then(|| byte(true)));
+    c.put_some("Glowing", || m.glowing.then(|| byte(true)));
+    c.put_some("TicksFrozen", || (m.frozen_ticks > 0).then(|| Tag::Int(m.frozen_ticks)));
+    c.put_some("HasVisualFire", || m.visual_fire.then(|| byte(true)));
+    c.put_some("Tags", || tag_list(&m.tags));
+    c.put_some("data", || m.custom_data.as_ref().map(|d| Tag::Compound((**d).clone())));
     if m.t.has(MobType::LIVING) {
         // `LivingEntity` only; other entities have no such field.
-        c.insert("current_impulse_context_reset_grace_time", Tag::Int(m.impulse.0));
-        if let Some(p) = &m.impulse.1 {
-            c.insert("current_explosion_impact_pos", doubles(**p));
-        }
+        c.put("current_impulse_context_reset_grace_time", || Tag::Int(m.impulse.0));
+        c.put_some("current_explosion_impact_pos", || m.impulse.1.as_ref().map(|p| doubles(**p)));
         save_living(m, &mut c);
     } else if m.t.is_a(base::LEASHABLE) {
         // Boats keep their lead too (`AbstractBoat.addAdditionalSaveData`).
-        save_leash(m, &mut c);
+        c.put_some("leash", || leash_tag(m));
     }
-    if let Some(r) = &m.raider {
-        super::kinds::raider::save(r, &mut c);
+    if want.beyond(GENERAL) {
+        if let Some(r) = &m.raider {
+            super::kinds::raider::save(r, &mut c.data);
+        }
+        m.b.save(m, &mut c.data);
     }
-    m.b.save(m, &mut c);
     // `LivingEntity.addAdditionalSaveData`: the memories a brain keeps (`Brain.pack`); every
     // living thing has a brain, if an empty one.
     if m.t.has(MobType::LIVING) {
-        c.insert("Brain", Tag::Compound(m.ai.mind.save()));
+        c.put("Brain", || Tag::Compound(m.ai.mind.save()));
+        if plugins && m.first_reason() != SpawnReason::Load {
+            c.put(REASON, || Tag::String(m.first_reason().name().into()));
+        }
     }
-    c
+    c.data
+}
+
+/// Scoreboard tags: vanilla keeps them in a HashSet and saves them in its order.
+pub fn tag_list(tags: &[String]) -> Option<Tag> {
+    let mut tags = Some(tags).filter(|t| !t.is_empty())?.to_vec();
+    crate::nbt::java_set_order(&mut tags);
+    Some(Tag::List(8, tags.into_iter().map(Tag::String).collect()))
 }
 
 /// `writeLeashData` (`LeashData.CODEC`): a knot is saved as its fence block, any other
 /// holder by UUID.
-fn save_leash(m: &Mob, c: &mut Compound) {
-    match &m.leash {
-        Some(Leash::Knot(p) | Leash::Tied(_, p)) => c.insert("leash", Tag::IntArray(p.to_vec())),
-        Some(Leash::Uuid(u) | Leash::Entity(_, u)) => {
+fn leash_tag(m: &Mob) -> Option<Tag> {
+    Some(match m.leash.as_ref()? {
+        Leash::Knot(p) | Leash::Tied(_, p) => Tag::IntArray(p.to_vec()),
+        Leash::Uuid(u) | Leash::Entity(_, u) => {
             let mut l = Compound::new();
             l.insert("UUID", uuid_tag(*u));
-            c.insert("leash", Tag::Compound(l));
+            Tag::Compound(l)
         }
-        None => {}
-    }
+    })
 }
 
 /// `readLeashData`: a lead in the data waits for its holder (`leash::tick` finds it).
@@ -189,94 +183,64 @@ fn load_leash(m: &mut Mob, c: &Compound) {
     };
 }
 
-fn save_living(m: &Mob, c: &mut Compound) {
-    c.insert("Health", Tag::Float(m.health));
-    c.insert("HurtTime", Tag::Short(m.hurt_time as i16));
-    c.insert("DeathTime", Tag::Short(m.death_time as i16));
+fn save_living(m: &Mob, c: &mut Picked) {
+    c.put("Health", || Tag::Float(m.health));
+    c.put("HurtTime", || Tag::Short(m.hurt_time as i16));
+    c.put("DeathTime", || Tag::Short(m.death_time as i16));
     if let Some((_, uuid)) = m.last_hurt_by_player {
-        c.insert("last_hurt_by_player", uuid_tag(uuid));
-        c.insert("last_hurt_by_player_memory_time", Tag::Int(m.last_hurt_by_player_time));
+        c.put("last_hurt_by_player", || uuid_tag(uuid));
+        c.put("last_hurt_by_player_memory_time", || Tag::Int(m.last_hurt_by_player_time));
     }
     if let Some(uuid) = m.last_hurt_by_uuid {
-        c.insert("last_hurt_by_mob", uuid_tag(uuid));
-        c.insert("ticks_since_last_hurt_by_mob", Tag::Int(m.age.wrapping_sub(m.last_hurt_by_mob_time) as i32));
+        c.put("last_hurt_by_mob", || uuid_tag(uuid));
+        c.put("ticks_since_last_hurt_by_mob", || Tag::Int(m.age.wrapping_sub(m.last_hurt_by_mob_time) as i32));
     }
-    c.insert("AbsorptionAmount", Tag::Float(m.absorption));
-    c.insert("attributes", m.attrs.to_nbt(m.t, m.age > 0, |a| m.usual_attr(a)));
-    if !m.effects.is_empty() {
-        c.insert("active_effects", Tag::List(10, m.effects.iter().map(|e| Tag::Compound(e.write())).collect()));
-    }
-    c.insert("FallFlying", byte(m.data.flag(meta::ENTITY_SHARED_FLAGS, super::data::flag::FALL_FLYING)));
-    if let Some(bed) = super::sleep::bed(m) {
-        c.insert("sleeping_pos", Tag::IntArray(bed.to_vec()));
-    }
-    let mut eq = Compound::new();
-    for (s, name) in slot::NAMES.iter().enumerate() {
-        if !m.equipment[s].is_empty() {
-            eq.insert(*name, Tag::Compound(m.equipment[s].to_nbt()));
-        }
-    }
-    if !eq.0.is_empty() {
-        c.insert("equipment", Tag::Compound(eq));
-    }
-    if let Some(icon) = &m.locator_icon {
-        c.insert("locator_bar_icon", Tag::Compound((**icon).clone()));
-    }
+    c.put("AbsorptionAmount", || Tag::Float(m.absorption));
+    c.put("attributes", || m.attrs.to_nbt(m.t, m.age > 0, |a| m.usual_attr(a)));
+    c.put_some("active_effects", || (!m.effects.is_empty()).then(|| Tag::List(10, m.effects.iter().map(|e| Tag::Compound(e.write())).collect())));
+    c.put("FallFlying", || byte(m.data.flag(meta::ENTITY_SHARED_FLAGS, super::data::flag::FALL_FLYING)));
+    c.put_some("sleeping_pos", || super::sleep::bed(m).map(|bed| Tag::IntArray(bed.to_vec())));
+    // One entry for each slot that has something to tell, if any has.
+    let slots = |of: &dyn Fn(usize) -> Option<Tag>| {
+        let c = Compound::of(slot::NAMES.iter().enumerate().filter_map(|(s, name)| Some((name.to_string(), of(s)?))).collect());
+        (!c.0.is_empty()).then_some(Tag::Compound(c))
+    };
+    c.put_some("equipment", || slots(&|s| (!m.equipment[s].is_empty()).then(|| Tag::Compound(m.equipment[s].to_nbt()))));
+    c.put_some("locator_bar_icon", || m.locator_icon.as_ref().map(|icon| Tag::Compound((**icon).clone())));
     if !m.t.is_a(base::MOB) {
         return;
     }
     // Mob
-    c.insert("CanPickUpLoot", byte(m.b.can_pick_up_loot(m)));
-    c.insert("PersistenceRequired", byte(m.persistent));
-    c.insert("LeftHanded", byte(m.left_handed));
+    c.put("CanPickUpLoot", || byte(m.b.can_pick_up_loot(m)));
+    c.put("PersistenceRequired", || byte(m.persistent));
+    c.put("LeftHanded", || byte(m.left_handed));
     if let Some(l) = &m.death_loot {
-        if let Some(t) = &l.0 {
-            c.insert("DeathLootTable", Tag::String(t.clone()));
-        }
-        if l.1 != 0 {
-            c.insert("DeathLootTableSeed", Tag::Long(l.1));
-        }
+        c.put_some("DeathLootTable", || l.0.clone().map(Tag::String));
+        c.put_some("DeathLootTableSeed", || (l.1 != 0).then_some(Tag::Long(l.1)));
     }
-    if m.no_ai {
-        c.insert("NoAI", byte(true));
-    }
-    let mut dc = Compound::new();
-    for (s, name) in slot::NAMES.iter().enumerate() {
-        let ch = m.drop_chances[s];
-        if ch != DROP_CHANCE {
-            dc.insert(*name, Tag::Float(ch));
-        }
-    }
-    if !dc.0.is_empty() {
-        c.insert("drop_chances", Tag::Compound(dc));
-    }
-    save_leash(m, c);
+    c.put_some("NoAI", || m.no_ai.then(|| byte(true)));
+    c.put_some("drop_chances", || slots(&|s| Some(m.drop_chances[s]).filter(|&ch| ch != DROP_CHANCE).map(Tag::Float)));
+    c.put_some("leash", || leash_tag(m));
     if let Some((p, r)) = m.home {
-        c.insert("home_pos", Tag::IntArray(p.to_vec()));
-        c.insert("home_radius", Tag::Int(r));
+        c.put("home_pos", || Tag::IntArray(p.to_vec()));
+        c.put("home_radius", || Tag::Int(r));
     }
     if m.t.is_a(base::AGEABLEMOB) && m.b.can_be_a_baby(m) {
-        c.insert("Age", Tag::Int(m.baby_age));
-        c.insert("ForcedAge", Tag::Int(m.forced_age));
-        c.insert("AgeLocked", byte(m.data.bool(meta::AGEABLE_MOB_AGE_LOCKED)));
+        c.put("Age", || Tag::Int(m.baby_age));
+        c.put("ForcedAge", || Tag::Int(m.forced_age));
+        c.put("AgeLocked", || byte(m.data.bool(meta::AGEABLE_MOB_AGE_LOCKED)));
     }
     if m.t.is_a(base::ANIMAL) {
-        c.insert("InLove", Tag::Int(m.in_love));
-        if let Some(u) = m.love_cause {
-            c.insert("LoveCause", uuid_tag(u));
-        }
+        c.put("InLove", || Tag::Int(m.in_love));
+        c.put_some("LoveCause", || m.love_cause.map(uuid_tag));
     }
     if m.t.is_a(base::TAMABLEANIMAL) {
-        if let Some(u) = m.owner {
-            c.insert("Owner", uuid_tag(u));
-        }
-        c.insert("Sitting", byte(m.sitting));
+        c.put_some("Owner", || m.owner.map(uuid_tag));
+        c.put("Sitting", || byte(m.sitting));
     }
     if m.t.is_a(base::NEUTRALMOB) {
-        c.insert("anger_end_time", Tag::Long(m.anger_end));
-        if let Some(u) = m.angry_at {
-            c.insert("angry_at", uuid_tag(u));
-        }
+        c.put("anger_end_time", || Tag::Long(m.anger_end));
+        c.put_some("angry_at", || m.angry_at.map(uuid_tag));
     }
 }
 
@@ -456,6 +420,10 @@ pub fn carry_on(mut old: Mob, new: &mut Mob) {
         data.become_like(&new.data, &same);
         data
     };
+    if new.t.has(MobType::LIVING) {
+        // (`setHealth` cuts it to what it may be by now, also where the data says nothing of it.)
+        new.data.set_float(meta::LIVING_ENTITY_HEALTH, new.health);
+    }
     if new.effects.is_empty() && old.effects.is_empty() {
         // (`setGlowingTag`: the glow of an effect that data took away goes with the next data.)
         new.set_shared_flag(super::data::flag::GLOWING, new.glowing);

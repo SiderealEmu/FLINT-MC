@@ -233,11 +233,12 @@ impl Sim {
             Ib::Brushable | Ib::Conduit | Ib::CreakingHeart | Ib::Sponge | Ib::WetSponge | Ib::FrostedIce | Ib::BrittleIce | Ib::CoralBlock | Ib::Coral | Ib::SnifferEgg | Ib::Spring | Ib::Beacon | Ib::MossCarpet | Ib::DriedGhast | Ib::Skull | Ib::Banner | Ib::Campfire | Ib::Chest => Use::Pass,
             Ib::Cauldron => self.cauldron_use(id, slot, pos, state),
             // One left behind without its block entity goes at a touch.
-            Ib::MovingPiston if self.world.block_entity(pos[0], pos[1], pos[2]).is_none() => {
+            Ib::MovingPiston if hand == 0 && self.world.block_entity(pos[0], pos[1], pos[2]).is_none() => {
                 self.remove_block(pos, false);
                 Use::Bare
             }
             Ib::MovingPiston => Use::Pass,
+            Ib::DragonEgg | Ib::Light if hand != 0 => Use::Pass,
             Ib::DragonEgg => self.dragon_egg_use(id, pos, state),
             Ib::Hive => self.hive_use(id, slot, pos, state),
             Ib::Pumpkin => self.pumpkin_use(id, slot, pos, state, face),

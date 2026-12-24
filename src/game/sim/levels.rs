@@ -394,6 +394,12 @@ impl Sim {
         Dim::all().filter(|&d| d == self.dim() || self.levels[d.index()].is_some()).collect()
     }
 
+    /// Whether a level that is not the active one is known to have neither players nor entities.
+    pub(super) fn nobody_in(&self, d: Dim) -> bool {
+        let empty = |l: &Level| l.mobs.list.is_empty() && l.entities.is_empty();
+        d != self.dim() && self.levels[d.index()].as_ref().is_some_and(|l| empty(l)) && !self.players.all().any(|p| p.snap.dim == d)
+    }
+
     /// The levels where players see the bar of a dragon fight.
     pub(super) fn levels_with_fighters(&self) -> Vec<Dim> {
         let fought = |f: &Option<Box<super::dragon_fight::Fight>>| f.as_ref().is_some_and(|f| !f.bar_players.is_empty());
@@ -443,6 +449,7 @@ impl Sim {
     pub(super) fn save_cmd(&mut self) {
         self.cmd.save();
         self.forced.save();
+        self.perms_kept();
     }
 
     /// Run `f` in every open level, then go back to the level that was active.
