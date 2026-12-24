@@ -195,6 +195,7 @@ pub mod sb {
     pub const CLIENT_COMMAND: i32 = 12;
     pub const CLIENT_TICK_END: i32 = 13;
     pub const PONG: i32 = 45;
+    pub const PLAY_RESOURCE_PACK: i32 = 50;
     pub const CLIENT_INFORMATION: i32 = 14;
     pub const CONTAINER_BUTTON_CLICK: i32 = 17;
     pub const CONTAINER_CLICK: i32 = 18;
