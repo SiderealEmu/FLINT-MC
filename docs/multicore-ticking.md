@@ -718,14 +718,15 @@ the players, milliseconds a tick:
 
 | Scene | Before | In areas |
 |---|---:|---:|
-| 100 players spread out | 75.6 | 50.2 |
+| 100 players spread out | 69.6 | 51.0 |
 | The same with four plugins | 81 | 50 |
 | The same, and one that hears of every block change | 82 | 78 |
 | Five players far apart | 9.7 | 8.6 |
 | Five far apart, two cores | 14.6 | 13.6 |
 | Five far apart, one core | 26.1 | 26.6 |
-| Five players together | 4.9 | 5.2 |
-| One player | 2.6 | 2.6 |
+| Five players together | 5.4 | 4.3 |
+| Five together, one core | 11.7 | 12.0 |
+| One player | 2.9 | 3.0 |
 | Nobody | 0.2 | 0.2 |
 
 The numbers of small servers differ by less than they vary from run to run. With 100 players all four
