@@ -194,7 +194,7 @@ impl Sim {
         let Some(m) = self.mobs.list.get_mut(&villager) else { return };
         let Some(player) = villager::st(m).trading.take() else { return };
         if self.trading_with(player) == Some(villager) {
-            self.close_screen(player, true);
+            self.close_top_screen(player, true);
         }
     }
 
@@ -223,7 +223,7 @@ impl Sim {
             return !p.dead && self.plugin_menu(player).is_some();
         }
         let Some(m) = self.mobs.list.get(&v).filter(|m| !m.removed && m.health > 0.0) else { return false };
-        if villager::trading(m) != Some(player) || p.dead {
+        if villager::trading(m) != Some(player) || p.dead && p.snap.edition == Edition::Bedrock {
             return false;
         }
         p.reaches_entity(&m.bb(), 4.0)

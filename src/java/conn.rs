@@ -3805,7 +3805,7 @@ impl Play {
                 self.c.send(cb::CONTAINER_CLOSE, |b| b.var(w as i32));
                 self.screen = None;
             }
-            Event::Inventory { slots, cursor, state_id } if self.screen.is_some() => {
+            Event::Inventory { window, slots, cursor, state_id } if self.screen.is_some_and(|s| s.0 == *window) => {
                 // A container is open: its player slots carry the inventory; armor and
                 // offhand (not on screen) go straight to the player's inventory.
                 let (w, own, _) = self.screen.unwrap();
@@ -3835,7 +3835,7 @@ impl Play {
                     self.c.send(cb::SET_CURSOR_ITEM, |b| c.write_java(b));
                 }
             }
-            Event::Inventory { slots, cursor, state_id } => {
+            Event::Inventory { slots, cursor, state_id, .. } => {
                 let sid = *state_id;
                 if slots.len() == inventory::SIZE && cursor.is_some() {
                     let mut all = vec![crate::game::ItemStack::EMPTY; inventory::SIZE];

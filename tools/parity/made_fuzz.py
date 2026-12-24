@@ -126,7 +126,7 @@ class Side(tf.Side):
         elif what == 'close': bot.close()
         elif what in ('dig', 'dug'):
             bot.dig_seq += 1
-            bot.send(41, vi(0 if what == 'dig' else 2) + pos_long(*map(int, n)) + b'\1' + vi(bot.dig_seq))
+            bot.send(41, vi(0 if what == 'dig' else 3) + pos_long(*map(int, n)) + b'\1' + vi(bot.dig_seq))
         elif what in ('drop', 'swap', 'let'): bot.send(41, vi({'swap': 8, 'let': 6}.get(what) or int(n[0])) + pos_long(0, 0, 0) + b'\0' + vi(0))
         elif what == 'hold': bot.send(54, struct.pack('>h', int(n[0])))
         elif what == 'input': bot.send(43, bytes([int(n[0])]))
