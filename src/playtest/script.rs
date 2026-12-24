@@ -52,6 +52,8 @@ pub enum Act {
     Run(String),
     See(Words, Option<Spot>, bool),
     Hear(String, bool),
+    /// Particles of that name.
+    Particles(String, bool),
     /// So many of an item (None: some).
     Have(Option<u32>, String),
     /// An item in the main hand (None: nothing).
@@ -354,6 +356,17 @@ impl<'a> Rest<'a> {
         Err(wrong())
     }
 
+    /// Whether particles come next: `minecraft:flame particles`.
+    fn names_particles(&self) -> bool {
+        !self.0.starts_with('"') && self.0.split_whitespace().nth(1) == Some("particles")
+    }
+
+    fn particles(&mut self) -> String {
+        let id = self.word().to_string();
+        self.word();
+        id
+    }
+
     fn words(&mut self) -> Result<Words, String> {
         let w = self.quoted("what to look for")?;
         if w.trim_matches(['*', ' ']).is_empty() { Err("there is nothing to look for in these quotes".into()) } else { Ok(Words(w)) }
@@ -504,9 +517,13 @@ fn act(name: &str, r: &mut Rest) -> Result<Act, String> {
             s => Act::Say(s),
         },
         "runs" => Act::Run(command(r)?),
+        "sees" if r.names_particles() => Act::Particles(r.particles(), true),
         "sees" => Act::See(r.words()?, r.spot()?, true),
         "hears" => Act::Hear(r.word().to_string(), true),
-        "does" if r.takes("not see") => Act::See(r.words()?, r.spot()?, false),
+        "does" if r.takes("not see") => match r.names_particles() {
+            true => Act::Particles(r.particles(), false),
+            false => Act::See(r.words()?, r.spot()?, false),
+        },
         "does" if r.takes("not hear") => Act::Hear(r.word().to_string(), false),
         "does" if r.takes("not have") => Act::Have(Some(0), r.item()?),
         "has" if r.takes("no") => Act::Have(Some(0), r.item()?),

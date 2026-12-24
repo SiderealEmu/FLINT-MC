@@ -562,8 +562,9 @@ impl Conn {
 
     /// A particle effect named by its id.
     pub(super) fn spark(&mut self, name: &str, at: [f32; 3]) {
+        let dim = self.dim.bedrock_id();
         self.send(SPAWN_PARTICLE_EFFECT, |b| {
-            b.u8(0);
+            b.u8(dim as u8);
             b.zz64(-1);
             for v in at {
                 b.f32_le(v);
@@ -722,6 +723,20 @@ impl Conn {
                     }
                     self.spark(name, p);
                 }
+            }
+            CmdEvent::Burst(burst) => {
+                // (A plugin's own: the pack's formulas do the rest.)
+                let n = burst.count.clamp(1, crate::plugin::sparks::MOST);
+                let n = if burst.force { n } else { self.tune.tuner.particle_count(n) };
+                let dim = self.dim.bedrock_id();
+                self.send(SPAWN_PARTICLE_EFFECT, |b| {
+                    b.u8(dim as u8);
+                    b.zz64(-1);
+                    burst.pos.iter().for_each(|v| b.f32_le(*v as f32));
+                    b.str(&burst.id);
+                    b.bool(true);
+                    b.str(&burst.for_bedrock(n));
+                });
             }
             CmdEvent::Drifting { .. } => {}
             CmdEvent::WorldSpawn(crate::world::SpawnPoint { pos, dim, .. }) => {
