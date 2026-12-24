@@ -298,6 +298,26 @@ fn a_recipe_learned_and_forgotten_was_learned() {
     assert!(w.told().is_empty(), "known already");
 }
 
+/// Recipes are the rewards of advancements, so what is taken away does not come back with the next
+/// item of the same kind.
+#[test]
+fn recipes_are_learned_once() {
+    let mut s = sim("trigger-recipes-once");
+    let (p, _) = join(&mut s, [0.5, -60.0, 0.5]);
+    s.adv_join(p);
+    let r = crate::game::recipe::recipes();
+    let [stick, boat] = ["minecraft:stick", "minecraft:oak_boat"].map(|k| r.by_key[k]);
+    run(&mut s, "give @a oak_planks");
+    s.flush();
+    assert!(s.players[&p].book.known.contains(&stick) && !s.players[&p].book.known.contains(&boat));
+    run(&mut s, "recipe take @a *");
+    run(&mut s, "clear @a");
+    s.flush();
+    run(&mut s, "give @a oak_planks");
+    s.flush();
+    assert!(s.players[&p].book.known.is_empty());
+}
+
 /// `ServerPlayer.updateInvisibilityStatus`: effects make no particles around spectators.
 #[test]
 fn spectators_have_no_swirls() {

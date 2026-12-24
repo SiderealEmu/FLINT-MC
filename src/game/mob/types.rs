@@ -170,12 +170,7 @@ pub fn by_bedrock(identifier: &str) -> Option<&'static MobType> {
 pub fn tag(name: &str) -> &'static [u16] {
     static M: Reloaded<HashMap<&'static str, Vec<u16>>> = Reloaded::new();
     let m = M.get_or_init(|| {
-        let ids = |tag: &str| {
-            let mut v: Vec<u16> = crate::data::entity_tags::get(tag).names().iter().filter_map(|n| by_name(n)).collect();
-            v.sort_unstable();
-            v
-        };
-        TAGS.iter().map(|&(n, _)| (n, ids(n))).collect()
+        TAGS.iter().map(|&(n, _)| (n, crate::data::entity_tags::get(n).types().to_vec())).collect()
     });
     m.get(name.strip_prefix("minecraft:").unwrap_or(name)).map_or(&[], |v| v)
 }

@@ -88,7 +88,7 @@ fn gather(found: &[Pack], selected: &[String]) -> Result<Gathered, String> {
     let mut structures = std::collections::HashMap::new();
     let (mut tags, mut own_tags): (TagFiles, TagFiles) = Default::default();
     let mut errors: BTreeMap<&str, Vec<String>> = BTreeMap::new();
-    let packs::Counting { files: counting, merges, gone, gone_templates } = packs::counting(found, selected);
+    let packs::Counting { files: counting, merges, gone, gone_templates, .. } = packs::counting(found, selected);
     // Each whole file's pack, by its place.
     let mut from: BTreeMap<String, usize> = BTreeMap::new();
     for (path, stack) in counting {
@@ -111,10 +111,6 @@ fn gather(found: &[Pack], selected: &[String]) -> Result<Gathered, String> {
         }
         let Some((reg, name)) = rest.strip_suffix(".json").and_then(registry_of) else { continue };
         let id = &selected[at];
-        if crate::command::reader::valid_id(&format!("{ns}:{name}")).is_none() {
-            log::error!("Invalid path in data pack {id}: {path}, ignoring");
-            continue;
-        }
         let key = format!("{reg}/{}", start_files::key(ns, name));
         match crate::data::packjson::read(&bytes) {
             Ok(v) => {
@@ -202,6 +198,18 @@ pub fn check() -> Result<(), String> {
         return Ok(());
     }
     let mut errors: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    // Vanilla's biomes and kinds of dimensions are named by the game itself: a pack may bring its
+    // own files for them, but not take them away.
+    for reg in ["dimension_type", "worldgen/biome"] {
+        let of_reg = |path: &&str| path.strip_prefix(reg).is_some_and(|n| n.starts_with('/'));
+        let gone: Vec<String> = crate::vanilla::datapack().names().filter(of_reg).filter(|p| start_files::gone(p)).map(|p| format!("minecraft:{}", &p[reg.len() + 1..])).collect();
+        if !gone.is_empty() {
+            errors.entry("root").or_default().push(format!("minecraft:{reg}: Unbound values in registry ResourceKey[minecraft:root / minecraft:{reg}]: [{}]", gone.join(", ")));
+        }
+    }
+    if !errors.is_empty() {
+        return Err(report(&errors));
+    }
     let records = crate::data::entry_check::check_packs();
     let mut world = crate::world::worldgen::check_packs();
     world.extend(crate::game::enchant_fx::check_packs().into_iter().map(|(id, e)| ("enchantment", id, e)));
@@ -1202,6 +1210,17 @@ mod tests {
         read(&dir, None).unwrap();
         let e = check().unwrap_err();
         assert!(e.contains("fl:none") && e.contains("No key weight") && e.contains("fl:bad") && e.contains("Not a number: \"hot\""), "{e}");
+    }
+
+    #[test]
+    fn no_land_without_its_biomes() {
+        let Some(dir) = own_process("no_land_without_its_biomes") else { return };
+        pack(&dir, &[("minecraft/worldgen/biome/plains.json", changed("worldgen/biome/plains", json!({})))]);
+        let filter = json!({"block": [{"path": "worldgen/biome/(plains|desert)\\.json"}, {"path": "dimension_type/the_end"}]});
+        std::fs::write(dir.join("datapacks/p/pack.mcmeta"), json!({"pack": {"min_format": 129, "max_format": 129, "description": "test"}, "filter": filter}).to_string()).unwrap();
+        read(&dir, None).unwrap();
+        let e = check().unwrap_err();
+        assert!(e.contains("minecraft:worldgen/biome]: [minecraft:desert]") && e.contains("minecraft:dimension_type]: [minecraft:the_end]"), "{e}");
     }
 
     /// `trade_rebalance` brings its own trades, and only to worlds made with it.

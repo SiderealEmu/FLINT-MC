@@ -113,6 +113,11 @@ impl Stage {
             _ => (Step::Modifier, false),
         };
     }
+    /// `execute if` or `execute unless`.
+    #[inline]
+    pub fn is_condition(&self) -> bool {
+        self.step == Step::Modifier && self.words.get(1).is_some_and(|w| matches!(*w, "if" | "unless"))
+    }
     /// Whether a literal or argument with this name was parsed.
     pub fn has(&self, name: &str) -> bool {
         self.words[(self.root != ROOT) as usize..].contains(&name)

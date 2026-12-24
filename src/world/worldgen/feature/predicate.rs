@@ -53,18 +53,14 @@ pub fn dir(v: &Value, k: &str) -> R<Dir> {
     Dir::from_name(str_of(v, k)?).ok_or_else(|| format!("bad direction in {k}"))
 }
 
-/// A block state: "minecraft:x" (default state) or {"id"/"Name", "properties"/"Properties"}.
+/// A block state (`BlockState.CODEC`): "minecraft:x" (its default state) or {"id", "properties"}.
 pub fn parse_state(v: &Value) -> R<u16> {
     let r = registry();
     if let Some(s) = v.as_str() {
-        if let Some((name, props)) = s.split_once('[') {
-            let props: Vec<(&str, &str)> = props.trim_end_matches(']').split(',').filter_map(|kv| kv.split_once('=')).collect();
-            return r.state(strip(name), |k| props.iter().find(|(n, _)| *n == k).map(|(_, v)| *v)).ok_or_else(|| format!("unknown block {s}"));
-        }
         return r.block(strip(s)).map(|b| b.default).ok_or_else(|| format!("unknown block {s}"));
     }
-    let name = v.get("id").or_else(|| v.get("Name")).and_then(|n| n.as_str()).ok_or("block state without id")?;
-    let props = v.get("properties").or_else(|| v.get("Properties"));
+    let name = v.get("id").and_then(|n| n.as_str()).ok_or_else(|| format!("No key id in MapLike[{v}]"))?;
+    let props = v.get("properties");
     r.state(strip(name), |k| props.and_then(|p| p.get(k)).and_then(|x| x.as_str())).ok_or_else(|| format!("unknown block {name}"))
 }
 

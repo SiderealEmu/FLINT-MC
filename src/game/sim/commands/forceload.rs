@@ -10,6 +10,7 @@ use crate::world::ChunkPos;
 use crate::world::dim::Dim;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 /// Vanilla `ChunkMap.FORCED_TICKET_LEVEL`.
 const FORCED_LEVEL: i32 = 31;
@@ -62,6 +63,10 @@ pub(in crate::game::sim) struct Forced {
     /// `levels` as commands see them (`settle`), and whether they have changed since.
     settled: BTreeMap<(i32, i32), i32>,
     unsettled: bool,
+    /// The levels asked for last (`ticket_level`), until players or tickets change: a place for
+    /// each chunk of an area of 4 x 4, with the rest of its numbers (26 bits each), the view
+    /// distance (9 bits) and the level (31 to 34 as 1 to 4; 0: none here).
+    asked: [AtomicU64; 16],
     /// The level of every chunk a ticket reaches (33 and below).
     levels: BTreeMap<(i32, i32), i32>,
     /// Counts up whenever `levels` may have changed.
@@ -146,6 +151,7 @@ impl Forced {
             players: None,
             settled: BTreeMap::new(),
             unsettled: true,
+            asked: Default::default(),
             other: Vec::new(),
             path: path.to_path_buf(),
             dirty: false,
@@ -260,11 +266,29 @@ impl Forced {
     fn settle(&mut self) {
         if std::mem::take(&mut self.unsettled) {
             self.settled.clone_from(&self.levels);
+            self.asked = Default::default();
         }
     }
 
-    /// The level tickets and players give a chunk (vanilla `ChunkHolder.getTicketLevel`).
+    /// The level tickets and players give a chunk (vanilla `ChunkHolder.getTicketLevel`), told
+    /// as `ENTITY_TICKING` if it is less and `LOADED + 1` if it is more.
     fn ticket_level(&self, c: (i32, i32), view: i32) -> i32 {
+        let kept = &self.asked[((c.0 & 3) << 2 | c.1 & 3) as usize];
+        let part = |v: i32| (v >> 2) as u64 & 0x3ff_ffff;
+        let key = part(c.0) << 38 | part(c.1) << 12 | (view as u64 & 0x1ff) << 3;
+        let known = kept.load(Relaxed);
+        if known & !7 == key && known & 7 != 0 {
+            let level = ENTITY_TICKING - 1 + (known & 7) as i32;
+            #[cfg(test)]
+            assert_eq!(level, self.find_level(c, view).clamp(ENTITY_TICKING, LOADED + 1), "a level is kept too long");
+            return level;
+        }
+        let level = self.find_level(c, view).clamp(ENTITY_TICKING, LOADED + 1);
+        kept.store(key | (level - ENTITY_TICKING + 1) as u64, Relaxed);
+        level
+    }
+
+    fn find_level(&self, c: (i32, i32), view: i32) -> i32 {
         let far = |&(x, z): &(i32, i32)| (x - c.0).abs().max((z - c.1).abs());
         let near = self.players.iter().flatten().map(far).min().map_or(LOADED + 1, |d| FORCED_LEVEL + (d - view).max(0));
         near.min(self.settled.get(&c).copied().unwrap_or(LOADED + 1))
@@ -397,6 +421,7 @@ impl Sim {
         self.settle_tickets();
         for f in &mut self.forced.by_dim {
             f.players.get_or_insert_default().clear();
+            f.asked = Default::default();
         }
         for p in self.players.all() {
             if p.keeps_going(spectators) {
@@ -427,7 +452,7 @@ impl Sim {
             return false;
         }
         // (Vanilla waits for it too.)
-        if !self.world.is_loaded(c) {
+        if !self.near.has(c) && !self.world.is_loaded(c) {
             self.world.read_chunk(c, |_| ());
         }
         true

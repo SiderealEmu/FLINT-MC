@@ -18,6 +18,7 @@ use crate::game::mob::view::Region;
 use crate::game::mob::kinds::animal::ItemRef;
 use crate::game::mob::types_gen::id as ty;
 use crate::game::mob::{self, Mob, MobType, ride};
+use crate::nbt::Want;
 
 /// `Entity.boardingCooldown` after getting off.
 const BOARDING_COOLDOWN: i32 = 60;
@@ -736,25 +737,32 @@ impl Sim {
     /// A mob's saved form with the mobs riding it under `Passengers` (vanilla
     /// `saveWithoutId`; players are never saved with their mount).
     pub(crate) fn save_with_passengers(&self, id: i32) -> Option<crate::nbt::Compound> {
-        self.save_tree(id, 0)
+        self.save_tree(id, 0, Want::ALL)
     }
 
-    fn save_tree(&self, id: i32, depth: u32) -> Option<crate::nbt::Compound> {
+    /// The same, as far as somebody asks for it.
+    pub(crate) fn save_some(&self, id: i32, want: Want) -> Option<crate::nbt::Compound> {
+        self.save_tree(id, 0, want)
+    }
+
+    fn save_tree(&self, id: i32, depth: u32, want: Want) -> Option<crate::nbt::Compound> {
         if depth > 0 && self.unsaved(id) {
             return None;
         }
         let (mut c, pos, vehicle) = match self.mobs.list.get(&id) {
             Some(m) if m.removed || depth > 0 && !m.t.has(MobType::SAVE) => return None,
-            Some(m) => (mob::save::save_known(m, self.plugins.running()), m.pos, m.vehicle),
-            None => (self.light_nbt(id)?, self.light_ent(id)?.pos, self.vehicle_of(id)),
+            Some(m) => (mob::save::save_some(m, self.plugins.running(), want), m.pos, m.vehicle),
+            None => (self.light_nbt(id, want)?, self.light_ent(id)?.pos, self.vehicle_of(id)),
         };
         // `saveWithoutId`: a passenger's saved place is its vehicle's, at its own height.
-        if let Some(v) = vehicle.and_then(|v| self.entity_position(v)) {
+        if want.has("Pos")
+            && let Some(v) = vehicle.and_then(|v| self.entity_position(v))
+        {
             c.insert("Pos", crate::nbt::Tag::List(6, [v[0], pos[1], v[2]].iter().map(|&x| crate::nbt::Tag::Double(x)).collect()));
         }
-        if depth < 64 {
+        if depth < 64 && want.has("Passengers") {
             // `saveAsPassenger`: passengers that are gone or of a type that is not saved drop out.
-            let list: Vec<crate::nbt::Tag> = self.riders(id).iter().filter_map(|&p| self.save_tree(p, depth + 1)).map(crate::nbt::Tag::Compound).collect();
+            let list: Vec<crate::nbt::Tag> = self.riders(id).iter().filter_map(|&p| self.save_tree(p, depth + 1, Want::ALL)).map(crate::nbt::Tag::Compound).collect();
             if !list.is_empty() {
                 c.insert("Passengers", crate::nbt::Tag::List(10, list));
             }

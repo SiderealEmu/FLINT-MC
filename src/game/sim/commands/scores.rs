@@ -260,8 +260,11 @@ impl Sim {
     /// `addPlayerToTeam`: false if already on it.
     pub(crate) fn join_team(&mut self, holder: &str, team: &str) -> bool {
         // (Who is on the team already leaves it and joins again, which counts.)
-        self.leave_team(holder);
+        let left = self.tell_leaving(holder);
         if !self.cmd.scores.join(holder, team) {
+            if left {
+                self.sync_team(holder);
+            }
             return false;
         }
         if !self.is_tagged(holder) {
@@ -274,11 +277,19 @@ impl Sim {
 
     /// `removePlayerFromTeam`: false if on no team.
     pub(in crate::game::sim) fn leave_team(&mut self, holder: &str) -> bool {
+        let left = self.tell_leaving(holder);
+        if left {
+            self.sync_team(holder);
+        }
+        left
+    }
+
+    /// `leave_team`, but for `sync_team`.
+    fn tell_leaving(&mut self, holder: &str) -> bool {
         let Some(name) = self.cmd.scores.leave(holder) else { return false };
         if !self.is_tagged(holder) {
             self.sb_send(CmdEvent::Team { name, method: 4, info: None, members: vec![holder.to_string()] });
         }
-        self.sync_team(holder);
         self.waypoint_team_changed(holder);
         true
     }
@@ -311,7 +322,8 @@ impl Sim {
             .all()
             .map(|p| {
                 let armor = p.attr_values[crate::game::attribute::ARMOR as usize].floor() as i32;
-                (p.snap.id, p.dead || p.portal.won_game, [(p.health + p.absorption).ceil() as i32, p.food as i32, p.env.air, armor, p.xp_total, p.xp_level])
+                // (The health as it is: from 20 to 19.5 is a change that writes 20.)
+                (p.snap.id, p.dead || p.portal.won_game, [(p.health + p.absorption).to_bits() as i32, p.food as i32, p.env.air, armor, p.xp_total, p.xp_level])
             })
             .collect();
         stats.sort_unstable_by_key(|s| s.0);
@@ -327,9 +339,10 @@ impl Sim {
             }
             let holder = self.score_name(id);
             for i in (0..6).filter(|&i| v[i] != last[i]) {
+                let value = if i == 0 { f32::from_bits(v[0] as u32).ceil() as i32 } else { v[i] };
                 for at in 0..self.cmd.scores.objectives.len() {
                     if self.cmd.scores.objectives[at].criteria == READ_ONLY[i] {
-                        self.change_score(at, &holder, |_| v[i]);
+                        self.change_score(at, &holder, |_| value);
                     }
                 }
             }
@@ -1228,6 +1241,11 @@ mod tests {
         s.players.get_mut(&id).unwrap().env.air = 280;
         s.update_stat_scores();
         assert_eq!((score(&s, "hp"), score(&s, "air"), score(&s, "lvl")), (Some(14), Some(280), None));
+        // A change too small to be seen is one.
+        s.console_command("scoreboard players reset *", false);
+        s.players.get_mut(&id).unwrap().health = 13.4;
+        s.update_stat_scores();
+        assert_eq!((score(&s, "hp"), score(&s, "air")), (Some(14), None));
         // Dead, then back: the new player writes every criterion.
         s.players.get_mut(&id).unwrap().dead = true;
         s.update_stat_scores();

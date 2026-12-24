@@ -11,6 +11,7 @@
 
 use super::execute::{Store, StoreTarget};
 use super::functions::{Body, Called, Commands, Line};
+use super::share::{self, Keeper, Share, Stamps};
 use super::*;
 use rustc_hash::FxHashMap;
 use smallvec::{SmallVec, smallvec};
@@ -51,6 +52,14 @@ struct Modes {
     returning: bool,
     /// The only source is still the one the command came with.
     fresh: bool,
+}
+
+/// The sources a condition lets through.
+#[derive(Default)]
+struct Sieve {
+    passed: i64,
+    /// As many as `max_command_forks`.
+    over: bool,
 }
 
 /// What the functions of a tag returned.
@@ -133,6 +142,8 @@ pub(in crate::game::sim) struct Chain {
     limit: i64,
     /// `max_command_forks` as it was when the chain began.
     forks: i64,
+    /// What its commands changed so far (`share`).
+    stamps: Stamps,
     depth: u32,
     sums: Vec<Sum>,
     lists: Vec<Waiting>,
@@ -146,6 +157,12 @@ pub(in crate::game::sim) struct Chain {
 impl Chain {
     pub fn runs(&self) -> bool {
         self.running
+    }
+
+    /// How many commands the last chain could still have run.
+    #[cfg(test)]
+    pub fn left(&self) -> i64 {
+        self.quota
     }
 
     /// The frame of a command or function that nothing called.
@@ -174,6 +191,12 @@ impl Chain {
         l
     }
 
+    fn copy(&mut self, of: &[Source]) -> Vec<Source> {
+        let mut l = self.spare.pop().unwrap_or_default();
+        l.extend_from_slice(of);
+        l
+    }
+
     fn done_with(&mut self, mut l: Vec<Source>) {
         if self.spare.len() < 8 {
             l.clear();
@@ -192,7 +215,8 @@ impl Line {
     pub fn new(text: &str, stages: Vec<Stage>) -> Line {
         let of_plugin = stages.last().is_some_and(|s| s.own.is_some());
         let run = if of_plugin { Sim::cmd_of_plugin } else { runner(stages.last().map_or("", |s| s.command())) };
-        Line { text: text.into(), stages: stages.into(), run }
+        let changes = stages.last().map_or(share::ALL, share::changes);
+        Line { text: text.into(), stages: stages.into(), run, changes }
     }
 }
 
@@ -304,7 +328,7 @@ impl Sim {
         let told = src.clone();
         self.in_chain(|c| {
             let (sources, frame) = (c.list(&src), c.top());
-            let at = Place { body: Arc::new(Commands::one(line)), line: 0, stage: 0 };
+            let at = Place { body: Arc::new(Commands::new("".into(), vec![line], None)), line: 0, stage: 0 };
             c.new.push((frame, Task::Go { at, modes: Modes::default(), original: Arc::new(src), sources }));
         });
         if !self.cmd.chain.running && std::mem::take(&mut self.cmd.chain.broken) {
@@ -334,14 +358,14 @@ impl Sim {
         match task {
             Task::Lines { body, at, src } => self.chain_lines(frame, body, at, src, false),
             Task::Go { at, modes, original, sources } => {
-                let rest = self.chain_go(&frame, &at.body, at.line, at.stage, modes, &original, sources);
+                let rest = self.chain_go(&frame, &at.body, at.line, at.stage, modes, &original, sources, None);
                 self.chain_rest(frame, rest);
             }
             Task::GoList { at, modes, original, list } => {
                 let sources = std::mem::take(&mut self.cmd.chain.lists[list as usize]).go_on();
                 // (Those made after it are done with.)
                 self.cmd.chain.lists.truncate(list as usize);
-                let rest = self.chain_go(&frame, &at.body, at.line, at.stage, modes, &original, sources);
+                let rest = self.chain_go(&frame, &at.body, at.line, at.stage, modes, &original, sources, None);
                 self.chain_rest(frame, rest);
             }
             Task::Run { at, sources, next, forked } => {
@@ -426,11 +450,18 @@ impl Sim {
     /// The commands of a function, as far as nothing comes between them. (Running inside
     /// another function, what is left goes to the end of what is new: the other's comes next.)
     fn chain_lines(&mut self, frame: Arc<Frame>, body: Body, mut at: u32, src: Arc<Source>, nested: bool) {
+        // What the lines so far have in common with those below them.
+        let mut keeper = Keeper::default();
         while let Some(line) = body.get(at as usize) {
             if let Some(tr) = self.cmd.trace.as_mut() {
                 tr.on_command(frame.depth as i32, &line.text);
             }
             self.cmd.chain.ended = false;
+            // (`/debug function` writes down each command from its beginning.)
+            let share = body.share(at).filter(|_| self.cmd.trace.is_none());
+            if share.is_none() {
+                keeper.empty(|l| self.cmd.chain.done_with(l));
+            }
             let rest = match &line.stages[..] {
                 [only] if only.custom.is_none() => {
                     self.chain_one(&frame, line, only, &src, false);
@@ -441,12 +472,28 @@ impl Sim {
                     None
                 }
                 _ => {
-                    let sources = self.cmd.chain.list(&src);
-                    self.chain_go(&frame, &body, at, 0, Modes { fresh: true, ..Modes::default() }, &src, sources)
+                    let modes = Modes { fresh: true, ..Modes::default() };
+                    if let Some(share) = share {
+                        self.chain_shared(&frame, &body, at, modes, &src, &mut keeper, share)
+                    } else {
+                        let sources = self.cmd.chain.list(&src);
+                        self.chain_go(&frame, &body, at, 0, modes, &src, sources, None)
+                    }
                 }
             };
             at += 1;
             let c = &mut self.cmd.chain;
+            // Nobody left after a beginning: the lines that share it have nothing to do.
+            if let (Some(n), None, false) = (keeper.nobody(), &rest, c.ended) {
+                while c.free()
+                    && let Some(s) = body.share(at)
+                    && s.same >= n
+                    && s.idle != share::NEVER
+                {
+                    c.quota -= s.idle as i64;
+                    at += 1;
+                }
+            }
             if rest.is_none() && !c.ended && c.free() {
                 continue;
             }
@@ -460,16 +507,100 @@ impl Sim {
             } else {
                 more.into_iter().chain(rest).for_each(|t| c.queue.push_front(t));
             }
+            keeper.empty(|l| c.done_with(l));
             return;
         }
+        keeper.empty(|l| self.cmd.chain.done_with(l));
         if frame.falls {
             self.tell_result(&frame.told, false, 0);
         }
     }
 
+    /// A line of a function that begins like those around it.
+    #[allow(clippy::too_many_arguments)]
+    fn chain_shared(&mut self, frame: &Arc<Frame>, body: &Body, line: u32, mut modes: Modes, original: &Arc<Source>, keeper: &mut Keeper, share: Share) -> Option<Task> {
+        let c = &mut self.cmd.chain;
+        let now = c.stamps;
+        let Some(kept) = keeper.find(share, &now, |l| c.done_with(l)) else {
+            let sources = c.list(original);
+            return self.chain_go(frame, body, line, 0, modes, original, sources, Some((keeper, share)));
+        };
+        let at = kept.stages as u32;
+        c.quota -= kept.cost as i64;
+        (modes.fresh, modes.forked) = (false, kept.forked);
+        if share.keep >> at & 1 == 0 {
+            // The last one that needs it.
+            let sources = keeper.take().map(|k| k.sources).unwrap_or_default();
+            return self.chain_go(frame, body, line, at, modes, original, sources, Some((keeper, share)));
+        }
+        let l = &body[line as usize];
+        let st = &l.stages[at as usize];
+        if at as usize == l.stages.len() - 1 && st.custom.is_none() {
+            // Only the command itself is its own.
+            let next = self.chain_each(frame, l, &kept.sources, 0, modes.forked)?;
+            let at = Place { body: body.clone(), line, stage: 0 };
+            let sources = self.cmd.chain.copy(&kept.sources);
+            return Some(Task::Run { at, sources, next, forked: modes.forked });
+        }
+        if !st.is_condition() {
+            let sources = c.copy(&kept.sources);
+            return self.chain_go(frame, body, line, at, modes, original, sources, Some((keeper, share)));
+        }
+        // Only those who pass are copied.
+        modes.forked |= st.fork;
+        c.quota -= 1;
+        let mut next = c.spare.pop().unwrap_or_default();
+        let mut sieve = Sieve::default();
+        for s in &kept.sources {
+            if self.chain_passes(st, s, &mut sieve) {
+                next.push(s.clone());
+            }
+        }
+        if sieve.over {
+            return self.chain_too_many(original, modes);
+        }
+        if keeper.wants(share, at + 1) {
+            self.chain_keep(keeper, body, line, at + 1, modes, &next);
+        }
+        self.chain_go(frame, body, line, at + 1, modes, original, next, Some((keeper, share)))
+    }
+
+    /// Keep what the first stages of a line came to for the lines below it.
+    fn chain_keep(&mut self, keeper: &mut Keeper, body: &Body, line: u32, stages: u32, modes: Modes, sources: &[Source]) {
+        let l = &body[line as usize];
+        let (first, rest) = l.stages.split_at(stages as usize);
+        let needs = share::all_needs(first);
+        // (Not where the command that comes now is sure to spoil it.)
+        if l.changes & needs != 0 && !sources.is_empty() && rest[..rest.len() - 1].iter().all(|s| s.step == Step::Pass) {
+            return;
+        }
+        let c = &mut self.cmd.chain;
+        let sources = c.copy(sources);
+        keeper.put(first, needs, modes.forked, c.stamps, sources);
+    }
+
+    /// Whether a source goes on after a condition (a mistake is a no: conditions fork).
+    #[inline]
+    fn chain_passes(&mut self, st: &Stage, s: &Source, sieve: &mut Sieve) -> bool {
+        if sieve.over {
+            return false;
+        }
+        let Ok(pass) = self.passes(st, s) else { return false };
+        sieve.passed += pass as i64;
+        sieve.over = sieve.passed >= self.cmd.chain.forks;
+        pass
+    }
+
+    fn chain_too_many(&mut self, original: &Source, modes: Modes) -> Option<Task> {
+        let limit = self.cmd.chain.forks;
+        self.chain_error(original, Text::tr("command.forkLimit", vec![t(limit)]), modes.forked);
+        None
+    }
+
     /// `BuildContexts.execute`: the parts of `execute` make sources of sources, then the last
     /// stage runs for each. What is left of that when something else has to come first.
-    fn chain_go(&mut self, frame: &Arc<Frame>, body: &Body, line: u32, mut at: u32, mut modes: Modes, original: &Arc<Source>, mut sources: Vec<Source>) -> Option<Task> {
+    #[allow(clippy::too_many_arguments)]
+    fn chain_go(&mut self, frame: &Arc<Frame>, body: &Body, line: u32, mut at: u32, mut modes: Modes, original: &Arc<Source>, mut sources: Vec<Source>, mut keep: Option<(&mut Keeper, Share)>) -> Option<Task> {
         let stages = &body[line as usize].stages;
         let last = stages.len() - 1;
         while (at as usize) < last {
@@ -498,6 +629,15 @@ impl Sim {
                     let place = Place { body: body.clone(), line, stage: at };
                     sources = self.chain_if_function(frame, place, st, modes, original, sources)?;
                 }
+                Step::Modifier if st.is_condition() => {
+                    self.cmd.chain.quota -= 1;
+                    modes.fresh = false;
+                    let mut sieve = Sieve::default();
+                    sources.retain(|s| self.chain_passes(st, s, &mut sieve));
+                    if sieve.over {
+                        return self.chain_too_many(original, modes);
+                    }
+                }
                 Step::Modifier => {
                     self.cmd.chain.quota -= 1;
                     modes.fresh = false;
@@ -506,10 +646,8 @@ impl Sim {
                         let (origin, silent) = (s.origin, s.silent);
                         match self.modify(st, s, &mut next) {
                             Ok(()) => {
-                                let limit = self.cmd.chain.forks;
-                                if next.len() as i64 >= limit {
-                                    self.chain_error(original, Text::tr("command.forkLimit", vec![t(limit)]), modes.forked);
-                                    return None;
+                                if next.len() as i64 >= self.cmd.chain.forks {
+                                    return self.chain_too_many(original, modes);
                                 }
                             }
                             Err(_) if modes.forked => {}
@@ -524,6 +662,11 @@ impl Sim {
                     }
                     self.cmd.chain.done_with(std::mem::replace(&mut sources, next));
                 }
+            }
+            if let Some((keeper, share)) = &mut keep
+                && keeper.wants(*share, at)
+            {
+                self.chain_keep(keeper, body, line, at, modes, &sources);
             }
         }
         if sources.is_empty() {
@@ -552,18 +695,24 @@ impl Sim {
 
     /// The last stage of a command for each source from `next` on; what is left when something
     /// else has to come first.
-    fn chain_run(&mut self, frame: &Arc<Frame>, body: &Body, line: u32, sources: Vec<Source>, mut next: u32, forked: bool) -> Option<Task> {
-        let l = &body[line as usize];
-        let last = l.stages.last().expect("a parse has a stage");
-        while let Some(s) = sources.get(next as usize) {
-            if !self.cmd.chain.free() {
-                let at = Place { body: body.clone(), line, stage: 0 };
-                return Some(Task::Run { at, sources, next, forked });
-            }
-            next += 1;
-            self.chain_one(frame, l, last, s, forked);
+    fn chain_run(&mut self, frame: &Arc<Frame>, body: &Body, line: u32, sources: Vec<Source>, next: u32, forked: bool) -> Option<Task> {
+        if let Some(next) = self.chain_each(frame, &body[line as usize], &sources, next, forked) {
+            let at = Place { body: body.clone(), line, stage: 0 };
+            return Some(Task::Run { at, sources, next, forked });
         }
         self.cmd.chain.done_with(sources);
+        None
+    }
+
+    /// The same for sources that stay where they are: the one to go on with later, if any.
+    fn chain_each(&mut self, frame: &Frame, l: &Line, sources: &[Source], next: u32, forked: bool) -> Option<u32> {
+        let last = l.stages.last().expect("a parse has a stage");
+        for (i, s) in sources.iter().enumerate().skip(next as usize) {
+            if !self.cmd.chain.free() {
+                return Some(i as u32);
+            }
+            self.chain_one(frame, l, last, s, forked);
+        }
         None
     }
 
@@ -572,7 +721,9 @@ impl Sim {
         self.cmd.chain.quota -= 1;
         // The command acts on the source's dimension.
         self.enter(src.dim);
-        let given = match (line.run)(self, &Args { st }, src) {
+        let result = (line.run)(self, &Args { st }, src);
+        share::stamp(&mut self.cmd.chain.stamps, line.changes);
+        let given = match result {
             Ok(n) => {
                 self.tell_result(&src.told, true, n);
                 if forked { 1 } else { n }
@@ -742,7 +893,10 @@ impl Sim {
         }
         for t in told {
             match t {
-                Told::Store(s) => self.store_result(s, ok, n),
+                Told::Store(s) => {
+                    self.store_result(s, ok, n);
+                    share::stamp(&mut self.cmd.chain.stamps, s.target.changes());
+                }
                 Told::Caller(by) => self.ok(&by.0, Text::tr("commands.function.result", vec![super::t(&by.1), super::t(n)]), true),
                 Told::Sum(i) => {
                     let s = &mut self.cmd.chain.sums[*i as usize];
