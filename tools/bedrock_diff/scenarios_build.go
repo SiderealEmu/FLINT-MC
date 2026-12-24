@@ -49,7 +49,7 @@ func init() {
 			Name: name, What: "every item that places a block is placed " + what + " (run with -only; BUILD=\"stairs|door\" picks some, PART=0/4 a quarter of them)",
 			Measure: true,
 			Spot:    [2]int{2100, 900},
-			Run:     func(e *Env) { buildAll(e, yaw, side, name == "unbuild") },
+			Run:     func(e *Env) { buildAll(e, yaw, side, map[string]string{"unbuild": "break", "digpace": "dig"}[name]) },
 		}
 	}
 	scenarios = append(scenarios,
@@ -58,7 +58,8 @@ func init() {
 		way("buildwall", "against a wall", 0, "wall"),
 		way("buildceiling", "against a ceiling", 0, "ceiling"),
 		way("buildwater", "in water", 0, "water"),
-		way("unbuild", "on the ground and broken again in creative mode", 0, "ground"))
+		way("unbuild", "on the ground and broken again in creative mode", 0, "ground"),
+		way("digpace", "on the ground and dug at for a moment with seven tools, to see how fast it would give way", 0, "ground"))
 }
 
 type creative struct {
@@ -67,7 +68,7 @@ type creative struct {
 	item        protocol.ItemStack
 }
 
-func buildAll(e *Env, yaw float32, side string, unbuild bool) {
+func buildAll(e *Env, yaw float32, side string, then string) {
 	a := e.Join("Builder")
 	b := e.Join("Bystander")
 	sx, sz := int32(e.Scn.Spot[0]), int32(e.Scn.Spot[1])
@@ -114,6 +115,9 @@ func buildAll(e *Env, yaw float32, side string, unbuild bool) {
 		} else {
 			spots[i] = protocol.BlockPos{sx + p[0], -60, sz + p[2]}
 		}
+	}
+	if then != "" && os.Getenv("BUILD") == "" {
+		items = withoutKin(items)
 	}
 	request := int32(-101)
 	from, to := len(items)*part/parts, len(items)*(part+1)/parts
@@ -185,20 +189,24 @@ func buildAll(e *Env, yaw float32, side string, unbuild bool) {
 		})
 		a.Send(&packet.ContainerClose{WindowID: 0xff, ContainerType: 0xff})
 		a.Ticks(3)
+		if then == "dig" {
+			digAll(e, a, b, some, spots)
+			continue
+		}
 		for n, it := range some {
 			at := spots[n]
 			a.selectSlot(n)
 			a.Ticks(2)
 			has := a.inHand()
 			ma, mb := a.seq(), b.seq()
-			if unbuild {
+			if then == "break" {
 				e.Phase("put down " + it.label)
 				a.useBlock(protocol.BlockPos{at[0], at[1] - 1, at[2]}, 1, [3]float32{0.5, 1, 0.5})
 				a.Ticks(3)
 				ma, mb := a.seq(), b.seq()
 				e.Phase(it.label)
 				a.QueueBlockAction(protocol.PlayerActionStartBreak, at, 1)
-				a.QueueBlockAction(protocol.PlayerActionPredictDestroyBlock, at, 1)
+				a.predictBreak(at, 1)
 				a.Ticks(5)
 				e.Check(it.label+", itself", true, "%s", a.saidOf(ma, 0, nil))
 				e.Check(it.label+", bystander", true, "%s", b.saidOf(mb, 0, nil))
