@@ -710,7 +710,18 @@ pub fn parse(p: &Parser, r: &mut Reader, ctx: &ParseCtx) -> CResult<Arg> {
                 IdOrInline::Id(id)
             }
         }),
-        Parser::Feature => Arg::Inline(id_or_inline(r)?),
+        Parser::Feature => Arg::Inline(match id_or_inline(r)? {
+            IdOrInline::Id(id) => {
+                if crate::data::items::datapack_json(&format!("worldgen/feature/{}", short_id(&id))).is_none() {
+                    return Err(CmdError::tr("argument.resource_or_id.no_such_element", vec![t(&id), t("minecraft:worldgen/feature")]).at(r));
+                }
+                IdOrInline::Id(id)
+            }
+            IdOrInline::Inline(tag) => match feature(&tag) {
+                Ok(()) => IdOrInline::Inline(tag),
+                Err(e) => return Err(CmdError::tr("argument.resource_or_id.failed_to_parse", vec![t(&e)]).at(r)),
+            },
+        }),
         Parser::LootTable(place) => loot_entry(r, "loot_table", loot_format::table, *place)?,
         Parser::LootModifier(place) => loot_entry(r, "item_modifier", loot_format::modifier, *place)?,
         Parser::LootPredicate(place) => match loot_entry(r, "predicate", loot_format::condition, *place)? {
@@ -750,6 +761,20 @@ fn id_or_inline(r: &mut Reader) -> CResult<IdOrInline> {
     }
     r.pos = start;
     Ok(IdOrInline::Inline(snbt::parse_tag(r)?))
+}
+
+/// Whether a feature of world generation written out in a command can be read: vanilla's words for
+/// the mistakes in its outermost part, world generation's own for those further in.
+fn feature(tag: &Tag) -> Result<(), String> {
+    let show = || crate::game::predicate::show(tag);
+    let map = tag.as_compound().ok_or_else(|| format!("Not a map: {}", show()))?;
+    let kind = map.get("type").ok_or_else(|| format!("No key type in MapLike[{}]", show()))?;
+    codec::read(&codec::C::Named("worldgen/feature_type"), kind).result()?;
+    let read = crate::world::worldgen::feature::configured(&crate::game::predicate::tag_json(tag));
+    read.map(|_| ()).map_err(|e| match e.strip_prefix("missing field ") {
+        Some(k) if map.get(k).is_none() => format!("No key {k} in MapLike[{}]", show()),
+        _ => e,
+    })
 }
 
 /// Vanilla `ResourceOrIdArgument` of what the data packs or vanilla have, or written out and read
@@ -1526,5 +1551,27 @@ mod tests {
         assert_eq!(said(Parser::Component, "{text:a,click_event:{action:open_url,url:'ftp://a.b'}}"), "Invalid chat component 'Unsupported protocol in URI: ftp://a.b: ftp://a.b'");
         assert_eq!(said(Parser::Component, "{text:a,click_event:{action:open_url,url:'https://a b/c'}}"), "Invalid chat component 'Illegal character in authority at index 9: https://a b/c'");
         assert_eq!(said(Parser::Style, "{color:nope}"), "Invalid style 'Invalid color name: nope'");
+    }
+
+    /// `/place feature`: a feature is looked up when the command is read, so a function that names
+    /// none that exists is not run at all.
+    #[test]
+    fn features_are_looked_up_at_once() {
+        let said = |s: &str| p(Parser::Feature, s).unwrap_err().msg().to_plain();
+        assert_eq!(said("1"), "Can't find element 'minecraft:1' in registry 'minecraft:worldgen/feature'");
+        for (given, want) in [
+            ("Oak", "Not a map: \"Oak\""),
+            ("[]", "Not a map: []"),
+            ("{}", "No key type in MapLike[{}]"),
+            ("{type:1}", "Not a string"),
+            ("{type:'no op'}", "Not a valid resource location: no op Non [a-z0-9/._-] character in path of location: minecraft:no op"),
+            ("{type:nope}", "Unknown registry key in ResourceKey[minecraft:root / minecraft:worldgen/feature_type]: minecraft:nope"),
+            ("{type:simple_block}", "No key to_place in MapLike[{type:\"simple_block\"}]"),
+        ] {
+            assert_eq!(said(given), format!("Failed to parse structure: {want}"));
+        }
+        for good in ["oak", "minecraft:oak", "{type:no_op}", "{type:\"minecraft:no_op\",config:{}}"] {
+            assert!(matches!(p(Parser::Feature, good), Ok(Arg::Inline(_))), "{good}");
+        }
     }
 }

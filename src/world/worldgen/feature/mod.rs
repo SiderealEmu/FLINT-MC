@@ -93,6 +93,12 @@ pub fn unported_types() -> Vec<String> {
     v
 }
 
+/// Whether there is a type of features of this name.
+pub fn has_type(id: &str) -> bool {
+    let _ = parse_type(&serde_json::json!({ "type": id }));
+    !unported().lock().unwrap().contains(strip(id))
+}
+
 /// The first feature type in a feature's JSON that is not ported, once it was read.
 fn unported_in(v: &Value) -> Option<String> {
     match v {
