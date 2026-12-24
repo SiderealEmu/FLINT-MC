@@ -256,6 +256,42 @@ fn same_length_other_meaning() {
     }
 }
 
+/// A client throws an error over a value its screen has no place for.
+#[test]
+fn values_only_for_screens_that_have_them() {
+    use crate::game::menu::MenuKind;
+    let kinds = [MenuKind::Furnace, MenuKind::Stonecutter, MenuKind::Anvil, MenuKind::Loom, MenuKind::Enchanting, MenuKind::Beacon];
+    for v in protocols().filter(|&p| p >= OLDEST) {
+        let mut o = Older::new(v).unwrap();
+        o.out = Phase::Play;
+        let mut hears = |kind: MenuKind, window: i32| {
+            let screen = bytes(|b| {
+                b.var(window);
+                b.var(kind.java_type().unwrap());
+                b.extend([8, 0, 0]);
+            });
+            let opened = o.turned_out(cb::OPEN_SCREEN, &screen).unwrap();
+            assert_eq!(opened.len(), 1, "{v} {kind:?}");
+            let mut r = Reader::new(&opened[0]);
+            let shown = [r.var().unwrap(), r.var().unwrap(), r.var().unwrap()][2];
+            let value = bytes(|b| {
+                b.var(window);
+                b.i16_be(0);
+                b.i16_be(1);
+            });
+            (o.turned_out(cb::CONTAINER_SET_DATA, &value).unwrap().len() == 1, shown)
+        };
+        for (i, kind) in kinds.into_iter().enumerate() {
+            assert!(hears(kind, i as i32 + 1).0, "{v} {kind:?}");
+        }
+        let newer = [MenuKind::Smithing, MenuKind::Crafter, MenuKind::Playlist].map(|k| hears(k, 9));
+        assert_eq!(newer.map(|n| n.0), [v >= V1_21_2, v >= V1_20_3, v >= V26_4], "{v}");
+        // The chest on a jukebox is a chest where it has no screen of its own.
+        assert_eq!(newer[2].1 == hears(MenuKind::Chest(3), 9).1, v < V26_4, "{v}");
+        assert!(hears(MenuKind::Furnace, 9).0, "{v}");
+    }
+}
+
 #[test]
 fn recipes_by_name() {
     use crate::game::recipe::{Kind, recipes};

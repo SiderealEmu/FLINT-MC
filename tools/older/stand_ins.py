@@ -218,7 +218,7 @@ PARTICLES = {
 }
 
 BLOCK_ENTITIES = {}
-MENUS = {"crafter_3x3": "generic_3x3"}
+MENUS = {"crafter_3x3": "generic_3x3", "jukebox": "generic_9x3"}
 EFFECTS = {
     "infested": "unluck", "oozing": "unluck", "raid_omen": "bad_omen", "trial_omen": "bad_omen", "weaving": "unluck", "wind_charged": "unluck",
     "breath_of_the_nautilus": "water_breathing", "freezing": "slowness",

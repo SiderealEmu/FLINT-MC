@@ -223,6 +223,62 @@ fn a_packs_files_know_each_other_at_once() {
     assert_eq!(ran(&mut s, "f"), (false, [false, false]));
 }
 
+/// A function whose text is the same stays as it is, unless something else in the packs is new:
+/// its lines may name that.
+#[test]
+fn only_what_changed_is_read_again() {
+    let Some(_) = own_process(module_path!(), "only_what_changed_is_read_again") else { return };
+    let mut s = sim("changed-files");
+    s.run_tick();
+    let table = |item: &str| format!(r#"{{"type": "chest", "pools": [{{"rolls": 1, "entries": [{{"type": "item", "name": "{item}"}}]}}]}}"#);
+    write_pack(&s, "p", &[
+        ("a/function/same.mcfunction", "execute if block 0 -61 0 #a:soil run return 7\n"),
+        ("a/function/other.mcfunction", "return 1\n"),
+        ("a/function/wrong.mcfunction", "no such command\n"),
+        ("a/tags/block/soil.json", r#"{"values": ["dirt"]}"#),
+        ("a/loot_table/l.json", &table("stone")),
+        ("a/advancement/x.json", r#"{"criteria": {"x": {"trigger": "impossible"}}}"#),
+    ]);
+    run(&mut s, "forceload add 0 0");
+    s.set_block_flags([0, -61, 0], st("sand", &[]), 2 | 16);
+    run(&mut s, "datapack list");
+    run(&mut s, "datapack enable \"file/p\"");
+    s.run_tick();
+    let f = |s: &TestSim, id: &str| s.cmd.fns.fns.get(id).cloned();
+    let answer = |s: &mut TestSim, f: &str| run(s, &format!("function a:{f}")).split("returned ").nth(1).map(str::to_string);
+    let (same, other, tree) = (f(&s, "a:same").unwrap(), f(&s, "a:other").unwrap(), s.cmd.adv.tree.clone());
+    assert!(f(&s, "a:wrong").is_none());
+    assert_eq!((answer(&mut s, "same"), answer(&mut s, "other").as_deref()), (None, Some("1")));
+
+    write_pack(&s, "p", &[("a/function/other.mcfunction", "return 2\n"), ("a/function/new.mcfunction", "return 3\n")]);
+    run(&mut s, "reload");
+    s.run_tick();
+    assert!(Arc::ptr_eq(&same, &f(&s, "a:same").unwrap()) && !Arc::ptr_eq(&other, &f(&s, "a:other").unwrap()) && Arc::ptr_eq(&tree, &s.cmd.adv.tree));
+    assert_eq!((answer(&mut s, "other").as_deref(), answer(&mut s, "new").as_deref()), (Some("2"), Some("3")));
+    // One that is gone, and one that can be read now.
+    std::fs::remove_file(s.dir.join("datapacks/p/data/a/function/new.mcfunction")).unwrap();
+    write_pack(&s, "p", &[("a/function/wrong.mcfunction", "return 4\n")]);
+    run(&mut s, "reload");
+    assert!(f(&s, "a:new").is_none());
+    assert_eq!(answer(&mut s, "wrong").as_deref(), Some("4"));
+    // A file that is wrong leaves everything as it was, and still does when functions change.
+    write_pack(&s, "p", &[("a/loot_table/l.json", "{"), ("a/function/other.mcfunction", "return 5\n")]);
+    for _ in 0..2 {
+        assert!(run(&mut s, "reload").ends_with("Reload failed; keeping old data"));
+    }
+    assert_eq!(answer(&mut s, "other").as_deref(), Some("2"));
+    write_pack(&s, "p", &[("a/loot_table/l.json", &table("stone"))]);
+    run(&mut s, "reload");
+    assert_eq!(answer(&mut s, "other").as_deref(), Some("5"));
+    // Another member of the tag.
+    write_pack(&s, "p", &[("a/tags/block/soil.json", r#"{"values": ["sand"]}"#)]);
+    run(&mut s, "reload");
+    s.run_tick();
+    assert!(!Arc::ptr_eq(&same, &f(&s, "a:same").unwrap()) && !Arc::ptr_eq(&tree, &s.cmd.adv.tree));
+    assert_eq!(answer(&mut s, "same").as_deref(), Some("7"));
+    assert!(run(&mut s, "loot spawn 0 -50 0 loot a:l").contains("[Stone]"));
+}
+
 /// Like on vanilla's server (Dec 2026, 26.4.1): the vanilla pack can be switched off; its loot,
 /// recipes, advancements and templates go with it, while tags stay until some pack has others.
 #[test]
