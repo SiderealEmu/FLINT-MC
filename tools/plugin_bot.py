@@ -5063,8 +5063,9 @@ def news(op):
     expect(len(hungry) > 1 and all('PlugOp gets hungrier' in t for t in hungry) and len(left) > 1 and len(set(left)) == 1 and all(t.endswith('forbidden') for t in full),
            f'a player gets hungrier, and no more when a plugin says so ({hungry}, {full})')
     op.run('effect give PlugOp minecraft:saturation 1 20 true', 0.3)
-    # (Nobody else about who hunts the player already, or a slime to bump into.)
-    op.run('gamerule spawn_mobs false', 0.2); op.run('kill @e[type=!player]', 0.5)
+    # (Nobody else about who hunts the player already, or a slime to bump into: killed ones fall apart into
+    # small ones a second later, those that a peaceful world puts away do not.)
+    op.run('gamerule spawn_mobs false', 0.2); op.run('difficulty peaceful', 0.3); op.run('difficulty normal', 0.2); op.run('kill @e[type=!player]', 0.5)
     forbid('hunting'); op.chat.clear()
     summon('zombie', (x + 4, y, z), '{IsBaby:0b,PersistenceRequired:1b,Tags:["news"]}')
     life = op.health if hasattr(op, 'health') else 20.0

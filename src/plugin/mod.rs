@@ -31,6 +31,7 @@ pub mod doors;
 pub mod enchants;
 pub mod fences;
 pub mod flats;
+pub mod follow;
 pub mod hung;
 pub mod in_hand;
 pub mod item_uses;
@@ -555,6 +556,9 @@ pub trait Host {
         Err("not supported".into())
     }
     fn release_chunks(&mut self, plugin: &str, chunks: &[ChunkPos]) {}
+    fn follow_blocks(&mut self, plugin: &str, kinds: &[String], turns: bool) -> Result<(), String> {
+        Err("not supported".into())
+    }
     fn players(&self) -> Vec<Player>;
     fn player(&self, id: i32) -> Option<Player>;
     fn find_player(&self, name: &str) -> Option<Player>;
@@ -1806,6 +1810,8 @@ pub struct Plugins {
     pub next_crack: i32,
     /// Chunks plugins wait for (`hold-chunks`), the first asked for first.
     pub awaited: Vec<Awaited>,
+    /// The blocks plugins follow (`follow-blocks`).
+    pub follows: follow::Follows,
     /// Worlds plugins want gone: they go with this tick.
     pub doomed: Vec<crate::world::dim::Dim>,
     /// Worlds that are being made as copies of others.
@@ -2019,6 +2025,7 @@ impl Plugins {
         self.rt = rt;
         self.busy = false;
         self.names = Default::default();
+        self.follows.clear();
         self.set_commands(Vec::new());
         self.refresh();
     }

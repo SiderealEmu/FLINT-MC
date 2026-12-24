@@ -107,6 +107,12 @@ impl World {
         self.changed(&live);
         self.touch(pos, &live);
         self.changes.mark(pos);
+        if self.follow.any() {
+            for &(i, old) in &out.was {
+                let (x, y, z) = place(i);
+                self.follow.changed([x0 + x, sy * 16 + y, z0 + z], old, states[i as usize]);
+            }
+        }
         // What is around those that are something else to walk on.
         let (mut lo, mut hi) = ([i32::MAX; 3], [i32::MIN; 3]);
         for &(i, old) in &out.was {

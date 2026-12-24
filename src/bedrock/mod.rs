@@ -9,6 +9,7 @@
 
 pub mod auth;
 mod biomes;
+pub mod blocks;
 mod camera;
 mod conn;
 mod custom_blocks;

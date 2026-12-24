@@ -468,6 +468,15 @@ impl Player {
         v
     }
 
+    /// The grid beside the inventory was changed by something other than a click
+    /// (`InventoryMenu.slotsChanged`): what it makes now.
+    pub fn own_grid_changed(&mut self) {
+        let mut own = super::menu::Menu::inventory();
+        let mut v = super::menu::View::new(&mut self.inv, &mut [], &mut own, false);
+        v.only = self.limited_crafting.then_some(&self.book.known);
+        v.update_result();
+    }
+
     /// Close the open screen: the cursor and any crafting grid go back into the inventory.
     /// Returns what did not fit, and the window of the container screen closed (None when
     /// it was the inventory screen).

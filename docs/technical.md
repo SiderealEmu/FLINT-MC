@@ -130,6 +130,12 @@ what it sends.
   the chunks' compressor. The first connection does so, the others copy the bytes
   (`src/java/sections.rs`). With 12,400 repeaters passing signals on, a packet has 135 bytes; vanilla's
   has 186.
+  Bedrock is told of every block by a packet of its own, and shows nothing before it has read all
+  packets of the tick. When 64 blocks or more change in a tick, those packets are sorted by the
+  kind of block, then by height and row, so that most differ from the one before in a single byte, and
+  they are packed once for all players who have the same of those chunks (`src/bedrock/blocks.rs`). Beside the
+  same repeaters a Bedrock player gets 208 KB a second instead of 274. Fewer blocks, such as the two
+  halves of a door, go out in the order they changed.
 - **Mob movement is encoded once.** All mob updates of a tick are one shared message. The first
   connection of each edition that needs it writes the packets, and every other one copies the
   ranges its player sees. Clients that are slowed down (far mobs, weak devices) take theirs
@@ -2278,6 +2284,17 @@ identity, so a login naming a player who is already on the console is taken as a
 - **What is counted.** [`tools/parity/stats_diff.py`](../tools/parity/stats_diff.py) runs any of
   these random tests and compares how much every statistic of the players grew on both servers and
   which advancement criteria they met.
+- **What is a player's game told?** A family of tests runs two vanilla servers and Flint side by
+  side, lets two players and a watcher in another dimension do random things on all three, and
+  compares every packet; what the two vanillas disagree about counts as chance.
+  [`told_fuzz.py`](../tools/parity/told_fuzz.py) runs random commands,
+  [`forms_fuzz.py`](../tools/parity/forms_fuzz.py) fills in editors, signs and books and clicks
+  through menus, [`edges_fuzz.py`](../tools/parity/edges_fuzz.py) plays at the world border and at
+  the top and bottom of the world, [`decor_fuzz.py`](../tools/parity/decor_fuzz.py) hangs up, clicks,
+  hits and shoots at frames, paintings, armor stands, leads, boats and carts, and
+  [`rules_fuzz.py`](../tools/parity/rules_fuzz.py) lets players fight, die, dig, craft, sleep and blow
+  things up while game rules change. [`guess_fuzz.py`](../tools/parity/guess_fuzz.py) clicks in
+  screens as the real game does, which tells the server what it thinks each click has changed.
 - **What rolls dice.** [`tools/parity/growth_stats.py`](../tools/parity/growth_stats.py) stands 118
   small scenes (crops, saplings, vines, copper, ice, dripstone, coral, bone meal, rain and snow)
   a few hundred times over on both servers, gives them their random ticks and compares how often

@@ -7,7 +7,8 @@ The rounds are click_fuzz.py's; in many of them a second player clicks about in 
 plays a round and shows in full what comes of every click. That is what the players on a second vanilla and on Flint then
 say with their clicks (hashed by HashItems.java): mostly the truth, now and then with something wrong, left out or out of
 date. Told is what those two servers answer differently: who guessed right must hear nothing, who guessed wrong the truth.
-SHOW=1 prints the moves of each round. ONLY=17: only this round.
+HASTE=0.3: how often the next move does not wait for
+the answer. SHOW=1 prints the moves of each round. ONLY=17: only this round.
 """
 import collections
 import gzip
@@ -33,6 +34,7 @@ from registry_diff import nbt
 
 RATE, WAIT, LONG = 60, float(os.environ.get('FAST', 2.5)), int(os.environ.get('LONG', 80))  # LONG: no new round after so many seconds.
 MARK = b'the mark'
+HASTE = float(os.environ.get('HASTE', 0.3))
 PROBE = ('click', -999, 2, 3)  # (Nothing comes of it.)
 NAMES = ('Actor', 'Other')
 SHARED = [n for n, (what, own, inside, _) in cf.SCREENS.items() if inside and n not in ('donkey', 'llama')]
@@ -126,8 +128,8 @@ class Side:
             for b in self.bots.values(): b.pump(0.001)
             if time.time() >= end: return
 
-    def play(self, name, cmds, moves, guesses):
-        """Without guesses: what the screens hold after every move. With them: what is told after every move."""
+    def play(self, name, cmds, moves, guesses, hasty=()):
+        """Without guesses: what the screens hold after every move. With them: what is told after every move. After a hasty one the next follows before any answer."""
         for b in self.bots.values():
             if b.window: b.send(19, vi(b.window))
             b.window = 0
@@ -153,7 +155,8 @@ class Side:
         out = [{who: list(b.contents) for who, b in self.bots.items()}]
         for i, (who, m) in enumerate(moves):
             b = self.bots[who]
-            for x in self.bots.values(): x.heard, x.contents = [], []
+            if i - 1 not in hasty:
+                for x in self.bots.values(): x.heard, x.contents = [], []
             if m[0] == 'click':
                 slots, cursor, late = guesses[i] if guesses else ({}, '00', False)
                 state = cf.WRONG if not guesses else b.states[b.window] - late & 0x7fff
@@ -164,8 +167,8 @@ class Side:
             elif m[0] == 'trade': b.send(52, vi(m[1]))
             elif m[0] == 'raw': b.send(m[1], bytes.fromhex(m[2]))
             elif m[0] == 'recipe': b.send(39, vi(b.window) + vi(m[1]) + bytes([m[2]]))
-            self.settle()
-            out.append({who: list(b.heard if guesses else b.contents) for who, b in self.bots.items()})
+            if i not in hasty: self.settle()
+            out.append({who: [] if i in hasty else list(b.heard if guesses else b.contents) for who, b in self.bots.items()})
         return out, numbers
 
     @staticmethod
@@ -298,7 +301,8 @@ def main():
         if ahead:
             (name, cmds, moves, r), seen = ahead
             guesses = guess(r, moves, seen, hasher)
-            for k in ('twin', 'flint'): jobs[k] = lambda k=k: sides[k].play(name, cmds, moves, guesses)
+            hasty = {i for i, (x, y) in enumerate(zip(moves, moves[1:])) if x[0] == y[0] and r.random() < HASTE}
+            for k in ('twin', 'flint'): jobs[k] = lambda k=k: sides[k].play(name, cmds, moves, guesses, hasty)
         got = each(jobs, lambda k: jobs[k]())
         played, ahead = ahead, None
         if following is not None:

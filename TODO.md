@@ -313,6 +313,9 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   anything, shot at, blown up, flooded, with hoppers and comparators beside them
 - [x] What flies, at random (`tools/parity/flight_fuzz.py`): arrows, tridents, potions, pearls, wind
   charges, fireballs, fireworks, items and orbs against any block, frames, boats, mobs and players
+- [x] What players' games are told, packet by packet, at random (`told_fuzz.py`, `forms_fuzz.py`,
+  `edges_fuzz.py`, `guess_fuzz.py`, `decor_fuzz.py` and `rules_fuzz.py` in `tools/parity`): commands,
+  editors and menus, the edges of the world, clicks a game foretells, what hangs and stands, game rules
 - [x] The world stands still around a player who stays on the death screen: dropped things wait
 - [x] A world goes from vanilla to Flint and back (`tools/parity/world_swap.py`): every mob and thing,
   every block state, village, raid, dragon, rules, scores and the player, all as they were, file by file
@@ -784,6 +787,9 @@ side ([guide](plugin-sdk/README.md)).
   prefixes and other values for groups and players in `/perm`, groups that plugins read and change, and
   whole lines of chat, with a sidebar, player list and chat that an owner writes in a text file as the
   example (API 0.103). Tested with scripted clients.
+- [x] Plugins that follow blocks: a machine's plugin knows where all its machines are, whatever put them
+  there or took them away, also after a restart; with the `sprinkler` example (API 0.104). Tested with
+  scripted players of both editions.
 - [x] TCP connections for plugins, and ports they listen on, where the server's owner allows them,
   with a plugin that rewards votes from server lists as the example (API 0.83). Tested with a
   scripted server list.

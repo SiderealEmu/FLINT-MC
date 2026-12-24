@@ -1,5 +1,7 @@
-//! The recipe book: which recipes each player knows (vanilla `ServerRecipeBook`), learned as
-//! rewards of vanilla's recipe advancements and saved as the player's `recipeBook` tag.
+//! The recipe book: which recipes each player knows (vanilla `ServerRecipeBook`), saved as the
+//! player's `recipeBook` tag. They are learned as rewards of vanilla's recipe advancements
+//! (sim/commands/advcmd.rs), so what a player already has the advancement for, or what a data pack
+//! took out, is not learned again.
 
 use super::inventory::Inventory;
 use super::recipe::recipes;
@@ -51,7 +53,7 @@ impl RecipeBook {
     }
 
     /// Plugins' recipes have no advancements: what goes into one teaches it. `changed` are the items
-    /// that just entered the inventory.
+    /// that just came into the inventory.
     pub fn taught(&mut self, inv: &Inventory, changed: &[u16]) -> Vec<u16> {
         let r = recipes();
         let mut new = Vec::new();
@@ -104,13 +106,14 @@ mod tests {
     fn what_is_known_is_saved() {
         let r = recipes();
         let mut book = RecipeBook::default();
-        let [stick, boat] = ["minecraft:stick", "minecraft:oak_boat"].map(|k| r.by_key[k]);
-        assert_eq!(book.add(&[stick, boat, stick]), [stick, boat]);
-        assert!(book.add(&[boat]).is_empty() && book.highlight.contains(&stick));
+        let (sticks, boat) = (r.by_key["minecraft:stick"], r.by_key["minecraft:oak_boat"]);
+        assert_eq!(book.add(&[sticks, boat]), [sticks, boat]);
+        assert!(book.add(&[sticks]).is_empty(), "known already");
         book.highlight.remove(&boat);
         let mut again = RecipeBook::default();
         again.load_nbt(Some(&book.to_nbt()));
         assert_eq!(again.known, book.known);
         assert_eq!(again.highlight, book.highlight);
+        assert_eq!(again.remove(&[boat, boat]), [boat]);
     }
 }

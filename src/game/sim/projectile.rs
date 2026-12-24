@@ -1353,7 +1353,7 @@ impl Sim {
             // Of the harmless ones only snowballs push by Java's rules, not eggs and ender
             // pearls.
             let felt = m.felt || self.s.combat.knockback == crate::game::combat::Flavor::Bedrock;
-            let hurt = if amount > 0.0 { self.hurt(t.id, amount, kind, attacker, 0.0) } else { felt && self.hurt_player_lightly(t.id, kind, attacker) };
+            let hurt = if amount > 0.0 { self.hurt(t.id, amount, kind, attacker, 0.0) } else { self.hurt_player_lightly(t.id, kind, attacker, felt) };
             if hurt {
                 self.push_player(t.id, push, false);
             }
@@ -1398,12 +1398,23 @@ impl Sim {
         }
     }
 
-    /// A player hit for no damage (snowballs; by Bedrock's rules eggs too): the hurt flash and the
-    /// knockback, unless just hurt or not in survival (`LivingEntity.hurtServer` with 0).
-    fn hurt_player_lightly(&mut self, id: i32, kind: DamageKind, attacker: Option<i32>) -> bool {
+    /// A player hit for no damage: parrots leave the shoulders (`Player.hurtServer`), and if it is
+    /// `felt` (snowballs; by Bedrock's rules eggs too) there is the hurt flash and the knockback,
+    /// unless just hurt or not in survival (`LivingEntity.hurtServer` with 0). Not between players
+    /// who may not hurt each other.
+    fn hurt_player_lightly(&mut self, id: i32, kind: DamageKind, attacker: Option<i32>, felt: bool) -> bool {
+        self.reach_doer(attacker);
         let from = self.eng.damage_from.take();
-        let Some(p) = self.players.get_mut(&id) else { return false };
-        if p.dead || !p.survival_like() || p.spawn_protection > 0 || p.rests() {
+        let direct = from.and_then(|f| f.shot);
+        if !self.players.get(&id).is_some_and(|p| !p.dead && p.survival_like() && p.spawn_protection == 0) || attacker.is_some_and(|a| !self.players_may_harm(id, a)) {
+            return false;
+        }
+        self.drop_shoulder_parrots(id);
+        if !felt {
+            return false;
+        }
+        self.wake_up(id);
+        if self.players.get(&id).is_none_or(|p| p.rests()) {
             return false;
         }
         let blocked = self.apply_item_blocking(id, 0.0, kind, attacker, from);
@@ -1411,14 +1422,16 @@ impl Sim {
         p.last_hurt = 0.0;
         p.rest_begins();
         let pos = p.snap.pos;
+        let is_blocked = blocked.is_some();
         if let Some(b) = blocked {
             // A shield in the way: the block sound, and no push.
             self.on_blocked(id, b);
-            return false;
+        } else {
+            self.tell_hurt(super::shield::told(id, kind, attacker, from, pos));
+            self.jolt(id, kind, attacker, from, false);
         }
-        self.tell_hurt(super::shield::told(id, kind, attacker, from, pos));
-        self.jolt(id, kind, attacker, from, false);
-        true
+        self.adv_player_hurt(id, &Damage { direct, attacker, ..Damage::of(kind) }, 0.0, 0.0, is_blocked);
+        !is_blocked
     }
 
     /// `AbstractArrow.onHitEntity` (and `ThrownTrident.onHitEntity`).

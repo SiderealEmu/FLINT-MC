@@ -98,6 +98,11 @@ fn piles(name: &str, seed: u64, way: Way) -> Vec<(String, Vec<u16>)> {
                         view.insert(c.pos(at), state);
                     }
                 }
+                Event::ManyBlocks(m) => {
+                    for c in &m.sections {
+                        view.extend(c.blocks.iter().map(|&(at, state, _)| (c.pos(at), state)));
+                    }
+                }
                 ev => told.push(format!("{ev:?}")),
             }
         }

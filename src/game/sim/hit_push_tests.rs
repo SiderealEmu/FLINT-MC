@@ -148,6 +148,22 @@ fn snowballs_push_players_and_eggs_do_not() {
     }
 }
 
+/// `ServerPlayer.hurtServer`: who may not hurt somebody does not push them with snowballs either.
+#[test]
+fn snowballs_among_players_follow_the_pvp_rule() {
+    let (mut t, p, mut rx) = standing("motion_thrown_pvp", Edition::Java);
+    let (by, _other) = join(&mut t, [0.5, -60.0, 8.5]);
+    let thrower = t.players[&by].snap.uuid.as_u128();
+    let ints = [96, 64, 32, 0].map(|b| ((thrower >> b) as u32 as i32).to_string()).join(",");
+    for (pvp, pushed) in [(false, 0), (true, 1)] {
+        t.console_command(&format!("gamerule pvp {pvp}"), false);
+        t.summon_nbt("snowball", [0.5, -59.0, 4.5], &nbt(&format!("{{Motion:[0d,0d,-1d],Owner:[I;{ints}]}}"))).unwrap();
+        ticks(&mut t, p, 10);
+        let (motions, tilts) = sent(&mut rx);
+        assert_eq!((motions.len(), tilts.len()), (pushed, pushed), "pvp {pvp}");
+    }
+}
+
 /// Mobs hit in the same tick by different players: each tells the others, but goes after its own.
 #[test]
 fn each_of_a_crowd_goes_after_who_hit_it() {

@@ -1,0 +1,36 @@
+test Fields around a sprinkler stay wet, however it got there
+  console runs /fill 1 -61 1 9 -61 9 minecraft:farmland
+  Alex joins as an operator in survival at 12 -60 5
+  console runs /setblock 5 -60 5 sprinkler:sprinkler
+  wait 3 seconds
+  check block 1 -61 1 minecraft:farmland[moisture=7]
+  check block 9 -61 9 minecraft:farmland[moisture=7]
+  Alex runs /sprinklers
+  Alex sees "Sprinklers: 1, running: 1"
+
+test It knows of those that are gone, turned off or there since before a restart
+  Alex joins as an operator in survival at 12 -60 5
+  console runs /fill 5 -60 5 7 -60 5 sprinkler:sprinkler
+  wait 5 ticks
+  Alex runs /sprinklers
+  Alex sees "Sprinklers: 3, running: 3"
+  console runs /setblock 6 -60 5 sprinkler:sprinkler[on=false]
+  console runs /setblock 7 -60 5 minecraft:stone
+  wait 5 ticks
+  Alex runs /sprinklers
+  Alex sees "Sprinklers: 2, running: 1"
+  the server restarts
+  Alex joins as an operator in survival at 12 -60 5
+  wait 3 seconds
+  Alex runs /sprinklers
+  Alex sees "Sprinklers: 2, running: 1"
+
+test A click turns it off and on
+  Alex joins as an operator in survival at 5 -60 2
+  console runs /setblock 5 -60 5 sprinkler:sprinkler
+  wait 5 ticks
+  Alex uses 5 -60 5
+  wait 5 ticks
+  check block 5 -60 5 sprinkler:sprinkler[on=false]
+  Alex runs /sprinklers
+  Alex sees "Sprinklers: 1, running: 0"

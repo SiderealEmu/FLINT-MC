@@ -129,9 +129,18 @@ impl Mobs {
         self.chunks.insert(chunk, Saved::Loaded { had: false });
     }
 
+    #[cfg(test)]
+    pub(super) fn out_of_play(&mut self, chunk: (i32, i32)) {
+        self.chunks.remove(&chunk);
+    }
+
     /// The chunks whose entities are in the world, or about to be (in no order).
     pub(super) fn chunks_in_play(&self) -> Vec<(i32, i32)> {
         self.chunks.keys().copied().collect()
+    }
+
+    pub(super) fn in_play(&self, chunk: (i32, i32)) -> bool {
+        self.chunks.contains_key(&chunk)
     }
 
     /// Finish with the entity files: the dimension goes for good.
@@ -1143,6 +1152,7 @@ impl Sim {
         if inert {
             self.resolve_display_text(id);
         }
+        self.with_mob(id, mob::decor::data_read);
         true
     }
 

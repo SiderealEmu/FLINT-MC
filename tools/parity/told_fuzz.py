@@ -125,8 +125,11 @@ class Ear(java_diff.Bot):
             one = super().norm(name, d)
             return [] if re.match('(pig|cow) kind 22', one) and not self.hurting else one
         if name == 'disguised_chat':
+            # (What is said; which kind of chat; who says it, and to whom.)
             t, j = java_diff.text(d)
-            return f'{t} {d[j:].hex()}'
+            kind, j = rvi(d, j)
+            name, j = java_diff.text(d, j)
+            return f'{t} kind {kind} by {name} to {java_diff.text(d, j + 1)[0] if d[j] else None}'
         # (Flint leaves out namespaces, and the icons of what moves or goes, which clients don't read.)
         if name == 'waypoint': return self.waypoint(d)
         # (Vanilla tells of a new team and then of its name.)
@@ -176,8 +179,11 @@ class Ear(java_diff.Bot):
                 self.blocks[where] = state
             return []
         if name == 'test_instance_block_status':
+            # (What is said; which kind of chat; who says it, and to whom.)
             t, j = java_diff.text(d)
-            return f'{t} {d[j:].hex()}'
+            kind, j = rvi(d, j)
+            name, j = java_diff.text(d, j)
+            return f'{t} kind {kind} by {name} to {java_diff.text(d, j + 1)[0] if d[j] else None}'
         if name == 'add_entity':
             i, j = rvi(d, 0)
             kind, k = rvi(d, j + 16)

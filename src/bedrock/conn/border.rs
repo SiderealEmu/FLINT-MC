@@ -53,6 +53,13 @@ impl Default for View {
     }
 }
 
+impl View {
+    /// Whether one of these blocks has a barrier shown in its place.
+    pub(super) fn covers(&self, m: &crate::game::ManyBlocks) -> bool {
+        !self.barriers.is_empty() && m.any(|[x, y, z]| self.barriers.contains_key(&(x, y, z)))
+    }
+}
+
 /// The edges as walls: the axis across them (0: x, 2: z), the plane, the row of blocks just
 /// outside.
 fn walls(e: &Edges) -> [(usize, f64, i32); 4] {

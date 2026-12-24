@@ -389,6 +389,9 @@ mod plugin_area_tests;
 #[cfg(test)]
 mod plugin_records_tests;
 mod plugin_words;
+mod plugin_follow;
+#[cfg(test)]
+mod plugin_follow_tests;
 mod plugin_worlds;
 mod plugin_disguises;
 pub mod plugin_skins;
@@ -3840,7 +3843,6 @@ impl Sim {
         let regen = self.s.natural_regeneration;
         let combat_rules = self.s.combat;
         let tick = self.tick;
-        let world = self.world.clone();
         let aims = self.indicator_aims(id);
         let Some(p) = self.players.get_mut(&id) else { return };
         if p.dead {
