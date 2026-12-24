@@ -951,8 +951,17 @@ impl Conn {
         }
         let _ = legacy;
         let ty = r.uvar()?;
-        skip_actions(r)?;
+        let dropped = read_drop(r)?;
         match ty {
+            // Normal: the drop key (D-pad down). Everything else that moves items is an item
+            // stack request.
+            0 => {
+                if let Some((slot, count)) = dropped {
+                    self.game.send(ToGame::SelectSlot { id: self.id, slot });
+                    self.game.send(ToGame::DropHeld { id: self.id, all: count > 1 });
+                }
+                Ok(())
+            }
             2 => self.use_item_data(r),
             3 => {
                 let target = self.entity_of(r.uvar64()? as i32);
@@ -2453,20 +2462,33 @@ fn skip_legacy_slots(r: &mut Reader) -> DResult<()> {
 }
 
 fn skip_actions(r: &mut Reader) -> DResult<()> {
+    read_drop(r).map(|_| ())
+}
+
+/// A transaction's actions, and what they drop if that is what they do: the hotbar slot and
+/// how many. The client says so with two actions, one that puts the items into the world and
+/// one that takes them out of the slot, in either order.
+fn read_drop(r: &mut Reader) -> DResult<Option<(u8, u16)>> {
     let n = r.uvar()?.min(64);
+    let (mut slot, mut count) = (None, None);
     for _ in 0..n {
-        r.uvar()?; // source type
-        if r.bool()? {
-            r.u8()?; // window id
-        }
-        if r.bool()? {
-            r.uvar()?; // source flags
-        }
-        r.uvar()?; // slot
+        let source = r.uvar()?;
+        let window = if r.bool()? { Some(r.u8()?) } else { None };
+        let flags = if r.bool()? { r.uvar()? } else { 0 };
+        let at = r.uvar()?;
         item::read_instance(r)?;
+        // (Its id and count as they stand: an item Flint has no name for is dropped as well.)
+        let mut new = r.clone();
+        let (id, many) = (new.i16_le()?, new.u16_le()?);
         item::read_instance(r)?;
+        match source {
+            0 if window == Some(0) && at < 9 => slot = Some(at as u8),
+            // (Flag 1 is picking an item up, which the server does itself.)
+            2 if at == 0 && flags == 0 && id != 0 && many > 0 => count = Some(many),
+            _ => {}
+        }
     }
-    Ok(())
+    Ok(slot.zip(count).filter(|_| n == 2))
 }
 
 impl Conn {
@@ -2614,5 +2636,52 @@ mod body_tests {
         assert_eq!(idle.flags, raised.flags);
         let eating = other_body(&look, ACTING_USES, false, false);
         assert!(!blocks(&eating) && eating.flags != idle.flags);
+    }
+}
+
+#[cfg(test)]
+mod drop_tests {
+    use super::*;
+
+    /// What a drop looks like: `count` of a slot's stack go into the world.
+    fn action(b: &mut Vec<u8>, source: u32, at: u32, old: u8, new: u8) {
+        b.uvar(source);
+        b.bool(source == 0);
+        if source == 0 {
+            b.u8(0);
+        }
+        b.bool(source == 2);
+        if source == 2 {
+            b.uvar(0);
+        }
+        b.uvar(at);
+        for n in [old, new] {
+            let stack = if n == 0 { ItemStack::EMPTY } else { ItemStack::new(crate::data::items::item_id("oak_planks").unwrap(), n) };
+            item::write_instance(b, &stack, 0);
+        }
+    }
+
+    #[test]
+    fn the_drop_key_is_read() {
+        let read = |list: &[(u32, u32, u8, u8)]| {
+            let mut b = Vec::new();
+            b.uvar(list.len() as u32);
+            for &(source, at, old, new) in list {
+                action(&mut b, source, at, old, new);
+            }
+            let mut r = Reader::new(&b);
+            let got = read_drop(&mut r).unwrap();
+            assert!(r.u8().is_err(), "all of it is read");
+            got
+        };
+        // One of five, in either order, and a whole stack.
+        assert_eq!(read(&[(2, 0, 0, 1), (0, 3, 5, 4)]), Some((3, 1)));
+        assert_eq!(read(&[(0, 3, 5, 4), (2, 0, 0, 1)]), Some((3, 1)));
+        assert_eq!(read(&[(2, 0, 0, 64), (0, 8, 64, 0)]), Some((8, 64)));
+        // Not from outside the hotbar, and not half of it or more than it.
+        assert_eq!(read(&[(2, 0, 0, 1), (0, 9, 5, 4)]), None);
+        assert_eq!(read(&[(2, 0, 0, 1)]), None);
+        assert_eq!(read(&[(2, 0, 0, 1), (0, 3, 5, 4), (0, 4, 5, 4)]), None);
+        assert_eq!(read(&[]), None);
     }
 }
