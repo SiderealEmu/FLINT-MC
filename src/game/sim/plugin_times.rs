@@ -92,6 +92,22 @@ impl Sim {
         out
     }
 
+    /// The same to the microsecond, as one line of JSON for programs that keep watch:
+    /// `{"ticks":1200,"plugins":{"id":{"start_us":..,"game":{"on_timer":[calls, us, longest us]},"away":{..}}}}`.
+    pub(super) fn plugin_times_exactly(&self) -> String {
+        let (loads, ticks) = self.plugins.runtime().map(|r| r.loads()).unwrap_or_default();
+        let us = |t: Duration| t.as_micros() as u64;
+        let calls = |all: &[(For, Spent)]| -> serde_json::Map<String, serde_json::Value> {
+            all.iter().map(|(w, s)| (w.name(), serde_json::json!([s.calls, us(s.time), us(s.longest)]))).collect()
+        };
+        let plugins: serde_json::Map<_, _> = loads
+            .iter()
+            .filter(|l| l.runs)
+            .map(|l| (l.id.clone(), serde_json::json!({"start_us": us(l.start), "game": calls(&l.game), "away": calls(&l.away)})))
+            .collect();
+        serde_json::json!({"ticks": ticks, "plugins": plugins}).to_string()
+    }
+
     /// The plugins that slow the game down, a line for each.
     pub(super) fn heavy_plugins(&self) -> Vec<String> {
         let Some((loads, ticks)) = self.plugins.runtime().map(|r| r.loads()) else { return Vec::new() };

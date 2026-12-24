@@ -28,6 +28,9 @@ fn an_owner_sees_which_plugin_takes_the_time() {
     assert!(said.iter().filter(|l| l.contains("gems") || l.contains("showcase")).all(|l| !l.contains("misbehave")), "{said:?}");
     let said = plugins(&mut s, "times misbehave");
     assert!(said[0].starts_with("In the last 2 s misbehave took ") && said[1].starts_with("on_ask ") && said[1].contains(" ms a tick: 1 call, "), "{said:?}");
+    let exact: serde_json::Value = serde_json::from_str(&plugins(&mut s, "times --json")[0]).unwrap();
+    let ask = &exact["plugins"]["misbehave"]["game"]["on_ask"];
+    assert!(exact["ticks"] == 40 && ask[0] == 1 && (200_000..600_000).contains(&ask[1].as_u64().unwrap()) && ask[1] == ask[2], "{exact}");
     assert_eq!(plugins(&mut s, "times nobody"), ["There is no plugin nobody"]);
     // It does not take enough to be spoken of without being asked for.
     let slows = |s: &mut Sim| plugins(s, "").iter().any(|l| l.contains("of every tick: /plugins times misbehave"));

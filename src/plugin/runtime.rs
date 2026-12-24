@@ -1099,7 +1099,9 @@ impl Runtime {
             web::site(&p.info.id).clear();
             let timeout = p.store.data().timeout;
             p.store.data_mut().timeout = timeout * START;
+            let began = Instant::now();
             let started = call(p, host, deadline, For::Itself, None, |b, s| b.call_enable(s));
+            p.times.start = began.elapsed();
             p.store.data_mut().timeout = timeout;
             match started {
                 Some(Ok(())) => {
@@ -1399,6 +1401,7 @@ impl Runtime {
         let load = |p: &Loaded| Load {
             id: p.info.id.clone(),
             runs: p.enabled && !p.failed,
+            start: p.times.start,
             game: p.times.all(),
             away: p.store.data().pool.as_ref().map(|(_, maker)| maker.away.lock().all()).unwrap_or_default(),
         };

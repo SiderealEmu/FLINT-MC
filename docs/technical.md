@@ -1399,6 +1399,7 @@ what it sends.
   disabled and the server carries on. `/plugins` lists them and `/plugins reload` reloads them.
   A clock runs during each call (`src/plugin/times.rs`): `/plugins times` adds up the last
   1,200 ticks, and a plugin that waits for another one's answer is not charged for it.
+  `/plugins times --json` says the same to the microsecond for programs that keep watch.
   `/plugins get`, `updates` and `update` (`src/plugin/updates.rs`) ask GitHub's releases or a web
   site on a thread of their own, and load, check and compile the file there; the game only moves
   files and keeps the version before. Addresses a plugin or a list names lead out into the internet

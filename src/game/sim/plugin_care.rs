@@ -62,6 +62,7 @@ impl Sim {
             ["reload"] => return self.load_plugins_again(origin, false),
             ["stopped"] => self.plugins_stopped(),
             ["times"] => self.plugin_times(),
+            ["times", "--json"] => vec![self.plugin_times_exactly()],
             ["times", id] => self.times_of_plugin(id),
             [way @ ("on" | "off"), id] => return self.switch_plugin(origin, id, way == "on"),
             [way @ ("forbid" | "allow"), id, what] => self.forbid_plugin(id, what, way == "forbid"),
