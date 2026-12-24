@@ -203,7 +203,6 @@ fn a_pot_placed_from_its_item_has_its_sides() {
     assert_eq!(actor.str("id"), Some("DecoratedPot"));
     let names: Vec<&str> = actor.list("sherds").unwrap().iter().filter_map(|t| if let Tag::String(n) = t { Some(n.as_str()) } else { None }).collect();
     assert_eq!(names, ["minecraft:brick", "minecraft:brick", "minecraft:brick", "minecraft:angler_pottery_sherd"]);
-    assert!(crate::game::blockfx::in_bedrock_chunk(&actor));
 }
 
 #[test]

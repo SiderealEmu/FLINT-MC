@@ -1015,6 +1015,11 @@ pub trait Behavior: Sync + Send {
     fn eating_sound(&self, m: &mut Mob, cx: &mut Cx) {}
     /// `Mob.ate`: the mob ate grass (`EatBlockGoal`).
     fn ate(&self, m: &mut Mob, cx: &mut Cx) {}
+    /// Whether what a player uses up on it goes into its mouth (Bedrock shows it chewing).
+    fn eats(&self, m: &Mob, item: &ItemStack) -> bool {
+        self.is_food(m, item)
+    }
+
     // ----- buckets -----
     /// `canBePickedUpWithBucket`: the bucket that catches the mob, for those one can.
     fn bucket(&self) -> &'static str {

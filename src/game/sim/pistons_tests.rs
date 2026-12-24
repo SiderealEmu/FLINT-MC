@@ -345,3 +345,118 @@ fn a_moving_block_is_written_down_when_it_is_looked_at() {
     is("progress", crate::nbt::Tag::Float(0.0));
     assert_eq!(other.0.len(), be.0.len());
 }
+
+/// A Java client hears that a push is over in the third tick after it heard of the piston, not in
+/// the second: it needs two ticks of its own to move its player along. Bedrock's hears at once.
+#[test]
+fn java_hears_of_the_end_a_tick_later() {
+    for edition in [Edition::Java, Edition::Bedrock] {
+        let mut s = sim(&format!("pistons-told-{edition:?}"));
+        let (id, mut rx) = join(&mut s, [12.5, -60.0, 12.5]);
+        s.players.get_mut(&id).unwrap().snap.edition = edition;
+        piston(&mut s, [0, -57, 0], "piston", "up");
+        put(&mut s, [0, -56, 0], "stone");
+        s.run_tick();
+        while rx.try_recv().is_ok() {}
+        power(&mut s, [-1, -57, 0], true);
+        let (mut began, mut over) = (None, None);
+        for t in 0..8 {
+            s.run_tick();
+            while let Ok(ev) = rx.try_recv() {
+                match &*ev {
+                    Event::BlockAction { .. } => began = began.or(Some(t)),
+                    Event::BlockChanged { y: -55, state, .. } if *state == st("stone", &[]) => over = Some(t),
+                    Event::BlocksChanged(c) => {
+                        if c.blocks.iter().any(|&(at, state, _)| c.pos(at)[1] == -55 && state == st("stone", &[])) {
+                            over = Some(t);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let ticks = over.unwrap() - began.unwrap();
+        assert_eq!(ticks, if edition == Edition::Java { 3 } else { 2 }, "{edition:?}");
+        assert!(s.eng.arrived.is_empty());
+    }
+}
+
+/// A piston moves Java's players on the server too. A client that got only half of the way before
+/// the block was there is put on top of it, as vanilla does; one that kept up is left alone.
+#[test]
+fn a_slow_client_is_put_where_the_piston_has_it() {
+    let lift = |name: &str, edition: Edition, steps: &[(u32, f64)]| {
+        let mut s = sim(&format!("pistons-slow-{name}"));
+        let (id, mut rx) = join(&mut s, [0.5, -55.0, 0.5]);
+        s.players.get_mut(&id).unwrap().snap.edition = edition;
+        piston(&mut s, [0, -57, 0], "piston", "up");
+        put(&mut s, [0, -56, 0], "stone");
+        for _ in 0..5 {
+            s.run_tick();
+        }
+        power(&mut s, [-1, -57, 0], true);
+        let (mut began, mut put) = (None, None);
+        for t in 0..8 {
+            while let Ok(ev) = rx.try_recv() {
+                match &*ev {
+                    Event::BlockAction { .. } => began = began.or(Some(t)),
+                    Event::Teleport(to) if began.is_some() => put = Some(to.y),
+                    _ => {}
+                }
+            }
+            for &(after, y) in steps {
+                if began == Some(t - after as i32) && put.is_none() {
+                    let pos = Pos { y, on_ground: false, ..s.players[&id].snap.pos };
+                    s.moved(id, pos);
+                }
+            }
+            s.run_tick();
+        }
+        (s.players[&id].snap.pos.y, put)
+    };
+    let near = |a: f64, b: f64| (a - b).abs() < 1.0e-6;
+    // (It heard of the piston in time for one step, which arrives when the block is all the way up.)
+    let (y, put) = lift("half", Edition::Java, &[(1, -54.49)]);
+    assert!(near(y, -53.99) && put.is_some_and(|to| near(to, -53.99)), "{y} {put:?}");
+    let (y, put) = lift("whole", Edition::Java, &[(1, -53.99), (2, -54.0)]);
+    assert!(near(y, -54.0) && put.is_none(), "{y} {put:?}");
+    let (y, put) = lift("bedrock", Edition::Bedrock, &[]);
+    assert!(near(y, -55.0) && put.is_none(), "Bedrock's client does it all: {y} {put:?}");
+}
+
+/// Where the server has a Java player after each tick of a push, as Mojang's server has it: up on
+/// a block, up against a ceiling, along with honey, pushed aside, and not at all on slime that
+/// goes away from under it.
+#[test]
+fn players_go_as_far_as_vanilla_takes_them() {
+    let went = |name: &str, facing: &str, block: &str, stone: Option<P>, at: [f64; 3], gamemode: u8| {
+        let mut s = sim(&format!("pistons-players-{name}"));
+        let (id, _rx) = join(&mut s, at);
+        s.players.get_mut(&id).unwrap().gamemode = gamemode;
+        piston(&mut s, [0, -57, 0], "piston", facing);
+        let ahead = if facing == "up" { [0, -56, 0] } else { [1, -57, 0] };
+        put(&mut s, ahead, block);
+        if let Some(p) = stone {
+            put(&mut s, p, "stone");
+        }
+        for _ in 0..5 {
+            s.run_tick();
+        }
+        power(&mut s, [-1, -57, 0], true);
+        let mut path = Vec::new();
+        for _ in 0..6 {
+            s.run_tick();
+            let to = s.players[&id].feet();
+            let by: [i32; 3] = std::array::from_fn(|a| ((to[a] - at[a]) * 100.0).round() as i32);
+            if path.last().unwrap_or(&[0; 3]) != &by {
+                path.push(by);
+            }
+        }
+        path
+    };
+    assert_eq!(went("lift", "up", "stone", None, [0.5, -55.0, 0.5], 0), [[0, 51, 0], [0, 101, 0]]);
+    assert_eq!(went("honey", "east", "honey_block", None, [1.5, -56.0625, 0.5], 0), [[50, 0, 0], [100, 0, 0]]);
+    assert_eq!(went("aside", "east", "stone", None, [2.31, -57.0, 0.5], 0), [[50, 0, 0], [100, 0, 0]]);
+    assert_eq!(went("ceiling", "up", "stone", Some([0, -53, 0]), [0.5, -55.0, 0.5], 0), [[0, 20, 0]]);
+    assert!(went("ghost", "up", "stone", None, [0.5, -55.0, 0.5], 3).is_empty(), "nothing touches a spectator");
+}

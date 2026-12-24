@@ -52,17 +52,17 @@ fn sheared_off(item: &ItemStack) -> Option<(&'static str, &'static str)> {
         return None;
     }
     let name = item.info().name;
-    let java = match name {
-        "saddle" => "item.saddle.unequip",
-        "wolf_armor" => "item.armor.unequip_wolf",
-        _ if name.ends_with("_horse_armor") => "item.horse_armor.unequip",
-        _ if name.ends_with("_nautilus_armor") => "item.armor.unequip_nautilus",
-        _ if name.ends_with("_harness") => "entity.happy_ghast.unequip",
-        _ if name.ends_with("_carpet") => "item.llama_carpet.unequip",
-        _ if component(item).is_some() => "item.shears.snip",
+    // (Bedrock's as BDS 1.26.71 plays them.)
+    Some(match name {
+        "saddle" => ("item.saddle.unequip", "unsaddle"),
+        "wolf_armor" => ("item.armor.unequip_wolf", "armor.unequip_wolf"),
+        _ if name.ends_with("_horse_armor") => ("item.horse_armor.unequip", "armor.unequip_generic"),
+        _ if name.ends_with("_nautilus_armor") => ("item.armor.unequip_nautilus", "armor.unequip_generic"),
+        _ if name.ends_with("_harness") => ("entity.happy_ghast.unequip", "armor.unequip_generic"),
+        _ if name.ends_with("_carpet") => ("item.llama_carpet.unequip", "unsaddle"),
+        _ if component(item).is_some() => ("item.shears.snip", "shear"),
         _ => return None,
-    };
-    Some((java, "shear"))
+    })
 }
 
 /// `setItemSlot` with `onEquipItem`: an item put where it is made for is heard (a saddle
@@ -78,7 +78,15 @@ pub fn set(m: &mut Mob, cx: &mut Cx, s: usize, stack: ItemStack) {
     if made == Some(s) {
         match stand::equip_sound(&new) {
             Some(("entity.horse.saddle", _)) if s == slot::SADDLE => combat::mob_sound(m, cx, saddle_sound(m), "saddle", 1.0, 1.0),
-            Some((java, bedrock)) => combat::mob_sound(m, cx, java, bedrock, 1.0, 1.0),
+            Some((java, bedrock)) => {
+                combat::mob_sound(m, cx, java, bedrock, 1.0, 1.0);
+                // BDS 1.26.71 plays two for the armour and carpets of mounts.
+                match java {
+                    "entity.horse.armor" | "entity.llama.swag" => combat::mob_sound(m, cx, "", "armor.equip_generic", 1.0, 1.0),
+                    "item.armor.equip_nautilus" => combat::mob_sound(m, cx, "", "armor", 1.0, 1.0),
+                    _ => {}
+                }
+            }
             None => {}
         }
     }

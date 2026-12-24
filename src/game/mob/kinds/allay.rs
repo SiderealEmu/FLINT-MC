@@ -290,6 +290,10 @@ impl Behavior for Allay {
     }
 
     // ----- items -----
+    fn equipment_changed(&self, m: &mut Mob, _cx: &mut Cx) {
+        let holds = !hand(m).is_empty();
+        m.data.set_dressed(holds);
+    }
     fn can_pick_up_loot(&self, m: &Mob) -> bool {
         !m.ai.mind.has(Mem::ItemPickupCooldownTicks) && !hand(m).is_empty()
     }
@@ -315,7 +319,7 @@ impl Behavior for Allay {
     fn interact(&self, m: &mut Mob, cx: &mut Cx, player: &Ent, offhand: u8, item: &ItemStack) -> Interact {
         let sound =
             |m: &Mob, cx: &mut Cx, java, bedrock| {
-                cx.push(Action::SoundFrom { id: m.id, java, bedrock, pos: m.pos, volume: 2.0, pitch: 1.0, source: 6, mob: None, except: Some(player.id) })
+                cx.push(Action::SoundFrom { id: m.id, java, bedrock, pos: m.pos, volume: 2.0, pitch: 1.0, source: 6, mob: Some((m.ty, false)), except: Some(player.id) })
             };
         if duplicates(m, item) {
             let mut twin = Mob::new(m.ty, 0, m.pos, SpawnReason::Breeding);

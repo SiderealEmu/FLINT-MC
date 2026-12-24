@@ -533,6 +533,25 @@ pub fn bedrock_block_actor(x: i32, y: i32, z: i32, state: u16, be: Option<&crate
         }
         return Some(c);
     }
+    // What the client is told of these is what they are when nobody has touched them.
+    let plain: &[(&str, Tag)] = match name {
+        "bell" => &[("id", Tag::String("Bell".into())), ("Direction", Tag::Int(255)), ("Ringing", Tag::Byte(0)), ("Ticks", Tag::Int(0))],
+        // (Without the two numbers the water would be a potion.)
+        "cauldron" | "water_cauldron" | "lava_cauldron" | "powder_snow_cauldron" => &[("id", Tag::String("Cauldron".into())), ("PotionId", Tag::Short(-1)), ("PotionType", Tag::Short(-1))],
+        "chiseled_bookshelf" => &[("id", Tag::String("ChiseledBookshelf".into()))],
+        "lodestone" => &[("id", Tag::String("Lodestone".into()))],
+        _ => &[],
+    };
+    if !plain.is_empty() {
+        let mut c = crate::nbt::Compound::new();
+        for (k, v) in plain {
+            c.insert(*k, v.clone());
+        }
+        c.insert("x", Tag::Int(x));
+        c.insert("y", Tag::Int(y));
+        c.insert("z", Tag::Int(z));
+        return Some(c);
+    }
     let id = match name {
         n if n.contains(':') => return None, // a plugin's block
         "chest" | "trapped_chest" => "Chest",
@@ -668,25 +687,11 @@ pub fn bedrock_tail(c: &Chunk, pos: super::ChunkPos) -> (u32, Vec<u8>) {
         prev = Some(cur);
     }
     out.u8(0); // border blocks
-    // Block actors the client cannot work out from the blocks (paired chests, food on
-    // campfires).
-    for (&key, be) in &c.block_entities {
-        let (lx, lz, ly) = ((key & 15) as i32, ((key >> 4) & 15) as i32, (key >> 8) as i32);
-        let state = c.get(lx, ly, lz);
-        let (x, y, z) = (pos.x * 16 + lx, ly + super::min_y(), pos.z * 16 + lz);
-        if !ys.contains(&y) {
-            continue;
-        }
-        if let Some(a) = bedrock_block_actor(x, y, z, state, Some(be)) {
-            if a.get("pairx").is_some() || matches!(a.str("id"), Some("Banner" | "Beacon" | "Crafter" | "ShulkerBox")) || crate::game::blockfx::in_bedrock_chunk(&a) || a.get("Item1").is_some() || a.get("Item2").is_some() || a.get("Item3").is_some() || a.get("Item4").is_some() {
-                crate::nbt::write_bedrock_network(&a, &mut out);
-            }
-        }
-    }
-    // Extended pistons: Bedrock draws the arm from a PistonArm block actor, which Java
-    // pistons do not have, so one is made for each.
+    // Every block with a block actor brings it along, as on Mojang's server. (Bells, conduits,
+    // the arms of pistons, end portals and more are drawn from it, not from the block.)
+    let has = bedrock_has_actor();
+    let has = |st: u16| has[r.block_index(st) as usize];
     for (si, sec) in c.sections.iter().enumerate().take(range.end).skip(first) {
-        let has = |st: u16| is_extended_piston(st);
         let any = match &sec.blocks {
             super::chunk::Blocks::Single(st) => has(*st),
             super::chunk::Blocks::Paletted { palette, .. } => palette.iter().any(|&st| has(st)),
@@ -697,27 +702,80 @@ pub fn bedrock_tail(c: &Chunk, pos: super::ChunkPos) -> (u32, Vec<u8>) {
         for i in 0..4096usize {
             let st = sec.blocks.get(i);
             if has(st) {
-                let (lx, ly, lz) = ((i & 15) as i32, (i >> 8) as i32, ((i >> 4) & 15) as i32);
-                let (x, y, z) = (pos.x * 16 + lx, super::min_y() + si as i32 * 16 + ly, pos.z * 16 + lz);
-                let sticky = r.block_of(st).name == "sticky_piston";
-                crate::nbt::write_bedrock_network(&bedrock_piston_arm(x, y, z, sticky, 2, 1.0, &[]), &mut out);
+                let (lx, ly, lz) = ((i & 15) as i32, super::min_y() + (si * 16 + (i >> 8)) as i32, ((i >> 4) & 15) as i32);
+                let be = c.block_entities.get(&super::chunk::be_key(lx, ly, lz));
+                if let Some(a) = bedrock_actor_here(pos.x * 16 + lx, ly, pos.z * 16 + lz, st, be) {
+                    crate::nbt::write_bedrock_network(&a, &mut out);
+                }
             }
         }
     }
-    // Potted plants and the like: block actors of blocks Java has no block entity for.
-    crate::game::blockfx::bedrock_chunk_actors(c, pos, range, &mut out);
     out.u8(0); // client_biome_update (trailing packet field)
     (count, out)
 }
 
-/// An extended piston or sticky piston (its arm is out).
-fn is_extended_piston(state: u16) -> bool {
-    use std::sync::OnceLock;
-    static IDS: OnceLock<(u16, u16)> = OnceLock::new();
+/// The block actor of a block somebody comes to, or None if it has none on Bedrock (`be`: its
+/// Java block entity). What `bedrock_block_actor` leaves to the game when a block changes is
+/// in here too.
+pub fn bedrock_actor_here(x: i32, y: i32, z: i32, state: u16, be: Option<&crate::nbt::Compound>) -> Option<crate::nbt::Compound> {
+    use crate::nbt::Tag;
     let r = registry();
-    let (a, b) = *IDS.get_or_init(|| (r.block("piston").map_or(u16::MAX, |b| r.block_index(b.default)), r.block("sticky_piston").map_or(u16::MAX, |b| r.block_index(b.default))));
-    let k = r.block_index(state);
-    (k == a || k == b) && r.prop(state, "extended") == Some("true")
+    let name = r.block_of(state).name;
+    if name == "piston" || name == "sticky_piston" {
+        let (state, progress) = if r.prop(state, "extended") == Some("true") { (2, 1.0) } else { (0, 0.0) };
+        return Some(bedrock_piston_arm(x, y, z, name == "sticky_piston", state, progress, &[]));
+    }
+    let nothing = crate::nbt::Compound::new();
+    if let Some(mut a) = bedrock_block_actor(x, y, z, state, Some(be.unwrap_or(&nothing))) {
+        if a.get("id").is_none() {
+            // (A vault's news come without them.)
+            a.insert("id", Tag::String("Vault".into()));
+            a.insert("x", Tag::Int(x));
+            a.insert("y", Tag::Int(y));
+            a.insert("z", Tag::Int(z));
+        }
+        return Some(a);
+    }
+    let id = match name {
+        n if n.contains(':') => return None, // a plugin's block
+        "note_block" => "Music",
+        _ => match crate::data::block_entities::of_block(name)? {
+            "beehive" => "Beehive",
+            "blast_furnace" => "BlastFurnace",
+            "brewing_stand" => "BrewingStand",
+            "calibrated_sculk_sensor" => "CalibratedSculkSensor",
+            "command_block" => "CommandBlock",
+            "comparator" => "Comparator",
+            "creaking_heart" => "CreakingHeart",
+            "daylight_detector" => "DaylightDetector",
+            "dispenser" => "Dispenser",
+            "dropper" => "Dropper",
+            "end_portal" => "EndPortal",
+            "furnace" => "Furnace",
+            "hopper" => "Hopper",
+            "potent_sulfur" => "PotentSulfurBlock",
+            "sculk_catalyst" => "SculkCatalyst",
+            "sculk_sensor" => "SculkSensor",
+            "sculk_shrieker" => "SculkShrieker",
+            "smoker" => "Smoker",
+            _ => return None,
+        },
+    };
+    let mut c = crate::nbt::Compound::new();
+    c.insert("id", Tag::String(id.into()));
+    c.insert("x", Tag::Int(x));
+    c.insert("y", Tag::Int(y));
+    c.insert("z", Tag::Int(z));
+    if id == "Music" {
+        c.insert("note", Tag::Byte(r.prop(state, "note").and_then(|n| n.parse().ok()).unwrap_or(0)));
+    }
+    Some(c)
+}
+
+/// Which blocks have a block actor on Bedrock, by block index.
+fn bedrock_has_actor() -> &'static [bool] {
+    static T: std::sync::OnceLock<Vec<bool>> = std::sync::OnceLock::new();
+    T.get_or_init(|| registry().blocks.iter().map(|b| bedrock_actor_here(0, 0, 0, b.default, None).is_some()).collect())
 }
 
 #[cfg(test)]

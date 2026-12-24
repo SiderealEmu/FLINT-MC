@@ -22,6 +22,7 @@ from ._jobs import JobError, Work, job, progress
 from ._keep import Database, Storage, db, storage
 from ._land import Dice, LandChunk, Noise, land
 from ._lines import Response, TcpLine, WebSocket, fetch, tcp, websocket
+from ._settings import Settings, settings
 from ._time import Later, after, ask, every, find_place, sleep
 from ._words import fill_in, word
 from .server import ServerError
@@ -38,7 +39,7 @@ def file(name: str) -> bytes:
 __all__ = [
     "about", "after", "Area", "ask", "Command", "command", "CommandCall", "content", "Database", "db", "Dice",
     "every", "fetch", "file", "fill_in", "find_place", "job", "JobError", "land", "LandChunk", "Later", "Noise", "on",
-    "progress", "Refuse", "Response", "server", "ServerError", "sleep", "Storage", "storage", "tcp",
+    "progress", "Refuse", "Response", "server", "ServerError", "Settings", "settings", "sleep", "Storage", "storage", "tcp",
     "TcpLine", "WebSocket", "websocket", "word", "Work",
 ]
 __all__ += _types.__all__

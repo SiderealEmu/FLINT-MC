@@ -79,6 +79,8 @@ impl Sim {
         if !allowed {
             return;
         }
+        let eyes = |s: &Sim| s.players.get(&o.id).map(|p| [p.snap.pos.x, p.snap.pos.y + 1.62, p.snap.pos.z]);
+        let left = eyes(self);
         if o.player {
             let Some(p) = self.players.get(&o.id) else { return };
             let at = p.snap.pos;
@@ -109,7 +111,14 @@ impl Sim {
                 e.fall_distance = 0.0;
             }
         }
-        self.broadcast_near(to, 16.0, Event::Sound { java: "entity.player.teleport", bedrock: "teleport", pos: to, volume: 1.0, pitch: 1.0 });
+        self.broadcast_near(to, 16.0, Event::Sound { java: "entity.player.teleport", bedrock: "", pos: to, volume: 1.0, pitch: 1.0 });
+        // BDS 1.26.71: a sound where they were and one where they are, and the pearl's sparkles.
+        let heard = [(2013, Some(m.pos)), (1032, left), (1032, Some([to[0], to[1] + 1.62, to[2]]))];
+        for (id, at) in heard {
+            if let Some(at) = at {
+                self.broadcast_near(at, 64.0, Event::BedrockLevelEvent { pos: at.map(|v| v as f32), id, data: 0 });
+            }
+        }
     }
 
     /// `isAllowedToTeleportOwner` (the active level is the thrower's).

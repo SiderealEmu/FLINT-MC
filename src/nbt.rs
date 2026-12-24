@@ -3,8 +3,9 @@
 
 use std::cell::Cell;
 use std::fmt;
+use std::hash::Hasher;
+use std::sync::atomic::{AtomicU32, Ordering, fence};
 use std::sync::{Arc, OnceLock};
-use std::sync::atomic::{Ordering, fence};
 
 #[derive(Clone, Debug)]
 pub enum Tag {
@@ -45,8 +46,8 @@ impl PartialEq for Tag {
     }
 }
 
-/// Insertion-ordered compound; chunk compounds are small enough that a linear scan is
-/// faster than hashing.
+/// Insertion-ordered compound; most are small enough that a linear scan is faster than
+/// hashing. Those with very many entries get an index (`Table`).
 #[derive(Clone, Default)]
 pub struct Compound(pub Entries);
 
@@ -55,95 +56,236 @@ pub struct Compound(pub Entries);
 /// item, a storage or a text costs the same however much is in it, and a change costs what lies on
 /// the way to it. Whoever only looks must not ask for `&mut`: that alone makes a copy of its own.
 #[derive(Clone, Default)]
-pub struct Entries(Option<Arc<Body>>);
+pub struct Entries(Held);
 
-type List = Vec<(String, Tag)>;
+type Entry = (String, Tag);
 
-/// (As large as the list alone.)
-#[derive(Clone)]
-enum Body {
-    Made(List),
-    Later(Box<Later>),
+#[derive(Clone, Default)]
+enum Held {
+    #[default]
+    Nothing,
+    Few(Arc<Vec<Entry>>),
+    Many(Arc<Table>),
+    Later(Arc<Later>),
 }
 
-/// Entries that nobody has looked at yet: the numbers they are made from.
-#[derive(Clone)]
+/// A few entries that nobody has looked at yet: the numbers they are made from.
 struct Later {
-    make: fn([i32; 6]) -> List,
+    make: fn([i32; 6]) -> Vec<Entry>,
     of: [i32; 6],
-    made: OnceLock<List>,
-}
-
-impl Body {
-    #[inline]
-    fn list(&self) -> &List {
-        match self {
-            Body::Made(l) => l,
-            Body::Later(l) => l.look(),
-        }
-    }
-
-    /// Made, and to be changed.
-    #[inline]
-    fn list_mut(&mut self) -> &mut List {
-        if let Body::Later(l) = self {
-            *self = Body::Made(l.look().clone());
-        }
-        match self {
-            Body::Made(l) => l,
-            Body::Later(_) => unreachable!(),
-        }
-    }
+    made: OnceLock<Vec<Entry>>,
 }
 
 impl Later {
     #[cold]
-    fn look(&self) -> &List {
+    fn look(&self) -> &Vec<Entry> {
         self.made.get_or_init(|| (self.make)(self.of))
     }
+}
+
+/// A compound with this many entries looks for them by an index.
+const MANY: usize = 64;
+
+/// Very many entries: a data pack's dictionary may have a hundred thousand, and is filled and
+/// asked by name. The index is made once a name has been looked for a few times since anybody
+/// could write to them, so that writing and asking in turn costs no more than without it.
+#[derive(Default)]
+struct Table {
+    all: Vec<Entry>,
+    looks: AtomicU32,
+    index: OnceLock<Index>,
+}
+
+impl Clone for Table {
+    fn clone(&self) -> Table {
+        Table { all: self.all.clone(), looks: AtomicU32::new(0), index: self.index.clone() }
+    }
+}
+
+impl Table {
+    fn find(&self, k: &str) -> Option<usize> {
+        if let Some(index) = self.index.get() {
+            return index.find(&self.all, k);
+        }
+        if self.looks.fetch_add(1, Ordering::Relaxed) < 8 {
+            return self.all.iter().position(|(n, _)| n == k);
+        }
+        self.index.get_or_init(|| Index::of(&self.all)).find(&self.all, k)
+    }
+
+    /// The entries for somebody who may do anything with them: what is known of them is over.
+    fn open(&mut self) -> &mut Vec<Entry> {
+        *self.looks.get_mut() = 0;
+        self.index.take();
+        &mut self.all
+    }
+
+    fn push(&mut self, entry: Entry) {
+        self.all.push(entry);
+        if let Some(index) = self.index.get_mut() {
+            index.add_last(&self.all);
+        }
+    }
+}
+
+/// Where each name stands, plus one (0: nobody), at the first free place from its hash on.
+#[derive(Clone)]
+struct Index(Vec<u32>);
+
+impl Index {
+    fn of(all: &[Entry]) -> Index {
+        let mut index = Index(vec![0; (all.len() * 4).next_power_of_two()]);
+        for i in 0..all.len() {
+            index.put(all, i);
+        }
+        index
+    }
+
+    fn start(&self, k: &str) -> usize {
+        let mut h = rustc_hash::FxHasher::default();
+        h.write(k.as_bytes());
+        h.finish() as usize & (self.0.len() - 1)
+    }
+
+    fn find(&self, all: &[Entry], k: &str) -> Option<usize> {
+        let mut at = self.start(k);
+        while let Some(i) = (self.0[at] as usize).checked_sub(1) {
+            if all[i].0 == k {
+                return Some(i);
+            }
+            at = (at + 1) & (self.0.len() - 1);
+        }
+        None
+    }
+
+    /// (Of two entries with one name the first counts, as without an index.)
+    fn put(&mut self, all: &[Entry], i: usize) {
+        let mut at = self.start(&all[i].0);
+        while self.0[at] != 0 {
+            if all[self.0[at] as usize - 1].0 == all[i].0 {
+                return;
+            }
+            at = (at + 1) & (self.0.len() - 1);
+        }
+        self.0[at] = i as u32 + 1;
+    }
+
+    /// One more has come to the end of the entries.
+    fn add_last(&mut self, all: &[Entry]) {
+        if all.len() * 2 > self.0.len() {
+            *self = Index::of(all);
+        } else {
+            self.put(all, all.len() - 1);
+        }
+    }
+}
+
+/// What this `Arc` holds, for a change: a copy of its own if others have it too.
+fn own<T: Clone>(all: &mut Arc<T>) -> &mut T {
+    if Arc::strong_count(all) != 1 {
+        *all = Arc::new((**all).clone());
+    }
+    fence(Ordering::Acquire);
+    // SAFETY: `Arc::make_mut` without its locked instruction, as data is mostly written by who
+    // made it. This is the only `Arc` to it, `&mut` keeps others from copying it, and nothing
+    // here ever makes a `Weak`. The fence shows what those who let go of it wrote.
+    unsafe { &mut *Arc::as_ptr(all).cast_mut() }
 }
 
 impl Entries {
     /// The very same entries, not only equal ones.
     fn same(&self, other: &Entries) -> bool {
         match (&self.0, &other.0) {
-            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
-            (a, b) => a.is_none() && b.is_none(),
+            (Held::Nothing, Held::Nothing) => true,
+            (Held::Few(a), Held::Few(b)) => Arc::ptr_eq(a, b),
+            (Held::Many(a), Held::Many(b)) => Arc::ptr_eq(a, b),
+            (Held::Later(a), Held::Later(b)) => Arc::ptr_eq(a, b) || std::ptr::fn_addr_eq(a.make, b.make) && a.of == b.of,
+            _ => false,
         }
+    }
+
+    fn place_of(&self, k: &str) -> Option<usize> {
+        match &self.0 {
+            Held::Nothing => None,
+            Held::Few(all) => all.iter().position(|(n, _)| n == k),
+            Held::Many(table) => table.find(k),
+            Held::Later(l) => l.look().iter().position(|(n, _)| n == k),
+        }
+    }
+
+    /// The value there, for a change. (The names stay as they are.)
+    fn value_at(&mut self, i: usize) -> &mut Tag {
+        if let Held::Later(_) = self.0 {
+            return &mut self[i].1;
+        }
+        match &mut self.0 {
+            Held::Nothing | Held::Later(_) => unreachable!("found in nothing"),
+            Held::Few(all) => &mut own(all)[i].1,
+            Held::Many(table) => &mut own(table).all[i].1,
+        }
+    }
+
+    fn append(&mut self, entry: Entry) {
+        if let Held::Many(table) = &mut self.0 {
+            return own(table).push(entry);
+        }
+        let all = &mut **self;
+        all.push(entry);
+        if all.len() >= MANY {
+            *self = Entries::from(std::mem::take(all));
+        }
+    }
+}
+
+impl From<Vec<Entry>> for Entries {
+    fn from(all: Vec<Entry>) -> Entries {
+        Entries(match all.len() {
+            0 => Held::Nothing,
+            1..MANY => Held::Few(Arc::new(all)),
+            _ => Held::Many(Arc::new(Table { all, ..Default::default() })),
+        })
     }
 }
 
 impl std::ops::Deref for Entries {
-    type Target = Vec<(String, Tag)>;
-    fn deref(&self) -> &Vec<(String, Tag)> {
-        static NOTHING: Vec<(String, Tag)> = Vec::new();
-        self.0.as_deref().map_or(&NOTHING, Body::list)
+    type Target = Vec<Entry>;
+    fn deref(&self) -> &Vec<Entry> {
+        static NOTHING: Vec<Entry> = Vec::new();
+        match &self.0 {
+            Held::Nothing => &NOTHING,
+            Held::Few(all) => all,
+            Held::Many(table) => &table.all,
+            Held::Later(l) => l.look(),
+        }
     }
 }
 
 impl std::ops::DerefMut for Entries {
-    fn deref_mut(&mut self) -> &mut Vec<(String, Tag)> {
-        let all = self.0.get_or_insert_with(|| Arc::new(Body::Made(Vec::new())));
-        if Arc::strong_count(all) != 1 {
-            *all = Arc::new(Body::Made(all.list().clone()));
+    fn deref_mut(&mut self) -> &mut Vec<Entry> {
+        match &self.0 {
+            Held::Nothing => self.0 = Held::Few(Arc::default()),
+            Held::Later(l) => self.0 = Held::Few(Arc::new(l.look().clone())),
+            _ => {}
         }
-        fence(Ordering::Acquire);
-        // SAFETY: `Arc::make_mut` without its locked instruction, as data is mostly written by who
-        // made it. This is the only `Arc` to them, `&mut self` keeps others from copying it, and
-        // nothing here ever makes a `Weak`. The fence shows what those who let go of it wrote.
-        unsafe { &mut *Arc::as_ptr(all).cast_mut() }.list_mut()
+        match &mut self.0 {
+            Held::Nothing | Held::Later(_) => unreachable!("just made"),
+            Held::Few(all) => own(all),
+            Held::Many(table) => own(table).open(),
+        }
     }
 }
 
 impl IntoIterator for Entries {
-    type Item = (String, Tag);
-    type IntoIter = std::vec::IntoIter<(String, Tag)>;
+    type Item = Entry;
+    type IntoIter = std::vec::IntoIter<Entry>;
     fn into_iter(self) -> Self::IntoIter {
-        match self.0.map(Arc::unwrap_or_clone) {
-            Some(Body::Made(l)) => l.into_iter(),
-            Some(Body::Later(l)) => l.look().clone().into_iter(),
-            None => Vec::new().into_iter(),
+        match self.0 {
+            Held::Nothing => Vec::new(),
+            Held::Few(all) => Arc::unwrap_or_clone(all),
+            Held::Many(table) => Arc::try_unwrap(table).map_or_else(|table| table.all.clone(), |table| table.all),
+            Held::Later(l) => l.look().clone(),
         }
+        .into_iter()
     }
 }
 
@@ -173,8 +315,8 @@ impl Compound {
     /// One that is written down only when somebody looks into it: until then it is no more than
     /// the numbers `make` makes it from. (For what a block keeps that changes all the time and is
     /// hardly ever looked at.)
-    pub fn later(make: fn([i32; 6]) -> List, of: [i32; 6]) -> Compound {
-        Compound(Entries(Some(Arc::new(Body::Later(Box::new(Later { make, of, made: OnceLock::new() }))))))
+    pub fn later(make: fn([i32; 6]) -> Vec<(String, Tag)>, of: [i32; 6]) -> Compound {
+        Compound(Entries(Held::Later(Arc::new(Later { make, of, made: OnceLock::new() }))))
     }
 
     /// Let go of the room it was read into and does not need, for one that is kept for long.
@@ -210,9 +352,9 @@ impl PartialEq for Compound {
         if self.0.len() != other.0.len() {
             return false;
         }
-        // Looking for each of very many entries would take ages.
+        // Looking for each of very many entries would take ages (where there is no index).
         let names: Option<rustc_hash::FxHashMap<&str, &Tag>> =
-            (self.0.len() > 64 && self.0.iter().zip(&other.0).any(|(a, b)| a.0 != b.0)).then(|| other.0.iter().rev().map(|(k, v)| (k.as_str(), v)).collect());
+            (self.0.len() > MANY && matches!(other.0.0, Held::Few(_)) && self.0.iter().zip(&other.0).any(|(a, b)| a.0 != b.0)).then(|| other.0.iter().rev().map(|(k, v)| (k.as_str(), v)).collect());
         self.0.iter().enumerate().all(|(i, (k, v))| {
             let (name, there) = &other.0[i];
             match &names {
@@ -418,32 +560,32 @@ pub fn has_all(expected: &Tag, actual: &Tag) -> bool {
 
 impl Compound {
     pub const fn new() -> Self {
-        Self(Entries(None))
+        Self(Entries(Held::Nothing))
     }
     /// One of these entries, each name once.
     pub fn of(entries: Vec<(String, Tag)>) -> Self {
-        Self(Entries(if entries.is_empty() { None } else { Some(Arc::new(Body::Made(entries))) }))
+        Self(entries.into())
     }
     /// `has_all` for two compounds: all of `wanted` is in this one.
     pub fn holds(&self, wanted: &Compound) -> bool {
         self.0.same(&wanted.0) || wanted.0.iter().all(|(k, v)| self.get(k).is_some_and(|is| has_all(v, is)))
     }
     pub fn get(&self, k: &str) -> Option<&Tag> {
-        self.0.iter().find(|(n, _)| n == k).map(|(_, v)| v)
+        self.0.place_of(k).map(|i| &self.0[i].1)
     }
     pub fn get_mut(&mut self, k: &str) -> Option<&mut Tag> {
-        let i = self.0.iter().position(|(n, _)| n == k)?;
-        Some(&mut self.0[i].1)
+        let i = self.0.place_of(k)?;
+        Some(self.0.value_at(i))
     }
     pub fn insert(&mut self, k: impl Into<String>, v: Tag) {
-        let (k, all) = (k.into(), &mut *self.0);
-        match all.iter_mut().find(|(n, _)| *n == k) {
-            Some(slot) => slot.1 = v,
-            None => all.push((k, v)),
+        let k = k.into();
+        match self.0.place_of(&k) {
+            Some(i) => *self.0.value_at(i) = v,
+            None => self.0.append((k, v)),
         }
     }
     pub fn remove(&mut self, k: &str) -> Option<Tag> {
-        let i = self.0.iter().position(|(n, _)| n == k)?;
+        let i = self.0.place_of(k)?;
         Some(self.0.remove(i).1)
     }
     /// Any number as a whole one that fits in an `i32` (`getIntOr`; see `Tag::long`).
@@ -1038,6 +1180,68 @@ fn encode_mutf8(s: &str) -> std::borrow::Cow<'_, [u8]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A data pack's dictionary: written and asked by name, however many there are.
+    #[test]
+    fn very_many_entries_are_found_at_once() {
+        let begun = std::time::Instant::now();
+        let (mut big, name) = (Compound::new(), |i: i32| format!("minecraft:thing_{i}"));
+        for i in 0..200_000 {
+            big.insert(name(i), Tag::Int(i));
+        }
+        for i in 0..200_000 {
+            assert_eq!(big.get(&name(i)), Some(&Tag::Int(i)));
+        }
+        // A copy that is written to leaves the other as it was.
+        let mut copy = big.clone();
+        copy.insert(name(7), Tag::Int(-7));
+        copy.insert("one more", Tag::Int(1));
+        assert_eq!((big.get(&name(7)), big.get("one more")), (Some(&Tag::Int(7)), None));
+        assert!(big != copy && copy.holds(&Compound::of(vec![(name(7), Tag::Int(-7))])));
+        // Seconds, where each name would have been looked for from the first entry on.
+        assert!(begun.elapsed().as_secs() < 20, "{:?}", begun.elapsed());
+    }
+
+    /// The index changes nothing but the time it takes.
+    #[test]
+    fn many_entries_answer_as_few_do() {
+        let mut rng = fastrand::Rng::with_seed(26);
+        for round in 0..60 {
+            let (mut c, mut plain): (Compound, Vec<(String, Tag)>) = (Compound::new(), Vec::new());
+            if round % 3 == 0 {
+                // (Files may hold a name twice: the first counts.)
+                plain = (0..rng.i32(60..200)).map(|i| (rng.u8(..).to_string(), Tag::Int(i))).collect();
+                c = Compound::of(plain.clone());
+            }
+            let kept = (c.clone(), plain.clone());
+            for i in 0..600 {
+                let k = rng.u16(0..300).to_string();
+                let at = plain.iter().position(|(n, _)| *n == k);
+                match rng.u8(0..12) {
+                    0..5 => {
+                        c.insert(k.as_str(), Tag::Int(i));
+                        match at {
+                            Some(at) => plain[at].1 = Tag::Int(i),
+                            None => plain.push((k, Tag::Int(i))),
+                        }
+                    }
+                    5 => assert_eq!(c.remove(&k), at.map(|at| plain.remove(at).1)),
+                    6 => assert_eq!(c.get_mut(&k).map(|v| std::mem::replace(v, Tag::Int(-i))), at.map(|at| std::mem::replace(&mut plain[at].1, Tag::Int(-i)))),
+                    7 if rng.u8(0..20) == 0 => {
+                        c.0.retain(|(n, _)| n.len() > 1);
+                        plain.retain(|(n, _)| n.len() > 1);
+                    }
+                    8 if rng.u8(0..20) == 0 => {
+                        c.0.reverse();
+                        plain.reverse();
+                    }
+                    _ => assert_eq!(c.get(&k), at.map(|at| &plain[at].1)),
+                }
+            }
+            assert_eq!(*c.0, plain);
+            assert_eq!(*kept.0.0, kept.1);
+        }
+    }
 
     /// A list in a list ... with an empty one inside.
     fn nested(levels: usize) -> Vec<u8> {

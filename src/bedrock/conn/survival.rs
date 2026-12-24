@@ -1837,7 +1837,7 @@ impl Conn {
 
     /// Vanilla's explosion packet as Geyser translates it: the block explosion level event
     /// (BDS sends it), the explosion particle and the explode sound.
-    pub(super) fn explosion(&mut self, center: [f64; 3], small: bool, blast: crate::game::Blast, silent: bool) {
+    pub(super) fn explosion(&mut self, center: [f64; 3], radius: f32, small: bool, blast: crate::game::Blast, silent: bool) {
         use crate::game::Blast;
         if !self.loaded.contains(&ChunkPos::of_block(center[0].floor() as i32, center[2].floor() as i32)) {
             return;
@@ -1859,7 +1859,7 @@ impl Conn {
         crate::nbt::write_bedrock_network(&tag, &mut nbt);
         // The event data is the compound's tags without the root's type and name.
         let body = nbt[2..].to_vec();
-        if block_particles {
+        if block_particles || blast == Blast::WindCharge {
             self.send(LEVEL_EVENT_GENERIC, |b| {
                 b.zz32(LEVEL_EVENT_PARTICLE_BLOCK_EXPLOSION);
                 b.bytes(&body);
@@ -1870,8 +1870,10 @@ impl Conn {
             Some(o) => if small { &o.small } else { &o.large }.as_ref().map_or("", |p| p.bedrock),
             None => crate::game::particle::bedrock_name(ty),
         };
-        // What Mojang's server sends for the Wind Burst enchantment and for the wind charged.
+        // What Mojang's server sends for a wind charge, the Wind Burst enchantment and the wind
+        // charged.
         let gust = match blast {
+            Blast::WindCharge => 1,
             Blast::WindBurst(_) => 3,
             Blast::WindCharged => 4,
             _ => 0,
@@ -1887,6 +1889,12 @@ impl Conn {
                 b.zz32(LEVEL_EVENT_BREEZE_WIND_EXPLOSION);
                 b.vec3(center[0] as f32, center[1] as f32, center[2] as f32);
                 b.zz32(3);
+            });
+        } else if blast == Blast::Normal {
+            self.send(LEVEL_EVENT, |b| {
+                b.zz32(LEVEL_EVENT_PARTICLES_EXPLOSION);
+                b.vec3(center[0] as f32, center[1] as f32, center[2] as f32);
+                b.zz32(radius as i32);
             });
         } else if !particle.is_empty() {
             self.send(SPAWN_PARTICLE_EFFECT, |b| {
@@ -2033,10 +2041,26 @@ impl Conn {
     pub(super) fn remove_entities(&mut self, ids: &[i32]) {
         for &id in ids {
             self.tnt.remove(&id);
+            if self.settling.iter().any(|s| s.0 == id) {
+                continue;
+            }
             if self.entities.remove(&id) {
                 self.send(REMOVE_ACTOR, |b| b.zz64(id as i64));
             }
         }
+    }
+
+    /// What fell and landed goes once the client had the time to build its block into the world.
+    pub(super) fn tick_settling(&mut self) {
+        let mut gone = Vec::new();
+        self.settling.retain_mut(|(id, ticks)| {
+            *ticks -= 1;
+            if *ticks == 0 {
+                gone.push(*id);
+            }
+            *ticks > 0
+        });
+        self.remove_entities(&gone);
     }
 
     /// Entities the game showed before the client had their chunk go out with it.
@@ -2308,8 +2332,11 @@ impl Conn {
 
     /// A block broke: its particles and sound, for the breaker too (with server-authoritative
     /// breaking its client waits for them, as Dragonfly and PocketMine send them).
-    pub(super) fn block_broken(&mut self, _by: i32, x: i32, y: i32, z: i32, state: u16) {
-        if !self.loaded.contains(&ChunkPos::of_block(x, z)) {
+    pub(super) fn block_broken(&mut self, by: i32, x: i32, y: i32, z: i32, state: u16) {
+        // (Mojang's server lets fire go without a word when water comes, and has an event of its own
+        // for a player who puts it out.)
+        let fire = matches!(data::blocks::registry().block_of(state).name, "fire" | "soul_fire");
+        if fire && by <= 0 || !self.loaded.contains(&ChunkPos::of_block(x, z)) {
             return;
         }
         let hash = data::java_to_bedrock().get(state as usize).copied().unwrap_or(0);

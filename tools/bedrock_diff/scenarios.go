@@ -341,6 +341,24 @@ func (c *Client) has(name string) int {
 	return -1
 }
 
+// predictBreak is the moment a block gives way for the client, which tells the server so.
+func (c *Client) predictBreak(pos protocol.BlockPos, face int32) {
+	c.State(func() {
+		c.blockActions = append(c.blockActions, protocol.PlayerBlockAction{Action: protocol.PlayerActionPredictDestroyBlock, BlockPos: pos, Face: face})
+		held := protocol.ItemInstance{}
+		if inv := c.Inventory[protocol.WindowIDInventory]; c.HeldSlot < len(inv) {
+			held = inv[c.HeldSlot]
+		}
+		c.itemUse = &protocol.UseItemTransactionData{
+			ActionType: protocol.UseItemActionBreakBlock, TriggerType: protocol.TriggerTypePlayerInput,
+			BlockPosition: pos, BlockFace: face, HotBarSlot: int32(c.HeldSlot), HeldItem: held,
+			Position:         vec3(c.Pos[0], c.Pos[1]+eyeHeight, c.Pos[2]),
+			BlockRuntimeID:   c.World.Block(int(pos[0]), int(pos[1]), int(pos[2])),
+			ClientPrediction: protocol.ClientPredictionSuccess,
+		}
+	})
+}
+
 // breakBlock digs a block the way the survival client does: start, crack every tick for as
 // long as the client's own timer says, then predict the break. hardness is the block's; the
 // time is five times longer while the player is not on the ground, as in the real game.
@@ -357,20 +375,7 @@ func (c *Client) breakBlock(pos protocol.BlockPos, face int32, hardness float64)
 		c.QueueBlockAction(protocol.PlayerActionCrackBreak, pos, face)
 		c.Ticks(1)
 	}
-	c.State(func() {
-		c.blockActions = append(c.blockActions, protocol.PlayerBlockAction{Action: protocol.PlayerActionPredictDestroyBlock, BlockPos: pos, Face: face})
-		held := protocol.ItemInstance{}
-		if inv := c.Inventory[protocol.WindowIDInventory]; c.HeldSlot < len(inv) {
-			held = inv[c.HeldSlot]
-		}
-		c.itemUse = &protocol.UseItemTransactionData{
-			ActionType: protocol.UseItemActionBreakBlock, TriggerType: protocol.TriggerTypePlayerInput,
-			BlockPosition: pos, BlockFace: face, HotBarSlot: int32(c.HeldSlot), HeldItem: held,
-			Position:         vec3(c.Pos[0], c.Pos[1]+eyeHeight, c.Pos[2]),
-			BlockRuntimeID:   c.World.Block(int(pos[0]), int(pos[1]), int(pos[2])),
-			ClientPrediction: protocol.ClientPredictionSuccess,
-		}
-	})
+	c.predictBreak(pos, face)
 	c.Ticks(1)
 	c.QueueBlockAction(protocol.PlayerActionAbortBreak, pos, face)
 	c.Ticks(1)

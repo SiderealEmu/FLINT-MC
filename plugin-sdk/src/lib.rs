@@ -66,6 +66,7 @@ pub use bindings::flint::plugin::types::{
 };
 
 pub use bindings::flint::plugin::types::{BlockNews, FollowedBlock, GroupMember, PlayerGroup, WordSpec};
+pub use bindings::flint::plugin::types::{ChoiceSetting, NumberSetting, Setting, SettingTakes, SettingValue, WholeSetting};
 
 pub use bindings::flint::plugin::types::{
     Advancement, AdvancementProgress, AmountOutcome, AreaPlacing, ArmMotion, ArmMotionKind, AttributeChange, AvoidTask, Ban, BedBlock, BlockArea, BlockClick,
@@ -85,6 +86,7 @@ mod area;
 mod building;
 mod command;
 mod land;
+pub mod settings;
 pub mod tcp;
 pub mod words;
 pub use command::{Command, Given, part};
@@ -214,8 +216,8 @@ pub mod prelude {
         StructureBlock, StructureMotion, TcpCaller, TcpEvent, TcpInbox, TcpLine, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather,
         WebSocket, Workstation, WornLook,
     };
-    pub use crate::{BlockNews, Dice, FollowedBlock, GroupMember, LandChunk, Noise, PlayerGroup};
-    pub use crate::{block_property, db, http, part, permission, stash, tcp, template, words};
+    pub use crate::{BlockNews, Dice, FollowedBlock, GroupMember, LandChunk, Noise, PlayerGroup, Setting, SettingValue};
+    pub use crate::{block_property, db, http, part, permission, settings, stash, tcp, template, words};
 }
 
 /// Formatting codes for messages (both editions show them).
@@ -874,6 +876,12 @@ pub trait Plugin: 'static {
     /// Blocks this plugin follows ([`server::follow_blocks`]) came, went or turned, or the land
     /// they are in came into play or left it: before the timers of the next tick, as things are then.
     fn on_followed_blocks(&mut self, blocks: Vec<FollowedBlock>) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// The owner changed settings of this plugin while it runs, in the game or in the file: the
+    /// names of those that are not what they were. For a plugin that did something with them when
+    /// it started; whoever asks [`settings`] each time needs none of this.
+    fn on_settings_change(&mut self, settings: Vec<String>) -> Outcome {
         Outcome::Unhandled
     }
     /// A task from [`server::schedule`] is due.
@@ -5828,7 +5836,8 @@ pub fn data_dir() -> std::path::PathBuf {
     std::path::PathBuf::from("/")
 }
 
-/// The text of the plugin's `config.toml`, written with `default` first if it is missing.
+/// The text of the plugin's `config.toml`, written with `default` first if it is missing. For a
+/// plugin that reads the file itself: naming [`settings`] is easier, for the owner, too.
 pub fn config_text(default: &str) -> String {
     let path = data_dir().join("config.toml");
     match std::fs::read_to_string(&path) {
@@ -5895,6 +5904,7 @@ macro_rules! export {
                 offers: ::std::vec::Vec::new(),
                 asked: $crate::Asked::Normally,
                 updates: ::std::string::String::new(),
+                settings: ::std::vec::Vec::new(),
             })
         }
         #[doc(hidden)]
@@ -6156,6 +6166,9 @@ pub mod rt {
         }
         fn on_followed_blocks(blocks: Vec<FollowedBlock>) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_followed_blocks(blocks))
+        }
+        fn on_settings_change(settings: Vec<String>) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_settings_change(settings))
         }
         fn on_entity_spawn(entity: Entity) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_entity_spawn(entity))

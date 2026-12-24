@@ -437,7 +437,7 @@ impl Sim {
                 p.inv.set(slot, s);
             }
             self.anchor_charge(at, state, Some(id));
-            self.swing_java(id);
+            self.swing(id);
             return Use::Done;
         }
         // Glowstone in the offhand: the main hand's item first, then the offhand charges it.

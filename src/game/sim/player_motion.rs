@@ -123,6 +123,9 @@ impl Sim {
             let spins = self.eng.spins.contains_key(&id);
             let Some(p) = self.players.get_mut(&id) else { continue };
             p.show_stance();
+            if p.post_effects_dirty {
+                p.tell_post_effects();
+            }
             let placed = p.placed.load(std::sync::atomic::Ordering::Relaxed);
             if std::mem::replace(&mut p.tracker.placed, placed) != placed {
                 // (Where the teleport turned it: what its client says since then turns the body.)

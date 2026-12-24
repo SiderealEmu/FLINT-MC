@@ -129,7 +129,7 @@ fn with_pack_entries(reg: &str, mut vanilla: Vec<&str>, water: bool) -> Option<V
         if let Some(v) = data {
             let mut entry = crate::world::worldgen::structure::template::json_to_nbt(&network_form(reg, v));
             if reg == "dialog" {
-                small_numbers(&mut entry);
+                small_numbers(&mut entry, "additions");
             }
             crate::nbt::write_network(&entry, &mut out);
         }
@@ -137,18 +137,19 @@ fn with_pack_entries(reg: &str, mut vanilla: Vec<&str>, water: bool) -> Option<V
     Some(out)
 }
 
-/// The data a dialog's button sends along (`additions`) is any there is: from a file its numbers
-/// are of the smallest kind. (Nothing here may ask for a registry: they are being put together.)
-fn small_numbers(t: &mut crate::nbt::Tag) {
+/// What a file says under `key` is any data there is, as what a dialog's button sends along
+/// (`additions`): its numbers are of the smallest kind. (Nothing here may ask for a registry:
+/// they are being put together.)
+pub fn small_numbers(t: &mut crate::nbt::Tag, key: &str) {
     use crate::nbt::Tag;
     match t {
-        Tag::List(_, l) => l.iter_mut().for_each(small_numbers),
+        Tag::List(_, l) => l.iter_mut().for_each(|t| small_numbers(t, key)),
         Tag::Compound(c) => {
             for (k, v) in &mut c.0 {
-                if &**k == "additions" {
+                if &**k == key {
                     *v = crate::game::component_format::smallest(v);
                 } else {
-                    small_numbers(v);
+                    small_numbers(v, key);
                 }
             }
         }

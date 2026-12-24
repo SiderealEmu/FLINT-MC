@@ -77,9 +77,16 @@ pub fn without_waiting<R>(f: impl FnOnce() -> R) -> Option<R> {
     }
     let outer = Restore(SEARCH.replace(Search::Fine));
     let found = f();
-    let missed = matches!(SEARCH.get(), Search::Missed(_));
+    let missed = missed();
     drop(outer);
     (!missed).then_some(found)
+}
+
+/// Whether the search this thread is in the middle of came to land that is not there: whatever
+/// it finds from now on does not count.
+#[inline]
+pub fn missed() -> bool {
+    matches!(SEARCH.get(), Search::Missed(_))
 }
 
 impl World {

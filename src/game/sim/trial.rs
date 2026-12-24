@@ -810,7 +810,7 @@ impl Sim {
             let spawned = match self.shoot_item(pos, [0.0, -1.0, 0.0], &item, power, uncertainty) {
                 Some(shot) => {
                     if let Some(cfg) = &cfg {
-                        self.shoot_sound(cfg, pos, m.block_pos(), false);
+                        self.shoot_sound(cfg, pos, pos, false);
                     }
                     if let Some(pr) = shot.and_then(|id| self.mobs.list.get_mut(&id)) {
                         pj::set_owner(pr, Some((m.id, m.uuid, false)));

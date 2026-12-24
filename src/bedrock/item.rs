@@ -206,6 +206,11 @@ fn item_blocks() -> &'static [u32] {
     })
 }
 
+/// The block Bedrock's item of this kind carries, by Java item id; 0 if it is a plain item there.
+pub fn carried_block(item: u16) -> u32 {
+    item_blocks().get(item as usize).copied().unwrap_or(0)
+}
+
 /// A compass that has met a lodestone is an item of its own on Bedrock.
 fn lodestone_compass_id() -> i16 {
     static ID: OnceLock<i16> = OnceLock::new();

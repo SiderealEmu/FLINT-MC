@@ -17,15 +17,17 @@ Flint is measured every week against vanilla and the fastest other servers that 
 version of Minecraft, with the same bots on the same machine. All results, the settings and the past weeks are on the [benchmark page](benchmarks.md).
 
 <!-- benchmark:start (written by bench/compare.py) -->
-| | Flint | Vanilla | Paper | Pumpkin |
-|---|---:|---:|---:|---:|
-| Starting up with a new world | **0.02 s** | 9.5 s | 12.0 s | 0.04 s |
-| Until the first player is in the new world | **0.30 s** | 11.7 s | 15.4 s | 0.76 s |
-| Memory with nobody online | **57 MB** | 1,095 MB | 1,414 MB | 82 MB |
-| CPU with 100 players | **24 %** | 335 % | 323 % | 166 % |
-| Memory with 100 players | **137 MB** | 1,728 MB | 1,726 MB | 540 MB |
-| Time per game tick with 100 players | **5.5 ms** | 56.5 ms | 43.9 ms | 27.1 ms |
-| CPU with 10 players flying over new land | **123 %** | 293 % | 206 % | 168 % |
+| | Flint | Vanilla | Fabric with mods | Paper | Purpur | Canvas | Pumpkin |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Starting up with a new world | **0.06 s** | 18.0 s | 24.4 s | 20.9 s | 25.9 s | 22.3 s | 0.23 s |
+| Until the first player is in the new world | **0.68 s** | 21.4 s | 29.9 s | 27.3 s | 31.6 s | 32.0 s | 1.5 s |
+| Memory with nobody online | **57 MB** | 1,092 MB | 1,171 MB | 1,388 MB | 1,439 MB | 1,416 MB | 77 MB |
+| CPU with 100 players | **38 %** | 316 % | 357 % | 309 % | 303 % | 343 % | 284 % |
+| Memory with 100 players | **126 MB** | 1,476 MB | 2,591 MB | 1,875 MB | 1,714 MB | 2,404 MB | 620 MB |
+| Time per game tick with 100 players | **8.8 ms** | 89.7 ms | 199 ms | 121 ms | 109 ms | 280 ms | 76.6 ms |
+| CPU with 10 players flying over new land | **241 %** | 337 % | 345 % | 202 % (land missing) | 206 % (land missing) | 198 % (land missing) | 277 % |
+
+"Land missing": the server sent flying players less than half of the land that came into view.
 
 Measured on December 24, 2026.
 <!-- benchmark:end -->
@@ -187,14 +189,21 @@ what it sends.
   and returns half to four fifths). Commands that put items in chests take longer than there,
   about 2 microseconds each.
 - **Blocks that change are lit together.** A block that changes is put on a list
-  ([`src/world/due.rs`](../src/world/due.rs)), and all of a tick's changes are lit in one pass at
-  its end, or as soon as somebody asks for light near one of them, so nobody ever sees old light
-  (a chunk on its way to a player is one who asks). Light goes from the brightest place down, so
+  ([`src/world/due.rs`](../src/world/due.rs)), and all of them are lit in one pass, every fifth
+  tick or as soon as somebody asks for light near one of them, so nobody ever sees old light
+  (a chunk on its way to a player is one who asks). Clients work out light themselves, so beside a
+  machine often nobody does, and five ticks of it cost one pass. Light goes from the brightest place down, so
   each place gets it once however many lamps there are, and what is back as it was needs
   nothing. A roof of 1,024 blocks is lit in a fourteenth of the time it took block by block, a
   floor of 256 lamps in a sixteenth, flowing water in a half to a fifth, and new land, whose
   chunks only trade light where one side of a border is darker, in a third (`cargo test --release
   how_long_light_takes -- --ignored --nocapture`).
+- **Blocks on their way are numbers.** For vanilla each block a piston moves is a block entity with
+  shapes and saved data of its own. Flint keeps its state and how far it has got
+  ([`src/world/movers.rs`](../src/world/movers.rs)); its boxes are worked out when something comes
+  near, and what a save says of it is written down when somebody looks (`Compound::later`). With the
+  light above, 517 pistons that push rows of ten slime blocks back and forth, with ten players
+  around, went from 13.6 to 8.7 ms a tick, and their slowest tick from 70 to 32 ms.
 - **Light moves 256 blocks at a time.** The usual way to spread light is a queue: take a block,
   look at its six neighbours, put those that get brighter into the queue. Flint
   ([`src/world/flood.rs`](../src/world/flood.rs)) keeps the levels of a layer of 16 by 16 blocks as
@@ -270,7 +279,9 @@ what it sends.
   are trees of named values, and copying them was a quarter of the work of packs whose items
   carry much data. A copy now shares its branches with the original; the first change gives the
   changed branch entries of its own and leaves the rest shared ([`nbt.rs`](../src/nbt.rs)). Two
-  copies nobody touched are known to be equal without looking inside.
+  copies nobody touched are known to be equal without looking inside. A tree with very many
+  names in one place (a pack may keep a dictionary of 170,000) gets an index once it is asked by
+  name, so filling it takes 0.02 seconds; small ones are searched without, which is quicker.
 - **The commands of data packs are read once and kept once.** The lines of a pack are made of the
   same parts over and over. A part that was read before (`as @a[tag=x]`, `run return 0`) is
   kept once and shared by every line that has it, so a pack with 165,000 commands takes 80 MB
@@ -354,7 +365,10 @@ what it sends.
 - A world outlives a crash, a power cut and a full disk: whatever happens while Flint saves, each
   file has what it had before or what it was to have, never half of either. Small files are made
   beside the old ones and take their places once they are on the disk (`src/files.rs`; a thread
-  waits for the disk, the game does not). A chunk goes beside its older self in the region file,
+  waits for the disk, the game does not). That thread also puts together and packs what is large,
+  players, scores, data packs' storages, statistics and advancements, from a copy that shares its
+  memory with the game's own: with 40 players and a data pack that keeps 170,000 names, an
+  autosave holds the game for some 10 ms instead of 330. A chunk goes beside its older self in the region file,
   whose header names the new one once it is on the disk (`src/world/region.rs`). Players, mobs,
   chunks, scores and plugins' data are saved together, so what went from a chest to a player is in
   one of them. A player's file or `level.dat` that cannot be read is kept under another name, and
@@ -389,6 +403,15 @@ what it sends.
   someone turned back. They are saved half-made too, as in vanilla, and gone on with after a restart.
   The animals of new land and the mobs of structures get their looks and gear when they join the game,
   thrown with vanilla's dice for that chunk (`Rng::land`), so the same seed has the same black cat.
+- Safe places to appear at where plugins shape the land
+  ([`src/world/safe_spawn.rs`](../src/world/safe_spawn.rs)). Vanilla puts players on top of whatever
+  stands in a column near the world spawn, trees too. As soon as a plugin has a hand in how the land
+  looks, new players and those reborn without a bed appear on the ground instead: under the open sky
+  if possible, else below the trees, dry, away from fire and lava, and where one can walk away from
+  without a fall that hurts. If nothing around the spawn will do, the nearest place within 64 blocks
+  is taken. New worlds choose their spawn the same way, and a spawn that an older world has on top of
+  a grown tree is brought down at the start. With `respawn_radius` 0 it stays the spawn block itself.
+  Worlds without such plugins are as in vanilla.
 - The game never stands still for a chunk
   ([`src/game/sim/land.rs`](../src/game/sim/land.rs),
   [`src/world/ready.rs`](../src/world/ready.rs)). Vanilla's server thread waits when something
@@ -617,8 +640,9 @@ what it sends.
   disc after the other out of the chest, puts the finished one back in its place, and the
   chest opens as vanilla's playlist screen showing the slot being played. The song's
   position is saved, so a song goes on where it was after a restart. Java hears it through
-  vanilla's level events; Bedrock gets its record sounds and the "Now playing" line over
-  the hotbar.
+  vanilla's level events. A Bedrock player is played it as soon as the jukebox is in view, from
+  where the song is by then, until it ends or is out of view; who put the disc in sees the "Now
+  playing" line over the hotbar.
 - Decorated pots, chiseled bookshelves and shelves (both editions), ported from vanilla's
   blocks. A pot takes one kind of item up to a full stack, nods when it takes one (the
   sound a little higher each time) and shakes its head when it refuses; a tool from the
@@ -1065,7 +1089,8 @@ what it sends.
   `/time`, `/weather`, `/damage`, `/enchant`, `/rotate`, `/spreadplayers`, `/spawnpoint`,
   `/summon`, `/particle`, `/tick`, `/attribute`, `/item` (with 26.x slot sources and item
   modifiers, also in `execute if items`), `/recipe`, `/loot` and `/forceload` (saved in
-  `chunk_tickets.dat`; forced chunks keep loaded and run their block ticks). Entity commands and selectors (`@e`, `type=`, `nbt=`...) reach mobs too.
+  `chunk_tickets.dat`; forced chunks keep loaded and run their block ticks, and the lines of
+  a function after a `/forceload add` can read and change blocks there at once). Entity commands and selectors (`@e`, `type=`, `nbt=`...) reach mobs too.
   Java gets vanilla's command tree for the player's level; Bedrock gets a matching command
   list with the names of items, blocks, mobs, effects, sounds and so on, and of this world's
   teams, objectives, boss bars and functions, which are told again when they change. RCON
@@ -1455,6 +1480,11 @@ what it sends.
   by https and nowhere else.
   What a plugin may ask for beyond the game itself (commands, bans, operators, settings) is read from
   the calls its file imports, and `/plugins forbid` refuses it at the call (`src/plugin/powers.rs`).
+  What an owner can set about a plugin is named in its description of itself. Flint
+  (`src/plugin/config.rs`) writes `plugins/<id>/config.toml`, checks it line by line, changes single values
+  without touching the owner's remarks, and looks twice a second whether a file was saved.
+  `/plugins settings` (`src/game/sim/plugin_config.rs`) shows the same as forms. `/plugins menu`
+  (`src/game/sim/plugin_menu.rs`) does with buttons what the other words of `/plugins` do.
   Which plugins run together, and in which order, is worked out by Flint
   (`src/plugin/fit.rs`) from what each says about itself: the plugins it needs or can use
   with their versions, what it does not go with, what it offers, and whether it wants to be
@@ -1499,6 +1529,14 @@ what it sends.
   from the types the plugin's file names and those of `plugin-sdk/wit/flint.wit`, where a comment
   says what a new field is to older plugins if it is not simply off, none or empty. The rest of the
   server, and the kept code, know only plugins of this version.
+  Plugins in Java and Kotlin come from TeaVM, which makes no component but a module that expects a
+  browser's JavaScript around it, with objects that the WebAssembly engine looks after. The SDK
+  (`plugin-sdk/java`) makes the classes of the API and the code that takes them apart into numbers out of
+  `flint.wit`, and puts the text of that file into the plugin's. As such a file is loaded, Flint makes a
+  component of it (`src/plugin/java.rs`): the clock, `Math` and the like become calls of its own, and what
+  really needs a browser is refused with its name. It also has the module count the bytes of its
+  objects, and gives them more room as soon as those in use fill half of it. The engine by itself would
+  wait until nearly nothing can be freed, and spend a plugin's whole time on looking for it.
 
 ## Not done yet
 
@@ -2291,6 +2329,13 @@ identity, so a login naming a player who is already on the console is taken as a
   (`bedrock_diff hands`), and by a Java player on vanilla: the world has to end up the same. After
   each click the tool also asks what the player believes to be in the bag. `DIG=1` breaks blocks,
   `AIR=1` uses items by aiming (buckets, boats, bottles, throwables), on either edition.
+- **What Bedrock hears and sees of a click.** `bedrock_diff run -only meddle` uses items on mobs of
+  40 kinds, `-only tinker` on 70 kinds of blocks, next to Mojang's Bedrock server, and says what
+  the player and a bystander are told of each; `-only records` listens to jukeboxes, `-only devices`
+  to dispensers with 60 kinds of items and to what redstone sets going, `-only wield` to items
+  thrown, shot, eaten and worn, and `-only events` to what falls, burns, explodes and dies by
+  itself. `-only build` places every block of the creative inventory on both servers and compares
+  what comes of it.
 - **Enchanting tables.** [`tools/parity/enchant_fuzz.py`](../tools/parity/enchant_fuzz.py) gives a
   player the same enchantment seed on both servers, then compares costs and hints for 34 random
   items among 0 to 15 bookshelves, and what one offer makes of the last.

@@ -6,6 +6,7 @@
 use super::*;
 use crate::command::args::IdOrInline;
 use crate::game::kind;
+use crate::nbt::Compound;
 use crate::world::pipeline::from_chunk;
 use crate::world::worldgen::df::Anchors;
 use crate::world::worldgen::feature::{self, level::{FrozenWg, P, Region}};
@@ -354,7 +355,6 @@ impl Sim {
                 }
             }
         }
-        let r = registry();
         for (p, before) in area.protos.iter().zip(&area.before) {
             if before.is_none() {
                 continue;
@@ -363,28 +363,9 @@ impl Sim {
             let min_y = p.min_y;
             let at = |i: u32| [bx + (i & 15) as i32, min_y + (i >> 8) as i32, bz + ((i >> 4) & 15) as i32];
             for (&i, data) in &p.extra.block_entities {
-                let Some(d) = data else { continue };
-                let pos = at(i);
-                let state = self.bs(pos);
-                let Some(ty) = crate::data::block_entities::of_block(r.block_of(state).name) else { continue };
-                let mut c = d.clone();
-                for k in ["id", "x", "y", "z"] {
-                    c.remove(k);
+                if let Some(d) = data {
+                    self.placed_data(at(i), d);
                 }
-                self.containers.remove(&pos);
-                if matches!(ty, "sign" | "hanging_sign") {
-                    self.sign_loaded(pos, &mut c);
-                }
-                self.world.set_block_entity(pos[0], pos[1], pos[2], ty, c.clone());
-                if ty == "command_block" {
-                    self.command_block_loaded(pos, None);
-                }
-                if matches!(ty, "structure_block" | "jigsaw") {
-                    self.game_master_block_loaded(pos);
-                    continue;
-                }
-                self.send_block_changes();
-                self.broadcast(Event::BlockEntityData { x: pos[0], y: pos[1], z: pos[2], state, ty, data: Arc::new(c) });
             }
             for &(i, s, d) in &p.extra.block_ticks {
                 self.schedule_block(at(i), kind::block(s), d.max(0) as u32, 0);
@@ -400,6 +381,30 @@ impl Sim {
                 self.add_generated(e, &mut dice);
             }
         }
+    }
+
+    /// A block that generator code has put into the live world reads its data. (A template may
+    /// say more than the block keeps, or say it in another way.)
+    pub(in crate::game::sim) fn placed_data(&mut self, pos: [i32; 3], data: &Compound) {
+        let Some(ty) = crate::data::block_entities::of_block(registry().block_of(self.bs(pos)).name) else { return };
+        let mut c = data.clone();
+        for k in ["id", "x", "y", "z"] {
+            c.remove(k);
+        }
+        self.containers.remove(&pos);
+        crate::game::container::settle_items(ty, &mut c);
+        match ty {
+            "lectern" => self.lectern_loaded(pos, &mut c),
+            "sign" | "hanging_sign" => self.sign_loaded(pos, &mut c),
+            _ => {}
+        }
+        self.world.set_block_entity(pos[0], pos[1], pos[2], ty, c);
+        match ty {
+            "command_block" => self.command_block_loaded(pos, None),
+            "structure_block" | "jigsaw" => return self.game_master_block_loaded(pos),
+            _ => {}
+        }
+        self.mark_data(pos);
     }
 }
 
@@ -432,6 +437,28 @@ mod tests {
         assert!(floor.len() > 20, "an igloo floor in the ground ({} blocks)", floor.len());
         let raised = (-16..32).flat_map(|x| (-64..-16).map(move |z| (x, z))).filter(|&(x, z)| s.bs([x, -60, z]) == snow && s.bs([x, -61, z]) != snow).count();
         assert!(raised < 10, "the floor is level: no part of it a block up ({raised})");
+    }
+
+    /// What a template says of a block is read by the block, as if somebody had typed it: the
+    /// lines of an old sign come out the way a new one keeps them, and an item gets its count.
+    #[test]
+    fn blocks_of_templates_read_their_data() {
+        use crate::nbt::Tag;
+        use crate::world::worldgen::structure::template::{self, Template};
+        let mut s = sim("place-template-data");
+        run(&mut s, "forceload add 0 0 15 15");
+        let text = r#"{size:[2,1,1],entities:[],palette:[{id:"minecraft:oak_sign"},{id:"minecraft:barrel"}],blocks:[
+            {pos:[0,0,0],state:0,nbt:{id:"minecraft:sign",x:5,odd:1b,front_text:{messages:[{text:"Built by"},{text:"me",color:"red"},{text:""},""]}}},
+            {pos:[1,0,0],state:1,nbt:{Items:[{Slot:3b,id:"stone"}]}}]}"#;
+        let Ok(Tag::Compound(c)) = crate::command::snbt::parse_str(text) else { panic!("{text}") };
+        template::store("flint:odd_data", Template::from_nbt(&c));
+        let out = run(&mut s, "place template flint:odd_data 4 -60 4");
+        assert!(out.contains("Loaded template"), "{out}");
+        let sign = run(&mut s, "data get block 4 -60 4");
+        assert!(sign.contains(r#"messages: ["Built by", {"#) && !sign.contains("odd"), "{sign}");
+        let barrel = run(&mut s, "data get block 5 -60 4 Items");
+        assert!(barrel.contains("count: 1") && barrel.contains("minecraft:stone"), "{barrel}");
+        template::forget("flint:odd_data");
     }
 
     /// A live chunk makes its worldgen heightmaps when they are first read and never

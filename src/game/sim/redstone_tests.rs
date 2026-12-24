@@ -559,6 +559,53 @@ fn dispenser_fills_bottles_and_waxes_copper() {
     assert_eq!(s.entities.len(), 1);
 }
 
+/// `bedrock_diff run -only devices`: Mojang's Bedrock server clicks for what a dispenser does
+/// and keeps quiet about the buckets, bottles and igniters themselves.
+#[test]
+fn what_bedrock_hears_of_dispensers() {
+    let heard = |from: &'static str, item: &'static str, front: &'static str| {
+        let mut s = sim("dispheard");
+        let (_, mut rx) = super::environment_tests::join(&mut s, [0.5, -60.0, 4.5]);
+        let items: Vec<ItemStack> = if item.is_empty() { vec![] } else { vec![stack(item, 1)] };
+        s.put_container([0, -60, 0], st(from, &[("facing", "east")]), from, 9, &items);
+        s.put([1, -60, 0], st(front, &[]));
+        while rx.try_recv().is_ok() {}
+        s.pulse([0, -60, 1]);
+        let id = |b: &str| crate::data::java_to_bedrock()[st(b, &[]) as usize] as i32;
+        let mut out = Vec::new();
+        while let Ok(e) = rx.try_recv() {
+            match &*e {
+                Event::LevelSound { name, extra, state: 0, .. } => out.push(match *extra {
+                    n if n == id(front) => format!("{name} of what is in front"),
+                    n if n.abs() > 10_000 => format!("{name} of itself"),
+                    n => format!("{name} {n}"),
+                }),
+                Event::BedrockLevelEvent { id, data, .. } => out.push(format!("{id}/{data}")),
+                Event::Sound { bedrock, .. } if !bedrock.is_empty() => out.push(format!("{bedrock}!")),
+                _ => {}
+            }
+        }
+        out.sort();
+        out.join(", ")
+    };
+    assert_eq!(heard("dispenser", "", "air"), "block.click.fail of itself");
+    assert_eq!(heard("dispenser", "stone", "air"), "2000/5, block.click of what is in front");
+    assert_eq!(heard("dropper", "stone", "air"), "2000/5, block.click of itself, block.click of what is in front");
+    assert_eq!(heard("dropper", "stone", "chest"), "");
+    assert_eq!(heard("dispenser", "arrow", "air"), "1002/78642, 2000/5, block.click -1");
+    assert_eq!(heard("dispenser", "egg", "air"), "1002/78642, 2000/5");
+    assert_eq!(heard("dispenser", "fire_charge", "air"), "1008/78642, 2000/5");
+    assert_eq!(heard("dispenser", "tnt", "air"), "1005/0, 2000/5, block.click -1");
+    assert_eq!(heard("dispenser", "water_bucket", "air"), "2000/5, block.click 1000");
+    assert_eq!(heard("dispenser", "bucket", "water"), "2000/5, block.click -1");
+    assert_eq!(heard("dispenser", "shears", "air"), "2000/5");
+    assert_eq!(heard("dispenser", "bone_meal", "air"), "2000/5, block.click.fail 1000");
+    assert_eq!(heard("dispenser", "flint_and_steel", "campfire"), "2000/5, block.click.fail -1");
+    assert_eq!(heard("dispenser", "flint_and_steel", "candle"), "2000/5, block.click -1, ignite -1");
+    assert_eq!(heard("dispenser", "honeycomb", "copper_block"), "2000/5, block.click -1");
+    assert_eq!(heard("dispenser", "shulker_box", "air"), "2000/5");
+}
+
 /// Found by `tools/parity/dispense_fuzz.py`: a shulker box takes the place of a sculk vein, bone
 /// meal grows seagrass in falling water, and a stack too big for its kind is cut.
 #[test]

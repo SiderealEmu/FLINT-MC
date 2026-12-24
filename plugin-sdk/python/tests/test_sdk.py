@@ -147,6 +147,55 @@ class Events(unittest.TestCase):
         self.assertEqual([(file.path, file.contents) for file in adds.world_files], [("minecraft/tags/block/logs.json", b'{"values": ["test:log"]}')])
 
 
+    def test_settings(self):
+        kept = {}
+        run = Run('''
+            from flint_plugin import *
+            settings.toggle("welcome", True, "Greet players who join.")
+            settings.whole("homes.most", 3, least=1, most=20)
+            settings.number("rate", 1.5)
+            settings.choice("mode", ["easy", "hard"])
+            settings.secret("token")
+            settings.time("wait", "1m 1.5s")
+            settings.texts("rewards", ["say hi"])
+            settings.numbers("prices", {"dirt": 0.5})
+            settings.words("servers")
+        ''', get_setting=lambda name: kept[name])
+        t, settings = run.types, run.sdk.settings
+        self.assertEqual([(s.name, s.about, s.takes, s.secret) for s in run.plugin.info().settings], [
+            ("welcome", "Greet players who join.", t.SettingTakes.Toggle(True), False),
+            ("homes.most", "", t.SettingTakes.Whole(t.WholeSetting(3, 1, 20)), False),
+            ("rate", "", t.SettingTakes.Number(t.NumberSetting(1.5, None, None)), False),
+            ("mode", "", t.SettingTakes.Choice(t.ChoiceSetting("easy", ["easy", "hard"])), False),
+            ("token", "", t.SettingTakes.Text(""), True),
+            ("wait", "", t.SettingTakes.Time(1230), False),
+            ("rewards", "", t.SettingTakes.Texts(["say hi"]), False),
+            ("prices", "", t.SettingTakes.Numbers([("dirt", 0.5)]), False),
+            ("servers", "", t.SettingTakes.Words([]), False),
+        ])
+        run.enable()
+        kept.update({"homes.most": t.SettingValue.Whole(3), "prices": t.SettingValue.Numbers([("dirt", 0.5)])})
+        self.assertEqual((settings["homes.most"], settings["prices"], list(settings)[:2]), (3, {"dirt": 0.5}, ["welcome", "homes.most"]))
+        with self.assertRaises(KeyError):
+            settings["welcom"]
+        run.take()
+        settings["homes.most"], settings["mode"], settings["wait"], settings["servers"] = 5, "hard", "2s", {"lobby": "a:1"}
+        self.assertEqual([values for _, *values in run.take()], [
+            ["homes.most", t.SettingValue.Whole(5)], ["mode", t.SettingValue.Text("hard")], ["wait", t.SettingValue.Time(40)], ["servers", t.SettingValue.Words([("lobby", "a:1")])],
+        ])
+        with self.assertRaisesRegex(TypeError, "is 'yes', not True or False"):
+            settings["welcome"] = "yes"
+        for source, said in [
+            ("settings.whole('a', 'x')", "'x', not a whole number"),
+            ("settings.time('a', 'soon')", "the setting a is 'soon', not a time such as"),
+            ("settings.text('a')\nsettings.text('a')", "there are two settings 'a'"),
+            ("settings.text('a')\nprint(settings['a'])", "called while the plugin was being built"),
+        ]:
+            with self.assertRaises(RuntimeError) as caught:
+                Run("from flint_plugin import *\n" + source)
+            self.assertIn(said, str(caught.exception))
+
+
 class Commands(unittest.TestCase):
     def setUp(self):
         self.run_ = Run(

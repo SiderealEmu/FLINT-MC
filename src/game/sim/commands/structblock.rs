@@ -354,9 +354,8 @@ impl Sim {
     /// `setChanged` and `sendBlockUpdated`: stored, and every client gets the new data.
     fn sb_put(&mut self, p: P, mut c: Compound, sb: &Sb) {
         if self.sb_store(p, &mut c, sb) {
-            self.send_block_changes();
-            let state = self.bs(p);
-            self.broadcast(Event::BlockEntityData { x: p[0], y: p[1], z: p[2], state, ty: "structure_block", data: Arc::new(c) });
+            // (Clients hear of it at the end of the tick: its signal may have put something else here by then.)
+            self.mark_data(p);
         }
     }
 
@@ -672,10 +671,8 @@ impl Sim {
     // ---------- jigsaw blocks ----------
 
     fn jigsaw_put(&mut self, p: P, c: Compound) {
-        self.world.set_block_entity(p[0], p[1], p[2], "jigsaw", c.clone());
-        self.send_block_changes();
-        let state = self.bs(p);
-        self.broadcast(Event::BlockEntityData { x: p[0], y: p[1], z: p[2], state, ty: "jigsaw", data: Arc::new(c) });
+        self.world.set_block_entity(p[0], p[1], p[2], "jigsaw", c);
+        self.mark_data(p);
     }
 
     /// `handleSetJigsawBlock`: the editor's Done button.

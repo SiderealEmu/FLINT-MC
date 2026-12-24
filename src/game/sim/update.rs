@@ -6,7 +6,7 @@
 use super::near::ChunkSet;
 use super::*;
 use crate::data::behavior::{self, Support};
-use crate::game::Landing;
+use crate::game::{Fall, Landing};
 use crate::game::kind::{self, Kind};
 use crate::world::ticks;
 
@@ -204,9 +204,16 @@ pub struct Engine {
     pub pending_data: Vec<P>,
     /// Falling blocks that became blocks: the clients hear of it with the blocks.
     pub landed: Vec<Landing>,
+    /// Where blocks began to fall and where they landed, for Bedrock clients.
+    pub falls: Vec<Fall>,
     /// Of those, the ones that held water before the change (`WAS_*` bits, looked up only):
     /// Bedrock clients keep water in a second block layer that has to be sent as well.
     pub pending_water: rustc_hash::FxHashMap<P, u8>,
+    /// Blocks that pistons put where they belong at the end of the last tick, and that Java
+    /// players hear of in this one (`arrivals_told`), with the block entities that changed.
+    pub arrived: Vec<P>,
+    pub arrived_data: Vec<P>,
+    pub arrived_water: rustc_hash::FxHashMap<P, u8>,
     /// Queued block events (vanilla `blockEvent`): position, block, two parameters.
     pub block_events: VecDeque<(P, u16, i32, i32)>,
     /// Shulker boxes that are open or moving: how many tenths open, and whether opening.
@@ -499,6 +506,12 @@ impl Sim {
 
     /// Send the blocks changed since the last call, and the block entities whose data did.
     pub(super) fn send_block_changes(&mut self) {
+        if !self.eng.falls.is_empty() {
+            let mut falls = std::mem::take(&mut self.eng.falls);
+            // (Something else may be there by now.)
+            falls.retain(|f| self.bs(f.at) == f.state);
+            self.broadcast(Event::BedrockFalls(falls));
+        }
         self.tell_block_changes();
         if !self.eng.landed.is_empty() {
             let landed = std::mem::take(&mut self.eng.landed);
@@ -509,9 +522,62 @@ impl Sim {
     }
 
     fn tell_block_changes(&mut self) {
+        self.tell_blocks(None);
+    }
+
+    /// `PistonMovingBlockEntity.tick` for all, and what it does to blocks. Vanilla tells of
+    /// block changes before that part of a tick, so clients hear that a push is over one tick
+    /// after it is. A Java client moves its own player along, in two ticks of its own from when
+    /// it heard of the piston; told of the end two ticks later, one whose ticks come unevenly
+    /// (a slow computer) misses a step, and falls through the block that should have lifted it.
+    /// Bedrock players hear of it at once: their piston is another (`Event::PistonArm`).
+    pub(super) fn pistons_turn(&mut self) {
+        if self.eng.pistons.none() {
+            return;
+        }
+        // What changed before is told by itself.
+        self.send_block_changes();
+        self.tick_pistons();
+        if self.eng.pending.is_empty() && self.eng.pending_data.is_empty() {
+            return;
+        }
+        self.eng.arrived.extend_from_slice(&self.eng.pending);
+        self.eng.arrived_data.extend_from_slice(&self.eng.pending_data);
+        self.eng.arrived_water.extend(self.eng.pending_water.iter());
+        if self.players.values().any(|p| p.snap.edition == Edition::Bedrock) {
+            self.tell_blocks(Some(Edition::Bedrock));
+        } else {
+            // (The world is another from here on, also for those who have yet to hear of it.)
+            if self.s.guard.any() {
+                self.eng.recent.note(self.tick, self.eng.pending.iter().copied());
+            }
+            self.eng.pending.clear();
+            self.eng.pending_set.clear();
+            self.eng.pending_data.clear();
+            self.eng.pending_water.clear();
+        }
+    }
+
+    /// Java players hear of what `pistons_turn` kept for them.
+    pub(super) fn arrivals_told(&mut self) {
+        if self.eng.arrived.is_empty() && self.eng.arrived_data.is_empty() {
+            return;
+        }
+        let (arrived, data) = (std::mem::take(&mut self.eng.arrived), std::mem::take(&mut self.eng.arrived_data));
+        // (What changed since goes to everybody, as it is now.)
+        self.send_block_changes();
+        self.eng.pending_set.extend(arrived.iter().copied());
+        self.eng.pending = arrived;
+        self.eng.pending_data = data;
+        self.eng.pending_water = std::mem::take(&mut self.eng.arrived_water);
+        self.tell_blocks(Some(Edition::Java));
+    }
+
+    /// Tell everybody of the queued changes, or only the players of one edition.
+    fn tell_blocks(&mut self, only: Option<Edition>) {
         if self.eng.pending.is_empty() {
             if !self.eng.pending_data.is_empty() {
-                self.send_data(&[]);
+                self.send_data(&[], only);
             }
             return;
         }
@@ -540,29 +606,29 @@ impl Sim {
         }
         let together = list.len() >= ManyBlocks::FROM;
         if together {
-            self.broadcast(Event::ManyBlocks(ManyBlocks { sections: std::mem::take(&mut sections), bedrock: Default::default() }));
+            self.broadcast_only(only, Event::ManyBlocks(ManyBlocks { sections: std::mem::take(&mut sections), bedrock: Default::default() }));
         }
         for s in sections {
             match s.blocks[..] {
                 [(at, state, layer)] => {
                     let [x, y, z] = s.pos(at);
-                    self.broadcast(Event::BlockChanged { x, y, z, state, layer });
+                    self.broadcast_only(only, Event::BlockChanged { x, y, z, state, layer });
                 }
-                _ => self.broadcast(Event::BlocksChanged(s)),
+                _ => self.broadcast_only(only, Event::BlocksChanged(s)),
             }
         }
         for &p in &list {
             self.block_sent(p, self.world.get_block(p[0], p[1], p[2]));
         }
         if !self.eng.pending_data.is_empty() {
-            self.send_data(&list);
+            self.send_data(&list, only);
         }
         self.plugin_glow_keep(&list);
     }
 
     /// The data queued by `mark_data`. The blocks of `sent` have just gone out, those that show
     /// something of their data with it.
-    fn send_data(&mut self, sent: &[P]) {
+    fn send_data(&mut self, sent: &[P], only: Option<Edition>) {
         let sent: rustc_hash::FxHashSet<P> = sent.iter().copied().collect();
         let mut done = rustc_hash::FxHashSet::default();
         for p in std::mem::take(&mut self.eng.pending_data) {
@@ -581,7 +647,7 @@ impl Sim {
             {
                 data.insert("Levels", crate::nbt::Tag::Int(b.levels));
             }
-            self.broadcast(Event::BlockEntityData { x, y, z, state, ty, data: Arc::new(data) });
+            self.broadcast_only(only, Event::BlockEntityData { x, y, z, state, ty, data: Arc::new(data) });
         }
     }
 
@@ -889,6 +955,7 @@ impl Sim {
         self.changes_by(Some(crate::plugin::BlockCause::RandomTick));
         self.random_ticks();
         self.think_on();
+        self.arrivals_told();
         self.send_block_changes();
         self.changes_by(Some(crate::plugin::BlockCause::Piston));
         self.run_block_events();
