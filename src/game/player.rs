@@ -468,6 +468,15 @@ impl Player {
         v
     }
 
+    /// The grid beside the inventory was changed by something other than a click
+    /// (`InventoryMenu.slotsChanged`): what it makes now.
+    pub fn own_grid_changed(&mut self) {
+        let mut own = super::menu::Menu::inventory();
+        let mut v = super::menu::View::new(&mut self.inv, &mut [], &mut own, false);
+        v.only = self.limited_crafting.then_some(&self.book.known);
+        v.update_result();
+    }
+
     /// Close the open screen: the cursor and any crafting grid go back into the inventory.
     /// Returns what did not fit, and the window of the container screen closed (None when
     /// it was the inventory screen).
@@ -1074,14 +1083,14 @@ impl Player {
     }
 
     /// The slots that changed since the last look (`Inventory::take_changed`). New items may teach
-    /// recipes.
+    /// plugins' recipes.
     pub fn inventory_news(&mut self) -> u64 {
         let screen = if self.menu.kind == super::menu::MenuKind::Inventory { 0 } else { self.menu.window };
         let shown = screen == 0 || self.menu.slots.last().is_some_and(|s| matches!(s.at, super::menu::At::Inv(_)));
         let news = self.inv.take_changed(screen, shown);
         let changed: Vec<u16> = (0..41).filter(|&i| news & (1u64 << i) != 0 && !self.inv.slots[i].is_empty()).map(|i| self.inv.slots[i].id).collect();
         if !changed.is_empty() {
-            let new = self.book.check_inventory(&self.inv, &changed);
+            let new = self.book.taught(&self.inv, &changed);
             if !new.is_empty() {
                 self.send(super::Event::RecipesUnlocked(new));
             }

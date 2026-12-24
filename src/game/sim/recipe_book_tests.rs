@@ -137,3 +137,24 @@ fn creative_slots_are_believed() {
     }
     assert_eq!(decor_tests::items(&s, "stone"), 74);
 }
+
+/// Recipes are what vanilla's advancements for them give, once: `/recipe take` is not undone by the
+/// next plank in the bag, but an advancement taken away can be earned, and paid, again.
+#[test]
+fn recipes_taken_away_stay_away() {
+    let mut s = sim("recipe_book_taken");
+    let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    s.adv_join(id);
+    let name = s.players[&id].snap.name.clone();
+    let knows = |s: &Sim| s.players[&id].book.known.contains(&recipes().by_key["minecraft:stick"]);
+    let mut planks = |s: &mut Sim, slot| {
+        put(s, id, slot, "oak_planks", 1);
+        s.flush();
+        knows(s)
+    };
+    assert!(planks(&mut s, 1), "learned with the first planks");
+    s.console_command(&format!("recipe take {name} *"), false);
+    assert!(!planks(&mut s, 2), "the advancement is there already");
+    s.console_command(&format!("advancement revoke {name} only minecraft:recipes/misc/stick"), false);
+    assert!(planks(&mut s, 3));
+}

@@ -505,9 +505,10 @@ impl Sim {
         for &id in &targets {
             let Some(p) = self.players.get_mut(&id) else { continue };
             let mut removed = 0i32;
-            // (Body armour and saddle come after the other hand.)
-            let (tack, craft) = (p.inv.slots.len(), crate::game::inventory::CRAFT);
-            for i in (0..craft).chain([tack, tack + 1]).chain(craft..tack) {
+            // (Body armour and saddle come after the other hand. What the grid makes is not theirs yet.)
+            use crate::game::inventory::{CRAFT, RESULT};
+            let tack = p.inv.slots.len();
+            for i in (0..CRAFT).chain([tack, tack + 1]).chain(CRAFT..RESULT) {
                 let s = p.inv.slots.get(i).unwrap_or_else(|| &p.inv.tack[i - tack]);
                 if s.is_empty() || !pred.as_ref().is_none_or(|pr| item_matches(pr, s)) {
                     continue;
@@ -537,6 +538,9 @@ impl Sim {
                     c.count -= take as u8;
                     p.inv.set_cursor(if c.count == 0 { ItemStack::default() } else { c });
                 }
+            }
+            if !counting {
+                p.own_grid_changed();
             }
             tr.track(id, removed);
             self.tell_inventory(id);
