@@ -854,8 +854,8 @@ impl Storage {
 
     /// Change a storage where it is: `f` says how many tags it changed. A storage that was there
     /// is changed as a path is followed, also when that comes to nothing in the end; a new one
-    /// is only kept when something was. (Vanilla works on the compound in the map, too.)
-    fn change(&mut self, id: &str, f: impl FnOnce(&mut Tag) -> CResult<i32>) -> CResult<i32> {
+    /// is only kept when something was, or `always`. (Vanilla works on the compound in the map, too.)
+    fn change(&mut self, id: &str, always: bool, f: impl FnOnce(&mut Tag) -> CResult<i32>) -> CResult<i32> {
         let (ns, path) = split_id(id);
         if let Some(root) = self.spaces.get_mut(ns).and_then(|m| m.get_mut(path)) {
             let n = f(root);
@@ -868,7 +868,7 @@ impl Storage {
         }
         let mut root = Tag::Compound(Compound::new());
         let n = f(&mut root)?;
-        if n > 0 && root.as_compound().is_some_and(|c| !c.0.is_empty()) {
+        if (n > 0 || always) && root.as_compound().is_some_and(|c| !c.0.is_empty()) {
             self.spaces.entry(ns.to_string()).or_default().insert(path.to_string(), root);
             self.stained(ns);
         }
@@ -1095,7 +1095,7 @@ impl Sim {
     /// only told when it was any.
     fn change_data(&mut self, target: &DataTarget, f: impl FnOnce(&mut Tag) -> CResult<i32>) -> CResult<i32> {
         if let DataTarget::Storage(id) = target {
-            return self.cmd.storage.change(id, f);
+            return self.cmd.storage.change(id, false, f);
         }
         let mut root = Tag::Compound(self.data_get_root(target)?);
         let n = f(&mut root)?;
@@ -1122,8 +1122,10 @@ impl Sim {
                 let was_auto = self.command_block_auto(*pos, state);
                 crate::game::be_data::keep_unread(ty, || self.world.block_entity(x, y, z), &mut c);
                 crate::game::container::settle_items(ty, &mut c);
-                if ty == "lectern" {
-                    self.lectern_loaded(*pos, &mut c);
+                match ty {
+                    "lectern" => self.lectern_loaded(*pos, &mut c),
+                    "sign" | "hanging_sign" => self.sign_loaded(*pos, &mut c),
+                    _ => {}
                 }
                 // A sculk block reads its data anew.
                 self.forget_listener(*pos);
@@ -1175,7 +1177,7 @@ impl Sim {
                 });
                 Ok(())
             }
-            DataTarget::Storage(id) => self.cmd.storage.change(id, |root| {
+            DataTarget::Storage(id) => self.cmd.storage.change(id, false, |root| {
                 *root = Tag::Compound(c);
                 Ok(1)
             }).map(drop),
@@ -1192,9 +1194,19 @@ impl Sim {
         }
     }
 
-    /// Set a path in a target (`execute store`): the number of tags changed.
-    pub(in crate::game::sim) fn data_set_path(&mut self, target: &DataTarget, path: &NbtPath, value: Tag) -> CResult<i32> {
-        self.change_data(target, |root| path_set(path, root, value))
+    /// Set a path in a target (`execute store`, vanilla `storeData`). What following the path
+    /// made on the way is kept also when there was no place for the value in the end (`a[2]` of
+    /// an empty list).
+    pub(in crate::game::sim) fn data_set_path(&mut self, target: &DataTarget, path: &NbtPath, value: Tag) -> CResult<()> {
+        if let DataTarget::Storage(id) = target {
+            return self.cmd.storage.change(id, true, |root| path_set(path, root, value)).map(|_| ());
+        }
+        let mut root = Tag::Compound(self.data_get_root(target)?);
+        let same = path_set(path, &mut root, value)? == 0 && !path_get(path, &root).is_empty();
+        match root {
+            Tag::Compound(c) if !same => self.data_put_root(target, c),
+            _ => Ok(()),
+        }
     }
 
     fn data_modified(&mut self, target: &DataTarget) -> Text {

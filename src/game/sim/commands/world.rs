@@ -116,8 +116,10 @@ impl Sim {
                 }
                 crate::game::be_data::keep_unread(ty, || self.world.block_entity(pos[0], pos[1], pos[2]), &mut c);
                 crate::game::container::settle_items(ty, &mut c);
-                if ty == "lectern" {
-                    self.lectern_loaded(pos, &mut c);
+                match ty {
+                    "lectern" => self.lectern_loaded(pos, &mut c),
+                    "sign" | "hanging_sign" => self.sign_loaded(pos, &mut c),
+                    _ => {}
                 }
                 let shelf = (ty == "shelf").then(|| self.block_entity_data(pos));
                 self.containers.remove(&pos);
