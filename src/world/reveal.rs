@@ -5,7 +5,8 @@
 //! is a hole: a player on their way saw the land flash wherever the real chunks began. A change
 //! of single blocks does no such thing, and from outside a surface chunk is the real one but for
 //! a few of them. So the player is told of those that differ: first of what can be seen from
-//! outside, and of the caves and ores only when they are close (`bedrock/conn/unveil.rs`).
+//! outside, and of the ground when they come near or are in a cave from which it can be seen
+//! (`bedrock/conn/unveil.rs`, with `Ways`).
 
 use super::chunk::Chunk;
 use super::far::FarChunk;
@@ -15,34 +16,122 @@ use std::sync::Arc;
 /// Places in one section: its index, and y << 8 | z << 4 | x of each.
 pub type Places = (usize, Box<[u16]>);
 
+/// For each section of a chunk, through which of its sides one can look out who looks in at
+/// another: a bit for each pair of sides (`way`).
+pub type Ways = Arc<[u16]>;
+
+/// The sides of a section, opposite ones next to each other: west, east, down, up, north, south.
+pub const SIDES: [[i32; 3]; 6] = [[-1, 0, 0], [1, 0, 0], [0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1]];
+
+/// The bit in `Ways` for the way between two sides of a section.
+pub fn way(a: usize, b: usize) -> u16 {
+    let (a, b) = (a.min(b), a.max(b));
+    1 << (a * (11 - a) / 2 + b - a - 1)
+}
+
+/// Whether one can look through a block.
+pub fn clear(state: u16) -> bool {
+    hollow::clear(state).0
+}
+
+/// The place next to place `i` of a section, if it is in the same one.
+pub fn beside(i: usize, [x, y, z]: [i32; 3]) -> Option<usize> {
+    let i = i as i32;
+    let (x, y, z) = ((i & 15) + x, (i >> 8) + y, (i >> 4 & 15) + z);
+    [x, y, z].iter().all(|v| (0..16).contains(v)).then_some((y << 8 | z << 4 | x) as usize)
+}
+
+/// The ways through all sections of a chunk, through air, water, leaves and the like.
+fn ways(c: &Chunk) -> Ways {
+    const ALL: u16 = (1 << 15) - 1;
+    let mut out = Vec::with_capacity(c.sections.len());
+    for s in c.sections.iter() {
+        let (palette, idx) = s.blocks.compact();
+        let clear: Vec<bool> = palette.iter().map(|&v| clear(v)).collect();
+        let Some(idx) = idx.filter(|_| clear.contains(&true) && clear.contains(&false)) else {
+            out.push(if clear.contains(&true) { ALL } else { 0 });
+            continue;
+        };
+        // Places that were not looked at yet and can be looked through.
+        let mut left: [bool; 4096] = std::array::from_fn(|i| clear[idx[i] as usize]);
+        let (mut found, mut todo) = (0, Vec::new());
+        for from in 0..4096 {
+            // (A cave that touches no side is not seen from outside.)
+            let edge = [from & 15, from >> 4 & 15, from >> 8].iter().any(|v| *v == 0 || *v == 15);
+            if !edge || !std::mem::take(&mut left[from]) {
+                continue;
+            }
+            let mut sides = [false; 6];
+            todo.push(from);
+            while let Some(i) = todo.pop() {
+                for (axis, step) in [1, 256, 16].into_iter().enumerate() {
+                    let at = i / step & 15;
+                    for (end, side, to) in [(0, axis * 2, i.wrapping_sub(step)), (15, axis * 2 + 1, i + step)] {
+                        if at == end {
+                            sides[side] = true;
+                        } else if std::mem::take(&mut left[to]) {
+                            todo.push(to);
+                        }
+                    }
+                }
+            }
+            for a in 0..6 {
+                for b in a + 1..6 {
+                    if sides[a] && sides[b] {
+                        found |= way(a, b);
+                    }
+                }
+            }
+            if found == ALL {
+                break;
+            }
+        }
+        out.push(found);
+    }
+    out.into()
+}
+
 /// Where the real chunk holds another block than what was shown from afar.
-#[derive(Default)]
 pub struct Unlike {
     /// What can be seen from outside.
     pub open: Vec<Places>,
-    /// What is in the ground.
-    pub hidden: Vec<Places>,
+    /// What can be seen in caves: their air, water and walls.
+    pub caves: Vec<Places>,
+    /// What is in the rock, with nothing but rock around it.
+    pub buried: Vec<Places>,
+    /// The ways through the real chunk.
+    pub ways: Ways,
 }
 
 impl Unlike {
     fn new(shown: &Chunk, real: &Chunk) -> Unlike {
         let (seen_then, seen_now) = (hollow::seen(shown), hollow::seen(real));
-        let mut out = Unlike::default();
+        let mut out = Unlike { open: Vec::new(), caves: Vec::new(), buried: Vec::new(), ways: ways(real) };
         for (si, (a, b)) in shown.sections.iter().zip(real.sections.iter()).enumerate() {
             let (pa, ia) = a.blocks.compact();
             let (pb, ib) = b.blocks.compact();
             if ia.is_none() && ib.is_none() && pa == pb {
                 continue;
             }
-            let (mut open, mut hidden) = (Vec::new(), Vec::new());
+            let (mut open, mut caves, mut buried) = (Vec::new(), Vec::new(), Vec::new());
+            let clear: Vec<bool> = pb.iter().map(|&v| clear(v)).collect();
+            // (What is beside it in the next chunk or section is not looked at: see `beside`.)
+            let clear = |i: usize| clear[ib.as_ref().map_or(0, |v| v[i]) as usize];
             for i in 0..4096 {
                 if pa[ia.as_ref().map_or(0, |v| v[i]) as usize] == pb[ib.as_ref().map_or(0, |v| v[i]) as usize] {
                     continue;
                 }
                 let seen = |l: &Option<Vec<hollow::Layer>>| l.as_ref().is_none_or(|l| l[si * 16 + (i >> 8)][i >> 4 & 15] >> (i & 15) & 1 != 0);
-                if seen(&seen_then) || seen(&seen_now) { &mut open } else { &mut hidden }.push(i as u16);
+                let list = if seen(&seen_then) || seen(&seen_now) {
+                    &mut open
+                } else if clear(i) || SIDES.iter().any(|&s| beside(i, s).is_some_and(clear)) {
+                    &mut caves
+                } else {
+                    &mut buried
+                };
+                list.push(i as u16);
             }
-            for (list, to) in [(open, &mut out.open), (hidden, &mut out.hidden)] {
+            for (list, to) in [(open, &mut out.open), (caves, &mut out.caves), (buried, &mut out.buried)] {
                 if !list.is_empty() {
                     to.push((si, list.into()));
                 }
@@ -140,17 +229,40 @@ mod tests {
         }
         real.set(8, 20, 8, ore);
         real.set(8, 21, 8, 0);
+        real.set(8, 28, 8, ore);
         for c in [&mut shown, &mut real] {
             c.recompute_heightmaps();
             light::relight_chunk_standalone(c);
         }
         let u = Unlike::new(&shown, &real);
         let count = |l: &Vec<Places>| l.iter().map(|(_, l)| l.len()).sum::<usize>();
-        assert_eq!((count(&u.open), count(&u.hidden)), (12, 2));
+        assert_eq!((count(&u.open), count(&u.caves), count(&u.buried)), (12, 2, 1));
         let near = told(&shown, &real, &[&u.open]);
         assert_eq!((near.get(4, 66, 4), near.get(6, 66, 4), near.get(8, 20, 8)), (0, log, STONE));
-        let all = told(&shown, &real, &[&u.open, &u.hidden]);
+        let all = told(&shown, &real, &[&u.open, &u.caves, &u.buried]);
         assert!((0..100 * 256).all(|i| all.get(i & 15, i >> 8, i >> 4 & 15) == real.get(i & 15, i >> 8, i >> 4 & 15)));
+    }
+
+    /// A tunnel through a section is a way between the sides it ends at, and no other.
+    #[test]
+    fn ways_through_a_section() {
+        let mut c = Chunk::empty(0);
+        for i in 0..64 * 256 {
+            c.set(i & 15, i >> 8, i >> 4 & 15, STONE);
+        }
+        // From the west to the east side, one that ends in the rock, and one from below upwards
+        // that comes out to the north.
+        (0..16).for_each(|x| drop(c.set(x, 20, 8, 0)));
+        (0..9).for_each(|x| drop(c.set(x, 40, 8, 0)));
+        (48..56).for_each(|y| drop(c.set(3, y, 5, 0)));
+        (0..6).for_each(|z| drop(c.set(3, 55, z, 0)));
+        let w = ways(&c);
+        assert_eq!(&w[..5], &[0, way(0, 1), 0, way(2, 4), (1 << 15) - 1]);
+        let mut all: Vec<u16> = (0..6).flat_map(|a| (a + 1..6).map(move |b| way(a, b))).collect();
+        assert!(all.iter().all(|w| w.count_ones() == 1) && way(5, 2) == way(2, 5));
+        all.sort_unstable();
+        all.dedup();
+        assert_eq!(all.len(), 15);
     }
 
     /// Land made from the seed: what a player was shown of a chunk and what they are told of when
@@ -182,19 +294,20 @@ mod tests {
             shown.push(w.bedrock_far_ready(p).unwrap().1.expect("nobody was here"));
         }
         player.look_far(&w, at, 2, 6);
-        let (mut open, mut hidden) = (0, 0);
+        let (mut open, mut caves, mut buried) = (0, 0, 0);
         for (&p, shown) in around.iter().zip(&shown) {
             wait("the difference", &mut || w.unlike_ready(p, shown).is_some());
             let (u, real) = (w.unlike_ready(p, shown).unwrap(), w.real_chunk(p).unwrap());
-            let all = told(&shown.chunk.glance(), &real, &[&u.open, &u.hidden]);
+            let all = told(&shown.chunk.glance(), &real, &[&u.open, &u.caves, &u.buried]);
             for (si, (a, b)) in all.sections.iter().zip(real.sections.iter()).enumerate() {
                 assert!((0..4096).all(|i| a.blocks.get(i) == b.blocks.get(i)), "chunk {p:?}, section {si}");
             }
             open += u.open.iter().map(|(_, l)| l.len()).sum::<usize>();
-            hidden += u.hidden.iter().map(|(_, l)| l.len()).sum::<usize>();
+            caves += u.caves.iter().map(|(_, l)| l.len()).sum::<usize>();
+            buried += u.buried.iter().map(|(_, l)| l.len()).sum::<usize>();
         }
-        eprintln!("9 chunks: {open} blocks to be seen from outside, {hidden} in the ground");
-        assert!(hidden > 9 * 1000 && open * 4 < hidden, "{open} open, {hidden} hidden");
+        eprintln!("9 chunks: {open} blocks to be seen from outside, {caves} in caves, {buried} in the rock");
+        assert!(buried > 9 * 1000 && (open + caves) * 3 < buried, "{open} open, {caves} in caves, {buried} buried");
         // It is in the world's files now, and who comes gets no surface chunk but this one.
         let changed = [at.x * 16 + 8, 200, at.z * 16 + 8];
         w.set_block(changed[0], changed[1], changed[2], STONE);
