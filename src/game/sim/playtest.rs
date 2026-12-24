@@ -695,7 +695,7 @@ impl Play<'_> {
         let edition = j.edition.or(self.edition).unwrap_or(Edition::Java);
         let bedrock = edition == Edition::Bedrock;
         let uuid = crate::java::packets::offline_uuid(&if bedrock { format!("Bedrock:{name}") } else { name.to_string() });
-        let profile = || BedrockProfile { xuid: String::new(), skin: Box::default(), platform: 1, device_id: String::new(), sub: 0 };
+        let profile = || BedrockProfile { xuid: String::new(), skin: crate::bedrock::skin::SkinData::new(&[]), platform: 1, device_id: String::new(), sub: 0 };
         let dir = self.sim.worlds.overworld.dir.clone();
         let mut saved = crate::game::player::read_file(&crate::game::player::data_path(&dir, &uuid));
         if let Some(mode) = &j.gamemode {

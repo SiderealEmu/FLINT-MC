@@ -10,13 +10,13 @@
 use super::content::{Drops, JavaFiles, display_problem, name_problem, some_of, split, texture_problem};
 use super::shapes::{self, Shape};
 use super::{CustomItem, CustomMob, ItemBehaviour, MobLook};
+use crate::bedrock::skin::SkinData;
 use crate::command::reader::Reader;
 use crate::command::snbt;
 use crate::game::mob::types::{self, Category, MobType};
 use crate::game::mob::types_gen::{attr, id};
 use crate::nbt::Compound;
 use crate::skin::image::{self, Image};
-use std::sync::Arc;
 
 const MAX_MOBS: usize = 1024;
 /// The largest side an egg's picture may have.
@@ -33,7 +33,7 @@ pub struct Skin {
     /// Where the Java pack has it: `gems:entity/ruby_knight`.
     pub texture: String,
     /// As Bedrock clients are sent it.
-    pub bedrock: Arc<[u8]>,
+    pub bedrock: SkinData,
 }
 
 /// Where it turns up by itself.
@@ -112,7 +112,7 @@ pub(super) fn skin(id: &str, texture: String, png: &[u8], slim: bool) -> Result<
     }
     let img = Image::decode_png(png).map_err(|e| format!("its skin cannot be read: {e}"))?;
     let shown = image::java_skin(&img).ok_or_else(|| format!("its skin is {}x{}: a player's skin is 64x64", img.w, img.h))?;
-    let bedrock = crate::bedrock::skin::Skin::from_java(&shown, slim, None, id).encode().into();
+    let bedrock = SkinData::new(&crate::bedrock::skin::Skin::from_java(&shown, slim, None, id).encode());
     Ok(Skin { png: shown.encode_png(), slim, texture, bedrock })
 }
 

@@ -19,8 +19,10 @@ pub mod lan;
 pub mod signaling;
 
 use super::Datagram;
+use super::link::Piece;
 use p384::PublicKey;
 use parking_lot::Mutex;
+use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
 use std::net::{IpAddr, SocketAddr};
 use std::time::Instant;
@@ -155,7 +157,6 @@ impl NetherNet {
             left: 0,
             longest: MAX_AT_LOGIN,
             queue: VecDeque::new(),
-            sent: 0,
             out: Vec::new(),
             dirty: true,
             timeout: None,
@@ -216,6 +217,58 @@ fn stun_username(d: &[u8]) -> Option<&str> {
     None
 }
 
+/// A batch on its way into the SCTP send buffer.
+struct Waiting {
+    /// What has not gone yet. The first byte of a batch (0xFE) never goes: NetherNet has its own.
+    pieces: VecDeque<Piece>,
+    /// How much of the front piece went.
+    at: usize,
+    left: usize,
+}
+
+impl Waiting {
+    fn new(pieces: Vec<Piece>) -> Waiting {
+        let left = pieces.iter().map(|p| p.bytes().len()).sum();
+        let mut w = Waiting { pieces: pieces.into(), at: 0, left };
+        w.went(1.min(left));
+        w
+    }
+
+    /// The next `len` bytes behind a header that says how many fragments follow this one.
+    fn fragment(&mut self, header: u8, len: usize) -> Cow<'_, [u8]> {
+        // Most batches are one piece. There the byte before the fragment (0xFE, or the last of
+        // the fragment before it) becomes the header, so nothing is copied.
+        let at = self.at;
+        if at > 0 && matches!(self.pieces.front(), Some(Piece::Own(b)) if b.len() - at >= len) {
+            let Some(Piece::Own(b)) = self.pieces.front_mut() else { unreachable!() };
+            b[at - 1] = header;
+            return Cow::Borrowed(&b[at - 1..at + len]);
+        }
+        let mut out = Vec::with_capacity(1 + len);
+        out.push(header);
+        let mut from = at;
+        for p in &self.pieces {
+            let b = &p.bytes()[from..];
+            out.extend_from_slice(&b[..b.len().min(1 + len - out.len())]);
+            from = 0;
+            if out.len() > len {
+                break;
+            }
+        }
+        Cow::Owned(out)
+    }
+
+    /// So many bytes went.
+    fn went(&mut self, bytes: usize) {
+        self.at += bytes;
+        self.left -= bytes;
+        while let Some(p) = self.pieces.front().filter(|p| p.bytes().len() <= self.at) {
+            self.at -= p.bytes().len();
+            self.pieces.pop_front();
+        }
+    }
+}
+
 /// One NetherNet connection: the WebRTC state plus NetherNet's message framing.
 pub struct Session {
     rtc: Rtc,
@@ -231,9 +284,8 @@ pub struct Session {
     left: u8,
     /// How long such a batch may get.
     longest: usize,
-    /// Batches waiting for room in the SCTP send buffer, and how much of the front one went.
-    queue: VecDeque<Vec<u8>>,
-    sent: usize,
+    /// Batches waiting for room in the SCTP send buffer.
+    queue: VecDeque<Waiting>,
     out: Vec<(SocketAddr, Vec<u8>)>,
     /// Something may be waiting in `rtc` to be polled.
     dirty: bool,
@@ -267,27 +319,26 @@ impl Session {
     /// fragment header).
     pub fn send(&mut self, batch: Vec<u8>) {
         if batch.len() > 1 {
-            self.queue.push_back(batch);
-            self.pump();
+            self.send_pieces(vec![Piece::Own(batch)]);
         }
     }
 
-    /// Hand queued batches to SCTP while its buffer has room. Fragments are written in place:
-    /// the byte before each fragment (0xFE, or the last byte of the fragment already sent)
-    /// becomes its header, so nothing is copied.
+    /// Queue a finished batch that is in pieces.
+    pub fn send_pieces(&mut self, pieces: Vec<Piece>) {
+        self.queue.push_back(Waiting::new(pieces));
+        self.pump();
+    }
+
+    /// Hand queued batches to SCTP while its buffer has room.
     fn pump(&mut self) {
         let Some(id) = self.reliable else { return };
-        let seg = self.segment;
-        while let Some(b) = self.queue.front_mut() {
+        while let Some(w) = self.queue.front_mut() {
             let Some(mut ch) = self.rtc.channel(id) else { return };
-            let n = b.len() - 1;
-            let total = n.div_ceil(seg);
-            while self.sent < n {
-                let o = self.sent;
-                let len = seg.min(n - o);
-                b[o] = (total - 1 - o / seg) as u8;
-                match ch.write(true, &b[o..o + 1 + len]) {
-                    Ok(true) => self.sent += len,
+            while w.left > 0 {
+                let len = self.segment.min(w.left);
+                let last = (w.left - 1) / self.segment;
+                match ch.write(true, &w.fragment(last as u8, len)) {
+                    Ok(true) => w.went(len),
                     Ok(false) => {
                         // Full: try again when the buffered amount drops.
                         ch.set_buffered_amount_low_threshold(MAX_BUFFERED / 2);
@@ -302,7 +353,6 @@ impl Session {
                 }
             }
             self.queue.pop_front();
-            self.sent = 0;
             self.dirty = true;
         }
     }
@@ -422,7 +472,7 @@ impl Session {
     /// Bytes not on the wire yet: batches waiting for room in the SCTP send buffer, and
     /// what that buffer holds.
     pub fn backlog(&mut self) -> usize {
-        let waiting = self.queue.iter().map(|b| b.len()).sum::<usize>().saturating_sub(self.sent);
+        let waiting = self.queue.iter().map(|w| w.left).sum::<usize>();
         let buffered = self.reliable.and_then(|id| self.rtc.channel(id)).map_or(0, |mut ch| ch.buffered_amount());
         waiting + buffered
     }
@@ -437,7 +487,7 @@ impl Session {
 
     /// Too much waits for the client. (So it is before long when it acknowledges nothing.)
     pub fn stuck(&self) -> bool {
-        self.queue.iter().map(|b| b.len()).sum::<usize>() > MAX_WAITING
+        self.queue.iter().map(|w| w.left).sum::<usize>() > MAX_WAITING
     }
 
     pub fn has_output(&self) -> bool {
@@ -448,5 +498,45 @@ impl Session {
     pub fn disconnect(&mut self) {
         let _ = self.rtc.close();
         self.dirty = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bedrock::skin::SkinData;
+
+    /// However a batch is cut into pieces, the same fragments go out.
+    #[test]
+    fn pieces_go_out_as_one_batch() {
+        let skin = SkinData::new(&(0..5000u32).map(|i| (i * i % 251) as u8).collect::<Vec<u8>>());
+        let own = |n: usize| Piece::Own((0..n).map(|i| (i % 253) as u8).collect());
+        let mut rng = fastrand::Rng::with_seed(7);
+        for round in 0..300 {
+            let mut pieces = vec![own(rng.usize(1..40))];
+            for _ in 0..rng.usize(..6) {
+                pieces.push(if rng.bool() { Piece::Skin(skin.clone()) } else { own(rng.usize(..3000)) });
+            }
+            let whole = super::super::link::joined(&pieces);
+            let segment = [1000, 7, 262_143, 100][round % 4];
+            if whole.len() == 1 || whole.len() / segment > 255 {
+                continue;
+            }
+            let (mut w, mut got, mut headers) = (Waiting::new(pieces), Vec::new(), Vec::new());
+            while w.left > 0 {
+                let len = segment.min(w.left);
+                let last = ((w.left - 1) / segment) as u8;
+                // (One that found no room is asked for again.)
+                let first = w.fragment(last, len).into_owned();
+                let f = w.fragment(last, len);
+                assert_eq!((f.len(), &f[..]), (len + 1, &first[..]));
+                headers.push(f[0]);
+                got.extend_from_slice(&f[1..]);
+                w.went(len);
+            }
+            assert!(got == whole[1..]);
+            assert!(w.pieces.is_empty());
+            assert_eq!(headers, (0..(whole.len() - 1).div_ceil(segment) as u8).rev().collect::<Vec<u8>>());
+        }
     }
 }

@@ -62,6 +62,14 @@ what it sends.
   seconds after the last change. New land is cut into cubes by the generator, once, before it
   is handed over: whoever needs a copy of it copies the small form. Ten players flying over
   new land: 266 MB at the peak before, 244 MB now.
+- **A Bedrock skin is compressed once, for everybody.** Whoever joins is sent the skins of all
+  players, and one from the character creator is some 350 KB with its model. Each connection
+  used to write all of them down for itself and compress that: with 90 such players the server
+  took 276 MB at its peak. Now a skin is compressed when its player joins and lies in memory
+  only like that ([`SkinData`](../src/bedrock/skin.rs)). A deflate stream can be put together
+  from parts, so a player list is a row of references to those parts with a few bytes of its own
+  between them, and a part is only copied when its turn on the line comes. The peak is 138 MB,
+  and the same players take a third of the processor time to get in.
 - **Chunks nobody looks at are packed.** Most chunks around a player are only there to be
   seen: nothing reads them once they have been sent. Every 5 seconds Flint writes each chunk
   that was not read since the last round down in one piece and compresses it with LZ4: 80 KB
