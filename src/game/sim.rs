@@ -114,6 +114,8 @@ mod shelf;
 #[cfg(test)]
 mod storage_tests;
 #[cfg(test)]
+mod guess_tests;
+#[cfg(test)]
 mod books_tests;
 #[cfg(test)]
 mod brush_tests;
@@ -1853,7 +1855,13 @@ impl Sim {
         crafter_view(&self.containers, &mut p.menu, &cont);
         let slots = p.menu.contents(&cont, &p.inv);
         p.menu.seen = source_versions(&self.containers, &self.mobs.list, p);
-        p.send(Event::ScreenContent { window: p.menu.window, state_id: p.inv.state_id, slots, cursor: p.inv.cursor.clone() });
+        let state_id = p.inv.next_state(p.menu.window);
+        if p.snap.edition == Edition::Java {
+            // (The slots of the inventory and the cursor are in there.)
+            p.inv.dirty &= !p.menu.shows();
+            p.inv.cursor_dirty = false;
+        }
+        p.send(Event::ScreenContent { window: p.menu.window, state_id, slots, cursor: p.inv.cursor.clone() });
     }
 
     /// `ServerPlayer.openMenu` closes the screen that is still open first, and tells a Java
@@ -2278,8 +2286,15 @@ impl Sim {
                     }
                 }
             }
+            ToGame::Guess { id, guess } => {
+                if let Some(p) = self.players.get_mut(&id) {
+                    p.guess = Some(guess);
+                }
+                return;
+            }
             ToGame::Click { id, window, state_id, slot, button, mode } => {
-                let Some(p) = self.players.get(&id) else { return };
+                let Some(p) = self.players.get_mut(&id) else { return };
+                let guess = p.guess.take();
                 if p.dead || window != p.menu.window {
                     return;
                 }
@@ -2292,10 +2307,10 @@ impl Sim {
                 if self.plugin_menu_click(id, slot, button, mode) {
                     return;
                 }
-                let Some(p) = self.players.get(&id) else { return };
-                let stale = state_id != p.inv.state_id;
                 // In a plugin's item menu it has a say, and clients know nothing of its rules.
                 let theirs = self.plugin_menu_open(id);
+                let Some(p) = self.players.get_mut(&id) else { return };
+                let stale = state_id != p.inv.state(window);
                 let click = |v: &mut menu::View| v.click(slot, button, mode);
                 // (A number key moves whole stacks.)
                 let used = p.emit.using.filter(|_| mode == mode::SWAP).map(|u| (u.slot, p.inv.slots[u.slot].id));
@@ -2307,9 +2322,17 @@ impl Sim {
                 {
                     p.put_away(s);
                 }
-                if theirs || kept || stale || mode == mode::QUICK_CRAFT || mode == mode::PICKUP_ALL {
+                match guess {
+                    Some(guess) if !(theirs || kept || stale) => {
+                        let guest = self.guest_items(id);
+                        if let Some(p) = self.players.get_mut(&id) {
+                            let cont = gather(&self.containers, &self.mobs.list, &p.ender, &guest, &p.menu);
+                            p.menu.guessed(&guess, &cont, &mut p.inv);
+                        }
+                    }
                     // The client's view may differ from ours: resend everything.
-                    self.resync(id);
+                    _ if theirs || kept || stale || mode == mode::QUICK_CRAFT || mode == mode::PICKUP_ALL => self.resync(id),
+                    _ => {}
                 }
                 for d in drops {
                     self.toss(id, d);
@@ -4000,7 +4023,8 @@ impl Sim {
                     p.menu.seen = source_versions(&self.containers, &self.mobs.list, p);
                     let slots = p.menu.take_changes(&cont, &p.inv);
                     if !slots.is_empty() {
-                        p.send(Event::ScreenSlots { window: p.menu.window, state_id: p.inv.state_id, slots });
+                        let state_id = p.inv.next_state(p.menu.window);
+                        p.send(Event::ScreenSlots { window: p.menu.window, state_id, slots });
                     }
                 }
                 let data = if p.menu.kind.has_data() {
@@ -4043,12 +4067,19 @@ impl Sim {
             if news != 0 {
                 inv_changed.push((p.snap.id, news));
             }
+            // (A Java player hears of what the open screen doesn't show once it is closed.)
+            let behind = if p.menu.window != 0 && p.snap.edition == Edition::Java { p.inv.dirty & !p.menu.shows() } else { 0 };
+            p.inv.dirty &= !behind;
             if p.inv.dirty != 0 || p.inv.cursor_dirty {
                 let (slots, cursor) = p.inv.take_dirty();
+                // (The cursor alone goes without a state.)
+                let window = p.menu.window;
+                let state_id = if slots.is_empty() { p.inv.state(window) } else { p.inv.next_state(window) };
                 let slots = slots.into_iter().map(|i| (i as u8, p.inv.slots[i].clone())).collect();
                 let cursor = cursor.then(|| p.inv.cursor.clone());
-                p.send(Event::Inventory { slots, cursor, state_id: p.inv.state_id });
+                p.send(Event::Inventory { slots, cursor, state_id });
             }
+            p.inv.dirty |= behind;
             let now = p.equipment();
             if *p.snap.equipment != now {
                 let old = std::mem::replace(&mut p.snap.equipment, Arc::new(now));
@@ -4585,7 +4616,7 @@ impl Sim {
         // A Java player is told of the build height, where a click is past it or could not
         // place anything for it.
         let d = self.world.dim();
-        let told = self.players.get(&id).is_some_and(|p| p.snap.edition == Edition::Java && !p.dead && in_reach(p, x, y, z, self.s.combat.block_reach_buffer));
+        let told = self.players.get(&id).is_some_and(|p| p.snap.edition == Edition::Java && !p.dead && p.reaches_block([x, y, z], self.s.combat.block_reach_buffer));
         if told && !(d.min_y()..d.max_y()).contains(&y) {
             return self.build_limit_message(id, y >= d.max_y());
         }

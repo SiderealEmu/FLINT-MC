@@ -195,6 +195,8 @@ pub struct Player {
     /// Bad words are hidden from this player if the server has a chat filter (sim/textfilter.rs).
     pub text_filter: bool,
     pub xp_delay: u8,
+    /// What the client thinks the click that comes next will come to.
+    pub guess: Option<Box<crate::game::hashed::Guess>>,
     pub health_dirty: bool,
     pub xp_dirty: bool,
     /// The player's age at the last level-up sound, and that sound's volume until it is heard.
@@ -661,6 +663,7 @@ impl Player {
             text_filter: false,
             score: 0,
             xp_delay: 0,
+            guess: None,
             health_dirty: true,
             xp_dirty: true,
             level_up_age: 0,
