@@ -171,6 +171,7 @@ fn places(places: &[Place], name: &str, seed: u64, way: Way, plugins: &[&str]) -
     s.handle(ToGame::KeepHistory(history.pen()));
     s.sides.alone = alone;
     s.sides.split_small = true;
+    s.land.looks_up_at_once = true;
     // (Players have numbers from 1000 on here.)
     s.next_id = 5000;
     s.sides.restless = true;

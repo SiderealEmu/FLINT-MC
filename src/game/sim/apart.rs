@@ -711,6 +711,7 @@ impl Sim {
         #[cfg(test)]
         {
             self.land.all_wait = of.land.all_wait;
+            self.land.looks_up_at_once = of.land.looks_up_at_once;
         }
     }
 

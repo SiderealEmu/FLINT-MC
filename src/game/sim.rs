@@ -3552,6 +3552,10 @@ impl Sim {
     /// second as players move.
     fn refresh_tickers(&mut self) {
         let v = self.world.tickers_version();
+        #[cfg(test)]
+        if self.land.looks_up_at_once {
+            self.tickers_seen = v.wrapping_add(1);
+        }
         if v == self.tickers_seen && self.tick % 20 != 0 {
             return;
         }
