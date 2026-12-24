@@ -48,7 +48,7 @@ class Ear(java_diff.Bot):
 
     def __init__(self, name):
         self.at, self.marks, self.notes, self.died, self.stands, self.was, self.held, self.teams, self.turning, self.hurting, self.dots, self.shown = (-1, 0), 0, [], False, {}, {}, {}, {}, False, False, {}, {}
-        self.level, self.clocks, self.book = 0, {}, []
+        self.level, self.clocks, self.book, self.blocks = 0, {}, [], {}
         super().__init__(name)
 
     def back(self):
@@ -97,7 +97,7 @@ class Ear(java_diff.Bot):
         return []
 
     def hears(self, name, d):
-        if name == 'system_chat' and MARK.encode() in d:
+        if name == 'set_action_bar_text' and MARK.encode() in d:
             self.place()
             self.marks += 1
             return []
@@ -155,18 +155,29 @@ class Ear(java_diff.Bot):
             for k in ('front_text', 'back_text'):
                 if (side := data.get(k)) and side.get('color') == 'black' and not side.get('has_glowing_text') and not any(side.get('messages', ())): del data[k]
             data = {k: v for k, v in data.items() if v}
-            return f'{head}{json.dumps(data, sort_keys=True)}' if data else []
+            # (Vanilla tells it again with any change of the block.)
+            one = f'{head}{json.dumps(data, sort_keys=True)}'
+            if not data or self.held.get(('block', head)) == one: return []
+            self.held['block', head] = one
+            return one
         if name == 'update_advancements': return f'{len(d)} bytes'  # (With the time of day in it.)
         if name == 'game_event' and d[0] in (1, 2): return []  # (Rain sets in by and by.)
         if name == 'respawn':
-            for k in [k for k in self.held if k[2].startswith('me ')]: del self.held[k]
+            for k in [k for k in self.held if k[-1].startswith('me ')]: del self.held[k]
         if name == 'respawn' and self.level != (level := rvi(d, 0)[0]):
             self.level = level
             for known in (self.stands, self.was, self.held, self.dots): known.clear()
         if name in ('block_update', 'section_blocks_update'):
             said = super().norm(name, d)
-            for one in said if isinstance(said, list) else [said]: self.notes.append((*self.at, 'block', one))
+            for one in said if isinstance(said, list) else [said]:
+                # (Vanilla tells of a block again when what belongs to it was changed.)
+                where, _, state = one.rpartition(' ')
+                if self.blocks.get(where) != state: self.notes.append((*self.at, 'block', one))
+                self.blocks[where] = state
             return []
+        if name == 'test_instance_block_status':
+            t, j = java_diff.text(d)
+            return f'{t} {d[j:].hex()}'
         if name == 'add_entity':
             i, j = rvi(d, 0)
             kind, k = rvi(d, j + 16)
@@ -223,7 +234,7 @@ class Side(cz.Side):
         os.makedirs(f'{folder}/world')
         cz.write_pack(f'{folder}/world')
         self.server = s = ws.Server(kind, folder, where, 'flat', 'false')
-        self.name, self.bots, self.batch = kind, [], 0
+        self.name, self.bots, self.batch, self.answers = kind, [], 0, []
         self.rcon = s
         s.cmd('tick unfreeze')
         s.cmd(f'tick rate {RATE}')
@@ -257,8 +268,8 @@ class Side(cz.Side):
     def settle(self):
         time.sleep(WAIT / RATE)
         want = self.bots[0].marks + 1
-        # (Commands may set rules, or the crowd elsewhere: everybody hears a tellraw.)
-        self.server.cmd(f'tellraw @a "{MARK}"')
+        # (Commands may set rules, or the crowd elsewhere: everybody hears a title, also who has the chat off.)
+        self.server.cmd(f'title @a actionbar "{MARK}"')
         for _ in range(100):
             if all(b.marks >= want for b in self.bots): break
             time.sleep(0.01)
@@ -287,9 +298,9 @@ def commands(n):
     return out
 
 
-def main():
+def main(Side=Side, commands=commands, show=str):
     if os.environ.get('SHOW'):
-        for i, c in enumerate(commands(int(os.environ['BATCH'])), 1): print(i, c)
+        for i, c in enumerate(commands(int(os.environ['BATCH'])), 1): print(i, show(c))
         return
     cw.read_reports(sys.argv[6])
     Ear.names = cw.Watcher.names
@@ -322,7 +333,7 @@ def main():
             for b in sides[k].bots: b.at = (-1, 0)
         each(play)
         for i, line in enumerate(lines, 1):
-            heard = {k: collections.Counter((b.name, *x[2:]) for b in s.bots for x in list(b.notes) if x[:2] == (n, i)) for k, s in sides.items()}
+            heard = {k: collections.Counter({(b.name, *x[2:]) for b in s.bots for x in list(b.notes) if x[:2] == (n, i)} | {('rcon', 'answer', y) for j, y in s.answers if j == i}) for k, s in sides.items()}
             a, t, f = heard['vanilla'], heard['twin'], heard['flint']
             said += sum(a.values())
             if tell := os.environ.get('TELL'):  # (All that was said with a word in it.)
@@ -332,18 +343,21 @@ def main():
             if a != t:
                 dice += 1
                 chance.update({(x[0], x[1]) for x in (a - t) + (t - a)})
-                if os.environ.get('DICE'): print(f'... batch {n} command {i}: {line[:120]}', *[f'\n    {w} {x[0]} {x[1]} {x[2][:150]}' for w, c in (('one', a - t), ('two', t - a)) for x in sorted(c)][:6])
+                if os.environ.get('DICE'): print(f'... batch {n} command {i}: {show(line)[:120]}', *[f'\n    {w} {x[0]} {x[1]} {x[2][:150]}' for w, c in (('one', a - t), ('two', t - a)) for x in sorted(c)][:6])
                 # (What only one of them says is chance, what neither says is not.)
                 lines_ = [(x, 'only flint  ') for x in f if x not in a and x not in t] if os.environ.get('DICE') else []
             else:
                 lines_ = [(x, 'only vanilla') for x in a if x not in f] + [(x, 'only flint  ') for x in f if x not in a]
+            # (Who becomes a spectator is out of others' sight at once on Flint, on vanilla once somebody moves; invisible till then.)
+            if line.startswith('gamemode spectator'): lines_ = [x for x in lines_ if not x[0][2].startswith('player') and not x[0][2] == 'player']
             if not lines_: continue
             key = (line.split(' ')[0], tuple(sorted({(x[1], s) for x, s in lines_})))
             seen[key] += 1
             if seen[key] > 3: continue
-            print(f'--- batch {n} command {i}: {line[:300]}')
+            print(f'--- batch {n} command {i}: {show(line)[:300]}')
             for x, s in sorted(lines_)[:14]: print(f'  {s} {x[0]} {x[1]} {x[2][:200]}')
         for s in sides.values():
+            s.answers.clear()
             for b in s.bots: b.notes.clear()
         sys.stdout.flush()
     for s in sides.values():

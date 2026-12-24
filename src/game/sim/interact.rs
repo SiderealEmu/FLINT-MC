@@ -433,6 +433,11 @@ impl Sim {
             if kind::block(old) != kind::block(new) {
                 self.broadcast_near(pos_f(pos), 16.0, beacon::sound(pos, beacon::DEACTIVATE));
             }
+        } else if k.is_sign() {
+            // Whoever wrote on the old sign does not write on one that comes in its place.
+            if kind::block(old) != kind::block(new) {
+                self.bx.sign_editors.remove(&pos);
+            }
         } else if k.stores() && kind::block(old) != kind::block(new) {
             if let Some(c) = self.containers.remove(&pos) {
                 if flags & super::update::fl::SKIP_BE_SIDE_EFFECTS == 0 {
