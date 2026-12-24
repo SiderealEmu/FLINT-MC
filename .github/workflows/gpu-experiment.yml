@@ -15,11 +15,23 @@ concurrency:
 permissions:
   contents: read
 
+# GitHub drops a job that found no free Mac within 15 minutes (see ci.yml): asked for twice, on
+# both kinds of machine.
 jobs:
   mac:
-    runs-on: macos-15
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 60
-    steps:
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix: &machines
+        os: [macos-15, macos-26]
+    outputs: &found
+      macos-15: ${{ steps.found.outputs.macos-15 }}
+      macos-26: ${{ steps.found.outputs.macos-26 }}
+    steps: &steps
+      - id: found
+        run: echo "${{ matrix.os }}=true" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       # What the CPU makes of the land, and how long it takes: Flint's own code, built once.
@@ -56,3 +68,25 @@ jobs:
           cd experiments/gpu
           cargo build --release 2>&1 | tail -3
           for mode in exact plain; do for side in 8 16; do ./target/release/flint-gpu-experiment ../../data $mode $side; done; done
+
+  again:
+    needs: [mac]
+    if: ${{ !cancelled() && needs.mac.outputs.macos-15 != 'true' && needs.mac.outputs.macos-26 != 'true' }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix: *machines
+    outputs: *found
+    steps: *steps
+
+  third:
+    needs: [mac, again]
+    if: ${{ !cancelled() && needs.mac.outputs.macos-15 != 'true' && needs.mac.outputs.macos-26 != 'true' && needs.again.outputs.macos-15 != 'true' && needs.again.outputs.macos-26 != 'true' }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix: *machines
+    steps: *steps
