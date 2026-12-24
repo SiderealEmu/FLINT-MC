@@ -177,7 +177,7 @@ impl Guest {
 
     /// What the connection would send, as a player's client shows it. True: it is over.
     fn take(&mut self, event: &Event, step: usize) -> bool {
-        if event.places() {
+        if event.places().is_some() {
             self.placed += 1;
             (self.speed, self.on_ground) = ([0.0; 3], false);
         }
