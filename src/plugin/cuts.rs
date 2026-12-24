@@ -72,7 +72,7 @@ impl Fills {
     }
 
     /// The box of some quarters that lie together, in the upper half or the lower.
-    fn step(part: u8, upper: bool) -> ([f32; 3], [f32; 3]) {
+    pub fn step(part: u8, upper: bool) -> ([f32; 3], [f32; 3]) {
         let y = if upper { 8.0 } else { 0.0 };
         let has = |side: u8| part & side != 0;
         let span = |first: bool, last: bool| (if first { 0.0 } else { 8.0 }, if last { 16.0 } else { 8.0 });

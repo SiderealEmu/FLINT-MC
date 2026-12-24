@@ -36,7 +36,7 @@ log, by `/plugins`, and in one line when you join.
 | `/plugins <plugin>` | one plugin: whether it runs, what it needs, who uses it, its commands, [what it may do](#what-a-plugin-may-do) |
 | `/plugins off <plugin>`, `/plugins on <plugin>` | switches one off, or on again, without touching its file (`plugins/off.txt` has the list) |
 | `/plugins stopped` | which plugin kept something from happening lately, such as a block that would not break |
-| `/plugins times`, `/plugins times <plugin>` | how much of each tick the plugins took in the last minute, or one of them and what for |
+| `/plugins times`, `/plugins times <plugin>` | how much of each tick the plugins took in the last minute, or one of them, what for, and how long it took to start |
 | `/plugins room` | how many blocks, items and pictures the plugins add, and [how many more there can be](#room-for-more-blocks) |
 | `/plugins updates` | asks which plugins there is a newer version of |
 | `/plugins update <plugin>`, `/plugins update all` | gets the newer version and puts it to use |
@@ -133,9 +133,9 @@ Besides the game, on other cores: guards 12 jobs in 3204 ms
 ```
 
 The game has 20 ticks a second, so 50 ms for each. The time of a plugin is that of its own code
-and of what it has the server do. `/plugins times guards` has a line for each kind of call. The
-log tells you without being asked when a plugin takes 15 ms of every tick, or keeps the game
-waiting for 150 ms at once.
+and of what it has the server do. `/plugins times guards` has a line for each kind of call, and
+says how long the plugin took to start. The log tells you without being asked when a plugin takes
+15 ms of every tick, or keeps the game waiting for 150 ms at once.
 
 ### Room for more blocks
 
@@ -143,13 +143,19 @@ Java's game takes no new blocks from a server. Flint shows each plugin block as 
 game's own blocks that nobody would miss, and there are only so many of those: about 1,300 for
 solid blocks, fewer for see-through ones, and few for plants, stairs or doors. A block takes one for
 each way it turns and looks. `/plugins room` says how many are taken, kind by kind, and which plugins
-add the most. When a kind is nearly full, `/plugins` says so, too.
+add the most.
 
-Full cubes and plants go on past the last one. The blocks with the most looks are then
+Past the last one there can be more blocks of every kind. The ones with the most looks are then
 drawn for Java players by an entity each, which they cannot tell from a block but for small things
 (such blocks show no cracks while they are dug). It takes more of their computers, though: a few thousand of
 them in sight are fine, a mountain range of them is not. `/plugins room` names these blocks. Bedrock
-players get real blocks, however many there are.
+players get real blocks, however many there are. (Only [liquids](#liquids-of-your-own) have an end:
+past the last one they look like water to Java players. And Java players older than 1.21.4 see
+stairs, fences, walls and panes past the last one as vanilla's of about the same material.)
+
+A server holds up to 27,695 ways that blocks can be, of all its plugins together: a full cube has one,
+a slab 6, a door or trapdoor 64, stairs 80 and a wall 324. It holds up to 16,384 items, blocks'
+among them. `/plugins` says so when that is nearly full.
 
 ### What Flint sorts out by itself
 
@@ -2053,10 +2059,10 @@ fn on_block_place(&mut self, player: Player, pos: BlockPos, block: String, face:
   how the gems example's drive shaft, a thin rod whose model turns, looks right in a hand.
 - Light goes through a block with a model or another shape, so it counts as `see_through()`
   whether you say so or not; one that is not a full cube takes nothing from the light.
-- Java has few places for the smaller shapes: a server holds 30 states of slabs, and 16
-  states of rods along each of the three axes (a rod that lies along an axis takes one of
-  each, one that faces six ways two of each). Past that a block is a full cube to walk
-  against on both editions, with a warning in the log; its model stays.
+- Java has few places for the smaller shapes: 30 states of slabs, and 16 states of rods along
+  each of the three axes (a rod that lies along an axis takes one of each, one that faces six
+  ways two of each), all plugins of a server together. An entity shows any more
+  ([room for more blocks](#room-for-more-blocks)).
 
 **Stairs and slabs.** A block can have stairs and a slab that go with it, as vanilla's stone
 bricks do:
@@ -2083,15 +2089,12 @@ content.block_with_cuts("gems", bricks, "ruby_brick", "Ruby Brick")
   material, hardness and light. `shape(BlockShape::Stairs)` and `shape(BlockShape::Halves)` make
   them from nothing. They cannot have a model, other pictures or properties of their own, and
   they turn by themselves.
-- Java has room for four kinds of stairs and four kinds of slabs that look as you drew them, all
-  plugins of a server together (they borrow the look of waxed copper, which the real blocks do
-  not need). Any more work the same, and Bedrock players see them as they are, but Java players
-  see vanilla's stairs or slab of about the same material in their place, with a warning in the
-  server's log: stone, oak, polished andesite for metal, mud brick for dirt, smooth quartz for
-  wool. Their items look as you drew them. The four are the first by their ids, in the order of
-  the alphabet.
+- Java players see four kinds of stairs and four kinds of slabs, all plugins of a server together,
+  as waxed copper ones, whose looks the real blocks do not need. An entity shows any more
+  ([room for more blocks](#room-for-more-blocks)). The first by their ids, in the order of the
+  alphabet, are the ones without.
 - `shape(BlockShape::Slab)`, above, is the better choice for furniture and machines half a block
-  high: it can have a model and properties, and Java has room for more of it.
+  high: it can have a model and properties.
 
 **Doors, trapdoors and fence gates.** These too are vanilla's in all but their look:
 
@@ -2128,12 +2131,11 @@ content.block_with_cuts("gems", bricks, "ruby_brick", "Ruby Brick")
   of their own, and they turn by themselves. A door drops itself once, whichever half is dug.
 - A door's item is a flat picture made of its two; `item_texture(png)` gives it another one. That
   works for every block whose item should not look like the block.
-- On Java each kind that looks as you drew it needs a vanilla door that opens the same way, whose
-  look with redstone power Flint borrows (the game draws a powered door like any other). All
-  plugins of a server together have eight doors and eight trapdoors that open like oak, as many
-  that open like copper, one of each that opens like iron, and eight gates. Any more work the
-  same, but Java players see vanilla's of that kind in their place, with a warning in the
-  server's log. Bedrock players see all of them as they are.
+- On Java each kind needs a vanilla door that opens the same way, whose look with redstone power
+  Flint borrows (the game draws a powered door like any other). All plugins of a server together
+  have eight doors and eight trapdoors that open like oak, as many that open like copper, one of
+  each that opens like iron, and eight gates. An entity shows any more
+  ([room for more blocks](#room-for-more-blocks)).
 
 **Fences, walls and panes.** They go on to what is beside them, as vanilla's do:
 
@@ -2159,12 +2161,11 @@ content.block_with_cuts("gems", bricks, "ruby_brick", "Ruby Brick")
   middle stripe of the other picture. Its item is flat, with the picture of the pane or that of
   `item_texture(png)`. A fence and a wall look in the hand as vanilla's do. They have no recipes
   until you add some, no model, no other pictures and no properties of their own.
-- Java has room for 16 fences and walls together and for four panes that look as you drew them,
-  all plugins of a server together. Fences and walls borrow the looks of vanilla walls that no wall
-  has by itself (one that goes on to one side and has no post there), and panes those of waxed
-  copper bars.
-  A `BlockShape::Rod` that can stand upright takes some of the room fences and walls have. Any more
-  work the same, but Java players see vanilla's in their place, with a warning in the server's log.
+- Java has room for 16 fences and walls together and for four panes, all plugins of a server
+  together. Fences and walls borrow the looks of vanilla walls that no wall has by itself (one that
+  goes on to one side and has no post there), and panes those of waxed copper bars.
+  A `BlockShape::Rod` that can stand upright takes some of the room fences and walls have. An entity
+  shows any more ([room for more blocks](#room-for-more-blocks)).
 - A fence or wall that joins nothing is as high as a block, not half a block higher, so one can jump
   onto a lone post. To a Java player who builds beside one it may look like vanilla's for a moment,
   until the server has answered. A Bedrock game decides by itself what its own fences, walls and
@@ -2215,9 +2216,8 @@ content.block_with_cuts("gems", bricks, "ruby_brick", "Ruby Brick")
   model, no other pictures and no properties of their own, and no recipes until you add some.
 - Java has room for 76 looks of them, all plugins of a server together (and of liquids): a sheet takes one for each
   way it turns and each value of its properties, a plate two, a plain rail ten and any other rail
-  twelve. A sheet past the last one is a full block for everybody, and a plate or rail looks like
-  vanilla's to Java players; the server's log says so. In water there is room for 25, which is two
-  kinds of rails: a third looks like vanilla's there, and like itself out of it.
+  twelve. In water there is room for 25, which is two kinds of rails. An entity shows any more
+  ([room for more blocks](#room-for-more-blocks)).
 - Java players see them as pressed weighted plates, as tripwires tied to their hooks and in water as
   kelp. The line around the one they point at is that of those. A tripwire breaks at a touch, so
   a rail or rug shown as one may blink once when a player starts to dig it; it takes as long as
@@ -2263,9 +2263,9 @@ one of each ([`rigging`](examples/rigging/src/lib.rs)):
   block, and water stands in it if it says `waterlogs()`. It is three sixteenths of a block deep.
 - Java has few places for these, all plugins of a server together: 4 chains, 4 lanterns, 75 looks of
   what one climbs in (a ladder takes 4, a plant one for each of its states) and 39 looks of boards
-  for each way they face. A ladder, chain or lantern past that looks like vanilla's to Java players,
-  a board becomes a full block for everybody, and a climbing plant is left out; the server's log
-  says so. In water, ladders share the 25 places of rails.
+  for each way they face. In water, ladders share the 25 places of rails. An entity shows any more
+  ([room for more blocks](#room-for-more-blocks)). Only chains and ropes that an entity shows are
+  not climbed on by Java players: the server's log names them.
 - Java players see them as spare states of cave vines, of waxed copper chains and lanterns, and of
   crimson shelves. So a board has two ledges in the way, two sixteenths further out, at its top and
   its foot, as a shelf has.
@@ -2449,13 +2449,13 @@ How they reach players, with nothing installed on their side:
 
 What follows from that on Java, for a game with nothing installed:
 
-- There are 1,324 spare note block states for solid blocks. A block that turns uses one for each
+- There are 1,325 spare note block states for solid blocks. A block that turns uses one for each
   way (three for an axis, four or six for a front), times the values of each property of its own.
-  Blocks light goes through have 181 states of their own, spare states of leaves; an unseen block
+  Blocks light goes through have 182 states of their own, spare states of leaves; an unseen block
   needs only one of them for each value, whatever ways it turns (an unseen rod one for each axis it
   can lie along). There are as many again of each kind, solid cubes aside, for blocks that
   [stand in water](#blocks-of-your-own). Past those, an entity is a block's look
-  ([room for more blocks](#room-for-more-blocks)), up to 8,192 states of all plugins' blocks together.
+  ([room for more blocks](#room-for-more-blocks)).
 - A block light goes through is a leaf block to the player's game, which shows in small
   ways: water drips from under it in the rain, a leaf may fall from one now and then
   (never from the first 12 states of a server), the bits that fly when it breaks may be
@@ -2628,11 +2628,11 @@ CustomBlock::tall_plant(
   block. It cannot turn, hold items or stand in water, and its material, hardness and tool do
   not matter: it sounds like grass and burns like a flower.
 - **Java** players see a plant as a state of a vanilla one that their game does not need:
-  sugar canes of other ages, saplings, then tripwires that hang free. There are 71 of those,
+  sugar canes of other ages, saplings, then tripwires that hang free. There are 72 of those,
   and a plant takes one for each way to combine the values of its properties, and a tall one two,
-  so that is 71 flowers or 17 crops with four ages. An entity shows any more
+  so that is 72 flowers or 18 crops with four ages. An entity shows any more
   ([room for more blocks](#room-for-more-blocks)). The
-  first 23 sound like grass to break, the others like stone; the real canes, saplings and
+  first 24 sound like grass to break, the others like stone; the real canes, saplings and
   tripwires keep working and look as always. **Bedrock** players get real plants of
   the plugin's, as many as there are.
 - Checked with unit tests and scripted clients of both editions, and seen in the real Java game, not yet in a real Bedrock game.
@@ -2805,6 +2805,18 @@ server::spin_model(cog, ModelAxis::Y, 0.0)?;
   `merge_entity_data(id, "{transformation:{scale:[4f,4f,4f]}}")`. Bedrock's entities have one
   size for every direction, so they take the middle number (up and down). Players on both
   editions then see the same size, and one model can stand for a picture many blocks wide.
+- It may also stand off its entity's place, and glide there: give it a translation and the
+  ticks it takes, as for any Java display:
+  `{start_interpolation:0,interpolation_duration:10,transformation:{translation:[0f,2f,0f]}}`.
+  Both editions draw the way there by themselves, and the server does such a change quickly, so
+  a plugin can keep many hundred models moving with a few changes a second each. Turn one at
+  once with `Rotation` (without a `teleport_duration`). Bedrock leaves out other changes of the
+  transformation (its own rotations, or a size that is not the same in every direction).
+- Models whose names differ only in a number at the end (`wave0`, `wave1`, up to 64 of them) are
+  one family: a model can go from one of them to another by getting the other's `item`
+  (`entity_data` of one that shows it) without vanishing for a moment on Bedrock.
+- Pictures may be half see-through, as water or coloured glass is; both editions blend them
+  with what is behind.
 - A model is lit by the block its middle is in. Inside a solid block it is drawn dark on
   Java, so make the block of a machine `unseen()` or `see_through()` when the model stands
   in its place (the gems example's drive shaft), or put the model beside it (its gem

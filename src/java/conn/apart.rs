@@ -2,9 +2,9 @@
 //!
 //! A Java client only knows the block states of its game, and plugins may have more blocks than
 //! there are states to spare. All blocks past the last one are shown as the same state, of which
-//! nothing is drawn (`data::java_blocks::Pool::goes_on`), and each of them has an entity that holds
-//! its look: an item display, which only this client is told of. It costs a client more than a
-//! block does, so there is none for a block that is shut in by others.
+//! nothing is drawn (`data::java_blocks::goes_on`), and each of them has an entity that holds its
+//! look: an item display, which only this client is told of. It costs a client more than a block
+//! does, so there is none for a block that is shut in by others.
 //!
 //! The client draws an entity in the light at the place it stands at. Within a full block that is
 //! none, so the one for such a block stands in a place beside it that light reaches.
@@ -14,9 +14,10 @@
 
 use super::Play;
 use crate::data::blocks::{flag, registry};
-use crate::data::java_blocks::{apart_table, shown};
+use crate::data::java_blocks::{apart_table, look_alike, shown};
 use crate::game::mirage::Mirages;
 use crate::game::mob::types_gen::{id, meta, ser};
+use crate::java::older::V1_21_4;
 use crate::java::packets::{JavaPut, cb};
 use crate::net::buf::Put;
 use crate::plugin::{content, models};
@@ -231,20 +232,24 @@ impl Play {
 
     fn draw_apart(&mut self, pos: Pos, look: Look) {
         let Some((stack, (x, y))) = content::get().and_then(|c| c.look_apart(look.state)) else { return };
+        // Clients before 1.21.4 know no items in pieces (`plugin::pieces`): they see the block of the
+        // game that it is most like, which can be drawn in all its ways.
+        let block = (self.c.protocol() < V1_21_4 && stack.component("custom_model_data").is_some()).then(|| shown(look_alike(registry(), look.state)));
         let id = self.apart.next_id();
         self.apart.chunks.entry(ChunkPos::of_block(pos[0], pos[2])).or_default().insert(pos, Drawn { id, look });
         self.c.send(cb::ADD_ENTITY, |b| {
             b.var(id);
             b.uuid(&Uuid::new_v4());
-            b.var(crate::java::mobs::entity_type(self::id::ITEM_DISPLAY));
+            b.var(crate::java::mobs::entity_type(if block.is_some() { self::id::BLOCK_DISPLAY } else { self::id::ITEM_DISPLAY }));
             // The middle of the bottom of its place.
             [0.5, 0.0, 0.5].into_iter().enumerate().for_each(|(i, d)| b.f64_be((pos[i] + look.from[i]) as f64 + d));
             b.u8(0); // velocity (LpVec3 zero)
             b.bytes(&[0; 3]); // angles
             b.var(0);
         });
-        // From there to the middle of the block.
-        let middle = [0, 1, 2].map(|i| [0.0, 0.5, 0.0][i] - look.from[i] as f32);
+        // From there to the middle of the block, or to the corner that a block is drawn from.
+        let start = if block.is_some() { [-0.5, 0.0, -0.5] } else { [0.0, 0.5, 0.0] };
+        let start = [0, 1, 2].map(|i| start[i] - look.from[i] as f32);
         // The box the client looks for on the screen: from where it stands so far to each side and up
         // (or down, to a block below).
         let tall = if look.from[1] > 0 { -1.0 } else { 2.0 };
@@ -252,10 +257,10 @@ impl Play {
             b.var(id);
             b.u8(meta::DISPLAY_TRANSLATION);
             b.var(ser::VECTOR3);
-            middle.iter().for_each(|v| b.f32_be(*v));
-            for (at, turn) in
-                [(meta::DISPLAY_LEFT_ROTATION, models::left_rotation([x as f32, y as f32], 1, 0.0)), (meta::DISPLAY_RIGHT_ROTATION, models::RIGHT_ROTATION)]
-            {
+            start.iter().for_each(|v| b.f32_be(*v));
+            let turns =
+                [(meta::DISPLAY_LEFT_ROTATION, models::left_rotation([x as f32, y as f32], 1, 0.0)), (meta::DISPLAY_RIGHT_ROTATION, models::RIGHT_ROTATION)];
+            for (at, turn) in turns.into_iter().filter(|_| block.is_none()) {
                 b.u8(at);
                 b.var(ser::QUATERNION);
                 turn.iter().for_each(|v| b.f32_be(*v));
@@ -265,9 +270,15 @@ impl Play {
                 b.var(ser::FLOAT);
                 b.f32_be(v);
             }
-            b.u8(meta::ITEM_DISPLAY_ITEM_STACK);
-            b.var(ser::ITEM_STACK);
-            stack.write_java_plain(b);
+            if let Some(state) = block {
+                b.u8(meta::BLOCK_DISPLAY_BLOCK_STATE);
+                b.var(ser::BLOCK_STATE);
+                b.var(state as i32);
+            } else {
+                b.u8(meta::ITEM_DISPLAY_ITEM_STACK);
+                b.var(ser::ITEM_STACK);
+                stack.write_java_plain(b);
+            }
             b.u8(0xff);
         });
     }

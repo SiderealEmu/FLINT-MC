@@ -12,7 +12,7 @@ the other on the same server, so memory carries over from one to the next.
 
 Tick time comes from the server's own `tick query` command (vanilla's, which Flint, Paper
 and Pumpkin also have), asked several times while the bots are online. Pass `--tick-cmd ""`
-for a server without it.
+for a server without it, `--tick-cmd tps` for Folia and its kin (the average of the slowest region).
 
 Writes one JSON line to stdout (and to FILE). Linux only (reads /proc). `compare.py` runs it
 for Flint and other servers side by side.
@@ -22,6 +22,8 @@ import json, os, re, resource, subprocess, sys, threading, time
 BENCH = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'tools', 'bench', 'target', 'release', 'flint-bench')
 TICK = os.sysconf('SC_CLK_TCK')
 ANSI = re.compile(r'\x1b\[[0-9;?]*[a-zA-Z]')
+# Folia's `tps`: a line for each of the busiest regions, which have ticks of their own.
+REGION = re.compile(r'at ([\d.]+) MSPT')
 AVG = re.compile(r'Average time per tick:\s*([\d.]+)\s*ms')
 PCT = re.compile(r'P50:\s*([\d.]+)\s*ms.*?P95:\s*([\d.]+)\s*ms.*?P99:\s*([\d.]+)\s*ms')
 
@@ -79,6 +81,10 @@ class Server:
         end = time.time() + 3
         while time.time() < end and (avg is None or pct is None):
             time.sleep(0.05)
+            regions = [float(m) for line in self.log[mark:] for m in REGION.findall(line)]
+            if regions:
+                time.sleep(0.05)
+                return max(regions), pct
             for line in self.log[mark:]:
                 m = AVG.search(line)
                 if m:

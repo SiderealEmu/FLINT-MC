@@ -150,7 +150,7 @@ impl Sim {
             out.extend(self.plugins.troubles().into_iter().map(|t| format!("§c{t}")));
             out.extend(self.heavy_plugins().into_iter().chain(rt.notes()).map(|n| format!("§e{n}")));
             if room::rooms().iter().any(|r| r.is_tight()) {
-                out.push("§eThe room for plugins' blocks is nearly taken: /plugins room".into());
+                out.push("§eThere is little room left for what plugins add: /plugins room".into());
             }
         }
         out

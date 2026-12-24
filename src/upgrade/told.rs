@@ -71,7 +71,7 @@ impl Told {
         if let Some(c) = content::get() {
             add("item", c.items.iter().map(|it| format!("{}#{}", it.id, it.bedrock_id)).collect());
             let shapes = crate::plugin::mobs::shapes_of(c.mobs()).map(|s| (&s.actor, s.rid));
-            let actors = c.models.iter().map(|m| (&m.id, m.rid)).chain(shapes).chain(c.paintings().iter().map(|p| (&p.actor, p.rid)));
+            let actors = c.models.iter().filter(|m| m.leads()).map(|m| (&m.id, m.rid)).chain(shapes).chain(c.paintings().iter().map(|p| (&p.actor, p.rid)));
             add("entity", actors.map(|(id, rid)| format!("{id}#{rid}")).collect());
         }
         Told { java, java_mod: crate::java::told_mods().iter().fold(1, |h, p| h.rotate_left(1) ^ hash(p)), bedrock }

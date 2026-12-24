@@ -55,6 +55,7 @@ pub mod pack_files;
 pub mod perms;
 pub mod pictured;
 pub mod pictures;
+mod pieces;
 pub mod player_moves;
 pub mod powers;
 pub mod recipes;

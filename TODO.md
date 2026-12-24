@@ -700,14 +700,11 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Moving structures with blocks one can click on, change and reach into on the way (levers,
   chests), on both editions (API 0.50). Tested with scripted clients.
 - [x] Stairs and slabs of a plugin's own, which are placed, make corners and are laid two in one
-  place as vanilla's are, on both editions (API 0.51; Java has room for four of each with a look
-  of their own). Tested with scripted clients.
+  place as vanilla's are, on both editions (API 0.51). Tested with scripted clients.
 - [x] Doors, trapdoors and fence gates of a plugin's own, opened by hand or by redstone alone, on
-  both editions (API 0.52; Java has room for 17 doors, 17 trapdoors and eight gates with a look
-  of their own). Tested with scripted clients.
+  both editions (API 0.52). Tested with scripted clients.
 - [x] Fences, walls and panes of a plugin's own, which join what is beside them as vanilla's do, on
-  both editions (API 0.54; Java has room for 16 fences and walls and four panes with a look of
-  their own). Tested with scripted clients.
+  both editions (API 0.54). Tested with scripted clients.
 - [x] Moving structures one can stand on, ride and bump into: lifts, ships, trains (API 0.55).
   Tried in the official Java game; on Bedrock with scripted clients only.
 - [ ] Formulas (Molang) in such mobs' animations, and what they hold and wear
@@ -717,16 +714,15 @@ side ([guide](plugin-sdk/README.md)).
 - [ ] Mobs that find their way on moving structures
 - [x] Bedrock players see each other's emotes, and plugins hear of them (API 0.86; tried with scripted clients only)
 - [x] What lies flat, of a plugin's own: rugs and other sheets, pressure plates and rails that work as
-  vanilla's do, on both editions, and an event for whoever steps on a pressure plate (API 0.57; Java
-  has room for 76 looks of them). Tested with scripted clients, on Java in the official game too.
+  vanilla's do, on both editions, and an event for whoever steps on a pressure plate (API
+  0.57). Tested with scripted clients, on Java in the official game too.
 - [x] What hangs and what one climbs, of a plugin's own: ladders, chains and ropes, lanterns, boards on
   walls (gauges, pictures) and climbing plants, and sounds of a block's own, on both editions (API
-  0.76; Java has room for 4 chains, 4 lanterns, 75 looks of ladders and vines and 39 of boards).
-  Tested with scripted clients.
+  0.76). Tested with scripted clients.
 - [ ] More shapes for plugin blocks (buttons, levers, torches, beds)
-- [x] More full cubes and plants of plugins than Java's game has states to spare for: entities show
-  Java players the ones beyond, and `/plugins room` says how much room is taken. Tried in the official
-  Java game.
+- [x] More blocks of plugins, of every shape but liquids, than Java's game has states to spare for:
+  entities show Java players the ones beyond, and `/plugins room` says how much room is taken. Tried
+  in the official Java game.
 - [x] Plugins that make a player vanish for good: mobs, sculk, plates, sleepers, commands of others and
   the player list take no notice of them, and plugins that are told of redstone their own calls cause
   (API 0.77). Tested with scripted clients.
@@ -967,9 +963,11 @@ What has been built since the list began, and the ideas that are left (see
 
 ## After vanilla parity
 
-- [x] Benchmark every week against vanilla, Paper and Pumpkin ([results](docs/benchmarks.md)),
+- [x] Benchmark every week against vanilla, Fabric with mods for speed, Paper, Purpur, Canvas, Pumpkin
+  and Minestom ([results](docs/benchmarks.md)),
   also with big machines, blasts, floods and crowds of mobs ([results](docs/stress.md))
-- [ ] Add Folia to the weekly benchmark once it has a build for the version Flint supports
+- [ ] Folia in the weekly benchmark (it joins by itself once it has a build for the version Flint
+  supports; Canvas, which is made from it, is in)
 - [x] Live updates: a new Flint version takes over a running server while Java and Bedrock
   players stay connected ([how it works](docs/live-updates.md))
 - [x] Multi-core ticking, first part: mobs think on every core, with the same results as on one
