@@ -556,9 +556,10 @@ pub enum Event {
     #[serde(skip)]
     ChunksAgain(Arc<[crate::world::ChunkPos]>),
     /// Blocks this player is shown in place of the real ones from now on, whatever becomes of
-    /// those (None: no longer; the real one follows). In the dimension they are in.
+    /// those (None: no longer; the real one follows), and `Event::BlockChanged::layer`. In the
+    /// dimension they are in.
     #[serde(skip)]
-    Mirages(Arc<[([i32; 3], Option<u16>)]>),
+    Mirages(Arc<[([i32; 3], Option<u16>, bool)]>),
     /// A moving structure as blocks, for those too far away to see its entities.
     #[serde(skip)]
     Shade(shade::Shade),

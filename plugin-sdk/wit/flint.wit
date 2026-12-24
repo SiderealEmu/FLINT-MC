@@ -4748,13 +4748,15 @@ interface server {
     /// about to build, a path to follow, a door that only they find open. Nobody else sees them,
     /// and nothing in the world changes: mobs, redstone, light and the rest of the server go by
     /// the real blocks, and so does the player where they walk (no way through a wall by showing
-    /// them air). It holds through everything that happens to the real blocks meanwhile, and
-    /// when they come back to that place. Showing `none` for a place, `show-real-blocks`, leaving
+    /// them air). Only two things follow what they see: with their eyes in a place shown as air
+    /// they breathe, and a boat they steer floats on the water they are shown. It holds through
+    /// everything that happens to the real blocks meanwhile, and when they come back to that
+    /// place. Showing `none` for a place, `show-real-blocks`, leaving
     /// the server and the end of the plugins end it.
     ///
     /// A click on such a block, with either button, does nothing to the world and is told as
     /// `on-shown-block-click`. (A place shown as air is not there to click on.) At most
-    /// 16384 places for one player at a time.
+    /// 65536 places for one player at a time.
     show-blocks: func(player: s32, blocks: list<shown-block>) -> result<_, string>;
     /// Show a player the real blocks again, everywhere.
     show-real-blocks: func(player: s32);

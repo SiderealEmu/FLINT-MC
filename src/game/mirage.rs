@@ -3,6 +3,7 @@
 //! keeps those of the dimension they are in, and puts them wherever it would send the real block.
 //! Structures far away are shown the same way (`shade`), where the world has air.
 
+use super::SectionChange;
 use super::shade::Shades;
 use crate::data::behavior;
 use crate::world::chunk::Chunk;
@@ -86,6 +87,15 @@ impl Mirages {
         self.chunks.clear();
         self.shades.clear();
     }
+}
+
+/// Blocks to show, those of a chunk section together.
+pub fn by_section(list: &[([i32; 3], u16)]) -> impl Iterator<Item = SectionChange> {
+    let mut sections: BTreeMap<[i32; 3], BTreeMap<u16, u16>> = BTreeMap::new();
+    for &(pos, state) in list {
+        sections.entry(SectionChange::section_of(pos)).or_default().insert(SectionChange::pack(pos), state);
+    }
+    sections.into_iter().map(|(section, blocks)| SectionChange::new(section, blocks.into_iter().map(|(at, state)| (at, state, true)).collect()))
 }
 
 /// The block at `pos` in its chunk. Structures fly where there is air: so it is taken for that
