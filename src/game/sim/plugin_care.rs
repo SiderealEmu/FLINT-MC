@@ -108,8 +108,9 @@ impl Sim {
             [id] => self.about_plugin(id),
             _ => vec![USAGE.into()],
         };
+        let colours = matches!(origin, Origin::Player(_));
         for l in lines {
-            self.send_to(origin, Text::plain(l));
+            self.send_to(origin, Text::plain(if colours { l } else { strip_codes(&l) }));
         }
     }
 
