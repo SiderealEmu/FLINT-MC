@@ -5246,7 +5246,7 @@ impl Sim {
         // What data packs' enchantments make of it.
         let near = attacker.filter(|a| !kind.is_projectile() || self.weapon_says(*a, kind));
         let hit_by = shot.or(from.and_then(|f| f.direct_living)).or(near);
-        let doer = attacker.or(shot.filter(|_| matches!(kind, DamageKind::Arrow | DamageKind::Trident)));
+        let doer = shield::cause(kind, attacker, shot);
         let guard = self.fx_guard(id, &mob::Damage { direct: hit_by, attacker: doer, ..mob::Damage::of(kind) });
         let breach = from.map_or(0, |f| f.breach).max(self.breach_of(hit_by));
         if guard.as_ref().is_some_and(|g| g.immune) {
