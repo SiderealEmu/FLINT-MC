@@ -157,6 +157,16 @@ what it sends.
   (44 bytes) of whoever does. The game does the same with a relative move (14 bytes), so it gets that,
   and the last bits of the place (1/8192 block, half a degree) once they have stood still for 1.5
   seconds. 50 players who run and jump: 17% fewer bytes besides chunks (`Owed` in `game/mob/track.rs`).
+- **A step back over a chunk border costs nothing.** Vanilla has a Java client drop a chunk as soon as
+  it is out of view, and sends it all again when the player steps back, as somebody does all day who
+  works around one place. The client has room for two more rows of chunks on each side than it is
+  sent. Flint lets it keep them (`src/java/conn/held.rs`): it draws none of them, hears of the blocks
+  that change in there like in every other chunk, and needs nothing when they come back into view.
+  20 players who go about within 24 blocks of one place for 90 seconds get 113 MB, with all they are
+  sent on joining; it was 172, and is 254 to 268 with vanilla. Light can reach a chunk at the edge
+  of what a client has from land it does not have. Vanilla sends such a chunk's light every time it
+  changes. A client draws a chunk once it has all those around it, so Flint sends the light once, at
+  that moment.
 - **Path finding remembers the ground.** What a spot is to a walking mob follows from up to 26
   blocks (its own, the one below, and whatever burns, hurts or is wet around it). Each chunk
   keeps the answers, a byte a spot, in slabs of 16 x 8 x 16 blocks made where some mob first
@@ -1173,7 +1183,12 @@ what it sends.
   bare ones) or a sculk sensor's (which looks the same whatever its power). A plugin's plant
   is sent as one of 72 states of vanilla plants that all look alike (a sugar cane's age, a
   sapling's stage, most of a tripwire's), which players walk through and break at a touch, as
-  they do the plant; its item is a flat picture on both editions. Stairs and slabs of a plugin
+  they do the plant; its item is a flat picture on both editions. Where plugins have more full
+  cubes or plants than there are such states, those with the most looks are all sent as one state
+  of which the pack draws nothing, and each has an item display that holds its look
+  (`src/java/conn/apart.rs`): only Java players are told of it, only while other blocks do not shut
+  the block in, and it stands beside a solid block, since the client draws an entity in the light
+  at its feet. Moving structures' parts go the same way. Stairs and slabs of a plugin
   have vanilla's states and go through vanilla's code for placing, corners, merging and water
   (they are read as a vanilla block of the same form, `Shape::kin`), and are sent as waxed cut
   copper, whose real blocks are sent without the wax, which looks the same: room for four kinds
@@ -2282,6 +2297,9 @@ identity, so a login naming a player who is already on the console is taken as a
   or a crowd of every mob to which things happen
   ([`tools/parity/crowd.py`](../tools/parity/crowd.py)), and compares all it was told with what a
   second player is told who joins afterwards.
+  [`tools/parity/roam_watch.py`](../tools/parity/roam_watch.py) has a Java player go to and fro over
+  chunk borders while blocks and lamps change in and out of view, and works out with vanilla's own
+  light engine whether both end up with the same blocks and light.
 - **What is somebody told on arrival?** [`tools/parity/join_fuzz.py`](../tools/parity/join_fuzz.py)
   changes a player (effects, attributes, experience, recipes ...), and once they left the world
   (rules, difficulty, border, scores, teams, boss bars, the clock ...), at random on both servers,

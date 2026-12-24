@@ -231,8 +231,9 @@ fn a_vex_goes_for_its_evokers_target_and_charges_it() {
         heard.extend(sounds(&events(&mut rx)));
         let m = &t.mobs.list[&v];
         targeted |= m.target == Some(g);
-        charged |= vex::charging(m);
-        // (One right beside its target charges and hits within a tick.)
+        // (One right beside its target charges and hits within a tick, and all that is left of that
+        // is the sound.)
+        charged |= vex::charging(m) || heard.contains(&"entity.vex.charge");
         hit |= t.mobs.list[&g].health < 100.0;
         if hit && charged {
             break;

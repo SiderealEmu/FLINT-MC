@@ -3,7 +3,7 @@
 pub mod auth;
 mod cfb8;
 mod codec;
-mod conn;
+pub(crate) mod conn;
 mod http;
 mod keys;
 mod lan;
@@ -32,7 +32,7 @@ pub const RESOURCE_PACK_FORMAT: u32 = 104;
 const DOOR_EACH: usize = 256;
 const DOOR_ALL: usize = 4096;
 
-pub use conn::{Parked, resume_relayed, told_mods};
+pub use conn::{KEPT, Parked, resume_relayed, told_mods};
 
 pub async fn listen(cfg: Arc<Config>, game: GameHandle) -> std::io::Result<SocketAddr> {
     let listener = crate::upgrade::tcp_listener("java", &cfg.java.bind).await?;

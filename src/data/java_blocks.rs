@@ -72,6 +72,7 @@
 
 use super::blocks::{BlockDef, Body, COVERED, Look, Opens, Registry, SIDES, Shape, Stand, Turn, registry};
 use crate::net::buf::{DecodeError, Put, Reader};
+use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 /// The vanilla block whose spare states carry solid plugin blocks.
@@ -318,9 +319,22 @@ impl Pool {
         Pool { form, wet: stand.wet }
     }
 
+    /// How many looks of plugin blocks its states can have.
+    pub fn capacity(self) -> usize {
+        self.size() - self.goes_on() as usize
+    }
+
+    /// Whether blocks are shown past the last of its states, too: all of them as the first one, of
+    /// which nothing is drawn, and each with an entity in its place that only Java's players are
+    /// told of (`java::conn::apart`). That takes a block that one bumps into, points at and walks
+    /// on like them, whatever they look like: a full cube, or a plant.
+    pub fn goes_on(self) -> bool {
+        matches!(self.form, Form::Solid | Form::Open | Form::Plant) && self.size() > 0
+    }
+
     /// How many states there are in it. (Constants, so that they can be asked before the
     /// block registry is built.)
-    pub fn capacity(self) -> usize {
+    fn size(self) -> usize {
         match self.form {
             Form::Solid if self.wet => 0,
             // The note block's 1,350 less the 25 real note blocks are shown as.
@@ -437,11 +451,33 @@ pub struct Room {
 }
 
 /// Which of these blocks find a spare state for each of their looks: the first ones do. The
-/// others have a look of their own in none of their states. (Fences and walls come after all
-/// other blocks: they can take the last of the rods, but those cannot do without. So do plates and
-/// rails, which can take the last of what sheets lie on, and ladders, which climbing plants need.)
+/// others have a look of their own in none of their states, or are shown by entities (`goes_on`).
+/// (Fences and walls come after all other blocks: they can take the last of the rods, but those
+/// cannot do without. So do plates and rails, which can take the last of what sheets lie on, and
+/// ladders, which climbing plants need.)
 pub fn find_room(blocks: &[Body]) -> Vec<Room> {
-    let mut used = std::collections::BTreeMap::new();
+    settle(blocks).0
+}
+
+/// Whether a block is shown to Java players whether there is a spare state for it or not
+/// (`Pool::goes_on`).
+pub fn goes_on(body: Body) -> bool {
+    pools(body).into_iter().all(Pool::goes_on)
+}
+
+/// How many states of each pool these blocks take, of those that any of them takes from, and how
+/// many looks there are beyond them (`goes_on`).
+pub fn taken(blocks: &[Body]) -> BTreeMap<Pool, (usize, usize)> {
+    let (rooms, used) = settle(blocks);
+    let mut out: BTreeMap<Pool, (usize, usize)> = used.into_iter().map(|(pool, n)| (pool, (n, 0))).collect();
+    for (body, _) in blocks.iter().zip(rooms).filter(|(body, room)| !room.dry && goes_on(**body)) {
+        pools(*body).into_iter().for_each(|pool| out.entry(pool).or_default().1 += 1);
+    }
+    out
+}
+
+fn settle(blocks: &[Body]) -> (Vec<Room>, BTreeMap<Pool, usize>) {
+    let mut used = BTreeMap::new();
     let mut take = |some: &[Pool]| {
         let mut after = used.clone();
         let fits = some.iter().all(|pool| {
@@ -456,7 +492,16 @@ pub fn find_room(blocks: &[Body]) -> Vec<Room> {
     };
     let mut out = vec![Room::default(); blocks.len()];
     let mut order: Vec<usize> = (0..blocks.len()).collect();
-    order.sort_by_key(|&k| blocks[k].shape.is_barrier() || matches!(blocks[k].shape, Shape::Plate(_) | Shape::Rail(_) | Shape::Fluid | Shape::Ladder));
+    let last = |body: Body| body.shape.is_barrier() || matches!(body.shape, Shape::Plate(_) | Shape::Rail(_) | Shape::Fluid | Shape::Ladder);
+    // (Of those that can do without, the ones with the fewest looks are first: that leaves the fewest
+    // blocks to entities, and machines with many looks stand about in smaller numbers than stone
+    // does. What is not drawn at all needs no entity either.)
+    let looks = |body: Body| match body.look {
+        _ if !goes_on(body) => 0,
+        Look::Unseen => usize::MAX,
+        _ => pools(body).len(),
+    };
+    order.sort_by_cached_key(|&k| (last(blocks[k]), looks(blocks[k])));
     for k in order {
         let all = pools(blocks[k]);
         out[k] = if blocks[k].shape.is_flat() || blocks[k].shape == Shape::Ladder {
@@ -468,7 +513,7 @@ pub fn find_room(blocks: &[Body]) -> Vec<Room> {
             Room { dry: fits, wet: fits }
         };
     }
-    out
+    (out, used)
 }
 
 /// The state real blocks of a carrier's kind are shown as, for one of its states: itself
@@ -515,31 +560,75 @@ fn spare<'a>(reg: &'a Registry, name: &str, wet: bool) -> impl Iterator<Item = u
     b.into_iter().flat_map(move |b| states_of(b).filter(move |&s| kept(reg, b, s) != s && (reg.prop(s, "waterlogged") == Some("true")) == wet))
 }
 
-/// The state that carries each plugin state, in the order of the plugin states, for blocks
-/// given as how they stand. None for those of a block there is no room for.
-fn assign(reg: &Registry, blocks: impl Iterator<Item = Body>) -> Vec<Option<u16>> {
+/// How a Java client is shown a plugin state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Shown {
+    /// As a vanilla state that has its look.
+    As(u16),
+    /// As a vanilla state of which nothing is drawn: its look is an entity's (`Pool::goes_on`).
+    Apart(u16),
+    /// As the vanilla state it is like.
+    Alike,
+}
+
+impl Shown {
+    /// The state that carries it.
+    fn state(self) -> Option<u16> {
+        match self {
+            Shown::As(state) | Shown::Apart(state) => Some(state),
+            Shown::Alike => None,
+        }
+    }
+}
+
+/// How each plugin state is shown, in the order of the plugin states, for blocks given as how they
+/// stand.
+fn assign(reg: &Registry, blocks: impl Iterator<Item = Body>) -> Vec<Shown> {
     let blocks: Vec<Body> = blocks.collect();
-    let mut left = std::collections::BTreeMap::new();
+    let mut left = BTreeMap::new();
+    let mut hollow = BTreeMap::new();
     let mut out = Vec::new();
     for (&body, room) in blocks.iter().zip(find_room(&blocks)) {
-        let mut one = std::collections::BTreeMap::new();
+        let on = goes_on(body);
+        let mut one = BTreeMap::new();
         for stand in (0..body.states()).map(|state| body.stand(state)) {
             if body.part(stand.value) != 0 {
-                out.push(None);
+                out.push(Shown::Alike);
                 continue;
             }
             let pool = Pool::of(body, stand);
             let has_room = if pool.wet { room.wet } else { room.dry };
-            let next = || if has_room { left.entry(pool).or_insert_with(|| pool.states(reg)).next() } else { None };
+            let next = || {
+                let state = match has_room {
+                    true => left.entry(pool).or_insert_with(|| pool.states(reg).skip(pool.goes_on() as usize)).next().map(Shown::As),
+                    false if on => hollow.entry(pool).or_insert_with(|| pool.states(reg).next()).map(Shown::Apart),
+                    false => None,
+                };
+                state.unwrap_or(Shown::Alike)
+            };
             out.push(*one.entry((pool, look_of(body, stand))).or_insert_with(next));
         }
     }
     out
 }
 
-/// For every state the state a Java client is sent, or None when nothing is translated.
-fn table() -> Option<&'static [u16]> {
-    static T: OnceLock<Option<Box<[u16]>>> = OnceLock::new();
+/// Which of the plugin states, in their order, have an entity for a look, for blocks given as
+/// `assign` takes them.
+pub fn looks_apart(blocks: impl Iterator<Item = Body>) -> impl Iterator<Item = bool> {
+    assign(registry(), blocks).into_iter().map(|shown| matches!(shown, Shown::Apart(_)))
+}
+
+/// What Java clients are sent for the states of blocks.
+struct Table {
+    /// For every state the state it goes as.
+    shown: Box<[u16]>,
+    /// For every state whether an entity is its look, if one is for any.
+    apart: Option<Box<[bool]>>,
+}
+
+/// None when nothing is translated.
+fn table() -> Option<&'static Table> {
+    static T: OnceLock<Option<Table>> = OnceLock::new();
     T.get_or_init(|| {
         let reg = registry();
         if reg.state_count() == reg.vanilla_states {
@@ -548,7 +637,7 @@ fn table() -> Option<&'static [u16]> {
         let mut shown: Vec<u16> = (0..reg.state_count() as u32).map(|s| s as u16).collect();
         let carried = assign(reg, reg.custom().map(|(c, _, _)| c.body()));
         for (s, carrier) in (reg.vanilla_states..).zip(&carried) {
-            let Some(carrier) = *carrier else { continue };
+            let Some(carrier) = carrier.state() else { continue };
             shown[s] = carrier;
             // Real blocks of that kind keep off the states that are borrowed.
             let b = reg.block_of(carrier);
@@ -560,12 +649,32 @@ fn table() -> Option<&'static [u16]> {
         }
         // Past the last spare state a plugin block looks like the block it has the form of, as
         // that itself is shown.
-        for (s, _) in (reg.vanilla_states..).zip(&carried).filter(|(_, carrier)| carrier.is_none()) {
+        for (s, _) in (reg.vanilla_states..).zip(&carried).filter(|(_, carrier)| **carrier == Shown::Alike) {
             shown[s] = shown[look_alike(reg, s as u16) as usize];
         }
-        Some(shown.into_boxed_slice())
+        // (A block that is not drawn at all needs no entity.)
+        let drawn = |s: u16| super::blocks::custom_of(s).is_some_and(|c| c.look != Look::Unseen);
+        let mut apart = vec![false; shown.len()];
+        for (s, _) in (reg.vanilla_states..).zip(&carried).filter(|(_, carrier)| matches!(carrier, Shown::Apart(_))) {
+            apart[s] = drawn(s as u16);
+        }
+        let any = apart.contains(&true);
+        Some(Table { shown: shown.into_boxed_slice(), apart: any.then(|| apart.into_boxed_slice()) })
     })
-    .as_deref()
+    .as_ref()
+}
+
+/// For every state whether what a Java client sees of it is an entity's look, as the state it is
+/// sent is not drawn (`Pool::goes_on`). None when there is no such state.
+#[inline]
+pub fn apart_table() -> Option<&'static [bool]> {
+    table()?.apart.as_deref()
+}
+
+/// The same for one state.
+#[inline]
+pub fn is_apart(state: u16) -> bool {
+    apart_table().is_some_and(|t| t.get(state as usize) == Some(&true))
 }
 
 /// The vanilla state a plugin block's state looks like where it has no look of its own:
@@ -588,11 +697,24 @@ pub fn has_own_look(state: u16) -> bool {
     reg.is_custom(state) && shown(state) != shown(look_alike(reg, state))
 }
 
+/// The state a Java client is sent for one that an entity shows, falling say or about to blow up:
+/// where nothing is drawn of that state, stone in its place.
+pub fn shown_moving(state: u16) -> u16 {
+    static STONE: OnceLock<u16> = OnceLock::new();
+    if is_apart(state) { *STONE.get_or_init(|| registry().block("stone").map_or(0, |b| b.default)) } else { shown(state) }
+}
+
+/// Whether a Java client can tell a plugin block in this state from all others by the state it is
+/// sent. (Not where an entity is its look: those blocks are all the same one to the client.)
+pub fn is_known_by_look(state: u16) -> bool {
+    has_own_look(state) && !is_apart(state)
+}
+
 /// The translation as a table indexed by state, or None when nothing is translated (no
 /// plugin blocks): for encoders that go through many states.
 #[inline]
 pub fn shown_table() -> Option<&'static [u16]> {
-    table()
+    table().map(|t| &*t.shown)
 }
 
 /// The state a Java client is sent for `state`.
@@ -600,7 +722,7 @@ pub fn shown_table() -> Option<&'static [u16]> {
 pub fn shown(state: u16) -> u16 {
     match table() {
         None => state,
-        Some(t) => t.get(state as usize).copied().unwrap_or(state),
+        Some(t) => t.shown.get(state as usize).copied().unwrap_or(state),
     }
 }
 
@@ -649,6 +771,8 @@ pub struct Variant {
     /// The plugin state it carries, if any (its index among all plugin states; the first,
     /// for a block that is not drawn).
     pub carries: Option<usize>,
+    /// Nothing is drawn of it, as entities are the looks of all the blocks it stands for.
+    pub hollow: bool,
     /// The models the state has in the game itself: more than one for a wall, which is put
     /// together.
     pub own: Vec<Model>,
@@ -736,7 +860,7 @@ fn conditions_of<'a>(all: &[(&'a str, &[&'a str])], states: impl Iterator<Item =
     let mut out: std::collections::BTreeSet<Vec<Vec<&str>>> = states.map(exact).collect();
     for i in 0..all.len() {
         // Those that differ in this property alone are one.
-        let mut by_rest = std::collections::BTreeMap::new();
+        let mut by_rest = BTreeMap::new();
         for mut one in out {
             let mine = std::mem::take(&mut one[i]);
             by_rest.entry(one).or_insert_with(Vec::new).extend(mine);
@@ -877,10 +1001,10 @@ fn with_climbed(body: &[u8], more: &[i32]) -> Result<Vec<u8>, DecodeError> {
 /// The carriers in use for plugin blocks given as `assign` takes them.
 pub fn carriers(blocks: impl Iterator<Item = Body>) -> Vec<Carrier> {
     let reg = registry();
-    let mut by_state = std::collections::BTreeMap::new();
-    for (i, state) in assign(reg, blocks).into_iter().enumerate() {
-        if let Some(state) = state {
-            by_state.entry(state).or_insert(i);
+    let mut by_state = BTreeMap::new();
+    for (i, shown) in assign(reg, blocks).into_iter().enumerate() {
+        if let Some(state) = shown.state() {
+            by_state.entry(state).or_insert(if matches!(shown, Shown::As(_)) { Some(i) } else { None });
         }
     }
     let mut used: Vec<u16> = by_state.keys().map(|&s| reg.block_index(s)).collect();
@@ -891,7 +1015,14 @@ pub fn carriers(blocks: impl Iterator<Item = Body>) -> Vec<Carrier> {
             name: b.name,
             joined: WALL_CARRIERS.contains(&b.name) || PANE_CARRIERS.contains(&b.name) || SHELF_CARRIERS.contains(&b.name),
             properties: b.props.iter().map(|p| (p.name, p.values.clone())).collect(),
-            variants: states_of(b).map(|s| Variant { name: variant(reg, s), carries: by_state.get(&s).copied(), own: own_models(reg, b, s) }).collect(),
+            variants: states_of(b)
+                .map(|s| Variant {
+                    name: variant(reg, s),
+                    carries: by_state.get(&s).copied().flatten(),
+                    hollow: by_state.get(&s) == Some(&None),
+                    own: own_models(reg, b, s),
+                })
+                .collect(),
         })
         .collect()
 }
@@ -928,7 +1059,7 @@ mod tests {
         ] {
             for wet in [false, true] {
                 let pool = Pool { form, wet };
-                assert_eq!(pool.states(reg).count(), pool.capacity(), "{pool:?}");
+                assert_eq!(pool.states(reg).count(), pool.size(), "{pool:?}");
                 assert!(pool.states(reg).all(|s| reg.prop(s, "waterlogged").is_none_or(|w| (w == "true") == wet)), "{pool:?}");
                 assert!(pool.states(reg).all(|s| kept(reg, reg.block_of(s), s) != s), "{pool:?}: no real block is shown as that");
             }
@@ -963,15 +1094,29 @@ mod tests {
             assert!(pool.states(reg).all(|s| of(s) == of(model)), "{pool:?}");
             assert_eq!(of(block), of(model), "{pool:?}");
         }
-        // Past the last one there is nothing left, and nothing is given twice.
+        // Nothing is given twice, and past the last one entities are the looks.
         let body = |look, turn| Body { look, turn, ..Default::default() };
         let windows = dry(Form::Open).capacity() + 2;
         let many = assign(reg, std::iter::repeat_n(body(Look::SeeThrough, Turn::Fixed), windows).chain([body(Look::Solid, Turn::Axis)]));
-        assert_eq!(many.iter().filter(|s| s.is_none()).count(), 2);
-        assert_eq!(many.iter().flatten().collect::<std::collections::BTreeSet<_>>().len(), dry(Form::Open).capacity() + 3);
+        // (Those are shown as the very first one, of which nothing is drawn.)
+        let first = dry(Form::Open).states(reg).next().unwrap();
+        let apart = |s: &&Shown| matches!(s, Shown::Apart(_));
+        assert_eq!(many.iter().filter(apart).collect::<Vec<_>>(), [&Shown::Apart(first); 2]);
+        let states: std::collections::BTreeSet<u16> = many.iter().filter_map(|s| s.state()).collect();
+        assert_eq!((states.len(), dry(Form::Open).capacity()), (dry(Form::Open).capacity() + 4, 181));
         // Blocks that can stand in water use up as many states in water as dry ones.
         let many = assign(reg, std::iter::repeat_n(Body { wet: true, ..body(Look::SeeThrough, Turn::Fixed) }, windows));
-        assert_eq!((many.len(), many.iter().filter(|s| s.is_none()).count()), (windows * 2, 4));
+        assert_eq!((many.len(), many.iter().filter(apart).count()), (windows * 2, 4));
+        // The pack is told that nothing is drawn of that state, and who has all the others.
+        let made = carriers(std::iter::repeat_n(body(Look::SeeThrough, Turn::Fixed), windows));
+        let all: Vec<&Variant> = made.iter().flat_map(|c| &c.variants).collect();
+        let hollow: Vec<&&Variant> = all.iter().filter(|v| v.hollow).collect();
+        assert_eq!((hollow.len(), hollow[0].carries, hollow[0].name.contains("waterlogged=true")), (1, None, false));
+        assert_eq!(all.iter().filter_map(|v| v.carries).max(), Some(180));
+        assert_eq!(looks_apart(std::iter::repeat_n(body(Look::SeeThrough, Turn::Fixed), windows)).filter(|apart| *apart).count(), 2);
+        // Only full cubes and plants have that way out.
+        assert_eq!([Form::Solid, Form::Open, Form::Plant].map(|form| dry(form).goes_on()), [true; 3]);
+        assert_eq!([Form::Slab, Form::Rod(1), Form::Like(Shape::Stairs, 0)].map(|form| dry(form).goes_on()), [false; 3]);
     }
 
     /// Blocks smaller than a cube borrow vanilla blocks of their shape.
@@ -1060,10 +1205,10 @@ mod tests {
             // Four blocks have a look of their own; a fifth has none left.
             let many = assign(reg, std::iter::repeat_n(registry().custom().find(|(c, _, _)| c.name == name).unwrap().0.body(), 5));
             let states = ours.state_count() as usize;
-            assert_eq!(many.iter().position(Option::is_none), Some(4 * states));
-            assert_eq!(many.iter().flatten().collect::<std::collections::BTreeSet<_>>().len(), 4 * states);
+            assert_eq!(many.iter().position(|s| *s == Shown::Alike), Some(4 * states));
+            assert_eq!(many.iter().filter_map(|s| s.state()).collect::<std::collections::BTreeSet<_>>().len(), 4 * states);
             for (k, name) in carriers.iter().enumerate() {
-                assert_eq!(many[k * states], Some(reg.block(name).unwrap().base));
+                assert_eq!(many[k * states], Shown::As(reg.block(name).unwrap().base));
             }
             assert_eq!(look_alike(reg, ours.default), reg.block(like).unwrap().default, "that is what a fifth would look like");
         }
@@ -1103,10 +1248,10 @@ mod tests {
             assert_eq!((needs.len(), needs[0].capacity()), (looks, room), "{shape:?}");
             let states = body(shape).states();
             let many = assign(reg, std::iter::repeat_n(body(shape), room + 1));
-            assert_eq!(many.iter().position(Option::is_none), Some(room * states));
-            let given: std::collections::BTreeSet<u16> = many.iter().flatten().copied().collect();
+            assert_eq!(many.iter().position(|s| *s == Shown::Alike), Some(room * states));
+            let given: std::collections::BTreeSet<u16> = many.iter().filter_map(|s| s.state()).collect();
             assert_eq!(given.len(), room * looks);
-            for (i, s) in many.iter().enumerate().filter_map(|(i, s)| Some((i, (*s)?))) {
+            for (i, s) in many.iter().enumerate().filter_map(|(i, s)| Some((i, s.state()?))) {
                 assert_ne!(kept(reg, reg.block_of(s), s), s, "a real one is not shown as that");
                 assert!(reg.props(s).all(|(k, v)| k == "powered" || v == shape.says(i % states, k)), "{shape:?} {i}");
             }
@@ -1200,8 +1345,8 @@ mod tests {
             assert_eq!(find_room(&many), (0..17).map(|i| Room { dry: i < 16, wet: i < 16 }).collect::<Vec<_>>());
             let given = assign(reg, many.iter().copied());
             let states = body(of).states();
-            assert!(given[..16 * states].iter().all(|s| s.is_some()) && given[16 * states..].iter().all(|s| s.is_none()));
-            let distinct: std::collections::BTreeSet<u16> = given.into_iter().flatten().collect();
+            assert!(given[..16 * states].iter().all(|s| s.state().is_some()) && given[16 * states..].iter().all(|s| s.state().is_none()));
+            let distinct: std::collections::BTreeSet<u16> = given.into_iter().filter_map(Shown::state).collect();
             assert_eq!(distinct.len(), 16 * if of == Shape::Fence { 32 } else { 146 });
             assert!(distinct.iter().all(|&s| kept(reg, reg.block_of(s), s) != s), "a real one is not shown as that");
         }
@@ -1311,7 +1456,7 @@ mod tests {
         assert_eq!(climbed().map(|b| b.name).collect::<Vec<_>>(), [CHAIN_CARRIERS[0]]);
         let tags = |body: &[u8]| {
             let mut r = Reader::new(body);
-            let mut out = std::collections::BTreeMap::new();
+            let mut out = BTreeMap::new();
             for _ in 0..r.uvar().unwrap() {
                 let of = r.str(256).unwrap().to_string();
                 for _ in 0..r.uvar().unwrap() {
@@ -1355,7 +1500,8 @@ mod tests {
         let reg = registry();
         let herb = reg.block(TEST_HERB).unwrap();
         let sent: Vec<(&str, &str)> = states_of(herb).map(shown).map(|s| (reg.block_of(s).name, reg.prop(s, "age").unwrap())).collect();
-        assert_eq!(sent, [("sugar_cane", "1"), ("sugar_cane", "2"), ("sugar_cane", "3")]);
+        // (The first of them is the one that nothing is drawn of.)
+        assert_eq!(sent, [("sugar_cane", "2"), ("sugar_cane", "3"), ("sugar_cane", "4")]);
         let of = |s: u16| {
             let i = reg.info(s);
             (i.shape, i.dampening, i.emission, i.hardness, crate::data::outlines::bounds(s, [0; 3]))
@@ -1370,10 +1516,12 @@ mod tests {
         // Many plants go on to saplings and to tripwires. The pack keeps the game's models for
         // the states that are not borrowed, turned as the game turns them.
         let many = |n| carriers(std::iter::repeat_n(Body { look: Look::SeeThrough, shape: Shape::Plant, ..Default::default() }, n));
-        assert_eq!(many(17).iter().map(|c| c.name).collect::<std::collections::BTreeSet<_>>(), ["oak_sapling", "spruce_sapling", "sugar_cane"].into());
+        assert_eq!(many(16).iter().map(|c| c.name).collect::<std::collections::BTreeSet<_>>(), ["oak_sapling", "spruce_sapling", "sugar_cane"].into());
         let all = many(80);
         let used = |c: &Carrier| c.variants.iter().filter(|v| v.carries.is_some()).count();
-        assert_eq!(all.iter().map(used).sum::<usize>(), 72);
+        assert_eq!(all.iter().map(used).sum::<usize>(), 71);
+        let hollow: Vec<(&str, &str)> = all.iter().flat_map(|c| c.variants.iter().filter(|v| v.hollow).map(|v| (c.name, v.name.as_str()))).collect();
+        assert_eq!(hollow, [("sugar_cane", "age=1")]);
         let wires = &all.iter().find(|c| c.name == "tripwire").unwrap().variants;
         assert_eq!(wires.len(), 128);
         let wire = |attached: &str, sides: [&str; 4]| {
@@ -1583,6 +1731,6 @@ mod tests {
                 (variant(reg, shown(yew + 1)), k(yew + 1)),
             ]
         );
-        assert_eq!(variant(reg, carrier), "distance=1,persistent=true,waterlogged=false");
+        assert_eq!(variant(reg, carrier), "distance=1,persistent=false,waterlogged=false");
     }
 }

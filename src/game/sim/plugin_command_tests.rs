@@ -281,7 +281,7 @@ fn owners_commands_are_completed_too() {
     assert!(completed(&mut s, guest, "perm ").is_empty());
 
     // Each way they are written is read, behind /execute as well.
-    for line in ["plugins", "plugins list", "plugins stopped", "plugins times warps", "plugins warps"] {
+    for line in ["plugins", "plugins list", "plugins stopped", "plugins room", "plugins times warps", "plugins warps"] {
         let said = typed(&mut s, id, &mut rx, &format!("execute run {line}"));
         assert!(!said.is_empty() && !said.contains("Unknown") && !said.contains("Usage"), "{line}: {said}");
     }
