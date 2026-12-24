@@ -207,7 +207,7 @@ pub struct Pipeline {
     pub far: bool,
     /// A far pipeline for land without a surface of its own to go by (the Nether, the End): its
     /// chunks are made like real ones, and only lit, kept and thrown away like surface chunks.
-    whole: bool,
+    pub whole: bool,
     /// A far pipeline: the pipeline of the real chunks. Surface chunks build the same
     /// structures (a village seen from afar is the village found on arrival) from starts
     /// of their own: building a piece can change it (a shipwreck settles on the ground of

@@ -4878,13 +4878,14 @@ interface server {
     read-chunk: func(chunk: chunk-pos) -> option<chunk-blocks>;
     /// In a job: what chunks look like from afar, whether anyone was there yet or not, for maps of
     /// land nobody has seen and for mods that draw it. What is loaded or saved is as it is
-    /// (without what no daylight reaches, if it is only saved). Of all else the surface is made
-    /// from the seed: the ground, water, trees and the structures one sees, plain stone under it,
-    /// far quicker than the real chunk and never saved. The Nether and the End are seen from
-    /// inside and from below too: there it is the whole land, caves and all. Up to 64 chunks of one dimension at a
-    /// time, in the order asked for; chunks side by side cost less than scattered ones. It
-    /// waits until they are made. Fails outside a job, when the job's time is up,, in worlds
-    /// without generated land, and in dimensions of data packs that are not seen from above.
+    /// (without what no daylight reaches, if it is only saved and in the overworld). Of all else
+    /// the surface is made from the seed: the ground, water, trees and the structures one sees,
+    /// plain stone under it, far quicker than the real chunk and never saved. The Nether and the
+    /// End are seen from inside and from below too: there it is the whole land, caves and all. Up
+    /// to 64 chunks of one dimension at a time, in the order asked for; chunks side by side cost
+    /// less than scattered ones. It waits until they are made. Fails outside a job, when the job's
+    /// time is up, in flat and empty worlds, on land that a plugin makes, and in dimensions other
+    /// than these three.
     look-from-afar: func(chunks: list<chunk-pos>) -> result<list<chunk-blocks>, string>;
     /// The parts of a dimension that were ever saved, as (x, z) of regions: squares of 32
     /// by 32 chunks (chunk coordinates divided by 32, rounded down).

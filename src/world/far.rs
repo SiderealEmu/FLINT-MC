@@ -278,9 +278,11 @@ impl World {
             return None;
         }
         if let Some(mut c) = self.load(pos) {
-            hollow::hollow(&mut c);
-            let c = Arc::new(c);
-            return Some(c);
+            // (Not where one looks from below as well: under the End's islands it is dark.)
+            if !far.pipeline.whole {
+                hollow::hollow(&mut c);
+            }
+            return Some(Arc::new(c));
         }
         if far.state.pending.lock().insert(pos) {
             far.pipeline.request(pos);
@@ -519,7 +521,7 @@ mod tests {
                 let real = w.read_chunk(*pos, |c| c.clone());
                 for y in dim.min_y()..dim.max_y() {
                     for i in 0..256 {
-                        let (a, b) = (far.get(i & 15, y, i >> 4), real.get(i & 15, y, i >> 4));
+                        let (a, b) = (far.at(i & 15, y, i >> 4), real.at(i & 15, y, i >> 4));
                         other += (a != b) as usize;
                         solid += (b != 0) as usize;
                     }
@@ -528,6 +530,43 @@ mod tests {
             eprintln!("{dim:?}: {other} of {solid} blocks are others");
             assert!(solid > 10_000, "{dim:?}: there is land");
             assert!(other * 500 < solid, "{dim:?}: {other} of {solid} blocks are others");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// What was saved of the Nether and the End is shown as it was left, the dark undersides of
+    /// islands and what was built inside too.
+    #[test]
+    fn the_saved_nether_and_end_from_afar_are_as_they_were_left() {
+        if !std::path::Path::new("cache").exists() && std::env::var("FLINT_CACHE").is_err() {
+            eprintln!("skipped: no vanilla data");
+            return;
+        }
+        use crate::world::dim::Dim;
+        let dir = std::env::temp_dir().join(format!("flint-afar-saved-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let opts = GenOptions { structures: true, level_type: "normal".into(), seed: "12345".into(), threads: 2, far: None, generator_settings: None };
+        let over = World::open_with(&dir, 1, 256, &opts).unwrap();
+        let gold = crate::data::blocks::registry().block("gold_block").unwrap().default;
+        // (In the End: in the middle of the great island.)
+        for (dim, at) in [(Dim::Nether, ChunkPos { x: 20, z: -9 }), (Dim::End, ChunkPos { x: 0, z: 2 })] {
+            let w = World::open_dimension(&over, dim);
+            w.read_chunk(at, |_| ());
+            for y in [20, 60] {
+                w.set_block(at.x * 16 + 5, y, at.z * 16 + 5, gold);
+            }
+            let left = w.read_chunk(at, |c| c.clone());
+            assert!(w.save_all() >= 1);
+            w.unload_idle(0);
+            let t = Instant::now();
+            let seen = w.look_from_afar(&[at], &|| t.elapsed() > Duration::from_secs(120)).unwrap().remove(0);
+            assert!(!w.is_loaded(at));
+            for y in dim.min_y()..dim.max_y() {
+                for i in 0..256 {
+                    assert_eq!(seen.at(i & 15, y, i >> 4), left.at(i & 15, y, i >> 4), "{dim:?} {} {y} {}", i & 15, i >> 4);
+                }
+            }
+            assert_eq!(seen.at(5, 20, 5), gold);
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
