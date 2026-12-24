@@ -526,6 +526,8 @@ pub struct Registry {
     /// show it.
     pub own_body: bool,
     pub own_body_on_bedrock: bool,
+    /// Whether the Java pack has a heading for plugins' toasts (`plugin::toasts`).
+    pub toasts: bool,
     /// By id.
     sounds: Vec<Sound>,
     /// By id.
@@ -1087,6 +1089,8 @@ pub struct Declared {
     pub pictures: bool,
     /// Some plugin has players see their own body (`plugin::own_body`).
     pub own_body: bool,
+    /// Some plugin shows toasts (`plugin::toasts`).
+    pub toasts: bool,
     pub sounds: Vec<(String, super::CustomSound)>,
     pub mobs: Vec<(String, super::CustomMob)>,
     /// Files of their own for the packs, and what the companion mod is told (`plugin::pack_files`).
@@ -1118,6 +1122,7 @@ pub struct Checked {
     models: Vec<Model>,
     pictures: bool,
     own_body: bool,
+    toasts: bool,
     /// What Mojang's file says of how players look on Bedrock, to add their own body to.
     looks_of_players: Option<serde_json::Value>,
     sounds: Vec<Sound>,
@@ -1398,7 +1403,7 @@ pub fn check(mut declared: Declared) -> Checked {
     let actors: std::collections::HashSet<&str> = models.iter().map(|m| m.id.as_str()).chain(mobs::shapes_of(&mobs).map(|s| s.actor.as_str())).collect();
     let paintings = arts::settle(declared.paintings, |name| actors.contains(name));
     let particles = sparks::check(declared.particles, &mut left_out);
-    Checked { names: declared.names, order, items, blocks, icons, models, pictures: declared.pictures, own_body: declared.own_body, looks_of_players, sounds, mobs, extra, moves, skins, paintings, particles, translated: Names::new(declared.languages), left_out }
+    Checked { names: declared.names, order, items, blocks, icons, models, pictures: declared.pictures, own_body: declared.own_body, toasts: declared.toasts, looks_of_players, sounds, mobs, extra, moves, skins, paintings, particles, translated: Names::new(declared.languages), left_out }
 }
 
 /// The plugins' categories in Bedrock's creative inventory: one for each plugin in each tab it
@@ -1619,7 +1624,7 @@ impl Registry {
             return None;
         }
         let only_biomes = checked.adds_nothing();
-        let Checked { names, order, items: plain, blocks: declared, icons: pictures, models, pictures: on_screen, own_body, looks_of_players, sounds, mut mobs, extra, moves, skins, paintings, particles, translated, .. } = checked;
+        let Checked { names, order, items: plain, blocks: declared, icons: pictures, models, pictures: on_screen, own_body, toasts, looks_of_players, sounds, mut mobs, extra, moves, skins, paintings, particles, translated, .. } = checked;
         // Items and the blocks' items in one list, by id.
         enum Src<'a> {
             Item(&'a CustomItem),
@@ -1855,7 +1860,7 @@ impl Registry {
             .collect();
         let looks = looks_apart(&blocks);
         let mut reg = Registry {
-            java: java_pack(&items, &item_art, &blocks, &block_textures, &looks, &slots, &icons, &icon_textures, &models, &sounds, &mobs, &skins, &paintings, &particles, on_screen, &translated, &extra.java),
+            java: java_pack(&items, &item_art, &blocks, &block_textures, &looks, &slots, &icons, &icon_textures, &models, &sounds, &mobs, &skins, &paintings, &particles, on_screen, toasts, &translated, &extra.java),
             bedrock: bedrock_pack(&items, &item_art, &blocks, &block_textures, &slots, &icons, &icon_textures, &models, &sounds, &mobs, &paintings, &particles, &categories, &moves, &super::biome_looks::own(), looks_of_players.as_ref(), &translated, &extra.bedrock),
             carrier,
             items,
@@ -1866,6 +1871,7 @@ impl Registry {
             models,
             pictures: on_screen,
             own_body,
+            toasts,
             own_body_on_bedrock: looks_of_players.is_some(),
             sounds,
             mobs,
@@ -2660,6 +2666,7 @@ fn java_pack(
     paintings: &[Painting],
     particles: &[Arc<Kind>],
     on_screen: bool,
+    toasts: bool,
     names: &Names,
     own_files: &BTreeMap<String, Vec<u8>>,
 ) -> JavaPack {
@@ -3001,9 +3008,11 @@ fn java_pack(
         }
     }
     names.java_files(&mut zip);
-    for (path, data) in pack_files::beside("Java", own_files, zip.files()) {
+    let headings = if toasts { super::toasts::java_files(own_files) } else { Default::default() };
+    for (path, data) in pack_files::beside("Java", own_files, zip.files()).into_iter().filter(|(path, _)| !headings.contains_key(*path)) {
         zip.file(path, data);
     }
+    headings.iter().for_each(|(path, data)| zip.file(path, data));
     JavaPack::of(zip)
 }
 

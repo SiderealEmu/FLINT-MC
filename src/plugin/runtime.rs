@@ -688,6 +688,11 @@ fn api_versions(c: &Component, engine: &Engine) -> Vec<String> {
 /// What a component may ask for beyond the game itself, by the calls it names. None: that does
 /// not tell.
 fn wanted_powers(c: &Component, engine: &Engine) -> Option<Powers> {
+    Powers::of_calls(&calls_of(c, engine))
+}
+
+/// The calls to the server that a component names.
+fn calls_of(c: &Component, engine: &Engine) -> Vec<String> {
     let mut calls = Vec::new();
     for (name, item) in c.component_type().imports(engine) {
         if let ComponentItem::ComponentInstance(i) = item.ty
@@ -696,7 +701,7 @@ fn wanted_powers(c: &Component, engine: &Engine) -> Option<Powers> {
             calls.extend(i.exports(engine).map(|(call, _)| call.to_string()));
         }
     }
-    Powers::of_calls(&calls)
+    calls
 }
 
 /// The plugin files in the folder, in the order of their names.
@@ -1039,6 +1044,8 @@ impl Runtime {
                 out.mobs.extend(c.mobs.into_iter().map(|m| (p.info.id.clone(), m)));
                 out.pictures |= c.pictures;
                 out.own_body |= c.own_body;
+                let maker = p.store.data().pool.as_ref().map(|(_, maker)| maker);
+                out.toasts |= maker.is_some_and(|m| calls_of(m.code.instance_pre().component(), &m.engine).iter().any(|c| c == super::toasts::CALL));
                 out.pack_files.extend(c.pack_files.into_iter().map(|f| (p.info.id.clone(), f)));
                 out.player_animations.extend(c.player_animations.into_iter().map(|a| (p.info.id.clone(), a)));
                 out.skins.extend(c.skins.into_iter().map(|s| (p.info.id.clone(), s)));
@@ -2930,6 +2937,13 @@ impl State {
     }
 
     /// What a job may read, when this is one.
+    /// A job has the time to wait for the game's words in a language, if they are on their way.
+    fn await_words(&self, language: &str) {
+        if let Some((line, _)) = &self.job {
+            crate::vanilla::languages::wait(language, &|| line.stopped());
+        }
+    }
+
     fn reads(&self) -> Option<&dyn jobs::Reads> {
         self.job.as_ref().map(|(_, seen)| &*seen.reads)
     }
@@ -3019,11 +3033,14 @@ impl server::Host for State {
     }
 
     fn translate(&mut self, key: String, args: Vec<String>, language: String) -> Option<String> {
-        super::languages::translate(&self.texts, &key, args, &crate::vanilla::languages::named(&language))
+        let language = crate::vanilla::languages::named(&language);
+        self.await_words(&language);
+        super::languages::translate(&self.texts, &key, args, &language)
     }
 
     fn name_of(&mut self, what: Named, id: String, language: String) -> String {
         let language = crate::vanilla::languages::named(&language);
+        self.await_words(&language);
         match self.reads() {
             Some(r) => r.name_of(what, &id, &language),
             None => self.host().name_of(what, &id, &language),
@@ -3032,6 +3049,7 @@ impl server::Host for State {
 
     fn stack_name(&mut self, item: ItemStack, language: String) -> String {
         let language = crate::vanilla::languages::named(&language);
+        self.await_words(&language);
         match self.reads() {
             Some(r) => r.stack_name(&item, &language),
             None => self.host().stack_name(&item, &language),

@@ -408,6 +408,7 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings, test: Option<Ar
         },
         plugins,
         first_entity_id: takeover.as_ref().map_or(0, |t| t.first_entity_id()),
+        first_tick: takeover.as_ref().map_or(0, |t| t.first_tick()),
         features,
         text_filter,
         playtest: test,
