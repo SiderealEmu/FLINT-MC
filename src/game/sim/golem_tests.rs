@@ -80,6 +80,32 @@ fn an_iron_golem_goes_for_a_zombie_and_throws_it_up() {
     assert!(sounds(&events(&mut rx)).contains(&"entity.iron_golem.attack"));
 }
 
+/// Players are told of a mob when it has just come, after its first tick: on Mojang's server it
+/// is after nobody then, even one that has seen its prey at once.
+#[test]
+fn a_mob_that_has_just_come_tells_of_no_target() {
+    let mut t = sim("golem-first-look");
+    calm(&mut t);
+    t.set_clock(OVERWORLD, 18000);
+    let (_p, _rx) = join(&mut t, [0.5, GROUND, -8.5]);
+    let z = t.summon_nbt("zombie", [4.5, GROUND, 0.5], &nbt("{PersistenceRequired:1b,NoAI:1b,Invulnerable:1b}")).unwrap();
+    let mut at_once = 0;
+    for _ in 0..60 {
+        let g = golem(&mut t, [0.5, GROUND, 0.5], "");
+        run(&mut t, 1);
+        let m = &t.mobs.list[&g];
+        at_once += (m.target == Some(z)) as u32;
+        assert_eq!(m.data.snapshot().target, 0);
+        let after = m.target;
+        run(&mut t, 1);
+        let m = &t.mobs.list[&g];
+        if after.is_some() {
+            assert_eq!(m.data.snapshot().target, z);
+        }
+    }
+    assert!(at_once > 0, "none saw the zombie at once");
+}
+
 #[test]
 fn an_iron_golem_cracks_and_is_mended_with_iron() {
     let mut t = sim("golem-mend");
