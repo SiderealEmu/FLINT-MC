@@ -279,12 +279,13 @@ pub fn ents_allied(a: &Ent, b: &Ent) -> bool {
 
 /// What Bedrock shows of an illager's attack, as Mojang's Bedrock server sends it (probe
 /// `illager` in tools/bedrock_diff): how far a crossbow's string is drawn (rising 127/25 a
-/// tick, so 127 when loaded) and a ravager's bite. Called every tick, for piglins too.
+/// tick, so 127 when it is loaded, and then none) and a ravager's bite. Called every tick, for piglins too.
 pub fn sync_bedrock(m: &mut Mob) {
     let main = &m.equipment[slot::MAINHAND];
     let loaded = crossbow::is_crossbow(main) && !crossbow::charged(main).is_empty();
     let charge = match m.using {
-        _ if loaded => 127,
+        // Full as it is loaded, and let go right after.
+        _ if loaded => if m.data.charged() { 0 } else { 127 },
         Some(u) if crossbow::is_crossbow(&m.equipment[u.slot]) => {
             let full = crossbow::charge_ticks(&m.equipment[u.slot], &mut || 0.5).max(1);
             (m.ticks_using_item() * 127 / full).clamp(0, 127) as u8

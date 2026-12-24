@@ -1198,20 +1198,18 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
         set(bf::SHAKING, d.shaking);
     }
     if d.ty == ty::PIGLIN {
-        // BDS 1.26.71 (script `deeds`): its crossbow is a pillager's, below, but that it goes on
-        // using it when it is loaded. Geyser: dancing, and looking at gold in its off hand.
-        let charging = d.get(m::PIGLIN_IS_CHARGING_CROSSBOW).as_bool();
+        // BDS 1.26.71 (script `deeds`): its crossbow is a pillager's, below. Geyser: dancing, and
+        // looking at gold in its off hand.
         set(bf::CHARGED, d.charged);
         set(bf::FACING_TARGET_TO_RANGE_ATTACK, d.charged);
-        set(bf::USING_ITEM, charging || d.charged);
         set(bf::DANCING, d.get(m::PIGLIN_IS_DANCING).as_bool());
         set(bf::ADMIRING, d.admiring);
-        out.put(key::CHARGE_AMOUNT, META_T_BYTE, |b| b.u8(if d.charged { 127 } else { d.charge }));
+        out.put(key::CHARGE_AMOUNT, META_T_BYTE, |b| b.u8(d.charge));
     }
     if matches!(d.ty, ty::PILLAGER | ty::VINDICATOR | ty::RAVAGER | ty::EVOKER | ty::VEX) {
         // BDS 1.26.71 (probe `illager` in tools/bedrock_diff): a vindicator with a target is angry; a ravager's bite is a delayed attack; a pillager
         // drawing its crossbow uses it (the living flag, above) with ChargeAmount rising to
-        // 127, and holds it loaded as charged and aiming.
+        // 127, and holds it loaded as charged and aiming, with ChargeAmount 0 again.
         // (Java's aggressive flag drops whenever its path ends next to the target: BDS keeps
         // Angry on while it has one.)
         set(bf::ANGRY, d.ty == ty::VINDICATOR && d.target != 0);
@@ -1219,7 +1217,7 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
         if d.ty == ty::PILLAGER {
             set(bf::CHARGED, d.charged);
             set(bf::FACING_TARGET_TO_RANGE_ATTACK, d.charged);
-            out.put(key::CHARGE_AMOUNT, META_T_BYTE, |b| b.u8(if d.charged { 127 } else { d.charge }));
+            out.put(key::CHARGE_AMOUNT, META_T_BYTE, |b| b.u8(d.charge));
         }
     }
     if d.ty == ty::HAPPY_GHAST {

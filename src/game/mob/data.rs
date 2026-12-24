@@ -345,6 +345,9 @@ impl Data {
             self.riding_dirty = true;
         }
     }
+    pub fn charged(&self) -> bool {
+        self.cur.charged
+    }
     /// Mark the mob as holding a loaded crossbow or not (`Synced.charged`).
     pub fn set_charged(&mut self, on: bool) {
         if self.cur.charged != on {
