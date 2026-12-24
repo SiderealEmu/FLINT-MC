@@ -33,6 +33,7 @@ fn client_only(key: &str) -> Option<&'static str> {
 
 /// A text component.
 #[derive(Clone, Debug, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Text(pub Tag);
 
 impl Default for Text {

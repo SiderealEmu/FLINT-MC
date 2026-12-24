@@ -1467,6 +1467,13 @@ enabled = false
 bind = "0.0.0.0:25575"
 password = ""
 
+[replays]                 # /replay and /watch, see replays.md
+folder = "replays"
+chunks = 8                # land kept around each recorded player, in chunks
+automatic = false         # true: record by itself while anyone is online, an hour a file
+keep_days = 7             # automatic recordings older than this are deleted (0: never)
+max_size_mb = 10240       # and the oldest when all of them take more room (0: no limit)
+
 [plugins]                 # WebAssembly plugins (*.wasm), see plugin-sdk/README.md
 enabled = true
 folder = "plugins"

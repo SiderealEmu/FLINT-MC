@@ -13,6 +13,7 @@ pub mod pose {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Stance {
     /// The sneak key is down (shared flag 1, also while flying).
     pub crouching: bool,
