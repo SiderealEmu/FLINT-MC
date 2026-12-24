@@ -3492,7 +3492,9 @@ impl pl::Host for Sim {
         if !self.plug_peek(pos.dimension) {
             return "minecraft:air".into();
         }
-        state_string(self.world.get_block(pos.x, pos.y, pos.z))
+        // (Nobody waits for land that is still to be made because a plugin looks at it. It is on its way then.)
+        let state = crate::world::ready::without_waiting(|| self.world.get_block(pos.x, pos.y, pos.z));
+        state_string(state.unwrap_or(crate::data::ids::AIR))
     }
 
     fn set_block(&mut self, pos: pl::BlockPos, block: &str) -> Result<(), String> {

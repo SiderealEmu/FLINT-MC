@@ -780,7 +780,8 @@ own](#worlds-of-your-own)), and calls work in any of them.
   water a Java player still swims, slowly. (The gems example's `/gems steer`.)
 - **Effects:** `add_effect`, `remove_effect`, `clear_effects`, `effects`, for players and
   mobs (`Effect::new("minecraft:speed", seconds, amplifier)`).
-- **Blocks:** `get_block`, `set_block`, `set_block_property`, `break_block` (with or without drops),
+- **Blocks:** `get_block` (air where the land is still to be made; `is_loaded` tells), `set_block`,
+  `set_block_property`, `break_block` (with or without drops),
   `block_data` and `merge_block_data` (signs, spawners and other block entities),
   `container` and `set_container_slot` (chests, barrels, hoppers, furnaces, jukeboxes,
   campfires, bookshelves, shelves, pots and lecterns, and blocks of your own that hold
