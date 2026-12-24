@@ -280,8 +280,8 @@ fn long(t: &Tag) -> Read<i64> {
 
 fn float(t: &Tag) -> Read<f32> {
     match t {
-        Tag::Float(v) => Read::ok(*v),
-        Tag::Double(v) => Read::ok(*v as f32),
+        Tag::Float(v) => Read::ok(*v + 0.0),
+        Tag::Double(v) => Read::ok(*v as f32 + 0.0),
         _ => t.as_i64().filter(|_| !no_number(t)).map_or_else(|| not("a number", t), |v| Read::ok(v as f32)),
     }
 }
@@ -574,10 +574,10 @@ fn entries(c: &Compound) -> Vec<(String, Tag)> {
     if is_json() {
         return c.0.iter().map(|(k, v)| (k.to_string(), v.clone())).collect();
     }
-    let mut t = Tag::Compound(Compound(c.0.iter().map(|(k, v)| (k.clone(), v.clone())).collect()));
+    let mut t = Tag::Compound(Compound::of(c.0.iter().map(|(k, v)| (k.clone(), v.clone())).collect()));
     crate::nbt::java_map_order(&mut t);
     match t {
-        Tag::Compound(c) => c.0,
+        Tag::Compound(c) => c.0.into_iter().collect(),
         _ => Vec::new(),
     }
 }

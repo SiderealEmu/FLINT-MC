@@ -316,7 +316,7 @@ mod tests {
     fn by_the_game(t: &Tag) -> Tag {
         match t {
             Tag::Compound(c) if c.0.len() == 1 && c.get("text").is_some() => c.get("text").unwrap().clone(),
-            Tag::Compound(c) => Tag::Compound(Compound(c.0.iter().rev().map(|(k, v)| (k.clone(), by_the_game(v))).collect())),
+            Tag::Compound(c) => Tag::Compound(Compound::of(c.0.iter().rev().map(|(k, v)| (k.clone(), by_the_game(v))).collect())),
             Tag::List(ty, l) => Tag::List(*ty, l.iter().map(by_the_game).collect()),
             t => t.clone(),
         }

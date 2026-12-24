@@ -47,6 +47,9 @@ mod plugin;
 mod query;
 mod rcon;
 mod replay;
+// (With SSE4.1 allowed the compiler has an instruction for it.)
+#[cfg(all(target_arch = "x86_64", target_os = "linux", not(target_feature = "sse4.1")))]
+mod rounding;
 mod skin;
 mod text;
 mod textfilter;

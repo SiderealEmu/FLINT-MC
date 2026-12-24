@@ -12,6 +12,8 @@ pub struct EntityTag {
     names: Vec<String>,
     /// Their numbers (`mob::types`), smallest first.
     types: Vec<u16>,
+    /// A bit for each number: `@e[type=#...]` asks this of every entity it looks at.
+    bits: Box<[u64]>,
 }
 
 impl EntityTag {
@@ -23,6 +25,9 @@ impl EntityTag {
     }
     pub fn types(&self) -> &[u16] {
         &self.types
+    }
+    pub fn holds(&self, ty: u16) -> bool {
+        self.bits.get(ty as usize / 64).is_some_and(|b| b >> (ty % 64) & 1 != 0)
     }
 }
 
@@ -64,7 +69,11 @@ pub fn get(tag: &str) -> Arc<EntityTag> {
     names.dedup();
     let mut types: Vec<u16> = names.iter().filter_map(|n| crate::game::mob::types::by_name(n)).collect();
     types.sort_unstable();
-    let t = Arc::new(EntityTag { names, types });
+    let mut bits = vec![0u64; types.last().map_or(0, |&t| t as usize / 64 + 1)];
+    for &t in &types {
+        bits[t as usize / 64] |= 1 << (t % 64);
+    }
+    let t = Arc::new(EntityTag { names, types, bits: bits.into() });
     let mut k = known.write();
     if k.0 != load {
         *k = (load, FxHashMap::default());
@@ -79,7 +88,10 @@ mod tests {
     fn tags_within_tags() {
         let t = super::get("minecraft:undead");
         assert!(t.has("zombie") && t.has("minecraft:stray") && !t.has("pig"), "{t:?}");
-        assert!(super::get("nothing:of_the_kind").names().is_empty());
+        for ty in 0..400 {
+            assert_eq!(t.holds(ty), t.types().contains(&ty), "{ty}");
+        }
+        assert!(super::get("nothing:of_the_kind").names().is_empty() && !super::get("nothing:of_the_kind").holds(3));
         assert!(std::sync::Arc::ptr_eq(&t, &super::get("undead")));
     }
 }

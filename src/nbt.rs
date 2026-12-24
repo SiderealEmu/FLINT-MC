@@ -3,6 +3,8 @@
 
 use std::cell::Cell;
 use std::fmt;
+use std::sync::Arc;
+use std::sync::atomic::{Ordering, fence};
 
 #[derive(Clone, Debug)]
 pub enum Tag {
@@ -45,12 +47,84 @@ impl PartialEq for Tag {
 
 /// Insertion-ordered compound; chunk compounds are small enough that a linear scan is
 /// faster than hashing.
-#[derive(Clone, Debug, Default)]
-pub struct Compound(pub Vec<(String, Tag)>);
+#[derive(Clone, Default)]
+pub struct Compound(pub Entries);
+
+/// What a compound holds, shared by its copies until one of them changes: then that one gets
+/// entries of its own (`DerefMut`), whose compounds are still shared further down. So a copy of an
+/// item, a storage or a text costs the same however much is in it, and a change costs what lies on
+/// the way to it. Whoever only looks must not ask for `&mut`: that alone makes a copy of its own.
+#[derive(Clone, Default)]
+pub struct Entries(Option<Arc<Vec<(String, Tag)>>>);
+
+impl Entries {
+    /// The very same entries, not only equal ones.
+    fn same(&self, other: &Entries) -> bool {
+        match (&self.0, &other.0) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (a, b) => a.is_none() && b.is_none(),
+        }
+    }
+}
+
+impl std::ops::Deref for Entries {
+    type Target = Vec<(String, Tag)>;
+    fn deref(&self) -> &Vec<(String, Tag)> {
+        static NOTHING: Vec<(String, Tag)> = Vec::new();
+        self.0.as_deref().unwrap_or(&NOTHING)
+    }
+}
+
+impl std::ops::DerefMut for Entries {
+    fn deref_mut(&mut self) -> &mut Vec<(String, Tag)> {
+        let all = self.0.get_or_insert_default();
+        if Arc::strong_count(all) != 1 {
+            *all = Arc::new((**all).clone());
+        }
+        fence(Ordering::Acquire);
+        // SAFETY: `Arc::make_mut` without its locked instruction, as data is mostly written by who
+        // made it. This is the only `Arc` to them, `&mut self` keeps others from copying it, and
+        // nothing here ever makes a `Weak`. The fence shows what those who let go of it wrote.
+        unsafe { &mut *Arc::as_ptr(all).cast_mut() }
+    }
+}
+
+impl IntoIterator for Entries {
+    type Item = (String, Tag);
+    type IntoIter = std::vec::IntoIter<(String, Tag)>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.map(Arc::unwrap_or_clone).unwrap_or_default().into_iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a Entries {
+    type Item = &'a (String, Tag);
+    type IntoIter = std::slice::Iter<'a, (String, Tag)>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a mut Entries {
+    type Item = &'a mut (String, Tag);
+    type IntoIter = std::slice::IterMut<'a, (String, Tag)>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter_mut()
+    }
+}
+
+impl std::fmt::Debug for Compound {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Compound").field(&*self.0).finish()
+    }
+}
 
 /// The same entries, in whatever order they stand.
 impl PartialEq for Compound {
     fn eq(&self, other: &Compound) -> bool {
+        if self.0.same(&other.0) {
+            return true;
+        }
         if self.0.len() != other.0.len() {
             return false;
         }
@@ -104,10 +178,12 @@ impl Tag {
             _ => return None,
         })
     }
+    /// (Vanilla's tags know one zero only, `FloatTag.valueOf`: adding 0 leaves -0.0 its sign no
+    /// more, and any other number as it is. The same where numbers are written below.)
     pub fn as_f64(&self) -> Option<f64> {
         Some(match *self {
-            Tag::Float(v) => v as f64,
-            Tag::Double(v) => v,
+            Tag::Float(v) => (v + 0.0) as f64,
+            Tag::Double(v) => v + 0.0,
             _ => return self.as_i64().map(|v| v as f64),
         })
     }
@@ -215,7 +291,7 @@ impl<'a> Picked<'a> {
     }
     /// What is already written, as far as it is wanted.
     pub fn from(data: &Compound, want: Want<'a>) -> Picked<'a> {
-        let data = if want.all() { data.clone() } else { Compound(data.0.iter().filter(|e| want.has(&e.0)).cloned().collect()) };
+        let data = if want.all() { data.clone() } else { Compound::of(data.0.iter().filter(|e| want.has(&e.0)).cloned().collect()) };
         Picked { data, want }
     }
     /// A field, worked out if it is wanted.
@@ -259,24 +335,29 @@ pub fn has_all(expected: &Tag, actual: &Tag) -> bool {
 }
 
 impl Compound {
-    pub fn new() -> Self {
-        Self(Vec::new())
+    pub const fn new() -> Self {
+        Self(Entries(None))
+    }
+    /// One of these entries, each name once.
+    pub fn of(entries: Vec<(String, Tag)>) -> Self {
+        Self(Entries(if entries.is_empty() { None } else { Some(Arc::new(entries)) }))
     }
     /// `has_all` for two compounds: all of `wanted` is in this one.
     pub fn holds(&self, wanted: &Compound) -> bool {
-        wanted.0.iter().all(|(k, v)| self.get(k).is_some_and(|is| has_all(v, is)))
+        self.0.same(&wanted.0) || wanted.0.iter().all(|(k, v)| self.get(k).is_some_and(|is| has_all(v, is)))
     }
     pub fn get(&self, k: &str) -> Option<&Tag> {
         self.0.iter().find(|(n, _)| n == k).map(|(_, v)| v)
     }
     pub fn get_mut(&mut self, k: &str) -> Option<&mut Tag> {
-        self.0.iter_mut().find(|(n, _)| n == k).map(|(_, v)| v)
+        let i = self.0.iter().position(|(n, _)| n == k)?;
+        Some(&mut self.0[i].1)
     }
     pub fn insert(&mut self, k: impl Into<String>, v: Tag) {
-        let k = k.into();
-        match self.0.iter_mut().find(|(n, _)| *n == k) {
+        let (k, all) = (k.into(), &mut *self.0);
+        match all.iter_mut().find(|(n, _)| *n == k) {
             Some(slot) => slot.1 = v,
-            None => self.0.push((k, v)),
+            None => all.push((k, v)),
         }
     }
     pub fn remove(&mut self, k: &str) -> Option<Tag> {
@@ -537,7 +618,7 @@ impl<'a> Rd<'a> {
                 if self.depth > self.deepest {
                     return Err(NbtError("NBT too deep"));
                 }
-                let mut c = Compound::new();
+                let mut all = Vec::new();
                 loop {
                     let et = self.u8()?;
                     if et == 0 {
@@ -548,10 +629,10 @@ impl<'a> Rd<'a> {
                         takes(std::mem::size_of::<String>() + k.len())?;
                     }
                     let v = self.payload(et)?;
-                    c.0.push((k, v));
+                    all.push((k, v));
                 }
                 self.depth -= 1;
-                Tag::Compound(c)
+                Tag::Compound(Compound::of(all))
             }
             11 => {
                 let n = self.len()?;
@@ -614,8 +695,8 @@ pub fn put_payload(out: &mut Vec<u8>, t: &Tag) {
         Tag::Short(v) => out.extend_from_slice(&v.to_be_bytes()),
         Tag::Int(v) => out.extend_from_slice(&v.to_be_bytes()),
         Tag::Long(v) => out.extend_from_slice(&v.to_be_bytes()),
-        Tag::Float(v) => out.extend_from_slice(&v.to_be_bytes()),
-        Tag::Double(v) => out.extend_from_slice(&v.to_be_bytes()),
+        Tag::Float(v) => out.extend_from_slice(&(v + 0.0).to_be_bytes()),
+        Tag::Double(v) => out.extend_from_slice(&(v + 0.0).to_be_bytes()),
         Tag::ByteArray(v) => {
             out.extend_from_slice(&(v.len() as i32).to_be_bytes());
             out.extend_from_slice(v);
@@ -672,7 +753,7 @@ pub fn list_as_written(v: &[Tag]) -> (u8, std::borrow::Cow<'_, [Tag]>) {
     }
     let all = v.iter().map(|e| match e {
         Tag::Compound(c) if !is_wrapper(c) => e.clone(),
-        e => Tag::Compound(Compound(vec![(String::new(), e.clone())])),
+        e => Tag::Compound(Compound::of(vec![(String::new(), e.clone())])),
     });
     (10, all.collect::<Vec<_>>().into())
 }
@@ -789,8 +870,8 @@ pub fn write_bedrock_network(c: &Compound, out: &mut Vec<u8>) {
             Tag::Short(v) => out.extend_from_slice(&v.to_le_bytes()),
             Tag::Int(v) => uvar(out, ((v << 1) ^ (v >> 31)) as u32),
             Tag::Long(v) => uvar64(out, ((v << 1) ^ (v >> 63)) as u64),
-            Tag::Float(v) => out.extend_from_slice(&v.to_le_bytes()),
-            Tag::Double(v) => out.extend_from_slice(&v.to_le_bytes()),
+            Tag::Float(v) => out.extend_from_slice(&(v + 0.0).to_le_bytes()),
+            Tag::Double(v) => out.extend_from_slice(&(v + 0.0).to_le_bytes()),
             Tag::ByteArray(v) => {
                 payload(out, &Tag::Int(v.len() as i32));
                 out.extend_from_slice(v);
@@ -886,6 +967,43 @@ mod tests {
         b
     }
 
+    /// Copies share what they hold until one is changed, and then still all but what lies on the way.
+    #[test]
+    fn copies_are_shared_until_changed() {
+        let inner = |n: i32| Tag::Compound(Compound::of(vec![("n".into(), Tag::Int(n))]));
+        let mut a = Compound::of(vec![("x".into(), inner(1)), ("y".into(), inner(2))]);
+        let b = a.clone();
+        assert!(a.0.same(&b.0) && a == b && !a.0.same(&Compound::new().0));
+        let Some(Tag::Compound(x)) = a.get_mut("x") else { panic!() };
+        x.insert("n", Tag::Int(5));
+        assert_eq!((a.compound("x").unwrap().int("n"), b.compound("x").unwrap().int("n")), (Some(5), Some(1)));
+        assert!(!a.0.same(&b.0) && !a.compound("x").unwrap().0.same(&b.compound("x").unwrap().0));
+        assert!(a.compound("y").unwrap().0.same(&b.compound("y").unwrap().0));
+        // Alone it is changed where it is.
+        let at = a.0.as_ptr();
+        a.insert("x", Tag::Int(0));
+        assert_eq!(a.0.as_ptr(), at);
+        assert!(a.get_mut("z").is_none() && a.remove("z").is_none());
+        let c = a.clone();
+        assert_eq!(a.0.into_iter().map(|e| e.0).collect::<Vec<_>>(), ["x", "y"]);
+        assert_eq!((c.0.len(), Compound::new().0.into_iter().count()), (2, 0));
+        // From many threads at once.
+        std::thread::scope(|s| {
+            for n in 0..4 {
+                let mut mine = c.clone();
+                s.spawn(move || {
+                    for i in 0..1000 {
+                        let was = mine.clone();
+                        mine.insert("x", Tag::Int(i * n));
+                        assert_eq!(was.int("y"), None);
+                        assert_eq!(mine.int("x"), Some((i * n) as i64));
+                    }
+                });
+            }
+        });
+        assert_eq!(c.int("x"), Some(0));
+    }
+
     #[test]
     fn packets_nest_less_deep_than_files() {
         let read = |levels: usize| read_network(&nested(levels)).is_ok();
@@ -927,7 +1045,7 @@ mod tests {
 
     #[test]
     fn large_compounds_are_compared_at_once() {
-        let of = |order: &mut dyn Iterator<Item = i32>| Compound(order.map(|i| (i.to_string().into(), Tag::Int(i / 7))).collect());
+        let of = |order: &mut dyn Iterator<Item = i32>| Compound::of(order.map(|i| (i.to_string().into(), Tag::Int(i / 7))).collect());
         let (a, b, c) = (of(&mut (0..60_000)), of(&mut (0..60_000).rev()), of(&mut (1..60_001).rev()));
         let start = std::time::Instant::now();
         assert!(a == b && a != c);
@@ -937,7 +1055,7 @@ mod tests {
 
     #[test]
     fn the_order_of_entries_makes_no_difference() {
-        let of = |l: &[(&str, i32)]| Compound(l.iter().map(|(k, v)| ((*k).into(), Tag::Int(*v))).collect());
+        let of = |l: &[(&str, i32)]| Compound::of(l.iter().map(|(k, v)| ((*k).into(), Tag::Int(*v))).collect());
         assert_eq!(of(&[("a", 1), ("b", 2), ("c", 3)]), of(&[("c", 3), ("b", 2), ("a", 1)]));
         assert_ne!(of(&[("a", 1), ("b", 2)]), of(&[("b", 1), ("a", 2)]));
         assert_ne!(of(&[("a", 1), ("b", 2)]), of(&[("a", 1), ("c", 2)]));
@@ -946,8 +1064,8 @@ mod tests {
 
     #[test]
     fn a_list_of_several_kinds_is_written_as_compounds() {
-        let wrapped = |t: Tag| Tag::Compound(Compound(vec![(String::new(), t)]));
-        let own = Tag::Compound(Compound(vec![("a".into(), Tag::Int(1))]));
+        let wrapped = |t: Tag| Tag::Compound(Compound::of(vec![(String::new(), t)]));
+        let own = Tag::Compound(Compound::of(vec![("a".into(), Tag::Int(1))]));
         assert_eq!(list_as_written(&[Tag::Int(1), Tag::Int(2)]), (3, vec![Tag::Int(1), Tag::Int(2)].into()));
         let mixed = [Tag::Int(1), own.clone(), wrapped(Tag::Int(2))];
         let (ty, v) = list_as_written(&mixed);

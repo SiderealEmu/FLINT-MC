@@ -202,7 +202,7 @@ fn save_living(m: &Mob, c: &mut Picked) {
     c.put_some("sleeping_pos", || super::sleep::bed(m).map(|bed| Tag::IntArray(bed.to_vec())));
     // One entry for each slot that has something to tell, if any has.
     let slots = |of: &dyn Fn(usize) -> Option<Tag>| {
-        let c = Compound(slot::NAMES.iter().enumerate().filter_map(|(s, name)| Some((name.to_string(), of(s)?))).collect());
+        let c = Compound::of(slot::NAMES.iter().enumerate().filter_map(|(s, name)| Some((name.to_string(), of(s)?))).collect());
         (!c.0.is_empty()).then_some(Tag::Compound(c))
     };
     c.put_some("equipment", || slots(&|s| (!m.equipment[s].is_empty()).then(|| Tag::Compound(m.equipment[s].to_nbt()))));

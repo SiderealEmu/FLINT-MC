@@ -198,6 +198,44 @@ fn hearts_fly_and_the_dying_hear_it() {
     assert!(drain(&mut rb).iter().any(|e| matches!(&**e, Event::Died { id } if *id == b)));
 }
 
+/// `/damage ... explosion at` a place: everybody hears of the place, and the message on the
+/// death screen speaks of no TNT, nor of an arrow. A blast that did go off tells of no place.
+#[test]
+fn harm_from_nobody_tells_its_place() {
+    let (mut s, (a, _ra), (_, mut rb)) = pair("session_nobody");
+    let place = |heard: &[Arc<Event>]| heard.iter().find_map(|e| if let Event::Hurt { from, direct: None, .. } = &**e { Some(*from) } else { None });
+    cmd(&mut s, &format!("damage p{a} 1 explosion at 5 -60 7"));
+    s.flush();
+    assert_eq!(place(&drain(&mut rb)), Some(Some([5.5, -60.0, 7.5])));
+    for (kind, id) in [("explosion", "explosion"), ("arrow", "arrow")] {
+        s.players.get_mut(&a).unwrap().invulnerable = 0;
+        cmd(&mut s, &format!("damage p{a} 0.1 {kind} at 5 -60 7"));
+        assert_eq!(s.death_message(a), crate::text::Text::tr(&format!("death.attack.{id}"), vec![s.display_name(a)]));
+    }
+    s.flush();
+    drain(&mut rb);
+    s.players.get_mut(&a).unwrap().invulnerable = 0;
+    s.explode([-0.5, -60.0, 0.5], 1.0, false, super::explosion::Interaction::None, None, None);
+    s.flush();
+    assert_eq!(place(&drain(&mut rb)), Some(None));
+}
+
+/// Who whispers sees their own words, but not when a function does it for them
+/// (`CommandSourceStack.sendChatMessage`).
+#[test]
+fn a_function_whispers_without_telling_who_does() {
+    let (mut s, (a, mut ra), (b, mut rb)) = pair("session_whisper");
+    let mut told = |s: &mut Sim, silent: bool| {
+        let mut src = s.player_source(a).unwrap();
+        src.silent = silent;
+        s.run_command(src, &format!("tell p{b} psst"));
+        s.flush();
+        [&mut ra, &mut rb].map(|r| drain(r).iter().filter(|e| format!("{e:?}").contains("psst")).count())
+    };
+    assert_eq!(told(&mut s, false), [1, 1]);
+    assert_eq!(told(&mut s, true), [0, 1]);
+}
+
 /// `/data merge` changes a mob where it stands: nobody loses sight of it.
 #[test]
 fn a_mob_changed_by_a_command_stays_in_sight() {
