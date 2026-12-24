@@ -10,6 +10,7 @@ SPEEDS=1 also compares the motion that the server itself gives each player at th
 STEER=1 has them ride most of the time, on what they steer: boats, saddled horses, camels, pigs and striders.
 TERRAIN=1 has them walk on, in and against all kinds of blocks, water and lava, instead of in an empty box.
 ITEMS=1 has them use what they hold (food, drinks, bows, shields, armour, made up things), place blocks and dig, all while they walk.
+OWN=1 also compares what the players themselves are told (with ITEMS=1).
 PAIRS=1 puts a second player into every lane: they walk about each other, get in each other's way and hit each other.
 """
 import collections
@@ -32,7 +33,7 @@ import javabot
 from javabot import rvi, vi
 
 TICKS = 130
-SPEEDS, PAIRS, STEER, TERRAIN, ITEMS = (os.environ.get(k) for k in ('SPEEDS', 'PAIRS', 'STEER', 'TERRAIN', 'ITEMS'))
+SPEEDS, PAIRS, STEER, TERRAIN, ITEMS, OWN = (os.environ.get(k) for k in ('SPEEDS', 'PAIRS', 'STEER', 'TERRAIN', 'ITEMS', 'OWN'))
 SADDLED = 'Tame:1b,equipment:{saddle:{id:saddle}},'
 RIDES = {'oak_boat': '', 'bamboo_chest_raft': '', 'horse': SADDLED, 'camel': SADDLED, 'pig': SADDLED, 'strider': SADDLED, 'nautilus': SADDLED, 'skeleton_horse': SADDLED} if STEER else {k: '' for k in ('pig', 'oak_boat', 'minecart', 'horse', 'armor_stand')}
 WHO = 'WV' if PAIRS else 'W'
@@ -143,6 +144,66 @@ class Eye(cw.Watcher):
         finally: self.tick -= 1.5 * late
 
 
+OF_ONE = set('''set_entity_data update_attributes entity_event damage_event hurt_animation update_mob_effect remove_mob_effect set_entity_motion set_equipment
+swing_animation set_passengers projectile_power'''.split())
+UNHEARD = set('''move_entity_pos move_entity_pos_rot move_entity_rot rotate_head entity_position_sync teleport_entity add_entity remove_entities initialize_border recipe_book_add
+update_recipes update_advancements update_tags login respawn set_default_spawn_position player_info_update player_info_remove move_minecart_along_track block_event level_particles
+custom_payload debug_sample resource_pack_push store_cookie waypoint system_chat'''.split())
+
+
+class Own(Eye):
+    """What a player is told, apart from how others move: told by hand, it has no connection."""
+
+    def __init__(self, of, lane):
+        self.of, self.lane, self.marked, self.name = of, lane, 0, of.name + ' own'
+        self.tick, self.notes, self.lane_of, self.told, self.usual, self.ents, self.id = 0, [], {}, {}, {}, {}, None
+        self.has, self.able = {}, {}
+
+    def slots(self, name, d):
+        """What is new in the slots: vanilla also tells all of them at once, and some twice."""
+        w, j = rvi(d, 0)
+        _, j = rvi(d, j)
+        if name == 'container_set_slot':
+            new = {(w, struct.unpack_from('>h', d, j)[0]): d[j + 2:].hex()}
+        else:
+            n, j = rvi(d, j)
+            new = {}
+            for i in range(n):
+                k = self.stack_end(d, j)
+                if k == len(d) and i < n - 1: return ['all slots, some with components']
+                new[w, i], j = d[j:k].hex(), k
+        out = [f'window {w} slot {i}: {v}' for (w, i), v in new.items() if self.has.get((w, i), '00') != v]
+        self.has.update(new)
+        return out
+
+    def hears(self, name, d):
+        self.id = self.of.id
+        if name == 'system_chat' and b'a tick' in d:
+            self.marked, self.tick = time.time(), self.tick + 1
+            return
+        if name in ('add_entity', 'remove_entities'): java_diff.Bot.norm(self, name, d)
+        if name == 'remove_entities':
+            n, j = rvi(d, 0)
+            for _ in range(n):
+                gone, j = rvi(d, j)
+                self.ents.pop(gone, None)
+        if name == 'respawn': self.told = {}
+        if name in UNHEARD or name in cw.SKIP or not self.tick: return
+        if name in OF_ONE and (struct.unpack_from('>i', d)[0] if name == 'entity_event' else rvi(d, 0)[0]) != self.id: return
+        late = time.time() > self.marked + 0.11
+        self.tick += 1.5 * late
+        said = self.slots(name, d) if name in ('container_set_content', 'container_set_slot') else java_diff.Bot.norm(self, name, d)
+        if name in ('player_abilities', 'set_experience'): said, self.able[name] = [] if said == self.able.get(name) else said, said
+        if name == 'block_update' and self.of.pos:
+            # (What is below who stands on air, told every 200 ticks: not the same ones.)
+            at = java_diff.javabot.unpos(struct.unpack_from('>q', d)[0])
+            if all(abs(a - b) <= c for a, b, c in zip((at[0] + 0.5, at[1] + 1, at[2] + 0.5), self.of.pos, (0.8, 0.5, 0.8))): said = []
+        # (A client is silent about whom it does not know.)
+        if name == 'sound_entity' and re.search(' from [?<]', said): said = []
+        for one in said if isinstance(said, list) else [said]: self.note(self.lane, self.name, name, re.sub('^me ', self.of.name + ' ', one))
+        self.tick -= 1.5 * late
+
+
 class Walker(java_diff.Bot):
     """Does what is due when the server says that a tick has begun."""
 
@@ -151,6 +212,9 @@ class Walker(java_diff.Bot):
         low = (0.3, 0.0, 0.3) if TERRAIN else (1.0, 1.0, 1.0)
         self.box = [(c + b, c + top) for c, b, top in zip(cw.corner(lane), low, (cf.W - 1.0, cf.H - 2.5, cf.W - 1.0))]
         self.due, self.late, self.other, self.under, self.back, self.up, self.at = [], (0.06 if name[0] == 'W' else 0.09) + 0.07 * bool(ITEMS), None, None, [], None, (0, 0, 0)
+        self.own = None
+        self.name = name
+        self.own = Own(self, lane)
         super().__init__(name)
 
     def send(self, what, data=b''):
@@ -170,6 +234,7 @@ class Walker(java_diff.Bot):
             self.send(13)
 
     def norm(self, name, d):
+        if OWN: self.own.hears(name, d)
         if name == 'system_chat' and b'a tick' in d:
             self.tick += 1
             self.due.append((time.time() + self.late, self.tick))
@@ -296,8 +361,7 @@ def run(kind, folder, where, out):
     if 'Failed to load function' in open(f'{folder}/server.log').read(): print(f'A FUNCTION IS WRONG: {folder}/server.log', flush=True)
     s.cmd('function s:start')
     while eyes[0].tick <= TICKS: pump(0.1)
-    for (a, b), bot in zip(groups, eyes):
-        mine = {b * 16 + a * 2, b * 16 + a * 2 + 1, b * 16 + 8 + a * 2, b * 16 + 9 + a * 2}
+    for mine, bot in [({b * 16 + a * 2, b * 16 + a * 2 + 1, b * 16 + 8 + a * 2, b * 16 + 9 + a * 2}, eye) for (a, b), eye in zip(groups, eyes)] + [({n}, b.own) for (_, n), b in walkers.items() if OWN]:
         for t, late, lane, who, name, said in ((int(n[0]), n[0] % 1 > 0, *n[1:]) for n in bot.notes):
             said = re.sub(r'<(\d+)>', lambda m: bot.ents.get(int(m[1]), '?'), said)
             if name == 'add_entity' and who[0] in WHO: said = said[:-4]  # (Their heads start anywhere.)

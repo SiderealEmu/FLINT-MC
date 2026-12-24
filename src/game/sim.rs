@@ -1594,6 +1594,11 @@ impl Sim {
         if let Some(h) = &self.helper {
             return h.tells.borrow_mut().push(blocks_ahead::Tell::Near(pos, range, ev));
         }
+        // (`levelEvent` measures from the block's corner.)
+        let pos = match ev {
+            Event::LevelEvent { x, y, z, .. } | Event::Dug { x, y, z, .. } => [x, y, z].map(f64::from),
+            _ => pos,
+        };
         let ev = Arc::new(ev);
         for p in self.players.values() {
             let (dx, dy, dz) = (p.snap.pos.x - pos[0], p.snap.pos.y - pos[1], p.snap.pos.z - pos[2]);
@@ -2106,6 +2111,19 @@ impl Sim {
                 self.ack(id, seq);
             }
             ToGame::UseItemOn { id, hand, x, y, z, face, seq, .. } if self.mirage_used(id, hand, [x, y, z], face) => self.ack(id, seq),
+            ToGame::ClickTooSoon { id, x, y, z, face, seq } => {
+                // `handleUseItemOn`: told like a click that may not be, with the build height.
+                let d = self.world.dim();
+                if (d.min_y()..d.max_y()).contains(&y) && self.players.get(&id).is_some_and(|p| !p.dead && in_reach(p, x, y, z, self.s.combat.block_reach_buffer)) {
+                    match self.under_spawn_protection(id, [x, y, z]) {
+                        true => self.spawn_protection_message(id, [x, y, z]),
+                        false => self.build_limit_message(id, true),
+                    }
+                    self.resend_block(id, [x, y, z]);
+                    self.resend_block(id, commands::face_step([x, y, z], face));
+                }
+                self.ack(id, seq);
+            }
             ToGame::UseItemOn { id, hand, x, y, z, face, cursor, sneaking, seq } => {
                 // Vanilla `handleUseItemOn` resends the clicked block and the one beside it
                 // after every click in reach and in the build range, so a client that guessed
@@ -3631,6 +3649,7 @@ impl Sim {
             for d in p.dig.iter_mut().chain(&mut p.late_dig) {
                 d.stage = stage;
             }
+            p.dug.2 = stage;
             self.broadcast(Event::BreakProgress { by: id, x, y, z, stage, ticks: (1.0 / per_tick.max(1e-4)).ceil().min(60000.0) as u16 });
         }
         if through {
@@ -3798,7 +3817,14 @@ impl Sim {
     /// this tick: a turtle shell's breath, hunger and natural regeneration.
     pub(super) fn player_food_tick(&mut self, id: i32) {
         let (difficulty, regen) = (self.s.difficulty, self.s.natural_regeneration);
-        let Some(p) = self.players.get_mut(&id).filter(|p| !p.dead) else { return };
+        let Some(p) = self.players.get_mut(&id) else { return };
+        if p.dead {
+            // The dead still get hungry, as their client sees.
+            if p.snap.edition == Edition::Java && p.exhaustion > 4.0 {
+                p.tires(difficulty != 0);
+            }
+            return;
+        }
         p.fit_health();
         self.turtle_helmet_tick(id);
         let hungrier = difficulty != 0 && self.plugin_hunger(id);
@@ -3809,13 +3835,7 @@ impl Sim {
         let max = p.max_health();
         // `FoodData.tick` (in creative too, where nothing exhausts).
         if p.exhaustion > 4.0 {
-            p.exhaustion -= 4.0;
-            if p.saturation > 0.0 {
-                p.saturation = (p.saturation - 1.0).max(0.0);
-            } else if hungrier {
-                p.food = p.food.saturating_sub(1);
-            }
-            p.health_dirty = true;
+            p.tires(hungrier);
         }
         let hurt = p.health < max;
         if regen && p.saturation > 0.0 && hurt && p.food >= 20 {
@@ -3980,8 +4000,9 @@ impl Sim {
     fn dig_side(&mut self, id: i32, action: Dig, x: i32, y: i32, z: i32, face: u8) {
         let world = self.world.clone();
         let Some(p) = self.players.get_mut(&id) else { return };
-        // (Who watches only may still give up what they dug before.)
-        if p.dead || p.gamemode == 3 && action != Dig::Abort {
+        // (Who only watches by now may still go on with what they dug before, though it will not break.)
+        let (watches, java) = (p.gamemode == 3, p.snap.edition == Edition::Java);
+        if p.dead || watches && !java && action != Dig::Abort {
             return;
         }
         // (Who has gone too far away can still give up.)
@@ -4006,6 +4027,8 @@ impl Sim {
         }
         let Some(p) = self.players.get_mut(&id) else { return };
         match action {
+            // (`blockActionRestricted`: also what is air goes back to them.)
+            Dig::Start if java && (watches || p.gamemode == 2 && registry().info(state).has(flag::AIR)) => self.resend_block(id, [x, y, z]),
             Dig::Start => {
                 if registry().info(state).has(flag::AIR) {
                     // What a Java client still sees there it digs for a tick, and nothing else.
@@ -4102,7 +4125,7 @@ impl Sim {
                     self.resend_block(id, [x, y, z]);
                     return;
                 }
-                let (at, start) = p.dug;
+                let (at, start, stage) = p.dug;
                 if at != [x, y, z] || registry().info(state).has(flag::AIR) {
                     return;
                 }
@@ -4116,7 +4139,7 @@ impl Sim {
                         self.resend_block(id, [x, y, z]);
                     }
                 } else if p.late_dig.is_none() {
-                    let begun = DigState { x, y, z, start, face, stage: -1, when_due: false };
+                    let begun = DigState { x, y, z, start, face, stage, when_due: false };
                     p.late_dig = Some(p.dig.take().unwrap_or(begun));
                 }
             }
@@ -4128,7 +4151,7 @@ impl Sim {
         let Some(p) = self.players.get_mut(&id) else { return };
         let (x, y, z, stage, java) = (dig.x, dig.y, dig.z, dig.stage, p.snap.edition == Edition::Java);
         let before = p.dig.replace(dig);
-        p.dug = ([x, y, z], self.tick);
+        p.dug = ([x, y, z], self.tick, stage);
         if let Some(late) = p.late_dig.as_mut() {
             late.stage = stage;
         }
