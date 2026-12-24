@@ -391,7 +391,7 @@ impl Sim {
             "glass_bottle" => {
                 self.used_stat(id, slot);
                 self.broadcast_near_except(Some(id), at, 16.0, Event::Sound { java: "item.bottle.fill", bedrock: "", pos: at, volume: 1.0, pitch: 1.0 });
-                self.sound_at(at, "", "bottle.fill", 1.0, 1.0);
+                self.sound_at(at, "", "bucket.fill.water", 1.0, 1.0);
                 // (In creative mode too.)
                 if let Some(pl) = self.players.get_mut(&id) {
                     let mut left = stack.clone();

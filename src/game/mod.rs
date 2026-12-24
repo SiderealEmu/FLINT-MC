@@ -489,6 +489,17 @@ pub struct Landing {
     pub state: u16,
 }
 
+/// A block that begins to fall as a thing of its own, or such a thing that has become a block
+/// again, for Bedrock clients.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Fall {
+    pub id: i32,
+    pub at: [i32; 3],
+    /// What is there now.
+    pub state: u16,
+    pub landed: bool,
+}
+
 /// Many blocks that changed together.
 #[derive(Debug)]
 pub struct ManyBlocks {
@@ -720,6 +731,8 @@ pub enum Event {
     /// A lowered spear hit something: its carrier `id` is jolted (Java entity event 2,
     /// Bedrock's actor event 80).
     KineticHit { id: i32 },
+    /// An actor event of a player that only Bedrock has.
+    BedrockPlayerEvent { id: i32, event: u8, data: i32 },
     /// `id` landed on a honey block, or slides down its side: drops of honey (Java entity
     /// events 54 and 53).
     HoneyDrops { id: i32, landed: bool },
@@ -1024,6 +1037,11 @@ pub enum Event {
     /// section by section, in the order they changed: `BlockChanged`, `BlocksChanged`.)
     #[serde(skip)]
     ManyBlocks(ManyBlocks),
+    /// Which of the blocks told next are where something began to fall or landed. A Bedrock
+    /// client changes from the one to the other without a gap if it knows that they belong
+    /// together.
+    #[serde(skip)]
+    BedrockFalls(Vec<Fall>),
     /// Falling blocks that became blocks: Java draws them until their chunk is built anew, or
     /// there would be nothing for a moment. For those who saw them fall.
     FallsLanded(Vec<Landing>),

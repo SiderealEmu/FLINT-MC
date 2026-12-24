@@ -1,8 +1,10 @@
 //! `[plugins] watch`: a plugin that changed in the folder is put to use without anyone asking,
-//! which is what somebody who writes one wants.
+//! which is what somebody who writes one wants. And plugins' settings files: what the owner
+//! changes there counts at once.
 
+use super::config::{OnDisk, on_disk};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, SystemTime};
 
 /// How long a file has to stay as it is before it counts as written.
@@ -47,6 +49,51 @@ pub fn start(folder: PathBuf) -> Option<mpsc::Receiver<()>> {
         log::error!("cannot watch the plugins folder: {e}");
     }
     watching.ok().map(|_| rx)
+}
+
+/// Hears of changes in plugins' settings files, for as long as it is there.
+pub struct Configs {
+    changes: mpsc::Receiver<(String, OnDisk)>,
+    _here: Arc<()>,
+}
+
+impl Configs {
+    /// Watch the settings file of each of these plugins. None: there are none.
+    pub fn watch(files: Vec<(String, PathBuf)>) -> Option<Configs> {
+        if files.is_empty() {
+            return None;
+        }
+        let look = |file: &Path| std::fs::metadata(file).ok().map(|m| (m.len(), m.modified().ok()));
+        let (tx, changes) = mpsc::channel();
+        let here = Arc::new(());
+        let there = Arc::downgrade(&here);
+        // (As they were last told of, and as they were a moment ago.)
+        let mut all: Vec<_> = files.into_iter().map(|(id, file)| (look(&file), look(&file), id, file)).collect();
+        let watching = std::thread::Builder::new().name("flint-settings-watch".into()).spawn(move || {
+            while there.strong_count() > 0 {
+                std::thread::sleep(REST);
+                for (told, seen, id, file) in &mut all {
+                    let now = look(file);
+                    // Still being written? Wait until two looks agree.
+                    if now != *seen {
+                        *seen = now;
+                    } else if now != *told {
+                        *told = now;
+                        let _ = tx.send((id.clone(), on_disk(file)));
+                    }
+                }
+            }
+        });
+        if let Err(e) = &watching {
+            log::error!("cannot watch the plugins' settings: {e}");
+        }
+        watching.ok().map(|_| Configs { changes, _here: here })
+    }
+
+    /// The next plugin whose file is another one now, and what is in it.
+    pub fn next(&self) -> Option<(String, OnDisk)> {
+        self.changes.try_recv().ok()
+    }
 }
 
 #[cfg(test)]

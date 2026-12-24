@@ -311,6 +311,14 @@ pub enum Sampler {
     SliceY(Box<Sampler>, i32),
     SliceZ(Box<Sampler>, i32),
     SliceXz(Box<Sampler>, i32, i32),
+    /// The input at a place so many blocks away.
+    Moved(Box<Sampler>, [i32; 3]),
+    /// The input at a place as many blocks away as these say (no `y`: the input is the same at all
+    /// heights, and is asked at 0).
+    Warp { input: Box<Sampler>, x: Box<Sampler>, y: Option<Box<Sampler>>, z: Box<Sampler> },
+    /// To be asked for a chunk at once, never in parts (`sample_in_parts`): how a `Warp` goes about
+    /// it hangs on how many blocks are asked for.
+    Undivided(Box<Sampler>),
     FindTopSurface { density: Box<Sampler>, upper: Box<Sampler>, lower: i32, cell: i32 },
     Spline(Box<SampSpline>),
     Gradient { axis: Axis, g: Gradient, from_value: f32, factor: f32 },
@@ -381,7 +389,7 @@ impl Sampler {
     /// takes are only as large as one part. What the parts share, the noise at the corners
     /// of the cells, is sampled once for the whole volume (`upscale_planned`).
     pub fn sample_in_parts(&self, ctx: &mut Ctx, out: &mut [f32], vol: &Volume) {
-        if vol.size_x <= PART || vol.size_y == 1 || vol.step_x != 1 || ctx.whole.is_some() {
+        if vol.size_x <= PART || vol.size_y == 1 || vol.step_x != 1 || ctx.whole.is_some() || matches!(self, Sampler::Undivided(_)) {
             return self.sample_volume(ctx, out, vol);
         }
         ctx.whole = Some((vol.min_x, vol.size_x));
@@ -778,6 +786,12 @@ impl Sampler {
                     ctx.release(ib);
                 }
             }
+            Moved(input, [x, y, z]) => {
+                let iv = Volume { min_x: vol.min_x.wrapping_add(*x), min_y: vol.min_y.wrapping_add(*y), min_z: vol.min_z.wrapping_add(*z), ..*vol };
+                input.sample_volume(ctx, out, &iv);
+            }
+            Warp { input, x, y, z } => warp(ctx, input, [Some(x), y.as_ref(), Some(z)], out, vol),
+            Undivided(i) => i.sample_volume(ctx, out, vol),
             FindTopSurface { density, upper, lower, cell } => {
                 assert_eq!(vol.size_y, 1, "find_top_surface needs a flat volume");
                 upper.sample_volume(ctx, out, vol);
@@ -1000,6 +1014,14 @@ impl Sampler {
             SliceY(i, sy) => i.sample_value(ctx, x, *sy, z),
             SliceZ(i, sz) => i.sample_value(ctx, x, y, *sz),
             SliceXz(i, sx, sz) => i.sample_value(ctx, *sx, y, *sz),
+            Moved(i, by) => i.sample_value(ctx, x.wrapping_add(by[0]), y.wrapping_add(by[1]), z.wrapping_add(by[2])),
+            Warp { input, x: bx, y: by, z: bz } => {
+                let to_x = x.wrapping_add(bx.sample_value(ctx, x, y, z) as i32);
+                let to_y = by.as_ref().map_or(0, |by| y.wrapping_add(by.sample_value(ctx, x, y, z) as i32));
+                let to_z = z.wrapping_add(bz.sample_value(ctx, x, y, z) as i32);
+                input.sample_value(ctx, to_x, to_y, to_z)
+            }
+            Undivided(i) => i.sample_value(ctx, x, y, z),
             FindTopSurface { density, upper, lower, cell } => {
                 let ub = upper.sample_value(ctx, x, y, z);
                 find_surface(ctx, density, x, z, ub, *lower, *cell) as f32
@@ -1022,6 +1044,46 @@ impl Sampler {
             }
         }
     }
+}
+
+/// `DomainWarpFunction`: `input` where the blocks of `vol` are moved to. If those places lie close
+/// together, all of the box round them is asked for at once, else each by itself.
+fn warp(ctx: &mut Ctx, input: &Sampler, by: [Option<&Box<Sampler>>; 3], out: &mut [f32], vol: &Volume) {
+    let mut places = vec![[0i32; 3]; vol.size()];
+    let (mut min, mut max) = ([0i32; 3], [0i32; 3]);
+    for (axis, by) in by.iter().enumerate() {
+        let Some(by) = by else { continue };
+        by.sample_volume(ctx, out, vol);
+        (min[axis], max[axis]) = (i32::MAX, i32::MIN);
+        let mut i = 0;
+        for x in 0..vol.size_x {
+            for z in 0..vol.size_z {
+                for y in 0..vol.size_y {
+                    let here = [vol.block_x(x), vol.block_y(y), vol.block_z(z)][axis];
+                    let to = here.wrapping_add(out[i] as i32);
+                    places[i][axis] = to;
+                    min[axis] = min[axis].min(to);
+                    max[axis] = max[axis].max(to);
+                    i += 1;
+                }
+            }
+        }
+    }
+    let size = [0, 1, 2].map(|a| max[a] as i64 - min[a] as i64 + 1);
+    let all = size[0].checked_mul(size[1]).and_then(|n| n.checked_mul(size[2]));
+    if all.is_none_or(|n| n > i32::MAX as i64 || n > vol.size() as i64 * 16) {
+        for (o, p) in out.iter_mut().zip(&places) {
+            *o = input.sample_value(ctx, p[0], p[1], p[2]);
+        }
+        return;
+    }
+    let iv = Volume::blocks(size[0] as i32, size[1] as i32, size[2] as i32, min[0], min[1], min[2]);
+    let mut ib = ctx.acquire(iv.size());
+    input.sample_volume(ctx, &mut ib, &iv);
+    for (o, p) in out.iter_mut().zip(&places) {
+        *o = ib[iv.index(p[0] - min[0], p[1] - min[1], p[2] - min[2])];
+    }
+    ctx.release(ib);
 }
 
 fn find_surface(ctx: &mut Ctx, density: &Sampler, x: i32, z: i32, upper: f32, lower: i32, cell: i32) -> i32 {

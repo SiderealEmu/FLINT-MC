@@ -232,6 +232,10 @@ the process, systemd). The connection side is in `src/java/conn.rs` (`Record`, `
   They open the sign again.
 - Java players who are carried over keep the resource pack they have: what a plugin adds in an
   update looks right to them after they join again.
+- Blocks that a piston began to push in the last tenth of a second before the switch can stay
+  stuck where they are.
+- A player who is digging, eating or drawing a bow at that instant has to let go of the button
+  and start again. No items are lost.
 - It needs the same machine: this is not a way to move a server to another host.
 - On Windows the same mechanism is used (inherited socket handles); SIGHUP does not exist
   there, so use the console, RCON or `watch`.

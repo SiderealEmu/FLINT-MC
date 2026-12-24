@@ -315,3 +315,50 @@ fn a_path_that_ends_in_a_bracket() {
     assert!(said.contains("Could not parse command: Index 21 out of bounds for length 21"), "{said}");
     assert!(cmd(&mut s, "data get storage x a[]a").contains("Expected '.'"));
 }
+
+/// `/forceload add` waits for a chunk that is not there, and with it everything that was forced or
+/// given up counts (as `ServerLevel.setChunkForced` does it). What vanilla said is written here.
+#[test]
+fn a_forced_chunk_is_there_at_once() {
+    let Some(_) = super::commands::start_packs::own_process(module_path!(), "a_forced_chunk_is_there_at_once") else { return };
+    let mut s = sim("forced-at-once");
+    s.run_tick();
+    cmd(&mut s, "scoreboard objectives add o dummy");
+    let look = |name: &str, x: i32, z: i32| {
+        let say = format!("run scoreboard players add {name}");
+        format!("scoreboard players set {name} o 0\nexecute unless block {x} 0 {z} bedrock {say} o 1\nexecute if loaded {x} 0 {z} {say} o 2\n")
+    };
+    let first = [
+        look("a", 1000, 1000),
+        "forceload add 1000 1000\n".into(),
+        look("b", 1000, 1000) + &look("c", 1032, 1000) + &look("d", 1048, 1000),
+        // (This one is there already, on the edge: nothing is waited for.)
+        "forceload add 1032 1000\n".into(),
+        look("e", 1064, 1000),
+        "forceload remove 1000 1000\n".into(),
+        look("f", 968, 1000),
+        "forceload add 3000 3000\n".into(),
+        look("g", 3000, 3000) + &look("h", 984, 1000) + &look("i", 1064, 1000),
+        "setblock 3000 0 3000 stone\nexecute if block 3000 0 3000 stone run scoreboard players set set o 1\n".into(),
+    ];
+    let second = [
+        look("a", 3000, 3000) + &look("b", 3032, 3000),
+        "forceload add 3032 3000\n".into(),
+        look("c", 3032, 3000),
+        "forceload add 5000 5000\n".into(),
+        look("d", 3032, 3000) + &look("e", 5000, 5000),
+        "forceload remove 3032 3000\n".into(),
+        look("f", 3032, 3000),
+    ];
+    super::tag_tests::write_pack(&s, "p", &[("a/function/first.mcfunction", &first.concat()), ("a/function/second.mcfunction", &second.concat())]);
+    cmd(&mut s, "datapack list");
+    cmd(&mut s, "datapack enable \"file/p\"");
+    let scores = |s: &mut Sim, names: &str| -> String {
+        names.split(' ').map(|n| cmd(s, &format!("scoreboard players get {n} o")).split(' ').nth(2).unwrap_or("?").to_string()).collect()
+    };
+    cmd(&mut s, "function a:first");
+    assert_eq!(scores(&mut s, "a b c d e f g h i set"), "0110011011");
+    s.run_tick();
+    cmd(&mut s, "function a:second");
+    assert_eq!(scores(&mut s, "a b c d e f"), "311313");
+}

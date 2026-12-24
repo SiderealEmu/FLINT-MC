@@ -442,6 +442,9 @@ impl Behavior for Dolphin {
         }
         Interact::Consume(use_item(item, player))
     }
+    fn eats(&self, _m: &Mob, item: &ItemStack) -> bool {
+        FISHES.has(item.id)
+    }
     fn ambient_sound(&self, m: &mut Mob) -> (&'static str, &'static str) {
         if m.in_water() { ("entity.dolphin.ambient_water", "ambient.in.water") } else { ("entity.dolphin.ambient", "ambient") }
     }

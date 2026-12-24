@@ -143,7 +143,7 @@ type Client struct {
 	// For `watch`: only packets that could not be read are kept.
 	forget               bool
 	rawPackets, rawBytes atomic.Int64
-	rawPacked            atomic.Int64 // the batches as they came, compressed
+	rawPacked            atomic.Int64        // the batches as they came, compressed
 	rawKinds             map[uint32][2]int64 // by packet id: how many, and their bytes
 
 	closed chan struct{}
@@ -603,6 +603,10 @@ func (c *Client) handle(p packet.Packet) {
 			c.World.Set(int(pk.Position[0]), int(pk.Position[1]), int(pk.Position[2]), pk.NewBlockRuntimeID)
 		} else if pk.Layer == 1 {
 			c.World.SetExtra(int(pk.Position[0]), int(pk.Position[1]), int(pk.Position[2]), pk.NewBlockRuntimeID)
+		}
+	case *packet.UpdateBlockSynced:
+		if pk.Layer == 0 {
+			c.World.Set(int(pk.Position[0]), int(pk.Position[1]), int(pk.Position[2]), pk.NewBlockRuntimeID)
 		}
 	case *packet.UpdateSubChunkBlocks:
 		for _, ch := range pk.Blocks {

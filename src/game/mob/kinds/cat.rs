@@ -382,6 +382,7 @@ impl Behavior for Cat {
                     if let Some(c) = crate::game::recipe::dye_color(item) {
                         if super::wolf::takes_dye(m, item) {
                             cx.push(Action::SoundFrom { id: m.id, java: "item.dye.use", bedrock: "", pos: m.pos, volume: 1.0, pitch: 1.0, source: 7, mob: None, except: None });
+                            super::animal::dye_heard(m, cx);
                             set_collar(m, c as i32);
                             m.persistent = true;
                             return Interact::Consume(use_item(item, player));

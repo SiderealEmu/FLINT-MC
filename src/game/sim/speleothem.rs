@@ -51,11 +51,11 @@ impl Sp {
         }
     }
     /// Level event for a fallen stalactite breaking (`getStalactiteLandingSound`).
-    fn landing_event(self) -> (i32, i32) {
+    fn landing_event(self) -> i32 {
         match self {
-            Sp::Dripstone => (1045, 1064),
-            Sp::Icicle => (1055, 0),
-            Sp::Sulfur => (1052, 0),
+            Sp::Dripstone => 1045,
+            Sp::Icicle => 1055,
+            Sp::Sulfur => 1052,
         }
     }
 }
@@ -215,8 +215,12 @@ impl Sim {
     /// `Fallable.onBrokenAfterFall` for speleothems: the landing sound.
     pub(super) fn speleothem_broken_after_fall(&mut self, state: u16, p: P, silent: bool) {
         if let (Some(k), false) = (kind_of(state), silent) {
-            let (java, bedrock) = k.landing_event();
-            self.broadcast_near(pos_f(p), 64.0, Event::LevelEvent { x: p[0], y: p[1], z: p[2], java, bedrock, data: 0 });
+            self.broadcast_near(pos_f(p), 64.0, Event::LevelEvent { x: p[0], y: p[1], z: p[2], java: k.landing_event(), bedrock: 0, data: 0 });
+            // The bits of the block, and the sound.
+            let data = crate::data::java_to_bedrock()[state as usize] as i32;
+            for id in [2021, 1064] {
+                self.broadcast_near(pos_f(p), 64.0, Event::BedrockLevelEvent { pos: p.map(|c| c as f32), id, data });
+            }
         }
     }
 

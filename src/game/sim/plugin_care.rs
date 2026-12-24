@@ -2,21 +2,22 @@
 //! which there are. The rest is for level 4: why one does not run and what to do about it,
 //! what a changed folder would bring, switching plugins on and off, which plugin kept something
 //! from happening, and getting plugins and their newer versions from the network. (`/plugins
-//! times` is in `plugin_times.rs`.)
+//! times` is in `plugin_times.rs`, `/plugins settings` in `plugin_config.rs`.)
 
 use super::plugins::strip_codes;
 use super::*;
 use crate::game::sim::commands::Origin;
+use crate::plugin::menu::Do;
 use crate::plugin::powers::{self, EVERY, EVERYTHING, Power, Powers, Rules};
 use crate::plugin::room;
 use crate::plugin::updates::{self, Answer, Have, Wish};
 use crate::plugin::{self as pl, API_VERSION, Asked, AskedBy, Downloads, Standing};
 use crate::text::Text;
 
-const USAGE: &str = "§cUsage: /plugins [list|check|reload|stopped|room|times [<plugin>]|on <plugin>|off <plugin>|forbid <plugin> <what>|allow <plugin> <what>|updates|update <plugin>|update all|back <plugin>|get <address> [<plugin>]|words [<text>]|<plugin>]";
+const USAGE: &str = "§cUsage: /plugins [list|menu [<plugin>]|check|reload|stopped|room|times [<plugin>]|on <plugin>|off <plugin>|forbid <plugin> <what>|allow <plugin> <what>|updates|update <plugin>|update all|back <plugin>|get <address> [<plugin>]|words [<text>]|settings [<plugin> [<setting> [<value>]]]|<plugin>]";
 
 /// What `/plugins` takes besides plugins' names.
-const WORDS: [&str; 15] = ["allow", "back", "check", "forbid", "get", "list", "off", "on", "reload", "room", "stopped", "times", "update", "updates", "words"];
+const WORDS: [&str; 17] = ["allow", "back", "check", "forbid", "get", "list", "menu", "off", "on", "reload", "room", "settings", "stopped", "times", "update", "updates", "words"];
 
 /// `3 s`, `5 min`, `2 h`.
 fn ago(secs: u64) -> String {
@@ -53,7 +54,7 @@ fn powers_told(p: &Standing) -> Vec<String> {
 }
 
 /// How much of the room for what plugins add is taken, and by whom.
-fn room_told() -> Vec<String> {
+pub(super) fn room_told() -> Vec<String> {
     let rooms = room::rooms();
     if rooms.is_empty() {
         return vec!["§7The plugins add no blocks, items or pictures".into()];
@@ -87,8 +88,21 @@ impl Sim {
         let owner = who.is_none_or(|id| self.level_of(id) >= 4);
         let words: Vec<&str> = args.iter().map(String::as_str).collect();
         let lines = match words[..] {
-            [] | ["list"] => self.list_plugins(owner),
+            [] | ["list"] => {
+                let mut lines = self.list_plugins(owner);
+                if owner && matches!(origin, Origin::Player(_)) {
+                    lines.push("§7/plugins menu has all there is to do about them on buttons".into());
+                }
+                lines
+            }
             _ if !owner => vec!["§cUsage: /plugins".into()],
+            ["menu"] | ["menu", _] => match origin {
+                Origin::Player(id) => {
+                    let page = words.get(1).map_or(Do::List(0), |plugin| Do::Show(plugin.to_string()));
+                    return self.menu_do(id, page, Vec::new());
+                }
+                _ => vec!["§cThe menu is for players in the game. Here, /plugins and /plugins <plugin> tell the same".into()],
+            },
             ["check"] => return self.load_plugins_again(origin, true),
             ["reload"] => return self.load_plugins_again(origin, false),
             ["stopped"] => self.plugins_stopped(),
@@ -103,13 +117,15 @@ impl Sim {
             ["get", address] => return self.fetch_plugins(origin, Wish::Get(address.into(), None)),
             ["get", address, id] => return self.fetch_plugins(origin, Wish::Get(address.into(), Some(id.into()))),
             ["back", id] => return self.plugin_back(origin, id),
+            ["settings", ..] => return self.config_command(origin, &words[1..]),
             ["words"] => self.words_told(None, who),
             ["words", ..] => self.words_told(Some(&words[1..].join(" ")), who),
-            [id] => self.about_plugin(id),
+            [id] => self.about_plugin(id, true),
             _ => vec![USAGE.into()],
         };
+        let colours = matches!(origin, Origin::Player(_));
         for l in lines {
-            self.send_to(origin, Text::plain(l));
+            self.send_to(origin, Text::plain(if colours { l } else { strip_codes(&l) }));
         }
     }
 
@@ -125,15 +141,17 @@ impl Sim {
             [way, _] if way == "on" => ids(&|p| p.off),
             [way, _] if way == "off" => ids(&|p| !p.off),
             [way, _] if way == "times" => ids(&|p| p.runs),
+            [way, _] if way == "menu" => ids(&|_| true),
             [way, _] if way == "update" => ids(&|_| true).into_iter().chain(["all".to_string()]).collect(),
             [way, _] if way == "back" => updates::kept(&self.plugin_settings),
+            [way, more @ ..] if way == "settings" => self.config_words(more),
             [way, _] if way == "forbid" || way == "allow" => ids(&|_| true).into_iter().chain([EVERY.to_string()]).collect(),
             [way, _, _] if way == "forbid" || way == "allow" => Power::ALL.iter().map(|p| p.name()).chain([EVERYTHING]).map(String::from).collect(),
             _ => Vec::new(),
         }
     }
 
-    fn list_plugins(&self, owner: bool) -> Vec<String> {
+    pub(super) fn list_plugins(&self, owner: bool) -> Vec<String> {
         let Some(rt) = self.plugins.runtime() else { return vec!["§7No plugins".into()] };
         let color = |p: &Standing| match (p.runs, p.off) {
             (true, _) => "§a",
@@ -156,8 +174,8 @@ impl Sim {
         out
     }
 
-    /// Everything about one plugin.
-    fn about_plugin(&self, id: &str) -> Vec<String> {
+    /// Everything about one plugin. `typed`: with the commands that change it.
+    pub(super) fn about_plugin(&self, id: &str, typed: bool) -> Vec<String> {
         let Some(rt) = self.plugins.runtime() else { return vec!["§7No plugins".into()] };
         let all = rt.standings();
         let Some(p) = all.iter().find(|p| p.info.id == id) else {
@@ -171,7 +189,8 @@ impl Sim {
         }
         out.push(match (p.runs, p.off, &p.why) {
             (true, ..) => "§aIt runs".into(),
-            (_, true, _) => format!("§7It is switched off (/plugins on {id})"),
+            (_, true, _) if typed => format!("§7It is switched off (/plugins on {id})"),
+            (_, true, _) => "§7It is switched off".into(),
             (.., Some(why)) => format!("§cIt does not run: {why}"),
             _ => "§cIt does not run".into(),
         });
@@ -211,13 +230,14 @@ impl Sim {
             out.push(format!("Commands: /{}", p.commands.join(", /")));
         }
         out.extend(powers_told(p));
+        out.extend(self.configs_told(id).filter(|_| typed));
         if let Some(from) = updates::source(&self.plugin_settings, i) {
             out.push(format!("Newer versions: {from}"));
         }
         out
     }
 
-    fn plugins_stopped(&self) -> Vec<String> {
+    pub(super) fn plugins_stopped(&self) -> Vec<String> {
         let list = self.plugins.runtime().map(|r| r.stopped()).unwrap_or_default();
         if list.is_empty() {
             return vec!["§7No plugin has kept anything from happening since the plugins were loaded".into()];
@@ -240,45 +260,81 @@ impl Sim {
             let all = Power::ALL.iter().map(|p| format!("{} ({})", p.name(), p.said())).collect::<Vec<_>>().join(", ");
             return vec![format!("§cWhat may be forbidden: {all}, {EVERYTHING}")];
         };
+        vec![self.set_forbidden(id, powers, forbid)]
+    }
+
+    pub(super) fn set_forbidden(&self, id: &str, powers: Powers, forbid: bool) -> String {
         let folder = &self.plugin_settings.folder;
         let mut rules = Rules::read(folder);
         rules.set(id, powers, forbid);
         if let Err(e) = rules.write(folder) {
-            return vec![format!("§cCannot write down what is forbidden: {e}")];
+            return format!("§cCannot write down what is forbidden: {e}");
         }
-        rt.set_rules(&rules);
-        vec![match (id, forbid) {
+        if let Some(rt) = self.plugins.runtime() {
+            rt.set_rules(&rules);
+        }
+        match (id, forbid) {
             (EVERY, true) => format!("§eNo plugin may {}", powers.said()),
             (EVERY, false) => format!("§aPlugins may {}", powers.said()),
             (_, true) => format!("§e{id} may not {}", powers.said()),
             (_, false) => format!("§a{id} may {}", powers.said()),
-        }]
+        }
     }
 
-    fn switch_plugin(&mut self, origin: Origin, id: &str, on: bool) {
+    /// The plugins that run now and do not without this one.
+    pub(super) fn needed_by(&self, id: &str) -> Vec<String> {
         let all = self.plugins.runtime().map(|r| r.standings()).unwrap_or_default();
-        let answer = match all.iter().find(|p| p.info.id == id) {
+        let gives = |p: &Standing, name: &str| p.info.id == name || p.info.offers.iter().any(|o| o == name);
+        let mut gone = vec![id.to_string()];
+        // (Those that need one that needs it, too.)
+        while let Some(p) = all.iter().find(|p| {
+            let there = |name: &str| all.iter().any(|o| o.runs && !gone.contains(&o.info.id) && gives(o, name));
+            let had = |name: &str| all.iter().any(|o| o.runs && gives(o, name));
+            p.runs && !gone.contains(&p.info.id) && p.info.needs.iter().any(|n| !n.optional && had(&n.id) && !there(&n.id))
+        }) {
+            gone.push(p.info.id.clone());
+        }
+        gone.split_off(1)
+    }
+
+    /// Note that a plugin is to run, or not. The next load goes by it.
+    pub(super) fn switched(&self, id: &str, on: bool) -> Result<(), String> {
+        let all = self.plugins.runtime().map(|r| r.standings()).unwrap_or_default();
+        match all.iter().find(|p| p.info.id == id) {
             None => Err(format!("There is no plugin {id}")),
             Some(p) if p.off != on => Err(format!("{id} is {} already", if on { "on" } else { "off" })),
             Some(_) if self.plugins.reloading.is_some() => Err("The plugins are being reloaded: try again in a moment".into()),
             Some(_) => pl::switch(&self.plugin_settings, id, on),
-        };
-        match answer {
+        }
+    }
+
+    fn switch_plugin(&mut self, origin: Origin, id: &str, on: bool) {
+        match self.switched(id, on) {
             Ok(()) => self.load_plugins_again(origin, false),
             Err(why) => self.send_to(origin, Text::plain(format!("§c{why}"))),
         }
     }
 
     /// The plugins there are, as far as getting newer ones goes.
-    fn plugins_here(&self, which: impl Fn(&Standing) -> bool) -> Vec<Have> {
+    pub(super) fn plugins_here(&self, which: impl Fn(&Standing) -> bool) -> Vec<Have> {
         let all = self.plugins.runtime().map(|r| r.standings()).unwrap_or_default();
         all.into_iter().filter(|p| which(p)).map(|p| Have { id: p.info.id, version: p.info.version, file: p.file, updates: p.info.updates, wants: p.wants }).collect()
     }
 
-    /// Get plugins from the network, or ask there about newer versions, if the owner lets
-    /// whoever asks for it. The game goes on meanwhile.
     fn fetch_plugins(&mut self, origin: Origin, wish: Wish) {
         let by = if let Origin::Player(id) = origin { AskedBy::Player(id) } else { AskedBy::Console };
+        let answer = match self.fetch_begun(by, wish) {
+            Err(no) => format!("§c{no}"),
+            // (RCON gets what is said by now, and nothing later.)
+            Ok(answer) if by == AskedBy::Console => format!("§7{answer}: the log says what comes of it"),
+            Ok(answer) => format!("§7{answer}"),
+        };
+        self.send_to(origin, Text::plain(answer));
+    }
+
+    /// Get plugins from the network, or ask there about newer versions, if the owner lets
+    /// whoever asks for it. The game goes on meanwhile. What is being done, or why not.
+    pub(super) fn fetch_begun(&mut self, by: AskedBy, wish: Wish) -> Result<String, String> {
         let trouble = wish.trouble();
         let no = match (self.plugin_settings.downloads, &wish) {
             (Downloads::Nobody, _) => Some("flint.toml says that nobody gets plugins from here ([plugins], downloads)"),
@@ -290,21 +346,17 @@ impl Sim {
             _ if self.plugins.fetching.is_some() => Some("That is being done already: try again in a moment"),
             _ => trouble.as_deref(),
         };
-        let answer = match (no, &wish) {
-            (Some(no), _) => format!("§c{no}"),
-            (_, Wish::Look(_)) => "§7Asking for newer versions".into(),
-            (_, Wish::Update(all)) if all.len() == 1 => format!("§7Getting {}", all[0].id),
-            (_, Wish::Update(_)) => "§7Getting newer versions".into(),
-            (_, Wish::Get(address, _)) => format!("§7Getting the plugin at {address}"),
-        };
-        if no.is_none() {
-            // (RCON gets what is said by now, and nothing later.)
-            let answer = if by == AskedBy::Console { format!("{answer}: the log says what comes of it") } else { answer };
-            let s = self.plugin_settings.clone();
-            self.plugins.start_fetching(&s, by, wish);
-            return self.send_to(origin, Text::plain(answer));
+        if let Some(no) = no {
+            return Err(no.into());
         }
-        self.send_to(origin, Text::plain(answer));
+        let answer = match &wish {
+            Wish::Look(_) => "Asking for newer versions".into(),
+            Wish::Update(all) if all.len() == 1 => format!("Getting {}", all[0].id),
+            Wish::Update(_) => "Getting newer versions".into(),
+            Wish::Get(address, _) => format!("Getting the plugin at {address}"),
+        };
+        let s = self.plugin_settings.clone();
+        if self.plugins.start_fetching(&s, by, wish) { Ok(answer) } else { Err("That went wrong: the log says more".into()) }
     }
 
     /// What was got from the network is here: put it in the folder and say what came of it.
@@ -333,28 +385,32 @@ impl Sim {
         for l in lines {
             self.tell_who_asked(by, l);
         }
-        if changed {
-            self.plugins.start_reload(&s, by, false);
+        if !changed || !self.plugins.start_reload(&s, by, false) {
+            self.menu_done(by);
         }
     }
 
     /// Put the version of a plugin back that an update took the place of.
-    fn plugin_back(&mut self, origin: Origin, id: &str) {
+    pub(super) fn version_back(&self, id: &str) -> Result<(), String> {
+        if self.plugins.reloading.is_some() || self.plugins.fetching.is_some() {
+            return Err("The plugins are being changed: try again in a moment".into());
+        }
         let here = self.plugins_here(|p| p.info.id == id).pop();
-        let done = if self.plugins.reloading.is_some() || self.plugins.fetching.is_some() {
-            Err("The plugins are being changed: try again in a moment".into())
-        } else {
-            updates::back(&self.plugin_settings, id, here.as_ref().map(|h| h.file.as_str()))
-        };
-        match done {
+        updates::back(&self.plugin_settings, id, here.as_ref().map(|h| h.file.as_str()))
+    }
+
+    fn plugin_back(&mut self, origin: Origin, id: &str) {
+        match self.version_back(id) {
             Ok(()) => self.load_plugins_again(origin, false),
             Err(why) => self.send_to(origin, Text::plain(format!("§c{why}"))),
         }
     }
 
-    /// Tell whoever asked for something how it went, later on.
-    fn tell_who_asked(&mut self, by: AskedBy, line: String) {
+    /// Tell whoever asked for something how it went, later on: in the chat, or in the form they
+    /// wait with.
+    pub(super) fn tell_who_asked(&mut self, by: AskedBy, line: String) {
         match by {
+            AskedBy::Player(id) if self.menu_hears(id, &line) => {}
             AskedBy::Player(id) => self.send_to(Origin::Player(id), Text::plain(line)),
             _ => log::info!("{}", strip_codes(&line)),
         }
@@ -367,10 +423,9 @@ impl Sim {
         if self.plugins.busy() {
             return;
         }
-        let s = self.plugin_settings.clone();
         let by = if let Origin::Player(id) = origin { AskedBy::Player(id) } else { AskedBy::Console };
-        if !self.plugins.start_reload(&s, by, only_look) {
-            self.send_to(origin, Text::plain("§cThe plugins are being reloaded already"));
+        if let Err(why) = self.reload_begun(by, only_look) {
+            self.send_to(origin, Text::plain(format!("§c{why}")));
         } else if by == AskedBy::Console {
             // (RCON gets what is said by now, and nothing later.)
             let what = if only_look {
@@ -380,6 +435,11 @@ impl Sim {
             };
             self.send_to(origin, Text::plain(what));
         }
+    }
+
+    pub(super) fn reload_begun(&mut self, by: AskedBy, only_look: bool) -> Result<(), String> {
+        let s = self.plugin_settings.clone();
+        if self.plugins.start_reload(&s, by, only_look) { Ok(()) } else { Err("The plugins are being reloaded already".into()) }
     }
 
     /// A file in the plugins folder changed (`[plugins] watch`): the same without a command.
