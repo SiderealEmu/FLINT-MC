@@ -383,6 +383,7 @@ impl Sim {
         }
         p.portal.won_game = false;
         p.lands_in_a_new_body(self.s.gamemode);
+        self.item_cooldowns.retain(|(who, _), _| *who != id);
         let from = p.snap.dim;
         self.starts_over(id);
         let (dim, at, yaw, pitch) = self.respawn_target(id, false, true);

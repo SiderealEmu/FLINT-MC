@@ -1855,6 +1855,11 @@ pub fn registry() -> &'static Registry {
             let name = r.s();
             biomes.push((name, r.u16() as i16));
         }
+        // (Those that a pack takes away are none. Someone has to live somewhere, though.)
+        let gone = |b: &(&str, i16)| super::start_files::gone(&format!("worldgen/biome/{}", b.0));
+        if !biomes.iter().all(gone) {
+            biomes.retain(|b| !gone(b));
+        }
         // The data packs' own biomes, in the order vanilla's registry has them all.
         let mut own: Vec<&'static str> = super::start_files::entries("worldgen/biome").map(|(id, _)| id).filter(|id| !biomes.iter().any(|b| b.0 == *id)).collect();
         if !own.is_empty() {

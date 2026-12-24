@@ -638,6 +638,7 @@ fn all_timelines() -> &'static Timelines {
     ALL.get_or_init(|| {
         let mut ids: Vec<String> = crate::vanilla::datapack()
             .names()
+            .filter(|n| !start_files::gone(n))
             .filter_map(|n| n.strip_prefix("timeline/"))
             .chain(start_files::added("timeline/").filter_map(|n| n.strip_prefix("timeline/")))
             .map(start_files::full)

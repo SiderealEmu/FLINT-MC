@@ -1148,12 +1148,12 @@ impl Sim {
             return None;
         }
         if nbt.0.is_empty() {
-            if own.is_some() || !t.is_a(mob::types_gen::base::MOB) && !t.is_a(mob::types_gen::base::ABSTRACTMINECART) {
+            if own.is_some() {
                 return self.summon(name, pos);
             }
             // This one is read from data as well, which says no more than its type: what is on by
             // itself is off (such a villager picks nothing up, an elder guardian may despawn, a
-            // cart is not in its first tick).
+            // cart is not in its first tick, a cloud has the colour of no potion).
             let mut c = crate::nbt::Compound::new();
             c.insert("id", crate::nbt::Tag::String(format!("minecraft:{}", t.name)));
             let id = self.alloc_id();
@@ -2371,7 +2371,9 @@ impl Sim {
         if !hurt {
             return;
         }
-        self.dealt_stats(id, target, dealt);
+        if living {
+            self.dealt_stats(id, target, dealt);
+        }
         self.adv_mob_hurt(target, &blow, total);
         let now = self.world.game_time();
         if let Some(a) = self.players.get_mut(&id) {

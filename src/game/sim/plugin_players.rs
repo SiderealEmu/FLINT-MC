@@ -390,8 +390,9 @@ impl Sim {
         let ids: Vec<i32> = self.players.all_ids().copied().collect();
         for id in ids {
             let Some(p) = self.players.get(&id) else { continue };
-            if p.fly_allowed || p.fly_speed != 1.0 {
-                self.plug_set_flight(id, pl::Flight { allowed: false, flying: p.is_flying(), speed: 1.0 });
+            let own = p.saved_speeds().0;
+            if p.fly_allowed || p.fly_speed != own {
+                self.plug_set_flight(id, pl::Flight { allowed: false, flying: p.is_flying(), speed: own });
             }
             self.plug_hold_still(id, false);
             self.plug_show_real(id);

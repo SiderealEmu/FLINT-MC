@@ -12,6 +12,8 @@ pub mod block_entities;
 pub mod sounds;
 pub mod start_files;
 pub mod entity_tags;
+pub mod packjson;
+pub mod pattern;
 pub mod reloaded;
 pub mod entry_check;
 pub mod frozen;
@@ -94,7 +96,7 @@ fn bedrocks_water() -> bool {
 
 /// A registry's packet with the data packs' entries, and with Bedrock's water in the biomes they
 /// leave alone if that is wanted. None: vanilla's packet will do.
-fn with_pack_entries(reg: &str, vanilla: Vec<&str>, water: bool) -> Option<Vec<u8>> {
+fn with_pack_entries(reg: &str, mut vanilla: Vec<&str>, water: bool) -> Option<Vec<u8>> {
     use crate::net::buf::Put;
     use std::borrow::Cow;
     let mut own: std::collections::BTreeMap<String, Cow<serde_json::Value>> = start_files::entries(reg).map(|(id, v)| (start_files::full(id), Cow::Borrowed(&**v))).collect();
@@ -107,7 +109,9 @@ fn with_pack_entries(reg: &str, vanilla: Vec<&str>, water: bool) -> Option<Vec<u
             }
         }
     }
-    if own.is_empty() {
+    let before = vanilla.len();
+    vanilla.retain(|name| !start_files::gone(&format!("{reg}/{}", name.strip_prefix("minecraft:").unwrap_or(name))));
+    if own.is_empty() && vanilla.len() == before {
         return None;
     }
     let mut names: Vec<String> = vanilla.into_iter().map(start_files::full).collect();
@@ -122,10 +126,33 @@ fn with_pack_entries(reg: &str, vanilla: Vec<&str>, water: bool) -> Option<Vec<u
         let data = own.get(&n);
         out.bool(data.is_some());
         if let Some(v) = data {
-            crate::nbt::write_network(&crate::world::worldgen::structure::template::json_to_nbt(&network_form(reg, v)), &mut out);
+            let mut entry = crate::world::worldgen::structure::template::json_to_nbt(&network_form(reg, v));
+            if reg == "dialog" {
+                small_numbers(&mut entry);
+            }
+            crate::nbt::write_network(&entry, &mut out);
         }
     }
     Some(out)
+}
+
+/// The data a dialog's button sends along (`additions`) is any there is: from a file its numbers
+/// are of the smallest kind. (Nothing here may ask for a registry: they are being put together.)
+fn small_numbers(t: &mut crate::nbt::Tag) {
+    use crate::nbt::Tag;
+    match t {
+        Tag::List(_, l) => l.iter_mut().for_each(small_numbers),
+        Tag::Compound(c) => {
+            for (k, v) in &mut c.0 {
+                if &**k == "additions" {
+                    *v = crate::game::component_format::smallest(v);
+                } else {
+                    small_numbers(v);
+                }
+            }
+        }
+        _ => {}
+    }
 }
 
 /// What of an entry a client is sent (vanilla's `NETWORK_CODEC`s): how a biome looks and

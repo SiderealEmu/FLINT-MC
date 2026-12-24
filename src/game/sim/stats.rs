@@ -38,7 +38,7 @@ impl Sim {
         self.award_stat(id, Stat::item(ty, item), n);
     }
 
-    /// `ServerPlayer.resetStat`: the counter goes to zero and its scores are removed.
+    /// `ServerPlayer.resetStat`: the counter goes to zero and its scores with it.
     pub(in crate::game::sim) fn reset_stat(&mut self, id: i32, stat: Stat) {
         let Some(p) = self.players.get_mut(&id) else { return };
         p.stats.set(stat, 0);
@@ -226,12 +226,11 @@ impl Sim {
         }
     }
 
-    /// A player hit something (`Player.damageStatsAndHearts`): the health it cost, in tenths
-    /// of a point, and for a good hit the dark hearts that fly off.
+    /// A player hit something living (`Player.damageStatsAndHearts`): the health it cost, in tenths
+    /// of a point (a blow that cost none counts as one of nothing), and for a good hit the dark
+    /// hearts that fly off.
     pub(in crate::game::sim) fn dealt_stats(&mut self, id: i32, target: i32, dealt: f32) {
-        if dealt > 0.0 {
-            self.award_custom(id, custom::DAMAGE_DEALT, (dealt * 10.0).round() as i32);
-        }
+        self.award_custom(id, custom::DAMAGE_DEALT, (dealt * 10.0).round() as i32);
         // (Bedrock has no such hearts.)
         if dealt > 2.0 && !crate::looks::is(crate::looks::Style::Bedrock) {
             let at = match (self.players.get(&target), self.mobs.list.get(&target)) {
@@ -407,7 +406,7 @@ mod tests {
         s.player_stats_tick(id);
         assert_eq!(s.score_of(&name, "rest"), Some(1));
         s.death_stats(id, None);
-        assert_eq!(s.score_of(&name, "rest"), None, "a reset stat removes its score");
+        assert_eq!(s.score_of(&name, "rest"), Some(0), "a reset stat has a score of 0");
         assert_eq!(s.score_of(&name, "jumps"), Some(3));
     }
 

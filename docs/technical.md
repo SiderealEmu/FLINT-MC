@@ -976,8 +976,8 @@ what it sends.
   teams, objectives, boss bars and functions, which are told again when they change. RCON
   speaks vanilla's protocol.
 - Data packs and functions: packs in the world's `datapacks` folder (folders or zip files,
-  with `pack.mcmeta` overlays) are enabled like vanilla (level.dat `DataPacks`, new packs
-  switched on). Their `.mcfunction` files run with `/function`, macros (`$` lines with
+  with `pack.mcmeta` overlays, and a `filter` that takes away files of the packs below, vanilla's
+  among them) are enabled like vanilla (level.dat `DataPacks`, new packs switched on). Their `.mcfunction` files run with `/function`, macros (`$` lines with
   arguments from NBT, storage, blocks or entities), `return`, `return run`, `execute if
   function`, function tags with `#minecraft:load` and `#minecraft:tick`, `/schedule` (saved
   in `scheduled_events.dat`), `/datapack` and `/reload`, within `max_command_sequence_length`.

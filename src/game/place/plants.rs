@@ -1,10 +1,10 @@
 //! `getStateForPlacement` and `canSurvive` of plants that hang, climb or grow in columns.
 
 use super::*;
-use crate::world::worldgen::feature::level::{self as wl, Dir, P};
+use crate::world::worldgen::feature::{level::{Dir, P}, survive::View};
 
 /// `MultifaceBlock.canAttachTo`: a full face of the neighbour towards the block.
-fn attaches(world: &World, p: P, d: Dir) -> bool {
+fn attaches(world: &impl View, p: P, d: Dir) -> bool {
     crate::world::worldgen::feature::basic::can_attach_to(world, p, d)
 }
 
@@ -20,14 +20,14 @@ fn column(cls: &str) -> Option<(Dir, &'static str, &'static str)> {
 }
 
 /// `canSurvive` of these plants; None for any other block.
-pub(super) fn can_survive(world: &World, p: P, state: u16) -> Option<bool> {
-    let at = |q: P| world.get_block(q.x, q.y, q.z);
+pub(super) fn can_survive(world: &impl View, p: P, state: u16) -> Option<bool> {
+    let at = |q: P| world.get(q);
     let is = |s: u16, n: &str| name(s) == n;
     let cls = class(state);
     if let Some((grow, head, body)) = column(cls) {
         let q = p.rel(grow.opposite());
         let on = at(q);
-        return Some(!(head == "kelp" && in_tag("cannot_support_kelp", on)) && (is(on, head) || is(on, body) || wl::facts().sturdy(world.support(q.x, q.y, q.z), grow)));
+        return Some(!(head == "kelp" && in_tag("cannot_support_kelp", on)) && (is(on, head) || is(on, body) || world.sturdy(q, grow)));
     }
     Some(match cls {
         "BambooStalkBlock" | "BambooSaplingBlock" => in_tag("supports_bamboo", at(p.below())),
@@ -71,17 +71,18 @@ pub(super) fn can_survive(world: &World, p: P, state: u16) -> Option<bool> {
 const VINE_FACES: [(Dir, &str); 5] = [(Dir::Up, "up"), (Dir::North, "north"), (Dir::South, "south"), (Dir::West, "west"), (Dir::East, "east")];
 
 /// `VineBlock.canSupportAtFace`.
-fn vine_holds(world: &World, p: P, d: Dir) -> bool {
+fn vine_holds(world: &impl View, p: P, d: Dir) -> bool {
     if d == Dir::Down {
         return false;
     }
-    let above = world.get_block(p.x, p.y + 1, p.z);
+    let above = world.get(p.above());
     attaches(world, p, d) || (d != Dir::Up && class(above) == "VineBlock" && registry().prop(above, DIR_NAMES[d as usize]) == Some("true"))
 }
 
 /// The faces of a vine that still hold on to something (`getUpdatedState`).
-fn vine_faces(world: &World, p: P, state: u16) -> [bool; 5] {
-    VINE_FACES.map(|(d, n)| registry().prop(state, n) == Some("true") && vine_holds(world, p, d))
+fn vine_faces(world: &impl View, p: P, state: u16) -> [bool; 5] {
+    let stays = |d| if d == Dir::Up { crate::world::worldgen::feature::basic::vine_top_stays(world, p) } else { vine_holds(world, p, d) };
+    VINE_FACES.map(|(d, n)| registry().prop(state, n) == Some("true") && stays(d))
 }
 
 /// `getStateForPlacement` of these plants at `p`, where `target` is now: None for any other

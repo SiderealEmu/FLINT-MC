@@ -5,14 +5,17 @@ server and on Flint, and compare the saved chunks (blocks, biomes, structure sta
 usage: world_packs.py <work dir> <vanilla server dir> <flint binary> <case>[,<case>...]
   The vanilla server dir holds server.jar's unpacked `libraries` and `versions` (a server that
   ran once). FLINT_SERVER_JAR names the jar; the packs take what they change from it.
-  KEEP=1 compares again what the last run left. TWICE=1 puts a second vanilla server in
+  SEED is the worlds' seed (12345). KEEP=1 compares again what the last run left. TWICE=1 puts a second vanilla server in
   Flint's place: how much differs because chunks are decorated in another order each time.
-Cases: see CASES. Two run at a time."""
+Cases: see CASES. Two run at a time. A case may also be a pack from elsewhere, with the places to
+compare: PACK.zip@DIMENSION/X/Z[@DIMENSION/X/Z...] (first chunk along x and z; default: the
+overworld at 20, 20)."""
 import collections, gzip, io, json, os, shutil, struct, subprocess, sys, threading, time, zipfile, zlib
 import numpy as np
 
 JAR = os.environ.get('FLINT_SERVER_JAR', '/tmp/vanilla/server.jar')
 JAVA = os.environ.get('JAVA', 'java')
+SEED = os.environ.get('SEED', '12345')
 
 
 # ---------------------------------------------------------------- the packs
@@ -254,11 +257,23 @@ def inner_jar(vdir):
     raise SystemExit('no unpacked server jar below %s/versions' % vdir)
 
 
+def from_file(case):
+    """A case that names a pack's file and places: its name in CASES."""
+    path, *places = case.split('@')
+    name = os.path.basename(path)[:-4]
+    areas = [(d.rsplit('/', 2)[0], *map(int, d.rsplit('/', 2)[1:])) for d in places]
+    CASES[name] = ('minecraft:normal', os.path.abspath(path), areas or [(OW, 20, 20)])
+    return name
+
+
 def serve(side, d, case, vdir, flint, port):
     level, pack, areas = CASES[case]
     shutil.rmtree(d, ignore_errors=True)
     os.makedirs(os.path.join(d, 'world'))
-    if pack:
+    if isinstance(pack, str):
+        os.makedirs(os.path.join(d, 'world', 'datapacks'))
+        shutil.copy(pack, os.path.join(d, 'world', 'datapacks'))
+    elif pack:
         p = Pack(inner_jar(vdir))
         pack(p)
         p.write(os.path.join(d, 'world'))
@@ -267,12 +282,12 @@ def serve(side, d, case, vdir, flint, port):
         for n in ('libraries', 'versions'):
             os.symlink(os.path.join(os.path.abspath(vdir), n), os.path.join(d, n))
         open(d + '/eula.txt', 'w').write('eula=true\n')
-        props = ['online-mode=false', 'server-port=%d' % port, 'level-seed=12345', 'level-type=' + level.replace(':', '\\:'), 'enable-rcon=false', 'management-server-enabled=false',
+        props = ['online-mode=false', 'server-port=%d' % port, 'level-seed=' + SEED, 'level-type=' + level.replace(':', '\\:'), 'enable-rcon=false', 'management-server-enabled=false',
                  'view-distance=3', 'simulation-distance=3', 'sync-chunk-writes=false', 'max-tick-time=-1', 'pause-when-empty-seconds=0', 'white-list=false']
         open(d + '/server.properties', 'w').write('\n'.join(props) + '\n')
-        cmd = [JAVA, '-Xmx2G', '-jar', JAR, 'nogui']
+        cmd = [JAVA, '-Xmx' + os.environ.get('XMX', '2G'), '-jar', JAR, 'nogui']
     else:
-        lines = ['online_mode = false', 'level_type = "%s"' % level, 'seed = "12345"', 'view_distance = 3', 'simulation_distance = 3', 'pause_when_empty_seconds = 0',
+        lines = ['online_mode = false', 'level_type = "%s"' % level, 'seed = "%s"' % SEED, 'view_distance = 3', 'simulation_distance = 3', 'pause_when_empty_seconds = 0',
                  '', '[java]', 'bind = "127.0.0.1:%d"' % port, '', '[bedrock]', 'enabled = false', 'bind = "127.0.0.1:%d"' % (port + 1)]
         open(d + '/flint.toml', 'w').write('\n'.join(lines) + '\n')
         cmd = [flint]
@@ -289,10 +304,12 @@ def serve(side, d, case, vdir, flint, port):
         while time.time() < end and s.poll() is None:
             if what(text()):
                 return True
+            if 'Exception generating new chunk' in text():  # (Vanilla waits for ever.)
+                return False
             time.sleep(0.3)
         return False
     try:
-        if not until(lambda t: 'Done (' in t or 'Flint ready' in t, 120):
+        if not until(lambda t: 'Done (' in t or 'Flint ready' in t, 400):
             return 'did not start: ' + ' | '.join(text().splitlines()[-6:])[:1500]
         for c in ('gamerule random_tick_speed 0', 'gamerule spawn_mobs false', 'tick freeze'):
             say(c)
@@ -463,7 +480,7 @@ if __name__ == '__main__':
     if len(sys.argv) != 5:
         raise SystemExit(__doc__)
     work, vdir, flint, cases = sys.argv[1:]
-    cases = list(CASES) if cases == 'all' else cases.split(',')
+    cases = list(CASES) if cases == 'all' else [from_file(c) if '.zip' in c else c for c in cases.split(',')]
     os.makedirs(work, exist_ok=True)
     for i in range(0, len(cases), 2):
         outs = [[] for _ in cases[i:i + 2]]

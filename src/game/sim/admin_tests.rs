@@ -224,11 +224,22 @@ fn who_left_in_the_air_is_still_flying() {
         let mut c = save.clone();
         c.insert("playerGameType", crate::nbt::Tag::Int(mode));
         let (told, _rx) = join_saved(&mut s, &format!("Back{mode}"), c);
-        (told.flying, s.players[&told.id].is_flying())
+        (told.flight.flying, s.players[&told.id].is_flying())
     };
     assert_eq!([0, 1, 2, 3].map(&mut back), [(false, false), (true, true), (false, false), (true, true)]);
     s.handle(ToGame::Flying { id: p, on: false });
     assert_eq!(flies(&s.players[&p].to_nbt()), Some(0));
+    // Speeds that another server gave them (`Player.setFlySpeed`) last too.
+    let mut c = save.clone();
+    let mut able = c.compound("abilities").unwrap().clone();
+    able.insert("flySpeed", crate::nbt::Tag::Float(0.2));
+    able.insert("walkSpeed", crate::nbt::Tag::Float(0.15));
+    c.insert("abilities", crate::nbt::Tag::Compound(able.clone()));
+    let (told, _rx) = join_saved(&mut s, "Swift", c);
+    assert_eq!((told.flight.wire_speed(), told.flight.wire_walk()), (0.2, 0.15));
+    let kept = s.players[&told.id].to_nbt();
+    let kept = kept.compound("abilities").unwrap();
+    assert_eq!([kept.get("flySpeed"), kept.get("walkSpeed")], [able.get("flySpeed"), able.get("walkSpeed")]);
 }
 
 /// `ServerPlayer.calculateGameModeForNewPlayer`: force-gamemode counts for who comes back.
@@ -270,6 +281,143 @@ fn who_is_reborn_does_not_fly() {
         s.players[&p].flying
     };
     assert_eq!([again(0, 1, true), again(1, 0, false), again(0, 3, false), again(3, 1, false), again(3, 0, false)], [false, false, true, true, false]);
+}
+
+/// A new body: the arm of the old one, its glide and what it had to wait for are gone with it.
+#[test]
+fn who_is_reborn_is_done_with_everything() {
+    let mut s = sim("reborn-idle");
+    let (p, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    let horn = ItemStack::new(items::item_id("goat_horn").unwrap(), 1);
+    s.start_cooldown(p, &horn, 140);
+    let mut swings = |s: &mut Sim| {
+        drain(&mut rx);
+        run(s, "swing @p mainhand whack 1d");
+        drain(&mut rx).iter().any(|e| matches!(&**e, Event::Cmd(c) if matches!(&**c, crate::game::command_out::CmdEvent::SwingArm { .. })))
+    };
+    assert!(swings(&mut s));
+    s.tick += 2;
+    assert!(!swings(&mut s), "still at it");
+    let pl = s.players.get_mut(&p).unwrap();
+    (pl.fall_flying, pl.portal.cooldown, pl.inv.selected, pl.dead) = (true, 200, 3, true);
+    s.respawn(p);
+    let pl = &s.players[&p];
+    assert_eq!((pl.fall_flying, pl.portal.cooldown, pl.inv.selected), (false, 0, 0));
+    assert!(!s.on_cooldown(p, &horn));
+    assert!(swings(&mut s));
+}
+
+/// `/effect give` works on the dead: until the body goes 20 ticks later, and from then on until
+/// they are reborn. Nothing heals them.
+#[test]
+fn the_dead_take_effects() {
+    let mut s = sim("dead-effects");
+    let (p, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    let has = |s: &Sim| s.players[&p].effects.iter().map(|e| (e.id, e.duration)).collect::<Vec<_>>();
+    let vision = crate::game::effect::NIGHT_VISION;
+    run(&mut s, "kill @a");
+    assert!(s.players[&p].dead);
+    run(&mut s, "effect give @a night_vision 11");
+    run(&mut s, "effect give @a instant_health 1");
+    s.run_tick();
+    assert_eq!(has(&s), [(vision, 219)]);
+    assert_eq!(s.players[&p].health, 0.0);
+    for _ in 0..20 {
+        s.run_tick();
+    }
+    assert_eq!(has(&s), []);
+    run(&mut s, "effect give @a night_vision 11");
+    s.run_tick();
+    assert_eq!(has(&s), [(vision, 219)]);
+    s.respawn(p);
+    assert_eq!(has(&s), []);
+}
+
+/// `execute unless score`: nobody to compare with is a mistake, also when the first has no score.
+#[test]
+fn a_score_is_compared_with_somebody() {
+    let mut s = sim("compared-with-nobody");
+    run(&mut s, "scoreboard objectives add a dummy");
+    run(&mut s, "scoreboard players set c a 5");
+    assert_eq!(run(&mut s, "execute unless score b a = c a"), "Test passed");
+    assert_eq!(run(&mut s, "execute unless score b a = @e[tag=nobody,limit=1] a"), "No entity was found");
+    run(&mut s, "summon marker 0 -60 0");
+    assert_eq!(run(&mut s, "execute as @e[type=marker] unless score @s a = @e[tag=nobody,limit=1] a"), "");
+}
+
+/// Something summoned without data is read from data that says nothing.
+#[test]
+fn a_cloud_without_data_has_a_colour() {
+    use crate::game::mob::{data::{Particle, Value}, types_gen::meta};
+    let mut s = sim("plain-cloud");
+    run(&mut s, "summon area_effect_cloud 0 -60 0");
+    let m = s.mobs.list.values().next().unwrap();
+    assert_eq!(m.data.get(meta::AREA_EFFECT_CLOUD_PARTICLE), &Value::Particle(Particle { ty: 28, color: 0xff385dc6u32 as i32 }));
+}
+
+/// Health above a lower maximum goes at the end of the tick, not with the command.
+#[test]
+fn a_lower_maximum_takes_health_in_the_tick() {
+    let mut s = sim("lower-maximum");
+    let (_p, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    let cow = s.summon("cow", [0.5, -60.0, 4.5]).unwrap();
+    run(&mut s, "attribute @n[type=cow] max_health base set 4");
+    assert_eq!(s.mobs.list[&cow].health, 10.0);
+    run(&mut s, "attribute @n[type=cow] max_health base set 10");
+    s.run_tick();
+    assert_eq!(s.mobs.list[&cow].health, 10.0);
+    run(&mut s, "attribute @n[type=cow] max_health base set 4");
+    s.run_tick();
+    assert_eq!(s.mobs.list[&cow].health, 4.0);
+    assert!(run(&mut s, "data get entity @n[type=cow] attributes").contains("movement_speed"));
+    s.summon("pig", [0.5, -60.0, 8.5]).unwrap();
+    assert!(!run(&mut s, "data get entity @n[type=pig] attributes").contains("movement_speed"), "nobody looked at its speed yet");
+}
+
+/// Clients hear of a block's data once a tick, after the blocks, and not of a block that is gone.
+#[test]
+fn stored_data_is_told_once_a_tick() {
+    let mut s = sim("data-once");
+    let (_p, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    run(&mut s, "setblock 2 -60 0 oak_sign");
+    run(&mut s, "setblock 3 -60 0 oak_sign");
+    s.run_tick();
+    drain(&mut rx);
+    let told = |rx: &mut Rx| {
+        let list = drain(rx);
+        let at = |e: &Arc<Event>| matches!(&**e, Event::BlockEntityData { .. });
+        list.iter()
+            .filter(|e| at(e))
+            .map(|e| match &**e {
+                Event::BlockEntityData { x, data, .. } => (*x, data.get("is_waxed").and_then(|t| t.as_i64())),
+                _ => unreachable!(),
+            })
+            .collect::<Vec<_>>()
+    };
+    run(&mut s, "data merge block 2 -60 0 {is_waxed:1b}");
+    run(&mut s, "data merge block 2 -60 0 {is_waxed:0b}");
+    run(&mut s, "data merge block 2 -60 0 {is_waxed:1b}");
+    run(&mut s, "data merge block 3 -60 0 {is_waxed:1b}");
+    run(&mut s, "setblock 3 -60 0 stone");
+    s.run_tick();
+    assert_eq!(told(&mut rx), [(2, Some(1))]);
+    s.run_tick();
+    assert_eq!(told(&mut rx), []);
+    // A sign that is new tells its data with itself.
+    run(&mut s, "setblock 3 -60 0 oak_sign");
+    run(&mut s, "data merge block 3 -60 0 {is_waxed:1b}");
+    s.run_tick();
+    assert_eq!(told(&mut rx), [(3, Some(1))]);
+    // Nor of one that commands put there with its data, or cloned, and took away again.
+    run(&mut s, "setblock 4 -60 0 oak_sign{is_waxed:1b}");
+    run(&mut s, "clone 4 -60 0 4 -60 0 5 -60 0");
+    run(&mut s, "setblock 4 -60 0 air strict");
+    s.run_tick();
+    assert_eq!(told(&mut rx), [(5, Some(1))]);
+    run(&mut s, "setblock 4 -60 0 oak_sign{is_waxed:1b}");
+    run(&mut s, "clone 6 -60 0 7 -60 0 4 -60 0 strict");
+    s.run_tick();
+    assert_eq!(told(&mut rx), []);
 }
 
 type Rx = tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>;

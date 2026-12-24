@@ -409,7 +409,7 @@ impl Sim {
     }
 
     /// A player's statistic changed (`ServerPlayer.awardStat` / `resetStat`): objectives
-    /// whose criterion is that stat add `n`, or lose the player's score for None.
+    /// whose criterion is that stat add `n`, or go back to 0 for None.
     pub(in crate::game::sim) fn stat_scores(&mut self, id: i32, stat: crate::game::stats::Stat, n: Option<i32>) {
         let Some(value) = stat.value_name() else { return };
         let all = &self.cmd.scores.objectives;
@@ -420,15 +420,8 @@ impl Sim {
         }
         let Some(holder) = self.players.get(&id).map(|p| Holder::Name(p.snap.name.clone())) else { return };
         for at in at {
-            match n {
-                Some(n) => {
-                    self.change_score(at, &holder, |v| v.saturating_add(n));
-                }
-                None => {
-                    let obj = self.cmd.scores.objectives[at].name.clone();
-                    self.reset_score(&holder, &obj);
-                }
-            }
+            // (`ScoreAccess.reset` writes 0, it does not take the score away.)
+            self.change_score(at, &holder, |v| n.map_or(0, |n| v.wrapping_add(n)));
         }
     }
 
