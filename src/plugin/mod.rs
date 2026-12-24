@@ -1654,31 +1654,8 @@ pub struct Plugins {
     busy: bool,
     /// Events some plugin wants (bits of `Ev`).
     wanted: u128,
-    /// Why blocks are changing right now (the tick phase the game is in; None: a player's
-    /// action or a command), for `on-block-change`.
-    pub cause: Option<BlockCause>,
-    /// What those changes come from, for `get-origin`.
-    pub behind: Behind,
-    /// A block the plugins already said may break (its drops come first, then the block
-    /// goes): the change that follows is not asked about again.
-    pub approved: Option<[i32; 3]>,
-    /// Where a player clicked on a block, while the server handles that click.
-    pub clicked: Option<BlockClick>,
-    /// That is where an item used in the air will act (a bucket, a boat).
-    pub aimed: bool,
     /// The items the server keeps for plugins.
     pub stashes: stash::Stashes,
-    /// The projectile that is hitting something and what plugins keep on it: it is in no
-    /// list of entities while it flies.
-    pub hitting: Option<(i32, crate::nbt::Compound)>,
-    /// The entity behind the explosion about to happen, when it is already gone (TNT).
-    pub exploding: Option<Box<Entity>>,
-    /// What a mob drops that is dying right now.
-    pub dying: Option<Box<DyingMob>>,
-    /// Who is using bone meal right now.
-    pub gardener: Option<i32>,
-    /// A plugin kept the hopper that has its turn from moving something.
-    pub hopper_kept: bool,
     /// Until when carts with a hopper that were kept from it do not ask again, by entity id.
     pub cart_rests: std::collections::BTreeMap<i32, u64>,
     /// Plugin commands and aliases by name.
@@ -1706,8 +1683,6 @@ pub struct Plugins {
     pub news: Vec<News>,
     /// Blocks players are to break, as plugins asked (`break-block-as`).
     pub breaks: Vec<BreakAs>,
-    /// The plugin a player is breaking a block for right now.
-    pub breaking_for: Option<String>,
     /// The `/plugins` command exists (plugins are switched on).
     pub enabled: bool,
     /// Forms, boss bars and sidebars plugins are showing.
@@ -1857,6 +1832,11 @@ impl Plugins {
 
     pub fn busy(&self) -> bool {
         self.busy
+    }
+
+    /// Events some plugin wants.
+    pub fn wanted(&self) -> u128 {
+        self.wanted
     }
 
     /// A tick begins, for the clocks of `/plugins times`.

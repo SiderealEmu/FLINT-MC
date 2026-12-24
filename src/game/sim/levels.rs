@@ -1,7 +1,8 @@
 //! Dimensions in the simulation. One simulation runs every dimension: the active level's
 //! state (its world, entities, mobs, block entities, update engine) sits in the `Sim` fields
 //! the rest of the game code uses, and the other levels wait in `Sim::levels` until a player,
-//! a message or the tick needs them. Switching is a handful of pointer swaps.
+//! a message or the tick needs them. Switching is a handful of pointer swaps. (For most ticks each
+//! level gets a simulation of its own: apart.rs.)
 //!
 //! Players are kept in one map for everyone (commands, chat and the tab list see all of
 //! them), but iterating it only yields the active level's players, so world events,
@@ -20,6 +21,9 @@ pub(super) struct Players {
     pub dim: Dim,
     /// Each level's sleep status (bed.rs).
     pub sleep: Vec<super::bed::SleepCount>,
+    /// Those online who are in other simulations (apart.rs).
+    #[cfg(test)]
+    pub elsewhere: Option<Arc<Vec<super::apart::Away>>>,
     /// What everyone is told is taken down here while a recording is made (replays.rs).
     pub tape: Option<Arc<Tape>>,
 }
@@ -33,7 +37,7 @@ impl std::ops::Index<&i32> for Players {
 
 impl Players {
     pub fn new() -> Self {
-        Players { map: Default::default(), touched: Default::default(), dim: Dim::Overworld, sleep: Dim::every().map(|_| Default::default()).collect(), tape: None }
+        Players { map: Default::default(), touched: Default::default(), dim: Dim::Overworld, sleep: Dim::every().map(|_| Default::default()).collect(), tape: None, #[cfg(test)] elsewhere: None }
     }
 
     // ----- recordings -----
@@ -57,7 +61,15 @@ impl Players {
     // ----- any player, whatever their dimension -----
 
     #[inline]
+    #[track_caller]
     pub fn get(&self, id: &i32) -> Option<&Player> {
+        #[cfg(test)]
+        assert!(self.map.contains_key(id) || !self.elsewhere.as_ref().is_some_and(|e| e.iter().any(|p| p.id == *id)), "player {id} is in another level");
+        self.map.get(id)
+    }
+    /// The same, but if they are in another level it may be that they are not found (apart.rs).
+    #[inline]
+    pub fn get_near(&self, id: &i32) -> Option<&Player> {
         self.map.get(id)
     }
     #[inline]
@@ -66,8 +78,9 @@ impl Players {
         self.map.get_mut(id)
     }
     #[inline]
+    #[track_caller]
     pub fn contains_key(&self, id: &i32) -> bool {
-        self.map.contains_key(id)
+        self.get(id).is_some()
     }
     pub fn insert(&mut self, id: i32, mut p: Player) -> Option<Player> {
         p.tape.clone_from(&self.tape);
@@ -78,8 +91,26 @@ impl Players {
         self.touched.one(*id);
         self.map.remove(id)
     }
+    /// Everyone online that this simulation has: only the players of its own level while levels
+    /// tick side by side (apart.rs).
+    pub fn within_reach(&self) -> Values<'_, i32, Player> {
+        self.map.values()
+    }
+    /// The players of a level leave this simulation.
+    pub fn drain_level(&mut self, d: Dim, to: &mut Vec<Player>) {
+        self.touched.all();
+        to.extend(self.map.extract_if(|_, p| p.snap.dim == d).map(|(_, p)| p));
+    }
+    /// Tests: nobody may look for the players of other levels where they are not.
+    #[inline]
+    fn complete(&self) {
+        #[cfg(test)]
+        assert!(self.elsewhere.is_none(), "everybody online is asked for in a simulation that has one level");
+    }
     /// Everyone online, in every dimension.
+    #[track_caller]
     pub fn all(&self) -> Values<'_, i32, Player> {
+        self.complete();
         self.map.values()
     }
     pub fn all_mut(&mut self) -> ValuesMut<'_, i32, Player> {
@@ -91,7 +122,9 @@ impl Players {
     }
     /// Everybody in the order of the list of players: as they joined, but who died and came
     /// back since stands at the end.
+    #[track_caller]
     pub fn online(&self) -> Vec<&Player> {
+        self.complete();
         let mut all: Vec<&Player> = self.map.values().collect();
         all.sort_unstable_by_key(|p| p.online_place());
         all
@@ -108,15 +141,21 @@ impl Players {
         }
     }
     /// How many are online, in every dimension.
+    #[track_caller]
     pub fn total(&self) -> usize {
+        self.complete();
         self.map.len()
     }
     /// Nobody online at all.
+    #[track_caller]
     pub fn nobody(&self) -> bool {
+        self.complete();
         self.map.is_empty()
     }
     /// Whether anyone is in a dimension.
+    #[track_caller]
     pub fn any_in(&self, d: Dim) -> bool {
+        self.complete();
         self.map.values().any(|p| p.snap.dim == d)
     }
 
@@ -220,10 +259,14 @@ pub(super) struct Level {
     any_moved: bool,
     bx: interact::State,
     fight: Option<Box<super::dragon_fight::Fight>>,
+    /// Where its dice (`fastrand`) stand: what happens in one level does not change what is
+    /// thrown in another.
+    dice: u64,
 }
 
 impl Level {
-    fn new(world: Arc<World>) -> Level {
+    /// `dice`: where its dice begin.
+    pub(super) fn new(world: Arc<World>, dice: u64) -> Level {
         let (mobs, mut entities) = (mobs::Mobs::default(), super::moblist::LightList::default());
         entities.sections.clock = mobs.list.sections.clock.clone();
         Level {
@@ -241,13 +284,19 @@ impl Level {
             any_moved: false,
             bx: Default::default(),
             fight: None,
+            dice,
         }
+    }
+
+    /// Its world, its mobs and its other entities.
+    pub(super) fn lists(&self) -> (&Arc<World>, &super::moblist::MobList, &super::moblist::LightList) {
+        (&self.world, &self.mobs.list, &self.entities)
     }
 }
 
 impl Sim {
     /// Swap a stored level with the active one.
-    fn swap_level(&mut self, l: &mut Level) {
+    pub(super) fn swap_level(&mut self, l: &mut Level) {
         use std::mem::swap;
         self.near.forget();
         swap(&mut self.world, &mut l.world);
@@ -264,6 +313,8 @@ impl Sim {
         swap(&mut self.any_moved, &mut l.any_moved);
         swap(&mut self.bx, &mut l.bx);
         swap(&mut self.fight, &mut l.fight);
+        let dice = fastrand::get_seed();
+        fastrand::seed(std::mem::replace(&mut l.dice, dice));
     }
 
     /// The active level.
@@ -281,6 +332,9 @@ impl Sim {
     /// The points of interest of a level, if it is open (`ServerLevel.getPoiManager` of
     /// `server.getLevel(dimension)`).
     pub(super) fn poi_of(&mut self, d: Dim) -> Option<&mut crate::game::mob::poi::Poi> {
+        if self.apart.is_some() && d != self.dim() {
+            self.reach(Some(d));
+        }
         if d == self.dim() { Some(&mut self.mobs.poi) } else { self.levels[d.index()].as_mut().map(|l| &mut l.mobs.poi) }
     }
 
@@ -290,6 +344,9 @@ impl Sim {
         if from == d {
             return;
         }
+        if self.apart.is_some() {
+            self.reach(Some(d));
+        }
         // (A plugin can have removed the world the caller came from.)
         let d = if d.there() { d } else { Dim::Overworld };
         if from == d {
@@ -297,12 +354,12 @@ impl Sim {
         }
         let mut l = match self.levels[d.index()].take() {
             Some(l) => l,
-            None => Box::new(Level::new(self.worlds.get(d))),
+            None => Box::new(Level::new(self.worlds.get(d), fastrand::u64(..))),
         };
         self.swap_level(&mut l);
         self.levels[from.index()] = Some(l);
         self.players.dim = d;
-        self.cmd.forced.active = d.index();
+        self.forced.active = d.index();
     }
 
     /// Make the level of player `id` the active one (nothing happens for unknown ids).
@@ -317,7 +374,7 @@ impl Sim {
     /// of their chunks going.
     pub(super) fn level_ticks(&self, d: Dim) -> bool {
         // (A plugin's new world is waited for only when somebody is in it.)
-        d == Dim::Overworld || self.players.any_in(d) || (self.cmd.forced.any_in(d) && !self.worlds.opening(d))
+        d == Dim::Overworld || self.players.any_in(d) || (self.forced.any_in(d) && !self.worlds.opening(d))
     }
 
     /// Whether a level that doesn't tick still has entities or working blocks in memory.
@@ -382,6 +439,12 @@ impl Sim {
         r
     }
 
+    /// Write what commands leave behind, and the chunks that tickets keep.
+    pub(super) fn save_cmd(&mut self) {
+        self.cmd.save();
+        self.forced.save();
+    }
+
     /// Run `f` in every open level, then go back to the level that was active.
     pub(super) fn each_level(&mut self, mut f: impl FnMut(&mut Sim)) {
         let back = self.dim();
@@ -397,9 +460,10 @@ impl Sim {
         let ev = Arc::new(ev);
         let about = plugin_players::shows(&ev);
         self.players.overhear_all(&ev);
-        for p in self.players.all().filter(|p| about.is_none_or(|id| !p.cannot_see.contains(&id))) {
+        for p in self.players.within_reach().filter(|p| about.is_none_or(|id| !p.cannot_see.contains(&id))) {
             let _ = p.tx.send(ev.clone());
         }
+        self.tell_others_later(&ev);
     }
 
     /// Move a player to `pos` in another dimension (vanilla `ServerPlayer.teleport` to

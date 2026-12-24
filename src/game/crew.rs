@@ -4,28 +4,59 @@
 //! rule with a counter: whoever is free takes the next piece), so a thread that wakes late
 //! costs nothing: the others have done its part by then.
 //!
+//! A job may start jobs of its own, and several may be on at once: when levels tick side by side
+//! (`sim/apart.rs`), each is a piece of one long job, and the mobs of each are thought ahead in
+//! jobs that whoever is free takes part in.
+//!
 //! What is left of their time, while the game's thread does what has to be done one after another
 //! and until the next tick, goes to work that can be done early (`Crew::later`).
 
-use parking_lot::{Condvar, Mutex};
+use parking_lot::{Condvar, Mutex, MutexGuard};
 use std::any::Any;
+use std::cell::Cell;
 use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 
 type Job = &'static (dyn Fn(usize) + Sync);
 
-#[derive(Default)]
-struct State {
-    /// What there is to do, while somebody may still join in, and its number.
-    job: Option<Job>,
+/// A job that is on.
+struct Slot {
     number: u64,
+    /// None: it is over but for those still at work on it.
+    job: Option<Job>,
+    /// Which thread outside the crew it comes from, in the end.
+    family: u64,
+    /// Its pieces take long: nobody who waits for something else starts on it.
+    long: bool,
+    /// Who has taken part, a bit for each thread's number.
+    joined: u128,
     /// Helpers at work on it.
     busy: usize,
     panic: Option<Box<dyn Any + Send>>,
+}
+
+#[derive(Default)]
+struct State {
+    slots: Vec<Slot>,
+    number: u64,
     /// Work for when there is no job.
     later: VecDeque<Arc<Later>>,
+}
+
+impl State {
+    /// Take part in a job that `me` has not been at.
+    fn join(&mut self, me: usize, may: impl Fn(&Slot) -> bool) -> Option<(u64, Job, u64)> {
+        let s = self.slots.iter_mut().find(|s| s.job.is_some() && s.joined & 1 << me == 0 && may(s))?;
+        s.joined |= 1 << me;
+        s.busy += 1;
+        Some((s.number, s.job?, s.family))
+    }
+
+    fn slot(&mut self, number: u64) -> Option<&mut Slot> {
+        self.slots.iter_mut().find(|s| s.number == number)
+    }
 }
 
 #[derive(Default)]
@@ -35,18 +66,31 @@ struct Shared {
     done: Condvar,
 }
 
+thread_local! {
+    /// This thread's number in the crew: 0 outside of it.
+    static ME: Cell<usize> = const { Cell::new(0) };
+    /// The thread outside the crew for which this one works (0: not asked yet).
+    static FAMILY: Cell<u64> = const { Cell::new(0) };
+}
+
+fn family() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    if FAMILY.get() == 0 {
+        FAMILY.set(NEXT.fetch_add(1, Ordering::Relaxed));
+    }
+    FAMILY.get()
+}
+
 pub struct Crew {
     shared: &'static Shared,
     helpers: usize,
-    /// Held during a job: there is one at a time.
-    one: Mutex<()>,
 }
 
 impl Crew {
     fn new(helpers: usize) -> Crew {
         let shared: &'static Shared = Box::leak(Box::default());
-        let started = (1..=helpers).take_while(|&i| std::thread::Builder::new().name(format!("flint-tick-{i}")).spawn(move || help(shared, i)).is_ok());
-        Crew { helpers: started.count(), shared, one: Mutex::new(()) }
+        let started = (1..=helpers.min(127)).take_while(|&i| std::thread::Builder::new().name(format!("flint-tick-{i}")).spawn(move || help(shared, i)).is_ok());
+        Crew { helpers: started.count(), shared }
     }
 
     /// How many threads help.
@@ -65,28 +109,48 @@ impl Crew {
         work
     }
 
-    /// `f` on this thread (number 0) and on every helper that is free, until all of them are
-    /// through.
+    /// `f` on this thread and on every helper that is free, until all of them are through. Each
+    /// is called with its thread's number: 0 for one outside the crew, and up to `helpers`.
     pub fn run(&self, f: &(dyn Fn(usize) + Sync)) {
-        // (Another level, or another test, has them: alone then.)
-        let Some(_one) = self.one.try_lock().filter(|_| self.helpers > 0) else { return f(0) };
-        // SAFETY: helpers call it only between here and the end of this function: they take it
-        // from `state` under the lock, counting themselves in `busy`, and it is taken away again
+        self.run_job(f, false);
+    }
+
+    /// The same for few pieces that take long, and have jobs of their own.
+    pub fn run_long(&self, f: &(dyn Fn(usize) + Sync)) {
+        self.run_job(f, true);
+    }
+
+    fn run_job(&self, f: &(dyn Fn(usize) + Sync), long: bool) {
+        let me = ME.get();
+        if self.helpers == 0 {
+            return f(me);
+        }
+        // SAFETY: others call it only between here and the end of this function: they take it
+        // from its slot under the lock, counting themselves in `busy`, and it is taken away again
         // and `busy` waited for before this returns, also when `f` panics.
         let job: Job = unsafe { std::mem::transmute::<&(dyn Fn(usize) + Sync), Job>(f) };
-        {
+        let family = family();
+        let number = {
             let mut s = self.shared.state.lock();
-            s.job = Some(job);
             s.number += 1;
-        }
+            let number = s.number;
+            s.slots.push(Slot { number, job: Some(job), family, long, joined: 1 << me, busy: 0, panic: None });
+            number
+        };
         self.shared.go.notify_all();
-        let mine = catch_unwind(AssertUnwindSafe(|| f(0)));
+        self.shared.done.notify_all();
+        let mine = catch_unwind(AssertUnwindSafe(|| f(me)));
         let mut s = self.shared.state.lock();
-        s.job = None;
-        while s.busy > 0 {
-            self.shared.done.wait(&mut s);
+        s.slot(number).expect("nobody else takes it out").job = None;
+        while s.slot(number).is_some_and(|s| s.busy > 0) {
+            // Whoever is still at work on it may have a job that this thread can help with.
+            match s.join(me, |j| j.family == family && j.number > number && !j.long) {
+                Some(j) => s = self.shared.take_part(s, j, me),
+                None => self.shared.done.wait(&mut s),
+            }
         }
-        let theirs = s.panic.take();
+        let at = s.slots.iter().position(|s| s.number == number).expect("nobody else takes it out");
+        let theirs = s.slots.remove(at).panic;
         drop(s);
         if let Err(p) = mine {
             resume_unwind(p);
@@ -94,6 +158,24 @@ impl Crew {
         if let Some(p) = theirs {
             resume_unwind(p);
         }
+    }
+}
+
+impl Shared {
+    fn take_part<'a>(&'a self, s: MutexGuard<'a, State>, (number, job, _): (u64, Job, u64), me: usize) -> MutexGuard<'a, State> {
+        drop(s);
+        let r = catch_unwind(AssertUnwindSafe(|| job(me)));
+        let mut s = self.state.lock();
+        if let Some(slot) = s.slot(number) {
+            slot.busy -= 1;
+            if let Err(p) = r {
+                slot.panic = Some(p);
+            }
+            if slot.busy == 0 {
+                self.done.notify_all();
+            }
+        }
+        s
     }
 }
 
@@ -144,34 +226,24 @@ impl Later {
     }
 }
 
-fn help(shared: &Shared, number: usize) {
-    let mut last = 0;
+fn help(shared: &Shared, me: usize) {
+    ME.set(me);
     let mut s = shared.state.lock();
     loop {
-        let Some(job) = s.job.filter(|_| s.number != last) else {
-            let Some(work) = s.later.front().cloned() else {
-                shared.go.wait(&mut s);
-                continue;
-            };
-            drop(s);
-            let more = work.go_on();
-            s = shared.state.lock();
-            if !more && s.later.front().is_some_and(|w| Arc::ptr_eq(w, &work)) {
-                s.later.pop_front();
-            }
+        if let Some(j) = s.join(me, |_| true) {
+            FAMILY.set(j.2);
+            s = shared.take_part(s, j, me);
+            continue;
+        }
+        let Some(work) = s.later.front().cloned() else {
+            shared.go.wait(&mut s);
             continue;
         };
-        last = s.number;
-        s.busy += 1;
         drop(s);
-        let r = catch_unwind(AssertUnwindSafe(|| job(number)));
+        let more = work.go_on();
         s = shared.state.lock();
-        if let Err(p) = r {
-            s.panic = Some(p);
-        }
-        s.busy -= 1;
-        if s.busy == 0 {
-            shared.done.notify_one();
+        if !more && s.later.front().is_some_and(|w| Arc::ptr_eq(w, &work)) {
+            s.later.pop_front();
         }
     }
 }
@@ -313,6 +385,40 @@ mod tests {
         // They sleep when there is nothing left.
         std::thread::sleep(std::time::Duration::from_millis(20));
         assert!(crew.shared.state.lock().later.is_empty());
+    }
+
+    #[test]
+    fn jobs_start_jobs_of_their_own() {
+        let crew = Crew::new(3);
+        // Several threads outside of the crew at once, each with long pieces that share out more.
+        std::thread::scope(|scope| {
+            for _ in 0..3 {
+                scope.spawn(|| {
+                    for round in 0..300 {
+                        let (next, total) = (AtomicUsize::new(0), AtomicUsize::new(0));
+                        crew.run_long(&|_| {
+                            while next.fetch_add(1, Ordering::Relaxed) < 3 {
+                                for _ in 0..3 {
+                                    let (small, seen) = (AtomicUsize::new(0), Mutex::new([false; 4]));
+                                    crew.run(&|me| {
+                                        assert!(!std::mem::replace(&mut seen.lock()[me], true), "two threads with one number in a job");
+                                        loop {
+                                            let i = small.fetch_add(1, Ordering::Relaxed);
+                                            if i >= 20 {
+                                                break;
+                                            }
+                                            total.fetch_add(i, Ordering::Relaxed);
+                                        }
+                                    });
+                                }
+                            }
+                        });
+                        assert_eq!(total.into_inner(), 9 * 190, "round {round}");
+                    }
+                });
+            }
+        });
+        assert!(crew.shared.state.lock().slots.is_empty());
     }
 
     #[test]

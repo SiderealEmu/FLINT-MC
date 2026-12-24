@@ -43,6 +43,11 @@ pub(super) struct Mobs {
     /// By id; ids grow, so this is also the order mobs joined (vanilla ticks entities in
     /// the order they were added).
     pub list: super::moblist::MobList,
+    /// Mobs taken out of the world to be saved (a chunk unloading, a mount leaving with its
+    /// rider), until the sweep of removed mobs has seen them: they keep their scores.
+    pub saved_away: std::collections::HashSet<i32>,
+    /// Killed mobs whose scores are gone already, until that sweep.
+    pub scoreless: rustc_hash::FxHashSet<i32>,
     /// The last picture made of them this tick (`picture.rs`).
     pub kept: Option<super::picture::Kept>,
     /// The minecarts among them (ids; ones that left the list are dropped when the cart
@@ -505,6 +510,10 @@ impl Sim {
         if m.id == 0 || self.mobs.list.contains_key(&m.id) {
             m.id = self.alloc_id();
         }
+        if m.ty == mob::types_gen::id::ENDER_DRAGON || mob::decor::moving::parts(&m) + mob::body::parts(&m) > 0 {
+            // Clients know it by several numbers in a row.
+            self.reach(None);
+        }
         if m.ty == mob::types_gen::id::ENDER_DRAGON {
             // Clients number the dragon's eight body parts after its own id: keep those
             // ids free (ids only ever count up, so a fresh id has free ones after it).
@@ -536,7 +545,7 @@ impl Sim {
         m.tracker = track::Tracker::start(&m);
         // Teams list entities by UUID (vanilla looks them up on the scoreboard), so a mob
         // loaded from disk or from data rejoins its team.
-        m.team = self.cmd.scores.team_of(&m.uuid.to_string()).map(|t| Arc::from(t.name.as_str()));
+        m.team = if self.no_teams() { None } else { self.teams().team_of(&m.uuid.to_string()).map(|t| Arc::from(t.name.as_str())) };
         let id = m.id;
         if m.b.vibration_user().is_some() {
             self.register_listening_mob(id);
@@ -738,7 +747,7 @@ impl Sim {
         let centers: Vec<(i32, i32)> = self.players.values().map(|p| p.chunk()).collect();
         // Chunks tickets hold (/forceload, portals, ender pearls) keep their entities in the
         // world.
-        let mut forced: Vec<(i32, i32)> = self.cmd.forced.held().collect();
+        let mut forced: Vec<(i32, i32)> = self.forced.held().collect();
         // The dragon fight's arena keeps its entities loaded like a forced area.
         let arena = super::dragon_fight::ARENA_RADIUS;
         if self.arena_active() {
@@ -841,13 +850,14 @@ impl Sim {
         let spectators = self.rules.bool("spectators_generate_chunks");
         let there = self.players.iter().filter(|(_, p)| p.keeps_going(spectators)).map(|(id, p)| (*id, p.chunk())).collect();
         let before = std::mem::replace(&mut self.mobs.watched_from, there);
-        // (Who went to another world or was born again was taken out at once, with the chunks.)
-        let before: Vec<_> = before.into_iter().filter(|(id, _)| self.players.contains_key(id)).map(|(_, c)| c).collect();
+        // (Who went to another world was taken out at once, with the chunks.)
+        let here = self.dim();
+        let before: Vec<_> = before.into_iter().filter(|(id, _)| self.players.get_near(id).is_some_and(|p| p.snap.dim == here)).map(|(_, c)| c).collect();
         if self.players.is_empty() {
             return;
         }
         let (ticks, view) = (self.s.simulation_distance, self.s.view_distance.max(self.s.simulation_distance));
-        let held: HashSet<(i32, i32)> = self.cmd.forced.held().collect();
+        let held: HashSet<(i32, i32)> = self.forced.held().collect();
         let arena = self.arena_active();
         let away = |from: &[(i32, i32)], c: (i32, i32)| from.iter().map(|p| (p.0 - c.0).abs().max((p.1 - c.1).abs())).min().unwrap_or(i32::MAX);
         // How often a mob in a chunk is asked now.
@@ -997,6 +1007,7 @@ impl Sim {
         if m.ty == mob::types_gen::id::SHULKER_BULLET && kind != DamageKind::Kill {
             return self.bullet_hurt(id);
         }
+        self.reach_doer(attacker);
         let Some(amount) = self.plugin_entity_damage(id, amount, kind, attacker) else { return false };
         if self.breaking_denied_at(id, attacker) {
             return false;
@@ -2407,7 +2418,7 @@ impl Sim {
         for id in gone {
             if let Some(m) = self.mobs.list.remove(id) {
                 // A destroyed mob's scores and team place go with it (commands/scores.rs).
-                let away = self.cmd.saved_away.contains(id);
+                let away = self.mobs.saved_away.contains(id);
                 self.scores_mob_gone(*id, m.uuid, m.team.is_some());
                 if !away {
                     self.mobs.shades.gone(m.uuid);
@@ -2709,7 +2720,7 @@ impl Sim {
     /// the server's.
     pub(super) fn watchers(&self) -> Vec<Watcher> {
         let view = self.s.view_distance;
-        let range_pct = self.cmd.admin.settings.entity_broadcast_range_percentage;
+        let range_pct = self.knows().map_or_else(|| self.cmd.admin.settings.entity_broadcast_range_percentage, |s| s.range_pct);
         self.players
             .values()
             .filter(|p| !p.unseeing())
@@ -2729,7 +2740,7 @@ impl Sim {
             return None;
         }
         let mut on = ChunkSet::around(self.players.values().map(|p| p.chunk()), far);
-        self.cmd.forced.held().for_each(|c| on.insert(c));
+        self.forced.held().for_each(|c| on.insert(c));
         Some(on)
     }
 }
