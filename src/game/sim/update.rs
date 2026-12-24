@@ -267,7 +267,6 @@ impl Engine {
         self.torches.hand_over(deal, to);
         deal.map(&mut self.comparators, to, |l| &mut l.eng.comparators);
         self.pistons.hand_over(deal, to);
-        self.recent.hand_over(|p| deal.at(p), |a, give| give(&mut to[a].as_mut().expect("it is here").eng.recent));
         self.listeners.hand_over(deal, to);
         self.spawners.hand_over(deal, to);
         self.spins.retain(|id, spin| {

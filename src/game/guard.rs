@@ -3,7 +3,7 @@
 //! what was wrong lately. The rules are those of `[anticheat]` in flint.toml.
 
 use std::collections::VecDeque;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 /// What happens to something no client does by itself.
@@ -442,24 +442,51 @@ impl Guard {
 /// known sooner.
 #[derive(Debug, Default)]
 pub struct Recent {
-    list: VecDeque<(u32, [i32; 3])>,
+    list: Arc<VecDeque<(u32, [i32; 3])>>,
     /// Changes up to this tick are not all listed any more.
     lost: u32,
+    /// Others look at the list too (`goes_beside`): what is new waits here.
+    lent: bool,
+    fresh: Vec<(u32, [i32; 3])>,
 }
 
 impl Recent {
-    /// The changes on land that others have now are kept by them.
-    pub fn hand_over(&mut self, whose: impl Fn([i32; 3]) -> Option<usize>, mut of: impl FnMut(usize, &mut dyn FnMut(&mut Recent))) {
-        let mut to = std::collections::BTreeMap::<usize, Vec<(u32, [i32; 3])>>::new();
-        self.list.retain(|e| whose(e.1).map(|a| to.entry(a).or_default().push(*e)).is_none());
-        for (a, some) in to {
-            of(a, &mut |there| {
-                there.lost = there.lost.max(self.lost);
-                let mut all: Vec<_> = there.list.drain(..).chain(some.iter().copied()).collect();
-                all.sort_by_key(|e| e.0);
-                there.list = all.into();
-            });
+    /// The areas of a level all look at what the level knew when it was split up (whoever asks
+    /// about a place asks about one of their own land), and note what is new for themselves.
+    pub fn goes_beside(&mut self, all: &Recent) {
+        self.list = all.list.clone();
+        self.lost = all.lost;
+        self.lent = true;
+        self.fresh.clear();
+    }
+
+    pub fn lend(&mut self) {
+        self.lent = true;
+    }
+
+    /// What an area noted comes back.
+    pub fn after(&mut self, of: &mut Recent) {
+        of.list = Arc::default();
+        self.fresh.append(&mut of.fresh);
+    }
+
+    /// All areas are back.
+    pub fn whole_again(&mut self) {
+        self.lent = false;
+        for (tick, p) in std::mem::take(&mut self.fresh) {
+            self.push(tick, p);
         }
+    }
+
+    fn push(&mut self, tick: u32, p: [i32; 3]) {
+        let list = Arc::make_mut(&mut self.list);
+        while list.front().is_some_and(|e| e.0 + Self::KEPT < tick) {
+            list.pop_front();
+        }
+        if list.len() >= Self::MOST && let Some(e) = list.pop_front() {
+            self.lost = e.0;
+        }
+        list.push_back((tick, p));
     }
 
     const MOST: usize = 1 << 16;
@@ -467,14 +494,11 @@ impl Recent {
 
     pub fn note(&mut self, tick: u64, at: impl IntoIterator<Item = [i32; 3]>) {
         let tick = tick as u32;
-        while self.list.front().is_some_and(|e| e.0 + Self::KEPT < tick) {
-            self.list.pop_front();
+        if self.lent {
+            return self.fresh.extend(at.into_iter().map(|p| (tick, p)));
         }
         for p in at {
-            if self.list.len() >= Self::MOST && let Some(e) = self.list.pop_front() {
-                self.lost = e.0;
-            }
-            self.list.push_back((tick, p));
+            self.push(tick, p);
         }
     }
 
@@ -484,7 +508,7 @@ impl Recent {
         if tick <= self.lost && self.lost > 0 {
             return true;
         }
-        self.list.iter().rev().take_while(|e| e.0 >= tick).any(|(_, p)| (0..3).all(|a| (lo[a]..=hi[a]).contains(&p[a])))
+        self.fresh.iter().rev().chain(self.list.iter().rev()).take_while(|e| e.0 >= tick).any(|(_, p)| (0..3).all(|a| (lo[a]..=hi[a]).contains(&p[a])))
     }
 }
 

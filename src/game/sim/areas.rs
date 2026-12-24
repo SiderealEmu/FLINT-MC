@@ -175,6 +175,7 @@ impl Level {
     fn after(&mut self, of: &mut Level) {
         self.any_moved |= std::mem::take(&mut of.any_moved);
         self.mobs.after(&mut of.mobs);
+        self.eng.recent.after(&mut of.eng.recent);
     }
 }
 
@@ -299,8 +300,10 @@ impl Areas {
             l.mobs.goes_beside(&all.mobs, a, of);
             l.mobs.census = counted.without(&l.mobs.counted);
             l.eng.tick_all = all.eng.tick_all;
+            l.eng.recent.goes_beside(&all.eng.recent);
             self.forced[a].goes_beside(forced);
         }
+        all.eng.recent.lend();
         // Whoever comes to a level's players by chance comes to one of all of them.
         let at = (!players.is_empty()).then(|| players[fastrand::usize(..players.len())].1);
         let at = all.mobs.besieged().map(|c| self.area_of(c)).or(at).filter(|&a| a > 0);
@@ -333,6 +336,7 @@ impl Areas {
         }
         let mut all = all.expect("it was just there");
         all.world.clone_from(&self.whole);
+        all.eng.recent.whole_again();
         self.whole.count_anew();
         self.here = None;
         (all, forced)
