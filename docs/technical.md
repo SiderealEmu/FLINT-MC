@@ -74,6 +74,15 @@ what it sends.
   packed for a minute is packed once more with deflate, a third smaller. One player who sees 32
   chunks far (3,725 chunks): 830 MB at first, then 415 MB, 325 MB now at the peak in a new world;
   343 MB before and 207 MB now in a saved one ([`src/world/stow.rs`](../src/world/stow.rs)).
+- **Blocks of middle size lie on one shelf.** An allocator such as mimalloc has pages for each
+  size of block, in each thread. That suits small blocks, but a page holds only a handful of
+  packed chunks or packets, there are two dozen sizes from 4 to 64 KB, and most pages were nearly
+  empty: with 100 players a third of the memory was room between blocks. On Linux Flint keeps
+  these sizes itself. They lie in one row cut into steps of 1 KB, each in the first gap that is
+  long enough, whatever its size and whichever thread asks, and pages of the system in which
+  nothing is left go back to it within a second or two. 100 players in a normal world: 150 MB of
+  data before, 123 MB now, and 91 MB in place of 115 after they left, with the same CPU time
+  ([`src/memory/shelf.rs`](../src/memory/shelf.rs)).
 - **New land's to-do list is numbers.** Water that will run and leaves that will look for their
   tree are hundreds of scheduled ticks in each new chunk, and out of players' reach they wait for
   ever. In the form they are saved in they weigh more than the chunk. The generator hands them
