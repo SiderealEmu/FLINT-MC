@@ -3481,20 +3481,21 @@ impl Play {
             }
             Event::ChunksAgain(list) => self.chunks_again(list),
             Event::Mirages(list) => {
-                let mut seen = Vec::with_capacity(list.len());
                 for &(pos, state, _) in list.iter() {
                     self.mirages.set(pos, state);
                     let chunk = ChunkPos::of_block(pos[0], pos[2]);
-                    if let Some(state) = state {
-                        seen.push((pos, state));
-                    } else if !self.world.is_loaded(chunk) {
+                    if state.is_some() {
+                        // (Told of in `mirages_turn`.)
+                        self.mirages.late.add(pos, false);
+                        continue;
+                    }
+                    self.mirages.late.drop(pos);
+                    if !self.world.is_loaded(chunk) {
                         // The game does not have the real one at hand: the client gets the whole
                         // chunk again when it is there.
                         self.chunks_again(&[chunk]);
                     }
                 }
-                self.show_mirages(&seen);
-                self.apart_changed(seen.iter().map(|(pos, _)| *pos));
             }
             Event::BlockLight(list) => self.plugin_block_light(list),
             // A plugin's form is an inline dialog (`Dialog.STREAM_CODEC`: 0, then the

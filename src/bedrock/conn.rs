@@ -3526,20 +3526,28 @@ impl Conn {
                 }
             }
             Event::Mirages(list) => {
-                let mut seen = Vec::with_capacity(list.len());
                 for &(pos, state, layer) in list.iter() {
                     self.mirages.set(pos, state);
                     let chunk = ChunkPos::of_block(pos[0], pos[2]);
-                    if let Some(state) = state {
-                        seen.push((pos, state, layer));
-                    } else if !self.world.is_loaded(chunk) && self.loaded.remove(&chunk) {
+                    if state.is_some() {
+                        // (Told of in `mirages_turn`.)
+                        self.mirages.late.add(pos, layer);
+                        continue;
+                    }
+                    let wet = self.mirages.late.drop(pos);
+                    if self.world.is_loaded(chunk) {
+                        // (The real one follows, which says nothing of a second layer that was to
+                        // be told of with the one before it.)
+                        if wet && self.loaded.contains(&chunk) {
+                            self.update_block(pos[0], pos[1], pos[2], self.world.get_block(pos[0], pos[1], pos[2]), true);
+                        }
+                    } else if self.loaded.remove(&chunk) {
                         // The game does not have the real one at hand: the client gets the whole
                         // chunk again when it is there.
                         self.center = None;
                         self.update_chunks();
                     }
                 }
-                self.show_mirages(&mut seen);
             }
             Event::BlockEntityData { x, y, z, state, data, .. } if self.mirages.at([*x, *y, *z]).is_none() => {
                 if self.loaded.contains(&ChunkPos::of_block(*x, *z)) {

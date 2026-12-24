@@ -1555,7 +1555,9 @@ fn on_shown_block_click(&mut self, player: Player, pos: BlockPos, block: String,
 - **Blocks** stay on the player's screen whatever happens to the real ones meanwhile, when the
   player walks away and comes back, and through a trip to another dimension. They go when the
   plugin shows the real ones, when the plugins stop and when the player leaves. A player can be
-  shown 65536 at a time. Blocks of a plugin's own go too.
+  shown 65536 at a time. Blocks of a plugin's own go too. Where many change all the time, a weak
+  device and whoever plays over a slow line are told of fewer of the steps, each time how the
+  blocks look then: nothing has to be done for them, and it ends with the right ones.
 - **They are pictures.** The world, its mobs and its light know nothing of them, and the server
   goes by the real blocks: a wall shown as air still stops whoever walks into it, and a floor
   that is only shown does not hold them. (Two things follow what the player sees: with the eyes

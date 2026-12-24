@@ -74,8 +74,8 @@ impl Sim {
         let list: Vec<_> = list
             .into_iter()
             .map(|(pos, now, was)| {
-                let loaded = self.world.is_loaded(ChunkPos::of_block(pos[0], pos[2]));
-                let real = || loaded.then(|| self.world.get_block(pos[0], pos[1], pos[2]));
+                let loaded = || self.world.is_loaded(ChunkPos::of_block(pos[0], pos[2]));
+                let real = || loaded().then(|| self.world.get_block(pos[0], pos[1], pos[2]));
                 let wet = |state: Option<u16>| state.or_else(real).is_none_or(crate::world::encode::bedrock_water_layer);
                 (pos, now, wet(now) || wet(was))
             })
