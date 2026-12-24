@@ -9,7 +9,8 @@
 use super::dim::Dim;
 use super::{ChunkPos, written};
 use crate::nbt::{Compound, Tag};
-use std::collections::{BTreeSet, BinaryHeap, HashMap, HashSet};
+use rustc_hash::FxHashSet;
+use std::collections::{BTreeSet, BinaryHeap, HashMap};
 
 /// A tick's target: a block (registry index) or a fluid (`behavior::WATER` / `LAVA`).
 pub type TickType = u16;
@@ -84,7 +85,7 @@ struct ChunkTicks {
     /// players see are too far away to tick. `queue` and `keys` are empty until then.
     waiting: Option<Box<Waiting>>,
     queue: BTreeSet<Scheduled>,
-    keys: HashSet<([i32; 3], TickType)>,
+    keys: FxHashSet<([i32; 3], TickType)>,
 }
 
 impl ChunkTicks {
@@ -108,7 +109,7 @@ impl ChunkTicks {
         // New land comes with hundreds of ticks, and most of it never has one again. (Where a
         // few come and go all the time, as with redstone, the room for them stays.)
         if self.queue.is_empty() && self.keys.capacity() > FEW {
-            self.keys = HashSet::default();
+            self.keys = FxHashSet::default();
         }
         Some(t)
     }
@@ -121,7 +122,7 @@ pub struct LevelTicks {
     /// The next trigger tick of each chunk with pending ticks.
     next: rustc_hash::FxHashMap<ChunkPos, u64>,
     /// Collected this tick and not run yet (for `willTickThisTick`).
-    this_tick: HashSet<([i32; 3], TickType)>,
+    this_tick: FxHashSet<([i32; 3], TickType)>,
 }
 
 /// Container order for draining: the head with the lowest (priority, sub) first.
@@ -284,7 +285,7 @@ impl Fresh {
     /// `ty`: what of a state ticks. A place has one tick of a type.
     pub fn new(lists: [&[(u32, u16, i32)]; 2], ty: [&dyn Fn(u16) -> TickType; 2]) -> Fresh {
         Fresh(std::array::from_fn(|k| {
-            let mut seen = rustc_hash::FxHashSet::default();
+            let mut seen = FxHashSet::default();
             lists[k].iter().map(|&(i, s, _)| (i, ty[k](s))).filter(|t| seen.insert(*t)).collect()
         }))
     }
@@ -515,7 +516,7 @@ mod tests {
         for i in 0..200 {
             let cp = ChunkPos { x: rng.i32(-1_875_000..1_875_000), z: rng.i32(-9..9) };
             let mut t = Ticks { sub: rng.u64(..1 << 40), ..Default::default() };
-            let (now, mut seen) = (rng.u64(..1 << 40), HashSet::new());
+            let (now, mut seen) = (rng.u64(..1 << 40), FxHashSet::default());
             let mut want: Vec<Scheduled> = Vec::new();
             for _ in 0..rng.usize(2..300) {
                 let pos = [cp.x * 16 + rng.i32(0..16), rng.i32(-64..320), cp.z * 16 + rng.i32(0..16)];
