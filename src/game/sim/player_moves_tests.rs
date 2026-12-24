@@ -207,7 +207,7 @@ fn a_leap_across_the_world_takes_no_time_to_judge() {
     let mut w = one("moves-leap");
     w.put([0, -50, 0], "stone", &[]);
     for sneaking in [false, true] {
-        for to in [[3.0e7, -49.0, 0.5], [-3.0e7, -60.0, 3.0e7], [31.0, -49.0, 31.0], [0.5, 2.0e7, 0.5]] {
+        for to in [[3.0e7, -49.0, 0.5], [-3.0e7, -60.0, 3.0e7], [31.0, -49.0, 31.0], [0.5, 2.0e7, 0.5], [3.0e7, -50.0, 3.0e7]] {
             w.at([0.5, -49.0, 0.5]);
             w.me().env.sneaking = sneaking;
             w.me().melee.grounded = true;

@@ -20,6 +20,8 @@ const PATH: &str = "flint-pack";
 const TIMEOUT: Duration = Duration::from_secs(10);
 /// A request's head is a few hundred bytes; anything much longer is not one of ours.
 const MAX_HEAD: usize = 8192;
+/// How long a download of the pack may take.
+const LONGEST: Duration = Duration::from_secs(3600);
 
 /// The pack's address for a client that connected to `host`:`port` (what its handshake
 /// says it dialled), or None when the handshake names nothing usable.
@@ -75,7 +77,8 @@ pub async fn serve(mut sock: TcpStream) -> io::Result<()> {
             );
             sock.write_all(headers.as_bytes()).await?;
             if method == "GET" {
-                sock.write_all(&p.zip).await?;
+                // (However slow the line is, it does not stay for ever.)
+                tokio::time::timeout(LONGEST, sock.write_all(&p.zip)).await??;
             }
         }
         None => sock.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await?,

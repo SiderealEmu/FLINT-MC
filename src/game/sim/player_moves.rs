@@ -133,7 +133,7 @@ impl Walls<'_> {
         if !p.env.sneaking || p.is_flying() || d[1] > 0.0 || d[0] == 0.0 && d[2] == 0.0 {
             return d;
         }
-        // (Nobody sneaks this far in one move; every step back from there would be tried.)
+        // (Nobody sneaks this far in one move.)
         if d[0].abs().max(d[2].abs()) > FURTHEST_SNEAK {
             return d;
         }

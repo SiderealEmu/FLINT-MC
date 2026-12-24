@@ -367,8 +367,8 @@ impl Conn {
     }
 }
 
-/// `logging_in`: a live update waits for connections that are logging in to reach the game.
-pub async fn handle(sock: TcpStream, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle, shared: Arc<Shared>, logging_in: crate::upgrade::LoginGuard) -> io::Result<()> {
+/// `ticket`: its place among those who are not in the game.
+pub async fn handle(sock: TcpStream, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle, shared: Arc<Shared>, ticket: crate::net::door::Ticket) -> io::Result<()> {
     // Plugin items come with a resource pack, which Java clients fetch over HTTP: Flint
     // serves it on this same port, so a download can arrive here instead of the game.
     // So does the look of the other edition (`looks`).
@@ -376,6 +376,8 @@ pub async fn handle(sock: TcpStream, peer: SocketAddr, cfg: Arc<Config>, game: G
         return super::http::serve(sock).await;
     }
     let local = sock.local_addr().ok();
+    // A live update waits for connections that are logging in to reach the game.
+    let logging_in = crate::upgrade::login_with(Some(ticket));
     let mut c = Conn { sock: Sock::Tcp(sock), rd: FrameReader::new(), wr: FrameWriter::new(cfg.compression_level), stage: Stage::Login, last: None, pace: Pace::default(), behind: false };
 
     // Vanilla's `LegacyQueryHandler` looks at the first bytes a connection sends: a pre-1.7

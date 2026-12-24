@@ -10,9 +10,9 @@ use std::time::{Duration, Instant};
 const BURST: f32 = 6000.0;
 /// And what it gets back each second. (A busy player sends about 60 packets a second, mods
 /// that build by themselves a few hundred.)
-const PER_SECOND: f32 = 1500.0;
+const PER_SECOND: f32 = 800.0;
 /// One packet's worth of bytes. Large ones (skins, books, items with much data) count as
-/// several: 6 MB at once and 1.5 MB a second.
+/// several: 6 MB at once and 800 KB a second.
 const PACKET_BYTES: f32 = 1024.0;
 
 pub struct Pace {
@@ -95,12 +95,12 @@ mod tests {
                 }
             }
         }
-        assert!((20_000..22_000).contains(&heard), "{heard}");
+        assert!((13_000..15_000).contains(&heard), "{heard}");
         // Bytes count too, and so does a debt from one huge packet.
         let mut p = Pace { left: BURST, at: start };
         p.spend(1.0, 9 << 20);
         let wait = p.wait_at(start).expect("too much at once");
-        assert!((Duration::from_secs(1)..Duration::from_secs(4)).contains(&wait), "{wait:?}");
+        assert!((Duration::from_secs(2)..Duration::from_secs(6)).contains(&wait), "{wait:?}");
         assert!(p.wait_at(start + wait).is_none());
     }
 }
