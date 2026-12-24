@@ -114,7 +114,7 @@ pub const PLUGINS: &str = "plugin_id";
 pub const GROUPS: &str = "permission_group";
 pub const PERMISSIONS: &str = "permission";
 
-fn word(name: &'static str) -> Part {
+pub fn word(name: &'static str) -> Part {
     Part { name, kind: Kind::Literal, suggest: None, level: 0 }
 }
 

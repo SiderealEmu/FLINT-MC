@@ -87,6 +87,17 @@ impl Older {
     fn said(&mut self, id: i32, r: &mut Reader) -> DResult<()> {
         let v = self.v;
         let mut b = Vec::with_capacity(r.remaining() + 8);
+        // 1.21.2 alone sent that move before the answer: a move waits for the packet after it.
+        if let Some(moved) = self.moved.take() {
+            if id == sb::ACCEPT_TELEPORTATION {
+                b.bytes(r.rest());
+                b.bytes(&moved[..32]);
+                self.say(sb::ACCEPT_TELEPORTATION, &b);
+                self.load();
+                return Ok(());
+            }
+            self.say(sb::MOVE_PLAYER_POS_ROT, &moved);
+        }
         // Where the client is after a teleport: a move that followed the answer at once until
         // 26.3, a part of the answer since.
         if let Some(mut answer) = self.answer.take() {
@@ -95,9 +106,7 @@ impl Older {
                 answer.extend_from_slice(r.peek_rest().get(..32).ok_or(DecodeError("short move"))?);
             }
             self.say(sb::ACCEPT_TELEPORTATION, &answer);
-            if v < V1_21_4 && !std::mem::replace(&mut self.loaded, true) {
-                self.say(sb::PLAYER_LOADED, &[]);
-            }
+            self.load();
             if there {
                 r.skip(24)?;
                 self.turned = [r.f32_be()?, r.f32_be()?];
@@ -156,6 +165,10 @@ impl Older {
                 if id == sb::MOVE_PLAYER_ROT || id == sb::MOVE_PLAYER_POS_ROT {
                     self.turned = [r.f32_be()?, r.f32_be()?];
                 }
+                if v == V1_21_2 && id == sb::MOVE_PLAYER_POS_ROT && all.len() >= 32 {
+                    self.moved = Some(all.to_vec());
+                    return Ok(());
+                }
                 if v >= V1_21_2 {
                     self.say(id, all);
                     return Ok(());
@@ -200,10 +213,15 @@ impl Older {
                 b.bool(false);
             }
             sb::CONTAINER_BUTTON_CLICK => {
-                self.window(r, &mut b)?;
-                b.var(if v < V1_20_5 { r.u8()? as i8 as i32 } else { r.var()? });
+                let window = self.window(r, &mut b)?;
+                let button = if v < V1_20_5 { r.u8()? as i8 as i32 } else { r.var()? };
+                let cut = self.cuts(window).and_then(|l| l.get(button as usize).copied());
+                b.var(cut.unwrap_or(button));
             }
-            sb::CONTAINER_CLOSE => self.window(r, &mut b)?,
+            sb::CONTAINER_CLOSE => {
+                self.window(r, &mut b)?;
+            }
+            sb::PLACE_RECIPE | sb::RECIPE_BOOK_SEEN_RECIPE if v < V1_21_2 => return self.old_recipe_said(id, r),
             sb::SIGN_UPDATE if v < V26_3 => {
                 b.bytes(r.take(8)?);
                 let front = r.bool()?;
@@ -273,9 +291,17 @@ impl Older {
         Ok(())
     }
 
-    fn window(&self, r: &mut Reader, b: &mut Vec<u8>) -> DResult<()> {
-        b.var(if self.v < V1_21_2 { r.u8()? as i32 } else { r.var()? });
-        Ok(())
+    /// The world is there for the player. (Clients say so themselves since 1.21.4.)
+    fn load(&mut self) {
+        if self.v < V1_21_4 && !std::mem::replace(&mut self.loaded, true) {
+            self.say(sb::PLAYER_LOADED, &[]);
+        }
+    }
+
+    fn window(&self, r: &mut Reader, b: &mut Vec<u8>) -> DResult<i32> {
+        let n = if self.v < V1_21_2 { r.u8()? as i32 } else { r.var()? };
+        b.var(n);
+        Ok(n)
     }
 
     /// The keys that are down now.

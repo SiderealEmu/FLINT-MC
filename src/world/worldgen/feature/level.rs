@@ -491,6 +491,7 @@ impl Proto {
         for (n, s) in e.non_air.iter_mut().zip(self.blocks.sections()) {
             *n = match s {
                 Values::All(b) => if is_air(b) { 0 } else { 4096 },
+                Values::Few(s) => s.plain().iter().filter(|b| !is_air(**b)).count() as u16,
                 Values::Each(s) => s.iter().filter(|b| !is_air(**b)).count() as u16,
             };
         }
@@ -606,6 +607,7 @@ impl Proto {
             add(section_first(i));
             match s {
                 Values::All(b) => add(b),
+                Values::Few(s) => s.values().iter().for_each(|&b| add(b)),
                 Values::Each(s) => s.iter().for_each(|&b| add(b)),
             }
         }

@@ -30,6 +30,9 @@ pub mod arm;
 mod ahead;
 mod blocks_ahead;
 mod away;
+mod backups;
+#[cfg(test)]
+mod backup_tests;
 mod cross_save;
 #[cfg(test)]
 mod cross_save_tests;
@@ -1012,7 +1015,7 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
                                     let _ = reply.send(Some("The server is updating. Please join again in a moment.".into()));
                                 }
                                 Some(ToGame::Freeze { reply }) => {
-                                    let _ = reply.send(super::Frozen { next_entity_id: sim.next_id, players: Vec::new() });
+                                    let _ = reply.send(super::Frozen { next_entity_id: sim.next_id, players: Default::default() });
                                 }
                                 Some(_) => {}
                                 None => return,
@@ -1221,12 +1224,15 @@ impl Sim {
     /// A live update starts (`ToGame::Freeze`): take everyone out as if they had left, but
     /// quietly, and save everything.
     fn freeze(&mut self) -> super::Frozen {
-        let mut players: Vec<(i32, bool, bool)> = self.players.all().map(|p| (p.snap.id, p.sprinting, p.env.sneaking)).collect();
-        players.sort_unstable_by_key(|p| p.0);
+        let of = |p: &Player| {
+            let Pos { x, y, z, yaw, pitch, .. } = p.snap.pos;
+            super::FrozenPlayer { sprinting: p.sprinting, sneaking: p.env.sneaking, at: super::Whereabouts { dim: p.snap.dim, pos: [x, y, z], yaw, pitch, dead: p.dead } }
+        };
+        let players: std::collections::BTreeMap<i32, super::FrozenPlayer> = self.players.all().map(|p| (p.snap.id, of(p))).collect();
         // Their games stay in the dimensions they are in.
         let in_use: Vec<Dim> = Dim::all().filter(|&d| self.players.any_in(d)).collect();
         self.parking = true;
-        for (id, ..) in &players {
+        for id in players.keys() {
             self.handle(ToGame::Leave { id: *id });
         }
         self.parking = false;
@@ -2405,6 +2411,7 @@ impl Sim {
             }
             ToGame::PickBlock { id, x, y, z, data } => self.pick_block(id, [x, y, z], data),
             ToGame::PickEntity { id, target, data } => self.pick_entity(id, target, data),
+            ToGame::PickSlot { id, slot } => self.pick_slot(id, slot as usize),
             ToGame::Attack { id, target } => {
                 self.plugin_struck(id);
                 if !self.grip_clicked(id, target, 0, true) && self.within_border(id, target) {
@@ -2471,6 +2478,12 @@ impl Sim {
                 self.save_all_blocking();
                 self.cmd.save();
                 let _ = reply.send(());
+            }
+            ToGame::Hold { dirs, reply } => _ = reply.send(self.this_moment(dirs)),
+            ToGame::Tell { who, text } => {
+                if let Some(p) = who.and_then(|w| self.players.all().find(|p| p.snap.uuid == w)) {
+                    p.send(Event::Message { text: Arc::new(text), overlay: false });
+                }
             }
         }
         if let Some((id, command)) = spam {
@@ -2654,6 +2667,13 @@ impl Sim {
                 p.snap.pos = pos;
             }
         }
+        // In a world that was taken back to a backup they come from where their client is.
+        let home = resume.and_then(|r| r.from).map(|from| {
+            let home = (p.snap.dim, p.snap.pos);
+            let [x, y, z] = from.pos;
+            (p.snap.dim, p.snap.pos) = (from.dim, Pos { x, y, z, yaw: from.yaw, pitch: from.pitch, on_ground: false });
+            (home, from.dead)
+        });
         // `calculateGameModeForNewPlayer`. (After a live update they are where they were.)
         if self.cmd.admin.settings.force_gamemode && resume.is_none() {
             p.gamemode = self.s.gamemode;
@@ -2754,6 +2774,9 @@ impl Sim {
             self.cmd.control.notify().send("players/joined", || crate::management::player_json(uuid, &name));
             self.filter_joined(id);
         }
+        if let Some((home, dead)) = home {
+            self.come_home(id, home, dead);
+        }
         self.track_players();
         if let Some(mount) = mount {
             self.restore_root_vehicle(id, &mount);
@@ -2777,6 +2800,25 @@ impl Sim {
         self.border_sync(id);
         self.tick_rate_sync(id);
         self.plugin_join(id);
+    }
+
+    /// The world was taken back to a backup: whoever carried on is put where they were in it.
+    /// `dead`: their client shows that they died, which they have not done yet.
+    fn come_home(&mut self, id: i32, (dim, pos): (Dim, Pos), dead: bool) {
+        self.enter_player(id);
+        if dim != self.dim() {
+            return self.change_dimension(id, dim, pos, dead);
+        }
+        let Some(p) = self.players.get_mut(&id) else { return };
+        p.snap.pos = pos;
+        p.moved = false;
+        p.new_body();
+        if dead && !p.dead {
+            p.send(Event::YouRespawned { pos, own: Box::new(p.spawn_info()) });
+            p.send(Event::Look { id, look: p.snap.look.clone() });
+        } else {
+            p.send(Event::Teleport(pos));
+        }
     }
 
     fn ack(&mut self, id: i32, seq: i32) {
@@ -5796,6 +5838,11 @@ impl Sim {
     }
 
     fn save_all_blocking(&mut self) {
+        self.save_all_with(|s| s.save_mobs(false));
+    }
+
+    /// `mobs` saves the entities of each level.
+    fn save_all_with(&mut self, mut mobs: impl FnMut(&mut Sim)) {
         self.adv_save_all();
         self.stats_save_all();
         self.save_maps();
@@ -5804,7 +5851,7 @@ impl Sim {
         self.save_time();
         self.save_stashes(true);
         self.each_level(|s| {
-            s.save_mobs(false);
+            mobs(s);
             s.save_level();
         });
         self.write_aways(true);
