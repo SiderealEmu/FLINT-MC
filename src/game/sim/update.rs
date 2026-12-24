@@ -6,7 +6,7 @@
 use super::near::ChunkSet;
 use super::*;
 use crate::data::behavior::{self, Support};
-use crate::game::Landing;
+use crate::game::{Fall, Landing};
 use crate::game::kind::{self, Kind};
 use crate::world::ticks;
 
@@ -204,6 +204,8 @@ pub struct Engine {
     pub pending_data: Vec<P>,
     /// Falling blocks that became blocks: the clients hear of it with the blocks.
     pub landed: Vec<Landing>,
+    /// Where blocks began to fall and where they landed, for Bedrock clients.
+    pub falls: Vec<Fall>,
     /// Of those, the ones that held water before the change (`WAS_*` bits, looked up only):
     /// Bedrock clients keep water in a second block layer that has to be sent as well.
     pub pending_water: rustc_hash::FxHashMap<P, u8>,
@@ -487,6 +489,12 @@ impl Sim {
 
     /// Send the blocks changed since the last call, and the block entities whose data did.
     pub(super) fn send_block_changes(&mut self) {
+        if !self.eng.falls.is_empty() {
+            let mut falls = std::mem::take(&mut self.eng.falls);
+            // (Something else may be there by now.)
+            falls.retain(|f| self.bs(f.at) == f.state);
+            self.broadcast(Event::BedrockFalls(falls));
+        }
         self.tell_block_changes();
         if !self.eng.landed.is_empty() {
             let landed = std::mem::take(&mut self.eng.landed);

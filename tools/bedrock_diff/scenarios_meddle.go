@@ -100,7 +100,9 @@ func (c *Client) saidOf(mark int, mob uint64, before protocol.EntityMetadata) st
 	for _, r := range c.recs[mark:] {
 		switch p := r.Pk.(type) {
 		case *packet.LevelSoundEvent:
-			if p.SoundType == "ambient" || p.SoundType == "step" || strings.HasPrefix(p.SoundType, "ambient.") || p.SoundType == "fall" {
+			if p.SoundType == "ambient" || p.SoundType == "step" || strings.HasPrefix(p.SoundType, "ambient.") || p.SoundType == "fall" ||
+				// (Mojang's server says these of everything that flies; no game knows a sound for them.)
+				p.SoundType == "disappeared" || p.SoundType == "reappeared" || p.SoundType == "undefined" {
 				continue
 			}
 			said[fmt.Sprintf("sound %s/%d/%s", p.SoundType, p.ExtraData, short(p.EntityType))] = true
@@ -109,6 +111,9 @@ func (c *Client) saidOf(mark int, mob uint64, before protocol.EntityMetadata) st
 		case *packet.LevelEventGeneric:
 			said[fmt.Sprintf("event %d", p.EventID)] = true
 		case *packet.LevelEvent:
+			if p.EventType == 1004 { // (A pitch by chance.)
+				p = &packet.LevelEvent{EventType: 1004}
+			}
 			said[fmt.Sprintf("level %d/%d", p.EventType, p.EventData)] = true
 		case *packet.ActorEvent:
 			said[fmt.Sprintf("event %s %d/%d", whose(p.EntityRuntimeID), p.EventType, p.EventData)] = true

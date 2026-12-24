@@ -219,9 +219,15 @@ func (c *Client) madeOf(mark int, at protocol.BlockPos) string {
 		switch p := r.Pk.(type) {
 		case *packet.UpdateBlock:
 			put(p.Position, fmt.Sprintf("block%d", p.Layer), fmt.Sprintf("%08x", p.NewBlockRuntimeID))
+		case *packet.UpdateBlockSynced:
+			put(p.Position, "block0", fmt.Sprintf("%08x by %d", p.NewBlockRuntimeID, p.TransitionType))
 		case *packet.UpdateSubChunkBlocks:
 			for _, u := range p.Blocks {
-				put(u.BlockPos, "block0", fmt.Sprintf("%08x", u.BlockRuntimeID))
+				is := fmt.Sprintf("%08x", u.BlockRuntimeID)
+				if u.SyncedUpdateType != 0 {
+					is += fmt.Sprintf(" by %d", u.SyncedUpdateType)
+				}
+				put(u.BlockPos, "block0", is)
 			}
 		case *packet.BlockActorData:
 			m := map[string]any{}

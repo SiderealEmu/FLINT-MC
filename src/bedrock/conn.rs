@@ -1,6 +1,6 @@
 //! One Bedrock connection: network settings → login → resource packs → start game → play.
 
-use super::blocks::{liquid, put_update};
+use super::blocks::{liquid, put_synced, put_update};
 use super::display::Form;
 use super::packets::*;
 use super::link::{self, Datagram, Link, Listed, Piece};
@@ -70,6 +70,9 @@ const SKIN_BYTES_PER_BATCH: usize = 512 * 1024;
 /// Eye height: Bedrock positions players by their eyes. Mojang's server adds 1.62001, not
 /// 1.62: with 1.62 a teleported player lands a hair inside the ground.
 const EYE: f64 = 1.62001;
+
+/// How many ticks something that fell stays after its block has come (BDS 1.26.71).
+const SETTLES: u8 = 3;
 /// When the animations of a fox that holds a display are played a second time.
 const REPLAY: Duration = Duration::from_millis(1000);
 /// Emotes that come faster than this are left out: everybody near is sent each.
@@ -395,6 +398,11 @@ struct Conn {
     entities: FxHashSet<i32>,
     /// Primed TNT shown on this client: Bedrock places it 0.49 higher (Geyser's offset).
     tnt: HashSet<i32>,
+    /// Where something falling has just come from or become a block, until the block is told:
+    /// which one, and whether it landed (`Event::BedrockFalls`).
+    falls: FxHashMap<[i32; 3], (i32, bool)>,
+    /// What landed goes a little later than its block comes: for how many ticks yet.
+    settling: Vec<(i32, u8)>,
     /// Entities that exist while the client is still loading in.
     pending_entities: HashMap<i32, EntitySnapshot>,
     /// Mobs shown on this client, as it sees them.
@@ -730,6 +738,8 @@ impl Conn {
             dead: false,
             entities: Default::default(),
             tnt: HashSet::new(),
+            falls: Default::default(),
+            settling: Vec::new(),
             pending_entities: HashMap::new(),
             mobs: Default::default(),
             decor: Default::default(),
@@ -3030,6 +3040,7 @@ impl Conn {
             let touch_classic = input_mode == INPUT_MODE_TOUCH && interaction_model == INTERACTION_CLASSIC;
             self.vehicle_input(has, [x, y, z], stick, touch_classic, rot);
             self.tick_rowing();
+            self.tick_settling();
             self.border_tick();
         }
         Ok(())
@@ -3071,6 +3082,13 @@ impl Conn {
             }
             return;
         }
+        // (These two ways of saying it go together: the second changes nothing.)
+        for (at, (id, landed)) in std::mem::take(&mut self.falls) {
+            if self.entities.contains(&id) && self.loaded.contains(&ChunkPos::of_block(at[0], at[2])) {
+                let state = self.world.get_block(at[0], at[1], at[2]);
+                self.send(UPDATE_BLOCK_SYNCED, |b| put_synced(b, at, data::java_to_bedrock()[state as usize], id, landed));
+            }
+        }
         let shared = m.bedrock.get_or_init(|| super::blocks::Shared::new(&m.sections));
         let level = self.compression.then_some(self.cfg.compression_level);
         if let Some(packed) = shared.pick(&self.loaded, level, &mut self.batch) {
@@ -3090,7 +3108,10 @@ impl Conn {
         if hash == data::java_to_bedrock()[0] && self.decor_block_changed((x, y, z)) {
             return;
         }
-        self.send(UPDATE_BLOCK, |b| put_update(b, [x, y, z], hash, false));
+        match self.falls.remove(&[x, y, z]).filter(|f| self.entities.contains(&f.0)) {
+            Some((id, landed)) => self.send(UPDATE_BLOCK_SYNCED, |b| put_synced(b, [x, y, z], hash, id, landed)),
+            None => self.send(UPDATE_BLOCK, |b| put_update(b, [x, y, z], hash, false)),
+        }
         if layer {
             self.send(UPDATE_BLOCK, |b| put_update(b, [x, y, z], liquid(state), true));
         }
@@ -3474,6 +3495,10 @@ impl Conn {
                 self.text(&line);
             }
             Event::BlockChanged { x, y, z, state, layer } => self.block_changed([*x, *y, *z], *state, *layer),
+            Event::BedrockFalls(list) => {
+                self.falls = list.iter().map(|f| (f.at, (f.id, f.landed))).collect();
+                self.settling.extend(list.iter().filter(|f| f.landed && self.entities.contains(&f.id)).map(|f| (f.id, SETTLES)));
+            }
             Event::BlocksChanged(s) => {
                 for &(at, state, layer) in &s.blocks {
                     self.block_changed(s.pos(at), state, layer);
@@ -3900,7 +3925,7 @@ impl Conn {
             Event::SeatsMoved(seats) => self.seats_moved(seats),
             Event::Riders { .. } => {} // `SeatsMoved` is what this edition gets
             Event::MountEffect { .. } => {} // for Java
-            Event::Explosion { center, small, blast, silent, .. } => self.explosion(*center, *small, *blast, *silent),
+            Event::Explosion { center, radius, small, blast, silent, .. } => self.explosion(*center, *radius, *small, *blast, *silent),
             Event::Impulse(v) => self.velocity_event(self.id, *v),
             Event::Together(list) => list.iter().for_each(|e| self.event(e)),
             Event::Stamp(_) | Event::ShoveNobody(_) => {} // Java only

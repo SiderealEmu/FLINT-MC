@@ -680,6 +680,8 @@ impl Behavior for Pig {
         }
         let mut z = convert::single(m, ty::ZOMBIFIED_PIGLIN, convert::Params { keep_equipment: false, preserve_loot: true });
         super::zombie::golden_weapon(&mut z);
+        // (Java says nothing.)
+        cx.push(super::own_sound(m, "", "mob.pig.death", 1.0, 1.0));
         z.persistent = true;
         convert::finish(m, cx, z);
         true

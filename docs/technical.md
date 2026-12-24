@@ -2295,8 +2295,10 @@ identity, so a login naming a player who is already on the console is taken as a
 - **What Bedrock hears and sees of a click.** `bedrock_diff run -only meddle` uses items on mobs of
   40 kinds, `-only tinker` on 70 kinds of blocks, next to Mojang's Bedrock server, and says what
   the player and a bystander are told of each; `-only records` listens to jukeboxes, `-only devices`
-  to dispensers with 60 kinds of items and to what redstone sets going, and `-only wield` to items
-  thrown, shot, eaten and worn.
+  to dispensers with 60 kinds of items and to what redstone sets going, `-only wield` to items
+  thrown, shot, eaten and worn, and `-only events` to what falls, burns, explodes and dies by
+  itself. `-only build` places every block of the creative inventory on both servers and compares
+  what comes of it.
 - **Enchanting tables.** [`tools/parity/enchant_fuzz.py`](../tools/parity/enchant_fuzz.py) gives a
   player the same enchantment seed on both servers, then compares costs and hints for 34 random
   items among 0 to 15 bookshelves, and what one offer makes of the last.

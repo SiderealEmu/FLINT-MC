@@ -205,7 +205,7 @@ func keyed(list []any) any {
 	}
 	// Creative inventory entries: by item, in the order the same item repeats.
 	if first, ok := list[0].(map[string]any); ok {
-		if _, creative := first["CreativeItemNetworkID"]; creative {
+		if _, creative := first["CreativeItemNetworkID"]; creative && first["Item"] != nil {
 			out := map[string]any{}
 			for _, e := range list {
 				m, _ := e.(map[string]any)

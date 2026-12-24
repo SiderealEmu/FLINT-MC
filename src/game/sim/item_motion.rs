@@ -759,7 +759,14 @@ impl Sim {
         let (pos, v) = (e.pos, e.vel);
         let speed = (((v[0] * v[0] * 0.2_f32 as f64 + v[1] * v[1] + v[2] * v[2] * 0.2_f32 as f64).sqrt() as f32) * 0.2).min(1.0);
         let pitch = 1.0 + (fastrand::f32() - fastrand::f32()) * 0.4;
-        self.entity_sound("entity.generic.splash", "splash", pos, speed, pitch);
+        // (Bedrock is told what it was.)
+        let entity = match e.body {
+            Body::Item { .. } => "minecraft:item",
+            Body::Xp { .. } => "minecraft:xp_orb",
+            Body::Tnt(_) => "minecraft:tnt",
+            _ => "",
+        };
+        self.broadcast(Event::MobSound { java: "entity.generic.splash", bedrock: "splash", pos, volume: speed, pitch, source: 8, entity, baby: false, block: 0 });
         self.game_event(GameEvent::Splash, pos, GameCtx::by(id));
     }
 

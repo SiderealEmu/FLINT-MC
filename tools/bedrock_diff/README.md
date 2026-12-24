@@ -158,6 +158,8 @@ servers as `WARNING SHOW` lines in its log. Take the lines out once you have lea
 | `records` | a measurement: a jukebox plays: who is told of the music and from where on (standing there, coming later, joining, far away and back), and when it stops |
 | `devices` | a measurement: dispensers and droppers with 60 kinds of items, crafters, and blocks that redstone opens, rings, lights or pushes: what is heard and seen, and what becomes of the blocks; `DEVICE="arrow bell"` picks some |
 | `wield` | a measurement: items used in the air (thrown, shot, eaten, drunk, worn, blown): what the player and a bystander hear and see, and what is left in the hand; `WIELD="bow egg"` picks some |
+| `events` | a measurement: things that happen by themselves: blocks that fall, lightning, explosions, water and lava, plants that lose their ground, mobs that die or change, shots at blocks; `EVENT=anvil` picks those with that word |
+| `build`, `buildeast`, `buildwall` | a measurement: every item of the creative inventory that places something is placed on the ground, looking another way, and against a wall: the block that comes of it, its block actor, and what is heard; `BUILD="stairs\|door"` picks some, `PART=0/4` does a quarter |
 | `itemuse` | axes, honeycomb, shears, hoes, bottles and buckets used on blocks and cauldrons, and a sponge: the block, the item left in hand, sounds and level events |
 | `equip` | armour, an elytra and a turtle helmet put on by using them from the hand: what is worn, what comes back, what both players hear |
 | `mace` | a measurement (only with `-only mace`): the mace swung from different heights, the shockwave, Density, Breach and Wind Burst |

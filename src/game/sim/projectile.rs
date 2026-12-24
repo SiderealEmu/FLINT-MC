@@ -952,7 +952,7 @@ impl Sim {
         let v = m.vel;
         let speed = (((v[0] * v[0] * 0.2_f32 as f64 + v[1] * v[1] + v[2] * v[2] * 0.2_f32 as f64).sqrt() as f32) * 0.2).min(1.0);
         let pitch = 1.0 + (m.rng.float() - m.rng.float()) * 0.4;
-        self.broadcast(Event::MobSound { java: "entity.generic.splash", bedrock: "splash", pos: m.pos, volume: speed, pitch, source: 6, entity: "", baby: false, block: 0 });
+        self.broadcast(Event::MobSound { java: "entity.generic.splash", bedrock: "splash", pos: m.pos, volume: speed, pitch, source: 6, entity: m.t.bedrock, baby: false, block: 0 });
         self.game_event(GameEvent::Splash, m.pos, GameCtx::by(m.id));
     }
 
@@ -1902,6 +1902,7 @@ impl Sim {
                         16.0,
                         Event::Sound { java: "block.amethyst_block.chime", bedrock: "chime.amethyst_block", pos: at, volume: 1.0, pitch },
                     );
+                    self.broadcast_near(at, 16.0, Event::LevelSound { pos: p.map(|c| c as f64), name: "hit", extra: 0, state, entity: "" });
                 }
                 "BigDripleafBlock" => self.dripleaf_tilt(state, p, "full", true),
                 "CampfireBlock" | "CandleBlock" | "CandleCakeBlock" => {
@@ -1917,6 +1918,8 @@ impl Sim {
                 }
                 "DecoratedPotBlock" if self.projectile_may_interact(owner, p) && self.projectile_may_break(m, owner, p) => {
                     self.set_block_flags(p, kind::set_bool(state, "cracked", true), fl::INVISIBLE | fl::SKIP_BE_SIDE_EFFECTS);
+                    // (Bedrock: a sound of its own.)
+                    self.broadcast_near(at, 16.0, Event::LevelSound { pos: p.map(|c| c as f64), name: "shatter_pot", extra: 0, state, entity: "" });
                     // `destroy_block_by` spills the item the pot holds.
                     let id = m.id;
                     self.lend(m, |s| s.destroy_block_by(p, true, UPDATE_LIMIT, Some(id)));

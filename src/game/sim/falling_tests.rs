@@ -209,6 +209,40 @@ fn no_gravity_entities_stay_put() {
     assert_eq!(name_at(&s, [3, -60, 3]), "stone");
 }
 
+/// `bedrock_diff run -only events`: what falls and finds no place, or falls into water, says so on
+/// Bedrock; Java hears of anvils and dripstone only.
+#[test]
+fn what_is_heard_of_a_fall() {
+    let heard = |what: &str, on: &str| {
+        let mut s = sim("fall_heard");
+        let (_, mut rx) = join(&mut s, [3.5, -60.0, 3.5]);
+        s.command_setblock([0, -60, 0], on);
+        s.command_setblock([0, -57, 0], what);
+        let bits = crate::data::java_to_bedrock()[s.bs([0, -57, 0]) as usize] as i32;
+        while rx.try_recv().is_ok() {}
+        step(&mut s, 30);
+        let (mut java, mut bedrock) = (Vec::new(), Vec::new());
+        while let Ok(e) = rx.try_recv() {
+            match *e {
+                Event::LevelEvent { java: j, bedrock: b, data, .. } => {
+                    java.extend((j != 0).then_some((j, data)));
+                    bedrock.extend((b != 0).then_some((b, data == bits)));
+                }
+                Event::BedrockLevelEvent { id, data, .. } => bedrock.push((id, data == bits)),
+                Event::LevelSound { name: "splash", entity, .. } => assert_eq!(entity, "minecraft:falling_block"),
+                _ => {}
+            }
+        }
+        (java, bedrock)
+    };
+    assert_eq!(heard("sand", "torch"), (vec![], vec![(2001, true)]));
+    assert_eq!(heard("sand", "air"), (vec![], vec![]));
+    assert_eq!(heard("anvil", "torch"), (vec![(1029, 0)], vec![(2001, true)]));
+    assert_eq!(heard("anvil", "air"), (vec![(1031, 0)], vec![(1022, false)]));
+    assert_eq!(heard("pointed_dripstone[vertical_direction=down]", "air"), (vec![(1045, 0)], vec![(2021, true), (1064, true)]));
+    assert_eq!(heard("sand", "water"), (vec![], vec![]));
+}
+
 /// Whoever watches sand fall is told of each block once, and has it again before it stops falling.
 #[test]
 fn many_blocks_falling_are_told_once_and_in_order() {
@@ -251,8 +285,13 @@ fn many_blocks_falling_are_told_once_and_in_order() {
     for rx in [&mut near, &mut far] {
         let (mut there, mut told, mut landed) = (std::collections::BTreeSet::new(), 0, 0);
         let mut blocks = std::collections::HashMap::new();
+        let (mut began, mut ended) = (0, 0);
         while let Ok(ev) = rx.try_recv() {
             match &*ev {
+                Event::BedrockFalls(l) => l.iter().for_each(|f| {
+                    assert!(!f.landed || there.contains(&f.id));
+                    *if f.landed { &mut ended } else { &mut began } += 1;
+                }),
                 Event::EntitySpawned(e) => {
                     assert!(there.insert(e.id), "{} came twice", e.id);
                     told += 1;
@@ -270,5 +309,6 @@ fn many_blocks_falling_are_told_once_and_in_order() {
             }
         }
         assert_eq!((told, landed, there.len()), (256, 256, 0));
+        assert_eq!((began, ended), (256, 256));
     }
 }
