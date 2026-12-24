@@ -212,6 +212,14 @@ impl Play {
         }
     }
 
+    /// The client has no room for these chunks any more: also for one that it still had, but as it
+    /// was before (so nobody counts it among those that it has).
+    pub(super) fn apart_beyond(&mut self, gone: impl Fn(ChunkPos) -> bool) {
+        for p in self.apart.chunks.keys().copied().filter(|p| gone(*p)).collect::<Vec<_>>() {
+            self.apart_out(p);
+        }
+    }
+
     fn apart_gone(&mut self, ids: Vec<i32>) {
         if !ids.is_empty() {
             self.c.send(cb::REMOVE_ENTITIES, |b| {
