@@ -472,17 +472,29 @@ impl Source {
         }
     }
 
+    /// The climate at the points of a volume, for `biome_of`: nothing for the kinds that have none.
+    pub fn volume_climates(&self, rs: &RandomState, ctx: &mut Ctx, vol: &Volume) -> Vec<Vec<f32>> {
+        if !matches!(self, Source::MultiNoise(_)) {
+            return Vec::new();
+        }
+        let of = |&f: &usize| {
+            let mut b = vec![0f32; vol.size()];
+            rs.router[f].sample_volume(ctx, &mut b, vol);
+            b
+        };
+        CLIMATE.iter().map(of).collect()
+    }
+
+    /// The multi-noise biome at one of those points.
+    pub fn biome_of(&self, climates: &[Vec<f32>], i: usize) -> BiomeId {
+        let Source::MultiNoise(tree) = self else { return 0 };
+        tree.find(std::array::from_fn(|k| quantize(climates[k][i])))
+    }
+
     /// Multi-noise biomes of a volume of quarts (`createResolverForChunk`), in volume order.
     pub fn volume_biomes(&self, rs: &RandomState, ctx: &mut Ctx, vol: &Volume) -> Vec<BiomeId> {
         let Source::MultiNoise(tree) = self else { return Vec::new() };
-        let bufs: Vec<Vec<f32>> = CLIMATE
-            .iter()
-            .map(|&f| {
-                let mut b = vec![0f32; vol.size()];
-                rs.router[f].sample_volume(ctx, &mut b, vol);
-                b
-            })
-            .collect();
+        let bufs = self.volume_climates(rs, ctx, vol);
         (0..vol.size()).map(|i| tree.find(std::array::from_fn(|k| quantize(bufs[k][i])))).collect()
     }
 

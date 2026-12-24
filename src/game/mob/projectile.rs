@@ -935,8 +935,8 @@ impl Behavior for ProjectileBehavior {
     }
 
     fn hurt_non_living(&self, m: &mut Mob, cx: &mut Cx, d: Damage, _amount: f32) -> bool {
-        // `Projectile.hurtServer`: markHurt, never hurt. (An eye of ender is no `Projectile`.)
-        if m.ty != id::EYE_OF_ENDER && !super::combat::invulnerable_to(m, cx, &d) {
+        // `Projectile.hurtServer`: markHurt, never hurt.
+        if marks_hurt(m.ty) && !super::combat::invulnerable_to(m, cx, &d) {
             m.tracker.sync_velocity = true;
         }
         false
@@ -1055,9 +1055,8 @@ impl Behavior for ProjectileBehavior {
                     let item = p.item.clone();
                     let loyalty = of_item(What::TridentReturn, &item, &item, 0.0, &mut || m.rng.float()).map_or(item.enchantment("loyalty"), |v| v as u8);
                     let loyalty = loyalty.min(127);
-                    let foil = item.components.as_ref().is_some_and(|c| c.get("minecraft:enchantments").is_some() || c.get("enchantments").is_some());
                     m.data.set_byte(meta::THROWN_TRIDENT_ID_LOYALTY, loyalty);
-                    m.data.set_bool(meta::THROWN_TRIDENT_ID_FOIL, foil);
+                    // (`readAdditionalSaveData` says nothing of its shine: only one thrown since shines.)
                 }
             }
             Some(Class::Throwable) => {
@@ -1134,6 +1133,12 @@ pub fn carry_over(old: &Mob, new: &mut Mob) {
 /// and eyes of ender.
 pub fn is_flown(ty: u16) -> bool {
     class(ty).is_some() && (super::types::get(ty).is_a(base::PROJECTILE) || ty == id::EYE_OF_ENDER)
+}
+
+/// Whether blows make the server tell its motion (`Projectile.hurtServer`). An eye of ender is no
+/// `Projectile`, and `AbstractHurtingProjectile` minds nothing.
+pub fn marks_hurt(ty: u16) -> bool {
+    is_flown(ty) && ty != id::EYE_OF_ENDER && class(ty) != Some(Class::Hurting)
 }
 
 /// Whether the sim ticks a type itself (`Sim::shot_turn`) instead of `mob::tick`:

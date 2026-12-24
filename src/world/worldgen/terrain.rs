@@ -21,6 +21,9 @@ use std::sync::{Arc, Mutex};
 pub struct Proto {
     pub cx: i32,
     pub cz: i32,
+    /// How many blocks apart its columns are: 1, but 2, 4 or 8 for land that is only looked at from
+    /// far away (`Generator::generate_far_coarse`), where `cx` and `cz` count in chunks as wide.
+    pub step: i32,
     pub min_y: i32,
     pub height: i32,
     /// Block states, index ((y - min_y) * 16 + z) * 16 + x.
@@ -35,7 +38,17 @@ pub struct Proto {
 
 impl Proto {
     pub fn new(cx: i32, cz: i32, min_y: i32, height: i32) -> Self {
-        Proto { cx, cz, min_y, height, blocks: Layers::new(height, AIR), biomes: Layers::new(height, 0), post: Vec::new(), extra: Default::default() }
+        Proto { cx, cz, step: 1, min_y, height, blocks: Layers::new(height, AIR), biomes: Layers::new(height, 0), post: Vec::new(), extra: Default::default() }
+    }
+
+    /// Where one of its columns is in the world.
+    #[inline]
+    pub fn block_x(&self, x: i32) -> i32 {
+        ((self.cx << 4) + x) * self.step
+    }
+    #[inline]
+    pub fn block_z(&self, z: i32) -> i32 {
+        ((self.cz << 4) + z) * self.step
     }
 
     #[inline]
@@ -449,6 +462,12 @@ impl Generator {
     /// `generate` with the density structures add around themselves (`Beardifier`, see
     /// structure::beard), when any shape this chunk.
     pub fn generate_shaped(&self, cx: i32, cz: i32, beardifier: Option<&dyn sampler::FieldSampler>) -> Proto {
+        self.generate_coarse(cx, cz, 1, beardifier)
+    }
+
+    /// `generate_shaped` with columns `step` blocks apart in a chunk as many times as wide (which `cx`
+    /// and `cz` count in), to be looked at from far away: without caves dug through it and ore veins.
+    pub fn generate_coarse(&self, cx: i32, cz: i32, step: i32, beardifier: Option<&dyn sampler::FieldSampler>) -> Proto {
         if let Some(own) = &self.own {
             return self.own_land(own, cx, cz);
         }
@@ -479,6 +498,17 @@ impl Generator {
             p.prime();
             let b = *biome;
             p.collect_palette(|_| b);
+            return p;
+        }
+        p.step = step;
+        if step > 1 {
+            self.coarse_biomes(&mut p, None);
+            if self.settings.height > 0 {
+                self.build_terrain(&mut p, beardifier, None);
+            }
+            p.prime();
+            let first: Vec<BiomeId> = (0..p.height as usize / 16).map(|s| p.biomes[s * 4096]).collect();
+            p.collect_palette(|s| first[s]);
             return p;
         }
         p.biomes = self.block_biomes(cx, cz);
@@ -600,7 +630,14 @@ impl Generator {
             return;
         }
         let (cx, cz) = (chunks[4].cx, chunks[4].cz);
-        let mut region = super::feature::level::Region {
+        let mut region = self.region(chunks, cx, cz);
+        self.decorator().decorate_steps(&mut region, structures.map(|r| (self, r)), steps, &self.added);
+        super::blend::border_ticks(&mut region.chunks);
+    }
+
+    /// A 3x3 of chunks round the one to be worked on.
+    pub(super) fn region<'a>(&self, chunks: Vec<&'a mut Proto>, cx: i32, cz: i32) -> super::feature::level::Region<'a> {
+        super::feature::level::Region {
             chunks,
             cx,
             cz,
@@ -613,9 +650,8 @@ impl Generator {
             random: self.region_random(cx, cz),
             frozen_wg: None,
             log: None,
-        };
-        self.decorator().decorate_steps(&mut region, structures.map(|r| (self, r)), steps, &self.added);
-        super::blend::border_ticks(&mut region.chunks);
+            shift: 0,
+        }
     }
 
     /// `WorldGenRegion.getRandom` at the start of each step of a chunk's making.
@@ -720,16 +756,17 @@ impl Generator {
         let s = &self.settings;
         let rs = &self.rs;
         let (cx, cz) = (p.cx, p.cz);
-        let vol = Volume::blocks(16, s.height, 16, cx << 4, s.min_y, cz << 4);
+        let step = p.step;
+        let vol = Volume::stepped(16, s.height, 16, p.block_x(0), s.min_y, p.block_z(0), step, 1, step);
         let mut ctx = Ctx::cached();
         ctx.beardifier = beardifier;
         ctx.blender = blender;
         // NoiseChunk: aquifer first, then the density volume and each column's top.
-        let mut aquifer = Aquifer::new(rs, &mut ctx, &vol, self.picker);
+        let mut aquifer = if step > 1 { Aquifer::Disabled(self.picker) } else { Aquifer::new(rs, &mut ctx, &vol, self.picker) };
         // Everything above the ground and the water is air, whatever the noise there.
         let ground = super::bound::layers_below_sky(&rs.router[router::FINAL_DENSITY], &mut ctx, &vol);
         let sampled = ground.max(aquifer.air_from() - s.min_y).clamp(1, s.height);
-        let dvol = Volume::blocks(16, sampled, 16, vol.min_x, vol.min_y, vol.min_z);
+        let dvol = Volume { size_y: sampled, ..vol };
         let mut density = ctx.acquire(dvol.size());
         rs.router[router::FINAL_DENSITY].sample_in_parts(&mut ctx, &mut density, &dvol);
         let sy = vol.size_y;
@@ -753,6 +790,7 @@ impl Generator {
         let max_y_of = |x: i32, z: i32| max_ys[(x + z * 16) as usize];
         // Carvers.
         let mask = match blender {
+            _ if step > 1 => None,
             None => self.carving_mask(&mut ctx, cx, cz),
             // (Its caves are the usual ones, as far as old land lets them through.)
             Some(b) => self.carving_mask(&mut Ctx::cached(), cx, cz).and_then(|mut m| {
@@ -764,8 +802,8 @@ impl Generator {
         };
         // ChunkTerrainBuilder: compiling the rules prefills the ore vein densities.
         let top = *max_ys.iter().max().unwrap();
-        let with_blocks = Volume::blocks(16, (vol.block_y(top) - vol.min_y + 1).max(1), 16, vol.min_x, vol.min_y, vol.min_z);
-        let mut st = State::new(&self.rules, rs, &mut ctx, with_blocks);
+        let with_blocks = Volume { size_y: (vol.block_y(top) - vol.min_y + 1).max(1), ..vol };
+        let mut st = if step > 1 { State::without_veins(&self.rules, rs, with_blocks) } else { State::new(&self.rules, rs, &mut ctx, with_blocks) };
         st.see_biomes(&p.biomes);
         let eroded = registry().biome("eroded_badlands");
         let frozen = registry().biome("frozen_ocean");
@@ -782,8 +820,8 @@ impl Generator {
                 column.fill(AIR);
                 fluid_updates.fill(false);
                 let mut top_index = max_y;
-                let grad_x = max_y_of((x + 1).min(15), z) - max_y_of((x - 1).max(0), z);
-                let grad_z = max_y_of(x, (z + 1).min(15)) - max_y_of(x, (z - 1).max(0));
+                let grad_x = (max_y_of((x + 1).min(15), z) - max_y_of((x - 1).max(0), z)) / step;
+                let grad_z = (max_y_of(x, (z + 1).min(15)) - max_y_of(x, (z - 1).max(0))) / step;
                 let mut di = dvol.index(x, 0, z);
                 for y in 0..=max_y {
                     let b = aquifer.compute(&mut ctx, bx, vol.block_y(y), bz, density[di] as f64);
@@ -885,7 +923,7 @@ impl Generator {
         bottom: i32,
     ) {
         let min_y = self.settings.min_y;
-        let (bx, bz) = ((p.cx << 4) + x, (p.cz << 4) + z);
+        let (bx, bz) = (p.block_x(x), p.block_z(z));
         st.update_xz(bx, bz, grad_x, grad_z);
         let mut solid_above = 0;
         let mut fluid_height = i32::MIN;

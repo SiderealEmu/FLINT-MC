@@ -904,6 +904,9 @@ impl Sim {
         let team = join_team.then(|| self.team_of(id)).flatten();
         let new = if name == "lightning_bolt" {
             let cause = owner.filter(|o| self.players.contains_key(o));
+            if !self.plugin_lightning(pos, crate::plugin::BoltCause::Enchantment, owner) {
+                return;
+            }
             Some(self.strike_lightning(pos, cause, false))
         } else {
             self.fx_spawn(name, pos)

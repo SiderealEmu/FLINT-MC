@@ -740,6 +740,11 @@ impl Sim {
         player || self.mobs.list.get(&id).is_some_and(|o| o.t.has(MobType::LIVING))
     }
 
+    /// `getOwner() instanceof LivingEntity`: a boat or a crystal that shoots is nobody.
+    fn alive_at_all(&self, owner: Option<Owner>) -> Option<Owner> {
+        owner.filter(|o| self.is_living(o.id, o.player))
+    }
+
     fn is_projectile(&self, t: Target) -> bool {
         !t.player && self.mobs.list.get(&t.id).is_some_and(|o| pj::is_flown(o.ty))
     }
@@ -924,7 +929,7 @@ impl Sim {
                 m.fire_ticks = 0;
             } else {
                 if m.fire_ticks % 20 == 0 && m.lava.height <= 0.0 {
-                    self.shot_hurt(m);
+                    self.shot_hurt(m, true);
                 }
                 m.fire_ticks -= 1;
             }
@@ -1066,7 +1071,8 @@ impl Sim {
         } else {
             m.pos = add(origin, movement);
         }
-        if m.removed {
+        let gone = m.removed;
+        if gone && m.portal.inside.is_some() {
             return;
         }
         if !pj::proj(m).is_some_and(|p| p.in_water) {
@@ -1074,6 +1080,10 @@ impl Sim {
         }
         if physics && !pj::proj(m).unwrap().in_ground && !m.no_gravity {
             m.vel[1] -= gravity(m.ty);
+        }
+        if gone {
+            // (One that is spent still ends its turn: it falls into the water where it hit.)
+            return self.projectile_fluids(m);
         }
         self.projectile_tick_tail(m, owner);
     }
@@ -1271,6 +1281,9 @@ impl Sim {
     /// thrown damage source). Knockback goes the way the projectile flew. Returns whether
     /// it was hurt.
     fn projectile_hurt(&mut self, m: &mut Mob, owner: Option<Owner>, t: Target, kind: DamageKind, amount: f32, push: [f64; 3]) -> bool {
+        if m.age == 1 {
+            self.show_at_once(m); // (The blow names it.)
+        }
         let p = pj::proj(m);
         static FELT: ItemTag = ItemTag::new("knocks_back_players_even_with_zero_damage");
         let shot = Impact {
@@ -1309,20 +1322,25 @@ impl Sim {
         if !t.player && self.mobs.list.get(&t.id).is_some_and(|o| o.ty == ty::SHULKER_BULLET) {
             return self.bullet_hurt(t.id);
         }
-        let attacker = owner.map(|o| o.id);
+        // (`DamageSources.fireball`: one that nobody shot answers for itself.)
+        let attacker = owner.map(|o| o.id).or((kind == DamageKind::UnattributedFireball).then_some(m.id));
+        // What a wither skull without an owner does is magic: nobody's, and from nowhere.
+        let magic = kind == DamageKind::Magic;
         // What an arrow or trident without a shooter does is its own doing, for the
         // conditions of enchantments.
         let own = |d: Damage| Damage { attacker: d.attacker.or(matches!(kind, DamageKind::Arrow | DamageKind::Trident).then_some(m.id)), ..d };
         // Knockback from a projectile follows its motion, a rocket's goes away from it
         // (`calculateHorizontalHurtKnockbackDirection`).
         let (kx, kz) = if pj::class(m.ty) == Some(Class::Firework) { (t.pos[0] - m.pos[0], t.pos[2] - m.pos[2]) } else { (m.vel[0], m.vel[2]) };
+        let from = (!magic).then_some([t.pos[0] - kx, t.pos[1], t.pos[2] - kz]);
+        let d = Damage { kind, attacker, direct: from.map(|_| m.id), pos: from, breach: m.breach };
         if t.player {
             // A rocket's blast pushes away from it (`FireworkRocketEntity`).
             let along = (kind != DamageKind::Fireworks).then_some([kx, kz]);
             // A shield faces the projectile, not whoever shot it; Piercing gets through.
             let from = super::shield::DamageFrom::at(m.pos, None);
-            self.eng.damage_from = Some(super::shield::DamageFrom { piercing: m.piercing, along, shot: Some(m.id), breach: m.breach, ..from });
-            if let Some(name) = m.name {
+            self.eng.damage_from = (!magic).then_some(super::shield::DamageFrom { piercing: m.piercing, along, shot: Some(m.id), breach: m.breach, ..from });
+            if let Some(name) = m.name.filter(|_| !magic) {
                 self.note_direct(name); // what a death message names when no one shot it
             }
             // Of the harmless ones only snowballs push by Java's rules, not eggs and ender
@@ -1337,7 +1355,6 @@ impl Sim {
             // A dragon part: the dragon is hurt there (`EnderDragonPart.hurtServer`); parts
             // are not living, so no knockback.
             let Some(amount) = self.plugin_entity_damage(dragon, amount, kind, attacker) else { return false };
-            let d = Damage { kind, attacker, direct: Some(m.id), pos: Some([t.pos[0] - kx, t.pos[1], t.pos[2] - kz]), breach: m.breach };
             let guard = self.fx_guard(dragon, &own(d));
             self.with_mob(dragon, |mm, cx| {
                 if let Some(dd) = mob::dragon::dragon_mut(mm) {
@@ -1354,7 +1371,6 @@ impl Sim {
             if self.breaking_denied_at(t.id, attacker) {
                 return false;
             }
-            let d = Damage { kind, attacker, direct: Some(m.id), pos: Some([t.pos[0] - kx, t.pos[1], t.pos[2] - kz]), breach: m.breach };
             let guard = self.fx_guard(t.id, &own(d));
             let hurt = self
                 .with_mob(t.id, |mm, cx| {
@@ -2105,8 +2121,6 @@ impl Sim {
                 }
                 self.skull_explode(m, owner);
             }
-            // `DragonFireball.onHit`: nothing when it reaches its owner.
-            ty::DRAGON_FIREBALL if matches!(hit, Hit::Entity(t, _) if owner.is_some_and(|o| o.id == t.id)) => {}
             ty::DRAGON_FIREBALL => self.dragon_breath(m, owner),
             _ => {}
         }
@@ -2118,7 +2132,7 @@ impl Sim {
     fn wind_hit(&mut self, m: &mut Mob, owner: Option<Owner>, hit: Hit) {
         match hit {
             Hit::Entity(t, _) => {
-                self.projectile_hurt(m, owner, t, DamageKind::WindCharge, 1.0, [0.0; 3]);
+                self.projectile_hurt(m, self.alive_at_all(owner), t, DamageKind::WindCharge, 1.0, [0.0; 3]);
                 self.wind_burst(m, owner, m.pos);
             }
             Hit::Block(b) => {
@@ -2169,7 +2183,7 @@ impl Sim {
     /// `WitherSkull.onHitEntity`: 8 damage from a living owner (who heals 5 on a kill), else
     /// 5 magic damage; then Wither II for 10 seconds on normal, 40 on hard.
     fn skull_hit_entity(&mut self, m: &mut Mob, owner: Option<Owner>, t: Target) {
-        let hurt = match owner {
+        let hurt = match self.alive_at_all(owner) {
             Some(o) => {
                 let hurt = self.projectile_hurt(m, owner, t, DamageKind::WitherSkull, 8.0, [0.0; 3]);
                 let alive = if t.player { self.players.get(&t.id).is_some_and(|p| !p.dead) } else { self.mobs.list.get(&t.id).is_some_and(|tm| tm.alive()) };
@@ -2217,7 +2231,7 @@ impl Sim {
         }
         let p = pj::proj(m).unwrap();
         // `cloud.setOwner` only takes a living owner.
-        let owner = owner.and_then(|o| p.owner.map(|u| (u, o.id)));
+        let owner = self.alive_at_all(owner).and_then(|o| p.owner.map(|u| (u, o.id)));
         let cloud = cl::dragon_breath(at, owner);
         let bp = [m.pos[0].floor() as i32, m.pos[1].floor() as i32, m.pos[2].floor() as i32];
         // Level event 2006 (the splash and its sound; Bedrock shows ender eye particles and
@@ -2423,7 +2437,7 @@ impl Sim {
                 Hit::Entity(t, _) => t.pos,
                 Hit::Block(_) => m.pos,
             };
-            let by = owner.and_then(|o| pj::proj(m).and_then(|p| p.owner).map(|u| (u, o.id)));
+            let by = self.alive_at_all(owner).and_then(|o| pj::proj(m).and_then(|p| p.owner).map(|u| (u, o.id)));
             self.add_mob(cl::lingering(at, by, &item));
         }
         let bp = [m.pos[0].floor() as i32, m.pos[1].floor() as i32, m.pos[2].floor() as i32];

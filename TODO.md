@@ -602,6 +602,7 @@ side ([guide](plugin-sdk/README.md)).
   plugins (API 0.95)
 - [x] Land that plugins protect: buckets, thrown potions, bone meal, blasts' pushes and new portals can be
   forbidden, and plugins hear where a change comes from and who is behind it (API 0.96)
+- [x] Whose a pet or a horse is, sitting, young ones, leads, saddles and lightning for plugins (API 0.98)
 - [x] The owner sees what each plugin may do beyond the game itself (type commands, ban, make operators,
   change settings) and forbids what it should not: `/plugins forbid` and `allow`
 - [x] Plugins that let shots fly on through somebody, or keep a target or a bell from minding them
@@ -768,7 +769,8 @@ side ([guide](plugin-sdk/README.md)).
   they were before the round), with a small world editor as the example (API 0.82). Tested with
   scripted clients.
 - [x] Plugins that talk with mods in Java players' games (custom payload channels), and look at land from
-  afar that nobody has been to (API 0.85). Tested with scripted clients and the Distant Horizons mod.
+  afar that nobody has been to (API 0.85), very far land at the price of one chunk for up to 256
+  (API 0.97). Tested with scripted clients and the Distant Horizons mod.
 - [ ] Structures and caves in the land that plugins make themselves
 - [x] TCP connections for plugins, and ports they listen on, where the server's owner allows them,
   with a plugin that rewards votes from server lists as the example (API 0.83). Tested with a

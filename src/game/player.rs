@@ -344,6 +344,8 @@ pub const MAX_AIR: i32 = 300;
 #[derive(Clone, Debug)]
 pub struct Env {
     pub fire: i32,
+    /// Whether it was seen burning after its last turn (vanilla's shared flag, set in `baseTick`).
+    pub burns: bool,
     pub air: i32,
     pub frozen: i32,
     pub in_powder_snow: bool,
@@ -433,7 +435,7 @@ pub struct PortalState {
 
 impl Default for Env {
     fn default() -> Env {
-        Env { fire: 0, air: 300, steps: Default::default(), frozen: 0, in_powder_snow: false, in_water: false, under: false, in_lava: false, sneaking: false, extinguish_cooldown: 0, moves: Vec::new(), moves_since: 0, held: [0.0; 3], touched_water: false, lava_depth: 0.0, air_sent: 300, arrows: 0, stingers: 0, stuck: Default::default() }
+        Env { fire: 0, burns: false, air: 300, steps: Default::default(), frozen: 0, in_powder_snow: false, in_water: false, under: false, in_lava: false, sneaking: false, extinguish_cooldown: 0, moves: Vec::new(), moves_since: 0, held: [0.0; 3], touched_water: false, lava_depth: 0.0, air_sent: 300, arrows: 0, stingers: 0, stuck: Default::default() }
     }
 }
 
@@ -794,7 +796,7 @@ impl Player {
     /// What others see of the player: its effects, and whether it burns or shivers.
     pub fn look(&self) -> super::effect::Look {
         let mut l = super::effect::look(&self.effects);
-        l.on_fire = self.env.fire > 0;
+        l.on_fire = self.env.burns;
         l.frozen = self.env.frozen;
         (l.arrows, l.stingers) = (self.env.arrows, self.env.stingers);
         l.gliding = self.fall_flying;

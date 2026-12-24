@@ -67,15 +67,15 @@ pub use bindings::flint::plugin::types::{
 
 pub use bindings::flint::plugin::types::{
     Advancement, AdvancementProgress, AmountOutcome, AreaPlacing, ArmMotion, ArmMotionKind, AttributeChange, Ban, BedBlock, BlockArea, BlockClick, BlockSounds,
-    Blow, Border, BorderMove, Building, BuildingEntity, BuildingFormat, CameraShot, Click, CreativeTab, CustomEnchantment, DamageOutcome, DataHolder, Disguise,
-    Drops, DropsOutcome, Ease, EnchantOffer, EnchantOutcome, EnchantmentAttribute, EnchantmentFound, ExperienceOutcome, FishOutcome, FishWaitOutcome,
-    FlatLayer, FluidMeeting, FluidSpec, FoundPlace, HealCause, HealOutcome, HeldPose, HeldSpec, HeldStage, InHand, ItemInfo, ItemTraits, ItemUse, KnownPlayer,
-    KnownTrade, LanguageTexts, LayeredOre, Leftover, LightLevel, LookSetting, LootCondition, LootLine, MachineOutcome, Made, MadeChunk, MadeOutcome, Mark,
-    MarkPlace, MenuKeeping, MessagePart, NameTag, Named, NewWorld, Npc, NpcPose, NpcSkin, Objective, Onlookers, OpenSlot, Operator, OreBed, Origin, OwnLand,
-    PackEdition, PackFile, PlaceKind, PlainMove, PlayerAnimations, PlayerDrops, PlayerDropsOutcome, PortalWay, Product, Raid, RaidState, RaidStep, Rarity,
-    RecipeInfo, RecipePlace, Reply, SaplingSpec, ScorePlace, ScreenSlot, ServerList, Shot, ShownBlock, SkinParts, SlotChange, SlotUse, SocketEnd, SocketEvent,
-    SocketMessage, StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, TcpCaller, TcpEvent, Team, TeamSide, TeleportCause, TemplateMirror,
-    TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree, WantedChunk, WorldGround,
+    Blow, BoltCause, Border, BorderMove, Building, BuildingEntity, BuildingFormat, CameraShot, Click, CreativeTab, CustomEnchantment, DamageOutcome,
+    DataHolder, Disguise, Drops, DropsOutcome, Ease, EnchantOffer, EnchantOutcome, EnchantmentAttribute, EnchantmentFound, ExperienceOutcome, FishOutcome,
+    FishWaitOutcome, FlatLayer, FluidMeeting, FluidSpec, FoundPlace, HealCause, HealOutcome, HeldPose, HeldSpec, HeldStage, InHand, ItemInfo, ItemTraits,
+    ItemUse, KnownPlayer, KnownTrade, LanguageTexts, LayeredOre, LeadEnd, Leftover, LightLevel, LookSetting, LootCondition, LootLine, MachineOutcome, Made,
+    MadeChunk, MadeOutcome, Mark, MarkPlace, MenuKeeping, MessagePart, MobState, NameTag, Named, NewWorld, Npc, NpcPose, NpcSkin, Objective, Onlookers,
+    OpenSlot, Operator, OreBed, Origin, OwnLand, PackEdition, PackFile, PlaceKind, PlainMove, PlayerAnimations, PlayerDrops, PlayerDropsOutcome, PortalWay,
+    Product, Raid, RaidState, RaidStep, Rarity, RecipeInfo, RecipePlace, Reply, SaplingSpec, ScorePlace, ScreenSlot, ServerList, Shot, ShownBlock, SkinParts,
+    SlotChange, SlotUse, SocketEnd, SocketEvent, SocketMessage, StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, TcpCaller, TcpEvent,
+    Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree, WantedChunk, WorldGround,
 };
 
 mod area;
@@ -180,13 +180,13 @@ pub mod server {
 pub mod prelude {
     pub use crate::server;
     pub use crate::{
-        AmountOutcome, AreaPlacing, ArmMotionKind, AttributeChange, BlockArea, BlockClick, Blow, Border, Building, BuildingFormat, CameraShot, Click,
-        CustomEnchantment, DamageOutcome, DataHolder, Disguise, Drops, DropsOutcome, Ease, EnchantOffer, EnchantOutcome, EnchantmentFound, ExperienceOutcome,
-        FishOutcome, FishWaitOutcome, FoundPlace, HealCause, HealOutcome, HeldPose, HeldSpec, ItemTraits, ItemUse, KnownTrade, Leftover, LootCondition,
-        LootLine, MachineOutcome, Made, MadeOutcome, Mark, MarkPlace, MenuItem, MessagePart, NameTag, Named, NewWorld, Npc, NpcPose, NpcSkin, Objective,
-        Onlookers, OreBed, Origin, PlainMove, PlayerDrops, PlayerDropsOutcome, PortalWay, PressedBy, Product, Raid, RaidState, RaidStep, Rarity, RecipeInfo,
-        RecipePlace, Reply, ScorePlace, ScreenSlot, ServerList, Shot, SkinParts, SlotChange, StructureClick, StructureClicks, StructureHit, StructurePos,
-        TagKind, Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree,
+        AmountOutcome, AreaPlacing, ArmMotionKind, AttributeChange, BlockArea, BlockClick, Blow, BoltCause, Border, Building, BuildingFormat, CameraShot,
+        Click, CustomEnchantment, DamageOutcome, DataHolder, Disguise, Drops, DropsOutcome, Ease, EnchantOffer, EnchantOutcome, EnchantmentFound,
+        ExperienceOutcome, FishOutcome, FishWaitOutcome, FoundPlace, HealCause, HealOutcome, HeldPose, HeldSpec, ItemTraits, ItemUse, KnownTrade, LeadEnd,
+        Leftover, LootCondition, LootLine, MachineOutcome, Made, MadeOutcome, Mark, MarkPlace, MenuItem, MessagePart, NameTag, Named, NewWorld, Npc, NpcPose,
+        NpcSkin, Objective, Onlookers, OreBed, Origin, PlainMove, PlayerDrops, PlayerDropsOutcome, PortalWay, PressedBy, Product, Raid, RaidState, RaidStep,
+        Rarity, RecipeInfo, RecipePlace, Reply, ScorePlace, ScreenSlot, ServerList, Shot, SkinParts, SlotChange, StructureClick, StructureClicks, StructureHit,
+        StructurePos, TagKind, Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree,
     };
     pub use crate::{
         Announcement, ArmourLook, ArmourPiece, ArmourSpec, AwayPlayer, Ban, BarColor, BarStyle, BlockBoxesKind, BlockCause, BlockDrops, BlockHolds, BlockInfo,
@@ -194,9 +194,9 @@ pub mod prelude {
         CommandGiven, CommandPart, CommandSender, CommandTakes, CommandValue, Content, CookingStation, CustomBlock, CustomHorn, CustomIcon, CustomItem,
         CustomMob, CustomModel, CustomPainting, CustomRecipe, CustomSong, CustomSound, DbRows, DbValue, Dimension, DimensionInfo, Direction, Edition, Effect,
         Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormResponse, FormValue, GameMode, Given, Hand, HttpRequest,
-        HttpResponse, ItemMenu, ItemStack, KnownPlayer, LandAddition, Location, LoginOutcome, LootChange, LootPool, MapMarker, MenuClick, MobShape, ModelAxis,
-        ModelPose, Operator, Outcome, Player, PlayerItems, PlayerTime, Plugin, PluginInfo, PluginStanding, PluginState, ProjectileHit, RayBlock, RayHit,
-        RayStops, RayTarget, ScreenCorner, ScreenPicture, ShieldSpec, ShownBlock, SignOutcome, SocketEnd, SocketEvent, SocketMessage, SoundCategory,
+        HttpResponse, ItemMenu, ItemStack, KnownPlayer, LandAddition, Location, LoginOutcome, LootChange, LootPool, MapMarker, MenuClick, MobShape, MobState,
+        ModelAxis, ModelPose, Operator, Outcome, Player, PlayerItems, PlayerTime, Plugin, PluginInfo, PluginStanding, PluginState, ProjectileHit, RayBlock,
+        RayHit, RayStops, RayTarget, ScreenCorner, ScreenPicture, ShieldSpec, ShownBlock, SignOutcome, SocketEnd, SocketEvent, SocketMessage, SoundCategory,
         StructureBlock, StructureMotion, TcpCaller, TcpEvent, TcpInbox, TcpLine, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather,
         WebSocket, Workstation, WornLook,
     };
@@ -725,6 +725,15 @@ pub trait Plugin: 'static {
     /// A blast or a mace's smash is about to push somebody or something (cancellable), hurt or not:
     /// `push` is what is added to their speed. [`server::get_origin`] says who is behind it.
     fn on_push(&mut self, entity: Entity, push: Vec3, blast: Location) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A player is about to put something on a lead (`to` is that player), to tie what they lead to
+    /// a fence or another mob, or to take the lead off (None), with shears too (cancellable).
+    fn on_lead(&mut self, player: Player, entity: Entity, to: Option<LeadEnd>) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// Lightning is about to strike (cancellable: no bolt, no fire). `by` is whose trident called it.
+    fn on_lightning(&mut self, at: Location, cause: BoltCause, by: Option<Entity>) -> Outcome {
         Outcome::Unhandled
     }
     /// A raid begins, sends a wave or ends. That it starts can be cancelled; `player` is whose omen
@@ -2004,6 +2013,52 @@ impl Entity {
     /// They swing an arm. Nobody is hit.
     pub fn swing_arm(&self, hand: Hand) -> Result<(), String> {
         server::swing_arm(self.id, hand)
+    }
+    /// What a mob is like: whose it is, how old, on which lead, saddled or not. None for players and
+    /// for what is no mob.
+    pub fn mob(&self) -> Option<MobState> {
+        server::get_mob(self.id)
+    }
+    /// Whether it is this player's pet or horse.
+    pub fn belongs_to(&self, player: &Player) -> bool {
+        self.mob().is_some_and(|m| m.owner.as_deref() == Some(player.uuid.as_str()))
+    }
+    /// Give a pet or a horse to a player, by UUID, who need not be here (None: it is wild again).
+    pub fn set_owner(&self, uuid: Option<&str>) -> Result<(), String> {
+        server::set_owner(self.id, uuid)
+    }
+    /// Have a pet sit or get up, as its owner's click does.
+    pub fn set_sitting(&self, sitting: bool) -> Result<(), String> {
+        server::set_sitting(self.id, sitting)
+    }
+    /// Make a mob a baby that is grown up in so many ticks, or grown up (None).
+    pub fn set_baby(&self, grows_in: Option<u32>) -> Result<(), String> {
+        server::set_baby(self.id, grows_in)
+    }
+    /// Have an animal look for a mate for so many ticks (0: no longer). `by` gets the credit.
+    pub fn set_in_love(&self, ticks: u32, by: Option<&Player>) -> Result<(), String> {
+        server::set_in_love(self.id, ticks, by.map(|p| p.id))
+    }
+    /// Put it on a lead that somebody holds or that is tied to a fence (None: off it). Boats and
+    /// minecarts too.
+    pub fn set_lead(&self, to: Option<LeadEnd>) -> Result<(), String> {
+        server::set_lead(self.id, to)
+    }
+    /// Whether a mob moves, looks about and fights by itself.
+    pub fn set_thinks(&self, thinks: bool) -> Result<(), String> {
+        server::set_thinks(self.id, thinks)
+    }
+    /// Keep a mob from vanishing when nobody is near, or let it.
+    pub fn set_stays(&self, stays: bool) -> Result<(), String> {
+        server::set_stays(self.id, stays)
+    }
+    /// Saddle it, or take the saddle off.
+    pub fn set_saddle(&self, item: Option<&ItemStack>) -> Result<(), String> {
+        server::set_saddle(self.id, item)
+    }
+    /// Horse or wolf armour, a llama's carpet, a happy ghast's harness; None takes it off.
+    pub fn set_body_gear(&self, item: Option<&ItemStack>) -> Result<(), String> {
+        server::set_body_gear(self.id, item)
     }
     /// What the button says with which players on a phone or tablet use them: there a tap on somebody
     /// is a blow, and `on_interact_entity` needs a button. A short text, or a key of Bedrock's own
@@ -5787,6 +5842,12 @@ pub mod rt {
         }
         fn on_push(entity: Entity, push: Vec3, blast: Location) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_push(entity, push, blast))
+        }
+        fn on_lead(player: Player, entity: Entity, to: Option<LeadEnd>) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_lead(player, entity, to))
+        }
+        fn on_lightning(at: Location, cause: BoltCause, by: Option<Entity>) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_lightning(at, cause, by))
         }
         fn on_weather_change(weather: Weather) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_weather_change(weather))

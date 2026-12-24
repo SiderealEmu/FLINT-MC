@@ -10,6 +10,8 @@ pub(super) struct Containers {
     map: FxHashMap<[i32; 3], BlockInv>,
     /// Watched ones that may have changed, and machines that were let go.
     news: Vec<[i32; 3]>,
+    /// Those that wait to be written to the world's copy (`Sim::store_containers`).
+    pub to_store: Vec<[i32; 3]>,
 }
 
 impl Containers {

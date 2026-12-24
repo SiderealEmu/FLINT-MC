@@ -15,7 +15,7 @@ impl Sim {
     /// Add an effect, or merge it into the running one (vanilla `addEffect`). Returns
     /// whether anything changed. (A body that is gone from the world is not found by what gives these.)
     pub(super) fn add_effect(&mut self, id: i32, new: Effect) -> bool {
-        self.players.get(&id).is_some_and(|p| !p.laid_to_rest()) && self.add_effect_from(id, new, None)
+        self.add_effect_from(id, new, None)
     }
 
     /// `addEffect` with the entity that gives it. The dead take effects as well, for as long as
@@ -25,6 +25,10 @@ impl Sim {
             return false;
         }
         let Some(p) = self.players.get_mut(&id) else { return false };
+        // (A Java player whose body is gone still gets effects, until it has a new one.)
+        if p.laid_to_rest() && p.snap.edition == Edition::Bedrock {
+            return false;
+        }
         let mut changed = false;
         let mut added = false;
         match p.effects.iter().position(|e| e.id == new.id) {

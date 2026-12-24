@@ -22,6 +22,7 @@ use super::worldgen::biome::BiomeId;
 use super::worldgen::feature::level::{Hm, facts};
 use super::worldgen::layers::{Layers, Values};
 use super::worldgen::sampler::{FieldSampler, keep_buffers};
+use super::worldgen::far::References;
 use super::worldgen::structure::beard::Beardifier;
 use super::worldgen::terrain::{Generator, Proto};
 use crate::data::behavior;
@@ -98,6 +99,7 @@ enum Held {
 struct PackedProto {
     cx: i32,
     cz: i32,
+    step: i32,
     min_y: i32,
     height: i32,
     /// The blocks of all sections, then their biomes, then the heightmaps.
@@ -113,7 +115,7 @@ impl Held {
             Held::Open(p) => p,
             Held::Packed(k) => {
                 let k = *k;
-                let mut p = Box::new(Proto { cx: k.cx, cz: k.cz, min_y: k.min_y, height: k.height, blocks: Layers::new(0, 0), biomes: Layers::new(0, 0), post: k.post, extra: k.extra });
+                let mut p = Box::new(Proto { cx: k.cx, cz: k.cz, step: k.step, min_y: k.min_y, height: k.height, blocks: Layers::new(0, 0), biomes: Layers::new(0, 0), post: k.post, extra: k.extra });
                 let raw = k.body.unpack();
                 let mut r = stow::Reader(&raw);
                 let sections = k.height as usize / 16;
@@ -135,7 +137,7 @@ impl Held {
         heights.iter().flatten().for_each(|h| out.extend(h.to_le_bytes()));
         let body = Small::new(&out);
         keep_buffer(out);
-        Held::Packed(Box::new(PackedProto { cx: p.cx, cz: p.cz, min_y: p.min_y, height: p.height, body, post: p.post, extra: p.extra }))
+        Held::Packed(Box::new(PackedProto { cx: p.cx, cz: p.cz, step: p.step, min_y: p.min_y, height: p.height, body, post: p.post, extra: p.extra }))
     }
 }
 
@@ -199,6 +201,11 @@ pub struct Interest {
     /// Single chunks, wherever they are.
     pub chunks: HashSet<ChunkPos>,
 }
+
+/// How far apart a scouting pipeline has chunks of different coarseness (`Pipeline::coarse`), and the
+/// coarsest there are: 16 blocks to a column.
+const APART: i32 = 1 << 24;
+pub const COARSEST: u32 = 4;
 
 pub struct Pipeline {
     /// Makes surface chunks (`worldgen::far`) instead of real ones: chunks for players too
@@ -270,11 +277,60 @@ impl Pipeline {
         Self::start(generator, threads, real.structures.is_some(), real.dim, Some(real.clone()), ready)
     }
 
-    /// A surface chunk's structure references: this pipeline's own starts, made with the
-    /// real chunks' generator (which holds what placing structures needs worked out once).
-    fn far_structures(&self, p: ChunkPos) -> Option<Vec<(usize, Vec<super::worldgen::structure::Shared>)>> {
-        let real = self.real.as_ref()?;
-        Some(self.structures.as_ref()?.references(&real.generator, p.x, p.z))
+    /// Where a scouting pipeline has the chunks whose columns are `1 << shift` blocks apart, counted
+    /// in chunks as wide: each kind far out in a place of its own, so that all of them take turns
+    /// with the same workers.
+    pub fn coarse(shift: u32, x: i32, z: i32) -> ChunkPos {
+        ChunkPos { x: x + shift as i32 * APART, z }
+    }
+
+    /// The other way round: (shift, x, z).
+    fn as_coarse(p: ChunkPos) -> (u32, i32, i32) {
+        let shift = (p.x + APART / 2).div_euclid(APART);
+        (shift as u32, p.x - shift * APART, p.z)
+    }
+
+    /// The structures that reach a far chunk, by the real chunks in it that have any: this
+    /// pipeline's own starts, made with the real chunks' generator (which holds what placing
+    /// structures needs worked out once).
+    fn far_structures(&self, p: ChunkPos) -> Vec<((i32, i32), References)> {
+        let (Some(real), Some(store)) = (&self.real, &self.structures) else { return Vec::new() };
+        let (shift, x, z) = Self::as_coarse(p);
+        store.references_in(&real.generator, x << shift, z << shift, 1 << shift)
+    }
+
+    /// The land of a far chunk, shaped around those.
+    fn far_terrain(&self, p: ChunkPos) -> Proto {
+        let (shift, x, z) = Self::as_coarse(p);
+        let refs: References = self.far_structures(p).into_iter().flat_map(|(_, r)| r).fold(Vec::new(), |mut all: References, (which, starts)| {
+            // (One start reaches many of the chunks.)
+            let at = all.iter().position(|(w, _)| *w == which).unwrap_or_else(|| {
+                all.push((which, Vec::new()));
+                all.len() - 1
+            });
+            for s in starts {
+                if !all[at].1.iter().any(|o| Arc::ptr_eq(o, &s)) {
+                    all[at].1.push(s);
+                }
+            }
+            all
+        });
+        let wide = 16 << shift;
+        let beard = Beardifier::for_square(&refs, x * wide, z * wide, wide);
+        let beard = beard.as_ref().map(|b| b as &dyn FieldSampler);
+        if self.whole { self.generator.generate_coarse(x, z, 1 << shift, beard) } else { self.generator.generate_far_coarse(x, z, 1 << shift, beard) }
+    }
+
+    /// What stands on it, for the middle one of 3x3.
+    fn far_features(&self, p: ChunkPos, protos: &mut [Box<Proto>]) {
+        let refs = self.far_structures(p);
+        let coarse = protos[4].step > 1;
+        if coarse {
+            self.generator.build_coarse(protos, &refs);
+        }
+        let refs = refs.first().filter(|_| !coarse).map_or(&[][..], |(_, r)| r);
+        let protos = protos.iter_mut().map(|b| &mut **b).collect();
+        if self.whole { self.generator.decorate(protos, Some(refs)) } else { self.generator.decorate_far(protos, Some(refs)) }
     }
 
     fn start(generator: Generator, threads: usize, structures: bool, dim: super::dim::Dim, real: Option<Arc<Pipeline>>, ready: tokio::sync::broadcast::Sender<ChunkPos>) -> Arc<Self> {
@@ -319,10 +375,18 @@ impl Pipeline {
 
     /// Hand a finished chunk to the world, then let waiters and listeners know.
     fn deliver(&self, pos: ChunkPos, chunk: Chunk) {
+        let asked = self.inner.lock().wanted.get(&pos).copied();
         if let Some(h) = self.host() {
             h.deliver(pos, chunk);
         }
-        self.inner.lock().wanted.remove(&pos);
+        {
+            // (A surface chunk can be thrown away and asked for again in between: the new request
+            // has a number of its own, and stays.)
+            let mut g = self.inner.lock();
+            if !self.far || g.wanted.get(&pos).copied() == asked {
+                g.wanted.remove(&pos);
+            }
+        }
         self.done.notify_all();
         let _ = self.ready.send(pos);
     }
@@ -718,9 +782,7 @@ impl Pipeline {
                 Job::Terrain(p) => {
                     // terrain shaped around the structures that reach this chunk
                     let proto = if self.far {
-                        let beard = self.far_structures(p).and_then(|refs| Beardifier::for_chunk(&refs, p.x, p.z));
-                        let beard = beard.as_ref().map(|b| b as &dyn FieldSampler);
-                        Box::new(if self.whole { self.generator.generate_shaped(p.x, p.z, beard) } else { self.generator.generate_far_shaped(p.x, p.z, beard) })
+                        Box::new(self.far_terrain(p))
                     } else {
                         let beard = self.structures.as_ref().and_then(|st| Beardifier::for_chunk(&st.references(&self.generator, p.x, p.z), p.x, p.z));
                         Box::new(self.generator.generate_shaped(p.x, p.z, beard.as_ref().map(|b| b as &dyn FieldSampler)))
@@ -760,13 +822,16 @@ impl Pipeline {
                         .zip(around(p, 1))
                         .map(|((proto, chunk), q)| match proto {
                             Some(h) => h.open(),
-                            None => Box::new(from_chunk(chunk.expect("neighbour has terrain").lock().open(), q.x, q.z)),
+                            None => {
+                                let (shift, x, z) = if self.far { Self::as_coarse(q) } else { (0, q.x, q.z) };
+                                let mut p = Box::new(from_chunk(chunk.expect("neighbour has terrain").lock().open(), x, z));
+                                p.step = 1 << shift;
+                                p
+                            }
                         })
                         .collect();
                     if self.far {
-                        let refs = self.far_structures(p);
-                        let protos = protos.iter_mut().map(|b| &mut **b).collect();
-                        if self.whole { self.generator.decorate(protos, refs.as_deref()) } else { self.generator.decorate_far(protos, refs.as_deref()) }
+                        self.far_features(p, &mut protos);
                     } else {
                         let refs = self.structures.as_ref().map(|st| st.references(&self.generator, p.x, p.z));
                         self.generator.decorate(protos.iter_mut().map(|b| &mut **b).collect(), refs.as_deref());
@@ -969,6 +1034,9 @@ impl Pipeline {
             !out
         });
         g.plan_q.retain(|(p, _)| keep(*p));
+        if let Some(s) = &self.structures {
+            s.trim(|x, z| (0..=COARSEST).any(|shift| keep(Self::coarse(shift, x >> shift, z >> shift))));
+        }
         // Steps that were waiting for a chunk that is gone now: ask again.
         let planned: HashSet<ChunkPos> = g.plan_q.iter().map(|e| e.0).collect();
         let again: Vec<(ChunkPos, u64)> = g.wanted.iter().map(|(p, prio)| (*p, *prio)).filter(|(p, _)| !planned.contains(p)).collect();
@@ -1149,8 +1217,11 @@ impl LightView for Area<'_> {
     fn chunk_mut(&mut self, slot: usize) -> &mut Chunk {
         self.chunks[slot]
     }
-    fn corner(&self) -> (i32, i32) {
-        (self.cx * 16, self.cz * 16)
+    fn origin(&self) -> (i32, i32) {
+        (self.cx * 16 - 16, self.cz * 16 - 16)
+    }
+    fn dim(&self) -> super::dim::Dim {
+        self.chunks[4].dim
     }
     fn column_top(&self, x: i32, z: i32) -> i32 {
         self.slot(x, z).map_or(i32::MAX, |i| self.chunks[i].column_top(x & 15, z & 15))
@@ -1413,6 +1484,56 @@ pub(super) mod tests {
         }
         fn deliver(&self, pos: ChunkPos, chunk: Chunk) {
             self.0.lock().insert(pos, chunk);
+        }
+    }
+
+    /// A host that throws the first chunk away at once and wants it again.
+    #[derive(Default)]
+    struct Fickle(std::sync::OnceLock<Arc<Pipeline>>, AtomicU64);
+    impl Host for Fickle {
+        fn existing(&self, _: ChunkPos) -> Option<Found> {
+            None
+        }
+        fn deliver(&self, pos: ChunkPos, _: Chunk) {
+            if self.1.fetch_add(1, Ordering::Relaxed) == 0 {
+                let p = self.0.get().unwrap();
+                p.trim(|_| false);
+                p.request(pos);
+            }
+        }
+    }
+
+    /// A surface chunk that is asked for again while the last request for it is being ended is
+    /// made again.
+    #[test]
+    fn a_new_request_outlives_the_last_one() {
+        let dim = super::super::dim::Dim::Overworld;
+        let generator = || {
+            use crate::world::worldgen::own::Plan;
+            Plan::parse(&Plan::to_json("pipe-anew", "x", &["minecraft:forest".into()], false)).unwrap().generator(5, dim).unwrap()
+        };
+        crate::world::worldgen::own::set_maker("pipe-anew", Arc::new(Flat));
+        let real = Pipeline::for_dim(generator(), 1, false, dim);
+        let p = Pipeline::scouting(generator(), 2, &real);
+        let fickle = Arc::new(Fickle::default());
+        let host: Arc<dyn Host> = fickle.clone();
+        p.set_host(Arc::downgrade(&host));
+        let _ = fickle.0.set(p.clone());
+        let pos = ChunkPos { x: 3, z: -2 };
+        p.request(pos);
+        let since = Instant::now();
+        while fickle.1.load(Ordering::Relaxed) < 2 || p.is_wanted(pos) {
+            assert!(since.elapsed().as_secs() < 30, "the new request was forgotten");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        p.stop();
+        real.stop();
+    }
+
+    struct Flat;
+    impl crate::world::worldgen::own::MakesLand for Flat {
+        fn make(&self, _: &crate::world::worldgen::own::Wanted) -> Result<crate::world::worldgen::own::Land, crate::world::worldgen::own::Trouble> {
+            Ok(crate::world::worldgen::own::Land { blocks: vec![1; 256 * 70], dressed: true, ..Default::default() })
         }
     }
 

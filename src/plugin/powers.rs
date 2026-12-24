@@ -252,7 +252,9 @@ mod tests {
     /// And each of them asks whether the plugin may.
     #[test]
     fn every_call_asks_first() {
-        let calls = include_str!("runtime.rs").split_once("impl server::Host for State {").unwrap().1;
+        // (Git may have written the file with Windows' line ends.)
+        let code = include_str!("runtime.rs").replace("\r\n", "\n");
+        let calls = code.split_once("impl server::Host for State {").unwrap().1;
         for p in Power::ALL {
             for call in p.about().2 {
                 let code = calls.split_once(&format!("\n    fn {}(", call.replace('-', "_"))).unwrap_or_else(|| panic!("no {call}")).1;
