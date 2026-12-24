@@ -131,9 +131,10 @@ def join(*a, **k):
         if b.pos and b.id: break
     return b
 
-def square(r):
-    """How many chunks vanilla sends for a view distance (`ChunkTrackingView`)."""
-    return sum(max(0, abs(x) - 2) ** 2 + max(0, abs(z) - 2) ** 2 < r * r for x in range(-r - 1, r + 2) for z in range(-r - 1, r + 2))
+def square(r, kept=0):
+    """How many chunks vanilla sends for a view distance (`ChunkTrackingView`), and `kept` rows more."""
+    n, near = r + 1 + kept, 2 + kept
+    return sum(max(0, abs(x) - near) ** 2 + max(0, abs(z) - near) ** 2 < r * r for x in range(-n, n + 1) for z in range(-n, n + 1))
 
 def pump_all(bots, secs):
     end = time.time() + secs
@@ -158,7 +159,7 @@ check(len(narrow.chunks) == square(8), f'setting changed to 8: {len(narrow.chunk
 narrow.send(14, narrow.settings(view=3)); narrow.pump(1.0)
 check(narrow.radius == [8, 3], f'setting changed to 3: set_chunk_cache_radius {narrow.radius}')
 # (It keeps the two rows of chunks just out of view: src/java/conn/held.rs.)
-check(len(narrow.chunks) == square(3 + 2), f'setting changed to 3: {len(narrow.chunks)} chunks of {square(3 + 2)}')
+check(len(narrow.chunks) == square(3, 2), f'setting changed to 3: {len(narrow.chunks)} chunks of {square(3, 2)}')
 
 # 3. Particles: a client on minimal particles gets only forced ones; others get them all.
 x, y, z = [int(v) for v in narrow.pos]
