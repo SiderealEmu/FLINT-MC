@@ -443,6 +443,87 @@ impl NoiseStack {
     }
 }
 
+/// `NoiseStack::get` for blocks one below the other, to the last bit: what an octave needs of
+/// a column, and of the noise cube the last block was in, is kept for the next block.
+#[derive(Clone, Default)]
+pub struct ColumnNoise {
+    /// The column it is about; None before the first.
+    at: Option<(i32, i32)>,
+    octaves: Vec<ColumnOctave>,
+}
+
+/// One octave of a `ColumnNoise`. Corners are in the order of `lerp3`: along X first, then Y,
+/// then Z.
+#[derive(Clone)]
+struct ColumnOctave {
+    fx: i32,
+    fz: i32,
+    rx: f32,
+    rz: f32,
+    /// Smoothstep of the place in the cube.
+    ax: f32,
+    az: f32,
+    /// The cube along Y the corners are of; None before the first.
+    fy: Option<i32>,
+    /// A corner's gradient times the distance to it along X, its part along Y, and that along
+    /// Z times the distance.
+    dx: [f32; 8],
+    gy: [f32; 8],
+    dz: [f32; 8],
+}
+
+impl ColumnNoise {
+    pub fn get(&mut self, of: &NoiseStack, x: i32, y: i32, z: i32) -> f32 {
+        if of.layers.iter().any(|(n, _, _)| n.fudge_y.is_some()) {
+            return of.get(x as f64, y as f64, z as f64);
+        }
+        if self.at != Some((x, z)) {
+            self.at = Some((x, z));
+            self.octaves.clear();
+            self.octaves.extend(of.layers.iter().map(|(n, f, _)| {
+                let (x, z) = (wrap(x as f64 * f) + n.ox, wrap(z as f64 * f) + n.oz);
+                let (fx, fz) = (floor(x), floor(z));
+                let (rx, rz) = ((x - fx as f64) as f32, (z - fz as f64) as f32);
+                ColumnOctave { fx, fz, rx, rz, ax: smoothstep(rx), az: smoothstep(rz), fy: None, dx: [0.0; 8], gy: [0.0; 8], dz: [0.0; 8] }
+            }));
+        }
+        let mut v = 0f32;
+        for ((n, f, a), o) in of.layers.iter().zip(&mut self.octaves) {
+            v += *a * o.get(n, y as f64 * f);
+        }
+        v
+    }
+}
+
+impl ColumnOctave {
+    fn get(&mut self, n: &Perlin, y: f64) -> f32 {
+        let y = wrap(y) + n.oy;
+        let fy = floor(y);
+        let ry = (y - fy as f64) as f32;
+        if self.fy != Some(fy) {
+            self.fy = Some(fy);
+            for i in 0..8 {
+                let (cx, cy, cz) = (i & 1, i >> 1 & 1, i >> 2);
+                let across = n.p(self.fx.wrapping_add(cx));
+                let up = n.p(across.wrapping_add(fy).wrapping_add(cy));
+                let g = &GRADIENT_F[(n.p(up.wrapping_add(self.fz).wrapping_add(cz)) & 15) as usize];
+                let i = i as usize;
+                self.dx[i] = g[0] * if cx == 0 { self.rx } else { self.rx - 1.0 };
+                self.gy[i] = g[1];
+                self.dz[i] = g[2] * if cz == 0 { self.rz } else { self.rz - 1.0 };
+            }
+        }
+        let below = ry - 1.0;
+        let dy = [ry, ry, below, below, ry, ry, below, below];
+        let mut d = [0f32; 8];
+        for i in 0..8 {
+            // (Added in the order of `grad_dot`: another one rounds differently.)
+            d[i] = self.dx[i] + self.gy[i] * dy[i] + self.dz[i];
+        }
+        lerp3(self.ax, smoothstep(ry), self.az, d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7])
+    }
+}
+
 // ---------------------------------------------------------------- NormalNoise
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -681,6 +762,22 @@ pub fn instantiate(params: &NormalNoise, random: &Positional, id: &str) -> Noise
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Down columns and up again, near and far: `ColumnNoise` gives what `get` does, bit for bit.
+    #[test]
+    fn a_column_is_the_same_noise() {
+        let mut r = Random::xoroshiro(7);
+        let plain = NoiseStack::new((0..4).map(|i| (Perlin::new(&mut r), 0.03 * f64::from(1 << i), 1.0 / (1 << i) as f32)).collect());
+        let smeared = NoiseStack::new(vec![(Perlin::smeared(&mut r, 8.0), 0.5, 1.0)]);
+        for of in [plain, smeared] {
+            let mut column = ColumnNoise::default();
+            for (x, z) in [(0, 0), (0, 1), (-17, 300), (29_999_000, -29_999_000), (0, 0)] {
+                for y in (-64..320).rev().chain([5, 6, 200, -64]) {
+                    assert_eq!(column.get(&of, x, y, z).to_bits(), of.get(x as f64, y as f64, z as f64).to_bits(), "{x} {y} {z}");
+                }
+            }
+        }
+    }
 
     /// `Perlin::bound`, over the whole cube: the corners' largest dot products, weighted.
     #[test]
