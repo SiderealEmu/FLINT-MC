@@ -2683,9 +2683,12 @@ impl Play {
                     }
                     return Ok(());
                 }
+                let near = (x - self.pos.x).abs().max((z - self.pos.z).abs()) <= crate::game::LONGEST_MOVE;
                 self.pos = Pos { x, y, z, yaw, pitch, on_ground: flags & 1 != 0 };
                 self.moves_to(id == sb::MOVE_PLAYER_POS_ROT);
-                self.update_chunks(false);
+                if near {
+                    self.update_chunks(false);
+                }
             }
             sb::CLIENT_TICK_END => {
                 self.moved_this_tick = false;

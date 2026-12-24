@@ -2518,13 +2518,14 @@ impl World {
     /// Save the chunks at the rim of the generated land that are half made: what their
     /// neighbours' features put into them is nowhere else.
     fn save_begun(&self) {
-        self.save_begun_too(&|_, _| {});
+        self.save_begun_too(false, &|_, _| {});
     }
 
-    /// The same, and `also` gets each of them the way it is saved.
-    fn save_begun_too(&self, also: &dyn Fn(ChunkPos, &region::Raw)) {
+    /// The same, and `also` gets each of them the way it is saved. `only_idle`: only of those
+    /// that nobody needs, which can be forgotten then.
+    fn save_begun_too(&self, only_idle: bool, also: &dyn Fn(ChunkPos, &region::Raw)) {
         let Some(p) = self.gen_pipeline() else { return };
-        p.save_begun(|pos, chunk, heights| {
+        p.save_begun(only_idle, |pos, chunk, heights| {
             let mut c = chunk.to_nbt(pos.x, pos.z);
             // (Its light comes last of all.)
             c.remove("flint:light");
@@ -2553,9 +2554,11 @@ impl World {
                 also(pos, &r);
                 self.store.lock().write_raw(pos.x, pos.z, r)
             };
-            if let Err(e) = region::Raw::pack(&buf).and_then(write) {
+            let saved = region::Raw::pack(&buf).and_then(write);
+            if let Err(e) = &saved {
                 log::error!("saving the begun chunk {} {} failed: {e}", pos.x, pos.z);
             }
+            saved.is_ok()
         });
     }
 
@@ -2592,6 +2595,12 @@ impl World {
         self.packing.unlike.lock().retain(|p, _| self.views.contain(*p));
         if let Some(p) = self.gen_pipeline() {
             p.tidy();
+            // Half made chunks nobody needs are forgotten once they are saved. (A backup under
+            // way does that itself: `Held::begun`.)
+            let _one = self.saving.lock();
+            if !self.store.lock().is_frozen() {
+                self.save_begun_too(true, &|_, _| {});
+            }
         }
         for shard in &self.shards {
             let idle: Vec<(ChunkPos, Arc<LiveChunk>)> = shard

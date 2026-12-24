@@ -2021,6 +2021,10 @@ impl Sim {
         if self.only_watches(&msg) {
             return;
         }
+        // Nobody has land loaded or made by naming a block in it.
+        if msg.edits().is_some_and(|p| !self.world.is_loaded(crate::world::ChunkPos::of_block(p[0], p[2]))) {
+            return;
+        }
         // Vanilla counts chat and commands against the spam limits after handling them.
         let spam = match &msg {
             ToGame::Chat { id, .. } => Some((*id, false)),
@@ -3026,6 +3030,11 @@ impl Sim {
             }
             (pos, Some(went))
         } else {
+            let far = (pos.x - old.x).abs().max((pos.y - old.y).abs()).max((pos.z - old.z).abs());
+            if far > super::LONGEST_MOVE && self.rules.bool("player_movement_check") {
+                self.put_back(id, old);
+                return;
+            }
             (self.border_stop(id, pos), None)
         };
         if self.plugins.wants(crate::plugin::Ev::Move) && !self.plugin_move(id, old, pos) {
