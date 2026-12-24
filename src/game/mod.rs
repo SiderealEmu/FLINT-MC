@@ -1107,6 +1107,10 @@ pub enum Dig {
     WhenDue,
 }
 
+/// How far a client may say it went in one move: as far as with an elytra on Java. (The game puts
+/// back who claims more, and nobody asks for the land there.)
+pub const LONGEST_MOVE: f64 = 300.0;
+
 pub enum ToGame {
     Join { uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, skin: Option<Arc<[u8]>>, ip: Option<std::net::IpAddr>, saved: Option<crate::nbt::Compound>, resume: Option<Resume>, tx: EventTx, reply: oneshot::Sender<Result<JoinInfo, Text>> },
     /// Somebody logged in: may they come in (`canPlayerLogin`)? If so, whoever plays with
@@ -1350,6 +1354,16 @@ impl ToGame {
                 | ToGame::Fenced { .. }
                 | ToGame::Blind { .. }
         )
+    }
+
+    /// The block whose data this asks for or changes, wherever the client says it is.
+    pub fn edits(&self) -> Option<[i32; 3]> {
+        match self {
+            ToGame::SetStructureBlock { pos, .. } | ToGame::ExportStructure { pos, .. } | ToGame::SetJigsawBlock { pos, .. } | ToGame::JigsawGenerate { pos, .. } | ToGame::SetTestBlock { pos, .. } | ToGame::TestInstanceAction { pos, .. } => Some(*pos),
+            ToGame::Act { act: blockfx::Act::SignText { pos, .. } | blockfx::Act::BedrockSign { pos, .. } | blockfx::Act::LecternPage { pos, .. }, .. } => Some(*pos),
+            ToGame::Ask { ask: ClientAsk::BlockData { pos, .. }, .. } => Some(*pos),
+            _ => None,
+        }
     }
 
     /// The player a request comes from (None for joins and server requests).

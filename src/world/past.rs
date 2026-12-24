@@ -292,17 +292,30 @@ mod tests {
 
     /// The rim of the made land is half made when a world closes: its chunks have parts of
     /// their neighbours' trees and ores in them. Opened again, it goes on as if it had never
-    /// closed.
+    /// closed. So it does when nobody was near for a while and they were forgotten.
     #[test]
     fn half_made_chunks_go_on() {
-        let run = |name: &str, closes: bool| -> Vec<Chunk> {
+        let run = |name: &str| -> Vec<Chunk> {
             let dir = std::env::temp_dir().join(format!("flint-half-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             let opts = GenOptions { structures: true, level_type: "normal".into(), seed: "12345".into(), threads: 1, far: None, generator_settings: None };
             let mut w = World::open_with(&dir, 1, 256, &opts).unwrap();
             let look = |w: &World, x: i32| w.read_chunk(ChunkPos { x, z: 100 }, |c| c.clone());
             look(&w, 100);
-            if closes {
+            if name == "left" {
+                let kept = || w.gen_pipeline().unwrap().stats().0;
+                assert!(kept() > 0);
+                // (The first time saves them.)
+                for _ in 0..600 {
+                    w.unload_idle(0);
+                    if kept() == 0 {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+                assert_eq!(kept(), 0, "half made chunks stay in memory");
+            }
+            if name == "closed" {
                 // (As a server does it.)
                 w.stop_generation();
                 w.save_all();
@@ -319,8 +332,8 @@ mod tests {
             let _ = std::fs::remove_dir_all(&dir);
             out
         };
-        let (want, got) = (run("open", false), run("closed", true));
-        for (x, (a, b)) in want.iter().zip(&got).enumerate() {
+        let (want, closed, left) = (run("open"), run("closed"), run("left"));
+        for (x, (a, b)) in want.iter().zip(&closed).enumerate().chain(want.iter().zip(&left).enumerate()) {
             let states = |c: &Chunk| c.sections.iter().map(|s| (0..4096).map(|i| s.blocks.get(i)).collect::<Vec<_>>()).collect::<Vec<_>>();
             assert!(states(a) == states(b), "blocks of chunk {x}");
             assert!(a.block_entities == b.block_entities, "block entities of chunk {x}");
