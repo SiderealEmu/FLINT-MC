@@ -17,10 +17,10 @@ impl Reads for Worlds {
         Some(chunk_blocks(&chunk))
     }
 
-    fn look_from_afar(&self, dimension: pl::Dimension, chunks: &[pl::ChunkPos], stopped: &dyn Fn() -> bool) -> Result<Vec<pl::ChunkBlocks>, String> {
+    fn look_from_afar(&self, dimension: pl::Dimension, chunks: &[pl::ChunkPos], step: u32, stopped: &dyn Fn() -> bool) -> Result<Vec<pl::ChunkBlocks>, String> {
         let world = self.saved(game_dim(dimension)).ok_or("there is no such dimension")?;
         let at: Vec<ChunkPos> = chunks.iter().map(|c| ChunkPos { x: c.x, z: c.z }).collect();
-        Ok(world.look_from_afar(&at, stopped)?.iter().map(|c| chunk_blocks(c)).collect())
+        Ok(world.look_from_farther(&at, step.trailing_zeros(), stopped)?.iter().map(|c| chunk_blocks(c)).collect())
     }
 
     fn saved_regions(&self, dimension: pl::Dimension) -> Vec<(i32, i32)> {

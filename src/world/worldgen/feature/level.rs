@@ -645,6 +645,10 @@ pub struct Region<'a> {
     /// through the world's own `setBlock` (vanilla's generator code writes straight into the
     /// live level there, so each write updates its neighbours' shapes as it happens).
     pub log: Option<Vec<(P, u16, u32)>>,
+    /// Not 0: the chunks are coarse ones (`Generator::generate_far_coarse`), whose columns are `1 << shift` blocks apart,
+    /// while the centre and every position are the real ones. Only what is put into the blocks that
+    /// have a column shows.
+    pub shift: u32,
 }
 
 /// Per chunk: the frozen WORLD_SURFACE_WG and OCEAN_FLOOR_WG maps (first free y per column).
@@ -653,9 +657,20 @@ pub type FrozenWg = std::collections::HashMap<(i32, i32), [Option<Box<[i32; 256]
 impl<'a> Region<'a> {
     #[inline]
     fn slot(&self, x: i32, z: i32) -> usize {
-        let (dx, dz, r) = ((x >> 4) - self.cx, (z >> 4) - self.cz, self.r);
+        let s = self.shift;
+        let (dx, dz, r) = ((x >> (4 + s)) - (self.cx >> s), (z >> (4 + s)) - (self.cz >> s), self.r);
         assert!(dx.abs() <= r && dz.abs() <= r, "chunk {},{} outside the region of {},{}", x >> 4, z >> 4, self.cx, self.cz);
         ((dz + r) * (2 * r + 1) + (dx + r)) as usize
+    }
+    /// Where a block's column is in its chunk, along either side.
+    #[inline]
+    pub fn col(&self, at: i32) -> i32 {
+        at >> self.shift & 15
+    }
+    /// Whether what is put at a block shows: in coarse chunks, that of one column in so many.
+    #[inline]
+    pub fn shows(&self, p: P) -> bool {
+        (p.x | p.z) & ((1 << self.shift) - 1) == 0
     }
     #[inline]
     pub fn chunk(&self, x: i32, z: i32) -> &Proto {
@@ -675,7 +690,7 @@ impl<'a> Region<'a> {
     pub fn get(&self, p: P) -> u16 {
         #[cfg(test)]
         trace_read(self.cx, self.cz, p);
-        self.chunk(p.x, p.z).block(p.x & 15, p.y, p.z & 15)
+        self.chunk(p.x, p.z).block(self.col(p.x), p.y, self.col(p.z))
     }
     #[inline]
     pub fn fluid(&self, p: P) -> Fluid {
@@ -700,14 +715,14 @@ impl<'a> Region<'a> {
             let (which, now) = match hm {
                 Hm::WorldSurfaceWg => (0, Hm::WorldSurface),
                 Hm::OceanFloorWg => (1, Hm::OceanFloor),
-                _ => return self.chunk(x, z).first_free(hm, x & 15, z & 15),
+                _ => return self.chunk(x, z).first_free(hm, self.col(x), self.col(z)),
             };
             let mut frozen = frozen.borrow_mut();
             let maps = frozen.entry((x >> 4, z >> 4)).or_default();
             let map = maps[which].get_or_insert_with(|| Box::new(self.chunk(x, z).extra.heights[now as usize]));
             return map[((x & 15) + (z & 15) * 16) as usize];
         }
-        self.chunk(x, z).first_free(hm, x & 15, z & 15)
+        self.chunk(x, z).first_free(hm, self.col(x), self.col(z))
     }
     pub fn heightmap_pos(&self, hm: Hm, p: P) -> P {
         p.at_y(self.height_at(hm, p.x, p.z))
@@ -715,7 +730,7 @@ impl<'a> Region<'a> {
     /// `getBiome`.
     #[inline]
     pub fn biome(&self, p: P) -> BiomeId {
-        self.chunk(p.x, p.z).biome(p.x & 15, p.y, p.z & 15)
+        self.chunk(p.x, p.z).biome(self.col(p.x), p.y, self.col(p.z))
     }
     pub fn can_write(&self, p: P) -> bool {
         ((p.x >> 4) - self.cx).abs() <= self.r && ((p.z >> 4) - self.cz).abs() <= self.r
@@ -728,6 +743,14 @@ impl<'a> Region<'a> {
         }
         #[cfg(test)]
         trace_set(self.cx, self.cz, p, s, flags);
+        if self.shift > 0 {
+            // (Nothing ever happens in such a chunk, so its blocks are all there is to it.)
+            if self.shows(p) {
+                let (lx, lz) = (self.col(p.x), self.col(p.z));
+                self.chunk_mut(p.x, p.z).set_block(lx, p.y, lz, s);
+            }
+            return true;
+        }
         let live = self.frozen_wg.is_some();
         let ch = self.chunk_mut(p.x, p.z);
         let (lx, lz) = (p.x & 15, p.z & 15);
@@ -781,6 +804,9 @@ impl<'a> Region<'a> {
     }
 
     pub fn mark_post(&mut self, p: P) {
+        if self.shift > 0 {
+            return;
+        }
         let ch = self.chunk_mut(p.x, p.z);
         if p.y >= ch.min_y && p.y < ch.min_y + ch.height {
             let i = ch.idx(p.x & 15, p.y, p.z & 15) as u32;
@@ -801,6 +827,9 @@ impl<'a> Region<'a> {
     }
 
     pub fn schedule_fluid_tick(&mut self, p: P, fluid_state: u16, delay: i32) {
+        if self.shift > 0 {
+            return;
+        }
         let ch = self.chunk_mut(p.x, p.z);
         if p.y >= ch.min_y && p.y < ch.min_y + ch.height {
             let i = ch.idx(p.x & 15, p.y, p.z & 15) as u32;
@@ -808,6 +837,9 @@ impl<'a> Region<'a> {
         }
     }
     pub fn schedule_block_tick(&mut self, p: P, block_state: u16, delay: i32) {
+        if self.shift > 0 {
+            return;
+        }
         let ch = self.chunk_mut(p.x, p.z);
         if p.y >= ch.min_y && p.y < ch.min_y + ch.height {
             let i = ch.idx(p.x & 15, p.y, p.z & 15) as u32;
@@ -818,7 +850,7 @@ impl<'a> Region<'a> {
     /// `getBlockTicks().hasScheduledTick(pos, block)`.
     pub fn has_block_tick(&self, p: P, block: u16) -> bool {
         let ch = self.chunk(p.x, p.z);
-        if p.y < ch.min_y || p.y >= ch.min_y + ch.height {
+        if self.shift > 0 || p.y < ch.min_y || p.y >= ch.min_y + ch.height {
             return false;
         }
         let i = ch.idx(p.x & 15, p.y, p.z & 15) as u32;
@@ -828,6 +860,9 @@ impl<'a> Region<'a> {
     /// `addFreshEntity`: the entity goes into the chunk its position is in. One that is still to
     /// get its looks and gear takes along the random vanilla throws for them here.
     pub fn add_entity(&mut self, mut e: crate::nbt::Compound) {
+        if self.shift > 0 {
+            return;
+        }
         if let Some(t) = e.get_mut(FINALIZE) {
             *t = crate::nbt::Tag::LongArray(self.random.state());
         }
@@ -840,6 +875,9 @@ impl<'a> Region<'a> {
 
     /// Stores block entity data (replacing a DUMMY marker).
     pub fn set_block_entity(&mut self, p: P, data: crate::nbt::Compound) {
+        if self.shift > 0 {
+            return;
+        }
         let ch = self.chunk_mut(p.x, p.z);
         if p.y >= ch.min_y && p.y < ch.min_y + ch.height {
             let i = ch.idx(p.x & 15, p.y, p.z & 15) as u32;
@@ -848,7 +886,7 @@ impl<'a> Region<'a> {
     }
     pub fn has_block_entity_at(&self, p: P) -> bool {
         let ch = self.chunk(p.x, p.z);
-        p.y >= ch.min_y && p.y < ch.min_y + ch.height && ch.extra.block_entities.contains_key(&(ch.idx(p.x & 15, p.y, p.z & 15) as u32))
+        self.shift == 0 && p.y >= ch.min_y && p.y < ch.min_y + ch.height && ch.extra.block_entities.contains_key(&(ch.idx(p.x & 15, p.y, p.z & 15) as u32))
     }
 
     /// `isStateAtPosition` style helpers.
@@ -1339,6 +1377,7 @@ mod tests {
             random: Random::legacy(0),
             frozen_wg: None,
             log: None,
+            shift: 0,
         };
         let p = P::new(3, 10, 5);
         let chest = |wet: &str| with_prop(default_state("chest"), "waterlogged", wet);

@@ -1048,7 +1048,15 @@ pub struct Store {
     /// the world saves this list and every start made from it gets its count back.
     map_refs: std::sync::Mutex<std::collections::HashMap<(i32, i32, usize), i32>>,
     map_refs_dirty: std::sync::atomic::AtomicBool,
+    /// The starts there are, by squares of `PATCH` chunks (`near`).
+    patches: std::sync::Mutex<std::collections::HashMap<(i32, i32), std::sync::Arc<OnceLock<Starts>>>>,
 }
+
+/// The chunks that have starts, and those.
+pub type Starts = std::collections::HashMap<(i32, i32), Vec<Shared>>;
+
+/// Chunks along a side of a patch.
+const PATCH: i32 = 16;
 
 /// The starts of one chunk.
 #[derive(Default)]
@@ -1066,7 +1074,7 @@ impl Store {
     /// A store that makes only the structures of the generation steps whose bit is set
     /// (surface chunks: the structures that stand on the ground).
     pub fn of_steps(steps: u32) -> Self {
-        Store { steps, map: Default::default(), map_refs: Default::default(), map_refs_dirty: Default::default() }
+        Store { steps, map: Default::default(), map_refs: Default::default(), map_refs_dirty: Default::default(), patches: Default::default() }
     }
 
     /// The starts of chunk (cx, cz).
@@ -1182,6 +1190,67 @@ impl Store {
         }
         let mut cells = cells.iter();
         chunk_references(cx, cz, |x, z| self.starts_of(cells.next().unwrap(), g, x, z).clone())
+    }
+
+    /// The starts within 8 chunks of a square of `side` chunks from (cx, cz), which are all that can
+    /// reach it. For land that is looked at from afar: it is wide, and nearly all of it has none, so
+    /// they are looked for where the sets may have one and not in every chunk.
+    pub fn near(&self, g: &Generator, cx: i32, cz: i32, side: i32) -> Starts {
+        let mut out = Starts::new();
+        let patches = |from: i32| (from - 8).div_euclid(PATCH)..=(from + side + 7).div_euclid(PATCH);
+        for px in patches(cx) {
+            for pz in patches(cz) {
+                let patch = self.patches.lock().unwrap().entry((px, pz)).or_default().clone();
+                let there = patch.get_or_init(|| self.look_for_starts(g, px * PATCH, pz * PATCH));
+                let near = |&(x, z): &(i32, i32)| (cx - 8..cx + side + 8).contains(&x) && (cz - 8..cz + side + 8).contains(&z);
+                out.extend(there.iter().filter(|(at, _)| near(at)).map(|(at, s)| (*at, s.clone())));
+            }
+        }
+        out
+    }
+
+    /// The chunks of a square (`near`) that structures reach, and those.
+    pub fn references_in(&self, g: &Generator, cx: i32, cz: i32, side: i32) -> Vec<((i32, i32), Vec<(usize, Vec<Shared>)>)> {
+        let near = self.near(g, cx, cz, side);
+        if near.is_empty() {
+            return Vec::new();
+        }
+        let boxes: Vec<BoundingBox> = near.values().flatten().map(|s| s.lock().unwrap().bounding_box()).collect();
+        (0..side * side)
+            .map(|i| (cx + i % side, cz + i / side))
+            .filter(|(x, z)| boxes.iter().any(|b| b.intersects_xz(x * 16, z * 16, x * 16 + 15, z * 16 + 15)))
+            .map(|(x, z)| ((x, z), chunk_references(x, z, |x, z| near.get(&(x, z)).cloned().unwrap_or_default())))
+            .filter(|(_, refs)| !refs.is_empty())
+            .collect()
+    }
+
+    fn look_for_starts(&self, g: &Generator, x0: i32, z0: i32) -> Starts {
+        let mut places = std::collections::BTreeSet::new();
+        let state = g.structure_state();
+        for &set in &state.possible {
+            let s = &registry().sets[set];
+            if self.steps != u32::MAX && !s.entries.iter().any(|e| registry().defs[e.0].shows(self.steps)) {
+                continue;
+            }
+            // One in each cell of a spread, and of the rest nothing is known beforehand.
+            let apart = if let Placement::Spread { spacing, .. } = s.placement { spacing.max(1) } else { 1 };
+            let cells = |from: i32| (from.div_euclid(apart)..=(from + PATCH - 1).div_euclid(apart)).map(move |c| c * apart);
+            for x in cells(x0) {
+                for z in cells(z0) {
+                    let (x, z) = state.spread_chunk(s, x, z);
+                    if (x0..x0 + PATCH).contains(&x) && (z0..z0 + PATCH).contains(&z) && !places.contains(&(x, z)) && state.is_structure_chunk(g, set, x, z) {
+                        places.insert((x, z));
+                    }
+                }
+            }
+        }
+        let starts = |(x, z)| ((x, z), self.first_starts(g, x, z).into_iter().map(|s| std::sync::Arc::new(std::sync::Mutex::new(s))).collect::<Vec<_>>());
+        places.into_iter().map(starts).filter(|(_, s)| !s.is_empty()).collect()
+    }
+
+    /// Forget the starts of the patches nobody looks at: `keep` is asked for the middle chunk of each.
+    pub fn trim(&self, keep: impl Fn(i32, i32) -> bool) {
+        self.patches.lock().unwrap().retain(|(x, z), _| keep(x * PATCH + PATCH / 2, z * PATCH + PATCH / 2));
     }
 
     /// The start of `structure` made in chunk (cx, cz), if there is one.
@@ -1326,6 +1395,13 @@ pub fn by_step() -> &'static Vec<Vec<usize>> {
         }
         v
     })
+}
+
+/// All the structures that reach a chunk, step by step.
+pub fn place_all(g: &Generator, w: &mut Region, refs: &[(usize, Vec<Shared>)]) {
+    let mut random = Random::worldgen_xoro(0);
+    let seed = random.set_decoration_seed(w.seed, w.cx * 16, w.cz * 16);
+    (0..STEPS.len()).for_each(|step| place_step(g, w, refs, step, &mut random, seed));
 }
 
 /// The structure part of one decoration step: every structure of the step, in registry

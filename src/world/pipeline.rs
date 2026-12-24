@@ -22,6 +22,7 @@ use super::worldgen::biome::BiomeId;
 use super::worldgen::feature::level::{Hm, facts};
 use super::worldgen::layers::{Layers, Values};
 use super::worldgen::sampler::{FieldSampler, keep_buffers};
+use super::worldgen::far::References;
 use super::worldgen::structure::beard::Beardifier;
 use super::worldgen::terrain::{Generator, Proto};
 use crate::data::behavior;
@@ -98,6 +99,7 @@ enum Held {
 struct PackedProto {
     cx: i32,
     cz: i32,
+    step: i32,
     min_y: i32,
     height: i32,
     /// The blocks of all sections, then their biomes, then the heightmaps.
@@ -113,7 +115,7 @@ impl Held {
             Held::Open(p) => p,
             Held::Packed(k) => {
                 let k = *k;
-                let mut p = Box::new(Proto { cx: k.cx, cz: k.cz, min_y: k.min_y, height: k.height, blocks: Layers::new(0, 0), biomes: Layers::new(0, 0), post: k.post, extra: k.extra });
+                let mut p = Box::new(Proto { cx: k.cx, cz: k.cz, step: k.step, min_y: k.min_y, height: k.height, blocks: Layers::new(0, 0), biomes: Layers::new(0, 0), post: k.post, extra: k.extra });
                 let raw = k.body.unpack();
                 let mut r = stow::Reader(&raw);
                 let sections = k.height as usize / 16;
@@ -135,7 +137,7 @@ impl Held {
         heights.iter().flatten().for_each(|h| out.extend(h.to_le_bytes()));
         let body = Small::new(&out);
         keep_buffer(out);
-        Held::Packed(Box::new(PackedProto { cx: p.cx, cz: p.cz, min_y: p.min_y, height: p.height, body, post: p.post, extra: p.extra }))
+        Held::Packed(Box::new(PackedProto { cx: p.cx, cz: p.cz, step: p.step, min_y: p.min_y, height: p.height, body, post: p.post, extra: p.extra }))
     }
 }
 
@@ -199,6 +201,11 @@ pub struct Interest {
     /// Single chunks, wherever they are.
     pub chunks: HashSet<ChunkPos>,
 }
+
+/// How far apart a scouting pipeline has chunks of different coarseness (`Pipeline::coarse`), and the
+/// coarsest there are: 16 blocks to a column.
+const APART: i32 = 1 << 24;
+pub const COARSEST: u32 = 4;
 
 pub struct Pipeline {
     /// Makes surface chunks (`worldgen::far`) instead of real ones: chunks for players too
@@ -270,11 +277,60 @@ impl Pipeline {
         Self::start(generator, threads, real.structures.is_some(), real.dim, Some(real.clone()), ready)
     }
 
-    /// A surface chunk's structure references: this pipeline's own starts, made with the
-    /// real chunks' generator (which holds what placing structures needs worked out once).
-    fn far_structures(&self, p: ChunkPos) -> Option<Vec<(usize, Vec<super::worldgen::structure::Shared>)>> {
-        let real = self.real.as_ref()?;
-        Some(self.structures.as_ref()?.references(&real.generator, p.x, p.z))
+    /// Where a scouting pipeline has the chunks whose columns are `1 << shift` blocks apart, counted
+    /// in chunks as wide: each kind far out in a place of its own, so that all of them take turns
+    /// with the same workers.
+    pub fn coarse(shift: u32, x: i32, z: i32) -> ChunkPos {
+        ChunkPos { x: x + shift as i32 * APART, z }
+    }
+
+    /// The other way round: (shift, x, z).
+    fn as_coarse(p: ChunkPos) -> (u32, i32, i32) {
+        let shift = (p.x + APART / 2).div_euclid(APART);
+        (shift as u32, p.x - shift * APART, p.z)
+    }
+
+    /// The structures that reach a far chunk, by the real chunks in it that have any: this
+    /// pipeline's own starts, made with the real chunks' generator (which holds what placing
+    /// structures needs worked out once).
+    fn far_structures(&self, p: ChunkPos) -> Vec<((i32, i32), References)> {
+        let (Some(real), Some(store)) = (&self.real, &self.structures) else { return Vec::new() };
+        let (shift, x, z) = Self::as_coarse(p);
+        store.references_in(&real.generator, x << shift, z << shift, 1 << shift)
+    }
+
+    /// The land of a far chunk, shaped around those.
+    fn far_terrain(&self, p: ChunkPos) -> Proto {
+        let (shift, x, z) = Self::as_coarse(p);
+        let refs: References = self.far_structures(p).into_iter().flat_map(|(_, r)| r).fold(Vec::new(), |mut all: References, (which, starts)| {
+            // (One start reaches many of the chunks.)
+            let at = all.iter().position(|(w, _)| *w == which).unwrap_or_else(|| {
+                all.push((which, Vec::new()));
+                all.len() - 1
+            });
+            for s in starts {
+                if !all[at].1.iter().any(|o| Arc::ptr_eq(o, &s)) {
+                    all[at].1.push(s);
+                }
+            }
+            all
+        });
+        let wide = 16 << shift;
+        let beard = Beardifier::for_square(&refs, x * wide, z * wide, wide);
+        let beard = beard.as_ref().map(|b| b as &dyn FieldSampler);
+        if self.whole { self.generator.generate_coarse(x, z, 1 << shift, beard) } else { self.generator.generate_far_coarse(x, z, 1 << shift, beard) }
+    }
+
+    /// What stands on it, for the middle one of 3x3.
+    fn far_features(&self, p: ChunkPos, protos: &mut [Box<Proto>]) {
+        let refs = self.far_structures(p);
+        let coarse = protos[4].step > 1;
+        if coarse {
+            self.generator.build_coarse(protos, &refs);
+        }
+        let refs = refs.first().filter(|_| !coarse).map_or(&[][..], |(_, r)| r);
+        let protos = protos.iter_mut().map(|b| &mut **b).collect();
+        if self.whole { self.generator.decorate(protos, Some(refs)) } else { self.generator.decorate_far(protos, Some(refs)) }
     }
 
     fn start(generator: Generator, threads: usize, structures: bool, dim: super::dim::Dim, real: Option<Arc<Pipeline>>, ready: tokio::sync::broadcast::Sender<ChunkPos>) -> Arc<Self> {
@@ -718,9 +774,7 @@ impl Pipeline {
                 Job::Terrain(p) => {
                     // terrain shaped around the structures that reach this chunk
                     let proto = if self.far {
-                        let beard = self.far_structures(p).and_then(|refs| Beardifier::for_chunk(&refs, p.x, p.z));
-                        let beard = beard.as_ref().map(|b| b as &dyn FieldSampler);
-                        Box::new(if self.whole { self.generator.generate_shaped(p.x, p.z, beard) } else { self.generator.generate_far_shaped(p.x, p.z, beard) })
+                        Box::new(self.far_terrain(p))
                     } else {
                         let beard = self.structures.as_ref().and_then(|st| Beardifier::for_chunk(&st.references(&self.generator, p.x, p.z), p.x, p.z));
                         Box::new(self.generator.generate_shaped(p.x, p.z, beard.as_ref().map(|b| b as &dyn FieldSampler)))
@@ -760,13 +814,16 @@ impl Pipeline {
                         .zip(around(p, 1))
                         .map(|((proto, chunk), q)| match proto {
                             Some(h) => h.open(),
-                            None => Box::new(from_chunk(chunk.expect("neighbour has terrain").lock().open(), q.x, q.z)),
+                            None => {
+                                let (shift, x, z) = if self.far { Self::as_coarse(q) } else { (0, q.x, q.z) };
+                                let mut p = Box::new(from_chunk(chunk.expect("neighbour has terrain").lock().open(), x, z));
+                                p.step = 1 << shift;
+                                p
+                            }
                         })
                         .collect();
                     if self.far {
-                        let refs = self.far_structures(p);
-                        let protos = protos.iter_mut().map(|b| &mut **b).collect();
-                        if self.whole { self.generator.decorate(protos, refs.as_deref()) } else { self.generator.decorate_far(protos, refs.as_deref()) }
+                        self.far_features(p, &mut protos);
                     } else {
                         let refs = self.structures.as_ref().map(|st| st.references(&self.generator, p.x, p.z));
                         self.generator.decorate(protos.iter_mut().map(|b| &mut **b).collect(), refs.as_deref());
@@ -969,6 +1026,9 @@ impl Pipeline {
             !out
         });
         g.plan_q.retain(|(p, _)| keep(*p));
+        if let Some(s) = &self.structures {
+            s.trim(|x, z| (0..=COARSEST).any(|shift| keep(Self::coarse(shift, x >> shift, z >> shift))));
+        }
         // Steps that were waiting for a chunk that is gone now: ask again.
         let planned: HashSet<ChunkPos> = g.plan_q.iter().map(|e| e.0).collect();
         let again: Vec<(ChunkPos, u64)> = g.wanted.iter().map(|(p, prio)| (*p, *prio)).filter(|(p, _)| !planned.contains(p)).collect();
