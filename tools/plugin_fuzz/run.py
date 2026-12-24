@@ -105,6 +105,13 @@ def act(b):
     ])()
 
 
+def not_to_hit():
+    """The entity types nobody can hit: who tries is sent away, as in vanilla."""
+    with open(os.path.join(REPO, 'src/game/mob/types_gen.rs')) as f:
+        ids = dict(re.findall(r'pub const (\w+): u16 = (\d+);', f.read()))
+    return {int(ids[name]) for name in ('ITEM', 'EXPERIENCE_ORB', 'ARROW', 'SPECTRAL_ARROW', 'TRIDENT')}
+
+
 def player(port, end, out, busy):
     """A Java player, so that calls have somebody to be about."""
     import javabot
@@ -112,10 +119,13 @@ def player(port, end, out, busy):
 
     class Bot(javabot.Client):
         entities = collections.deque(maxlen=100)
+        no_foes = not_to_hit()
 
         def on_packet(self, pid, data):
             if self.state == 'play' and pid == 1:  # an entity appears
-                self.entities.append(javabot.rvi(data, 0)[0])
+                entity, at = javabot.rvi(data, 0)
+                if javabot.rvi(data, at + 16)[0] not in self.no_foes:
+                    self.entities.append(entity)
             super().on_packet(pid, data)
 
         # (The bots' own way keeps every packet as a file.)
