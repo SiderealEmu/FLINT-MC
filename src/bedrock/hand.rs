@@ -281,7 +281,8 @@ pub fn property_definitions() -> Compound {
 
 /// What the client works out before it draws the entity, on every frame something moves: where
 /// everything is, `v.p03` to `v.p18`, and the turns as angles (`v.a..`, `v.b..`).
-fn each_frame() -> [String; 3] {
+/// (In pieces of a length that is known to work.)
+fn each_frame() -> Vec<String> {
     let q = |name: &str| format!("q.property('flint:{name}')");
     let p = |i: usize| q(&format!("p{i:02}"));
     // Where each number is when a change is first heard of, and how much of it is done.
@@ -300,14 +301,20 @@ fn each_frame() -> [String; 3] {
         let _ = write!(turn, "v.p{i:02}=math.lerprotate(v.f{i:02},{},v.round);", p(i));
     }
 
-    let mut pose = format!("v.new=v.nth!={};", q("nth"));
-    from(&mut pose, SHAPE, "v.nth>=0");
+    let mut start = String::new();
+    from(&mut start, SHAPE, "v.nth>=0");
+    let mut pose = String::new();
     let _ = write!(pose, "v.since=v.new?q.life_time+{}:v.since;v.nth={};", q("wait"), q("nth"));
     let _ = write!(pose, "v.done={};", share(&q("glide"), "v.since"));
     for i in SHAPE.filter(|i| !TURNS.iter().any(|t| (*t..t + 4).contains(i))) {
         let _ = write!(pose, "v.p{i:02}=math.lerp(v.f{i:02},{},v.done);", p(i));
     }
+    let how = format!("v.eye=math.mod({0},4);v.kind=math.floor({0}/4);", q("way"));
+    let turn = format!("(v.turn!={}||v.round<1)?{{{turn}}};", q("turn_nth"));
+    let mut all = vec![how, turn, format!("v.new=v.nth!={};v.go=v.new||v.done<1;", q("nth"))];
+    all.extend([start, pose].map(|s| format!("v.go?{{{s}}};")));
     for (t, a) in TURNS.into_iter().zip(["a", "b"]) {
+        let mut pose = String::new();
         // Java's way from one quaternion to another (JOML's `slerp`): the shorter one.
         let both = (t..t + 4).map(|i| format!("v.f{i:02}*{}", p(i))).collect::<Vec<_>>().join("+");
         let _ = write!(pose, "v.dot={both};v.sign=v.dot<0?-1:1;v.arc=math.acos(math.min(v.dot*v.sign,1));");
@@ -322,9 +329,9 @@ fn each_frame() -> [String; 3] {
         let _ = write!(pose, "v.half=math.atan2({y},{w});v.side=math.atan2({z},{x});");
         let _ = write!(pose, "v.{a}x=2*math.atan2(math.sqrt({x}*{x}+{z}*{z}),math.sqrt({y}*{y}+{w}*{w}));");
         let _ = write!(pose, "v.{a}y=v.side-v.half;v.{a}z=0-v.side-v.half;");
+        all.push(format!("v.go?{{{pose}}};"));
     }
-    let how = format!("v.eye=math.mod({0},4);v.kind=math.floor({0}/4);", q("way"));
-    [how, format!("(v.turn!={}||v.round<1)?{{{turn}}};", q("turn_nth")), format!("(v.nth!={}||v.done<1)?{{{pose}}};", q("nth"))]
+    all
 }
 
 /// The bones, each in the one before it. (A bone goes to its place, is turned and then sized.)
@@ -704,6 +711,7 @@ mod tests {
         let names = property_definitions();
         let Some(Tag::List(10, list)) = names.get("properties") else { panic!() };
         assert_eq!(list.len(), PROPERTIES.len());
+        assert!(each_frame().iter().all(|s| s.len() < 1400), "as long as the longest a client is known to have run");
         assert!(PROPERTIES.len() <= 32 && PROPERTIES.windows(2).all(|w| w[0] < w[1]));
     }
 
