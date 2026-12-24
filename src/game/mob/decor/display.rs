@@ -85,6 +85,35 @@ fn set_transformation(m: &mut Mob, t: &Transformation) {
     m.data.set(meta::DISPLAY_RIGHT_ROTATION, Value::Quat(t.right));
 }
 
+/// What `/data merge` does to a display if `patch` only has a transformation, when it starts and
+/// how long it takes, without all its data being written down and read again. False, and
+/// nothing done, for anything else.
+pub fn glide(m: &mut Mob, patch: &Compound) -> bool {
+    const KEYS: [&str; 3] = ["transformation", "start_interpolation", "interpolation_duration"];
+    if !is_display(m) || !patch.0.iter().all(|(k, _)| KEYS.contains(&k.as_str())) {
+        return false;
+    }
+    if let Some(change) = patch.get("transformation") {
+        let Tag::Compound(change) = change else { return false };
+        let mut whole = transform::write(&transformation(m));
+        for (k, v) in &change.0 {
+            // (A turn may be written as a compound, which merges with what is there.)
+            if matches!(v, Tag::Compound(_)) {
+                return false;
+            }
+            whole.insert(k, v.clone());
+        }
+        let Some(t) = transform::read(&Tag::Compound(whole)) else { return false };
+        set_transformation(m, &t);
+    }
+    if patch.get("interpolation_duration").is_some() {
+        m.data.set_int(meta::DISPLAY_TRANSFORMATION_INTERPOLATION_DURATION, int(patch, "interpolation_duration", 0));
+    }
+    // (Told again each time the data are read: see `load`.)
+    m.data.force(meta::DISPLAY_TRANSFORMATION_INTERPOLATION_START_DELTA_TICKS, Value::Int(int(patch, "start_interpolation", 0)));
+    true
+}
+
 /// Settle whether Java clients are to know it as an item display (`Synced.apart`).
 pub fn settle_look(m: &mut Mob) {
     if m.ty == id::BLOCK_DISPLAY {
@@ -580,6 +609,33 @@ mod tests {
         let t = c.compound("transformation").unwrap();
         assert_eq!(t.get("scale"), Some(&Tag::List(5, vec![Tag::Float(1.0); 3])));
         assert_eq!(t.list("left_rotation").map(|l| l.len()), Some(4));
+    }
+
+    /// The short way to move a display does what `/data merge` does.
+    #[test]
+    fn a_display_glides_as_if_its_data_were_merged() {
+        let text = "{start_interpolation:0,interpolation_duration:12,transformation:{translation:[0f,2.5f,0f],scale:[4f,4f,4f]}}";
+        let patch = |s: &str| crate::command::snbt::parse_compound(&mut crate::command::reader::Reader::new(s)).unwrap_or_default();
+        let mut long = fresh("item_display");
+        let mut root = save::save(&long);
+        for (k, v) in patch(text).0 {
+            match (root.get(&k).cloned(), v) {
+                (Some(Tag::Compound(mut was)), Tag::Compound(new)) => {
+                    new.0.into_iter().for_each(|(k, v)| was.insert(k, v));
+                    root.insert(k, Tag::Compound(was));
+                }
+                (_, v) => root.insert(k, v),
+            }
+        }
+        let mut short = fresh("item_display");
+        assert!(glide(&mut short, &patch(text)));
+        Display.load(&mut long, &root);
+        assert_eq!(format!("{:?}", short.data.snapshot().vals), format!("{:?}", long.data.snapshot().vals));
+        // Anything else is for the long way, and so is what is no display.
+        assert!(!glide(&mut short, &patch("{billboard:\"center\",interpolation_duration:3}")));
+        assert!(!glide(&mut short, &patch("{transformation:{left_rotation:{angle:1f,axis:[0f,1f,0f]}}}")));
+        assert!(!glide(&mut fresh("pig"), &patch(text)));
+        assert_eq!(short.data.int(meta::DISPLAY_TRANSFORMATION_INTERPOLATION_DURATION), 12);
     }
 
     #[test]
