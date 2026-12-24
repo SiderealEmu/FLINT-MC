@@ -903,7 +903,7 @@ impl Play<'_> {
         let [dx, dy, dz] = [0, 1, 2].map(|k| at[k] - eye[k]);
         pos.yaw = (-dx).atan2(dz).to_degrees() as f32;
         pos.pitch = -dy.atan2((dx * dx + dz * dz).sqrt()).to_degrees() as f32;
-        self.send(ToGame::Move { id, pos, placed });
+        self.send(ToGame::Move { id, pos, placed, turns: true });
     }
 
     /// A tick of a client that is pulled down, or pushed, and walks `ahead` (in blocks).
@@ -931,7 +931,7 @@ impl Play<'_> {
         let y = if went.moved[1] == went.asked[1] { (v[1] - 0.08) * 0.98 } else { 0.0 };
         let g = &mut self.guests[i];
         (g.speed, g.on_ground) = ([hold(0), if flies { 0.0 } else { y }, hold(2)], pos.on_ground);
-        self.send(ToGame::Move { id, pos, placed });
+        self.send(ToGame::Move { id, pos, placed, turns: false });
         further
     }
 
