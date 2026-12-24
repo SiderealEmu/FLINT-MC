@@ -422,7 +422,7 @@ impl Sim {
     /// Whether any objective follows a statistic (a criterion with a `:`), so awarding
     /// stats can skip the scoreboard when none does.
     pub(in crate::game::sim) fn has_stat_objectives(&self) -> bool {
-        self.cmd.scores.objectives.iter().any(|o| o.criteria.contains(':'))
+        self.knows().map_or_else(|| self.cmd.scores.objectives.iter().any(|o| o.criteria.contains(':')), |s| s.stat_objectives)
     }
 
     /// A player's statistic changed (`ServerPlayer.awardStat` / `resetStat`): objectives

@@ -13,7 +13,8 @@
 //! - A level that has to do with another one (somebody steps through a portal) takes the whole
 //!   server for itself (`Sim::reach`): the levels before are through by then, and those after it
 //!   go first if they are what it is about.
-//! - Random sequences (loot) are waited for in the same way (`sequences::Gate`).
+//! - Random sequences (loot) are waited for in the same way (`sequences::Gate`). Areas of a level
+//!   draw from forks of them.
 //! - Numbers of entities are given out in turns (`stride`), and each level has its own dice.
 //! - What everybody is told is told to the players of other levels once all are through.
 //!
@@ -89,6 +90,11 @@ impl<T: Shared> Baton<T> {
     /// It is somewhere else.
     pub fn away() -> Baton<T> {
         Baton { here: OnceCell::new(), from: None }
+    }
+
+    /// It would have to be fetched.
+    pub fn is_away(&self) -> bool {
+        self.here.get().is_none()
     }
 
     #[cold]
@@ -399,6 +405,8 @@ impl Apart {
 #[derive(Clone)]
 pub(super) struct Away {
     pub id: i32,
+    /// Their advancements.
+    pub got: Option<Arc<commands::advcmd::Got>>,
     uuid: Uuid,
     name: Arc<str>,
     team: Option<Arc<str>>,
@@ -415,6 +423,14 @@ pub(super) struct Seen {
     pub range_pct: i32,
     /// Nobody has a score.
     pub no_holders: bool,
+    /// Some score follows a statistic.
+    pub stat_objectives: bool,
+    /// Nobody has a border for themself.
+    pub common_borders: bool,
+    /// Nobody has a gateway open.
+    pub no_gateways: bool,
+    /// What advancements listen for.
+    pub trig: Arc<commands::triggers::Triggers>,
     /// Mobs `/waypoint` gave another icon.
     pub by_hand: Arc<[i32]>,
     pub sides: Arc<commands::scoreboard::Sides>,
@@ -459,6 +475,12 @@ impl Sim {
         self.apart.as_ref().filter(|a| !a.whole).map(|a| &a.seen)
     }
 
+    /// The same while it has not fetched what commands share either.
+    #[inline]
+    pub(super) fn without_cmd(&self) -> Option<&Apart> {
+        self.apart.as_deref().filter(|a| !a.whole && self.cmd.is_away())
+    }
+
     /// What there is in these levels that can have its turn on its own.
     pub(super) fn parts(&self, dims: &[Dim]) -> Vec<Part> {
         let of = |d: &Dim| self.areas.get(d.index()).and_then(|a| a.as_ref()).map_or_else(|| vec![0], |a| a.taken());
@@ -483,11 +505,15 @@ impl Sim {
             chain_limit: self.cmd.admin.settings.max_chained_neighbor_updates,
             range_pct: self.cmd.admin.settings.entity_broadcast_range_percentage,
             no_holders: self.cmd.scores.no_holders(),
+            stat_objectives: self.has_stat_objectives(),
+            common_borders: self.cmd.borders.none_own(),
+            no_gateways: self.gateways.is_empty(),
+            trig: self.cmd.adv.trig.clone(),
             by_hand: self.cmd.waypoints.by_hand().into(),
             sides: self.cmd.scores.sides.clone(),
             now,
         };
-        let away = Arc::new(self.players.all().map(|p| Away { id: p.snap.id, uuid: p.snap.uuid, name: p.snap.name.clone(), team: p.team.clone(), dead: p.dead && !p.portal.won_game }).collect::<Vec<_>>());
+        let away = Arc::new(self.players.all().map(|p| Away { id: p.snap.id, got: self.cmd.adv.got(p.snap.id).cloned(), uuid: p.snap.uuid, name: p.snap.name.clone(), team: p.team.clone(), dead: p.dead && !p.portal.won_game }).collect::<Vec<_>>());
         let mut slow: Vec<f32> = Vec::new();
         let sims: Vec<Box<Sim>> = (0..parts.len())
             .map(|i| {
@@ -510,6 +536,9 @@ impl Sim {
         let mut whole = sides.spare.take().unwrap_or_else(|| Box::new(Sim::side(self)));
         std::mem::swap(self, &mut *whole);
         let sequences = whole.sequences.clone();
+        if !split.is_empty() {
+            sequences.split(parts.len());
+        }
         let relay = Arc::new(Relay {
             places: Mutex::new(Places { at: vec![At::Waits; parts.len()], pieces, whole: Some(whole), next_id, told: Vec::new(), reached: 0, strays: Vec::new(), broken: false }),
             moved: Condvar::new(),
@@ -522,7 +551,7 @@ impl Sim {
                 (s.next_id, s.stride) = (next_id.wrapping_add(me as i32).max(1), n);
                 s.fetches_from(Some((relay.clone(), me)));
                 let at = relay.clone();
-                s.sequences = Arc::new(sequences.behind(move || at.let_those_before_finish(me)));
+                s.sequences = Arc::new(if split.is_empty() { sequences.behind(move || at.let_those_before_finish(me)) } else { sequences.fork(me) });
                 let out = parts.iter().copied().enumerate().filter(|o| o.0 != me).map(|o| o.1).collect();
                 let (split, onlookers) = (onlookers[me].is_some(), onlookers[me].clone().unwrap_or_default());
                 s.apart = Some(Box::new(Apart { relay: relay.clone(), me, whole: false, out, split, all_of_it: false, onlookers, seen: seen.clone(), was: None, husk: None, told: Default::default(), away: away.clone() }));
@@ -539,6 +568,7 @@ impl Sim {
         let mut spare = s.whole.take().expect("it was waited for");
         std::mem::swap(self, &mut *spare);
         sides.spare = Some(spare);
+        self.sequences.join();
         self.next_id = s.next_id;
         sides.reached += s.reached;
         sides.rest = if s.reached > 0 { (sides.rest * 2).clamp(20, 640) } else { 0 };
@@ -711,6 +741,7 @@ impl Sim {
         let Some(mut a) = self.apart.take() else { return };
         let strays = a.split && self.has_strays();
         let piece = self.leave_level(&mut a);
+        self.sequences.hand_in();
         let fetched = self.has_fetched();
         let mut s = if fetched { a.relay.my_turn(a.me) } else { a.relay.places.lock() };
         if let Some(whole) = &mut s.whole {
@@ -837,6 +868,8 @@ impl Sim {
         let mut s = relay.my_turn(a.me);
         s.reached += 1;
         let mut whole = s.whole.take().expect("it was waited for");
+        self.sequences.hand_in();
+        whole.sequences.take_over(a.me + 1);
         self.hand_back(&mut whole);
         let (next_id, stride) = (self.next_id, self.stride);
         self.adv_later.drain(..).for_each(|l| whole.adv_later.push(l));

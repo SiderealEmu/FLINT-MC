@@ -184,7 +184,7 @@ fn load_tree(pack_files: &BTreeMap<String, serde_json::Value>) -> (Tree, Trigger
 // ---------------------------------------------------------------- progress
 
 /// A set of small numbers, one bit each.
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct Bits(Box<[u64]>);
 
 impl Bits {
@@ -205,37 +205,52 @@ impl Bits {
 /// player has a bit for each criterion and the times (ms since 1970) of those obtained.
 #[derive(Default)]
 struct Progress {
-    /// By criterion number.
-    criteria: Bits,
-    /// By advancement: every requirement is met.
-    done: Bits,
+    /// (Shared with the levels while they are apart.)
+    got: Arc<Got>,
     times: BTreeMap<u32, i64>,
     /// How often something changed.
     changes: u64,
 }
 
+/// What a player has already.
+#[derive(Default, Clone)]
+pub(in crate::game::sim) struct Got {
+    /// By criterion number.
+    criteria: Bits,
+    /// By advancement: every requirement is met.
+    done: Bits,
+}
+
+impl Got {
+    /// Whether criterion `number` (of advancement `i`) still listens: neither it nor its
+    /// advancement is done (`PlayerAdvancements.registerListeners`).
+    pub fn listening(&self, i: usize, number: u32) -> bool {
+        !self.criteria.get(number as usize) && !self.done.get(i)
+    }
+}
+
 impl Progress {
     fn new(tree: &Tree) -> Progress {
-        Progress { criteria: Bits::new(tree.criteria), done: Bits::new(tree.list.len()), times: BTreeMap::new(), changes: 0 }
+        Progress { got: Arc::new(Got { criteria: Bits::new(tree.criteria), done: Bits::new(tree.list.len()) }), times: BTreeMap::new(), changes: 0 }
     }
     fn has(&self, a: &Advancement, place: usize) -> bool {
-        self.criteria.get(a.first as usize + place)
+        self.got.criteria.get(a.first as usize + place)
     }
     fn is_done(&self, i: usize) -> bool {
-        self.done.get(i)
+        self.got.done.get(i)
     }
     /// Obtain criterion `place` of advancement `i` (or take it away).
     fn set(&mut self, tree: &Tree, i: usize, place: usize, time: Option<i64>) {
         let a = &tree.list[i];
         let n = a.first + place as u32;
         self.changes += 1;
-        self.criteria.set(n as usize, time.is_some());
+        Arc::make_mut(&mut self.got).criteria.set(n as usize, time.is_some());
         match time {
             Some(t) => self.times.insert(n, t),
             None => self.times.remove(&n),
         };
         let done = !a.requirements.is_empty() && a.requirements.iter().all(|r| r.iter().any(|&p| self.has(a, p as usize)));
-        self.done.set(i, done);
+        Arc::make_mut(&mut self.got).done.set(i, done);
     }
     /// When each criterion of `a` was obtained.
     fn times_of(&self, a: &Advancement) -> Vec<Option<i64>> {
@@ -321,10 +336,9 @@ impl Advancements {
         self.players.contains_key(&id)
     }
 
-    /// Whether criterion `number` (of advancement `i`) listens for player `id`: neither it
-    /// nor its advancement is done (`PlayerAdvancements.registerListeners`).
-    pub fn listening(&self, id: i32, i: usize, number: u32) -> bool {
-        self.players.get(&id).is_some_and(|p| !p.progress.criteria.get(number as usize) && !p.progress.is_done(i))
+    /// What `id` has already.
+    pub fn got(&self, id: i32) -> Option<&Arc<Got>> {
+        self.players.get(&id).map(|p| &p.progress.got)
     }
 
     /// How often `id`'s progress changed since their advancements were loaded.
@@ -856,7 +870,7 @@ mod tests {
         assert!(pa.progress.is_done(i));
         assert_eq!(pa.progress.times_of(a)[last], Some(2000));
         // Its neighbours in the row of criteria have nothing.
-        assert!(!pa.progress.criteria.get(a.first as usize + last + 1));
+        assert!(!pa.progress.got.criteria.get(a.first as usize + last + 1));
         assert!(pa.progress.times_of(&t.list[i + 1]).iter().all(Option::is_none));
 
         pa.progress.set(&t, i, 0, None);
@@ -869,7 +883,7 @@ mod tests {
         back.load(&t, &file);
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(back.progress.times, pa.progress.times);
-        assert_eq!(back.progress.criteria.0, pa.progress.criteria.0);
+        assert_eq!(back.progress.got.criteria.0, pa.progress.got.criteria.0);
         assert!(!back.progress.is_done(i));
         assert_eq!(back.changed.iter().copied().collect::<Vec<_>>(), vec![i]);
     }

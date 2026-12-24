@@ -123,6 +123,8 @@ pub struct LevelTicks {
     next: rustc_hash::FxHashMap<ChunkPos, u64>,
     /// Collected this tick and not run yet (for `willTickThisTick`).
     this_tick: FxHashSet<([i32; 3], TickType)>,
+    /// Every type that has ever been scheduled here.
+    types: FxHashSet<TickType>,
 }
 
 /// Container order for draining: the head with the lowest (priority, sub) first.
@@ -152,6 +154,7 @@ impl LevelTicks {
         c.wake();
         let mut seen = std::mem::take(&mut c.keys);
         let mut all: Vec<Scheduled> = std::mem::take(&mut c.queue).into_iter().collect();
+        self.types.extend(ticks.iter().map(|t| t.ty));
         all.extend(ticks.into_iter().filter(|t| seen.insert((t.pos, t.ty))));
         all.sort_unstable();
         c.waiting = Waiting::new(pos, &all).map(Box::new);
@@ -169,6 +172,9 @@ impl LevelTicks {
         let gone: Vec<(ChunkPos, usize)> = self.chunks.keys().filter_map(|&p| Some((p, to(p)?))).collect();
         for (p, to) in gone {
             let into = out.entry(to).or_default().level(kind);
+            if into.chunks.is_empty() {
+                into.types.clone_from(&self.types);
+            }
             into.chunks.insert(p, self.chunks.remove(&p).expect("it is there"));
             if let Some(next) = self.next.remove(&p) {
                 into.next.insert(p, next);
@@ -177,6 +183,7 @@ impl LevelTicks {
     }
 
     fn put_chunks(&mut self, from: LevelTicks) {
+        self.types.extend(from.types);
         self.chunks.extend(from.chunks);
         self.next.extend(from.next);
     }
@@ -195,6 +202,7 @@ impl LevelTicks {
         let cp = ChunkPos::of_block(t.pos[0], t.pos[2]);
         let Some(c) = self.chunks.get_mut(&cp) else { return false };
         c.wake();
+        self.types.insert(t.ty);
         if c.keys.insert((t.pos, t.ty)) {
             let was_head = c.peek().is_none_or(|h| t < h);
             c.queue.insert(t);
@@ -433,7 +441,8 @@ impl Ticks {
 
     /// Whether a tick of one of these kinds of blocks is due.
     pub fn block_due(&self, now: u64, kind: impl Fn(u16) -> bool) -> bool {
-        self.blocks.due_chunks(now, &|_| true).iter().filter_map(|c| self.blocks.chunks.get(c)).any(|c| c.iter().any(|t| t.trigger <= now && kind(t.ty)))
+        // (Far from all players there may be thousands of chunks with something due.)
+        self.blocks.types.iter().any(|&t| kind(t)) && self.blocks.due_chunks(now, &|_| true).iter().filter_map(|c| self.blocks.chunks.get(c)).any(|c| c.iter().any(|t| t.trigger <= now && kind(t.ty)))
     }
 
     pub fn end_tick(&mut self) {
