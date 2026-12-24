@@ -203,6 +203,9 @@ impl Sim {
         }
         let now = self.world.game_time();
         // (Copied if somebody up the stack still reads the last one.)
+        if let Some(loans) = self.mobs.loans.as_ref().filter(|_| Arc::strong_count(&k.scene) > 1) {
+            loans.recall();
+        }
         let s = Arc::make_mut(&mut k.scene);
         if new_tick {
             s.new_tick(now as i64);

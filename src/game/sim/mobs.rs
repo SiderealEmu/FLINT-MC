@@ -87,6 +87,9 @@ pub(super) struct Mobs {
     pub unseated: Vec<i32>,
     /// How thinking mobs ahead went so far (sim/ahead.rs).
     pub luck: super::ahead::Luck,
+    /// They think while blocks have their turns (sim/meanwhile.rs).
+    pub loans: Option<Arc<super::meanwhile::Loans>>,
+    pub(super) began: Option<super::meanwhile::Began>,
     /// Shoves that wait for whom they are for.
     pub shoves: super::shoves::Shoves,
     /// Which players see each other (`Sim::track_players`).
@@ -108,7 +111,7 @@ pub(super) struct Mobs {
     pub early_spawns: Option<spawner::Early>,
     /// Points of interest (job blocks, beds, bells...) of the chunks whose entities are in
     /// the world: read and written with them (`poi.rs`).
-    pub poi: mob::poi::Poi,
+    pub poi: super::meanwhile::Lent<mob::poi::Poi>,
     /// The wandering trader spawner (the overworld's; `mobs/traders.rs`).
     traders: traders::TraderSpawner,
     /// The pillager patrol spawner (the overworld's; `mobs/patrols.rs`).
@@ -155,7 +158,7 @@ enum Saved {
 }
 
 /// The world state a mob tick reads, worked out once per tick.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(super) struct Env {
     tick: u64,
     day_time: i64,
@@ -1218,8 +1221,10 @@ impl Sim {
         let env = self.mob_env();
         self.idle_mobs_despawn(&env);
         self.update_entity_chunks(&env);
+        self.think_on();
         self.count_inhabited(env.tick);
         self.tick_spawning(&env);
+        self.think_on();
         self.tick_phantom_spawner(&env);
         self.tick_patrol_spawner(&env);
         self.tick_cat_spawner(&env);
@@ -2237,7 +2242,7 @@ impl Sim {
             }
         }
         if !extra.is_empty() {
-            self.throw_from(id, extra, false);
+            self.lets_go(id, extra, false);
         }
         // Advancements (commands/triggers.rs), with the hand as it is now: a mob the click tamed,
         // then the interaction.

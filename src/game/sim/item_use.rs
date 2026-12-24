@@ -97,7 +97,7 @@ impl Sim {
         if p.inv.slots[slot].is_empty() {
             p.inv.set(slot, new);
         } else {
-            self.give_or_drop(id, new);
+            self.give_or_drop(id, new, false);
         }
     }
 

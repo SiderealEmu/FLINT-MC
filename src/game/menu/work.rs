@@ -33,7 +33,8 @@ pub enum Check {
 pub enum Fx {
     /// What had no room in the inventory (a bucket left over from a cake, a result taken at
     /// once): it falls out, and nobody threw it (`Player.drop` without `thrownFromHand`).
-    Spill(ItemStack),
+    /// (Whether the player's own client could not foresee it.)
+    Spill(ItemStack, bool),
     /// A furnace's output was taken (its stored experience pops out).
     FurnaceOutput,
     /// Take this many experience levels from the player.

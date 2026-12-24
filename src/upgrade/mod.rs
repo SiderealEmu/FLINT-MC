@@ -336,6 +336,18 @@ pub async fn udp_socket(name: &str, bind: &str) -> std::io::Result<UdpSocket> {
     Ok(sock)
 }
 
+/// Why a port could not be opened, and what to do about it. `table`: where flint.toml has it.
+pub fn no_port(bind: &str, kind: &str, table: &str, e: &std::io::Error) -> String {
+    use std::io::ErrorKind::*;
+    let port = bind.rsplit_once(':').map_or(bind, |(_, p)| p);
+    match e.kind() {
+        AddrInUse => format!("another program already uses port {port} ({kind}), most likely another Flint or Minecraft server that still runs. Stop that one, or give this one another port: bind under {table} in flint.toml (now \"{bind}\")"),
+        PermissionDenied => format!("this system does not let Flint use port {port} ({kind}). Ports below 1024 are often for administrators only: set another one with bind under {table} in flint.toml (now \"{bind}\")"),
+        AddrNotAvailable => format!("this computer does not have the address in \"{bind}\". Use 0.0.0.0:{port} for all of its addresses: bind under {table} in flint.toml"),
+        _ => format!("it cannot listen on \"{bind}\" ({kind}): {e}. That is bind under {table} in flint.toml"),
+    }
+}
+
 /// A send-only duplicate of a kept UDP socket, for the sessions an old process relays (it
 /// is not polled, so traffic for the new process does not wake this one).
 pub fn udp_sender(name: &str) -> Option<std::net::UdpSocket> {
@@ -552,6 +564,7 @@ impl Takeover {
         let (ctl_tx, mut ctl) = mpsc::unbounded_channel();
         mux.start(stream, ctl_tx);
         journal::taken_over();
+        crate::logger::file_is_mine(true);
         let g = g();
         *g.legacy.lock() = handoff.routes.iter().filter_map(|a| a.parse().ok()).collect();
         *g.upstream.lock() = Some(mux.clone());
@@ -970,6 +983,7 @@ async fn run_inner(ctx: &Ctx, exe: PathBuf, rewind: Option<Rewind>) -> Result<St
     let mux = Mux::new();
     *g.downstream.lock() = Some(mux.clone());
     g.handed.send_replace(true);
+    crate::logger::file_is_mine(false);
     set_gate(Gate::Closed);
     let udp = udp_sender("bedrock").map(Arc::new);
     g.kept.lock().clear();

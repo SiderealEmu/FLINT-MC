@@ -874,7 +874,8 @@ what it sends.
   changed. Bedrock has no display entities. Bedrock players get what Geyser gives them for
   text (Bedrock's own text shape, the primitive shapes packet, on an invisible holder, placed
   and wrapped with Java's maths and glyph widths), for a block display that stands straight (a
-  falling block that does not fall, at its size) and for an interaction (an invisible stand
+  falling block that does not fall, at its size; the client drops one without gravity too,
+  unless it has the "no AI" flag as well) and for an interaction (an invisible stand
   with the same box, so a tap on it reaches the server and swings the arm). Item displays, and
   block displays that are turned or stretched, are shown the way Bedrock's map makers do it,
   without a resource pack (`bedrock/held.rs`): an invisible fox holds the item, and animations
@@ -1438,6 +1439,24 @@ and the one before stays in use.
 Type any vanilla command in the console (`op <name>`, `whitelist add <name>`, `list`,
 `stop`, ...). Set `FLINT_LOG=debug` for verbose logs.
 
+### Logs
+
+Whatever Flint says in the terminal it also writes to `logs/latest.log`, in the folder it runs
+in. A new file begins with each start, each day (UTC, like the times in it) and after 16 MB;
+the one before becomes `logs/2026-12-24-1.log.gz`. All logs together take at most 100 MB, then
+the oldest go (`[log]` in `flint.toml`; `enabled = false` writes none). A live update goes on in
+the same file. The logs stay on your machine. They hold players' names, IP addresses and chat,
+so look through one before you share it.
+
+If a disk is full or slow, the game does not wait for it: lines are left out instead, and the
+terminal says so.
+
+### When a port is taken
+
+If neither Java nor Bedrock players could join because Flint cannot open its ports, it says
+why and what to do, and ends with exit code 1. If only one edition's port cannot be opened, it
+runs for the other and says so at the end of the start.
+
 ### Configuration (`flint.toml`)
 
 ```toml
@@ -1547,6 +1566,10 @@ view_distance = 96        # the most a player sees, surface chunks included (rep
 [upgrade]                 # live updates, see docs/live-updates.md
 watch = false             # update by itself when the binary on disk changes
 binary = ""               # the binary an update starts; empty = the one that is running
+
+[log]                     # logs/latest.log and the older logs beside it, see "Logs" below
+enabled = true
+max_mb = 100              # the most room all logs together take; the oldest go first
 
 [backup]                  # backups of the world, see docs/backups.md
 every_minutes = 0         # take one by itself this often while somebody plays; 0 = only when asked

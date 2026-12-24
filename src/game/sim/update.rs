@@ -343,7 +343,9 @@ impl Sim {
             }
             // `updatePOIOnBlockStateChange` (job blocks, beds, bells: mob/poi.rs).
             let task = self.knows().is_none() && self.cmd.task;
-            self.mobs.poi.block_changed(p, prev, state, task);
+            if crate::game::mob::poi::kind_of(prev) != crate::game::mob::poi::kind_of(state) {
+                self.mobs.poi.block_changed(p, prev, state, task);
+            }
             if flags & fl::NEIGHBORS != 0 {
                 self.update_neighbors_at(p, kind::block(prev));
                 if behavior::analog_output(state) {
@@ -749,6 +751,7 @@ impl Sim {
             return;
         }
         self.post_process_chunks();
+        self.think_meanwhile();
         self.eng.pistons.handling_tick = true;
         for k in [ticks::Kind::Block, ticks::Kind::Fluid] {
             self.changes_by(Some(if matches!(k, ticks::Kind::Block) { crate::plugin::BlockCause::BlockTick } else { crate::plugin::BlockCause::Fluid }));
@@ -761,14 +764,17 @@ impl Sim {
             };
             self.run_due(k, &due);
             self.world.ticks.lock().end_tick();
+            self.think_on();
         }
         self.eng.pistons.handling_tick = false;
         self.changes_by(Some(crate::plugin::BlockCause::RandomTick));
         self.random_ticks();
+        self.think_on();
         self.send_block_changes();
         self.changes_by(Some(crate::plugin::BlockCause::Piston));
         self.run_block_events();
         self.changes_by(None);
+        self.think_on();
     }
 
     /// `ServerLevel.runBlockEvents`. What is to happen where blocks don't tick waits till they do.

@@ -164,6 +164,13 @@ fn one_editor_at_a_time_until_they_walk_away() {
     assert!(opened(&drain(&mut rxb)).is_some(), "the first editor left");
     s.sign_update(a, SIGN, true, four("too late", "", "", ""));
     assert_eq!(lines(&s, SIGN, true)[0], "");
+    // Another sign in its place knows nothing of them.
+    let sign = s.bs(SIGN);
+    s.set_block(SIGN[0], SIGN[1], SIGN[2], 0, true);
+    s.set_block(SIGN[0], SIGN[1], SIGN[2], sign, true);
+    s.sign_update(b, SIGN, true, four("the old one", "", "", ""));
+    assert_eq!(lines(&s, SIGN, true)[0], "");
+    click(&mut s, b, SIGN);
     // An editor who leaves the game frees the sign too.
     s.block_player_left(b);
     assert!(s.bx.sign_editors.is_empty());
