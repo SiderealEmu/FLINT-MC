@@ -424,7 +424,18 @@ pub fn wrap(deg: f32) -> f32 {
     if d.is_finite() && d < 360.0 { d } else { 0.0 }
 }
 
-fn qmul(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+/// Where a display with these rotations and this scale draws a point.
+pub fn moved(p: [f32; 3], left: [f32; 4], scale: [f32; 3], right: [f32; 4]) -> [f32; 3] {
+    let turn = |q: [f32; 4], [x, y, z]: [f32; 3]| {
+        let [x, y, z, _] = qmul(qmul(q, [x, y, z, 0.0]), [-q[0], -q[1], -q[2], q[3]]);
+        [x, y, z]
+    };
+    let p = turn(right, p);
+    turn(left, [0, 1, 2].map(|i| p[i] * scale[i]))
+}
+
+/// The turn `b`, then the turn `a`.
+pub fn qmul(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
     let [ax, ay, az, aw] = a;
     let [bx, by, bz, bw] = b;
     [aw * bx + ax * bw + ay * bz - az * by, aw * by - ax * bz + ay * bw + az * bx, aw * bz + ax * by - ay * bx + az * bw, aw * bw - ax * bx - ay * by - az * bz]

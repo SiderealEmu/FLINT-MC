@@ -659,8 +659,9 @@ def gems(op, user, out, host, port):
         states, cubes, block_item = {}, [repr(e), None], {}
     own = {k: v.get('model') for k, v in states.items() if v.get('model') != 'minecraft:block/note_block'}
     # One state for each way a block turns (the gem cutter six, the ruby pillar and log three), in
-    # the order of the blocks' ids, turned as vanilla turns a dispenser's or a log's model.
-    spare = lambda n: f'instrument=harp,note={n},powered=true'
+    # the order of the blocks' ids, turned as vanilla turns a dispenser's or a log's model. (The first
+    # spare state is for blocks that find none, whose looks are entities'.)
+    spare = lambda n: f'instrument={("harp", "basedrum")[(n + 1) // 25]},note={(n + 1) % 25},powered=true'
     cutter, log, pillar = 'gems:block/gem_cutter', 'gems:block/ruby_log', 'gems:block/ruby_pillar'
     turns = [{}, {'y': 90}, {'y': 180}, {'y': 270}, {'x': 270}, {'x': 90}]
     # (The crusher has two, dark and lit, with a model each.)
@@ -7887,7 +7888,7 @@ def main():
     has_fortune = any('fortune' in x.lower() for x in r)
     has_quiz = any('quiz' in x for x in r)
     has_graves = any('graves' in x for x in r)
-    has_locks = any('locks' in x for x in r)
+    has_locks = any('locks 0.1' in x for x in r)
     has_smithy = any('smithy' in x for x in r)
     has_runes = any('runes' in x for x in r)
     has_vats = any('vats' in x for x in r)
