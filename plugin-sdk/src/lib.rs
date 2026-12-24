@@ -1698,7 +1698,8 @@ impl Player {
     }
     /// Lay fogs over those of the biome, for a Bedrock player: each by the identifier in its file
     /// ([`Content::bedrock_file`]), the later ones on top; none: the biome's again. It takes the
-    /// place of what was laid before, and lasts until they leave. Java players notice nothing.
+    /// place of what was laid before, and lasts until they leave or the plugins stop. Java players
+    /// notice nothing.
     pub fn set_fogs(&self, fogs: &[&str]) -> Result<(), String> {
         server::set_fogs(self.id, &fogs.iter().map(|f| f.to_string()).collect::<Vec<_>>())
     }
