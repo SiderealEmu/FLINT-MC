@@ -36,6 +36,8 @@ pub enum Value {
     /// BLOCK_STATE and OPTIONAL_BLOCK_STATE (0, air, is "none").
     State(u16),
     Particle(Particle),
+    /// A particle that carries more than a colour, as it goes to Java clients: its type, then the rest.
+    ParticleWith(Arc<[u8]>),
     Particles(Arc<[Particle]>),
     Villager {
         ty: i32,

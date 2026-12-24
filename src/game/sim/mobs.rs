@@ -1090,13 +1090,8 @@ impl Sim {
         // Displays stay shown and hear only what changed (their changes are animated), and
         // so do mannequins (map makers pose them with /data merge).
         let inert = mob::decor::display::is_inert(old.ty, old.t.base) || old.ty == mob::types_gen::id::MANNEQUIN;
-        // Which wall it hangs on and the like only comes with the spawn packet.
-        let hangs = |m: &Mob| mob::decor::hang(m).map(|h| h.pos);
-        let stays = m.b.spawn_data(&m) == old.b.spawn_data(old) && hangs(&m) == hangs(old);
         if inert {
             mob::decor::display::carry_over(old, &mut m);
-        } else if !stays {
-            m.tracker = track::Tracker::start(&m);
         } else if let Some(old) = self.mobs.list.remove(&id) {
             mob::save::carry_on(*old, &mut m);
         }
@@ -1109,17 +1104,6 @@ impl Sim {
         self.raider_entered(id);
         if inert {
             self.resolve_display_text(id);
-        }
-        if inert || stays {
-            return true;
-        }
-        for (pid, seen) in self.mobs.seen.iter_mut() {
-            if let Ok(at) = seen.binary_search(&id) {
-                seen.remove(at);
-                if let Some(p) = self.players.get(pid) {
-                    p.send(Event::MobsHidden(vec![id]));
-                }
-            }
         }
         true
     }

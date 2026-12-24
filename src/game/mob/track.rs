@@ -424,7 +424,7 @@ fn tracked_pos(m: &Mob) -> [f64; 3] {
 /// no updates of their own are put there at once; the others go with their next update.
 pub fn teleported(m: &Mob) -> Option<MobUpdate> {
     use super::types_gen::id;
-    let own = super::projectile::class(m.ty).is_some() || matches!(m.ty, id::END_CRYSTAL | id::AREA_EFFECT_CLOUD | id::LEASH_KNOT);
+    let own = super::projectile::class(m.ty).is_some() || m.t.interval >= i32::MAX as u32 || (m.ty == id::ENDER_DRAGON && m.health <= 0.0);
     own.then(|| MobUpdate::Move {
         id: m.id,
         ty: m.shown_type(),

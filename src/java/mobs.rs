@@ -141,6 +141,7 @@ fn write_value(b: &mut Vec<u8>, s: u8, v: &Value) {
                 b.i32_be(p.color);
             }
         }
+        Value::ParticleWith(all) => b.extend_from_slice(all),
         Value::Particles(list) => {
             b.var(list.len() as i32);
             for p in list.iter() {
