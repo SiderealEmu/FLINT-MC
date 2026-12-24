@@ -54,6 +54,8 @@ struct Guest {
     on_ground: bool,
     seen: Vec<Seen>,
     heard: Vec<(usize, String)>,
+    /// The names of particles they saw.
+    sparks: Vec<(usize, String)>,
     // What is on the screen.
     bars: BTreeMap<Uuid, String>,
     /// Scoreboard objectives with their titles, the one in the sidebar, and the scores: each
@@ -161,7 +163,9 @@ impl What {
     /// Whether something happens because of this line (it does not only look or wait).
     fn does(&self) -> bool {
         match self {
-            What::Player(_, act) => !matches!(act, Act::See(..) | Act::Hear(..) | Act::Have(..) | Act::Hold(_) | Act::BeAt(_) | Act::Be(_)),
+            What::Player(_, act) => {
+                !matches!(act, Act::See(..) | Act::Hear(..) | Act::Particles(..) | Act::Have(..) | Act::Hold(_) | Act::BeAt(_) | Act::Be(_))
+            }
             What::Console(_) | What::Restart => true,
             What::Logged(..) | What::Wait(_) | What::Check(..) => false,
         }
@@ -181,6 +185,7 @@ impl Guest {
             on_ground: true,
             seen: Vec::new(),
             heard: Vec::new(),
+            sparks: Vec::new(),
             bars: BTreeMap::new(),
             objectives: BTreeMap::new(),
             sidebar: None,
@@ -240,6 +245,8 @@ impl Guest {
                     see(spot, told(text))
                 }
                 CmdEvent::Sound { id, .. } | CmdEvent::SoundFrom { id, .. } => self.heard.push((step, short(id).to_string())),
+                CmdEvent::Particle { particle, .. } => self.sparks.push((step, crate::game::particle::name(particle.ty).to_string())),
+                CmdEvent::Burst(b) => self.sparks.push((step, b.id.clone())),
                 CmdEvent::BossBar { uuid, op } => match op {
                     BossOp::Add { name, .. } | BossOp::Name(name) => _ = self.bars.insert(*uuid, told(name)),
                     BossOp::Remove => _ = self.bars.remove(uuid),
@@ -626,6 +633,16 @@ impl Play<'_> {
                     if heard.is_empty() { format!("{name} heard nothing {}", self.since_then()) } else { format!("{name} heard only {}", heard.join(", ")) }
                 })?
             }
+            Act::Particles(kind, true) => {
+                let found = self.until(|s| Ok(s.sees_particles(i, kind).then_some(())))?;
+                found.ok_or_else(|| {
+                    let mut seen: Vec<&str> = self.guests[i].sparks.iter().filter(|(at, _)| *at >= self.since).map(|(_, s)| s.as_str()).collect();
+                    seen.sort_unstable();
+                    seen.dedup();
+                    if seen.is_empty() { format!("{name} saw no particles {}", self.since_then()) } else { format!("{name} saw only {}", seen.join(", ")) }
+                })?
+            }
+            Act::Particles(kind, false) => self.never(|s| s.sees_particles(i, kind).then(|| format!("{name} sees {kind} particles")))?,
             Act::Hear(sound, false) => self.never(|s| s.hears(i, sound).then(|| format!("{name} hears {sound}")))?,
             Act::Have(count, item) => self.has(name, *count, item)?,
             Act::Hold(item) => {
@@ -940,6 +957,10 @@ impl Play<'_> {
 
     fn hears(&self, i: usize, sound: &str) -> bool {
         self.guests[i].heard.iter().any(|(at, s)| *at >= self.since && s == short(sound))
+    }
+
+    fn sees_particles(&self, i: usize, kind: &str) -> bool {
+        self.guests[i].sparks.iter().any(|(at, s)| *at >= self.since && s == short(kind))
     }
 
     fn has(&mut self, name: &str, count: Option<u32>, item: &str) -> Done {
@@ -1379,7 +1400,7 @@ fn offer(form: &Form) -> String {
 
 /// Whether only the living do this.
 fn act_needs_life(act: &Act) -> bool {
-    !matches!(act, Act::Leave | Act::Respawn | Act::Say(_) | Act::Run(_) | Act::Hear(..) | Act::Have(..) | Act::Hold(_) | Act::BeAt(_))
+    !matches!(act, Act::Leave | Act::Respawn | Act::Say(_) | Act::Run(_) | Act::Hear(..) | Act::Particles(..) | Act::Have(..) | Act::Hold(_) | Act::BeAt(_))
 }
 
 #[cfg(test)]

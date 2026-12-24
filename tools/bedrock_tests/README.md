@@ -5,6 +5,7 @@ server in offline mode and print PASS/FAIL lines.
 
     npm install
     node bsurv.js 19132       # survival: mining, pickup, placing, stack requests, combat, void death, respawn
+    node bdrop.js 19132 25575 x  # the drop key (D-pad down): items leave the inventory, lie there, are picked up again (rcon)
     node bcreative.js 19132   # creative: creative-inventory picks and destroy (server in creative mode)
     node bcraft.js 19132      # crafting: 2x2 grid, crafting table, recipe book (server in creative mode)
     node bstore.js 19132      # storage: chests, double chests, barrels, ender chests, shulker boxes, hoppers (creative)

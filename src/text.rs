@@ -160,6 +160,9 @@ impl Text {
     pub fn bold(self) -> Text {
         self.with("bold", Tag::Byte(1))
     }
+    pub fn font(self, font: &str) -> Text {
+        self.with("font", Tag::String(font.to_string()))
+    }
     pub fn italic(self) -> Text {
         self.with("italic", Tag::Byte(1))
     }

@@ -951,8 +951,14 @@ impl Conn {
         }
         let _ = legacy;
         let ty = r.uvar()?;
-        skip_actions(r)?;
+        let dropped = read_drop(r)?;
         match ty {
+            // Normal: the drop key (D-pad down). Everything else that moves items is an item
+            // stack request.
+            0 => {
+                self.game.send(ToGame::DropFrom { id: self.id, what: dropped });
+                Ok(())
+            }
             2 => self.use_item_data(r),
             3 => {
                 let target = self.entity_of(r.uvar64()? as i32);
@@ -1897,8 +1903,9 @@ impl Conn {
                 b.zz32(radius as i32);
             });
         } else if !particle.is_empty() {
+            let dim = self.dim.bedrock_id();
             self.send(SPAWN_PARTICLE_EFFECT, |b| {
-                b.u8(0);
+                b.u8(dim as u8);
                 b.zz64(-1);
                 b.vec3(center[0] as f32, center[1] as f32, center[2] as f32);
                 b.str(particle);
@@ -2453,20 +2460,40 @@ fn skip_legacy_slots(r: &mut Reader) -> DResult<()> {
 }
 
 fn skip_actions(r: &mut Reader) -> DResult<()> {
+    read_drop(r).map(|_| ())
+}
+
+/// A transaction's actions, and what they drop if that is what they do: the slot of the
+/// inventory and how many. The client says so with two actions, one that puts the items into
+/// the world and one that takes as many out of the slot, in either order.
+fn read_drop(r: &mut Reader) -> DResult<Option<(u8, u8)>> {
     let n = r.uvar()?.min(64);
+    let (mut slot, mut count) = (None, None);
     for _ in 0..n {
-        r.uvar()?; // source type
-        if r.bool()? {
-            r.u8()?; // window id
+        let source = r.uvar()?;
+        let window = if r.bool()? { Some(r.u8()?) } else { None };
+        let flags = if r.bool()? { r.uvar()? } else { 0 };
+        let at = r.uvar()?;
+        // (Their counts as they stand: an item Flint has no name for is dropped as well.)
+        let mut counts = [0; 2];
+        for c in &mut counts {
+            let mut item = r.clone();
+            let (id, many) = (item.i16_le()?, item.u16_le()?);
+            *c = if id == 0 { 0 } else { many };
+            item::read_instance(r)?;
         }
-        if r.bool()? {
-            r.uvar()?; // source flags
+        let [old, new] = counts;
+        match source {
+            0 if window == Some(0) && at < inventory::MAIN_END as u32 => slot = Some((at as u8, old.checked_sub(new))),
+            // (Flag 1 is picking an item up, which the server does itself.)
+            2 if at == 0 && flags == 0 => count = Some(new),
+            _ => {}
         }
-        r.uvar()?; // slot
-        item::read_instance(r)?;
-        item::read_instance(r)?;
     }
-    Ok(())
+    Ok(match (n, slot, count) {
+        (2, Some((slot, Some(taken))), Some(count)) if taken == count && (1..=99).contains(&count) => Some((slot, count as u8)),
+        _ => None,
+    })
 }
 
 impl Conn {
@@ -2614,5 +2641,56 @@ mod body_tests {
         assert_eq!(idle.flags, raised.flags);
         let eating = other_body(&look, ACTING_USES, false, false);
         assert!(!blocks(&eating) && eating.flags != idle.flags);
+    }
+}
+
+#[cfg(test)]
+mod drop_tests {
+    use super::*;
+
+    /// What a drop looks like: `count` of a slot's stack go into the world.
+    fn action(b: &mut Vec<u8>, source: u32, at: u32, old: u8, new: u8) {
+        b.uvar(source);
+        b.bool(source == 0);
+        if source == 0 {
+            b.u8(0);
+        }
+        b.bool(source == 2);
+        if source == 2 {
+            b.uvar(0);
+        }
+        b.uvar(at);
+        for n in [old, new] {
+            let stack = if n == 0 { ItemStack::EMPTY } else { ItemStack::new(crate::data::items::item_id("oak_planks").unwrap(), n) };
+            item::write_instance(b, &stack, 0);
+        }
+    }
+
+    #[test]
+    fn the_drop_key_is_read() {
+        let read = |list: &[(u32, u32, u8, u8)]| {
+            let mut b = Vec::new();
+            b.uvar(list.len() as u32);
+            for &(source, at, old, new) in list {
+                action(&mut b, source, at, old, new);
+            }
+            let mut r = Reader::new(&b);
+            let got = read_drop(&mut r).unwrap();
+            assert!(r.u8().is_err(), "all of it is read");
+            got
+        };
+        // One of five, in either order, some of them, and a whole stack.
+        assert_eq!(read(&[(2, 0, 0, 1), (0, 3, 5, 4)]), Some((3, 1)));
+        assert_eq!(read(&[(0, 3, 5, 4), (2, 0, 0, 1)]), Some((3, 1)));
+        assert_eq!(read(&[(2, 0, 0, 2), (0, 3, 5, 3)]), Some((3, 2)));
+        assert_eq!(read(&[(2, 0, 0, 64), (0, 35, 64, 0)]), Some((35, 64)));
+        // Not from outside the inventory, not more than what leaves the slot, nothing, or half a drop.
+        assert_eq!(read(&[(2, 0, 0, 1), (0, 36, 5, 4)]), None);
+        assert_eq!(read(&[(2, 0, 0, 5), (0, 3, 5, 4)]), None);
+        assert_eq!(read(&[(2, 0, 0, 1), (0, 3, 4, 5)]), None);
+        assert_eq!(read(&[(2, 0, 0, 0), (0, 3, 5, 5)]), None);
+        assert_eq!(read(&[(2, 0, 0, 1)]), None);
+        assert_eq!(read(&[(2, 0, 0, 1), (0, 3, 5, 4), (0, 4, 5, 4)]), None);
+        assert_eq!(read(&[]), None);
     }
 }

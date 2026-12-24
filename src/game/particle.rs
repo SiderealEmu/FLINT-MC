@@ -213,7 +213,7 @@ fn varint_len(b: &[u8]) -> usize {
 }
 
 /// `ExtraCodecs.RGB_COLOR_CODEC` / `ARGB_COLOR_CODEC`: an int, or floats 0..1.
-fn color(t: &Tag, alpha: bool) -> Result<i32, String> {
+pub fn color(t: &Tag, alpha: bool) -> Result<i32, String> {
     if let Some(v) = t.as_i64().filter(|_| !matches!(t, Tag::Float(_) | Tag::Double(_))) {
         return Ok(v as i32);
     }

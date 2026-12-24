@@ -217,8 +217,11 @@ fn what_is_heard_of_a_fall() {
         let mut s = sim("fall_heard");
         let (_, mut rx) = join(&mut s, [3.5, -60.0, 3.5]);
         s.command_setblock([0, -60, 0], on);
-        s.command_setblock([0, -57, 0], what);
-        let bits = crate::data::java_to_bedrock()[s.bs([0, -57, 0]) as usize] as i32;
+        // (Its fall may chip an anvil.)
+        let bits = ["chipped_anvil", what].map(|b| {
+            s.command_setblock([0, -57, 0], b);
+            crate::data::java_to_bedrock()[s.bs([0, -57, 0]) as usize] as i32
+        });
         while rx.try_recv().is_ok() {}
         step(&mut s, 30);
         let (mut java, mut bedrock) = (Vec::new(), Vec::new());
@@ -226,9 +229,9 @@ fn what_is_heard_of_a_fall() {
             match *e {
                 Event::LevelEvent { java: j, bedrock: b, data, .. } => {
                     java.extend((j != 0).then_some((j, data)));
-                    bedrock.extend((b != 0).then_some((b, data == bits)));
+                    bedrock.extend((b != 0).then_some((b, bits.contains(&data))));
                 }
-                Event::BedrockLevelEvent { id, data, .. } => bedrock.push((id, data == bits)),
+                Event::BedrockLevelEvent { id, data, .. } => bedrock.push((id, bits.contains(&data))),
                 Event::LevelSound { name: "splash", entity, .. } => assert_eq!(entity, "minecraft:falling_block"),
                 _ => {}
             }
