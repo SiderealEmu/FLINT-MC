@@ -1578,6 +1578,21 @@ mod tests {
     }
 
     /// Vanilla's recipes with a pack's over them.
+    /// Sets are never freed, so a `/reload` that changes no recipe makes no new one.
+    #[test]
+    fn the_same_recipes_stay_the_same_set() {
+        let one = || Some(BTreeMap::from([("t:a".to_string(), vanilla_root().list("recipes").unwrap()[0].as_compound().unwrap().compound("recipe").unwrap().clone())]));
+        install_known(one(), 5);
+        let first = current();
+        assert!(recipes().by_name("t:a").is_some() && recipes().made_of.1.iter().any(|(t, _)| t == "#minecraft:planks"));
+        install_known(one(), 5);
+        assert_eq!(current(), first);
+        install_known(one(), 6);
+        assert_ne!(current(), first);
+        install_known(None, 6);
+        assert!(current().is_null());
+    }
+
     fn with_pack(recipes: &[(&str, &str)]) -> &'static Recipes {
         let read = |(name, text): &(&str, &str)| {
             let t = crate::game::predicate::json_tag(&serde_json::from_str(text).unwrap());
