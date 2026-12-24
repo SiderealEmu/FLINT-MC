@@ -207,6 +207,40 @@ pub enum IdOrInline {
     Inline(Tag),
 }
 
+/// A predicate written out in a command. It is read when it is first asked, and again only once the
+/// data packs were loaded anew: `execute if predicate {...}` may run for every mob in every tick.
+#[derive(Debug)]
+pub struct Test {
+    tag: Tag,
+    read: parking_lot::RwLock<Option<(u64, TestRead)>>,
+}
+
+type TestRead = Result<std::sync::Arc<crate::game::predicate::Cond>, String>;
+
+impl PartialEq for Test {
+    fn eq(&self, other: &Test) -> bool {
+        self.tag == other.tag
+    }
+}
+
+impl Test {
+    pub fn new(tag: Tag) -> Test {
+        Test { tag, read: Default::default() }
+    }
+
+    pub fn cond(&self) -> TestRead {
+        let load = crate::data::items::overlay_load();
+        if let Some((of, read)) = &*self.read.read()
+            && *of == load
+        {
+            return read.clone();
+        }
+        let read = crate::game::predicate::direct_condition(&crate::game::predicate::plain(&self.tag)).map(std::sync::Arc::new);
+        *self.read.write() = Some((load, read.clone()));
+        read
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Arg {
     Bool(bool),
@@ -255,6 +289,7 @@ pub enum Arg {
     NamedSlots(String, Vec<i32>),
     Enum(&'static str),
     Inline(IdOrInline),
+    Test(std::sync::Arc<Test>),
 }
 
 pub const TEAM_COLORS: [&str; 17] = [
@@ -664,7 +699,10 @@ pub fn parse(p: &Parser, r: &mut Reader, ctx: &ParseCtx) -> CResult<Arg> {
         Parser::Feature => Arg::Inline(id_or_inline(r)?),
         Parser::LootTable(place) => loot_entry(r, "loot_table", loot_format::table, *place)?,
         Parser::LootModifier(place) => loot_entry(r, "item_modifier", loot_format::modifier, *place)?,
-        Parser::LootPredicate(place) => loot_entry(r, "predicate", loot_format::condition, *place)?,
+        Parser::LootPredicate(place) => match loot_entry(r, "predicate", loot_format::condition, *place)? {
+            Arg::Inline(IdOrInline::Inline(tag)) => Arg::Test(std::sync::Arc::new(Test::new(tag))),
+            by_id => by_id,
+        },
         Parser::ContextIntProvider(place) => loot_entry(r, "context_int_provider", loot_format::int_provider, *place)?,
         Parser::ContextFloatProvider(place) => loot_entry(r, "context_float_provider", loot_format::float_provider, *place)?,
         Parser::SlotSource(place) => {

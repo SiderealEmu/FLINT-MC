@@ -332,11 +332,8 @@ impl Sim {
             }
             "predicate" => {
                 let cond = match a.get("predicate") {
-                    Some(Arg::Inline(crate::command::args::IdOrInline::Id(id))) => crate::game::predicate::Cond::Ref(id.clone()),
-                    Some(Arg::Inline(crate::command::args::IdOrInline::Inline(t))) => match crate::game::predicate::direct_condition(&crate::game::predicate::plain(t)) {
-                        Ok(c) => c,
-                        Err(e) => return Err(CmdError::tr("argument.resource_or_id.failed_to_parse", vec![Text::plain(e)])),
-                    },
+                    Some(Arg::Inline(crate::command::args::IdOrInline::Id(id))) => Arc::new(crate::game::predicate::Cond::Ref(id.clone())),
+                    Some(Arg::Test(test)) => test.cond().map_err(|e| CmdError::tr("argument.resource_or_id.failed_to_parse", vec![Text::plain(e)]))?,
                     _ => return Ok(0),
                 };
                 let ctx = super::predicate::LootCtx { this: src.entity, origin: Some(src.pos), ..Default::default() };

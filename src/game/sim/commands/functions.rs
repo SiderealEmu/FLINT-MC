@@ -460,8 +460,15 @@ impl Functions {
             let (Some(trigger), Some(id), Some(cb)) = (e.long("trigger_time"), e.str("id"), e.compound("callback")) else { continue };
             let tag = cb.str("type") == Some("minecraft:function_tag");
             let Some(name) = cb.str("id") else { continue };
+            self.schedule(trigger, id.to_string(), tag, name.to_string());
+        }
+    }
+
+    /// `TimerQueue.schedule`: what is already to come at that very time does not come twice.
+    fn schedule(&mut self, trigger: i64, id: String, tag: bool, name: String) {
+        if !self.events.iter().any(|e| e.trigger == trigger && e.id == id) {
             self.seq += 1;
-            self.events.push(Event { trigger, id: id.to_string(), tag, name: name.to_string(), seq: self.seq });
+            self.events.push(Event { trigger, id, tag, name, seq: self.seq });
         }
     }
 
@@ -978,9 +985,7 @@ impl Sim {
         if !a.has("append") {
             self.cmd.fns.events.retain(|e| e.id != key);
         }
-        self.cmd.fns.seq += 1;
-        let seq = self.cmd.fns.seq;
-        self.cmd.fns.events.push(Event { trigger, id: key, tag, name: name.clone(), seq });
+        self.cmd.fns.schedule(trigger, key, tag, name.clone());
         self.cmd.fns.events_dirty = true;
         let msg = if tag { "commands.schedule.created.tag" } else { "commands.schedule.created.function" };
         ok!(self, src, Text::tr(msg, vec![t(&name), t(time), t(trigger)]), true);
@@ -1506,6 +1511,20 @@ mod tests {
         assert_eq!(there(&s), "cactus");
         s.run(1);
         assert_eq!(there(&s), "air");
+    }
+
+    /// `append` twice for the same time is one call, as in vanilla's table of them.
+    #[test]
+    fn scheduled_twice_for_one_time_runs_once() {
+        let mut s = with_functions("scheduled-twice", &[("t:a", "scoreboard players add ran s 1\n"), ("t:b", "scoreboard players add ran s 100\n")]);
+        for c in ["schedule function t:a 2t append", "schedule function t:a 2t append", "schedule function t:b 2t append", "schedule function t:a 3t append"] {
+            s.console_command(c, false);
+        }
+        assert_eq!(s.cmd.fns.events.len(), 3);
+        s.run(2);
+        assert_eq!(score(&mut s, "ran"), Some(101));
+        s.run(1);
+        assert_eq!(score(&mut s, "ran"), Some(102));
     }
 
     /// `#minecraft:tick` runs before the clocks go on, and not at all while the game is frozen.

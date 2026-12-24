@@ -67,11 +67,12 @@ async fn send(sock: &mut TcpStream, id: i32, ty: i32, body: &str) -> io::Result<
     sock.write_all(&b).await
 }
 
-/// An answer in the pieces it is sent in, at least one. Java counts in UTF-16.
+/// An answer in the pieces it is sent in, at least one. Java counts in UTF-16. A piece with more to
+/// follow is never shorter than the 4096 bytes some programs tell that by.
 fn pieces(text: &str) -> Vec<&str> {
     let (mut out, mut start, mut units) = (Vec::new(), 0, 0);
     for (i, c) in text.char_indices() {
-        if units + c.len_utf16() > MAX_REPLY {
+        if units >= MAX_REPLY {
             out.push(&text[start..i]);
             (start, units) = (i, 0);
         }
@@ -172,8 +173,8 @@ mod tests {
         let long = "é".repeat(4097);
         assert_eq!(pieces(&long).iter().map(|p| p.chars().count()).collect::<Vec<_>>(), [4096, 1]);
         assert_eq!(pieces(&long[..4096 * 2]).len(), 1);
-        // Two halves of one character stay together.
-        let smile = format!("{}😀", "a".repeat(4095));
-        assert_eq!(pieces(&smile).iter().map(|p| p.len()).collect::<Vec<_>>(), [4095, 4]);
+        // Two halves of one character stay together, and no piece looks like the last one before it is.
+        let smile = format!("{}😀b", "a".repeat(4095));
+        assert_eq!(pieces(&smile).iter().map(|p| p.len()).collect::<Vec<_>>(), [4099, 1]);
     }
 }
