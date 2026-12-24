@@ -21,6 +21,8 @@ const MAX_BLOB: usize = 1 << 20;
 /// A character creator model with many parts is a long text; the client sends it at login.
 const MAX_GEOMETRY: usize = 4 << 20;
 const MAX_PIECES: usize = 64;
+/// All of a skin together: everybody who sees the player is sent it.
+const MAX_ENCODED: usize = 6 << 20;
 
 const WIDE_PATCH: &str = r#"{"geometry":{"default":"geometry.humanoid.custom"}}"#;
 const SLIM_PATCH: &str = r#"{"geometry":{"default":"geometry.humanoid.customSlim"}}"#;
@@ -359,6 +361,12 @@ impl Skin {
             primary_user,
             profile_hash,
         }, flag_at))
+    }
+
+    /// The skin as every other player is sent it, unless it is far larger than any the game
+    /// makes: then others see the built-in one.
+    pub fn encoded(&self) -> Option<Box<[u8]>> {
+        Some(self.encode()).filter(|e| e.len() <= MAX_ENCODED)
     }
 
     /// The skin in the PlayerList wire format.

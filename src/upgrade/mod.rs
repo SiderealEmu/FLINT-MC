@@ -217,8 +217,9 @@ pub async fn until_all_left() {
     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
 }
 
-/// Held by a connection while it logs in: an update waits for these to reach play.
-pub struct LoginGuard(());
+/// Held by a connection while it logs in: an update waits for these to reach play. With it
+/// goes the connection's place at the door (`net/door.rs`).
+pub struct LoginGuard(#[allow(dead_code)] Option<crate::net::door::Ticket>);
 
 impl Drop for LoginGuard {
     fn drop(&mut self) {
@@ -227,8 +228,12 @@ impl Drop for LoginGuard {
 }
 
 pub fn login() -> LoginGuard {
+    login_with(None)
+}
+
+pub fn login_with(ticket: Option<crate::net::door::Ticket>) -> LoginGuard {
     g().logins.fetch_add(1, Ordering::AcqRel);
-    LoginGuard(())
+    LoginGuard(ticket)
 }
 
 // ---------- listeners ----------

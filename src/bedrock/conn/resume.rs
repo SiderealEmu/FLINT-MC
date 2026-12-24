@@ -457,6 +457,7 @@ impl Conn {
             self.reg = Some(crate::upgrade::register(Edition::Bedrock));
         }
         self.login = None;
+        self.link.logged_in();
         self.id = join.id;
         self.sign_skin();
         self.pos = join.spawn;
