@@ -244,6 +244,16 @@ what it sends.
   carry much data. A copy now shares its branches with the original; the first change gives the
   changed branch entries of its own and leaves the rest shared ([`nbt.rs`](../src/nbt.rs)). Two
   copies nobody touched are known to be equal without looking inside.
+- **The commands of data packs are read once and kept once.** The lines of a pack are made of the
+  same parts over and over. A part that was read before (`as @a[tag=x]`, `run return 0`) is
+  kept once and shared by every line that has it, so a pack with 165,000 commands takes 80 MB
+  instead of 800 ([`dispatch.rs`](../src/command/dispatch.rs), `Pool`). A function macro gets its commands from
+  values that are only known when it runs. The line reader follows the only path that can match without
+  copies, plain data is read at a look and only text that is wrong goes through the full
+  grammar (which is what finds the words for the error), lines whose values stayed the same are taken
+  over, and a macro that is asked for the same values again and again gets room for up
+  to 256 of them, where vanilla keeps 8
+  ([`made.rs`](../src/game/sim/commands/made.rs)).
 - **Compression state lives per thread, not per player.** zlib state takes hundreds of KB.
   Each worker thread keeps one copy that every connection borrows.
 - **The game loop sleeps when nothing happens.** It wakes on events, and runs at 20 Hz only

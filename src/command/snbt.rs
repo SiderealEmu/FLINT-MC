@@ -11,6 +11,166 @@ pub fn parse_tag(r: &mut Reader) -> CResult<Tag> {
     Grammar::new(r).parse(Grammar::literal)
 }
 
+/// Data as nearly everybody writes it: strings without escapes, numbers without signs and
+/// underscores, words, lists, `[I; ...]` and compounds. One look at each character is enough for
+/// that. Whatever else there is, right or wrong, gives `None`, and the grammar reads it.
+struct Plain<'a> {
+    s: &'a [char],
+    pos: usize,
+}
+
+impl Plain<'_> {
+    /// The next character that is not white space, with the reader at it.
+    #[inline]
+    fn next(&mut self) -> Option<char> {
+        while self.s.get(self.pos)?.is_whitespace() {
+            self.pos += 1;
+        }
+        Some(self.s[self.pos])
+    }
+
+    fn value(&mut self, depth: u32) -> Option<Tag> {
+        match self.next()? {
+            _ if depth > 64 => None,
+            '"' | '\'' => self.quoted().map(Tag::String),
+            '{' => self.map(depth + 1),
+            '[' => self.list(depth + 1),
+            _ => self.bare(),
+        }
+    }
+
+    fn quoted(&mut self) -> Option<String> {
+        let (quote, text) = self.s[self.pos..].split_first()?;
+        let len = text.iter().position(|c| c == quote || *c == '\\')?;
+        self.pos += len + 2;
+        (text[len] == *quote).then(|| text[..len].iter().collect())
+    }
+
+    fn word(&mut self) -> Option<String> {
+        let rest = &self.s[self.pos..];
+        let len = rest.iter().position(|c| !Reader::is_unquoted(*c)).unwrap_or(rest.len());
+        self.pos += len;
+        (len > 0).then(|| rest[..len].iter().collect())
+    }
+
+    /// A word or a number.
+    fn bare(&mut self) -> Option<Tag> {
+        let word = self.word()?;
+        // What stands behind white space can still belong to it (`1 e5`, `bool (1)`).
+        let next = self.s[self.pos..].iter().find(|c| !c.is_whitespace());
+        if !matches!(next, None | Some(',' | ']' | '}')) {
+            return None;
+        }
+        Some(match &*word {
+            w if w.starts_with(starts_number) => return plain_number(w),
+            w if w.eq_ignore_ascii_case("true") => Tag::Byte(1),
+            w if w.eq_ignore_ascii_case("false") => Tag::Byte(0),
+            _ => Tag::String(word),
+        })
+    }
+
+    /// Whether another one follows in a list or compound that `close` ends; goes past what says so.
+    fn more(&mut self, close: char) -> Option<bool> {
+        let c = self.next()?;
+        self.pos += 1;
+        if c == close || c == ',' { Some(c == ',') } else { None }
+    }
+
+    fn map(&mut self, depth: u32) -> Option<Tag> {
+        self.pos += 1;
+        let mut all: Vec<(String, Tag)> = Vec::new();
+        loop {
+            let key = match self.next()? {
+                '}' => {
+                    self.pos += 1;
+                    break;
+                }
+                '"' | '\'' => self.quoted()?,
+                _ => self.word()?,
+            };
+            if key.is_empty() || self.next()? != ':' {
+                return None;
+            }
+            self.pos += 1;
+            let v = self.value(depth)?;
+            match all.iter_mut().find(|(k, _)| *k == key) {
+                Some(slot) => slot.1 = v,
+                None => all.push((key, v)),
+            }
+            if !self.more('}')? {
+                break;
+            }
+        }
+        Some(Tag::Compound(Compound::of(all)))
+    }
+
+    fn list(&mut self, depth: u32) -> Option<Tag> {
+        self.pos += 1;
+        let kind = self.next()?;
+        if matches!(kind, 'B' | 'L' | 'I') && self.s[self.pos + 1..].iter().find(|c| !c.is_whitespace()) == Some(&';') {
+            return if kind == 'I' { self.ints() } else { None };
+        }
+        let mut all = Vec::new();
+        loop {
+            if self.next()? == ']' {
+                self.pos += 1;
+                break;
+            }
+            all.push(self.value(depth)?);
+            if !self.more(']')? {
+                break;
+            }
+        }
+        Some(make_list(all))
+    }
+
+    fn ints(&mut self) -> Option<Tag> {
+        self.pos += 1;
+        self.next()?;
+        self.pos += 1;
+        let mut all = Vec::new();
+        loop {
+            self.next()?;
+            let Some(Tag::Int(n)) = self.bare() else { return None };
+            all.push(n);
+            if !self.more(']')? {
+                return Some(Tag::IntArray(all));
+            }
+        }
+    }
+}
+
+/// `12`, `-3b`, `4L`, `1.5` or `.5f`.
+fn plain_number(text: &str) -> Option<Tag> {
+    let kind = text.bytes().next_back().filter(u8::is_ascii_alphabetic).map_or(0, |c| c.to_ascii_lowercase());
+    let n = &text[..text.len() - (kind != 0) as usize];
+    let (whole, fraction) = match n.strip_prefix('-').unwrap_or(n).split_once('.') {
+        Some((whole, fraction)) => (whole, Some(fraction)),
+        None => (n.strip_prefix('-').unwrap_or(n), None),
+    };
+    let digits = |s: &str| s.bytes().all(|c| c.is_ascii_digit());
+    if !digits(whole) || fraction.is_some_and(|f| f.is_empty() || !digits(f)) || fraction.is_none() && whole.is_empty() {
+        return None;
+    }
+    if fraction.is_none() && !matches!(kind, b'f' | b'd') {
+        if whole.len() > 1 && whole.starts_with('0') {
+            return None;
+        }
+        return match kind {
+            0 | b'i' => n.parse().ok().map(Tag::Int),
+            b'b' => n.parse().ok().map(Tag::Byte),
+            b's' => n.parse().ok().map(Tag::Short),
+            b'l' => n.parse().ok().map(Tag::Long),
+            _ => None,
+        };
+    }
+    match kind {
+        b'f' => n.parse().ok().filter(|v: &f32| v.is_finite()).map(Tag::Float),
+        0 | b'd' => n.parse().ok().filter(|v: &f64| v.is_finite()).map(Tag::Double),
+        _ => None,
+    }
+}
+
 /// Parse a compound (`{...}`).
 pub fn parse_compound(r: &mut Reader) -> CResult<Compound> {
     match parse_tag(r)? {
@@ -47,6 +207,13 @@ struct Whole {
 impl Grammar<'_> {
     fn literal(&mut self) -> Option<Tag> {
         let start = self.r.pos;
+        if self.quiet && self.depth == 0 {
+            let mut plain = Plain { s: &self.r.s, pos: start };
+            if let Some(v) = plain.value(0) {
+                self.r.pos = plain.pos;
+                return Some(v);
+            }
+        }
         self.r.skip_ws();
         let next = self.r.peek_at(0);
         self.r.pos = start;
@@ -643,6 +810,42 @@ mod tests {
         assert_eq!(parse_str("'\\ud83d\\ude00 \\N{Snowman}\\x41'").unwrap(), Tag::String("😀 ☃A".into()));
         assert_eq!(parse_str("[1,\"a\"]").map(|t| to_snbt(&t)).unwrap(), "[1,\"a\"]");
         assert_eq!(to_snbt(&parse_str("{\"true\":1,b:'\"',a:\"\\n\"}").unwrap()), "{a:\"\\n\",b:'\"',\"true\":1}");
+    }
+
+    /// `Plain` reads what the grammar reads, as far, or leaves it alone.
+    #[test]
+    fn plain_data_is_read_as_the_grammar_does() {
+        const BITS: &[&str] = &[
+            "{", "}", "[", "]", ",", ":", ";", " ", "\t", "(", ")", "a", "b", "id", "true", "False", "bool", "uuid", "I", "B", "L", "I;", "[I;", "1", "0", "-1", "12b", "-0b", "0b1", "07", "7s", "1ss",
+            "3L", "4i", "2147483648", "300b", "1.5", ".5", "-.5f", "5.", "1.0d", "1e3", "1_0", "+4", "-", ".", "2f", "09f", "1.5.2", "\"", "'", "\"x y\"", "'it\"s'", "\"\\n\"", "\"\"", "a:", "b:1", "{a:1}", "é", "\"é\"",
+            "x.y", "-x", "1d", "e5", "\u{a0}",
+        ];
+        let (mut read, mut left) = (0, 0);
+        for round in 0..60_000u64 {
+            let mut dice = fastrand::Rng::with_seed(round);
+            // Half of it is data with something put in or taken out, half is anything.
+            let mut parts: Vec<&str> = if dice.bool() { vec!["{", "a", ":", "[", "1", ",", "2.5f", "]", ",", "\"b c\"", ":", "{", "id", ":", "x", "}", "}"] } else { Vec::new() };
+            for _ in 0..dice.usize(1..5) {
+                let (at, new) = (dice.usize(0..=parts.len()), dice.choice(BITS).unwrap());
+                if at < parts.len() && dice.bool() { parts[at] = new } else { parts.insert(at, new) }
+            }
+            let text = parts.concat();
+            let r = Reader::new(&text);
+            let mut plain = Plain { s: &r.s, pos: 0 };
+            let Some(v) = plain.value(0) else {
+                left += 1;
+                continue;
+            };
+            read += 1;
+            let mut full = Reader::new(&text);
+            let mut g = Grammar::new(&mut full);
+            g.quiet = false;
+            let want = g.literal();
+            assert_eq!(want.as_ref().map(to_snbt), Some(to_snbt(&v)), "{text}");
+            assert_eq!(want, Some(v), "{text}");
+            assert_eq!(full.pos, plain.pos, "{text}");
+        }
+        assert!(read > 5_000 && left > 5_000, "{read} read, {left} left");
     }
 
     /// What Java 25 prints.

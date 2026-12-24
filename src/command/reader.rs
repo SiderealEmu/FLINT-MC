@@ -6,7 +6,8 @@ use crate::text::Text;
 #[derive(Clone, Debug, PartialEq)]
 pub struct CmdError {
     pub msg: Text,
-    pub input: Option<String>,
+    /// (That of the reader.)
+    pub input: Option<std::sync::Arc<[char]>>,
     pub cursor: usize,
 }
 
@@ -22,20 +23,19 @@ impl CmdError {
     }
     /// The same error, pointing at the reader's position.
     pub fn at(mut self, r: &Reader) -> Self {
-        self.input = Some(r.string());
+        self.input = Some(r.s.clone());
         self.cursor = r.pos;
         self
     }
     pub fn at_pos(mut self, r: &Reader, pos: usize) -> Self {
-        self.input = Some(r.string());
+        self.input = Some(r.s.clone());
         self.cursor = pos;
         self
     }
     /// `CommandSyntaxException.getMessage`: the message and the place in one line.
     pub fn message(&self) -> String {
         let mut out = self.msg.to_plain();
-        if let Some(input) = &self.input {
-            let chars: Vec<char> = input.chars().collect();
+        if let Some(chars) = &self.input {
             let cursor = self.cursor.min(chars.len());
             let before: String = chars[cursor.saturating_sub(10)..cursor].iter().collect();
             out += &format!(" at position {}: {}{before}<--[HERE]", self.cursor, if cursor > 10 { "..." } else { "" });
@@ -124,16 +124,15 @@ pub struct Reader {
 
 impl Reader {
     pub fn new(s: &str) -> Self {
-        Reader { s: s.chars().collect(), pos: 0, hint: None }
+        // (Plain ASCII, as nearly all is, goes straight to where it stays.)
+        let s = if s.is_ascii() { s.bytes().map(char::from).collect() } else { s.chars().collect() };
+        Reader { s, pos: 0, hint: None }
     }
     /// What may follow here, if someone asks.
     pub fn hint(&mut self, hint: impl FnOnce() -> super::suggest::Hint) {
         if self.hint.is_some() {
             self.hint = Some(hint());
         }
-    }
-    pub fn string(&self) -> String {
-        self.s.iter().collect()
     }
     pub fn slice(&self, a: usize, b: usize) -> String {
         self.s[a.min(self.s.len())..b.min(self.s.len())].iter().collect()

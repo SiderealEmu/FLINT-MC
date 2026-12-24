@@ -168,7 +168,7 @@ pub enum ScoreHolder {
     Name(std::sync::Arc<str>),
     /// A UUID as typed: the entity with it, or that text as a name when there is none.
     Uuid(Uuid, String),
-    Selector(Selector),
+    Selector(Box<Selector>),
 }
 
 /// An NBT path node (`foo`, `foo[0]`, `foo[]`, `foo{a:1}`, `[{a:1}]`, `{a:1}`).
@@ -267,15 +267,16 @@ pub enum Arg {
     Id(String),
     /// A tag (`#minecraft:logs`), normalised without `#`.
     TagId(String),
-    Entity(Selector),
-    Profiles(Selector),
+    /// (Large things are boxed: most arguments are small, and packs have many.)
+    Entity(Box<Selector>),
+    Profiles(Box<Selector>),
     ScoreHolder(ScoreHolder),
     Pos(Coords),
     /// A rotation: yaw and pitch.
     Rotation([Coord; 2]),
     Angle(Coord),
     Block(BlockInput),
-    BlockPred(BlockPredicate),
+    BlockPred(Box<BlockPredicate>),
     Item(ItemInput),
     ItemPred(ItemPredicate),
     Text(Text),
@@ -405,7 +406,7 @@ pub fn parse(p: &Parser, r: &mut Reader, ctx: &ParseCtx) -> CResult<Arg> {
                 r.pos = 0;
                 return Err(CmdError::key("argument.player.entities").at(r));
             }
-            Arg::Entity(s)
+            Arg::Entity(s.into())
         }
         Parser::GameProfile => {
             if r.can_read() && r.peek() == '@' {
@@ -413,15 +414,15 @@ pub fn parse(p: &Parser, r: &mut Reader, ctx: &ParseCtx) -> CResult<Arg> {
                 if s.include_entities {
                     return Err(CmdError::key("argument.player.entities").at(r));
                 }
-                Arg::Profiles(s)
+                Arg::Profiles(s.into())
             } else if let Some(name) = quoted_name(r) {
-                Arg::Profiles(Selector::named(name))
+                Arg::Profiles(Selector::named(name).into())
             } else {
                 let start = r.pos;
                 while r.can_read() && r.peek() != ' ' {
                     r.skip();
                 }
-                Arg::Profiles(Selector::named(r.slice(start, r.pos)))
+                Arg::Profiles(Selector::named(r.slice(start, r.pos)).into())
             }
         }
         Parser::ScoreHolder { multiple } => {
@@ -430,7 +431,7 @@ pub fn parse(p: &Parser, r: &mut Reader, ctx: &ParseCtx) -> CResult<Arg> {
                 if !multiple && s.max > 1 {
                     return Err(CmdError::key("argument.entity.toomany").at(r));
                 }
-                Arg::ScoreHolder(ScoreHolder::Selector(s))
+                Arg::ScoreHolder(ScoreHolder::Selector(s.into()))
             } else if let Some(name) = quoted_name(r).filter(|n| n.contains(' ')) {
                 Arg::ScoreHolder(ScoreHolder::Name(name.into()))
             } else {
@@ -468,7 +469,7 @@ pub fn parse(p: &Parser, r: &mut Reader, ctx: &ParseCtx) -> CResult<Arg> {
             Arg::Angle(if relative { Coord::Rel(v as f64) } else { Coord::Abs(v as f64) })
         }
         Parser::BlockState => Arg::Block(block_state(r)?),
-        Parser::BlockPredicate => Arg::BlockPred(block_predicate(r)?),
+        Parser::BlockPredicate => Arg::BlockPred(block_predicate(r)?.into()),
         Parser::ItemStack => Arg::Item(item_input(r)?),
         Parser::ItemPredicate => Arg::ItemPred(item_predicate(r)?),
         Parser::Component => {

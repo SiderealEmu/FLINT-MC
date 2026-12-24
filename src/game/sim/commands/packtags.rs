@@ -16,7 +16,7 @@ use std::sync::Arc;
 pub(super) fn split(rest: &str) -> Option<(&str, &str)> {
     let cut = if rest.starts_with("worldgen/") { rest.match_indices('/').nth(1)?.0 } else { rest.find('/')? };
     let (reg, path) = (&rest[..cut], &rest[cut + 1..]);
-    (!path.is_empty() && is_registry(reg)).then_some((reg, path))
+    is_registry(reg).then_some((reg, path))
 }
 
 /// Whether anything looks for tags in `tags/<reg>/`. (Packs for several versions of the game

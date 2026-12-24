@@ -65,7 +65,7 @@ impl Sim {
             let mut b = Builder::new(&input, at.start.min(input.len()));
             match &node.kind {
                 Kind::Literal => complete::literal(&mut b, &node.name),
-                Kind::Argument(parser) if node.suggest == Some(Suggest::Plugin) => self.suggest_of_plugin(&mut b, &at.stage, src, &input, at.start, parser),
+                Kind::Argument(parser) if node.suggest == Some(Suggest::Plugin) => self.suggest_of_plugin(&mut b, &at, src, &input, parser),
                 Kind::Argument(parser) => {
                     if !self.suggest_own(&mut b, &args, src, &node.name, parser, node.suggest.as_ref()) && !complete::argument(&mut b, parser) {
                         self.suggest_known(&mut b, src, parser);

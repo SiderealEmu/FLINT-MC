@@ -172,8 +172,9 @@ fn gather(found: &[Pack], selected: &[String]) -> Result<Gathered, String> {
 }
 
 /// A file's registry and its name in it, from its path below the namespace without `.json`.
+/// (A file may be called just `.json`: what is in it has an empty name, `pack:`.)
 fn registry_of(rest: &str) -> Option<(&'static str, &str)> {
-    start_files::REGISTRIES.into_iter().find_map(|r| rest.strip_prefix(r)?.strip_prefix('/').filter(|n| !n.is_empty()).map(|n| (r, n)))
+    start_files::REGISTRIES.into_iter().find_map(|r| Some((r, rest.strip_prefix(r)?.strip_prefix('/')?)))
 }
 
 /// Vanilla's `printFullDetailsToLog`: the errors, by registry.
@@ -408,7 +409,10 @@ mod tests {
             &dir,
             &[
                 ("fl/worldgen/biome/glow.json", changed("worldgen/biome/plains", json!({"temperature": 0.3}))),
-                ("minecraft/dimension/overworld.json", overworld(json!({"type": "minecraft:fixed", "biome": "fl:glow"}))),
+                // (The name of what is in a file called just `.json` is empty.)
+                ("fl/worldgen/biome/.json", changed("worldgen/biome/plains", json!({"temperature": 0.4}))),
+                ("fl/tags/worldgen/biome/.json", json!({"values": ["fl:"]})),
+                ("minecraft/dimension/overworld.json", overworld(json!({"type": "minecraft:fixed", "biome": "fl:"}))),
                 ("fl/enchantment/zap.json", changed("enchantment/sharpness", json!({"description": {"text": "Zap"}, "max_level": 3}))),
                 ("minecraft/enchantment/sharpness.json", changed("enchantment/sharpness", json!({"max_level": 7}))),
                 ("minecraft/tags/enchantment/non_treasure.json", json!({"values": ["fl:zap", {"id": "fl:gone", "required": false}]})),
@@ -427,7 +431,7 @@ mod tests {
         check().unwrap();
         assert!(start_files::any() && start_files::fingerprint() != 0);
         // The registries clients are told of have them, in vanilla's order.
-        for (reg, id) in [("enchantment", "fl:zap"), ("painting_variant", "fl:big"), ("jukebox_song", "fl:hum"), ("worldgen/biome", "fl:glow"), ("dialog", "fl:ask")] {
+        for (reg, id) in [("enchantment", "fl:zap"), ("painting_variant", "fl:big"), ("jukebox_song", "fl:hum"), ("worldgen/biome", "fl:glow"), ("worldgen/biome", "fl:"), ("dialog", "fl:ask")] {
             let names = data::java_registry(reg);
             assert!(names.contains(&id), "{reg}");
             assert!(names.is_sorted_by(|a, b| start_files::id_order(a, b).is_lt()), "{reg}: {names:?}");
@@ -438,6 +442,7 @@ mod tests {
         assert_eq!(crate::game::enchant::by_key("sharpness").unwrap().max_level, 7);
         let tag = start_files::tag_ids("enchantment", "non_treasure").unwrap();
         assert_eq!((tag.last().map(String::as_str), tag.iter().any(|t| t == "fl:gone")), (Some("fl:zap"), false));
+        assert_eq!(start_files::tag_ids("worldgen/biome", "fl:").as_deref(), Some(&["fl:".to_string()][..]));
         let song = crate::game::blockfx::tables::song(crate::game::blockfx::tables::song_by_name("fl:hum").unwrap()).unwrap();
         assert_eq!((song.ticks, song.comparator, song.bedrock, song.bedrock_name().as_str()), (250, 9, Some("record.cat"), "Hum"));
         // And the world is made of the pack's biome.
@@ -453,7 +458,7 @@ mod tests {
             biomes.insert(b);
             b
         });
-        assert_eq!(biomes.into_iter().collect::<Vec<_>>(), [data::blocks::registry().biome("fl:glow").unwrap()]);
+        assert_eq!(biomes.into_iter().collect::<Vec<_>>(), [data::blocks::registry().biome("fl:").unwrap()]);
     }
 
     /// Damage types a data pack brings, and what it puts into vanilla's tags of them. (The whole

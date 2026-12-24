@@ -212,11 +212,16 @@ const NESTED: u32 = 16;
 const MAX_QUEUE: usize = 10_000_000;
 
 impl Line {
+    /// One that is run once.
     pub fn new(text: &str, stages: Vec<Stage>) -> Line {
+        Line::of(text.into(), stages.into_iter().map(Arc::new).collect())
+    }
+
+    pub fn of(text: Arc<str>, stages: Arc<[Arc<Stage>]>) -> Line {
         let of_plugin = stages.last().is_some_and(|s| s.own.is_some());
         let run = if of_plugin { Sim::cmd_of_plugin } else { runner(stages.last().map_or("", |s| s.command())) };
-        let changes = stages.last().map_or(share::ALL, share::changes);
-        Line { text: text.into(), stages: stages.into(), run, changes }
+        let changes = stages.last().map_or(share::ALL, |s| share::changes(s));
+        Line { text, stages, run, changes }
     }
 }
 
