@@ -662,7 +662,7 @@ def machine():
 
 def system():
     """The operating system, and how the CPU's clock is governed where that can be seen."""
-    out = [platform.freedesktop_os_release().get('PRETTY_NAME', 'Linux'), f'kernel {platform.release()}']
+    out = [platform.freedesktop_os_release().get('PRETTY_NAME', 'Linux'), f"kernel {platform.release().split('-')[0]}"]
     try:
         with open('/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor') as f:
             out.append(f'CPU governor "{f.read().strip()}"')
@@ -733,6 +733,7 @@ LIBRARY_ROWS = [('Starting up, new superflat world', 'start-flat', 'startup_s', 
 # Servers that people ask about and that are not measured. (Looked up on December 24, 2026.)
 NOT_HERE = """- **Leaf, Pufferfish, Leaves, Gale, DivineMC** (made from Paper) and **Luminol** (made from Folia): none has
   a build for 26.4 yet.
+- **Horizon** (made from Purpur by one person) has a build; the servers it is made from stand for it.
 - **SteelMC** (written in Rust, like Flint): its newest build is for 26.3, and it says itself that
   survival mode is not finished.
 - **Forge and NeoForge:** made for mods that add to the game, not for speed."""
@@ -764,12 +765,17 @@ def table(doc, rows, servers=None):
         out.append(f'| {label} | ' + ' | '.join(cells) + ' |')
     return '\n'.join(out)
 
+def processor(machine):
+    """The short name of the processor in what machine() says."""
+    name = re.search(r'\((.+)\),', machine)
+    return re.sub(r'\(R\)|\(TM\)| Processor|\d+-Core| CPU', '', name.group(1)).strip() if name else 'unknown'
+
 def history(docs, folder):
     """What each benchmark found with 100 players on a normal world, newest first."""
     servers = [s for s in SERVERS if any('near100' in d['results'].get(s, {}) for d in docs)]
-    out = ['| Date | ' + ' | '.join(NAMES[s] for s in servers) + ' |', '|---|' + '---:|' * len(servers)]
+    out = ['| Date | Processor | ' + ' | '.join(NAMES[s] for s in servers) + ' |', '|---|---|' + '---:|' * len(servers)]
     for d in docs:
-        cells = []
+        cells = [processor(d['machine'])]
         for s in servers:
             m = d['results'].get(s, {}).get('near100')
             cells.append('n/a' if not m else ' · '.join(UNITS[u](m[k][0]) for k, u in (('cpu_pct', '%'), ('ram_mb', 'MB'), ('tick_ms', 'ms')) if k in m))
@@ -803,6 +809,7 @@ game meanwhile, mobs included.
     rounds = 'Each server was measured once, so treat small differences as noise.'
     if d['rounds'] > 1:
         rounds = f"Each server was measured {d['rounds']} times, taking turns, and the tables show the median."
+    hired = " The cloud lends out\nmachines with different processors, so only the servers within a row can be compared." if where == HOME else ''
     seen_from = 'measured again every week' if where == HOME else f'on {WHERE[where]}'
     stress = page_name(where if results_of(where, 'stress') else HOME, 'stress')
     elsewhere = ''.join(f'\nThe same on {WHERE[o]}: [{page_name(o)}]({page_name(o)}).' for o in others)
@@ -834,7 +841,7 @@ What a table does not show, it says nothing about. Missing for Minecraft {d['min
 
 ## Over time
 
-100 players near spawn on a normal world: CPU, memory and average time per tick.
+100 players near spawn on a normal world: CPU, memory and average time per tick.{hired}
 
 {history(docs, folder)}
 
@@ -854,7 +861,7 @@ What a table does not show, it says nothing about. Missing for Minecraft {d['min
   It is {WHERE[where]}, and the bots run on it too. {rounds}
   Nothing else was using the CPU; what was measured while something did was measured again.
   Machines and days differ: compare the servers within one table first, and a server's own numbers
-  from different days only roughly.
+  from different days hardly at all.
 - **A small machine.** A server that uses about as much CPU as the bots leave of the machine is
   out of breath. Its ticks take long because of that, and would take less on a bigger machine.
 - **Not exactly the same game.** No feature of vanilla is known to be missing from Flint, but small
