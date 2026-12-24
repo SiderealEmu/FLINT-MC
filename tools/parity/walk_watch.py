@@ -258,7 +258,7 @@ class Own(Eye):
 
     def __init__(self, of, lane):
         self.of, self.lane, self.marked, self.name = of, lane, 0, of.name + ' own'
-        self.tick, self.notes, self.lane_of, self.told, self.usual, self.ents, self.id = 0, [], {}, {}, {}, {}, None
+        self.tick, self.notes, self.lane_of, self.told, self.usual, self.ents, self.id, self.unfelt = 0, [], {}, {}, {}, {}, None, set()
         self.has, self.able = {}, {}
 
     def slots(self, name, d):

@@ -14,11 +14,14 @@ mod camera;
 mod conn;
 mod custom_blocks;
 mod display;
+pub mod hand;
 mod held;
 mod item;
 mod link;
 mod mannequin;
 mod mobs;
+#[cfg(test)]
+mod molang;
 pub mod nethernet;
 mod packets;
 mod properties;

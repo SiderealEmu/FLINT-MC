@@ -890,9 +890,9 @@ impl Told {
     }
 }
 
-/// The body of AvailableActorIdentifiers: Mojang's list with the models and the shapes of
-/// mobs and the paintings added.
-pub fn actor_identifiers<'a>(models: &[Model], shapes: impl Iterator<Item = &'a super::shapes::Shape>, paintings: &[super::arts::Painting]) -> Compound {
+/// The body of AvailableActorIdentifiers: Mojang's list with Flint's own type, if the client has
+/// it, and the models, the shapes of mobs and the paintings added.
+pub fn actor_identifiers<'a>(own: Option<(&str, i32)>, models: &[Model], shapes: impl Iterator<Item = &'a super::shapes::Shape>, paintings: &[super::arts::Painting]) -> Compound {
     let entry = |id: &str, rid: i32, bid: &str, egg: u8, summonable: u8| {
         let mut c = Compound::new();
         c.insert("bid", Tag::String(bid.into()));
@@ -909,6 +909,9 @@ pub fn actor_identifiers<'a>(models: &[Model], shapes: impl Iterator<Item = &'a 
             let bid = if bid == "-" { "" } else { bid };
             list.push(entry(id, rid.parse().unwrap_or(0), bid, egg.parse().unwrap_or(0), summonable.parse().unwrap_or(0)));
         }
+    }
+    if let Some((id, rid)) = own {
+        list.push(entry(id, rid, "", 0, 0));
     }
     for m in models.iter().filter(|m| m.leads()) {
         list.push(entry(&m.id, m.rid, "", 0, 0));

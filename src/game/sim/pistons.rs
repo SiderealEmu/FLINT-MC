@@ -533,6 +533,22 @@ impl Sim {
         self.world.put_block_entity(p[0], p[1], p[2], Compound::later(moving_entity, told));
     }
 
+    /// How far moving blocks are, for the chunks that are saved now.
+    pub(super) fn store_moving(&mut self) {
+        let under_way: Vec<P> = self.eng.pistons.order.iter().map(|(p, _)| *p).collect();
+        for p in under_way {
+            if is(self.bs(p), ids().moving) {
+                self.save_moving(p);
+            }
+        }
+    }
+
+    /// Pistons that were to go off in the next tick (`Level.blockEvent`) do so now: these
+    /// events are not saved.
+    pub(super) fn pistons_set_off(&mut self) {
+        self.run_block_events();
+    }
+
     /// What a block is that a piston moves to `p` (any other block is itself).
     pub(super) fn moved_block(&self, state: u16, p: P) -> u16 {
         if !is(state, ids().moving) {

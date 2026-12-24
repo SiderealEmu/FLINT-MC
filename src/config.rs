@@ -646,6 +646,9 @@ pub struct BedrockConfig {
     /// Let consoles in split screen bring their extra players (up to three more on one
     /// connection). Off: a second player's login is refused, the first one keeps playing.
     pub split_screen: bool,
+    /// Show item displays with an entity of Flint's own (`bedrock/hand.rs`) to players who have
+    /// one of its packs, instead of the way that works without a pack.
+    pub display_entity: bool,
     /// Public IP address(es) to give NetherNet clients, comma-separated, for servers behind
     /// NAT or a proxy. Empty: the address the client reached and the local address.
     pub public_address: String,
@@ -765,6 +768,7 @@ impl Default for BedrockConfig {
             nethernet: true,
             lan_visibility: true,
             split_screen: true,
+            display_entity: false,
             public_address: String::new(),
             tls_cert: String::new(),
             tls_key: String::new(),
@@ -986,6 +990,11 @@ lan_visibility = true
 # be signed by Minecraft's services and name the first player, as the game does since
 # 1.26.60; a guest ("sign in as guest") plays as the first player's "Name(2)".
 split_screen = true
+# To try out: item displays (things that maps and plugins show in the air) by an entity of
+# Flint's own. They glide smoothly and can be stretched any way, as on Java. Nobody has seen
+# it on a real phone or console yet; without it they move in small steps where they never
+# rest. Only for players who have a pack of Flint's (Java's look, or what plugins add).
+display_entity = false
 # Behind NAT, clients are told to use the address they connected to. Set the public IP
 # here (comma-separated for several) if they reach the server some other way, like a proxy.
 public_address = ""

@@ -198,6 +198,8 @@ mod stacks;
 #[cfg(test)]
 mod entity_save_tests;
 #[cfg(test)]
+mod live_update_tests;
+#[cfg(test)]
 mod command_tests;
 mod stance;
 pub(in crate::game) mod explosion;
@@ -475,6 +477,8 @@ mod stand_tests;
 #[cfg(test)]
 mod leash_tests;
 #[cfg(test)]
+mod felt_tests;
+#[cfg(test)]
 mod horse_tests;
 #[cfg(test)]
 mod steer_tests;
@@ -691,6 +695,8 @@ pub struct Settings {
     /// Where entity ids start (0: at 1). After a live update, above every id the previous
     /// process gave out, so nothing new clashes with what clients still know.
     pub first_entity_id: i32,
+    /// The tick the game starts at: 0, or later if players carry on with what they did before.
+    pub first_tick: u64,
     /// The experiments the world was made with (level.dat `enabled_features`).
     pub features: super::features::Features,
     /// The chat filter service, if there is one.
@@ -711,7 +717,7 @@ pub use commands::structblock::{JigsawRequest, SbRequest, bedrock_actor as bedro
 impl Default for Settings {
     fn default() -> Self {
         Settings {
-            replays: Default::default(), max_players: 100, view_distance: 10, simulation_distance: 10, gamemode: 0, difficulty: 1, pvp: true, keep_inventory: false, natural_regeneration: true, fall_damage: true, show_death_messages: true, combat: super::combat::Rules::java(), guard: super::guard::Rules::OFF, cmd: CmdSettings::default(), plugins: crate::plugin::Settings::default(), first_entity_id: 0, features: super::features::Features::VANILLA, text_filter: None, playtest: None }
+            replays: Default::default(), max_players: 100, view_distance: 10, simulation_distance: 10, gamemode: 0, difficulty: 1, pvp: true, keep_inventory: false, natural_regeneration: true, fall_damage: true, show_death_messages: true, combat: super::combat::Rules::java(), guard: super::guard::Rules::OFF, cmd: CmdSettings::default(), plugins: crate::plugin::Settings::default(), first_entity_id: 0, first_tick: 0, features: super::features::Features::VANILLA, text_filter: None, playtest: None }
     }
 }
 
@@ -1233,6 +1239,7 @@ impl Sim {
         sim.eng.rand_value = fastrand::i32(..);
         sim.entities.sections.clock = sim.mobs.list.sections.clock.clone();
         sim.next_id = sim.s.first_entity_id.max(1);
+        sim.tick = sim.s.first_tick;
         sim.apply_rules();
         Dim::every().for_each(|d| sim.border_moved(d));
         sim
@@ -1350,11 +1357,15 @@ impl Sim {
         // (Players wait: the next process finds the files as this one left them, on the disk or not.)
         let _hurry = crate::files::hurry();
         self.shows_end();
-        self.each_level(|s| s.arrivals_told());
+        self.each_level(|s| {
+            s.pistons_set_off();
+            s.arrivals_told();
+        });
         self.recordings_end();
+        let tick = self.tick;
         let of = |p: &Player| {
             let Pos { x, y, z, yaw, pitch, .. } = p.snap.pos;
-            super::FrozenPlayer { sprinting: p.sprinting, sneaking: p.env.sneaking, at: super::Whereabouts { dim: p.snap.dim, pos: [x, y, z], yaw, pitch, dead: p.dead } }
+            super::FrozenPlayer { sprinting: p.sprinting, sneaking: p.env.sneaking, busy: p.busy(tick), at: super::Whereabouts { dim: p.snap.dim, pos: [x, y, z], yaw, pitch, dead: p.dead } }
         };
         let players: std::collections::BTreeMap<i32, super::FrozenPlayer> = self.players.all().map(|p| (p.snap.id, of(p))).collect();
         // Their games stay in the dimensions they are in.
@@ -2368,12 +2379,25 @@ impl Sim {
                 let d = self.world.dim();
                 let resend = face <= 5 && (d.min_y()..d.max_y()).contains(&y) && self.players.get(&id).is_some_and(|p| !p.dead && in_reach(p, x, y, z, self.s.combat.block_reach_buffer));
                 let resend = resend && !self.brush_keeps_blocks(id, hand);
+                if hand == 1 && self.click_was_answered(id, player::ClickStep::OffOnBlock, seq) {
+                    if resend {
+                        self.resend_block(id, [x, y, z]);
+                        self.resend_block(id, commands::face_step([x, y, z], face));
+                    }
+                    return self.ack(id, seq);
+                }
+                let custom = hand == 0 && (d.min_y()..d.max_y()).contains(&y) && registry().is_custom(self.world.get_block(x, y, z));
                 // Whoever clicks is behind the game events the click causes.
                 self.eng.actor = Some(id);
                 self.arm_click(id, hand);
                 self.plugin_clicked(Some(([x, y, z], face, cursor)));
                 self.use_item_on(id, hand, x, y, z, face, cursor, sneaking);
                 self.plugin_clicked(None);
+                if hand == 0 {
+                    // (Not if the item was used on it: the client does that too, and is done.)
+                    let took = custom && self.click.by_block;
+                    self.block_took_click(id, took.then_some(seq));
+                }
                 self.eng.actor = None;
                 // Bedrock's server sends nothing back when the click opened a screen.
                 let screen = self.players.get(&id).is_some_and(|p| p.snap.edition == Edition::Bedrock && p.menu.kind != MenuKind::Inventory && p.menu.block == Some([x, y, z]));
@@ -2390,6 +2414,10 @@ impl Sim {
                 self.ack(id, seq);
             }
             ToGame::UseItem { id, hand, seq } => {
+                let step = if hand == 0 { player::ClickStep::MainItem } else { player::ClickStep::OffItem };
+                if self.click_was_answered(id, step, seq) {
+                    return self.ack(id, seq);
+                }
                 self.arm_click(id, hand);
                 self.use_item(id, hand);
                 self.ack(id, seq);
@@ -3022,6 +3050,7 @@ impl Sim {
         if let Some(r) = resume {
             p.sprinting = r.sprinting;
             p.env.sneaking = r.sneaking;
+            p.go_on(&r.busy, self.tick);
         }
         // log-ips: the address in brackets, or "IP hidden", like vanilla.
         let addr = match ip {
@@ -3053,7 +3082,12 @@ impl Sim {
             p.send(Event::RecipesUnlocked(new));
         }
         if p.dead {
-            p.send(Event::YouDied { message: Arc::new(crate::text::Text::tr("death.attack.generic", vec![crate::text::Text::plain(name.to_string())])), at: p.spawn_info().death_place().unwrap_or_default() });
+            // (Nobody remembers what of: vanilla leaves that line empty.)
+            let message = match edition {
+                Edition::Java => crate::text::Text::empty(),
+                Edition::Bedrock => crate::text::Text::tr("death.attack.generic", vec![crate::text::Text::plain(name.to_string())]),
+            };
+            p.send(Event::YouDied { message: Arc::new(message), at: p.spawn_info().death_place().unwrap_or_default() });
         }
         let level = self.cmd.admin.level(uuid, &name);
         if edition == Edition::Java {
@@ -3660,6 +3694,7 @@ impl Sim {
                 if kind::of(state) == Kind::MovingPiston {
                     // Moving blocks tick in tick_pistons; this picks up ones saved mid-move.
                     self.adopt_moving(pos);
+                    self.world.has_no_more_turns(pos);
                     continue;
                 }
                 if kind::of(state) == Kind::DaylightDetector {
@@ -3900,6 +3935,7 @@ impl Sim {
         for pos in busy {
             self.store_container(pos, false);
         }
+        self.store_moving();
     }
 
     /// Vanilla `Containers.dropItemStack(level, x, y, z, stack)`.
@@ -4825,7 +4861,7 @@ impl Sim {
         let in_hand = |s: &Sim| s.players.get(&id).map(|p| if hand == 0 { p.inv.held() } else { &p.inv.slots[inventory::OFFHAND] }.clone()).unwrap_or_default();
         let before = in_hand(self);
         self.block_answered = None;
-        (self.click.done, self.click.item) = (false, false);
+        (self.click.done, self.click.item, self.click.by_block) = (false, false, false);
         // A Java player is told of the build height, where a click is past it or could not
         // place anything for it.
         let d = self.world.dim();
@@ -4841,8 +4877,38 @@ impl Sim {
             let slot = self.players.get(&id).map_or(0, |p| if hand == 0 { p.inv.selected } else { inventory::OFFHAND });
             self.after_use(id, slot, &before, false);
         }
+        self.click.by_block = self.block_answered.is_some() && !self.click.item;
         // (What is left of the stack that was used: nothing, if it became something else.)
         self.adv_click_over(id, |s| Some(in_hand(s)).filter(|left| left.id == before.id).unwrap_or(ItemStack::EMPTY));
+    }
+
+    /// A click with the main hand is over: a plugin's block took it (the number of the packet),
+    /// or not.
+    fn block_took_click(&mut self, id: i32, took: Option<i32>) {
+        let tick = self.tick;
+        let Some(p) = self.players.get_mut(&id) else { return };
+        p.answered = took.filter(|_| p.snap.edition == Edition::Java).map(|seq| player::Answered { tick, seq, step: player::ClickStep::MainOnBlock });
+        if p.answered.is_some() {
+            // (The client may have placed what it holds.)
+            p.inv.dirty |= 1 << p.inv.selected;
+        }
+    }
+
+    /// Whether this packet of a Java client only goes on with a click that a plugin's block took
+    /// (`Answered`). What the client did by itself is put right then.
+    fn click_was_answered(&mut self, id: i32, step: player::ClickStep, seq: i32) -> bool {
+        let tick = self.tick;
+        let Some(p) = self.players.get_mut(&id) else { return false };
+        let goes_on = |a: &player::Answered| a.step < step && seq == a.seq.wrapping_add(1) && tick - a.tick <= 2;
+        let Some(a) = p.answered.take().filter(goes_on) else { return false };
+        p.answered = Some(player::Answered { seq, step, ..a });
+        let main = matches!(step, player::ClickStep::MainOnBlock | player::ClickStep::MainItem);
+        p.inv.dirty |= 1 << if main { p.inv.selected } else { inventory::OFFHAND };
+        // (It may have begun to eat, or to draw a bow.)
+        if p.using.is_none() && matches!(step, player::ClickStep::MainItem | player::ClickStep::OffItem) {
+            p.send(Event::Using { id, hand: None });
+        }
+        true
     }
 
     /// `wasBlockPlacementAttempt`: an item that places something, if it is not cooling down.
