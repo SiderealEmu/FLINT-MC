@@ -503,6 +503,31 @@ fn test_pending_queue_selection_persistence() -> Result<()> {
 ///////////////////////////////////////////////////////////////////
 //reassembly_queue_test
 ///////////////////////////////////////////////////////////////////
+/// A burst's room is given back once it has gone, and what few chunks need is kept.
+#[test]
+fn test_queues_give_back_room() {
+    let mut pending = PendingQueue::new();
+    let mut inflight = PayloadQueue::new();
+    for burst in [2000, 3, 500] {
+        for tsn in 0..burst {
+            let mut c = make_payload(tsn, 10);
+            (c.beginning_fragment, c.ending_fragment) = (true, true);
+            c.unordered = tsn % 5 == 0;
+            pending.push(c.clone());
+            inflight.push_no_check(c);
+        }
+        assert!(pending.room() >= burst as usize && inflight.room() >= burst as usize);
+        for tsn in 0..burst {
+            let unordered = pending.peek().unwrap().unordered;
+            assert!(pending.pop(true, unordered).is_some());
+            assert_eq!(inflight.pop(tsn).unwrap().tsn, tsn);
+        }
+        assert_eq!((pending.len(), inflight.len()), (0, 0));
+        assert!((ROOM_KEPT.min(burst as usize)..200).contains(&pending.room()));
+        assert!((ROOM_KEPT.min(burst as usize)..100).contains(&inflight.room()));
+    }
+}
+
 use super::reassembly_queue::*;
 
 #[test]

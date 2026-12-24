@@ -4,6 +4,9 @@ use alloc::collections::VecDeque;
 use core::time::Duration;
 use std::time::Instant;
 
+/// The room for chunks that a queue keeps when it has run empty.
+pub(super) const ROOM_KEPT: usize = 32;
+
 /// pendingBaseQueue
 pub(crate) type PendingBaseQueue = VecDeque<ChunkPayloadData>;
 
@@ -117,6 +120,11 @@ impl PendingQueue {
         if let Some(p) = &popped {
             self.n_bytes -= p.user_data.len();
             self.queue_len -= 1;
+            // A join sends megabytes at once; what comes after it needs no room for 2,000 chunks.
+            if self.queue_len == 0 {
+                self.ordered_queue.shrink_to(ROOM_KEPT);
+                self.unordered_queue.shrink_to(ROOM_KEPT);
+            }
         }
 
         popped
@@ -165,6 +173,11 @@ impl PendingQueue {
 
     pub(crate) fn len(&self) -> usize {
         self.queue_len
+    }
+
+    #[cfg(test)]
+    pub(super) fn room(&self) -> usize {
+        self.ordered_queue.capacity() + self.unordered_queue.capacity()
     }
 
     pub(crate) fn is_empty(&self) -> bool {
