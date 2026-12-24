@@ -117,11 +117,12 @@ fn digging_and_eating_go_on() {
     assert_ne!(s.world.get_block(x, y, z), 0);
     s.dig(id, Dig::Finish, x, y, z);
     assert!(registry().info(s.world.get_block(x, y, z)).has(flag::AIR), "dug through");
-    for _ in 0..19 {
+    // (Ten ticks before the update and four after it.)
+    for _ in 14..30 {
         s.run_tick();
     }
     assert!(!s.players[&id].inv.slots[inventory::OFFHAND].is_empty(), "32 ticks it takes to eat");
-    for _ in 0..3 {
+    for _ in 30..34 {
         s.run_tick();
     }
     assert!(s.players[&id].inv.slots[inventory::OFFHAND].is_empty() && s.players[&id].using.is_none());
