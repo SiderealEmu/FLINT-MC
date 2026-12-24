@@ -148,4 +148,4 @@ server side is tested by a scripted client that plays the mod's part
 and shows the look. That was drawn by the processor, so nothing is known yet about speed, and
 digging was only tried by the scripted client. No player has tried it so far.
 
-Licensed like Flint: MIT or Apache-2.0, at your choice.
+Unlike the server, the mod is under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your choice.
