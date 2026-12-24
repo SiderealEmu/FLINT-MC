@@ -183,8 +183,9 @@ fn thinks(m: &Mob) -> Result<(), String> {
 /// Whether mobs of this kind do anything to whom they are set on.
 pub fn fights_by_itself(m: &Mob) -> bool {
     const SHOOTS: [u16; 5] = [ty::SNOW_GOLEM, ty::LLAMA, ty::TRADER_LLAMA, ty::GHAST, ty::SHULKER];
-    // (They know how hard they would hit, but do not.)
-    const PEACEFUL: [u16; 3] = [ty::ALLAY, ty::PARROT, ty::FROG];
+    // (They know how hard they would hit, but do not; and a goat rams whoever stands near it, not
+    // whom it is told to.)
+    const PEACEFUL: [u16; 4] = [ty::ALLAY, ty::PARROT, ty::FROG, ty::GOAT];
     if PEACEFUL.contains(&m.ty) || m.ty == ty::RABBIT && !rabbit::evil(m) {
         return false;
     }

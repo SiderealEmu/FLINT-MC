@@ -262,8 +262,10 @@ fn everybody_can_fight() {
             s.mobs.list.retain(|_, _| false);
         }
     }
-    let pig = put(&mut s, "minecraft:pig", 0.5, 0.5);
-    assert!(Host::set_fighter(&mut *s, pig, Some(&NOBODY)).unwrap_err().contains("no way of its own to fight"));
+    for kind in ["minecraft:pig", "minecraft:goat"] {
+        let id = put(&mut s, kind, 0.5, 0.5);
+        assert!(Host::set_fighter(&mut *s, id, Some(&NOBODY)).unwrap_err().contains("no way of its own to fight"));
+    }
     let slime = put(&mut s, "minecraft:slime", 0.5, 0.5);
     assert!(Host::set_fighter(&mut *s, slime, Some(&pl::Fighter { way: pl::FightWay::Blows(1.0), ..NOBODY })).is_err());
 }
@@ -412,8 +414,9 @@ fn what_they_do_is_saved() {
 /// Which kinds do something to whom they are set on, by trying it with each.
 #[test]
 fn who_fights_by_nature() {
-    // These need a weapon, water, night or somebody smaller for it, or do no harm to a villager.
-    const DEPENDS: [&str; 7] = ["dolphin", "drowned", "illusioner", "magma_cube", "pillager", "slime", "snow_golem"];
+    // These need a weapon, water, night or somebody smaller for it, or do no harm to a villager. A
+    // goat may ram it and a pufferfish may sting it, but not because they were told to.
+    const DEPENDS: [&str; 9] = ["dolphin", "drowned", "goat", "illusioner", "magma_cube", "pillager", "pufferfish", "slime", "snow_golem"];
     let mut wrong = Vec::new();
     for (i, t) in TYPES.iter().enumerate().filter(|(_, t)| t.is_a(base::MOB)) {
         if matches!(t.name, "ender_dragon" | "wither" | "giant") || DEPENDS.contains(&t.name) {
