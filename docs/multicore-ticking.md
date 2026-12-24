@@ -584,6 +584,28 @@ one thread it is the same as before.
 **Blocks that tick at random** no longer look up their 9,000 chunks each tick: the list and the
 chunks are kept until a player crosses into another chunk or land comes or goes.
 
+**Work for the next tick is done while others wait** (`Crew::later` in src/game/crew.rs, December
+2026). About half of a busy tick has to be done one thing after another, and the other cores had
+nothing to do then. Now they look at what the next tick's random ticks will meet, and where its new
+mobs may find a place, among some 9,000 chunks around 30 players. It holds for every chunk that does
+not change until then (`World::listen` tells which do), and only the few chunks where something was
+found have a turn at all.
+
+- The dice of these two are thrown one tick ahead, with one core as well, and each chunk's are made
+  of them. That is why the look can come early, and why it finds the same with any number of cores.
+- The look for mobs goes by the land alone. Where it matters whether a player goes four blocks, it
+  says "perhaps", and the chunk is looked at again in its turn.
+- Grass between grass and leaves on a tree do nothing with their turn. That is seen in the same
+  look, so they have none.
+- Most searches for mobs begin inside solid rock and end there. Which sections of a chunk are
+  solid throughout is kept beside it, so those end without a look at a block. One core gains by
+  that as well.
+- In tests every chunk that was passed over is looked at again and must have nothing, and random
+  wild worlds come out the same with one thread and with many (120 while it was written).
+
+30 players on natural land with 3,000 mobs, four cores that also serve the players: 42 ms a tick
+before, 36 after.
+
 **What clients are told of mobs** (`track_mobs`) is worked out on every core too, and the picture
 of all entities is kept from one tick to the next.
 
