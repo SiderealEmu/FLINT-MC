@@ -5,7 +5,7 @@
 
 See README.md. The folder (--dir) is made anew each time, but for the plugin and Mojang's files.
 """
-import argparse, json, os, re, shutil, signal, subprocess, sys, threading, time
+import argparse, collections, json, os, random, re, shutil, signal, struct, subprocess, sys, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -57,12 +57,67 @@ def build(work, cache):
     subprocess.run(['node', 'flint-plugin.mjs', 'build', mess, '--out', os.path.join(work, 'mess.wasm')], cwd=os.path.join(sdk, 'js'), check=True)
 
 
-def player(port, end, out):
-    """A Java player who stands there, so that calls have somebody to be about."""
+NEAR = 'execute at @r run '
+MOBS = 'zombie skeleton creeper{ignited:1b} villager iron_golem wolf cow witch blaze evoker bee sheep pillager ravager enderman slime{Size:3} chicken breeze goat phantom ' \
+       'lightning_bolt tnt{fuse:20} arrow experience_orb{Value:9} chest_minecart oak_boat wandering_trader snow_golem wither_skull item{Item:{id:"minecraft:diamond",count:3}}'.split()
+FUEL = '{id:"minecraft:coal",count:9,Slot:1b}'
+BLOCKS = ['water', 'lava', 'fire', 'sand', 'spawner', 'hopper', 'bell', 'jukebox', 'lectern', 'redstone_block', 'note_block', 'sculk_sensor', 'cactus', 'chest', 'crafting_table', 'enchanting_table', 'anvil',
+          'tnt', 'nether_portal', 'end_gateway', 'oak_sapling', 'wheat[age=7]', 'sugar_cane', 'composter[level=7]', 'white_bed', 'stone_pressure_plate', 'oak_sign', 'smithing_table', 'grindstone', 'loom',
+          'dropper[triggered=true]{Items:[{id:"minecraft:arrow",count:5,Slot:0b}]}', 'furnace{Items:[{id:"minecraft:iron_ore",count:9,Slot:0b},' + FUEL + ']}',
+          'brewing_stand{Fuel:9b,Items:[{id:"minecraft:potion",count:1,Slot:0b},{id:"minecraft:nether_wart",count:9,Slot:3b}]}', 'campfire{Items:[{id:"minecraft:beef",count:1,Slot:0b}]}']
+
+
+def something(words):
+    """A command that makes things happen around the players, for the events there are."""
+    r, spot = random, lambda: ' '.join(f'~{random.randint(-4, 4)}' for _ in 'xyz').replace('~0', '~')
+    return r.choice([
+        lambda: NEAR + 'summon ' + r.choice(MOBS).replace('{', ' ' + spot() + ' {', 1) if r.random() < 0.4 else NEAR + f'summon {r.choice(MOBS).split("{")[0]} {spot()}',
+        lambda: NEAR + f'setblock {spot()} {r.choice(BLOCKS)}',
+        lambda: NEAR + f'fill ~-4 ~-1 ~-4 ~4 ~-1 ~4 {r.choice(["grass_block", "farmland", "stone", "ice", "sand", "tnt", "netherrack"])}',
+        lambda: NEAR + f'fill ~-4 ~ ~-4 ~4 ~4 ~4 {r.choice(["air", "air", "water", "fire"])} replace',
+        lambda: f'give @r {r.choice(words["item"])} {r.randint(1, 9)}',
+        lambda: f'gamemode {r.choice(["survival", "survival", "creative", "adventure"])} @r',
+        lambda: f'damage @r {r.randint(1, 9)} minecraft:{r.choice(["generic", "fall", "lava", "drown", "magic", "in_wall", "cactus", "freeze"])}',
+        lambda: f'effect give @r {r.choice(words["effect"])} {r.randint(1, 20)} {r.randint(0, 4)}',
+        lambda: f'experience add @r {r.randint(1, 300)}',
+        lambda: r.choice(['time set night', 'time set day', 'weather thunder', 'weather rain', 'weather clear', 'gamerule random_tick_speed 200', 'raid start @r', 'kill @e[type=!player]', 'kill @r']),
+        lambda: f'execute as @e[limit=1,sort=random] at @s run damage @s {r.randint(1, 20)} minecraft:mob_attack by @r',
+    ])()
+
+
+def act(b):
+    """The player does something, with what they hold or have open."""
+    from javabot import vi
+    r = random
+    x, y, z = [int(v // 1) for v in b.pos]
+    near = [v + r.randint(-3, 3) for v in (x, y, z)]
+    r.choice([
+        lambda: b.use_on(*near, r.randint(0, 5)),
+        lambda: b.use_item(r.uniform(-180, 180), r.uniform(-90, 90)),
+        lambda: b.dig(*near),
+        b.drop_one,
+        lambda: b.sneak(r.random() < 0.5),
+        lambda: b.click(r.randint(-1, 45), r.randint(0, 1), r.choice([0, 0, 1, 2, 4])),
+        b.close,
+        lambda: b.send(54, struct.pack('>h', r.randint(0, 8))),
+        lambda: b.send(1, vi(r.choice(list(b.entities) or [1]))),
+        lambda: b.move(b.pos[0] + r.uniform(-0.3, 0.3), b.pos[1], b.pos[2] + r.uniform(-0.3, 0.3)),
+    ])()
+
+
+def player(port, end, out, busy):
+    """A Java player, so that calls have somebody to be about."""
     import javabot
     javabot.HOST, javabot.PORT = '127.0.0.1', port
 
     class Bot(javabot.Client):
+        entities = collections.deque(maxlen=100)
+
+        def on_packet(self, pid, data):
+            if self.state == 'play' and pid == 1:  # an entity appears
+                self.entities.append(javabot.rvi(data, 0)[0])
+            super().on_packet(pid, data)
+
         # (The bots' own way keeps every packet as a file.)
         def pump(self, secs):
             stop = time.time() + secs
@@ -87,7 +142,9 @@ def player(port, end, out):
         try:
             bot = Bot('Alex', out)
             while time.time() < end:
-                bot.pump(0.5)
+                bot.pump(0.1 if busy else 0.5)
+                if busy and bot.state == 'play' and bot.pos:
+                    act(bot)
                 if bot.state == 'play' and getattr(bot, 'health', 20) <= 0:
                     bot.send(12, b'\0')
                     bot.health = 20
@@ -110,6 +167,7 @@ def main():
     p.add_argument('--until', type=int, default=0, help='and of the last (0: none)')
     p.add_argument('--skip', default='', help='calls to leave out: explode,runCommandAs')
     p.add_argument('--only', default='', help='the only calls to make')
+    p.add_argument('--answers', type=int, default=20, help='how many of a hundred events get a random answer')
     p.add_argument('--with', nargs='*', default=[], dest='others', help='other plugins (*.wasm) to have there too')
     p.add_argument('--alone', action='store_true', help='no player of its own: join it yourself')
     a = p.parse_args()
@@ -125,7 +183,7 @@ def main():
         shutil.copy(plugin, os.path.join(a.dir, 'plugins'))
     lists = {k: json.dumps([n for n in getattr(a, k).split(',') if n]) for k in ['skip', 'only']}
     with open(os.path.join(a.dir, 'plugins/mess/config.toml'), 'w') as f:
-        f.write(f'seed = {a.seed}\nfrom = {a.first}\nuntil = {a.until}\neach = {a.each}\nskip = {lists["skip"]}\nonly = {lists["only"]}\n')
+        f.write(f'seed = {a.seed}\nfrom = {a.first}\nuntil = {a.until}\neach = {a.each}\nskip = {lists["skip"]}\nonly = {lists["only"]}\nanswers = {a.answers}\n')
     with open(os.path.join(a.dir, 'flint.toml'), 'w') as f:
         f.write(CONFIG.format(java=a.java, bedrock=a.bedrock))
     log = os.path.join(a.dir, 'log.txt')
@@ -134,9 +192,14 @@ def main():
     end = time.time() + a.secs
     if not a.alone:
         time.sleep(3)
-        threading.Thread(target=player, args=(a.java, end, a.dir), daemon=True).start()
+        threading.Thread(target=player, args=(a.java, end, a.dir, a.answers > 0), daemon=True).start()
+    random.seed(a.seed)
+    names = words(a.cache)
     while time.time() < end and flint.poll() is None:
-        time.sleep(0.5)
+        time.sleep(0.1)
+        if a.answers:
+            flint.stdin.write(something(names).encode() + b'\n')
+            flint.stdin.flush()
     gone = flint.poll()
     if gone is None:
         flint.stdin.write(b'mess\n')
@@ -147,10 +210,12 @@ def main():
     with open(log, encoding='utf-8', errors='replace') as f:
         lines = f.read().splitlines()
     calls = [l for l in lines if re.search(r'\[mess\] #\d+ ', l)]
+    answers = sum(bool(re.search(r'\[mess\] #A\d+ ', l)) for l in lines)
     odd = [l for l in lines if re.search(r'panicked|ERROR|SLOW|behind|MY OWN', l) and not re.search(r'\[mess\] (#|CAME)', l)]
-    print(f'{len(calls)} calls, seed {a.seed}' + (f': THE SERVER ENDED ({gone}), the last was {calls[-1][:300]}' if gone is not None else ''))
+    print(f'{len(calls)} calls, {answers} answers, seed {a.seed}' + (f': THE SERVER ENDED ({gone}), the last was {calls[-1][:300]}' if gone is not None else ''))
     print('\n'.join(l[:300] for l in odd[:40]))
     sys.exit(1 if gone is not None or odd else 0)
 
 
-main()
+if __name__ == "__main__":
+    main()
