@@ -485,13 +485,16 @@ def run(work, servers, scenes, rounds, minutes):
             if os.path.exists(path):
                 with open(path) as f:
                     old = json.load(f)
+            field = Field(work, s)
+            # What was measured before may have been another build.
+            if old.get('about') != field.about['about']:
+                old = {'about': field.about['about']}
             todo = [n for n in scenes if n not in old]
             if not todo:
                 continue
             if minutes and time.time() - t0 > minutes * 60:
                 print('out of time, run again for the rest')
                 sys.exit(3)
-            field = Field(work, s)
             new = each(field, todo, 60 * len(todo) + 60, lambda n, scene: field.measure(scene))
             with open(path, 'w') as f:
                 json.dump(old | new, f, indent=1)
@@ -553,6 +556,8 @@ def collect(work, servers, rounds):
                 continue
             with open(path) as f:
                 for name, got in json.load(f).items():
+                    if name == 'about':
+                        continue
                     if 'error' in got or 'wrong' in got:
                         doc['failed'].append(f"{compare.NAMES[s]}, round {r}, {name}: {got.get('error') or got['wrong']}")
                     if 'error' not in got and name in SCENES:
