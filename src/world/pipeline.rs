@@ -129,7 +129,7 @@ impl Held {
                 let k = *k;
                 let mut p = Box::new(Proto { cx: k.cx, cz: k.cz, step: k.step, min_y: k.min_y, height: k.height, blocks: Layers::new(0, 0), biomes: Layers::new(0, 0), post: k.post, extra: k.extra });
                 let raw = k.body.unpack();
-                let mut r = stow::Reader(&raw);
+                let mut r = stow::Reader::new(&raw);
                 let sections = k.height as usize / 16;
                 p.blocks = Layers::from_packed(k.height, (0..sections).map(|_| r.blocks()), |v| v);
                 p.biomes = Layers::from_packed(k.height, (0..sections).map(|_| r.blocks()), |v| v as BiomeId);

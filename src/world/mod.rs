@@ -123,6 +123,11 @@ impl ChunkPos {
 /// How long a chunk's network encodings are kept after a player was sent one.
 const ENCODED_SECS: u32 = 60;
 
+/// The same where nobody else is within `NOBODY_NEAR` chunks of seeing it: no one will ask for it
+/// again soon, and players who live far apart have some hundred such chunks each.
+const ENCODED_SECS_ALONE: u32 = 3;
+const NOBODY_NEAR: i32 = 2;
+
 /// At most so many chunks are packed harder at once (`stow::Keep::harden`).
 const HARDENED: usize = 300;
 
@@ -220,6 +225,10 @@ struct Ticking {
 }
 
 impl LiveChunk {
+    fn is_encoded(&self) -> bool {
+        self.java.read().is_some() || self.bedrock.read().is_some()
+    }
+
     /// Lay out a chunk in cubes that came from a file and was not changed since (`Chunk::settle`).
     fn settle_new(&self) {
         let edit = self.edit.load(Ordering::Acquire);
@@ -2732,6 +2741,9 @@ impl World {
     /// for the next player who comes along. Returns how many chunks were stowed away.
     pub fn stow_idle(&self) -> usize {
         let now = self.look_at_clock();
+        let views = self.views.all();
+        // (The game holds a view for each player beside that of their connection.)
+        let alone = |p: ChunkPos| views.iter().filter(|v| v.has(p, NOBODY_NEAR)).nth(2).is_none();
         let (mut n, mut hard) = (0, 0);
         for shard in &self.shards {
             let all: Vec<(ChunkPos, Arc<LiveChunk>)> = shard.read().iter().map(|(p, l)| (*p, l.clone())).collect();
@@ -2751,14 +2763,15 @@ impl World {
                         l.settled.store(edit, Ordering::Relaxed);
                     }
                 }
-                if now.saturating_sub(l.sent.load(Ordering::Relaxed)) >= ENCODED_SECS {
+                let quiet = now.saturating_sub(l.sent.load(Ordering::Relaxed));
+                if quiet >= ENCODED_SECS || quiet >= ENCODED_SECS_ALONE && l.is_encoded() && alone(pos) {
                     l.java.write().take();
                     l.bedrock.write().take();
                     l.java_uses.store(MANY_USES, Ordering::Relaxed);
                     l.bedrock_uses.store(MANY_USES, Ordering::Relaxed);
-                    if hard < HARDENED && l.chunk.harden() {
-                        hard += 1;
-                    }
+                }
+                if quiet >= ENCODED_SECS && hard < HARDENED && l.chunk.harden() {
+                    hard += 1;
                 }
             }
         }
