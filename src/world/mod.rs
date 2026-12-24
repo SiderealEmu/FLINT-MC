@@ -2698,6 +2698,7 @@ impl World {
             }
         }
         self.flush_regions();
+        self.forget_starts();
         n
     }
 
@@ -3254,6 +3255,38 @@ mod tests {
         let plain = w.live(ChunkPos { x: 3, z: 3 });
         assert!(Arc::ptr_eq(&plain.chunk.read(), &w.template), "an empty chunk stays the template");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The starts of structures far from everybody are forgotten, and a village that was half built
+    /// then is the same in the end as one built in one go.
+    #[test]
+    fn a_village_goes_on_where_it_was_left() {
+        let build = |name: &str, leave: bool| {
+            let (dir, w) = flat_world(name, true, None);
+            let held = || w.structure_store().unwrap().len();
+            let part = |xs: std::ops::Range<i32>| xs.flat_map(|x| (-3..14).map(move |z| ChunkPos { x, z })).for_each(|p| w.read_chunk(p, |_| ()));
+            part(13..21);
+            if leave {
+                let before = held();
+                w.save_all();
+                // (What the generator still has in hand is let go of once it is saved.)
+                for _ in 0..3 {
+                    w.unload_idle(0);
+                }
+                assert!(before > 400 && held() == 0, "{before}, then {}", held());
+            }
+            part(21..30);
+            let mut blocks = Vec::new();
+            for p in (13..30).flat_map(|x| (-3..14).map(move |z| ChunkPos { x, z })) {
+                w.read_chunk(p, |c| blocks.extend((0..height()).flat_map(|y| (0..256).map(move |i| (y, i))).map(|(y, i)| c.get(i & 15, y, i >> 4))));
+            }
+            let _ = std::fs::remove_dir_all(&dir);
+            blocks
+        };
+        let (left, whole) = (build("flat-left", true), build("flat-whole", false));
+        assert!(left == whole, "{} blocks differ", left.iter().zip(&whole).filter(|(a, b)| a != b).count());
+        let grass = whole.iter().filter(|b| **b == ids::GRASS_BLOCK).count();
+        assert!(grass < 17 * 17 * 256, "there is a village");
     }
 
     /// Block parity with a superflat world a vanilla server made: FLINT_VANILLA_REGION = its

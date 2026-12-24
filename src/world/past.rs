@@ -10,7 +10,7 @@ use super::worldgen::blend::{AROUND, OldLand, Past, Rim};
 use super::{Chunk, ChunkPos, World};
 use crate::nbt::{self, Compound, NbtError, Tag};
 use parking_lot::Mutex;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 /// Chunks with another generation than this version's have less than this for a `DataVersion`.
@@ -53,6 +53,14 @@ impl Known {
         let (region, i) = Self::at(p);
         let v = 1 | (a.made as u8) << 1 | (a.old as u8) << 2 | (a.has_cells as u8) << 3 | (a.has_starts as u8) << 4;
         self.regions.lock().entry(region).or_insert_with(|| Box::new([0; 1024]))[i] = v;
+    }
+
+    /// A chunk may have been made since it was last looked at.
+    fn look_again(&self, p: ChunkPos) {
+        let (region, i) = Self::at(p);
+        if let Some(r) = self.regions.lock().get_mut(&region) {
+            r[i] = 0;
+        }
     }
 
     pub(super) fn keep_biomes(&self, p: ChunkPos, b: Arc<NoiseBiomes>) {
@@ -167,6 +175,34 @@ impl World {
         let mut c = nbt::read_root(&raw.unpack().ok()?).ok()?;
         let done = self.bring_up_to_date(&mut c);
         Some((c, done))
+    }
+
+    /// Let go of the structures' starts that are far from all chunks in memory and in the making.
+    pub(super) fn forget_starts(&self) {
+        let Some(p) = self.gen_pipeline() else { return };
+        let Some(starts) = &p.structures else { return };
+        // By squares of 16 chunks: a structure reaches 8 chunks far, and the chunks beside one that
+        // is made are looked at as well.
+        const REACH: i32 = 12;
+        let mut near = HashSet::new();
+        let mut mark = |p: ChunkPos| {
+            for x in (p.x - REACH) >> 4..=(p.x + REACH) >> 4 {
+                for z in (p.z - REACH) >> 4..=(p.z + REACH) >> 4 {
+                    near.insert((x, z));
+                }
+            }
+        };
+        p.each_begun(&mut mark);
+        for shard in &self.shards {
+            shard.read().keys().for_each(|p| mark(*p));
+        }
+        starts.forget(
+            |x, z| near.contains(&(x >> 4, z >> 4)),
+            |x, z| {
+                self.past.look_again(ChunkPos { x, z });
+                Past::starts(self, x, z).is_some_and(|s| !s.0.is_empty())
+            },
+        );
     }
 
     pub(super) fn is_old(&self, pos: ChunkPos) -> bool {
