@@ -63,9 +63,10 @@ fn full(id: &str) -> String {
 
 /// Merge the packs' tag files. `files`: (registry, "ns:path") -> the files in pack order,
 /// each with its pack's position in the selection; `vanilla_at`: the vanilla pack's position;
-/// `gone`: vanilla's files that a pack takes away; `packs`: the selection.
-pub(super) fn merge(files: BTreeMap<(String, String), Vec<(usize, Value)>>, vanilla_at: Option<usize>, gone: &BTreeSet<&'static str>, packs: &[String]) -> Overlay {
-    merge_checked(files, vanilla_at, gone, &|_| true, &checked_element, Some(packs))
+/// `gone`: vanilla's files that a pack takes away; `packs`: the selection; `tell` hears of the
+/// tags that do not load.
+pub(super) fn merge(files: BTreeMap<(String, String), Vec<(usize, Value)>>, vanilla_at: Option<usize>, gone: &BTreeSet<&'static str>, packs: &[String], tell: &mut dyn FnMut(String)) -> Overlay {
+    merge_checked(files, vanilla_at, gone, &|_| true, &checked_element, Some((packs, tell)))
 }
 
 /// Tags with their values, each with its pack's position in the selection.
@@ -88,15 +89,15 @@ pub(super) fn merge_unasked(files: BTreeMap<(String, String), Vec<(usize, Value)
     merge_checked(files, vanilla_at, gone, &|reg| !crate::data::start_files::REGISTRIES.contains(&reg), &|_, _| None, None)
 }
 
-/// `merge` for the registries `asked` names, whose elements are known by `exists`. `tell`: log
-/// what does not load, by the names of these packs.
+/// `merge` for the registries `asked` names, whose elements are known by `exists`. `tell`: who
+/// hears of what does not load, by the names of these packs.
 pub(super) fn merge_checked(
     files: BTreeMap<(String, String), Vec<(usize, Value)>>,
     vanilla_at: Option<usize>,
     gone: &BTreeSet<&'static str>,
     asked: &dyn Fn(&str) -> bool,
     exists: Exists,
-    tell: Option<&[String]>,
+    mut tell: Option<(&[String], &mut dyn FnMut(String))>,
 ) -> Overlay {
     // (Tags of vanilla's that nobody has a file for any more.)
     let lost: Vec<(&str, &str)> = gone.iter().filter_map(|p| split(p.strip_prefix("tags/")?)).filter(|(reg, path)| asked(reg) && !files.contains_key(&(reg.to_string(), full(path)))).collect();
@@ -181,11 +182,11 @@ pub(super) fn merge_checked(
             }
         };
         let values = &merged[&(reg.clone(), id.clone())];
-        if let (Some(packs), false) = (tell, good) {
+        if let (Some((packs, tell)), false) = (&mut tell, good) {
             let from = |at: usize| packs.get(at).map_or("?", |p| p.as_str());
             let shown = |s: &str| s.strip_prefix('#').map_or_else(|| full(s), |t| format!("#{}", full(t)));
             let missing: Vec<String> = values.iter().filter(|(_, v)| entry(v).1 && !there(v)).map(|(at, v)| format!("{} (from {})", shown(entry(v).0), from(*at))).collect();
-            log::error!("Couldn't load tag {id} as it is missing following references: {}", missing.join(", "));
+            tell(format!("Couldn't load tag {id} as it is missing following references: {}", missing.join(", ")));
         }
         let value = good.then(|| Arc::new(serde_json::json!({ "values": values.iter().map(|(_, v)| v).filter(|v| there(v)).collect::<Vec<_>>() })));
         out.insert(key(reg, ns, path), value);
@@ -370,16 +371,15 @@ fn net_known(reg: &str) -> bool {
 
 /// A registry's tags as the client gets them: each tag's members by network id.
 fn net_tags(reg: &str, names: impl IntoIterator<Item = String>) -> Vec<(String, Vec<u32>)> {
-    names
-        .into_iter()
-        .filter_map(|name| {
-            let members = crate::game::predicate::tag_members(reg, &name)?;
-            let mut ids: Vec<u32> = members.iter().filter_map(|m| net_id(reg, m)).collect();
-            ids.sort_unstable();
-            ids.dedup();
-            Some((name, ids))
-        })
-        .collect()
+    let names: Vec<String> = names.into_iter().collect();
+    let ids = crate::game::crew::map(&names, 8, |name| {
+        let members = crate::game::predicate::tag_members(reg, name)?;
+        let mut ids: Vec<u32> = members.iter().filter_map(|m| net_id(reg, m)).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        Some(ids)
+    });
+    names.into_iter().zip(ids).filter_map(|(name, ids)| Some((name, ids?))).collect()
 }
 
 /// Vanilla's `ClientboundUpdateTagsPacket` body with the data packs' tags in the registries
@@ -546,7 +546,7 @@ mod tests {
         files.insert(("block".to_string(), "t:mix".to_string()), vec![(1, json!({"values": ["minecraft:dirt", "#minecraft:wool", {"id": "minecraft:nope", "required": false}]}))]);
         files.insert(("block".to_string(), "t:bad".to_string()), vec![(1, json!({"values": ["minecraft:not_a_block"]}))]);
         files.insert(("block".to_string(), "t:uses_bad".to_string()), vec![(1, json!({"values": ["#t:bad"]}))]);
-        let o = merge(files, Some(0), &BTreeSet::new(), &[]);
+        let o = merge(files, Some(0), &BTreeSet::new(), &[], &mut |_| ());
         let values = |k: &str| o[k].as_ref().map(|v| v["values"].as_array().unwrap().len());
         assert_eq!(values("tags/block/wool"), Some(17), "vanilla's sixteen wools and stone");
         assert_eq!(values("tags/block/flowers"), Some(1));
@@ -562,7 +562,7 @@ mod tests {
         let _content = crate::plugin::content::tests::with_test_blocks();
         let of = |reg: &str, tag: &str, id: &str| ((reg.to_string(), format!("minecraft:{tag}")), vec![(1, json!({ "values": [id] }))]);
         let files = [("block", "leaves", TEST_LEAVES), ("item", "leaves", TEST_LEAVES), ("block", "logs", "flint_test:nothing"), ("item", "logs", "flint_test:nothing")];
-        let o = merge(files.map(|(reg, tag, id)| of(reg, tag, id)).into_iter().collect(), Some(0), &BTreeSet::new(), &[]);
+        let o = merge(files.map(|(reg, tag, id)| of(reg, tag, id)).into_iter().collect(), Some(0), &BTreeSet::new(), &[], &mut |_| ());
         for reg in ["block", "item"] {
             let leaves = o[&format!("tags/{reg}/leaves")].as_ref().unwrap_or_else(|| panic!("{reg}"));
             assert!(leaves["values"].as_array().unwrap().contains(&json!(TEST_LEAVES)), "{reg}: {leaves}");

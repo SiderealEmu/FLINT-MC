@@ -1293,6 +1293,11 @@ impl Player {
         }
         self.fly_speed = self.saved_speeds().0;
         super::attribute::walk_as_able(&mut self.extra);
+        if let Some(icon) = self.extra.remove("locator_bar_icon")
+            && let Some(icon) = icon.as_compound().and_then(super::component_format::waypoint_icon)
+        {
+            self.extra.insert("locator_bar_icon", Tag::Compound(icon));
+        }
         if self.extra.int("XpSeed").unwrap_or(0) == 0 {
             self.extra.insert("XpSeed", crate::nbt::Tag::Int(fastrand::i32(..)));
         }
