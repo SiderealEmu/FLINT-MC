@@ -342,6 +342,7 @@ impl Play {
         for u in &due {
             self.send_mob_update(u);
         }
+        self.mirages_turn(now);
         if !self.tune.tuner.epoch_due(now) {
             return;
         }
@@ -353,14 +354,23 @@ impl Play {
         self.apply_view();
     }
 
-    /// When the loop must wake up for tuning: held-back movement, or the check for a
+    /// Tell of the blocks plugins show the client, as many steps of them as it can take. (While
+    /// the line takes nothing more this is not reached, and the steps meanwhile are one.)
+    fn mirages_turn(&mut self, now: Instant) {
+        if self.mirages.late.is_empty() {
+            return;
+        }
+        let late = self.mirages.late.take(now, self.tune.tuner.profile().entity_every, true);
+        let list: Vec<_> = late.into_keys().filter_map(|at| Some((at, self.mirages.at(at)?))).collect();
+        self.show_mirages(&list);
+        self.apart_changed(list.iter().map(|(pos, _)| *pos));
+    }
+
+    /// When the loop must wake up for tuning: held-back movement and blocks, or the check for a
     /// client that confirms no chunk batches.
     pub(super) fn tune_deadline(&self) -> Option<Instant> {
         let ack = if !self.tune.acks_seen && !self.tune.no_acks { self.tune.in_flight.front().map(|b| b.sent + ACK_TIMEOUT) } else { None };
-        match (self.tune.throttle.next_due(), ack) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        }
+        self.tune.throttle.next_due().into_iter().chain(ack).chain(self.mirages.late.next_due()).min()
     }
 
     fn send_mob_update(&mut self, u: &MobUpdate) {

@@ -100,6 +100,20 @@ fn a_player_plays_an_animation_until_it_is_over() {
 }
 
 #[test]
+fn fogs_go_when_the_plugins_do() {
+    let mut s = sim("pp_fogs");
+    let (id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    let mut laid = |s: &mut Sim, act: &dyn Fn(&mut Sim)| {
+        drain(&mut rx);
+        act(s);
+        drain(&mut rx).iter().filter_map(|e| if let Event::Fogs(f) = &**e { Some(f.to_vec()) } else { None }).collect::<Vec<_>>()
+    };
+    let deep = vec!["diver:deep".to_string()];
+    assert_eq!(laid(&mut s, &|s| Host::set_fogs(s, id, deep.clone())), [deep.clone()]);
+    assert_eq!(laid(&mut s, &|s| s.stop_plugins(&[])), [Vec::<String>::new()]);
+}
+
+#[test]
 fn flight_lifts_survival_players_and_softens_their_falls() {
     let mut s = sim("pp_flight");
     let (id, mut rx) = join(&mut s, [0.5, -40.0, 0.5]);

@@ -5,9 +5,10 @@ use super::plugins::{api_pos, block_input, game_dim, state_string};
 use super::*;
 use crate::plugin::{self as pl, Ev};
 use crate::world::dim::Dim;
+use std::collections::BTreeMap;
 
 /// How many blocks one player can be shown at a time.
-const MOST: usize = 16384;
+const MOST: usize = 65536;
 
 impl Sim {
     // ---------- blocks ----------
@@ -20,7 +21,7 @@ impl Sim {
         let mut last: Option<(&str, u16)> = None;
         for b in blocks {
             let dim = game_dim(b.pos.dimension);
-            if !(dim.min_y()..dim.max_y()).contains(&b.pos.y) || b.pos.x.abs() >= 30_000_000 || b.pos.z.abs() >= 30_000_000 {
+            if !(dim.min_y()..dim.max_y()).contains(&b.pos.y) || b.pos.x.unsigned_abs() >= 30_000_000 || b.pos.z.unsigned_abs() >= 30_000_000 {
                 return Err(format!("{} {} {} is outside the world", b.pos.x, b.pos.y, b.pos.z));
             }
             let state = match (&b.block, last) {
@@ -47,7 +48,7 @@ impl Sim {
                 None => p.mirages.remove(&at),
             };
             if was != state && at.0 == here {
-                tell.push((at.1, state));
+                tell.push((at.1, state, was));
             }
         }
         self.tell_mirages(id, tell);
@@ -59,33 +60,60 @@ impl Sim {
         let Some(p) = self.players.get_mut(&id).filter(|p| !p.mirages.is_empty()) else { return };
         let here = p.snap.dim;
         let gone = std::mem::take(&mut p.mirages);
-        let tell = gone.into_keys().filter(|(dim, _)| *dim == here).map(|(_, pos)| (pos, None)).collect();
+        let tell = gone.into_iter().filter(|((dim, _), _)| *dim == here).map(|((_, pos), was)| (pos, None, Some(was))).collect();
         self.tell_mirages(id, tell);
     }
 
-    fn tell_mirages(&mut self, id: i32, list: Vec<([i32; 3], Option<u16>)>) {
+    /// Tells a player of places: what they are shown there now, and what they were.
+    fn tell_mirages(&mut self, id: i32, list: Vec<([i32; 3], Option<u16>, Option<u16>)>) {
         if list.is_empty() {
             return;
         }
-        let real: Vec<[i32; 3]> = list.iter().filter(|(_, state)| state.is_none()).map(|(pos, _)| *pos).collect();
+        self.enter_player(id);
+        // Water in the second layer (of Bedrock's blocks) is only spoken of where there is or was some.
+        let list: Vec<_> = list
+            .into_iter()
+            .map(|(pos, now, was)| {
+                let loaded = || self.world.is_loaded(ChunkPos::of_block(pos[0], pos[2]));
+                let real = || loaded().then(|| self.world.get_block(pos[0], pos[1], pos[2]));
+                let wet = |state: Option<u16>| state.or_else(real).is_none_or(crate::world::encode::bedrock_water_layer);
+                (pos, now, wet(now) || wet(was))
+            })
+            .collect();
+        let real: Vec<([i32; 3], bool)> = list.iter().filter(|(_, state, _)| state.is_none()).map(|&(pos, _, layer)| (pos, layer)).collect();
         if let Some(p) = self.players.get(&id) {
             p.send(Event::Mirages(list.into()));
         }
-        if real.is_empty() {
-            return;
-        }
         // The real ones, with what is in them (a sign's words).
-        self.enter_player(id);
-        for pos in real {
-            if self.world.is_loaded(ChunkPos::of_block(pos[0], pos[2])) {
-                self.resend_block(id, pos);
+        let mut plain: BTreeMap<[i32; 3], Vec<(u16, u16, bool)>> = BTreeMap::new();
+        for (pos, layer) in real {
+            if !self.world.is_loaded(ChunkPos::of_block(pos[0], pos[2])) {
+                continue;
             }
+            let state = self.world.get_block(pos[0], pos[1], pos[2]);
+            if self.block_resent_event(pos, state).is_some() {
+                self.resend_block(id, pos);
+            } else {
+                plain.entry(SectionChange::section_of(pos)).or_default().push((SectionChange::pack(pos), state, layer));
+            }
+        }
+        // (Those of a section go together: a plugin may show whole waves of them.)
+        let Some(p) = self.players.get(&id) else { return };
+        for (section, blocks) in plain {
+            let change = SectionChange::new(section, blocks);
+            p.send(match change.blocks[..] {
+                [(at, state, layer)] => {
+                    let [x, y, z] = change.pos(at);
+                    Event::BlockChanged { x, y, z, state, layer }
+                }
+                _ => Event::BlocksChanged(change),
+            });
         }
     }
 
     /// A player is in another dimension now: their connection hears what they are shown there.
     pub(super) fn mirages_there(&self, p: &Player, dim: Dim) {
-        let list: Vec<_> = p.mirages.iter().filter(|((d, _), _)| *d == dim).map(|(&(_, pos), &state)| (pos, Some(state))).collect();
+        let list: Vec<_> = p.mirages.iter().filter(|((d, _), _)| *d == dim).map(|(&(_, pos), &state)| (pos, Some(state), true)).collect();
         if !list.is_empty() {
             p.send(Event::Mirages(list.into()));
         }
@@ -102,6 +130,15 @@ impl Sim {
         let dim = p.snap.dim;
         let end = (dim, [hi[0], i32::MAX, i32::MAX]);
         !p.mirages.is_empty() && p.mirages.range((dim, [lo[0], i32::MIN, i32::MIN])..=end).any(|(&(_, at), _)| (0..3).all(|a| (lo[a]..=hi[a]).contains(&at[a])))
+    }
+
+    /// Whether a boat's driver is shown other blocks around it than there are: then it floats on the
+    /// water that their game sees, though the real one may be over it.
+    pub(super) fn floats_on_shown(&self, vehicle: i32) -> bool {
+        let Some(m) = self.mobs.list.get(&vehicle).filter(|m| crate::game::mob::vehicle::boat::is_boat(m.ty)) else { return false };
+        let Some(p) = m.controller.and_then(|c| self.players.get(&c)) else { return false };
+        let bb = m.bb();
+        self.mirage_near(p, bb.min.map(|v| v.floor() as i32), bb.max.map(|v| v.ceil() as i32))
     }
 
     /// A player digs. True when it is at a block that only they are shown: the plugins hear of it,

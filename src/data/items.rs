@@ -182,6 +182,7 @@ pub fn item_from_bedrock(id: i16, meta: u16) -> Option<u16> {
 
 // ---------- tags ----------
 
+#[derive(PartialEq)]
 pub struct Bits(Vec<u64>);
 
 impl Bits {
@@ -224,6 +225,13 @@ impl Tags {
         let n = name.trim_start_matches('#');
         let n = n.strip_prefix("minecraft:").unwrap_or(n);
         self.item_ix.get(n).map(|&i| &self.item[i].1)
+    }
+    /// A number that is another one when other items are in an item tag.
+    pub fn item_tag_mark(&self, name: &str) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::hash::DefaultHasher::new();
+        (self.item(name).map(|b| &b.0), self.own_items(name)).hash(&mut h);
+        h.finish()
     }
     /// The plugins' items in an item tag, as `item` names it.
     pub fn own_items(&self, name: &str) -> &[String] {
@@ -276,12 +284,13 @@ pub fn rebuild_tags(pack_tags: bool, extra: &[(&str, String)]) {
         CURRENT_TAGS.store(vanilla_tags() as *const Tags as *mut Tags, Ordering::Release);
         return;
     }
-    let base = vanilla_tags();
+    let (base, now) = (vanilla_tags(), tags());
     let names = |v: &[(&'static str, Bits)], reg: &str| -> Vec<&'static str> {
         let mut out: Vec<&'static str> = v.iter().map(|(k, _)| *k).collect();
+        let known = if reg == "item" { &now.item_ix } else { &now.block_ix };
         for (r, name) in extra {
             if *r == reg && !out.iter().any(|k| k == name) {
-                out.push(Box::leak(name.clone().into_boxed_str()));
+                out.push(known.get_key_value(name.as_str()).map_or_else(|| &*Box::leak(name.clone().into_boxed_str()), |(k, _)| *k));
             }
         }
         out
@@ -292,6 +301,10 @@ pub fn rebuild_tags(pack_tags: bool, extra: &[(&str, String)]) {
     });
     let item = resolve_tags("item", &names(&base.item, "item"), &|n| item_id(n).map(|i| i as usize));
     add_plugin_blocks(&mut block.found);
+    // (The tags in use are never freed: anything may hold on to them.)
+    if block.found == now.block && item.found == now.item && item.own == now.own {
+        return;
+    }
     let mut tags = Tags::new(block.found, item.found);
     tags.own = item.own;
     let new = Box::new(tags);

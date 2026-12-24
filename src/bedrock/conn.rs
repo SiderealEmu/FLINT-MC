@@ -3421,7 +3421,7 @@ impl Conn {
             let sent: Vec<ChunkPos> = group.iter().map(|(p, _, _)| *p).collect();
             self.border_chunks_sent(&sent);
             for p in &sent {
-                self.show_mirages(*p, &self.mirages.of_chunk(*p, &self.world));
+                self.show_all(self.mirages.of_chunk(*p, &self.world));
             }
             self.decor_in_chunks(&sent);
             self.entities_in_chunks(&sent);
@@ -3431,19 +3431,23 @@ impl Conn {
     /// Show what became of the structures the client sees from afar.
     fn shades_changed(&mut self, changes: crate::game::shade::Changes) {
         let list = self.mirages.after(changes, &self.world);
-        for part in list.chunk_by(|(a, _), (b, _)| (a[0] >> 4, a[2] >> 4) == (b[0] >> 4, b[2] >> 4)) {
-            let [x, _, z] = part[0].0;
-            self.show_mirages(ChunkPos::of_block(x, z), part);
-        }
+        self.show_all(list);
     }
 
-    /// Show the client blocks that are not there, in a chunk it has as it really is.
-    fn show_mirages(&mut self, chunk: ChunkPos, list: &[([i32; 3], u16)]) {
-        if !self.loaded.contains(&chunk) {
-            return;
-        }
-        for &([x, y, z], state) in list {
-            self.block_changed([x, y, z], state, true);
+    fn show_all(&mut self, list: Vec<([i32; 3], u16)>) {
+        self.show_mirages(&mut list.into_iter().map(|(at, state)| (at, state, true)).collect::<Vec<_>>());
+    }
+
+    /// Show the client blocks that are not there, in the chunks it has as they really are.
+    /// (With `Event::BlockChanged::layer`.)
+    fn show_mirages(&mut self, list: &mut [([i32; 3], u16, bool)]) {
+        // (In the order that packs best, as with real ones: `blocks::Shared`.)
+        let hashes = data::java_to_bedrock();
+        list.sort_by_key(|([x, y, z], state, _)| (hashes[*state as usize], *y, *z, *x));
+        for &(at, state, layer) in &*list {
+            if self.loaded.contains(&ChunkPos::of_block(at[0], at[2])) {
+                self.block_changed(at, state, layer);
+            }
         }
     }
 
@@ -3528,12 +3532,22 @@ impl Conn {
                 }
             }
             Event::Mirages(list) => {
-                for &(pos, state) in list.iter() {
+                for &(pos, state, layer) in list.iter() {
                     self.mirages.set(pos, state);
                     let chunk = ChunkPos::of_block(pos[0], pos[2]);
-                    if let Some(state) = state {
-                        self.show_mirages(chunk, &[(pos, state)]);
-                    } else if !self.world.is_loaded(chunk) && self.loaded.remove(&chunk) {
+                    if state.is_some() {
+                        // (Told of in `mirages_turn`.)
+                        self.mirages.late.add(pos, layer);
+                        continue;
+                    }
+                    let wet = self.mirages.late.drop(pos);
+                    if self.world.is_loaded(chunk) {
+                        // (The real one follows, which says nothing of a second layer that was to
+                        // be told of with the one before it.)
+                        if wet && self.loaded.contains(&chunk) {
+                            self.update_block(pos[0], pos[1], pos[2], self.world.get_block(pos[0], pos[1], pos[2]), true);
+                        }
+                    } else if self.loaded.remove(&chunk) {
                         // The game does not have the real one at hand: the client gets the whole
                         // chunk again when it is there.
                         self.center = None;
@@ -4055,6 +4069,7 @@ impl Conn {
             }
             Event::PlayerMove { id, play } => self.player_move(*id, *play),
             Event::OwnBody { shown } => self.show_own_body(*shown),
+            Event::Fogs(fogs) => self.lay_fogs(fogs.clone()),
             Event::ToMod { .. } => {}
             Event::SpinAttack { id, on } => self.spin_attack(*id, *on),
             Event::Shoulders { id, shoulders } => {
