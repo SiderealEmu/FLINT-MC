@@ -205,6 +205,7 @@ impl Sim {
         if !self.plugins.wants(Ev::Lead) {
             return true;
         }
+        self.reach(None);
         let (Some(p), Some(e)) = (self.api_player(player), self.api_entity(entity)) else { return true };
         let dim = self.dim();
         let holder = match to {
@@ -228,6 +229,8 @@ impl Sim {
         if !self.plugins.wants(Ev::Lightning) {
             return true;
         }
+        // (Whoever threw the trident may be in another dimension by now.)
+        self.reach(None);
         let at = plugins::api_loc(Pos { x: pos[0], y: pos[1], z: pos[2], ..Default::default() }, self.dim());
         let by = by.and_then(|id| self.api_entity(id));
         self.with_plugins(|rt, h| rt.on_lightning(h, at, cause, by.as_ref())).unwrap_or(true)
