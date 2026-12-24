@@ -540,6 +540,32 @@ is done. If something has, the mob has its turn as ever.
 - In tests every thought that is taken is also had again in the mob's turn and compared, and a
   world with 24 kinds of mobs has to come out the same with one thread and with many.
 
+**Mobs think while blocks have their turns** (src/game/sim/meanwhile.rs, December 2026). A level's
+tick begins with its blocks, growth and new mobs, one after another on one thread. The other cores
+begin with the mobs right then.
+
+- For that they get the mobs, the picture of the scene and the points of interest on loan. As long
+  as these are out they are only read, by everybody. Whoever wants to change one of them has it back
+  first: `MobList` and `Lent` see to that, so no other code has to know. The wait is for a single
+  mob's thought at most. After the change they go on (`Sim::think_on`).
+- What a mob looked at is noted from the start of the tick. When the mobs' turns come, those whose
+  notes do not hold any more are thought again. Of the early thoughts 99.5 in 100 hold.
+- In tests the blocks may be made to wait until every mob has thought, while sand falls on them. The
+  world has to come out the same.
+
+**Mobs that look the same after their turn** are three out of four: they stand and look, or only
+count down. Nobody else can see a difference, so such a thought is taken over without a look at the
+mob itself, by swapping the two (`Taken::Same`).
+
+**Dropped items that lie still** (src/game/sim/item_rest.rs) only count on. An item that did not move
+in its turn keeps what it rests on. Until something changes around it, its turn is to grow older.
+Every fortieth turn is a whole one. Something new that a lying item should feel has to be known in
+`item_rests`; in tests random things happen to resting items, and every one is
+compared with one that has all its turns.
+
+With these three, 30 players on natural land with 3,000 mobs take 26 ms a tick where it was 32 before
+(four cores that also serve the players, measured in turns).
+
 **Looking for spawn places and for blocks that tick** (src/game/sim/mobs/spawner.rs, plants.rs).
 Around 30 players who are apart that is a search in 10,000 chunks a tick, and nearly every one
 of them finds nothing. From 1,024 chunks on all cores search first, reading only. Then the
@@ -659,9 +685,7 @@ serve the players. The next stage (all mobs in one go, a fair trial of both ways
 twice) took another quarter off, measured in turns at normal speed: 76 and 86 ms before, 62 and
 71 after the first half of it, and about 8 in 100 less again after the second.
 
-What holds it back now is the ordered part, about 1 microsecond a mob on one thread, and the
-copying. Taking over many thoughts at once, where nobody in between needs a turn of its own, is
-the next step there.
+What holds it back now is the ordered part on one thread: about a third of a tick with many players.
 
 ## Build stages
 

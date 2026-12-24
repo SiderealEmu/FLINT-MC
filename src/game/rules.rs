@@ -93,6 +93,9 @@ pub struct Rules {
     dirty: bool,
     /// The world's experiments: rules of experiments it lacks are not saved.
     pub features: Features,
+    /// Whether monsters come by themselves while mobs do (vanilla `ServerChunkCache.spawnEnemies`):
+    /// what [`Rules::may_monsters_come`] found when it was last asked.
+    monsters_come: bool,
 }
 
 /// Whether a world with these experiments has the rule (vanilla `GameRule.isEnabled`):
@@ -112,13 +115,24 @@ pub fn find(name: &str) -> Option<usize> {
 impl Rules {
     /// As they are where nobody has changed any, and kept nowhere.
     pub fn plain() -> Rules {
-        Rules { values: RULES.iter().map(|r| r.2).collect(), path: PathBuf::new(), extra: Compound::new(), dirty: false, features: Features::VANILLA }
+        Rules { values: RULES.iter().map(|r| r.2).collect(), path: PathBuf::new(), extra: Compound::new(), dirty: false, features: Features::VANILLA, monsters_come: true }
     }
 
     /// Take the values of others.
     pub fn follow(&mut self, others: &Rules) {
         self.values.clone_from(&others.values);
         self.features = others.features;
+        self.monsters_come = others.monsters_come;
+    }
+
+    /// `MinecraftServer.updateMobSpawningFlags`: done as the server starts, when the difficulty is set
+    /// and when the rule `spawn_monsters` is, but not for `spawn_mobs`. So who forbids all mobs, sets
+    /// the difficulty and allows them again gets animals, but no monsters until one of these is done.
+    pub fn may_monsters_come(&mut self) {
+        self.monsters_come = self.bool("spawn_mobs") && self.bool("spawn_monsters");
+    }
+    pub fn monsters_come(&self) -> bool {
+        self.monsters_come
     }
 
     pub fn load(dir: &Path) -> Rules {
@@ -147,6 +161,7 @@ impl Rules {
         } else {
             r.dirty = true;
         }
+        r.may_monsters_come();
         r
     }
 
@@ -166,6 +181,9 @@ impl Rules {
         if let Some(i) = find(name) {
             self.values[i] = v;
             self.dirty = true;
+            if RULES[i].0 == "spawn_monsters" {
+                self.may_monsters_come();
+            }
         }
     }
 
@@ -195,6 +213,20 @@ impl Rules {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn monsters_wait_for_a_new_look_at_the_rules() {
+        let mut r = Rules::plain();
+        r.set("spawn_mobs", 0);
+        assert!(r.monsters_come(), "nobody looked");
+        r.may_monsters_come();
+        r.set("spawn_mobs", 1);
+        assert!(!r.monsters_come());
+        r.set("spawn_monsters", 1);
+        assert!(r.monsters_come());
+        r.set("spawn_monsters", 0);
+        assert!(!r.monsters_come());
+    }
 
     #[test]
     fn saves_and_loads_like_vanilla() {
