@@ -38,6 +38,7 @@ mod execute;
 mod fillbiome;
 pub(in crate::game::sim) mod forceload;
 mod functions;
+mod made;
 pub(in crate::game::sim) mod gametest;
 pub(super) mod itemcmd;
 mod living;
@@ -90,7 +91,7 @@ pub(in crate::game::sim) use forceload::Ticket;
 #[cfg(test)]
 pub(in crate::game::sim) use forceload::ForcedLevels;
 use crate::command::args::{Arg, Coords, ParseCtx};
-use crate::command::dispatch::{self, Custom, Stage, Step};
+use crate::command::dispatch::{self, Custom, Pool, Stage, Step};
 use crate::command::reader::{CResult, CmdError, jd, jf, t};
 use crate::command::selector::Selector;
 use crate::command::tree::{Tree, tree};
@@ -688,6 +689,12 @@ impl Sim {
         if accepts {
             self.send_to(src.origin, msg);
         }
+    }
+
+    /// Whether nobody hears what a command with this source answers, and no `/debug function`
+    /// writes it down.
+    pub(super) fn unheard(&self, src: &Source) -> bool {
+        src.silent && self.cmd.trace.is_none()
     }
 
     /// Vanilla `sendFailure`: the message in red.

@@ -1,0 +1,19 @@
+before every test
+  Alex joins in survival
+
+test What flat land is made of
+  Alex runs /survey 1
+  Alex sees "4,096 blocks in 4 chunks, counted in * s"
+  Alex sees "Most of it: Dirt 2,048, Bedrock 1,024, Grass Block 1,024"
+  Alex does not see "Ores"
+
+test Ores are told by themselves
+  console runs /fill 0 -63 0 3 -63 3 minecraft:diamond_ore
+  Alex runs /survey 1
+  Alex sees "Ores: Diamond Ore 16"
+
+test A survey can be stopped
+  Alex runs /survey stop
+  Alex sees "You have no survey under way"
+  Alex runs /survey 33
+  Alex does not see "blocks in"

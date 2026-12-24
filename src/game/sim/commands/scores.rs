@@ -477,7 +477,7 @@ impl Sim {
     }
 
     /// Feedback from a holder tracker (vanilla `CommandResponseTracker` over score holders).
-    fn holders_feedback(&mut self, a: &Args, src: &Source, items: &[(Holder, i32)], nonzero: bool, zero: Option<&str>, single: impl Fn(Text, i32) -> Text, multiple: impl Fn(usize, i32) -> Text) -> CResult<i32> {
+    fn holders_feedback(&mut self, a: &Args, src: &Source, items: &[(Holder, i32)], nonzero: bool, zero: Option<&'static str>, single: impl Fn(Text, i32) -> Text, multiple: impl Fn(usize, i32) -> Text) -> CResult<i32> {
         let total: i32 = items.iter().map(|i| i.1).sum();
         let counts = |i: &&(Holder, i32)| !nonzero || i.1 != 0;
         if let Some(e) = zero
@@ -1037,7 +1037,7 @@ impl Sim {
                 let now = if ff { cur.friendly_fire } else { cur.see_friendly_invisibles };
                 let base = if ff { "commands.team.option.friendlyfire" } else { "commands.team.option.seeFriendlyInvisibles" };
                 if now == allowed {
-                    return Err(CmdError::key(&format!("{base}.{}", if allowed { "alreadyEnabled" } else { "alreadyDisabled" })));
+                    return Err(CmdError::key(format!("{base}.{}", if allowed { "alreadyEnabled" } else { "alreadyDisabled" })));
                 }
                 {
                     let tm = self.team_mut(&name).unwrap();
@@ -1060,7 +1060,7 @@ impl Sim {
                     _ => &cur.collision,
                 };
                 if *now == value {
-                    return Err(CmdError::key(&format!("commands.team.option.{option}.unchanged")));
+                    return Err(CmdError::key(format!("commands.team.option.{option}.unchanged")));
                 }
                 {
                     let tm = self.team_mut(&name).unwrap();

@@ -279,18 +279,26 @@ impl Sim {
         }
         let Some(m) = self.mobs.list.get_mut(&id) else { return };
         arrive(m, trip);
-        let put = if as_rider { None } else { mob::track::teleported(m) };
+        let (all, put) = (mob::track::teleported(m).is_some(), mob::track::put(m));
         let steered = m.controller.filter(|_| !m.controlled_by_mob);
         let pos = m.pos;
         let kind = m.ty;
-        if let Some(put) = put {
-            self.broadcast(Event::MobUpdates(vec![put].into()));
+        // `sendTeleportTransitionToPlayers`: who rides it hears of it at once (and who steers it has its
+        // place on their own screen), of some kinds everybody.
+        if !as_rider {
+            if !all {
+                for p in self.indirect_passengers(id).into_iter().filter_map(|r| self.players.get(&r)) {
+                    if p.snap.edition == Edition::Java {
+                        p.send(Event::MobUpdates(vec![put.clone()].into()));
+                    }
+                }
+            } else {
+                self.broadcast(Event::MobUpdates(vec![put].into()));
+            }
         }
         self.hold(trip, pos);
         self.pearl_arrived(kind, pos);
-        // `sendTeleportTransitionToPlayers`: whoever steers it has its place on their own
-        // screen and must hear that it changed.
-        if let Some(p) = steered {
+        if let Some(p) = steered.filter(|p| self.players.get(p).is_some_and(|p| p.snap.edition != Edition::Java)) {
             self.send_vehicle_pos(p, id);
         }
     }
@@ -388,6 +396,12 @@ impl Sim {
         e.vel = vel;
         e.sent_vel = vel;
         e.moves.clear();
+        // (Vanilla makes it anew in the other dimension from what is saved of it.)
+        if let Body::Falling(f) = &mut e.body
+            && away
+        {
+            f.start = [0; 3];
+        }
         if let Body::Tnt(t) = &mut e.body {
             t.used_portal = true;
         }

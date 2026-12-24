@@ -429,7 +429,12 @@ fn tracked_pos(m: &Mob) -> [f64; 3] {
 pub fn teleported(m: &Mob) -> Option<MobUpdate> {
     use super::types_gen::id;
     let own = super::projectile::class(m.ty).is_some() || m.t.interval >= i32::MAX as u32 || (m.ty == id::ENDER_DRAGON && m.health <= 0.0);
-    own.then(|| MobUpdate::Move {
+    own.then(|| put(m))
+}
+
+/// The packet that puts an entity where it is, however far that is (`ClientboundTeleportEntityPacket`).
+pub fn put(m: &Mob) -> MobUpdate {
+    MobUpdate::Move {
         id: m.id,
         ty: m.shown_type(),
         from: m.pos,
@@ -443,7 +448,7 @@ pub fn teleported(m: &Mob) -> Option<MobUpdate> {
         head_yaw: m.head_yaw,
         on_ground: m.on_ground,
         path: Path { put: Some(m.vel), ..Path::default() },
-    })
+    }
 }
 
 /// What a new viewer gets (`sendPairingData`).

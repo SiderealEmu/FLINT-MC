@@ -1,0 +1,63 @@
+before every test
+  Alex joins in survival at 5 -60 5
+
+test Into the arena and back
+  Alex runs /leave
+  Alex sees "You have not been anywhere."
+  Alex runs /arena
+  Alex is at 0 65 0
+  check entity @a[name=Alex,nbt={Dimension:"arena:arena"}]
+  Alex runs /leave
+  Alex is at 5 -60 5
+  check entity @a[name=Alex,nbt={Dimension:"minecraft:overworld"}]
+
+test The arena is kept until somebody wants a new one
+  Alex runs /arena
+  Alex is at 0 65 0
+  console runs /give Alex minecraft:gold_block
+  Alex uses 2 64 0
+  the server restarts
+  Alex joins
+  Alex runs /leave
+  Alex runs /arena
+  Alex is at 0 65 0
+  wait 1 second
+  console runs /execute in arena:arena if block 2 65 0 minecraft:gold_block
+  console sees "Test passed"
+  Alex runs /arena new
+  Alex sees "The arena is swept clean."
+  Alex is at 0 65 0
+  wait 1 second
+  console runs /execute in arena:arena if block 2 65 0 minecraft:air
+  console sees "Test passed"
+
+test A match is fought in a copy
+  Steve joins
+  Alex runs /match
+  Alex sees "There is no arena yet: /arena"
+  Alex runs /arena
+  Alex is at 0 65 0
+  Steve runs /arena
+  Steve is at 0 65 0
+  Alex runs /match
+  Alex sees "A match for 2."
+  Alex is at -8 65 0
+  Steve is at 8 65 0
+  check entity @a[name=Alex,nbt={Dimension:"arena:match-1"},team=arena.red]
+  check entity @a[name=Steve,team=arena.blue]
+  Alex sees "Kills" in the sidebar
+  Steve runs /match
+  Steve sees "There is a match already: /match end"
+  console runs /damage Steve 100 minecraft:player_attack by Alex
+  Steve runs /match end
+  Steve sees "Red wins, 1 to 0."
+  Alex is at 5 -60 5
+
+test A world of another seed
+  Alex runs /wild 7
+  check entity @a[name=Alex,nbt={Dimension:"arena:wild"}]
+  Alex runs /wild end
+  Alex sees "The wild world is no more."
+  check entity @a[name=Alex,nbt={Dimension:"minecraft:overworld"}]
+  Alex runs /wild oats
+  Alex sees "oats is not a seed"

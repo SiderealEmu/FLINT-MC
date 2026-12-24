@@ -209,7 +209,7 @@ impl Sim {
         }
         let biome = registry().biome(biome).ok_or_else(|| format!("there is no biome {biome}"))?;
         let (from, to) = (self.plug_block(from)?, self.plug_block(to)?);
-        self.fill_biomes(from, to, biome, None).map(|(n, ..)| n as u32).map_err(|e| e.msg.to_plain())
+        self.fill_biomes(from, to, biome, None).map(|(n, ..)| n as u32).map_err(|e| e.msg().to_plain())
     }
 
     pub(super) fn plug_light(&mut self, pos: pl::BlockPos) -> Option<pl::LightLevel> {

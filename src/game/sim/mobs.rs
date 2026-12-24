@@ -78,9 +78,9 @@ pub(super) struct Mobs {
     pub frames: BTreeMap<[i32; 3], Vec<i32>>,
     /// The mobs each player has been shown, lowest id first.
     pub seen: FxHashMap<i32, Vec<i32>>,
-    /// The items, orbs, falling blocks and lit TNT each player has been shown
+    /// The items, orbs, falling blocks and lit TNT each player has been shown, lowest id first
     /// (`Sim::track_entities`). Kept here so that it goes with the level.
-    pub seen_entities: HashMap<i32, HashSet<i32>>,
+    pub seen_entities: FxHashMap<i32, Vec<i32>>,
     /// The items, orbs, falling blocks and lit TNT that ride something or carry something
     /// (sim/stacks.rs), and those that got off since clients last heard.
     pub stacked: BTreeSet<i32>,
@@ -936,7 +936,10 @@ impl Sim {
             if m.removed || !self.saves_as_root(*id) {
                 continue;
             }
-            if !m.dead && !m.unsaved && m.t.has(mob::MobType::SAVE)
+            if m.unsaved {
+                // (What rides it is kept all the same.)
+                out.extend(self.riders(*id).iter().filter_map(|&p| self.save_with_passengers(p)));
+            } else if !m.dead && m.t.has(mob::MobType::SAVE)
                 && let Some(c) = self.save_with_passengers(*id)
             {
                 out.push(c);
@@ -1135,6 +1138,11 @@ impl Sim {
             (old.vehicle, old.passengers.clone(), old.controller, old.controlled_by_mob, old.boarding_cooldown);
         mob::decor::carry_over(old, &mut m);
         mob::kinds::carry_over(old, &mut m);
+        // Whoever looks into it sees what is in it now.
+        m.gear_version = m.gear_version.wrapping_add(mob::gear::version(old)).wrapping_add(1);
+        if let (Some(was), Some(chest)) = (mob::vehicle::chest(old), mob::vehicle::chest_mut(&mut m)) {
+            chest.version = chest.version.wrapping_add(was.version);
+        }
         m.removed = old.removed;
         m.fitted = old.fitted;
         if m.fitted != [0.0; 2] {
@@ -1160,7 +1168,10 @@ impl Sim {
         }
         if mob::decor::is_frame(ty) {
             self.with_mob(id, mob::decor::data_read);
+        } else if ty == mob::types_gen::id::ZOMBIE_VILLAGER {
+            self.with_mob(id, mob::kinds::zombie_villager::data_read);
         }
+        self.offers_read(id);
         true
     }
 
@@ -1288,6 +1299,7 @@ impl Sim {
             self.tick_framed_maps();
         }
         self.structures_tick();
+        self.seats_tick();
         self.gone_mobs_go();
     }
 

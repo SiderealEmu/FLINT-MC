@@ -45,6 +45,11 @@ CASES = {
     'fill': (['fill 0 -57 0 15 -54 15 glass', 'fill 0 -57 0 15 -54 15 air'], 1),
     'macro': (['function speed:macro_step with storage speed:m'], 50),
     'macro_many': (['execute store result storage speed:m n int 1 run scoreboard players add #m speed 1', 'function speed:macro_step with storage speed:m'], 50),
+    # (As packs reach into lists and worlds with macros: other arguments at every call.)
+    'macro_path': (['execute store result storage speed:m i int 1 run scoreboard players add #i speed 1', 'execute if score #i speed matches 96.. run scoreboard players set #i speed -1',
+                    'function speed:macro_row with storage speed:m'], 20),
+    'macro_place': (['execute store result storage speed:m i int 1 run scoreboard players add #i speed 1', 'execute if score #i speed matches 14.. run scoreboard players set #i speed -14',
+                     'execute store result storage speed:m n int 1 run scoreboard players add #m speed 1', 'function speed:macro_at with storage speed:m'], 20),
     'summon': (['summon marker 1 -60 1 {Tags:["speed_new"],data:{a:1}}', 'kill @e[tag=speed_new]'], 5),
     'summon_mob': (['summon pig 1 -60 1 {Tags:["speed_new"],NoAI:1b}', 'tp @e[tag=speed_new] 0 -200 0', 'kill @e[tag=speed_new]'], 2),
     'items': (['item replace block 5 -60 5 container.0 with diamond_sword[damage=5]', 'data get block 5 -60 5 Items[0].id', 'item replace block 5 -60 5 container.0 with air'], 10),
@@ -59,7 +64,8 @@ CASES = {
 
 SETUP = ['scoreboard objectives add speed dummy', 'scoreboard players set #a speed 0', 'scoreboard players set #b speed 0', 'scoreboard players set #c speed 7',
          'scoreboard players set #d speed 0', 'scoreboard players set #m speed 0', 'data merge storage speed:a {list:[{id:"y",n:1}],out:{}}',
-         'data merge storage speed:m {n:1,name:"#q"}', 'setblock 5 -60 5 chest', 'setblock 12 -60 12 diamond_ore', 'setblock 13 -60 12 oak_leaves[persistent=true]', 'stopwatch create speed:w'] + \
+         'data merge storage speed:m {n:1,name:"#q",i:0}', 'scoreboard players set #i speed -1',
+         'data modify storage speed:a rows set value [' + ','.join(f'{{name:"row {i}",v:{i}}}' for i in range(97)) + ']', 'setblock 5 -60 5 chest', 'setblock 12 -60 12 diamond_ore', 'setblock 13 -60 12 oak_leaves[persistent=true]', 'stopwatch create speed:w'] + \
         [f'summon marker {x} -60 {z} {{Tags:["speed_m"],data:{{n:1}}}}' for x in range(0, 16) for z in range(0, 16)] + \
         [f'summon pig {x} -60 {z} {{NoAI:1b,Tags:["speed_p"],Silent:1b}}' for x in range(1, 16, 2) for z in range(1, 16, 2)] + \
         ['summon marker 3 -60 3 {Tags:["speed_m","speed_one"]}', 'summon pig 6 -60 6 {NoAI:1b,Tags:["speed_p","speed_two"],Silent:1b}']
@@ -73,6 +79,10 @@ def write(world):
     fn('ray_step', ['scoreboard players add #ray speed 1', 'execute if score #ray speed matches ..40 if block ~ ~ ~ air positioned ^ ^ ^0.25 run function speed:ray_step'])
     CASES['ray'][0].insert(0, 'scoreboard players set #ray speed 0') if len(CASES['ray'][0]) == 1 else None
     fn('macro_step', ['$scoreboard players set $(name) speed $(n)', '$scoreboard players add #z speed $(n)'])
+    fn('macro_row', ['$data modify storage speed:a picked set from storage speed:a rows[$(i)].name', '$execute store result score #v speed run data get storage speed:a rows[$(i)].v',
+                     '$execute if data storage speed:a rows[$(i)]{v:5} run scoreboard players add #z speed 1'])
+    fn('macro_at', ['$execute positioned $(i) -60 $(i) if block ~ ~-1 ~ minecraft:dirt run scoreboard players set #z speed $(n)',
+                    '$data modify storage speed:a last set value {at:[$(i),-60,$(i)],name:"place $(i)",count:$(n)}', '$tag @e[type=marker,tag=speed_two,x=$(i),y=-60,z=$(i),distance=..1,limit=1] add speed_at'])
     fn('yes', ['return 1'])
     fn('seven', ['scoreboard players add #y speed 1', 'return run scoreboard players get #c speed'])
     for name, (lines, times) in CASES.items():

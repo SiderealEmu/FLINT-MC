@@ -283,8 +283,7 @@ impl Sim {
             }
             list.append(&mut parts);
             tell(Event::MobsShown(list));
-            let mut things: Vec<i32> = self.mobs.seen_entities.get(&id).into_iter().flatten().copied().collect();
-            things.sort_unstable();
+            let things: Vec<i32> = self.mobs.seen_entities.get(&id).cloned().unwrap_or_default();
             for t in things {
                 if let Some(e) = self.entities.get(&t) {
                     tell(Event::EntitySpawned(e.snapshot(t)));
@@ -1321,7 +1320,7 @@ impl Sim {
     /// Buttons on a player's screen that run commands. (On both editions.)
     pub(super) fn show_buttons(&mut self, id: i32, title: &str, body: &str, rows: Vec<(String, String)>) {
         let (buttons, lines): (Vec<String>, Vec<String>) = rows.into_iter().unzip();
-        let form = Arc::new(Form::Buttons { title: title.into(), body: body.into(), buttons });
+        let form = Arc::new(Form::Buttons { title: title.into(), body: body.into(), buttons, pictures: Vec::new() });
         if form.check().is_err() {
             return;
         }

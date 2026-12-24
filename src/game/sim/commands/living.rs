@@ -212,7 +212,7 @@ impl Sim {
         }
         let kind = if teams { "teams" } else { "entities" };
         if iteration >= 10_000 {
-            return Err(CmdError::tr(&format!("commands.spreadplayers.failed.{kind}"), vec![t(pos.len()), jf(center[0] as f32), jf(center[1] as f32), t(format!("{min_dist:.2}"))]));
+            return Err(CmdError::tr(format!("commands.spreadplayers.failed.{kind}"), vec![t(pos.len()), jf(center[0] as f32), jf(center[1] as f32), t(format!("{min_dist:.2}"))]));
         }
 
         let mut avg = 0.0;

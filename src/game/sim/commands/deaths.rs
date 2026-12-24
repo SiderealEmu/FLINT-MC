@@ -16,7 +16,7 @@ impl Sim {
 
     /// `note_direct` for an entity in the lists (a falling block, TNT that is still there).
     pub(in crate::game::sim) fn note_direct_of(&mut self, id: i32) {
-        if self.ent(id).is_some() {
+        if self.has_ent(id) {
             let name = self.display_name(id);
             self.note_direct(name);
         }
@@ -36,7 +36,7 @@ impl Sim {
     /// `CombatTracker.recordDamage`: from `Sim::hurt` when the damage left after absorption
     /// isn't zero. `fell` is the fall that caused fall damage.
     pub(in crate::game::sim) fn record_damage(&mut self, id: i32, kind: DamageKind, damage: f32, attacker: Option<i32>, direct: Option<Text>, fell: f64) {
-        let causing = attacker.filter(|&a| self.ent(a).is_some()).map(|a| Who { id: a, name: self.display_name(a), item: self.named_main_hand(a) });
+        let causing = attacker.filter(|&a| self.has_ent(a)).map(|a| Who { id: a, name: self.display_name(a), item: self.named_main_hand(a) });
         // `shouldEnterCombat`: something living is behind the damage.
         let living = causing.as_ref().is_some_and(|c| self.players.contains_key(&c.id) || self.mobs.list.get(&c.id).is_some_and(|m| m.t.has(mob::MobType::LIVING)));
         let direct = match causing {
@@ -193,11 +193,11 @@ impl Sim {
         if m.custom_name.is_none() && m.owner.is_none() {
             return;
         }
-        let causing = damage.attacker.filter(|&a| self.ent(a).is_some()).map(|a| Who { id: a, name: self.display_name(a), item: self.named_main_hand(a) });
+        let causing = damage.attacker.filter(|&a| self.has_ent(a)).map(|a| Who { id: a, name: self.display_name(a), item: self.named_main_hand(a) });
         let living = causing.as_ref().is_some_and(|c| self.players.contains_key(&c.id) || self.mobs.list.get(&c.id).is_some_and(|m| m.t.has(mob::MobType::LIVING)));
         let direct = match causing {
             Some(_) => None,
-            None => match damage.direct.filter(|&d| self.ent(d).is_some()) {
+            None => match damage.direct.filter(|&d| self.has_ent(d)) {
                 Some(d) => Some(self.display_name(d)),
                 None if self.cmd.damage_direct.as_ref().is_some_and(Text::is_empty) => None,
                 None => usual_direct(damage.kind).map(|t| Text::key(&format!("entity.minecraft.{t}"))),
