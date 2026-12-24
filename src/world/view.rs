@@ -71,6 +71,11 @@ impl Views {
         self.0.lock().1.values().copied().collect()
     }
 
+    /// Whether some player's view has its centre within `r` chunks.
+    pub fn near(&self, p: ChunkPos, r: i32) -> bool {
+        self.0.lock().1.values().any(|v| (v.center.x - p.x).abs().max((v.center.z - p.z).abs()) <= r)
+    }
+
     pub fn contain(&self, p: ChunkPos) -> bool {
         self.0.lock().1.values().any(|v| v.has(p, 0))
     }

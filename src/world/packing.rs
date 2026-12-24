@@ -166,6 +166,11 @@ impl World {
                 if what & REAL != 0 {
                     self.find_unlike(pos, &l);
                 }
+                // Nothing will read it for as long as the player does not come nearer: it need
+                // not lie there unpacked until `stow_idle` finds it.
+                if self.only_seen(pos) {
+                    l.chunk.put_away();
+                }
             }
         }
         if what & FAR != 0 {
@@ -218,6 +223,21 @@ mod tests {
                 while w.bedrock_chunk_ready(p).is_none() {
                     ready.recv().await.unwrap();
                 }
+            }
+            // What lies beyond where the game goes on is packed the moment it has been encoded.
+            w.goes_on_within(2);
+            v.look(&w, there, 6);
+            let far: Vec<ChunkPos> = square(there, 6).collect();
+            far.iter().for_each(|&p| drop(w.java_chunk_ready(p)));
+            let mut left: std::collections::HashSet<ChunkPos> = far.iter().copied().collect();
+            while !left.is_empty() {
+                left.remove(&tokio::time::timeout(Duration::from_secs(60), ready.recv()).await.expect("a chunk never came").unwrap());
+            }
+            for &p in &far {
+                let near = (p.x - there.x).abs().max((p.z - there.z).abs()) <= 3;
+                assert_eq!(w.loaded(p).unwrap().chunk.is_stowed(), !near, "{p:?}");
+                assert!(w.java_chunk_ready(p).is_some());
+                assert_eq!(w.get_block(p.x * 16 + 3, 70, p.z * 16 + 5), crate::data::generated::STONE);
             }
             // Gone again before anything was done: nothing is left over, and nothing is lost
             // for the one who comes back.

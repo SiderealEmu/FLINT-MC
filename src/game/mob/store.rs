@@ -28,6 +28,9 @@ enum Job {
     Flush(mpsc::Sender<()>),
     /// Copy all there is into another dimension's folder, and what else stands in these chunks.
     Copy(PathBuf, Vec<((i32, i32), Vec<Compound>)>, mpsc::Sender<std::io::Result<()>>),
+    /// What is there now stays readable for a backup (`RegionStore::freeze`). The sender is only
+    /// dropped.
+    Freeze(#[allow(dead_code)] mpsc::Sender<()>),
     /// A slow disk: nothing more is done until the other end is dropped.
     #[cfg(test)]
     Stall(mpsc::Receiver<()>),
@@ -53,25 +56,24 @@ pub struct Store {
 impl Store {
     /// `dir` is the dimension's `entities` folder; points of interest go in `poi` beside it.
     pub fn open(dir: PathBuf) -> Store {
-        let poi_dir = dir.with_file_name("poi");
+        let files = (RegionStore::shared(&dir), RegionStore::shared(&dir.with_file_name("poi")));
         let (jobs, rx) = mpsc::channel::<Job>();
         let (tx, done) = mpsc::channel();
         let thread = std::thread::Builder::new()
             .name("entity-io".into())
             .spawn(move || {
-                let mut regions = RegionStore::new(dir);
-                let mut pois = RegionStore::new(poi_dir);
+                let (regions, pois) = files;
                 let mut next = None;
                 while let Some(job) = next.take().or_else(|| rx.recv().ok()) {
                     match job {
                         Job::Read(cx, cz) => {
-                            let poi = read_poi(&mut pois, cx, cz);
-                            let entities = read(&mut regions, cx, cz);
+                            let poi = read_poi(&mut pois.lock(), cx, cz);
+                            let entities = read(&mut regions.lock(), cx, cz);
                             if tx.send(Loaded { cx, cz, entities, poi }).is_err() {
                                 break;
                             }
                         }
-                        Job::Write(cx, cz, list) => write(&mut regions, cx, cz, list),
+                        Job::Write(cx, cz, list) => write(&mut regions.lock(), cx, cz, list),
                         Job::Append(cx, cz, mut list) => {
                             // What else is waiting to go into this chunk goes in with it: each time
                             // all that is there is read and written again.
@@ -84,35 +86,39 @@ impl Store {
                                     }
                                 }
                             }
-                            append(&mut regions, cx, cz, list)
+                            append(&mut regions.lock(), cx, cz, list)
                         }
                         Job::WritePoi(cx, cz, c) => {
                             let mut buf = Vec::with_capacity(256);
                             nbt::write_root(&c, &mut buf);
-                            if let Err(e) = pois.write(cx, cz, &buf) {
+                            if let Err(e) = pois.lock().write(cx, cz, &buf) {
                                 log::error!("saving points of interest of chunk {cx} {cz} failed: {e}");
                             }
                         }
                         Job::ReadPois(of, reply) => {
-                            let _ = reply.send(of.into_iter().filter_map(|c| Some((c, read_poi(&mut pois, c.0, c.1)?))).collect());
+                            let _ = reply.send(of.into_iter().filter_map(|c| Some((c, read_poi(&mut pois.lock(), c.0, c.1)?))).collect());
                         }
                         Job::Flush(reply) => {
-                            if let Err(e) = regions.flush() {
+                            if let Err(e) = regions.lock().flush() {
                                 log::error!("flushing entity region files failed: {e}");
                             }
-                            if let Err(e) = pois.flush() {
+                            if let Err(e) = pois.lock().flush() {
                                 log::error!("flushing point of interest region files failed: {e}");
                             }
                             let _ = reply.send(());
                         }
                         Job::Copy(to, more, reply) => {
                             let all = |s: &RegionStore, to: PathBuf| s.regions().into_iter().try_for_each(|r| s.copy(r, &to));
-                            let copied = all(&regions, to.join("entities")).and_then(|()| all(&pois, to.join("poi")));
+                            let copied = all(&regions.lock(), to.join("entities")).and_then(|()| all(&pois.lock(), to.join("poi")));
                             let mut there = RegionStore::new(to.join("entities"));
                             for ((cx, cz), list) in more {
                                 append(&mut there, cx, cz, list);
                             }
                             let _ = reply.send(copied.and_then(|()| there.flush()));
+                        }
+                        Job::Freeze(_) => {
+                            regions.lock().freeze();
+                            pois.lock().freeze();
                         }
                         #[cfg(test)]
                         Job::Stall(until) => {
@@ -154,6 +160,11 @@ impl Store {
     /// entities besides, and say so when it is there.
     pub fn copy(&self, to: PathBuf, more: Vec<((i32, i32), Vec<Compound>)>, done: mpsc::Sender<std::io::Result<()>>) {
         let _ = self.jobs.send(Job::Copy(to, more, done));
+    }
+
+    /// Freeze both stores once what was asked before is done, then let go of `done`.
+    pub fn freeze(&self, done: mpsc::Sender<()>) {
+        let _ = self.jobs.send(Job::Freeze(done));
     }
 
     /// Nothing is read or written until what this returns is dropped.
@@ -208,12 +219,27 @@ fn read(regions: &mut RegionStore, cx: i32, cz: i32) -> Vec<Compound> {
             return Vec::new();
         }
     };
-    let Ok(mut c) = nbt::read_root(&bytes) else {
+    let all = entities(&bytes);
+    if all.is_empty() && nbt::read_root(&bytes).is_err() {
         log::error!("entities of chunk {cx} {cz} are not valid NBT");
-        return Vec::new();
-    };
+    }
+    all
+}
+
+/// The entities in a chunk's region entry.
+pub fn entities(bytes: &[u8]) -> Vec<Compound> {
+    let Ok(mut c) = nbt::read_root(bytes) else { return Vec::new() };
     datafix::folder::record(datafix::Kind::EntityChunk, &mut c);
     c.list("Entities").map_or_else(Vec::new, |l| l.iter().filter_map(|t| t.as_compound().cloned()).collect())
+}
+
+/// A chunk's region entry with these entities.
+pub fn chunk(cx: i32, cz: i32, list: Vec<Compound>) -> Compound {
+    let mut c = Compound::new();
+    c.insert("DataVersion", Tag::Int(DATA_VERSION));
+    c.insert("Position", Tag::IntArray(vec![cx, cz]));
+    c.insert("Entities", Tag::List(10, list.into_iter().map(Tag::Compound).collect()));
+    c
 }
 
 fn read_poi(regions: &mut RegionStore, cx: i32, cz: i32) -> Option<Compound> {
@@ -239,10 +265,7 @@ fn append(regions: &mut RegionStore, cx: i32, cz: i32, list: Vec<Compound>) {
 }
 
 fn write(regions: &mut RegionStore, cx: i32, cz: i32, list: Vec<Compound>) {
-    let mut c = Compound::new();
-    c.insert("DataVersion", Tag::Int(DATA_VERSION));
-    c.insert("Position", Tag::IntArray(vec![cx, cz]));
-    c.insert("Entities", Tag::List(10, list.into_iter().map(Tag::Compound).collect()));
+    let c = chunk(cx, cz, list);
     let mut buf = Vec::with_capacity(1024);
     nbt::write_root(&c, &mut buf);
     if let Err(e) = regions.write(cx, cz, &buf) {
