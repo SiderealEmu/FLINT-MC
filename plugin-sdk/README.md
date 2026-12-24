@@ -5047,3 +5047,10 @@ example C and C++ (`wit-bindgen c`), C# (`componentize-dotnet`) or Go (TinyGo). 
 exports `info`, `content`, `enable`, `disable` and the `events` interface, and imports `server`.
 Nobody has tried those yet. An event that a plugin answers with `unhandled` is not sent to
 it again, so answer `allow` for one that is none of its business this time.
+
+## License
+
+Your plugin can have any license, open or closed, and you may sell it. This folder (the interface,
+the SDKs and the examples) is under your choice of the MIT ([`LICENSE-MIT`](LICENSE-MIT)) or Apache 2.0
+([`LICENSE-APACHE`](LICENSE-APACHE)) license. The server is under the GNU AGPL, with a written permission that
+its license does not reach plugins: see [Licensing](../LICENSING.md).
