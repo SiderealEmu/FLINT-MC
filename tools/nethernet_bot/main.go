@@ -99,6 +99,9 @@ func main() {
 	case "farwalk":
 		n := func(i int, def string) int32 { v, _ := strconv.Atoi(arg(i, def)); return int32(v) }
 		err = farWalk(arg(2, ""), arg(3, "127.0.0.1:25575"), n(4, "32"), n(5, "160"), n(6, "10"), n(7, "10"), n(8, "100"))
+	case "farfly":
+		n := func(i int, def string) int32 { v, _ := strconv.Atoi(arg(i, def)); return int32(v) }
+		err = farFly(arg(2, ""), arg(3, "127.0.0.1:25575"), n(4, "28"), n(5, "40"), secs(6, 30), secs(7, 60), n(8, "0"))
 	case "cavefly":
 		n := func(i int, def string) int32 { v, _ := strconv.Atoi(arg(i, def)); return int32(v) }
 		err = caveFly(arg(2, ""), arg(3, ""), arg(4, ""), arg(5, ""), n(6, "32"), n(7, "20"), n(8, "300"), n(9, "0"), n(10, "0"))
