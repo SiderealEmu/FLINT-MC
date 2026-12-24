@@ -340,6 +340,7 @@ pub(super) fn mob_ent(m: &Mob) -> Ent {
         id: m.id,
         uuid: m.uuid,
         ty: m.ty,
+        own: m.own.map(|o| o.id.as_str()),
         player: false,
         pos: m.pos,
         vel: m.vel,
@@ -435,6 +436,7 @@ pub(super) fn player_ent(p: &Player, now: u64) -> Ent {
         id: p.snap.id,
         uuid: p.snap.uuid,
         ty: mob::types_gen::id::PLAYER,
+        own: None,
         player: true,
         pos,
         vel: [0.0; 3],
@@ -1492,6 +1494,7 @@ impl Sim {
                     }
                 }
                 Action::LastBreath { id, damage, full } => self.mob_is_dying(id, damage, full),
+                Action::Arrived { id, place, there } => self.plugin_arrived(id, place, there),
                 Action::SpearCharge { id } => self.mob_spear_charge(id),
                 Action::RamKnockback { id, target, amount, power, direction } => {
                     let blow = self.scene_now().get(id).map(|e| combat::Blow::by(e, amount, false));

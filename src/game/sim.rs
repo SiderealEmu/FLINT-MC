@@ -298,7 +298,10 @@ mod plants_tests;
 mod growth_tests;
 mod plugin_care;
 mod plugin_commands;
+mod plugin_duties;
 pub mod plugin_fights;
+#[cfg(test)]
+mod plugin_duty_tests;
 #[cfg(test)]
 mod plugin_fight_tests;
 mod plugin_doings;

@@ -1,0 +1,65 @@
+test A guard fights the monsters they see, and goes back to their post
+  Alex joins as an operator in creative
+  Alex runs /guard sword
+  Alex sees "Guard on duty"
+  console runs /summon minecraft:husk 6 -60 0 {NoAI:1b}
+  Alex sees "Halt, husk!"
+  wait 5 seconds
+  check not entity @e[type=husk]
+  check entity @e[type=mannequin,x=0,y=-60,z=0,distance=..1.5]
+
+test An archer shoots from where they stand
+  Alex joins as an operator in creative
+  Alex runs /guard bow
+  console runs /summon minecraft:husk 10 -60 0 {NoAI:1b}
+  Alex hears minecraft:entity.arrow.shoot
+  wait 10 seconds
+  check not entity @e[type=husk]
+  check entity @e[type=mannequin,x=0,y=-60,z=0,distance=..1.5]
+
+test A guard comes along and fights for you
+  Alex joins as an operator in survival
+  Alex runs /guard follow
+  Alex sees "There is no guard near"
+  Alex runs /guard sword
+  Alex runs /guard follow
+  Alex sees "They are with you"
+  Alex walks to 12 -60 0
+  wait 5 seconds
+  check entity @e[type=mannequin,x=12,y=-60,z=0,distance=..7]
+  console runs /summon minecraft:cow 14 -60 0 {NoAI:1b}
+  Alex hits @e[type=cow]
+  Alex sees "Halt, cow!"
+  wait 5 seconds
+  check not entity @e[type=cow]
+
+test A guard walks a round, also after a restart
+  Alex joins as an operator in creative
+  Alex runs /guard sword
+  Alex runs /guard mark
+  Alex sees "Place 1 of the round"
+  Alex runs /guard round
+  Alex sees "Mark two places first"
+  Alex walks to 5 -60 0
+  Alex runs /guard mark
+  Alex runs /guard round
+  Alex sees "They are on their round"
+  wait 6 seconds
+  Alex sees "All is quiet"
+  wait 7 seconds
+  Alex sees "All is quiet"
+  the server restarts
+  Alex joins as an operator in creative
+  wait 8 seconds
+  Alex sees "All is quiet"
+  Alex runs /guard dismiss
+  check not entity @e[type=mannequin]
+
+test The baker runs from monsters
+  Alex joins as an operator in creative
+  Alex runs /guard baker
+  Alex sees "The bakery is open"
+  console runs /summon minecraft:husk 3 -60 0 {NoAI:1b}
+  wait 5 seconds
+  check not entity @e[type=mannequin,x=3,y=-60,z=0,distance=..8]
+  check entity @e[type=husk]
