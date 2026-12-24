@@ -507,13 +507,7 @@ impl Sim {
             if stack.is_empty() {
                 continue;
             }
-            let slot = match stack.component("equippable") {
-                Some(Tag::Compound(c)) => c.str("slot").and_then(|s| mob::slot::NAMES.iter().position(|n| *n == s.strip_prefix("minecraft:").unwrap_or(s))).unwrap_or(mob::slot::MAINHAND),
-                _ => match stack.info().equip_slot {
-                    crate::data::items::slot::NONE => mob::slot::MAINHAND,
-                    e => e as usize - 1,
-                },
-            };
+            let slot = mob::decor::stand::made_for(&stack).unwrap_or(mob::slot::MAINHAND);
             if std::mem::replace(&mut taken[slot], true) {
                 continue;
             }

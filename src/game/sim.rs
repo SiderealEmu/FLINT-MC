@@ -1265,6 +1265,11 @@ fn in_earshot(p: &Player, ev: &Event) -> bool {
         let (dx, dy, dz) = (p.snap.pos.x - x as f64, p.snap.pos.y - y as f64, p.snap.pos.z - z as f64);
         return by == p.snap.id || dx * dx + dy * dy + dz * dz < 1024.0;
     }
+    // (`ChunkMap.getPlayers`: nobody watches the chunks around a body that is gone. All of them
+    // come anew with the next one.)
+    if p.body_gone() && matches!(ev, Event::BlockChanged { .. } | Event::BlocksChanged { .. } | Event::BlockLight { .. } | Event::BlockEntityData { .. }) {
+        return false;
+    }
     let (pos, range) = match *ev {
         // (`ServerLevel.levelEvent`, from the block's corner.)
         Event::LevelEvent { x, y, z, .. } => ([x, y, z].map(f64::from), 64.0),
@@ -2309,11 +2314,11 @@ impl Sim {
             ToGame::Click { id, window, state_id, slot, button, mode } => {
                 let Some(p) = self.players.get_mut(&id) else { return };
                 let guess = p.guess.take();
-                if p.dead || window != p.menu.window {
+                if window != p.menu.window || p.dead && p.snap.edition == Edition::Bedrock {
                     return;
                 }
-                if p.gamemode == 3 {
-                    // Spectators may look but not touch.
+                if p.gamemode == 3 || p.dead {
+                    // Spectators and the dead may look but not touch.
                     self.resync(id);
                     return;
                 }
@@ -2966,7 +2971,8 @@ impl Sim {
         // The blocks the action changed go first, so the client never rolls back to stale ones.
         self.send_block_changes();
         if seq > 0 {
-            if let Some(p) = self.players.get(&id) {
+            // (`hasClientLoaded`: whatever the dead do goes unanswered.)
+            if let Some(p) = self.players.get(&id).filter(|p| !p.dead) {
                 p.send(Event::BlockAck(seq));
             }
         }
@@ -3757,9 +3763,19 @@ impl Sim {
     /// `ServerPlayer.tick`, which comes with the level's entities: what a player digs goes on.
     fn player_in_level(&mut self, id: i32) {
         let Some(p) = self.players.get_mut(&id) else { return };
+        if p.body_gone() {
+            return;
+        }
         // (Before anything that hurts, or a hit would protect for a tick less than it should.)
         p.age = p.age.wrapping_add(1);
         p.invulnerable = p.invulnerable.saturating_sub(1);
+        // `ServerItemCooldowns.onCooldownEnded`.
+        if !p.resting.is_empty() {
+            let over = self.tick + 1;
+            for (group, _) in p.resting.extract_if(.., |(_, until)| *until <= over).collect::<Vec<_>>() {
+                p.send(Event::Cooldown { group, ticks: 0 });
+            }
+        }
         // (The dead go on with it for as long as their body is there.)
         if p.laid_to_rest() {
             return;
@@ -4725,17 +4741,20 @@ impl Sim {
                 interact::Use::Pass => {}
             }
             // Command blocks hand their data to operators in creative mode (cmdblock.rs).
-            if self.command_block_use(id, [x, y, z], clicked) || self.game_master_block_use(id, [x, y, z], clicked) {
+            // (From here on what `useWithoutItem` does, but for vaults and ore: with the main hand
+            // alone.)
+            let bare = hand == 0;
+            if bare && (self.command_block_use(id, [x, y, z], clicked) || self.game_master_block_use(id, [x, y, z], clicked)) {
                 self.swing_java(id);
                 return self.adv_block_answers([x, y, z]);
             }
-            if let Some(kind) = menu::screen_of(registry().block_of(clicked).name) {
+            if let Some(kind) = menu::screen_of(registry().block_of(clicked).name).filter(|_| bare) {
                 self.open_screen(id, kind, [x, y, z]);
                 self.swing_java(id);
                 return self.adv_block_answers([x, y, z]);
             }
             let may_build = self.players.get(&id).is_some_and(|p| p.gamemode != 2);
-            if self.redstone_use([x, y, z], clicked, may_build) {
+            if bare && self.redstone_use([x, y, z], clicked, may_build) {
                 // (A button that is in already takes the click without an answer.)
                 if kind::of(clicked) != Kind::Button || !kind::get_bool(clicked, "powered") {
                     self.swing_java(id);
@@ -4746,11 +4765,11 @@ impl Sim {
                 self.swing_server(id);
                 return self.adv_used_on_block([x, y, z], &stack);
             }
-            if self.bell_use([x, y, z], clicked, face, cursor[1] as f64) {
+            if bare && self.bell_use([x, y, z], clicked, face, cursor[1] as f64) {
                 self.swing(id);
                 return self.adv_block_answers([x, y, z]);
             }
-            if self.plant_use([x, y, z], clicked, &stack, Some(id)) {
+            if bare && self.plant_use([x, y, z], clicked, &stack, Some(id)) {
                 self.swing(id);
                 return self.adv_block_answers([x, y, z]);
             }
@@ -4765,7 +4784,7 @@ impl Sim {
                     return self.adv_used_on_block([x, y, z], &stack);
                 }
             }
-            if let Some(changes) = place::interact(&world, x, y, z, clicked, &c) {
+            if let Some(changes) = bare.then(|| place::interact(&world, x, y, z, clicked, &c)).flatten() {
                 // Doors and gates: vanilla flags 10 (no neighbour updates; the other half
                 // follows through its shape update); trapdoors flag 2.
                 let flags = match super::kind::of(clicked) {
@@ -5242,6 +5261,13 @@ impl Sim {
         let let_go = self.item_let_go(id);
         let Some(p) = self.players.get_mut(&id) else { return };
         let Some(u) = p.using.take() else { return };
+        // (Those of bows and tridents: `release_projectile_item`.)
+        let slot = if u.hand == 0 { p.inv.selected } else { inventory::OFFHAND };
+        let used = Some(p.inv.slots[slot].clone()).filter(|s| s.id == u.item);
+        if let Some(used) = used.filter(|s| s.info().name == "spyglass" || s.info().name == "crossbow" && !projectile::charged(s).is_empty()) {
+            self.after_use(id, slot, &used, false);
+        }
+        let Some(p) = self.players.get(&id) else { return };
         if crate::data::items::item(u.item).name == "spyglass" {
             // `SpyglassItem.stopUsing`.
             let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
@@ -5617,7 +5643,8 @@ impl Sim {
         (p.stance.crouching, p.stance.sprinting) = (p.env.sneaking, p.sprinting);
         p.death_ticks = 0;
         p.health = 0.0;
-        p.using = None;
+        // (`updatingUsingItem`: what it ate or held up falls out of its hands.)
+        let lets_go = p.using.take().is_some() && !keep && p.snap.edition == Edition::Java;
         p.fall_distance = 0.0;
         (p.env.fire, p.env.burns, p.env.frozen) = (0, false, 0);
         p.health_dirty = true;
@@ -5630,6 +5657,9 @@ impl Sim {
         }
         for s in drops {
             self.throw_from(id, s, true);
+        }
+        if lets_go {
+            self.broadcast(Event::Using { id, hand: None });
         }
         if killer_type == Some(mob::types_gen::id::WITHER as i32) {
             self.wither_rose(pos);
@@ -5683,7 +5713,7 @@ impl Sim {
         p.dead = false;
         p.lands_in_a_new_body(self.s.gamemode);
         p.death_ticks = 0;
-        p.age = 0;
+        (p.age, p.level_up_age) = (0, 0);
         self.arrivals = self.arrivals.wrapping_add(1);
         let place = Some((self.next_id.wrapping_sub(1), self.arrivals));
         (p.place, p.listed) = (super::player::Place { online: place, level: place }, Default::default());

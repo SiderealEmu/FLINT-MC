@@ -14,6 +14,9 @@ pub const OFFHAND: usize = 40;
 pub const CRAFT: usize = 41; // 41..45: the 2×2 grid
 pub const RESULT: usize = 45;
 pub const SIZE: usize = 46;
+/// Behind them, for `at` and `set` alone: what is in `Inventory::tack`.
+pub const BODY: usize = SIZE;
+pub const SADDLE: usize = SIZE + 1;
 const TACK: [&str; 2] = ["body", "saddle"];
 
 /// Java container_click modes.
@@ -31,7 +34,7 @@ pub mod mode {
 pub struct Inventory {
     pub slots: Vec<ItemStack>,
     /// What horses wear: body armour and saddle. Players have these places too, but no screen
-    /// shows them: only commands get there.
+    /// shows them: only commands, dispensers and items made for it get there.
     pub tack: [ItemStack; 2],
     /// The stack held by the mouse (Java) while a screen is open.
     pub cursor: ItemStack,
@@ -141,10 +144,19 @@ fn armor_kind(i: usize) -> Option<u8> {
 }
 
 impl Inventory {
+    /// What a slot holds, body armour and saddle included.
+    pub fn at(&self, i: usize) -> &ItemStack {
+        self.slots.get(i).unwrap_or_else(|| &self.tack[i - SIZE])
+    }
+
     pub fn set(&mut self, i: usize, mut s: ItemStack) {
         // (Some air is no more than none.)
         if s.is_empty() {
             s = ItemStack::EMPTY;
+        }
+        if i >= SIZE {
+            self.tack[i - SIZE] = s;
+            return;
         }
         if self.slots[i] != s {
             self.slots[i] = s;
@@ -228,7 +240,7 @@ impl Inventory {
         match i {
             RESULT => false,
             _ => match armor_kind(i) {
-                Some(k) => s.info().equip_slot == k,
+                Some(k) => crate::game::mob::pickup::fits_player(s, k),
                 None => true,
             },
         }

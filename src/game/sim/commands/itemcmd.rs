@@ -178,23 +178,7 @@ pub(in crate::game::sim) fn is_container(ty: &str) -> bool {
 /// The equipment slot an item goes to (vanilla `getEquipmentSlotForItem`), as
 /// `items::slot` numbers.
 fn equip_slot_of(s: &ItemStack) -> u8 {
-    use crate::data::items::slot;
-    if let Some(Tag::Compound(c)) = s.component("equippable") {
-        return match c.str("slot").map(|x| x.strip_prefix("minecraft:").unwrap_or(x)) {
-            Some("feet") => slot::FEET,
-            Some("legs") => slot::LEGS,
-            Some("chest") => slot::CHEST,
-            Some("head") => slot::HEAD,
-            Some("body") => slot::BODY,
-            Some("saddle") => slot::SADDLE,
-            Some("offhand") => slot::OFFHAND,
-            _ => slot::MAINHAND,
-        };
-    }
-    match s.info().equip_slot {
-        slot::NONE => slot::MAINHAND,
-        e => e,
-    }
+    crate::game::mob::decor::stand::made_for(s).map_or(crate::data::items::slot::MAINHAND, |s| s as u8 + 1)
 }
 
 /// A mob's equipment index for a vanilla slot number.

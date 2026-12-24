@@ -136,6 +136,64 @@ fn the_dead_leave_the_world_after_a_second() {
     assert!(t.mobs.seen[&b].contains(&cow));
 }
 
+/// Around a body that is gone nobody watches the blocks and nobody stands on anybody's locator bar;
+/// what its player does goes unanswered, and what it earns shows after the rebirth.
+#[test]
+fn the_world_stands_still_behind_the_death_screen() {
+    let mut t = sim("track-dead-world");
+    let (a, mut ra) = join(&mut t, [0.5, -60.0, 0.5]);
+    let (b, mut rb) = join(&mut t, [2.5, -60.0, 40.5]);
+    for id in [a, b] {
+        let p = t.players.get_mut(&id).unwrap();
+        (p.age, p.view) = (1, 10);
+    }
+    t.rules.set("locator_bar", 1);
+    // What the player hears of a block, how often it is answered, and the news of its locator bar.
+    let news = |rx: &mut Rx| {
+        let (mut blocks, mut answers, mut bar) = (0, 0, Vec::new());
+        while let Ok(e) = rx.try_recv() {
+            match &*e {
+                Event::BlockChanged { .. } | Event::BlocksChanged(_) => blocks += 1,
+                Event::BlockAck(_) => answers += 1,
+                Event::Cmd(c) => {
+                    if let command_out::CmdEvent::Waypoints { batch, picks } = &**c {
+                        bar.extend(picks.iter().map(|&i| batch.msgs[i as usize].op));
+                    }
+                }
+                _ => {}
+            }
+        }
+        (blocks, answers, bar)
+    };
+    let stone = kind::default_state("stone");
+    let turn = |t: &mut TestSim, y: i32| {
+        t.set_block(1, y, 1, stone, true);
+        t.ack(b, 1);
+        t.tick_waypoints();
+    };
+    turn(&mut t, -59);
+    let _ = (news(&mut ra), news(&mut rb));
+    let p = t.players.get_mut(&b).unwrap();
+    (p.dead, p.death_ticks) = (true, 10);
+    turn(&mut t, -58);
+    let (blocks, answers, _) = news(&mut rb);
+    assert_eq!((blocks, answers), (1, 0), "the body still lies there");
+    t.players.get_mut(&b).unwrap().death_ticks = 20;
+    turn(&mut t, -57);
+    assert_eq!(news(&mut rb), (0, 0, vec![1]));
+    let (blocks, _, bar) = news(&mut ra);
+    assert_eq!((blocks, bar), (2, vec![1]));
+    let age = t.players[&b].age;
+    t.player_in_level(b);
+    assert_eq!(t.players[&b].age, age, "it ages no more");
+    t.respawn(b);
+    t.players.get_mut(&b).unwrap().age = 1;
+    let _ = (news(&mut ra), news(&mut rb));
+    turn(&mut t, -56);
+    assert_eq!(news(&mut rb), (1, 1, vec![0]));
+    assert_eq!(news(&mut ra).2, [0]);
+}
+
 /// How long a tick's look takes with a thousand players who all move
 /// (`cargo test --release -- --ignored a_thousand_players --nocapture`).
 #[test]

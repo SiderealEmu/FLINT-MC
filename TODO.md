@@ -314,8 +314,10 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] What flies, at random (`tools/parity/flight_fuzz.py`): arrows, tridents, potions, pearls, wind
   charges, fireballs, fireworks, items and orbs against any block, frames, boats, mobs and players
 - [x] What players' games are told, packet by packet, at random (`told_fuzz.py`, `forms_fuzz.py`,
-  `edges_fuzz.py`, `guess_fuzz.py`, `decor_fuzz.py` and `rules_fuzz.py` in `tools/parity`): commands,
-  editors and menus, the edges of the world, clicks a game foretells, what hangs and stands, game rules
+  `edges_fuzz.py`, `guess_fuzz.py`, `decor_fuzz.py`, `rules_fuzz.py`,
+  `states_fuzz.py` and `made_fuzz.py` in `tools/parity`): commands, editors and menus, the edges of the world, clicks a game foretells, what
+  hangs and stands, game rules, players who are dead, asleep, riding, spectating or busy,
+  items as data packs make them
 - [x] The world stands still around a player who stays on the death screen: dropped things wait
 - [x] A world goes from vanilla to Flint and back (`tools/parity/world_swap.py`): every mob and thing,
   every block state, village, raid, dragon, rules, scores and the player, all as they were, file by file

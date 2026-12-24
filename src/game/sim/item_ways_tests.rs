@@ -2,7 +2,7 @@
 
 use super::environment_tests::join;
 use super::interact_tests::{Rx, block, click, drain, held, sounds, survival};
-use super::redstone_tests::{TestSim, sim, st};
+use super::redstone_tests::{TestSim, sim, st, stack};
 use super::update::P;
 use super::*;
 
@@ -125,6 +125,27 @@ fn a_pearl_rests_as_long_as_it_says() {
     s.use_item(id, 0);
     s.use_item(id, 0);
     assert_eq!(held(&s, id), ("snowball", 1), "the second has to wait");
+    // The end of each rest is told once.
+    drain(&mut rx);
+    let ends = |rx: &mut Rx| drain(rx).iter().filter_map(|e| if let Event::Cooldown { group, ticks: 0 } = &**e { Some(group.to_string()) } else { None }).collect::<Vec<_>>();
+    wait(&mut s, id, 25);
+    assert_eq!(ends(&mut rx), ["ender_pearl"]);
+    wait(&mut s, id, 25);
+    assert_eq!(ends(&mut rx), ["snowball"]);
+}
+
+#[test]
+fn a_bow_and_a_spyglass_rest_once_let_go() {
+    let (mut s, id, mut rx) = with("ways_bow", "bow", 1);
+    for (item, held_for, rests) in [("bow", 1, false), ("bow", 20, true), ("spyglass", 1, true)] {
+        s.players.get_mut(&id).unwrap().inv.set(9, stack("arrow", 5));
+        hold(&mut s, id, &format!("{item}[use_cooldown={{seconds:2}}]"), 1);
+        s.use_item(id, 0);
+        wait(&mut s, id, held_for);
+        drain(&mut rx);
+        s.handle(ToGame::ReleaseUse { id });
+        assert_eq!(drain(&mut rx).iter().any(|e| matches!(&**e, Event::Cooldown { ticks: 40, .. })), rests, "{item} held for {held_for}");
+    }
 }
 
 #[test]

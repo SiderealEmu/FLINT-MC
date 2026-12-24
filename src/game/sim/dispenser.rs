@@ -16,7 +16,6 @@
 use super::hopper::{Face, Inv};
 use super::update::*;
 use super::*;
-use crate::data::items::slot as eslot;
 use crate::game::fluid;
 use crate::game::mob::own;
 use crate::game::kind::{self, Kind};
@@ -316,6 +315,8 @@ impl Sim {
                     Res::Stop
                 }
             }
+            // (`canEquipWithDispenser`)
+            Behavior::Equip if stack.own_equippable().is_ok_and(|c| c.bool("dispensable") == Some(false)) => Res::Failure,
             Behavior::Equip => match self.equip_player(src, stack) {
                 Res::Failure if self.dispense_onto_mob(src.front(), stack) => Res::Success(stack.clone()),
                 Res::Failure if self.dispense_onto_stand(src.front(), stack) => Res::Success(stack.clone()),
@@ -676,27 +677,22 @@ impl Sim {
     /// `EquipDispenseBehavior` for players: armor, heads, carved pumpkins, elytra and
     /// shields go onto the first player in the block in front with that slot free.
     fn equip_player(&mut self, src: &Src, stack: &mut ItemStack) -> Res {
-        let slot = match stack.info().equip_slot {
-            eslot::HEAD => inventory::HEAD,
-            eslot::CHEST => inventory::CHEST,
-            eslot::LEGS => inventory::LEGS,
-            eslot::FEET => inventory::FEET,
-            eslot::OFFHAND => inventory::OFFHAND,
-            _ => return Res::Failure,
-        };
+        use crate::game::mob::{decor::stand, pickup};
+        let Some(made) = stand::made_for(stack).filter(|&s| pickup::fits_player(stack, s as u8 + 1)) else { return Res::Failure };
+        let slot = super::equip::inventory_slot(made);
         let f = src.front();
         let bb = Aabb { min: [f[0] as f64, f[1] as f64, f[2] as f64], max: [f[0] as f64 + 1.0, f[1] as f64 + 1.0, f[2] as f64 + 1.0] };
         let target = self
             .players
             .values()
-            .filter(|p| !p.dead && p.gamemode != 3 && p.inv.slots[slot].is_empty())
+            .filter(|p| !p.dead && p.gamemode != 3 && p.inv.at(slot.unwrap_or(p.inv.selected)).is_empty())
             .filter(|p| p.bb().intersects(&bb))
             .map(|p| p.snap.id)
             .min();
         let Some(id) = target else { return Res::Failure };
         let one = stack.split(1);
         if let Some(p) = self.players.get_mut(&id) {
-            p.inv.set(slot, one);
+            p.inv.set(slot.unwrap_or(p.inv.selected), one);
         }
         Res::Success(stack.clone())
     }
