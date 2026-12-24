@@ -130,10 +130,16 @@ class Bot(CommandBot):
         while secs > 2:   # a long wait lets the others answer too
             self.pumped = time.time()
             super().pump(1)
+            if self.state == 'play':
+                for _ in range(20): self.send(13)
             secs -= 1
             self.others()
         self.pumped = time.time()
         super().pump(secs)
+        # A game says at the end of each of its ticks that it is over, which is how the anti-cheat knows
+        # how long something took.
+        if self.state == 'play':
+            for _ in range(round(secs * 20)): self.send(13)
 
     def others(self):
         for other in list(Bot.online):
@@ -1740,10 +1746,13 @@ def wind_rose(op):
     # (Its eight states are on the powered harp's notes 17 to 24.)
     state = lambda points, lit: harp + 2 * (17 + ['north', 'east', 'south', 'west'].index(points) * 2 + lit) - 1
     seen = []
+    # (Standing where that side is in sight: the anti-cheat minds others.)
+    see = lambda dx, dz: op.run('tp PlugOp %d.5 %d %d.5' % (at[0] + dx, fy, at[2] + dz), 0.4)
     for face in (4, 1, 3, 1):
+        see(0, 2) if face == 3 else see(-2, 0)
         op.events.clear(); op.use_on(*at, face); op.pump(0.4); seen.append(updates(op, at)[-1:])
     want = [[state('west', 0)], [state('west', 1)], [state('south', 1)], [state('south', 0)]]
-    op.use_on(*at, 5); op.pump(0.2); op.use_on(*at, 1); op.pump(0.2)
+    see(2, 0); op.use_on(*at, 5); op.pump(0.2); op.use_on(*at, 1); op.pump(0.2)
     there = passed(op, 'if block %d %d %d gems:wind_rose[points=east,lit=true]' % at) and not passed(op, 'if block %d %d %d gems:wind_rose[lit=false]' % at)
     expect(seen == want and there, f'a block has several properties of its own, each changed alone ({seen}, {want}, {there})')
     op.run('setblock %d %d %d minecraft:air' % at)
@@ -2505,12 +2514,12 @@ def machines(op):
     op.run('item replace entity PlugOp hotbar.8 with gems:ruby_block 4')
     op.send(54, struct.pack('>h', 8)); op.pump(0.2)
     op.pk.clear()
-    op.use_on(*ruby, 5); op.pump(0.5)
+    op.use_on(*ruby, 4); op.pump(0.5)
     wall = bars(op)
     op.pk.clear()
     op.use_on(ruby[0], fy - 1, ruby[2] + 1, 1); op.pump(0.5)
     beside = bars(op)
-    expect(any('A ruby wall!' in b for b in wall) and not beside and passed(op, 'if block %d %d %d gems:ruby_block' % (ruby[0] + 1, fy, ruby[2])),
+    expect(any('A ruby wall!' in b for b in wall) and not beside and passed(op, 'if block %d %d %d gems:ruby_block' % (ruby[0] - 1, fy, ruby[2])),
            f'the plugin is told the side a block is put against ({wall}, {beside})')
     op.run('fill %d %d %d %d %d %d minecraft:air' % (x + 1, fy, z - 2, x + 5, fy + 1, z + 4))
     op.run('item replace entity PlugOp hotbar.8 with minecraft:air')
@@ -6324,7 +6333,7 @@ def mason(op, user, folder):
     op.run('mason wand', 0.4); op.send(54, struct.pack('>h', 0)); op.pump(0.2)
     op.pk.clear(); op.dig(x, y, z); op.pump(0.4)
     first = [d for p, d in op.pk if f'Corner 1: {x} {y} {z}'.encode() in d]
-    op.pk.clear(); op.use_on(x + 2, y + 1, z + 1); op.pump(0.4)
+    op.pk.clear(); op.use_on(x + 2, y + 1, z + 1, 4); op.pump(0.4)
     second = [d for p, d in op.pk if f'Corner 2: {x + 2} {y + 1} {z + 1}'.encode() in d and b'(12 blocks)' in d]
     expect(first and second and there(f'if block {x} {y} {z} oak_stairs') and there(f'if block {x + 2} {y + 2} {z + 1} air'), f'the axe marks two corners and does nothing else ({len(first)}, {len(second)})')
     op.run('mason size'); r = said()
@@ -6666,6 +6675,51 @@ def watchman(op, user):
     expect('The raiders went home' in r, f'a raid that is called off, too ({r})')
     op.run('difficulty easy'); op.run('kill @e[type=villager,distance=..60]'); op.run('kill @e[type=mannequin,distance=..60]')
     op.run(f'fill {x} {y} {z + 2} {x + 6} {y} {z + 6} air')
+
+def kennel(op, user):
+    """The kennel plugin (API 0.97): pets and horses that only their owner leads, rides and hurts, and that come,
+    stay and change hands."""
+    x, y, z = 470, -60, 340
+    plain = lambda lines: [re.sub('§.', '', l) for l in lines]
+    whose = lambda what, near=60: passed(op, 'positioned %d %d %d if entity @e[distance=..%d,%s]' % (x, y, z, near, what))
+    user.send(12, vi(0)); user.pump(0.3)   # (main() has had them killed)
+    for name in ('PlugOp', 'PlugUser'): op.run(f'clear {name}'); op.run(f'gamemode survival {name}')
+    op.run(f'fill {x - 6} {y} {z - 6} {x + 8} {y + 2} {z + 8} air')
+    op.run(f'tp PlugUser {x + 2}.5 {y} {z + 2}.5 90 15', 0.3); op.run(f'tp PlugOp {x}.5 {y} {z - 1}.5 0 15', 0.8)
+    ints = ','.join(str(i) for i in struct.unpack('>4i', uuid.UUID(offline_uuid('PlugOp')).bytes))
+    def summon(what, dx, dz, more=''):
+        op.pk.clear(); op.run('summon %s %d.5 %d %d.5 {NoAI:1b,Tame:1b,Owner:[I;%s]%s}' % (what, x + dx, y, z + dz, ints, more), 0.5)
+        return [rvi(d, 0)[0] for d in op.got(1)][0]
+    horse = summon('horse', 0, 2)
+    r = [plain(op.run('pets')), plain(user.run('pets'))]
+    expect(r == [["This horse is PlugOp's"]] * 2, f'/pets tells whose the horse is ({r})')
+    def clicks(bot, item=None):
+        name = 'PlugOp' if bot is op else 'PlugUser'
+        op.run(f'item replace entity {name} hotbar.0 with {item or "air"}', 0.2); bot.send(54, struct.pack('>h', 0)); bot.pump(0.2)
+        op.pk.clear(); bot.pk.clear(); bot.send(26, vi(horse) + vi(0) + b'\0' + b'\0'); bot.pump(0.4); op.pump(0.1)
+        return [re.sub('§.', '', b) for b in bars(bot)]
+    said = clicks(user, 'lead')
+    expect(said == ["This is PlugOp's"] and not whose('type=horse,nbt={leash:{}}') and passed(op, 'if items entity PlugUser hotbar.0 lead'), f'a stranger puts no lead on it, and keeps it ({said})')
+    user.pk.clear(); user.send(1, vi(horse)); user.pump(0.4); op.pump(0.1)
+    expect([re.sub('§.', '', b) for b in bars(user)] == ["This is PlugOp's"] and not op.got(26), f'nor do they hurt it ({bars(user)}, {op.got(26)})')
+    said = clicks(user)
+    expect(said and not passed(op, 'as PlugUser on vehicle if entity @s'), f'nor ride it ({said})')
+    clicks(op, 'lead'); led = passed(op, 'positioned %d %d %d as @e[type=horse,distance=..9] on leasher if entity @s[name=PlugOp]' % (x, y, z))
+    expect(led, 'its owner leads it')
+    user.chat.clear(); r = plain(op.run('pets give PlugUser')); user.pump(0.3)
+    expect(r == ["This horse is PlugUser's now"] and plain(user.chat) == ['PlugOp gave you a horse'], f'/pets give gives it away ({r}, {user.chat})')
+    said = clicks(op)
+    expect(said == ["This is PlugUser's"], f'and then it is somebody else\'s ({said})')
+    clicks(user); mounted = passed(op, 'as PlugUser on vehicle if entity @s[type=horse]')
+    expect(mounted, 'who rides it')
+    summon('wolf', 6, 6)
+    r = plain(op.run('pets stay')); sits = whose('type=wolf,nbt={Sitting:1b}')
+    expect(r == ['1 stay where they are'] and sits, f'/pets stay has a dog sit ({r}, {sits})')
+    r = plain(op.run('pets come')); there = passed(op, 'at PlugOp if entity @e[type=wolf,distance=..1,nbt={Sitting:0b}]')
+    expect(r == ['1 came to you'] and there, f'/pets come has it come ({r}, {there})')
+    op.run('kill @e[type=horse,distance=..60]'); op.run('kill @e[type=wolf,distance=..60]'); op.run('kill @e[type=item,distance=..60]')
+    for name in ('PlugOp', 'PlugUser'): op.run(f'clear {name}')
+    op.run('gamemode creative PlugOp')
 
 def claims(op, user):
     """The claims plugin (API 0.96): land where nobody but its owner breaks, places, opens or pours anything. What a
@@ -7535,11 +7589,12 @@ def main():
     has_wardrobe = any('wardrobe' in x for x in r)
     has_watchman = any('watchman' in x for x in r)
     has_claims = any('claims' in x for x in r)
+    has_kennel = any('kennel' in x for x in r)
     has_gallery = any('gallery' in x for x in r)
     has_sheriff = any('sheriff' in x for x in r)
     has_wagon = any('wagon' in x for x in r)
     has_rigging = any('rigging' in x for x in r)
-    count = has_claims + has_watchman + has_sheriff + has_gallery + has_wardrobe + has_masks + has_cinema + has_hub + has_warps + has_quiz + has_wagon + has_votes + has_mason + has_realms + has_outlook + has_survey + has_almanac + has_tongues + has_rigging + has_vats + has_runes + has_smithy + has_locks + has_graves + 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market + has_fortune
+    count = has_kennel + has_claims + has_watchman + has_sheriff + has_gallery + has_wardrobe + has_masks + has_cinema + has_hub + has_warps + has_quiz + has_wagon + has_votes + has_mason + has_realms + has_outlook + has_survey + has_almanac + has_tongues + has_rigging + has_vats + has_runes + has_smithy + has_locks + has_graves + 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market + has_fortune
 
     op.run(f'tp PlugOp 20 {y + 5} 20', 0.4)
     r = op.run('spawn', 0.8)
@@ -7547,7 +7602,7 @@ def main():
 
     # Every part, or those named after the server's folder: with a server each, two halves
     # run at the same time (`gems`, and `warden permissions items menus bank staff`).
-    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'market', 'worlds', 'fortune', 'quiz', 'graves', 'locks', 'smithy', 'runes', 'vats', 'rigging', 'tongues', 'almanac', 'survey', 'outlook', 'realms', 'mason', 'warps', 'hub', 'cinema', 'masks', 'wardrobe', 'gallery', 'sheriff', 'watchman', 'claims', 'votes', 'wagon', 'care']
+    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'market', 'worlds', 'fortune', 'quiz', 'graves', 'locks', 'smithy', 'runes', 'vats', 'rigging', 'tongues', 'almanac', 'survey', 'outlook', 'realms', 'mason', 'warps', 'hub', 'cinema', 'masks', 'wardrobe', 'gallery', 'sheriff', 'watchman', 'claims', 'kennel', 'votes', 'wagon', 'care']
     if has_warden and 'warden' in parts:
         warden(op, user, out, folder)
         warden_events(op, folder)
@@ -7701,6 +7756,8 @@ def main():
         watchman(op, user)
     if has_claims and 'claims' in parts:
         claims(op, user)
+    if has_kennel and 'kennel' in parts:
+        kennel(op, user)
     if has_wardrobe and 'wardrobe' in parts:
         user = wardrobe(op, user, out, folder)
     if has_gallery and 'gallery' in parts:

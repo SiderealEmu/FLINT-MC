@@ -229,13 +229,15 @@ impl Plugin for Claims {
         Outcome::allow_if(block.is_none_or(|b| self.may_both(&player, b, &server::get_block(b))) && next.is_none_or(|n| self.may(&player, n)))
     }
     fn on_interact_entity(&mut self, player: Player, entity: Entity, _hand: Hand) -> Outcome {
-        Outcome::allow_if(self.may(&player, entity.location.block()))
+        // (Whose dog runs onto the land of somebody else may call it off.)
+        Outcome::allow_if(entity.belongs_to(&player) || self.may(&player, entity.location.block()))
     }
     fn on_plate_press(&mut self, pos: BlockPos, _block: String, by: Entity) -> Outcome {
         Outcome::allow_if(self.may_by(Some(by.id), pos))
     }
     fn on_mount(&mut self, rider: Entity, vehicle: Entity) -> Outcome {
-        Outcome::allow_if(self.may_by(Some(rider.id), vehicle.location.block()))
+        let own = server::get_player(rider.id).is_some_and(|p| vehicle.belongs_to(&p));
+        Outcome::allow_if(own || self.may_by(Some(rider.id), vehicle.location.block()))
     }
 
     // ---------- what they do from afar ----------
@@ -284,6 +286,15 @@ impl Plugin for Claims {
             let harmless = |e: &Entity| HARMLESS.contains(&e.kind.as_str()) || e.kind == "minecraft:falling_block" && straight(&e.location);
             cause != BlockCause::Entity || from.entity.is_some_and(|e| harmless(&e))
         }))
+    }
+    fn on_lightning(&mut self, at: Location, _cause: BoltCause, by: Option<Entity>) -> Outcome {
+        // A storm turns villagers to witches and pigs to worse. What a rod draws is as somebody wants it.
+        let pos = at.block();
+        let rod = [pos, pos.offset(0, -1, 0)].iter().any(|b| server::get_block(*b).contains("lightning_rod"));
+        Outcome::allow_if(match by {
+            Some(by) => self.may_by(Some(by.id), pos),
+            None => rod || self.at(pos).is_none(),
+        })
     }
     fn on_portal_open(&mut self, _way: PortalWay, blocks: Vec<BlockPos>) -> Outcome {
         let from = server::get_origin();

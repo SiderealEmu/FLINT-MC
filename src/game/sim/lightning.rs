@@ -393,8 +393,12 @@ impl Sim {
         if !self.is_raining_at(pos) {
             return;
         }
+        let at = [pos[0] as f64 + 0.5, pos[1] as f64, pos[2] as f64 + 0.5];
+        if !self.plugin_lightning(at, crate::plugin::BoltCause::Weather, None) {
+            return;
+        }
         let trap = self.thunder_trap(pos);
-        self.strike_lightning([pos[0] as f64 + 0.5, pos[1] as f64, pos[2] as f64 + 0.5], None, trap);
+        self.strike_lightning(at, None, trap);
     }
 
     /// The skeleton trap roll of `tickThunder` (`spawn_mobs`, effective difficulty / 100, no
@@ -535,6 +539,9 @@ impl Sim {
             return;
         }
         let cause = owner.filter(|o| self.players.contains_key(o));
+        if !self.plugin_lightning(at, crate::plugin::BoltCause::Enchantment, owner) {
+            return;
+        }
         self.strike_lightning(at, cause, false);
         self.sound_at(at, "item.trident.thunder", "item.trident.thunder", 5.0, 1.0);
     }
