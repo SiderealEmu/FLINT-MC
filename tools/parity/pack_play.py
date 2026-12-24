@@ -396,6 +396,12 @@ def chance(line):
     return re.match(r"(remove_entities|set_entity_data|take_item_entity|add_entity) (item|experience_orb)\b|set_entity_data me 18=|Experience Orb ", line)
 
 
+def orbs(name, line):
+    """How much of the experience of something killed or mined Ann has by now: players pick orbs up
+    in a frozen game too, so that hangs on how long each server took over the last commands."""
+    return re.search(r"blow|killed|gone|mined|broken", name) and re.match(r'\W*(Score|XpTotal|XpLevel|XpP)\b', line)
+
+
 def masked(x):
     return re.sub(r"-?\d+(\.\d+)?(E-?\d+)?", "#", x)
 
@@ -439,7 +445,12 @@ def main():
     todo += [(f"function {n}", [f"execute as Ann at @s run function {n}{pack.arguments(n)}"]) for n in names]
     both(lambda s: s.reset())
     began, told, count = time.time(), collections.Counter(), 0
-    at_start = differing(*both(lambda s: s.play([])))
+    # (Players' ticks go on while the storages are emptied one by one: once more, then.)
+    for _ in range(3):
+        at_start = differing(*both(lambda s: s.play([])))
+        if not at_start:
+            break
+        both(lambda s: s.reset())
     if at_start:
         report("at the start", at_start, told)
     before = []
@@ -470,7 +481,7 @@ def main():
             steady = set.intersection(*(set(d) for d in theirs))
             LOOSE.update(k for k in found if k.startswith(("scores of ", "storage ")) and len(mine[k]) > 1)
             kept = {k: theirs[-1][k] for k in steady if not (len(mine[k]) > 1 and masked(theirs[-1][k][1]) in {masked(x) for x in mine[k]})}
-            kept = {k: x for k, x in kept.items() if not all(chance(y) for z in lines_apart(k, *x) for y in z)}
+            kept = {k: x for k, x in kept.items() if not all(chance(y) or orbs(name, y) for z in lines_apart(k, *x) for y in z)}
             if kept or not past and not before:
                 break
         if kept:
