@@ -169,6 +169,8 @@ pub struct Engine {
     /// Positions whose blocks changed and are not sent yet (vanilla sends each changed block
     /// once, with its state at that moment, after the tick's block work).
     pub pending: Vec<P>,
+    /// What changed lately, for the anti-cheat.
+    pub recent: crate::game::guard::Recent,
     pub pending_set: rustc_hash::FxHashSet<P>,
     /// Of those, the ones that held water before the change (`WAS_*` bits, looked up only):
     /// Bedrock clients keep water in a second block layer that has to be sent as well.
@@ -439,6 +441,9 @@ impl Sim {
         }
         let list = std::mem::take(&mut self.eng.pending);
         self.eng.pending_set.clear();
+        if self.s.guard.any() {
+            self.eng.recent.note(self.tick, list.iter().copied());
+        }
         let water = std::mem::take(&mut self.eng.pending_water);
         // By chunk section, in the order they changed (`ChunkHolder.broadcastChanges`).
         let mut sections: Vec<SectionChange> = Vec::new();

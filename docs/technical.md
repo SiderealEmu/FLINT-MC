@@ -367,7 +367,8 @@ what it sends.
   and exhaustion, natural regeneration and starvation, fall and void damage, melee PvP with
   attack cooldown, critical hits, sweeping, knockback and armour, eating, death messages,
   death drops and respawn. Java and Bedrock players fight by one set of rules, Java's by
-  default or Bedrock's ([Combat and reach](combat.md)). Player data (inventory, health,
+  default or Bedrock's ([Combat and reach](combat.md)), and a built-in
+  [anti-cheat](anti-cheat.md) undoes flying, speeding, far reach and too fast digging. Player data (inventory, health,
   food, XP, position) is saved in vanilla's `players/data/<uuid>.dat` format, and vanilla
   26.4.1 reads Flint's saves.
 - Creative mode: Java creative inventory, and Bedrock's creative inventory with
@@ -1438,6 +1439,15 @@ rules = "java"            # java | bedrock; single rules (attack_cooldown, sweep
 entity_reach_buffer = 3.0 # blocks past a player's own reach a hit still counts (lag)
 block_reach_buffer = 1.0  # the same for breaking, placing and using blocks
 bedrock_cooldown_indicator = "actionbar"   # dots for Bedrock players without the look: actionbar | title | off
+
+[anticheat]               # undoes what no honest game does, see docs/anti-cheat.md
+enabled = true
+movement = "correct"      # correct | watch (only tell) | off
+combat = "correct"
+blocks = "correct"
+tolerance = 1.0           # higher: players get away with more before anything happens
+tell_operators = true
+kick_after = 0            # kick after this many corrections within a minute; 0 = never
 
 [looks]                   # a resource pack gives one edition's players the other's look
 style = "rules"           # rules (follow [combat] rules) | java | bedrock | off
@@ -2711,6 +2721,7 @@ tools/
   link_bench.py      how a join goes over slow, far and lossy lines (network namespaces, Linux and root)
   tune_bot.py        scripted Java players for the device-aware tuning checks
   far_bot.py         scripted Java player for the far terrain checks
+  anticheat_bot.py   scripted cheats, and honest players on bad lines, against the anti-cheat
   fly_bot.py         fast flight at large render distances, with slow frames
   bedrock_diff/      compares Flint with Mojang's Bedrock server, packet by packet (see its README)
 bench/run_bench.py   benchmark harness (Linux; reads /proc)

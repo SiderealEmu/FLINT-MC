@@ -127,8 +127,6 @@ These come after vanilla parity, in roughly this order:
   everyone. It's optional: Flint will run just as well on one small machine.
 - **Instant backups and rollbacks.** Quick snapshots, and undoing one player's or one area's
   changes.
-- **Built-in anti-cheat.** Movement and actions checked against exact vanilla physics, on both
-  editions.
 - **Replays and spectating.** Record games on the server and watch them back, or spectate live.
 - **Automatic TPS-target scaling.** Pick a tick rate, and Flint adjusts its own settings to
   hold it.
@@ -140,6 +138,7 @@ These come after vanilla parity, in roughly this order:
 - [Benchmarks](docs/benchmarks.md): all the numbers, measured again every week.
 - [To-do list](TODO.md): what's done and what's left.
 - Guides: [skins](docs/skins.md), [cross-save](docs/cross-save.md), [combat](docs/combat.md),
+  [anti-cheat](docs/anti-cheat.md),
   [consoles](docs/consoles.md), [live updates](docs/live-updates.md) and
   [writing plugins](plugin-sdk/README.md).
 

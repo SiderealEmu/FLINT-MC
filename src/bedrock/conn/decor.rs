@@ -418,6 +418,7 @@ impl Conn {
             return false;
         }
         if (action == ACTION_START_BREAK || self.decor.hit != Some(pos)) && self.stage == Stage::Playing {
+            self.acts_now();
             self.game.send(ToGame::Attack { id: self.id, target });
         }
         self.decor.hit = if ends { None } else { Some(pos) };
