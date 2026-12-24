@@ -26,7 +26,8 @@ const PARTING: Duration = Duration::from_secs(1);
 /// What a job can ask of the server, from a thread of its own.
 pub trait Reads: Send + Sync {
     fn read_chunk(&self, chunk: ChunkPos) -> Option<ChunkBlocks>;
-    fn look_from_afar(&self, dimension: Dimension, chunks: &[ChunkPos], stopped: &dyn Fn() -> bool) -> Result<Vec<ChunkBlocks>, String>;
+    /// The columns are `step` blocks apart, and `chunks` counts in chunks as many times as wide.
+    fn look_from_afar(&self, dimension: Dimension, chunks: &[ChunkPos], step: u32, stopped: &dyn Fn() -> bool) -> Result<Vec<ChunkBlocks>, String>;
     fn saved_regions(&self, dimension: Dimension) -> Vec<(i32, i32)>;
     fn saved_chunks(&self, dimension: Dimension, region_x: i32, region_z: i32) -> Vec<ChunkPos>;
     fn changed_chunks(&self, dimension: Dimension, since: u64) -> ChunkChanges;

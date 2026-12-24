@@ -404,7 +404,7 @@ pub(super) fn raw(l: &Region, p: P) -> u16 {
         return blocks().s_air;
     }
     let ch = l.chunk(p.x, p.z);
-    ch.blocks[ch.idx(p.x & 15, p.y, p.z & 15)]
+    ch.blocks[ch.idx(l.col(p.x), p.y, l.col(p.z))]
 }
 
 impl Place for Ore {
@@ -551,11 +551,15 @@ impl Ore {
                     if l.is_outside_build_height(y) {
                         continue;
                     }
+                    if !l.shows(q) {
+                        continue;
+                    }
                     let s = raw(l, q);
                     for (target, state) in &self.targets {
                         if target.test(s, q, r) {
                             if self.air_ok(|p| raw(l, p), r, q) {
-                                l.chunk_mut(x, z).set_raw(x & 15, y, z & 15, *state);
+                                let (lx, lz) = (l.col(x), l.col(z));
+                                l.chunk_mut(x, z).set_raw(lx, y, lz, *state);
                                 placed += 1;
                             }
                             break;

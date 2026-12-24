@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.96.0;
+package flint:plugin@0.97.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -4989,6 +4989,14 @@ interface server {
     /// time is up, in flat and empty worlds, on land that a plugin makes, and in dimensions other
     /// than these three.
     look-from-afar: func(chunks: list<chunk-pos>) -> result<list<chunk-blocks>, string>;
+    /// The same for land so far away that not every block of it shows: its columns are `step` blocks
+    /// apart (1, 2, 4, 8 or 16), and a chunk is as many times as wide, so with 4 the one at (1, 0) has
+    /// the columns x = 64, 68, 72 and so on. It costs about as much as a single chunk, where
+    /// `look-from-afar` would have to make all 16 that are in it. Each column has the ground, the
+    /// biome and the structures the real land has there, and what is loaded or saved is as it is.
+    /// Trees and other plants are not the real ones: there are fewer and wider ones, that cover as
+    /// much of the land.
+    look-from-farther: func(chunks: list<chunk-pos>, step: u32) -> result<list<chunk-blocks>, string>;
     /// The parts of a dimension that were ever saved, as (x, z) of regions: squares of 32
     /// by 32 chunks (chunk coordinates divided by 32, rounded down).
     saved-regions: func(dimension: dimension) -> list<tuple<s32, s32>>;
