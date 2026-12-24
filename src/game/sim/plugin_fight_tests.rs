@@ -377,7 +377,8 @@ fn plugins_say_whether_fire_takes() {
     r.harm(v, 50.0, DamageKind::Generic);
     r.s.players.get_mut(&v).unwrap().absorption = 20.0;
     r.s.players.get_mut(&v).unwrap().health = 2.0;
-    drain(&mut r.rx);
+    // (The flames on them are seen until their next turn is over, as in the game.)
+    r.turns(2);
     for _ in 0..60 {
         r.turns(1);
         assert!(!r.s.players[&v].snap.look.on_fire && fire(&r, v) <= 0);
