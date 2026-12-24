@@ -33,8 +33,7 @@ pub struct Dig {
 impl Dig {
     /// How far it is through by now, with what the last tick did to it.
     pub fn progress(&self, per_tick: f32, now: u64, adds_up: bool) -> f32 {
-        let at_this_pace = per_tick * (now - self.start + 1) as f32;
-        if adds_up { self.done.max(at_this_pace) } else { at_this_pace }
+        if adds_up { self.done } else { per_tick * (now - self.start + 1) as f32 }
     }
 }
 

@@ -4450,10 +4450,9 @@ impl Sim {
                     return;
                 }
                 let per_tick = destroy_progress(&world, p, state);
-                let progress = match p.dig.as_ref().filter(|d| [d.x, d.y, d.z] == at) {
-                    Some(d) => d.progress(per_tick, self.tick, !java),
-                    None => per_tick * (self.tick - start + 1) as f32,
-                };
+                // (Whatever is more, for a Bedrock game: it may have landed a tick before it said so.)
+                let added = p.dig.as_ref().filter(|d| !java && [d.x, d.y, d.z] == at).map_or(0.0, |d| d.done);
+                let progress = added.max(per_tick * (self.tick - start + 1) as f32);
                 let too_soon = progress >= 0.7 && self.guard_too_soon(id, [x, y, z], state);
                 let Some(p) = self.players.get_mut(&id) else { return };
                 if progress >= 0.7 && !too_soon {
