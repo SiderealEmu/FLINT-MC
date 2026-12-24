@@ -1439,7 +1439,21 @@ and the one before stays in use.
 Type any vanilla command in the console (`op <name>`, `whitelist add <name>`, `list`,
 `stop`, ...). Set `FLINT_LOG=debug` for verbose logs.
 
+`op`, `whitelist`, `ban` and their opposites know players who have never been on the server:
+Java players' accounts are looked up at Mojang, as vanilla does, but the game goes on meanwhile.
+Nobody can be asked for Bedrock players' accounts, so a Bedrock player has to try to join once:
+the log then shows the line that lets them in. Names with a blank stand in quotes or not
+(`whitelist add "Two Words"`). When a Java and a Bedrock player have the same name, the command
+asks which one is meant: `java:Name` or `bedrock:Name` (a UUID works, too).
+
 ### Configuration (`flint.toml`)
+
+A setting Flint does not know (a slip of the pen, one under the wrong `[section]`, a name of
+vanilla's `server.properties`) is told at the start, with the one that was probably meant. With a
+misspelled `white_list = true` or `enforce_whitelist = true` the server does not start, because
+everybody could join. `/whitelist on` and `off`, `/setidletimeout`, `/difficulty` and
+`/defaultgamemode` (these two when somebody types them, not when a function does) change their
+line in the file, and leave the rest as it is.
 
 ```toml
 motd = "A Flint server"

@@ -25,6 +25,8 @@ uuid = { version = "1", features = ["v3", "v4", "serde"] }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = { version = "1", features = ["unbounded_depth"] }
 toml = { version = "0.8", default-features = false, features = ["parse"] }
+# Tells which settings of flint.toml nothing reads.
+serde_ignored = "0.1"
 base64 = "0.22"
 # Skins across editions: Java skins are PNG files, Bedrock skins raw pixels.
 png = "0.18"
