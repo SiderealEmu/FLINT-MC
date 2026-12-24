@@ -15,12 +15,13 @@ def umount():
         time.sleep(.05)
     raise SystemExit('cannot unmount')
 def cut():
+    assert os.path.ismount(WORK)
     fd = os.open(WORK, os.O_RDONLY); fcntl.ioctl(fd, 0x8004587D, struct.pack('I', 2)); os.close(fd)   # EXT4_IOC_SHUTDOWN, NOLOGFLUSH
 
 def main():
     os.makedirs(WORK, exist_ok=True)
     with open(IMG, 'wb') as f: f.truncate(400 << 20)
-    subprocess.check_call(['mkfs.ext4', '-q', '-F', IMG]); mount(); folder(view=3); os.sync(); s = begin()
+    subprocess.check_call(['mkfs.ext4', '-q', '-F', IMG]); mount(); folder(view=3); s = begin(); os.sync()
     now = {'n': 1, 'lo': 1, 'player': 0}
     for r in range(1, ROUNDS + 1):
         bots = join(r, 1)

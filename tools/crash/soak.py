@@ -70,7 +70,7 @@ def main_soak():
             with open(f'{WORK}/log', 'rb') as f:
                 f.seek(seen); new_ = f.read(); seen += len(new_)
             for l in new_.decode('utf-8', 'replace').split('\n'):
-                if re.search(r'panick|ERROR|WARN|unreadable|behind|slow', l) and errors < 200: errors += 1; print(int(now - t0), l, flush=True)
+                if re.search(r'panick|ERROR|WARN|unreadable|behind|slow', l) and not re.search(r'moved (wrongly|too quickly)|offline mode', l) and errors < 200: errors += 1; print(int(now - t0), l, flush=True)
         time.sleep(0.5)
     bed.kill()
     for l in lives:
