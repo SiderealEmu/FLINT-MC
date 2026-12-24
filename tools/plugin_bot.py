@@ -6117,9 +6117,9 @@ def outlook(op, out):
     expect(len(r) == 1 and struct.unpack('>ii', r[0][:8]) == (x, z), f'the mod gets one answer, about what it asked for ({[len(d) for d in r]})')
     op.pk.clear(); op.run('outlook', 0.2)
     for _ in range(40):
-        if len(op.chat) >= 4 or any('no surface' in l for l in op.chat): break
+        if len(op.chat) >= 4 or any('cannot be seen from afar' in l for l in op.chat): break
         op.pump(0.25)
-    if any('no surface' in l for l in op.chat):
+    if any('cannot be seen from afar' in l for l in op.chat):
         return expect(len(r[0]) == 8, 'a flat world has no land to see from afar')
     expect(len(op.chat) == 4 and all(re.match(r'(North|East|South|West): \S+, \S+ at y -?\d+$', l) for l in op.chat), f'/outlook tells what lies far away ({op.chat})')
     seen = struct.unpack('>256h', r[0][8:])
