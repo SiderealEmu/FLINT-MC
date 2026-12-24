@@ -130,8 +130,6 @@ These come after vanilla parity, in roughly this order:
 - **Built-in anti-cheat.** Movement and actions checked against exact vanilla physics, on both
   editions.
 - **Replays and spectating.** Record games on the server and watch them back, or spectate live.
-- **Tiny footprint.** A small download that runs on a Raspberry Pi or a $5 server, and scales up
-  to more than 1,000 players.
 - **Automatic TPS-target scaling.** Pick a tick rate, and Flint adjusts its own settings to
   hold it.
 
