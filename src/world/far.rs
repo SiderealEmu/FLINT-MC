@@ -312,13 +312,8 @@ impl World {
 
     /// The same for a coarse one, with what is loaded or saved in it as that is.
     fn glimpse_coarse(&self, far: &Far, pos: ChunkPos, shift: u32) -> Option<Arc<Chunk>> {
-        let made = far.state.chunks.lock().get(&pos).map(|f| f.chunk.glance());
-        let Some(made) = made else {
-            if far.state.pending.lock().insert(pos) {
-                far.pipeline.request(pos);
-            }
-            return None;
-        };
+        let made = far.state.chunks.lock().get(&pos).cloned();
+        let made = made.or_else(|| far.ask(pos))?.chunk.glance();
         let (side, z0) = (1 << shift, pos.z << shift);
         let x0 = (pos.x - Pipeline::coarse(shift, 0, 0).x) << shift;
         let mut out: Option<Chunk> = None;
