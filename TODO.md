@@ -935,6 +935,7 @@ for what Flint already does):
 - [x] Live updates: a new Flint version takes over a running server while Java and Bedrock
   players stay connected ([how it works](docs/live-updates.md))
 - [x] Multi-core ticking, third part: the overworld, the Nether and the End tick side by side
+- [x] Multi-core ticking, fourth part: mobs think while blocks, growth and spawning have their turns
 - [x] Multi-core ticking, first part: mobs think on every core, with the same results as on one
   (`multi_core_ticking` in flint.toml turns it off)
 - [x] Multi-core ticking, second part: redstone, water and lava on every core, same results

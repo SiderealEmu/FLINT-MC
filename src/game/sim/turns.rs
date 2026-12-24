@@ -15,7 +15,7 @@
 //! has to take it over where nothing has come between.
 //! What a turn only tells clients (sounds, particles, animations) is sent later, in order.
 
-use super::ahead::{Ahead, Look};
+use super::ahead::{Ahead, Look, Taken};
 use super::mobs::{Awake, Env, Known, mob_ent};
 use super::projectile::Flights;
 use super::sections::{aside, turn};
@@ -131,6 +131,7 @@ impl Sim {
         if mobs {
             self.stop_dead_spins();
         }
+        let early = if mobs && who != Who::Carrying { self.thought_meanwhile() } else { None };
         let mut t = Turns {
             env: self.mob_env(),
             region: Region::new(&world),
@@ -139,7 +140,7 @@ impl Sim {
             lights: self.light_pass(!lights.is_empty()),
             out: Vec::new(),
             flights: Flights::default(),
-            ahead: Ahead::new(newest, self.mobs.list.len(), &mut self.mobs.luck),
+            ahead: Ahead::new(newest, self.mobs.list.len(), &mut self.mobs.luck, early),
             quiet: self.eng.listeners.is_empty(),
             fx: crate::game::enchant_fx::any(),
         };
@@ -178,7 +179,9 @@ impl Sim {
                 None => {
                     let Some(id) = light else { break };
                     next += 1;
-                    if self.mobs.stacked.contains(&id) {
+                    if self.item_rests(id, &t.lights) {
+                        // (It only grew older.)
+                    } else if self.mobs.stacked.contains(&id) {
                         self.turn_of(id, &mut t);
                     } else {
                         self.tick_entity(id, &mut t);
@@ -232,7 +235,7 @@ impl Sim {
         let scene = Arc::make_mut(&mut kept.scene);
         let hives = &self.eng.spawners.hive;
         let hive_full = |p: [i32; 3]| hives.get(&p).is_some_and(|h| h.full());
-        let look = Look { env: &t.env, world: t.region.world(), poi: &self.mobs.poi, hives, forced: self.forced.version };
+        let look = Look { env: &t.env, world: t.region.world(), poi: &self.mobs.poi, hive_full: &hive_full, forced: self.forced.version };
         let (mut stop, mut carried) = (None, false);
         t.ahead.go_on(look.world, &self.mobs.list);
         loop {
@@ -248,21 +251,28 @@ impl Sim {
                 let awake = |pos| t.awake.at(&self.forced, &t.region, pos);
                 let ridden;
                 match t.ahead.turn(id, m, scene, &self.mobs.shoves, &look, &mut self.mobs.luck, &mut t.out, awake) {
+                    Taken::Asleep => continue,
                     // Thought ahead: the mob itself need not be looked at, which is most of the
                     // time this takes.
-                    Some(Some(mut ent)) => {
+                    Taken::Same => {
+                        sections.stayed(&mut m.listed);
+                        #[cfg(test)]
+                        super::ahead::nothing_new(m, scene);
+                        ridden = false;
+                    }
+                    Taken::Now(mut ent) => {
                         sections.had_turn_at(&mut m.listed, ent.pos, &ent.bb, aside(ent.ty));
                         ent.turn = turn(&m.listed, ent.pos);
                         ridden = ent.has(Ent::RIDDEN);
                         scene.had_turn(m, ent);
                     }
-                    Some(None) => {
+                    Taken::Gone => {
                         sections.had_turn(m);
                         scene.take_out(id);
                         scene.put_kin(id, None);
                         ridden = !m.passengers.is_empty();
                     }
-                    None => {
+                    Taken::No => {
                         if m.removed || !awake(m.pos) {
                             continue;
                         }
@@ -302,7 +312,7 @@ impl Sim {
                 break;
             }
             let (rules, forced, fx) = (&t.awake.rules, &self.forced, t.fx);
-            let has_turn = |m: &Mob, region: &Region, known: &mut Known| !m.removed && !alone(m, fx) && rules.at(known, forced, region, m.pos);
+            let has_turn = |m: &Mob, region: &Region, known: &mut Known| (!m.removed && rules.at(known, forced, region, m.pos)).then(|| !alone(m, fx));
             t.ahead.think(*last, &mut self.mobs.list, scene, &mut self.mobs.luck, &look, has_turn);
         }
         self.keep_picture(kept, carried);
@@ -446,7 +456,7 @@ impl Sim {
 
 /// Whether its turn takes more than the loop through the mobs has.
 #[inline]
-fn alone(m: &Mob, fx: bool) -> bool {
+pub(super) fn alone(m: &Mob, fx: bool) -> bool {
     m.vehicle.is_some() || m.portal.inside.is_some() || is_minecart(m.ty) || pj::sim_ticked(m.ty) || worn_comes_first(m, fx)
 }
 

@@ -8,7 +8,7 @@ use crate::game::mob::scene::Ent;
 use crate::game::mob::{Cx, Mob, Rng};
 
 /// One kind of sensor (vanilla `Sensor.doTick` and `requires`).
-pub trait Sense: Send + CopySense {
+pub trait Sense: Send + Sync + CopySense {
     fn requires(&self) -> &'static [Mem];
     fn scan_rate(&self) -> i32 {
         20

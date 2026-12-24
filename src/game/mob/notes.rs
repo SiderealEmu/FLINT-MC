@@ -251,6 +251,10 @@ impl Changes {
     pub fn kin(&mut self, id: i32) {
         self.kin.insert(id);
     }
+    /// Whether this entity is another one by now.
+    pub fn knows(&self, id: i32) -> bool {
+        !self.ids.is_empty() && self.ids.contains(&id)
+    }
     pub fn place(&mut self, cell: (i32, i32), bb: Aabb, ty: u16) {
         self.places.add(cell, bb, ty);
     }
