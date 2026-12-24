@@ -168,7 +168,7 @@ pub fn typed(t: &Tag) -> Tag {
 pub fn plain(t: &Tag) -> Tag {
     match t {
         Tag::String(s) => s.strip_prefix(TYPED).and_then(|s| snbt::parse_str(s).ok()).unwrap_or_else(|| t.clone()),
-        Tag::Compound(c) => Tag::Compound(Compound(c.0.iter().map(|(k, v)| (k.clone(), plain(v))).collect())),
+        Tag::Compound(c) => Tag::Compound(Compound::of(c.0.iter().map(|(k, v)| (k.clone(), plain(v))).collect())),
         Tag::List(_, l) => super::codec::list_of(l.iter().map(plain).collect()),
         t => t.clone(),
     }

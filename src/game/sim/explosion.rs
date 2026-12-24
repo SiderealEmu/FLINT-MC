@@ -379,7 +379,7 @@ impl Sim {
                 Target::Player(id) => {
                     if damages && damage > 0.0 {
                         // A shield faces the blast, not whoever lit it.
-                        self.eng.damage_from = Some(super::shield::DamageFrom { shot: source, ..super::shield::DamageFrom::at(center, None) });
+                        self.eng.damage_from = Some(super::shield::DamageFrom { shot: source, blast: kind == DamageKind::Explosion, ..super::shield::DamageFrom::at(center, None) });
                         source.inspect(|&s| self.note_direct_of(s)); // the death message's blast source
                         self.hurt(id, damage, kind, by, 0.0);
                     }

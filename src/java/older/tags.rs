@@ -336,8 +336,8 @@ fn modifiers(t: &'static Tables, v: &Tag) -> Tag {
 fn upright(v: Tag) -> Compound {
     let mut c = match v {
         Tag::Compound(c) => c,
-        Tag::String(s) => Compound(vec![("text".into(), Tag::String(s))]),
-        v => Compound(vec![("text".into(), string("")), ("extra".into(), list(vec![v]))]),
+        Tag::String(s) => Compound::of(vec![("text".into(), Tag::String(s))]),
+        v => Compound::of(vec![("text".into(), string("")), ("extra".into(), list(vec![v]))]),
     };
     if c.get("italic").is_none() {
         c.insert("italic", Tag::Byte(0));
@@ -361,7 +361,7 @@ fn potion(t: &'static Tables, v: &Tag, o: &mut Compound) {
     let c = match v {
         Tag::Compound(c) => c,
         v => {
-            one = Compound(vec![("potion".into(), v.clone())]);
+            one = Compound::of(vec![("potion".into(), v.clone())]);
             &one
         }
     };
@@ -450,7 +450,7 @@ pub fn told(t: &'static Tables, s: &ItemStack, like: Option<u16>) -> Option<Comp
     let name = match (get("custom_name"), get("item_name")) {
         (Some(v), _) if !recolor => Some(v.clone()),
         (Some(v), _) => Some(match v {
-            Tag::String(s) => Tag::Compound(Compound(vec![("text".into(), string(s.clone()))])),
+            Tag::String(s) => Tag::Compound(Compound::of(vec![("text".into(), string(s.clone()))])),
             v => v.clone(),
         }),
         (None, Some(v)) => Some(Tag::Compound(upright(v.clone()))),
@@ -535,7 +535,7 @@ pub fn told(t: &'static Tables, s: &ItemStack, like: Option<u16>) -> Option<Comp
             let key = v.as_compound().map_or(v.as_str(), |c| c.str("potion"));
             if let Some(key) = key.map(short) {
                 let key = key.strip_prefix("long_").or(key.strip_prefix("strong_")).unwrap_or(key);
-                let name = Compound(vec![("translate".into(), string(format!("{}.effect.{key}", item_defaults::get(s.id, "item_name").and_then(|n| n.as_compound()?.str("translate").map(str::to_string)).unwrap_or_default())))]);
+                let name = Compound::of(vec![("translate".into(), string(format!("{}.effect.{key}", item_defaults::get(s.id, "item_name").and_then(|n| n.as_compound()?.str("translate").map(str::to_string)).unwrap_or_default())))]);
                 part(&mut o, "display").insert("Name", items::said(t, Tag::Compound(upright(Tag::Compound(name)))));
             }
         }

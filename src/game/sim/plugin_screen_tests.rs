@@ -134,7 +134,7 @@ fn a_player_has_one_form_and_only_its_answers_count() {
 
     // The Java answer of the same form reads the same.
     assert_eq!(s.show_form("menus", id, menu("Fourth")), Ok(4));
-    let payload = crate::nbt::Tag::Compound(crate::nbt::Compound(vec![("form".into(), crate::nbt::Tag::Int(4)), ("button".into(), crate::nbt::Tag::Int(0))]));
+    let payload = crate::nbt::Tag::Compound(crate::nbt::Compound::of(vec![("form".into(), crate::nbt::Tag::Int(4)), ("button".into(), crate::nbt::Tag::Int(0))]));
     assert_eq!(s.plugins.screens.forms[&id].form.answer(4, &Raw::Java(Some(payload.clone()))), Some(form::Answer::Button(0)));
     s.plugin_form_answer(id, 4, Raw::Java(Some(payload)));
     assert!(s.plugins.screens.forms.is_empty());

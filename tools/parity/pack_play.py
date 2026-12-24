@@ -74,6 +74,15 @@ class Pack:
         return " {" + ",".join(f"{n}:1" for n in names) + "}" if names else ""
 
 
+def unordered(x):
+    """Effects and enchantments lie in tables by address in vanilla, another order in each run: the
+    particles of a mob's effects (17: how many, each 1c and a colour) and an item's enchantments (0d:
+    how many, each a number and a level) are put in order here."""
+    in_order = lambda m, size: m[1] + "".join(sorted(m[2][i:i + size] for i in range(0, len(m[2]), size)))
+    x = re.sub(r"(t17=0[2-9])((?:1cff[0-9a-f]{6}){2,})", lambda m: in_order(m, 10), x)
+    return re.sub(r"(0d0([2-9]))([0-9a-f]+)", lambda m: m[1] + "".join(sorted(m[3][i:i + 4] for i in range(0, 4 * int(m[2]), 4))) + m[3][4 * int(m[2]):] if x.startswith("set_equipment") else m[0], x)
+
+
 class Watcher(tf.Bot):
     """Keeps what it hears of each entity together: what is left of it counts, not in which order
     the entities were told, nor what came and went at once."""
@@ -121,7 +130,7 @@ class Watcher(tf.Bot):
 
 class Side:
     def __init__(self, name, rcon, game, pack):
-        self.name, self.r, self.pack = name, cf.Rcon(rcon), pack
+        self.name, self.r, self.pack, self.long = name, cf.Rcon(rcon), pack, {}
         for c in ("tick unfreeze", "tick rate 20", "gamerule advance_time false", "gamerule advance_weather false", "gamerule spawn_mobs false", "gamerule random_tick_speed 0", "gamerule respawn_radius 0", "gamerule immediate_respawn true",
                   "gamerule natural_health_regeneration false", "gamerule spawn_phantoms false", "gamerule max_command_sequence_length 20000", "time set 18000", "weather clear 1000000", "difficulty normal", "setworldspawn 0 -60 0", "forceload add -16 -16 15 15"):
             self.r.cmd(c)
@@ -139,12 +148,9 @@ class Side:
 
     def step(self, n):
         """So many ticks."""
-        def now():
-            said = self.r.cmd("time query gametime")
-            if len(said) > 60:
-                raise RuntimeError(f"asked for the time, was told {len(said)} characters: {said[:600]}")
-            return int(re.sub(r"\D", "", said) or 0)
-
+        # (Vanilla puts what RCON asks while a function waits for land into that function's queue, says
+        # nothing, and gives all the answers at once later.)
+        now = lambda: int((re.findall(r"is (\d+) tick", self.r.cmd("time query gametime")) or [0])[-1])
         goal = now() + n
         self.r.cmd(f"tick step {n}")
         for _ in range(400):
@@ -216,7 +222,13 @@ class Side:
             else:
                 out[f"scores of {n}"] = said
         for s in sorted(self.pack.storages):
-            out[f"storage {s}"] = r(f"data get storage {s}")
+            # (Vanilla's text ends after 65,536 pieces, Flint's does not. Tables that long are not looked at every time.)
+            wait, said = self.long.get(s, (0, ""))
+            if wait == 0:
+                said = r(f"data get storage {s}")[:65000]
+                wait = 30 if len(said) > 20000 else 0
+            self.long[s] = (max(wait - 1, 0), said)
+            out[f"storage {s}"] = said
         for kind in ("bossbar", "team"):
             listed = r(f"{kind} list")
             out[kind] = listed.split(": ")[0] + ": " + ", ".join(sorted(re.findall(r"\[[^\]]*\]", listed)))
@@ -241,6 +253,7 @@ class Side:
         log = [x for x in log if x[1] != "recipe_book_add"] + [("", "recipe_book_add", f"{len(new)} bytes, sum {sum(new)}")] * bool(new)
         log += [("", *x) for x in self.bot.heard()]
         out["told"] = sorted(f"{n} {x}" for n, x in java_diff.heard([x for x in log if x[1] != "set_entity_data"], "")) + sorted(f"{n} {x}" for _, n, x in log if n == "set_entity_data")
+        out["told"] = [unordered(x) for x in out["told"]]
         return {k: "\n".join(v) if isinstance(v, list) else self.nameless(v) for k, v in out.items()}
 
     def nameless(self, x):
@@ -262,6 +275,7 @@ class Side:
 
     def reset(self):
         """Back to how it was, with the packs' own `load` once more."""
+        self.long.clear()
         r = self.r.cmd
         if self.bot.gone:
             self.join()

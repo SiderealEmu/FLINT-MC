@@ -838,7 +838,7 @@ impl Sim {
         // Vanilla `getLoadedBlockPos`: `hasChunkAt` (the chunk column only) first, then
         // `isInWorldBounds` (build height, and -30M <= x, z < 30M).
         let p = self.arg_pos(a, name, src)?;
-        let b = [p[0].floor() as i32, p[1].floor() as i32, p[2].floor() as i32];
+        let b = p.map(crate::world::worldgen::mth::floor);
         if !self.chunk_there(ChunkPos::of_block(b[0], b[2])) {
             return Err(CmdError::key("argument.pos.unloaded"));
         }

@@ -202,7 +202,7 @@ fn save_living(m: &Mob, c: &mut Picked) {
     c.put_some("sleeping_pos", || super::sleep::bed(m).map(|bed| Tag::IntArray(bed.to_vec())));
     // One entry for each slot that has something to tell, if any has.
     let slots = |of: &dyn Fn(usize) -> Option<Tag>| {
-        let c = Compound(slot::NAMES.iter().enumerate().filter_map(|(s, name)| Some((name.to_string(), of(s)?))).collect());
+        let c = Compound::of(slot::NAMES.iter().enumerate().filter_map(|(s, name)| Some((name.to_string(), of(s)?))).collect());
         (!c.0.is_empty()).then_some(Tag::Compound(c))
     };
     c.put_some("equipment", || slots(&|s| (!m.equipment[s].is_empty()).then(|| Tag::Compound(m.equipment[s].to_nbt()))));
@@ -420,6 +420,10 @@ pub fn carry_on(mut old: Mob, new: &mut Mob) {
         data.become_like(&new.data, &same);
         data
     };
+    if new.t.has(MobType::LIVING) {
+        // (`setHealth` cuts it to what it may be by now, also where the data says nothing of it.)
+        new.data.set_float(meta::LIVING_ENTITY_HEALTH, new.health);
+    }
     if new.effects.is_empty() && old.effects.is_empty() {
         // (`setGlowingTag`: the glow of an effect that data took away goes with the next data.)
         new.set_shared_flag(super::data::flag::GLOWING, new.glowing);

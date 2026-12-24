@@ -390,7 +390,7 @@ impl Sim {
                 Some(c)
             }
             // One of a plugin's own, next to the type it is made like, which clients show.
-            _ => own.map(|o| crate::nbt::Compound(vec![(mob::own::KEY.into(), Tag::String(o.id.clone()))])),
+            _ => own.map(|o| crate::nbt::Compound::of(vec![(mob::own::KEY.into(), Tag::String(o.id.clone()))])),
         };
         self.sync_spawners();
         if trial {

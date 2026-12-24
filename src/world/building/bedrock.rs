@@ -292,7 +292,7 @@ fn tell(b: &mut Building, cell: usize, a: &Compound) {
         "DecoratedPot" => {
             let sherds = a.list("sherds").unwrap_or(&[]).iter().filter_map(Tag::as_str);
             let sides = ["back", "left", "right", "front"].into_iter().zip(sherds).map(|(k, v)| (k.to_string(), Tag::String(v.into())));
-            c.insert("sherds", Tag::Compound(Compound(sides.collect())));
+            c.insert("sherds", Tag::Compound(Compound::of(sides.collect())));
         }
         "Chest" => pair(b, cell, a),
         _ => {}

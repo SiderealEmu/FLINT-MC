@@ -672,7 +672,7 @@ impl Sim {
         sel.filters.iter().all(|f| match f {
             Filter::Gamemode(g, inv) => player.is_some_and(|p| (p.gamemode == *g) != *inv),
             Filter::Type(ty, inv) => e.is(ty) != *inv,
-            Filter::TypeTag(_, inv) => tags.next().is_some_and(|t| t.types().contains(&e.type_number())) != *inv,
+            Filter::TypeTag(_, inv) => tags.next().is_some_and(|t| t.holds(e.type_number())) != *inv,
             Filter::Tag(tag, inv) => e.has_tag(tag) != *inv,
             _ => true,
         }) && (sel.current || self.in_sight(look, e))

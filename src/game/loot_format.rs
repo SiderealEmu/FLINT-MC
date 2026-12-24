@@ -282,7 +282,7 @@ const CONDITION: C = By("type", &Named("loot_condition_type"), |kind| match kind
     "int_value_check" => &[Must("value", AN_INT), Must("test", INTS)],
     "location_check" => &[May("predicate", C::Own(|t| kept(tests::location(t)))), All(OFFSET)],
     // (Its parts stand in the condition itself.)
-    "match_block" => &[F::Own(|c| read_fields(BLOCK_FIELDS, c).map(|c| Compound(c.0.into_iter().map(|(k, v)| (k, predicate::typed(&v))).collect())))],
+    "match_block" => &[F::Own(|c| read_fields(BLOCK_FIELDS, c).map(|c| Compound::of(c.0.into_iter().map(|(k, v)| (k, predicate::typed(&v))).collect())))],
     "match_tool" => &[May("predicate", ITEM_TEST)],
     "table_bonus" => &[Must("enchantment", Reg("enchantment")), Must("chances", NonEmpty(&List(&Float)))],
     "time_check" => &[Must("clock", Reg("world_clock")), May("period", Long), Must("value", INTS)],

@@ -56,7 +56,7 @@ pub(super) struct BedRule {
 impl BedRule {
     /// A rule as the attributes `gameplay/bed_rule` and `gameplay/straw_bed_rule` have it.
     pub(super) fn read(rule: &Val) -> BedRule {
-        static NOTHING: Compound = Compound(Vec::new());
+        static NOTHING: Compound = Compound::new();
         let c = if let Val::Data(t) = rule { t.as_compound() } else { None }.unwrap_or(&NOTHING);
         let flag = |k: &str| c.flag(k);
         BedRule {

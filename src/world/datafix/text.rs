@@ -11,7 +11,7 @@ pub fn from_json(v: &Value) -> Tag {
         Value::Bool(b) => Tag::Byte(*b as i8),
         Value::String(s) => string(s.as_str()),
         Value::Array(a) => walk::list(a.iter().map(from_json).collect()),
-        Value::Object(o) => Tag::Compound(Compound(o.iter().map(|(k, v)| (k.clone(), from_json(v))).collect())),
+        Value::Object(o) => Tag::Compound(Compound::of(o.iter().map(|(k, v)| (k.clone(), from_json(v))).collect())),
         Value::Number(n) => match n.as_i64().or_else(|| n.as_f64().filter(|f| f.fract() == 0.0 && f.abs() < 9e15).map(|f| f as i64)) {
             Some(i) => {
                 if let Ok(b) = i8::try_from(i) {
@@ -82,7 +82,7 @@ pub fn legacy_hover(c: &mut Compound) {
         }
         let sorted: std::collections::BTreeMap<String, Value> = e.0.iter().map(|(k, v)| (k.clone(), to_json(v))).collect();
         let told = format!("Legacy hoverEvent: {}", serde_json::to_string(&sorted).unwrap_or_default());
-        *e = Compound(vec![("action".into(), string("show_text")), ("contents".into(), super::compound([("text", string(told))]))]);
+        *e = Compound::of(vec![("action".into(), string("show_text")), ("contents".into(), super::compound([("text", string(told))]))]);
     });
 }
 

@@ -244,7 +244,7 @@ fn block(name: &str, props: &[(&str, &str)], from: i32) -> Result<u16, String> {
         let mut c = Compound::new();
         c.insert("Name", Tag::String(crate::data::start_files::full(&name)));
         if !props.is_empty() {
-            c.insert("Properties", Tag::Compound(Compound(props.into_iter().map(|(k, v)| (k, Tag::String(v))).collect())));
+            c.insert("Properties", Tag::Compound(Compound::of(props.into_iter().map(|(k, v)| (k, Tag::String(v))).collect())));
         }
         datafix::upgrade(Kind::State, &mut c, from);
         name = c.str("id").or_else(|| c.str("Name")).unwrap_or("air").to_string();

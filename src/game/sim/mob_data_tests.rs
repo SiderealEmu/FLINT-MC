@@ -554,12 +554,12 @@ fn only_what_is_asked_for() {
     for &id in &all {
         let whole = t.ent_compare_nbt(id, Want::ALL).unwrap();
         for (k, v) in &whole.0 {
-            let ask = |v: Tag| crate::nbt::Compound(vec![(k.clone(), v)]);
+            let ask = |v: Tag| crate::nbt::Compound::of(vec![(k.clone(), v)]);
             assert!(t.ent_has_nbt(id, &ask(v.clone())) || matches!(v, Tag::Float(f) if f.is_nan()), "{k}: {v:?}");
             let mut others = vec![Tag::Int(1), Tag::String("a".into()), Tag::Compound(Default::default()), Tag::List(0, vec![])];
             match v {
                 Tag::Compound(c) => others.extend(c.0.iter().flat_map(|(n, x)| {
-                    let one = |x: Tag| Tag::Compound(crate::nbt::Compound(vec![(n.clone(), x)]));
+                    let one = |x: Tag| Tag::Compound(crate::nbt::Compound::of(vec![(n.clone(), x)]));
                     [one(x.clone()), one(Tag::Int(7)), one(Tag::Compound(Default::default())), one(Tag::Compound(nbt("{id:\"minecraft:stone\"}")))]
                 })),
                 Tag::List(ty, l) => others.extend(l.iter().map(|x| Tag::List(*ty, vec![x.clone()])).chain([Tag::List(8, vec![Tag::String("q".into())]), Tag::List(10, vec![Tag::Compound(nbt("{Slot:0b}"))])])),
