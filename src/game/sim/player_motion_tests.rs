@@ -517,4 +517,47 @@ fn the_head_stays_where_a_teleport_turned_it() {
     assert_eq!((w.t.players[&w.a].tracker.facing, w.t.players[&w.a].snap.pos.yaw), (30.0, 90.0));
     w.t.head_follows(w.a);
     assert_eq!(w.t.players[&w.a].tracker.facing, 90.0);
+    // `/rotate` after a teleport has the last word.
+    let p = w.t.players.get_mut(&w.a).unwrap();
+    p.send(Event::Teleport(at(30.0)));
+    p.faces([60.0, 0.0]);
+    w.t.tell_of_players();
+    assert_eq!(w.t.players[&w.a].tracker.facing, 60.0);
+}
+
+/// Who steps off an edge is held up by what they left for that one move
+/// (`Entity.checkSupportingBlock`), and by nothing after the next.
+#[test]
+fn an_edge_just_left_still_holds() {
+    let mut w = two("motion-edge");
+    w.t.set_block(0, -50, 0, st("stone", &[]), false);
+    let mut on = |x: f64, on_ground: bool| {
+        w.go([x, -49.0, 0.5], on_ground);
+        let p = &w.t.players[&w.a];
+        w.t.player_support(p.feet(), p.width(), p.footing()).0
+    };
+    on(1.2, false);
+    assert_eq!(on(1.25, true), [0, -50, 0]);
+    assert_eq!(on(1.4, true), [0, -50, 0], "it held a moment ago");
+    assert_eq!(on(1.45, true)[0], 1, "neither here nor there");
+    on(1.2, true);
+    assert_eq!(on(1.4, false)[0], 1, "in the air");
+}
+
+/// A move from before a teleport moves nobody, but they look where it says
+/// (`updateAwaitingTeleport`).
+#[test]
+fn a_move_out_of_date_still_turns() {
+    let mut w = two("motion-stale");
+    let was = w.t.players[&w.a].feet();
+    w.t.teleport_ent(w.a, was, None);
+    let placed = w.t.players[&w.a].placed.load(std::sync::atomic::Ordering::Relaxed).wrapping_sub(1);
+    let mut look = |yaw: f32, turns: bool| {
+        let pos = Pos { x: 9.0, y: -50.0, z: 9.0, yaw, pitch: 5.0, on_ground: false };
+        w.t.handle(ToGame::Move { id: w.a, pos, placed, turns });
+        assert_eq!(w.t.players[&w.a].feet(), was);
+        w.t.players[&w.a].snap.pos.yaw
+    };
+    assert_eq!(look(70.0, true), 70.0);
+    assert_eq!(look(120.0, false), 70.0);
 }

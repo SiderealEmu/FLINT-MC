@@ -4,6 +4,7 @@ use super::commands::start_packs::own_process;
 use super::redstone_tests::{TestSim, sim_of, st};
 use super::watch::What;
 use super::*;
+use crate::game::mob::types_gen::id;
 use crate::nbt::Tag;
 use crate::world::dim::Dim;
 use crate::world::{GenOptions, World};
@@ -123,9 +124,10 @@ fn a_game_is_recorded_and_watched() {
     // Everyone is there, and the pig that was there before: under ids of their own.
     let shown: Vec<(i32, String)> = told.iter().filter_map(|e| if let Event::PlayerShown(p, _) = &**e { Some((p.id, p.name.to_string())) } else { None }).collect();
     assert_eq!(shown, [(a.id + APART, "Ann".into()), (b.id + APART, "Bob".into())]);
-    let mobs = |l: &[Arc<Event>]| -> Vec<i32> { l.iter().filter_map(|e| if let Event::MobsShown(l) = &**e { Some(l.iter().map(|m| m.id).collect::<Vec<_>>()) } else { None }).flatten().collect() };
-    assert_eq!(mobs(&told).len(), 1);
-    assert!(mobs(&told).iter().all(|id| *id > APART));
+    // (The land has animals of its own.)
+    let mobs = |l: &[Arc<Event>], ty: u16| -> Vec<i32> { l.iter().filter_map(|e| if let Event::MobsShown(l) = &**e { Some(l.iter().filter(|m| m.ty == ty).map(|m| m.id).collect::<Vec<_>>()) } else { None }).flatten().collect() };
+    assert_eq!(mobs(&told, id::PIG).len(), 1);
+    assert!(mobs(&told, id::PIG)[0] > APART);
     let listed = |e: &Arc<Event>| matches!(&**e, Event::PlayerJoined(p) if p.id == b.id + APART);
     assert!(told.iter().position(listed) < told.iter().position(|e| matches!(&**e, Event::PlayerShown(..))), "on the list before they are seen");
     let stone = st("stone", &[]);
@@ -142,18 +144,18 @@ fn a_game_is_recorded_and_watched() {
     });
     ticks(&mut s, 5);
     told.extend(heard(&mut a));
-    assert_eq!(mobs(&told).len(), 1, "the cow");
+    assert_eq!(mobs(&told, id::COW).len(), 1);
     assert!(lines(&told).contains("[Replay] * Ann waves"), "{}", lines(&told));
     let sign = stage_of(&s, a.id).block_entity(3, y, 3).expect("a sign");
     assert!(format!("{sign:?}").contains("hello"));
     assert!(told.iter().any(|e| matches!(&**e, Event::BlockEntityData { x: 3, .. })));
-    let cow = mobs(&told)[0];
+    let cow = mobs(&told, id::COW)[0];
 
     // Bob joins, on the other edition, and is told the same.
     s.player_command(b.id, "replay join Ann");
     until(&mut s, "Bob is there", |s| s.players.get(&b.id).unwrap().at_a_show());
     let of_bob = heard(&mut b);
-    assert!(mobs(&of_bob).contains(&cow));
+    assert!(mobs(&of_bob, id::COW).contains(&cow));
     assert_eq!(s.players.get(&a.id).unwrap().snap.dim, s.players.get(&b.id).unwrap().snap.dim);
 
     // To the end: the cow is gone, the sign too.
@@ -172,7 +174,7 @@ fn a_game_is_recorded_and_watched() {
     assert_eq!(pos(&s), (4.5, 90.0));
     let of_bob = heard(&mut b);
     assert!(of_bob.iter().any(|e| matches!(&**e, Event::PlayersHidden(l) if l.len() == 2)), "everyone goes, and comes again");
-    assert_eq!(mobs(&of_bob).len(), 1);
+    assert_eq!(mobs(&of_bob, id::PIG).len(), 1);
     // In the middle there is the sign, with what it says.
     s.player_command(a.id, "replay jump 0:01");
     s.player_command(a.id, "replay skip 1");

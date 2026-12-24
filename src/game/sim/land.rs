@@ -305,6 +305,7 @@ impl Sim {
     pub(super) fn keep_land(&mut self) {
         let (view, sim) = (self.s.view_distance, self.s.simulation_distance);
         let runs = sim.min(view) + 2;
+        Dim::every().filter_map(|d| self.worlds.opened(d)).for_each(|w| w.goes_on_within(runs));
         let (players, land) = (&self.players, &mut self.land);
         land.views.retain(|id, _| players.contains_key(id));
         for p in players.all() {

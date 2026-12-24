@@ -69,7 +69,7 @@ pub mod rules;
 pub mod scene;
 pub mod sequences;
 pub(crate) mod player;
-mod sim;
+pub(crate) mod sim;
 pub mod command_out;
 pub mod time;
 pub mod trade;
@@ -80,7 +80,7 @@ pub mod stats;
 pub mod trial;
 pub mod vibration;
 pub mod post;
-mod wire;
+pub(crate) mod wire;
 pub use wire::sound_id;
 
 pub use item::ItemStack;
@@ -775,7 +775,7 @@ pub enum Event {
     /// What the interact button of a Bedrock touch screen says for the entity the player
     /// points at (`action.interact.*`; empty: no button). Java has no such button.
     #[serde(skip)]
-    InteractText { text: crate::replay::pack::Known },
+    InteractText { text: std::borrow::Cow<'static, str> },
     /// Every slot of the open screen (Java slot order) and the cursor, for a full resend.
     #[serde(skip)]
     ScreenContent { window: u8, state_id: i32, slots: Vec<ItemStack>, cursor: ItemStack },
@@ -1079,6 +1079,8 @@ impl std::fmt::Debug for DimChange {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Dig {
     Start,
+    /// They hit another side of the block by now.
+    Side,
     Abort,
     Finish,
     /// Said for a client that can't know how long the block takes (a plugin's, on Java): it breaks
@@ -1097,8 +1099,9 @@ pub enum ToGame {
     /// properties Java viewers get.
     SetSkin { id: i32, bedrock: Option<Arc<[u8]>>, java: Option<Arc<[crate::java::auth::Property]>> },
     /// `placed`: how many times the client's connection had been put somewhere by the game
-    /// (`Event::places`) when it took this position.
-    Move { id: i32, pos: Pos, placed: u32 },
+    /// (`Event::places`) when it took this position. `turns`: which way it looks counts even
+    /// if the place is out of date by now.
+    Move { id: i32, pos: Pos, placed: u32, turns: bool },
     /// Where a client looks that has yet to answer a teleport: nothing else it says of its place
     /// counts till then.
     Turn { id: i32, yaw: f32, pitch: f32 },
@@ -1216,6 +1219,8 @@ pub enum ToGame {
     /// The middle mouse button on a block or an entity; `data` asks for all it holds.
     PickBlock { id: i32, x: i32, y: i32, z: i32, data: bool },
     PickEntity { id: i32, target: i32, data: bool },
+    /// A Java client from before 1.21.4 found what it was to pick in this slot.
+    PickSlot { id: i32, slot: u8 },
     Attack { id: i32, target: i32 },
     /// Right-click on an entity with `hand` (0 main, 1 off). `at` is the point clicked,
     /// relative to the entity's position (armor stands tell their parts apart by it).
@@ -1313,7 +1318,7 @@ impl ToGame {
     /// The player a request comes from (None for joins and server requests).
     pub fn player(&self) -> Option<i32> {
         match self {
-            ToGame::Leave { id, .. } | ToGame::Move { id, .. } | ToGame::Turn { id, .. } | ToGame::Chat { id, .. } | ToGame::ChatKey { id, .. } | ToGame::Swing { id, .. } | ToGame::FromMod { id, .. } | ToGame::Emote { id, .. } | ToGame::SwingFor { id, .. } | ToGame::Ping { id, .. } | ToGame::Stamp { id, .. } | ToGame::Stepped { id } | ToGame::Stab { id } | ToGame::Dig { id, .. } | ToGame::UseItemOn { id, .. } | ToGame::Sneak { id, .. } | ToGame::Flying { id, .. } | ToGame::ViewDistance { id, .. } | ToGame::SkinLayers { id, .. } | ToGame::ChunkRadius { id, .. } | ToGame::SeenAdvancements { id, .. } | ToGame::UseItem { id, .. } | ToGame::ReleaseUse { id, .. } | ToGame::CancelUse { id } | ToGame::SelectSlot { id, .. } | ToGame::SwapHands { id, .. } | ToGame::DropHeld { id, .. } | ToGame::Click { id, .. } | ToGame::CloseScreen { id, .. } | ToGame::Button { id, .. } | ToGame::Rename { id, .. } | ToGame::SelectTrade { id, .. } | ToGame::CrafterSlot { id, .. } | ToGame::MapRequest { id, .. } | ToGame::SetBeacon { id, .. } | ToGame::PlaceRecipe { id, .. } | ToGame::BookSettings { id, .. } | ToGame::RecipeSeen { id, .. } | ToGame::CreativeSet { id, .. } | ToGame::StackRequest { id, .. } | ToGame::PickBlock { id, .. } | ToGame::PickEntity { id, .. } | ToGame::Attack { id, .. } | ToGame::InteractEntity { id, .. } | ToGame::Sprint { id, .. } | ToGame::Glide { id, .. } | ToGame::Respawn { id, .. } | ToGame::Command { id, .. } | ToGame::Suggest { id, .. } | ToGame::FormAnswer { id, .. } => Some(*id),
+            ToGame::Leave { id, .. } | ToGame::Move { id, .. } | ToGame::Turn { id, .. } | ToGame::Chat { id, .. } | ToGame::ChatKey { id, .. } | ToGame::Swing { id, .. } | ToGame::FromMod { id, .. } | ToGame::Emote { id, .. } | ToGame::SwingFor { id, .. } | ToGame::Ping { id, .. } | ToGame::Stamp { id, .. } | ToGame::Stepped { id } | ToGame::Stab { id } | ToGame::Dig { id, .. } | ToGame::UseItemOn { id, .. } | ToGame::Sneak { id, .. } | ToGame::Flying { id, .. } | ToGame::ViewDistance { id, .. } | ToGame::SkinLayers { id, .. } | ToGame::ChunkRadius { id, .. } | ToGame::SeenAdvancements { id, .. } | ToGame::UseItem { id, .. } | ToGame::ReleaseUse { id, .. } | ToGame::CancelUse { id } | ToGame::SelectSlot { id, .. } | ToGame::SwapHands { id, .. } | ToGame::DropHeld { id, .. } | ToGame::Click { id, .. } | ToGame::CloseScreen { id, .. } | ToGame::Button { id, .. } | ToGame::Rename { id, .. } | ToGame::SelectTrade { id, .. } | ToGame::CrafterSlot { id, .. } | ToGame::MapRequest { id, .. } | ToGame::SetBeacon { id, .. } | ToGame::PlaceRecipe { id, .. } | ToGame::BookSettings { id, .. } | ToGame::RecipeSeen { id, .. } | ToGame::CreativeSet { id, .. } | ToGame::StackRequest { id, .. } | ToGame::PickBlock { id, .. } | ToGame::PickEntity { id, .. } | ToGame::PickSlot { id, .. } | ToGame::Attack { id, .. } | ToGame::InteractEntity { id, .. } | ToGame::Sprint { id, .. } | ToGame::Glide { id, .. } | ToGame::Respawn { id, .. } | ToGame::Command { id, .. } | ToGame::Suggest { id, .. } | ToGame::FormAnswer { id, .. } => Some(*id),
             ToGame::Loaded { id } | ToGame::LeaveBed { id } | ToGame::Dismount { id } | ToGame::VehicleInventory { id } | ToGame::Act { id, .. } | ToGame::RequestStats { id } | ToGame::Ask { id, .. } | ToGame::SetCommandBlock { id, .. } => Some(*id),
             ToGame::SetStructureBlock { id, .. } | ToGame::ExportStructure { id, .. } | ToGame::SetJigsawBlock { id, .. } | ToGame::JigsawGenerate { id, .. } | ToGame::SetTestBlock { id, .. } | ToGame::TestInstanceAction { id, .. } => Some(*id),
             ToGame::MoveVehicle { id, .. } | ToGame::Paddle { id, .. } | ToGame::SteerBoat { id, .. } | ToGame::Input { id, .. } | ToGame::RideJump { id, .. } | ToGame::CartCommand { id, .. } | ToGame::LookAt { id, .. } => Some(*id),

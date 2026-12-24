@@ -1,0 +1,19 @@
+before every test
+  Alex joins as an operator
+  Steve joins
+
+test The third warning sends somebody away for a day
+  Alex runs /warn Steve shouting
+  Steve sees "shouting"
+  Alex runs /warn Steve shouting
+  Steve is online
+  Alex runs /warn Steve shouting
+  Steve is offline
+  Steve sees "shouting" in the goodbye
+  Steve joins
+  Steve is offline
+
+test A timeout sends somebody away for a while
+  Alex runs /timeout Steve 60s spamming
+  Steve is offline
+  Steve sees "spamming" in the goodbye

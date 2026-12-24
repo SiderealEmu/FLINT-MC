@@ -7,6 +7,7 @@
 use super::update::P;
 use super::*;
 use crate::game::block_data;
+use crate::game::inventory::Inventory;
 use crate::nbt::{Compound, Tag};
 
 /// A block's item when it is not the item that places it.
@@ -138,21 +139,11 @@ impl Sim {
         let bedrock = p.snap.edition == Edition::Bedrock;
         let was = p.inv.selected;
         let inv = &mut p.inv;
-        // `getSuitableHotbarSlot`.
-        let from = if bedrock { 0 } else { inv.selected };
-        let order = (0..9).map(|i| (from + i) % 9);
-        let empty = order.clone().find(|&i| inv.slots[i].is_empty());
-        let plain = |i: &usize| bedrock || inv.slots[*i].component("enchantments").is_none_or(|e| matches!(e, Tag::Compound(c) if c.0.is_empty()));
-        let room = empty.or_else(|| if bedrock { None } else { order.clone().find(plain) }).unwrap_or(inv.selected);
+        let room = suitable_slot(inv, bedrock);
         let has = (0..36).find(|&i| !inv.slots[i].is_empty() && inv.slots[i].stacks_with(&stack));
         match has {
             Some(i) if i < 9 => inv.selected = i,
-            Some(i) => {
-                let (a, b) = (inv.slots[i].clone(), inv.slots[room].clone());
-                inv.set(room, a);
-                inv.set(i, b);
-                inv.selected = room;
-            }
+            Some(i) => take_up(inv, i, room),
             None if p.gamemode == 1 => {
                 // `addAndPickItem`: what was there moves to a free slot, or is gone.
                 if !inv.slots[room].is_empty()
@@ -170,4 +161,34 @@ impl Sim {
         p.send(Event::SelectSlot(p.inv.selected as u8));
         self.plugin_hold_slot(id, was);
     }
+
+    /// `pickSlot`: what lies in a slot of the inventory comes into the hand.
+    pub(super) fn pick_slot(&mut self, id: i32, slot: usize) {
+        let Some(p) = self.players.get_mut(&id) else { return };
+        if p.dead || p.gamemode == 3 {
+            return;
+        }
+        let was = p.inv.selected;
+        let room = suitable_slot(&p.inv, false);
+        take_up(&mut p.inv, slot, room);
+        p.send(Event::SelectSlot(p.inv.selected as u8));
+        self.plugin_hold_slot(id, was);
+    }
+}
+
+/// `getSuitableHotbarSlot`: where in the hotbar something that is picked goes.
+fn suitable_slot(inv: &Inventory, bedrock: bool) -> usize {
+    let from = if bedrock { 0 } else { inv.selected };
+    let mut order = (0..9).map(|i| (from + i) % 9);
+    let empty = order.clone().find(|&i| inv.slots[i].is_empty());
+    let plain = |i: &usize| bedrock || inv.slots[*i].component("enchantments").is_none_or(|e| matches!(e, Tag::Compound(c) if c.0.is_empty()));
+    empty.or_else(|| if bedrock { None } else { order.find(plain) }).unwrap_or(inv.selected)
+}
+
+/// Two slots change what they hold, and the hand goes to the second.
+fn take_up(inv: &mut Inventory, i: usize, room: usize) {
+    let (a, b) = (inv.slots[i].clone(), inv.slots[room].clone());
+    inv.set(room, a);
+    inv.set(i, b);
+    inv.selected = room;
 }

@@ -2849,6 +2849,29 @@ impl pl::Host for Sim {
         Ok(())
     }
 
+    fn set_touch_button(&mut self, id: i32, text: Option<String>) -> Result<(), String> {
+        if !self.plug_find(id) {
+            return Err("there is no such entity".into());
+        }
+        self.set_own_touch_text(id, text)
+    }
+
+    fn touch_button(&mut self, id: i32) -> Option<String> {
+        self.plug_find(id).then(|| self.own_touch_text(id).map(str::to_string)).flatten()
+    }
+
+    fn raids(&mut self, dimension: pl::Dimension) -> Vec<pl::Raid> {
+        self.plug_raids(dimension)
+    }
+
+    fn start_raid(&mut self, at: pl::BlockPos, omen: u32) -> Result<pl::Raid, String> {
+        self.plug_start_raid(at, omen)
+    }
+
+    fn stop_raid(&mut self, dimension: pl::Dimension, id: i32) -> bool {
+        self.plug_stop_raid(dimension, id)
+    }
+
     fn killer(&mut self, id: i32) -> Option<i32> {
         if !self.plug_find(id) {
             return None;

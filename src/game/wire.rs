@@ -7,11 +7,17 @@
 
 use super::ItemStack;
 use crate::data::{self, items};
+use crate::java::older::{self, Tables};
 use crate::nbt::{Compound, Tag};
 use crate::net::buf::{DResult, DecodeError, Put, Reader};
 use std::collections::HashMap;
 use std::io::Read;
 use std::sync::OnceLock;
+
+pub(crate) mod earlier;
+
+/// Whose numbers and layouts: today's (None), or those of an older version.
+type To = Option<&'static Tables>;
 
 /// The layout of one value.
 enum W {
@@ -61,6 +67,10 @@ enum W {
     States,
     /// `DataComponentExactPredicate`.
     Exact,
+    /// A text, as network NBT.
+    Text,
+    /// What no other layout says: how it is written, and how it is read.
+    By(fn(&Tag, &mut Vec<u8>, To) -> Option<()>, fn(&mut Reader, To) -> DResult<Tag>),
     /// `Map<DataComponentPredicate.Type, …>`: only an empty one.
     NoPredicates,
 }
@@ -126,21 +136,25 @@ fn one_for_one() -> Tag {
 /// (`DIRECT_STREAM_CODEC`).
 fn in_full(reg: &str) -> Option<&'static W> {
     Some(match reg {
-        "trim_material" => &Rec(&[("palette_id", Id, Must), ("description", Nbt, Must)]),
-        "trim_pattern" => &Rec(&[("asset_id", Id, Must), ("description", Nbt, Must), ("decal", Bool, D::Bool(false))]),
-        "instrument" => &Rec(&[("sound_event", Sound, Must), ("use_duration", Float, Must), ("range", Float, Must), ("durability_damage", Var, D::Int(0)), ("description", Nbt, Must)]),
+        "trim_material" => &Rec(&[("palette_id", Id, Must), ("description", Text, Must)]),
+        "trim_pattern" => &Rec(&[("asset_id", Id, Must), ("description", Text, Must), ("decal", Bool, D::Bool(false))]),
+        "instrument" => &Rec(&[("sound_event", Sound, Must), ("use_duration", Float, Must), ("range", Float, Must), ("durability_damage", Var, D::Int(0)), ("description", Text, Must)]),
         _ => return None,
     })
 }
 
 /// One entry of a registry, by its number or in full. None when it cannot be written.
 pub fn holder(reg: &str, v: &Tag, b: &mut Vec<u8>) -> Option<()> {
+    holder_to(reg, v, b, None)
+}
+
+fn holder_to(reg: &str, v: &Tag, b: &mut Vec<u8>, to: To) -> Option<()> {
     match v {
         Tag::Compound(_) => {
             b.var(0);
-            write(in_full(reg)?, v, b)?;
+            write(to.and_then(|t| earlier::in_full(t.protocol, reg)).or_else(|| in_full(reg))?, v, b, to)?;
         }
-        _ => b.var(number(reg, v.as_str()?)? + 1),
+        _ => b.var(number(reg, v.as_str()?, to)? + 1),
     }
     Some(())
 }
@@ -157,7 +171,7 @@ fn layout(name: &str) -> Option<&'static W> {
             ("amount", Double, Must),
             ("operation", Enum(&["add_value", "add_multiplied_base", "add_multiplied_total"]), Must),
             ("slot", Enum(&["any", "mainhand", "offhand", "hand", "feet", "legs", "chest", "head", "armor", "body", "saddle"]), D::Name("any")),
-            ("display", Typed(&[("default", &[]), ("hidden", &[]), ("override", &[("value", Nbt, Must)])]), D::Tag(|| typed("default"))),
+            ("display", Typed(&[("default", &[]), ("hidden", &[]), ("override", &[("value", Text, Must)])]), D::Tag(|| typed("default"))),
         ])),
         "custom_model_data" => &Rec(&[("floats", List(&Float), Empty), ("flags", List(&Bool), Empty), ("strings", List(&Str), Empty), ("colors", List(&Int), Empty)]),
         "food" => &Rec(&[("nutrition", Var, Must), ("saturation", Float, Must), ("can_always_eat", Bool, D::Bool(false))]),
@@ -320,13 +334,25 @@ fn sounds() -> &'static (Vec<&'static str>, HashMap<&'static str, i32>) {
     })
 }
 
+pub fn sound_names() -> &'static [&'static str] {
+    &sounds().0
+}
+
 /// A sound event's registry id, by its name without `minecraft:`.
 pub fn sound_id(name: &str) -> Option<i32> {
     sounds().1.get(name).copied()
 }
 
 /// The number of a registry's entry, as Java clients count them.
-fn number(reg: &str, name: &str) -> Option<i32> {
+fn number(reg: &str, name: &str, to: To) -> Option<i32> {
+    let n = number_now(reg, name);
+    match to {
+        None => n,
+        Some(t) => t.number(reg, n?),
+    }
+}
+
+fn number_now(reg: &str, name: &str) -> Option<i32> {
     let n = strip(name);
     let at = match reg {
         "item" => items::item_id(n)? as usize,
@@ -349,11 +375,15 @@ pub(super) fn has_entry(reg: &str, name: &str) -> bool {
     match reg {
         "sound_event" => sounds().1.contains_key(strip(name)),
         "map_decoration_type" => super::map::DECORATIONS.iter().any(|d| d.0 == strip(name)),
-        _ => number(reg, name).is_some(),
+        _ => number_now(reg, name).is_some(),
     }
 }
 
-fn entry(reg: &str, n: i32) -> DResult<Tag> {
+fn entry(reg: &str, n: i32, to: To) -> DResult<Tag> {
+    let n = match to {
+        None => n,
+        Some(t) => t.our_number(reg, n).ok_or(DecodeError("bad registry entry"))?,
+    };
     let i = usize::try_from(n).map_err(|_| DecodeError("bad registry entry"))?;
     let name = match reg {
         "item" => items::ITEMS.get(i).map(|x| x.name),
@@ -392,7 +422,7 @@ fn is_empty(t: &Tag) -> bool {
 /// component then stays off the wire).
 pub fn encode(name: &str, v: &Tag, b: &mut Vec<u8>) -> bool {
     let start = b.len();
-    let ok = layout(name).is_some_and(|w| write(w, v, b).is_some());
+    let ok = layout(name).is_some_and(|w| write(w, v, b, None).is_some());
     if !ok {
         b.truncate(start);
     }
@@ -406,10 +436,10 @@ pub fn knows(name: &str) -> bool {
 
 /// Read a component's value from the wire.
 pub fn decode(name: &str, r: &mut Reader) -> DResult<Tag> {
-    read(layout(name).ok_or(DecodeError("unknown component"))?, r, 0)
+    read(layout(name).ok_or(DecodeError("unknown component"))?, r, 0, None)
 }
 
-fn write(w: &W, v: &Tag, b: &mut Vec<u8>) -> Option<()> {
+fn write(w: &W, v: &Tag, b: &mut Vec<u8>, to: To) -> Option<()> {
     match w {
         Bool => b.bool(v.as_i64()? != 0),
         Var => b.var(v.as_i64()? as i32),
@@ -419,18 +449,27 @@ fn write(w: &W, v: &Tag, b: &mut Vec<u8>) -> Option<()> {
         Str => b.str(v.as_str()?),
         Id => b.str(&full(v.as_str()?)),
         Nbt => crate::nbt::write_network(v, b),
+        Text => match to {
+            Some(t) => older::text::put(t, v, b),
+            None => crate::nbt::write_network(v, b),
+        },
+        By(put, _) => put(v, b, to)?,
         Enum(names) => b.var(names.iter().position(|&n| Some(n) == v.as_str())? as i32),
         Named(names) => b.var(names.iter().find(|n| Some(n.0) == v.as_str())?.1),
-        Reg(reg) => b.var(number(reg, v.as_str()?)?),
-        Holder(reg) => holder(reg, v, b)?,
+        Reg(reg) => b.var(number(reg, v.as_str()?, to)?),
+        Holder(reg) => holder_to(reg, v, b, to)?,
         // `ByteBufCodecs.holder`: a registered sound by its number, others in full.
         Sound => {
             let (id, range) = match v {
                 Tag::Compound(c) => (c.str("sound_id")?, c.float("range")),
                 t => (t.as_str()?, None),
             };
-            if let Some(&n) = sounds().1.get(strip(id)).filter(|_| v.as_str().is_some()) {
-                b.var(n + 1);
+            let known = sounds().1.get(strip(id));
+            if let Some(&n) = known.filter(|_| v.as_str().is_some()) {
+                match to {
+                    None => b.var(n + 1),
+                    Some(t) => older::sound(t, n, b),
+                }
                 return Some(());
             }
             b.var(0);
@@ -446,14 +485,23 @@ fn write(w: &W, v: &Tag, b: &mut Vec<u8>) -> Option<()> {
                 b.str(&full(&t[1..]));
             }
             Tag::String(one) => {
+                // (One a version does not have is the set without it.)
+                if to.is_some() && number(reg, one, to).is_none() {
+                    number_now(reg, one)?;
+                    b.var(1);
+                    return Some(());
+                }
                 b.var(2);
-                b.var(number(reg, one)?);
+                b.var(number(reg, one, to)?);
             }
             _ => {
-                let l = elements(v)?;
+                let mut l = elements(v)?;
+                if to.is_some() {
+                    l.retain(|e| e.as_str().is_some_and(|n| number(reg, n, to).is_some()));
+                }
                 b.var(l.len() as i32 + 1);
                 for e in &l {
-                    b.var(number(reg, e.as_str()?)?);
+                    b.var(number(reg, e.as_str()?, to)?);
                 }
             }
         },
@@ -462,25 +510,25 @@ fn write(w: &W, v: &Tag, b: &mut Vec<u8>) -> Option<()> {
             if s.is_empty() {
                 return None;
             }
-            s.write_java_template(b);
+            template(&s, b, to);
         }
         List(of) => {
             let l = elements(v)?;
             b.var(l.len() as i32);
             for e in &l {
-                write(of, e, b)?;
+                write(of, e, b, to)?;
             }
         }
         OneOrMore(of) => match elements(v) {
             Some(l) => {
                 b.var(l.len() as i32);
                 for e in &l {
-                    write(of, e, b)?;
+                    write(of, e, b, to)?;
                 }
             }
             None => {
                 b.var(1);
-                write(of, v, b)?;
+                write(of, v, b, to)?;
             }
         },
         Strings => {
@@ -491,12 +539,12 @@ fn write(w: &W, v: &Tag, b: &mut Vec<u8>) -> Option<()> {
                 b.str(v.as_str()?);
             }
         }
-        Rec(fields) => write_fields(fields, v.as_compound()?, b)?,
+        Rec(fields) => write_fields(fields, v.as_compound()?, b, to)?,
         Typed(types) => {
             let c = v.as_compound()?;
             let i = types.iter().position(|t| Some(strip(t.0)) == c.str("type").map(strip))?;
             b.var(i as i32);
-            write_fields(types[i].1, c, b)?;
+            write_fields(types[i].1, c, b, to)?;
         }
         Number(float) => match v {
             Tag::String(id) => {
@@ -510,13 +558,13 @@ fn write(w: &W, v: &Tag, b: &mut Vec<u8>) -> Option<()> {
         },
         Effect => {
             let c = v.as_compound()?;
-            b.var(number("mob_effect", c.str("id")?)?);
+            b.var(number("mob_effect", c.str("id")?, to)?);
             super::item::write_effect_details(b, c, 0);
         }
         Entity(reg) => {
             let mut c = v.as_compound()?.clone();
             let id = c.remove("id")?;
-            b.var(number(reg, id.as_str()?)?);
+            b.var(number(reg, id.as_str()?, to)?);
             crate::nbt::write_network(&Tag::Compound(c), b);
         }
         Slots => {
@@ -532,9 +580,12 @@ fn write(w: &W, v: &Tag, b: &mut Vec<u8>) -> Option<()> {
             }
             b.var(slots.len() as i32);
             for s in &slots {
-                b.bool(s.is_some());
+                // (An empty slot was an empty stack before 26.1: a 0 as well.)
+                if s.is_none() || to.is_none_or(|t| t.protocol >= older::V26_1) {
+                    b.bool(s.is_some());
+                }
                 if let Some(s) = s {
-                    s.write_java_template(b);
+                    template(s, b, to);
                 }
             }
         }
@@ -552,7 +603,7 @@ fn write(w: &W, v: &Tag, b: &mut Vec<u8>) -> Option<()> {
                 match v {
                     Tag::Compound(range) => {
                         b.bool(false);
-                        write_fields(RANGE, range, b)?;
+                        write_fields(RANGE, range, b, to)?;
                     }
                     _ => {
                         b.bool(true);
@@ -563,6 +614,10 @@ fn write(w: &W, v: &Tag, b: &mut Vec<u8>) -> Option<()> {
         }
         Exact => {
             let c = v.as_compound()?;
+            if let Some(t) = to {
+                older::items::exact(t, c, b);
+                return Some(());
+            }
             b.var(c.0.len() as i32);
             for (k, v) in &c.0 {
                 b.var(super::item::component_id(strip(k))? as i32);
@@ -577,6 +632,13 @@ fn write(w: &W, v: &Tag, b: &mut Vec<u8>) -> Option<()> {
         }
     }
     Some(())
+}
+
+fn template(s: &ItemStack, b: &mut Vec<u8>, to: To) {
+    match to {
+        None => s.write_java_template(b),
+        Some(t) => older::items::template(t, s, b),
+    }
 }
 
 const RANGE: &[Field] = &[("min", Str, May), ("max", Str, May)];
@@ -597,19 +659,19 @@ impl D {
     }
 }
 
-fn write_fields(fields: &[Field], c: &Compound, b: &mut Vec<u8>) -> Option<()> {
+fn write_fields(fields: &[Field], c: &Compound, b: &mut Vec<u8>, to: To) -> Option<()> {
     for (name, w, d) in fields {
         let v = c.get(name);
         if matches!(d, May) {
             b.bool(v.is_some());
             if let Some(v) = v {
-                write(w, v, b)?;
+                write(w, v, b, to)?;
             }
             continue;
         }
         match v {
-            Some(v) => write(w, v, b)?,
-            None => write(w, &d.value(w)?, b)?,
+            Some(v) => write(w, v, b, to)?,
+            None => write(w, &d.value(w)?, b, to)?,
         }
     }
     Some(())
@@ -630,7 +692,7 @@ fn list(of: &W, l: Vec<Tag>) -> Tag {
     }
 }
 
-fn read(w: &W, r: &mut Reader, depth: u8) -> DResult<Tag> {
+fn read(w: &W, r: &mut Reader, depth: u8, to: To) -> DResult<Tag> {
     if depth > 16 {
         return Err(DecodeError("component nests too deep"));
     }
@@ -643,15 +705,20 @@ fn read(w: &W, r: &mut Reader, depth: u8) -> DResult<Tag> {
         Double => Tag::Double(r.f64_be()?),
         Str | Id => Tag::String(r.str(32767)?.to_string()),
         Nbt => super::item::read_nbt(r)?,
+        Text => match to {
+            Some(t) => older::text::take(t, r)?,
+            None => super::item::read_nbt(r)?,
+        },
+        By(_, take) => take(r, to)?,
         Enum(names) => Tag::String(names.get(r.var()? as usize).ok_or(bad)?.to_string()),
         Named(names) => {
             let n = r.var()?;
             Tag::String(names.iter().find(|x| x.1 == n).ok_or(bad)?.0.to_string())
         }
-        Reg(reg) => entry(reg, r.var()?)?,
+        Reg(reg) => entry(reg, r.var()?, to)?,
         Holder(reg) => match r.var()? {
-            0 => read(in_full(reg).ok_or(DecodeError("an entry in full"))?, r, depth + 1)?,
-            n => entry(reg, n - 1)?,
+            0 => read(to.and_then(|t| earlier::in_full(t.protocol, reg)).or_else(|| in_full(reg)).ok_or(DecodeError("an entry in full"))?, r, depth + 1, to)?,
+            n => entry(reg, n - 1, to)?,
         },
         Sound => match r.var()? {
             0 => {
@@ -664,25 +731,25 @@ fn read(w: &W, r: &mut Reader, depth: u8) -> DResult<Tag> {
                 c.insert("range", Tag::Float(r.f32_be()?));
                 Tag::Compound(c)
             }
-            n => Tag::String(full(sounds().0.get(n as usize - 1).copied().ok_or(DecodeError("bad sound"))?)),
+            n => Tag::String(full(sounds().0.get(to.map_or(Some(n - 1), |t| t.our_number("sound_event", n - 1)).unwrap_or(-1) as usize).copied().ok_or(DecodeError("bad sound"))?)),
         },
         Set(reg) => match r.var()? {
             0 => Tag::String(format!("#{}", r.str(32767)?)),
-            2 => entry(reg, r.var()?)?,
+            2 => entry(reg, r.var()?, to)?,
             n => {
                 let n = usize::try_from(n - 1).ok().filter(|&n| n <= r.remaining()).ok_or(DecodeError("bad set"))?;
-                Tag::List(8, (0..n).map(|_| entry(reg, r.var()?)).collect::<DResult<_>>()?)
+                Tag::List(8, (0..n).map(|_| entry(reg, r.var()?, to)).collect::<DResult<_>>()?)
             }
         },
-        Item => super::item::read_template(r)?,
+        Item => read_template(r, to)?,
         List(of) => {
             let n = count(r)?;
-            let l = (0..n).map(|_| read(of, r, depth + 1)).collect::<DResult<_>>()?;
+            let l = (0..n).map(|_| read(of, r, depth + 1, to)).collect::<DResult<_>>()?;
             list(of, l)
         }
         OneOrMore(of) => {
             let n = count(r)?;
-            let mut l = (0..n).map(|_| read(of, r, depth + 1)).collect::<DResult<Vec<_>>>()?;
+            let mut l = (0..n).map(|_| read(of, r, depth + 1, to)).collect::<DResult<Vec<_>>>()?;
             if l.len() == 1 { l.remove(0) } else { list(of, l) }
         }
         Strings => {
@@ -695,14 +762,14 @@ fn read(w: &W, r: &mut Reader, depth: u8) -> DResult<Tag> {
         }
         Rec(fields) => {
             let mut c = Compound::new();
-            read_fields(fields, r, &mut c, depth)?;
+            read_fields(fields, r, &mut c, depth, to)?;
             Tag::Compound(c)
         }
         Typed(types) => {
             let t = types.get(r.var()? as usize).ok_or(bad)?;
             let mut c = Compound::new();
             c.insert("type", Tag::String(t.0.into()));
-            read_fields(t.1, r, &mut c, depth)?;
+            read_fields(t.1, r, &mut c, depth, to)?;
             Tag::Compound(c)
         }
         Number(float) => match r.bool()? {
@@ -712,12 +779,12 @@ fn read(w: &W, r: &mut Reader, depth: u8) -> DResult<Tag> {
         },
         Effect => {
             let mut c = Compound::new();
-            c.insert("id", entry("mob_effect", r.var()?)?);
+            c.insert("id", entry("mob_effect", r.var()?, to)?);
             super::item::read_effect_details(r, &mut c, 0)?;
             Tag::Compound(c)
         }
         Entity(reg) => {
-            let id = entry(reg, r.var()?)?;
+            let id = entry(reg, r.var()?, to)?;
             let Tag::Compound(mut c) = super::item::read_nbt(r)? else { return Err(DecodeError("entity data is no compound")) };
             c.0.insert(0, ("id".into(), id));
             Tag::Compound(c)
@@ -725,11 +792,12 @@ fn read(w: &W, r: &mut Reader, depth: u8) -> DResult<Tag> {
         Slots => {
             let n = count(r)?.min(256);
             let mut l = Vec::new();
+            let then = to.is_some_and(|t| t.protocol < older::V26_1);
             for i in 0..n {
-                if r.bool()? {
+                if if then { r.peek_rest().first() != Some(&0) || r.bool()? } else { r.bool()? } {
                     let mut c = Compound::new();
                     c.insert("slot", Tag::Int(i as i32));
-                    c.insert("item", super::item::read_template(r)?);
+                    c.insert("item", read_template(r, to)?);
                     l.push(Tag::Compound(c));
                 }
             }
@@ -744,12 +812,15 @@ fn read(w: &W, r: &mut Reader, depth: u8) -> DResult<Tag> {
             let mut c = Compound::new();
             for _ in 0..count(r)? {
                 let k = r.str(32767)?.to_string();
-                let v = if r.bool()? { Tag::String(r.str(32767)?.to_string()) } else { read(&Rec(RANGE), r, depth + 1)? };
+                let v = if r.bool()? { Tag::String(r.str(32767)?.to_string()) } else { read(&Rec(RANGE), r, depth + 1, to)? };
                 c.insert(k, v);
             }
             Tag::Compound(c)
         }
         Exact => {
+            if let Some(t) = to {
+                return older::items::read_exact(t, r).map(Tag::Compound);
+            }
             let mut c = Compound::new();
             for _ in 0..count(r)? {
                 let name = super::item::component_name(r.var()?).ok_or(DecodeError("bad component type"))?;
@@ -764,12 +835,12 @@ fn read(w: &W, r: &mut Reader, depth: u8) -> DResult<Tag> {
     })
 }
 
-fn read_fields(fields: &[Field], r: &mut Reader, c: &mut Compound, depth: u8) -> DResult<()> {
+fn read_fields(fields: &[Field], r: &mut Reader, c: &mut Compound, depth: u8, to: To) -> DResult<()> {
     for (name, w, d) in fields {
         if matches!(d, May) && !r.bool()? {
             continue;
         }
-        let v = read(w, r, depth + 1)?;
+        let v = read(w, r, depth + 1, to)?;
         // What a save leaves out: the field's default.
         let default = match d {
             Empty => is_empty(&v),
@@ -780,6 +851,13 @@ fn read_fields(fields: &[Field], r: &mut Reader, c: &mut Compound, depth: u8) ->
         }
     }
     Ok(())
+}
+
+fn read_template(r: &mut Reader, to: To) -> DResult<Tag> {
+    match to {
+        None => super::item::read_template(r),
+        Some(t) => older::items::read_template(t, r),
+    }
 }
 
 /// `UUIDUtil.CODEC`: four ints.
@@ -855,7 +933,7 @@ fn write_profile(v: &Tag, b: &mut Vec<u8>) -> Option<()> {
         }
     }
     write_properties(c.get("properties"), b)?;
-    write_fields(SKIN, c, b)?;
+    write_fields(SKIN, c, b, None)?;
     let model = c.str("model");
     b.bool(model.is_some());
     if let Some(m) = model {
@@ -891,7 +969,7 @@ fn read_profile(r: &mut Reader) -> DResult<Tag> {
     if !props.is_empty() {
         c.insert("properties", Tag::List(10, props));
     }
-    read_fields(SKIN, r, &mut c, 0)?;
+    read_fields(SKIN, r, &mut c, 0, None)?;
     if r.bool()? {
         c.insert("model", Tag::String(if r.bool()? { "slim" } else { "wide" }.into()));
     }
@@ -959,8 +1037,8 @@ mod tests {
     #[test]
     fn registries_match_the_ids_of_clients() {
         for (reg, name, id) in [("block", "dirt", 9), ("block", "oak_stairs", 244), ("entity_type", "acacia_boat", 0), ("attribute", "waypoint_receive_range", 39)] {
-            assert_eq!(number(reg, name), Some(id), "{reg} {name}");
-            assert_eq!(entry(reg, id).unwrap(), Tag::String(format!("minecraft:{name}")));
+            assert_eq!(number(reg, name, None), Some(id), "{reg} {name}");
+            assert_eq!(entry(reg, id, None).unwrap(), Tag::String(format!("minecraft:{name}")));
         }
         assert_eq!(sounds().0.len(), 2049);
     }

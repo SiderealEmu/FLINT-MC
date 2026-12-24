@@ -6,6 +6,7 @@ use super::item::ItemStack;
 use super::{Edition, EventTx, PlayerSnapshot, Pos};
 use crate::nbt::{self, Compound, Tag};
 use crate::plugin::Onlookers;
+use std::borrow::Cow;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -166,6 +167,9 @@ pub struct Player {
     pub dig: Option<Dig>,
     /// A block the client said it finished before the server agreed: it breaks when its
     /// progress reaches 1, whatever is dug by then (`hasDelayedDestroy`).
+    /// Where it last began to dig, and when (`destroyPos`, `destroyProgressStart`): it may still
+    /// finish that when it had given it up.
+    pub dug: ([i32; 3], u64),
     pub late_dig: Option<Dig>,
     pub using: Option<Using>,
     /// Ticks since the last attack or held-item change (attack cooldown).
@@ -302,10 +306,12 @@ pub struct Player {
 
 /// What a Bedrock player points at (the client's Interact "mouse over"), and the text the
 /// interact button of touch screens was last given (empty: no button).
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Touch {
     pub target: i32,
-    pub text: &'static str,
+    pub text: Cow<'static, str>,
+    /// What a plugin has it say for who points at this player.
+    pub own: Option<Arc<str>>,
 }
 
 /// Where it is saved which of the worlds plugins made the player is in (`Dim::made`).
@@ -629,6 +635,7 @@ impl Player {
             fall_flying: false,
             fall_fly_ticks: 0,
             dig: None,
+            dug: Default::default(),
             late_dig: None,
             using: None,
             attack_ticker: 0,
@@ -970,6 +977,28 @@ impl Player {
     /// answer with "in the air").
     pub fn on_ground(&self) -> bool {
         self.melee.grounded
+    }
+
+    /// The server turns its body and head.
+    pub fn faces(&mut self, rot: [f32; 2]) {
+        [self.snap.pos.yaw, self.snap.pos.pitch] = rot;
+        self.moved = true;
+        // (Later than any teleport before it.)
+        self.tracker.facing = rot[0];
+        self.tracker.placed = self.placed.load(std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// What it stands on is to be looked for here: where it was last asked, or right below it if
+    /// it was put elsewhere since. Nowhere for who is in the air.
+    pub fn footing(&self) -> Option<super::combat::Footing> {
+        let (f, at) = (self.melee.footing, self.feet());
+        let near = (0..3).all(|a| (f.at[a] - at[a]).abs() < 1.0);
+        self.melee.grounded.then_some(if near { f } else { super::combat::Footing { at, came: [0.0; 3] } })
+    }
+
+    /// `Entity.setOnGroundWithMovement`, after a move by `came` to `at`.
+    pub fn stands(&mut self, on_ground: bool, at: [f64; 3], came: [f64; 3]) {
+        (self.melee.grounded, self.melee.footing) = (on_ground, super::combat::Footing { at, came });
     }
 
     /// Experience dropped on death (vanilla: 7 per level, at most 100).

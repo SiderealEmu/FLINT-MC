@@ -14,9 +14,10 @@ use super::chunk::{Blocks, Chunk, Light, Packed};
 use super::dim::Dim;
 use super::heights::Heights;
 use super::missing::Missing;
+use super::ticks::Fresh;
 use crate::nbt::{self, Compound};
-use crate::net::deflate::{keep_buffer, take_buffer};
-use parking_lot::{MappedRwLockReadGuard, MappedRwLockWriteGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use crate::net::deflate::{inflate, keep_buffer, take_buffer, with_deflater};
+use parking_lot::{MappedRwLockReadGuard, MappedRwLockWriteGuard, RwLock, RwLockReadGuard, RwLockUpgradableReadGuard, RwLockWriteGuard};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -122,13 +123,29 @@ impl Keep {
         true
     }
 
+    /// Pack a chunk that is stowed away a third smaller, for one that will stay so. Whether it
+    /// was done now.
+    pub fn harden(&self) -> bool {
+        // (Meanwhile others may glance at it, but not unpack it.)
+        let g = self.what.upgradable_read();
+        let hard = match &*g {
+            What::Stowed(s) if !s.body.hard => s.body.harden(),
+            _ => return false,
+        };
+        if let What::Stowed(s) = &mut *RwLockUpgradableReadGuard::upgrade(g) {
+            s.body = hard;
+        }
+        true
+    }
+
     /// Make what was written to since the last time small again, if nobody has the chunk in
-    /// their hands. Whether it is so now.
+    /// their hands. Whether it is so now. (One that is stowed away may be as plain as it was
+    /// when it was read.)
     pub fn settle(&self) -> bool {
         let Some(mut g) = self.what.try_write() else { return false };
         match &mut *g {
             What::Open(c) => Arc::get_mut(c).map(Chunk::settle).is_some(),
-            What::Stowed(_) => true,
+            What::Stowed(_) => false,
         }
     }
 
@@ -175,12 +192,18 @@ impl Made {
     }
 }
 
+/// The level of deflate for what stays stowed away: the next ones take up to twice the time for
+/// another twentieth.
+const HARD: u32 = 3;
+
 /// Bytes in a compressed piece.
 #[derive(Clone)]
 pub(super) struct Small {
     body: Box<[u8]>,
     /// How many they are unpacked.
     len: u32,
+    /// By deflate, not LZ4.
+    hard: bool,
 }
 
 impl Small {
@@ -190,9 +213,22 @@ impl Small {
         let n = lz4_flex::block::compress_into(raw, &mut out).expect("there is room for the worst");
         let body = out[..n].into();
         keep_buffer(out);
-        Small { body, len: raw.len() as u32 }
+        Small { body, len: raw.len() as u32, hard: false }
+    }
+    /// The same in two thirds of the room. It takes 0.25 ms, and unpacking 0.1 in place of 0.03.
+    fn harden(&self) -> Small {
+        let mut out = take_buffer();
+        with_deflater(HARD, |d| d.raw(&self.unpack(), &mut out));
+        let body = out.as_slice().into();
+        keep_buffer(out);
+        Small { body, len: self.len, hard: true }
     }
     pub fn unpack(&self) -> Vec<u8> {
+        if self.hard {
+            let mut raw = Vec::with_capacity(self.len as usize);
+            assert!(inflate(false, &self.body, &mut raw, usize::MAX) && raw.len() == self.len as usize, "it was packed by us");
+            return raw;
+        }
         lz4_flex::block::decompress(&self.body, self.len as usize).expect("it was packed by us")
     }
     #[cfg(test)]
@@ -206,6 +242,7 @@ pub(super) struct Stowed {
     body: Small,
     dim: Dim,
     missing: Option<Box<Missing>>,
+    fresh: Option<Arc<Fresh>>,
 }
 
 impl Stowed {
@@ -240,7 +277,7 @@ impl Stowed {
         }
         let body = Small::new(&out);
         keep_buffer(out);
-        Some(Stowed { body, dim: c.dim, missing: c.missing.clone() })
+        Some(Stowed { body, dim: c.dim, missing: c.missing.clone(), fresh: c.fresh.clone() })
     }
 
     fn unpack(&self) -> Chunk {
@@ -266,6 +303,7 @@ impl Stowed {
             c.block_entities.insert(r.u32(), r.compound());
         }
         c.missing = self.missing.clone();
+        c.fresh = self.fresh.clone();
         c
     }
 }
@@ -402,6 +440,10 @@ mod tests {
             let c = mixed_up(&mut rng, [Dim::Overworld, Dim::Nether, Dim::End][i % 3]);
             let s = Stowed::pack(&c).expect("nothing in it that files could not hold");
             assert_eq!(whole(&s.unpack()), whole(&c));
+            // Also when it is packed harder.
+            let hard = s.body.harden();
+            assert!(hard.hard && hard.body.len() <= s.body.body.len() + 64);
+            assert_eq!(whole(&Stowed { body: hard, ..s }.unpack()), whole(&c));
         }
     }
 
@@ -458,8 +500,10 @@ mod tests {
         assert!(!k.stow(), "it is already");
         assert_eq!(whole(&k.glance()), was);
         assert!(k.is_stowed(), "a glance leaves it stowed");
+        assert!(k.harden() && !k.harden(), "once is enough");
+        assert_eq!(whole(&k.glance()), was);
         assert_eq!(whole(&k.read()), was);
-        assert!(!k.is_stowed() && !k.stow(), "somebody has just looked");
+        assert!(!k.is_stowed() && !k.harden() && !k.stow(), "somebody has just looked");
         assert!(k.stow());
         Arc::make_mut(&mut *k.write()).set(1, 70, 1, 1);
         assert_eq!(k.read().get(1, 70, 1), 1);

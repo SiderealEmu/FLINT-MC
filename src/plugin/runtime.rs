@@ -12,6 +12,7 @@ use std::cell::{Cell, Ref, RefCell, RefMut};
 use std::collections::{BTreeMap, BTreeSet};
 use std::marker::PhantomData;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{OnceLock, Weak};
 use std::sync::mpsc::{Receiver, Sender};
 use std::time::{Duration, Instant, SystemTime};
@@ -30,7 +31,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.94.0";
+pub const API_VERSION: &str = "0.95.0";
 
 /// The plugin API itself.
 pub const API: &str = include_str!("../../plugin-sdk/wit/flint.wit");
@@ -42,7 +43,24 @@ const EPOCH_MS: u64 = 50;
 /// nobody is online and the game does not tick.
 fn now_tick() -> u64 {
     static START: OnceLock<Instant> = OnceLock::new();
-    (START.get_or_init(Instant::now).elapsed().as_millis() / 50) as u64
+    match COUNTED.load(Ordering::Relaxed) {
+        REAL => (START.get_or_init(Instant::now).elapsed().as_millis() / 50) as u64,
+        n => n,
+    }
+}
+
+/// The ticks so far where the game counts them: in a test of a plugin (`crate::playtest`), which
+/// goes as fast as it can.
+static COUNTED: AtomicU64 = AtomicU64::new(REAL);
+const REAL: u64 = u64::MAX;
+
+/// From now on plugin timers go by [`next_tick`].
+pub fn count_ticks() {
+    COUNTED.store(0, Ordering::Relaxed);
+}
+
+pub fn next_tick() {
+    COUNTED.fetch_add(1, Ordering::Relaxed);
 }
 
 /// A plugin's store data: its sandbox, and what it registered.
@@ -1043,6 +1061,15 @@ impl Runtime {
                 return true;
             }
             p.enabled && !p.failed && (!st.timers.is_empty() || st.storage_dirty || st.net_in_flight > 0 || st.finding > 0 || !st.sockets.is_empty() || !st.lines.is_empty() || !st.jobs.is_empty())
+        })
+    }
+
+    /// Some plugin waits for what does not come with the game's ticks: a web answer, a job, a line
+    /// to somewhere else.
+    pub fn waits(&self) -> bool {
+        self.plugins.iter().any(|p| {
+            let st = p.store.data();
+            p.enabled && !p.failed && (st.net_in_flight > 0 || st.finding > 0 || !st.sockets.is_empty() || !st.lines.is_empty() || !st.jobs.is_empty())
         })
     }
 
@@ -2181,6 +2208,21 @@ impl Runtime {
         self.tell(host, Ev::FluidTouch, |b, s| b.flint_plugin_events().call_on_fluid_touch(s, entity, pos, fluid, eyes));
     }
 
+    /// A bell rings: false when a plugin keeps it from it.
+    pub fn on_bell(&mut self, host: &mut (dyn Host + 'static), bell: BlockPos, by: Option<&Entity>) -> bool {
+        self.ask(host, Ev::Bell, |b, s| b.flint_plugin_events().call_on_bell(s, bell, by))
+    }
+
+    /// The same for a note block.
+    pub fn on_note(&mut self, host: &mut (dyn Host + 'static), block: BlockPos, instrument: &str, note: u32, player: Option<&Player>) -> bool {
+        self.ask(host, Ev::Note, |b, s| b.flint_plugin_events().call_on_note(s, block, instrument, note, player))
+    }
+
+    /// (Only that it starts can be cancelled.)
+    pub fn on_raid(&mut self, host: &mut (dyn Host + 'static), raid: &Raid, step: RaidStep, player: Option<&Player>) -> bool {
+        self.ask(host, Ev::Raid, |b, s| b.flint_plugin_events().call_on_raid(s, raid, step, player))
+    }
+
     pub fn on_dismount(&mut self, host: &mut (dyn Host + 'static), rider: &Entity, vehicle: Option<&Entity>) {
         self.tell(host, Ev::Dismount, |b, s| b.flint_plugin_events().call_on_dismount(s, rider, vehicle));
     }
@@ -3189,6 +3231,29 @@ impl server::Host for State {
 
     fn killer(&mut self, id: i32) -> Option<i32> {
         self.host().killer(id)
+    }
+
+    fn set_touch_button(&mut self, id: i32, text: Option<String>) -> Result<(), String> {
+        if text.as_ref().is_some_and(|t| t.chars().count() > 64 || t.chars().any(char::is_control)) {
+            return Err("a button holds up to 64 characters in one line".into());
+        }
+        self.host().set_touch_button(id, text)
+    }
+
+    fn touch_button(&mut self, id: i32) -> Option<String> {
+        self.host().touch_button(id)
+    }
+
+    fn raids(&mut self, dimension: Dimension) -> Vec<Raid> {
+        self.host().raids(dimension)
+    }
+
+    fn start_raid(&mut self, at: BlockPos, omen: u32) -> Result<Raid, String> {
+        self.host().start_raid(at, omen)
+    }
+
+    fn stop_raid(&mut self, dimension: Dimension, id: i32) -> bool {
+        self.host().stop_raid(dimension, id)
     }
 
     fn spawn_reason(&mut self, id: i32) -> Option<String> {

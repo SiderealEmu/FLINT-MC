@@ -635,6 +635,7 @@ impl<'r> State<'r> {
             // (Most chunks have one or two, in large areas.)
             match section {
                 Values::All(b) => self.see_biome(b),
+                Values::Few(s) => s.values().iter().for_each(|b| self.see_biome(*b)),
                 Values::Each(s) => s.chunk_by(|a, b| a == b).for_each(|run| self.see_biome(run[0])),
             }
         }

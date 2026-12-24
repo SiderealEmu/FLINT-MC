@@ -11,7 +11,7 @@ mod level;
 mod steps;
 #[cfg(test)]
 mod tests;
-mod text;
+pub(crate) mod text;
 pub mod walk;
 
 use crate::data::generated::DATA_VERSION;

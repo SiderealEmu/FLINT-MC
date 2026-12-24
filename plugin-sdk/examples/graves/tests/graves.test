@@ -1,0 +1,27 @@
+before every test
+  Alex joins in survival
+  console runs /give Alex minecraft:diamond 3
+  Alex has 3 minecraft:diamond
+  console runs /kill Alex
+  Alex is dead
+  Alex sees "Your things wait for you at 0 -60 0."
+  check block 0 -60 0 graves:grave
+
+test What somebody had when they died is in their grave
+  check not entity @e[type=item]
+  Alex respawns
+  Alex has no minecraft:diamond
+  Alex walks to 2 -60 0
+  Alex breaks 0 -60 0
+  Alex walks to 0 -60 0
+  Alex has 3 minecraft:diamond
+
+test Nobody else opens a grave
+  Steve joins in survival at 2 -60 0
+  Steve breaks 0 -60 0
+  Steve sees "Here lies Alex. Let them rest." in the action bar
+  check block 0 -60 0 graves:grave
+
+test A grave outlives a restart
+  the server restarts
+  check block 0 -60 0 graves:grave

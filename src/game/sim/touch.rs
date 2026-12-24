@@ -14,7 +14,8 @@ use crate::game::mob::kinds::animal::{self, ItemRef, ItemTag};
 use crate::game::mob::kinds::{copper_golem, sulfur_cube};
 use crate::game::mob::types_gen::{base, id as ty};
 use crate::game::mob::{self, Mob};
-use crate::game::player::Touch;
+use crate::nbt::Tag;
+use std::borrow::Cow;
 
 static LEAD: ItemRef = ItemRef::new("lead");
 static NAME_TAG: ItemRef = ItemRef::new("name_tag");
@@ -30,6 +31,10 @@ static PARROT_FOOD: ItemTag = ItemTag::new("parrot_food");
 /// (what they hold, sneaking and the entity itself change under it).
 const REFRESH_TICKS: u64 = 4;
 
+/// What a mob's custom data keeps a plugin's word for the button as.
+const BUTTON: &str = "flint:touch_button";
+
+const TALK: &str = "action.interact.talk";
 const RIDE_BOAT: &str = "action.interact.ride.boat";
 const RIDE_MINECART: &str = "action.interact.ride.minecart";
 const RIDE_CUSHION: &str = "action.interact.ride.cushion";
@@ -99,12 +104,55 @@ impl Sim {
     /// Tell the player what the button says, if that changed.
     fn touch_update(&mut self, id: i32) {
         let Some(p) = self.players.get(&id) else { return };
-        let text = self.interact_text(id, p.touch.target);
+        let text = self.touch_text(id, p.touch.target);
         let Some(p) = self.players.get_mut(&id) else { return };
         if p.touch.text != text {
-            p.touch = Touch { target: p.touch.target, text };
+            p.touch.text = text.clone();
             p.send(Event::InteractText { text });
         }
+    }
+
+    /// What the button says: a plugin's word first.
+    fn touch_text(&self, id: i32, target: i32) -> Cow<'static, str> {
+        if target == 0 || self.players.get(&id).is_none_or(|p| p.dead || p.gamemode == 3) {
+            return "".into();
+        }
+        if let Some(text) = self.own_touch_text(target) {
+            return text.to_string().into();
+        }
+        let text = self.interact_text(id, target);
+        // (The game does nothing with a click on a person who is no player.)
+        let person = || self.mobs.list.get(&target).is_some_and(|m| m.ty == ty::MANNEQUIN && !m.removed && !m.dead);
+        if text.is_empty() && person() && self.plugins.subscribed(crate::plugin::Ev::InteractEntity) { TALK.into() } else { text.into() }
+    }
+
+    /// What a plugin has it say for a mob or a player.
+    pub(super) fn own_touch_text(&self, target: i32) -> Option<&str> {
+        match self.mobs.list.get(&target) {
+            Some(m) => m.custom_data.as_ref()?.str(BUTTON),
+            None => self.players.get(&target)?.touch.own.as_deref(),
+        }
+    }
+
+    /// (With the mob, among its custom data, so that it is saved with it.)
+    pub(super) fn set_own_touch_text(&mut self, target: i32, text: Option<String>) -> Result<(), String> {
+        if let Some(m) = self.mobs.list.get_mut(&target).filter(|m| !m.removed) {
+            match text {
+                Some(t) => m.custom_data.get_or_insert_default().insert(BUTTON, Tag::String(t)),
+                None => {
+                    if let Some(data) = &mut m.custom_data {
+                        data.remove(BUTTON);
+                    }
+                    if m.custom_data.as_ref().is_some_and(|d| d.0.is_empty()) {
+                        m.custom_data = None;
+                    }
+                }
+            }
+            return Ok(());
+        }
+        let p = self.players.get_mut(&target).ok_or("there is no such entity")?;
+        p.touch.own = text.map(Arc::from);
+        Ok(())
     }
 
     /// What a tap on `target` with the main hand would do, as Bedrock's button names it

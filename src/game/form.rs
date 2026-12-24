@@ -119,6 +119,14 @@ fn body(lines: &[&str]) -> Tag {
 }
 
 impl Field {
+    /// What stands beside it.
+    pub fn label(&self) -> &str {
+        match self {
+            Field::Label(l) => l,
+            Field::Text { label, .. } | Field::Toggle { label, .. } | Field::Dropdown { label, .. } | Field::Slider { label, .. } => label,
+        }
+    }
+
     fn check(&self) -> Result<(), String> {
         match self {
             Field::Label(l) => short("a label", l, MAX_BODY),
@@ -183,6 +191,82 @@ impl Form {
                 fields.iter().try_for_each(Field::check)
             }
         }
+    }
+
+    /// All that can be read on it.
+    pub fn words(&self) -> Vec<&str> {
+        match self {
+            Form::Buttons { title, body, buttons } => [title, body].into_iter().chain(buttons).map(String::as_str).collect(),
+            Form::Confirm { title, body, yes, no } => vec![title, body, yes, no],
+            Form::Input { title, fields, submit } => {
+                let mut words = vec![title.as_str()];
+                for f in fields {
+                    words.push(f.label());
+                    match f {
+                        Field::Text { placeholder, initial, .. } => words.extend([placeholder.as_str(), initial]),
+                        Field::Dropdown { options, .. } => words.extend(options.iter().map(String::as_str)),
+                        _ => {}
+                    }
+                }
+                words.push(submit);
+                words
+            }
+        }
+    }
+
+    /// What its fields hold before anybody touches them.
+    pub fn untouched(&self) -> Vec<Value> {
+        let Form::Input { fields, .. } = self else { return Vec::new() };
+        let value = |f: &Field| match f {
+            Field::Label(_) => Value::Empty,
+            Field::Text { initial, .. } => Value::Text(initial.clone()),
+            Field::Toggle { initial, .. } => Value::Toggle(*initial),
+            Field::Dropdown { initial, .. } => Value::Choice(*initial),
+            Field::Slider { initial, .. } => Value::Number(*initial),
+        };
+        fields.iter().map(value).collect()
+    }
+
+    /// An answer to this form as a client of an edition sends it (what [`Form::answer`] reads).
+    pub fn reply(&self, id: u32, edition: super::Edition, answer: &Answer) -> Raw {
+        if edition == super::Edition::Bedrock {
+            let json = match answer {
+                Answer::Closed => return Raw::Bedrock(None),
+                Answer::Button(b) => json!(b),
+                Answer::Confirmed(yes) => json!(yes),
+                Answer::Values(values) => values
+                    .iter()
+                    .map(|v| match v {
+                        Value::Empty => Json::Null,
+                        Value::Text(t) => json!(t),
+                        Value::Toggle(on) => json!(on),
+                        Value::Choice(n) => json!(n),
+                        Value::Number(n) => json!(n),
+                    })
+                    .collect(),
+            };
+            return Raw::Bedrock(Some(json.to_string()));
+        }
+        let mut c = Compound::new();
+        c.insert("form", Tag::Int(id as i32));
+        match answer {
+            Answer::Closed => c.insert("closed", Tag::Byte(1)),
+            Answer::Button(b) => c.insert("button", Tag::Int(*b as i32)),
+            Answer::Confirmed(yes) => c.insert("confirmed", Tag::Byte(*yes as i8)),
+            Answer::Values(values) => {
+                for (i, v) in values.iter().enumerate() {
+                    let tag = match v {
+                        Value::Empty => continue,
+                        Value::Text(t) => text(t),
+                        Value::Toggle(on) => Tag::Byte(*on as i8),
+                        Value::Choice(n) => Tag::String(n.to_string()),
+                        Value::Number(n) => Tag::Float(*n),
+                    };
+                    c.insert(&key(i), tag);
+                }
+            }
+        }
+        Raw::Java(Some(Tag::Compound(c)))
     }
 
     /// What closing the form without an answer means.
@@ -432,6 +516,7 @@ fn number(v: f64, min: f32, max: f32) -> Option<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::game::Edition;
 
     fn menu() -> Form {
         Form::Buttons { title: "Kits".into(), body: "Pick one".into(), buttons: vec!["Miner".into(), "Farmer".into(), "§cNone".into()] }
@@ -541,6 +626,24 @@ mod tests {
         let action = send.compound("action").unwrap();
         assert_eq!(action.get("type").and_then(Tag::as_str), Some("minecraft:dynamic/custom"));
         assert_eq!(action.compound("additions").unwrap().int("form"), Some(9));
+    }
+
+    /// What a player of a plugin's test answers is understood as what they meant.
+    #[test]
+    fn replies_are_read_back() {
+        let ask = Form::Confirm { title: "Sure?".into(), body: "Really".into(), yes: "Yes".into(), no: "No".into() };
+        let filled = Answer::Values(vec![Value::Empty, Value::Text("a \"b\"".into()), Value::Toggle(true), Value::Choice(2), Value::Number(7.0)]);
+        for edition in [Edition::Java, Edition::Bedrock] {
+            let same = |form: &Form, answer: &Answer| assert_eq!(form.answer(7, &form.reply(7, edition, answer)).as_ref(), Some(answer), "{edition:?}");
+            same(&menu(), &Answer::Button(2));
+            same(&menu(), &Answer::Closed);
+            same(&ask, &Answer::Confirmed(true));
+            same(&ask, &Answer::Confirmed(false));
+            same(&settings(), &filled);
+            same(&settings(), &Answer::Values(settings().untouched()));
+            assert_eq!(ask.answer(7, &ask.reply(7, edition, &Answer::Closed)), Some(Answer::Confirmed(false)));
+        }
+        assert_eq!(menu().words(), ["Kits", "Pick one", "Miner", "Farmer", "§cNone"]);
     }
 
     #[test]

@@ -117,6 +117,11 @@ class Java:
         self.pump(secs)
         return self.chat(since)
     def chat(self, since=0): return b'\n'.join(self.packets(125, since)).decode('utf8', 'replace')
+    def lists(self, line):
+        """The recording is on the list, which is a dialog on Java."""
+        since = self.c.seq
+        self.cmd(line)
+        return any(b'duel' in d for d in self.packets(144, since))
     def shown(self, since=0):
         """The ids of every body and thing it was shown."""
         return [rvi(d, 0)[0] for d in self.packets(1, since)]
@@ -161,7 +166,7 @@ try:
     print(f'the recording takes {size / 1024:.1f} KB')
 
     # Eve watches on Java.
-    check('duel' in eve.cmd('replay list'), 'the recording is on the list')
+    check(eve.lists('replay list'), 'the recording is on the list')
     t, e = eve.c.seq, len(eve.c.events)
     eve.cmd('replay play duel', 0.2)
     check(eve.until(lambda: len(eve.shown(t)) >= 3), f'Java is shown those who were there {eve.shown(t)} {eve.chat(t)[-200:]!r}')
@@ -238,7 +243,7 @@ try:
     check(not [d for d, _, _ in os.walk(f'{WORK}/world') if 'replay_' in d], f'no stage is left after a restart (after the stop: {len(left)})')
     eve = Java('Eve')
     check(abs(eve.c.pos[0] - 4.5) < 0.1 and abs(eve.c.pos[2] - 20.5) < 0.1, f'Eve comes back at home {eve.c.pos}')
-    check('duel' in eve.cmd('replay list'), 'the recording is still there')
+    check(eve.lists('replay list'), 'the recording is still there')
     eve.leave()
     bad = [l for l in s.text().splitlines() if 'panicked' in l or ' ERROR ' in l]
     check(not bad, f'nothing went wrong in the log {bad[:3]}')

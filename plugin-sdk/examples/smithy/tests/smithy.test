@@ -1,0 +1,29 @@
+test A blast furnace makes two ingots of one
+  Alex joins in survival
+  console runs /setblock 2 -60 0 minecraft:blast_furnace[facing=west]
+  console runs /item replace block 2 -60 0 container.0 with minecraft:raw_iron
+  console runs /item replace block 2 -60 0 container.1 with minecraft:coal
+  wait 6 seconds
+  Alex uses 2 -60 0 on the west
+  Alex clicks minecraft:iron_ingot with shift
+  Alex has 2 minecraft:iron_ingot
+
+test The last bit of a sword stays
+  Alex joins in survival
+  console runs /give Alex minecraft:golden_sword[damage=31]
+  console runs /summon minecraft:cow 2 -60 0 {NoAI:1b,Health:8f}
+  Alex hits @e[type=cow]
+  Alex holds minecraft:golden_sword
+  Alex hits @e[type=cow]
+  check not entity @e[type=cow]
+  Alex holds minecraft:golden_sword
+
+test Villagers stay villagers
+  console runs /difficulty hard
+  console runs /summon minecraft:villager 2 -60 0
+  console runs /damage @e[type=villager,limit=1] 100 minecraft:mob_attack by @e[type=villager,limit=1]
+  console runs /summon minecraft:villager 4 -60 0 {Tags:["struck"]}
+  console runs /summon minecraft:lightning_bolt 4 -60 0
+  wait 1 second
+  check not entity @e[type=witch]
+  check entity @e[type=villager,tag=struck]

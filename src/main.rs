@@ -36,6 +36,8 @@ mod management;
 mod memory;
 mod nbt;
 mod net;
+mod open_files;
+mod playtest;
 mod plugin;
 mod query;
 mod rcon;
@@ -64,6 +66,8 @@ flint [flint.toml]                     runs the server (the file is made if ther
 flint [flint.toml] --safeMode          with vanilla's data pack alone
 flint [flint.toml] --check-plugins     says whether this Flint runs the server's plugins, and ends
 flint --new-plugin <folder>            makes a folder to write a plugin in; once more: renews the SDK in it
+flint --test-plugin                    plays the tests of the plugin in this folder, on both editions
+flint --test-plugin <what> ...         the same with these plugins and tests (files, folders), or tests with this name
 flint --version, flint --help";
 
 /// The `[plugins]` section of the settings.
@@ -83,22 +87,34 @@ fn plugin_settings(cfg: &config::Config) -> plugin::Settings {
     }
 }
 
+/// What the program was started with.
+fn args() -> Vec<String> {
+    // (A server that a test starts is the tests' own program, which is told this way.)
+    #[cfg(test)]
+    if let Ok(arg) = std::env::var(playtest::TOLD) {
+        return vec!["flint".into(), arg];
+    }
+    std::env::args().collect()
+}
+
 fn main() {
+    let args = args();
+    let first = args.get(1).map(String::as_str);
     // A running server asks the binary it is about to hand over to what it is.
-    if std::env::args().nth(1).as_deref() == Some(upgrade::CHECK_ARG) {
+    if first == Some(upgrade::CHECK_ARG) {
         println!("{}", upgrade::check_reply());
         return;
     }
     // An old process with nobody left to carry after a live update: wait for the server.
-    if std::env::args().nth(1).as_deref() == Some(upgrade::WAIT_ARG) {
-        let pid = std::env::args().nth(2).and_then(|p| p.parse().ok()).unwrap_or(0);
+    if first == Some(upgrade::WAIT_ARG) {
+        let pid = args.get(2).and_then(|p| p.parse().ok()).unwrap_or(0);
         std::process::exit(upgrade::sockets::wait_for(pid));
     }
-    match std::env::args().nth(1).as_deref() {
+    match first {
         Some("--help" | "-h") => return println!("{HELP}"),
         Some("--version" | "-V") => return println!("Flint {} (plugin API {})", env!("CARGO_PKG_VERSION"), plugin::API_VERSION),
         Some(NEW_PLUGIN_ARG) => {
-            let made = std::env::args().nth(2).ok_or(format!("flint {NEW_PLUGIN_ARG} <folder>: which folder?")).and_then(|f| plugin::starter::make(f.as_ref()));
+            let made = args.get(2).ok_or(format!("flint {NEW_PLUGIN_ARG} <folder>: which folder?")).and_then(|f| plugin::starter::make(f.as_ref()));
             return match made {
                 Ok(said) => println!("{said}"),
                 Err(e) => {
@@ -107,23 +123,40 @@ fn main() {
                 }
             };
         }
+        Some(playtest::ARG) => std::process::exit(playtest::run(args[2..].to_vec())),
         _ => {}
     }
     logger::init();
+    if upgrade::taking_over() {
+        // Until it has taken over, the running server wants to know what goes wrong here.
+        upgrade::journal::listen();
+    }
+    open_files::allow_many();
+    // One of the servers of `--test-plugin`.
+    let mut test = (first == Some(playtest::PLAY_ARG)).then(|| {
+        logger::keep();
+        playtest::ordered().unwrap_or_else(|e| {
+            log::error!("{e}");
+            std::process::exit(1)
+        })
+    });
     // Take in the processes that later live updates leave behind, so that an old process
     // can end instead of waiting in a chain (the oldest one that does this stays as the
     // waiter for the server).
     upgrade::sockets::adopt_orphans();
     // flint [flint.toml] [--safeMode | --check-plugins]
-    let path = std::env::args().skip(1).find(|a| a != SAFE_MODE_ARG && a != CHECK_PLUGINS_ARG).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("flint.toml"));
-    let cfg = match config::Config::load(&path) {
+    let path = args.iter().skip(1).find(|a| ![SAFE_MODE_ARG, CHECK_PLUGINS_ARG, playtest::PLAY_ARG].contains(&a.as_str())).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("flint.toml"));
+    let mut cfg = match config::Config::load(&path) {
         Ok(c) => c,
         Err(e) => {
             log::error!("config error: {e}");
             std::process::exit(1);
         }
     };
-    if std::env::args().skip(1).any(|a| a == CHECK_PLUGINS_ARG) {
+    if let Some((part, _)) = &mut test {
+        playtest::settle(&mut cfg, part);
+    }
+    if args.iter().any(|a| a == CHECK_PLUGINS_ARG) {
         let (lines, good) = if cfg.plugins.enabled { plugin::check_folder(&plugin_settings(&cfg)) } else { (Vec::new(), true) };
         lines.iter().for_each(|l| println!("{l}"));
         std::process::exit(!good as i32);
@@ -135,12 +168,15 @@ fn main() {
     }
     // Plugins load first: what they add to the game (their own items) has to be known
     // before the world opens and before anyone can connect.
-    let plugins = plugin_settings(&cfg);
+    let mut plugins = plugin_settings(&cfg);
+    if let Some((_, code)) = &test {
+        plugins.code_folder = code.clone();
+    }
     plugin::web::configure(&cfg.plugins.web);
     let collected = plugin::collect(&plugins);
     // The data packs' files (the plugins' among them) that are read once, before anything
     // else looks at the game's data: world generation, dimensions, enchantments...
-    if std::env::args().skip(1).any(|a| a == SAFE_MODE_ARG) {
+    if args.iter().any(|a| a == SAFE_MODE_ARG) {
         log::warn!("Safe mode active, only vanilla datapack will be loaded");
         game::start_packs::set_safe_mode();
     }
@@ -169,7 +205,7 @@ fn main() {
         rt.worker_threads(cfg.worker_threads);
     }
     let rt = rt.enable_all().thread_name("flint-worker").on_thread_park(memory::rest).build().expect("tokio runtime");
-    let code = rt.block_on(run(cfg, plugins));
+    let code = rt.block_on(run(cfg, plugins, test.map(|(part, _)| Arc::new(part))));
     if code != 0 {
         std::process::exit(code);
     }
@@ -178,7 +214,7 @@ fn main() {
     rt.shutdown_background();
 }
 
-async fn run(mut cfg: config::Config, plugins: plugin::Settings) -> i32 {
+async fn run(mut cfg: config::Config, plugins: plugin::Settings, test: Option<Arc<playtest::Part>>) -> i32 {
     let started = std::time::Instant::now();
     // What can be built without touching the saved game is built first: the terrain
     // generator and the packets every Bedrock player gets. In a live update the old server
@@ -306,6 +342,7 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings) -> i32 {
         first_entity_id: takeover.as_ref().map_or(0, |t| t.first_entity_id()),
         features,
         text_filter,
+        playtest: test,
         ..Default::default()
     };
     let world_at = taking.elapsed();

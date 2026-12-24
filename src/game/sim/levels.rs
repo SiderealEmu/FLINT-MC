@@ -216,7 +216,7 @@ pub(super) struct Level {
     hopper_used: rustc_hash::FxHashMap<[i32; 3], u64>,
     item_index: (u64, HashMap<[i32; 3], Vec<i32>>),
     pub(super) eng: update::Engine,
-    mobs: mobs::Mobs,
+    pub(super) mobs: mobs::Mobs,
     any_moved: bool,
     bx: interact::State,
     fight: Option<Box<super::dragon_fight::Fight>>,

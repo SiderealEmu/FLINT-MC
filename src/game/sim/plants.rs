@@ -15,13 +15,16 @@ use super::*;
 use crate::data::behavior::{self, Support, LAVA, WATER};
 use crate::data::blocks::{flag, registry};
 use crate::data::reloaded::FluidTag;
-use crate::game::crew::{crew, fetch};
+use crate::game::crew::{Crew, Later, crew, fetch};
 use crate::game::fluid;
+use crate::game::mob::Rng;
+use crate::game::mob::view::HM_MOTION_BLOCKING;
 use crate::game::place::DIR_NAMES;
-use crate::world::LiveChunk;
+use crate::world::worldgen::biome;
+use crate::world::{Ear, LiveChunk};
 use parking_lot::Mutex;
+use std::collections::BTreeSet;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// What a block does on a random tick, shape update or scheduled tick (by vanilla class).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -278,7 +281,7 @@ const PIECE: usize = 16;
 
 /// The random draws of a chunk in one tick (`ServerLevel.tickChunk`): so many in each section
 /// that has blocks that tick.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct Draws {
     /// The next section, and how many draws the one before it has left.
     section: usize,
@@ -320,16 +323,179 @@ impl Draws {
     }
 }
 
-/// The chunks whose blocks tick at random, as long as nothing changes that it goes by. (They are
-/// let go of when nobody is there any more: `Sim::run`, `run_tick`.)
-#[derive(Default, Clone)]
+/// What decides over a level's random ticks besides its blocks.
+#[derive(Clone, Copy, PartialEq)]
+struct Turn {
+    /// The dice of all chunks for this tick: each chunk's are made of them.
+    dice: u64,
+    speed: i32,
+    raining: bool,
+}
+
+/// What the dice of a chunk come upon.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Meets {
+    /// A column where the weather may do something, and the how many-th it is.
+    Sky(usize, [i32; 2]),
+    /// A block that ticks (its state and place), and how the draws go on after it.
+    Block(Draws, u16, P),
+}
+
+impl Turn {
+    /// The columns of a chunk where snow and ice have a turn (one time in 48 of `speed`), and
+    /// where its draws begin (vanilla's go on from chunk to chunk).
+    fn of(&self, cp: ChunkPos) -> (impl Iterator<Item = (usize, [i32; 2])> + use<>, Draws) {
+        let mut rng = Rng::of(self.dice, [cp.x, cp.z, 0]);
+        let draws = Draws::new(self.speed, rng.int(i32::MAX));
+        let skies = (0..self.speed).filter(|_| rng.int(48) == 0).count();
+        ((0..skies).map(move |i| (i, [cp.x * 16 + rng.int(16), cp.z * 16 + rng.int(16)])), draws)
+    }
+
+    /// Whether the weather can do anything to a column.
+    fn sky_acts(&self, world: &World, chunk: &LiveChunk, [x, z]: [i32; 2]) -> bool {
+        self.raining || {
+            let c = chunk.read();
+            let top = c.top(HM_MOTION_BLOCKING, x, z);
+            biome::cold_enough_to_snow(c.biome(x, top, z), x, top - 1, z, world.sea_level())
+        }
+    }
+
+    /// All that a chunk's dice come upon, in order.
+    fn look(&self, world: &World, chunk: &LiveChunk, cp: ChunkPos, mut f: impl FnMut(Meets)) {
+        let (skies, mut draws) = self.of(cp);
+        skies.filter(|&(_, at)| self.sky_acts(world, chunk, at)).for_each(|(i, at)| f(Meets::Sky(i, at)));
+        while let Some((state, [x, y, z])) = draws.next(chunk) {
+            let p = [cp.x * 16 + x, y, cp.z * 16 + z];
+            if !self.rests(chunk, state, p, &draws) {
+                f(Meets::Block(draws, state, p));
+            }
+        }
+    }
+
+    /// The dice of the block that was drawn last.
+    fn dice_of(&self, p: P, draws: &Draws) -> Rng {
+        Rng::of(self.dice, [p[0], draws.rand, p[2]])
+    }
+
+    /// Whether a block of the chunk does nothing with its turn, as is easily seen from the chunk
+    /// alone: grass between grass, and leaves on a tree. That is most of what is drawn.
+    fn rests(&self, chunk: &LiveChunk, state: u16, p: P, draws: &Draws) -> bool {
+        match plant(state) {
+            Plant::Leaves => !leaves_decay(state),
+            Plant::Spreading if !registry().is_custom(state) => {
+                let c = chunk.read();
+                let at = |q: P| c.at(q[0], q[1], q[2]);
+                can_stay_alive(state, at(rel(p, UP)), true)
+                    && spreads_to(p, &mut self.dice_of(p, draws)).iter().all(|&t| ChunkPos::of_block(t[0], t[2]) == ChunkPos::of_block(p[0], p[2]) && kind::block(at(t)) != names().dirt)
+            }
+            _ => false,
+        }
+    }
+}
+
+/// `LeavesBlock.isRandomlyTicking`'s other half, `decaying`.
+fn leaves_decay(state: u16) -> bool {
+    !kind::get_bool(state, "persistent") && int(state, "distance") == 7
+}
+
+/// Where grass tries to spread to in a turn.
+fn spreads_to(p: P, rng: &mut Rng) -> [P; 4] {
+    std::array::from_fn(|_| [p[0] + rng.int(3) - 1, p[1] + rng.int(5) - 3, p[2] + rng.int(3) - 1])
+}
+
+/// The chunks whose blocks tick at random, as long as nothing changes that it goes by, and what
+/// was found out about their next turn. (They are let go of when nobody is there any more:
+/// `Sim::run`, `run_tick`.)
+#[derive(Default)]
 pub struct Living {
     /// `World::travel`, where players keep the level going and how far, `Forced::version`, and
     /// whether every chunk ticks.
     by: (u64, Vec<(i32, i32)>, i32, u64, bool),
-    chunks: Arc<Vec<ChunkPos>>,
-    /// The chunks themselves.
-    held: Arc<Vec<Option<Arc<LiveChunk>>>>,
+    here: Arc<Chunks>,
+    early: Option<Early>,
+    /// The next tick's dice.
+    dice: Option<u64>,
+}
+
+#[cfg(test)]
+impl Living {
+    pub fn looks_ahead(&self) -> bool {
+        self.early.is_some()
+    }
+}
+
+/// Chunks by their positions, sorted, and the chunks themselves.
+#[derive(Default)]
+struct Chunks {
+    at: Vec<ChunkPos>,
+    held: Vec<Option<Arc<LiveChunk>>>,
+}
+
+/// What the next random ticks come upon, looked up by the crew when it has time: nearly every
+/// draw meets a block that does nothing. It holds for all chunks that do not change until then.
+struct Early {
+    turn: Turn,
+    here: Arc<Chunks>,
+    work: Arc<Later>,
+    found: Arc<Mutex<Vec<(u32, Meets)>>>,
+}
+
+impl Early {
+    fn begin(crew: &Crew, world: &Arc<World>, here: &Arc<Chunks>, turn: Turn) -> Early {
+        world.listen(Ear::RandomTicks);
+        let found = Arc::new(Mutex::new(Vec::new()));
+        let (w, h, f) = (world.clone(), here.clone(), found.clone());
+        let work = crew.later(here.at.len().div_ceil(PIECE), move |piece| {
+            let from = piece * PIECE;
+            let held = &h.held[from..h.held.len().min(from + PIECE)];
+            held.iter().flatten().for_each(|c| fetch(&**c));
+            let mut mine = Vec::new();
+            for (i, c) in (from..).zip(held) {
+                let Some(c) = c else { continue };
+                w.still_held(c);
+                turn.look(&w, c, h.at[i], |m| mine.push((i as u32, m)));
+            }
+            if !mine.is_empty() {
+                f.lock().append(&mut mine);
+            }
+        });
+        Early { turn, here: here.clone(), work, found }
+    }
+
+    /// What was found, chunk by chunk, in the order of the chunks that are `here` now, and the
+    /// chunks nothing is known of.
+    fn finish(self, crew: &Crew, here: &Arc<Chunks>) -> (Vec<(u32, Meets)>, BTreeSet<u32>) {
+        self.work.finish(crew);
+        let mut found = std::mem::take(&mut *self.found.lock());
+        // (Those of a chunk were found one after another.)
+        found.sort_by_key(|f| f.0);
+        let mut unknown = BTreeSet::new();
+        if !Arc::ptr_eq(&self.here, here) {
+            // Others have come and some are gone: both lists are sorted.
+            let (old, mut j) = (&*self.here, 0);
+            let mut now = vec![u32::MAX; old.at.len()];
+            for (i, cp) in here.at.iter().enumerate() {
+                while old.at.get(j).is_some_and(|o| (o.x, o.z) < (cp.x, cp.z)) {
+                    j += 1;
+                }
+                let same = |a: &Option<Arc<LiveChunk>>, b: &Option<Arc<LiveChunk>>| matches!((a, b), (Some(a), Some(b)) if Arc::ptr_eq(a, b));
+                if old.at.get(j) == Some(cp) && same(&old.held[j], &here.held[i]) {
+                    now[j] = i as u32;
+                } else {
+                    unknown.insert(i as u32);
+                }
+            }
+            found.iter_mut().for_each(|f| f.0 = now[f.0 as usize]);
+            found.retain(|f| f.0 != u32::MAX);
+        }
+        (found, unknown)
+    }
+}
+
+impl Drop for Early {
+    fn drop(&mut self) {
+        self.work.give_up();
+    }
 }
 
 impl Sim {
@@ -337,22 +503,24 @@ impl Sim {
 
     /// The chunks where entities tick (`chunk_lives`) and whose neighbours are all loaded: plants
     /// read across the border.
-    fn chunks_that_live(&mut self) -> Living {
+    fn chunks_that_live(&mut self) -> Arc<Chunks> {
         let mut going = self.kept_going();
         going.sort_unstable();
         going.dedup();
         let by = (self.world.travel(), going, self.s.simulation_distance, self.cmd.forced.version, self.eng.tick_all);
         if self.eng.living.by != by {
-            let mut chunks = self.world.loaded_positions();
-            let loaded: ChunkSet = chunks.iter().map(|c| (c.x, c.z)).collect();
+            let mut at = self.world.loaded_positions();
+            let loaded: ChunkSet = at.iter().map(|c| (c.x, c.z)).collect();
             let near = ChunkSet::around(by.1.iter().copied(), by.2);
-            chunks.retain(|&cp| {
+            at.retain(|&cp| {
                 let c = (cp.x, cp.z);
                 (by.4 || near.contains(c) || self.cmd.forced.entities_tick(c)) && loaded.contains_with_neighbours(c)
             });
-            self.eng.living = Living { by, held: Arc::new(self.world.hold_all(&chunks)), chunks: Arc::new(chunks) };
+            at.sort_unstable_by_key(|c| (c.x, c.z));
+            self.eng.living.here = Arc::new(Chunks { held: self.world.hold_all(&at), at });
+            self.eng.living.by = by;
         }
-        self.eng.living.clone()
+        self.eng.living.here.clone()
     }
 
     /// Vanilla `ServerLevel.tickChunk` (the block part) for every chunk where entities tick
@@ -365,90 +533,131 @@ impl Sim {
                 self.tick_thunder_chunk(cp);
             }
         }
+        let early = self.eng.living.early.take();
         let speed = self.rules.int("random_tick_speed");
         if speed <= 0 {
             return;
         }
-        let Living { chunks, held, .. } = self.chunks_that_live();
-        // Each chunk's dice first: how often snow and ice have a turn (one time in 48 of `speed`),
-        // and where its draws begin (vanilla's go on from chunk to chunk).
-        let dice: Vec<(u32, i32)> = chunks.iter().map(|_| ((0..speed).filter(|_| fastrand::i32(0..48) == 0).count() as u32, fastrand::i32(..))).collect();
-        // Nearly every draw meets a block that does nothing: with many chunks all cores go through
-        // the draws first, and tell which chunks have blocks that tick, and where.
-        let edits = self.world.edits();
-        let mut changes = self.world.block_changes();
-        let crew = (chunks.len() >= MANY).then(crew).filter(|c| c.helpers() > 0);
-        let found = crew.map(|crew| {
-            let found = Mutex::new(Vec::new());
-            let (next, world) = (AtomicUsize::new(0), &*self.world);
-            crew.run(&|_| {
-                let mut mine = Vec::new();
-                loop {
-                    let from = next.fetch_add(PIECE, Ordering::Relaxed);
-                    let Some(piece) = held.get(from..held.len().min(from + PIECE)).filter(|p| !p.is_empty()) else { break };
-                    piece.iter().flatten().for_each(|c| fetch(&**c));
-                    for (i, c) in (from..).zip(piece) {
-                        let Some(c) = c else { continue };
-                        world.still_held(c);
-                        let mut draws = Draws::new(speed, dice[i].1);
-                        while let Some(hit) = draws.next(c) {
-                            mine.push((i, draws, hit));
-                        }
-                    }
-                }
-                found.lock().append(&mut mine);
-            });
-            let mut found = found.into_inner();
-            // (Those of a chunk were found one after another.)
-            found.sort_by_key(|f| f.0);
-            found
-        });
-        let looked = found.is_some();
-        let mut found = found.into_iter().flatten().peekable();
-        // The chunks in which a block has changed since. (None: it may be any.)
-        let mut touched = Some(rustc_hash::FxHashSet::default());
-        for (i, &cp) in chunks.iter().enumerate() {
-            let (snow, start) = dice[i];
-            for _ in 0..snow {
-                self.tick_precipitation_chunk(cp);
+        // (The dice are thrown a tick ahead, whether anybody looks what they come to or not.)
+        let dice = self.eng.living.dice.take().unwrap_or_else(|| fastrand::u64(..));
+        let turn = Turn { dice, speed, raining: self.is_raining() };
+        let next = fastrand::u64(..);
+        self.eng.living.dice = Some(next);
+        let here = self.chunks_that_live();
+        let world = self.world.clone();
+        let Some(crew) = (here.at.len() >= MANY && !self.mobs.luck.never).then(crew).filter(|c| c.helpers() > 0) else {
+            for (&cp, chunk) in here.at.iter().zip(&here.held) {
+                let Some(chunk) = chunk else { continue };
+                world.still_held(chunk);
+                self.chunk_turn(&turn, cp, chunk, None);
             }
-            // (What they found holds unless something has changed the chunk since.)
-            while found.next_if(|f| f.0 < i).is_some() {}
-            if looked && found.peek().is_none_or(|f| f.0 != i) {
-                let now = self.world.block_changes();
-                if now != changes {
-                    match (self.world.blocks_changed_since(changes), &mut touched) {
-                        (Some(changed), Some(t)) => t.extend(changed.map(|[x, _, z]| ChunkPos::of_block(x, z))),
-                        _ => touched = None,
-                    }
-                    changes = now;
-                }
-                if touched.as_ref().is_some_and(|t| !t.contains(&cp)) {
-                    #[cfg(test)]
-                    assert!(self.world.hold(cp).is_none_or(|c| Draws::new(speed, start).next(&c).is_none()), "a block ticks that was not found");
-                    continue;
+            return;
+        };
+        // With many chunks the helpers have looked already, as a rule. Only the chunks where they
+        // came upon something have a turn, and those that have changed since.
+        let early = early.filter(|e| e.turn == turn).unwrap_or_else(|| Early::begin(crew, &world, &here, turn));
+        let (found, mut anew) = early.finish(crew, &here);
+        let mut found = found.chunk_by(|a, b| a.0 == b.0).peekable();
+        let mut known = 0;
+        let mut listen = |anew: &mut BTreeSet<u32>| {
+            for cp in world.heard(Ear::RandomTicks, &mut known) {
+                if let Ok(i) = here.at.binary_search_by_key(&(cp.x, cp.z), |c| (c.x, c.z)) {
+                    anew.insert(i as u32);
                 }
             }
-            let Some(chunk) = &held[i] else { continue };
-            self.world.still_held(chunk);
-            let mut draws = Draws::new(speed, start);
-            loop {
-                // (A block that ticks may change the chunk: from then on it is read anew.)
-                let hit = if looked && chunk.same_since(edits) {
-                    let known = found.next_if(|f| f.0 == i);
-                    #[cfg(test)]
-                    assert_eq!(draws.clone().next(chunk), known.map(|f| f.2), "another block ticks than was found");
-                    known.map(|f| {
-                        draws = f.1;
-                        f.2
-                    })
-                } else {
-                    draws.next(chunk)
-                };
-                let Some((state, [x, y, z])) = hit else { break };
-                let p = [cp.x * 16 + x, y, cp.z * 16 + z];
+        };
+        listen(&mut anew);
+        let mut at = 0;
+        loop {
+            while anew.first().is_some_and(|&i| i < at) {
+                anew.pop_first();
+            }
+            let i = match (found.peek().map(|f| f[0].0), anew.first().copied()) {
+                (Some(a), Some(b)) => a.min(b),
+                (a, b) => match a.or(b) {
+                    Some(i) => i,
+                    None => break,
+                },
+            };
+            let mine = found.next_if(|f| f[0].0 == i).filter(|_| !anew.contains(&i));
+            #[cfg(test)]
+            self.nothing_was_missed(&turn, &here, at..i);
+            if let Some(chunk) = &here.held[i as usize] {
+                self.chunk_turn(&turn, here.at[i as usize], chunk, mine);
+            }
+            // (What this one's turn has changed in chunks after it.)
+            at = i + 1;
+            listen(&mut anew);
+        }
+        #[cfg(test)]
+        self.nothing_was_missed(&turn, &here, at..here.at.len() as u32);
+        self.eng.living.early = Some(Early::begin(crew, &world, &here, Turn { dice: next, ..turn }));
+    }
+
+    /// The chunks that were passed over would have done nothing.
+    #[cfg(test)]
+    fn nothing_was_missed(&self, turn: &Turn, here: &Chunks, passed: std::ops::Range<u32>) {
+        for i in passed {
+            let i = i as usize;
+            if let Some(c) = &here.held[i] {
+                turn.look(&self.world, c, here.at[i], |m| panic!("{:?} has {m:?} that was not found", here.at[i]));
+            }
+        }
+    }
+
+    /// The random ticks of a chunk: what was `found` in it, as long as it does not change on the
+    /// way.
+    fn chunk_turn(&mut self, turn: &Turn, cp: ChunkPos, chunk: &LiveChunk, found: Option<&[(u32, Meets)]>) {
+        #[cfg(test)]
+        if let Some(found) = found {
+            let mut now = Vec::new();
+            turn.look(&self.world, chunk, cp, |m| now.push(m));
+            assert!(found.iter().map(|f| f.1).eq(now.iter().copied()), "{cp:?} has {now:?}, found was {found:?}");
+        }
+        let mut last = None;
+        if let Some(found) = found {
+            for &(_, meets) in found {
+                self.meet(turn, meets);
+                last = Some(meets);
+                if self.world.heard_of(Ear::RandomTicks, chunk) {
+                    break;
+                }
+            }
+            if !self.world.heard_of(Ear::RandomTicks, chunk) {
+                return;
+            }
+        }
+        // (A block that ticks may change the chunk: it is read anew each time.)
+        let (skies, begin) = turn.of(cp);
+        let mut draws = match last {
+            Some(Meets::Block(draws, ..)) => draws,
+            _ => {
+                let from = if let Some(Meets::Sky(i, _)) = last { i + 1 } else { 0 };
+                for (i, at) in skies.skip(from) {
+                    if turn.sky_acts(&self.world, chunk, at) {
+                        self.meet(turn, Meets::Sky(i, at));
+                    }
+                }
+                begin
+            }
+        };
+        while let Some((state, [x, y, z])) = draws.next(chunk) {
+            let p = [cp.x * 16 + x, y, cp.z * 16 + z];
+            let rests = turn.rests(chunk, state, p, &draws);
+            if !rests || cfg!(test) {
+                let before = (self.world.block_changes(), fastrand::get_seed());
+                self.meet(turn, Meets::Block(draws, state, p));
+                assert!(!rests || before == (self.world.block_changes(), fastrand::get_seed()), "{p:?} was to rest");
+            }
+        }
+    }
+
+    fn meet(&mut self, turn: &Turn, meets: Meets) {
+        match meets {
+            Meets::Sky(_, [x, z]) => self.tick_precipitation(x, z),
+            Meets::Block(draws, state, p) => {
                 if registry().info(state).has(flag::RANDOM_TICKS) {
-                    self.random_tick(state, p);
+                    self.random_tick_with(state, p, &mut turn.dice_of(p, &draws));
                 }
                 let state = self.bs(p);
                 if behavior::fluid(state).0 == LAVA {
@@ -460,6 +669,11 @@ impl Sim {
 
     /// `BlockState.randomTick`.
     pub(super) fn random_tick(&mut self, state: u16, p: P) {
+        self.random_tick_with(state, p, &mut Rng::seeded(fastrand::u64(..)));
+    }
+
+    /// Grass has its own dice for it: what comes of them can be seen before its turn.
+    fn random_tick_with(&mut self, state: u16, p: P, dice: &mut Rng) {
         if registry().is_custom(state) && self.plugin_random_tick(state, p) {
             return;
         }
@@ -515,14 +729,14 @@ impl Sim {
                 }
             }
             Plant::Vine => self.vine_random_tick(state, p),
-            Plant::Spreading => self.spreading_random_tick(state, p),
+            Plant::Spreading => self.spreading_random_tick(state, p, dice),
             Plant::Nylium => {
                 if !can_stay_alive(state, self.bs(rel(p, UP)), false) {
                     self.set_and_update(p, default_of(names().netherrack));
                 }
             }
             Plant::Leaves => {
-                if !kind::get_bool(state, "persistent") && int(state, "distance") == 7 {
+                if leaves_decay(state) {
                     self.drop_block_resources(state, p);
                     self.remove_block(p, false);
                 }
@@ -1153,7 +1367,7 @@ impl Sim {
 
     /// `SpreadingSnowyBlock.randomTick`: dies to dirt under an opaque block or water, else
     /// spreads to dirt nearby in good light.
-    fn spreading_random_tick(&mut self, state: u16, p: P) {
+    fn spreading_random_tick(&mut self, state: u16, p: P, dice: &mut Rng) {
         let n = names();
         let above = self.bs(rel(p, UP));
         if !can_stay_alive(state, above, true) {
@@ -1162,8 +1376,7 @@ impl Sim {
         }
         if self.max_local_raw_brightness(rel(p, UP)) >= 9 {
             let def = default_of(kind::block(state));
-            for _ in 0..4 {
-                let t = [p[0] + fastrand::i32(0..3) - 1, p[1] + fastrand::i32(0..5) - 3, p[2] + fastrand::i32(0..3) - 1];
+            for t in spreads_to(p, dice) {
                 if kind::block(self.bs(t)) == n.dirt {
                     let ta = self.bs(rel(t, UP));
                     if can_stay_alive(def, ta, true) && behavior::fluid(ta).0 != WATER {
