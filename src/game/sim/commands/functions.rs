@@ -510,11 +510,12 @@ fn valid_id(id: &str) -> bool {
 }
 
 /// `BufferedReader.readLine`: a line ends with "\n", "\r" or both.
-fn lines(text: &str) -> Vec<&str> {
-    let mut list: Vec<&str> = text.split('\n').flat_map(|l| l.strip_suffix('\r').unwrap_or(l).split('\r')).collect();
-    // (Nothing after the last line's end is no line.)
-    if list.last().is_some_and(|l| l.is_empty()) {
-        list.pop();
+fn lines(mut text: &str) -> Vec<&str> {
+    let mut list = Vec::new();
+    while !text.is_empty() {
+        let at = text.find(['\n', '\r']).unwrap_or(text.len());
+        list.push(&text[..at]);
+        text = text[at..].strip_prefix("\r\n").or_else(|| text.get(at + 1..)).unwrap_or("");
     }
     list
 }

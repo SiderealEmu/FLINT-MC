@@ -2338,7 +2338,9 @@ impl Sim {
         if !hurt {
             return;
         }
-        self.dealt_stats(id, target, dealt);
+        if living {
+            self.dealt_stats(id, target, dealt);
+        }
         self.adv_mob_hurt(target, &blow, total);
         let now = self.world.game_time();
         if let Some(a) = self.players.get_mut(&id) {

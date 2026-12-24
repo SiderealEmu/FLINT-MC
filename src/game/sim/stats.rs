@@ -226,12 +226,11 @@ impl Sim {
         }
     }
 
-    /// A player hit something (`Player.damageStatsAndHearts`): the health it cost, in tenths
-    /// of a point, and for a good hit the dark hearts that fly off.
+    /// A player hit something living (`Player.damageStatsAndHearts`): the health it cost, in tenths
+    /// of a point (a blow that cost none counts as one of nothing), and for a good hit the dark
+    /// hearts that fly off.
     pub(in crate::game::sim) fn dealt_stats(&mut self, id: i32, target: i32, dealt: f32) {
-        if dealt > 0.0 {
-            self.award_custom(id, custom::DAMAGE_DEALT, (dealt * 10.0).round() as i32);
-        }
+        self.award_custom(id, custom::DAMAGE_DEALT, (dealt * 10.0).round() as i32);
         // (Bedrock has no such hearts.)
         if dealt > 2.0 && !crate::looks::is(crate::looks::Style::Bedrock) {
             let at = match (self.players.get(&target), self.mobs.list.get(&target)) {

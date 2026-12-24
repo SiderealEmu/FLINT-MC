@@ -461,7 +461,9 @@ impl Sim {
                 let Some((h, dealt, total)) = self.strike_mob(id, body, part, blow, total, if living { fire } else { 0 }, push) else { return false };
                 hurt = h;
                 if hurt {
-                    self.dealt_stats(id, body, dealt);
+                    if living {
+                        self.dealt_stats(id, body, dealt);
+                    }
                     self.adv_mob_hurt(body, &blow, total);
                 }
             } else {

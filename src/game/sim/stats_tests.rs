@@ -134,10 +134,15 @@ fn what_a_mob_absorbs_is_counted_for_the_attacker() {
     (p.gamemode, p.attack_ticker) = (0, 100);
     let pig = s.summon_nbt("pig", [1.5, -60.0, 0.5], &Default::default()).unwrap();
     s.mobs.list.get_mut(&pig).unwrap().absorption = 4.0;
+    s.console_command("scoreboard objectives add dealt minecraft.custom:minecraft.damage_dealt", false);
+    let dealt = |s: &mut Sim| s.console_command("scoreboard players get @p dealt", false).concat();
+    assert!(dealt(&mut s).contains("none is set"));
     s.attack_mob(id, pig);
     // A punch is one point: the absorption took it all, the pig lost no health.
     assert_eq!((value(&s, id, custom::DAMAGE_DEALT_ABSORBED), value(&s, id, custom::DAMAGE_DEALT)), (10, 0));
     assert_eq!(s.mobs.list[&pig].health, 10.0);
+    // It is written down all the same.
+    assert!(dealt(&mut s).contains("has 0 "), "{}", dealt(&mut s));
 }
 
 #[test]
