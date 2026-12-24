@@ -367,7 +367,8 @@ what it sends.
   opened, with a message that says how Minecraft's own server brings them up to date. Make a copy
   of a world first, as with vanilla: older versions can't open it afterwards. Checked with vanilla's own
   code on more than 20,000 records, and with whole worlds made by nine old servers
-  (`tools/parity/old_worlds.py`).
+  (`tools/parity/old_worlds.py`). Structure files of data packs may be older, from 1.14 on
+  (`src/world/datafix/early.rs`).
   New land next to old land rises and falls to meet it, takes over its biomes at the rim, has no
   cave openings cut right into it, and structures that began in old land go on as they were begun
   (vanilla's terrain blending, `src/world/worldgen/blend.rs` and `src/world/past.rs`), checked with

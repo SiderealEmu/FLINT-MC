@@ -330,7 +330,7 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   two carriers, banners, item frames, markers, and maps of the Nether and the End
 - [x] Worlds saved by older versions of the game, from 1.18 on, are upgraded as vanilla does it
   (`src/world/datafix`): checked with vanilla's own code on over 20,000 records and with whole worlds made
-  by nine old servers (`tools/parity/old_worlds.py`)
+  by nine old servers (`tools/parity/old_worlds.py`); structure files of data packs from 1.14 on
 - [x] The seam between chunks of an old world and new land next to them is smoothed as in vanilla
   (terrain blending), and structures that began in old land go on there (`tools/parity/seam.py`)
 - [x] Chunks at the edge of explored land are saved half made, with the parts of trees and ores their
