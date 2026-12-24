@@ -389,6 +389,15 @@ what it sends.
   someone turned back. They are saved half-made too, as in vanilla, and gone on with after a restart.
   The animals of new land and the mobs of structures get their looks and gear when they join the game,
   thrown with vanilla's dice for that chunk (`Rng::land`), so the same seed has the same black cat.
+- Safe places to appear at where plugins shape the land
+  ([`src/world/safe_spawn.rs`](../src/world/safe_spawn.rs)). Vanilla puts players on top of whatever
+  stands in a column near the world spawn, trees too. As soon as a plugin has a hand in how the land
+  looks, new players and those reborn without a bed appear on the ground instead: under the open sky
+  if possible, else below the trees, dry, away from fire and lava, and where one can walk away from
+  without a fall that hurts. If nothing around the spawn will do, the nearest place within 64 blocks
+  is taken. New worlds choose their spawn the same way, and a spawn that an older world has on top of
+  a grown tree is brought down at the start. With `respawn_radius` 0 it stays the spawn block itself.
+  Worlds without such plugins are as in vanilla.
 - The game never stands still for a chunk
   ([`src/game/sim/land.rs`](../src/game/sim/land.rs),
   [`src/world/ready.rs`](../src/world/ready.rs)). Vanilla's server thread waits when something
