@@ -63,7 +63,7 @@ pub fn utc_now() -> (String, String) {
     civil(secs)
 }
 
-fn civil(secs: i64) -> (String, String) {
+pub fn civil(secs: i64) -> (String, String) {
     let days = secs.div_euclid(86400);
     let rem = secs.rem_euclid(86400);
     // Howard Hinnant's civil_from_days.

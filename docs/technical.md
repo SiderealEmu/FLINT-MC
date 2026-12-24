@@ -1446,6 +1446,24 @@ the log then shows the line that lets them in. Names with a blank stand in quote
 (`whitelist add "Two Words"`). When a Java and a Bedrock player have the same name, the command
 asks which one is meant: `java:Name` or `bedrock:Name` (a UUID works, too).
 
+### Logs
+
+Whatever Flint says in the terminal it also writes to `logs/latest.log`, in the folder it runs
+in. A new file begins with each start, each day (UTC, like the times in it) and after 16 MB;
+the one before becomes `logs/2026-12-24-1.log.gz`. All logs together take at most 100 MB, then
+the oldest go (`[log]` in `flint.toml`; `enabled = false` writes none). A live update goes on in
+the same file. The logs stay on your machine. They hold players' names, IP addresses and chat,
+so look through one before you share it.
+
+If a disk is full or slow, the game does not wait for it: lines are left out instead, and the
+terminal says so.
+
+### When a port is taken
+
+If neither Java nor Bedrock players could join because Flint cannot open its ports, it says
+why and what to do, and ends with exit code 1. If only one edition's port cannot be opened, it
+runs for the other and says so at the end of the start.
+
 ### Configuration (`flint.toml`)
 
 A setting Flint does not know (a slip of the pen, one under the wrong `[section]`, a name of
@@ -1562,6 +1580,10 @@ view_distance = 96        # the most a player sees, surface chunks included (rep
 [upgrade]                 # live updates, see docs/live-updates.md
 watch = false             # update by itself when the binary on disk changes
 binary = ""               # the binary an update starts; empty = the one that is running
+
+[log]                     # logs/latest.log and the older logs beside it, see "Logs" below
+enabled = true
+max_mb = 100              # the most room all logs together take; the oldest go first
 
 [backup]                  # backups of the world, see docs/backups.md
 every_minutes = 0         # take one by itself this often while somebody plays; 0 = only when asked

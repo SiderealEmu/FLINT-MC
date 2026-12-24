@@ -9,11 +9,13 @@ use super::sections::{Lives, Reach, Sections, turn};
 use super::tagged::{MOST, Tagged};
 use crate::game::crew::{Shares, crew};
 use crate::game::mob::Mob;
+use super::meanwhile::{Loans, back};
 use crate::game::physics::Aabb;
 use parking_lot::Mutex;
 use rustc_hash::FxHashMap;
 use std::collections::{BTreeMap, btree_map, hash_map};
 use std::ops::{Bound, Deref};
+use std::sync::Arc;
 use uuid::Uuid;
 
 /// A log this long is not worth keeping: better to look at everything again.
@@ -93,7 +95,9 @@ macro_rules! logged {
         $(#[$doc])*
         #[derive(Default)]
         pub(super) struct $list {
-            map: $map,
+            map: Arc<$map>,
+            /// The map may be out on loan (`meanwhile.rs`).
+            pub loans: Option<Arc<Loans>>,
             pub touched: Touched,
             /// Where they are.
             pub sections: Sections,
@@ -113,6 +117,11 @@ macro_rules! logged {
         }
 
         impl $list {
+            /// The map, to change it.
+            #[inline]
+            fn own(&mut self) -> &mut $map {
+                back(&mut self.map, &self.loans)
+            }
             #[inline]
             pub fn get_mut(&mut self, id: &i32) -> Option<&mut $of> {
                 self.touched.one(*id);
@@ -122,7 +131,7 @@ macro_rules! logged {
                 if self.sections.loose.last() != Some(id) {
                     self.sections.loose.push(*id);
                 }
-                let e = self.map.get_mut(id)?;
+                let e = back(&mut self.map, &self.loans).get_mut(id)?;
                 e.listed_mut().lent = self.sections.moment();
                 Some(e)
             }
@@ -131,7 +140,7 @@ macro_rules! logged {
                 let arrived = self.sections.come(id, &mut e);
                 let new = (e.uuid(), e.kind());
                 let tags = e.tags_mut().filter(|t| !t.is_empty() && (arrived || !t.noted())).is_some();
-                let old = self.map.insert(id, e);
+                let old = self.own().insert(id, e);
                 if tags {
                     self.note_tags(id);
                 }
@@ -143,7 +152,7 @@ macro_rules! logged {
             /// Out of the list, for good or for its turn: `insert` finds its place kept.
             pub fn remove(&mut self, id: &i32) -> Option<$of> {
                 self.touched.one(*id);
-                let e = self.map.remove(id)?;
+                let e = self.own().remove(id)?;
                 if self.sections.go(*id, &e) {
                     self.sections.sweep(|id| self.map.contains_key(&id));
                 }
@@ -152,38 +161,38 @@ macro_rules! logged {
             pub fn clear(&mut self) {
                 self.swept += 1;
                 self.touched.all();
-                self.map.clear();
+                self.own().clear();
                 self.settle_all();
             }
             /// To change them in ways that move nobody.
             pub fn still_mut(&mut self) -> $kind::ValuesMut<'_, i32, $of> {
                 self.swept += 1;
                 self.touched.all();
-                self.map.values_mut()
+                self.own().values_mut()
             }
             /// To count on in one of them (how old it is), which nobody else can tell.
             #[allow(dead_code)]
             #[inline]
             pub fn secretly_one(&mut self, id: i32) -> Option<&mut $of> {
-                self.map.get_mut(&id)
+                self.own().get_mut(&id)
             }
             /// To change them in ways that nobody else can tell: what was sent to clients.
             #[allow(dead_code)]
             pub fn secretly_mut(&mut self) -> $kind::ValuesMut<'_, i32, $of> {
-                self.map.values_mut()
+                self.own().values_mut()
             }
             #[allow(dead_code)]
             pub fn values_mut(&mut self) -> $kind::ValuesMut<'_, i32, $of> {
                 self.swept += 1;
                 self.touched.all();
                 self.sections.adrift = true;
-                self.map.values_mut()
+                self.own().values_mut()
             }
             #[allow(dead_code)]
             pub fn retain(&mut self, f: impl FnMut(&i32, &mut $of) -> bool) {
                 self.swept += 1;
                 self.touched.all();
-                self.map.retain(f);
+                self.own().retain(f);
                 self.settle_all();
             }
 
@@ -194,7 +203,7 @@ macro_rules! logged {
                 }
                 let mut loose = std::mem::take(&mut self.sections.loose);
                 for id in loose.drain(..) {
-                    if let Some(e) = self.map.get_mut(&id) {
+                    if let Some(e) = back(&mut self.map, &self.loans).get_mut(&id) {
                         self.sections.settle(e);
                         if e.tags_mut().is_some_and(|t| !t.noted()) {
                             self.note_tags(id);
@@ -205,18 +214,18 @@ macro_rules! logged {
             }
 
             fn settle_all(&mut self) {
-                self.sections.renew(self.map.iter_mut().map(|(&id, e)| (id, e)));
+                self.sections.renew(back(&mut self.map, &self.loans).iter_mut().map(|(&id, e)| (id, e)));
                 let new: Vec<i32> = self.map.iter().filter(|(_, e)| !e.tags().noted()).map(|(&id, _)| id).collect();
                 new.into_iter().for_each(|id| self.note_tags(id));
             }
 
             #[cold]
             fn note_tags(&mut self, id: i32) {
-                let Some(mut tags) = self.map.get_mut(&id).and_then(|e| e.tags_mut()).map(std::mem::take) else { return };
+                let Some(mut tags) = self.own().get_mut(&id).and_then(|e| e.tags_mut()).map(std::mem::take) else { return };
                 let mut tagged = std::mem::take(&mut self.tagged);
                 tagged.note(id, &mut tags, |id, tag| self.keeps_tag(id, tag));
                 self.tagged = tagged;
-                if let Some(t) = self.map.get_mut(&id).and_then(|e| e.tags_mut()) {
+                if let Some(t) = self.own().get_mut(&id).and_then(|e| e.tags_mut()) {
                     *t = tags;
                 }
             }
@@ -229,7 +238,7 @@ macro_rules! logged {
             /// Gives one a scoreboard tag, or takes it away, which moves nobody. Whether that
             /// changed anything; None if it is not here, or has nothing to keep tags in.
             pub fn set_tag(&mut self, id: i32, tag: &str, on: bool) -> Option<bool> {
-                let e = self.map.get_mut(&id).filter(|e| !e.gone())?;
+                let e = back(&mut self.map, &self.loans).get_mut(&id).filter(|e| !e.gone())?;
                 e.tags_mut()?;
                 if has_tag(e, tag) == on || on && e.tags().len() >= MOST {
                     return Some(false);
@@ -376,7 +385,7 @@ macro_rules! logged {
                 self.touched.all();
                 self.swept += 1;
                 self.sections.adrift = true;
-                self.map.iter_mut()
+                self.own().iter_mut()
             }
         }
     };
@@ -406,33 +415,20 @@ fn has_tag(e: &impl Lives, tag: &str) -> bool {
 const FEW: usize = if cfg!(test) { 8 } else { 1024 };
 
 impl MobList {
+    /// To the helpers, who look at the mobs until one is to be changed.
+    pub fn lend(&self) -> Arc<BTreeMap<i32, Box<Mob>>> {
+        self.map.clone()
+    }
+
     /// What `f` finds of each mob, in the order of their ids, worked out on every core. What it
     /// changes nobody else can tell (`secretly_mut`).
     pub fn of_each<R: Send>(&mut self, f: impl Fn(i32, &mut Box<Mob>, &mut Vec<R>) + Sync) -> Vec<R> {
-        let mut out = Vec::new();
-        if self.map.len() < FEW || crew().helpers() == 0 {
-            self.map.iter_mut().for_each(|(&id, m)| f(id, m, &mut out));
-            return out;
-        }
-        let mut all: Vec<(i32, &mut Box<Mob>)> = self.map.iter_mut().map(|(&id, m)| (id, m)).collect();
-        let found = Mutex::new(Vec::new());
-        let shares = Shares::new(crew().helpers() + 1, &mut all, |m| m.0);
-        crew().run(&|me| {
-            let mut mine = Vec::new();
-            shares.work(me, |_, piece| {
-                let (first, mut list) = (piece[0].0, Vec::new());
-                piece.iter_mut().for_each(|(id, m)| f(*id, m, &mut list));
-                if !list.is_empty() {
-                    mine.push((first, list));
-                }
-            });
-            found.lock().append(&mut mine);
-        });
-        let mut found = found.into_inner();
-        found.sort_unstable_by_key(|f| f.0);
-        out.reserve(found.iter().map(|f| f.1.len()).sum());
-        found.iter_mut().for_each(|f| out.append(&mut f.1));
-        out
+        shared_out(self.own().iter_mut().map(|(&id, m)| (id, m)).collect(), |id, m, out| f(id, m, out))
+    }
+
+    /// The same without changing any.
+    pub fn seen_of_each<R: Send>(&self, f: impl Fn(i32, &Mob, &mut Vec<R>) + Sync) -> Vec<R> {
+        shared_out(self.map.iter().map(|(&id, m)| (id, &**m)).collect(), |id, m, out| f(id, m, out))
     }
 
     /// To change those after `last`, up to `newest`, one by one, each being settled
@@ -441,8 +437,35 @@ impl MobList {
         self.touched.all();
         self.settle();
         let after = if last < newest { (Bound::Excluded(last), Bound::Included(newest)) } else { (Bound::Excluded(newest), Bound::Included(newest)) };
-        (self.map.range_mut(after).map(|(&id, m)| (id, m)), &mut self.sections)
+        (back(&mut self.map, &self.loans).range_mut(after).map(|(&id, m)| (id, m)), &mut self.sections)
     }
+}
+
+/// What `f` finds of each, in the order of their ids, worked out on every core.
+fn shared_out<T: Send, R: Send>(mut all: Vec<(i32, T)>, f: impl Fn(i32, &mut T, &mut Vec<R>) + Sync) -> Vec<R> {
+    let mut out = Vec::new();
+    if all.len() < FEW || crew().helpers() == 0 {
+        all.iter_mut().for_each(|(id, m)| f(*id, m, &mut out));
+        return out;
+    }
+    let found = Mutex::new(Vec::new());
+    let shares = Shares::new(crew().helpers() + 1, &mut all, |m| m.0);
+    crew().run(&|me| {
+        let mut mine = Vec::new();
+        shares.work(me, |_, piece| {
+            let (first, mut list) = (piece[0].0, Vec::new());
+            piece.iter_mut().for_each(|(id, m)| f(*id, m, &mut list));
+            if !list.is_empty() {
+                mine.push((first, list));
+            }
+        });
+        found.lock().append(&mut mine);
+    });
+    let mut found = found.into_inner();
+    found.sort_unstable_by_key(|f| f.0);
+    out.reserve(found.iter().map(|f| f.1.len()).sum());
+    found.iter_mut().for_each(|f| out.append(&mut f.1));
+    out
 }
 
 #[cfg(test)]

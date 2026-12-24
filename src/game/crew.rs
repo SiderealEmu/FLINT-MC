@@ -101,9 +101,24 @@ impl Crew {
     /// Have `piece` called for 0 up to `pieces` by the helpers when they have time.
     /// `Later::finish` sees to it that they are through.
     pub fn later(&self, pieces: usize, piece: impl Fn(usize) + Send + Sync + 'static) -> Arc<Later> {
+        self.put_in(pieces, piece, false)
+    }
+
+    /// The same for what will be needed before all the rest of that.
+    pub fn soon(&self, pieces: usize, piece: impl Fn(usize) + Send + Sync + 'static) -> Arc<Later> {
+        self.put_in(pieces, piece, true)
+    }
+
+    fn put_in(&self, pieces: usize, piece: impl Fn(usize) + Send + Sync + 'static, first: bool) -> Arc<Later> {
         let work = Arc::new(Later { piece: Box::new(piece), pieces, next: AtomicUsize::new(0), done: AtomicUsize::new(0), broken: AtomicBool::new(false) });
         if self.helpers > 0 && pieces > 0 {
-            self.shared.state.lock().later.push_back(work.clone());
+            let mut s = self.shared.state.lock();
+            if first {
+                s.later.push_front(work.clone());
+            } else {
+                s.later.push_back(work.clone());
+            }
+            drop(s);
             self.shared.go.notify_all();
         }
         work

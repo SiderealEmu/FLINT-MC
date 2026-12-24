@@ -32,6 +32,7 @@ mod data;
 mod game;
 mod history;
 mod java;
+mod logfile;
 mod logger;
 mod looks;
 mod management;
@@ -160,6 +161,7 @@ fn main() {
     let mut cfg = match config::Config::load(&path) {
         Ok(c) => c,
         Err(e) => {
+            logger::to_file(&Default::default(), !upgrade::taking_over());
             log::error!("config error: {e}");
             std::process::exit(1);
         }
@@ -184,6 +186,9 @@ fn main() {
         let (lines, good) = if cfg.plugins.enabled { plugin::check_folder(&plugin_settings(&cfg)) } else { (Vec::new(), true) };
         lines.iter().for_each(|l| println!("{l}"));
         std::process::exit(!good as i32);
+    }
+    if test.is_none() {
+        logger::to_file(&cfg.log, !upgrade::taking_over());
     }
     // vanilla data Flint does not ship (structure templates, data pack, English text)
     if let Err(e) = vanilla::ensure() {
@@ -236,6 +241,7 @@ fn main() {
     }
     let rt = rt.enable_all().thread_name("flint-worker").on_thread_park(memory::rest).build().expect("tokio runtime");
     let code = rt.block_on(run(cfg, plugins, test.map(|(part, _)| Arc::new(part))));
+    logger::finish();
     if code != 0 {
         std::process::exit(code);
     }
@@ -465,10 +471,15 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings, test: Option<Ar
     skin::init(&cfg);
     let cfg = Arc::new(cfg);
 
+    // The editions whose players can join, and those that were meant to and why not.
+    let (mut open, mut shut) = (Vec::new(), Vec::new());
     if cfg.java.enabled {
         match java::listen(cfg.clone(), game.clone()).await {
-            Ok(addr) => log::info!("Java Edition listening on {addr} (protocol {})", java::PROTOCOL),
-            Err(e) => log::error!("Java listener failed: {e}"),
+            Ok(addr) => {
+                log::info!("Java Edition listening on {addr} (protocol {})", java::PROTOCOL);
+                open.push("Java Edition");
+            }
+            Err(e) => shut.push(("Java Edition", upgrade::no_port(&cfg.java.bind, "TCP", "[java]", &e))),
         }
     }
     if cfg.plugins.enabled {
@@ -477,9 +488,29 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings, test: Option<Ar
     let java_at = taking.elapsed();
     if cfg.bedrock.enabled {
         match bedrock::listen(cfg.clone(), game.clone()).await {
-            Ok(addr) => log::info!("Bedrock Edition listening on {addr} (protocol {})", bedrock::PROTOCOL),
-            Err(e) => log::error!("Bedrock listener failed: {e}"),
+            Ok(addr) => {
+                log::info!("Bedrock Edition listening on {addr} (protocol {})", bedrock::PROTOCOL);
+                open.push("Bedrock Edition");
+            }
+            Err(e) => shut.push(("Bedrock Edition", upgrade::no_port(&cfg.bedrock.bind, "UDP", "[bedrock]", &e))),
         }
+    }
+    let nobody = open.is_empty() && !shut.is_empty();
+    if nobody {
+        log::error!("Nobody could join this server, so it stops:");
+    }
+    for (edition, why) in &shut {
+        log::error!("{edition} players cannot join: {why}");
+    }
+    if nobody {
+        // (In a live update the world is still the old server's, which goes on with it.)
+        if takeover.is_none() {
+            for w in worlds.open() {
+                w.stop_generation();
+            }
+            game.stop().await;
+        }
+        return 1;
     }
     let bedrock_at = taking.elapsed();
     if cfg.rcon.enabled {
@@ -537,6 +568,9 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings, test: Option<Ar
         }
         None => {
             log::info!("Flint ready in {:.1} ms", started.elapsed().as_secs_f64() * 1000.0);
+            if let (Some((edition, _)), Some(other)) = (shut.first(), open.first()) {
+                log::warn!("Only {other} players can join. {edition} is off until its port is free and Flint is started again (see above)");
+            }
             game.control.notify().send_bare("server/started");
         }
     }

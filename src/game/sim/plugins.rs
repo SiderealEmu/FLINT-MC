@@ -3005,12 +3005,28 @@ impl pl::Host for Sim {
     }
 
     fn attack_target(&mut self, id: i32) -> Option<i32> {
-        self.plug_find(id).then(|| self.mobs.list.get(&id)?.target).flatten()
+        self.plug_find(id).then(|| mob::errand::goes_after(self.mobs.list.get(&id)?)).flatten()
     }
 
     fn set_attack_target(&mut self, id: i32, target: Option<i32>) -> Result<(), String> {
         self.plug_mob(id)?;
         self.with_mob(id, |m, cx| mob::errand::set_target(m, cx, target)).unwrap_or_else(|| Err("no such entity".into()))
+    }
+
+    fn set_task(&mut self, id: i32, task: Option<&pl::MobTask>) -> Result<(), String> {
+        self.plug_set_task(id, task)
+    }
+
+    fn get_task(&mut self, id: i32) -> Option<pl::MobTask> {
+        self.plug_task(id)
+    }
+
+    fn set_fighter(&mut self, id: i32, fighter: Option<&pl::Fighter>) -> Result<(), String> {
+        self.plug_set_fighter(id, fighter)
+    }
+
+    fn get_fighter(&mut self, id: i32) -> Option<pl::Fighter> {
+        self.plug_fighter(id)
     }
 
     fn attribute(&mut self, id: i32, name: &str) -> Option<f64> {

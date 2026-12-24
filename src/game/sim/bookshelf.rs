@@ -49,7 +49,7 @@ impl Sim {
         self.bookshelf_set(pos, n, ItemStack::EMPTY);
         let (java, bedrock) = if book.info().name == "enchanted_book" { ("block.chiseled_bookshelf.pickup.enchanted", "pickup_enchanted") } else { ("block.chiseled_bookshelf.pickup", "pickup") };
         self.play_block(pos, java, bedrock, state, 1.0, 1.0);
-        self.give_or_drop(id, book);
+        self.give_or_drop(id, book, true);
         self.game_event_at(GameEvent::BlockChange, pos, GameCtx::by(id));
         self.swing(id);
         Use::Bare
