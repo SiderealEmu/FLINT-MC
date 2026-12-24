@@ -55,8 +55,11 @@ fn boss_color(c: u8) -> u8 {
 /// What to send a client that shows the bar `old` so that it shows `new`.
 fn bar_events(old: Option<&(Uuid, Bar)>, new: Option<&(Uuid, Bar)>) -> Vec<(u8, Bar)> {
     let look = |b: &Bar| (b.color, b.style);
+    // (That a client reads a raid's title in its own words is known of `BOSS_SHOW` alone, the
+    // only one Mojang's server sends for it.)
+    let another_title = |o: &Bar, n: &Bar| o.name != n.name && (n.name == "raid.name" || n.name.starts_with("%raid."));
     match (old, new) {
-        (Some((u, o)), Some((v, n))) if u == v && look(o) == look(n) => {
+        (Some((u, o)), Some((v, n))) if u == v && look(o) == look(n) && !another_title(o, n) => {
             let mut out = Vec::new();
             if o.name != n.name {
                 out.push((BOSS_TITLE, n.clone()));
@@ -888,6 +891,12 @@ mod tests {
         // Another color, or another bar.
         for new in [bar(1, "Cow", 0.0, 2), bar(2, "Wither", 1.0, 3)] {
             assert_eq!(sent(Some(&stone), Some(&new)), [(BOSS_HIDE, String::new()), (BOSS_SHOW, new.1.name.clone())]);
+        }
+        // A raid's words, which the client has to translate.
+        let raid = [("raid.name", 1.0), ("raid.name", 0.4), ("%raid.name - %raid.progress 2", 0.2), ("%raid.name - %raid.victory", 0.0)].map(|(n, p)| bar(3, n, p, 2));
+        assert_eq!(sent(Some(&raid[0]), Some(&raid[1])), [(BOSS_PROGRESS, "raid.name".to_string())]);
+        for [old, new] in [[1, 2], [2, 3], [2, 0]] {
+            assert_eq!(sent(Some(&raid[old]), Some(&raid[new])), [(BOSS_HIDE, String::new()), (BOSS_SHOW, raid[new].1.name.clone())]);
         }
         assert_eq!(sent(Some(&stone), None), [(BOSS_HIDE, String::new())]);
         assert_eq!(sent(None, None), []);
