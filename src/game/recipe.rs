@@ -1577,7 +1577,6 @@ mod tests {
         assert!(r.stonecutting(&st("stone", 1)).len() > 5);
     }
 
-    /// Vanilla's recipes with a pack's over them.
     /// Sets are never freed, so a `/reload` that changes no recipe makes no new one.
     #[test]
     fn the_same_recipes_stay_the_same_set() {
@@ -1593,6 +1592,7 @@ mod tests {
         assert!(current().is_null());
     }
 
+    /// Vanilla's recipes with a pack's over them.
     fn with_pack(recipes: &[(&str, &str)]) -> &'static Recipes {
         let read = |(name, text): &(&str, &str)| {
             let t = crate::game::predicate::json_tag(&serde_json::from_str(text).unwrap());
