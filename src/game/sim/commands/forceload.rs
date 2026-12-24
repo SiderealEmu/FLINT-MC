@@ -278,7 +278,10 @@ impl Forced {
         let key = part(c.0) << 38 | part(c.1) << 12 | (view as u64 & 0x1ff) << 3;
         let known = kept.load(Relaxed);
         if known & !7 == key && known & 7 != 0 {
-            return ENTITY_TICKING - 1 + (known & 7) as i32;
+            let level = ENTITY_TICKING - 1 + (known & 7) as i32;
+            #[cfg(test)]
+            assert_eq!(level, self.find_level(c, view).clamp(ENTITY_TICKING, LOADED + 1), "a level is kept too long");
+            return level;
         }
         let level = self.find_level(c, view).clamp(ENTITY_TICKING, LOADED + 1);
         kept.store(key | (level - ENTITY_TICKING + 1) as u64, Relaxed);

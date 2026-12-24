@@ -7,6 +7,7 @@
 use super::{dir, get, write_atomic};
 use std::fs;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 /// The samples of Bedrock 1.26.70 (their tag v1.26.70.3).
 const SAMPLES_URL: &str = "https://raw.githubusercontent.com/Mojang/bedrock-samples/8f675ac1018d3c170a8cc1027421275c7867ad2b/";
@@ -73,10 +74,25 @@ fn keep(file: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
     write_atomic(file, bytes)
 }
 
+/// One request in a few hundred goes wrong by chance, and what is not there now is missing
+/// until the next start: so a failed one is made again, but not for each of the files when
+/// there is no network at all.
 fn fetch(url: &str) -> Result<Vec<u8>, String> {
-    let fail = |e: String| format!("cannot fetch {url}: {e}");
-    let mut resp = get(url, 20).call().map_err(|e| fail(e.to_string()))?;
-    resp.body_mut().with_config().limit(MAX).read_to_vec().map_err(|e| fail(e.to_string()))
+    static MORE_TRIES: AtomicU32 = AtomicU32::new(6);
+    let once = || {
+        let mut resp = get(url, 20).call()?;
+        resp.body_mut().with_config().limit(MAX).read_to_vec()
+    };
+    let mut got = once();
+    for wait in [1, 3] {
+        // A refusal stays one: the file is not there.
+        if got.is_ok() || matches!(got, Err(ureq::Error::StatusCode(400..=428))) || MORE_TRIES.fetch_update(Relaxed, Relaxed, |n| n.checked_sub(1)).is_err() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_secs(wait));
+        got = once();
+    }
+    got.map_err(|e| format!("cannot fetch {url}: {e}"))
 }
 
 /// JSON without its `//` and `/* */` comments.

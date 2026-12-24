@@ -248,7 +248,8 @@ impl Functions {
         let mut tag_lists: BTreeMap<(String, String), Vec<(usize, serde_json::Value)>> = BTreeMap::new();
         // "ns:name" -> (pack, JSON).
         let mut recipe_files: BTreeMap<String, (String, serde_json::Value)> = BTreeMap::new();
-        let packs::Counting { files, gone, gone_templates, .. } = packs::counting(found, selected);
+        let packs::Counting { files, gone, gone_templates, ignored, .. } = packs::counting(found, selected);
+        ignored.iter().for_each(|why| log::warn!("{why}"));
         for (path, stack) in files {
             let Some((ns, rest)) = path.split_once('/') else { continue };
             if let Some(name) = rest.strip_prefix("tags/function/").and_then(|r| r.strip_suffix(".json")) {
@@ -275,11 +276,7 @@ impl Functions {
             let named = |d: &str| rest.strip_prefix(d).and_then(|r| r.strip_prefix('/')).and_then(|r| r.strip_suffix(".json"));
             if let Some(name) = rest.strip_prefix("function/").and_then(|r| r.strip_suffix(".mcfunction")) {
                 let fid = format!("{ns}:{name}");
-                if valid_id(&fid) {
-                    sources.insert(fid, String::from_utf8_lossy(&bytes).into_owned());
-                } else {
-                    log::error!("Invalid function name {fid} in data pack {id}");
-                }
+                sources.insert(fid, String::from_utf8_lossy(&bytes).into_owned());
             } else if let Some((dir, name)) = crate::game::predicate::PACK_DIRS.iter().find_map(|d| Some((*d, named(d)?))) {
                 let key = format!("{dir}/{ns}:{name}");
                 if let Some(v) = json(dir, name, &mut errors) {
@@ -517,15 +514,6 @@ impl Functions {
     pub fn tag_names(&self) -> impl Iterator<Item = &String> {
         self.tags.keys()
     }
-}
-
-/// Vanilla `Identifier.isValidNamespace`/`isValidPath`.
-fn valid_id(id: &str) -> bool {
-    let Some((ns, path)) = id.split_once(':') else { return false };
-    !ns.is_empty()
-        && !path.is_empty()
-        && ns.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "_-.".contains(c))
-        && path.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "_-./".contains(c))
 }
 
 /// `BufferedReader.readLine`: a line ends with "\n", "\r" or both.

@@ -88,7 +88,7 @@ fn gather(found: &[Pack], selected: &[String]) -> Result<Gathered, String> {
     let mut structures = std::collections::HashMap::new();
     let (mut tags, mut own_tags): (TagFiles, TagFiles) = Default::default();
     let mut errors: BTreeMap<&str, Vec<String>> = BTreeMap::new();
-    let packs::Counting { files: counting, merges, gone, gone_templates } = packs::counting(found, selected);
+    let packs::Counting { files: counting, merges, gone, gone_templates, .. } = packs::counting(found, selected);
     // Each whole file's pack, by its place.
     let mut from: BTreeMap<String, usize> = BTreeMap::new();
     for (path, stack) in counting {
@@ -111,10 +111,6 @@ fn gather(found: &[Pack], selected: &[String]) -> Result<Gathered, String> {
         }
         let Some((reg, name)) = rest.strip_suffix(".json").and_then(registry_of) else { continue };
         let id = &selected[at];
-        if crate::command::reader::valid_id(&format!("{ns}:{name}")).is_none() {
-            log::error!("Invalid path in data pack {id}: {path}, ignoring");
-            continue;
-        }
         let key = format!("{reg}/{}", start_files::key(ns, name));
         match crate::data::packjson::read(&bytes) {
             Ok(v) => {
