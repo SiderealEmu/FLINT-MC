@@ -449,6 +449,18 @@ pub fn java_form(encoded: &[u8]) -> Option<crate::skin::flatten::JavaSkin> {
     crate::skin::flatten::to_java(&skin.java_source())
 }
 
+/// The colours of an encoded skin's clothes, if its picture is laid out in a way of its own, as a
+/// character creator's is.
+pub fn plain(encoded: &[u8]) -> Option<crate::plugin::own_body::Plain> {
+    let skin = Skin::read(&mut Reader::new(encoded)).ok()?;
+    let source = skin.java_source();
+    if !skin.persona && crate::skin::flatten::is_laid_out(&source) {
+        return None;
+    }
+    let java = crate::skin::flatten::to_java(&source);
+    Some(java.as_ref().map(crate::plugin::own_body::Plain::of).unwrap_or_default())
+}
+
 fn put_image(out: &mut Vec<u8>, img: Option<&Image>) {
     match img {
         Some(i) => {

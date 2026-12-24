@@ -12,6 +12,7 @@
     "FirstPersonHandsMixin",
     "HumanoidModelMixin",
     "ItemStackMixin",
+    "LevelExtractorMixin",
     "MinecraftMixin",
     "PayloadCodecMixin",
     "PlayPacketsMixin"

@@ -650,6 +650,9 @@ pub enum Event {
     /// (`plugin::player_moves`), or is done with it (None).
     #[serde(skip)]
     PlayerMove { id: i32, play: Option<usize> },
+    /// Whether this player sees their own body when they look down (`plugin::own_body`).
+    #[serde(skip)]
+    OwnBody { shown: bool },
     /// Something for a mod in this player's game (`plugin::mods`). Java only.
     #[serde(skip)]
     ToMod { channel: Arc<str>, data: Arc<[u8]> },
