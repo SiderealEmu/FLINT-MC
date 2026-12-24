@@ -123,6 +123,8 @@ pub fn ordered() -> Result<(Part, PathBuf), String> {
 pub fn settle(cfg: &mut Config, part: &mut Part) {
     (cfg.java.enabled, cfg.bedrock.enabled, cfg.rcon.enabled) = (false, false, false);
     (cfg.enable_query, cfg.management_server_enabled, cfg.upgrade.watch) = (false, false, false);
+    // (The players of a test walk as they are told, not by a game's physics.)
+    cfg.anticheat.enabled = false;
     cfg.world = "world".into();
     cfg.plugins.enabled = true;
     cfg.plugins.folder = "plugins".into();
