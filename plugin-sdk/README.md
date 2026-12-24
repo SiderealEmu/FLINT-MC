@@ -1517,7 +1517,7 @@ Good to know:
   square PNG, the same name twice) is left out with an error in the log, and the rest of
   the plugin still loads.
 - Checked so far with scripted clients of both editions, which read the packs and the
-  items as the games would. They have not been seen in a real game yet.
+  items as the games would, and seen in the real Java game. Not yet looked at in a real Bedrock game.
 
 ### Food, tools, armour and shields
 
@@ -1598,7 +1598,7 @@ Good to know:
   the cold out and gold calms piglins. `server::has_tag(TagKind::Item, ..)`, commands and data
   packs see it in that item's tags (`#minecraft:axes`). It is still an item of its own: no
   vanilla recipe takes it in that one's place.
-- Checked with scripted clients of both editions; not yet seen in a real game.
+- Checked with scripted clients of both editions, and seen in the real Java game, not yet in a real Bedrock game.
 
 ### Larger in the hand
 
@@ -2487,8 +2487,8 @@ Good to know:
 - Checked so far with scripted clients of both editions: they place the blocks (a block
   that turns facing them), read the states and ids the server sends, dig them and
   collect the drops, and one plays the
-  companion mod's part (reads the table, answers, digs at the real speed). They have not
-  been seen in a real game yet, the mod has not run in a real game yet, and the Bedrock block definitions follow the form the
+  companion mod's part (reads the table, answers, digs at the real speed). They were
+  seen in the real Java game, without the mod. The Bedrock block definitions follow the form the
   official server uses for its own blocks and, for the ones light goes through, for an
   add-on's blocks, not a custom block seen working in a game.
 
@@ -2561,7 +2561,7 @@ CustomBlock::tall_plant(
   first 24 sound like grass to break, the others like stone; the real canes, saplings and
   tripwires keep working and look as always. **Bedrock** players get real plants of
   the plugin's, as many as there are.
-- Checked with unit tests and scripted clients of both editions; not yet seen in a real game.
+- Checked with unit tests and scripted clients of both editions, and seen in the real Java game, not yet in a real Bedrock game.
 
 ### Liquids of your own
 
@@ -2622,7 +2622,7 @@ Honey, oil, acid: `CustomBlock::fluid` makes a block that flows. From
   as a pressed plate, and aim at it as at those: a click on it reaches what is behind it all the
   same. **Bedrock** players see as many as there are, and look right through them.
 - Liquids that new land comes with (a data pack's lake) flow once something next to them changes.
-- Checked with unit tests and scripted clients of both editions; not yet seen in a real game.
+- Checked with unit tests and scripted clients of both editions, and seen in the real Java game, not yet in a real Bedrock game.
 
 ### Trees
 
@@ -2674,7 +2674,7 @@ Content::new()
   the gems example does in birch forests, or put one down at any time with `server::place_feature`.
 - Leaves take two of Java's places for blocks light goes through, and a sapling one of those for
   plants.
-- Checked with unit tests and scripted clients of both editions; not yet seen in a real game.
+- Checked with unit tests and scripted clients of both editions, and seen in the real Java game, not yet in a real Bedrock game.
 
 ### Models that turn and spin
 
@@ -2741,7 +2741,7 @@ server::spin_model(cog, ModelAxis::Y, 0.0)?;
 - Checked so far with scripted clients of both editions: Java gets the display, the
   pack's files and rotations a quarter turn apart every five ticks; Bedrock gets the
   entity type in its list, the properties, the pack's files and the entity with its
-  pose and spin. Neither has been seen in a real game yet; the Bedrock geometry's
+  pose and spin. Seen in the real Java game, not yet in a real Bedrock game; the Bedrock geometry's
   directions follow Mojang's sample models and Blockbench's export. On Bedrock a spin
   that changes speed jumps to a new angle.
 
@@ -3078,8 +3078,8 @@ Content::new()
   shows what is missing.
 - Checked with scripted clients of both editions (crafting in the inventory grid on both,
   Java's recipe book, a blast furnace, the stonecutter's list and cut, a smithing table and a brewing stand
-  on Java, the smithing and brewing recipes a Bedrock game is sent); not yet in a real
-  game.
+  on Java, the smithing and brewing recipes a Bedrock game is sent). The recipe book and the
+  inventory grid were seen in the real Java game.
 
 A plugin can also look up what there is, for a recipe browser, a shop or a machine that
 crafts:
@@ -3665,7 +3665,7 @@ player.set_sidebar("§6Bank", &[&format!("§f{coin} §e12")]);
   (see "Items of your own") keeps such players out.
 - Up to 1,024 icons on a server. Like items, they are fixed until the server restarts.
 - Checked so far by reading both packs back (the font entry and file for Java, the
-  glyph sheet for Bedrock). They have not been seen in a real game yet.
+  glyph sheet for Bedrock), and seen in the real Java game. Not yet looked at in a real Bedrock game.
 
 ### Several languages
 
@@ -4519,8 +4519,8 @@ player.set_tab_list("§6My server", "§7Have fun");   // "" and "" takes it away
   call does nothing for its players.
 - What a plugin put on a screen goes away when the plugin stops or is reloaded.
 - Checked so far with scripted clients of both editions, and Java's dialogs, menu
-  screens, toasts and books were read with the game's own code. They have not been
-  seen in a real game yet. Some details rest on how the games are known to behave, not
+  screens, toasts and books were read with the game's own code and seen in the
+  real Java game. Not yet looked at in a real Bedrock game. Some details rest on how the games are known to behave, not
   on a test: how a Java game writes a switch and a slider into its answer (Flint reads
   the plausible forms), whether a Bedrock game leaves labels out of its answer (Flint
   reads both), the chest a Bedrock item menu opens on (the method Geyser uses for
@@ -4609,8 +4609,8 @@ player.remove_mark("quest");
 - Marks stay through deaths and journeys, and go when the plugin stops or the player leaves. The game
   rule `locator_bar` is about players and mobs only.
 - The example [`scout`](examples/scout/src/lib.rs) leads players to what `/find` finds, and to one
-  another. Checked with scripted clients of both editions and the code of the Java client; not seen
-  in a real game yet.
+  another. Checked with scripted clients of both editions and in the real
+  Java game, not yet in a real Bedrock game.
 
 ### Scenes: the camera and the dark
 
@@ -4654,8 +4654,8 @@ player.fade_screen(0x000000, 10, 20, 10);   // black in half a second, for a sec
   maps"); `fade_screen` returns false for a Java player who turned the pack down.
 - The example [`cinema`](examples/cinema/src/lib.rs) makes scenes in the game: stand somewhere,
   `/scene add intro`, stand somewhere else, `/scene add intro 5s`, and `/scene play intro`.
-  Checked with scripted clients of both editions and the code of the Java client; not seen in a
-  real game yet.
+  Checked with scripted clients of both editions and in the real Java game,
+  not yet in a real Bedrock game.
 
 ### Many blocks at once
 
