@@ -307,6 +307,9 @@ pub(super) struct Relay {
     sims: Vec<Mutex<Option<Box<Sim>>>>,
     /// The players of each have their own turns there too, and it ends its tick.
     to_the_end: bool,
+    /// The sooner its turn, the later a level begins: those after it are through by then (tests).
+    #[cfg(test)]
+    tardy: bool,
 }
 
 impl Relay {
@@ -348,6 +351,10 @@ impl Relay {
             (me, s.pieces[me].take().expect("nobody has begun with it"))
         };
         let mut watch = Watch(self, false);
+        #[cfg(test)]
+        if self.tardy {
+            std::thread::sleep(std::time::Duration::from_millis(2 * (self.parts.len() - 1 - me) as u64));
+        }
         let mut sim = self.sims[me].lock().take().expect("it is for this level");
         let began = std::time::Instant::now();
         sim.begin(piece);
@@ -586,6 +593,8 @@ impl Sim {
             to_the_end,
             parts: parts.to_vec(),
             sims: sims.into_iter().map(|s| Mutex::new(Some(s))).collect(),
+            #[cfg(test)]
+            tardy: !sides.alone && self.tick % 3 == 0,
         });
         for (me, s) in relay.sims.iter().enumerate() {
             if let Some(s) = &mut *s.lock() {
@@ -928,11 +937,13 @@ impl Sim {
         a.was = Some(whole);
         a.whole = true;
         (self.next_id, self.stride) = (next_id, stride);
-        self.pick_up(s, a, own);
+        self.pick_up(s, a, own, false);
     }
 
-    /// The whole server is here: with it all the levels that nobody has.
-    fn pick_up(&mut self, mut s: MutexGuard<Places>, mut a: Box<Apart>, own: Piece) {
+    /// The whole server is here: with it the levels before this one and, once they had to go
+    /// first, those after it. (One that merely happens to be through already stays where it is:
+    /// what is within reach, and which numbers entities get, must not depend on who was quicker.)
+    fn pick_up(&mut self, mut s: MutexGuard<Places>, mut a: Box<Apart>, own: Piece, all: bool) {
         let (d, area) = (own.part.dim, own.part.area);
         if let Some(a) = self.areas.get_mut(d.index()).and_then(|a| a.as_mut()) {
             a.here = Some(area as usize);
@@ -941,7 +952,7 @@ impl Sim {
         a.out.clear();
         for i in 0..s.at.len() {
             match s.at[i] {
-                At::Done | At::Stands if i != a.me => {
+                At::Done | At::Stands if i < a.me || all && i != a.me => {
                     let p = s.pieces[i].take().expect("nobody has it");
                     self.put_in(p);
                 }
@@ -1025,7 +1036,7 @@ impl Sim {
         self.change_places(&mut whole);
         a.was = Some(whole);
         a.whole = true;
-        self.pick_up(s, a, own);
+        self.pick_up(s, a, own, true);
     }
 
     /// An event for everybody: the players of other levels hear of it when those are through.
