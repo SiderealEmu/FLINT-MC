@@ -620,6 +620,7 @@ impl Body {
                     pos: false,
                     rot: true,
                     sync: false,
+                    near: false,
                     yaw: m.body_yaw,
                     pitch: 0.0,
                     head_yaw: 0.0,

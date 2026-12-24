@@ -39,6 +39,12 @@ what it sends.
   plus packed indices, so a typical section takes about 2 KB instead of 8 KB, and the Java
   encoding is mostly a copy. Chunks load lazily from the region files and unload once no
   player is near. Terrain that does not exist on disk is one shared, copy-on-write template.
+- **Chunks are saved and read without a detour.** A saved chunk is a tree of thousands of named
+  tags. Flint writes the sections, which are nearly all of it, straight to bytes
+  ([`src/world/written.rs`](../src/world/written.rs)), and leaves out sky light that follows from
+  the section above, as vanilla does: half as many bytes to compress. When it reads one, it goes
+  over each section's blocks once to check and count them. Saving takes about 0.45 ms a chunk
+  and reading 0.2 (`chunk_save_bench`); before, it was 0.8 and 0.35.
 - **Tables that never change are one block of memory.** The names of vanilla's 10,000 data
   files and the game's texts are needed all the time but never change. Instead of a hash map
   with three allocations for each entry, each table is one block with all names and values
@@ -98,6 +104,10 @@ what it sends.
   blocks that can stand anywhere in a stream, and that piece goes into the batch of every player
   watching, also when the players see different mobs around it. With 20 Bedrock players
   among 200 mobs the connections cost about a quarter of what they did before.
+- **Leaving and touching the ground costs a third.** Vanilla sends Java players an absolute position
+  (44 bytes) of whoever does. The game does the same with a relative move (14 bytes), so it gets that,
+  and the last bits of the place (1/8192 block, half a degree) once they have stood still for 1.5
+  seconds. 50 players who run and jump: 17% fewer bytes besides chunks (`Owed` in `game/mob/track.rs`).
 - **Path finding remembers the ground.** What a spot is to a walking mob follows from up to 26
   blocks (its own, the one below, and whatever burns, hurts or is wet around it). Each chunk
   keeps the answers, a byte a spot, in slabs of 16 x 8 x 16 blocks made where some mob first
