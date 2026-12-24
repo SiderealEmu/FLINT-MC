@@ -47,6 +47,7 @@ const FILES: &[(&str, &str)] = files! {
     "sdk/src/main/java/flint/Resources.java"
     "sdk/src/main/java/flint/Result.java"
     "sdk/src/main/java/flint/ServerError.java"
+    "sdk/src/main/java/flint/Settings.java"
     "sdk/src/main/java/flint/Storage.java"
     "sdk/src/main/java/flint/Timers.java"
     "sdk/src/main/java/flint/Trace.java"

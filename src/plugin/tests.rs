@@ -2096,7 +2096,7 @@ fn a_plugin_listens_for_whoever_calls() {
     let Some(dir) = folder("votes", &["votes"]) else { return };
     let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     std::fs::create_dir_all(dir.join("votes")).unwrap();
-    std::fs::write(dir.join("votes/config.toml"), format!("port = {port}\nreward = \"give @s diamond\"\nsay = \"{{player}}, {{service}}, {{votes}}\"\n")).unwrap();
+    std::fs::write(dir.join("votes/config.toml"), format!("port = {port}\nrewards = [\"give @s diamond\"]\nsay = \"{{player}}, {{service}}, {{votes}}\"\n")).unwrap();
     let allowed = |entry: String| [("votes".to_string(), vec![entry])].into();
     let start = |g: &mut Mock, network: &std::collections::BTreeMap<String, Vec<String>>| {
         let mut rt = Runtime::load(&Settings { network: Arc::new(net::Policy::parse(network)), ..settings(&dir) }).expect("plugins load");

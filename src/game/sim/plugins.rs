@@ -833,6 +833,9 @@ impl Sim {
         if plugin == replays::MENU {
             return self.button_pressed(id, &answer);
         }
+        if plugin == plugin_config::MENU {
+            return self.config_answered(id, answer);
+        }
         if self.plugins.busy() {
             return self.plugins.queue.push(Queued::FormAnswer(id, plugin.to_string(), number, answer));
         }
@@ -1066,6 +1069,7 @@ impl Sim {
         if !(sc.forms.is_empty() && sc.bars.is_empty() && sc.sidebars.is_empty() && sc.menus.is_empty() && sc.pictures.is_empty() && sc.marks.is_empty()) {
             sc.menus.remove(&id);
             sc.forms.remove(&id);
+            sc.settings.remove(&id);
             sc.bars.remove(&id);
             sc.sidebars.remove(&id);
             sc.pictures.remove(&id);
@@ -1715,6 +1719,7 @@ impl Sim {
         if self.plugins.folder_changed() {
             self.plugins_folder_changed();
         }
+        self.config_changes();
         if self.plugins.perms_told.changed && self.tick % 100 == 0 {
             self.perms_kept();
         }

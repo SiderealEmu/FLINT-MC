@@ -25,6 +25,7 @@ pub mod fill;
 mod fit;
 mod ground;
 pub mod content;
+pub mod config;
 pub mod cuts;
 pub mod db;
 pub mod doors;
@@ -1668,6 +1669,8 @@ pub struct Screens {
     /// by, and how it looks.
     pub bars: std::collections::BTreeMap<i32, std::collections::BTreeMap<(String, String), (uuid::Uuid, BossBar)>>,
     pub sidebars: std::collections::BTreeMap<i32, Sidebar>,
+    /// What operators have before them of `/plugins settings`.
+    pub settings: std::collections::BTreeMap<i32, config::Page>,
     /// Pictures by (plugin, the plugin's name for it). One boss bar carries all of a
     /// player's (`pictures`); it is there as long as there are any.
     pub pictures: std::collections::BTreeMap<i32, std::collections::BTreeMap<(String, String), ScreenPicture>>,
@@ -1784,6 +1787,8 @@ pub struct Plugins {
     pub fetching: Option<updates::Fetching>,
     /// Hears of changes in the plugins folder (`[plugins] watch`).
     changes: Option<std::sync::mpsc::Receiver<()>>,
+    /// Hears of changes in plugins' settings files.
+    configs: Option<watch::Configs>,
     /// Events that happened while plugins were busy.
     pub queue: Vec<Queued>,
     /// What plugins hear of at their next turn.
@@ -1905,8 +1910,20 @@ impl Plugins {
                 p.changes = watch::start(s.folder.clone());
             }
         }
+        p.watch_configs();
         p.refresh();
         p
+    }
+
+    /// Listen to changes in the settings files of the plugins there are.
+    fn watch_configs(&mut self) {
+        let all = self.rt.as_ref().map(|r| r.configs()).unwrap_or_default();
+        self.configs = watch::Configs::watch(all.into_iter().map(|(id, c)| (id, c.file().to_path_buf())).collect());
+    }
+
+    /// The next plugin whose settings file changed, and what is in it.
+    pub fn config_changed(&self) -> Option<(String, config::OnDisk)> {
+        self.configs.as_ref().filter(|_| !self.busy)?.next()
     }
 
     /// Whether a plugin's file changed since this was last asked, and the plugins can be
@@ -2045,6 +2062,7 @@ impl Plugins {
         self.busy = false;
         self.names = Default::default();
         self.follows.clear();
+        self.watch_configs();
         self.set_commands(Vec::new());
         self.refresh();
     }
@@ -2060,8 +2078,10 @@ impl Plugins {
         let powers = powers::Power::ALL.iter().map(|p| p.name()).chain([powers::EVERYTHING]).map(String::from).collect();
         let used = self.perms.groups.values().flat_map(|g| g.values.keys()).chain(self.perms.players.values().flat_map(|m| m.values.keys()));
         let values = std::collections::BTreeSet::from_iter(used.cloned().chain(["prefix", "suffix"].map(String::from))).into_iter().collect();
+        let configs = self.runtime().map(|r| r.configs()).unwrap_or_default();
+        let settings = configs.iter().flat_map(|(_, c)| c.all()).map(|(s, _)| s.name).collect();
         for (list, now) in
-            [(typed::PLUGINS, ids), (typed::GROUPS, groups), (typed::PERMISSIONS, nodes), (typed::POWERS, powers), (typed::VALUES, values)]
+            [(typed::SETTINGS, settings), (typed::PLUGINS, ids), (typed::GROUPS, groups), (typed::PERMISSIONS, nodes), (typed::POWERS, powers), (typed::VALUES, values)]
         {
             if self.names.get(list).is_none_or(|had| !had.iter().eq(&now)) {
                 Arc::make_mut(&mut self.names).insert(list.into(), Arc::new(now.into_iter().collect()));

@@ -102,7 +102,7 @@ public PluginInfo info() {
 ```
 
 Two whole plugins: [`examples/contest`](examples/contest/src/main/java/contest/ContestPlugin.java) in Java (digging contests
-with a medal, a settings file and a bar across the screen) and
+with a medal, settings and a bar across the screen) and
 [`examples/homes`](examples/homes/src/main/kotlin/homes/HomesPlugin.kt) in Kotlin (`/home`, with a database and a menu).
 
 ## How things are named and written
@@ -195,6 +195,32 @@ Nothing in a plugin may wait: the game would stand still. What takes a while is 
 
 After a wait the world has moved on, and a player may have left. [Web sockets](../README.md#web-sockets) and
 [TCP lines](../README.md#tcp-lines) are there as in the guide: `Server.tcpConnect(...)`, then `onTcp` hears of each line.
+
+## Settings for the server's owner
+
+What an owner can set is said in `info()`. Flint writes `plugins/<id>/config.toml` with it, checks what is put there, and
+shows operators forms for it in the game ([the guide](../README.md#settings-for-the-servers-owner) has the rest):
+
+```java
+@Override
+public PluginInfo info() {
+    return super.info().withSettings(
+        Settings.toggle("welcome", true, "Greet players who join."),
+        Settings.whole("homes.most", 3, 1, 20, "How many homes a player may have."),
+        Settings.time("homes.wait", "3s", "How long to stand still before going home."));
+}
+
+@Override
+public Outcome onJoin(Player player) {
+    if (Settings.toggle("welcome")) player.sendMessage("Welcome! You may have " + Settings.whole("homes.most") + " homes.");
+    return Outcome.ALLOW;
+}
+```
+
+There are `toggle`, `whole`, `number`, `text`, `secret` (a password or a token, which nobody is shown), `choice` (read with
+`text`), `time` (read as ticks), `texts` (a list), and `numbers` and `words` (maps). The same names with nothing but the setting's
+name say what it is now. `Settings.set("welcome", false)` changes one, in the owner's file, too, and
+`onSettingsChange` hears of what the owner changed.
 
 ## Keeping things
 

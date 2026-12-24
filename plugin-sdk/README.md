@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.106.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.107.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [Java and Kotlin](java/README.md), one for
 [JavaScript and TypeScript](js/README.md), one for [Python](python/README.md), and example plugins.
 
@@ -37,6 +37,7 @@ log, by `/plugins`, and in one line when you join.
 | `/plugins off <plugin>`, `/plugins on <plugin>` | switches one off, or on again, without touching its file (`plugins/off.txt` has the list) |
 | `/plugins stopped` | which plugin kept something from happening lately, such as a block that would not break |
 | `/plugins times`, `/plugins times <plugin>` | how much of each tick the plugins took in the last minute, or one of them, what for, and how long it took to start |
+| `/plugins settings`, `/plugins settings <plugin>` | what you can [set about the plugins](#settings), in forms; also `/plugins settings <plugin> <setting> <value>`, on the console too |
 | `/plugins room` | how many blocks, items and pictures the plugins add, and [how many more there can be](#room-for-more-blocks) |
 | `/plugins updates` | asks which plugins there is a newer version of |
 | `/plugins update <plugin>`, `/plugins update all` | gets the newer version and puts it to use |
@@ -51,6 +52,28 @@ permissions included. `/give`, `/setblock` and the like complete plugins' items 
 `flint --check-plugins`, with the server's program and in its folder, says whether that Flint
 runs the plugins that are there, without starting the server: ask a new version before you
 update to it.
+
+### Settings
+
+What a plugin lets you set is in `plugins/<plugin>/config.toml`. Flint writes that file when the
+plugin first runs, with what each setting is for, and adds what a newer version brings without touching
+your own lines and remarks. What you change there counts as soon as you save the file.
+
+In the game, `/plugins settings` (operator level 4) shows the same as forms, on both editions, and writes
+what you change into the file. On the console:
+
+```
+/plugins settings homes                  what there is to set, what each is now and what it is for
+/plugins settings homes most 5
+/plugins settings votes rewards + give @s diamond     adds to a list; - takes away
+/plugins settings hub servers + lobby play.example.org     a name and what belongs to it
+```
+
+A value that does not fit does no harm: the log and `/plugins` name the line and what belongs there, and the
+setting stays what it was. Where a plugin asks for a password or a token, neither the game nor the log shows it.
+
+(A plugin can also bring a file of its own making. Then only the plugin knows what is in it, and these
+commands do not.)
 
 ### Getting plugins and newer versions
 
@@ -584,6 +607,7 @@ of these again".
 | `on_chunks_ready` | chunks the plugin asked for with `hold_chunks` are all there, with who lives in them (only that plugin hears of it) | |
 | `on_followed_blocks` | blocks the plugin follows with `follow_blocks` came, went or turned, whatever did it, or the land they are in came into play or left it (only that plugin hears of it; see [where your machines are](#where-your-machines-are)) | |
 | `on_chunk_load`, `on_chunk_unload` | a chunk came into play because a player came near (`new` when it was just made), or left play | |
+| `on_settings_change` | the owner changed [settings](#settings-for-the-servers-owner) of this plugin, in the file or in the game: their names (only that plugin hears of it) | |
 | `on_form_response` | a player answered or closed a form the plugin showed (see below) | |
 | `on_menu_click`, `on_menu_close` | a player clicked a slot of an item menu the plugin showed, or the menu went from their screen | |
 | `on_menu_take`, `on_menu_change` | a player is about to take what is in a `take_only` slot of such a menu; they changed what is in its open slots | `on_menu_take` |
@@ -857,10 +881,11 @@ own](#worlds-of-your-own)), and calls work in any of them.
   (`storage::set("home/<uuid>", "...")`, `get`, `get_as::<u32>`, `delete`, `keys(prefix)`).
   Flint keeps it in `plugins/<id>/storage.json`. For anything bigger, `std::fs` works
   inside the plugin's own data folder, `plugins/<id>/`, which the plugin sees as `/`.
-  `flint_plugin::config_text(default)` reads `config.toml` there, or writes the default
-  the first time. Data with more shape goes into the plugin's own SQL database: see
+  Data with more shape goes into the plugin's own SQL database: see
   "A database" below. What belongs to one block or entity is best kept there, with
   `pos.set_data(key, value)`: see ["Blocks that keep data"](#blocks-of-your-own).
+- **What the owner can set:** `settings::toggle("welcome")` and the like: see
+  [settings for the server's owner](#settings-for-the-servers-owner).
 - **The network:** web requests to the hosts the server's owner allowed the plugin: see
   "Web requests" below; [web sockets](#web-sockets) and [TCP lines](#tcp-lines), also from
   outside to a port of the plugin's own; and a web site: see "A web site" below.
@@ -989,6 +1014,73 @@ the ones the [`bank`](examples/bank/src/lib.rs) answers. Amounts are whole numbe
 | `give` | `<uuid> <amount> <what for>` | how much they have now |
 | `show` | `<amount>` | the amount in words for players, such as `30 coins` |
 
+### Settings for the server's owner
+
+Name in `info` what an owner can set. Flint does the rest: it writes `plugins/<id>/config.toml` with
+what each is for, checks what is put there, tells the owner about mistakes, and makes
+[forms](#settings) for operators in the game.
+
+```rust
+impl Plugin for Homes {
+    fn info(info: PluginInfo) -> PluginInfo {
+        info.settings([
+            Setting::toggle("welcome", true, "Greet players who join."),
+            Setting::whole("homes.most", 3, 1..=20, "How many homes a player may have."),
+            Setting::time("homes.wait", "3s", "How long to stand still before going home."),
+        ])
+    }
+
+    fn on_join(&mut self, player: Player) -> Outcome {
+        if settings::toggle("welcome") {
+            player.send_message("Welcome!");
+        }
+        Outcome::Allow
+    }
+}
+```
+
+```toml
+# Greet players who join. True or false. At first: true.
+welcome = true
+
+[homes]
+
+# How many homes a player may have. A whole number, 1 to 20. At first: 3.
+most = 3
+```
+
+| | In the file | Read with |
+| --- | --- | --- |
+| `Setting::toggle` | `true` or `false` | `settings::toggle(name)` |
+| `Setting::whole`, `Setting::number` | `5`, `2.5`; a range such as `1..=20` or `0..` says what goes | `settings::whole(name)`, `settings::number(name)` |
+| `Setting::text` | `"Hello"` | `settings::text(name)` |
+| `Setting::secret` | a password or a token: a text that neither the game nor the log shows | `settings::text(name)` |
+| `Setting::choice` | one of the words you name | `settings::text(name)` |
+| `Setting::time` | `"30s"`, `"10m"`, `"1h 30m"`, `"7d"` | `settings::time(name)`, in ticks |
+| `Setting::texts` | `["give @s diamond"]` | `settings::texts(name)` |
+| `Setting::numbers`, `Setting::words` | a table with names and a number or a text each, such as prices or servers | `settings::numbers(name)`, `settings::words(name)`; `number_of(name, entry)` and `word_of(name, entry)` for one entry |
+
+- A name is lowercase, with `-` or `_`; `homes.most` is `most` in the table `[homes]`. The name is what the file
+  and the forms show, so take a plain word. What it is for is a sentence to the owner.
+- Ask for a setting whenever it matters instead of keeping it: that costs next to nothing, and what the owner
+  changes counts at once. Where something has to be done about it, such as opening another port,
+  `on_settings_change` has the names of those that changed.
+- You never see a value that does not fit. While one in the file does not, it is what it was before.
+- `settings::set(name, value)` changes one yourself, for a command or a form of your own. It is in the
+  owner's file afterwards. The plugin does not hear of its own changes.
+- Settings can be read everywhere but in `info`, also in `content`, in jobs and where land is made. What a plugin
+  adds to the game stays as it is while the server runs, so a setting that `content` asks for counts from the next
+  start on: say so in what it is for. (JavaScript and Python put `content` together when the plugin is built, without
+  settings.)
+- A newer version of the plugin may have more settings: Flint adds them to the file. One that is gone stays there, and
+  the owner is told that nobody knows it.
+- In tests: `console runs /plugins settings homes homes.most 1`.
+
+The [`bank`](examples/bank/src/lib.rs), [`votes`](examples/votes/src/lib.rs), [`hub`](examples/hub/src/lib.rs) and
+[`bridge`](examples/bridge/src/lib.rs) examples have settings. Should these kinds not do, a file of your own does:
+`flint_plugin::config_text(default)` reads `config.toml` in the plugin's folder, or writes the default the first time. It is
+not for plugins that have settings.
+
 ### Permissions
 
 Operator levels decide who may use a plugin's commands by default. Permissions let the
@@ -1072,7 +1164,7 @@ An owner writes in your plugin's settings: `Hello {player}, you have {bank.balan
 never heard of a bank, but one is running, and it knows. One call puts it all in:
 
 ```rust
-let line = words::fill_in(self, &self.greeting, Some(&player));
+let line = words::fill_in(self, &settings::text("greeting"), Some(&player));
 ```
 
 - The game has words of its own: `{player}`, `{player.health}`, `{player.world}`, `{player.ping}`,
@@ -5386,7 +5478,7 @@ The [`examples/`](examples) folder shows all of this.
 - [`quiz`](python/examples/quiz/plugin.py) is written in Python: questions in the chat, a trophy for whoever
   knows the answer first, and how high the land is as a riddle.
 - [`contest`](java/examples/contest/src/main/java/contest/ContestPlugin.java) is written in Java: digging contests with
-  a medal to win, a settings file and a bar across the screen.
+  a medal to win, settings and a bar across the screen.
 - [`homes`](java/examples/homes/src/main/kotlin/homes/HomesPlugin.kt) is written in Kotlin: `/home`, with a database and a
   menu to choose from.
 - [`misbehave`](examples/misbehave/src/lib.rs) breaks the rules on purpose and is used by

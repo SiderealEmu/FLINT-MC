@@ -634,6 +634,9 @@ side ([guide](plugin-sdk/README.md)).
   editing any entity; status effects
 - [x] World: time, weather, game rules, biomes, sounds, particles, lightning, explosions
 - [x] Saved data per plugin, messages between plugins
+- [x] Settings of plugins: a plugin names what the owner can set, and Flint writes the file, checks it and
+  shows operators forms for it in the game, on both editions: `/plugins settings` (API 0.107). Tested with
+  scripted clients.
 - [x] Custom items a plugin defines once for both editions: real items with a pack sent
   over the game connection on Bedrock, a resource pack served from the game port on Java.
   Tested with scripted clients; the official games still to be tried.

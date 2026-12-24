@@ -2,10 +2,15 @@ package homes
 
 import flint.*
 
-/** `/home`, `/home set` and `/home list`: places to go back to. Standing still for three seconds takes one there. */
+/** `/home`, `/home set` and `/home list`: places to go back to. Standing still for a moment takes one there. */
 class HomesPlugin : Plugin() {
     /** Who is about to go home, by their numbers. */
     private val leaving = HashMap<Int, Timers>()
+
+    override fun info(): PluginInfo = super.info().withSettings(
+        Settings.time("wait", "3s", "How long to stand still before going home."),
+        Settings.whole("most", 10, 1, 100, "How many homes a player may have."),
+    )
 
     override fun onEnable() {
         Db.batch("CREATE TABLE IF NOT EXISTS homes (owner TEXT, name TEXT, dimension TEXT, x REAL, y REAL, z REAL, yaw REAL, PRIMARY KEY (owner, name))")
@@ -25,6 +30,8 @@ class HomesPlugin : Plugin() {
         when {
             call.has("set") -> {
                 val at = player.location()
+                val others = Db.query("SELECT COUNT(*) FROM homes WHERE owner = ? AND name <> ?", player.uuid(), name).rows()[0][0].integer()
+                if (others >= Settings.whole("most")) return call.refuse("You have $others homes, and no more fit.")
                 Db.execute("INSERT OR REPLACE INTO homes VALUES (?, ?, ?, ?, ?, ?, ?)", player.uuid(), name, at.dimension().id(), at.x(), at.y(), at.z(), at.yaw())
                 call.reply("§a$name is here now.")
             }
@@ -45,8 +52,9 @@ class HomesPlugin : Plugin() {
         val dimension = Dimension.named(home[0].text()) ?: return player.sendMessage("§cThat world is gone.")
         val to = Location(dimension, home[1].real(), home[2].real(), home[3].real()).withYaw(home[4].real().toFloat())
         leaving.remove(player.id())?.cancel()
-        player.sendMessage("§eStand still for 3 seconds.")
-        leaving[player.id()] = Timers.after(60) {
+        val wait = Settings.time("wait")
+        player.sendMessage("§eStand still for ${wait / 20} seconds.")
+        leaving[player.id()] = Timers.after(wait) {
             leaving.remove(player.id())
             player.teleport(to)
             player.sendMessage("§aWelcome back.")

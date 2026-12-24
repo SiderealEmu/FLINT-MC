@@ -47,3 +47,14 @@ test What does not go is said
   Alex runs /contest start 10s
   Alex runs /contest start 10s
   Alex sees "One contest at a time."
+
+test The owner says what a win is worth
+  console runs /plugins settings contest prize minecraft:emerald
+  console runs /plugins settings contest count 65
+  console sees "count takes a whole number, 1 to 64, not 65"
+  console runs /plugins settings contest count 5
+  Alex runs /contest start 60s
+  Alex breaks 2 -61 0
+  Alex runs /contest stop
+  Alex has 5 minecraft:emerald
+  Alex has no minecraft:diamond

@@ -2,7 +2,7 @@
 //! which there are. The rest is for level 4: why one does not run and what to do about it,
 //! what a changed folder would bring, switching plugins on and off, which plugin kept something
 //! from happening, and getting plugins and their newer versions from the network. (`/plugins
-//! times` is in `plugin_times.rs`.)
+//! times` is in `plugin_times.rs`, `/plugins settings` in `plugin_config.rs`.)
 
 use super::plugins::strip_codes;
 use super::*;
@@ -13,10 +13,10 @@ use crate::plugin::updates::{self, Answer, Have, Wish};
 use crate::plugin::{self as pl, API_VERSION, Asked, AskedBy, Downloads, Standing};
 use crate::text::Text;
 
-const USAGE: &str = "§cUsage: /plugins [list|check|reload|stopped|room|times [<plugin>]|on <plugin>|off <plugin>|forbid <plugin> <what>|allow <plugin> <what>|updates|update <plugin>|update all|back <plugin>|get <address> [<plugin>]|words [<text>]|<plugin>]";
+const USAGE: &str = "§cUsage: /plugins [list|check|reload|stopped|room|times [<plugin>]|on <plugin>|off <plugin>|forbid <plugin> <what>|allow <plugin> <what>|updates|update <plugin>|update all|back <plugin>|get <address> [<plugin>]|words [<text>]|settings [<plugin> [<setting> [<value>]]]|<plugin>]";
 
 /// What `/plugins` takes besides plugins' names.
-const WORDS: [&str; 15] = ["allow", "back", "check", "forbid", "get", "list", "off", "on", "reload", "room", "stopped", "times", "update", "updates", "words"];
+const WORDS: [&str; 16] = ["allow", "back", "check", "forbid", "get", "list", "off", "on", "reload", "room", "settings", "stopped", "times", "update", "updates", "words"];
 
 /// `3 s`, `5 min`, `2 h`.
 fn ago(secs: u64) -> String {
@@ -103,6 +103,7 @@ impl Sim {
             ["get", address] => return self.fetch_plugins(origin, Wish::Get(address.into(), None)),
             ["get", address, id] => return self.fetch_plugins(origin, Wish::Get(address.into(), Some(id.into()))),
             ["back", id] => return self.plugin_back(origin, id),
+            ["settings", ..] => return self.config_command(origin, &words[1..]),
             ["words"] => self.words_told(None, who),
             ["words", ..] => self.words_told(Some(&words[1..].join(" ")), who),
             [id] => self.about_plugin(id),
@@ -127,6 +128,7 @@ impl Sim {
             [way, _] if way == "times" => ids(&|p| p.runs),
             [way, _] if way == "update" => ids(&|_| true).into_iter().chain(["all".to_string()]).collect(),
             [way, _] if way == "back" => updates::kept(&self.plugin_settings),
+            [way, more @ ..] if way == "settings" => self.config_words(more),
             [way, _] if way == "forbid" || way == "allow" => ids(&|_| true).into_iter().chain([EVERY.to_string()]).collect(),
             [way, _, _] if way == "forbid" || way == "allow" => Power::ALL.iter().map(|p| p.name()).chain([EVERYTHING]).map(String::from).collect(),
             _ => Vec::new(),
@@ -211,6 +213,7 @@ impl Sim {
             out.push(format!("Commands: /{}", p.commands.join(", /")));
         }
         out.extend(powers_told(p));
+        out.extend(self.configs_told(id));
         if let Some(from) = updates::source(&self.plugin_settings, i) {
             out.push(format!("Newer versions: {from}"));
         }

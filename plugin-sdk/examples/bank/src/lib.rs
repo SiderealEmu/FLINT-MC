@@ -5,7 +5,7 @@
 //!   transaction, so a payment never half happens;
 //! - `/bank top` lists the five richest players, `/bank history` your last five payments.
 //!
-//! When `webhook` in `plugins/bank/config.toml` holds a web address, every payment is also
+//! When the setting `webhook` holds a web address, every payment is also
 //! posted there as JSON (`{"content": "Alex paid Steve 10 coins"}`, which a Discord
 //! webhook shows as a message). The server's owner has to allow that host for this plugin
 //! in flint.toml, `[plugins.network]` `bank = ["discord.com"]`: plugins reach nothing else.
@@ -16,18 +16,9 @@
 //! Other plugins can charge for things: the bank offers `economy`, which they can need, and
 //! answers their `economy/take` messages (see the bakery example).
 
+use flint_plugin::color;
 use flint_plugin::prelude::*;
-use flint_plugin::{color, config_text};
 use std::collections::HashMap;
-
-const CONFIG: &str = r#"# Coins a new account starts with.
-start = 100
-# A web address told about every payment (a Discord webhook works). The server's owner
-# must also allow its host for this plugin in flint.toml:
-#   [plugins.network]
-#   bank = ["discord.com"]
-webhook = ""
-"#;
 
 /// The tables, made the first time. `user_version` says which shape the file has, so a
 /// later version of the plugin knows what to change.
@@ -41,15 +32,8 @@ PRAGMA user_version = 1;
 ";
 
 struct Bank {
-    start: i64,
-    webhook: String,
     /// Posts under way: who paid, to tell them when the post is done.
     posts: HashMap<u32, i32>,
-}
-
-/// `key = value` from the config (value without quotes).
-fn setting(text: &str, key: &str) -> Option<String> {
-    text.lines().filter_map(|l| l.split_once('=')).find(|(k, _)| k.trim() == key).map(|(_, v)| v.trim().trim_matches('"').to_string())
 }
 
 /// JSON text for a string.
@@ -72,7 +56,7 @@ impl Bank {
     fn coins(&self, p: &Player) -> Result<i64, String> {
         db::execute(
             "INSERT INTO accounts (uuid, name, coins) VALUES (?, ?, ?) ON CONFLICT (uuid) DO UPDATE SET name = excluded.name",
-            &[p.uuid.as_str().into(), p.name.as_str().into(), self.start.into()],
+            &[p.uuid.as_str().into(), p.name.as_str().into(), settings::whole("start").into()],
         )?;
         Ok(db::query_value("SELECT coins FROM accounts WHERE uuid = ?", &[p.uuid.as_str().into()])?.and_then(|v| v.as_i64()).unwrap_or(0))
     }
@@ -100,8 +84,9 @@ impl Bank {
         })?;
         let line = format!("{} paid {} {coins} coins", p.name, payee.name);
         payee.send_message(&format!("{}{} paid you {coins} coins", color::GREEN, p.name));
-        if !self.webhook.is_empty() {
-            let post = HttpRequest::post(&self.webhook).json(&format!("{{\"content\": {}}}", json_string(&line))).timeout_ms(10_000);
+        let webhook = settings::text("webhook");
+        if !webhook.is_empty() {
+            let post = HttpRequest::post(&webhook).json(&format!("{{\"content\": {}}}", json_string(&line))).timeout_ms(10_000);
             match post.send() {
                 Ok(number) => {
                     self.posts.insert(number, p.id);
@@ -168,13 +153,17 @@ impl Bank {
 
 impl Plugin for Bank {
     fn info(info: PluginInfo) -> PluginInfo {
-        info.offers("economy")
+        info.offers("economy").settings([
+            Setting::whole("start", 100, 0.., "The coins a new account starts with."),
+            Setting::secret(
+                "webhook",
+                "A web address that is told about every payment; a Discord webhook works. Its host has to be allowed for this plugin in flint.toml, too: [plugins.network], bank = [\"discord.com\"].",
+            ),
+        ])
     }
 
     fn enable() -> Result<Self, String> {
-        let config = config_text(CONFIG);
-        let start = setting(&config, "start").and_then(|s| s.parse().ok()).unwrap_or(100);
-        let webhook = setting(&config, "webhook").unwrap_or_default();
+        let webhook = settings::text("webhook");
         db::batch(SCHEMA)?;
         if !webhook.is_empty() && !http::allowed(&webhook) {
             flint_plugin::warn!(
@@ -184,7 +173,7 @@ impl Plugin for Bank {
         words::register("bank.balance", "how many coins the player has")?;
         words::register("bank.richest", "who has the most coins, and how many; {bank.richest:2} is the second")?;
         Command::new("bank").description("Your coins, payments and the richest players").usage("/bank [pay <player> <coins> | top | history]").register()?;
-        Ok(Bank { start, webhook, posts: HashMap::new() })
+        Ok(Bank { posts: HashMap::new() })
     }
 
     fn on_command(&mut self, sender: CommandSender, _command: String, args: Vec<String>) -> Outcome {

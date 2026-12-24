@@ -1,21 +1,23 @@
 package contest;
 
 import flint.*;
-import java.io.FileReader;
-import java.io.IOException;
-import java.util.Properties;
 
 /**
  * Digging contests: {@code /contest start 90s stone}, and whoever breaks the most stone in that time gets a medal.
  *
- * <p>Shows a command with several forms, a timer, a bar across the screen, an item of the plugin's own, a form, a settings file
- * and what stays when the server stops.
+ * <p>Shows a command with several forms, a timer, a bar across the screen, an item of the plugin's own, a form, settings
+ * for the server's owner and what stays when the server stops.
  */
 public class ContestPlugin extends Plugin {
-    private static final String SETTINGS = "contest.properties";
-    private final Properties settings = new Properties();
     /** The one that is going on, or null. */
     private Contest contest;
+
+    @Override
+    public PluginInfo info() {
+        return super.info().withSettings(
+            Settings.text("prize", "minecraft:diamond", "The item that the winner gets besides the medal, or nothing."),
+            Settings.whole("count", 3, 1, 64, "How many of it."));
+    }
 
     @Override
     public Content content() {
@@ -26,11 +28,7 @@ public class ContestPlugin extends Plugin {
     }
 
     @Override
-    public void onEnable() throws IOException {
-        if (!Files.exists(SETTINGS)) Files.write(SETTINGS, "# What the winner gets besides the medal.\nprize=minecraft:diamond\ncount=3\n");
-        try (FileReader in = new FileReader(SETTINGS)) {
-            settings.load(in);
-        }
+    public void onEnable() {
         new Command("contest")
             .description("Digging contests")
             .form()
@@ -80,7 +78,8 @@ public class ContestPlugin extends Plugin {
         Storage.set("wins." + winner.uuid(), wins(winner) + 1);
         Storage.set("name." + winner.uuid(), winner.name());
         winner.giveItem(new ItemStack("contest:medal"));
-        winner.giveItem(new ItemStack(settings.getProperty("prize"), Integer.parseInt(settings.getProperty("count", "1"))));
+        String prize = Settings.text("prize");
+        if (!prize.isEmpty()) winner.giveItem(new ItemStack(prize, Settings.whole("count")));
         Server.playSound("minecraft:ui.toast.challenge_complete", winner.location(), 1, 1, winner);
     }
 

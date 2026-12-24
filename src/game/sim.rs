@@ -162,6 +162,8 @@ mod plugin_name_tests;
 #[cfg(test)]
 mod plugin_command_tests;
 #[cfg(test)]
+mod plugin_config_tests;
+#[cfg(test)]
 mod plugin_news_tests;
 #[cfg(test)]
 mod plugin_word_tests;
@@ -301,6 +303,7 @@ mod plants_tests;
 #[cfg(test)]
 mod growth_tests;
 mod plugin_care;
+mod plugin_config;
 mod plugin_commands;
 mod plugin_duties;
 pub mod plugin_fights;
