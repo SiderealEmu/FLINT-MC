@@ -3118,11 +3118,7 @@ impl pl::Host for Sim {
                     p.send(Event::Impulse(by));
                 }
             }
-            None => {
-                if let Some(v) = self.entity_velocity(id) {
-                    self.set_entity_velocity(id, std::array::from_fn(|i| v[i] + by[i]));
-                }
-            }
+            None => self.add_entity_velocity(id, by),
         }
     }
 
@@ -3143,7 +3139,7 @@ impl pl::Host for Sim {
         match self.players.get_mut(&id) {
             // A player's own client moves them: it is told to take this speed.
             Some(p) => p.thrown([v.x, v.y, v.z]),
-            None => self.set_entity_velocity(id, [v.x, v.y, v.z]),
+            None => self.throw_entity(id, [v.x, v.y, v.z]),
         }
     }
 
@@ -4451,7 +4447,7 @@ impl pl::Host for Sim {
         // One screen at a time: a chest or menu closes, a form is answered `closed`.
         self.close_screen(id, true);
         self.plugin_form_close(id, None);
-        let Some(p) = self.players.get(&id) else { return Err("that player is not online".into()) };
+        let Some(p) = self.players.get_mut(&id) else { return Err("that player is not online".into()) };
         if p.snap.edition == crate::game::Edition::Bedrock {
             // Bedrock opens a book only from the player's own hand: it gets the pages to
             // show in a window of its own.
@@ -4468,7 +4464,7 @@ impl pl::Host for Sim {
         c.insert("pages", Tag::List(10, book.pages.iter().map(|p| filterable_tag(Tag::String(p.clone()), None)).collect()));
         c.insert("resolved", Tag::Byte(1));
         written.set_component("written_book_content", Tag::Compound(c));
-        let (slot, state_id) = (p.inv.selected, p.inv.state_id);
+        let (slot, state_id) = (p.inv.selected, p.inv.next_state(p.menu.window));
         let held = p.inv.slots[slot].clone();
         p.send(Event::Inventory { slots: vec![(slot as u8, written)], cursor: None, state_id });
         p.send(Event::Fx(Fx::OpenBook { offhand: false }));

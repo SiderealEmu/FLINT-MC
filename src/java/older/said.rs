@@ -1,6 +1,7 @@
 //! What clients say, as today's would say it.
 
 use super::*;
+use crate::game::hashed::Hashed;
 use crate::java::packets::{JavaPut, cb, sb};
 use crate::net::buf::{DResult, DecodeError, Put, Reader};
 
@@ -223,10 +224,35 @@ impl Older {
                 b.var(r.var()?);
                 b.bytes(r.take(3)?);
                 b.var(r.var()?);
-                // What the client thinks came of it: nobody asks.
-                r.rest();
-                b.var(0);
-                b.bool(false);
+                // What the client thinks came of it, in full.
+                let n = r.var()?;
+                if !(0..=128).contains(&n) {
+                    return Err(DecodeError("too many changed slots"));
+                }
+                b.var(n);
+                for _ in 0..n {
+                    b.bytes(r.take(2)?);
+                    Hashed::of(&items::read(self.t, r, false)?).write(&mut b);
+                }
+                Hashed::of(&items::read(self.t, r, false)?).write(&mut b);
+            }
+            sb::CONTAINER_CLICK => {
+                self.window(r, &mut b)?;
+                b.var(r.var()?);
+                b.bytes(r.take(3)?);
+                b.var(r.var()?);
+                let n = r.var()?;
+                if !(0..=128).contains(&n) {
+                    return Err(DecodeError("too many changed slots"));
+                }
+                b.var(n);
+                let t = self.t;
+                let ours = |h: Hashed| h.renumbered(|n| t.our_number("item", n), |n| t.our_number("data_component_type", n));
+                for _ in 0..n {
+                    b.bytes(r.take(2)?);
+                    ours(Hashed::read(r)?).write(&mut b);
+                }
+                ours(Hashed::read(r)?).write(&mut b);
             }
             sb::CONTAINER_BUTTON_CLICK => {
                 let window = self.window(r, &mut b)?;

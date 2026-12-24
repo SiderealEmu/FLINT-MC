@@ -29,12 +29,14 @@ mod bedrock;
 mod command;
 mod config;
 mod data;
+mod files;
 mod game;
 mod history;
 mod java;
 mod logfile;
 mod logger;
 mod looks;
+mod machine;
 mod management;
 mod memory;
 mod nbt;
@@ -56,6 +58,9 @@ mod world;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+/// The land is saved at least this often while there is something to save, whether the game asks
+/// for it or not.
+const AUTOSAVE_AT_LAST: std::time::Duration = std::time::Duration::from_secs(360);
 /// Vanilla's option to start with its own data pack only.
 const SAFE_MODE_ARG: &str = "--safeMode";
 /// Say whether this Flint runs the server's plugins, and end: 0 if it does, 1 if one cannot run.
@@ -68,6 +73,7 @@ const HELP: &str = "\
 flint [flint.toml]                     runs the server (the file is made if there is none)
 flint [flint.toml] --safeMode          with vanilla's data pack alone
 flint [flint.toml] --check-plugins     says whether this Flint runs the server's plugins, and ends
+flint [flint.toml] --measure           measures this machine again, to choose settings that fit it, and ends
 flint [flint.toml] --backups           lists the world's backups, and ends
 flint [flint.toml] --backup [name]     takes a backup of a world no server has open, and ends
 flint [flint.toml] --restore <number>  takes the world back to a backup, and ends; with --to <folder>
@@ -120,6 +126,7 @@ fn main() {
     match first {
         Some("--help" | "-h") => return println!("{HELP}"),
         Some("--version" | "-V") => return println!("Flint {} (plugin API {})", env!("CARGO_PKG_VERSION"), plugin::API_VERSION),
+        Some(machine::NUMBERS_ARG) => std::process::exit(machine::print_numbers()),
         Some(NEW_PLUGIN_ARG) => {
             let made = args.get(2).ok_or(format!("flint {NEW_PLUGIN_ARG} <folder>: which folder?")).and_then(|f| plugin::starter::make(f.as_ref()));
             return match made {
@@ -154,10 +161,10 @@ fn main() {
     // can end instead of waiting in a chain (the oldest one that does this stays as the
     // waiter for the server).
     upgrade::sockets::adopt_orphans();
-    // flint [flint.toml] [--safeMode | --check-plugins | --backup...]
+    // flint [flint.toml] [--safeMode | --check-plugins | --measure | --backup...]
     let mut args = args;
     let backups = if test.is_none() { backup::shell::take_args(&mut args) } else { None };
-    let path = args.iter().skip(1).find(|a| ![SAFE_MODE_ARG, CHECK_PLUGINS_ARG, playtest::PLAY_ARG].contains(&a.as_str())).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("flint.toml"));
+    let path = args.iter().skip(1).find(|a| ![SAFE_MODE_ARG, CHECK_PLUGINS_ARG, machine::MEASURE_ARG, playtest::PLAY_ARG].contains(&a.as_str())).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("flint.toml"));
     let mut cfg = match config::Config::load(&path) {
         Ok(c) => c,
         Err(e) => {
@@ -166,6 +173,7 @@ fn main() {
             std::process::exit(1);
         }
     };
+    cfg.remarks.iter().for_each(|r| log::warn!("{r}"));
     if let Some(wanted) = backups {
         std::process::exit(match wanted.and_then(|w| backup::shell::run(w, &cfg.backup, std::path::Path::new(&cfg.world))) {
             Ok(said) => {
@@ -194,6 +202,11 @@ fn main() {
         log::error!("{e}");
         std::process::exit(1);
     }
+    if args.iter().any(|a| a == machine::MEASURE_ARG) {
+        std::process::exit(machine::measure_again(&cfg));
+    }
+    // (Players wait during a live update, and a server for a test lives for a moment.)
+    machine::fit(&mut cfg, !upgrade::taking_over() && test.is_none());
     // Plugins load first: what they add to the game (their own items) has to be known
     // before the world opens and before anyone can connect.
     let mut plugins = plugin_settings(&cfg);
@@ -364,6 +377,7 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings, test: Option<Ar
             broadcast_rcon_to_ops: cfg.broadcast_rcon_to_ops,
             force_gamemode: cfg.force_gamemode,
             online_mode: cfg.online_mode,
+            services_server: cfg.java.services_server.clone(),
             cross_save: cfg.cross_save,
             pause_when_empty_seconds: cfg.pause_when_empty_seconds,
             spawn_protection: cfg.spawn_protection,
@@ -410,8 +424,8 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings, test: Option<Ar
         }
     }
     watchdog::start(game.control.clone(), cfg.max_tick_time, game.online.clone());
-    // Background upkeep: unload chunks no player is near every 10 s, autosave every 5 minutes
-    // (unless /save-off). A live update takes `io` for good: once the next process owns the
+    // Background upkeep: unload chunks no player is near every 10 s, autosave when the game has
+    // saved the players, every 5 minutes (unless /save-off). A live update takes `io` for good: once the next process owns the
     // world, this one must not write to it again.
     let io = Arc::new(tokio::sync::Mutex::new(()));
     {
@@ -423,20 +437,32 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings, test: Option<Ar
             let mut t = tokio::time::interval(std::time::Duration::from_secs(5));
             t.tick().await;
             let mut n = 0u32;
+            let mut saved = std::time::Instant::now();
             loop {
-                t.tick().await;
+                let asked = tokio::select! {
+                    _ = t.tick() => false,
+                    _ = control.save_chunks.notified() => true,
+                };
                 let _io = io.lock().await;
                 n += 1;
                 let open = worlds.open();
-                let autosave = n % 60 == 0 && !control.no_autosave.load(std::sync::atomic::Ordering::Relaxed);
+                // (The game stands still when nobody is there, and asks for nothing.)
+                let due = asked || saved.elapsed() >= AUTOSAVE_AT_LAST;
+                let autosave = due && !control.no_autosave.load(std::sync::atomic::Ordering::Relaxed);
                 let notify = notify.clone();
                 let saver = control.clone();
+                if due {
+                    saved = std::time::Instant::now();
+                }
                 let _ = tokio::task::spawn_blocking(move || {
                     // Vanilla's autosave goes through `saveAllChunks`, which tells management
                     // connections.
                     if autosave {
                         notify.send_bare("server/saving");
-                        saver.await_containers();
+                        // (When it asked, it had just done so.)
+                        if !asked {
+                            saver.await_containers();
+                        }
                     }
                     let low = open.first().is_some_and(|w| world::disk::low(&w.dir));
                     for w in open {
@@ -577,6 +603,7 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings, test: Option<Ar
         h.begin(backup::came_from(&cfg.backup, std::path::Path::new(&cfg.world)));
     }
     backup::init(for_backups);
+    files::write_later();
     // The console runs every vanilla command as the server (level 4); /stop or Ctrl+C stops.
     // `upgrade` hands the server to a new binary without disconnecting anyone. After that the
     // terminal is shared with the new process, so lines read here are passed on to it.
@@ -659,12 +686,15 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings, test: Option<Ar
         }
         // The new process runs the server. This one keeps the connections it holds and
         // passes their traffic on; it saves nothing and leaves when it can.
-        for w in worlds.open() {
-            w.stop_generation();
-        }
+        let open = worlds.open();
         drop(game);
         drop(worlds);
-        memory::release();
+        let _ = tokio::task::spawn_blocking(move || {
+            open.iter().for_each(|w| w.let_go());
+            drop(open);
+            memory::release();
+        })
+        .await;
         return upgrade::relay_until_done(stop_rx).await;
     }
     log::info!("Shutting down (told to by {})", stop.unwrap_or("nobody"));
@@ -677,6 +707,7 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings, test: Option<Ar
     game.stop().await;
     let open = worlds.open();
     let saved = tokio::task::spawn_blocking(move || open.iter().map(|w| w.save_all()).sum::<usize>()).await.unwrap_or(0);
+    files::settle(true);
     log::info!("Saved {saved} chunk(s)");
     upgrade::until_all_left().await;
     0

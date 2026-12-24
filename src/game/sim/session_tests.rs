@@ -40,6 +40,35 @@ fn what_does_not_fit_falls_with_a_swing() {
     }
 }
 
+/// Who builds past the highest or the lowest block is told where the limit is.
+#[test]
+fn the_build_height_is_told() {
+    let (mut s, (a, mut ra), _) = pair("session_limits");
+    let mut told = |s: &mut Sim, item: &str, y: i32, face: u8| {
+        s.players.get_mut(&a).unwrap().snap.pos.y = y as f64;
+        give(s, a, item, 1);
+        drain(&mut ra);
+        s.use_item_on(a, 0, 0, y, 2, face, [0.5, 0.5, 0.5], false);
+        drain(&mut ra)
+            .iter()
+            .filter_map(|e| match &**e {
+                Event::Message { text, overlay: true } => Some(text.to_plain()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    s.command_setblock([0, 319, 2], "stone");
+    s.command_setblock([0, -64, 2], "stone");
+    let (high, low) = (["The height limit for building is 319"], ["The minimum height for building is -64"]);
+    assert_eq!(told(&mut s, "dirt", 319, 1), high);
+    assert_eq!(told(&mut s, "water_bucket", 319, 1), high);
+    assert!(told(&mut s, "stick", 319, 1).is_empty());
+    assert!(told(&mut s, "dirt", 319, 2).is_empty());
+    assert_eq!(told(&mut s, "stick", 320, 0), high);
+    assert_eq!(told(&mut s, "dirt", -64, 0), low);
+    assert_eq!(told(&mut s, "stick", -65, 1), low);
+}
+
 /// The hat in the player list is everybody's to see (`PlayerList.broadcastAll`).
 #[test]
 fn other_dimensions_hear_of_a_hat() {

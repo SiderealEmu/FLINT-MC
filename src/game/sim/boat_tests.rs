@@ -339,6 +339,33 @@ fn the_rider_drives_and_bad_moves_are_sent_back() {
     assert!(!flag(&t, b, 12));
 }
 
+#[test]
+fn a_plugin_throws_a_boat_whoever_moves_it() {
+    let mut t = sim("boat-thrown");
+    let (a, mut rx) = join(&mut t, [0.5, GROUND, 2.5]);
+    let b = t.summon("oak_boat", [2.5, GROUND, 2.5]).unwrap();
+    ticks(&mut t, 2);
+    t.throw_entity(b, [0.0, 0.4, 0.0]);
+    ticks(&mut t, 1);
+    assert!(pos(&t, b)[1] > GROUND + 0.3, "nobody steers it: {:?}", pos(&t, b));
+    t.interact_mob(a, b, 0);
+    let mut thrown = |own: bool| {
+        t.players.get_mut(&a).unwrap().server_steers = !own;
+        t.mobs.list.get_mut(&b).unwrap().vel = [0.0; 3];
+        events(&mut rx);
+        t.throw_entity(b, [0.0, 0.4, 0.1]);
+        let told = events(&mut rx).iter().any(|e| matches!(**e, Event::MountVelocity { id, vel } if id == b && vel == [0.0, 0.4, 0.1]));
+        (told, t.mobs.list[&b].vel[1] == 0.4)
+    };
+    assert_eq!(thrown(true), (true, false), "the rider's own client moves it");
+    assert_eq!(thrown(false), (false, true), "the server moves it for the rider");
+    // Added to what it has.
+    t.players.get_mut(&a).unwrap().server_steers = false;
+    events(&mut rx);
+    t.add_entity_velocity(b, [0.0, 0.2, 0.0]);
+    assert!(events(&mut rx).iter().any(|e| matches!(**e, Event::MountImpulse { id, push, .. } if id == b && push == [0.0, 0.2, 0.0])));
+}
+
 /// After a slow frame the client makes up to ten moves at once: 36 blocks on blue ice.
 #[test]
 fn moves_made_up_after_a_slow_frame_are_believed() {

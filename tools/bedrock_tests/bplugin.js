@@ -3676,8 +3676,27 @@ async function realms(c, run) {
   const maze = [await is('if dimension realms:maze'), await is('if block 0 65 0 #minecraft:leaves'), await is('if block 2 65 2 air'), await is('if biome 2 65 2 flower_forest')]
   check('a Bedrock player goes into a maze the plugin makes', short(g[0]) === '[2,0]' && g[1] > 8 && maze.every(Boolean), short([g, maze]))
   g = await go('/realm islands')
-  const land = [await is('if dimension realms:islands'), await is('if block ~ ~-1 ~ grass_block'), await is('if block ~ ~-2 ~ dirt'), await is('if block 0 0 0 air')]
+  // (One arrives on top of whatever stands there, and that can be a tree.)
+  let down = 1
+  while (down < 30 && !await is(`if block ~ ~-${down} ~ grass_block`)) down++
+  const land = [await is('if dimension realms:islands'), down < 30, await is(`if block ~ ~-${down + 1} ~ dirt`), await is('if block 0 0 0 air')]
   check('and onto islands with the ground of their biomes', short(g[0]) === '[2,0]' && g[1] > 8 && land.every(Boolean), short([g, land]))
+  // Hills with the game's caves and villages in them (API 0.102).
+  g = await go('/realm wilds')
+  const said = (await run('/locate structure #minecraft:village', 4000)).join(' ')
+  const at = said.match(/minecraft:village_\w+.*\[(-?\d+), ~, (-?\d+)\]/)
+  check('into hills with a village somewhere', short(g[0]) === '[2,0]' && await is('if dimension realms:wilds') && !!at, short([g, said]))
+  if (at) {
+    c.got.level_chunk = []
+    await run(`/tp @s ${at[1]} 140 ${at[2]}`, 3000)
+    const path = ['grass_path', 'cobblestone', 'oak_planks', 'oak_log', 'hay_block'].map(n => blockHash('minecraft:' + n) >>> 0)
+    const seen = new Set()
+    for (const k of (c.got.level_chunk || []).filter(k => k.sub_chunk_count > 0)) {
+      const block = chunkBlocks(k)
+      for (let y = 60; y < 110; y++) for (let i = 0; i < 256; i++) seen.add(block(i & 15, y, i >> 4) >>> 0)
+    }
+    check('which they see as they come there, with its people', path.filter(h => seen.has(h)).length > 0 && await is('if entity @e[type=villager,distance=..180]'), short([at.slice(1), path.map(h => seen.has(h))]))
+  }
   g = await go('/realm home')
   check('/realm home brings them back', short(g[0]) === '[2,0]' && await is('if dimension minecraft:overworld') && await is('positioned 60.5 -60 30.5 if entity @s[distance=..1]'), short(g))
 }

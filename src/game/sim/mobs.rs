@@ -943,6 +943,14 @@ impl Sim {
         }
     }
 
+    /// `save_mobs` of the running game, which waits for no disk.
+    pub(super) fn save_mobs_soon(&mut self) {
+        let _ = self.write_mobs(false);
+        if let Some(s) = &self.mobs.store {
+            s.flush_soon();
+        }
+    }
+
     /// `save_mobs`, without waiting for the disk. Returns those that are not saved, since they
     /// stand in chunks still being read.
     pub(super) fn write_mobs(&mut self, shutdown: bool) -> Vec<((i32, i32), Vec<crate::nbt::Compound>)> {
@@ -2884,6 +2892,32 @@ impl Sim {
     #[allow(dead_code)]
     pub(super) fn entity_velocity(&self, id: i32) -> Option<[f64; 3]> {
         self.entities.get(&id).map(|e| e.vel).or_else(|| self.mobs.list.get(&id).map(|m| m.vel))
+    }
+
+    /// Set an entity's velocity, also that of a boat or a mount a player's own client moves:
+    /// the server's copy of it stands still between that client's moves, so only the client can
+    /// take the speed.
+    pub(super) fn throw_entity(&mut self, id: i32, vel: [f64; 3]) {
+        match self.moved_by(id) {
+            Some(p) => p.send(Event::MountVelocity { id, vel }),
+            None => self.set_entity_velocity(id, vel),
+        }
+    }
+
+    /// Add to an entity's velocity, also to that of what a player's own client moves.
+    pub(super) fn add_entity_velocity(&mut self, id: i32, by: [f64; 3]) {
+        let Some(v) = self.entity_velocity(id) else { return };
+        let vel = std::array::from_fn(|i| v[i] + by[i]);
+        match self.moved_by(id) {
+            Some(p) => p.send(Event::MountImpulse { id, push: by, vel }),
+            None => self.set_entity_velocity(id, vel),
+        }
+    }
+
+    /// The player whose own client moves a boat or a mount, if one does.
+    fn moved_by(&self, id: i32) -> Option<&Player> {
+        let driver = self.mobs.list.get(&id).filter(|m| !m.controlled_by_mob)?.controller?;
+        self.players.get(&driver).filter(|p| !p.server_steers)
     }
 
     /// Set an entity's velocity (a slime block launching it); viewers are told.

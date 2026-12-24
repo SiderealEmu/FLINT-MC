@@ -435,6 +435,7 @@ impl Sim {
         self.cmd.control.notify().send_bare("server/saving");
         let saved: usize = self.worlds.open().iter().map(|w| w.save_all()).sum();
         self.cmd.control.notify().send_bare("server/saved");
+        crate::files::settle(true);
         log::info!("Saved {saved} chunk(s)");
         if crate::world::disk::low(&self.world.dir) {
             self.warn_of_low_disk();
@@ -465,6 +466,7 @@ impl Sim {
     pub(super) fn cmd_setidletimeout(&mut self, a: &Args, src: &Source) -> CResult<i32> {
         let m = a.int("minutes").unwrap_or(0);
         self.cmd.admin.settings.player_idle_timeout = m;
+        crate::config::save_setting("player_idle_timeout", &m.to_string());
         if m > 0 {
             ok!(self, src, Text::tr("commands.setidletimeout.success", vec![t(m)]), true);
         } else {

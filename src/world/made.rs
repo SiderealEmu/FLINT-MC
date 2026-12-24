@@ -73,10 +73,7 @@ pub fn write(world: &Path, list: &List) -> io::Result<()> {
     };
     let all: serde_json::Map<String, Value> = list.worlds.iter().map(|(id, m)| (id.clone(), one(m))).collect();
     std::fs::create_dir_all(path.parent().expect("it is in a folder"))?;
-    let new = path.with_extension("json.new");
-    crate::backup::gate::pass();
-    std::fs::write(&new, serde_json::to_vec_pretty(&json!({"made": list.made, "worlds": all}))?)?;
-    std::fs::rename(&new, &path)
+    crate::files::replace(&path, &serde_json::to_vec_pretty(&json!({"made": list.made, "worlds": all}))?)
 }
 
 impl Made {

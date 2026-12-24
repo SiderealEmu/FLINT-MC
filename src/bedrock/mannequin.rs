@@ -11,7 +11,9 @@
 //! that belongs to its id. Pictures the profile names itself (`texture`, `cape`, `model`) go
 //! before those, and hidden layers are left out of the skin.
 
+use super::link::Listed;
 use super::packets::*;
+use super::skin::SkinData;
 use crate::game::mob::data::{Synced, Value};
 use crate::game::mob::types_gen::meta;
 use crate::java::auth::Property;
@@ -34,7 +36,7 @@ pub enum Source {
     Name(String),
     Id(Uuid),
     /// The skin of a plugin's own, here already.
-    Own(Arc<[u8]>),
+    Own(SkinData),
 }
 
 /// How a mannequin is to look.
@@ -113,7 +115,7 @@ pub fn lookup(profile: &Tag, parts: u8) -> Lookup {
 
 /// The skin a plugin gave its mob or a person, by the picture's name in the Java pack
 /// (`gems:entity/ruby_knight`, `market:skin/keeper`).
-fn own_skin(texture: &str) -> Option<Arc<[u8]>> {
+fn own_skin(texture: &str) -> Option<SkinData> {
     if let Some(id) = crate::plugin::skins::id_of(texture) {
         return Some(crate::plugin::content::get()?.skin(&id)?.skin.bedrock.clone());
     }
@@ -129,7 +131,7 @@ pub fn needs_service(l: &Lookup) -> bool {
 
 /// The Bedrock skin for a profile, or `None` for Flint's own plain one. Blocks on the network
 /// the first time a skin is seen.
-pub fn resolve(l: &Lookup) -> Option<Arc<[u8]>> {
+pub fn resolve(l: &Lookup) -> Option<SkinData> {
     let s = crate::skin::service().filter(|s| s.java_to_bedrock())?;
     let props: Arc<[Property]> = match &l.source {
         Source::Own(skin) => return Some(skin.clone()),
@@ -141,10 +143,10 @@ pub fn resolve(l: &Lookup) -> Option<Arc<[u8]>> {
     s.bedrock_skin(&crate::skin::Look::new(&props, l.id, l.parts).patched(l.texture.as_deref(), l.cape.as_deref(), l.slim))
 }
 
-/// PlayerList: the figure's entry with its skin, then the entry taken off again.
-pub fn skin_packets(uuid: &Uuid, id: i32, skin: &[u8]) -> [(u32, Vec<u8>); 2] {
-    let mut add = Vec::with_capacity(skin.len() + 64);
-    add.uvar(1);
+/// The figure's entry in the player list with its skin, and the PlayerList packet that takes it
+/// off again.
+pub fn skin_entry(uuid: &Uuid, id: i32, skin: &SkinData) -> (Listed, Vec<u8>) {
+    let mut add = Vec::with_capacity(64);
     add.uvar(1); // add
     add.u8(0); // legacy action byte: add
     add.b_uuid(uuid);
@@ -154,17 +156,17 @@ pub fn skin_packets(uuid: &Uuid, id: i32, skin: &[u8]) -> [(u32, Vec<u8>); 2] {
     add.str(""); // PlayFab id
     add.str(""); // platform chat id
     add.i32_le(-1); // platform
-    add.bytes(skin);
-    add.bool(false); // teacher
-    add.bool(false); // host
-    add.bool(false); // split-screen sub-client
-    add.bytes(&[0, 0, 0, 0xff]); // colour
+    let mut after = Vec::with_capacity(8);
+    after.bool(false); // teacher
+    after.bool(false); // host
+    after.bool(false); // split-screen sub-client
+    after.bytes(&[0, 0, 0, 0xff]); // colour
     let mut remove = Vec::with_capacity(24);
     remove.uvar(1);
     remove.uvar(0); // remove
     remove.u8(1); // legacy action byte: remove
     remove.b_uuid(uuid);
-    [(PLAYER_LIST, add), (PLAYER_LIST, remove)]
+    (Listed { before: add, skin: skin.clone(), after }, remove)
 }
 
 #[cfg(test)]
@@ -201,12 +203,11 @@ mod tests {
     #[test]
     fn the_skin_goes_on_the_list_and_off_again() {
         let u = Uuid::from_u64_pair(1, 2);
-        let [(a, add), (r, remove)] = skin_packets(&u, 7, &[9, 9, 9]);
-        assert_eq!((a, r), (PLAYER_LIST, PLAYER_LIST));
-        assert_eq!(&add[..3], &[1, 1, 0]);
+        let (add, remove) = skin_entry(&u, 7, &SkinData::new(&[9, 9, 9]));
+        assert_eq!(&add.before[..2], &[1, 0]);
         assert_eq!(&remove[..3], &[1, 0, 1]);
         assert_eq!(remove.len(), 3 + 16);
-        // The encoded skin as it is, three false flags, the colour.
-        assert!(add.ends_with(&[9, 9, 9, 0, 0, 0, 0, 0, 0, 0xff]));
+        // The skin, three false flags, the colour.
+        assert_eq!((add.skin.encoded(), add.after), (vec![9, 9, 9], vec![0, 0, 0, 0, 0, 0, 0xff]));
     }
 }

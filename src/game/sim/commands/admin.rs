@@ -36,6 +36,15 @@ impl BanEntry {
     }
 }
 
+/// Whose account a name was (`CachedUserNameToIdResolver.GameProfileInfo`).
+#[derive(Clone, Debug)]
+pub(in crate::game::sim) struct Known {
+    pub name: String,
+    pub uuid: Uuid,
+    /// From then on a Java name is asked for again: accounts are renamed.
+    pub until: i64,
+}
+
 pub(in crate::game::sim) struct Admin {
     pub settings: CmdSettings,
     dir: PathBuf,
@@ -43,8 +52,12 @@ pub(in crate::game::sim) struct Admin {
     pub whitelist: Vec<(Uuid, String)>,
     pub bans: Vec<BanEntry>,
     pub ip_bans: Vec<BanEntry>,
-    /// Name -> UUID of everyone who has joined (vanilla `usercache.json`).
-    pub cache: Vec<(String, Uuid)>,
+    /// Everyone who has joined or was asked for by name (vanilla `usercache.json`), the last first.
+    pub cache: Vec<Known>,
+    /// Those the whitelist turned away lately: whom to add when their name is typed.
+    pub knocked: Vec<(Uuid, String)>,
+    /// What Mojang said about names, while commands wait for it (whois.rs).
+    pub answers: Vec<(String, whois::Answer)>,
     /// The bucket counts of vanilla's four list maps (ops, whitelist, bans, IP bans): a
     /// Java `HashMap` only grows, and its order depends on it.
     tables: [usize; 4],
@@ -166,7 +179,7 @@ pub(in crate::game::sim) fn date_secs(s: &str) -> Option<i64> {
 }
 
 fn read_json(path: &Path) -> Vec<Value> {
-    match std::fs::read(path) {
+    match crate::files::read(path) {
         Ok(s) => match crate::data::packjson::read_first(&s) {
             Ok(Value::Array(a)) => a,
             _ => {
@@ -180,7 +193,7 @@ fn read_json(path: &Path) -> Vec<Value> {
 
 fn write_json(path: &Path, v: Value) {
     let text = serde_json::to_string_pretty(&v).unwrap_or_else(|_| "[]".into());
-    if let Err(e) = std::fs::write(path, text) {
+    if let Err(e) = crate::files::write(path, text.into_bytes()) {
         log::warn!("could not save {}: {e}", path.display());
     }
 }
@@ -207,7 +220,7 @@ impl Admin {
 
     /// Nobody, and no files.
     pub(super) fn blank(settings: CmdSettings) -> Admin {
-        Admin { settings, dir: PathBuf::new(), ops: Vec::new(), whitelist: Vec::new(), bans: Vec::new(), ip_bans: Vec::new(), cache: Default::default(), tables: [16; 4] }
+        Admin { settings, dir: PathBuf::new(), ops: Vec::new(), whitelist: Vec::new(), bans: Vec::new(), ip_bans: Vec::new(), cache: Vec::new(), knocked: Vec::new(), answers: Vec::new(), tables: [16; 4] }
     }
 
     pub fn load_from(dir: PathBuf, settings: CmdSettings) -> Admin {
@@ -224,8 +237,10 @@ impl Admin {
         let whitelist = read_json(&dir.join("whitelist.json")).iter().filter_map(|v| Some((Uuid::parse_str(v.get("uuid")?.as_str()?).ok()?, v.get("name").and_then(|n| n.as_str()).unwrap_or("").to_string()))).collect();
         let bans = read_json(&dir.join("banned-players.json")).iter().filter_map(|v| ban_from(v, "name")).collect();
         let ip_bans = read_json(&dir.join("banned-ips.json")).iter().filter_map(|v| ban_from(v, "ip")).collect();
-        let cache = read_json(&dir.join("usercache.json")).iter().filter_map(|v| Some((v.get("name")?.as_str()?.to_string(), Uuid::parse_str(v.get("uuid")?.as_str()?).ok()?))).collect();
-        let mut a = Admin { settings, dir, ops, whitelist, bans, ip_bans, cache, tables: [16; 4] };
+        let text = |v: &Value, key: &str| v.get(key).and_then(Value::as_str).map(str::to_string);
+        let known = |v: &Value| Some(Known { name: text(v, "name")?, uuid: Uuid::parse_str(&text(v, "uuid")?).ok()?, until: text(v, "expiresOn").and_then(|d| date_secs(&d)).unwrap_or(0) });
+        let cache = read_json(&dir.join("usercache.json")).iter().filter_map(known).collect();
+        let mut a = Admin { settings, dir, ops, whitelist, bans, ip_bans, cache, knocked: Vec::new(), answers: Vec::new(), tables: [16; 4] };
         a.order();
         for (file, empty) in [("ops.json", a.ops.is_empty()), ("whitelist.json", a.whitelist.is_empty()), ("banned-players.json", a.bans.is_empty()), ("banned-ips.json", a.ip_bans.is_empty())] {
             if empty && !a.dir.join(file).exists() {
@@ -278,12 +293,18 @@ impl Admin {
         write_json(&self.dir.join("banned-ips.json"), Value::Array(self.ip_bans.iter().map(|b| Self::ban_json(b, "ip")).collect()));
     }
     fn save_cache(&self) {
-        let list: Vec<Value> = self.cache.iter().map(|(n, u)| json!({"name": n, "uuid": u.to_string(), "expiresOn": now_date()})).collect();
+        let list: Vec<Value> = self.cache.iter().map(|k| json!({"name": k.name, "uuid": k.uuid.to_string(), "expiresOn": date_text(k.until)})).collect();
         write_json(&self.dir.join("usercache.json"), Value::Array(list));
     }
 
     fn op(&self, uuid: Uuid, name: &str) -> Option<&OpEntry> {
-        self.ops.iter().find(|o| o.uuid == uuid).or_else(|| self.ops.iter().find(|o| o.uuid.is_nil() && o.name.eq_ignore_ascii_case(name)))
+        self.ops.iter().find(|o| o.uuid == uuid).or_else(|| self.ops.iter().find(|o| self.by_name(o.uuid, &o.name, name)))
+    }
+    /// An entry of the lists that means whoever has its name: one without a UUID, and in offline
+    /// mode one that was made of a typed name (vanilla makes that of the name in lower case, which
+    /// is nobody's: `op Steve` before Steve has ever joined would be for nothing).
+    fn by_name(&self, uuid: Uuid, listed: &str, name: &str) -> bool {
+        listed.eq_ignore_ascii_case(name) && (uuid.is_nil() || !self.settings.online_mode && uuid == offline_uuid(&listed.to_lowercase()))
     }
     pub fn is_op(&self, uuid: Uuid, name: &str) -> bool {
         self.op(uuid, name).is_some()
@@ -297,10 +318,10 @@ impl Admin {
         self.op(uuid, name).map(|o| o.level).unwrap_or(0)
     }
     pub fn is_whitelisted(&self, uuid: Uuid, name: &str) -> bool {
-        self.whitelist.iter().any(|(u, n)| *u == uuid || (u.is_nil() && n.eq_ignore_ascii_case(name)))
+        self.whitelist.iter().any(|(u, n)| *u == uuid || self.by_name(*u, n, name))
     }
     pub(in crate::game::sim) fn ban(&self, uuid: Uuid, name: &str) -> Option<&BanEntry> {
-        self.bans.iter().find(|b| b.uuid == Some(uuid) || (b.uuid.is_none() && b.target.eq_ignore_ascii_case(name)))
+        self.bans.iter().find(|b| b.uuid == Some(uuid) || self.by_name(b.uuid.unwrap_or_default(), &b.target, name))
     }
     pub(in crate::game::sim) fn ip_ban(&self, ip: &str) -> Option<&BanEntry> {
         self.ip_bans.iter().find(|b| b.target == ip)
@@ -308,37 +329,26 @@ impl Admin {
 
     /// A known player's real name and UUID by name (any case).
     pub fn cached_profile(&self, name: &str) -> Option<(Uuid, String)> {
-        self.cache.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(n, u)| (*u, n.clone()))
-    }
-
-    /// The profile of a name: that of somebody who has been here, or made of the name in offline mode.
-    pub fn profile_of(&mut self, name: &str) -> Option<(Uuid, String)> {
-        if let Some(known) = self.cached_profile(name) {
-            return Some(known);
-        }
-        if self.settings.online_mode {
-            return None;
-        }
-        // Vanilla's offline name lookup (`CachedUserNameToIdResolver`) keys names in
-        // lower case and remembers the profile it made.
-        let lower = name.to_lowercase();
-        let uuid = offline_uuid(&lower);
-        self.remember(uuid, &lower);
-        Some((uuid, lower))
+        self.cache.iter().find(|k| k.name.eq_ignore_ascii_case(name)).map(|k| (k.uuid, k.name.clone()))
     }
 
     /// The name an account had when it was last seen (`nameToIdCache`).
     pub fn known_as(&self, uuid: Uuid) -> Option<String> {
-        self.cache.iter().find(|(_, u)| *u == uuid).map(|(n, _)| n.clone())
+        self.cache.iter().find(|k| k.uuid == uuid).map(|k| k.name.clone())
     }
 
-    /// Remember a player who joined.
+    /// Remember a player who joined, or whom Mojang knows: for a month, as vanilla does.
     pub fn remember(&mut self, uuid: Uuid, name: &str) {
-        if self.cache.iter().any(|(n, u)| *u == uuid && n == name) {
+        const DAY: i64 = 86400;
+        let until = now_secs() + 30 * DAY;
+        self.knocked.retain(|k| k.0 != uuid);
+        // (Who comes every hour does not have the file written each time.)
+        if self.cache.iter().any(|k| k.uuid == uuid && k.name == name && k.until > until - DAY) {
             return;
         }
-        self.cache.retain(|(n, u)| *u != uuid && !n.eq_ignore_ascii_case(name));
-        self.cache.insert(0, (name.to_string(), uuid));
+        let bedrock = whois::is_bedrock(uuid, name);
+        self.cache.retain(|k| k.uuid != uuid && !(k.name.eq_ignore_ascii_case(name) && whois::is_bedrock(k.uuid, &k.name) == bedrock));
+        self.cache.insert(0, Known { name: name.to_string(), uuid, until });
         self.cache.truncate(1000);
         self.save_cache();
     }
@@ -370,6 +380,7 @@ impl Admin {
             return Some(t);
         }
         if self.settings.white_list && !self.is_op(uuid, name) && !self.is_whitelisted(uuid, name) {
+            self.turned_away(uuid, name);
             return Some(Text::key("multiplayer.disconnect.not_whitelisted"));
         }
         if let Some(t) = ip.and_then(|ip| self.ip_ban_refusal(&ip.to_string())) {
@@ -456,7 +467,7 @@ impl Sim {
     /// `PlayerList.deop`; false when the player was no operator.
     pub(in crate::game::sim) fn admin_deop(&mut self, uuid: Uuid, name: &str) -> bool {
         let a = &mut self.cmd.admin;
-        let Some(i) = a.ops.iter().position(|o| o.uuid == uuid || (o.uuid.is_nil() && o.name.eq_ignore_ascii_case(name))) else { return false };
+        let Some(i) = a.ops.iter().position(|o| o.uuid == uuid || a.by_name(o.uuid, &o.name, name)) else { return false };
         let old = a.ops.remove(i);
         a.save_ops();
         self.cmd.control.notify().send("operators/removed", || op_json(&old));
@@ -503,11 +514,11 @@ impl Sim {
     /// `UserWhiteList.remove`; false when the player was not on the list.
     pub(in crate::game::sim) fn admin_disallow(&mut self, uuid: Uuid, name: &str) -> bool {
         let a = &mut self.cmd.admin;
-        let before = a.whitelist.len();
-        a.whitelist.retain(|(u, n)| *u != uuid && !(u.is_nil() && n.eq_ignore_ascii_case(name)));
-        if before == a.whitelist.len() {
+        let left: Vec<(Uuid, String)> = a.whitelist.iter().filter(|(u, n)| *u != uuid && !a.by_name(*u, n, name)).cloned().collect();
+        if left.len() == a.whitelist.len() {
             return false;
         }
+        a.whitelist = left;
         a.save_whitelist();
         self.cmd.control.notify().send("allowlist/removed", || crate::management::player_json(uuid, name));
         self.plugin_allowed(uuid, name, false);
@@ -632,6 +643,7 @@ impl Sim {
             if !self.cmd.admin.is_op(uuid, &name) {
                 self.admin_op(uuid, &name, None, None);
                 ok!(self, src, Text::tr("commands.op.success", vec![t(&name)]), true);
+                self.say_edition(src, uuid, &name);
                 count += 1;
             }
         }
@@ -778,6 +790,7 @@ impl Sim {
                     return Err(CmdError::key("commands.whitelist.alreadyOn"));
                 }
                 self.cmd.admin.settings.white_list = true;
+                crate::config::save_setting("white_list", "true");
                 ok!(self, src, Text::key("commands.whitelist.enabled"), true);
                 self.kick_unlisted();
                 Ok(1)
@@ -787,6 +800,7 @@ impl Sim {
                     return Err(CmdError::key("commands.whitelist.alreadyOff"));
                 }
                 self.cmd.admin.settings.white_list = false;
+                crate::config::save_setting("white_list", "false");
                 ok!(self, src, Text::key("commands.whitelist.disabled"), true);
                 Ok(1)
             }
@@ -805,7 +819,8 @@ impl Sim {
                     let (uuid, name) = self.as_played(uuid, name);
                     if !self.cmd.admin.whitelist.iter().any(|(u, _)| *u == uuid) {
                         self.admin_allow(uuid, &name);
-                        ok!(self, src, Text::tr("commands.whitelist.add.success", vec![Text::plain(name)]), true);
+                        ok!(self, src, Text::tr("commands.whitelist.add.success", vec![Text::plain(name.clone())]), true);
+                        self.say_edition(src, uuid, &name);
                         count += 1;
                     }
                 }
@@ -833,7 +848,9 @@ impl Sim {
                 let settings = self.cmd.admin.settings.clone();
                 let dir = self.cmd.admin.dir.clone();
                 let tables = self.cmd.admin.tables;
-                self.cmd.admin = Admin::load_from(dir, settings);
+                let knocked = std::mem::take(&mut self.cmd.admin.knocked);
+                let answers = std::mem::take(&mut self.cmd.admin.answers);
+                self.cmd.admin = Admin { knocked, answers, ..Admin::load_from(dir, settings) };
                 // Vanilla reloads into the same maps, which keep their size.
                 for (t, old) in self.cmd.admin.tables.iter_mut().zip(tables) {
                     *t = (*t).max(old);

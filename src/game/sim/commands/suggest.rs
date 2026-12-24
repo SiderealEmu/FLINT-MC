@@ -85,7 +85,7 @@ impl Sim {
         match parser {
             Parser::Dimension => b.ids(Dim::all().map(|d| d.key().to_string())),
             Parser::Entity { .. } | Parser::GameProfile | Parser::ScoreHolder { .. } => {
-                let names: Vec<String> = self.players.online().into_iter().filter(|p| !self.out_of_reach(src, p.snap.id)).map(|p| p.snap.name.to_string()).collect();
+                let names: Vec<String> = self.players.online().into_iter().filter(|p| !self.out_of_reach(src, p.snap.id)).map(|p| typed(&p.snap.name)).collect();
                 complete::selector(b, self.may_select(src), &names);
             }
             Parser::Objective => b.words(self.cmd.scores.objectives.iter().map(|o| &o.name)),
@@ -122,12 +122,12 @@ impl Sim {
         let admin = &self.cmd.admin;
         let online = || self.players.online().into_iter().filter(|p| !self.out_of_reach(src, p.snap.id)).map(|p| (p.snap.uuid, p.snap.name.to_string()));
         match (command, name) {
-            ("op", _) => b.words(online().filter(|(uuid, name)| !admin.is_op(*uuid, name)).map(|p| p.1)),
-            ("deop", _) => b.words(admin.ops.iter().map(|o| &o.name)),
-            ("pardon", _) => b.words(admin.bans.iter().map(|x| &x.target)),
+            ("op", _) => b.words(online().filter(|(uuid, name)| !admin.is_op(*uuid, name)).map(|p| typed(&p.1))),
+            ("deop", _) => b.words(admin.ops.iter().map(|o| typed(&o.name))),
+            ("pardon", _) => b.words(admin.bans.iter().map(|x| typed(&x.target))),
             ("pardon-ip", _) => b.words(admin.ip_bans.iter().map(|x| &x.target)),
-            ("whitelist", _) if path.contains(&"add") => b.words(online().filter(|(uuid, name)| !admin.whitelist.iter().any(|w| w.0 == *uuid || w.1 == *name)).map(|p| p.1)),
-            ("whitelist", _) => b.words(admin.whitelist.iter().map(|w| &w.1)),
+            ("whitelist", _) if path.contains(&"add") => b.words(online().filter(|(uuid, name)| !admin.whitelist.iter().any(|w| w.0 == *uuid || w.1 == *name)).map(|p| typed(&p.1))),
+            ("whitelist", _) => b.words(admin.whitelist.iter().map(|w| typed(&w.1))),
             ("advancement", "criterion") => {
                 let Some(id) = a.str("advancement") else { return true };
                 let list = &self.cmd.adv.tree.list;
@@ -292,6 +292,11 @@ impl Sim {
         let view = |s: &mut Sim, id: i32| s.attr_view(id, at).ok().flatten().map_or(Vec::new(), |v| v.mods);
         targets.into_iter().flat_map(|id| self.in_ent_level(id, |s| view(s, id))).map(|m: attribute::Modifier| m.id).collect()
     }
+}
+
+/// A player's name as it is typed: one with a blank (Bedrock's may have some) in quotes.
+fn typed(name: &str) -> String {
+    if name.contains(' ') { quoted(name) } else { name.to_string() }
 }
 
 /// `StringArgumentType.escapeIfRequired`.

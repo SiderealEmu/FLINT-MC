@@ -367,6 +367,7 @@ impl Sim {
         // Whoever joins at this moment may have read the file as it was.
         self.away_from_now(a, Arc::new(for_a));
         self.away_from_now(b, Arc::new(for_b));
+        crate::files::settle(true);
         for path in [crate::game::stats::path, super::commands::advcmd::path] {
             if let Err(e) = trade_files(&path(&dir, &a), &path(&dir, &b)) {
                 log::warn!("Statistics or advancements of linked accounts stayed apart: {e}");

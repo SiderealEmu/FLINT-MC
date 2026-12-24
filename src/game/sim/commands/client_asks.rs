@@ -47,6 +47,7 @@ impl Sim {
             ClientAsk::Difficulty(d) if master => {
                 if !self.cmd.admin.settings.difficulty_locked {
                     self.s.difficulty = if self.cmd.admin.settings.hardcore { 3 } else { d };
+                    crate::config::save_setting("difficulty", &crate::config::toml_string(crate::config::DIFFICULTIES[d as usize & 3]));
                     self.tell_difficulty();
                 }
             }

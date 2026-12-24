@@ -4,6 +4,7 @@
 
 use super::nethernet;
 use super::raknet;
+use super::skin::SkinData;
 use p384::PublicKey;
 use crate::upgrade::relay::Mux;
 use std::net::SocketAddr;
@@ -14,6 +15,29 @@ use std::time::Instant;
 pub struct Datagram {
     pub from: SocketAddr,
     pub data: Vec<u8>,
+}
+
+/// A stretch of a finished batch.
+pub enum Piece {
+    Own(Vec<u8>),
+    /// A skin's deflate blocks: the same bytes in everybody's batches.
+    Skin(SkinData),
+}
+
+impl Piece {
+    pub fn bytes(&self) -> &[u8] {
+        match self {
+            Piece::Own(b) => b,
+            Piece::Skin(s) => s.pressed(),
+        }
+    }
+}
+
+/// An entry of a player list: what stands before and after the skin, as it goes on the wire.
+pub struct Listed {
+    pub before: Vec<u8>,
+    pub skin: SkinData,
+    pub after: Vec<u8>,
 }
 
 pub enum Link {
@@ -77,6 +101,20 @@ impl Link {
             Link::Relay(r) => r.mux.data(r.sid, &batch),
             // The connection never hands a sub-client's link a batch (it queues them).
             Link::Sub(_) => {}
+        }
+    }
+
+    /// Whether batches in pieces are taken as they are ([`Link::send_pieces`]).
+    pub fn takes_pieces(&self) -> bool {
+        matches!(self, Link::NetherNet(_))
+    }
+
+    /// Queue a finished batch that is in pieces. What they share with other connections' batches
+    /// is only copied when its turn on the line comes.
+    pub fn send_pieces(&mut self, pieces: Vec<Piece>) {
+        match self {
+            Link::NetherNet(s) => s.send_pieces(pieces),
+            _ => self.send(joined(&pieces)),
         }
     }
 
@@ -240,4 +278,11 @@ impl Link {
             Link::NetherNet(s) => s.key.as_ref(),
         }
     }
+}
+
+/// A batch in pieces as one.
+pub fn joined(pieces: &[Piece]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(pieces.iter().map(|p| p.bytes().len()).sum());
+    pieces.iter().for_each(|p| out.extend_from_slice(p.bytes()));
+    out
 }

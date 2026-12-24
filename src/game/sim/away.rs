@@ -267,7 +267,7 @@ impl Sim {
 
     /// The name somebody last joined with; their UUID when nobody remembers.
     fn known_name(&self, uuid: Uuid) -> String {
-        self.cmd.admin.cache.iter().find(|(_, u)| *u == uuid).map_or_else(|| uuid.to_string(), |(name, _)| name.clone())
+        self.cmd.admin.known_as(uuid).unwrap_or_else(|| uuid.to_string())
     }
 
     // ---------- what plugins ask ----------
@@ -279,18 +279,18 @@ impl Sim {
         if let Some(p) = self.players.all().find(|p| is(p.snap.uuid, &p.snap.name)) {
             return Some(pl::KnownPlayer { uuid: p.snap.uuid.to_string(), name: p.snap.name.to_string(), online: Some(p.snap.id) });
         }
-        if let Some((name, u)) = self.cmd.admin.cache.iter().find(|(name, u)| is(*u, name)) {
-            return Some(pl::KnownPlayer { uuid: u.to_string(), name: name.clone(), online: None });
+        if let Some(k) = self.cmd.admin.cache.iter().find(|k| is(k.uuid, &k.name)) {
+            return Some(pl::KnownPlayer { uuid: k.uuid.to_string(), name: k.name.clone(), online: None });
         }
         // (Only so many names are remembered, and every file.)
         let uuid = uuid?;
-        let here = self.aways.written.contains_key(&uuid) || player::data_path(&self.world.dir, &uuid).exists();
+        let here = self.aways.written.contains_key(&uuid) || player::is_there(&player::data_path(&self.world.dir, &uuid));
         here.then(|| pl::KnownPlayer { uuid: uuid.to_string(), name: uuid.to_string(), online: None })
     }
 
     pub(super) fn plug_known_players(&self) -> Vec<pl::KnownPlayer> {
         let online = |uuid: Uuid| self.players.all().find(|p| p.snap.uuid == uuid).map(|p| p.snap.id);
-        self.cmd.admin.cache.iter().map(|(name, u)| pl::KnownPlayer { uuid: u.to_string(), name: name.clone(), online: online(*u) }).collect()
+        self.cmd.admin.cache.iter().map(|k| pl::KnownPlayer { uuid: k.uuid.to_string(), name: k.name.clone(), online: online(k.uuid) }).collect()
     }
 
     pub(super) fn plug_away_player(&mut self, uuid: &str) -> Option<pl::AwayPlayer> {

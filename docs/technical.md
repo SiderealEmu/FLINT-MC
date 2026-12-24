@@ -62,6 +62,14 @@ what it sends.
   seconds after the last change. New land is cut into cubes by the generator, once, before it
   is handed over: whoever needs a copy of it copies the small form. Ten players flying over
   new land: 266 MB at the peak before, 244 MB now.
+- **A Bedrock skin is compressed once, for everybody.** Whoever joins is sent the skins of all
+  players, and one from the character creator is some 350 KB with its model. Each connection
+  used to write all of them down for itself and compress that: with 90 such players the server
+  took 276 MB at its peak. Now a skin is compressed when its player joins and lies in memory
+  only like that ([`SkinData`](../src/bedrock/skin.rs)). A deflate stream can be put together
+  from parts, so a player list is a row of references to those parts with a few bytes of its own
+  between them, and a part is only copied when its turn on the line comes. The peak is 138 MB,
+  and the same players take a third of the processor time to get in.
 - **Chunks nobody looks at are packed.** Most chunks around a player are only there to be
   seen: nothing reads them once they have been sent. Every 5 seconds Flint writes each chunk
   that was not read since the last round down in one piece and compresses it with LZ4: 80 KB
@@ -274,6 +282,15 @@ what it sends.
   per-block biomes, light and block entities) and saves changes back in the same format,
   every 5 minutes and on shutdown. It holds vanilla's `session.lock`, so two servers never
   write one world.
+- A world outlives a crash, a power cut and a full disk: whatever happens while Flint saves, each
+  file has what it had before or what it was to have, never half of either. Small files are made
+  beside the old ones and take their places once they are on the disk (`src/files.rs`; a thread
+  waits for the disk, the game does not). A chunk goes beside its older self in the region file,
+  whose header names the new one once it is on the disk (`src/world/region.rs`). Players, mobs,
+  chunks, scores and plugins' data are saved together, so what went from a chest to a player is in
+  one of them. A player's file or `level.dat` that cannot be read is kept under another name, and
+  the one before it is used. `tools/crash` tests this: it kills the server at random moments and at
+  chosen system calls, fills its disk, and cuts its power (a file system that is shut down at once).
 - Worlds of older versions: a world saved by 1.18 or later is upgraded as vanilla does it
   (`src/world/datafix`). The files go to their new places and the small ones are upgraded at the
   first start; chunks and mobs when they are read. `level.dat` is written last, so an upgrade
@@ -1455,6 +1472,13 @@ and the one before stays in use.
 Type any vanilla command in the console (`op <name>`, `whitelist add <name>`, `list`,
 `stop`, ...). Set `FLINT_LOG=debug` for verbose logs.
 
+`op`, `whitelist`, `ban` and their opposites know players who have never been on the server:
+Java players' accounts are looked up at Mojang, as vanilla does, but the game goes on meanwhile.
+Nobody can be asked for Bedrock players' accounts, so a Bedrock player has to try to join once:
+the log then shows the line that lets them in. Names with a blank stand in quotes or not
+(`whitelist add "Two Words"`). When a Java and a Bedrock player have the same name, the command
+asks which one is meant: `java:Name` or `bedrock:Name` (a UUID works, too).
+
 ### Logs
 
 Whatever Flint says in the terminal it also writes to `logs/latest.log`, in the folder it runs
@@ -1475,10 +1499,18 @@ runs for the other and says so at the end of the start.
 
 ### Configuration (`flint.toml`)
 
+A setting Flint does not know (a slip of the pen, one under the wrong `[section]`, a name of
+vanilla's `server.properties`) is told at the start, with the one that was probably meant. With a
+misspelled `white_list = true` or `enforce_whitelist = true` the server does not start, because
+everybody could join. `/whitelist on` and `off`, `/setidletimeout`, `/difficulty` and
+`/defaultgamemode` (these two when somebody types them, not when a function does) change their
+line in the file, and leave the rest as it is.
+
 ```toml
 motd = "A Flint server"
 max_players = 100
-view_distance = 36        # chunks: the longest view any player is sent; each gets what their game asks for
+fit_to_machine = true     # measure the machine at the first start, and choose what is left open ("auto", 0) from that
+view_distance = "auto"    # chunks: the longest view any player is sent; each gets what their game asks for
 simulation_distance = 10  # chunks around each player in which the world runs (vanilla's simulation-distance)
 gamemode = "survival"     # survival | creative | adventure | spectator
 difficulty = "easy"       # peaceful | easy | normal | hard
@@ -1486,14 +1518,14 @@ pvp = true
 world = "world"           # world folder in vanilla format; point it at an existing Java world
 level_type = "normal"     # terrain for a new world: normal (vanilla's) or flat
 seed = ""                 # seed for a new world; empty picks a random one
-generation_threads = 0    # terrain threads; 0 = one fewer than the CPU cores
+generation_threads = 0    # terrain threads; 0 = as many as fit the machine
 multi_core_ticking = true # mobs, redstone, fluids and the dimensions use several cores when there is much to do; the world does the same either way
-tick_threads = 0          # threads a tick may use then; 0 = one per CPU core (at most 12)
+tick_threads = 0          # threads a tick may use then; 0 = as many as fit the machine (at most 12)
 online_mode = true        # verify Mojang / Xbox Live accounts and encrypt; false for LAN or a proxy
 cross_save = true         # players may link their Java and Bedrock accounts to have one save (/link)
 enforce_secure_profile = true   # Java players' chat must be signed with their account's key
 compression_level = 4     # 1-9; chunks are precompressed once, harder than this, so it mainly affects other packets
-worker_threads = 0        # 0 = one per CPU core
+worker_threads = 0        # threads for the network; 0 = as many as fit the machine
 op_permission_level = 4   # level /op gives (1-4)
 white_list = false        # only whitelisted players may join
 enforce_whitelist = false # kick the rest when the whitelist changes
@@ -1612,6 +1644,56 @@ To update a running server without disconnecting anyone, put the new binary in p
 type `upgrade` in the console (or send SIGHUP, or set `watch`). [Live updates](live-updates.md)
 explains what players notice and how the handoff works.
 
+### Fitting the machine
+
+The first time Flint starts on a machine, it looks at the processor and at how much memory it may
+use (a container's limits count), and measures for a second or two how fast one core and then all
+cores together make new land. From that it chooses the settings that `flint.toml` leaves open, and
+says so on the console:
+
+```
+First start on this machine: Intel Xeon Processor @ 2.30GHz, 4 cores for Flint, 13 GB of memory
+Measuring how fast it is, to choose settings that fit. This takes a few seconds, and is only done once
+It makes the terrain of 229 chunks a second on one core and of 844 on 4 cores.
+Settings for this machine: view distance 36, threads for new land 3, threads for each tick 4, threads for the network 4. ...
+```
+
+| setting | left open with | what is chosen |
+|---|---|---|
+| `view_distance` | `"auto"` | 36, or less where the view of somebody in new land would take longer than half a minute to appear, or where the views of eight players far apart would not fit in memory. Never under 10 |
+| `generation_threads` | `0` | one fewer than the cores' worth of work the machine really does |
+| `tick_threads` | `0` | that many, at most 12 |
+| `worker_threads` | `0` | that many, at least 2 |
+
+**Why measure, when the system says how many cores there are?** Because some hosts show a server more
+cores than they let it use, and two threads that share one core do not do the work of two. Threads
+beyond what is really there only take turns with the game. On a machine that showed 4 cores and
+allowed the work of 2, with 4 players flying over new land, one tick in twenty took longer than
+67 ms with the usual settings and longer than 13 ms with the ones chosen here (a tick has 50), while
+players were sent a third fewer chunks. With 256 MB of memory and 8 such players the system ended a
+server with the usual settings within seconds; with the view distance chosen here it stayed under
+210 MB. On a machine that really has its 4 cores and enough memory, the choice is the same as the
+usual settings.
+
+**What it never does.** A value in `flint.toml` stays as it is (a file written by an older Flint
+has `view_distance = 36`: write `"auto"` to leave it to Flint). The game itself is not touched:
+how far the world runs (`simulation_distance`), how it is saved and all rules stay what they are.
+Nothing that is measured leaves the machine.
+
+- The result is in `cache/machine.toml`, and later starts only read it. A different processor,
+  another number of cores or more or less memory is noticed, and measured again.
+- `flint --measure` measures again and says what comes out. Do that when nothing else is running.
+- If the cores together do less than half of what they should, something else may have been
+  running. Then Flint does not go below half the cores yet, measures again at the next start, and
+  believes it after the third time.
+- The measuring runs in a process of its own. Should it fail or take too long, Flint starts with
+  its usual settings: 36, and a thread for each core.
+- A live update never measures: the new version goes by what is known.
+- `fit_to_machine = false` turns all of this off.
+
+This is a choice for the machine, made once. What each player is sent also follows their device
+and connection, all the time:
+
 ### Device-aware tuning
 
 Every player gets a view distance, a chunk pace, a movement update rate for far-away mobs, a
@@ -1658,7 +1740,7 @@ each time a returned step does not hold.
 | Step | View distance | Far-away mobs | Particles |
 |---|---|---|---|
 | 0 | full | every update | all |
-| 1 | 80 % | beyond 32 blocks: every 6 ticks | 50 % |
+| 1 | 80 % (full for a client that only answers late) | beyond 32 blocks: every 6 ticks | 50 % |
 | 2 | 60 % | beyond 24 blocks: every 9 ticks | 25 % |
 | 3 | 45 % | beyond 16 blocks: every 12 ticks | 10 % |
 
@@ -1763,10 +1845,20 @@ land at the same time take turns.
 **No flashing.** Bedrock seems to throw a chunk away and draw it anew when it is sent whole a
 second time, which looks like a flash at the edge of the real chunks as one walks. So a Bedrock
 player is only told of the blocks that differ (`world/reveal.rs` finds them,
-`bedrock/conn/unveil.rs` sends them): those that can be seen from outside, usually a few leaves
-or a cave mouth, when the chunk comes within `real_distance`, and the caves and ores in the
-ground once the player is within four chunks (six where no daylight is), the nearest first and
-about a thousand at a time. A chunk with more than 16,384 blocks to change in plain sight is sent
+`bedrock/conn/unveil.rs` sends them), about a thousand at a time:
+
+- What can be seen from outside, usually a few leaves or a cave mouth, when the chunk comes within
+  `real_distance`.
+- Caves before they come into sight. Those within five sections that are open to where the player
+  is are told of at once (each section knows through which of its sides one can see to which other,
+  as the game's own hiding of caves does). In the dark the server also looks from the player's eyes
+  in 1,000 directions ten times a second, as far as `real_distance`, and from where they will be in
+  a second.
+- What is in the rock (ores, other kinds of stone: five sixths of all that differs) is seen by
+  nobody. It is told of within a section of the player, and within three once they stay for a
+  second.
+
+A chunk with more than 16,384 blocks to change in plain sight is sent
 whole.
 
 ### Split screen
@@ -2759,7 +2851,9 @@ identity, so a login naming a player who is already on the console is taken as a
   chunks, and after a teleport of five chunks exactly the 45 chunks that came within the
   real distance are sent again as real chunks (Java) or none is, and the blocks that differ are
   told of (Bedrock). `nethernet_bot farwalk` walks through a wide view and then compares every
-  block near it with those a player gets who has just joined there. `nethernet_bot farview` (Bedrock) asks for 96
+  block near it with those a player gets who has just joined there. `nethernet_bot cavefly` flies
+  through the longest cave it finds and looks in 1,500 directions at every step: at most 1
+  look in 2,000 may end at rock that is a cave on a second server without far terrain. `nethernet_bot farview` (Bedrock) asks for 96
   chunks, times them, and has a tower built 72 chunks away, of which every block must arrive.
   Unit tests: a tower at the side of a chunk is there from afar and the packet is under half
   the size; a house with a window keeps its inside and a closed one does not

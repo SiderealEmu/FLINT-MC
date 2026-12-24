@@ -26,7 +26,7 @@ fn game(dir: &Path) -> TestSim {
 
 fn join(s: &mut Sim, name: &str, edition: Edition) -> Seat {
     let uuid = Uuid::from_u128(name.bytes().fold(7, |n, b| n << 8 | b as u128));
-    let bedrock = (edition == Edition::Bedrock).then(|| Arc::new(BedrockProfile { xuid: "2535".into(), skin: Box::new([1, 2, 3]), platform: 1, device_id: String::new(), sub: 0 }));
+    let bedrock = (edition == Edition::Bedrock).then(|| Arc::new(BedrockProfile { xuid: "2535".into(), skin: crate::bedrock::skin::SkinData::new(&[1, 2, 3]), platform: 1, device_id: String::new(), sub: 0 }));
     let ((tx, rx), (reply, mut told)) = (crate::game::post::post(), oneshot::channel());
     let saved = player::read_file(&player::data_path(&s.world.dir, &uuid));
     s.handle(ToGame::Join { uuid, name: name.into(), edition, properties: Arc::new([]), bedrock, skin: None, ip: None, saved, resume: None, tx, reply });

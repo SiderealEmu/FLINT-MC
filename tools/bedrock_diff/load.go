@@ -29,12 +29,15 @@ func load(args []string) int {
 	field := fs.Int("field", 40, "how many blocks wide the field is that the mobs stand in")
 	kinds := fs.String("kinds", "cow,pig,sheep,chicken", "which mobs, in turn")
 	walk := fs.Bool("walk", false, "the players walk about instead of standing")
+	skins := fs.String("skins", "plain", "how large the players' skins are: plain (32x64, all black), classic (64x64), fine (128x128) or creator (a character creator's, 256x256 with a model of its own)")
 	secs := fs.Int("seconds", 20, "how long to measure")
 	out := fs.String("out", "bedrock_load_out", "directory for the server")
 	_ = fs.Parse(args)
-	if *flint == "" {
+	dress, ok := wardrobes[*skins]
+	if *flint == "" || !ok {
 		usage()
 	}
+	Wardrobe = dress
 	s, err := StartFlint(*flint, filepath.Join(*out, "flint"), freePorts(24000, 1))
 	if err != nil {
 		fmt.Println("FAIL:", err)

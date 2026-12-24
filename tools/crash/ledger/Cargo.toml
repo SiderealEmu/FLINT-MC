@@ -1,0 +1,13 @@
+[package]
+name = "ledger"
+version = "0.1.0"
+edition = "2024"
+description = "Keeps a number in its storage, its database, a stash"
+authors = ["SiderealEmu"]
+license = "MIT OR Apache-2.0"
+publish = false
+[lib]
+crate-type = ["cdylib"]
+[dependencies]
+flint-plugin = { path = "../../../plugin-sdk" }
+[workspace]

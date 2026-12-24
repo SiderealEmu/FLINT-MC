@@ -194,6 +194,8 @@ A connection's network end stays with the process that accepted it:
 - The new process reads the shared UDP socket. Datagrams from addresses that belong to the
   old process's Bedrock sessions are passed back to it; the old process sends its own
   datagrams on the same socket.
+- Remote console (RCON) connections are closed at the switch: whoever connects again talks to
+  the new process.
 - Players who join after the update talk to the new process directly. While an old process
   still carries players it uses about as much memory as an idle server, and it forwards
   stop signals, reload signals and console lines to the process that runs the game.

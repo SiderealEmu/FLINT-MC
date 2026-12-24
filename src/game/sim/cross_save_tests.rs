@@ -18,7 +18,7 @@ fn try_join(s: &mut Sim, uuid: Uuid, name: &str, edition: Edition) -> Result<Sea
     let bedrock = edition == Edition::Bedrock;
     let main = s.cmd.control.links.plays_as(uuid).filter(|_| bedrock);
     let (uuid, name) = main.map_or((uuid, name.into()), |a| (a.uuid, a.name));
-    let profile = bedrock.then(|| Arc::new(BedrockProfile { xuid: "2535".into(), skin: Box::new([]), platform: 1, device_id: String::new(), sub: 0 }));
+    let profile = bedrock.then(|| Arc::new(BedrockProfile { xuid: "2535".into(), skin: crate::bedrock::skin::SkinData::new(&[]), platform: 1, device_id: String::new(), sub: 0 }));
     let ((tx, rx), (reply, mut told)) = (crate::game::post::post(), oneshot::channel());
     let saved = player::read_file(&player::data_path(&s.world.dir, &uuid));
     s.handle(ToGame::Join { uuid, name, edition, properties: Arc::new([]), bedrock: profile, skin: None, ip: None, saved, resume: None, tx, reply });
