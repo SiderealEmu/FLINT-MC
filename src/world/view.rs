@@ -10,6 +10,7 @@ use super::{ChunkPos, World};
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// Chunks in the order they are sent, nearest first and each once. (`World::chunks_ready` tells
 /// of a chunk when it is made and again when its packet is: both are often heard together.)
@@ -27,18 +28,25 @@ pub struct View {
     pub java: bool,
     /// How far the player sees, chunks as seen from afar included (`world::far`).
     pub far: i32,
+    /// When a player in a hurry came into the chunk they are in (`Viewer::hurries`).
+    pub hurried: Option<Instant>,
 }
 
 impl View {
     /// What a Java player with this view distance has: one chunk further than it, as the client
     /// only draws a chunk that has its neighbours, with the corners rounded off.
     pub fn java(center: ChunkPos, radius: i32) -> View {
-        View { center, radius, java: true, far: radius }
+        View { center, radius, java: true, far: radius, hurried: None }
     }
 
     /// The same view for a player who sees `far` chunks, those past `radius` from afar.
     pub fn seeing(self, far: i32) -> View {
         View { far: far.max(self.radius), ..self }
+    }
+
+    /// Whether the player crosses the land faster than it may be made.
+    pub fn hurries(&self) -> bool {
+        self.hurried.is_some_and(|t| t.elapsed() < HURRY)
     }
 
     /// Whether `p` is in the view or at most `margin` chunks outside it.
@@ -50,6 +58,19 @@ impl View {
         }
         let (dx, dz) = ((dx - 2 - margin).max(0) as i64, (dz - 2 - margin).max(0) as i64);
         dx * dx + dz * dz < self.radius as i64 * self.radius as i64
+    }
+
+    /// The same for all the player sees, chunks as seen from afar included.
+    #[inline]
+    pub fn sees(&self, p: ChunkPos, margin: i32) -> bool {
+        View { radius: self.far, ..*self }.has(p, margin)
+    }
+
+    /// The square of how far `p` is from the player, in chunks.
+    #[inline]
+    pub fn distance(&self, p: ChunkPos) -> u64 {
+        let (dx, dz) = ((p.x - self.center.x) as i64, (p.z - self.center.z) as i64);
+        (dx * dx + dz * dz) as u64
     }
 
     /// Every chunk of a Java player's view, nearest first.
@@ -79,13 +100,27 @@ impl Views {
     pub fn contain(&self, p: ChunkPos) -> bool {
         self.0.lock().1.values().any(|v| v.has(p, 0))
     }
+
+    /// The square of how far the chunk is from the nearest player who sees it, if only from afar.
+    /// None: nobody does.
+    pub fn seen_at(&self, p: ChunkPos) -> Option<u64> {
+        self.0.lock().1.values().filter(|v| v.sees(p, 0)).map(|v| v.distance(p)).min()
+    }
 }
 
 /// One player's view, taken back when dropped.
 #[derive(Default)]
 pub struct Viewer {
     at: Option<(Arc<World>, u64)>,
+    /// The chunk the player is in, and since when.
+    center: Option<(ChunkPos, Instant)>,
+    /// They came into it soon after they had come into the one before.
+    fast: bool,
 }
+
+/// Who is in the next chunk within this time is in a hurry: 16 blocks a second, which is faster
+/// than anyone runs and slower than one flies.
+const HURRY: Duration = Duration::from_secs(1);
 
 impl Viewer {
     /// The player is sent the chunks within `radius` of `center` in `world` from now on (and
@@ -97,11 +132,29 @@ impl Viewer {
     /// `look` for a player who is shown chunks as far as `far`, those past `radius` as they
     /// look from afar.
     pub fn look_far(&mut self, world: &Arc<World>, center: ChunkPos, radius: i32, far: i32) {
-        self.see(world, View { center, radius, java: false, far }.seeing(far));
+        self.see(world, View { center, radius, java: false, far, hurried: None }.seeing(far));
+    }
+
+    /// Whether the player crosses the land faster than it may be made: what they pass is better
+    /// shown as it looks from afar than not at all.
+    pub fn hurries(&self) -> bool {
+        self.fast && self.center.is_some_and(|(_, since)| since.elapsed() < HURRY)
     }
 
     /// `look` for a view of any shape.
     pub fn see(&mut self, world: &Arc<World>, view: View) {
+        let now = Instant::now();
+        match self.center {
+            Some((c, _)) if c == view.center => {}
+            Some((c, since)) => {
+                // (Further at once is a teleport.)
+                let step = (c.x - view.center.x).abs().max((c.z - view.center.z).abs());
+                self.fast = step <= 4 && now.duration_since(since) < HURRY;
+                self.center = Some((view.center, now));
+            }
+            None => self.center = Some((view.center, now)),
+        }
+        let view = View { hurried: self.center.filter(|_| self.fast).map(|(_, since)| since), ..view };
         if let Some((w, id)) = &self.at {
             if Arc::ptr_eq(w, world) {
                 world.views.0.lock().1.insert(*id, view);
@@ -134,7 +187,6 @@ impl Drop for Viewer {
 mod tests {
     use super::*;
     use crate::world::{GenOptions, chunk::Chunk};
-    use std::time::{Duration, Instant};
 
     /// A chunk that was told of twice is sent once.
     #[test]
@@ -202,6 +254,31 @@ mod tests {
                 a.sections.iter().zip(b.sections.iter()).map(|(a, b)| (0..4096).filter(|&i| a.blocks.get(i) != b.blocks.get(i)).count()).sum::<usize>()
             })
             .sum()
+    }
+
+    /// Who crosses chunk after chunk is in a hurry, until they stand still or are elsewhere at once.
+    #[test]
+    fn who_flies_is_in_a_hurry() {
+        let Some((dir, w)) = world("hurry", 1) else { return };
+        let mut v = Viewer::default();
+        let mut go = |x: i32| {
+            v.look(&w, ChunkPos { x, z: 0 }, 2);
+            let there = w.views.all()[0].hurries();
+            assert_eq!(there, v.hurries(), "its view says so too");
+            there
+        };
+        assert!(!go(0));
+        assert!(go(1) && go(2));
+        // (Its view changes for another reason.)
+        assert!(go(2));
+        assert!(!go(100), "a teleport");
+        assert!(go(101));
+        std::thread::sleep(HURRY + Duration::from_millis(50));
+        assert!(!go(101));
+        // One step after a rest is no hurry.
+        assert!(!go(102));
+        w.stop_generation();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Chunks a player has left behind are not made, and a player who comes back gets the

@@ -2634,12 +2634,20 @@ impl Play {
         // confirms these (nearest first, so a player on the move gets what matters).
         let room = self.chunk_room().min(self.tune.at_once());
         let real = self.real_chunks();
+        let hurries = self.viewer.hurries();
         let mut ready = Vec::new();
         for p in list {
             // Near the player the real chunk; further out what it looks like from afar.
             let near = real.has(*p, 0);
             let change = world.edits_begun();
-            let Some(e) = (if near { world.java_chunk_ready(*p) } else { world.java_far_ready(*p) }) else { continue };
+            let (e, near) = match if near { world.java_chunk_ready(*p) } else { world.java_far_ready(*p) } {
+                Some(e) => (e, near),
+                None if near && hurries && !self.loaded.contains(p) => match world.java_meanwhile(*p) {
+                    Some(e) => (e, false),
+                    None => continue,
+                },
+                None => continue,
+            };
             if ready.len() >= room {
                 self.tune.blocked = true;
                 break;

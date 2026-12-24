@@ -328,6 +328,12 @@ impl Sim {
             // has said it), what a Java client keeps out of view, and what runs around them.
             let shown = if p.chunk_radius > 0 { p.chunk_radius.min(view) } else { view };
             w.keep_loaded(c, (shown + 1 + crate::java::KEPT).max(runs));
+            // Somebody flies past faster than all of it can be made: what they see comes first, and
+            // this is asked for once they are slower.
+            if w.outrun(c) {
+                land.views.remove(&p.snap.id);
+                continue;
+            }
             land.views.entry(p.snap.id).or_default().look(&w, c, runs);
             let missing = w.missing(c, runs);
             if missing.is_empty() {

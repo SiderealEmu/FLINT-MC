@@ -467,7 +467,7 @@ pub struct World {
     /// time in seconds the game last asked for them itself (None: only for players to see).
     pending: Vec<Mutex<HashMap<ChunkPos, Option<u32>>>>,
     /// What players are being sent (see `Viewer`).
-    views: view::Views,
+    views: Arc<view::Views>,
     /// How far around players the game goes on (`goes_on_within`). -1: not known yet.
     near: AtomicI32,
     /// The chunks on their way to players.
@@ -1143,6 +1143,9 @@ impl World {
         if let Some(p) = world.gen_pipeline() {
             let host: Arc<dyn pipeline::Host> = world.clone();
             p.set_host(Arc::downgrade(&host));
+        }
+        if let Some(f) = &world.far {
+            f.serve(&world.views);
         }
         world.look_back();
         Ok(world)
@@ -2985,8 +2988,11 @@ impl pipeline::Host for World {
         Some(pipeline::Interest { views, chunks })
     }
 
-    fn called_off(&self, gone: &[ChunkPos]) {
-        let Some(pl) = self.gen_pipeline() else { return };
+    fn others_first(&self) -> bool {
+        self.far.as_ref().is_some_and(|f| f.behind())
+    }
+
+    fn called_off(&self, gone: &[ChunkPos], again: &mut dyn FnMut(ChunkPos)) {
         let now = self.look_at_clock();
         for &p in gone {
             // Players name their view before they ask for its chunks, and the game marks its
@@ -2995,7 +3001,7 @@ impl pipeline::Host for World {
             let asked = pending.remove(&p).flatten();
             if asked_lately(asked, now) || self.views.contain(p) {
                 pending.insert(p, asked);
-                pl.request(p);
+                again(p);
             }
         }
     }

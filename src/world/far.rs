@@ -17,6 +17,7 @@ use super::encode::{BedrockChunk, JavaChunk};
 use super::pipeline::{self, Pipeline};
 use super::reveal::Unlike;
 use super::stow::Keep;
+use super::view::Views;
 use super::{Chunk, ChunkPos, World, hollow, packing};
 use parking_lot::{Mutex, RwLock};
 use std::collections::{HashMap, HashSet};
@@ -61,6 +62,8 @@ struct State {
     pending: Mutex<HashSet<ChunkPos>>,
     /// The world's time in seconds when it was last looked at.
     now: AtomicU32,
+    /// Where players are now. (Not for the surface chunks plugins look at.)
+    views: OnceLock<Arc<Views>>,
 }
 
 impl pipeline::Host for State {
@@ -72,6 +75,23 @@ impl pipeline::Host for State {
     fn deliver(&self, pos: ChunkPos, chunk: Chunk) {
         self.chunks.lock().insert(pos, FarChunk::new(chunk, self.now.load(Ordering::Relaxed)));
         self.pending.lock().remove(&pos);
+    }
+
+    fn interest(&self) -> Option<pipeline::Interest> {
+        Some(pipeline::Interest { views: self.views.get()?.all(), chunks: HashSet::new() })
+    }
+
+    fn called_off(&self, gone: &[ChunkPos], again: &mut dyn FnMut(ChunkPos)) {
+        for &p in gone {
+            // Players name their view before they ask for its chunks: with this lock held, nobody
+            // can be left waiting for the chunk.
+            let mut pending = self.pending.lock();
+            if self.views.get().is_some_and(|v| v.seen_at(p).is_some()) {
+                again(p);
+            } else {
+                pending.remove(&p);
+            }
+        }
     }
 }
 
@@ -102,6 +122,20 @@ impl Far {
         Far { opts, pipeline, state, viewers: Mutex::new(Vec::new()) }
     }
 
+    /// Whose players see them: what is nearest to one is made first, and what nobody sees any
+    /// more is not made.
+    pub fn serve(&self, views: &Arc<Views>) {
+        let _ = self.state.views.set(views.clone());
+    }
+
+    /// Somebody in a hurry waits for more than the next row of their view: what they are to
+    /// see comes before the real chunks they fly past.
+    pub fn behind(&self) -> bool {
+        let Some(views) = self.state.views.get() else { return false };
+        let Some(radius) = views.all().iter().filter(|v| v.hurries()).map(|v| v.far).max() else { return false };
+        self.pipeline.stats().1 > 2 * radius as usize
+    }
+
     pub fn stop(&self) {
         self.pipeline.stop();
     }
@@ -120,7 +154,11 @@ impl Far {
                 self.state.pending.lock().remove(&pos);
                 return Some(f);
             }
-            self.pipeline.request(pos);
+            // The nearest first, also among what others asked for before.
+            match self.state.views.get().and_then(|v| v.seen_at(pos)) {
+                Some(d) => self.pipeline.request_at(pos, d),
+                None => self.pipeline.request(pos),
+            }
         }
         None
     }
@@ -363,6 +401,26 @@ impl World {
             return self.bedrock_chunk_ready(pos).map(|e| (e, None));
         }
         self.packed_far(pos, packing::BEDROCK_FAR, |l| self.bedrock_encoded(l, pos), |f| f.bedrock.read().clone())
+    }
+
+    /// `java_far_ready` for a chunk near a player who comes by before the real one is made: it
+    /// is shown as it looks from afar meanwhile. None where nothing has to be made.
+    pub fn java_meanwhile(self: &Arc<Self>, pos: ChunkPos) -> Option<Arc<JavaChunk>> {
+        if self.to_be_made(pos) { self.java_far_ready(pos) } else { None }
+    }
+
+    /// The same for Bedrock.
+    pub fn bedrock_meanwhile(self: &Arc<Self>, pos: ChunkPos) -> Option<(Arc<BedrockChunk>, Option<Arc<FarChunk>>)> {
+        if self.to_be_made(pos) { self.bedrock_far_ready(pos) } else { None }
+    }
+
+    /// Whether the player at `center` is in such a hurry that what they see is not made in time.
+    pub fn outrun(&self, center: ChunkPos) -> bool {
+        self.far.as_ref().is_some_and(|f| f.behind()) && self.views.all().iter().any(|v| v.hurries() && v.has(center, 0))
+    }
+
+    fn to_be_made(&self, pos: ChunkPos) -> bool {
+        self.far.is_some() && !self.is_loaded(pos) && !self.saved(pos)
     }
 
     fn packed_far<T>(self: &Arc<Self>, pos: ChunkPos, what: u8, live: impl Fn(&super::LiveChunk) -> Option<T>, far: impl Fn(&FarChunk) -> Option<T>) -> Option<(T, Option<Arc<FarChunk>>)> {
@@ -723,6 +781,57 @@ mod tests {
         assert!(far_paths * 10 >= real_paths * 9 && far_paths * 9 <= real_paths * 10, "paths from afar {far_paths}, real {real_paths}");
         // (Trees differ in places, and by which neighbour's trees were planted first.)
         assert!(same * 100 >= columns * 80, "{same} of {columns} columns the same height");
+        w.stop_generation();
+        drop(w);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Someone flies away from land that is still being made: it is given up for the land where they
+    /// are, of which the nearest comes first in whatever order it was asked for. Back again, they get
+    /// all of the first.
+    #[test]
+    fn surface_chunks_follow_the_player() {
+        if !std::path::Path::new("cache").exists() && std::env::var("FLINT_CACHE").is_err() {
+            eprintln!("skipped: no vanilla data");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("flint-far-follow-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        const R: i32 = 9;
+        let opts = GenOptions { structures: false, level_type: "normal".into(), seed: "12345".into(), threads: 1, far: Some(FarOptions { real_distance: 2, view_distance: R }), generator_settings: None };
+        let w = World::open_with(&dir, 1, 256, &opts).unwrap();
+        let square = |c: ChunkPos, r: i32| (-r..=r).flat_map(move |dz| (-r..=r).map(move |dx| ChunkPos { x: c.x + dx, z: c.z + dz })).collect::<Vec<_>>();
+        let made = |list: &[ChunkPos]| {
+            let chunks = w.far.as_ref().unwrap().state.chunks.lock();
+            list.iter().filter(|p| chunks.contains_key(p)).count()
+        };
+        // (Asked for once each: nothing may be forgotten.)
+        let ask = |list: &[ChunkPos]| list.iter().for_each(|p| drop(w.java_far_ready(*p)));
+        let wait = |what: &str, done: &dyn Fn() -> bool| {
+            let t = Instant::now();
+            while !done() {
+                assert!(t.elapsed() < Duration::from_secs(120), "{what}");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        let (a, b) = (ChunkPos { x: 40, z: -30 }, ChunkPos { x: 90, z: -30 });
+        let (first, second) = (square(a, R), square(b, R));
+        let mut player = Viewer::default();
+        player.look_far(&w, a, 2, R);
+        ask(&first);
+        wait("nothing was made", &|| made(&first) > 5);
+        player.look_far(&w, b, 2, R);
+        ask(&second);
+        let near = square(b, 3);
+        wait("the nearest land never came", &|| made(&near) == near.len());
+        let (behind, there) = (made(&first), made(&second));
+        eprintln!("with the {} nearest there: {behind} made behind the player, {there} of {} around them", near.len(), second.len());
+        assert!(behind < first.len() / 3, "{behind} made for nobody");
+        assert!(there < second.len() * 2 / 3, "{there} made before the nearest were");
+        wait("some of the land never came", &|| made(&second) == second.len());
+        player.look_far(&w, a, 2, R);
+        ask(&first);
+        wait("some of the land never came to one who was back", &|| made(&first) == first.len());
         w.stop_generation();
         drop(w);
         let _ = std::fs::remove_dir_all(&dir);
