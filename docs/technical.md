@@ -214,10 +214,14 @@ what it sends.
 - **Blasts, flowing water and stuck arrows.** A blast sends 1,352 rays through the blocks around it.
   Flint keeps what each block does to a ray in one small cube around the blast, so a block is looked
   up once and a step of a ray costs a few additions (`src/game/sim/explosion.rs`). Flowing water looks
-  for the nearest drop one ring of blocks at a time and visits each block once, where vanilla tries
-  every way there is (`slope_distance` in `src/game/sim/fluids.rs`). An arrow that sticks in a block
+  for the nearest drop a whole ring of blocks at a time, kept as the bits of one number, where vanilla
+  tries every way there is (`slope_by_sets` in `src/game/sim/fluids.rs`). An arrow that sticks in a block
   only grows older until something beside it changes (`arrow_waits` in `src/game/sim/projectile.rs`).
   Tests hold all three to vanilla's own way of doing it, on random worlds.
+- **A pile of sand is told in one go.** When thousands of blocks start to fall in a tick, what a
+  player is told of each is made once for everyone who sees it, the blocks that went are one list, and
+  so are those that land. Who sees which item or falling block is a sorted list, gone through side by
+  side with the entities. 5,000 blocks of sand before 10 players: the slowest tick went from 52 to 29 ms.
 - **Functions run in vanilla's order without vanilla's queue.** Vanilla puts every command into a
   queue and takes it out again. Flint keeps the same queue
   ([`chain.rs`](../src/game/sim/commands/chain.rs)) for what has to wait, and runs what would be
