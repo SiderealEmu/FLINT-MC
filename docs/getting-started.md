@@ -84,8 +84,8 @@ makes a new world, and a line says:
 [06:12:23 INFO] Flint ready in 13.2 ms
 ```
 
-Look at the lines around it, too. None of them should say `ERROR`. If one does, see
-[When something goes wrong](#11-when-something-goes-wrong).
+A line after it with `WARN` tells you if players of one edition can't join. If the server stops instead, or a line
+says `ERROR`, see [When something goes wrong](#11-when-something-goes-wrong).
 
 The server runs as long as this window is open. You can type commands into it, without a `/` in front.
 Two to know from the start:
@@ -305,14 +305,18 @@ On Linux and Mac you can also update without disconnecting anyone: put the new f
 
 ## 11. When something goes wrong
 
-Read what the server's window says first. Lines with `ERROR` tell you what is wrong. On Windows the window can close
-before you can read it. Then right-click an empty spot in the folder, choose *Open in Terminal* (on Windows 10: hold Shift while you right-click, and choose *Open PowerShell window here*) and type `.\flint.exe`.
+Read what the server said first. Lines with `ERROR` tell you what is wrong. If the window has already closed, open the file
+`latest.log` in the `logs` folder with a text editor: everything the window showed is in there, too. The logs of earlier
+days and starts are beside it, packed (`.log.gz`).
+
+Some steps need a terminal in the server's folder. On Windows, right-click an empty spot in the folder and choose *Open in
+Terminal* (on Windows 10: hold Shift while you right-click, and choose *Open PowerShell window here*).
 
 | What you see | What to do |
 | --- | --- |
 | `cannot download ... server.jar` at the first start | Flint can't reach Mojang. Check your internet connection and firewall, then start it again. |
 | `config error: flint.toml: ...` | There is a typing mistake in `flint.toml`. The message shows the line. If you can't find it, rename the file and start Flint: it makes a new one with the normal settings. |
-| `Address already in use` | Another program uses the port, usually a second Minecraft server. Nobody can join even if a later line says `Flint ready`. Stop both and start only one. |
+| `another program already uses port ...` | Usually another Minecraft server is still running, or Flint itself. Stop it and start Flint again. If only one edition's port is taken, Flint runs, but players of that edition can't join until you do this. |
 | `world is in use by another server` | Flint is still running. On a Mac or Linux it goes on when you close its window. `pkill flint` stops it and saves the world. On Windows, look for it in the Task Manager. |
 | `Permission denied` on a Mac or Linux | Type `chmod +x flint` first. |
 | `That player does not exist` after `op` or `whitelist add` | The player has to join once before Flint knows the name. |
@@ -334,4 +338,5 @@ write:
 - what you did, what happened, and what you expected
 - the version: `./flint --version`, or `.\flint.exe --version` on Windows
 - your system, and the edition and device the player was on
-- the last lines from the server's window. Remove players' internet addresses first: they are in the lines that say `joined`.
+- the last lines of `logs/latest.log`. Look through them first: the log has players' names, their internet addresses and what they
+  wrote in the chat. Take out what others should not see.
