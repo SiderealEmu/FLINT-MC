@@ -963,9 +963,11 @@ What has been built since the list began, and the ideas that are left (see
 
 ## After vanilla parity
 
-- [x] Benchmark every week against vanilla, Paper and Pumpkin ([results](docs/benchmarks.md)),
+- [x] Benchmark every week against vanilla, Fabric with mods for speed, Paper, Purpur, Canvas, Pumpkin
+  and Minestom ([results](docs/benchmarks.md)),
   also with big machines, blasts, floods and crowds of mobs ([results](docs/stress.md))
-- [ ] Add Folia to the weekly benchmark once it has a build for the version Flint supports
+- [ ] Folia in the weekly benchmark (it joins by itself once it has a build for the version Flint
+  supports; Canvas, which is made from it, is in)
 - [x] Live updates: a new Flint version takes over a running server while Java and Bedrock
   players stay connected ([how it works](docs/live-updates.md))
 - [x] Multi-core ticking, first part: mobs think on every core, with the same results as on one
