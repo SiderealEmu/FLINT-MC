@@ -576,6 +576,12 @@ chunks where one of them found something have their turn in the same order as ev
   that finds nothing can be left out, and nobody after it throws anything else.
 - A chunk that was changed since the search (a plant grew over its border) is searched again in
   its turn. In all others the blocks that tick are known from the search.
+- Most blocks that tick at random do nothing with it. The search rules those out that can be told
+  from their chunk alone (`Turn::rests`): grass whose neighbours are grass or covered dirt, leaves on
+  a tree, lava with nothing to burn around it, and vines, kelp and crystals whose first throw fails.
+  For that their dice are made of the place and the tick, and thrown again in the turn. Whoever gives
+  such a block something new to do has to look there; tests let every block that rests have its turn
+  too, and it must change nothing.
 - Which layers of a chunk can have such blocks at all is kept in 48 bytes beside it. Most draws
   end there, without a look at the chunk's sections.
 - In tests every chunk that was left out is searched again, and must find nothing.
@@ -685,7 +691,13 @@ serve the players. The next stage (all mobs in one go, a fair trial of both ways
 twice) took another quarter off, measured in turns at normal speed: 76 and 86 ms before, 62 and
 71 after the first half of it, and about 8 in 100 less again after the second.
 
-What holds it back now is the ordered part on one thread: about a third of a tick with many players.
+Where it stands (December 2026): 30 players on natural land with 3,000 mobs take 54 ms a tick on one
+core and 22 on four. The four are busy for 80 in 100 of that time, with the players' connections on
+the same cores. About 15 ms are left that go one after another. That is what more cores cannot make
+shorter, until areas of one world have their turns side by side (stages 3 and 4 below).
+
+Light on all cores (stage 2) was measured and left out: it is about 1 in 100 of a tick, also in bases
+full of lamps.
 
 ## Build stages
 
