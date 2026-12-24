@@ -35,6 +35,7 @@ test Two sit on a sofa, and get up again
   wait 5 ticks
   check entity @a[name=Alex,x=5.5,y=-60.15,z=5.4,distance=..0.1]
   check entity @a[name=Sam,x=6.5,y=-60.15,z=5.4,distance=..0.1]
+  check entity @a[name=Sam,y_rotation=179..-179]
   Alex runs /invite
   Alex sees "no room beside you" in chat
   Sam sneaks
