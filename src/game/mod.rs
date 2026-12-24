@@ -479,6 +479,24 @@ impl SectionChange {
     }
 }
 
+/// Many blocks that changed together.
+#[derive(Debug)]
+pub struct ManyBlocks {
+    pub sections: Vec<SectionChange>,
+    /// The packets for Bedrock clients, made by the first that needs them.
+    pub bedrock: std::sync::OnceLock<crate::bedrock::blocks::Shared>,
+}
+
+impl ManyBlocks {
+    /// From so many on they go out together.
+    pub const FROM: usize = 64;
+
+    /// Whether `is` holds for the place of any of them.
+    pub fn any(&self, is: impl Fn([i32; 3]) -> bool) -> bool {
+        self.sections.iter().any(|s| s.blocks.iter().any(|b| is(s.pos(b.0))))
+    }
+}
+
 /// An emote as a Bedrock client tells of it.
 #[derive(Clone, Debug, PartialEq)]
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -992,6 +1010,11 @@ pub enum Event {
     // ----- signs, books and other block interactions -----
     /// Something only those features cause (the sign editor, a book screen...), see `blockfx`.
     Fx(blockfx::Fx),
+
+    /// Many blocks that changed in one tick, by chunk section. (Few are told one by one or
+    /// section by section, in the order they changed: `BlockChanged`, `BlocksChanged`.)
+    #[serde(skip)]
+    ManyBlocks(ManyBlocks),
 }
 
 impl Event {
