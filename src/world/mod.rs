@@ -220,6 +220,14 @@ struct Ticking {
 }
 
 impl LiveChunk {
+    /// Lay out a chunk in cubes that came from a file and was not changed since (`Chunk::settle`).
+    fn settle_new(&self) {
+        let edit = self.edit.load(Ordering::Acquire);
+        if self.settled.load(Ordering::Relaxed) >= STAYING && self.chunk.settle() {
+            self.settled.store(edit, Ordering::Relaxed);
+        }
+    }
+
     fn new(chunk: Arc<Chunk>, now: u32) -> LiveChunk {
         LiveChunk {
             inhabited: AtomicU64::new(0),
@@ -1454,14 +1462,18 @@ impl World {
     /// not all the way. `whole`: only a whole one is of use.
     fn load_part(&self, pos: ChunkPos, whole: bool) -> Option<(Chunk, old::Done, Option<Compound>)> {
         let raw = self.store.lock().read_raw(pos.x, pos.z);
-        let bytes = match raw.and_then(|r| r.map(region::Raw::unpack).transpose()) {
-            Ok(b) => b?,
+        match raw.and_then(|r| r.map(region::Raw::unpack).transpose()) {
+            Ok(b) => self.read_part(pos, &b?, whole),
             Err(e) => {
                 log::warn!("chunk {} {}: {e}", pos.x, pos.z);
-                return None;
+                None
             }
-        };
-        let parsed = nbt::read_root(&bytes).map_err(|e| e.0).and_then(|mut c| {
+        }
+    }
+
+    /// The same from its bytes.
+    fn read_part(&self, pos: ChunkPos, bytes: &[u8], whole: bool) -> Option<(Chunk, old::Done, Option<Compound>)> {
+        let parsed = nbt::read_root(bytes).map_err(|e| e.0).and_then(|mut c| {
             let done = self.bring_up_to_date(&mut c);
             if done == old::Done::Nothing || whole && done != old::Done::Full {
                 return Ok(None);
@@ -2839,9 +2851,30 @@ impl pipeline::Host for World {
     fn existing(&self, pos: ChunkPos) -> Option<pipeline::Found> {
         self.light_up_around(pos);
         if let Some(l) = self.loaded(pos) {
-            return Some(pipeline::Found::Full(Arc::unwrap_or_clone(l.chunk.glance())));
+            // (Whether somebody made it is only asked where plugins make the land.)
+            return Some(match self.generator() {
+                Some(g) if g.own.is_none() => pipeline::Found::Shut(l.chunk.stowed()),
+                _ => pipeline::Found::Full(Arc::unwrap_or_clone(l.chunk.glance())),
+            });
         }
-        let (chunk, done, heights) = self.load_part(pos, false)?;
+        let raw = match self.store.lock().read_raw(pos.x, pos.z) {
+            Ok(raw) => raw?,
+            Err(e) => {
+                log::warn!("chunk {} {}: {e}", pos.x, pos.z);
+                return None;
+            }
+        };
+        // The few kilobytes it takes in the file are all there is of it until a step looks into it.
+        match raw.clone().unpack().ok().and_then(|b| old::how_far(&b)) {
+            Some(old::Done::Full) => Some(pipeline::Found::Shut(stow::Made::Filed(raw))),
+            Some(done) => Some(pipeline::Found::Filed(raw, done == old::Done::Features)),
+            None => self.unfold(pos, raw),
+        }
+    }
+
+    fn unfold(&self, pos: ChunkPos, raw: region::Raw) -> Option<pipeline::Found> {
+        let bytes = raw.unpack().inspect_err(|e| log::warn!("chunk {} {}: {e}", pos.x, pos.z)).ok()?;
+        let (chunk, done, heights) = self.read_part(pos, &bytes, false)?;
         Some(match done {
             old::Done::Full => pipeline::Found::Full(chunk),
             _ => pipeline::Found::Begun(Box::new(pipeline::begun(chunk, heights.as_ref(), pos.x, pos.z)), done == old::Done::Features),
@@ -3300,6 +3333,33 @@ mod tests {
         assert!(left == whole, "{} blocks differ", left.iter().zip(&whole).filter(|(a, b)| a != b).count());
         let grass = whole.iter().filter(|b| **b == ids::GRASS_BLOCK).count();
         assert!(grass < 17 * 17 * 256, "there is a village");
+    }
+
+    /// A saved chunk that looks whole and can't be read is made anew when somebody wants it, and is
+    /// no hindrance to the land beside it.
+    #[test]
+    fn a_chunk_that_can_not_be_read_is_made_anew() {
+        let (dir, w) = flat_world("flat-broken", true, None);
+        let (broken, beside) = (ChunkPos { x: 21, z: 5 }, ChunkPos { x: 22, z: 5 });
+        let blocks = |w: &World, p| w.read_chunk(p, |c| (0..height()).flat_map(|y| (0..256).map(move |i| (y, i))).map(|(y, i)| c.get(i & 15, y, i >> 4)).collect::<Vec<_>>());
+        let was = blocks(&w, broken);
+        w.save_all();
+        (0..3).for_each(|_| drop(w.unload_idle(0)));
+        let raw = w.store.lock().read_raw(broken.x, broken.z).unwrap().unwrap();
+        let mut c = nbt::read_root(&raw.unpack().unwrap()).unwrap();
+        let Some(Tag::List(_, sections)) = c.get_mut("sections") else { panic!("it has sections") };
+        for s in sections {
+            let Tag::Compound(s) = s else { panic!("a section") };
+            s.insert("block_states", Tag::Compound(Compound::new()));
+        }
+        let mut bytes = Vec::new();
+        nbt::write_root(&c, &mut bytes);
+        assert_eq!(old::how_far(&bytes), Some(old::Done::Full));
+        w.store.lock().write(broken.x, broken.z, &bytes).unwrap();
+        assert!(blocks(&w, beside).contains(&ids::GRASS_BLOCK));
+        (0..3).for_each(|_| drop(w.unload_idle(0)));
+        assert!(blocks(&w, broken) == was);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Block parity with a superflat world a vanilla server made: FLINT_VANILLA_REGION = its

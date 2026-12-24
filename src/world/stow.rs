@@ -14,6 +14,7 @@ use super::chunk::{Blocks, Chunk, Light, Packed};
 use super::dim::Dim;
 use super::heights::Heights;
 use super::missing::Missing;
+use super::region::Raw;
 use super::ticks::Fresh;
 use crate::nbt::{self, Compound};
 use crate::net::deflate::{inflate, keep_buffer, take_buffer, with_deflater};
@@ -110,6 +111,15 @@ impl Keep {
         }
     }
 
+    /// The chunk as it is now, stowed away whether this one is or not.
+    pub fn stowed(&self) -> Made {
+        let open = match &*self.what.read() {
+            What::Stowed(s) => return Made::Stowed(s.clone()),
+            What::Open(c) => c.clone(),
+        };
+        Stowed::pack(&open).map_or_else(|| Made::new(Arc::unwrap_or_clone(open)), Made::Stowed)
+    }
+
     /// The chunk as it is now, at no cost: a stowed one is unpacked by whoever wants to see it.
     pub fn as_is(&self) -> AsIs {
         AsIs(match &*self.what.read() {
@@ -176,14 +186,27 @@ impl Keep {
 }
 
 /// A chunk the generator still needs for its neighbours: small while it waits for them.
-pub(super) enum Made {
+pub enum Made {
     Open(Box<Chunk>),
     Stowed(Stowed),
+    /// As its region file has it. Most of the chunks looked up at the edge of explored land are
+    /// never looked into: that they are there is all the generator needs to know.
+    Filed(Raw),
 }
 
 impl Made {
     pub fn new(c: Chunk) -> Made {
         Made::Open(Box::new(c))
+    }
+    /// The one of a file, once it was read (`Pipeline::unfold`).
+    pub fn filed(&mut self) -> Option<Raw> {
+        match std::mem::replace(self, Made::Filed(Raw::of(0, Vec::new(), 0))) {
+            Made::Filed(raw) => Some(raw),
+            other => {
+                *self = other;
+                None
+            }
+        }
     }
     pub fn is_open(&self) -> bool {
         matches!(self, Made::Open(_))
@@ -194,13 +217,14 @@ impl Made {
         }
         match self {
             Made::Open(c) => c,
-            Made::Stowed(_) => unreachable!("it was opened"),
+            Made::Stowed(_) | Made::Filed(_) => unreachable!("it was opened"),
         }
     }
     pub fn copy(&self) -> Chunk {
         match self {
             Made::Open(c) => (**c).clone(),
             Made::Stowed(s) => s.unpack(),
+            Made::Filed(_) => unreachable!("it was read"),
         }
     }
     pub fn stow(&mut self) {
@@ -218,7 +242,7 @@ const HARD: u32 = 3;
 
 /// Bytes in a compressed piece.
 #[derive(Clone)]
-pub(super) struct Small {
+pub struct Small {
     body: Box<[u8]>,
     /// How many they are unpacked.
     len: u32,
@@ -259,7 +283,7 @@ impl Small {
 
 /// A chunk written down in one piece.
 #[derive(Clone)]
-pub(super) struct Stowed {
+pub struct Stowed {
     body: Small,
     dim: Dim,
     missing: Option<Box<Missing>>,

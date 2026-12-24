@@ -168,8 +168,11 @@ impl World {
                 }
                 // Nothing will read it for as long as the player does not come nearer: it need
                 // not lie there unpacked until `stow_idle` finds it.
+                // One near players stays as it can be read, but not as it came from the file.
                 if self.only_seen(pos) {
                     l.chunk.put_away();
+                } else {
+                    l.settle_new();
                 }
             }
         }
