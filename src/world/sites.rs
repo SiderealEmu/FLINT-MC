@@ -84,13 +84,13 @@ impl World {
     fn sites_of<'a>(&self, pos: ChunkPos, l: &'a LiveChunk) -> &'a [Site] {
         l.sites.get_or_init(|| {
             // (Not held on to: the starts can be in this very chunk.)
-            let refs = l.chunk.read().extra.compound("structures").and_then(|s| s.compound("References")).cloned();
+            let refs = l.chunk.read().extra.see().compound("structures").and_then(|s| s.compound("References")).cloned();
             let mut sites = Vec::new();
             for (id, chunks) in refs.iter().flat_map(|r| &r.0) {
                 let (Some(def), Tag::LongArray(chunks)) = (registry().def(id), chunks) else { continue };
                 for &at in chunks {
                     let at = ChunkPos { x: at as i32, z: (at >> 32) as i32 };
-                    let pieces = self.with_existing_chunk(at, |c| starts(&c.extra).and_then(|s| s.compound(id)).map(pieces_of)).flatten().unwrap_or_default();
+                    let pieces = self.with_existing_chunk(at, |c| starts(&c.extra.see()).and_then(|s| s.compound(id)).map(pieces_of)).flatten().unwrap_or_default();
                     let Some(whole) = around(def, &pieces) else { continue };
                     let (x, z) = (pos.x * 16, pos.z * 16);
                     let here = |b: &Bounds| b[0] <= x + 15 && b[3] >= x && b[2] <= z + 15 && b[5] >= z;
@@ -123,7 +123,7 @@ impl World {
                     c.insert("starts", one(id, one("Children", Tag::List(10, Vec::clone(&children)))));
                 }
                 let l = self.live(at);
-                std::sync::Arc::make_mut(&mut *l.chunk.write()).extra.insert("structures", Tag::Compound(c));
+                std::sync::Arc::make_mut(&mut *l.chunk.write()).extra.open().insert("structures", Tag::Compound(c));
                 assert!(l.sites.get().is_none(), "asked before");
             }
         }

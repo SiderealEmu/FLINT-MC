@@ -796,6 +796,12 @@ impl<'a> Rd<'a> {
         };
         self.take(size).map(drop)
     }
+    /// The bytes of a payload as they are, for `read_payload`.
+    pub fn raw(&mut self, t: u8) -> R<&'a [u8]> {
+        let from = self.i;
+        self.skip(t)?;
+        Ok(&self.b[from..self.i])
+    }
     pub fn payload(&mut self, t: u8) -> R<Tag> {
         let before = self.i;
         let tag = self.payload_of(t)?;
@@ -887,13 +893,18 @@ pub fn read_root(b: &[u8]) -> R<Compound> {
 }
 
 /// Read a named root compound (files) field by field (`Rd::fields`).
-pub fn read_root_with(b: &[u8], f: impl FnMut(&mut Rd, &[u8], u8) -> R<()>) -> R<()> {
+pub fn read_root_with<'a>(b: &'a [u8], f: impl FnMut(&mut Rd<'a>, &[u8], u8) -> R<()>) -> R<()> {
     let mut r = Rd { b, i: 0, depth: 0, deepest: FILE_DEPTH };
     if r.u8()? != 10 {
         return Err(NbtError("root is not a compound"));
     }
     r.string()?;
     r.fields(f)
+}
+
+/// Read a tag of a file from its kind and its payload (`Rd::raw`).
+pub fn read_payload(kind: u8, b: &[u8]) -> R<Tag> {
+    Rd { b, i: 0, depth: 0, deepest: FILE_DEPTH }.payload(kind)
 }
 
 /// Read a nameless root tag (network NBT since 1.20.2). Returns the tag and bytes used.
@@ -1131,7 +1142,7 @@ pub fn write_bedrock_network(c: &Compound, out: &mut Vec<u8>) {
 }
 
 // Java "modified UTF-8": NUL is 0xC0 0x80 and supplementary characters are surrogate pairs.
-fn decode_mutf8(b: &[u8]) -> String {
+pub(crate) fn decode_mutf8(b: &[u8]) -> String {
     if let Ok(s) = std::str::from_utf8(b) {
         if !b.contains(&0xed) {
             return s.to_string();

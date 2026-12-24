@@ -6,7 +6,7 @@
 //! the server add to it before it is saved, so that stays a [`Compound`]
 //! ([`Chunk::frame_nbt`]).
 
-use super::chunk::{Blocks, Chunk, Light, Packed, bits_for, min_section};
+use super::chunk::{Blocks, Chunk, Inside, Light, Packed, bits_for, min_section};
 use super::missing;
 use crate::data::blocks::registry;
 use crate::nbt::{self, Compound, Tag};
@@ -128,7 +128,7 @@ fn all_used(rows: &[u64; 256], n: usize) -> bool {
 /// Blocks or biomes that can be written as they are laid out, or nearly: the palette, and rows
 /// of four bits. Nothing in the palette is without a use.
 fn as_it_is(b: &Blocks) -> Option<(&[u16], Cow<'_, [u64; 256]>)> {
-    let Blocks::Paletted { palette, idx } = b else { return None };
+    let Inside::Many(palette, idx) = b.look() else { return None };
     let rows = idx.rows()?;
     (palette.len() > 1 && palette.len() <= 16 && all_used(&rows, palette.len())).then_some((palette, rows))
 }
@@ -268,7 +268,7 @@ impl Chunk {
                 write_biomes(out, &sec.biomes, &mut all);
                 out.push(0);
             }
-            if !matches!(self.block_light[li], Light::Uniform(0)) {
+            if self.block_light[li].uniform() != Some(0) {
                 name(out, BYTES, "BlockLight");
                 size(out, 2048);
                 self.block_light[li].write(out);
@@ -341,7 +341,7 @@ mod tests {
                     let kinds = [1, 1, 2, 16][rng.usize(..4)];
                     let one = [0, 0, 15, 15, 7][rng.usize(..5)];
                     if there {
-                        *light = Light::Uniform(one);
+                        *light = Light::one(one);
                         if kinds > 1 {
                             lumps(&mut rng, kinds).into_iter().enumerate().for_each(|(i, v)| light.set(i, v as u8));
                         }
@@ -362,6 +362,28 @@ mod tests {
                 assert!(saved.iter().zip(biomes).all(|(t, &b)| t.as_str() == Some(&crate::data::start_files::full(r.biomes[b as usize].0))), "round {round}");
             }
             let back = Chunk::from_nbt_in(&tags, dim).unwrap();
+            // Straight from the bytes it is the same, whatever else is there.
+            let mut bytes = Vec::new();
+            c.write_nbt(&c.frame_nbt(3, -4), &mut bytes, |_| {});
+            let (rest, sections) = super::super::read::chunk(&bytes).unwrap();
+            let mut straight = Chunk::read(&rest, &sections, dim).unwrap();
+            straight.take_extra(rest);
+            assert!(straight.to_nbt(3, -4) == back.to_nbt(3, -4), "round {round}");
+            // Cut short it is an error, and with a wrong byte anything but a panic.
+            assert!(super::super::read::chunk(&bytes[..rng.usize(..bytes.len())]).is_err());
+            for _ in 0..20 {
+                let mut bad = bytes.clone();
+                let at = rng.usize(..bad.len());
+                bad[at] = rng.u8(..);
+                if let Ok((rest, sections)) = super::super::read::chunk(&bad) {
+                    let tags = crate::nbt::read_root(&bad).unwrap();
+                    let (a, b) = (Chunk::read(&rest, &sections, dim), Chunk::read_nbt(&tags, dim));
+                    assert_eq!(a.as_ref().err(), b.as_ref().err());
+                    if let (Ok(a), Ok(b)) = (a, b) {
+                        assert!(a.to_nbt(3, -4) == b.to_nbt(3, -4), "round {round}: byte {at} is {}", bad[at]);
+                    }
+                }
+            }
             for si in dim.section_range() {
                 let (a, b) = (&c.sections[si], &back.sections[si]);
                 assert!((0..4096).all(|i| a.blocks.get(i) == b.blocks.get(i) && a.biomes.get(i) == b.biomes.get(i)), "round {round}");
@@ -388,14 +410,14 @@ mod tests {
         assert_eq!(n, 0);
         assert!(back.sky.iter().all(|l| l.uniform() == Some(15)));
         // Dark from the middle of section 9 down, but for one block in section 3.
-        (0..9).for_each(|li| c.sky[li] = Light::Uniform(0));
+        (0..9).for_each(|li| c.sky[li] = Light::one(0));
         (0..2048).for_each(|i| c.sky[9].set(i, 0));
         c.sky[3].set(777, 4);
         let (n, back) = written(&c);
         assert_eq!(n, 2);
         assert!(c.sky.iter().zip(back.sky.iter()).all(|(a, b)| a.levels() == b.levels()));
         // Twilight without a gradient over the dark: all but the dark's own follows.
-        c.sky[3] = Light::Uniform(6);
+        c.sky[3] = Light::one(6);
         let (n, back) = written(&c);
         assert_eq!(n, 3);
         assert!(c.sky.iter().zip(back.sky.iter()).all(|(a, b)| a.levels() == b.levels()));

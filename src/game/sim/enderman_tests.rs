@@ -129,7 +129,7 @@ fn endermen_dodge_projectiles_and_splashes() {
 fn water_hurts_endermen_and_they_teleport_out() {
     let mut t = sim("enderman-water");
     night(&mut t);
-    let (p, _rp) = join(&mut t, [8.5, -60.0, 0.5]);
+    let (p, mut rp) = join(&mut t, [8.5, -60.0, 0.5]);
     t.players.get_mut(&p).unwrap().gamemode = 1;
     let water = st("water", &[("level", "0")]);
     for x in -1..=1 {
@@ -148,6 +148,13 @@ fn water_hurts_endermen_and_they_teleport_out() {
         }
     }
     assert!(left, "hurt, then gone from the water: {:?} {}", t.mobs.list[&e].pos, t.mobs.list[&e].health);
+    // Each edition is told of its way in its own words.
+    let (mut java, mut bedrock) = (0, 0);
+    while let Ok(ev) = rp.try_recv() {
+        java += matches!(&*ev, Event::LevelEvent { java: 2018, bedrock: 0, .. }) as i32;
+        bedrock += matches!(&*ev, Event::BedrockLevelEventNbt { id: 2023, .. }) as i32;
+    }
+    assert!(java > 0 && java == bedrock, "{java} {bedrock}");
 }
 
 #[test]

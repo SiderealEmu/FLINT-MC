@@ -791,17 +791,17 @@ mod tests {
         let (mut blocks, mut light, mut java) = (0usize, 0usize, 0usize);
         for f in far.state.chunks.lock().values() {
             let chunk = f.chunk.glance();
-            let heap = |b: &chunk::Blocks| match b {
-                chunk::Blocks::Single(_) => 0,
-                chunk::Blocks::Paletted { palette, idx } => palette.len() * 2 + idx.size(),
+            let heap = |b: &chunk::Blocks| match b.look() {
+                chunk::Inside::One(_) => 0,
+                chunk::Inside::Many(palette, idx) => palette.len() * 2 + idx.size(),
             };
             blocks += chunk.sections.iter().map(|s| heap(&s.blocks) + heap(&s.biomes)).sum::<usize>();
-            light += chunk.sky.iter().chain(chunk.block_light.iter()).filter(|l| !matches!(l, chunk::Light::Uniform(_))).count() * 2048;
+            light += chunk.sky.iter().chain(chunk.block_light.iter()).filter(|l| l.uniform().is_none()).count() * 2048;
             java += f.java.read().as_ref().map_or(0, |j| j.raw.len() + j.spliced.deflated.len());
         }
         let mut extra = Vec::new();
         for f in far.state.chunks.lock().values() {
-            crate::nbt::write_root(&f.chunk.glance().extra, &mut extra);
+            crate::nbt::write_root(&f.chunk.glance().extra.see(), &mut extra);
         }
         eprintln!("extra per chunk as NBT: {} bytes; block entities {}", extra.len() / n as usize, far.state.chunks.lock().values().map(|f| f.chunk.glance().block_entities.len()).sum::<usize>());
         eprintln!("per surface chunk: blocks and biomes {} bytes, light {} bytes, Java packet {} bytes", blocks / n as usize, light / n as usize, java / n as usize);

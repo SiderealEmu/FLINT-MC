@@ -33,15 +33,18 @@ pub mod follow;
 mod hollow;
 pub mod reveal;
 mod heights;
+pub mod extra;
 pub mod held;
 pub mod flat;
 mod packing;
 pub mod pipeline;
+mod read;
 pub mod ready;
 pub mod stow;
 pub mod region;
 pub mod safe_spawn;
 pub mod sites;
+mod slim;
 pub mod ticks;
 pub mod view;
 pub mod walks;
@@ -310,7 +313,7 @@ impl LiveChunk {
                 t.layers.iter_mut().zip(layers).for_each(|(to, l)| *to = l);
             }
             let other = |s: u16| !registry().info(s).has(flag::CONDUCTOR);
-            t.solid = c.sections.iter().take(32).enumerate().filter(|(_, s)| !s.blocks.may_have(&other)).fold(0, |bits, (i, _)| bits | 1 << i);
+            t.solid = c.sections.iter().take(32).enumerate().filter(|(_, s)| !s.blocks.may_have(other)).fold(0, |bits, (i, _)| bits | 1 << i);
             t.edit = edit;
         }
         self.chunk.look();
@@ -382,6 +385,9 @@ impl Near {
         }
     }
 }
+
+/// For how long players have been near a saved chunk.
+const INHABITED: &str = "InhabitedTime";
 
 /// A chunk's two worldgen heightmaps (first free y per column), each None until asked for.
 pub type WgHeights = [Option<Box<[i32; 256]>>; 2];
@@ -610,11 +616,7 @@ fn find_portals(pos: ChunkPos, c: &Chunk) -> Vec<[i32; 3]> {
     let states = portal_states();
     let mut out = Vec::new();
     for (s, sec) in c.sections.iter().enumerate() {
-        let any = match &sec.blocks {
-            chunk::Blocks::Single(st) => states.contains(st),
-            chunk::Blocks::Paletted { palette, .. } => palette.iter().any(|st| states.contains(st)),
-        };
-        if !any {
+        if !sec.blocks.may_have(|st| states.contains(&st)) {
             continue;
         }
         for i in 0..4096usize {
@@ -902,7 +904,7 @@ impl Terrain {
                 _ => "plains",
             });
             let mut c = Chunk::empty_in(biome.unwrap_or(0), d);
-            c.extra.insert("status", Tag::String("minecraft:full".into()));
+            c.extra.open().insert("status", Tag::String("minecraft:full".into()));
             c
         };
         let mut t = Terrain { template: Arc::new(if main { chunk::flat_template() } else { empty() }), pipeline: None, flat: None, flat_generator: OnceLock::new(), flat_pipeline: None };
@@ -1524,13 +1526,20 @@ impl World {
 
     /// The same from its bytes.
     fn read_part(&self, pos: ChunkPos, bytes: &[u8], whole: bool) -> Option<(Chunk, old::Done, Option<Compound>)> {
-        let parsed = nbt::read_root(bytes).map_err(|e| e.0).and_then(|mut c| {
+        let parsed = read::chunk(bytes).map_err(|e| e.0).and_then(|(mut c, sections)| {
+            // (One of another version has to be changed first, as tags.)
+            let ready = c.int("DataVersion") == Some(crate::data::generated::DATA_VERSION as i64) && sections.iter().any(|s| s.biomes.is_some());
+            if !ready {
+                c = nbt::read_root(bytes).map_err(|e| e.0)?;
+            }
             let done = self.bring_up_to_date(&mut c);
             if done == old::Done::Nothing || whole && done != old::Done::Full {
                 return Ok(None);
             }
-            let mut ch = Chunk::read_nbt(&c, self.dim)?;
-            self.biomes_of_blocks(pos, &c, &mut ch);
+            let mut ch = if ready { Chunk::read(&c, &sections, self.dim)? } else { Chunk::read_nbt(&c, self.dim)? };
+            if !ready {
+                self.biomes_of_blocks(pos, &c, &mut ch);
+            }
             let heights = if done == old::Done::Full { None } else { c.remove("Heightmaps") };
             ch.take_extra(c);
             Ok(Some((ch, done, heights.and_then(|h| if let Tag::Compound(h) = h { Some(h) } else { None }))))
@@ -1551,22 +1560,23 @@ impl World {
         }
         {
             let mut all = self.ticks.lock();
-            all.load_chunk(pos, &chunk.extra, self.game_time());
+            all.load_chunk(pos, &chunk.extra.see(), self.game_time());
             if let Some(fresh) = &chunk.fresh {
                 all.add_fresh(pos, fresh, self.dim, self.game_time());
             }
-        }
-        // (They are kept there from now on: as saved lists they weigh more than the blocks.)
-        if ticks::SAVED.iter().any(|k| chunk.extra.get(k).is_some()) {
-            let extra = &mut Arc::make_mut(&mut chunk).extra;
-            ticks::SAVED.iter().for_each(|k| drop(extra.remove(k)));
         }
         if chunk.fresh.is_some() {
             Arc::make_mut(&mut chunk).fresh = None;
         }
         let found = if generated { Vec::new() } else { find_tickers(&chunk) };
         let portals = if generated { Vec::new() } else { find_portals(pos, &chunk) };
-        let inhabited = chunk.extra.long("InhabitedTime").unwrap_or(0).max(0) as u64;
+        let inhabited = chunk.extra.see().long(INHABITED).unwrap_or(0).max(0) as u64;
+        // (All this is kept there from now on: as saved lists the ticks weigh more than the blocks,
+        // and without a time of its own a chunk has what most have.)
+        let told = |k: &str| ticks::SAVED.contains(&k) || k == INHABITED;
+        if chunk.extra.see().0.iter().any(|(k, _)| told(k)) {
+            Arc::make_mut(&mut chunk).extra.open().0.retain(|(k, _)| !told(k));
+        }
         let came = self.next_edit();
         let live = Arc::new(LiveChunk {
             inhabited: AtomicU64::new(inhabited),
@@ -1581,7 +1591,7 @@ impl World {
         if generated || dirty {
             self.changes.mark(pos);
         }
-        if live.chunk.read().extra.list("PostProcessing").is_some_and(|l| l.iter().any(|s| matches!(s, crate::nbt::Tag::List(_, v) if !v.is_empty()))) {
+        if live.chunk.read().extra.see().list("PostProcessing").is_some_and(|l| l.iter().any(|s| matches!(s, crate::nbt::Tag::List(_, v) if !v.is_empty()))) {
             self.post_pending.lock().push(pos);
         }
         if !found.is_empty() {
@@ -1600,7 +1610,7 @@ impl World {
     pub fn take_post_processing(&self, pos: ChunkPos) -> Vec<[i32; 3]> {
         use crate::nbt::Tag;
         let Some(l) = self.shards[pos.shard()].read().get(&pos).cloned() else { return Vec::new() };
-        let Some(Tag::List(_, secs)) = Arc::make_mut(&mut *l.chunk.write()).extra.remove("PostProcessing") else { return Vec::new() };
+        let Some(Tag::List(_, secs)) = Arc::make_mut(&mut *l.chunk.write()).extra.open().remove("PostProcessing") else { return Vec::new() };
         l.dirty.store(true, Ordering::Relaxed);
         l.generated.store(false, Ordering::Release);
         l.in_passing.store(true, Ordering::Relaxed);
@@ -2019,7 +2029,8 @@ impl World {
         let key = worldgen::structure::registry().defs[structure].full_id();
         if let Some(l) = self.existing(pos) {
             let c = l.chunk.read();
-            let start = c.extra.compound("structures").and_then(|s| s.compound("starts")).and_then(|s| s.compound(&key))?;
+            let extra = c.extra.see();
+            let start = extra.compound("structures").and_then(|s| s.compound("starts")).and_then(|s| s.compound(&key))?;
             let saved = start.int("references").unwrap_or(0) as i32;
             // A map made while the chunk was being generated counted on the start only.
             return Some(saved.max(self.structure_store().map_or(0, |st| st.map_references(pos.x, pos.z, structure))));
@@ -2036,12 +2047,12 @@ impl World {
         let key = worldgen::structure::registry().defs[structure].full_id();
         if let Some(l) = self.existing(pos) {
             let mut w = l.chunk.write();
-            let has = w.extra.compound("structures").and_then(|s| s.compound("starts")).is_some_and(|s| s.compound(&key).is_some());
+            let has = w.extra.see().compound("structures").and_then(|s| s.compound("starts")).is_some_and(|s| s.compound(&key).is_some());
             if !has {
                 return;
             }
             let chunk = Arc::make_mut(&mut *w);
-            if let Some(Tag::Compound(st)) = chunk.extra.get_mut("structures")
+            if let Some(Tag::Compound(st)) = chunk.extra.open().get_mut("structures")
                 && let Some(Tag::Compound(starts)) = st.get_mut("starts")
                 && let Some(Tag::Compound(start)) = starts.get_mut(&key)
             {
@@ -2560,8 +2571,8 @@ impl World {
     pub fn take_generated_entities(&self, pos: ChunkPos) -> Option<Vec<crate::nbt::Compound>> {
         use crate::nbt::Tag;
         let l = self.shards[pos.shard()].read().get(&pos).cloned()?;
-        l.chunk.read().extra.get("entities")?;
-        let list = Arc::make_mut(&mut *l.chunk.write()).extra.remove("entities");
+        l.chunk.read().extra.see().get("entities")?;
+        let list = Arc::make_mut(&mut *l.chunk.write()).extra.open().remove("entities");
         l.dirty.store(true, Ordering::Relaxed);
         match list {
             Some(Tag::List(_, v)) => Some(v.into_iter().filter_map(|t| if let Tag::Compound(c) = t { Some(c) } else { None }).collect()),
@@ -2681,7 +2692,7 @@ impl World {
             return;
         }
         let chunk = l.chunk.glance();
-        if chunk.extra.get(pipeline::MISSING).is_some() {
+        if chunk.extra.see().get(pipeline::MISSING).is_some() {
             return;
         }
         let mut buf = take_buffer();
@@ -2700,7 +2711,7 @@ impl World {
     /// A chunk as it is saved. `ticks` writes its scheduled ticks.
     fn saved_form(&self, pos: ChunkPos, chunk: &Chunk, inhabited: u64, buf: &mut Vec<u8>, ticks: impl FnOnce(&mut Vec<u8>)) {
         let mut c = chunk.frame_nbt(pos.x, pos.z);
-        c.insert("InhabitedTime", Tag::Long(inhabited as i64));
+        c.insert(INHABITED, Tag::Long(inhabited as i64));
         ticks::SAVED.iter().for_each(|k| drop(c.remove(k)));
         self.past.save_heights(pos, &mut c);
         chunk.write_nbt(&c, buf, ticks);
@@ -3565,7 +3576,7 @@ mod tests {
                     assert_eq!(w.get_block(3, 0, 5), ids::BEDROCK);
                     assert_eq!(w.get_block(3, 127, 5), ids::BEDROCK);
                     assert_eq!(w.sky_light(3, 200, 5), 0);
-                    assert!(c.sky.iter().all(|l| matches!(l, chunk::Light::Uniform(0))));
+                    assert!(c.sky.iter().all(|l| l.uniform() == Some(0)));
                     assert_eq!(w.set_block(3, 300, 5, ids::STONE), None);
                     assert_eq!(w.set_block(3, -5, 5, ids::STONE), None);
                 } else {
@@ -3594,7 +3605,7 @@ mod tests {
             assert_eq!(w.get_block(4, 100, 4), glow);
             assert_eq!(w.block_light(4, 101, 4), 14);
             if d == Dim::Nether {
-                assert!(got.sky.iter().all(|l| matches!(l, chunk::Light::Uniform(0))));
+                assert!(got.sky.iter().all(|l| l.uniform() == Some(0)));
             }
             // Chunk packets cover only the range (16 sections; Bedrock's Nether 8).
             let tail = encode::bedrock_tail(&got, pos);

@@ -476,6 +476,8 @@ struct Conn {
     cracking: cracks::Cracks,
     /// The block this player digs.
     digging: cracks::Digging,
+    /// The half of a bed, a door or a tall plant that broke last, where its other half is, and when.
+    half_broken: Option<([i32; 3], [i32; 3], Instant)>,
     /// A teleport the client has not shown it took yet: where to, and how many inputs came
     /// since (`auth_input` ignores their positions meanwhile).
     tp_wait: Option<(Pos, u8)>,
@@ -780,6 +782,7 @@ impl Conn {
             thunder: 0.0,
             cracking: Default::default(),
             digging: Default::default(),
+            half_broken: None,
             tp_wait: None,
             pings: Default::default(),
             clock: Default::default(),

@@ -296,9 +296,6 @@ impl Behavior for Vex {
     }
     fn ai_step(&self, m: &mut Mob, cx: &mut Cx) {
         refresh_owner(m, cx);
-        // Bedrock shows its target as actor data (BDS 1.26.71, probe `evoker`).
-        let target = m.target.filter(|&id| cx.scene.get(id).is_some_and(|t| t.alive())).unwrap_or(0);
-        m.data.set_attack_pose(0, false, target);
     }
     fn save(&self, m: &Mob, c: &mut Compound) {
         if let Some(b) = bound(m) {

@@ -157,8 +157,7 @@ pub fn perform_attack(m: &mut Mob, cx: &mut Cx, target: &Ent, power: f32) {
             // `CrossbowItem.getShotPitch`.
             let pitch = if i == 0 { 1.0 } else { 1.0 / (m.rng.float() * 0.5 + 1.8) + if i & 1 == 1 { 0.63 } else { 0.43 } };
             // BDS 1.26.71: a pillager's shot is its own "shoot".
-            let bedrock = if m.ty == ty::PILLAGER { "shoot" } else { "crossbow.shoot" };
-            combat::mob_sound(m, cx, "item.crossbow.shoot", bedrock, 1.0, pitch);
+            combat::mob_sound(m, cx, "item.crossbow.shoot", "shoot", 1.0, pitch);
             combat::damage_item(m, cx, s, if rocket { 3 } else { 1 });
             if m.equipment[s].is_empty() {
                 break;

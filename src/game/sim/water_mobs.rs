@@ -23,7 +23,13 @@ impl Sim {
         if let Some(ty) = particle::by_name(&format!("minecraft:{name}"))
             && let Ok(p) = particle::parse(ty, Some(&options))
         {
-            self.broadcast_near(pos, 32.0, Event::Cmd(Arc::new(CmdEvent::Particle { particle: p, force: false, pos, delta, speed, count })));
+            let ev = Event::Cmd(Arc::new(CmdEvent::Particle { particle: p, force: false, pos, delta, speed, count }));
+            // (Bedrock clients make a squid's ink themselves: `Action::ActorEvent`.)
+            if name.ends_with("squid_ink") {
+                self.broadcast_near_java(pos, 32.0, ev);
+            } else {
+                self.broadcast_near(pos, 32.0, ev);
+            }
         }
     }
 
@@ -53,6 +59,21 @@ impl Sim {
         if let Some(particle) = particle::by_name(&format!("minecraft:{name}")).and_then(|ty| particle::parse(ty, None).ok()) {
             self.broadcast_near(pos, 32.0, Event::Cmd(Arc::new(CmdEvent::Drifting { particle, pos, spread, speed, random })));
         }
+    }
+
+    /// An enderman's way from one place to the next, as Mojang's Bedrock server tells it
+    /// (BDS 1.26.71).
+    pub(super) fn teleport_trail(&self, from: [f64; 3], to: [f64; 3]) {
+        const TELEPORT_TRAIL: i32 = 2023;
+        let mut tag = Compound::new();
+        tag.insert("Count", Tag::Int(128));
+        tag.insert("DirScale", Tag::Float(0.2));
+        for (name, v) in ["Startx", "Starty", "Startz", "Endx", "Endy", "Endz"].into_iter().zip(from.into_iter().chain(to)) {
+            tag.insert(name, Tag::Float(v as f32));
+        }
+        tag.insert("Variationx", Tag::Float(0.6));
+        tag.insert("Variationy", Tag::Float(2.9));
+        self.broadcast_near(from, 64.0, Event::BedrockLevelEventNbt { pos: from, id: TELEPORT_TRAIL, body: super::gameevent::bedrock_nbt_body(&tag) });
     }
 
     /// `MobEffectUtil.addEffectToPlayersAround` for an elder guardian: Mining Fatigue III for
