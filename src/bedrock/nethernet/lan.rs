@@ -28,6 +28,11 @@ const ACK: u16 = 4;
 const VERSION: u64 = 1;
 /// ServerData format version.
 const DATA_VERSION: u8 = 7;
+/// Signals remembered, and answers waiting to be acknowledged: more come from no LAN party.
+const MAX_SEEN: usize = 4096;
+const MAX_PENDING: usize = 256;
+/// Requests for our details answered in a second.
+const MAX_ANSWERS: u32 = 500;
 /// Vanilla's repeat delays for an unacknowledged reliable packet.
 const RESEND: [u64; 7] = [100, 200, 400, 500, 500, 500, 500];
 /// Message packets declare at most this much data in their length fields (vanilla quirk).
@@ -195,6 +200,7 @@ pub async fn serve(hub: Arc<Hub>, sock: UdpSocket) {
     let mut answered: HashMap<(u64, u64), (String, Instant)> = HashMap::new();
     let mut buf = vec![0u8; 2048];
     let mut sweep = Instant::now();
+    let (mut second, mut asked) = (Instant::now(), 0u32);
     let mut gate = crate::upgrade::gate();
     loop {
         // During a live update discovery waits in the socket; afterwards it is the next
@@ -214,6 +220,13 @@ pub async fn serve(hub: Arc<Hub>, sock: UdpSocket) {
                 }
                 match h.id {
                     REQUEST => {
+                        if second.elapsed() >= Duration::from_secs(1) {
+                            (second, asked) = (Instant::now(), 0);
+                        }
+                        asked += 1;
+                        if asked > MAX_ANSWERS {
+                            continue;
+                        }
                         let data = server_data(&hub);
                         let mut hex = String::with_capacity(data.len() * 2);
                         for b in &data {
@@ -245,6 +258,9 @@ pub async fn serve(hub: Arc<Hub>, sock: UdpSocket) {
                         let Some((inner, msg)) = parse_payload(&body[24..]) else { continue };
                         if inner.id != MESSAGE || inner.sender != h.sender {
                             continue;
+                        }
+                        if seen.len() >= MAX_SEEN || pending.len() >= MAX_PENDING {
+                            continue; // (it is sent again until it is acknowledged)
                         }
                         let mut ack = Vec::with_capacity(24);
                         ack.extend_from_slice(&h.sender.to_le_bytes());
@@ -290,9 +306,6 @@ pub async fn serve(hub: Arc<Hub>, sock: UdpSocket) {
             sweep = Instant::now();
             seen.retain(|_, t| t.elapsed() < Duration::from_secs(15));
             answered.retain(|_, (_, t)| t.elapsed() < Duration::from_secs(30));
-            if seen.len() > 4096 {
-                seen.clear();
-            }
         }
     }
 }
@@ -326,7 +339,9 @@ fn signal(hub: &Arc<Hub>, text: &str, peer: u64, from: SocketAddr, answered: &mu
                     format!("CONNECTERROR {id} {ERR_ANSWER}")
                 }
             };
-            answered.insert((peer, id), (reply.clone(), Instant::now()));
+            if answered.len() < MAX_SEEN {
+                answered.insert((peer, id), (reply.clone(), Instant::now()));
+            }
             Some(reply)
         }
         // Flint is ICE-lite: the client's candidates are learned from its checks.

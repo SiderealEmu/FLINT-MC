@@ -440,6 +440,10 @@ pub struct Registry {
     pub models: Vec<Model>,
     /// Whether the Java pack draws pictures on the screen (`plugin::pictures`).
     pub pictures: bool,
+    /// Whether players see their own body (`plugin::own_body`), and whether Bedrock's pack can
+    /// show it.
+    pub own_body: bool,
+    pub own_body_on_bedrock: bool,
     /// By id.
     sounds: Vec<Sound>,
     /// By id.
@@ -948,6 +952,8 @@ pub struct Declared {
     pub notes: Vec<String>,
     /// Some plugin shows pictures on players' screens (`plugin::pictures`).
     pub pictures: bool,
+    /// Some plugin has players see their own body (`plugin::own_body`).
+    pub own_body: bool,
     pub sounds: Vec<(String, super::CustomSound)>,
     pub mobs: Vec<(String, super::CustomMob)>,
     /// Files of their own for the packs, and what the companion mod is told (`plugin::pack_files`).
@@ -977,6 +983,9 @@ pub struct Checked {
     icons: Vec<(String, CustomIcon)>,
     models: Vec<Model>,
     pictures: bool,
+    own_body: bool,
+    /// What Mojang's file says of how players look on Bedrock, to add their own body to.
+    looks_of_players: Option<serde_json::Value>,
     sounds: Vec<Sound>,
     mobs: Vec<OwnMob>,
     extra: Extra,
@@ -1203,6 +1212,7 @@ pub fn check(mut declared: Declared) -> Checked {
             icons.push((id, ic));
         }
     }
+    let looks_of_players = declared.own_body.then(super::own_body::looks_of_players).flatten();
     let extra = pack_files::check(declared.pack_files, declared.look);
     let moves = player_moves::check(declared.player_animations);
     let order = blocks.iter().map(|(id, _)| id.clone()).chain(items.iter().map(|(id, _)| id.clone())).collect();
@@ -1298,7 +1308,7 @@ pub fn check(mut declared: Declared) -> Checked {
     let skins = skins::check(declared.skins, &mut left_out);
     let actors: std::collections::HashSet<&str> = models.iter().map(|m| m.id.as_str()).chain(mobs::shapes_of(&mobs).map(|s| s.actor.as_str())).collect();
     let paintings = arts::settle(declared.paintings, |name| actors.contains(name));
-    Checked { names: declared.names, order, items, blocks, icons, models, pictures: declared.pictures, sounds, mobs, extra, moves, skins, paintings, translated: Names::new(declared.languages), left_out }
+    Checked { names: declared.names, order, items, blocks, icons, models, pictures: declared.pictures, own_body: declared.own_body, looks_of_players, sounds, mobs, extra, moves, skins, paintings, translated: Names::new(declared.languages), left_out }
 }
 
 /// The plugins' categories in Bedrock's creative inventory: one for each plugin in each tab it
@@ -1371,6 +1381,7 @@ impl Checked {
             && self.sounds.is_empty()
             && self.mobs.is_empty()
             && !self.pictures
+            && !self.own_body
             && self.extra.is_empty()
             && self.moves.is_empty()
             && self.skins.is_empty()
@@ -1515,7 +1526,7 @@ impl Registry {
             return None;
         }
         let only_biomes = checked.adds_nothing();
-        let Checked { names, order, items: plain, blocks: declared, icons: pictures, models, pictures: on_screen, sounds, mut mobs, extra, moves, skins, paintings, translated, .. } = checked;
+        let Checked { names, order, items: plain, blocks: declared, icons: pictures, models, pictures: on_screen, own_body, looks_of_players, sounds, mut mobs, extra, moves, skins, paintings, translated, .. } = checked;
         // Items and the blocks' items in one list, by id.
         enum Src<'a> {
             Item(&'a CustomItem),
@@ -1728,7 +1739,7 @@ impl Registry {
         }
         let mut reg = Registry {
             java: java_pack(&items, &item_art, &blocks, &block_textures, &icons, &icon_textures, &models, &sounds, &mobs, &skins, &paintings, on_screen, &translated, &extra.java),
-            bedrock: bedrock_pack(&items, &item_art, &blocks, &block_textures, &icons, &icon_textures, &models, &sounds, &mobs, &paintings, &categories, &moves, &super::biome_looks::own(), &translated, &extra.bedrock),
+            bedrock: bedrock_pack(&items, &item_art, &blocks, &block_textures, &icons, &icon_textures, &models, &sounds, &mobs, &paintings, &categories, &moves, &super::biome_looks::own(), looks_of_players.as_ref(), &translated, &extra.bedrock),
             carrier,
             items,
             categories,
@@ -1736,6 +1747,8 @@ impl Registry {
             icons,
             models,
             pictures: on_screen,
+            own_body,
+            own_body_on_bedrock: looks_of_players.is_some(),
             sounds,
             mobs,
             extra: extra.packed(),
@@ -1766,7 +1779,7 @@ impl Registry {
     /// The pack Bedrock clients get: none when all that plugins add is for Java (pictures,
     /// skins).
     pub fn bedrock_pack(&self) -> Option<&BedrockPack> {
-        (!(self.items.is_empty() && self.icons.is_empty() && self.models.is_empty() && self.sounds.is_empty() && self.extra.bedrock.is_empty() && self.moves.is_empty() && mobs::shapes_of(&self.mobs).next().is_none() && self.paintings.is_empty()) || super::biome_looks::any()).then_some(&self.bedrock)
+        (!(self.items.is_empty() && self.icons.is_empty() && self.models.is_empty() && self.sounds.is_empty() && self.extra.bedrock.is_empty() && self.moves.is_empty() && mobs::shapes_of(&self.mobs).next().is_none() && self.paintings.is_empty() && !self.own_body_on_bedrock) || super::biome_looks::any()).then_some(&self.bedrock)
     }
 
     /// What the companion mod is told of how the world looks (`plugin::pack_files`).
@@ -2839,6 +2852,7 @@ fn bedrock_pack(
     categories: &[Category],
     moves: &[Move],
     biomes: &[super::biome_looks::OwnBiome],
+    looks_of_players: Option<&serde_json::Value>,
     names: &Names,
     own_files: &BTreeMap<String, Vec<u8>>,
 ) -> BedrockPack {
@@ -3033,6 +3047,10 @@ fn bedrock_pack(
     }
     sounds::bedrock_files(added_sounds, &mut files);
     player_moves::bedrock_files(moves, &mut files);
+    if let Some(looks) = looks_of_players {
+        let worn = |it: &Item| items.iter().zip(item_art).any(|(i, art)| i.id == it.id && art.as_ref().is_some_and(|a| a.worn.is_some()));
+        super::own_body::bedrock_files(looks.clone(), items, worn, &mut files);
+    }
     names.bedrock_files(&lang, &mut files);
     let made = files.iter().map(|(path, _)| path.clone()).collect();
     files.extend(pack_files::beside("Bedrock", own_files, &made).into_iter().map(|(path, data)| (path.clone(), data.clone())));

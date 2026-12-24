@@ -7,9 +7,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 /**
  * The shader pack: the mod's own programs ({@code flint_look} in the jar) with the server's
@@ -49,6 +51,17 @@ final class LookPack {
             if (!Files.exists(to) || !Arrays.equals(Files.readAllBytes(to), e.getValue())) {
                 Files.createDirectories(to.getParent());
                 Files.write(to, e.getValue());
+                changed = true;
+            }
+        }
+        // What an earlier version of the mod put there would be read as well.
+        List<Path> there;
+        try (Stream<Path> all = Files.walk(shaders)) {
+            there = all.filter(Files::isRegularFile).toList();
+        }
+        for (Path file : there) {
+            if (!files.containsKey(shaders.relativize(file).toString().replace('\\', '/'))) {
+                Files.delete(file);
                 changed = true;
             }
         }

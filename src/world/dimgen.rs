@@ -12,6 +12,9 @@ use crate::data::start_files::{self, full};
 use crate::nbt::{Compound, Tag};
 use serde_json::{Value, json};
 
+/// Where the generator of a plugin's world names the only structure sets it has.
+pub const SETS: &str = "flint:structure_sets";
+
 /// A dimension's `ChunkGenerator`.
 pub enum Terrain {
     Noise(Noise),
@@ -27,6 +30,8 @@ pub enum Terrain {
 pub struct Noise {
     pub settings: Value,
     pub source: Source,
+    /// Of all structure sets, only these (`flint:structure_sets`: a world of a plugin's).
+    pub sets: Option<Vec<String>>,
 }
 
 impl Noise {
@@ -38,6 +43,9 @@ impl Noise {
     pub fn generator(&self, seed: i64, d: Dim) -> Result<Generator, String> {
         let mut g = Generator::with_settings(&self.settings, self.source.clone(), seed, d.min_y(), d.height())?;
         g.added = super::worldgen::feature::added::of(d);
+        if let Some(sets) = &self.sets {
+            g.only_structures(sets);
+        }
         Ok(g)
     }
 }
@@ -162,7 +170,9 @@ pub fn parse_stem(v: &Value) -> Result<Terrain, String> {
                     return Err(format!("unknown noise settings {id}"));
                 }
             }
-            Ok(Terrain::Noise(Noise { settings: settings.clone(), source: Source::parse(g.get("biome_source").ok_or("noise generator without a biome source")?)? }))
+            let source = Source::parse(g.get("biome_source").ok_or("noise generator without a biome source")?)?;
+            let sets = g.get(SETS).and_then(Value::as_array).map(|l| l.iter().filter_map(|s| s.as_str().map(String::from)).collect());
+            Ok(Terrain::Noise(Noise { settings: settings.clone(), source, sets }))
         }
         "flat" => {
             let parsed = FlatSettings::from_json(g.get("settings").ok_or("flat generator without settings")?);

@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.100.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.102.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [JavaScript and TypeScript](js/README.md), one for
 [Python](python/README.md), and example plugins.
 
@@ -733,7 +733,8 @@ own](#worlds-of-your-own)), and calls work in any of them.
   `entity_by_uuid`, `spawn_entity(kind, at, data)` (any vanilla entity or a mob of a plugin's own, with optional NBT such as
   `{CustomName:"Rex",NoAI:1b}`), `remove_entity`, `damage`, `set_health`, `teleport`,
   `velocity`, `set_velocity` and `add_velocity` (on top of how it moves already: a player
-  who walks goes on walking), `on_ground`, `set_on_fire` and `fire_ticks`, `eye_location`,
+  who walks goes on walking; a boat or animal a player steers is moved by that player's
+  game, which is told of the throw and carries it out), `on_ground`, `set_on_fire` and `fire_ticks`, `eye_location`,
   `set_entity_name`, `entity_data` and `merge_entity_data` (the entity's NBT, as `/data`
   shows it). `equipment` is what a mob holds and wears, and
   `set_equipment` changes one slot of it, with the chance that it drops:
@@ -2654,6 +2655,10 @@ server::spin_model(cog, ModelAxis::Y, 0.0)?;
   glides there, so spinning costs one small packet every few ticks. Bedrock players see
   an entity type of the plugin's own (`gems:cog`) that the Bedrock pack draws, and their
   game spins it by itself from the speed the server gives it.
+- A model may be drawn larger or smaller than a block: give it a scale with
+  `merge_entity_data(id, "{transformation:{scale:[4f,4f,4f]}}")`. Bedrock's entities have one
+  size for every direction, so they take the middle number (up and down). Players on both
+  editions then see the same size, and one model can stand for a picture many blocks wide.
 - A model is lit by the block its middle is in. Inside a solid block it is drawn dark on
   Java, so make the block of a machine `unseen()` or `see_through()` when the model stands
   in its place (the gems example's drive shaft), or put the model beside it (its gem
@@ -3412,7 +3417,8 @@ player.teleport(plots.at(0.5, -59.0, 0.5));
   of another ([below](#a-world-as-a-copy)); `own`, land the plugin makes itself
   ([below](#land-you-make-yourself)); or `generator`, the JSON a data pack would write into `dimension/<id>.json`, which can name
   noise settings and biomes the plugin brings as [files](#world-generation-and-other-data-pack-files).
-  Villages and the like are built only with `structures()`.
+  Villages and the like are built only with `structures()`, or of all structures some alone:
+  `only_structures(&["villages", "mazes:towers"])` names the game's sets of structures, or a data pack's.
 - **`dimension_type`** decides about the sky, the height, beds and water: the overworld's,
   unless the world is `like` another, `the_nether`, `the_end`, or one of a data pack. A
   type cannot be new while the server runs, because players' games are told of them when they
@@ -3491,7 +3497,20 @@ fn make_chunk(chunk: &mut LandChunk) -> Result<(), String> {
 - **`dress`** has the game put on the `stone` what belongs to the biome, down to snow, sand and
   bedrock; other blocks stay as they are. **`features()`** has it grow the biomes' trees and
   flowers and put their ores and other [additions](#ores-and-plants-in-the-land) into the
-  land. There are no caves and no structures but those you build. Mobs come as in the biomes named.
+  land. Mobs come as in the biomes named.
+- **`caves()`** has the game dig its caves through the ground, the wide ones and the winding ones,
+  with the water and lava that is in them. They go through stone, earth, sand, ores and whole blocks
+  of plugins' own; planks, bricks and whatever else you built stay, so a tunnel of bricks can run
+  through a cave. `sea_level(y)` says how high the water of your seas stands, if that is not 63,
+  so that caves under them are flooded and none of them runs dry; for a land without a sea, name
+  something far below it.
+- **`structures()`** (or `only_structures`) has the game build its villages, mineshafts, temples and
+  whatever else there is in the biomes named, where it finds the ground, and it levels the ground
+  under the houses as it does in its own land. A plugin's or a data pack's
+  [structures](#world-generation-and-other-data-pack-files) come too. `/locate`, maps and
+  [`find_place`](#records-borders-and-finding-places) find them, but no further away than eight times the distance there is
+  between two of a kind, as the land has to be made to look at it. A plugin that changes what
+  `make_chunk` does can end up with half a house where old land meets new.
 - **It should take a few milliseconds** a chunk: a player who flies sees a hundred new ones in a
   few seconds. After ten seconds it is stopped. A chunk that failed (an `Err`, a block nobody knows,
   a crash) is empty and is not saved, so it is made after all when somebody comes by again after
@@ -3506,11 +3525,15 @@ fn make_chunk(chunk: &mut LandChunk) -> Result<(), String> {
 ```json
 {
   "type": "minecraft:overworld",
-  "generator": {"type": "flint:plugin", "plugin": "hills", "land": "gentle", "biomes": ["meadow", "cherry_grove"], "features": true}
+  "generator": {"type": "flint:plugin", "plugin": "hills", "land": "gentle", "biomes": ["meadow", "cherry_grove"], "features": true,
+                "caves": true, "structures": ["minecraft:villages"], "sea_level": 63}
 }
 ```
 
-The example [`realms`](examples/realms/src/lib.rs) makes a maze and islands in the sky.
+(`"structures": true` for all of them.)
+
+The example [`realms`](examples/realms/src/lib.rs) makes a maze, islands in the sky, and hills with
+the game's caves and villages in them.
 
 #### Chunks that stay loaded
 
@@ -4168,6 +4191,24 @@ of the body done by then, or it turns back.) One that loops, or stays at its end
 Only looks change: the player's box, reach and speed stay. `on_blow` says when a player strikes, at
 somebody or at nothing, and how far the weapon had recharged. The
 [`duel`](examples/duel/src/lib.rs) example has a greatsword with three blows that follow each other.
+
+### Players see their own body
+
+Through their own eyes the game shows players a hand and nothing else. With one line in `content()`
+they look down and see themselves, with what they wear, walking, sneaking and sitting as they do:
+
+```rust
+Content::new().own_body()
+```
+
+- **Bedrock** players need nothing for it. A character creator's skin has a layout that the server's
+  pack cannot know: such a body is drawn in the colours of its shirt, trousers and shoes. Patterns on
+  armour (trims) do not show.
+- **Java** players see it with the [companion mod](../companion/README.md); without it nothing changes.
+- Head and arms are left out: the hand and what it holds are the game's own, as ever. While somebody
+  swims, crawls, glides or sleeps there is no body to see.
+- `player.show_own_body(false)` turns it off for one player, until they leave. Write down who wants
+  that, and say it again in `on_join`.
 
 ### Menus and the screen
 
@@ -5092,8 +5133,8 @@ The [`examples/`](examples) folder shows all of this.
 - [`almanac`](examples/almanac/src/lib.rs) knows where things come from: `/from` tells what makes,
   drops and sells an item, `/loot-in` what is in a loot table, and `/mix` what the things in your
   hotbar would make.
-- [`realms`](examples/realms/src/lib.rs) makes worlds chunk by chunk: a maze of hedges without an end, and
-  islands in the sky that the game puts grass, trees and ores on.
+- [`realms`](examples/realms/src/lib.rs) makes worlds chunk by chunk: a maze of hedges without an end,
+  islands in the sky that the game puts grass, trees and ores on, and hills with its caves and villages.
 - [`claims`](examples/claims/src/lib.rs) gives players land of their own, on which strangers can change
   nothing, from inside or from next door (see [protecting land](#protecting-land)).
 - [`kennel`](examples/kennel/src/lib.rs) keeps pets and horses safe from everybody but their owner: `/pets`

@@ -2437,7 +2437,7 @@ impl Sim {
     /// Mobs that died, burst or left in the turns of the entities: the block entities do not
     /// meet them any more.
     fn gone_mobs_go(&mut self) {
-        let gone = self.mobs.list.of_each(|id, m, out| {
+        let gone = self.mobs.list.seen_of_each(|id, m, out| {
             if m.removed {
                 out.push(id);
             }
@@ -2884,6 +2884,32 @@ impl Sim {
     #[allow(dead_code)]
     pub(super) fn entity_velocity(&self, id: i32) -> Option<[f64; 3]> {
         self.entities.get(&id).map(|e| e.vel).or_else(|| self.mobs.list.get(&id).map(|m| m.vel))
+    }
+
+    /// Set an entity's velocity, also that of a boat or a mount a player's own client moves:
+    /// the server's copy of it stands still between that client's moves, so only the client can
+    /// take the speed.
+    pub(super) fn throw_entity(&mut self, id: i32, vel: [f64; 3]) {
+        match self.moved_by(id) {
+            Some(p) => p.send(Event::MountVelocity { id, vel }),
+            None => self.set_entity_velocity(id, vel),
+        }
+    }
+
+    /// Add to an entity's velocity, also to that of what a player's own client moves.
+    pub(super) fn add_entity_velocity(&mut self, id: i32, by: [f64; 3]) {
+        let Some(v) = self.entity_velocity(id) else { return };
+        let vel = std::array::from_fn(|i| v[i] + by[i]);
+        match self.moved_by(id) {
+            Some(p) => p.send(Event::MountImpulse { id, push: by, vel }),
+            None => self.set_entity_velocity(id, vel),
+        }
+    }
+
+    /// The player whose own client moves a boat or a mount, if one does.
+    fn moved_by(&self, id: i32) -> Option<&Player> {
+        let driver = self.mobs.list.get(&id).filter(|m| !m.controlled_by_mob)?.controller?;
+        self.players.get(&driver).filter(|p| !p.server_steers)
     }
 
     /// Set an entity's velocity (a slime block launching it); viewers are told.

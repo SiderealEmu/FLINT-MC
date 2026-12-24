@@ -72,6 +72,8 @@ pub struct Record {
     boss: bool,
     /// The open container screen: window id and container type.
     screen: Option<(u8, u8)>,
+    /// The player does not want to see their own body (`own_body.rs`).
+    own_body_off: bool,
     day_cycle: bool,
     rain: f32,
     thunder: f32,
@@ -328,6 +330,7 @@ impl Conn {
         self.sneaking = rec.sneaking;
         self.loading_screen = rec.loading_screen;
         self.next_stack_id = rec.next_stack_id;
+        self.own_body.shown = !rec.own_body_off;
         (self.day_cycle, self.rain, self.thunder) = (rec.day_cycle, rec.rain, rec.thunder);
         self.split.sub = rec.sub;
         self.split.playfab_id = rec.playfab_id.clone();
@@ -425,6 +428,7 @@ impl Conn {
             objectives,
             boss,
             screen: self.screen.map(|(w, kind)| (w, survival::container_type(kind))),
+            own_body_off: !self.own_body.shown,
             day_cycle: self.day_cycle,
             rain: self.rain,
             thunder: self.thunder,
@@ -457,6 +461,7 @@ impl Conn {
             self.reg = Some(crate::upgrade::register(Edition::Bedrock));
         }
         self.login = None;
+        self.link.logged_in();
         self.id = join.id;
         self.sign_skin();
         self.pos = join.spawn;

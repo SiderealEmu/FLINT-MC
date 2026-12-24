@@ -28,6 +28,7 @@ fn nbt_payload(r: &mut Reader, id: u8, depth: u32) -> DResult<Tag> {
     if depth > MAX_DEPTH {
         return Err(DecodeError("nbt too deep"));
     }
+    crate::nbt::takes(2 * crate::nbt::TAG_BYTES)?;
     Ok(match id {
         1 => Tag::Byte(r.u8()? as i8),
         2 => Tag::Short(r.i16_le()?),
