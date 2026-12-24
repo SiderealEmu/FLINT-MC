@@ -187,12 +187,12 @@ impl Sim {
         if beam {
             self.broadcast_near(pos_f(pos), 16.0, sound(pos, POWER_SELECT));
         }
-        // Bedrock clients show the chosen effects from the block actor.
+        // Bedrock clients show the chosen effects from the block actor; Java's are not told.
         let [x, y, z] = pos;
         let state = self.world.get_block(x, y, z);
         // Block changes go out first, as vanilla sends them before block entity data.
         self.send_block_changes();
-        self.broadcast(Event::BlockEntityData { x, y, z, state, ty: "beacon", data: Arc::new(data) });
+        self.broadcast(Event::Fx(crate::game::blockfx::Fx::BlockActor { pos, state, data: Arc::new(data) }));
     }
 
     /// Everyone with this beacon's screen open sees its current data.

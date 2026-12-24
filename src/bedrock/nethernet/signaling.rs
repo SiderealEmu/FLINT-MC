@@ -9,6 +9,7 @@
 
 use super::Refused;
 use crate::bedrock::Hub;
+use crate::net::door::Door;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
@@ -18,8 +19,10 @@ use tokio::sync::Semaphore;
 
 const MAX_HEAD: usize = 16 * 1024;
 const MAX_BODY: usize = 64 * 1024;
-/// Requests handled at once; more connections wait in the kernel's backlog.
-const MAX_CONCURRENT: usize = 64;
+/// Requests handled at once, in all (more connections wait in the kernel's backlog) and
+/// from one address.
+const MAX_CONCURRENT: usize = 512;
+const MAX_EACH: usize = 16;
 const TIMEOUT: Duration = Duration::from_secs(10);
 
 /// How often the certificate's files are looked at for a renewed one.
@@ -135,6 +138,7 @@ pub async fn serve(hub: Arc<Hub>, listener: TcpListener, tls: Option<Arc<Certifi
         });
     }
     let limit = Arc::new(Semaphore::new(MAX_CONCURRENT));
+    let door = Door::new(MAX_EACH, MAX_CONCURRENT);
     let mut gate = crate::upgrade::gate();
     loop {
         let Ok(permit) = limit.clone().acquire_owned().await else { return };
@@ -155,9 +159,10 @@ pub async fn serve(hub: Arc<Hub>, listener: TcpListener, tls: Option<Arc<Certifi
                 continue;
             }
         };
+        let Some(ticket) = door.ticket(peer.ip()) else { continue };
         let (hub, tls) = (hub.clone(), tls.as_ref().and_then(|c| c.acceptor()));
         tokio::spawn(async move {
-            let _permit = permit;
+            let _place = (permit, ticket);
             let _ = stream.set_nodelay(true);
             if tokio::time::timeout(TIMEOUT, connection(hub, stream, peer, tls)).await.is_err() {
                 log::debug!("signaling {peer}: timed out");
@@ -340,10 +345,8 @@ async fn candidate_addrs(hub: &Hub, host: Option<&str>, local: Option<SocketAddr
         if let Ok(ip) = name.parse::<IpAddr>() {
             add(ip, false);
         } else if !name.is_empty() {
-            if let Ok(Ok(found)) = tokio::time::timeout(Duration::from_secs(2), tokio::net::lookup_host((name, port))).await {
-                for a in found.take(4) {
-                    add(a.ip(), false);
-                }
+            for ip in look_up(name.to_string(), port).await {
+                add(ip, false);
             }
         }
     }
@@ -357,6 +360,21 @@ async fn candidate_addrs(hub: &Hub, host: Option<&str>, local: Option<SocketAddr
         out.push(hub.addr);
     }
     out
+}
+
+/// The addresses of a name a client dialed. A look-up goes on after nobody waits for it any
+/// more, and takes a thread: only a few are under way at once.
+async fn look_up(name: String, port: u16) -> Vec<IpAddr> {
+    static UNDER_WAY: Semaphore = Semaphore::const_new(16);
+    let Ok(place) = UNDER_WAY.try_acquire() else { return Vec::new() };
+    let task = tokio::spawn(async move {
+        let _place = place;
+        tokio::net::lookup_host((name.as_str(), port)).await.map(|found| found.take(4).map(|a| a.ip()).collect())
+    });
+    match tokio::time::timeout(Duration::from_secs(2), task).await {
+        Ok(Ok(Ok(found))) => found,
+        _ => Vec::new(),
+    }
 }
 
 #[cfg(test)]

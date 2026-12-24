@@ -168,14 +168,19 @@ public class Validate {
         System.out.println("leftover " + data.readableBytes());
     }
 
+    static RegistryAccess DIMENSIONS; // packs' own dimensions
+
+    // Vanilla's registries, with the data packs in the folder VALIDATE_PACKS names if it is set.
     static RegistryAccess.Frozen fullRegistries() throws Exception {
-        var repo = net.minecraft.server.packs.repository.ServerPacksSource.createVanillaTrustedRepository();
+        String own = System.getenv("VALIDATE_PACKS");
+        var repo = own == null ? net.minecraft.server.packs.repository.ServerPacksSource.createVanillaTrustedRepository()
+            : net.minecraft.server.packs.repository.ServerPacksSource.createPackRepository(Path.of(own), new net.minecraft.world.level.validation.DirectoryValidator(p -> true));
         var pack = new net.minecraft.server.WorldLoader.PackConfig(repo, net.minecraft.world.level.WorldDataConfiguration.DEFAULT, false, true);
         var init = new net.minecraft.server.WorldLoader.InitConfig(pack, net.minecraft.commands.Commands.CommandSelection.DEDICATED, net.minecraft.server.permissions.LevelBasedPermissionSet.OWNER);
         java.util.concurrent.Executor ex = Runnable::run;
         return net.minecraft.server.WorldLoader.<Object, RegistryAccess.Frozen>load(init,
             ctx -> new net.minecraft.server.WorldLoader.DataLoadOutput<>(new Object(), ctx.datapackDimensions()),
-            (rm, res, layers, d) -> { RM = rm; res.updateComponentsAndStaticRegistryTags(); return layers.compositeAccess(); },
+            (rm, res, layers, d) -> { RM = rm; DIMENSIONS = layers.getLayer(net.minecraft.server.RegistryLayer.DIMENSIONS); res.updateComponentsAndStaticRegistryTags(); return layers.compositeAccess(); },
             ex, ex).get();
     }
 

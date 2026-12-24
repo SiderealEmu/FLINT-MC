@@ -6,6 +6,7 @@
 //! deflated one by one and inflated only when something asks for them.
 #![allow(dead_code)] // some fields are used by later milestones (enchanting, furnaces...)
 
+use rustc_hash::FxHashSet;
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
@@ -266,8 +267,8 @@ pub fn tags() -> &'static Tags {
 }
 
 /// Rebuild the block and item tags from the data pack files (`datapack_json`, which sees the
-/// packs' merged tags), after the data packs changed. `extra` lists the tags the packs add
-/// in other namespaces ("ns:path", by registry "block" or "item"). With no pack tags at all
+/// packs' merged tags), after the data packs changed. `extra` lists the tags the packs have
+/// (`minecraft:` left out), by registry "block" or "item". With no pack tags at all
 /// vanilla's own set comes back.
 pub fn rebuild_tags(pack_tags: bool, extra: &[(&str, String)]) {
     use std::sync::atomic::Ordering;
@@ -528,6 +529,9 @@ pub fn datapack_json(path: &str) -> Option<serde_json::Value> {
         if let Some(v) = super::start_files::get(path) {
             return v.map(|v| (**v).clone());
         }
+        if let Some(v) = super::start_files::early_tag(path) {
+            return v.map(|v| (*v).clone());
+        }
     }
     serde_json::from_slice(&crate::vanilla::datapack().get(path)?).ok()
 }
@@ -542,14 +546,17 @@ pub type Overlay = HashMap<String, Option<std::sync::Arc<serde_json::Value>>>;
 static OVERLAY_HAS_TAGS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// What the overlay says is not there of vanilla's own files: an entry "-recipe/" hides all of
-/// them under "recipe/" (the vanilla data pack is switched off, `/datapack disable vanilla`).
-static HIDDEN: parking_lot::RwLock<Vec<String>> = parking_lot::RwLock::new(Vec::new());
+/// them under "recipe/" (the vanilla data pack is switched off, `/datapack disable vanilla`), and
+/// one without contents that file (a pack takes it away).
+static HIDDEN: parking_lot::RwLock<(Vec<String>, FxHashSet<String>)> = parking_lot::RwLock::new((Vec::new(), FxHashSet::with_hasher(rustc_hash::FxBuildHasher)));
 
 static ANY_HIDDEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Whether one of vanilla's files is not there now, as its pack is switched off.
+/// Whether one of vanilla's files is not there now, as its pack is switched off or another
+/// pack takes it away.
 pub fn hidden(path: &str) -> bool {
-    ANY_HIDDEN.load(std::sync::atomic::Ordering::Acquire) && HIDDEN.read().iter().any(|p| path.starts_with(p.as_str()))
+    let of_overlay = |(all, one): &(Vec<String>, FxHashSet<String>)| one.contains(path) || all.iter().any(|p| path.starts_with(p.as_str()));
+    ANY_HIDDEN.load(std::sync::atomic::Ordering::Acquire) && of_overlay(&HIDDEN.read()) || super::start_files::gone(path)
 }
 
 /// How many times the tags were changed.
@@ -583,10 +590,13 @@ pub fn datapack_overlay_keys() -> Overlay {
 /// Replace the data packs' files (the commands' pack loader calls this on every reload that
 /// changes them), returning the ones they replace. `tags_changed` is to follow.
 pub fn replace_datapack_overlay(files: Overlay) -> Overlay {
-    OVERLAY_HAS_TAGS.store(true, std::sync::atomic::Ordering::Release);
+    if !OVERLAY_HAS_TAGS.swap(true, std::sync::atomic::Ordering::AcqRel) {
+        super::start_files::install_tags(Default::default());
+    }
     let off: Vec<String> = files.keys().filter_map(|k| k.strip_prefix('-')).map(str::to_string).collect();
-    ANY_HIDDEN.store(!off.is_empty(), std::sync::atomic::Ordering::Release);
-    *HIDDEN.write() = off;
+    let one: FxHashSet<String> = files.iter().filter(|(k, v)| v.is_none() && !k.starts_with('-') && !k.starts_with("tags/")).map(|(k, _)| k.clone()).collect();
+    ANY_HIDDEN.store(!off.is_empty() || !one.is_empty(), std::sync::atomic::Ordering::Release);
+    *HIDDEN.write() = (off, one);
     std::mem::replace(&mut *overlay().write(), files)
 }
 

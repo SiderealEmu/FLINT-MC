@@ -61,7 +61,7 @@ pub mod shade;
 pub mod mob;
 pub mod particle;
 pub mod physics;
-mod place;
+pub(crate) mod place;
 pub mod recipe;
 pub mod recipe_format;
 pub mod recipe_book;
@@ -166,13 +166,15 @@ pub struct Flight {
     pub flying: bool,
     /// Times creative mode's speed.
     pub speed: f32,
+    /// What their speed on foot is without anything that hastens or slows it.
+    pub walk: f32,
     /// A plugin holds them where they are (`hold-still`).
     pub still: bool,
 }
 
 impl Default for Flight {
     fn default() -> Flight {
-        Flight { allowed: false, flying: false, speed: 1.0, still: false }
+        Flight { allowed: false, flying: false, speed: 1.0, walk: 0.1, still: false }
     }
 }
 
@@ -186,7 +188,7 @@ impl Flight {
     /// this a Java client works out how much wider they see when they are faster than usual. With
     /// 0 it leaves the view alone, or it would zoom in on whoever is held still.
     pub fn wire_walk(&self) -> f32 {
-        if self.still { 0.0 } else { 0.1 }
+        if self.still { 0.0 } else { self.walk }
     }
 
     /// The game mode changed: one without flight ends it, unless a plugin allows it.
@@ -648,6 +650,9 @@ pub enum Event {
     /// (`plugin::player_moves`), or is done with it (None).
     #[serde(skip)]
     PlayerMove { id: i32, play: Option<usize> },
+    /// Whether this player sees their own body when they look down (`plugin::own_body`).
+    #[serde(skip)]
+    OwnBody { shown: bool },
     /// Something for a mod in this player's game (`plugin::mods`). Java only.
     #[serde(skip)]
     ToMod { channel: Arc<str>, data: Arc<[u8]> },
@@ -1031,8 +1036,8 @@ pub struct JoinInfo {
     pub dim: crate::world::dim::Dim,
     pub world: Arc<crate::world::World>,
     pub gamemode: u8,
-    /// In the air as when they left (spectators always).
-    pub flying: bool,
+    /// In the air as when they left (spectators always), and how fast their save lets them be.
+    pub flight: Flight,
     pub own: SpawnInfo,
     pub others: Vec<PlayerSnapshot>,
     /// The game time and every world clock.

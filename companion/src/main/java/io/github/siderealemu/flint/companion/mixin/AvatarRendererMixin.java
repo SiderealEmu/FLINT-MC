@@ -20,6 +20,7 @@ public abstract class AvatarRendererMixin {
     private void flint$pose(Avatar entity, AvatarRenderState state, float partialTicks, CallbackInfo ci) {
         BodyPose pose = Moves.of(entity.getId(), state.mainArm);
         ((PoseAccess) state).flint$setPose(pose);
+        ((PoseAccess) state).flint$setOwn(false);
         // The game's own swing would pull at the body too. (A player who only sees their hand
         // keeps it, unless the animation has something for the hand.)
         if (pose != null && pose.has(Move.RIGHT_ARM) && (pose.has(Move.VIEW) || !(entity instanceof LocalPlayer))) {

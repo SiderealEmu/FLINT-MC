@@ -420,6 +420,7 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   functions, biomes, features, carvers, structures, world presets), dimension files and
   dimension types, enchantments, paintings, songs, trades, animal variants and the rest;
   a broken file stops the start, `--safeMode` starts without packs
+- [x] Data packs that take away files of the packs below them (`filter` in `pack.mcmeta`)
 - [x] Data packs: dimensions of their own, as many as they like, each with its world border,
   weather, saves and force-loaded chunks
 - [x] Data packs: worlds that reach below -64 or above 320, up to 4064 blocks tall (Bedrock
@@ -605,6 +606,8 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Whose a pet or a horse is, sitting, young ones, leads, saddles and lightning for plugins (API 0.98)
 - [x] What plugins may say in a fight: how far a blow throws, how soon the next one counts, who catches
   fire, who is saved from death; breath and golden hearts (API 0.99)
+- [x] Mobs and persons that follow, stay at a post, walk their rounds or keep away for a plugin, and fight
+  whom it says, with blows or arrows (API 0.100)
 - [x] The owner sees what each plugin may do beyond the game itself (type commands, ban, make operators,
   change settings) and forbids what it should not: `/plugins forbid` and `allow`
 - [x] Plugins that let shots fly on through somebody, or keep a target or a bell from minding them
@@ -857,6 +860,9 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Fighting, for plugins: every blow as an event with whom it struck and how far the weapon had
   recharged, weapons that are larger in the hand, and animations for players' bodies (Bedrock, and
   Java with the companion mod; other Java players see the nearest movement of the game's).
+- [x] Players see their own body when they look down, where a plugin wants it: Bedrock through the
+  server's pack, Java with the companion mod. Seen in the real Java game; Bedrock's side is worked
+  out from Mojang's files and tested by numbers, but nobody has seen it on a device yet.
 - [x] Trade screens with a plugin's own offers, and what villagers and wandering traders sell, for
   plugins. Tested with scripted clients of both editions.
 - [x] Templates, trees and whole structures put down by plugins: saved, shown to one player,
@@ -935,6 +941,7 @@ for what Flint already does):
 - [x] Live updates: a new Flint version takes over a running server while Java and Bedrock
   players stay connected ([how it works](docs/live-updates.md))
 - [x] Multi-core ticking, third part: the overworld, the Nether and the End tick side by side
+- [x] Multi-core ticking, fourth part: mobs think while blocks, growth and spawning have their turns
 - [x] Multi-core ticking, first part: mobs think on every core, with the same results as on one
   (`multi_core_ticking` in flint.toml turns it off)
 - [x] Multi-core ticking, second part: redstone, water and lava on every core, same results

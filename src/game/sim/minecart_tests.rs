@@ -449,7 +449,15 @@ fn only_an_operator_in_creative_sets_a_command_cart() {
     t.console_command(&format!("op {name}"), false);
     t.interact_mob(a, c, 0);
     assert!(events(&mut rx).iter().any(|e| matches!(&**e, Event::CommandCartScreen { entity } if *entity == c)));
-    t.set_cart_command(a, c, "say yes".into(), true);
+    let mut told = |t: &mut Sim, command: &str| {
+        t.set_cart_command(a, c, command.into(), true);
+        events(&mut rx).iter().find_map(|e| if let Event::Message { text, .. } = &**e { Some(text.to_plain()) } else { None })
+    };
+    assert_eq!(told(&mut t, ""), None, "nothing is said of no command");
+    t.rules.set("command_blocks_work", 0);
+    assert!(told(&mut t, "say yes").is_some_and(|m| m != "Command set: say yes"), "it will not run");
+    t.rules.set("command_blocks_work", 1);
+    assert_eq!(told(&mut t, "say yes").as_deref(), Some("Command set: say yes"));
     assert_eq!(command(&t), "say yes");
     // Not in survival, operator or not.
     t.players.get_mut(&a).unwrap().gamemode = 0;

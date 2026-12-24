@@ -18,7 +18,8 @@ impl Sim {
         self.add_effect_from(id, new, None)
     }
 
-    /// `addEffect` with the entity that gives it.
+    /// `addEffect` with the entity that gives it. The dead take effects as well, on
+    /// Bedrock for as long as their body lasts.
     pub(super) fn add_effect_from(&mut self, id: i32, new: Effect, source: Option<i32>) -> bool {
         if !self.plugin_effect(id, &new, source) {
             return false;
@@ -147,8 +148,8 @@ impl Sim {
         // (Plugins are asked about healing once all effects had their turn.)
         let ask = self.plugins.wants(crate::plugin::Ev::Heal);
         let Some(mut p) = self.players.get_mut(&id) else { return };
-        // (`tickDeath` comes first: with the body go its effects.)
-        if p.effects.is_empty() || p.laid_to_rest() && p.snap.edition == Edition::Bedrock || p.dead && p.death_ticks == 19 {
+        // (`tickDeath` comes first: with the body go its effects. New ones run on without it.)
+        if p.effects.is_empty() || p.dead && (p.death_ticks == 19 || p.snap.edition == Edition::Bedrock) {
             return;
         }
         let age = p.age as i32;
@@ -164,6 +165,8 @@ impl Sim {
             if keep && e.acts(tick_count) {
                 let amp = e.amplifier;
                 match e.id {
+                    // (Nothing heals the dead.)
+                    effect::REGENERATION | effect::INSTANT_HEALTH if p.dead => {}
                     effect::REGENERATION => {
                         let max = p.max_health();
                         if ask {

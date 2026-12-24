@@ -268,6 +268,7 @@ pub const FLAG_USING_ITEM: i64 = 4;
 pub const FLAG_INVISIBLE: i64 = 5;
 pub const FLAG_IGNITED: i64 = 10;
 pub const FLAG_SHOW_NAME: i64 = 14;
+pub const FLAG_NO_AI: i64 = 16;
 pub const FLAG_CLIMB: i64 = 19;
 pub const FLAG_GLIDING: i64 = 32;
 pub const FLAG_BREATHING: i64 = 35;
@@ -391,7 +392,7 @@ mod ability_tests {
         assert_eq!(ability_values(2) & ABILITY_BUILD_MINE, 0, "adventure players neither build nor mine");
         assert!(ability_values(3) & ABILITY_NO_CLIP != 0);
         // A plugin lets a survival player fly; one without leave stays on the ground.
-        let mut f = crate::game::Flight { allowed: true, flying: true, speed: 2.0, still: false };
+        let mut f = crate::game::Flight { allowed: true, flying: true, speed: 2.0, ..Default::default() };
         assert_eq!(with_flight(ability_values(0), &f), ABILITY_SURVIVAL | ABILITY_MAY_FLY | ABILITY_FLYING);
         f.allowed = false;
         assert_eq!(with_flight(ability_values(0), &f), ABILITY_SURVIVAL);

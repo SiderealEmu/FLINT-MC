@@ -66,17 +66,17 @@ pub use bindings::flint::plugin::types::{
 };
 
 pub use bindings::flint::plugin::types::{
-    Advancement, AdvancementProgress, AmountOutcome, AreaPlacing, ArmMotion, ArmMotionKind, AttributeChange, Ban, BedBlock, BlockArea, BlockClick, BlockSounds,
-    Blow, BoltCause, Border, BorderMove, Breath, Building, BuildingEntity, BuildingFormat, CameraShot, Click, CreativeTab, CustomEnchantment, DamageOutcome,
-    DataHolder, Disguise, Drops, DropsOutcome, DyingOutcome, Ease, EnchantOffer, EnchantOutcome, EnchantmentAttribute, EnchantmentFound, ExperienceOutcome,
-    FireCause, FishOutcome, FishWaitOutcome, FlatLayer, FluidMeeting, FluidSpec, FoundPlace, HealCause, HealOutcome, HeldPose, HeldSpec, HeldStage, InHand,
-    ItemInfo, ItemTraits, ItemUse, KnockbackCause, KnockbackOutcome, KnownPlayer, KnownTrade, LanguageTexts, LayeredOre, LeadEnd, Leftover, LightLevel,
-    LookSetting, LootCondition, LootLine, MachineOutcome, Made, MadeChunk, MadeOutcome, Mark, MarkPlace, MenuKeeping, MessagePart, MobState, NameTag, Named,
-    NewWorld, Npc, NpcPose, NpcSkin, Objective, Onlookers, OpenSlot, Operator, OreBed, Origin, OwnLand, PackEdition, PackFile, PlaceKind, PlainMove,
-    PlayerAnimations, PlayerDrops, PlayerDropsOutcome, PortalWay, Product, Raid, RaidState, RaidStep, Rarity, RecipeInfo, RecipePlace, Reply, SaplingSpec,
-    ScorePlace, ScreenSlot, ServerList, Shot, ShownBlock, SkinParts, SlotChange, SlotUse, SocketEnd, SocketEvent, SocketMessage, StructureClick,
-    StructureClicks, StructureHit, StructurePos, TagKind, TcpCaller, TcpEvent, Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn,
-    TextColour, TradeOffer, Tree, WantedChunk, WorldGround,
+    Advancement, AdvancementProgress, AmountOutcome, AreaPlacing, ArmMotion, ArmMotionKind, AttributeChange, AvoidTask, Ban, BedBlock, BlockArea, BlockClick,
+    BlockSounds, Blow, BoltCause, Border, BorderMove, Breath, Building, BuildingEntity, BuildingFormat, CameraShot, Click, CreativeTab, CustomEnchantment,
+    DamageOutcome, DataHolder, Disguise, Drops, DropsOutcome, DyingOutcome, Ease, EnchantOffer, EnchantOutcome, EnchantmentAttribute, EnchantmentFound,
+    ExperienceOutcome, FightWay, Fighter, FireCause, FishOutcome, FishWaitOutcome, FlatLayer, FluidMeeting, FluidSpec, FollowTask, FoundPlace, HealCause,
+    HealOutcome, HeldPose, HeldSpec, HeldStage, InHand, ItemInfo, ItemTraits, ItemUse, KnockbackCause, KnockbackOutcome, KnownPlayer, KnownTrade,
+    LanguageTexts, LayeredOre, LeadEnd, Leftover, LightLevel, LookSetting, LootCondition, LootLine, MachineOutcome, Made, MadeChunk, MadeOutcome, Mark,
+    MarkPlace, MenuKeeping, MessagePart, MobState, MobTask, NameTag, Named, NewWorld, Npc, NpcPose, NpcSkin, Objective, Onlookers, OpenSlot, Operator, OreBed,
+    Origin, OwnLand, PackEdition, PackFile, PatrolTask, PlaceKind, PlainMove, PlayerAnimations, PlayerDrops, PlayerDropsOutcome, PortalWay, Product, Raid,
+    RaidState, RaidStep, Rarity, RecipeInfo, RecipePlace, Reply, SaplingSpec, ScorePlace, ScreenSlot, ServerList, Shot, ShownBlock, SkinParts, SlotChange,
+    SlotUse, SocketEnd, SocketEvent, SocketMessage, StayTask, StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, TcpCaller, TcpEvent, Team,
+    TeamSide, TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree, WantedChunk, WorldGround,
 };
 
 mod area;
@@ -181,14 +181,14 @@ pub mod server {
 pub mod prelude {
     pub use crate::server;
     pub use crate::{
-        AmountOutcome, AreaPlacing, ArmMotionKind, AttributeChange, BlockArea, BlockClick, Blow, BoltCause, Border, Breath, Building, BuildingFormat,
-        CameraShot, Click, CustomEnchantment, DamageOutcome, DataHolder, Disguise, Drops, DropsOutcome, DyingOutcome, Ease, EnchantOffer, EnchantOutcome,
-        EnchantmentFound, ExperienceOutcome, FireCause, FishOutcome, FishWaitOutcome, FoundPlace, HealCause, HealOutcome, HeldPose, HeldSpec, ItemTraits,
-        ItemUse, KnockbackCause, KnockbackOutcome, KnownTrade, LeadEnd, Leftover, LootCondition, LootLine, MachineOutcome, Made, MadeOutcome, Mark, MarkPlace,
-        MenuItem, MessagePart, NameTag, Named, NewWorld, Npc, NpcPose, NpcSkin, Objective, Onlookers, OreBed, Origin, PlainMove, PlayerDrops,
-        PlayerDropsOutcome, PortalWay, PressedBy, Product, Raid, RaidState, RaidStep, Rarity, RecipeInfo, RecipePlace, Reply, ScorePlace, ScreenSlot,
-        ServerList, Shot, SkinParts, SlotChange, StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, Team, TeamSide, TeleportCause,
-        TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree,
+        AmountOutcome, AreaPlacing, ArmMotionKind, AttributeChange, AvoidTask, BlockArea, BlockClick, Blow, BoltCause, Border, Breath, Building,
+        BuildingFormat, CameraShot, Click, CustomEnchantment, DamageOutcome, DataHolder, Disguise, Drops, DropsOutcome, DyingOutcome, Ease, EnchantOffer,
+        EnchantOutcome, EnchantmentFound, ExperienceOutcome, FightWay, Fighter, FireCause, FishOutcome, FishWaitOutcome, FollowTask, FoundPlace, HealCause,
+        HealOutcome, HeldPose, HeldSpec, ItemTraits, ItemUse, KnockbackCause, KnockbackOutcome, KnownTrade, LeadEnd, Leftover, LootCondition, LootLine,
+        MachineOutcome, Made, MadeOutcome, Mark, MarkPlace, MenuItem, MessagePart, MobTask, NameTag, Named, NewWorld, Npc, NpcPose, NpcSkin, Objective,
+        Onlookers, OreBed, Origin, PatrolTask, PlainMove, PlayerDrops, PlayerDropsOutcome, PortalWay, PressedBy, Product, Raid, RaidState, RaidStep, Rarity,
+        RecipeInfo, RecipePlace, Reply, ScorePlace, ScreenSlot, ServerList, Shot, SkinParts, SlotChange, StayTask, StructureClick, StructureClicks,
+        StructureHit, StructurePos, TagKind, Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree,
     };
     pub use crate::{
         Announcement, ArmourLook, ArmourPiece, ArmourSpec, AwayPlayer, Ban, BarColor, BarStyle, BlockBoxesKind, BlockCause, BlockDrops, BlockHolds, BlockInfo,
@@ -726,6 +726,11 @@ pub trait Plugin: 'static {
     /// Somebody is an operator of another level now; with level 0 they are none any more. `was` is the
     /// level they had, 0 for none.
     fn on_operator(&mut self, who: Operator, was: u8) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A mob or a person is where they were sent ([`Entity::walk_to`]), or at a place of their
+    /// rounds ([`PatrolTask`]). `there` is false when they gave up on the way.
+    fn on_arrive(&mut self, mob: Entity, place: Vec3, there: bool) -> Outcome {
         Outcome::Unhandled
     }
     /// A bell is about to ring (cancellable). `by` clicked on it or shot at it, or is a villager who
@@ -1589,6 +1594,11 @@ impl Player {
     pub fn show(&self) {
         server::show_player(self.id)
     }
+    /// Whether they see their own body when they look down, where the plugin's content has it
+    /// ([`Content::own_body`]). They do until they are told otherwise, on every join anew.
+    pub fn show_own_body(&self, shown: bool) {
+        server::show_own_body(self.id, shown)
+    }
     /// What the button says with which others click on this player on a phone or tablet
     /// ([`Entity::set_touch_button`]).
     pub fn set_touch_button(&self, text: Option<&str>) -> Result<(), String> {
@@ -2067,6 +2077,49 @@ impl Entity {
     pub fn stop_walking(&self) {
         server::stop_walking(self.id)
     }
+    /// Have a mob or a person follow somebody ([`FollowTask`]), stay near a place ([`StayTask`]), walk
+    /// their rounds ([`PatrolTask`]) or keep away from others ([`AvoidTask`]) until told otherwise. It
+    /// is saved with them.
+    ///
+    /// ```ignore
+    /// wolf.set_task(FollowTask::after(&player.uuid).jumping(12.0))?;
+    /// guard.set_task(PatrolTask::round([gate, tower, well]).resting(100))?;
+    /// ```
+    pub fn set_task(&self, task: impl Into<MobTask>) -> Result<(), String> {
+        server::set_task(self.id, Some(&task.into()))
+    }
+    /// They do as they like again.
+    pub fn end_task(&self) -> Result<(), String> {
+        server::set_task(self.id, None)
+    }
+    pub fn task(&self) -> Option<MobTask> {
+        server::get_task(self.id)
+    }
+    /// Say whom a mob or a person fights, and how, until told otherwise (None: as their kind does).
+    /// It is saved with them.
+    ///
+    /// ```ignore
+    /// guard.set_fighter(Some(&Fighter::against(["#flint:monsters"]).striking_back().blows(6.0)))?;
+    /// ```
+    pub fn set_fighter(&self, fighter: Option<&Fighter>) -> Result<(), String> {
+        server::set_fighter(self.id, fighter)
+    }
+    pub fn fighter(&self) -> Option<Fighter> {
+        server::get_fighter(self.id)
+    }
+    /// Put something into a mob's or a person's hand, or on them (None: nothing). They never drop
+    /// it.
+    pub fn set_equipment(&self, slot: EquipmentSlot, item: Option<&ItemStack>) -> Result<(), String> {
+        server::set_equipment(self.id, slot, item, Some(0.0))
+    }
+    /// Whom they are after.
+    pub fn attack_target(&self) -> Option<i32> {
+        server::attack_target(self.id)
+    }
+    /// Set them on somebody, or have them let go.
+    pub fn set_attack_target(&self, target: Option<i32>) -> Result<(), String> {
+        server::set_attack_target(self.id, target)
+    }
     /// Turn a mob's or a person's head to a place.
     pub fn look_at(&self, at: impl Into<Vec3>) -> Result<(), String> {
         server::look_at(self.id, at.into())
@@ -2245,6 +2298,7 @@ impl Content {
             pack_files: Vec::new(),
             look: Vec::new(),
             player_animations: Vec::new(),
+            own_body: false,
             skins: Vec::new(),
             songs: Vec::new(),
             horns: Vec::new(),
@@ -2275,6 +2329,12 @@ impl Content {
     /// without the companion mod sees in place of some of them, by name.
     pub fn player_animations(mut self, file: &str, instead: &[(&str, PlainMove)]) -> Content {
         self.player_animations.push(PlayerAnimations { file: file.into(), instead: instead.iter().map(|(n, m)| (n.to_string(), *m)).collect() });
+        self
+    }
+    /// Players see their own body when they look down ([`Player::show_own_body`] turns it off for
+    /// one of them): on Bedrock with nothing installed, on Java with the companion mod.
+    pub fn own_body(mut self) -> Content {
+        self.own_body = true;
         self
     }
     /// A skin for people ([`Npc`]): a player's skin as a PNG (`include_bytes!`), by which name
@@ -4394,6 +4454,153 @@ impl Npc {
     }
 }
 
+impl FollowTask {
+    /// After a player, a mob or a person, by UUID: they set out when they are 6 blocks behind.
+    pub fn after(uuid: &str) -> FollowTask {
+        FollowTask { whom: uuid.to_string(), near: 3.0, far: 6.0, jumps_after: None, speed: 1.0 }
+    }
+    /// They set out when farther off than `far` blocks, and stand when within `near`.
+    pub fn between(mut self, near: f32, far: f32) -> FollowTask {
+        (self.near, self.far) = (near, far);
+        self
+    }
+    /// Farther off than so many blocks they appear next to them, as pets do (12.0).
+    pub fn jumping(mut self, blocks: f32) -> FollowTask {
+        self.jumps_after = Some(blocks);
+        self
+    }
+    /// Times their usual speed.
+    pub fn at_speed(mut self, speed: f64) -> FollowTask {
+        self.speed = speed;
+        self
+    }
+}
+
+impl StayTask {
+    /// Within so many blocks of a place. Less than 1.0: they stand there.
+    pub fn near(at: impl Into<Vec3>, radius: f32) -> StayTask {
+        StayTask { at: at.into(), radius, speed: 1.0 }
+    }
+    /// Times their usual speed.
+    pub fn at_speed(mut self, speed: f64) -> StayTask {
+        self.speed = speed;
+        self
+    }
+}
+
+impl PatrolTask {
+    /// From place to place, and from the last to the first again.
+    pub fn round<P: Into<Vec3>>(places: impl IntoIterator<Item = P>) -> PatrolTask {
+        PatrolTask { places: places.into_iter().map(Into::into).collect(), rest: 0, back_and_forth: false, speed: 1.0 }
+    }
+    /// From place to place, and from the last one back the way they came.
+    pub fn back_and_forth<P: Into<Vec3>>(places: impl IntoIterator<Item = P>) -> PatrolTask {
+        PatrolTask { back_and_forth: true, ..PatrolTask::round(places) }
+    }
+    /// For how many ticks they stand at each place.
+    pub fn resting(mut self, ticks: u32) -> PatrolTask {
+        self.rest = ticks;
+        self
+    }
+    /// Times their usual speed.
+    pub fn at_speed(mut self, speed: f64) -> PatrolTask {
+        self.speed = speed;
+        self
+    }
+}
+
+impl AvoidTask {
+    /// They run when one of these (`minecraft:creeper`, `#flint:monsters`) comes nearer than so
+    /// many blocks.
+    pub fn from<S: Into<String>>(kinds: impl IntoIterator<Item = S>, distance: f32) -> AvoidTask {
+        AvoidTask { kinds: kinds.into_iter().map(Into::into).collect(), distance, speed: 1.25 }
+    }
+    /// Times their usual speed.
+    pub fn at_speed(mut self, speed: f64) -> AvoidTask {
+        self.speed = speed;
+        self
+    }
+}
+
+impl From<FollowTask> for MobTask {
+    fn from(t: FollowTask) -> MobTask {
+        MobTask::Follow(t)
+    }
+}
+impl From<StayTask> for MobTask {
+    fn from(t: StayTask) -> MobTask {
+        MobTask::StayNear(t)
+    }
+}
+impl From<PatrolTask> for MobTask {
+    fn from(t: PatrolTask) -> MobTask {
+        MobTask::Patrol(t)
+    }
+}
+impl From<AvoidTask> for MobTask {
+    fn from(t: AvoidTask) -> MobTask {
+        MobTask::Avoid(t)
+    }
+}
+
+/// One that leaves everybody alone.
+impl Default for Fighter {
+    fn default() -> Fighter {
+        Fighter { foes: vec![], sight: 16.0, strikes_back: false, defends: None, natural_foes: false, way: FightWay::OwnWay, every: 20, speed: 1.0 }
+    }
+}
+
+impl Fighter {
+    /// `Fighter::against(["#flint:monsters"]).guarding(&player.uuid).blows(6.0)`: they go after
+    /// monsters that come within 16 blocks and after whoever hurts that player, and hit them
+    /// for three hearts a second. Kinds of creatures are ids and tags
+    /// (`#minecraft:raiders`), `#flint:monsters` and `#flint:animals`.
+    pub fn against<S: Into<String>>(foes: impl IntoIterator<Item = S>) -> Fighter {
+        Fighter { foes: foes.into_iter().map(Into::into).collect(), ..Default::default() }
+    }
+    /// How far off they see them, in blocks.
+    pub fn seeing(mut self, blocks: f32) -> Fighter {
+        self.sight = blocks;
+        self
+    }
+    /// They go after whoever hurts them.
+    pub fn striking_back(mut self) -> Fighter {
+        self.strikes_back = true;
+        self
+    }
+    /// They go after those who hurt this one, by UUID, and those this one hurts.
+    pub fn guarding(mut self, uuid: &str) -> Fighter {
+        self.defends = Some(uuid.to_string());
+        self
+    }
+    /// They also go after those their kind goes after.
+    pub fn and_natural_foes(mut self) -> Fighter {
+        self.natural_foes = true;
+        self
+    }
+    /// They hit for so much damage (2.0 is a heart), whatever their kind does.
+    pub fn blows(mut self, damage: f32) -> Fighter {
+        self.way = FightWay::Blows(damage);
+        self
+    }
+    /// They shoot arrows that do about so much damage. Give them a bow to be seen with
+    /// (`Entity::set_equipment`).
+    pub fn arrows(mut self, damage: f32) -> Fighter {
+        self.way = FightWay::Arrows(damage);
+        self
+    }
+    /// Ticks between two blows or arrows (20).
+    pub fn every(mut self, ticks: u32) -> Fighter {
+        self.every = ticks;
+        self
+    }
+    /// How fast they go at them, times their usual speed.
+    pub fn at_speed(mut self, speed: f64) -> Fighter {
+        self.speed = speed;
+        self
+    }
+}
+
 impl PlayerDrops {
     /// They keep what this says yes to, and drop the rest.
     ///
@@ -5904,6 +6111,9 @@ pub mod rt {
         }
         fn on_target(mob: Entity, target: Entity) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_target(mob, target))
+        }
+        fn on_arrive(mob: Entity, place: Vec3, there: bool) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_arrive(mob, place, there))
         }
         fn on_plate_press(pos: BlockPos, block: String, by: Entity) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_plate_press(pos, block, by))

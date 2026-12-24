@@ -1065,7 +1065,7 @@ impl View<'_> {
             } else {
                 let left = self.inv.add(r);
                 if !left.is_empty() {
-                    self.fx.push(Fx::Spill(left));
+                    self.fx.push(Fx::Spill(left, false));
                 }
             }
         }
@@ -1369,7 +1369,7 @@ impl View<'_> {
         // What did not fit: thrown for the crafting grid, the stonecutter and a plugin's menu,
         // lost for the other work blocks (their result is recomputed over it).
         if is_result && !stack.is_empty() && (matches!(self.rule(i), Rule::CraftResult | Rule::Take) || self.menu.kind == MenuKind::Stonecutter) {
-            self.fx.push(Fx::Spill(stack));
+            self.fx.push(Fx::Spill(stack, false));
         }
         clicked
     }
@@ -1897,7 +1897,7 @@ impl View<'_> {
             self.put(a, ItemStack::EMPTY);
             let rest = self.inv.add(s);
             if !rest.is_empty() {
-                self.fx.push(Fx::Spill(rest));
+                self.fx.push(Fx::Spill(rest, true));
             }
         }
     }
@@ -2267,7 +2267,7 @@ impl View<'_> {
             let one = left.split(left.max_stack());
             let rest = self.inv.add(one);
             if !rest.is_empty() {
-                self.fx.push(Fx::Spill(rest));
+                self.fx.push(Fx::Spill(rest, false));
             }
         }
     }
@@ -2294,7 +2294,7 @@ impl View<'_> {
                     for _ in 0..s.count {
                         let left = self.inv.add(rem.clone());
                         if !left.is_empty() {
-                            self.fx.push(Fx::Spill(left));
+                            self.fx.push(Fx::Spill(left, false));
                         }
                     }
                 }
@@ -2323,7 +2323,7 @@ impl View<'_> {
             } else {
                 let left = self.inv.add(total);
                 if !left.is_empty() {
-                    self.fx.push(Fx::Spill(left));
+                    self.fx.push(Fx::Spill(left, false));
                 }
             }
         }
@@ -2405,7 +2405,7 @@ mod tests {
         fn all(v: &View, drops: &Drops) -> std::collections::BTreeMap<u16, i32> {
             let mut sum = Default::default();
             v.inv.slots.iter().chain([&v.inv.cursor]).chain(v.cont.iter()).chain(v.menu.own.iter()).chain(drops).for_each(|s| count(&mut sum, s, 1));
-            v.fx.iter().for_each(|f| if let Fx::Spill(s) = f { count(&mut sum, s, 1) });
+            v.fx.iter().for_each(|f| if let Fx::Spill(s, _) = f { count(&mut sum, s, 1) });
             sum
         }
         let mut rng = crate::game::enchant::JavaRandom::new(5);

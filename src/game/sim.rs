@@ -298,7 +298,10 @@ mod plants_tests;
 mod growth_tests;
 mod plugin_care;
 mod plugin_commands;
+mod plugin_duties;
 pub mod plugin_fights;
+#[cfg(test)]
+mod plugin_duty_tests;
 #[cfg(test)]
 mod plugin_fight_tests;
 mod plugin_doings;
@@ -429,6 +432,8 @@ mod entity_fire;
 #[cfg(test)]
 mod entity_fire_tests;
 mod item_motion;
+mod item_rest;
+mod meanwhile;
 mod light_tracker;
 #[cfg(test)]
 mod light_tracker_tests;
@@ -751,6 +756,10 @@ struct Entity {
     stuck: [f64; 3],
     /// `fallDistance`.
     fall: f64,
+    /// The blocks of its last moves did nothing to it.
+    felt_nothing: bool,
+    /// An item that lies still (sim/item_rest.rs).
+    rest: Option<item_rest::Resting>,
     /// `noPhysics`: an item stuck inside blocks moves out without colliding.
     no_physics: bool,
     /// The player an orb flies to (`followingPlayer`).
@@ -796,6 +805,8 @@ impl Entity {
             support: None,
             no_blocks: false,
             stuck: [0.0; 3],
+            felt_nothing: false,
+            rest: None,
             fall: 0.0,
             no_physics: false,
             following: None,
@@ -1261,7 +1272,7 @@ fn in_earshot(p: &Player, ev: &Event) -> bool {
 fn is_global(ev: &Event) -> bool {
     use super::command_out::CmdEvent as C;
     match ev {
-        Event::Chat(_) | Event::Message { .. } | Event::ChatLine(_) | Event::ChatKey { .. } | Event::PlayerJoined(_) | Event::PlayerLeft { .. } | Event::PlayerSkin { .. } | Event::Time(_) | Event::Weather(_) => true,
+        Event::Chat(_) | Event::Message { .. } | Event::ChatLine(_) | Event::ChatKey { .. } | Event::PlayerJoined(_) | Event::PlayerLeft { .. } | Event::PlayerSkin { .. } | Event::HatShown { .. } | Event::Time(_) | Event::Weather(_) => true,
         Event::Cmd(c) => !matches!(**c, C::Sound { .. } | C::StopSound { .. } | C::Particle { .. } | C::ChunkBiomes { .. } | C::Camera { .. } | C::ViewPos { .. } | C::SwingArm { .. } | C::Border(_)),
         _ => false,
     }
@@ -1873,7 +1884,7 @@ impl Sim {
             self.trading_screen_closed(id, v);
         }
         for d in drops {
-            self.throw_from(id, d, false);
+            self.lets_go(id, d, true);
         }
         if closed.is_none() {
             return;
@@ -2726,8 +2737,11 @@ impl Sim {
         let known_as = self.cmd.admin.known_as(uuid).unwrap_or_else(|| name.to_string());
         self.cmd.admin.remember(uuid, &name);
         // The same account again (a Bedrock player, or two logins at once): the new one wins,
-        // and goes on with what the old one had.
-        self.send_away_twins(|p| p.snap.uuid == uuid || *p.snap.name == *name);
+        // and goes on with what the old one had. Without accounts a name is all there is to
+        // tell by. With them, two people may have the same name on Java and on Bedrock:
+        // neither may put the other out.
+        let accounts = self.cmd.admin.settings.online_mode;
+        self.send_away_twins(|p| p.snap.uuid == uuid || *p.snap.name == *name && (!accounts || p.snap.edition == edition));
         let saved = self.away_back(uuid).or(saved);
         let language = self.tongue(uuid);
         // A resumed player keeps the entity id its client knows itself by.
@@ -2792,7 +2806,7 @@ impl Sim {
         // In the order they joined, as vanilla lists them.
         let mut others: Vec<PlayerSnapshot> = self.players.all().filter(|o| !p.cannot_see.contains(&o.snap.id)).map(|o| o.snap.clone()).collect();
         others.sort_unstable_by_key(|o| o.id);
-        let info = JoinInfo { id, spawn: p.snap.pos, dim: p.snap.dim, world: self.world.clone(), gamemode: p.gamemode, flying: p.flying, own: p.spawn_info(), others, time: self.full_time_sync(), weather: self.join_weather(), difficulty: self.s.difficulty, difficulty_locked: self.cmd.admin.settings.difficulty_locked, rules: self.rules.values() };
+        let info = JoinInfo { id, spawn: p.snap.pos, dim: p.snap.dim, world: self.world.clone(), gamemode: p.gamemode, flight: p.flight(), own: p.spawn_info(), others, time: self.full_time_sync(), weather: self.join_weather(), difficulty: self.s.difficulty, difficulty_locked: self.cmd.admin.settings.difficulty_locked, rules: self.rules.values() };
         p.limited_crafting = self.rules.bool("limited_crafting");
         if let Some(r) = resume {
             p.sprinting = r.sprinting;
@@ -3076,16 +3090,16 @@ impl Sim {
         self.turns_due = true;
         let started = std::time::Instant::now();
         self.tell_tick_times(started);
-        // `/tick freeze`: only players (and functions) tick while the game is frozen.
+        // `/tick freeze`: only players tick while the game is frozen.
         let runs = self.tick_rate_begin();
-        // Vanilla `MinecraftServer.tickChildren`: clocks and the time sync, then the
-        // overworld's weather, before the level ticks (the overworld's moves the game time on).
+        // Vanilla `MinecraftServer.tickChildren`: functions (`#minecraft:load` after a reload,
+        // `#minecraft:tick`), clocks and the time sync, then the overworld's weather, before the
+        // level ticks (the overworld's moves the game time on).
         self.enter(Dim::Overworld);
         if runs {
+            self.tick_functions();
             self.tick_time();
         }
-        // Vanilla `ServerFunctionManager.tick`: `#minecraft:load` after a reload, `#minecraft:tick`.
-        self.tick_functions();
         self.tick_advancements();
         self.tick_sight();
         if runs {
@@ -5245,7 +5259,7 @@ impl Sim {
                     // `Player.handleExtraItemsCreatedOnUse`.
                     let rest = p.add_item(r);
                     if !rest.is_empty() {
-                        self.throw_from(id, rest, false);
+                        self.lets_go(id, rest, false);
                     }
                 }
             }
@@ -5364,7 +5378,7 @@ impl Sim {
         // What data packs' enchantments make of it.
         let near = attacker.filter(|a| !kind.is_projectile() || self.weapon_says(*a, kind));
         let hit_by = shot.or(from.and_then(|f| f.direct_living)).or(near);
-        let doer = attacker.or(shot.filter(|_| matches!(kind, DamageKind::Arrow | DamageKind::Trident)));
+        let doer = shield::cause(kind, attacker, shot);
         let guard = self.fx_guard(id, &mob::Damage { direct: hit_by, attacker: doer, ..mob::Damage::of(kind) });
         let breach = from.map_or(0, |f| f.breach).max(self.breach_of(hit_by));
         if guard.as_ref().is_some_and(|g| g.immune) {
@@ -5558,11 +5572,6 @@ impl Sim {
         if shown {
             self.plugin_announce_death(id, message.clone());
         }
-        let ev = Arc::new(Event::Died { id });
-        self.players.overhear(&ev);
-        for o in self.players.values().filter(|o| o.snap.id != id || o.snap.edition == super::Edition::Java) {
-            let _ = o.tx.send(ev.clone());
-        }
         for s in drops {
             self.throw_from(id, s, true);
         }
@@ -5571,6 +5580,11 @@ impl Sim {
         }
         // `LivingEntity.die`: the death is heard (a sculk catalyst nearby takes the experience).
         self.entity_died(id, pos, xp, true);
+        let ev = Arc::new(Event::Died { id });
+        self.players.overhear(&ev);
+        for o in self.players.values().filter(|o| o.snap.id != id || o.snap.edition == super::Edition::Java) {
+            let _ = o.tx.send(ev.clone());
+        }
         self.plugin_death(id, &message.to_plain());
         self.combat_recheck(id);
         self.env_sync(id);
@@ -5608,6 +5622,7 @@ impl Sim {
         // Those around the old body stay for whoever comes back: its chunks were let go of at once.
         self.mobs.watched_from.remove(&id);
         let keep = self.s.keep_inventory;
+        self.item_cooldowns.retain(|(who, _), _| *who != id);
         let Some(p) = self.players.get_mut(&id) else { return };
         p.dead = false;
         p.lands_in_a_new_body(self.s.gamemode);
@@ -5619,8 +5634,13 @@ impl Sim {
         // (`restoreFrom`: the score goes with the inventory.)
         if !keep && p.gamemode != 3 {
             p.score = 0;
+            // (A Java client's new body has its first slot in the hand.)
+            if p.snap.edition == Edition::Java {
+                p.inv.selected = 0;
+            }
         }
         self.starts_over(id);
+        self.takes_over_belongings(id);
         let Some(p) = self.players.get_mut(&id) else { return };
         // It stands, however low the old one had to crouch.
         (p.stance, p.stance_shown) = Default::default();
@@ -5785,6 +5805,15 @@ impl Sim {
         if let Some(stack) = self.plugin_drop_item(id, stack, scatter) {
             self.throw_item(id, stack, scatter);
         }
+    }
+
+    /// A stack the player has no room for (`LivingEntity.drop`, not `thrownFromHand`): the arm
+    /// swings here too. `own`: their client did not foresee it (`Prediction.SERVER_ONLY`).
+    pub(super) fn lets_go(&mut self, id: i32, stack: ItemStack, own: bool) {
+        if !stack.is_empty() && self.players.get(&id).is_some_and(|p| p.snap.edition == Edition::Java) {
+            self.arm_swing(id, false, Default::default(), own);
+        }
+        self.throw_from(id, stack, false);
     }
 
     /// A stack thrown by hand (`ServerPlayer.drop` with `thrownFromHand`): it counts in the

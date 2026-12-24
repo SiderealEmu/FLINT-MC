@@ -33,7 +33,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.99.0";
+pub const API_VERSION: &str = "0.101.0";
 
 /// The plugin API itself.
 pub const API: &str = include_str!("../../plugin-sdk/wit/flint.wit");
@@ -951,6 +951,7 @@ impl Runtime {
                 out.sounds.extend(c.sounds.into_iter().map(|s| (p.info.id.clone(), s)));
                 out.mobs.extend(c.mobs.into_iter().map(|m| (p.info.id.clone(), m)));
                 out.pictures |= c.pictures;
+                out.own_body |= c.own_body;
                 out.pack_files.extend(c.pack_files.into_iter().map(|f| (p.info.id.clone(), f)));
                 out.player_animations.extend(c.player_animations.into_iter().map(|a| (p.info.id.clone(), a)));
                 out.skins.extend(c.skins.into_iter().map(|s| (p.info.id.clone(), s)));
@@ -2048,6 +2049,11 @@ impl Runtime {
         self.ask(host, Ev::Lead, |b, s| b.flint_plugin_events().call_on_lead(s, player, entity, to))
     }
 
+    /// A mob is where a plugin sent it (`there`), or gave up on the way.
+    pub fn on_arrive(&mut self, host: &mut (dyn Host + 'static), mob: &Entity, place: Vec3, there: bool) {
+        self.tell(host, Ev::Arrive, |b, s| b.flint_plugin_events().call_on_arrive(s, mob, place, there));
+    }
+
     /// Somebody is about to die, whom `totem` would save.
     pub fn on_dying(&mut self, host: &mut (dyn Host + 'static), entity: &Entity, cause: &str, attacker: Option<i32>, totem: Option<&ItemStack>) -> Dying {
         let mut end = Dying::Usual;
@@ -3078,6 +3084,10 @@ impl server::Host for State {
         self.host().show_player(player)
     }
 
+    fn show_own_body(&mut self, player: i32, shown: bool) {
+        self.host().show_own_body(player, shown)
+    }
+
     fn set_unnoticed_by(&mut self, player: i32, by: Onlookers) {
         self.host().set_unnoticed_by(player, by)
     }
@@ -3561,6 +3571,22 @@ impl server::Host for State {
 
     fn enchantment_level(&mut self, entity: i32, id: String) -> u8 {
         self.host().enchantment_level(entity, &id)
+    }
+
+    fn set_task(&mut self, id: i32, task: Option<MobTask>) -> Result<(), String> {
+        self.host().set_task(id, task.as_ref())
+    }
+
+    fn get_task(&mut self, id: i32) -> Option<MobTask> {
+        self.host().get_task(id)
+    }
+
+    fn set_fighter(&mut self, id: i32, fighter: Option<Fighter>) -> Result<(), String> {
+        self.host().set_fighter(id, fighter.as_ref())
+    }
+
+    fn get_fighter(&mut self, id: i32) -> Option<Fighter> {
+        self.host().get_fighter(id)
     }
 
     fn get_breath(&mut self, entity: i32) -> Option<Breath> {

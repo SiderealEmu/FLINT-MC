@@ -1698,7 +1698,9 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
     // turned off (Java's Float.MIN_VALUE), so the radius and colour come from the Java data.
     let (mut width, mut height) = unscaled_box(d);
     if d.ty == ty::AREA_EFFECT_CLOUD {
-        let r = d.get(m::AREA_EFFECT_CLOUD_RADIUS).as_float().clamp(0.5, 32.0);
+        // Crumbs of air: a cloud nobody sees, which data packs use as a mark.
+        let unseen = matches!(d.get(m::AREA_EFFECT_CLOUD_PARTICLE), Value::ParticleWith(p) if crate::game::particle::shows_nothing(p));
+        let r = if unseen { 0.0 } else { d.get(m::AREA_EFFECT_CLOUD_RADIUS).as_float().clamp(0.5, 32.0) };
         width = 2.0 * r;
         out.put(key::CLOUD_DURATION, META_T_I32, |b| b.zz32(i32::MAX));
         out.put(key::CLOUD_RADIUS, META_T_F32, |b| b.f32_le(r));
@@ -1740,6 +1742,11 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
         // BDS 1.26.71: no gravity or collision flags, only the one that leaves getting off
         // the seat to the server.
         flags = flags & !(1 << bf::HAS_COLLISION | 1 << bf::HAS_GRAVITY) | 1 << bf::DOES_SERVER_AUTH_ONLY_DISMOUNT;
+    }
+    if d.ty == ty::BLOCK_DISPLAY && super::display::form(d, rot[0], rot[1]) == Form::Own {
+        // Geyser: Bedrock's own game moves falling blocks, and lets them fall without the
+        // gravity flag too. This is what keeps one where the server says it is.
+        flags |= 1 << bf::NO_AI;
     }
     if matches!(d.ty, ty::VEX | ty::EVOKER_FANGS | ty::LEASH_KNOT) {
         // BDS 1.26.71: vexes (which fly through blocks), fangs and knots have neither.
@@ -3262,6 +3269,31 @@ mod tests {
         let mut d = named(ty::INTERACTION, "Press");
         d.vals[m::INTERACTION_HEIGHT as usize] = Value::Float(2.5);
         assert_eq!(Shown::of(&spawn(d)).tag.map(|t| t.1), Some(2.5));
+    }
+
+    /// The flags (the first 64) that `d` is sent with.
+    fn flags_of(d: &Synced) -> u64 {
+        let sent = metadata(d, 9, [0.0; 2]);
+        let e = sent.entries.iter().find(|e| e.0 == key::FLAGS).unwrap();
+        crate::net::buf::Reader::new(&sent.values[e.2.clone()]).zz64().unwrap() as u64
+    }
+
+    #[test]
+    fn a_block_that_hangs_in_the_air_does_not_fall_on_the_client() {
+        let mut d = Synced::new(ty::BLOCK_DISPLAY);
+        d.vals[m::DISPLAY_SCALE as usize] = Value::Vec3([1.0; 3]);
+        d.vals[m::DISPLAY_LEFT_ROTATION as usize] = Value::Quat([0.0, 0.0, 0.0, 1.0]);
+        d.vals[m::DISPLAY_RIGHT_ROTATION as usize] = Value::Quat([0.0, 0.0, 0.0, 1.0]);
+        d.vals[m::BLOCK_DISPLAY_BLOCK_STATE as usize] = Value::State(1);
+        let stays = |d: &Synced| flags_of(d) & (1 << bf::HAS_GRAVITY | 1 << bf::NO_AI) == 1 << bf::NO_AI;
+        assert!(stays(&d));
+        // The blocks of a moving structure, solid ones too.
+        for tall in [0.0, 1.0] {
+            d.piece = Some(crate::game::mob::decor::moving::Piece::Block { state: 1, at: [0.0; 3], tall });
+            assert!(stays(&d));
+        }
+        // An armor stand falls.
+        assert_eq!(flags_of(&Synced::new(ty::ARMOR_STAND)) & (1 << bf::HAS_GRAVITY | 1 << bf::NO_AI), 1 << bf::HAS_GRAVITY);
     }
 
     #[test]

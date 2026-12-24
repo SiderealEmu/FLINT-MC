@@ -24,7 +24,7 @@ def about(**info) -> None:
     _said.update(info)
 
 
-def content(*, tags=(), pictures=None, **lists) -> None:
+def content(*, tags=(), pictures=None, own_body=None, **lists) -> None:
     """Adds things to the game: `content(items=[CustomItem(...)], recipes=[...])`. It can be called
     several times. What there is, is put together once, when the plugin is built.
 
@@ -33,10 +33,12 @@ def content(*, tags=(), pictures=None, **lists) -> None:
     """
     for name, more in lists.items():
         if name not in _lists:
-            raise TypeError(f"content() has no {name!r}, only {', '.join([*_lists, 'pictures', 'tags'])}")
+            raise TypeError(f"content() has no {name!r}, only {', '.join([*_lists, 'pictures', 'own_body', 'tags'])}")
         _adds.setdefault(name, []).extend([more] if isinstance(more, dict) else more)
     if pictures is not None:
         _adds["pictures"] = pictures
+    if own_body is not None:
+        _adds["own_body"] = own_body
     for kind, named in dict(tags).items():
         if kind.replace("_", "-") not in _TAGS:
             raise TypeError(f"content() has tags for {', '.join(_TAGS)}, not for {kind!r}")

@@ -5,17 +5,21 @@
 //! somebody to fight it does that, and it goes on afterwards. Mobs with goals leave out those
 //! that move them (`Flag.MOVE`) while they are on one; mobs with a brain are told the place as
 //! their walk target, before any idle thought of theirs could be.
+//!
+//! What it does until it is told otherwise is its duty (`duty`), which waits for an errand.
 
 use super::brain::memory::{Mem, Val, WalkTarget};
 use super::kinds::{piglin_base, warden};
 use super::types_gen::id as ty;
-use super::{Cx, Mob, goals};
+use super::{Action, Cx, Mob, duty, goals};
 
 /// Where a plugin sent a mob.
 #[derive(Clone, Debug)]
 pub struct Errand {
     to: [f64; 3],
     speed: f64,
+    /// How near to it is near enough.
+    close: f64,
     /// Where it was when last looked at, and how often in a row it had not moved since.
     was: [f64; 3],
     still: u8,
@@ -32,7 +36,7 @@ const STILL: u8 = 4;
 const NO_NEARER: u8 = 30;
 
 /// Whether mobs of this type find their way anywhere: the others hop, hover or stay put.
-fn finds_ways(m: &Mob) -> bool {
+pub fn finds_ways(m: &Mob) -> bool {
     const NONE: [u16; 11] =
         [ty::SLIME, ty::MAGMA_CUBE, ty::SULFUR_CUBE, ty::PHANTOM, ty::GHAST, ty::VEX, ty::BAT, ty::SQUID, ty::GLOW_SQUID, ty::SHULKER, ty::ENDER_DRAGON];
     !NONE.contains(&m.ty)
@@ -43,13 +47,74 @@ fn away(m: &Mob, to: [f64; 3]) -> f64 {
 }
 
 /// It stands in the block it was sent to, or as near as its size lets it.
-fn there(m: &Mob, to: [f64; 3]) -> bool {
+pub fn there(m: &Mob, to: [f64; 3], close: f64) -> bool {
     let flat = (to[0] - m.pos[0]).hypot(to[2] - m.pos[2]);
-    flat <= (m.width() / 2.0).max(0.7) && (to[1] - m.pos[1]).abs() < 1.5
+    flat <= (m.width() / 2.0).max(0.7).max(close) && (to[1] - m.pos[1]).abs() < close.max(1.5)
 }
 
-fn fights(m: &Mob) -> bool {
-    m.target.is_some() || m.ai.mind.has(Mem::AttackTarget)
+/// Whether it is after somebody, in its own way or as a plugin's fighter.
+pub fn fights(m: &Mob) -> bool {
+    m.target.is_some() || m.ai.mind.has(Mem::AttackTarget) || duty::strikes(m)
+}
+
+/// Whom it is after.
+pub fn goes_after(m: &Mob) -> Option<i32> {
+    duty::foe(m).or(m.target)
+}
+
+impl Errand {
+    pub fn new(m: &Mob, to: [f64; 3], speed: f64, close: f64) -> Errand {
+        Errand { to, speed, close, was: m.pos, still: 0, nearest: away(m, to), no_nearer: 0 }
+    }
+    pub fn to(&self) -> [f64; 3] {
+        self.to
+    }
+
+    /// Meanwhile it does something else: the time that takes does not count.
+    pub fn pause(&mut self, m: &Mob) {
+        (self.was, self.still, self.nearest, self.no_nearer) = (m.pos, 0, away(m, self.to), 0);
+    }
+
+    /// Keep the mob on it for a tick. Whether it is there, or false when it gives up; None: it
+    /// is still on its way.
+    pub fn step(&mut self, m: &mut Mob, cx: &mut Cx) -> Option<bool> {
+        if there(m, self.to, self.close) {
+            return Some(true);
+        }
+        if m.age % LOOK == 0 {
+            let d = away(m, self.to);
+            let moved = (0..3).map(|i| (m.pos[i] - self.was[i]).powi(2)).sum::<f64>().sqrt();
+            self.still = if moved < 0.25 { self.still + 1 } else { 0 };
+            self.no_nearer = if d < self.nearest - 0.25 { 0 } else { self.no_nearer + 1 };
+            self.nearest = self.nearest.min(d);
+            self.was = m.pos;
+            if self.still >= STILL || self.no_nearer >= NO_NEARER {
+                return Some(false);
+            }
+        }
+        walk(m, cx, self.to, self.speed);
+        None
+    }
+}
+
+/// Keep a mob walking to a place, for a tick.
+pub fn walk(m: &mut Mob, cx: &mut Cx, to: [f64; 3], speed: f64) {
+    if m.ai.brain.is_some() {
+        let w = WalkTarget::point(to, speed as f32, 0);
+        m.ai.mind.set(Mem::WalkTarget, Val::Walk(w));
+    } else if m.age % 10 == 0 && m.ai.nav.done() {
+        let to_block = to.map(|v| v.floor() as i32);
+        goals::nav(m, |n, m| {
+            let way = n.way_to(m, cx, to_block);
+            n.move_along(m, cx, way, speed)
+        });
+    }
+}
+
+/// Have it stand.
+pub fn halt(m: &mut Mob) {
+    m.ai.mind.erase(Mem::WalkTarget);
+    goals::nav(m, |n, _| n.stop());
 }
 
 /// Send a mob to a place. Whether there is a way all the way there.
@@ -65,8 +130,8 @@ pub fn send(m: &mut Mob, cx: &mut Cx, to: [f64; 3], speed: f64) -> Result<bool, 
     }
     let to_block = to.map(|v| v.floor() as i32);
     let way = goals::nav(m, |n, m| n.way_to(m, cx, to_block));
-    let all_the_way = there(m, to) || way.as_ref().is_some_and(|p| p.reached);
-    m.errand = Some(Box::new(Errand { to, speed, was: m.pos, still: 0, nearest: away(m, to), no_nearer: 0 }));
+    let all_the_way = there(m, to, 0.0) || way.as_ref().is_some_and(|p| p.reached);
+    m.errand = Some(Box::new(Errand::new(m, to, speed, 0.0)));
     if m.ai.brain.is_none() && !fights(m) {
         m.ai.goals.set_flag(super::goal::flag::MOVE, false);
         goals::nav(m, |n, m| n.move_along(m, cx, way, speed));
@@ -77,52 +142,28 @@ pub fn send(m: &mut Mob, cx: &mut Cx, to: [f64; 3], speed: f64) -> Result<bool, 
 /// Let a mob do as it likes again.
 pub fn call_off(m: &mut Mob) {
     if m.errand.take().is_some() {
-        m.ai.mind.erase(Mem::WalkTarget);
-        goals::nav(m, |n, _| n.stop());
+        halt(m);
     }
 }
 
-/// Whether the mob's own wandering waits for an errand.
+/// Whether the mob's own wandering waits for an errand or its duty.
 pub fn busy(m: &Mob) -> bool {
-    m.errand.is_some() && !fights(m)
+    duty::strikes(m) || (m.errand.is_some() || duty::holds(m)) && !fights(m)
 }
 
 /// Keep a mob on its errand (each tick, after its goals and before it moves).
 pub fn tick(m: &mut Mob, cx: &mut Cx) {
-    let Some(e) = m.errand.as_deref() else { return };
-    let (to, speed) = (e.to, e.speed);
-    if there(m, to) {
-        return call_off(m);
-    }
-    if fights(m) {
-        // The time it takes does not count.
-        let (pos, d) = (m.pos, away(m, to));
-        let e = m.errand.as_deref_mut().unwrap();
-        (e.was, e.still, e.nearest, e.no_nearer) = (pos, 0, d, 0);
-        return;
-    }
-    if m.age % LOOK == 0 {
-        let (pos, d) = (m.pos, away(m, to));
-        let e = m.errand.as_deref_mut().unwrap();
-        let moved = (0..3).map(|i| (pos[i] - e.was[i]).powi(2)).sum::<f64>().sqrt();
-        e.still = if moved < 0.25 { e.still + 1 } else { 0 };
-        e.no_nearer = if d < e.nearest - 0.25 { 0 } else { e.no_nearer + 1 };
-        e.nearest = e.nearest.min(d);
-        e.was = pos;
-        if e.still >= STILL || e.no_nearer >= NO_NEARER {
-            return call_off(m);
+    let Some(mut e) = m.errand.take() else { return };
+    if there(m, e.to, e.close) || !fights(m) {
+        if let Some(there) = e.step(m, cx) {
+            halt(m);
+            cx.push(Action::Arrived { id: m.id, place: e.to, there });
+            return;
         }
+    } else {
+        e.pause(m);
     }
-    if m.ai.brain.is_some() {
-        let w = WalkTarget::point(to, speed as f32, 0);
-        m.ai.mind.set(Mem::WalkTarget, Val::Walk(w));
-    } else if m.age % 10 == 0 && m.ai.nav.done() {
-        let to_block = to.map(|v| v.floor() as i32);
-        goals::nav(m, |n, m| {
-            let way = n.way_to(m, cx, to_block);
-            n.move_along(m, cx, way, speed)
-        });
-    }
+    m.errand = Some(e);
 }
 
 /// Whom a mob went after when plugins last heard (`on-target`).
@@ -148,7 +189,7 @@ impl Hunt {
 /// of whom it is to leave alone, and stands by for a tick if nobody was asked yet. (It could
 /// hit whom it finds next to it in the same tick.)
 pub fn waits(m: &mut Mob, cx: &mut Cx) -> bool {
-    let Some(target) = m.target else { return false };
+    let Some(target) = goes_after(m) else { return false };
     if m.hunt.is_some_and(|h| h.off(target, cx.tick)) {
         let _ = set_target(m, cx, None);
         return false;
@@ -158,6 +199,14 @@ pub fn waits(m: &mut Mob, cx: &mut Cx) -> bool {
 
 /// Set a mob on somebody, or have it let go.
 pub fn set_target(m: &mut Mob, cx: &mut Cx, target: Option<i32>) -> Result<(), String> {
+    match m.duty.as_ref().is_some_and(|d| d.fighter.is_some()) {
+        true => duty::order(m, cx, target),
+        false => set_own_target(m, cx, target),
+    }
+}
+
+/// The same with whom it goes after in its own way.
+pub fn set_own_target(m: &mut Mob, cx: &mut Cx, target: Option<i32>) -> Result<(), String> {
     let target = match target {
         Some(id) if id == m.id => return Err("a mob does not go after itself".into()),
         Some(id) => Some(cx.scene.get(id).filter(|e| e.living()).ok_or_else(|| format!("nobody with the id {id} is in its dimension"))?),

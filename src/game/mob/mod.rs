@@ -44,6 +44,7 @@ pub mod decor;
 mod defaults;
 pub mod ominous;
 pub mod own;
+pub mod duty;
 pub mod errand;
 pub mod dragon;
 pub mod drops;
@@ -328,6 +329,8 @@ pub enum Action {
     /// It has no health left, of harm that counted in full (`full`) or not: plugins have a say
     /// before it dies (sim/plugin_fights.rs).
     LastBreath { id: i32, damage: Damage, full: bool },
+    /// It is where a plugin sent it, or on its rounds for one (`there`), or gave up on the way.
+    Arrived { id: i32, place: [f64; 3], there: bool },
     /// The mob holds its spear lowered: whatever it runs into is stabbed (sim/spear.rs).
     SpearCharge { id: i32 },
     /// The push of a ram (`RamTarget`), after its `Hurt`: a target that holds a shield against
@@ -1192,6 +1195,13 @@ impl Cx<'_> {
     }
 }
 
+/// (There is one for each dimension.)
+impl PartialEq for Dim {
+    fn eq(&self, other: &Dim) -> bool {
+        self.name == other.name
+    }
+}
+
 /// Facts about the dimension a mob is in.
 #[derive(Clone, Debug)]
 pub struct Dim {
@@ -1299,6 +1309,8 @@ pub struct Mob {
     pub missing_own: Option<Box<str>>,
     /// Where a plugin sent it.
     pub errand: Option<Box<errand::Errand>>,
+    /// What it does for a plugin until it is told otherwise.
+    pub duty: Option<Box<duty::Duty>>,
     /// Whom it was after when plugins last heard, while one listens (`Cx::ask_targets`).
     pub hunt: Option<errand::Hunt>,
     /// Until when (in game time) it turns into nothing else, as a plugin wants it (`convert::may`).
@@ -1529,7 +1541,7 @@ pub struct Mob {
 
 // (Every field: a new one goes in here too.)
 crate::clone_fields!(Mob {
-    id, uuid, ty, t, own, body, missing_own, errand, hunt, stays_until, rng, pos, listed, old_pos, last_known_pos, known_speed, vel, yaw, pitch, old_yaw, old_look,
+    id, uuid, ty, t, own, body, missing_own, errand, duty, hunt, stays_until, rng, pos, listed, old_pos, last_known_pos, known_speed, vel, yaw, pitch, old_yaw, old_look,
     head_yaw, body_yaw, on_ground, h_collision, v_collision, v_collision_below, minor_h_collision, fall_distance, support, on_ground_no_blocks,
     stuck, water, lava, in_powder_snow, move_dist, fly_dist, next_step, crystal_intensity, last_crystal_tick, was_in_powder_snow, swimming,
     sprinting, crouching, moves, no_physics, fitted, solid, jumping, no_jump_delay, xxa, yya, zza, speed, health, absorption, dead, death_time,
@@ -1718,6 +1730,7 @@ impl Mob {
             body: None,
             missing_own: None,
             errand: None,
+            duty: None,
             hunt: None,
             stays_until: 0,
             rng: Rng::new(),

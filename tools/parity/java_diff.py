@@ -262,6 +262,9 @@ class Bot(javabot.Client):
                 return f'{self.one_of("menu", k)} {text(d, j)[0]}'
             return d[j:].hex()
         if name == 'boss_event':
+            if d[16] in (0, 3):  # (A new one, or its name.)
+                name, j = text(d, 17)
+                return f'bar {d[16]} {name} {d[j:].hex()}'
             return 'bar ' + d[16:].hex()
         if name == 'level_event':
             e, p, x = struct.unpack_from('>iqi', d)

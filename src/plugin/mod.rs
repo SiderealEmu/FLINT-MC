@@ -48,6 +48,7 @@ pub mod net;
 pub mod sockets;
 pub mod tcp;
 mod older;
+pub mod own_body;
 pub mod pack_files;
 pub mod perms;
 pub mod pictures;
@@ -435,6 +436,7 @@ pub enum Ev {
     Dying,
     Knockback,
     Ignite,
+    Arrive,
     WeatherChange,
 }
 
@@ -645,6 +647,7 @@ pub trait Host {
     fn hold_still(&mut self, id: i32, still: bool) {}
     fn hide_player(&mut self, id: i32, seen_by: Option<String>) {}
     fn show_player(&mut self, id: i32) {}
+    fn show_own_body(&mut self, id: i32, shown: bool) {}
     fn set_unnoticed_by(&mut self, id: i32, by: Onlookers) {}
     fn unnoticed_by(&self, id: i32) -> Onlookers {
         Onlookers::empty()
@@ -951,6 +954,18 @@ pub trait Host {
     }
     fn enchantment_level(&mut self, entity: i32, id: &str) -> u8 {
         0
+    }
+    fn set_task(&mut self, id: i32, task: Option<&MobTask>) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn get_task(&mut self, id: i32) -> Option<MobTask> {
+        None
+    }
+    fn set_fighter(&mut self, id: i32, fighter: Option<&Fighter>) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn get_fighter(&mut self, id: i32) -> Option<Fighter> {
+        None
     }
     fn get_breath(&mut self, entity: i32) -> Option<Breath> {
         None
@@ -2236,6 +2251,7 @@ impl Ev {
             Ev::Dying => "somebody about to die",
             Ev::Knockback => "a knockback",
             Ev::Ignite => "somebody catching fire",
+            Ev::Arrive => "a mob on its way",
             _ => "something else",
         }
     }

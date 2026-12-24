@@ -94,6 +94,9 @@ pub(super) struct Walls<'a> {
     mount: Option<i32>,
 }
 
+/// Blocks in one move, along either side.
+const FURTHEST_SNEAK: f64 = 32.0;
+
 impl Walls<'_> {
     /// Whether there is something in `area` that nobody walks through, of whose box `f` says so.
     fn any_solid(&self, area: &Aabb, mut f: impl FnMut(Aabb) -> bool) -> bool {
@@ -128,6 +131,10 @@ impl Walls<'_> {
     /// `Player.maybeBackOffFromEdge`: how far of `d` a player goes, whose box is `bb`.
     pub fn kept_on_edge(&self, p: &Player, bb: &Aabb, d: [f64; 3]) -> [f64; 3] {
         if !p.env.sneaking || p.is_flying() || d[1] > 0.0 || d[0] == 0.0 && d[2] == 0.0 {
+            return d;
+        }
+        // (Nobody sneaks this far in one move.)
+        if d[0].abs().max(d[2].abs()) > FURTHEST_SNEAK {
             return d;
         }
         // `isAboveGround`.

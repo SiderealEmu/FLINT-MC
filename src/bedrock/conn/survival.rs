@@ -1902,7 +1902,7 @@ impl Conn {
         }
         if let Some(o) = own {
             if let Some(id) = &o.sound {
-                self.cmd_event(&crate::game::command_out::CmdEvent::Sound { id: id.clone(), category: 4, pos: center, volume: 4.0, pitch: 0.7, seed: 0 });
+                self.cmd_event(&crate::game::command_out::CmdEvent::Sound { id: id.clone(), range: None, category: 4, pos: center, volume: 4.0, pitch: 0.7, seed: 0 });
             }
             return;
         }
@@ -2537,9 +2537,14 @@ fn bedrock_decoration(ty: u8) -> Option<(u8, u32)> {
 }
 
 /// An item's, orb's, block's or TNT's actor flags: NoGravity clears HasGravity (the client
-/// then holds the actor still), and a burning one shows flames.
+/// then holds the actor still; a falling block only with NoAI, as Geyser sends it), and a
+/// burning one shows flames.
 fn entity_flags(e: &EntitySnapshot) -> i64 {
-    let gravity: i64 = if e.no_gravity || e.held { 0 } else { 1 << FLAG_HAS_GRAVITY };
+    let gravity: i64 = match e.kind {
+        _ if !(e.no_gravity || e.held) => 1 << FLAG_HAS_GRAVITY,
+        EntityKind::FallingBlock(_) => 1 << FLAG_NO_AI,
+        _ => 0,
+    };
     let named = e.look.as_ref().is_some_and(|l| l.name_visible && l.name.is_some());
     1 << FLAG_HAS_COLLISION | gravity | (e.on_fire as i64) << FLAG_ON_FIRE | (named as i64) << FLAG_SHOW_NAME
 }

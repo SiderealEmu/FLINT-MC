@@ -58,7 +58,6 @@ impl Behavior for LightningBehavior {
     fn create(&self, m: &mut Mob) {
         m.kind = Kind::Lightning(Box::default());
         m.no_physics = true;
-        m.no_gravity = true;
     }
 
     fn dimensions(&self, _m: &Mob) -> (f32, f32, f32) {
