@@ -4574,13 +4574,30 @@ impl Sim {
         let before = in_hand(self);
         self.block_answered = None;
         (self.click.done, self.click.item) = (false, false);
+        // A Java player is told of the build height, where a click is past it or could not
+        // place anything for it.
+        let d = self.world.dim();
+        let told = self.players.get(&id).is_some_and(|p| p.snap.edition == Edition::Java && !p.dead && in_reach(p, x, y, z, self.s.combat.block_reach_buffer));
+        if told && !(d.min_y()..d.max_y()).contains(&y) {
+            return self.build_limit_message(id, y >= d.max_y());
+        }
         self.click_block(id, hand, x, y, z, face, cursor, sneaking);
+        if told && self.block_answered.is_none() && (face == 1 && y == d.max_y() - 1 || face == 0 && y == d.min_y()) && self.may_interact(id, [x, y, z]) && self.would_place(id, &before) {
+            self.build_limit_message(id, face == 1);
+        }
         if self.click.done && self.click.item {
             let slot = self.players.get(&id).map_or(0, |p| if hand == 0 { p.inv.selected } else { inventory::OFFHAND });
             self.after_use(id, slot, &before, false);
         }
         // (What is left of the stack that was used: nothing, if it became something else.)
         self.adv_click_over(id, |s| Some(in_hand(s)).filter(|left| left.id == before.id).unwrap_or(ItemStack::EMPTY));
+    }
+
+    /// `wasBlockPlacementAttempt`: an item that places something, if it is not cooling down.
+    fn would_place(&self, id: i32, stack: &ItemStack) -> bool {
+        let i = stack.info();
+        let places = i.block != crate::data::items::NONE || i.name.ends_with("_bucket") && i.name != "milk_bucket" || matches!(i.name, "flint_and_steel" | "fire_charge");
+        !stack.is_empty() && places && !self.on_cooldown(id, stack)
     }
 
     #[allow(clippy::too_many_arguments)]
