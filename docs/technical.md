@@ -874,7 +874,8 @@ what it sends.
   changed. Bedrock has no display entities. Bedrock players get what Geyser gives them for
   text (Bedrock's own text shape, the primitive shapes packet, on an invisible holder, placed
   and wrapped with Java's maths and glyph widths), for a block display that stands straight (a
-  falling block that does not fall, at its size) and for an interaction (an invisible stand
+  falling block that does not fall, at its size; the client drops one without gravity too,
+  unless it has the "no AI" flag as well) and for an interaction (an invisible stand
   with the same box, so a tap on it reaches the server and swings the arm). Item displays, and
   block displays that are turned or stretched, are shown the way Bedrock's map makers do it,
   without a resource pack (`bedrock/held.rs`): an invisible fox holds the item, and animations

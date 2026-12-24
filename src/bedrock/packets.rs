@@ -268,6 +268,7 @@ pub const FLAG_USING_ITEM: i64 = 4;
 pub const FLAG_INVISIBLE: i64 = 5;
 pub const FLAG_IGNITED: i64 = 10;
 pub const FLAG_SHOW_NAME: i64 = 14;
+pub const FLAG_NO_AI: i64 = 16;
 pub const FLAG_CLIMB: i64 = 19;
 pub const FLAG_GLIDING: i64 = 32;
 pub const FLAG_BREATHING: i64 = 35;

@@ -1647,6 +1647,7 @@ async function gemCart(c, run, eye, rid) {
   const blocks = added.filter(p => p.entity_type === 'minecraft:falling_block')
   // (By their numbers: the library's names for the second word are off by a few.)
   const flag = (p, word, bit) => { const m = value(p, word); return !!m && (BigInt(m._value) >> BigInt(bit) & 1n) === 1n }
+  check('and none falls on the client: no gravity, and no AI', blocks.every(p => !flag(p, 'flags', 49) && flag(p, 'flags', 16)), short(blocks.map(p => value(p, 'flags'))))
   const [stackable, collidable] = [p => flag(p, 'flags', 37), p => flag(p, 'flags_extended', 121 - 64)]
   const solid = blocks.filter(p => stackable(p) && collidable(p)).map(p => [value(p, 'boundingbox_width'), value(p, 'boundingbox_height')])
   check('its planks and its barrel are solid, a block wide and high, and its lever is not', solid.length === 4 && solid.every(s => Math.abs(s[0] - 1) < 0.01 && Math.abs(s[1] - 1) < 0.01), short(blocks.map(p => [stackable(p), collidable(p), value(p, 'boundingbox_width'), value(p, 'boundingbox_height')])))
