@@ -127,10 +127,63 @@ impl Packed {
             Form::Longs(_) => None,
         }
     }
+    /// A section's values as rows of sixteen, four bits each, where one, two or four bits are
+    /// what they take: with four, these are vanilla's longs.
+    pub(super) fn rows(&self) -> Option<Cow<'_, [u64; 256]>> {
+        if !matches!(self.bits, 1 | 2 | 4) {
+            return None;
+        }
+        match &self.form {
+            Form::Bricks(b) => Some(Cow::Owned(b.nibbles())),
+            Form::Longs(d) if self.bits == 4 => <&[u64; 256]>::try_from(&d[..]).ok().map(Cow::Borrowed),
+            Form::Longs(_) => {
+                let mut all = [0; 4096];
+                self.unpack(&mut all);
+                Some(Cow::Owned(std::array::from_fn(|r| all[r * 16..][..16].iter().rev().fold(0, |row, &v| row << 4 | v as u64))))
+            }
+        }
+    }
+    /// Such rows with one, two or four bits for each value.
+    #[inline(always)]
+    pub(super) fn narrow(bits: u8, rows: &[u64; 256], mut out: impl FnMut(u64)) {
+        match bits {
+            1 => {
+                for r in rows.as_chunks::<4>().0 {
+                    let mut long = 0;
+                    for (i, &w) in r.iter().enumerate() {
+                        let w = (w | w >> 3) & 0x0303_0303_0303_0303;
+                        let w = (w | w >> 6) & 0x000f_000f_000f_000f;
+                        let w = (w | w >> 12) & 0x0000_00ff_0000_00ff;
+                        long |= ((w | w >> 24) & 0xffff) << (i * 16);
+                    }
+                    out(long);
+                }
+            }
+            2 => {
+                for r in rows.as_chunks::<2>().0 {
+                    let mut long = 0;
+                    for (i, &w) in r.iter().enumerate() {
+                        let w = (w | w >> 2) & 0x0f0f_0f0f_0f0f_0f0f;
+                        let w = (w | w >> 4) & 0x00ff_00ff_00ff_00ff;
+                        let w = (w | w >> 8) & 0x0000_ffff_0000_ffff;
+                        long |= ((w | w >> 16) & 0xffff_ffff) << (i * 32);
+                    }
+                    out(long);
+                }
+            }
+            4 => rows.iter().for_each(|&w| out(w)),
+            _ => unreachable!("not a width that divides a row"),
+        }
+    }
     /// The longs of vanilla's layout.
     pub fn longs(&self) -> Cow<'_, [u64]> {
         match &self.form {
             Form::Longs(d) => Cow::Borrowed(d),
+            Form::Bricks(b) if matches!(self.bits, 1 | 2 | 4) => {
+                let mut longs = Vec::with_capacity(Self::words(self.bits, 4096));
+                Self::narrow(self.bits, &b.nibbles(), |w| longs.push(w));
+                Cow::Owned(longs)
+            }
             Form::Bricks(b) => {
                 let mut all = [0; 4096];
                 b.unpack(&mut all);
@@ -318,22 +371,35 @@ impl Blocks {
     pub fn compact(&self) -> (Vec<u16>, Option<Vec<u16>>) {
         match self {
             Blocks::Single(s) => (vec![*s], None),
-            Blocks::Paletted { palette, idx } => {
-                let mut remap = vec![u16::MAX; palette.len()];
-                let mut pal = Vec::with_capacity(palette.len());
+            Blocks::Paletted { .. } => {
                 let mut out = vec![0; 4096];
-                idx.unpack(&mut out);
-                for v in &mut out {
-                    let p = *v as usize;
-                    if remap[p] == u16::MAX {
-                        remap[p] = pal.len() as u16;
-                        pal.push(palette[p]);
-                    }
-                    *v = remap[p];
-                }
-                if pal.len() == 1 { (pal, None) } else { (pal, Some(out)) }
+                let (pal, one) = self.compact_into((&mut out[..]).try_into().unwrap());
+                (pal, (!one).then_some(out))
             }
         }
+    }
+
+    /// The same with the indices in `out`; the other half says that all is one value (and `out`
+    /// is left alone).
+    pub(super) fn compact_into(&self, out: &mut [u16; 4096]) -> (Vec<u16>, bool) {
+        const NEW: u16 = u16::MAX;
+        let (palette, idx) = match self {
+            Blocks::Single(s) => return (vec![*s], true),
+            Blocks::Paletted { palette, idx } => (palette, idx),
+        };
+        let mut place = vec![NEW; palette.len()];
+        let mut pal = Vec::with_capacity(palette.len());
+        idx.unpack(out);
+        for v in out.iter_mut() {
+            let p = *v as usize;
+            if place[p] == NEW {
+                place[p] = pal.len() as u16;
+                pal.push(palette[p]);
+            }
+            *v = place[p];
+        }
+        let one = pal.len() == 1;
+        (pal, one)
     }
 
     pub fn from_compact(pal: Vec<u16>, idx: Option<Vec<u16>>, min_bits: u8) -> Self {
@@ -379,10 +445,8 @@ impl Light {
     }
     /// Two levels in a byte, as vanilla has them.
     fn array(b: &Bricks) -> Box<[u8; 2048]> {
-        let mut all = [0; 4096];
-        b.unpack(&mut all);
         let mut a = Box::new([0; 2048]);
-        a.iter_mut().zip(all.as_chunks::<2>().0).for_each(|(a, two)| *a = (two[0] | two[1] << 4) as u8);
+        a.as_chunks_mut::<8>().0.iter_mut().zip(b.nibbles()).for_each(|(a, row)| *a = row.to_le_bytes());
         a
     }
     #[inline]
@@ -447,7 +511,7 @@ impl Light {
         match self {
             Light::Uniform(v) => out.resize(out.len() + 2048, *v | (*v << 4)),
             Light::Array(a) => out.extend_from_slice(&a[..]),
-            Light::Bricks(b) => out.extend_from_slice(&Self::array(b)[..]),
+            Light::Bricks(b) => out.extend_from_slice(b.nibbles().map(u64::to_le_bytes).as_flattened()),
         }
     }
 }
@@ -518,6 +582,10 @@ impl Section {
         Self { blocks: Blocks::Single(ids::AIR), biomes: Blocks::Single(biome as u16), non_air: 0, fluids: 0, ticking: 0, ticking_layers: 0 }
     }
     pub fn recount(&mut self) {
+        self.count(None);
+    }
+    /// The same; `known` are the blocks' places in the palette, if they are at hand.
+    fn count(&mut self, known: Option<&[u16; 4096]>) {
         // The three numbers beside each other in one, so that a block is one addition.
         const FLUID: u32 = 16;
         const TICKS: u32 = 32;
@@ -526,21 +594,29 @@ impl Section {
             let i = r.info(s);
             !i.has(flag::AIR) as u64 | (i.has(flag::HAS_FLUID) as u64) << FLUID | (random_ticks(s) as u64) << TICKS
         };
+        let palette = match &self.blocks {
+            Blocks::Single(s) => std::slice::from_ref(s),
+            Blocks::Paletted { palette, .. } => palette,
+        };
+        let what: Vec<u64> = palette.iter().map(what).collect();
         let (mut sum, mut layers) = (0, 0);
         match &self.blocks {
-            Blocks::Single(s) => {
-                sum = what(s) * 4096;
-                layers = if sum >> TICKS == 0 { 0 } else { u16::MAX };
-            }
-            Blocks::Paletted { palette, idx } => {
-                let what: Vec<u64> = palette.iter().map(what).collect();
-                let mut all = [0u16; 4096];
-                idx.unpack(&mut all);
+            Blocks::Paletted { idx, .. } if what.iter().any(|w| *w != what[0]) => {
+                let mut all = [0; 4096];
+                let all = known.unwrap_or_else(|| {
+                    idx.unpack(&mut all);
+                    &all
+                });
                 for (y, layer) in all.chunks_exact(256).enumerate() {
                     let n: u64 = layer.iter().map(|&i| what[i as usize]).sum();
                     sum += n;
                     layers |= ((n >> TICKS != 0) as u16) << y;
                 }
+            }
+            // (All count alike, as in most of the rock.)
+            _ => {
+                sum = what[0] * 4096;
+                layers = if sum >> TICKS == 0 { 0 } else { u16::MAX };
             }
         }
         self.non_air = sum as u16;
@@ -722,6 +798,13 @@ impl Chunk {
 
     /// A saved chunk of dimension `dim` (sections outside its range are ignored).
     pub fn from_nbt_in(c: &Compound, dim: super::dim::Dim) -> Result<Self, &'static str> {
+        let mut ch = Self::read_nbt(c, dim)?;
+        ch.extra = Compound(c.0.iter().filter(|(k, _)| is_extra(k)).cloned().collect());
+        Ok(ch)
+    }
+
+    /// The same without what the server only keeps for it (`extra`): see `take_extra`.
+    pub fn read_nbt(c: &Compound, dim: super::dim::Dim) -> Result<Self, &'static str> {
         let r = registry();
         let plains = r.biome("plains").unwrap_or(0);
         let mut ch = Chunk::empty_in(plains, dim);
@@ -753,6 +836,8 @@ impl Chunk {
                 continue;
             }
             let sec = &mut ch.sections[si as usize];
+            let mut all = [0; 4096];
+            let mut unpacked = false;
             if let Some(bs) = st.compound("block_states") {
                 // The entries nobody here knows: their places in the palette, and their
                 // numbers among what the chunk keeps.
@@ -774,14 +859,14 @@ impl Chunk {
                     Some(d) if pal.len() > 1 => {
                         let bits = bits_for(pal.len()).max(4);
                         let idx = Packed::from_longs(bits, d, 4096).ok_or("bad block data length")?;
-                        let mut all = [0; 4096];
                         idx.unpack(&mut all);
-                        if all.iter().any(|&i| i as usize >= pal.len()) {
+                        unpacked = true;
+                        if all.iter().fold(0, |most, &i| most.max(i)) as usize >= pal.len() {
                             return Err("a block that is not in its palette");
                         }
                         if !strange.is_empty() {
                             for i in 0..4096 {
-                                if let Some(&(_, k)) = strange.iter().find(|(p, _)| *p == idx.get(i) as usize) {
+                                if let Some(&(_, k)) = strange.iter().find(|(p, _)| *p == all[i] as usize) {
                                     missing.at(si as usize, i, k);
                                 }
                             }
@@ -803,7 +888,10 @@ impl Chunk {
                 } else if let (Some(d), true) = (bm.long_array("data"), pal.len() > 1) {
                     let bits = bits_for(pal.len());
                     let clamp = |v: u32| (v as usize).min(pal.len() - 1) as u16;
-                    if let Some(p) = Packed::from_longs(bits, d, 4096) {
+                    if let Some(idx) = Packed::from_longs(bits, d, 4096).filter(|_| pal.len() == 1 << bits && bits >= BIOME_MIN_BITS) {
+                        // (No number can be past the end of the palette.)
+                        sec.biomes = Blocks::Paletted { palette: pal, idx };
+                    } else if let Some(p) = Packed::from_longs(bits, d, 4096) {
                         let mut all = vec![0; 4096];
                         p.unpack(&mut all);
                         all.iter_mut().for_each(|v| *v = clamp(*v as u32));
@@ -815,18 +903,21 @@ impl Chunk {
                     }
                 }
             }
-            sec.recount();
+            sec.count(unpacked.then_some(&all));
         }
         // Sections without stored sky light inherit the bottom layer of the section above
         // (fully lit above the terrain), as vanilla's light storage does.
-        if any_sky {
+        // (Flint leaves out all light that is so: a chunk of its own may have none left.)
+        let lit = c.flag("isLightOn") || c.get("flint:light").is_some();
+        let sky_known = any_sky || dim.has_skylight() && c.get("flint:light").is_some();
+        if sky_known {
             let mut above = Light::Uniform(15);
             for li in (0..light_sections()).rev() {
                 let l = match sky[li].take() {
                     Some(l) => l,
-                    None => match &above {
-                        Light::Uniform(v) => Light::Uniform(*v),
-                        Light::Array(_) | Light::Bricks(_) => {
+                    None => match above.lowest_layer() {
+                        Some(v) => Light::Uniform(v),
+                        None => {
                             let mut l = Light::Uniform(0);
                             for z in 0..16 {
                                 for x in 0..16 {
@@ -872,18 +963,28 @@ impl Chunk {
         if !missing.is_empty() {
             ch.missing = Some(Box::new(missing));
         }
-        let known = ["sections", "Heightmaps", "block_entities", "isLightOn", "DataVersion", "flint:light"];
-        ch.extra = Compound(c.0.iter().filter(|(k, _)| !known.contains(&k.as_str())).cloned().collect());
         // Light written by vanilla (isLightOn) or by Flint itself is trusted.
-        let lit = c.flag("isLightOn") || c.get("flint:light").is_some();
-        if !lit || (dim.has_skylight() && !any_sky) {
+        if !lit || (dim.has_skylight() && !sky_known) {
             super::light::relight_chunk_standalone(&mut ch);
         }
         Ok(ch)
     }
 
+    /// Keep what `read_nbt` left of a saved chunk.
+    pub fn take_extra(&mut self, mut c: Compound) {
+        c.0.retain(|(k, _)| is_extra(k));
+        self.extra = c;
+    }
+
+    /// The chunk as a region file has it.
     pub fn to_nbt(&self, cx: i32, cz: i32) -> Compound {
-        let r = registry();
+        let mut out = Vec::with_capacity(128 * 1024);
+        self.write_nbt(&self.frame_nbt(cx, cz), &mut out, |_| {});
+        crate::nbt::read_root(&out).expect("what was just written")
+    }
+
+    /// The same without what is in the sections, for [`Chunk::write_nbt`].
+    pub fn frame_nbt(&self, cx: i32, cz: i32) -> Compound {
         let mut c = self.extra.clone();
         c.insert("DataVersion", Tag::Int(ids::DATA_VERSION));
         c.insert("xPos", Tag::Int(cx));
@@ -898,58 +999,12 @@ impl Chunk {
                 c.insert(k, Tag::Long(v));
             }
         }
-        let mut sections = Vec::with_capacity(dim.light_range().len());
-        for li in dim.light_range() {
-            let y = li as i32 - 1 + min_section();
-            let mut st = Compound::new();
-            st.insert("Y", Tag::Byte(y as i8));
-            let si = li as i32 - 1;
-            if si >= 0 && dim.section_range().contains(&(si as usize)) {
-                let sec = &self.sections[si as usize];
-                let (pal, mut idx) = sec.blocks.compact();
-                let mut pal: Vec<Tag> = pal.iter().map(|&s| Tag::Compound(state_nbt(s))).collect();
-                for (i, was) in self.missing.iter().flat_map(|m| m.of(si as usize)) {
-                    // (Something else may have been put there since.)
-                    if sec.blocks.get(i) == missing::STAND_IN {
-                        let k = pal.iter().position(|t| t == was).unwrap_or_else(|| {
-                            pal.push(was.clone());
-                            pal.len() - 1
-                        });
-                        idx.get_or_insert_with(|| vec![0; 4096])[i] = k as u16;
-                    }
-                }
-                let entries = pal.len();
-                let mut bs = Compound::new();
-                bs.insert("palette", Tag::List(10, pal));
-                if let Some(idx) = idx {
-                    let p = Packed::pack(bits_for(entries).max(4), &idx);
-                    bs.insert("data", Tag::LongArray(p.longs().iter().map(|&l| l as i64).collect()));
-                }
-                st.insert("block_states", Tag::Compound(bs));
-                let (bpal, bidx) = sec.biomes.compact();
-                let mut bm = Compound::new();
-                bm.insert("palette", Tag::List(8, bpal.iter().map(|&b| Tag::String(crate::data::start_files::full(r.biomes[b as usize].0))).collect()));
-                if let Some(bidx) = bidx {
-                    let p = Packed::pack(bits_for(bpal.len()), &bidx);
-                    bm.insert("data", Tag::LongArray(p.longs().iter().map(|&l| l as i64).collect()));
-                }
-                st.insert("biomes", Tag::Compound(bm));
-            }
-            if !matches!(self.block_light[li], Light::Uniform(0)) {
-                st.insert("BlockLight", Tag::ByteArray(self.block_light[li].to_bytes()));
-            }
-            if dim.has_skylight() {
-                st.insert("SkyLight", Tag::ByteArray(self.sky[li].to_bytes()));
-            }
-            sections.push(Tag::Compound(st));
-        }
-        c.insert("sections", Tag::List(10, sections));
+        c.insert(super::written::SECTIONS, Tag::List(10, Vec::new()));
         let mut hm = Compound::new();
         for (k, name) in HM_NAMES.iter().enumerate() {
-            let mut p = Packed::new(dim.heightmap_bits(), 256);
-            for (i, h) in self.heightmaps.of(k).into_iter().enumerate() {
-                p.set(i, h.saturating_sub(dim.heightmap_offset()) as u32);
-            }
+            let mut of = self.heightmaps.of(k);
+            of.iter_mut().for_each(|h| *h = h.saturating_sub(dim.heightmap_offset()));
+            let p = Packed::pack(dim.heightmap_bits(), &of);
             hm.insert(*name, Tag::LongArray(p.longs().iter().map(|&l| l as i64).collect()));
         }
         c.insert("Heightmaps", Tag::Compound(hm));
@@ -959,6 +1014,11 @@ impl Chunk {
         c.insert("flint:light", Tag::Byte(1));
         c
     }
+}
+
+/// Whether an entry of a saved chunk is none of those `Chunk` has fields for.
+fn is_extra(k: &str) -> bool {
+    !["sections", "Heightmaps", "block_entities", "isLightOn", "DataVersion", "flint:light"].contains(&k)
 }
 
 /// The biome of every 4x4x4 blocks in a saved section of any version, by y, z and x.

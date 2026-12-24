@@ -424,13 +424,13 @@ pub fn read_network(b: &[u8]) -> R<(Tag, usize)> {
 
 // ---------------- writing ----------------
 
-fn put_str(out: &mut Vec<u8>, s: &str) {
+pub fn put_str(out: &mut Vec<u8>, s: &str) {
     let enc = encode_mutf8(s);
     out.extend_from_slice(&(enc.len().min(u16::MAX as usize) as u16).to_be_bytes());
     out.extend_from_slice(&enc[..enc.len().min(u16::MAX as usize)]);
 }
 
-fn put_payload(out: &mut Vec<u8>, t: &Tag) {
+pub fn put_payload(out: &mut Vec<u8>, t: &Tag) {
     match t {
         Tag::Byte(v) => out.push(*v as u8),
         Tag::Short(v) => out.extend_from_slice(&v.to_be_bytes()),
@@ -504,12 +504,15 @@ fn is_wrapper(c: &Compound) -> bool {
     c.0.len() == 1 && c.0[0].0.is_empty()
 }
 
+/// An entry of a compound.
+pub fn put_named(out: &mut Vec<u8>, name: &str, v: &Tag) {
+    out.push(v.id());
+    put_str(out, name);
+    put_payload(out, v);
+}
+
 fn put_compound_body(out: &mut Vec<u8>, c: &Compound) {
-    for (k, v) in &c.0 {
-        out.push(v.id());
-        put_str(out, k);
-        put_payload(out, v);
-    }
+    c.0.iter().for_each(|(k, v)| put_named(out, k, v));
     out.push(0);
 }
 
