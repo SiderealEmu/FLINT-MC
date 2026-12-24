@@ -827,8 +827,8 @@ fn plugins_handle_events_and_commands() {
     let steve = g.get(1).unwrap();
     assert_eq!(rt.on_chat(&mut g, &steve, "!psst".into()), None);
     assert_eq!(g.take(), ["msg 1 §7(only you can see this) psst"]);
-    assert_eq!(rt.on_chat(&mut g, &steve, "oh darn".into()).as_deref(), Some("oh d*rn"));
-    assert_eq!(rt.on_chat(&mut g, &steve, "hi".into()).as_deref(), Some("hi"));
+    assert_eq!(rt.on_chat(&mut g, &steve, "oh darn".into()), Some(("oh d*rn".into(), None)));
+    assert_eq!(rt.on_chat(&mut g, &steve, "hi".into()), Some(("hi".into(), None)));
 
     // Commands, from a player and from the console.
     assert!(rt.on_command(&mut g, command(&cmds, "hello"), CommandSender::Player(steve.clone()), &args(&[])));
@@ -2050,7 +2050,7 @@ fn a_plugin_keeps_a_line_to_a_service() {
     assert_eq!(hears(&mut rt, &mut g), Said::Text("+ 2 players are here".into()));
     assert_eq!(bridge(&mut rt, &mut g, &[]), [format!("console The bridge to ws://127.0.0.1:{port}/room is open")]);
     let (steve, alex) = (g.get(1).unwrap(), g.get(2).unwrap());
-    assert_eq!(rt.on_chat(&mut g, &steve, "hello there".into()), Some("hello there".into()));
+    assert_eq!(rt.on_chat(&mut g, &steve, "hello there".into()), Some(("hello there".into(), None)));
     assert_eq!(hears(&mut rt, &mut g), Said::Text("<Steve> hello there".into()));
     g.killer = Some(2);
     rt.on_death(&mut g, &steve, "Steve hit the ground too hard");
@@ -2735,7 +2735,7 @@ fn sandbox_holds_against_a_misbehaving_plugin() {
         assert!(!rt.list()[0].2, "{cmd}: still enabled");
         assert!(rt.list()[1].2);
         let steve = g.get(1).unwrap();
-        assert_eq!(rt.on_chat(&mut g, &steve, "darn".into()).as_deref(), Some("d*rn"));
+        assert_eq!(rt.on_chat(&mut g, &steve, "darn".into()), Some(("d*rn".into(), None)));
         g.take();
     }
     let _ = std::fs::remove_dir_all(&dir);

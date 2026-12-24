@@ -289,6 +289,25 @@ before.place(elsewhere, turn="right")
 
 `fill`, `replace`, `count` and `place` are nearly as fast as Rust's; going through every block one after the other is not.
 
+## Words in texts
+
+An owner writes `Hello {player}, you have {bank.balance|no} coins` in your plugin's settings, and
+whoever knows it, the game or another plugin, fills it in ([the guide](../README.md#words-that-stand-for-something)
+has the rules). `@word` before a function makes a word of your own, by what comes behind the plugin's
+id and a dot:
+
+```python
+from flint_plugin import fill_in, on, server, word
+
+@word("balance", "how many coins they have")  # {bank.balance}, in any plugin's texts
+def balance(player, detail):
+    return coins(player) if player else None
+
+@on.join
+def welcome(player):
+    server.send_message(player, fill_in("Hello {player}, you have {bank.balance} coins", player))
+```
+
 ## Keeping things
 
 `storage` is a dict that is still there after a restart, for whatever JSON can say: `storage["round"] = 3`,

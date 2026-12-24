@@ -250,6 +250,48 @@ class Commands(unittest.TestCase):
         self.assertEqual([ask("note", "o"), ask("note", "x", "")], [["on", "off", "out"], ["on", "off", "out"]])
 
 
+class Words(unittest.TestCase):
+    def test_they_are_said_and_filled_in(self):
+        run = Run(
+            """
+            from flint_plugin import *
+
+            @word("balance", "their coins")
+            def balance(player, detail):
+                return 30 if player else None
+
+            @word("richest")
+            def richest(player, detail):
+                '''Who has the most.'''
+                return "{player}" if detail == "1" else None
+
+            @word("broken", "")
+            def broken(player, detail):
+                raise ValueError("oh")
+
+            @on.word
+            def others(word, detail, about):
+                return word + detail if word == "test.other" else None
+
+            @on.chat
+            def chat(player, message):
+                return ChatOutcome.Rewrite(fill_in(message, player))
+            """,
+            fill_in=lambda text, about: text.replace("{player}", "Steve"),
+        )
+        steve = run.player()
+        said = [(spec.name, spec.description) for name, spec in run.enable() if name == "register_word"]
+        self.assertEqual(said, [("test.balance", "their coins"), ("test.richest", "Who has the most."), ("test.broken", "")])
+        self.assertEqual([run.events.on_word("test.balance", "", steve), run.events.on_word("test.balance", "", None)], ["30", None])
+        self.assertEqual([run.events.on_word("test.other", "1", None), run.events.on_word("test.none", "", None)], ["test.other1", None])
+        filled = lambda text: run.events.on_chat(steve, text).value
+        self.assertEqual(filled("{player}: {test.balance}, {{test.balance}} {test.other} {"), "Steve: 30, {30} {test.other} {")
+        self.assertEqual(filled("{test.richest:1} {test.richest:2|nobody} {test.richest}."), "{player} nobody .", "no words come out of words")
+        run.take()
+        self.assertEqual(filled("{test.broken|?}"), "?")
+        self.assertIn("the word test.broken failed", run.take()[0][2])
+
+
 class Waiting(unittest.TestCase):
     def test_forms_ticks_and_who_leaves(self):
         run = Run(

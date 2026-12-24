@@ -39,6 +39,16 @@ export interface Command extends Omit<CommandSpecLike, 'name' | 'forms'> {
   complete?(call: CommandCall): string[] | void
 }
 
+export interface Word {
+  /** What stands there, for owners who look for words (`/plugins words`). */
+  description?: string
+  /**
+   * What to put there. `player`: whom the text is about, if anybody; `detail`: what stood behind a
+   * colon (`{bank.richest:3}`), mostly nothing. Returning nothing: there is nothing to say.
+   */
+  say(player: Player | undefined, detail: string): string | number | void
+}
+
 export type TagsKind = 'block' | 'item' | 'entity-type' | 'fluid' | 'biome' | 'damage-type'
 /** What the plugin adds to the game. It is put together once, when the plugin is built. */
 export interface Adds extends Partial<Content> {
@@ -56,6 +66,12 @@ export interface Plugin extends Partial<Omit<PluginInfoLike, 'authors'>>, Events
   content?: Adds | (() => Adds)
   /** Commands by their names. */
   commands?: Record<string, Command | Command['run']>
+  /**
+   * Words that anybody's texts can hold in braces, by what stands behind the plugin's id and a dot:
+   * in a plugin `bank`, `words: { balance: player => coins(player) }` is what `{bank.balance}`
+   * stands for. (`fillIn` puts them into a text.)
+   */
+  words?: Record<string, Word | Word['say']>
   /** Work for other cores, by its name: `job` has it done, in a copy of the plugin that knows nothing of what this one keeps. */
   jobs?: Record<string, Job>
   /**
@@ -176,6 +192,14 @@ export function every<A extends unknown[]>(ticks: number, run: (...args: A) => u
 export function cancel(task: number): void
 /** `await sleep(20)` goes on a second later. The game goes on meanwhile, so look players up again. */
 export function sleep(ticks: number): Promise<void>
+
+/**
+ * Fills in the words a text holds in braces: `Hello {player}, you have {bank.balance}!`. They are the
+ * game's (`/plugins words` lists them), other plugins' and this one's own; one nobody knows stays as it is,
+ * and `{word|otherwise}` says what to put there if there is nothing to say. `about`: the player the text is
+ * about, if any. Only for texts of owners and plugins, never for what a player typed.
+ */
+export function fillIn(text: string, about?: Player | number | null): string
 
 /** Asks which button: its number, from 0. `undefined`: they closed the form or left. */
 export function ask(player: HasId, form: { buttons: ButtonForm }): Promise<number | undefined>

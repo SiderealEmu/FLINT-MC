@@ -38,6 +38,10 @@ impl TickRate {
     pub fn sprinting(&self) -> bool {
         self.sprint_scheduled > 0
     }
+    /// How many ticks a second there are, by what the last ones took.
+    pub fn per_second(&self) -> f64 {
+        (self.rate as f64).min(1e9 / self.average().max(1) as f64)
+    }
     fn average(&self) -> u64 {
         self.times.iter().sum::<u64>() / SPAN as u64
     }

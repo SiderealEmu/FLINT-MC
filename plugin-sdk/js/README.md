@@ -299,6 +299,29 @@ commands: {
 server.setCommandNames('places', ['mine', 'shop'])   // in enable, and whenever there are others
 ```
 
+## Words in texts
+
+An owner writes `Hello {player}, you have {bank.balance|no} coins` in your plugin's settings, and
+whoever knows it, the game or another plugin, fills it in ([the guide](../README.md#words-that-stand-for-something)
+has the rules). Words of your own stand under `words`, by what comes behind the plugin's id and a dot:
+
+```js
+import { fillIn, plugin, server } from 'flint-plugin'
+
+export default plugin({
+  id: 'bank',
+  words: {
+    // {bank.balance}, in any plugin's texts
+    balance: { description: 'how many coins they have', say: player => player && coins(player) },
+    // {bank.richest:3}: `place` is '3'
+    richest: (player, place) => richest(Number(place || 1)),
+  },
+  onJoin(player) {
+    server.sendMessage(player, fillIn('Hello {player}, you have {bank.balance} coins', player))
+  },
+})
+```
+
 ## Keeping things
 
 `storage.get(name, otherwise)` and `storage.set(name, value)` keep whatever JSON can say. For more,

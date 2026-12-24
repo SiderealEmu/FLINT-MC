@@ -4002,6 +4002,43 @@ async function brawl(c, run, eye) {
 }
 
 // The garrison plugin (API 0.100): what a player on Bedrock sees of guards who fight, come along and walk a round.
+// The board plugin (API 0.103): a sidebar with words that the game and the bank fill in, and lines of chat as the
+// owner wants them. (Its file is empty while the other parts look at the screen and the chat.)
+async function noBoard(run) {
+  const mine = require('path').join(require('path').dirname(consoleFile), 'plugins', 'board')
+  fs.mkdirSync(mine, { recursive: true }); fs.writeFileSync(require('path').join(mine, 'board.txt'), '# Nothing.\n')
+  return run('/board reload', 500)
+}
+async function board(c, run, chat, me) {
+  const file = require('path').join(require('path').dirname(consoleFile), 'plugins', 'board', 'board.txt')
+  const lines = () => (c.got.set_score || []).flatMap(p => p.entries).filter(e => e.entry_type !== 'remove').map(e => [e.score, e.custom_name]).sort((a, b) => b[0] - a[0])
+  const plain = r => r.map(t => t.replace(/§./g, ''))
+  await run('/perm player BedPlug unset prefix'); await run('/perm group vip delete')
+  const have = Number((/You have (\d+) coins/.exec((await run('/bank')).join(' ')) || [])[1])
+  fs.writeFileSync(file, '[sidebar]\n&6&lBoard\n&7Coins: &f{bank.balance|none}\nOn {player.edition}: {player}\nTown: {town.name|no town}\n\n' +
+    '[list]\n{player.prefix}{player}\n\n[name]\n{player.prefix}{player}\n\n[chat]\n{player.prefix}&f{player}&7: &f{message}\n')
+  c.got.set_display_objective = []; c.got.set_score = []
+  let r = await run('/board reload', 600)
+  const title = (c.got.set_display_objective || []).map(p => p.display_name)
+  check('an owner\'s sidebar has what the game and another plugin know in it', plain(r).includes('Read board.txt again') && have >= 0 && short(title) === short(['§6§lBoard']) &&
+    short(lines()) === short([[3, `§7Coins: §f${have}`], [2, 'On Bedrock: BedPlug'], [1, 'Town: no town']]), short([r, have, title, lines()]))
+  r = await run('/plugins words Hi {player}, {bank.balance|no bank}, {no.such}')
+  check('/plugins words tries a text', r.includes(`Hi BedPlug, ${have}, {no.such}`), short(r))
+  r = await chat('it is {bank.balance}')
+  check('the chat looks as the owner says', short(r) === short(['§fBedPlug§7: §fit is {bank.balance}']), short(r))
+  c.got.player_list = []; c.got.set_entity_data = []
+  await run('/perm group vip set prefix "&6[VIP] "'); await run('/perm player BedPlug group add vip', 1500)
+  const listed = (c.got.player_list || []).flatMap(p => p.records.records || p.records || []).map(e => e.username)
+  r = await chat('and now?')
+  check('with the prefix of a group before it', short(r) === short(['§6[VIP] §fBedPlug§7: §fand now?']) && listed.some(n => (n || '').startsWith('§6[VIP] ')), short([r, listed]))
+  await run('/perm group vip delete')
+  c.got.remove_objective = []; r = plain(await run('/board'))
+  check('/board puts the sidebar away', r.some(t => t.includes('Your sidebar is away')) && short((c.got.remove_objective || []).map(p => p.objective_name)) === short(['flint.sidebar']), short([r, c.got.remove_objective]))
+  await run('/board'); c.got.remove_objective = []; await noBoard(run)
+  r = await chat('as ever')
+  check('and without its parts all is as the game has it', short((c.got.remove_objective || []).map(p => p.objective_name)) === short(['flint.sidebar']) && r.length === 1 && !r[0].includes('§f'), short([r, c.got.remove_objective]))
+}
+
 async function garrison(c, run, eye, me) {
   const [X, Y, Z] = [620, -60, 370]
   const passed = async test => (await run('/execute ' + test, 150)).some(t => t.includes('Test passed'))
@@ -4450,6 +4487,7 @@ async function main() {
   const hello = cmds().find(d => d.name === 'hello')
   check('plugin commands carry their description', hello && hello.description === 'Say hello to someone', short(hello))
 
+  if (names.includes('board')) await noBoard(run)
   let r = await run('/hello')
   check('/hello replies', r.some(t => t.includes('Hello, BedPlug!')), short(r))
   r = await run('/hello Alex')
@@ -4570,6 +4608,7 @@ async function main() {
   if (has('sheriff')) await sheriff(c, run)
   if (has('kennel')) await kennel(c, run, eye)
   if (has('brawl')) await brawl(c, run, eye)
+  if (has('board') && there.some(t => t.includes('bank'))) await board(c, run, chat, BigInt(start.runtime_entity_id))
   if (has('garrison')) await garrison(c, run, eye, BigInt(start.runtime_entity_id))
   if (has('watchman')) await watchman(c, run, eye, BigInt(start.runtime_entity_id))
   if (has('claims')) await claims(c, run, eye)

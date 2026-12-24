@@ -65,6 +65,8 @@ pub use bindings::flint::plugin::types::{
     Workstation, WorldFile, WorldFileMode, WornLook,
 };
 
+pub use bindings::flint::plugin::types::{GroupMember, PlayerGroup, WordSpec};
+
 pub use bindings::flint::plugin::types::{
     Advancement, AdvancementProgress, AmountOutcome, AreaPlacing, ArmMotion, ArmMotionKind, AttributeChange, AvoidTask, Ban, BedBlock, BlockArea, BlockClick,
     BlockSounds, Blow, BoltCause, Border, BorderMove, Breath, Building, BuildingEntity, BuildingFormat, CameraShot, Click, CreativeTab, CustomEnchantment,
@@ -84,6 +86,7 @@ mod building;
 mod command;
 mod land;
 pub mod tcp;
+pub mod words;
 pub use command::{Command, Given, part};
 pub use land::{Dice, IntoLandBlock, LandBlock, LandChunk, Noise};
 pub use tcp::{TcpInbox, TcpLine};
@@ -202,8 +205,8 @@ pub mod prelude {
         StructureBlock, StructureMotion, TcpCaller, TcpEvent, TcpInbox, TcpLine, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather,
         WebSocket, Workstation, WornLook,
     };
-    pub use crate::{Dice, LandChunk, Noise};
-    pub use crate::{block_property, db, http, part, permission, stash, tcp, template};
+    pub use crate::{Dice, GroupMember, LandChunk, Noise, PlayerGroup};
+    pub use crate::{block_property, db, http, part, permission, stash, tcp, template, words};
 }
 
 /// Formatting codes for messages (both editions show them).
@@ -230,6 +233,18 @@ pub mod color {
     pub const UNDERLINE: &str = "§n";
     pub const ITALIC: &str = "§o";
     pub const RESET: &str = "§r";
+
+    /// A text as people type it, with `&6` for a colour and `&l` for a style (Java's chat takes no
+    /// `§`): the same with `§`. An `&` that is no such code stays.
+    pub fn codes(text: &str) -> String {
+        let mut out = String::with_capacity(text.len() + 4);
+        let mut all = text.chars().peekable();
+        while let Some(c) = all.next() {
+            let code = c == '&' && all.peek().is_some_and(|n| matches!(n, '0'..='9' | 'a'..='f' | 'k'..='o' | 'r'));
+            out.push(if code { '§' } else { c });
+        }
+        out
+    }
 }
 
 /// A Flint plugin. Implement the events you need; the rest are left out for you.
@@ -865,6 +880,13 @@ pub trait Plugin: 'static {
     fn on_ask(&mut self, from: String, question: String, details: String) -> Reply {
         Reply::Unhandled
     }
+    /// What to put into a text for one of this plugin's words ([`words::register`]): `word` is its
+    /// name, `detail` what stood behind a colon (`{bank.richest:3}`; mostly empty), `about` the
+    /// player the text is about, if any. None: there is nothing to say. Somebody waits for the
+    /// answer, so be quick.
+    fn on_word(&mut self, word: String, detail: String, about: Option<Player>) -> Option<String> {
+        None
+    }
     /// A player answered a form this plugin showed them: `form` is the number
     /// [`Player::show_form`] returned.
     fn on_form_response(&mut self, player: Player, form: u32, response: FormResponse) -> Outcome {
@@ -1471,6 +1493,39 @@ impl Player {
     /// Whether the player has a permission (see [`permission`]).
     pub fn has_permission(&self, node: &str) -> bool {
         server::has_permission(self.id, node)
+    }
+    /// What the server's owner says about them under a name such as `prefix`, or else about their
+    /// groups (`/perm group vip set prefix "§6[VIP] "`).
+    pub fn value(&self, name: &str) -> Option<String> {
+        server::get_value(&self.uuid, name)
+    }
+    /// Say something about them under a name, or nothing any more.
+    pub fn set_value(&self, name: &str, value: Option<&str>) -> Result<(), String> {
+        server::set_value(&self.uuid, name, value)
+    }
+    /// The groups they are in, the most important one first, `default` last.
+    pub fn groups(&self) -> Vec<String> {
+        let mut groups = server::get_member(&self.uuid).groups;
+        groups.push("default".into());
+        groups
+    }
+    /// Put them into a group, as its last or (`first`) before their others: whose prefix they have
+    /// is decided in that order.
+    pub fn join_group(&self, group: &str, first: bool) -> Result<(), String> {
+        let mut member = server::get_member(&self.uuid);
+        member.groups.retain(|g| g != group);
+        member.groups.insert(if first { 0 } else { member.groups.len() }, group.into());
+        server::set_member(&member)
+    }
+    /// Take them out of a group: whether they were in it.
+    pub fn leave_group(&self, group: &str) -> Result<bool, String> {
+        let mut member = server::get_member(&self.uuid);
+        let had = member.groups.len();
+        member.groups.retain(|g| g != group);
+        if member.groups.len() == had {
+            return Ok(false);
+        }
+        server::set_member(&member).map(|()| true)
     }
     /// Show the player a toast: a notice at the top of the screen that leaves by itself.
     pub fn show_toast(&self, toast: &Toast) -> Result<(), String> {
@@ -6189,6 +6244,9 @@ pub mod rt {
         }
         fn on_ask(from: String, question: String, details: String) -> Reply {
             with(Reply::Unhandled, |p| p.on_ask(from, question, details))
+        }
+        fn on_word(word: String, detail: String, about: Option<Player>) -> Option<String> {
+            with(None, |p| p.on_word(word, detail, about))
         }
         fn on_form_response(player: Player, form: u32, response: FormResponse) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_form_response(player, form, response))
