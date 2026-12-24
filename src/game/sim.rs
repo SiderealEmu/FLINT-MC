@@ -344,9 +344,12 @@ mod structure_shot_tests;
 #[cfg(test)]
 mod structure_solid_tests;
 mod structure_contents;
+mod plugin_origins;
 mod plugin_raids;
 #[cfg(test)]
 mod plugin_raid_tests;
+#[cfg(test)]
+mod plugin_claim_tests;
 mod plugin_reads;
 mod plugin_rights;
 #[cfg(test)]
@@ -1979,8 +1982,11 @@ impl Sim {
 
     fn handle(&mut self, msg: ToGame) {
         match msg.player() {
-            Some(id) if self.log.is_some() => self.doing(id, |s| s.take_noted(id, msg)),
-            Some(id) => self.doing(id, |s| s.take(msg)),
+            Some(id) => {
+                self.plugins.behind = crate::plugin::Behind::who(id);
+                self.doing(id, |s| if s.log.is_some() { s.take_noted(id, msg) } else { s.take(msg) });
+                self.plugins.behind = Default::default();
+            }
             None => self.take(msg),
         }
     }
@@ -3203,25 +3209,25 @@ impl Sim {
             // The dragon fight (vanilla ticks it between block and entity ticks).
             self.fight_tick();
             // What entities do to blocks (plugins' `on-block-change` cause).
-            self.plugins.cause = Some(crate::plugin::BlockCause::Entity);
+            self.changes_by(Some(crate::plugin::BlockCause::Entity));
             self.tick_level_entities();
             self.plugin_targets();
             self.tick_touch();
             self.send_dragon_parts();
-            self.plugins.cause = None;
+            self.changes_by(None);
         } else {
             self.tick_frozen_entities();
         }
         self.refresh_tickers();
         if runs {
-            self.plugins.cause = Some(crate::plugin::BlockCause::Piston);
+            self.changes_by(Some(crate::plugin::BlockCause::Piston));
             self.tick_pistons();
             self.tick_box_lids();
-            self.plugins.cause = Some(crate::plugin::BlockCause::BlockTick);
+            self.changes_by(Some(crate::plugin::BlockCause::BlockTick));
             self.tick_machines();
             self.tick_bells();
             self.tick_listeners();
-            self.plugins.cause = None;
+            self.changes_by(None);
         }
         // Where everything is by now, also what pistons have just pushed (vanilla tells it as
         // the next tick begins).
@@ -3260,8 +3266,10 @@ impl Sim {
                 }
                 self.doing(id, |s| {
                     s.sleep_tick(id);
-                    s.boots_tick(id);
-                    s.fx_tick(id);
+                    s.on_foot(id, |s| {
+                        s.boots_tick(id);
+                        s.fx_tick(id);
+                    });
                     s.player_base_tick(id);
                     s.player_event_tick(id);
                     s.fx_gear(id);
@@ -3401,6 +3409,7 @@ impl Sim {
             if !border.contains_block(pos) {
                 continue;
             }
+            self.turn_of_block(pos);
             if self.hopper_turn(i, pos) {
                 continue;
             }
@@ -4811,12 +4820,12 @@ impl Sim {
             let at = [x, y, z];
             let front = update::rel(at, face);
             self.plugins.gardener = Some(id);
-            let grown = self.grow_crop(at);
+            let grown = self.deed_at(at, |s| s.grow_crop(at));
             self.plugins.gardener = None;
             let used = if grown {
                 self.bonemeal_particles(at);
                 true
-            } else if crate::data::behavior::sturdy(clicked, face, crate::data::behavior::Support::Full) && self.grow_water_plant(front, Some(face)) {
+            } else if crate::data::behavior::sturdy(clicked, face, crate::data::behavior::Support::Full) && self.deed_at(at, |s| s.grow_water_plant(front, Some(face))) {
                 self.bonemeal_particles(front);
                 true
             } else {
@@ -4975,6 +4984,7 @@ impl Sim {
         let before = p.inv.slots[slot].clone();
         self.click.done = false;
         self.use_item_in(id, hand);
+        self.plugin_clicked(None);
         // (`ItemStack.use`: a crossbow and a bundle are of the items that take time.)
         if self.click.done && before.info().name != "crossbow" && !menu::bundle::is_bundle_item(before.info().name) {
             self.after_use(id, slot, &before, false);
@@ -4989,7 +4999,7 @@ impl Sim {
         if self.item_cools(id, hand) {
             return;
         }
-        if !self.plugin_interact(id, hand, None) {
+        if !self.plugin_item_used(id, hand) {
             return self.refuse_held_item(id, hand);
         }
         if self.hold_item(id, hand) || self.use_projectile_item(id, hand) {

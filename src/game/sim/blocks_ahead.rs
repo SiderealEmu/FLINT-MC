@@ -292,6 +292,7 @@ impl Sim {
     #[inline]
     fn tick_there(&mut self, k: ticks::Kind, t: &Scheduled) {
         let state = self.bs(t.pos);
+        self.turn_of_block(t.pos);
         match k {
             ticks::Kind::Block => {
                 if kind::block(state) == t.ty && !(self.helper.is_some() && !known(state).ticks && self.beyond_thought()) {

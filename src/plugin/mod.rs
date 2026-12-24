@@ -52,6 +52,7 @@ pub mod pack_files;
 pub mod perms;
 pub mod pictures;
 pub mod player_moves;
+pub mod powers;
 pub mod recipes;
 mod runtime;
 pub mod shapes;
@@ -301,6 +302,16 @@ pub fn content_differs(rt: &mut Runtime) -> bool {
     !same || recipes::get() != fresh_recipes.as_slice() || loot::get() != fresh_loot.as_slice() || land::get() != fresh_land.as_slice()
 }
 
+/// What plugins make of a projectile that is at something.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ShotOutcome {
+    Hits,
+    /// The block does nothing; what the projectile does by itself it does.
+    Idle,
+    /// Nor does the projectile.
+    Spent,
+}
+
 /// Kinds of events, as bits of a mask: which ones some plugin wants.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ev {
@@ -407,6 +418,8 @@ pub enum Ev {
     Bell,
     Note,
     Raid,
+    PortalOpen,
+    Push,
     WeatherChange,
 }
 
@@ -757,6 +770,18 @@ pub trait Host {
     /// The side of a block a player clicked, while that click is handled.
     fn clicked(&self) -> Option<BlockClick> {
         None
+    }
+    /// What is behind that which plugins are being told of.
+    fn origin(&mut self) -> Origin {
+        Origin { block: None, entity: None }
+    }
+    /// Where the other half of a block of this state is.
+    fn other_half(&self, pos: BlockPos, block: &str) -> Option<BlockPos> {
+        None
+    }
+    /// Whether that is no click on the block, but where an item that is used in the air will act.
+    fn aimed(&self) -> bool {
+        false
     }
     /// Put a recipe in a player's book or take it out; whether that changed anything.
     fn set_recipe(&mut self, id: i32, recipe: &str, known: bool) -> Result<bool, String> {
@@ -1571,6 +1596,15 @@ pub struct Reloading {
     pub only_look: bool,
 }
 
+/// What something comes from, for `get-origin`.
+#[derive(Clone, Copy, Default)]
+pub struct Behind {
+    /// The block whose turn it is, or that a player clicked.
+    pub block: Option<(crate::world::dim::Dim, [i32; 3])>,
+    /// The player, mob or whatever else moves.
+    pub by: Option<i32>,
+}
+
 /// The game's handle on its plugins.
 #[derive(Default)]
 pub struct Plugins {
@@ -1868,7 +1902,8 @@ impl Plugins {
         let ids = self.runtime().map(|r| r.ids()).unwrap_or_default();
         let groups = self.perms.groups.keys().cloned().chain([perms::DEFAULT_GROUP.to_string()]).collect();
         let nodes = self.perms.declared.keys().cloned().collect();
-        for (list, now) in [(typed::PLUGINS, ids), (typed::GROUPS, groups), (typed::PERMISSIONS, nodes)] {
+        let powers = powers::Power::ALL.iter().map(|p| p.name()).chain([powers::EVERYTHING]).map(String::from).collect();
+        for (list, now) in [(typed::PLUGINS, ids), (typed::GROUPS, groups), (typed::PERMISSIONS, nodes), (typed::POWERS, powers)] {
             if self.names.get(list).is_none_or(|had| !had.iter().eq(&now)) {
                 Arc::make_mut(&mut self.names).insert(list.into(), Arc::new(now.into_iter().collect()));
             }
@@ -2122,6 +2157,8 @@ impl Ev {
             Ev::Bell => "a bell",
             Ev::Note => "a note block",
             Ev::Raid => "a raid",
+            Ev::PortalOpen => "a new portal",
+            Ev::Push => "a blast's push",
             _ => "something else",
         }
     }

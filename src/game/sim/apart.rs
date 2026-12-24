@@ -130,11 +130,15 @@ pub(super) struct PluginsHere {
     /// Why blocks are changing right now (the tick phase the game is in; None: a player's
     /// action or a command), for `on-block-change`.
     pub cause: Option<crate::plugin::BlockCause>,
+    /// What those changes come from, for `get-origin`.
+    pub behind: crate::plugin::Behind,
     /// A block the plugins already said may break (its drops come first, then the block
     /// goes): the change that follows is not asked about again.
     pub approved: Option<[i32; 3]>,
     /// Where a player clicked on a block, while the server handles that click.
     pub clicked: Option<crate::plugin::BlockClick>,
+    /// That is where an item used in the air will act (a bucket, a boat).
+    pub aimed: bool,
     /// The projectile that is hitting something and what plugins keep on it: it is in no
     /// list of entities while it flies.
     pub hitting: Option<(i32, crate::nbt::Compound)>,
@@ -172,8 +176,10 @@ impl PluginsHere {
     fn passes_to(&mut self, other: &mut PluginsHere) {
         use std::mem::swap;
         swap(&mut self.cause, &mut other.cause);
+        swap(&mut self.behind, &mut other.behind);
         swap(&mut self.approved, &mut other.approved);
         swap(&mut self.clicked, &mut other.clicked);
+        swap(&mut self.aimed, &mut other.aimed);
         swap(&mut self.hitting, &mut other.hitting);
         swap(&mut self.exploding, &mut other.exploding);
         swap(&mut self.dying, &mut other.dying);

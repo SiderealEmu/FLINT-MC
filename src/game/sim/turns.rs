@@ -170,6 +170,7 @@ impl Sim {
                 Some(Stop::Turn) => self.turn_of(last, &mut t),
                 Some(Stop::After { act }) => {
                     if act {
+                        self.plugins.behind = crate::plugin::Behind::who(last);
                         self.act_now(&mut t);
                     }
                     self.riders_of(last, &mut t, 0);
@@ -325,6 +326,7 @@ impl Sim {
     pub(super) fn tick_entity(&mut self, id: i32, t: &mut Turns) {
         self.settle_shoves();
         t.region.forget();
+        self.plugins.behind = crate::plugin::Behind::who(id);
         if self.held_by_portal(id) {
             return;
         }

@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.95.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.96.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [JavaScript and TypeScript](js/README.md), one for
 [Python](python/README.md), and example plugins.
 
@@ -33,7 +33,7 @@ log, by `/plugins`, and in one line when you join.
 | `/plugins` | lists the plugins (for everyone); for level 4 also what is wrong and where plugins get in each other's way |
 | `/plugins check` | says what the files in the folder would change, without changing anything: try a new or updated plugin's file there first |
 | `/plugins reload` | puts the files in the folder to use |
-| `/plugins <plugin>` | one plugin: whether it runs, what it needs, who uses it, its commands |
+| `/plugins <plugin>` | one plugin: whether it runs, what it needs, who uses it, its commands, [what it may do](#what-a-plugin-may-do) |
 | `/plugins off <plugin>`, `/plugins on <plugin>` | switches one off, or on again, without touching its file (`plugins/off.txt` has the list) |
 | `/plugins stopped` | which plugin kept something from happening lately, such as a block that would not break |
 | `/plugins times`, `/plugins times <plugin>` | how much of each tick the plugins took in the last minute, or one of them and what for |
@@ -41,6 +41,7 @@ log, by `/plugins`, and in one line when you join.
 | `/plugins update <plugin>`, `/plugins update all` | gets the newer version and puts it to use |
 | `/plugins back <plugin>` | puts the version back that was there before; once more, and the newer one is back |
 | `/plugins get <address> [<plugin>]` | installs a plugin from the network |
+| `/plugins forbid <plugin> <what>`, `/plugins allow <plugin> <what>` | what a plugin may not do, such as ban players, and that it may again |
 
 Both editions complete these, and `/perm` below, word by word: the plugins you have, groups and
 permissions included. `/give`, `/setblock` and the like complete plugins' items and blocks.
@@ -77,6 +78,45 @@ says something: `/plugins <plugin>` shows it.
   into `sources.txt`, may be of your own network or start with `http://`.
 - What a plugin adds to the game, such as items and blocks, changes with the next restart, as
   with every reload. You are told when that is so.
+
+### What a plugin may do
+
+A plugin never reaches the machine the server runs on: no files but its own store, no programs, and
+only the hosts and ports that `flint.toml` names. In the game it can do a lot, though, and some of it
+is more than most plugins need. `/plugins <plugin>` says which of these a plugin is able to ask for:
+
+| `<what>` | A plugin that has it may |
+| --- | --- |
+| `commands` | type any command, as the console or as a player |
+| `operators` | make operators |
+| `bans` | kick and ban players and change the allow list |
+| `settings` | change server settings and game rules |
+| `worlds` | make worlds of its own |
+| `away` | look into and change what players have who are away |
+| `addresses` | see players' internet addresses |
+| `transfers` | send players to other servers |
+| `network` | use the network, as far as `flint.toml` lets it |
+
+`/plugins forbid shop bans` stops that at once: the plugin gets an error that says so, the first time
+is in the log, and everything else about it goes on. `everything` stands for the whole list and `all`
+for every plugin, so this lets only one of them type commands:
+
+```
+plugins forbid all commands
+plugins allow helper commands
+```
+
+- It is kept in `plugins/forbidden.txt`, also for newer versions of the plugin and for plugins that
+  come later. No plugin can type these two commands.
+- What `/plugins get`, `update` and `check` say of a plugin includes what is new in this list, so an
+  update that suddenly wants to make operators does not go unnoticed.
+- `commands` is the big one. Who can type `/op` and `/ban` needs neither `operators` nor `bans`.
+- What a plugin is able to ask for is read from its file. The files of plugins in JavaScript and Python do
+  not tell; for those, `/plugins <plugin>` says what they have done of it since they started.
+- A plugin that decides who may log in (`on_login`) sees the addresses too, until you forbid it. It can
+  still turn somebody away then.
+- This keeps a plugin to what you got it for. It does not make a plugin harmless that means harm: any
+  plugin can change the land and what players carry. Get plugins from people you trust.
 
 ### When the game stutters
 
@@ -430,11 +470,11 @@ of these again".
 | `on_chat` | a chat message | yes, or rewrite it (`ChatOutcome::Rewrite`) |
 | `on_command`, `on_complete` | one of your commands is used, or tab-completed (Java) | `Cancel` shows the usage |
 | `on_player_command` | a player runs any command, vanilla ones too | yes |
-| `on_block_break`, `on_block_place` | a player breaks or places a block (`face`: the side of the clicked block a new one goes against) | yes |
+| `on_block_break`, `on_block_place` | a player breaks or places a block, or pours out a bucket (`face`: the side of the clicked block a new one goes against) | yes |
 | `on_block_drops`, `on_entity_drops` | a block that goes, or a mob that dies, is about to drop its items and experience (see [what is left behind](#what-is-left-behind)) | `DropsOutcome::Cancel` (nothing drops), or other drops (`Change`) |
 | `on_block_hit` | a player hits a block, which starts to dig it (`face`: the side they hit) | yes (the block stays whole) |
 | `on_shown_block_click` | a player clicked on a block that only they are shown (`attack`: with the button that hits) | |
-| `on_interact` | a player uses an item or right-clicks a block (`server::clicked()` tells which side, and where on it) | yes |
+| `on_interact` | a player uses an item or right-clicks a block (`server::clicked()` tells which side, and where on it; for a bucket or a boat used in the air, where it will act) | yes |
 | `on_interact_entity` | a player right-clicks a mob or another entity | yes |
 | `on_move` | a player moved (every movement packet, so keep it quick) | yes (they are put back) |
 | `on_toggle_sneak` | a player starts or stops sneaking | |
@@ -496,11 +536,13 @@ of these again".
 | `on_fish` | a player reels in a catch | `FishOutcome::Cancel` (an empty hook), or another item (`Replace`) |
 | `on_fish_wait` | a bobber starts to wait for a fish (`ticks`, with Lure counted) | another wait (`FishWaitOutcome::Change`) |
 | `on_launch` | a player or a mob shot or threw a projectile, which is on its way (change its speed or its data right there) | yes (it is gone) |
-| `on_projectile_hit` | an arrow, trident, snowball or other projectile hit a block or an entity (`ProjectileHit`) | it flies on through the entity as if nobody were there; a block does nothing (a target gives no signal, a pot does not break), but still stops it |
+| `on_projectile_hit` | an arrow, trident, snowball or other projectile hit a block or an entity (`ProjectileHit`) | it flies on through the entity as if nobody were there; a block does nothing (a target gives no signal, a pot does not break), but still stops it, and a potion, an egg, a pearl or a wind charge breaks without doing anything |
 | `on_portal` | a player, mob or item is about to go through a portal (`to` is where it leads) | yes (it stays) |
+| `on_portal_open` | a portal is about to be made: somebody lit its frame, or needs one at the other end (`blocks` are all that change for it) | yes |
 | `on_sign_change` | a player finished writing on a sign | yes, or other lines (`SignOutcome::Rewrite`) |
 | `on_book_sign` | a player is signing a book and quill | yes (it stays a book and quill) |
 | `on_explode` | something is about to explode | `Cancel`, or `KeepBlocks` (hurts, breaks nothing) |
+| `on_push` | a blast, a wind charge or a mace's smash is about to push somebody or something, hurt or not | yes (it stays where it is) |
 | `on_block_change` | a block is about to change by itself (see below) | yes |
 | `on_tree_grow` | a sapling, a mushroom or a fungus is about to turn into a tree (`blocks` are all that will change; `player` used bone meal on it) | yes (it stays, and tries again some other time) |
 | `on_piston` | a piston is about to push or pull blocks (`blocks` are where they are now) | yes (nothing moves) |
@@ -541,12 +583,18 @@ block before and after and a `BlockCause`:
 | `RandomTick` | crops and saplings growing, fire spreading, ice melting, leaves decaying |
 | `BlockTick` | redstone parts switching, fire burning out, furnaces lighting, farmland drying |
 | `Fluid` | water and lava flowing or drying up |
-| `Entity` | sand landing, an enderman taking a block, a mob trampling crops |
+| `Entity` | sand landing, an enderman taking a block, a mob or a player trampling crops, boots that freeze water |
 | `Explosion` | each block an explosion breaks |
+| `Deed` | what a player does further away than where they clicked: plants from bone meal, a sponge's water, a dragon egg that jumps |
 | `Piston`, `Other` | pistons, commands and everything else: reported, but not cancellable (stop a piston with `on_piston`) |
 
 Blocks that players break or place come through `on_block_break` and `on_block_place`
 instead, and blocks a plugin changes are not reported back to plugins.
+
+`server::get_origin()` tells, inside such an event, what is behind it: `block` is the block whose turn
+it is (the water that flows on, the fire that spreads, the catalyst under the sculk) and `entity` whoever
+does it (the player who walks over the farmland, the mob, or for an explosion the player who lit the
+TNT). See [protecting land](#protecting-land).
 
 ### Breaking blocks for a player
 
@@ -732,7 +780,8 @@ own](#worlds-of-your-own)), and calls work in any of them.
   repeater gives from its front and hears its back),
   `block_hardness` and `get_block_info` (hardness, tool, light and more of any block or
   state), `block_boxes` (the boxes it is made of: what one bumps into, or what one aims at),
-  `break_block_as` (see [below](#breaking-blocks-for-a-player)), `show_cracks`, `clicked` (the side of a block being clicked). Many blocks at once:
+  `break_block_as` (see [below](#breaking-blocks-for-a-player)), `show_cracks`, `clicked` (the side of a block being clicked),
+  `other_half` (where the rest of a bed, a door, a large chest is). Many blocks at once:
   `read_blocks` and `set_blocks` (see [below](#many-blocks-at-once)); files of WorldEdit, Litematica and
   others: `read_building`, `write_building` (see [below](#buildings-from-other-programs)); `read_chunk`,
   `changed_chunks`, `saved_chunks` (see [whole chunks](#whole-chunks)).
@@ -1253,6 +1302,10 @@ server::set_server_setting("use_allowlist", "true")?;
 | `player_idle_timeout`, `pause_when_empty_seconds` | minutes until who does nothing has to leave, and seconds until an empty server rests; 0 for never |
 | `spawn_protection_radius`, `allow_flight`, `operator_user_permission_level`, `entity_broadcast_range` | as in vanilla's `server.properties` |
 | `autosave`, `hide_online_players`, `status_replies`, `status_heartbeat_interval` | |
+
+The owner of a server may [forbid](#what-a-plugin-may-do) your plugin any of this, or commands, or the
+network. The calls that give a `Result` say so in their error, so show it to whoever asked for the thing;
+the others do nothing.
 
 The [`sheriff`](examples/sheriff/src/lib.rs) example has warnings that end in a ban, timeouts, a list of
 bans to press on, and a server closed to guests.
@@ -3838,6 +3891,36 @@ cancelled there. `raid.raiders` are entities of the wave that are still in it, t
 them something; `raid.heroes` are the UUIDs of the players who killed one. The example
 [`watchman`](examples/watchman/src/lib.rs) announces the waves and rewards the heroes.
 
+### Protecting land
+
+Land that strangers cannot change is asked of plugins more than anything else, and it has many doors: a
+bucket, a boat, a bow from afar, a bed whose other half lies across the border, bone meal, a piston or
+water from next door. The example [`claims`](examples/claims/src/lib.rs) shuts them all. Flint's own
+tests have a stranger try every item on every kind of block and creature in such a claim, and all sorts
+of things next door, so it is a good place to start from. What it hears of:
+
+- **What players do with their hands:** `on_block_break`, `on_block_hit`, `on_block_place`, `on_interact`,
+  `on_interact_entity`, `on_plate_press`, `on_mount`. In `on_interact` look at the clicked block and at the
+  one in front of the clicked side (`server::clicked()`): a painting or fire goes there.
+  `server::other_half(pos, &block)` is where the head of a bed, the upper part of a door or the second chest of
+  a large one is, which may lie on the other side of the border.
+- **What they do from afar:** `on_projectile_hit`, `on_entity_damage` (`attacker`), `on_push`.
+- **What the world does:** `on_block_change`, `on_piston`, `on_dispense`, `on_hopper_move`,
+  `on_tree_grow`, `on_portal_open`. Here the question is where it comes from:
+
+```rust
+fn on_block_change(&mut self, pos: BlockPos, _old: String, _new: String, cause: BlockCause) -> Outcome {
+    let from = server::get_origin();
+    if let Some(player) = from.entity.and_then(|e| server::get_player(e.id)) {
+        return Outcome::allow_if(self.may(&player, pos)); // jumps on the crops, freezes the pond, has bone meal
+    }
+    // Water, fire and sculk from outside stay outside.
+    Outcome::allow_if(from.block.is_none_or(|block| self.reaches(block, pos)))
+}
+```
+
+A block that is kept does nothing else either: TNT does not light, sand does not fall, a bucket stays empty.
+
 ### Disguises
 
 A mask that makes a fox of whoever puts it on, a king among his people whom nobody knows, a game of
@@ -4868,6 +4951,8 @@ The [`examples/`](examples) folder shows all of this.
   hotbar would make.
 - [`realms`](examples/realms/src/lib.rs) makes worlds chunk by chunk: a maze of hedges without an end, and
   islands in the sky that the game puts grass, trees and ores on.
+- [`claims`](examples/claims/src/lib.rs) gives players land of their own, on which strangers can change
+  nothing, from inside or from next door (see [protecting land](#protecting-land)).
 - [`watchman`](examples/watchman/src/lib.rs) keeps watch over a village: a person with news and a button for
   phones, `/siege` for a raid with waves told to all, a bell that calls everybody but not all the time, and
   note blocks that are silent at night.

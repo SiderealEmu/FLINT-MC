@@ -107,13 +107,17 @@ impl Sim {
             }
         }
         for (pid, k) in players {
+            if !self.plugin_push(pid, k, at) {
+                continue;
+            }
             let Some(p) = self.players.get_mut(&pid) else { continue };
             let v = &mut p.melee.server_vel;
             *v = [v[0] + k[0], v[1] + k[1], v[2] + k[2]];
             let v = *v;
             p.send(Event::Velocity(v));
         }
-        for m in self.mobs.list.still_mut() {
+        let mut mobs: Vec<(i32, [f64; 3])> = Vec::new();
+        for m in self.mobs.list.values() {
             if m.id == target
                 || m.removed
                 || !m.t.has(MobType::LIVING)
@@ -125,9 +129,16 @@ impl Sim {
                 continue;
             }
             if let Some(k) = push(m.pos, m.attr(mob::types_gen::attr::KNOCKBACK_RESISTANCE)) {
-                m.vel = [m.vel[0] + k[0], m.vel[1] + k[1], m.vel[2] + k[2]];
-                m.tracker.force = true;
+                mobs.push((m.id, k));
             }
+        }
+        for (mid, k) in mobs {
+            if !self.plugin_push(mid, k, at) {
+                continue;
+            }
+            let Some(m) = self.mobs.list.get_mut(&mid) else { continue };
+            m.vel = [m.vel[0] + k[0], m.vel[1] + k[1], m.vel[2] + k[2]];
+            m.tracker.force = true;
         }
     }
 

@@ -1319,6 +1319,8 @@ what it sends.
   site on a thread of their own, and load, check and compile the file there; the game only moves
   files and keeps the version before. Addresses a plugin or a list names lead out into the internet
   by https and nowhere else.
+  What a plugin may ask for beyond the game itself (commands, bans, operators, settings) is read from
+  the calls its file imports, and `/plugins forbid` refuses it at the call (`src/plugin/powers.rs`).
   Which plugins run together, and in which order, is worked out by Flint
   (`src/plugin/fit.rs`) from what each says about itself: the plugins it needs or can use
   with their versions, what it does not go with, what it offers, and whether it wants to be

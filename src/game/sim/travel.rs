@@ -445,7 +445,7 @@ impl Sim {
             // (Its owner may be anywhere.)
             self.reach(None);
         }
-        let t = Traveller { pos: m.pos, width: m.width(), height: m.height(), centred: m.t.has(MobType::LIVING) || m.t.is_a(mob::types_gen::base::VEHICLEENTITY), player: None, spectator: false };
+        let t = Traveller { pos: m.pos, width: m.width(), height: m.height(), id: m.id, centred: m.t.has(MobType::LIVING) || m.t.is_a(mob::types_gen::base::VEHICLEENTITY), player: None, spectator: false };
         let exit = self.portal_exit(&t, kind, at)?;
         if !self.may_leave(&m.passengers, exit.dim) {
             return None;
@@ -556,7 +556,7 @@ impl Sim {
         }
         let e = self.entities.get(&id)?;
         let size = e.size();
-        let t = Traveller { pos: e.pos, width: size, height: size, centred: false, player: None, spectator: false };
+        let t = Traveller { pos: e.pos, width: size, height: size, id, centred: false, player: None, spectator: false };
         let exit = self.portal_exit(&t, kind, at)?;
         if !self.may_leave(self.riders(id), exit.dim) {
             return None;
