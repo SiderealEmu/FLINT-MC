@@ -430,6 +430,7 @@ mod entity_fire;
 mod entity_fire_tests;
 mod item_motion;
 mod item_rest;
+mod meanwhile;
 mod light_tracker;
 #[cfg(test)]
 mod light_tracker_tests;

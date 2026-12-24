@@ -308,7 +308,7 @@ pub fn start_attacking(find: fn(&mut Mob, &Cx) -> Option<i32>) -> Box<dyn Task> 
 /// ATTACK_TARGET when it died, left, may no longer be attacked, could not be reached for
 /// 200 ticks (if `tires`) or `stop_when` says so.
 pub fn stop_attacking_if_target_invalid_with(
-    mut stop_when: impl FnMut(&mut Mob, &Cx, &Ent) -> bool + Send + Clone + 'static,
+    mut stop_when: impl FnMut(&mut Mob, &Cx, &Ent) -> bool + Send + Sync + Clone + 'static,
     on_erased: fn(&mut Mob, &mut Cx, Option<&Ent>),
     tires: bool,
 ) -> Box<dyn Task> {
@@ -543,7 +543,7 @@ pub fn baby_follow(range: (i32, i32), speed: f32, who: Mem, eyes: bool) -> Box<d
     follow_adult(range, move |_| speed, who, eyes)
 }
 
-fn follow_adult(range: (i32, i32), speed: impl Fn(&Mob) -> f32 + Send + Clone + 'static, who: Mem, eyes: bool) -> Box<dyn Task> {
+fn follow_adult(range: (i32, i32), speed: impl Fn(&Mob) -> f32 + Send + Sync + Clone + 'static, who: Mem, eyes: bool) -> Box<dyn Task> {
     let conds = [(who, Present), (Mem::LookTarget, Registered), (Mem::WalkTarget, Absent)];
     one_shot(&conds, move |m, cx| {
         if !m.is_baby() {
@@ -695,8 +695,8 @@ pub fn interact_with(test: fn(&Ent) -> bool, range: i32, mem: Mem, speed: f32, s
 /// as `interact_with`, only when the mob passes `self_test`, and only with others that
 /// pass `test` (which may look the other up in the scene).
 pub fn interact_with_if(
-    test: impl Fn(&Cx, &Ent) -> bool + Send + Clone + 'static,
-    self_test: impl Fn(&Mob) -> bool + Send + Clone + 'static,
+    test: impl Fn(&Cx, &Ent) -> bool + Send + Sync + Clone + 'static,
+    self_test: impl Fn(&Mob) -> bool + Send + Sync + Clone + 'static,
     range: i32,
     mem: Mem,
     speed: f32,
@@ -910,7 +910,7 @@ pub fn go_to_wanted_item(can: fn(&Mob) -> bool, speed: f32, interrupt: bool, max
 /// `CopyMemoryWithExpiry.create(predicate, source, target, duration)`: while the target
 /// memory is empty and the test holds, it takes the source's value for a random while
 /// (`duration` ticks, both ends included).
-pub fn copy_memory_with_expiry(mut test: impl FnMut(&mut Mob, &Cx) -> bool + Send + Clone + 'static, from: Mem, to: Mem, duration: (i32, i32)) -> Box<dyn Task> {
+pub fn copy_memory_with_expiry(mut test: impl FnMut(&mut Mob, &Cx) -> bool + Send + Sync + Clone + 'static, from: Mem, to: Mem, duration: (i32, i32)) -> Box<dyn Task> {
     one_shot(&[(from, Present), (to, Absent)], move |m, cx| {
         if !test(m, cx) {
             return false;

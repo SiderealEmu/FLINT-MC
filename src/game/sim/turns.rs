@@ -131,6 +131,7 @@ impl Sim {
         if mobs {
             self.stop_dead_spins();
         }
+        let early = if mobs && who != Who::Carrying { self.thought_meanwhile() } else { None };
         let mut t = Turns {
             env: self.mob_env(),
             region: Region::new(&world),
@@ -139,7 +140,7 @@ impl Sim {
             lights: self.light_pass(!lights.is_empty()),
             out: Vec::new(),
             flights: Flights::default(),
-            ahead: Ahead::new(newest, self.mobs.list.len(), &mut self.mobs.luck),
+            ahead: Ahead::new(newest, self.mobs.list.len(), &mut self.mobs.luck, early),
             quiet: self.eng.listeners.is_empty(),
             fx: crate::game::enchant_fx::any(),
         };
@@ -234,7 +235,7 @@ impl Sim {
         let scene = Arc::make_mut(&mut kept.scene);
         let hives = &self.eng.spawners.hive;
         let hive_full = |p: [i32; 3]| hives.get(&p).is_some_and(|h| h.full());
-        let look = Look { env: &t.env, world: t.region.world(), poi: &self.mobs.poi, hives, forced: self.forced.version };
+        let look = Look { env: &t.env, world: t.region.world(), poi: &self.mobs.poi, hive_full: &hive_full, forced: self.forced.version };
         let (mut stop, mut carried) = (None, false);
         t.ahead.go_on(look.world, &self.mobs.list);
         loop {
@@ -455,7 +456,7 @@ impl Sim {
 
 /// Whether its turn takes more than the loop through the mobs has.
 #[inline]
-fn alone(m: &Mob, fx: bool) -> bool {
+pub(super) fn alone(m: &Mob, fx: bool) -> bool {
     m.vehicle.is_some() || m.portal.inside.is_some() || is_minecart(m.ty) || pj::sim_ticked(m.ty) || worn_comes_first(m, fx)
 }
 
