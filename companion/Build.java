@@ -136,7 +136,7 @@ public class Build {
         addTree(files, classes);
         addTree(files, Path.of("src/main/resources"));
         for (String licence : new String[] {"LICENSE-MIT", "LICENSE-APACHE"}) {
-            Path p = Path.of("..", licence);
+            Path p = Path.of(licence);
             if (Files.exists(p)) {
                 files.put(licence, Files.readAllBytes(p));
             }

@@ -16,7 +16,7 @@ for system in linux-x86_64 linux-arm64 macos-arm64; do
   install -m 755 "$1/flint-$system/flint" "$files/flint-$system"
 done
 install -m 755 "$1/flint-windows-x86_64/flint.exe" "$files/flint-windows-x86_64.exe"
-cp LICENSE-MIT LICENSE-APACHE "$files/"
+cp LICENSE LICENSING.md "$files/"
 # With the licenses of the libraries inside the servers, which their authors ask to pass on.
 { cat THIRD_PARTY_NOTICES.md; echo; .github/scripts/library_licenses.py; } > "$files/THIRD_PARTY_NOTICES.md"
 
@@ -44,6 +44,8 @@ Commit: $GITHUB_SHA
 
 On Linux and macOS, make the file runnable first: \`chmod +x flint-*\`. Flint downloads
 Minecraft's official server files from Mojang at its first start; they are not part of these files.
+Flint is under the GNU AGPL, version 3 (\`LICENSE\`; \`LICENSING.md\` has the details), and its source code
+is at https://github.com/$GITHUB_REPOSITORY/tree/$GITHUB_SHA.
 \`THIRD_PARTY_NOTICES.md\` has the licenses of the libraries inside Flint.
 END
 

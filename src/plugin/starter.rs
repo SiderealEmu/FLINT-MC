@@ -15,6 +15,8 @@ const SDK_BUILDING: &str = include_str!("../../plugin-sdk/src/building.rs");
 const SDK_TCP: &str = include_str!("../../plugin-sdk/src/tcp.rs");
 const SDK_LAND: &str = include_str!("../../plugin-sdk/src/land.rs");
 const GUIDE: &str = include_str!("../../plugin-sdk/README.md");
+const SDK_MIT: &str = include_str!("../../plugin-sdk/LICENSE-MIT");
+const SDK_APACHE: &str = include_str!("../../plugin-sdk/LICENSE-APACHE");
 /// The example the first code is taken from (the examples are built with every change of
 /// Flint, so this cannot grow stale).
 const HELLO: &str = include_str!("../../plugin-sdk/examples/hello/src/lib.rs");
@@ -47,6 +49,8 @@ fn sdk() -> Vec<(String, String)> {
         ("src/land.rs", text(SDK_LAND)),
         ("wit/flint.wit", text(API)),
         ("README.md", guide),
+        ("LICENSE-MIT", text(SDK_MIT)),
+        ("LICENSE-APACHE", text(SDK_APACHE)),
     ]
     .into_iter()
     .map(|(name, text)| (format!("{SDK}/{name}"), text))

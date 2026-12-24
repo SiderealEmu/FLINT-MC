@@ -1,8 +1,8 @@
 # Third-party notices
 
-Flint's own code is dual-licensed under MIT ([LICENSE-MIT](LICENSE-MIT)) or Apache-2.0
-([LICENSE-APACHE](LICENSE-APACHE)), at your option. Some generated data files
-are derived from the projects below, which are also under the MIT license.
+Flint's own code is under the GNU Affero General Public License, version 3, and parts of it under
+MIT or Apache-2.0: see [LICENSING.md](LICENSING.md). Some generated data files are derived from the
+projects below, which are under the MIT license.
 
 The servers on the Releases page also contain the Rust libraries Flint is built with. The copy
 of this file next to them lists every one with its license text

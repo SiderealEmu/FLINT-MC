@@ -135,7 +135,9 @@ impl Sim {
     pub(super) fn doing<R>(&mut self, id: i32, f: impl FnOnce(&mut Sim) -> R) -> R {
         let quiet = self.players.get(&id).is_some_and(|p| p.hidden.is_some() && p.unnoticed_by.contains(pl::Onlookers::PLAYERS));
         let was = std::mem::replace(&mut self.doer, quiet.then_some(id));
+        let noted = self.noted_as(super::history::By::Player(id), "");
         let r = f(self);
+        self.noted_back(noted);
         self.doer = was;
         r
     }

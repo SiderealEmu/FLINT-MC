@@ -127,7 +127,13 @@ fn hover(t: &'static Tables, h: &mut Compound) -> Option<Compound> {
             let kind = crate::data::items::entity_type(&short(h)?);
             let name = t.number("entity_type", kind).and_then(|n| t.their_name("entity_type", crate::data::items::ENTITY_TYPES, n))?;
             o.insert(if t.protocol < V1_21_5 { "type" } else { "id" }, Tag::String(format!("minecraft:{name}")));
-            o.insert(if t.protocol < V1_21_5 { "id" } else { "uuid" }, h.remove("uuid")?);
+            let mut uuid = h.remove("uuid")?;
+            if t.protocol < V1_20_3 {
+                if let Some(n) = uuid.ints::<4>() {
+                    uuid = Tag::String(uuid::Uuid::from_u128(n.iter().fold(0, |a, &n| a << 32 | n as u32 as u128)).to_string());
+                }
+            }
+            o.insert(if t.protocol < V1_21_5 { "id" } else { "uuid" }, uuid);
             if let Some(mut n) = h.remove("name") {
                 turn(t, &mut n);
                 o.insert("name", n);
