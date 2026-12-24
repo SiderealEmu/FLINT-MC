@@ -1197,7 +1197,8 @@ fn broadcast_to(players: &Players, ev: Event) {
 /// `PlayerList.broadcast` for sounds: Java players are only sent those they could hear, 16
 /// blocks around and further when louder (`SoundEvent.getRange`). A Bedrock client gets the
 /// sounds of all chunks it has: how far each one carries is in its own files. Cracks in a
-/// block are for those less than 32 blocks away (`ServerLevel.destroyBlockProgress`).
+/// block are for those less than 32 blocks away (`ServerLevel.destroyBlockProgress`), level
+/// events within 64.
 fn in_earshot(p: &Player, ev: &Event) -> bool {
     if p.snap.edition != super::Edition::Java {
         return true;
@@ -1206,12 +1207,16 @@ fn in_earshot(p: &Player, ev: &Event) -> bool {
         let (dx, dy, dz) = (p.snap.pos.x - x as f64, p.snap.pos.y - y as f64, p.snap.pos.z - z as f64);
         return by == p.snap.id || dx * dx + dy * dy + dz * dz < 1024.0;
     }
-    let (Event::Sound { pos, volume, .. } | Event::MobSound { pos, volume, .. }) = ev else { return true };
+    let (pos, range) = match *ev {
+        // (`ServerLevel.levelEvent`, from the block's corner.)
+        Event::LevelEvent { x, y, z, .. } => ([x, y, z].map(f64::from), 64.0),
+        Event::Sound { pos, volume, .. } | Event::MobSound { pos, volume, .. } => (pos, 16.0 * volume.max(1.0) as f64),
+        _ => return true,
+    };
     #[cfg(test)]
     if p.all_ears {
         return true;
     }
-    let range = 16.0 * volume.max(1.0) as f64;
     let (dx, dy, dz) = (p.snap.pos.x - pos[0], p.snap.pos.y - pos[1], p.snap.pos.z - pos[2]);
     dx * dx + dy * dy + dz * dz < range * range
 }
@@ -1898,7 +1903,7 @@ impl Sim {
         if !self.bx.lectern_viewers.is_empty() {
             self.lectern_viewers_tick();
         }
-        if !self.bx.golem_lids.is_empty() {
+        if self.tick % 5 == 0 && !self.bx.golem_lids.is_empty() {
             self.golem_lids_tick();
         }
         let world = self.world.clone();
@@ -3250,9 +3255,7 @@ impl Sim {
     /// The end of a tick of the active level: what its players see, and what is put away.
     fn finish_level(&mut self) {
         self.release_idle_containers();
-        if self.tick % 5 == 0 {
-            self.check_screens();
-        }
+        self.check_screens();
         self.send_player_moves();
         if self.tick % 20 == 0 {
             self.store_containers(self.tick % STORE_ALL == 0);
