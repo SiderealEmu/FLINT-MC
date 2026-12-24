@@ -10,8 +10,7 @@
 //!   distances. Without it the game stays as it is.
 //!
 //! The file of the player's looks is Mojang's (`vanilla::bedrock::sample`), with what is needed here
-//! added to it. The size and place of the body follow from the numbers of the game's own files; the
-//! Bedrock part has not been seen on a real client yet.
+//! added to it. The size and place of the body follow from the numbers of the game's own files.
 
 use super::content::Item;
 use super::item_uses::Kind;
@@ -43,6 +42,12 @@ const POSE: &str = "animation.flint.own_body.pose";
 const SETTER: &str = "animation.flint.own_body.set";
 /// What a client plays to be told of its player's body (the animation, and a controller).
 pub const TELL: (&str, &str) = (SETTER, "flint.own_body");
+
+/// The version of the game the file of players' looks says it is for. Without one, any pack that
+/// has the file (even Mojang's own, unchanged) makes players with a character creator's skin look
+/// like Steve from outside and on the paper doll (Mojang's MCPE-74493, closed as intended). With
+/// this one, as pack makers there found, they keep their skins and capes.
+const LOOKS_FOR: &str = "1.8.0";
 
 /// Vanilla's armour, by its pictures' names, in the order of `ArmourLook`'s use here.
 const MATERIALS: [(&str, &str); 7] = [
@@ -348,6 +353,7 @@ pub fn bedrock_files(mut looks: Value, items: &[Item], worn: impl Fn(&Item) -> b
     files.push(("render_controllers/flint_own_body.render_controllers.json".into(), file(json!({ "format_version": "1.8.0", "render_controllers": drawn }))));
 
     let d = &mut looks["minecraft:client_entity"]["description"];
+    d["min_engine_version"] = json!(LOOKS_FOR);
     for (key, name) in [("flint_own_leather", "armor_leather"), ("flint_own_armor", "armor")] {
         d["materials"][key] = json!(name);
     }
@@ -458,6 +464,7 @@ mod tests {
         let files = files();
         let d = &files["entity/player.entity.json"]["minecraft:client_entity"]["description"];
         assert_eq!(d["textures"]["default"], "textures/entity/steve");
+        assert_eq!(d["min_engine_version"], "1.8.0", "character creator skins turn into Steve without it");
         assert_eq!(d["scripts"]["animate"], json!(["root", { "flint_own_pose": "v.flint_own_seen" }]));
         assert_eq!(d["render_controllers"][0], json!({ "controller.render.player.first_person": "variable.is_first_person" }));
         // Every controller named there is in the pack, with what it draws with.
