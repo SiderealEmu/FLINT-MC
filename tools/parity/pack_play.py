@@ -97,6 +97,8 @@ class Watcher(tf.Bot):
             e["new"] = said
         for x in said if name == "set_entity_data" else ():
             m = re.match(r"(\S+) (\d+)(.*)", x, re.S)
+            if m[1] == "tnt" and m[2] == "8":
+                continue  # (Its fuse: vanilla tells it every tick, Flint leaves the counting to the client.)
             e[int(m[2])] = (m[1], m[3])
         return []
 
