@@ -33,7 +33,7 @@ Needs Linux on x86-64, a Java new enough for the vanilla server (Ubuntu: openjdk
 or one unpacked in the folder java of --work) and tools/bench built (cargo build --release
 --manifest-path tools/bench/Cargo.toml).
 """
-import datetime, glob, gzip, hashlib, json, os, platform, re, resource, shutil, socket, statistics, subprocess, sys, time
+import datetime, glob, gzip, hashlib, json, os, platform, re, resource, shutil, socket, statistics, subprocess, sys, textwrap, time
 import urllib.error, urllib.request, xml.etree.ElementTree, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -749,21 +749,86 @@ def land_missing(doc, server, scenario):
     sent = doc['results'][server].get(scenario, {}).get('chunks_s')
     return scenario in NEW_LAND and sent is not None and sent[0] < NEW_LAND[scenario] / 2
 
+def full_servers(doc):
+    """The servers of a benchmark that one can play vanilla on, which are compared with each other."""
+    return [s for s in SERVERS if s in doc['results'] and s != LIBRARY]
+
+def row(doc, servers, scenario, metric):
+    """One row of a table: ({server: number}, who left out much of the work, the best number). The
+    best is the lowest of those who did the work, and None for what is no contest."""
+    v = {s: doc['results'][s].get(scenario, {}).get(metric, [None])[0] for s in servers}
+    missing = {s for s in servers if land_missing(doc, s, scenario)}
+    best = min((x for s, x in v.items() if x is not None and s not in missing), default=None) if metric not in ('sent_mb_s', 'chunks_s') else None
+    return v, missing, best
+
 def table(doc, rows, servers=None):
     """A markdown table; the best of each row is bold (where less is better). Whoever leaves out
     much of the work cannot be the best at it, and it says so."""
-    servers = [s for s in servers or SERVERS if s in doc['results'] and (servers or s != LIBRARY)]
+    servers = [s for s in servers if s in doc['results']] if servers else full_servers(doc)
     out = ['| | ' + ' | '.join(NAMES[s] for s in servers) + ' |', '|---|' + '---:|' * len(servers)]
     for label, scenario, metric, unit in rows:
-        v = {s: doc['results'][s].get(scenario, {}).get(metric, [None])[0] for s in servers}
+        v, missing, best = row(doc, servers, scenario, metric)
         if not any(x is not None for x in v.values()):
             continue  # not measured yet back then
-        missing = {s for s in servers if land_missing(doc, s, scenario)}
-        best = min((x for s, x in v.items() if x is not None and s not in missing), default=None) if metric not in ('sent_mb_s', 'chunks_s') else None
         cells = ['n/a' if v[s] is None else UNITS[unit](v[s]) + (' (land missing)' if metric == 'cpu_pct' else '') if s in missing else
                  f'**{UNITS[unit](v[s])}**' if v[s] == best else UNITS[unit](v[s]) for s in servers]
         out.append(f'| {label} | ' + ' | '.join(cells) + ' |')
     return '\n'.join(out)
+
+def first_of_all(doc):
+    """Whether Flint is the best in every row where there is a best."""
+    rows = [row(doc, full_servers(doc), scenario, metric) for _, group in FULL for _, scenario, metric, _ in group]
+    return all(v['flint'] == best for v, _, best in rows if best is not None)
+
+def words(names):
+    return ' and '.join([', '.join(names[:-1]), names[-1]] if len(names) > 1 else names)
+
+def standing(newest):
+    """What the README says of Flint's place among the others: no more than the numbers allow."""
+    home = newest[HOME]
+    others = words([in_text(s) for s in full_servers(home) if s != 'flint'])
+    where = words([WHERE[w] for w in desk_first(newest)])
+    if all(first_of_all(d) for d in newest.values()):
+        text = f"""**In our benchmark, Flint is the fastest full Minecraft server for {home['minecraft']}.** On {where}
+it had the shortest ticks and used the least CPU and memory of all servers that did the whole work. The others were {others}."""
+    else:
+        text = f'Flint next to {others}, on {where}. The best of each row is bold.'
+    import stress  # (which needs this file, too)
+    limits = []
+    if found := results_of(HOME, 'stress'):
+        lost, scenes = stress.lost(found[0])
+        rivals = words([in_text(s) for s in stress.SERVERS if s in found[0]['results'] and s != 'flint'])
+        if lost:
+            who = '; '.join(f"{title} ({words([in_text(s) for s in better])})" for title, better in lost)
+            limits.append(f'In {len(lost)} of the {scenes} [stress scenes](docs/stress.md), measured with {rivals}, another server is faster: {who}.')
+    if LIBRARY in home['results']:
+        limits.append('[Minestom](docs/benchmarks.md#next-to-a-library-minestom) has shorter ticks on flat land. It is a library to build a server with, not one to play vanilla on.')
+    out = [textwrap.fill(' '.join(text.split()), 100, break_long_words=False, break_on_hyphens=False)]
+    if limits:
+        out.append("It is our own benchmark, and Flint doesn't win everything:")
+        out.append('\n'.join(textwrap.fill(l, 100, initial_indent='- ', subsequent_indent='  ', break_long_words=False, break_on_hyphens=False) for l in limits))
+    return '\n\n'.join(out)
+
+def in_text(server):
+    """A server's name within a sentence."""
+    return {'vanilla': 'vanilla', 'fabric': 'Fabric with mods for speed'}.get(server, NAMES[server])
+
+def desk_first(machines):
+    """The machines in the order of the README: a real computer says more than one in the cloud."""
+    return sorted(machines, key=lambda w: w == HOME)
+
+def short_tables(docs):
+    """The most important rows of each machine; the desktop's come first and the others fold up."""
+    out = []
+    for w in desk_first(docs):
+        d = docs[w]
+        day = datetime.date.fromisoformat(d['date'])
+        title = f"On {WHERE[w]}: {d['machine']}. Measured on {day:%B} {day.day}, {day.year}."
+        t = table(d, SHORT)
+        if 'land missing' in t:
+            t += '\n\n"Land missing": the server sent flying players less than half of the land that came into view.'
+        out.append(f'{title}\n\n{t}' if not out else f'<details>\n<summary>{title}</summary>\n\n{t}\n\n</details>')
+    return '\n\n'.join(out)
 
 def processor(machine):
     """The short name of the processor in what machine() says."""
@@ -859,7 +924,8 @@ What a table does not show, it says nothing about. Missing for Minecraft {d['min
   mods people add to make it faster, all that have a build for this version and work together.
 - **Same machine:** {d['machine']}{', ' + d['system'] if 'system' in d else ''}.
   It is {WHERE[where]}, and the bots run on it too. {rounds}
-  Nothing else was using the CPU; what was measured while something did was measured again.
+  Whatever else ran on it used less than a quarter of one core meanwhile; if it was more, the
+  server was measured again.
   Machines and days differ: compare the servers within one table first, and a server's own numbers
   from different days hardly at all.
 - **A small machine.** A server that uses about as much CPU as the bots leave of the machine is
@@ -877,13 +943,13 @@ To run it yourself: `bench/compare.py setup`, `run` and `report` (its first line
 def page_name(where, page='benchmarks'):
     return f'{page}.md' if where == HOME else f'{page}-{where}.md'
 
-def put_between(path, text):
-    """Replace what is between the benchmark markers of a page."""
+def put_between(path, text, name='benchmark'):
+    """Replace what is between two markers of a page."""
     with open(path) as f:
         old = f.read()
-    new, n = re.subn(r'(<!-- benchmark:start[^>]*-->\n).*?(<!-- benchmark:end -->)', lambda m: m.group(1) + text + '\n' + m.group(2), old, flags=re.S)
+    new, n = re.subn(rf'(<!-- {name}:start[^>]*-->(\n?)).*?(<!-- {name}:end -->)', lambda m: m.group(1) + text + m.group(2) + m.group(3), old, flags=re.S)
     if n != 1:
-        sys.exit(f'{path}: no benchmark markers')
+        sys.exit(f'{path}: no {name} markers')
     with open(path, 'w') as f:
         f.write(new)
 
@@ -914,18 +980,20 @@ def write_pages():
     for w in docs:
         with open(os.path.join(docs_dir, page_name(w)), 'w') as f:
             f.write(page(docs[w], w, [o for o in docs if o != w]))
-    d = docs[HOME][0]
-    day = datetime.date.fromisoformat(d['date'])
-    short = table(d, SHORT)
-    if 'land missing' in short:
-        short += '\n\n"Land missing": the server sent flying players less than half of the land that came into view.'
-    put_between(os.path.join(REPO, 'README.md'), f'''{short}
+    # (A machine that has not measured the newest version of Minecraft yet has nothing to say here.)
+    newest = {w: found[0] for w, found in docs.items() if found[0]['minecraft'] == docs[HOME][0]['minecraft']}
+    short = short_tables(newest)
+    readme = os.path.join(REPO, 'README.md')
+    put_between(readme, f'''{standing(newest)}
 
-Measured on {day:%B} {day.day}, {day.year} with bots on a normal world; 100 % CPU is one
-core fully busy. No feature of vanilla is known to be missing from Flint, but small differences
-remain. The [benchmark page](docs/benchmarks.md) is updated every week and has more numbers, how
-they are measured, and which servers are missing.''')
-    put_between(os.path.join(docs_dir, 'technical.md'), f'{short}\n\nMeasured on {day:%B} {day.day}, {day.year}.')
+{short}
+
+The players are bots on a normal world; 100 % CPU is one core fully busy. No feature of vanilla is
+known to be missing from Flint, but small differences remain. The [benchmark page](docs/benchmarks.md)
+is updated every week and has more numbers, how they are measured, and which servers are missing.''')
+    first = all(first_of_all(d) for d in newest.values())
+    put_between(readme, ' It is the fastest full Minecraft server in [our benchmark](#how-it-compares).' if first else '', 'benchmark-claim')
+    put_between(os.path.join(docs_dir, 'technical.md'), short)
 
 
 def main():
