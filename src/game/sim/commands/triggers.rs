@@ -1310,10 +1310,9 @@ mod tests {
         let mut s = sim("adv-clicks");
         for t in ["any_block_use", "default_block_use", "item_used_on_block"] {
             let file = serde_json::json!({"criteria": {"a": {"trigger": t}}});
-            s.cmd.fns.adv_files.insert(format!("test:{t}"), file);
+            s.cmd.fns.add_advancement(&format!("test:{t}"), file);
         }
         let (p, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
-        s.cmd.fns.generation += 1;
         s.adv_join(p);
         let mut heard = |s: &mut Sim, block: u16, held: &str| {
             s.set_block(2, -60, 2, block, false);

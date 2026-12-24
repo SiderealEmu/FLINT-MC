@@ -2358,12 +2358,33 @@ impl Conn {
     pub(super) fn block_broken(&mut self, by: i32, x: i32, y: i32, z: i32, state: u16) {
         // (Mojang's server lets fire go without a word when water comes, and has an event of its own
         // for a player who puts it out.)
-        let fire = matches!(data::blocks::registry().block_of(state).name, "fire" | "soul_fire");
+        let reg = data::blocks::registry();
+        let fire = matches!(reg.block_of(state).name, "fire" | "soul_fire");
         if fire && by <= 0 || !self.loaded.contains(&ChunkPos::of_block(x, z)) {
             return;
         }
         let hash = data::java_to_bedrock().get(state as usize).copied().unwrap_or(0);
-        self.level_event(LEVEL_EVENT_DESTROY_BLOCK, x, y, z, hash as i32);
+        let mut event = LEVEL_EVENT_DESTROY_BLOCK;
+        if let Some((ox, oy, oz)) = crate::game::place::other_half(x, y, z, state) {
+            // (Both go within a moment of the same tick.)
+            match self.half_broken.filter(|(.., when)| when.elapsed().as_millis() < 30) {
+                // Java's game tells twice of the half a creative player hits; Bedrock's once.
+                Some((heard, ..)) if heard == [x, y, z] => return,
+                // Beds are heard once: the second half goes without a sound.
+                Some((_, other, _)) if other == [x, y, z] => {
+                    if reg.prop(state, "part").is_some() {
+                        event = LEVEL_EVENT_DESTROY_BLOCK_SILENTLY;
+                    }
+                }
+                _ => self.half_broken = Some(([x, y, z], [ox, oy, oz], Instant::now())),
+            }
+        }
+        self.level_event(event, x, y, z, hash as i32);
+        // Pots have sounds of their own, whether they come down whole or in sherds.
+        if reg.block_of(state).name == "decorated_pot" {
+            let name = if reg.prop(state, "cracked") == Some("true") { "shatter_pot" } else { "break_pot" };
+            self.level_sound_at(name, [x as f32, y as f32, z as f32], hash as i32);
+        }
     }
 
     /// Someone's mining progress: the crack overlay, which the client animates from the speed
@@ -2415,17 +2436,22 @@ impl Conn {
             b.zz32(hash);
         });
         if knock {
-            self.send(LEVEL_SOUND_EVENT, |b| {
-                b.str("hit");
-                b.vec3(x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5);
-                b.zz32(hash);
-                b.str(""); // no entity
-                b.bool(false); // baby
-                b.bool(false); // relative volume
-                b.i64_le(-1);
-                b.bool(false); // no separate firing position
-            });
+            self.level_sound_at("hit", [x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5], hash);
         }
+    }
+
+    /// A level sound that nobody in particular makes.
+    fn level_sound_at(&mut self, name: &str, at: [f32; 3], extra: i32) {
+        self.send(LEVEL_SOUND_EVENT, |b| {
+            b.str(name);
+            b.vec3(at[0], at[1], at[2]);
+            b.zz32(extra);
+            b.str(""); // no entity
+            b.bool(false); // baby
+            b.bool(false); // relative volume
+            b.i64_le(-1);
+            b.bool(false); // no separate firing position
+        });
     }
 
     /// A crack overlay event: at the block's own coordinates, as Mojang's server sends it.

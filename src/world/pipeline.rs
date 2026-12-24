@@ -14,7 +14,7 @@
 //! order of distance to the nearest player (`Pipeline::tidy`).
 
 use super::ChunkPos;
-use super::chunk::{BIOME_MIN_BITS, BLOCK_MIN_BITS, Blocks, Chunk, Packed};
+use super::chunk::{BIOME_MIN_BITS, BLOCK_MIN_BITS, Blocks, Chunk, Inside, Packed};
 use super::light::{self, LightView};
 use super::region::Raw;
 use super::stow::{self, Made, Small};
@@ -41,6 +41,9 @@ pub const MISSING: &str = "flint:missing";
 
 /// How often a busy pipeline looks for requests to call off (`Pipeline::tidy`).
 const TIDY_EVERY: Duration = Duration::from_secs(1);
+/// The same where players are only shown the chunks (`Pipeline::follow`): there are many more of
+/// them, each is made sooner, and a fast player has a new row of them ahead every few ticks.
+const FOLLOW_EVERY: Duration = Duration::from_millis(200);
 
 /// From this many chunks on that lie open while they wait for their neighbours, they take as
 /// little room as can be read (`Layers::slim`). Where one or two players set out for new land, the
@@ -50,6 +53,10 @@ const SLIM_FROM: usize = 128;
 /// Requests start out in the order they were made, behind those already ranked by distance
 /// (whose priorities are far smaller).
 const FIRST_SEQ: u64 = 1 << 32;
+
+/// Added to the rank of chunks that only players in a hurry are near (`Host::others_first`). Those
+/// of `FIRST_SEQ` count as such until `Pipeline::tidy` has ranked them.
+const PASSED: u64 = 1 << 31;
 
 /// The rank of requests away from every player: as if a player were this many chunks away.
 const ALONE_DISTANCE: u64 = 5;
@@ -174,6 +181,8 @@ struct Inner {
     cold: Vec<ChunkPos>,
     /// When a worker last looked for requests to call off.
     tidied: Option<Instant>,
+    /// Where players were then (a far pipeline).
+    followed: Vec<super::view::View>,
     stop: bool,
     /// Threads that have not ended.
     workers: usize,
@@ -221,9 +230,14 @@ pub trait Host: Send + Sync {
     fn interest(&self) -> Option<Interest> {
         None
     }
+    /// Whether something else needs the processor more than the chunks that only players in a hurry
+    /// are near.
+    fn others_first(&self) -> bool {
+        false
+    }
     /// These requests were dropped, as nothing in `interest` covered them. A host that
-    /// wants one after all (someone came back meanwhile) asks again.
-    fn called_off(&self, _gone: &[ChunkPos]) {}
+    /// wants one after all (someone came back meanwhile) asks `again`.
+    fn called_off(&self, _gone: &[ChunkPos], _again: &mut dyn FnMut(ChunkPos)) {}
 }
 
 /// The chunks someone still wants (`Host::interest`).
@@ -436,17 +450,16 @@ impl Pipeline {
 
     /// Hand a finished chunk to the world, then let waiters and listeners know.
     fn deliver(&self, pos: ChunkPos, chunk: Chunk) {
-        let asked = self.inner.lock().wanted.get(&pos).copied();
+        // (A surface chunk can be thrown away and asked for again as soon as the host has it: that
+        // is a new request, which stays.)
+        if self.far {
+            self.inner.lock().wanted.remove(&pos);
+        }
         if let Some(h) = self.host() {
             h.deliver(pos, chunk);
         }
-        {
-            // (A surface chunk can be thrown away and asked for again in between: the new request
-            // has a number of its own, and stays.)
-            let mut g = self.inner.lock();
-            if !self.far || g.wanted.get(&pos).copied() == asked {
-                g.wanted.remove(&pos);
-            }
+        if !self.far {
+            self.inner.lock().wanted.remove(&pos);
         }
         self.done.notify_all();
         let _ = self.ready.send(pos);
@@ -467,11 +480,20 @@ impl Pipeline {
 
     /// Ask for a full chunk (nothing happens if it was asked for already).
     pub fn request(&self, pos: ChunkPos) {
+        self.ask(pos, None);
+    }
+
+    /// `request` for a chunk so far from the nearest player (squared): among the others by that.
+    pub fn request_at(&self, pos: ChunkPos, distance: u64) {
+        self.ask(pos, Some(1 + distance));
+    }
+
+    fn ask(&self, pos: ChunkPos, prio: Option<u64>) {
         let mut g = self.inner.lock();
         if g.wanted.contains_key(&pos) {
             return;
         }
-        let prio = self.seq.fetch_add(1, Ordering::Relaxed);
+        let prio = prio.unwrap_or_else(|| self.seq.fetch_add(1, Ordering::Relaxed));
         g.wanted.insert(pos, prio);
         if !g.far {
             g.fresh.insert(pos);
@@ -634,7 +656,7 @@ impl Pipeline {
                     existing.push(q);
                     s.stage = Stage::Full;
                     s.lit = true;
-                    s.missing = c.extra.int(MISSING).unwrap_or(0) as u32;
+                    s.missing = c.extra.see().int(MISSING).unwrap_or(0) as u32;
                     s.chunk = Some(Arc::new(Mutex::new(Made::new(c))));
                     g.open.insert(q);
                 }
@@ -714,7 +736,8 @@ impl Pipeline {
     }
 
     /// The most urgent step that can run now, marking the chunks it uses busy.
-    fn next_job(g: &mut Inner) -> Option<Job> {
+    /// `held`: but for chunks that only players in a hurry are near.
+    fn next_job(g: &mut Inner, held: bool) -> Option<Job> {
         if let Some((p, prio)) = g.plan_q.pop_front() {
             return Some(Job::Plan(p, prio));
         }
@@ -728,7 +751,7 @@ impl Pipeline {
                 1 => &g.features_q,
                 _ => &g.terrain_q,
             };
-            let found = q.iter().copied().find(|&(_, x, z)| {
+            let found = q.iter().copied().take_while(|e| !held || e.0 < PASSED).find(|&(_, x, z)| {
                 let p = ChunkPos { x, z };
                 match which {
                     0 if g.far => ready(g, p, 0, Stage::Featured),
@@ -762,6 +785,9 @@ impl Pipeline {
             g.slots.get_mut(&p).unwrap().busy = true;
             return Some(Job::Terrain(p));
         }
+        if held {
+            return None;
+        }
         while let Some(&p) = g.open.iter().next() {
             g.open.remove(&p);
             if let Some(j) = Self::pack_job(g, p) {
@@ -781,10 +807,15 @@ impl Pipeline {
     fn world_chunk(&self, q: ChunkPos, proto: &Proto) -> Chunk {
         let mut c = to_chunk(proto, self.dim);
         // (A surface chunk is never saved: it needs no record of them.)
-        if let (Some(st), false, true) = (&self.structures, self.far, c.extra.get("structures").is_none()) {
-            c.extra.insert("structures", Tag::Compound(st.chunk_tag(&self.generator, q.x, q.z)));
+        if let (Some(st), false, true) = (&self.structures, self.far, c.extra.see().get("structures").is_none()) {
+            c.extra.open().insert("structures", Tag::Compound(st.chunk_tag(&self.generator, q.x, q.z)));
         }
         c
+    }
+
+    /// Whether chunks that only players in a hurry are near have to wait.
+    fn held(&self) -> bool {
+        !self.far && self.host().is_some_and(|h| h.others_first())
     }
 
     fn worker(self: Arc<Self>) {
@@ -792,6 +823,7 @@ impl Pipeline {
         let mut releases = 0;
         keep_buffers(true);
         loop {
+            let mut held = self.held();
             let job = {
                 let mut g = self.inner.lock();
                 loop {
@@ -800,13 +832,18 @@ impl Pipeline {
                         g.let_go();
                         return;
                     }
-                    if !self.far && !g.wanted.is_empty() && g.tidied.is_none_or(|t| t.elapsed() >= TIDY_EVERY) {
+                    if !g.wanted.is_empty() && g.tidied.is_none_or(|t| t.elapsed() >= if self.far || held { FOLLOW_EVERY } else { TIDY_EVERY }) {
                         g.tidied = Some(Instant::now());
-                        parking_lot::MutexGuard::unlocked(&mut g, || self.tidy());
+                        parking_lot::MutexGuard::unlocked(&mut g, || if self.far { self.follow() } else { self.tidy() });
                         continue;
                     }
-                    if let Some(j) = Self::next_job(&mut g) {
+                    if let Some(j) = Self::next_job(&mut g, held) {
                         break j;
+                    }
+                    if held {
+                        self.work.wait_for(&mut g, Duration::from_millis(20));
+                        held = parking_lot::MutexGuard::unlocked(&mut g, || self.held());
+                        continue;
                     }
                     if worked || g.releases != releases {
                         // Going idle after a burst: give the memory it freed back.
@@ -1020,7 +1057,7 @@ impl Pipeline {
                             // Nothing in a surface chunk ever ticks or is saved: the
                             // ticks and post-processing marks of generation are dropped.
                             // (Its heightmaps are `to_chunk`'s: nothing changed it since.)
-                            c.extra = Compound::new();
+                            c.extra = Default::default();
                             light::relight_chunk_standalone(c);
                             for l in c.sky.iter_mut().chain(c.block_light.iter_mut()) {
                                 l.normalize();
@@ -1172,8 +1209,8 @@ impl Pipeline {
         // How soon a chunk's steps should run: the nearest to a player first (0 is kept for
         // what the simulation waits for).
         let rank = |p: ChunkPos| {
-            let d = interest.views.iter().filter(|v| v.has(p, 3)).map(|v| ((p.x - v.center.x) as i64).pow(2) + ((p.z - v.center.z) as i64).pow(2)).min();
-            d.map_or(1 + ALONE_DISTANCE * ALONE_DISTANCE, |d| 1 + d as u64)
+            let d = interest.views.iter().filter(|v| v.has(p, 3)).map(|v| v.distance(p) + if v.hurries() { PASSED } else { 0 }).min();
+            1 + d.unwrap_or(ALONE_DISTANCE * ALONE_DISTANCE)
         };
         let mut gone = Vec::new();
         {
@@ -1253,7 +1290,60 @@ impl Pipeline {
         if !gone.is_empty() {
             log::debug!("called off {} chunk(s) nobody is near any more", gone.len());
             self.done.notify_all();
-            host.called_off(&gone);
+            host.called_off(&gone, &mut |p| self.request(p));
+        }
+        self.work.notify_all();
+    }
+
+    /// What `tidy` is for the pipeline of the real chunks, for a far one whose players moved: call
+    /// off what nobody sees any more and put the rest in order of distance to the nearest player.
+    /// What was made of the others stays until `trim` takes it.
+    fn follow(&self) {
+        let Some(host) = self.host() else { return };
+        let mut gone = Vec::new();
+        {
+            let mut g = self.inner.lock();
+            let g = &mut *g;
+            // (Asked with the lock held: a request comes after its view, so none that is in
+            // `wanted` can be missing from the answer.)
+            let Some(Interest { views, .. }) = host.interest() else { return };
+            if views == g.followed {
+                return;
+            }
+            // How far from a player who sees it, or who needs it for a chunk beside it.
+            let rank = |p: ChunkPos, margin: i32| views.iter().filter(|v| v.sees(p, margin)).map(|v| 1 + v.distance(p)).min();
+            g.wanted.retain(|&p, prio| match rank(p, 0) {
+                Some(d) => {
+                    *prio = d;
+                    true
+                }
+                None => {
+                    gone.push(p);
+                    false
+                }
+            });
+            // (`missing` asks for the 5x5 around each.)
+            g.slots.retain(|&p, s| match rank(p, 2) {
+                Some(d) => {
+                    s.prio = d;
+                    true
+                }
+                // (Only the steps not begun: the chunks beside it may count on the others.)
+                None => {
+                    s.prio = u64::MAX;
+                    s.busy || s.stage != Stage::Pending
+                }
+            });
+            let (slots, wanted) = (&g.slots, &g.wanted);
+            for q in [&mut g.terrain_q, &mut g.features_q] {
+                *q = q.iter().map(|&(_, x, z)| ChunkPos { x, z }).filter(|&p| rank(p, 2).is_some()).filter_map(|p| slots.get(&p).map(|s| key(s.prio, p))).collect();
+            }
+            g.full_q = g.full_q.iter().map(|&(_, x, z)| ChunkPos { x, z }).filter_map(|p| wanted.get(&p).map(|n| key(*n, p))).collect();
+            g.plan_q = g.plan_q.iter().filter_map(|(p, _)| wanted.get(p).map(|n| (*p, *n))).collect();
+            g.followed = views;
+        }
+        if !gone.is_empty() {
+            host.called_off(&gone, &mut |p| self.request(p));
         }
         self.work.notify_all();
     }
@@ -1306,7 +1396,7 @@ impl Pipeline {
                 (None, Some(Held::Filed(raw))) => of(&self.proto(p, Held::Filed(raw.clone()))),
                 (None, None) => unreachable!("a begun chunk has blocks"),
             };
-            c.extra.insert("status", Tag::String(if stage == Stage::Featured { "minecraft:features" } else { "minecraft:terrain" }.into()));
+            c.extra.open().insert("status", Tag::String(if stage == Stage::Featured { "minecraft:features" } else { "minecraft:terrain" }.into()));
             let saved = save(p, c, heights);
             let mut g = self.inner.lock();
             let s = g.slots.get_mut(&p).unwrap();
@@ -1357,13 +1447,13 @@ impl LightView for Area<'_> {
 /// air above the ground, the stone below, most biomes) is found without building anything.
 pub(super) fn pack_section<T: Copy + PartialEq>(vals: Values<T>, to: impl Fn(T) -> u16, min_bits: u8) -> Blocks {
     let vals = match vals {
-        Values::All(v) => return Blocks::Single(to(v)),
+        Values::All(v) => return Blocks::one(to(v)),
         Values::Each(vals) => vals,
         Values::Few(few) => return pack(few.plain().into_iter().map(to), min_bits),
     };
     let first = vals[0];
     if vals.iter().all(|&v| v == first) {
-        return Blocks::Single(to(first));
+        return Blocks::one(to(first));
     }
     pack(vals.iter().map(|&v| to(v)), min_bits)
 }
@@ -1389,7 +1479,7 @@ fn pack(vals: impl Iterator<Item = u16>, min_bits: u8) -> Blocks {
         };
         idx.push(i);
     }
-    if pal.len() == 1 { Blocks::Single(pal[0]) } else { Blocks::from_compact(pal, Some(idx), min_bits) }
+    if pal.len() == 1 { Blocks::one(pal[0]) } else { Blocks::from_compact(pal, Some(idx), min_bits) }
 }
 
 /// A generated proto chunk (the dimension's range) as a world chunk (the storage window).
@@ -1404,9 +1494,9 @@ pub fn to_chunk(p: &Proto, dim: super::dim::Dim) -> Chunk {
         sec.recount();
     }
     c.recompute_heightmaps();
-    c.extra.insert("status", Tag::String("minecraft:full".into()));
+    c.extra.open().insert("status", Tag::String("minecraft:full".into()));
     if p.extra.missing != 0 {
-        c.extra.insert(MISSING, Tag::Int(p.extra.missing as i32));
+        c.extra.open().insert(MISSING, Tag::Int(p.extra.missing as i32));
     }
     if !p.post.is_empty() {
         // Vanilla's PostProcessing: per section of the range, packed x | y << 4 | z << 8.
@@ -1417,7 +1507,7 @@ pub fn to_chunk(p: &Proto, dim: super::dim::Dim) -> Chunk {
             let (y, z, x) = (rem >> 8, (rem >> 4) & 15, rem & 15);
             lists[sec].push(Tag::Short((x | y << 4 | z << 8) as i16));
         }
-        c.extra.insert("PostProcessing", Tag::List(9, lists.into_iter().map(|l| Tag::List(if l.is_empty() { 0 } else { 2 }, l)).collect()));
+        c.extra.open().insert("PostProcessing", Tag::List(9, lists.into_iter().map(|l| Tag::List(if l.is_empty() { 0 } else { 2 }, l)).collect()));
     }
     let r = registry();
     let (bx, bz) = (p.cx * 16, p.cz * 16);
@@ -1458,23 +1548,23 @@ pub fn to_chunk(p: &Proto, dim: super::dim::Dim) -> Chunk {
     let fluid = |s: u16| if facts().fluid(s).is_lava() { behavior::LAVA } else { behavior::WATER } as u16;
     let fresh = ticks::Fresh::new([&p.extra.block_ticks, &p.extra.fluid_ticks], [&|s| r.block_index(s), &fluid]);
     if ticks::SAVED.iter().any(|k| p.extra.kept.get(k).is_some()) {
-        fresh.save(p.cx, p.cz, dim, &mut c.extra);
+        fresh.save(p.cx, p.cz, dim, c.extra.open());
     } else if !fresh.is_empty() {
         c.fresh = Some(Arc::new(fresh));
     }
     // Entities placed by world generation (end crystals; later structure mobs), saved as a
     // proto chunk keeps them until the chunk is live. Always present (maybe empty) so the
     // mob code knows the chunk is new and runs vanilla's chunk generation spawns once.
-    c.extra.insert("entities", Tag::List(10, p.extra.entities.iter().cloned().map(Tag::Compound).collect()));
+    c.extra.open().insert("entities", Tag::List(10, p.extra.entities.iter().cloned().map(Tag::Compound).collect()));
     for (k, v) in &p.extra.kept.0 {
-        match (v, c.extra.get_mut(k)) {
+        match (v, c.extra.open().get_mut(k)) {
             (Tag::List(_, had), Some(Tag::List(_, new))) => {
                 // The ticks it had come first, and those for the same block and place count.
                 let same = |a: &Tag, b: &Tag| a.as_compound().zip(b.as_compound()).is_some_and(|(a, b)| ["i", "x", "y", "z"].iter().all(|k| a.get(k) == b.get(k)));
                 new.retain(|t| !had.iter().any(|h| same(h, t)));
                 new.splice(0..0, had.iter().cloned());
             }
-            _ => drop(c.extra.insert(k, v.clone())),
+            _ => drop(c.extra.open().insert(k, v.clone())),
         }
     }
     c
@@ -1494,7 +1584,7 @@ pub fn begun(mut c: Chunk, heights: Option<&Compound>, cx: i32, cz: i32) -> Prot
             p.extra.block_entities.insert(k - shift, Some(be));
         }
     }
-    if let Some(Tag::List(_, sections)) = c.extra.remove("PostProcessing") {
+    if let Some(Tag::List(_, sections)) = c.extra.open().remove("PostProcessing") {
         for (s, list) in sections.iter().enumerate().take(c.dim.sections()) {
             let Tag::List(_, list) = list else { continue };
             for t in list {
@@ -1504,11 +1594,11 @@ pub fn begun(mut c: Chunk, heights: Option<&Compound>, cx: i32, cz: i32) -> Prot
             }
         }
     }
-    if let Some(Tag::List(_, entities)) = c.extra.remove("entities") {
+    if let Some(Tag::List(_, entities)) = c.extra.open().remove("entities") {
         p.extra.entities = entities.into_iter().filter_map(|t| if let Tag::Compound(e) = t { Some(e) } else { None }).collect();
     }
     for k in ["structures", "blending_data", "block_ticks", "fluid_ticks", "InhabitedTime"] {
-        if let Some(t) = c.extra.remove(k) {
+        if let Some(t) = c.extra.open().remove(k) {
             p.extra.kept.insert(k, t);
         }
     }
@@ -1531,9 +1621,9 @@ pub fn from_chunk(c: &Chunk, cx: i32, cz: i32) -> Proto {
     p.blocks = Layers::from_packed(p.height, c.sections.range(dim.section_range()).map(|s| &s.blocks), |v| v);
     p.biomes = Layers::from_packed(p.height, c.sections.range(dim.section_range()).map(|s| &s.biomes), |v| v as BiomeId);
     for sec in c.sections.range(dim.section_range()) {
-        match &sec.biomes {
-            Blocks::Single(b) => palette[*b as usize / 64] |= 1 << (b % 64),
-            Blocks::Paletted { palette: pal, .. } => {
+        match sec.biomes.look() {
+            Inside::One(b) => palette[b as usize / 64] |= 1 << (b % 64),
+            Inside::Many(pal, _) => {
                 for &v in pal {
                     palette[v as usize / 64] |= 1 << (v % 64);
                 }
@@ -1548,7 +1638,7 @@ pub fn from_chunk(c: &Chunk, cx: i32, cz: i32) -> Proto {
             p.extra.block_entities.insert(k - shift, None);
         }
     }
-    if let Some(b) = c.extra.get("blending_data") {
+    if let Some(b) = c.extra.see().get("blending_data") {
         p.extra.kept.insert("blending_data", b.clone());
     }
     p
@@ -1595,11 +1685,26 @@ pub(super) mod tests {
             // It went, and another request began it anew.
             g.slots.insert(corner, slot(Stage::Pending));
             g.terrain_q.insert(key(1, corner));
-            assert!(matches!(Pipeline::next_job(&mut g), Some(Job::Terrain(q)) if q == corner));
-            assert!(Pipeline::next_job(&mut g).is_none());
+            assert!(matches!(Pipeline::next_job(&mut g, false), Some(Job::Terrain(q)) if q == corner));
+            assert!(Pipeline::next_job(&mut g, false).is_none());
             g.slots.insert(corner, slot(Stage::Terrain));
-            assert!(matches!(Pipeline::next_job(&mut g), Some(Job::Features(q)) if q == p));
+            assert!(matches!(Pipeline::next_job(&mut g, false), Some(Job::Features(q)) if q == p));
         }
+    }
+
+    /// What only somebody in a hurry is near waits while others come first, and nothing else does.
+    #[test]
+    fn chunks_flown_past_wait() {
+        let mut g = Inner::default();
+        let (near, passed, new) = (ChunkPos { x: 5, z: 5 }, ChunkPos { x: 50, z: 6 }, ChunkPos { x: 60, z: 6 });
+        for (p, prio) in [(near, 90), (passed, PASSED + 1), (new, FIRST_SEQ)] {
+            g.slots.insert(p, Slot { stage: Stage::Pending, chunk: None, proto: None, busy: false, lit: false, saved: false, idle: false, missing: 0, prio });
+            g.terrain_q.insert(key(prio, p));
+        }
+        assert!(matches!(Pipeline::next_job(&mut g, true), Some(Job::Terrain(q)) if q == near));
+        assert!(Pipeline::next_job(&mut g, true).is_none());
+        assert!(matches!(Pipeline::next_job(&mut g, false), Some(Job::Terrain(q)) if q == passed));
+        assert!(matches!(Pipeline::next_job(&mut g, false), Some(Job::Terrain(q)) if q == new));
     }
 
     struct Sink(Mutex<HashMap<ChunkPos, Chunk>>);
@@ -1675,7 +1780,7 @@ pub(super) mod tests {
                 Ok(Land { blocks: vec![1; 256 * 70], dressed: true, ..Land::default() })
             }
         }
-        let missing = |c: &Chunk| c.extra.get(MISSING).is_some();
+        let missing = |c: &Chunk| c.extra.see().get(MISSING).is_some();
         for round in 0..4 {
             let mut rng = fastrand::Rng::with_seed(round);
             let plan = Plan::parse(&Plan::to_json("pipe-late", "x", &["minecraft:forest".into()], round % 2 == 0)).unwrap();
@@ -1848,14 +1953,14 @@ pub(super) mod tests {
         eprintln!("{} chunks in {took:?}; slots {} (open protos {open}, packed {packed}, chunks {chunks}); rss +{} MB", order.len(), g.slots.len(), (rss_kb() - before) / 1024);
         // Rough heap sizes: light arrays and paletted sections of the delivered chunks.
         let size = |c: &Chunk| -> usize {
-            let blocks = |b: &Blocks| match b {
-                Blocks::Single(_) => 0,
-                Blocks::Paletted { palette, idx } => palette.len() * 2 + idx.size(),
+            let blocks = |b: &Blocks| match b.look() {
+                Inside::One(_) => 0,
+                Inside::Many(palette, idx) => palette.len() * 2 + idx.size(),
             };
-            let light = |l: &crate::world::chunk::Light| match l {
-                crate::world::chunk::Light::Uniform(_) => 0,
-                crate::world::chunk::Light::Array(_) => 2048,
-                crate::world::chunk::Light::Bricks(b) => b.size(),
+            let light = |l: &crate::world::chunk::Light| match l.look() {
+                crate::world::chunk::Lit::One(_) => 0,
+                crate::world::chunk::Lit::Array(_) => 2048,
+                crate::world::chunk::Lit::Bricks(b) => b.size(),
             };
             c.sections.iter().map(|s| blocks(&s.blocks) + blocks(&s.biomes)).sum::<usize>() + c.sky.iter().chain(c.block_light.iter()).map(light).sum::<usize>()
         };
@@ -1871,7 +1976,7 @@ pub(super) mod tests {
             .sum();
         eprintln!("heap estimate: delivered {} MB, kept chunks {} MB, packed protos {} MB", delivered >> 20, kept >> 20, packed >> 20);
         if let Some(st) = &p.structures {
-            let with_refs = sink_any.0.lock().values().filter(|c| c.extra.compound("structures").and_then(|s| s.compound("References")).is_some_and(|r| !r.0.is_empty())).count();
+            let with_refs = sink_any.0.lock().values().filter(|c| c.extra.see().compound("structures").and_then(|s| s.compound("References")).is_some_and(|r| !r.0.is_empty())).count();
             eprintln!("structures: starts held for {} chunks; {with_refs} delivered chunks reference a structure", st.len());
         }
         drop(g);
@@ -1899,9 +2004,9 @@ pub(super) mod tests {
         }
         eprintln!("{} chunks in {:?}", order.len(), t.elapsed());
         let chunks = sink_any.0.lock();
-        let start = chunks[&center].extra.compound("structures").and_then(|s| s.compound("starts")).and_then(|s| s.compound("minecraft:village_plains")).cloned();
+        let start = chunks[&center].extra.see().compound("structures").and_then(|s| s.compound("starts")).and_then(|s| s.compound("minecraft:village_plains")).cloned();
         assert!(start.is_some(), "village start saved in its chunk");
-        let refs = order.iter().filter(|c| chunks[c].extra.compound("structures").and_then(|s| s.compound("References")).is_some_and(|r| r.get("minecraft:village_plains").is_some())).count();
+        let refs = order.iter().filter(|c| chunks[c].extra.see().compound("structures").and_then(|s| s.compound("References")).is_some_and(|r| r.get("minecraft:village_plains").is_some())).count();
         let path = crate::world::worldgen::feature::level::block_index("dirt_path");
         let paths: usize = order
             .iter()

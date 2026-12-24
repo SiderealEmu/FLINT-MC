@@ -145,6 +145,8 @@ fn squirt(m: &mut Mob, cx: &mut Cx) {
     let from = turned(&s, [0.0, -1.0, 0.0]);
     let pos = [m.pos[0] + from[0], m.pos[1] + from[1] + 0.5, m.pos[2] + from[2]];
     let name = if is_glow(m) { "glow_squid_ink" } else { "squid_ink" };
+    // `SQUID_FLEEING`: a Bedrock client draws the cloud (BDS 1.26.71).
+    cx.push(Action::ActorEvent { id: m.id, event: 15, data: 0 });
     let near: f32 = if m.is_baby() { 0.1 } else { 0.3 };
     for _ in 0..30 {
         let (x, z) = (m.rng.float() as f64 * 0.6 - 0.3, m.rng.float() as f64 * 0.6 - 0.3);

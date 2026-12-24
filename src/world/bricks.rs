@@ -23,6 +23,7 @@ use std::sync::atomic::{AtomicU32, Ordering, fence};
 ///
 /// It points to the first head. In front of that are how many numbers there are and how many lie
 /// between the start of the block and here, four bytes each (`LABEL`).
+#[repr(transparent)]
 pub struct Bricks(NonNull<u16>);
 
 /// What a block of memory begins with.
@@ -375,6 +376,19 @@ impl Bricks {
             }
         }
         out
+    }
+
+    /// Writes a palette behind cubes just laid (`lay`) whose numbers are places in it, and in how
+    /// many bits those would be saved. The cubes do not notice, and it takes no block of its own.
+    pub fn with_palette(palette: &[u16], bits: u8, out: &mut Vec<u16>) {
+        out.extend_from_slice(palette);
+        out.extend([palette.len() as u16, bits as u16]);
+    }
+    /// What `with_palette` wrote.
+    #[inline(always)]
+    pub fn palette(&self) -> (&[u16], u8) {
+        let [front @ .., n, bits] = self.all() else { unreachable!("there are cubes") };
+        (&front[front.len() - *n as usize..], *bits as u8)
     }
 
     /// The whole of it, to write down.

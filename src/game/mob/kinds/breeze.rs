@@ -454,7 +454,6 @@ impl Behavior for Breeze {
         brain::tick(m, cx);
         m.ai.mind.set_activity_to_first_valid(&[Activity::Fight, Activity::Idle]);
         brain::sync_target(m, cx);
-        m.data.set_attack_pose(0, false, m.target.unwrap_or(0));
     }
     /// `canAttack`.
     fn can_attack(&self, _m: &Mob, target: &Ent) -> bool {

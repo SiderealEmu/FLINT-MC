@@ -171,6 +171,11 @@ pub fn lives(m: &mut Mob, cx: &mut Cx) {
         }
         b.ai_step(m, cx);
     }
+    if is_mob {
+        // (Only Bedrock clients are told whom a mob is after.)
+        let target = m.target.filter(|_| m.alive()).unwrap_or(0);
+        m.data.set_target(target);
+    }
     motion::turn(m);
     if super::sleep::sleeping(m) {
         m.pitch = 0.0;

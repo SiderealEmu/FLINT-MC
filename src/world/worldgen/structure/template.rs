@@ -201,12 +201,23 @@ fn full_id(name: &str) -> String {
     if name.contains(':') { name.to_string() } else { format!("minecraft:{name}") }
 }
 
-/// `onResourceManagerReload`: new data pack templates (ids "ns:path"), cache cleared.
-pub fn set_sources(generated: std::path::PathBuf, packs: HashMap<String, Vec<u8>>, vanilla_off: bool, gone: HashSet<&'static str>) {
+/// The templates of the data packs.
+pub struct PackTemplates {
+    /// By "ns:path".
+    pub files: HashMap<String, Arc<Vec<u8>>>,
+    /// The vanilla pack is off.
+    pub vanilla_off: bool,
+    /// Those of vanilla's that a pack takes away.
+    pub gone: HashSet<&'static str>,
+}
+
+/// `onResourceManagerReload`: new data pack templates (None: they are still the same), cache cleared.
+pub fn set_sources(generated: std::path::PathBuf, packs: Option<PackTemplates>) {
     let mut s = sources().write().unwrap();
     s.generated = Some(generated);
-    (s.vanilla_off, s.gone) = (vanilla_off, gone);
-    s.packs = packs.into_iter().map(|(k, v)| (k, Arc::new(v))).collect();
+    if let Some(p) = packs {
+        (s.packs, s.vanilla_off, s.gone) = (p.files, p.vanilla_off, p.gone);
+    }
     drop(s);
     cache().write().unwrap().clear();
 }

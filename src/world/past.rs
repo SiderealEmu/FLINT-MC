@@ -216,8 +216,9 @@ impl World {
         let found = match self.loaded(pos) {
             Some(l) => {
                 let c = l.chunk.glance();
-                let has_starts = starts_in(c.extra.compound("structures")).is_some();
-                Age { made: true, old: c.extra.get("blending_data").is_some(), has_cells: false, has_starts }
+                let extra = c.extra.see();
+                let has_starts = starts_in(extra.compound("structures")).is_some();
+                Age { made: true, old: extra.get("blending_data").is_some(), has_cells: false, has_starts }
             }
             None => {
                 let raw = self.store.lock().read_raw(pos.x, pos.z).ok().flatten();
@@ -278,7 +279,7 @@ impl Past for World {
             return age.made.then(Compound::new);
         }
         if let Some(l) = self.loaded(pos) {
-            return starts_in(l.chunk.glance().extra.compound("structures")).cloned();
+            return starts_in(l.chunk.glance().extra.see().compound("structures")).cloned();
         }
         starts_in(self.saved_data(pos)?.0.compound("structures")).cloned()
     }
@@ -301,7 +302,8 @@ impl Past for World {
             return Some(r.clone());
         }
         let (chunk, cells) = self.past_chunk(pos)?;
-        let blends = chunk.extra.compound("blending_data")?;
+        let extra = chunk.extra.see();
+        let blends = extra.compound("blending_data")?;
         let section = |k: &str| blends.int(k).unwrap_or(0) as i32;
         let heights = blends.list("heights").filter(|l| l.len() == Rim::COLUMNS).map(|l| {
             std::array::from_fn(|i| match l[i] {
@@ -375,7 +377,7 @@ mod tests {
             assert!(a.block_entities == b.block_entities, "block entities of chunk {x}");
             assert_eq!(a.heightmaps, b.heightmaps, "heights of chunk {x}");
             for k in ["PostProcessing", "structures", "entities"] {
-                let sorted = |c: &Chunk| c.extra.get(k).map(|t| match t {
+                let sorted = |c: &Chunk| c.extra.see().get(k).map(|t| match t {
                     Tag::List(_, l) if l.is_empty() => String::new(),
                     Tag::List(_, l) if k == "PostProcessing" => l.iter().map(|s| { let mut v = if let Tag::List(_, v) = s { v.iter().map(|t| format!("{t:?}")).collect() } else { Vec::new() }; v.sort(); v }).map(|v| format!("{v:?}")).collect(),
                     t => format!("{t:?}"),

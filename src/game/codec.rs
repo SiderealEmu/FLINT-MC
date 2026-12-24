@@ -16,6 +16,21 @@ use std::cell::Cell;
 thread_local! {
     static JSON: Cell<bool> = const { Cell::new(false) };
     static ANY_TAG: Cell<bool> = const { Cell::new(false) };
+    static QUIET: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Read something that is most likely right: what the messages show of the values is left out
+/// (`predicate::show`). To write it takes long for a value of many parts, and most messages are only of
+/// what else a value could have been.
+pub fn quietly<R>(f: impl FnOnce() -> R) -> R {
+    let before = QUIET.replace(true);
+    let out = f();
+    QUIET.set(before);
+    out
+}
+
+pub fn is_quiet() -> bool {
+    QUIET.get()
 }
 
 /// Read something of vanilla's own that is kept while the server runs: whether the data packs

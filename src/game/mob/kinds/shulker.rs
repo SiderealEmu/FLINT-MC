@@ -505,9 +505,6 @@ impl Behavior for Shulker {
             }
         }
         move_shell(m, cx);
-        // Bedrock shows its target as actor data.
-        let target = m.target.filter(|&t| cx.scene.get(t).is_some_and(|t| t.alive())).unwrap_or(0);
-        m.data.set_attack_pose(0, false, target);
     }
 
     // ----- sounds -----

@@ -70,6 +70,9 @@ pub fn emission(s: u16) -> u8 {
     registry().info(s).emission
 }
 
+/// What is where a chunk has no section.
+static NONE: Blocks = Blocks::one(ids::AIR);
+
 // Faces, in vanilla's Direction order.
 pub const DOWN: usize = 0;
 pub const UP: usize = 1;
@@ -162,8 +165,9 @@ fn sky_sources(c: &Chunk) -> [i32; 256] {
     let mut ly = top;
     while ly > lys.start && !open.is_empty() {
         ly -= 1;
-        let blocks = usize::try_from(ly - 16 >> 4).ok().and_then(|si| c.sections.get(si)).map_or(&Blocks::Single(ids::AIR), |s| &s.blocks);
-        let (layer, states) = blocks.layer((ly & 15) as usize, &mut room);
+        let blocks = usize::try_from(ly - 16 >> 4).ok().and_then(|si| c.sections.get(si)).map_or(&NONE, |s| &s.blocks);
+        let mut one = 0;
+        let (layer, states) = blocks.layer((ly & 15) as usize, &mut room, &mut one);
         open.retain(|&i| {
             let i = i as usize;
             let s = states[layer[i] as usize];
@@ -317,8 +321,8 @@ impl LightView for Chunk {
 #[inline(never)]
 pub fn relight_chunk_standalone(c: &mut Chunk) {
     for li in 0..c.sky.len() {
-        c.sky[li] = Light::Uniform(0);
-        c.block_light[li] = Light::Uniform(0);
+        c.sky[li] = Light::one(0);
+        c.block_light[li] = Light::one(0);
     }
     let mut buffers = BUFFERS.take();
     if c.dim.has_skylight() {
@@ -337,17 +341,17 @@ fn sky_light_standalone(c: &mut Chunk, buffers: Buffers) -> Buffers {
     for li in 0..c.sky.len() {
         let y0 = li as i32 * 16;
         c.sky[li] = if y0 >= high {
-            Light::Uniform(15)
+            Light::one(15)
         } else if y0 + 16 <= low {
-            Light::Uniform(0)
+            Light::one(0)
         } else {
-            let mut levels = Box::new([0; 2048]);
+            let mut levels = [0; 2048];
             for (y, layer) in (y0..).zip(levels.as_chunks_mut::<128>().0) {
                 for (two, src) in layer.iter_mut().zip(src.as_chunks::<2>().0) {
                     *two = (y >= src[0]) as u8 * 15 | (y >= src[1]) as u8 * 240;
                 }
             }
-            Light::Array(levels)
+            Light::array(levels)
         };
     }
     let mut f = Flood::new(&*c, true, lys.clone(), buffers);
@@ -374,7 +378,7 @@ fn sky_light_standalone(c: &mut Chunk, buffers: Buffers) -> Buffers {
 fn block_light_standalone(c: &mut Chunk, buffers: Buffers) -> Buffers {
     let mut f = Flood::new(&*c, false, c.lys(), buffers);
     for (si, s) in c.sections.iter().enumerate() {
-        if !s.blocks.may_have(&|s| emission(s) > 0) {
+        if !s.blocks.may_have(|s| emission(s) > 0) {
             continue;
         }
         for i in 0..4096i32 {

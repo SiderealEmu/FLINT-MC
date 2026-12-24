@@ -187,6 +187,11 @@ func (w *walker) read(until func() bool, end time.Time) {
 			if p.Layer == 0 {
 				w.put(p.Position, p.NewBlockRuntimeID)
 			}
+		case *packet.UpdateBlockSynced:
+			// (One that begins to fall or lands.)
+			if p.Layer == 0 {
+				w.put(p.Position, p.NewBlockRuntimeID)
+			}
 		case *packet.UpdateSubChunkBlocks:
 			for _, b := range p.Blocks {
 				w.put(b.BlockPos, b.BlockRuntimeID)
@@ -233,7 +238,8 @@ func farWalk(url, rconAddr string, view, blocks, speed, real, height int32) erro
 		w.center[0] = (x + i) >> 4
 		w.read(never, start.Add(time.Duration(i)*time.Second/time.Duration(speed)))
 	}
-	w.read(never, time.Now().Add(8*time.Second))
+	// (Who came fast gets most of the ground nearby only now.)
+	w.read(never, time.Now().Add(time.Duration(8+blocks/100)*time.Second))
 	if w.bad != nil {
 		return w.bad
 	}

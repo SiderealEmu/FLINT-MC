@@ -174,6 +174,13 @@ impl Goal for GhastLook {
     goal_any!();
 }
 
+/// Its warning, and its shot: a level event on Java, a sound of the ghast's own on Bedrock
+/// (BDS 1.26.71). Both are heard as far as a level event is told.
+fn cry(m: &Mob, cx: &mut Cx, java: i32, bedrock: &'static str) {
+    cx.push(Action::LevelEvent { pos: m.block_pos(), java, bedrock: 0, data: 0 });
+    cx.push(Action::Sound { java: "", bedrock, pos: m.pos, volume: 4.0, pitch: 1.0, source: m.b.sound_source(m), mob: Some((m.ty, m.is_baby())), block: 0 });
+}
+
 /// `GhastShootFireballGoal`.
 #[derive(Clone)]
 struct ShootFireball {
@@ -198,8 +205,7 @@ impl Goal for ShootFireball {
         if m.dist_sqr(t.pos) < 4096.0 && line_of_sight(m, cx, &t) {
             self.charge_time += 1;
             if self.charge_time == 10 && !m.silent {
-                // The warning cry: level event 1015, `SoundGhastWarning` on Bedrock.
-                cx.push(Action::LevelEvent { pos: m.block_pos(), java: 1015, bedrock: 1007, data: 0 });
+                cry(m, cx, 1015, "warn");
             }
             if self.charge_time == 20 {
                 let half = |b: &Aabb| b.min[1] + (b.max[1] - b.min[1]) * 0.5;
@@ -209,8 +215,7 @@ impl Goal for ShootFireball {
                 let from = [m.pos[0] + look[0] * 4.0, own + 0.5, m.pos[2] + look[2] * 4.0];
                 let dir = normalize([t.pos[0] - from[0], half(&t.bb) - (0.5 + own), t.pos[2] - from[2]]);
                 if !m.silent {
-                    // The shot: level event 1016, `SoundGhastFireball` on Bedrock.
-                    cx.push(Action::LevelEvent { pos: m.block_pos(), java: 1016, bedrock: 1008, data: 0 });
+                    cry(m, cx, 1016, "shoot");
                 }
                 let mut ball = pj::large_fireball(&pj::Shooter::of_mob(m), dir, explosion_power(m));
                 ball.pos = from;

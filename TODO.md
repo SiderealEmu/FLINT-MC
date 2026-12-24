@@ -380,6 +380,11 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   vanilla
 - [x] `/loot ... loot <table>` turns down tables made for another place (a block's table that
   asks for the block's data): "Argument validation failed", and so does `/item`
+- [x] Bedrock players see whom a mob is after, how it takes aim and when it is angry, as on Mojang's
+  server; a crossbow is drawn, then loaded; squids, ghasts and endermen have Bedrock's own events
+- [x] On Bedrock a broken bed is heard once, pots and turtle eggs break with their own sounds
+- [x] On Bedrock pandas and foxes make crumbs when they eat; mobs that nobody fights compared with
+  Mojang's server in 19 scenes (`peace`)
 
 ## Players
 

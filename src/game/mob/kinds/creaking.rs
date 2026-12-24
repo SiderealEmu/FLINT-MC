@@ -214,7 +214,6 @@ impl Behavior for Creaking {
             m.ai.mind.use_default_activity();
         }
         brain::sync_target(m, cx);
-        m.data.set_attack_pose(0, false, m.target.unwrap_or(0));
     }
     /// Its heart may have let go of it, or be gone.
     fn pre_tick(&self, m: &mut Mob, cx: &mut Cx) {

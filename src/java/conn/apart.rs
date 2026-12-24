@@ -21,7 +21,7 @@ use crate::java::older::V1_21_4;
 use crate::java::packets::{JavaPut, cb};
 use crate::net::buf::Put;
 use crate::plugin::{content, models};
-use crate::world::chunk::{Blocks, Chunk};
+use crate::world::chunk::Chunk;
 use crate::world::{ChunkPos, World};
 use rustc_hash::FxHashMap;
 use std::collections::BTreeMap;
@@ -122,11 +122,7 @@ fn places(chunk: &Chunk, at: ChunkPos, table: &[bool]) -> BTreeMap<Pos, u16> {
     let is = |s: u16| table.get(s as usize) == Some(&true);
     for i in chunk.dim.section_range() {
         let blocks = &chunk.sections[i].blocks;
-        let some = match blocks {
-            Blocks::Single(s) => is(*s),
-            Blocks::Paletted { palette, .. } => palette.iter().any(|s| is(*s)),
-        };
-        if !some {
+        if !blocks.may_have(is) {
             continue;
         }
         let low = crate::world::min_y() + 16 * i as i32;

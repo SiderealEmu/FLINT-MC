@@ -61,18 +61,14 @@ struct Glow {
 /// nearly every section, which the section's palette tells without a look at its blocks.
 fn section_glows(world: &World, sx: i32, sy: i32, sz: i32) -> Vec<Glow> {
     use crate::data::java_blocks::hidden_glow;
-    use crate::world::chunk::{Blocks, min_section, sections};
+    use crate::world::chunk::{min_section, sections};
     let si = sy - min_section();
     if !(0..sections() as i32).contains(&si) {
         return Vec::new();
     }
     let Some(chunk) = world.chunk_if_loaded(ChunkPos { x: sx, z: sz }) else { return Vec::new() };
     let blocks = &chunk.sections[si as usize].blocks;
-    let any = match blocks {
-        Blocks::Single(s) => hidden_glow(*s).is_some(),
-        Blocks::Paletted { palette, .. } => palette.iter().any(|&s| hidden_glow(s).is_some()),
-    };
-    if !any {
+    if !blocks.may_have(|s| hidden_glow(s).is_some()) {
         return Vec::new();
     }
     let mut out: Vec<Glow> = Vec::new();
