@@ -52,6 +52,7 @@ pub mod pack_files;
 pub mod perms;
 pub mod pictures;
 pub mod player_moves;
+pub mod powers;
 pub mod recipes;
 mod runtime;
 pub mod shapes;
@@ -1921,7 +1922,8 @@ impl Plugins {
         let ids = self.runtime().map(|r| r.ids()).unwrap_or_default();
         let groups = self.perms.groups.keys().cloned().chain([perms::DEFAULT_GROUP.to_string()]).collect();
         let nodes = self.perms.declared.keys().cloned().collect();
-        for (list, now) in [(typed::PLUGINS, ids), (typed::GROUPS, groups), (typed::PERMISSIONS, nodes)] {
+        let powers = powers::Power::ALL.iter().map(|p| p.name()).chain([powers::EVERYTHING]).map(String::from).collect();
+        for (list, now) in [(typed::PLUGINS, ids), (typed::GROUPS, groups), (typed::PERMISSIONS, nodes), (typed::POWERS, powers)] {
             if self.names.get(list).is_none_or(|had| !had.iter().eq(&now)) {
                 Arc::make_mut(&mut self.names).insert(list.into(), Arc::new(now.into_iter().collect()));
             }

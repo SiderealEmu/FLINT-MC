@@ -33,7 +33,7 @@ log, by `/plugins`, and in one line when you join.
 | `/plugins` | lists the plugins (for everyone); for level 4 also what is wrong and where plugins get in each other's way |
 | `/plugins check` | says what the files in the folder would change, without changing anything: try a new or updated plugin's file there first |
 | `/plugins reload` | puts the files in the folder to use |
-| `/plugins <plugin>` | one plugin: whether it runs, what it needs, who uses it, its commands |
+| `/plugins <plugin>` | one plugin: whether it runs, what it needs, who uses it, its commands, [what it may do](#what-a-plugin-may-do) |
 | `/plugins off <plugin>`, `/plugins on <plugin>` | switches one off, or on again, without touching its file (`plugins/off.txt` has the list) |
 | `/plugins stopped` | which plugin kept something from happening lately, such as a block that would not break |
 | `/plugins times`, `/plugins times <plugin>` | how much of each tick the plugins took in the last minute, or one of them and what for |
@@ -41,6 +41,7 @@ log, by `/plugins`, and in one line when you join.
 | `/plugins update <plugin>`, `/plugins update all` | gets the newer version and puts it to use |
 | `/plugins back <plugin>` | puts the version back that was there before; once more, and the newer one is back |
 | `/plugins get <address> [<plugin>]` | installs a plugin from the network |
+| `/plugins forbid <plugin> <what>`, `/plugins allow <plugin> <what>` | what a plugin may not do, such as ban players, and that it may again |
 
 Both editions complete these, and `/perm` below, word by word: the plugins you have, groups and
 permissions included. `/give`, `/setblock` and the like complete plugins' items and blocks.
@@ -77,6 +78,45 @@ says something: `/plugins <plugin>` shows it.
   into `sources.txt`, may be of your own network or start with `http://`.
 - What a plugin adds to the game, such as items and blocks, changes with the next restart, as
   with every reload. You are told when that is so.
+
+### What a plugin may do
+
+A plugin never reaches the machine the server runs on: no files but its own store, no programs, and
+only the hosts and ports that `flint.toml` names. In the game it can do a lot, though, and some of it
+is more than most plugins need. `/plugins <plugin>` says which of these a plugin is able to ask for:
+
+| `<what>` | A plugin that has it may |
+| --- | --- |
+| `commands` | type any command, as the console or as a player |
+| `operators` | make operators |
+| `bans` | kick and ban players and change the allow list |
+| `settings` | change server settings and game rules |
+| `worlds` | make worlds of its own |
+| `away` | look into and change what players have who are away |
+| `addresses` | see players' internet addresses |
+| `transfers` | send players to other servers |
+| `network` | use the network, as far as `flint.toml` lets it |
+
+`/plugins forbid shop bans` stops that at once: the plugin gets an error that says so, the first time
+is in the log, and everything else about it goes on. `everything` stands for the whole list and `all`
+for every plugin, so this lets only one of them type commands:
+
+```
+plugins forbid all commands
+plugins allow helper commands
+```
+
+- It is kept in `plugins/forbidden.txt`, also for newer versions of the plugin and for plugins that
+  come later. No plugin can type these two commands.
+- What `/plugins get`, `update` and `check` say of a plugin includes what is new in this list, so an
+  update that suddenly wants to make operators does not go unnoticed.
+- `commands` is the big one. Who can type `/op` and `/ban` needs neither `operators` nor `bans`.
+- What a plugin is able to ask for is read from its file. The files of plugins in JavaScript and Python do
+  not tell; for those, `/plugins <plugin>` says what they have done of it since they started.
+- A plugin that decides who may log in (`on_login`) sees the addresses too, until you forbid it. It can
+  still turn somebody away then.
+- This keeps a plugin to what you got it for. It does not make a plugin harmless that means harm: any
+  plugin can change the land and what players carry. Get plugins from people you trust.
 
 ### When the game stutters
 
@@ -1262,6 +1302,10 @@ server::set_server_setting("use_allowlist", "true")?;
 | `player_idle_timeout`, `pause_when_empty_seconds` | minutes until who does nothing has to leave, and seconds until an empty server rests; 0 for never |
 | `spawn_protection_radius`, `allow_flight`, `operator_user_permission_level`, `entity_broadcast_range` | as in vanilla's `server.properties` |
 | `autosave`, `hide_online_players`, `status_replies`, `status_heartbeat_interval` | |
+
+The owner of a server may [forbid](#what-a-plugin-may-do) your plugin any of this, or commands, or the
+network. The calls that give a `Result` say so in their error, so show it to whoever asked for the thing;
+the others do nothing.
 
 The [`sheriff`](examples/sheriff/src/lib.rs) example has warnings that end in a ban, timeouts, a list of
 bans to press on, and a server closed to guests.

@@ -580,6 +580,11 @@ async function care(c, run, cmds) {
   check('/plugins check finds nothing to change', r.some(t => t.includes('Nothing would change')), short(r))
   r = await run('/plugins times', 900)
   check('/plugins times says how much of a tick the plugins take', r.some(t => /the plugins took .*[\d.]+ ms.* of each tick/.test(t)) && r.some(t => t.includes('showcase')), short(r))
+  r = [...await run('/plugins bank', 900), ...await run('/plugins forbid bank network', 900), ...await run('/plugins bank', 900), ...await run('/plugins allow bank network', 900)]
+  check('/plugins says what a plugin may do, forbids it and allows it again',
+    ['It may use the network', 'bank may not use the network', 'You do not let it use the network', 'bank may use the network'].every(w => r.some(t => t.includes(w))), short(r))
+  r = ((cmds().find(d => d.name === 'plugins') || {}).overloads || []).map(o => o.parameters.map(p => p.parameter_name).join(' '))
+  check('and the game knows how that is written', r.some(f => /^\S*forbid plugin what$/.test(f)) && r.some(f => /^\S*allow plugin what$/.test(f)), short(r))
   r = await run('/plugins off bank', 15000, 'bakery does not run')
   await sleep(1000)
   check('a plugin whose need is switched off stays off, and the owner reads why',

@@ -4744,6 +4744,14 @@ def care(op, user, out, folder):
     r = list(op.run('plugins bakery'))
     expect(any('It runs' in c for c in r) and any('Needs: economy (bank 0.1.0 is here)' in c for c in r), f'/plugins bakery says what it needs and who has it ({r})')
 
+    # What a plugin may do beyond the game itself, and what its owner does not let it.
+    r = list(op.run('plugins bank')) + list(op.run('plugins forbid bank network')) + list(op.run('plugins bank'))
+    expect(sum('It may use the network' in c for c in r) == 1 and any('bank may not use the network' in c for c in r) and any('You do not let it use the network' in c for c in r), f'/plugins says what a plugin may do, and forbids it ({r})')
+    r = [suggestions(op, line) for line in ('/plugins forbid ba', '/plugins allow bank op')] + [suggestions(user, '/plugins forbid ba')]
+    expect([h and h[1] for h in r[:2]] == [['bakery', 'bank'], ['operators']] and not (r[2] and r[2][1]), f'with both words completed, for owners alone ({r})')
+    r = list(op.run('plugins allow bank network')) + list(op.run('plugins forbid nobody bans')) + list(user.run('plugins forbid bank bans'))
+    expect(any('bank may use the network' in c for c in r) and any('There is no plugin nobody' in c for c in r) and not any('may not kick' in c for c in r), f'and allowed again ({r})')
+
     # Two plugins at work together: the bakery's bread, the bank's coins.
     op.run('clear')
     r = list(op.run('bread 2', 0.8))
@@ -6229,6 +6237,7 @@ def warps(op, user, out, folder):
     def said(who, line, wait=0.3): return [re.sub('§.', '', c) for c in who.run(line, wait)]
     def at(who): return tuple(math.floor(c) for c in who.pos[:3])
     x, y, z = 1500, -60, 1500
+    user.send(12, vi(0)); user.pump(0.5)
     op.run('gamemode creative'); op.run('gamemode creative PlugUser'); op.run(f'tp PlugOp {x}.5 {y} {z}.5', 1.0); op.run('tp PlugUser PlugOp', 1.0)
     for old in ('home', 'gate', 'old'): op.run(f'delwarp {old}', 0.1)
 

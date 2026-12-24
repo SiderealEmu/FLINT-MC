@@ -602,6 +602,8 @@ side ([guide](plugin-sdk/README.md)).
   plugins (API 0.95)
 - [x] Land that plugins protect: buckets, thrown potions, bone meal, blasts' pushes and new portals can be
   forbidden, and plugins hear where a change comes from and who is behind it (API 0.96)
+- [x] The owner sees what each plugin may do beyond the game itself (type commands, ban, make operators,
+  change settings) and forbids what it should not: `/plugins forbid` and `allow`
 - [x] Plugins that let shots fly on through somebody, or keep a target or a bell from minding them
 - [x] Player events: login, join, quit, chat, commands, movement, sneaking, damage, death,
   respawn, game mode and dimension changes
