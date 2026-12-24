@@ -2877,6 +2877,10 @@ impl pl::Host for Sim {
         if !self.plug_find(id) {
             return Err("no such entity".into());
         }
+        // Displays are moved often, many at a time: that needs none of the rest of them.
+        if let Some(e) = self.mobs.list.get_mut(&id) && shown::glide(e, &patch) {
+            return Ok(());
+        }
         let mut root = self.ent_nbt(id).ok_or("no such entity")?;
         commands::data::merge(&mut root, &patch);
         self.data_put_root(&DataTarget::Entity(id), root).map_err(|e| e.msg().to_plain())
