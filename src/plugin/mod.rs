@@ -68,6 +68,7 @@ pub mod shapes;
 pub mod shields;
 pub mod skins;
 pub mod sounds;
+pub mod sparks;
 pub mod starter;
 pub mod typed;
 pub mod stash;

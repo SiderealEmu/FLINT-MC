@@ -404,6 +404,7 @@ server does. The [example plugins](examples) have tests to look at.
 | `Alex sees "You have * coins"` | `*` stands for anything. Behind it, where: `in chat`, `in the action bar`, `sidebar`, `boss bar`, `form`, `menu`, `book`, `player list`, `death screen`, `goodbye` (why they were sent away), `as a title`, `subtitle`, `toast`, `on the button` ([what phones show](#clicks-on-a-phone) for whom a Bedrock player looks at) |
 | `Alex does not see "coins"` | |
 | `Alex hears minecraft:block.bell.use` | and `does not hear` |
+| `Alex sees minecraft:flame particles` | and `does not see`; [your own](#particles-of-your-own) go by their id too |
 | `Alex has 3 minecraft:emerald` | that many; `Alex has minecraft:emerald` some, `Alex has no minecraft:emerald` |
 | `Alex holds gems:wand` | or `nothing` |
 | `Alex is at 5 -60 5` | also `online`, `offline`, `alive`, `dead` |
@@ -878,7 +879,8 @@ own](#worlds-of-your-own)), and calls work in any of them.
   entity on a line, with the point where it meets it and the side of the block.
 - **World:** `time_of_day` and `set_time_of_day`, `game_time`, `get_weather` and
   `set_weather`, `game_rule` and `set_game_rule`, `spawn_location` and `set_spawn_location`,
-  `explode`, `strike_lightning`, `play_sound`, `stop_sound`, `spawn_particle`.
+  `explode`, `strike_lightning`, `play_sound`, `stop_sound`, `spawn_particle` (the game's, or
+  [your own](#particles-of-your-own)).
 - **Server:** `get_server_info` (versions, seed, view distance, player limit) and
   `plugins` (what else is loaded).
 - **Commands:** `register_command` (or the `Command` builder) adds a command to both
@@ -3985,6 +3987,55 @@ travel in the pack Flint sends to players of both editions.
   takes longer than a few seconds, and `subtitle` is what Java players with subtitles on
   read.
 
+### Particles of your own
+
+```rust
+fn content() -> Content {
+    Content::new().particle(
+        CustomParticle::new("paper", include_bytes!("../assets/paper.png"))
+            .size(0.18)
+            .life(50, 90)
+            .gravity(0.012)
+            .drag(0.09)
+            .spin(6.0),
+    )
+}
+```
+
+Show it like any of the game's:
+
+```rust
+// Twenty of them, spread out by half a block, that fly any way.
+server::spawn_particle("party:paper", at, 20, Vec3 { x: 0.5, y: 0.5, z: 0.5 }, 0.05, None)?;
+// With a count of 0 there is one, and it flies this way: half a block a tick, straight up.
+server::spawn_particle("party:paper", at, 0, Vec3 { x: 0.0, y: 1.0, z: 0.0 }, 0.5, None)?;
+// In red, and twice as large.
+server::spawn_particle("party:paper{color:[1.0,0.2,0.2],scale:2.0}", at, 20, spread, 0.05, None)?;
+```
+
+`/particle party:paper ~ ~1 ~ 0.5 0.5 0.5 0.05 20` knows it too, so command blocks and data packs can
+use it. (Java's own game marks the name in red while you type, as it only knows its own. It works.)
+
+- The picture is a PNG as wide as it is high, at most 64x64. For one that **changes** put up to 32 such
+  pictures below one another: they follow each other during the particle's life. Draw it in **white** or
+  grey to give it a colour as it is spawned: the colours are multiplied.
+- `size` is how wide it is in blocks (0.2 unless said, like most of the game's), `end_size` how wide it
+  is at the end of its life. `life(16, 24)` is how many ticks it lives, up to 200: chance picks one
+  between the two for each.
+- `gravity` is what its fall gains each tick: 0.04 falls like a dropped item, 0.002 like a feather, and
+  less than 0 rises like smoke. `drag` is how much of its speed the air takes each tick: 0.1 slows it down
+  soon, and with both it sinks evenly.
+- `spin` turns it by so many degrees a tick, some to the left and some to the right. `fades` has it
+  fade away during its life, and `glows` makes it as bright at night as by day.
+- They go through blocks, and nobody can touch them.
+- A player is shown 64 of them at most from one call, and fewer where the game is set to fewer
+  particles or the line is slow.
+
+Bedrock's game draws them by itself. Java's knows no new particles, so Flint shows each one as a small
+picture of its own that flies, which costs a Java player's line some 200 bytes: a fountain that never
+stops is better made of a few than of hundreds a second. At most 512 are there for a Java player at the
+same time. One who refused the server's pack sees dust in the particle's colour instead.
+
 ### Music discs, goat horns and paintings
 
 ```rust
@@ -5488,6 +5539,8 @@ The [`examples/`](examples) folder shows all of this.
   such as `{bank.balance}` that any other plugin fills in.
 - [`parlour`](examples/parlour/src/lib.rs) is furniture larger than a block and seats: a table, a sofa,
   a wardrobe, a statue, and `/invite` has the nearest creature sit down beside you.
+- [`party`](examples/party/src/lib.rs) has [particles of its own](#particles-of-your-own): party poppers that
+  shoot confetti, and `/party lights` for lights that dance around you.
 - [`sprinkler`](examples/sprinkler/src/lib.rs) is a machine that keeps the field around it wet, and
   knows of every sprinkler however it got there (see [where your machines are](#where-your-machines-are)).
 - [`survey`](examples/survey/src/lib.rs) counts what the ground around you is made of, thousands of

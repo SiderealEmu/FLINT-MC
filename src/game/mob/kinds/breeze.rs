@@ -7,7 +7,7 @@
 
 use super::super::blocks::PathType;
 use super::super::brain::animal::swim;
-use super::super::brain::longjump::jump_vector;
+use super::super::brain::longjump::{jump_vector, push_off};
 use super::super::brain::tasks::{self, MoveToTargetSink};
 use super::super::brain::{self, Activity, Brain, Mem, Run, Status, Task, Val, WalkTarget, memory, sense, timed};
 use super::super::data::pose;
@@ -334,7 +334,7 @@ impl Run for LongJump {
             m.set_pose(pose::LONG_JUMPING);
             m.yaw = m.body_yaw;
             set_leaping(m, true);
-            m.vel = v;
+            push_off(m, v);
         } else if now == pose::LONG_JUMPING && (m.on_ground || wet && !m.ai.mind.has(Mem::BreezeLeavingWater)) {
             sound(m, cx, "entity.breeze.land", "land");
             m.set_pose(pose::STANDING);
