@@ -3989,7 +3989,10 @@ async function garrison(c, run, eye, me) {
   const near = (x, far) => passed(`positioned ${x + 0.5} ${Y} ${Z + 0.5} if entity @e[type=mannequin,distance=..${far}]`)
   const none = kind => passed(`positioned ${X} ${Y} ${Z} unless entity @e[type=${kind},distance=..60]`)
   const until = async (ok, seconds) => { for (let i = 0; i < seconds * 2; i++) { if (await ok()) return true; await sleep(350) } return false }
-  const said = () => (c.got.text || []).map(t => t.message.replace(/§./g, ''))
+  // (A command forgets what was said before it.)
+  let heard = []
+  const listen = t => heard.push((t.message || '').replace(/§./g, ''))
+  c.on('text', listen)
   await run('/gamemode creative'); await run('/clear'); await run('/time set noon'); await run('/kill @e[type=mannequin]')
   await run(`/tp BedPlug ${X + 0.5} ${Y} ${Z + 0.5} 0 0`, 900); await run(`/fill ${X - 4} ${Y} ${Z - 4} ${X + 16} ${Y + 2} ${Z + 6} air`)
   const hire = async what => {
@@ -4000,12 +4003,13 @@ async function garrison(c, run, eye, me) {
   }
   let [r, id] = await hire('sword')
   check('/guard sword puts a guard there', r.some(t => t.includes('Guard on duty')) && id !== null, short([r, id]))
-  for (const n of ['animate', 'text', 'move_entity_delta', 'move_player', 'move_entity']) c.got[n] = []
+  for (const n of ['animate', 'move_entity_delta', 'move_player', 'move_entity']) c.got[n] = []
+  heard = []
   await run(`/summon husk ${X + 6.5} ${Y} ${Z + 0.5} {NoAI:1b}`)
   let won = await until(() => none('husk'), 12)
   const blows = (c.got.animate || []).filter(p => p.action_id === 'swing_arm' && BigInt(p.runtime_entity_id) === id).length
   const moves = ['move_entity_delta', 'move_player', 'move_entity'].flatMap(n => c.got[n] || []).filter(p => BigInt(p.runtime_entity_id ?? p.runtime_id) === id).length
-  check('who calls out, walks up to a monster and kills it with blows one sees', won && blows >= 4 && moves > 10 && said().some(t => t.includes('Guard: Halt, husk!')), short([won, blows, moves, said()]))
+  check('who calls out, walks up to a monster and kills it with blows one sees', won && blows >= 4 && moves > 10 && heard.some(t => t.includes('Guard: Halt, husk!')), short([won, blows, moves, heard]))
   check('and goes back to the post', await until(() => near(X, 1.5), 8))
   await run('/guard dismiss')
   ;[r, id] = await hire('bow'); c.got.add_entity = []
@@ -4017,9 +4021,10 @@ async function garrison(c, run, eye, me) {
   await run(`/tp BedPlug ${X + 12.5} ${Y} ${Z + 0.5} 0 0`, 300)
   check('/guard follow: they come along', r.some(t => t.includes('They are with you')) && await until(() => near(X + 12, 7), 8), short(r))
   await run(`/tp BedPlug ${X + 0.5} ${Y} ${Z + 0.5} 0 0`, 300); await run('/guard mark'); await run(`/tp BedPlug ${X + 5.5} ${Y} ${Z + 0.5} 0 0`, 300); await run('/guard mark')
-  r = await run('/guard round'); c.got.text = []
+  r = await run('/guard round'); heard = []
   const out = await until(() => near(X + 5, 1.2), 20), back = await until(() => near(X, 1.2), 12)
-  check('/guard round: from one place to the other and back', r.some(t => t.includes('They are on their round')) && out && back && await until(() => said().some(t => t.includes('Guard: All is quiet')), 8), short([r, out, back, said()]))
+  check('/guard round: from one place to the other and back', r.some(t => t.includes('They are on their round')) && out && back && await until(() => heard.some(t => t.includes('Guard: All is quiet')), 8), short([r, out, back, heard]))
+  c.removeListener('text', listen)
   await run('/guard dismiss'); await run('/kill @e[type=mannequin]')
   await run(`/tp BedPlug ${eye.x} ${(eye.y - 1.62).toFixed(2)} ${eye.z}`, 700)
 }
