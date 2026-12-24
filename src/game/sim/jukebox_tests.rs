@@ -38,10 +38,20 @@ fn chest_slot(s: &Sim, slot: usize) -> &'static str {
     if c.items[slot].is_empty() { "air" } else { c.items[slot].info().name }
 }
 
-fn bedrock_sounds(evs: &[Arc<Event>]) -> Vec<&'static str> {
+/// What Bedrock players are told of the music, and what its block actor says.
+fn bedrock_music(evs: &[Arc<Event>]) -> Vec<String> {
+    let title = |id: &u16| song(*id).unwrap().name;
     evs.iter()
         .filter_map(|e| match &**e {
-            Event::LevelSound { name, .. } => Some(*name),
+            Event::Fx(Fx::Record { song, .. }) => Some(format!("starts {}", title(song))),
+            Event::Fx(Fx::RecordGoes { song, ticks, .. }) => Some(format!("{} at {ticks}", title(song))),
+            Event::Fx(Fx::NowPlaying { song }) => Some(format!("named {}", title(song))),
+            Event::Fx(Fx::RecordEnds { .. }) => Some("ends".into()),
+            Event::Fx(Fx::BlockActor { pos, state, data }) => {
+                let a = crate::world::encode::bedrock_block_actor(pos[0], pos[1], pos[2], *state, Some(data)).unwrap();
+                let disc = a.compound("RecordItem").and_then(|i| i.str("Name")).unwrap_or("nothing").to_string();
+                Some(format!("shows {disc} {} {}", a.int("TicksPlaying").unwrap(), a.int("FinishedRecording").unwrap()))
+            }
             _ => None,
         })
         .collect()
@@ -61,18 +71,21 @@ fn a_disc_goes_in_plays_and_pops_out() {
     assert_eq!(held(&s, id), ("air", 0));
     let evs = drain(&mut rx);
     assert_eq!(level_events(&evs), [(1010, song_id("cat"))]);
-    assert_eq!(bedrock_sounds(&evs), ["record.cat"]);
-    assert!(evs.iter().any(|e| matches!(&**e, Event::Fx(Fx::Record { song, .. }) if *song as i32 == song_id("cat"))));
+    let shows = "shows minecraft:music_disc_cat 1 0";
+    assert_eq!(bedrock_music(&evs)[..3], ["starts cat", shows, "named cat"]);
     // It powers the blocks around it while it plays; a comparator reads the disc.
     assert_eq!(s.jukebox_signal(B), 15);
     assert_eq!(s.jukebox_comparator(B), song(song_by_name("cat").unwrap()).unwrap().comparator as i32);
     let state = s.bs(B);
     assert_eq!((s.own_signal(state, B), s.analog_signal(state, B)), (15, 2));
     // The song runs on.
+    drain(&mut rx);
     for _ in 0..45 {
         tick_block_entities(&mut s);
     }
     assert_eq!(playing(&s), Some((song_by_name("cat").unwrap(), 45)));
+    // Who comes later on Bedrock hears it from where it is.
+    assert_eq!(bedrock_music(&drain(&mut rx)), ["cat at 0", "cat at 20", "cat at 40"]);
     // Any click on a full jukebox pops the disc out, whatever the hand holds.
     give(&mut s, id, "music_disc_13", 1);
     drain(&mut rx);
@@ -82,7 +95,7 @@ fn a_disc_goes_in_plays_and_pops_out() {
     assert_eq!(items_on_ground(&s), [("music_disc_cat", 1)]);
     let evs = drain(&mut rx);
     assert_eq!(level_events(&evs), [(1011, 0)]);
-    assert_eq!(bedrock_sounds(&evs), ["record.null"]);
+    assert_eq!(bedrock_music(&evs)[..2], ["ends", "shows nothing 0 1"]);
     assert_eq!((s.jukebox_signal(B), s.jukebox_comparator(B)), (0, 0));
     assert_eq!(playing(&s), None);
 }

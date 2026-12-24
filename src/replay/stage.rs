@@ -291,7 +291,7 @@ pub fn about(ev: &Event) -> About {
             use crate::game::blockfx::Fx as F;
             match f {
                 F::BedrockSound { pos, .. } | F::Call { pos, .. } => Place(*pos),
-                F::Record { pos, .. } | F::RecordEnds { pos, .. } | F::Brushed { pos, .. } => at(*pos),
+                F::Record { pos, .. } | F::RecordGoes { pos, .. } | F::RecordEnds { pos, .. } | F::Brushed { pos, .. } => at(*pos),
                 _ => Private,
             }
         }

@@ -37,10 +37,19 @@ impl Sim {
             }
             return self.summon_simple(name, at, &data);
         }
-        Some(self.spawn_mob_with((ty, own), at, reason, Some(fastrand::f32() * 360.0), |mut m| {
+        let id = self.spawn_mob_with((ty, own), at, reason, Some(fastrand::f32() * 360.0), |mut m| {
             from_item::apply_components(&mut m, stack);
             from_item::apply_entity_data(m, stack, op)
-        }))
+        });
+        self.spawn_heard(id);
+        Some(id)
+    }
+
+    /// Bedrock players hear a mob come out of its egg or bucket.
+    pub(super) fn spawn_heard(&self, id: i32) {
+        if let Some(m) = self.mobs.list.get(&id) {
+            self.broadcast(Event::ActorSound { id, pos: m.eye(), name: "spawn", entity: m.t.bedrock });
+        }
     }
 
     /// The player's egg made its mob at `pos`.

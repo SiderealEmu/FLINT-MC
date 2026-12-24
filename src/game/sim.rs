@@ -4848,23 +4848,23 @@ impl Sim {
             // alone.)
             let bare = hand == 0;
             if bare && (self.command_block_use(id, [x, y, z], clicked) || self.game_master_block_use(id, [x, y, z], clicked)) {
-                self.swing_java(id);
+                self.swing(id);
                 return self.adv_block_answers([x, y, z]);
             }
             if let Some(kind) = menu::screen_of(registry().block_of(clicked).name).filter(|_| bare) {
                 self.open_screen(id, kind, first);
-                self.swing_java(id);
+                self.swing(id);
                 return self.adv_block_answers([x, y, z]);
             }
             if bare && self.sit_where_clicked(id, first, [x as f64 + cursor[0] as f64, y as f64 + cursor[1] as f64, z as f64 + cursor[2] as f64]) {
-                self.swing_java(id);
+                self.swing(id);
                 return self.adv_block_answers([x, y, z]);
             }
             let may_build = self.players.get(&id).is_some_and(|p| p.gamemode != 2);
             if bare && self.redstone_use([x, y, z], clicked, may_build) {
                 // (A button that is in already takes the click without an answer.)
                 if kind::of(clicked) != Kind::Button || !kind::get_bool(clicked, "powered") {
-                    self.swing_java(id);
+                    self.swing(id);
                 }
                 return self.adv_block_answers([x, y, z]);
             }
@@ -4912,7 +4912,7 @@ impl Sim {
                     self.swing_sound(Some(id), clicked, [x, y, z], open);
                     self.game_event_at(if open { GameEvent::BlockOpen } else { GameEvent::BlockClose }, [x, y, z], GameCtx::by(id));
                 }
-                self.swing_java(id);
+                self.swing(id);
                 return self.adv_block_answers([x, y, z]);
             }
         }

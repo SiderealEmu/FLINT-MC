@@ -18,9 +18,8 @@ pub enum Fx {
     /// A sound Bedrock only has by its resource pack name (PlaySound). Java players get
     /// `Event::Sound`.
     BedrockSound { #[serde(deserialize_with = "crate::replay::pack::known")] name: crate::replay::pack::Known, pos: [f64; 3], volume: f32, pitch: f32 },
-    /// The jukebox at `pos` started a song (its `jukebox_song` registry id). Bedrock players
-    /// are told its name in a popup, and are played it if it is none of their game's records;
-    /// Java clients work both out from the level event they get.
+    /// The jukebox at `pos` started a song (its `jukebox_song` registry id): Bedrock players who
+    /// have it in view are played it. Java clients work it out from the level event they get.
     Record { pos: [i32; 3], song: u16 },
     /// The jukebox at `pos` fell silent; `song` is what it played, where that is known.
     RecordEnds { pos: [i32; 3], song: Option<u16> },
@@ -46,12 +45,18 @@ pub enum Fx {
     /// down for ten seconds): Mojang's server says so with CompletedUsingItem, use method -1.
     #[serde(skip)]
     UseRanOut { stack: Box<super::item::ItemStack> },
+    /// The jukebox at `pos` has played a song for so many ticks: said once a second, for the
+    /// Bedrock players who came since it started. They hear it from there on.
+    RecordGoes { pos: [i32; 3], song: u16, ticks: i64 },
+    /// The name of the song a Bedrock player just put on, for the popup.
+    #[serde(skip)]
+    NowPlaying { song: u16 },
 }
 
 impl Fx {
     /// Events one connection gets whatever its distance (they are sent to one player).
     pub fn for_one(&self) -> bool {
-        matches!(self, Fx::OpenSign { .. } | Fx::BlockActor { .. } | Fx::OpenBook { .. } | Fx::OpenLectern { .. } | Fx::LecternPage { .. } | Fx::UseRanOut { .. })
+        matches!(self, Fx::OpenSign { .. } | Fx::BlockActor { .. } | Fx::OpenBook { .. } | Fx::OpenLectern { .. } | Fx::LecternPage { .. } | Fx::UseRanOut { .. } | Fx::NowPlaying { .. })
     }
 }
 
@@ -268,7 +273,7 @@ fn bedrock_no_item() -> Compound {
 pub fn in_bedrock_chunk(actor: &Compound) -> bool {
     // (A structure block's Detect button looks for the corner blocks among the client's own
     // block actors, and both editors are filled from them.)
-    matches!(actor.str("id"), Some("StructureBlock" | "JigsawBlock" | "Sign" | "HangingSign" | "DecoratedPot" | "Shelf" | "Lectern" | "CopperGolemStatue"))
+    matches!(actor.str("id"), Some("StructureBlock" | "JigsawBlock" | "Sign" | "HangingSign" | "DecoratedPot" | "Shelf" | "Lectern" | "CopperGolemStatue" | "Jukebox"))
 }
 
 /// What a block needs from these features on Bedrock.
@@ -286,6 +291,7 @@ enum BedrockKind {
     Lectern,
     Brushable,
     Conduit,
+    Jukebox,
     GolemStatue,
     /// Every bed is the same Bedrock block, its colour is in its block actor.
     Bed,
@@ -308,6 +314,7 @@ fn bedrock_kind(state: u16) -> BedrockKind {
                 Some("lectern") => BedrockKind::Lectern,
                 Some("brushable_block") => BedrockKind::Brushable,
                 Some("conduit") => BedrockKind::Conduit,
+                Some("jukebox") => BedrockKind::Jukebox,
                 Some("copper_golem_statue") => BedrockKind::GolemStatue,
                 Some("skull") => BedrockKind::Skull,
                 _ if bed_color(b.name).is_some() => BedrockKind::Bed,
@@ -335,6 +342,7 @@ pub fn bedrock_block_actor(state: u16, x: i32, y: i32, z: i32, be: Option<&Compo
         BedrockKind::Pot | BedrockKind::Potted => Some(flower_pot_actor(state, x, y, z)),
         // Sent with what the game knows of the conduit; a bare block update carries none.
         BedrockKind::Conduit => be.map(|be| conduit_actor(x, y, z, be)),
+        BedrockKind::Jukebox => Some(jukebox_actor(x, y, z, be)),
         BedrockKind::GolemStatue => Some(golem_statue_actor(state, x, y, z)),
         BedrockKind::Bed => Some(bed_actor(state, x, y, z)),
         BedrockKind::Skull => Some(skull_actor(state, x, y, z)),
@@ -393,6 +401,25 @@ fn golem_statue_actor(state: u16, x: i32, y: i32, z: i32) -> Compound {
     c.insert("BlockEntityVersion", Tag::Int(0));
     c.insert("Actor", Tag::Compound(actor));
     c.insert("Pose", Tag::Int(pose as i32));
+    c
+}
+
+/// Bedrock's `Jukebox` block actor, as Mojang's server (1.26.71) sends it: the disc, and for how
+/// long it has played. The client lets the notes rise by it.
+fn jukebox_actor(x: i32, y: i32, z: i32, be: Option<&Compound>) -> Compound {
+    let mut c = Compound::new();
+    c.insert("id", Tag::String("Jukebox".into()));
+    c.insert("x", Tag::Int(x));
+    c.insert("y", Tag::Int(y));
+    c.insert("z", Tag::Int(z));
+    c.insert("BlockEntityVersion", Tag::Int(0));
+    let disc = be.and_then(|be| be.compound("RecordItem")).map(super::item::ItemStack::from_nbt).filter(|s| !s.is_empty());
+    let ticks = be.and_then(|be| be.int("ticks_since_song_started")).filter(|_| disc.is_some());
+    if let Some(disc) = disc.as_ref().and_then(crate::bedrock::item_disk_nbt) {
+        c.insert("RecordItem", Tag::Compound(disc));
+    }
+    c.insert("FinishedRecording", Tag::Byte(ticks.is_none() as i8));
+    c.insert("TicksPlaying", Tag::Int(ticks.map_or(0, |t| t as i32 + 1)));
     c
 }
 

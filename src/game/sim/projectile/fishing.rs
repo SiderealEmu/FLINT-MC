@@ -412,13 +412,22 @@ impl Sim {
     /// `ServerLevel.sendParticles` for the players within 32 blocks: `count` 0 is one
     /// particle moving along `delta` times `speed`, else `count` spread by `delta`.
     pub(in crate::game::sim) fn send_particles(&self, name: &str, pos: [f64; 3], count: i32, delta: [f64; 3], speed: f64) {
+        self.specks(name, pos, count, delta, speed, true);
+    }
+
+    /// `send_particles` where Bedrock's game makes its own or is told in another way.
+    pub(in crate::game::sim) fn java_specks(&self, name: &str, pos: [f64; 3], count: i32, delta: [f64; 3], speed: f64) {
+        self.specks(name, pos, count, delta, speed, false);
+    }
+
+    fn specks(&self, name: &str, pos: [f64; 3], count: i32, delta: [f64; 3], speed: f64, bedrock: bool) {
         let ty = crate::game::particle::by_name(name);
         debug_assert!(ty.is_some(), "no particle {name}");
         let Some(ty) = ty else { return };
         let Ok(particle) = crate::game::particle::parse(ty, None) else { return };
         let ev = Arc::new(CmdEvent::Particle { particle, force: false, pos, delta: delta.map(|v| v as f32), speed: speed as f32, count });
         for p in self.players.values() {
-            if dist2(pos, [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z]) < 32.0 * 32.0 {
+            if (bedrock || p.snap.edition == Edition::Java) && dist2(pos, [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z]) < 32.0 * 32.0 {
                 p.send(Event::Cmd(ev.clone()));
             }
         }

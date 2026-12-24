@@ -106,6 +106,8 @@ func (c *Client) saidOf(mark int, mob uint64, before protocol.EntityMetadata) st
 			said[fmt.Sprintf("sound %s/%d/%s", p.SoundType, p.ExtraData, short(p.EntityType))] = true
 		case *packet.PlaySound:
 			said["plays "+p.SoundName] = true
+		case *packet.LevelEventGeneric:
+			said[fmt.Sprintf("event %d", p.EventID)] = true
 		case *packet.LevelEvent:
 			said[fmt.Sprintf("level %d/%d", p.EventType, p.EventData)] = true
 		case *packet.ActorEvent:

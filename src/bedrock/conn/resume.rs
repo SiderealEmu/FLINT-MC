@@ -106,6 +106,8 @@ pub struct Record {
     held_still: bool,
     /// A plugin had the camera.
     in_scene: bool,
+    /// The jukeboxes that play for it: where, the song, the number of the sound.
+    records: Vec<([i32; 3], u16, u64)>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Default, Clone)]
@@ -332,6 +334,8 @@ impl Conn {
         self.loading_screen = rec.loading_screen;
         self.next_stack_id = rec.next_stack_id;
         self.own_body.shown = !rec.own_body_off;
+        self.records = rec.records.clone();
+        self.record_handle = self.records.iter().map(|r| r.2).max().unwrap_or(0);
         (self.day_cycle, self.rain, self.thunder) = (rec.day_cycle, rec.rain, rec.thunder);
         self.split.sub = rec.sub;
         self.split.playfab_id = rec.playfab_id.clone();
@@ -430,6 +434,7 @@ impl Conn {
             boss,
             screen: self.screen.map(|(w, kind)| (w, survival::container_type(kind))),
             own_body_off: !self.own_body.shown,
+            records: self.records.clone(),
             day_cycle: self.day_cycle,
             rain: self.rain,
             thunder: self.thunder,

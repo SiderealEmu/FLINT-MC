@@ -454,11 +454,15 @@ impl Sim {
         } else {
             let pitch = (fastrand::f32() - fastrand::f32()) * 0.2 + 1.0;
             self.broadcast_near(c, 16.0, Event::Sound { java: "item.firecharge.use", bedrock: "", pos: c, volume: 1.0, pitch });
-            // Bedrock plays the fire charge through a level event (blaze fireball).
-            self.broadcast(Event::LevelEvent { x: at[0], y: at[1], z: at[2], java: 0, bedrock: 1009, data: 0 });
+            self.fire_charge_heard(at);
             self.set_and_update(at, s);
         }
         true
+    }
+
+    /// Bedrock hears a fire charge used by a level event (a ghast's fireball, at pitch 1.2).
+    pub(super) fn fire_charge_heard(&self, at: P) {
+        self.broadcast(Event::LevelEvent { x: at[0], y: at[1], z: at[2], java: 0, bedrock: 1008, data: 78_642 });
     }
 
     /// `FlintAndSteelItem.playSound`.

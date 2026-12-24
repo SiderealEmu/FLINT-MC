@@ -139,6 +139,7 @@ impl Sim {
         self.add_mob(m);
         drop(scene);
         self.run_mob_actions(&env, &region, out);
+        self.spawn_heard(id);
         self.game_event_at(GameEvent::EntityPlace, p, GameCtx::maybe(user));
     }
 }

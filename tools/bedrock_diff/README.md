@@ -119,7 +119,7 @@ servers as `WARNING SHOW` lines in its log. Take the lines out once you have lea
 
 ## The scripts
 
-`bedrock_diff list` prints them; they live in `scenarios.go`, `scenarios2.go`, `scenarios_sound.go`, `scenarios_bundle.go`, `scenarios_brush.go`, `scenarios_water.go`, `scenarios_cushion.go`, `scenarios_conduit.go`, `scenarios_meddle.go`, `scenarios_trade.go`, `scenarios_itemuse.go`, `scenarios_equip.go`, `scenarios_mace.go`, `scenarios_spear.go`, `scenarios_enchant.go`, `scenarios_blockids.go`, `scenarios_horn.go`, `scenarios_effectends.go`, `scenarios_piston.go`, `scenarios_springs.go`, `scenarios_touch.go`, `scenarios_mount.go`, `scenarios_vehicle.go`, `scenarios_decor.go`, `scenarios_landing.go`, `scenarios_bulkcraft.go` and `scenarios_border.go`.
+`bedrock_diff list` prints them; they live in `scenarios.go`, `scenarios2.go`, `scenarios_sound.go`, `scenarios_bundle.go`, `scenarios_brush.go`, `scenarios_water.go`, `scenarios_cushion.go`, `scenarios_conduit.go`, `scenarios_meddle.go`, `scenarios_tinker.go`, `scenarios_record.go`, `scenarios_trade.go`, `scenarios_itemuse.go`, `scenarios_equip.go`, `scenarios_mace.go`, `scenarios_spear.go`, `scenarios_enchant.go`, `scenarios_blockids.go`, `scenarios_horn.go`, `scenarios_effectends.go`, `scenarios_piston.go`, `scenarios_springs.go`, `scenarios_touch.go`, `scenarios_mount.go`, `scenarios_vehicle.go`, `scenarios_decor.go`, `scenarios_landing.go`, `scenarios_bulkcraft.go` and `scenarios_border.go`.
 
 | Script | What it plays |
 | --- | --- |
@@ -154,6 +154,8 @@ servers as `WARNING SHOW` lines in its log. Take the lines out once you have lea
 | `landing` | a player jumps off things of different heights onto stone, slime, hay, honey and powder snow, in survival and creative, while another watches; then a pig, a chicken and an armour stand are dropped |
 | `touch` | the player points at boats, minecarts, a cushion, animals, a trader and armour stands holding different things: the text of the touch screens' interact button (checks only) |
 | `meddle` | a measurement: items used on mobs of 40 kinds (feeding, taming, dyeing, milking, shearing, saddling, dressing, spawn eggs, golden dandelions): what is heard and seen of each click, what the mob looks like afterwards and what is left in the hand; `MEDDLE="cow wolf"` picks kinds |
+| `tinker` | a measurement: items used on 70 kinds of blocks (campfires, candles, composters, jukeboxes, hives, pots, shelves, buckets, plants, what is placed): what the player and a bystander hear and see, what becomes of the blocks and what is left in the hand; `TINKER="cake bell"` picks blocks |
+| `records` | a measurement: a jukebox plays: who is told of the music and from where on (standing there, coming later, joining, far away and back), and when it stops |
 | `itemuse` | axes, honeycomb, shears, hoes, bottles and buckets used on blocks and cauldrons, and a sponge: the block, the item left in hand, sounds and level events |
 | `equip` | armour, an elytra and a turtle helmet put on by using them from the hand: what is worn, what comes back, what both players hear |
 | `mace` | a measurement (only with `-only mace`): the mace swung from different heights, the shockwave, Density, Breach and Wind Burst |

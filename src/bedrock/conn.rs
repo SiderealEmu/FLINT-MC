@@ -400,8 +400,11 @@ struct Conn {
     mobs: mob_list::Mobs,
     /// The item frames (shown as blocks) and paintings this client has.
     decor: decor::Decors,
-    /// The jukeboxes near that play what Bedrock has no record of: where, and the sound.
-    records: Vec<([i32; 3], &'static str)>,
+    /// The jukeboxes in view that play: where, the song, and the number the client knows its
+    /// sound by.
+    records: Vec<([i32; 3], u16, u64)>,
+    /// The number of the last such sound.
+    record_handle: u64,
     /// Mobs shown while the client is still loading in (kept up to date until then).
     pending_mobs: HashMap<i32, crate::game::mob::track::MobSpawn>,
     /// Shoulder parrots shown for each player (this one too), and this player's own (shown
@@ -728,6 +731,7 @@ impl Conn {
             mobs: Default::default(),
             decor: Default::default(),
             records: Vec::new(),
+            record_handle: 0,
             pending_mobs: HashMap::new(),
             shoulders: HashMap::new(),
             my_shoulders: [None; 2],
@@ -1030,15 +1034,27 @@ impl Conn {
 
     /// PlaySound: a sound by its resource pack name (the position goes in eighths of a block).
     fn play_sound(&mut self, name: &str, pos: [f32; 3], volume: f32, pitch: f32) {
+        self.play_sound_from(name, pos, volume, pitch, None);
+    }
+
+    /// `music`: a sound that can be changed later by its number, that starts so many seconds
+    /// into it, and that is not left out for being far off (its player may come nearer).
+    fn play_sound_from(&mut self, name: &str, pos: [f32; 3], volume: f32, pitch: f32, music: Option<(u64, f32)>) {
         self.send(PLAY_SOUND, |b| {
             b.str(name);
             b.block_pos((pos[0] * 8.0) as i32, (pos[1] * 8.0) as i32, (pos[2] * 8.0) as i32);
             b.f32_le(volume);
             b.f32_le(pitch);
             b.zz32(0); // loop count
-            b.bool(false); // bypass the listener range check
-            b.bool(false); // no handle
-            b.bool(false); // no playback position
+            b.bool(music.is_some()); // bypass the listener range check
+            b.bool(music.is_some()); // handle
+            if let Some((handle, _)) = music {
+                b.u64_le(handle);
+            }
+            b.bool(music.is_some()); // playback position
+            if let Some((_, seconds)) = music {
+                b.f32_le(seconds);
+            }
             b.bool(false); // no start delay
             b.bool(false); // not attached to an entity
         });
@@ -3240,6 +3256,7 @@ impl Conn {
         // Forget chunks outside the circle (the client drops them on its own).
         self.loaded.retain(|p| (p.x - c.x).pow(2) + (p.z - c.z).pow(2) <= (r + 1).pow(2));
         self.unveil.retain(|p| (p.x - c.x).pow(2) + (p.z - c.z).pow(2) <= (r + 1).pow(2));
+        self.records_out_of_view(c, r);
         self.far_asked.retain(|p| (p.x - c.x).pow(2) + (p.z - c.z).pow(2) <= r * r);
         let real = self.real_radius();
         self.viewer.look_far(&self.world, c, real, r);

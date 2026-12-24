@@ -2044,7 +2044,8 @@ impl Sim {
                 }
                 let sub = kind::value(state, "mode") == Some("compare");
                 let s = kind::set_str(state, "mode", if sub { "subtract" } else { "compare" });
-                self.play_by(self.eng.actor, p, "block.comparator.click", if sub { "power.on" } else { "power.off" }, 0.3, if sub { 0.55 } else { 0.5 });
+                // (Bedrock has its lamp on while it compares.)
+                self.play_block_by(self.eng.actor, p, "block.comparator.click", if sub { "power.off" } else { "power.on" }, s, 0.3, if sub { 0.55 } else { 0.5 });
                 self.set_block_flags(p, s, fl::CLIENTS);
                 if kind::of(self.bs(p)) == Kind::Comparator {
                     self.comparator_refresh(s, p);

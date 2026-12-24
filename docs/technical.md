@@ -2245,6 +2245,9 @@ identity, so a login naming a player who is already on the console is taken as a
   (`bedrock_diff hands`), and by a Java player on vanilla: the world has to end up the same. After
   each click the tool also asks what the player believes to be in the bag. `DIG=1` breaks blocks,
   `AIR=1` uses items by aiming (buckets, boats, bottles, throwables), on either edition.
+- **What Bedrock hears and sees of a click.** `bedrock_diff run -only meddle` uses items on mobs of
+  40 kinds, `-only tinker` on 70 kinds of blocks, next to Mojang's Bedrock server, and says what
+  the player and a bystander are told of each; `-only records` listens to jukeboxes.
 - **Enchanting tables.** [`tools/parity/enchant_fuzz.py`](../tools/parity/enchant_fuzz.py) gives a
   player the same enchantment seed on both servers, then compares costs and hints for 34 random
   items among 0 to 15 bookshelves, and what one offer makes of the last.

@@ -263,7 +263,7 @@ impl Sim {
             self.shelf_changed(pos, (!silent).then_some(GameEvent::ItemInteractFinish));
             if !removed.is_empty() {
                 if held.is_empty() {
-                    self.play_block(pos, "block.shelf.take_item", "pickup", state, 1.0, 1.0);
+                    self.play_block(pos, "block.shelf.take_item", "place_item", state, 1.0, 1.0);
                 } else {
                     self.play_block(pos, "block.shelf.single_swap", "single_swap", state, 1.0, 1.0);
                 }
