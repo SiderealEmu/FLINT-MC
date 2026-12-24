@@ -110,6 +110,17 @@ async function main() {
   await run('/bossbar set flint:bbar players BedOp')
   const boss = (c.got.boss_event || []).find(b => b.type === 'show_bar')
   check('/bossbar shows a boss bar', boss && boss.title.includes('Bed Bar'), short(boss))
+  // The game ignores a second show_bar while a bar is up.
+  c.got.boss_event = []
+  await run('/bossbar set flint:bbar name "Next Bar"')
+  await run('/bossbar set flint:bbar value 50')
+  const changed = c.got.boss_event || []
+  check('its name changes', changed.some(b => b.type === 'set_bar_title' && b.title.includes('Next Bar')), short(changed))
+  check('its value too', changed.some(b => b.type === 'set_bar_progress' && b.progress === 0.5), short(changed))
+  check('and it is not shown a second time', !changed.some(b => b.type === 'show_bar'), short(changed))
+  c.got.boss_event = []
+  await run('/bossbar set flint:bbar color red')
+  check('another color takes it down and up again', (c.got.boss_event || []).map(b => b.type).join() === 'hide_bar,show_bar', short(c.got.boss_event))
 
   await run('/particle minecraft:flame ~ ~1 ~ 0.3 0.3 0.3 0 5')
   const parts = c.got.spawn_particle_effect || []

@@ -105,6 +105,8 @@ func (e *Env) Cmd(format string, a ...any) {
 	if e.Srv.Kind == "flint" {
 		f := strings.Fields(line)
 		switch {
+		case f[0] == "effect" && len(f) == 3 && f[2] == "clear":
+			line = "effect clear " + f[1]
 		case f[0] == "effect":
 			line = "effect give " + strings.Join(f[1:], " ")
 		case f[0] == "replaceitem" && len(f) == 6:

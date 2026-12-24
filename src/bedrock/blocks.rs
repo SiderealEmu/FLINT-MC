@@ -37,6 +37,19 @@ pub struct Shared {
 /// Made by the first who needs it.
 type Packed = Arc<OnceLock<Vec<u8>>>;
 
+/// How hard the few blocks are that Bedrock games dig faster than Java ones (script `digpace` of
+/// tools/bedrock_diff held all blocks against Mojang's server).
+pub fn hardness(state: u16) -> Option<f32> {
+    static OWN: OnceLock<Vec<(u16, f32)>> = OnceLock::new();
+    let reg = data::blocks::registry();
+    let own = OWN.get_or_init(|| {
+        let of = |names: &[&str], h: f32| names.iter().filter_map(|n| reg.block(n)).map(|b| (reg.block_index(b.default), h)).collect::<Vec<_>>();
+        [of(&["obsidian", "crying_obsidian"], 35.0), of(&["snow_bricks", "snow_brick_stairs", "snow_brick_slab", "snow_brick_wall"], 0.5)].concat()
+    });
+    let block = reg.block_index(state);
+    own.iter().find(|(b, _)| *b == block).map(|(_, h)| *h)
+}
+
 /// UpdateBlock: what stands at a place, or what its second layer holds.
 pub fn put_update(b: &mut Vec<u8>, [x, y, z]: [i32; 3], hash: u32, layer: bool) {
     b.block_pos(x, y, z);

@@ -3,6 +3,7 @@
 //! attributes, equipment, actor events and mob sounds.
 
 use super::display::Form;
+use super::hand;
 use super::held::Told;
 use super::item;
 use super::packets::*;
@@ -383,8 +384,8 @@ pub struct Shown {
     pub asleep: bool,
     /// Its main hand is the left one (`left_handed`).
     pub left: bool,
-    /// A sleeping villager's offset into its bed and head yaw (`sleep_offset`).
-    pub sleep: Option<(f64, f64, f32)>,
+    /// Where a villager in its bed is shown and which way it is turned (`in_bed`).
+    pub sleep: Option<([f64; 3], f32)>,
     /// Displays: where the actor stands relative to the entity (`display::shift`), the
     /// data they were last shown with, and the client's dimension (for text shapes).
     pub shift: [f64; 3],
@@ -392,9 +393,12 @@ pub struct Shown {
     pub dim: i32,
     /// A block that has to come anew to be seen elsewhere (`conn::steps`).
     still: Option<Still>,
-    /// How a display is shown, and what a fox that holds it was told.
+    /// How a display is shown, and what a fox that holds it was told, or a hand of Flint's own
+    /// pack (`own_hand`: the client has one).
     pub form: Form,
     pub held: Option<Box<Told>>,
+    hand: Option<Box<hand::Told>>,
+    own_hand: bool,
     /// The actor was taken away and came anew: who rides it, or it, has to be told again.
     pub anew: bool,
     /// When the client last drew the actor anew (`models::wall_ticks`): a plugin model's
@@ -468,7 +472,7 @@ pub fn step(id: i32, shown: &mut Shown) -> Option<(i32, Vec<(u32, Vec<u8>)>)> {
     let shift = super::display::shift(&data, shown.yaw, shown.pitch);
     let (pos, new) = ([0, 1, 2].map(|i| still.at[i] - shift[i]), actor(id, shown));
     shown.sent = metadata(&data, new, [shown.yaw, shown.pitch]).prints();
-    Some((old, add_actor(&spawned(new, data, pos, [shown.yaw, shown.pitch]))))
+    Some((old, add_actor(&spawned(new, data, pos, [shown.yaw, shown.pitch]), None)))
 }
 
 /// What a block moves with, and how far it is from where the client has it.
@@ -500,7 +504,8 @@ impl Shown {
         self.still = Some(Still { second: false, at, block: block_drawn(d, self.yaw, self.pitch), group: if group == 0 { id } else { group } });
     }
 
-    pub fn of(s: &MobSpawn) -> Shown {
+    /// An entity that comes into view. `own_hand`: the client has Flint's own hand for displays.
+    pub fn of(s: &MobSpawn, own_hand: bool) -> Shown {
         let display = super::display::bedrock_type(s.ty).map(|_| s.data.clone());
         let form = super::display::form(&s.data, s.yaw, s.pitch);
         let mut shift = super::display::shift(&s.data, s.yaw, s.pitch);
@@ -524,13 +529,15 @@ impl Shown {
             lift: lift(&s.data),
             asleep: asleep(&s.data),
             left: left_handed(&s.data),
-            sleep: sleep_of(&s.data),
+            sleep: in_bed(&s.data),
             shift,
             display,
             dim: 0,
             still: None,
             form,
-            held: held(&s.data, form, s.yaw, s.pitch, shift),
+            held: None,
+            hand: None,
+            own_hand,
             anew: false,
             seen: crate::plugin::models::wall_ticks(),
             tag: super::display::name_tag(&s.data, form),
@@ -538,7 +545,7 @@ impl Shown {
             any_pose: false,
             stand: super::stand::Held::of(&s.data),
             sent: {
-                let mut meta = metadata(&s.data, s.id, [s.yaw, s.pitch]);
+                let mut meta = metadata_as(&s.data, s.id, [s.yaw, s.pitch], own_hand);
                 lie_down(&mut meta, &s.data, s.pos);
                 meta.prints()
             },
@@ -551,7 +558,27 @@ impl Shown {
             health: [s.health, s.max_health],
         };
         shown.stand_still(s.id, s.vehicle.filter(|_| s.data.piece.is_some()).unwrap_or(0));
+        shown.hold(&s.data);
         shown
+    }
+
+    /// Work out what holds a display, if anything does: a hand, or a fox that stands `shift`
+    /// from the display's place.
+    fn hold(&mut self, d: &Synced) {
+        (self.held, self.hand) = (None, None);
+        if self.form != Form::Held {
+            return;
+        }
+        if self.own_hand {
+            self.hand = hand::Told::new(d, self.yaw, self.pitch, self.shift).map(Box::new);
+        } else if let Some(drawn) = super::held::drawn(d) {
+            self.held = Some(Box::new(Told::new(&drawn, drawn.pose(d, self.yaw, self.pitch, self.shift, None))));
+        }
+    }
+
+    /// The hand that holds a display, for the packet that adds it.
+    pub fn in_hand(&self) -> Option<&hand::Told> {
+        self.hand.as_deref()
     }
 
     /// Takes in an update that goes to every client in the same words (`shared`). False for
@@ -578,15 +605,6 @@ impl Shown {
     pub fn origin(&self) -> [f64; 3] {
         [self.pos[0], self.pos[1] + y_offset(self.ty) + self.lift, self.pos[2]]
     }
-}
-
-/// What a fox that holds a display is told, standing `shift` from the display's place.
-fn held(d: &Synced, form: Form, yaw: f32, pitch: f32, shift: [f64; 3]) -> Option<Box<Told>> {
-    if form != Form::Held {
-        return None;
-    }
-    let drawn = super::held::drawn(d)?;
-    Some(Box::new(Told::new(&drawn, drawn.pose(d, yaw, pitch, shift, None))))
 }
 
 /// Where Bedrock has an entity for the position Java clients get: a leash knot comes as
@@ -1021,6 +1039,11 @@ fn cube_size(d: &Synced) -> i32 {
 
 /// The whole metadata of a mob, translated from its Java data values.
 fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
+    metadata_as(d, id, rot, false)
+}
+
+/// The same for a client that has a hand of Flint's own for displays (`own_hand`) or not.
+fn metadata_as(d: &Synced, id: i32, rot: [f32; 2], own_hand: bool) -> Meta {
     let t = types::get(d.ty);
     let living = t.has(types::MobType::LIVING);
     let mut flags: u128 = 1 << bf::HAS_COLLISION;
@@ -1036,7 +1059,7 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
     set(bf::SWIMMING, shared & flag::SWIMMING != 0);
     let stand = stand_look(d);
     let display = super::display::look(d, rot[0], rot[1]);
-    set(bf::INVISIBLE, shared & flag::INVISIBLE != 0 && !stand.as_ref().is_some_and(|l| l.text_only) || display.as_ref().is_some_and(|l| l.invisible));
+    set(bf::INVISIBLE, shared & flag::INVISIBLE != 0 && !stand.as_ref().is_some_and(|l| l.text_only) || display.as_ref().is_some_and(|l| l.invisible && !(own_hand && l.held)));
     set(bf::GLIDING, shared & flag::FALL_FLYING != 0);
     // Fish and happy ghasts float (Geyser, BDS).
     let fish = t.is_a(base::ABSTRACTFISH) && d.ty != ty::TADPOLE;
@@ -1871,8 +1894,11 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
         s = if l.text_only { 0.0 } else { size };
         (width, height) = if l.marker { (0.0, 0.0) } else { (t.width * size, t.height * size) };
     }
-    // Geyser: a sleeper lies in its bed, a small box.
-    if let Some(p) = sleeping_in(d) {
+    // A sleeper lies in its bed, a small box.
+    if in_bed(d).is_some() {
+        // (BDS 1.26.71 tells a villager's client of no bed: the box and the flag are all.)
+        (width, height) = (1.0, 0.3);
+    } else if let Some(p) = sleeping_in(d) {
         out.put(key::BED_POSITION, META_T_POS, |b| {
             b.zz32(p[0]);
             b.zz32(p[1]);
@@ -1939,11 +1965,6 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
     out
 }
 
-/// `Shown.sleep` for a mob's data.
-fn sleep_of(d: &Synced) -> Option<(f64, f64, f32)> {
-    sleeping_in(d).and_then(|_| sleep_offset(d.ty, d.bed_facing))
-}
-
 /// Whether a mannequin lies as if asleep.
 fn asleep(d: &Synced) -> bool {
     d.ty == ty::MANNEQUIN && d.get(m::ENTITY_POSE).as_int() == crate::game::mob::data::pose::SLEEPING
@@ -1984,21 +2005,23 @@ fn sleeping_in(d: &Synced) -> Option<[i32; 3]> {
     }
 }
 
-/// Geyser's `VillagerEntity.moveRelativeRaw`: a sleeping villager is shown half a block
-/// toward the foot of its bed (so in the middle of it), turned by the bed's facing:
-/// (x and z offset, head yaw).
-fn sleep_offset(ty: u16, facing: Option<u8>) -> Option<(f64, f64, f32)> {
-    if ty != ty::VILLAGER {
+/// Where Bedrock has a villager that sleeps, and which way it is turned: a little below the
+/// pillow, looking away from it. The client lays it down backwards from there (BDS 1.26.71, for
+/// babies as well; script `bedtime` of tools/bedrock_diff).
+fn in_bed(d: &Synced) -> Option<([f64; 3], f32)> {
+    if d.ty != ty::VILLAGER {
         return None;
     }
+    let [x, y, z] = sleeping_in(d)?.map(f64::from);
     // Vanilla direction indices: north 2, south 3, west 4, east 5.
-    Some(match facing? {
-        3 => (0.0, -0.5, 180.0),
-        5 => (-0.5, 0.0, 90.0),
-        4 => (0.5, 0.0, 270.0),
-        2 => (0.0, 0.5, 0.0),
+    let (dx, dz, yaw) = match d.bed_facing? {
+        2 => (0.0, 1.0, 0.0),
+        3 => (0.0, -1.0, 180.0),
+        4 => (1.0, 0.0, 270.0),
+        5 => (-1.0, 0.0, 90.0),
         _ => return None,
-    })
+    };
+    Some(([x + 0.5 + dx * 0.62, y + 0.6, z + 0.5 + dz * 0.62], yaw))
 }
 
 /// The Bedrock particle type a cloud shows for a Java particle (Geyser's particle mappings;
@@ -2067,7 +2090,9 @@ pub fn actor_data(s: &MobSpawn) -> (u32, Vec<u8>) {
     (SET_ACTOR_DATA, b)
 }
 
-pub fn add_actor(s: &MobSpawn) -> Vec<(u32, Vec<u8>)> {
+/// AddActor and what goes with it. `hand`: what holds a display, for a client that has the
+/// entity type for it.
+pub fn add_actor(s: &MobSpawn, hand: Option<&hand::Told>) -> Vec<(u32, Vec<u8>)> {
     let t = types::get(s.ty);
     let mut b = Vec::with_capacity(256);
     b.zz64(s.id as i64);
@@ -2078,25 +2103,26 @@ pub fn add_actor(s: &MobSpawn) -> Vec<(u32, Vec<u8>)> {
     let kind = if blue { "minecraft:wither_skull_dangerous" } else { t.bedrock };
     let shape = s.data.shape.and_then(|x| x.own.shape.as_ref());
     let held = super::display::form(&s.data, s.yaw, s.pitch) == Form::Held;
-    let display = if held { Some("minecraft:fox") } else { super::display::bedrock_type(s.ty) };
+    let holder = if hand.is_some() { hand::ACTOR } else { "minecraft:fox" };
+    let display = if held { Some(holder) } else { super::display::bedrock_type(s.ty) };
     b.str(model.as_ref().map(|(m, _)| m.actor.as_str()).or(shape.map(|x| x.actor.as_str())).or(display).unwrap_or(kind));
     let turn = yaw_offset(s.ty);
-    let sleep = sleep_of(&s.data);
-    let (dx, dz) = sleep.map_or((0.0, 0.0), |o| (o.0, o.1));
+    let sleep = in_bed(&s.data);
     let at = shown_pos(s.ty, s.pos);
     let shift = super::display::shift(&s.data, s.yaw, s.pitch);
-    b.vec3((at[0] + shift[0] + dx) as f32, (at[1] + shift[1] + y_offset(s.ty) + lift(&s.data)) as f32, (at[2] + shift[2] + dz) as f32);
+    let at = sleep.map_or([at[0] + shift[0], at[1] + shift[1] + y_offset(s.ty) + lift(&s.data), at[2] + shift[2]], |o| o.0);
+    b.vec3(at[0] as f32, at[1] as f32, at[2] as f32);
     b.vec3(s.vel[0] as f32, s.vel[1] as f32, s.vel[2] as f32);
     // An armor stand has only the one angle, and its head goes with it (BDS 1.26.71); a
     // sleeping villager looks the way its bed lies.
-    let (pitch, yaw, head) = if let Some(o) = sleep {
-        (0.0, 0.0, o.2)
+    let (pitch, yaw, head) = if let Some((_, yaw)) = sleep {
+        (0.0, yaw, yaw)
     } else if s.ty == ty::ARMOR_STAND {
         (0.0, s.yaw + turn, s.yaw + turn)
     } else if is_boat(s.ty) {
         (s.pitch, s.yaw + turn, 0.0)
     } else if held {
-        // (Its animations turn what it holds.)
+        // (Its animation turns what it holds.)
         (0.0, 0.0, 0.0)
     } else {
         let less = super::display::model_yaw(&s.data, s.yaw);
@@ -2123,15 +2149,16 @@ pub fn add_actor(s: &MobSpawn) -> Vec<(u32, Vec<u8>)> {
     } else {
         b.uvar(0);
     }
-    let mut meta = metadata(&s.data, s.id, [s.yaw, s.pitch]);
+    let mut meta = metadata_as(&s.data, s.id, [s.yaw, s.pitch], hand.is_some());
     if s.ty == ty::FISHING_BOBBER {
         meta.put(key::OWNER, META_T_I64, |b| b.zz64(s.spawn_data as i64));
     }
     meta.write(&mut b);
     // (AddActor: the client draws it from now.)
-    match super::display::model_told(&s.data, s.yaw, crate::plugin::models::wall_ticks()) {
-        Some(told) => told.write(&mut b, None),
-        None => super::properties::write(&mut b, &s.data),
+    match (hand, super::display::model_told(&s.data, s.yaw, crate::plugin::models::wall_ticks())) {
+        (Some(hand), _) => hand.write(&mut b, None),
+        (_, Some(told)) => told.write(&mut b, None),
+        _ => super::properties::write(&mut b, &s.data),
     }
     b.uvar(0); // links: sent on their own (the connection seats passengers it shows)
     b.bool(false); // not riding a block
@@ -2451,13 +2478,12 @@ fn shown_pitch(d: &Synced, pitch: f32) -> f32 {
 
 fn move_absolute(id: i32, s: &Shown, teleport: bool) -> (u32, Vec<u8>) {
     let turn = yaw_offset(s.ty);
-    let (dx, dz) = s.sleep.map_or((0.0, 0.0), |o| (o.0, o.1));
-    let at = [s.pos[0] + s.shift[0] + dx, s.pos[1] + s.shift[1] + y_offset(s.ty) + s.lift, s.pos[2] + s.shift[2] + dz];
-    let turned = if let Some(o) = s.sleep {
-        (0.0, 0.0, o.2)
+    let at = s.sleep.map_or([s.pos[0] + s.shift[0], s.pos[1] + s.shift[1] + y_offset(s.ty) + s.lift, s.pos[2] + s.shift[2]], |o| o.0);
+    let turned = if let Some((_, yaw)) = s.sleep {
+        (0.0, yaw, yaw)
     } else if s.ty == ty::ARMOR_STAND {
         (0.0, s.yaw + turn, s.yaw + turn)
-    } else if s.held.is_some() {
+    } else if s.held.is_some() || s.hand.is_some() {
         (0.0, 0.0, 0.0)
     } else {
         let less = s.display.as_deref().map_or(0.0, |d| super::display::model_yaw(d, s.yaw));
@@ -2583,7 +2609,7 @@ fn add_tag(id: i32, shown: &Shown) -> Option<(u32, Vec<u8>)> {
     data.vals[m::ENTITY_CUSTOM_NAME_VISIBLE as usize] = Value::Bool(true);
     data.vals[m::ARMOR_STAND_CLIENT_FLAGS as usize] = Value::Byte(16);
     let p = shown.pos;
-    add_actor(&spawned(tag_actor(id), data.into(), [p[0], p[1] + up, p[2]], [0.0; 2])).into_iter().next()
+    add_actor(&spawned(tag_actor(id), data.into(), [p[0], p[1] + up, p[2]], [0.0; 2]), None).into_iter().next()
 }
 
 fn move_tag(id: i32, shown: &Shown) -> Option<(u32, Vec<u8>)> {
@@ -2627,7 +2653,7 @@ fn spawned(id: i32, data: std::sync::Arc<Synced>, pos: [f64; 3], [yaw, pitch]: [
 }
 
 /// What a client gets with an actor that was just added, besides its equipment: a display's
-/// text or the item its fox holds, the turn of an armor stand's head, and the name shown by
+/// text or the item that is held up for it, the turn of an armor stand's head, and the name shown by
 /// an actor of its own.
 pub fn dress(id: i32, data: &Synced, shown: &Shown) -> Vec<(u32, Vec<u8>)> {
     let mut out = Vec::new();
@@ -2638,6 +2664,9 @@ pub fn dress(id: i32, data: &Synced, shown: &Shown) -> Vec<(u32, Vec<u8>)> {
         out.push(hold(id, &told.item));
         out.extend(told.play(id));
     }
+    if let Some(told) = &shown.hand {
+        out.push(hold(id, &told.item));
+    }
     if let Some(stand) = shown.stand.as_ref().filter(|_| shown.any_pose) {
         out.push(stand.play(id));
     } else if shown.head != [0.0; 3] {
@@ -2647,7 +2676,7 @@ pub fn dress(id: i32, data: &Synced, shown: &Shown) -> Vec<(u32, Vec<u8>)> {
     out
 }
 
-/// MobEquipment: an item in a fox's mouth.
+/// MobEquipment: an item in a fox's mouth or in a hand.
 fn hold(id: i32, stack: &ItemStack) -> (u32, Vec<u8>) {
     let mut eq = [ItemStack::EMPTY; slot::COUNT];
     eq[slot::MAINHAND] = stack.clone();
@@ -2694,13 +2723,13 @@ fn update_display(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)
         shown.form = form;
         shown.anew = true;
         shown.shift = super::display::shift(&data, shown.yaw, shown.pitch);
-        shown.held = held(&data, form, shown.yaw, shown.pitch, shown.shift);
+        shown.hold(&data);
         shown.stand_still(id, 0);
         if form != Form::Hidden {
-            shown.sent = metadata(&data, id, [shown.yaw, shown.pitch]).prints();
+            shown.sent = metadata_as(&data, id, [shown.yaw, shown.pitch], shown.own_hand).prints();
             shown.seen = crate::plugin::models::wall_ticks();
             shown.model = super::display::model_told(&data, shown.yaw, shown.seen);
-            out.extend(add_actor(&spawned(id, data.clone(), shown.pos, [shown.yaw, shown.pitch])));
+            out.extend(add_actor(&spawned(id, data.clone(), shown.pos, [shown.yaw, shown.pitch]), shown.in_hand()));
             // (The name follows: it may have changed as well.)
             let tag = shown.tag.take();
             out.extend(dress(id, &data, shown));
@@ -2711,15 +2740,20 @@ fn update_display(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)
     if form == Form::Hidden {
         return;
     }
-    // (A model that turned at once has that in its properties.)
+    // (A hand has its turn in its properties, and so has a model that turned at once.)
     let only_turned = matches!(u, MobUpdate::Move { pos: false, sync: false, .. });
-    let mut moved = swapped || !data_came && !(only_turned && shown.pitch == 0.0 && super::display::model_yaw(&data, 1.0) != 0.0);
+    let mut moved = swapped || !data_came && !(only_turned && (shown.hand.is_some() || shown.pitch == 0.0 && super::display::model_yaw(&data, 1.0) != 0.0));
+    let mut jumps = data_came;
     if data_came || turned {
         // (Another block comes as a new actor.)
         if shown.still.is_none_or(|s| s.block == block_drawn(&data, shown.yaw, shown.pitch)) {
             out.extend(changed_data(actor(id, shown), &data, dirty, shown));
         }
         match form {
+            Form::Held if shown.own_hand => {
+                jumps = pose_in_hand(id, &data, dirty, data_came, shown, out);
+                moved |= jumps;
+            }
             Form::Held => moved |= pose_held(id, &data, dirty, data_came, shown, out),
             _ => {
                 let shift = super::display::shift(&data, shown.yaw, shown.pitch);
@@ -2732,8 +2766,60 @@ fn update_display(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)
         }
     }
     if moved && shown.still.is_none() {
-        out.push(move_absolute(id, shown, matches!(u, MobUpdate::Move { sync: true, .. })));
+        // (A hand goes at once where Java's display does; what it holds glides by itself.)
+        let at_once = shown.hand.is_some() && (jumps || data.get(m::DISPLAY_POS_ROT_INTERPOLATION_DURATION).as_int() == 0);
+        out.push(move_absolute(id, shown, at_once || matches!(u, MobUpdate::Move { sync: true, .. })));
     }
+}
+
+/// Where what holds a display has to be: it stays while it can show the rest by its pose, and
+/// follows what it holds when that goes far. Says whether it does.
+fn follow_far(data: &Synced, at: [f64; 3], shown: &mut Shown) -> bool {
+    let far = (0..3).any(|i| (at[i] - shown.shift[i]).abs() > 4.0) || super::display::billboard(data) != 0 && shown.shift != at;
+    if far {
+        shown.shift = at;
+    }
+    far
+}
+
+/// How long a display waits, and how long it takes to get to what its data say now, in seconds.
+fn change_time(data: &Synced, dirty: u64) -> (f64, f64) {
+    let ticks = |id: u8| data.get(id).as_int() as f64 / 20.0;
+    if dirty & 1 << m::DISPLAY_TRANSFORMATION_INTERPOLATION_START_DELTA_TICKS != 0 {
+        (ticks(m::DISPLAY_TRANSFORMATION_INTERPOLATION_START_DELTA_TICKS), ticks(m::DISPLAY_TRANSFORMATION_INTERPOLATION_DURATION))
+    } else {
+        // (The time runs from when a display was last told to start: long ago.)
+        (0.0, 0.0)
+    }
+}
+
+/// How long a display takes to turn, in seconds.
+fn turn_time(data: &Synced) -> f64 {
+    data.get(m::DISPLAY_POS_ROT_INTERPOLATION_DURATION).as_int() as f64 / 20.0
+}
+
+/// Have a hand hold what a display shows now, the way it is shown now. Says whether it has to
+/// be moved for that.
+fn pose_in_hand(id: i32, data: &Synced, dirty: u64, data_came: bool, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) -> bool {
+    let at = super::display::shift(data, shown.yaw, shown.pitch);
+    let far = follow_far(data, at, shown);
+    let Some(new) = hand::Told::new(data, shown.yaw, shown.pitch, shown.shift) else { return false };
+    let Some(told) = shown.hand.as_mut() else { return false };
+    let change = if data_came { change_time(data, dirty) } else { (0.0, 0.0) };
+    let new = new.after(told, change, turn_time(data));
+    if new.item != told.item {
+        out.push(hold(id, &new.item));
+    }
+    if new.moved(told) {
+        let mut b = Vec::with_capacity(64);
+        b.uvar64(id as u64);
+        b.uvar(0); // nothing of its metadata
+        new.write(&mut b, Some(told));
+        b.uvar64(0); // tick
+        out.push((SET_ACTOR_DATA, b));
+    }
+    **told = new;
+    far
 }
 
 /// Have the fox hold what a display shows now, the way it is shown now. Says whether the fox
@@ -2745,26 +2831,13 @@ fn pose_held(id: i32, data: &Synced, dirty: u64, data_came: bool, shown: &mut Sh
         told.item = drawn.item.clone();
         out.push(hold(id, &told.item));
     }
-    // The fox stays where it is while its animations can do the rest (they glide as Java's
-    // displays do), and follows what it holds when that goes far.
-    let at = drawn.at(data, shown.yaw, shown.pitch);
-    let far = (0..3).any(|i| (at[i] - shown.shift[i]).abs() > 4.0) || super::display::billboard(data) != 0 && shown.shift != at;
-    if far {
-        shown.shift = at;
-    }
+    let far = follow_far(data, drawn.at(data, shown.yaw, shown.pitch), shown);
+    let Some(told) = shown.held.as_mut() else { return false };
     let pose = drawn.pose(data, shown.yaw, shown.pitch, shown.shift, Some(&told.pose));
     if pose.is_like(&told.pose) {
         return far;
     }
-    let ticks = |id: u8| data.get(id).as_int() as f64 / 20.0;
-    let (wait, time) = if !data_came {
-        (0.0, ticks(m::DISPLAY_POS_ROT_INTERPOLATION_DURATION))
-    } else if dirty & 1 << m::DISPLAY_TRANSFORMATION_INTERPOLATION_START_DELTA_TICKS != 0 {
-        (ticks(m::DISPLAY_TRANSFORMATION_INTERPOLATION_START_DELTA_TICKS), ticks(m::DISPLAY_TRANSFORMATION_INTERPOLATION_DURATION))
-    } else {
-        // (The time runs from when a display was last told to start: long ago.)
-        (0.0, 0.0)
-    };
+    let (wait, time) = if data_came { change_time(data, dirty) } else { (0.0, turn_time(data)) };
     told.go(pose, wait, if far { 0.0 } else { time });
     out.push(told.set(id));
     far
@@ -2802,6 +2875,8 @@ fn update_actor(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>)
             out.push(move_absolute(*id, shown, false));
         }
         MobUpdate::Power { .. } | MobUpdate::Exact { .. } => {}
+        // (Who lies in a bed is not where it is to the server, and stays there.)
+        MobUpdate::Motion { .. } if shown.sleep.is_some() => {}
         MobUpdate::Motion { id, vel } => {
             let mut b = Vec::with_capacity(24);
             put_motion(&mut b, *id, *vel);
@@ -2836,7 +2911,7 @@ fn update_actor(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>)
                 shown.pitch = pitch;
                 out.push(move_absolute(*id, shown, false));
             }
-            let (lift, sleep) = (lift(data), sleep_of(data));
+            let (lift, sleep) = (lift(data), in_bed(data));
             if lift != shown.lift || sleep != shown.sleep {
                 shown.lift = lift;
                 shown.sleep = sleep;
@@ -2980,7 +3055,7 @@ fn update_actor(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>)
 /// SetActorData with what changed in an actor's data since the client was last told, if
 /// anything did.
 fn changed_data(id: i32, data: &Synced, dirty: u64, shown: &mut Shown) -> Option<(u32, Vec<u8>)> {
-    let mut meta = metadata(data, id, [shown.yaw, shown.pitch]);
+    let mut meta = metadata_as(data, id, [shown.yaw, shown.pitch], shown.own_hand);
     lie_down(&mut meta, data, shown.pos);
     meta.only_new(&mut shown.sent);
     let mut model = super::display::model_told(data, shown.yaw, shown.seen);
@@ -3215,7 +3290,7 @@ mod tests {
     #[test]
     fn only_new_actor_data_is_sent() {
         let mut data = Synced::new(ty::OAK_BOAT);
-        let mut shown = Shown::of(&spawn(data.clone()));
+        let mut shown = Shown::of(&spawn(data.clone()), false);
         assert!(changed_data(9, &data, 0, &mut shown).is_none(), "the client has it from the spawn");
         data.moving = true;
         let (_, b) = changed_data(9, &data, 0, &mut shown).unwrap();
@@ -3230,7 +3305,7 @@ mod tests {
         use crate::game::mob::data::{Data, pose};
         let mut data = Data::new(ty::MANNEQUIN);
         data.set_int(m::AVATAR_PLAYER_MAIN_HAND, 1);
-        let mut shown = Shown::of(&spawn((*data.snapshot()).clone()));
+        let mut shown = Shown::of(&spawn((*data.snapshot()).clone()), false);
         let mut told = |data: &mut Data| {
             let mut out = Vec::new();
             update(&MobUpdate::Data { id: 9, data: data.snapshot(), health: 20.0, max_health: 20.0, dirty: Default::default() }, &mut shown, &mut out);
@@ -3245,16 +3320,53 @@ mod tests {
         assert_eq!(told(&mut data), [MOB_EQUIPMENT, MOB_EQUIPMENT]);
     }
 
+    /// A villager lies in its bed as Mojang's server has it: just below the pillow, with its
+    /// back to it. It stays there whatever else is told of it, until it gets up.
+    #[test]
+    fn villagers_lie_in_their_beds() {
+        use crate::game::mob::data::{Data, pose};
+        let place = |s: &Shown| {
+            let (id, b) = move_absolute(9, s, false);
+            let f = |i: usize| f32::from_le_bytes(b[i..i + 4].try_into().unwrap());
+            assert_eq!(id, MOVE_ACTOR_ABSOLUTE);
+            ([f(2), f(6), f(10)], [b[14], b[15], b[16]])
+        };
+        for (facing, at, turned) in [(3, [100.5, 64.6, 7.88], 128), (4, [101.12, 64.6, 8.5], 192), (2, [100.5, 64.6, 9.12], 0), (5, [99.88, 64.6, 8.5], 64)] {
+            let mut data = Data::new(ty::VILLAGER);
+            let mut shown = Shown::of(&spawn((*data.snapshot()).clone()), false);
+            let stood = place(&shown);
+            data.set_int(m::ENTITY_POSE, pose::SLEEPING);
+            data.set(m::LIVING_ENTITY_SLEEPING_POS, Value::Pos(Some([100, 64, 8])));
+            data.set_bed_facing(Some(facing));
+            let mut told = |shown: &mut Shown, u: &MobUpdate| {
+                let mut out = Vec::new();
+                update(u, shown, &mut out);
+                out.iter().map(|(pid, _)| *pid).filter(|p| *p != UPDATE_ATTRIBUTES).collect::<Vec<_>>()
+            };
+            let news = |data: &mut Data| MobUpdate::Data { id: 9, data: data.snapshot(), health: 20.0, max_health: 20.0, dirty: Default::default() };
+            assert_eq!(told(&mut shown, &news(&mut data)), [SET_ACTOR_DATA, MOVE_ACTOR_ABSOLUTE]);
+            assert_eq!(place(&shown), (at, [0, turned, turned]), "{facing}");
+            assert!(told(&mut shown, &MobUpdate::Motion { id: 9, vel: [0.0, -0.08, 0.0] }).is_empty());
+            // One who comes later has it there from the first moment.
+            assert_eq!(place(&Shown::of(&spawn((*data.snapshot()).clone()), false)), place(&shown));
+            data.set_int(m::ENTITY_POSE, pose::STANDING);
+            data.set(m::LIVING_ENTITY_SLEEPING_POS, Value::Pos(None));
+            data.set_bed_facing(None);
+            told(&mut shown, &news(&mut data));
+            assert_eq!(place(&shown), stood);
+        }
+    }
+
     /// A minecart stands half a block above the block of its rail, and lower on the ground.
     #[test]
     fn minecarts_stand_higher_on_rails() {
         let mut data = Synced::new(ty::MINECART);
-        let ground = Shown::of(&spawn(data.clone())).origin()[1];
+        let ground = Shown::of(&spawn(data.clone()), false).origin()[1];
         assert!((ground - 64.35).abs() < 1e-9);
         data.on_rails = true;
         let mut s = spawn(data);
         s.pos[1] = 64.0625;
-        assert!((Shown::of(&s).origin()[1] - 64.5).abs() < 1e-9);
+        assert!((Shown::of(&s, false).origin()[1] - 64.5).abs() < 1e-9);
     }
 
     /// Every kind of mob has the scale, the box and the flags of its kind that Mojang's Bedrock
@@ -3343,7 +3455,7 @@ mod tests {
         // The actor data says which, and the head is turned only where it has to.
         let shown = |d: Synced| {
             let s = spawn(d);
-            dress(s.id, &s.data, &Shown::of(&s)).len()
+            dress(s.id, &s.data, &Shown::of(&s, false)).len()
         };
         assert_eq!((shown(stand(&own, false)), shown(stand(&STAND_POSES[4], true))), (1, 0));
         assert_eq!(stand_pose(&Synced::new(ty::PIG)), None);
@@ -3365,10 +3477,10 @@ mod tests {
         // A hidden stand that wears something; one that wears nothing is its name itself.
         let mut d = named(ty::ARMOR_STAND, "Guard");
         d.vals[m::ENTITY_SHARED_FLAGS as usize] = Value::Byte(flag::INVISIBLE);
-        assert!(Shown::of(&spawn(d.clone())).tag.is_none());
+        assert!(Shown::of(&spawn(d.clone()), false).tag.is_none());
         d.dressed = true;
         let s = spawn(d.clone());
-        let mut shown = Shown::of(&s);
+        let mut shown = Shown::of(&s, false);
         assert_eq!(shown.tag.as_ref().map(|t| t.1), Some(types::get(ty::ARMOR_STAND).height as f64));
         assert_eq!(kinds(&dress(s.id, &s.data, &shown)), [ADD_ACTOR]);
         // It moves along, and goes with its armor or with the stand.
@@ -3385,7 +3497,7 @@ mod tests {
         // An interaction's is over its box.
         let mut d = named(ty::INTERACTION, "Press");
         d.vals[m::INTERACTION_HEIGHT as usize] = Value::Float(2.5);
-        assert_eq!(Shown::of(&spawn(d)).tag.map(|t| t.1), Some(2.5));
+        assert_eq!(Shown::of(&spawn(d), false).tag.map(|t| t.1), Some(2.5));
     }
 
     /// The flags (the first 64) that `d` is sent with.
@@ -3422,7 +3534,7 @@ mod tests {
         d.piece = Some(Piece::Block { state: 1, at: [2.0, -0.5, 0.0], tall: 0.0 });
         let mut s = spawn(d.clone());
         (s.vehicle, s.pos) = (Some(8), [0.5, 64.5, 0.5]);
-        let mut shown = Shown::of(&s);
+        let mut shown = Shown::of(&s, false);
         let mut tell = |shown: &mut Shown, u: MobUpdate| {
             let mut out = Vec::new();
             update(&u, shown, &mut out);
@@ -3461,7 +3573,7 @@ mod tests {
         d.vals[m::DISPLAY_LEFT_ROTATION as usize] = Value::Quat([0.0, 0.0, 0.0, 1.0]);
         d.vals[m::DISPLAY_RIGHT_ROTATION as usize] = Value::Quat([0.0, 0.0, 0.0, 1.0]);
         let s = spawn(d.clone());
-        let mut shown = Shown::of(&s);
+        let mut shown = Shown::of(&s, false);
         assert!(!not_shown(&s) && shown.form == Form::Hidden && dress(9, &s.data, &shown).is_empty());
         let change = |shown: &mut Shown, d: &Synced, dirty: u64| {
             let mut out = Vec::new();
@@ -3487,6 +3599,70 @@ mod tests {
         assert!(gone(9, &shown).is_empty());
     }
 
+    /// The same for a client that has a hand of Flint's own: one packet a change, and a body that
+    /// is not said to be hidden (which might hide what it holds).
+    #[test]
+    fn a_hand_of_flints_own_holds_a_display() {
+        let mut d = Synced::new(ty::ITEM_DISPLAY);
+        d.vals[m::DISPLAY_SCALE as usize] = Value::Vec3([1.0; 3]);
+        d.vals[m::DISPLAY_LEFT_ROTATION as usize] = Value::Quat([0.0, 0.0, 0.0, 1.0]);
+        d.vals[m::DISPLAY_RIGHT_ROTATION as usize] = Value::Quat([0.0, 0.0, 0.0, 1.0]);
+        d.vals[m::ITEM_DISPLAY_ITEM_STACK as usize] = Value::Item(ItemStack::new(crate::data::items::item_id("apple").unwrap(), 1));
+        let mut s = spawn(d.clone());
+        s.yaw = 90.0;
+        let mut shown = Shown::of(&s, true);
+        let mut out = add_actor(&s, shown.in_hand());
+        out.extend(dress(9, &s.data, &shown));
+        assert_eq!(kinds(&out), [ADD_ACTOR, MOB_EQUIPMENT]);
+        let mut r = crate::net::buf::Reader::new(&out[0].1);
+        (r.zz64().unwrap(), r.uvar64().unwrap());
+        assert_eq!(r.str(64).unwrap(), "flint:hand");
+        let hidden = |own| {
+            let b = metadata_as(&d, 9, [0.0; 2], own).prints();
+            b.iter().find(|p| **p >> 56 == key::FLAGS as u64).copied()
+        };
+        assert!(hidden(true).is_some() && hidden(true) != hidden(false));
+        let tell = |shown: &mut Shown, u: MobUpdate| {
+            let mut out = Vec::new();
+            update(&u, shown, &mut out);
+            out
+        };
+        let change = |shown: &mut Shown, d: &Synced, dirty: u64| tell(shown, MobUpdate::Data { id: 9, data: std::sync::Arc::new(d.clone()), dirty, health: 0.0, max_health: 0.0 });
+        assert!(change(&mut shown, &d, 0).is_empty());
+        d.vals[m::ITEM_DISPLAY_ITEM_STACK as usize] = Value::Item(ItemStack::new(crate::data::items::item_id("paper").unwrap(), 1));
+        assert_eq!(kinds(&change(&mut shown, &d, 0)), [MOB_EQUIPMENT]);
+        // Moved a little it stays; far off it goes along, at once.
+        d.vals[m::DISPLAY_TRANSLATION as usize] = Value::Vec3([0.0, 1.0, 0.0]);
+        assert_eq!((kinds(&change(&mut shown, &d, 0)), shown.shift), (vec![SET_ACTOR_DATA], [0.0; 3]));
+        d.vals[m::DISPLAY_TRANSLATION as usize] = Value::Vec3([0.0, 9.0, 0.0]);
+        let out = change(&mut shown, &d, 0);
+        assert_eq!((kinds(&out), shown.shift), (vec![SET_ACTOR_DATA, MOVE_ACTOR_ABSOLUTE], [0.0, 9.0, 0.0]));
+        assert_eq!(out[1].1[1] & 2, 2, "it does not glide there");
+        // Turned: by its pose alone, in the time the display takes. Moved: the actor, likewise.
+        d.vals[m::DISPLAY_POS_ROT_INTERPOLATION_DURATION as usize] = Value::Int(3);
+        assert!(change(&mut shown, &d, 0).is_empty());
+        let go = |x: f64, yaw: f32| MobUpdate::Move {
+            id: 9,
+            ty: ty::ITEM_DISPLAY,
+            from: s.pos,
+            to: [s.pos[0] + x, s.pos[1], s.pos[2]],
+            pos: x != 0.0,
+            rot: yaw != 90.0,
+            sync: false,
+            near: false,
+            yaw,
+            pitch: 0.0,
+            head_yaw: yaw,
+            on_ground: false,
+            path: Default::default(),
+        };
+        assert_eq!(kinds(&tell(&mut shown, go(0.0, 120.0))), [SET_ACTOR_DATA]);
+        let out = tell(&mut shown, go(1.0, 120.0));
+        assert_eq!((kinds(&out), out[0].1[1] & 2), (vec![MOVE_ACTOR_ABSOLUTE], 0));
+        d.vals[m::ITEM_DISPLAY_ITEM_STACK as usize] = Value::Item(ItemStack::EMPTY);
+        assert_eq!(kinds(&change(&mut shown, &d, 0)), [REMOVE_ACTOR]);
+    }
+
     /// A model's yaw is in its pose or, if its display glides round, its actor's: from one to the other
     /// both are told.
     #[test]
@@ -3500,7 +3676,7 @@ mod tests {
         d.vals[m::ITEM_DISPLAY_ITEM_STACK as usize] = Value::Item(wheel.stack(reg.carrier, &look));
         let mut s = spawn(d.clone());
         s.yaw = 90.0;
-        let mut shown = Shown::of(&s);
+        let mut shown = Shown::of(&s, false);
         for ticks in [3, 0] {
             d.vals[m::DISPLAY_POS_ROT_INTERPOLATION_DURATION as usize] = Value::Int(ticks);
             let mut out = Vec::new();
@@ -3529,7 +3705,7 @@ mod tests {
             let mut s = spawn(Synced::new(kind));
             s.ty = kind;
             (s.yaw, s.head_yaw) = (rng.u8(..) as f32 * 360.0 / 256.0, rng.u8(..) as f32 * 360.0 / 256.0);
-            let (mut alone, mut together) = (Shown::of(&s), Shown::of(&s));
+            let (mut alone, mut together) = (Shown::of(&s, false), Shown::of(&s, false));
             let mut base = s.pos;
             for _ in 0..12 {
                 // What a tracker says of a mob in one tick.
