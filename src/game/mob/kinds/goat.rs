@@ -215,7 +215,7 @@ impl Behavior for Goat {
     fn interact(&self, m: &mut Mob, cx: &mut Cx, player: &Ent, _hand: u8, item: &ItemStack) -> Interact {
         if BUCKET.is(item.id) && !m.is_baby() {
             let (java, bedrock) = voice(m, ("entity.goat.milk", "milk_suspiciously"), ("entity.goat.screaming.milk", "milk.screamer"));
-            cx.push(Action::SoundExcept { except: player.id, java, bedrock, pos: player.pos, volume: 1.0, pitch: 1.0 });
+            cx.push(Action::SoundExcept { except: player.id, java, bedrock, pos: player.pos, volume: 1.0, pitch: 1.0, source: 7 });
             return Interact::Fill(ItemStack::new(MILK_BUCKET.id(), 1));
         }
         let done = animal_interact(m, cx, player, item);

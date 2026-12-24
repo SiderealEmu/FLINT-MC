@@ -160,7 +160,7 @@ impl Sim {
         if name.ends_with("_spawn_egg") {
             return used;
         }
-        if matches!(name, "name_tag" | "golden_dandelion") {
+        if used && matches!(name, "name_tag" | "golden_dandelion") {
             return false;
         }
         let wore = matches!(r, Interact::Damage(_));

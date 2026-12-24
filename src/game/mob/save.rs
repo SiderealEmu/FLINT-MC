@@ -454,6 +454,10 @@ pub fn carry_on(mut old: Mob, new: &mut Mob) {
         data.become_like(&new.data, &same);
         data
     };
+    if new.t.is_a(base::TAMABLEANIMAL) {
+        // (Reading makes those sit at once that were told to.)
+        new.set_in_sitting_pose(new.sitting);
+    }
     if let Some(tame) = camel {
         super::kinds::horse::set_tamed(new, tame);
     }
