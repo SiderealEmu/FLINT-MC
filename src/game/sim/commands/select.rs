@@ -487,6 +487,9 @@ impl Sim {
         let look = Look { tag, ..self.look_for(sel, src) };
         let mut found: Vec<Hit> = Vec::new();
         for d in self.open_levels() {
+            if self.nobody_in(d) {
+                continue;
+            }
             self.enter(d);
             self.find_here(&look, false, &mut found);
             if found.len() >= look.limit {
@@ -576,6 +579,20 @@ impl Sim {
     /// too), in vanilla's order: those a box is given for by chunk section (`sections.rs`), else
     /// in the order they joined (ids are handed out in order).
     fn find_here(&self, look: &Look, every_dim: bool, found: &mut Vec<Hit>) {
+        #[cfg(test)]
+        {
+            let mut long = found.clone();
+            self.find_by(look, every_dim, &mut long, false);
+            self.find_by(look, every_dim, found, true);
+            let ids = |l: &[Hit]| l.iter().map(|h| h.id).collect::<Vec<_>>();
+            assert_eq!(ids(found), ids(&long), "a search by scores: {:?}", look.sel);
+        }
+        #[cfg(not(test))]
+        self.find_by(look, every_dim, found, true);
+    }
+
+    /// `by_scores`: where few have a score that is asked for, only those may be looked at.
+    fn find_by(&self, look: &Look, every_dim: bool, found: &mut Vec<Hit>, by_scores: bool) {
         if let Target::Uuid(u) = look.sel.target {
             let there = |p: &&Player| p.snap.uuid == u && !look.hidden.contains(&p.snap.id);
             let player = if every_dim { self.players.all().find(there) } else { self.players.values().find(|p| there(p) && !p.body_gone()) };
@@ -609,7 +626,18 @@ impl Sim {
         }
         // Players and light entities that match, and the mobs in between.
         let mut few = players;
-        if look.lights {
+        let tagged = tag.map_or(usize::MAX, |t| list.tag_count(t));
+        let of_kinds = match &look.mobs {
+            Kinds::None => 0,
+            Kinds::All => list.len(),
+            Kinds::Some(tys) => tys.iter().map(|&t| list.sections.of_kind(t).len()).sum(),
+        };
+        let lights = if look.lights { tag.map_or(usize::MAX, |t| self.entities.tag_count(t)).min(self.entities.len()) } else { 0 };
+        let scored = if by_scores { self.few_scored(look.sel, of_kinds.min(tagged) + lights) } else { None };
+        if let Some(them) = &scored {
+            few.extend(them.iter().filter_map(|&u| self.entities.get(&self.entities.by_uuid(u)?)).map(Seen::Light).filter(|e| self.matches(look, *e)));
+            few.sort_unstable_by_key(|e| e.place());
+        } else if look.lights {
             match tag.filter(|t| self.entities.tag_count(t) < self.entities.len()) {
                 Some(t) => few.extend(self.entities.with_tag(t).into_iter().map(Seen::Light).filter(|e| self.matches(look, *e))),
                 None => few.extend(self.entities.values().map(Seen::Light).filter(|e| self.matches(look, *e))),
@@ -628,14 +656,14 @@ impl Sim {
             }
             found.len() < look.limit
         };
-        let of_kinds = match &look.mobs {
-            Kinds::None => 0,
-            Kinds::All => list.len(),
-            Kinds::Some(tys) => tys.iter().map(|&t| list.sections.of_kind(t).len()).sum(),
-        };
         match &look.mobs {
             Kinds::None => true,
-            _ if let Some(t) = tag.filter(|t| list.tag_count(t) < of_kinds) => list.with_tag(t).into_iter().all(|m| mob(m)),
+            _ if let Some(them) = &scored => {
+                let mut ids: Vec<i32> = them.iter().filter_map(|&u| list.by_uuid(u)).collect();
+                ids.sort_unstable();
+                ids.iter().filter_map(|id| list.get(id)).filter(|m| !m.removed).all(|m| mob(m))
+            }
+            _ if let Some(t) = tag.filter(|_| tagged < of_kinds) => list.with_tag(t).into_iter().all(|m| mob(m)),
             Kinds::All => list.values().filter(|m| !m.removed).all(|m| mob(m)),
             Kinds::Some(tys) if tys.len() == 1 => list.of_kind(tys[0]).all(|m| mob(m)),
             Kinds::Some(tys) => {
@@ -646,6 +674,17 @@ impl Sim {
         };
         let room = look.limit - found.len();
         found.extend(few.take(room).map(hit));
+    }
+
+    /// The entities that have a score a selector asks for (packs keep timers that way), if they are
+    /// far fewer than `others`, those who would be looked at otherwise.
+    fn few_scored(&self, sel: &Selector, others: usize) -> Option<Vec<Uuid>> {
+        let asked = sel.filters.iter().filter_map(|f| if let Filter::Scores(l) = f { Some(l) } else { None }).flatten();
+        let lists = asked.map(|(obj, range)| (range, self.cmd.scores.objective(obj).map(|o| &o.scores)));
+        let (range, scores) = lists.min_by_key(|(_, s)| s.map_or(0, |s| s.len()))?;
+        let Some(scores) = scores else { return Some(Vec::new()) };
+        let fits = |(h, s): (&Holder, &super::scoreboard::Score)| if let Holder::Entity(u) = h && in_range(range, s.value as i64) { Some(*u) } else { None };
+        (scores.len() * 2 < others).then(|| scores.iter().filter_map(fits).collect())
     }
 
     /// These players and the active level's light entities and mobs whose box touches `area`,

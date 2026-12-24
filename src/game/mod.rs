@@ -310,8 +310,9 @@ pub enum EntityKind {
     Item(ItemStack),
     /// An experience orb worth this many points.
     Xp(u16),
-    /// A falling block showing this block state.
-    FallingBlock(u16),
+    /// A falling block showing this block state, and where it began to fall (`getStartPos`; how
+    /// Java turns blocks such as sand hangs on their place). Zeros: nobody knows.
+    FallingBlock(u16, [i32; 3]),
     /// Lit TNT: ticks left and the block it shows.
     Tnt { fuse: i32, state: u16 },
 }

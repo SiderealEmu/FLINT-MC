@@ -1397,6 +1397,7 @@ mod ser {
     pub const FLOAT: i32 = 3;
     pub const ITEM_STACK: i32 = 7;
     pub const BOOLEAN: i32 = 8;
+    pub const BLOCK_POS: i32 = 10;
     pub const OPTIONAL_BLOCK_POS: i32 = 11;
     pub const BLOCK_STATE: i32 = 14;
     pub const PARTICLES: i32 = 17;
@@ -1467,7 +1468,14 @@ fn entity_values(e: &EntitySnapshot, since: Since) -> Vec<u8> {
                 b.var(*v as i32);
             }
         }
-        EntityKind::FallingBlock(_) => {}
+        EntityKind::FallingBlock(_, start) => {
+            let told = if let Some(EntityKind::FallingBlock(_, told)) = was { *told } else { [0; 3] };
+            if *start != told {
+                b.u8(8);
+                b.var(ser::BLOCK_POS);
+                b.block_pos(start[0], start[1], start[2]);
+            }
+        }
         EntityKind::Tnt { fuse, state } => {
             // Data 8 is the fuse, 9 the block it shows (`PrimedTnt`).
             let (old_fuse, old_state) = match was {
@@ -2446,11 +2454,11 @@ impl Play {
         let ty = match e.kind {
             EntityKind::Item(_) => data::items::entity_type("item"),
             EntityKind::Xp(_) => data::items::entity_type("experience_orb"),
-            EntityKind::FallingBlock(_) => data::items::entity_type("falling_block"),
+            EntityKind::FallingBlock(..) => data::items::entity_type("falling_block"),
             EntityKind::Tnt { .. } => data::items::entity_type("tnt"),
         };
         // A falling block's spawn data is the block state it shows.
-        let spawn_data = if let EntityKind::FallingBlock(s) = e.kind { shown(s) as i32 } else { 0 };
+        let spawn_data = if let EntityKind::FallingBlock(s, _) = e.kind { shown(s) as i32 } else { 0 };
         self.c.send(cb::ADD_ENTITY, |b| {
             b.var(e.id);
             b.uuid(&e.uuid);

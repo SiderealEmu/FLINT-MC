@@ -15,6 +15,8 @@ pub(super) const SIZE: f64 = 0.98_f32 as f64;
 #[derive(Clone)]
 pub(super) struct Falling {
     pub state: u16,
+    /// Where it began to fall; one that was summoned or loaded does not know.
+    pub start: P,
     pub time: i32,
     pub drop_item: bool,
     pub cancel_drop: bool,
@@ -158,7 +160,7 @@ impl Sim {
             // The block stays (a plugin kept it): nothing falls.
             return None;
         }
-        let f = Falling { state: carried, time: 0, drop_item: true, cancel_drop: false, hurt };
+        let f = Falling { state: carried, start: p, time: 0, drop_item: true, cancel_drop: false, hurt };
         let pos = [p[0] as f64 + 0.5, p[1] as f64, p[2] as f64 + 0.5];
         // The client must see the block go before the entity appears in its place.
         self.send_block_changes();

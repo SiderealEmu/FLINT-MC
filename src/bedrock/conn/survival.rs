@@ -2003,7 +2003,7 @@ impl Conn {
                     b.bool(false); // not riding a block
                 });
             }
-            EntityKind::FallingBlock(state) => {
+            EntityKind::FallingBlock(state, _) => {
                 let block = crate::data::java_to_bedrock()[*state as usize];
                 self.send(ADD_ACTOR, |b| {
                     b.zz64(e.id as i64);
@@ -2550,7 +2550,7 @@ fn bedrock_decoration(ty: u8) -> Option<(u8, u32)> {
 fn entity_flags(e: &EntitySnapshot) -> i64 {
     let gravity: i64 = match e.kind {
         _ if !(e.no_gravity || e.held) => 1 << FLAG_HAS_GRAVITY,
-        EntityKind::FallingBlock(_) => 1 << FLAG_NO_AI,
+        EntityKind::FallingBlock(..) => 1 << FLAG_NO_AI,
         _ => 0,
     };
     let named = e.look.as_ref().is_some_and(|l| l.name_visible && l.name.is_some());

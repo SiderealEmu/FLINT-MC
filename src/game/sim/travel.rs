@@ -396,6 +396,12 @@ impl Sim {
         e.vel = vel;
         e.sent_vel = vel;
         e.moves.clear();
+        // (Vanilla makes it anew in the other dimension from what is saved of it.)
+        if let Body::Falling(f) = &mut e.body
+            && away
+        {
+            f.start = [0; 3];
+        }
         if let Body::Tnt(t) = &mut e.body {
             t.used_portal = true;
         }

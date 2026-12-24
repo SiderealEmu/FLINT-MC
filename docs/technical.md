@@ -238,7 +238,11 @@ what it sends.
   or forced chunks move. With five popular packs, one player and nothing going on, a tick takes
   4.7 instead of 27.1 ms, 3.4 instead of 5.9, 2.4 instead of 4.9, 1.7 instead of 3.9 and 1.2
   instead of 1.3; the vanilla server takes 26.3, 6.1, 6.2, 7.5 and 2.6. Test builds work
-  the looks out the long way as well and compare.
+  the looks out the long way as well and compare. A selector starts from the shortest list there
+  is: those with the tag, of the kind, near the place or with the score it asks for, and it passes
+  over dimensions where nobody is. Advancements that only ask for the player's other advancements
+  are looked at when one of those changed, not every tick. The words of an answer or an error are
+  put together only if there is somebody to hear them.
 - **Data is shared until somebody changes it.** Items, command storage, texts and saved entities
   are trees of named values, and copying them was a quarter of the work of packs whose items
   carry much data. A copy now shares its branches with the original; the first change gives the
