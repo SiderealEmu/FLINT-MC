@@ -157,8 +157,8 @@ check(narrow.radius == [8], f'setting changed to 8: set_chunk_cache_radius {narr
 check(len(narrow.chunks) == square(8), f'setting changed to 8: {len(narrow.chunks)} chunks of {square(8)}')
 narrow.send(14, narrow.settings(view=3)); narrow.pump(1.0)
 check(narrow.radius == [8, 3], f'setting changed to 3: set_chunk_cache_radius {narrow.radius}')
-# (chunks one past the view stay until the player moves, as in vanilla)
-check(len(narrow.chunks) == square(3), f'setting changed to 3: {len(narrow.chunks)} chunks of {square(3)}')
+# (It keeps the two rows of chunks just out of view: src/java/conn/held.rs.)
+check(len(narrow.chunks) == square(3 + 2), f'setting changed to 3: {len(narrow.chunks)} chunks of {square(3 + 2)}')
 
 # 3. Particles: a client on minimal particles gets only forced ones; others get them all.
 x, y, z = [int(v) for v in narrow.pos]
