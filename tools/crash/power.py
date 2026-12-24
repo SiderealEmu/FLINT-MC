@@ -1,6 +1,7 @@
 # The power fails at a random moment of saving: the file system is shut down at once, with what it had not written
 # yet. (Killing a process does not show that: the system still writes what it was given.)
 #   power.py <binary> <work folder> <base port> <rounds> [seed]           (Linux, as root: mounts an ext4 image)
+# RESTORE=1: it fails while the world is taken back to a backup.
 # MOUNT: options of the mount; the default ones are the least forgiving.
 from common import *
 import fcntl
@@ -18,10 +19,15 @@ def cut():
     assert os.path.ismount(WORK)
     fd = os.open(WORK, os.O_RDONLY); fcntl.ioctl(fd, 0x8004587D, struct.pack('I', 2)); os.close(fd)   # EXT4_IOC_SHUTDOWN, NOLOGFLUSH
 
+def die(s): cut(); s.kill(); s.log.close(); umount(); mount()
+
 def main():
     os.makedirs(WORK, exist_ok=True)
     with open(IMG, 'wb') as f: f.truncate(400 << 20)
-    subprocess.check_call(['mkfs.ext4', '-q', '-F', IMG]); mount(); folder(view=3); s = begin(); os.sync()
+    subprocess.check_call(['mkfs.ext4', '-q', '-F', IMG]); mount(); folder(view=3)
+    if os.environ.get('RESTORE'):
+        restores(die); umount(); os.remove(IMG); return verdict(ROUNDS)
+    s = begin(); os.sync()
     now = {'n': 1, 'lo': 1, 'player': 0}
     for r in range(1, ROUNDS + 1):
         bots = join(r, 1)
