@@ -442,7 +442,7 @@ pub fn update(u: &MobUpdate) -> Option<(i32, Vec<u8>)> {
             b.var(motion.ticks);
             id::SWING_ANIMATION
         }
-        MobUpdate::Flight { .. } | MobUpdate::Drank { .. } | MobUpdate::BedrockAttack { .. } | MobUpdate::LandingDust { .. } | MobUpdate::Shrugged { .. } => return None,
+        MobUpdate::Flight { .. } | MobUpdate::Drank { .. } | MobUpdate::BedrockAttack { .. } | MobUpdate::LandingDust { .. } | MobUpdate::Fed { .. } | MobUpdate::Hearts { .. } | MobUpdate::Shrugged { .. } => return None,
         MobUpdate::Leash { id, holder } => {
             entity_link(&mut b, *id, *holder);
             id::SET_ENTITY_LINK

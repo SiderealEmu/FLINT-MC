@@ -139,10 +139,12 @@ pub struct Synced {
     /// Holds the ranged weapon its kind shoots with (Bedrock shows skeletons aiming).
     pub ranged: bool,
     /// Wears or holds something (Bedrock draws a hidden, named armor stand by it, and lets a
-    /// happy ghast's rider fly it once it has a harness).
+    /// happy ghast's rider fly it once it has a harness; allays hold up what they were given).
     pub dressed: bool,
     /// Wears a saddle (Java shows it from the equipment; Bedrock from an actor flag).
     pub saddled: bool,
+    /// In love (Java clients are told by an entity event; Bedrock's by an actor flag).
+    pub in_love: bool,
     /// Shakes because it is turning into something where it stands (a hoglin or piglin
     /// outside the Nether: Java clients work it out themselves; Bedrock has an actor flag).
     pub shaking: bool,
@@ -222,6 +224,7 @@ impl Synced {
             ranged: false,
             dressed: false,
             saddled: false,
+            in_love: false,
             shaking: false,
             charged: false,
             admiring: false,
@@ -304,6 +307,13 @@ impl Data {
     pub fn set_saddled(&mut self, on: bool) {
         if self.cur.saddled != on {
             Arc::make_mut(&mut self.cur).saddled = on;
+            self.riding_dirty = true;
+        }
+    }
+    /// Mark the mob as in love or not (`Synced.in_love`).
+    pub fn set_in_love(&mut self, on: bool) {
+        if self.cur.in_love != on {
+            Arc::make_mut(&mut self.cur).in_love = on;
             self.riding_dirty = true;
         }
     }

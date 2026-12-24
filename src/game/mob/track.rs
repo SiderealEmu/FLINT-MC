@@ -250,6 +250,16 @@ pub enum MobUpdate {
         id: i32,
         steps: Vec<super::vehicle::minecart::CartStep>,
     },
+    /// Fed by a player (`Action::Fed`; Bedrock only).
+    Fed {
+        id: i32,
+        item: ItemStack,
+        grows: bool,
+    },
+    /// Hearts over a mob in love (Bedrock only).
+    Hearts {
+        id: i32,
+    },
 }
 
 impl MobUpdate {
@@ -274,6 +284,8 @@ impl MobUpdate {
             | MobUpdate::Passengers { id, .. }
             | MobUpdate::Flight { id, .. }
             | MobUpdate::Leash { id, .. }
+            | MobUpdate::Fed { id, .. }
+            | MobUpdate::Hearts { id }
             | MobUpdate::CartSteps { id, .. } => *id,
         }
     }

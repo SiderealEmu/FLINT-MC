@@ -203,3 +203,108 @@ fn hits_on_what_takes_none() {
     t.load_mob_nbt(cat, &c);
     assert!(t.mobs.list[&cat].in_sitting_pose());
 }
+
+/// What one player beside a mob is told in the next `n` ticks: Bedrock's sounds, level events (with their data), meals
+/// (`fed`, `grows`) and hearts, and the names of Java's sounds and particles.
+fn told_of(t: &mut Sim, rx: &mut tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>, n: u32) -> Vec<String> {
+    use crate::game::command_out::CmdEvent;
+    use crate::game::mob::track::MobUpdate;
+    use crate::game::particle::by_name;
+    let mut all = Vec::new();
+    for _ in 0..n {
+        t.run_tick();
+        while let Ok(e) = rx.try_recv() {
+            match &*e {
+                Event::MobSound { java, bedrock, entity, .. } => {
+                    all.extend((!java.is_empty()).then(|| java.to_string()));
+                    all.extend((!bedrock.is_empty()).then(|| format!("{bedrock}/{entity}")));
+                }
+                Event::Sound { bedrock, .. } if !bedrock.is_empty() => all.push(format!("{bedrock}/")),
+                Event::BedrockLevelEvent { id, data, .. } => all.push(format!("{id}:{data}")),
+                Event::Cmd(c) => {
+                    if let CmdEvent::Drifting { particle, .. } | CmdEvent::Particle { particle, .. } = c.as_ref() {
+                        let named = ["happy_villager", "pause_mob_growth", "explosion", "item"].into_iter().find(|n| by_name(&format!("minecraft:{n}")) == Some(particle.ty));
+                        all.extend(named.map(|n| format!("*{n}")));
+                    }
+                }
+                Event::MobUpdates(u) => all.extend(u.iter().filter_map(|u| match u {
+                    MobUpdate::Fed { item, grows, .. } => Some(format!("fed {} {grows}", item.info().name)),
+                    MobUpdate::Hearts { .. } => Some("hearts".to_string()),
+                    _ => None,
+                })),
+                _ => {}
+            }
+        }
+    }
+    all
+}
+
+/// Items used on mobs are seen and heard on both editions (Bedrock's side as BDS 1.26.71 has it).
+#[test]
+fn meals_dyes_and_births_are_seen_and_heard() {
+    let (mut t, p) = world("meals-heard");
+    let (_q, mut rx) = join(&mut t, [3.5, -60.0, 2.5]);
+    let mut click = |t: &mut TestSim, kind: &str, data: &str, items: &[&str], ticks: u32| {
+        let m = t.summon_nbt(kind, [2.5, -60.0, 0.5], &crate::command::snbt::parse_str(&format!("{{NoAI:1b{data}}}")).ok().unwrap().as_compound().unwrap().clone()).unwrap();
+        t.run_tick();
+        let mut told = Vec::new();
+        for i in items {
+            hold(t, p, i, 2);
+            told_of(t, &mut rx, 1);
+            t.interact_mob(p, m, 0);
+            told = told_of(t, &mut rx, ticks);
+        }
+        t.mobs.list.retain(|_, m| m.removed);
+        told_of(t, &mut rx, 2);
+        told
+    };
+    let count = |told: &[String], what: &str| told.iter().filter(|s| *s == what).count();
+    let cow = click(&mut t, "cow", "", &["wheat"], 40);
+    assert_eq!((count(&cow, "fed wheat false"), count(&cow, "hearts")), (1, 2), "{cow:?}");
+    let pig = click(&mut t, "pig", "", &["carrot"], 1);
+    assert!(pig.contains(&"fed carrot false".into()) && !pig.iter().any(|s| s.starts_with("eat/")), "its client chews: {pig:?}");
+    let calf = click(&mut t, "cow", ",Age:-24000", &["wheat"], 45);
+    assert_eq!((count(&calf, "fed wheat true"), count(&calf, "*happy_villager"), count(&calf, "hearts")), (1, 10, 0), "{calf:?}");
+    let locked = click(&mut t, "cow", ",Age:-24000", &["golden_dandelion"], 45);
+    assert_eq!(count(&locked, "*pause_mob_growth"), 20);
+    assert!(["2009:99", "pause_growth/", "fed golden_dandelion false"].iter().all(|w| count(&locked, w) == 1), "{locked:?}");
+    let sheep = click(&mut t, "sheep", ",Color:0b", &["red_dye"], 1);
+    assert_eq!(count(&sheep, "1065:0"), 1, "{sheep:?}");
+    let milk = click(&mut t, "cow", "", &["bucket"], 1);
+    assert_eq!(count(&milk, "milk/minecraft:cow"), 1, "{milk:?}");
+    let shorn = click(&mut t, "mooshroom", "", &["shears"], 1);
+    assert!(["*explosion", "2009:16", "shear/minecraft:mooshroom"].iter().all(|w| count(&shorn, w) == 1), "{shorn:?}");
+    let egg = click(&mut t, "cow", "", &["cow_spawn_egg"], 1);
+    assert_eq!((count(&egg, "born/minecraft:cow"), count(&egg, "hearts")), (1, 1), "{egg:?}");
+    let pig = click(&mut t, "pig", "", &["saddle", "shears"], 1);
+    assert_eq!((count(&pig, "unsaddle/minecraft:pig"), count(&pig, "item.saddle.unequip")), (1, 1), "{pig:?}");
+}
+
+/// A wolf's armour is heard as it goes on, cracks with splinters and breaks as other gear does (`Wolf.actuallyHurt`).
+#[test]
+fn a_wolfs_armour_is_heard() {
+    use crate::game::mob::slot::BODY;
+    let (mut t, p) = world("wolf-armour");
+    let (_q, mut rx) = join(&mut t, [3.5, -60.0, 2.5]);
+    let owner = crate::nbt::Tag::IntArray(t.players[&p].snap.uuid.as_u128().to_be_bytes().chunks(4).map(|c| i32::from_be_bytes(c.try_into().unwrap())).collect());
+    let mut data = crate::nbt::Compound::new();
+    data.insert("Owner", owner);
+    data.insert("NoAI", crate::nbt::Tag::Byte(1));
+    let w = t.summon_nbt("wolf", [2.5, -60.0, 0.5], &data).unwrap();
+    hold(&mut t, p, "wolf_armor", 1);
+    told_of(&mut t, &mut rx, 2);
+    t.interact_mob(p, w, 0);
+    let told = told_of(&mut t, &mut rx, 1);
+    assert!(["item.armor.equip_wolf", "armor.equip_wolf/minecraft:wolf"].iter().all(|s| told.iter().any(|t| t == s)), "{told:?}");
+    t.hurt_mob(w, 8.0, DamageKind::Generic, None);
+    let told = told_of(&mut t, &mut rx, 1);
+    assert!(["item.wolf_armor.crack", "*item"].iter().all(|s| told.iter().any(|t| t == s)), "{told:?}");
+    t.run_tick();
+    for _ in 0..25 {
+        t.run_tick();
+    }
+    t.hurt_mob(w, 100.0, DamageKind::Generic, None);
+    assert!(t.mobs.list[&w].equipment[BODY].is_empty() && !t.mobs.list[&w].dead, "it took the blow");
+    let told = told_of(&mut t, &mut rx, 1);
+    assert!(told.iter().any(|t| t == "item.wolf_armor.crack") && !told.iter().any(|t| t == "item.wolf_armor.break"), "clients play the break by its event: {told:?}");
+}

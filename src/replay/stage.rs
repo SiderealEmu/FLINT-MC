@@ -383,6 +383,8 @@ fn update(u: &mut MobUpdate) {
         | MobUpdate::Drank { id: n, .. }
         | MobUpdate::BedrockAttack { id: n }
         | MobUpdate::LandingDust { id: n }
+        | MobUpdate::Fed { id: n, .. }
+        | MobUpdate::Hearts { id: n }
         | MobUpdate::Shrugged { id: n, .. }
         | MobUpdate::Swing { id: n, .. }
         | MobUpdate::Flight { id: n, .. }
