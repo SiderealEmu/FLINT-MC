@@ -64,6 +64,14 @@ what it sends.
   new land: 266 MB at the peak before, 244 MB now. All cubes of a chunk lie in one block of memory
   that its copies share ([`src/world/bricks.rs`](../src/world/bricks.rs)): as some thirty blocks
   of all sizes they left gaps between them.
+- **A loaded chunk is two pieces of memory.** The palettes lie behind the cubes they belong to,
+  the height maps beside them, and a section of one block is just that block's number
+  ([`src/world/slim.rs`](../src/world/slim.rs)); it used to be some forty pieces a chunk, most
+  of them a few bytes long. The villages and mines that reach into a chunk are kept compressed until somebody
+  asks ([`src/world/extra.rs`](../src/world/extra.rs)). And a saved chunk is read straight from
+  the bytes of its file ([`src/world/read.rs`](../src/world/read.rs)), without building a tree of
+  tags first, and cut into cubes before the next one is read. Thirty players far
+  apart in explored land: 505 MB before, 440 MB now, and 690 and 610 MB at the peak.
 - **The edge of explored land stays packed until it is needed.** To go on with the land beside a
   chunk, the generator has to know which of the 48 chunks around it exist, and how far they were
   made. It used to open all of them, for every player at once. Now each stays the few kilobytes

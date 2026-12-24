@@ -5,7 +5,7 @@
 //! and shared by every player; sending a chunk is then a handful of header bytes plus a
 //! memcpy (see `net::deflate`).
 
-use super::chunk::{Blocks, Chunk, HM_MOTION_BLOCKING, HM_MOTION_BLOCKING_NO_LEAVES, HM_WORLD_SURFACE, Light};
+use super::chunk::{Chunk, HM_MOTION_BLOCKING, HM_MOTION_BLOCKING_NO_LEAVES, HM_WORLD_SURFACE, Inside};
 use crate::data;
 use crate::data::blocks::registry;
 use crate::data::generated as ids;
@@ -109,12 +109,12 @@ fn write_java_biomes(out: &mut Vec<u8>, s: &super::chunk::Section) {
 /// sends is what it has in memory, and so does Flint, but for the width of the indices
 /// (`wire_bits`). `all` bits hold any value there is.
 fn java_storage(out: &mut Vec<u8>, b: &super::chunk::Blocks, show: impl Fn(u16) -> u32, all: u32) {
-    match b {
-        Blocks::Single(s) => {
+    match b.look() {
+        Inside::One(s) => {
             out.u8(0);
-            out.var(show(*s) as i32);
+            out.var(show(s) as i32);
         }
-        Blocks::Paletted { palette, idx } if palette.len() <= 256 => {
+        Inside::Many(palette, idx) if palette.len() <= 256 => {
             let bits = wire_bits(idx.bits as u32);
             out.u8(bits as u8);
             out.var(palette.len() as i32);
@@ -127,7 +127,7 @@ fn java_storage(out: &mut Vec<u8>, b: &super::chunk::Blocks, show: impl Fn(u16) 
                 pack_longs(out, v.iter().map(|&i| i as u64), bits, 4096);
             }
         }
-        Blocks::Paletted { palette, idx } => {
+        Inside::Many(palette, idx) => {
             let mut v = [0; 4096];
             idx.unpack(&mut v);
             out.u8(all as u8);
@@ -278,7 +278,7 @@ pub fn java_block_light(c: &Chunk, lo: usize, hi: usize, out: &mut Vec<u8>) {
     let lr = c.dim.light_range();
     let (mut block_mask, mut empty_block) = (Bits::default(), Bits::default());
     for li in lo.max(lr.start)..(hi + 1).min(lr.end) {
-        if matches!(c.block_light[li], Light::Uniform(0)) {
+        if c.block_light[li].uniform() == Some(0) {
             empty_block.set(li - lr.start);
         } else {
             block_mask.set(li - lr.start);
@@ -687,11 +687,7 @@ pub fn bedrock_tail(c: &Chunk, pos: super::ChunkPos) -> (u32, Vec<u8>) {
     // pistons do not have, so one is made for each.
     for (si, sec) in c.sections.iter().enumerate().take(range.end).skip(first) {
         let has = |st: u16| is_extended_piston(st);
-        let any = match &sec.blocks {
-            super::chunk::Blocks::Single(st) => has(*st),
-            super::chunk::Blocks::Paletted { palette, .. } => palette.iter().any(|&st| has(st)),
-        };
-        if !any {
+        if !sec.blocks.may_have(has) {
             continue;
         }
         for i in 0..4096usize {
@@ -723,6 +719,7 @@ fn is_extended_piston(state: u16) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::world::chunk::Light;
     use crate::world::chunk::flat_template;
 
     /// The light a chunk packet ends with (from `at`): for sky and block light the levels
@@ -772,7 +769,7 @@ mod tests {
             let mut a = vec![0u8; 2048];
             a[..128].iter_mut().enumerate().for_each(|(i, b)| *b = (i % 7) as u8);
             a[lit_above * 128..].fill(0xff);
-            Light::Array(a.into_boxed_slice().try_into().unwrap())
+            Light::array(a.try_into().unwrap())
         };
         let mut c = flat_template();
         let n = c.dim.light_range().len();
@@ -780,10 +777,10 @@ mod tests {
         let blocks: Vec<usize> = (0..n).filter(|li| *li > 0 && c.sections.get(li - 1).is_some_and(|s| !s.is_empty())).collect();
         assert_eq!(blocks.len(), 2, "the ground, and a block far above it");
         // Every kind of light in the gap: as above, darker, uneven and even below it.
-        for (li, l) in [(13, half(9)), (12, half(4)), (11, Light::Uniform(3)), (10, Light::Uniform(3)), (9, half(2)), (8, Light::Uniform(0)), (7, Light::Uniform(0)), (6, Light::Uniform(15))] {
+        for (li, l) in [(13, half(9)), (12, half(4)), (11, Light::one(3)), (10, Light::one(3)), (9, half(2)), (8, Light::one(0)), (7, Light::one(0)), (6, Light::one(15))] {
             c.sky[li] = l;
         }
-        c.block_light[9] = Light::Uniform(4);
+        c.block_light[9] = Light::one(4);
         c.block_light[8] = half(5);
         let mut b = Vec::new();
         java_light(&c, &mut b);
@@ -817,13 +814,13 @@ mod tests {
     fn light_from_beside_is_told_from_the_chunks_own() {
         let mut c = flat_template();
         assert!(!has_light_from_beside(&c), "open land");
-        c.block_light[1] = Light::Uniform(7);
-        c.sky[2] = Light::Uniform(9);
+        c.block_light[1] = Light::one(7);
+        c.sky[2] = Light::one(9);
         assert!(!has_light_from_beside(&c), "the ground is close by");
-        c.block_light[9] = Light::Uniform(3);
+        c.block_light[9] = Light::one(3);
         assert!(has_light_from_beside(&c), "a lamp on a cliff");
-        c.block_light[9] = Light::Uniform(0);
-        c.sky[9] = Light::Uniform(14);
+        c.block_light[9] = Light::one(0);
+        c.sky[9] = Light::one(14);
         assert!(has_light_from_beside(&c), "the shade of a roof");
     }
 

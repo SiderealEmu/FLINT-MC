@@ -96,7 +96,7 @@ fn treasure_maps_lead_where_vanilla_maps_do_and_claim_their_treasure() {
     t.world.get_block(761 + 16, 0, 409);
     assert_eq!(t.world.start_references(start, bt), Some(1));
     let saved = t.world.read_chunk(start, |c| {
-        c.extra.compound("structures").and_then(|s| s.compound("starts")).and_then(|s| s.compound("minecraft:buried_treasure")).cloned()
+        c.extra.see().compound("structures").and_then(|s| s.compound("starts")).and_then(|s| s.compound("minecraft:buried_treasure")).cloned()
     });
     assert_eq!(saved.and_then(|s| s.int("references")), Some(1));
     t.world.stop_generation();

@@ -474,15 +474,10 @@ pub fn bedrock_update_twice(state: u16) -> bool {
 /// Block actors of blocks that have no Java block entity, written into a Bedrock chunk:
 /// potted plants, beds and heads in the sections `sections` of chunk `c`.
 pub fn bedrock_chunk_actors(c: &crate::world::chunk::Chunk, pos: crate::world::ChunkPos, sections: std::ops::Range<usize>, out: &mut Vec<u8>) {
-    use crate::world::chunk::Blocks;
     let has = |st: u16| matches!(bedrock_kind(st), BedrockKind::Potted | BedrockKind::Bed | BedrockKind::Skull);
     for si in sections {
         let Some(sec) = c.sections.get(si) else { break };
-        let any = match &sec.blocks {
-            Blocks::Single(st) => has(*st),
-            Blocks::Paletted { palette, .. } => palette.iter().any(|&st| has(st)),
-        };
-        if !any {
+        if !sec.blocks.may_have(has) {
             continue;
         }
         for i in 0..4096usize {

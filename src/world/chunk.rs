@@ -9,9 +9,12 @@ use crate::data::blocks::{flag, registry};
 use crate::data::generated as ids;
 use crate::data::reloaded::{BlockTag, Reloaded};
 use super::bricks::{Bricks, Yard};
+use super::extra::Extra;
 use super::heights::Heights;
+use super::slim::{Seen, Slim};
 use super::missing::{self, Missing};
-use crate::nbt::{Compound, Tag};
+use super::read;
+use crate::nbt::{Compound, NbtError, Tag};
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -93,19 +96,25 @@ pub fn bits_for(n: usize) -> u8 {
 
 // ---------------------------------------------------------------- packed arrays
 
-/// Indices of `bits` bits each. The 4096 of a section can be laid out in two ways: as in
-/// vanilla, which can be written to, and in cubes (`Bricks`), which take a third of it.
+/// Numbers of `bits` bits each, as vanilla has them: as many in each long as fit.
 #[derive(Clone, Debug)]
 pub struct Packed {
     pub bits: u8,
-    form: Form,
+    data: Box<[u64]>,
 }
 
-#[derive(Clone, Debug)]
-enum Form {
-    /// As vanilla has them: as many in each long as fit.
-    Longs(Box<[u64]>),
-    Bricks(Bricks),
+/// The 4096 of a section, to be read. They can be laid out in two ways: as in vanilla, which can
+/// be written to, and in cubes (`Bricks`), which take a third of it.
+#[derive(Clone, Copy, Debug)]
+pub struct Indices<'a> {
+    pub bits: u8,
+    form: Form<'a>,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Form<'a> {
+    Longs(&'a [u64]),
+    Bricks(&'a Bricks),
 }
 
 impl Packed {
@@ -118,33 +127,13 @@ impl Packed {
         Self::from_words(bits, vec![0u64; Self::words(bits, len)].into())
     }
     pub fn from_words(bits: u8, data: Box<[u64]>) -> Self {
-        Self { bits, form: Form::Longs(data) }
+        Self { bits, data }
     }
-    pub fn from_bricks(bits: u8, bricks: Bricks) -> Self {
-        Self { bits, form: Form::Bricks(bricks) }
+    pub fn indices(&self) -> Indices<'_> {
+        Indices { bits: self.bits, form: Form::Longs(&self.data) }
     }
-    /// The cubes, if it is laid out so.
-    pub fn bricks(&self) -> Option<&Bricks> {
-        match &self.form {
-            Form::Bricks(b) => Some(b),
-            Form::Longs(_) => None,
-        }
-    }
-    /// A section's values as rows of sixteen, four bits each, where one, two or four bits are
-    /// what they take: with four, these are vanilla's longs.
-    pub(super) fn rows(&self) -> Option<Cow<'_, [u64; 256]>> {
-        if !matches!(self.bits, 1 | 2 | 4) {
-            return None;
-        }
-        match &self.form {
-            Form::Bricks(b) => Some(Cow::Owned(b.nibbles())),
-            Form::Longs(d) if self.bits == 4 => <&[u64; 256]>::try_from(&d[..]).ok().map(Cow::Borrowed),
-            Form::Longs(_) => {
-                let mut all = [0; 4096];
-                self.unpack(&mut all);
-                Some(Cow::Owned(std::array::from_fn(|r| all[r * 16..][..16].iter().rev().fold(0, |row, &v| row << 4 | v as u64))))
-            }
-        }
+    pub fn longs(&self) -> &[u64] {
+        &self.data
     }
     /// Such rows with one, two or four bits for each value.
     #[inline(always)]
@@ -178,38 +167,14 @@ impl Packed {
             _ => unreachable!("not a width that divides a row"),
         }
     }
-    /// The longs of vanilla's layout.
-    pub fn longs(&self) -> Cow<'_, [u64]> {
-        match &self.form {
-            Form::Longs(d) => Cow::Borrowed(d),
-            Form::Bricks(b) if matches!(self.bits, 1 | 2 | 4) => {
-                let mut longs = Vec::with_capacity(Self::words(self.bits, 4096));
-                Self::narrow(self.bits, &b.nibbles(), |w| longs.push(w));
-                Cow::Owned(longs)
-            }
-            Form::Bricks(b) => {
-                let mut all = [0; 4096];
-                b.unpack(&mut all);
-                Cow::Owned(Self::words_of(self.bits, &all))
-            }
-        }
-    }
-    /// Bytes the indices take.
-    #[cfg(test)]
-    pub fn size(&self) -> usize {
-        match &self.form {
-            Form::Longs(d) => d.len() * 8,
-            Form::Bricks(b) => b.size(),
-        }
-    }
     #[inline]
     pub fn get(&self, i: usize) -> u32 {
-        let data = match &self.form {
-            Form::Longs(d) => d,
-            Form::Bricks(b) => return b.get(i) as u32,
-        };
-        let (word, sh) = Self::place(self.bits, i);
-        (data[word] >> sh & ((1u64 << self.bits) - 1)) as u32
+        Self::value(self.bits, &self.data, i)
+    }
+    #[inline(always)]
+    fn value(bits: u8, data: &[u64], i: usize) -> u32 {
+        let (word, sh) = Self::place(bits, i);
+        (data[word] >> sh & ((1u64 << bits) - 1)) as u32
     }
     /// The word that value `i` is in, and how far up its bits are.
     #[inline]
@@ -231,13 +196,9 @@ impl Packed {
     }
     #[inline]
     pub fn set(&mut self, i: usize, v: u32) {
-        if let Form::Bricks(_) = self.form {
-            self.form = Form::Longs(self.longs().into_owned().into());
-        }
-        let Form::Longs(data) = &mut self.form else { unreachable!("laid out to be written to") };
         let mask = (1u64 << self.bits) - 1;
         let (word, sh) = Self::place(self.bits, i);
-        let w = &mut data[word];
+        let w = &mut self.data[word];
         *w = (*w & !(mask << sh)) | ((v as u64 & mask) << sh);
     }
     /// All of these values, each of which fits in `bits`.
@@ -250,17 +211,7 @@ impl Packed {
     }
     /// The first `out.len()` values.
     pub fn unpack(&self, out: &mut [u16]) {
-        let data = match &self.form {
-            Form::Longs(d) => d,
-            Form::Bricks(b) => {
-                match <&mut [u16; 4096]>::try_from(&mut *out) {
-                    Ok(all) => b.unpack(all),
-                    Err(_) => out.iter_mut().enumerate().for_each(|(i, o)| *o = b.get(i)),
-                }
-                return;
-            }
-        };
-        Self::values(self.bits, data, out);
+        Self::values(self.bits, &self.data, out);
     }
     /// The values of some of its longs.
     #[inline]
@@ -283,13 +234,78 @@ impl Packed {
             b => words(b as usize, data, out),
         }
     }
-    /// The 256 values of layer `y` of a section, which are put somewhere in `room`.
-    pub(super) fn layer<'a>(&self, y: usize, room: &'a mut [u16; 320]) -> &'a [u16; 256] {
-        let from = match &self.form {
+    pub fn from_longs(bits: u8, longs: &[i64], len: usize) -> Option<Self> {
+        Self::from_saved(bits, read::Longs::Read(longs), len)
+    }
+    pub(super) fn from_saved(bits: u8, longs: read::Longs, len: usize) -> Option<Self> {
+        (longs.len() == Self::words(bits, len)).then(|| Self::from_words(bits, longs.collect()))
+    }
+}
+
+impl<'a> Indices<'a> {
+    pub fn cubes(bits: u8, bricks: &'a Bricks) -> Self {
+        Self { bits, form: Form::Bricks(bricks) }
+    }
+    #[inline]
+    pub fn get(&self, i: usize) -> u32 {
+        match self.form {
+            Form::Longs(d) => Packed::value(self.bits, d, i),
+            Form::Bricks(b) => b.get(i) as u32,
+        }
+    }
+    /// A section's values as rows of sixteen, four bits each, where one, two or four bits are
+    /// what they take: with four, these are vanilla's longs.
+    pub(super) fn rows(self) -> Option<Cow<'a, [u64; 256]>> {
+        if !matches!(self.bits, 1 | 2 | 4) {
+            return None;
+        }
+        match self.form {
+            Form::Bricks(b) => Some(Cow::Owned(b.nibbles())),
+            Form::Longs(d) if self.bits == 4 => <&[u64; 256]>::try_from(d).ok().map(Cow::Borrowed),
+            Form::Longs(_) => {
+                let mut all = [0; 4096];
+                self.unpack(&mut all);
+                Some(Cow::Owned(std::array::from_fn(|r| all[r * 16..][..16].iter().rev().fold(0, |row, &v| row << 4 | v as u64))))
+            }
+        }
+    }
+    /// The longs of vanilla's layout.
+    pub fn longs(self) -> Cow<'a, [u64]> {
+        match self.form {
+            Form::Longs(d) => Cow::Borrowed(d),
+            Form::Bricks(b) if matches!(self.bits, 1 | 2 | 4) => {
+                let mut longs = Vec::with_capacity(Packed::words(self.bits, 4096));
+                Packed::narrow(self.bits, &b.nibbles(), |w| longs.push(w));
+                Cow::Owned(longs)
+            }
+            Form::Bricks(b) => {
+                let mut all = [0; 4096];
+                b.unpack(&mut all);
+                Cow::Owned(Packed::words_of(self.bits, &all))
+            }
+        }
+    }
+    /// Bytes the indices take.
+    #[cfg(test)]
+    pub fn size(&self) -> usize {
+        match self.form {
+            Form::Longs(d) => d.len() * 8,
+            Form::Bricks(b) => b.size(),
+        }
+    }
+    pub fn unpack(&self, out: &mut [u16; 4096]) {
+        match self.form {
+            Form::Longs(d) => Packed::values(self.bits, d, out),
+            Form::Bricks(b) => b.unpack(out),
+        }
+    }
+    /// The 256 values of layer `y`, which are put somewhere in `room`.
+    pub(super) fn layer<'r>(&self, y: usize, room: &'r mut [u16; 320]) -> &'r [u16; 256] {
+        let from = match self.form {
             Form::Longs(data) => {
                 // (They may begin and end inside a long.)
-                let (word, sh) = Self::place(self.bits, y << 8);
-                Self::values(self.bits, &data[word..], room);
+                let (word, sh) = Packed::place(self.bits, y << 8);
+                Packed::values(self.bits, &data[word..], room);
                 sh / self.bits as usize
             }
             Form::Bricks(b) => {
@@ -299,97 +315,137 @@ impl Packed {
         };
         room[from..from + 256].as_array().expect("256 of them")
     }
-    pub fn from_longs(bits: u8, longs: &[i64], len: usize) -> Option<Self> {
-        if longs.len() != Self::words(bits, len) {
-            return None;
-        }
-        Some(Self::from_words(bits, longs.iter().map(|&l| l as u64).collect()))
-    }
 }
 
 // ---------------------------------------------------------------- paletted storage
 
 /// 4096 values (blocks or biomes) as a palette plus packed indices, like vanilla.
-/// Blocks use at least 4 bits per index, biomes at least 1.
-#[derive(Clone, Debug)]
-pub enum Blocks {
-    Single(u16),
-    Paletted { palette: Vec<u16>, idx: Packed },
+/// Blocks use at least 4 bits per index, biomes at least 1. Where all are one value there is
+/// only that. What nobody has written to for a while (`Chunk::settle`) is in cubes.
+#[derive(Clone)]
+pub struct Blocks(Slim<Plain>);
+
+/// A palette and indices that can be written to.
+#[derive(Clone)]
+struct Plain {
+    palette: Vec<u16>,
+    idx: Packed,
+}
+
+/// How a section's blocks or biomes are made up.
+#[derive(Debug)]
+pub enum Inside<'a> {
+    One(u16),
+    Many(&'a [u16], Indices<'a>),
 }
 
 pub const BLOCK_MIN_BITS: u8 = 4;
 pub const BIOME_MIN_BITS: u8 = 1;
 
+impl std::fmt::Debug for Blocks {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.look().fmt(f)
+    }
+}
+
 impl Blocks {
+    pub const fn one(v: u16) -> Self {
+        Self(Slim::number(v))
+    }
+    pub fn many(palette: Vec<u16>, idx: Packed) -> Self {
+        Self(Slim::plain(Plain { palette, idx }))
+    }
+    /// Cubes that have a palette with them (`Bricks::with_palette`).
+    pub fn cubes(b: Bricks) -> Self {
+        Self(Slim::cubes(b))
+    }
     #[inline]
-    pub fn get(&self, i: usize) -> u16 {
-        match self {
-            Blocks::Single(s) => *s,
-            Blocks::Paletted { palette, idx } => palette[idx.get(i) as usize],
+    pub fn look(&self) -> Inside<'_> {
+        match self.0.see() {
+            Seen::Number(v) => Inside::One(v),
+            Seen::Plain(p) => Inside::Many(&p.palette, p.idx.indices()),
+            Seen::Cubes(b) => {
+                let (palette, bits) = b.palette();
+                Inside::Many(palette, Indices::cubes(bits, b))
+            }
         }
     }
-    /// Layer `y` of a section: a number for each block, and what the numbers stand for.
-    pub(super) fn layer<'a>(&'a self, y: usize, room: &'a mut [u16; 320]) -> (&'a [u16; 256], &'a [u16]) {
-        match self {
-            Blocks::Single(s) => {
+    /// The cubes, if it is laid out so.
+    pub fn bricks(&self) -> Option<&Bricks> {
+        match self.0.see() {
+            Seen::Cubes(b) => Some(b),
+            _ => None,
+        }
+    }
+    /// All values there may be: the palette may still hold some no block uses any more.
+    fn kinds<R>(&self, f: impl FnOnce(&[u16]) -> R) -> R {
+        match self.look() {
+            Inside::One(v) => f(&[v]),
+            Inside::Many(palette, _) => f(palette),
+        }
+    }
+    #[inline]
+    pub fn get(&self, i: usize) -> u16 {
+        match self.0.see() {
+            Seen::Number(v) => v,
+            Seen::Plain(p) => p.palette[p.idx.get(i) as usize],
+            Seen::Cubes(b) => b.palette().0[b.get(i) as usize],
+        }
+    }
+    /// Layer `y` of a section: a number for each block, and what the numbers stand for (that in
+    /// `one`, if there is only one).
+    pub(super) fn layer<'a>(&'a self, y: usize, room: &'a mut [u16; 320], one: &'a mut u16) -> (&'a [u16; 256], &'a [u16]) {
+        match self.look() {
+            Inside::One(v) => {
                 room[..256].fill(0);
-                (room[..256].as_array().expect("256 of them"), std::slice::from_ref(s))
+                *one = v;
+                (room[..256].as_array().expect("256 of them"), std::slice::from_ref(one))
             }
-            Blocks::Paletted { palette, idx } => (idx.layer(y, room), palette),
+            Inside::Many(palette, idx) => (idx.layer(y, room), palette),
         }
     }
 
     /// Whether any value may pass the test (vanilla `maybeHas`): the palette may still
     /// hold values no block uses any more.
-    pub fn may_have(&self, f: &dyn Fn(u16) -> bool) -> bool {
-        match self {
-            Blocks::Single(s) => f(*s),
-            Blocks::Paletted { palette, .. } => palette.iter().any(|&s| f(s)),
-        }
+    pub fn may_have(&self, f: impl Fn(u16) -> bool) -> bool {
+        self.kinds(|k| k.iter().any(|&s| f(s)))
     }
 
     pub fn set(&mut self, i: usize, v: u16, min_bits: u8) -> u16 {
-        match self {
-            Blocks::Single(s) => {
-                let old = *s;
-                if old != v {
-                    let mut idx = Packed::new(min_bits.max(1), 4096);
-                    idx.set(i, 1);
-                    *self = Blocks::Paletted { palette: vec![old, v], idx };
-                }
-                old
-            }
-            Blocks::Paletted { palette, idx } => {
-                let old = palette[idx.get(i) as usize];
-                if old == v {
-                    return old;
-                }
-                let p = match palette.iter().position(|&x| x == v) {
-                    Some(p) => p,
-                    None => {
-                        palette.push(v);
-                        if palette.len() > 1 << idx.bits {
-                            let nb = bits_for(palette.len()).max(min_bits);
-                            let mut n = Packed::new(nb, 4096);
-                            for j in 0..4096 {
-                                n.set(j, idx.get(j));
-                            }
-                            *idx = n;
-                        }
-                        palette.len() - 1
-                    }
-                };
-                idx.set(i, p as u32);
-                old
-            }
+        let old = self.get(i);
+        if old == v {
+            return old;
         }
+        match self.look() {
+            Inside::One(_) => *self = Self::many(vec![old], Packed::new(min_bits.max(1), 4096)),
+            Inside::Many(palette, idx) if self.bricks().is_some() => *self = Self::many(palette.to_vec(), Packed::from_words(idx.bits, idx.longs().into())),
+            Inside::Many(..) => {}
+        }
+        let Plain { palette, idx } = self.0.plain_mut().expect("laid out to be written to");
+        let p = match palette.iter().position(|&x| x == v) {
+            Some(p) => p,
+            None => {
+                palette.push(v);
+                if palette.len() > 1 << idx.bits {
+                    let nb = bits_for(palette.len()).max(min_bits);
+                    let mut n = Packed::new(nb, 4096);
+                    for j in 0..4096 {
+                        n.set(j, idx.get(j));
+                    }
+                    *idx = n;
+                }
+                palette.len() - 1
+            }
+        };
+        idx.set(i, p as u32);
+        old
     }
 
     /// Palette in first-seen order with indices, dropping unused entries.
     pub fn compact(&self) -> (Vec<u16>, Option<Vec<u16>>) {
-        match self {
-            Blocks::Single(s) => (vec![*s], None),
-            Blocks::Paletted { .. } => {
+        match self.look() {
+            Inside::One(v) => (vec![v], None),
+            Inside::Many(..) => {
                 let mut out = vec![0; 4096];
                 let (pal, one) = self.compact_into((&mut out[..]).try_into().unwrap());
                 (pal, (!one).then_some(out))
@@ -401,9 +457,9 @@ impl Blocks {
     /// is left alone).
     pub(super) fn compact_into(&self, out: &mut [u16; 4096]) -> (Vec<u16>, bool) {
         const NEW: u16 = u16::MAX;
-        let (palette, idx) = match self {
-            Blocks::Single(s) => return (vec![*s], true),
-            Blocks::Paletted { palette, idx } => (palette, idx),
+        let (palette, idx) = match self.look() {
+            Inside::One(v) => return (vec![v], true),
+            Inside::Many(palette, idx) => (palette, idx),
         };
         let mut place = vec![NEW; palette.len()];
         let mut pal = Vec::with_capacity(palette.len());
@@ -422,10 +478,10 @@ impl Blocks {
 
     pub fn from_compact(pal: Vec<u16>, idx: Option<Vec<u16>>, min_bits: u8) -> Self {
         match idx {
-            None => Blocks::Single(pal[0]),
+            None => Self::one(pal[0]),
             Some(v) => {
                 let idx = Packed::pack(bits_for(pal.len()).max(min_bits), &v);
-                Blocks::Paletted { palette: pal, idx }
+                Self::many(pal, idx)
             }
         }
     }
@@ -433,106 +489,125 @@ impl Blocks {
 
 // ---------------------------------------------------------------- light
 
-#[derive(Clone, Debug)]
-pub enum Light {
-    Uniform(u8),
-    Array(Box<[u8; 2048]>),
+/// The light levels of a section.
+#[derive(Clone)]
+pub struct Light(Slim<Levels>);
+
+/// Two levels in a byte, as vanilla has them.
+#[derive(Clone)]
+#[repr(align(8))]
+struct Levels([u8; 2048]);
+
+/// How a section's light is made up.
+#[derive(Debug)]
+pub enum Lit<'a> {
+    One(u8),
+    Array(&'a [u8; 2048]),
     /// An array nobody has written to for a while (`Chunk::settle`).
-    Bricks(Bricks),
+    Bricks(&'a Bricks),
+}
+
+impl std::fmt::Debug for Light {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.look().fmt(f)
+    }
 }
 
 impl Light {
+    /// The same level everywhere.
+    pub const fn one(v: u8) -> Light {
+        Light(Slim::number(v as u16))
+    }
+    /// Two levels in a byte.
+    pub fn array(levels: [u8; 2048]) -> Light {
+        Light(Slim::plain(Levels(levels)))
+    }
+    pub fn cubes(b: Bricks) -> Light {
+        Light(Slim::cubes(b))
+    }
+    #[inline]
+    pub fn look(&self) -> Lit<'_> {
+        match self.0.see() {
+            Seen::Number(v) => Lit::One(v as u8),
+            Seen::Plain(a) => Lit::Array(&a.0),
+            Seen::Cubes(b) => Lit::Bricks(b),
+        }
+    }
     #[inline]
     pub fn get(&self, i: usize) -> u8 {
-        match self {
-            Light::Uniform(v) => *v,
-            Light::Array(a) => (a[i >> 1] >> ((i & 1) * 4)) & 15,
-            Light::Bricks(b) => b.get(i) as u8,
+        match self.look() {
+            Lit::One(v) => v,
+            Lit::Array(a) => (a[i >> 1] >> ((i & 1) * 4)) & 15,
+            Lit::Bricks(b) => b.get(i) as u8,
         }
     }
     /// All of them, two in a byte, to be written to.
     pub fn array_mut(&mut self) -> &mut [u8; 2048] {
-        match self {
-            Light::Array(_) => {}
-            Light::Uniform(v) => *self = Light::Array(Box::new([*v << 4 | *v; 2048])),
-            Light::Bricks(b) => *self = Light::Array(Self::array(b)),
+        if !matches!(self.look(), Lit::Array(_)) {
+            *self = Self::array(self.levels());
         }
-        let Light::Array(a) = self else { unreachable!("just laid out so") };
-        a
-    }
-    /// Two levels in a byte, as vanilla has them.
-    fn array(b: &Bricks) -> Box<[u8; 2048]> {
-        let mut a = Box::new([0; 2048]);
-        a.as_chunks_mut::<8>().0.iter_mut().zip(b.nibbles()).for_each(|(a, row)| *a = row.to_le_bytes());
-        a
+        &mut self.0.plain_mut().expect("just laid out so").0
     }
     #[inline]
     pub fn set(&mut self, i: usize, v: u8) {
-        if let Light::Uniform(u) = self {
-            if *u == v {
-                return;
-            }
-            let b = *u | (*u << 4);
-            *self = Light::Array(Box::new([b; 2048]));
+        if !matches!(self.look(), Lit::Array(_)) && self.get(i) == v {
+            return;
         }
-        if let Light::Bricks(b) = self {
-            if b.get(i) == v as u16 {
-                return;
-            }
-            *self = Light::Array(Self::array(b));
-        }
-        if let Light::Array(a) = self {
-            let sh = (i & 1) * 4;
-            a[i >> 1] = (a[i >> 1] & !(15 << sh)) | (v << sh);
-        }
+        let a = self.array_mut();
+        let sh = (i & 1) * 4;
+        a[i >> 1] = (a[i >> 1] & !(15 << sh)) | (v << sh);
     }
     /// Collapse an array that has become uniform.
     pub fn normalize(&mut self) {
-        if let Light::Array(a) = self {
+        if let Lit::Array(a) = self.look() {
             let b = a[0];
             if (b & 15) == (b >> 4) && a.iter().all(|&x| x == b) {
-                *self = Light::Uniform(b & 15);
+                *self = Light::one(b & 15);
             }
         }
     }
     /// The one level there is, if it is known that there is no other.
     #[inline]
     pub fn uniform(&self) -> Option<u8> {
-        match self {
-            Light::Uniform(v) => Some(*v),
-            Light::Array(_) | Light::Bricks(_) => None,
+        match self.look() {
+            Lit::One(v) => Some(v),
+            Lit::Array(_) | Lit::Bricks(_) => None,
         }
     }
     /// The one level of the lowest 16x16 blocks, if they are all the same.
     pub fn lowest_layer(&self) -> Option<u8> {
-        match self {
-            Light::Uniform(v) => Some(*v),
-            Light::Array(a) => (a[0] & 15 == a[0] >> 4 && a[..128].iter().all(|&b| b == a[0])).then_some(a[0] & 15),
-            Light::Bricks(b) => (1..256).all(|i| b.get(i) == b.get(0)).then(|| b.get(0) as u8),
+        match self.look() {
+            Lit::One(v) => Some(v),
+            Lit::Array(a) => (a[0] & 15 == a[0] >> 4 && a[..128].iter().all(|&b| b == a[0])).then_some(a[0] & 15),
+            Lit::Bricks(b) => (1..256).all(|i| b.get(i) == b.get(0)).then(|| b.get(0) as u8),
         }
     }
     /// Those of layer `y` along a side of the section (its face: 5 and 4 are the last and first
     /// in x, 3 and 2 those in z), four bits each.
     #[inline]
     pub fn edge(&self, y: usize, side: usize) -> u64 {
-        match (self, side) {
-            (Light::Uniform(v), _) => *v as u64 * 0x1111_1111_1111_1111,
-            (Light::Array(a), 2 | 3) => u64::from_le_bytes(*a.as_chunks::<8>().0[y * 16 + (side & 1) * 15..].first().expect("a row")),
-            (Light::Array(a), _) => {
+        match (self.look(), side) {
+            (Lit::One(v), _) => v as u64 * 0x1111_1111_1111_1111,
+            (Lit::Array(a), 2 | 3) => u64::from_le_bytes(*a.as_chunks::<8>().0[y * 16 + (side & 1) * 15..].first().expect("a row")),
+            (Lit::Array(a), _) => {
                 // (The first or the last of each row's eight bytes.)
                 let sh = (side & 1) * 4;
                 a[y * 128..][..128].as_chunks::<8>().0.iter().rev().fold(0, |all, row| all << 4 | (row[(side & 1) * 7] >> sh & 15) as u64)
             }
-            (Light::Bricks(b), 2 | 3) => b.line(y << 8 | (side & 1) * 0xf0, true),
-            (Light::Bricks(b), _) => b.line(y << 8 | (side & 1) * 15, false),
+            (Lit::Bricks(b), 2 | 3) => b.line(y << 8 | (side & 1) * 0xf0, true),
+            (Lit::Bricks(b), _) => b.line(y << 8 | (side & 1) * 15, false),
         }
     }
     /// All of them, two in a byte.
     pub fn levels(&self) -> [u8; 2048] {
-        match self {
-            Light::Uniform(v) => [v << 4 | v; 2048],
-            Light::Array(a) => **a,
-            Light::Bricks(b) => *Self::array(b),
+        match self.look() {
+            Lit::One(v) => [v << 4 | v; 2048],
+            Lit::Array(a) => *a,
+            Lit::Bricks(b) => {
+                let mut a = [0; 2048];
+                a.as_chunks_mut::<8>().0.iter_mut().zip(b.nibbles()).for_each(|(a, row)| *a = row.to_le_bytes());
+                a
+            }
         }
     }
     pub fn to_bytes(&self) -> Vec<u8> {
@@ -541,10 +616,10 @@ impl Light {
         out
     }
     pub fn write(&self, out: &mut Vec<u8>) {
-        match self {
-            Light::Uniform(v) => out.resize(out.len() + 2048, *v | (*v << 4)),
-            Light::Array(a) => out.extend_from_slice(&a[..]),
-            Light::Bricks(b) => out.extend_from_slice(b.nibbles().map(u64::to_le_bytes).as_flattened()),
+        match self.look() {
+            Lit::One(v) => out.resize(out.len() + 2048, v | (v << 4)),
+            Lit::Array(a) => out.extend_from_slice(a),
+            Lit::Bricks(b) => out.extend_from_slice(b.nibbles().map(u64::to_le_bytes).as_flattened()),
         }
     }
 }
@@ -612,7 +687,7 @@ pub fn random_ticks(state: u16) -> bool {
 
 impl Section {
     pub fn empty(biome: u8) -> Self {
-        Self { blocks: Blocks::Single(ids::AIR), biomes: Blocks::Single(biome as u16), non_air: 0, fluids: 0, ticking: 0, ticking_layers: 0 }
+        Self { blocks: Blocks::one(ids::AIR), biomes: Blocks::one(biome as u16), non_air: 0, fluids: 0, ticking: 0, ticking_layers: 0 }
     }
     pub fn recount(&mut self) {
         self.count(None);
@@ -627,14 +702,10 @@ impl Section {
             let i = r.info(s);
             !i.has(flag::AIR) as u64 | (i.has(flag::HAS_FLUID) as u64) << FLUID | (random_ticks(s) as u64) << TICKS
         };
-        let palette = match &self.blocks {
-            Blocks::Single(s) => std::slice::from_ref(s),
-            Blocks::Paletted { palette, .. } => palette,
-        };
-        let what: Vec<u64> = palette.iter().map(what).collect();
+        let what: Vec<u64> = self.blocks.kinds(|k| k.iter().map(what).collect());
         let (mut sum, mut layers) = (0, 0);
-        match &self.blocks {
-            Blocks::Paletted { idx, .. } if what.iter().any(|w| *w != what[0]) => {
+        match self.blocks.look() {
+            Inside::Many(_, idx) if what.iter().any(|w| *w != what[0]) => {
                 let mut all = [0; 4096];
                 let all = known.unwrap_or_else(|| {
                     idx.unpack(&mut all);
@@ -673,7 +744,7 @@ pub struct Chunk {
     /// Keyed by (y - `world::min_y()`) << 8 | z << 4 | x.
     pub block_entities: BTreeMap<u32, Compound>,
     /// Vanilla chunk fields Flint does not interpret, written back unchanged.
-    pub extra: Compound,
+    pub extra: Extra,
     /// The scheduled ticks new land came with. The world takes them when it gets the chunk.
     pub fresh: Option<Arc<super::ticks::Fresh>>,
     /// Blocks of plugins that are not here: a stand-in is in their places, and they are
@@ -690,50 +761,62 @@ pub fn be_key(x: i32, y: i32, z: i32) -> u32 {
 
 /// Some of a chunk's values (`Chunk::settle`).
 enum Laid<'a> {
-    Indices(&'a mut Packed),
+    Blocks(&'a mut Blocks),
     Light(&'a mut Light),
+    Heights(&'a mut Heights),
 }
 
 impl Laid<'_> {
     fn bricks(&self) -> Option<&Bricks> {
         match self {
-            Laid::Indices(p) => p.bricks(),
-            Laid::Light(Light::Bricks(b)) => Some(b),
-            Laid::Light(_) => None,
+            Laid::Blocks(b) => b.bricks(),
+            Laid::Light(l) => match l.look() {
+                Lit::Bricks(b) => Some(b),
+                _ => None,
+            },
+            Laid::Heights(h) => h.small(),
         }
     }
-    /// Writes them behind `out` in cubes (`Yard::put`), unless they are smaller as they are.
+    /// Writes them behind `out` as they will lie in the yard (`Yard::put`), unless they are
+    /// smaller as they are.
     fn lay(&self, out: &mut Vec<u16>) {
+        if let Some(b) = self.bricks() {
+            return out.extend_from_slice(b.raw());
+        }
         let mut all = [0; 4096];
-        let most = match self {
-            Laid::Indices(Packed { form: Form::Bricks(b), .. }) | Laid::Light(Light::Bricks(b)) => return out.extend_from_slice(b.raw()),
-            Laid::Indices(p) => {
-                p.unpack(&mut all);
-                Packed::words(p.bits, 4096) * 8 - 1
+        match self {
+            Laid::Blocks(b) => {
+                let Inside::Many(palette, idx) = b.look() else { return };
+                idx.unpack(&mut all);
+                if Bricks::lay(&all, Packed::words(idx.bits, 4096) * 8 - 1, out) {
+                    Bricks::with_palette(palette, idx.bits, out);
+                }
             }
-            Laid::Light(Light::Array(a)) => {
-                for (two, &b) in all.as_chunks_mut::<2>().0.iter_mut().zip(a.iter()) {
+            Laid::Light(l) => {
+                let Lit::Array(a) = l.look() else { return };
+                for (two, &b) in all.as_chunks_mut::<2>().0.iter_mut().zip(a) {
                     *two = [(b & 15) as u16, (b >> 4) as u16];
                 }
-                2047
+                Bricks::lay(&all, 2047, out);
             }
-            Laid::Light(Light::Uniform(_)) => return,
-        };
-        Bricks::lay(&all, most, out);
+            Laid::Heights(h) => h.lay(out),
+        }
     }
-    fn set(self, b: Bricks) {
+    fn set(self, new: Bricks) {
         match self {
-            Laid::Indices(p) => p.form = Form::Bricks(b),
-            Laid::Light(l) => *l = Light::Bricks(b),
+            Laid::Blocks(b) => *b = Blocks::cubes(new),
+            Laid::Light(l) => *l = Light::cubes(new),
+            Laid::Heights(h) => *h = Heights::Small(new),
         }
     }
 }
 
 impl Chunk {
     /// Lay everything out in cubes (`Bricks`) that has not been, since it was made or written
-    /// to last, and the height maps in bytes. Nothing about the chunk is another for it.
+    /// to last, and the height maps in bytes: one block of memory for all of them. Nothing about
+    /// the chunk is another for it.
     pub fn settle(&mut self) {
-        self.heightmaps.settle();
+        self.extra.settle();
         if !self.values().any(|v| v.bricks().is_none()) {
             return;
         }
@@ -782,25 +865,22 @@ impl Chunk {
 
     /// All there is of a chunk that can be laid out in cubes, or is.
     fn values(&mut self) -> impl Iterator<Item = Laid<'_>> {
-        fn of(b: &mut Blocks) -> Option<Laid<'_>> {
-            match b {
-                Blocks::Single(_) => None,
-                Blocks::Paletted { idx, .. } => Some(Laid::Indices(idx)),
-            }
+        fn blocks(b: &mut Blocks) -> Option<Laid<'_>> {
+            matches!(b.look(), Inside::Many(..)).then_some(Laid::Blocks(b))
         }
-        let blocks = self.sections.iter_mut().flat_map(|s| [of(&mut s.blocks), of(&mut s.biomes)]).flatten();
-        let light = self.sky.iter_mut().chain(self.block_light.iter_mut()).filter(|l| !matches!(l, Light::Uniform(_)));
-        blocks.chain(light.map(Laid::Light))
+        let blocks_and_biomes = self.sections.iter_mut().flat_map(|s| [blocks(&mut s.blocks), blocks(&mut s.biomes)]).flatten();
+        let light = self.sky.iter_mut().chain(self.block_light.iter_mut()).filter(|l| l.uniform().is_none());
+        blocks_and_biomes.chain(light.map(Laid::Light)).chain([Laid::Heights(&mut self.heightmaps)])
     }
 
     pub fn empty(biome: u8) -> Self {
         Self {
             sections: Stack::new(sections(), || Section::empty(biome)),
-            sky: Stack::new(light_sections(), || Light::Uniform(15)),
-            block_light: Stack::new(light_sections(), || Light::Uniform(0)),
+            sky: Stack::new(light_sections(), || Light::one(15)),
+            block_light: Stack::new(light_sections(), || Light::one(0)),
             heightmaps: Heights::new(),
             block_entities: BTreeMap::new(),
-            extra: Compound::new(),
+            extra: Extra::default(),
             fresh: None,
             missing: None,
             dim: super::dim::Dim::Overworld,
@@ -812,7 +892,7 @@ impl Chunk {
         let mut c = Self::empty(biome);
         c.dim = dim;
         if !dim.has_skylight() {
-            c.sky = Stack::new(light_sections(), || Light::Uniform(0));
+            c.sky = Stack::new(light_sections(), || Light::one(0));
         }
         c
     }
@@ -911,7 +991,7 @@ impl Chunk {
             .map(|(x, z)| (cz * n + z << 4 | cx * n + x, z * step << 4 | x * step))
             .collect();
         for (s, (to, from)) in self.sections.iter_mut().zip(of.sections.iter()).enumerate() {
-            let same = |a: &Blocks, b: &Blocks| matches!((a, b), (Blocks::Single(a), Blocks::Single(b)) if a == b);
+            let same = |a: &Blocks, b: &Blocks| matches!((a.look(), b.look()), (Inside::One(a), Inside::One(b)) if a == b);
             let light = [(&mut self.sky[s + 1], &of.sky[s + 1]), (&mut self.block_light[s + 1], &of.block_light[s + 1])];
             for (to, from) in light {
                 if to.uniform().is_none() || to.uniform() != from.uniform() {
@@ -960,12 +1040,17 @@ impl Chunk {
     /// A saved chunk of dimension `dim` (sections outside its range are ignored).
     pub fn from_nbt_in(c: &Compound, dim: super::dim::Dim) -> Result<Self, &'static str> {
         let mut ch = Self::read_nbt(c, dim)?;
-        ch.extra = Compound::of(c.0.iter().filter(|(k, _)| is_extra(k)).cloned().collect());
+        ch.extra = Compound::of(c.0.iter().filter(|(k, _)| is_extra(k)).cloned().collect()).into();
         Ok(ch)
     }
 
     /// The same without what the server only keeps for it (`extra`): see `take_extra`.
     pub fn read_nbt(c: &Compound, dim: super::dim::Dim) -> Result<Self, &'static str> {
+        Self::read(c, &read::sections_of(c), dim)
+    }
+
+    /// The same with the sections by themselves (`read::chunk`).
+    pub(super) fn read<'a>(c: &Compound, saved: &[read::Section<'a>], dim: super::dim::Dim) -> Result<Self, &'static str> {
         let r = registry();
         let plains = r.biome("plains").unwrap_or(0);
         let mut ch = Chunk::empty_in(plains, dim);
@@ -973,20 +1058,20 @@ impl Chunk {
         let mut sky: Vec<Option<Light>> = vec![None; light_sections()];
         let mut any_sky = false;
         let mut missing = Missing::default();
-        for st in c.list("sections").unwrap_or(&[]) {
-            let Some(st) = st.as_compound() else { continue };
-            let y = st.int("Y").unwrap_or(0) as i32;
+        let (mut blocks, mut biomes) = (read::Known::new(), read::Known::new());
+        for st in saved {
+            let y = st.y;
             let li = (y - min_section() + 1) as usize;
-            if let Some(b) = st.byte_array("BlockLight") {
+            if let Some(b) = st.block_light {
                 if lights.contains(&li) && b.len() == 2048 {
-                    let mut l = Light::Array(Box::new(b.try_into().unwrap()));
+                    let mut l = Light::array(b.try_into().unwrap());
                     l.normalize();
                     ch.block_light[li] = l;
                 }
             }
-            if let Some(b) = st.byte_array("SkyLight") {
+            if let Some(b) = st.sky_light {
                 if dim.has_skylight() && lights.contains(&li) && b.len() == 2048 {
-                    let mut l = Light::Array(Box::new(b.try_into().unwrap()));
+                    let mut l = Light::array(b.try_into().unwrap());
                     l.normalize();
                     sky[li] = Some(l);
                     any_sky = true;
@@ -999,27 +1084,31 @@ impl Chunk {
             let sec = &mut ch.sections[si as usize];
             let mut all = [0; 4096];
             let mut unpacked = false;
-            if let Some(bs) = st.compound("block_states") {
+            if let Some(bs) = &st.blocks {
                 // The entries nobody here knows: their places in the palette, and their
                 // numbers among what the chunk keeps.
                 let mut strange: Vec<(usize, u16)> = Vec::new();
-                let read = |(k, e): (usize, &Tag)| {
-                    palette_entry(e).unwrap_or_else(|| match missing::stranger(unwrap_elem(e)) {
+                let mut read = |(k, &e): (usize, &read::Entry<'a>)| -> Result<u16, NbtError> {
+                    if let Some(state) = blocks.get(e, palette_entry)? {
+                        return Ok(state);
+                    }
+                    let e = e.tag()?;
+                    Ok(match missing::stranger(unwrap_elem(&e)) {
                         Some(_) => {
-                            strange.push((k, missing.keep(unwrap_elem(e))));
+                            strange.push((k, missing.keep(unwrap_elem(&e))));
                             missing::STAND_IN
                         }
                         None => ids::AIR,
                     })
                 };
-                let pal: Vec<u16> = bs.list("palette").unwrap_or(&[]).iter().enumerate().map(read).collect();
+                let pal: Vec<u16> = bs.palette.iter().enumerate().map(&mut read).collect::<Result<_, _>>().map_err(|e| e.0)?;
                 if pal.is_empty() {
                     return Err("empty block palette");
                 }
-                sec.blocks = match bs.long_array("data") {
+                sec.blocks = match bs.data {
                     Some(d) if pal.len() > 1 => {
                         let bits = bits_for(pal.len()).max(4);
-                        let idx = Packed::from_longs(bits, d, 4096).ok_or("bad block data length")?;
+                        let idx = Packed::from_saved(bits, d, 4096).ok_or("bad block data length")?;
                         idx.unpack(&mut all);
                         unpacked = true;
                         if all.iter().fold(0, |most, &i| most.max(i)) as usize >= pal.len() {
@@ -1032,32 +1121,33 @@ impl Chunk {
                                 }
                             }
                         }
-                        Blocks::Paletted { palette: pal, idx }
+                        Blocks::many(pal, idx)
                     }
                     _ => {
                         if let Some(&(0, k)) = strange.first() {
                             (0..4096).for_each(|i| missing.at(si as usize, i, k));
                         }
-                        Blocks::Single(pal[0])
+                        Blocks::one(pal[0])
                     }
                 };
             }
-            if let Some(bm) = st.compound("biomes") {
-                let pal: Vec<u16> = bm.list("palette").unwrap_or(&[]).iter().map(|e| unwrap_elem(e).as_str().and_then(|n| r.biome(n)).unwrap_or(plains) as u16).collect();
+            if let Some(bm) = &st.biomes {
+                let named = |e: &Tag| Some(unwrap_elem(e).as_str().and_then(|n| r.biome(n)).unwrap_or(plains) as u16);
+                let pal: Vec<u16> = bm.palette.iter().filter_map(|&e| biomes.get(e, named).transpose()).collect::<Result<_, _>>().map_err(|e| e.0)?;
                 if pal.len() == 1 {
-                    sec.biomes = Blocks::Single(pal[0]);
-                } else if let (Some(d), true) = (bm.long_array("data"), pal.len() > 1) {
+                    sec.biomes = Blocks::one(pal[0]);
+                } else if let (Some(d), true) = (bm.data, pal.len() > 1) {
                     let bits = bits_for(pal.len());
                     let clamp = |v: u32| (v as usize).min(pal.len() - 1) as u16;
-                    if let Some(idx) = Packed::from_longs(bits, d, 4096).filter(|_| pal.len() == 1 << bits && bits >= BIOME_MIN_BITS) {
+                    if let Some(idx) = Packed::from_saved(bits, d, 4096).filter(|_| pal.len() == 1 << bits && bits >= BIOME_MIN_BITS) {
                         // (No number can be past the end of the palette.)
-                        sec.biomes = Blocks::Paletted { palette: pal, idx };
-                    } else if let Some(p) = Packed::from_longs(bits, d, 4096) {
+                        sec.biomes = Blocks::many(pal, idx);
+                    } else if let Some(p) = Packed::from_saved(bits, d, 4096) {
                         let mut all = vec![0; 4096];
                         p.unpack(&mut all);
                         all.iter_mut().for_each(|v| *v = clamp(*v as u32));
                         sec.biomes = Blocks::from_compact(pal, Some(all), BIOME_MIN_BITS);
-                    } else if let Some(p) = Packed::from_longs(bits, d, 64) {
+                    } else if let Some(p) = Packed::from_saved(bits, d, 64) {
                         // Pre-26 worlds: one biome per 4x4x4 cell.
                         let idx = (0..4096usize).map(|i| clamp(p.get(((i >> 10) << 4) | (((i >> 6) & 3) << 2) | ((i >> 2) & 3)))).collect();
                         sec.biomes = Blocks::from_compact(pal.clone(), Some(idx), BIOME_MIN_BITS);
@@ -1072,14 +1162,14 @@ impl Chunk {
         let lit = c.flag("isLightOn") || c.get("flint:light").is_some();
         let sky_known = any_sky || dim.has_skylight() && c.get("flint:light").is_some();
         if sky_known {
-            let mut above = Light::Uniform(15);
+            let mut above = Light::one(15);
             for li in (0..light_sections()).rev() {
                 let l = match sky[li].take() {
                     Some(l) => l,
                     None => match above.lowest_layer() {
-                        Some(v) => Light::Uniform(v),
+                        Some(v) => Light::one(v),
                         None => {
-                            let mut l = Light::Uniform(0);
+                            let mut l = Light::one(0);
                             for z in 0..16 {
                                 for x in 0..16 {
                                     let v = above.get((z << 4) | x);
@@ -1133,9 +1223,10 @@ impl Chunk {
 
     /// Keep what `read_nbt` left of a saved chunk.
     pub fn take_extra(&mut self, mut c: Compound) {
-        c.0.retain(|(k, _)| is_extra(k));
+        // (`frame_nbt` writes this time if there is none.)
+        c.0.retain(|(k, v)| is_extra(k) && !(k == "LastUpdate" && *v == Tag::Long(0)));
         c.fit();
-        self.extra = c;
+        self.extra = c.into();
     }
 
     /// The chunk as a region file has it.
@@ -1147,7 +1238,7 @@ impl Chunk {
 
     /// The same without what is in the sections, for [`Chunk::write_nbt`].
     pub fn frame_nbt(&self, cx: i32, cz: i32) -> Compound {
-        let mut c = self.extra.clone();
+        let mut c = self.extra.see().into_owned();
         c.insert("DataVersion", Tag::Int(ids::DATA_VERSION));
         c.insert("xPos", Tag::Int(cx));
         c.insert("zPos", Tag::Int(cz));
@@ -1287,7 +1378,7 @@ pub fn flat_template() -> Chunk {
     }
     c.sections[0].blocks = Blocks::from_compact(vec![ids::BEDROCK, ids::DIRT, ids::GRASS_BLOCK, ids::AIR], Some(idx), BLOCK_MIN_BITS);
     c.sections[0].recount();
-    c.extra.insert("status", Tag::String("minecraft:full".into()));
+    c.extra.open().insert("status", Tag::String("minecraft:full".into()));
     c.recompute_heightmaps();
     super::light::relight_chunk_standalone(&mut c);
     c

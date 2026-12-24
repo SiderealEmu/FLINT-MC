@@ -138,7 +138,10 @@ impl World {
     /// requests stand while the chunks are in someone's view.
     pub fn ask(&self, chunks: &[ChunkPos]) {
         for &p in chunks {
-            self.try_live_viewed(p);
+            if let Some(l) = self.try_live_viewed(p) {
+                // (Thousands may be read long before the first of them is sent to anyone.)
+                l.settle_new();
+            }
         }
     }
 
