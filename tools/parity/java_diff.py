@@ -259,7 +259,10 @@ class Bot(javabot.Client):
             _, j = rvi(d, 0)
             if name == 'open_screen':
                 k, j = rvi(d, j)
-                return f'{self.one_of("menu", k)} {text(d, j)[0]}'
+                return f'{f"{rvi(d, 0)[0]}: " if os.environ.get("IDS") else ""}{self.one_of("menu", k)} {text(d, j)[0]}'
+            if name == 'mount_screen_open':
+                columns, j = rvi(d, j)
+                return f'{columns} columns, {self.ent(int.from_bytes(d[j:j + 4], "big"))}'
             return d[j:].hex()
         if name == 'boss_event':
             if d[16] in (0, 3):  # (A new one, or its name.)

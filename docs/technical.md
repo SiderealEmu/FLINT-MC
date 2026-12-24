@@ -2325,7 +2325,8 @@ identity, so a login naming a player who is already on the console is taken as a
   and [`made_fuzz.py`](../tools/parity/made_fuzz.py) plays with items that data packs could make: any
   item with one to three of its components changed (`WIRE=1` compares how each value is sent).
   [`rush_fuzz.py`](../tools/parity/rush_fuzz.py) sends what games on slow connections send: several
-  things in one go, and clicks in screens that have just closed or whose block is gone.
+  things in one go, and clicks in screens that have just closed or whose block is gone (`WITH=mobs`: the same with traders,
+  donkeys, and carts and boats with chests).
   [`guess_fuzz.py`](../tools/parity/guess_fuzz.py) clicks in screens as the real game does, which
   tells the server what it thinks each click has changed.
 - **What rolls dice.** [`tools/parity/growth_stats.py`](../tools/parity/growth_stats.py) stands 118
