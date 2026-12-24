@@ -442,7 +442,7 @@ fn who_fights_by_nature() {
         // (A breeze goes for players and golems only.)
         let foe = new(&mut s, if t.name == "breeze" { "iron_golem" } else { "villager" }, 5.5, 0.5, Some("{NoAI:1b}"));
         let mut did = false;
-        // (Whoever fights does it soon, as a rule: a breeze may hop about for long before it hits.)
+        // (Whoever fights does it soon, as a rule.)
         for _ in 0..if says { 400 } else { 60 } {
             if Host::attack_target(&mut *s, id) != Some(foe) {
                 let _ = Host::set_attack_target(&mut *s, id, Some(foe));
