@@ -32,7 +32,7 @@ Needs Linux on x86-64, a Java new enough for the vanilla server (Ubuntu: openjdk
 or one unpacked in the folder java of --work) and tools/bench built (cargo build --release
 --manifest-path tools/bench/Cargo.toml).
 """
-import datetime, glob, hashlib, json, os, platform, re, resource, shutil, socket, statistics, subprocess, sys, time
+import datetime, glob, gzip, hashlib, json, os, platform, re, resource, shutil, socket, statistics, subprocess, sys, time
 import urllib.error, urllib.request, xml.etree.ElementTree, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -83,6 +83,7 @@ MODRINTH = 'https://api.modrinth.com/v2/project/{}/version'
 MAVEN = 'https://maven-central.storage-download.googleapis.com/maven2/'
 # The mods that make a Fabric server faster and leave the game as it is, those that work together.
 FABRIC_MODS = ['lithium', 'c2me-fabric', 'scalablelux', 'vmp-fabric', 'ferrite-core', 'alternate-current', 'servercore', 'fabric-api']
+UBUNTU = 'https://archive.ubuntu.com/ubuntu/'
 PUMPKIN = 'https://github.com/Pumpkin-MC/Pumpkin'
 
 
@@ -129,19 +130,30 @@ def newer_libc(work):
     root = os.path.join(d, 'root', 'usr', 'lib', 'x86_64-linux-gnu')
     loader = os.path.join(root, 'ld-linux-x86-64.so.2')
     if not os.path.exists(loader):
-        if not shutil.which('apt-get'):
-            raise LeftOut('its build needs a newer C library than this system has')
-        for sub in ('state/lists/partial', 'cache/archives/partial'):
-            os.makedirs(os.path.join(d, sub), exist_ok=True)
-        with open(os.path.join(d, 'sources.list'), 'w') as f:
-            f.write(f'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] http://archive.ubuntu.com/ubuntu {NEWER_UBUNTU} main\n')
-        apt = ['apt-get', '-q', '-o', f'Dir::Etc::sourcelist={d}/sources.list', '-o', 'Dir::Etc::sourceparts=-', '-o', f'Dir::State={d}/state',
-               '-o', 'Dir::State::status=/var/lib/dpkg/status', '-o', f'Dir::Cache={d}/cache']
-        subprocess.run(apt + ['update'], check=True, cwd=d)
-        subprocess.run(apt + ['download', 'libc6', 'libgcc-s1'], check=True, cwd=d)
-        for deb in glob.glob(os.path.join(d, '*.deb')):
-            subprocess.run(['dpkg-deb', '-x', deb, os.path.join(d, 'root')], check=True)
+        d = empty_folder(d)
+        os.makedirs(os.path.join(d, 'root'))
+        packages = gzip.decompress(fetch(f'{UBUNTU}dists/{NEWER_UBUNTU}/main/binary-amd64/Packages.gz')).decode()
+        for name in ('libc6', 'libgcc-s1'):
+            about = dict(re.findall(r'^(\S+): (.*)', re.search(rf'^Package: {re.escape(name)}\n(?:.+\n)+', packages, flags=re.M).group(0), flags=re.M))
+            deb = os.path.join(d, name + '.deb')
+            download(UBUNTU + about['Filename'], deb, 'sha256', about['SHA256'])
+            unpack_deb(deb, os.path.join(d, 'root'))
     return [loader, '--library-path', root]
+
+def unpack_deb(deb, folder):
+    """The files of an Ubuntu package, also where there is no dpkg."""
+    if shutil.which('dpkg-deb'):
+        subprocess.run(['dpkg-deb', '-x', deb, folder], check=True)
+        return
+    with open(deb, 'rb') as f:
+        f.read(8)
+        while head := f.read(60):  # (an `ar` archive: name, times and owners, size)
+            name, size = head[:16].decode().strip(' /'), int(head[48:58])
+            data = f.read(size + size % 2)[:size]
+            if name.startswith('data.tar'):
+                with open(os.path.join(os.path.dirname(deb), name), 'wb') as out:
+                    out.write(data)
+                subprocess.run(['tar', '-xf', out.name, '-C', folder], check=True)
 
 def maven_jars(name, folder):
     """Download a library of Maven Central ("group:artifact:version") and all it needs: the jars."""
