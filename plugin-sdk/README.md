@@ -4267,8 +4267,9 @@ self.seen = news.upto;
 from far away. What is loaded or saved is as it is. Of the rest Flint makes the surface alone from the
 seed, with trees, structures and what plugins and data packs do to the land, much faster than real chunks,
 and saves none of it. The ground is as high as it will be, but a tree may stand elsewhere. Chunks side by
-side are quicker than scattered ones. So far only an overworld with generated land has such a surface;
-elsewhere it is an error.
+side are quicker than scattered ones. The Nether and the End have no surface to stop at (one sees them from
+inside and from below), so there it is the whole land and takes longer. A flat or empty world, or a data
+pack's own dimension that is not seen from above, is an error.
 
 ### Work on other cores
 
