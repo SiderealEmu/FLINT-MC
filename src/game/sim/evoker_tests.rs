@@ -215,14 +215,17 @@ fn a_vex_goes_for_its_evokers_target_and_charges_it() {
     let mut t = sim("vex-copy");
     calm(&mut t);
     let mut rx = watcher(&mut t, [0.5, GROUND, -12.5]);
-    let e = summon(&mut t, "evoker", [0.5, GROUND, 0.5], ",NoAI:1b");
+    // The vex darts about within 7 blocks of its spot when it does not charge. These two stand still
+    // here and have to be out of that: a vex that wants to get to where one stands, or behind it,
+    // is pushed back for ever.
+    let e = summon(&mut t, "evoker", [0.5, GROUND, 9.5], ",NoAI:1b");
     // A tall target: a vex aims at the eyes and, coming from above a short mob, can stop
     // just over its head without touching it (vanilla does the same).
     let g = summon(&mut t, "iron_golem", [6.5, GROUND, 0.5], ",NoAI:1b");
     t.mobs.list.get_mut(&e).unwrap().target = Some(g);
     let v = summon(&mut t, "vex", [0.5, GROUND + 2.0, 0.5], "");
     let ev = t.mobs.list.remove(&e).unwrap();
-    vex::set_summoned(t.mobs.list.get_mut(&v).unwrap(), &ev, [0, -59, 0], 2400);
+    vex::set_summoned(t.mobs.list.get_mut(&v).unwrap(), &ev, [-3, -59, 0], 2400);
     t.mobs.list.insert(e, ev);
     events(&mut rx);
     let (mut targeted, mut charged, mut hit, mut heard) = (false, false, false, Vec::new());
@@ -239,10 +242,12 @@ fn a_vex_goes_for_its_evokers_target_and_charges_it() {
             break;
         }
     }
-    assert!(targeted, "the vex copies its evoker's target");
-    assert!(charged, "and charges");
+    let m = &t.mobs.list[&v];
+    let state = (m.pos, m.vel, m.target, m.ai.mover.has_wanted(), m.ai.mover.wanted, m.ai.goals.running_names());
+    assert!(targeted, "the vex copies its evoker's target: {state:?}");
+    assert!(charged, "and charges: {state:?}");
     assert!(heard.contains(&"entity.vex.charge"), "{heard:?}");
-    assert!(hit, "the golem is hit");
+    assert!(hit, "the golem is hit: {state:?}");
 }
 
 #[test]

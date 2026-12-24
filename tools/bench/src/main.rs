@@ -636,7 +636,7 @@ async fn main() {
     // Top packet ids by wire bytes: [id, packets, bytes].
     let mut ids: Vec<(usize, u64, u64)> = stats.by_id.iter().enumerate().map(|(i, (p, b))| (i, p.load(Relaxed), b.load(Relaxed))).filter(|t| t.2 > 0).collect();
     ids.sort_by_key(|t| std::cmp::Reverse(t.2));
-    let top: Vec<String> = ids.iter().take(10).map(|(i, p, b)| format!("[{i},{p},{b}]")).collect();
+    let top: Vec<String> = ids.iter().take(30).map(|(i, p, b)| format!("[{i},{p},{b}]")).collect();
     println!(
         "{{\"bots\":{n},\"joined\":{},\"failed\":{},\"join_ms_p50\":{},\"join_ms_p95\":{},\"first_chunk_ms_p50\":{},\"first_chunk_ms_max\":{},\"view_bots\":{},\"view_ms_min\":{},\"view_ms_p50\":{},\"view_ms_p95\":{},\"corrections\":{},\"rx_mb\":{:.1},\"packets\":{},\"chunks\":{},\"chunks_per_s_late\":{late_rate:.1},\"elapsed_s\":{:.1},\"top_ids\":[{}]}}",
         stats.joined.load(Relaxed),

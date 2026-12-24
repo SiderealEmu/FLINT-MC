@@ -18,7 +18,7 @@ pub mod sockets;
 mod told;
 
 use crate::config::Config;
-use crate::game::{Edition, GameHandle, Resume, Whereabouts};
+use crate::game::{Busy, Edition, GameHandle, Resume, Whereabouts};
 use parking_lot::Mutex;
 use relay::Mux;
 use std::collections::{HashMap, HashSet};
@@ -431,6 +431,8 @@ const PACKS_CHANGED: &str = "a data pack's files for world generation, biomes, e
 struct Handoff {
     handoff: u32,
     next_entity_id: i32,
+    /// The most ticks that any player has been at something that goes on (`Busy::ticks`).
+    busy_for: u64,
     /// UDP addresses of Bedrock sessions the old process (or one before it) holds.
     routes: Vec<String>,
     sessions: Vec<Session>,
@@ -446,6 +448,7 @@ struct Session {
     sneaking: bool,
     /// Where it was, if the world is another one now (`/backup restore`).
     from: Option<At>,
+    busy: Busy,
     /// The edition's own record (see `java::Record`, `bedrock::Record`).
     record: serde_json::Value,
 }
@@ -535,6 +538,11 @@ impl Takeover {
         self.handoff.next_entity_id.max(1)
     }
 
+    /// The game's ticks start here: past what any player has been at for so long.
+    pub fn first_tick(&self) -> u64 {
+        self.handoff.busy_for.next_multiple_of(1200)
+    }
+
     /// The world is loaded and the game runs: take the server. From here the old process
     /// only relays. Then every session carries on in this process's game.
     pub async fn commit(self, cfg: Arc<Config>, game: GameHandle) -> Result<(), String> {
@@ -609,7 +617,7 @@ impl Takeover {
         });
         set_gate(Gate::Open);
         for (s, link) in carried {
-            let resume = Resume { id: 0, sprinting: s.sprinting, sneaking: s.sneaking, from: s.from.and_then(|a| a.there()) };
+            let resume = Resume { id: 0, sprinting: s.sprinting, sneaking: s.sneaking, from: s.from.and_then(|a| a.there()), busy: s.busy };
             match link {
                 Carry::Java(stream) => crate::java::resume_relayed(stream, s.record, resume, cfg.clone(), game.clone()),
                 Carry::Bedrock(rx) => crate::bedrock::resume_relayed(mux.clone(), s.sid, rx, s.record, resume, cfg.clone(), game.clone()),
@@ -939,12 +947,15 @@ async fn run_inner(ctx: &Ctx, exe: PathBuf, rewind: Option<Rewind>) -> Result<St
         };
         let was = frozen.players.get(&id).copied().unwrap_or_default();
         let from = rewind.is_some().then(|| was.at.into());
-        sessions.push(Session { sid: sid as u32, edition: edition.into(), sprinting: was.sprinting, sneaking: was.sneaking, from, record });
+        // (In a world of another day the block may be another one.)
+        let busy = if rewind.is_some() { Busy::default() } else { was.busy };
+        sessions.push(Session { sid: sid as u32, edition: edition.into(), sprinting: was.sprinting, sneaking: was.sneaking, from, busy, record });
     }
     let mut routes: Vec<String> = crate::bedrock::route_addrs().iter().map(|a| a.to_string()).collect();
     routes.extend(g.legacy.lock().iter().map(|a| a.to_string()));
     routes.sort();
-    let handoff = Handoff { handoff: HANDOFF, next_entity_id: frozen.next_entity_id, routes, sessions };
+    let busy_for = frozen.players.values().map(|p| p.busy.ticks()).max().unwrap_or(0);
+    let handoff = Handoff { handoff: HANDOFF, next_entity_id: frozen.next_entity_id, busy_for, routes, sessions };
 
     let handed = match rewound {
         Ok(()) => hand_over(&mut stream, child, &handoff, mark).await,
@@ -972,7 +983,7 @@ async fn run_inner(ctx: &Ctx, exe: PathBuf, rewind: Option<Rewind>) -> Result<St
             ctx.game.thaw();
             drop(io);
             for (p, s) in parked.into_iter().zip(handoff.sessions) {
-                let resume = Resume { id: 0, sprinting: s.sprinting, sneaking: s.sneaking, from: None };
+                let resume = Resume { id: 0, sprinting: s.sprinting, sneaking: s.sneaking, from: None, busy: s.busy };
                 match p {
                     Parked::Java(p) => p.resume_here(resume, ctx.cfg.clone(), ctx.game.clone()),
                     Parked::Bedrock(p) => p.resume_here(resume, ctx.game.clone()),
@@ -1365,5 +1376,8 @@ mod tests {
         let h: Handoff = serde_json::from_str(r#"{"handoff":1,"next_entity_id":42,"new_field":true,"sessions":[{"sid":0,"edition":"java","record":{"x":1},"extra":[1,2]}]}"#).unwrap();
         assert_eq!((h.next_entity_id, h.sessions.len(), h.routes.len()), (42, 1, 0));
         assert!(!h.sessions[0].sprinting);
+        assert_eq!(h.sessions[0].busy, Busy::default());
+        let h: Handoff = serde_json::from_str(r#"{"sessions":[{"busy":{"dig":{"at":[1,2,3],"ticks":7,"new":0},"new":1}}]}"#).unwrap();
+        assert_eq!((h.sessions[0].busy.dig.unwrap().at, h.sessions[0].busy.ticks()), ([1, 2, 3], 7));
     }
 }

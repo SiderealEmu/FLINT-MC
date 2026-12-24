@@ -26,7 +26,11 @@ type countingNet struct {
 
 func (n countingNet) wrap(conn net.Conn, err error) (net.Conn, error) {
 	if nc, ok := conn.(*nethernet.Conn); ok && err == nil {
-		return &countingConn{Conn: nc, c: n.c}, nil
+		wrapped := &countingConn{Conn: nc, c: n.c}
+		if lineLag > 0 {
+			wrapped.lag = newLagging(wrapped)
+		}
+		return wrapped, nil
 	}
 	return conn, err
 }
@@ -44,12 +48,13 @@ type countingConn struct {
 	c        *Client
 	inflater io.ReadCloser
 	plain    bytes.Buffer
+	lag      *lagging
 }
 
 // ReadPacket passes on, while counting, only the packets the client has to do something about.
 func (n *countingConn) ReadPacket() ([]byte, error) {
 	for {
-		batch, err := n.Conn.ReadPacket()
+		batch, err := n.receive()
 		if err != nil || !n.c.raw.Load() {
 			return batch, err
 		}

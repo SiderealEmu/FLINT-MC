@@ -30,6 +30,7 @@ use uuid::Uuid;
 const STILL: &str = "flint.still";
 
 pub(crate) mod apart;
+mod sparks;
 mod blockfx;
 mod bossbars;
 mod cmd;
@@ -1160,6 +1161,8 @@ pub struct Record {
     chat_index: i32,
     /// Whether the player has text filtering on.
     text_filter: bool,
+    /// The client shows the screen of the dead.
+    dead: bool,
     /// Signed chat: the player's key and where client and server are in step.
     chat: signed::Record,
     dim: String,
@@ -1341,6 +1344,7 @@ async fn resume(mut c: Conn, rec: Record, mut resume_game: crate::game::Resume, 
         game.send(ToGame::ChatKey { id: join.id, key: key.clone() });
     }
     p.sneaking = rec.sneaking;
+    p.death_told = rec.dead && rec.dim == p.dim.key();
     p.teleport_id = rec.teleport_id.max(1);
     p.answers_the_last = true;
     p.companion = rec.companion;
@@ -1537,6 +1541,7 @@ struct Play {
     mirages: crate::game::mirage::Mirages,
     /// The entities that are the looks of some of the plugins' blocks.
     apart: apart::Apart,
+    sparks: sparks::Sparks,
     /// Tells the world which chunks are wanted here (the generator drops the rest).
     viewer: crate::world::view::Viewer,
     /// Generated chunks as they become ready (None in superflat worlds).
@@ -1577,6 +1582,8 @@ struct Play {
     /// The walking keys last passed on (`ToGame::Input`).
     ride_keys: u8,
     dead: bool,
+    /// The screen of the dead stands from before a live update, with what the player died of.
+    death_told: bool,
     /// Absorption hearts the client was last told about.
     absorption: f32,
     /// The health, food and "nothing behind the food" the client was told last
@@ -1685,6 +1692,7 @@ impl Play {
             far_sent: HashSet::new(),
             mirages: Default::default(),
             apart: Default::default(),
+            sparks: Default::default(),
             viewer: Default::default(),
             chunks_rx: Some(join.world.chunks_ready()),
             dim: join.dim,
@@ -1708,6 +1716,7 @@ impl Play {
             has_pack: false,
             ride_keys: 0,
             dead: false,
+            death_told: false,
             absorption: 0.0,
             told_health: None,
             screen: None,
@@ -1744,7 +1753,7 @@ impl Play {
 
     /// Everything the next server process needs to carry this connection on.
     fn record(&self, peer: SocketAddr) -> Record {
-        let mut entities: Vec<i32> = self.entities.iter().copied().chain(self.mobs.iter().copied()).chain(self.apart.ids()).collect();
+        let mut entities: Vec<i32> = self.entities.iter().copied().chain(self.mobs.iter().copied()).chain(self.apart.ids()).chain(self.sparks.ids()).collect();
         entities.sort_unstable();
         entities.dedup();
         Record {
@@ -1764,6 +1773,7 @@ impl Play {
             chat_mode: self.chat_mode,
             chat_index: self.chat_index,
             text_filter: self.text_filter,
+            dead: self.dead,
             chat: self.chat.record(),
             dim: self.dim.key().to_string(),
             sneaking: self.sneaking,
@@ -1821,7 +1831,7 @@ impl Play {
         second.tick().await;
         let (mut received, mut average) = (0u32, 0f32);
         loop {
-            let deadline = self.tune_deadline().into_iter().chain(self.slow_tap).min();
+            let deadline = self.tune_deadline().into_iter().chain(self.slow_tap).chain(self.sparks.deadline()).min();
             // Whoever says too much is not listened to for a moment (`Pace`).
             let deaf = self.c.pace.wait();
             tokio::select! {
@@ -1909,6 +1919,7 @@ impl Play {
                 _ = async { match deadline { Some(d) => tokio::time::sleep_until(d.into()).await, None => std::future::pending().await } } => {}
             }
             self.tune_turn();
+            self.sparks_turn();
             self.slow_tap_over();
             self.c.flush().await?;
             if self.kicked {
@@ -1943,6 +1954,7 @@ impl Play {
         self.far_sent.clear();
         self.mirages.clear();
         self.apart.clear();
+        self.sparks.clear();
         self.view_for_world();
         self.entities.clear();
         self.mobs.clear();
@@ -4188,6 +4200,9 @@ impl Play {
             }
             Event::YouDied { message, .. } => {
                 self.dead = true;
+                if std::mem::take(&mut self.death_told) {
+                    return;
+                }
                 let id = self.id;
                 self.c.send(cb::PLAYER_COMBAT_KILL, |b| {
                     b.var(id);
@@ -4471,8 +4486,13 @@ impl Play {
                         self.c.wr.end_shared(wire, &mut run);
                         self.c.send(pid, |b| b.extend_from_slice(&body));
                     }
-                    if passes {
-                        self.c.wr.shared(wire, i, &mut run);
+                    match u {
+                        crate::game::mob::track::MobUpdate::Unfelt { id, vel } if self.c.wr.older.is_some() => {
+                            self.c.wr.end_shared(wire, &mut run);
+                            self.c.send(cb::SET_ENTITY_MOTION, |b| super::mobs::motion(b, *id, *vel));
+                        }
+                        _ if passes => self.c.wr.shared(wire, i, &mut run),
+                        _ => {}
                     }
                 }
                 self.c.wr.end_shared(wire, &mut run);

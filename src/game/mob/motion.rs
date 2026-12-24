@@ -1154,6 +1154,7 @@ pub fn fluid_contact(m: &mut Mob, v: &dyn BlockView, fast_lava: bool, pushed: bo
         c.height = 0.0;
         c.eyes = false;
         c.touched = false;
+        c.near = false;
         c.pos = None;
     };
     reset(&mut m.water);
@@ -1208,6 +1209,7 @@ pub fn fluid_contact(m: &mut Mob, v: &dyn BlockView, fast_lava: bool, pushed: bo
             }
         }
     }
+    m.water.near = super::felt::by_the_edge(m, &bb, v);
     if !m.water.was_in && m.water.height > 0.0 {
         splash(m);
     }

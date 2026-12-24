@@ -2,6 +2,8 @@
 //! titles, sounds, transfers, scoreboards, teams and boss bars.
 
 use super::*;
+use crate::game::ItemStack;
+use crate::game::advancement::{Frame, Tree};
 use crate::game::command_out::{BorderOp, BossOp, CmdEvent, TitleKind};
 use crate::game::{JigsawRequest, SbRequest, TibRequest};
 use crate::nbt::Tag;
@@ -95,6 +97,13 @@ fn put_advancement(b: &mut Vec<u8>, tree: &crate::game::advancement::Tree, i: us
     b.bool(a.telemetry);
     b.f32_be(a.x);
     b.f32_be(a.y);
+}
+
+/// Whether a player's progress is that of a goal they have reached, whose toast shows.
+fn goal_reached(tree: &Tree, (i, times): &(usize, Vec<Option<i64>>)) -> bool {
+    let a = &tree.list[*i];
+    let done = a.requirements.iter().all(|any| any.iter().any(|&n| times.get(n as usize).is_some_and(Option::is_some)));
+    *a.id != *super::plugin_screen::TOAST && done && a.display.as_ref().is_some_and(|d| d.frame == Frame::Goal && d.show_toast)
 }
 
 impl Play {
@@ -560,6 +569,16 @@ impl Play {
                     });
                 }
             }
+            // A goal that is reached now: a toast of its own says so (`plugin::toasts`).
+            CmdEvent::Advancements { reset: false, tree, added, removed, progress, show: true } if self.has_toast_heading() && progress.iter().any(|p| goal_reached(tree, p)) => {
+                let (goals, others): (Vec<_>, Vec<_>) = progress.iter().cloned().partition(|p| goal_reached(tree, p));
+                let reached: Vec<(Text, ItemStack)> = goals.iter().filter_map(|(i, _)| tree.list[*i].display.as_ref()).map(|d| (d.title.clone(), d.icon.clone())).collect();
+                self.cmd_event(&CmdEvent::Advancements { reset: false, tree: tree.clone(), added: added.clone(), removed: removed.clone(), progress: goals, show: false });
+                self.cmd_event(&CmdEvent::Advancements { reset: false, tree: tree.clone(), added: Vec::new(), removed: Vec::new(), progress: others, show: true });
+                for (title, icon) in reached {
+                    self.show_toast(title, icon, Frame::Task);
+                }
+            }
             CmdEvent::Advancements { reset, tree, added, removed, progress, show } => {
                 self.c.send(cb::UPDATE_ADVANCEMENTS, |b| {
                     b.bool(*reset);
@@ -632,6 +651,7 @@ impl Play {
                     b.var(0);
                 })
             }
+            CmdEvent::Burst(burst) => self.burst(burst),
             CmdEvent::Drifting { particle, pos, spread, speed, random } => {
                 let Some(count) = self.particle_count(1, false) else { return };
                 self.c.send(cb::LEVEL_PARTICLES, |b| {

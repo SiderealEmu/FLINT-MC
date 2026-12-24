@@ -634,7 +634,12 @@ fn find_tickers(c: &Chunk) -> Vec<[i32; 3]> {
     }
     let mut all: Vec<[i32; 3]> = c.block_entities.values().filter_map(|be| Some([be.int("x")? as i32, be.int("y")? as i32, be.int("z")? as i32])).collect();
     java_load_order(&mut all);
-    all.retain(|&[x, y, z]| works(c.get(x, y - min_y(), z)));
+    // (A block that a piston was moving has a turn only here, to be picked up again:
+    // `Sim::adopt_moving`.)
+    all.retain(|&[x, y, z]| {
+        let state = c.get(x, y - min_y(), z);
+        works(state) || registry().block_of(state).name == "moving_piston"
+    });
     all
 }
 
@@ -1704,6 +1709,11 @@ impl World {
     /// Ticking block entities in loaded chunks, each with its turn (lower ones go first).
     pub fn tickers(&self) -> Vec<(ChunkPos, Vec<(u64, [i32; 3])>)> {
         self.tickers.lock().iter().map(|(p, v)| (*p, v.clone())).collect()
+    }
+
+    /// What came with its chunk and had its one turn (a block a piston was moving).
+    pub fn has_no_more_turns(&self, [x, y, z]: [i32; 3]) {
+        self.set_ticker(x, y, z, false);
     }
 
     fn set_ticker(&self, x: i32, y: i32, z: i32, on: bool) {

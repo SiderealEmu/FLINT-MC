@@ -132,7 +132,7 @@ impl Stage {
                 }
             }
             MobUpdate::Exact { id, head_yaw, at } | MobUpdate::Head { id, head_yaw, at } => self.stands(*id, at, *head_yaw),
-            MobUpdate::Motion { id, vel } => {
+            MobUpdate::Motion { id, vel } | MobUpdate::Unfelt { id, vel } => {
                 if let Some(b) = self.bodies.get_mut(id) {
                     b.told.vel = *vel;
                 } else if let Some(m) = self.mobs.get_mut(id) {
@@ -284,6 +284,7 @@ pub fn about(ev: &Event) -> About {
             use crate::game::command_out::CmdEvent as C;
             match &**c {
                 C::Sound { pos, .. } | C::Particle { pos, .. } | C::Drifting { pos, .. } => Place(*pos),
+                C::Burst(b) => Place(b.pos),
                 C::SoundFrom { entity: id, .. } | C::SwingArm { id, .. } => Entity(*id),
                 _ => Private,
             }
@@ -376,6 +377,7 @@ fn update(u: &mut MobUpdate) {
         | MobUpdate::Exact { id: n, .. }
         | MobUpdate::Head { id: n, .. }
         | MobUpdate::Motion { id: n, .. }
+        | MobUpdate::Unfelt { id: n, .. }
         | MobUpdate::Power { id: n, .. }
         | MobUpdate::Attributes { id: n, .. }
         | MobUpdate::Equipment { id: n, .. }

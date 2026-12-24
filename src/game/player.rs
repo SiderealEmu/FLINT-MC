@@ -3,7 +3,7 @@
 
 use super::inventory::{self, Inventory};
 use super::item::ItemStack;
-use super::{Edition, EventTx, PlayerSnapshot, Pos};
+use super::{Busy, DigOn, Edition, EventTx, PlayerSnapshot, Pos};
 use crate::nbt::{self, Compound, Picked, Tag, Want};
 use crate::plugin::Onlookers;
 use std::borrow::Cow;
@@ -23,6 +23,38 @@ pub struct Dig {
     pub stage: i8,
     /// It ends by itself (`Dig::WhenDue`).
     pub when_due: bool,
+    /// How far it has come, tick by tick: a Bedrock game adds up what each tick does to the
+    /// block, where Java's server takes the pace of the moment for all of them.
+    pub done: f32,
+    /// How long the block takes at the pace that Bedrock players last heard of.
+    pub ticks: u16,
+}
+
+impl Dig {
+    /// How far it is through by now, with what the last tick did to it.
+    pub fn progress(&self, per_tick: f32, now: u64, adds_up: bool) -> f32 {
+        if adds_up { self.done } else { per_tick * (now - self.start + 1) as f32 }
+    }
+}
+
+/// A click that a plugin's block took. To a Java client it is a block that takes none, so its
+/// game goes on as with a click on stone (`Minecraft.startUseItem`): it uses the item in the
+/// main hand, then clicks with the other hand, then uses what that one holds.
+#[derive(Clone, Copy)]
+pub struct Answered {
+    pub tick: u64,
+    /// Of the last packet of these, which are numbered one after the other.
+    pub seq: i32,
+    pub step: ClickStep,
+}
+
+/// The packets of one press of the use button, in their order.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ClickStep {
+    MainOnBlock,
+    MainItem,
+    OffOnBlock,
+    OffItem,
 }
 
 /// An item being used (eaten, drunk, a shield raised...).
@@ -173,6 +205,8 @@ pub struct Player {
     /// A block the client said it finished before the server agreed: it breaks when its
     /// progress reaches 1, whatever is dug by then (`hasDelayedDestroy`).
     pub late_dig: Option<Dig>,
+    /// A plugin's block took the last click, which a Java client does not know.
+    pub answered: Option<Answered>,
     /// Items whose rest a Java client has yet to be told the end of, and the tick of it.
     pub resting: Vec<(std::borrow::Cow<'static, str>, u64)>,
     pub using: Option<Using>,
@@ -691,6 +725,7 @@ impl Player {
             dig: None,
             dug: Default::default(),
             late_dig: None,
+            answered: None,
             resting: Vec::new(),
             using: None,
             attack_ticker: 0,
@@ -1167,6 +1202,30 @@ impl Player {
         use crate::world::dim::Dim;
         let dim = c.str("Dimension").map(Dim::from_key).or_else(|| c.int("Dimension").map(|i| Dim::from_key(&i.to_string())))?;
         Some(dim.filter(|d| d.made() == c.int(WORLD_NUMBER).unwrap_or(0) as u64))
+    }
+
+    /// What their hands are at, for the process that carries on after a live update.
+    pub fn busy(&self, tick: u64) -> Busy {
+        let on = |d: &Dig| DigOn { at: [d.x, d.y, d.z], ticks: tick - d.start, face: d.face, stage: d.stage, when_due: d.when_due, done: d.done, pace: d.ticks };
+        let (at, start, stage) = self.dug;
+        Busy {
+            dig: self.dig.as_ref().map(on),
+            late: self.late_dig.as_ref().map(on),
+            // (Of a block given up long ago nobody hears again.)
+            dug: (start > 0 && tick - start < 6000).then(|| DigOn { at, ticks: tick - start, stage, ..DigOn::default() }),
+            using: self.using.as_ref().map(|u| (u.hand, tick - u.start)),
+        }
+    }
+
+    /// They go on with it.
+    pub fn go_on(&mut self, busy: &Busy, tick: u64) {
+        let back = |d: DigOn| Dig { x: d.at[0], y: d.at[1], z: d.at[2], start: tick.saturating_sub(d.ticks), face: d.face, stage: d.stage, when_due: d.when_due, done: d.done, ticks: d.pace };
+        (self.dig, self.late_dig) = (busy.dig.map(back), busy.late.map(back));
+        self.dug = busy.dug.map(|d| (d.at, tick.saturating_sub(d.ticks), d.stage)).unwrap_or_default();
+        self.using = busy.using.and_then(|(hand, ticks)| {
+            let item = if hand == 0 { self.inv.held() } else { &self.inv.slots[super::inventory::OFFHAND] };
+            (!item.is_empty()).then(|| Using { hand, start: tick.saturating_sub(ticks), item: item.id })
+        });
     }
 
     /// Apply a save file. Returns the saved position, if any.
