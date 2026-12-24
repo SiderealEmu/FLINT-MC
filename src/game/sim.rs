@@ -1160,6 +1160,7 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
     sim.each_level(|s| s.save_mobs(true));
     sim.save_all_blocking();
     sim.save_cmd();
+    crate::files::settle(true);
     if let Some(reply) = stopped {
         let _ = reply.send(());
     }
@@ -1292,6 +1293,8 @@ impl Sim {
     /// A live update starts (`ToGame::Freeze`): take everyone out as if they had left, but
     /// quietly, and save everything.
     fn freeze(&mut self) -> super::Frozen {
+        // (Players wait: the next process finds the files as this one left them, on the disk or not.)
+        let _hurry = crate::files::hurry();
         self.shows_end();
         self.recordings_end();
         let of = |p: &Player| {
@@ -1312,6 +1315,7 @@ impl Sim {
         self.each_level(|s| s.save_mobs(true));
         self.save_all_blocking();
         self.save_cmd();
+        crate::files::settle(false);
         self.history_rests();
         log::info!("Game saved and paused for the update ({} player(s) carried over)", players.len());
         super::Frozen { next_entity_id: self.next_id, players }
@@ -2569,6 +2573,7 @@ impl Sim {
                 self.each_level(|s| s.save_mobs(true));
                 self.save_all_blocking();
                 self.save_cmd();
+                crate::files::settle(true);
                 let _ = reply.send(());
             }
             ToGame::Hold { dirs, reply } => _ = reply.send(self.this_moment(dirs)),
@@ -2639,9 +2644,7 @@ impl Sim {
         for id in old {
             self.enter_player(id);
             self.kick(id, why.clone());
-            self.cmd.back_at_once = true;
             self.leave(id);
-            self.cmd.back_at_once = false;
         }
     }
 
@@ -3161,6 +3164,10 @@ impl Sim {
             self.save_time();
             self.save_stashes(false);
             self.stats_save_all();
+            self.adv_save_all();
+            self.save_beside();
+            // (All of one tick, so that what went from a chest to a player is in one of them.)
+            self.cmd.control.save_chunks.notify_one();
         }
         // (With nobody left the game may stand still from here on.)
         let last = self.players.nobody() && !self.awake_while_empty();
@@ -3319,7 +3326,7 @@ impl Sim {
         self.send_player_moves();
         self.store_containers();
         if self.tick % SAVE_INTERVAL == 0 {
-            self.save_mobs(false);
+            self.save_mobs_soon();
             self.store_gateways();
             self.store_listeners();
             self.store_spawners();
@@ -5989,12 +5996,21 @@ impl Sim {
         self.store_machines();
     }
 
+    /// Have what is kept beside the world saved with it.
+    fn save_beside(&mut self) {
+        self.with_plugins(|rt, _| rt.save());
+        if let Some(l) = &self.log {
+            l.save();
+        }
+    }
+
     fn save_all_blocking(&mut self) {
         self.save_all_with(|s| s.save_mobs(false));
     }
 
     /// `mobs` saves the entities of each level.
     fn save_all_with(&mut self, mut mobs: impl FnMut(&mut Sim)) {
+        self.save_beside();
         self.adv_save_all();
         self.stats_save_all();
         self.save_maps();

@@ -1406,6 +1406,8 @@ pub struct Control {
     /// The autosave waits a moment for the game to bring the world's copy of the containers up to
     /// date.
     pub about_to_save: std::sync::atomic::AtomicBool,
+    /// The game saved players and mobs just now, and it is the chunks' turn.
+    pub save_chunks: tokio::sync::Notify,
     /// The autosave found hardly any room on the disk: operators are to be told.
     pub low_disk: std::sync::atomic::AtomicBool,
     /// When the game task began the step it is running (`now_millis`), 0 while it waits for
@@ -1433,6 +1435,7 @@ impl Default for Control {
             stop: Default::default(),
             no_autosave: Default::default(),
             about_to_save: Default::default(),
+            save_chunks: Default::default(),
             low_disk: Default::default(),
             busy_since: Default::default(),
             tick_millis: Default::default(),

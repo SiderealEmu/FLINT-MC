@@ -140,8 +140,9 @@ pub struct Config {
     /// How chunks are compressed in region files: "deflate", "lz4" or "none" (vanilla
     /// region-file-compression). Chunks already saved are read whatever they use.
     pub region_file_compression: String,
-    /// Write each saved chunk through to the disk before going on (vanilla
-    /// sync-chunk-writes); off, the system writes them when it likes.
+    /// Have saved chunks on the disk before the region file names them (vanilla
+    /// sync-chunk-writes); off, the system writes them when it likes, and a power cut can cost
+    /// chunks.
     pub sync_chunk_writes: bool,
     /// The management server (vanilla management-server-*): a JSON-RPC API over WebSocket
     /// for tools that run the server.
@@ -849,7 +850,8 @@ entity_broadcast_range_percentage = 100
 # How chunks are compressed in region files: "deflate", "lz4" (faster, bigger files) or
 # "none". Chunks saved before are still read.
 region_file_compression = "deflate"
-# Write every saved chunk through to the disk at once (safer when the machine loses power).
+# Wait until saved chunks are on the disk before the old ones are given up. (Without it, a
+# machine that loses its power may lose chunks. A crash of the server costs none either way.)
 sync_chunk_writes = true
 # The management server: a JSON-RPC API over WebSocket (the same as vanilla's) that tools use
 # to read and change the allowlist, bans, operators, settings and game rules, and to hear
@@ -1193,7 +1195,7 @@ static CONFIG_PATH: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLoc
 pub fn save_setting(key: &str, value: &str) {
     let Some(path) = CONFIG_PATH.get() else { return };
     let text = std::fs::read_to_string(path).unwrap_or_default();
-    if let Err(e) = std::fs::write(path, set_top_level(&text, key, value)) {
+    if let Err(e) = crate::files::replace(path, set_top_level(&text, key, value).as_bytes()) {
         log::warn!("Could not save {key} to {}: {e}", path.display());
     }
 }

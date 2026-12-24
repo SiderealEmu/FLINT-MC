@@ -203,7 +203,7 @@ impl Rules {
                 powers.iter().for_each(|p| text.push_str(&format!("{way} {id} {}\n", p.name())));
             }
         }
-        std::fs::write(folder.join(FILE), text)
+        crate::files::replace(&folder.join(FILE), text.as_bytes())
     }
 }
 

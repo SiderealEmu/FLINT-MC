@@ -1,0 +1,295 @@
+//! Small files (players, scores, the time of day, lists of operators...), written so that a
+//! server that is killed, or a machine that loses its power, leaves the old file or the new one,
+//! and never half of either: the new one is made beside the old, and takes its place once it is
+//! on the disk.
+//!
+//! Waiting for the disk takes many milliseconds on some, so the running game does not do it:
+//! `write` leaves the file to a thread, and `read` knows what still waits. `settle` waits until
+//! nothing does.
+
+use parking_lot::{Condvar, Mutex};
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+/// What is added to a file's name while it is being written.
+pub const PASSING: &str = ".part";
+
+#[derive(Default)]
+struct Waiting {
+    /// What is to be written, by the file's path.
+    files: BTreeMap<PathBuf, Arc<Vec<u8>>>,
+    /// What could not be written (the disk is full), for another try with the next one.
+    failed: BTreeMap<PathBuf, Arc<Vec<u8>>>,
+    /// Whose trouble the log knows of.
+    told: BTreeSet<PathBuf>,
+    /// In their place already, but maybe not on the disk.
+    loose: BTreeSet<PathBuf>,
+    thread: bool,
+}
+
+impl Waiting {
+    fn forget(&mut self, path: &Path) {
+        self.files.remove(path);
+        self.failed.remove(path);
+    }
+
+    fn try_again(&mut self) {
+        let failed = std::mem::take(&mut self.failed);
+        failed.into_iter().for_each(|(p, b)| _ = self.files.entry(p).or_insert(b));
+    }
+}
+
+static WAITING: Mutex<Waiting> = Mutex::new(Waiting { files: BTreeMap::new(), failed: BTreeMap::new(), told: BTreeSet::new(), loose: BTreeSet::new(), thread: false });
+static MORE: Condvar = Condvar::new();
+/// Held by whoever writes a file. (Taken before `WAITING`, never after.)
+static WRITING: Mutex<()> = Mutex::new(());
+/// Whether `write` leaves files to the thread.
+static LATER: AtomicBool = AtomicBool::new(false);
+
+/// How many are in a `Hurry`.
+static HURRY: AtomicUsize = AtomicUsize::new(0);
+
+/// While one of these is there, `replace` and its like wait for no disk either (the game
+/// stands still for players): the thread sees to it afterwards.
+pub struct Hurry(());
+
+pub fn hurry() -> Hurry {
+    HURRY.fetch_add(1, Ordering::AcqRel);
+    Hurry(())
+}
+
+impl Drop for Hurry {
+    fn drop(&mut self) {
+        HURRY.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// From now on `write` waits for no disk.
+pub fn write_later() {
+    LATER.store(true, Ordering::Release);
+}
+
+/// `bytes` in a file, in place of what was there. `sync`: on the disk, too.
+pub fn put(path: &Path, bytes: &[u8], sync: bool) -> io::Result<()> {
+    put_keeping(path, bytes, sync, None)
+}
+
+fn put_keeping(path: &Path, bytes: &[u8], sync: bool, old: Option<&Path>) -> io::Result<()> {
+    // (The file a link leads to, not the link.)
+    let real = if path.is_symlink() { std::fs::canonicalize(path)? } else { path.to_path_buf() };
+    let mut tmp = real.clone().into_os_string();
+    tmp.push(PASSING);
+    let tmp = PathBuf::from(tmp);
+    let made = std::fs::File::create(&tmp).and_then(|mut f| {
+        if let Ok(old) = std::fs::metadata(&real) {
+            let _ = f.set_permissions(old.permissions());
+        }
+        f.write_all(bytes)?;
+        if sync { f.sync_all() } else { Ok(()) }
+    });
+    if let (Ok(()), Some(old)) = (&made, old) {
+        let _ = std::fs::rename(&real, old);
+    }
+    if let Err(e) = made.and_then(|()| std::fs::rename(&tmp, &real)) {
+        let _ = std::fs::remove_file(&tmp);
+        // (A file by itself in a container can be written, but not replaced.)
+        return if e.kind() == io::ErrorKind::ResourceBusy { std::fs::write(&real, bytes) } else { Err(e) };
+    }
+    if sync {
+        sync_folder(&real);
+    }
+    Ok(())
+}
+
+/// That a file has another name now is on the disk as well.
+#[cfg(unix)]
+fn sync_folder(of: &Path) {
+    if let Some(dir) = of.parent() {
+        let _ = std::fs::File::open(if dir.as_os_str().is_empty() { Path::new(".") } else { dir }).and_then(|d| d.sync_all());
+    }
+}
+
+/// (Windows writes names down by itself.)
+#[cfg(not(unix))]
+fn sync_folder(_: &Path) {}
+
+/// `put` right now, whatever waits for this file.
+pub fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    crate::backup::gate::pass();
+    let _one = WRITING.lock();
+    WAITING.lock().forget(path);
+    now(path, bytes, None)
+}
+
+/// The same, and what was there goes on as the file `old`. (For a moment there may be that one
+/// only.)
+pub fn replace_keeping(path: &Path, bytes: &[u8], old: &Path) -> io::Result<()> {
+    crate::backup::gate::pass();
+    now(path, bytes, Some(old))
+}
+
+fn now(path: &Path, bytes: &[u8], old: Option<&Path>) -> io::Result<()> {
+    // (Tests make thousands of worlds, and nobody pulls their plug.)
+    let sync = cfg!(not(test)) && HURRY.load(Ordering::Acquire) == 0;
+    put_keeping(path, bytes, sync, old)?;
+    if !sync {
+        firm_up(path);
+    }
+    Ok(())
+}
+
+/// A file that others write is to be on the disk soon.
+pub fn firm_up(path: &Path) {
+    let mut w = WAITING.lock();
+    w.loose.insert(path.to_path_buf());
+    start(&mut w);
+    MORE.notify_all();
+}
+
+/// Have the thread run. False: it does not.
+fn start(w: &mut Waiting) -> bool {
+    if !w.thread && LATER.load(Ordering::Acquire) {
+        w.thread = std::thread::Builder::new().name("files".into()).spawn(work).is_ok();
+    }
+    w.thread
+}
+
+/// Put `bytes` in a file, soon: in a running server a thread does it, and tells of what goes
+/// wrong. Its folder has to be there.
+pub fn write(path: &Path, bytes: Vec<u8>) -> io::Result<()> {
+    if !LATER.load(Ordering::Acquire) {
+        return replace(path, &bytes);
+    }
+    let mut w = WAITING.lock();
+    w.forget(path);
+    w.try_again();
+    w.files.insert(path.to_path_buf(), Arc::new(bytes));
+    if !start(&mut w) {
+        drop(w);
+        settle(true);
+        return Ok(());
+    }
+    MORE.notify_all();
+    Ok(())
+}
+
+/// What is in a file, or will be.
+pub fn read(path: &Path) -> io::Result<Vec<u8>> {
+    {
+        let w = WAITING.lock();
+        if let Some(b) = w.files.get(path).or_else(|| w.failed.get(path)) {
+            return Ok(b.to_vec());
+        }
+    }
+    std::fs::read(path)
+}
+
+/// `read`, as text.
+pub fn read_text(path: &Path) -> io::Result<String> {
+    String::from_utf8(read(path)?).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+}
+
+/// Write one of the files that wait. False: none does.
+fn next(sync: bool) -> bool {
+    let _one = WRITING.lock();
+    let Some((path, bytes)) = WAITING.lock().files.first_key_value().map(|(p, b)| (p.clone(), b.clone())) else { return false };
+    let done = put(&path, &bytes, sync);
+    let mut w = WAITING.lock();
+    // (Unless there is a newer one by now. `read` found it here until it was in its place.)
+    let last = w.files.get(&path).is_some_and(|b| Arc::ptr_eq(b, &bytes));
+    if last {
+        w.files.remove(&path);
+    }
+    if done.is_ok() && w.told.remove(&path) {
+        log::info!("{} is saved after all", path.display());
+    }
+    match done {
+        Ok(()) if sync => {}
+        Ok(()) => {
+            w.loose.insert(path);
+            MORE.notify_all();
+        }
+        // (A world that a plugin removed takes its folders along.)
+        Err(_) if path.parent().is_some_and(|d| !d.exists()) => {}
+        Err(e) => {
+            if w.told.insert(path.clone()) {
+                log::error!("could not save {}: {e} (Flint keeps trying)", path.display());
+            }
+            if last {
+                w.failed.insert(path, bytes);
+            }
+        }
+    }
+    true
+}
+
+/// Return once all files are in their places. Without `sync` they may reach the disk a little
+/// later.
+pub fn settle(sync: bool) {
+    WAITING.lock().try_again();
+    while next(sync) {}
+    if sync {
+        while firm() {}
+    }
+}
+
+/// Have one of the `loose` files on the disk. False: none is left.
+fn firm() -> bool {
+    let _one = WRITING.lock();
+    let Some(path) = WAITING.lock().loose.pop_first() else { return false };
+    let _ = std::fs::File::options().write(true).open(&path).and_then(|f| f.sync_all());
+    sync_folder(&path);
+    true
+}
+
+fn work() {
+    loop {
+        crate::backup::gate::pass();
+        if next(true) || firm() {
+            continue;
+        }
+        let mut w = WAITING.lock();
+        if w.files.is_empty() && w.loose.is_empty() {
+            crate::memory::rest();
+            MORE.wait(&mut w);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_is_replaced_whole() {
+        let dir = std::env::temp_dir().join(format!("flint-files-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.json");
+        write(&file, b"one".to_vec()).unwrap();
+        replace(&file, b"two").unwrap();
+        assert_eq!(read_text(&file).unwrap(), "two");
+        // What waits is read as if it were there, and comes to its place.
+        WAITING.lock().files.insert(file.clone(), Arc::new(b"three".to_vec()));
+        assert_eq!((read(&file).unwrap(), std::fs::read(&file).unwrap()), (b"three".to_vec(), b"two".to_vec()));
+        settle(false);
+        settle(true);
+        assert_eq!(std::fs::read(&file).unwrap(), b"three");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "nothing is left beside it");
+        assert!(replace(&dir.join("no folder/a"), b"x").is_err());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+            std::os::unix::fs::symlink(&file, dir.join("link")).unwrap();
+            replace(&dir.join("link"), b"four").unwrap();
+            assert!(dir.join("link").is_symlink());
+            assert_eq!(std::fs::read(&file).unwrap(), b"four");
+            assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

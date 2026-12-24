@@ -647,7 +647,7 @@ fn java_load_order(all: &mut Vec<[i32; 3]>) {
 }
 
 pub(crate) fn read_gzip_nbt(path: &Path) -> io::Result<Compound> {
-    let raw = std::fs::read(path)?;
+    let raw = crate::files::read(path)?;
     let mut out = Vec::new();
     flate2::read::GzDecoder::new(&raw[..]).read_to_end(&mut out)?;
     nbt::read_root(&out).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
@@ -658,10 +658,7 @@ pub(crate) fn write_gzip_nbt(path: &Path, c: &Compound) -> io::Result<()> {
     nbt::write_root(c, &mut raw);
     let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
     gz.write_all(&raw)?;
-    let tmp = path.with_extension("dat_new");
-    crate::backup::gate::pass();
-    std::fs::write(&tmp, gz.finish()?)?;
-    std::fs::rename(tmp, path)
+    crate::files::write(path, gz.finish()?)
 }
 
 /// Write vanilla saved data: `data/minecraft/<name>.dat` = `{data: ..., DataVersion}`.
@@ -707,6 +704,25 @@ pub fn level_difficulty_locked(dir: &Path, set: Option<bool>) -> bool {
     read_gzip_nbt(&dir.join("level.dat")).ok().and_then(|l| l.compound("Data")?.compound("difficulty_settings")?.get("locked")?.as_i64()).is_some_and(|v| v != 0)
 }
 
+/// See to it that a world's level.dat can be read: if it cannot, or is not there, the one before
+/// it takes its place, as in vanilla. (Without one, a new world would be made over the old.)
+pub fn find_level_dat(dir: &Path) -> io::Result<()> {
+    let (level, old) = (dir.join("level.dat"), dir.join("level.dat_old"));
+    let wrong = match read_gzip_nbt(&level) {
+        Ok(_) => return Ok(()),
+        Err(e) => e,
+    };
+    let missing = wrong.kind() == io::ErrorKind::NotFound;
+    if read_gzip_nbt(&old).is_err() {
+        return if missing { Ok(()) } else { Err(io::Error::new(wrong.kind(), format!("{} cannot be read: {wrong}", level.display()))) };
+    }
+    log::error!("{} {}: the one before it is used", level.display(), if missing { "is missing".into() } else { format!("cannot be read ({wrong})") });
+    if !missing {
+        std::fs::rename(&level, dir.join("level.dat_corrupted"))?;
+    }
+    crate::files::replace(&level, &std::fs::read(&old)?)
+}
+
 /// Change level.dat's `Data` compound in place.
 pub(crate) fn update_level_dat(dir: &Path, f: impl FnOnce(&mut Compound)) -> io::Result<()> {
     // (One at a time: each writes back what the others left.)
@@ -739,6 +755,7 @@ impl World {
     /// caller sees to it that `search_spawn` runs.
     pub fn open_prepared(dir: &Path, compression_level: u32, java_threshold: i32, opts: &GenOptions, prepared: Option<Prepared>) -> io::Result<Arc<Self>> {
         let level_path = dir.join("level.dat");
+        find_level_dat(dir)?;
         let mut created = false;
         if !level_path.exists() {
             std::fs::create_dir_all(dir.join("data/minecraft"))?;
@@ -754,7 +771,6 @@ impl World {
                 data.insert("initialized", Tag::Byte(0));
                 data.insert(past::ALL_NEW, Tag::Byte(1));
             }
-            write_gzip_nbt(&level_path, &level)?;
             let mut ws = {
                 let mut out = Vec::new();
                 flate2::read::GzDecoder::new(NEW_WORLD_GEN).read_to_end(&mut out)?;
@@ -772,6 +788,8 @@ impl World {
                 data.insert("generate_structures", Tag::Byte(opts.structures as i8));
             }
             write_gzip_nbt(&dir.join("data/minecraft/world_gen_settings.dat"), &ws)?;
+            // (Last: with it, there is a world here.)
+            write_gzip_nbt(&level_path, &level)?;
             created = true;
         }
         let prepared = match prepared {
@@ -952,6 +970,13 @@ impl Prepared {
         // The terrain generator: from data/minecraft/world_gen_settings.dat, or level.dat's
         // WorldGenSettings in worlds older than 26.x.
         let gen_settings = gen_settings_of(dir);
+        let file = dir.join("data/minecraft/world_gen_settings.dat");
+        if file.exists()
+            && let Err(e) = read_gzip_nbt(&file)
+        {
+            // (With other settings new land would not fit the land that is there.)
+            return Err(format!("{} cannot be read ({e}). It says what the world's land is made of: put it back from a backup", file.display()));
+        }
         // (Tests share a process: only those with packs, in one of their own, differ.)
         if cfg!(not(test)) || crate::data::start_files::any() {
             dim::install(&dimgen::list(gen_settings.as_ref())?)?;
@@ -982,6 +1007,7 @@ impl World {
     /// there is no such world yet (opening creates it), or when its settings cannot be used
     /// (opening says why).
     pub fn prepare(dir: &Path, opts: &GenOptions) -> Option<Prepared> {
+        find_level_dat(dir).ok()?;
         dir.join("level.dat").exists().then(|| Prepared::new(dir, opts).ok()).flatten()
     }
 
@@ -2559,6 +2585,13 @@ impl World {
         });
     }
 
+    /// What was saved is on the disk, and there to stay.
+    fn flush_regions(&self) {
+        if let Err(e) = self.store.lock().flush() {
+            log::error!("flushing region files failed: {e}");
+        }
+    }
+
     /// Save every changed chunk. Returns how many were written.
     pub fn save_all(&self) -> usize {
         self.light_up();
@@ -2572,9 +2605,7 @@ impl World {
             }
         }
         self.save_begun();
-        if let Err(e) = self.store.lock().flush() {
-            log::error!("flushing region files failed: {e}");
-        }
+        self.flush_regions();
         self.save_map_references();
         n
     }
@@ -2623,6 +2654,7 @@ impl World {
                 }
             }
         }
+        self.flush_regions();
         n
     }
 
@@ -3089,6 +3121,30 @@ mod tests {
         w.set_block(40, -60, 0, furnace);
         w.set_block(3, -60, 0, registry().with_prop(hopper, "enabled", "false"));
         assert_eq!(turns(&w), [3, -9, 5, 20, 40]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A world without its level.dat, or with a broken one, goes on with the one before it, and
+    /// is not made anew.
+    #[test]
+    fn the_level_dat_before_is_used() {
+        let dir = std::env::temp_dir().join(format!("flint-level-old-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        drop(World::open(&dir, 1, 256).unwrap());
+        let (level, old) = (dir.join("level.dat"), dir.join("level.dat_old"));
+        update_level_dat(&dir, |d| _ = d.insert("LevelName", Tag::String("mine".into()))).unwrap();
+        let name = || read_gzip_nbt(&level).unwrap().compound("Data").unwrap().get("LevelName").cloned();
+        let mine = name();
+        std::fs::rename(&level, &old).unwrap();
+        drop(World::open(&dir, 1, 256).unwrap());
+        assert_eq!(name(), mine);
+        std::fs::write(&level, b"half").unwrap();
+        drop(World::open(&dir, 1, 256).unwrap());
+        assert_eq!((name(), std::fs::read(dir.join("level.dat_corrupted")).unwrap()), (mine, b"half".to_vec()));
+        // Neither can be read: that is no reason to make a new world over this one.
+        std::fs::write(&level, b"half").unwrap();
+        std::fs::write(&old, b"half").unwrap();
+        assert!(World::open(&dir, 1, 256).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

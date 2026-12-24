@@ -395,7 +395,7 @@ impl Stats {
     }
 
     pub fn load(world: &Path, uuid: &Uuid) -> Stats {
-        match std::fs::read_to_string(path(world, uuid)) {
+        match crate::files::read_text(&path(world, uuid)) {
             Ok(text) => Stats::from_json(&text),
             Err(_) => Stats::default(),
         }
@@ -410,9 +410,7 @@ pub fn write_file(path: &Path, text: &str) {
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    let tmp = path.with_extension("json.tmp");
-    crate::backup::gate::pass();
-    if let Err(e) = std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, path)) {
+    if let Err(e) = crate::files::write(path, text.into()) {
         log::error!("Couldn't save stats to {}: {e}", path.display());
     }
 }
