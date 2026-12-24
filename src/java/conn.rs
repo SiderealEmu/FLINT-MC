@@ -1051,7 +1051,10 @@ async fn login(
     game.set_listing(id, allows_listing);
     game.send(ToGame::SkinLayers { id, parts: worn.0, left_handed: worn.1 });
     let mut tune = tune::Tune::new(&cfg, peer.ip(), asked.unwrap_or((cfg.max_view() as i32).min(tune::UNSAID_VIEW)), particles);
-    tune.tuner.empty_trip(trip);
+    // (1.20.1 says nothing at the end of the login.)
+    if c.protocol() >= super::older::V1_20_2 {
+        tune.tuner.empty_trip(trip);
+    }
     let view = tune.tuner.view() as u32;
     log::debug!("{name} plays on a {}: view distance {view}, asked for {}", tune.tuner.device.describe(), asked.map_or("the default".to_string(), |v| v.to_string()));
     let mut p = Play::new(c, &cfg, &game, &join, name.into(), uuid, properties, view, tune, sim_view, allows_listing);
@@ -2900,6 +2903,10 @@ impl Play {
                 if !(0..6).contains(&face) || !(0..2).contains(&hand) {
                     return Err(err("bad use_item_on"));
                 }
+                if self.awaiting_tp != 0 {
+                    self.game.send(ToGame::ClickTooSoon { id: me, x, y, z, face: face as u8, seq });
+                    return Ok(());
+                }
                 self.game.send(ToGame::UseItemOn { id: me, hand: hand as u8, x, y, z, face: face as u8, cursor, sneaking: self.sneaking, seq });
             }
             sb::USE_ITEM => {
@@ -3414,7 +3421,9 @@ impl Play {
                 // The one who broke it has seen it break, unless the server did the
                 // digging for them (a plugin's block).
                 let own = *by == self.id && !self.shows_own_break([*x, *y, *z]);
-                if !own && self.loaded.contains(&ChunkPos::of_block(*x, *z)) && !self.plugin_break_effect([*x, *y, *z], *state) {
+                let off = [self.pos.x - *x as f64, self.pos.y - *y as f64, self.pos.z - *z as f64];
+                let near = off.iter().map(|d| d * d).sum::<f64>() < 64.0 * 64.0; // (`levelEvent`)
+                if !own && near && self.loaded.contains(&ChunkPos::of_block(*x, *z)) && !self.plugin_break_effect([*x, *y, *z], *state) {
                     // `StrawBedBlock.spawnDestroyParticles`: no sound unless someone breaks it.
                     let quiet = *by <= 0 && crate::data::blocks::registry().acts_as(*state) == "straw_bed";
                     self.c.send(cb::LEVEL_EVENT, |b| {
@@ -4258,6 +4267,11 @@ impl Play {
                 self.c.wr.end_shared(wire, &mut run);
             }
             Event::SoundFrom { id, pos, java, volume, pitch, source } if *id != self.id && !self.entities.contains(id) && !self.mobs.contains(id) => {
+                // (Vanilla's client is silent about whom it does not know: a horn from beyond its
+                // view. What is about to appear is heard all the same.)
+                if (pos[0] - self.pos.x).abs().max((pos[2] - self.pos.z).abs()) > self.view as f64 * 16.0 {
+                    return;
+                }
                 self.event(&Event::MobSound { java, bedrock: "", pos: *pos, volume: *volume, pitch: *pitch, source: *source, entity: "", baby: false, block: 0 })
             }
             Event::SoundFrom { id, java, volume, pitch, source, .. } => self.c.send(cb::SOUND_ENTITY, |b| {

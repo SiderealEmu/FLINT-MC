@@ -1568,8 +1568,10 @@ impl Sim {
                     self.set_block(x, y, z, state, true);
                     region.invalidate(x, z);
                 }
-                Action::DestroyBlock { pos: [x, y, z], drop, .. } => {
+                Action::DestroyBlock { pos: [x, y, z], drop, by } => {
+                    let noted = self.noted_as_mob(by);
                     self.destroy_block_world([x, y, z], drop, 512);
+                    self.noted_back(noted);
                     region.invalidate(x, z);
                 }
                 Action::Sound { java, bedrock, pos, volume, pitch, source, mob, block } => match mob {
@@ -1913,7 +1915,9 @@ impl Sim {
                 }
                 Action::TakeBlock { by, pos, state } => {
                     if self.world.get_block(pos[0], pos[1], pos[2]) == state && self.mobs.list.get(&by).is_some_and(|m| m.alive()) {
+                        let noted = self.noted_as_mob(by);
                         self.remove_block(pos, false);
+                        self.noted_back(noted);
                         region.invalidate(pos[0], pos[2]);
                         let held = crate::data::blocks::registry().block_of(state).default;
                         // Only a block that is gone is carried off (a plugin may have kept it).
@@ -1923,7 +1927,11 @@ impl Sim {
                         }
                     }
                 }
-                Action::PlaceCarried { by, pos, state } => self.place_carried(by, pos, state, &region),
+                Action::PlaceCarried { by, pos, state } => {
+                    let noted = self.noted_as_mob(by);
+                    self.place_carried(by, pos, state, &region);
+                    self.noted_back(noted);
+                }
                 Action::Fight(ev) => self.fight_event(ev),
                 Action::Mount { passenger, vehicle, force } => self.mount(passenger, vehicle, force),
                 Action::Dismount { id } => self.stop_riding(id),

@@ -894,7 +894,9 @@ async fn run_inner(ctx: &Ctx, exe: PathBuf, rewind: Option<Rewind>) -> Result<St
             let go = move || {
                 crate::world::region::RegionStore::let_go(&world);
                 let stop = AtomicBool::new(false);
-                crate::backup::restore::stage(&backups, number, &world, &stop).and_then(|()| crate::backup::restore::commit(&backups, number, &world))
+                crate::backup::restore::stage(&backups, number, &world, &stop).and_then(|()| crate::backup::restore::commit(&backups, number, &world))?;
+                crate::backup::restored(&backups, number);
+                Ok::<_, std::io::Error>(())
             };
             tokio::task::spawn_blocking(go).await.map_err(|e| e.to_string()).and_then(|r| r.map_err(|e| e.to_string()))
         }
@@ -996,7 +998,6 @@ async fn run_inner(ctx: &Ctx, exe: PathBuf, rewind: Option<Rewind>) -> Result<St
         }
     });
     if let Some(r) = rewind {
-        crate::backup::restored(&r.backups, r.number);
         std::mem::forget(r.busy);
     }
     let pid = child.id();
