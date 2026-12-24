@@ -203,15 +203,17 @@ You can also take one whenever you want, in the console or, as an operator, in t
 | `backup restore 2` | Takes the world back to number 2. It asks you to confirm first. |
 
 A restore takes back everything: the land, and what players carry. The world as it was just before is
-backed up first, so you can change your mind. On Linux and Mac players stay connected during a restore. On Windows, stop the
-server first and type this in [a terminal in its folder](#11-when-something-goes-wrong):
+backed up first, so you can change your mind. Players stay connected during a restore.
+
+If the server no longer starts, type this in [a terminal in its folder](#11-when-something-goes-wrong). It lists your backups,
+and takes the world back to number 2:
 
 ```
-.\flint.exe --backups
-.\flint.exe --restore 2
+./flint --backups
+./flint --restore 2
 ```
 
-On a Mac or Linux the same works with `./flint` in front, for example when the server no longer starts.
+On Windows, write `.\flint.exe` instead of `./flint`.
 
 **Copy your backups to another disk or computer now and then.** They don't help when the disk they are on
 breaks. Copy the `backups` folder, and with it `flint.toml`, the `plugins` folder, all files that end in `.json`, and `nethernet-key.pem`:
