@@ -45,7 +45,11 @@ pub fn read(t: &'static Tables, r: &mut Reader) -> DResult<ItemStack> {
 
 /// A tag of a client's: with an empty name before 1.20.2.
 pub fn read_tag(t: &'static Tables, r: &mut Reader) -> DResult<Option<Compound>> {
-    if t.protocol >= V1_20_2 || r.peek_rest().first() == Some(&0) {
+    if r.peek_rest().first() == Some(&0) {
+        r.skip(1)?;
+        return Ok(None);
+    }
+    if t.protocol >= V1_20_2 {
         return Ok(match crate::game::item::read_nbt(r)? {
             Tag::Compound(c) => Some(c),
             _ => None,

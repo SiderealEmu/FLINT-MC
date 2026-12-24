@@ -30,10 +30,6 @@ fn string(s: impl Into<String>) -> Tag {
     Tag::String(s.into())
 }
 
-fn short(s: &str) -> &str {
-    s.strip_prefix("minecraft:").unwrap_or(s)
-}
-
 /// One entry of a registry.
 pub fn element(t: &'static Tables, registry: &str, name: &str) -> Option<Compound> {
     let v = crate::vanilla::datapack().get(&format!("{registry}/{name}"))?;

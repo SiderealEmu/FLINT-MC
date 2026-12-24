@@ -289,6 +289,7 @@ fn registries_like_the_old_packs() {
 #[test]
 fn tags_come_back_as_what_they_were() {
     let stacks = [
+        "grass_block",
         "diamond_pickaxe[damage=5,enchantments={efficiency:3},repair_cost=2,unbreakable={}]",
         "stone[custom_name={text:a,color:red},lore=[b,{translate:block.minecraft.stone}]]",
         "leather_boots[dyed_color=1193046,trim={material:gold,pattern:coast}]",
