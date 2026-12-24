@@ -164,6 +164,10 @@ what it sends.
   places. Changes in chunks near each other are lit in one go. Blinking copper bulbs all over a
   field cost a quarter of what they did with a queue, rows of slime blocks that pistons push two
   thirds, and a new chunk's light half.
+- **Busy containers take turns.** What furnaces, hoppers and chests hold is written into the
+  world's copy, the one that is saved, only now and then. Each has its own moment within ten
+  seconds, so thousands of them never make one tick long: with 9,000 working furnaces the slowest
+  tick takes 8 ms, where it took 34 when all were written together.
 - **Machines at rest cost nothing.** Vanilla asks every hopper, furnace and brewing stand each
   tick whether it has something to do. In Flint one that has nothing to do goes to sleep, and
   whatever changes looks for the sleepers beside it: a block, the contents of a chest, an item or
