@@ -286,6 +286,7 @@ async fn resume(mut c: Conn, rec: Record, mut resume_game: Resume, rx: mpsc::Rec
     (c.seal, c.open) = (seal, open);
     c.restore(&rec, uuid);
     resume_game.id = rec.entity_id;
+    c.digging = cracks::Digging::going_on(&resume_game.busy);
     let (tx, events) = crate::game::post::post();
     let skin = c.java_skin();
     c.say_language();
@@ -368,6 +369,7 @@ impl Conn {
         sub.compression = true;
         sub.stage = Stage::Spawning;
         sub.restore(rec, uuid);
+        sub.digging = cracks::Digging::going_on(&rec.busy);
         let resume_game = Resume { id: rec.entity_id, sprinting: rec.sprinting, sneaking: rec.sneaking, from: rec.from.as_ref().and_then(|a| a.there()), busy: rec.busy };
         let (tx, events) = crate::game::post::post();
         let skin = sub.java_skin();

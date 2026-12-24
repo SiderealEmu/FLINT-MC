@@ -383,8 +383,8 @@ pub struct Shown {
     pub asleep: bool,
     /// Its main hand is the left one (`left_handed`).
     pub left: bool,
-    /// A sleeping villager's offset into its bed and head yaw (`sleep_offset`).
-    pub sleep: Option<(f64, f64, f32)>,
+    /// Where a villager in its bed is shown and which way it is turned (`in_bed`).
+    pub sleep: Option<([f64; 3], f32)>,
     /// Displays: where the actor stands relative to the entity (`display::shift`), the
     /// data they were last shown with, and the client's dimension (for text shapes).
     pub shift: [f64; 3],
@@ -524,7 +524,7 @@ impl Shown {
             lift: lift(&s.data),
             asleep: asleep(&s.data),
             left: left_handed(&s.data),
-            sleep: sleep_of(&s.data),
+            sleep: in_bed(&s.data),
             shift,
             display,
             dim: 0,
@@ -1871,8 +1871,11 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
         s = if l.text_only { 0.0 } else { size };
         (width, height) = if l.marker { (0.0, 0.0) } else { (t.width * size, t.height * size) };
     }
-    // Geyser: a sleeper lies in its bed, a small box.
-    if let Some(p) = sleeping_in(d) {
+    // A sleeper lies in its bed, a small box.
+    if in_bed(d).is_some() {
+        // (BDS 1.26.71 tells a villager's client of no bed: the box and the flag are all.)
+        (width, height) = (1.0, 0.3);
+    } else if let Some(p) = sleeping_in(d) {
         out.put(key::BED_POSITION, META_T_POS, |b| {
             b.zz32(p[0]);
             b.zz32(p[1]);
@@ -1939,11 +1942,6 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
     out
 }
 
-/// `Shown.sleep` for a mob's data.
-fn sleep_of(d: &Synced) -> Option<(f64, f64, f32)> {
-    sleeping_in(d).and_then(|_| sleep_offset(d.ty, d.bed_facing))
-}
-
 /// Whether a mannequin lies as if asleep.
 fn asleep(d: &Synced) -> bool {
     d.ty == ty::MANNEQUIN && d.get(m::ENTITY_POSE).as_int() == crate::game::mob::data::pose::SLEEPING
@@ -1984,21 +1982,23 @@ fn sleeping_in(d: &Synced) -> Option<[i32; 3]> {
     }
 }
 
-/// Geyser's `VillagerEntity.moveRelativeRaw`: a sleeping villager is shown half a block
-/// toward the foot of its bed (so in the middle of it), turned by the bed's facing:
-/// (x and z offset, head yaw).
-fn sleep_offset(ty: u16, facing: Option<u8>) -> Option<(f64, f64, f32)> {
-    if ty != ty::VILLAGER {
+/// Where Bedrock has a villager that sleeps, and which way it is turned: a little below the
+/// pillow, looking away from it. The client lays it down backwards from there (BDS 1.26.71, for
+/// babies as well; script `bedtime` of tools/bedrock_diff).
+fn in_bed(d: &Synced) -> Option<([f64; 3], f32)> {
+    if d.ty != ty::VILLAGER {
         return None;
     }
+    let [x, y, z] = sleeping_in(d)?.map(f64::from);
     // Vanilla direction indices: north 2, south 3, west 4, east 5.
-    Some(match facing? {
-        3 => (0.0, -0.5, 180.0),
-        5 => (-0.5, 0.0, 90.0),
-        4 => (0.5, 0.0, 270.0),
-        2 => (0.0, 0.5, 0.0),
+    let (dx, dz, yaw) = match d.bed_facing? {
+        2 => (0.0, 1.0, 0.0),
+        3 => (0.0, -1.0, 180.0),
+        4 => (1.0, 0.0, 270.0),
+        5 => (-1.0, 0.0, 90.0),
         _ => return None,
-    })
+    };
+    Some(([x + 0.5 + dx * 0.62, y + 0.6, z + 0.5 + dz * 0.62], yaw))
 }
 
 /// The Bedrock particle type a cloud shows for a Java particle (Geyser's particle mappings;
@@ -2081,16 +2081,16 @@ pub fn add_actor(s: &MobSpawn) -> Vec<(u32, Vec<u8>)> {
     let display = if held { Some("minecraft:fox") } else { super::display::bedrock_type(s.ty) };
     b.str(model.as_ref().map(|(m, _)| m.actor.as_str()).or(shape.map(|x| x.actor.as_str())).or(display).unwrap_or(kind));
     let turn = yaw_offset(s.ty);
-    let sleep = sleep_of(&s.data);
-    let (dx, dz) = sleep.map_or((0.0, 0.0), |o| (o.0, o.1));
+    let sleep = in_bed(&s.data);
     let at = shown_pos(s.ty, s.pos);
     let shift = super::display::shift(&s.data, s.yaw, s.pitch);
-    b.vec3((at[0] + shift[0] + dx) as f32, (at[1] + shift[1] + y_offset(s.ty) + lift(&s.data)) as f32, (at[2] + shift[2] + dz) as f32);
+    let at = sleep.map_or([at[0] + shift[0], at[1] + shift[1] + y_offset(s.ty) + lift(&s.data), at[2] + shift[2]], |o| o.0);
+    b.vec3(at[0] as f32, at[1] as f32, at[2] as f32);
     b.vec3(s.vel[0] as f32, s.vel[1] as f32, s.vel[2] as f32);
     // An armor stand has only the one angle, and its head goes with it (BDS 1.26.71); a
     // sleeping villager looks the way its bed lies.
-    let (pitch, yaw, head) = if let Some(o) = sleep {
-        (0.0, 0.0, o.2)
+    let (pitch, yaw, head) = if let Some((_, yaw)) = sleep {
+        (0.0, yaw, yaw)
     } else if s.ty == ty::ARMOR_STAND {
         (0.0, s.yaw + turn, s.yaw + turn)
     } else if is_boat(s.ty) {
@@ -2451,10 +2451,9 @@ fn shown_pitch(d: &Synced, pitch: f32) -> f32 {
 
 fn move_absolute(id: i32, s: &Shown, teleport: bool) -> (u32, Vec<u8>) {
     let turn = yaw_offset(s.ty);
-    let (dx, dz) = s.sleep.map_or((0.0, 0.0), |o| (o.0, o.1));
-    let at = [s.pos[0] + s.shift[0] + dx, s.pos[1] + s.shift[1] + y_offset(s.ty) + s.lift, s.pos[2] + s.shift[2] + dz];
-    let turned = if let Some(o) = s.sleep {
-        (0.0, 0.0, o.2)
+    let at = s.sleep.map_or([s.pos[0] + s.shift[0], s.pos[1] + s.shift[1] + y_offset(s.ty) + s.lift, s.pos[2] + s.shift[2]], |o| o.0);
+    let turned = if let Some((_, yaw)) = s.sleep {
+        (0.0, yaw, yaw)
     } else if s.ty == ty::ARMOR_STAND {
         (0.0, s.yaw + turn, s.yaw + turn)
     } else if s.held.is_some() {
@@ -2802,6 +2801,8 @@ fn update_actor(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>)
             out.push(move_absolute(*id, shown, false));
         }
         MobUpdate::Power { .. } | MobUpdate::Exact { .. } => {}
+        // (Who lies in a bed is not where it is to the server, and stays there.)
+        MobUpdate::Motion { .. } if shown.sleep.is_some() => {}
         MobUpdate::Motion { id, vel } => {
             let mut b = Vec::with_capacity(24);
             put_motion(&mut b, *id, *vel);
@@ -2836,7 +2837,7 @@ fn update_actor(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>)
                 shown.pitch = pitch;
                 out.push(move_absolute(*id, shown, false));
             }
-            let (lift, sleep) = (lift(data), sleep_of(data));
+            let (lift, sleep) = (lift(data), in_bed(data));
             if lift != shown.lift || sleep != shown.sleep {
                 shown.lift = lift;
                 shown.sleep = sleep;
@@ -3243,6 +3244,43 @@ mod tests {
         assert_eq!(told(&mut data), [SET_ACTOR_DATA, ANIMATE]);
         data.set_int(m::AVATAR_PLAYER_MAIN_HAND, 0);
         assert_eq!(told(&mut data), [MOB_EQUIPMENT, MOB_EQUIPMENT]);
+    }
+
+    /// A villager lies in its bed as Mojang's server has it: just below the pillow, with its
+    /// back to it. It stays there whatever else is told of it, until it gets up.
+    #[test]
+    fn villagers_lie_in_their_beds() {
+        use crate::game::mob::data::{Data, pose};
+        let place = |s: &Shown| {
+            let (id, b) = move_absolute(9, s, false);
+            let f = |i: usize| f32::from_le_bytes(b[i..i + 4].try_into().unwrap());
+            assert_eq!(id, MOVE_ACTOR_ABSOLUTE);
+            ([f(2), f(6), f(10)], [b[14], b[15], b[16]])
+        };
+        for (facing, at, turned) in [(3, [100.5, 64.6, 7.88], 128), (4, [101.12, 64.6, 8.5], 192), (2, [100.5, 64.6, 9.12], 0), (5, [99.88, 64.6, 8.5], 64)] {
+            let mut data = Data::new(ty::VILLAGER);
+            let mut shown = Shown::of(&spawn((*data.snapshot()).clone()));
+            let stood = place(&shown);
+            data.set_int(m::ENTITY_POSE, pose::SLEEPING);
+            data.set(m::LIVING_ENTITY_SLEEPING_POS, Value::Pos(Some([100, 64, 8])));
+            data.set_bed_facing(Some(facing));
+            let mut told = |shown: &mut Shown, u: &MobUpdate| {
+                let mut out = Vec::new();
+                update(u, shown, &mut out);
+                out.iter().map(|(pid, _)| *pid).filter(|p| *p != UPDATE_ATTRIBUTES).collect::<Vec<_>>()
+            };
+            let news = |data: &mut Data| MobUpdate::Data { id: 9, data: data.snapshot(), health: 20.0, max_health: 20.0, dirty: Default::default() };
+            assert_eq!(told(&mut shown, &news(&mut data)), [SET_ACTOR_DATA, MOVE_ACTOR_ABSOLUTE]);
+            assert_eq!(place(&shown), (at, [0, turned, turned]), "{facing}");
+            assert!(told(&mut shown, &MobUpdate::Motion { id: 9, vel: [0.0, -0.08, 0.0] }).is_empty());
+            // One who comes later has it there from the first moment.
+            assert_eq!(place(&Shown::of(&spawn((*data.snapshot()).clone()))), place(&shown));
+            data.set_int(m::ENTITY_POSE, pose::STANDING);
+            data.set(m::LIVING_ENTITY_SLEEPING_POS, Value::Pos(None));
+            data.set_bed_facing(None);
+            told(&mut shown, &news(&mut data));
+            assert_eq!(place(&shown), stood);
+        }
     }
 
     /// A minecart stands half a block above the block of its rail, and lower on the ground.

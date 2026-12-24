@@ -28,9 +28,13 @@ fn folder(name: &str) -> std::path::PathBuf {
 }
 
 fn join(s: &mut Sim, uuid: Uuid, saved: Option<Compound>, resume: Option<crate::game::Resume>) -> (i32, EventRx) {
+    join_from(s, Edition::Java, uuid, saved, resume)
+}
+
+fn join_from(s: &mut Sim, edition: Edition, uuid: Uuid, saved: Option<Compound>, resume: Option<crate::game::Resume>) -> (i32, EventRx) {
     let ((tx, rx), (reply, mut told)) = (super::super::post::post(), tokio::sync::oneshot::channel());
     let saved = saved.or_else(|| player::read_file(&player::data_path(&s.world.dir, &uuid)));
-    s.handle(ToGame::Join { uuid, name: "Ada".into(), edition: Edition::Java, properties: Arc::new([]), bedrock: None, skin: None, ip: None, saved, resume, tx, reply });
+    s.handle(ToGame::Join { uuid, name: "Ada".into(), edition, properties: Arc::new([]), bedrock: None, skin: None, ip: None, saved, resume, tx, reply });
     (told.try_recv().unwrap().expect("in").id, rx)
 }
 
@@ -127,6 +131,43 @@ fn digging_and_eating_go_on() {
     }
     assert!(s.players[&id].inv.slots[inventory::OFFHAND].is_empty() && s.players[&id].using.is_none());
     told(&mut rx);
+    drop(s);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// What a Bedrock player has dug is added up tick by tick, and none of it is lost on the way.
+#[test]
+fn bedrock_players_dig_on() {
+    let threads = tokio::runtime::Builder::new_current_thread().build().unwrap();
+    let _here = threads.enter();
+    let dir = folder("dig-bedrock");
+    let mut s = open(&dir, 0);
+    let uuid = Uuid::from_u128(10);
+    let (id, _rx) = join_from(&mut s, Edition::Bedrock, uuid, None, None);
+    for _ in 0..30 {
+        s.run_tick();
+    }
+    s.players.get_mut(&id).unwrap().gamemode = 0;
+    let at = s.players[&id].snap.pos;
+    let [x, y, z] = [at.x.floor() as i32 + 1, at.y.floor() as i32, at.z.floor() as i32];
+    s.set_block_flags([x, y, z], st("dirt", &[]), fl::ALL);
+    s.dig(id, Dig::Start, x, y, z);
+    for _ in 0..10 {
+        s.run_tick();
+    }
+    let done = s.players[&id].dig.as_ref().unwrap().done;
+    let busy = s.freeze().players[&id].busy;
+    s.world.save_all();
+    let busy: crate::game::Busy = serde_json::from_value(serde_json::to_value(busy).unwrap()).unwrap();
+    assert!(done > 0.0 && busy.dig.is_some_and(|d| d.done == done && d.pace > 0));
+    drop(s);
+
+    let mut s = open(&dir, 1200);
+    let resume = crate::game::Resume { id, sprinting: false, sneaking: false, from: None, busy };
+    let (id, _rx) = join_from(&mut s, Edition::Bedrock, uuid, None, Some(resume));
+    s.players.get_mut(&id).unwrap().gamemode = 0;
+    s.run_tick();
+    assert!(s.players[&id].dig.as_ref().is_some_and(|d| d.done > done), "it adds to what was done");
     drop(s);
     let _ = std::fs::remove_dir_all(&dir);
 }

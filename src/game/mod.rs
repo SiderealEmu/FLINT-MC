@@ -1476,6 +1476,9 @@ pub struct DigOn {
     pub face: u8,
     pub stage: i8,
     pub when_due: bool,
+    /// How far it has come, and how long it takes at this pace (`player::Dig`).
+    pub done: f32,
+    pub pace: u16,
 }
 
 impl Busy {

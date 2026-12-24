@@ -23,6 +23,18 @@ pub struct Dig {
     pub stage: i8,
     /// It ends by itself (`Dig::WhenDue`).
     pub when_due: bool,
+    /// How far it has come, tick by tick: a Bedrock game adds up what each tick does to the
+    /// block, where Java's server takes the pace of the moment for all of them.
+    pub done: f32,
+    /// How long the block takes at the pace that Bedrock players last heard of.
+    pub ticks: u16,
+}
+
+impl Dig {
+    /// How far it is through by now, with what the last tick did to it.
+    pub fn progress(&self, per_tick: f32, now: u64, adds_up: bool) -> f32 {
+        if adds_up { self.done } else { per_tick * (now - self.start + 1) as f32 }
+    }
 }
 
 /// A click that a plugin's block took. To a Java client it is a block that takes none, so its
@@ -1194,20 +1206,20 @@ impl Player {
 
     /// What their hands are at, for the process that carries on after a live update.
     pub fn busy(&self, tick: u64) -> Busy {
-        let on = |d: &Dig| DigOn { at: [d.x, d.y, d.z], ticks: tick - d.start, face: d.face, stage: d.stage, when_due: d.when_due };
+        let on = |d: &Dig| DigOn { at: [d.x, d.y, d.z], ticks: tick - d.start, face: d.face, stage: d.stage, when_due: d.when_due, done: d.done, pace: d.ticks };
         let (at, start, stage) = self.dug;
         Busy {
             dig: self.dig.as_ref().map(on),
             late: self.late_dig.as_ref().map(on),
             // (Of a block given up long ago nobody hears again.)
-            dug: (start > 0 && tick - start < 6000).then(|| DigOn { at, ticks: tick - start, face: 0, stage, when_due: false }),
+            dug: (start > 0 && tick - start < 6000).then(|| DigOn { at, ticks: tick - start, stage, ..DigOn::default() }),
             using: self.using.as_ref().map(|u| (u.hand, tick - u.start)),
         }
     }
 
     /// They go on with it.
     pub fn go_on(&mut self, busy: &Busy, tick: u64) {
-        let back = |d: DigOn| Dig { x: d.at[0], y: d.at[1], z: d.at[2], start: tick.saturating_sub(d.ticks), face: d.face, stage: d.stage, when_due: d.when_due };
+        let back = |d: DigOn| Dig { x: d.at[0], y: d.at[1], z: d.at[2], start: tick.saturating_sub(d.ticks), face: d.face, stage: d.stage, when_due: d.when_due, done: d.done, ticks: d.pace };
         (self.dig, self.late_dig) = (busy.dig.map(back), busy.late.map(back));
         self.dug = busy.dug.map(|d| (d.at, tick.saturating_sub(d.ticks), d.stage)).unwrap_or_default();
         self.using = busy.using.and_then(|(hand, ticks)| {
