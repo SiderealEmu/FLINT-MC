@@ -1,0 +1,102 @@
+name: trial of the guide
+# For one try only: this file goes again.
+on:
+  push:
+    branches: [claude/project-thread-szupzj]
+    paths: ['.github/workflows/trial.yml']
+permissions:
+  contents: read
+jobs:
+  restore:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, file: flint-windows-x86_64.exe, bin: flint.exe }
+          - { os: macos-latest, file: flint-macos-arm64, bin: flint }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/cache/restore@v4
+        with:
+          path: cache
+          key: vanilla-26.4.1-v2
+      - name: The development build
+        shell: bash
+        run: |
+          mkdir -p target/release
+          curl -fsSL -o target/release/${{ matrix.bin }} https://github.com/SiderealEmu/FLINT-MC/releases/download/dev-build/${{ matrix.file }}
+          chmod +x target/release/${{ matrix.bin }}
+          ls cache || echo "no cache"
+      - run: cargo build --release
+        working-directory: tools/bench
+      - name: Restore with players
+        shell: bash
+        run: .github/scripts/restore.sh ${{ matrix.bin }}
+      - if: always()
+        shell: bash
+        run: tail -n 100 restore/flint.log restore/result.json; ls -la restore restore/world restore/backups
+      - name: A browser's download on a Mac
+        if: always() && runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -x
+          sw_vers; spctl --status || true
+          mkdir ~/Flint && cd ~/Flint
+          cp "$GITHUB_WORKSPACE/target/release/flint" flint
+          codesign -dv flint 2>&1 || true
+          xattr -w com.apple.quarantine "0083;$(printf %x "$(date +%s)");Safari;$(uuidgen)" flint
+          xattr -l flint
+          chmod +x flint
+          spctl -a -vv -t execute flint || true
+          (perl -e 'alarm 20; exec "./flint", "--version"'; echo "exit $?") || true
+          xattr -d com.apple.quarantine flint
+          ./flint --version; echo "exit $?"
+  windows-guide:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: The guide, step by step
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          New-Item -ItemType Directory "$HOME\My Flint" | Out-Null
+          Set-Location "$HOME\My Flint"
+          Invoke-WebRequest https://github.com/SiderealEmu/FLINT-MC/releases/download/dev-build/flint-windows-x86_64.exe -OutFile flint-windows-x86_64.exe
+          Set-Content flint-windows-x86_64.exe -Stream Zone.Identifier -Value "[ZoneTransfer]`nZoneId=3"
+          Rename-Item flint-windows-x86_64.exe flint.exe
+          function Session([string[]]$lines, [int]$wait) {
+            $i = New-Object System.Diagnostics.ProcessStartInfo
+            $i.FileName = "$PWD\flint.exe"; $i.WorkingDirectory = "$PWD"
+            $i.RedirectStandardInput = $true; $i.UseShellExecute = $false
+            $p = [System.Diagnostics.Process]::Start($i)
+            for ($n = 0; $n -lt 300; $n++) { Start-Sleep -Milliseconds 200; if ((Test-Path logs/latest.log) -and (Select-String -Quiet 'Flint ready' logs/latest.log)) { break } }
+            foreach ($l in $lines) { Write-Host "> $l"; $p.StandardInput.WriteLine($l); $p.StandardInput.Flush(); Start-Sleep $wait }
+            if (-not $p.WaitForExit(30000)) { Write-Host "STILL RUNNING"; $p.Kill() }
+            Write-Host "exit code $($p.ExitCode)"
+          }
+          Write-Host "===== first start"
+          Session @('list','op jeb_','whitelist add Dinnerbone','whitelist add NoSuchName_zz9q','whitelist on','backup now before the party','backup list','time set 1000','plugins','stop') 3
+          Get-ChildItem | Format-Table Name, Length
+          Get-Content ops.json, whitelist.json
+          Select-String '^white|^view_distance|^difficulty' flint.toml
+          Write-Host "===== second start (settings changed with Notepad's line ends)"
+          (Get-Content flint.toml) -replace '^motd = .*', 'motd = "My server"' -replace '^every_minutes = 0', 'every_minutes = 60' | Set-Content flint.toml
+          Session @('whitelist list','history','max_playrs','stop') 3
+          Write-Host "===== with the server off"
+          .\flint.exe --backups
+          .\flint.exe --backup "before the update"
+          .\flint.exe --restore 1
+          .\flint.exe --check-plugins; Write-Host "exit $LASTEXITCODE"
+          .\flint.exe --version
+          Write-Host "===== an update"
+          Rename-Item flint.exe flint-old.exe
+          Copy-Item flint-old.exe flint.exe
+          Session @('backup list','stop') 3
+          Write-Host "===== mistakes"
+          Add-Content flint.toml "`nthis is = not right"
+          .\flint.exe; Write-Host "exit $LASTEXITCODE"
+          Get-ChildItem logs
