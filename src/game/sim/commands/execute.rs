@@ -132,9 +132,7 @@ impl Sim {
             // `spawnEntityAndRedirect`: position and rotation stay the source's.
             "summon" => out.extend(self.summon_from(&a, &src)?.map(|id| Source { entity: Some(id), ..src })),
             "if" | "unless" => {
-                let want = p[0] == "if";
-                let n = self.condition(&a, &p[1..], &src)?;
-                if (n > 0) == want {
+                if self.passes(st, &src)? {
                     out.push(src);
                 }
             }
@@ -146,6 +144,15 @@ impl Sim {
             other => return Err(CmdError::new(Text::plain(format!("execute {other} is not available on Flint yet")))),
         }
         Ok(())
+    }
+
+    /// Whether a source goes on after an `if` or `unless`.
+    pub(super) fn passes(&mut self, st: &Stage, src: &Source) -> CResult<bool> {
+        // Conditions look at the source's dimension.
+        self.enter(src.dim);
+        let a = Args { st };
+        let p = exec_path(&a);
+        Ok((self.condition(&a, &p[1..], src)? > 0) == (p[0] == "if"))
     }
 
     /// Where an entity in any level is, and its turn (yaw, pitch).
