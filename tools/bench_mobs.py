@@ -48,6 +48,7 @@ def run(binary, threads, scene, ticks=200):
     d = tempfile.mkdtemp(prefix='flint-bench-')
     port, rport = 25601, 25602
     open(os.path.join(d, 'flint.toml'), 'w').write(f'''online_mode = false
+fit_to_machine = false
 level_type = "flat"
 generate_structures = false
 seed = "1"

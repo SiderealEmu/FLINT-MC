@@ -177,6 +177,7 @@ online_mode = false
 spawn_protection = 0
 allow_flight = true
 max_tick_time = 0
+fit_to_machine = false
 
 [tuning]
 adaptive = false
