@@ -390,11 +390,19 @@ class Bot(javabot.Client):
                     j = i
                 out.append(f'{self.ent(e)} {key}:t{t}={n} {" ".join(sorted(dots))}')
                 continue
+            elif t in SIZES:
+                out.append(f'{self.ent(e)} {key}:t{t}={d[j:j + SIZES[t]].hex()}')
+                j += SIZES[t]
+                continue
             else:
                 out.append(f'{self.ent(e)} {key}:t{t}={d[j:-1].hex()}')
                 break
             out.append(f'{self.ent(e)} {key}={v}')
         return out
+
+
+# Kinds of entity data that are always as long: rotations, a place, a vector, a quaternion.
+SIZES = {9: 12, 10: 8, 39: 12, 40: 16}
 
 
 class Session:

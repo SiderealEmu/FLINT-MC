@@ -77,10 +77,10 @@ class Pack:
 def unordered(x):
     """Effects and enchantments lie in tables by address in vanilla, another order in each run: the
     particles of a mob's effects (17: how many, each 1c and a colour) and an item's enchantments (0d:
-    how many, each a number and a level) are put in order here. A display that is not turned (0d28,
-    0e28) says so if it was summoned otherwise and changed at once: Flint tells only what it is."""
+    how many, each a number and a level) are put in order here. A display that is not turned (13,
+    14) says so if it was summoned otherwise and changed at once: Flint tells only what it is."""
     in_order = lambda m, size: m[1] + "".join(sorted(m[2][i:i + size] for i in range(0, len(m[2]), size)))
-    x = re.sub(r"0[de]280{24}3f800000", "", x)
+    x = re.sub(r" ?1[34]:t40=0{24}3f800000", "", x)
     x = re.sub(r"(t17=0[2-9])((?:1cff[0-9a-f]{6}){2,})", lambda m: in_order(m, 10), x)
     return re.sub(r"(0d0([2-9]))([0-9a-f]+)", lambda m: m[1] + "".join(sorted(m[3][i:i + 4] for i in range(0, 4 * int(m[2]), 4))) + m[3][4 * int(m[2]):] if x.startswith("set_equipment") else m[0], x)
 
@@ -170,6 +170,12 @@ class Side:
         b = self.bot
         self.seq += 1
         if isinstance(act, str):
+            if len(act) > 1400:  # (Vanilla's RCON takes no longer ones: by way of a storage.)
+                line, given = act[:-1].split(" {", 1)
+                given = given.split(",")
+                for i in range(0, len(given), 40):
+                    self.r.cmd("data merge storage play:arguments {" + ",".join(given[i:i + 40]) + "}")
+                act = line + " with storage play:arguments"
             return self.r.cmd(act)
         if b.gone:
             return ""
@@ -434,6 +440,7 @@ def main():
     p.add_argument("-s", type=int, default=1)
     p.add_argument("-o", default="", help="only these functions")
     p.add_argument("-a", action="store_true", help="only functions")
+    p.add_argument("-x", default="", help="storages not to look at (too large to be printed at every step)")
     p.add_argument("-v", action="store_true")
     a = p.parse_args()
     # (A bot that is thrown out is no news here.)
@@ -444,6 +451,7 @@ def main():
         tf.Bot.kinds[reg.removeprefix("minecraft:")] = {e["protocol_id"]: n for n, e in v["entries"].items()}
     javabot.HOST = "127.0.0.1"
     pack = Pack(a.packs)
+    pack.storages -= set(a.x.split(","))
     pool = concurrent.futures.ThreadPoolExecutor(2)
     sides = list(pool.map(lambda i: Side(("vanilla", "flint")[i], a.ports[i], a.ports[i + 2], pack), (0, 1)))
     both = lambda f: list(pool.map(f, sides))  # noqa: E731
