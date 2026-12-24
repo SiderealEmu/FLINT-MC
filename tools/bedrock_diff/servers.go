@@ -172,6 +172,7 @@ func StartFlint(bin, dir string, port int) (*Server, error) {
 		return nil, err
 	}
 	cfg := fmt.Sprintf(`online_mode = false
+fit_to_machine = false
 level_type = "flat"
 generate_structures = false
 gamemode = "survival"

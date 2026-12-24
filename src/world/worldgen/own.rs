@@ -7,7 +7,11 @@
 //! empty, so that nobody waits for it for good, and never saved, so that it is made after all
 //! once the plugin can.
 
+use super::aquifer::{AIR, SOLID};
 use super::biome::{BiomeId, NoiseBiomes, Source};
+use super::df::Loader;
+use super::layers::Layers;
+use super::own_ground::{self, Shape};
 use super::terrain::Generator;
 use crate::data::blocks::registry;
 use crate::nbt::Compound;
@@ -24,7 +28,10 @@ const PATIENCE: Duration = Duration::from_secs(5);
 /// After this many mistakes in a row the plugin is not asked again until it is loaded anew.
 const MISTAKES: u32 = 16;
 /// How many chunks' answers are kept.
-const KEPT: usize = 256;
+const KEPT: usize = 4096;
+/// And in how many of these the blocks still are, for chunks that somebody asked about before they
+/// were made.
+const WITH_BLOCKS: usize = 1024;
 /// The longest text that says which land is meant.
 pub const NAME_MAX: usize = 4096;
 
@@ -170,6 +177,12 @@ pub struct Plan {
     pub biomes: Vec<BiomeId>,
     /// Trees, ores and the like, as the biomes have them.
     pub features: bool,
+    /// The game's caves go through its ground.
+    pub caves: bool,
+    /// The game's structures stand on it: these sets of them, or all (none are named).
+    pub structures: Option<Vec<String>>,
+    /// Up to where water stands (where the noise settings do not mean the right height).
+    pub sea_level: Option<i32>,
     /// The noise settings whose rules dress the ground.
     settings: Option<Value>,
 }
@@ -199,11 +212,33 @@ impl Plan {
             }
             biomes.push(b);
         }
-        let features = match g.get("features") {
-            None => false,
-            Some(v) => v.as_bool().ok_or("`features` has to be true or false")?,
+        let yes = |key: &str| match g.get(key) {
+            None => Ok(false),
+            Some(v) => v.as_bool().ok_or_else(|| format!("`{key}` has to be true or false")),
         };
-        Ok(Plan { plugin: plugin.into(), land: land.into(), biomes, features, settings: g.get("settings").cloned() })
+        let structures = match g.get("structures") {
+            None | Some(Value::Bool(false)) => None,
+            Some(Value::Bool(true)) => Some(Vec::new()),
+            Some(Value::Array(list)) => {
+                let sets = list.iter().map(|s| s.as_str().map(String::from).ok_or("a set of structures is named by its id")).collect::<Result<Vec<_>, _>>()?;
+                (!sets.is_empty()).then_some(sets)
+            }
+            Some(_) => return Err("`structures` has to be true, false or a list".into()),
+        };
+        let sea_level = match g.get("sea_level") {
+            None => None,
+            Some(v) => Some(v.as_i64().and_then(|v| i32::try_from(v).ok()).ok_or("`sea_level` has to be a height")?),
+        };
+        Ok(Plan {
+            plugin: plugin.into(),
+            land: land.into(),
+            biomes,
+            features: yes("features")?,
+            caves: yes("caves")?,
+            structures,
+            sea_level,
+            settings: g.get("settings").cloned(),
+        })
     }
 
     pub fn generator(&self, seed: i64, d: Dim) -> Result<Generator, String> {
@@ -217,9 +252,16 @@ impl Plan {
             [one] => Source::Fixed(one),
             _ => Source::Named(self.biomes.clone()),
         };
-        let mut g = Generator::with_settings(&settings, source, seed, d.min_y(), d.height())?;
+        let mut loader = Loader::default();
+        if self.caves {
+            own_ground::stand_in(&mut loader);
+        }
+        let mut g = Generator::with_loader(&mut loader, &settings, source, seed, d.min_y(), d.height(), self.sea_level)?;
         g.added = super::feature::added::of(d);
-        g.own = Some(Own { plan: self.clone(), world: crate::data::start_files::full(d.key()), kept: Mutex::default(), done: Condvar::new() });
+        if let Some(sets) = self.structures.as_ref().filter(|s| !s.is_empty()) {
+            g.only_structures(sets);
+        }
+        g.own = Some(Own::new(self.clone(), crate::data::start_files::full(d.key()), self.caves && own_ground::asked(&loader)));
         Ok(g)
     }
 }
@@ -232,10 +274,27 @@ pub struct Made {
     pub missing: u32,
 }
 
-/// What is kept of an answer: the blocks until the chunk is made of them, the biomes for longer.
+/// What is kept of an answer: the blocks until the chunk is made of them, the rest for longer.
 struct Answer {
     biomes: Arc<NoiseBiomes>,
-    land: Option<Land>,
+    shape: Arc<Shape>,
+    /// The land, with its blocks apart: how many there are, and these made small.
+    land: Option<(Land, usize, Layers<u16>)>,
+}
+
+impl Answer {
+    fn land(&mut self) -> Option<Land> {
+        let (mut land, n, blocks) = self.land.take()?;
+        land.blocks = blocks.iter().copied().take(n).collect();
+        Some(land)
+    }
+
+    fn keep(&mut self, mut land: Land) {
+        let mut blocks = std::mem::take(&mut land.blocks);
+        let n = blocks.len();
+        blocks.resize(n.next_multiple_of(16 * 256), AIR);
+        self.land = Some((land, n, Layers::from_slice(&blocks)));
+    }
 }
 
 #[derive(Default)]
@@ -244,14 +303,20 @@ struct Kept {
     chunks: HashMap<(i32, i32), Option<Answer>>,
     /// The oldest first.
     order: VecDeque<(i32, i32)>,
+    /// Those that were kept with their blocks, the oldest first.
+    with_blocks: VecDeque<(i32, i32)>,
 }
 
 /// The land of one world.
 pub struct Own {
     pub plan: Plan,
+    /// The noise of its settings has caves too, not only the biomes (`own_ground::asked`).
+    pub noise_caves: bool,
     world: String,
     kept: Mutex<Kept>,
     done: Condvar,
+    /// Nobody said what a chunk is like when somebody asked (0: that never was): what `loaded` said then.
+    gap: AtomicU32,
 }
 
 /// A thread is asking for a chunk: whatever comes of it, others do not wait for it forever.
@@ -268,21 +333,57 @@ impl Drop for Asking<'_> {
 }
 
 impl Own {
+    fn new(plan: Plan, world: String, noise_caves: bool) -> Own {
+        Own { plan, noise_caves, world, kept: Mutex::default(), done: Condvar::new(), gap: AtomicU32::new(0) }
+    }
+
     /// The chunk as the plugin made it, to go on with. (Who asks for it again has it made again.)
     pub fn chunk(&self, seed: i64, min_y: i32, height: i32, cx: i32, cz: i32) -> Made {
-        let take = |a: &mut Answer| Some(Made { land: a.land.take()?, biomes: a.biomes.clone(), missing: 0 });
+        let kept = |a: &mut Answer| Some(Made { land: a.land()?, biomes: a.biomes.clone(), missing: 0 });
+        let new = |a: &mut Answer, land: &mut Option<Land>| Made { land: land.take().unwrap_or_default(), biomes: a.biomes.clone(), missing: 0 };
         let nothing = |missing| Made { land: Land::default(), biomes: Arc::new(self.cells(&[], min_y, height)), missing };
-        self.answer(seed, min_y, height, (cx, cz), take).unwrap_or_else(nothing)
+        self.answer(seed, min_y, height, (cx, cz), kept, new).unwrap_or_else(nothing)
     }
 
     /// Its biomes alone: its neighbours want to know them.
     pub fn biomes(&self, seed: i64, min_y: i32, height: i32, cx: i32, cz: i32) -> Arc<NoiseBiomes> {
-        self.answer(seed, min_y, height, (cx, cz), |a| Some(a.biomes.clone())).unwrap_or_else(|_| Arc::new(self.cells(&[], min_y, height)))
+        let get = |a: &mut Answer| a.biomes.clone();
+        self.answer(seed, min_y, height, (cx, cz), |a| Some(get(a)), |a, _| get(a)).unwrap_or_else(|_| Arc::new(self.cells(&[], min_y, height)))
     }
 
-    /// What `get` finds in the answer that is kept, or else in a new one. An error: nobody makes
-    /// the chunk (see `Made::missing`).
-    fn answer<R>(&self, seed: i64, min_y: i32, height: i32, at: (i32, i32), get: impl Fn(&mut Answer) -> Option<R>) -> Result<R, u32> {
+    /// How its ground lies: caves and structures want to know that, also of chunks far from their own.
+    /// None: nobody makes it.
+    pub fn shape(&self, g: &Generator, cx: i32, cz: i32) -> Option<Arc<Shape>> {
+        let get = |a: &mut Answer| a.shape.clone();
+        self.answer(g.seed, g.min_y, g.height, (cx, cz), |a| Some(get(a)), |a, _| get(a)).map_err(|at| self.gap.store(at, Ordering::Relaxed)).ok()
+    }
+
+    /// One column of it, from the lowest layer to the highest block: ground, liquids, and what is open.
+    pub fn column(&self, g: &Generator, x: i32, z: i32) -> Vec<u16> {
+        let i = ((z & 15) * 16 + (x & 15)) as usize;
+        let kept = |a: &mut Answer| a.land.as_ref().map(|(_, _, b)| b.iter().skip(i).step_by(256).copied().collect());
+        let new = |_: &mut Answer, land: &mut Option<Land>| land.iter().flat_map(|l| l.blocks.iter().skip(i).step_by(256).copied()).collect();
+        let column: Vec<u16> = self.answer(g.seed, g.min_y, g.height, (x >> 4, z >> 4), kept, new).unwrap_or_default();
+        own_ground::column(&column)
+    }
+
+    /// Whether what was found out while nobody made its land (`shape`) can be found out now.
+    pub fn is_back(&self) -> bool {
+        let gap = self.gap.load(Ordering::Relaxed);
+        gap != 0 && gap != loaded() && self.gap.compare_exchange(gap, 0, Ordering::Relaxed, Ordering::Relaxed).is_ok()
+    }
+
+    /// What `get` finds in the answer that is kept, or else `new` in a new one and its land. An error:
+    /// nobody makes the chunk (see `Made::missing`).
+    fn answer<R>(
+        &self,
+        seed: i64,
+        min_y: i32,
+        height: i32,
+        at: (i32, i32),
+        get: impl Fn(&mut Answer) -> Option<R>,
+        new: impl Fn(&mut Answer, &mut Option<Land>) -> R,
+    ) -> Result<R, u32> {
         let mut kept = self.kept.lock();
         loop {
             match kept.chunks.get_mut(&at) {
@@ -294,18 +395,32 @@ impl Own {
                 None => break,
             }
         }
-        let new = kept.chunks.insert(at, None).is_none();
+        let first = kept.chunks.insert(at, None).is_none();
         drop(kept);
         // (If it comes to nothing, the next who wants it asks again.)
         let _asking = Asking(self, at);
         let wanted = Wanted { world: self.world.clone(), land: self.plan.land.clone(), seed, x: at.0, z: at.1, min_y, height, biomes: self.plan.biomes.len() };
         let now = loaded();
         let land = self.ask(&wanted).ok_or(now)?;
-        let mut answer = Answer { biomes: Arc::new(self.cells(&land.biomes, min_y, height)), land: Some(land) };
-        let r = get(&mut answer).expect("a new answer has all there is");
+        let mut answer = Answer { biomes: Arc::new(self.cells(&land.biomes, min_y, height)), shape: Arc::new(Shape::of(&land.blocks, height)), land: None };
+        let mut land = Some(land);
+        let r = new(&mut answer, &mut land);
+        let with_blocks = land.is_some();
+        if let Some(land) = land {
+            answer.keep(land);
+        }
         let mut kept = self.kept.lock();
         kept.chunks.insert(at, Some(answer));
-        if new {
+        if with_blocks {
+            kept.with_blocks.push_back(at);
+            if kept.with_blocks.len() > WITH_BLOCKS
+                && let Some(old) = kept.with_blocks.pop_front()
+                && let Some(Some(a)) = kept.chunks.get_mut(&old)
+            {
+                a.land = None;
+            }
+        }
+        if first {
             kept.order.push_back(at);
             if kept.order.len() > KEPT
                 && let Some(old) = kept.order.pop_front()
@@ -388,7 +503,7 @@ mod tests {
 
     fn own(plugin: &str, land: &str) -> Own {
         let plan = Plan::parse(&Plan::to_json(plugin, land, &[], false)).unwrap();
-        Own { plan, world: "a:b".into(), kept: Mutex::default(), done: Condvar::new() }
+        Own::new(plan, "a:b".into(), false)
     }
 
     #[test]
