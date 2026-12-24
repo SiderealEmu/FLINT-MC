@@ -15,7 +15,7 @@
 //! has to take it over where nothing has come between.
 //! What a turn only tells clients (sounds, particles, animations) is sent later, in order.
 
-use super::ahead::{Ahead, Look};
+use super::ahead::{Ahead, Look, Taken};
 use super::mobs::{Awake, Env, Known, mob_ent};
 use super::projectile::Flights;
 use super::sections::{aside, turn};
@@ -248,21 +248,28 @@ impl Sim {
                 let awake = |pos| t.awake.at(&self.forced, &t.region, pos);
                 let ridden;
                 match t.ahead.turn(id, m, scene, &self.mobs.shoves, &look, &mut self.mobs.luck, &mut t.out, awake) {
+                    Taken::Asleep => continue,
                     // Thought ahead: the mob itself need not be looked at, which is most of the
                     // time this takes.
-                    Some(Some(mut ent)) => {
+                    Taken::Same => {
+                        sections.stayed(&mut m.listed);
+                        #[cfg(test)]
+                        super::ahead::nothing_new(m, scene);
+                        ridden = false;
+                    }
+                    Taken::Now(mut ent) => {
                         sections.had_turn_at(&mut m.listed, ent.pos, &ent.bb, aside(ent.ty));
                         ent.turn = turn(&m.listed, ent.pos);
                         ridden = ent.has(Ent::RIDDEN);
                         scene.had_turn(m, ent);
                     }
-                    Some(None) => {
+                    Taken::Gone => {
                         sections.had_turn(m);
                         scene.take_out(id);
                         scene.put_kin(id, None);
                         ridden = !m.passengers.is_empty();
                     }
-                    None => {
+                    Taken::No => {
                         if m.removed || !awake(m.pos) {
                             continue;
                         }
@@ -302,7 +309,7 @@ impl Sim {
                 break;
             }
             let (rules, forced, fx) = (&t.awake.rules, &self.forced, t.fx);
-            let has_turn = |m: &Mob, region: &Region, known: &mut Known| !m.removed && !alone(m, fx) && rules.at(known, forced, region, m.pos);
+            let has_turn = |m: &Mob, region: &Region, known: &mut Known| (!m.removed && rules.at(known, forced, region, m.pos)).then(|| !alone(m, fx));
             t.ahead.think(*last, &mut self.mobs.list, scene, &mut self.mobs.luck, &look, has_turn);
         }
         self.keep_picture(kept, carried);
