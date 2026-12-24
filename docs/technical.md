@@ -1775,7 +1775,8 @@ distances, as vanilla tells them.
 every 5 seconds) and how fast chunks are taken in (Java: the client confirms every batch;
 Bedrock: how fast the transport drains). Every 2 seconds it looks at both. Chunks arriving
 slower than a new row of the view (of 32 chunks at most) per second while more are waiting, or latency well above
-the connection's own best (twice the best plus 150 ms), count as trouble. Four seconds of
+the connection's own best (twice the best plus 150 ms) in two answers in a row, count as trouble.
+(One late answer is none: a game stands still while it builds the world.) Four seconds of
 trouble take detail down a step; 30 quiet seconds bring a step back, and the wait doubles
 each time a returned step does not hold.
 
