@@ -61,6 +61,8 @@ pub struct Player {
     /// How many times the game put the player somewhere (`Event::places`), and the moves
     /// ignored since because its connection had not heard of the last one.
     pub placed: std::sync::atomic::AtomicU32,
+    /// Which way the last of those teleports turned the player (the bits of an `f32`).
+    pub placed_facing: std::sync::atomic::AtomicU32,
     pub stale_moves: u8,
     /// Their Java client loaded the resource pack built from what plugins add.
     pub has_pack: bool,
@@ -321,6 +323,9 @@ const FIELDS: [&str; 67] = [
 /// Where the shoulder parrots are saved (vanilla ServerPlayer).
 const SHOULDER_KEYS: [&str; 2] = ["ShoulderEntityLeft", "ShoulderEntityRight"];
 
+/// `Entity.getMaxAirSupply`: what a player has who breathes freely.
+pub const MAX_AIR: i32 = 300;
+
 /// What the world is doing to a player: vanilla `remainingFireTicks` (below 0: ticks of
 /// standing in fire before catching it), `airSupply`, `ticksFrozen` and the state the
 /// environment tick keeps between ticks.
@@ -547,6 +552,7 @@ impl Player {
             place: Default::default(),
             tx,
             placed: Default::default(),
+            placed_facing: Default::default(),
             stale_moves: 0,
             has_pack: false,
             has_look: false,
@@ -722,8 +728,9 @@ impl Player {
 
     #[inline]
     pub fn send(&self, ev: super::Event) {
-        if ev.places() {
+        if let Some(pos) = ev.places() {
             self.placed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            self.placed_facing.store(pos.yaw.to_bits(), std::sync::atomic::Ordering::Relaxed);
         }
         let _ = self.tx.send(Arc::new(ev));
     }
@@ -754,6 +761,7 @@ impl Player {
         l.health = self.health.max(0.0);
         (l.left_handed, l.skin_parts) = (self.left_handed, self.skin_parts);
         (l.absorption, l.score) = (self.absorption, self.score);
+        l.breathless = MAX_AIR - self.env.air;
         l.spectator = self.gamemode == 3;
         if l.spectator {
             // `ServerPlayer.updateInvisibilityStatus`: no swirls around somebody nobody sees.

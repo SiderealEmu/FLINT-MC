@@ -3028,15 +3028,6 @@ impl Sim {
         } else {
             self.tick_frozen_entities();
         }
-        // How players look and where they are, and what hits and pushes left them with, before
-        // they move on.
-        self.tell_of_players();
-        self.track_entities();
-        self.track_lights();
-        // The level's locator bar connections (vanilla updates them as entities move).
-        self.tick_waypoints();
-        self.tick_plugin_marks();
-        self.tick_disguises();
         self.refresh_tickers();
         if runs {
             self.plugins.cause = Some(crate::plugin::BlockCause::Piston);
@@ -3048,6 +3039,18 @@ impl Sim {
             self.tick_listeners();
             self.plugins.cause = None;
         }
+        // Where everything is by now, also what pistons have just pushed (vanilla tells it as
+        // the next tick begins).
+        self.track_mobs();
+        // How players look and where they are, and what hits and pushes left them with, before
+        // they move on.
+        self.tell_of_players();
+        self.track_entities();
+        self.track_lights();
+        // The level's locator bar connections (vanilla updates them as entities move).
+        self.tick_waypoints();
+        self.tick_plugin_marks();
+        self.tick_disguises();
     }
 
     /// The players' own turns (`ServerPlayer.doTick`), which vanilla gives them with their

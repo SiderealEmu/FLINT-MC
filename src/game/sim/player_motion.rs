@@ -125,7 +125,8 @@ impl Sim {
             p.show_stance();
             let placed = p.placed.load(std::sync::atomic::Ordering::Relaxed);
             if std::mem::replace(&mut p.tracker.placed, placed) != placed {
-                p.tracker.facing = p.snap.pos.yaw;
+                // (Where the teleport turned it: what its client says since then turns the body.)
+                p.tracker.facing = f32::from_bits(p.placed_facing.load(std::sync::atomic::Ordering::Relaxed));
             }
             // Others see the health too (in the look).
             let seen = &p.snap.look;
@@ -380,9 +381,14 @@ impl Sim {
                 bounced |= bouncy > 0.0;
             }
         }
-        if asked[1] != moved[1] {
+        // (A move that goes neither up nor down, though it may climb a step, leaves
+        // `verticalCollision` as it was, and that counts only for who runs into something.)
+        let level = asked[1] == 0.0;
+        let aside = [0, 2].into_iter().any(|a| !motion::mth_equal(asked[a], moved[a]));
+        let met = if level { aside && p.melee.stopped_below } else { asked[1] != moved[1] };
+        if met {
             let mut k = bouncy;
-            if asked[1] < 0.0 {
+            if asked[1] < 0.0 || level {
                 let under = self.bs([from[0].floor() as i32, (from[1] + moved[1] - 0.2_f32 as f64).floor() as i32, from[2].floor() as i32]);
                 let bounces = -v[1] > g && !p.env.sneaking && !motion::suppresses_bounce(under);
                 k = if bounces { bouncy.max(motion::bounce_restitution(under) as f64) } else { 0.0 };
