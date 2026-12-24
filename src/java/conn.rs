@@ -3790,6 +3790,7 @@ impl Play {
                 b.str(channel);
                 b.bytes(data);
             }),
+            Event::Fogs(_) => {}
             Event::OwnBody { shown } => self.c.send(cb::CUSTOM_PAYLOAD, |b| b.bytes(&crate::plugin::own_body::payload(*shown))),
             Event::PlayerMove { id, play } => {
                 if *id == self.id || self.entities.contains(id) {

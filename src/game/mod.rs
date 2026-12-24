@@ -693,6 +693,9 @@ pub enum Event {
     /// Whether this player sees their own body when they look down (`plugin::own_body`).
     #[serde(skip)]
     OwnBody { shown: bool },
+    /// The fogs a plugin lays over the biome's for this player (`set-fogs`). Bedrock only.
+    #[serde(skip)]
+    Fogs(Arc<[String]>),
     /// Something for a mod in this player's game (`plugin::mods`). Java only.
     #[serde(skip)]
     ToMod { channel: Arc<str>, data: Arc<[u8]> },

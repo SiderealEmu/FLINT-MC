@@ -35,7 +35,16 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.107.0";
+pub const API_VERSION: &str = "0.109.0";
+
+/// As many fogs as a player can have laid over the biome's (`set-fogs`).
+const MOST_FOGS: usize = 16;
+
+/// Whether this can be the identifier of a fog: `space:name`.
+fn is_fog(id: &str) -> bool {
+    let word = |w: &str| !w.is_empty() && w.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || b"_-.".contains(&c));
+    id.len() <= 256 && id.split_once(':').is_some_and(|(space, name)| word(space) && name.split('/').all(word))
+}
 
 /// The plugin API itself.
 pub const API: &str = include_str!("../../plugin-sdk/wit/flint.wit");
@@ -3255,6 +3264,17 @@ impl server::Host for State {
 
     fn show_own_body(&mut self, player: i32, shown: bool) {
         self.host().show_own_body(player, shown)
+    }
+
+    fn set_fogs(&mut self, player: i32, fogs: Vec<String>) -> Result<(), String> {
+        if fogs.len() > MOST_FOGS {
+            return Err(format!("{} fogs are more than the {MOST_FOGS} there can be", fogs.len()));
+        }
+        if let Some(f) = fogs.iter().find(|f| !is_fog(f)) {
+            return Err(format!("{f:?} is no identifier of a fog, such as minecraft:fog_ocean"));
+        }
+        self.host().set_fogs(player, fogs);
+        Ok(())
     }
 
     fn set_unnoticed_by(&mut self, player: i32, by: Onlookers) {
