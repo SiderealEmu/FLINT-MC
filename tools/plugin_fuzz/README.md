@@ -1,0 +1,25 @@
+# Random calls of the plugin API
+
+`plugin.js` is a plugin that calls every function the plugin API has (it reads them from
+`flint:tables`, so new ones are in by themselves) with random values: names that exist and names
+that do not, places near a player, numbers at their limits, NaN, texts of 70,000 letters. Each
+call is written to the log before it is made.
+
+```sh
+(cd plugin-sdk/js && npm install)
+python3 tools/plugin_fuzz/run.py target/release/flint --cache cache --seed 5 --secs 60
+```
+
+A plugin must not be able to end the server, hold it up for long or send players away with any of
+this. `run.py` prints panics, errors and calls that took more than 100 ms; `/mess` in the console
+says for each function how often it went well. The same seed makes the same calls as long as the
+world answers the same; `--from` and `--until` pick a stretch of them, `--only` and `--skip`
+functions. The settings can be changed while the server runs (`plugins/mess/config.toml`).
+
+What clients make of it needs a client that is as strict as the real ones. Start the server with
+`--alone --secs 600` and join it:
+
+- the real Java game without a screen, `tools/java_client` (`tools/older` for older versions): it
+  leaves over what it cannot read, and says why in `debug/disconnect-*.txt` in its folder;
+- `bedrock_diff listen -url http://127.0.0.1:19190 -for 5m` (`tools/bedrock_diff`): prints packets
+  that do not decode, numbers that are none and texts that are no text.
