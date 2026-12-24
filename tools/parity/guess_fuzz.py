@@ -10,6 +10,7 @@ date. Told is what those two servers answer differently: who guessed right must 
 SHOW=1 prints the moves of each round. ONLY=17: only this round.
 """
 import collections
+import gzip
 import json
 import os
 import random
@@ -28,6 +29,7 @@ import java_diff
 import javabot
 import world_swap as ws
 from javabot import rvi, st, vi
+from registry_diff import nbt
 
 RATE, WAIT, LONG = 60, float(os.environ.get('FAST', 2.5)), int(os.environ.get('LONG', 80))  # LONG: no new round after so many seconds.
 MARK = b'the mark'
@@ -35,6 +37,7 @@ PROBE = ('click', -999, 2, 3)  # (Nothing comes of it.)
 NAMES = ('Actor', 'Other')
 SHARED = [n for n, (what, own, inside, _) in cf.SCREENS.items() if inside and n not in ('donkey', 'llama')]
 RESULT = ('inventory', 'crafting table')
+BOOK = {}
 
 
 class Hasher:
@@ -103,7 +106,7 @@ class Side:
             bot.send(44)
             self.bots[name] = bot
         for c in ('gamerule advance_time false', 'gamerule send_command_feedback false', 'gamerule spawn_mobs false', 'gamerule fall_damage false', 'time set 6000', 'fill -4 -60 -4 8 -56 8 air', 'tp Actor 0.5 -60 0.5 0 0',
-                  'tp Other 3.5 -60 0.5 0 0', 'give Actor filled_map', 'experience set @a 30 levels'): self.cmd(c)
+                  'tp Other 3.5 -60 0.5 0 0', 'give Actor filled_map', 'experience set @a 30 levels', 'recipe give @a *'): self.cmd(c)
         self.settle(0.2)
         for b in self.bots.values(): b.send(30, struct.pack('>dddB', *b.pos, 1))
 
@@ -159,6 +162,8 @@ class Side:
             elif m[0] == 'name': b.send(49, st(m[1]))
             elif m[0] == 'toggle': b.send(20, vi(m[1]) + vi(b.window) + bytes([m[2]]))
             elif m[0] == 'trade': b.send(52, vi(m[1]))
+            elif m[0] == 'raw': b.send(m[1], bytes.fromhex(m[2]))
+            elif m[0] == 'recipe': b.send(39, vi(b.window) + vi(m[1]) + bytes([m[2]]))
             self.settle()
             out.append({who: list(b.heard if guesses else b.contents) for who, b in self.bots.items()})
         return out, numbers
@@ -169,11 +174,43 @@ class Side:
         b.send(18, vi(b.window) + vi(state) + struct.pack('>h', slot) + bytes([button]) + vi(mode) + guess)
 
 
+def book():
+    """The recipes of the book by the screen they are for. (A recipe for another one vanilla fails at.)"""
+    all_, _ = nbt(gzip.open(f'{HERE}/../../assets/recipes.nbt.gz').read()[3:], 0, 10)
+    kinds, out = {r['id']: r['recipe']['type'].removeprefix('minecraft:') for r in all_['recipes']}, collections.defaultdict(list)
+    for i, d in enumerate(all_['displays']):
+        kind = kinds[d['recipe']]
+        for name in {'smelting': ['furnace'], 'smoking': ['smoker'], 'blasting': ['blast furnace']}.get(kind, ['inventory', 'crafting table'] if kind.startswith('crafting') else []): out[name].append(i)
+    return out
+
+
+def beside(r, name, creative):
+    """What else a game sends while a screen is open: which thing in a bundle comes next, a recipe from the book, and, for what the server takes for the own inventory, keys and the creative screen."""
+    own = cf.SCREENS[name][1]
+    slots = 46 if name == 'inventory' else own + 36
+    ways = [lambda: ('raw', 3, (vi(r.randrange(slots)) + vi(r.choice((-1, 0, 0, 1, 2, 5)))).hex(), 'choose in a bundle')]
+    if name in BOOK: ways.append(lambda: ('recipe', r.choice(BOOK[name]), r.random() < 0.4))
+    if name == 'inventory':
+        ways += [lambda: ('raw', 54, struct.pack('>h', r.randrange(9)).hex(), 'hold'), lambda: ('raw', 41, (vi(r.choice((4, 5, 5, 8, 8))) + bytes(8) + b'\0' + vi(0)).hex(), 'drop, drop all or swap hands')]
+        if creative:
+            ids = {n[10:]: i for i, n in java_diff.Bot.kinds['item'].items()}
+
+            def item():
+                if r.random() < 0.2: return b'\0'
+                many = r.choice((1, 1, 5, 64, 99, 100))
+                return vi(many) + vi(ids[r.choice(('stone', 'diamond_sword', 'egg', 'iron_helmet', 'bundle', 'shulker_box'))]) + r.choice((b'\0\0', b'\0\0', b'\1\0\3\1\5'))
+            ways += [lambda: ('raw', 57, (struct.pack('>h', r.choice((-1, 0, 1, 5, 8, 9, 36, 44, 45, 46, r.randrange(46)))) + item()).hex(), 'creative')] * 4
+    return r.choice(ways)()
+
+
 def plan(seed, wanted):
     name, cmds, moves = cf.plan(seed, wanted)
     r = random.Random(seed * 7 + 1)
+    creative = 'gamemode creative Actor' in cmds
     out = []
     for i, m in enumerate(moves):
+        if r.random() < 0.15 and (m[0] != 'click' or m[3] != 5):
+            out += [('Actor', beside(r, name, creative)), ('Actor', PROBE)]
         out.append(('Actor', m))
         # (What a button or a name did is seen with the next click.)
         if m[0] != 'click': out.append(('Actor', PROBE))
@@ -244,6 +281,7 @@ def main():
         for j in jobs: j.join()
         if failed: sys.exit('; '.join(failed))
         return got
+    BOOK.update(book())
     os.makedirs(work, exist_ok=True)
     each(('vanilla', 'twin', 'flint', 'hasher'), lambda k: made.append(Hasher(work, vanilla)) if k == 'hasher' else sides.__setitem__(k, Side(k, f'{work}/{k}', flint if k == 'flint' else vanilla)))
     hasher, bad, clicks, silent, began = made[0], 0, 0, 0, time.time()
@@ -273,7 +311,7 @@ def main():
             continue
         numbers = {who: last(got['twin'][1][who], name) for who in NAMES}
         for i, (v, f) in enumerate(zip(got['twin'][0], got['flint'][0])):
-            if not i: v, f = ({who: [('open', 'all', cf.in_order(l[-1]))] if l else [] for who, l in x.items()} for x in (v, f))
+            if not i: v, f = ({who: [('open', 'all', cf.in_order(l[-1]))] + n[who] if l else [] for who, l in x.items()} for x, n in ((v, got['twin'][1]), (f, got['flint'][1])))
             else: clicks += 1
             silent += i > 0 and not any(v.values())
             said = []
@@ -283,7 +321,7 @@ def main():
                 if name in RESULT and (k := next((k for k in a if k[1] == 0), None)) and k not in b and i and guesses[i - 1][0].get(0) in (None, seen and hasher.all(seen[i][who][-1])[0] if seen[i][who] else None): del a[k]
                 # (With all slots vanilla repeats the numbers too.)
                 for x, y in ((a, b), (b, a)):
-                    for k in [k for k, v in x.items() if k[0] == 'number' and k not in y and numbers[who].get(k) == v]: del x[k]
+                    for k in [k for k, v in x.items() if k[0] == 'number' and k not in y and i and numbers[who].get(k) == v]: del x[k]
                 numbers[who].update({k: v for k, v in a.items() if k[0] == 'number'})
                 for k in a.keys() | b.keys():
                     if k[1] == 'all' and k in a and k in b and a[k] != b[k]:

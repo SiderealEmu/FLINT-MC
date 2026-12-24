@@ -2281,8 +2281,11 @@ impl Sim {
                         return;
                     }
                     let sel = p.inv.selected;
-                    let n = if all { 64 } else { 1 };
-                    let s = p.inv.remove(sel, n);
+                    let s = p.inv.remove(sel, if all { u8::MAX } else { 1 });
+                    // (`setRemoteSlot`: a Java client has done it already.)
+                    if p.snap.edition == Edition::Java {
+                        p.inv.dirty &= !(1 << sel);
+                    }
                     if !s.is_empty() {
                         p.attack_ticker = 0;
                         self.toss(id, s);

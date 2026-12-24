@@ -1825,7 +1825,7 @@ impl View<'_> {
         count.iter().for_each(|&a| account(&self.at(a).clone()));
         let assign = |n: u32| -> Option<Vec<Stock>> { pick(&ings, &counts, n) };
         if assign(1).is_none() {
-            self.clear_grid(&clear);
+            self.lay_free(&clear);
             self.update_result();
             return true;
         }
@@ -1858,7 +1858,7 @@ impl View<'_> {
                 None => return false,
             }
         }
-        self.clear_grid(&clear);
+        self.lay_free(&clear);
         for (entry, gi) in place_positions(gw, gh, rw, rh, slot_ing.len()) {
             let e = slot_ing[entry];
             if e < 0 {
@@ -1911,6 +1911,14 @@ impl View<'_> {
             }
         }
         true
+    }
+
+    /// `clearGrid`: room for a recipe from the book.
+    fn lay_free(&mut self, clear: &[At]) {
+        self.clear_grid(clear);
+        if self.menu.kind.is_furnace() {
+            self.fx.push(Fx::Emptied);
+        }
     }
 
     /// Put the grid's items back in the inventory (thrown when there is no room).
