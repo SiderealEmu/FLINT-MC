@@ -139,12 +139,9 @@ class Side:
 
     def step(self, n):
         """So many ticks."""
-        def now():
-            said = self.r.cmd("time query gametime")
-            if len(said) > 60:
-                raise RuntimeError(f"asked for the time, was told {len(said)} characters: {said[:600]}")
-            return int(re.sub(r"\D", "", said) or 0)
-
+        # (Vanilla puts what RCON asks while a function waits for land into that function's queue, says
+        # nothing, and gives all the answers at once later.)
+        now = lambda: int((re.findall(r"is (\d+) tick", self.r.cmd("time query gametime")) or [0])[-1])
         goal = now() + n
         self.r.cmd(f"tick step {n}")
         for _ in range(400):

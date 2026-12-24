@@ -216,6 +216,26 @@ fn a_mob_changed_by_a_command_stays_in_sight() {
     assert_eq!(speed(&s), was, "still quick from its potion");
 }
 
+/// A wild wolf's health is cut to its own when anything about it is changed, and its watchers
+/// hear of it though the change says nothing of health.
+#[test]
+fn a_changed_mobs_health_is_told() {
+    let (mut s, _, (_, mut rb)) = pair("session_wolf");
+    cmd(&mut s, "summon wolf 0.5 -60 3.5 {NoAI:1b,Health:20f,attributes:[{id:\"max_health\",base:20}]}");
+    let wolf = *s.mobs.list.keys().next().unwrap();
+    let told = |s: &Sim| match s.mobs.list[&wolf].data.get(crate::game::mob::types_gen::meta::LIVING_ENTITY_HEALTH) {
+        crate::game::mob::data::Value::Float(h) => *h,
+        v => panic!("{v:?}"),
+    };
+    assert_eq!((s.mobs.list[&wolf].health, told(&s)), (20.0, 20.0));
+    s.track_mobs();
+    drain(&mut rb);
+    cmd(&mut s, "data merge entity @e[type=wolf,limit=1] {Owner:\"Somebody\"}");
+    assert_eq!((s.mobs.list[&wolf].health, told(&s)), (8.0, 8.0));
+    s.track_mobs();
+    assert!(!drain(&mut rb).is_empty());
+}
+
 /// A summoned mob that says nothing of its health has all that its attributes allow.
 #[test]
 fn a_mob_begins_with_all_its_health() {

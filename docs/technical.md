@@ -226,6 +226,19 @@ what it sends.
   puts the rest of itself into the queue. `tools/parity/function_fuzz.py` makes data packs of
   random functions that call each other in every way and compares what is left behind, step by
   step, with a vanilla server.
+- **What a data pack asks every tick is asked once, and only for what it needs.** Packs that do
+  something every tick mostly find out that there is nothing to do: line after line begins with
+  the same `execute as @a at @s if score ...`. When a function is loaded, Flint notes which
+  lines begin alike and what each command can change. What a beginning came to is kept for the
+  lines below until something it depends on changes, and where nobody is left, all lines that
+  share it are passed over in one step ([`share.rs`](../src/game/sim/commands/share.rs)). A look
+  at an entity's or a block's data (`if data`, `@e[nbt={...}]`, `if items`) works out the fields
+  it names instead of the whole save file entry, `/data` compares without copying, predicates
+  become checks when the packs load, and whether a place is loaded is remembered until players
+  or forced chunks move. With five popular packs, one player and nothing going on, a tick takes
+  4.7 instead of 27.1 ms, 3.4 instead of 5.9, 2.4 instead of 4.9, 1.7 instead of 3.9 and 1.2
+  instead of 1.3; the vanilla server takes 26.3, 6.1, 6.2, 7.5 and 2.6. Test builds work
+  the looks out the long way as well and compare.
 - **Compression state lives per thread, not per player.** zlib state takes hundreds of KB.
   Each worker thread keeps one copy that every connection borrows.
 - **The game loop sleeps when nothing happens.** It wakes on events, and runs at 20 Hz only
