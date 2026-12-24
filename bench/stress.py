@@ -613,16 +613,34 @@ def cell(metric, r, why):
     tps = r['tps'][0]
     return text + (f' ({why})' if why else f' ({tps:.1f} ticks a second)' if tps < 19 else '')
 
+def row(doc, n, metric):
+    """One scene: ({server: its numbers}, {server: why its number does not count}, who kept up and
+    did the work, with the number of each)."""
+    got = {s: doc['results'][s].get(n) for s in SERVERS if s in doc['results']}
+    # (Whoever falls behind has not done the work: it cannot be the best.)
+    why = {s: not_done(doc, n, s) for s, r in got.items() if r}
+    return got, why, {s: r[metric][0] for s, r in got.items() if r and r['tps'][0] >= 19 and not why[s]}
+
+def lost(doc):
+    """The scenes in which another server was better than Flint, and who: ([(title, servers)], how
+    many scenes there are)."""
+    out, scenes = [], 0
+    for _, metric, names in GROUPS:
+        for n in names:
+            got, _, kept_up = row(doc, n, metric)
+            scenes += any(got.values())
+            better = [s for s, v in kept_up.items() if s != 'flint' and v < kept_up.get('flint', float('inf'))]
+            if better:
+                out.append((SCENES[n].title, better))
+    return out, scenes
+
 def table(doc, names, metric):
     servers = [s for s in SERVERS if s in doc['results']]
     out = ['| | ' + ' | '.join(compare.NAMES[s] for s in servers) + ' |', '|---|' + '---:|' * len(servers)]
     for n in names:
-        got = {s: doc['results'][s].get(n) for s in servers}
+        got, why, kept_up = row(doc, n, metric)
         if not any(got.values()):
             continue
-        # (Whoever falls behind has not done the work: it cannot be the best.)
-        why = {s: not_done(doc, n, s) for s, r in got.items() if r}
-        kept_up = {s: r[metric][0] for s, r in got.items() if r and r['tps'][0] >= 19 and not why[s]}
         best = min(kept_up.values(), default=None)
         cells = ['failed' if not got[s] else f'**{cell(metric, got[s], why[s])}**' if kept_up.get(s) == best and best is not None else cell(metric, got[s], why[s]) for s in servers]
         out.append(f'| {SCENES[n].title} | ' + ' | '.join(cells) + ' |')
@@ -703,6 +721,7 @@ def write_pages():
     for w, doc in docs.items():
         with open(os.path.join(REPO, 'docs', compare.page_name(w, 'stress')), 'w') as f:
             f.write(page(doc, w, [o for o in docs if o != w]))
+    compare.write_pages()  # the README says in how many scenes somebody else is faster
 
 def report(work, servers, rounds, where):
     doc = collect(work, servers, rounds, where)

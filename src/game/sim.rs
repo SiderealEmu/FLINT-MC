@@ -3973,7 +3973,14 @@ impl Sim {
             return;
         }
         let per_tick = destroy_progress(&self.world, p, state);
-        let progress = per_tick * (spent + 1) as f32;
+        let ticks = dig_ticks(per_tick);
+        let bedrock = p.snap.edition == Edition::Bedrock;
+        // (A Bedrock game shows no cracks where a block breaks late while the next one is dug.)
+        let shown = !(late && bedrock && p.dig.is_some());
+        let Some(d) = (if late { p.late_dig.as_mut() } else { p.dig.as_mut() }) else { return };
+        d.done += per_tick;
+        let progress = d.progress(per_tick, tick, bedrock);
+        let new_pace = std::mem::replace(&mut d.ticks, ticks) != ticks;
         // (From stage 10 on nothing is to be seen, as with -1.)
         let through = progress >= 1.0 && (late || when_due);
         let stage = if through && when_due { -1 } else { (progress * 10.0) as i32 as i8 };
@@ -3984,7 +3991,12 @@ impl Sim {
                 d.stage = stage;
             }
             p.dug.2 = stage;
-            self.broadcast(Event::BreakProgress { by: id, x, y, z, stage, ticks: (1.0 / per_tick.max(1e-4)).ceil().min(60000.0) as u16 });
+            if shown {
+                self.broadcast(Event::BreakProgress { by: id, x, y, z, stage, ticks });
+            }
+        } else if new_pace && shown {
+            // Bedrock clients draw the cracks by the pace they know: who jumps is slower.
+            self.broadcast_only(Some(Edition::Bedrock), Event::BreakProgress { by: id, x, y, z, stage, ticks });
         }
         if through {
             if let Some(p) = self.players.get_mut(&id) {
@@ -4358,7 +4370,7 @@ impl Sim {
                 if registry().info(state).has(flag::AIR) {
                     // What a Java client still sees there it digs for a tick, and nothing else.
                     if p.snap.edition == Edition::Java && p.survival_like() {
-                        self.dig_begins(id, DigState { x, y, z, start: self.tick, face, stage: 10, when_due: false }, 1);
+                        self.dig_begins(id, DigState { x, y, z, start: self.tick, face, stage: 10, when_due: false, done: 0.0, ticks: 1 });
                     }
                     return;
                 }
@@ -4423,8 +4435,8 @@ impl Sim {
                     }
                 } else {
                     let stage = (per_tick * 10.0) as i8;
-                    let dig = DigState { x, y, z, start: self.tick, face, stage, when_due: false };
-                    self.dig_begins(id, dig, (1.0 / per_tick.max(1e-4)).ceil().min(60000.0) as u16);
+                    let dig = DigState { x, y, z, start: self.tick, face, stage, when_due: false, done: per_tick, ticks: dig_ticks(per_tick) };
+                    self.dig_begins(id, dig);
                 }
             }
             Dig::Side => {
@@ -4432,6 +4444,8 @@ impl Sim {
                     d.face = face;
                 }
             }
+            // A Bedrock game says so of a block it has long left for the next one, which goes on.
+            Dig::Abort if !java && p.dig.as_ref().is_some_and(|d| [d.x, d.y, d.z] != [x, y, z]) => {}
             Dig::Abort => {
                 p.dig = None;
                 let other = Some(p.dug.0).filter(|&d| d != [x, y, z]);
@@ -4452,9 +4466,15 @@ impl Sim {
                 }
                 let (at, start, stage) = p.dug;
                 if at != [x, y, z] || registry().info(state).has(flag::AIR) {
+                    if !java {
+                        self.resend_block(id, [x, y, z]);
+                    }
                     return;
                 }
-                let progress = destroy_progress(&world, p, state) * (self.tick - start + 1) as f32;
+                let per_tick = destroy_progress(&world, p, state);
+                // (Whatever is more, for a Bedrock game: it may have landed a tick before it said so.)
+                let added = p.dig.as_ref().filter(|d| !java && [d.x, d.y, d.z] == at).map_or(0.0, |d| d.done);
+                let progress = added.max(per_tick * (self.tick - start + 1) as f32);
                 let too_soon = progress >= 0.7 && self.guard_too_soon(id, [x, y, z], state);
                 let Some(p) = self.players.get_mut(&id) else { return };
                 if progress >= 0.7 && !too_soon {
@@ -4466,17 +4486,17 @@ impl Sim {
                         self.resend_block(id, [x, y, z]);
                     }
                 } else if p.late_dig.is_none() {
-                    let begun = DigState { x, y, z, start, face, stage, when_due: false };
+                    let begun = DigState { x, y, z, start, face, stage, when_due: false, done: progress, ticks: dig_ticks(per_tick) };
                     p.late_dig = Some(p.dig.take().unwrap_or(begun));
                 }
             }
         }
     }
 
-    /// The digging of a block that takes a while begins, in place of any other: `ticks` in all.
-    fn dig_begins(&mut self, id: i32, dig: DigState, ticks: u16) {
+    /// The digging of a block that takes a while begins, in place of any other.
+    fn dig_begins(&mut self, id: i32, dig: DigState) {
         let Some(p) = self.players.get_mut(&id) else { return };
-        let (x, y, z, stage, java) = (dig.x, dig.y, dig.z, dig.stage, p.snap.edition == Edition::Java);
+        let (x, y, z, stage, ticks, java) = (dig.x, dig.y, dig.z, dig.stage, dig.ticks, p.snap.edition == Edition::Java);
         let before = p.dig.replace(dig);
         p.dug = ([x, y, z], self.tick, stage);
         if let Some(late) = p.late_dig.as_mut() {
@@ -6515,10 +6535,17 @@ fn destroy_progress_at_best(world: &World, p: &Player, state: u16) -> f32 {
     progress_of(world, p, state, true)
 }
 
+/// How long a dig at this pace takes; 0 is for ever.
+fn dig_ticks(per_tick: f32) -> u16 {
+    if per_tick > 0.0 { (1.0 / per_tick).ceil().min(60000.0) as u16 } else { 0 }
+}
+
 fn progress_of(world: &World, p: &Player, state: u16, best: bool) -> f32 {
     let reg = registry();
     let info = reg.info(state);
-    let hardness = info.hardness;
+    // (A Bedrock game counts by its own numbers: by Java's its block would break too late.)
+    let own = if p.snap.edition == Edition::Bedrock { crate::bedrock::blocks::hardness(state) } else { None };
+    let hardness = own.unwrap_or(info.hardness);
     if hardness < 0.0 {
         return 0.0;
     }
