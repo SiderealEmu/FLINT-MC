@@ -324,6 +324,12 @@ impl Features {
         Features { steps, sets, placed }
     }
 
+    /// Nothing grows or lies anywhere: land with structures only.
+    pub fn none() -> Features {
+        let g = Features::get();
+        Features { steps: vec![Vec::new(); g.steps.len()], sets: vec![HashSet::new(); g.sets.len()], placed: g.placed.clone() }
+    }
+
     #[inline]
     pub fn biome_has(&self, b: BiomeId, id: u32) -> bool {
         self.sets.get(b as usize).is_some_and(|s| s.contains(&id))

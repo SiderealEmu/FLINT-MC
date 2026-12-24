@@ -2888,11 +2888,26 @@ impl Sim {
     /// the server's copy of it stands still between that client's moves, so only the client can
     /// take the speed.
     pub(super) fn throw_entity(&mut self, id: i32, vel: [f64; 3]) {
-        let driver = self.mobs.list.get(&id).filter(|m| !m.controlled_by_mob).and_then(|m| m.controller);
-        match driver.and_then(|p| self.players.get(&p)).filter(|p| !p.server_steers) {
+        match self.moved_by(id) {
             Some(p) => p.send(Event::MountVelocity { id, vel }),
             None => self.set_entity_velocity(id, vel),
         }
+    }
+
+    /// Add to an entity's velocity, also to that of what a player's own client moves.
+    pub(super) fn add_entity_velocity(&mut self, id: i32, by: [f64; 3]) {
+        let Some(v) = self.entity_velocity(id) else { return };
+        let vel = std::array::from_fn(|i| v[i] + by[i]);
+        match self.moved_by(id) {
+            Some(p) => p.send(Event::MountImpulse { id, push: by, vel }),
+            None => self.set_entity_velocity(id, vel),
+        }
+    }
+
+    /// The player whose own client moves a boat or a mount, if one does.
+    fn moved_by(&self, id: i32) -> Option<&Player> {
+        let driver = self.mobs.list.get(&id).filter(|m| !m.controlled_by_mob)?.controller?;
+        self.players.get(&driver).filter(|p| !p.server_steers)
     }
 
     /// Set an entity's velocity (a slime block launching it); viewers are told.

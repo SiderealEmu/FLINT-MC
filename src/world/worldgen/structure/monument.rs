@@ -157,7 +157,7 @@ pub fn generate(gc: &mut Gc) -> Option<Vec<Box<dyn Piece>>> {
     for qz in z0..=z1 {
         for qx in x0..=x1 {
             for qy in y0..=y1 {
-                let b = gc.g.source.noise_biome(&gc.g.rs, &mut gc.climate, qx, qy, qz);
+                let b = gc.g.biome_at(&mut gc.climate, qx, qy, qz);
                 if !surrounding().contains(b) {
                     return None;
                 }

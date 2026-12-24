@@ -5057,7 +5057,7 @@ impl Dimension {
 /// ```
 impl NewWorld {
     fn of(name: &str, ground: WorldGround) -> NewWorld {
-        NewWorld { name: name.into(), ground, dimension_type: None, biome: None, seed: None, structures: false }
+        NewWorld { name: name.into(), ground, dimension_type: None, biome: None, seed: None, structures: false, structure_sets: Vec::new() }
     }
     /// A world with nothing in it. (Names: a to z, 0 to 9, `_` and `-`.)
     pub fn empty(name: &str) -> NewWorld {
@@ -5084,7 +5084,7 @@ impl NewWorld {
     /// A world whose land the plugin makes itself, chunk by chunk ([`Plugin::make_chunk`]). `land`
     /// tells it which of its lands this is, and whatever else it has to know.
     pub fn own(name: &str, land: &str) -> NewWorld {
-        NewWorld::of(name, WorldGround::Own(OwnLand { land: land.into(), biomes: Vec::new(), features: false }))
+        NewWorld::of(name, WorldGround::Own(OwnLand { land: land.into(), biomes: Vec::new(), features: false, caves: false, sea_level: None }))
     }
     /// The biomes there are in a land of the plugin's own; the first is everywhere where its
     /// chunks say nothing ([`LandChunk::biome`]).
@@ -5101,6 +5101,21 @@ impl NewWorld {
         }
         self
     }
+    /// The game's caves go through the ground of a land of the plugin's own.
+    pub fn caves(mut self) -> NewWorld {
+        if let WorldGround::Own(l) = &mut self.ground {
+            l.caves = true;
+        }
+        self
+    }
+    /// How high the sea stands in a land of the plugin's own, where that is not y 63. (For one without
+    /// a sea, something far below its ground: its caves are dry then.)
+    pub fn sea_level(mut self, y: i32) -> NewWorld {
+        if let WorldGround::Own(l) = &mut self.ground {
+            l.sea_level = Some(y);
+        }
+        self
+    }
     /// What the terrain goes by.
     pub fn seed(mut self, seed: i64) -> NewWorld {
         self.seed = Some(seed);
@@ -5109,6 +5124,12 @@ impl NewWorld {
     /// Villages, temples and the like are built too.
     pub fn structures(mut self) -> NewWorld {
         self.structures = true;
+        self
+    }
+    /// Of all structures, only those of these sets are built: `villages`, or a data pack's `mazes:towers`.
+    pub fn only_structures(mut self, sets: &[&str]) -> NewWorld {
+        self.structures = true;
+        self.structure_sets = sets.iter().map(|s| s.to_string()).collect();
         self
     }
     /// The biome of an empty or flat world, or the only one of a world like another.

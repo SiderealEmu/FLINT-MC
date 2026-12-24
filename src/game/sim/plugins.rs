@@ -3118,11 +3118,7 @@ impl pl::Host for Sim {
                     p.send(Event::Impulse(by));
                 }
             }
-            None => {
-                if let Some(v) = self.entity_velocity(id) {
-                    self.set_entity_velocity(id, std::array::from_fn(|i| v[i] + by[i]));
-                }
-            }
+            None => self.add_entity_velocity(id, by),
         }
     }
 

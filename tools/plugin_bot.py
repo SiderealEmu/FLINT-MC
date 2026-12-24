@@ -6187,7 +6187,9 @@ def realms(op):
     r = go('tp PlugOp -4002.5 65 4002.5')
     expect(r[1] == 9 and there('if block -4000 65 4000 #minecraft:leaves') and there('if block -4002 65 4002 air'), f'and it is there as far as one goes ({r})')
     r = go('realm islands')
-    land = [there('if block ~ ~-1 ~ grass_block') or there('if block ~ ~-1 ~ snow'), there('if block 0 0 0 air'), there('if block ~ ~-2 ~ dirt')]
+    # (One arrives on top of whatever stands there, and that can be a tree.)
+    down = next((i for i in range(1, 30) if there(f'if block ~ ~-{i} ~ grass_block')), 0)
+    land = [down > 0, there('if block 0 0 0 air'), there(f'if block ~ ~-{down + 1} ~ dirt')]
     expect(r == ('realms:islands', 9) and all(land), f'the game puts the ground on the stone of the islands ({r}, {land}, {op.pos})')
     op.pk.clear(); op.run('survey 5', 0.2); wait(op, 'blocks in', 40); op.pump(0.3)
     r = [re.sub('§.', '', l) for l in op.chat]
@@ -6195,6 +6197,25 @@ def realms(op):
     r = go('realm islands -77')
     seed = list(op.run('seed'))
     expect(r == ('realms:islands-m77', 9) and any('[-77]' in l for l in seed), f'others for another seed ({r}, {seed})')
+    # Hills with the game's caves and villages in them (API 0.102).
+    r = go('realm wilds'); said = ' '.join(op.run('locate structure #minecraft:village', 4.0))
+    at = re.search(r'minecraft:village_(\w+).*\[(-?\d+), ~, (-?\d+)\]', said)
+    expect(r == ('realms:wilds', 9) and bool(at), f'/locate finds a village in the hills the plugin makes ({r}, {said})')
+    if at:
+        x, z = int(at[2]) // 16 * 16, int(at[3]) // 16 * 16
+        r = go(f'tp PlugOp {x + 8} 140 {z + 8}'); op.pump(1.5)
+        def filled(low, high, what, by='air'):
+            said = ' '.join(op.run(f'fill {x} {low} {z} {x + 15} {high} {z + 15} {by} replace {what}', 0.4))
+            m = re.search(r'filled ([\d,]+) block', said); return int(m[1].replace(',', '')) if m else 0
+        people = there('if entity @e[type=villager,distance=..180]')
+        def caves(): return sum(filled(low, low + 49, '#minecraft:air', 'glass') for low in (-60, -10))
+        n = [filled(60, 139, 'dirt_path'), caves()]
+        expect(r[1] == 9 and people and n[0] > 10, f'with paths and people in it ({r}, {people}, {n})')
+        # (Not every chunk has a cave: look around.)
+        for i in range(1, 8):
+            if n[1] > 200: break
+            x += 16; op.run(f'tp PlugOp {x + 8} 140 {z + 8}', 1.0); n[1] += caves()
+        expect(n[1] > 200, f'and caves under it ({n[1]} blocks of air)')
     # The plugins are loaded again: the land goes on where it was left.
     op.run('plugins reload', 0.5); wait(op, 'eloaded', 20)
     r = go('realm maze')

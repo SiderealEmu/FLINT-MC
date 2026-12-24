@@ -440,7 +440,12 @@ impl State {
     /// `ChunkGeneratorStructureState.createForNormal`: every structure set with a structure in
     /// one of the source's biomes.
     pub fn new(source: &Source, seed: i64) -> State {
-        Self::of_sets(source, seed, seed, None)
+        Self::with_sets(source, seed, None)
+    }
+
+    /// `new`, with only these sets of all (None: all).
+    pub fn with_sets(source: &Source, seed: i64, sets: Option<&[usize]>) -> State {
+        Self::of_sets(source, seed, seed, sets)
     }
 
     /// `createForFlat`: only `sets` (a superflat world's structure overrides, in their order),
@@ -650,6 +655,10 @@ fn java_round(v: f64) -> i64 {
 /// on the ring of the search radius... over the whole square, picked like reservoir sampling.
 fn find_biome_horizontal(g: &Generator, ctx: &mut sampler::Ctx, x: i32, y: i32, z: i32, radius: i32, allowed: &BiomeSet, r: &mut Random) -> Option<(i32, i32)> {
     // `FixedBiomeSource.findBiomeHorizontal` (superflat worlds): any spot in the square.
+    // (Too many chunks of a plugin's land would have to be made for it.)
+    if g.own.is_some() && !matches!(g.source, super::biome::Source::Fixed(_)) {
+        return None;
+    }
     if let super::biome::Source::Fixed(b) = &g.source {
         if !allowed.contains(*b) {
             return None;
@@ -707,7 +716,7 @@ impl<'a> Gc<'a> {
 
     /// `isValidBiome`: the biome at the start position (point path).
     pub fn is_valid_biome(&mut self, p: P) -> bool {
-        let b = self.g.source.noise_biome(&self.g.rs, &mut self.climate, p.x >> 2, p.y >> 2, p.z >> 2);
+        let b = self.g.biome_at(&mut self.climate, p.x >> 2, p.y >> 2, p.z >> 2);
         self.allows(b)
     }
 
@@ -727,7 +736,7 @@ impl<'a> Gc<'a> {
                 biomes.iter().any(|&b| self.allows(b))
             }
             _ => (qmin..=qmax).any(|qy| {
-                let b = g.source.noise_biome(&g.rs, &mut self.climate, qx, qy, qz);
+                let b = g.biome_at(&mut self.climate, qx, qy, qz);
                 self.allows(b)
             }),
         }
@@ -1079,6 +1088,10 @@ impl Store {
 
     /// The starts of chunk (cx, cz).
     pub fn starts(&self, g: &Generator, cx: i32, cz: i32) -> Vec<Shared> {
+        if g.own.as_ref().is_some_and(|o| o.is_back()) {
+            self.map.lock().unwrap().clear();
+            self.patches.lock().unwrap().clear();
+        }
         let cell = self.map.lock().unwrap().entry((cx, cz)).or_default().clone();
         self.starts_of(&cell, g, cx, cz).clone()
     }

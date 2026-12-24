@@ -359,6 +359,11 @@ fn a_plugin_throws_a_boat_whoever_moves_it() {
     };
     assert_eq!(thrown(true), (true, false), "the rider's own client moves it");
     assert_eq!(thrown(false), (false, true), "the server moves it for the rider");
+    // Added to what it has.
+    t.players.get_mut(&a).unwrap().server_steers = false;
+    events(&mut rx);
+    t.add_entity_velocity(b, [0.0, 0.2, 0.0]);
+    assert!(events(&mut rx).iter().any(|e| matches!(**e, Event::MountImpulse { id, push, .. } if id == b && push == [0.0, 0.2, 0.0])));
 }
 
 /// After a slow frame the client makes up to ten moves at once: 36 blocks on blue ice.

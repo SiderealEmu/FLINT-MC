@@ -768,7 +768,8 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Jobs: long work of plugins (maps, searches, counting) runs on other cores while the game goes
   on, and can read the world there (API 0.80). Tested with scripted clients.
 - [x] Worlds whose land a plugin makes itself, chunk by chunk on other cores, with the game's
-  ground, trees and ores on it if wanted (API 0.81). Tested with scripted clients.
+  ground, trees and ores on it if wanted (API 0.81), and its caves, villages and other structures
+  (API 0.102). Tested with scripted clients.
 - [x] Plugins that change hundreds of thousands of blocks at once (world editors, arenas that are as
   they were before the round), with a small world editor as the example (API 0.82). Tested with
   scripted clients.

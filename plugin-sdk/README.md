@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.101.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.102.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [JavaScript and TypeScript](js/README.md), one for
 [Python](python/README.md), and example plugins.
 
@@ -3417,7 +3417,8 @@ player.teleport(plots.at(0.5, -59.0, 0.5));
   of another ([below](#a-world-as-a-copy)); `own`, land the plugin makes itself
   ([below](#land-you-make-yourself)); or `generator`, the JSON a data pack would write into `dimension/<id>.json`, which can name
   noise settings and biomes the plugin brings as [files](#world-generation-and-other-data-pack-files).
-  Villages and the like are built only with `structures()`.
+  Villages and the like are built only with `structures()`, or of all structures some alone:
+  `only_structures(&["villages", "mazes:towers"])` names the game's sets of structures, or a data pack's.
 - **`dimension_type`** decides about the sky, the height, beds and water: the overworld's,
   unless the world is `like` another, `the_nether`, `the_end`, or one of a data pack. A
   type cannot be new while the server runs, because players' games are told of them when they
@@ -3496,7 +3497,20 @@ fn make_chunk(chunk: &mut LandChunk) -> Result<(), String> {
 - **`dress`** has the game put on the `stone` what belongs to the biome, down to snow, sand and
   bedrock; other blocks stay as they are. **`features()`** has it grow the biomes' trees and
   flowers and put their ores and other [additions](#ores-and-plants-in-the-land) into the
-  land. There are no caves and no structures but those you build. Mobs come as in the biomes named.
+  land. Mobs come as in the biomes named.
+- **`caves()`** has the game dig its caves through the ground, the wide ones and the winding ones,
+  with the water and lava that is in them. They go through stone, earth, sand, ores and whole blocks
+  of plugins' own; planks, bricks and whatever else you built stay, so a tunnel of bricks can run
+  through a cave. `sea_level(y)` says how high the water of your seas stands, if that is not 63,
+  so that caves under them are flooded and none of them runs dry; for a land without a sea, name
+  something far below it.
+- **`structures()`** (or `only_structures`) has the game build its villages, mineshafts, temples and
+  whatever else there is in the biomes named, where it finds the ground, and it levels the ground
+  under the houses as it does in its own land. A plugin's or a data pack's
+  [structures](#world-generation-and-other-data-pack-files) come too. `/locate`, maps and
+  [`find_place`](#records-borders-and-finding-places) find them, but no further away than eight times the distance there is
+  between two of a kind, as the land has to be made to look at it. A plugin that changes what
+  `make_chunk` does can end up with half a house where old land meets new.
 - **It should take a few milliseconds** a chunk: a player who flies sees a hundred new ones in a
   few seconds. After ten seconds it is stopped. A chunk that failed (an `Err`, a block nobody knows,
   a crash) is empty and is not saved, so it is made after all when somebody comes by again after
@@ -3511,11 +3525,15 @@ fn make_chunk(chunk: &mut LandChunk) -> Result<(), String> {
 ```json
 {
   "type": "minecraft:overworld",
-  "generator": {"type": "flint:plugin", "plugin": "hills", "land": "gentle", "biomes": ["meadow", "cherry_grove"], "features": true}
+  "generator": {"type": "flint:plugin", "plugin": "hills", "land": "gentle", "biomes": ["meadow", "cherry_grove"], "features": true,
+                "caves": true, "structures": ["minecraft:villages"], "sea_level": 63}
 }
 ```
 
-The example [`realms`](examples/realms/src/lib.rs) makes a maze and islands in the sky.
+(`"structures": true` for all of them.)
+
+The example [`realms`](examples/realms/src/lib.rs) makes a maze, islands in the sky, and hills with
+the game's caves and villages in them.
 
 #### Chunks that stay loaded
 
@@ -5115,8 +5133,8 @@ The [`examples/`](examples) folder shows all of this.
 - [`almanac`](examples/almanac/src/lib.rs) knows where things come from: `/from` tells what makes,
   drops and sells an item, `/loot-in` what is in a loot table, and `/mix` what the things in your
   hotbar would make.
-- [`realms`](examples/realms/src/lib.rs) makes worlds chunk by chunk: a maze of hedges without an end, and
-  islands in the sky that the game puts grass, trees and ores on.
+- [`realms`](examples/realms/src/lib.rs) makes worlds chunk by chunk: a maze of hedges without an end,
+  islands in the sky that the game puts grass, trees and ores on, and hills with its caves and villages.
 - [`claims`](examples/claims/src/lib.rs) gives players land of their own, on which strangers can change
   nothing, from inside or from next door (see [protecting land](#protecting-land)).
 - [`kennel`](examples/kennel/src/lib.rs) keeps pets and horses safe from everybody but their owner: `/pets`
