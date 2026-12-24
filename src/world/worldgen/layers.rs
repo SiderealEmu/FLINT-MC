@@ -21,48 +21,117 @@ enum Part<T> {
     Few(usize),
 }
 
-/// A section of up to four values, a bit or two for each block. What is written to is laid out
-/// plainly first.
+/// How many values a section may have that is kept as `Few`.
+const FEW: usize = 16;
+
+/// A section of up to sixteen values: one, two or four bits for each block, by how many there
+/// are. What is written to is laid out plainly first.
 #[derive(Clone)]
-pub struct Few<T> {
+struct Head<T> {
     /// In the order they come; the rest are the first again.
-    values: [T; 4],
-    n: usize,
-    two_bits: bool,
-    which: Box<[u64]>,
+    values: [T; FEW],
+    n: u8,
+    /// Each block has `1 << shift` bits.
+    shift: u8,
+    /// Where in `Layers::words` they start.
+    at: u32,
 }
 
-impl<T: Copy + PartialEq> Few<T> {
-    /// None if there are more.
-    fn of(section: &[T; PART]) -> Option<Few<T>> {
-        let (mut values, mut n) = ([section[0]; 4], 1);
-        for run in section.chunk_by(|a, b| a == b) {
-            if !values[..n].contains(&run[0]) {
-                *values.get_mut(n)? = run[0];
-                n += 1;
+impl<T> Head<T> {
+    #[inline]
+    fn get(&self, words: &[u64], i: usize) -> &T {
+        let bit = i << self.shift;
+        &self.values[(words[self.at as usize + bit / 64] >> (bit % 64)) as usize & ((1 << (1 << self.shift)) - 1)]
+    }
+    fn words(&self) -> std::ops::Range<usize> {
+        self.at as usize..self.at as usize + (PART / 64 << self.shift)
+    }
+}
+
+impl<T: Copy + PartialEq> Head<T> {
+    /// Puts the section behind `words`. None, and nothing is put there, if it has more values.
+    fn of(section: &[T; PART], words: &mut Vec<u64>) -> Option<Head<T>> {
+        let (mut values, mut n, at) = ([section[0]; FEW], 1, words.len());
+        // The value before, and its place. Land is made of runs: most rows are one value.
+        let (mut last, mut place) = (section[0], 0);
+        for row in section.as_chunks::<16>().0 {
+            if *row == [last; 16] {
+                words.push(place * 0x1111_1111_1111_1111);
+                continue;
+            }
+            let mut word = 0;
+            for (x, &v) in row.iter().enumerate() {
+                if v != last {
+                    let known = values[..n].iter().position(|k| *k == v);
+                    if known.is_none() {
+                        if n == FEW {
+                            words.truncate(at);
+                            return None;
+                        }
+                        values[n] = v;
+                        n += 1;
+                    }
+                    (last, place) = (v, known.unwrap_or(n - 1) as u64);
+                }
+                word |= place << (x * 4);
+            }
+            words.push(word);
+        }
+        // Four bits each so far: put two words into one while half of them would do.
+        let shift = if n <= 2 { 0 } else if n <= 4 { 1 } else { 2 };
+        let (mut bits, mut len) = (4, PART / 16);
+        while bits > 1 << shift {
+            bits /= 2;
+            len /= 2;
+            for i in at..at + len {
+                let two = [words[at + (i - at) * 2], words[at + (i - at) * 2 + 1]].map(|w| halve(w, bits));
+                words[i] = two[0] | two[1] << 32;
             }
         }
-        let two_bits = n > 2;
-        let shift = two_bits as usize;
-        let word = |vals: &[T]| vals.iter().enumerate().fold(0, |w, (i, v)| w | (values.iter().position(|x| x == v).unwrap_or(0) as u64) << (i << shift));
-        Some(Few { values, n, two_bits, which: section.chunks(64 >> shift).map(word).collect() })
+        words.truncate(at + len);
+        Some(Head { values, n: n as u8, shift, at: at as u32 })
     }
 
+    fn plain(&self, words: &[u64]) -> [T; PART] {
+        let mut out = [self.values[0]; PART];
+        let bits = 1 << self.shift;
+        let (one, all) = ((1u64 << bits) - 1, u64::MAX / ((1 << bits) - 1));
+        for (to, &word) in out.chunks_exact_mut(64 >> self.shift).zip(&words[self.words()]) {
+            if word == (word & one) * all {
+                to.fill(self.values[(word & one) as usize]);
+            } else {
+                to.iter_mut().enumerate().for_each(|(i, v)| *v = self.values[(word >> (i << self.shift) & one) as usize]);
+            }
+        }
+        out
+    }
+}
+
+/// The lower `bits` of every `2 * bits`, side by side in the lower half.
+fn halve(mut w: u64, bits: usize) -> u64 {
+    const EVERY: [u64; 6] = [0x5555_5555_5555_5555, 0x3333_3333_3333_3333, 0x0f0f_0f0f_0f0f_0f0f, 0x00ff_00ff_00ff_00ff, 0x0000_ffff_0000_ffff, 0xffff_ffff];
+    let from = bits.trailing_zeros() as usize;
+    w &= EVERY[from];
+    for k in from..5 {
+        w = (w | w >> (1 << k)) & EVERY[k + 1];
+    }
+    w
+}
+
+/// A section as `Head` has it.
+pub struct Few<'a, T> {
+    head: &'a Head<T>,
+    words: &'a [u64],
+}
+
+impl<'a, T: Copy + PartialEq> Few<'a, T> {
     /// Its values, in the order they come.
-    pub fn values(&self) -> &[T] {
-        &self.values[..self.n]
+    pub fn values(&self) -> &'a [T] {
+        &self.head.values[..self.head.n as usize]
     }
 
     pub fn plain(&self) -> [T; PART] {
-        std::array::from_fn(|i| *self.get(i))
-    }
-}
-
-impl<T> Few<T> {
-    #[inline]
-    fn get(&self, i: usize) -> &T {
-        let at = i << self.two_bits as usize;
-        &self.values[(self.which[at / 64] >> (at % 64)) as usize & if self.two_bits { 3 } else { 1 }]
+        self.head.plain(self.words)
     }
 }
 
@@ -74,32 +143,34 @@ pub struct Layers<T> {
     /// no memory, and one large block goes back to the system whole when the chunk is done
     /// (`memory::Alloc`); an array each left the allocator with many pages used in part.
     each: Vec<[T; PART]>,
-    few: Vec<Few<T>>,
+    few: Vec<Head<T>>,
+    /// What the sections of few values are, one behind the other.
+    words: Vec<u64>,
 }
 
 /// What a section holds.
 pub enum Values<'a, T> {
     All(T),
     Each(&'a [T; PART]),
-    Few(&'a Few<T>),
+    Few(Few<'a, T>),
 }
 
 impl<T: Copy + PartialEq> Layers<T> {
     /// `height` layers of the same value.
     pub fn new(height: i32, v: T) -> Self {
         debug_assert!(height % 16 == 0, "whole sections");
-        Self { parts: vec![Part::All(v); height as usize / 16], each: Vec::new(), few: Vec::new() }
+        Self { parts: vec![Part::All(v); height as usize / 16], each: Vec::new(), few: Vec::new(), words: Vec::new() }
     }
 
     /// For what is read from now on, not written: sections of few values are small.
     pub fn from_slice(vals: &[T]) -> Self {
         debug_assert!(vals.len() % PART == 0, "whole sections");
         let sections = vals.as_chunks::<PART>().0;
-        let mut to = Self { parts: Vec::with_capacity(sections.len()), each: Vec::new(), few: Vec::new() };
+        let mut to = Self { parts: Vec::with_capacity(sections.len()), each: Vec::new(), few: Vec::new(), words: Vec::new() };
         for s in sections {
             if s.iter().all(|v| *v == s[0]) {
                 to.parts.push(Part::All(s[0]));
-            } else if let Some(few) = Few::of(s) {
+            } else if let Some(few) = Head::of(s, &mut to.words) {
                 to.parts.push(Part::Few(to.few.len()));
                 to.few.push(few);
             } else {
@@ -114,7 +185,7 @@ impl<T: Copy + PartialEq> Layers<T> {
     /// `height` layers from world chunk sections, lowest first.
     pub fn from_packed(height: i32, sections: impl Iterator<Item = impl std::borrow::Borrow<Blocks>>, f: impl Fn(u16) -> T) -> Self {
         let n = height as usize / 16;
-        let mut to = Self { parts: Vec::with_capacity(n), each: Vec::new(), few: Vec::new() };
+        let mut to = Self { parts: Vec::with_capacity(n), each: Vec::new(), few: Vec::new(), words: Vec::new() };
         for s in sections {
             match s.borrow() {
                 Blocks::Single(v) => to.parts.push(Part::All(f(*v))),
@@ -156,7 +227,7 @@ impl<T: Copy + PartialEq> Layers<T> {
             }
             Part::Few(few) => {
                 let at = self.array(self.parts.len(), v);
-                self.each[at] = self.few[few].plain();
+                self.each[at] = self.few[few].plain(&self.words);
                 self.parts[i / PART] = Part::Each(at);
                 at
             }
@@ -164,10 +235,51 @@ impl<T: Copy + PartialEq> Layers<T> {
         self.each[at][i % PART] = v;
     }
 
+    /// Take as little room as can still be read, for a chunk that has to wait: a quarter to a
+    /// twentieth. What is written to later is laid out plainly again, section by section.
+    pub fn slim(&mut self) {
+        thread_local!(static WORDS: std::cell::RefCell<Vec<u64>> = const { std::cell::RefCell::new(Vec::new()) });
+        if self.each.is_empty() {
+            return;
+        }
+        WORDS.with_borrow_mut(|words| {
+            words.clear();
+            let (mut few, mut kept) = (Vec::with_capacity(self.parts.len()), Vec::new());
+            for part in &mut self.parts {
+                *part = match *part {
+                    Part::All(v) => Part::All(v),
+                    Part::Few(i) => {
+                        let at = words.len() as u32;
+                        words.extend_from_slice(&self.words[self.few[i].words()]);
+                        few.push(Head { at, ..self.few[i].clone() });
+                        Part::Few(few.len() - 1)
+                    }
+                    Part::Each(i) => match Head::of(&self.each[i], words) {
+                        Some(h) if h.n == 1 => {
+                            words.truncate(h.at as usize);
+                            Part::All(h.values[0])
+                        }
+                        Some(h) => {
+                            few.push(h);
+                            Part::Few(few.len() - 1)
+                        }
+                        None => {
+                            kept.push(self.each[i]);
+                            Part::Each(kept.len() - 1)
+                        }
+                    },
+                };
+            }
+            few.shrink_to_fit();
+            (self.few, self.each, self.words) = (few, kept, words.as_slice().into());
+        });
+    }
+
     pub fn fill(&mut self, v: T) {
         self.parts.fill(Part::All(v));
         self.each.clear();
         self.few.clear();
+        self.words.clear();
     }
 
     /// All of one layer.
@@ -180,7 +292,7 @@ impl<T: Copy + PartialEq> Layers<T> {
         self.parts.iter().map(|p| match p {
             Part::All(v) => Values::All(*v),
             Part::Each(at) => Values::Each(&self.each[*at]),
-            Part::Few(at) => Values::Few(&self.few[*at]),
+            Part::Few(at) => Values::Few(Few { head: &self.few[*at], words: &self.words }),
         })
     }
 
@@ -196,7 +308,7 @@ impl<T> Index<usize> for Layers<T> {
         match &self.parts[i / PART] {
             Part::Each(at) => &self.each[*at][i % PART],
             Part::All(v) => v,
-            Part::Few(at) => self.few[*at].get(i % PART),
+            Part::Few(at) => self.few[*at].get(&self.words, i % PART),
         }
     }
 }
@@ -239,6 +351,25 @@ mod tests {
             assert!(c[i] == v);
         }
         assert!(c.iter().eq(plain.iter()) && Layers::from_slice(&plain) == c);
+        // (Four bits a block, and one section of more values than that.)
+        for (i, v) in (0..40).map(|k| (k * 97, 100 + k as u16)).chain((0..6).map(|k| (3 * PART + k * 31, 50 + k as u16))) {
+            c.set(i, v);
+            plain[i] = v;
+        }
+        for round in 0..2 {
+            c.slim();
+            assert!(c.iter().eq(plain.iter()) && c.each.len() == 1 && c == Layers::from_slice(&plain));
+            assert!(c.sections().zip(plain.chunks(PART)).all(|(s, p)| match s {
+                Values::All(v) => p.iter().all(|x| *x == v),
+                Values::Each(s) => s[..] == *p,
+                Values::Few(s) => s.plain()[..] == *p && p.iter().all(|v| s.values().contains(v)),
+            }));
+            for i in (0..plain.len() / 2).step_by(if round == 0 { 5000 } else { 90000 }) {
+                c.set(i, 5);
+                plain[i] = 5;
+            }
+            assert!(c.iter().eq(plain.iter()));
+        }
         assert!(a == b && b.parts.iter().skip(20).all(|p| matches!(p, Part::All(0))));
         a.set(5, 77);
         assert!(a != b);

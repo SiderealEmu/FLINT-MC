@@ -9,11 +9,12 @@
 //! Whoever reads a chunk does not notice: `Keep::read` and `Keep::write` unpack it first. What
 //! comes out is exactly what went in, down to palette entries that no block uses any more.
 
-use super::bricks::Bricks;
+use super::bricks::{Bricks, Yard};
 use super::chunk::{Blocks, Chunk, Light, Packed};
 use super::dim::Dim;
 use super::heights::Heights;
 use super::missing::Missing;
+use super::region::Raw;
 use super::ticks::Fresh;
 use crate::nbt::{self, Compound};
 use crate::net::deflate::{inflate, keep_buffer, take_buffer, with_deflater};
@@ -110,6 +111,15 @@ impl Keep {
         }
     }
 
+    /// The chunk as it is now, stowed away whether this one is or not.
+    pub fn stowed(&self) -> Made {
+        let open = match &*self.what.read() {
+            What::Stowed(s) => return Made::Stowed(s.clone()),
+            What::Open(c) => c.clone(),
+        };
+        Stowed::pack(&open).map_or_else(|| Made::new(Arc::unwrap_or_clone(open)), Made::Stowed)
+    }
+
     /// The chunk as it is now, at no cost: a stowed one is unpacked by whoever wants to see it.
     pub fn as_is(&self) -> AsIs {
         AsIs(match &*self.what.read() {
@@ -176,14 +186,27 @@ impl Keep {
 }
 
 /// A chunk the generator still needs for its neighbours: small while it waits for them.
-pub(super) enum Made {
+pub enum Made {
     Open(Box<Chunk>),
     Stowed(Stowed),
+    /// As its region file has it. Most of the chunks looked up at the edge of explored land are
+    /// never looked into: that they are there is all the generator needs to know.
+    Filed(Raw),
 }
 
 impl Made {
     pub fn new(c: Chunk) -> Made {
         Made::Open(Box::new(c))
+    }
+    /// The one of a file, once it was read (`Pipeline::unfold`).
+    pub fn filed(&mut self) -> Option<Raw> {
+        match std::mem::replace(self, Made::Filed(Raw::of(0, Vec::new(), 0))) {
+            Made::Filed(raw) => Some(raw),
+            other => {
+                *self = other;
+                None
+            }
+        }
     }
     pub fn is_open(&self) -> bool {
         matches!(self, Made::Open(_))
@@ -194,13 +217,14 @@ impl Made {
         }
         match self {
             Made::Open(c) => c,
-            Made::Stowed(_) => unreachable!("it was opened"),
+            Made::Stowed(_) | Made::Filed(_) => unreachable!("it was opened"),
         }
     }
     pub fn copy(&self) -> Chunk {
         match self {
             Made::Open(c) => (**c).clone(),
             Made::Stowed(s) => s.unpack(),
+            Made::Filed(_) => unreachable!("it was read"),
         }
     }
     pub fn stow(&mut self) {
@@ -218,7 +242,7 @@ const HARD: u32 = 3;
 
 /// Bytes in a compressed piece.
 #[derive(Clone)]
-pub(super) struct Small {
+pub struct Small {
     body: Box<[u8]>,
     /// How many they are unpacked.
     len: u32,
@@ -259,7 +283,7 @@ impl Small {
 
 /// A chunk written down in one piece.
 #[derive(Clone)]
-pub(super) struct Stowed {
+pub struct Stowed {
     body: Small,
     dim: Dim,
     missing: Option<Box<Missing>>,
@@ -270,9 +294,12 @@ impl Stowed {
     /// None if something in it would not come out as it is.
     fn pack(c: &Chunk) -> Option<Stowed> {
         let mut out = take_buffer();
+        // First how much room the cubes will need, all in one block.
+        let mut cubes = Cubes::default();
+        out.extend([0; 4]);
         for s in c.sections.iter() {
             for v in [&s.blocks, &s.biomes] {
-                put_blocks(v, &mut out);
+                put_with(v, &mut out, &mut cubes);
             }
             [s.non_air, s.fluids, s.ticking, s.ticking_layers].iter().for_each(|v| out.extend(v.to_le_bytes()));
         }
@@ -285,10 +312,11 @@ impl Stowed {
                 }
                 Light::Bricks(b) => {
                     out.push(2);
-                    put_bricks(b, &mut out);
+                    cubes.put(b, &mut out);
                 }
             }
         }
+        out[..4].copy_from_slice(&(cubes.room as u32).to_le_bytes());
         c.heightmaps.write(&mut out);
         put(&c.extra, &mut out)?;
         out.extend((c.block_entities.len() as u32).to_le_bytes());
@@ -303,7 +331,8 @@ impl Stowed {
 
     fn unpack(&self) -> Chunk {
         let raw = self.body.unpack();
-        let mut r = Reader(&raw);
+        let mut r = Reader::new(&raw);
+        r.yard = Some(r.u32() as usize).filter(|n| *n > 0).map(Yard::new);
         let mut c = Chunk::empty_in(0, self.dim);
         for s in c.sections.iter_mut() {
             for v in [&mut s.blocks, &mut s.biomes] {
@@ -332,12 +361,37 @@ impl Stowed {
 /// Beside the number of bits: the indices are in cubes.
 const BRICKS: u8 = 0x80;
 
-fn put_bricks(b: &Bricks, out: &mut Vec<u8>) {
-    out.extend((b.raw().len() as u16).to_le_bytes());
-    b.raw().iter().for_each(|v| out.extend(v.to_le_bytes()));
+/// The cubes written so far.
+#[derive(Default)]
+struct Cubes<'a> {
+    seen: Vec<&'a Bricks>,
+    /// What they take together (`Yard::room`).
+    room: usize,
 }
 
+impl<'a> Cubes<'a> {
+    /// Writes how many numbers they are, and the numbers; or 0 and which one of those before it is
+    /// the same.
+    fn put(&mut self, b: &'a Bricks, out: &mut Vec<u8>) {
+        if let Some(i) = self.seen.iter().position(|s| s.is(b)) {
+            out.extend([0, 0, i as u8]);
+            return;
+        }
+        self.seen.push(b);
+        self.room += Yard::room(b.raw().len());
+        out.extend((b.raw().len() as u16).to_le_bytes());
+        b.raw().iter().for_each(|v| out.extend(v.to_le_bytes()));
+    }
+}
+
+/// Of a chunk that is being made: nothing in it is laid out in cubes.
 pub(super) fn put_blocks(v: &Blocks, out: &mut Vec<u8>) {
+    let mut none = Cubes::default();
+    put_with(v, out, &mut none);
+    assert!(none.seen.is_empty(), "there is no yard to read them into");
+}
+
+fn put_with<'a>(v: &'a Blocks, out: &mut Vec<u8>, cubes: &mut Cubes<'a>) {
     match v {
         Blocks::Single(v) => {
             out.push(0);
@@ -348,7 +402,7 @@ pub(super) fn put_blocks(v: &Blocks, out: &mut Vec<u8>) {
             out.extend((palette.len() as u16).to_le_bytes());
             palette.iter().for_each(|v| out.extend(v.to_le_bytes()));
             match idx.bricks() {
-                Some(b) => put_bricks(b, out),
+                Some(b) => cubes.put(b, out),
                 None => idx.longs().iter().for_each(|v| out.extend(v.to_le_bytes())),
             }
         }
@@ -367,12 +421,20 @@ fn put(c: &Compound, out: &mut Vec<u8>) -> Option<()> {
 }
 
 /// Reads what `pack` and `put_blocks` wrote.
-pub(super) struct Reader<'a>(pub &'a [u8]);
+pub(super) struct Reader<'a> {
+    left: &'a [u8],
+    /// Where the cubes go, and those that are there.
+    yard: Option<Yard>,
+    cubes: Vec<Bricks>,
+}
 
 impl<'a> Reader<'a> {
+    pub fn new(raw: &'a [u8]) -> Self {
+        Reader { left: raw, yard: None, cubes: Vec::new() }
+    }
     fn take(&mut self, n: usize) -> &'a [u8] {
-        let (a, b) = self.0.split_at(n);
-        self.0 = b;
+        let (a, b) = self.left.split_at(n);
+        self.left = b;
         a
     }
     fn array<const N: usize>(&mut self) -> [u8; N] {
@@ -400,14 +462,23 @@ impl<'a> Reader<'a> {
     }
     fn bricks(&mut self) -> Bricks {
         let n = self.u16() as usize;
-        Bricks::from_raw(self.take(n * 2).as_chunks().0.iter().map(|b| u16::from_le_bytes(*b)).collect())
+        if n == 0 {
+            let same = self.u8() as usize;
+            return self.cubes[same].clone();
+        }
+        let raw = self.take(n * 2).as_chunks().0.iter().map(|b| u16::from_le_bytes(*b));
+        let b = self.yard.as_mut().expect("room for all of them").put(raw);
+        self.cubes.push(b.clone());
+        b
     }
     pub fn u32(&mut self) -> u32 {
         u32::from_le_bytes(self.array())
     }
     fn compound(&mut self) -> Compound {
         let n = self.u32() as usize;
-        nbt::read_root(self.take(n)).expect("it was read when it was stowed")
+        let mut c = nbt::read_root(self.take(n)).expect("it was read when it was stowed");
+        c.fit();
+        c
     }
 }
 

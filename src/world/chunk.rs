@@ -8,12 +8,14 @@
 use crate::data::blocks::{flag, registry};
 use crate::data::generated as ids;
 use crate::data::reloaded::{BlockTag, Reloaded};
-use super::bricks::Bricks;
+use super::bricks::{Bricks, Yard};
 use super::heights::Heights;
 use super::missing::{self, Missing};
 use crate::nbt::{Compound, Tag};
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::ops::Range;
 use std::sync::Arc;
 
 /// How many sections every chunk has room for (see `world::room`).
@@ -200,15 +202,6 @@ impl Packed {
             Form::Bricks(b) => b.size(),
         }
     }
-    /// Lay a section's indices out in cubes, if that is smaller.
-    fn settle(&mut self) {
-        let Form::Longs(d) = &self.form else { return };
-        let mut all = [0; 4096];
-        self.unpack(&mut all);
-        if let Some(b) = Bricks::new(&all, d.len() * 8 - 1) {
-            self.form = Form::Bricks(b);
-        }
-    }
     #[inline]
     pub fn get(&self, i: usize) -> u32 {
         let data = match &self.form {
@@ -346,13 +339,6 @@ impl Blocks {
         }
     }
 
-    /// See `Chunk::settle`.
-    fn settle(&mut self) {
-        if let Blocks::Paletted { idx, .. } = self {
-            idx.settle();
-        }
-    }
-
     /// Whether any value may pass the test (vanilla `maybeHas`): the palette may still
     /// hold values no block uses any more.
     pub fn may_have(&self, f: &dyn Fn(u16) -> bool) -> bool {
@@ -462,17 +448,6 @@ impl Light {
             Light::Uniform(v) => *v,
             Light::Array(a) => (a[i >> 1] >> ((i & 1) * 4)) & 15,
             Light::Bricks(b) => b.get(i) as u8,
-        }
-    }
-    /// See `Chunk::settle`.
-    fn settle(&mut self) {
-        let Light::Array(a) = self else { return };
-        let mut all = [0; 4096];
-        for (two, &b) in all.as_chunks_mut::<2>().0.iter_mut().zip(a.iter()) {
-            *two = [(b & 15) as u16, (b >> 4) as u16];
-        }
-        if let Some(b) = Bricks::new(&all, 2047) {
-            *self = Light::Bricks(b);
         }
     }
     /// All of them, two in a byte, to be written to.
@@ -713,16 +688,109 @@ pub fn be_key(x: i32, y: i32, z: i32) -> u32 {
     (((y - super::min_y()) as u32) << 8) | (((z & 15) as u32) << 4) | (x & 15) as u32
 }
 
+/// Some of a chunk's values (`Chunk::settle`).
+enum Laid<'a> {
+    Indices(&'a mut Packed),
+    Light(&'a mut Light),
+}
+
+impl Laid<'_> {
+    fn bricks(&self) -> Option<&Bricks> {
+        match self {
+            Laid::Indices(p) => p.bricks(),
+            Laid::Light(Light::Bricks(b)) => Some(b),
+            Laid::Light(_) => None,
+        }
+    }
+    /// Writes them behind `out` in cubes (`Yard::put`), unless they are smaller as they are.
+    fn lay(&self, out: &mut Vec<u16>) {
+        let mut all = [0; 4096];
+        let most = match self {
+            Laid::Indices(Packed { form: Form::Bricks(b), .. }) | Laid::Light(Light::Bricks(b)) => return out.extend_from_slice(b.raw()),
+            Laid::Indices(p) => {
+                p.unpack(&mut all);
+                Packed::words(p.bits, 4096) * 8 - 1
+            }
+            Laid::Light(Light::Array(a)) => {
+                for (two, &b) in all.as_chunks_mut::<2>().0.iter_mut().zip(a.iter()) {
+                    *two = [(b & 15) as u16, (b >> 4) as u16];
+                }
+                2047
+            }
+            Laid::Light(Light::Uniform(_)) => return,
+        };
+        Bricks::lay(&all, most, out);
+    }
+    fn set(self, b: Bricks) {
+        match self {
+            Laid::Indices(p) => p.form = Form::Bricks(b),
+            Laid::Light(l) => *l = Light::Bricks(b),
+        }
+    }
+}
+
 impl Chunk {
     /// Lay everything out in cubes (`Bricks`) that has not been, since it was made or written
     /// to last, and the height maps in bytes. Nothing about the chunk is another for it.
     pub fn settle(&mut self) {
-        for s in self.sections.iter_mut() {
-            s.blocks.settle();
-            s.biomes.settle();
-        }
-        self.sky.iter_mut().chain(self.block_light.iter_mut()).for_each(Light::settle);
         self.heightmaps.settle();
+        if !self.values().any(|v| v.bricks().is_none()) {
+            return;
+        }
+        // All of them move together, as they lie in one block.
+        thread_local!(static ROOM: RefCell<(Vec<u16>, Vec<Range<usize>>)> = const { RefCell::new((Vec::new(), Vec::new())) });
+        ROOM.with_borrow_mut(|(out, places)| {
+            out.clear();
+            places.clear();
+            let mut room = 0;
+            for v in self.values() {
+                let from = out.len();
+                v.lay(out);
+                // (Nothing of it: it is smaller as it is.) The light of the sections of a hill, and
+                // their biomes, are often the same.
+                let new = &out[from..];
+                let place = match places.iter().find(|p| p.len() == new.len() && out[p.start..p.end] == *new).cloned() {
+                    Some(same) => {
+                        out.truncate(from);
+                        same
+                    }
+                    None => {
+                        room += if new.is_empty() { 0 } else { Yard::room(new.len()) };
+                        from..out.len()
+                    }
+                };
+                places.push(place);
+            }
+            if out.is_empty() {
+                return;
+            }
+            let mut yard = Yard::new(room);
+            let mut done: Vec<(usize, Bricks)> = Vec::with_capacity(places.len());
+            for (v, place) in self.values().zip(places.iter()).filter(|(_, p)| !p.is_empty()) {
+                let bricks = match done.iter().find(|(at, _)| *at == place.start) {
+                    Some((_, b)) => b.clone(),
+                    None => {
+                        let b = yard.put(out[place.clone()].iter().copied());
+                        done.push((place.start, b.clone()));
+                        b
+                    }
+                };
+                v.set(bricks);
+            }
+        });
+    }
+
+    /// All there is of a chunk that can be laid out in cubes, or is.
+    fn values(&mut self) -> impl Iterator<Item = Laid<'_>> {
+        fn of(b: &mut Blocks) -> Option<Laid<'_>> {
+            match b {
+                Blocks::Single(_) => None,
+                Blocks::Paletted { idx, .. } => Some(Laid::Indices(idx)),
+            }
+        }
+        let blocks = self.sections.iter_mut().flat_map(|s| [of(&mut s.blocks), of(&mut s.biomes)]).flatten();
+        let light = self.sky.iter_mut().chain(self.block_light.iter_mut()).filter(|l| !matches!(l, Light::Uniform(_)));
+        blocks.chain(light.map(Laid::Light))
     }
 
     pub fn empty(biome: u8) -> Self {
@@ -1066,6 +1134,7 @@ impl Chunk {
     /// Keep what `read_nbt` left of a saved chunk.
     pub fn take_extra(&mut self, mut c: Compound) {
         c.0.retain(|(k, _)| is_extra(k));
+        c.fit();
         self.extra = c;
     }
 
@@ -1112,9 +1181,10 @@ impl Chunk {
     }
 }
 
-/// Whether an entry of a saved chunk is none of those `Chunk` has fields for.
+/// Whether an entry of a saved chunk is none of those `Chunk` has fields for, or that `frame_nbt`
+/// writes anyway.
 fn is_extra(k: &str) -> bool {
-    !["sections", "Heightmaps", "block_entities", "isLightOn", "DataVersion", "flint:light"].contains(&k)
+    !["sections", "Heightmaps", "block_entities", "isLightOn", "DataVersion", "flint:light", "xPos", "yPos", "zPos"].contains(&k)
 }
 
 /// The biome of every 4x4x4 blocks in a saved section of any version, by y, z and x.

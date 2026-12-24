@@ -61,7 +61,16 @@ what it sends.
   section that is built in goes back to vanilla's form, and is cut into cubes again a few
   seconds after the last change. New land is cut into cubes by the generator, once, before it
   is handed over: whoever needs a copy of it copies the small form. Ten players flying over
-  new land: 266 MB at the peak before, 244 MB now.
+  new land: 266 MB at the peak before, 244 MB now. All cubes of a chunk lie in one block of memory
+  that its copies share ([`src/world/bricks.rs`](../src/world/bricks.rs)): as some thirty blocks
+  of all sizes they left gaps between them.
+- **The edge of explored land stays packed until it is needed.** To go on with the land beside a
+  chunk, the generator has to know which of the 48 chunks around it exist, and how far they were
+  made. It used to open all of them, for every player at once. Now each stays the few kilobytes
+  it is in its file, and is only opened by a step that reads or builds in it. New land that waits
+  for its neighbours takes one, two or four bits for a block instead of sixteen while many
+  chunks wait ([`src/world/worldgen/layers.rs`](../src/world/worldgen/layers.rs)). Thirty players who
+  come back to thirty places of a world: 1,200 MB at the peak before, 700 MB now.
 - **A Bedrock skin is compressed once, for everybody.** Whoever joins is sent the skins of all
   players, and one from the character creator is some 350 KB with its model. Each connection
   used to write all of them down for itself and compress that: with 90 such players the server
