@@ -182,6 +182,8 @@ impl Sim {
         }
         self.close_for_next(id);
         let Some(p) = self.players.get_mut(&id) else { return };
+        // (Nothing can be clicked meanwhile: what is on the cursor stays there.)
+        p.inv.take_back();
         let window = p.next_window();
         p.using = None;
         p.send(Event::Fx(Fx::OpenLectern { window, book: Box::new(book), page }));

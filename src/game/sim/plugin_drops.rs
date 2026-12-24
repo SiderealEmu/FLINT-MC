@@ -206,7 +206,7 @@ impl Sim {
         // The inventory, then what they would wear as a mount does.
         const PLACES: usize = inventory::SIZE;
         let had: Vec<(usize, ItemStack)> = match self.players.get(&id) {
-            Some(p) => p.inv.slots[..PLACES].iter().chain(&p.inv.tack).cloned().enumerate().filter(|(_, s)| !s.is_empty()).collect(),
+            Some(p) => p.inv.slots[..PLACES].iter().chain(&p.inv.tack).cloned().enumerate().filter(|(i, s)| !(inventory::CRAFT..PLACES).contains(i) && !s.is_empty()).collect(),
             None => Vec::new(),
         };
         let parting = if spectator { Parting::Usual } else { self.plugin_player_drops(id, &had, keep, xp) };
@@ -239,7 +239,7 @@ impl Sim {
                 p.inv.tack[i - PLACES] = s.unwrap_or(ItemStack::EMPTY);
             } else if let Some(s) = s {
                 p.inv.set(i, s);
-            } else if !p.inv.slots[i].is_empty() {
+            } else if i < inventory::CRAFT && !p.inv.slots[i].is_empty() {
                 p.inv.set(i, ItemStack::EMPTY);
                 p.forget_worn(i);
             }

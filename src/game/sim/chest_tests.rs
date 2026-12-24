@@ -180,3 +180,85 @@ fn a_spectator_reads_a_lecterns_book() {
     t.take(ToGame::Click { id: a, window: 0, state_id: state, slot: 36, button: 0, mode: 0 });
     assert!(t.players[&a].inv.cursor.is_empty());
 }
+
+/// The stacks lying about.
+fn lying(t: &Sim) -> Vec<(&'static str, u8)> {
+    let mut all: Vec<_> = t.entities.values().filter_map(|e| if let Body::Item { stack, .. } = &e.body { Some((stack.info().name, stack.count)) } else { None }).collect();
+    all.sort_unstable();
+    all
+}
+
+/// Three coal on the cursor and a stick in the grid beside the inventory.
+fn hands_full(t: &mut Sim, id: i32) {
+    let inv = &mut t.players.get_mut(&id).unwrap().inv;
+    inv.set_cursor(stack("coal", 3));
+    inv.set(inventory::CRAFT, stack("stick", 1));
+}
+
+#[test]
+fn the_cursor_waits_under_another_screen() {
+    let mut t = sim("cursor-aside");
+    let (a, mut ra) = join(&mut t, [0.5, -60.0, 0.5]);
+    t.put_container(AT, st("chest", &[]), "chest", 27, &[stack("stone", 4)]);
+    hands_full(&mut t, a);
+    t.run_tick();
+    drain(&mut ra);
+    t.open_screen(a, MenuKind::Chest(3), AT);
+    let seen = drain(&mut ra);
+    assert!(seen.iter().any(|e| matches!(&**e, Event::ScreenContent { cursor, .. } if cursor.is_empty())));
+    // What is taken in the chest is another matter.
+    let p = t.players.get_mut(&a).unwrap();
+    let (window, state_id) = (p.menu.window, p.inv.state(p.menu.window));
+    t.take(ToGame::Click { id: a, window, state_id, slot: 0, button: 0, mode: 0 });
+    assert_eq!(t.players[&a].inv.cursor.count, 4);
+    t.take(ToGame::CloseScreen { id: a });
+    let inv = &t.players[&a].inv;
+    assert_eq!((inv.slots[0].info().name, inv.slots[0].count), ("stone", 4));
+    assert_eq!((inv.cursor.info().name, inv.cursor.count, inv.slots[inventory::CRAFT].info().name), ("coal", 3, "stick"));
+    t.take(ToGame::CloseScreen { id: a });
+    let inv = &t.players[&a].inv;
+    assert!(inv.cursor.is_empty() && inv.slots[inventory::CRAFT].is_empty());
+    assert_eq!((inv.slots[1].info().name, inv.slots[2].info().name), ("coal", "stick"));
+    assert!(lying(&t).is_empty());
+}
+
+#[test]
+fn the_cursor_falls_with_the_body() {
+    let mut t = sim("cursor-death");
+    t.s.keep_inventory = true;
+    let (a, mut ra) = join(&mut t, [0.5, -60.0, 0.5]);
+    t.players.get_mut(&a).unwrap().gamemode = 0;
+    t.put_container(AT, st("chest", &[]), "chest", 27, &[]);
+    t.players.get_mut(&a).unwrap().inv.set(8, stack("bread", 1));
+    hands_full(&mut t, a);
+    t.open_screen(a, MenuKind::Chest(3), AT);
+    t.players.get_mut(&a).unwrap().inv.set_cursor(stack("stone", 7));
+    drain(&mut ra);
+    t.hurt(a, 1000.0, DamageKind::Generic, None, 0.0);
+    assert!(t.players[&a].dead);
+    // The chest stays open until the body goes, a second later, and nobody is told that it closes.
+    for _ in 0..18 {
+        t.run_tick();
+    }
+    assert!(lying(&t).is_empty() && t.players[&a].menu.kind == MenuKind::Chest(3));
+    for _ in 0..3 {
+        t.run_tick();
+    }
+    assert_eq!(lying(&t), [("coal", 3), ("stick", 1), ("stone", 7)]);
+    assert!(!drain(&mut ra).iter().any(|e| matches!(&**e, Event::ScreenClosed { .. })));
+    t.respawn(a);
+    let inv = &t.players[&a].inv;
+    assert!(inv.cursor.is_empty() && inv.slots[..inventory::SIZE].iter().filter(|s| !s.is_empty()).count() == 1);
+    assert_eq!(lying(&t).len(), 3);
+}
+
+#[test]
+fn the_cursor_falls_when_a_player_leaves() {
+    let threads = tokio::runtime::Runtime::new().unwrap();
+    let _in = threads.enter();
+    let mut t = sim("cursor-leave");
+    let (a, _ra) = join(&mut t, [0.5, -60.0, 0.5]);
+    hands_full(&mut t, a);
+    t.leave(a);
+    assert_eq!(lying(&t), [("coal", 3), ("stick", 1)]);
+}

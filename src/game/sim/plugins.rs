@@ -4476,9 +4476,9 @@ impl pl::Host for Sim {
         written.set_component("written_book_content", Tag::Compound(c));
         let (slot, state_id) = (p.inv.selected, p.inv.next_state(p.menu.window));
         let held = p.inv.slots[slot].clone();
-        p.send(Event::Inventory { slots: vec![(slot as u8, written)], cursor: None, state_id });
+        p.send(Event::Inventory { window: p.menu.window, slots: vec![(slot as u8, written)], cursor: None, state_id });
         p.send(Event::Fx(Fx::OpenBook { offhand: false }));
-        p.send(Event::Inventory { slots: vec![(slot as u8, held)], cursor: None, state_id });
+        p.send(Event::Inventory { window: p.menu.window, slots: vec![(slot as u8, held)], cursor: None, state_id });
         Ok(())
     }
 

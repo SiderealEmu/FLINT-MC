@@ -481,12 +481,15 @@ impl Player {
 
     /// Close the open screen: the cursor and any crafting grid go back into the inventory.
     /// Returns what did not fit, and the window of the container screen closed (None when
-    /// it was the inventory screen).
-    pub fn close_menu(&mut self) -> (inventory::Drops, Option<u8>) {
-        let drops = self.view().close();
+    /// it was the inventory screen). `gone`: the player goes too, and nothing goes back.
+    pub fn close_menu(&mut self, gone: bool) -> (inventory::Drops, Option<u8>) {
+        let drops = self.view().close(gone);
         let closed = (self.menu.kind != super::menu::MenuKind::Inventory).then_some(self.menu.window);
         if closed.is_some() {
             self.menu = super::menu::Menu::inventory();
+            if self.snap.edition == Edition::Java {
+                self.inv.take_back();
+            }
         }
         (drops, closed)
     }
@@ -550,6 +553,13 @@ impl Player {
     pub fn forget_worn(&mut self, slot: usize) {
         if let (Some(a), Some(i)) = (self.emit.armor.as_mut(), super::sim::equip::WORN.iter().position(|s| *s == slot)) {
             a[i] = 0;
+        }
+    }
+
+    /// What is in this slot now got there without `onEquipItem`: nobody hears of it.
+    pub fn hush_worn(&mut self, slot: usize) {
+        if let (Some(a), Some(i)) = (self.emit.armor.as_mut(), super::sim::equip::WORN.iter().position(|s| *s == slot)) {
+            a[i] = self.inv.at(slot).id;
         }
     }
 

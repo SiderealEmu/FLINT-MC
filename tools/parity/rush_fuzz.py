@@ -5,7 +5,7 @@
 
 Built on told_fuzz.py (its settings work here too): vanilla, a second vanilla and Flint side by side. Ann and Bob send two to six
 packets in one go, so that all of them come in within one tick: they open a chest twice, click in a screen that has just closed, or
-in one whose block is being broken, throw things away while they change what they hold, close a screen they do not have. All that
+in one whose block is being broken, throw things away while they change what they hold, close a screen they do not have, and answer to teleports late. All that
 three players are told must be the same, and so must what is in the containers and what they carry.
 """
 import random
@@ -38,11 +38,11 @@ class Maker:
         at = ','.join(map(str, self.last))
         size = BLOCKS[self.last][1]
         slot = of(0, 1, 2, size - 1, size, size + 1, size + 27, size + 27, size + 28, size + 29, size + 35, -999, 36, 37, 45)
-        click = f'click,{slot},{of("0,0", "0,0", "1,0", "0,1", "0,1", "0,2", "3,2", "40,2", "0,4", "1,4", "0,6")}'
+        click = f'click,{slot},{of("0,0", "0,0", "1,0", "0,1", "0,1", "0,2", "3,2", "40,2", "0,4", "1,4", "0,6") if slot != -999 else of("0,0", "1,0")}'
         ground = of('0,-61,1', '1,-61,-1', '2,-61,2')
-        return of(f'use,{at}', f'use,{at}', f'use,{at}', click, click, click, click, click, f'late,{of(1, 2)},{slot},{of("0,0", "0,1", "1,4")}', 'close', 'close', f'shut,{of(0, 1, 2)}', f'hold,{r.randrange(9)}', 'swap', f'drop,{of(3, 4)}',
+        return of(f'use,{at}', f'use,{at}', f'use,{at}', click, click, click, click, click, f'late,{of(1, 2)},{slot},{of("0,0", "0,1", "1,4") if slot != -999 else "0,0"}', 'close', 'close', f'shut,{of(0, 1, 2)}', f'hold,{r.randrange(9)}', 'swap', f'drop,{of(3, 4)}',
                   f'dig,{of(at, ground)}', f'dug,{of(at, ground)}', f'stop,{at}', 'throw,0', 'throw,1', 'let', f'use,{ground}', f'off,{of(at, ground)}', f'hit,{r.randrange(3)}', f'touch,{r.randrange(3)}', 'swing', f'input,{of(0, 32)}', f'button,{r.randrange(4)}',
-                  f'name,{of("x", "y")}', 'fill')
+                  f'name,{of("x", "y")}', 'fill', 'late', 'late', 'here', 'here')
 
     def step(self):
         r = self.r
@@ -76,6 +76,7 @@ class Side(tf.Side):
                   'difficulty normal', 'time set noon', 'setworldspawn 0 -60 0', 'gamemode survival @a', 'effect clear @a', 'clear @a', 'xp set @a 0 levels', 'xp set @a 0 points', 'effect give @a instant_health 1 5', 'effect give @a saturation 1 20',
                   'execute in overworld run tp Ann 0.5 -60 0.5 0 0', 'execute in overworld run tp Bob 1.5 -60 1.5 180 0', 'fill -8 -60 -8 8 -52 8 air', 'fill -8 -61 -8 8 -61 8 stone'): s.cmd(c)
         for b in self.bots[:2]:
+            self.here(b)
             b.close()
             b.send(43, b'\0')
             b.send(54, struct.pack('>h', 0))
@@ -87,6 +88,18 @@ class Side(tf.Side):
         for p, (b, _) in BLOCKS.items(): s.cmd(f'setblock {" ".join(map(str, p))} {b}')
         for i, kind in enumerate(KINDS[1:]): s.cmd(f'summon {kind} {(-1.5, 0.5)[i]} -60 {(1.5, 2.5)[i]} {{NoAI:1b,Silent:1b,PersistenceRequired:1b,Health:60f,attributes:[{{id:max_health,base:60}},{{id:knockback_resistance,base:1}}],VillagerData:{{profession:farmer,level:1,type:plains}},Xp:1}}')
         super().begin()
+
+    def here(self, bot):
+        """The answers to teleports that were kept back go out."""
+        if not hasattr(bot, 'kept'):
+            say = bot.send
+
+            def send(pid, data=b''):
+                if pid == 0 and bot.kept is not None: bot.kept.append((pid, data))
+                else: say(pid, data)
+            bot.kept, bot.send = None, send
+        kept, bot.kept = bot.kept, None
+        for x in kept or []: bot.send(*x)
 
     def cmd(self, c):
         if not c.startswith('!'): return super().cmd(c)
@@ -107,9 +120,9 @@ class Side(tf.Side):
         block = lambda: pos_long(*n[:3])
         if what in ('use', 'off', 'throw', 'dig', 'dug', 'stop'): bot.dig_seq += 1
         if what in ('use', 'off'): bot.send(66, vi(int(what == 'off')) + block() + vi(1) + struct.pack('>fff', 0.5, 1.0, 0.5) + b'\0\0' + vi(bot.dig_seq))
-        elif what == 'throw': bot.send(67, vi(n[0]) + vi(bot.dig_seq) + struct.pack('>ff', 90.0, -30.0))
+        elif what == 'throw': bot.send(67, vi(n[0]) + vi(bot.dig_seq) + struct.pack('>ff', 180.0 if bot.name == 'Bob' else 0.0, 0.0))
         elif what == 'click': bot.send(18, vi(window) + vi(state) + struct.pack('>h', n[0]) + bytes([n[1]]) + vi(n[2]) + vi(0) + b'\0')
-        elif what == 'late': bot.send(18, vi(max(window - n[0], 0)) + vi(state) + struct.pack('>h', n[1]) + bytes([n[2]]) + vi(n[3]) + vi(0) + b'\0')
+        elif what == 'late' and more: bot.send(18, vi(max(window - n[0], 0)) + vi(state) + struct.pack('>h', n[1]) + bytes([n[2]]) + vi(n[3]) + vi(0) + b'\0')
         elif what == 'close': bot.send(19, vi(window))
         elif what == 'shut': bot.send(19, vi(max(window - n[0], 0)))
         elif what in ('dig', 'dug', 'stop'): bot.send(41, vi({'dig': 0, 'stop': 2, 'dug': 3}[what]) + block() + b'\1' + vi(bot.dig_seq))
@@ -117,6 +130,8 @@ class Side(tf.Side):
         elif what == 'hold': bot.send(54, struct.pack('>h', n[0]))
         elif what == 'input': bot.send(43, bytes([n[0]]))
         elif what == 'swing': bot.send(46)
+        elif what == 'here': self.here(bot)
+        elif what == 'late' and not more: bot.kept = bot.kept or []
         elif what == 'button': bot.send(17, vi(window) + vi(n[0]))
         elif what == 'name': bot.send(49, vi(1) + more[0].encode())
         elif what == 'fill': bot.send(39, vi(window) + vi(3) + b'\0')

@@ -1887,7 +1887,7 @@ impl Sim {
                 let (slots, _) = p.inv.take_dirty();
                 let slots = slots.into_iter().map(|i| (i as u8, p.inv.slots[i].clone())).collect();
                 let state_id = p.inv.next_state(p.menu.window);
-                p.send(Event::Inventory { slots, cursor: Some(p.inv.cursor.clone()), state_id });
+                p.send(Event::Inventory { window: p.menu.window, slots, cursor: Some(p.inv.cursor.clone()), state_id });
             }
             return;
         }
@@ -1913,22 +1913,71 @@ impl Sim {
 
     /// `ServerPlayer.openMenu` closes the screen that is still open first, and tells a Java
     /// client so. (Bedrock's takes the next screen for a change of this one.)
+    /// What a Java player holds on the cursor of the inventory's screen, or has in its crafting
+    /// grid, stays there meanwhile.
     fn close_for_next(&mut self, id: i32) {
-        self.lectern_told_closed(id);
         let java = self.players.get(&id).is_some_and(|p| p.snap.edition == Edition::Java);
-        self.close_screen(id, java);
+        if !java || self.has_screen(id) {
+            self.close_top_screen(id, java);
+        }
+        if let Some(p) = self.players.get_mut(&id).filter(|_| java) {
+            p.inv.put_aside();
+        }
     }
 
-    /// Close a player's screen; `tell` when the server (not the client) closes it.
+    /// Whether a player has another screen open than the inventory's (`hasContainerOpen`).
+    fn has_screen(&self, id: i32) -> bool {
+        self.players.get(&id).is_some_and(|p| p.menu.kind != MenuKind::Inventory) || self.reads_lectern(id)
+    }
+
+    /// Close whatever screens a player has open, the inventory's too: what is on the cursor and
+    /// in crafting grids goes back to them. `tell` when the server (not the client) closes them.
     fn close_screen(&mut self, id: i32, tell: bool) {
+        if self.has_screen(id) {
+            self.close_top_screen(id, tell);
+        }
+        self.close_top_screen(id, tell);
+    }
+
+    /// The player leaves the world, or the body does (`Player.remove`): what is on the cursor and
+    /// in crafting grids falls to the ground there.
+    fn screens_go(&mut self, id: i32) {
+        let other = self.has_screen(id);
+        let Some(p) = self.players.get_mut(&id) else { return };
+        // (Under a lectern's screen it is on the cursor as ever.)
+        let inventory = p.menu.kind == MenuKind::Inventory;
+        let over = if inventory { ItemStack::EMPTY } else { std::mem::take(&mut p.inv.cursor) };
+        if !inventory {
+            p.inv.take_back();
+        }
+        let own = [std::mem::take(&mut p.inv.cursor)].into_iter().chain(p.inv.empty_grid());
+        let own: Vec<_> = own.filter(|s| !s.is_empty()).collect();
+        p.inv.cursor = over;
+        // (Nobody sees an arm swing: the body is gone.)
+        for s in own {
+            self.throw_from(id, s, false);
+        }
+        if other {
+            self.close_top_screen_of(id, false, true);
+        }
+    }
+
+    /// Close the screen on top: a container's, or else the inventory's.
+    fn close_top_screen(&mut self, id: i32, tell: bool) {
+        self.close_top_screen_of(id, tell, false);
+    }
+
+    fn close_top_screen_of(&mut self, id: i32, tell: bool, gone: bool) {
+        if self.reads_lectern(id) {
+            return if tell { self.lectern_told_closed(id) } else { self.lectern_closed(id) };
+        }
         let screen = self.plugin_screen(id);
         self.plugin_menu_closing(id);
-        self.lectern_closed(id);
         let merchant = self.trading_with(id);
         let Some(p) = self.players.get_mut(&id) else { return };
         let sources = std::mem::take(&mut p.menu.sources);
         let (kind, block, unseen) = (p.menu.kind, p.menu.block, p.gamemode == 3 || p.menu.unseen);
-        let (drops, closed) = p.close_menu();
+        let (drops, closed) = p.close_menu(gone);
         if let (true, Some(window)) = (tell, closed) {
             p.send(Event::ScreenClosed { window });
         }
@@ -1936,7 +1985,10 @@ impl Sim {
             self.trading_screen_closed(id, v);
         }
         for d in drops {
-            self.lets_go(id, d, true);
+            match gone {
+                true => self.throw_from(id, d, false),
+                false => self.lets_go(id, d, true),
+            }
         }
         if closed.is_none() {
             return;
@@ -2008,13 +2060,15 @@ impl Sim {
         }
         let close: Vec<i32> = self.players.values().filter(|p| self.screen_ends(p)).map(|p| p.snap.id).collect();
         for id in close {
-            self.close_screen(id, true);
+            self.close_top_screen(id, true);
         }
     }
 
     /// Whether what a player looks into is gone or out of reach (vanilla `stillValid`, the other
     /// way round): the screen closes, and clicks in it no longer count.
     fn screen_ends(&self, p: &Player) -> bool {
+        // (A dead Java player's screen lasts as long as the body.)
+        let dead = p.dead && p.snap.edition == Edition::Bedrock;
         if p.menu.kind == MenuKind::Merchant {
             return !self.merchant_still_valid(p.snap.id);
         }
@@ -2026,7 +2080,7 @@ impl Sim {
                 MenuKind::Mount { columns, .. } => m.alive() && mob::gear::columns(m) == columns as usize,
                 _ => true,
             };
-            return p.dead || !self.mobs.list.get(v).filter(|m| !m.removed && kept(m)).is_some_and(|m| p.reaches_entity(&m.bb(), 4.0));
+            return dead || !self.mobs.list.get(v).filter(|m| !m.removed && kept(m)).is_some_and(|m| p.reaches_entity(&m.bb(), 4.0));
         }
         let Some([x, y, z]) = p.menu.block else {
             // Nothing to be near to: a screen a plugin opened (or none but the own inventory).
@@ -2038,7 +2092,7 @@ impl Sim {
         let kind = p.menu.kind;
         let here = |x: i32, y: i32, z: i32| menu::screen_of(registry().block_of(self.world.get_block(x, y, z)).name).is_some_and(|k| k.same(kind));
         let gone = !here(x, y, z) || p.menu.sources.iter().any(|s| matches!(*s, Store::Block([sx, sy, sz]) if !here(sx, sy, sz)));
-        p.dead || far || !p.reaches_block([x, y, z], 4.0) || gone
+        dead || far || !p.reaches_block([x, y, z], 4.0) || gone
     }
 
     fn handle(&mut self, msg: ToGame) {
@@ -2321,8 +2375,9 @@ impl Sim {
                     if p.snap.edition == Edition::Java {
                         p.inv.dirty &= !(1 << sel);
                     }
+                    // (`ServerPlayer.drop`: with nothing to drop too.)
+                    p.attack_ticker = 0;
                     if !s.is_empty() {
-                        p.attack_ticker = 0;
                         self.toss(id, s);
                     }
                 }
@@ -2369,6 +2424,12 @@ impl Sim {
                     && p.inv.slots[s].id != item
                 {
                     p.put_away(s);
+                }
+                // (The key for the other hand puts things there without the sound of a shield.)
+                if (mode, button) == (mode::SWAP, inventory::OFFHAND as u8)
+                    && let Some(p) = self.players.get_mut(&id)
+                {
+                    p.hush_worn(inventory::OFFHAND);
                 }
                 match guess {
                     Some(guess) if !(theirs || kept || stale) => {
@@ -2449,7 +2510,7 @@ impl Sim {
                     }
                 }
             }
-            ToGame::CloseScreen { id } => self.close_screen(id, false),
+            ToGame::CloseScreen { id } => self.close_top_screen(id, false),
             ToGame::Button { id, window, button } => {
                 // A lectern's screen is kept outside the menu framework (lectern.rs).
                 if self.lectern_button(id, window, button) {
@@ -2735,9 +2796,12 @@ impl Sim {
         self.stats_leave(id);
         self.leave_bed_on_quit(id);
         self.block_player_left(id);
-        // Whatever was on the cursor or in a crafting grid goes back in, like vanilla
-        // on disconnect; what does not fit drops where the player stood.
-        self.close_screen(id, false);
+        // Whatever is on the cursor or in a crafting grid stays behind (but for a restart that
+        // the player does not notice).
+        match self.players.get(&id).is_some_and(|p| p.snap.edition == Edition::Java) && !self.parking {
+            true => self.screens_go(id),
+            false => self.close_screen(id, false),
+        }
         self.guests_leave(id);
         self.debug.ask(id, 0);
         self.plugin_quit(id);
@@ -3899,6 +3963,7 @@ impl Sim {
                 // The body vanishes for everyone else in a puff of smoke (`tickDeath`).
                 self.broadcast(Event::Poof { id });
                 self.body_off_its_seat(id);
+                self.screens_go(id);
                 self.body_vanishes(id);
                 self.player_effects_end(id);
             }
@@ -4123,7 +4188,7 @@ impl Sim {
                 let state_id = if slots.is_empty() { p.inv.state(window) } else { p.inv.next_state(window) };
                 let slots = slots.into_iter().map(|i| (i as u8, p.inv.slots[i].clone())).collect();
                 let cursor = cursor.then(|| p.inv.cursor.clone());
-                p.send(Event::Inventory { slots, cursor, state_id });
+                p.send(Event::Inventory { window, slots, cursor, state_id });
             }
             p.inv.dirty |= behind;
             let now = p.equipment();
@@ -4580,7 +4645,7 @@ impl Sim {
         self.openers.remove(&pos);
         let viewers: Vec<i32> = self.players.values().filter(|p| p.menu.block == Some(pos) || p.menu.sources.contains(&Store::Block(pos))).map(|p| p.snap.id).collect();
         for v in viewers {
-            self.close_screen(v, true);
+            self.close_top_screen(v, true);
         }
         self.store_container(pos, true);
         self.flush_spawner(pos);
@@ -5640,8 +5705,11 @@ impl Sim {
         let keep = self.s.keep_inventory || self.players.get(&id).is_some_and(|p| p.gamemode == 3);
         self.drop_shoulder_parrots(id);
         self.wake_up(id);
-        // The open screen closes: cursor and grid go back in first.
-        self.close_screen(id, true);
+        // The open screen closes: cursor and grid go back in first. (A Java player's stays, until
+        // the body goes.)
+        if self.players.get(&id).is_some_and(|p| p.snap.edition == Edition::Bedrock) {
+            self.close_screen(id, true);
+        }
         // Statistics (sim/stats.rs): what killed the player, the death, and the killer's kill.
         let credit = self.kill_credit(id);
         let killer_type = credit.and_then(|a| if self.players.contains_key(&a) { Some(items::entity_type("player")) } else { self.mobs.list.get(&a).map(|m| m.ty as i32) });
@@ -5721,7 +5789,9 @@ impl Sim {
         // A spawn point, if it still works (an anchor loses a charge), else the world spawn
         // (portal.rs).
         let (to, [sx, sy, sz], spawn_yaw, spawn_pitch) = self.respawn_target(id, true, true);
-        // Back before the body was gone: its effects end now (`Player.remove`).
+        // Back before the body was gone: its effects end now (`Player.remove`), and what it had on
+        // the cursor falls.
+        self.screens_go(id);
         self.player_effects_end(id);
         self.take_effects(id);
         self.adv_levitates(id, false);

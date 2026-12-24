@@ -138,3 +138,31 @@ fn players_put_on_body_armour_made_for_them() {
     let inv = &s.players[&id].inv;
     assert_eq!((inv.at(inventory::BODY).info().name, inv.slots[sel].count), ("stick", 0));
 }
+
+/// The key for the other hand, over a slot of a screen: a shield goes there without a sound.
+#[test]
+fn a_shield_swapped_in_a_screen_is_not_heard() {
+    let (mut s, id, mut rx) = player("equip_swap_key");
+    s.players.get_mut(&id).unwrap().inv.set(9, stack("shield", 1));
+    let click = |s: &mut Sim, slot, button, mode| {
+        let state_id = s.players.get_mut(&id).unwrap().inv.state(0);
+        s.take(ToGame::Click { id, window: 0, state_id, slot, button, mode });
+        s.player_event_tick(id);
+    };
+    click(&mut s, 9, 40, 2);
+    assert_eq!(worn(&s, id, inventory::OFFHAND), "shield");
+    assert!(sounds(&drain(&mut rx)).is_empty());
+    // Taken out and put back by hand it is.
+    click(&mut s, 45, 0, 0);
+    click(&mut s, 45, 0, 0);
+    assert_eq!(sounds(&drain(&mut rx)), ["item.armor.equip_generic"]);
+}
+
+/// The key that drops the held item starts the next blow anew, even with an empty hand.
+#[test]
+fn dropping_nothing_costs_the_blow_its_strength() {
+    let (mut s, id, _rx) = player("drop_nothing");
+    s.players.get_mut(&id).unwrap().attack_ticker = 50;
+    s.take(ToGame::DropHeld { id, all: false });
+    assert_eq!(s.players[&id].attack_ticker, 0);
+}
