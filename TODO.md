@@ -332,6 +332,9 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   cats, armed vindicators and brutes, drowned with tridents, striders, herds with their colours and calves
 - [x] What players are told when their connection ends (the server stops, a second login, bans, the
   whitelist, broken packets) is what vanilla tells them (`tools/parity/farewell.py`)
+- [x] `op`, `whitelist` and `ban` know Java players who have never joined (Mojang is asked, and the game
+  goes on meanwhile), Bedrock players the whitelist turned away, and names with a blank; what commands
+  change in `flint.toml` survives a restart, and a misspelled setting is told
 - [x] A day in villages and wild land goes as in vanilla (`tools/parity/days.py`); machines, falling
   sand and fluids go on one chunk further out than entities
 - [x] Every message, sound, effect and tag that vanilla's code names is there: spectators go through a
