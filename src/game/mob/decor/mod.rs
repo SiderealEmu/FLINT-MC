@@ -283,10 +283,10 @@ fn play_frame(m: &Mob, cx: &mut Cx, which: usize) {
     }));
 }
 
-/// Data was written into one that hangs in the world (`ItemFrame.readAdditionalSaveData`): what is
-/// in a frame sounds as if it were put in anew, whatever the data changed.
+/// Data was written into a frame that hangs in the world (`ItemFrame.readAdditionalSaveData`): what
+/// is in it sounds as if it were put in anew, whatever the data changed.
 pub fn data_read(m: &mut Mob, cx: &mut Cx) {
-    if matches!(m.ty, id::ITEM_FRAME | id::GLOW_ITEM_FRAME) && !item(m).is_empty() {
+    if !item(m).is_empty() {
         play_frame(m, cx, sound::ADD);
     }
 }

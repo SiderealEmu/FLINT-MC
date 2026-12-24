@@ -350,6 +350,14 @@ macro_rules! logged {
                 self.found(area, false, |_| true)
             }
 
+            /// Calls `f` with those of them that `want` lets pass, in no order.
+            pub fn each_near(&self, area: &Aabb, want: impl Fn(&$of) -> bool, mut f: impl FnMut(&$of)) {
+                self.look(area, true, want, |e| {
+                    f(e);
+                    false
+                });
+            }
+
             /// Whether one of those is such a one.
             pub fn any_near(&self, area: &Aabb, mut f: impl FnMut(&$of) -> bool) -> bool {
                 self.look(area, true, |_| true, |e| f(e))

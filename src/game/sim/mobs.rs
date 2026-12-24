@@ -650,20 +650,20 @@ impl Sim {
 
     /// `finalizeSpawn` for a mob as it comes from its constructor, then `last`, then the world.
     fn finish_spawn(&mut self, mut m: Mob, reason: SpawnReason, last: impl FnOnce(Mob) -> Mob) -> i32 {
+        // EntityType.spawn: only a Mob gets finalizeSpawn (markers, display entities and the
+        // like have no mob data to set up, and look at nobody).
+        if !m.t.is_a(mob::types_gen::base::MOB) {
+            self.mobs.list.settle();
+            return self.add_mob(last(m));
+        }
         let env = self.mob_env();
         let scene = self.scene_now();
         let world = self.world.clone();
         let region = Region::new(&world);
         let mut out = Vec::new();
-        // EntityType.spawn: only a Mob gets finalizeSpawn (markers, display entities and the
-        // like have no mob data to set up).
-        let is_mob = m.t.is_a(mob::types_gen::base::MOB);
-        if is_mob {
-            let mut cx = env.cx(&region, &scene, &mut out);
-            mob::own::finalize_spawn(&mut m, &mut cx, &mut mob::spawn::Group::default());
-        }
+        mob::own::finalize_spawn(&mut m, &mut env.cx(&region, &scene, &mut out), &mut mob::spawn::Group::default());
         m = last(m);
-        if is_mob && (matches!(reason, SpawnReason::SpawnItemUse | SpawnReason::Dispenser)) {
+        if matches!(reason, SpawnReason::SpawnItemUse | SpawnReason::Dispenser) {
             mob::tick::play_ambient_sound(&mut m, &mut env.cx(&region, &scene, &mut out));
         }
         let id = self.add_mob(m);
@@ -1148,7 +1148,7 @@ impl Sim {
         } else if let Some(old) = self.mobs.list.remove(&id) {
             mob::save::carry_on(*old, &mut m);
         }
-        let removed = m.removed;
+        let (ty, removed) = (m.ty, m.removed);
         self.mobs.list.insert(id, Box::new(m));
         if removed {
             // Killed just now: only the commands that go on as it still see it.
@@ -1158,7 +1158,9 @@ impl Sim {
         if inert {
             self.resolve_display_text(id);
         }
-        self.with_mob(id, mob::decor::data_read);
+        if mob::decor::is_frame(ty) {
+            self.with_mob(id, mob::decor::data_read);
+        }
         true
     }
 

@@ -2760,16 +2760,14 @@ impl pl::Host for Sim {
         if !self.plug_peek(dimension) {
             return Vec::new();
         }
-        self.all_ents(false).iter().filter_map(|e| self.api_entity(e.id)).collect()
+        self.all_ids(false).into_iter().filter_map(|id| self.api_entity(id)).collect()
     }
 
     fn entities_near(&mut self, center: pl::Location, radius: f64) -> Vec<pl::Entity> {
         if !self.plug_peek(center.dimension) {
             return Vec::new();
         }
-        let at = [center.x, center.y, center.z];
-        let near = |p: [f64; 3]| (0..3).map(|i| (p[i] - at[i]).powi(2)).sum::<f64>() <= radius * radius;
-        self.all_ents(false).iter().filter(|e| near(e.pos)).filter_map(|e| self.api_entity(e.id)).collect()
+        self.ids_near([center.x, center.y, center.z], radius).into_iter().filter_map(|id| self.api_entity(id)).collect()
     }
 
     fn spawn_entity(&mut self, kind: &str, at: pl::Location, data: Option<&str>) -> Result<i32, String> {
