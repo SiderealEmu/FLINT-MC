@@ -103,6 +103,7 @@ type walker struct {
 	radii   int // changes of the view distance
 	slice   time.Time
 	inSlice int
+	touched func(protocol.BlockPos) // called for each place in the ground that changes, if set
 	bad     error
 }
 
@@ -146,7 +147,11 @@ func (w *walker) put(p protocol.BlockPos, id uint32) {
 		}
 		c[y>>4] = s
 	}
-	s[(p[0]&15)<<8|(p[2]&15)<<4|y&15] = id
+	i := (p[0]&15)<<8 | (p[2]&15)<<4 | y&15
+	if w.touched != nil && plain(s[i]) && !plain(id) {
+		w.touched(p)
+	}
+	s[i] = id
 }
 
 func (w *walker) read(until func() bool, end time.Time) {
@@ -168,6 +173,14 @@ func (w *walker) read(until func() bool, end time.Time) {
 				w.again[cheb(p.Position, w.center)]++
 			}
 			w.have[p.Position] = &now
+		case *packet.NetworkChunkPublisherUpdate:
+			// (The game forgets what is outside, and has to get it again.)
+			c, r := protocol.ChunkPos{p.Position[0] >> 4, p.Position[2] >> 4}, int32(p.Radius>>4)+1
+			for at := range w.have {
+				if dx, dz := at[0]-c[0], at[1]-c[1]; dx*dx+dz*dz > r*r {
+					delete(w.have, at)
+				}
+			}
 		case *packet.ChunkRadiusUpdated:
 			w.radii++
 		case *packet.UpdateBlock:
@@ -277,7 +290,7 @@ func farWalk(url, rconAddr string, view, blocks, speed, real, height int32) erro
 						if surface <= 20 {
 							fmt.Printf("  at %d %d %d: %d here, %d there\n", p[0]*16+int32(x), y-64, p[1]*16+int32(z), at(mine, x, y, z), at(now, x, y, z))
 						}
-					} else if dx*dx+dy*dy+dz*dz <= 16 {
+					} else if dx*dx+dy*dy+dz*dz <= 9 {
 						near++
 					} else {
 						deep++
@@ -299,3 +312,7 @@ func farWalk(url, rconAddr string, view, blocks, speed, real, height int32) erro
 
 // airID is what Bedrock calls air in chunks and block updates.
 var airID = uint32(0xdbf44120)
+
+// plain: the block is one of those (stone, deepslate) that are in the place of all that is hidden
+// in chunks shown from afar.
+func plain(id uint32) bool { return id == 0x80310e21 || id == 0x3b4268e2 }
