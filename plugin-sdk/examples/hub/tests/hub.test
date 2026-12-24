@@ -1,0 +1,32 @@
+# (The servers there are stand in tests/server/plugins/hub/config.toml.)
+
+test To another server by its name
+  Alex joins on java
+  Bea joins on bedrock
+  Alex runs /server creative
+  Alex sees "sent to another server: play.example.org:25570" in the goodbye
+  Bea runs /server Creative
+  Bea sees "sent to another server: play.example.org:19140" in the goodbye
+
+test To another server from the menu
+  Alex joins on java
+  Bea joins on bedrock
+  Alex runs /server
+  Alex sees "Where to?" in the form
+  Alex presses "survival"
+  Alex sees "sent to another server: survival.example.org:25565" in the goodbye
+  Bea runs /server
+  Bea presses "survival"
+  Bea sees "sent to another server: survival.example.org:19132" in the goodbye
+
+test Only some may send others there
+  Alex joins
+  Steve joins as an operator
+  Alex runs /server survival Steve
+  Alex sees "You may only go there yourself"
+  Steve is online
+  Alex runs /server moon
+  Alex sees "There is no server called moon"
+  Steve runs /server survival Alex
+  Steve sees "1 on the way to survival"
+  Alex is offline

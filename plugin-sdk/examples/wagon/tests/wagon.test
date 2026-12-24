@@ -1,0 +1,24 @@
+before every test
+  Alex joins as an operator
+
+test A wagon goes to the other end and back
+  Alex runs /wagon 8
+  Alex sees "Off it goes in a moment"
+  wait 9 seconds
+  check entity @e[x=0,y=-60,z=11,distance=..2,type=!player]
+  wait 5 seconds
+  check entity @e[x=0,y=-60,z=3,distance=..2,type=!player]
+
+test What it carries stays there when it goes
+  Alex runs /wagon gone
+  Alex sees "There is no wagon next to you"
+  Alex runs /wagon 8
+  Alex runs /wagon gone
+  Alex sees "It is gone"
+  check not entity @e[type=!player]
+
+test Not every length will do
+  Alex runs /wagon
+  Alex sees "How many blocks far?"
+  Alex runs /wagon 501
+  Alex sees "From 1 to 500 blocks"

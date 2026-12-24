@@ -20,7 +20,8 @@ fn states_of(kinds: &[String]) -> Result<States, String> {
         if r.info(block.default).has(flag::AIR) {
             return Err(format!("{id} is nothing to follow"));
         }
-        (block.base..block.base + block.state_count()).for_each(|s| states.add(s));
+        // (Of one that takes several places, the first.)
+        (block.base..block.base + block.state_count()).filter(|&s| !crate::data::places::is_other(s)).for_each(|s| states.add(s));
         Ok(())
     };
     for kind in kinds {

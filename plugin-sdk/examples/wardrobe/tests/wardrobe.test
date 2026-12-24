@@ -1,0 +1,24 @@
+before every test
+  Alex joins
+
+test A skin from the menu
+  Alex runs /skin
+  Alex sees "What will you wear?" in the form
+  Alex presses "Diver"
+  Alex sees "You wear the Diver skin now"
+  Alex runs /skin
+  Alex presses "My own skin"
+  Alex sees "You wear your own skin"
+
+test Whoever comes back has it on still
+  Alex runs /skin
+  Alex presses "Knight"
+  Alex sees "You wear the Knight skin now"
+  the server restarts
+  Alex joins
+  Alex sees "You wear the Knight skin now"
+  Alex runs /skin off
+  Alex sees "You wear your own skin"
+  Alex leaves
+  Alex joins
+  Alex does not see "You wear"
