@@ -127,7 +127,7 @@ pub fn component(wasm: Vec<u8>) -> Result<Vec<u8>, String> {
     if !is_module(&wasm) {
         return Ok(wasm);
     }
-    let api = section(&wasm, API_SECTION)?.ok_or("it is a WebAssembly module, not a component (nor a plugin in Java, as `gradle build` makes it)")?;
+    let api = section(&wasm, API_SECTION)?.ok_or("not a WebAssembly component: it is a module, and none that the Java SDK made")?;
     let api = std::str::from_utf8(api).map_err(|_| format!("its section {API_SECTION} is no text"))?;
     let mut r = Resolve::default();
     let package = r.push_str("flint.wit", api).map_err(|e| format!("the plugin API it was built for cannot be read: {e:#}"))?;

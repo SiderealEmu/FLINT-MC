@@ -615,6 +615,7 @@ fn linker(engine: &Engine) -> wasmtime::Result<Linker<State>> {
     Bindings::add_to_linker::<State, HasSelf<State>>(&mut linker, |s| s)?;
     java::add_to_linker(&mut linker, |s| &mut s.heap)?;
     no_sleep(&mut linker)?;
+    no_links(&mut linker)?;
     Ok(linker)
 }
 
@@ -645,6 +646,19 @@ fn no_sleep(linker: &mut Linker<State>) -> wasmtime::Result<()> {
     }
     linker.allow_shadowing(true);
     monotonic_clock::add_to_linker::<State, NoSleep>(linker, |s| View(s.clocks()))?;
+    linker.allow_shadowing(false);
+    Ok(())
+}
+
+/// Plugins make no links in their folders. They could not follow one that leads out of there
+/// themselves, but the server would, which keeps files there for them (`storage.json`).
+fn no_links(linker: &mut Linker<State>) -> wasmtime::Result<()> {
+    use wasmtime_wasi::p2::bindings::sync::filesystem::types::{Descriptor, ErrorCode};
+    linker.allow_shadowing(true);
+    type Asked = (wasmtime::component::Resource<Descriptor>, String, String);
+    linker
+        .instance("wasi:filesystem/types@0.2.12")?
+        .func_wrap("[method]descriptor.symlink-at", |_, _: Asked| Ok((Err::<(), _>(ErrorCode::NotPermitted),)))?;
     linker.allow_shadowing(false);
     Ok(())
 }

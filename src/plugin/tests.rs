@@ -2689,7 +2689,7 @@ fn sandbox_holds_against_a_misbehaving_plugin() {
     assert_eq!(out, ["console files ok"]);
     assert_eq!(std::fs::read_to_string(dir.join("misbehave/note.txt")).unwrap(), "kept");
     let (out, _) = run(&mut rt, &mut g, "escape");
-    assert_eq!(out, ["console no /etc/passwd, no ../../etc/passwd, no /../misbehave.wasm, no ../misbehave.wasm, no network"]);
+    assert_eq!(out, ["console no /etc/passwd, no ../../etc/passwd, no /../misbehave.wasm, no ../misbehave.wasm, no network, no links"]);
     let (out, _) = run(&mut rt, &mut g, "badcmd");
     assert_eq!(out, ["console all refused"]);
     // Sleeping does not stall the game.

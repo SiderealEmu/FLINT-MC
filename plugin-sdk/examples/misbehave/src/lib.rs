@@ -8,8 +8,8 @@
 //! - `/hog`: asks for 1 GiB of memory (more than the plugin's memory cap).
 //! - `/crash`: panics.
 //! - `/nap`: sleeps for 10 seconds (plugins never stall the game: sleeping returns at once).
-//! - `/escape`: tries to read files outside its data folder and to open a network
-//!   connection, and replies with what it got.
+//! - `/escape`: tries to read files outside its data folder, to open a network connection and to
+//!   leave a link to a file outside, and replies with what it got.
 //! - `/files`: writes a file in its data folder and reads it back.
 //! - `/badcmd`: tries to register commands with invalid names.
 //! - `/work <job>`: has a job done: `sum` counts to 100, `spin` never ends, `hog` and `crash` do
@@ -22,6 +22,11 @@
 
 use flint_plugin::prelude::*;
 use std::io::Read;
+
+unsafe extern "C" {
+    /// What wasi-libc has it by.
+    fn symlink(to: *const std::ffi::c_char, at: *const std::ffi::c_char) -> std::ffi::c_int;
+}
 
 struct Misbehave;
 
@@ -71,6 +76,9 @@ impl Plugin for Misbehave {
                     Ok(_) => got.push("connected".into()),
                     Err(_) => got.push("no network".into()),
                 }
+                // The server writes to `storage.json` for it: not wherever a link there leads.
+                let linked = unsafe { symlink(c"../warden/storage.json".as_ptr(), c"/link.json".as_ptr()) } == 0;
+                got.push(if linked { "linked" } else { "no links" }.into());
                 server::reply(&got.join(", "));
             }
             "files" => {
