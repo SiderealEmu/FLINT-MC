@@ -417,6 +417,7 @@ impl Crate {
             pos: true,
             rot: false,
             sync: far,
+            near: false,
             yaw: 0.0,
             pitch: 0.0,
             head_yaw: 0.0,
