@@ -28,7 +28,7 @@ impl Sim {
     /// `PatrolSpawner.tick`: in the overworld, every tick that monsters may spawn and the
     /// `spawn_patrols` rule is on.
     pub(in crate::game::sim) fn tick_patrol_spawner(&mut self, env: &Env) {
-        if self.dim() != Dim::Overworld || !self.rules.bool("spawn_mobs") || !self.rules.bool("spawn_monsters") || !self.rules.bool("spawn_patrols") {
+        if self.dim() != Dim::Overworld || !self.rules.bool("spawn_mobs") || !self.rules.monsters_come() || !self.rules.bool("spawn_patrols") {
             return;
         }
         let mut rng = std::mem::take(&mut self.mobs.rng);
