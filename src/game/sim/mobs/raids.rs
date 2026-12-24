@@ -931,7 +931,7 @@ impl Sim {
                     p.send(Event::LevelSound { pos, name: "raid.horn", extra: -1, state: 0, entity: "" });
                     continue;
                 }
-                let ev = CmdEvent::Sound { id: "minecraft:event.raid.horn".into(), category: 6, pos, volume: 64.0, pitch: 1.0, seed };
+                let ev = CmdEvent::Sound { id: "minecraft:event.raid.horn".into(), range: None, category: 6, pos, volume: 64.0, pitch: 1.0, seed };
                 p.send(Event::Cmd(Arc::new(ev)));
             }
         }

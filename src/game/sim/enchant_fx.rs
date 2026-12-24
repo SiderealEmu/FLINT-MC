@@ -854,19 +854,22 @@ impl Sim {
 
     /// A sound by its Java name, for everyone near (`Level.playSound`).
     pub(super) fn fx_sound(&self, id: &str, category: u8, pos: [f64; 3], volume: f32, pitch: f32) {
-        self.fx_heard(id, pos, volume, CmdEvent::Sound { id: id.to_string(), category, pos, volume, pitch, seed: fastrand::i64(..) });
+        let range = ef::sound_range(id);
+        self.fx_heard(id, pos, volume, range, CmdEvent::Sound { id: id.to_string(), range, category, pos, volume, pitch, seed: fastrand::i64(..) });
     }
 
     /// The same from an entity: it goes along with it.
     pub(super) fn fx_sound_from(&self, entity: i32, id: &str, category: u8, pos: [f64; 3]) {
-        self.fx_heard(id, pos, 1.0, CmdEvent::SoundFrom { entity, id: id.to_string(), category, pos, volume: 1.0, pitch: 1.0, seed: fastrand::i64(..) });
+        let range = ef::sound_range(id);
+        self.fx_heard(id, pos, 1.0, range, CmdEvent::SoundFrom { entity, id: id.to_string(), range, category, pos, volume: 1.0, pitch: 1.0, seed: fastrand::i64(..) });
     }
 
-    fn fx_heard(&self, id: &str, pos: [f64; 3], volume: f32, told: CmdEvent) {
+    fn fx_heard(&self, id: &str, pos: [f64; 3], volume: f32, range: Option<f32>, told: CmdEvent) {
+        // `SoundEvent.getRange`
         // (A plugin's own sound says how far it carries.)
         let carries = crate::plugin::content::get().and_then(|c| c.sound(id)).map_or(16.0, |s| s.range as f64);
-        let range = if volume > 1.0 { carries * volume as f64 } else { carries };
-        self.broadcast_near(pos, range, Event::Cmd(Arc::new(told)));
+        let far = if volume > 1.0 { carries * volume as f64 } else { carries };
+        self.broadcast_near(pos, range.map_or(far, f64::from), Event::Cmd(Arc::new(told)));
     }
 
     fn fx_replace(

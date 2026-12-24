@@ -288,13 +288,8 @@ impl Sim {
 
     /// `BlockState.canSurvive`.
     pub(super) fn block_can_survive(&self, state: u16, p: P) -> bool {
-        if super::speleothem::kind_of(state).is_some() {
-            return self.speleothem_can_survive(state, p);
-        }
-        if super::scaffolding::is_scaffolding(state) {
-            return self.scaffolding_can_survive(p);
-        }
-        place::can_survive(&self.world, p[0], p[1], p[2], state)
+        use crate::world::worldgen::feature::{level::P as At, survive};
+        survive::can_survive(&*self.world, At { x: p[0], y: p[1], z: p[2] }, state)
     }
 
     /// `Fallable.onLand`.

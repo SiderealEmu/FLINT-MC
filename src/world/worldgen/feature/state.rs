@@ -29,6 +29,18 @@ fn states(v: &Value) -> R<Vec<u16>> {
     v.as_array().ok_or("state list")?.iter().map(parse_state).collect()
 }
 
+/// `InclusiveRange.INT`: a number, a list of two or an object.
+fn range(v: &Value) -> R<(i32, i32)> {
+    let whole = |v: &Value| v.as_f64().map(|n| n as i32).ok_or_else(|| format!("Not a number: {v}"));
+    let (min, max) = match v {
+        Value::Number(_) => (whole(v)?, whole(v)?),
+        Value::Array(a) if a.len() == 2 => (whole(&a[0])?, whole(&a[1])?),
+        Value::Array(a) => return Err(format!("Input is not a list of 2 elements: {} given", a.len())),
+        _ => (int(v, "min_inclusive")?, int(v, "max_inclusive")?),
+    };
+    if min > max { Err("min_inclusive must be less than or equal to max_inclusive".into()) } else { Ok((min, max)) }
+}
+
 fn noise_of(v: &Value, k: &str, seed: i64) -> R<NoiseStack> {
     let params = NormalNoise::from_json(field(v, k)?).ok_or("bad noise")?;
     Ok(params.create(&mut Random::legacy(seed)))
@@ -68,11 +80,7 @@ pub fn provider(v: &Value) -> R<Arc<StateP>> {
             high: states(field(v, "high_states")?)?,
         },
         "dual_noise" => {
-            let var = field(v, "variety")?;
-            let variety = match var {
-                Value::Array(a) => (a[0].as_i64().unwrap_or(1) as i32, a[1].as_i64().unwrap_or(1) as i32),
-                _ => (int(var, "min_inclusive")?, int(var, "max_inclusive")?),
-            };
+            let variety = range(field(v, "variety")?)?;
             StateP::Dual {
                 variety,
                 slow: noise_of(v, "slow_noise", seed())?,

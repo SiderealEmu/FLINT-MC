@@ -524,6 +524,7 @@ impl ItemStack {
 
     /// The rest of a stack once its item and count are read: the component patch.
     fn read_java_rest(r: &mut Reader, delimited: bool, id: i32, count: i32) -> DResult<ItemStack> {
+        let _in = crate::nbt::in_stack()?;
         if id <= 0 || id as usize >= items::ITEMS.len() {
             return Err(DecodeError("bad item id"));
         }
@@ -1121,6 +1122,33 @@ pub(crate) fn read_nbt(r: &mut Reader) -> DResult<Tag> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Items in items, as many deep as asked: read as far as bundles go, refused beyond.
+    #[test]
+    fn stacks_in_stacks_come_to_an_end() {
+        let bundle = items::item_id("bundle").unwrap();
+        let mut one = Vec::new();
+        ItemStack::new(bundle, 1).write_java(&mut one);
+        let id = (0..).find(|&i| component_name(i) == Some("minecraft:bundle_contents") || component_name(i) == Some("bundle_contents")).unwrap();
+        let nested = move |levels: usize| {
+            let mut b = Vec::new();
+            for _ in 0..levels {
+                b.uvar(1);
+                b.uvar(bundle as u32);
+                b.uvar(1); // one component, none removed
+                b.uvar(0);
+                b.uvar(id as u32);
+                b.uvar(1); // one stack in it
+            }
+            b.extend_from_slice(&one);
+            b
+        };
+        let reads = move |levels: usize| ItemStack::read_java(&mut Reader::new(&nested(levels))).is_ok();
+        assert!(reads(0) && reads(1) && reads(16));
+        assert!(!reads(40));
+        // On a stack as small as the threads have that read packets.
+        assert!(!std::thread::Builder::new().stack_size(1 << 20).spawn(move || reads(200_000)).unwrap().join().unwrap());
+    }
 
     #[test]
     fn java_round_trip() {

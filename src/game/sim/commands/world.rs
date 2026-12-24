@@ -121,7 +121,7 @@ impl Sim {
                 }
                 let shelf = (ty == "shelf").then(|| self.block_entity_data(pos));
                 self.containers.remove(&pos);
-                self.world.set_block_entity(pos[0], pos[1], pos[2], ty, c.clone());
+                self.world.set_block_entity(pos[0], pos[1], pos[2], ty, c);
                 self.creaking_heart_loaded(pos);
                 if ty == "command_block" {
                     self.command_block_loaded(pos, was_auto);
@@ -130,8 +130,8 @@ impl Sim {
                     // Stores what vanilla's `loadAdditional` makes of it and tells clients.
                     self.game_master_block_loaded(pos);
                 } else {
-                    self.send_block_changes();
-                    self.broadcast(Event::BlockEntityData { x: pos[0], y: pos[1], z: pos[2], state: now, ty, data: Arc::new(c) });
+                    // (With the block, at the end of the tick: a function may put another there by then.)
+                    self.mark_data(pos);
                 }
                 if shelf.is_some_and(|had| had != self.block_entity_data(pos)) {
                     self.shelf_heard(pos);
@@ -377,7 +377,7 @@ impl Sim {
                 for k in ["x", "y", "z", "id"] {
                     c.remove(k);
                 }
-                self.world.set_block_entity(i.pos[0], i.pos[1], i.pos[2], ty, c.clone());
+                self.world.set_block_entity(i.pos[0], i.pos[1], i.pos[2], ty, c);
                 self.creaking_heart_loaded(i.pos);
                 if ty == "command_block" {
                     self.command_block_loaded(i.pos, None);
@@ -385,8 +385,7 @@ impl Sim {
                 if matches!(ty, "structure_block" | "jigsaw") {
                     self.game_master_block_loaded(i.pos);
                 } else {
-                    self.send_block_changes();
-                    self.broadcast(Event::BlockEntityData { x: i.pos[0], y: i.pos[1], z: i.pos[2], state: now, ty, data: Arc::new(c) });
+                    self.mark_data(i.pos);
                 }
             }
             self.set_block_flags(i.pos, i.state, flags);

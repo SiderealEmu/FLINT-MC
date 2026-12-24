@@ -440,7 +440,12 @@ impl State {
     /// `ChunkGeneratorStructureState.createForNormal`: every structure set with a structure in
     /// one of the source's biomes.
     pub fn new(source: &Source, seed: i64) -> State {
-        Self::of_sets(source, seed, seed, None)
+        Self::with_sets(source, seed, None)
+    }
+
+    /// `new`, with only these sets of all (None: all).
+    pub fn with_sets(source: &Source, seed: i64, sets: Option<&[usize]>) -> State {
+        Self::of_sets(source, seed, seed, sets)
     }
 
     /// `createForFlat`: only `sets` (a superflat world's structure overrides, in their order),
@@ -650,6 +655,10 @@ fn java_round(v: f64) -> i64 {
 /// on the ring of the search radius... over the whole square, picked like reservoir sampling.
 fn find_biome_horizontal(g: &Generator, ctx: &mut sampler::Ctx, x: i32, y: i32, z: i32, radius: i32, allowed: &BiomeSet, r: &mut Random) -> Option<(i32, i32)> {
     // `FixedBiomeSource.findBiomeHorizontal` (superflat worlds): any spot in the square.
+    // (Too many chunks of a plugin's land would have to be made for it.)
+    if g.own.is_some() && !matches!(g.source, super::biome::Source::Fixed(_)) {
+        return None;
+    }
     if let super::biome::Source::Fixed(b) = &g.source {
         if !allowed.contains(*b) {
             return None;
@@ -707,7 +716,7 @@ impl<'a> Gc<'a> {
 
     /// `isValidBiome`: the biome at the start position (point path).
     pub fn is_valid_biome(&mut self, p: P) -> bool {
-        let b = self.g.source.noise_biome(&self.g.rs, &mut self.climate, p.x >> 2, p.y >> 2, p.z >> 2);
+        let b = self.g.biome_at(&mut self.climate, p.x >> 2, p.y >> 2, p.z >> 2);
         self.allows(b)
     }
 
@@ -727,7 +736,7 @@ impl<'a> Gc<'a> {
                 biomes.iter().any(|&b| self.allows(b))
             }
             _ => (qmin..=qmax).any(|qy| {
-                let b = g.source.noise_biome(&g.rs, &mut self.climate, qx, qy, qz);
+                let b = g.biome_at(&mut self.climate, qx, qy, qz);
                 self.allows(b)
             }),
         }
@@ -745,7 +754,8 @@ impl<'a> Gc<'a> {
 
     /// `getFirstFreeHeight`.
     pub fn first_free_height(&self, x: i32, z: i32, hm: Hm) -> i32 {
-        self.g.first_free_height(x, z, hm == Hm::WorldSurfaceWg)
+        // (What there is yet is stone, water or lava, and any map but the ocean floor's counts all three.)
+        self.g.first_free_height(x, z, !matches!(hm, Hm::OceanFloorWg | Hm::OceanFloor))
     }
 
     /// `getFirstOccupiedHeight`.
@@ -1079,6 +1089,10 @@ impl Store {
 
     /// The starts of chunk (cx, cz).
     pub fn starts(&self, g: &Generator, cx: i32, cz: i32) -> Vec<Shared> {
+        if g.own.as_ref().is_some_and(|o| o.is_back()) {
+            self.map.lock().unwrap().clear();
+            self.patches.lock().unwrap().clear();
+        }
         let cell = self.map.lock().unwrap().entry((cx, cz)).or_default().clone();
         self.starts_of(&cell, g, cx, cz).clone()
     }
@@ -1428,7 +1442,7 @@ pub fn place_step(g: &Generator, w: &mut Region, refs: &[(usize, Vec<Shared>)], 
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::world::worldgen::biome;
 
@@ -1573,14 +1587,28 @@ mod tests {
         check_starts(&g, &text);
     }
 
-    fn check_starts(g: &Generator, text: &str) {
-        let state = State::new(&g.source, 12345);
+    /// The chunks nearest to the middle, up to `r` away, where each structure starts.
+    pub(crate) fn nearest_starts(g: &Generator, r: i32) -> std::collections::BTreeMap<String, (i32, i32)> {
+        let state = g.structure_state();
+        let mut found = std::collections::BTreeMap::new();
+        for d in 0..=r {
+            for (cx, cz) in (-d..=d).flat_map(|a| [(a, -d), (a, d), (-d, a), (d, a)]) {
+                for s in starts(g, state, cx, cz) {
+                    found.entry(registry().defs[s.structure].id.clone()).or_insert((cx, cz));
+                }
+            }
+        }
+        found
+    }
+
+    pub(crate) fn check_starts(g: &Generator, text: &str) {
+        let state = State::new(&g.source, g.seed);
         let reg = registry();
-        let sets: Vec<&str> = text.lines().filter_map(|l| l.strip_prefix("set minecraft:")).collect();
+        let sets: Vec<&str> = text.lines().filter_map(|l| l.strip_prefix("set ")).map(|s| s.trim_start_matches("minecraft:")).collect();
         let ours: Vec<&str> = state.possible.iter().map(|&i| reg.sets[i].id.as_str()).collect();
         assert_eq!(ours, sets);
         // "only minecraft:x" (GENDUMP_SET): the dump covers that set alone
-        let only: Vec<&str> = text.lines().filter_map(|l| l.strip_prefix("only minecraft:")).collect();
+        let only: Vec<&str> = text.lines().filter_map(|l| l.strip_prefix("only ")).map(|s| s.trim_start_matches("minecraft:")).collect();
         let mut want = std::collections::BTreeMap::new();
         let (mut x0, mut z0, mut x1, mut z1) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
         for l in text.lines() {
@@ -1626,7 +1654,8 @@ mod tests {
                     match (kind.as_str(), start) {
                         ("none", None) => {}
                         ("start", Some(s)) => {
-                            let name = format!("minecraft:{}", reg.defs[s.structure].id);
+                            let own = &reg.defs[s.structure].id;
+                            let name = if own.contains(':') { own.clone() } else { format!("minecraft:{own}") };
                             if &name != id {
                                 bad += 1;
                                 eprintln!("chunk {cx} {cz}: {name}, vanilla {id}");

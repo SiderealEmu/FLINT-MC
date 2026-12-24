@@ -333,6 +333,15 @@ pub fn chest_partner(x: i32, z: i32, state: u16) -> Option<(i32, i32)> {
     Some((x + dx, z + dz))
 }
 
+/// Whether Java clients are told when the data of a block entity changes (`getUpdatePacket`).
+pub fn java_told(ty: &str) -> bool {
+    matches!(
+        ty,
+        "banner" | "beacon" | "brushable_block" | "campfire" | "conduit" | "copper_golem_statue" | "creaking_heart" | "decorated_pot" | "end_gateway" | "hanging_sign" | "jigsaw" | "mob_spawner"
+            | "shelf" | "sign" | "skull" | "structure_block" | "test_block" | "test_instance_block" | "trial_spawner" | "vault"
+    )
+}
+
 /// What a Java client is told about a block entity (vanilla `getUpdateTag`): most send
 /// nothing; campfires and shelves their items; signs, banners, skulls, beacons and the like
 /// everything they save.

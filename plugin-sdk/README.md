@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.99.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.102.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [JavaScript and TypeScript](js/README.md), one for
 [Python](python/README.md), and example plugins.
 
@@ -522,6 +522,7 @@ of these again".
 | `on_entity_spawn` | a mob, dropped item, projectile or other entity appears | yes |
 | `on_entity_damage`, `on_entity_death` | a mob is about to be hurt (by a player, a mob, an explosion, a fall, fire, lava or drowning), or died (with its killer) | damage: `Cancel`, or another amount (`Change`) |
 | `on_target` | a mob goes after someone now | yes (it leaves them alone, and asks again after five seconds at the earliest) |
+| `on_arrive` | a mob or a person is where `walk_to` sent it, or at a place of its rounds (`there` is false when it gave up on the way): see [guards and companions](#guards-and-companions) | |
 | `on_transform` | a mob is about to turn into another: a villager into a zombie villager, a pig struck by lightning, a zombie under water, a tadpole that grows up (`into` is the kind) | yes (it stays what it is, and asks again after five seconds at the earliest) |
 | `on_item_despawn` | an item has lain on the ground for five minutes and is about to vanish | yes (it lies there for another five) |
 | `on_mount`, `on_dismount` | a player or a mob is about to get on something, or got off | getting on: yes |
@@ -732,7 +733,8 @@ own](#worlds-of-your-own)), and calls work in any of them.
   `entity_by_uuid`, `spawn_entity(kind, at, data)` (any vanilla entity or a mob of a plugin's own, with optional NBT such as
   `{CustomName:"Rex",NoAI:1b}`), `remove_entity`, `damage`, `set_health`, `teleport`,
   `velocity`, `set_velocity` and `add_velocity` (on top of how it moves already: a player
-  who walks goes on walking), `on_ground`, `set_on_fire` and `fire_ticks`, `eye_location`,
+  who walks goes on walking; a boat or animal a player steers is moved by that player's
+  game, which is told of the throw and carries it out), `on_ground`, `set_on_fire` and `fire_ticks`, `eye_location`,
   `set_entity_name`, `entity_data` and `merge_entity_data` (the entity's NBT, as `/data`
   shows it). `equipment` is what a mob holds and wears, and
   `set_equipment` changes one slot of it, with the chance that it drops:
@@ -748,6 +750,9 @@ own](#worlds-of-your-own)), and calls work in any of them.
   `swing_arm`, `attack_target` and `set_attack_target`; `attribute` and `set_attribute` for
   the strengths of mobs and players: see [mobs of your own](#mobs-of-your-own).
   `enchantment` of a player or an entity is the level of one on what they hold and wear.
+- **Mobs and persons with a job:** `Entity::set_task` has them follow somebody, stay near a place, walk
+  their rounds or keep away from others; `Entity::set_fighter` says whom they fight, and how: see
+  [guards and companions](#guards-and-companions).
 - **Whose a mob is, and what it is like:** `Entity::mob`, `belongs_to`, `set_owner`, `set_sitting`, `set_baby`,
   `set_in_love`, `set_lead`, `set_thinks`, `set_stays`, `set_saddle` and `set_body_gear`: see
   [pets and leads](#pets-young-ones-and-leads).
@@ -2650,6 +2655,10 @@ server::spin_model(cog, ModelAxis::Y, 0.0)?;
   glides there, so spinning costs one small packet every few ticks. Bedrock players see
   an entity type of the plugin's own (`gems:cog`) that the Bedrock pack draws, and their
   game spins it by itself from the speed the server gives it.
+- A model may be drawn larger or smaller than a block: give it a scale with
+  `merge_entity_data(id, "{transformation:{scale:[4f,4f,4f]}}")`. Bedrock's entities have one
+  size for every direction, so they take the middle number (up and down). Players on both
+  editions then see the same size, and one model can stand for a picture many blocks wide.
 - A model is lit by the block its middle is in. Inside a solid block it is drawn dark on
   Java, so make the block of a machine `unseen()` or `see_through()` when the model stands
   in its place (the gems example's drive shaft), or put the model beside it (its gem
@@ -3408,7 +3417,8 @@ player.teleport(plots.at(0.5, -59.0, 0.5));
   of another ([below](#a-world-as-a-copy)); `own`, land the plugin makes itself
   ([below](#land-you-make-yourself)); or `generator`, the JSON a data pack would write into `dimension/<id>.json`, which can name
   noise settings and biomes the plugin brings as [files](#world-generation-and-other-data-pack-files).
-  Villages and the like are built only with `structures()`.
+  Villages and the like are built only with `structures()`, or of all structures some alone:
+  `only_structures(&["villages", "mazes:towers"])` names the game's sets of structures, or a data pack's.
 - **`dimension_type`** decides about the sky, the height, beds and water: the overworld's,
   unless the world is `like` another, `the_nether`, `the_end`, or one of a data pack. A
   type cannot be new while the server runs, because players' games are told of them when they
@@ -3487,7 +3497,20 @@ fn make_chunk(chunk: &mut LandChunk) -> Result<(), String> {
 - **`dress`** has the game put on the `stone` what belongs to the biome, down to snow, sand and
   bedrock; other blocks stay as they are. **`features()`** has it grow the biomes' trees and
   flowers and put their ores and other [additions](#ores-and-plants-in-the-land) into the
-  land. There are no caves and no structures but those you build. Mobs come as in the biomes named.
+  land. Mobs come as in the biomes named.
+- **`caves()`** has the game dig its caves through the ground, the wide ones and the winding ones,
+  with the water and lava that is in them. They go through stone, earth, sand, ores and whole blocks
+  of plugins' own; planks, bricks and whatever else you built stay, so a tunnel of bricks can run
+  through a cave. `sea_level(y)` says how high the water of your seas stands, if that is not 63,
+  so that caves under them are flooded and none of them runs dry; for a land without a sea, name
+  something far below it.
+- **`structures()`** (or `only_structures`) has the game build its villages, mineshafts, temples and
+  whatever else there is in the biomes named, where it finds the ground, and it levels the ground
+  under the houses as it does in its own land. A plugin's or a data pack's
+  [structures](#world-generation-and-other-data-pack-files) come too. `/locate`, maps and
+  [`find_place`](#records-borders-and-finding-places) find them, but no further away than eight times the distance there is
+  between two of a kind, as the land has to be made to look at it. A plugin that changes what
+  `make_chunk` does can end up with half a house where old land meets new.
 - **It should take a few milliseconds** a chunk: a player who flies sees a hundred new ones in a
   few seconds. After ten seconds it is stopped. A chunk that failed (an `Err`, a block nobody knows,
   a crash) is empty and is not saved, so it is made after all when somebody comes by again after
@@ -3502,11 +3525,15 @@ fn make_chunk(chunk: &mut LandChunk) -> Result<(), String> {
 ```json
 {
   "type": "minecraft:overworld",
-  "generator": {"type": "flint:plugin", "plugin": "hills", "land": "gentle", "biomes": ["meadow", "cherry_grove"], "features": true}
+  "generator": {"type": "flint:plugin", "plugin": "hills", "land": "gentle", "biomes": ["meadow", "cherry_grove"], "features": true,
+                "caves": true, "structures": ["minecraft:villages"], "sea_level": 63}
 }
 ```
 
-The example [`realms`](examples/realms/src/lib.rs) makes a maze and islands in the sky.
+(`"structures": true` for all of them.)
+
+The example [`realms`](examples/realms/src/lib.rs) makes a maze, islands in the sky, and hills with
+the game's caves and villages in them.
 
 #### Chunks that stay loaded
 
@@ -3817,7 +3844,8 @@ server::set_attack_target(id, Some(intruder.id))?;
   itself and forgets about wandering until it is there or gets no closer (`is_walking` says
   whether it is still on its way). `stop_walking` calls it off. A mob with somebody to fight
   does that first and goes on afterwards. Slimes, squid, bats, shulkers, phantoms, ghasts and
-  vexes find no ways, so it fails for them. The order does not outlast a restart.
+  vexes find no ways, so it fails for them. The order does not outlast a restart; a
+  [task](#guards-and-companions) does.
 - `set_attack_target` sets it on a player or mob, or has it let go (`None`), and
   `attack_target` says whom it is after. What cannot fight only looks.
 - `look_at` turns its head; call it each tick to keep it there.
@@ -3972,6 +4000,58 @@ player.set_breath(300)?;                                    // and `breath()` sa
 The example [`brawl`](examples/brawl/src/lib.rs) has players knocked out until a friend helps them up, and
 `/brawl` changes the rules: combos, sumo, or a last round in which no totem helps.
 
+### Guards and companions
+
+`walk_to` sends a mob somewhere once. A **task** is what it does until it is told something else, and a
+**fighter** is whom it fights meanwhile, and how. Both work for the game's mobs, for a plugin's own and
+for [people who are no players](#people-who-are-no-players), on both editions:
+
+```rust
+let guard = Npc::new("Guard").movable().vulnerable().spawn(gate)?;
+guard.set_equipment(EquipmentSlot::MainHand, Some(&ItemStack::new("minecraft:iron_sword", 1)))?;
+guard.set_task(PatrolTask::back_and_forth([gate, tower]).resting(100))?;
+guard.set_fighter(Some(&Fighter::against(["#flint:monsters"]).striking_back().blows(6.0)))?;
+```
+
+| Task | |
+|---|---|
+| `FollowTask::after(&player.uuid)` | after a player, a mob or a person. They set out when it is 6 blocks and stand when it is 3 (`between(3.0, 6.0)`). With `jumping(12.0)` they appear next to whom they lost, as pets do |
+| `StayTask::near(at, 8.0)` | they do as they like within so many blocks of a place. With less than 1.0 they stand there, and come back when they are pushed off |
+| `PatrolTask::round(places)` | from place to place and from the last to the first; with `back_and_forth` the way they came. `resting(100)` is how many ticks they stand at each. `on_arrive` tells of each place |
+| `AvoidTask::from(["#flint:monsters"], 10.0)` | they do as they like, and run when one of these comes nearer than so many blocks |
+
+- A fight comes first, then `walk_to`, then the task, which goes on where it was. It takes the place of
+  their wandering and of nothing else: a sheep that follows still eats.
+- `at_speed(1.3)` makes them hurry. Pets that sit, mobs on a lead and those who ride something wait.
+- Whom they follow may be away for a while, or in another dimension: they do as they like until they meet
+  again.
+
+A `Fighter` goes after whom you say, and after nobody else: `Fighter::default()` is a zombie that leaves
+everybody alone.
+
+- `Fighter::against` takes kinds of creatures (`minecraft:creeper`, `minecraft:player`, `gems:ruby_knight`,
+  `minecraft:mannequin` for persons), tags (`#minecraft:raiders`), and `#flint:monsters` and
+  `#flint:animals` for all that the game counts as such. They have to see them, within 16 blocks or what
+  `seeing` says.
+- `striking_back`: also whoever hurts them. `guarding(&player.uuid)`: also those who hurt that player, and
+  those that player hurts, as a wolf does. `and_natural_foes`: also those their kind goes after.
+- They fight as their kind does: a skeleton with its bow, a creeper with a bang. With `blows(6.0)` they
+  walk up to them and hit for so much damage (2.0 is a heart), with `arrows(4.0)` they shoot from up to 15
+  blocks away, `every(20)` ticks. So pigs, villagers and persons can fight, who by nature do not. A bow in
+  the hand is drawn; without one the arrows come all the same.
+- They spare whom they guard and follow, and everybody on their own team: put guards into one
+  ([teams](#scores-and-teams)), and none is hit back for an arrow that went astray. Players in creative and
+  spectator mode, and all players on peaceful, are safe from them.
+- One with a task does not leave it far behind: after as many blocks as they see they give up, and go back.
+- `on_target` tells of each fight, and can call it off. `set_attack_target` sets a fighter on somebody of
+  whatever kind.
+
+Tasks and fighters are saved with the mob. They go on after a restart, and without your plugin, until
+`end_task` and `set_fighter(None)`. Monsters vanish as ever when nobody is near (`set_stays`).
+
+The example [`garrison`](examples/garrison/src/lib.rs) has guards with swords and bows who stand, walk their
+rounds or come with you, and a baker who runs from monsters: `/guard`.
+
 ### Protecting land
 
 Land that strangers cannot change is asked of plugins more than anything else, and it has many doors: a
@@ -4111,6 +4191,24 @@ of the body done by then, or it turns back.) One that loops, or stays at its end
 Only looks change: the player's box, reach and speed stay. `on_blow` says when a player strikes, at
 somebody or at nothing, and how far the weapon had recharged. The
 [`duel`](examples/duel/src/lib.rs) example has a greatsword with three blows that follow each other.
+
+### Players see their own body
+
+Through their own eyes the game shows players a hand and nothing else. With one line in `content()`
+they look down and see themselves, with what they wear, walking, sneaking and sitting as they do:
+
+```rust
+Content::new().own_body()
+```
+
+- **Bedrock** players need nothing for it. A character creator's skin has a layout that the server's
+  pack cannot know: such a body is drawn in the colours of its shirt, trousers and shoes. Patterns on
+  armour (trims) do not show.
+- **Java** players see it with the [companion mod](../companion/README.md); without it nothing changes.
+- Head and arms are left out: the hand and what it holds are the game's own, as ever. While somebody
+  swims, crawls, glides or sleeps there is no body to see.
+- `player.show_own_body(false)` turns it off for one player, until they leave. Write down who wants
+  that, and say it again in `on_join`.
 
 ### Menus and the screen
 
@@ -5035,8 +5133,8 @@ The [`examples/`](examples) folder shows all of this.
 - [`almanac`](examples/almanac/src/lib.rs) knows where things come from: `/from` tells what makes,
   drops and sells an item, `/loot-in` what is in a loot table, and `/mix` what the things in your
   hotbar would make.
-- [`realms`](examples/realms/src/lib.rs) makes worlds chunk by chunk: a maze of hedges without an end, and
-  islands in the sky that the game puts grass, trees and ores on.
+- [`realms`](examples/realms/src/lib.rs) makes worlds chunk by chunk: a maze of hedges without an end,
+  islands in the sky that the game puts grass, trees and ores on, and hills with its caves and villages.
 - [`claims`](examples/claims/src/lib.rs) gives players land of their own, on which strangers can change
   nothing, from inside or from next door (see [protecting land](#protecting-land)).
 - [`kennel`](examples/kennel/src/lib.rs) keeps pets and horses safe from everybody but their owner: `/pets`
@@ -5044,6 +5142,9 @@ The [`examples/`](examples) folder shows all of this.
   (see [pets and leads](#pets-young-ones-and-leads)).
 - [`brawl`](examples/brawl/src/lib.rs) has players knocked out instead of dead until a friend helps them up, and
   has rules of its own for the ring: `/brawl combos`, `sumo` and `final` (see [fights](#fights)).
+- [`garrison`](examples/garrison/src/lib.rs) has guards for a town: `/guard sword` and `bow` hire one, who stands
+  at a post, walks a round (`/guard mark`, `round`) or comes with you (`follow`)
+  (see [guards and companions](#guards-and-companions)).
 - [`watchman`](examples/watchman/src/lib.rs) keeps watch over a village: a person with news and a button for
   phones, `/siege` for a raid with waves told to all, a bell that calls everybody but not all the time, and
   note blocks that are silent at night.

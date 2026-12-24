@@ -2214,6 +2214,12 @@ impl pl::Host for Sim {
         self.plug_hide(id, Some(seen_by))
     }
 
+    fn show_own_body(&mut self, id: i32, shown: bool) {
+        if let Some(p) = self.players.get(&id).filter(|_| pl::content::get().is_some_and(|c| c.own_body)) {
+            p.send(Event::OwnBody { shown });
+        }
+    }
+
     fn set_unnoticed_by(&mut self, id: i32, by: pl::Onlookers) {
         self.plug_unnoticed(id, by)
     }
@@ -3005,12 +3011,28 @@ impl pl::Host for Sim {
     }
 
     fn attack_target(&mut self, id: i32) -> Option<i32> {
-        self.plug_find(id).then(|| self.mobs.list.get(&id)?.target).flatten()
+        self.plug_find(id).then(|| mob::errand::goes_after(self.mobs.list.get(&id)?)).flatten()
     }
 
     fn set_attack_target(&mut self, id: i32, target: Option<i32>) -> Result<(), String> {
         self.plug_mob(id)?;
         self.with_mob(id, |m, cx| mob::errand::set_target(m, cx, target)).unwrap_or_else(|| Err("no such entity".into()))
+    }
+
+    fn set_task(&mut self, id: i32, task: Option<&pl::MobTask>) -> Result<(), String> {
+        self.plug_set_task(id, task)
+    }
+
+    fn get_task(&mut self, id: i32) -> Option<pl::MobTask> {
+        self.plug_task(id)
+    }
+
+    fn set_fighter(&mut self, id: i32, fighter: Option<&pl::Fighter>) -> Result<(), String> {
+        self.plug_set_fighter(id, fighter)
+    }
+
+    fn get_fighter(&mut self, id: i32) -> Option<pl::Fighter> {
+        self.plug_fighter(id)
     }
 
     fn attribute(&mut self, id: i32, name: &str) -> Option<f64> {
@@ -3096,11 +3118,7 @@ impl pl::Host for Sim {
                     p.send(Event::Impulse(by));
                 }
             }
-            None => {
-                if let Some(v) = self.entity_velocity(id) {
-                    self.set_entity_velocity(id, std::array::from_fn(|i| v[i] + by[i]));
-                }
-            }
+            None => self.add_entity_velocity(id, by),
         }
     }
 
@@ -3121,7 +3139,7 @@ impl pl::Host for Sim {
         match self.players.get_mut(&id) {
             // A player's own client moves them: it is told to take this speed.
             Some(p) => p.thrown([v.x, v.y, v.z]),
-            None => self.set_entity_velocity(id, [v.x, v.y, v.z]),
+            None => self.throw_entity(id, [v.x, v.y, v.z]),
         }
     }
 
@@ -4062,7 +4080,7 @@ impl pl::Host for Sim {
         let category = own.map_or(0, |s| pl::sounds::category(s.category));
         // Louder sounds carry further, as vanilla's do.
         let range = own.map_or(16.0, |s| s.range as f64) * (volume as f64).max(1.0);
-        let ev = Arc::new(CmdEvent::Sound { id, category, pos, volume, pitch, seed: fastrand::i64(..) });
+        let ev = Arc::new(CmdEvent::Sound { id, range: None, category, pos, volume, pitch, seed: fastrand::i64(..) });
         for p in self.players.all() {
             let d: f64 = [p.snap.pos.x - pos[0], p.snap.pos.y - pos[1], p.snap.pos.z - pos[2]].iter().map(|v| v * v).sum();
             if p.snap.dim == dim && only.is_none_or(|o| o == p.snap.id) && (only.is_some() || d <= range * range) {

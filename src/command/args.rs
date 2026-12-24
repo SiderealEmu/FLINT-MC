@@ -276,6 +276,23 @@ pub fn entity_type_exists(id: &str) -> bool {
     crate::data::items::ENTITY_TYPES.contains(&short_id(id)) || crate::game::mob::own::find(id).is_some()
 }
 
+/// A player's name in quotes (Bedrock players' names may have blanks; vanilla, which knows no
+/// such names, reads up to the first blank). Without a closing quote it is none, and nothing is
+/// read.
+fn quoted_name(r: &mut Reader) -> Option<String> {
+    let start = r.pos;
+    if r.can_read() && r.peek() == '"' {
+        if let Ok(name) = r.read_quoted()
+            && !name.is_empty()
+            && (!r.can_read() || r.peek() == ' ')
+        {
+            return Some(name);
+        }
+        r.pos = start;
+    }
+    None
+}
+
 /// Parse one argument. The reader is at the argument's first character.
 pub fn parse(p: &Parser, r: &mut Reader, ctx: &ParseCtx) -> CResult<Arg> {
     Ok(match p {
@@ -339,6 +356,8 @@ pub fn parse(p: &Parser, r: &mut Reader, ctx: &ParseCtx) -> CResult<Arg> {
                     return Err(CmdError::key("argument.player.entities").at(r));
                 }
                 Arg::Profiles(s)
+            } else if let Some(name) = quoted_name(r) {
+                Arg::Profiles(Selector::named(name))
             } else {
                 let start = r.pos;
                 while r.can_read() && r.peek() != ' ' {
@@ -354,6 +373,8 @@ pub fn parse(p: &Parser, r: &mut Reader, ctx: &ParseCtx) -> CResult<Arg> {
                     return Err(CmdError::key("argument.entity.toomany").at(r));
                 }
                 Arg::ScoreHolder(ScoreHolder::Selector(s))
+            } else if let Some(name) = quoted_name(r).filter(|n| n.contains(' ')) {
+                Arg::ScoreHolder(ScoreHolder::Name(name.into()))
             } else {
                 let start = r.pos;
                 while r.can_read() && r.peek() != ' ' {

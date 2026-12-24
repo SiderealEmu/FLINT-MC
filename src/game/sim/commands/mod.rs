@@ -50,6 +50,7 @@ mod modifier_tests;
 mod mobcmd;
 mod mobslots;
 mod packcheck;
+mod packmeta;
 pub(crate) mod packs;
 mod packtags;
 pub mod start_packs;
@@ -77,6 +78,7 @@ mod spectate;
 mod tick;
 pub(in crate::game::sim) mod triggers;
 mod visual;
+pub(in crate::game::sim) mod whois;
 pub(in crate::game::sim) mod world;
 
 pub(super) use admin::Admin;
@@ -142,6 +144,8 @@ pub struct CmdSettings {
     /// The world's difficulty was locked in the world options (level.dat).
     pub difficulty_locked: bool,
     pub online_mode: bool,
+    /// Where Mojang's names are asked for (`[java] services_server`); empty: nowhere.
+    pub services_server: String,
     /// Players may link their Java and Bedrock accounts to have one save (`game/links.rs`).
     pub cross_save: bool,
     pub log_ips: bool,
@@ -181,6 +185,7 @@ impl Default for CmdSettings {
             hardcore: false,
             difficulty_locked: false,
             online_mode: true,
+            services_server: String::new(),
             cross_save: true,
             log_ips: true,
             accepts_transfers: false,
@@ -240,6 +245,8 @@ pub(super) struct CmdState {
     /// The signed messages in the command a player is running (`CommandSigningContext`);
     /// set before `player_command`.
     pub signed: crate::game::chat::SignedArgs,
+    /// Commands that wait for Mojang to say who is meant.
+    pub waiting: whois::Waiting,
     /// The player who typed that command.
     pub typist: Option<i32>,
     /// A command of RCON runs: vanilla does it as a task, and what a task hands to
@@ -403,6 +410,7 @@ impl CmdState {
             trace: None,
             gametest: gametest::GameTests::load(dir),
             signed: None,
+            waiting: Default::default(),
             typist: None,
             task: false,
             damage_direct: None,

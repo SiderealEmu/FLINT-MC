@@ -227,7 +227,7 @@ impl Builder<'_> {
         }
         let ty = v.get("type").and_then(|t| t.as_str()).ok_or("rule without type")?;
         let ty = ty.strip_prefix("minecraft:").unwrap_or(ty);
-        let st = |k: &str| block_state(v.get(k).and_then(|x| x.as_str()).ok_or_else(|| format!("{ty}: missing {k}"))?);
+        let st = |k: &str| super::feature::predicate::parse_state(v.get(k).ok_or_else(|| format!("{ty}: missing {k}"))?);
         Ok(match ty {
             "block" => Rule::Block(st("result_state")?),
             "bandlands" => Rule::Bandlands,

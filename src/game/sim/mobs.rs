@@ -340,6 +340,7 @@ pub(super) fn mob_ent(m: &Mob) -> Ent {
         id: m.id,
         uuid: m.uuid,
         ty: m.ty,
+        own: m.own.map(|o| o.id.as_str()),
         player: false,
         pos: m.pos,
         vel: m.vel,
@@ -435,6 +436,7 @@ pub(super) fn player_ent(p: &Player, now: u64) -> Ent {
         id: p.snap.id,
         uuid: p.snap.uuid,
         ty: mob::types_gen::id::PLAYER,
+        own: None,
         player: true,
         pos,
         vel: [0.0; 3],
@@ -1146,12 +1148,12 @@ impl Sim {
             return None;
         }
         if nbt.0.is_empty() {
-            if own.is_some() || !t.is_a(mob::types_gen::base::MOB) && !t.is_a(mob::types_gen::base::ABSTRACTMINECART) {
+            if own.is_some() {
                 return self.summon(name, pos);
             }
             // This one is read from data as well, which says no more than its type: what is on by
             // itself is off (such a villager picks nothing up, an elder guardian may despawn, a
-            // cart is not in its first tick).
+            // cart is not in its first tick, a cloud has the colour of no potion).
             let mut c = crate::nbt::Compound::new();
             c.insert("id", crate::nbt::Tag::String(format!("minecraft:{}", t.name)));
             let id = self.alloc_id();
@@ -1492,6 +1494,7 @@ impl Sim {
                     }
                 }
                 Action::LastBreath { id, damage, full } => self.mob_is_dying(id, damage, full),
+                Action::Arrived { id, place, there } => self.plugin_arrived(id, place, there),
                 Action::SpearCharge { id } => self.mob_spear_charge(id),
                 Action::RamKnockback { id, target, amount, power, direction } => {
                     let blow = self.scene_now().get(id).map(|e| combat::Blow::by(e, amount, false));
@@ -2368,7 +2371,9 @@ impl Sim {
         if !hurt {
             return;
         }
-        self.dealt_stats(id, target, dealt);
+        if living {
+            self.dealt_stats(id, target, dealt);
+        }
         self.adv_mob_hurt(target, &blow, total);
         let now = self.world.game_time();
         if let Some(a) = self.players.get_mut(&id) {
@@ -2432,7 +2437,7 @@ impl Sim {
     /// Mobs that died, burst or left in the turns of the entities: the block entities do not
     /// meet them any more.
     fn gone_mobs_go(&mut self) {
-        let gone = self.mobs.list.of_each(|id, m, out| {
+        let gone = self.mobs.list.seen_of_each(|id, m, out| {
             if m.removed {
                 out.push(id);
             }
@@ -2879,6 +2884,32 @@ impl Sim {
     #[allow(dead_code)]
     pub(super) fn entity_velocity(&self, id: i32) -> Option<[f64; 3]> {
         self.entities.get(&id).map(|e| e.vel).or_else(|| self.mobs.list.get(&id).map(|m| m.vel))
+    }
+
+    /// Set an entity's velocity, also that of a boat or a mount a player's own client moves:
+    /// the server's copy of it stands still between that client's moves, so only the client can
+    /// take the speed.
+    pub(super) fn throw_entity(&mut self, id: i32, vel: [f64; 3]) {
+        match self.moved_by(id) {
+            Some(p) => p.send(Event::MountVelocity { id, vel }),
+            None => self.set_entity_velocity(id, vel),
+        }
+    }
+
+    /// Add to an entity's velocity, also to that of what a player's own client moves.
+    pub(super) fn add_entity_velocity(&mut self, id: i32, by: [f64; 3]) {
+        let Some(v) = self.entity_velocity(id) else { return };
+        let vel = std::array::from_fn(|i| v[i] + by[i]);
+        match self.moved_by(id) {
+            Some(p) => p.send(Event::MountImpulse { id, push: by, vel }),
+            None => self.set_entity_velocity(id, vel),
+        }
+    }
+
+    /// The player whose own client moves a boat or a mount, if one does.
+    fn moved_by(&self, id: i32) -> Option<&Player> {
+        let driver = self.mobs.list.get(&id).filter(|m| !m.controlled_by_mob)?.controller?;
+        self.players.get(&driver).filter(|p| !p.server_steers)
     }
 
     /// Set an entity's velocity (a slime block launching it); viewers are told.

@@ -420,6 +420,7 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   functions, biomes, features, carvers, structures, world presets), dimension files and
   dimension types, enchantments, paintings, songs, trades, animal variants and the rest;
   a broken file stops the start, `--safeMode` starts without packs
+- [x] Data packs that take away files of the packs below them (`filter` in `pack.mcmeta`)
 - [x] Data packs: dimensions of their own, as many as they like, each with its world border,
   weather, saves and force-loaded chunks
 - [x] Data packs: worlds that reach below -64 or above 320, up to 4064 blocks tall (Bedrock
@@ -605,6 +606,8 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Whose a pet or a horse is, sitting, young ones, leads, saddles and lightning for plugins (API 0.98)
 - [x] What plugins may say in a fight: how far a blow throws, how soon the next one counts, who catches
   fire, who is saved from death; breath and golden hearts (API 0.99)
+- [x] Mobs and persons that follow, stay at a post, walk their rounds or keep away for a plugin, and fight
+  whom it says, with blows or arrows (API 0.100)
 - [x] The owner sees what each plugin may do beyond the game itself (type commands, ban, make operators,
   change settings) and forbids what it should not: `/plugins forbid` and `allow`
 - [x] Plugins that let shots fly on through somebody, or keep a target or a bell from minding them
@@ -766,7 +769,8 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Jobs: long work of plugins (maps, searches, counting) runs on other cores while the game goes
   on, and can read the world there (API 0.80). Tested with scripted clients.
 - [x] Worlds whose land a plugin makes itself, chunk by chunk on other cores, with the game's
-  ground, trees and ores on it if wanted (API 0.81). Tested with scripted clients.
+  ground, trees and ores on it if wanted (API 0.81), and its caves, villages and other structures
+  (API 0.102). Tested with scripted clients.
 - [x] Plugins that change hundreds of thousands of blocks at once (world editors, arenas that are as
   they were before the round), with a small world editor as the example (API 0.82). Tested with
   scripted clients.
@@ -857,6 +861,9 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Fighting, for plugins: every blow as an event with whom it struck and how far the weapon had
   recharged, weapons that are larger in the hand, and animations for players' bodies (Bedrock, and
   Java with the companion mod; other Java players see the nearest movement of the game's).
+- [x] Players see their own body when they look down, where a plugin wants it: Bedrock through the
+  server's pack, Java with the companion mod. Seen in the real Java game; Bedrock's side is worked
+  out from Mojang's files and tested by numbers, but nobody has seen it on a device yet.
 - [x] Trade screens with a plugin's own offers, and what villagers and wandering traders sell, for
   plugins. Tested with scripted clients of both editions.
 - [x] Templates, trees and whole structures put down by plugins: saved, shown to one player,
@@ -923,6 +930,9 @@ for what Flint already does):
   movement, particles and compression follow their device (Bedrock tells the server what it
   runs on) and how their connection copes (both editions). Tested with scripted clients;
   the values real phones and consoles report still need checking on real devices.
+- [x] Fitting the machine: the first start measures the processor and memory, and chooses the view
+  distance and the numbers of threads that flint.toml leaves open
+  ([how it works](docs/technical.md#fitting-the-machine))
 - [ ] Resource pack variants per device (a lighter pack for weak devices). Needs Bedrock
   resource packs first: Java clients, the only ones Flint can offer a pack today, say
   nothing about their device.

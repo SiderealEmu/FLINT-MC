@@ -1019,6 +1019,7 @@ pub mod le {
         if depth > 32 {
             return Err(DecodeError("item nbt too deep"));
         }
+        crate::nbt::takes(2 * crate::nbt::TAG_BYTES)?;
         Ok(match t {
             1 => Tag::Byte(r.u8()? as i8),
             2 => Tag::Short(r.i16_le()?),

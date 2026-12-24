@@ -6,7 +6,7 @@ use super::environment_tests::join;
 use super::redstone_tests::{TestSim, sim_of, st};
 use super::*;
 use crate::nbt::Tag;
-use crate::plugin::{BlockPos, ChunkPos as Chunk, Dimension, FlatLayer, Host, NewWorld, OwnLand, WorldGround};
+use crate::plugin::{self as pl, BlockPos, ChunkPos as Chunk, Dimension, FlatLayer, Host, NewWorld, OwnLand, WorldGround};
 use crate::world::dim::Dim;
 use crate::world::worldgen::own::{self, Land, MakesLand, Trouble, Wanted};
 use crate::world::{GenOptions, World, dim};
@@ -17,7 +17,7 @@ fn game(dir: &Path) -> TestSim {
 }
 
 fn new(name: &str, ground: WorldGround) -> NewWorld {
-    NewWorld { name: name.into(), ground, dimension_type: None, biome: None, seed: None, structures: false }
+    NewWorld { name: name.into(), ground, dimension_type: None, biome: None, seed: None, structures: false, structure_sets: Vec::new() }
 }
 
 /// The game's own name for the dimension a plugin has.
@@ -340,12 +340,12 @@ fn a_plugin_makes_the_land_itself() {
     let mut s = game(&dir);
     let who: Arc<dyn MakesLand> = Arc::new(Hills);
     own::set_maker("pit", who.clone());
-    let land = OwnLand { land: "round".into(), biomes: vec!["plains".into(), "minecraft:desert".into()], features: false };
+    let land = OwnLand { land: "round".into(), biomes: vec!["plains".into(), "minecraft:desert".into()], features: false, caves: false, sea_level: None };
     let hills = NewWorld { seed: Some(5), ..new("hills", WorldGround::Own(land.clone())) };
     // What does not go together.
     let no = |s: &mut Sim, w: NewWorld| s.create_world("pit", &NewWorld { name: "no".into(), ..w }).unwrap_err();
     assert!(no(&mut s, NewWorld { biome: Some("desert".into()), ..hills.clone() }).contains("says itself which biomes"));
-    assert!(no(&mut s, NewWorld { structures: true, ..hills.clone() }).contains("no structures"));
+    assert!(no(&mut s, NewWorld { structures: true, structure_sets: vec!["towns".into()], ..hills.clone() }).contains("no set of structures minecraft:towns"));
     let twice = OwnLand { biomes: vec!["plains".into(), "plains".into()], ..land.clone() };
     assert!(no(&mut s, new("no", WorldGround::Own(twice))).contains("is there twice"));
     let long = OwnLand { land: "x".repeat(5000), ..land.clone() };
@@ -371,5 +371,83 @@ fn a_plugin_makes_the_land_itself() {
     assert!(empty.extra.get(crate::world::pipeline::MISSING).is_some());
     drop(w);
     assert_eq!(name(&mut s, 50, 0, 0), "air");
+    own::drop_maker("pit", &who);
+}
+
+/// Nothing but a wide plain of stone up to y 79.
+struct Plain;
+
+impl MakesLand for Plain {
+    fn make(&self, w: &Wanted) -> Result<Land, Trouble> {
+        let mut blocks = vec![0; (w.height * 256) as usize];
+        blocks[..((80 - w.min_y) * 256) as usize].fill(st("stone", &[]));
+        Ok(Land { blocks, contents: Vec::new(), biomes: vec![0; 16], dressed: true })
+    }
+}
+
+#[test]
+fn villages_and_caves_come_into_a_plugins_land() {
+    let Some(dir) = own_process(module_path!(), "villages_and_caves_come_into_a_plugins_land") else { return };
+    let mut s = game(&dir);
+    let who: Arc<dyn MakesLand> = Arc::new(Plain);
+    own::set_maker("pit", who.clone());
+    let own = |biome: &str, caves| {
+        WorldGround::Own(OwnLand { land: "plain".into(), biomes: vec![biome.into()], features: false, caves, sea_level: caves.then_some(40) })
+    };
+    let find =
+        |s: &mut Sim, d, what: &str| s.find_place(place(d, 8, 80, 8), pl::PlaceKind::Structure, what).map(|find| std::thread::spawn(find).join().unwrap());
+    // How many blocks there are of each kind between two heights, three chunks wide around a place.
+    let count = |s: &mut Sim, d: Dimension, x: i32, z: i32, ys: std::ops::Range<i32>| {
+        let near = (-1..2).flat_map(|i| (-1..2).map(move |j| Chunk { dimension: d, x: (x >> 4) + i, z: (z >> 4) + j })).collect::<Vec<_>>();
+        s.hold_chunks("pit", &near).unwrap();
+        wait(s);
+        let mut all: std::collections::BTreeMap<&str, usize> = Default::default();
+        let w = s.worlds.get(known(d));
+        for c in &near {
+            for y in ys.clone() {
+                for i in 0..256 {
+                    *all.entry(registry().block_of(w.get_block(c.x * 16 + i % 16, y, c.z * 16 + i / 16)).name).or_default() += 1;
+                }
+            }
+        }
+        all
+    };
+
+    let new = |name: &str, ground| NewWorld { seed: Some(11), ..new(name, ground) };
+    let towns = NewWorld { structures: true, structure_sets: vec!["villages".into()], ..new("towns", own("plains", true)) };
+    let towns = s.create_world("pit", &towns).unwrap();
+    let village = find(&mut s, towns, "#minecraft:village").unwrap().expect("a village");
+    assert_eq!(village.id, "minecraft:village_plains");
+    let there = count(&mut s, towns, village.pos.x, village.pos.z, 78..100);
+    assert!(there.contains_key("dirt_path") && there.keys().filter(|b| b.contains("oak") || b.contains("cobblestone")).count() > 2, "{there:?}");
+    // Its people came with it.
+    assert!(Host::entities(&mut *s, towns).iter().any(|e| e.kind == "minecraft:villager"));
+    assert!(find(&mut s, towns, "minecraft:mineshaft").unwrap().is_none(), "only villages");
+    let deep = count(&mut s, towns, 8, 8, -50..60);
+    assert!(["air", "cave_air"].iter().filter_map(|b| deep.get(b)).sum::<usize>() > 2000, "{deep:?}");
+
+    // All there are; and none, with whole ground.
+    let all = s.create_world("pit", &NewWorld { structures: true, ..new("all", own("plains", false)) }).unwrap();
+    assert!(find(&mut s, all, "minecraft:mineshaft").unwrap().is_some());
+    let none = s.create_world("pit", &new("none", own("plains", false))).unwrap();
+    assert!(find(&mut s, none, "#minecraft:village").unwrap().is_none());
+    let deep = count(&mut s, none, 8, 8, -50..60);
+    assert!(!deep.contains_key("air") && !deep.contains_key("cave_air"), "{deep:?}");
+
+    // The Nether's caves are others, and what stands in them is lava.
+    let wastes = OwnLand { land: "plain".into(), biomes: vec!["nether_wastes".into()], features: false, caves: true, sea_level: None };
+    let below = NewWorld { dimension_type: Some("the_nether".into()), ..new("below", WorldGround::Own(wastes)) };
+    let below = s.create_world("pit", &below).unwrap();
+    let deep = count(&mut s, below, 8, 8, 6..70);
+    assert!(deep.contains_key("netherrack") && !deep.contains_key("water"), "{deep:?}");
+
+    // Other grounds can be told which structures they have, too.
+    let flat = vec![FlatLayer { block: "bedrock".into(), height: 1 }, FlatLayer { block: "dirt".into(), height: 60 }];
+    let flat = NewWorld { structures: true, structure_sets: vec!["minecraft:villages".into()], ..new("flat", WorldGround::Flat(flat)) };
+    let flat = s.create_world("pit", &flat).unwrap();
+    assert!(find(&mut s, flat, "#minecraft:village").unwrap().is_some() && find(&mut s, flat, "minecraft:mineshaft").unwrap().is_none());
+    let like = NewWorld { structures: true, structure_sets: vec!["mineshafts".into()], ..new("like", WorldGround::Like(Dimension::Nether)) };
+    let like = s.create_world("pit", &like).unwrap();
+    assert!(find(&mut s, like, "minecraft:fortress").unwrap().is_none());
     own::drop_maker("pit", &who);
 }

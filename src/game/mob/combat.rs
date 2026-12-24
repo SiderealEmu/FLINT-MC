@@ -896,13 +896,17 @@ pub fn do_hurt_target(m: &mut Mob, cx: &mut Cx, target: i32) {
 
 /// `Mob.doHurtTarget` with a type's extra effects of a landed hit (zombies set targets on
 /// fire, husks give hunger).
-pub fn do_hurt_target_then(m: &mut Mob, cx: &mut Cx, target: i32, mut on_hit: OnHit) {
+pub fn do_hurt_target_then(m: &mut Mob, cx: &mut Cx, target: i32, on_hit: OnHit) {
     let Some(t) = cx.scene.get(target) else {
         return;
     };
-    let ty = t.ty;
-    let tpos = t.pos;
-    let dmg = attack_damage(m, ty);
+    let dmg = attack_damage(m, t.ty);
+    hit_for(m, cx, target, dmg, on_hit);
+}
+
+/// Hit the target for so much damage, with the knockback and fire aspect of the mob and of what
+/// it holds.
+pub fn hit_for(m: &mut Mob, cx: &mut Cx, target: i32, dmg: f32, mut on_hit: OnHit) {
     let mut kb = m.attr(attr::ATTACK_KNOCKBACK) as f32;
     let w = m.equipment[slot::MAINHAND].clone();
     kb += w.enchantment("knockback") as f32;
@@ -927,7 +931,6 @@ pub fn do_hurt_target_then(m: &mut Mob, cx: &mut Cx, target: i32, mut on_hit: On
     }
     m.last_hurt_mob = Some(target);
     m.last_hurt_mob_time = m.age;
-    let _ = tpos;
 }
 
 use super::{cos, sin};

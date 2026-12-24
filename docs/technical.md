@@ -976,8 +976,8 @@ what it sends.
   teams, objectives, boss bars and functions, which are told again when they change. RCON
   speaks vanilla's protocol.
 - Data packs and functions: packs in the world's `datapacks` folder (folders or zip files,
-  with `pack.mcmeta` overlays) are enabled like vanilla (level.dat `DataPacks`, new packs
-  switched on). Their `.mcfunction` files run with `/function`, macros (`$` lines with
+  with `pack.mcmeta` overlays, and a `filter` that takes away files of the packs below, vanilla's
+  among them) are enabled like vanilla (level.dat `DataPacks`, new packs switched on). Their `.mcfunction` files run with `/function`, macros (`$` lines with
   arguments from NBT, storage, blocks or entities), `return`, `return run`, `execute if
   function`, function tags with `#minecraft:load` and `#minecraft:tick`, `/schedule` (saved
   in `scheduled_events.dat`), `/datapack` and `/reload`, within `max_command_sequence_length`.
@@ -1126,6 +1126,13 @@ what it sends.
   library do). The Bedrock pack declares `pbr`, without which players cannot turn Vibrant Visuals
   on while they are on the server. Look settings, names with numbers, go to Java players on
   `flint:look` before they join; the companion mod puts them into its own shaders.
+  Where a plugin wants it, players see their own body when they look down
+  (`src/plugin/own_body.rs`). Bedrock draws only a hand in first person, with a model that hangs
+  on the camera, so the pack adds a body without head and arms to Mojang's file of the player and
+  turns it back by as much as the player looks down. That model wears no armour and a pack cannot
+  ask what is worn, so the server tells each client in variables of its player, by `AnimateEntity`
+  (again every five seconds, as the game may make the player anew). Java's game draws the player
+  itself: the companion mod only lets it, and hides head and arms.
   For machines a plugin can follow a line to the first block or entity on it, put items
   into containers and take them out by the rules hoppers have, and show the cracks of a
   block it digs: a Java game is sent each of the ten steps, a Bedrock game moves the cracks
@@ -1439,6 +1446,13 @@ and the one before stays in use.
 Type any vanilla command in the console (`op <name>`, `whitelist add <name>`, `list`,
 `stop`, ...). Set `FLINT_LOG=debug` for verbose logs.
 
+`op`, `whitelist`, `ban` and their opposites know players who have never been on the server:
+Java players' accounts are looked up at Mojang, as vanilla does, but the game goes on meanwhile.
+Nobody can be asked for Bedrock players' accounts, so a Bedrock player has to try to join once:
+the log then shows the line that lets them in. Names with a blank stand in quotes or not
+(`whitelist add "Two Words"`). When a Java and a Bedrock player have the same name, the command
+asks which one is meant: `java:Name` or `bedrock:Name` (a UUID works, too).
+
 ### Logs
 
 Whatever Flint says in the terminal it also writes to `logs/latest.log`, in the folder it runs
@@ -1459,10 +1473,18 @@ runs for the other and says so at the end of the start.
 
 ### Configuration (`flint.toml`)
 
+A setting Flint does not know (a slip of the pen, one under the wrong `[section]`, a name of
+vanilla's `server.properties`) is told at the start, with the one that was probably meant. With a
+misspelled `white_list = true` or `enforce_whitelist = true` the server does not start, because
+everybody could join. `/whitelist on` and `off`, `/setidletimeout`, `/difficulty` and
+`/defaultgamemode` (these two when somebody types them, not when a function does) change their
+line in the file, and leave the rest as it is.
+
 ```toml
 motd = "A Flint server"
 max_players = 100
-view_distance = 36        # chunks: the longest view any player is sent; each gets what their game asks for
+fit_to_machine = true     # measure the machine at the first start, and choose what is left open ("auto", 0) from that
+view_distance = "auto"    # chunks: the longest view any player is sent; each gets what their game asks for
 simulation_distance = 10  # chunks around each player in which the world runs (vanilla's simulation-distance)
 gamemode = "survival"     # survival | creative | adventure | spectator
 difficulty = "easy"       # peaceful | easy | normal | hard
@@ -1470,14 +1492,14 @@ pvp = true
 world = "world"           # world folder in vanilla format; point it at an existing Java world
 level_type = "normal"     # terrain for a new world: normal (vanilla's) or flat
 seed = ""                 # seed for a new world; empty picks a random one
-generation_threads = 0    # terrain threads; 0 = one fewer than the CPU cores
+generation_threads = 0    # terrain threads; 0 = as many as fit the machine
 multi_core_ticking = true # mobs, redstone, fluids and the dimensions use several cores when there is much to do; the world does the same either way
-tick_threads = 0          # threads a tick may use then; 0 = one per CPU core (at most 12)
+tick_threads = 0          # threads a tick may use then; 0 = as many as fit the machine (at most 12)
 online_mode = true        # verify Mojang / Xbox Live accounts and encrypt; false for LAN or a proxy
 cross_save = true         # players may link their Java and Bedrock accounts to have one save (/link)
 enforce_secure_profile = true   # Java players' chat must be signed with their account's key
 compression_level = 4     # 1-9; chunks are precompressed once, harder than this, so it mainly affects other packets
-worker_threads = 0        # 0 = one per CPU core
+worker_threads = 0        # threads for the network; 0 = as many as fit the machine
 op_permission_level = 4   # level /op gives (1-4)
 white_list = false        # only whitelisted players may join
 enforce_whitelist = false # kick the rest when the whitelist changes
@@ -1595,6 +1617,56 @@ cache = "cache/skins"     # downloaded and signed skins
 To update a running server without disconnecting anyone, put the new binary in place and
 type `upgrade` in the console (or send SIGHUP, or set `watch`). [Live updates](live-updates.md)
 explains what players notice and how the handoff works.
+
+### Fitting the machine
+
+The first time Flint starts on a machine, it looks at the processor and at how much memory it may
+use (a container's limits count), and measures for a second or two how fast one core and then all
+cores together make new land. From that it chooses the settings that `flint.toml` leaves open, and
+says so on the console:
+
+```
+First start on this machine: Intel Xeon Processor @ 2.30GHz, 4 cores for Flint, 13 GB of memory
+Measuring how fast it is, to choose settings that fit. This takes a few seconds, and is only done once
+It makes the terrain of 229 chunks a second on one core and of 844 on 4 cores.
+Settings for this machine: view distance 36, threads for new land 3, threads for each tick 4, threads for the network 4. ...
+```
+
+| setting | left open with | what is chosen |
+|---|---|---|
+| `view_distance` | `"auto"` | 36, or less where the view of somebody in new land would take longer than half a minute to appear, or where the views of eight players far apart would not fit in memory. Never under 10 |
+| `generation_threads` | `0` | one fewer than the cores' worth of work the machine really does |
+| `tick_threads` | `0` | that many, at most 12 |
+| `worker_threads` | `0` | that many, at least 2 |
+
+**Why measure, when the system says how many cores there are?** Because some hosts show a server more
+cores than they let it use, and two threads that share one core do not do the work of two. Threads
+beyond what is really there only take turns with the game. On a machine that showed 4 cores and
+allowed the work of 2, with 4 players flying over new land, one tick in twenty took longer than
+67 ms with the usual settings and longer than 13 ms with the ones chosen here (a tick has 50), while
+players were sent a third fewer chunks. With 256 MB of memory and 8 such players the system ended a
+server with the usual settings within seconds; with the view distance chosen here it stayed under
+210 MB. On a machine that really has its 4 cores and enough memory, the choice is the same as the
+usual settings.
+
+**What it never does.** A value in `flint.toml` stays as it is (a file written by an older Flint
+has `view_distance = 36`: write `"auto"` to leave it to Flint). The game itself is not touched:
+how far the world runs (`simulation_distance`), how it is saved and all rules stay what they are.
+Nothing that is measured leaves the machine.
+
+- The result is in `cache/machine.toml`, and later starts only read it. A different processor,
+  another number of cores or more or less memory is noticed, and measured again.
+- `flint --measure` measures again and says what comes out. Do that when nothing else is running.
+- If the cores together do less than half of what they should, something else may have been
+  running. Then Flint does not go below half the cores yet, measures again at the next start, and
+  believes it after the third time.
+- The measuring runs in a process of its own. Should it fail or take too long, Flint starts with
+  its usual settings: 36, and a thread for each core.
+- A live update never measures: the new version goes by what is known.
+- `fit_to_machine = false` turns all of this off.
+
+This is a choice for the machine, made once. What each player is sent also follows their device
+and connection, all the time:
 
 ### Device-aware tuning
 

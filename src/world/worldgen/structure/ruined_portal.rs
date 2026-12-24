@@ -226,7 +226,7 @@ pub fn generate(gc: &mut Gc) -> Option<Vec<Box<dyn Piece>>> {
         return None;
     }
     let cold = setup.can_be_cold && {
-        let b = gc.g.source.noise_biome(&gc.g.rs, &mut gc.climate, origin.x >> 2, origin.y >> 2, origin.z >> 2);
+        let b = gc.g.biome_at(&mut gc.climate, origin.x >> 2, origin.y >> 2, origin.z >> 2);
         crate::world::worldgen::biome::cold_enough_to_snow(b, origin.x, origin.y, origin.z, gc.g.settings.sea_level)
     };
     let props = Props { cold, mossiness: setup.mossiness, air_pocket, overgrown: setup.overgrown, vines: setup.vines, blackstone: setup.blackstone };

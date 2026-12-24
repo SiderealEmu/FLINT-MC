@@ -682,12 +682,14 @@ fn wind_charges_hit_mobs_for_one_and_save_their_acceleration() {
     let c = &s.mobs.list[&cow];
     assert_eq!(c.health, 9.0, "1 damage");
     assert!(c.vel[2] > 0.1, "and pushed away: {:?}", c.vel);
-    let mut m = pj::new(ty::WIND_CHARGE, [0.0; 3]);
+    let mut m = pj::thrown_wind(ty::WIND_CHARGE, [0.0; 3]);
     let mut t = crate::nbt::Compound::new();
     crate::game::mob::kinds::Behavior::save(&pj::PROJECTILE, &m, &mut t);
     assert_eq!(t.float("acceleration_power"), Some(0.0));
     crate::game::mob::kinds::Behavior::load(&pj::PROJECTILE, &mut m, &crate::nbt::Compound::new());
     assert_eq!(pj::proj(&m).unwrap().acceleration, 0.1, "vanilla's default when the key is missing");
+    let only_made = s.summon("wind_charge", [0.5, -50.0, 4.5]).unwrap();
+    assert_eq!(pj::proj(&s.mobs.list[&only_made]).unwrap().acceleration, 0.1, "a command's flies ever faster");
 }
 
 #[test]

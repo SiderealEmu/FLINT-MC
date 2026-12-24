@@ -257,7 +257,8 @@ impl Attrs {
     /// entry loads as the default).
     /// `usual`: the base values a new one of its kind has. What a plugin says of its own kind
     /// is not saved with each of them.
-    pub fn to_nbt(&self, t: &MobType, usual: impl Fn(u8) -> Option<f64>) -> crate::nbt::Tag {
+    /// `lived`: it had a tick (its speed is looked at in the first one).
+    pub fn to_nbt(&self, t: &MobType, lived: bool, usual: impl Fn(u8) -> Option<f64>) -> crate::nbt::Tag {
         use crate::nbt::{Compound, Tag};
         let mut list = Vec::new();
         for a in 0..COUNT as u8 {
@@ -267,7 +268,7 @@ impl Attrs {
             let has_mods = self.mods.iter().any(|m| m.attr == a && !m.transient);
             let kinds_own = usual(a) != t.attr(a) && usual(a) == Some(self.base(a));
             let touched = self.touched & (1 << a) != 0 && !kinds_own;
-            if !has_mods && !touched && !Attrs::always_saved(a, t) {
+            if !has_mods && !touched && !(Attrs::always_saved(a, t) && (lived || a != attr::MOVEMENT_SPEED)) {
                 continue;
             }
             let mut c = Compound::new();

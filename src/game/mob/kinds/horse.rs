@@ -233,13 +233,9 @@ fn random_speed(r: &mut Rng) -> f64 {
     (0.45_f32 as f64 + r.double() * 0.3 + r.double() * 0.3 + r.double() * 0.3) * 0.25
 }
 
-/// A new base value; health above a lower maximum comes down with it.
+/// A new base value; health above a lower maximum comes down with it in its first tick.
 fn set_attribute(m: &mut Mob, a: u8, v: f64) {
     m.attrs.set_base(a, v);
-    if a == attr::MAX_HEALTH {
-        let h = m.health;
-        m.set_health(h);
-    }
 }
 
 /// `randomizeAttributes`: every horse is its own.

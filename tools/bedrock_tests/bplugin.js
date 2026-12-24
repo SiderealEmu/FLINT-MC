@@ -3676,8 +3676,27 @@ async function realms(c, run) {
   const maze = [await is('if dimension realms:maze'), await is('if block 0 65 0 #minecraft:leaves'), await is('if block 2 65 2 air'), await is('if biome 2 65 2 flower_forest')]
   check('a Bedrock player goes into a maze the plugin makes', short(g[0]) === '[2,0]' && g[1] > 8 && maze.every(Boolean), short([g, maze]))
   g = await go('/realm islands')
-  const land = [await is('if dimension realms:islands'), await is('if block ~ ~-1 ~ grass_block'), await is('if block ~ ~-2 ~ dirt'), await is('if block 0 0 0 air')]
+  // (One arrives on top of whatever stands there, and that can be a tree.)
+  let down = 1
+  while (down < 30 && !await is(`if block ~ ~-${down} ~ grass_block`)) down++
+  const land = [await is('if dimension realms:islands'), down < 30, await is(`if block ~ ~-${down + 1} ~ dirt`), await is('if block 0 0 0 air')]
   check('and onto islands with the ground of their biomes', short(g[0]) === '[2,0]' && g[1] > 8 && land.every(Boolean), short([g, land]))
+  // Hills with the game's caves and villages in them (API 0.102).
+  g = await go('/realm wilds')
+  const said = (await run('/locate structure #minecraft:village', 4000)).join(' ')
+  const at = said.match(/minecraft:village_\w+.*\[(-?\d+), ~, (-?\d+)\]/)
+  check('into hills with a village somewhere', short(g[0]) === '[2,0]' && await is('if dimension realms:wilds') && !!at, short([g, said]))
+  if (at) {
+    c.got.level_chunk = []
+    await run(`/tp @s ${at[1]} 140 ${at[2]}`, 3000)
+    const path = ['grass_path', 'cobblestone', 'oak_planks', 'oak_log', 'hay_block'].map(n => blockHash('minecraft:' + n) >>> 0)
+    const seen = new Set()
+    for (const k of (c.got.level_chunk || []).filter(k => k.sub_chunk_count > 0)) {
+      const block = chunkBlocks(k)
+      for (let y = 60; y < 110; y++) for (let i = 0; i < 256; i++) seen.add(block(i & 15, y, i >> 4) >>> 0)
+    }
+    check('which they see as they come there, with its people', path.filter(h => seen.has(h)).length > 0 && await is('if entity @e[type=villager,distance=..180]'), short([at.slice(1), path.map(h => seen.has(h))]))
+  }
   g = await go('/realm home')
   check('/realm home brings them back', short(g[0]) === '[2,0]' && await is('if dimension minecraft:overworld') && await is('positioned 60.5 -60 30.5 if entity @s[distance=..1]'), short(g))
 }
@@ -3979,6 +3998,53 @@ async function brawl(c, run, eye) {
   await run('/brawl normal'); await run('/gamerule natural_health_regeneration true')
   d.close(); await sleep(300)
   await run('/gamemode creative'); await run('/kill @e[type=item,distance=..60]')
+  await run(`/tp BedPlug ${eye.x} ${(eye.y - 1.62).toFixed(2)} ${eye.z}`, 700)
+}
+
+// The garrison plugin (API 0.100): what a player on Bedrock sees of guards who fight, come along and walk a round.
+async function garrison(c, run, eye, me) {
+  const [X, Y, Z] = [620, -60, 370]
+  const passed = async test => (await run('/execute ' + test, 150)).some(t => t.includes('Test passed'))
+  const near = (x, far) => passed(`positioned ${x + 0.5} ${Y} ${Z + 0.5} if entity @e[type=mannequin,distance=..${far}]`)
+  const none = kind => passed(`positioned ${X} ${Y} ${Z} unless entity @e[type=${kind},distance=..60]`)
+  const until = async (ok, seconds) => { for (let i = 0; i < seconds * 2; i++) { if (await ok()) return true; await sleep(350) } return false }
+  // (A command forgets what was said before it.)
+  let heard = []
+  const listen = t => heard.push((t.message || '').replace(/§./g, ''))
+  c.on('text', listen)
+  await run('/gamemode creative'); await run('/clear'); await run('/time set noon'); await run('/kill @e[type=mannequin]')
+  await run(`/tp BedPlug ${X + 0.5} ${Y} ${Z + 0.5} 0 0`, 900); await run(`/fill ${X - 4} ${Y} ${Z - 4} ${X + 16} ${Y + 2} ${Z + 6} air`)
+  const hire = async what => {
+    c.got.add_player = []; c.got.add_entity = []
+    const r = await run('/guard ' + what, 600)
+    const who = [...(c.got.add_player || []), ...(c.got.add_entity || [])].filter(p => BigInt(p.runtime_id) !== me)
+    return [r, who.length ? BigInt(who[0].runtime_id) : null]
+  }
+  let [r, id] = await hire('sword')
+  check('/guard sword puts a guard there', r.some(t => t.includes('Guard on duty')) && id !== null, short([r, id]))
+  for (const n of ['animate', 'move_entity_delta', 'move_player', 'move_entity']) c.got[n] = []
+  heard = []
+  await run(`/summon husk ${X + 6.5} ${Y} ${Z + 0.5} {NoAI:1b}`)
+  let won = await until(() => none('husk'), 12)
+  const blows = (c.got.animate || []).filter(p => p.action_id === 'swing_arm' && BigInt(p.runtime_entity_id) === id).length
+  const moves = ['move_entity_delta', 'move_player', 'move_entity'].flatMap(n => c.got[n] || []).filter(p => BigInt(p.runtime_entity_id ?? p.runtime_id) === id).length
+  check('who calls out, walks up to a monster and kills it with blows one sees', won && blows >= 4 && moves > 10 && heard.some(t => t.includes('Guard: Halt, husk!')), short([won, blows, moves, heard]))
+  check('and goes back to the post', await until(() => near(X, 1.5), 8))
+  await run('/guard dismiss')
+  ;[r, id] = await hire('bow'); c.got.add_entity = []
+  await run(`/summon husk ${X + 10.5} ${Y} ${Z + 0.5} {NoAI:1b}`)
+  won = await until(() => none('husk'), 20)
+  const arrows = (c.got.add_entity || []).filter(p => p.entity_type === 'minecraft:arrow').length
+  check('/guard bow: an archer does it from where they stand', won && arrows >= 3 && await near(X, 1.5), short([won, arrows]))
+  await run('/guard dismiss'); await hire('sword'); r = await run('/guard follow')
+  await run(`/tp BedPlug ${X + 12.5} ${Y} ${Z + 0.5} 0 0`, 300)
+  check('/guard follow: they come along', r.some(t => t.includes('They are with you')) && await until(() => near(X + 12, 7), 8), short(r))
+  await run(`/tp BedPlug ${X + 0.5} ${Y} ${Z + 0.5} 0 0`, 300); await run('/guard mark'); await run(`/tp BedPlug ${X + 5.5} ${Y} ${Z + 0.5} 0 0`, 300); await run('/guard mark')
+  r = await run('/guard round'); heard = []
+  const out = await until(() => near(X + 5, 1.2), 20), back = await until(() => near(X, 1.2), 12)
+  check('/guard round: from one place to the other and back', r.some(t => t.includes('They are on their round')) && out && back && await until(() => heard.some(t => t.includes('Guard: All is quiet')), 8), short([r, out, back, heard]))
+  c.removeListener('text', listen)
+  await run('/guard dismiss'); await run('/kill @e[type=mannequin]')
   await run(`/tp BedPlug ${eye.x} ${(eye.y - 1.62).toFixed(2)} ${eye.z}`, 700)
 }
 
@@ -4504,6 +4570,7 @@ async function main() {
   if (has('sheriff')) await sheriff(c, run)
   if (has('kennel')) await kennel(c, run, eye)
   if (has('brawl')) await brawl(c, run, eye)
+  if (has('garrison')) await garrison(c, run, eye, BigInt(start.runtime_entity_id))
   if (has('watchman')) await watchman(c, run, eye, BigInt(start.runtime_entity_id))
   if (has('claims')) await claims(c, run, eye)
   if (has('votes')) await votes(c, run)

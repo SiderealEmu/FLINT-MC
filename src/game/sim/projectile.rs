@@ -1735,7 +1735,10 @@ impl Sim {
     /// An effect on a player or a mob.
     pub(super) fn give_effect(&mut self, t: Target, e: crate::game::effect::Effect, source: Option<i32>) {
         if t.player {
-            self.add_effect_from(t.id, e, source);
+            // (`isAffectedByPotions`: the dead are not.)
+            if self.players.get(&t.id).is_some_and(|p| !p.dead) {
+                self.add_effect_from(t.id, e, source);
+            }
         } else {
             self.with_mob(t.id, |mm, _| combat::add_effect(mm, e));
         }
@@ -2850,7 +2853,7 @@ impl Sim {
             pj::shoot(&mut m, d, power, uncertainty);
             Some(m)
         } else {
-            let mut m = pj::new(t, at);
+            let mut m = if t == ty::WIND_CHARGE { pj::thrown_wind(t, at) } else { pj::new(t, at) };
             if t != ty::WIND_CHARGE {
                 pj::set_item(&mut m, stack.with_count(1));
             }

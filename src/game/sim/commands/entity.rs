@@ -143,10 +143,20 @@ impl Sim {
         src.entity.filter(|id| self.ent_level(*id).is_some()).ok_or_else(|| CmdError::key("permissions.requires.entity"))
     }
 
+    /// Keep in flint.toml what somebody typed. Vanilla forgets a typed difficulty or default game
+    /// mode when it stops, and goes back to its server.properties; what a function or a command
+    /// block sets is forgotten here, too.
+    fn keep_typed(&self, src: &Source, key: &str, value: &str) {
+        if matches!(src.origin, Origin::Console | Origin::Rcon | Origin::Player(_)) && !src.silent {
+            crate::config::save_setting(key, &crate::config::toml_string(value));
+        }
+    }
+
     pub(super) fn cmd_defaultgamemode(&mut self, a: &Args, src: &Source) -> CResult<i32> {
         let Some(Arg::Gamemode(g)) = a.get("gamemode") else { return Err(CmdError::key("argument.gamemode.invalid")) };
         let g = *g;
         self.s.gamemode = g;
+        self.keep_typed(src, "gamemode", crate::config::GAMEMODES[g as usize & 3]);
         let mut n = 0;
         if self.cmd.admin.settings.force_gamemode {
             let ids: Vec<i32> = self.players.all_ids().copied().collect();
@@ -161,7 +171,7 @@ impl Sim {
     }
 
     pub(super) fn cmd_difficulty(&mut self, a: &Args, src: &Source) -> CResult<i32> {
-        const NAMES: [&str; 4] = ["peaceful", "easy", "normal", "hard"];
+        const NAMES: [&str; 4] = crate::config::DIFFICULTIES;
         let path = a.path();
         let Some(&name) = path.get(1) else {
             let d = self.s.difficulty;
@@ -173,6 +183,7 @@ impl Sim {
         if self.s.difficulty == d {
             return Err(CmdError::tr("commands.difficulty.failure", vec![text]));
         }
+        self.keep_typed(src, "difficulty", name);
         // Vanilla `setDifficulty`: a hardcore world stays on hard (the reply says otherwise).
         let d = if self.cmd.admin.settings.hardcore { 3 } else { d };
         self.s.difficulty = d;

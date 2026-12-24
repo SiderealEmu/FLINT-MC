@@ -230,7 +230,9 @@ impl Sim {
             }
             return;
         }
-        let caught = if dy < 0.0 {
+        // (What is far off to the side is a teleport: nothing is met on such a way.)
+        let near = (pos.x - old.x).abs().max((pos.z - old.z).abs()) <= TOO_FAR;
+        let caught = if dy < 0.0 && near {
             let region = Region::new(&self.world);
             way::caught(&region, [old.x, old.y, old.z], [pos.x, pos.y, pos.z], [p.width(), p.height()], |s| ends_falls(s, portals))
         } else {

@@ -142,6 +142,16 @@ pub struct Anchors {
     pub sea_level: i32,
 }
 
+/// What a density function asks of land that a plugin made (`own::Around`), in place of the noise the
+/// game's own land comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OfLand {
+    /// How deep below the open it is, on the scale of `overworld/sloped_cheese`.
+    Depth,
+    /// How high the ground is there.
+    Surface,
+}
+
 #[derive(Debug, PartialEq)]
 pub enum Df {
     Const(f32),
@@ -162,6 +172,7 @@ pub enum Df {
     BlendAlpha,
     BlendOffset,
     Beardifier,
+    Land(OfLand),
     Upscale(DfRef, [(Mode, i32); 3]),
     Slice(Axis, i32, DfRef),
     FindTopSurface(DfRef, DfRef, i32, i32),
@@ -217,6 +228,19 @@ impl Loader {
         let n = Arc::new(NoiseRef { key: key.clone(), params: Arc::new(params) });
         self.noises.insert(key, n.clone());
         Ok(n)
+    }
+
+    /// From now on `id` is this and not what the data packs say.
+    pub fn stand_in(&mut self, id: &str, what: Df) {
+        let key = norm(id);
+        let n = Named { name: key.clone(), value: OnceLock::new(), range: OnceLock::new(), axes: OnceLock::new() };
+        let _ = n.value.set(Arc::new(what));
+        self.named.insert(key, Arc::new(n));
+    }
+
+    /// Whether anything that was loaded refers to this one.
+    pub fn refers_to(&self, id: &str) -> bool {
+        self.named.get(&norm(id)).is_some_and(|n| Arc::strong_count(n) > 1)
     }
 
     pub fn named(&mut self, id: &str) -> Result<Arc<Named>, String> {
@@ -467,6 +491,8 @@ impl Df {
             BlendAlpha => Interval::of(0.0, 1.0),
             BlendOffset => super::interval::INFINITE,
             Beardifier => beardifier_range(),
+            Land(OfLand::Depth) => Interval::of(0.0, 64.0),
+            Land(OfLand::Surface) => Interval::of(-4096.0, 4096.0),
             Upscale(i, ax) => {
                 let mut r = i.range();
                 r = upscale::modify_range(r, ax[2].1, ax[2].0);
@@ -504,8 +530,8 @@ impl Df {
                 }
                 a | sx.axes() | sy.axes() | sz.axes()
             }
-            Shift(_) | OldBlended { .. } | Beardifier | Distance(..) => 7,
-            ShiftA(_) | ShiftB(_) | BlendAlpha | BlendOffset | EndIslands => 5,
+            Shift(_) | OldBlended { .. } | Beardifier | Land(OfLand::Depth) | Distance(..) => 7,
+            ShiftA(_) | ShiftB(_) | BlendAlpha | BlendOffset | EndIslands | Land(OfLand::Surface) => 5,
             Unary(_, i) | Clamp(i, ..) | Cache(i) | BlendDensity(i) | Upscale(i, _) => i.axes(),
             Binary(_, l, r) | Round(_, l, r) | Pow(l, r) => l.axes() | r.axes(),
             Lerp(a, b, c) => a.axes() | b.axes() | c.axes(),
@@ -528,7 +554,7 @@ impl Df {
         use Df::*;
         let same = |a: &DfRef, b: &DfRef| Arc::ptr_eq(a, b);
         let node = match &**self {
-            Const(_) | Prepared(_) | BlendAlpha | BlendOffset | Beardifier | Gradient(..) | Distance(..) | EndIslands | OldBlended { .. } => return self.clone(),
+            Const(_) | Prepared(_) | BlendAlpha | BlendOffset | Beardifier | Land(_) | Gradient(..) | Distance(..) | EndIslands | OldBlended { .. } => return self.clone(),
             Holder(n) => {
                 let v = r(n.get());
                 return if same(&v, n.get()) { self.clone() } else { v };
@@ -894,6 +920,7 @@ impl Compiler {
             BlendAlpha => Sampler::BlendAlpha,
             BlendOffset => Sampler::BlendOffset,
             Beardifier => Sampler::Beardifier,
+            Land(what) => Sampler::Land(*what),
             Upscale(i, ax) => {
                 let input = b(self.compile(i));
                 let mode = [ax[0].0, ax[1].0, ax[2].0];

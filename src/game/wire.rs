@@ -683,6 +683,11 @@ fn count(r: &mut Reader) -> DResult<usize> {
     usize::try_from(n).ok().filter(|&n| n <= r.remaining()).ok_or(DecodeError("bad list length"))
 }
 
+/// The same of named things. No item has more than a few, and each is looked for among the others.
+fn few(r: &mut Reader) -> DResult<usize> {
+    count(r).ok().filter(|&n| n <= 1024).ok_or(DecodeError("too many entries"))
+}
+
 /// A list as vanilla saves it: numbers as an array, a list of mixed kinds wrapped.
 fn list(of: &W, l: Vec<Tag>) -> Tag {
     match of {
@@ -696,6 +701,7 @@ fn read(w: &W, r: &mut Reader, depth: u8, to: To) -> DResult<Tag> {
     if depth > 16 {
         return Err(DecodeError("component nests too deep"));
     }
+    crate::nbt::takes(crate::nbt::TAG_BYTES)?;
     let bad = DecodeError("bad enum value");
     Ok(match w {
         Bool => Tag::Byte(r.bool()? as i8),
@@ -738,6 +744,7 @@ fn read(w: &W, r: &mut Reader, depth: u8, to: To) -> DResult<Tag> {
             2 => entry(reg, r.var()?, to)?,
             n => {
                 let n = usize::try_from(n - 1).ok().filter(|&n| n <= r.remaining()).ok_or(DecodeError("bad set"))?;
+                crate::nbt::takes(n * 2 * crate::nbt::TAG_BYTES)?;
                 Tag::List(8, (0..n).map(|_| entry(reg, r.var()?, to)).collect::<DResult<_>>()?)
             }
         },
@@ -754,7 +761,7 @@ fn read(w: &W, r: &mut Reader, depth: u8, to: To) -> DResult<Tag> {
         }
         Strings => {
             let mut c = Compound::new();
-            for _ in 0..count(r)? {
+            for _ in 0..few(r)? {
                 let k = r.str(32767)?.to_string();
                 c.insert(k, Tag::String(r.str(32767)?.to_string()));
             }
@@ -810,7 +817,7 @@ fn read(w: &W, r: &mut Reader, depth: u8, to: To) -> DResult<Tag> {
         }
         States => {
             let mut c = Compound::new();
-            for _ in 0..count(r)? {
+            for _ in 0..few(r)? {
                 let k = r.str(32767)?.to_string();
                 let v = if r.bool()? { Tag::String(r.str(32767)?.to_string()) } else { read(&Rec(RANGE), r, depth + 1, to)? };
                 c.insert(k, v);
@@ -821,8 +828,9 @@ fn read(w: &W, r: &mut Reader, depth: u8, to: To) -> DResult<Tag> {
             if let Some(t) = to {
                 return older::items::read_exact(t, r).map(Tag::Compound);
             }
+            let _in = crate::nbt::in_stack()?;
             let mut c = Compound::new();
-            for _ in 0..count(r)? {
+            for _ in 0..count(r)?.min(128) {
                 let name = super::item::component_name(r.var()?).ok_or(DecodeError("bad component type"))?;
                 c.insert(format!("minecraft:{name}"), super::item::decode_component(name, r)?);
             }

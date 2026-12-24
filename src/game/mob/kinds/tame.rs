@@ -38,17 +38,24 @@ pub fn should_try_teleport(m: &Mob, cx: &Cx) -> bool {
 /// `tryToTeleportToOwner`: up to ten tries at a spot 2 to 3 blocks from the owner.
 pub fn try_teleport_to_owner(m: &mut Mob, cx: &mut Cx) {
     let Some(o) = owner(m, cx) else { return };
-    let t = [o.pos[0].floor() as i32, o.pos[1].floor() as i32, o.pos[2].floor() as i32];
+    let to = o.pos;
+    teleport_near(m, cx, to);
+}
+
+/// The same with a place; whether it found a spot.
+pub fn teleport_near(m: &mut Mob, cx: &mut Cx, to: [f64; 3]) -> bool {
+    let t = to.map(|v| v.floor() as i32);
     for _ in 0..10 {
         let xd = m.rng.range(-3, 3);
         let zd = m.rng.range(-3, 3);
         if xd.abs() >= 2 || zd.abs() >= 2 {
             let yd = m.rng.range(-1, 1);
             if maybe_teleport(m, cx, [t[0] + xd, t[1] + yd, t[2] + zd]) {
-                return;
+                return true;
             }
         }
     }
+    false
 }
 
 fn maybe_teleport(m: &mut Mob, cx: &mut Cx, p: [i32; 3]) -> bool {

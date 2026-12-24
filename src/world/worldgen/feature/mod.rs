@@ -324,6 +324,12 @@ impl Features {
         Features { steps, sets, placed }
     }
 
+    /// Nothing grows or lies anywhere: land with structures only.
+    pub fn none() -> Features {
+        let g = Features::get();
+        Features { steps: vec![Vec::new(); g.steps.len()], sets: vec![HashSet::new(); g.sets.len()], placed: g.placed.clone() }
+    }
+
     #[inline]
     pub fn biome_has(&self, b: BiomeId, id: u32) -> bool {
         self.sets.get(b as usize).is_some_and(|s| s.contains(&id))
@@ -539,7 +545,7 @@ impl Decorator {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::super::biome::{self, Source};
     use super::super::terrain::{Generator, Proto};
     use crate::data::blocks::registry;
@@ -720,20 +726,10 @@ mod tests {
         let state = g.structure_state();
         let t = std::time::Instant::now();
         // starts up to 11 chunks away: the 7x7 terrain chunks read references 8 chunks away
-        let keys: Vec<(i32, i32)> = (-11..=11).flat_map(|dz| (-11..=11).map(move |dx| (c.0 + dx, c.1 + dz))).collect();
-        let starts: HashMap<(i32, i32), Vec<Shared>> = std::thread::scope(|sc| {
-            let handles: Vec<_> = keys
-                .chunks(keys.len().div_ceil(4))
-                .map(|part| {
-                    sc.spawn(move || {
-                        part.iter()
-                            .map(|&k| (k, structure::starts(g, state, k.0, k.1).into_iter().map(|s| Arc::new(Mutex::new(s))).collect::<Vec<Shared>>()))
-                            .collect::<Vec<_>>()
-                    })
-                })
-                .collect();
-            handles.into_iter().flat_map(|h| h.join().unwrap()).collect()
-        });
+        // (All in this thread: in tests every thread has packs' templates of its own.)
+        let keys = (-11..=11).flat_map(|dz| (-11..=11).map(move |dx| (c.0 + dx, c.1 + dz)));
+        let starts: HashMap<(i32, i32), Vec<Shared>> =
+            keys.map(|k| (k, structure::starts(g, state, k.0, k.1).into_iter().map(|s| Arc::new(Mutex::new(s))).collect())).collect();
         eprintln!("starts for {} chunks in {:?}", starts.len(), t.elapsed());
         let mut protos = HashMap::new();
         for dz in -3..=3 {
@@ -786,12 +782,17 @@ mod tests {
             kind => Generator::new(kind.unwrap_or("overworld"), Source::MultiNoise(biome::preset("overworld").unwrap()), seed, -64, 384),
         }
         .unwrap();
+        assert_eq!(compare_structures(&g, &text, &list), 0);
+    }
+
+    /// The differences from a dump of `GenDump structures` around these centers.
+    pub(crate) fn compare_structures(g: &Generator, text: &str, list: &str) -> usize {
         let max_kinds = std::env::var("FLINT_DIFF_KINDS").ok().and_then(|v| v.parse().ok()).unwrap_or(6);
-        let (pal, chunks) = index(&text);
+        let (pal, chunks) = index(text);
         let mut bad = 0;
-        for c in centers_of(&list) {
-            bad += adopt_tied_biomes(&g, &chunks, c);
-            let protos = decorate_around_structures(&g, c);
+        for c in centers_of(list) {
+            bad += adopt_tied_biomes(g, &chunks, c);
+            let protos = decorate_around_structures(g, c);
             let mut here = 0;
             for dz in -1..=1 {
                 for dx in -1..=1 {
@@ -802,7 +803,7 @@ mod tests {
             eprintln!("center {},{}: {here} differences", c.0, c.1);
             bad += here;
         }
-        assert_eq!(bad, 0);
+        bad
     }
 
     fn generator(preset: &str) -> Generator {

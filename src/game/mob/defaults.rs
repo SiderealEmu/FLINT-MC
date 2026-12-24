@@ -38,6 +38,8 @@ pub fn define(d: &mut Data, t: &MobType, ty: u16) {
     }
     match ty {
         id::ALLAY => d.define(meta::ALLAY_CAN_DUPLICATE, Value::Bool(true)),
+        // (`DEFAULT_DIRECTION` is south.)
+        id::ITEM_FRAME | id::GLOW_ITEM_FRAME | id::PAINTING => d.define(meta::HANGING_ENTITY_DIRECTION, Value::Int(3)),
         id::ARMOR_STAND => super::decor::stand::POSES.iter().for_each(|(_, id, pose)| d.define(*id, Value::Rotations(*pose))),
         id::ARROW => d.define(meta::ARROW_ID_EFFECT_COLOR, Value::Int(-1)),
         id::BEE => d.define(meta::BEE_ANGER_END_TIME, Value::Long(-1)),

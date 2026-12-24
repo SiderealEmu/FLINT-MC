@@ -188,9 +188,29 @@ public class GenDump {
         final Map<Long, net.minecraft.world.level.chunk.ProtoChunk> built = new HashMap<>();
         // Set by the structures mode: the beardifier for a chunk's terrain (null: none).
         java.util.function.Function<net.minecraft.world.level.chunk.ProtoChunk, net.minecraft.util.context.ContextMap> samplerFields;
+        final net.minecraft.world.level.dimension.DimensionType dimType;
+        final ResourceKey<net.minecraft.world.level.Level> dim;
 
+        // preset: noise settings by name with vanilla's biomes, or a dimension by its whole id
+        // ("minecraft:overworld", "pack:sky") as the packs of VALIDATE_PACKS make it.
         Terrain(RegistryAccess ra, long seed, String preset) throws Exception {
             this.ra = ra;
+            if (preset.contains(":")) {
+                dim = ResourceKey.create(Registries.DIMENSION, Identifier.parse(preset));
+                var key = Registries.levelToLevelStem(dim);
+                var stem = Validate.DIMENSIONS.lookup(Registries.LEVEL_STEM).flatMap(r -> r.getOptional(key))
+                    .orElseGet(() -> net.minecraft.world.level.levelgen.presets.WorldPresets.createNormalWorldDimensions(ra).dimensions().get(key));
+                gen = (NoiseBasedChunkGenerator) stem.generator();
+                settings = gen.generatorSettings().value();
+                source = gen.getBiomeSource();
+                dimType = stem.type().value();
+                height = net.minecraft.world.level.LevelHeightAccessor.create(dimType.minY(), dimType.height());
+            } else {
+            var dimKey = preset.equals("nether") ? net.minecraft.world.level.dimension.BuiltinDimensionTypes.NETHER
+                : preset.equals("end") ? net.minecraft.world.level.dimension.BuiltinDimensionTypes.END
+                : net.minecraft.world.level.dimension.BuiltinDimensionTypes.OVERWORLD;
+            dimType = ra.lookupOrThrow(Registries.DIMENSION_TYPE).getOrThrow(dimKey).value();
+            dim = preset.equals("nether") ? net.minecraft.world.level.Level.NETHER : preset.equals("end") ? net.minecraft.world.level.Level.END : net.minecraft.world.level.Level.OVERWORLD;
             var settingsHolder = ra.lookupOrThrow(Registries.NOISE_SETTINGS)
                 .getOrThrow(ResourceKey.create(Registries.NOISE_SETTINGS, Identifier.withDefaultNamespace(preset)));
             settings = settingsHolder.value();
@@ -206,6 +226,7 @@ public class GenDump {
             height = preset.equals("nether") || preset.equals("end")
                 ? net.minecraft.world.level.LevelHeightAccessor.create(0, 256)
                 : net.minecraft.world.level.LevelHeightAccessor.create(-64, 384);
+            }
             factory = net.minecraft.world.level.chunk.PalettedContainerFactory.create(ra);
             rs = RandomState.createForGenerator(ra.lookupOrThrow(Registries.NOISE), seed, gen, height);
             createNoiseChunk = NoiseBasedChunkGenerator.class.getDeclaredMethod("createNoiseChunk", RandomState.class, DensityVolume.class, net.minecraft.util.context.ContextMap.class);
@@ -354,7 +375,7 @@ public class GenDump {
         var access = net.minecraft.world.level.storage.LevelStorageSource.createDefault(tmp).createAccess("gd");
         var templates = new net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplateManager(Validate.RM, access, net.minecraft.util.datafix.DataFixers.getDataFixer(), ra.lookupOrThrow(Registries.BLOCK));
         var ctx = new net.minecraft.world.level.levelgen.structure.pieces.StructurePieceSerializationContext(ra, templates);
-        var dim = preset.equals("nether") ? net.minecraft.world.level.Level.NETHER : preset.equals("end") ? net.minecraft.world.level.Level.END : net.minecraft.world.level.Level.OVERWORLD;
+        var dim = t.dim;
         var climate = t.rs.createClimateSampler(net.minecraft.world.level.levelgen.densityfunction.SamplerContext.builder().enableCaches().build());
         var structures = ra.lookupOrThrow(Registries.STRUCTURE);
         for (var set : state.possibleStructureSets()) out.println("set " + set.unwrapKey().get().identifier());
@@ -382,10 +403,7 @@ public class GenDump {
     // center 3x3 afterwards. Structures are off. GenDump features seed out preset cx,cz...
     static void features(RegistryAccess ra, long seed, String preset, String[] chunkArgs) throws Exception {
         Terrain t = new Terrain(ra, seed, preset);
-        var dimKey = preset.equals("nether") ? net.minecraft.world.level.dimension.BuiltinDimensionTypes.NETHER
-            : preset.equals("end") ? net.minecraft.world.level.dimension.BuiltinDimensionTypes.END
-            : net.minecraft.world.level.dimension.BuiltinDimensionTypes.OVERWORLD;
-        var dimType = ra.lookupOrThrow(Registries.DIMENSION_TYPE).getOrThrow(dimKey).value();
+        var dimType = t.dimType;
         var heights = java.util.EnumSet.of(Heightmap.Types.MOTION_BLOCKING, Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, Heightmap.Types.OCEAN_FLOOR, Heightmap.Types.WORLD_SURFACE);
         var options = new WorldOptions(seed, false, false);
         for (String c : chunkArgs) {
@@ -424,11 +442,8 @@ public class GenDump {
     static void structures(RegistryAccess ra, long seed, String preset, String[] chunkArgs) throws Exception {
         Region.noEntities = System.getenv("GENDUMP_NO_ENTITIES") != null;
         Terrain t = new Terrain(ra, seed, preset);
-        var dimKey = preset.equals("nether") ? net.minecraft.world.level.dimension.BuiltinDimensionTypes.NETHER
-            : preset.equals("end") ? net.minecraft.world.level.dimension.BuiltinDimensionTypes.END
-            : net.minecraft.world.level.dimension.BuiltinDimensionTypes.OVERWORLD;
-        var dimType = ra.lookupOrThrow(Registries.DIMENSION_TYPE).getOrThrow(dimKey).value();
-        var dim = preset.equals("nether") ? net.minecraft.world.level.Level.NETHER : preset.equals("end") ? net.minecraft.world.level.Level.END : net.minecraft.world.level.Level.OVERWORLD;
+        var dimType = t.dimType;
+        var dim = t.dim;
         var heights = java.util.EnumSet.of(Heightmap.Types.MOTION_BLOCKING, Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, Heightmap.Types.OCEAN_FLOOR, Heightmap.Types.WORLD_SURFACE);
         var options = new WorldOptions(seed, true, false);
         var state = t.gen.createState(ra.lookupOrThrow(Registries.STRUCTURE_SET), t.rs, seed);
@@ -605,8 +620,12 @@ public class GenDump {
         }
 
         net.minecraft.world.level.chunk.ChunkAccess chunk(int x, int z) {
-            if (Math.max(Math.abs(x - ccx), Math.abs(z - ccz)) > 1)
-                throw new IllegalStateException("chunk " + x + "," + z + " outside region of " + ccx + "," + ccz);
+            // Processors of templates look at blocks they will not place, in chunks that have none yet.
+            if (Math.max(Math.abs(x - ccx), Math.abs(z - ccz)) > 1) {
+                if (Math.max(Math.abs(x - ccx), Math.abs(z - ccz)) > 8)
+                    throw new IllegalStateException("chunk " + x + "," + z + " outside region of " + ccx + "," + ccz);
+                return t.noiseBiomes(x, z);
+            }
             try { return t.chunk(x, z); } catch (Exception e) { throw new RuntimeException(e); }
         }
 

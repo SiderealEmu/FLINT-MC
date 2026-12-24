@@ -289,6 +289,25 @@ mod tests {
     }
 
     #[test]
+    fn clouds_of_typed_particles() {
+        let load = |typed: &str| {
+            let mut m = Mob::new(id::AREA_EFFECT_CLOUD, 0, [0.0; 3], SpawnReason::Triggered);
+            CLOUD.load(&mut m, &crate::command::snbt::parse_str(typed).unwrap().as_compound().unwrap());
+            let mut c = Compound::new();
+            CLOUD.save(&m, &mut c);
+            (m.data.get(meta::AREA_EFFECT_CLOUD_PARTICLE).clone(), c.get("custom_particle").map(crate::command::snbt::to_snbt))
+        };
+        let (Value::ParticleWith(p), saved) = load(r#"{custom_particle:{type:"block",block_state:"air"}}"#) else { panic!() };
+        assert_eq!(*p, [1, 0]);
+        assert!(crate::game::particle::shows_nothing(&p));
+        assert_eq!(saved.as_deref(), Some(r#"{block_state:"minecraft:air",type:"minecraft:block"}"#));
+        let (Value::ParticleWith(p), _) = load(r#"{custom_particle:{type:"block",block_state:"stone"}}"#) else { panic!() };
+        assert!(!crate::game::particle::shows_nothing(&p));
+        assert!(matches!(load(r#"{custom_particle:{type:"flame"}}"#).0, Value::Particle(Particle { color: 0, .. })));
+        assert!(matches!(load(r#"{custom_particle:{type:"nothing"}}"#), (Value::Particle(Particle { ty: ENTITY_EFFECT, .. }), None)));
+    }
+
+    #[test]
     fn clouds_save_and_load() {
         let mut item = ItemStack::new(crate::data::items::item_id("lingering_potion").unwrap(), 1);
         item.set_component("potion_contents", Tag::String("minecraft:healing".into()));

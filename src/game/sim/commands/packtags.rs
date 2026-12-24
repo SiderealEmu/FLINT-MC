@@ -16,8 +16,30 @@ use std::sync::Arc;
 pub(super) fn split(rest: &str) -> Option<(&str, &str)> {
     let cut = if rest.starts_with("worldgen/") { rest.match_indices('/').nth(1)?.0 } else { rest.find('/')? };
     let (reg, path) = (&rest[..cut], &rest[cut + 1..]);
-    (!path.is_empty()).then_some((reg, path))
+    (!path.is_empty() && is_registry(reg)).then_some((reg, path))
 }
+
+/// Whether anything looks for tags in `tags/<reg>/`. (Packs for several versions of the game
+/// bring the folders of older ones too, such as `tags/blocks/`.)
+fn is_registry(reg: &str) -> bool {
+    BUILT_IN.split(' ').any(|r| r == reg) || crate::data::start_files::REGISTRIES.contains(&reg) || KINDS.contains(&reg)
+}
+
+/// The registries that are part of the game itself (`BuiltInRegistries`).
+const BUILT_IN: &str = "activity attribute attribute_type block block_entity_type block_predicate_type chunk_status command_argument_type command_suggestion_type \
+    consume_effect_type context_float_provider_type context_int_provider_type context_key_set creative_mode_tab custom_stat data_component_predicate_type \
+    data_component_type debug_subscription dialog_action_type dialog_body_type dialog_type dispense_behavior_type enchantment_effect_component_type \
+    enchantment_entity_effect_type enchantment_level_based_value_type enchantment_location_based_effect_type enchantment_provider_type \
+    enchantment_value_effect_type entity_sub_predicate_type entity_type environment_attribute float_provider_type fluid game_event game_rule \
+    height_provider_type incoming_rpc_methods input_control_type int_provider_type item loot_condition_type loot_function_type loot_nbt_provider_type \
+    loot_pool_entry_type loot_score_provider_type map_decoration_type memory_module_type menu mob_effect number_format_type outgoing_rpc_methods \
+    particle_type permission_check_type permission_type point_of_interest_type pos_rule_test position_source_type potion recipe_book_category \
+    recipe_display recipe_serializer recipe_type rule_block_entity_modifier rule_test_type sensor_type slot_display slot_source_type sound_event \
+    spawn_condition_type stat_type test_environment_definition_type test_function test_instance_type ticket_type trigger_type villager_profession \
+    villager_type worldgen/biome_source worldgen/block_state_provider_type worldgen/carver_type worldgen/chunk_generator worldgen/density_function_type \
+    worldgen/feature_size_type worldgen/feature_type worldgen/foliage_placer_type worldgen/material_condition_type worldgen/material_rule_type \
+    worldgen/placement_modifier_type worldgen/pool_alias_binding worldgen/root_placer_type worldgen/structure_piece worldgen/structure_placement \
+    worldgen/structure_pool_element worldgen/structure_processor worldgen/structure_type worldgen/tree_decorator_type worldgen/trunk_placer_type";
 
 /// The overlay path of a tag: vanilla's own path for `minecraft:`, else with the namespace.
 fn key(reg: &str, ns: &str, path: &str) -> String {
@@ -40,17 +62,46 @@ fn full(id: &str) -> String {
 }
 
 /// Merge the packs' tag files. `files`: (registry, "ns:path") -> the files in pack order,
-/// each with its pack's position in the selection; `vanilla_at`: the vanilla pack's position.
-pub(super) fn merge(files: BTreeMap<(String, String), Vec<(usize, Value)>>, vanilla_at: Option<usize>) -> Overlay {
-    merge_checked(files, vanilla_at, &checked_element)
+/// each with its pack's position in the selection; `vanilla_at`: the vanilla pack's position;
+/// `gone`: vanilla's files that a pack takes away; `packs`: the selection.
+pub(super) fn merge(files: BTreeMap<(String, String), Vec<(usize, Value)>>, vanilla_at: Option<usize>, gone: &BTreeSet<&'static str>, packs: &[String]) -> Overlay {
+    merge_checked(files, vanilla_at, gone, &|_| true, &checked_element, Some(packs))
+}
+
+/// Tags with their values, each with its pack's position in the selection.
+type Merged = BTreeMap<(String, String), Vec<(usize, Value)>>;
+
+/// A value of a tag file: what it names, and whether the tag needs it.
+fn entry(v: &Value) -> (&str, bool) {
+    match v {
+        Value::String(s) => (s, true),
+        Value::Object(o) => (o.get("id").and_then(Value::as_str).unwrap_or(""), o.get("required").and_then(Value::as_bool).unwrap_or(true)),
+        _ => ("", true),
+    }
 }
 
 /// Whether a registry has an element (None: not a registry that can be asked).
 type Exists<'a> = &'a dyn Fn(&str, &str) -> Option<bool>;
 
-/// `merge`, with the registries' elements known by `exists`.
-pub(super) fn merge_checked(files: BTreeMap<(String, String), Vec<(usize, Value)>>, vanilla_at: Option<usize>, exists: Exists) -> Overlay {
-    let mut merged: BTreeMap<(String, String), Vec<Value>> = BTreeMap::new();
+/// `merge` for tags whose registries cannot be asked yet: what is wrong with them is told later.
+pub(super) fn merge_unasked(files: BTreeMap<(String, String), Vec<(usize, Value)>>, vanilla_at: Option<usize>, gone: &BTreeSet<&'static str>) -> Overlay {
+    merge_checked(files, vanilla_at, gone, &|reg| !crate::data::start_files::REGISTRIES.contains(&reg), &|_, _| None, None)
+}
+
+/// `merge` for the registries `asked` names, whose elements are known by `exists`. `tell`: log
+/// what does not load, by the names of these packs.
+pub(super) fn merge_checked(
+    files: BTreeMap<(String, String), Vec<(usize, Value)>>,
+    vanilla_at: Option<usize>,
+    gone: &BTreeSet<&'static str>,
+    asked: &dyn Fn(&str) -> bool,
+    exists: Exists,
+    tell: Option<&[String]>,
+) -> Overlay {
+    // (Tags of vanilla's that nobody has a file for any more.)
+    let lost: Vec<(&str, &str)> = gone.iter().filter_map(|p| split(p.strip_prefix("tags/")?)).filter(|(reg, path)| asked(reg) && !files.contains_key(&(reg.to_string(), full(path)))).collect();
+    let vanilla_json = |path: &str| if gone.contains(path) { None } else { vanilla_json(path) };
+    let mut merged: Merged = BTreeMap::new();
     for ((reg, id), mut list) in files {
         let (ns, path) = id.split_once(':').unwrap_or(("minecraft", &id));
         if let (Some(at), "minecraft") = (vanilla_at, ns) {
@@ -60,11 +111,11 @@ pub(super) fn merge_checked(files: BTreeMap<(String, String), Vec<(usize, Value)
             }
         }
         let mut values = Vec::new();
-        for (_, f) in list {
+        for (at, f) in list {
             if f.get("replace").and_then(Value::as_bool) == Some(true) {
                 values.clear();
             }
-            values.extend(f.get("values").and_then(Value::as_array).into_iter().flatten().cloned());
+            values.extend(f.get("values").and_then(Value::as_array).into_iter().flatten().map(|v| (at, v.clone())));
         }
         merged.insert((reg, id), values);
     }
@@ -72,57 +123,94 @@ pub(super) fn merge_checked(files: BTreeMap<(String, String), Vec<(usize, Value)
     // A tag loads when each required entry does: an element the registry has, or a tag that
     // loads (vanilla's, or one merged here).
     let mut ok: HashMap<(String, String), bool> = HashMap::new();
-    fn loads(reg: &str, id: &str, merged: &BTreeMap<(String, String), Vec<Value>>, ok: &mut HashMap<(String, String), bool>, depth: u8, missing: &mut Vec<String>, exists: Exists, vanilla: bool) -> bool {
+    fn loads(reg: &str, id: &str, merged: &Merged, ok: &mut HashMap<(String, String), bool>, depth: u8, exists: Exists, vanilla: &dyn Fn(&str) -> bool) -> bool {
         let k = (reg.to_string(), id.to_string());
         if let Some(&b) = ok.get(&k) {
             return b;
         }
         let Some(values) = merged.get(&k) else {
             // Not touched by a pack: vanilla's tag, if it has one.
-            return vanilla && id.strip_prefix("minecraft:").is_some_and(|p| vanilla_json(&format!("tags/{reg}/{p}")).is_some());
+            return id.strip_prefix("minecraft:").is_some_and(|p| vanilla(&format!("tags/{reg}/{p}")));
         };
         if depth > 32 {
             return false;
         }
         ok.insert(k.clone(), true); // a cycle counts as loaded while it is being walked
         let mut good = true;
-        for v in values {
-            let (s, required) = match v {
-                Value::String(s) => (s.as_str(), true),
-                Value::Object(o) => (o.get("id").and_then(Value::as_str).unwrap_or(""), o.get("required").and_then(Value::as_bool).unwrap_or(true)),
-                _ => ("", true),
-            };
+        for (_, v) in values {
+            let (s, required) = entry(v);
             let found = match s.strip_prefix('#') {
-                Some(t) => loads(reg, &full(t), merged, ok, depth + 1, &mut Vec::new(), exists, vanilla),
+                Some(t) => loads(reg, &full(t), merged, ok, depth + 1, exists, vanilla),
                 None => exists(reg, &full(s)) != Some(false) && !s.is_empty(),
             };
-            if !found && required {
-                missing.push(s.to_string());
-                good = false;
-            }
+            good &= found || !required;
         }
         ok.insert(k, good);
         good
     }
-    let mut out = Overlay::new();
-    for (reg, id) in merged.keys() {
-        let mut missing = Vec::new();
-        let good = loads(reg, id, &merged, &mut ok, 0, &mut missing, exists, vanilla_at.is_some());
-        if !good && !missing.is_empty() {
-            log::error!("Couldn't load tag {id} as it is missing following references: {}", missing.join(", "));
+    let vanilla = |path: &str| vanilla_at.is_some() && vanilla_json(path).is_some();
+    // Tags of vanilla's that no pack has a file for go through the same when they name one that
+    // is not there any more.
+    if vanilla_at.is_some() {
+        let mut bad: BTreeSet<(String, String)> = lost.iter().map(|(reg, path)| (reg.to_string(), full(path))).collect();
+        loop {
+            ok.clear();
+            for (reg, id) in merged.keys() {
+                if !loads(reg, id, &merged, &mut ok, 0, exists, &vanilla) {
+                    bad.insert((reg.clone(), id.clone()));
+                }
+            }
+            let broken: Vec<_> = naming(&bad, |reg, path| !gone.contains(format!("tags/{reg}/{path}").as_str()) && !merged.contains_key(&(reg.to_string(), full(path))));
+            if broken.is_empty() {
+                break;
+            }
+            merged.extend(broken.into_iter().map(|(k, values)| (k, values.into_iter().map(|v| (vanilla_at.unwrap_or(0), v)).collect())));
         }
+        ok.clear();
+    }
+    let mut out: Overlay = lost.into_iter().map(|(reg, path)| (key(reg, "minecraft", path), None)).collect();
+    for (reg, id) in merged.keys() {
+        let good = loads(reg, id, &merged, &mut ok, 0, exists, &vanilla);
         let (ns, path) = id.split_once(':').unwrap_or(("minecraft", id));
         // Optional entries that are not there leave no trace.
         let mut there = |v: &Value| {
-            let s = v.as_str().or_else(|| v.get("id")?.as_str()).unwrap_or("");
+            let s = entry(v).0;
             match s.strip_prefix('#') {
-                Some(t) => loads(reg, &full(t), &merged, &mut ok, 0, &mut Vec::new(), exists, vanilla_at.is_some()),
+                Some(t) => loads(reg, &full(t), &merged, &mut ok, 0, exists, &vanilla),
                 None => exists(reg, &full(s)) != Some(false),
             }
         };
         let values = &merged[&(reg.clone(), id.clone())];
-        let value = good.then(|| Arc::new(serde_json::json!({ "values": values.iter().filter(|v| there(v)).collect::<Vec<_>>() })));
+        if let (Some(packs), false) = (tell, good) {
+            let from = |at: usize| packs.get(at).map_or("?", |p| p.as_str());
+            let shown = |s: &str| s.strip_prefix('#').map_or_else(|| full(s), |t| format!("#{}", full(t)));
+            let missing: Vec<String> = values.iter().filter(|(_, v)| entry(v).1 && !there(v)).map(|(at, v)| format!("{} (from {})", shown(entry(v).0), from(*at))).collect();
+            log::error!("Couldn't load tag {id} as it is missing following references: {}", missing.join(", "));
+        }
+        let value = good.then(|| Arc::new(serde_json::json!({ "values": values.iter().map(|(_, v)| v).filter(|v| there(v)).collect::<Vec<_>>() })));
         out.insert(key(reg, ns, path), value);
+    }
+    out
+}
+
+/// The files of vanilla's tags that name one of `tags` (registry, "ns:path"), of those that
+/// `wanted` asks for.
+fn naming(tags: &BTreeSet<(String, String)>, wanted: impl Fn(&str, &str) -> bool) -> Vec<((String, String), Vec<Value>)> {
+    let regs: BTreeSet<&str> = tags.iter().map(|(reg, _)| reg.as_str()).collect();
+    let mut out = Vec::new();
+    for reg in regs {
+        let named = |v: &Value| entry(v).0.strip_prefix('#').is_some_and(|t| tags.contains(&(reg.to_string(), full(t))));
+        let prefix = format!("tags/{reg}/");
+        for file in crate::vanilla::datapack().names().filter(|k| k.starts_with(&prefix)) {
+            let path = &file[prefix.len()..];
+            if split(&file["tags/".len()..]) != Some((reg, path)) || !wanted(reg, path) {
+                continue;
+            }
+            let values = vanilla_json(file).and_then(|v| v.get("values")?.as_array().cloned()).unwrap_or_default();
+            if values.iter().any(named) {
+                out.push(((reg.to_string(), full(path)), values));
+            }
+        }
     }
     out
 }
@@ -144,9 +232,12 @@ pub(super) fn settle(overlay: &mut Overlay, vanilla: bool) {
     let before = items::datapack_overlay();
     let named: BTreeSet<String> = overlay.keys().chain(before.keys()).filter_map(|k| registry(k)).collect();
     let found: BTreeSet<String> = overlay.iter().filter(|(_, v)| v.is_some()).filter_map(|(k, _)| registry(k)).collect();
+    let whole = overlay.values().all(|v| v.is_some());
     for reg in named.iter().map(String::as_str).chain(vanilla_registries().iter().copied()).collect::<BTreeSet<_>>() {
         let of_vanilla = vanilla_registries().contains(reg);
-        if vanilla && of_vanilla {
+        // (Packs may have taken away all of them.)
+        let left = |k: &str| k.strip_prefix("tags/").and_then(split).is_some_and(|(r, _)| r == reg) && !overlay.contains_key(k);
+        if vanilla && of_vanilla && (whole || found.contains(reg) || crate::vanilla::datapack().names().any(left)) {
             continue;
         }
         if !found.contains(reg) {
@@ -170,15 +261,20 @@ fn lost(overlay: &Overlay) -> BTreeSet<(&'static str, &'static str)> {
     crate::vanilla::datapack().names().filter(|k| k.starts_with("tags/") && gone(k)).filter_map(|k| split(&k["tags/".len()..])).collect()
 }
 
-/// What of vanilla's no longer reads without the tags it has lost: its files that `/reload`
-/// reads again (as errors; `replaced` says which ones a pack has a file for), then the items'
-/// own components. For the tags in place now.
-pub(super) fn missed(replaced: impl Fn(&str, &str) -> bool, names: &mut crate::game::codec::Named) -> Vec<String> {
+/// What of vanilla's no longer reads without the tags it has lost and the files `gone` that
+/// packs took away: its files that `/reload` reads again (as errors; `replaced` says which
+/// ones a pack has a file for), then the items' own components. For the tags in place now.
+/// `names` takes what they name.
+pub(super) fn missed(replaced: impl Fn(&str, &str) -> bool, gone: &BTreeSet<&'static str>, names: &mut crate::game::codec::Named) -> Vec<String> {
     let lost = lost(&items::datapack_overlay());
+    let of_kind = |p: &'static str| KINDS.iter().find_map(|kind| p.strip_prefix(kind)?.strip_prefix('/').filter(|name| !replaced(kind, name)));
+    let away: std::collections::HashSet<&str> = gone.iter().copied().filter_map(of_kind).collect();
     let mut errors = Vec::new();
-    if lost.is_empty() {
+    if lost.is_empty() && away.is_empty() {
         return errors;
     }
+    // (Whether a text has the id of a file that is gone, in quotes.)
+    let names_gone = |text: &str| !away.is_empty() && text.split('"').any(|s| away.contains(s.strip_prefix("minecraft:").unwrap_or(s)));
     for kind in KINDS {
         let mut files: Vec<&str> = items::datapack_list(kind).filter(|p| p[kind.len()..].starts_with('/')).collect();
         files.sort_unstable();
@@ -186,7 +282,7 @@ pub(super) fn missed(replaced: impl Fn(&str, &str) -> bool, names: &mut crate::g
             let name = &path[kind.len() + 1..];
             let Some(bytes) = crate::vanilla::datapack().get(path) else { continue };
             let text = String::from_utf8_lossy(&bytes);
-            if replaced(kind, name) || !lost.iter().any(|(_, tag)| text.contains(tag)) {
+            if replaced(kind, name) || !lost.iter().any(|(_, tag)| text.contains(tag)) && !names_gone(&text) {
                 continue;
             }
             if let Some(e) = serde_json::from_str(&text).ok().and_then(|v: Value| packcheck::file(kind, &v, names).err()) {
@@ -362,25 +458,33 @@ fn java_body(overlay: &Overlay) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// The tags of blocks and of items among these files, as `items::rebuild_tags` wants them.
+fn of_blocks_and_items<'a>(files: impl Iterator<Item = &'a String>) -> Vec<(&'static str, String)> {
+    let one = |k: &String| ["block", "item"].into_iter().find_map(|reg| Some((reg, k.strip_prefix("tags/")?.strip_prefix(reg)?.strip_prefix('/')?.to_string())));
+    let mut out: Vec<_> = files.filter_map(one).collect();
+    out.sort();
+    out
+}
+
+/// Before the world opens: its first chunks are made (a new world's spawn is looked for) while
+/// the packs' other files are still being read. (Not before plugins have added their blocks:
+/// the block registry is built the first time anything asks for it.)
+pub(super) fn build_early() {
+    let extra = of_blocks_and_items(crate::data::start_files::early_tags().iter());
+    if !extra.is_empty() {
+        items::rebuild_tags(true, &extra);
+        items::tags_changed();
+    }
+}
+
 /// Put an overlay in place: the tag files, the block and item tags built from them, and no
 /// tag lookups remembered from before. Returns the overlay it replaces.
 pub(super) fn install(overlay: Overlay) -> Overlay {
     if items::datapack_overlay_is(&overlay) {
         return overlay;
     }
-    let mut extra: Vec<(&str, String)> = Vec::new();
-    let mut touched = overlay.contains_key("-tags/block/") || overlay.contains_key("-tags/item/");
-    for k in overlay.keys() {
-        for reg in ["block", "item"] {
-            if let Some(name) = k.strip_prefix("tags/").and_then(|r| r.strip_prefix(reg)).and_then(|r| r.strip_prefix('/')) {
-                touched = true;
-                if name.contains(':') {
-                    extra.push((reg, name.to_string()));
-                }
-            }
-        }
-    }
-    extra.sort();
+    let extra = of_blocks_and_items(overlay.keys());
+    let touched = !extra.is_empty() || overlay.contains_key("-tags/block/") || overlay.contains_key("-tags/item/");
     let old = items::replace_datapack_overlay(overlay);
     items::rebuild_tags(touched, &extra);
     items::tags_changed();
@@ -394,6 +498,14 @@ pub(super) fn install(overlay: Overlay) -> Overlay {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// Folders of older versions, which packs for several versions still have, are not looked at.
+    #[test]
+    fn tags_lie_in_the_folders_of_registries() {
+        assert_eq!(split("worldgen/biome/is_ocean"), Some(("worldgen/biome", "is_ocean")));
+        assert_eq!(["block/mineable/axe", "damage_type/a", "potion/a", "item/a/b"].map(|p| split(p).map(|s| s.1)), [Some("mineable/axe"), Some("a"), Some("a"), Some("a/b")]);
+        assert_eq!(["blocks/a", "items/a", "entity_types/a", "functions/a", "block/", "worldgen/a"].map(split), [None; 6]);
+    }
 
     /// Rebuilt from the vanilla tag files, every registry whose ids Flint knows gives the
     /// packet vanilla sends.
@@ -432,7 +544,7 @@ mod tests {
         files.insert(("block".to_string(), "t:mix".to_string()), vec![(1, json!({"values": ["minecraft:dirt", "#minecraft:wool", {"id": "minecraft:nope", "required": false}]}))]);
         files.insert(("block".to_string(), "t:bad".to_string()), vec![(1, json!({"values": ["minecraft:not_a_block"]}))]);
         files.insert(("block".to_string(), "t:uses_bad".to_string()), vec![(1, json!({"values": ["#t:bad"]}))]);
-        let o = merge(files, Some(0));
+        let o = merge(files, Some(0), &BTreeSet::new(), &[]);
         let values = |k: &str| o[k].as_ref().map(|v| v["values"].as_array().unwrap().len());
         assert_eq!(values("tags/block/wool"), Some(17), "vanilla's sixteen wools and stone");
         assert_eq!(values("tags/block/flowers"), Some(1));
@@ -448,7 +560,7 @@ mod tests {
         let _content = crate::plugin::content::tests::with_test_blocks();
         let of = |reg: &str, tag: &str, id: &str| ((reg.to_string(), format!("minecraft:{tag}")), vec![(1, json!({ "values": [id] }))]);
         let files = [("block", "leaves", TEST_LEAVES), ("item", "leaves", TEST_LEAVES), ("block", "logs", "flint_test:nothing"), ("item", "logs", "flint_test:nothing")];
-        let o = merge(files.map(|(reg, tag, id)| of(reg, tag, id)).into_iter().collect(), Some(0));
+        let o = merge(files.map(|(reg, tag, id)| of(reg, tag, id)).into_iter().collect(), Some(0), &BTreeSet::new(), &[]);
         for reg in ["block", "item"] {
             let leaves = o[&format!("tags/{reg}/leaves")].as_ref().unwrap_or_else(|| panic!("{reg}"));
             assert!(leaves["values"].as_array().unwrap().contains(&json!(TEST_LEAVES)), "{reg}: {leaves}");

@@ -381,8 +381,8 @@ fn wilds(name: &str, seed: u64, never: bool) -> (Vec<String>, usize) {
     s.mobs.luck.never = never;
     s.blocks.never = never;
     let mut rng = fastrand::Rng::with_seed(seed);
-    let ground = ["dirt", "dirt", "grass_block", "grass_block", "grass_block", "mycelium", "farmland", "sand", "stone", "ice", "water", "crimson_nylium"].map(|n| st(n, &[]));
-    let above = [st("wheat", &[("age", "2")]), st("oak_leaves", &[("distance", "7")]), st("oak_leaves", &[("distance", "3")]), st("snow", &[]), st("stone", &[]), st("sugar_cane", &[]), st("oak_sapling", &[]), st("glowstone", &[])];
+    let ground = ["dirt", "dirt", "grass_block", "grass_block", "grass_block", "mycelium", "farmland", "sand", "stone", "ice", "water", "crimson_nylium", "lava", "oak_planks", "budding_amethyst"].map(|n| st(n, &[]));
+    let above = [st("wheat", &[("age", "2")]), st("oak_leaves", &[("distance", "7")]), st("oak_leaves", &[("distance", "3")]), st("snow", &[]), st("stone", &[]), st("sugar_cane", &[]), st("oak_sapling", &[]), st("glowstone", &[]), st("lava", &[]), st("vine", &[("east", "true")]), st("cave_vines", &[]), st("kelp", &[]), st("oak_planks", &[])];
     for x in -32..48 {
         for z in -32..48 {
             s.world.set_block(x, -61, z, ground[rng.usize(0..ground.len())]);
