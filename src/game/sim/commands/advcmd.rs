@@ -7,6 +7,7 @@ use super::*;
 use crate::game::advancement::{self as adv, Advancement, Display, Frame, Rewards, Tree};
 use crate::game::command_out::CmdEvent;
 use crate::game::item::ItemStack;
+use crate::game::predicate::json_tag;
 use crate::nbt::{Compound, Tag};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -36,7 +37,7 @@ fn tables(set: &serde_json::Value) -> Vec<serde_json::Value> {
             Some(tag) => crate::game::predicate::tag_members("loot_table", &ns(tag)).unwrap_or_default().into_iter().map(Value::String).collect(),
             None => vec![Value::String(ns(s))],
         },
-        _ => super::packcheck::file("loot_table", v, &mut Default::default()).into_iter().collect(),
+        _ => vec![v.clone()],
     };
     match set {
         Value::Array(l) => l.iter().flat_map(one).collect(),
@@ -44,7 +45,7 @@ fn tables(set: &serde_json::Value) -> Vec<serde_json::Value> {
     }
 }
 
-/// Read one file (`Advancement.CODEC`; a pack's have passed `advancement_format`).
+/// Read one file (`Advancement.CODEC`; a pack's are as `advancement_format` has read them).
 fn parse(id: &str, v: &serde_json::Value) -> Result<Loaded, String> {
     let o = v.as_object().ok_or("not an object")?;
     let parent = match o.get("parent") {
@@ -95,7 +96,7 @@ fn parse(id: &str, v: &serde_json::Value) -> Result<Loaded, String> {
 
 /// A text as the game writes it once it has read it: `{"text":"a"}` is only `"a"`.
 fn display_text(v: &serde_json::Value) -> Text {
-    let as_file = packs::json_text(v);
+    let as_file = Text(json_tag(v));
     crate::game::component_format::component("custom_name", &as_file.0).val.map_or(as_file, Text)
 }
 
@@ -106,7 +107,7 @@ fn parse_display(d: &serde_json::Value) -> Result<Display, String> {
             c.insert("id", Tag::String(s.clone()));
             ItemStack::from_nbt(&c)
         }
-        Some(o @ serde_json::Value::Object(_)) => match crate::world::worldgen::structure::template::json_to_nbt(o) {
+        Some(o @ serde_json::Value::Object(_)) => match json_tag(o) {
             Tag::Compound(c) => ItemStack::from_nbt(&c),
             _ => ItemStack::default(),
         },

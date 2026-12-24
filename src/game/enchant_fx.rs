@@ -356,7 +356,7 @@ pub struct When<T> {
 
 impl<T> When<T> {
     fn parse(v: &Value, f: impl Fn(&Value) -> R<T>) -> R<When<T>> {
-        let cond = v.get("requirements").map(|r| predicate::condition(&predicate::json_tag(r))).transpose()?;
+        let cond = v.get("requirements").map(|r| super::codec::of_json(|| predicate::condition(&predicate::json_tag(r)))).transpose()?;
         Ok(When { fx: f(field(v, "effect")?)?, cond })
     }
 }

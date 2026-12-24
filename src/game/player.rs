@@ -201,6 +201,8 @@ pub struct Player {
     pub guess: Option<Box<crate::game::hashed::Guess>>,
     pub health_dirty: bool,
     pub xp_dirty: bool,
+    /// `postEffectsDirty`: `/posteffect` changed them, and the client hears of it with the tick.
+    pub post_effects_dirty: bool,
     /// The player's age at the last level-up sound, and that sound's volume until it is heard.
     pub level_up_age: u32,
     pub level_up: Option<f32>,
@@ -448,6 +450,25 @@ impl Default for Env {
 }
 
 impl Player {
+    /// The post-processing shaders `/posteffect` gave the player (saved as `post_effects`).
+    pub fn post_effects(&self) -> Vec<String> {
+        match self.extra.get("post_effects") {
+            Some(Tag::List(_, l)) => l.iter().filter_map(|t| t.as_str().map(str::to_string)).collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    pub fn set_post_effects(&mut self, list: Vec<String>) {
+        self.extra.insert("post_effects", Tag::List(8, list.into_iter().map(Tag::String).collect()));
+        self.post_effects_dirty = true;
+    }
+
+    /// `sendPostEffects`.
+    pub fn tell_post_effects(&mut self) {
+        self.post_effects_dirty = false;
+        self.send(super::Event::Cmd(Arc::new(super::command_out::CmdEvent::PostEffects(self.post_effects()))));
+    }
+
     pub fn online_place(&self) -> (i32, u32) {
         self.place.online.unwrap_or((self.snap.id, 0))
     }
@@ -689,6 +710,7 @@ impl Player {
             guess: None,
             health_dirty: true,
             xp_dirty: true,
+            post_effects_dirty: false,
             level_up_age: 0,
             level_up: None,
             level_told: None,
@@ -1302,7 +1324,13 @@ impl Player {
             brain.insert("memories", Tag::Compound(Compound::new()));
             Tag::Compound(brain)
         });
-        let usual = [("Invulnerable", Tag::Byte(0)), ("seenCredits", Tag::Byte(0)), ("spawn_extra_particles_on_fall", Tag::Byte(0)), ("current_impulse_context_reset_grace_time", Tag::Int(0))];
+        let usual = [
+            ("Invulnerable", Tag::Byte(0)),
+            ("seenCredits", Tag::Byte(0)),
+            ("spawn_extra_particles_on_fall", Tag::Byte(0)),
+            ("current_impulse_context_reset_grace_time", Tag::Int(0)),
+            ("post_effects", Tag::List(0, Vec::new())),
+        ];
         for (k, v) in usual {
             if c.data.get(k).is_none() {
                 c.put(k, || v);

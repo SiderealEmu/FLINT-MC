@@ -118,7 +118,7 @@ class Watcher(tf.Bot):
 
     def heard(self):
         now, self.now = self.now, {}
-        for e in now.values():
+        for e in list(now.values()):  # (The listener may just be at its last word.)
             gone, new = e.pop("gone", None), e.pop("new", None)
             if gone and new:
                 continue
@@ -132,7 +132,7 @@ class Watcher(tf.Bot):
 
 class Side:
     def __init__(self, name, rcon, game, pack):
-        self.name, self.r, self.pack, self.long = name, cf.Rcon(rcon), pack, {}
+        self.name, self.r, self.pack, self.long, self.away = name, cf.Rcon(rcon), pack, {}, False
         for c in ("tick unfreeze", "tick rate 20", "gamerule advance_time false", "gamerule advance_weather false", "gamerule spawn_mobs false", "gamerule random_tick_speed 0", "gamerule respawn_radius 0", "gamerule immediate_respawn true",
                   "gamerule natural_health_regeneration false", "gamerule spawn_phantoms false", "gamerule max_command_sequence_length 20000", "time set 18000", "weather clear 1000000", "difficulty normal", "setworldspawn 0 -60 0", "forceload add -16 -16 15 15"):
             self.r.cmd(c)
@@ -299,6 +299,14 @@ class Side:
         for t in re.findall(r"tag\(s\): (.*)", r("tag Ann list")):
             for name in t.split(", "):
                 r(f"tag Ann remove {name}")
+        if self.away:
+            r("kick Ann")
+            for _ in range(200):
+                if self.bot.gone:
+                    break
+                time.sleep(0.01)
+            self.step(2)
+            r("scoreboard players reset *")
         for s in self.pack.storages:
             said = r(f"data get storage {s}")
             if "{" in said:
@@ -307,6 +315,9 @@ class Side:
         for b in re.findall(r"\[([^\]]+)\]", r("bossbar list")):
             r(f"bossbar remove {b}")
         r("function #minecraft:load")
+        if self.away:
+            self.join()
+            r("advancement revoke Ann everything")
         self.do(("hold", 0))
         self.step(20)
         self.look()
@@ -425,6 +436,8 @@ def main():
     p.add_argument("-a", action="store_true", help="only functions")
     p.add_argument("-v", action="store_true")
     a = p.parse_args()
+    # (A bot that is thrown out is no news here.)
+    threading.excepthook = lambda e: issubclass(e.exc_type, (EOFError, OSError)) or sys.excepthook(e.exc_type, e.exc_value, e.exc_traceback)
     sys.stdout.reconfigure(line_buffering=True)
     tf.Bot.names = {v["protocol_id"]: k.removeprefix("minecraft:") for k, v in json.load(open(f"{a.reports}/packets.json"))["play"]["clientbound"].items()}
     for reg, v in json.load(open(f"{a.reports}/registries.json")).items():
@@ -450,6 +463,8 @@ def main():
         at_start = differing(*both(lambda s: s.play([])))
         if not at_start:
             break
+        for s in sides:  # (From now on with nobody there.)
+            s.away = True
         both(lambda s: s.reset())
     if at_start:
         report("at the start", at_start, told)
