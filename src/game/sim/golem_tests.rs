@@ -88,7 +88,7 @@ fn a_mob_that_has_just_come_tells_of_no_target() {
     calm(&mut t);
     t.set_clock(OVERWORLD, 18000);
     let (_p, _rx) = join(&mut t, [0.5, GROUND, -8.5]);
-    let z = t.summon_nbt("zombie", [4.5, GROUND, 0.5], &nbt("{PersistenceRequired:1b,NoAI:1b,Invulnerable:1b}")).unwrap();
+    let z = t.summon_nbt("zombie", [4.5, GROUND, 0.5], &nbt("{PersistenceRequired:1b,NoAI:1b}")).unwrap();
     let mut at_once = 0;
     for _ in 0..60 {
         let g = golem(&mut t, [0.5, GROUND, 0.5], "");
@@ -102,6 +102,7 @@ fn a_mob_that_has_just_come_tells_of_no_target() {
         if after.is_some() {
             assert_eq!(m.data.snapshot().target, z);
         }
+        t.console_command("kill @e[type=iron_golem]", false);
     }
     assert!(at_once > 0, "none saw the zombie at once");
 }
