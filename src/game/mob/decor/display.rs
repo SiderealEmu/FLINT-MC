@@ -84,6 +84,14 @@ fn set_transformation(m: &mut Mob, t: &Transformation) {
     m.data.set(meta::DISPLAY_RIGHT_ROTATION, Value::Quat(t.right));
 }
 
+/// Settle whether Java clients are to know it as an item display (`Synced.apart`).
+pub fn settle_look(m: &mut Mob) {
+    if m.ty == id::BLOCK_DISPLAY {
+        let apart = crate::data::java_blocks::is_apart(block_state(m));
+        m.data.set_apart(apart);
+    }
+}
+
 /// The block a block display shows (air: nothing).
 pub fn block_state(m: &Mob) -> u16 {
     match m.data.get(meta::BLOCK_DISPLAY_BLOCK_STATE) {

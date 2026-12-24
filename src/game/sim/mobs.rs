@@ -563,6 +563,7 @@ impl Sim {
         }
         mob::kinds::shulker::placed(&mut m);
         mob::save::anger_from_now(&mut m, self.world.game_time() as i64);
+        mob::decor::display::settle_look(&mut m);
         m.tracker = track::Tracker::start(&m);
         // Teams list entities by UUID (vanilla looks them up on the scoreboard), so a mob
         // loaded from disk or from data rejoins its team.

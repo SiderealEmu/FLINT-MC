@@ -26,6 +26,7 @@ use super::super::types_gen::{id, meta};
 use super::super::{Mob, slot};
 use super::solid::Shape;
 use crate::data::blocks::{flag, registry};
+use crate::data::java_blocks::is_apart;
 use crate::data::{behavior, outlines};
 use crate::game::ItemStack;
 use crate::game::collide;
@@ -256,7 +257,8 @@ pub fn settle(m: &mut Mob) -> bool {
     s.solid = s.solid.is_some().then(|| s.shape());
     let now: Vec<([i32; 3], u16)> = s.drawn.iter().map(|&i| &s.parts[i as usize]).map(|p| (p.at, p.state)).collect();
     let was = std::mem::replace(&mut s.shown, now);
-    if was.len() == s.shown.len() && was.iter().zip(&s.shown).all(|(a, b)| a.0 == b.0) {
+    let same = |(a, b): (&([i32; 3], u16), &([i32; 3], u16))| a.0 == b.0 && is_apart(a.1) == is_apart(b.1);
+    if was.len() == s.shown.len() && was.iter().zip(&s.shown).all(same) {
         s.restated.extend((0..was.len()).filter(|&n| was[n].1 != s.shown[n].1).map(|n| n as u16));
         s.restated.sort_unstable();
         s.restated.dedup();
@@ -475,6 +477,7 @@ impl Moving {
         let mut d = Data::new(id::BLOCK_DISPLAY);
         super::display::define(&mut d, id::BLOCK_DISPLAY);
         d.set(meta::BLOCK_DISPLAY_BLOCK_STATE, Value::State(p.state));
+        d.set_apart(is_apart(p.state));
         // A block display draws its block from the corner.
         let corner = turn::turned(self.lead_turn, p.at.map(|v| v as f64 - 0.5));
         d.set(meta::DISPLAY_TRANSLATION, Value::Vec3(corner.map(|v| v as f32)));

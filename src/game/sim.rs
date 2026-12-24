@@ -349,6 +349,8 @@ mod structure_clicks;
 mod structure_shots;
 mod structure_solids;
 #[cfg(test)]
+mod plugin_apart_tests;
+#[cfg(test)]
 mod structure_click_tests;
 #[cfg(test)]
 mod structure_shot_tests;

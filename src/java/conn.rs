@@ -5,7 +5,7 @@ use super::packets::{JavaPut, angle, cb, offline_uuid, sb, status_json, unpack_b
 use super::signed;
 use farewell::{Listens, Stage};
 use crate::config::Config;
-use crate::data::java_blocks::shown;
+use crate::data::java_blocks::{shown, shown_moving};
 use crate::data::{self, generated as ids};
 use crate::game::command_out::{CmdEvent, TeamInfo};
 use crate::game::hashed::Hashed;
@@ -29,6 +29,7 @@ use uuid::Uuid;
 /// The team of what must not shove the client's player (`Event::ShoveNobody`).
 const STILL: &str = "flint.still";
 
+pub(crate) mod apart;
 mod blockfx;
 mod bossbars;
 mod cmd;
@@ -1482,7 +1483,7 @@ fn entity_values(e: &EntitySnapshot, since: Since) -> Vec<u8> {
             if *state != old_state {
                 b.u8(9);
                 b.var(ser::BLOCK_STATE);
-                b.var(shown(*state) as i32);
+                b.var(shown_moving(*state) as i32);
             }
         }
     }
@@ -1522,6 +1523,8 @@ struct Play {
     far_sent: HashSet<ChunkPos>,
     /// The blocks the client is shown in place of the real ones.
     mirages: crate::game::mirage::Mirages,
+    /// The entities that are the looks of some of the plugins' blocks.
+    apart: apart::Apart,
     /// Tells the world which chunks are wanted here (the generator drops the rest).
     viewer: crate::world::view::Viewer,
     /// Generated chunks as they become ready (None in superflat worlds).
@@ -1667,6 +1670,7 @@ impl Play {
             loaded: Default::default(),
             far_sent: HashSet::new(),
             mirages: Default::default(),
+            apart: Default::default(),
             viewer: Default::default(),
             chunks_rx: Some(join.world.chunks_ready()),
             dim: join.dim,
@@ -1725,7 +1729,7 @@ impl Play {
 
     /// Everything the next server process needs to carry this connection on.
     fn record(&self, peer: SocketAddr) -> Record {
-        let mut entities: Vec<i32> = self.entities.iter().copied().chain(self.mobs.iter().copied()).collect();
+        let mut entities: Vec<i32> = self.entities.iter().copied().chain(self.mobs.iter().copied()).chain(self.apart.ids()).collect();
         entities.sort_unstable();
         entities.dedup();
         Record {
@@ -1923,6 +1927,7 @@ impl Play {
         self.loaded.clear();
         self.far_sent.clear();
         self.mirages.clear();
+        self.apart.clear();
         self.view_for_world();
         self.entities.clear();
         self.mobs.clear();
@@ -2450,7 +2455,7 @@ impl Play {
             EntityKind::Tnt { .. } => data::items::entity_type("tnt"),
         };
         // A falling block's spawn data is the block state it shows.
-        let spawn_data = if let EntityKind::FallingBlock(s) = e.kind { shown(s) as i32 } else { 0 };
+        let spawn_data = if let EntityKind::FallingBlock(s) = e.kind { shown_moving(s) as i32 } else { 0 };
         self.c.send(cb::ADD_ENTITY, |b| {
             b.var(e.id);
             b.uuid(&e.uuid);
@@ -2543,6 +2548,7 @@ impl Play {
             self.loaded.remove(&p);
             self.far_sent.remove(&p);
             self.c.send(cb::FORGET_LEVEL_CHUNK, |b| b.i64_be((p.x as u32 as i64) | ((p.z as u32 as i64) << 32)));
+            self.apart_out(p);
         }
         self.viewer.see(&self.world, self.real_chunks());
         self.send_missing_chunks();
@@ -2603,6 +2609,7 @@ impl Play {
         }
         for (p, ..) in &ready {
             self.show_mirages(*p, &self.mirages.of_chunk(*p, &self.world));
+            self.apart_in(*p);
         }
     }
 
@@ -2613,6 +2620,7 @@ impl Play {
             let [x, _, z] = part[0].0;
             self.show_mirages(ChunkPos::of_block(x, z), part);
         }
+        self.apart_changed(list.iter().map(|(pos, _)| *pos));
     }
 
     /// Show the client blocks that are not there, in a chunk it has as it really is.
@@ -3228,6 +3236,7 @@ impl Play {
                 b.block_pos(x, y, z);
                 b.var(shown(state) as i32);
             });
+            self.apart_changed(std::iter::once(at));
         }
         self.slow_dig_block_changed(at);
     }
@@ -3236,6 +3245,7 @@ impl Play {
     fn blocks_changed(&mut self, s: &SectionChange) {
         if self.loaded.contains(&ChunkPos { x: s.section[0], z: s.section[2] }) {
             super::sections::send(s, &self.mirages, &mut self.c.wr);
+            self.apart_changed(s.blocks.iter().map(|&(at, ..)| s.pos(at)));
         }
         if self.in_slow_dig() {
             for &(at, ..) in &s.blocks {
@@ -3367,6 +3377,7 @@ impl Play {
                     let chunk = ChunkPos::of_block(pos[0], pos[2]);
                     if let Some(state) = state {
                         self.show_mirages(chunk, &[(pos, state)]);
+                        self.apart_changed(std::iter::once(pos));
                     } else if !self.world.is_loaded(chunk) && self.loaded.remove(&chunk) {
                         // The game does not have the real one at hand: the client gets the whole
                         // chunk again when it is there.

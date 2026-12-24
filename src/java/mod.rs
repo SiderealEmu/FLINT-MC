@@ -3,7 +3,7 @@
 pub mod auth;
 mod cfb8;
 mod codec;
-mod conn;
+pub(crate) mod conn;
 mod http;
 mod keys;
 mod lan;
