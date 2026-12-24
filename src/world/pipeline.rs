@@ -1149,8 +1149,11 @@ impl LightView for Area<'_> {
     fn chunk_mut(&mut self, slot: usize) -> &mut Chunk {
         self.chunks[slot]
     }
-    fn corner(&self) -> (i32, i32) {
-        (self.cx * 16, self.cz * 16)
+    fn origin(&self) -> (i32, i32) {
+        (self.cx * 16 - 16, self.cz * 16 - 16)
+    }
+    fn dim(&self) -> super::dim::Dim {
+        self.chunks[4].dim
     }
     fn column_top(&self, x: i32, z: i32) -> i32 {
         self.slot(x, z).map_or(i32::MAX, |i| self.chunks[i].column_top(x & 15, z & 15))

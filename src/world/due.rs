@@ -13,7 +13,6 @@ use super::light::{self, LightView, Queues};
 use super::{ChunkPos, LiveChunk, World, chunk};
 use crate::data::generated as ids;
 use parking_lot::{MappedRwLockWriteGuard, Mutex};
-use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -30,8 +29,8 @@ pub(super) struct Due {
 struct List {
     /// The changed blocks of each chunk.
     cells: rustc_hash::FxHashMap<ChunkPos, Cells>,
-    /// The chunk being worked on, no longer in `cells`.
-    now: Option<ChunkPos>,
+    /// The chunks being worked on, no longer in `cells`.
+    now: Vec<ChunkPos>,
 }
 
 #[derive(Default)]
@@ -132,7 +131,7 @@ impl Due {
     fn is_near(&self, pos: ChunkPos) -> bool {
         let near = |p: &ChunkPos| (p.x - pos.x).abs() <= 1 && (p.z - pos.z).abs() <= 1;
         let l = self.list.lock();
-        l.now.as_ref().is_some_and(near)
+        l.now.iter().any(near)
             || match l.cells.len() {
                 0..9 => l.cells.keys().any(near),
                 _ => (0..9).any(|i| l.cells.contains_key(&beside(pos, i))),
@@ -169,74 +168,101 @@ impl World {
                 }
                 l.cells.keys().copied().collect()
             };
-            todo.sort_unstable_by_key(|p| (p.z, p.x));
-            for pos in todo {
-                self.light_chunk(pos, &mut q);
+            todo.retain(|p| self.needs_light(*p));
+            // Lamps and machines often fill many chunks that lie side by side. Lit together, each
+            // place gets its light once, and not once for every chunk near it.
+            todo.sort_unstable_by_key(|p| (p.z.div_euclid(TOGETHER), p.x.div_euclid(TOGETHER), p.z, p.x));
+            for some in todo.chunk_by(|a, b| (a.x.div_euclid(TOGETHER), a.z.div_euclid(TOGETHER)) == (b.x.div_euclid(TOGETHER), b.z.div_euclid(TOGETHER))) {
+                self.light_chunks(some, &mut q);
             }
         }
     }
 
-    /// Light what changed in one chunk, there and in the ones around it.
-    fn light_chunk(&self, pos: ChunkPos, q: &mut Queues) {
-        let Some(live) = self.loaded(pos) else {
-            self.due.list.lock().cells.remove(&pos);
-            return;
-        };
-        let mut mid = live.chunk.write();
-        // (Its blocks cannot change now, so the list and the blocks are of the same moment.)
-        let mut cells = {
+    /// Whether anything in a chunk shines or shades otherwise than when it was last lit. If not,
+    /// it is taken off the list (and the chunks around it are left alone).
+    fn needs_light(&self, pos: ChunkPos) -> bool {
+        let live = self.loaded(pos);
+        // (Its blocks cannot change while it is held.)
+        let c = live.as_ref().map(|l| l.chunk.read());
+        let mut l = self.due.list.lock();
+        let Some(cells) = l.cells.get_mut(&pos) else { return false };
+        if let Some(c) = c {
+            cells.tidy();
+            if cells.list.iter().any(|&(at, old)| {
+                let (x, ly, z) = place(at);
+                differs(old, c.block(x, ly, z).unwrap_or(ids::AIR))
+            }) {
+                return true;
+            }
+        }
+        l.cells.remove(&pos);
+        false
+    }
+
+    /// Light what changed in some chunks, there and in the ones around them.
+    fn light_chunks(&self, due: &[ChunkPos], q: &mut Queues) {
+        let near = |a: &ChunkPos, b: &ChunkPos| (a.x - b.x).abs() <= 1 && (a.z - b.z).abs() <= 1;
+        let low = ChunkPos { x: due.iter().map(|p| p.x).min().unwrap_or(0) - 1, z: due.iter().map(|p| p.z).min().unwrap_or(0) - 1 };
+        let wide = (due.iter().map(|p| p.x).max().unwrap_or(0) + 2 - low.x) as usize;
+        let deep = (due.iter().map(|p| p.z).max().unwrap_or(0) + 2 - low.z) as usize;
+        let at: Vec<ChunkPos> = (0..wide * deep).map(|i| ChunkPos { x: low.x + (i % wide) as i32, z: low.z + (i / wide) as i32 }).collect();
+        // (Light goes no further than one chunk from where something changed.)
+        let lives: Vec<Option<Arc<LiveChunk>>> = at.iter().map(|p| if due.iter().any(|d| near(d, p)) { self.loaded(*p) } else { None }).collect();
+        let mut guards: Vec<Option<MappedRwLockWriteGuard<'_, Arc<Chunk>>>> = lives.iter().map(|l| l.as_ref().map(|l| l.chunk.write())).collect();
+        // (No block here can change now, so the list and the blocks are of the same moment.)
+        let mut changed: Vec<(usize, Cells)> = Vec::with_capacity(due.len());
+        {
             let mut l = self.due.list.lock();
-            let Some(cells) = l.cells.remove(&pos) else { return };
-            l.now = Some(pos);
-            cells
-        };
-        cells.tidy();
-        let mut cells = cells.list;
-        // What is as it was, or shines and shades as it did, needs nothing.
-        cells.retain(|&(c, old)| {
-            let (x, ly, z) = place(c);
-            differs(old, mid.block(x, ly, z).unwrap_or(ids::AIR))
+            for (i, p) in at.iter().enumerate() {
+                if due.contains(p) {
+                    if let Some(cells) = l.cells.remove(p) && guards[i].is_some() {
+                        changed.push((i, cells));
+                        l.now.push(*p);
+                    }
+                }
+            }
+        }
+        let mut cells: Vec<(i32, i32, i32)> = Vec::new();
+        changed.retain_mut(|(i, of)| {
+            let (c, p, before) = (guards[*i].as_ref().expect("it is loaded"), at[*i], cells.len());
+            of.tidy();
+            // What is as it was, or shines and shades as it did, needs nothing.
+            let these = of.list.iter().map(|&(c, old)| (place(c), old)).filter(|&((x, ly, z), old)| differs(old, c.block(x, ly, z).unwrap_or(ids::AIR)));
+            cells.extend(these.map(|((x, ly, z), _)| (p.x * 16 + x, ly, p.z * 16 + z)));
+            cells.len() > before
         });
-        if !cells.is_empty() {
-            let lives: [Option<Arc<LiveChunk>>; 9] = std::array::from_fn(|i| match i {
-                4 => None,
-                _ => self.loaded(beside(pos, i)),
-            });
-            let mut guards: [Option<MappedRwLockWriteGuard<'_, Arc<Chunk>>>; 9] = std::array::from_fn(|i| lives[i].as_ref().map(|l| l.chunk.write()));
+        if !changed.is_empty() {
             {
                 let mut l = self.due.list.lock();
-                for (i, g) in guards.iter().enumerate() {
-                    if let (Some(g), Some(c)) = (g, l.cells.get_mut(&beside(pos, i))) {
+                for (g, p) in guards.iter().zip(&at) {
+                    if let (Some(g), Some(c)) = (g, l.cells.get_mut(p)) {
                         c.pass(g);
                     }
                 }
             }
-            let mut area = Area { cx: pos.x, cz: pos.z, slots: [const { Slot::Away }; 9] };
-            for (i, g) in guards.iter_mut().enumerate() {
-                if let Some(g) = g {
-                    area.slots[i] = Slot::Read(&mut *g);
-                }
-            }
-            area.slots[4] = Slot::Read(&mut mid);
-            let at: Vec<(i32, i32, i32)> = cells.iter().map(|&(c, _)| place(c)).map(|(x, ly, z)| (pos.x * 16 + x, ly, pos.z * 16 + z)).collect();
-            light::blocks_changed(&mut area, &at, q);
-            let written: [bool; 9] = std::array::from_fn(|i| matches!(area.slots[i], Slot::Written(_)));
+            let slots = guards.iter_mut().map(|g| g.as_mut().map_or(Slot::Away, |g| Slot::Read(&mut *g))).collect();
+            let mut area = Area { low, wide, dim: self.dim, slots };
+            light::blocks_changed(&mut area, &cells, q);
+            let written: Vec<usize> = (0..area.slots.len()).filter(|&i| matches!(area.slots[i], Slot::Written(_))).collect();
             drop(area);
             drop(guards);
-            drop(mid);
-            for (i, _) in written.iter().enumerate().filter(|(_, w)| **w) {
-                self.changed(if i == 4 { &live } else { lives[i].as_ref().expect("it was written") });
+            for i in written {
+                self.changed(lives[i].as_ref().expect("it was written"));
             }
         }
-        self.due.list.lock().now = None;
+        self.due.list.lock().now.clear();
     }
 }
 
-/// The 3x3 chunks around changed blocks: their light crosses chunk borders.
+/// Chunks with changes are lit together if they are in the same square of so many by so many.
+const TOGETHER: i32 = 8;
+
+/// The chunks with changed blocks and those around them: their light crosses chunk borders.
 struct Area<'a> {
-    cx: i32,
-    cz: i32,
-    slots: [Slot<'a>; 9],
+    low: ChunkPos,
+    wide: usize,
+    dim: super::dim::Dim,
+    slots: Vec<Slot<'a>>,
 }
 
 enum Slot<'a> {
@@ -265,8 +291,14 @@ impl LightView for Area<'_> {
         let Slot::Written(c) = slot else { panic!("no chunk there") };
         c
     }
-    fn corner(&self) -> (i32, i32) {
-        (self.cx * 16, self.cz * 16)
+    fn origin(&self) -> (i32, i32) {
+        (self.low.x * 16, self.low.z * 16)
+    }
+    fn size(&self) -> (usize, usize) {
+        (self.wide, self.slots.len() / self.wide)
+    }
+    fn dim(&self) -> super::dim::Dim {
+        self.dim
     }
     fn column_top(&self, x: i32, z: i32) -> i32 {
         self.slot(x, z).and_then(|i| self.chunk(i)).map_or(i32::MAX, |c| {
@@ -286,6 +318,7 @@ impl LightView for Area<'_> {
 mod tests {
     use super::*;
     use crate::data::blocks::registry;
+    use std::ops::Range;
 
     /// A flat world with the chunks from -1 to 2 loaded.
     fn world(name: &str) -> (Arc<World>, std::path::PathBuf) {
@@ -335,8 +368,7 @@ mod tests {
         };
         for at in around(0..2) {
             let mut chunks: Vec<Arc<Chunk>> = (0..9).map(|i| fresh(ChunkPos { x: at.x + i % 3 - 1, z: at.z + i / 3 - 1 })).collect();
-            let mut area = Area { cx: at.x, cz: at.z, slots: [const { Slot::Away }; 9] };
-            area.slots.iter_mut().zip(&mut chunks).for_each(|(s, c)| *s = Slot::Read(c));
+            let mut area = Area { low: ChunkPos { x: at.x - 1, z: at.z - 1 }, wide: 3, dim: w.dim, slots: chunks.iter_mut().map(Slot::Read).collect() };
             light::relight_borders(&mut area);
             drop(area);
             let (want, have) = (&chunks[4], w.chunk_if_loaded(at).unwrap());
@@ -359,7 +391,7 @@ mod tests {
             // From a few changes to a few thousand, in a small space so that many meet.
             let (n, up) = (1 << rng.i32(0..12), rng.i32(2..24));
             for _ in 0..n {
-                let at = [rng.i32(0..32), -61 + rng.i32(0..up), rng.i32(0..32)];
+                let at = [rng.i32(-9..32), -61 + rng.i32(0..up), rng.i32(-9..32)];
                 let old = w.get_block(at[0], at[1], at[2]);
                 w.set_block(at[0], at[1], at[2], blocks[rng.usize(..blocks.len())]);
                 match rng.i32(0..100) {
@@ -423,7 +455,7 @@ mod tests {
             let was = w.set_block(16, -61, 8, state).unwrap();
             w.set_block(15, -60, 8, lamp);
             w.set_block(15, -61, 8, ids::AIR);
-            w.light_chunk(a, &mut w.due.working.lock());
+            w.light_chunks(&[a], &mut w.due.working.lock());
             assert!(w.due.list.lock().cells.contains_key(&b), "still to be lit");
             w.set_block(16, -61, 8, was);
             check(&w);
@@ -486,6 +518,11 @@ mod tests {
         run("water of 9x1x9", &full([0, -60, 0], [8, -60, 8]), water, air, false);
         run("water of 9x1x9, asked each", &full([0, -60, 0], [8, -60, 8]), water, air, true);
         run("a layer of lamps 16x16", &full([0, -59, 0], [15, -59, 15]), lamp, air, false);
+        let apart: Vec<_> = (0..121).map(|i| [i % 11 * 6 - 14, -60, i / 11 * 6 - 14]).collect();
+        run("lamps six blocks apart", &apart, lamp, air, false);
+        apart.iter().for_each(|p| _ = w.set_block(p[0], p[1], p[2], lamp));
+        run("one of many lamps", &apart[60..61], air, lamp, false);
+        apart.iter().for_each(|p| _ = w.set_block(p[0], p[1], p[2], air));
         // A hill, and holes in it as explosions leave them.
         for p in full([-8, -60, -8], [40, -40, 40]) {
             w.set_block(p[0], p[1], p[2], stone);

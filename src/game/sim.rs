@@ -666,8 +666,10 @@ const NEVER_PICKED_UP: i16 = 32767;
 /// The age of an item that is only shown for a moment (`makeFakeItem`).
 const GIFT_AGE: i32 = DESPAWN_AGE - 1;
 const SAVE_INTERVAL: u64 = 6000;
-/// How often containers that change all the time are written to the world's copy.
-const STORE_ALL: u64 = 200;
+/// How often, in ticks, containers are looked through for changes the world's copy lacks.
+const STORE_EVERY: u64 = 20;
+/// Every so many of those times one that changes all the time is written to it.
+const STORE_ALL: u64 = 10;
 
 #[derive(Clone)]
 enum Body {
@@ -3208,9 +3210,7 @@ impl Sim {
             self.check_screens();
         }
         self.send_player_moves();
-        if self.tick % 20 == 0 {
-            self.store_containers(self.tick % STORE_ALL == 0);
-        }
+        self.store_containers();
         if self.tick % SAVE_INTERVAL == 0 {
             self.save_mobs(false);
             self.store_gateways();
@@ -3520,19 +3520,33 @@ impl Sim {
 
     /// Write back the containers whose contents changed, those that go on changing (a chest being
     /// filled) only now and then: the world's copy is for the disk, and what is saved is
-    /// brought up to date first (`store_machines`).
-    fn store_containers(&mut self, all: bool) {
-        let mut dirty = Vec::new();
-        for (p, c) in self.containers.each() {
-            if c.version != c.saved {
-                if all || c.looked == c.version || !hopper::unseen(c.ty) {
-                    dirty.push(*p);
+    /// brought up to date first (`store_machines`). There may be thousands of them, so each has
+    /// a turn of its own, by its place.
+    fn store_containers(&mut self) {
+        let since = self.tick % STORE_EVERY;
+        if since == 0 {
+            let turn = self.tick / STORE_EVERY % STORE_ALL;
+            let mut waiting = std::mem::take(&mut self.containers.to_store);
+            let mut seen = Vec::new();
+            for (p, c) in self.containers.each() {
+                if c.version != c.saved {
+                    if !hopper::unseen(c.ty) {
+                        seen.push(*p);
+                    } else if c.looked == c.version || (p[0] + p[1] + p[2]).rem_euclid(STORE_ALL as i32) as u64 == turn {
+                        waiting.push(*p);
+                    }
+                    c.looked = c.version;
                 }
-                c.looked = c.version;
+            }
+            self.containers.to_store = waiting;
+            for pos in seen {
+                self.store_container(pos, false);
             }
         }
-        for pos in dirty {
-            self.store_container(pos, false);
+        for _ in 0..self.containers.to_store.len().div_ceil((STORE_EVERY - since) as usize) {
+            if let Some(pos) = self.containers.to_store.pop() {
+                self.store_container(pos, false);
+            }
         }
     }
 
