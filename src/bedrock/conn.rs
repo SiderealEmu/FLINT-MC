@@ -2708,7 +2708,7 @@ impl Conn {
                 continue;
             };
             // The boat this client moves itself: it knows better where it is.
-            if self.predicts_vehicle && self.vehicle == Some((id, true)) && matches!(u, MobUpdate::Move { .. } | MobUpdate::Motion { .. }) {
+            if self.predicts_vehicle && self.vehicle == Some((id, true)) && matches!(u, MobUpdate::Move { .. } | MobUpdate::Motion { .. } | MobUpdate::Unfelt { .. }) {
                 continue;
             }
             // Now, or later merged with the next ones when the mob is far away and this
