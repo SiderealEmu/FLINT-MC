@@ -198,10 +198,7 @@ impl Conn {
         } else if now + early >= self.tune.next_probe && self.tune.unanswered < 2 {
             self.tune.probe = Some(now);
             self.tune.next_probe = now + PROBE_EVERY;
-            self.send(NETWORK_STACK_LATENCY, |b| {
-                b.i64_le(0);
-                b.bool(true); // needs a response
-            });
+            self.ask_latency(None);
         }
         if !self.tune.tuner.epoch_due(now) {
             return;
@@ -246,6 +243,40 @@ impl Conn {
             self.tune.tuner.latency(sent.elapsed());
             self.tell_ping(sent.elapsed());
         }
+    }
+
+    /// Asks the client's game for an answer, which comes after those to all questions before.
+    pub(super) fn ask_latency(&mut self, stamp: Option<u32>) {
+        // (One that never answers.)
+        if self.pings.len() >= 64 {
+            self.pings.clear();
+        }
+        self.pings.push_back(stamp);
+        self.send(NETWORK_STACK_LATENCY, |b| {
+            b.i64_le(0);
+            b.bool(true); // needs a response
+        });
+    }
+
+    /// `Event::Fence`. (Who shares a screen is not asked: the primary's game answers for the
+    /// connection. The anti-cheat gives them longer.)
+    pub(super) fn ask_when_seen(&mut self, stamp: u32) {
+        if self.split.sub == 0 && self.stage == Stage::Playing {
+            self.ask_latency(Some(stamp));
+        }
+    }
+
+    /// The game hears where the client's clock is, if it has to.
+    pub(super) fn tell_clock(&mut self, tick: Option<u32>) {
+        if let Some(tick) = tick {
+            self.game.send(ToGame::Clock { id: self.id, tick, there: self.tp_wait.is_none().then_some(self.placed) });
+        }
+    }
+
+    /// What the client does next counts by its own time.
+    pub(super) fn acts_now(&mut self) {
+        let tick = self.clock.acts();
+        self.tell_clock(tick);
     }
 
     /// Plugins may ask how far away a player is.

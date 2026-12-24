@@ -457,3 +457,37 @@ fn boats_and_carts_far_from_everybody_stay() {
     let left: Vec<&str> = far.iter().zip(&ids).filter(|(_, id)| t.mobs.list.get(id).is_some_and(|m| !m.removed)).map(|(n, _)| *n).collect();
     assert_eq!(left, ["oak_boat", "minecart", "armor_stand"]);
 }
+
+#[test]
+fn what_is_not_alive_does_not_step_down() {
+    let mut t = sim("boat-off-boat");
+    let _near = join(&mut t, [8.5, GROUND, 8.5]);
+    let below = t.summon("oak_chest_boat", [0.5, GROUND, 0.5]).unwrap();
+    let above = t.summon("oak_boat", [0.5, GROUND, 4.5]).unwrap();
+    assert!(t.start_riding(above, below, true));
+    ticks(&mut t, 2);
+    let sat = t.mobs.list[&above].pos;
+    assert!(sat[1] > GROUND && sat[1] < GROUND + 0.5, "{sat:?}");
+    t.stop_riding(above);
+    assert_eq!(t.mobs.list[&above].pos, sat, "a boat stays where it sat");
+    ticks(&mut t, 5);
+    // They were inside each other: it falls, and they shove each other away.
+    assert_eq!(t.mobs.list[&above].pos[1], GROUND);
+}
+
+#[test]
+fn what_has_no_updates_is_put_there_at_once() {
+    let mut t = sim("cushion-put");
+    let (_a, mut rx) = join(&mut t, [4.5, GROUND, 0.5]);
+    let c = t.summon("cushion", [0.5, GROUND, 0.5]).unwrap();
+    ticks(&mut t, 2);
+    while rx.try_recv().is_ok() {}
+    t.console_command("tp @e[type=cushion] ~ ~ ~1", false);
+    let mut put = 0;
+    while let Ok(e) = rx.try_recv() {
+        if let Event::MobUpdates(l) = &*e {
+            put += l.iter().filter(|u| matches!(u, crate::game::mob::track::MobUpdate::Move { id, path, .. } if *id == c && path.put.is_some())).count();
+        }
+    }
+    assert_eq!(put, 1);
+}

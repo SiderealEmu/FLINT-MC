@@ -385,7 +385,9 @@ what it sends.
   and exhaustion, natural regeneration and starvation, fall and void damage, melee PvP with
   attack cooldown, critical hits, sweeping, knockback and armour, eating, death messages,
   death drops and respawn. Java and Bedrock players fight by one set of rules, Java's by
-  default or Bedrock's ([Combat and reach](combat.md)). Player data (inventory, health,
+  default or Bedrock's ([Combat and reach](combat.md)), and a built-in
+  [anti-cheat](anti-cheat.md) undoes flying, speeding, far reach and too fast digging (for
+  Bedrock players it only writes them to the log by default). Player data (inventory, health,
   food, XP, position) is saved in vanilla's `players/data/<uuid>.dat` format, and vanilla
   26.4.1 reads Flint's saves.
 - Creative mode: Java creative inventory, and Bedrock's creative inventory with
@@ -1457,6 +1459,16 @@ entity_reach_buffer = 3.0 # blocks past a player's own reach a hit still counts 
 block_reach_buffer = 1.0  # the same for breaking, placing and using blocks
 bedrock_cooldown_indicator = "actionbar"   # dots for Bedrock players without the look: actionbar | title | off
 
+[anticheat]               # undoes what no honest game does, see docs/anti-cheat.md
+enabled = true
+movement = "correct"      # correct | watch (only log) | off
+combat = "correct"
+blocks = "correct"
+bedrock = "watch"         # the most that happens to Bedrock players
+tolerance = 1.0           # higher: players get away with more before anything happens
+tell_operators = true
+kick_after = 0            # kick after this many corrections within a minute; 0 = never
+
 [looks]                   # a resource pack gives one edition's players the other's look
 style = "rules"           # rules (follow [combat] rules) | java | bedrock | off
 require_pack = true       # false: players may decline it
@@ -1466,6 +1478,13 @@ attack_indicator = "auto" # where Bedrock players see Java's: auto | crosshair |
 enabled = false
 bind = "0.0.0.0:25575"
 password = ""
+
+[replays]                 # /replay and /watch, see replays.md
+folder = "replays"
+chunks = 8                # land kept around each recorded player, in chunks
+automatic = false         # true: record by itself while anyone is online, an hour a file
+keep_days = 7             # automatic recordings older than this are deleted (0: never)
+max_size_mb = 10240       # and the oldest when all of them take more room (0: no limit)
 
 [plugins]                 # WebAssembly plugins (*.wasm), see plugin-sdk/README.md
 enabled = true
@@ -2751,6 +2770,7 @@ tools/
   link_bench.py      how a join goes over slow, far and lossy lines (network namespaces, Linux and root)
   tune_bot.py        scripted Java players for the device-aware tuning checks
   far_bot.py         scripted Java player for the far terrain checks
+  anticheat_bot.py   scripted cheats, and honest players on bad lines, against the anti-cheat
   fly_bot.py         fast flight at large render distances, with slow frames
   bedrock_diff/      compares Flint with Mojang's Bedrock server, packet by packet (see its README)
 bench/run_bench.py   benchmark harness (Linux; reads /proc)
@@ -2821,6 +2841,8 @@ concrete slabs and stairs, and others), which the game only knows from the serve
   the Bedrock item table, creative inventory layout and block collision shapes. Dragonfly was also the reference for
   Bedrock's server-side inventory and death flow. Registry, tag and block data comes from Mojang's own data
   generator.
+- Flint itself is under the GNU AGPL, version 3; plugins can have any license: see
+  [LICENSING.md](../LICENSING.md). `/source` tells players where the source code is.
 - License texts of the third-party data are in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
   Those of the Rust libraries are added to the copy published with the development build, by
   `.github/scripts/library_licenses.py`, which reads them from Cargo's data.

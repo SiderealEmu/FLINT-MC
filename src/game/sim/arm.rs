@@ -11,6 +11,7 @@ use crate::game::mob::types_gen::id as ty;
 
 /// How an arm moves (`SwingAnimation`): the type's id (0 none, 1 whack, 2 stab) and its ticks.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Motion {
     pub kind: u8,
     pub ticks: i32,
@@ -160,7 +161,7 @@ impl Sim {
         if name.ends_with("_spawn_egg") {
             return used;
         }
-        if matches!(name, "name_tag" | "golden_dandelion") {
+        if used && matches!(name, "name_tag" | "golden_dandelion") {
             return false;
         }
         let wore = matches!(r, Interact::Damage(_));

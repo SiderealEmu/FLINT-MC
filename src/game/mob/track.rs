@@ -11,6 +11,7 @@ use uuid::Uuid;
 
 /// Everything a client needs to show a mob (vanilla `sendPairingData`).
 #[derive(Clone, Debug)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct MobSpawn {
     pub id: i32,
     pub uuid: Uuid,
@@ -49,6 +50,7 @@ pub struct MobSpawn {
 /// How the living got where they are since viewers were last told (`PositionPath`): clients let them
 /// take as long for it. Plain when it took as long as clients assume, straight to the place.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Path {
     /// The ticks the last stretch took; 0: a plain one.
     pub ticks: u16,
@@ -118,6 +120,7 @@ impl Steps {
 
 /// One change to a mob that its viewers need to hear about.
 #[derive(Clone, Debug)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum MobUpdate {
     /// Moved and/or turned. `from` is the base the move is relative to (Java), `to` the
     /// new position; `sync` asks for an absolute position (Java `ENTITY_POSITION_SYNC`), which
@@ -283,6 +286,7 @@ pub fn pack_degrees(a: f32) -> u8 {
 
 /// How a mob's viewers have it once they took in an update.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Stance {
     pub ty: u16,
     pub pos: [f64; 3],
@@ -424,7 +428,7 @@ fn tracked_pos(m: &Mob) -> [f64; 3] {
 /// no updates of their own are put there at once; the others go with their next update.
 pub fn teleported(m: &Mob) -> Option<MobUpdate> {
     use super::types_gen::id;
-    let own = super::projectile::class(m.ty).is_some() || matches!(m.ty, id::END_CRYSTAL | id::AREA_EFFECT_CLOUD | id::LEASH_KNOT);
+    let own = super::projectile::class(m.ty).is_some() || m.t.interval >= i32::MAX as u32 || (m.ty == id::ENDER_DRAGON && m.health <= 0.0);
     own.then(|| MobUpdate::Move {
         id: m.id,
         ty: m.shown_type(),

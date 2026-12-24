@@ -1563,7 +1563,7 @@ fn entity_inside(m: &mut Mob, cx: &mut Cx, met: &Met) {
             combat::hurt(m, cx, Damage::of(DamageKind::Cactus), 1.0);
         }
         Special::WitherRose if m.t.has(super::MobType::LIVING) => {
-            if cx.difficulty != super::Difficulty::Peaceful && !combat::invulnerable_to(m, cx, DamageKind::Wither) {
+            if cx.difficulty != super::Difficulty::Peaceful && !combat::invulnerable_to(m, cx, &Damage::of(DamageKind::Wither)) {
                 combat::add_effect(m, crate::game::effect::Effect::new(effect::WITHER, 40, 0));
             }
         }
@@ -2018,6 +2018,14 @@ pub fn in_wall(m: &Mob, v: &dyn BlockView) -> bool {
     false
 }
 
+/// `LivingEntity.canGlide`: in the air, on nothing and with wings where they are worn.
+fn can_glide(m: &Mob) -> bool {
+    use super::slot;
+    use crate::game::inventory;
+    let worn = [(slot::FEET, inventory::FEET), (slot::LEGS, inventory::LEGS), (slot::CHEST, inventory::CHEST), (slot::HEAD, inventory::HEAD)];
+    !m.on_ground && m.vehicle.is_none() && !m.has_effect(effect::LEVITATION) && worn.iter().any(|&(s, i)| crate::game::sim::elytra::can_glide_using(&m.equipment[s], i))
+}
+
 /// `LivingEntity.aiStep` (`serverAiStep` passed in as `ai`, since only `Mob` has goals).
 pub fn ai_step(m: &mut Mob, cx: &mut Cx, ai: impl FnOnce(&mut Mob, &mut Cx)) {
     if m.no_jump_delay > 0 {
@@ -2058,6 +2066,10 @@ pub fn ai_step(m: &mut Mob, cx: &mut Cx, ai: impl FnOnce(&mut Mob, &mut Cx)) {
         }
     } else {
         m.no_jump_delay = 0;
+    }
+    // `updateFallFlying`: whoever cannot glide any more stops. (Mobs only do because data says so.)
+    if m.data.flag(super::types_gen::meta::ENTITY_SHARED_FLAGS, super::data::flag::FALL_FLYING) && !can_glide(m) {
+        m.set_shared_flag(super::data::flag::FALL_FLYING, false);
     }
     let input = [m.xxa as f64, m.yya as f64, m.zza as f64];
     if m.has_effect(effect::SLOW_FALLING) || m.has_effect(effect::LEVITATION) {

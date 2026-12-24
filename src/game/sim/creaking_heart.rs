@@ -270,8 +270,10 @@ impl Sim {
         match ask {
             Ask::Protected { home } => {
                 if !self.heart_protects(home, id) {
-                    if let Some(m) = self.mobs.list.get_mut(&id).filter(|m| !m.removed) {
+                    if let Some(m) = self.mobs.list.get_mut(&id).filter(|m| !m.removed && m.health > 0.0) {
                         m.set_health(0.0);
+                        // (Vanilla asks before its turn, which is the first of its death then.)
+                        m.death_time += 1;
                     }
                 }
             }

@@ -439,7 +439,12 @@ impl Sim {
         match rules.knockback {
             Flavor::Java => {
                 let extra = h.knock_extra();
-                if extra > 0.0 {
+                if extra > 0.0 && !m.t.has(mob::MobType::LIVING) {
+                    // (Boats, carts and the like are pushed: `Entity.push`.)
+                    let by = extra as f64 * 0.5;
+                    m.mark_moved();
+                    m.vel = [m.vel[0] - h.look[0] * by, m.vel[1] + 0.1, m.vel[2] - h.look[1] * by];
+                } else if extra > 0.0 {
                     mob::combat::knockback(m, extra as f64 * 0.5, h.look[0], h.look[1], blow);
                 }
             }

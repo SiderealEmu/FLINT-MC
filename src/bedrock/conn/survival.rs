@@ -976,6 +976,7 @@ impl Conn {
                     self.game.send(ToGame::SelectSlot { id: self.id, slot: slot as u8 });
                 }
                 if action == 1 && target != self.id {
+                    self.acts_now();
                     self.game.send(ToGame::Attack { id: self.id, target });
                 }
                 if action == 0 && target != self.id {
