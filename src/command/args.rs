@@ -653,10 +653,18 @@ pub fn parse(p: &Parser, r: &mut Reader, ctx: &ParseCtx) -> CResult<Arg> {
         Parser::FloatRange => Arg::FloatRange(selector::read_range_f64(r)?),
         Parser::Particle => {
             let id = r.read_id()?;
-            let Some(ty) = crate::game::particle::by_name(&id) else {
+            let ty = crate::game::particle::by_name(&id);
+            let own = ty.is_none() && crate::plugin::content::get().is_some_and(|c| c.particle(&id).is_some());
+            if ty.is_none() && !own {
                 return Err(CmdError::tr("particle.notFound", vec![t(&id)]).at(r));
-            };
+            }
             let opts = if r.can_read() && r.peek() == '{' { Some(snbt::parse_compound(r)?) } else { None };
+            let Some(ty) = ty else {
+                return match crate::plugin::sparks::options(opts.as_ref()) {
+                    Ok(_) => Ok(Arg::Particle(id, opts)),
+                    Err(e) => Err(CmdError::tr("particle.invalidOptions", vec![t(&e)])),
+                };
+            };
             let name = crate::game::particle::name(ty);
             match crate::game::env_format::particle_options(name, &opts.unwrap_or_default()) {
                 crate::game::codec::Read { val: Some(opts), err: None } => Arg::Particle(id, Some(opts)),

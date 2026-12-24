@@ -30,6 +30,7 @@ use uuid::Uuid;
 const STILL: &str = "flint.still";
 
 pub(crate) mod apart;
+mod sparks;
 mod blockfx;
 mod bossbars;
 mod cmd;
@@ -1537,6 +1538,7 @@ struct Play {
     mirages: crate::game::mirage::Mirages,
     /// The entities that are the looks of some of the plugins' blocks.
     apart: apart::Apart,
+    sparks: sparks::Sparks,
     /// Tells the world which chunks are wanted here (the generator drops the rest).
     viewer: crate::world::view::Viewer,
     /// Generated chunks as they become ready (None in superflat worlds).
@@ -1685,6 +1687,7 @@ impl Play {
             far_sent: HashSet::new(),
             mirages: Default::default(),
             apart: Default::default(),
+            sparks: Default::default(),
             viewer: Default::default(),
             chunks_rx: Some(join.world.chunks_ready()),
             dim: join.dim,
@@ -1744,7 +1747,7 @@ impl Play {
 
     /// Everything the next server process needs to carry this connection on.
     fn record(&self, peer: SocketAddr) -> Record {
-        let mut entities: Vec<i32> = self.entities.iter().copied().chain(self.mobs.iter().copied()).chain(self.apart.ids()).collect();
+        let mut entities: Vec<i32> = self.entities.iter().copied().chain(self.mobs.iter().copied()).chain(self.apart.ids()).chain(self.sparks.ids()).collect();
         entities.sort_unstable();
         entities.dedup();
         Record {
@@ -1821,7 +1824,7 @@ impl Play {
         second.tick().await;
         let (mut received, mut average) = (0u32, 0f32);
         loop {
-            let deadline = self.tune_deadline().into_iter().chain(self.slow_tap).min();
+            let deadline = self.tune_deadline().into_iter().chain(self.slow_tap).chain(self.sparks.deadline()).min();
             // Whoever says too much is not listened to for a moment (`Pace`).
             let deaf = self.c.pace.wait();
             tokio::select! {
@@ -1909,6 +1912,7 @@ impl Play {
                 _ = async { match deadline { Some(d) => tokio::time::sleep_until(d.into()).await, None => std::future::pending().await } } => {}
             }
             self.tune_turn();
+            self.sparks_turn();
             self.slow_tap_over();
             self.c.flush().await?;
             if self.kicked {
@@ -1943,6 +1947,7 @@ impl Play {
         self.far_sent.clear();
         self.mirages.clear();
         self.apart.clear();
+        self.sparks.clear();
         self.view_for_world();
         self.entities.clear();
         self.mobs.clear();

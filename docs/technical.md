@@ -562,6 +562,8 @@ what it sends.
   Wither II for 40 seconds).
 - Bedrock uses server-authoritative inventory (item stack requests): moves, swaps, drops,
   creative picks and creative destroy are checked by the server and answered per request.
+  The drop key (D-pad down) comes as a "normal" inventory transaction instead; the client is
+  told what the slot holds after it, also when the drop is refused.
 - Crafting (both editions): all 1,815 vanilla crafting, cooking, stonecutting and smithing recipes, the 2×2 grid and the crafting table,
   shift-crafting, the recipe book (unlocks, ghost recipes, filling the grid or a furnace)
   and Bedrock's recipe list and auto-craft. That list names smelting and campfire recipes,

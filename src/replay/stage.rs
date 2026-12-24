@@ -284,6 +284,7 @@ pub fn about(ev: &Event) -> About {
             use crate::game::command_out::CmdEvent as C;
             match &**c {
                 C::Sound { pos, .. } | C::Particle { pos, .. } | C::Drifting { pos, .. } => Place(*pos),
+                C::Burst(b) => Place(b.pos),
                 C::SoundFrom { entity: id, .. } | C::SwingArm { id, .. } => Entity(*id),
                 _ => Private,
             }

@@ -139,6 +139,7 @@ pub mod cmd {
         SwingArm { id: i32, hand: u8, kind: u8, duration: i32 },
         Particle { particle: Particle, force: bool, pos: [f64; 3], delta: [f32; 3], speed: f32, count: i32 },
         Drifting { particle: Particle, pos: [f64; 3], spread: [f32; 3], speed: [f32; 3], random: u8 },
+        Burst(crate::plugin::sparks::Burst),
     }
 
     macro_rules! same {
@@ -153,6 +154,9 @@ pub mod cmd {
 
 
     pub fn serialize<S: Serializer>(e: &Arc<CmdEvent>, s: S) -> Result<S::Ok, S::Error> {
+        if let CmdEvent::Burst(b) = &**e {
+            return Shown::Burst(b.clone()).serialize(s);
+        }
         let shown = same!(CmdEvent, Shown, &**e, return Err(serde::ser::Error::custom("not for a recording"));
             Sound { id, range, category, pos, volume, pitch, seed }
             SoundFrom { entity, id, range, category, pos, volume, pitch, seed }
@@ -164,6 +168,9 @@ pub mod cmd {
 
     pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Arc<CmdEvent>, D::Error> {
         let shown = Shown::deserialize(d)?;
+        if let Shown::Burst(b) = shown {
+            return Ok(Arc::new(CmdEvent::Burst(b)));
+        }
         Ok(Arc::new(same!(Shown, CmdEvent, &shown, unreachable!();
             Sound { id, range, category, pos, volume, pitch, seed }
             SoundFrom { entity, id, range, category, pos, volume, pitch, seed }
