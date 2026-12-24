@@ -32,6 +32,7 @@ pub mod far;
 mod hollow;
 pub mod reveal;
 mod heights;
+pub mod held;
 pub mod flat;
 mod packing;
 pub mod pipeline;
@@ -440,7 +441,7 @@ pub struct World {
     packing: packing::Packing,
     /// Which chunks have their neighbours.
     ready: ready::Ready,
-    store: Mutex<RegionStore>,
+    store: Arc<Mutex<RegionStore>>,
     /// Held while a chunk is saved, from looking at it to its being written.
     saving: Mutex<()>,
     #[allow(dead_code)]
@@ -658,6 +659,7 @@ pub(crate) fn write_gzip_nbt(path: &Path, c: &Compound) -> io::Result<()> {
     let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
     gz.write_all(&raw)?;
     let tmp = path.with_extension("dat_new");
+    crate::backup::gate::pass();
     std::fs::write(&tmp, gz.finish()?)?;
     std::fs::rename(tmp, path)
 }
@@ -1039,7 +1041,7 @@ impl World {
             packing,
             ready: Default::default(),
             saving: Mutex::new(()),
-            store: Mutex::new(RegionStore::new(region_dir)),
+            store: RegionStore::shared(&region_dir),
             dir: dir.to_path_buf(),
             spawn: Arc::new(SpawnCell { spawn: Mutex::new(Spawn { set: spawn, now: spawn, searching }), found: Condvar::new() }),
             borders: Arc::new(border::Borders::new()),
@@ -1145,7 +1147,7 @@ impl World {
             packing,
             ready: Default::default(),
             saving: Mutex::new(()),
-            store: Mutex::new(RegionStore::new(d.folder(dir).join("region"))),
+            store: RegionStore::shared(&d.folder(dir).join("region")),
             dir: dir.to_path_buf(),
             spawn: overworld.spawn.clone(),
             borders: overworld.borders.clone(),
@@ -2485,12 +2487,8 @@ impl World {
         if chunk.extra.get(pipeline::MISSING).is_some() {
             return;
         }
-        let mut c = chunk.frame_nbt(pos.x, pos.z);
-        c.insert("InhabitedTime", Tag::Long(l.inhabited.load(Ordering::Relaxed) as i64));
-        ticks::SAVED.iter().for_each(|k| drop(c.remove(k)));
-        self.past.save_heights(pos, &mut c);
         let mut buf = take_buffer();
-        chunk.write_nbt(&c, &mut buf, |buf| self.ticks.lock().write_chunk(pos, buf, self.game_time()));
+        self.saved_form(pos, &chunk, l.inhabited.load(Ordering::Relaxed), &mut buf, |buf| self.ticks.lock().write_chunk(pos, buf, self.game_time()));
         if let Err(e) = region::Raw::pack(&buf).and_then(|r| self.store.lock().write_raw(pos.x, pos.z, r)) {
             log::error!("saving chunk {} {} failed: {e}", pos.x, pos.z);
             l.dirty.store(true, Ordering::Relaxed);
@@ -2502,9 +2500,23 @@ impl World {
         }
     }
 
+    /// A chunk as it is saved. `ticks` writes its scheduled ticks.
+    fn saved_form(&self, pos: ChunkPos, chunk: &Chunk, inhabited: u64, buf: &mut Vec<u8>, ticks: impl FnOnce(&mut Vec<u8>)) {
+        let mut c = chunk.frame_nbt(pos.x, pos.z);
+        c.insert("InhabitedTime", Tag::Long(inhabited as i64));
+        ticks::SAVED.iter().for_each(|k| drop(c.remove(k)));
+        self.past.save_heights(pos, &mut c);
+        chunk.write_nbt(&c, buf, ticks);
+    }
+
     /// Save the chunks at the rim of the generated land that are half made: what their
     /// neighbours' features put into them is nowhere else.
     fn save_begun(&self) {
+        self.save_begun_too(&|_, _| {});
+    }
+
+    /// The same, and `also` gets each of them the way it is saved.
+    fn save_begun_too(&self, also: &dyn Fn(ChunkPos, &region::Raw)) {
         let Some(p) = self.gen_pipeline() else { return };
         p.save_begun(|pos, chunk, heights| {
             let mut c = chunk.to_nbt(pos.x, pos.z);
@@ -2531,7 +2543,11 @@ impl World {
             }
             let mut buf = Vec::with_capacity(16 * 1024);
             nbt::write_root(&c, &mut buf);
-            if let Err(e) = region::Raw::pack(&buf).and_then(|r| self.store.lock().write_raw(pos.x, pos.z, r)) {
+            let write = |r| {
+                also(pos, &r);
+                self.store.lock().write_raw(pos.x, pos.z, r)
+            };
+            if let Err(e) = region::Raw::pack(&buf).and_then(write) {
                 log::error!("saving the begun chunk {} {} failed: {e}", pos.x, pos.z);
             }
         });

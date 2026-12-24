@@ -74,6 +74,7 @@ pub fn write(world: &Path, list: &List) -> io::Result<()> {
     let all: serde_json::Map<String, Value> = list.worlds.iter().map(|(id, m)| (id.clone(), one(m))).collect();
     std::fs::create_dir_all(path.parent().expect("it is in a folder"))?;
     let new = path.with_extension("json.new");
+    crate::backup::gate::pass();
     std::fs::write(&new, serde_json::to_vec_pretty(&json!({"made": list.made, "worlds": all}))?)?;
     std::fs::rename(&new, &path)
 }
@@ -95,7 +96,7 @@ impl Made {
 
 /// Where the files of removed worlds wait to be deleted: next to them, under a name no world
 /// can have.
-const GONE: &str = ".removed-";
+pub const GONE: &str = ".removed-";
 
 /// Where the chunks of the world with this id are.
 pub fn folder(world: &Path, key: &str) -> PathBuf {

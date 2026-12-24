@@ -47,7 +47,7 @@ pub(super) struct Replays {
     shows: Vec<Show>,
     last_show: u32,
     /// The worlds of the shows.
-    stages: Vec<Dim>,
+    pub(super) stages: Vec<Dim>,
     pub watchers: usize,
     /// What the buttons do that somebody has on the screen.
     menus: HashMap<i32, Vec<String>>,

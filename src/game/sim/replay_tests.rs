@@ -135,6 +135,15 @@ fn a_game_is_recorded_and_watched() {
     assert_eq!(stage_of(&s, a.id).get_block(2, y, 2), stone);
     assert_eq!(stage_of(&s, a.id).get_block(2, y - 1, 2), s.worlds.overworld.get_block(2, y - 1, 2));
 
+    // A backup of the world has nothing of it.
+    let stage = stage_of(&s, a.id).entities_dir();
+    let found = crate::backup::take::find(&dir.join("world")).unwrap();
+    assert!(!found.dirs.iter().chain(&found.files).any(|f| f.contains("replay_")), "{found:?}");
+    let m = s.this_moment(Vec::new());
+    assert_eq!(m.worlds.len(), s.worlds.open().len() - 1);
+    assert!(!m.stores.contains_key(&stage));
+    drop(m);
+
     // It goes on: what happened then happens again.
     s.player_command(a.id, "replay resume");
     let mut told = Vec::new();

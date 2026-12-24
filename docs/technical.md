@@ -1505,6 +1505,13 @@ view_distance = 96        # the most a player sees, surface chunks included (rep
 watch = false             # update by itself when the binary on disk changes
 binary = ""               # the binary an update starts; empty = the one that is running
 
+[backup]                  # backups of the world, see docs/backups.md
+every_minutes = 0         # take one by itself this often while somebody plays; 0 = only when asked
+keep_last = 24            # of those taken by themselves: how many of the last stay,
+keep_days = 7             # one of each of so many days,
+keep_weeks = 4            # and one of each of so many weeks
+folder = "backups"        # where they go (a folder in it for each world)
+
 [skins]                   # skins across editions, see docs/skins.md
 java_to_bedrock = true    # Bedrock players see Java skins and capes
 bedrock_to_java = true    # Java players see Bedrock skins (needs a signing service)
@@ -2678,6 +2685,8 @@ identity, so a login naming a player who is already on the console is taken as a
   split-screen console with three players, stay connected
   through two updates in a row and through one that is called off; the checks are listed in
   [live-updates.md](live-updates.md#how-it-is-checked).
+- **Backups:** Java and Bedrock bots stay connected while the world goes back to a backup and
+  forward again ([backups.md](backups.md#how-it-is-checked)).
 - **Bedrock, against Mojang's own server.** [`tools/bedrock_diff`](../tools/bedrock_diff)
   plays eleven scripted sessions (join, movement with a second player watching, digging and
   placing, fall damage, inventory moves, game modes, death and respawn, time and weather, 36
@@ -2713,6 +2722,7 @@ src/
   bedrock/           RakNet, NetherNet (WebRTC, signaling, LAN discovery), login/StartGame/play
   data/              generated ids and mappings (from tools/gen_assets.py)
   plugin/            WebAssembly plugin runtime (wasmtime): loading, sandbox, server calls
+  backup/            backups of the running world, and going back to one (docs/backups.md)
   upgrade/           live updates: handing a running server to a new process (docs/live-updates.md)
 vendor/sctp-proto/   the SCTP library with Flint's own sender (see its FLINT.md)
 plugin-sdk/          plugin format (wit/flint.wit), Rust SDK and example plugins

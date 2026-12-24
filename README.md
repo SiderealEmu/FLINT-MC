@@ -43,6 +43,8 @@ can join too, with nothing to install ([how](docs/older-java.md)).
   chunks on Bedrock for PC, 32 on Java), with no mods.
 - **Update without kicking anyone.** Put the new Flint in place and type `upgrade`. Players stay
   connected ([how](docs/live-updates.md)).
+- **Instant backups.** `/backup now` while everyone plays on, and `/backup restore` takes the
+  world back with nobody disconnected ([how](docs/backups.md)).
 
 ## Plugins
 
@@ -127,8 +129,8 @@ These come after vanilla parity, in roughly this order:
   ([the design](docs/multicore-ticking.md)).
 - **Elastic scaling.** One world shared across several machines, where everyone still sees
   everyone. It's optional: Flint will run just as well on one small machine.
-- **Instant backups and rollbacks.** Quick snapshots, and undoing one player's or one area's
-  changes.
+- **Rollbacks.** Undoing one player's or one area's changes. (Instant [backups](docs/backups.md)
+  are here already.)
 - **Built-in anti-cheat.** Movement and actions checked against exact vanilla physics, on both
   editions.
 - **Automatic TPS-target scaling.** Pick a tick rate, and Flint adjusts its own settings to
@@ -141,7 +143,8 @@ These come after vanilla parity, in roughly this order:
 - [Benchmarks](docs/benchmarks.md): all the numbers, measured again every week.
 - [To-do list](TODO.md): what's done and what's left.
 - Guides: [skins](docs/skins.md), [cross-save](docs/cross-save.md), [combat](docs/combat.md),
-  [replays](docs/replays.md), [consoles](docs/consoles.md), [live updates](docs/live-updates.md) and
+  [replays](docs/replays.md), [consoles](docs/consoles.md),
+  [live updates](docs/live-updates.md), [backups](docs/backups.md) and
   [writing plugins](plugin-sdk/README.md).
 
 ## License

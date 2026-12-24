@@ -930,10 +930,12 @@ for what Flint already does):
 - [x] Multi-core ticking, second part: redstone, water and lava on every core, same results
 - [x] Replays and spectating: record the game, watch it again on Java and Bedrock, or look through
   a player's eyes live ([how to use it](docs/replays.md))
+- [x] Instant backups while people play, and going back to one with everybody still connected
+  ([how it works](docs/backups.md))
 - [x] Players on older Java versions can join, with nothing to install: 1.21 to 26.4
   ([how it looks to them](docs/older-java.md))
 - [ ] The same for Java 1.20 to 1.20.6
 - [ ] The [future additions](README.md#future-additions) in the README, in that order:
-  the rest of multi-core ticking, elastic scaling, backups and rollbacks, anti-cheat, and automatic
+  the rest of multi-core ticking, elastic scaling, rollbacks, anti-cheat, and automatic
   TPS-target scaling (Flint adjusts its own settings to hold a chosen tick rate; after the raw
   speed work)
