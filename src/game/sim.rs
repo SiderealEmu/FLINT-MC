@@ -26,8 +26,12 @@ use rustc_hash::FxHashSet;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Duration;
 
+use apart::Baton;
 pub mod arm;
 mod ahead;
+mod apart;
+#[cfg(test)]
+mod apart_tests;
 mod blocks_ahead;
 mod away;
 mod backups;
@@ -847,6 +851,9 @@ impl Entity {
     }
 }
 
+/// Who can't use which item yet: (player, item) to the tick it ends.
+type Cooldowns = HashMap<(i32, std::borrow::Cow<'static, str>), u64>;
+
 struct Sim {
     /// The active level's world (see levels.rs).
     world: Arc<World>,
@@ -860,6 +867,13 @@ struct Sim {
     levels: Vec<Option<Box<levels::Level>>>,
     entities: moblist::LightList,
     next_id: i32,
+    /// How far apart the numbers it gives out are: levels that tick side by side take turns.
+    stride: i32,
+    /// This simulation has only some of the levels for now, and what it keeps for such times.
+    apart: Option<Box<apart::Apart>>,
+    sides: apart::Sides,
+    /// How long its last tick on its own took (ms).
+    apart_took: f32,
     /// How often players came to a level anew, keeping their id (`Place`).
     arrivals: u32,
     tick: u64,
@@ -888,11 +902,17 @@ struct Sim {
     /// What a block of a moving structure holds, while a hopper or the like is at it.
     loan: Option<structure_contents::Loan>,
     /// Map data loaded so far.
-    maps: super::map::Maps,
+    maps: Baton<super::map::Maps>,
     /// The block update engine (neighbour updates, scheduled ticks, block events).
     eng: update::Engine,
     /// Commands: operators, bans, scoreboard, storage, boss bars.
-    cmd: commands::CmdState,
+    cmd: Baton<commands::CmdState>,
+    /// The chunks that tickets keep, by level.
+    forced: commands::forceload::ForcedLevels,
+    /// The locator bars of the one level that this simulation has (apart.rs).
+    waypoints_here: commands::waypoint::LevelWaypoints,
+    /// Advancement triggers that fire at the end of the tick.
+    adv_later: Vec<commands::triggers::Later>,
     /// Game rules (data/minecraft/game_rules.dat).
     rules: super::rules::Rules,
     /// The world's random sequences (loot and `/random`).
@@ -913,16 +933,16 @@ struct Sim {
     /// Every mob and which players see it.
     mobs: mobs::Mobs,
     /// WebAssembly plugins, and their settings (for `/plugins reload`).
-    plugins: crate::plugin::Plugins,
+    plugins: apart::PluginsHere,
     /// Players who are not here, whom plugins ask for.
     aways: away::Aways,
     cross_save: cross_save::CrossSave,
     replays: replays::Replays,
     plugin_settings: crate::plugin::Settings,
     /// Items each player can't use yet (`ItemCooldowns`): (player, item) to the tick it ends.
-    item_cooldowns: HashMap<(i32, std::borrow::Cow<'static, str>), u64>,
+    item_cooldowns: Baton<Cooldowns>,
     /// End gateway block entities in use (gateway.rs).
-    gateways: gateway::Gateways,
+    gateways: Baton<gateway::Gateways>,
     /// The active level's dragon fight, loaded the first time the End (or another dimension
     /// that has one) ticks (dragon_fight.rs).
     fight: Option<Box<dragon_fight::Fight>>,
@@ -1080,7 +1100,7 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
                 // Each dimension's force-loaded chunks.
                 let here = sim.dim();
                 for d in Dim::all() {
-                    if sim.cmd.forced.any_in(d) {
+                    if sim.forced.any_in(d) {
                         sim.enter(d);
                         sim.keep_forced_loaded();
                     }
@@ -1131,7 +1151,7 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
     });
     sim.each_level(|s| s.save_mobs(true));
     sim.save_all_blocking();
-    sim.cmd.save();
+    sim.save_cmd();
     if let Some(reply) = stopped {
         let _ = reply.send(());
     }
@@ -1162,7 +1182,9 @@ impl Sim {
             }
             settings.gamemode = 3;
         }
-        let mut sim = Sim::bare(worlds, online, settings, cmd, rules, sequences, time, maps);
+        let forced = commands::forceload::ForcedLevels::load(&world.dir);
+        let mut sim = Sim::bare(worlds, online, settings, Some(cmd), rules, sequences, time, Some(maps));
+        sim.forced = forced;
         sim.eng.rand_value = fastrand::i32(..);
         sim.entities.sections.clock = sim.mobs.list.sections.clock.clone();
         sim.next_id = sim.s.first_entity_id.max(1);
@@ -1173,27 +1195,29 @@ impl Sim {
 
     /// One without files: with the overworld as its level and nobody in it.
     #[allow(clippy::too_many_arguments)]
-    fn bare(worlds: Arc<crate::world::Worlds>, online: Arc<AtomicUsize>, s: Settings, cmd: commands::CmdState, rules: super::rules::Rules, sequences: Arc<super::sequences::Sequences>, time: super::time::Time, maps: super::map::Maps) -> Sim {
+    fn bare(worlds: Arc<crate::world::Worlds>, online: Arc<AtomicUsize>, s: Settings, cmd: Option<commands::CmdState>, rules: super::rules::Rules, sequences: Arc<super::sequences::Sequences>, time: super::time::Time, maps: Option<super::map::Maps>) -> Sim {
         let world = worlds.overworld.clone();
-        Sim { rules, sequences, block_answered: None, doer: None, log: None, tongues: Default::default(), click: Default::default(), time, world, s, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, arrivals: 0, tick: 0, turns_due: false, online, any_moved: false, near: Near::keeping(), containers: Default::default(), openers: HashMap::new(), tickers: Default::default(), ticking: Default::default(), tickers_seen: u32::MAX, hopper_used: Default::default(), item_index: (u64::MAX, HashMap::new()), loan: None, maps, eng: Default::default(), cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), aways: Default::default(), cross_save: Default::default(), replays: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), held: Default::default(), debug: Default::default(), parking: false, land: Default::default(), blocks: Default::default(), helper: None }
+        Sim { rules, sequences, block_answered: None, doer: None, log: None, tongues: Default::default(), click: Default::default(), time, world, s, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, arrivals: 0, tick: 0, turns_due: false, online, any_moved: false, near: Near::keeping(), containers: Default::default(), openers: HashMap::new(), tickers: Default::default(), ticking: Default::default(), tickers_seen: u32::MAX, hopper_used: Default::default(), item_index: (u64::MAX, HashMap::new()), loan: None, maps: maps.map_or_else(Baton::away, Baton::new), eng: Default::default(), cmd: cmd.map_or_else(Baton::away, Baton::new), forced: Default::default(), waypoints_here: Default::default(), adv_later: Vec::new(), stride: 1, apart: None, sides: Default::default(), apart_took: 0.0, mobs: mobs::Mobs::default(), plugins: Default::default(), aways: Default::default(), cross_save: Default::default(), replays: Default::default(), plugin_settings: Default::default(), item_cooldowns: Baton::new(HashMap::new()), gateways: Baton::new(HashMap::new()), fight: None, bx: Default::default(), held: Default::default(), debug: Default::default(), parking: false, land: Default::default(), blocks: Default::default(), helper: None }
     }
 }
 
 /// Send an event to the active level's players, or to everyone for events that are not
 /// about a place (chat, the tab list, the clocks).
-fn broadcast_to(players: &Players, ev: Event) {
+fn broadcast_to(players: &Players, ev: Event) -> Option<Arc<Event>> {
     let ev = Arc::new(ev);
     if is_global(&ev) {
         let about = plugin_players::shows(&ev);
         players.overhear_all(&ev);
-        for p in players.all().filter(|p| about.is_none_or(|id| !p.cannot_see.contains(&id))) {
+        for p in players.within_reach().filter(|p| about.is_none_or(|id| !p.cannot_see.contains(&id))) {
             let _ = p.tx.send(ev.clone());
         }
+        Some(ev)
     } else {
         players.overhear(&ev);
         for p in players.values().filter(|p| in_earshot(p, &ev)) {
             let _ = p.tx.send(ev.clone());
         }
+        None
     }
 }
 
@@ -1252,7 +1276,9 @@ impl Sim {
             }
             return;
         }
-        broadcast_to(&self.players, ev);
+        if let Some(ev) = broadcast_to(&self.players, ev) {
+            self.tell_others_later(&ev);
+        }
     }
 
     /// A live update starts (`ToGame::Freeze`): take everyone out as if they had left, but
@@ -1277,7 +1303,7 @@ impl Sim {
         self.stop_plugins(&in_use);
         self.each_level(|s| s.save_mobs(true));
         self.save_all_blocking();
-        self.cmd.save();
+        self.save_cmd();
         self.history_rests();
         log::info!("Game saved and paused for the update ({} player(s) carried over)", players.len());
         super::Frozen { next_entity_id: self.next_id, players }
@@ -1297,7 +1323,7 @@ impl Sim {
 
     fn alloc_id(&mut self) -> i32 {
         let id = self.next_id;
-        self.next_id = self.next_id.wrapping_add(1).max(1);
+        self.next_id = self.next_id.wrapping_add(self.stride).max(1);
         id
     }
 
@@ -2534,7 +2560,7 @@ impl Sim {
             ToGame::Save { reply } => {
                 self.each_level(|s| s.save_mobs(true));
                 self.save_all_blocking();
-                self.cmd.save();
+                self.save_cmd();
                 let _ = reply.send(());
             }
             ToGame::Hold { dirs, reply } => _ = reply.send(self.this_moment(dirs)),
@@ -3061,8 +3087,18 @@ impl Sim {
         // Each level in vanilla's order: the overworld, the Nether, the End, then the others.
         // Asked level by level: something may just have gone into the next one.
         let mut ticked = Vec::with_capacity(3);
+        if runs {
+            ticked.extend(Dim::all().filter(|&d| self.level_ticks(d)));
+            if ticked.len() > 1 && self.keeps_apart(&ticked) {
+                self.tick_side_by_side(&ticked);
+            } else {
+                ticked.clear();
+            }
+        }
         for d in Dim::all() {
-            if self.level_ticks(d) {
+            if ticked.contains(&d) {
+                // (Side by side with the others.)
+            } else if self.level_ticks(d) {
                 self.enter(d);
                 self.tick_one_level(runs);
                 ticked.push(d);
@@ -3074,6 +3110,14 @@ impl Sim {
                 // (Its chunks may unload.)
                 l.eng.living = Default::default();
                 l.mobs.early_spawns = None;
+            }
+        }
+        // (All levels share them.)
+        if !self.plugins.disguises.is_empty() || !self.plugins.screens.marks.is_empty() {
+            for &d in &ticked {
+                self.enter(d);
+                self.tick_plugin_marks();
+                self.tick_disguises();
             }
         }
         self.players_have_their_turns(&ticked, runs);
@@ -3103,7 +3147,7 @@ impl Sim {
             for p in self.players.all() {
                 self.save_player(p, false);
             }
-            self.cmd.save();
+            self.save_cmd();
             self.rules.save();
             self.sequences.save(&self.world.dir);
             self.save_time();
@@ -3195,8 +3239,6 @@ impl Sim {
         self.track_lights();
         // The level's locator bar connections (vanilla updates them as entities move).
         self.tick_waypoints();
-        self.tick_plugin_marks();
-        self.tick_disguises();
     }
 
     /// The players' own turns (`ServerPlayer.doTick`), which vanilla gives them with their
@@ -3296,7 +3338,7 @@ impl Sim {
         let near = self.kept_going();
         let mut turns = Vec::new();
         for (cp, list) in self.world.tickers() {
-            if (self.cmd.forced.blocks_tick((cp.x, cp.z)) || near.iter().any(|&(px, pz)| (cp.x - px).abs() <= dist && (cp.z - pz).abs() <= dist)) && self.surrounded(cp) {
+            if (self.forced.blocks_tick((cp.x, cp.z)) || near.iter().any(|&(px, pz)| (cp.x - px).abs() <= dist && (cp.z - pz).abs() <= dist)) && self.surrounded(cp) {
                 turns.extend(list);
             }
         }
@@ -5256,6 +5298,7 @@ impl Sim {
 
     /// Damage a player. Returns whether it took effect.
     fn hurt(&mut self, id: i32, amount: f32, kind: DamageKind, attacker: Option<i32>, fell: f64) -> bool {
+        self.reach_doer(attacker);
         let from = self.eng.damage_from.take();
         let direct = self.take_direct();
         let shot = from.and_then(|f| f.shot);
@@ -5441,6 +5484,7 @@ impl Sim {
     }
 
     fn die(&mut self, id: i32, blow: &mob::Damage, heard: bool) {
+        self.reach_doer(self.players.get(&id).and_then(|p| p.hurt_by_player).map(|p| p.0));
         let kind = blow.kind;
         if self.use_totem(id, kind) {
             return;

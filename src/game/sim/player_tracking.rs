@@ -61,7 +61,7 @@ impl Sim {
                     at: [w.pos[0], w.pos[2]],
                     range: w.reach(mobs::PLAYER_TRACKING).powi(2),
                     spectator: p.gamemode == 3,
-                    away: self.cmd.cameras.contains_key(&w.id) || p.body_gone(),
+                    away: self.knows().is_none() && self.cmd.cameras.contains_key(&w.id) || p.body_gone(),
                     cannot_see: p.cannot_see.clone(),
                 }
             })

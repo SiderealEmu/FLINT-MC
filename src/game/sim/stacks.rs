@@ -88,7 +88,7 @@ impl Sim {
     /// and whatever rode it gets off. (The caller tells the clients.)
     pub(super) fn remove_light(&mut self, id: i32) -> Option<Entity> {
         let mut e = self.entities.remove(&id)?;
-        self.scores_mob_gone(id, e.uuid, !self.cmd.scores.teams.is_empty());
+        self.scores_mob_gone(id, e.uuid, !self.no_teams());
         let Some(r) = e.ride.as_mut() else { return Some(e) };
         for p in std::mem::take(&mut r.passengers) {
             if self.vehicle_of(p) != Some(id) {

@@ -600,7 +600,7 @@ impl Sim {
         } else if self.mobs.list.get(&passenger).is_some_and(|m| m.removed) {
             self.stop_riding(passenger);
             return false;
-        } else if self.entity_position(passenger).is_some_and(|at| t.awake.at(&self.cmd.forced, &t.region, at)) {
+        } else if self.entity_position(passenger).is_some_and(|at| t.awake.at(&self.forced, &t.region, at)) {
             // Entity.rideTick: no motion of its own, a normal tick, then the seat.
             let dry_below = self.dry_below(vehicle);
             if let Some(m) = self.mobs.list.get_mut(&passenger) {
@@ -776,7 +776,7 @@ impl Sim {
             if let Some(m) = self.mobs.list.get_mut(&p) {
                 m.removed = true;
                 // Saved, not destroyed: scores and teams stay (commands/scores.rs).
-                self.cmd.saved_away.insert(p);
+                self.mobs.saved_away.insert(p);
             } else if let Some(pl) = self.players.get_mut(&p) {
                 pl.vehicle = None;
             } else if self.entities.remove(&p).is_some() {

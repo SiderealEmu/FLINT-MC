@@ -84,7 +84,7 @@ impl Sim {
     fn send_tag(&self, viewer: i32, id: i32, method: u8) {
         let (Some(v), Some(p)) = (self.players.get(&viewer), self.players.get(&id)) else { return };
         let Some(tag) = &p.name_tag else { return };
-        let real = self.cmd.scores.team_of(&p.snap.name);
+        let real = self.teams().team_of(&p.snap.name);
         let same = p.team.is_some() && p.team == v.team;
         let mut info = real.map(Self::team_info).unwrap_or(TeamInfo {
             display: Text::empty(),
@@ -122,7 +122,7 @@ impl Sim {
     /// A player's name tag ends (or the player leaves): clients forget the made-up team and
     /// have them on their real one again.
     pub(super) fn tag_gone(&self, name: &str) {
-        let real = self.cmd.scores.team_of(name).map(|t| t.name.clone());
+        let real = self.teams().team_of(name).map(|t| t.name.clone());
         self.broadcast_all(Event::Cmd(Arc::new(CmdEvent::Team { name: format!("{TAG}{name}"), method: 1, info: None, members: Vec::new() })));
         if let Some(team) = real {
             self.broadcast_all(Event::Cmd(Arc::new(CmdEvent::Team { name: team, method: 3, info: None, members: vec![name.to_string()] })));
@@ -166,7 +166,7 @@ impl Sim {
     /// Put together the name above a player's head for clients that know no teams.
     fn refresh_shown_name(&mut self, id: i32) {
         let Some(p) = self.players.get(&id) else { return };
-        let team = self.cmd.scores.team_of(&p.snap.name);
+        let team = self.teams().team_of(&p.snap.name);
         let team_colour = team.map(|t| t.color).filter(|c| *c < 16);
         let name = match (&p.name_tag, team) {
             (Some(t), _) if t.hidden => String::new(),

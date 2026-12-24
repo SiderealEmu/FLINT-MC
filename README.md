@@ -8,6 +8,8 @@
 **A fast, lightweight Minecraft server where Java and Bedrock players play together, with
 true-to-vanilla gameplay, console split screen and plugins that work on both editions.**
 
+Website: **[flintmc.app](https://flintmc.app)**
+
 > [!WARNING]
 > **Flint is in early, heavy development, and there are still lots of issues.** Expect bugs
 > and missing features, and keep a backup of any world you open with it. The
@@ -131,8 +133,8 @@ explains each one.
 These come after vanilla parity, in roughly this order:
 
 - **Multi-core ticking.** The world runs on every CPU core, with exactly the same results as
-  vanilla. This one is already being built: mobs, redstone, water and lava use every core today
-  ([the design](docs/multicore-ticking.md)).
+  vanilla. This one is already being built: mobs, redstone, water and lava use every core today, and the overworld,
+  the Nether and the End tick side by side ([the design](docs/multicore-ticking.md)).
 - **Elastic scaling.** One world shared across several machines, where everyone still sees
   everyone. It's optional: Flint will run just as well on one small machine.
 - **Automatic TPS-target scaling.** Pick a tick rate, and Flint adjusts its own settings to
