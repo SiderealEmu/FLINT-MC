@@ -16,6 +16,7 @@ use crate::command::args::{Arg, ScoreHolder};
 use crate::command::dispatch::{Stage, Step};
 use crate::command::selector::{Filter, Order, Selector};
 use smallvec::SmallVec;
+use std::sync::Arc;
 
 /// Kinds of things that commands change and beginnings depend on, as bits.
 pub(super) type Kinds = u8;
@@ -79,14 +80,14 @@ fn common(a: &Line, b: &Line) -> u8 {
     if most == 0 {
         return 0;
     }
-    let same_text = a.text.chars().zip(b.text.chars()).take_while(|(a, b)| a == b).count();
-    let alike = |(a, b): &(&Stage, &Stage)| a.end == b.end && a.end <= same_text && a.root == b.root && a.nodes == b.nodes && needs(a).is_some();
+    // (`dispatch::Pool` made them one.)
+    let alike = |(a, b): &(&Arc<Stage>, &Arc<Stage>)| Arc::ptr_eq(a, b) && needs(a).is_some();
     let n = a.stages.iter().zip(&b.stages[..]).take(most).take_while(alike).count();
     // (`run` at the end adds nothing.)
     a.stages[..n].iter().rposition(|s| s.step == Step::Modifier).map_or(0, |i| i as u8 + 1)
 }
 
-fn idle(stages: &[Stage]) -> u8 {
+fn idle(stages: &[Arc<Stage>]) -> u8 {
     let mut n = 0;
     for s in &stages[..stages.len() - 1] {
         match s.step {
@@ -140,7 +141,7 @@ fn needs(st: &Stage) -> Option<Kinds> {
     Some(all)
 }
 
-pub(super) fn all_needs(stages: &[Stage]) -> Kinds {
+pub(super) fn all_needs(stages: &[Arc<Stage>]) -> Kinds {
     stages.iter().fold(0, |all, s| all | needs(s).unwrap_or(ALL))
 }
 
@@ -235,7 +236,7 @@ impl Keeper {
         n <= MOST as u32 && share.keep >> n & 1 != 0 && self.0.last().is_none_or(|k| (k.stages as u32) < n)
     }
 
-    pub fn put(&mut self, stages: &[Stage], needs: Kinds, forked: bool, now: Stamps, sources: Vec<Source>) {
+    pub fn put(&mut self, stages: &[Arc<Stage>], needs: Kinds, forked: bool, now: Stamps, sources: Vec<Source>) {
         let cost = stages.iter().filter(|s| s.step == Step::Modifier).count() as u8;
         self.0.push(Kept { stages: stages.len() as u8, forked, cost, needs, made: now, sources });
     }

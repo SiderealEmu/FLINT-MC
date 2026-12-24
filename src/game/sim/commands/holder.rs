@@ -25,6 +25,11 @@ impl Holder {
         }
     }
 
+    /// The same without a copy of the name.
+    pub fn of_shared(name: &Arc<str>) -> Holder {
+        Self::entity(name).map_or_else(|| Holder::Name(name.clone()), Holder::Entity)
+    }
+
     /// The UUID this is the text of, exactly as `UUID.toString` writes it.
     fn entity(name: &str) -> Option<Uuid> {
         if name.len() != 36 {

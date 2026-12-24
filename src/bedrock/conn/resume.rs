@@ -392,7 +392,7 @@ impl Conn {
         actors.extend(self.decor.actors());
         for (i, m) in self.mobs.iter() {
             if m.form != super::Form::Hidden {
-                actors.push(i as i64);
+                actors.push(crate::bedrock::mobs::actor(i, m) as i64);
             }
             if m.tag.is_some() {
                 actors.push(crate::bedrock::mobs::tag_actor(i) as i64);
@@ -401,6 +401,7 @@ impl Conn {
                 actors.extend((1..=8).map(|k| (i + k) as i64));
             }
         }
+        actors.extend(self.steps.left().map(|i| i as i64));
         if playing {
             actors.extend(self.others.keys().map(|&id| id as i64));
         }

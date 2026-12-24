@@ -1469,9 +1469,9 @@ mod tests {
         assert_eq!(got(&path("arr[1]"), &root), vec![Tag::Int(8)]);
         assert_eq!(got(&path("{a:{}}.a.b[0]"), &root), vec![Tag::Int(1)]);
         let err = path_get_checked(&path("nope.deeper"), &root).unwrap_err();
-        assert_eq!(err.msg.to_plain(), "Found no elements matching nope");
+        assert_eq!(err.msg().to_plain(), "Found no elements matching nope");
         let err = path_get_checked(&path("a.b[5]"), &root).unwrap_err();
-        assert_eq!(err.msg.to_plain(), "Found no elements matching a.b[5]");
+        assert_eq!(err.msg().to_plain(), "Found no elements matching a.b[5]");
     }
 
     #[test]

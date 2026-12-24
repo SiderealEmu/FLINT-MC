@@ -41,6 +41,7 @@ mod plugin_menu;
 mod resume;
 mod scene;
 mod split;
+mod steps;
 mod survival;
 mod trade;
 mod tune;
@@ -415,6 +416,8 @@ struct Conn {
     delayed_links: Vec<(Instant, i32, Vec<u8>)>,
     /// Displays whose animations are played again, and when (`flush_replays`).
     replays: Vec<(Instant, i32)>,
+    /// Blocks that moved.
+    steps: steps::Steps,
     /// Other players whose shield just moved: when TransitionBlocking changes, and to what.
     shield_turns: Vec<(Instant, i32, bool)>,
     /// Mannequins shown here (Bedrock players see them as players): their uuid and the
@@ -737,6 +740,7 @@ impl Conn {
             my_shoulders: [None; 2],
             delayed_links: Vec::new(),
             replays: Vec::new(),
+            steps: Default::default(),
             shield_turns: Vec::new(),
             mannequins: HashMap::new(),
             skins_found: mpsc::unbounded_channel(),
@@ -791,8 +795,8 @@ impl Conn {
             // A client that said more than anybody has to say is listened to more slowly.
             let rest = self.pace.wait();
             let (hear, more) = (rest.is_none() && self.inbox.is_empty(), rest.is_none() && !self.inbox.is_empty());
-            let deadline = [rest.map(|d| Instant::now() + d), self.link.next_deadline(), self.tune_deadline(), self.unveil_deadline(), self.screens_deadline()];
-            let deadline = deadline.into_iter().chain(self.split.subs.iter().flatten().flat_map(|s| [s.screens_deadline(), s.unveil_deadline()])).flatten().min();
+            let deadline = [rest.map(|d| Instant::now() + d), self.link.next_deadline(), self.tune_deadline(), self.unveil_deadline(), self.screens_deadline(), self.steps_deadline()];
+            let deadline = deadline.into_iter().chain(self.split.subs.iter().flatten().flat_map(|s| [s.screens_deadline(), s.unveil_deadline(), s.steps_deadline()])).flatten().min();
             let [sub1, sub2, sub3] = &mut self.split.subs;
             tokio::select! {
                 d = rx.recv(), if hear => {
@@ -854,6 +858,7 @@ impl Conn {
             self.tune_turn();
             self.unveil_turn();
             self.screens_turn();
+            self.steps_turn();
             self.own_body_turn();
             self.pictures_turn();
             self.pieces_turn()?;
@@ -2648,9 +2653,8 @@ impl Conn {
     /// A mob this client shows goes, with a dragon's part hit boxes.
     fn hide_mob(&mut self, id: i32, shown: &super::mobs::Shown) {
         self.mannequins.remove(&id);
-        for (pid, body) in super::mobs::gone(id, shown) {
-            self.send(pid, |b| b.extend_from_slice(&body));
-        }
+        let left = self.steps.forget(id).into_iter().map(super::mobs::remove);
+        self.send_all(left.chain(super::mobs::gone(id, shown)));
     }
 
     /// What changed on mobs this tick.
@@ -2724,7 +2728,11 @@ impl Conn {
         let id = u.id();
         let Some(shown) = self.mobs.get_mut(&id) else { return };
         super::mobs::update(u, shown, out);
+        self.note_step(id);
+        let Some(shown) = self.mobs.get_mut(&id) else { return };
         if std::mem::take(&mut shown.anew) {
+            // (First of all: the new actor may have the number of one that was to go.)
+            out.splice(..0, self.steps.forget(id).into_iter().map(super::mobs::remove));
             if shown.held.is_some() {
                 self.replays.push((Instant::now() + REPLAY, id));
             }
@@ -3101,7 +3109,7 @@ impl Conn {
         self.records_end();
         for (i, m) in std::mem::take(&mut self.mobs).iter() {
             if m.form != Form::Hidden {
-                gone.push(i as i64);
+                gone.push(super::mobs::actor(i, m) as i64);
             }
             if m.tag.is_some() {
                 gone.push(super::mobs::tag_actor(i) as i64);
@@ -3110,6 +3118,7 @@ impl Conn {
                 gone.extend((1..=8).map(|k| (i + k) as i64));
             }
         }
+        gone.extend(self.steps.clear().into_iter().map(|i| i as i64));
         gone.extend(self.others.drain().map(|(id, _)| id as i64));
         self.bodies.clear();
         for id in gone {

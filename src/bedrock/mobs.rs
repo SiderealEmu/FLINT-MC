@@ -390,6 +390,8 @@ pub struct Shown {
     pub shift: [f64; 3],
     pub display: Option<std::sync::Arc<Synced>>,
     pub dim: i32,
+    /// A block that has to come anew to be seen elsewhere (`conn::steps`).
+    still: Option<Still>,
     /// How a display is shown, and what a fox that holds it was told.
     pub form: Form,
     pub held: Option<Box<Told>>,
@@ -412,7 +414,90 @@ pub struct Shown {
     health: [f32; 2],
 }
 
+/// How a client has a block that stays where it came.
+#[derive(Clone, Copy, Debug)]
+struct Still {
+    /// It is drawn by the second of its two actors.
+    second: bool,
+    at: [f64; 3],
+    block: (Option<i32>, f32),
+    /// What it moves with: its structure, or it alone.
+    group: i32,
+}
+
+/// How far a block is from where a client draws it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Lag {
+    None,
+    Near,
+    Far,
+}
+
+/// The bit that tells the numbers of a block's two actors apart.
+const SECOND: i32 = 0x2000_0000;
+
+/// The actor that shows an entity now.
+pub fn actor(id: i32, shown: &Shown) -> i32 {
+    if shown.still.is_some_and(|s| s.second) { id ^ SECOND } else { id }
+}
+
+/// The entity an actor shows, if it is the second one of a block.
+pub fn block_of(actor: i32) -> i32 {
+    if actor & SECOND != 0 { actor ^ SECOND } else { actor }
+}
+
+/// Whether an actor is one of the two of this entity's block.
+pub fn same_block(actor: i32, id: i32) -> bool {
+    actor | SECOND == id | SECOND
+}
+
+/// The block a display shows, and how high it is to stand on.
+fn block_drawn(d: &Synced, yaw: f32, pitch: f32) -> (Option<i32>, f32) {
+    super::display::look(d, yaw, pitch).map_or((None, 0.0), |l| (l.variant, l.height))
+}
+
+/// A block's step to where it is now: the actor that is to go, and the one that comes.
+pub fn step(id: i32, shown: &mut Shown) -> Option<(i32, Vec<(u32, Vec<u8>)>)> {
+    let (old, data) = (actor(id, shown), shown.display.clone()?);
+    let still = shown.still.as_mut()?;
+    still.second ^= true;
+    still.at = [0, 1, 2].map(|i| shown.pos[i] + shown.shift[i]);
+    still.block = block_drawn(&data, shown.yaw, shown.pitch);
+    let shift = super::display::shift(&data, shown.yaw, shown.pitch);
+    let (pos, new) = ([0, 1, 2].map(|i| still.at[i] - shift[i]), actor(id, shown));
+    shown.sent = metadata(&data, new, [shown.yaw, shown.pitch]).prints();
+    Some((old, add_actor(&spawned(new, data, pos, [shown.yaw, shown.pitch]))))
+}
+
+/// What a block moves with, and how far it is from where the client has it.
+pub fn lags(shown: &Shown) -> Option<(i32, Lag)> {
+    let still = shown.still.as_ref()?;
+    let d2: f64 = (0..3).map(|i| (shown.pos[i] + shown.shift[i] - still.at[i]).powi(2)).sum();
+    let other = shown.display.as_ref().is_some_and(|d| block_drawn(d, shown.yaw, shown.pitch) != still.block);
+    let lag = if other || d2 >= STEP * STEP {
+        Lag::Far
+    } else if d2 > 0.01 * 0.01 {
+        Lag::Near
+    } else {
+        Lag::None
+    };
+    Some((still.group, lag))
+}
+
+/// How far a block moves before it is drawn there.
+const STEP: f64 = 0.25;
+
 impl Shown {
+    /// The block a display is to be drawn as by itself, from here on.
+    fn stand_still(&mut self, id: i32, group: i32) {
+        let Some(d) = self.display.as_ref().filter(|d| d.ty == ty::BLOCK_DISPLAY && self.form == Form::Own) else {
+            self.still = None;
+            return;
+        };
+        let at = [0, 1, 2].map(|i| self.pos[i] + self.shift[i]);
+        self.still = Some(Still { second: false, at, block: block_drawn(d, self.yaw, self.pitch), group: if group == 0 { id } else { group } });
+    }
+
     pub fn of(s: &MobSpawn) -> Shown {
         let display = super::display::bedrock_type(s.ty).map(|_| s.data.clone());
         let form = super::display::form(&s.data, s.yaw, s.pitch);
@@ -423,7 +508,7 @@ impl Shown {
             pos = [pos[0] + shift[0], pos[1] + shift[1], pos[2] + shift[2]];
             shift = [0.0; 3];
         }
-        Shown {
+        let mut shown = Shown {
             ty: s.ty,
             pos,
             yaw: s.yaw,
@@ -441,6 +526,7 @@ impl Shown {
             shift,
             display,
             dim: 0,
+            still: None,
             form,
             held: held(&s.data, form, s.yaw, s.pitch, shift),
             anew: false,
@@ -460,7 +546,9 @@ impl Shown {
                 b.into()
             },
             health: [s.health, s.max_health],
-        }
+        };
+        shown.stand_still(s.id, s.vehicle.filter(|_| s.data.piece.is_some()).unwrap_or(0));
+        shown
     }
 
     /// Takes in an update that goes to every client in the same words (`shared`). False for
@@ -2399,9 +2487,9 @@ pub fn put_motion(b: &mut Vec<u8>, id: i32, vel: [f64; 3]) {
 }
 
 /// Put a shown mob on its seat on something that carries nobody here.
-pub fn seated(id: i32, shown: &mut Shown, pos: [f64; 3]) -> (u32, Vec<u8>) {
+pub fn seated(id: i32, shown: &mut Shown, pos: [f64; 3]) -> Option<(u32, Vec<u8>)> {
     shown.pos = shown_pos(shown.ty, pos);
-    move_absolute(id, shown, false)
+    shown.still.is_none().then(|| move_absolute(id, shown, false))
 }
 
 /// Put a shown mob where the server has it, at once (a refused vehicle move).
@@ -2590,12 +2678,13 @@ fn update_display(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)
     let form = super::display::form(&data, shown.yaw, shown.pitch);
     if form != shown.form {
         if shown.form != Form::Hidden {
-            out.push(remove(id));
+            out.push(remove(actor(id, shown)));
         }
         shown.form = form;
         shown.anew = true;
         shown.shift = super::display::shift(&data, shown.yaw, shown.pitch);
         shown.held = held(&data, form, shown.yaw, shown.pitch, shown.shift);
+        shown.stand_still(id, 0);
         if form != Form::Hidden {
             shown.sent = metadata(&data, id, [shown.yaw, shown.pitch]).prints();
             shown.seen = crate::plugin::models::wall_ticks();
@@ -2612,7 +2701,10 @@ fn update_display(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)
     }
     let mut moved = !data_came;
     if data_came || turned {
-        out.extend(changed_data(id, &data, shown));
+        // (Another block comes as a new actor.)
+        if shown.still.is_none_or(|s| s.block == block_drawn(&data, shown.yaw, shown.pitch)) {
+            out.extend(changed_data(actor(id, shown), &data, shown));
+        }
         match form {
             Form::Held => moved |= pose_held(id, &data, dirty, data_came, shown, out),
             _ => {
@@ -2625,7 +2717,7 @@ fn update_display(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)
             }
         }
     }
-    if moved {
+    if moved && shown.still.is_none() {
         out.push(move_absolute(id, shown, matches!(u, MobUpdate::Move { sync: true, .. })));
     }
 }
@@ -2702,23 +2794,7 @@ fn update_actor(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>)
             out.push((SET_ACTOR_MOTION, b));
         }
         // A block of a moving structure: the rest of its data is how Java clients turn it.
-        MobUpdate::Data { id, data, .. } if data.piece.is_some() => {
-            use crate::game::mob::decor::moving::Piece;
-            let state = |d: &Synced| match d.piece {
-                Some(Piece::Block { state, .. }) => Some(state),
-                _ => None,
-            };
-            if shown.display.as_deref().and_then(state) != state(data) {
-                let mut b = Vec::new();
-                b.uvar64(*id as u64);
-                metadata(data, *id, [0.0; 2]).write(&mut b);
-                b.uvar(0);
-                b.uvar(0);
-                b.uvar64(0);
-                out.push((SET_ACTOR_DATA, b));
-            }
-            shown.display = Some(data.clone());
-        }
+        MobUpdate::Data { data, .. } if data.piece.is_some() => shown.display = Some(data.clone()),
         MobUpdate::Data { id, data, health, max_health, .. } => {
             out.extend(changed_data(*id, data, shown));
             if std::mem::replace(&mut shown.asleep, asleep(data)) && !shown.asleep {
@@ -2879,7 +2955,9 @@ fn update_actor(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>)
             shown.pitch = *pitch;
             shown.head_yaw = *yaw;
             shown.on_ground = false;
-            out.push(move_absolute(*id, shown, false));
+            if shown.still.is_none() {
+                out.push(move_absolute(*id, shown, false));
+            }
         }
     }
 }
@@ -2926,7 +3004,7 @@ pub fn gone(id: i32, shown: &Shown) -> Vec<(u32, Vec<u8>)> {
         out.push(remove(tag_actor(id)));
     }
     if shown.form != Form::Hidden {
-        out.push(remove(id));
+        out.push(remove(actor(id, shown)));
     }
     if shown.ty == ty::ENDER_DRAGON {
         out.extend((1..=8).map(|i| remove(id + i)));
@@ -3312,6 +3390,46 @@ mod tests {
         }
         // An armor stand falls.
         assert_eq!(flags_of(&Synced::new(ty::ARMOR_STAND)) & (1 << bf::HAS_GRAVITY | 1 << bf::NO_AI), 1 << bf::HAS_GRAVITY);
+    }
+
+    /// A client never moves a block that does not fall: it is told of no move, and gets the
+    /// block anew under its other number.
+    #[test]
+    fn a_block_that_moves_comes_anew() {
+        use crate::game::mob::decor::moving::Piece;
+        let mut d = Synced::new(ty::BLOCK_DISPLAY);
+        d.piece = Some(Piece::Block { state: 1, at: [2.0, -0.5, 0.0], tall: 0.0 });
+        let mut s = spawn(d.clone());
+        (s.vehicle, s.pos) = (Some(8), [0.5, 64.5, 0.5]);
+        let mut shown = Shown::of(&s);
+        let mut tell = |shown: &mut Shown, u: MobUpdate| {
+            let mut out = Vec::new();
+            update(&u, shown, &mut out);
+            assert!(out.is_empty());
+        };
+        assert_eq!(lags(&shown), Some((8, Lag::None)));
+        let fly = |x: f64| MobUpdate::Flight { id: 9, pos: [x, 64.0, 0.5], yaw: 0.0, pitch: 0.0 };
+        tell(&mut shown, fly(2.6));
+        assert_eq!(lags(&shown), Some((8, Lag::Near)));
+        tell(&mut shown, fly(3.0));
+        assert_eq!(lags(&shown), Some((8, Lag::Far)));
+        let (old, body) = step(9, &mut shown).unwrap();
+        assert_eq!((old, body.len(), body[0].0), (9, 1, ADD_ACTOR));
+        assert_eq!((actor(9, &shown), block_of(9 | SECOND), lags(&shown)), (9 | SECOND, 9, Some((8, Lag::None))));
+        // (After its two numbers and its kind: where it is.)
+        let mut r = crate::net::buf::Reader::new(&body[0].1);
+        (r.zz64().unwrap(), r.uvar64().unwrap());
+        assert_eq!(r.str(64).unwrap(), "minecraft:falling_block");
+        assert_eq!([r.f32_le().unwrap(), r.f32_le().unwrap(), r.f32_le().unwrap()], [3.0, 64.0, 0.5]);
+        // As another block, or one to stand on.
+        for (state, tall) in [(2, 0.0), (1, 1.0)] {
+            d.piece = Some(Piece::Block { state, at: [2.0, -0.5, 0.0], tall });
+            tell(&mut shown, MobUpdate::Data { id: 9, data: d.clone().into(), dirty: 1, health: 0.0, max_health: 0.0 });
+            assert_eq!(lags(&shown), Some((8, Lag::Far)));
+        }
+        assert_eq!(step(9, &mut shown).unwrap().0, 9 | SECOND);
+        assert_eq!(gone(9, &shown).len(), 1);
+        assert_eq!(actor(9, &shown), 9);
     }
 
     #[test]

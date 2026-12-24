@@ -156,7 +156,7 @@ pub fn read_range_i64(r: &mut Reader) -> CResult<Range<i64>> {
     sorted_range(r, |s| s.parse::<i32>().ok().map(|v| v as i64), "parsing.int.invalid")
 }
 
-fn sorted_range<T: Copy + PartialOrd>(r: &mut Reader, conv: impl Fn(&str) -> Option<T>, invalid: &str) -> CResult<Range<T>> {
+fn sorted_range<T: Copy + PartialOrd>(r: &mut Reader, conv: impl Fn(&str) -> Option<T>, invalid: &'static str) -> CResult<Range<T>> {
     let start = r.pos;
     match read_range(r, conv, invalid)? {
         (Some(a), Some(b)) if a > b => {
@@ -167,7 +167,7 @@ fn sorted_range<T: Copy + PartialOrd>(r: &mut Reader, conv: impl Fn(&str) -> Opt
     }
 }
 
-fn read_range<T: Copy>(r: &mut Reader, conv: impl Fn(&str) -> Option<T>, invalid: &str) -> CResult<Range<T>> {
+fn read_range<T: Copy>(r: &mut Reader, conv: impl Fn(&str) -> Option<T>, invalid: &'static str) -> CResult<Range<T>> {
     if !r.can_read() {
         return Err(CmdError::key("argument.range.empty").at(r));
     }
