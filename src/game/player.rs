@@ -165,6 +165,9 @@ pub struct Player {
     pub fall_flying: bool,
     pub fall_fly_ticks: i32,
     pub dig: Option<Dig>,
+    /// Where it last began to dig, and when (`destroyPos`, `destroyProgressStart`): it may still
+    /// finish that when it had given it up. And the cracks others heard of last (`lastSentState`).
+    pub dug: ([i32; 3], u64, i8),
     /// A block the client said it finished before the server agreed: it breaks when its
     /// progress reaches 1, whatever is dug by then (`hasDelayedDestroy`).
     pub late_dig: Option<Dig>,
@@ -628,6 +631,7 @@ impl Player {
             fall_flying: false,
             fall_fly_ticks: 0,
             dig: None,
+            dug: Default::default(),
             late_dig: None,
             using: None,
             attack_ticker: 0,
@@ -987,6 +991,17 @@ impl Player {
         (self.xp_level * 7).min(100)
     }
 
+    /// Four points of exhaustion cost one of saturation, or else one of food (`FoodData.tick`).
+    pub fn tires(&mut self, hungrier: bool) {
+        self.exhaustion -= 4.0;
+        if self.saturation > 0.0 {
+            self.saturation = (self.saturation - 1.0).max(0.0);
+        } else if hungrier {
+            self.food = self.food.saturating_sub(1);
+        }
+        self.health_dirty = true;
+    }
+
     /// `LivingEntity.tickDeath`: a second after dying the body is taken out of the world.
     pub fn body_gone(&self) -> bool {
         self.dead && self.death_ticks >= 20
@@ -1286,6 +1301,7 @@ pub fn write_file(path: &Path, c: &Compound) -> std::io::Result<()> {
     gz.write_all(&raw)?;
     let bytes = gz.finish()?;
     let tmp = path.with_extension("dat_tmp");
+    crate::backup::gate::pass();
     std::fs::write(&tmp, &bytes)?;
     if path.exists() {
         let _ = std::fs::rename(path, path.with_extension("dat_old"));

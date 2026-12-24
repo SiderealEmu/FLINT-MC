@@ -6,8 +6,7 @@ sends into what that game understands, and what the game says into today's words
 
 | Versions | Can join |
 |---|---|
-| 26.1 to 26.4 | yes |
-| 1.20 to 1.21.11 | being worked on |
+| 1.20 to 26.4 | yes |
 | 1.19 and older | not planned |
 
 ## What they see
@@ -21,6 +20,9 @@ sends into what that game understands, and what the game says into today's words
   by moving it around: only the picture differs.
 - **Nothing of what came later on their screens.** What a newer version changed in the game
   itself (menus, the look of things, how the player moves) an older game does not have.
+- **Small limits of the oldest games.** Before 1.20.3 a game keeps one resource pack of a
+  server, so where a server sends several, the last one counts. Before 1.20.5 the attack lines
+  of an item that stands in for a newer one are written as "+5" instead of "5".
 
 ## Setting
 

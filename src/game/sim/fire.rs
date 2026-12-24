@@ -361,6 +361,7 @@ impl Sim {
         if fastrand::i32(0..chance) >= burn_odds(old) {
             return;
         }
+        let noted = self.noted_as(super::history::By::Thing("fire"), "");
         if fastrand::i32(0..age + 10) < 5 && !self.is_raining_at(p) {
             let new_age = (age + fastrand::i32(0..5) / 4).min(15);
             let s = self.fire_state_with_age(p, new_age);
@@ -368,6 +369,7 @@ impl Sim {
         } else {
             self.remove_block(p, false);
         }
+        self.noted_back(noted);
         if kind::of(old) == Kind::Tnt {
             self.prime_tnt(p, None);
         }

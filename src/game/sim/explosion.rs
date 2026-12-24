@@ -219,6 +219,7 @@ impl Sim {
     fn explode_now(&mut self, center: [f64; 3], power: f32, fire: bool, interaction: Interaction, source: Option<i32>, by: Option<i32>, special: Special) {
         // Plugins may stop the explosion, or keep it from breaking blocks.
         let Some((interaction, fire)) = self.plugin_explode(center, power, source, interaction, fire) else { return };
+        let noted = self.blast_noted(source, by, interaction == Interaction::Tnt);
         // `ServerExplosion.explode`: the blast is heard first.
         self.game_event(GameEvent::Explode, center, GameCtx::maybe(source));
         let blast = special.blast;
@@ -278,6 +279,7 @@ impl Sim {
                 let _ = p.tx.send(ev.clone());
             }
         }
+        self.noted_back(noted);
     }
 
     /// `Entity.isSilent`.

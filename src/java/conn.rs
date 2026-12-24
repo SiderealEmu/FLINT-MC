@@ -751,25 +751,24 @@ struct Setup {
     has_pack: bool,
 }
 
+/// What the companion mod is told of plugins before it plays: their blocks, how they want the
+/// world to look, and how players' bodies may move.
+pub fn told_mods() -> Vec<Vec<u8>> {
+    let content = content::get();
+    let look = content.and_then(|c| c.look_payload());
+    let moves = content.and_then(|c| crate::plugin::player_moves::payload(c.moves()));
+    [plugin_blocks::companion_table(), look, moves].into_iter().flatten().collect()
+}
+
 /// The configuration state: registries, packs, and what the client says about itself.
 async fn configure(c: &mut Conn, peer: SocketAddr, cfg: &Config, shared: &Shared, dialled: &Dialled, name: &str, uuid: Uuid) -> io::Result<Setup> {
     c.send(cb::CFG_CUSTOM_PAYLOAD, |b| {
         b.str("minecraft:brand");
         b.str("Flint");
     });
-    // Plugin blocks, for the optional companion mod (a plain client drops it unread).
-    if let Some(table) = plugin_blocks::companion_table() {
-        c.send(cb::CFG_CUSTOM_PAYLOAD, |b| b.bytes(&table));
-    }
-    // How plugins want the world to look, for the same mod.
-    if let Some(look) = crate::plugin::content::get().and_then(|c| c.look_payload()) {
-        c.send(cb::CFG_CUSTOM_PAYLOAD, |b| b.bytes(&look));
-    }
-    // How players' bodies may move, for the same mod.
-    if let Some(moves) =
-        crate::plugin::content::get().and_then(|c| crate::plugin::player_moves::payload(c.moves()))
-    {
-        c.send(cb::CFG_CUSTOM_PAYLOAD, |b| b.bytes(&moves));
+    // For the optional companion mod (a plain client drops it unread).
+    for told in told_mods() {
+        c.send(cb::CFG_CUSTOM_PAYLOAD, |b| b.bytes(&told));
     }
     if let Some(link) = &shared.bug_report_link {
         // One known link: Either.left(BUG_REPORT = 0), then the address.
@@ -1052,7 +1051,10 @@ async fn login(
     game.set_listing(id, allows_listing);
     game.send(ToGame::SkinLayers { id, parts: worn.0, left_handed: worn.1 });
     let mut tune = tune::Tune::new(&cfg, peer.ip(), asked.unwrap_or((cfg.max_view() as i32).min(tune::UNSAID_VIEW)), particles);
-    tune.tuner.empty_trip(trip);
+    // (1.20.1 says nothing at the end of the login.)
+    if c.protocol() >= super::older::V1_20_2 {
+        tune.tuner.empty_trip(trip);
+    }
     let view = tune.tuner.view() as u32;
     log::debug!("{name} plays on a {}: view distance {view}, asked for {}", tune.tuner.device.describe(), asked.map_or("the default".to_string(), |v| v.to_string()));
     let mut p = Play::new(c, &cfg, &game, &join, name.into(), uuid, properties, view, tune, sim_view, allows_listing);
@@ -1068,6 +1070,7 @@ async fn login(
     p.set_text_filter(text_filter);
     p.companion = companion;
     p.animates = animates;
+    p.reg.has_mod(companion > 0 || animates);
     p.set_has_pack(has_pack);
     drop(logging_in);
     play(p, peer, rx, join, None).await
@@ -1136,6 +1139,8 @@ pub struct Record {
     mod_channels: Vec<String>,
     /// The client loaded the pack built from what plugins add.
     has_pack: bool,
+    /// Which tags the client has (`tags_told`; 0: not recorded).
+    tags: u64,
     /// Every entity the client was shown.
     entities: Vec<i32>,
     chunks: Vec<[i32; 2]>,
@@ -1155,6 +1160,11 @@ pub struct Record {
     write_cipher: Option<(String, String)>,
     /// The client is of an older version.
     older: Option<super::older::Kept>,
+}
+
+/// A number that tells one set of tags from another (FNV-1a over the packet).
+fn tags_told(body: &[u8]) -> u64 {
+    body.iter().fold(0xcbf2_9ce4_8422_2325, |h, &b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3))
 }
 
 /// A set's members in a fixed order (what the client is told to forget must not depend on
@@ -1299,6 +1309,7 @@ async fn resume(mut c: Conn, rec: Record, mut resume_game: crate::game::Resume, 
     p.answers_the_last = true;
     p.companion = rec.companion;
     p.animates = rec.animates;
+    p.reg.has_mod(rec.companion > 0 || rec.animates);
     p.mod_channels = rec.mod_channels.clone();
     if !p.mod_channels.is_empty() {
         // (The game starts anew, and a client says this only once.)
@@ -1704,6 +1715,7 @@ impl Play {
             animates: self.animates,
             mod_channels: self.mod_channels.clone(),
             has_pack: self.has_pack,
+            tags: tags_told(&data::java_tags_or_vanilla()),
             entities,
             chunks: sorted(self.loaded.iter().map(|p| [p.x, p.z])),
             tab: sorted(self.tab.iter().map(|u| u.to_string())),
@@ -2126,6 +2138,11 @@ impl Play {
             b.bool(locked);
         });
         self.abilities();
+        // (Before the recipes, which may name them.)
+        let tags = data::java_tags_or_vanilla();
+        if rec.tags != tags_told(&tags) {
+            self.c.send(cb::UPDATE_TAGS, |b| b.bytes(&tags));
+        }
         let r = crate::game::recipe::recipes();
         self.c.send(cb::UPDATE_RECIPES, |b| b.bytes(&r.update_recipes));
         let me = PlayerSnapshot { id: self.id, uuid: self.uuid, name: self.name.clone(), edition: Edition::Java, pos: self.pos, gamemode: self.gamemode, properties: self.properties.clone(), bedrock: None, skin: None, equipment: Arc::new(Default::default()), look: Arc::new(crate::game::effect::Look { skin_parts: self.skin.0, ..Default::default() }), attrs: Default::default(), dim: self.dim, shoulders: [None; 2], list_name: None, list_order: 0, shown_name: None, chat_key: None };
@@ -2857,6 +2874,7 @@ impl Play {
                             self.game.send(ToGame::Dig { id: me, action: Dig::WhenDue, x, y, z, face, seq: 0 });
                         }
                     }
+                    1 => self.game.send(dig(Dig::Side)),
                     2 => {
                         self.end_slow_dig();
                         self.game.send(dig(Dig::Abort));
@@ -2870,7 +2888,7 @@ impl Play {
                     9 => self.game.send(ToGame::Stab { id: me }),
                     _ => {}
                 }
-                if seq > 0 && !matches!(action, 0 | 2 | 3) {
+                if seq > 0 && !matches!(action, 0..=3) {
                     self.c.send(cb::BLOCK_CHANGED_ACK, |b| b.var(seq));
                 }
             }
@@ -2884,6 +2902,10 @@ impl Play {
                 let seq = r.var()?;
                 if !(0..6).contains(&face) || !(0..2).contains(&hand) {
                     return Err(err("bad use_item_on"));
+                }
+                if self.awaiting_tp != 0 {
+                    self.game.send(ToGame::ClickTooSoon { id: me, x, y, z, face: face as u8, seq });
+                    return Ok(());
                 }
                 self.game.send(ToGame::UseItemOn { id: me, hand: hand as u8, x, y, z, face: face as u8, cursor, sneaking: self.sneaking, seq });
             }
@@ -2906,6 +2928,12 @@ impl Play {
                 let (x, y, z) = unpack_block_pos(r.i64_be()?);
                 let data = r.bool()?;
                 self.game.send(ToGame::PickBlock { id: me, x, y, z, data });
+            }
+            super::older::PICK_SLOT => {
+                let slot = r.var()?;
+                if (0..36).contains(&slot) {
+                    self.game.send(ToGame::PickSlot { id: me, slot: slot as u8 });
+                }
             }
             sb::PICK_ITEM_FROM_ENTITY => {
                 let (target, data) = (r.var()?, r.bool()?);
@@ -3393,7 +3421,9 @@ impl Play {
                 // The one who broke it has seen it break, unless the server did the
                 // digging for them (a plugin's block).
                 let own = *by == self.id && !self.shows_own_break([*x, *y, *z]);
-                if !own && self.loaded.contains(&ChunkPos::of_block(*x, *z)) && !self.plugin_break_effect([*x, *y, *z], *state) {
+                let off = [self.pos.x - *x as f64, self.pos.y - *y as f64, self.pos.z - *z as f64];
+                let near = off.iter().map(|d| d * d).sum::<f64>() < 64.0 * 64.0; // (`levelEvent`)
+                if !own && near && self.loaded.contains(&ChunkPos::of_block(*x, *z)) && !self.plugin_break_effect([*x, *y, *z], *state) {
                     // `StrawBedBlock.spawnDestroyParticles`: no sound unless someone breaks it.
                     let quiet = *by <= 0 && crate::data::blocks::registry().acts_as(*state) == "straw_bed";
                     self.c.send(cb::LEVEL_EVENT, |b| {
@@ -4237,6 +4267,11 @@ impl Play {
                 self.c.wr.end_shared(wire, &mut run);
             }
             Event::SoundFrom { id, pos, java, volume, pitch, source } if *id != self.id && !self.entities.contains(id) && !self.mobs.contains(id) => {
+                // (Vanilla's client is silent about whom it does not know: a horn from beyond its
+                // view. What is about to appear is heard all the same.)
+                if (pos[0] - self.pos.x).abs().max((pos[2] - self.pos.z).abs()) > self.view as f64 * 16.0 {
+                    return;
+                }
                 self.event(&Event::MobSound { java, bedrock: "", pos: *pos, volume: *volume, pitch: *pitch, source: *source, entity: "", baby: false, block: 0 })
             }
             Event::SoundFrom { id, java, volume, pitch, source, .. } => self.c.send(cb::SOUND_ENTITY, |b| {

@@ -24,11 +24,13 @@ static USE_SMALL_PAGES: extern "C" fn() = {
     use_small_pages
 };
 
+mod backup;
 mod bedrock;
 mod command;
 mod config;
 mod data;
 mod game;
+mod history;
 mod java;
 mod logger;
 mod looks;
@@ -36,6 +38,7 @@ mod management;
 mod memory;
 mod nbt;
 mod net;
+mod open_files;
 mod playtest;
 mod plugin;
 mod query;
@@ -63,6 +66,10 @@ const HELP: &str = "\
 flint [flint.toml]                     runs the server (the file is made if there is none)
 flint [flint.toml] --safeMode          with vanilla's data pack alone
 flint [flint.toml] --check-plugins     says whether this Flint runs the server's plugins, and ends
+flint [flint.toml] --backups           lists the world's backups, and ends
+flint [flint.toml] --backup [name]     takes a backup of a world no server has open, and ends
+flint [flint.toml] --restore <number>  takes the world back to a backup, and ends; with --to <folder>
+                                       it makes a new world of it there and leaves this one alone
 flint --new-plugin <folder>            makes a folder to write a plugin in; once more: renews the SDK in it
 flint --test-plugin                    plays the tests of the plugin in this folder, on both editions
 flint --test-plugin <what> ...         the same with these plugins and tests (files, folders), or tests with this name
@@ -125,6 +132,11 @@ fn main() {
         _ => {}
     }
     logger::init();
+    if upgrade::taking_over() {
+        // Until it has taken over, the running server wants to know what goes wrong here.
+        upgrade::journal::listen();
+    }
+    open_files::allow_many();
     // One of the servers of `--test-plugin`.
     let mut test = (first == Some(playtest::PLAY_ARG)).then(|| {
         logger::keep();
@@ -137,7 +149,9 @@ fn main() {
     // can end instead of waiting in a chain (the oldest one that does this stays as the
     // waiter for the server).
     upgrade::sockets::adopt_orphans();
-    // flint [flint.toml] [--safeMode | --check-plugins]
+    // flint [flint.toml] [--safeMode | --check-plugins | --backup...]
+    let mut args = args;
+    let backups = if test.is_none() { backup::shell::take_args(&mut args) } else { None };
     let path = args.iter().skip(1).find(|a| ![SAFE_MODE_ARG, CHECK_PLUGINS_ARG, playtest::PLAY_ARG].contains(&a.as_str())).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("flint.toml"));
     let mut cfg = match config::Config::load(&path) {
         Ok(c) => c,
@@ -146,6 +160,18 @@ fn main() {
             std::process::exit(1);
         }
     };
+    if let Some(wanted) = backups {
+        std::process::exit(match wanted.and_then(|w| backup::shell::run(w, &cfg.backup, std::path::Path::new(&cfg.world))) {
+            Ok(said) => {
+                println!("{said}");
+                0
+            }
+            Err(e) => {
+                eprintln!("{e}");
+                1
+            }
+        });
+    }
     if let Some((part, _)) = &mut test {
         playtest::settle(&mut cfg, part);
     }
@@ -175,6 +201,12 @@ fn main() {
     }
     let world_dir = std::path::Path::new(&cfg.world);
     // (In a live update the old server still runs the world: `run` does it later.)
+    if !upgrade::taking_over()
+        && let Err(e) = backup::restore::go_on(world_dir)
+    {
+        log::error!("cannot finish taking \"{}\" back to a backup: {e}", cfg.world);
+        std::process::exit(1);
+    }
     if !upgrade::taking_over()
         && let Err(e) = world::datafix::folder::upgrade_world(world_dir)
     {
@@ -265,6 +297,12 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings, test: Option<Ar
     }
     // From here players are waiting, if this is a takeover.
     let taking = std::time::Instant::now();
+    if takeover.is_some()
+        && let Err(e) = backup::restore::go_on(std::path::Path::new(&cfg.world))
+    {
+        log::error!("cannot finish taking \"{}\" back to a backup: {e}", cfg.world);
+        return 1;
+    }
     if takeover.is_some()
         && let Err(e) = world::datafix::folder::upgrade_world(std::path::Path::new(&cfg.world))
     {
@@ -451,6 +489,18 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings, test: Option<Ar
         let info = query::Info { motd: cfg.motd.clone(), world: cfg.world.clone(), max_players: cfg.max_players, port, host_ip: String::new() };
         let _ = query::listen(&cfg.java.bind, cfg.query_port, info, game.clone()).await;
     }
+    // (Kept until the end: then it waits until all is written.)
+    let mut history = None;
+    if cfg.history.enabled {
+        match history::open(&history::file(&cfg.history, std::path::Path::new(&cfg.world)), &cfg.history) {
+            Ok(h) => {
+                game.send(game::ToGame::KeepHistory(h.pen()));
+                history = Some(h);
+            }
+            Err(e) => log::error!("The history of the world is not kept: {e}"),
+        }
+    }
+    let for_backups = backup::Ctx { game: game.clone(), io: io.clone(), settings: cfg.backup.clone() };
     upgrade::init(upgrade::Ctx {
         game: game.clone(),
         cfg: cfg.clone(),
@@ -482,6 +532,11 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings, test: Option<Ar
             game.control.notify().send_bare("server/started");
         }
     }
+    // (A server that took over: once it has the world for good.)
+    if let Some(h) = &history {
+        h.begin(backup::came_from(&cfg.backup, std::path::Path::new(&cfg.world)));
+    }
+    backup::init(for_backups);
     // The console runs every vanilla command as the server (level 4); /stop or Ctrl+C stops.
     // `upgrade` hands the server to a new binary without disconnecting anyone. After that the
     // terminal is shared with the new process, so lines read here are passed on to it.
@@ -560,6 +615,8 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings, test: Option<Ar
     for w in worlds.open() {
         w.stop_generation();
     }
+    // (A backup that is being made is given up.)
+    let _none = backup::hold_off().await;
     game.stop().await;
     let open = worlds.open();
     let saved = tokio::task::spawn_blocking(move || open.iter().map(|w| w.save_all()).sum::<usize>()).await.unwrap_or(0);

@@ -440,6 +440,10 @@ impl Sim {
             self.kill_scores(killer, id);
             self.adv_mob_died(id);
         }
+        if self.log.is_some() {
+            let killer = self.mobs.list.get(&id).and_then(|m| m.last_hurt_by_player).map(|k| k.0);
+            self.died_noted(id, killer);
+        }
         if !self.eng.listeners.is_empty() {
             self.eng.dying = Some((id, xp));
             self.game_event(GameEvent::EntityDie, pos, GameCtx::by(id));

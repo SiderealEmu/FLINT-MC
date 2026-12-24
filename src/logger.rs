@@ -15,6 +15,9 @@ impl log::Log for Logger {
         if !self.enabled(r.metadata()) {
             return;
         }
+        if r.level() == log::Level::Error {
+            crate::upgrade::journal::error(&r.args().to_string());
+        }
         let secs = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
         let (h, m, s) = ((secs / 3600) % 24, (secs / 60) % 60, secs % 60);
         // One write per line: stderr is unbuffered, and during a live update the old and

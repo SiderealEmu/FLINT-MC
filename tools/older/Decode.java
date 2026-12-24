@@ -47,7 +47,11 @@ public class Decode {
             if (phase == 2 && play == null) {
                 var rm = new MultiPackResourceManager(PackType.SERVER_DATA, packs);
                 registries = collector.collectGameRegistries(rm, net.minecraft.client.multiplayer.ClientRegistryLayer.createRegistryAccess().compositeAccess(), false);
-                play = GameProtocols.CLIENTBOUND_TEMPLATE.bind(RegistryFriendlyByteBuf.decorator(registries));
+                Object template;
+                try { template = GameProtocols.class.getField("CLIENTBOUND_TEMPLATE").get(null); } catch (NoSuchFieldException e) { template = GameProtocols.class.getField("CLIENTBOUND").get(null); }
+                play = Arrays.stream(template.getClass().getMethods()).filter(m -> m.getName().equals("bind")).findFirst().get();
+                ((java.lang.reflect.Method) play).setAccessible(true);
+                play = ((java.lang.reflect.Method) play).invoke(template, RegistryFriendlyByteBuf.decorator(registries));
                 System.out.println("registries: " + registries.registries().count());
             }
             int id = VarInt.read(b.duplicate());
@@ -81,12 +85,29 @@ public class Decode {
         throw new NoSuchMethodException(names[0]);
     }
 
+    static Object get1(Object o, Class<?> of, Object with, String... names) throws Exception {
+        for (var n : names) {
+            try { return RegistryAccess.class.getMethod(n, of).invoke(o, with); } catch (NoSuchMethodException e) { /* the next */ }
+        }
+        throw new NoSuchMethodException(names[0]);
+    }
+
     /** The blocks and biomes of a chunk are read later, by the level. */
     static void chunk(ClientboundLevelChunkWithLightPacket c, RegistryAccess.Frozen registries) throws Exception {
         var data = (ClientboundLevelChunkPacketData) get(c, "getChunkData", "chunkData");
         var d = data.getReadBuffer();
-        var factory = net.minecraft.world.level.chunk.PalettedContainerFactory.create(registries);
-        while (d.isReadable()) new net.minecraft.world.level.chunk.LevelChunkSection(factory).read(d);
+        Object from;
+        Class<?> kind;
+        try {
+            kind = Class.forName("net.minecraft.world.level.chunk.PalettedContainerFactory");
+            from = kind.getMethod("create", RegistryAccess.class).invoke(null, registries);
+        } catch (ClassNotFoundException e) { // until 1.21.8
+            kind = net.minecraft.core.Registry.class;
+            var biomes = net.minecraft.core.registries.Registries.BIOME;
+            from = get1(registries, net.minecraft.resources.ResourceKey.class, biomes, "registryOrThrow", "lookupOrThrow");
+        }
+        var section = net.minecraft.world.level.chunk.LevelChunkSection.class.getConstructor(kind);
+        while (d.isReadable()) section.newInstance(from).read(d);
     }
 
     static String show(Object p) {

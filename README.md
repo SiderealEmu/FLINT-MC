@@ -20,7 +20,7 @@ world directly, with no proxy and no plugins needed.
 It runs on Windows, macOS and Linux as a single file (45 to 65 MB). You don't need to install
 Java.
 
-Supports **Java Edition 26.4.1** and **Bedrock Edition 1.26.71**. Java players on 26.1 to 26.4
+Supports **Java Edition 26.4.1** and **Bedrock Edition 1.26.71**. Java players on 1.20 to 26.4
 can join too, with nothing to install ([how](docs/older-java.md)).
 
 ## Why Flint?
@@ -43,6 +43,11 @@ can join too, with nothing to install ([how](docs/older-java.md)).
   chunks on Bedrock for PC, 32 on Java), with no mods.
 - **Update without kicking anyone.** Put the new Flint in place and type `upgrade`. Players stay
   connected ([how](docs/live-updates.md)).
+- **Instant backups.** `/backup now` while everyone plays on, and `/backup restore` takes the
+  world back with nobody disconnected ([how](docs/backups.md)).
+- **Undo a griefer.** Flint can keep a history of who changed what. `/rollback player Steve 2h`
+  takes back what one player did and leaves everyone else's work alone
+  ([how](docs/rollbacks.md)).
 
 ## Plugins
 
@@ -127,8 +132,6 @@ These come after vanilla parity, in roughly this order:
   ([the design](docs/multicore-ticking.md)).
 - **Elastic scaling.** One world shared across several machines, where everyone still sees
   everyone. It's optional: Flint will run just as well on one small machine.
-- **Instant backups and rollbacks.** Quick snapshots, and undoing one player's or one area's
-  changes.
 - **Built-in anti-cheat.** Movement and actions checked against exact vanilla physics, on both
   editions.
 - **Replays and spectating.** Record games on the server and watch them back, or spectate live.
@@ -142,7 +145,8 @@ These come after vanilla parity, in roughly this order:
 - [Benchmarks](docs/benchmarks.md): all the numbers, measured again every week.
 - [To-do list](TODO.md): what's done and what's left.
 - Guides: [skins](docs/skins.md), [cross-save](docs/cross-save.md), [combat](docs/combat.md),
-  [consoles](docs/consoles.md), [live updates](docs/live-updates.md) and
+  [consoles](docs/consoles.md), [live updates](docs/live-updates.md),
+  [backups](docs/backups.md), [history and rollbacks](docs/rollbacks.md) and
   [writing plugins](plugin-sdk/README.md).
 
 ## License

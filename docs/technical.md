@@ -8,7 +8,7 @@ tested, and how the repository is laid out. What is still missing is on the
 | | Version | Protocol |
 |---|---|---|
 | Java Edition | 26.4.1 | 779 |
-| Older Java versions that can join | 26.1 to 26.4 ([how](older-java.md)) | 775 to 778 |
+| Older Java versions that can join | 1.20 to 26.4 ([how](older-java.md)) | 763 to 778 |
 | Bedrock Edition | 1.26.71 | 2259 (NetherNet and RakNet) |
 
 ## Performance
@@ -69,8 +69,16 @@ what it sends.
   without knowing about it, and saving, encoding and the generator look at a packed chunk
   without unpacking it for good. The generator packs what it keeps for later neighbours the
   same way, network forms nobody was sent for a minute go, and what comes free is given back
-  to the system. One player who sees 32 chunks far (3,725 chunks) in a new world: 830 MB
-  before, 350 MB now ([`src/world/stow.rs`](../src/world/stow.rs)).
+  to the system. A chunk further out than where the game goes on (mobs, crops, redstone) does
+  not wait for the next round: it is packed the moment its network form is made. What has been
+  packed for a minute is packed once more with deflate, a third smaller. One player who sees 32
+  chunks far (3,725 chunks): 830 MB at first, then 415 MB, 325 MB now at the peak in a new world;
+  343 MB before and 207 MB now in a saved one ([`src/world/stow.rs`](../src/world/stow.rs)).
+- **New land's to-do list is numbers.** Water that will run and leaves that will look for their
+  tree are hundreds of scheduled ticks in each new chunk, and out of players' reach they wait for
+  ever. In the form they are saved in they weigh more than the chunk. The generator hands them
+  over as a place and a type each, and until the chunk ticks for the first time they wait in 12
+  bytes each, in order ([`src/world/ticks.rs`](../src/world/ticks.rs)).
 - **Chunks are encoded once.** The network form of a chunk is built once per edition, only
   when a player of that edition needs it, and reused for every player until it changes.
 - **Connections do not prepare chunks.** Reading a chunk from the world's files and building its
@@ -1490,6 +1498,18 @@ view_distance = 96        # the most a player sees, surface chunks included (rep
 watch = false             # update by itself when the binary on disk changes
 binary = ""               # the binary an update starts; empty = the one that is running
 
+[backup]                  # backups of the world, see docs/backups.md
+every_minutes = 0         # take one by itself this often while somebody plays; 0 = only when asked
+keep_last = 24            # of those taken by themselves: how many of the last stay,
+keep_days = 7             # one of each of so many days,
+keep_weeks = 4            # and one of each of so many weeks
+folder = "backups"        # where they go (a folder in it for each world)
+
+[history]                 # who changed what, and taking it back, see docs/rollbacks.md
+enabled = false
+keep_days = 30            # what is older goes; 0 = nothing ever does
+folder = "history"        # where it is kept (a file in it for each world)
+
 [skins]                   # skins across editions, see docs/skins.md
 java_to_bedrock = true    # Bedrock players see Java skins and capes
 bedrock_to_java = true    # Java players see Bedrock skins (needs a signing service)
@@ -2663,6 +2683,11 @@ identity, so a login naming a player who is already on the console is taken as a
   split-screen console with three players, stay connected
   through two updates in a row and through one that is called off; the checks are listed in
   [live-updates.md](live-updates.md#how-it-is-checked).
+- **Backups:** Java and Bedrock bots stay connected while the world goes back to a backup and
+  forward again ([backups.md](backups.md#how-it-is-checked)).
+- **Rollbacks:** a Java and a Bedrock player dig, build and steal beside another one who builds;
+  what they did is taken back, what the other one did stays (`tools/history_bot.py`,
+  `tools/bedrock_tests/bhistory.js`; [rollbacks.md](rollbacks.md)).
 - **Bedrock, against Mojang's own server.** [`tools/bedrock_diff`](../tools/bedrock_diff)
   plays eleven scripted sessions (join, movement with a second player watching, digging and
   placing, fall damage, inventory moves, game modes, death and respawn, time and weather, 36
@@ -2698,6 +2723,8 @@ src/
   bedrock/           RakNet, NetherNet (WebRTC, signaling, LAN discovery), login/StartGame/play
   data/              generated ids and mappings (from tools/gen_assets.py)
   plugin/            WebAssembly plugin runtime (wasmtime): loading, sandbox, server calls
+  backup/            backups of the running world, and going back to one (docs/backups.md)
+  history/           who changed what, and taking it back (docs/rollbacks.md)
   upgrade/           live updates: handing a running server to a new process (docs/live-updates.md)
 vendor/sctp-proto/   the SCTP library with Flint's own sender (see its FLINT.md)
 plugin-sdk/          plugin format (wit/flint.wit), Rust SDK and example plugins

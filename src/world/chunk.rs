@@ -14,6 +14,7 @@ use super::missing::{self, Missing};
 use crate::nbt::{Compound, Tag};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 /// How many sections every chunk has room for (see `world::room`).
 #[inline]
@@ -641,6 +642,8 @@ pub struct Chunk {
     pub block_entities: BTreeMap<u32, Compound>,
     /// Vanilla chunk fields Flint does not interpret, written back unchanged.
     pub extra: Compound,
+    /// The scheduled ticks new land came with. The world takes them when it gets the chunk.
+    pub fresh: Option<Arc<super::ticks::Fresh>>,
     /// Blocks of plugins that are not here: a stand-in is in their places, and they are
     /// saved as what they were.
     pub missing: Option<Box<Missing>>,
@@ -673,6 +676,7 @@ impl Chunk {
             heightmaps: Heights::new(),
             block_entities: BTreeMap::new(),
             extra: Compound::new(),
+            fresh: None,
             missing: None,
             dim: super::dim::Dim::Overworld,
         }
@@ -990,6 +994,9 @@ impl Chunk {
         c.insert("xPos", Tag::Int(cx));
         c.insert("zPos", Tag::Int(cz));
         let dim = self.dim;
+        if let Some(f) = &self.fresh {
+            f.save(cx, cz, dim, &mut c);
+        }
         c.insert("yPos", Tag::Int(dim.min_y() >> 4));
         if c.get("status").is_none() {
             c.insert("status", Tag::String("minecraft:full".into()));
