@@ -575,7 +575,7 @@ impl Sim {
         if !self.plugin_player_command(id, line) {
             return;
         }
-        if self.try_plugin_command(Some(id), line) || self.try_cross_save(Origin::Player(id), line) {
+        if self.try_plugin_command(Some(id), line) || self.try_cross_save(Origin::Player(id), line) || self.try_replays(Origin::Player(id), line) {
             return;
         }
         self.settle_tickets();
@@ -588,7 +588,7 @@ impl Sim {
     pub(super) fn console_command(&mut self, line: &str, rcon: bool) -> Vec<String> {
         let src = self.server_source(if rcon { Origin::Rcon } else { Origin::Console });
         self.cmd.out.clear();
-        if self.try_plugin_command(None, line) || self.try_cross_save(src.origin, line) {
+        if self.try_plugin_command(None, line) || self.try_cross_save(src.origin, line) || self.try_replays(src.origin, line) {
             return std::mem::take(&mut self.cmd.out);
         }
         self.settle_tickets();
@@ -721,6 +721,7 @@ impl Sim {
     pub(super) fn message_except(&mut self, except: Option<i32>, msg: Text) {
         log::info!("System chat: {}", msg.to_plain());
         let ev = Arc::new(Event::Message { text: Arc::new(msg), overlay: false });
+        self.players.overhear_all(&ev);
         for p in self.players.all().filter(|p| Some(p.snap.id) != except) {
             let _ = p.tx.send(ev.clone());
         }

@@ -1810,6 +1810,7 @@ impl Sim {
                 Action::SoundExcept { except, java, bedrock, pos, volume, pitch } => {
                     let java_player = self.players.get(&except).is_some_and(|p| p.snap.edition == crate::game::Edition::Java);
                     let ev = Arc::new(Event::Sound { java, bedrock, pos, volume, pitch });
+                    self.players.overhear(&ev);
                     for (pid, p) in &self.players {
                         if (*pid != except || !java_player) && super::in_earshot(p, &ev) {
                             let _ = p.tx.send(ev.clone());

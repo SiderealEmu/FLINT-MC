@@ -276,6 +276,7 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings) -> i32 {
         difficulty: cfg.difficulty_id(),
         pvp: cfg.pvp,
         combat: cfg.combat.rules().unwrap_or_default(),
+        replays: cfg.replays.clone(),
         cmd: game::CmdSettings {
             op_permission_level: cfg.op_permission_level.clamp(1, 4),
             function_permission_level: cfg.function_permission_level.clamp(1, 4),

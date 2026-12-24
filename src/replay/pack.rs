@@ -677,35 +677,37 @@ impl<'de> de::Deserializer<'de> for &mut Reader<'de> {
 /// (A name of its own, as serde would want to borrow such a text from the file.)
 pub type Known = &'static str;
 
-/// A name the game knows as `&'static str` (sounds, kinds of actors). It is kept for good, once;
-/// there are not many, and a file that has more than that is told nothing about the rest.
-pub fn known<'de, D: de::Deserializer<'de>>(d: D) -> Result<&'static str, D::Error> {
-    static NAMES: std::sync::Mutex<(std::collections::BTreeSet<&'static str>, usize)> = std::sync::Mutex::new((std::collections::BTreeSet::new(), 0));
-    const MOST: usize = 1 << 20;
+/// A name the game knows as `&'static str` (sounds, kinds of actors).
+pub fn known<'de, D: de::Deserializer<'de>>(d: D) -> Result<Known, D::Error> {
     struct Name;
     impl Visitor<'_> for Name {
-        type Value = &'static str;
+        type Value = Known;
         fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
             f.write_str("a name")
         }
-        fn visit_str<E: de::Error>(self, s: &str) -> Result<&'static str, E> {
-            if s.is_empty() {
-                return Ok("");
-            }
-            let mut names = NAMES.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(n) = names.0.get(s) {
-                return Ok(n);
-            }
-            if names.1 + s.len() > MOST {
-                return Ok("");
-            }
-            let n: &'static str = Box::leak(s.into());
-            names.1 += s.len();
-            names.0.insert(n);
-            Ok(n)
+        fn visit_str<E: de::Error>(self, s: &str) -> Result<Known, E> {
+            Ok(name(s))
         }
     }
     d.deserialize_str(Name)
+}
+
+/// The same text, kept for good, once. There are not many such names: of a file that has more
+/// than there could be, the rest are empty.
+pub fn name(s: &str) -> Known {
+    static NAMES: std::sync::Mutex<(std::collections::BTreeSet<Known>, usize)> = std::sync::Mutex::new((std::collections::BTreeSet::new(), 0));
+    const MOST: usize = 1 << 20;
+    let mut names = NAMES.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(n) = names.0.get(s) {
+        return n;
+    }
+    if names.1 + s.len() > MOST {
+        return "";
+    }
+    let n: Known = Box::leak(s.into());
+    names.1 += s.len();
+    names.0.insert(n);
+    n
 }
 
 #[cfg(test)]

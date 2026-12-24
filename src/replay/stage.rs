@@ -42,12 +42,6 @@ impl Stage {
         self.bodies.contains_key(&id) || self.mobs.contains_key(&id) || self.things.contains_key(&id)
     }
 
-    /// Where something is.
-    pub fn place(&self, id: i32) -> Option<[f64; 3]> {
-        let body = self.bodies.get(&id).map(|b| [b.snap.pos.x, b.snap.pos.y, b.snap.pos.z]);
-        body.or_else(|| self.mobs.get(&id).map(|m| m.pos)).or_else(|| self.things.get(&id).map(|t| t.pos))
-    }
-
     /// Something happened.
     pub fn take(&mut self, ev: &Event) {
         match ev {
@@ -338,6 +332,12 @@ fn id(n: &mut i32) {
     if *n > 0 && *n < APART {
         *n += APART;
     }
+}
+
+/// The id of a recording's `n` as it is played.
+pub fn apart(mut n: i32) -> i32 {
+    id(&mut n);
+    n
 }
 
 fn person(p: &mut PlayerSnapshot) {

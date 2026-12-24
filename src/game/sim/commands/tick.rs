@@ -52,13 +52,13 @@ impl Sim {
     /// `pause-when-empty-seconds`, then pauses (0: it never does).
     pub(in crate::game::sim) fn awake_while_empty(&self) -> bool {
         let limit = (self.s.cmd.pause_when_empty_seconds.max(0) as u32).saturating_mul(20);
-        limit == 0 || self.cmd.empty_ticks < limit || self.cmd.tick.sprinting() || self.plugin_worlds_wait()
+        limit == 0 || self.cmd.empty_ticks < limit || self.cmd.tick.sprinting() || self.plugin_worlds_wait() || self.replays_wait()
     }
 
     /// Count one loop tick for pausing; false when the game should not tick (paused).
     pub(in crate::game::sim) fn count_empty_tick(&mut self) -> bool {
         let limit = (self.s.cmd.pause_when_empty_seconds.max(0) as u32).saturating_mul(20);
-        if limit == 0 || !self.players.nobody() || self.cmd.tick.sprinting() || self.plugin_worlds_wait() {
+        if limit == 0 || !self.players.nobody() || self.cmd.tick.sprinting() || self.plugin_worlds_wait() || self.replays_wait() {
             self.cmd.empty_ticks = 0;
             return true;
         }

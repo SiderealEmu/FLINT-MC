@@ -7,6 +7,7 @@ use super::file::{End, Head, Kind, Land, Out, Play, put};
 use super::pack::Writer;
 use super::stage::{About, Body, Sky, Stage, about, only};
 use crate::game::Event;
+use crate::game::mob::track::MobUpdate;
 use crate::text::Text;
 use crate::world::dim::Dim;
 use crate::world::{ChunkPos, World, ticks};
@@ -37,21 +38,57 @@ pub enum To {
     All,
 }
 
+/// What players are told, as it is told: the game writes it down here while there is anybody to
+/// record. (Taken away as each tick ends.)
+#[derive(Default)]
+pub struct Tape(parking_lot::Mutex<Vec<(To, Arc<Event>)>>);
+
+impl Tape {
+    pub fn take(&self, to: To, ev: &Arc<Event>) {
+        self.0.lock().push((to, ev.clone()));
+    }
+
+    /// One player is told: of that only counts who and what comes into view and goes.
+    pub fn take_shown(&self, id: i32, dim: Dim, ev: &Arc<Event>) {
+        if matches!(
+            **ev,
+            Event::PlayerShown(..)
+                | Event::PlayersHidden(_)
+                | Event::MobsShown(_)
+                | Event::MobsHidden(_)
+                | Event::EntitySpawned(_)
+                | Event::EntitiesRemoved(_)
+                | Event::MobUpdates(_)
+                | Event::Riders { .. }
+                | Event::Using { .. }
+                | Event::SpinAttack { .. }
+                | Event::Sleeping { .. }
+        ) {
+            self.take(To::Player(id, dim), ev);
+        }
+    }
+
+    pub fn cut(&self) -> Vec<(To, Arc<Event>)> {
+        std::mem::take(&mut self.0.lock())
+    }
+}
+
 /// Somebody who may be recorded, as a tick ends.
 pub struct Here {
     pub id: i32,
     pub name: Arc<str>,
     pub dim: Dim,
     pub pos: [f64; 3],
-    /// Their own body, which nobody tells them of: when they are new here, and now and then.
+    /// Their own body, which nobody tells them of. None: it is gone, a second after they died.
     pub body: Option<Box<Body>>,
+    /// Another one after each rebirth and each journey.
+    pub life: (i32, u32),
 }
 
 /// What a tick brought.
 #[derive(Default)]
 pub struct Batch {
     pub told: Vec<(To, Arc<Event>)>,
-    pub said: Vec<Arc<Text>>,
     pub here: Vec<Here>,
     /// The worlds they are in.
     pub worlds: Vec<(Dim, Arc<World>)>,
@@ -67,6 +104,7 @@ enum Say {
 pub struct Recorder {
     tx: mpsc::Sender<Say>,
     state: Arc<State>,
+    thread: std::thread::JoinHandle<()>,
 }
 
 #[derive(Default)]
@@ -85,14 +123,14 @@ impl Recorder {
         let state = Arc::new(State::default());
         state.size.store(out.size, Relaxed);
         let of = state.clone();
-        std::thread::Builder::new().name("replay-recorder".into()).spawn(move || {
+        let thread = std::thread::Builder::new().name("replay-recorder".into()).spawn(move || {
             let mut w = Work::new(out, radius);
             if let Err(e) = w.run(&rx, &of) {
                 *of.trouble.lock() = Some(e.to_string());
             }
             of.done.store(true, Relaxed);
         })?;
-        Ok(Recorder { tx, state })
+        Ok(Recorder { tx, state, thread })
     }
 
     pub fn tick(&self, n: u32, batch: Arc<Batch>, of: Arc<[i32]>) {
@@ -107,6 +145,12 @@ impl Recorder {
     /// No more of it. (It is finished a moment later: `done`.)
     pub fn stop(&self) {
         let _ = self.tx.send(Say::Stop);
+    }
+
+    /// The same, and wait until all of it is written.
+    pub fn finish(self) {
+        self.stop();
+        let _ = self.thread.join();
     }
 
     pub fn done(&self) -> bool {
@@ -143,6 +187,8 @@ struct Who {
     pos: [f64; 3],
     /// Chunks around them that were not there yet.
     missing: bool,
+    /// Whose body it is that is shown (`Here::life`).
+    life: Option<(i32, u32)>,
 }
 
 struct Work {
@@ -173,6 +219,8 @@ impl Work {
             state.waiting.fetch_sub(1, Relaxed);
             state.size.store(self.out.size + (self.land.out.len() + self.play.out.len()) as u64 / 8, Relaxed);
         }
+        // (The last tick is over as well.)
+        self.now += 1;
         self.finish_part()?;
         let end = End { ticks: self.now, players: self.names.iter().cloned().collect() };
         self.out.end(&end)?;
@@ -204,7 +252,7 @@ impl Work {
         for h in &here {
             let dim = self.number(h.dim);
             let chunk = ChunkPos::of_block(h.pos[0].floor() as i32, h.pos[2].floor() as i32);
-            let w = self.who.entry(h.id).or_insert(Who { dim, chunk, pos: h.pos, missing: true });
+            let w = self.who.entry(h.id).or_insert(Who { dim, chunk, pos: h.pos, missing: true, life: None });
             if w.dim != dim {
                 left.push((h.id, w.dim));
             }
@@ -217,41 +265,21 @@ impl Work {
         let fresh = self.began.is_none();
         if fresh {
             self.sky.at_begin(b, n);
-            // Bodies as they are now, whatever was missed of them.
-            for h in &here {
-                if let Some(body) = &h.body {
-                    let dim = self.number(h.dim) as usize;
-                    let p = &mut self.places[dim];
-                    if p.stage.bodies.contains_key(&h.id) {
-                        p.stage.bodies.insert(h.id, (**body).clone());
-                    }
-                }
-            }
             self.begin(n);
-        }
-        // (Whoever is new is there before anything happens to them.)
-        for h in &here {
-            let dim = self.number(h.dim);
-            let p = &mut self.places[dim as usize];
-            let by = p.seen.entry(h.id).or_default();
-            if by.contains(&h.id) {
-                continue;
-            }
-            by.push(h.id);
-            if !p.stage.bodies.contains_key(&h.id)
-                && let Some(body) = &h.body
-            {
-                let mut alone = Stage::default();
-                alone.bodies.insert(h.id, (**body).clone());
-                for ev in alone.show() {
-                    self.write(dim, ev);
-                }
-            }
         }
         for (to, ev) in &b.told {
             match *to {
                 To::All => {
-                    if about(ev) == About::All {
+                    let said = match &**ev {
+                        Event::Message { text, overlay: false } => Some((**text).clone()),
+                        Event::ChatLine(l) => Some(l.text()),
+                        Event::Chat(l) => Some(Text::plain(l.to_string())),
+                        _ => None,
+                    };
+                    if let Some(text) = said {
+                        self.tell_time(None);
+                        put(&mut self.play, &Play::Said(text));
+                    } else if about(ev) == About::All {
                         self.sky.take(n, ev);
                         self.note(None, ev);
                     } else if let Event::PlayerSkin { player: p, .. } = &**ev {
@@ -278,9 +306,9 @@ impl Work {
                 }
             }
         }
-        for t in &b.said {
-            self.tell_time(None);
-            put(&mut self.play, &Play::Said((**t).clone()));
+        // Those themselves: a body as it is now, once it is told what happened to the last one.
+        for h in &here {
+            self.own_body(h);
         }
         // What only those see who went is out of sight now.
         for (id, dim) in left {
@@ -304,6 +332,34 @@ impl Work {
         }
         self.take_land(n);
         Ok(())
+    }
+
+    /// Somebody recorded is there or not, like everyone else.
+    fn own_body(&mut self, h: &Here) {
+        let dim = self.number(h.dim);
+        let now = h.body.as_ref().map(|_| h.life);
+        let Some(w) = self.who.get_mut(&h.id) else { return };
+        if w.life == now {
+            return;
+        }
+        w.life = now;
+        // (The last one is gone for all who saw it.)
+        if self.places[dim as usize].seen.remove(&h.id).is_some() {
+            self.gone(dim, &[h.id]);
+        }
+        let Some(body) = &h.body else { return };
+        self.places[dim as usize].seen.insert(h.id, vec![h.id]);
+        let mut alone = Stage::default();
+        alone.bodies.insert(h.id, (**body).clone());
+        for ev in alone.show() {
+            self.write(dim, ev);
+        }
+        // What they sit on may have been there first.
+        let mount = self.places[dim as usize].stage.mobs.values().find(|m| m.passengers.contains(&h.id));
+        if let Some(m) = mount {
+            let sits = MobUpdate::Passengers { id: m.id, list: m.passengers.clone(), seats: m.seats.clone() };
+            self.write(dim, Event::MobUpdates(vec![sits].into()));
+        }
     }
 
     /// The number of a dimension in the file.

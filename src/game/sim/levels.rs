@@ -7,6 +7,7 @@
 //! them), but iterating it only yields the active level's players, so world events,
 //! mob AI and block entities only ever see the players of their own dimension.
 use super::*;
+use crate::replay::record::{Tape, To};
 use crate::world::dim::Dim;
 use std::collections::hash_map::{Iter, Keys, Values, ValuesMut};
 
@@ -19,6 +20,8 @@ pub(super) struct Players {
     pub dim: Dim,
     /// Each level's sleep status (bed.rs).
     pub sleep: Vec<super::bed::SleepCount>,
+    /// What everyone is told is taken down here while a recording is made (replays.rs).
+    pub tape: Option<Arc<Tape>>,
 }
 
 impl std::ops::Index<&i32> for Players {
@@ -30,7 +33,25 @@ impl std::ops::Index<&i32> for Players {
 
 impl Players {
     pub fn new() -> Self {
-        Players { map: Default::default(), touched: Default::default(), dim: Dim::Overworld, sleep: Dim::every().map(|_| Default::default()).collect() }
+        Players { map: Default::default(), touched: Default::default(), dim: Dim::Overworld, sleep: Dim::every().map(|_| Default::default()).collect(), tape: None }
+    }
+
+    // ----- recordings -----
+
+    /// An event goes to those of the active level whom it concerns. Whoever sends one event to
+    /// many players says so here.
+    #[inline]
+    pub fn overhear(&self, ev: &Arc<Event>) {
+        if let Some(t) = &self.tape {
+            t.take(To::Level(self.dim), ev);
+        }
+    }
+    /// An event goes to everyone online.
+    #[inline]
+    pub fn overhear_all(&self, ev: &Arc<Event>) {
+        if let Some(t) = &self.tape {
+            t.take(To::All, ev);
+        }
     }
 
     // ----- any player, whatever their dimension -----
@@ -48,7 +69,8 @@ impl Players {
     pub fn contains_key(&self, id: &i32) -> bool {
         self.map.contains_key(id)
     }
-    pub fn insert(&mut self, id: i32, p: Player) -> Option<Player> {
+    pub fn insert(&mut self, id: i32, mut p: Player) -> Option<Player> {
+        p.tape.clone_from(&self.tape);
         self.touched.one(id);
         self.map.insert(id, p)
     }
@@ -374,6 +396,7 @@ impl Sim {
     pub(super) fn broadcast_all(&self, ev: Event) {
         let ev = Arc::new(ev);
         let about = plugin_players::shows(&ev);
+        self.players.overhear_all(&ev);
         for p in self.players.all().filter(|p| about.is_none_or(|id| !p.cannot_see.contains(&id))) {
             let _ = p.tx.send(ev.clone());
         }

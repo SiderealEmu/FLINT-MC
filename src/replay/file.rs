@@ -18,7 +18,7 @@ use crate::nbt::Compound;
 use serde::{Deserialize, Serialize};
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 const MAGIC: &[u8; 8] = b"FLINTREP";
 /// Goes up when older versions could make nothing of the file.
@@ -160,7 +160,6 @@ pub struct Part {
 /// A recording to be watched.
 pub struct In {
     file: File,
-    pub path: PathBuf,
     pub head: Head,
     pub parts: Vec<Part>,
     pub size: u64,
@@ -197,7 +196,7 @@ impl In {
                 parts.push(Part { kind, first, ticks, at: at_data, size: len, packed });
             }
         }
-        let mut r = In { file, path: path.to_path_buf(), head: Head { minecraft: String::new(), data_version: 0, began: 0, of: vec![], blocks: vec![], entities: vec![] }, parts, size };
+        let mut r = In { file, head: Head { minecraft: String::new(), data_version: 0, began: 0, of: vec![], blocks: vec![], entities: vec![] }, parts, size };
         let head = r.parts.first().copied().filter(|p| p.kind == Kind::Head).ok_or_else(|| bad("this recording has no beginning"))?;
         r.head = json(&r.read(&head)?)?;
         Ok(r)

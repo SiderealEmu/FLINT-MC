@@ -4,5 +4,6 @@
 pub mod codec;
 pub mod file;
 pub mod pack;
+pub mod play;
 pub mod record;
 pub mod stage;
