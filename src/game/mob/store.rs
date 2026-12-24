@@ -156,6 +156,13 @@ impl Store {
         rx.recv().unwrap_or_default()
     }
 
+    /// Wait for the chunks that were asked for, if any: `take_loaded` has them all then.
+    pub fn wait_read(&self) {
+        if !self.asked.borrow().is_empty() {
+            self.read_pois(Vec::new());
+        }
+    }
+
     /// Copy everything written so far into the folder `to` of another dimension, with these
     /// entities besides, and say so when it is there.
     pub fn copy(&self, to: PathBuf, more: Vec<((i32, i32), Vec<Compound>)>, done: mpsc::Sender<std::io::Result<()>>) {
