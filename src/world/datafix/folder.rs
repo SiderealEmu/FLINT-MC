@@ -23,6 +23,7 @@ fn refuse(why: String) -> io::Error {
 /// is not done twice: when it is stopped halfway, the next start goes on.
 pub fn upgrade_world(dir: &Path) -> io::Result<()> {
     let level_path = dir.join("level.dat");
+    super::super::find_level_dat(dir)?;
     if !level_path.exists() {
         return Ok(());
     }

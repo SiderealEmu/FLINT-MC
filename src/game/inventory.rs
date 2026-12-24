@@ -36,8 +36,12 @@ pub struct Inventory {
     /// The stack held by the mouse (Java) while a screen is open.
     pub cursor: ItemStack,
     pub selected: usize,
-    /// Bumped on every change; Java clients echo it so stale clicks can be detected.
+    /// How often a Java client was told of slots of the screen `counted` (`incrementStateId`);
+    /// it says the number with each click, so that one from before the last news is noticed.
     pub state_id: i32,
+    counted: u8,
+    /// The count of the own inventory's screen while another is open.
+    own_state: i32,
     /// Slots the client has to be told of (bit per internal slot), and the cursor.
     pub dirty: u64,
     pub cursor_dirty: bool,
@@ -91,7 +95,7 @@ pub type Drops = Vec<ItemStack>;
 
 impl Default for Inventory {
     fn default() -> Self {
-        Inventory { slots: vec![ItemStack::EMPTY; SIZE], tack: [ItemStack::EMPTY; 2], cursor: ItemStack::EMPTY, selected: 0, state_id: 0, dirty: 0, cursor_dirty: false, changed: 0, behind: 0, screen: 0 }
+        Inventory { slots: vec![ItemStack::EMPTY; SIZE], tack: [ItemStack::EMPTY; 2], cursor: ItemStack::EMPTY, selected: 0, state_id: 0, counted: 0, own_state: 0, dirty: 0, cursor_dirty: false, changed: 0, behind: 0, screen: 0 }
     }
 }
 
@@ -146,7 +150,6 @@ impl Inventory {
             self.slots[i] = s;
             self.dirty |= 1 << i;
             self.changed |= 1 << i;
-            self.state_id = self.state_id.wrapping_add(1) & 0x7fff;
         }
     }
 
@@ -154,8 +157,25 @@ impl Inventory {
         if self.cursor != s {
             self.cursor = s;
             self.cursor_dirty = true;
-            self.state_id = self.state_id.wrapping_add(1) & 0x7fff;
         }
+    }
+
+    /// The state number of the open screen `window`: each has its own count.
+    pub fn state(&mut self, window: u8) -> i32 {
+        if window != self.counted {
+            if self.counted == 0 {
+                self.own_state = self.state_id;
+            }
+            self.state_id = if window == 0 { self.own_state } else { 0 };
+            self.counted = window;
+        }
+        self.state_id
+    }
+
+    /// The same, one further: the client is about to be told of slots.
+    pub fn next_state(&mut self, window: u8) -> i32 {
+        self.state_id = (self.state(window) + 1) & 0x7fff;
+        self.state_id
     }
 
     pub fn held(&self) -> &ItemStack {

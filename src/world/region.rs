@@ -21,8 +21,10 @@ const EXTERNAL: u8 = 0x80;
 /// How new chunk data is compressed (`RegionFileVersion.getSelected`): 2 deflate, 3 none,
 /// 4 LZ4. Set once at startup by `configure`.
 static WRITE_KIND: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(2);
-/// Each chunk write goes through to the disk before returning (vanilla opens region files
-/// with DSYNC when sync-chunk-writes is on).
+/// What is saved is on the disk before a region file's header names it, and the header before
+/// room of older chunks is used again (vanilla opens region files with DSYNC when
+/// sync-chunk-writes is on). Without it the order is the same, but the system may keep another
+/// one when the power fails.
 static SYNC_WRITES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Vanilla `RegionFileVersion.configure` for server.properties' region-file-compression
@@ -162,6 +164,34 @@ pub struct RegionFile {
     locations: [(u32, u8); 1024],
     timestamps: [u32; 1024],
     used: Vec<bool>,
+    /// The chunks written since `commit`, by their index.
+    begun: BTreeMap<usize, Begun>,
+    /// `SYNC_WRITES`, for this file.
+    sync: bool,
+    /// Something was written without waiting for the disk.
+    loose: bool,
+}
+
+/// A chunk that the file has, but not yet its header.
+struct Begun {
+    x: i32,
+    z: i32,
+    /// Where the header says it is.
+    old: (u32, u8),
+    /// It is in a file of its own.
+    large: bool,
+}
+
+/// So many sectors of old chunks may wait for a `commit` before there is one by itself (1 MB):
+/// until then nothing new goes there, and the file grows.
+const WAITING: usize = 256;
+
+impl Drop for RegionFile {
+    fn drop(&mut self) {
+        if let Err(e) = self.commit() {
+            log::error!("saving {} failed: {e}", self.path.display());
+        }
+    }
 }
 
 impl RegionFile {
@@ -186,6 +216,9 @@ impl RegionFile {
             let v = u32::from_be_bytes(header[i * 4..i * 4 + 4].try_into().unwrap());
             let (off, cnt) = (v >> 8, (v & 0xff) as u8);
             timestamps[i] = u32::from_be_bytes(header[4096 + i * 4..4096 + i * 4 + 4].try_into().unwrap());
+            if v != 0 && (off < 2 || off as usize + cnt as usize > used.len()) {
+                log::error!("{}: the file ends before its chunk {} {}, which is lost", path.display(), i % 32, i / 32);
+            }
             if off >= 2 && cnt > 0 && (off as usize + cnt as usize) <= used.len() {
                 locations[i] = (off, cnt);
                 for s in off as usize..off as usize + cnt as usize {
@@ -193,7 +226,7 @@ impl RegionFile {
                 }
             }
         }
-        Ok(Self { path: path.to_path_buf(), file, locations, timestamps, used })
+        Ok(Self { path: path.to_path_buf(), file, locations, timestamps, used, begun: BTreeMap::new(), sync: SYNC_WRITES.load(std::sync::atomic::Ordering::Relaxed), loose: false })
     }
 
     fn index(x: i32, z: i32) -> usize {
@@ -226,27 +259,27 @@ impl RegionFile {
         self.path.with_file_name(format!("c.{x}.{z}.mcc"))
     }
 
-    /// Store a chunk (`Raw::pack`).
+    fn mark(&mut self, (start, count): (u32, u8), used: bool) {
+        for s in start as usize..start as usize + count as usize {
+            if s >= 2 && s < self.used.len() {
+                self.used[s] = used;
+            }
+        }
+    }
+
+    /// Store a chunk (`Raw::pack`). It goes beside the one that is there, which the file's header
+    /// names until `commit`: whenever the server is killed or the power fails, the file has
+    /// either the one or the other, whole.
     pub fn write(&mut self, x: i32, z: i32, raw: Raw) -> io::Result<()> {
-        use std::sync::atomic::Ordering;
         let Raw { kind, mut data, from } = raw;
         data.drain(..from);
         let idx = Self::index(x, z);
-        let (old_off, old_cnt) = self.locations[idx];
-        for s in old_off as usize..old_off as usize + old_cnt as usize {
-            if s >= 2 && s < self.used.len() {
-                self.used[s] = false;
-            }
-        }
         let needed = (data.len() + 5).div_ceil(SECTOR as usize);
-        let (payload, kind) = if needed > 255 {
-            std::fs::write(self.external_path(x, z), &data)?;
-            if SYNC_WRITES.load(Ordering::Relaxed) {
-                File::open(self.external_path(x, z))?.sync_data()?;
-            }
+        let large = needed > 255;
+        let (payload, kind) = if large {
+            crate::files::put(&self.external_path(x, z), &data, self.sync)?;
             (Vec::new(), kind | EXTERNAL)
         } else {
-            let _ = std::fs::remove_file(self.external_path(x, z));
             (data, kind)
         };
         let count = (payload.len() + 5).div_ceil(SECTOR as usize).max(1);
@@ -276,9 +309,6 @@ impl RegionFile {
                 s
             }
         };
-        for s in start..start + count {
-            self.used[s] = true;
-        }
         let mut sector = Vec::with_capacity(count * SECTOR as usize);
         sector.extend_from_slice(&((payload.len() + 1) as u32).to_be_bytes());
         sector.push(kind);
@@ -286,24 +316,70 @@ impl RegionFile {
         sector.resize(count * SECTOR as usize, 0);
         self.file.seek(SeekFrom::Start(start as u64 * SECTOR))?;
         self.file.write_all(&sector)?;
-        self.locations[idx] = (start as u32, count as u8);
+        let (new, old) = ((start as u32, count as u8), self.locations[idx]);
+        self.mark(new, true);
+        self.locations[idx] = new;
         // (Always another one than before, also twice in a second: that is how a backup knows
         // what has changed since the last one.)
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as u32).unwrap_or(0);
         self.timestamps[idx] = now.max(self.timestamps[idx].wrapping_add(1));
-        let loc = ((start as u32) << 8) | count as u32;
-        self.file.seek(SeekFrom::Start(idx as u64 * 4))?;
-        self.file.write_all(&loc.to_be_bytes())?;
-        self.file.seek(SeekFrom::Start(4096 + idx as u64 * 4))?;
-        self.file.write_all(&self.timestamps[idx].to_be_bytes())?;
-        if SYNC_WRITES.load(Ordering::Relaxed) {
-            self.file.sync_data()?;
+        // (Written twice since the last `commit`: the header never knew of the one between.)
+        let old = match self.begun.get(&idx).map(|b| b.old) {
+            Some(first) => {
+                self.mark(old, false);
+                first
+            }
+            None => old,
+        };
+        self.begun.insert(idx, Begun { x, z, old, large });
+        if self.begun.values().map(|b| b.old.1 as usize).sum::<usize>() >= WAITING {
+            self.commit()?;
         }
         Ok(())
     }
 
+    /// Have the header name the chunks written since the last time, once they are on the disk,
+    /// and let go of those before them.
+    fn commit(&mut self) -> io::Result<()> {
+        if self.begun.is_empty() {
+            return Ok(());
+        }
+        if self.sync {
+            self.file.sync_data()?;
+        }
+        // (When it was written first: a chunk whose time is newer than itself only goes into the
+        // next backup once more.)
+        for &i in self.begun.keys() {
+            self.file.seek(SeekFrom::Start(SECTOR + i as u64 * 4))?;
+            self.file.write_all(&self.timestamps[i].to_be_bytes())?;
+        }
+        for &i in self.begun.keys() {
+            let (at, n) = self.locations[i];
+            self.file.seek(SeekFrom::Start(i as u64 * 4))?;
+            self.file.write_all(&(at << 8 | n as u32).to_be_bytes())?;
+        }
+        if self.sync {
+            self.file.sync_data()?;
+        } else {
+            self.loose = true;
+        }
+        for (_, b) in std::mem::take(&mut self.begun) {
+            self.mark(b.old, false);
+            if !b.large {
+                // (It may have been before.)
+                let _ = std::fs::remove_file(self.external_path(b.x, b.z));
+            }
+        }
+        Ok(())
+    }
+
+    /// All that was written is on the disk.
     pub fn sync(&mut self) -> io::Result<()> {
-        self.file.sync_data()
+        self.commit()?;
+        if std::mem::take(&mut self.loose) {
+            self.file.sync_data()?;
+        }
+        Ok(())
     }
 
     /// When each chunk was written, None where there is none.
@@ -325,11 +401,14 @@ impl RegionFile {
     /// Make a region file out of nothing: each chunk with the time it was written at.
     pub fn make(path: &Path, chunks: impl Iterator<Item = io::Result<(i32, i32, u32, Raw)>>) -> io::Result<Table> {
         let mut file = RegionFile::open(path, true)?;
+        // (Nobody knows of the file before all of it is there.)
+        file.sync = false;
         for c in chunks {
             let (x, z, time, raw) = c?;
             file.write(x, z, raw)?;
             file.timestamps[Self::index(x, z)] = time;
         }
+        file.commit()?;
         let times: Vec<u8> = file.timestamps.iter().flat_map(|t| t.to_be_bytes()).collect();
         file.file.seek(SeekFrom::Start(4096))?;
         file.file.write_all(&times)?;
@@ -625,7 +704,10 @@ impl RegionStore {
 
     /// Copy a region's file into another folder. (Nobody writes in it meanwhile: that would
     /// take this store.)
-    pub fn copy(&self, (rx, rz): (i32, i32), to: &Path) -> io::Result<()> {
+    pub fn copy(&mut self, (rx, rz): (i32, i32), to: &Path) -> io::Result<()> {
+        if let Some(r) = self.open.get_mut(&(rx, rz)) {
+            r.commit()?;
+        }
         let name = format!("r.{rx}.{rz}.mca");
         std::fs::create_dir_all(to)?;
         std::fs::copy(self.dir.join(&name), to.join(&name)).map(drop)
@@ -693,11 +775,16 @@ impl RegionStore {
         }
     }
 
+    /// All that was written is on the disk, and the files say so. (Until then, whoever finds the
+    /// files after a crash gets the chunks as they were at the last `flush`.)
     pub fn flush(&mut self) -> io::Result<()> {
-        for r in self.open.values_mut() {
-            r.sync()?;
-        }
-        Ok(())
+        // (One that fails is no reason to leave the others.)
+        self.open.values_mut().map(|r| r.sync()).fold(Ok(()), |all, r| all.and(r))
+    }
+
+    /// Whether `flush` has anything to do.
+    pub fn waits(&self) -> bool {
+        self.open.values().any(|r| !r.begun.is_empty())
     }
 }
 
@@ -719,6 +806,63 @@ mod tests {
         assert_eq!(s.read(0, 0).unwrap().unwrap(), b);
         assert_eq!(s.read(-1, 5).unwrap().unwrap(), b);
         assert!(s.read(3, 3).unwrap().is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Whenever the server is killed: the files as they are at that moment have each chunk as it
+    /// was at the last `flush`, or a newer one, and whole.
+    #[test]
+    fn as_the_files_are_between() {
+        let dir = std::env::temp_dir().join(format!("flint-region-between-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (own, found) = (dir.join("own"), dir.join("found"));
+        // What a new server would find now.
+        let look = || {
+            let _ = std::fs::remove_dir_all(&found);
+            std::fs::create_dir_all(&found).unwrap();
+            for f in std::fs::read_dir(&own).unwrap().flatten() {
+                std::fs::copy(f.path(), found.join(f.file_name())).unwrap();
+            }
+            RegionStore::new(found.clone())
+        };
+        let mut x = 7u32;
+        let mut noise = |n: usize| (0..n).map(|_| { x = x.wrapping_mul(1_103_515_245).wrapping_add(12345); (x >> 16) as u8 }).collect::<Vec<u8>>();
+        let mut s = RegionStore::new(own.clone());
+        let mut saved: Vec<Vec<u8>> = (0..40).map(|i| noise(3000 + i * 700)).collect();
+        saved[7] = noise(1_200_000);
+        for (i, c) in saved.iter().enumerate() {
+            s.write(i as i32 % 32, i as i32 / 32, c).unwrap();
+        }
+        s.flush().unwrap();
+        assert!(!s.waits());
+        for round in 0..200usize {
+            let i = round * 13 % 40;
+            // (Now and then one that is too large for the file, or was.)
+            let new = noise(if round % 29 == 3 { 1_100_000 } else { 100 + round * 997 % 60_000 });
+            s.write(i as i32 % 32, i as i32 / 32, &new).unwrap();
+            assert!(s.read(i as i32 % 32, i as i32 / 32).unwrap().unwrap() == new);
+            let mut f = look();
+            let there = f.read(i as i32 % 32, i as i32 / 32).unwrap().unwrap();
+            assert!(there == saved[i] || there == new, "chunk {i} in round {round}");
+            for j in (0..40).filter(|&j| j != i) {
+                assert!(f.read(j as i32 % 32, j as i32 / 32).unwrap().unwrap() == saved[j], "chunk {j} in round {round}");
+            }
+            if round % 3 == 0 {
+                s.flush().unwrap();
+            }
+            if !s.waits() || there == new {
+                saved[i] = new;
+                s.flush().unwrap();
+            } else {
+                // Written again before the header knew of it.
+                s.write(i as i32 % 32, i as i32 / 32, &saved[i].clone()).unwrap();
+                s.flush().unwrap();
+            }
+        }
+        // The room of what is gone is used again.
+        let len = std::fs::metadata(own.join("r.0.0.mca")).unwrap().len();
+        assert!(len < 40 * 64 * 1024 + 2 * 1024 * 1024, "{len} bytes");
+        drop(s);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -232,7 +232,7 @@ impl State {
 
     /// Read the plugin's store from its data folder.
     fn load_storage(&mut self, file: PathBuf) {
-        if let Ok(text) = std::fs::read_to_string(&file) {
+        if let Ok(text) = crate::files::read_text(&file) {
             match serde_json::from_str::<BTreeMap<String, String>>(&text) {
                 Ok(map) => {
                     self.storage_bytes = map.iter().map(|(k, v)| k.len() + v.len()).sum();
@@ -268,11 +268,9 @@ impl State {
         self.storage_dirty = false;
         self.storage_saved = Instant::now();
         let Some(file) = &self.storage_file else { return };
-        // Written beside the file and moved over it, so a crash never leaves half a store.
-        let tmp = file.with_extension("json.tmp");
         let r = serde_json::to_string(&self.storage)
             .map_err(|e| e.to_string())
-            .and_then(|t| std::fs::write(&tmp, t).and_then(|_| std::fs::rename(&tmp, file)).map_err(|e| e.to_string()));
+            .and_then(|t| crate::files::write(file, t.into_bytes()).map_err(|e| e.to_string()));
         if let Err(e) = r {
             log::warn!("plugin {}: cannot save {}: {e}", self.id, file.display());
         }
@@ -711,7 +709,7 @@ pub(super) fn switch(s: &Settings, id: &str, on: bool) -> std::io::Result<()> {
         text.push_str(&id);
         text.push('\n');
     }
-    std::fs::write(s.folder.join(OFF_FILE), text)
+    crate::files::replace(&s.folder.join(OFF_FILE), text.as_bytes())
 }
 
 /// The plugins of the folder as code that is ready to run, and how they go together. Making
@@ -1122,6 +1120,17 @@ impl Runtime {
             drop(lent);
             if failed {
                 self.tell_peers();
+            }
+        }
+    }
+
+    /// The world is being saved: so is what plugins keep beside it.
+    pub fn save(&self) {
+        for mut p in self.plugins.iter_mut() {
+            let state = p.store.data_mut();
+            state.save_storage(true);
+            if let Some(db) = &state.db {
+                db.firm_up();
             }
         }
     }

@@ -33,7 +33,7 @@ pub fn saved(folder: &Path) -> u64 {
 /// Copy the files of a dimension nobody writes in.
 pub fn files(from: &Path, to: &Path, parts: &[&str]) -> io::Result<()> {
     parts.iter().try_for_each(|p| {
-        let s = RegionStore::new(from.join(p));
+        let mut s = RegionStore::new(from.join(p));
         s.regions().into_iter().try_for_each(|r| s.copy(r, &to.join(p)))
     })
 }

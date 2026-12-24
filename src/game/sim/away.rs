@@ -284,7 +284,7 @@ impl Sim {
         }
         // (Only so many names are remembered, and every file.)
         let uuid = uuid?;
-        let here = self.aways.written.contains_key(&uuid) || player::data_path(&self.world.dir, &uuid).exists();
+        let here = self.aways.written.contains_key(&uuid) || player::is_there(&player::data_path(&self.world.dir, &uuid));
         here.then(|| pl::KnownPlayer { uuid: uuid.to_string(), name: uuid.to_string(), online: None })
     }
 

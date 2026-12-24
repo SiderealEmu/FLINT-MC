@@ -569,32 +569,6 @@ impl ItemStack {
     }
 }
 
-/// Skip a `HashedStack` (container_click): the server is authoritative, so the client's
-/// view of the result is only read past.
-pub fn skip_hashed_stack(r: &mut Reader) -> DResult<()> {
-    if !r.bool()? {
-        return Ok(());
-    }
-    r.var()?; // item
-    r.var()?; // count
-    let added = r.var()?;
-    if !(0..=256).contains(&added) {
-        return Err(DecodeError("bad hashed stack"));
-    }
-    for _ in 0..added {
-        r.var()?;
-        r.i32_be()?;
-    }
-    let removed = r.var()?;
-    if !(0..=256).contains(&removed) {
-        return Err(DecodeError("bad hashed stack"));
-    }
-    for _ in 0..removed {
-        r.var()?;
-    }
-    Ok(())
-}
-
 /// `DataComponentExactPredicate.STREAM_CODEC` (a trade's cost): the components a stack
 /// must have exactly, as a list of typed values. Ones Flint cannot encode are left out.
 pub(crate) fn write_java_exact(comp: Option<&Compound>, b: &mut Vec<u8>) {

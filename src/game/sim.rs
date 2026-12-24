@@ -114,6 +114,8 @@ mod shelf;
 #[cfg(test)]
 mod storage_tests;
 #[cfg(test)]
+mod guess_tests;
+#[cfg(test)]
 mod books_tests;
 #[cfg(test)]
 mod brush_tests;
@@ -1177,6 +1179,7 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
     sim.each_level(|s| s.save_mobs(true));
     sim.save_all_blocking();
     sim.save_cmd();
+    crate::files::settle(true);
     if let Some(reply) = stopped {
         let _ = reply.send(());
     }
@@ -1309,6 +1312,8 @@ impl Sim {
     /// A live update starts (`ToGame::Freeze`): take everyone out as if they had left, but
     /// quietly, and save everything.
     fn freeze(&mut self) -> super::Frozen {
+        // (Players wait: the next process finds the files as this one left them, on the disk or not.)
+        let _hurry = crate::files::hurry();
         self.shows_end();
         self.recordings_end();
         let of = |p: &Player| {
@@ -1329,6 +1334,7 @@ impl Sim {
         self.each_level(|s| s.save_mobs(true));
         self.save_all_blocking();
         self.save_cmd();
+        crate::files::settle(false);
         self.history_rests();
         log::info!("Game saved and paused for the update ({} player(s) carried over)", players.len());
         super::Frozen { next_entity_id: self.next_id, players }
@@ -1862,7 +1868,13 @@ impl Sim {
         crafter_view(&self.containers, &mut p.menu, &cont);
         let slots = p.menu.contents(&cont, &p.inv);
         p.menu.seen = source_versions(&self.containers, &self.mobs.list, p);
-        p.send(Event::ScreenContent { window: p.menu.window, state_id: p.inv.state_id, slots, cursor: p.inv.cursor.clone() });
+        let state_id = p.inv.next_state(p.menu.window);
+        if p.snap.edition == Edition::Java {
+            // (The slots of the inventory and the cursor are in there.)
+            p.inv.dirty &= !p.menu.shows();
+            p.inv.cursor_dirty = false;
+        }
+        p.send(Event::ScreenContent { window: p.menu.window, state_id, slots, cursor: p.inv.cursor.clone() });
     }
 
     /// `ServerPlayer.openMenu` closes the screen that is still open first, and tells a Java
@@ -2274,16 +2286,26 @@ impl Sim {
                         return;
                     }
                     let sel = p.inv.selected;
-                    let n = if all { 64 } else { 1 };
-                    let s = p.inv.remove(sel, n);
+                    let s = p.inv.remove(sel, if all { u8::MAX } else { 1 });
+                    // (`setRemoteSlot`: a Java client has done it already.)
+                    if p.snap.edition == Edition::Java {
+                        p.inv.dirty &= !(1 << sel);
+                    }
                     if !s.is_empty() {
                         p.attack_ticker = 0;
                         self.toss(id, s);
                     }
                 }
             }
+            ToGame::Guess { id, guess } => {
+                if let Some(p) = self.players.get_mut(&id) {
+                    p.guess = Some(guess);
+                }
+                return;
+            }
             ToGame::Click { id, window, state_id, slot, button, mode } => {
-                let Some(p) = self.players.get(&id) else { return };
+                let Some(p) = self.players.get_mut(&id) else { return };
+                let guess = p.guess.take();
                 if p.dead || window != p.menu.window {
                     return;
                 }
@@ -2296,10 +2318,10 @@ impl Sim {
                 if self.plugin_menu_click(id, slot, button, mode) {
                     return;
                 }
-                let Some(p) = self.players.get(&id) else { return };
-                let stale = state_id != p.inv.state_id;
                 // In a plugin's item menu it has a say, and clients know nothing of its rules.
                 let theirs = self.plugin_menu_open(id);
+                let Some(p) = self.players.get_mut(&id) else { return };
+                let stale = state_id != p.inv.state(window);
                 let click = |v: &mut menu::View| v.click(slot, button, mode);
                 // (A number key moves whole stacks.)
                 let used = p.emit.using.filter(|_| mode == mode::SWAP).map(|u| (u.slot, p.inv.slots[u.slot].id));
@@ -2311,9 +2333,17 @@ impl Sim {
                 {
                     p.put_away(s);
                 }
-                if theirs || kept || stale || mode == mode::QUICK_CRAFT || mode == mode::PICKUP_ALL {
+                match guess {
+                    Some(guess) if !(theirs || kept || stale) => {
+                        let guest = self.guest_items(id);
+                        if let Some(p) = self.players.get_mut(&id) {
+                            let cont = gather(&self.containers, &self.mobs.list, &p.ender, &guest, &p.menu);
+                            p.menu.guessed(&guess, &cont, &mut p.inv);
+                        }
+                    }
                     // The client's view may differ from ours: resend everything.
-                    self.resync(id);
+                    _ if theirs || kept || stale || mode == mode::QUICK_CRAFT || mode == mode::PICKUP_ALL => self.resync(id),
+                    _ => {}
                 }
                 for d in drops {
                     self.toss(id, d);
@@ -2581,6 +2611,7 @@ impl Sim {
                 self.each_level(|s| s.save_mobs(true));
                 self.save_all_blocking();
                 self.save_cmd();
+                crate::files::settle(true);
                 let _ = reply.send(());
             }
             ToGame::Hold { dirs, reply } => _ = reply.send(self.this_moment(dirs)),
@@ -2653,9 +2684,7 @@ impl Sim {
         for id in old {
             self.enter_player(id);
             self.kick(id, why.clone());
-            self.cmd.back_at_once = true;
             self.leave(id);
-            self.cmd.back_at_once = false;
         }
     }
 
@@ -3183,6 +3212,10 @@ impl Sim {
             self.save_time();
             self.save_stashes(false);
             self.stats_save_all();
+            self.adv_save_all();
+            self.save_beside();
+            // (All of one tick, so that what went from a chest to a player is in one of them.)
+            self.cmd.control.save_chunks.notify_one();
         }
         // (With nobody left the game may stand still from here on.)
         let last = self.players.nobody() && !self.awake_while_empty();
@@ -3341,7 +3374,7 @@ impl Sim {
         self.send_player_moves();
         self.store_containers();
         if self.tick % SAVE_INTERVAL == 0 {
-            self.save_mobs(false);
+            self.save_mobs_soon();
             self.store_gateways();
             self.store_listeners();
             self.store_spawners();
@@ -4014,7 +4047,8 @@ impl Sim {
                     p.menu.seen = source_versions(&self.containers, &self.mobs.list, p);
                     let slots = p.menu.take_changes(&cont, &p.inv);
                     if !slots.is_empty() {
-                        p.send(Event::ScreenSlots { window: p.menu.window, state_id: p.inv.state_id, slots });
+                        let state_id = p.inv.next_state(p.menu.window);
+                        p.send(Event::ScreenSlots { window: p.menu.window, state_id, slots });
                     }
                 }
                 let data = if p.menu.kind.has_data() {
@@ -4057,12 +4091,19 @@ impl Sim {
             if news != 0 {
                 inv_changed.push((p.snap.id, news));
             }
+            // (A Java player hears of what the open screen doesn't show once it is closed.)
+            let behind = if p.menu.window != 0 && p.snap.edition == Edition::Java { p.inv.dirty & !p.menu.shows() } else { 0 };
+            p.inv.dirty &= !behind;
             if p.inv.dirty != 0 || p.inv.cursor_dirty {
                 let (slots, cursor) = p.inv.take_dirty();
+                // (The cursor alone goes without a state.)
+                let window = p.menu.window;
+                let state_id = if slots.is_empty() { p.inv.state(window) } else { p.inv.next_state(window) };
                 let slots = slots.into_iter().map(|i| (i as u8, p.inv.slots[i].clone())).collect();
                 let cursor = cursor.then(|| p.inv.cursor.clone());
-                p.send(Event::Inventory { slots, cursor, state_id: p.inv.state_id });
+                p.send(Event::Inventory { slots, cursor, state_id });
             }
+            p.inv.dirty |= behind;
             let now = p.equipment();
             if *p.snap.equipment != now {
                 let old = std::mem::replace(&mut p.snap.equipment, Arc::new(now));
@@ -4596,13 +4637,30 @@ impl Sim {
         let before = in_hand(self);
         self.block_answered = None;
         (self.click.done, self.click.item) = (false, false);
+        // A Java player is told of the build height, where a click is past it or could not
+        // place anything for it.
+        let d = self.world.dim();
+        let told = self.players.get(&id).is_some_and(|p| p.snap.edition == Edition::Java && !p.dead && p.reaches_block([x, y, z], self.s.combat.block_reach_buffer));
+        if told && !(d.min_y()..d.max_y()).contains(&y) {
+            return self.build_limit_message(id, y >= d.max_y());
+        }
         self.click_block(id, hand, x, y, z, face, cursor, sneaking);
+        if told && self.block_answered.is_none() && (face == 1 && y == d.max_y() - 1 || face == 0 && y == d.min_y()) && self.may_interact(id, [x, y, z]) && self.would_place(id, &before) {
+            self.build_limit_message(id, face == 1);
+        }
         if self.click.done && self.click.item {
             let slot = self.players.get(&id).map_or(0, |p| if hand == 0 { p.inv.selected } else { inventory::OFFHAND });
             self.after_use(id, slot, &before, false);
         }
         // (What is left of the stack that was used: nothing, if it became something else.)
         self.adv_click_over(id, |s| Some(in_hand(s)).filter(|left| left.id == before.id).unwrap_or(ItemStack::EMPTY));
+    }
+
+    /// `wasBlockPlacementAttempt`: an item that places something, if it is not cooling down.
+    fn would_place(&self, id: i32, stack: &ItemStack) -> bool {
+        let i = stack.info();
+        let places = i.block != crate::data::items::NONE || i.name.ends_with("_bucket") && i.name != "milk_bucket" || matches!(i.name, "flint_and_steel" | "fire_charge");
+        !stack.is_empty() && places && !self.on_cooldown(id, stack)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -6026,12 +6084,21 @@ impl Sim {
         self.store_machines();
     }
 
+    /// Have what is kept beside the world saved with it.
+    fn save_beside(&mut self) {
+        self.with_plugins(|rt, _| rt.save());
+        if let Some(l) = &self.log {
+            l.save();
+        }
+    }
+
     fn save_all_blocking(&mut self) {
         self.save_all_with(|s| s.save_mobs(false));
     }
 
     /// `mobs` saves the entities of each level.
     fn save_all_with(&mut self, mut mobs: impl FnMut(&mut Sim)) {
+        self.save_beside();
         self.adv_save_all();
         self.stats_save_all();
         self.save_maps();
