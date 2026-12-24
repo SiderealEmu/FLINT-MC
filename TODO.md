@@ -598,6 +598,8 @@ side ([guide](plugin-sdk/README.md)).
   the log when one of them slows the game down
 - [x] Plugins and their newer versions from inside the game: `/plugins get`, `updates`, `update` and
   `back`, from releases on GitHub or any web site, only when somebody asks (API 0.86)
+- [x] Looking after plugins with buttons, for operators on phones and consoles: `/plugins menu` on both
+  editions. Tested with scripted clients.
 - [x] Plugins' commands with parts (numbers, players, places, items, lists of names of their own): shown,
   completed and checked on both editions, and used like the game's own in functions, command blocks
   and behind `/execute` (API 0.87); `/plugins`, `/perm` and plugins' items and blocks in the game's
@@ -636,6 +638,9 @@ side ([guide](plugin-sdk/README.md)).
   editing any entity; status effects
 - [x] World: time, weather, game rules, biomes, sounds, particles, lightning, explosions
 - [x] Saved data per plugin, messages between plugins
+- [x] Settings of plugins: a plugin names what the owner can set, and Flint writes the file, checks it and
+  shows operators forms for it in the game, on both editions: `/plugins settings` (API 0.107). Tested with
+  scripted clients.
 - [x] Custom items a plugin defines once for both editions: real items with a pack sent
   over the game connection on Bedrock, a resource pack served from the game port on Java.
   Tested with scripted clients; the official games still to be tried.

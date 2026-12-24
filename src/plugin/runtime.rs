@@ -1,6 +1,7 @@
 //! Running plugins with wasmtime: loading, the server functions plugins call, and calling
 //! their events.
 
+use super::config::Config;
 use super::jobs::{self, Jobs, Line, News, Pool, Seen};
 use super::powers::{self, Power, Powers, Rules};
 use super::times::{For, Load, Ticks, Times};
@@ -34,7 +35,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.106.0";
+pub const API_VERSION: &str = "0.107.0";
 
 /// The plugin API itself.
 pub const API: &str = include_str!("../../plugin-sdk/wit/flint.wit");
@@ -99,6 +100,8 @@ pub struct State {
     /// The store changed since it was saved, and when it was last saved.
     storage_dirty: bool,
     storage_saved: Instant,
+    /// Its settings. (None as it is first asked who it is.)
+    config: Option<Arc<Config>>,
     /// What the plugin says in several languages (`translate`).
     texts: Arc<super::languages::Texts>,
     /// Messages for the other plugins, sent once this call returns.
@@ -226,6 +229,7 @@ impl State {
             storage_file: None,
             storage_dirty: false,
             storage_saved: Instant::now(),
+            config: None,
             texts: Arc::default(),
             outbox: Vec::new(),
             peers: Arc::default(),
@@ -293,6 +297,7 @@ struct Maker {
     info: PluginInfo,
     /// The folder with the plugins and their folders.
     folder: PathBuf,
+    config: Arc<Config>,
     max_memory: usize,
     database_max_mb: u32,
     /// How long a job may take.
@@ -1117,6 +1122,9 @@ impl Runtime {
             if let Some(file) = p.store.data().storage_file.clone() {
                 p.store.data_mut().load_storage(file);
             }
+            if let Some(config) = &p.store.data().config {
+                config.begin();
+            }
             // What an earlier run of the plugin showed on its web site is gone (a reload).
             web::site(&p.info.id).clear();
             let timeout = p.store.data().timeout;
@@ -1369,7 +1377,26 @@ impl Runtime {
 
     /// What the owner may want to know about how the plugins go together.
     pub fn notes(&self) -> Vec<String> {
-        self.notes.iter().chain(&self.content_notes).chain(&self.command_clashes).cloned().collect()
+        let wrong = self.plugins.iter().filter(|p| !p.off).flat_map(|p| p.store.data().config.as_ref().map_or_else(Vec::new, |c| c.troubles()));
+        self.notes.iter().chain(&self.content_notes).chain(&self.command_clashes).cloned().chain(wrong).collect()
+    }
+
+    /// The settings of each plugin that has some, by the plugins' ids.
+    pub fn configs(&self) -> Vec<(String, Arc<Config>)> {
+        let mut all: Vec<_> =
+            self.plugins.iter().filter_map(|p| Some((p.info.id.clone(), p.store.data().config.clone().filter(|c| !c.is_empty())?))).collect();
+        all.sort_by(|a, b| a.0.cmp(&b.0));
+        all
+    }
+
+    /// The owner changed these settings of a plugin. Only that plugin hears of it.
+    pub fn on_settings_change(&mut self, host: &mut (dyn Host + 'static), plugin: &str, settings: &[String]) {
+        // (Something may be wrong with the file now, or put right.)
+        self.tell_peers();
+        let deadline = self.plugins.deadline;
+        if let Some(mut p) = self.running(plugin).filter(|_| !settings.is_empty()) {
+            call(&mut p, host, deadline, For::Other("on_settings_change"), None, |b, s| b.flint_plugin_events().call_on_settings_change(s, settings));
+        }
     }
 
     /// Something about what the plugins add to the game that the owner may want to know.
@@ -2722,6 +2749,7 @@ fn identify(engine: &Engine, linker: &Linker<State>, component: &Component, s: &
     if !valid_name(&info.id) {
         return Err(format!("its id \"{}\" must be lowercase letters, digits, - and _", info.id));
     }
+    super::config::check(&info.settings)?;
     Ok((pre, info, older))
 }
 
@@ -2732,6 +2760,7 @@ fn instantiate(engine: &Engine, code: &bindings::PluginPre<State>, info: &Plugin
         code: code.clone(),
         info: info.clone(),
         folder: s.folder.clone(),
+        config: Arc::new(Config::open(info, &s.folder)),
         max_memory: (s.max_memory_mb.max(1) as usize) << 20,
         database_max_mb: s.database_max_mb.max(1),
         job_time: Duration::from_secs(s.job_seconds.max(1) as u64),
@@ -2798,6 +2827,7 @@ impl Maker {
         // Outside the plugin's own folder: the plugin can put any bytes into that one.
         state.db_file = Some(self.folder.join(db::FOLDER).join(format!("{}.sqlite", self.info.id)));
         state.db_max_mb = self.database_max_mb;
+        state.config = Some(self.config.clone());
         Ok(state)
     }
 
@@ -3051,6 +3081,14 @@ impl server::Host for State {
         self.may(Power::Settings)?;
         let plugin = self.id.clone();
         self.host().set_server_setting(&plugin, &name, &value)
+    }
+
+    fn get_setting(&mut self, name: String) -> Option<SettingValue> {
+        self.config.as_ref()?.get(&name)
+    }
+
+    fn set_setting(&mut self, name: String, value: SettingValue) -> Result<(), String> {
+        self.config.as_ref().ok_or("a plugin that says who it is has no settings yet")?.set(&name, value).map(|_| ())
     }
 
     fn get_away_player(&mut self, uuid: String) -> Option<AwayPlayer> {

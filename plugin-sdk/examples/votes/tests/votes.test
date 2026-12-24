@@ -34,3 +34,36 @@ test Only operators try the rewards out
   Alex runs /votes test Alex
   Alex does not see "voted for"
   Alex has no minecraft:diamond
+
+test The owner says what a vote is worth
+  Alex joins in survival
+  console runs /plugins settings votes rewards - give @s diamond 1
+  console runs /plugins settings votes rewards + give @s emerald 2
+  console runs /plugins settings votes rewards
+  console sees "rewards = \"experience add @s 50 points\", \"give @s emerald 2\""
+  console runs /votes test Alex
+  Alex has 2 minecraft:emerald
+  Alex has no minecraft:diamond
+
+test An operator does it in the game
+  Alex joins in survival
+  Oskar joins as an operator
+  Oskar runs /plugins settings votes
+  Oskar presses "Rewards (2)"
+  Oskar presses "give @s diamond 1"
+  Oskar fills "Take it away" with "on"
+  Oskar sends
+  Oskar presses "+ Another one"
+  Oskar fills "Text" with "give @s apple 3"
+  Oskar sends
+  Oskar sees "give @s apple 3" in the form
+  Oskar presses "Back"
+  Oskar presses "General"
+  Oskar fills "Say" with "{player} did it!"
+  Oskar sends
+  Oskar sees "votes: say is \"{player} did it!\" now"
+  Oskar closes
+  console runs /votes test Alex
+  Alex sees "Alex did it!"
+  Alex has 3 minecraft:apple
+  Alex has no minecraft:diamond

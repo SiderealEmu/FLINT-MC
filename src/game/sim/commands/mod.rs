@@ -569,7 +569,7 @@ impl Sim {
         let signed = self.cmd.signed.take();
         let Some(src) = self.player_source(id) else { return };
         if let Some(p) = self.players.get(&id) {
-            log::info!("{} issued server command: /{line}", p.snap.name);
+            log::info!("{} issued server command: /{}", p.snap.name, self.config_unseen(line));
         }
         if !self.plugin_player_command(id, line) {
             return;

@@ -49,6 +49,29 @@ export interface Word {
   say(player: Player | undefined, detail: string): string | number | void
 }
 
+/** What a setting takes, and what it is until the owner changes it. */
+export type PluginSettingTakes =
+  | { toggle: boolean }
+  /** Without a point. */
+  | { whole: number; least?: number; most?: number }
+  | { number: number; least?: number; most?: number }
+  | { text: string }
+  /** A password, a token: a text that neither the game nor the log shows. It is empty at first. */
+  | { secret: true }
+  /** One of these words; the first, unless `initial` says another. */
+  | { choice: string[]; initial?: string }
+  /** `'30s'`, `'10m'`, `'1h 30m'`, `'7d'`, or a number of ticks (20 a second). It is read as ticks. */
+  | { time: string | number }
+  | { texts: string[] }
+  /** Names with a number each: prices of items. */
+  | { numbers: Record<string, number> }
+  /** Names with a text each: servers and their addresses. */
+  | { words: Record<string, string> }
+export type PluginSetting = PluginSettingTakes & {
+  /** What it is for, in a sentence to the owner. What may be put there is told by itself. */
+  about?: string
+}
+
 export type TagsKind = 'block' | 'item' | 'entity-type' | 'fluid' | 'biome' | 'damage-type'
 /** What the plugin adds to the game. It is put together once, when the plugin is built. */
 export interface Adds extends Partial<Content> {
@@ -61,7 +84,7 @@ export interface Adds extends Partial<Content> {
  * description and authors is read from its package.json. Returning `false` from an event stops
  * what is about to happen, where the event can be cancelled; returning nothing lets it.
  */
-export interface Plugin extends Partial<Omit<PluginInfoLike, 'authors'>>, Events {
+export interface Plugin extends Partial<Omit<PluginInfoLike, 'authors' | 'settings'>>, Events {
   authors?: string[]
   content?: Adds | (() => Adds)
   /** Commands by their names. */
@@ -72,6 +95,13 @@ export interface Plugin extends Partial<Omit<PluginInfoLike, 'authors'>>, Events
    * stands for. (`fillIn` puts them into a text.)
    */
   words?: Record<string, Word | Word['say']>
+  /**
+   * What the server's owner can set, by its name: `{ welcome: { toggle: true, about: 'Greet players who join.' } }`.
+   * `'prices.sword'` is `sword` in the table `[prices]` of the file. Flint writes `plugins/<id>/config.toml`,
+   * checks what is put there, and lets operators change it in the game (`/plugins settings <id>`). The
+   * plugin reads them from `settings`.
+   */
+  settings?: Record<string, PluginSetting>
   /** Work for other cores, by its name: `job` has it done, in a copy of the plugin that knows nothing of what this one keeps. */
   jobs?: Record<string, Job>
   /**
@@ -200,6 +230,14 @@ export function sleep(ticks: number): Promise<void>
  * about, if any. Only for texts of owners and plugins, never for what a player typed.
  */
 export function fillIn(text: string, about?: Player | number | null): string
+
+/**
+ * What the plugin's settings are now, by the names that `settings` of the plugin object gives them:
+ * `if (settings.welcome) ...`, `settings['homes.most']`. Ask whenever it matters: what the owner changes
+ * counts at once. `settings.welcome = false` changes one, in the owner's file, too, and throws if it
+ * cannot be that. (They are there from `enable` on, also in jobs and where land is made.)
+ */
+export const settings: Record<string, any>
 
 /** Asks which button: its number, from 0. `undefined`: they closed the form or left. */
 export function ask(player: HasId, form: { buttons: ButtonForm }): Promise<number | undefined>
