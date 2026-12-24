@@ -59,14 +59,14 @@ impl Sim {
     /// for its owner's.
     pub(super) fn ent_of(&self, m: &Mob) -> Ent {
         let mut e = mob_ent(m);
-        if e.team.is_none() && m.owner.is_some() && !self.cmd.scores.teams.is_empty() && m.t.is_a(base::TAMABLEANIMAL) {
-            e.team = self.players.all().find(|p| Some(p.snap.uuid) == m.owner).and_then(|p| p.team.clone());
+        if e.team.is_none() && m.owner.is_some() && !self.no_teams() && m.t.is_a(base::TAMABLEANIMAL) {
+            e.team = m.owner.and_then(|u| self.name_and_team(u)).and_then(|p| p.1.cloned());
         }
         e
     }
 
     fn ticking_chunks(&self) -> mob::scene::Ticking {
-        let mut held: rustc_hash::FxHashSet<_> = self.cmd.forced.whose_entities_tick().collect();
+        let mut held: rustc_hash::FxHashSet<_> = self.forced.whose_entities_tick().collect();
         if self.arena_active() {
             let r = super::dragon_fight::ARENA_RADIUS - 2;
             held.extend((-r..=r).flat_map(|x| (-r..=r).map(move |z| (x, z))));
@@ -106,11 +106,21 @@ impl Sim {
         s.set_raids(self.raid_infos());
     }
 
+    /// The teams and who is on them.
+    #[inline]
+    pub(super) fn teams(&self) -> &Arc<super::commands::scoreboard::Sides> {
+        self.knows().map_or_else(|| &self.cmd.scores.sides, |s| &s.sides)
+    }
+
+    #[inline]
+    pub(super) fn no_teams(&self) -> bool {
+        self.teams().teams.is_empty()
+    }
+
     /// What the teams of the scoreboard say about shoving and harming.
     pub(super) fn scene_teams(&self) -> Teams {
         let rules = self
-            .cmd
-            .scores
+            .teams()
             .teams
             .iter()
             .map(|t| TeamRule { name: Arc::from(t.name.as_str()), collision: Collision::by_name(&t.collision), friendly_fire: t.friendly_fire })
@@ -125,7 +135,7 @@ impl Sim {
         self.mobs.list.settle();
         let kept = self.mobs.kept.take().and_then(|k| self.put_right(k)).unwrap_or_else(|| {
             let read = self.picture_marks();
-            Kept { scene: Arc::new(self.mob_scene()), of: self.picture_tick(), teams: !self.cmd.scores.teams.is_empty(), read }
+            Kept { scene: Arc::new(self.mob_scene()), of: self.picture_tick(), teams: !self.no_teams(), read }
         });
         #[cfg(test)]
         {
@@ -180,7 +190,7 @@ impl Sim {
     /// In a new tick that is every player and item, too, and what goes by the time. (Also when
     /// something went through all of them.)
     fn put_right(&mut self, mut k: Kept) -> Option<Kept> {
-        let teams = !self.cmd.scores.teams.is_empty();
+        let teams = !self.no_teams();
         if k.teams != teams {
             return None;
         }

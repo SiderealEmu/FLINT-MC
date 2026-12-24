@@ -26,8 +26,12 @@ impl Sim {
             // `BlockUtil.packDifferenceInPosition`: where it went, for the trail of particles.
             let data = ((d[0] + 16) & 0xff) << 16 | ((d[1] + 8) & 0xff) << 8 | ((d[2] + 16) & 0xff);
             self.broadcast_near(p.map(|c| c as f64 + 0.5), 64.0, Event::LevelEvent { x, y, z, java: 2015, bedrock: 0, data });
-            self.set_block_flags(to, state, fl::CLIENTS);
-            self.remove_block(p, false);
+            self.deed_at(p, |s| {
+                // (Where a plugin does not let it in it is not lost.)
+                if s.set_block_flags(to, state, fl::CLIENTS) {
+                    s.remove_block(p, false);
+                }
+            });
             return;
         }
     }

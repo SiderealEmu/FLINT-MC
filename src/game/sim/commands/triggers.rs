@@ -810,7 +810,7 @@ impl Sim {
     /// fired once it is back.
     pub(in crate::game::sim) fn adv_target_hit_later(&mut self, id: i32, projectile: i32, signal: i32) {
         if self.adv_wants(id, kind::TARGET_HIT) {
-            self.cmd.adv.later.push(Later::TargetHit { id, projectile, signal });
+            self.adv_later.push(Later::TargetHit { id, projectile, signal });
         }
     }
 
@@ -880,7 +880,7 @@ impl Sim {
     /// Fire the triggers that waited for the end of the tick (or for a flying projectile
     /// to be back in the mob list).
     pub(in crate::game::sim) fn adv_fire_later(&mut self) {
-        for l in std::mem::take(&mut self.cmd.adv.later) {
+        for l in std::mem::take(&mut self.adv_later) {
             match l {
                 Later::TargetHit { id, projectile, signal } => self.adv_target_hit(id, projectile, signal),
                 Later::Lightning { id, bolt, bystanders } => self.adv_lightning(id, bolt, &bystanders),
@@ -1014,7 +1014,7 @@ impl Sim {
 
     /// `LightningStrikeTrigger` for a bolt that is out of the mob list: fired once it is back.
     pub(in crate::game::sim) fn adv_lightning_queue(&mut self, id: i32, bolt: i32, bystanders: Vec<i32>) {
-        self.cmd.adv.later.push(Later::Lightning { id, bolt, bystanders });
+        self.adv_later.push(Later::Lightning { id, bolt, bystanders });
     }
 
     /// `LightningStrikeTrigger`: the bolt, and the living entities near it that it did not
@@ -1119,7 +1119,7 @@ impl Sim {
         }
         let Some(at) = self.players.get(&id).map(|p| [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z]) else { return };
         match cause {
-            Some(c) if self.ent(c).is_none() => self.cmd.adv.later.push(Later::Explosion { id, at, cause: c }),
+            Some(c) if self.ent(c).is_none() => self.adv_later.push(Later::Explosion { id, at, cause: c }),
             _ => self.adv_explosion_hit(id, at, cause),
         }
     }

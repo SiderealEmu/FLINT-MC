@@ -342,7 +342,8 @@ impl Sim {
                 self.mark_changed(p);
             }
             // `updatePOIOnBlockStateChange` (job blocks, beds, bells: mob/poi.rs).
-            self.mobs.poi.block_changed(p, prev, state, self.cmd.task);
+            let task = self.knows().is_none() && self.cmd.task;
+            self.mobs.poi.block_changed(p, prev, state, task);
             if flags & fl::NEIGHBORS != 0 {
                 self.update_neighbors_at(p, kind::block(prev));
                 if behavior::analog_output(state) {
@@ -486,7 +487,7 @@ impl Sim {
     fn add_and_run(&mut self, u: Upd) {
         let running = self.eng.upd.count > 0;
         // Vanilla `maxChainedNeighborUpdates` (server.properties, below 0: no limit).
-        let max = self.cmd.admin.settings.max_chained_neighbor_updates as i64;
+        let max = self.knows().map_or_else(|| self.cmd.admin.settings.max_chained_neighbor_updates, |s| s.chain_limit) as i64;
         let too_many = max >= 0 && self.eng.upd.count as i64 >= max;
         self.eng.upd.count += 1;
         if !too_many {
@@ -707,12 +708,12 @@ impl Sim {
     /// Whether scheduled ticks, block events and block entities of a chunk go on (`shouldTickBlocksAt`):
     /// loaded with its neighbours, and up to one chunk further from a player than entities tick.
     pub(super) fn chunk_ticks(&self, cp: ChunkPos) -> bool {
-        self.goes_on(cp, 1, self.cmd.forced.blocks_tick((cp.x, cp.z)))
+        self.goes_on(cp, 1, self.forced.blocks_tick((cp.x, cp.z)))
     }
 
     /// Whether entities tick in a chunk, plants grow and storms strike (`inEntityTickingRange`).
     pub(super) fn chunk_lives(&self, cp: ChunkPos) -> bool {
-        self.goes_on(cp, 0, self.cmd.forced.entities_tick((cp.x, cp.z)))
+        self.goes_on(cp, 0, self.forced.entities_tick((cp.x, cp.z)))
     }
 
     fn goes_on(&self, cp: ChunkPos, more: i32, forced: bool) -> bool {
@@ -733,11 +734,13 @@ impl Sim {
     /// `ServerLevel.tick`, the parts before entities).
     pub(super) fn tick_level(&mut self) {
         // The game time is the overworld's: it moves on there, the other levels follow.
-        let now = if self.dim() == crate::world::dim::Dim::Overworld { self.world.game_time() + 1 } else { self.worlds.overworld.game_time() };
+        let own = self.dim() == crate::world::dim::Dim::Overworld;
+        let now = if let Some(s) = self.knows() { s.now } else if own { self.world.game_time() + 1 } else { self.worlds.overworld.game_time() };
         self.world.set_game_time(now);
         // `ServerLevel.tickTime`: scheduled functions run once the game time has moved on, so
         // that what they do to blocks has its tick in the next tick, not in this one.
-        if self.dim() == crate::world::dim::Dim::Overworld {
+        // (With levels side by side there is none to run.)
+        if own && self.knows().is_none() {
             self.tick_schedule();
             self.enter(crate::world::dim::Dim::Overworld);
         }
@@ -748,7 +751,7 @@ impl Sim {
         self.post_process_chunks();
         self.eng.pistons.handling_tick = true;
         for k in [ticks::Kind::Block, ticks::Kind::Fluid] {
-            self.plugins.cause = Some(if matches!(k, ticks::Kind::Block) { crate::plugin::BlockCause::BlockTick } else { crate::plugin::BlockCause::Fluid });
+            self.changes_by(Some(if matches!(k, ticks::Kind::Block) { crate::plugin::BlockCause::BlockTick } else { crate::plugin::BlockCause::Fluid }));
             let due = {
                 let me = &*self;
                 // Never ask the world (chunk locks) while holding the ticks lock: see due_chunks.
@@ -760,12 +763,12 @@ impl Sim {
             self.world.ticks.lock().end_tick();
         }
         self.eng.pistons.handling_tick = false;
-        self.plugins.cause = Some(crate::plugin::BlockCause::RandomTick);
+        self.changes_by(Some(crate::plugin::BlockCause::RandomTick));
         self.random_ticks();
         self.send_block_changes();
-        self.plugins.cause = Some(crate::plugin::BlockCause::Piston);
+        self.changes_by(Some(crate::plugin::BlockCause::Piston));
         self.run_block_events();
-        self.plugins.cause = None;
+        self.changes_by(None);
     }
 
     /// `ServerLevel.runBlockEvents`. What is to happen where blocks don't tick waits till they do.
@@ -777,6 +780,7 @@ impl Sim {
                 continue;
             }
             let state = self.bs(p);
+            self.turn_of_block(p);
             if kind::block(state) == block && self.trigger_event(state, p, a, b) {
                 self.broadcast_near(pos_f(p), 64.0, Event::BlockAction { x: p[0], y: p[1], z: p[2], action: a as u8, param: b as u8, block });
             }

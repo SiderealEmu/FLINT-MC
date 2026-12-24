@@ -463,6 +463,10 @@ impl Sim {
 
     /// `SpongeBlock.tryAbsorbWater`: water within 6 steps, 64 blocks of it at most.
     pub(super) fn sponge_absorb(&mut self, p: P) {
+        self.deed_at(p, |s| s.absorb(p));
+    }
+
+    fn absorb(&mut self, p: P) {
         let mut queue = std::collections::VecDeque::from([(p, 0)]);
         let mut seen = HashSet::new();
         let mut count = 0;

@@ -212,7 +212,8 @@ impl Sim {
     fn helper(worlds: Arc<crate::world::Worlds>, settings: Settings) -> Sim {
         let cmd = commands::CmdState::blank(settings.cmd.clone(), settings.features);
         let sequences = Arc::new(crate::game::sequences::Sequences::new(0));
-        let mut sim = Sim::bare(worlds, Default::default(), settings, cmd, crate::game::rules::Rules::plain(), sequences, Default::default(), crate::game::map::Maps::none());
+        let mut sim = Sim::bare(worlds, Default::default(), settings, Some(cmd), crate::game::rules::Rules::plain(), sequences, Default::default(), Some(crate::game::map::Maps::none()));
+        sim.forced = commands::forceload::ForcedLevels::blank();
         sim.near = crate::world::Near::thinking();
         sim.helper = Some(Default::default());
         sim
@@ -291,6 +292,7 @@ impl Sim {
     #[inline]
     fn tick_there(&mut self, k: ticks::Kind, t: &Scheduled) {
         let state = self.bs(t.pos);
+        self.turn_of_block(t.pos);
         match k {
             ticks::Kind::Block => {
                 if kind::block(state) == t.ty && !(self.helper.is_some() && !known(state).ticks && self.beyond_thought()) {
@@ -361,7 +363,7 @@ impl Sim {
             // (Only what helpers may look at while this one waits.)
             let (helpers, cells, order, next) = (&self.blocks.helpers, &cells, &order, &next);
             let (world, worlds, settings, rules, dim, tick) = (&self.world, &self.worlds, &self.s, &self.rules, self.players.dim, self.tick);
-            let chained = self.cmd.admin.settings.max_chained_neighbor_updates;
+            let chained = self.knows().map_or_else(|| self.cmd.admin.settings.max_chained_neighbor_updates, |s| s.chain_limit);
             let ground = &ground;
             crew.run(&|me| {
                 let dice = fastrand::get_seed();

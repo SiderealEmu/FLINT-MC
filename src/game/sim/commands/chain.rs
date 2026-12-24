@@ -200,6 +200,8 @@ impl Sim {
     /// Run what `begin` queues, in the chain that is running or in one of its own
     /// (`Commands.executeCommandInContext`).
     fn in_chain(&mut self, begin: impl FnOnce(&mut Chain)) {
+        // A command may be about anything.
+        self.reach(None);
         if self.cmd.chain.running {
             // It waits for the running command to end.
             begin(&mut self.cmd.chain);
@@ -247,9 +249,10 @@ impl Sim {
     /// that ran as it. Vanilla's commands hold the entity itself, so those that come after in
     /// the same function still find it, with its data, tags and place; nobody else does.
     pub(in crate::game::sim) fn keep_gone(&mut self, id: i32, mut e: Entity) {
-        if self.cmd.chain.running {
+        if self.knows().is_none() && self.cmd.chain.running {
             e.listed.id = id;
-            self.cmd.chain.gone.insert(id, (self.dim(), e));
+            let d = self.dim();
+            self.cmd.chain.gone.insert(id, (d, e));
         }
     }
 
@@ -265,10 +268,17 @@ impl Sim {
 
     /// Only one that is out of the world.
     pub(in crate::game::sim) fn light_gone(&self, id: i32) -> Option<&Entity> {
+        // (With levels side by side no command runs.)
+        if self.knows().is_some() {
+            return None;
+        }
         self.cmd.chain.gone.get(&id).map(|g| &g.1)
     }
 
     pub(in crate::game::sim) fn light_gone_mut(&mut self, id: i32) -> Option<&mut Entity> {
+        if self.knows().is_some() {
+            return None;
+        }
         self.cmd.chain.gone.get_mut(&id).map(|g| &mut g.1)
     }
 

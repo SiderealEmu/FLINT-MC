@@ -62,7 +62,7 @@ impl Sim {
         touched.sort_by_key(|e| e.0);
         let Some(p) = self.players.get(&id).filter(|_| !touched.is_empty()) else { return };
         let (me, mount, root) = (mobs::player_ent(p, now), p.vehicle, self.root_vehicle(id));
-        let teams = if self.cmd.scores.teams.is_empty() { Teams::default() } else { self.scene_teams() };
+        let teams = if self.no_teams() { Teams::default() } else { self.scene_teams() };
         let world = self.world.clone();
         let region = Region::new(&world);
         // (The dead shove, but are not shoved.)

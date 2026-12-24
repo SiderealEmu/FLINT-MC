@@ -74,7 +74,7 @@ impl Sim {
         self.broadcast_near(pos_f(on), 64.0, Event::LevelEvent { x: on[0], y: on[1], z: on[2], java: 2013, bedrock: 0, data: 750 });
         self.broadcast_near(at, 64.0, Event::BedrockLevelEvent { pos: at.map(|c| c as f32), id: 9815, data: 0 });
         let Some(a) = self.players.get(&id) else { return };
-        let (dim, my_team) = (a.snap.dim, self.cmd.scores.team_of(&a.snap.name).map(|t| t.name.clone()));
+        let (dim, my_team) = (a.snap.dim, self.teams().team_of(&a.snap.name).map(|t| t.name.clone()));
         let owner = self.players.get(&target).map(|p| p.snap.uuid);
         let area = bb.inflate(RANGE, RANGE, RANGE);
         // The push on someone standing at `pos` (`getKnockbackPower`).
@@ -98,7 +98,7 @@ impl Sim {
                 || p.snap.dim != dim
                 || p.gamemode == 1 && p.is_flying()
                 || !p.bb().intersects(&area)
-                || my_team.is_some() && self.cmd.scores.team_of(&p.snap.name).map(|t| &t.name) == my_team.as_ref()
+                || my_team.is_some() && self.teams().team_of(&p.snap.name).map(|t| &t.name) == my_team.as_ref()
             {
                 continue;
             }
@@ -107,13 +107,17 @@ impl Sim {
             }
         }
         for (pid, k) in players {
+            if !self.plugin_push(pid, k, at) {
+                continue;
+            }
             let Some(p) = self.players.get_mut(&pid) else { continue };
             let v = &mut p.melee.server_vel;
             *v = [v[0] + k[0], v[1] + k[1], v[2] + k[2]];
             let v = *v;
             p.send(Event::Velocity(v));
         }
-        for m in self.mobs.list.still_mut() {
+        let mut mobs: Vec<(i32, [f64; 3])> = Vec::new();
+        for m in self.mobs.list.values() {
             if m.id == target
                 || m.removed
                 || !m.t.has(MobType::LIVING)
@@ -125,9 +129,16 @@ impl Sim {
                 continue;
             }
             if let Some(k) = push(m.pos, m.attr(mob::types_gen::attr::KNOCKBACK_RESISTANCE)) {
-                m.vel = [m.vel[0] + k[0], m.vel[1] + k[1], m.vel[2] + k[2]];
-                m.tracker.force = true;
+                mobs.push((m.id, k));
             }
+        }
+        for (mid, k) in mobs {
+            if !self.plugin_push(mid, k, at) {
+                continue;
+            }
+            let Some(m) = self.mobs.list.get_mut(&mid) else { continue };
+            m.vel = [m.vel[0] + k[0], m.vel[1] + k[1], m.vel[2] + k[2]];
+            m.tracker.force = true;
         }
     }
 

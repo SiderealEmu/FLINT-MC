@@ -49,6 +49,9 @@ pub(super) struct Scribe {
     answers: (mpsc::Sender<Answer>, mpsc::Receiver<Answer>),
     /// Rollbacks on their way.
     mends: VecDeque<Mend>,
+    /// What was noted in a level that ticks beside others, until they have all ticked
+    /// (`apart.rs`): so it is written down in the order of the levels.
+    aside: Option<Vec<Note>>,
 }
 
 enum Answer {
@@ -178,7 +181,25 @@ fn tell(l: &Line) -> Text {
 
 impl Scribe {
     pub(super) fn new(pen: Pen) -> Self {
-        Scribe { pen, by: By::Nobody, with: "", asking: HashSet::new(), answers: mpsc::channel(), mends: VecDeque::new() }
+        Scribe { pen, by: By::Nobody, with: "", asking: HashSet::new(), answers: mpsc::channel(), mends: VecDeque::new(), aside: None }
+    }
+
+    /// For a level that ticks beside others.
+    pub(super) fn aside(&self) -> Self {
+        Scribe { aside: Some(Vec::new()), ..Scribe::new(self.pen.clone()) }
+    }
+
+    /// What was noted aside is written down.
+    pub(super) fn write_up(&mut self) {
+        for n in self.aside.iter_mut().flat_map(|a| a.drain(..)) {
+            self.pen.note(n);
+        }
+    }
+
+    /// Whose doing it is goes on in another simulation.
+    pub(super) fn changes_places(&mut self, other: &mut Scribe) {
+        std::mem::swap(&mut self.by, &mut other.by);
+        std::mem::swap(&mut self.with, &mut other.with);
     }
 
     pub(super) fn busy(&self) -> bool {
@@ -215,7 +236,7 @@ impl Sim {
             None if tnt => "tnt",
             None => "explosion",
         };
-        let who = match (by.filter(|b| self.players.get(b).is_some()), l.by) {
+        let who = match (by.filter(|&b| self.uuid_and_name(b).is_some()), l.by) {
             (Some(p), _) => By::Player(p),
             (None, By::Player(p)) => By::Player(p),
             _ => By::Thing(what),
@@ -228,13 +249,17 @@ impl Sim {
         let who = match by {
             By::Nobody => return,
             By::Thing(t) => Who::Thing(t),
-            By::Player(id) => match self.players.get(&id) {
-                Some(p) => Who::Player(p.snap.uuid, p.snap.name.as_ref().into()),
+            By::Player(id) => match self.uuid_and_name(id) {
+                Some((uuid, name)) => Who::Player(uuid, name),
                 None => return,
             },
         };
-        if let Some(l) = &self.log {
-            l.pen.note(Note { who, with: l.with, dim, pos, what, back });
+        if let Some(l) = &mut self.log {
+            let n = Note { who, with: l.with, dim, pos, what, back };
+            match &mut l.aside {
+                Some(a) => a.push(n),
+                None => l.pen.note(n),
+            }
         }
     }
 
