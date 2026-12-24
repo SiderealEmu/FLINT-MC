@@ -2687,7 +2687,7 @@ impl Conn {
 
     /// What changed on mobs this tick.
     fn mob_updates(&mut self, list: &crate::game::MobUpdates) {
-        use super::shared::{Entry, Shared};
+        use super::shared::{Say, Shared};
         use crate::game::mob::track::MobUpdate;
         use crate::net::tune::Pass;
         let shared = list.bedrock.get_or_init(|| Shared::new(list));
@@ -2695,6 +2695,7 @@ impl Conn {
         // (The packets of a second player on one device name that player.)
         let first_player = self.split.sub == 0;
         let (mut picks, mut out, mut reseat, mut held) = (Vec::with_capacity(list.len().min(256)), Vec::new(), Vec::new(), Vec::new());
+        let eye = [self.pos.x, self.pos.y, self.pos.z];
         // The mob that was last told something in its own way: the rest follows after that.
         let mut own = None;
         let mut at = 0;
@@ -2712,6 +2713,11 @@ impl Conn {
             };
             // The boat this client moves itself: it knows better where it is.
             if self.predicts_vehicle && self.vehicle == Some((id, true)) && matches!(u, MobUpdate::Move { .. } | MobUpdate::Motion { .. } | MobUpdate::Unfelt { .. }) {
+                continue;
+            }
+            // (A device that gets fewer updates has a way of its own to wait.)
+            let waiting = !full && self.tune.throttle.holds(id);
+            if waiting && matches!(u, MobUpdate::Far { .. }) || shown.skips(u, (full && list.far).then_some(eye)) {
                 continue;
             }
             // Now, or later merged with the next ones when the mob is far away and this
@@ -2732,10 +2738,10 @@ impl Conn {
                 let Some(again) = self.mobs.get_mut(&id) else { continue };
                 shown = again;
             }
-            match shared.entry(i) {
-                Entry::Packet(n) if first_player && own != Some(id) && shown.follow(u) => picks.push(n),
-                Entry::Along if matches!(u, MobUpdate::Head { head_yaw, .. } if shown.faces(*head_yaw)) => {}
-                _ => {
+            match shared.say(i, u, shown, first_player && own != Some(id)) {
+                Say::Nothing => {}
+                Say::Packet(n) => picks.push(n),
+                Say::Own => {
                     own = Some(id);
                     self.apply_mob_update(u, &mut out, &mut reseat);
                 }

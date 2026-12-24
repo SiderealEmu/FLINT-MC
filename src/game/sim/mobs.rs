@@ -2611,14 +2611,21 @@ impl Sim {
         let list = &self.mobs.list;
         self.mobs.moving.retain(|id, _| list.contains_key(id));
         self.mobs.bodies.retain(|id, _| list.contains_key(id));
-        let mut updates = self.mobs.list.of_each(|_, m, out| track::changes(m, out));
+        let bedrock = players.iter().any(|w| !w.java);
+        let mut updates = self.mobs.list.of_each(|_, m, out| {
+            let first = out.len();
+            track::changes(m, out);
+            if bedrock {
+                mob::far::tick(m, out, first);
+            }
+        });
         for u in &mut updates {
             if matches!(u, MobUpdate::Passengers { .. }) {
                 self.fill_riding(None, Some(u));
             }
         }
         if !updates.is_empty() {
-            self.broadcast(Event::MobUpdates(updates.into()));
+            self.broadcast(Event::MobUpdates(crate::game::MobUpdates { far: bedrock, ..updates.into() }));
         }
         self.track_grips();
         self.track_solids();

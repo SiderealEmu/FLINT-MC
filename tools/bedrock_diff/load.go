@@ -32,6 +32,8 @@ func load(args []string) int {
 	skins := fs.String("skins", "plain", "how large the players' skins are: plain (32x64, all black), classic (64x64), fine (128x128) or creator (a character creator's, 256x256 with a model of its own)")
 	secs := fs.Int("seconds", 20, "how long to measure")
 	do := fs.String("do", "", "a file of console commands to run once everybody is there (redstone to watch, say)")
+	land := fs.String("land", "", "a world folder to play in, with its own mobs, instead of flat land (-mobs is 0 then)")
+	kindsShown := fs.Int("top", 6, "how many kinds of packets to list")
 	out := fs.String("out", "bedrock_load_out", "directory for the server")
 	_ = fs.Parse(args)
 	dress, ok := wardrobes[*skins]
@@ -39,14 +41,19 @@ func load(args []string) int {
 		usage()
 	}
 	Wardrobe = dress
+	Land = *land
 	s, err := StartFlint(*flint, filepath.Join(*out, "flint"), freePorts(24000, 1))
 	if err != nil {
 		fmt.Println("FAIL:", err)
 		return 1
 	}
 	defer s.Stop()
-	s.Console("gamerule spawn_mobs false")
-	s.Console("gamerule random_tick_speed 0")
+	if *land == "" {
+		s.Console("gamerule spawn_mobs false")
+		s.Console("gamerule random_tick_speed 0")
+	} else {
+		*mobs = 0
+	}
 	s.Console("time set day")
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError + 4}))
 	var all []*Client
@@ -65,6 +72,10 @@ func load(args []string) int {
 		s.Console("gamemode creative Load%d", i)
 		// (A player who walks needs the ground it is to walk on.)
 		c.WaitFor(200, func() bool {
+			if *land != "" {
+				x, z := int(c.Pos[0]), int(c.Pos[2])
+				return c.World.Loaded(x-40, z-40) && c.World.Loaded(x-40, z+40) && c.World.Loaded(x+40, z-40) && c.World.Loaded(x+40, z+40)
+			}
 			return c.World.Loaded(0, 0) && (!*walk || c.World.Loaded(-40, -40) && c.World.Loaded(-40, 40) && c.World.Loaded(40, -40) && c.World.Loaded(40, 40))
 		})
 		// From here on packets are only counted: reading them all would leave the server no room.
@@ -137,7 +148,7 @@ func load(args []string) int {
 	fmt.Printf("on the wire, both ways: %.1f kB a second for each player; the packets of one player, a second:", float64(wire1-wire0)/each/1000)
 	pool := packet.NewServerPool()
 	ids := slices.SortedFunc(maps.Keys(kinds1), func(a, b uint32) int { return cmp.Compare(kinds1[b][1]-kinds0[b][1], kinds1[a][1]-kinds0[a][1]) })
-	for _, id := range ids[:min(6, len(ids))] {
+	for _, id := range ids[:min(*kindsShown, len(ids))] {
 		name := fmt.Sprint(id)
 		if f, ok := pool[id]; ok {
 			name = strings.TrimPrefix(fmt.Sprintf("%T", f()), "*packet.")
@@ -181,10 +192,14 @@ func wireBytes() int64 {
 func stroll(all []*Client, stop chan struct{}) {
 	dice := rand.New(rand.NewPCG(1, 2))
 	yaws := make([]float64, len(all))
+	midX, midZ := 0.0, 0.0
+	if Land != "" {
+		midX, midZ = all[0].Pos[0], all[0].Pos[2]
+	}
 	for {
 		for i, c := range all {
 			c.mu.Lock()
-			x, z := c.Pos[0], c.Pos[2]
+			x, z := c.Pos[0]-midX, c.Pos[2]-midZ
 			c.mu.Unlock()
 			if math.Hypot(x, z) > 40 {
 				yaws[i] = math.Atan2(x, -z) * 180 / math.Pi

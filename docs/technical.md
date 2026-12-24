@@ -178,6 +178,15 @@ what it sends.
   blocks that can stand anywhere in a stream, and that piece goes into the batch of every player
   watching, also when the players see different mobs around it. With 20 Bedrock players
   among 200 mobs the connections cost about a quarter of what they did before.
+- **Bedrock hears of far mobs half as often, and only what is new.** On natural land most of what a
+  Bedrock player receives besides chunks is where mobs are, and that hardly gets smaller by
+  compression. So Flint says it the way Mojang's own Bedrock server does (measured with
+  `tools/bedrock_diff`, steps `motions` and `paces`). A move names only the coordinates and angles that changed. How
+  fast a mob goes is not said at all: the client is told where it is, and in how many ticks to take
+  it there. And the farther away a mob is, the less often its place is told. Mojang's server does so every
+  (blocks away / 11) ticks, up to 6. Flint does so every 3 ticks as vanilla has it, and every 6 from
+  66 blocks on. What those far away are told is the same for all of them, so it is still encoded and
+  compressed once (`src/game/mob/far.rs`), and whoever comes closer is told what they lack.
 - **Leaving and touching the ground costs a third.** Vanilla sends Java players an absolute position
   (44 bytes) of whoever does. The game does the same with a relative move (14 bytes), so it gets that,
   and the last bits of the place (1/8192 block, half a degree) once they have stood still for 1.5
