@@ -69,6 +69,25 @@ fn breezes_shoot_leap_and_land_around_a_player() {
     }
 }
 
+/// The spot behind its target may be the one it stands on. It takes off for it, lands at once and goes on.
+#[test]
+fn a_leap_to_where_it_stands_leads_nowhere() {
+    let mut t = quiet("breeze-on-the-spot");
+    let (p, _rx) = victim(&mut t, [0.5, -60.0, 0.5]);
+    let b = breeze(&mut t, [0.5, -60.0, 9.5], "{}");
+    t.mobs.list.get_mut(&b).unwrap().ai.mind.set(Mem::BreezeJumpTarget, Val::Pos([0, -60, 9]));
+    let (mut leapt, mut shot) = (false, false);
+    for _ in 0..200 {
+        run(&mut t, 1);
+        t.players.get_mut(&p).unwrap().health = 20.0;
+        let m = at(&t, b);
+        assert!(m.vel.iter().chain(&m.pos).all(|v| v.is_finite()), "at {:?}, {:?} a tick", m.pos, m.vel);
+        leapt |= m.pose() == pose::LONG_JUMPING;
+        shot |= leapt && m.pose() == pose::SHOOTING;
+    }
+    assert!(leapt && shot, "leapt {leapt}, shot {shot}");
+}
+
 #[test]
 fn a_leap_draws_breath_for_ten_ticks_and_ends_in_a_shot() {
     let mut t = quiet("breeze-leap");
