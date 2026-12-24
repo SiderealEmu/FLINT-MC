@@ -277,11 +277,13 @@ pub struct Moves {
     pub stuck: bool,
     /// The client's tick of its last sprinting jump, and how high that began.
     pub leapt: (u32, f64),
+    /// The last move went nowhere and was taken for no tick (`Sim::guard_step`).
+    pub twice: bool,
 }
 
 impl Default for Moves {
     fn default() -> Self {
-        Moves { vel: Moves::STILL, held: 0.0, fell: [0.0; 2], ground: [true; 2], debt: 0.0, ease: 0, fresh: 0, upright: 100, rested: 0, stuck: false, leapt: (0, f64::MIN) }
+        Moves { vel: Moves::STILL, held: 0.0, fell: [0.0; 2], ground: [true; 2], debt: 0.0, ease: 0, fresh: 0, upright: 100, rested: 0, stuck: false, leapt: (0, f64::MIN), twice: false }
     }
 }
 

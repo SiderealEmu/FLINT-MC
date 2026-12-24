@@ -654,8 +654,12 @@ impl Sim {
 
     fn meet(&mut self, turn: &Turn, meets: Meets) {
         match meets {
-            Meets::Sky(_, [x, z]) => self.tick_precipitation(x, z),
+            Meets::Sky(_, [x, z]) => {
+                self.plugins.behind = Default::default();
+                self.tick_precipitation(x, z)
+            }
             Meets::Block(draws, state, p) => {
+                self.turn_of_block(p);
                 if registry().info(state).has(flag::RANDOM_TICKS) {
                     self.random_tick_with(state, p, &mut turn.dice_of(p, &draws));
                 }

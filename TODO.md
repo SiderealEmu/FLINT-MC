@@ -600,6 +600,10 @@ side ([guide](plugin-sdk/README.md)).
   them (API 0.94)
 - [x] A button on touch screens for whom a plugin lets players click on, bells, note blocks and raids for
   plugins (API 0.95)
+- [x] Land that plugins protect: buckets, thrown potions, bone meal, blasts' pushes and new portals can be
+  forbidden, and plugins hear where a change comes from and who is behind it (API 0.96)
+- [x] The owner sees what each plugin may do beyond the game itself (type commands, ban, make operators,
+  change settings) and forbids what it should not: `/plugins forbid` and `allow`
 - [x] Plugins that let shots fly on through somebody, or keep a target or a bell from minding them
 - [x] Player events: login, join, quit, chat, commands, movement, sneaking, damage, death,
   respawn, game mode and dimension changes
@@ -921,7 +925,8 @@ for what Flint already does):
 
 ## After vanilla parity
 
-- [x] Benchmark every week against vanilla, Paper and Pumpkin ([results](docs/benchmarks.md))
+- [x] Benchmark every week against vanilla, Paper and Pumpkin ([results](docs/benchmarks.md)),
+  also with big machines, blasts, floods and crowds of mobs ([results](docs/stress.md))
 - [ ] Add Folia to the weekly benchmark once it has a build for the version Flint supports
 - [x] Live updates: a new Flint version takes over a running server while Java and Bedrock
   players stay connected ([how it works](docs/live-updates.md))

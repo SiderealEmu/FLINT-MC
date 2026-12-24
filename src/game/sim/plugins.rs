@@ -1109,7 +1109,6 @@ impl Sim {
         ok
     }
 
-    /// A right-click with `hand`, on `block` or in the air: false when a plugin cancelled.
     /// A player hits a block: false when a plugin cancelled (nothing comes of it).
     pub(super) fn plugin_block_hit(&mut self, id: i32, pos: [i32; 3], state: u16, face: u8) -> bool {
         if !self.plugins.wants(Ev::BlockHit) || self.plugins.busy() {
@@ -1128,6 +1127,7 @@ impl Sim {
     /// Which block, side and point on it the click being handled is on (None: it is done).
     pub(super) fn plugin_clicked(&mut self, on: Option<([i32; 3], u8, [f32; 3])>) {
         let dim = self.dim();
+        self.plugins.aimed = false;
         self.plugins.clicked = on.filter(|c| c.1 <= 5).map(|(pos, face, [x, y, z])| pl::BlockClick {
             pos: api_pos(pos, dim),
             face: api_direction(face),
@@ -1135,6 +1135,7 @@ impl Sim {
         });
     }
 
+    /// A right-click with `hand`, on `block` or in the air: false when a plugin cancelled.
     pub(super) fn plugin_interact(&mut self, id: i32, hand: u8, block: Option<[i32; 3]>) -> bool {
         if !self.plugins.wants(Ev::Interact) || self.plugins.busy() {
             return true;
@@ -1154,6 +1155,23 @@ impl Sim {
             }
         }
         ok
+    }
+
+    /// An item is used in the air: false when a plugin cancelled. While that is handled plugins may
+    /// ask where a bucket, a boat and whatever else looks for its own place will act.
+    pub(super) fn plugin_item_used(&mut self, id: i32, hand: u8) -> bool {
+        if !(self.plugins.wants(Ev::Interact) || self.plugins.wants(Ev::BlockPlace)) || self.plugins.busy() {
+            return true;
+        }
+        let aim = self.item_aims_at(id, hand);
+        self.plugin_clicked(aim.map(|s| (s.pos, s.face, std::array::from_fn(|a| (s.at[a] - s.pos[a] as f64) as f32))));
+        self.plugins.aimed = aim.is_some();
+        let goes = self.plugin_interact(id, hand, None);
+        if let Some(s) = aim.filter(|_| !goes) {
+            // (Their game has poured it out already.)
+            self.restore_blocks(id, &Self::around(s.pos));
+        }
+        goes
     }
 
     /// A player moved from `from` to `to`: false when a plugin cancelled (they go back).
@@ -1855,9 +1873,9 @@ impl Sim {
         if name == "plugins" && self.plugins.enabled {
             if self.plugins.busy() {
                 // From inside a plugin call: the plugins can be looked at and switched after it.
-                // (What is got from the network is people's to say.)
-                if matches!(args.first().map(String::as_str), Some("get" | "updates" | "update" | "back")) {
-                    log::warn!("a plugin wanted to run \"/{line}\": plugins may not install or update plugins");
+                // (What is got from the network, and what plugins may do, is people's to say.)
+                if matches!(args.first().map(String::as_str), Some("get" | "updates" | "update" | "back" | "forbid" | "allow")) {
+                    log::warn!("a plugin wanted to run \"/{line}\": plugins may not install or update plugins, or say what they may do");
                     return true;
                 }
                 self.plugins.queue.push(Queued::Command(who, line.to_string()));
@@ -2511,6 +2529,18 @@ impl pl::Host for Sim {
 
     fn clicked(&self) -> Option<pl::BlockClick> {
         self.plugins.clicked.clone()
+    }
+
+    fn aimed(&self) -> bool {
+        self.plugins.aimed
+    }
+
+    fn origin(&mut self) -> pl::Origin {
+        self.plug_origin()
+    }
+
+    fn other_half(&self, pos: pl::BlockPos, block: &str) -> Option<pl::BlockPos> {
+        Self::plug_other_half(pos, block)
     }
 
     fn set_recipe(&mut self, id: i32, recipe: &str, known: bool) -> Result<bool, String> {
@@ -4441,23 +4471,23 @@ impl Sim {
         self.with_plugins(|rt, h| rt.on_book_sign(h, &p, title, pages)).unwrap_or(true)
     }
 
-    /// A projectile is at a block or an entity: false when a plugin lets it fly on, or keeps the
-    /// block from doing anything.
-    pub(super) fn plugin_projectile_hit(&mut self, m: &mob::Mob, shooter: Option<i32>, block: Option<[i32; 3]>, entity: Option<i32>) -> bool {
+    /// A projectile is at a block or an entity. Plugins may let it fly on through an entity, and
+    /// keep it and the block from doing anything.
+    pub(super) fn plugin_projectile_hit(&mut self, m: &mob::Mob, shooter: Option<i32>, block: Option<[i32; 3]>, entity: Option<i32>) -> pl::ShotOutcome {
         if !self.plugins.wants(Ev::ProjectileHit) {
-            return true;
+            return pl::ShotOutcome::Hits;
         }
         let hit = match (block, entity) {
             (Some(b), _) => pl::ProjectileHit::Block(api_pos(b, self.dim())),
             (None, Some(e)) => match self.api_entity(e) {
                 Some(e) => pl::ProjectileHit::Entity(e),
-                None => return true,
+                None => return pl::ShotOutcome::Hits,
             },
-            (None, None) => return true,
+            (None, None) => return pl::ShotOutcome::Hits,
         };
         let projectile = self.api_mob(m);
         self.plugins.hitting = m.custom_data.as_deref().map(|d| (m.id, d.clone()));
-        let goes = self.with_plugins(|rt, h| rt.on_projectile_hit(h, &projectile, shooter, &hit)).unwrap_or(true);
+        let goes = self.with_plugins(|rt, h| rt.on_projectile_hit(h, &projectile, shooter, &hit)).unwrap_or(pl::ShotOutcome::Hits);
         self.plugins.hitting = None;
         goes
     }
