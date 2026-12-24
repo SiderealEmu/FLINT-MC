@@ -797,8 +797,11 @@ fn randomizable(ty: &str) -> bool {
     matches!(ty, "chest" | "trapped_chest" | "barrel" | "dispenser" | "dropper" | "hopper" | "shulker_box" | "decorated_pot" | "crafter")
 }
 
-/// `SimpleWaterloggedBlock.placeLiquid` (the other liquid containers take nothing).
+/// `SimpleWaterloggedBlock.placeLiquid` (the other liquid containers take nothing, nor do double slabs).
 fn place_liquid(l: &mut Region, p: P, state: u16, f: Fluid) -> bool {
+    if prop_value(state, "type") == Some("double") {
+        return false;
+    }
     if has_prop(state, "waterlogged") && !prop_bool(state, "waterlogged") && f.is_water() && f.source {
         l.set(p, with_prop(state, "waterlogged", "true"), 3);
         l.schedule_fluid_tick(p, blocks().s_water, 5);

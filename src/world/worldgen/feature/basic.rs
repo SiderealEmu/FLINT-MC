@@ -23,8 +23,9 @@ pub fn parse(t: &str, v: &Value) -> R<Option<Arc<Feature>>> {
             let fluid = strip(str_of(st, "id")?);
             let source = st.get("properties").and_then(|p| p.get("source")).and_then(|x| x.as_str()) != Some("false");
             let block = match fluid {
-                "lava" | "flowing_lava" => blocks().s_lava,
-                _ => blocks().s_water,
+                "lava" => blocks().s_lava,
+                "water" => blocks().s_water,
+                f => return Err(format!("unknown fluid {f}")),
             };
             Arc::new(Spring {
                 // createLegacyBlock: a source is the liquid block at level 0
@@ -152,6 +153,13 @@ pub fn can_attach_to(l: &impl super::survive::View, p: P, d: Dir) -> bool {
     let n = l.get(p.rel(d));
     let o = d.opposite();
     facts().sturdy(n, o) || facts().collision_face_full(n, o)
+}
+
+/// Whether a vine's face on the block above stays (`VineBlock.getUpdatedState`, which looks at
+/// the top of that block, not at the side the vine is on).
+pub fn vine_top_stays(l: &impl super::survive::View, p: P) -> bool {
+    let above = l.get(p.above());
+    facts().sturdy(above, Dir::Up) || facts().collision_face_full(above, Dir::Up)
 }
 
 fn pale_carpet() -> u16 {

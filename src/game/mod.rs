@@ -60,7 +60,7 @@ pub mod shade;
 pub mod mob;
 pub mod particle;
 pub mod physics;
-mod place;
+pub(crate) mod place;
 pub mod recipe;
 pub mod recipe_format;
 pub mod recipe_book;

@@ -38,7 +38,7 @@ impl Sim {
         self.award_stat(id, Stat::item(ty, item), n);
     }
 
-    /// `ServerPlayer.resetStat`: the counter goes to zero and its scores are removed.
+    /// `ServerPlayer.resetStat`: the counter goes to zero and its scores with it.
     pub(in crate::game::sim) fn reset_stat(&mut self, id: i32, stat: Stat) {
         let Some(p) = self.players.get_mut(&id) else { return };
         p.stats.set(stat, 0);
@@ -407,7 +407,7 @@ mod tests {
         s.player_stats_tick(id);
         assert_eq!(s.score_of(&name, "rest"), Some(1));
         s.death_stats(id, None);
-        assert_eq!(s.score_of(&name, "rest"), None, "a reset stat removes its score");
+        assert_eq!(s.score_of(&name, "rest"), Some(0), "a reset stat has a score of 0");
         assert_eq!(s.score_of(&name, "jumps"), Some(3));
     }
 

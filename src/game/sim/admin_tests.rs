@@ -299,12 +299,75 @@ fn who_is_reborn_is_done_with_everything() {
     s.tick += 2;
     assert!(!swings(&mut s), "still at it");
     let pl = s.players.get_mut(&p).unwrap();
-    (pl.fall_flying, pl.portal.cooldown, pl.dead) = (true, 200, true);
+    (pl.fall_flying, pl.portal.cooldown, pl.inv.selected, pl.dead) = (true, 200, 3, true);
     s.respawn(p);
     let pl = &s.players[&p];
-    assert_eq!((pl.fall_flying, pl.portal.cooldown), (false, 0));
+    assert_eq!((pl.fall_flying, pl.portal.cooldown, pl.inv.selected), (false, 0, 0));
     assert!(!s.on_cooldown(p, &horn));
     assert!(swings(&mut s));
+}
+
+/// `/effect give` works on the dead: until the body goes 20 ticks later, and from then on until
+/// they are reborn. Nothing heals them.
+#[test]
+fn the_dead_take_effects() {
+    let mut s = sim("dead-effects");
+    let (p, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    let has = |s: &Sim| s.players[&p].effects.iter().map(|e| (e.id, e.duration)).collect::<Vec<_>>();
+    let vision = crate::game::effect::NIGHT_VISION;
+    run(&mut s, "kill @a");
+    assert!(s.players[&p].dead);
+    run(&mut s, "effect give @a night_vision 11");
+    run(&mut s, "effect give @a instant_health 1");
+    s.run_tick();
+    assert_eq!(has(&s), [(vision, 219)]);
+    assert_eq!(s.players[&p].health, 0.0);
+    for _ in 0..20 {
+        s.run_tick();
+    }
+    assert_eq!(has(&s), []);
+    assert!(!s.add_effect(p, crate::game::effect::Effect::new(vision, 100, 0)), "nobody is there");
+    run(&mut s, "effect give @a night_vision 11");
+    s.run_tick();
+    assert_eq!(has(&s), [(vision, 219)]);
+    s.respawn(p);
+    assert_eq!(has(&s), []);
+}
+
+/// Clients hear of a block's data once a tick, after the blocks, and not of a block that is gone.
+#[test]
+fn stored_data_is_told_once_a_tick() {
+    let mut s = sim("data-once");
+    let (_p, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    run(&mut s, "setblock 2 -60 0 oak_sign");
+    run(&mut s, "setblock 3 -60 0 oak_sign");
+    s.run_tick();
+    drain(&mut rx);
+    let told = |rx: &mut Rx| {
+        let list = drain(rx);
+        let at = |e: &Arc<Event>| matches!(&**e, Event::BlockEntityData { .. });
+        list.iter()
+            .filter(|e| at(e))
+            .map(|e| match &**e {
+                Event::BlockEntityData { x, data, .. } => (*x, data.get("is_waxed").and_then(|t| t.as_i64())),
+                _ => unreachable!(),
+            })
+            .collect::<Vec<_>>()
+    };
+    run(&mut s, "data merge block 2 -60 0 {is_waxed:1b}");
+    run(&mut s, "data merge block 2 -60 0 {is_waxed:0b}");
+    run(&mut s, "data merge block 2 -60 0 {is_waxed:1b}");
+    run(&mut s, "data merge block 3 -60 0 {is_waxed:1b}");
+    run(&mut s, "setblock 3 -60 0 stone");
+    s.run_tick();
+    assert_eq!(told(&mut rx), [(2, Some(1))]);
+    s.run_tick();
+    assert_eq!(told(&mut rx), []);
+    // A sign that is new tells its data with itself.
+    run(&mut s, "setblock 3 -60 0 oak_sign");
+    run(&mut s, "data merge block 3 -60 0 {is_waxed:1b}");
+    s.run_tick();
+    assert_eq!(told(&mut rx), [(3, Some(1))]);
 }
 
 type Rx = tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>;

@@ -730,6 +730,9 @@ impl Pretty {
                         if !wrap && i != 0 {
                             self.lits(&[",", " "]);
                         }
+                        if wrap {
+                            self.lit(""); // (the indentation: none, but a part of its own)
+                        }
                         self.depth += 1;
                         self.visit(e);
                         self.depth -= 1;
@@ -738,6 +741,7 @@ impl Pretty {
                         }
                     }
                     if wrap && n > 128 {
+                        self.lit("");
                         self.styled("<...>", "gray");
                     }
                     self.lit("]");
@@ -757,6 +761,7 @@ impl Pretty {
                     let mut entries: Vec<&(String, Tag)> = c.0.iter().collect();
                     crate::nbt::java_hash_sort(&mut entries, crate::nbt::java_table_size(n), |(k, _)| crate::nbt::java_string_hash(k));
                     for (i, (k, v)) in entries.into_iter().enumerate() {
+                        self.lit("");
                         if !k.is_empty() && k.chars().all(|ch| ch.is_ascii_alphanumeric() || "._+-".contains(ch)) {
                             self.styled(k, KEY);
                         } else {
@@ -1122,7 +1127,7 @@ impl Sim {
                 }
                 // A sculk block reads its data anew.
                 self.forget_listener(*pos);
-                self.world.set_block_entity(x, y, z, ty, c.clone());
+                self.world.set_block_entity(x, y, z, ty, c);
                 if ty == "command_block" {
                     self.command_block_loaded(*pos, was_auto);
                 }
@@ -1132,7 +1137,6 @@ impl Sim {
                     self.game_master_block_loaded(*pos);
                     return Ok(());
                 }
-                let mut levels = 0;
                 if let Some(old) = self.containers.remove(pos) {
                     use crate::game::machine::Machine;
                     let mut inv = crate::game::container::BlockInv::load(self.world.block_entity(x, y, z), old.ty);
@@ -1142,21 +1146,16 @@ impl Sim {
                     if let (Some(Machine::Beacon(b)), Some(Machine::Beacon(o))) = (&mut inv.machine, &old.machine) {
                         (b.levels, b.beam, b.check, b.checked) = (o.levels, o.beam, o.check, o.checked);
                         inv.machine_dirty = true;
-                        levels = o.levels;
                     }
                     self.containers.insert(*pos, inv);
                 }
                 // Comparators read containers.
                 self.contents_changed(*pos);
-                let mut data = self.world.block_entity(x, y, z).unwrap_or(c);
-                if levels > 0 {
-                    data.insert("Levels", Tag::Int(levels));
-                }
                 if ty == "shelf" {
                     self.shelf_heard(*pos);
                 }
-                self.send_block_changes();
-                self.broadcast(Event::BlockEntityData { x, y, z, state, ty, data: Arc::new(data) });
+                // Clients hear of it once a tick, however often a function writes to it.
+                self.mark_data(*pos);
                 Ok(())
             }
             DataTarget::Entity(id) => {
@@ -1454,6 +1453,14 @@ mod tests {
         let tag = snbt(r#"{y:{a:1b,"b c":"str",d:[I;1,2],e:1.5f,f:2.0d,g:3L,h:[{k:1},{k:2}]}}"#);
         assert_eq!(pretty(&tag).to_plain(), r#"{y: {a: 1b, "b c": "str", d: [I; 1, 2], e: 1.5f, f: 2.0d, g: 3L, h: [{k: 1}, {k: 2}]}}"#);
         assert_eq!(pretty(&snbt(r#"[1,2,3,"a"]"#)).to_plain(), r#"[1, 2, 3, "a"]"#);
+        // Where the lines would be indented lies an empty part (packs store such texts and look at them).
+        let parts = |s: &str| match pretty(&snbt(s)).0 {
+            Tag::Compound(c) => c.list("extra").unwrap().iter().map(|t| Text(t.clone()).to_plain()).collect::<Vec<_>>(),
+            _ => vec![],
+        };
+        assert_eq!(parts("{a:1}"), ["{", "", "a", ":", " ", "1", "}"]);
+        assert_eq!(parts("[{},{}]"), ["[", "", "{", "}", ",", " ", "", "{", "}", "]"]);
+        assert_eq!(parts("[1,2]"), ["[", "1", ",", " ", "2", "]"]);
         assert_eq!(crate::command::snbt::quote_and_escape("it's"), r#""it's""#);
         assert_eq!(crate::command::snbt::quote_and_escape(r#"say "hi""#), r#"'say "hi"'"#);
     }

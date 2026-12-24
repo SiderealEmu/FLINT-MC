@@ -1376,4 +1376,21 @@ mod tests {
         s.run(1);
         assert_eq!(there(&s), "air");
     }
+
+    /// `#minecraft:tick` runs before the clocks go on, and not at all while the game is frozen.
+    #[test]
+    fn functions_tick_with_the_game() {
+        let mut s = with_functions("tick-functions", &[("t:tick", "scoreboard players add ran s 1\nexecute store result score day s run time query day\n")]);
+        s.cmd.fns.tags.insert("minecraft:tick".into(), vec!["t:tick".into()]);
+        s.console_command("time set 100", false);
+        (0..3).for_each(|_| s.run_tick());
+        assert_eq!((score(&mut s, "ran"), score(&mut s, "day")), (Some(3), Some(102)));
+        assert!(s.console_command("time query day", false).concat().contains("103"));
+        s.console_command("tick freeze", false);
+        (0..3).for_each(|_| s.run_tick());
+        assert_eq!(score(&mut s, "ran"), Some(3));
+        s.console_command("tick step 2", false);
+        (0..4).for_each(|_| s.run_tick());
+        assert_eq!((score(&mut s, "ran"), score(&mut s, "day")), (Some(5), Some(104)));
+    }
 }

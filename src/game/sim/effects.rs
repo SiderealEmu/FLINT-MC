@@ -13,20 +13,18 @@ impl Sim {
     }
 
     /// Add an effect, or merge it into the running one (vanilla `addEffect`). Returns
-    /// whether anything changed.
+    /// whether anything changed. (A body that is gone from the world is not found by what gives these.)
     pub(super) fn add_effect(&mut self, id: i32, new: Effect) -> bool {
-        self.add_effect_from(id, new, None)
+        self.players.get(&id).is_some_and(|p| !p.body_gone()) && self.add_effect_from(id, new, None)
     }
 
-    /// `addEffect` with the entity that gives it.
+    /// `addEffect` with the entity that gives it. The dead take effects as well, for as long as
+    /// their body lasts or until they are reborn.
     pub(super) fn add_effect_from(&mut self, id: i32, new: Effect, source: Option<i32>) -> bool {
         if !self.plugin_effect(id, &new, source) {
             return false;
         }
         let Some(p) = self.players.get_mut(&id) else { return false };
-        if p.dead {
-            return false;
-        }
         let mut changed = false;
         let mut added = false;
         match p.effects.iter().position(|e| e.id == new.id) {
@@ -146,7 +144,7 @@ impl Sim {
         // (Plugins are asked about healing once all effects had their turn.)
         let ask = self.plugins.wants(crate::plugin::Ev::Heal);
         let Some(mut p) = self.players.get_mut(&id) else { return };
-        if p.effects.is_empty() || p.dead {
+        if p.effects.is_empty() {
             return;
         }
         let age = p.age as i32;
@@ -162,6 +160,8 @@ impl Sim {
             if keep && e.acts(tick_count) {
                 let amp = e.amplifier;
                 match e.id {
+                    // (Nothing heals the dead.)
+                    effect::REGENERATION | effect::INSTANT_HEALTH if p.dead => {}
                     effect::REGENERATION => {
                         let max = p.max_health();
                         if ask {

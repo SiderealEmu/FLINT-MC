@@ -389,23 +389,34 @@ fn java_body(overlay: &Overlay) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// The tags of blocks and of items among these files, as `items::rebuild_tags` wants them.
+fn of_blocks_and_items<'a>(files: impl Iterator<Item = &'a String>) -> Vec<(&'static str, String)> {
+    let one = |k: &String| ["block", "item"].into_iter().find_map(|reg| Some((reg, k.strip_prefix("tags/")?.strip_prefix(reg)?.strip_prefix('/')?.to_string())));
+    let mut out: Vec<_> = files.filter_map(one).collect();
+    out.sort();
+    out
+}
+
+/// Before the world opens: its first chunks are made (a new world's spawn is looked for) while
+/// the packs' other files are still being read.
+pub(super) fn install_early(tags: crate::data::start_files::Files) {
+    let extra = of_blocks_and_items(tags.keys());
+    crate::data::start_files::install_tags(tags);
+    if !extra.is_empty() {
+        items::rebuild_tags(true, &extra);
+    }
+    // (A plugin may have asked for a tag before its packs were there.)
+    items::tags_changed();
+}
+
 /// Put an overlay in place: the tag files, the block and item tags built from them, and no
 /// tag lookups remembered from before. Returns the overlay it replaces.
 pub(super) fn install(overlay: Overlay) -> Overlay {
     if items::datapack_overlay_is(&overlay) {
         return overlay;
     }
-    let mut extra: Vec<(&str, String)> = Vec::new();
-    let mut touched = overlay.contains_key("-tags/block/") || overlay.contains_key("-tags/item/");
-    for k in overlay.keys() {
-        for reg in ["block", "item"] {
-            if let Some(name) = k.strip_prefix("tags/").and_then(|r| r.strip_prefix(reg)).and_then(|r| r.strip_prefix('/')) {
-                touched = true;
-                extra.push((reg, name.to_string()));
-            }
-        }
-    }
-    extra.sort();
+    let extra = of_blocks_and_items(overlay.keys());
+    let touched = !extra.is_empty() || overlay.contains_key("-tags/block/") || overlay.contains_key("-tags/item/");
     let old = items::replace_datapack_overlay(overlay);
     items::rebuild_tags(touched, &extra);
     items::tags_changed();

@@ -3199,7 +3199,7 @@ impl Play {
                 }
             }
             Event::BlockEntityData { x, y, z, ty, data, .. } if self.mirages.at([*x, *y, *z]).is_none() => {
-                if !crate::data::block_entities::of_plugin(ty) && self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
+                if crate::world::encode::java_told(ty) && self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
                     let tag = crate::world::encode::java_update_tag(ty, data);
                     let id = ids::BLOCK_ENTITY_TYPES.iter().position(|t| t == ty).unwrap_or(0);
                     self.c.send(cb::BLOCK_ENTITY_DATA, |b| {

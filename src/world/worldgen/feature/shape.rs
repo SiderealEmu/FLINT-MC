@@ -89,7 +89,7 @@ pub fn update_shape(l: &mut Region, s: u16, p: P, d: Dir, ns: u16) -> u16 {
             }
             let mut st = s;
             if prop_bool(st, "up") {
-                st = with_prop(st, "up", if can_attach_to(l, p, Dir::Up) { "true" } else { "false" });
+                st = with_prop(st, "up", if super::basic::vine_top_stays(l, p) { "true" } else { "false" });
             }
             let mut above: Option<u16> = None;
             for h in Dir::HORIZONTAL {

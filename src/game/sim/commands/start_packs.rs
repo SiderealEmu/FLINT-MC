@@ -57,9 +57,7 @@ pub fn read(world: &Path, fresh: Option<(&[String], &[String])>) -> Result<Vec<S
     let Gathered { files, patches, structures, tags } = gather(&found, &selected)?;
     crate::world::worldgen::structure::template::set_sources(world.join("generated"), structures, false);
     start_files::install(files, patches);
-    start_files::install_tags(tags);
-    // (A plugin may have asked for a tag before its packs were there.)
-    crate::data::items::tags_changed();
+    packtags::install_early(tags);
     Ok(notes)
 }
 
@@ -747,15 +745,53 @@ mod tests {
                     "requirements": {"type": "entity_properties", "entity": "this", "predicate": {"minecraft:entity_type": "#fl:fish"}}}]}}))),
                 ("fl/tags/item/sticks.json", json!({"values": ["stick"]})),
                 ("fl/tags/entity_type/fish.json", json!({"values": ["cod", "#minecraft:axolotl_hunt_targets"]})),
+                ("fl/tags/block/rocks.json", json!({"values": ["#minecraft:base_stone_nether", "stone"]})),
             ],
         );
         read(&dir, None).unwrap();
         check().unwrap();
+        // Before any other file of the packs is read, land may be made that asks for their tags.
+        let rocks = data::reloaded::BlockTag::named("fl:rocks");
+        assert_eq!(["basalt", "stone", "dirt"].map(|b| rocks.has(data::blocks::registry().block_index(data::blocks::registry().block(b).unwrap().default))), [true, true, false]);
         use crate::world::worldgen::{biome::Source, terrain::Generator};
         let void = data::blocks::registry().biome("the_void").unwrap();
         let land = Generator::with_settings(&json!("fl:low"), Source::Fixed(void), 1, -64, 384).unwrap().generate(0, 0);
         let st = |name: &str, props: &[(&str, &str)]| data::blocks::registry().state(name, |k| props.iter().find(|(p, _)| *p == k).map(|(_, v)| *v)).unwrap();
         assert_eq!([10, 25, 36, 41].map(|y| land.get(3, y, 3)), [st("deepslate", &[]), st("oak_log", &[("axis", "x")]), st("lava", &[]), 0]);
+    }
+
+    /// A downloaded pack's land, block for block: FLINT_PACK=pack.zip FLINT_DIM=minecraft:overworld
+    /// FLINT_SEED=12345 FLINT_STRUCT=base, with base.txt from `VALIDATE_PACKS=<folder with the pack>
+    /// GenDump structures 12345 base.txt minecraft:overworld $(cat base.centers)`. Run it alone.
+    /// FLINT_STARTS=file: where structures start and of which pieces, from `GenDump starts`.
+    /// FLINT_FIND=120: a chunk within so many of the middle for each kind of structure.
+    #[test]
+    #[ignore]
+    fn a_packs_land_is_vanillas() {
+        let var = |k: &str| std::env::var(k).ok();
+        let Some(zip) = var("FLINT_PACK") else { return };
+        let dir = std::env::temp_dir().join(format!("flint-packs-land-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("datapacks")).unwrap();
+        std::fs::copy(&zip, dir.join("datapacks/p.zip")).unwrap();
+        read(&dir, None).unwrap();
+        check().unwrap();
+        let seed = var("FLINT_SEED").unwrap_or("12345".into());
+        let overworld = World::open_with(&dir, 1, 256, &GenOptions { seed, ..normal() }).unwrap();
+        let dim = crate::world::dim::Dim::from_key(&var("FLINT_DIM").unwrap_or("minecraft:overworld".into())).unwrap();
+        let w = if dim == crate::world::dim::Dim::Overworld { overworld.clone() } else { World::open_dimension(&overworld, dim) };
+        use crate::world::worldgen::{feature, structure};
+        let g = w.generator().unwrap();
+        let text = |path: String| std::fs::read_to_string(path).unwrap();
+        if let Some(r) = var("FLINT_FIND") {
+            structure::tests::nearest_starts(g, r.parse().unwrap()).iter().for_each(|(k, (x, z))| println!("near {k} {x},{z}"));
+        }
+        if let Some(file) = var("FLINT_STARTS") {
+            structure::tests::check_starts(g, &text(file));
+        }
+        let bad = var("FLINT_STRUCT").map_or(0, |b| feature::tests::compare_structures(g, &text(format!("{b}.txt")), &text(format!("{b}.centers"))));
+        drop((w, overworld));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(bad, 0);
     }
 
     /// Dimensions besides vanilla's three: a superflat one, one of noise with a type (and

@@ -170,6 +170,8 @@ pub struct Engine {
     /// once, with its state at that moment, after the tick's block work).
     pub pending: Vec<P>,
     pub pending_set: rustc_hash::FxHashSet<P>,
+    /// Positions of block entities whose data changed and is not sent yet.
+    pub pending_data: Vec<P>,
     /// Of those, the ones that held water before the change (`WAS_*` bits, looked up only):
     /// Bedrock clients keep water in a second block layer that has to be sent as well.
     pub pending_water: rustc_hash::FxHashMap<P, u8>,
@@ -432,9 +434,19 @@ impl Sim {
         self.mark_changed(p);
     }
 
-    /// Send the blocks changed since the last call.
+    /// Queue a block entity's data for sending, after the block changes: once, as it is by then.
+    pub(super) fn mark_data(&mut self, p: P) {
+        if !self.eng.pending_data.contains(&p) {
+            self.eng.pending_data.push(p);
+        }
+    }
+
+    /// Send the blocks changed since the last call, and the block entities whose data did.
     pub(super) fn send_block_changes(&mut self) {
         if self.eng.pending.is_empty() {
+            if !self.eng.pending_data.is_empty() {
+                self.send_data(&[]);
+            }
             return;
         }
         let list = std::mem::take(&mut self.eng.pending);
@@ -469,7 +481,30 @@ impl Sim {
         for &p in &list {
             self.block_sent(p, self.world.get_block(p[0], p[1], p[2]));
         }
+        if !self.eng.pending_data.is_empty() {
+            self.send_data(&list);
+        }
         self.plugin_glow_keep(&list);
+    }
+
+    /// The data queued by `mark_data`. The blocks of `sent` have just gone out, those that show
+    /// something of their data with it.
+    fn send_data(&mut self, sent: &[P]) {
+        for p in std::mem::take(&mut self.eng.pending_data) {
+            let [x, y, z] = p;
+            let state = self.world.get_block(x, y, z);
+            let Some(ty) = crate::data::block_entities::of_block(registry().block_of(state).name) else { continue };
+            if sent.contains(&p) && self.block_entity_event(p, state).is_some() {
+                continue;
+            }
+            let mut data = self.world.block_entity(x, y, z).unwrap_or_default();
+            if let Some(crate::game::machine::Machine::Beacon(b)) = self.containers.get(&p).and_then(|c| c.machine.as_ref())
+                && b.levels > 0
+            {
+                data.insert("Levels", crate::nbt::Tag::Int(b.levels));
+            }
+            self.broadcast(Event::BlockEntityData { x, y, z, state, ty, data: Arc::new(data) });
+        }
     }
 
     // ---------- neighbour updates (vanilla CollectingNeighborUpdater) ----------

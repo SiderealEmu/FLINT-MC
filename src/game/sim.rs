@@ -2899,16 +2899,16 @@ impl Sim {
         self.turns_due = true;
         let started = std::time::Instant::now();
         self.tell_tick_times(started);
-        // `/tick freeze`: only players (and functions) tick while the game is frozen.
+        // `/tick freeze`: only players tick while the game is frozen.
         let runs = self.tick_rate_begin();
-        // Vanilla `MinecraftServer.tickChildren`: clocks and the time sync, then the
-        // overworld's weather, before the level ticks (the overworld's moves the game time on).
+        // Vanilla `MinecraftServer.tickChildren`: functions (`#minecraft:load` after a reload,
+        // `#minecraft:tick`), clocks and the time sync, then the overworld's weather, before the
+        // level ticks (the overworld's moves the game time on).
         self.enter(Dim::Overworld);
         if runs {
+            self.tick_functions();
             self.tick_time();
         }
-        // Vanilla `ServerFunctionManager.tick`: `#minecraft:load` after a reload, `#minecraft:tick`.
-        self.tick_functions();
         self.tick_advancements();
         self.tick_sight();
         if runs {
@@ -5350,6 +5350,10 @@ impl Sim {
         // (`restoreFrom`: the score goes with the inventory.)
         if !keep && p.gamemode != 3 {
             p.score = 0;
+            // (A Java client's new body has its first slot in the hand.)
+            if p.snap.edition == Edition::Java {
+                p.inv.selected = 0;
+            }
         }
         // Breath, burning and freezing start over. (A Java client that still crouches says so again;
         // for a Bedrock client it stays as it was.)

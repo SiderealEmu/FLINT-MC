@@ -1693,7 +1693,10 @@ impl Sim {
     /// An effect on a player or a mob.
     pub(super) fn give_effect(&mut self, t: Target, e: crate::game::effect::Effect, source: Option<i32>) {
         if t.player {
-            self.add_effect_from(t.id, e, source);
+            // (`isAffectedByPotions`: the dead are not.)
+            if self.players.get(&t.id).is_some_and(|p| !p.dead) {
+                self.add_effect_from(t.id, e, source);
+            }
         } else {
             self.with_mob(t.id, |mm, _| combat::add_effect(mm, e));
         }
