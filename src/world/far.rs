@@ -226,11 +226,12 @@ impl World {
         }
     }
 
-    /// What makes surface chunks for plugins, from the first time one asks. None: this world's
-    /// land has no surface to show from afar.
+    /// What makes chunks for plugins to look at from afar, from the first time one asks: surface
+    /// chunks where the land has a surface, whole ones in the Nether and the End. None: this world's
+    /// land cannot be made twice (it is flat, a plugin's own or the debug world's).
     fn scouts(&self) -> Option<&Far> {
         let make = || {
-            let real = self.pipeline.as_ref().filter(|p| self.dim == super::dim::Dim::Overworld && p.generator.seen_from_above())?;
+            let real = self.pipeline.as_ref().filter(|p| self.dim.is_vanilla() && (p.generator.seen_from_above() || self.dim != super::dim::Dim::Overworld && p.generator.is_noise()))?;
             let settings = super::gen_settings_of(&self.dir);
             let super::dimgen::Terrain::Noise(n) = super::dimgen::terrain(settings.as_ref(), self.dim).ok()?? else { return None };
             let g = n.generator(super::dimgen::seed(settings.as_ref()), self.dim).ok()?;
@@ -243,7 +244,7 @@ impl World {
     /// they are loaded or saved, else surface chunks, which never become part of the world.
     /// Waits until all of them are made, or `stopped` says that nobody wants them any more.
     pub fn look_from_afar(&self, wanted: &[ChunkPos], stopped: &dyn Fn() -> bool) -> Result<Vec<Arc<Chunk>>, String> {
-        let far = self.scouts().ok_or("the land of this dimension has no surface to see from afar")?;
+        let far = self.scouts().ok_or("the land of this dimension cannot be seen from afar")?;
         let mut seen: Vec<Option<Arc<Chunk>>> = vec![None; wanted.len()];
         // (The smallest square round all of them.)
         let span = |f: fn(&ChunkPos) -> i32| (wanted.iter().map(f).min().unwrap_or(0), wanted.iter().map(f).max().unwrap_or(0));
@@ -488,6 +489,46 @@ mod tests {
         assert!(w.bedrock_far_ready(center).is_some());
         w.stop_generation();
         drop(w);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The Nether and the End have no surface to go by: what is seen of them from afar is the land
+    /// one finds on arrival, block for block. (But for the blocks at a chunk's edge that depend on
+    /// which neighbour was decorated first.)
+    #[test]
+    fn the_nether_and_the_end_from_afar_are_the_real_ones() {
+        if !std::path::Path::new("cache").exists() && std::env::var("FLINT_CACHE").is_err() {
+            eprintln!("skipped: no vanilla data");
+            return;
+        }
+        use crate::world::dim::Dim;
+        let dir = std::env::temp_dir().join(format!("flint-afar-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let opts = GenOptions { structures: true, level_type: "normal".into(), seed: "12345".into(), threads: 2, far: None, generator_settings: None };
+        let over = World::open_with(&dir, 1, 256, &opts).unwrap();
+        // (In the End: among the outer islands.)
+        for (dim, at) in [(Dim::Nether, ChunkPos { x: 20, z: -9 }), (Dim::End, ChunkPos { x: 80, z: 12 })] {
+            let w = World::open_dimension(&over, dim);
+            let wanted: Vec<ChunkPos> = (0..16).map(|i| ChunkPos { x: at.x + i % 4, z: at.z + i / 4 }).collect();
+            let t = Instant::now();
+            let seen = w.look_from_afar(&wanted, &|| t.elapsed() > Duration::from_secs(120)).unwrap();
+            eprintln!("{dim:?}: 16 chunks from afar in {:.0} ms", t.elapsed().as_secs_f64() * 1e3);
+            assert_eq!(w.loaded_chunks(), 0, "none of it is in the world");
+            let (mut other, mut solid) = (0, 0);
+            for (pos, far) in wanted.iter().zip(&seen) {
+                let real = w.read_chunk(*pos, |c| c.clone());
+                for y in dim.min_y()..dim.max_y() {
+                    for i in 0..256 {
+                        let (a, b) = (far.get(i & 15, y, i >> 4), real.get(i & 15, y, i >> 4));
+                        other += (a != b) as usize;
+                        solid += (b != 0) as usize;
+                    }
+                }
+            }
+            eprintln!("{dim:?}: {other} of {solid} blocks are others");
+            assert!(solid > 10_000, "{dim:?}: there is land");
+            assert!(other * 500 < solid, "{dim:?}: {other} of {solid} blocks are others");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

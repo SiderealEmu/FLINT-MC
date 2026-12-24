@@ -205,6 +205,9 @@ pub struct Pipeline {
     /// structures that stand on the ground are built, and what the host no longer has is
     /// simply made again.
     pub far: bool,
+    /// A far pipeline for land without a surface of its own to go by (the Nether, the End): its
+    /// chunks are made like real ones, and only lit, kept and thrown away like surface chunks.
+    whole: bool,
     /// A far pipeline: the pipeline of the real chunks. Surface chunks build the same
     /// structures (a village seen from afar is the village found on arrival) from starts
     /// of their own: building a piece can change it (a shipwreck settles on the ground of
@@ -258,10 +261,11 @@ impl Pipeline {
         Self::start(generator, threads, real.structures.is_some(), super::dim::Dim::Overworld, Some(real.clone()), real.ready.clone())
     }
 
-    /// The same for somebody who is no player: nobody else hears of its chunks.
+    /// The same for somebody who is no player: nobody else hears of its chunks. Any dimension
+    /// will do: land that is not seen from above is made whole.
     pub fn scouting(generator: Generator, threads: usize, real: &Arc<Pipeline>) -> Arc<Self> {
         let (ready, _) = tokio::sync::broadcast::channel(1);
-        Self::start(generator, threads, real.structures.is_some(), super::dim::Dim::Overworld, Some(real.clone()), ready)
+        Self::start(generator, threads, real.structures.is_some(), real.dim, Some(real.clone()), ready)
     }
 
     /// A surface chunk's structure references: this pipeline's own starts, made with the
@@ -274,10 +278,12 @@ impl Pipeline {
     fn start(generator: Generator, threads: usize, structures: bool, dim: super::dim::Dim, real: Option<Arc<Pipeline>>, ready: tokio::sync::broadcast::Sender<ChunkPos>) -> Arc<Self> {
         let far = real.is_some();
         assert_eq!((generator.min_y, generator.height), (dim.min_y(), dim.height()), "generator range of {}", dim.key());
+        let whole = far && !generator.seen_from_above();
         // Surface chunks only build what stands on the ground: nothing else needs a start.
-        let structures = structures.then(|| super::worldgen::structure::Store::of_steps(if real.is_some() { super::worldgen::far::FAR_STEPS } else { u32::MAX }));
+        let structures = structures.then(|| super::worldgen::structure::Store::of_steps(if far && !whole { super::worldgen::far::FAR_STEPS } else { u32::MAX }));
         let p = Arc::new(Pipeline {
             far,
+            whole,
             real,
             generator,
             dim,
@@ -711,7 +717,8 @@ impl Pipeline {
                     // terrain shaped around the structures that reach this chunk
                     let proto = if self.far {
                         let beard = self.far_structures(p).and_then(|refs| Beardifier::for_chunk(&refs, p.x, p.z));
-                        Box::new(self.generator.generate_far_shaped(p.x, p.z, beard.as_ref().map(|b| b as &dyn FieldSampler)))
+                        let beard = beard.as_ref().map(|b| b as &dyn FieldSampler);
+                        Box::new(if self.whole { self.generator.generate_shaped(p.x, p.z, beard) } else { self.generator.generate_far_shaped(p.x, p.z, beard) })
                     } else {
                         let beard = self.structures.as_ref().and_then(|st| Beardifier::for_chunk(&st.references(&self.generator, p.x, p.z), p.x, p.z));
                         Box::new(self.generator.generate_shaped(p.x, p.z, beard.as_ref().map(|b| b as &dyn FieldSampler)))
@@ -756,7 +763,8 @@ impl Pipeline {
                         .collect();
                     if self.far {
                         let refs = self.far_structures(p);
-                        self.generator.decorate_far(protos.iter_mut().map(|b| &mut **b).collect(), refs.as_deref());
+                        let protos = protos.iter_mut().map(|b| &mut **b).collect();
+                        if self.whole { self.generator.decorate(protos, refs.as_deref()) } else { self.generator.decorate_far(protos, refs.as_deref()) }
                     } else {
                         let refs = self.structures.as_ref().map(|st| st.references(&self.generator, p.x, p.z));
                         self.generator.decorate(protos.iter_mut().map(|b| &mut **b).collect(), refs.as_deref());
