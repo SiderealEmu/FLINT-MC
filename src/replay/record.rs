@@ -10,6 +10,7 @@ use crate::game::Event;
 use crate::game::mob::track::MobUpdate;
 use crate::text::Text;
 use crate::world::dim::Dim;
+use crate::world::stow::AsIs;
 use crate::world::{ChunkPos, World, ticks};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::{BTreeMap, BTreeSet};
@@ -90,13 +91,19 @@ pub struct Here {
 pub struct Batch {
     pub told: Vec<(To, Arc<Event>)>,
     pub here: Vec<Here>,
-    /// The worlds they are in.
-    pub worlds: Vec<(Dim, Arc<World>)>,
+}
+
+/// A chunk that came into view, as it was when the tick was over. (Whoever writes it down may
+/// be some ticks behind, and by then it has changed.)
+struct Seen {
+    dim: Dim,
+    at: ChunkPos,
+    chunk: AsIs,
 }
 
 enum Say {
     /// A tick of the recording, and the ids of those it is about.
-    Tick(u32, Arc<Batch>, Arc<[i32]>),
+    Tick(u32, Arc<Batch>, Arc<[i32]>, Vec<Seen>),
     Stop,
 }
 
@@ -105,6 +112,72 @@ pub struct Recorder {
     tx: mpsc::Sender<Say>,
     state: Arc<State>,
     thread: std::thread::JoinHandle<()>,
+    view: View,
+}
+
+/// What has come into view of those recorded, on the game's side.
+struct View {
+    /// How many chunks around each player are kept.
+    radius: i32,
+    /// The chunks that were handed over, of the dimensions somebody is in.
+    chunks: FxHashMap<Dim, FxHashSet<ChunkPos>>,
+    who: FxHashMap<i32, Looks>,
+}
+
+struct Looks {
+    dim: Dim,
+    chunk: ChunkPos,
+    /// The tick in which to look for more: chunks around them were not there yet.
+    again: Option<u32>,
+}
+
+/// Ticks until chunks that are still being made are looked for again.
+const AGAIN: u32 = 10;
+
+impl View {
+    /// The chunks around everyone that were not handed over yet.
+    fn more(&mut self, n: u32, b: &Batch, of: &[i32], worlds: &[(Dim, Arc<World>)]) -> Vec<Seen> {
+        for (to, ev) in &b.told {
+            if let (To::Level(d), Event::ChunksAgain(list)) = (to, &**ev)
+                && let Some(has) = self.chunks.get_mut(d)
+                && list.iter().filter(|c| has.remove(c)).count() > 0
+            {
+                self.who.values_mut().filter(|w| w.dim == *d).for_each(|w| w.again = Some(n));
+            }
+        }
+        let here = || b.here.iter().filter(|h| of.contains(&h.id));
+        self.who.retain(|id, _| here().any(|h| h.id == *id));
+        // (Nobody hears of what changes where nobody is.)
+        self.chunks.retain(|d, _| here().any(|h| h.dim == *d));
+        let mut out = Vec::new();
+        let r = self.radius;
+        for h in here() {
+            let (dim, chunk) = (h.dim, ChunkPos::of_block(h.pos[0].floor() as i32, h.pos[2].floor() as i32));
+            let w = self.who.entry(h.id).or_insert(Looks { dim, chunk, again: Some(n) });
+            if (w.dim, w.chunk) != (dim, chunk) {
+                *w = Looks { dim, chunk, again: Some(n) };
+            }
+            if w.again.is_none_or(|t| n < t) {
+                continue;
+            }
+            let Some((_, world)) = worlds.iter().find(|w| w.0 == dim) else { continue };
+            w.again = None;
+            let has = self.chunks.entry(dim).or_default();
+            // Those next to them first.
+            let mut around: Vec<ChunkPos> = (-r..=r).flat_map(|x| (-r..=r).map(move |z| (x, z))).map(|(x, z)| ChunkPos { x: chunk.x + x, z: chunk.z + z }).filter(|c| !has.contains(c)).collect();
+            around.sort_by_key(|c| (c.x - chunk.x).pow(2) + (c.z - chunk.z).pow(2));
+            for at in around {
+                match world.chunk_as_is(at) {
+                    Some(chunk) => {
+                        has.insert(at);
+                        out.push(Seen { dim, at, chunk });
+                    }
+                    None => w.again = Some(n + AGAIN),
+                }
+            }
+        }
+        out
+    }
 }
 
 #[derive(Default)]
@@ -113,6 +186,9 @@ struct State {
     size: AtomicU64,
     done: AtomicBool,
     trouble: parking_lot::Mutex<Option<String>>,
+    /// Tests hold the recorder up with this, as a slow disk would.
+    #[cfg(test)]
+    gate: Arc<parking_lot::Mutex<()>>,
 }
 
 impl Recorder {
@@ -124,22 +200,24 @@ impl Recorder {
         state.size.store(out.size, Relaxed);
         let of = state.clone();
         let thread = std::thread::Builder::new().name("replay-recorder".into()).spawn(move || {
-            let mut w = Work::new(out, radius);
+            let mut w = Work::new(out);
             if let Err(e) = w.run(&rx, &of) {
                 *of.trouble.lock() = Some(e.to_string());
             }
             of.done.store(true, Relaxed);
         })?;
-        Ok(Recorder { tx, state, thread })
+        Ok(Recorder { tx, state, thread, view: View { radius, chunks: Default::default(), who: Default::default() } })
     }
 
-    pub fn tick(&self, n: u32, batch: Arc<Batch>, of: Arc<[i32]>) {
+    /// A tick is over. `worlds`: those that somebody is in.
+    pub fn tick(&mut self, n: u32, batch: Arc<Batch>, of: Arc<[i32]>, worlds: &[(Dim, Arc<World>)]) {
         if self.state.waiting.load(Relaxed) > BEHIND {
             self.state.trouble.lock().get_or_insert_with(|| "the disk is too slow to keep up".into());
             return;
         }
         self.state.waiting.fetch_add(1, Relaxed);
-        let _ = self.tx.send(Say::Tick(n, batch, of));
+        let land = self.view.more(n, &batch, &of, worlds);
+        let _ = self.tx.send(Say::Tick(n, batch, of, land));
     }
 
     /// No more of it. (It is finished a moment later: `done`.)
@@ -162,6 +240,11 @@ impl Recorder {
         self.state.size.load(Relaxed)
     }
 
+    #[cfg(test)]
+    pub fn gate(&self) -> Arc<parking_lot::Mutex<()>> {
+        self.state.gate.clone()
+    }
+
     /// What went wrong, if the recording cannot go on.
     pub fn trouble(&self) -> Option<String> {
         self.state.trouble.lock().clone()
@@ -171,8 +254,6 @@ impl Recorder {
 /// One dimension with somebody recorded in it.
 struct Place {
     dim: Dim,
-    /// (Let go of while nobody is there, so that a plugin can remove its world.)
-    world: Option<Arc<World>>,
     stage: Stage,
     /// Which of those recorded have each entity.
     seen: FxHashMap<i32, Vec<i32>>,
@@ -183,17 +264,13 @@ struct Place {
 struct Who {
     /// The number of the dimension in the file.
     dim: u8,
-    chunk: ChunkPos,
     pos: [f64; 3],
-    /// Chunks around them that were not there yet.
-    missing: bool,
     /// Whose body it is that is shown (`Here::life`).
     life: Option<(i32, u32)>,
 }
 
 struct Work {
     out: Out,
-    radius: i32,
     land: Writer,
     play: Writer,
     /// The tick the part began with, and the one it is.
@@ -208,13 +285,15 @@ struct Work {
 }
 
 impl Work {
-    fn new(out: Out, radius: i32) -> Work {
-        Work { out, radius, land: Writer::default(), play: Writer::default(), began: None, now: 0, at: (None, None), places: Vec::new(), who: BTreeMap::new(), names: BTreeSet::new(), sky: Sky::default() }
+    fn new(out: Out) -> Work {
+        Work { out, land: Writer::default(), play: Writer::default(), began: None, now: 0, at: (None, None), places: Vec::new(), who: BTreeMap::new(), names: BTreeSet::new(), sky: Sky::default() }
     }
 
     fn run(&mut self, rx: &mpsc::Receiver<Say>, state: &State) -> io::Result<()> {
-        while let Ok(Say::Tick(n, batch, of)) = rx.recv() {
-            self.tick(n, &batch, &of)?;
+        while let Ok(Say::Tick(n, batch, of, land)) = rx.recv() {
+            #[cfg(test)]
+            drop(state.gate.lock());
+            self.tick(n, &batch, &of, land)?;
             drop(batch);
             state.waiting.fetch_sub(1, Relaxed);
             state.size.store(self.out.size + (self.land.out.len() + self.play.out.len()) as u64 / 8, Relaxed);
@@ -228,7 +307,7 @@ impl Work {
         Ok(())
     }
 
-    fn tick(&mut self, n: u32, b: &Batch, of: &[i32]) -> io::Result<()> {
+    fn tick(&mut self, n: u32, b: &Batch, of: &[i32], land: Vec<Seen>) -> io::Result<()> {
         self.now = n;
         let whole = self.began.is_some_and(|t| n - t >= PART) || self.land.out.len() + self.play.out.len() > FULL;
         if whole {
@@ -236,11 +315,6 @@ impl Work {
         }
         // Who is where now, before what they were told there.
         let here: Vec<&Here> = b.here.iter().filter(|h| of.contains(&h.id)).collect();
-        for (d, w) in &b.worlds {
-            if here.iter().any(|h| h.dim == *d) {
-                self.place(*d).world = Some(w.clone());
-            }
-        }
         let mut left: Vec<(i32, u8)> = Vec::new();
         self.who.retain(|&id, w| {
             let stays = here.iter().any(|h| h.id == id);
@@ -251,13 +325,11 @@ impl Work {
         });
         for h in &here {
             let dim = self.number(h.dim);
-            let chunk = ChunkPos::of_block(h.pos[0].floor() as i32, h.pos[2].floor() as i32);
-            let w = self.who.entry(h.id).or_insert(Who { dim, chunk, pos: h.pos, missing: true, life: None });
+            let w = self.who.entry(h.id).or_insert(Who { dim, pos: h.pos, life: None });
             if w.dim != dim {
                 left.push((h.id, w.dim));
             }
-            w.missing |= w.chunk != chunk || w.dim != dim;
-            (w.dim, w.chunk, w.pos) = (dim, chunk, h.pos);
+            (w.dim, w.pos) = (dim, h.pos);
             if !self.names.contains(&*h.name) {
                 self.names.insert(h.name.to_string());
             }
@@ -324,13 +396,13 @@ impl Work {
             lost.sort_unstable();
             self.gone(dim, &lost);
             if !self.who.values().any(|w| w.dim == dim) {
-                let p = &mut self.places[dim as usize];
-                p.world = None;
                 // (Nobody hears of what changes there from now on.)
-                p.chunks.clear();
+                self.places[dim as usize].chunks.clear();
             }
         }
-        self.take_land(n);
+        for seen in land {
+            self.take_land(n, seen);
+        }
         Ok(())
     }
 
@@ -368,13 +440,8 @@ impl Work {
             return i as u8;
         }
         put(&mut self.land, &Land::Dim { key: d.key().into(), kind: d.type_id().into() });
-        self.places.push(Place { dim: d, world: None, stage: Stage::default(), seen: Default::default(), chunks: Default::default() });
+        self.places.push(Place { dim: d, stage: Stage::default(), seen: Default::default(), chunks: Default::default() });
         (self.places.len() - 1) as u8
-    }
-
-    fn place(&mut self, d: Dim) -> &mut Place {
-        let i = self.number(d);
-        &mut self.places[i as usize]
     }
 
     // ---------- parts ----------
@@ -551,41 +618,24 @@ impl Work {
                     put(&mut self.land, &Land::BlockEntity { t, dim, at: [*x, *y, *z], state: *state, ty: ty.to_string(), data: (**data).clone() });
                 }
             }
-            Event::ChunksAgain(list) => {
-                let some = list.iter().filter(|c| p.chunks.remove(c)).count() > 0;
-                if some {
-                    self.who.values_mut().filter(|w| w.dim == dim).for_each(|w| w.missing = true);
-                }
-            }
+            // (They come again as they are now.)
+            Event::ChunksAgain(list) => list.iter().for_each(|c| _ = p.chunks.remove(c)),
             _ => return false,
         }
         true
     }
 
-    /// Write down the chunks around everyone that are not yet.
-    fn take_land(&mut self, t: u32) {
-        let r = self.radius;
-        for w in self.who.values_mut().filter(|w| w.missing) {
-            // (What is still being made is looked for again half a second later.)
-            let p = &mut self.places[w.dim as usize];
-            let Some(world) = &p.world else { continue };
-            w.missing = false;
-            // Those next to them first.
-            let mut around: Vec<ChunkPos> = (-r..=r).flat_map(|x| (-r..=r).map(move |z| (x, z))).map(|(x, z)| ChunkPos { x: w.chunk.x + x, z: w.chunk.z + z }).filter(|c| !p.chunks.contains(c)).collect();
-            around.sort_by_key(|c| (c.x - w.chunk.x).pow(2) + (c.z - w.chunk.z).pow(2));
-            for c in around {
-                let Some(chunk) = world.chunk_if_loaded(c) else {
-                    w.missing = true;
-                    continue;
-                };
-                let mut frame = chunk.frame_nbt(c.x, c.z);
-                ticks::SAVED.iter().chain(&["structures", "PostProcessing", "entities"]).for_each(|k| drop(frame.remove(k)));
-                let mut nbt = Vec::with_capacity(64 << 10);
-                chunk.write_nbt(&frame, &mut nbt, |_| {});
-                put(&mut self.land, &Land::Chunk { t, dim: w.dim, x: c.x, z: c.z, nbt: Bytes(nbt) });
-                p.chunks.insert(c);
-            }
-        }
+    /// A chunk came into view.
+    fn take_land(&mut self, t: u32, seen: Seen) {
+        let Seen { dim, at: c, chunk } = seen;
+        let dim = self.number(dim);
+        let chunk = chunk.open();
+        let mut frame = chunk.frame_nbt(c.x, c.z);
+        ticks::SAVED.iter().chain(&["structures", "PostProcessing", "entities"]).for_each(|k| drop(frame.remove(k)));
+        let mut nbt = Vec::with_capacity(64 << 10);
+        chunk.write_nbt(&frame, &mut nbt, |_| {});
+        put(&mut self.land, &Land::Chunk { t, dim, x: c.x, z: c.z, nbt: Bytes(nbt) });
+        self.places[dim as usize].chunks.insert(c);
     }
 }
 

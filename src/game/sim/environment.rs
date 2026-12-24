@@ -242,6 +242,9 @@ impl Sim {
         if mount.and_then(|v| self.mobs.list.get(&v)).is_some_and(|m| crate::game::mob::types::is(m.ty, "dismounts_underwater")) {
             self.stop_riding(id);
         }
+        if let Some(p) = self.players.get_mut(&id) {
+            p.env.burns = p.env.fire > 0;
+        }
     }
 
     /// `LivingEntity.aiStep` freezing: thaws out of powder snow, and frozen players take a
@@ -262,7 +265,7 @@ impl Sim {
     /// player's look), the slowdown of being frozen, and the player's own breath.
     pub(super) fn env_sync(&mut self, id: i32) {
         let Some(p) = self.players.get_mut(&id) else { return };
-        if p.snap.look.on_fire != (p.env.fire > 0) || p.snap.look.frozen != p.env.frozen {
+        if p.snap.look.on_fire != p.env.burns || p.snap.look.frozen != p.env.frozen {
             let speed_changed = (p.snap.look.frozen > 0) != (p.env.frozen > 0) || p.env.frozen > 0;
             p.effects_dirty = true;
             if speed_changed {

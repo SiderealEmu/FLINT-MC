@@ -53,16 +53,30 @@ impl Sim {
             // `move(MoverType.SELF, ...)`: it slides along what it bumps into.
             let world = self.world.clone();
             let region = mob::view::Region::new(&world);
-            let asked = take_stuck(m, movement);
             // (Closed shulkers and boats are in the way as well.)
-            let way = super::super::around::around_move(&m.bb(), asked);
+            let way = super::super::around::around_move(&m.bb(), movement);
             let solid = self.mobs.list.any_near(&way, |o| o.solid && o.alive());
-            let scene = solid.then(|| self.scene_in_box(m.id, &way));
-            let done = mob::motion::collide_in(m, &region, scene.as_ref(), asked);
-            m.pos = add(m.pos, done);
-            m.h_collision = [0, 2].iter().any(|&i| !mob::motion::mth_equal(done[i], asked[i]));
-            m.v_collision = done[1] != asked[1];
-            m.on_ground = m.v_collision && asked[1] < 0.0;
+            let scene = if solid { self.scene_in_box(m.id, &way) } else { mob::Scene::new(Vec::new()) };
+            let (env, mut out) = (self.mob_env(), Vec::new());
+            let asked = {
+                let mut cx = env.cx(&region, &scene, &mut out);
+                mob::motion::do_move(m, &mut cx, movement);
+                mob::motion::stands_on(m, &mut cx);
+                m.moves.pop().and_then(|w| w.asked).unwrap_or(movement)
+            };
+            m.moves.clear();
+            // Bedrock's clients hear no steps of a rocket.
+            for a in &mut out {
+                if let mob::Action::Sound { bedrock, .. } = a {
+                    *bedrock = "";
+                }
+            }
+            if !out.is_empty() {
+                self.lend(m, |s| s.run_mob_actions(&env, &region, out));
+            }
+            if m.removed {
+                return;
+            }
             let way = Move { from, to: m.pos, asked: Some(asked) };
             self.projectile_block_effects(m, way);
             m.vel = movement;
@@ -71,7 +85,13 @@ impl Sim {
         if let Some(h) = hit {
             if !m.no_physics && !m.removed {
                 self.hit_target_or_deflect(m, owner, h);
+                m.mark_moved();
             }
+        }
+        // (Also one that burst on the way.)
+        if pj::proj(m).is_some_and(|p| p.life == 0) && !m.silent {
+            let java = "entity.firework_rocket.launch";
+            self.broadcast_near(m.pos, 48.0, Event::Sound { java, bedrock: bedrock_sound(java), pos: m.pos, volume: 3.0, pitch: 1.0 });
         }
         if m.removed {
             return;
@@ -82,11 +102,6 @@ impl Sim {
         m.pitch = lerp_rotation(m.pitch, angle_of(v[1], sd));
         m.yaw = lerp_rotation(m.yaw, angle_of(v[0], v[2]));
         m.head_yaw = m.yaw;
-        let p = pj::proj_mut(m).unwrap();
-        if p.life == 0 && !m.silent {
-            let java = "entity.firework_rocket.launch";
-            self.broadcast_near(m.pos, 48.0, Event::Sound { java, bedrock: bedrock_sound(java), pos: m.pos, volume: 3.0, pitch: 1.0 });
-        }
         let p = pj::proj_mut(m).unwrap();
         p.life += 1;
         if p.life > p.lifetime {

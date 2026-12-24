@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.97.0;
+package flint:plugin@0.98.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -304,6 +304,48 @@ interface types {
         /// The stack a dropped item (`minecraft:item`) holds, with a plugin item's own id
         /// (`gems:ruby`); none for every other entity.
         item: option<item-stack>,
+    }
+
+    /// What a lead is tied to: a player or a mob, by its entity id, or a fence.
+    variant lead-end { entity(s32), fence(block-pos) }
+
+    /// What there is to know of a mob besides its `entity`.
+    record mob-state {
+        /// The UUID of the player it belongs to, who may be away.
+        owner: option<string>,
+        /// Whether it is tame. A horse can be tame and belong to nobody.
+        tame: bool,
+        /// Whether it was told to sit (wolves, cats, parrots).
+        sitting: bool,
+        baby: bool,
+        /// In how many ticks it is grown up. None for one that is, and for babies that stay so
+        /// (zombies, piglins).
+        grows-in: option<u32>,
+        /// Ticks until it can have a young one again.
+        rests: u32,
+        /// For how many more ticks it looks for a mate.
+        in-love: u32,
+        /// What the lead it is on is tied to.
+        lead: option<lead-end>,
+        /// The UUID of whom it is angry at: a wolf, a bee, an enderman, an iron golem.
+        angry-at: option<string>,
+        /// Whether it moves, looks about and fights (`NoAI` is not set).
+        thinks: bool,
+        /// Whether it is there for good, also with nobody near: mobs that hold what a player
+        /// dropped, that have a name or that `set-stays` keeps.
+        stays: bool,
+        /// Its saddle, and what it wears on its body: horse or wolf armour, a llama's carpet, a
+        /// happy ghast's harness.
+        saddle: option<item-stack>,
+        body: option<item-stack>,
+    }
+
+    /// Where a lightning bolt comes from.
+    enum bolt-cause {
+        /// A thunderstorm.
+        weather,
+        /// A trident with Channeling, or another enchantment that calls lightning.
+        enchantment,
     }
 
     /// What the server is.
@@ -3828,7 +3870,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{origin, camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
+    use types.{mob-state, lead-end, origin, camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -4530,6 +4572,42 @@ interface server {
     entity-data: func(id: s32) -> option<string>;
     /// Merge SNBT into an entity's data (what `/data merge entity` does). Not for players.
     merge-entity-data: func(id: s32, data: string) -> result<_, string>;
+
+    // ----- whose a mob is, and what it is like -----
+
+    /// What a mob is like now. None for players and for what is no mob.
+    get-mob: func(id: s32) -> option<mob-state>;
+    /// Give a pet or a horse to a player, by UUID, who need not be here; none: it belongs to
+    /// nobody and is wild again. A pet that gets an owner is tamed as if they had done it, with
+    /// the health that comes with it. Fails for mobs that nobody can tame.
+    set-owner: func(id: s32, player: option<string>) -> result<_, string>;
+    /// Have a pet sit or get up, as its owner's click does. Fails for what cannot sit, and for
+    /// one that belongs to nobody.
+    set-sitting: func(id: s32, sitting: bool) -> result<_, string>;
+    /// Make a mob a baby that is grown up in so many ticks (24,000 as vanilla has it), or grown up
+    /// (none). Zombies, piglins and the like stay babies, whatever the number. Fails for mobs
+    /// that have no young.
+    set-baby: func(id: s32, grows-in: option<u32>) -> result<_, string>;
+    /// Have an animal look for a mate for so many ticks (600 after a meal), 0: no longer. `by`
+    /// is the player who gets the credit. Fails for what does not breed, for babies and for one
+    /// that still rests.
+    set-in-love: func(id: s32, ticks: u32, by: option<s32>) -> result<_, string>;
+    /// Put a mob, a boat or a minecart on a lead, or tie the one it is on elsewhere; none: the
+    /// lead is gone, and nothing drops. A fence gets a knot. Fails when that is no fence, for
+    /// what no lead goes on, and further away than a lead is long. No `on-lead` comes of it.
+    set-lead: func(id: s32, to: option<lead-end>) -> result<_, string>;
+    /// Whether a mob moves, looks about and fights by itself. One that does not is still pushed,
+    /// hurt and ridden.
+    set-thinks: func(id: s32, thinks: bool) -> result<_, string>;
+    /// Keep a mob from vanishing when nobody is near, or let it. (Animals never vanish; one that
+    /// has a name or holds what a player dropped stays all the same.)
+    set-stays: func(id: s32, stays: bool) -> result<_, string>;
+    /// Saddle a mob, or take the saddle off. Fails for mobs that take none, and for items that
+    /// are no saddle for them.
+    set-saddle: func(id: s32, item: option<item-stack>) -> result<_, string>;
+    /// Put armour, a carpet or a harness on the body of a mob, or take it off. Fails for what it
+    /// cannot wear.
+    set-body-gear: func(id: s32, item: option<item-stack>) -> result<_, string>;
 
     // ----- telling mobs what to do -----
 
@@ -5337,7 +5415,7 @@ interface server {
 /// Events the server tells a plugin about. Each returns an `outcome`; events that can be
 /// cancelled say so.
 interface events {
-    use types.{portal-way, vec3, tcp-event, npc-skin, wanted-chunk, chunk-outcome, job-end, enchant-offer, enchant-outcome, machine-outcome, amount-outcome, made, made-outcome, slot-change, data-holder, blow, hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, drops, drops-outcome, player-drops, player-drops-outcome, heal-cause, heal-outcome, experience-outcome, effect, equipment-slot, form-response, menu-click, http-response, known-player, ban, operator, raid, raid-step, socket-event, found-place, announcement, teleport-cause, weather, structure-click, structure-hit, reply};
+    use types.{lead-end, bolt-cause, portal-way, vec3, tcp-event, npc-skin, wanted-chunk, chunk-outcome, job-end, enchant-offer, enchant-outcome, machine-outcome, amount-outcome, made, made-outcome, slot-change, data-holder, blow, hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, drops, drops-outcome, player-drops, player-drops-outcome, heal-cause, heal-outcome, experience-outcome, effect, equipment-slot, form-response, menu-click, http-response, known-player, ban, operator, raid, raid-step, socket-event, found-place, announcement, teleport-cause, weather, structure-click, structure-hit, reply};
 
     // ----- players coming and going -----
 
@@ -5604,6 +5682,13 @@ interface events {
     on-entity-death: func(entity: entity, killer: option<s32>) -> outcome;
     /// A player tamed an animal, which is theirs now.
     on-tame: func(player: player, entity: entity) -> outcome;
+    /// A player is about to put something on a lead (`to` is that player), to tie what they lead to a
+    /// fence or to another mob, or to take the lead off (none), with shears too. Can be cancelled.
+    /// Leads that snap or whose holder goes away are not told.
+    on-lead: func(player: player, entity: entity, to: option<lead-end>) -> outcome;
+    /// Lightning is about to strike. Can be cancelled: there is no bolt then. `by` is whose
+    /// trident called it. Not for bolts of `/summon` and of plugins (`strike-lightning`).
+    on-lightning: func(at: location, cause: bolt-cause, by: option<entity>) -> outcome;
     /// A mob is about to turn into another: a zombie into a drowned one, a zombie villager into a
     /// villager it was cured to be, a piglin outside the Nether, a pig or a villager that lightning
     /// struck, a villager a zombie killed, a tadpole, a shorn mooshroom. `into` is what it would be,

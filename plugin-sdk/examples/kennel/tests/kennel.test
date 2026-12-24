@@ -1,0 +1,34 @@
+test A stranger does nothing to somebody's dog
+  Alex joins in survival at 0 -60 0
+  Steve joins in survival at 4 -60 0
+  console runs /summon minecraft:wolf 2 -60 2 {NoAI:1b}
+  console runs /data modify entity @e[type=wolf,limit=1] Owner set from entity Alex UUID
+  Steve hits @e[type=wolf]
+  Steve sees "This is Alex's" in the action bar
+  check entity @e[type=wolf,nbt={Health:8.0f}]
+  console runs /give Steve minecraft:lead
+  Steve selects minecraft:lead
+  Steve uses @e[type=wolf]
+  Steve has minecraft:lead
+  Alex uses @e[type=wolf]
+  check entity @e[type=wolf,nbt={Sitting:1b}]
+
+test Dogs come, stay and are given away
+  Alex joins in survival at 0 -60 0
+  Steve joins in survival at 4 -60 0
+  console runs /summon minecraft:wolf 0 -60 9 {NoAI:1b}
+  console runs /data modify entity @e[type=wolf,limit=1] Owner set from entity Alex UUID
+  Alex runs /pets stay
+  Alex sees "1 stay where they are"
+  check entity @e[type=wolf,nbt={Sitting:1b}]
+  Alex runs /pets come
+  Alex sees "1 came to you"
+  check not entity @e[type=wolf,nbt={Sitting:1b}]
+  console runs /tp @e[type=wolf] 0 -60 3
+  Alex looks at @e[type=wolf]
+  Alex runs /pets
+  Alex sees "This wolf is Alex's"
+  Alex runs /pets give Steve
+  Steve sees "Alex gave you a wolf"
+  Alex runs /pets free
+  Alex sees "This wolf is not yours"

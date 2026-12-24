@@ -222,6 +222,45 @@ fn a_game_is_recorded_and_watched() {
     assert_eq!(s.console_command("replay list", false), ["There are no recordings."]);
 }
 
+/// However far behind the thread is that writes it down, the land is kept as it was in its tick.
+#[test]
+fn a_slow_disk_changes_nothing() {
+    let Some(dir) = own_process(module_path!(), "a_slow_disk_changes_nothing") else { return };
+    let files = tokio::runtime::Runtime::new().unwrap();
+    let _files = files.enter();
+    let mut s = game(&dir);
+    let a = join(&mut s, "Ann", Edition::Java);
+    put(&mut s, a.id, 4.5, 4.5, 90.0);
+    let y = s.players.get(&a.id).unwrap().snap.pos.y as i32;
+    s.console_command(&format!("setblock 2 {y} 2 stone"), false);
+    ticks(&mut s, 2);
+    s.console_command("replay start slow", false);
+    let gate = s.recorder_gate();
+    let held = gate.lock();
+    ticks(&mut s, 30);
+    s.console_command(&format!("setblock 2 {y} 2 gold_block"), false);
+    s.console_command(&format!("setblock 3 {y} 3 oak_sign"), false);
+    ticks(&mut s, 5);
+    // Land that comes into view later is as it is then.
+    put(&mut s, a.id, 100.5, 4.5, 90.0);
+    ticks(&mut s, 5);
+    s.console_command(&format!("setblock 100 {y} 2 stone"), false);
+    ticks(&mut s, 15);
+    drop(held);
+    s.console_command("replay stop", false);
+    until(&mut s, "all of it is on the disk", |s| s.console_command("replay list", false).iter().any(|l| l.contains("Ann")));
+    s.player_command(a.id, "replay play slow");
+    until(&mut s, "it begins", |s| s.players.get(&a.id).unwrap().at_a_show());
+    s.player_command(a.id, "replay pause");
+    let (stone, gold) = (st("stone", &[]), st("gold_block", &[]));
+    assert_eq!(stage_of(&s, a.id).get_block(2, y, 2), stone, "not what it became later");
+    assert_eq!(stage_of(&s, a.id).get_block(3, y, 3), 0);
+    s.player_command(a.id, "replay jump 0:02");
+    until(&mut s, "both are there", |s| stage_of(s, a.id).get_block(2, y, 2) == gold && stage_of(s, a.id).get_block(3, y, 3) != 0);
+    s.player_command(a.id, "replay resume");
+    until(&mut s, "the stone far away", |s| stage_of(s, a.id).get_block(100, y, 2) == stone);
+}
+
 #[test]
 fn somebody_is_watched_live() {
     let Some(dir) = own_process(module_path!(), "somebody_is_watched_live") else { return };

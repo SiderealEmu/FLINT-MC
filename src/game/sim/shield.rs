@@ -36,9 +36,9 @@ impl DamageFrom {
 }
 
 /// Who is behind a harm, as clients are told: something that falls on somebody is its own cause,
-/// and so is an arrow or trident that nobody shot.
+/// and so is an arrow, a trident or a fireball that nobody shot.
 pub(super) fn cause(kind: DamageKind, attacker: Option<i32>, direct: Option<i32>) -> Option<i32> {
-    let alone = matches!(kind, DamageKind::FallingAnvil | DamageKind::FallingBlock | DamageKind::FallingStalactite | DamageKind::Arrow | DamageKind::Trident);
+    let alone = matches!(kind, DamageKind::FallingAnvil | DamageKind::FallingBlock | DamageKind::FallingStalactite | DamageKind::Arrow | DamageKind::Trident | DamageKind::UnattributedFireball);
     attacker.or(direct.filter(|_| alone))
 }
 

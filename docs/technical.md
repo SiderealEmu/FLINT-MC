@@ -162,8 +162,21 @@ what it sends.
   floor of 256 lamps in a sixteenth, flowing water in a half to a fifth, and new land, whose
   chunks only trade light where one side of a border is darker, in a third (`cargo test --release
   how_long_light_takes -- --ignored --nocapture`).
-  Light spreads section by section (`src/world/flood.rs`): it looks at a neighbour's level before
-  its block, and writes to a chunk only where the light there ends up different.
+- **Light moves 256 blocks at a time.** The usual way to spread light is a queue: take a block,
+  look at its six neighbours, put those that get brighter into the queue. Flint
+  ([`src/world/flood.rs`](../src/world/flood.rs)) keeps the levels of a layer of 16 by 16 blocks as
+  four sets of 256 bits, one for each bit of a level, and what stops light as a set as well. All
+  blocks of one level give their light to a neighbour at once: the set is shifted by a block, what
+  stops light or is bright enough already is taken away, and what is left has the next level.
+  Taking light away works the same way. Slabs, stairs and snow, which let light through some of
+  their faces only, are looked at one by one, and so is a layer that light only touches in a few
+  places. Changes in chunks near each other are lit in one go. Blinking copper bulbs all over a
+  field cost a quarter of what they did with a queue, rows of slime blocks that pistons push and
+  a new chunk's light three quarters.
+- **Busy containers take turns.** What furnaces, hoppers and chests hold is written into the
+  world's copy, the one that is saved, only now and then. Each has its own moment within ten
+  seconds, so thousands of them never make one tick long: with 9,000 working furnaces the slowest
+  tick takes 8 ms, where it took 34 when all were written together.
 - **Machines at rest cost nothing.** Vanilla asks every hopper, furnace and brewing stand each
   tick whether it has something to do. In Flint one that has nothing to do goes to sleep, and
   whatever changes looks for the sleepers beside it: a block, the contents of a chest, an item or

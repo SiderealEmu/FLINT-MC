@@ -627,7 +627,7 @@ impl Sim {
     }
 
     /// Find a mob for a plugin to tell something: not a player, an item or an armour stand.
-    fn plug_mob(&mut self, id: i32) -> Result<(), String> {
+    pub(super) fn plug_mob(&mut self, id: i32) -> Result<(), String> {
         if !self.plug_find(id) {
             return Err("no such entity".into());
         }
@@ -2857,6 +2857,42 @@ impl pl::Host for Sim {
                 m.set_custom_name(name.map(|n| Arc::new(Tag::String(n.to_string()))));
             }
         }
+    }
+
+    fn get_mob(&mut self, id: i32) -> Option<pl::MobState> {
+        self.plug_get_mob(id)
+    }
+
+    fn set_owner(&mut self, id: i32, player: Option<&str>) -> Result<(), String> {
+        self.plug_set_owner(id, player)
+    }
+
+    fn set_sitting(&mut self, id: i32, sitting: bool) -> Result<(), String> {
+        self.plug_set_sitting(id, sitting)
+    }
+
+    fn set_baby(&mut self, id: i32, grows_in: Option<u32>) -> Result<(), String> {
+        self.plug_set_baby(id, grows_in)
+    }
+
+    fn set_in_love(&mut self, id: i32, ticks: u32, by: Option<i32>) -> Result<(), String> {
+        self.plug_set_in_love(id, ticks, by)
+    }
+
+    fn set_lead(&mut self, id: i32, to: Option<pl::LeadEnd>) -> Result<(), String> {
+        self.plug_set_lead(id, to)
+    }
+
+    fn set_thinks(&mut self, id: i32, thinks: bool) -> Result<(), String> {
+        self.plug_set_thinks(id, thinks)
+    }
+
+    fn set_stays(&mut self, id: i32, stays: bool) -> Result<(), String> {
+        self.plug_set_stays(id, stays)
+    }
+
+    fn set_gear(&mut self, id: i32, saddle: bool, item: Option<&pl::ItemStack>) -> Result<(), String> {
+        self.plug_set_gear(id, if saddle { mob::slot::SADDLE } else { mob::slot::BODY }, item)
     }
 
     fn equipment(&mut self, id: i32) -> Vec<Option<pl::ItemStack>> {

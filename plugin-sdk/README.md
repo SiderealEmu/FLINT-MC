@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.97.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.98.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [JavaScript and TypeScript](js/README.md), one for
 [Python](python/README.md), and example plugins.
 
@@ -526,6 +526,8 @@ of these again".
 | `on_fluid_touch` | somebody or something is in a [liquid of a plugin's own](#liquids-of-your-own): within half a second of getting in, and every half second while they stay (`eyes`: in over their head) | |
 | `on_tame` | a player tamed an animal | |
 | `on_breed` | two animals had a young one, or laid eggs (`player` fed them) | (cancel the young one's `on_entity_spawn`) |
+| `on_lead` | a player is about to put something on a lead, to tie it to a fence or another mob, or to take the lead off ([pets and leads](#pets-young-ones-and-leads)) | yes |
+| `on_lightning` | lightning is about to strike, from a storm or a trident with Channeling | yes (no bolt, no fire, no charged creeper) |
 | `on_bell` | a bell is about to ring: a player clicked on it or shot at it, a villager warns of a raid, or redstone does it (`by` is none) | yes (nobody hears it) |
 | `on_note` | a note block is about to play: which note on which instrument, and the player who clicked or hit it (none: redstone) | yes (it is silent) |
 | `on_raid` | a [raid](#raids) begins, sends a wave, is won, lost or called off | that a player's omen starts one: yes |
@@ -742,6 +744,9 @@ own](#worlds-of-your-own)), and calls work in any of them.
   `swing_arm`, `attack_target` and `set_attack_target`; `attribute` and `set_attribute` for
   the strengths of mobs and players: see [mobs of your own](#mobs-of-your-own).
   `enchantment` of a player or an entity is the level of one on what they hold and wear.
+- **Whose a mob is, and what it is like:** `Entity::mob`, `belongs_to`, `set_owner`, `set_sitting`, `set_baby`,
+  `set_in_love`, `set_lead`, `set_thinks`, `set_stays`, `set_saddle` and `set_body_gear`: see
+  [pets and leads](#pets-young-ones-and-leads).
 - **People who are no players:** `Npc::new("Otto").spawn(at)` puts somebody into the world
   with a skin of your own or a player's, `Entity::npc` and `set_npc` read and change them:
   see [people](#people-who-are-no-players).
@@ -3891,6 +3896,38 @@ cancelled there. `raid.raiders` are entities of the wave that are still in it, t
 them something; `raid.heroes` are the UUIDs of the players who killed one. The example
 [`watchman`](examples/watchman/src/lib.rs) announces the waves and rewards the heroes.
 
+### Pets, young ones and leads
+
+`entity.mob()` tells what a mob is like: whose it is, whether it sits, how old it is, whether it looks for a
+mate, what its lead is tied to, whom it is angry at, its saddle and what it wears. All of that can be
+changed too:
+
+```rust
+let wolf = Entity { .. };                               // of an event, `entities_near` or `target_entity`
+if wolf.belongs_to(&player) {
+    wolf.set_sitting(true)?;
+}
+wolf.set_owner(Some(&friend.uuid))?;                    // the friend need not be here; None: wild again
+foal.set_baby(Some(24_000))?;                           // grown up in 20 minutes; None: now
+cow.set_in_love(600, Some(&player))?;                   // as if the player had fed it
+horse.set_saddle(Some(&ItemStack::new("minecraft:saddle", 1)))?;
+horse.set_body_gear(Some(&ItemStack::new("minecraft:diamond_horse_armor", 1)))?;
+horse.set_lead(Some(LeadEnd::Fence(post)))?;            // or LeadEnd::Entity(player.id); None: off it
+statue.set_thinks(false)?;                              // stands still, looks at nobody
+boss.set_stays(true)?;                                  // does not vanish when nobody is near
+```
+
+- A pet that gets an owner is tamed as with bones or fish, with the health that comes with it. From one
+  owner to the next it stays as it is, sitting or hurt.
+- The game's own rules hold, and an error says which one is in the way: a horse does not sit, a
+  villager goes on no lead, a cow that had a calf rests, a lead reaches no further than twelve blocks.
+- Zombies and piglins stay babies, whatever the number.
+- `on_lead` asks before a player puts something on a lead, ties it or takes it off, `on_lightning`
+  before a bolt strikes. What plugins do themselves is not asked.
+
+The example [`kennel`](examples/kennel/src/lib.rs) keeps pets and horses safe from everybody but their
+owner, and lightning away from them; `/pets` calls them, has them stay and gives them away.
+
 ### Protecting land
 
 Land that strangers cannot change is asked of plugins more than anything else, and it has many doors: a
@@ -3906,7 +3943,7 @@ of things next door, so it is a good place to start from. What it hears of:
   a large one is, which may lie on the other side of the border.
 - **What they do from afar:** `on_projectile_hit`, `on_entity_damage` (`attacker`), `on_push`.
 - **What the world does:** `on_block_change`, `on_piston`, `on_dispense`, `on_hopper_move`,
-  `on_tree_grow`, `on_portal_open`. Here the question is where it comes from:
+  `on_tree_grow`, `on_portal_open`, `on_lightning`. Here the question is where it comes from:
 
 ```rust
 fn on_block_change(&mut self, pos: BlockPos, _old: String, _new: String, cause: BlockCause) -> Outcome {
@@ -4976,6 +5013,9 @@ The [`examples/`](examples) folder shows all of this.
   islands in the sky that the game puts grass, trees and ores on.
 - [`claims`](examples/claims/src/lib.rs) gives players land of their own, on which strangers can change
   nothing, from inside or from next door (see [protecting land](#protecting-land)).
+- [`kennel`](examples/kennel/src/lib.rs) keeps pets and horses safe from everybody but their owner: `/pets`
+  tells whose one is, `/pets come` and `stay` call them, `/pets give` gives one away
+  (see [pets and leads](#pets-young-ones-and-leads)).
 - [`watchman`](examples/watchman/src/lib.rs) keeps watch over a village: a person with news and a button for
   phones, `/siege` for a raid with waves told to all, a bell that calls everybody but not all the time, and
   note blocks that are silent at night.

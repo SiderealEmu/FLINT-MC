@@ -7,7 +7,7 @@ A Java client hangs between every four lanes (so 80 lanes at most) and notes eac
 cart is said to be and how fast, what it looks like, who sits in it, blocks, sounds and particles. A second vanilla runs
 beside, and lanes in which those two disagree are left out. ONLY=zoo stands every kind of entity there instead (40 lanes
 show all), ONLY=deeds has commands move, hurt, dress and mount them as well, ONLY=traits has
-`/data merge` change what is their own. LANE, ONLY and NEW_CARTS=1 as in course_fuzz.py,
+`/data merge` change what is their own, ONLY=shots shoots at mobs and blocks with all that flies. LANE, ONLY and NEW_CARTS=1 as in course_fuzz.py,
 SHOW=1 prints all that was said of the lane, LINES=n how much of each lane is shown, BUT=regex leaves out lines, DICE=1 shows
 where the two vanillas differ instead (the second as `flint`).
 """
@@ -25,6 +25,7 @@ import world_swap as ws
 import java_diff
 import json
 import math
+import shots
 import traits
 import javabot
 from javabot import rvi
@@ -91,6 +92,7 @@ ZOO = []
 cf.SCENE_OF['zoo'] = zoo
 cf.SCENE_OF['deeds'] = deeds
 cf.SCENE_OF['traits'] = its_own
+cf.SCENE_OF['shots'] = shots.scene
 
 
 def corner(n): return n % 8 * cf.APART + 1, cf.BASE, n // 8 * cf.APART + 1
@@ -175,6 +177,13 @@ class Watcher(java_diff.Bot):
             what, value = said.split(':', 1)
             if self.told.get((lane, who, name, what)) == value: return
             self.told[lane, who, name, what] = value
+        # (They make sounds whenever they feel like it, things fly anywhere, and what blasts reach is a throw of dice.)
+        if name.startswith('sound') and '.ambient' in said or 'shots' in cf.SCENES and who in ('item?', 'experience_orb?'): return
+        if name == 'explode' and 'shots' in cf.SCENES: said = said[:48]
+        # (Nor is the same push told twice in a tick news.)
+        if name == 'set_entity_motion' and not REPEATS and (self.tick, lane, who, name, said) in self.notes[-40:]: return
+        # (The colours of effects come in no order.)
+        said = re.sub(r'(?<=t17=0[2-9])(1cff[0-9a-f]{6})+', lambda m: ''.join(sorted(re.findall('.{10}', m[0]))), said)
         # (A new one with an old one's name: nothing was said of it yet.)
         if name == 'add_entity': self.told = {k: v for k, v in self.told.items() if k[:2] != (lane, who)}
         if self.tick and lane is not None: self.notes.append((self.tick, lane, who, name, said))
@@ -273,7 +282,8 @@ def run(kind, folder, where, out):
     files = [('build', build), ('start', start)] + [(f'at{t}', ['tellraw @a "a tick"'] + clock.get(t, [])) for t in range(1, TICKS + 2)]
     for name, lines in files: open(f'{pack}/data/s/function/{name}.mcfunction', 'w').write('\n'.join(lines) + '\n')
     s = ws.Server(kind, folder, where, 'flat', 'false', packs='vanilla,minecart_improvements' if os.environ.get('NEW_CARTS') else 'vanilla')
-    for c in ('spawn_mobs false', 'random_tick_speed 0', 'advance_time false', 'max_block_modifications 100000', 'max_entity_cramming 0', 'command_block_output false', 'spectators_generate_chunks true'): s.cmd(f'gamerule {c}')
+    for c in ('spawn_mobs false', 'random_tick_speed 0', 'advance_time false', 'max_block_modifications 100000', 'max_entity_cramming 0', 'command_block_output false', 'spectators_generate_chunks true', *(('block_drops false', 'mob_drops false', 'entity_drops false') if 'shots' in cf.SCENES else ())): s.cmd(f'gamerule {c}')
+    s.cmd('time set midnight')  # (Nobody burns.)
     s.cmd('tick unfreeze')
     rows = (cf.COUNT + 7) // 8
     for row in range(rows): s.cmd(f'forceload add 0 {row * cf.APART} 255 {row * cf.APART + 31}')
