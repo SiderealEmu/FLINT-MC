@@ -225,6 +225,7 @@ fn main() {
         plugins.code_folder = code.clone();
     }
     plugin::web::configure(&cfg.plugins.web);
+    bedrock::hand::configure(cfg.bedrock.display_entity);
     let collected = plugin::collect(&plugins);
     // The data packs' files (the plugins' among them) that are read once, before anything
     // else looks at the game's data: world generation, dimensions, enchantments...

@@ -1337,7 +1337,7 @@ impl Conn {
         self.java_look = look.unwrap_or(self.java_look);
         // (Both of these packs have it.)
         let plugins = content::get().and_then(|c| c.bedrock_pack()).is_some_and(|p| taken(p, "plugins_on_bedrock", self.plugins_sent));
-        self.own_hand = plugins || look == Some(true);
+        self.own_hand = super::hand::offered() && (plugins || look == Some(true));
     }
 
     /// ResourcePackStack: the packs the client applies, in order, which ends the pack

@@ -18,8 +18,9 @@
 //! out here comes out where it should by that chain. One axis of an item can have a size of
 //! its own, or two the same one: a block with three different sizes gets the nearest shape.
 //!
-//! On an Xbox nothing of it was seen (Dec 2026); the likely reason is that the fox is invisible and
-//! takes what it holds along.
+//! Seen on an Xbox (1.26.71): displays that stand, lie or turn in steps are in their place, and
+//! so is one that glided once. One that turns to its viewer (`billboard`) was a little off.
+//! (Another way, not seen on a device yet: `hand.rs`.)
 
 use super::display::{M3, billboard, from_quat, mul, quat, rot_x, rot_y, vec3};
 use super::packets::ANIMATE_ENTITY;
@@ -55,6 +56,12 @@ const PLAYING: [(&str, &str); 5] = [
 ];
 /// One that moves nothing of a fox: it carries the expression that sets the variables.
 const SETTER: (&str, &str) = ("animation.player.attack.positions", "flint.set");
+
+/// Glides up to this long (seconds) are steps instead. What moves all the time is told of a new
+/// glide before the last is over, and a real client does not follow that: on an Xbox (1.26.71)
+/// a block that turned a little every tick, with two ticks to do it in, was not to be seen, and
+/// a sword was beside its place. The same without a glide was right, and so was a single glide.
+const STEP: f64 = 0.2;
 
 const ONE: M3 = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 
@@ -564,29 +571,37 @@ pub struct Told {
     /// The pose before, for a client that hears of the glide first.
     from: Pose,
     glide: Option<Glide>,
-    /// It has glided: its variables are worked out on the client from then on.
-    live: bool,
+    /// How many glides there were.
+    nth: u32,
+    /// It has glided: the next glide starts from variables that a pose has to set as well.
+    glided: bool,
     pub item: ItemStack,
 }
 
 impl Told {
     pub fn new(drawn: &Drawn, pose: Pose) -> Told {
-        Told { from: pose.clone(), live: pose.eye != [false; 2], pose, glide: None, item: drawn.item.clone() }
+        Told { from: pose.clone(), glided: false, nth: 0, pose, glide: None, item: drawn.item.clone() }
     }
 
     /// A new pose, reached at once or within `time` seconds from `wait` on.
     pub fn go(&mut self, pose: Pose, wait: f64, time: f64) {
-        let nth = self.glide.map_or(0, |g| g.nth) + 1;
-        let glides = time > 0.0;
-        self.live |= glides || pose.eye != [false; 2];
         self.from = std::mem::replace(&mut self.pose, pose);
-        // (Gliding for no time is being there.)
-        self.glide = if glides { Some(Glide { nth, wait, time }) } else { self.glide.map(|_| Glide { nth, time: 0.001, wait: -1.0 }) };
+        self.glide = (time > if wait > 0.0 { 0.0 } else { STEP }).then(|| {
+            self.nth += 1;
+            Glide { nth: self.nth, wait, time }
+        });
+        self.glided |= self.glide.is_some();
     }
 
     /// The packet that sets the pose.
     pub fn set(&self, id: i32) -> (u32, Vec<u8>) {
-        animate(id, SETTER, &if self.live { self.pose.live(&self.from, self.glide) } else { self.pose.still() })
+        let mut until = if self.glide.is_some() || self.pose.eye != [false; 2] { self.pose.live(&self.from, self.glide) } else { self.pose.still() };
+        if self.glided && self.glide.is_none() && self.pose.eye == [false; 2] {
+            for (name, v) in WAY.iter().zip(self.pose.way).chain(HAND.iter().zip(self.pose.hand)) {
+                let _ = write!(until, "{name}={};", num(v));
+            }
+        }
+        animate(id, SETTER, &until)
     }
 
     /// Everything a client needs that has just got the fox.
@@ -744,7 +759,7 @@ pub(super) mod tests {
                         // The fox need not stand just at the item.
                         for actor in [at, add(at, [1.0, 0.5, -0.25])] {
                             let told = Told::new(&shown, shown.pose(&d, yaw, pitch, actor, None));
-                            assert!(!told.live);
+                            assert!(!told.glided);
                             let mut c = Client::default();
                             c.tell(told.set(1));
                             c.frame(0.0);
@@ -844,11 +859,37 @@ pub(super) mod tests {
         go(&mut told, &mut c, &d, 0.0, 0.0);
         c.frame(11.1);
         near(c.point(true, [0.0; 3]), [2.0, 0.0, 0.0], 2e-3);
+        // And one that glides on from there.
+        d.vals[m::DISPLAY_TRANSLATION as usize] = Value::Vec3([0.0, 0.0, 0.0]);
+        go(&mut told, &mut c, &d, 0.0, 1.0);
+        c.frame(12.0);
+        c.frame(12.5);
+        near(c.point(true, [0.0; 3]), [1.0, 0.0, 0.0], 2e-3);
+        d.vals[m::DISPLAY_TRANSLATION as usize] = Value::Vec3([2.0, 0.0, 0.0]);
+        go(&mut told, &mut c, &d, 0.0, 0.0);
         let mut late = Client::default();
         late.tell(told.set(1));
         late.frame(0.0);
         late.frame(0.1);
         near(late.point(true, [0.0; 3]), [2.0, 0.0, 0.0], 2e-3);
+    }
+
+    /// What turns a little all the time does so in steps, which real clients follow.
+    #[test]
+    fn short_glides_are_steps() {
+        let mut d = display(ty::ITEM_DISPLAY);
+        d.vals[m::ITEM_DISPLAY_ITEM_STACK as usize] = item("stone");
+        let shown = drawn(&d).unwrap();
+        let mut told = Told::new(&shown, shown.pose(&d, 0.0, 0.0, [0.0; 3], None));
+        let said = |told: &Told| String::from_utf8_lossy(&told.set(1).1).into_owned();
+        for (yaw, ticks) in [(6.0, 1.0), (12.0, 2.0), (18.0, 4.0)] {
+            told.go(shown.pose(&d, yaw, 0.0, [0.0; 3], Some(&told.pose)), 0.0, ticks / 20.0);
+            assert!(!said(&told).contains("q.life_time") && !said(&told).contains("v.f_"), "{ticks}");
+        }
+        told.go(shown.pose(&d, 90.0, 0.0, [0.0; 3], Some(&told.pose)), 0.0, 0.5);
+        assert!(said(&told).contains("q.life_time"));
+        told.go(shown.pose(&d, 96.0, 0.0, [0.0; 3], Some(&told.pose)), 0.0, 0.1);
+        assert!(!said(&told).contains("q.life_time") && said(&told).contains("v.f_wx="));
     }
 
     #[test]

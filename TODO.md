@@ -146,10 +146,11 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Display entities (text, block, item), interaction entities and markers
 - [x] Display entities on Bedrock: item displays, turned and stretched block displays, displays
   that turn to the viewer, gliding from one transformation to the next, and names on displays
-  and interactions. What is held up is held by an entity of Flint's own, which is in the packs
-  Flint sends (a player without them gets an invisible fox, which showed nothing on an Xbox)
-  - [ ] See them on a real Bedrock client (the entity of Flint's own has not been yet), and the
-    exact line gap of text; whether a furnace's front is where Java has it
+  and interactions. An invisible fox holds up what is shown; seen on an Xbox: right at rest, in
+  steps and after a glide, not where glides follow each other all the time (short ones are steps)
+  - [ ] See the other way on a real Bedrock client, an entity of Flint's own in the packs Flint
+    sends (`display_entity`, off until then), and whether a furnace's front is where Java has it
+    there; the exact line gap of text
   - [ ] Displays no item or falling block can stand for: turned blocks with a flat item (doors,
     flowers, rails), mirrored ones, brightness and glow; bows, crossbows, tridents, shields and
     spears, which Bedrock holds in ways of their own, stand askew

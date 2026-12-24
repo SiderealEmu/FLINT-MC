@@ -310,7 +310,7 @@ pub mod tests {
         let texture = |id: &str| if id.starts_with("misc") || id.starts_with("entity") { Err("gone".into()) } else { Ok(png.clone()) };
         let (pack, parts) = build(&Sources { texture: &texture, sample: &|_| Err("gone".into()), sound: &|_, _| Err("gone".into()) }).unwrap();
         assert_eq!(parts, Parts::default());
-        assert!(crate::plugin::zip::read(&pack.zip).iter().all(|(n, _)| (!n.starts_with("entity") || n.ends_with("flint_hand.entity.json")) && !n.contains("border") && !n.contains("sound")));
+        assert!(crate::plugin::zip::read(&pack.zip).iter().all(|(n, _)| !n.starts_with("entity") && !n.contains("border") && !n.contains("sound")));
     }
 
     #[test]

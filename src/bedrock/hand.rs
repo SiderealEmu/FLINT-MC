@@ -1,6 +1,8 @@
 //! Item displays, and block displays that are turned or stretched, for Bedrock clients that have
 //! a pack of Flint's: an entity type of Flint's own with nothing to see but what it holds.
-//! (Clients without a pack get `held`'s fox.)
+//! Only with `display_entity = true` under `[bedrock]` until somebody has seen it on a real
+//! client: `held`'s fox, which everybody else gets, was right on one, but for glides that follow
+//! each other all the time and things with three different sizes.
 //!
 //! Its bones do what the Java client does with a display: they go where the display is, turn
 //! as it is turned or towards the viewer, and then take its transformation step by step
@@ -30,6 +32,7 @@ use crate::net::buf::Put;
 use serde_json::{Value as Json, json};
 use std::fmt::Write;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 /// The entity type, and its number in the list of types (below those of plugins' models).
 pub const ACTOR: &str = "flint:hand";
@@ -371,8 +374,25 @@ fn animation() -> Json {
     })
 }
 
-/// The entity's files, for each of the packs.
+static OFFERED: AtomicBool = AtomicBool::new(false);
+
+/// Whether the owner wants it (`display_entity`); said once, before the packs are made.
+pub fn configure(wanted: bool) {
+    OFFERED.store(wanted, Relaxed);
+}
+
+/// Whether the packs have it.
+pub fn offered() -> bool {
+    OFFERED.load(Relaxed)
+}
+
+/// What goes into the packs.
 pub fn files() -> &'static [(String, Vec<u8>)] {
+    if offered() { made() } else { &[] }
+}
+
+/// The entity's files, for each of the packs.
+fn made() -> &'static [(String, Vec<u8>)] {
     static T: OnceLock<Vec<(String, Vec<u8>)>> = OnceLock::new();
     T.get_or_init(|| {
         let text = |v: Json| serde_json::to_vec(&v).unwrap_or_default();
@@ -429,7 +449,7 @@ pub fn files() -> &'static [(String, Vec<u8>)] {
 pub fn mark() -> u64 {
     static T: OnceLock<u64> = OnceLock::new();
     *T.get_or_init(|| {
-        let bytes = files().iter().flat_map(|(name, data)| name.bytes().chain(data.iter().copied()));
+        let bytes = made().iter().flat_map(|(name, data)| name.bytes().chain(data.iter().copied()));
         bytes.fold(0xcbf2_9ce4_8422_2325u64, |n, b| (n ^ b as u64).wrapping_mul(0x100_0000_01b3)) | 1
     })
 }
@@ -455,7 +475,7 @@ mod tests {
     }
 
     fn file(name: &str) -> Json {
-        serde_json::from_slice(&files().iter().find(|f| f.0 == name).unwrap().1).unwrap()
+        serde_json::from_slice(&made().iter().find(|f| f.0 == name).unwrap().1).unwrap()
     }
 
     impl Client {
