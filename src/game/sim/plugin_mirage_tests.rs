@@ -22,8 +22,9 @@ fn blocks(rx: &mut Rx) -> Vec<String> {
     let mut out = Vec::new();
     while let Ok(e) = rx.try_recv() {
         match &*e {
-            Event::Mirages(list) => out.extend(list.iter().map(|(p, s)| format!("~{p:?} {}", s.map_or("-", name)))),
+            Event::Mirages(list) => out.extend(list.iter().map(|(p, s, _)| format!("~{p:?} {}", s.map_or("-", name)))),
             Event::BlockChanged { x, y, z, state, .. } => out.push(format!("{:?} {}", [x, y, z], name(*state))),
+            Event::BlocksChanged(c) => out.extend(c.blocks.iter().map(|b| format!("{:?} {}", c.pos(b.0), name(b.1)))),
             _ => {}
         }
     }
@@ -48,8 +49,8 @@ fn one_player_is_shown_other_blocks() {
     // Something wrong with one of them: none is shown.
     let bad = [gold(5, 5), shown(at(6, -60, 5), Some("gold_blok"))];
     assert!(s.plug_show_blocks(a, &bad).is_err() && s.plug_show_blocks(a, &[shown(at(0, 5000, 0), Some("stone"))]).is_err());
-    let many: Vec<_> = (0..16385).map(|i| gold(i % 128, i / 128)).collect();
-    assert!(s.plug_show_blocks(a, &many).unwrap_err().contains("16384"));
+    let many: Vec<_> = (0..65537).map(|i| gold(i % 128, i / 128)).collect();
+    assert!(s.plug_show_blocks(a, &many).unwrap_err().contains("65536"));
     assert!(blocks(&mut ra).is_empty());
 
     // The real ones come back with what they hold.
@@ -72,6 +73,71 @@ fn one_player_is_shown_other_blocks() {
     s.plugin_screens_clear();
     assert_eq!(blocks(&mut ra), ["~[2, -60, 3] -", "[2, -60, 3] air"]);
     assert!(s.players[&a].mirages.is_empty());
+}
+
+/// The real blocks of a section come back together.
+#[test]
+fn many_real_blocks_come_back_at_once() {
+    let mut s = sim("mirage-many");
+    let (a, mut ra) = join(&mut s, [0.5, -60.0, 0.5]);
+    let of = |block| (0..5).map(|x| shown(at(x, -60, 3), block)).collect::<Vec<_>>();
+    s.plug_show_blocks(a, &of(Some("water"))).unwrap();
+    blocks(&mut ra);
+    s.plug_show_blocks(a, &of(None)).unwrap();
+    let layers = |ra: &mut Rx| -> Vec<Vec<bool>> {
+        std::iter::from_fn(|| ra.try_recv().ok()).filter_map(|e| if let Event::BlocksChanged(c) = &*e { Some(c.blocks.iter().map(|b| b.2).collect()) } else { None }).collect()
+    };
+    assert_eq!(layers(&mut ra), [[false; 5]]);
+    // Bedrock is told of the water in kelp, and that it is gone.
+    s.plug_show_blocks(a, &of(Some("kelp"))).unwrap();
+    s.plug_show_blocks(a, &of(None)).unwrap();
+    assert_eq!(layers(&mut ra), [[true; 5]]);
+}
+
+/// Water stands over a boat, but its driver is shown a sea that is lower: they stay on board.
+#[test]
+fn a_boat_floats_on_the_water_its_driver_is_shown() {
+    for lower in [false, true] {
+        let mut s = sim(&format!("mirage-boat-{lower}"));
+        for x in -3..=3 {
+            for z in -3..=3 {
+                for y in -60..=-57 {
+                    s.set_block(x, y, z, st("water", &[]), false);
+                }
+            }
+        }
+        let (a, _ra) = join(&mut s, [0.5, -59.0, 0.5]);
+        let boat = s.summon("oak_boat", [0.5, -59.0, 0.5]).unwrap();
+        assert!(s.start_riding(a, boat, true));
+        if lower {
+            s.plug_show_blocks(a, &[shown(at(0, -58, 0), Some("air"))]).unwrap();
+        }
+        for _ in 0..80 {
+            s.tick += 1;
+            s.tick_mobs();
+        }
+        assert_eq!(s.players[&a].vehicle, lower.then_some(boat));
+        // For a moment nothing else is shown there: a wave went by.
+        if lower {
+            s.plug_show_blocks(a, &[shown(at(0, -58, 0), None)]).unwrap();
+            s.tick += 1;
+            s.tick_mobs();
+            assert_eq!(s.players[&a].vehicle, Some(boat));
+        }
+    }
+}
+
+/// Who is shown air where their eyes are does not drown in the water that is there.
+#[test]
+fn one_breathes_where_one_is_shown_air() {
+    let mut s = sim("mirage-breath");
+    for y in -60..=-57 {
+        s.set_block(0, y, 0, st("water", &[]), false);
+    }
+    let (a, _ra) = join(&mut s, [0.5, -60.0, 0.5]);
+    assert!(s.player_eye_in_water(&s.players[&a]));
+    s.plug_show_blocks(a, &[shown(at(0, -59, 0), Some("air"))]).unwrap();
+    assert!(!s.player_eye_in_water(&s.players[&a]));
 }
 
 /// Clicks on what is not there reach the plugins and nothing else.
