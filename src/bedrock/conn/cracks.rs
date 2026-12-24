@@ -112,6 +112,11 @@ pub(super) struct Digging {
 }
 
 impl Digging {
+    /// What the player was at before a live update, which their client goes on with.
+    pub fn going_on(busy: &crate::game::Busy) -> Digging {
+        Digging { at: busy.dig.map(|d| d.at.into()), blows: 0 }
+    }
+
     /// What an action on a block means for the game. `started` is the block that was started
     /// in this very packet.
     ///
@@ -159,6 +164,18 @@ mod tests {
     const A: At = (1, 60, 1);
     const B: At = (1, 61, 1);
     use super::{LEVEL_EVENT_START_CRACK as BEGIN, LEVEL_EVENT_STOP_CRACK as END, LEVEL_EVENT_UPDATE_CRACK as PACE};
+
+    /// After a live update the client says no more than before it: the dig does not begin anew.
+    #[test]
+    fn a_dig_goes_on_after_a_live_update() {
+        let on = crate::game::DigOn { at: [A.0, A.1, A.2], ..Default::default() };
+        let mut d = Digging::going_on(&crate::game::Busy { dig: Some(on), ..Default::default() });
+        assert!(d.read(ACTION_CRACK_BREAK, A, &mut None).is_none());
+        assert!(matches!(d.read(ACTION_CONTINUE_DESTROY_BLOCK, A, &mut None), Some(Dig::Side)));
+        assert!(matches!(d.read(ACTION_PREDICT_DESTROY_BLOCK, A, &mut None), Some(Dig::Finish)));
+        let mut idle = Digging::going_on(&Default::default());
+        assert!(matches!(idle.read(ACTION_CONTINUE_DESTROY_BLOCK, A, &mut None), Some(Dig::Start)));
+    }
 
     #[test]
     fn cracks_go_along_to_the_next_block() {
