@@ -14,6 +14,17 @@ impl Older {
     /// A packet of theirs: what of ours it stands for goes to `waiting`.
     pub fn incoming(&mut self, id: i32, data: &[u8]) -> DResult<()> {
         let phase = self.inn;
+        if self.v < V1_20_2 && phase == Phase::Configuration {
+            // It plays already (`configure_playing`), and is asked as if it did not.
+            match self.t.incoming(Phase::Play, id) {
+                Some(sb::KEEP_ALIVE) => self.say(sb::CFG_KEEP_ALIVE, data),
+                Some(sb::PLAY_RESOURCE_PACK) => self.pack_answer(sb::CFG_RESOURCE_PACK, data),
+                Some(sb::CLIENT_INFORMATION) => self.say(sb::CFG_CLIENT_INFORMATION, data),
+                Some(sb::CUSTOM_PAYLOAD) => self.say(sb::CFG_CUSTOM_PAYLOAD, data),
+                _ => {}
+            }
+            return Ok(());
+        }
         let Some(ours) = self.t.incoming(phase, id) else {
             let name = self.t.asked(phase, id).ok_or(DecodeError("no such packet"))?;
             return self.gone(name, &mut Reader::new(data));
@@ -132,6 +143,11 @@ impl Older {
                     what += 1;
                 }
                 b.var(what);
+            }
+            sb::PONG if v < V1_20_2 && r.peek_rest() == config::BATCH_DONE.to_be_bytes() => {
+                b.f32_be(20.0);
+                self.say(sb::CHUNK_BATCH_RECEIVED, &b);
+                return Ok(());
             }
             sb::PLAYER_COMMAND => {
                 b.var(r.var()?);

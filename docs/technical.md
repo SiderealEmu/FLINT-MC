@@ -8,7 +8,7 @@ tested, and how the repository is laid out. What is still missing is on the
 | | Version | Protocol |
 |---|---|---|
 | Java Edition | 26.4.1 | 779 |
-| Older Java versions that can join | 1.21 to 26.4 ([how](older-java.md)) | 767 to 778 |
+| Older Java versions that can join | 1.20 to 26.4 ([how](older-java.md)) | 763 to 778 |
 | Bedrock Edition | 1.26.71 | 2259 (NetherNet and RakNet) |
 
 ## Performance
@@ -1505,6 +1505,11 @@ keep_days = 7             # one of each of so many days,
 keep_weeks = 4            # and one of each of so many weeks
 folder = "backups"        # where they go (a folder in it for each world)
 
+[history]                 # who changed what, and taking it back, see docs/rollbacks.md
+enabled = false
+keep_days = 30            # what is older goes; 0 = nothing ever does
+folder = "history"        # where it is kept (a file in it for each world)
+
 [skins]                   # skins across editions, see docs/skins.md
 java_to_bedrock = true    # Bedrock players see Java skins and capes
 bedrock_to_java = true    # Java players see Bedrock skins (needs a signing service)
@@ -2680,6 +2685,9 @@ identity, so a login naming a player who is already on the console is taken as a
   [live-updates.md](live-updates.md#how-it-is-checked).
 - **Backups:** Java and Bedrock bots stay connected while the world goes back to a backup and
   forward again ([backups.md](backups.md#how-it-is-checked)).
+- **Rollbacks:** a Java and a Bedrock player dig, build and steal beside another one who builds;
+  what they did is taken back, what the other one did stays (`tools/history_bot.py`,
+  `tools/bedrock_tests/bhistory.js`; [rollbacks.md](rollbacks.md)).
 - **Bedrock, against Mojang's own server.** [`tools/bedrock_diff`](../tools/bedrock_diff)
   plays eleven scripted sessions (join, movement with a second player watching, digging and
   placing, fall damage, inventory moves, game modes, death and respawn, time and weather, 36
@@ -2716,6 +2724,7 @@ src/
   data/              generated ids and mappings (from tools/gen_assets.py)
   plugin/            WebAssembly plugin runtime (wasmtime): loading, sandbox, server calls
   backup/            backups of the running world, and going back to one (docs/backups.md)
+  history/           who changed what, and taking it back (docs/rollbacks.md)
   upgrade/           live updates: handing a running server to a new process (docs/live-updates.md)
 vendor/sctp-proto/   the SCTP library with Flint's own sender (see its FLINT.md)
 plugin-sdk/          plugin format (wit/flint.wit), Rust SDK and example plugins
@@ -2812,6 +2821,8 @@ concrete slabs and stairs, and others), which the game only knows from the serve
   the Bedrock item table, creative inventory layout and block collision shapes. Dragonfly was also the reference for
   Bedrock's server-side inventory and death flow. Registry, tag and block data comes from Mojang's own data
   generator.
+- Flint itself is under the GNU AGPL, version 3; plugins can have any license: see
+  [LICENSING.md](../LICENSING.md). `/source` tells players where the source code is.
 - License texts of the third-party data are in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
   Those of the Rust libraries are added to the copy published with the development build, by
   `.github/scripts/library_licenses.py`, which reads them from Cargo's data.

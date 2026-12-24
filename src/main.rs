@@ -30,6 +30,7 @@ mod command;
 mod config;
 mod data;
 mod game;
+mod history;
 mod java;
 mod logger;
 mod looks;
@@ -136,6 +137,9 @@ fn main() {
         upgrade::journal::listen();
     }
     open_files::allow_many();
+    // A request to update that comes while the server still starts waits until it runs.
+    #[cfg(unix)]
+    upgrade::sockets::note_early(false);
     // One of the servers of `--test-plugin`.
     let mut test = (first == Some(playtest::PLAY_ARG)).then(|| {
         logger::keep();
@@ -488,6 +492,17 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings, test: Option<Ar
         let info = query::Info { motd: cfg.motd.clone(), world: cfg.world.clone(), max_players: cfg.max_players, port, host_ip: String::new() };
         let _ = query::listen(&cfg.java.bind, cfg.query_port, info, game.clone()).await;
     }
+    // (Kept until the end: then it waits until all is written.)
+    let mut history = None;
+    if cfg.history.enabled {
+        match history::open(&history::file(&cfg.history, std::path::Path::new(&cfg.world)), &cfg.history) {
+            Ok(h) => {
+                game.send(game::ToGame::KeepHistory(h.pen()));
+                history = Some(h);
+            }
+            Err(e) => log::error!("The history of the world is not kept: {e}"),
+        }
+    }
     let for_backups = backup::Ctx { game: game.clone(), io: io.clone(), settings: cfg.backup.clone() };
     upgrade::init(upgrade::Ctx {
         game: game.clone(),
@@ -521,6 +536,9 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings, test: Option<Ar
         }
     }
     // (A server that took over: once it has the world for good.)
+    if let Some(h) = &history {
+        h.begin(backup::came_from(&cfg.backup, std::path::Path::new(&cfg.world)));
+    }
     backup::init(for_backups);
     // The console runs every vanilla command as the server (level 4); /stop or Ctrl+C stops.
     // `upgrade` hands the server to a new binary without disconnecting anyone. After that the
@@ -543,12 +561,12 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings, test: Option<Ar
     }
     // Ctrl+C or a service manager's stop request (SIGTERM); SIGHUP asks for a live update
     // (`systemctl reload`).
-    let (stop_tx, mut stop_rx) = tokio::sync::mpsc::unbounded_channel::<()>();
+    let (stop_tx, mut stop_rx) = tokio::sync::mpsc::unbounded_channel::<&str>();
     {
         let tx = stop_tx.clone();
         tokio::spawn(async move {
             while tokio::signal::ctrl_c().await.is_ok() {
-                let _ = tx.send(());
+                let _ = tx.send("Ctrl+C");
             }
         });
     }
@@ -559,7 +577,7 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings, test: Option<Ar
             let tx = stop_tx.clone();
             tokio::spawn(async move {
                 while term.recv().await.is_some() {
-                    let _ = tx.send(());
+                    let _ = tx.send("a terminate signal");
                 }
             });
         }
@@ -576,26 +594,43 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings, test: Option<Ar
                 }
             });
         }
+        // (Asked for while this process was still starting.)
+        if upgrade::sockets::came_early(true) {
+            let _ = stop_tx.send("a signal while it started");
+        } else if upgrade::sockets::came_early(false) {
+            log::info!("Reload requested (SIGHUP): updating to the binary on disk");
+            tokio::spawn(upgrade::run(None));
+        }
     }
     if cfg.upgrade.watch {
         tokio::spawn(upgrade::watch_binary());
     }
-    tokio::select! {
-        _ = stop_rx.recv() => {}
-        _ = game.control.stop.notified() => {}
-        _ = upgrade::handed_over() => {
-            // The new process runs the server. This one keeps the connections it holds and
-            // passes their traffic on; it saves nothing and leaves when it can.
-            for w in worlds.open() {
-                w.stop_generation();
-            }
-            drop(game);
-            drop(worlds);
-            memory::release();
-            return upgrade::relay_until_done(stop_rx).await;
+    // Who told the server to stop, or none: a new process took over.
+    let stop = tokio::select! {
+        by = stop_rx.recv() => Some(by.unwrap_or("nobody")),
+        _ = game.control.stop.notified() => Some(upgrade::stopped_by()),
+        _ = upgrade::handed_over() => None,
+    };
+    // (A stop in the middle of an update ends that first.)
+    let handed = match stop {
+        Some(by) => upgrade::call_off(by).await,
+        None => true,
+    };
+    if handed {
+        if let Some(by) = stop {
+            let _ = stop_tx.send(by);
         }
+        // The new process runs the server. This one keeps the connections it holds and
+        // passes their traffic on; it saves nothing and leaves when it can.
+        for w in worlds.open() {
+            w.stop_generation();
+        }
+        drop(game);
+        drop(worlds);
+        memory::release();
+        return upgrade::relay_until_done(stop_rx).await;
     }
-    log::info!("Shutting down");
+    log::info!("Shutting down (told to by {})", stop.unwrap_or("nobody"));
     game.control.notify().send_bare("server/stopping");
     for w in worlds.open() {
         w.stop_generation();

@@ -7,6 +7,12 @@ use crate::net::buf::DResult;
 
 pub(super) const REGISTRY_DATA: i32 = 7;
 
+/// `update_enabled_features`, which only 1.20.1 has in play.
+const FEATURES: i32 = -1;
+
+/// The question that stands for the end of a batch of chunks.
+pub(super) const BATCH_DONE: i32 = 0x464c_4e54;
+
 impl Older {
     pub(super) fn configure(&mut self, id: i32, p: &mut Turn) -> DResult<bool> {
         match id {
@@ -38,13 +44,85 @@ impl Older {
 
     /// Packets the version has no number for. Some want an answer all the same.
     pub(super) fn unknown(&mut self, id: i32) {
-        if self.out == Phase::Configuration && id == cb::CFG_CODE_OF_CONDUCT {
-            self.waiting.push_back((sb::CFG_ACCEPT_CODE_OF_CONDUCT, Vec::new()));
+        match (self.out, id) {
+            (Phase::Configuration, cb::CFG_CODE_OF_CONDUCT) => self.waiting.push_back((sb::CFG_ACCEPT_CODE_OF_CONDUCT, Vec::new())),
+            // Until 1.20.5 a client was told all there is, and had nothing of its own.
+            (Phase::Configuration, cb::CFG_SELECT_KNOWN_PACKS) => {
+                let mut b = Vec::new();
+                b.var(1);
+                b.str("minecraft");
+                b.str("core");
+                b.str(crate::java::VERSION_NAME);
+                self.waiting.push_back((sb::CFG_SELECT_KNOWN_PACKS, b));
+            }
+            // How fast a client takes chunks in was not asked: it hears a question instead that
+            // it answers when it has done all before it.
+            (Phase::Play, cb::CHUNK_BATCH_FINISHED) => {
+                if let Some(n) = self.t.outgoing(Phase::Play, cb::PING) {
+                    let mut b = Vec::new();
+                    b.var(n);
+                    b.i32_be(BATCH_DONE);
+                    self.more.push(b);
+                }
+            }
+            _ => {}
         }
+    }
+
+    /// 1.20.1 had no configuration state: it plays from the login on. What cannot wait goes out
+    /// as in play, what can comes after the first packet of play (`held`).
+    pub(super) fn configure_playing(&mut self, id: i32, data: &[u8]) -> DResult<Vec<Vec<u8>>> {
+        let (as_play, now) = match id {
+            cb::CFG_KEEP_ALIVE => (cb::KEEP_ALIVE, true),
+            cb::CFG_DISCONNECT => (cb::DISCONNECT, true),
+            cb::CFG_RESOURCE_PACK_PUSH => (cb::PLAY_RESOURCE_PACK_PUSH, true),
+            cb::CFG_UPDATE_TAGS => (cb::UPDATE_TAGS, false),
+            cb::CFG_CUSTOM_PAYLOAD => (cb::CUSTOM_PAYLOAD, false),
+            cb::CFG_UPDATE_ENABLED_FEATURES => (FEATURES, false),
+            cb::CFG_FINISH => {
+                self.waiting.push_back((sb::CFG_FINISH, Vec::new()));
+                (self.out, self.inn) = (Phase::Play, Phase::Play);
+                return Ok(Vec::new());
+            }
+            _ => {
+                self.unknown(id);
+                return Ok(Vec::new());
+            }
+        };
+        if !now {
+            self.held.push((as_play, data.to_vec()));
+            return Ok(Vec::new());
+        }
+        self.out = Phase::Play;
+        let l = self.turned_out(as_play, data);
+        self.out = Phase::Configuration;
+        l
+    }
+
+    /// What was held until the client plays.
+    pub(super) fn held_back(&mut self) -> DResult<Vec<Vec<u8>>> {
+        let mut out = Vec::new();
+        for (id, data) in std::mem::take(&mut self.held) {
+            if id == FEATURES {
+                out.push(self.packet("update_enabled_features", |b| b.bytes(&data))?);
+            } else {
+                out.extend(self.turned_out(id, &data)?);
+            }
+        }
+        Ok(out)
     }
 
     /// The entries of a registry, by their names alone: the client has them in its own pack.
     fn registry(&mut self, p: &mut Turn) -> DResult<bool> {
+        if p.v < V1_20_5 {
+            // All at once, in the first packet.
+            p.r.rest();
+            if std::mem::replace(&mut self.filled, true) {
+                return Ok(false);
+            }
+            nbt(p.t, &Tag::Compound(registries::all(p.t)), &mut p.w);
+            return Ok(true);
+        }
         if !std::mem::replace(&mut self.filled, true) {
             // Registries that are gone today: all that the version has.
             for (name, f) in &p.t.filled {
@@ -163,6 +241,34 @@ fn put(b: &mut Vec<u8>, tag: &str, l: &[i32]) {
 }
 
 /// The first packet of play as 1.20.1 reads it: with all the registries.
-pub(super) fn login_then(_o: &mut Older, _p: &mut Turn) -> DResult<bool> {
-    Err(NOTHING)
+pub(super) fn login_then(o: &mut Older, p: &mut Turn) -> DResult<bool> {
+    let levels = (0..p.r.var()?).map(|_| p.r.str(32767)).collect::<DResult<Vec<_>>>()?;
+    let numbers = [p.r.var()?, p.r.var()?, p.r.var()?];
+    let (reduced, screen, _limited) = (p.r.bool()?, p.r.bool()?, p.r.bool()?);
+    let (kind, name) = (p.r.var()?, p.r.str(32767)?);
+    let kind = crate::data::java_registry("dimension_type").get(kind as usize).copied().unwrap_or("overworld");
+    let (mode, before) = (p.r.var()?, p.r.var()?);
+    let flat = p.r.bool()?;
+    o.enter(name);
+    o.spectates = mode == 3;
+    p.w.u8(mode as u8);
+    p.w.u8((before - 1) as i8 as u8);
+    p.w.var(levels.len() as i32);
+    levels.iter().for_each(|l| p.w.str(l));
+    nbt(p.t, &Tag::Compound(registries::all(p.t)), &mut p.w);
+    p.w.str(&format!("minecraft:{kind}"));
+    p.w.str(name);
+    p.w.i64_be(o.seed);
+    numbers.iter().for_each(|&n| p.w.var(n));
+    p.w.bool(reduced);
+    p.w.bool(screen);
+    p.w.bool(false); // no debug world
+    p.w.bool(flat);
+    p.opt(|p| {
+        p.str()?;
+        p.bytes(8).map(drop)
+    })?;
+    p.var()?;
+    p.r.rest();
+    Ok(true)
 }

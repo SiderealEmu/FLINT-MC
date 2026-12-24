@@ -1051,7 +1051,10 @@ async fn login(
     game.set_listing(id, allows_listing);
     game.send(ToGame::SkinLayers { id, parts: worn.0, left_handed: worn.1 });
     let mut tune = tune::Tune::new(&cfg, peer.ip(), asked.unwrap_or((cfg.max_view() as i32).min(tune::UNSAID_VIEW)), particles);
-    tune.tuner.empty_trip(trip);
+    // (1.20.1 says nothing at the end of the login.)
+    if c.protocol() >= super::older::V1_20_2 {
+        tune.tuner.empty_trip(trip);
+    }
     let view = tune.tuner.view() as u32;
     log::debug!("{name} plays on a {}: view distance {view}, asked for {}", tune.tuner.device.describe(), asked.map_or("the default".to_string(), |v| v.to_string()));
     let mut p = Play::new(c, &cfg, &game, &join, name.into(), uuid, properties, view, tune, sim_view, allows_listing);

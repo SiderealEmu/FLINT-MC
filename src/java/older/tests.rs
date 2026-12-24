@@ -38,7 +38,8 @@ fn turn_recordings() {
                 std::mem::take(&mut o.more)
             });
             for b in l {
-                out.push(phase as u8);
+                // (1.20.1 has no configuration state.)
+                out.push(if protocol < V1_20_2 && phase == Phase::Configuration { Phase::Play } else { phase } as u8);
                 out.extend_from_slice(&(b.len() as u32).to_be_bytes());
                 out.extend_from_slice(&b);
             }
@@ -242,6 +243,98 @@ fn recipes_by_name() {
                 b.var(theirs as i32);
             };
             assert_eq!(asks(&mut o, "container_button_click", button), [(sb::CONTAINER_BUTTON_CLICK, vec![3, ours as u8])]);
+        }
+    }
+}
+
+/// `FLINT_OLD_DATA=dir`: the registries of 1.20.1 and 1.20.4 as made here beside those of the
+/// games' own packs (`dir/1.20.1/data/minecraft/...`).
+#[test]
+#[ignore]
+fn registries_like_the_old_packs() {
+    use crate::nbt::Compound;
+    fn differ(at: &str, a: &Tag, b: &Tag) {
+        match (a, b) {
+            (Tag::Compound(a), Tag::Compound(b)) => {
+                let only = |a: &Compound, b: &Compound| a.0.iter().filter(|(k, _)| b.get(k).is_none()).map(|(k, v)| format!("{k}={v:?}")).collect::<Vec<_>>();
+                let (l, r) = (only(a, b), only(b, a));
+                if !l.is_empty() || !r.is_empty() {
+                    println!("{at}: only here {l:?}, only there {r:?}");
+                }
+                a.0.iter().for_each(|(k, v)| if let Some(o) = b.get(k) { differ(&format!("{at}.{k}"), v, o) });
+            }
+            _ if a == b || a.as_f64().is_some_and(|x| b.as_f64().is_some_and(|y| (x - y).abs() < 1e-6)) => {}
+            _ => println!("{at}: {a:?}, there {b:?}"),
+        }
+    }
+    let dir = std::env::var("FLINT_OLD_DATA").expect("FLINT_OLD_DATA");
+    for (p, version) in [(763, "1.20.1"), (765, "1.20.4")] {
+        for (registry, all) in &super::registries::all(of(p).unwrap()).0 {
+            for e in all.as_compound().unwrap().list("value").unwrap() {
+                let e = e.as_compound().unwrap();
+                let name = e.str("name").unwrap().trim_start_matches("minecraft:");
+                let path = format!("{dir}/{version}/data/minecraft/{}/{name}.json", registry.trim_start_matches("minecraft:"));
+                let mut there = crate::world::worldgen::structure::template::json_to_nbt(&serde_json::from_slice(&std::fs::read(&path).expect(&path)).unwrap());
+                if let Tag::Compound(c) = &mut there {
+                    ["features", "carvers", "spawners", "spawn_costs", "creature_spawn_probability", "monster_spawn_light_level"].iter().for_each(|k| drop(c.remove(k)));
+                }
+                differ(&format!("{version} {registry} {name}"), e.get("element").unwrap(), &there);
+            }
+        }
+    }
+}
+
+/// A creative client before 1.20.5 sends back the tag it was sent: the stack is what it was,
+/// whatever of it had no place in a tag.
+#[test]
+fn tags_come_back_as_what_they_were() {
+    let stacks = [
+        "grass_block",
+        "diamond_pickaxe[damage=5,enchantments={efficiency:3},repair_cost=2,unbreakable={}]",
+        "stone[custom_name={text:a,color:red},lore=[b,{translate:block.minecraft.stone}]]",
+        "leather_boots[dyed_color=1193046,trim={material:gold,pattern:coast}]",
+        "copper_axe[damage=3]",
+        "mace[enchantments={density:2,unbreaking:1}]",
+        "poplar_log",
+        "potion[potion_contents={potion:strong_swiftness,custom_color:7,custom_effects:[{id:speed,amplifier:2,duration:40}]}]",
+        "potion[potion_contents=wind_charged]",
+        "suspicious_stew[suspicious_stew_effects=[{id:night_vision,duration:9}]]",
+        "white_shulker_box[container=[{slot:3,item:{id:poplar_log,count:7}},{slot:9,item:{id:bow,count:1,components:{damage:4}}}]]",
+        "red_banner[banner_patterns=[{pattern:cross,color:lime},{pattern:flow,color:blue}]]",
+        "shield[base_color=red,banner_patterns=[{pattern:bricks,color:white}]]",
+        "player_head[profile={name:Friend,properties:[{name:textures,value:\"eA==\"}]}]",
+        "written_book[written_book_content={title:T,author:A,generation:1,pages:[{text:x,color:red}]}]",
+        "writable_book[writable_book_content={pages:[one,two]}]",
+        "firework_rocket[fireworks={flight_duration:2,explosions:[{shape:star,colors:[1,2],has_trail:true}]}]",
+        "tropical_fish_bucket[tropical_fish/pattern=betty,tropical_fish/base_color=red,tropical_fish/pattern_color=lime]",
+        "stone[custom_data={a:1b,b:{c:[1,2]}},max_stack_size=5,item_model=\"a:b\"]",
+        "compass[lodestone_tracker={target:{pos:[I;1,2,3],dimension:overworld},tracked:false}]",
+        "bundle[bundle_contents=[{id:stone,count:3}]]",
+    ];
+    for v in protocols().filter(|&p| p < V1_20_5) {
+        let t = of(v).unwrap();
+        for text in stacks {
+            let mut s = crate::command::args::item_stack(text).unwrap_or_else(|_| panic!("{text}"));
+            s.count = 2;
+            let mut b = Vec::new();
+            items::stack(t, &s, &mut b);
+            let mut r = Reader::new(&b);
+            assert_eq!(items::read(t, &mut r, false).unwrap(), s, "{v} {text}");
+            assert_eq!(r.remaining(), 0, "{v} {text}");
+            // Something the client itself changed counts, on what the item really is.
+            let mut r = Reader::new(&b);
+            r.skip(1).unwrap();
+            let id = r.var().unwrap();
+            r.skip(1).unwrap();
+            let mut tag = tags::read_tag(t, &mut r).unwrap().unwrap_or_default();
+            tag.insert("RepairCost", Tag::Int(9));
+            let mut b = Vec::new();
+            b.bool(true);
+            b.var(id);
+            b.u8(1);
+            nbt(t, &Tag::Compound(tag), &mut b);
+            let now = items::read(t, &mut Reader::new(&b), false).unwrap();
+            assert_eq!((now.id, now.component("repair_cost")), (s.id, Some(&Tag::Int(9))), "{v} {text}");
         }
     }
 }
