@@ -4,12 +4,12 @@ Flint next to Mojang's own server (vanilla), Paper and Pumpkin, measured again e
 page is written by [`bench/compare.py`](../bench/compare.py); the numbers behind it are in
 [`benchmarks/`](benchmarks).
 
-## 2026-12-23, Minecraft 26.4.1
+## 2026-12-24, Minecraft 26.4.1
 
-- **Flint:** development build of commit 7d395c39 (52 MB download)
+- **Flint:** development build of commit db2236f0 (62 MB download)
 - **Vanilla:** 26.4.1, Java 25.0.5.1
-- **Paper:** 26.4.1 build 83 (alpha), Java 25.0.5.1
-- **Pumpkin:** nightly build of commit b8198bc7
+- **Paper:** 26.4.1 build 88 (beta), Java 25.0.5.1
+- **Pumpkin:** nightly build of commit 782b55bc
 
 CPU is in percent of one core, so 100 % is one core fully busy. A server keeps up with the game
 as long as a tick takes less than 50 ms. The best of each row is bold.
@@ -20,69 +20,66 @@ them more of the world on the way.
 
 | | Flint | Vanilla | Paper | Pumpkin |
 |---|---:|---:|---:|---:|
-| Starting up, new superflat world | 0.19 s | 9.0 s | 12.1 s | **0.09 s** |
-| Starting up, new normal world | 0.97 s | 11.2 s | 15.6 s | **0.14 s** |
-| Memory, superflat world | **57 MB** | 1,038 MB | 1,362 MB | 77 MB |
-| Memory, normal world | **77 MB** | 1,083 MB | 1,406 MB | 78 MB |
-| CPU, normal world | **0.5 %** | 1.6 % | 4.3 % | 1.1 % |
+| Starting up, new superflat world | **0.04 s** | 7.9 s | 10.3 s | 0.14 s |
+| Starting up, new normal world | **0.02 s** | 9.5 s | 12.0 s | 0.04 s |
+| Until the first player is in the new normal world | **0.30 s** | 11.7 s | 15.4 s | 0.76 s |
+| Memory, superflat world | **42 MB** | 1,030 MB | 1,362 MB | 77 MB |
+| Memory, normal world | **57 MB** | 1,095 MB | 1,414 MB | 82 MB |
+| CPU, normal world | **0.6 %** | 1.5 % | 3.8 % | 1.1 % |
 
 ### Normal world, 25 players join a new world at once
 
 | | Flint | Vanilla | Paper | Pumpkin |
 |---|---:|---:|---:|---:|
-| World around a player loaded after | **2.4 s** | 14.2 s | 18.8 s | 4.7 s |
-| CPU | **18 %** | 226 % | 206 % | 62 % |
-| Memory | **230 MB** | 1,340 MB | 1,570 MB | 277 MB |
-| Time per tick, average | **5.2 ms** | 21.2 ms | 17.4 ms | 11.6 ms |
-| Time per tick, slowest 5 % | **12.6 ms** | 79.5 ms | 52.0 ms | 24.1 ms |
-| Sent to the players | 3.3 MB/s | 3.8 MB/s | 4.1 MB/s | 2.9 MB/s |
+| World around a player loaded after | **0.9 s** | 12.9 s | 12.7 s | 3.6 s |
+| CPU | **17 %** | 204 % | 160 % | 49 % |
+| Memory | **130 MB** | 1,349 MB | 1,575 MB | 276 MB |
+| Time per tick, average | **4.1 ms** | 19.0 ms | 14.0 ms | 10.7 ms |
+| Time per tick, slowest 5 % | **5.6 ms** | 64.7 ms | 51.0 ms | 19.4 ms |
+| Sent to the players | 2.8 MB/s | 4.0 MB/s | 4.4 MB/s | 3.1 MB/s |
 
 ### Normal world, 100 players near spawn
 
 | | Flint | Vanilla | Paper | Pumpkin |
 |---|---:|---:|---:|---:|
-| CPU | **25 %** | 336 % | 313 % | 177 % |
-| Memory | **245 MB** | 1,685 MB | 1,866 MB | 550 MB |
-| Time per tick, average | **6.7 ms** | 80.9 ms | 51.2 ms | 28.9 ms |
-| Time per tick, slowest 5 % | **8.5 ms** | 319 ms | 241 ms | 46.8 ms |
-| Sent to the players | 16.4 MB/s | 16.2 MB/s | 22.8 MB/s | 14.7 MB/s |
+| CPU | **24 %** | 335 % | 323 % | 166 % |
+| Memory | **137 MB** | 1,728 MB | 1,726 MB | 540 MB |
+| Time per tick, average | **5.5 ms** | 56.5 ms | 43.9 ms | 27.1 ms |
+| Time per tick, slowest 5 % | **6.6 ms** | 177 ms | 249 ms | 39.5 ms |
+| Sent to the players | 12.6 MB/s | 20.7 MB/s | 29.8 MB/s | 14.8 MB/s |
 
 ### Normal world, 10 players flying apart over new land (10 blocks a second)
 
 | | Flint | Vanilla | Paper | Pumpkin |
 |---|---:|---:|---:|---:|
-| CPU | 225 % | 311 % | 199 % | **194 %** |
-| Memory, peak | **738 MB** | 1,768 MB | 2,103 MB | 773 MB |
-| Time per tick, average | **16.3 ms** | 29.9 ms | 16.5 ms | 20.5 ms |
-| Time per tick, slowest 5 % | 32.2 ms | 57.4 ms | **28.8 ms** | 41.8 ms |
-| Sent to the players | 1.1 MB/s | 1.1 MB/s | 0.8 MB/s | 1.1 MB/s |
-| Chunks sent | 175 a second | 124 a second | 57 a second | 180 a second |
+| CPU | **123 %** | 293 % | 206 % | 168 % |
+| Memory, peak | **339 MB** | 1,725 MB | 2,059 MB | 787 MB |
+| Time per tick, average | **10.4 ms** | 31.2 ms | 21.8 ms | 20.5 ms |
+| Time per tick, slowest 5 % | **25.0 ms** | 55.5 ms | 39.3 ms | 36.8 ms |
+| Sent to the players | 1.0 MB/s | 1.2 MB/s | 1.0 MB/s | 1.1 MB/s |
+| Chunks sent | 178 a second | 151 a second | 86 a second | 178 a second |
 
 ### Superflat world, 100 players walking near spawn
 
 | | Flint | Vanilla | Paper | Pumpkin |
 |---|---:|---:|---:|---:|
-| Joining takes (median) | **2.0 ms** | 167 ms | 826 ms | 17.0 ms |
-| CPU | **22 %** | 220 % | 277 % | 133 % |
-| Memory | **74 MB** | 1,336 MB | 1,570 MB | 313 MB |
-| Time per tick, average | **5.2 ms** | 18.1 ms | 18.3 ms | 27.2 ms |
-| Time per tick, slowest 5 % | **6.6 ms** | 42.5 ms | 42.9 ms | 36.3 ms |
-| Sent to the players | 7.2 MB/s | 7.3 MB/s | 12.3 MB/s | 6.6 MB/s |
+| Joining takes (median) | **3.0 ms** | 174 ms | 247 ms | 11.0 ms |
+| CPU | **19 %** | 196 % | 247 % | 135 % |
+| Memory | **64 MB** | 1,336 MB | 1,566 MB | 312 MB |
+| Time per tick, average | **3.7 ms** | 15.6 ms | 16.9 ms | 25.3 ms |
+| Time per tick, slowest 5 % | **5.6 ms** | 41.8 ms | 30.8 ms | 29.9 ms |
+| Sent to the players | 4.3 MB/s | 7.3 MB/s | 12.8 MB/s | 6.5 MB/s |
 
 ### Superflat world, 50 players running apart (10 blocks a second)
 
 | | Flint | Vanilla | Paper | Pumpkin |
 |---|---:|---:|---:|---:|
-| CPU | **35 %** | 165 % | 172 % | 150 % |
-| Memory | **82 MB** | 1,466 MB | 1,703 MB | 386 MB |
-| Time per tick, average | **14.9 ms** | 35.5 ms | 34.9 ms | 76.9 ms |
-| Time per tick, slowest 5 % | **27.2 ms** | 54.1 ms | 80.4 ms | 168 ms |
-| Sent to the players | 1.6 MB/s | 1.5 MB/s | 2.4 MB/s | 1.4 MB/s |
-| Chunks sent | 879 a second | 431 a second | 881 a second | 893 a second |
-
-Left out, because the server did not keep up with the bots or failed:
-
-- Vanilla, round 2, near100: sent the bots back 2863 times
+| CPU | **37 %** | 163 % | 147 % | 145 % |
+| Memory | **72 MB** | 1,457 MB | 1,685 MB | 385 MB |
+| Time per tick, average | **8.1 ms** | 40.5 ms | 32.2 ms | 67.5 ms |
+| Time per tick, slowest 5 % | **11.8 ms** | 61.5 ms | 60.5 ms | 144 ms |
+| Sent to the players | 1.2 MB/s | 1.5 MB/s | 2.4 MB/s | 1.4 MB/s |
+| Chunks sent | 896 a second | 359 a second | 870 a second | 877 a second |
 
 ## Week by week
 
@@ -90,6 +87,7 @@ Left out, because the server did not keep up with the bots or failed:
 
 | Date | Flint | Vanilla | Paper | Pumpkin |
 |---|---:|---:|---:|---:|
+| [2026-12-24](benchmarks/2026-12-24.json) | 24 % · 137 MB · 5.5 ms | 335 % · 1,728 MB · 56.5 ms | 323 % · 1,726 MB · 43.9 ms | 166 % · 540 MB · 27.1 ms |
 | [2026-12-23](benchmarks/2026-12-23.json) | 25 % · 245 MB · 6.7 ms | 336 % · 1,685 MB · 80.9 ms | 313 % · 1,866 MB · 51.2 ms | 177 % · 550 MB · 28.9 ms |
 | [2026-12-21](benchmarks/2026-12-21.json) | 33 % · 350 MB · 9.0 ms | 327 % · 1,771 MB · 34.2 ms | 324 % · 2,186 MB · 31.7 ms | 137 % · 524 MB · 22.0 ms |
 
@@ -99,6 +97,9 @@ Left out, because the server did not keep up with the bots or failed:
   in view and move around. All servers run in offline mode with view and simulation distance
   10 and the same seed, and each run starts on a new world. The other settings are the
   servers' own defaults, apart from the ones that would throw out or slow down a crowd of bots.
+- **Starting up** ends when the server says that it is ready. That does not mean the same
+  everywhere: some servers are ready while they still look for a new world's spawn point. The
+  row for the first player is the time from the start until somebody who joins at once is in.
 - **The builds people download:** Flint's development build, Paper's newest build, Pumpkin's
   nightly build. Vanilla and Paper run with `-Xms1G -Xmx4G`.
 - **Same machine:** 4 vCPUs (Intel(R) Xeon(R) Processor @ 2.10GHz), 16 GB of memory.
