@@ -395,9 +395,11 @@ fn wilds(name: &str, seed: u64, never: bool) -> (Vec<String>, usize) {
     s.rules.set("spawn_mobs", 1);
     s.rules.set("advance_time", 0);
     s.set_clock(crate::game::time::OVERWORLD, 18000);
-    for cx in -2..=2 {
-        for cz in -2..=2 {
-            s.mobs.all_in_play((cx, cz));
+    // (Nobody waits for the disk: when a chunk and its mobs are there decides who can turn up.)
+    for (x, z) in (-14..=14).flat_map(|x| (-14..=14).map(move |z| (x, z))) {
+        s.mobs.all_in_play((x, z));
+        while !s.world.load_if_ready(crate::world::ChunkPos { x, z }) {
+            std::thread::sleep(std::time::Duration::from_millis(1));
         }
     }
     let mut ids = Vec::new();
