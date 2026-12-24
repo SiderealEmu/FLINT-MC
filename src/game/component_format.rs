@@ -572,7 +572,7 @@ fn slots(t: Tag) -> Tag {
     Tag::List(ty, out)
 }
 
-fn compound(t: &Tag) -> Read {
+pub(super) fn compound(t: &Tag) -> Read {
     match t {
         Tag::Compound(_) if super::codec::is_json() => Read::ok(smallest(t)),
         Tag::Compound(_) => Read::ok(t.clone()),
@@ -582,7 +582,7 @@ fn compound(t: &Tag) -> Read {
 
 /// Data as it comes out of a JSON file, where a number does not say what kind it is: each is of
 /// the smallest kind that holds it (`JsonOps.convertTo`).
-fn smallest(t: &Tag) -> Tag {
+pub(crate) fn smallest(t: &Tag) -> Tag {
     let whole = |n: i64| match (i8::try_from(n), i16::try_from(n), i32::try_from(n)) {
         (Ok(n), ..) => Tag::Byte(n),
         (_, Ok(n), _) => Tag::Short(n),

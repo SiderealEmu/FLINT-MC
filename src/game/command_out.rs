@@ -25,10 +25,10 @@ pub enum CmdEvent {
     ClearTitle { reset: bool },
     /// A sound by its Java id (`minecraft:entity.pig.ambient`) in a sound category
     /// (Java `SoundSource` order: master, music, record, weather, block, hostile, neutral,
-    /// player, ambient, voice, ui).
-    Sound { id: String, category: u8, pos: [f64; 3], volume: f32, pitch: f32, seed: i64 },
+    /// player, ambient, voice, ui). `range`: it carries just so far, however loud it is.
+    Sound { id: String, range: Option<f32>, category: u8, pos: [f64; 3], volume: f32, pitch: f32, seed: i64 },
     /// The same from an entity, which it goes along with on Java.
-    SoundFrom { entity: i32, id: String, category: u8, pos: [f64; 3], volume: f32, pitch: f32, seed: i64 },
+    SoundFrom { entity: i32, id: String, range: Option<f32>, category: u8, pos: [f64; 3], volume: f32, pitch: f32, seed: i64 },
     /// Stop sounds: all, or of one category, or one sound.
     StopSound { category: Option<u8>, id: Option<String> },
     /// A player's game mode changed (tab list, spectator look).

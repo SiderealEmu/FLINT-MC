@@ -86,6 +86,11 @@ fn a_bolt_burns_and_hurts_what_stands_near_and_lights_fire_on_normal() {
     s.strike_lightning([0.5, -60.0, 0.5], None, false);
     fly(&mut s, 1);
     assert_eq!(name_at(&s, [0, -60, 0]), "air");
+
+    // Bolts strike each other too, and burn.
+    let others = [1.5, 2.5].map(|x| s.strike_lightning([x, -60.0, 0.5], None, false));
+    fly(&mut s, 1);
+    assert!(others.iter().any(|b| s.mobs.list[b].fire_ticks > 0));
 }
 
 #[test]

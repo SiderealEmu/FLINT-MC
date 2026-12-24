@@ -602,6 +602,12 @@ mod tests {
         assert_eq!(c.compound("brightness").and_then(|b| b.int("sky")), Some(15));
         assert_eq!(c.compound("brightness").and_then(|b| b.int("block")), Some(3));
         assert_eq!(c.compound("transformation").and_then(|t| t.get("scale").cloned()), Some(Tag::List(5, vec![Tag::Float(0.0); 3])));
+        // Taken from a matrix the second rotation is of -0, and that is not what it was.
+        let mut m = fresh("block_display");
+        let mut c = save::save(&m);
+        c.insert("transformation", Tag::List(5, (0..16).map(|i| Tag::Float((i % 5 == 0) as u8 as f32)).collect()));
+        DISPLAY.load(&mut m, &c);
+        assert_eq!(m.data.snapshot().set >> 8, 1 << (meta::DISPLAY_RIGHT_ROTATION - 8));
     }
 
     #[test]

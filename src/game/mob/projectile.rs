@@ -136,7 +136,8 @@ pub struct Proj {
     pub dealt_damage: bool,
     pub return_ticks: i32,
     // ----- AbstractHurtingProjectile -----
-    /// `accelerationPower`: added along the motion each tick (none for wind charges).
+    /// `accelerationPower`: added along the motion each tick (none for wind charges
+    /// that somebody throws; one that is only made, by a command or a spawner, has it).
     pub acceleration: f64,
     /// `WindCharge.noDeflectTicks`.
     pub no_deflect: i32,
@@ -227,7 +228,6 @@ pub fn is_fireball(ty: u16) -> bool {
 
 impl Proj {
     fn new(ty: u16) -> Proj {
-        let wind = matches!(ty, id::WIND_CHARGE | id::BREEZE_WIND_CHARGE);
         let item = if class(ty) == Some(Class::Hurting) && !is_fireball(ty) { ItemStack::EMPTY } else { default_item(ty) };
         Proj {
             first_tick: true,
@@ -235,7 +235,7 @@ impl Proj {
             item,
             sound: default_sound(ty),
             duration: 200,
-            acceleration: if wind { 0.0 } else { 0.1 },
+            acceleration: 0.1,
             no_deflect: if ty == id::WIND_CHARGE { 5 } else { 0 },
             explosion_power: 1,
             ..Default::default()
@@ -641,10 +641,19 @@ pub fn shoot(m: &mut Mob, d: [f64; 3], pow: f32, uncertainty: f32) {
     }
 }
 
+/// A wind charge somebody or something throws: it flies on at the speed it has.
+pub fn thrown_wind(ty: u16, pos: [f64; 3]) -> Mob {
+    let mut m = new(ty, pos);
+    if let Some(p) = proj_mut(&mut m) {
+        p.acceleration = 0.0;
+    }
+    m
+}
+
 /// A wind charge thrown by a player (`WindChargeItem.use`): from the player's feet at eye
 /// height, owned by them, at 1.5 blocks a tick the way they look.
 pub fn wind_charge(s: &Shooter) -> Mob {
-    let mut m = new(id::WIND_CHARGE, [s.pos[0], s.pos[1] + s.eye_height, s.pos[2]]);
+    let mut m = thrown_wind(id::WIND_CHARGE, [s.pos[0], s.pos[1] + s.eye_height, s.pos[2]]);
     set_owner(&mut m, Some((s.id, s.uuid, s.player)));
     shoot_from_rotation(&mut m, s, s.pitch, s.yaw, 0.0, 1.5, 1.0);
     m
@@ -689,7 +698,7 @@ pub fn small_fireball(s: &Shooter, dir: [f64; 3]) -> Mob {
 
 /// A breeze's wind charge (`BreezeWindCharge(breeze, level)`), to be shot from `pos`.
 pub fn breeze_wind_charge(s: &Shooter, pos: [f64; 3]) -> Mob {
-    let mut m = new(id::BREEZE_WIND_CHARGE, pos);
+    let mut m = thrown_wind(id::BREEZE_WIND_CHARGE, pos);
     set_owner(&mut m, Some((s.id, s.uuid, s.player)));
     m
 }

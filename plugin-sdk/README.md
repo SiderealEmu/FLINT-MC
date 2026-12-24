@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.99.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.100.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [JavaScript and TypeScript](js/README.md), one for
 [Python](python/README.md), and example plugins.
 
@@ -522,6 +522,7 @@ of these again".
 | `on_entity_spawn` | a mob, dropped item, projectile or other entity appears | yes |
 | `on_entity_damage`, `on_entity_death` | a mob is about to be hurt (by a player, a mob, an explosion, a fall, fire, lava or drowning), or died (with its killer) | damage: `Cancel`, or another amount (`Change`) |
 | `on_target` | a mob goes after someone now | yes (it leaves them alone, and asks again after five seconds at the earliest) |
+| `on_arrive` | a mob or a person is where `walk_to` sent it, or at a place of its rounds (`there` is false when it gave up on the way): see [guards and companions](#guards-and-companions) | |
 | `on_transform` | a mob is about to turn into another: a villager into a zombie villager, a pig struck by lightning, a zombie under water, a tadpole that grows up (`into` is the kind) | yes (it stays what it is, and asks again after five seconds at the earliest) |
 | `on_item_despawn` | an item has lain on the ground for five minutes and is about to vanish | yes (it lies there for another five) |
 | `on_mount`, `on_dismount` | a player or a mob is about to get on something, or got off | getting on: yes |
@@ -748,6 +749,9 @@ own](#worlds-of-your-own)), and calls work in any of them.
   `swing_arm`, `attack_target` and `set_attack_target`; `attribute` and `set_attribute` for
   the strengths of mobs and players: see [mobs of your own](#mobs-of-your-own).
   `enchantment` of a player or an entity is the level of one on what they hold and wear.
+- **Mobs and persons with a job:** `Entity::set_task` has them follow somebody, stay near a place, walk
+  their rounds or keep away from others; `Entity::set_fighter` says whom they fight, and how: see
+  [guards and companions](#guards-and-companions).
 - **Whose a mob is, and what it is like:** `Entity::mob`, `belongs_to`, `set_owner`, `set_sitting`, `set_baby`,
   `set_in_love`, `set_lead`, `set_thinks`, `set_stays`, `set_saddle` and `set_body_gear`: see
   [pets and leads](#pets-young-ones-and-leads).
@@ -3817,7 +3821,8 @@ server::set_attack_target(id, Some(intruder.id))?;
   itself and forgets about wandering until it is there or gets no closer (`is_walking` says
   whether it is still on its way). `stop_walking` calls it off. A mob with somebody to fight
   does that first and goes on afterwards. Slimes, squid, bats, shulkers, phantoms, ghasts and
-  vexes find no ways, so it fails for them. The order does not outlast a restart.
+  vexes find no ways, so it fails for them. The order does not outlast a restart; a
+  [task](#guards-and-companions) does.
 - `set_attack_target` sets it on a player or mob, or has it let go (`None`), and
   `attack_target` says whom it is after. What cannot fight only looks.
 - `look_at` turns its head; call it each tick to keep it there.
@@ -3971,6 +3976,58 @@ player.set_breath(300)?;                                    // and `breath()` sa
 
 The example [`brawl`](examples/brawl/src/lib.rs) has players knocked out until a friend helps them up, and
 `/brawl` changes the rules: combos, sumo, or a last round in which no totem helps.
+
+### Guards and companions
+
+`walk_to` sends a mob somewhere once. A **task** is what it does until it is told something else, and a
+**fighter** is whom it fights meanwhile, and how. Both work for the game's mobs, for a plugin's own and
+for [people who are no players](#people-who-are-no-players), on both editions:
+
+```rust
+let guard = Npc::new("Guard").movable().vulnerable().spawn(gate)?;
+guard.set_equipment(EquipmentSlot::MainHand, Some(&ItemStack::new("minecraft:iron_sword", 1)))?;
+guard.set_task(PatrolTask::back_and_forth([gate, tower]).resting(100))?;
+guard.set_fighter(Some(&Fighter::against(["#flint:monsters"]).striking_back().blows(6.0)))?;
+```
+
+| Task | |
+|---|---|
+| `FollowTask::after(&player.uuid)` | after a player, a mob or a person. They set out when it is 6 blocks and stand when it is 3 (`between(3.0, 6.0)`). With `jumping(12.0)` they appear next to whom they lost, as pets do |
+| `StayTask::near(at, 8.0)` | they do as they like within so many blocks of a place. With less than 1.0 they stand there, and come back when they are pushed off |
+| `PatrolTask::round(places)` | from place to place and from the last to the first; with `back_and_forth` the way they came. `resting(100)` is how many ticks they stand at each. `on_arrive` tells of each place |
+| `AvoidTask::from(["#flint:monsters"], 10.0)` | they do as they like, and run when one of these comes nearer than so many blocks |
+
+- A fight comes first, then `walk_to`, then the task, which goes on where it was. It takes the place of
+  their wandering and of nothing else: a sheep that follows still eats.
+- `at_speed(1.3)` makes them hurry. Pets that sit, mobs on a lead and those who ride something wait.
+- Whom they follow may be away for a while, or in another dimension: they do as they like until they meet
+  again.
+
+A `Fighter` goes after whom you say, and after nobody else: `Fighter::default()` is a zombie that leaves
+everybody alone.
+
+- `Fighter::against` takes kinds of creatures (`minecraft:creeper`, `minecraft:player`, `gems:ruby_knight`,
+  `minecraft:mannequin` for persons), tags (`#minecraft:raiders`), and `#flint:monsters` and
+  `#flint:animals` for all that the game counts as such. They have to see them, within 16 blocks or what
+  `seeing` says.
+- `striking_back`: also whoever hurts them. `guarding(&player.uuid)`: also those who hurt that player, and
+  those that player hurts, as a wolf does. `and_natural_foes`: also those their kind goes after.
+- They fight as their kind does: a skeleton with its bow, a creeper with a bang. With `blows(6.0)` they
+  walk up to them and hit for so much damage (2.0 is a heart), with `arrows(4.0)` they shoot from up to 15
+  blocks away, `every(20)` ticks. So pigs, villagers and persons can fight, who by nature do not. A bow in
+  the hand is drawn; without one the arrows come all the same.
+- They spare whom they guard and follow, and everybody on their own team: put guards into one
+  ([teams](#scores-and-teams)), and none is hit back for an arrow that went astray. Players in creative and
+  spectator mode, and all players on peaceful, are safe from them.
+- One with a task does not leave it far behind: after as many blocks as they see they give up, and go back.
+- `on_target` tells of each fight, and can call it off. `set_attack_target` sets a fighter on somebody of
+  whatever kind.
+
+Tasks and fighters are saved with the mob. They go on after a restart, and without your plugin, until
+`end_task` and `set_fighter(None)`. Monsters vanish as ever when nobody is near (`set_stays`).
+
+The example [`garrison`](examples/garrison/src/lib.rs) has guards with swords and bows who stand, walk their
+rounds or come with you, and a baker who runs from monsters: `/guard`.
 
 ### Protecting land
 
@@ -5044,6 +5101,9 @@ The [`examples/`](examples) folder shows all of this.
   (see [pets and leads](#pets-young-ones-and-leads)).
 - [`brawl`](examples/brawl/src/lib.rs) has players knocked out instead of dead until a friend helps them up, and
   has rules of its own for the ring: `/brawl combos`, `sumo` and `final` (see [fights](#fights)).
+- [`garrison`](examples/garrison/src/lib.rs) has guards for a town: `/guard sword` and `bow` hire one, who stands
+  at a post, walks a round (`/guard mark`, `round`) or comes with you (`follow`)
+  (see [guards and companions](#guards-and-companions)).
 - [`watchman`](examples/watchman/src/lib.rs) keeps watch over a village: a person with news and a button for
   phones, `/siege` for a raid with waves told to all, a bell that calls everybody but not all the time, and
   note blocks that are silent at night.

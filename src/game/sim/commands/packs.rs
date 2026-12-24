@@ -1,18 +1,17 @@
 //! Data packs: the built-in `vanilla` pack, the built-in feature packs that turn on an
 //! experiment, and the world's `datapacks` folder (folders and zip files, vanilla
 //! `FolderRepositorySource`), which of them are enabled (level.dat `DataPacks`), and reading
-//! their files (with `pack.mcmeta` overlays).
+//! their files (with `pack.mcmeta` overlays and filters).
 
+use super::packmeta::{self, Filter};
 use crate::game::features::{Features, Flag};
-use crate::game::plugin_packs;
+use crate::game::predicate::json_tag;
+use crate::game::{codec, component_format, plugin_packs};
 use crate::nbt::{Compound, Tag};
 use crate::text::Text;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-
-/// The data pack format of 26.4.1 (version.json `pack_version.data_major`).
-pub const DATA_FORMAT: i64 = 129;
 
 pub(in crate::game::sim) struct Pack {
     /// `vanilla` or `file/<name>`.
@@ -29,6 +28,61 @@ pub(in crate::game::sim) struct Pack {
     src: Src,
     /// Overlay directories that apply to this version, lowest priority first.
     overlays: Vec<String>,
+    /// What it takes away of the packs below it.
+    filter: Option<Filter>,
+}
+
+/// The files of the selected packs that count (`FallbackResourceManager`).
+#[derive(Default)]
+pub(in crate::game::sim) struct Counting {
+    /// By path below `data/`: the file of the highest pack that has it, or of a tag those of all of
+    /// them, each with its pack's place in the selection.
+    pub files: BTreeMap<String, Vec<(usize, Vec<u8>)>>,
+    /// What plugins change in a file that is still there (`Pack::merges`), with their place.
+    pub merges: Vec<(usize, &'static str, &'static [u8])>,
+    /// Vanilla's own files that a pack takes away ("recipe/stick", tags and all).
+    pub gone: BTreeSet<&'static str>,
+    /// Vanilla's structure templates that a pack takes away.
+    pub gone_templates: HashSet<&'static str>,
+}
+
+fn is_tag(path: &str) -> bool {
+    path.split_once('/').is_some_and(|(_, rest)| rest.starts_with("tags/"))
+}
+
+/// Which files count, with these packs on, the last one on top.
+pub(in crate::game::sim) fn counting(found: &[Pack], selected: &[String]) -> Counting {
+    let mut out = Counting::default();
+    let (data, templates) = (crate::vanilla::datapack(), crate::vanilla::structures());
+    let mut vanilla_below = false;
+    for (at, id) in selected.iter().enumerate() {
+        let Some(pack) = found.iter().find(|p| &p.id == id) else { continue };
+        if let Some(f) = &pack.filter {
+            out.files.retain(|path, _| !f.takes(path));
+            out.merges.retain(|(_, path, _)| !f.takes(path));
+            if vanilla_below && f.has_namespace("minecraft") {
+                out.gone.extend(data.names().filter(|n| f.has_path(&format!("{n}.json"))));
+                out.gone_templates.extend(templates.names().filter(|n| f.has_path(&format!("structure/{n}.nbt"))));
+            }
+        }
+        if matches!(pack.src, Src::BuiltIn) {
+            vanilla_below = true;
+            out.files.retain(|path, _| {
+                let own = path.strip_prefix("minecraft/").filter(|_| !is_tag(path));
+                !own.is_some_and(|p| p.strip_suffix(".json").is_some_and(|p| data.contains(p)) || p.strip_prefix("structure/").and_then(|p| p.strip_suffix(".nbt")).is_some_and(|p| templates.contains(p)))
+            });
+        }
+        for (path, bytes) in pack.data_files() {
+            let tag = is_tag(&path);
+            let stack = out.files.entry(path).or_default();
+            if !tag {
+                stack.clear();
+            }
+            stack.push((at, bytes));
+        }
+        out.merges.extend(pack.merges().iter().map(|(path, bytes)| (at, path.as_str(), bytes.as_slice())));
+    }
+    out
 }
 
 enum Src {
@@ -149,6 +203,7 @@ pub(in crate::game::sim) fn discover(world: &Path) -> Vec<Pack> {
         feature_pack: false,
         src: Src::BuiltIn,
         overlays: Vec::new(),
+        filter: None,
     }];
     packs.extend(plugin_packs::get().iter().enumerate().map(|(i, p)| Pack {
         id: p.id.clone(),
@@ -159,6 +214,7 @@ pub(in crate::game::sim) fn discover(world: &Path) -> Vec<Pack> {
         feature_pack: false,
         src: Src::Plugin(i),
         overlays: Vec::new(),
+        filter: None,
     }));
     let mut found: Vec<Pack> = Flag::ALL
         .into_iter()
@@ -171,6 +227,7 @@ pub(in crate::game::sim) fn discover(world: &Path) -> Vec<Pack> {
             feature_pack: true,
             src: Src::Experiment(f),
             overlays: Vec::new(),
+            filter: None,
         })
         .collect();
     if let Ok(rd) = std::fs::read_dir(world.join("datapacks")) {
@@ -185,59 +242,43 @@ pub(in crate::game::sim) fn discover(world: &Path) -> Vec<Pack> {
                 None
             };
             let Some((bytes, src)) = meta else { continue };
-            let Ok(json) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
-                log::warn!("data pack {name}: pack.mcmeta is not valid JSON");
-                continue;
+            let id = format!("file/{name}");
+            let json = match crate::data::packjson::read_first(&bytes) {
+                Ok(json) => json,
+                Err(e) => {
+                    log::warn!("Failed to read pack {id} metadata: {e}");
+                    continue;
+                }
             };
             let Some(pack) = json.get("pack") else {
-                log::warn!("data pack {name}: pack.mcmeta has no \"pack\" section");
+                log::warn!("Missing metadata in pack {id}");
                 continue;
             };
-            let description = pack.get("description").map(json_text).unwrap_or_else(Text::empty);
-            let overlays = overlays(&json);
-            let features = requested_features(&json);
-            found.push(Pack { id: format!("file/{name}"), title: Text::plain(name), description, built_in: false, features, feature_pack: false, src, overlays });
+            // (Which versions the pack itself is for does not matter, only what is said must be right.)
+            let read = || {
+                let description = pack.get("description").ok_or("No key description")?;
+                if let Some(e) = codec::of_json(|| component_format::text(&json_tag(description))).err {
+                    return Err(e);
+                }
+                Ok((json_text(description), packmeta::overlays(&json)?, packmeta::features(&json)?))
+            };
+            let (description, overlays, features) = match read() {
+                Ok(read) => read,
+                Err(e) => {
+                    log::warn!("Failed to read pack {id} metadata: {e}");
+                    continue;
+                }
+            };
+            let filter = Filter::read(&json).unwrap_or_else(|e| {
+                log::error!("Failed to get filter section from pack {id}: {e}");
+                None
+            });
+            found.push(Pack { id, title: Text::plain(name), description, built_in: false, features, feature_pack: false, src, overlays, filter });
         }
     }
     found.sort_by(|a, b| a.id.cmp(&b.id));
     packs.extend(found);
     packs
-}
-
-/// pack.mcmeta `features.enabled`: the experiments the pack needs. A flag vanilla does not
-/// know is left out with a warning, like vanilla's `FeatureFlagRegistry.fromNames`.
-fn requested_features(json: &serde_json::Value) -> Features {
-    let mut f = Features::VANILLA;
-    for id in json.pointer("/features/enabled").and_then(|v| v.as_array()).into_iter().flatten().filter_map(|v| v.as_str()) {
-        match Flag::by_id(id) {
-            Some(flag) => f = f.with(flag),
-            None if id == "minecraft:vanilla" || id == "vanilla" => {}
-            None => log::warn!("Unknown feature flag: {id}"),
-        }
-    }
-    f
-}
-
-/// Overlay directories whose format range covers this version.
-fn overlays(json: &serde_json::Value) -> Vec<String> {
-    let Some(list) = json.pointer("/overlays/entries").and_then(|v| v.as_array()) else { return Vec::new() };
-    let major = |v: &serde_json::Value| v.as_i64().or_else(|| v.as_array().and_then(|a| a.first()?.as_i64()));
-    list.iter()
-        .filter(|e| {
-            let (lo, hi) = if let (Some(lo), Some(hi)) = (e.get("min_format").and_then(major), e.get("max_format").and_then(major)) {
-                (lo, hi)
-            } else {
-                match e.get("formats") {
-                    Some(f) if f.is_i64() => (f.as_i64().unwrap_or(0), f.as_i64().unwrap_or(0)),
-                    Some(serde_json::Value::Array(a)) if a.len() == 2 => (a[0].as_i64().unwrap_or(0), a[1].as_i64().unwrap_or(0)),
-                    Some(o) if o.is_object() => (o.get("min_inclusive").and_then(|v| v.as_i64()).unwrap_or(0), o.get("max_inclusive").and_then(|v| v.as_i64()).unwrap_or(0)),
-                    _ => (i64::MAX, i64::MIN),
-                }
-            };
-            (lo..=hi).contains(&DATA_FORMAT)
-        })
-        .filter_map(|e| e.get("directory")?.as_str().map(str::to_string))
-        .collect()
 }
 
 /// A JSON text component as a Text.
@@ -466,10 +507,32 @@ mod tests {
 
     #[test]
     fn new_packs_are_enabled_unless_disabled() {
-        let mk = |id: &str| Pack { id: id.into(), title: Text::empty(), description: Text::empty(), built_in: false, features: Features::VANILLA, feature_pack: false, src: Src::BuiltIn, overlays: Vec::new() };
+        let mk = |id: &str| Pack { id: id.into(), title: Text::empty(), description: Text::empty(), built_in: false, features: Features::VANILLA, feature_pack: false, src: Src::BuiltIn, overlays: Vec::new(), filter: None };
         let packs = vec![mk("vanilla"), mk("file/a"), mk("file/b"), mk("file/c")];
         let sel = select(&packs, &["vanilla".into(), "file/gone".into(), "file/b".into()], &["file/c".into()], Features::VANILLA, true);
         assert_eq!(sel, vec!["vanilla", "file/b", "file/a"]);
+    }
+
+    /// A pack that does not say what it is, is none; it may say so with any kind of text.
+    #[test]
+    fn packs_say_what_they_are() {
+        let dir = std::env::temp_dir().join(format!("flint-packs-said-{}", std::process::id()));
+        let said = [
+            ("a", r#"[{"translate": "a.b", "fallback": "What"}, " ", {"text": "by me", "color": "green"}]"#),
+            ("b", r#""plain""#),
+            ("c", r#"{"text": "one", "extra": ["two", {"text": "three", "bold": true}]}"#),
+            ("d", "[]"),
+            ("e", r#"{"foo": 1}"#),
+            ("f", r#"["g", 5]"#),
+        ];
+        for (name, description) in said {
+            let pack = dir.join("datapacks").join(name);
+            std::fs::create_dir_all(&pack).unwrap();
+            std::fs::write(pack.join("pack.mcmeta"), format!(r#"{{"pack": {{"description": {description}, "min_format": 129, "max_format": 129}}}}"#)).unwrap();
+        }
+        let ids: Vec<String> = discover(&dir).into_iter().filter_map(|p| Some(p.id.strip_prefix("file/")?.to_string())).collect();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(ids, ["a", "b", "c"]);
     }
 
     /// Feature packs are never added by themselves, stay off without their experiment, and

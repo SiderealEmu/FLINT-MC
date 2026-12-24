@@ -420,6 +420,7 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   functions, biomes, features, carvers, structures, world presets), dimension files and
   dimension types, enchantments, paintings, songs, trades, animal variants and the rest;
   a broken file stops the start, `--safeMode` starts without packs
+- [x] Data packs that take away files of the packs below them (`filter` in `pack.mcmeta`)
 - [x] Data packs: dimensions of their own, as many as they like, each with its world border,
   weather, saves and force-loaded chunks
 - [x] Data packs: worlds that reach below -64 or above 320, up to 4064 blocks tall (Bedrock
@@ -605,6 +606,8 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Whose a pet or a horse is, sitting, young ones, leads, saddles and lightning for plugins (API 0.98)
 - [x] What plugins may say in a fight: how far a blow throws, how soon the next one counts, who catches
   fire, who is saved from death; breath and golden hearts (API 0.99)
+- [x] Mobs and persons that follow, stay at a post, walk their rounds or keep away for a plugin, and fight
+  whom it says, with blows or arrows (API 0.100)
 - [x] The owner sees what each plugin may do beyond the game itself (type commands, ban, make operators,
   change settings) and forbids what it should not: `/plugins forbid` and `allow`
 - [x] Plugins that let shots fly on through somebody, or keep a target or a bell from minding them

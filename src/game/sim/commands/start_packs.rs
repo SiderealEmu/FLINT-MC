@@ -54,19 +54,30 @@ pub fn read(world: &Path, fresh: Option<(&[String], &[String])>) -> Result<Vec<S
     if old && packs::safe_mode() && !plugin_packs::get().is_empty() {
         log::warn!("Safe mode leaves out what plugins add to the world too: new land will not have it");
     }
-    let (files, patches, structures, block_tags) = gather(&found, &selected)?;
-    start_files::install_block_tags(block_tags);
-    crate::world::worldgen::structure::template::set_sources(world.join("generated"), structures, false);
+    let Gathered { files, patches, structures, gone_templates, tags } = gather(&found, &selected)?;
+    crate::world::worldgen::structure::template::set_sources(world.join("generated"), structures, false, gone_templates);
     start_files::install(files, patches);
+    start_files::install_tags(tags);
     // (A plugin may have asked for a tag before its packs were there.)
     crate::data::items::tags_changed();
     Ok(notes)
 }
 
-/// What the selected packs hold for the start: the files, the patches for dimensions no pack
-/// has a file for (`start_files::patches`), the structure templates and the names of the
-/// block tags.
-type Gathered = (Files, BTreeMap<String, Vec<Value>>, std::collections::HashMap<String, Vec<u8>>, BTreeSet<String>);
+/// What the selected packs hold for the start.
+struct Gathered {
+    files: Files,
+    /// The patches for dimensions no pack has a file for (`start_files::patches`).
+    patches: BTreeMap<String, Vec<Value>>,
+    /// The structure templates.
+    structures: std::collections::HashMap<String, Vec<u8>>,
+    /// Vanilla's templates that a pack takes away.
+    gone_templates: std::collections::HashSet<&'static str>,
+    /// The tags of the game's own registries (`start_files::install_tags`).
+    tags: Files,
+}
+
+/// The files of each tag, by registry and id, each with its pack's place.
+type TagFiles = BTreeMap<(String, String), Vec<(usize, Value)>>;
 
 /// The selected packs' files for the start-time registries, later packs replacing earlier
 /// ones, and their structure templates.
@@ -75,91 +86,93 @@ fn gather(found: &[Pack], selected: &[String]) -> Result<Gathered, String> {
     let mut files = Files::new();
     let mut patches: BTreeMap<String, Vec<Value>> = BTreeMap::new();
     let mut structures = std::collections::HashMap::new();
-    let mut block_tags = BTreeSet::new();
-    let mut tags: BTreeMap<(String, String), Vec<(usize, Value)>> = BTreeMap::new();
+    let (mut tags, mut own_tags): (TagFiles, TagFiles) = Default::default();
     let mut errors: BTreeMap<&str, Vec<String>> = BTreeMap::new();
-    let mut after_vanilla = false;
-    for (at, id) in selected.iter().enumerate() {
-        after_vanilla |= id == "vanilla";
-        let Some(pack) = found.iter().find(|p| &p.id == id) else { continue };
-        for (path, bytes) in pack.data_files() {
-            let Some((ns, rest)) = path.split_once('/') else { continue };
-            if let Some(name) = rest.strip_prefix("structure/").and_then(|r| r.strip_suffix(".nbt")) {
-                structures.insert(format!("{ns}:{name}"), bytes);
-                continue;
-            }
-            let Some(rest) = rest.strip_suffix(".json") else { continue };
-            if let Some((reg, name)) = rest.strip_prefix("tags/").and_then(packtags::split) {
-                if reg == "block" {
-                    block_tags.insert(format!("{ns}:{name}"));
-                } else if start_files::REGISTRIES.contains(&reg) {
-                    match serde_json::from_slice(&bytes) {
-                        Ok(v) => tags.entry((reg.to_string(), format!("{ns}:{name}"))).or_default().push((at, v)),
-                        Err(e) => log::error!("Couldn't read tag list {ns}:{name} from {ns}:tags/{reg}/{name}.json in data pack {id}: {e}"),
-                    }
+    let packs::Counting { files: counting, merges, gone, gone_templates } = packs::counting(found, selected);
+    // Each whole file's pack, by its place.
+    let mut from: BTreeMap<String, usize> = BTreeMap::new();
+    for (path, stack) in counting {
+        let Some((ns, rest)) = path.split_once('/') else { continue };
+        if let Some((reg, name)) = rest.strip_prefix("tags/").and_then(|r| r.strip_suffix(".json")).and_then(packtags::split) {
+            let ours = start_files::REGISTRIES.contains(&reg);
+            for (at, bytes) in stack {
+                match crate::data::packjson::read(&bytes) {
+                    Ok(v) => if ours { &mut tags } else { &mut own_tags }.entry((reg.to_string(), format!("{ns}:{name}"))).or_default().push((at, v)),
+                    Err(e) if ours => log::error!("Couldn't read tag list {ns}:{name} from {ns}:tags/{reg}/{name}.json in data pack {}: {e}", selected[at]),
+                    Err(_) => {} // (Told when all of them are read again.)
                 }
-                continue;
             }
-            let Some((reg, name)) = registry_of(rest) else { continue };
-            if crate::command::reader::valid_id(&format!("{ns}:{name}")).is_none() {
-                log::error!("Invalid path in data pack {id}: {path}, ignoring");
-                continue;
-            }
-            let key = format!("{reg}/{}", start_files::key(ns, name));
-            // A pack below the vanilla one only adds what vanilla does not have.
-            if !after_vanilla && vanilla.contains(&key) {
-                continue;
-            }
-            match serde_json::from_slice::<Value>(&bytes) {
-                Ok(v) => {
-                    // A whole file takes the place of what was made of the one before.
-                    patches.remove(&key);
-                    files.insert(key, Some(Arc::new(v)));
-                }
-                Err(e) => errors.entry(reg).or_default().push(format!("{ns}:{name} (data pack {id}): {e}")),
-            }
+            continue;
         }
-        for (path, bytes) in pack.merges() {
-            let at = path.split_once('/').and_then(|(ns, rest)| Some((ns, registry_of(rest.strip_suffix(".json")?)?)));
-            let Some((ns, (reg, name))) = at else {
-                errors.entry("worldgen").or_default().push(format!("{path} (data pack {id}): only files that are read at the start can be merged into"));
-                continue;
-            };
-            let patch = match serde_json::from_slice::<Value>(bytes) {
-                Ok(v) => v,
-                Err(e) => {
-                    errors.entry(reg).or_default().push(format!("{ns}:{name} (data pack {id}): {e}"));
-                    continue;
-                }
-            };
-            let key = format!("{reg}/{}", start_files::key(ns, name));
-            let have = match files.get(&key) {
-                Some(v) => v.as_deref().cloned(),
-                None => vanilla.get(&key).and_then(|b| serde_json::from_slice(&b).ok()),
-            };
-            match have {
-                Some(mut v) => {
-                    plugin_packs::merge(&mut v, &patch);
-                    files.insert(key, Some(Arc::new(v)));
-                }
-                // Vanilla's dimensions stand in the world's settings, not in a file.
-                None if reg == "dimension" => patches.entry(key).or_default().push(patch),
-                None => errors.entry(reg).or_default().push(format!("{ns}:{name} (data pack {id}): there is no such file to merge into")),
+        let Some((at, bytes)) = stack.into_iter().next() else { continue };
+        if let Some(name) = rest.strip_prefix("structure/").and_then(|r| r.strip_suffix(".nbt")) {
+            structures.insert(format!("{ns}:{name}"), bytes);
+            continue;
+        }
+        let Some((reg, name)) = rest.strip_suffix(".json").and_then(registry_of) else { continue };
+        let id = &selected[at];
+        if crate::command::reader::valid_id(&format!("{ns}:{name}")).is_none() {
+            log::error!("Invalid path in data pack {id}: {path}, ignoring");
+            continue;
+        }
+        let key = format!("{reg}/{}", start_files::key(ns, name));
+        match crate::data::packjson::read(&bytes) {
+            Ok(v) => {
+                from.insert(key.clone(), at);
+                files.insert(key, Some(Arc::new(v)));
             }
+            Err(e) => errors.entry(reg).or_default().push(format!("{ns}:{name} (data pack {id}): {e}")),
+        }
+    }
+    for (at, path, bytes) in merges {
+        let id = &selected[at];
+        let place = path.split_once('/').and_then(|(ns, rest)| Some((ns, registry_of(rest.strip_suffix(".json")?)?)));
+        let Some((ns, (reg, name))) = place else {
+            errors.entry("worldgen").or_default().push(format!("{path} (data pack {id}): only files that are read at the start can be merged into"));
+            continue;
+        };
+        let patch = match crate::data::packjson::read(bytes) {
+            Ok(v) => v,
+            Err(e) => {
+                errors.entry(reg).or_default().push(format!("{ns}:{name} (data pack {id}): {e}"));
+                continue;
+            }
+        };
+        let key = format!("{reg}/{}", start_files::key(ns, name));
+        // A whole file takes the place of what was made of the one before.
+        if from.get(&key).is_some_and(|whole| *whole > at) {
+            continue;
+        }
+        let have = match files.get(&key) {
+            Some(v) => v.as_deref().cloned(),
+            None if gone.contains(key.as_str()) => None,
+            None => vanilla.get(&key).and_then(|b| serde_json::from_slice(&b).ok()),
+        };
+        match have {
+            Some(mut v) => {
+                plugin_packs::merge(&mut v, &patch);
+                files.insert(key, Some(Arc::new(v)));
+            }
+            // Vanilla's dimensions stand in the world's settings, not in a file.
+            None if reg == "dimension" => patches.entry(key).or_default().push(patch),
+            None => errors.entry(reg).or_default().push(format!("{ns}:{name} (data pack {id}): there is no such file to merge into")),
         }
     }
     if !errors.is_empty() {
         return Err(report(&errors));
     }
+    for path in gone.iter().filter(|p| registry_of(p).is_some()) {
+        files.entry(path.to_string()).or_insert(None);
+    }
     // A tag's members are the registry's entries: vanilla's files and the ones above.
     let vanilla_at = selected.iter().position(|s| s == "vanilla");
     let exists = |reg: &str, id: &str| {
         let key = format!("{reg}/{}", id.strip_prefix("minecraft:").unwrap_or(id));
-        Some(files.contains_key(&key) || vanilla.contains(&key))
+        Some(files.get(&key).map_or_else(|| vanilla.contains(&key), |f| f.is_some()))
     };
-    let merged = packtags::merge_checked(tags, vanilla_at, &exists);
+    let merged = packtags::merge_checked(tags, vanilla_at, &gone, &|reg| start_files::REGISTRIES.contains(&reg), &exists, Some(&selected));
     files.extend(merged);
-    Ok((files, patches, structures, block_tags))
+    Ok(Gathered { files, patches, structures, gone_templates, tags: packtags::merge_unasked(own_tags, vanilla_at, &gone).into_iter().collect() })
 }
 
 /// A file's registry and its name in it, from its path below the namespace without `.json`.
@@ -182,7 +195,9 @@ pub(super) fn report(errors: &BTreeMap<&str, Vec<String>>) -> String {
 /// Check that Flint can use every file the packs brought, before the world opens. Terrain
 /// made from half a pack would stay in the world for good, so a file that cannot be read
 /// stops the server like it stops vanilla.
+/// Blocks and items are all known now, those of plugins too, so their tags are worked out first.
 pub fn check() -> Result<(), String> {
+    packtags::build_early();
     if !start_files::any() {
         return Ok(());
     }
@@ -347,6 +362,37 @@ mod tests {
         assert!(music.get("fl.glow").is_none() && glow.get("minecraft:biome_music").is_none(), "plains say nothing of theirs");
     }
 
+    /// What a pack takes away of vanilla's (`filter`) is not there when the world is made.
+    #[test]
+    fn packs_take_away_what_the_world_is_made_of() {
+        let Some(dir) = own_process("packs_take_away_what_the_world_is_made_of") else { return };
+        let biome = |path: &str| {
+            let mut v = changed(path, json!({}));
+            for step in v["features"].as_array_mut().unwrap() {
+                step.as_array_mut().unwrap().retain(|f| f != "minecraft:monster_room");
+            }
+            v
+        };
+        pack(&dir, &[("minecraft/worldgen/biome/plains.json", biome("worldgen/biome/plains")), ("minecraft/worldgen/structure_set/mineshafts.json", changed("worldgen/structure_set/mineshafts", json!({})))]);
+        let filter = json!({"block": [{"path": "worldgen/structure_set/(villages|mineshafts)"}, {"path": "painting_variant/(earth|wind)"}, {"path": "worldgen/placed_feature/monster_room\\.json"}]});
+        std::fs::write(dir.join("datapacks/p/pack.mcmeta"), json!({"pack": {"min_format": 129, "max_format": 129, "description": "test"}, "filter": filter}).to_string()).unwrap();
+        read(&dir, None).unwrap();
+        check().unwrap();
+        let paintings = data::java_registry("painting_variant");
+        assert!(!paintings.contains(&"earth") && !paintings.contains(&"wind") && paintings.contains(&"fire"));
+        let sets = crate::world::worldgen::structure::registry();
+        assert!(sets.set("villages").is_none() && sets.set("mineshafts").is_some() && sets.def("village_plains").is_some());
+        assert!(data::items::datapack_json("worldgen/placed_feature/monster_room").is_none() && data::items::datapack_json("worldgen/placed_feature/monster_room_deep").is_some());
+        assert!(!crate::game::predicate::registry_has("painting_variant", "earth"));
+        let options = GenOptions { level_type: "single_biome_surface".into(), ..normal() };
+        let w = World::open_with(&dir, 1, 256, &options).unwrap();
+        let t = std::time::Instant::now();
+        while !w.load_if_ready(ChunkPos { x: 3, z: -2 }) {
+            assert!(t.elapsed().as_secs() < 60, "no chunk");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
     #[test]
     fn packs_entries_reach_the_game() {
         let Some(dir) = own_process("packs_entries_reach_the_game") else { return };
@@ -360,17 +406,25 @@ mod tests {
                 ("minecraft/tags/enchantment/non_treasure.json", json!({"values": ["fl:zap", {"id": "fl:gone", "required": false}]})),
                 ("fl/painting_variant/big.json", json!({"asset_id": "fl:big", "width": 3, "height": 2})),
                 ("fl/jukebox_song/hum.json", json!({"comparator_output": 9, "description": "Hum", "length_in_seconds": 12.5, "sound_event": "minecraft:music_disc.cat"})),
+                // (An item in a dialog names entries of registries, and a file does not say of what
+                // kind a number is.)
+                (
+                    "fl/dialog/ask.json",
+                    json!({"type": "notice", "title": "Ask", "body": {"type": "item", "item": {"id": "iron_helmet", "components": {"enchantments": {"fl:zap": 1}}}},
+                        "action": {"label": "go", "action": {"type": "dynamic/custom", "id": "fl:go", "additions": {"n": 1000}}}}),
+                ),
             ],
         );
         read(&dir, None).unwrap();
         check().unwrap();
         assert!(start_files::any() && start_files::fingerprint() != 0);
         // The registries clients are told of have them, in vanilla's order.
-        for (reg, id) in [("enchantment", "fl:zap"), ("painting_variant", "fl:big"), ("jukebox_song", "fl:hum"), ("worldgen/biome", "fl:glow")] {
+        for (reg, id) in [("enchantment", "fl:zap"), ("painting_variant", "fl:big"), ("jukebox_song", "fl:hum"), ("worldgen/biome", "fl:glow"), ("dialog", "fl:ask")] {
             let names = data::java_registry(reg);
             assert!(names.contains(&id), "{reg}");
             assert!(names.is_sorted_by(|a, b| start_files::id_order(a, b).is_lt()), "{reg}: {names:?}");
         }
+        assert!(data::java_config().windows(6).any(|w| w == b"\x02\x00\x01n\x03\xe8"), "1000 is a short");
         let zap = crate::game::enchant::by_key("fl:zap").unwrap();
         assert_eq!((zap.max_level, zap.full_name(2).to_plain().as_str()), (3, "Zap II"));
         assert_eq!(crate::game::enchant::by_key("sharpness").unwrap().max_level, 7);
@@ -700,6 +754,86 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         assert!(looks(&w, "as read again") == sent);
+    }
+
+    /// What world files may say in more than one way: blocks as a name or as an object, ranges
+    /// as a number. (Terralith, Nullscape and Amplified Nether use them.)
+    #[test]
+    fn world_files_can_be_short() {
+        let Some(dir) = own_process("world_files_can_be_short") else { return };
+        let router = |down: Value| {
+            let mut all = changed("worldgen/noise_settings/end", json!({}))["noise_router"].clone();
+            all.as_object_mut().unwrap().values_mut().for_each(|v| *v = json!(0.0));
+            all["final_density"] = down;
+            all
+        };
+        let gradient = json!({"type": "gradient", "axis": "y", "from_coordinate": 0, "from_value": 1.0, "to_coordinate": 64, "to_value": -1.0});
+        let ground = json!({"type": "sequence", "sequence": [
+            {"type": "condition", "if_true": {"type": "y_above", "anchor": {"absolute": 20}, "surface_depth_multiplier": 0, "add_stone_depth": false}, "then_run": {"type": "block", "result_state": {"id": "oak_log", "properties": {"axis": "x"}}}},
+            {"type": "block", "result_state": "minecraft:deepslate"},
+        ]});
+        let flower = json!({"type": "dual_noise", "variety": 2, "slow_noise": {"base_octave": -10}, "slow_scale": 1.0,
+            "noise": {"base_octave": -3}, "scale": 1.0, "seed": 1, "states": ["poppy", {"id": "minecraft:tall_grass", "properties": {"half": "lower"}}]});
+        pack(
+            &dir,
+            &[
+                ("fl/worldgen/noise_settings/low.json", changed("worldgen/noise_settings/end", json!({
+                    "default_fluid": {"id": "lava", "properties": {"level": "0"}}, "sea_level": 40, "material_rule": ground, "noise": {"min_y": 0, "height": 64}, "noise_router": router(gradient),
+                    "debug_functions": [],
+                }))),
+                ("fl/worldgen/feature/flower.json", json!({"type": "simple_block", "to_place": flower})),
+                // Enchantments name tags of blocks and mobs, which vanilla reads before them.
+                ("fl/enchantment/bane.json", changed("enchantment/sharpness", json!({"supported_items": "#fl:sticks", "effects": {"damage": [{"effect": {"type": "add", "value": 3.0},
+                    "requirements": {"type": "entity_properties", "entity": "this", "predicate": {"minecraft:entity_type": "#fl:fish"}}}]}}))),
+                ("fl/tags/item/sticks.json", json!({"values": ["stick"]})),
+                ("fl/tags/entity_type/fish.json", json!({"values": ["cod", "#minecraft:axolotl_hunt_targets"]})),
+                ("fl/tags/block/rocks.json", json!({"values": ["#minecraft:base_stone_nether", "stone"]})),
+            ],
+        );
+        read(&dir, None).unwrap();
+        check().unwrap();
+        // Before any other file of the packs is read, land may be made that asks for their tags.
+        let rocks = data::reloaded::BlockTag::named("fl:rocks");
+        assert_eq!(["basalt", "stone", "dirt"].map(|b| rocks.has(data::blocks::registry().block_index(data::blocks::registry().block(b).unwrap().default))), [true, true, false]);
+        use crate::world::worldgen::{biome::Source, terrain::Generator};
+        let void = data::blocks::registry().biome("the_void").unwrap();
+        let land = Generator::with_settings(&json!("fl:low"), Source::Fixed(void), 1, -64, 384).unwrap().generate(0, 0);
+        let st = |name: &str, props: &[(&str, &str)]| data::blocks::registry().state(name, |k| props.iter().find(|(p, _)| *p == k).map(|(_, v)| *v)).unwrap();
+        assert_eq!([10, 25, 36, 41].map(|y| land.get(3, y, 3)), [st("deepslate", &[]), st("oak_log", &[("axis", "x")]), st("lava", &[]), 0]);
+    }
+
+    /// A downloaded pack's land, block for block: FLINT_PACK=pack.zip FLINT_DIM=minecraft:overworld
+    /// FLINT_SEED=12345 FLINT_STRUCT=base, with base.txt from `VALIDATE_PACKS=<folder with the pack>
+    /// GenDump structures 12345 base.txt minecraft:overworld $(cat base.centers)`. Run it alone.
+    /// FLINT_STARTS=file: where structures start and of which pieces, from `GenDump starts`.
+    /// FLINT_FIND=120: a chunk within so many of the middle for each kind of structure.
+    #[test]
+    #[ignore]
+    fn a_packs_land_is_vanillas() {
+        let var = |k: &str| std::env::var(k).ok();
+        let Some(zip) = var("FLINT_PACK") else { return };
+        let dir = std::env::temp_dir().join(format!("flint-packs-land-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("datapacks")).unwrap();
+        std::fs::copy(&zip, dir.join("datapacks/p.zip")).unwrap();
+        read(&dir, None).unwrap();
+        check().unwrap();
+        let seed = var("FLINT_SEED").unwrap_or("12345".into());
+        let overworld = World::open_with(&dir, 1, 256, &GenOptions { seed, ..normal() }).unwrap();
+        let dim = crate::world::dim::Dim::from_key(&var("FLINT_DIM").unwrap_or("minecraft:overworld".into())).unwrap();
+        let w = if dim == crate::world::dim::Dim::Overworld { overworld.clone() } else { World::open_dimension(&overworld, dim) };
+        use crate::world::worldgen::{feature, structure};
+        let g = w.generator().unwrap();
+        let text = |path: String| std::fs::read_to_string(path).unwrap();
+        if let Some(r) = var("FLINT_FIND") {
+            structure::tests::nearest_starts(g, r.parse().unwrap()).iter().for_each(|(k, (x, z))| println!("near {k} {x},{z}"));
+        }
+        if let Some(file) = var("FLINT_STARTS") {
+            structure::tests::check_starts(g, &text(file));
+        }
+        let bad = var("FLINT_STRUCT").map_or(0, |b| feature::tests::compare_structures(g, &text(format!("{b}.txt")), &text(format!("{b}.centers"))));
+        drop((w, overworld));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(bad, 0);
     }
 
     /// Dimensions besides vanilla's three: a superflat one, one of noise with a type (and

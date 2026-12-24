@@ -25,6 +25,32 @@ fn pair(name: &str) -> (TestSim, (i32, Rx), (i32, Rx)) {
     (s, (a, ra), (b, rb))
 }
 
+/// What a player has no room for falls with a swing of the arm (`LivingEntity.drop`), which
+/// their own client is told of if it could not know.
+#[test]
+fn what_does_not_fit_falls_with_a_swing() {
+    for (kind, own) in [("flower_pot", false), ("bookshelf", true)] {
+        let (mut s, (a, mut ra), _) = pair(&format!("session_spill_{kind}"));
+        let left = ItemStack::new(crate::data::items::item_id("dirt").unwrap(), 64);
+        s.players.get_mut(&a).unwrap().inv.slots.iter_mut().take(36).for_each(|i| *i = left.clone());
+        drain(&mut ra);
+        s.give_or_drop(a, ItemStack::new(crate::data::items::item_id("stick").unwrap(), 1), own);
+        assert_eq!(swings(&drain(&mut ra), a), [own]);
+        assert!(s.entities.values().any(|e| matches!(&e.body, Body::Item { stack, .. } if stack.info().name == "stick")));
+    }
+}
+
+/// The hat in the player list is everybody's to see (`PlayerList.broadcastAll`).
+#[test]
+fn other_dimensions_hear_of_a_hat() {
+    let (mut s, (a, _ra), (b, mut rb)) = pair("session_hat");
+    s.change_dimension(b, Dim::Nether, Pos { x: 5.0, y: 100.0, z: 5.0, yaw: 0.0, pitch: 0.0, on_ground: true }, false);
+    drain(&mut rb);
+    let was = s.players.get(&a).unwrap().skin_parts;
+    s.handle(ToGame::SkinLayers { id: a, parts: was ^ 0x40, left_handed: false });
+    assert!(drain(&mut rb).iter().any(|e| matches!(&**e, Event::HatShown { .. })));
+}
+
 fn cmd(s: &mut Sim, c: &str) -> String {
     s.console_command(c, false).join("\n")
 }

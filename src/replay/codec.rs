@@ -134,8 +134,8 @@ pub mod cmd {
 
     #[derive(Serialize, Deserialize)]
     enum Shown {
-        Sound { id: String, category: u8, pos: [f64; 3], volume: f32, pitch: f32, seed: i64 },
-        SoundFrom { entity: i32, id: String, category: u8, pos: [f64; 3], volume: f32, pitch: f32, seed: i64 },
+        Sound { id: String, range: Option<f32>, category: u8, pos: [f64; 3], volume: f32, pitch: f32, seed: i64 },
+        SoundFrom { entity: i32, id: String, range: Option<f32>, category: u8, pos: [f64; 3], volume: f32, pitch: f32, seed: i64 },
         SwingArm { id: i32, hand: u8, kind: u8, duration: i32 },
         Particle { particle: Particle, force: bool, pos: [f64; 3], delta: [f32; 3], speed: f32, count: i32 },
         Drifting { particle: Particle, pos: [f64; 3], spread: [f32; 3], speed: [f32; 3], random: u8 },
@@ -154,8 +154,8 @@ pub mod cmd {
 
     pub fn serialize<S: Serializer>(e: &Arc<CmdEvent>, s: S) -> Result<S::Ok, S::Error> {
         let shown = same!(CmdEvent, Shown, &**e, return Err(serde::ser::Error::custom("not for a recording"));
-            Sound { id, category, pos, volume, pitch, seed }
-            SoundFrom { entity, id, category, pos, volume, pitch, seed }
+            Sound { id, range, category, pos, volume, pitch, seed }
+            SoundFrom { entity, id, range, category, pos, volume, pitch, seed }
             SwingArm { id, hand, kind, duration }
             Particle { particle, force, pos, delta, speed, count }
             Drifting { particle, pos, spread, speed, random });
@@ -165,8 +165,8 @@ pub mod cmd {
     pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Arc<CmdEvent>, D::Error> {
         let shown = Shown::deserialize(d)?;
         Ok(Arc::new(same!(Shown, CmdEvent, &shown, unreachable!();
-            Sound { id, category, pos, volume, pitch, seed }
-            SoundFrom { entity, id, category, pos, volume, pitch, seed }
+            Sound { id, range, category, pos, volume, pitch, seed }
+            SoundFrom { entity, id, range, category, pos, volume, pitch, seed }
             SwingArm { id, hand, kind, duration }
             Particle { particle, force, pos, delta, speed, count }
             Drifting { particle, pos, spread, speed, random })))

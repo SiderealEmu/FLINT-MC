@@ -291,14 +291,16 @@ impl Sim {
             "score" => {
                 let target = self.score_holder_one(a, "target", src)?;
                 let at = self.objective_at(a, "targetObjective")?;
-                let Some(tv) = self.cmd.scores.objectives[at].scores.get(&target).map(|s| s.value) else { return Ok(0) };
+                let first = self.cmd.scores.objectives[at].scores.get(&target).map(|s| s.value);
                 if p.get(3) == Some(&"matches") || p.contains(&"matches") {
-                    let Some(Arg::IntRange(r)) = a.get("range") else { return Ok(0) };
+                    let (Some(tv), Some(Arg::IntRange(r))) = (first, a.get("range")) else { return Ok(0) };
                     return Ok(in_range(r, tv as i64) as i32);
                 }
+                // (Nobody to compare with is a mistake, also when the first has no score.)
                 let source = self.score_holder_one(a, "source", src)?;
                 let at = self.objective_at(a, "sourceObjective")?;
-                let Some(sv) = self.cmd.scores.objectives[at].scores.get(&source).map(|s| s.value) else { return Ok(0) };
+                let second = self.cmd.scores.objectives[at].scores.get(&source).map(|s| s.value);
+                let (Some(tv), Some(sv)) = (first, second) else { return Ok(0) };
                 let op = p.iter().find(|s| matches!(**s, "=" | "<" | "<=" | ">" | ">=")).copied().unwrap_or("=");
                 Ok(match op {
                     "<" => tv < sv,

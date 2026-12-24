@@ -362,7 +362,7 @@ impl Sim {
                 at = [p.snap.pos.x + dx / d * 2.0, p.snap.pos.y + dy / d * 2.0, p.snap.pos.z + dz / d * 2.0];
                 vol = min_volume;
             }
-            p.send(Event::Cmd(Arc::new(CmdEvent::Sound { id: sound.clone(), category, pos: at, volume: vol, pitch, seed })));
+            p.send(Event::Cmd(Arc::new(CmdEvent::Sound { id: sound.clone(), range: None, category, pos: at, volume: vol, pitch, seed })));
             played.push(id);
         }
         if played.is_empty() {
@@ -413,7 +413,7 @@ impl Sim {
             Text::tr("commands.version.protocol", vec![t(p), t(format!("0x{p:x}"))]),
             Text::tr("commands.version.build_time", vec![t(concat!("Flint ", env!("CARGO_PKG_VERSION")))]),
             Text::tr("commands.version.pack.resource", vec![t(format!("{}.0", crate::java::RESOURCE_PACK_FORMAT))]),
-            Text::tr("commands.version.pack.data", vec![t(format!("{}.0", super::packs::DATA_FORMAT))]),
+            Text::tr("commands.version.pack.data", vec![t(format!("{}.{}", super::packmeta::DATA_FORMAT.0, super::packmeta::DATA_FORMAT.1))]),
             Text::key("commands.version.stable.yes"),
         ] {
             self.tell(src, line);

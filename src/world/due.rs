@@ -447,12 +447,11 @@ mod tests {
     fn who_looks_at_a_chunk_keeps_nobody_waiting() {
         let (w, dir) = world("looked");
         let pos = ChunkPos { x: 0, z: 0 };
-        w.set_block(8, -50, 8, blocks()[0]);
         let mut lamp = -50;
         let mut others = |c: &Chunk| {
-            let was = c.at(8, lamp + 1, 8);
             lamp += 1;
-            w.set_block(8, lamp, 8, ids::GLOWSTONE);
+            let was = c.at(8, lamp, 8);
+            w.set_block(8, lamp, 8, blocks()[5]);
             assert_eq!(std::thread::scope(|s| s.spawn(|| w.block_light(8, lamp, 8)).join().unwrap()), 15);
             assert_eq!(c.at(8, lamp, 8), was, "it looks at the chunk as it was");
         };

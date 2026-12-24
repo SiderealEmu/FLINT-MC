@@ -898,7 +898,7 @@ pub fn generate(gc: &mut Gc) -> Option<Vec<Box<dyn Piece>>> {
     }
     // Last, because it looks at the ground in many places. `/place` puts it where it is told to.
     if let Some(level) = LevelGround::of(j).filter(|_| !gc.any_biome)
-        && !level.holds(center_x, center_z, project != Some(Hm::OceanFloorWg), |x, z| gc.g.ground_heights(x, z))
+        && !level.holds(center_x, center_z, !matches!(project, Some(Hm::OceanFloorWg | Hm::OceanFloor)), |x, z| gc.g.ground_heights(x, z))
     {
         return None;
     }

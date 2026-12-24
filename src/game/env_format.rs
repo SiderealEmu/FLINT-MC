@@ -393,7 +393,7 @@ pub fn dimension_type(t: &Tag) -> Read {
         Must("min_y", IntOf(-2032, 2031)),
         Must("height", IntOf(16, 4064)),
         Must("logical_height", IntOf(0, 4064)),
-        Must("infiniburn", C::Own(infiniburn)),
+        Must("infiniburn", C::Set("block")),
         Must("ambient_light", Float),
         Must("monster_spawn_light_level", Then(&COUNT, light_level)),
         Must("monster_spawn_block_light_limit", IntOf(0, 15)),
@@ -427,14 +427,6 @@ fn scale(t: &Tag) -> Read {
         Tag::Double(v) if !(lo..=hi).contains(&v) => Read::fail(format!("Value {} outside of range [{}:{}]", java_float(v, false), java_float(lo, false), java_float(hi, false))),
         t => Read::ok(t),
     })
-}
-
-/// Some blocks. (What the packs' tags hold is not read yet when this is asked.)
-fn infiniburn(t: &Tag) -> Read {
-    match t.as_str().and_then(|s| s.strip_prefix('#')).and_then(|s| crate::command::reader::valid_id(s)) {
-        Some(id) if crate::data::start_files::has_block_tag(&id) => Read::ok(t.clone()),
-        _ => read(&Set("block"), t),
-    }
 }
 
 /// Some timelines, there or not.

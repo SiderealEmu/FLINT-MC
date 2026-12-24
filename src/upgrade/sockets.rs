@@ -100,6 +100,7 @@ pub async fn become_waiter(child: u32, stop: &mut tokio::sync::mpsc::UnboundedRe
         pass_signal(libc::SIGTERM);
     }
     hold_signals(true);
+    crate::logger::finish();
     // The file this process runs, even if a newer one took its name since.
     let exe = if cfg!(target_os = "linux") { Ok(std::path::PathBuf::from("/proc/self/exe")) } else { std::env::current_exe() };
     let e = match exe {

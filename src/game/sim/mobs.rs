@@ -340,6 +340,7 @@ pub(super) fn mob_ent(m: &Mob) -> Ent {
         id: m.id,
         uuid: m.uuid,
         ty: m.ty,
+        own: m.own.map(|o| o.id.as_str()),
         player: false,
         pos: m.pos,
         vel: m.vel,
@@ -435,6 +436,7 @@ pub(super) fn player_ent(p: &Player, now: u64) -> Ent {
         id: p.snap.id,
         uuid: p.snap.uuid,
         ty: mob::types_gen::id::PLAYER,
+        own: None,
         player: true,
         pos,
         vel: [0.0; 3],
@@ -1154,12 +1156,12 @@ impl Sim {
             return None;
         }
         if nbt.0.is_empty() {
-            if own.is_some() || !t.is_a(mob::types_gen::base::MOB) && !t.is_a(mob::types_gen::base::ABSTRACTMINECART) {
+            if own.is_some() {
                 return self.summon(name, pos);
             }
             // This one is read from data as well, which says no more than its type: what is on by
             // itself is off (such a villager picks nothing up, an elder guardian may despawn, a
-            // cart is not in its first tick).
+            // cart is not in its first tick, a cloud has the colour of no potion).
             let mut c = crate::nbt::Compound::new();
             c.insert("id", crate::nbt::Tag::String(format!("minecraft:{}", t.name)));
             let id = self.alloc_id();
@@ -1500,6 +1502,7 @@ impl Sim {
                     }
                 }
                 Action::LastBreath { id, damage, full } => self.mob_is_dying(id, damage, full),
+                Action::Arrived { id, place, there } => self.plugin_arrived(id, place, there),
                 Action::SpearCharge { id } => self.mob_spear_charge(id),
                 Action::RamKnockback { id, target, amount, power, direction } => {
                     let blow = self.scene_now().get(id).map(|e| combat::Blow::by(e, amount, false));
@@ -2250,7 +2253,7 @@ impl Sim {
             }
         }
         if !extra.is_empty() {
-            self.throw_from(id, extra, false);
+            self.lets_go(id, extra, false);
         }
         // Advancements (commands/triggers.rs), with the hand as it is now: a mob the click tamed,
         // then the interaction.
@@ -2376,7 +2379,9 @@ impl Sim {
         if !hurt {
             return;
         }
-        self.dealt_stats(id, target, dealt);
+        if living {
+            self.dealt_stats(id, target, dealt);
+        }
         self.adv_mob_hurt(target, &blow, total);
         let now = self.world.game_time();
         if let Some(a) = self.players.get_mut(&id) {

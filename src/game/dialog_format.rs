@@ -54,7 +54,7 @@ const BUTTON: C = Rec(&[Must("label", TEXT), May("tooltip", TEXT), Or("width", W
 
 const ACTION: C = By("type", &Named("dialog_action_type"), |kind| match kind {
     "dynamic/run_command" => &[Must("template", C::Own(|t| string(t).then(macro_text)))],
-    "dynamic/custom" => &[Must("id", Id), May("additions", C::Own(compound))],
+    "dynamic/custom" => &[Must("id", Id), May("additions", C::Own(super::component_format::compound))],
     click => CLICK_FIELDS(click),
 });
 
@@ -63,13 +63,6 @@ fn macro_text(s: String) -> Read {
     match super::sim::macro_template(&s) {
         Ok(_) => Read::ok(Tag::String(s)),
         Err(e) => Read::fail(format!("Failed to parse template {s}: {e}")),
-    }
-}
-
-fn compound(t: &Tag) -> Read {
-    match t {
-        Tag::Compound(_) => Read::ok(t.clone()),
-        _ => Read::fail(format!("Not a compound tag: {}", crate::command::snbt::to_snbt(t))),
     }
 }
 
@@ -185,6 +178,9 @@ mod tests {
             said("{type:notice,title:hi,action:{label:go,action:{type:'dynamic/run_command',template:'say hi'}}}"),
             "Failed to parse template say hi: No variables in macro"
         );
+        let file = serde_json::json!({"type": "notice", "title": "hi", "action": {"label": "go", "action": {"type": "dynamic/custom", "id": "a:b", "additions": {"n": 1000, "x": 1.5, "l": [2]}}}});
+        let read = super::super::codec::of_json(|| dialog(&super::super::predicate::json_tag(&file))).result().unwrap();
+        assert!(to_snbt(&read).contains("additions:{l:[2b],n:1000s,x:1.5f}"), "{}", to_snbt(&read));
         assert_eq!(said("{type:notice,title:hi,body:[{type:plain_message,contents:a}]}"), "{body:{contents:\"a\",type:\"minecraft:plain_message\"},title:\"hi\",type:\"minecraft:notice\"}");
     }
 }

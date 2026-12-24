@@ -9,6 +9,7 @@ use crate::data::blocks::{flag, registry};
 use crate::data::generated as ids;
 use crate::data::items::{PANEL, block_extra, tags};
 use crate::world::World;
+use crate::world::worldgen::feature::{level::P, survive::View};
 
 mod plants;
 
@@ -269,8 +270,9 @@ fn plant_support_tag(cls: &str, block: &str) -> Option<&'static str> {
         "SaplingBlock" | "FlowerBlock" | "TallGrassBlock" | "BushBlock" | "DoublePlantBlock" | "TallFlowerBlock" | "FlowerBedBlock" | "SweetBerryBushBlock" | "LeafLitterBlock" | "FireflyBushBlock" | "ShortDryGrassBlock" | "TallDryGrassBlock" => {
             if cls == "BushBlock" && block == "dead_bush" { "supports_dry_vegetation" } else { "supports_vegetation" }
         }
-        "CropBlock" | "CarrotBlock" | "PotatoBlock" | "BeetrootBlock" | "TorchflowerCropBlock" | "PitcherCropBlock" => "supports_crops",
-        "StemBlock" => "supports_stem_crops",
+        "StemBlock" | "AttachedStemBlock" => {
+            if block.ends_with("pumpkin_stem") { "supports_pumpkin_stem" } else { "supports_melon_stem" }
+        }
         "NetherWartBlock" => "supports_nether_wart",
         "WitherRoseBlock" => "supports_wither_rose",
         _ => return None,
@@ -312,43 +314,48 @@ fn survive_as_generated(cls: &str) -> bool {
             | "WitherRoseBlock" | "CactusFlowerBlock" | "MangrovePropaguleBlock" | "DoublePlantBlock" | "TallFlowerBlock" | "TallSeagrassBlock" | "SmallDripleafBlock" | "MushroomBlock" | "SporeBlossomBlock"
             | "HangingRootsBlock" | "LeafLitterBlock" | "SnowLayerBlock" | "AmethystClusterBlock" | "IceCrystalBlock" | "AbstractCrystalClusterBlock" | "ShelfMushroomBlock" | "CocoaBlock" | "CarpetBlock"
             | "WoolCarpetBlock" | "BigDripleafBlock" | "MossyCarpetBlock" | "SugarCaneBlock" | "CactusBlock"
+            | "CropBlock" | "CarrotBlock" | "PotatoBlock" | "BeetrootBlock" | "TorchflowerCropBlock" | "PitcherCropBlock"
     )
 }
 
-/// Vanilla `canSurvive`, for the blocks that depend on a neighbour.
+/// Vanilla `canSurvive`, for the blocks that break at once without a neighbour to hold them
+/// (farmland, stalactites and the like have ways of their own).
 pub fn can_survive(world: &World, x: i32, y: i32, z: i32, state: u16) -> bool {
+    use crate::world::worldgen::feature::survive;
+    let p = P { x, y, z };
+    if survive_as_generated(class(state)) { survive::can_survive(world, p, state) } else { holds(world, p, state) }
+}
+
+/// `canSurvive` of the blocks world generation has no rule of its own for; `survive::can_survive`
+/// is the whole of it.
+pub fn holds(world: &impl View, at: P, state: u16) -> bool {
     use crate::world::worldgen::feature::{
-        level::{Dir, P, facts},
+        level::{Dir, facts},
         survive,
     };
-    if survive_as_generated(class(state)) {
-        return survive::can_survive(world, P { x, y, z }, state);
-    }
-    if let Some(ok) = plants::can_survive(world, P { x, y, z }, state) {
+    if let Some(ok) = plants::can_survive(world, at, state) {
         return ok;
     }
+    let get = |(x, y, z): (i32, i32, i32)| world.get(P { x, y, z });
+    let (x, y, z) = (at.x, at.y, at.z);
     let cls = class(state);
     match cls {
         // `DoorBlock` and `DoublePlantBlock`, the upper half; `BigDripleafStemBlock`; `MultifaceBlock`.
-        "DoorBlock" | "WeatheringCopperDoorBlock" if registry().prop(state, "half") == Some("upper") => return name(world.get_block(x, y - 1, z)) == name(state),
-        "PitcherCropBlock" if registry().prop(state, "half") == Some("upper") => {
-            let below = world.get_block(x, y - 1, z);
-            return name(below) == name(state) && registry().prop(below, "half") == Some("lower");
-        }
+        "DoorBlock" | "WeatheringCopperDoorBlock" if registry().prop(state, "half") == Some("upper") => return name(get((x, y - 1, z))) == name(state),
         "BigDripleafStemBlock" => {
-            let (below, above) = (world.get_block(x, y - 1, z), world.get_block(x, y + 1, z));
+            let (below, above) = (get((x, y - 1, z)), get((x, y + 1, z)));
             return (name(below) == "big_dripleaf_stem" || in_tag("supports_big_dripleaf", below)) && matches!(name(above), "big_dripleaf_stem" | "big_dripleaf");
         }
         "GlowLichenBlock" | "SculkVeinBlock" | "MultifaceBlock" => {
             let mut faces = Dir::ALL.into_iter().filter(|d| registry().prop(state, d.name()) == Some("true")).peekable();
-            return faces.peek().is_some() && faces.all(|d| crate::world::worldgen::feature::basic::can_attach_to(world, P { x, y, z }, d));
+            return faces.peek().is_some() && faces.all(|d| crate::world::worldgen::feature::basic::can_attach_to(world, at, d));
         }
         _ => {}
     }
     let Some(d) = support_dir(state) else { return true };
     let (sx, sy, sz) = step(x, y, z, d);
-    let below = world.get_block(sx, sy, sz);
-    let holder = world.support(sx, sy, sz);
+    let below = get((sx, sy, sz));
+    let holder = world.support(P { x: sx, y: sy, z: sz });
     if let Some(tag) = plant_support_tag(cls, name(state)) {
         return in_tag(tag, below);
     }

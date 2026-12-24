@@ -110,7 +110,7 @@ impl Sim {
         // A piece of the same kind is still a change to hear.
         p.forget_worn(to);
         if !dropped.is_empty() {
-            self.throw_from(id, dropped, false);
+            self.lets_go(id, dropped, false);
         }
         self.award_item_stat(id, crate::game::stats::USED, item, 1);
         self.swing_java(id);

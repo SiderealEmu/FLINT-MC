@@ -201,18 +201,21 @@ impl BlockPred {
             "matching_blocks" => BlockPred::Blocks(off()?, BlockSet::parse(field(v, "blocks")?)?),
             "matching_block_tag" => BlockPred::Blocks(off()?, BlockSet::Tag(Arc::new(BlockTag::named(str_of(v, "tag")?)))),
             "matching_fluids" => {
-                let mut kinds = Vec::new();
-                let mut add = |s: &str| match strip(s.trim_start_matches('#')) {
-                    "water" | "flowing_water" => kinds.push(FLUID_WATER),
-                    "lava" | "flowing_lava" => kinds.push(FLUID_LAVA),
-                    "empty" => kinds.push(FLUID_NONE),
-                    _ => {}
+                let kind = |s: &str| match strip(s) {
+                    "water" => Ok(FLUID_WATER),
+                    "lava" => Ok(FLUID_LAVA),
+                    "empty" => Ok(FLUID_NONE),
+                    _ => Err(format!("unknown fluid {s}")),
                 };
-                match field(v, "fluids")? {
-                    Value::String(s) => add(s),
-                    Value::Array(a) => a.iter().for_each(|x| add(x.as_str().unwrap_or(""))),
-                    _ => {}
-                }
+                let kinds = match field(v, "fluids")? {
+                    Value::String(s) if s.starts_with('#') => {
+                        let ids = crate::data::start_files::tag_ids("fluid", strip(&s[1..])).ok_or_else(|| format!("unknown tag {s}"))?;
+                        ids.iter().filter_map(|id| kind(id).ok()).collect()
+                    }
+                    Value::String(s) => vec![kind(s)?],
+                    Value::Array(a) => a.iter().map(|x| kind(x.as_str().unwrap_or(""))).collect::<R<_>>()?,
+                    _ => return Err("bad fluids".into()),
+                };
                 let st = v.get("state");
                 let source = st.and_then(|s| s.get("source")).and_then(|x| x.as_str()).map(|x| x == "true");
                 let level = st.and_then(|s| s.get("level")).map(|l| match l {
