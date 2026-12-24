@@ -167,6 +167,10 @@ pub fn is_tamed(m: &Mob) -> bool {
     // (Camels are born tame, whatever the flag says.)
     has_flag(m, TAME) || matches!(m.ty, ty::CAMEL | ty::CAMEL_HUSK)
 }
+/// What its data says of it.
+pub fn flagged_tame(m: &Mob) -> bool {
+    has_flag(m, TAME)
+}
 pub fn set_tamed(m: &mut Mob, on: bool) {
     set_flag(m, TAME, on);
 }

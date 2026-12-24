@@ -261,7 +261,8 @@ impl Sim {
             m.dry_below = None;
             m.data.set_riding(false);
             m.boarding_cooldown = BOARDING_COOLDOWN;
-            m.removed || m.dead
+            // Only the living step down: boats, carts and the like stay where they are.
+            m.removed || m.dead || !m.t.has(MobType::LIVING)
         } else {
             // Nothing that is not living steps down: it stays where it is.
             self.light_off(id);

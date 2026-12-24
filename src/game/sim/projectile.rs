@@ -2071,8 +2071,8 @@ impl Sim {
             p.no_deflect = (p.no_deflect - 1).max(0);
         }
         // `shouldBurn`: fireballs burn as they fly (`igniteForSeconds(1)`).
-        if pj::is_fireball(m.ty) && m.fire_ticks < 20 {
-            m.fire_ticks = 20;
+        if pj::is_fireball(m.ty) {
+            mob::motion::ignite_for_ticks(m, 20);
         }
         if let Some(h) = hit {
             if !m.removed {

@@ -246,7 +246,7 @@ mod around;
 mod pistons;
 mod pearl;
 mod projectile;
-mod elytra;
+pub(crate) mod elytra;
 #[cfg(test)]
 mod firework_tests;
 #[cfg(test)]
