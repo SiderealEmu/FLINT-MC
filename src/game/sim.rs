@@ -1879,6 +1879,13 @@ impl Sim {
         let Some(p) = self.players.get_mut(&id) else { return };
         if p.menu.kind == MenuKind::Inventory {
             p.inv.all_dirty();
+            if p.snap.edition == Edition::Java {
+                // (At once: the next click may open a screen that does not show all of it.)
+                let (slots, _) = p.inv.take_dirty();
+                let slots = slots.into_iter().map(|i| (i as u8, p.inv.slots[i].clone())).collect();
+                let state_id = p.inv.next_state(p.menu.window);
+                p.send(Event::Inventory { slots, cursor: Some(p.inv.cursor.clone()), state_id });
+            }
             return;
         }
         let cont = gather(&self.containers, &self.mobs.list, &p.ender, &guest, &p.menu);
@@ -1892,6 +1899,13 @@ impl Sim {
             p.inv.cursor_dirty = false;
         }
         p.send(Event::ScreenContent { window: p.menu.window, state_id, slots, cursor: p.inv.cursor.clone() });
+        // (`sendInitialData`: its numbers too.)
+        if p.snap.edition == Edition::Java
+            && let Some((data, n)) = screen_data(&self.containers, &p.menu)
+        {
+            p.menu.data_sent = data;
+            p.send(Event::ScreenData { window: p.menu.window, data, changed: (1 << n) - 1 });
+        }
     }
 
     /// `ServerPlayer.openMenu` closes the screen that is still open first, and tells a Java
@@ -1989,49 +2003,39 @@ impl Sim {
         if self.tick % 5 == 0 && !self.bx.golem_lids.is_empty() {
             self.golem_lids_tick();
         }
-        let world = self.world.clone();
-        let mut close = Vec::new();
-        for p in self.players.values() {
-            if p.menu.kind == MenuKind::Merchant {
-                if !self.merchant_still_valid(p.snap.id) {
-                    close.push(p.snap.id);
-                }
-                continue;
-            }
-            if let Some(Store::Entity(v) | Store::Mount(v)) = p.menu.sources.first() {
-                // ContainerEntity.isChestVehicleStillValid: the vehicle is there and within
-                // the player's entity reach plus four blocks.
-                // A mount's screen also closes when its chest came or went (`hasInventoryChanged`).
-                let kept = |m: &mob::Mob| match p.menu.kind {
-                    MenuKind::Mount { columns, .. } => m.alive() && mob::gear::columns(m) == columns as usize,
-                    _ => true,
-                };
-                let near = self.mobs.list.get(v).filter(|m| !m.removed && kept(m)).is_some_and(|m| p.reaches_entity(&m.bb(), 4.0));
-                if p.dead || !near {
-                    close.push(p.snap.id);
-                }
-                continue;
-            }
-            let Some([x, y, z]) = p.menu.block else {
-                // Nothing to be near to: a screen a plugin opened (or none but the own inventory).
-                if p.dead && p.menu.kind != MenuKind::Inventory {
-                    close.push(p.snap.id);
-                }
-                continue;
-            };
-            // `Container.stillValidBlockEntity`: the block (both of a double chest) within the
-            // player's block reach plus four blocks.
-            let far = p.menu.sources.iter().any(|s| matches!(*s, Store::Block(at) if !p.reaches_block(at, 4.0)));
-            let kind = p.menu.kind;
-            let here = |x: i32, y: i32, z: i32| menu::screen_of(registry().block_of(world.get_block(x, y, z)).name).is_some_and(|k| k.same(kind));
-            let gone = !here(x, y, z) || p.menu.sources.iter().any(|s| matches!(*s, Store::Block([sx, sy, sz]) if !here(sx, sy, sz)));
-            if p.dead || far || !p.reaches_block([x, y, z], 4.0) || gone {
-                close.push(p.snap.id);
-            }
-        }
+        let close: Vec<i32> = self.players.values().filter(|p| self.screen_ends(p)).map(|p| p.snap.id).collect();
         for id in close {
             self.close_screen(id, true);
         }
+    }
+
+    /// Whether what a player looks into is gone or out of reach (vanilla `stillValid`, the other
+    /// way round): the screen closes, and clicks in it no longer count.
+    fn screen_ends(&self, p: &Player) -> bool {
+        if p.menu.kind == MenuKind::Merchant {
+            return !self.merchant_still_valid(p.snap.id);
+        }
+        if let Some(Store::Entity(v) | Store::Mount(v)) = p.menu.sources.first() {
+            // ContainerEntity.isChestVehicleStillValid: the vehicle is there and within
+            // the player's entity reach plus four blocks.
+            // A mount's screen also closes when its chest came or went (`hasInventoryChanged`).
+            let kept = |m: &mob::Mob| match p.menu.kind {
+                MenuKind::Mount { columns, .. } => m.alive() && mob::gear::columns(m) == columns as usize,
+                _ => true,
+            };
+            return p.dead || !self.mobs.list.get(v).filter(|m| !m.removed && kept(m)).is_some_and(|m| p.reaches_entity(&m.bb(), 4.0));
+        }
+        let Some([x, y, z]) = p.menu.block else {
+            // Nothing to be near to: a screen a plugin opened (or none but the own inventory).
+            return p.dead && p.menu.kind != MenuKind::Inventory;
+        };
+        // `Container.stillValidBlockEntity`: the block (both of a double chest) within the
+        // player's block reach plus four blocks.
+        let far = p.menu.sources.iter().any(|s| matches!(*s, Store::Block(at) if !p.reaches_block(at, 4.0)));
+        let kind = p.menu.kind;
+        let here = |x: i32, y: i32, z: i32| menu::screen_of(registry().block_of(self.world.get_block(x, y, z)).name).is_some_and(|k| k.same(kind));
+        let gone = !here(x, y, z) || p.menu.sources.iter().any(|s| matches!(*s, Store::Block([sx, sy, sz]) if !here(sx, sy, sz)));
+        p.dead || far || !p.reaches_block([x, y, z], 4.0) || gone
     }
 
     fn handle(&mut self, msg: ToGame) {
@@ -2054,6 +2058,12 @@ impl Sim {
         }
         self.on_packet(&msg);
         if self.only_watches(&msg) {
+            return;
+        }
+        // (Clicks are looked at where they are handled: the dead get an answer to theirs.)
+        if let ToGame::Button { id, .. } | ToGame::SelectTrade { id, .. } | ToGame::Rename { id, .. } | ToGame::SetBeacon { id, .. } | ToGame::PlaceRecipe { id, .. } = &msg
+            && self.players.get(id).is_some_and(|p| self.screen_ends(p))
+        {
             return;
         }
         // Nobody has land loaded or made by naming a block in it.
@@ -2321,14 +2331,21 @@ impl Sim {
                 return;
             }
             ToGame::Click { id, window, state_id, slot, button, mode } => {
+                // (With a lectern's screen open the inventory's is not, and that one has nothing to click.)
+                let lectern = self.reads_lectern(id);
                 let Some(p) = self.players.get_mut(&id) else { return };
                 let guess = p.guess.take();
-                if window != p.menu.window || p.dead && p.snap.edition == Edition::Bedrock {
+                if window != p.menu.window || lectern || p.dead && p.snap.edition == Edition::Bedrock {
                     return;
                 }
                 if p.gamemode == 3 || p.dead {
                     // Spectators and the dead may look but not touch.
                     self.resync(id);
+                    return;
+                }
+                // (`isValidSlotIndex`: -1 and -999 are beside the slots.)
+                let no_slot = !(matches!(slot, -1 | -999) || (0..p.menu.slots.len() as i16).contains(&slot));
+                if no_slot || self.players.get(&id).is_some_and(|p| self.screen_ends(p)) {
                     return;
                 }
                 // Nor does anyone in a plugin's item menu: the plugin hears the click.
@@ -2488,6 +2505,7 @@ impl Sim {
                     Some(true) => {}
                 }
             }
+            ToGame::PlaceRecipe { id, .. } if self.reads_lectern(id) => {}
             ToGame::PlaceRecipe { id, window, display, max } => {
                 let Some(p) = self.players.get_mut(&id) else { return };
                 if p.dead || p.gamemode == 3 || window != p.menu.window {
@@ -4066,21 +4084,7 @@ impl Sim {
                         p.send(Event::ScreenSlots { window: p.menu.window, state_id, slots });
                     }
                 }
-                let data = if p.menu.kind.has_data() {
-                    match p.menu.sources.first() {
-                        Some(Store::Block(pos)) => self.containers.get(pos).and_then(|c| c.machine.as_ref()).map(|m| (m.data(), if p.menu.kind == MenuKind::Crafter { 10 } else { 4 })),
-                        _ => None,
-                    }
-                } else if p.menu.kind == MenuKind::Playlist {
-                    // The jukebox under the chest says which slot its disc came from.
-                    match p.menu.sources.first() {
-                        Some(Store::Block([x, y, z])) => Some((jukebox::playlist_data(&self.containers, [*x, *y - 1, *z]), 1)),
-                        _ => None,
-                    }
-                } else {
-                    p.menu.work_data()
-                };
-                if let Some((data, n)) = data {
+                if let Some((data, n)) = screen_data(&self.containers, &p.menu) {
                     let mut mask = 0u16;
                     for i in 0..n {
                         if data[i] != p.menu.data_sent[i] {
@@ -4705,8 +4709,12 @@ impl Sim {
         if p.gamemode == 3 {
             let java = p.snap.edition == Edition::Java;
             // Spectators can look into containers and go through portals, nothing else.
-            if let Some(kind) = menu::screen_of(registry().block_of(world.get_block(x, y, z)).name) {
+            let state = world.get_block(x, y, z);
+            if let Some(kind) = menu::screen_of(registry().block_of(state).name) {
                 self.open_screen(id, kind, [x, y, z]);
+                self.block_answered = Some((commands::triggers::kind::ANY_BLOCK_USE, [x, y, z], ItemStack::EMPTY));
+            } else if lectern::has_book(state) {
+                self.lectern_open(id, [x, y, z]);
                 self.block_answered = Some((commands::triggers::kind::ANY_BLOCK_USE, [x, y, z], ItemStack::EMPTY));
             } else if java && self.spectator_uses_portal(id, [x, y, z]) {
                 self.block_answered = Some((commands::triggers::kind::ANY_BLOCK_USE, [x, y, z], ItemStack::EMPTY));
@@ -6189,6 +6197,21 @@ fn crafter_view(containers: &Containers, menu: &mut Menu, cont: &[ItemStack]) {
     }
     if cont.len() >= 9 {
         menu.own[0] = recipe::recipes().craft(&cont[..9], 3).map(|(_, s)| s).unwrap_or_default();
+    }
+}
+
+/// The numbers of a screen (vanilla `DataSlot`s), and how many of them it has.
+fn screen_data(containers: &Containers, menu: &Menu) -> Option<([i32; 10], usize)> {
+    if menu.kind.has_data() {
+        let Some(Store::Block(pos)) = menu.sources.first() else { return None };
+        let m = containers.get(pos)?.machine.as_ref()?;
+        Some((m.data(), if menu.kind == MenuKind::Crafter { 10 } else { 4 }))
+    } else if menu.kind == MenuKind::Playlist {
+        // The jukebox under the chest says which slot its disc came from.
+        let Some(&Store::Block([x, y, z])) = menu.sources.first() else { return None };
+        Some((jukebox::playlist_data(containers, [x, y - 1, z]), 1))
+    } else {
+        menu.work_data()
     }
 }
 

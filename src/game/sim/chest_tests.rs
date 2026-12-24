@@ -90,6 +90,20 @@ fn an_open_chest_is_told_again_and_again() {
     assert_eq!(told(&drain(&mut ra)).2, [0], "and once more when it is closed");
 }
 
+/// Between a chest's end and that of its screen nothing is put into it.
+#[test]
+fn clicks_in_a_chest_that_is_gone_do_nothing() {
+    let mut s = sim("chest_gone_click");
+    let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    s.put_container(AT, st("chest", &[]), "chest", 27, &[]);
+    s.open_screen(id, MenuKind::Chest(3), AT);
+    s.players.get_mut(&id).unwrap().inv.set(2, stack("stone", 3));
+    s.command_setblock(AT, "air");
+    let window = s.players[&id].menu.window;
+    s.handle(ToGame::Click { id, window, state_id: 0, slot: 56, button: 0, mode: inventory::mode::QUICK_MOVE });
+    assert_eq!(s.players[&id].inv.slots[2].count, 3);
+}
+
 /// A second click before the first screen has come up opens another one of the same chest: what
 /// is in it shows, and what is put in stays.
 #[test]
@@ -111,4 +125,58 @@ fn a_chest_opened_twice_loses_nothing() {
         assert_eq!((s.count_of(at, "dirt"), s.count_of(at, "stone")), (2, 3), "{b}");
         assert!(s.players[&id].inv.slots.iter().all(|i| i.is_empty()));
     }
+}
+
+#[test]
+fn a_late_click_is_put_right_at_once() {
+    let mut t = sim("click-late");
+    let (a, mut ra) = join(&mut t, [0.5, -60.0, 0.5]);
+    t.put_container(AT, st("chest", &[]), "chest", 27, &[]);
+    t.players.get_mut(&a).unwrap().inv.set(inventory::FEET, stack("iron_boots", 1));
+    t.run_tick();
+    drain(&mut ra);
+    let state = t.players.get_mut(&a).unwrap().inv.state(0);
+    // Slots that are not there are nothing to click on, however late the click is.
+    t.take(ToGame::Click { id: a, window: 0, state_id: state + 9, slot: 60, button: 0, mode: 0 });
+    assert!(drain(&mut ra).is_empty());
+    // The whole inventory comes before the screen opens that does not show the boots.
+    t.take(ToGame::Click { id: a, window: 0, state_id: state + 9, slot: 20, button: 0, mode: 0 });
+    t.open_screen(a, MenuKind::Chest(3), AT);
+    let seen = drain(&mut ra);
+    let all = seen.iter().position(|e| matches!(&**e, Event::Inventory { slots, cursor: Some(_), .. } if slots.len() == inventory::SIZE));
+    let opened = seen.iter().position(|e| matches!(&**e, Event::OpenScreen { .. }));
+    assert!(all.unwrap() < opened.unwrap());
+}
+
+#[test]
+fn a_furnace_tells_its_numbers_again_with_its_slots() {
+    let mut t = sim("click-late-furnace");
+    let (a, mut ra) = join(&mut t, [0.5, -60.0, 0.5]);
+    t.put_container(AT, st("furnace", &[]), "furnace", 3, &[]);
+    t.open_screen(a, MenuKind::Furnace, AT);
+    t.run_tick();
+    drain(&mut ra);
+    let window = t.players[&a].menu.window;
+    t.take(ToGame::Click { id: a, window, state_id: 99, slot: 5, button: 0, mode: 0 });
+    let seen = drain(&mut ra);
+    assert!(seen.iter().any(|e| matches!(&**e, Event::ScreenContent { .. })));
+    assert!(seen.iter().any(|e| matches!(&**e, Event::ScreenData { changed: 15, .. })));
+}
+
+#[test]
+fn a_spectator_reads_a_lecterns_book() {
+    let mut t = sim("lectern-spectator");
+    let (a, mut ra) = join(&mut t, [0.5, -60.0, 0.5]);
+    t.players.get_mut(&a).unwrap().gamemode = 3;
+    t.put_container(AT, st("lectern", &[("has_book", "true")]), "lectern", 1, &[stack("written_book", 1)]);
+    drain(&mut ra);
+    t.take(ToGame::UseItemOn { id: a, hand: 0, x: AT[0], y: AT[1], z: AT[2], face: 1, cursor: [0.5; 3], sneaking: false, seq: 1 });
+    let seen = drain(&mut ra);
+    assert!(seen.iter().any(|e| matches!(&**e, Event::Fx(crate::game::blockfx::Fx::OpenLectern { .. }))));
+    // While it is open the inventory's screen is not: clicks meant for that one do nothing.
+    t.players.get_mut(&a).unwrap().gamemode = 0;
+    t.players.get_mut(&a).unwrap().inv.set(0, stack("stone", 1));
+    let state = t.players.get_mut(&a).unwrap().inv.state(0);
+    t.take(ToGame::Click { id: a, window: 0, state_id: state, slot: 36, button: 0, mode: 0 });
+    assert!(t.players[&a].inv.cursor.is_empty());
 }
