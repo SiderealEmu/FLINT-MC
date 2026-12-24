@@ -1212,7 +1212,8 @@ mod tests {
             let start = Game { at: [at.x, at.y, at.z], yaw: 0.0, pitch: 0.0, head: 0.0, ground: true };
             let mut games = (start.clone(), start);
             let mut mob = Mob::new(super::super::types_gen::id::WOLF, 1, [at.x, at.y, at.z], super::super::SpawnReason::Triggered);
-            mob.on_ground = true;
+            // (New ones face anywhere.)
+            (mob.yaw, mob.pitch, mob.head_yaw, mob.on_ground) = (0.0, 0.0, 0.0, true);
             mob.tracker = Tracker::start(&mob);
             let (mut t, mut owed) = (PlayerTracker::start(&at, [0.0; 3], true), false);
             for tick in 0..260 {
