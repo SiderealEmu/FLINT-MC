@@ -62,6 +62,14 @@ what it sends.
   seconds after the last change. New land is cut into cubes by the generator, once, before it
   is handed over: whoever needs a copy of it copies the small form. Ten players flying over
   new land: 266 MB at the peak before, 244 MB now.
+- **A Bedrock skin is compressed once, for everybody.** Whoever joins is sent the skins of all
+  players, and one from the character creator is some 350 KB with its model. Each connection
+  used to write all of them down for itself and compress that: with 90 such players the server
+  took 276 MB at its peak. Now a skin is compressed when its player joins and lies in memory
+  only like that ([`SkinData`](../src/bedrock/skin.rs)). A deflate stream can be put together
+  from parts, so a player list is a row of references to those parts with a few bytes of its own
+  between them, and a part is only copied when its turn on the line comes. The peak is 138 MB,
+  and the same players take a third of the processor time to get in.
 - **Chunks nobody looks at are packed.** Most chunks around a player are only there to be
   seen: nothing reads them once they have been sent. Every 5 seconds Flint writes each chunk
   that was not read since the last round down in one piece and compresses it with LZ4: 80 KB
@@ -191,9 +199,18 @@ what it sends.
   vanilla's time, and every hopper still moves its item in the same tick as vanilla's
   (`tools/parity/sleep_fuzz.py`). Redstone asks for the same
   blocks again and again, so the game keeps the ones it has just read and asks the world only
-  which have changed since (`src/world/recent.rs`): one plain read, no lock. A line of dust that
-  blinks takes less than half of vanilla's time (`tools/parity/machine_speed.py` times the same
-  machines on several servers).
+  which have changed since (`src/world/recent.rs`): one plain read, no lock.
+  `tools/parity/machine_speed.py` times the same machines on several servers.
+- **Redstone dust that knows its neighbours.** In vanilla a wire whose power changes tells 42
+  blocks, and each wire among them asks some 40 blocks for its power. A square of 8 by 8 wires that
+  goes on comes to more than 200 changes that way, most of them undone again. In Flint a wire
+  that has changed once remembers who can give it power and who of the 42 does anything when told
+  (`src/game/sim/dust.rs`), until something is built there. The changes still run in vanilla's
+  order, wire by wire, so repeaters and pistons hear of them in the same order and find the same
+  power. Where nobody but dust listens, that order cannot be seen, and a field that takes long
+  is worked out in one go, from the strongest wire down. Fields of dust take about a sixtieth of
+  vanilla's time, lines a thirtieth, dust with lamps and repeaters all along it an eighth. Tests
+  hold it to the plain way in random piles, and `FAMILY=dust tools/parity/block_fuzz.py` to vanilla.
 - **Blasts, flowing water and stuck arrows.** A blast sends 1,352 rays through the blocks around it.
   Flint keeps what each block does to a ray in one small cube around the blast, so a block is looked
   up once and a step of a ray costs a few additions (`src/game/sim/explosion.rs`). Flowing water looks

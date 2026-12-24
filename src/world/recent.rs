@@ -46,6 +46,9 @@ pub struct Changes {
     /// How many there have been.
     count: AtomicU64,
     last: [AtomicU64; LAST],
+    /// The same for those that are more than a signal that comes or goes (`kind::only_power`).
+    built: AtomicU64,
+    last_built: [AtomicU64; LAST],
     /// The watched blocks that changed since somebody asked (and some that share a bit with one).
     writing: Mutex<Vec<u64>>,
     /// There are some.
@@ -56,16 +59,22 @@ pub struct Changes {
 
 impl Default for Changes {
     fn default() -> Changes {
-        Changes { count: AtomicU64::new(0), last: [const { AtomicU64::new(NOWHERE) }; LAST], writing: Mutex::new(Vec::new()), seen_to_change: AtomicBool::new(false), watched: OnceLock::new() }
+        Changes { count: AtomicU64::new(0), last: [const { AtomicU64::new(NOWHERE) }; LAST], built: AtomicU64::new(0), last_built: [const { AtomicU64::new(NOWHERE) }; LAST], writing: Mutex::new(Vec::new()), seen_to_change: AtomicBool::new(false), watched: OnceLock::new() }
     }
 }
 
 impl Changes {
-    /// A block has changed (its chunk holds the new one already).
-    pub fn add(&self, x: i32, y: i32, z: i32) {
+    /// A block has changed (its chunk holds the new one already): `built` if it is more than power
+    /// that has come or gone.
+    pub fn add(&self, x: i32, y: i32, z: i32, built: bool) {
         let mut watched = self.writing.lock();
         let n = self.count.load(Ordering::Relaxed);
         let key = key(x, y, z);
+        if built {
+            let n = self.built.load(Ordering::Relaxed);
+            self.last_built[n as usize % LAST].store(key, Ordering::Release);
+            self.built.store(n + 1, Ordering::Release);
+        }
         self.last[n as usize % LAST].store(key, Ordering::Release);
         self.count.store(n + 1, Ordering::Release);
         if self.is_watched(key) {
@@ -83,6 +92,17 @@ impl Changes {
     pub fn since(&self, count: u64) -> Option<impl Iterator<Item = [i32; 3]>> {
         let now = self.count();
         (now - count < LAST as u64).then(|| (count..now).map(|n| block(self.last[n as usize % LAST].load(Ordering::Acquire))))
+    }
+
+    /// How many have been built.
+    pub fn built(&self) -> u64 {
+        self.built.load(Ordering::Acquire)
+    }
+
+    /// `since` for those.
+    pub fn built_since(&self, count: u64) -> Option<impl Iterator<Item = [i32; 3]>> {
+        let now = self.built();
+        (now - count < LAST as u64).then(|| (count..now).map(|n| block(self.last_built[n as usize % LAST].load(Ordering::Acquire))))
     }
 
     fn is_watched(&self, key: u64) -> bool {
@@ -125,6 +145,7 @@ impl Changes {
     pub fn many(&self, blocks: impl Iterator<Item = [i32; 3]>) {
         let mut watched = self.writing.lock();
         let n = self.count.load(Ordering::Relaxed);
+        self.built.fetch_add(LAST as u64, Ordering::Release);
         self.count.store(n + LAST as u64, Ordering::Release);
         if self.watched.get().is_none() {
             return;
@@ -221,7 +242,7 @@ mod tests {
             for _ in 0..changes {
                 let p = at();
                 *blocks.entry(p).or_insert(0u16) += 1;
-                world.add(p.0, p.1, p.2);
+                world.add(p.0, p.1, p.2, true);
             }
             if step % 5000 == 0 {
                 read.forget();
@@ -239,15 +260,15 @@ mod tests {
     #[test]
     fn whoever_watches_a_block_hears_of_it() {
         let world = Changes::default();
-        world.add(1, 2, 3);
+        world.add(1, 2, 3, true);
         world.watch([1, 2, 3]);
         assert!(world.watched_changes().is_empty());
-        (0..100).for_each(|_| world.add(1, 2, 3));
-        world.add(-500, 2, 3);
+        (0..100).for_each(|_| world.add(1, 2, 3, true));
+        world.add(-500, 2, 3, true);
         assert_eq!(world.watched_changes(), vec![[1, 2, 3]; 100]);
         assert!(world.watched_changes().is_empty());
         world.unwatch();
-        world.add(1, 2, 3);
+        world.add(1, 2, 3, true);
         assert!(world.watched_changes().is_empty());
     }
 

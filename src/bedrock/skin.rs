@@ -1,17 +1,18 @@
 //! Player skins for Bedrock viewers.
 //!
 //! A Bedrock player's skin arrives in its login (the client data JWT), or in a PlayerSkin
-//! packet when the player changes it while playing. It is checked and encoded once, in the
-//! PlayerList wire format, and the same bytes are then sent to every Bedrock client that
-//! sees the player. A Java player's skin is turned into the same format (`from_java`);
+//! packet when the player changes it while playing. It is checked, encoded in the PlayerList
+//! wire format and compressed once ([`SkinData`]), and the same bytes are then sent to every
+//! Bedrock client that sees the player. A Java player's skin is turned into the same format (`from_java`);
 //! players with no skin at all get a built-in one.
 
 use crate::net::buf::{DecodeError, DResult, Put, Reader};
+use crate::net::deflate::{Deflater, inflate};
 use crate::skin::flatten::Source;
 use crate::skin::image::Image;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::Value;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 use uuid::Uuid;
 
 /// Largest image accepted for a skin, cape or animation (persona skins are up to 256×256).
@@ -365,8 +366,8 @@ impl Skin {
 
     /// The skin as every other player is sent it, unless it is far larger than any the game
     /// makes: then others see the built-in one.
-    pub fn encoded(&self) -> Option<Box<[u8]>> {
-        Some(self.encode()).filter(|e| e.len() <= MAX_ENCODED)
+    pub fn encoded(&self) -> Option<SkinData> {
+        Some(self.encode()).filter(|e| e.len() <= MAX_ENCODED).map(|e| SkinData::new(&e))
     }
 
     /// The skin in the PlayerList wire format.
@@ -438,17 +439,99 @@ impl Skin {
     }
 }
 
-/// An encoded skin as its owner gets it back in their own player list entry: the same skin,
-/// marked not to replace the one their game has equipped. The game knows its own skin best
-/// (a character creator or marketplace skin is more than the picture and model sent to the
-/// server), and with the mark set it would draw what the server sent over it.
-pub fn own_view(encoded: &[u8]) -> Option<Box<[u8]>> {
-    let mut r = Reader::new(encoded);
-    let (_, left) = Skin::parse(&mut r).ok()?;
-    let at = encoded.len().checked_sub(left)?;
-    let mut own = encoded.to_vec();
-    own[at] = 0;
-    Some(own.into_boxed_slice())
+/// An encoded skin (PlayerList wire format), compressed.
+///
+/// A character creator's skin is some 350 KB, and with 100 players everybody is sent 100 of
+/// them. So it is compressed once, into deflate blocks that can stand anywhere in a stream
+/// (`Deflater::part`), and lies in memory only like that: the batches of all who see the player
+/// are put together around these bytes, and none of them holds a copy (`link::Piece`).
+#[derive(Clone)]
+pub struct SkinData(Arc<Pressed>);
+
+struct Pressed {
+    /// The skin up to the mark that tells a game to show it, compressed.
+    pressed: Arc<[u8]>,
+    /// How long that is when it is not.
+    len: usize,
+    /// The mark and what follows it, as it is (a few bytes).
+    rest: Box<[u8]>,
+}
+
+impl SkinData {
+    /// Hard enough: it is done once, for everybody who will ever see it.
+    const LEVEL: u32 = 6;
+
+    pub fn new(encoded: &[u8]) -> SkinData {
+        let left = Skin::parse(&mut Reader::new(encoded)).map_or(0, |(_, left)| left);
+        let (skin, rest) = encoded.split_at(encoded.len().saturating_sub(left));
+        let mut pressed = Vec::new();
+        if !skin.is_empty() {
+            // (A compressor of its own: kept, it would take 300 KB on every thread, for a few logins.)
+            Deflater::new(Self::LEVEL).part(skin, &mut pressed);
+        }
+        SkinData(Arc::new(Pressed { pressed: pressed.into(), len: skin.len(), rest: rest.into() }))
+    }
+
+    /// The deflate blocks that say the skin, but for its [`SkinData::rest`].
+    pub fn pressed(&self) -> &[u8] {
+        &self.0.pressed
+    }
+
+    pub fn rest(&self) -> &[u8] {
+        &self.0.rest
+    }
+
+    /// How many bytes the skin takes in a packet.
+    pub fn len(&self) -> usize {
+        self.0.len + self.0.rest.len()
+    }
+
+    /// The skin as it was encoded.
+    pub fn encoded(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(self.len());
+        if self.0.len > 0 && !inflate(false, self.pressed(), &mut out, self.0.len) {
+            log::error!("a skin cannot be read back");
+        }
+        out.extend_from_slice(self.rest());
+        out
+    }
+
+    /// The skin as its owner gets it back in their own player list entry: the same skin,
+    /// marked not to replace the one their game has equipped. The game knows its own skin best
+    /// (a character creator or marketplace skin is more than the picture and model sent to the
+    /// server), and with the mark set it would draw what the server sent over it.
+    pub fn own_view(&self) -> Option<SkinData> {
+        let mut rest = self.0.rest.clone();
+        *rest.first_mut()? = 0;
+        Some(SkinData(Arc::new(Pressed { pressed: self.0.pressed.clone(), len: self.0.len, rest })))
+    }
+}
+
+impl PartialEq for SkinData {
+    fn eq(&self, other: &SkinData) -> bool {
+        let (a, b) = (&*self.0, &*other.0);
+        // (The same skin always comes out as the same bytes.)
+        a.len == b.len && a.rest == b.rest && (Arc::ptr_eq(&a.pressed, &b.pressed) || a.pressed == b.pressed)
+    }
+}
+
+impl std::fmt::Debug for SkinData {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "SkinData({} bytes, {} compressed)", self.len(), self.pressed().len())
+    }
+}
+
+/// Saved and handed on as it was encoded.
+impl serde::Serialize for SkinData {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        self.encoded().serialize(s)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for SkinData {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<SkinData, D::Error> {
+        Ok(SkinData::new(&Vec::<u8>::deserialize(d)?))
+    }
 }
 
 /// An encoded skin (PlayerList wire format) as a Java skin, if it can be one.
@@ -486,10 +569,10 @@ fn put_image(out: &mut Vec<u8>, img: Option<&Image>) {
 }
 
 /// The built-in skin, for players who did not bring one.
-pub fn default_skin() -> &'static [u8] {
-    static SKIN: LazyLock<Box<[u8]>> = LazyLock::new(|| {
+pub fn default_skin() -> &'static SkinData {
+    static SKIN: LazyLock<SkinData> = LazyLock::new(|| {
         let img = Image::from_rgba(64, 64, &default_image()).expect("64x64");
-        Skin::from_java(&img, false, None, "flint-default-skin").encode()
+        SkinData::new(&Skin::from_java(&img, false, None, "flint-default-skin").encode())
     });
     &SKIN
 }
@@ -587,6 +670,7 @@ mod tests {
         bad["SkinImageWidth"] = 32.into();
         assert!(Skin::from_client_data(&bad).is_none());
         assert!(default_skin().len() > 64 * 64 * 4);
+        assert!(default_skin().pressed().len() < 4096);
         assert_eq!(argb("#ffb37b62"), [0x62, 0x7b, 0xb3, 0xff]);
     }
 
@@ -661,7 +745,9 @@ mod tests {
             skin.id = "fixed".into(); // else every encoding gets a fresh id
             skin.profile_hash = "hash".into();
             let wire = skin.encode();
-            let own = own_view(&wire).unwrap();
+            let data = SkinData::new(&wire);
+            assert_eq!((data.len(), data.encoded()), (wire.len(), wire.to_vec()));
+            let own = data.own_view().unwrap().encoded();
             let changed: Vec<usize> = (0..wire.len()).filter(|&i| wire[i] != own[i]).collect();
             assert_eq!((own.len(), changed.len()), (wire.len(), 1));
             // The flag sits right before the trusted mark and the profile hash.
@@ -670,8 +756,10 @@ mod tests {
             assert_eq!(&wire[at + 1..], b"\x04True\x04hash");
             assert_eq!(Skin::read(&mut Reader::new(&own)).unwrap(), Skin::read(&mut Reader::new(&wire)).unwrap());
         }
-        assert!(own_view(default_skin()).is_some());
-        assert!(own_view(b"not a skin").is_none());
+        assert!(default_skin().own_view().is_some());
+        let none = SkinData::new(b"not a skin");
+        assert!(none.own_view().is_none());
+        assert_eq!(none.encoded(), b"not a skin");
     }
 
     /// A character creator model is a long text: it is taken whole, and a skin whose model

@@ -62,6 +62,7 @@
 # With the wardrobe plugin (plugin-sdk/examples/wardrobe) players wear other skins; with the settings that
 # `skin_bot.py config <port>` prints in the server's flint.toml it is Mojang and MineSkin, too.
 # With the votes plugin (plugin-sdk/examples/votes) it is a list of servers that tells of votes.
+# With the board plugin (plugin-sdk/examples/board) the owner writes the sidebar and the lines of chat.
 # With the hub plugin (plugin-sdk/examples/hub) it is sent to other servers, but does not go.
 # With the wagon plugin (plugin-sdk/examples/wagon) it loads a freight wagon with hoppers, shoots at it and pulls
 # the arrow out.
@@ -195,8 +196,10 @@ class Bot(CommandBot):
             n, j = rvi(data, j); body = data[j:j+n].decode(); j += n + 16
             j = rvi(data, j)[1] + 1
             j = rvi(data, j)[1]
-            j = rvi(data, j)[1]
-            self.chat.append('<%s> %s' % (text(data, j)[0], body))
+            ty, j = rvi(data, j)
+            # (A line that a plugin made up whole says itself how it is shown: 0, and
+            # `command_bot` reads that.)
+            if ty: self.chat.append('<%s> %s' % (text(data, j)[0], body))
         if self.state == 'play' and pid == 34:
             # What a command says (/me, /say, /msg): its text, the chat type and the
             # sender's name; kept as `name text`, as /me shows it.
@@ -5060,8 +5063,9 @@ def news(op):
     expect(len(hungry) > 1 and all('PlugOp gets hungrier' in t for t in hungry) and len(left) > 1 and len(set(left)) == 1 and all(t.endswith('forbidden') for t in full),
            f'a player gets hungrier, and no more when a plugin says so ({hungry}, {full})')
     op.run('effect give PlugOp minecraft:saturation 1 20 true', 0.3)
-    # (Nobody else about who hunts the player already, or a slime to bump into.)
-    op.run('gamerule spawn_mobs false', 0.2); op.run('kill @e[type=!player]', 0.5)
+    # (Nobody else about who hunts the player already, or a slime to bump into: killed ones fall apart into
+    # small ones a second later, those that a peaceful world puts away do not.)
+    op.run('gamerule spawn_mobs false', 0.2); op.run('difficulty peaceful', 0.3); op.run('difficulty normal', 0.2); op.run('kill @e[type=!player]', 0.5)
     forbid('hunting'); op.chat.clear()
     summon('zombie', (x + 4, y, z), '{IsBaby:0b,PersistenceRequired:1b,Tags:["news"]}')
     life = op.health if hasattr(op, 'health') else 20.0
@@ -6756,6 +6760,68 @@ def brawl(op, user):
     for name in ('PlugOp', 'PlugUser'): op.run(f'clear {name}')
     op.run('gamemode creative PlugOp')
 
+def no_board(op, folder):
+    """The board plugin (API 0.103) writes on everybody's screen and in the chat: not while the other
+    parts look at those."""
+    mine = os.path.join(folder, 'plugins', 'board')
+    os.makedirs(mine, exist_ok=True)
+    with open(os.path.join(mine, 'board.txt'), 'w') as f: f.write('# Nothing.\n')
+    return op.run('board reload', 0.5)
+
+def board(op, user, folder):
+    """The board plugin (API 0.103): texts of the owner's own, with words that the game and another
+    plugin (the bank) fill in, and lines of chat with a group's prefix."""
+    path = os.path.join(folder, 'plugins', 'board', 'board.txt')
+    def write(text):
+        with open(path, 'w') as f: f.write(text)
+        return list(op.run('board reload', 0.5))
+    def sidebar(): return [(l[2], l[3]) for l in scores(op) if l[1] == 'flint.sidebar']
+    def plain(lines): return [re.sub('§.', '', l) for l in lines]
+    def coins(who): return next((int(m[1]) for l in who.run('bank', 0.4) if (m := re.search(r'You have (\d+) coins', l))), -1)
+    user.send(12, vi(0)); user.pump(0.5)
+    for who in ('player PlugUser unset prefix', 'group vip delete', 'group default unset prefix'): op.run('perm ' + who, 0.1)
+    op.run('scoreboard objectives remove hits', 0.1); op.run('scoreboard objectives add hits dummy', 0.1); op.run('scoreboard players set PlugOp hits 7', 0.1)
+    have, theirs = coins(op), coins(user)
+    r = write('[sidebar]\n&6&lBoard\n&7Coins: &f{bank.balance|none}\nHits: {player.score:hits}\nTown: {town.name|no town}\n{who.knows}\n\n[top]\n&6Hello, {player}\n\n[bottom]\n{server.online} here\n\n'
+              '[list]\n{player.prefix}{player}\n\n[name]\n{player.prefix}{player}\n\n[chat]\n{player.prefix}&f{player}&7: &f{message}\n')
+    lines, tab = sidebar(), [(text(d, 0)[0], text(d, text(d, 0)[1])[0]) for d in op.got(126)]
+    objective = [text(d, 2 + d[0])[0] for d in op.got(109) if d[1 + d[0]] == 0]
+    expect(plain(r)[-1:] == ['Read board.txt again'] and objective == ['§6§lBoard'] and lines == [(4, f'§7Coins: §f{have}'), (3, 'Hits: 7'), (2, 'Town: no town'), (1, '{who.knows}')],
+           f'an owner\'s sidebar has what the game and another plugin know in it ({r}, {objective}, {lines})')
+    expect(len(tab) == 1 and tab[0][0] == '§6Hello, PlugOp' and re.fullmatch(r'\d+ here', tab[0][1]), f'and so have the texts around the player list ({tab})')
+    op.pk.clear(); op.pump(2.4); quiet = sidebar()
+    op.run('bank pay PlugUser 3', 0.1); op.pump(1.6); lines = sidebar()
+    expect(not quiet and lines == [(4, f'§7Coins: §f{have - 3}')], f'only what changed is told again ({quiet}, {lines})')
+
+    r = plain(op.run('plugins words', 0.4)); known = ' '.join(r)
+    expect(all(w in known for w in ('player.health', 'server.online', 'bank.balance', 'how many coins the player has')), f'/plugins words lists them ({r[:4]}, ...)')
+    r = list(op.run('plugins words Hi {player}, {bank.balance|no bank}, {town.name|no town}, {no.such} {"a": 1} {bank.richest:99|nobody}', 0.4))
+    expect(r[-1:] == [f'Hi PlugOp, {have - 3}, no town, {{no.such}} {{"a": 1}} nobody'], f'and tries a text ({r})')
+
+    # A line of chat as the owner wants it, and a prefix that a group gives.
+    op.chat.clear(); op.pk.clear(); user.say('it costs {bank.balance}'); wait(op, 'it costs', 3.0)
+    first, kinds = [c for c in op.chat if 'it costs' in c], len(op.got(67))
+    r = plain(op.run('perm group vip set prefix "&6[VIP] "', 0.2)) + plain(op.run('perm player PlugUser group add vip', 0.2))
+    op.pump(1.4)
+    op.chat.clear(); user.chat.clear(); user.say('and now?'); wait(op, 'and now?', 3.0); wait(user, 'and now?', 3.0)
+    now = [[c for c in b.chat if 'and now?' in c] for b in (op, user)]
+    expect(first == ['§fPlugUser§7: §fit costs {bank.balance}'] and kinds == 1, f'the chat looks as the owner says, and nothing that a player types is filled in ({first}, {kinds})')
+    expect(now == [['§6[VIP] §fPlugUser§7: §fand now?']] * 2, f'a group\'s prefix stands before it, for everybody ({r}, {now})')
+    listed, above = [[d for d in told if '[VIP] '.encode() in d] for told in (op.got(72), op.got(112))]
+    expect(listed and any(b'flint:PlugUser' in d for d in above), f'in the player list and above their head as well ({listed}, {above})')
+    op.run('perm player PlugUser set prefix &c[Boss]', 0.1); op.chat.clear(); user.say('mine'); wait(op, 'mine', 3.0); own = [c for c in op.chat if 'mine' in c]
+    op.run('perm player PlugUser unset prefix', 0.1); r = plain(op.run('perm group vip delete', 0.2)); op.chat.clear(); user.say('gone'); wait(op, 'gone', 3.0); gone = [c for c in op.chat if 'PlugUser' in c and 'gone' in c]
+    expect(own == ['§c[Boss]§fPlugUser§7: §fmine'] and gone == ['§fPlugUser§7: §fgone'], f'a player\'s own comes first, and without the group it is gone ({own}, {r}, {gone})')
+    # Each may put their own away.
+    op.pk.clear(); r = plain(op.run('board', 0.4)); away = [d[1 + d[0]] for d in op.got(109)]
+    op.pk.clear(); r += plain(op.run('board', 0.4)); back = [d[1 + d[0]] for d in op.got(109)]
+    expect(away == [1] and back == [0] and 'Your sidebar is away. /board has it back' in r and 'Here it is' in r, f'/board puts the sidebar away and has it back ({r}, {away}, {back})')
+    r = write('[sidebra]\nx\n'); expect('there is no part [sidebra]' in ' '.join(r), f'a mistake in the file is told ({r})')
+    op.pk.clear(); r = no_board(op, folder); gone = [d[1 + d[0]] for d in op.got(109)]
+    op.chat.clear(); user.say('as ever'); wait(op, 'as ever', 3.0)
+    expect(gone == [1] and '<PlugUser> as ever' in op.chat, f'and without its parts all is as the game has it ({gone}, {op.chat})')
+    op.run('scoreboard objectives remove hits', 0.1); op.run('bank pay PlugUser 1', 0.1)
+
 def garrison(op, user):
     """The garrison plugin (API 0.100): guards who fight, come along and walk a round, and a baker who runs away."""
     ADD, SWING, WEARS, ARROW, STRANGER = 1, 124, 105, 6, 86
@@ -7731,11 +7797,14 @@ def main():
     has_kennel = any('kennel' in x for x in r)
     has_brawl = any('brawl' in x for x in r)
     has_garrison = any('garrison' in x for x in r)
+    has_board = any('board 0.1' in x for x in r)
     has_gallery = any('gallery' in x for x in r)
     has_sheriff = any('sheriff' in x for x in r)
     has_wagon = any('wagon' in x for x in r)
     has_rigging = any('rigging' in x for x in r)
-    count = has_garrison + has_brawl + has_kennel + has_claims + has_watchman + has_sheriff + has_gallery + has_wardrobe + has_masks + has_cinema + has_hub + has_warps + has_quiz + has_wagon + has_votes + has_mason + has_realms + has_outlook + has_survey + has_almanac + has_tongues + has_rigging + has_vats + has_runes + has_smithy + has_locks + has_graves + 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market + has_fortune
+    count = has_board + has_garrison + has_brawl + has_kennel + has_claims + has_watchman + has_sheriff + has_gallery + has_wardrobe + has_masks + has_cinema + has_hub + has_warps + has_quiz + has_wagon + has_votes + has_mason + has_realms + has_outlook + has_survey + has_almanac + has_tongues + has_rigging + has_vats + has_runes + has_smithy + has_locks + has_graves + 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market + has_fortune
+
+    if has_board: no_board(op, folder)
 
     op.run(f'tp PlugOp 20 {y + 5} 20', 0.4)
     r = op.run('spawn', 0.8)
@@ -7743,7 +7812,7 @@ def main():
 
     # Every part, or those named after the server's folder: with a server each, two halves
     # run at the same time (`gems`, and `warden permissions items menus bank staff`).
-    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'market', 'worlds', 'fortune', 'quiz', 'graves', 'locks', 'smithy', 'runes', 'vats', 'rigging', 'tongues', 'almanac', 'survey', 'outlook', 'realms', 'mason', 'warps', 'hub', 'cinema', 'masks', 'wardrobe', 'gallery', 'sheriff', 'watchman', 'claims', 'kennel', 'brawl', 'garrison', 'votes', 'wagon', 'care']
+    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'market', 'worlds', 'fortune', 'quiz', 'graves', 'locks', 'smithy', 'runes', 'vats', 'rigging', 'tongues', 'almanac', 'survey', 'outlook', 'realms', 'mason', 'warps', 'hub', 'cinema', 'masks', 'wardrobe', 'gallery', 'sheriff', 'watchman', 'claims', 'kennel', 'brawl', 'garrison', 'board', 'votes', 'wagon', 'care']
     if has_warden and 'warden' in parts:
         warden(op, user, out, folder)
         warden_events(op, folder)
@@ -7903,6 +7972,8 @@ def main():
         brawl(op, user)
     if has_garrison and 'garrison' in parts:
         garrison(op, user)
+    if has_board and has_bank and 'board' in parts:
+        board(op, user, folder)
     if has_wardrobe and 'wardrobe' in parts:
         user = wardrobe(op, user, out, folder)
     if has_gallery and 'gallery' in parts:

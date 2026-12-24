@@ -8,6 +8,7 @@ blocks of every pile are compared after 1, 2, 4, 7, 12, 25 and 50 ticks.
   THINGS=1 block_fuzz.py ...              (what lies and flies in the piles, instead of the blocks)
   ALSO='worldborder center 0 0;worldborder set 9' ...  (commands before the first round, for all that builds on this one)
   BLASTS=1 block_fuzz.py ...              (what a blast in the pile does to them)
+  FAMILY=dust,pistons block_fuzz.py ...   (piles of these families alone; `dust` is mostly redstone dust)
 
 Both servers: a superflat world that does not pause when empty. No player is needed. The game is
 frozen and stepped (`/tick step`), so both do the same number of ticks. Every pile stands in a
@@ -85,6 +86,9 @@ FAMILIES = {
     'shapes': 'oak_fence cobblestone_wall glass_pane iron_bars oak_stairs stone_slab chain ladder lantern torch wall_torch oak_sign candle',
     'solid': 'stone dirt glass oak_log obsidian',
 }
+if os.environ.get('FAMILY'):
+    FAMILIES['dust'] = 'redstone_wire ' * 14 + 'stone stone stone glass stone_slab lever redstone_block repeater comparator redstone_lamp redstone_wall_torch observer'
+    FAMILIES = {f: FAMILIES[f] for f in os.environ['FAMILY'].split(',')}
 
 
 class Blocks:
@@ -109,10 +113,10 @@ class Blocks:
 
 def pile(blocks, r):
     """What is placed, in order: a list for each step (the first one builds the pile)."""
-    families = r.sample(sorted(FAMILIES), r.choice([1, 2, 2, 3, 4]))
+    families = r.sample(sorted(FAMILIES), min(len(FAMILIES), r.choice([1, 2, 2, 3, 4])))
     names = [n for f in families for n in FAMILIES[f].split()] + ['stone'] * r.choice([0, 2, 6])
-    odd = r.choice([0, 0.05, 0.3, 1])
-    full = r.choice([0.2, 0.4, 0.7])
+    odd = 0 if 'dust' in FAMILIES else r.choice([0, 0.05, 0.3, 1])
+    full = r.choice([0.4, 0.7, 0.9] if 'dust' in FAMILIES else [0.2, 0.4, 0.7])
     strict = r.choice([0, 0, 0.1, 1])
 
     def one(at):

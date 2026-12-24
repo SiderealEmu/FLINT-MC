@@ -113,6 +113,8 @@ fn part(plugin: &str, p: &CommandPart) -> Part {
 pub const PLUGINS: &str = "plugin_id";
 pub const GROUPS: &str = "permission_group";
 pub const PERMISSIONS: &str = "permission";
+/// What there is to say about players and groups (`/perm ... set prefix`).
+pub const VALUES: &str = "permission_value";
 /// What a plugin may be forbidden (`powers`).
 pub const POWERS: &str = "plugin_power";
 
@@ -130,8 +132,10 @@ fn one_of(name: &'static str, list: &'static str) -> Part {
 pub fn plugins_forms() -> Arc<[Vec<Part>]> {
     let plugin = || one_of("plugin", PLUGINS);
     let address = Part { name: "address", kind: Kind::Argument(Parser::Greedy), suggest: None, level: 0 };
-    let mut owners = vec![vec![word("times"), plugin()], vec![word("update"), word("all")], vec![word("get"), address], vec![plugin()]];
-    owners.extend(["check", "reload", "stopped", "times", "updates"].map(|w| vec![word(w)]));
+    let text = Part { name: "text", kind: Kind::Argument(Parser::Greedy), suggest: None, level: 0 };
+    let mut owners =
+        vec![vec![word("words"), text], vec![word("times"), plugin()], vec![word("update"), word("all")], vec![word("get"), address], vec![plugin()]];
+    owners.extend(["check", "reload", "stopped", "times", "updates", "words"].map(|w| vec![word(w)]));
     owners.extend(["on", "off", "update", "back"].map(|w| vec![word(w), plugin()]));
     owners.extend(["forbid", "allow"].map(|w| vec![word(w), plugin(), one_of("what", POWERS)]));
     owners.iter_mut().flatten().for_each(|p| p.level = 4);
@@ -143,7 +147,14 @@ pub fn perm_forms() -> Arc<[Vec<Part>]> {
     let player = || Part { name: "player", kind: Kind::Argument(Parser::GameProfile), suggest: None, level: 0 };
     let group = || one_of("group", GROUPS);
     let permission = || one_of("permission", PERMISSIONS);
+    let value = || Part { name: "name", kind: Kind::Argument(Parser::Word), suggest: Some(Suggest::Names(VALUES)), level: 0 };
+    let text = || Part { name: "text", kind: Kind::Argument(Parser::Greedy), suggest: None, level: 0 };
     let mut out = vec![vec![word("check"), player(), permission()], vec![word("player"), player()], vec![word("group"), group()]];
+    for whom in [vec![word("player"), player()], vec![word("group"), group()]] {
+        out.push([whom.clone(), vec![word("set"), value(), text()]].concat());
+        out.push([whom, vec![word("unset"), value()]].concat());
+    }
+    out.push(vec![word("group"), group(), word("delete")]);
     for way in ["add", "remove"] {
         out.push(vec![word("player"), player(), word(way), permission()]);
         out.push(vec![word("player"), player(), word("group"), word(way), group()]);

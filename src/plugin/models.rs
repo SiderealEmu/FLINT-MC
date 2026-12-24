@@ -276,6 +276,14 @@ pub fn block_problem(elements: &[Element]) -> Option<String> {
     }
 }
 
+/// Whether these boxes leave no part of the ground bare that a block stands on.
+pub fn covers_ground(elements: &[Element]) -> bool {
+    let on = |e: &&Element| e.rotation.is_none() && e.from[1] <= 0.0;
+    let feet: Vec<&Element> = elements.iter().filter(on).collect();
+    let middles = || (0..16).map(|i| i as f32 + 0.5);
+    middles().all(|x| middles().all(|z| feet.iter().any(|e| (e.from[0]..e.to[0]).contains(&x) && (e.from[2]..e.to[2]).contains(&z))))
+}
+
 /// The picture keys of `box_elements`: a block's own pictures.
 pub const BOX_KEYS: [&str; 6] = ["top", "bottom", "front", "back", "left", "right"];
 
@@ -732,6 +740,18 @@ mod tests {
 
     fn keys() -> Vec<String> {
         vec!["face".into(), "teeth".into()]
+    }
+
+    #[test]
+    fn a_slabs_foot_covers_the_ground() {
+        let part = |from, to| Element { from, to, rotation: None, faces: Vec::new() };
+        assert!(covers_ground(&[part([0.0; 3], [16.0, 0.1, 16.0]), part([5.0, 0.0, 5.0], [11.0, 8.0, 11.0])]));
+        assert!(covers_ground(&[part([-2.0, -1.0, 0.0], [8.0, 2.0, 16.0]), part([8.0, 0.0, 0.0], [16.0, 5.0, 16.0])]));
+        assert!(!covers_ground(&[part([1.0, 0.0, 1.0], [15.0, 2.0, 15.0]), part([0.0, 2.0, 0.0], [16.0, 8.0, 16.0])]));
+        let turned = Element { rotation: Some((1, 45.0, [8.0; 3])), ..part([0.0; 3], [16.0, 1.0, 16.0]) };
+        assert!(!covers_ground(&[turned]));
+        let pedestal = parse(include_str!("../../plugin-sdk/examples/gems/assets/pedestal.json"), &["stone".into(), "ruby".into()]);
+        assert!(covers_ground(&pedestal.unwrap()));
     }
 
     #[test]

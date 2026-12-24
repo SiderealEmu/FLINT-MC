@@ -4,7 +4,8 @@
 use super::jobs::{self, Jobs, Line, News, Pool, Seen};
 use super::powers::{self, Power, Powers, Rules};
 use super::times::{For, Load, Ticks, Times};
-use super::{ground, *};
+use super::fill::Said;
+use super::{fill, ground, *};
 use crate::game::plugin_packs::PluginPack;
 use crate::plugin::older;
 use crate::world::worldgen::own::{self, Land, MakesLand, Trouble, Wanted};
@@ -33,7 +34,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.102.0";
+pub const API_VERSION: &str = "0.103.0";
 
 /// The plugin API itself.
 pub const API: &str = include_str!("../../plugin-sdk/wit/flint.wit");
@@ -84,6 +85,8 @@ pub struct State {
     commands: Vec<CommandSpec>,
     /// Permissions the plugin declared (with `register-permission` or a command's).
     permissions: Vec<PermissionSpec>,
+    /// Its words that texts can hold (`register-word`), and what each is.
+    words: BTreeMap<String, String>,
     commands_dirty: bool,
     timers: Vec<Timer>,
     next_task: u32,
@@ -157,6 +160,9 @@ const ASK_MAX: usize = 1 << 20;
 /// How many plugins may wait for each other's answers in a row: each takes up to half a MiB
 /// (`Config::max_wasm_stack`) of the game thread's stack.
 const ASK_DEEP: u32 = 4;
+/// So many words of its own a plugin may have, and so many bytes each may stand for.
+const WORDS: usize = 256;
+const WORD_SAYS: usize = 64 << 10;
 
 /// Chunks further out than this are outside the world.
 const MAX_CHUNK: i32 = 30_000_000 / 16;
@@ -208,6 +214,7 @@ impl State {
             limits: StoreLimitsBuilder::new().memory_size(max_memory).instances(64).tables(64).memories(64).build(),
             commands: Vec::new(),
             permissions: Vec::new(),
+            words: BTreeMap::new(),
             commands_dirty: false,
             timers: Vec::new(),
             next_task: 1,
@@ -461,6 +468,58 @@ impl Shelf {
             }
         }
         Ok(None)
+    }
+
+    /// What the running plugins have to say for a word in a text: the one whose it is, or one that
+    /// `offers` what the word begins with. `about`: the player the text is about. `depth`: so many
+    /// plugins wait for this. One that is in the middle of a call cannot be asked.
+    fn word(&self, host: &mut (dyn Host + 'static), depth: u32, name: &str, detail: &str, about: Option<&Player>) -> Said {
+        for (p, info) in self.all.iter().zip(&self.who) {
+            let Ok(mut p) = p.try_borrow_mut() else { continue };
+            let p = &mut *p;
+            if !p.enabled || p.failed {
+                continue;
+            }
+            let offered = || info.offers.iter().find_map(|o| Some(format!("{}{}", info.id, name.strip_prefix(o.as_str()).filter(|r| r.starts_with('.'))?)));
+            let words = &p.store.data().words;
+            let Some(own) = Some(name.to_string()).filter(|n| words.contains_key(n)).or_else(|| offered().filter(|n| words.contains_key(n))) else { continue };
+            p.store.data_mut().depth = depth;
+            let said = call(p, &mut *host, self.deadline, For::Other("on_word"), None, |b, s| b.flint_plugin_events().call_on_word(s, &own, detail, about));
+            p.store.data_mut().depth = 0;
+            return match said {
+                Some(Some(mut s)) => {
+                    s.truncate(s.floor_char_boundary(WORD_SAYS));
+                    Said::Is(s)
+                }
+                Some(None) => Said::Nothing,
+                None => Said::Unknown,
+            };
+        }
+        Said::Unknown
+    }
+
+    /// Fill in the words of a text (`fill`): the game's own, then the plugins'.
+    fn fill_in(&self, host: &mut (dyn Host + 'static), depth: u32, text: &str, about: Option<i32>) -> String {
+        let player = about.filter(|_| text.contains('{')).and_then(|id| host.player(id));
+        let about = player.as_ref().map(|p| p.id);
+        fill::fill(text, |name, detail| match host.word(name, detail, about) {
+            Said::Unknown if depth < ASK_DEEP => self.word(host, depth, name, detail, player.as_ref()),
+            said => said,
+        })
+    }
+
+    /// The words of the plugins that run. (`mine`: those of the one that asks, which is in the
+    /// middle of a call.)
+    fn known_words(&self, mine: Option<&BTreeMap<String, String>>) -> Vec<WordSpec> {
+        let spec = |(name, description): (&String, &String)| WordSpec { name: name.clone(), description: description.clone() };
+        let mut out: Vec<WordSpec> = mine.into_iter().flatten().map(spec).collect();
+        for p in self.all.iter().filter_map(|p| p.try_borrow().ok()) {
+            if p.enabled && !p.failed {
+                out.extend(p.store.data().words.iter().map(spec));
+            }
+        }
+        out.sort_by(|a, b| a.name.cmp(&b.name));
+        out
     }
 }
 
@@ -1254,6 +1313,16 @@ impl Runtime {
         self.plugins.iter().map(|p| standing(&p)).collect()
     }
 
+    /// Fill in the words of a text (`fill`), which is about player `about`.
+    pub fn fill_in(&self, host: &mut (dyn Host + 'static), text: &str, about: Option<i32>) -> String {
+        self.plugins.fill_in(host, 1, text, about)
+    }
+
+    /// The words that plugins have something to say for.
+    pub fn known_words(&self) -> Vec<WordSpec> {
+        self.plugins.known_words(None)
+    }
+
     /// The owner forbids or allows something: that counts from now on.
     pub fn set_rules(&self, rules: &Rules) {
         for mut p in self.plugins.iter_mut() {
@@ -1383,8 +1452,9 @@ impl Runtime {
     }
 
     /// The message to send (None: cancelled).
-    pub fn on_chat(&mut self, host: &mut (dyn Host + 'static), player: &Player, message: String) -> Option<String> {
+    pub fn on_chat(&mut self, host: &mut (dyn Host + 'static), player: &Player, message: String) -> Option<(String, Option<String>)> {
         let mut msg = Some(message);
+        let mut format = None;
         let deadline = self.plugins.deadline;
         for mut p in self.plugins.iter_mut() {
             let p = &mut *p;
@@ -1396,10 +1466,11 @@ impl Runtime {
                 Some(ChatOutcome::Unhandled) => p.wanted &= !Ev::Chat.bit(),
                 Some(ChatOutcome::Cancel) => msg = None,
                 Some(ChatOutcome::Rewrite(t)) => msg = Some(t),
+                Some(ChatOutcome::Format(line)) => format = Some(line),
                 Some(ChatOutcome::Allow) | None => {}
             }
         }
-        msg
+        msg.map(|m| (m, format))
     }
 
     /// Run a plugin command. False when the plugin wants its usage shown.
@@ -1901,8 +1972,8 @@ impl Runtime {
             match call(p, host, deadline, For::Other("on_announce"), None, |b, s| b.flint_plugin_events().call_on_announce(s, player, kind, &line)) {
                 Some(ChatOutcome::Unhandled) => p.wanted &= !Ev::Announce.bit(),
                 Some(ChatOutcome::Cancel) => return Announce::Silent,
-                Some(ChatOutcome::Rewrite(new)) => {
-                    line = new;
+                Some(ChatOutcome::Rewrite(new) | ChatOutcome::Format(new)) => {
+                    line = new.replacen(crate::game::chat::MESSAGE, &line, 1);
                     out = Announce::Say(line.clone());
                 }
                 Some(ChatOutcome::Allow) | None => {}
@@ -4454,6 +4525,67 @@ impl server::Host for State {
 
     fn has_permission(&mut self, player: i32, node: String) -> bool {
         self.host().has_permission(player, &node)
+    }
+
+    fn groups(&mut self) -> Vec<PlayerGroup> {
+        self.host().groups()
+    }
+
+    fn set_group(&mut self, group: PlayerGroup) -> Result<(), String> {
+        self.may(Power::Operators)?;
+        self.host().set_group(group)
+    }
+
+    fn remove_group(&mut self, name: String) -> Result<bool, String> {
+        self.may(Power::Operators)?;
+        Ok(self.host().remove_group(&name))
+    }
+
+    fn get_member(&mut self, uuid: String) -> GroupMember {
+        let nobody = || GroupMember { uuid: uuid.clone(), name: String::new(), groups: Vec::new(), permissions: Vec::new(), values: Vec::new() };
+        self.host().member(&uuid).unwrap_or_else(nobody)
+    }
+
+    fn set_member(&mut self, member: GroupMember) -> Result<(), String> {
+        self.may(Power::Operators)?;
+        self.host().set_member(member)
+    }
+
+    fn get_value(&mut self, uuid: String, name: String) -> Option<String> {
+        self.host().value_of(&uuid, &name)
+    }
+
+    fn set_value(&mut self, uuid: String, name: String, value: Option<String>) -> Result<(), String> {
+        self.host().set_value(&uuid, &name, value.as_deref())
+    }
+
+    fn fill_in(&mut self, text: String, player: Option<i32>) -> String {
+        let Some(shelf) = self.shelf.upgrade().filter(|_| text.contains('{')) else { return text };
+        let began = Instant::now();
+        let filled = shelf.fill_in(self.host.get(), self.depth + 1, &text, player);
+        self.others += began.elapsed();
+        self.not_mine(began);
+        filled
+    }
+
+    fn register_word(&mut self, spec: WordSpec) -> Result<(), String> {
+        self.not_in_a_job()?;
+        if !fill::valid(&spec.name) || !spec.name.starts_with(&format!("{}.", self.id)) {
+            return Err(format!("\"{}\" is no word of this plugin: it starts with \"{}.\", then lowercase letters, digits, - and _ between dots", spec.name, self.id));
+        }
+        if self.words.len() >= WORDS && !self.words.contains_key(&spec.name) {
+            return Err(format!("a plugin has at most {WORDS} words"));
+        }
+        self.words.insert(spec.name, spec.description.chars().filter(|c| !c.is_control()).take(256).collect());
+        Ok(())
+    }
+
+    fn known_words(&mut self) -> Vec<WordSpec> {
+        let mut out = self.host().known_words();
+        if let Some(shelf) = self.shelf.upgrade() {
+            out.extend(shelf.known_words(Some(&self.words)));
+        }
+        out
     }
 
     fn run_command(&mut self, line: String) -> Vec<String> {

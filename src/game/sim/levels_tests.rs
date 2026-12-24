@@ -113,7 +113,7 @@ fn a_new_skin_reaches_every_dimension() {
     drain(&mut rb);
 
     // The Bedrock form of a skin: others on Bedrock are told, Java players need not be.
-    let skin: Arc<[u8]> = Arc::from(&b"pixels"[..]);
+    let skin = crate::bedrock::skin::SkinData::new(b"pixels");
     t.skin_ready(a, Some(skin.clone()), None);
     t.flush();
     let seen = |evs: Vec<Arc<Event>>| -> Vec<(bool, bool)> {
@@ -126,7 +126,7 @@ fn a_new_skin_reaches_every_dimension() {
     };
     assert_eq!(seen(drain(&mut rb)), vec![(false, true)], "a player in the Nether hears about it too");
     assert_eq!(seen(drain(&mut ra)), vec![(false, true)]);
-    assert_eq!(t.players[&a].snap.skin.as_deref(), Some(&skin[..]), "later joiners get the new skin");
+    assert_eq!(t.players[&a].snap.skin.as_ref(), Some(&skin), "later joiners get the new skin");
 
     // The signed Java form arrives later and leaves the Bedrock form alone.
     let signed: Arc<[crate::java::auth::Property]> = Arc::new([crate::java::auth::Property { name: "textures".into(), value: "v".into(), signature: Some("s".into()) }]);
@@ -134,7 +134,7 @@ fn a_new_skin_reaches_every_dimension() {
     t.flush();
     assert_eq!(seen(drain(&mut rb)), vec![(true, false)]);
     assert_eq!(t.players[&a].snap.properties.len(), 1);
-    assert_eq!(t.players[&a].snap.skin.as_deref(), Some(&skin[..]));
+    assert_eq!(t.players[&a].snap.skin.as_ref(), Some(&skin));
 
     // Someone who left in the meantime is simply skipped.
     t.skin_ready(9999, Some(skin), None);

@@ -416,6 +416,7 @@ impl Sim {
         let thought = over::begin(mine.into_iter());
         self.eng.comparators.clear();
         self.eng.torches.clear();
+        self.dust_thinks_anew();
         for &i in &g.items {
             let t = &due[i as usize];
             over::runs(k, t.pos, t.ty);

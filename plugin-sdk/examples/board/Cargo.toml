@@ -1,0 +1,14 @@
+[package]
+name = "board"
+version = "0.1.0"
+edition = "2024"
+description = "A sidebar, the player list, names and chat as the owner writes them in a text file"
+authors = ["SiderealEmu"]
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+flint-plugin = { path = "../.." }

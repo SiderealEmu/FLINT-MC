@@ -36,6 +36,19 @@ def dust_field():
         yield from clock(x + 8, z + 4)
 
 
+def dust_works():
+    # Dust with others listening: lamps along it, repeaters out of it, a torch at its end.
+    for x, z in grid(14, 7):
+        yield f'fill {x} {Y} {z} {x + 9} {Y} {z} redstone_wire'
+        yield from clock(x + 10, z)
+        for i in (1, 4, 7):
+            yield f'setblock {x + i} {Y} {z + 1} repeater[facing=north]'
+            yield f'setblock {x + i} {Y} {z - 1} redstone_lamp'
+        yield f'fill {x} {Y} {z + 2} {x + 8} {Y} {z + 3} redstone_wire'
+        yield f'setblock {x + 9} {Y} {z + 2} stone'
+        yield f'setblock {x + 10} {Y} {z + 2} redstone_wall_torch[facing=east]'
+
+
 def repeaters():
     for x, z in grid(16, 2):
         yield f'fill {x + 2} {Y} {z} {x + 13} {Y} {z} repeater[facing=west]'
@@ -216,6 +229,7 @@ CASES = {
     'nothing': (lambda: [], 400, False),
     'dust': (dust, 200, False),
     'dust_field': (dust_field, 100, False),
+    'dust_works': (dust_works, 200, False),
     'repeaters': (repeaters, 200, False),
     'lamps': (lamps, 200, False),
     'bulbs': (bulbs, 240, False),

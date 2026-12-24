@@ -1353,7 +1353,7 @@ async fn resume(mut c: Conn, rec: Record, mut resume_game: crate::game::Resume, 
 
 /// A Java player's skin as Bedrock viewers get it, if it is at hand: `Some(None)` when the
 /// player has none to show, `None` when it has to be fetched first.
-fn skin_for_bedrock(look: &crate::skin::Look) -> Option<Option<Arc<[u8]>>> {
+fn skin_for_bedrock(look: &crate::skin::Look) -> Option<Option<crate::bedrock::skin::SkinData>> {
     crate::skin::service().map_or(Some(None), |s| s.bedrock_skin_cached(look))
 }
 

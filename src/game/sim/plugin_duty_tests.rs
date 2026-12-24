@@ -174,9 +174,15 @@ fn they_run_from_others() {
         assert!(Host::set_task(&mut *s, id, Some(&run_from("#minecraft:nothing"))).is_err());
         Host::set_task(&mut *s, id, Some(&run_from("#flint:animals"))).unwrap();
         let pig = new(&mut s, "minecraft:pig", 2.5, 0.5, Some("{NoAI:1b}"));
-        run(&mut s, 160);
-        let far = apart(&s, id, [2.5, -60.0, 0.5]);
-        assert!(far > 5.5, "{kind} is {far} away");
+        let mut far = |ticks| {
+            run(&mut s, ticks);
+            apart(&s, id, [2.5, -60.0, 0.5])
+        };
+        let gone = (0..120).find(|_| far(1) > 6.0);
+        assert!(gone.is_some(), "{kind} is still {} away", far(1));
+        // (It strolls back now and then, and turns round once it is near.)
+        let nearest = (0..200).map(|_| far(1)).fold(9.0, f64::min);
+        assert!(nearest > 2.5, "{kind} came back, {nearest} away");
         s.mobs.list.remove(&pig);
         s.mobs.list.remove(&id);
     }
