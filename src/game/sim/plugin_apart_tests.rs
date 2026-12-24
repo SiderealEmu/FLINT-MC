@@ -68,7 +68,7 @@ fn blocks_past_the_last_state_are_shown_by_entities() {
     let all = content::get().unwrap();
     let (stack, turned) = all.look_apart(state("m:machine", 3)).unwrap();
     assert_eq!((stack.component("item_model").and_then(|t| t.as_str()), turned), (Some("m:look/machine"), (0, 90)));
-    assert_eq!(all.looks, ["m:look/machine", "m:look/window"]);
+    assert_eq!(all.looks.iter().filter(|look| !look.ends_with(|c: char| c.is_ascii_digit())).collect::<Vec<_>>(), ["m:look/machine", "m:look/window"]);
     let pack = crate::plugin::zip::read(&all.java.zip);
     let file = |name: &str| pack.iter().find(|(n, _)| n == name).map(|(_, b)| String::from_utf8_lossy(b).into_owned()).unwrap_or_else(|| panic!("no {name}"));
     assert!(file("assets/m/items/look/machine.json").contains("m:block/machine"));
@@ -77,6 +77,35 @@ fn blocks_past_the_last_state_are_shown_by_entities() {
     assert!(file(&format!("assets/minecraft/models/item/{}.json", crate::data::items::ITEMS[stack.id as usize].name)).contains(&number.to_string()));
     let carrier = file("assets/minecraft/blockstates/note_block.json");
     assert_eq!(carrier.matches("flint:block/hollow").count(), 1);
+
+    // Those of other shapes are held in all their ways: a door by its half and the way it is turned.
+    let one = |name: &str, props: &[(&str, &str)]| {
+        let s = props.iter().fold(registry().block(name).unwrap().default, |s, (k, v)| registry().with_prop(s, k, v));
+        assert!(is_apart(s) && registry().block_of(shown(s)).name != "note_block", "{name}");
+        let (stack, turned) = all.look_apart(s).unwrap();
+        let look = stack.component("item_model").and_then(|t| t.as_str()).unwrap().to_string();
+        let flags = stack.component("custom_model_data").and_then(|t| t.as_compound()).and_then(|c| c.get("flags").cloned());
+        file(&format!("assets/m/items/{}.json", look.strip_prefix("m:").unwrap()));
+        (look, turned, flags.map(|f| if let crate::nbt::Tag::ByteArray(b) = f { b } else { Vec::new() }).unwrap_or_default())
+    };
+    let door = [("half", "upper"), ("facing", "east"), ("hinge", "left"), ("open", "false")];
+    assert_eq!(one("m:door12", &door), ("m:look/door_top_left/door12".into(), (0, 0), vec![]));
+    assert_eq!(one("m:slab31", &[]), ("m:look/slab31".into(), (0, 0), vec![]));
+    assert_eq!(one("m:chain05", &[("axis", "x")]), ("m:look/chain/chain05".into(), (90, 90), vec![]));
+    // Stairs, walls and panes are held in pieces, which lie as they do in the world.
+    let stairs = [("facing", "north"), ("half", "bottom"), ("shape", "straight")];
+    assert_eq!(one("m:stairs05", &stairs), ("m:look/stairs05".into(), (0, 0), vec![1, 0, 1, 1, 0, 0, 0, 0, 0, 0]));
+    assert_eq!(one("m:stairs05", &[("facing", "east"), ("half", "top")]).2, [0, 1, 0, 0, 0, 0, 0, 1, 0, 1]);
+    assert_eq!(one("m:wall17", &[("up", "true"), ("east", "tall")]), ("m:look/wall17".into(), (0, 0), vec![1, 0, 0, 0, 1, 0, 0, 0, 0]));
+    assert_eq!(one("m:pane05", &[("south", "true")]), ("m:look/pane_post/pane05".into(), (0, 0), vec![1, 0, 1, 0, 1, 1, 0, 0, 1]));
+    // The entity of such a block stands where the block does, and there is another one when it goes
+    // on to something else.
+    let wall = registry().block("m:wall17").unwrap().default;
+    s.set_block_flags([1, -59, 12], wall, fl::ALL);
+    let of_wall = |s: &TestSim| drawn(s, &Mirages::default()).into_iter().find(|(p, ..)| *p == [1, -59, 12]).unwrap();
+    assert_eq!(of_wall(&s), ([1, -59, 12], wall, [0; 3]));
+    s.set_block_flags([2, -59, 12], stone, fl::ALL);
+    assert_eq!(registry().prop(of_wall(&s).1, "east"), Some("low"));
 
     // A block display of one is an item display to Java, that draws it at the same place.
     let like = "{block_state:\"m:machine\",transformation:{translation:[1f,2f,3f],left_rotation:[0f,0f,0f,1f],scale:[2f,2f,2f],right_rotation:[0f,0f,0f,1f]}}";

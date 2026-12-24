@@ -323,6 +323,8 @@ struct Loaded {
     land: Option<Landmaker>,
     /// What it spent the game's time on.
     times: Times,
+    /// How long it took to start (its `enable`), when it was last started.
+    start_took: Option<Duration>,
 }
 
 /// Makes land with a plugin: with as many instances of it as threads ask at once.
@@ -1099,7 +1101,9 @@ impl Runtime {
             web::site(&p.info.id).clear();
             let timeout = p.store.data().timeout;
             p.store.data_mut().timeout = timeout * START;
+            let began = Instant::now();
             let started = call(p, host, deadline, For::Itself, None, |b, s| b.call_enable(s));
+            p.start_took = Some(began.elapsed().saturating_sub(p.store.data().others));
             p.store.data_mut().timeout = timeout;
             match started {
                 Some(Ok(())) => {
@@ -1399,6 +1403,7 @@ impl Runtime {
         let load = |p: &Loaded| Load {
             id: p.info.id.clone(),
             runs: p.enabled && !p.failed,
+            start: p.start_took,
             game: p.times.all(),
             away: p.store.data().pool.as_ref().map(|(_, maker)| maker.away.lock().all()).unwrap_or_default(),
         };
@@ -2719,7 +2724,7 @@ fn instantiate(engine: &Engine, code: &bindings::PluginPre<State>, info: &Plugin
     let maker = Arc::new(maker);
     state.pool = Some((pool.clone(), maker.clone()));
     let (store, bindings) = maker.make(state, deadline(s))?;
-    Ok(Loaded { info: info.clone(), file: file.to_string(), modified: None, older: None, wants: None, why: None, off: false, store, bindings, wanted: ALL_EVENTS, enabled: false, failed: false, land: None, times: Times::default() })
+    Ok(Loaded { info: info.clone(), file: file.to_string(), modified: None, older: None, wants: None, why: None, off: false, store, bindings, wanted: ALL_EVENTS, enabled: false, failed: false, land: None, times: Times::default(), start_took: None })
 }
 
 /// What a plugin prints by itself goes where the log goes, and like the log it waits for no

@@ -1,7 +1,7 @@
 //! How much of the room for what plugins add is taken, for `/plugins room`. Java's game takes no
 //! new blocks from a server: each plugin block is shown as a state of a vanilla block that nobody
-//! needs (`data::java_blocks`), and there are only so many of those for each kind of block. Full
-//! cubes and plants go on past the last one, as entities.
+//! needs (`data::java_blocks`), and there are only so many of those for each kind of block. All but
+//! liquids go on past the last one, as entities.
 
 use super::content;
 use crate::data::blocks::{self, Body, Shape};
@@ -77,9 +77,9 @@ fn of_blocks(bodies: &[Body]) -> Vec<Room> {
     let mut kinds: BTreeMap<u8, Room> = BTreeMap::new();
     for (pool, (taken, beyond)) in java_blocks::taken(bodies) {
         let (place, what) = kind(pool);
-        let room = Room { beyond, goes_on: pool.goes_on(), ..Room::new(what, taken, pool.capacity()) };
+        let room = Room { beyond, goes_on: true, ..Room::new(what, taken, pool.capacity()) };
         let known = kinds.entry(place).or_insert_with(|| room.clone());
-        if room.taken * known.of > known.taken * room.of {
+        if (room.taken * known.of, room.beyond) > (known.taken * room.of, known.beyond) {
             *known = room;
         }
     }
@@ -117,7 +117,7 @@ pub fn takers() -> Vec<(String, usize)> {
 pub fn without() -> (Vec<&'static str>, Vec<&'static str>) {
     let all: Vec<_> = blocks::registry().custom().map(|(c, ..)| c).collect();
     let bodies: Vec<Body> = all.iter().map(|c| c.body()).collect();
-    let none = all.iter().zip(java_blocks::find_room(&bodies)).filter(|(_, room)| !room.dry).map(|(c, _)| *c);
+    let none = all.iter().zip(java_blocks::find_room(&bodies)).filter(|(_, room)| !(room.dry && room.wet)).map(|(c, _)| *c);
     let (apart, plain): (Vec<&blocks::Custom>, Vec<&blocks::Custom>) = none.partition(|c| java_blocks::goes_on(c.body()));
     let drawn = apart.into_iter().filter(|c| c.look != blocks::Look::Unseen);
     (plain.into_iter().map(|c| c.name).collect(), drawn.map(|c| c.name).collect())
@@ -131,15 +131,17 @@ mod tests {
     fn the_fullest_of_a_kind_is_told() {
         let cube = Body::default();
         let some = of_blocks(&[cube; 3]);
-        assert_eq!(some, [Room { goes_on: true, ..Room::new("Solid blocks, each way they turn and look", 3, 1324) }]);
-        assert!(!some[0].is_tight() && some[0].said().ends_with("§a3§r of 1324"), "{}", some[0].said());
-        // More of those than Java has states for are shown all the same.
+        assert_eq!(some, [Room { goes_on: true, ..Room::new("Solid blocks, each way they turn and look", 3, 1325) }]);
+        assert!(!some[0].is_tight() && some[0].said().ends_with("§a3§r of 1325"), "{}", some[0].said());
+        // More of those than Java has states for are shown all the same, with one of the states for all.
         let many = of_blocks(&[cube; 1400]);
-        assert!(many[0].said().ends_with("§e1324§r of 1324, and §e76§r more") && !many[0].is_tight(), "{}", many[0].said());
-        let stairs = Body { shape: Shape::Stairs, look: blocks::Look::SeeThrough, ..cube };
+        assert!(many[0].said().ends_with("§e1325§r of 1325, and §e76§r more") && !many[0].is_tight(), "{}", many[0].said());
+        // So are those of the shapes that few find room for.
+        let stairs = Body { shape: Shape::Stairs, look: blocks::Look::SeeThrough, wet: true, ..cube };
         let many = of_blocks(&[stairs; 100]);
-        // Those past the last look like the game's, and take nothing.
-        assert!(many.len() == 1 && many[0].what == "Stairs" && many[0].taken == many[0].of && many[0].is_tight(), "{many:?}");
-        assert!(many[0].said().contains("§c"));
+        assert_eq!(many, [Room { beyond: 97, goes_on: true, ..Room::new("Stairs", 4, 4) }]);
+        assert!(!many[0].is_tight());
+        // What has an end is told in time.
+        assert!(Room::new("Items", 9, 10).is_tight() && Room::new("Items", 9, 10).said().contains("§c9§r of 10"));
     }
 }

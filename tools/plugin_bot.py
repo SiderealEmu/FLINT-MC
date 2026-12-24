@@ -659,9 +659,8 @@ def gems(op, user, out, host, port):
         states, cubes, block_item = {}, [repr(e), None], {}
     own = {k: v.get('model') for k, v in states.items() if v.get('model') != 'minecraft:block/note_block'}
     # One state for each way a block turns (the gem cutter six, the ruby pillar and log three), in
-    # the order of the blocks' ids, turned as vanilla turns a dispenser's or a log's model. (The first
-    # spare state is for blocks that find none, whose looks are entities'.)
-    spare = lambda n: f'instrument={("harp", "basedrum")[(n + 1) // 25]},note={(n + 1) % 25},powered=true'
+    # the order of the blocks' ids, turned as vanilla turns a dispenser's or a log's model.
+    spare = lambda n: f'instrument=harp,note={n},powered=true'
     cutter, log, pillar = 'gems:block/gem_cutter', 'gems:block/ruby_log', 'gems:block/ruby_pillar'
     turns = [{}, {'y': 90}, {'y': 180}, {'y': 270}, {'x': 270}, {'x': 90}]
     # (The crusher has two, dark and lit, with a model each.)
@@ -4790,8 +4789,8 @@ def care(op, user, out, folder):
     r, one, none, not_for = list(op.run('plugins times')), list(op.run('plugins times showcase')), list(op.run('plugins times nobody')), list(user.run('plugins times'))
     expect(len(r) > 1 and re.search(r'^In the last (minute|\d+ s) the plugins took §l[\d.]+ ms§r of each tick, [\d.]+% of what it has$', r[0]) and any('showcase' in c for c in r),
            f'/plugins times says how much of the game\'s time the plugins take ({r})')
-    expect(re.search(r'showcase§r took [\d.]+ ms of each tick', one[0]) and any(re.search(r'^§eon_command§r [\d.]+ ms a tick: \d+ calls?, [\d.]+ ms each, the longest [\d.]+ ms$', c) for c in one),
-           f'and what one of them does with it ({one})')
+    expect(re.search(r'showcase§r took [\d.]+ ms of each tick', one[0]) and any(re.search(r'^§eon_command§r [\d.]+ ms a tick: \d+ calls?, [\d.]+ ms each, the longest [\d.]+ ms$', c) for c in one) and re.search(r'It took [\d.]+ ms to start$', one[-1]),
+           f'and what one of them does with it, and how long it took to start ({one})')
     expect(any('There is no plugin nobody' in c for c in none) and any('Usage: /plugins' in c for c in not_for), f'not of one there is not, and not to everybody ({none}, {not_for})')
 
     # A newer version from the network, and back to the one before.
