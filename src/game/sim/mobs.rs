@@ -78,9 +78,9 @@ pub(super) struct Mobs {
     pub frames: BTreeMap<[i32; 3], Vec<i32>>,
     /// The mobs each player has been shown, lowest id first.
     pub seen: FxHashMap<i32, Vec<i32>>,
-    /// The items, orbs, falling blocks and lit TNT each player has been shown
+    /// The items, orbs, falling blocks and lit TNT each player has been shown, lowest id first
     /// (`Sim::track_entities`). Kept here so that it goes with the level.
-    pub seen_entities: HashMap<i32, HashSet<i32>>,
+    pub seen_entities: FxHashMap<i32, Vec<i32>>,
     /// The items, orbs, falling blocks and lit TNT that ride something or carry something
     /// (sim/stacks.rs), and those that got off since clients last heard.
     pub stacked: BTreeSet<i32>,

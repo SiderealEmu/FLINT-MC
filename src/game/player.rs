@@ -798,12 +798,16 @@ impl Player {
 
     #[inline]
     pub fn send(&self, ev: super::Event) {
+        self.send_shared(Arc::new(ev));
+    }
+
+    /// Send what others are sent as well.
+    pub fn send_shared(&self, ev: Arc<super::Event>) {
         if let Some(pos) = ev.places() {
             self.placed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             self.placed_facing.store(pos.yaw.to_bits(), std::sync::atomic::Ordering::Relaxed);
         }
         self.guard.hears(&ev);
-        let ev = Arc::new(ev);
         if let Some(t) = &self.tape {
             t.take_shown(self.snap.id, self.snap.dim, &ev);
         }
