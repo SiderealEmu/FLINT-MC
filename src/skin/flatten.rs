@@ -99,6 +99,13 @@ pub fn to_java(src: &Source) -> Option<JavaSkin> {
     Some(JavaSkin { image, slim })
 }
 
+/// Whether the body and the legs of a skin are where classic skins of today have them.
+pub fn is_laid_out(src: &Source) -> bool {
+    let (Some(plain), Some(drawn)) = (standard(src.image).filter(|_| src.image.w == src.image.h), to_java(src)) else { return false };
+    let parts = PARTS.iter().filter(|p| ["body", "jacket", "rightleg", "leftleg", "rightpants", "leftpants"].contains(&p.0));
+    parts.flat_map(|&(_, u, v, w, h, d)| faces(u, v, w, h, d)).all(|[x, y, w, h]| (y..y + h).all(|y| (x..x + w).all(|x| plain.get(x, y) == drawn.image.get(x, y))))
+}
+
 /// The image read as a standard skin: 64×64 or old 64×32, or twice that size (128×128
 /// classic skins exist on Bedrock), brought down to Java's size.
 fn standard(img: &Image) -> Option<Image> {

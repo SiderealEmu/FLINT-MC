@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.100.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.101.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [JavaScript and TypeScript](js/README.md), one for
 [Python](python/README.md), and example plugins.
 
@@ -4173,6 +4173,24 @@ of the body done by then, or it turns back.) One that loops, or stays at its end
 Only looks change: the player's box, reach and speed stay. `on_blow` says when a player strikes, at
 somebody or at nothing, and how far the weapon had recharged. The
 [`duel`](examples/duel/src/lib.rs) example has a greatsword with three blows that follow each other.
+
+### Players see their own body
+
+Through their own eyes the game shows players a hand and nothing else. With one line in `content()`
+they look down and see themselves, with what they wear, walking, sneaking and sitting as they do:
+
+```rust
+Content::new().own_body()
+```
+
+- **Bedrock** players need nothing for it. A character creator's skin has a layout that the server's
+  pack cannot know: such a body is drawn in the colours of its shirt, trousers and shoes. Patterns on
+  armour (trims) do not show.
+- **Java** players see it with the [companion mod](../companion/README.md); without it nothing changes.
+- Head and arms are left out: the hand and what it holds are the game's own, as ever. While somebody
+  swims, crawls, glides or sleeps there is no body to see.
+- `player.show_own_body(false)` turns it off for one player, until they leave. Write down who wants
+  that, and say it again in `on_join`.
 
 ### Menus and the screen
 

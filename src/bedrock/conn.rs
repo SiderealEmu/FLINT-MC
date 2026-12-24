@@ -33,6 +33,7 @@ mod cmdlist;
 mod decor;
 mod locator;
 mod mob_list;
+mod own_body;
 mod plugin_menu;
 mod resume;
 mod scene;
@@ -331,6 +332,7 @@ struct Conn {
     sword_place: SwordPlace,
     no_crosshair: bool,
     events: Option<crate::game::EventRx>,
+    own_body: own_body::OwnBody,
     /// This player's skin and device, as other Bedrock clients will see them.
     profile: Option<Arc<BedrockProfile>>,
     /// The player's skin as a Java skin while it still has to be signed for Java viewers
@@ -659,6 +661,7 @@ impl Conn {
             sword_place,
             no_crosshair: false,
             events: None,
+            own_body: Default::default(),
             profile: None,
             unsigned_skin: None,
             skin_task: None,
@@ -833,6 +836,7 @@ impl Conn {
             self.tune_turn();
             self.unveil_turn();
             self.screens_turn();
+            self.own_body_turn();
             self.pictures_turn();
             self.split_drain();
             self.flush_batch();
@@ -1509,6 +1513,7 @@ impl Conn {
                 let kind = r.zz32().map_err(derr)?;
                 let screen = if r.bool().map_err(derr)? { Some(r.u32_le().map_err(derr)?) } else { None };
                 if kind == 2 && screen == Some(self.loading_screen) {
+                    self.own_body.due = None;
                     let tick = self.clock.moves();
                     self.tell_clock(tick);
                     self.game.send(ToGame::Move { id: self.id, pos: self.pos, placed: self.placed, turns: false });
@@ -3837,6 +3842,7 @@ impl Conn {
                 });
             }
             Event::PlayerMove { id, play } => self.player_move(*id, *play),
+            Event::OwnBody { shown } => self.show_own_body(*shown),
             Event::ToMod { .. } => {}
             Event::SpinAttack { id, on } => self.spin_attack(*id, *on),
             Event::Shoulders { id, shoulders } => {

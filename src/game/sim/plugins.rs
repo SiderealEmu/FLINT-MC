@@ -2214,6 +2214,12 @@ impl pl::Host for Sim {
         self.plug_hide(id, Some(seen_by))
     }
 
+    fn show_own_body(&mut self, id: i32, shown: bool) {
+        if let Some(p) = self.players.get(&id).filter(|_| pl::content::get().is_some_and(|c| c.own_body)) {
+            p.send(Event::OwnBody { shown });
+        }
+    }
+
     fn set_unnoticed_by(&mut self, id: i32, by: pl::Onlookers) {
         self.plug_unnoticed(id, by)
     }

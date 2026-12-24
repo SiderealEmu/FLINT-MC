@@ -8,6 +8,8 @@ import io.github.siderealemu.flint.companion.Looks;
 import io.github.siderealemu.flint.companion.Moves;
 import io.github.siderealemu.flint.companion.MovesAnswerPayload;
 import io.github.siderealemu.flint.companion.MovesPayload;
+import io.github.siderealemu.flint.companion.OwnBody;
+import io.github.siderealemu.flint.companion.OwnBodyPayload;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientConfigurationPacketListenerImpl;
 import net.minecraft.client.multiplayer.CommonListenerCookie;
@@ -29,6 +31,7 @@ public abstract class ConfigurationMixin {
     private void flint$begin(Minecraft minecraft, Connection connection, CommonListenerCookie cookie, CallbackInfo ci) {
         Companion.forget();
         Moves.forget();
+        OwnBody.forget();
     }
 
     @Inject(method = "handleCustomPayload(Lnet/minecraft/network/protocol/common/custom/CustomPacketPayload;)V", at = @At("HEAD"), cancellable = true)
@@ -40,6 +43,9 @@ public abstract class ConfigurationMixin {
             ci.cancel();
         } else if (payload instanceof LookPayload look) {
             Looks.take(look);
+            ci.cancel();
+        } else if (payload instanceof OwnBodyPayload body) {
+            OwnBody.take(body);
             ci.cancel();
         } else if (payload instanceof MovesPayload moves) {
             if (Moves.take(moves)) {
