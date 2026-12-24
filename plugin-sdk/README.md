@@ -3698,6 +3698,11 @@ Content::new()
   would stay for good. The owner can start without the plugin (its id in `plugins/off.txt`),
   or with vanilla's files alone (`--safeMode`).
 
+Nobody appears on top of a huge tree or a pillar of rock in such land: as soon as a plugin shapes it
+(with files like these, with something that grows on the surface, or by making the land itself), Flint
+looks for safe ground for new players and for those who come back without a bed. A plugin has nothing
+to do for that. Trees are known by the tags `leaves` and `logs`, so put blocks of your own into them.
+
 ### Worlds of your own
 
 A plugin can make a world while the server runs and everybody plays on: an arena for each

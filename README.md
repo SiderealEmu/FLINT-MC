@@ -125,6 +125,9 @@ shows what's left.
 
 ## Getting started
 
+New to running a server? The [setup guide](docs/getting-started.md) goes through every step, from the
+download to backups and plugins. In short:
+
 1. **Download** the [development build](https://github.com/SiderealEmu/FLINT-MC/releases/tag/dev-build)
    for Windows, Linux or a Mac with Apple silicon. It is the newest version that passed every
    check. On Linux and macOS, make the file runnable with `chmod +x`. You can also build Flint
@@ -165,7 +168,7 @@ The big plans, in roughly this order:
 - [Benchmarks](docs/benchmarks.md): all the numbers, measured again every week, and the
   [stress scenes](docs/stress.md): big redstone machines, blasts, floods and crowds of mobs.
 - [To-do list](TODO.md): what's done and what's left.
-- Guides: [skins](docs/skins.md), [cross-save](docs/cross-save.md), [combat](docs/combat.md),
+- Guides: [setting up a server](docs/getting-started.md), [skins](docs/skins.md), [cross-save](docs/cross-save.md), [combat](docs/combat.md),
   [anti-cheat](docs/anti-cheat.md), [replays](docs/replays.md), [consoles](docs/consoles.md),
   [live updates](docs/live-updates.md), [backups](docs/backups.md),
   [history and rollbacks](docs/rollbacks.md) and
