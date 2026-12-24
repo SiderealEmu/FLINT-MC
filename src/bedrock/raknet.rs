@@ -47,6 +47,24 @@ const FRAME_HEADER: usize = 1 + 2 + 3 + 3 + 1 + 4 + 2 + 4;
 const MAX_SPLIT_PARTS: u32 = 8192;
 const MAX_SPLITS_IN_FLIGHT: usize = 16;
 const ORDER_WINDOW: u32 = 4096;
+/// Bytes of a client's messages that may wait for their missing parts or for their turn:
+/// while it logs in, and once it plays.
+const HELD_AT_LOGIN: usize = 4 << 20;
+const HELD_IN_GAME: usize = 16 << 20;
+/// What each waiting piece takes besides its bytes.
+const PIECE: usize = 64;
+/// Datagrams reported missing at once.
+const MAX_NACKS: usize = 4096;
+/// Datagrams named in one ACK or NACK (it has to fit in a datagram itself).
+const RANGES: usize = 256;
+/// Pings are left unanswered while this much waits to be sent.
+const BUSY: usize = 64 << 10;
+/// Answers to a client that asks to connect.
+const MAX_ACCEPTS: u8 = 8;
+/// A client that acknowledges nothing for this long is gone, whatever else it says.
+const PATIENCE: Duration = Duration::from_secs(30);
+/// Nobody is sent more than this ahead of what they acknowledged.
+const MAX_BACKLOG: usize = 64 << 20;
 /// Congestion window, in datagrams in flight.
 const START_CWND: f64 = 64.0;
 const MIN_CWND: f64 = 8.0;
@@ -89,9 +107,25 @@ fn put_u24(out: &mut Vec<u8>, v: u32) {
     out.bytes(&v.to_le_bytes()[..3]);
 }
 
+/// Proof that a client gets what is sent to its address: a number only this server can work
+/// out, sent there with the first answer and asked back with the second request.
+pub struct Cookies(std::hash::RandomState);
+
+impl Cookies {
+    pub fn new() -> Self {
+        Self(std::hash::RandomState::new())
+    }
+
+    fn of(&self, peer: &SocketAddr) -> u32 {
+        use std::hash::BuildHasher;
+        self.0.hash_one(peer) as u32
+    }
+}
+
 /// Handle an offline (unconnected) message. Returns the reply, if any, and for
-/// OpenConnectionRequest2 the negotiated MTU (meaning: create a session).
-pub fn offline(data: &[u8], peer: &SocketAddr, server_guid: u64, motd: impl Fn() -> String) -> Option<(Vec<u8>, Option<u16>)> {
+/// OpenConnectionRequest2 the negotiated MTU (meaning: create a session). `careful`: only
+/// clients that show their cookie get a session (asked for when many are under way).
+pub fn offline(data: &[u8], peer: &SocketAddr, server_guid: u64, cookies: &Cookies, careful: bool, motd: impl Fn() -> String) -> Option<(Vec<u8>, Option<u16>)> {
     let mut r = Reader::new(data);
     let id = r.u8().ok()?;
     match id {
@@ -128,12 +162,25 @@ pub fn offline(data: &[u8], peer: &SocketAddr, server_guid: u64, motd: impl Fn()
             out.u8(ID_OPEN_CONNECTION_REPLY_1);
             out.bytes(&MAGIC);
             out.bytes(&server_guid.to_be_bytes());
-            out.u8(0); // no security
+            out.u8(careful as u8);
+            if careful {
+                out.bytes(&cookies.of(peer).to_be_bytes());
+            }
             out.u16_be(mtu);
             Some((out, None))
         }
         ID_OPEN_CONNECTION_REQUEST_2 => {
             if r.take(16).ok()? != MAGIC {
+                return None;
+            }
+            // An address (7 bytes, or 29), the MTU and the client's number; before them, when
+            // the client was given a cookie, the cookie and whether it can encrypt.
+            if matches!(r.remaining(), 22 | 44) {
+                if r.take(4).ok()? != cookies.of(peer).to_be_bytes() {
+                    return None;
+                }
+                r.skip(1).ok()?;
+            } else if careful {
                 return None;
             }
             skip_addr(&mut r).ok()?;
@@ -151,9 +198,10 @@ pub fn offline(data: &[u8], peer: &SocketAddr, server_guid: u64, motd: impl Fn()
     }
 }
 
+/// A message in parts: only those that came take room.
 struct Split {
-    parts: Vec<Option<Vec<u8>>>,
-    have: u32,
+    parts: BTreeMap<u32, Vec<u8>>,
+    count: u32,
 }
 
 struct Sent {
@@ -174,6 +222,10 @@ pub struct Session {
     order_expected: u32,
     order_queue: BTreeMap<u32, Vec<u8>>,
     splits: HashMap<u16, Split>,
+    /// Bytes in `order_queue` and `splits`, and how many may be.
+    held: usize,
+    may_hold: usize,
+    accepts: u8,
     // send side
     send_seq: u32,
     reliable_index: u32,
@@ -194,6 +246,8 @@ pub struct Session {
     /// Losses of datagrams sent before this sequence number belong to a loss already
     /// answered (the window shrinks once per round trip, not once per lost datagram).
     recovery_seq: u32,
+    /// When the client last acknowledged something, or had nothing to acknowledge.
+    progress: Instant,
     pub connected: bool,
     pub closed: bool,
     pub last_recv: Instant,
@@ -212,6 +266,9 @@ impl Session {
             order_expected: 0,
             order_queue: BTreeMap::new(),
             splits: HashMap::new(),
+            held: 0,
+            may_hold: HELD_AT_LOGIN,
+            accepts: 0,
             send_seq: 0,
             reliable_index: 0,
             order_index: 0,
@@ -226,6 +283,7 @@ impl Session {
             cwnd: START_CWND,
             ssthresh: MAX_CWND,
             recovery_seq: 0,
+            progress: Instant::now(),
             connected: false,
             closed: false,
             last_recv: Instant::now(),
@@ -241,8 +299,9 @@ impl Session {
         }
         let mut r = Reader::new(&data[1..]);
         if flags & FLAG_ACK != 0 {
-            for seq in read_ranges(&mut r)? {
+            for seq in self.named(&mut r)? {
                 if let Some(s) = self.unacked.remove(&seq) {
+                    self.progress = Instant::now();
                     self.rtt_sample(s.at.elapsed());
                     // Slow start, then one more datagram per window's worth of ACKs.
                     let grow = if self.cwnd < self.ssthresh { 1.0 } else { 1.0 / self.cwnd };
@@ -252,7 +311,12 @@ impl Session {
             return Ok(());
         }
         if flags & FLAG_NACK != 0 {
-            for seq in read_ranges(&mut r)? {
+            // Nobody can know yet that what was sent a moment ago is missing.
+            let young = self.srtt.map_or(Duration::from_millis(5), |t| t / 2);
+            for seq in self.named(&mut r)? {
+                if self.unacked.get(&seq).is_none_or(|s| s.at.elapsed() < young) {
+                    continue;
+                }
                 if let Some(s) = self.unacked.remove(&seq) {
                     self.lost(seq);
                     self.resend(s.data);
@@ -263,12 +327,13 @@ impl Session {
         let seq = u24(&mut r)?;
         self.acks.push(seq);
         match self.highest_seq {
-            Some(h) if seq > h + 1 && seq - h < 1024 => {
-                self.nacks.extend(h + 1..seq);
-                self.highest_seq = Some(seq);
-            }
-            Some(h) if seq <= h => {
+            Some(h) if seq == h || seq_before(seq, h) => {
                 self.nacks.retain(|&n| n != seq);
+            }
+            Some(h) if ahead(seq, h) < 1024 => {
+                let room = MAX_NACKS.saturating_sub(self.nacks.len());
+                self.nacks.extend((1..ahead(seq, h)).map(|i| (h + i) & U24).take(room));
+                self.highest_seq = Some(seq);
             }
             _ => self.highest_seq = Some(seq),
         }
@@ -309,12 +374,12 @@ impl Session {
         let body = r.take(len)?;
 
         if let Some(ri) = rindex {
-            if ri < self.reliable_window_start || self.reliable_seen.contains_key(&ri) {
+            if seq_before(ri, self.reliable_window_start) || self.reliable_seen.contains_key(&ri) {
                 return Ok(()); // duplicate
             }
             self.reliable_seen.insert(ri, ());
             while self.reliable_seen.remove(&self.reliable_window_start).is_some() {
-                self.reliable_window_start += 1;
+                self.reliable_window_start = (self.reliable_window_start + 1) & U24;
             }
             if self.reliable_seen.len() > 8192 {
                 return Err(DecodeError("reliable window overflow"));
@@ -330,21 +395,22 @@ impl Session {
                 if !self.splits.contains_key(&id) && self.splits.len() >= MAX_SPLITS_IN_FLIGHT {
                     return Err(DecodeError("too many splits"));
                 }
-                let s = self.splits.entry(id).or_insert_with(|| Split { parts: vec![None; count as usize], have: 0 });
-                if s.parts.len() != count as usize {
+                let s = self.splits.entry(id).or_insert_with(|| Split { parts: BTreeMap::new(), count });
+                if s.count != count {
                     return Err(DecodeError("split count changed"));
                 }
-                if s.parts[index as usize].is_none() {
-                    s.parts[index as usize] = Some(body.to_vec());
-                    s.have += 1;
+                if let std::collections::btree_map::Entry::Vacant(v) = s.parts.entry(index) {
+                    self.held += body.len() + PIECE;
+                    v.insert(body.to_vec());
                 }
-                if s.have < count {
-                    return Ok(());
+                if (s.parts.len() as u32) < count {
+                    return self.check_held();
                 }
-                let s = self.splits.remove(&id).unwrap();
-                let mut whole = Vec::with_capacity(s.parts.iter().map(|p| p.as_ref().map_or(0, |p| p.len())).sum());
-                for p in s.parts {
-                    whole.extend_from_slice(&p.unwrap());
+                let parts = self.splits.remove(&id).map(|s| s.parts).unwrap_or_default();
+                let mut whole = Vec::with_capacity(parts.values().map(|p| p.len()).sum());
+                for p in parts.into_values() {
+                    self.held -= p.len() + PIECE;
+                    whole.extend_from_slice(&p);
                 }
                 whole
             }
@@ -354,18 +420,58 @@ impl Session {
             (true, Some(oi)) => {
                 if oi == self.order_expected {
                     self.message(body, out);
-                    self.order_expected += 1;
+                    self.order_expected = (self.order_expected + 1) & U24;
                     while let Some(b) = self.order_queue.remove(&self.order_expected) {
+                        self.held -= b.len() + PIECE;
                         self.message(b, out);
-                        self.order_expected += 1;
+                        self.order_expected = (self.order_expected + 1) & U24;
                     }
-                } else if oi > self.order_expected && oi - self.order_expected < ORDER_WINDOW {
-                    self.order_queue.insert(oi, body);
+                } else if ahead(oi, self.order_expected) < ORDER_WINDOW {
+                    self.held += body.len() + PIECE;
+                    if let Some(old) = self.order_queue.insert(oi, body) {
+                        self.held -= old.len() + PIECE;
+                    }
+                    return self.check_held();
                 }
             }
             _ => self.message(body, out),
         }
         Ok(())
+    }
+
+    fn check_held(&self) -> DResult<()> {
+        if self.held > self.may_hold {
+            return Err(DecodeError("too much waits for missing datagrams"));
+        }
+        Ok(())
+    }
+
+    /// The player is in the game: more may be under way.
+    pub fn logged_in(&mut self) {
+        self.may_hold = HELD_IN_GAME;
+    }
+
+    /// The client takes nothing in any more, though it may still talk.
+    pub fn stuck(&self) -> bool {
+        !self.unacked.is_empty() && self.progress.elapsed() > PATIENCE || self.queued > MAX_BACKLOG
+    }
+
+    /// The datagrams in flight that an ACK or NACK names.
+    fn named(&self, r: &mut Reader) -> DResult<Vec<u32>> {
+        let mut v = Vec::new();
+        for _ in 0..r.u16_be()? {
+            let single = r.u8()? != 0;
+            let a = u24(r)?;
+            let b = if single { a } else { u24(r)? };
+            if b < a {
+                return Err(DecodeError("bad ack range"));
+            }
+            v.extend(self.unacked.range(a..=b).map(|(k, _)| *k));
+            if v.len() > 2 * MAX_CWND as usize {
+                return Err(DecodeError("the same datagrams named again and again"));
+            }
+        }
+        Ok(v)
     }
 
     /// A complete, ordered message: connection control or game data.
@@ -377,7 +483,7 @@ impl Session {
                     out.push(body);
                 }
             }
-            ID_CONNECTED_PING => {
+            ID_CONNECTED_PING if self.queued < BUSY => {
                 let mut r = Reader::new(&body[1..]);
                 if let Ok(t) = r.i64_be() {
                     let mut m = Vec::with_capacity(17);
@@ -387,7 +493,8 @@ impl Session {
                     self.send_unreliable(m);
                 }
             }
-            ID_CONNECTION_REQUEST => {
+            ID_CONNECTION_REQUEST if !self.connected && self.accepts < MAX_ACCEPTS => {
+                self.accepts += 1;
                 let mut r = Reader::new(&body[1..]);
                 let _guid = r.i64_be();
                 let time = r.i64_be().unwrap_or(0);
@@ -516,18 +623,22 @@ impl Session {
         if !self.acks.is_empty() {
             self.acks.sort_unstable();
             self.acks.dedup();
-            let mut d = vec![0xc0];
-            write_ranges(&mut d, &self.acks);
+            for some in self.acks.chunks(RANGES) {
+                let mut d = vec![0xc0];
+                write_ranges(&mut d, some);
+                dgrams.push(d);
+            }
             self.acks.clear();
-            dgrams.push(d);
         }
         if !self.nacks.is_empty() {
             self.nacks.sort_unstable();
             self.nacks.dedup();
-            let mut d = vec![0xa0];
-            write_ranges(&mut d, &self.nacks);
+            for some in self.nacks.chunks(RANGES) {
+                let mut d = vec![0xa0];
+                write_ranges(&mut d, some);
+                dgrams.push(d);
+            }
             self.nacks.clear();
-            dgrams.push(d);
         }
         // Retransmit anything not acknowledged in time, first. A timeout also backs the
         // timer off, so a client that is only slow is not flooded with copies.
@@ -575,6 +686,9 @@ impl Session {
         self.send_seq = (self.send_seq + 1) & 0xff_ffff;
         d[1..4].copy_from_slice(&seq.to_le_bytes()[..3]);
         out.push(d.clone());
+        if self.unacked.is_empty() {
+            self.progress = now;
+        }
         self.unacked.insert(seq, Sent { data: d, at: now });
     }
 
@@ -591,21 +705,6 @@ impl Session {
     pub fn disconnect(&mut self) {
         self.send(vec![ID_DISCONNECT]);
     }
-}
-
-fn read_ranges(r: &mut Reader) -> DResult<Vec<u32>> {
-    let n = r.u16_be()?;
-    let mut v = Vec::new();
-    for _ in 0..n {
-        let single = r.u8()? != 0;
-        let a = u24(r)?;
-        let b = if single { a } else { u24(r)? };
-        if b < a || b - a > 8192 {
-            return Err(DecodeError("bad ack range"));
-        }
-        v.extend(a..=b);
-    }
-    Ok(v)
 }
 
 fn write_ranges(out: &mut Vec<u8>, sorted: &[u32]) {
@@ -634,9 +733,17 @@ fn write_ranges(out: &mut Vec<u8>, sorted: &[u32]) {
     out[pos..pos + 2].copy_from_slice(&n.to_be_bytes());
 }
 
-/// `a` comes before `b` in 24-bit datagram sequence order.
+/// RakNet's numbers have 24 bits and start again after the last.
+const U24: u32 = 0xff_ffff;
+
+/// How far `a` is ahead of `b` in that order.
+fn ahead(a: u32, b: u32) -> u32 {
+    a.wrapping_sub(b) & U24
+}
+
+/// `a` comes before `b` in that order.
 fn seq_before(a: u32, b: u32) -> bool {
-    a != b && (b.wrapping_sub(a) & 0xff_ffff) < 0x80_0000
+    a != b && ahead(b, a) < 0x80_0000
 }
 
 fn now_ms() -> i64 {
@@ -660,6 +767,158 @@ mod tests {
         let mut d = vec![FLAG_VALID | flag];
         write_ranges(&mut d, seqs);
         s.receive(&d, &mut Vec::new()).unwrap();
+    }
+
+    /// What is in flight was sent a while ago.
+    fn aged(s: &mut Session) {
+        for v in s.unacked.values_mut() {
+            v.at -= Duration::from_millis(50);
+        }
+    }
+
+    /// A datagram with one reliable ordered frame, a part of a message if `split`.
+    fn datagram(seq: u32, reliable: u32, order: u32, split: Option<(i32, u16, i32)>, body: &[u8]) -> Vec<u8> {
+        let mut d = vec![FLAG_VALID];
+        put_u24(&mut d, seq);
+        d.u8((RELIABLE_ORDERED << 5) | if split.is_some() { 0x10 } else { 0 });
+        d.u16_be((body.len() * 8) as u16);
+        put_u24(&mut d, reliable);
+        put_u24(&mut d, order);
+        d.u8(0);
+        if let Some((count, id, index)) = split {
+            d.i32_be(count);
+            d.u16_be(id);
+            d.i32_be(index);
+        }
+        d.bytes(body);
+        d
+    }
+
+    #[test]
+    fn messages_arrive_whole_and_in_order() {
+        let mut s = session();
+        s.connected = true;
+        let mut out = Vec::new();
+        s.receive(&datagram(0, 0, 1, None, &[0xfe, 3]), &mut out).unwrap();
+        s.receive(&datagram(1, 1, 0, Some((2, 7, 1)), &[2]), &mut out).unwrap();
+        assert!(out.is_empty() && s.held > 0);
+        s.receive(&datagram(2, 2, 0, Some((2, 7, 0)), &[0xfe, 1]), &mut out).unwrap();
+        assert_eq!(out, [vec![0xfe, 1, 2], vec![0xfe, 3]]);
+        assert_eq!(s.held, 0);
+    }
+
+    #[test]
+    fn numbers_start_again_after_the_last() {
+        let mut s = session();
+        s.connected = true;
+        (s.highest_seq, s.reliable_window_start, s.order_expected) = (Some(U24 - 1), U24, U24);
+        let mut out = Vec::new();
+        s.receive(&datagram(U24, U24, U24, None, &[0xfe, 1]), &mut out).unwrap();
+        s.receive(&datagram(2, 1, 1, None, &[0xfe, 3]), &mut out).unwrap();
+        assert_eq!(s.nacks, [0, 1]);
+        s.receive(&datagram(0, 0, 0, None, &[0xfe, 2]), &mut out).unwrap();
+        s.receive(&datagram(3, U24, U24, None, &[0xfe, 1]), &mut out).unwrap();
+        assert_eq!(out, [[0xfe, 1], [0xfe, 2], [0xfe, 3]], "each once, in order");
+        assert_eq!(s.nacks, [1]);
+    }
+
+    #[test]
+    fn messages_that_never_become_whole_take_little_room() {
+        let mut s = session();
+        // Parts of many are named, one of each comes: only that one takes room.
+        s.receive(&datagram(0, 0, 0, Some((8192, 0, 8191)), &[1; 100]), &mut Vec::new()).unwrap();
+        assert_eq!(s.held, 100 + PIECE);
+        let mut n = 1;
+        while s.receive(&datagram(n, n, n, None, &[0xfe; 1300]), &mut Vec::new()).is_ok() {
+            n += 1;
+            assert!(n < 4096, "never told to stop");
+        }
+        assert!(s.held <= HELD_AT_LOGIN + 2000, "{} bytes held", s.held);
+    }
+
+    #[test]
+    fn a_client_that_acknowledges_nothing_is_given_up() {
+        let mut s = session();
+        assert!(!s.stuck());
+        s.send(vec![0xfe; 100]);
+        s.flush();
+        assert!(!s.stuck());
+        s.progress -= PATIENCE * 2;
+        assert!(s.stuck());
+        let all: Vec<u32> = s.unacked.keys().copied().collect();
+        reply(&mut s, FLAG_ACK, &all);
+        assert!(!s.stuck());
+        while s.queued <= MAX_BACKLOG {
+            s.send(vec![0xfe; 1 << 20]);
+        }
+        assert!(s.stuck(), "nor may all that waits for it fill the memory");
+    }
+
+    #[test]
+    fn answers_and_repeats_are_limited() {
+        let mut s = session();
+        let mut hello = vec![ID_CONNECTION_REQUEST];
+        hello.extend([0; 17]);
+        for i in 0..100 {
+            s.receive(&datagram(i, i, i, None, &hello), &mut Vec::new()).unwrap();
+        }
+        assert_eq!(s.queue.len(), MAX_ACCEPTS as usize);
+        for i in 100..4000 {
+            s.receive(&datagram(i * 1000, i, i, None, &[ID_CONNECTED_PING, 0, 0, 0, 0, 0, 0, 0, 0]), &mut Vec::new()).unwrap();
+        }
+        assert!(s.queued < BUSY + 1000);
+        assert!(s.nacks.len() <= MAX_NACKS);
+        assert!(s.flush().iter().all(|d| d.len() <= 1400), "all fit in a datagram");
+        // The same datagrams named over and over in one ACK or NACK.
+        aged(&mut s);
+        let mut again = vec![FLAG_VALID | FLAG_NACK];
+        again.u16_be(300);
+        for _ in 0..300 {
+            again.u8(0);
+            put_u24(&mut again, 0);
+            put_u24(&mut again, U24);
+        }
+        let before = s.unacked.len();
+        let _ = s.receive(&again, &mut Vec::new());
+        assert!(s.pending_out.len() <= before, "each is sent once more at most");
+    }
+
+    #[test]
+    fn cookies_are_asked_for_when_many_connect() {
+        let (a, b): (SocketAddr, SocketAddr) = ("10.0.0.1:5000".parse().unwrap(), "10.0.0.2:5000".parse().unwrap());
+        let cookies = Cookies::new();
+        let ask = |d: &[u8], peer: &SocketAddr, careful: bool| offline(d, peer, 1, &cookies, careful, String::new);
+        let mut one = vec![ID_OPEN_CONNECTION_REQUEST_1];
+        one.bytes(&MAGIC);
+        one.u8(11);
+        one.resize(1400, 0);
+        let two = |cookie: Option<&[u8]>, addr: &SocketAddr| {
+            let mut d = vec![ID_OPEN_CONNECTION_REQUEST_2];
+            d.bytes(&MAGIC);
+            if let Some(c) = cookie {
+                d.bytes(c);
+                d.u8(0);
+            }
+            write_addr(&mut d, addr);
+            d.u16_be(1400);
+            d.i64_be(77);
+            d
+        };
+        let v6: SocketAddr = "[::1]:19132".parse().unwrap();
+        let (calm, _) = ask(&one, &a, false).unwrap();
+        assert_eq!((calm[25], calm.len()), (0, 28));
+        for to in [&a, &v6] {
+            assert_eq!(ask(&two(None, to), &a, false).unwrap().1, Some(1400));
+            assert!(ask(&two(None, to), &a, true).is_none());
+        }
+        let (busy, _) = ask(&one, &a, true).unwrap();
+        assert_eq!((busy[25], busy.len()), (1, 32));
+        let cookie = &busy[26..30];
+        for to in [&a, &v6] {
+            assert_eq!(ask(&two(Some(cookie), to), &a, true).unwrap().1, Some(1400));
+            assert_eq!(ask(&two(Some(cookie), to), &a, false).unwrap().1, Some(1400), "also when it is calm again");
+            assert!(ask(&two(Some(cookie), to), &b, true).is_none(), "somebody else's cookie");
+        }
     }
 
     #[test]
@@ -692,12 +951,17 @@ mod tests {
             s.send(vec![0xfe; 600]);
         }
         let first = seqs(&s.flush());
+        aged(&mut s);
         reply(&mut s, FLAG_NACK, &first[..10]);
         assert_eq!(s.cwnd, START_CWND / 2.0, "ten losses in one window shrink it once");
         let out = s.flush();
         assert_eq!(seqs(&out).len(), 10, "the lost datagrams again, nothing new: 64 still in flight");
         // A loss of a datagram sent after the first reduction counts again.
         let resent = seqs(&out);
+        reply(&mut s, FLAG_NACK, &resent[..1]);
+        assert_eq!(s.cwnd, START_CWND / 2.0, "but nobody can miss it before it had time to arrive");
+        assert!(s.pending_out.is_empty());
+        aged(&mut s);
         reply(&mut s, FLAG_NACK, &resent[..1]);
         assert_eq!(s.cwnd, START_CWND / 4.0);
     }

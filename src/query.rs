@@ -21,6 +21,9 @@ pub struct Info {
     pub host_ip: String,
 }
 
+/// Tokens remembered at once.
+const MAX_CHALLENGES: usize = 16384;
+
 struct Challenge {
     token: i32,
     session: [u8; 4],
@@ -152,6 +155,11 @@ pub async fn listen(java_bind: &str, query_port: i64, mut info: Info, game: Game
             }
             let reply = match p[2] {
                 9 => {
+                    // Whoever asks from ever new addresses pushes the others' tokens out, not
+                    // the memory.
+                    if challenges.len() >= MAX_CHALLENGES && !challenges.contains_key(&from) {
+                        challenges.clear();
+                    }
                     // Bytes past the end of a short packet read as whatever the buffer holds
                     // in vanilla; zeros here.
                     let mut session = [0u8; 4];

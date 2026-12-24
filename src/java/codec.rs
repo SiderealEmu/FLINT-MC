@@ -7,6 +7,8 @@ use bytes::{Buf, BytesMut};
 use std::io;
 
 const MAX_FRAME: usize = 2 * 1024 * 1024;
+/// The same for someone who has yet to say who they are: names and keys, nothing large.
+const MAX_LOGIN_FRAME: usize = 32 * 1024;
 const MAX_UNCOMPRESSED: usize = 8 * 1024 * 1024;
 
 pub struct FrameReader {
@@ -14,11 +16,17 @@ pub struct FrameReader {
     compression: bool,
     scratch: Vec<u8>,
     cipher: Option<super::cfb8::Cfb8>,
+    max_frame: usize,
 }
 
 impl FrameReader {
     pub fn new() -> Self {
-        Self { buf: BytesMut::with_capacity(1024), compression: false, scratch: Vec::new(), cipher: None }
+        Self { buf: BytesMut::with_capacity(1024), compression: false, scratch: Vec::new(), cipher: None, max_frame: MAX_LOGIN_FRAME }
+    }
+
+    /// The player is known and may send packets of any size the game has.
+    pub fn logged_in(&mut self) {
+        self.max_frame = MAX_FRAME;
     }
 
     /// Decrypt everything from here on, including bytes already buffered.
@@ -53,7 +61,7 @@ impl FrameReader {
     pub fn resume(buffered: &[u8], compression: bool, cipher: Option<([u8; 16], [u8; 16])>) -> Self {
         let mut buf = BytesMut::with_capacity(buffered.len().max(1024));
         buf.extend_from_slice(buffered);
-        Self { buf, compression, scratch: Vec::new(), cipher: cipher.map(|(k, iv)| super::cfb8::Cfb8::new(&k, &iv)) }
+        Self { buf, compression, scratch: Vec::new(), cipher: cipher.map(|(k, iv)| super::cfb8::Cfb8::new(&k, &iv)), max_frame: MAX_FRAME }
     }
 
     /// Try to take one complete packet out of the buffer. Returns the packet bytes
@@ -67,7 +75,7 @@ impl FrameReader {
                 Err(_) => return Err(io::Error::new(io::ErrorKind::InvalidData, "bad frame length")),
             }
         };
-        if len > MAX_FRAME {
+        if len > self.max_frame {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "frame too large"));
         }
         if self.buf.len() < hdr + len {
@@ -317,6 +325,24 @@ mod shared_tests {
 
     /// Copying stretches of shared packets writes what framing each one by itself writes,
     /// whatever a client skips and whichever thresholds the two have.
+    #[test]
+    fn only_players_send_large_packets() {
+        let read = |logged_in: bool, len: usize| {
+            let mut rd = FrameReader::new();
+            if logged_in {
+                rd.logged_in();
+            }
+            rd.buf.extend_from_slice(&{
+                let mut head = Vec::new();
+                head.uvar(len as u32);
+                head
+            });
+            rd.next().map(|p| p.is_some()).is_ok()
+        };
+        assert!(read(false, 20_000) && !read(false, 100_000));
+        assert!(read(true, 100_000) && !read(true, 3 << 20));
+    }
+
     #[test]
     fn shared_packets_are_the_same_bytes() {
         let mut rng = fastrand::Rng::with_seed(11);

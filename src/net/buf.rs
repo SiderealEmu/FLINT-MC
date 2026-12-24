@@ -15,6 +15,11 @@ impl fmt::Display for DecodeError {
     }
 }
 impl std::error::Error for DecodeError {}
+impl From<crate::nbt::NbtError> for DecodeError {
+    fn from(e: crate::nbt::NbtError) -> DecodeError {
+        DecodeError(e.0)
+    }
+}
 
 pub type DResult<T> = Result<T, DecodeError>;
 
