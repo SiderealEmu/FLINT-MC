@@ -860,6 +860,7 @@ pub fn tick_effects(m: &mut Mob, cx: &mut Cx) {
             effect::WITHER => {
                 hurt(m, cx, Damage::of(DamageKind::Wither), 1.0);
             }
+            effect::FREEZING => super::motion::freeze_for(m, 1),
             effect::INSTANT_HEALTH | effect::INSTANT_DAMAGE => apply_instant(m, cx, id, amp),
             _ => {}
         }

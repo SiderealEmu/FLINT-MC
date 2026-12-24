@@ -2335,6 +2335,8 @@ identity, so a login naming a player who is already on the console is taken as a
   [`rush_fuzz.py`](../tools/parity/rush_fuzz.py) sends what games on slow connections send: several
   things in one go, and clicks in screens that have just closed or whose block is gone (`WITH=mobs`: the same with traders,
   donkeys, and carts and boats with chests).
+  [`brew_fuzz.py`](../tools/parity/brew_fuzz.py) puts effects on players and mobs in every way there is:
+  commands, potions, arrows, clouds, food, milk, totems.
   [`guess_fuzz.py`](../tools/parity/guess_fuzz.py) clicks in screens as the real game does, which
   tells the server what it thinks each click has changed.
 - **What rolls dice.** [`tools/parity/growth_stats.py`](../tools/parity/growth_stats.py) stands 118
