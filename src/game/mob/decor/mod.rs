@@ -283,6 +283,14 @@ fn play_frame(m: &Mob, cx: &mut Cx, which: usize) {
     }));
 }
 
+/// Data was written into one that hangs in the world (`ItemFrame.readAdditionalSaveData`): what is
+/// in a frame sounds as if it were put in anew, whatever the data changed.
+pub fn data_read(m: &mut Mob, cx: &mut Cx) {
+    if matches!(m.ty, id::ITEM_FRAME | id::GLOW_ITEM_FRAME) && !item(m).is_empty() {
+        play_frame(m, cx, sound::ADD);
+    }
+}
+
 /// The placement sound (`playPlacementSound`). Bedrock's for a painting comes from the
 /// block it hangs on.
 pub fn play_placed(m: &Mob, cx: &mut Cx) {
