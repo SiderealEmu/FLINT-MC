@@ -39,5 +39,9 @@ The version that was the newest becomes one of the older ones:
   javac -d /tmp/dec -cp "$libs" tools/older/Decode.java
   java -Xmx2g -cp "/tmp/dec:$libs" Decode /tmp/turned/776.bin
   ```
+
+  `DecodeOld.java` does the same for the versions before 1.20.5, and also asks every item for
+  its tooltip. The clients before 26.1 have no names of their own: give theirs back to
+  `client.jar` first, the way `prepare.sh` does it for the server (with `client_mappings`).
 - `tools/java_client/` runs the real game of any version without a screen, joins a server with
   it and plays with mouse and keys (`play.sh`).

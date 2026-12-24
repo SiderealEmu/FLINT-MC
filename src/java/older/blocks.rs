@@ -330,14 +330,8 @@ pub(super) fn entity(t: &'static Tables, kind: i32, v: &mut Tag) {
             }
             // The sides by name, with what they are of: a list of names before 26.3.
             if t.protocol < V26_3 {
-                if let Some(Tag::Compound(s)) = c.get("sherds") {
-                    let l = ["back", "left", "right", "front"]
-                        .map(|side| {
-                            let n = s.get(side).and_then(|v| v.as_str().or_else(|| v.as_compound().and_then(|c| c.str("id")))).unwrap_or("minecraft:brick");
-                            Tag::String(turn::item_there(t, n))
-                        })
-                        .to_vec();
-                    c.insert("sherds", Tag::List(8, l));
+                if let Some(v) = c.get("sherds").map(|v| sherds(t, v)) {
+                    c.insert("sherds", v);
                 }
             }
         }
@@ -362,11 +356,42 @@ pub(super) fn entity(t: &'static Tables, kind: i32, v: &mut Tag) {
                 });
             }
             name(t, c, "CustomName");
+            if t.protocol < V1_20_5 {
+                if let Some(v) = c.remove("patterns") {
+                    c.insert("Patterns", super::tags::patterns(&v));
+                }
+            }
         }
-        "beacon" => name(t, c, "CustomName"),
-        "skull" => name(t, c, "custom_name"),
+        "beacon" => {
+            name(t, c, "CustomName");
+            if t.protocol < V1_20_2 {
+                for (k, then) in [("primary_effect", "Primary"), ("secondary_effect", "Secondary")] {
+                    if let Some(n) = c.remove(k).and_then(|v| super::tags::effect(t, v.as_str()?)) {
+                        c.insert(then, Tag::Int(n));
+                    }
+                }
+            }
+        }
+        "skull" => {
+            name(t, c, "custom_name");
+            if t.protocol < V1_20_5 {
+                if let Some(v) = c.remove("profile") {
+                    c.insert("SkullOwner", super::tags::owner(&v));
+                }
+            }
+        }
         _ => {}
     }
+}
+
+/// The sides of a pot, by what each is of.
+pub(super) fn sherds(t: &'static Tables, v: &Tag) -> Tag {
+    let Tag::Compound(s) = v else { return v.clone() };
+    let l = ["back", "left", "right", "front"].map(|side| {
+        let n = s.get(side).and_then(|v| v.as_str().or_else(|| v.as_compound().and_then(|c| c.str("id")))).unwrap_or("minecraft:brick");
+        Tag::String(turn::item_there(t, n))
+    });
+    Tag::List(8, l.to_vec())
 }
 
 fn name(t: &'static Tables, c: &mut Compound, k: &str) {
@@ -382,7 +407,7 @@ fn item(t: &'static Tables, v: &mut Tag) {
     if s.is_empty() {
         return;
     }
-    let mut o = items::saved(t, &s);
+    let mut o = if t.protocol < V1_20_5 { super::tags::inner(t, &s) } else { items::saved(t, &s) };
     if let Some(slot) = c.remove("Slot") {
         o.insert("Slot", slot);
     }
