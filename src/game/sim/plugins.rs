@@ -524,6 +524,7 @@ impl Sim {
         if std::mem::take(&mut self.plugins.commands_changed) {
             self.plugin_commands_changed();
         }
+        self.perms_settle();
         for q in std::mem::take(&mut self.plugins.queue) {
             match q {
                 Queued::Join(id) => self.plugin_join(id),
@@ -1063,14 +1064,15 @@ impl Sim {
         self.with_plugins(|rt, h| rt.on_quit(h, &p));
     }
 
-    /// The chat message to send (None: a plugin cancelled it).
-    pub(super) fn plugin_chat(&mut self, id: i32, msg: String) -> Option<String> {
+    /// The chat message to send, and the line it is to stand in if a plugin has one (None: a plugin
+    /// cancelled it).
+    pub(super) fn plugin_chat(&mut self, id: i32, msg: String) -> Option<(String, Option<String>)> {
         if !self.plugins.wants(Ev::Chat) || self.plugins.busy() {
-            return Some(msg);
+            return Some((msg, None));
         }
-        let Some(p) = self.api_player(id) else { return Some(msg) };
+        let Some(p) = self.api_player(id) else { return Some((msg, None)) };
         let fallback = msg.clone();
-        self.with_plugins(|rt, h| rt.on_chat(h, &p, msg)).unwrap_or(Some(fallback))
+        self.with_plugins(|rt, h| rt.on_chat(h, &p, msg)).unwrap_or(Some((fallback, None)))
     }
 
     /// A player is breaking a block: false when a plugin cancelled (they get it back).
@@ -1689,6 +1691,9 @@ impl Sim {
         }
         if self.plugins.folder_changed() {
             self.plugins_folder_changed();
+        }
+        if self.plugins.perms_told.changed && self.tick % 100 == 0 {
+            self.perms_kept();
         }
         if self.plugins.timers {
             self.with_plugins(|rt, h| rt.tick(h));
@@ -4487,6 +4492,42 @@ impl pl::Host for Sim {
 
     fn has_permission(&self, id: i32, node: &str) -> bool {
         self.players.get(&id).is_some_and(|p| self.plugins.perms.has(p.snap.uuid, self.cmd.admin.level(p.snap.uuid, &p.snap.name), node))
+    }
+
+    fn groups(&self) -> Vec<pl::PlayerGroup> {
+        self.plug_groups()
+    }
+
+    fn set_group(&mut self, group: pl::PlayerGroup) -> Result<(), String> {
+        self.plug_set_group(group)
+    }
+
+    fn remove_group(&mut self, name: &str) -> bool {
+        self.plug_remove_group(name)
+    }
+
+    fn member(&self, uuid: &str) -> Option<pl::GroupMember> {
+        self.plug_member(uuid)
+    }
+
+    fn set_member(&mut self, member: pl::GroupMember) -> Result<(), String> {
+        self.plug_set_member(member)
+    }
+
+    fn value_of(&self, uuid: &str, name: &str) -> Option<String> {
+        self.plug_value_of(uuid, name)
+    }
+
+    fn set_value(&mut self, uuid: &str, name: &str, value: Option<&str>) -> Result<(), String> {
+        self.plug_set_value(uuid, name, value)
+    }
+
+    fn word(&mut self, name: &str, detail: &str, about: Option<i32>) -> pl::fill::Said {
+        self.plug_word(name, detail, about)
+    }
+
+    fn known_words(&self) -> Vec<pl::WordSpec> {
+        self.plug_known_words()
     }
 }
 

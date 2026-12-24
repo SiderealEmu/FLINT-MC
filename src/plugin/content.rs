@@ -1055,7 +1055,16 @@ fn settle(plugin: &str, b: &mut CustomBlock, models: &[Model]) {
         let id = format!("{plugin}:{name}");
         let why = match models.iter().find(|m| m.id == id) {
             None => Some("the plugin has no such model (or it was left out)".to_string()),
-            Some(m) => models::block_problem(&m.elements),
+            Some(m) => {
+                // (What carries a slab on Java covers the ground, so the game draws none there.)
+                if b.shape == BlockShape::Slab && !models::covers_ground(&m.elements) {
+                    log::warn!(
+                        "plugin {plugin}: Java players look under the ground beside block \"{}\": as it is a slab, its model \"{name}\" has to cover all of the ground it stands on",
+                        b.name
+                    );
+                }
+                models::block_problem(&m.elements)
+            }
         };
         if let Some(why) = why {
             log::error!("plugin {plugin}: block \"{}\" is drawn without its model \"{name}\": {why}", b.name);

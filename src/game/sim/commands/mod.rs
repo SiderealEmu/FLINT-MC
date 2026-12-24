@@ -734,10 +734,12 @@ impl Sim {
 
     /// A player's chat message (`handleChat`): a player chat packet to every Java player.
     /// `msg` is what plugins made of it; a signed message keeps what was signed next to it.
-    pub(in crate::game::sim) fn player_chat(&mut self, id: i32, msg: String, signed: Option<Box<crate::game::chat::Signed>>) {
+    /// `format`: the line it stands in, if a plugin has one.
+    pub(in crate::game::sim) fn player_chat(&mut self, id: i32, msg: String, format: Option<String>, signed: Option<Box<crate::game::chat::Signed>>) {
         use crate::game::chat;
         let Some(uuid) = self.players.get(&id).map(|p| p.snap.uuid) else { return };
         let mut line = chat::Line::new(chat::Kind::Chat, self.display_name(id), None, Text::plain(msg.clone()));
+        line.format = format;
         line.player = Some(match signed {
             Some(s) if s.signature.is_some() => *s,
             _ => chat::Signed::unsigned(uuid, msg, crate::java::signed::now_ms()),

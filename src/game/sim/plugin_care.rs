@@ -12,10 +12,10 @@ use crate::plugin::updates::{self, Answer, Have, Wish};
 use crate::plugin::{self as pl, API_VERSION, Asked, AskedBy, Downloads, Standing};
 use crate::text::Text;
 
-const USAGE: &str = "§cUsage: /plugins [list|check|reload|stopped|times [<plugin>]|on <plugin>|off <plugin>|forbid <plugin> <what>|allow <plugin> <what>|updates|update <plugin>|update all|back <plugin>|get <address> [<plugin>]|<plugin>]";
+const USAGE: &str = "§cUsage: /plugins [list|check|reload|stopped|times [<plugin>]|on <plugin>|off <plugin>|forbid <plugin> <what>|allow <plugin> <what>|updates|update <plugin>|update all|back <plugin>|get <address> [<plugin>]|words [<text>]|<plugin>]";
 
 /// What `/plugins` takes besides plugins' names.
-const WORDS: [&str; 13] = ["allow", "back", "check", "forbid", "get", "list", "off", "on", "reload", "stopped", "times", "update", "updates"];
+const WORDS: [&str; 14] = ["allow", "back", "check", "forbid", "get", "list", "off", "on", "reload", "stopped", "times", "update", "updates", "words"];
 
 /// `3 s`, `5 min`, `2 h`.
 fn ago(secs: u64) -> String {
@@ -71,6 +71,8 @@ impl Sim {
             ["get", address] => return self.fetch_plugins(origin, Wish::Get(address.into(), None)),
             ["get", address, id] => return self.fetch_plugins(origin, Wish::Get(address.into(), Some(id.into()))),
             ["back", id] => return self.plugin_back(origin, id),
+            ["words"] => self.words_told(None, who),
+            ["words", ..] => self.words_told(Some(&words[1..].join(" ")), who),
             [id] => self.about_plugin(id),
             _ => vec![USAGE.into()],
         };
