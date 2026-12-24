@@ -139,7 +139,12 @@ class Side:
 
     def step(self, n):
         """So many ticks."""
-        now = lambda: int(re.sub(r"\D", "", self.r.cmd("time query gametime")) or 0)
+        def now():
+            said = self.r.cmd("time query gametime")
+            if len(said) > 60:
+                raise RuntimeError(f"asked for the time, was told {len(said)} characters: {said[:600]}")
+            return int(re.sub(r"\D", "", said) or 0)
+
         goal = now() + n
         self.r.cmd(f"tick step {n}")
         for _ in range(400):
