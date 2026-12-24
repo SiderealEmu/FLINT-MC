@@ -122,8 +122,8 @@ impl Sim {
                 motion::freeze_for(m, 1);
             }
             Deed::Is(EffectKind::ClearFreeze) => motion::set_frozen(m, 0),
-            Deed::Is(EffectKind::FireIgnite) if !m.fire_immune() => motion::ignite_for_ticks(m, 160),
-            Deed::Is(EffectKind::LavaIgnite) if !m.fire_immune() => motion::ignite_for_ticks(m, 300),
+            Deed::Is(EffectKind::FireIgnite) if !m.fire_immune() => motion::ignite_for_ticks(m, 160, None),
+            Deed::Is(EffectKind::LavaIgnite) if !m.fire_immune() => motion::ignite_for_ticks(m, 300, None),
             Deed::Is(EffectKind::Extinguish) => m.fire_ticks = m.fire_ticks.min(0),
             Deed::Is(_) => {}
             Deed::Burn(_) => {

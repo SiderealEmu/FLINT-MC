@@ -1,0 +1,56 @@
+test A friend helps you up
+  Alex joins in survival at 0 -60 0
+  Steve joins in survival at 2 -60 0
+  console runs /damage Alex 100 minecraft:generic
+  Alex sees "Knocked out" as a title
+  Steve sees "Alex is knocked out"
+  Alex is alive
+  Steve uses Alex
+  Alex sees "Steve helped you up"
+  check entity @a[name=Alex,nbt={Health:8.0f,AbsorptionAmount:8.0f}]
+
+test Nobody comes
+  Alex joins in survival at 0 -60 0
+  Steve joins in survival at 20 -60 0
+  console runs /damage Alex 100 minecraft:generic
+  wait 25 seconds
+  Alex is alive
+  wait 6 seconds
+  Alex is dead
+  Alex respawns
+  Alex is alive
+  check entity @a[name=Alex,nbt={Health:20.0f}]
+
+test Another blow, and the last round
+  Alex joins in survival at 0 -60 0
+  Steve joins in survival at 2 -60 0
+  console runs /damage Alex 100 minecraft:generic
+  wait 1 seconds
+  console runs /give Steve minecraft:iron_sword
+  Steve selects minecraft:iron_sword
+  Steve hits Alex
+  Alex is dead
+  console runs /brawl final
+  Steve sees "Whoever falls is out"
+  console runs /item replace entity Steve weapon.offhand with minecraft:totem_of_undying
+  console runs /damage Steve 100 minecraft:generic
+  Steve is dead
+
+test Sumo
+  Alex joins in survival at 0 -60 0
+  Steve joins in survival at 2 -60 0
+  console runs /brawl sumo
+  Steve hits Alex
+  wait 1 seconds
+  check entity @a[name=Alex,x=-40,dx=38]
+  check not entity @a[name=Alex,nbt={Health:19.0f}]
+
+test On a phone the button says what it does
+  Alex joins in survival at 0 -60 0
+  Steve joins on bedrock in survival at 2 -60 0
+  console runs /damage Alex 100 minecraft:generic
+  Steve looks at Alex
+  Steve sees "Help up" on the button
+  Steve uses Alex
+  Steve sees "Alex is on their feet again" in the action bar
+  Steve does not see "Help up" on the button

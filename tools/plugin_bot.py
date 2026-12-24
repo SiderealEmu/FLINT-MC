@@ -78,6 +78,7 @@ import sys, os, io, re, json, gzip, math, base64, select, struct, time, uuid, ha
 sys.path.insert(0, os.path.dirname(__file__))
 import javabot
 from javabot import vi, rvi, st
+from combat_bot import lp_vec3
 from command_bot import Bot as CommandBot, offline_uuid, text, nbt
 
 RESULTS = []
@@ -6676,8 +6677,66 @@ def watchman(op, user):
     op.run('difficulty easy'); op.run('kill @e[type=villager,distance=..60]'); op.run('kill @e[type=mannequin,distance=..60]')
     op.run(f'fill {x} {y} {z + 2} {x + 6} {y} {z + 6} air')
 
+def brawl(op, user):
+    """The brawl plugin (API 0.99): somebody who would die is knocked out, and helped up by a friend; blows that
+    throw half as far, twice as far, or as ever."""
+    MOTION, DIED = 104, 70
+    x, y, z = 520, -60, 340
+    plain = lambda s: re.sub('§.', '', s)
+    user.send(12, vi(0)); user.pump(0.3)   # (main() has had them killed)
+    for name in ('PlugOp', 'PlugUser'): op.run(f'clear {name}'); op.run(f'gamemode survival {name}')
+    op.run('gamerule natural_health_regeneration false')
+    op.run(f'fill {x - 8} {y} {z - 8} {x + 8} {y + 2} {z + 12} air')
+    def stand():
+        op.run('effect give PlugUser instant_health 1 4'); op.run(f'tp PlugOp {x}.5 {y} {z}.5 0 0', 0.2); op.run(f'tp PlugUser {x}.5 {y} {z + 2}.5 180 0', 0.4)
+        user.pump(1.0); op.pump(0.2)
+    def blow():
+        """How fast a blow throws them, as their own game is told, and what it cost them."""
+        stand(); before = user.health; user.pk.clear()
+        op.send(1, vi(user.id)); op.send(46, vi(0)); op.pump(0.1); user.pump(0.4)
+        told = []
+        for d in user.got(MOTION):
+            eid, j = rvi(d, 0)
+            if eid == user.id: told.append(lp_vec3(d, j))
+        return told, before - user.health
+    speeds = {}
+    for rules in ('normal', 'combos', 'sumo'):
+        op.run(f'brawl {rules}'); speeds[rules] = blow()
+    (usual, cost), (half, _), (double, nothing) = (speeds[r] for r in ('normal', 'combos', 'sumo'))
+    ok = [len(s) for s in (usual, half, double)] == [1, 1, 1]
+    expect(ok and usual[0][2] > 0.3 and cost == 1.0, f'a blow throws them back ({usual}, {cost})')
+    near = lambda a, b: abs(a - b) < 0.002
+    expect(ok and near(half[0][2], usual[0][2] / 2) and near(half[0][1], usual[0][1]), f'/brawl combos: half as far ({half})')
+    expect(ok and near(double[0][2], usual[0][2] * 2) and nothing < 0.1, f'/brawl sumo: twice as far, and next to no harm ({double}, {nothing})')
+    op.run('brawl combos'); stand(); before = user.health
+    for _ in range(4): op.run('damage PlugUser 2 generic', 0.05)
+    user.pump(0.4)
+    expect(before - user.health == 8.0, f'and every blow counts, as fast as they come ({before} to {user.health})')
+    op.run('brawl normal'); stand(); before = user.health
+    for _ in range(4): op.run('damage PlugUser 2 generic', 0.02)
+    user.pump(0.4)
+    expect(before - user.health <= 4.0, f'/brawl normal: only one in half a second ({before} to {user.health})')
+    stand(); user.pk.clear(); op.chat.clear()
+    op.run('damage PlugUser 100 generic', 0.4); user.pump(0.4)
+    titles = [plain(text(d, 0)[0]) for d in user.got(117)]
+    expect(user.health == 2.0 and not user.got(DIED) and 'Knocked out' in titles, f'who would die is knocked out, and sees no death screen ({user.health}, {len(user.got(DIED))}, {titles})')
+    expect(any('PlugUser is knocked out' in plain(c) for c in op.chat), f'and the others read of it ({op.chat})')
+    op.send(26, vi(user.id) + vi(0) + b'\0' + b'\0'); op.pump(0.4); user.pump(0.4)
+    gold = ' '.join(op.run('data get entity PlugUser AbsorptionAmount'))
+    expect(user.health == 8.0 and '8.0f' in gold, f'a friend helps them up, with golden hearts ({user.health}, {gold})')
+    user.pump(0.6); op.run('damage PlugUser 5 generic', 0.3); user.pump(0.3)
+    expect(user.health == 8.0, f'which take the next blow ({user.health})')
+    op.run('brawl final'); op.run('item replace entity PlugUser weapon.offhand with totem_of_undying'); user.pk.clear()
+    op.run('damage PlugUser 100 generic', 0.4); user.pump(0.4)
+    left = passed(op, f'positioned {x} {y} {z} if entity @e[type=item,distance=..12,nbt={{Item:{{id:"minecraft:totem_of_undying"}}}}]')
+    expect(len(user.got(DIED)) == 1 and left, f'in the last round no totem helps, and it lies there whole ({len(user.got(DIED))}, {left})')
+    op.run('brawl normal'); op.run('gamerule natural_health_regeneration true'); user.send(12, vi(0)); user.pump(0.4)
+    op.run(f'kill @e[type=item,x={x},y={y},z={z},distance=..60]')
+    for name in ('PlugOp', 'PlugUser'): op.run(f'clear {name}')
+    op.run('gamemode creative PlugOp')
+
 def kennel(op, user):
-    """The kennel plugin (API 0.97): pets and horses that only their owner leads, rides and hurts, and that come,
+    """The kennel plugin (API 0.98): pets and horses that only their owner leads, rides and hurts, and that come,
     stay and change hands."""
     x, y, z = 470, -60, 340
     plain = lambda lines: [re.sub('§.', '', l) for l in lines]
@@ -7590,11 +7649,12 @@ def main():
     has_watchman = any('watchman' in x for x in r)
     has_claims = any('claims' in x for x in r)
     has_kennel = any('kennel' in x for x in r)
+    has_brawl = any('brawl' in x for x in r)
     has_gallery = any('gallery' in x for x in r)
     has_sheriff = any('sheriff' in x for x in r)
     has_wagon = any('wagon' in x for x in r)
     has_rigging = any('rigging' in x for x in r)
-    count = has_kennel + has_claims + has_watchman + has_sheriff + has_gallery + has_wardrobe + has_masks + has_cinema + has_hub + has_warps + has_quiz + has_wagon + has_votes + has_mason + has_realms + has_outlook + has_survey + has_almanac + has_tongues + has_rigging + has_vats + has_runes + has_smithy + has_locks + has_graves + 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market + has_fortune
+    count = has_brawl + has_kennel + has_claims + has_watchman + has_sheriff + has_gallery + has_wardrobe + has_masks + has_cinema + has_hub + has_warps + has_quiz + has_wagon + has_votes + has_mason + has_realms + has_outlook + has_survey + has_almanac + has_tongues + has_rigging + has_vats + has_runes + has_smithy + has_locks + has_graves + 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market + has_fortune
 
     op.run(f'tp PlugOp 20 {y + 5} 20', 0.4)
     r = op.run('spawn', 0.8)
@@ -7602,7 +7662,7 @@ def main():
 
     # Every part, or those named after the server's folder: with a server each, two halves
     # run at the same time (`gems`, and `warden permissions items menus bank staff`).
-    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'market', 'worlds', 'fortune', 'quiz', 'graves', 'locks', 'smithy', 'runes', 'vats', 'rigging', 'tongues', 'almanac', 'survey', 'outlook', 'realms', 'mason', 'warps', 'hub', 'cinema', 'masks', 'wardrobe', 'gallery', 'sheriff', 'watchman', 'claims', 'kennel', 'votes', 'wagon', 'care']
+    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'market', 'worlds', 'fortune', 'quiz', 'graves', 'locks', 'smithy', 'runes', 'vats', 'rigging', 'tongues', 'almanac', 'survey', 'outlook', 'realms', 'mason', 'warps', 'hub', 'cinema', 'masks', 'wardrobe', 'gallery', 'sheriff', 'watchman', 'claims', 'kennel', 'brawl', 'votes', 'wagon', 'care']
     if has_warden and 'warden' in parts:
         warden(op, user, out, folder)
         warden_events(op, folder)
@@ -7758,6 +7818,8 @@ def main():
         claims(op, user)
     if has_kennel and 'kennel' in parts:
         kennel(op, user)
+    if has_brawl and 'brawl' in parts:
+        brawl(op, user)
     if has_wardrobe and 'wardrobe' in parts:
         user = wardrobe(op, user, out, folder)
     if has_gallery and 'gallery' in parts:

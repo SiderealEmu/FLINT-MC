@@ -841,9 +841,9 @@ impl Sim {
     /// `Entity.igniteForTicks`.
     fn ignite_any(&mut self, id: i32, ticks: i32) {
         if self.players.contains_key(&id) {
-            self.ignite_player(id, ticks);
+            self.ignite_player(id, ticks, crate::plugin::FireCause::Other.into());
         } else if let Some(m) = self.mobs.list.get_mut(&id) {
-            mob::motion::ignite_for_ticks(m, ticks);
+            mob::motion::ignite_for_ticks(m, ticks, Some(crate::plugin::FireCause::Other.into()));
             if m.fire_ticks > 0 {
                 m.data.set_flag(mob::types_gen::meta::ENTITY_SHARED_FLAGS, mob::data::flag::ON_FIRE, true);
             }

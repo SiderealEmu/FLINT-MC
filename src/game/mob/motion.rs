@@ -21,6 +21,8 @@ use crate::game::effect;
 use crate::game::envattr::Attr;
 use crate::game::physics::Aabb;
 use crate::game::player::PortalKind;
+use crate::game::sim::plugin_fights::Lit;
+use crate::plugin::FireCause;
 
 /// Vanilla `Shapes.collide` epsilon.
 const EPS: f64 = 1e-7;
@@ -1303,10 +1305,10 @@ fn apply_effects(m: &mut Mob, cx: &mut Cx, effects: Effects) {
                     m.fire_ticks += 1;
                 }
                 if m.fire_ticks >= 0 {
-                    ignite_for_ticks(m, 160);
+                    ignite_for_ticks(m, 160, Some(FireCause::Fire.into()));
                 }
             }
-            Deed::Is(EffectKind::LavaIgnite) if !m.fire_immune() => ignite_for_ticks(m, 300),
+            Deed::Is(EffectKind::LavaIgnite) if !m.fire_immune() => ignite_for_ticks(m, 300, Some(FireCause::Lava.into())),
             Deed::Is(EffectKind::Extinguish) => m.fire_ticks = m.fire_ticks.min(0),
             Deed::Is(_) => {}
             Deed::Burn(amount) => {
@@ -1332,10 +1334,14 @@ fn apply_effects(m: &mut Mob, cx: &mut Cx, effects: Effects) {
     }
 }
 
-/// `Entity.igniteForTicks`; for the living the burning time says how long.
-pub fn ignite_for_ticks(m: &mut Mob, ticks: i32) {
+/// `Entity.igniteForTicks`; for the living the burning time says how long. `lit`: what does it,
+/// where plugins may be asked.
+pub fn ignite_for_ticks(m: &mut Mob, ticks: i32, lit: Option<Lit>) {
     let ticks = if m.t.has(super::MobType::LIVING) { (ticks as f64 * m.attr(super::types_gen::attr::BURNING_TIME)).ceil() as i32 } else { ticks };
     if m.fire_ticks < ticks {
+        if m.fire_ticks <= 0 && m.t.has(super::MobType::LIVING) && !m.fire_immune() {
+            m.lit = lit;
+        }
         m.fire_ticks = ticks;
     }
     set_frozen(m, 0);
@@ -1875,7 +1881,7 @@ pub fn lava_ignite_and_hurt(m: &mut Mob, cx: &mut Cx) {
     if m.fire_immune() {
         return;
     }
-    ignite_for_ticks(m, 300);
+    ignite_for_ticks(m, 300, None);
     if combat::hurt(m, cx, Damage::of(DamageKind::Lava), 4.0) && !m.silent {
         let p = 2.0 + m.rng.float() * 0.4;
         combat::mob_sound(m, cx, "entity.generic.burn", "fizz", 0.4, p);
@@ -2216,7 +2222,7 @@ pub fn burn_in_daylight(m: &mut Mob, cx: &mut Cx) {
             let n = m.rng.int(2);
             combat::damage_item(m, cx, slot, n);
         } else {
-            ignite_for_ticks(m, 160);
+            ignite_for_ticks(m, 160, Some(FireCause::Sun.into()));
         }
     }
 }

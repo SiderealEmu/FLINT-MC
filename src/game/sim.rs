@@ -298,6 +298,9 @@ mod plants_tests;
 mod growth_tests;
 mod plugin_care;
 mod plugin_commands;
+pub mod plugin_fights;
+#[cfg(test)]
+mod plugin_fight_tests;
 mod plugin_doings;
 mod plugin_drops;
 #[cfg(test)]
@@ -3213,6 +3216,7 @@ impl Sim {
             self.fight_tick();
             // What entities do to blocks (plugins' `on-block-change` cause).
             self.changes_by(Some(crate::plugin::BlockCause::Entity));
+            self.plugins_mind_fires();
             self.tick_level_entities();
             self.plugin_targets();
             self.tick_touch();
@@ -3232,6 +3236,7 @@ impl Sim {
             self.tick_listeners();
             self.changes_by(None);
         }
+        self.plugins_mind_fires();
         // Where everything is by now, also what pistons have just pushed (vanilla tells it as
         // the next tick begins).
         self.track_mobs();
@@ -5301,6 +5306,13 @@ impl Sim {
 
     /// Damage a player. Returns whether it took effect.
     fn hurt(&mut self, id: i32, amount: f32, kind: DamageKind, attacker: Option<i32>, fell: f64) -> bool {
+        let outer = self.harm_begins(id, &mob::Damage { attacker, ..mob::Damage::of(kind) });
+        let hurt = self.hurt_now(id, amount, kind, attacker, fell);
+        self.blow_ends(outer);
+        hurt
+    }
+
+    fn hurt_now(&mut self, id: i32, amount: f32, kind: DamageKind, attacker: Option<i32>, fell: f64) -> bool {
         self.reach_doer(attacker);
         let from = self.eng.damage_from.take();
         let direct = self.take_direct();
@@ -5371,7 +5383,7 @@ impl Sim {
         }
         let mut dealt;
         let full;
-        if p.invulnerable > 10 && !kind.bypasses_cooldown() {
+        if p.rests() && !kind.bypasses_cooldown() {
             if amount <= p.last_hurt {
                 return false;
             }
@@ -5380,8 +5392,7 @@ impl Sim {
             full = false;
         } else {
             p.last_hurt = amount;
-            p.invulnerable = 20;
-            p.hurt_time = 10;
+            p.rest_begins();
             dealt = amount;
             full = true;
         }
@@ -5489,7 +5500,7 @@ impl Sim {
     fn die(&mut self, id: i32, blow: &mob::Damage, heard: bool) {
         self.reach_doer(self.players.get(&id).and_then(|p| p.hurt_by_player).map(|p| p.0));
         let kind = blow.kind;
-        if self.use_totem(id, kind) {
+        if self.player_is_saved(id, blow, heard) {
             return;
         }
         if heard {

@@ -325,6 +325,9 @@ pub enum Action {
         event_only: bool,
         on_hit: OnHit,
     },
+    /// It has no health left, of harm that counted in full (`full`) or not: plugins have a say
+    /// before it dies (sim/plugin_fights.rs).
+    LastBreath { id: i32, damage: Damage, full: bool },
     /// The mob holds its spear lowered: whatever it runs into is stabbed (sim/spear.rs).
     SpearCharge { id: i32 },
     /// The push of a ram (`RamTarget`), after its `Hurt`: a target that holds a shield against
@@ -899,6 +902,7 @@ pub enum Action {
     Ignite {
         target: i32,
         ticks: i32,
+        lit: Option<crate::game::sim::plugin_fights::Lit>,
     },
     /// `Entity.push`: add to another entity's motion (dragon wings).
     Push {
@@ -1112,6 +1116,8 @@ pub struct Cx<'a> {
     /// hands damage to the simulation as an `Action::Hurt`, which asks first. False where
     /// the simulation already asked.
     pub ask_damage: bool,
+    /// Plugins may save whoever dies: `Action::LastBreath`.
+    pub ask_dying: bool,
     /// A plugin wants to hear of (and may call off) whom mobs go after: that is asked after
     /// their turn, and until then nobody new is gone at (`errand::waits`).
     pub ask_targets: bool,
@@ -1381,6 +1387,8 @@ pub struct Mob {
     /// What the data packs' enchantments on it are at (sim/enchant_fx.rs).
     pub fx: Option<Box<crate::game::enchant_fx::Worn>>,
     pub fire_ticks: i32,
+    /// What set it alight, until plugins are asked about it (sim/plugin_fights.rs).
+    pub lit: Option<crate::game::sim::plugin_fights::Lit>,
     /// Ticks before the next extinguish sound may play.
     pub extinguish_cooldown: i32,
     pub air: i32,
@@ -1526,7 +1534,7 @@ crate::clone_fields!(Mob {
     stuck, water, lava, in_powder_snow, move_dist, fly_dist, next_step, crystal_intensity, last_crystal_tick, was_in_powder_snow, swimming,
     sprinting, crouching, moves, no_physics, fitted, solid, jumping, no_jump_delay, xxa, yya, zza, speed, health, absorption, dead, death_time,
     hurt_time, hurt_duration, invulnerable_time, last_hurt, last_hurt_by_mob, last_hurt_by_uuid, last_hurt_by_mob_time, last_hurt_by_player,
-    last_hurt_by_player_time, last_hurt_mob, last_hurt_mob_time, last_damage, last_damage_tick, boots_at, fx, fire_ticks, extinguish_cooldown, air,
+    last_hurt_by_player_time, last_hurt_mob, last_hurt_mob_time, last_damage, last_damage_tick, boots_at, fx, fire_ticks, lit, extinguish_cooldown, air,
     frozen_ticks, age, no_action_time, attrs, effects, effects_dirty, equipment, drop_chances, equipment_dirty, gear_version, swing, persistent,
     death_loot, spared, visual_fire, impulse, locator_icon, no_ai, left_handed, can_pick_up_loot, silent, no_gravity, glowing, invulnerable, custom_name, custom_data, tags, team, target,
     unfit_target, home, leash, leash_spin, passengers, controller, vehicle, controlled_by_mob, steer, boarding_cooldown, portal, controlled, jockey,
@@ -1648,6 +1656,21 @@ impl SpawnReason {
 }
 
 impl Mob {
+    /// Something Flint keeps with a mob for plugins, among its custom data; None: no more.
+    pub fn keep_for_plugins(&mut self, key: &str, what: Option<crate::nbt::Tag>) {
+        match what {
+            Some(t) => _ = self.custom_data.get_or_insert_default().insert(key, t),
+            None => {
+                if let Some(data) = &mut self.custom_data {
+                    data.remove(key);
+                }
+                if self.custom_data.as_ref().is_some_and(|d| d.0.is_empty()) {
+                    self.custom_data = None;
+                }
+            }
+        }
+    }
+
     /// `finalizeSpawn` for the one that comes riding or ridden by this one, thrown with the same
     /// dice where they are the land's.
     pub fn finalize_other(&mut self, other: &mut Mob, cx: &mut Cx, group: &mut spawn::Group) {
@@ -1761,6 +1784,7 @@ impl Mob {
             boots_at: None,
             fx: None,
             fire_ticks: 0,
+            lit: None,
             extinguish_cooldown: 0,
             air: 300,
             frozen_ticks: 0,
