@@ -2876,8 +2876,8 @@ fn update_actor(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>)
         }
         MobUpdate::Power { .. } | MobUpdate::Exact { .. } => {}
         // (Who lies in a bed is not where it is to the server, and stays there.)
-        MobUpdate::Motion { .. } if shown.sleep.is_some() => {}
-        MobUpdate::Motion { id, vel } => {
+        MobUpdate::Motion { .. } | MobUpdate::Unfelt { .. } if shown.sleep.is_some() => {}
+        MobUpdate::Motion { id, vel } | MobUpdate::Unfelt { id, vel } => {
             let mut b = Vec::with_capacity(24);
             put_motion(&mut b, *id, *vel);
             out.push((SET_ACTOR_MOTION, b));

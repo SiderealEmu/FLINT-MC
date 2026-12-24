@@ -39,6 +39,9 @@ REPEATS = os.environ.get('REPEATS')  # values told again as they were count too
 # (Chunks are chunk_compare.py's; the rest is told by the clock.)
 SKIP = set('''set_time keep_alive level_chunk_with_light light_update chunk_batch_start chunk_batch_finished forget_level_chunk bundle_delimiter
 set_chunk_cache_center set_chunk_cache_radius chunks_biomes commands server_data player_info_update ticking_state ticking_step'''.split())
+# (Flint tells of the motion of these only when the game does something with it, which its own test holds to.)
+FELT = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../src/game/mob/felt.rs')).read()
+UNFELT = {f'minecraft:{k.lower()}' for k in re.findall(r'\bid::([A-Z_]+)', FELT[FELT.index('fn by_kind'):])}
 
 
 def zoo(r, n):
@@ -159,7 +162,7 @@ class Watcher(java_diff.Bot):
     """Notes (tick, lane, of whom, packet, what it says)."""
 
     def __init__(self, name):
-        self.tick, self.notes, self.lane_of, self.told, self.usual, self.stands = 0, [], {}, {}, {}, {}
+        self.tick, self.notes, self.lane_of, self.told, self.usual, self.stands, self.unfelt = 0, [], {}, {}, {}, {}, set()
         super().__init__(name)
 
     def note(self, lane, who, name, said):
@@ -207,6 +210,7 @@ class Watcher(java_diff.Bot):
             named, old = mark == 7 and 0 <= a < 999, self.ents.get(i)
             self.ents[i] = f't{a}x{b}' + 'p' * c if named else self.one_of('entity_type', kind).removeprefix('minecraft:') + '?'
             if self.one_of('entity_type', kind) in ('minecraft:mannequin', 'minecraft:player'): self.usual[i] = 2
+            (self.unfelt.add if self.one_of('entity_type', kind) in UNFELT else self.unfelt.discard)(i)
             if old and self.one_of('entity_type', kind) == 'minecraft:player': self.ents[i] = old
             self.lane_of[i] = a if named else lane_at(x, z)
             # (Its motion is one byte, or six and perhaps more of the scale.)
@@ -235,6 +239,7 @@ class Watcher(java_diff.Bot):
             self.note(self.lane_of.get(e), self.ent(e), name, super().norm(name, d))
         elif name in ('move_entity_rot', 'rotate_head', 'set_entity_motion', 'move_minecart_along_track') or name in java_diff.BY_ENTITY:
             e, j = rvi(d, 0)
+            if name == 'set_entity_motion' and e in self.unfelt: return []
             if name == 'move_entity_rot' and e in self.stands: self.stands[e].ground, self.stands[e].turned = d[j], (d[j + 1], d[j + 2])
             if name == 'rotate_head' and e in self.stands: self.stands[e].head = d[j]
             said = super().norm(name, d) if name in java_diff.BY_ENTITY else d[j:].hex()
