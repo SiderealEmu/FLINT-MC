@@ -4547,8 +4547,9 @@ impl server::Host for State {
 
     fn explode(&mut self, at: Location, power: f32, fire: bool, break_blocks: bool) {
         if sane(at) && power.is_finite() && power > 0.0 {
-            // Vanilla's biggest (the wither's birth) is 7; much more only stalls the tick.
-            self.host().explode(at, power.min(32.0), fire, break_blocks)
+            // Vanilla's biggest (the wither's birth) is 7; much more only stalls the tick. What it
+            // takes depends on who stands there: a slime 50 blocks wide takes a second.
+            self.build(|h| h.explode(at, power.min(32.0), fire, break_blocks))
         }
     }
 
