@@ -24,7 +24,7 @@ impl Sim {
             return false;
         }
         let Some(p) = self.players.get_mut(&id) else { return false };
-        if p.dead {
+        if p.laid_to_rest() {
             return false;
         }
         let mut changed = false;
@@ -44,7 +44,7 @@ impl Sim {
             }
         }
         if changed {
-            p.effects_dirty = true;
+            (p.effects_dirty, p.effects_again) = (true, true);
             p.refresh_attrs();
             if !added {
                 p.fit_health();
@@ -87,7 +87,7 @@ impl Sim {
         let Some(i) = p.effects.iter().position(|e| e.id == which) else { return false };
         p.effects.remove(i);
         p.send(Event::EffectRemoved { effect: which });
-        p.effects_dirty = true;
+        (p.effects_dirty, p.effects_again) = (true, true);
         p.refresh_attrs();
         p.fit_health();
         self.effects_ended(id, which == effect::LEVITATION);
@@ -115,7 +115,7 @@ impl Sim {
         for e in &gone {
             p.send(Event::EffectRemoved { effect: e.id });
         }
-        p.effects_dirty = true;
+        (p.effects_dirty, p.effects_again) = (true, true);
         p.refresh_attrs();
         p.fit_health();
         gone
@@ -146,7 +146,7 @@ impl Sim {
         // (Plugins are asked about healing once all effects had their turn.)
         let ask = self.plugins.wants(crate::plugin::Ev::Heal);
         let Some(mut p) = self.players.get_mut(&id) else { return };
-        if p.effects.is_empty() || p.dead {
+        if p.effects.is_empty() || p.laid_to_rest() {
             return;
         }
         let age = p.age as i32;
@@ -166,7 +166,7 @@ impl Sim {
                         let max = p.max_health();
                         if ask {
                             heals.push((1.0, HealCause::Regeneration));
-                        } else if p.health < max {
+                        } else if p.health > 0.0 && p.health < max {
                             p.health = (p.health + 1.0).min(max);
                             p.health_dirty = true;
                         }
@@ -189,7 +189,7 @@ impl Sim {
                         }
                     }
                     effect::INSTANT_HEALTH if ask => heals.push((effect::heal_amount(amp).max(0) as f32, HealCause::Healing)),
-                    effect::INSTANT_HEALTH => {
+                    effect::INSTANT_HEALTH if p.health > 0.0 => {
                         let max = p.max_health();
                         p.health = (p.health + effect::heal_amount(amp).max(0) as f32).min(max);
                         p.health_dirty = true;
@@ -215,7 +215,7 @@ impl Sim {
             if !running {
                 let gone = p.effects.remove(i);
                 p.send(Event::EffectRemoved { effect: gone.id });
-                p.effects_dirty = true;
+                (p.effects_dirty, p.effects_again) = (true, true);
                 p.refresh_attrs();
                 p.fit_health();
                 self.effects_ended(id, gone.id == effect::LEVITATION);
@@ -223,7 +223,7 @@ impl Sim {
             } else {
                 i += 1;
                 if switched {
-                    p.effects_dirty = true;
+                    (p.effects_dirty, p.effects_again) = (true, true);
                     p.refresh_attrs();
                     p.fit_health();
                 } else if p.effects[i - 1].duration % 600 != 0 {
@@ -388,8 +388,10 @@ impl Sim {
                 if !self.plugin_teleport(id, self.dim(), [x, y, z], crate::plugin::TeleportCause::ChorusFruit) {
                     return;
                 }
+                let known = self.known_motion(id);
                 let Some(p) = self.players.get_mut(&id) else { return };
                 p.snap.pos = pos;
+                p.melee.server_vel = known;
                 p.end_fall();
                 (p.impulse_y, p.impulse_grace) = (None, 0);
                 p.moved = true;

@@ -135,6 +135,38 @@ pub fn named(state: u16) -> Option<Compound> {
     Some(c)
 }
 
+/// The network id of the state that Bedrock calls so, or the one of its block that is most like it:
+/// files leave properties out, and versions have some that others lack. The second value tells
+/// whether it is just that one. None for a block that no Java block becomes.
+pub fn closest(name: &str, states: &[(&str, &str)]) -> Option<(u32, bool)> {
+    type Named = HashMap<&'static str, Vec<(u16, u32)>>;
+    static T: OnceLock<Named> = OnceLock::new();
+    let (blocks, ids) = table();
+    let named = T.get_or_init(|| {
+        let mut t: Named = HashMap::new();
+        for (&id, &(b, i)) in ids {
+            t.entry(blocks[b as usize].name.as_str()).or_default().push((i, id));
+        }
+        t.values_mut().for_each(|v| v.sort_unstable());
+        t
+    });
+    let same = |v: &Tag, s: &str| match v {
+        Tag::String(v) => v == s,
+        v => v.as_i64().is_some_and(|n| s.parse() == Ok(n)),
+    };
+    let list = named.get(name)?;
+    let b = &blocks[ids[&list[0].1].0 as usize];
+    // (The first of those that fit alike.)
+    let mut best: Option<(usize, u32)> = None;
+    for &(i, id) in list {
+        let fits = b.props.iter().zip(b.state(i as usize)).filter(|(p, v)| states.iter().any(|s| s.0 == p.name && same(v, s.1))).count();
+        if best.is_none_or(|b| fits > b.0) {
+            best = Some((fits, id));
+        }
+    }
+    best.map(|(fits, id)| (id, fits == states.len() && fits == b.props.len()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

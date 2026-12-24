@@ -6,8 +6,8 @@
 //! game time) and come back when it loads again. Ticks aimed at chunks that are not loaded
 //! are dropped, like vanilla.
 
-use super::ChunkPos;
 use super::dim::Dim;
+use super::{ChunkPos, written};
 use crate::nbt::{Compound, Tag};
 use std::collections::{BTreeSet, BinaryHeap, HashMap, HashSet};
 
@@ -317,7 +317,7 @@ impl Fresh {
 /// A tick in vanilla's saved form.
 fn saved(k: Kind, t: &Scheduled, now: u64) -> Tag {
     let mut e = Compound::new();
-    e.insert("i", Tag::String(type_name(k, t.ty)));
+    e.insert("i", Tag::String(crate::data::start_files::full(type_name(k, t.ty))));
     e.insert("x", Tag::Int(t.pos[0]));
     e.insert("y", Tag::Int(t.pos[1]));
     e.insert("z", Tag::Int(t.pos[2]));
@@ -431,16 +431,26 @@ impl Ticks {
         self.fluids.remove_chunk(pos);
     }
 
-    /// The chunk's pending ticks in vanilla's saved form, written into `c`.
-    pub fn save_chunk(&self, pos: ChunkPos, c: &mut Compound, now: u64) {
+    /// The chunk's pending ticks in vanilla's saved form, as entries of the chunk.
+    pub fn write_chunk(&self, pos: ChunkPos, out: &mut Vec<u8>, now: u64) {
         for (k, key, level) in [(Kind::Block, SAVED[0], &self.blocks), (Kind::Fluid, SAVED[1], &self.fluids)] {
-            let list: Vec<Tag> = level
-                .chunks
-                .get(&pos)
-                .map(|ct| ct.iter().map(|t| saved(k, &t, now)).collect())
-                .unwrap_or_default();
-            c.insert(key, Tag::List(10, list));
+            let ticks = level.chunks.get(&pos);
+            written::tick_list(out, key, ticks.map_or(0, |c| c.iter().count()));
+            for t in ticks.iter().flat_map(|c| c.iter()) {
+                let [x, y, z] = t.pos;
+                let due = (t.trigger as i64 - now as i64) as i32;
+                written::one_tick(out, type_name(k, t.ty), [("x", x), ("y", y), ("z", z), ("t", due), ("p", t.priority as i32)]);
+            }
         }
+    }
+
+    /// The same as tags, into a chunk.
+    #[cfg(test)]
+    pub fn save_chunk(&self, pos: ChunkPos, c: &mut Compound, now: u64) {
+        let mut out = vec![10, 0, 0];
+        self.write_chunk(pos, &mut out, now);
+        out.push(0);
+        crate::nbt::read_root(&out).unwrap().0.into_iter().for_each(|(k, v)| drop(c.insert(k, v)));
     }
 }
 
@@ -456,10 +466,10 @@ fn type_id(k: Kind, name: &str) -> Option<TickType> {
     }
 }
 
-fn type_name(k: Kind, ty: TickType) -> String {
+fn type_name(k: Kind, ty: TickType) -> &'static str {
     match k {
-        Kind::Block => crate::data::blocks::registry().blocks[ty as usize].id().into_owned(),
-        Kind::Fluid => crate::game::fluid::id_of(ty as u8).to_string(),
+        Kind::Block => crate::data::blocks::registry().blocks[ty as usize].name,
+        Kind::Fluid => crate::game::fluid::id_of(ty as u8),
     }
 }
 
@@ -506,7 +516,7 @@ mod tests {
             let mut t = Ticks { sub: rng.u64(..1 << 40), ..Default::default() };
             let (now, mut seen) = (rng.u64(..1 << 40), HashSet::new());
             let mut want: Vec<Scheduled> = Vec::new();
-            for _ in 0..rng.usize(1..300) {
+            for _ in 0..rng.usize(2..300) {
                 let pos = [cp.x * 16 + rng.i32(..16), rng.i32(-64..320), cp.z * 16 + rng.i32(..16)];
                 let (trigger, priority, ty) = (now + rng.u64(..500), rng.i8(-3..4), rng.u16(..900));
                 if seen.insert((pos, ty)) {

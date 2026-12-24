@@ -13,11 +13,12 @@
 use super::turns::Turns;
 use super::*;
 use crate::game::gameevent::GameEvent;
-use crate::game::mob::scene::Scene;
+use crate::game::mob::scene::{Ent, Scene};
 use crate::game::mob::types_gen::id as ty;
 use crate::game::mob::vehicle::boat;
 use crate::game::mob::vehicle::minecart::{self as mc, Cargo};
-use crate::game::mob::{self, Mob, SpawnReason};
+use crate::game::mob::view::Region;
+use crate::game::mob::{self, Mob, SpawnReason, motion};
 
 /// What a cart needs to know of something its reach box touches.
 pub(super) struct Touched {
@@ -26,9 +27,26 @@ pub(super) struct Touched {
     pub player: bool,
     pub pos: [f64; 3],
     pub bb: Aabb,
+    /// Shulkers and sleepers do not push back (`Shulker.push`, `LivingEntity.push`).
+    pub idle: bool,
 }
 
 impl Sim {
+    /// Whom a cart can push or take in within `area` (`EntitySelector.pushableBy`), or with
+    /// `carts` only the other carts there.
+    pub(super) fn cart_meets(&self, scene: &Scene, m: &Mob, area: &Aabb, carts: bool) -> Vec<Touched> {
+        let mut found = scene.bumped(area, m.id);
+        if carts {
+            found.retain(|e| e.pushable() && mc::is_minecart(e.ty));
+        } else {
+            let region = Region::new(&self.world);
+            let team = if scene.teams().rules.is_empty() { None } else { scene.team_of(m) };
+            found.retain(|e| scene.takes_shoves(e, m.pos) && !motion::climbing(e, e.pos, &region) && scene.teams().may_push(&team, &e.team));
+        }
+        let idle = |e: &Ent| e.ty == ty::SHULKER || e.living() && e.has(Ent::SLEEPING);
+        found.into_iter().map(|e| Touched { id: e.id, ty: e.ty, player: e.player, pos: e.pos, bb: e.bb, idle: idle(e) }).collect()
+    }
+
     /// The `minecart_improvements` experiment: its carts move by other rules, as fast as the
     /// `max_minecart_speed` game rule lets them.
     pub(super) fn cart_experiment(&self) -> Option<i32> {
@@ -129,12 +147,7 @@ impl Sim {
         let id = m.id;
         let hit = mc::reach(&m);
         let pickup = mc::picks_up(&m);
-        let found: Vec<Touched> = scene
-            .bumped(&hit, id)
-            .into_iter()
-            .filter(|e| e.pushable() && (pickup || mc::is_minecart(e.ty)))
-            .map(|e| Touched { id: e.id, ty: e.ty, player: e.player, pos: e.pos, bb: e.bb })
-            .collect();
+        let found = self.cart_meets(&scene, &m, &hit, !pickup);
         drop(scene);
         for e in found {
             let other_is_cart = mc::is_minecart(e.ty);
@@ -183,19 +196,20 @@ impl Sim {
         }
         // Entity.push(cart) as the touched entity does it: not within one stack of
         // riders, and each side moves only if it carries nobody.
-        if self.root_vehicle(e.id) == id {
+        if e.idle || self.root_vehicle(e.id) == id {
             return;
         }
         let Some((theirs, ours)) = mc::entity_push(e.pos, m.pos) else { return };
-        if !e.player
-            && let Some(o) = self.mobs.list.get_mut(&e.id)
+        if let Some(p) = self.players.get_mut(&e.id) {
+            // (Its game moves it by itself: this is the server's copy of its motion.)
+            p.pushed([theirs[0], 0.0, theirs[1]]);
+        } else if let Some(o) = self.mobs.list.get_mut(&e.id)
             && o.passengers.is_empty()
         {
-            o.vel = [o.vel[0] + theirs[0], o.vel[1], o.vel[2] + theirs[1]];
+            motion::nudge(o, theirs);
         }
         if m.passengers.is_empty() {
-            m.vel = [m.vel[0] + ours[0], m.vel[1], m.vel[2] + ours[1]];
-            m.tracker.sync_velocity = true;
+            motion::nudge(m, ours);
         }
     }
 

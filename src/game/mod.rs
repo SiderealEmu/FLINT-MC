@@ -84,7 +84,7 @@ mod wire;
 pub use wire::sound_id;
 
 pub use item::ItemStack;
-pub(crate) use sim::{api_stack, game_stack};
+pub(crate) use sim::{api_stack, block_input, game_stack, state_string};
 pub(crate) use sim::splash_data;
 pub(crate) use sim::special_items::{block_predicates, lodestone_target};
 pub mod plugin_packs;
@@ -320,14 +320,16 @@ pub struct EntitySnapshot {
     pub kind: EntityKind,
 }
 
-/// Where Java viewers of an item, orb, falling block or lit TNT were last told it is
-/// (sim/light_tracker.rs).
+/// Where Java viewers of an item, orb, falling block or lit TNT (sim/light_tracker.rs) or of a
+/// player (`PlayerTracker`) were last told it is.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct EntityToldAt {
     pub pos: [f64; 3],
     pub vel: [f64; 3],
     pub yaw: f32,
     pub pitch: f32,
+    /// Where the head points; only players have one.
+    pub head: f32,
 }
 
 /// A name and the like that commands gave an item, orb, falling block or lit TNT.
@@ -609,11 +611,11 @@ pub enum Event {
     ItemBroke { id: i32, slot: u8 },
     /// Another player came into view, or bodies the client has went out of it
     /// (sim/player_tracking.rs).
-    PlayerShown(PlayerSnapshot),
+    PlayerShown(PlayerSnapshot, EntityToldAt),
     PlayersHidden(Vec<i32>),
     /// A player's skin arrived or changed after they joined. `java`: the profile properties
     /// (what Java clients draw) changed; `bedrock`: the Bedrock skin did. Everyone gets it.
-    PlayerSkin { player: PlayerSnapshot, java: bool, bedrock: bool },
+    PlayerSkin { player: PlayerSnapshot, told: EntityToldAt, java: bool, bedrock: bool },
     /// Their own body is to be made anew where it is, as a Java client reads what skin its player
     /// wears just once for each. (Everything about the player goes out again after it.)
     NewBody,
@@ -624,6 +626,9 @@ pub enum Event {
     BlockAction { x: i32, y: i32, z: i32, action: u8, param: u8, block: u16 },
     /// How a player's effects look to others changed (invisible, glowing, particles).
     Look { id: i32, look: Arc<effect::Look> },
+    /// The same, and the flags in any case: something was set and taken back (gliding refused),
+    /// which a client may have gone ahead with.
+    LookAgain { id: i32, look: Arc<effect::Look> },
     /// The parrots on a player's shoulders changed (sent to everyone, the player too).
     Shoulders { id: i32, shoulders: [Option<Shoulder>; 2] },
     /// A totem of undying saved `id` (animation and sound).
@@ -877,8 +882,12 @@ impl Event {
     }
 
     /// The player is put somewhere else: what its client said before it knew no longer counts.
-    pub fn places(&self) -> bool {
-        matches!(self, Event::Teleport(_) | Event::TeleportBy { .. } | Event::ChangeDimension(_) | Event::YouRespawned { .. })
+    pub fn places(&self) -> Option<&Pos> {
+        match self {
+            Event::Teleport(pos) | Event::TeleportBy { pos, .. } | Event::YouRespawned { pos, .. } => Some(pos),
+            Event::ChangeDimension(d) => Some(&d.pos),
+            _ => None,
+        }
     }
 }
 
@@ -989,8 +998,12 @@ pub enum ToGame {
     /// properties Java viewers get.
     SetSkin { id: i32, bedrock: Option<Arc<[u8]>>, java: Option<Arc<[crate::java::auth::Property]>> },
     /// `placed`: how many times the client's connection had been put somewhere by the game
-    /// (`Event::places`) when it took this position.
-    Move { id: i32, pos: Pos, placed: u32 },
+    /// (`Event::places`) when it took this position. `turns`: which way it looks counts even
+    /// if the place is out of date by now.
+    Move { id: i32, pos: Pos, placed: u32, turns: bool },
+    /// Where a client looks that has yet to answer a teleport: nothing else it says of its place
+    /// counts till then.
+    Turn { id: i32, yaw: f32, pitch: f32 },
     /// A chat message (`signed`: as the player's client signed it).
     Chat { id: i32, msg: String, signed: Option<Box<chat::Signed>> },
     /// The player's client announced the key it signs chat with (checked already).
@@ -1182,6 +1195,7 @@ impl ToGame {
         matches!(
             self,
             ToGame::Move { .. }
+                | ToGame::Turn { .. }
                 | ToGame::MoveVehicle { .. }
                 | ToGame::Input { .. }
                 | ToGame::Paddle { .. }
@@ -1201,7 +1215,7 @@ impl ToGame {
     /// The player a request comes from (None for joins and server requests).
     pub fn player(&self) -> Option<i32> {
         match self {
-            ToGame::Leave { id, .. } | ToGame::Move { id, .. } | ToGame::Chat { id, .. } | ToGame::ChatKey { id, .. } | ToGame::Swing { id, .. } | ToGame::FromMod { id, .. } | ToGame::Emote { id, .. } | ToGame::SwingFor { id, .. } | ToGame::Ping { id, .. } | ToGame::Stamp { id, .. } | ToGame::Stepped { id } | ToGame::Stab { id } | ToGame::Dig { id, .. } | ToGame::UseItemOn { id, .. } | ToGame::Sneak { id, .. } | ToGame::Flying { id, .. } | ToGame::ViewDistance { id, .. } | ToGame::SkinLayers { id, .. } | ToGame::ChunkRadius { id, .. } | ToGame::SeenAdvancements { id, .. } | ToGame::UseItem { id, .. } | ToGame::ReleaseUse { id, .. } | ToGame::CancelUse { id } | ToGame::SelectSlot { id, .. } | ToGame::SwapHands { id, .. } | ToGame::DropHeld { id, .. } | ToGame::Click { id, .. } | ToGame::CloseScreen { id, .. } | ToGame::Button { id, .. } | ToGame::Rename { id, .. } | ToGame::SelectTrade { id, .. } | ToGame::CrafterSlot { id, .. } | ToGame::MapRequest { id, .. } | ToGame::SetBeacon { id, .. } | ToGame::PlaceRecipe { id, .. } | ToGame::BookSettings { id, .. } | ToGame::RecipeSeen { id, .. } | ToGame::CreativeSet { id, .. } | ToGame::StackRequest { id, .. } | ToGame::PickBlock { id, .. } | ToGame::PickEntity { id, .. } | ToGame::Attack { id, .. } | ToGame::InteractEntity { id, .. } | ToGame::Sprint { id, .. } | ToGame::Glide { id, .. } | ToGame::Respawn { id, .. } | ToGame::Command { id, .. } | ToGame::Suggest { id, .. } | ToGame::FormAnswer { id, .. } => Some(*id),
+            ToGame::Leave { id, .. } | ToGame::Move { id, .. } | ToGame::Turn { id, .. } | ToGame::Chat { id, .. } | ToGame::ChatKey { id, .. } | ToGame::Swing { id, .. } | ToGame::FromMod { id, .. } | ToGame::Emote { id, .. } | ToGame::SwingFor { id, .. } | ToGame::Ping { id, .. } | ToGame::Stamp { id, .. } | ToGame::Stepped { id } | ToGame::Stab { id } | ToGame::Dig { id, .. } | ToGame::UseItemOn { id, .. } | ToGame::Sneak { id, .. } | ToGame::Flying { id, .. } | ToGame::ViewDistance { id, .. } | ToGame::SkinLayers { id, .. } | ToGame::ChunkRadius { id, .. } | ToGame::SeenAdvancements { id, .. } | ToGame::UseItem { id, .. } | ToGame::ReleaseUse { id, .. } | ToGame::CancelUse { id } | ToGame::SelectSlot { id, .. } | ToGame::SwapHands { id, .. } | ToGame::DropHeld { id, .. } | ToGame::Click { id, .. } | ToGame::CloseScreen { id, .. } | ToGame::Button { id, .. } | ToGame::Rename { id, .. } | ToGame::SelectTrade { id, .. } | ToGame::CrafterSlot { id, .. } | ToGame::MapRequest { id, .. } | ToGame::SetBeacon { id, .. } | ToGame::PlaceRecipe { id, .. } | ToGame::BookSettings { id, .. } | ToGame::RecipeSeen { id, .. } | ToGame::CreativeSet { id, .. } | ToGame::StackRequest { id, .. } | ToGame::PickBlock { id, .. } | ToGame::PickEntity { id, .. } | ToGame::Attack { id, .. } | ToGame::InteractEntity { id, .. } | ToGame::Sprint { id, .. } | ToGame::Glide { id, .. } | ToGame::Respawn { id, .. } | ToGame::Command { id, .. } | ToGame::Suggest { id, .. } | ToGame::FormAnswer { id, .. } => Some(*id),
             ToGame::Loaded { id } | ToGame::LeaveBed { id } | ToGame::Dismount { id } | ToGame::VehicleInventory { id } | ToGame::Act { id, .. } | ToGame::RequestStats { id } | ToGame::Ask { id, .. } | ToGame::SetCommandBlock { id, .. } => Some(*id),
             ToGame::SetStructureBlock { id, .. } | ToGame::ExportStructure { id, .. } | ToGame::SetJigsawBlock { id, .. } | ToGame::JigsawGenerate { id, .. } | ToGame::SetTestBlock { id, .. } | ToGame::TestInstanceAction { id, .. } => Some(*id),
             ToGame::MoveVehicle { id, .. } | ToGame::Paddle { id, .. } | ToGame::SteerBoat { id, .. } | ToGame::Input { id, .. } | ToGame::RideJump { id, .. } | ToGame::CartCommand { id, .. } | ToGame::LookAt { id, .. } => Some(*id),

@@ -80,10 +80,12 @@ impl Sim {
             p.effects_dirty = true;
             return;
         }
-        if !p.fall_flying {
-            // Refused: the flag goes out again, off, so the client stops gliding.
-            let look = Arc::new(p.look());
-            p.send(Event::Look { id, look });
+        // Refused: the flag goes out again, off, so the client stops gliding. (Java's server
+        // ends a glide that is asked for twice.)
+        p.flags_again = true;
+        if p.fall_flying && p.snap.edition == Edition::Java {
+            p.fall_flying = false;
+            self.plugin_glided(id);
         }
     }
 

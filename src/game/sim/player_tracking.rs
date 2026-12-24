@@ -162,7 +162,7 @@ impl Sim {
     /// A player's body for someone who did not have it, with what it is doing.
     fn show_body(&self, viewer: i32, id: i32) {
         let (Some(to), Some(p)) = (self.players.get(&viewer), self.players.get(&id)) else { return };
-        to.send(Event::PlayerShown(p.snap.clone()));
+        to.send(Event::PlayerShown(p.snap.clone(), p.told_at()));
         if let Some(u) = &p.using {
             to.send(Event::Using { id, hand: Some(u.hand) });
         }

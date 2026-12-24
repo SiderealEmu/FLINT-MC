@@ -2,7 +2,7 @@
 
 use super::environment_tests::join;
 use super::interact_tests::{Rx, drain, give, held, sounds, survival};
-use super::redstone_tests::{TestSim, sim};
+use super::redstone_tests::{TestSim, sim, stack};
 use super::*;
 
 fn player(name: &str) -> (TestSim, i32, Rx) {
@@ -25,6 +25,20 @@ fn wear(s: &mut Sim, id: i32, rx: &mut Rx) -> (Vec<&'static str>, Vec<&'static s
     let evs = drain(rx);
     let bedrock = evs.iter().filter_map(|e| if let Event::PlayerSound { name, .. } = &**e { Some(*name) } else { None }).collect();
     (sounds(&evs), bedrock)
+}
+
+/// The dead still wear what a command gives them, until the body is gone.
+#[test]
+fn armour_on_the_dead_is_heard() {
+    let (mut s, id, mut rx) = player("equip_dead");
+    s.s.keep_inventory = true;
+    s.hurt(id, 1000.0, DamageKind::Generic, None, 0.0);
+    assert!(s.players[&id].dead);
+    s.player_event_tick(id);
+    drain(&mut rx);
+    s.players.get_mut(&id).unwrap().inv.set(inventory::CHEST, stack("elytra", 1));
+    s.player_event_tick(id);
+    assert_eq!(sounds(&drain(&mut rx)), ["item.armor.equip_elytra"]);
 }
 
 #[test]

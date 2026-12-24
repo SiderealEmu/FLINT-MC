@@ -7,10 +7,10 @@ use super::*;
 use crate::data::blocks::{flag as bflag, registry};
 use crate::game::fluid;
 use crate::game::mob::motion;
+use crate::game::player::MAX_AIR;
 
 /// `Player.getFireImmuneTicks`: ticks of standing in fire before catching it.
 pub(super) const FIRE_IMMUNE_TICKS: i32 = 20;
-const MAX_AIR: i32 = 300;
 /// `Entity.getTicksRequiredToFreeze`.
 const TICKS_TO_FREEZE: i32 = 140;
 
@@ -134,6 +134,7 @@ impl Sim {
         let (dead, just) = (p.dead, p.death_ticks == 0);
         // (The dead are still thrown about by what killed them, and heard.)
         self.player_server_motion(id);
+        self.player_block_effects(id);
         if dead {
             // (Who has just died in this tick still shows whether it burns.)
             if just {
@@ -141,7 +142,6 @@ impl Sim {
             }
             return;
         }
-        self.player_block_effects(id);
         self.env_freezing(id);
         // LivingEntity.tick: arrows and stingers fall out in time.
         if let Some(e) = self.players.get_mut(&id).map(|p| &mut p.env) {
@@ -165,9 +165,11 @@ impl Sim {
         let Some(p) = self.players.get(&id) else { return };
         let contact = self.player_contact(p);
         let (in_water, in_lava) = (contact.water > 0.0, contact.lava > 0.0);
-        let in_wall = self.player_in_wall(p);
+        // (Fluids and fire go on with the dead; walls, the border and breath do not.)
+        let alive = !p.dead;
+        let in_wall = alive && self.player_in_wall(p);
         let at = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
-        let past_border = self.border_harm(id, at[0], at[2], &p.bb());
+        let past_border = self.border_harm(id, at[0], at[2], &p.bb()).filter(|_| alive);
         let eye_water = self.player_eye_in_water(p) && {
             let e = [p.snap.pos.x.floor() as i32, p.eye()[1].floor() as i32, p.snap.pos.z.floor() as i32];
             kind::of(self.world.get_block(e[0], e[1], e[2])) != Kind::BubbleColumn
@@ -210,7 +212,9 @@ impl Sim {
         }
         let water_breathing = [effect::WATER_BREATHING, effect::CONDUIT_POWER, effect::BREATH_OF_THE_NAUTILUS].iter().any(|&e| p.effect(e).is_some());
         let refills = p.effect(effect::BREATH_OF_THE_NAUTILUS).is_none() || p.effect(effect::WATER_BREATHING).is_some() || p.effect(effect::CONDUIT_POWER).is_some();
-        if eye_water {
+        if !alive {
+            // (Nothing breathes.)
+        } else if eye_water {
             if !water_breathing && !invulnerable(p) {
                 // `decreaseAirSupply`: respiration (oxygen bonus) may keep the breath.
                 let bonus = p.attr(crate::game::attribute::OXYGEN_BONUS);
@@ -227,7 +231,7 @@ impl Sim {
         } else if p.env.air < MAX_AIR {
             p.env.air = (p.env.air + 4).min(MAX_AIR);
         }
-        let mount = p.vehicle.filter(|_| eye_water);
+        let mount = p.vehicle.filter(|_| eye_water && alive);
         for (kind, amount) in hurts {
             if kind == DamageKind::Drown {
                 self.broadcast(Event::Drowning { id });
@@ -267,6 +271,7 @@ impl Sim {
         }
         if p.env.air != p.env.air_sent {
             p.env.air_sent = p.env.air;
+            p.effects_dirty = true;
             p.send(Event::Air { air: p.env.air });
         }
     }

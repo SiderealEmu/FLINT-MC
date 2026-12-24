@@ -740,7 +740,11 @@ impl Sim {
                         1 => v[2] = sz as f64,
                         _ => v[0] = sx as f64,
                     }
-                    self.set_entity_velocity(id, v);
+                    // (Mobs and vehicles: nobody hears of it before their next update.)
+                    match self.mobs.list.get_mut(&id).filter(|m| m.ty != mob::types_gen::id::SHULKER) {
+                        Some(m) => m.vel = v,
+                        None => self.set_entity_velocity(id, v),
+                    }
                 }
             }
             let Some(ebb) = self.entity_box_now(id) else { continue };

@@ -120,7 +120,8 @@ impl Steps {
 #[derive(Clone, Debug)]
 pub enum MobUpdate {
     /// Moved and/or turned. `from` is the base the move is relative to (Java), `to` the
-    /// new position; `sync` asks for an absolute position (Java `ENTITY_POSITION_SYNC`).
+    /// new position; `sync` asks for an absolute position (Java `ENTITY_POSITION_SYNC`), which
+    /// may go to Java as a relative move if it is `near` (see `Owed`).
     Move {
         id: i32,
         ty: u16,
@@ -129,11 +130,19 @@ pub enum MobUpdate {
         pos: bool,
         rot: bool,
         sync: bool,
+        near: bool,
         yaw: f32,
         pitch: f32,
         head_yaw: f32,
         on_ground: bool,
         path: Path,
+    },
+    /// Where and how something stands that came to rest after a `near` move, to the last bit
+    /// (Java only, `Owed`).
+    Exact {
+        id: i32,
+        head_yaw: f32,
+        at: Stance,
     },
     /// Turned its head. `at`: where it is and how it stands, which Bedrock is told along with it.
     Head {
@@ -244,6 +253,7 @@ impl MobUpdate {
     pub fn id(&self) -> i32 {
         match self {
             MobUpdate::Move { id, .. }
+            | MobUpdate::Exact { id, .. }
             | MobUpdate::Head { id, .. }
             | MobUpdate::Motion { id, .. }
             | MobUpdate::Power { id, .. }
@@ -295,6 +305,35 @@ impl MobUpdate {
     }
 }
 
+/// Vanilla tells an absolute position whenever something living leaves or touches the ground:
+/// 44 bytes, 29% of all that players who run and jump are sent besides chunks. All the game does with
+/// it is what it does with a relative move of 14, which says the ground too: it goes there in
+/// the same time. Only the last bits differ (1/8192 block, and angles in 1/256 of a turn), as they
+/// do after any other move. So Java is told such a move as a relative one, and the last bits
+/// once it has stood still for a while, when vanilla's players would have them as well.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Owed(Option<i32>);
+
+/// Ticks of rest after which the last bits go out: the game is done moving it there by then, and
+/// slimes and their like have jumped again (they wait up to 29).
+const REST: i32 = 30;
+
+impl Owed {
+    /// Viewers were told a move in tick `now`: a `near` one, an absolute one or another.
+    fn told(&mut self, now: i32, sync: bool, near: bool) {
+        self.0 = if near || self.0.is_some() && !sync { Some(now.wrapping_add(REST)) } else { None };
+    }
+
+    /// Nothing changed up to tick `now`. Whether the last bits are to be told.
+    fn rests(&mut self, now: i32) -> bool {
+        let due = self.0.is_some_and(|at| now.wrapping_sub(at) >= 0);
+        if due {
+            self.0 = None;
+        }
+        due
+    }
+}
+
 /// What a mob's viewers were last told (vanilla `ServerEntity` state).
 #[derive(Debug, Default)]
 pub struct Tracker {
@@ -333,11 +372,13 @@ pub struct Tracker {
     pub bounced: bool,
     /// How the living went since viewers were told.
     pub steps: Steps,
+    /// The last bits of where it is.
+    pub owed: Owed,
 }
 
 crate::clone_fields!(Tracker {
     base, yaw, pitch, head, vel, ticks, teleport_delay, was_on_ground, was_riding, precise, passengers, force, sync_velocity, started, early,
-    equipment, worn, leash, steered, last, bounced, steps,
+    equipment, worn, leash, steered, last, bounced, steps, owed,
 });
 
 impl Tracker {
@@ -367,6 +408,7 @@ impl Tracker {
             last: m.pos,
             bounced: false,
             steps: Steps::default(),
+            owed: Owed::default(),
         }
     }
 }
@@ -391,6 +433,7 @@ pub fn teleported(m: &Mob) -> Option<MobUpdate> {
         pos: true,
         rot: true,
         sync: true,
+        near: false,
         yaw: m.yaw,
         pitch: m.pitch,
         head_yaw: m.head_yaw,
@@ -517,6 +560,7 @@ pub fn changes(m: &mut Mob, out: &mut Vec<MobUpdate>) {
                     pos: false,
                     rot: true,
                     sync: false,
+                    near: false,
                     yaw: m.yaw,
                     pitch: m.pitch,
                     head_yaw: m.head_yaw,
@@ -556,10 +600,14 @@ pub fn changes(m: &mut Mob, out: &mut Vec<MobUpdate>) {
                 }
             }
             if let Some(p) = pkt {
-                let (has_pos, has_rot, sync) = match &p {
-                    MobUpdate::Move { pos, rot, sync, .. } => (*pos, *rot, *sync),
-                    _ => (false, false, false),
+                let (has_pos, has_rot, sync, near) = match &p {
+                    MobUpdate::Move { pos, rot, sync, near, .. } => (*pos, *rot, *sync, *near),
+                    _ => (false, false, false, false),
                 };
+                // (The place told again once in a while is no news.)
+                if moved || has_rot || sync {
+                    m.tracker.owed.told(m.tracker.ticks, sync, near);
+                }
                 out.push(p);
                 dirty_data(m, out);
                 if has_pos {
@@ -569,10 +617,14 @@ pub fn changes(m: &mut Mob, out: &mut Vec<MobUpdate>) {
                     m.tracker.yaw = yaw_n;
                     m.tracker.pitch = pitch_n;
                 }
-                if sync {
+                if sync && !near {
                     m.tracker.head = pack_degrees(m.head_yaw);
                 }
             } else {
+                if m.tracker.owed.rests(m.tracker.ticks) {
+                    let at = Stance { ty: m.shown_type(), pos: m.tracker.base, yaw: m.yaw, pitch: m.pitch, on_ground: m.on_ground };
+                    out.push(MobUpdate::Exact { id: m.id, head_yaw: m.head_yaw, at });
+                }
                 dirty_data(m, out);
             }
             m.tracker.was_riding = false;
@@ -651,7 +703,7 @@ fn cart_steps(m: &mut Mob, cur: [f64; 3], yaw_n: u8, pitch_n: u8, rot: bool, out
 
 /// `createMovePacket`.
 fn move_packet(m: &mut Mob, cur: [f64; 3], path: Path, send_pos: bool, rot: bool) -> Option<MobUpdate> {
-    let mk = |m: &Mob, pos: bool, rot: bool, sync: bool, path: Path| MobUpdate::Move {
+    let mk = |m: &Mob, pos: bool, rot: bool, sync: bool, near: bool, path: Path| MobUpdate::Move {
         id: m.id,
         ty: m.shown_type(),
         from: m.tracker.base,
@@ -659,24 +711,43 @@ fn move_packet(m: &mut Mob, cur: [f64; 3], path: Path, send_pos: bool, rot: bool
         pos,
         rot,
         sync,
+        near,
         yaw: m.yaw,
         pitch: m.pitch,
         head_yaw: m.head_yaw,
         on_ground: m.on_ground,
         path,
     };
-    if m.tracker.precise || m.tracker.teleport_delay > 400 || m.tracker.was_riding || m.tracker.was_on_ground != m.on_ground {
+    let absolute = m.tracker.precise || m.tracker.teleport_delay > 400 || m.tracker.was_riding;
+    if absolute || m.tracker.was_on_ground != m.on_ground {
         m.tracker.was_on_ground = m.on_ground;
         m.tracker.teleport_delay = 0;
-        return Some(mk(m, true, true, true, path));
+        // (What carries a player takes them along with an absolute position.)
+        if !absolute && m.passengers.is_empty() && may_be_near(m.shown_type()) && is_near(m.tracker.base, cur, &path) {
+            return Some(mk(m, true, rot, true, true, path));
+        }
+        return Some(mk(m, true, true, true, false, path));
     }
     if send_pos {
         if too_far(m.tracker.base, cur, &path) {
-            return Some(mk(m, true, true, true, path));
+            return Some(mk(m, true, true, true, false, path));
         }
-        return Some(mk(m, true, rot, false, path));
+        return Some(mk(m, true, rot, false, false, path));
     }
-    rot.then(|| mk(m, false, true, false, Path::default()))
+    rot.then(|| mk(m, false, true, false, false, Path::default()))
+}
+
+/// Whether leaving or touching the ground may be told of the type by a relative move (`Owed`): the living, but
+/// for those that Bedrock turns by other angles than their head's.
+fn may_be_near(ty: u16) -> bool {
+    use super::types_gen::{base, id};
+    let t = super::types::get(ty);
+    t.has(MobType::LIVING) && ty != id::ARMOR_STAND && !t.is_a(base::SQUID)
+}
+
+/// Whether a relative move takes viewers there.
+fn is_near(from: [f64; 3], to: [f64; 3], path: &Path) -> bool {
+    path.put.is_none() && !too_far(from, to, path)
 }
 
 /// `VecDeltaCodec.isDeltaTooBig` for any stretch of the way.
@@ -688,42 +759,91 @@ fn too_far(from: [f64; 3], to: [f64; 3], path: &Path) -> bool {
 }
 
 /// What a player's Java viewers were last told: vanilla `ServerEntity` for a player
-/// (`EntityType.PLAYER` updates every 2 ticks): relative moves against a base every viewer
-/// shares, rotation and head turns only when they change, and an absolute position sync on
-/// landing or taking off, after riding, after 400 updates and for jumps over 8 blocks.
-/// Players' data, equipment and motion go their own ways (not from here).
+/// (`EntityType.PLAYER` updates every 2 ticks, and at once when its data changed or something
+/// moved it that clients cannot know of): relative moves against a base every viewer shares,
+/// rotation and head turns only when they change, and an absolute position sync on landing or
+/// taking off, after riding, after 400 updates and for jumps over 8 blocks. It starts anew
+/// with every body (`PlayerTracker::start`): on joining, coming back to life and in another world.
+/// Players' data and equipment go their own ways (not from here).
 #[derive(Clone, Debug, Default)]
 pub struct PlayerTracker {
-    pub base: [f64; 3],
+    base: [f64; 3],
     yaw: u8,
     pitch: u8,
     head: u8,
+    /// `lastSentMovement`.
+    vel: [f64; 3],
     ticks: i32,
     teleport_delay: i32,
     was_on_ground: bool,
     was_riding: bool,
     started: bool,
+    /// Where the head points (`yHeadRot`): it follows the body at the end of the player's own
+    /// turn, or when the server turns the player.
+    pub facing: f32,
+    /// `Player::placed` when the head was last seen to: a teleport turns it along.
+    pub placed: u32,
+    /// Pushed, thrown, jumped (`needsSync`): viewers are told at once, with the motion.
+    pub force: bool,
+    /// Its synched data changed since the last tick.
+    pub data_changed: bool,
     /// Bounced off something since the last tick (`syncPosition`).
     pub bounced: bool,
     steps: Steps,
+    owed: Owed,
 }
 
 /// `EntityType.PLAYER` `updateInterval`.
 pub const PLAYER_UPDATE_INTERVAL: i32 = 2;
 
+/// How a player is now, for `PlayerTracker::changes`.
+pub struct Body<'a> {
+    pub id: i32,
+    pub pos: &'a crate::game::Pos,
+    /// The server's idea of its motion and of the ground below (`MeleeState`).
+    pub vel: [f64; 3],
+    pub on_ground: bool,
+    pub riding: bool,
+    pub gliding: bool,
+}
+
 impl PlayerTracker {
-    /// One tick of `ServerEntity.sendChanges` for player `id` at `pos` (head turned like
-    /// the body), riding or not. Updates go to `out`.
-    pub fn changes(&mut self, id: i32, pos: &crate::game::Pos, riding: bool, out: &mut Vec<MobUpdate>) {
+    /// A body that just came into a world.
+    pub fn start(pos: &crate::game::Pos, vel: [f64; 3], on_ground: bool) -> PlayerTracker {
+        PlayerTracker {
+            base: [pos.x, pos.y, pos.z],
+            yaw: pack_degrees(pos.yaw),
+            pitch: pack_degrees(pos.pitch),
+            head: pack_degrees(pos.yaw),
+            vel,
+            was_on_ground: on_ground,
+            started: true,
+            facing: pos.yaw,
+            ..Default::default()
+        }
+    }
+
+    /// Where those who see the player were told it is: what comes next counts from there.
+    pub fn told(&self) -> Option<crate::game::EntityToldAt> {
+        let turn = |a: u8| a as i8 as f32 * 360.0 / 256.0;
+        self.started.then(|| crate::game::EntityToldAt { pos: self.base, vel: self.vel, yaw: turn(self.yaw), pitch: turn(self.pitch), head: turn(self.head) })
+    }
+
+    /// One tick of `ServerEntity.sendChanges` for a player. Updates go to `out`. Whether this
+    /// was a tick in which something could be told (`sendDirtyEntityData`).
+    pub fn changes(&mut self, b: &Body, out: &mut Vec<MobUpdate>) -> bool {
+        let (id, pos) = (b.id, b.pos);
         let cur = [pos.x, pos.y, pos.z];
-        let (yaw_n, pitch_n) = (pack_degrees(pos.yaw), pack_degrees(pos.pitch));
         if !self.started {
-            *self = PlayerTracker { base: cur, yaw: yaw_n, pitch: pitch_n, head: yaw_n, was_on_ground: pos.on_ground, started: true, ..Default::default() };
+            *self = PlayerTracker::start(pos, b.vel, b.on_ground);
         }
         self.steps.tick(cur, std::mem::take(&mut self.bounced));
-        if self.ticks % PLAYER_UPDATE_INTERVAL == 0 {
-            let path = self.steps.take(false, PLAYER_UPDATE_INTERVAL as u32);
-            let mk = |base: [f64; 3], p: bool, r: bool, sync: bool| MobUpdate::Move {
+        let force = std::mem::take(&mut self.force);
+        let due = std::mem::take(&mut self.data_changed) | force | (self.ticks % PLAYER_UPDATE_INTERVAL == 0);
+        if due {
+            let (yaw_n, pitch_n) = (pack_degrees(pos.yaw), pack_degrees(pos.pitch));
+            let rot = yaw_n != self.yaw || pitch_n != self.pitch;
+            let mk = |base: [f64; 3], p: bool, r: bool, sync: bool, near: bool, path: Path| MobUpdate::Move {
                 id,
                 ty: super::types_gen::id::PLAYER,
                 from: base,
@@ -731,55 +851,76 @@ impl PlayerTracker {
                 pos: p,
                 rot: r,
                 sync,
+                near,
                 yaw: pos.yaw,
                 pitch: pos.pitch,
-                head_yaw: pos.yaw,
-                on_ground: pos.on_ground,
-                path: if p { path.clone() } else { Path::default() },
+                head_yaw: self.facing,
+                on_ground: b.on_ground,
+                path,
             };
-            let rot = yaw_n != self.yaw || pitch_n != self.pitch;
-            if riding {
+            if b.riding {
                 if rot {
-                    out.push(mk(self.base, false, true, false));
+                    out.push(mk(self.base, false, true, false, false, Path::default()));
                     (self.yaw, self.pitch) = (yaw_n, pitch_n);
                 }
+                self.steps.clear();
                 self.base = cur;
                 self.was_riding = true;
             } else {
                 self.teleport_delay += 1;
+                let path = self.steps.take(force, PLAYER_UPDATE_INTERVAL as u32);
                 let d = [cur[0] - self.base[0], cur[1] - self.base[1], cur[2] - self.base[2]];
                 let moved = d[0] * d[0] + d[1] * d[1] + d[2] * d[2] >= 7.6293945E-6f32 as f64;
                 let send_pos = moved || self.ticks % 60 == 0;
-                let pkt = if self.teleport_delay > 400 || self.was_riding || self.was_on_ground != pos.on_ground {
-                    self.was_on_ground = pos.on_ground;
+                let absolute = self.teleport_delay > 400 || self.was_riding;
+                let told = if absolute || self.was_on_ground != b.on_ground {
+                    self.was_on_ground = b.on_ground;
                     self.teleport_delay = 0;
-                    Some(mk(self.base, true, true, true))
+                    let near = !absolute && is_near(self.base, cur, &path);
+                    Some((true, rot || !near, true, near))
                 } else if send_pos {
-                    Some(if too_far(self.base, cur, &path) { mk(self.base, true, true, true) } else { mk(self.base, true, rot, false) })
+                    Some(if too_far(self.base, cur, &path) { (true, true, true, false) } else { (true, rot, false, false) })
                 } else {
-                    rot.then(|| mk(self.base, false, true, false))
+                    rot.then_some((false, true, false, false))
                 };
-                if let Some(MobUpdate::Move { pos: p, rot: r, sync, .. }) = &pkt {
-                    if *p {
-                        self.base = cur;
-                    }
-                    if *r {
-                        (self.yaw, self.pitch) = (yaw_n, pitch_n);
-                    }
-                    if *sync {
-                        self.head = yaw_n;
+                if force || b.gliding {
+                    let far = |a: [f64; 3], b: [f64; 3]| (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f64>();
+                    let diff = far(b.vel, self.vel);
+                    if diff > 1.0e-7 || diff > 0.0 && b.vel == [0.0; 3] {
+                        self.vel = b.vel;
+                        out.push(MobUpdate::Motion { id, vel: b.vel });
                     }
                 }
-                out.extend(pkt);
+                if let Some((p, r, sync, near)) = told {
+                    // (The place told again once in a while is no news.)
+                    if moved || r || sync {
+                        self.owed.told(self.ticks, sync, near);
+                    }
+                    out.push(mk(self.base, p, r, sync, near, if p { path } else { Path::default() }));
+                    if p {
+                        self.base = cur;
+                    }
+                    if r {
+                        (self.yaw, self.pitch) = (yaw_n, pitch_n);
+                    }
+                    if sync && !near {
+                        self.head = pack_degrees(self.facing);
+                    }
+                } else if self.owed.rests(self.ticks) {
+                    let at = Stance { ty: super::types_gen::id::PLAYER, pos: self.base, yaw: pos.yaw, pitch: pos.pitch, on_ground: b.on_ground };
+                    out.push(MobUpdate::Exact { id, head_yaw: self.facing, at });
+                }
                 self.was_riding = false;
             }
-            if yaw_n != self.head {
-                let at = Stance { ty: super::types_gen::id::PLAYER, pos: self.base, yaw: pos.yaw, pitch: pos.pitch, on_ground: pos.on_ground };
-                out.push(MobUpdate::Head { id, head_yaw: pos.yaw, at });
-                self.head = yaw_n;
+            let head = pack_degrees(self.facing);
+            if head != self.head {
+                let at = Stance { ty: super::types_gen::id::PLAYER, pos: self.base, yaw: pos.yaw, pitch: pos.pitch, on_ground: b.on_ground };
+                out.push(MobUpdate::Head { id, head_yaw: self.facing, at });
+                self.head = head;
             }
         }
         self.ticks += 1;
+        due
     }
 }
 
@@ -856,7 +997,7 @@ mod tests {
                             self.at[k] += d;
                         }
                     }
-                    MobUpdate::Move { to, sync: true, .. } => {
+                    MobUpdate::Move { to, sync: true, .. } | MobUpdate::Exact { at: Stance { pos: to, .. }, .. } => {
                         self.syncs += 1;
                         self.at = [enc(to[0]), enc(to[1]), enc(to[2])];
                     }
@@ -871,13 +1012,45 @@ mod tests {
         Pos { x, y, z, yaw, pitch: 0.0, on_ground }
     }
 
+    fn stands(pos: &Pos) -> Body<'_> {
+        Body { id: 7, pos, vel: [0.0; 3], on_ground: pos.on_ground, riding: false, gliding: false }
+    }
+
+    /// Between two updates: nothing of a step, but a push is told at once with the motion and
+    /// the way so far, a change of its data without the motion. The head follows when it may.
+    #[test]
+    fn pushes_and_news_of_a_player_are_told_at_once() {
+        let mut out = Vec::new();
+        let mut t = PlayerTracker::start(&pos(0.5, -60.0, 0.5, 0.0, true), [0.0; 3], true);
+        let mut tick = |t: &mut PlayerTracker, x: f64, vel: [f64; 3]| {
+            out.clear();
+            let due = t.changes(&Body { vel, ..stands(&pos(x, -60.0, 0.5, 90.0, true)) }, &mut out);
+            (due, out.clone())
+        };
+        let (due, first) = tick(&mut t, 0.5, [0.0; 3]);
+        assert!(due && matches!(first[..], [MobUpdate::Move { rot: true, .. }]), "the head has not turned yet: {first:?}");
+        t.facing = 90.0;
+        let (due, step) = tick(&mut t, 0.6, [0.1, 0.0, 0.0]);
+        assert!(!due && step.is_empty(), "{step:?}");
+        let (_, second) = tick(&mut t, 0.7, [0.1, 0.0, 0.0]);
+        assert!(matches!(&second[..], [MobUpdate::Move { path, .. }, MobUpdate::Head { .. }] if *path == Path::default()), "{second:?}");
+        t.force = true;
+        let (due, pushed) = tick(&mut t, 0.8, [0.4, 0.2, 0.0]);
+        assert!(due && matches!(&pushed[..], [MobUpdate::Motion { vel: [x, ..], .. }, MobUpdate::Move { path, .. }] if *x == 0.4 && path.now && path.ticks == 1), "{pushed:?}");
+        assert!(!t.force);
+        tick(&mut t, 0.9, [0.3, 0.1, 0.0]);
+        t.data_changed = true;
+        let (due, news) = tick(&mut t, 1.0, [0.2, 0.0, 0.0]);
+        assert!(due && matches!(&news[..], [MobUpdate::Move { path, .. }] if !path.now), "{news:?}");
+    }
+
     #[test]
     fn a_walking_player_is_sent_small_moves_every_other_tick_and_ends_up_exact() {
         let mut t = PlayerTracker::default();
         let start = pos(0.5, -60.0, 0.5, 0.0, true);
         let mut c = Client::new(&start);
         let mut out = Vec::new();
-        t.changes(7, &start, false, &mut out);
+        t.changes(&stands(&start), &mut out);
         c.apply(&out);
         let mut sent_ticks = 0;
         let mut p = start;
@@ -886,12 +1059,14 @@ mod tests {
             let a = tick as f64 * 0.05;
             p = pos(0.5 + 6.0 * a.cos(), -60.0, 0.5 + 6.0 * a.sin(), (a.to_degrees() as f32) % 360.0, true);
             out.clear();
-            t.changes(7, &p, false, &mut out);
+            t.changes(&stands(&p), &mut out);
             if !out.is_empty() {
                 sent_ticks += 1;
                 assert_eq!(tick % PLAYER_UPDATE_INTERVAL, 0, "only every other tick");
             }
             c.apply(&out);
+            // The player's own turn.
+            t.facing = p.yaw;
         }
         assert_eq!(sent_ticks, 100);
         assert_eq!(c.syncs, 0, "no absolute positions while walking on the ground");
@@ -906,12 +1081,12 @@ mod tests {
         let mut t = PlayerTracker::default();
         let mut out = Vec::new();
         let p = pos(0.5, -60.0, 0.5, 0.0, true);
-        t.changes(7, &p, false, &mut out);
+        t.changes(&stands(&p), &mut out);
         let mut step = |t: &mut PlayerTracker, p: &Pos, riding: bool| {
             let mut out = Vec::new();
             // Two ticks: one that may send, one that never does.
-            t.changes(7, p, riding, &mut out);
-            t.changes(7, p, riding, &mut out);
+            t.changes(&Body { riding, ..stands(p) }, &mut out);
+            t.changes(&Body { riding, ..stands(p) }, &mut out);
             out
         };
         let sync = |out: &[MobUpdate]| out.iter().any(|u| matches!(u, MobUpdate::Move { sync: true, .. }));
@@ -958,6 +1133,131 @@ mod tests {
         assert_eq!(s.take(false, 3), Path::default());
     }
 
+    /// What the Java client has of something after the packets it was sent: `handleEntityPositionSync`,
+    /// `handleMoveEntity` and `handleRotateMob` of its packet listener, once it has moved it there.
+    #[derive(Clone, Debug, PartialEq)]
+    struct Game {
+        at: [f64; 3],
+        yaw: f32,
+        pitch: f32,
+        head: f32,
+        ground: bool,
+    }
+
+    impl Game {
+        fn take(&mut self, u: &MobUpdate) {
+            use crate::java::mobs::id;
+            let Some((packet, b)) = crate::java::mobs::update(u) else { return };
+            let turn = |b: u8| b as i8 as f32 * 360.0 / 256.0;
+            let f64s = |b: &[u8]| std::array::from_fn(|k| f64::from_be_bytes(b[k * 8..k * 8 + 8].try_into().unwrap()));
+            let f32s = |b: &[u8]| f32::from_be_bytes(b[..4].try_into().unwrap());
+            // (The number of who it is takes one byte here, and every way is a plain one.)
+            let b = &b[1..];
+            match packet {
+                id::ENTITY_POSITION_SYNC => {
+                    assert_eq!((b[0], b.len()), (0, 38));
+                    self.at = f64s(&b[1..]);
+                    (self.yaw, self.pitch, self.head) = (f32s(&b[25..]), f32s(&b[29..]), f32s(&b[33..]));
+                    self.ground = b[37] != 0;
+                }
+                id::MOVE_ENTITY_POS | id::MOVE_ENTITY_POS_ROT => {
+                    assert_eq!(b[0] >> 1, 0);
+                    for k in 0..3 {
+                        // `VecDeltaCodec.decode`: along an axis without a step it stays as it is.
+                        let d = i16::from_be_bytes([b[1 + k * 2], b[2 + k * 2]]);
+                        if d != 0 {
+                            self.at[k] = ((self.at[k] * 4096.0 + 0.5).floor() + d as f64) / 4096.0;
+                        }
+                    }
+                    if packet == id::MOVE_ENTITY_POS_ROT {
+                        (self.yaw, self.pitch) = (turn(b[7]), turn(b[8]));
+                    }
+                    self.ground = b[0] & 1 != 0;
+                }
+                id::MOVE_ENTITY_ROT => (self.ground, self.yaw, self.pitch) = (b[0] != 0, turn(b[1]), turn(b[2])),
+                id::ROTATE_HEAD => self.head = turn(b[0]),
+                _ => {}
+            }
+        }
+    }
+
+    /// Both games' ideas after a tick: ours, and that of one told as vanilla does it.
+    fn both(ours: &mut Game, vanilla: &mut Game, out: &[MobUpdate]) {
+        for u in out {
+            ours.take(u);
+            match u.clone() {
+                MobUpdate::Exact { .. } => {}
+                MobUpdate::Move { id, ty, from, to, pos, sync, near: true, yaw, pitch, head_yaw, on_ground, path, .. } => {
+                    vanilla.take(&MobUpdate::Move { id, ty, from, to, pos, rot: true, sync, near: false, yaw, pitch, head_yaw, on_ground, path });
+                }
+                u => vanilla.take(&u),
+            }
+        }
+        let far = |a: f32, b: f32| ((a - b + 540.0).rem_euclid(360.0) - 180.0).abs();
+        assert!((0..3).all(|k| (ours.at[k] - vanilla.at[k]).abs() <= 1.0 / 4096.0), "{ours:?} {vanilla:?}");
+        for (a, b) in [(ours.yaw, vanilla.yaw), (ours.pitch, vanilla.pitch), (ours.head, vanilla.head)] {
+            assert!(far(a, b) <= 360.0 / 256.0 + 1e-3, "{ours:?} {vanilla:?}");
+        }
+        assert_eq!(ours.ground, vanilla.ground);
+    }
+
+    /// Leaving and touching the ground is told in fewer bytes, and leaves the game with the same as
+    /// vanilla's absolute positions: at each tick to the bits that any move has, at rest to the last.
+    #[test]
+    fn relative_moves_off_the_ground_leave_the_same_as_absolute_ones() {
+        let mut rng = fastrand::Rng::with_seed(9);
+        let (mut near, mut exact) = (0, 0);
+        for round in 0..300 {
+            let mut at = pos(rng.f64() * 100.0, 64.0, rng.f64() * 100.0, 0.0, true);
+            let start = Game { at: [at.x, at.y, at.z], yaw: 0.0, pitch: 0.0, head: 0.0, ground: true };
+            let mut games = (start.clone(), start);
+            let mut mob = Mob::new(super::super::types_gen::id::WOLF, 1, [at.x, at.y, at.z], super::super::SpawnReason::Triggered);
+            // (New ones face anywhere.)
+            (mob.yaw, mob.pitch, mob.head_yaw, mob.on_ground) = (0.0, 0.0, 0.0, true);
+            mob.tracker = Tracker::start(&mob);
+            let (mut t, mut owed) = (PlayerTracker::start(&at, [0.0; 3], true), false);
+            for tick in 0..260 {
+                if tick < 200 {
+                    if rng.u8(..8) > 0 {
+                        (at.x, at.y, at.z) = (at.x + rng.f64() * 0.4, at.y + rng.f64() - 0.5, at.z - rng.f64() * 0.3);
+                    }
+                    if rng.u8(..3) == 0 {
+                        (at.yaw, at.pitch) = (rng.f32() * 360.0 - 180.0, rng.f32() * 90.0);
+                    }
+                    at.on_ground ^= rng.u8(..4) == 0;
+                }
+                let mut out = Vec::new();
+                if round % 2 == 0 {
+                    t.facing = at.yaw + 10.0;
+                    t.changes(&stands(&at), &mut out);
+                } else {
+                    (mob.pos, mob.yaw, mob.pitch, mob.head_yaw, mob.on_ground) = ([at.x, at.y, at.z], at.yaw, at.pitch, at.yaw + 10.0, at.on_ground);
+                    changes(&mut mob, &mut out);
+                }
+                // (Whole ways here: how long they take is said the same for both.)
+                for u in &mut out {
+                    if let MobUpdate::Move { path, .. } = u {
+                        *path = Path::default();
+                    }
+                }
+                both(&mut games.0, &mut games.1, &out);
+                near += out.iter().filter(|u| matches!(u, MobUpdate::Move { near: true, .. })).count();
+                for u in &out {
+                    match u {
+                        MobUpdate::Move { sync: true, near, .. } => owed = *near,
+                        MobUpdate::Exact { .. } => (owed, exact) = (false, exact + 1),
+                        _ => {}
+                    }
+                }
+            }
+            // All that was owed is there, and as near to the truth as vanilla's.
+            assert!(!owed, "round {round}");
+            let off = |g: &Game| (0..3).map(|k| (g.at[k] - [at.x, at.y, at.z][k]).abs()).fold(0.0, f64::max);
+            assert!(off(&games.0) <= off(&games.1) + 1e-9, "round {round}: {:?} {:?} {at:?}", games.0, games.1);
+        }
+        assert!(near > 5000 && (200..=300).contains(&exact), "{near} {exact}");
+    }
+
     #[test]
     fn a_player_standing_still_is_sent_its_position_every_three_seconds() {
         let mut t = PlayerTracker::default();
@@ -965,7 +1265,7 @@ mod tests {
         let mut sent = Vec::new();
         for tick in 0..600 {
             let mut out = Vec::new();
-            t.changes(7, &p, false, &mut out);
+            t.changes(&stands(&p), &mut out);
             if !out.is_empty() {
                 assert!(matches!(out[..], [MobUpdate::Move { pos: true, rot: false, sync: false, .. }]), "{out:?}");
                 sent.push(tick);

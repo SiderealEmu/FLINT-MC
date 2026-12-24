@@ -59,7 +59,7 @@ impl Sim {
     /// The block it stands on (`getOnPos`), if it stands on something.
     pub(super) fn stands_on(&self, id: i32) -> Option<[i32; 3]> {
         if let Some(p) = self.players.get(&id) {
-            return p.on_ground().then(|| self.player_support(p.feet(), p.width(), true).0);
+            return p.on_ground().then(|| self.player_support(p.feet(), p.width(), p.footing()).0);
         }
         let view = Region::new(&self.world);
         if let Some(m) = self.mobs.list.get(&id) {
@@ -73,7 +73,7 @@ impl Sim {
     pub(super) fn moves_on(&self, id: i32) -> Option<[i32; 3]> {
         let view = Region::new(&self.world);
         if let Some(p) = self.players.get(&id) {
-            let (at, state) = self.player_support(p.feet(), p.width(), p.on_ground());
+            let (at, state) = self.player_support(p.feet(), p.width(), p.footing());
             let tall = p.on_ground() && matches!(blocks::special(state), Special::Wall | Special::FenceGate);
             return Some(if tall { at } else { [at[0], (p.snap.pos.y - 0.500001_f32 as f64).floor() as i32, at[2]] });
         }
@@ -194,6 +194,25 @@ mod tests {
         assert!(holds(&mut s, "@a", "stepping_on:{block:{blocks:stone}}"));
         // (Half a block below that, but in the stone's column.)
         assert!(holds(&mut s, "@a", "movement_affected_by:{block:{blocks:stone}}"));
+    }
+
+    /// Whoever is teleported by command stands on what is there at once, before it moves.
+    #[test]
+    fn what_a_teleport_puts_under_somebody() {
+        let mut s = sim("teleport-footing");
+        let (_id, _rx) = join(&mut s, [0.5, -60.0, -6.5]);
+        s.console_command("setblock 5 -61 5 stone", false);
+        s.console_command("setblock 9 -61 9 stone", false);
+        for (c, tag) in [("summon pig 0.5 -60 0.5 {Tags:[a]}", "a"), ("summon item 0.5 -60 2.5 {Tags:[b],Item:{id:stone}}", "b")] {
+            s.console_command(c, false);
+            (0..3).for_each(|_| s.run_tick());
+            let who = format!("@e[tag={tag}]");
+            assert!(holds(&mut s, &who, "stepping_on:{block:{blocks:grass_block}}"), "{who}");
+            for at in [5, 9] {
+                s.console_command(&format!("tp {who} {at}.5 -60 {at}.5"), false);
+                assert!(holds(&mut s, &who, "stepping_on:{block:{blocks:stone}}"), "{who} at {at}");
+            }
+        }
     }
 
     /// Things that do not live have no opinion about gliding, and small armour stands are

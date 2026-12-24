@@ -12,6 +12,7 @@
 
 use super::update::P;
 use super::*;
+use crate::game::combat::Footing;
 use crate::game::gameevent::{GameEvent, Tag as EvTag};
 use crate::game::collide::Who;
 use crate::game::mob::view::Region;
@@ -343,13 +344,19 @@ impl Sim {
     // ---------- what players post ----------
 
     /// The block a player's feet rest on (`mainSupportingBlockPos`): of those that touch the
-    /// bottom of the box, the one whose middle is nearest. In the air, or on nothing, it is
-    /// whatever is right under the feet (`getOnPos`).
-    pub(super) fn player_support(&self, pos: [f64; 3], width: f64, on_ground: bool) -> (P, u16) {
+    /// bottom of the box, the one whose middle is nearest, or of those it has just stepped off.
+    /// In the air, or on nothing, it is whatever is right under the feet at `pos` (`getOnPos`).
+    pub(super) fn player_support(&self, pos: [f64; 3], width: f64, footing: Option<Footing>) -> (P, u16) {
         let mid = [pos[0].floor() as i32, (pos[1] - 1.0e-5_f32 as f64).floor() as i32, pos[2].floor() as i32];
         let half = width / 2.0;
-        let sole = Aabb { min: [pos[0] - half, pos[1] - 1.0e-6, pos[2] - half], max: [pos[0] + half, pos[1], pos[2] + half] };
-        let found = on_ground.then(|| motion::find_support(&Region::new(&self.world), &Who::thing_at(pos), pos, &sole)).flatten();
+        let found = footing.and_then(|Footing { at, came }| {
+            let region = Region::new(&self.world);
+            let below = |x: f64, z: f64| {
+                let sole = Aabb { min: [x - half, at[1] - 1.0e-6, z - half], max: [x + half, at[1], z + half] };
+                motion::find_support(&region, &Who::thing_at(at), at, &sole)
+            };
+            below(at[0], at[2]).or_else(|| (came[0] != 0.0 || came[2] != 0.0).then(|| below(at[0] - came[0], at[2] - came[2])).flatten())
+        });
         let at = found.unwrap_or(mid);
         (at, self.bs(at))
     }
@@ -375,7 +382,7 @@ impl Sim {
         let armor = super::equip::WORN.map(|s| p.inv.slots[s].id);
         let before = p.emit.armor.replace(armor);
         let glide = p.fall_flying && p.fall_fly_ticks > 0 && p.fall_fly_ticks % 10 == 0;
-        if p.dead || !p.stirs_blocks() {
+        if p.laid_to_rest() || !p.stirs_blocks() {
             return;
         }
         if before.is_some_and(|b| b != armor) {

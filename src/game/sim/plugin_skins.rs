@@ -299,8 +299,8 @@ impl Sim {
             p.snap.skin = bedrock;
         }
         if to_java || to_bedrock {
-            let player = p.snap.clone();
-            self.broadcast(Event::PlayerSkin { player, java: to_java, bedrock: to_bedrock });
+            let (player, told) = (p.snap.clone(), p.told_at());
+            self.broadcast(Event::PlayerSkin { player, told, java: to_java, bedrock: to_bedrock });
         }
     }
 

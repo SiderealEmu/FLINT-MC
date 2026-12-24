@@ -15,8 +15,8 @@ use serde_json::{Map, Value};
 type R<T> = Result<T, RpcError>;
 
 const BAN_SOURCE: &str = "Management server";
-const DIFFICULTIES: [&str; 4] = ["peaceful", "easy", "normal", "hard"];
-const GAME_TYPES: [&str; 4] = ["survival", "creative", "adventure", "spectator"];
+pub(in crate::game::sim) const DIFFICULTIES: [&str; 4] = ["peaceful", "easy", "normal", "hard"];
+pub(in crate::game::sim) const GAME_TYPES: [&str; 4] = ["survival", "creative", "adventure", "spectator"];
 
 // ---------- reading parameters like vanilla's codecs (JsonOps) ----------
 
@@ -612,21 +612,21 @@ impl Sim {
                 log(format!("Game rule '{id}' updated from '{}' to '{}'", show(old), show(v)));
                 Ok(rule_json(name, is_bool, v))
             }
-            m if m.starts_with("serversettings/") => self.rpc_setting(&m["serversettings/".len()..], p, conn),
+            m if m.starts_with("serversettings/") => self.rpc_setting(&m["serversettings/".len()..], p, &format!("RPC Connection #{conn}")),
             _ => Err(RpcError::MethodNotFound(format!("Method not found: minecraft:{method}"))),
         }
     }
 
     /// A server setting: `<name>` reads it, `<name>/set` changes it (and saves flint.toml,
-    /// as vanilla saves server.properties).
-    fn rpc_setting(&mut self, name: &str, p: Value, conn: u32) -> RpcResult {
+    /// as vanilla saves server.properties). `by` is who does it, for the log.
+    pub(in crate::game::sim) fn rpc_setting(&mut self, name: &str, p: Value, by: &str) -> RpcResult {
         use std::sync::atomic::Ordering::Relaxed;
         let (name, set) = match name.strip_suffix("/set") {
             Some(n) => (n, true),
             None => (name, false),
         };
         let save = crate::config::save_setting;
-        let log = |what: &str, v: &dyn std::fmt::Display| log::info!("RPC Connection #{conn}: Set {what} to '{v}'");
+        let log = |what: &str, v: &dyn std::fmt::Display| log::info!("{by}: Set {what} to '{v}'");
         let b = |v: bool| v.to_string();
         let n = |v: i32| v.to_string();
         let c = self.cmd.control.clone();
@@ -786,7 +786,7 @@ impl Sim {
                         log("status heartbeat interval", &v);
                         save("status_heartbeat_interval", &n(v.max(0)));
                     } else {
-                        log::info!("RPC Connection #{conn}: The heartbeat interval was not updated to the new value of {v} seconds as the json rpc server is null or a pre-existing heartbeat failed to get canceled");
+                        log::info!("{by}: The heartbeat interval was not updated to the new value of {v} seconds as the json rpc server is null or a pre-existing heartbeat failed to get canceled");
                     }
                 }
                 n(c.notify().heartbeat() as i32)
@@ -940,7 +940,7 @@ impl Sim {
     }
 
     /// Players connected from this address (`getPlayersWithAddress`), in join order.
-    fn rpc_with_address(&self, ip: &str) -> Vec<i32> {
+    pub(in crate::game::sim) fn rpc_with_address(&self, ip: &str) -> Vec<i32> {
         let mut v: Vec<i32> = self.cmd.ips.iter().filter(|(_, a)| a.to_string() == ip).map(|(id, _)| *id).collect();
         v.sort_unstable();
         v

@@ -12,7 +12,7 @@ fn told(rx: &mut Rx) -> Vec<i32> {
     let mut v = Vec::new();
     while let Ok(e) = rx.try_recv() {
         match &*e {
-            Event::PlayerShown(p) => v.push(p.id),
+            Event::PlayerShown(p, _) => v.push(p.id),
             Event::PlayersHidden(l) => v.extend(l.iter().map(|id| -id)),
             _ => {}
         }
@@ -98,7 +98,7 @@ fn a_body_comes_with_what_it_is_doing() {
         evs.push(e);
     }
     let at = |f: &dyn Fn(&Event) -> bool| evs.iter().position(|e| f(e)).expect("told");
-    let shown = at(&|e| matches!(e, Event::PlayerShown(p) if p.id == b));
+    let shown = at(&|e| matches!(e, Event::PlayerShown(p, _) if p.id == b));
     assert!(shown < at(&|e| matches!(e, Event::Using { id, hand: Some(1) } if *id == b)));
     assert!(shown < at(&|e| matches!(e, Event::MobUpdates(l) if matches!(&l[..], [mob::track::MobUpdate::Passengers { id, list, .. }] if *id == pig && list[..] == [b]))));
     assert!(shown < at(&|e| matches!(e, Event::MobsShown(l) if l[0].id == pig && l[0].passengers == [b])));

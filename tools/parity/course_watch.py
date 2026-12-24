@@ -7,7 +7,8 @@ A Java client hangs between every four lanes (so 80 lanes at most) and notes eac
 cart is said to be and how fast, what it looks like, who sits in it, blocks, sounds and particles. A second vanilla runs
 beside, and lanes in which those two disagree are left out. ONLY=zoo stands every kind of entity there instead (40 lanes
 show all), ONLY=deeds has commands move, hurt, dress and mount them as well. LANE, ONLY and NEW_CARTS=1 as in course_fuzz.py,
-SHOW=1 prints all that was said of the lane, LINES=n how much of each lane is shown, BUT=regex leaves out lines.
+SHOW=1 prints all that was said of the lane, LINES=n how much of each lane is shown, BUT=regex leaves out lines, DICE=1 shows
+where the two vanillas differ instead (the second as `flint`).
 """
 import collections
 import os
@@ -22,12 +23,16 @@ import course_fuzz as cf
 import world_swap as ws
 import java_diff
 import json
+import math
 import javabot
 from javabot import rvi
 
 LANE, SHOW, LINES = os.environ.get('LANE'), os.environ.get('SHOW'), int(os.environ.get('LINES', 6))
 TICKS = 112
 BUT = os.environ.get('BUT')
+# What a player starts with, which vanilla tells all the same.
+USUAL = {f'player? minecraft:{k}': v for k, v in (('movement_speed', '0.1'), ('block_interaction_range', '4.5'), ('entity_interaction_range', '3'), ('scale', '1'))}
+REPEATS = os.environ.get('REPEATS')  # values told again as they were count too
 # (Chunks are chunk_compare.py's; the rest is told by the clock.)
 SKIP = set('''set_time keep_alive level_chunk_with_light light_update chunk_batch_start chunk_batch_finished forget_level_chunk bundle_delimiter
 set_chunk_cache_center set_chunk_cache_radius chunks_biomes commands server_data player_info_update ticking_state ticking_step'''.split())
@@ -83,48 +88,73 @@ def lane_at(x, z):
     return n if x >= 0 and z >= 0 and x < 8 * cf.APART else None
 
 
-def way(name, d, usual):
-    """Where a thing went, as text. One step that took as long as clients give it anyway is the same as none."""
-    if name == 'entity_position_sync':
-        if d[0]:
-            n, j = rvi(d, 1)
-            steps = []
-            for _ in range(n):
-                t, k = rvi(d, j + 24)
-                steps.append((d[j:j + 24], t))
-                j = k
-            now, rest = d[j], d[j + 1:]
-        else: steps, now, rest = [(d[1:25], usual)], 0, d[25:]
-        places = [(' '.join(f'{v:.4f}' for v in struct.unpack('>ddd', p)), t) for p, t in steps]
-        rest = ' '.join(f'{v:.2f}' for v in struct.unpack('>fff', rest[:12])) + f' ground {rest[12]}'
-    else:
-        props, j = rvi(d, 0)
-        if props >> 1:
-            now, steps = d[j], []
-            j += 1
-            for _ in range(props >> 1):
-                t, j = rvi(d, j)
-                steps.append((d[j:j + 6], t))
+class Stands:
+    """Where a client has a thing after what it was told: places in 1/4096 of a block and angles in 1/256 of a turn, as
+    moves say them. (Flint tells the living that leave or touch the ground by a relative move where vanilla sends an
+    absolute place, and the last bits of it once they rest: a client ends up with the same.)"""
+
+    def __init__(self, at, turned, head): self.at, self.turned, self.head, self.ground = self.units(at), turned, head, None
+
+    @staticmethod
+    def units(p): return tuple(math.floor(v * 4096 + 0.5) for v in p)
+
+    @staticmethod
+    def angle(v): return math.floor(v * 256 / 360) & 255
+
+    def go(self, name, d, usual):
+        """Takes in a packet that moves it: what that says, as text, and whether its head turned as well. A step that took as long
+        as clients give it anyway is the same as none."""
+        was, head, now, steps, j = (self.at, self.turned, self.ground), self.head, 0, [], 0
+        if name == 'entity_position_sync':
+            if d[0]:
+                n, j = rvi(d, 1)
+                for _ in range(n):
+                    p = self.units(struct.unpack_from('>ddd', d, j))
+                    t, j = rvi(d, j + 24)
+                    steps.append((p, t))
+                now, j = d[j], j + 1
+            else: steps, j = [(self.units(struct.unpack_from('>ddd', d, 1)), usual)], 25
+            yaw, pitch, head = (self.angle(v) for v in struct.unpack_from('>fff', d, j))
+            self.turned, self.ground = (yaw, pitch), d[j + 12]
+        else:
+            props, j = rvi(d, 0)
+            if props >> 1: now, j = d[j], j + 1
+            p = self.at
+            for _ in range(max(props >> 1, 1)):
+                t = usual
+                if props >> 1: t, j = rvi(d, j)
+                p = tuple(a + b for a, b in zip(p, struct.unpack_from('>hhh', d, j)))
+                steps.append((p, t))
                 j += 6
-        else: steps, now, j = [(d[j:j + 6], usual)], 0, j + 6
-        places = [(' '.join(map(str, struct.unpack('>hhh', p))), t) for p, t in steps]
-        rest = f'{d[j:].hex()} ground {props & 1}'
-    return ', '.join(p + (f' in {t}' if now or len(places) > 1 or t != usual else '') for p, t in places) + (' at once' if now else '') + f' {rest}'
+            if name == 'move_entity_pos_rot': self.turned = d[j], d[j + 1]
+            self.ground = props & 1
+        self.at, turned, self.head = steps[-1][0], self.head is not None and head != self.head, head
+        # (An absolute place where it stands already says nothing.)
+        if name == 'entity_position_sync' and was == (self.at, self.turned, self.ground) and not now: return None, turned
+        said = ', '.join(' '.join(f'{v / 4096:.4f}' for v in p) + (f' in {t}' if now or len(steps) > 1 or t != usual else '') for p, t in steps)
+        return said + (' at once' if now else '') + f' turned {self.turned[0]} {self.turned[1]} ground {self.ground}', turned
+
+
+def pieces(d):
+    """The pieces of a text one after the other."""
+    return ''.join(d[m.end():m.end() + int.from_bytes(m[1], 'big')].decode() for m in re.finditer(rb'\x04text(..)', d, re.S))
 
 
 class Watcher(java_diff.Bot):
     """Notes (tick, lane, of whom, packet, what it says)."""
 
     def __init__(self, name):
-        self.tick, self.notes, self.lane_of, self.told, self.usual = 0, [], {}, {}, {}
+        self.tick, self.notes, self.lane_of, self.told, self.usual, self.stands = 0, [], {}, {}, {}, {}
         super().__init__(name)
 
     def note(self, lane, who, name, said):
         # (Vanilla tells values again that are what they were.)
-        if name in ('set_entity_data', 'update_attributes') and ('=' in said):
+        if name in ('set_entity_data', 'update_attributes') and '=' in said and not REPEATS:
             what, value = said.split('=', 1)
-            if self.told.get((who, name, what)) == value: return
-            self.told[who, name, what] = value
+            if self.told.get((lane, who, name, what), USUAL.get(re.sub(r'^[WV]\d+ ', 'player? ', what))) == value: return
+            self.told[lane, who, name, what] = value
+        # (A new one with an old one's name: nothing was said of it yet.)
+        if name == 'add_entity': self.told = {k: v for k, v in self.told.items() if k[:2] != (lane, who)}
         if self.tick and lane is not None: self.notes.append((self.tick, lane, who, name, said))
 
     def ent(self, i):
@@ -134,15 +164,25 @@ class Watcher(java_diff.Bot):
     def norm(self, name, d):
         if name == 'system_chat':
             if b'a tick' in d: self.tick += 1
+            elif re.search(rb'speed [WVR]', d):
+                text = pieces(d)
+                n, speed, ground = re.search(r'[WVR](\d+)', text), re.findall(r'(-?[\d.]+(?:E-?\d+)?)d', text), re.search(r'([01])b', text)
+                self.note(int(n[1]), n[0], 'speed', ' '.join(f'{float(v) + 0:.3f}' for v in speed) + f' ground {ground[1]}')
         elif name == 'add_entity':
             i, j = rvi(d, 0)
             a, b, c, mark = struct.unpack_from('>iiii', d, j)
             kind, k = rvi(d, j + 16)
             x, y, z = struct.unpack_from('>ddd', d, k)
-            named = mark == 7 and 0 <= a < 999
+            named, old = mark == 7 and 0 <= a < 999, self.ents.get(i)
             self.ents[i] = f't{a}x{b}' + 'p' * c if named else self.one_of('entity_type', kind).removeprefix('minecraft:') + '?'
             if self.one_of('entity_type', kind) in ('minecraft:mannequin', 'minecraft:player'): self.usual[i] = 2
+            if old and self.one_of('entity_type', kind) == 'minecraft:player': self.ents[i] = old
             self.lane_of[i] = a if named else lane_at(x, z)
+            # (Its motion is one byte, or six and perhaps more of the scale.)
+            m = k + 24
+            m = m + 1 if not d[m] else rvi(d, m + 6)[1] if d[m] & 4 else m + 6
+            # (Vanilla's players have their heads anywhere at first.)
+            self.stands[i] = Stands((x, y, z), (d[m + 1], d[m]), None if self.one_of('entity_type', kind) == 'minecraft:player' else d[m + 2])
             self.note(self.lane_of[i], self.ents[i], name, f'at {x:.4f} {y:.4f} {z:.4f} {d[k + 24:].hex()}')
         elif name == 'remove_entities':
             n, j = rvi(d, 0)
@@ -151,15 +191,21 @@ class Watcher(java_diff.Bot):
                 self.note(self.lane_of.get(e), self.ent(e), name, '')
         elif name in ('entity_position_sync', 'move_entity_pos', 'move_entity_pos_rot'):
             e, j = rvi(d, 0)
-            self.note(self.lane_of.get(e), self.ent(e), name, way(name, d[j:], self.usual.get(e, 3)))
+            if e not in self.stands: return []
+            said, turned = self.stands[e].go(name, d[j:], self.usual.get(e, 3))
+            if said: self.note(self.lane_of.get(e), self.ent(e), 'moved', said)
+            if turned: self.note(self.lane_of.get(e), self.ent(e), 'rotate_head', f'{self.stands[e].head:02x}')
         elif name == 'teleport_entity':
             e, j = rvi(d, 0)
             self.note(self.lane_of.get(e), self.ent(e), name, d[j:].hex())
+            if e in self.stands: self.stands[e].at = Stands.units(struct.unpack_from('>ddd', d, j))
         elif name in ('entity_event', 'set_entity_link'):
             e = struct.unpack_from('>i', d)[0]
             self.note(self.lane_of.get(e), self.ent(e), name, super().norm(name, d))
         elif name in ('move_entity_rot', 'rotate_head', 'set_entity_motion', 'move_minecart_along_track') or name in java_diff.BY_ENTITY:
             e, j = rvi(d, 0)
+            if name == 'move_entity_rot' and e in self.stands: self.stands[e].ground, self.stands[e].turned = d[j], (d[j + 1], d[j + 2])
+            if name == 'rotate_head' and e in self.stands: self.stands[e].head = d[j]
             said = super().norm(name, d) if name in java_diff.BY_ENTITY else d[j:].hex()
             for one in said if isinstance(said, list) else [said]: self.note(self.lane_of.get(e), self.ent(e), name, one)
         elif name == 'sound_entity':
@@ -256,13 +302,18 @@ def compare(said, title, kind_of):
     """What vanilla and Flint said of each lane, where a second vanilla said the same as the first."""
     differ, dice, kinds = 0, 0, collections.Counter()
     a, twin, b = said
+    if os.environ.get('DICE'): b, twin = twin, a
     for n in range(cf.COUNT):
         if LANE and n != int(LANE): continue
         if sorted(a[n]) != sorted(twin[n]): dice += 1
         va, vt, vb = (collections.Counter(x[n]) for x in (a, twin, b))
-        if va != vt and not LANE: continue
+        apart = sorted(((va - vt) + (vt - va)).elements())
+        # (From where chance had its say, nothing can be said.)
+        chance = apart[0][0] if apart else 9999
+        if not LANE: va, vb = (collections.Counter({l: k for l, k in c.items() if l[0] < chance}) for c in (va, vb))
         lines = [(l, 'only vanilla') for l in (va - vb).elements()] + [(l, 'only flint  ') for l in (vb - va).elements()]
         if SHOW: lines += [(l, 'both        ') for l in (va & vb).elements()]
+        if apart: print(f'  dice in lane {n} from {chance}: {" ".join(map(str, apart[0][1:]))[:130]}')
         if not lines: continue
         differ += 1
         lines.sort()

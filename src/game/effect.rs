@@ -396,6 +396,16 @@ pub struct Look {
     /// Absorption hearts and the score on the death screen (Java entity data 17 and 18).
     pub absorption: f32,
     pub score: i32,
+    /// How much air it is short of (Java entity data 1 is what it has).
+    pub breathless: i32,
+}
+
+impl Look {
+    /// Whether a Java client shows both alike (some of it is for Bedrock alone).
+    pub fn same_for_java(&self, other: &Look) -> bool {
+        let plain = |l: &Look| Look { bedrock: 0, stance: super::stance::Stance { moving: false, ..l.stance }, ..l.clone() };
+        plain(self) == plain(other)
+    }
 }
 
 /// `LivingEntity.arrowCount` and `stingerCount`: what sticks in a player or a mob falls out

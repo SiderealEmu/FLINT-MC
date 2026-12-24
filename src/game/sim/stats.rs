@@ -142,6 +142,13 @@ impl Sim {
         }
     }
 
+    /// `ServerPlayer.jumpFromGround`: a jump is counted and makes hungry.
+    pub(super) fn jumped(&mut self, id: i32, sprinting: bool) {
+        self.award_custom(id, custom::JUMP, 1);
+        self.exhaust(id, if sprinting { 0.2 } else { 0.05 });
+        self.plugin_jump(id);
+    }
+
     /// A player moved on foot from `old` to `pos` (`ServerGamePacketListenerImpl.
     /// handleMovePlayer`): a jump, and the distance by the way of moving
     /// (`checkMovementStatistics`).
@@ -151,10 +158,7 @@ impl Sim {
         let (swimming, eyes_under, in_water) = (p.stance.swimming, p.env.under, p.env.in_water);
         let (dx, dy, dz) = (pos.x - old.x, pos.y - old.y, pos.z - old.z);
         if jumps {
-            self.award_custom(id, custom::JUMP, 1);
-            // `ServerPlayer.jumpFromGround`.
-            self.exhaust(id, if sprinting { 0.2 } else { 0.05 });
-            self.plugin_jump(id);
+            self.jumped(id, sprinting);
         }
         // `didNotMove`: steps under a hundredth of a block do not count.
         if dx * dx + dy * dy + dz * dz < 1.0e-8 {

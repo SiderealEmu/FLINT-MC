@@ -64,7 +64,7 @@ fn a_right_click_that_does_something_swings_the_arm() {
 fn others_see_the_outer_layer_of_a_skin() {
     let (mut s, (a, mut ra), (_, mut rb)) = pair("session_skin");
     s.handle(ToGame::SkinLayers { id: a, parts: 0x7f, left_handed: true });
-    s.flush();
+    s.tell_of_players();
     for heard in [drain(&mut ra), drain(&mut rb)] {
         assert!(heard.iter().any(|e| matches!(&**e, Event::Look { id, look } if *id == a && look.skin_parts == 0x7f && look.left_handed)));
         assert!(heard.iter().any(|e| matches!(&**e, Event::HatShown { on: true, .. })));
@@ -75,7 +75,7 @@ fn others_see_the_outer_layer_of_a_skin() {
 fn others_are_told_a_players_attributes() {
     let (mut s, (a, _ra), (_, mut rb)) = pair("session_attributes");
     cmd(&mut s, &format!("attribute p{a} scale base set 2"));
-    s.flush();
+    s.tell_of_players();
     assert!(drain(&mut rb).iter().any(|e| matches!(&**e, Event::Attributes { id, list, .. } if *id == a && !list.is_empty())));
 }
 

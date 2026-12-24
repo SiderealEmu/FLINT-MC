@@ -1014,6 +1014,7 @@ impl Sim {
         let region = Region::new(&world);
         let mut out = Vec::new();
         let guard = self.fx_guard(id, &d);
+        let d = mob::Damage { breach: d.breach.max(self.breach_of(d.direct)), ..d };
         let hurt = {
             let m = self.mobs.list.get_mut(&id).unwrap();
             let mut cx = env.cx(&region, &scene, &mut out);
@@ -1224,7 +1225,6 @@ impl Sim {
         self.eject_from_removed();
         self.steerers_look();
         self.entities_have_their_turns(super::turns::Who::Carrying);
-        self.track_mobs();
     }
 
     fn steerers_look(&mut self) {
@@ -1243,7 +1243,7 @@ impl Sim {
             self.tick_framed_maps();
         }
         self.structures_tick();
-        self.track_mobs();
+        self.gone_mobs_go();
     }
 
     /// (Tests may tick the mobs apart from dropped items and the like. Those that run only this
@@ -1257,6 +1257,7 @@ impl Sim {
             self.players_meet_others();
         }
         self.after_the_turns();
+        self.track_mobs();
     }
 
     /// Where entities tick now.
@@ -1393,6 +1394,7 @@ impl Sim {
                     let is_mob = !event_only && self.mobs.list.contains_key(&target);
                     let asked = if is_mob { self.plugin_entity_damage(target, amount, damage.kind, damage.attacker) } else { Some(amount) };
                     let guard = if is_mob { self.fx_guard(target, &damage) } else { None };
+                    let damage = mob::Damage { breach: damage.breach.max(self.breach_of(damage.direct)), ..damage };
                     if event_only {
                         let at = self.mobs.list.get(&target).map(|m| m.pos);
                         updates.push(MobUpdate::Damage { id: target, kind: damage.kind, attacker: super::shield::cause(damage.kind, damage.attacker, damage.direct), direct: damage.direct, pos: damage.pos, at });
@@ -1404,7 +1406,8 @@ impl Sim {
                         let mut cx = env.cx(region, &scene, &mut more);
                         cx.ask_damage = false; // asked above
                         cx.guard = guard;
-                        if let Some(amount) = asked && combat::hurt(m, &mut cx, damage, amount) {
+                        let hurt = if on_hit.late { combat::hurt_late } else { combat::hurt };
+                        if let Some(amount) = asked && hurt(m, &mut cx, damage, amount) {
                             hit = true;
                             if let Some((s, x, z)) = knockback {
                                 let blow = combat::Blow::of(&cx, source, amount, true);
@@ -2375,6 +2378,34 @@ impl Sim {
         Some((hurt, dealt, amount))
     }
 
+    /// Mobs that died, burst or left in the turns of the entities: the block entities do not
+    /// meet them any more.
+    fn gone_mobs_go(&mut self) {
+        let gone = self.mobs.list.of_each(|id, m, out| {
+            if m.removed {
+                out.push(id);
+            }
+        });
+        self.mobs_go(&gone);
+    }
+
+    fn mobs_go(&mut self, gone: &[i32]) {
+        if gone.is_empty() {
+            return;
+        }
+        self.eject_from_removed();
+        for id in gone {
+            if let Some(m) = self.mobs.list.remove(id) {
+                // A destroyed mob's scores and team place go with it (commands/scores.rs).
+                let away = self.cmd.saved_away.contains(id);
+                self.scores_mob_gone(*id, m.uuid, m.team.is_some());
+                if !away {
+                    self.mobs.shades.gone(m.uuid);
+                }
+            }
+        }
+    }
+
     /// Show and hide mobs as they and the players move, drop removed mobs, and send what
     /// changed (vanilla `ChunkMap.tick`: `updatePlayers`, then `sendChanges`).
     pub(super) fn track_mobs(&mut self) {
@@ -2385,10 +2416,7 @@ impl Sim {
         });
         let odd: Vec<i32> = looks.iter().filter(|l| l.1).map(|l| l.0.id).collect();
         let is = |s: &Sim, f: &dyn Fn(&Mob) -> bool| -> Vec<i32> { odd.iter().copied().filter(|id| s.mobs.list.get(id).is_some_and(|m| f(m))).collect() };
-        let gone = is(self, &|m| m.removed);
-        if !gone.is_empty() {
-            self.eject_from_removed();
-        }
+        self.mobs_go(&is(self, &|m| m.removed));
         self.track_mount_effects();
         // `ServerEntity.sendChanges` calls `updateDataBeforeSync`: only now is a mob seen to be
         // invisible or to glow.
@@ -2400,16 +2428,6 @@ impl Sim {
         }
         let players = self.watchers();
         self.mobs.seen.retain(|id, _| players.iter().any(|p| p.id == *id));
-        for id in &gone {
-            if let Some(m) = self.mobs.list.remove(id) {
-                // A destroyed mob's scores and team place go with it (commands/scores.rs).
-                let away = self.cmd.saved_away.contains(id);
-                self.scores_mob_gone(*id, m.uuid, m.team.is_some());
-                if !away {
-                    self.mobs.shades.gone(m.uuid);
-                }
-            }
-        }
         let still = self.mobs.moving.is_empty();
         self.settle_structures();
         // What the test below needs of each mob, in one flat list (in id order, as the lists of

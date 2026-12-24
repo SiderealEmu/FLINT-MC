@@ -410,19 +410,26 @@ pub fn carry_on(mut old: Mob, new: &mut Mob) {
             new.kind = read;
         }
     }
+    let settled = super::kinds::villager::finalized(new);
     let same = load(&save(&old), old.id).map_or_else(|| super::data::Data::new(new.ty), |m| m.data);
     new.data = {
         let mut data = std::mem::replace(&mut old.data, super::data::Data::new(new.ty));
         data.become_like(&new.data, &same);
         data
     };
+    if settled {
+        // (Data says what a villager is, so reading it settles that, also where it's the same.)
+        super::kinds::villager::set_finalized(new, true);
+    }
+    new.attrs.keep_transient(&old.attrs);
     new.attrs.told_like(&old.attrs);
+    (new.boots_at, new.fx) = (old.boots_at, old.fx.take());
     if new.own.map(|o| &o.id) == old.own.map(|o| &o.id) {
         new.body = old.body.take();
     }
     new.tracker = std::mem::take(&mut old.tracker);
     new.tracker.equipment |= new.equipment != old.equipment;
-    new.equipment_dirty = old.equipment_dirty;
+    new.equipment_dirty = old.equipment_dirty || new.equipment != old.equipment;
     new.tracker.leash |= new.leash.as_ref().and_then(|l| l.holder()) != old.leash.as_ref().and_then(|l| l.holder());
     new.tracker.force = true;
     new.viewers = std::mem::take(&mut old.viewers);

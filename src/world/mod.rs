@@ -8,6 +8,7 @@
 
 pub mod border;
 pub mod bricks;
+pub mod building;
 pub mod chunk;
 pub mod copy;
 pub mod datafix;
@@ -42,11 +43,15 @@ pub mod ticks;
 pub mod view;
 pub mod walks;
 #[cfg(test)]
+mod save_bench;
+#[cfg(test)]
 mod wire_bench;
 pub mod worldgen;
+mod written;
 
 use crate::data::blocks::{flag, registry};
 use crate::data::generated as ids;
+use crate::net::deflate::{keep_buffer, take_buffer};
 use crate::nbt::{self, Compound, Tag};
 use chunk::Chunk;
 use encode::{BedrockChunk, JavaChunk};
@@ -1359,9 +1364,10 @@ impl World {
             if done == old::Done::Nothing || whole && done != old::Done::Full {
                 return Ok(None);
             }
-            let mut ch = Chunk::from_nbt_in(&c, self.dim)?;
+            let mut ch = Chunk::read_nbt(&c, self.dim)?;
             self.biomes_of_blocks(pos, &c, &mut ch);
             let heights = if done == old::Done::Full { None } else { c.remove("Heightmaps") };
+            ch.take_extra(c);
             Ok(Some((ch, done, heights.and_then(|h| if let Tag::Compound(h) = h { Some(h) } else { None }))))
         });
         match parsed {
@@ -2388,16 +2394,17 @@ impl World {
         if chunk.extra.get(pipeline::MISSING).is_some() {
             return;
         }
-        let mut buf = Vec::with_capacity(16 * 1024);
-        let mut c = chunk.to_nbt(pos.x, pos.z);
+        let mut c = chunk.frame_nbt(pos.x, pos.z);
         c.insert("InhabitedTime", Tag::Long(l.inhabited.load(Ordering::Relaxed) as i64));
-        self.ticks.lock().save_chunk(pos, &mut c, self.game_time());
+        ticks::SAVED.iter().for_each(|k| drop(c.remove(k)));
         self.past.save_heights(pos, &mut c);
-        nbt::write_root(&c, &mut buf);
+        let mut buf = take_buffer();
+        chunk.write_nbt(&c, &mut buf, |buf| self.ticks.lock().write_chunk(pos, buf, self.game_time()));
         if let Err(e) = region::Raw::pack(&buf).and_then(|r| self.store.lock().write_raw(pos.x, pos.z, r)) {
             log::error!("saving chunk {} {} failed: {e}", pos.x, pos.z);
             l.dirty.store(true, Ordering::Relaxed);
         }
+        keep_buffer(buf);
         // What far viewers were shown of this chunk is out of date now.
         for f in self.fars() {
             f.forget(pos);

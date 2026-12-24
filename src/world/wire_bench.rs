@@ -31,7 +31,7 @@ impl Host for Sink {
     }
 }
 
-fn view(dim: &str, seed: i64, radius: i32) -> BTreeMap<(i32, i32), Chunk> {
+pub(super) fn view(dim: &str, seed: i64, radius: i32) -> BTreeMap<(i32, i32), Chunk> {
     let (g, dim) = match dim {
         "nether" => (Generator::new("nether", Source::MultiNoise(biome::preset("nether").unwrap()), seed, 0, 256), Dim::Nether),
         "end" => (Generator::new("end", Source::the_end(), seed, 0, 256), Dim::End),

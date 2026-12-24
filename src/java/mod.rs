@@ -7,7 +7,7 @@ mod conn;
 mod http;
 mod keys;
 mod lan;
-mod mobs;
+pub(crate) mod mobs;
 pub mod packets;
 mod seal;
 mod services;

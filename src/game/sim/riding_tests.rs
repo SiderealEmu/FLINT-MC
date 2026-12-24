@@ -520,3 +520,52 @@ fn a_java_rider_hears_of_the_ride_in_order() {
     t.stop_riding(me);
     assert_eq!(heard(), ["effect 7 None", "riders []", "put"]);
 }
+
+/// Who is put on something while they sneak is off again in the same tick, and others see
+/// them stand up beside it for that tick.
+#[test]
+fn a_sneaker_put_on_a_pig_is_off_at_once() {
+    let mut t = sim("riding-sneaker");
+    let (a, _rx) = join(&mut t, [3.5, -60.0, 0.5]);
+    let (_b, mut seen) = join(&mut t, [6.5, -60.0, 0.5]);
+    let pig = mob_at(&mut t, "pig", [0.5, -60.0, 0.5]);
+    t.mobs.list.get_mut(&pig).unwrap().no_ai = true;
+    t.players.get_mut(&a).unwrap().env.sneaking = true;
+    (0..5).for_each(|_| t.run_tick());
+    let crouches = crate::game::stance::pose::CROUCHING;
+    assert_eq!(t.players[&a].stance.pose, crouches);
+    while seen.try_recv().is_ok() {}
+    assert!(t.start_riding(a, pig, true));
+    t.run_tick();
+    assert_eq!(t.players[&a].vehicle, None);
+    let (mut poses, mut told) = (Vec::new(), Vec::new());
+    while let Ok(e) = seen.try_recv() {
+        match &*e {
+            Event::Look { id, look } if *id == a => poses.push(look.stance.pose),
+            Event::Moves { java, .. } => told.extend(java.iter().filter_map(|u| if let mob::track::MobUpdate::Move { id, to, .. } = u { (*id == a).then_some(to[0]) } else { None })),
+            _ => {}
+        }
+    }
+    assert_eq!(poses, [crate::game::stance::pose::STANDING]);
+    assert!(told.len() == 1 && told[0] < 2.0, "{told:?}");
+}
+
+/// Who sits in a boat cannot look behind (`AbstractBoat.clampRotation`), and has no motion of
+/// their own.
+#[test]
+fn a_boat_keeps_players_from_looking_behind() {
+    let mut t = sim("riding-boat-look");
+    let (a, _rx) = join(&mut t, [3.5, -60.0, 0.5]);
+    let boat = mob_at(&mut t, "oak_boat", [0.5, -60.0, 0.5]);
+    t.players.get_mut(&a).unwrap().snap.pos.yaw = 150.0;
+    assert!(t.start_riding(a, boat, true));
+    t.tell_of_players();
+    let p = &t.players[&a];
+    assert_eq!((p.snap.pos.yaw, p.tracker.facing), (105.0, 105.0));
+    let p = t.players.get_mut(&a).unwrap();
+    (p.snap.pos.yaw, p.melee.server_vel) = (-170.0, [0.3, 0.2, 0.1]);
+    t.tell_of_players();
+    t.run_tick();
+    assert_eq!(t.players[&a].snap.pos.yaw, -105.0);
+    assert_eq!(t.players[&a].melee.server_vel[0], 0.0);
+}

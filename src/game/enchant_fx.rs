@@ -299,7 +299,6 @@ impl Act {
                     .map(|(k, v)| {
                         let v = match v {
                             Value::String(s) => s.clone(),
-                            Value::Bool(_) | Value::Number(_) => v.to_string(),
                             _ => return Err(format!("Not a string: {v}")),
                         };
                         Ok((k.clone(), v))
