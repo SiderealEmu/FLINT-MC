@@ -2274,6 +2274,12 @@ impl pl::Host for Sim {
         }
     }
 
+    fn set_fogs(&mut self, id: i32, fogs: Vec<String>) {
+        if let Some(p) = self.players.get(&id) {
+            p.send(Event::Fogs(fogs.into()));
+        }
+    }
+
     fn set_unnoticed_by(&mut self, id: i32, by: pl::Onlookers) {
         self.plug_unnoticed(id, by)
     }

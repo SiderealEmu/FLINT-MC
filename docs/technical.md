@@ -1294,6 +1294,8 @@ what it sends.
   library do). The Bedrock pack declares `pbr`, without which players cannot turn Vibrant Visuals
   on while they are on the server. Look settings, names with numbers, go to Java players on
   `flint:look` before they join; the companion mod puts them into its own shaders.
+  A plugin can lay fogs of the pack over the biome's for one Bedrock player (`set-fogs`). A client is
+  told all its fogs at once, so the border's red one goes along with them (`src/bedrock/conn/border.rs`).
   Where a plugin wants it, players see their own body when they look down
   (`src/plugin/own_body.rs`). Bedrock draws only a hand in first person, with a model that hangs
   on the camera, so the pack adds a body without head and arms to Mojang's file of the player and

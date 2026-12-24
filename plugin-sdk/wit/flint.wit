@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.108.0;
+package flint:plugin@0.109.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -4705,6 +4705,14 @@ interface server {
     /// (`content.own-body`; nothing happens otherwise). Everybody does at first. It lasts until it
     /// is changed or they leave, so write down who does not want it and say so in `on-join`.
     show-own-body: func(player: s32, shown: bool);
+    /// Lay fogs over those of the biomes a Bedrock player is in, as Bedrock's own `/fog` does. Each
+    /// is the `identifier` of a fog file in the pack (`content.bedrock-files`) or of one of the game's
+    /// (`minecraft:fog_hell`). The later ones lie on top, and what none of them says stays as the biome
+    /// has it: one that only speaks of water leaves the air alone. The list takes the place of what
+    /// was there before, also of what another plugin said; an empty one leaves the biome's. It lasts
+    /// until they leave. Nothing happens for Java players, whose fog comes with the biome. An error for more than
+    /// 16 of them, or for what is no identifier.
+    set-fogs: func(player: s32, fogs: list<string>) -> result<_, string>;
     /// Say who and what takes no notice of a player: with `hide-player`, a moderator who is
     /// really gone. It takes the place of what was said before (nothing: all notice them as
     /// ever). It lasts until it is changed, until they leave or until the plugins stop.

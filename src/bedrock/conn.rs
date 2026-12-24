@@ -4043,6 +4043,7 @@ impl Conn {
             }
             Event::PlayerMove { id, play } => self.player_move(*id, *play),
             Event::OwnBody { shown } => self.show_own_body(*shown),
+            Event::Fogs(fogs) => self.lay_fogs(fogs.clone()),
             Event::ToMod { .. } => {}
             Event::SpinAttack { id, on } => self.spin_attack(*id, *on),
             Event::Shoulders { id, shoulders } => {

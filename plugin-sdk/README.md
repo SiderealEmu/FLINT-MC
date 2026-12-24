@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.108.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.109.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [Java and Kotlin](java/README.md), one for
 [JavaScript and TypeScript](js/README.md), one for [Python](python/README.md), and example plugins.
 
@@ -4575,6 +4575,18 @@ Content::new().own_body()
   swims, crawls, glides or sleeps there is no body to see.
 - `player.show_own_body(false)` turns it off for one player, until they leave. Write down who wants
   that, and say it again in `on_join`.
+
+### Fog for one Bedrock player
+
+A fog file in the pack is the same for everybody. `set_fogs` lays one over the biome's for a single
+player, such as clearer water for who wears a diver's helmet:
+
+```rust
+Content::new().bedrock_file("fogs/clear_water.json", CLEAR_WATER)  // "identifier": "diver:clear_water"
+player.set_fogs(&["diver:clear_water"])?;                          // and set_fogs(&[]) to take it back
+```
+
+What the file does not say stays as the biome has it. Java players notice nothing of it.
 
 ### Menus and the screen
 
