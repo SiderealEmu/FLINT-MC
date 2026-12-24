@@ -192,7 +192,8 @@ def goes_through(b):
         x, y, z = b.pos; b.goes(x + 0.2, y, z, True); yield
 
 
-def hits(b, times=6):
+def hits(b, times=6, after=0):
+    for _ in range(after): b.rests(); yield
     for i in range(times):
         b.look_at(b.pos[0] + 1, Y + 1, b.pos[2]); b.send(SB_ATTACK, javabot.vi(b.victim.id))
         for _ in range(12): b.rests(); yield
@@ -243,9 +244,9 @@ WHO = {
     'walks up whole blocks': (steps_up, tuple(f'fill {{x+{i+1}}} {{Y}} {{z}} {{x+{i+1}}} {{Y+{i}}} {{z}} stone' for i in range(8)), lambda b: b.put > 0 and high(b) < 5),
     'walks through a wall': (goes_through, ('fill {x+2} {Y} {z-3} {x+2} {Y+3} {z+3} stone',), lambda b: b.put > 0 and far(b) < 2.0),
     'hits from afar': (hits, (), lambda b: b.victim.health >= 19, dict(victim=5.2)),
-    'hits through a wall': (hits, ('fill {x+1} {Y} {z-3} {x+1} {Y+3} {z+3} stone',), lambda b: b.victim.health >= 19, dict(victim=2.8)),
+    'hits through a wall': (lambda b: hits(b, after=140), ('fill {x+1} {Y} {z-3} {x+1} {Y+3} {z+3} stone',), lambda b: b.victim.health >= 19, dict(victim=2.8)),
     'digs too fast': (lambda b: digs(b, 1, wall), (WALL, 'item replace entity {me} weapon.mainhand with stone_pickaxe'), lambda b: left(b) > 5),
-    'digs behind a wall': (lambda b: digs(b, 9, core, 60), ('fill {x-3} {Y} {z+2} {x+3} {Y+4} {z+6} stone', 'item replace entity {me} weapon.mainhand with iron_pickaxe'), lambda b: 'passed' in rcon.cmd(f'execute if block {b.at[0]} {Y+1} {b.at[1]+3} stone')),
+    'digs behind a wall': (lambda b: digs(b, 9, core, 140), ('fill {x-3} {Y} {z+2} {x+3} {Y+4} {z+6} stone', 'item replace entity {me} weapon.mainhand with iron_pickaxe'), lambda b: 'passed' in rcon.cmd(f'execute if block {b.at[0]} {Y+1} {b.at[1]+3} stone')),
 }
 
 rcon = Rcon(RPORT, RPASS)

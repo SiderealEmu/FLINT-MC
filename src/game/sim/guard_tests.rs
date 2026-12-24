@@ -212,6 +212,35 @@ fn honest_legs_go_anywhere() {
     }
     c.plays_well(160, "ice and a low roof");
     assert!(c.at[2] > from as f64 + 60.0, "{:?}", c.at);
+    // Running, on and off ice at every step.
+    c.keys.2 = false;
+    let from = c.at[2] as i32;
+    for z in from - 3..from + 90 {
+        for x in x - 3..=x + 3 {
+            c.put([x, -61, z], if z / 3 % 2 == 0 { "blue_ice" } else { "stone" });
+            c.put([x, -58, z], "air");
+        }
+    }
+    c.plays_well(120, "strips of ice");
+}
+
+#[test]
+fn ice_is_no_licence_to_run_faster() {
+    // The step off ice has the glide of the ice and the grip of the stone: not every step.
+    let mut c = client("guard-ice");
+    for z in -3..120 {
+        for x in -3..=3 {
+            c.put([x, -61, z], "blue_ice");
+        }
+    }
+    let mut v = 0.0;
+    for _ in 0..60 {
+        v = v * 0.9 + 0.12;
+        let to = [c.at[0], c.at[1], c.at[2] + v];
+        c.at = to;
+        c.says(to, true);
+    }
+    assert!(c.back > 0, "{:?}", c.at);
 }
 
 #[test]

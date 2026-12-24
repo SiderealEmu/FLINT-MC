@@ -69,6 +69,7 @@ used, and Java players cannot click a side that is turned away from them.
 
 - **The client's own clock.** Java clients say when each of their ticks ends and Bedrock clients
   send one input for each, so Flint knows how many ticks a move took, however late it comes.
+  (Java before 1.21.2 does not say it, so those players are held to a little less.)
 - **What the client has seen.** After a push, a teleport, an effect that ends or a block that
   changes next to a player, Flint asks the client a small question (a ping) and goes by the old
   state too until the answer is back.

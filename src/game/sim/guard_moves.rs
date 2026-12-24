@@ -55,6 +55,8 @@ struct Near {
     /// Land that is not there.
     unknown: bool,
     slip: f32,
+    /// The least slippery ground it may have stood on before this move.
+    grip: f32,
 }
 
 /// What may have moved a player besides its client.
@@ -158,14 +160,13 @@ impl Sim {
             (g.judged, g.placed, g.over) = (clock, placed, 0.0);
             g.good = Some(Good { at: to, up: 0.0, clock: g.clock, dim });
             let ease = if anew && !java { 40 } else if looks { 5 } else { 10 };
-            g.moves = if anew && looks && java { Moves { debt: g.moves.debt, ..Moves::placed(may.speed) } } else { Moves { ease, vel: d, ..Moves::default() } };
+            g.moves = if anew && looks && java { Moves::moved(may.speed, &g.moves) } else { Moves { ease, vel: d, ..Moves::default() } };
             return true;
         }
         if anew && let Some(p) = self.players.get_mut(&id) {
-            // Put somewhere, with no speed. (Bedrock's keeps it, and may wait for the land.)
+            // Put somewhere. (A Bedrock player may wait for the land there.)
             let g = &mut p.guard;
-            let debt = g.moves.debt;
-            g.moves = Moves { ease: if java { 0 } else { 40 }, debt, stuck: true, ..Moves::placed(may.speed) };
+            g.moves = Moves { ease: if java { 0 } else { 40 }, stuck: true, ..Moves::moved(may.speed, &g.moves) };
             g.placed = placed;
             g.good = Some(Good { at: from, up: 0.0, clock: g.clock, dim });
         }
@@ -319,11 +320,11 @@ impl Sim {
             // On the ground, in the air, in water.
             let leap = if leaps { 0.2 } else { 0.0 };
             let mut wide = f64::MAX;
-            let slips = [USUAL, near.slip];
             if !near.deep {
-                for slip in slips {
-                    let f = if as_is { 1.0 } else if m.ground[1] { slows(slip) } else { air };
-                    let a = if stood { on_ground(may.speed, slip) } else { IN_AIR } + leap;
+                // (Whose last step was on ice and whose next is off it: that glide, this grip.)
+                for (glide, grip) in [(USUAL, USUAL), (near.slip, near.slip), (near.slip, near.grip)] {
+                    let f = if as_is { 1.0 } else if m.ground[1] { slows(glide) } else { air };
+                    let a = if stood { on_ground(may.speed, grip) } else { IN_AIR } + leap;
                     wide = wide.min(beyond(d, [v[0] * f, 0.0, v[2] * f]) - a);
                     if m.upright < 6 {
                         wide = wide.min(flat(d) - m.held.max(flat(v) * f) - a);
@@ -455,7 +456,7 @@ impl Sim {
     }
 
     fn guard_near(&self, p: &Player, from: [f64; 3], to: [f64; 3]) -> Near {
-        let mut n = Near { fluid: false, deep: false, flows: false, climbs: false, bubbles: false, bounces: false, holds: false, snow: false, shoves: false, unknown: false, slip: USUAL };
+        let mut n = Near { fluid: false, deep: false, flows: false, climbs: false, bubbles: false, bounces: false, holds: false, snow: false, shoves: false, unknown: false, slip: USUAL, grip: f32::MAX };
         let half = p.width() / 2.0 + 0.3;
         let region = Region::new(&self.world);
         let lo = [0, 1, 2].map(|a| (from[a].min(to[a]) - if a == 1 { 0.9 } else { half }).floor() as i32);
@@ -463,6 +464,9 @@ impl Sim {
         if (0..3).any(|a| hi[a] - lo[a] > 8) {
             return n;
         }
+        // `getBlockPosBelowThatAffectsMyMovement`
+        let (sole, half) = ((from[1] - 0.500001).floor() as i32, p.width() as f64 / 2.0);
+        let trod = |c: i32, a: usize| (c as f64) < from[a] + half && (c + 1) as f64 > from[a] - half;
         for x in lo[0]..=hi[0] {
             for z in lo[2]..=hi[2] {
                 if !region.loaded(x, z) {
@@ -481,6 +485,9 @@ impl Sim {
                         n.flows |= !f.source;
                     }
                     n.slip = n.slip.max(motion::block_friction(s));
+                    if y == sole && trod(x, 0) && trod(z, 2) {
+                        n.grip = n.grip.min(motion::block_friction(s));
+                    }
                     if climbable(s) {
                         n.climbs = true;
                     }
@@ -502,6 +509,9 @@ impl Sim {
         }
         let wet = |at: [f64; 3], up: f64| fluid::felt(region.block(at[0].floor() as i32, (at[1] + up).floor() as i32, at[2].floor() as i32)).amount > 0;
         n.deep = n.fluid && [from, to].into_iter().all(|at| wet(at, 0.1) && wet(at, 1.0));
+        if n.grip == f32::MAX {
+            n.grip = n.slip;
+        }
         n
     }
 

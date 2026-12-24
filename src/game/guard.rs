@@ -291,6 +291,13 @@ impl Moves {
     pub fn placed(speed: f64) -> Moves {
         Moves { fresh: 3, held: speed, upright: 0, ..Moves::default() }
     }
+
+    /// The same by somebody else than the anti-cheat (`/tp ~ ~ ~5`, a plugin): the client may
+    /// go on as it went before.
+    pub fn moved(speed: f64, was: &Moves) -> Moves {
+        let vel = [0.0, was.vel[1].max(Moves::STILL[1]), 0.0];
+        Moves { vel, held: speed.max(was.vel[0].hypot(was.vel[2])), debt: was.debt, ..Moves::placed(speed) }
+    }
 }
 
 /// A dig under way, and what the client has left of the time that digging takes.
