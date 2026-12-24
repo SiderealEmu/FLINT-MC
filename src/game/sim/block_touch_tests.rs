@@ -332,12 +332,25 @@ fn a_dig_changes_sides_and_outlives_the_digger() {
     s.dig_side(id, Dig::Start, B[0], B[1], B[2], 2);
     s.dig(id, Dig::Abort, B[0], B[1], B[2]);
     s.dig(id, Dig::Finish, B[0], B[1], B[2]);
-    assert!(s.players.get_mut(&id).unwrap().late_dig.take().is_some());
+    let late = s.players.get_mut(&id).unwrap().late_dig.take().unwrap();
+    assert_eq!(late.stage, 0, "the cracks the others heard of last");
     s.dig_side(id, Dig::Start, B[0], B[1], B[2], 2);
     s.players.get_mut(&id).unwrap().gamemode = 3;
+    s.dig_side(id, Dig::Side, B[0], B[1], B[2], 4);
     drain(&mut rx);
+    ticks(&mut s, id, 1);
+    assert_eq!(sides(drain(&mut rx)), [4]);
     s.dig(id, Dig::Abort, B[0], B[1], B[2]);
     assert_eq!(gone(drain(&mut rx)), [B]);
+    // What they may not dig they are given back, also where it is air.
+    let back = |evs: Vec<Arc<Event>>| evs.iter().filter(|e| matches!(***e, Event::BlockChanged { .. })).count();
+    s.dig(id, Dig::Start, B[0], B[1], B[2]);
+    s.dig(id, Dig::Start, B[0], B[1] + 1, B[2]);
+    assert_eq!(back(drain(&mut rx)), 2);
+    s.players.get_mut(&id).unwrap().gamemode = 2;
+    s.dig(id, Dig::Start, B[0], B[1] + 1, B[2]);
+    assert_eq!(back(drain(&mut rx)), 1);
+    assert!(s.players[&id].dig.is_none());
     s.players.get_mut(&id).unwrap().gamemode = 0;
     s.dig_side(id, Dig::Start, B[0], B[1], B[2], 2);
     s.players.get_mut(&id).unwrap().dead = true;

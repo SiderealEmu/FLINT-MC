@@ -137,3 +137,29 @@ fn a_dead_players_effects_end_with_the_body_or_the_respawn() {
         assert_eq!(count(&s, ty::SLIME) - before, 2);
     }
 }
+
+/// Hunger goes on for a body that lies there, and its client hears of it; what runs out as the
+/// body goes is not told.
+#[test]
+fn the_dead_still_get_hungry() {
+    let mut s = sim("the_dead_still_get_hungry");
+    let (id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    survival(&mut s, id);
+    s.s.difficulty = 2;
+    s.hurt(id, 1000.0, DamageKind::Kill, None, 0.0);
+    let p = s.players.get_mut(&id).unwrap();
+    (p.food, p.saturation, p.exhaustion) = (10, 1.0, 0.0);
+    p.effects.push(Effect::new(effect::HUNGER, 20, 255));
+    while rx.try_recv().is_ok() {}
+    for _ in 0..20 {
+        s.tick += 1;
+        s.tick_player(id);
+    }
+    // (19 ticks of 1.28: six times four points, the first of them out of what kept hunger away.)
+    let p = &s.players[&id];
+    assert_eq!((p.food, p.saturation), (5, 0.0));
+    s.flush();
+    let told: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
+    assert!(told.iter().any(|e| matches!(**e, Event::Health { food: 5, .. })));
+    assert!(!told.iter().any(|e| matches!(**e, Event::EffectRemoved { .. })));
+}
