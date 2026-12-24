@@ -170,7 +170,10 @@ impl Sim {
             place = !registry().info(b.state).has(flag::AIR) || !registry().info(self.world.get_block(pos[0], pos[1], pos[2])).has(flag::AIR);
         }
         let old = self.world.get_block(pos[0], pos[1], pos[2]);
-        if place && !self.place_input(&b, pos, strict) {
+        // (A plugin block that takes several places is put down whole.)
+        let whole = if place && !strict { self.whole_changes(pos, b.state) } else { None };
+        let put = whole.is_some_and(|all| all.iter().any(|&(p, s)| self.bs(p) != s) && self.put_whole(&all, super::update::fl::CLIENTS));
+        if place && !self.place_input(&b, pos, strict) && !put {
             return Err(CmdError::key("commands.setblock.failed"));
         }
         if !strict {

@@ -601,6 +601,9 @@ mod stats_tests;
 mod trial;
 mod playtest;
 mod vault;
+mod whole;
+#[cfg(test)]
+mod whole_tests;
 #[cfg(test)]
 mod spawners_tests;
 #[cfg(test)]
@@ -4316,6 +4319,8 @@ impl Sim {
 
     /// A player breaks a block: drops, experience, tool wear, hunger.
     fn destroy_block(&mut self, id: i32, x: i32, y: i32, z: i32) {
+        // (A plugin block that takes several places breaks at its first one, whichever was dug.)
+        let [x, y, z] = self.first_place([x, y, z]);
         let world = self.world.clone();
         let reg = registry();
         let state = world.get_block(x, y, z);
@@ -4676,7 +4681,9 @@ impl Sim {
             }
             return;
         }
-        if !self.plugin_interact(id, hand, Some([x, y, z])) {
+        // (Of a plugin block that takes several places, the first one is meant, whichever is clicked.)
+        let first = self.first_place([x, y, z]);
+        if !self.plugin_interact(id, hand, Some(first)) {
             return;
         }
         let Some(p) = self.players.get_mut(&id) else { return };
@@ -4684,7 +4691,7 @@ impl Sim {
             let java = p.snap.edition == Edition::Java;
             // Spectators can look into containers and go through portals, nothing else.
             if let Some(kind) = menu::screen_of(registry().block_of(world.get_block(x, y, z)).name) {
-                self.open_screen(id, kind, [x, y, z]);
+                self.open_screen(id, kind, first);
                 self.block_answered = Some((commands::triggers::kind::ANY_BLOCK_USE, [x, y, z], ItemStack::EMPTY));
             } else if java && self.spectator_uses_portal(id, [x, y, z]) {
                 self.block_answered = Some((commands::triggers::kind::ANY_BLOCK_USE, [x, y, z], ItemStack::EMPTY));
@@ -4733,7 +4740,11 @@ impl Sim {
                 return self.adv_block_answers([x, y, z]);
             }
             if let Some(kind) = menu::screen_of(registry().block_of(clicked).name) {
-                self.open_screen(id, kind, [x, y, z]);
+                self.open_screen(id, kind, first);
+                self.swing_java(id);
+                return self.adv_block_answers([x, y, z]);
+            }
+            if self.sit_where_clicked(id, first, [x as f64 + cursor[0] as f64, y as f64 + cursor[1] as f64, z as f64 + cursor[2] as f64]) {
                 self.swing_java(id);
                 return self.adv_block_answers([x, y, z]);
             }
@@ -4997,6 +5008,19 @@ impl Sim {
         let main = changes[0];
         if !self.plugin_block_place(id, [main.0, main.1, main.2], main.3, c.face, slot) {
             return;
+        }
+        let whole = crate::data::places::of(main.3).is_some();
+        if whole {
+            // Each of the places of a plugin block that takes several is asked for.
+            for &(x, y, z, s) in &changes[1..] {
+                if !self.plugin_block_place(id, [x, y, z], s, c.face, slot) {
+                    return;
+                }
+            }
+            let all: Vec<_> = changes.drain(..).map(|(x, y, z, s)| ([x, y, z], s)).collect();
+            if !self.put_whole(&all, update::fl::ALL | update::fl::IMMEDIATE) {
+                return;
+            }
         }
         if info.class == "DoubleHighBlockItem" {
             // The upper half's block goes first, unseen by its neighbours: water stays water,

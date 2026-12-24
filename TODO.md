@@ -787,6 +787,10 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Plugins that follow blocks: a machine's plugin knows where all its machines are, whatever put them
   there or took them away, also after a restart; with the `sprinkler` example (API 0.104). Tested with
   scripted players of both editions.
+- [x] Furniture of plugins: blocks that take several places (tables, wardrobes, statues, large
+  machines) and are placed, broken and clicked as one, and blocks that players and mobs sit on, with
+  the `parlour` example (API 0.105). Tested with scripted players of both editions and seen in the real
+  Java game; not seen on a Bedrock device yet.
 - [x] TCP connections for plugins, and ports they listen on, where the server's owner allows them,
   with a plugin that rewards votes from server lists as the example (API 0.83). Tested with a
   scripted server list.

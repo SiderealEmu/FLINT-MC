@@ -936,7 +936,10 @@ impl Sim {
             if m.removed || !self.saves_as_root(*id) {
                 continue;
             }
-            if !m.dead && !m.unsaved && m.t.has(mob::MobType::SAVE)
+            if m.unsaved {
+                // (What rides it is kept all the same.)
+                out.extend(self.riders(*id).iter().filter_map(|&p| self.save_with_passengers(p)));
+            } else if !m.dead && m.t.has(mob::MobType::SAVE)
                 && let Some(c) = self.save_with_passengers(*id)
             {
                 out.push(c);
@@ -1288,6 +1291,7 @@ impl Sim {
             self.tick_framed_maps();
         }
         self.structures_tick();
+        self.seats_tick();
         self.gone_mobs_go();
     }
 

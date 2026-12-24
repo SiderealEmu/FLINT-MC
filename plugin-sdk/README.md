@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.104.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.105.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [JavaScript and TypeScript](js/README.md), one for
 [Python](python/README.md), and example plugins.
 
@@ -2494,6 +2494,57 @@ Good to know:
   seen in the real Java game, without the mod. The Bedrock block definitions follow the form the
   official server uses for its own blocks and, for the ones light goes through, for an
   add-on's blocks, not a custom block seen working in a game.
+
+#### Furniture: blocks larger than a block, and seats
+
+A table two blocks long, a wardrobe, a statue, a large machine: a block with a
+[model](#models-that-turn-and-spin) can take more places than its own (API 0.105). `takes` says
+how far each of the others is from it, -1 to 1 to the east, up and to the south, as the model
+stands as made: with its front to the north, so that the east is to the left of who looks at it.
+
+```rust
+CustomBlock::new("sofa", "Sofa", include_bytes!("../assets/cloth.png"))
+    .model("sofa") // 32 sixteenths wide
+    .turns(BlockTurn::Horizontal)
+    .takes(&[(1, 0, 0)])
+    .seat(0.5, 0.45, 0.4)
+    .seat(1.5, 0.45, 0.4)
+```
+
+It is one block with one item, and Flint does what is to be done for that:
+
+- It is placed where there is room for all of it: with one of its lowest places on the ground that
+  was clicked (its own, if there is room for the others then), or its highest under a ceiling.
+- Whichever of its places is dug, blown up or replaced, it goes as a whole and drops once. Pistons
+  do not move it.
+- Its model goes over all its places, so it can be up to three blocks wide each way. A picture
+  shows again in every block a box goes through, unless the face has a `uv` of its own.
+- In a slot it is a picture that Flint draws of the model, or your `item_texture`.
+- Players walk against a full cube in each of its places. Name those the model fills: the others
+  may stay out (the space under a table's end, say, cannot be walked through if you name it).
+
+In the world each place is a block with the property `part`: `0` is its own, `1` the first of the
+list and so on. All that belongs to the block is in the first one: its data, its items, the
+redstone it gives. Every event tells of that one, whichever was clicked, and the calls about data,
+items and redstone find it from any of them, so most plugins never look at `part`.
+`server::whole_block(pos)` tells all its places, and `server::set_block` puts it down whole (over
+whatever is there). Only `on_block_place` is asked for each place, so that protected land stays
+protected.
+
+**Seats.** Any block can have up to 16, of one place or several: `seat(x, y, z)` is a point in
+blocks from the lower corner of its own place, where whoever sits has their seat. A right click
+without sneaking takes the free seat nearest to it, and sneaking gets up again, to a free place
+before the block or beside it. A block that opens (`holds`) opens instead. What a plugin can do:
+
+- `server::sit_down(entity, pos, 0)` seats a player or a mob, `server::sitters(pos)` tells who sits
+  on each seat, and `server::dismount(entity)` has them get up.
+- Who sits rides something nobody sees, so `on_mount` is asked first and can say no, and
+  `on_dismount` tells that they got up. It is gone when they do, and never saved: whoever leaves the
+  game sitting comes back standing beside the block.
+
+On Java the whole model is drawn at the first place, and the others are barriers, which look like
+nothing; the server does the digging. On Bedrock each place draws its part of the model. The example [`parlour`](examples/parlour/src/lib.rs) has a
+table, a sofa, an armchair, a wardrobe, a clock and a statue, and has creatures sit down beside you.
 
 ### Plants and crops
 
@@ -5273,6 +5324,8 @@ The [`examples/`](examples) folder shows all of this.
 - [`board`](examples/board/src/lib.rs) shows a sidebar, texts around the player list, names and lines
   of chat as the owner writes them in `plugins/board/board.txt`, with [words](#words-that-stand-for-something)
   such as `{bank.balance}` that any other plugin fills in.
+- [`parlour`](examples/parlour/src/lib.rs) is furniture larger than a block and seats: a table, a sofa,
+  a wardrobe, a statue, and `/invite` has the nearest creature sit down beside you.
 - [`sprinkler`](examples/sprinkler/src/lib.rs) is a machine that keeps the field around it wet, and
   knows of every sprinkler however it got there (see [where your machines are](#where-your-machines-are)).
 - [`survey`](examples/survey/src/lib.rs) counts what the ground around you is made of, thousands of
@@ -5306,7 +5359,8 @@ cargo build --release --target wasm32-wasip2 --workspace
 
 Other pictures of a held item for Bedrock players, pictures in the lower half of the screen,
 brewing in a bottle of a plugin's own, entity selectors for players below level 2
-(`minecraft.command.selector`) and UDP.
+(`minecraft.command.selector`), furniture over several blocks in buildings that are pasted mirrored
+(turned ones have it) and UDP.
 
 ## Limits and the sandbox
 

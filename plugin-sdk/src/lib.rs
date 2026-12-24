@@ -347,6 +347,7 @@ pub trait Plugin: 'static {
     /// A player is placing a block (cancellable). `face` is the side of the clicked block
     /// it goes against: `Up` for one put on the floor. A bucket that is poured out comes here too, with
     /// water or lava for `block`. A bed is asked about at its foot: [`server::other_half`] is its head.
+    /// Of a block that takes several places ([`CustomBlock::takes`]) each is asked about.
     fn on_block_place(&mut self, player: Player, pos: BlockPos, block: String, face: Direction) -> Outcome {
         Outcome::Unhandled
     }
@@ -3019,6 +3020,8 @@ impl CustomBlock {
             fluid: None,
             climbable: false,
             sounds: None,
+            places: Vec::new(),
+            seats: Vec::new(),
         }
     }
     /// Stairs that go with this block: made of the same, as hard, with its pictures. They are
@@ -3206,6 +3209,34 @@ impl CustomBlock {
     /// [`CustomBlock::ladder`] they do so anyway.)
     pub fn climbable(mut self) -> CustomBlock {
         self.climbable = true;
+        self
+    }
+    /// It takes more than one place: a table two blocks long, a wardrobe, a statue. The places are
+    /// told as how far each is from the one it is put at, -1 to 1 to the east, up and to the south, as
+    /// its model stands as made: with its front to the north, so that the east is to the left of who
+    /// looks at it. The model goes over all of them.
+    ///
+    /// ```ignore
+    /// CustomBlock::new("sofa", "Sofa", cloth)
+    ///     .model("sofa")
+    ///     .turns(BlockTurn::Horizontal)
+    ///     .takes(&[(1, 0, 0)])
+    ///     .seat(0.5, 0.5, 0.5)
+    ///     .seat(1.5, 0.5, 0.5)
+    /// ```
+    ///
+    /// It is placed where there is room for all of it, breaks as a whole and drops once. Events
+    /// tell of its first place, whichever a player clicked, and [`server::whole_block`] tells all
+    /// of them.
+    pub fn takes(mut self, places: &[(i8, i8, i8)]) -> CustomBlock {
+        self.places.extend_from_slice(places);
+        self
+    }
+    /// One can sit on it, there: a point in blocks from the lower corner of its own place, as its
+    /// model stands as made. Whoever right-clicks the block sits down, and gets up by sneaking. Call
+    /// it again for more seats, up to 16. See [`server::sit_down`] too.
+    pub fn seat(mut self, x: f64, y: f64, z: f64) -> CustomBlock {
+        self.seats.push(Vec3 { x, y, z });
         self
     }
     /// What it sounds like, where that is not like what it is made of.

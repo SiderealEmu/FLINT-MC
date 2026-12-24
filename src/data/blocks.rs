@@ -117,6 +117,11 @@ pub struct Custom {
     pub keeps_data: bool,
     /// The properties of its own it has.
     pub own: &'static [OwnProperty],
+    /// The places it takes besides its own, if it takes more than one (see `places`). The last of
+    /// `own` is then the property that says which of them a state stands in.
+    pub places: &'static [[i8; 3]],
+    /// Where one sits on it: how far from the corner of its own place, in blocks.
+    pub seats: &'static [[f64; 3]],
     /// The light it gives off with each way to combine their values (see `Stand::value`),
     /// where that is not the block's own. Empty when it is always that.
     pub lights: &'static [Option<u8>],
@@ -365,7 +370,8 @@ impl Custom {
             look: self.look,
             shape: if self.look.open() { self.shape } else { Shape::Cube },
             turn: self.turn,
-            values: self.own.iter().map(|p| p.values.len() as u8).product(),
+            values: self.own.iter().map(|p| p.values.len() as u16).product(),
+            parts: 1 + self.places.len() as u8,
             wet: self.waterlogs && self.look.open(),
             climbs: self.climbs || self.shape == Shape::Ladder,
         }
@@ -379,8 +385,11 @@ pub struct Body {
     pub look: Look,
     pub shape: Shape,
     pub turn: Turn,
-    /// How many ways there are to combine the values of its own properties (none: 1, or 0).
-    pub values: u8,
+    /// How many ways there are to combine the values of its own properties (none: 1, or 0), its
+    /// places among them.
+    pub values: u16,
+    /// How many places it takes (1, or 0 for one).
+    pub parts: u8,
     /// Whether it can stand in water.
     pub wet: bool,
     /// Whether one climbs in it.
@@ -423,6 +432,13 @@ impl Body {
 
     fn waters(self) -> usize {
         1 + self.wet as usize
+    }
+
+    /// Which of its places it stands in with one of the values (`Stand::value`): the property that
+    /// says so is the last of its own. 0 is the place it was put at, where all of it is drawn on
+    /// Java.
+    pub fn part(self, value: usize) -> usize {
+        value % self.parts.max(1) as usize
     }
 
     /// The axis (0 x, 1 y, 2 z) a block runs along in one of its ways: a log's, or the line
@@ -921,10 +937,12 @@ fn custom_list() -> &'static [Custom] {
             holds: None,
             keeps_data: false,
             own: &[],
+            places: &[],
+            seats: &[],
             lights: &[],
             waterlogs: false,
         };
-        static TEST: [Custom; 34] = [
+        static TEST: [Custom; 35] = [
             // In the order of their ids, as plugin content is.
             Custom {
                 name: TEST_AXLE,
@@ -950,6 +968,8 @@ fn custom_list() -> &'static [Custom] {
                 holds: None,
                 keeps_data: false,
                 own: &[],
+                places: &[],
+                seats: &[],
                 lights: &[],
                 waterlogs: true,
             },
@@ -977,6 +997,8 @@ fn custom_list() -> &'static [Custom] {
                 holds: None,
                 keeps_data: false,
                 own: &[],
+                places: &[],
+                seats: &[],
                 lights: &[],
                 waterlogs: false,
             },
@@ -1004,6 +1026,8 @@ fn custom_list() -> &'static [Custom] {
                 holds: None,
                 keeps_data: false,
                 own: &[],
+                places: &[],
+                seats: &[],
                 lights: &[],
                 waterlogs: false,
             },
@@ -1031,6 +1055,8 @@ fn custom_list() -> &'static [Custom] {
                 holds: None,
                 keeps_data: false,
                 own: &[OwnProperty { name: "age", values: &["0", "1", "2"] }],
+                places: &[],
+                seats: &[],
                 lights: &[],
                 waterlogs: false,
             },
@@ -1058,6 +1084,8 @@ fn custom_list() -> &'static [Custom] {
                 holds: None,
                 keeps_data: false,
                 own: &[],
+                places: &[],
+                seats: &[],
                 lights: &[],
                 waterlogs: false,
             },
@@ -1085,6 +1113,8 @@ fn custom_list() -> &'static [Custom] {
                 holds: None,
                 keeps_data: true,
                 own: &[],
+                places: &[],
+                seats: &[],
                 lights: &[],
                 waterlogs: false,
             },
@@ -1112,6 +1142,8 @@ fn custom_list() -> &'static [Custom] {
                 holds: None,
                 keeps_data: false,
                 own: &[],
+                places: &[],
+                seats: &[],
                 lights: &[],
                 waterlogs: false,
             },
@@ -1139,6 +1171,8 @@ fn custom_list() -> &'static [Custom] {
                 holds: None,
                 keeps_data: false,
                 own: &[],
+                places: &[],
+                seats: &[],
                 lights: &[],
                 waterlogs: true,
             },
@@ -1166,6 +1200,8 @@ fn custom_list() -> &'static [Custom] {
                 holds: Some(Holds { slots: 18, opens: true, takes: 0x1ff, gives: 0x1ff << 9 }),
                 keeps_data: false,
                 own: &[OwnProperty { name: "lit", values: &["false", "true"] }],
+                places: &[],
+                seats: &[],
                 lights: &[Some(0), Some(9)],
                 waterlogs: false,
                 fireproof: false,
@@ -1195,6 +1231,8 @@ fn custom_list() -> &'static [Custom] {
                 holds: None,
                 keeps_data: false,
                 own: &[],
+                places: &[],
+                seats: &[],
                 lights: &[],
                 waterlogs: false,
             },
@@ -1222,6 +1260,8 @@ fn custom_list() -> &'static [Custom] {
                 holds: None,
                 keeps_data: false,
                 own: &[],
+                places: &[],
+                seats: &[],
                 lights: &[],
                 waterlogs: true,
             },
@@ -1249,6 +1289,8 @@ fn custom_list() -> &'static [Custom] {
                 holds: None,
                 keeps_data: false,
                 own: &[],
+                places: &[],
+                seats: &[],
                 lights: &[],
                 waterlogs: false,
             },
@@ -1276,6 +1318,8 @@ fn custom_list() -> &'static [Custom] {
                 holds: None,
                 keeps_data: false,
                 own: &[],
+                places: &[],
+                seats: &[],
                 lights: &[],
                 waterlogs: true,
             },
@@ -1319,6 +1363,8 @@ fn custom_list() -> &'static [Custom] {
                 holds: None,
                 keeps_data: false,
                 own: &[],
+                places: &[],
+                seats: &[],
                 lights: &[],
                 waterlogs: true,
             },
@@ -1327,6 +1373,8 @@ fn custom_list() -> &'static [Custom] {
                 shape: Shape::Panel,
                 turn: Turn::Horizontal,
                 own: &[OwnProperty { name: "shows", values: &["low", "high"] }],
+                places: &[],
+                seats: &[],
                 lights: &[Some(0), Some(6)],
                 waterlogs: true,
                 loot: "flint_test:blocks/yard_panel",
@@ -1361,6 +1409,8 @@ fn custom_list() -> &'static [Custom] {
                 holds: None,
                 keeps_data: false,
                 own: &[],
+                places: &[],
+                seats: &[],
                 lights: &[],
                 waterlogs: true,
             },
@@ -1388,6 +1438,8 @@ fn custom_list() -> &'static [Custom] {
                 holds: None,
                 keeps_data: false,
                 own: &[],
+                places: &[],
+                seats: &[],
                 lights: &[],
                 waterlogs: true,
             },
@@ -1415,6 +1467,8 @@ fn custom_list() -> &'static [Custom] {
                 holds: None,
                 keeps_data: false,
                 own: &[],
+                places: &[],
+                seats: &[],
                 lights: &[],
                 waterlogs: true,
             },
@@ -1500,6 +1554,21 @@ fn custom_list() -> &'static [Custom] {
                 fireproof: true,
                 shape: Shape::Fluid,
                 fluid: Some(Fluid { pace: 5, reach: 5, renews: true, hardens: &[] }),
+                ..FLAT_ONE
+            },
+            Custom {
+                name: TEST_BENCH,
+                template: "oak_planks",
+                hardness: Some(2.0),
+                tool: Some("axe"),
+                loot: "flint_test:blocks/zinc_bench",
+                turn: Turn::Horizontal,
+                shape: Shape::Cube,
+                own: &[OwnProperty { name: "used", values: &["false", "true"] }, OwnProperty { name: "part", values: &["0", "1", "2"] }],
+                places: &[[1, 0, 0], [1, 1, 0]],
+                seats: &[[0.5, 0.5, 0.5], [1.5, 0.5, 0.5]],
+                keeps_data: true,
+                waterlogs: true,
                 ..FLAT_ONE
             },
         ];
@@ -1598,6 +1667,10 @@ pub const TEST_VINE: &str = "flint_test:yew_vine";
 pub const TEST_SYRUP: &str = "flint_test:yolk";
 #[cfg(test)]
 pub const TEST_BRINE: &str = "flint_test:zest";
+/// One that takes three places: its own, the one beside it (to the left of who looks at its front)
+/// and the one above that. Two can sit on it.
+#[cfg(test)]
+pub const TEST_BENCH: &str = "flint_test:zinc_bench";
 
 pub mod flag {
     pub const AIR: u32 = 1;
@@ -1621,6 +1694,8 @@ pub mod flag {
     /// Who has the eyes in it suffocates (`isSuffocating`): full blocks, but not glass or
     /// leaves; also some that do not conduct redstone.
     pub const SUFFOCATES: u32 = 1 << 16;
+    /// It is one of the places of a plugin's block that takes several (`data::places`).
+    pub const WHOLE: u32 = 1 << 17;
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1823,6 +1898,13 @@ pub fn registry() -> &'static Registry {
                 let stays = || c.own_value(stand.value, PERSISTENT) == Some("true");
                 if c.growth.is_some_and(|g| c.next_value(stand.value, g.property).is_some()) || c.sapling.is_some() || c.decays && !stays() {
                     facts.flags |= flag::RANDOM_TICKS;
+                }
+                if !c.places.is_empty() {
+                    facts.flags |= flag::WHOLE;
+                    if body.part(stand.value) != 0 {
+                        // (What it holds and how it grows is a matter of its first place.)
+                        facts.flags &= !(flag::BLOCK_ENTITY | flag::RANDOM_TICKS);
+                    }
                 }
                 info.push(facts);
                 state_block.push(blocks.len() as u16);
@@ -2159,8 +2241,10 @@ mod tests {
         // before the others' (ids in order). What lies flat comes near the end, then leaves (with a
         // property of their own), a sapling, a plant of two halves and one that becomes that, two
         // liquids, and what hangs: a chain, a ladder, a lantern, a board with a property and a vine.
+        // The bench turns four ways, dry or wet, with a property and three places.
         let flat = 4 + 2 + 16 + 20 + 24 + 24;
-        assert_eq!((r.vanilla_states, r.state_count()), (ids::JAVA_STATE_COUNT, ids::JAVA_STATE_COUNT + 34 + 6 + 80 + 160 + 32 + 32 + 324 + flat + 2 + 1 + 2 + 1 + 2 * 16 + 6 + 8 + 4 + 16 + 1));
+        let bench = 4 * 2 * 2 * 3;
+        assert_eq!((r.vanilla_states, r.state_count()), (ids::JAVA_STATE_COUNT, ids::JAVA_STATE_COUNT + 34 + 6 + 80 + 160 + 32 + 32 + 324 + flat + 2 + 1 + 2 + 1 + 2 * 16 + 6 + 8 + 4 + 16 + 1 + bench));
         let glow = r.state(TEST_STONE, |_| None).unwrap();
         let planks = r.state(TEST_PLANKS, |_| None).unwrap();
         assert_eq!((glow as usize, planks as usize), (ids::JAVA_STATE_COUNT + 12, ids::JAVA_STATE_COUNT + 16));
@@ -2211,7 +2295,8 @@ mod tests {
                 (TEST_SPROUT, r.block(PLANT_TEMPLATE).unwrap().default),
                 (TEST_VINE, r.block(PLANT_TEMPLATE).unwrap().default),
                 (TEST_SYRUP, ids::STONE),
-                (TEST_BRINE, ids::STONE)
+                (TEST_BRINE, ids::STONE),
+                (TEST_BENCH, oak)
             ]
         );
         assert_eq!(r.props(glow).count(), 0);

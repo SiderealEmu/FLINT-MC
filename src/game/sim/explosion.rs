@@ -494,6 +494,7 @@ impl Sim {
         let radius = (mode == Mode::DestroyWithDecay).then_some(power);
         let mut stacks: Vec<(P, ItemStack)> = Vec::new();
         for p in order {
+            let p = self.first_place(p);
             let state = self.bs(p);
             if registry().info(state).has(flag::AIR) {
                 continue;

@@ -34,7 +34,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.104.0";
+pub const API_VERSION: &str = "0.105.0";
 
 /// The plugin API itself.
 pub const API: &str = include_str!("../../plugin-sdk/wit/flint.wit");
@@ -3850,6 +3850,18 @@ impl server::Host for State {
 
     fn set_block_property(&mut self, pos: BlockPos, name: String, value: String) -> Result<(), String> {
         self.host().set_block_property(pos, &name, &value)
+    }
+
+    fn whole_block(&mut self, pos: BlockPos) -> Vec<BlockPos> {
+        self.host().whole_block(pos)
+    }
+
+    fn sit_down(&mut self, entity: i32, pos: BlockPos, seat: u32) -> Result<(), String> {
+        self.host().sit_down(entity, pos, seat)
+    }
+
+    fn sitters(&mut self, pos: BlockPos) -> Vec<Option<i32>> {
+        self.host().sitters(pos)
     }
 
     fn spawn_structure(&mut self, blocks: Vec<StructureBlock>, at: Location) -> Result<i32, String> {

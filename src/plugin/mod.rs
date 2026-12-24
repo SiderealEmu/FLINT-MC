@@ -70,6 +70,7 @@ pub mod traits;
 pub mod updates;
 mod watch;
 pub mod web;
+pub mod whole;
 pub mod words;
 pub mod zip;
 pub use runtime::{API_VERSION, Ready, Runtime, Standing, count_ticks, next_tick};
@@ -1063,6 +1064,15 @@ pub trait Host {
     }
     fn set_block_property(&mut self, pos: BlockPos, name: &str, value: &str) -> Result<(), String> {
         Err("not supported".into())
+    }
+    fn whole_block(&mut self, pos: BlockPos) -> Vec<BlockPos> {
+        vec![pos]
+    }
+    fn sit_down(&mut self, id: i32, pos: BlockPos, seat: u32) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn sitters(&mut self, pos: BlockPos) -> Vec<Option<i32>> {
+        Vec::new()
     }
     fn spawn_structure(&mut self, blocks: &[StructureBlock], at: Location) -> Result<i32, String> {
         Err("not supported".into())

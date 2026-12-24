@@ -2319,6 +2319,14 @@ impl Conn {
     /// it gets at the start. The breaker's own client needs it too: with server-authoritative
     /// breaking it shows no cracks of its own.
     pub(super) fn break_progress(&mut self, by: i32, x: i32, y: i32, z: i32, stage: i8, ticks: u16) {
+        // (Each place of a plugin block that takes several is drawn by itself.)
+        match self.world.loaded_block(x, y, z).and_then(crate::data::places::of) {
+            Some(w) => w.all(w.first([x, y, z])).for_each(|([x, y, z], _)| self.crack_at(by, x, y, z, stage, ticks)),
+            None => self.crack_at(by, x, y, z, stage, ticks),
+        }
+    }
+
+    fn crack_at(&mut self, by: i32, x: i32, y: i32, z: i32, stage: i8, ticks: u16) {
         if !self.loaded.contains(&ChunkPos::of_block(x, z)) {
             return;
         }
