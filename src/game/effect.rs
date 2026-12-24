@@ -620,8 +620,7 @@ pub fn potion_is_instant(contents: Option<&Tag>) -> bool {
 }
 
 /// The ARGB particle colour of a set of effects (`PotionContents.getColorOptional`):
-/// colours averaged, weighted by level.
-#[allow(dead_code)] // lingering potion clouds and tipped arrows (with projectiles)
+/// colours averaged, weighted by level. Those that show no particles are left out by the caller.
 pub fn mix_color(effects: &[(u8, u8)]) -> Option<u32> {
     let (mut r, mut g, mut b, mut w) = (0u32, 0u32, 0u32, 0u32);
     for &(id, amp) in effects {

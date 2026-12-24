@@ -58,7 +58,7 @@ pub(super) fn ticks(s: &mut Sim, n: u32) {
 pub(super) fn sounds(rx: &mut Rx) -> Vec<&'static str> {
     let mut out = Vec::new();
     while let Ok(e) = rx.try_recv() {
-        if let Event::MobSound { java, .. } | Event::Sound { java, .. } = &*e {
+        if let Event::MobSound { java, .. } | Event::Sound { java, .. } | Event::SoundFrom { java, .. } = &*e {
             out.push(*java);
         }
     }
