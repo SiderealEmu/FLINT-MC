@@ -106,6 +106,19 @@ impl Far {
         self.pipeline.stop();
     }
 
+    /// Have the surface chunk made, unless it is there or on its way.
+    fn ask(&self, pos: ChunkPos) -> Option<Arc<FarChunk>> {
+        if self.state.pending.lock().insert(pos) {
+            // (It may have come since the caller looked: then nothing is on its way any more.)
+            if let Some(f) = self.state.chunks.lock().get(&pos).cloned() {
+                self.state.pending.lock().remove(&pos);
+                return Some(f);
+            }
+            self.pipeline.request(pos);
+        }
+        None
+    }
+
     /// The real chunk at `pos` changed on disk: what the cache holds of it is out of date.
     pub fn forget(&self, pos: ChunkPos) {
         if let Some(f) = self.state.chunks.lock().remove(&pos) {
@@ -213,10 +226,7 @@ impl World {
             far.state.chunks.lock().insert(pos, f.clone());
             return Some(Err(f));
         }
-        if far.state.pending.lock().insert(pos) {
-            far.pipeline.request(pos);
-        }
-        None
+        far.ask(pos).map(Err)
     }
 
     /// What a player who is far from the chunk is shown of it, once it is made.
@@ -287,10 +297,7 @@ impl World {
             }
             return Some(Arc::new(c));
         }
-        if far.state.pending.lock().insert(pos) {
-            far.pipeline.request(pos);
-        }
-        None
+        far.ask(pos).map(|f| f.chunk.glance())
     }
 
     /// The blocks of a chunk that is at hand, for the world or for those who see it from afar.
