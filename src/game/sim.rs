@@ -3392,9 +3392,7 @@ impl Sim {
             self.save_maps();
         }
         if self.tick % SAVE_INTERVAL == 0 {
-            for p in self.players.all() {
-                self.save_player(p, false);
-            }
+            self.save_players_soon();
             self.save_cmd();
             self.rules.save();
             self.sequences.save(&self.world.dir);

@@ -56,9 +56,15 @@ pub(super) struct Files {
 
 struct Job {
     path: std::path::PathBuf,
-    data: Arc<Compound>,
+    data: Data,
     /// The time the file is given (None: now).
     seen: Option<u64>,
+}
+
+enum Data {
+    Whole(Arc<Compound>),
+    /// To be finished by who writes it (`Player::save_later`).
+    Rest(Box<dyn FnOnce() -> Compound + Send>),
 }
 
 impl Files {
@@ -89,6 +95,10 @@ impl Files {
     fn write(&self, uuid: Uuid) {
         let _one = self.writing.lock();
         let Some(Job { path, data, seen }) = self.waiting.lock().remove(&uuid) else { return };
+        let data = match data {
+            Data::Whole(data) => data,
+            Data::Rest(rest) => Arc::new(rest()),
+        };
         if let Err(e) = player::write_file(&path, &data) {
             log::warn!("could not save {}: {e}", path.display());
             return;
@@ -127,8 +137,16 @@ impl Sim {
         data
     }
 
+    /// Have the files of all who are here written, each as they are now.
+    pub(super) fn save_players_soon(&self) {
+        for p in self.players.all() {
+            let path = player::data_path(&self.world.dir, &p.snap.uuid);
+            self.aways.files.ask(p.snap.uuid, Job { path, data: Data::Rest(Box::new(p.save_later())), seen: None });
+        }
+    }
+
     fn write_player(&self, uuid: Uuid, data: Arc<Compound>, seen: Option<u64>, now: bool) {
-        let job = Job { path: player::data_path(&self.world.dir, &uuid), data, seen };
+        let job = Job { path: player::data_path(&self.world.dir, &uuid), data: Data::Whole(data), seen };
         if now {
             self.aways.files.waiting.lock().insert(uuid, job);
             self.aways.files.write(uuid);

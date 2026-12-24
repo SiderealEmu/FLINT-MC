@@ -17,6 +17,21 @@ Flint is measured every week against vanilla and the fastest other servers that 
 version of Minecraft, with the same bots on the same machine. All results, the settings and the past weeks are on the [benchmark page](benchmarks.md).
 
 <!-- benchmark:start (written by bench/compare.py) -->
+On a desktop computer: 6 cores, 12 threads (AMD Ryzen 5 5500), 31 GB of memory. Measured on December 24, 2026.
+
+| | Flint | Vanilla | Fabric with mods | Paper | Purpur | Canvas | Pumpkin |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Starting up with a new world | **0.02 s** | 7.2 s | 10.4 s | 8.5 s | 9.0 s | 8.6 s | 0.03 s |
+| Until the first player is in the new world | **0.16 s** | 8.7 s | 11.8 s | 10.0 s | 10.6 s | 10.2 s | 0.27 s |
+| Memory with nobody online | **70 MB** | 1,192 MB | 1,230 MB | 1,462 MB | 1,463 MB | 1,461 MB | 93 MB |
+| CPU with 100 players | **19 %** | 504 % | 480 % | 421 % | 420 % | 282 % | 188 % |
+| Memory with 100 players | **154 MB** | 1,568 MB | 1,709 MB | 2,393 MB | 2,084 MB | 1,772 MB | 450 MB |
+| Time per game tick with 100 players | **4.3 ms** | 78.7 ms | 23.1 ms | 27.7 ms | 26.8 ms | 35.0 ms | 13.4 ms |
+| CPU with 10 players flying over new land | **156 %** | 390 % | 311 % | 230 % | 223 % | 243 % | 165 % |
+
+<details>
+<summary>On a virtual machine in the cloud: 4 vCPUs (Intel(R) Xeon(R) Processor @ 2.80GHz), 16 GB of memory. Measured on December 24, 2026.</summary>
+
 | | Flint | Vanilla | Fabric with mods | Paper | Purpur | Canvas | Pumpkin |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | Starting up with a new world | **0.06 s** | 18.0 s | 24.4 s | 20.9 s | 25.9 s | 22.3 s | 0.23 s |
@@ -29,7 +44,7 @@ version of Minecraft, with the same bots on the same machine. All results, the s
 
 "Land missing": the server sent flying players less than half of the land that came into view.
 
-Measured on December 24, 2026.
+</details>
 <!-- benchmark:end -->
 
 **The servers are not exactly alike.** No feature of vanilla is known to be missing from Flint, but
@@ -272,7 +287,9 @@ what it sends.
   are trees of named values, and copying them was a quarter of the work of packs whose items
   carry much data. A copy now shares its branches with the original; the first change gives the
   changed branch entries of its own and leaves the rest shared ([`nbt.rs`](../src/nbt.rs)). Two
-  copies nobody touched are known to be equal without looking inside.
+  copies nobody touched are known to be equal without looking inside. A tree with very many
+  names in one place (a pack may keep a dictionary of 170,000) gets an index once it is asked by
+  name, so filling it takes 0.02 seconds; small ones are searched without, which is quicker.
 - **The commands of data packs are read once and kept once.** The lines of a pack are made of the
   same parts over and over. A part that was read before (`as @a[tag=x]`, `run return 0`) is
   kept once and shared by every line that has it, so a pack with 165,000 commands takes 80 MB
@@ -356,7 +373,10 @@ what it sends.
 - A world outlives a crash, a power cut and a full disk: whatever happens while Flint saves, each
   file has what it had before or what it was to have, never half of either. Small files are made
   beside the old ones and take their places once they are on the disk (`src/files.rs`; a thread
-  waits for the disk, the game does not). A chunk goes beside its older self in the region file,
+  waits for the disk, the game does not). That thread also puts together and packs what is large,
+  players, scores, data packs' storages, statistics and advancements, from a copy that shares its
+  memory with the game's own: with 40 players and a data pack that keeps 170,000 names, an
+  autosave holds the game for some 10 ms instead of 330. A chunk goes beside its older self in the region file,
   whose header names the new one once it is on the disk (`src/world/region.rs`). Players, mobs,
   chunks, scores and plugins' data are saved together, so what went from a chest to a player is in
   one of them. A player's file or `level.dat` that cannot be read is kept under another name, and
@@ -1077,7 +1097,8 @@ what it sends.
   `/time`, `/weather`, `/damage`, `/enchant`, `/rotate`, `/spreadplayers`, `/spawnpoint`,
   `/summon`, `/particle`, `/tick`, `/attribute`, `/item` (with 26.x slot sources and item
   modifiers, also in `execute if items`), `/recipe`, `/loot` and `/forceload` (saved in
-  `chunk_tickets.dat`; forced chunks keep loaded and run their block ticks). Entity commands and selectors (`@e`, `type=`, `nbt=`...) reach mobs too.
+  `chunk_tickets.dat`; forced chunks keep loaded and run their block ticks, and the lines of
+  a function after a `/forceload add` can read and change blocks there at once). Entity commands and selectors (`@e`, `type=`, `nbt=`...) reach mobs too.
   Java gets vanilla's command tree for the player's level; Bedrock gets a matching command
   list with the names of items, blocks, mobs, effects, sounds and so on, and of this world's
   teams, objectives, boss bars and functions, which are told again when they change. RCON
