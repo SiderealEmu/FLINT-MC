@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.105.0;
+package flint:plugin@0.106.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -3007,11 +3007,24 @@ interface types {
         slider(slider-field),
     }
 
+    /// What a button shows beside its words.
+    variant button-picture {
+        /// An item as one sees it in a slot: the game's (`minecraft:diamond`) or a plugin's
+        /// (`gems:ruby`), blocks among them. The game's blocks show one of their sides.
+        item(string),
+        /// An icon of a plugin's own (`gems:coin`, see `custom-icon`). Nothing is shown while
+        /// no plugin has it.
+        icon(string),
+    }
+
     /// A text and buttons to pick from (1 to 32).
     record button-form {
         title: string,
         body: string,
         buttons: list<string>,
+        /// The pictures of the buttons, in the same order. It may be shorter than the list of
+        /// buttons: those after its end have none.
+        pictures: list<option<button-picture>>,
     }
 
     /// A question with two answers.

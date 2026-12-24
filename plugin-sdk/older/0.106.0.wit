@@ -1,0 +1,2382 @@
+package flint:plugin@0.106.0;
+interface types {
+    enum edition { java, bedrock }
+    enum game-mode { survival, creative, adventure, spectator }
+    enum hand { main-hand, off-hand }
+    enum equipment-slot { main-hand, off-hand, feet, legs, chest, head }
+    enum log-level { trace, debug, info, warn, error }
+    variant dimension { overworld, nether, the-end, other(u32) }
+    record dimension-info {
+        dimension: dimension,
+        id: string,
+        lowest: s32,
+        highest: s32,
+        skylight: bool,
+        ceiling: bool,
+        scale: f64,
+    }
+    variant world-ground {
+        empty,
+        flat(list<flat-layer>),
+        like(dimension),
+        copy(dimension),
+        generator(string),
+        %own(own-land),
+    }
+    record own-land {
+        land: string,
+        biomes: list<string>,
+        features: bool,
+        caves: bool,
+        sea-level: option<s32>,
+    }
+    record wanted-chunk {
+        %world: string,
+        land: string,
+        seed: s64,
+        x: s32,
+        z: s32,
+        min-y: s32,
+        height: u32,
+    }
+    record made-chunk {
+        palette: list<string>,
+        blocks: list<u16>,
+        contents: list<tuple<u32, string>>,
+        biomes: list<u8>,
+        dressed: bool,
+    }
+    variant chunk-outcome {
+        unhandled,
+        made(made-chunk),
+        failed(string),
+    }
+    record flat-layer {
+        block: string,
+        height: u32,
+    }
+    record new-world {
+        name: string,
+        ground: world-ground,
+        dimension-type: option<string>,
+        biome: option<string>,
+        seed: option<s64>,
+        structures: bool,
+        structure-sets: list<string>,
+    }
+    enum weather { clear, rain, thunder }
+    record location {
+        dimension: dimension,
+        x: f64,
+        y: f64,
+        z: f64,
+        yaw: f32,
+        pitch: f32,
+    }
+    record block-pos {
+        dimension: dimension,
+        x: s32,
+        y: s32,
+        z: s32,
+    }
+    record vec3 {
+        x: f64,
+        y: f64,
+        z: f64,
+    }
+    record enchantment {
+        id: string,
+        level: u8,
+    }
+    record item-stack {
+        id: string,
+        count: u8,
+        name: option<string>,
+        lore: list<string>,
+        enchantments: list<enchantment>,
+        damage: u32,
+        components: option<string>,
+    }
+    record effect {
+        id: string,
+        amplifier: u8,
+        duration: s32,
+        particles: bool,
+    }
+    record player {
+        id: s32,
+        uuid: string,
+        name: string,
+        edition: edition,
+        location: location,
+        game-mode: game-mode,
+        health: f32,
+        max-health: f32,
+        food: u8,
+        level: s32,
+        op-level: u8,
+        held-item: option<item-stack>,
+        sneaking: bool,
+    }
+    record entity {
+        id: s32,
+        uuid: string,
+        kind: string,
+        location: location,
+        health: f32,
+        max-health: f32,
+        name: option<string>,
+        item: option<item-stack>,
+    }
+    variant lead-end { entity(s32), fence(block-pos) }
+    record mob-state {
+        owner: option<string>,
+        tame: bool,
+        sitting: bool,
+        baby: bool,
+        grows-in: option<u32>,
+        rests: u32,
+        in-love: u32,
+        lead: option<lead-end>,
+        angry-at: option<string>,
+        thinks: bool,
+        stays: bool,
+        saddle: option<item-stack>,
+        body: option<item-stack>,
+    }
+    record follow-task {
+        whom: string,
+        near: f32,
+        far: f32,
+        jumps-after: option<f32>,
+        speed: f64,
+    }
+    record stay-task {
+        at: vec3,
+        radius: f32,
+        speed: f64,
+    }
+    record patrol-task {
+        places: list<vec3>,
+        rest: u32,
+        back-and-forth: bool,
+        speed: f64,
+    }
+    record avoid-task {
+        kinds: list<string>,
+        distance: f32,
+        speed: f64,
+    }
+    variant mob-task {
+        follow(follow-task),
+        stay-near(stay-task),
+        patrol(patrol-task),
+        avoid(avoid-task),
+    }
+    variant fight-way {
+        own-way,
+        blows(f32),
+        arrows(f32),
+    }
+    record fighter {
+        foes: list<string>,
+        sight: f32,
+        strikes-back: bool,
+        defends: option<string>,
+        natural-foes: bool,
+        way: fight-way,
+        every: u32,
+        speed: f64,
+    }
+    enum bolt-cause {
+        weather,
+        enchantment,
+    }
+    record server-info {
+        version: string,
+        java-version: string,
+        bedrock-version: string,
+        max-players: u32,
+        seed: s64,
+        view-distance: u32,
+        online-mode: bool,
+    }
+    enum block-cause {
+        random-tick,
+        block-tick,
+        fluid,
+        piston,
+        entity,
+        explosion,
+        deed,
+        other,
+    }
+    enum direction { down, up, north, south, west, east }
+    record chunk-pos {
+        dimension: dimension,
+        x: s32,
+        z: s32,
+    }
+    flags ray-stops {
+        blocks,
+        fluids,
+        entities,
+    }
+    record ray-hit {
+        target: ray-target,
+        x: f64,
+        y: f64,
+        z: f64,
+        distance: f64,
+    }
+    variant ray-target {
+        block(ray-block),
+        entity(entity),
+    }
+    record ray-block {
+        pos: block-pos,
+        block: string,
+        face: direction,
+    }
+    record block-click {
+        pos: block-pos,
+        face: direction,
+        at: vec3,
+    }
+    enum block-news {
+        here,
+        turned,
+        gone,
+        away,
+    }
+    record followed-block {
+        pos: block-pos,
+        block: string,
+        news: block-news,
+    }
+    variant data-holder {
+        block(block-pos),
+        entity(s32),
+        structure(structure-pos),
+    }
+    enum tag-kind {
+        block,
+        item,
+        entity-type,
+        fluid,
+        biome,
+        damage-type,
+    }
+    enum creative-tab { construction, nature, equipment, items }
+    record item-info {
+        id: string,
+        name: string,
+        max-stack: u8,
+        tab: option<creative-tab>,
+    }
+    enum recipe-place {
+        crafting,
+        furnace,
+        blast-furnace,
+        smoker,
+        campfire,
+        stonecutter,
+        smithing-table,
+        brewing-stand,
+    }
+    record recipe-info {
+        id: string,
+        place: recipe-place,
+        width: option<u8>,
+        ingredients: list<list<item-stack>>,
+        makes: item-stack,
+        cook-ticks: u32,
+    }
+    record product {
+        recipe: string,
+        makes: item-stack,
+        left: list<option<item-stack>>,
+        cook-ticks: u32,
+        experience: f32,
+    }
+    record loot-condition {
+        name: string,
+        not: bool,
+        json: string,
+    }
+    record loot-line {
+        item: item-stack,
+        least: u32,
+        most: u32,
+        chance: f32,
+        conditions: list<loot-condition>,
+    }
+    record known-trade {
+        id: string,
+        trader: string,
+        level: u8,
+        chance: f32,
+        wants: item-stack,
+        wants-most: u32,
+        also: option<item-stack>,
+        gives: item-stack,
+        max-uses: u32,
+        villager-experience: u32,
+        conditions: list<loot-condition>,
+    }
+    record fluid {
+        id: string,
+        source: bool,
+        falling: bool,
+        height: f32,
+        flow: vec3,
+    }
+    record turn { x: f64, y: f64, z: f64, w: f64 }
+    record structure-block {
+        x: s32,
+        y: s32,
+        z: s32,
+        block: string,
+    }
+    record structure-motion {
+        velocity: vec3,
+        axis: vec3,
+        degrees: f64,
+    }
+    record structure {
+        at: location,
+        turn: turn,
+        moving: bool,
+        blocks: u32,
+        solid: bool,
+        hoppers: bool,
+    }
+    record structure-pos {
+        structure: s32,
+        x: s32,
+        y: s32,
+        z: s32,
+    }
+    variant structure-clicks {
+        none,
+        all,
+        these(list<structure-pos>),
+    }
+    record structure-hit {
+        pos: structure-pos,
+        block: string,
+        face: direction,
+        at: vec3,
+        distance: f64,
+    }
+    record structure-click {
+        target: structure-hit,
+        attack: bool,
+        hand: hand,
+    }
+    record shown-block {
+        pos: block-pos,
+        block: option<string>,
+    }
+    record origin {
+        block: option<block-pos>,
+        entity: option<entity>,
+    }
+    enum portal-way {
+        lit,
+        exit,
+        platform,
+    }
+    record block-info {
+        hardness: f32,
+        blast-resistance: f32,
+        light: u8,
+        tool: option<tool-kind>,
+        needs: tool-level,
+        solid: bool,
+        full-cube: bool,
+        replaceable: bool,
+    }
+    record block-box {
+        %from: vec3,
+        to: vec3,
+    }
+    enum block-boxes-kind {
+        solid,
+        outline,
+    }
+    variant projectile-hit {
+        block(block-pos),
+        entity(entity),
+    }
+    variant command-sender {
+        player(player),
+        console,
+    }
+    record command-spec {
+        name: string,
+        description: string,
+        usage: string,
+        aliases: list<string>,
+        op-level: u8,
+        permission: option<string>,
+        forms: list<list<command-part>>,
+    }
+    record command-part {
+        name: string,
+        takes: command-takes,
+    }
+    variant command-takes {
+        word,
+        choice(list<string>),
+        yes-no,
+        whole(tuple<s32, s32>),
+        number(tuple<f64, f64>),
+        time,
+        player,
+        players,
+        entity,
+        entities,
+        position,
+        block-position,
+        item,
+        block,
+        dimension,
+        name(string),
+        text,
+        rest,
+    }
+    record command-given {
+        name: string,
+        value: command-value,
+    }
+    variant command-value {
+        text(string),
+        yes-no(bool),
+        whole(s32),
+        number(f64),
+        player(player),
+        players(list<player>),
+        entity(entity),
+        entities(list<entity>),
+        position(location),
+        block-position(block-pos),
+        item(item-stack),
+        block(string),
+        dimension(dimension),
+    }
+    record permission-spec {
+        node: string,
+        description: string,
+        default-level: u8,
+    }
+    record player-group {
+        name: string,
+        permissions: list<string>,
+        parents: list<string>,
+        values: list<tuple<string, string>>,
+    }
+    record group-member {
+        uuid: string,
+        name: string,
+        groups: list<string>,
+        permissions: list<string>,
+        values: list<tuple<string, string>>,
+    }
+    record word-spec {
+        name: string,
+        description: string,
+    }
+    record custom-item {
+        name: string,
+        display-name: string,
+        texture: list<u8>,
+        max-stack: u8,
+        handheld: bool,
+        glint: bool,
+        behaviour: item-behaviour,
+        repaired-by: option<list<string>>,
+        enchanting: option<enchanting>,
+        in-hand: option<in-hand>,
+        traits: option<item-traits>,
+        song: option<string>,
+    }
+    record item-traits {
+        description: list<string>,
+        rarity: rarity,
+        burns: u16,
+        composts: f32,
+        leaves: leftover,
+        leaves-eaten: option<string>,
+        fireproof: bool,
+    }
+    enum rarity {
+        common,
+        uncommon,
+        rare,
+        epic,
+    }
+    variant leftover {
+        nothing,
+        item(string),
+        itself,
+        worn(u16),
+    }
+    record in-hand {
+        texture: option<list<u8>>,
+        size: f32,
+        grip: f32,
+        lean: f32,
+    }
+    record enchanting {
+        like: string,
+        value: u8,
+    }
+    variant item-behaviour {
+        plain,
+        food(food-spec),
+        tool(tool-spec),
+        armour(armour-spec),
+        held(held-spec),
+        shield(shield-spec),
+    }
+    record shield-spec {
+        texture: list<u8>,
+        durability: option<u16>,
+        delay: u16,
+        arc: u16,
+        stops: f32,
+        disabled: u16,
+    }
+    record held-spec {
+        pose: held-pose,
+        lasts: option<u32>,
+        speed: f32,
+        stages: list<held-stage>,
+        durability: option<u16>,
+    }
+    enum held-pose {
+        still,
+        bow,
+        spear,
+        block,
+        crossbow,
+        brush,
+    }
+    record held-stage {
+        after: u32,
+        texture: list<u8>,
+    }
+    record item-use {
+        hand: hand,
+        item: item-stack,
+        ticks: u32,
+    }
+    record shot {
+        kind: string,
+        speed: f32,
+        spread: f32,
+        direction: option<vec3>,
+        damage: option<f32>,
+        critical: bool,
+        item: option<item-stack>,
+        pickup: bool,
+    }
+    record food-spec {
+        nutrition: u8,
+        saturation: f32,
+        eat-ticks: u16,
+        always-edible: bool,
+        drink: bool,
+        effects: list<tuple<effect, f32>>,
+    }
+    enum tool-kind {
+        pickaxe,
+        axe,
+        shovel,
+        hoe,
+        sword,
+    }
+    enum tool-tier {
+        wood,
+        stone,
+        copper,
+        iron,
+        gold,
+        diamond,
+        netherite,
+    }
+    record tool-spec {
+        kind: tool-kind,
+        tier: tool-tier,
+        durability: option<u16>,
+        attack-damage: option<f32>,
+        attack-speed: option<f32>,
+        swing: option<arm-motion>,
+    }
+    record arm-motion {
+        kind: arm-motion-kind,
+        ticks: u8,
+    }
+    enum arm-motion-kind {
+        whack,
+        stab,
+        still,
+    }
+    enum armour-piece {
+        helmet,
+        chestplate,
+        leggings,
+        boots,
+    }
+    enum armour-look {
+        leather,
+        chainmail,
+        copper,
+        iron,
+        gold,
+        diamond,
+        netherite,
+    }
+    record armour-spec {
+        piece: armour-piece,
+        look: armour-look,
+        protection: option<u8>,
+        toughness: option<f32>,
+        knockback-resistance: option<f32>,
+        durability: option<u16>,
+        worn: option<worn-look>,
+        shades: bool,
+    }
+    record worn-look {
+        texture: list<u8>,
+        baby: option<list<u8>>,
+    }
+    enum block-material {
+        stone,
+        wood,
+        metal,
+        dirt,
+        wool,
+        leaves,
+    }
+    enum tool-level {
+        hand,
+        wood,
+        stone,
+        iron,
+        diamond,
+    }
+    record block-drop {
+        item: string,
+        min: u8,
+        max: u8,
+        chance: option<f32>,
+    }
+    variant block-drops {
+        itself,
+        nothing,
+        items(block-drop),
+        several(list<block-drop>),
+    }
+    record custom-block {
+        name: string,
+        display-name: string,
+        texture: list<u8>,
+        top: option<list<u8>>,
+        bottom: option<list<u8>>,
+        front: option<list<u8>>,
+        back: option<list<u8>>,
+        left: option<list<u8>>,
+        right: option<list<u8>>,
+        material: block-material,
+        hardness: f32,
+        blast-resistance: f32,
+        light: u8,
+        needs: tool-level,
+        drops: block-drops,
+        turns: block-turn,
+        emits-redstone: bool,
+        fireproof: bool,
+        look: block-look,
+        model: option<string>,
+        shape: block-shape,
+        holds: option<block-holds>,
+        properties: list<block-property>,
+        waterlogs: bool,
+        keeps-data: bool,
+        plant: option<plant-spec>,
+        growth: option<block-growth>,
+        item-texture: option<list<u8>>,
+        redstone-only: bool,
+        sapling: option<sapling-spec>,
+        decays: bool,
+        item-traits: option<item-traits>,
+        fluid: option<fluid-spec>,
+        climbable: bool,
+        sounds: option<block-sounds>,
+        places: list<tuple<s8, s8, s8>>,
+        seats: list<block-seat>,
+    }
+    record block-seat {
+        at: vec3,
+        turned: f32,
+    }
+    record block-sounds {
+        breaks: option<string>,
+        places: option<string>,
+        hits: option<string>,
+        steps: option<string>,
+        falls: option<string>,
+        volume: f32,
+        pitch: f32,
+    }
+    record fluid-spec {
+        pace: u16,
+        reach: u8,
+        renews: bool,
+        hardens: list<fluid-meeting>,
+        bucket-name: option<string>,
+    }
+    record fluid-meeting {
+        %with: string,
+        makes: string,
+    }
+    variant tree {
+        feature(string),
+        template(string),
+    }
+    record sapling-spec {
+        trees: list<tuple<tree, u32>>,
+        big-trees: list<tuple<tree, u32>>,
+        one-in: u32,
+        light: u8,
+        bone-meal: bool,
+    }
+    record plant-spec {
+        grows-on: list<string>,
+        replaceable: bool,
+        tall: bool,
+        bone-meal: option<plant-bone-meal>,
+    }
+    variant plant-bone-meal {
+        another,
+        into(string),
+    }
+    record block-growth {
+        property: string,
+        one-in: u32,
+        light: u8,
+        bone-meal: bool,
+    }
+    record block-property {
+        name: string,
+        values: list<block-value>,
+    }
+    record block-value {
+        name: string,
+        texture: option<list<u8>>,
+        top: option<list<u8>>,
+        bottom: option<list<u8>>,
+        front: option<list<u8>>,
+        back: option<list<u8>>,
+        left: option<list<u8>>,
+        right: option<list<u8>>,
+        model: option<string>,
+        light: option<u8>,
+        drops: option<list<block-drop>>,
+    }
+    record block-holds {
+        slots: u8,
+        opens: bool,
+        takes: option<list<u8>>,
+        gives: option<list<u8>>,
+    }
+    enum block-shape {
+        cube,
+        slab,
+        rod,
+        stairs,
+        halves,
+        door,
+        trapdoor,
+        gate,
+        fence,
+        wall,
+        pane,
+        thin,
+        plate,
+        mob-plate,
+        counting-plate,
+        rail,
+        powered-rail,
+        activator-rail,
+        detector-rail,
+        ladder,
+        chain,
+        lantern,
+        panel,
+    }
+    enum block-look {
+        solid,
+        see-through,
+        unseen,
+    }
+    enum block-turn {
+        fixed,
+        axis,
+        horizontal,
+        facing,
+    }
+    record custom-icon {
+        name: string,
+        texture: list<u8>,
+    }
+    enum sound-category {
+        master,
+        music,
+        %record,
+        weather,
+        block,
+        hostile,
+        neutral,
+        player,
+        ambient,
+        voice,
+        ui,
+    }
+    record custom-sound {
+        name: string,
+        files: list<list<u8>>,
+        subtitle: option<string>,
+        range: option<u32>,
+        category: sound-category,
+        long: bool,
+    }
+    record custom-model {
+        name: string,
+        model: string,
+        textures: list<tuple<string, list<u8>>>,
+    }
+    enum model-axis { x, y, z }
+    record model-pose {
+        x: f32,
+        y: f32,
+    }
+    record held-keys {
+        forward: bool,
+        backward: bool,
+        left: bool,
+        right: bool,
+        jump: bool,
+        sprint: bool,
+    }
+    enum cooking-station {
+        furnace,
+        blast-furnace,
+        smoker,
+        campfire,
+    }
+    record shaped-input {
+        pattern: list<string>,
+        key: list<tuple<char, string>>,
+    }
+    record cooking-input {
+        ingredient: string,
+        stations: list<cooking-station>,
+        cook-ticks: u32,
+        experience: f32,
+    }
+    record smithing-input {
+        template: option<string>,
+        base: string,
+        addition: option<string>,
+    }
+    record brewing-input {
+        bottle: string,
+        potion: option<string>,
+        reagent: string,
+        makes-potion: option<string>,
+    }
+    variant recipe-input {
+        shaped(shaped-input),
+        shapeless(list<string>),
+        cooking(cooking-input),
+        stonecutting(string),
+        smithing(smithing-input),
+        brewing(brewing-input),
+    }
+    record custom-recipe {
+        name: string,
+        input: recipe-input,
+        output: string,
+        count: u8,
+    }
+    record loot-entry {
+        item: string,
+        weight: u32,
+        min-count: u8,
+        max-count: u8,
+    }
+    record loot-pool {
+        min-rolls: u32,
+        max-rolls: u32,
+        entries: list<loot-entry>,
+        chance: f32,
+        killed-by-player: bool,
+    }
+    variant loot-edit {
+        clear,
+        remove-items(list<string>),
+        add-pool(loot-pool),
+        add-json(string),
+    }
+    record loot-change {
+        table: string,
+        edits: list<loot-edit>,
+    }
+    enum ore-spread {
+        even,
+        middle,
+    }
+    record ore-target {
+        replaces: string,
+        block: string,
+    }
+    record ore {
+        targets: list<ore-target>,
+        size: u32,
+        veins: f32,
+        lowest: s32,
+        highest: s32,
+        spread: ore-spread,
+        hidden: f32,
+    }
+    record bed-block {
+        block: option<string>,
+        instead: list<ore-target>,
+    }
+    record ore-bed {
+        blocks: list<bed-block>,
+        thinnest: u32,
+        thickest: u32,
+        weight: u32,
+    }
+    record layered-ore {
+        replaces: list<string>,
+        beds: list<ore-bed>,
+        size: u32,
+        lumps: f32,
+        lowest: s32,
+        highest: s32,
+        spread: ore-spread,
+    }
+    variant land-part {
+        ore(ore),
+        layers(layered-ore),
+        underground(string),
+        surface(string),
+    }
+    record land-addition {
+        name: string,
+        dimension: string,
+        biomes: list<string>,
+        part: land-part,
+    }
+    record mob-shape {
+        geometry: string,
+        texture: list<u8>,
+        animations: option<string>,
+        head: option<string>,
+    }
+    variant mob-look {
+        same,
+        person(list<u8>),
+        slim-person(list<u8>),
+        shape(mob-shape),
+    }
+    record mob-sounds {
+        ambient: option<string>,
+        hurt: option<string>,
+        death: option<string>,
+    }
+    record mob-spawn {
+        biomes: list<string>,
+        weight: u16,
+        min: u8,
+        max: u8,
+    }
+    record custom-mob {
+        name: string,
+        display-name: string,
+        made-like: string,
+        look: mob-look,
+        attributes: list<tuple<string, f64>>,
+        data: option<string>,
+        drops: option<list<block-drop>>,
+        experience: option<u32>,
+        fireproof: bool,
+        burns-in-daylight: option<bool>,
+        sounds: mob-sounds,
+        spawns: list<mob-spawn>,
+        egg: option<list<u8>>,
+    }
+    record custom-skin {
+        name: string,
+        picture: list<u8>,
+        slim: bool,
+    }
+    record custom-song {
+        name: string,
+        sound: string,
+        title: string,
+        seconds: option<f32>,
+        comparator: u8,
+    }
+    record custom-horn {
+        name: string,
+        sound: string,
+        title: string,
+        seconds: f32,
+        range: f32,
+    }
+    record custom-painting {
+        name: string,
+        picture: list<u8>,
+        width: u8,
+        height: u8,
+        title: option<string>,
+        author: option<string>,
+        common: bool,
+    }
+    variant npc-skin {
+        default,
+        player(string),
+        custom(string),
+        textures(tuple<string, option<string>>),
+    }
+    record disguise {
+        kind: string,
+        data: string,
+        skin: option<npc-skin>,
+        name: option<string>,
+    }
+    enum npc-pose { standing, crouching, swimming, gliding, sleeping }
+    flags skin-parts { cape, jacket, left-sleeve, right-sleeve, left-leg, right-leg, hat }
+    record npc {
+        name: option<string>,
+        description: option<string>,
+        skin: npc-skin,
+        slim: option<bool>,
+        hidden: skin-parts,
+        pose: npc-pose,
+        left-handed: bool,
+        immovable: bool,
+        invulnerable: bool,
+        watches: f32,
+    }
+    enum world-file-mode {
+        replace,
+        merge,
+    }
+    record world-file {
+        path: string,
+        contents: list<u8>,
+        mode: world-file-mode,
+    }
+    enum pack-edition { java, bedrock }
+    record pack-file {
+        edition: pack-edition,
+        path: string,
+        contents: list<u8>,
+    }
+    record player-animations {
+        file: string,
+        instead: list<tuple<string, plain-move>>,
+    }
+    enum plain-move {
+        whack,
+        stab,
+        spin,
+    }
+    record blow {
+        target: option<entity>,
+        charge: f32,
+    }
+    record look-setting {
+        name: string,
+        value: string,
+    }
+    flags enchantment-found {
+        table,
+        loot,
+        trades,
+        gear,
+    }
+    enum attribute-change {
+        add,
+        add-share,
+        multiply,
+    }
+    record enchantment-attribute {
+        attribute: string,
+        change: attribute-change,
+        amount: f32,
+        per-level: f32,
+    }
+    record custom-enchantment {
+        name: string,
+        display-name: string,
+        max-level: u8,
+        fits: list<string>,
+        at-table: option<list<string>>,
+        found: enchantment-found,
+        weight: u16,
+        cost: u16,
+        cost-per-level: u16,
+        cost-span: u16,
+        anvil-cost: u8,
+        curse: bool,
+        excludes: list<string>,
+        works-in: list<equipment-slot>,
+        attributes: list<enchantment-attribute>,
+        effects: option<string>,
+    }
+    record content {
+        items: list<custom-item>,
+        blocks: list<custom-block>,
+        icons: list<custom-icon>,
+        recipes: list<custom-recipe>,
+        loot: list<loot-change>,
+        models: list<custom-model>,
+        pictures: bool,
+        land: list<land-addition>,
+        world-files: list<world-file>,
+        sounds: list<custom-sound>,
+        mobs: list<custom-mob>,
+        pack-files: list<pack-file>,
+        look: list<look-setting>,
+        player-animations: list<player-animations>,
+        own-body: bool,
+        skins: list<custom-skin>,
+        songs: list<custom-song>,
+        horns: list<custom-horn>,
+        paintings: list<custom-painting>,
+        enchantments: list<custom-enchantment>,
+        languages: list<language-texts>,
+    }
+    record language-texts {
+        language: string,
+        texts: string,
+    }
+    enum named {
+        item,
+        block,
+        entity,
+        effect,
+        enchantment,
+        biome,
+        attribute,
+    }
+    variant click {
+        run-command(string),
+        suggest-command(string),
+        open-url(string),
+        copy(string),
+    }
+    record message-part {
+        text: string,
+        hover: option<string>,
+        click: option<click>,
+    }
+    enum text-colour { black, dark-blue, dark-green, dark-aqua, dark-red, dark-purple, gold, gray, dark-gray, blue, green, aqua, red, light-purple, yellow, white }
+    record name-tag {
+        prefix: string,
+        suffix: string,
+        colour: option<text-colour>,
+        hidden: bool,
+    }
+    record objective {
+        name: string,
+        display: string,
+        criteria: string,
+        hearts: bool,
+    }
+    enum score-place {
+        sidebar,
+        player-list,
+        below-name,
+    }
+    enum team-side { everyone, nobody, own-team, other-teams }
+    record team {
+        name: string,
+        display: string,
+        colour: option<text-colour>,
+        prefix: string,
+        suffix: string,
+        friendly-fire: bool,
+        see-invisible: bool,
+        name-tags: team-side,
+        death-messages: team-side,
+        pushes: team-side,
+    }
+    record server-list {
+        motd: option<string>,
+        online: option<u32>,
+        max-players: option<u32>,
+        hover: list<string>,
+        icon: option<list<u8>>,
+    }
+    record text-field {
+        label: string,
+        placeholder: string,
+        initial: string,
+        max-length: u32,
+    }
+    record toggle-field {
+        label: string,
+        initial: bool,
+    }
+    record dropdown-field {
+        label: string,
+        options: list<string>,
+        initial: u32,
+    }
+    record slider-field {
+        label: string,
+        min: f32,
+        max: f32,
+        step: f32,
+        initial: f32,
+    }
+    variant form-field {
+        label(string),
+        text(text-field),
+        toggle(toggle-field),
+        dropdown(dropdown-field),
+        slider(slider-field),
+    }
+    variant button-picture {
+        item(string),
+        icon(string),
+    }
+    record button-form {
+        title: string,
+        body: string,
+        buttons: list<string>,
+        pictures: list<option<button-picture>>,
+    }
+    record confirm-form {
+        title: string,
+        body: string,
+        yes: string,
+        no: string,
+    }
+    record input-form {
+        title: string,
+        fields: list<form-field>,
+        submit: string,
+    }
+    variant form {
+        buttons(button-form),
+        confirm(confirm-form),
+        input(input-form),
+    }
+    variant form-value {
+        empty,
+        text(string),
+        toggle(bool),
+        choice(u32),
+        number(f32),
+    }
+    variant form-response {
+        closed,
+        button(u32),
+        confirmed(bool),
+        values(list<form-value>),
+    }
+    record menu-item {
+        slot: u32,
+        item: item-stack,
+    }
+    enum slot-use {
+        put-and-take,
+        take,
+    }
+    record open-slot {
+        slot: u32,
+        what: slot-use,
+        only: list<string>,
+        most: u8,
+    }
+    variant menu-keeping {
+        give-back,
+        hand-over,
+        stash(string),
+    }
+    record item-menu {
+        title: string,
+        rows: u8,
+        items: list<menu-item>,
+        open: list<open-slot>,
+        keeping: menu-keeping,
+    }
+    enum menu-click {
+        primary,
+        secondary,
+        shift,
+        other,
+    }
+    record toast {
+        title: string,
+        message: string,
+        icon: option<string>,
+    }
+    record book {
+        title: string,
+        author: string,
+        pages: list<string>,
+    }
+    enum bar-color { pink, blue, red, green, yellow, purple, white }
+    enum bar-style { solid, notched6, notched10, notched12, notched20 }
+    record boss-bar {
+        title: string,
+        progress: f32,
+        color: bar-color,
+        style: bar-style,
+    }
+    enum screen-corner { top-left, top, top-right }
+    record screen-picture {
+        width: u8,
+        height: u8,
+        pixels: list<u32>,
+        corner: screen-corner,
+        x: s32,
+        y: u8,
+    }
+    record camera-shot {
+        at: location,
+        ticks: u32,
+        ease: ease,
+        stay: u32,
+    }
+    enum ease {
+        linear,
+        speed-up,
+        slow-down,
+        smooth,
+    }
+    record mark {
+        at: mark-place,
+        color: option<u32>,
+        icon: option<string>,
+    }
+    variant mark-place {
+        block(block-pos),
+        entity(s32),
+    }
+    record map-marker {
+        icon: string,
+        x: f32,
+        y: f32,
+        rotation: f32,
+        label: option<string>,
+    }
+    record chunk-blocks {
+        min-y: s32,
+        palette: list<string>,
+        map-colors: list<u32>,
+        blocks: list<u16>,
+        light: list<u8>,
+        surface: list<s32>,
+        biomes: list<string>,
+        surface-biomes: list<u8>,
+    }
+    record chunk-changes {
+        upto: u64,
+        chunks: list<chunk-pos>,
+    }
+    record flight {
+        allowed: bool,
+        flying: bool,
+        speed: f32,
+    }
+    flags onlookers {
+        mobs,
+        blocks,
+        items,
+        sleepers,
+        commands,
+        players,
+    }
+    enum workstation { crafting-table, anvil, grindstone, cartography-table, loom, smithing-table, stonecutter }
+    enum player-items {
+        inventory,
+        ender-chest,
+    }
+    record known-player {
+        uuid: string,
+        name: string,
+        online: option<s32>,
+    }
+    record ban {
+        who: string,
+        name: string,
+        address: bool,
+        reason: option<string>,
+        source: string,
+        created: s64,
+        until: option<s64>,
+    }
+    record operator {
+        uuid: string,
+        name: string,
+        level: u8,
+        when-full: bool,
+    }
+    record raid {
+        id: s32,
+        center: block-pos,
+        state: raid-state,
+        wave: u32,
+        waves: u32,
+        omen: u32,
+        raiders: list<s32>,
+        heroes: list<string>,
+    }
+    enum raid-state {
+        ongoing,
+        won,
+        lost,
+    }
+    enum raid-step {
+        starts,
+        wave,
+        won,
+        lost,
+        stopped,
+    }
+    record away-player {
+        uuid: string,
+        name: string,
+        location: location,
+        game-mode: game-mode,
+        health: f32,
+        food: u8,
+        level: s32,
+        last-seen: u64,
+    }
+    record player-time {
+        ticks: u32,
+        moving: bool,
+    }
+    enum announcement { join, quit, death }
+    enum teleport-cause {
+        command,
+        ender-pearl,
+        chorus-fruit,
+    }
+    enum outcome {
+        unhandled,
+        allow,
+        cancel,
+    }
+    variant chat-outcome {
+        unhandled,
+        allow,
+        cancel,
+        rewrite(string),
+        format(string),
+    }
+    variant job-end {
+        unhandled,
+        done(list<u8>),
+        failed(string),
+    }
+    variant reply {
+        unhandled,
+        pass,
+        answer(string),
+        refuse(string),
+    }
+    variant sign-outcome {
+        unhandled,
+        allow,
+        cancel,
+        rewrite(list<string>),
+    }
+    variant login-outcome {
+        unhandled,
+        allow,
+        deny(string),
+    }
+    variant damage-outcome {
+        unhandled,
+        allow,
+        cancel,
+        change(f32),
+    }
+    variant fish-outcome {
+        unhandled,
+        allow,
+        cancel,
+        replace(item-stack),
+    }
+    record drops {
+        items: list<item-stack>,
+        experience: u32,
+    }
+    variant drops-outcome {
+        unhandled,
+        allow,
+        cancel,
+        change(drops),
+    }
+    record player-drops {
+        items: list<item-stack>,
+        keep: list<item-stack>,
+        experience: u32,
+        keep-levels: bool,
+    }
+    variant player-drops-outcome {
+        unhandled,
+        allow,
+        cancel,
+        change(player-drops),
+    }
+    variant screen-slot {
+        inventory(u32),
+        screen(u32),
+        cursor,
+    }
+    record slot-change {
+        slot: screen-slot,
+        before: option<item-stack>,
+        after: option<item-stack>,
+    }
+    record made {
+        item: item-stack,
+        levels: u32,
+    }
+    variant made-outcome {
+        unhandled,
+        allow,
+        cancel,
+        change(made),
+    }
+    record enchant-offer {
+        level: u32,
+        enchantments: list<enchantment>,
+    }
+    variant enchant-outcome {
+        unhandled,
+        allow,
+        cancel,
+        change(list<enchant-offer>),
+    }
+    variant machine-outcome {
+        unhandled,
+        allow,
+        cancel,
+        change(list<item-stack>),
+    }
+    enum knockback-cause {
+        blow,
+        sweep,
+        shot,
+        shield,
+        other,
+    }
+    variant knockback-outcome {
+        unhandled,
+        allow,
+        cancel,
+        change(vec3),
+    }
+    enum fire-cause {
+        fire,
+        lava,
+        sun,
+        lightning,
+        blow,
+        shot,
+        other,
+    }
+    variant dying-outcome {
+        unhandled,
+        allow,
+        save(f32),
+        die,
+    }
+    record breath {
+        left: s32,
+        most: u32,
+    }
+    variant amount-outcome {
+        unhandled,
+        allow,
+        cancel,
+        change(u32),
+    }
+    variant fish-wait-outcome {
+        unhandled,
+        allow,
+        change(u32),
+    }
+    enum heal-cause {
+        food,
+        peaceful,
+        regeneration,
+        healing,
+    }
+    variant heal-outcome {
+        unhandled,
+        allow,
+        cancel,
+        change(f32),
+    }
+    variant experience-outcome {
+        unhandled,
+        allow,
+        cancel,
+        change(u32),
+    }
+    enum explode-outcome {
+        unhandled,
+        allow,
+        cancel,
+        keep-blocks,
+    }
+    record plugin-info {
+        id: string,
+        name: string,
+        version: string,
+        description: string,
+        authors: list<string>,
+        needs: list<plugin-need>,
+        clashes: list<plugin-clash>,
+        offers: list<string>,
+        asked: asked,
+        updates: string,
+    }
+    record plugin-need {
+        id: string,
+        versions: string,
+        optional: bool,
+    }
+    record plugin-clash {
+        id: string,
+        versions: string,
+        why: string,
+    }
+    variant plugin-state {
+        running,
+        off,
+        stopped(string),
+    }
+    record plugin-standing {
+        info: plugin-info,
+        file: string,
+        state: plugin-state,
+        commands: list<command-spec>,
+    }
+    enum asked {
+        first,
+        normally,
+        last,
+    }
+    record border {
+        center-x: f64,
+        center-z: f64,
+        size: f64,
+        moves: option<border-move>,
+        warning-blocks: u32,
+        warning-ticks: u32,
+        safe-blocks: f64,
+        damage-per-block: f64,
+    }
+    record border-move {
+        to: f64,
+        ticks: u32,
+    }
+    record light-level {
+        block: u8,
+        sky: u8,
+        now: u8,
+    }
+    enum place-kind {
+        structure,
+        biome,
+    }
+    record found-place {
+        id: string,
+        pos: block-pos,
+    }
+    record trade-offer {
+        wants: item-stack,
+        also: option<item-stack>,
+        gives: item-stack,
+        uses: u32,
+        max-uses: option<u32>,
+        experience: bool,
+        villager-experience: u32,
+        price-multiplier: f32,
+    }
+    enum template-turn {
+        none,
+        right,
+        around,
+        left,
+    }
+    enum template-mirror {
+        none,
+        left-right,
+        front-back,
+    }
+    record template-placing {
+        turn: template-turn,
+        mirror: template-mirror,
+        integrity: f32,
+        entities: bool,
+    }
+    record block-area {
+        width: u32,
+        height: u32,
+        depth: u32,
+        palette: list<string>,
+        blocks: list<u16>,
+        data: list<tuple<u32, string>>,
+    }
+    enum building-format {
+        structure,
+        schematic,
+        litematic,
+        bedrock,
+    }
+    record building-entity {
+        x: f64,
+        y: f64,
+        z: f64,
+        data: string,
+    }
+    record building {
+        area: block-area,
+        entities: list<building-entity>,
+        offset: tuple<s32, s32, s32>,
+        name: string,
+        author: string,
+        unknown: list<tuple<string, u32>>,
+    }
+    record area-placing {
+        turn: template-turn,
+        mirror: template-mirror,
+        updates: bool,
+    }
+    record advancement {
+        id: string,
+        title: string,
+        description: string,
+        parent: option<string>,
+        criteria: list<string>,
+        hidden: bool,
+    }
+    record advancement-progress {
+        done: bool,
+        has: list<string>,
+        lacks: list<string>,
+    }
+    record http-request {
+        method: string,
+        url: string,
+        headers: list<tuple<string, string>>,
+        body: option<list<u8>>,
+        timeout-ms: option<u32>,
+    }
+    record http-response {
+        status: u16,
+        headers: list<tuple<string, string>>,
+        body: list<u8>,
+    }
+    variant socket-message {
+        text(string),
+        data(list<u8>),
+    }
+    record socket-end {
+        code: u16,
+        reason: string,
+    }
+    variant socket-event {
+        open,
+        message(socket-message),
+        closed(socket-end),
+    }
+    record tcp-caller {
+        port: u16,
+        address: string,
+    }
+    variant tcp-event {
+        open,
+        caller(tcp-caller),
+        data(list<u8>),
+        closed(string),
+    }
+    variant db-value {
+        null,
+        integer(s64),
+        real(f64),
+        text(string),
+        blob(list<u8>),
+    }
+    record db-rows {
+        columns: list<string>,
+        rows: list<list<db-value>>,
+    }
+}
+interface server {
+    use types.{player-group, group-member, word-spec, mob-task, fighter, breath, mob-state, lead-end, origin, camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
+    log: func(level: log-level, message: string);
+    get-server-info: func() -> server-info;
+    plugins: func() -> list<plugin-info>;
+    plugin-standings: func() -> list<plugin-standing>;
+    plugin-problems: func() -> list<string>;
+    dimensions: func() -> list<dimension-info>;
+    create-world: func(%world: new-world) -> result<dimension, string>;
+    remove-world: func(%world: dimension) -> result<_, string>;
+    hold-chunks: func(chunks: list<chunk-pos>) -> result<_, string>;
+    release-chunks: func(chunks: list<chunk-pos>);
+    follow-blocks: func(kinds: list<string>, turns: bool) -> result<_, string>;
+    online-players: func() -> list<player>;
+    get-player: func(id: s32) -> option<player>;
+    find-player: func(name: string) -> option<player>;
+    player-by-uuid: func(uuid: string) -> option<player>;
+    player-language: func(player: s32) -> string;
+    translate: func(key: string, args: list<string>, language: string) -> option<string>;
+    name-of: func(what: named, id: string, language: string) -> string;
+    stack-name: func(item: item-stack, language: string) -> string;
+    get-known-player: func(who: string) -> option<known-player>;
+    known-players: func() -> list<known-player>;
+    get-away-player: func(uuid: string) -> option<away-player>;
+    away-items: func(uuid: string, items: player-items) -> result<list<option<item-stack>>, string>;
+    set-away-slot: func(uuid: string, items: player-items, slot: u8, item: option<item-stack>) -> result<_, string>;
+    open-away-items: func(viewer: s32, uuid: string, items: player-items, can-change: bool) -> result<_, string>;
+    move-away-player: func(uuid: string, to: location) -> result<_, string>;
+    broadcast: func(message: string);
+    send-message: func(player: s32, message: string);
+    send-parts: func(player: s32, parts: list<message-part>) -> result<_, string>;
+    broadcast-parts: func(parts: list<message-part>) -> result<_, string>;
+    send-action-bar: func(player: s32, message: string);
+    send-title: func(player: s32, title: string, subtitle: string, fade-in: u32, stay: u32, fade-out: u32);
+    reply: func(message: string);
+    kick: func(player: s32, reason: string);
+    transfer: func(player: s32, host: string, port: u16) -> bool;
+    bans: func() -> list<ban>;
+    get-ban: func(who: string) -> option<ban>;
+    add-ban: func(who: string, reason: option<string>, seconds: option<u64>, source: option<string>) -> result<ban, string>;
+    lift-ban: func(who: string) -> bool;
+    allow-list: func() -> list<known-player>;
+    set-allowed: func(who: string, allowed: bool) -> result<bool, string>;
+    operators: func() -> list<operator>;
+    set-operator: func(who: string, level: u8) -> result<_, string>;
+    player-address: func(player: s32) -> option<string>;
+    server-setting: func(name: string) -> option<string>;
+    set-server-setting: func(name: string, value: string) -> result<_, string>;
+    show-form: func(player: s32, form: form) -> result<u32, string>;
+    close-form: func(player: s32);
+    show-menu: func(player: s32, menu: item-menu) -> result<u32, string>;
+    set-menu-item: func(player: s32, slot: u32, item: option<item-stack>);
+    menu-items: func(player: s32) -> list<menu-item>;
+    close-menu: func(player: s32);
+    open-trades: func(player: s32, title: string, offers: list<trade-offer>) -> result<u32, string>;
+    set-trades: func(player: s32, offers: list<trade-offer>) -> result<_, string>;
+    villager-trades: func(entity: s32) -> result<list<trade-offer>, string>;
+    set-villager-trades: func(entity: s32, offers: list<trade-offer>) -> result<_, string>;
+    stash-items: func(name: string) -> result<list<menu-item>, string>;
+    set-stash-item: func(name: string, slot: u32, item: option<item-stack>) -> result<_, string>;
+    add-to-stash: func(name: string, slots: u32, item: item-stack) -> result<option<item-stack>, string>;
+    remove-stash: func(name: string) -> result<bool, string>;
+    stashes: func() -> list<string>;
+    set-boss-bar: func(player: s32, id: string, bar: boss-bar);
+    remove-boss-bar: func(player: s32, id: string);
+    set-sidebar: func(player: s32, title: string, lines: list<string>);
+    clear-sidebar: func(player: s32);
+    set-tab-list: func(player: s32, header: string, footer: string);
+    show-toast: func(player: s32, toast: toast) -> result<_, string>;
+    show-book: func(player: s32, book: book) -> result<_, string>;
+    icon: func(id: string) -> option<string>;
+    set-mark: func(player: s32, name: string, mark: mark) -> result<_, string>;
+    remove-mark: func(player: s32, name: string);
+    move-camera: func(player: s32, shots: list<camera-shot>) -> result<_, string>;
+    release-camera: func(player: s32);
+    get-camera: func(player: s32) -> option<location>;
+    fade-screen: func(player: s32, color: u32, fade-in: u32, stay: u32, fade-out: u32) -> bool;
+    show-picture: func(player: s32, id: string, picture: screen-picture) -> result<_, string>;
+    hide-picture: func(player: s32, id: string);
+    can-show-pictures: func(player: s32) -> bool;
+    new-map: func() -> result<s32, string>;
+    draw-map: func(id: s32, x: u8, y: u8, width: u8, height: u8, pixels: list<u32>) -> result<_, string>;
+    set-map-markers: func(id: s32, markers: list<map-marker>) -> result<_, string>;
+    set-list-name: func(player: s32, name: option<string>);
+    set-list-order: func(player: s32, order: s32);
+    set-name-tag: func(player: s32, tag: option<player-name-tag>) -> result<_, string>;
+    name-tag: func(player: s32) -> option<player-name-tag>;
+    set-server-list: func(entry: option<server-list>) -> result<_, string>;
+    objectives: func() -> list<objective>;
+    set-objective: func(objective: objective) -> result<_, string>;
+    remove-objective: func(name: string) -> bool;
+    show-objective: func(place: score-place, objective: option<string>) -> result<_, string>;
+    score: func(holder: string, objective: string) -> option<s32>;
+    set-score: func(holder: string, objective: string, value: s32) -> result<_, string>;
+    add-score: func(holder: string, objective: string, by: s32) -> result<s32, string>;
+    reset-score: func(holder: string, objective: string) -> bool;
+    scores: func(objective: string) -> list<tuple<string, s32>>;
+    teams: func() -> list<team>;
+    set-team: func(team: team) -> result<_, string>;
+    remove-team: func(name: string) -> bool;
+    team-members: func(name: string) -> list<string>;
+    join-team: func(holder: string, team: string) -> result<_, string>;
+    leave-team: func(holder: string) -> bool;
+    team-of: func(holder: string) -> option<string>;
+    open-workstation: func(player: s32, station: workstation) -> result<_, string>;
+    open-inventory: func(viewer: s32, owner: s32, items: player-items, can-change: bool) -> result<_, string>;
+    open-disposal: func(player: s32, title: string, rows: u8) -> result<_, string>;
+    teleport: func(entity: s32, to: location);
+    set-game-mode: func(player: s32, mode: game-mode);
+    set-flight: func(player: s32, flight: flight);
+    hold-still: func(player: s32, still: bool);
+    get-flight: func(player: s32) -> option<flight>;
+    hide-player: func(player: s32, seen-by: option<string>);
+    show-player: func(player: s32);
+    show-own-body: func(player: s32, shown: bool);
+    set-unnoticed-by: func(player: s32, by: onlookers);
+    unnoticed-by: func(player: s32) -> onlookers;
+    can-see: func(viewer: s32, player: s32) -> bool;
+    set-disguise: func(player: s32, disguise: option<disguise>) -> result<_, string>;
+    get-disguise: func(player: s32) -> option<disguise>;
+    set-skin: func(player: s32, skin: option<npc-skin>) -> result<_, string>;
+    get-skin: func(player: s32) -> option<npc-skin>;
+    skin-textures: func(player: s32) -> option<tuple<string, option<string>>>;
+    show-blocks: func(player: s32, blocks: list<shown-block>) -> result<_, string>;
+    show-real-blocks: func(player: s32);
+    set-seen-by: func(entity: s32, players: option<list<string>>) -> result<_, string>;
+    seen-by: func(entity: s32) -> option<list<string>>;
+    ping: func(player: s32) -> option<u32>;
+    set-player-time: func(player: s32, time: option<player-time>);
+    set-player-weather: func(player: s32, weather: option<weather>);
+    set-frozen-ticks: func(entity: s32, ticks: u32);
+    get-breath: func(entity: s32) -> option<breath>;
+    set-breath: func(entity: s32, ticks: u32) -> result<_, string>;
+    get-absorption: func(entity: s32) -> f32;
+    set-absorption: func(entity: s32, half-hearts: f32) -> result<_, string>;
+    rest-after-hurt: func(entity: s32) -> option<u32>;
+    set-rest-after-hurt: func(entity: s32, ticks: option<u32>) -> result<_, string>;
+    set-health: func(entity: s32, health: f32);
+    set-food: func(player: s32, food: u8);
+    add-exhaustion: func(player: s32, amount: f32);
+    set-experience: func(player: s32, level: s32, progress: f32);
+    give-experience: func(player: s32, points: s32);
+    respawn-point: func(player: s32) -> option<location>;
+    set-respawn-point: func(player: s32, to: option<location>) -> result<_, string>;
+    statistic: func(player: s32, kind: string, what: string) -> result<s32, string>;
+    statistics: func(player: s32) -> list<tuple<string, string, s32>>;
+    set-statistic: func(player: s32, kind: string, what: string, value: s32) -> result<_, string>;
+    advancements: func() -> list<advancement>;
+    get-advancement: func(player: s32, id: string) -> result<advancement-progress, string>;
+    grant-advancement: func(player: s32, id: string, criterion: option<string>) -> result<bool, string>;
+    revoke-advancement: func(player: s32, id: string, criterion: option<string>) -> result<bool, string>;
+    add-effect: func(entity: s32, effect: effect) -> bool;
+    remove-effect: func(entity: s32, id: string) -> bool;
+    clear-effects: func(entity: s32);
+    effects: func(entity: s32) -> list<effect>;
+    give-item: func(player: s32, item: item-stack) -> result<_, string>;
+    take-item: func(player: s32, id: string, count: u32) -> u32;
+    inventory: func(player: s32) -> list<option<item-stack>>;
+    learn-recipe: func(player: s32, recipe: string) -> result<bool, string>;
+    forget-recipe: func(player: s32, recipe: string) -> result<bool, string>;
+    knows-recipe: func(player: s32, recipe: string) -> bool;
+    set-slot: func(player: s32, slot: u8, item: option<item-stack>) -> result<_, string>;
+    held-slot: func(player: s32) -> option<u32>;
+    set-held-slot: func(player: s32, slot: u32) -> result<_, string>;
+    ender-chest: func(player: s32) -> list<option<item-stack>>;
+    set-ender-slot: func(player: s32, slot: u8, item: option<item-stack>) -> result<_, string>;
+    container: func(pos: block-pos) -> option<list<option<item-stack>>>;
+    set-container-slot: func(pos: block-pos, slot: u32, item: option<item-stack>) -> result<_, string>;
+    insert-item: func(pos: block-pos, item: item-stack, side: option<direction>) -> result<option<item-stack>, string>;
+    extract-item: func(pos: block-pos, id: option<string>, count: u8, side: option<direction>) -> result<option<item-stack>, string>;
+    item-in-use: func(player: s32) -> option<item-use>;
+    wear-item: func(player: s32, hand: hand, amount: u16) -> result<bool, string>;
+    set-item-cooldown: func(player: s32, item: string, ticks: u32) -> result<_, string>;
+    item-cooldown: func(player: s32, item: string) -> u32;
+    shoot: func(shooter: s32, shot: shot) -> result<s32, string>;
+    get-entity: func(id: s32) -> option<entity>;
+    entity-by-uuid: func(uuid: string) -> option<entity>;
+    set-saved: func(entity: s32, saved: bool) -> result<_, string>;
+    entities: func(dimension: dimension) -> list<entity>;
+    entities-near: func(center: location, radius: f64) -> list<entity>;
+    spawn-reason: func(id: s32) -> option<string>;
+    killer: func(id: s32) -> option<s32>;
+    set-touch-button: func(id: s32, text: option<string>) -> result<_, string>;
+    touch-button: func(id: s32) -> option<string>;
+    raids: func(dimension: dimension) -> list<raid>;
+    start-raid: func(at: block-pos, omen: u32) -> result<raid, string>;
+    stop-raid: func(dimension: dimension, id: s32) -> bool;
+    equipment: func(id: s32) -> list<option<item-stack>>;
+    set-equipment: func(id: s32, slot: equipment-slot, item: option<item-stack>, drop-chance: option<f32>) -> result<_, string>;
+    spawn-entity: func(kind: string, at: location, data: option<string>) -> result<s32, string>;
+    drop-item: func(item: item-stack, at: location) -> result<s32, string>;
+    remove-entity: func(id: s32) -> bool;
+    damage: func(entity: s32, amount: f32, attacker: option<s32>) -> bool;
+    entity-data: func(id: s32) -> option<string>;
+    merge-entity-data: func(id: s32, data: string) -> result<_, string>;
+    get-mob: func(id: s32) -> option<mob-state>;
+    set-owner: func(id: s32, player: option<string>) -> result<_, string>;
+    set-sitting: func(id: s32, sitting: bool) -> result<_, string>;
+    set-baby: func(id: s32, grows-in: option<u32>) -> result<_, string>;
+    set-in-love: func(id: s32, ticks: u32, by: option<s32>) -> result<_, string>;
+    set-lead: func(id: s32, to: option<lead-end>) -> result<_, string>;
+    set-thinks: func(id: s32, thinks: bool) -> result<_, string>;
+    set-stays: func(id: s32, stays: bool) -> result<_, string>;
+    set-saddle: func(id: s32, item: option<item-stack>) -> result<_, string>;
+    set-body-gear: func(id: s32, item: option<item-stack>) -> result<_, string>;
+    walk-to: func(id: s32, to: vec3, speed: f64) -> result<bool, string>;
+    is-walking: func(id: s32) -> bool;
+    stop-walking: func(id: s32);
+    look-at: func(id: s32, at: vec3) -> result<_, string>;
+    attack-target: func(id: s32) -> option<s32>;
+    set-attack-target: func(id: s32, target: option<s32>) -> result<_, string>;
+    set-task: func(id: s32, task: option<mob-task>) -> result<_, string>;
+    get-task: func(id: s32) -> option<mob-task>;
+    set-fighter: func(id: s32, fighter: option<fighter>) -> result<_, string>;
+    get-fighter: func(id: s32) -> option<fighter>;
+    swing-arm: func(entity: s32, hand: hand) -> result<_, string>;
+    spawn-npc: func(at: location, npc: npc) -> result<s32, string>;
+    get-npc: func(entity: s32) -> option<npc>;
+    set-npc: func(entity: s32, npc: npc) -> result<_, string>;
+    attribute: func(entity: s32, name: string) -> option<f64>;
+    enchantment-level: func(entity: s32, id: string) -> u8;
+    set-attribute: func(entity: s32, name: string, base: f64) -> result<_, string>;
+    set-entity-name: func(id: s32, name: option<string>);
+    velocity: func(id: s32) -> option<vec3>;
+    set-velocity: func(id: s32, velocity: vec3);
+    add-velocity: func(id: s32, by: vec3);
+    on-ground: func(id: s32) -> bool;
+    set-on-fire: func(id: s32, ticks: u32) -> bool;
+    fire-ticks: func(id: s32) -> u32;
+    eye-location: func(id: s32) -> option<location>;
+    raycast: func(start: location, direction: vec3, distance: f64, stops: ray-stops, ignore: option<s32>) -> option<ray-hit>;
+    set-item-entity: func(id: s32, item: item-stack) -> result<_, string>;
+    mount: func(entity: s32, vehicle: s32) -> result<_, string>;
+    dismount: func(entity: s32) -> bool;
+    vehicle: func(entity: s32) -> option<s32>;
+    passengers: func(entity: s32) -> list<s32>;
+    sit-down: func(entity: s32, pos: block-pos, seat: u32) -> result<_, string>;
+    sitters: func(pos: block-pos) -> list<option<s32>>;
+    held-keys: func(player: s32) -> option<player-keys>;
+    spawn-structure: func(blocks: list<structure-block>, at: location) -> result<s32, string>;
+    lift-structure: func(blocks: list<block-pos>, middle: block-pos) -> result<s32, string>;
+    drive-structure: func(id: s32, motion: structure-motion) -> result<_, string>;
+    move-structure: func(id: s32, to: vec3, turn: turn, ticks: u32) -> result<_, string>;
+    land-structure: func(id: s32) -> result<_, string>;
+    get-structure: func(id: s32) -> option<structure>;
+    structure-blocks: func(id: s32) -> list<structure-block>;
+    set-structure-clicks: func(id: s32, blocks: structure-clicks) -> result<_, string>;
+    set-structure-solid: func(id: s32, solid: bool) -> result<_, string>;
+    set-structure-hoppers: func(id: s32, reach: bool) -> result<_, string>;
+    structure-standing: func(id: s32) -> list<s32>;
+    raycast-structures: func(start: location, direction: vec3, distance: f64) -> option<structure-hit>;
+    structure-point: func(id: s32, point: vec3) -> option<vec3>;
+    structure-block-at: func(pos: structure-pos) -> option<string>;
+    set-structure-block: func(pos: structure-pos, block: option<string>) -> result<_, string>;
+    structure-container: func(pos: structure-pos) -> option<list<option<item-stack>>>;
+    set-structure-slot: func(pos: structure-pos, slot: u32, item: option<item-stack>) -> result<_, string>;
+    structure-insert: func(pos: structure-pos, item: item-stack, side: option<direction>) -> result<option<item-stack>, string>;
+    structure-extract: func(pos: structure-pos, id: option<string>, count: u8, side: option<direction>) -> result<option<item-stack>, string>;
+    structure-data: func(pos: structure-pos) -> option<string>;
+    merge-structure-data: func(pos: structure-pos, data: string) -> result<_, string>;
+    structures: func() -> list<s32>;
+    spawn-model: func(model: string, at: location, pose: model-pose) -> result<s32, string>;
+    pose-model: func(id: s32, pose: model-pose) -> result<_, string>;
+    spin-model: func(id: s32, axis: model-axis, degrees: f32) -> result<_, string>;
+    play-animation: func(entity: s32, name: string) -> result<_, string>;
+    stop-animation: func(entity: s32) -> result<_, string>;
+    get-block: func(pos: block-pos) -> string;
+    set-block: func(pos: block-pos, block: string) -> result<_, string>;
+    fill-blocks: func(%from: block-pos, to: block-pos, block: string) -> result<u32, string>;
+    read-blocks: func(%from: block-pos, to: block-pos) -> result<block-area, string>;
+    set-blocks: func(at: block-pos, area: block-area, how: area-placing) -> result<u32, string>;
+    turned-block: func(block: string, turn: template-turn, mirror: template-mirror) -> result<string, string>;
+    set-block-property: func(pos: block-pos, name: string, value: string) -> result<_, string>;
+    whole-block: func(pos: block-pos) -> list<block-pos>;
+    get-fluid: func(pos: block-pos) -> option<fluid>;
+    take-fluid: func(pos: block-pos) -> option<string>;
+    place-fluid: func(pos: block-pos, fluid: string) -> result<bool, string>;
+    break-block: func(pos: block-pos, drops: bool) -> bool;
+    break-block-as: func(player: s32, pos: block-pos) -> result<_, string>;
+    block-data: func(pos: block-pos) -> option<string>;
+    merge-block-data: func(pos: block-pos, data: string) -> result<_, string>;
+    highest-block: func(dimension: dimension, x: s32, z: s32) -> option<s32>;
+    redstone-power: func(pos: block-pos) -> u8;
+    set-redstone-output: func(pos: block-pos, power: u8) -> result<_, string>;
+    set-side-redstone-output: func(pos: block-pos, side: direction, power: u8) -> result<_, string>;
+    side-redstone-power: func(pos: block-pos, side: direction) -> u8;
+    biome: func(pos: block-pos) -> string;
+    set-biome: func(%from: block-pos, to: block-pos, biome: string) -> result<u32, string>;
+    light: func(pos: block-pos) -> option<light-level>;
+    find-place: func(near: block-pos, kind: place-kind, what: string) -> result<u32, string>;
+    templates: func() -> list<string>;
+    template-size: func(id: string) -> result<vec3, string>;
+    template-blocks: func(id: string, turn: template-turn, mirror: template-mirror) -> result<list<tuple<block-pos, string>>, string>;
+    place-template: func(id: string, at: block-pos, how: template-placing) -> result<_, string>;
+    save-template: func(name: string, %from: block-pos, to: block-pos, entities: bool) -> result<_, string>;
+    read-building: func(file: list<u8>) -> result<building, string>;
+    write-building: func(what: building, format: building-format) -> result<list<u8>, string>;
+    copy-building: func(%from: block-pos, to: block-pos, entities: bool) -> result<building, string>;
+    place-building: func(at: block-pos, what: building, how: area-placing) -> result<u32, string>;
+    save-building: func(name: string, what: building) -> result<_, string>;
+    template-building: func(id: string) -> result<building, string>;
+    remove-template: func(name: string) -> result<bool, string>;
+    place-feature: func(id: string, at: block-pos) -> result<_, string>;
+    place-structure: func(id: string, at: block-pos) -> result<_, string>;
+    bone-meal: func(at: block-pos) -> bool;
+    portal-exit: func(pos: block-pos) -> result<option<block-pos>, string>;
+    is-loaded: func(pos: block-pos) -> bool;
+    load-chunk: func(chunk: chunk-pos) -> bool;
+    block-hardness: func(block: string) -> option<f32>;
+    get-block-info: func(block: string) -> option<block-info>;
+    block-boxes: func(block: string, kind: block-boxes-kind) -> option<list<block-box>>;
+    items: func() -> list<item-info>;
+    recipes-for: func(item: string) -> list<recipe-info>;
+    recipes-using: func(item: string) -> list<recipe-info>;
+    would-make: func(place: recipe-place, items: list<option<item-stack>>, width: u8) -> result<list<product>, string>;
+    tag-members: func(kind: tag-kind, tag: string) -> option<list<string>>;
+    has-tag: func(kind: tag-kind, id: string, tag: string) -> bool;
+    clicked: func() -> option<block-click>;
+    get-origin: func() -> origin;
+    other-half: func(pos: block-pos, block: string) -> option<block-pos>;
+    show-cracks: func(pos: block-pos, progress: option<f32>) -> result<_, string>;
+    read-chunk: func(chunk: chunk-pos) -> option<chunk-blocks>;
+    look-from-afar: func(chunks: list<chunk-pos>) -> result<list<chunk-blocks>, string>;
+    look-from-farther: func(chunks: list<chunk-pos>, step: u32) -> result<list<chunk-blocks>, string>;
+    saved-regions: func(dimension: dimension) -> list<tuple<s32, s32>>;
+    saved-chunks: func(dimension: dimension, region-x: s32, region-z: s32) -> list<chunk-pos>;
+    changed-chunks: func(dimension: dimension, since: u64) -> chunk-changes;
+    open-mod-channel: func(channel: string) -> result<_, string>;
+    mod-channels: func(player: s32) -> list<string>;
+    send-to-mod: func(player: s32, channel: string, data: list<u8>) -> result<_, string>;
+    spawn-location: func() -> location;
+    set-spawn-location: func(to: location) -> result<_, string>;
+    get-border: func(dimension: dimension) -> option<border>;
+    set-border: func(dimension: dimension, border: border) -> result<_, string>;
+    player-border: func(player: s32) -> option<border>;
+    set-player-border: func(player: s32, border: option<border>) -> result<_, string>;
+    roll-loot: func(table: string, at: location, who: option<s32>, luck: f32) -> result<list<item-stack>, string>;
+    loot-tables: func() -> list<string>;
+    loot-of: func(table: string) -> result<list<loot-line>, string>;
+    loot-with: func(item: string) -> list<string>;
+    loot-json: func(table: string) -> option<string>;
+    known-trades: func(trader: option<string>) -> list<known-trade>;
+    time-of-day: func() -> u32;
+    set-time-of-day: func(ticks: u32);
+    game-time: func() -> u64;
+    get-weather: func() -> weather;
+    set-weather: func(weather: weather, duration: option<u32>);
+    game-rule: func(name: string) -> option<string>;
+    set-game-rule: func(name: string, value: string) -> result<_, string>;
+    explode: func(at: location, power: f32, fire: bool, break-blocks: bool);
+    strike-lightning: func(at: location, effect-only: bool);
+    play-sound: func(sound: string, at: location, volume: f32, pitch: f32, only: option<s32>);
+    stop-sound: func(player: s32, sound: option<string>);
+    spawn-particle: func(particle: string, at: location, count: u32, spread: vec3, speed: f32, only: option<s32>) -> result<_, string>;
+    register-command: func(spec: command-spec) -> result<_, string>;
+    command-values: func() -> list<command-given>;
+    command-place: func() -> option<location>;
+    refuse: func(message: string);
+    set-command-names: func(name-list: string, names: list<string>) -> result<_, string>;
+    run-command: func(line: string) -> list<string>;
+    run-command-as: func(player: s32, line: string);
+    register-permission: func(spec: permission-spec) -> result<_, string>;
+    has-permission: func(player: s32, node: string) -> bool;
+    groups: func() -> list<player-group>;
+    set-group: func(group: player-group) -> result<_, string>;
+    remove-group: func(name: string) -> result<bool, string>;
+    get-member: func(uuid: string) -> group-member;
+    set-member: func(member: group-member) -> result<_, string>;
+    get-value: func(uuid: string, name: string) -> option<string>;
+    set-value: func(uuid: string, name: string, value: option<string>) -> result<_, string>;
+    fill-in: func(text: string, player: option<s32>) -> string;
+    register-word: func(spec: word-spec) -> result<_, string>;
+    known-words: func() -> list<word-spec>;
+    schedule: func(delay: u32, period: u32) -> u32;
+    cancel-task: func(task: u32);
+    start-job: func(name: string, input: list<u8>) -> result<u32, string>;
+    cancel-job: func(job: u32) -> bool;
+    job-progress: func(data: list<u8>) -> result<_, string>;
+    current-tick: func() -> u64;
+    storage-get: func(key: string) -> option<string>;
+    storage-set: func(key: string, value: string) -> result<_, string>;
+    storage-delete: func(key: string);
+    storage-keys: func(prefix: string) -> list<string>;
+    get-data: func(on: data-holder, key: string) -> option<string>;
+    set-data: func(on: data-holder, key: string, value: option<string>) -> result<_, string>;
+    data-keys: func(on: data-holder) -> list<string>;
+    db-execute: func(sql: string, params: list<db-value>) -> result<u64, string>;
+    db-query: func(sql: string, params: list<db-value>) -> result<db-rows, string>;
+    db-batch: func(sql: string) -> result<_, string>;
+    db-last-insert-id: func() -> s64;
+    http-send: func(request: http-request) -> result<u32, string>;
+    http-allowed: func(url: string) -> bool;
+    socket-open: func(url: string, headers: list<tuple<string, string>>) -> result<u32, string>;
+    socket-send: func(socket: u32, message: socket-message) -> result<_, string>;
+    socket-close: func(socket: u32, code: u16, reason: string) -> result<_, string>;
+    tcp-connect: func(host: string, port: u16, tls: bool) -> result<u32, string>;
+    tcp-listen: func(port: u16) -> result<_, string>;
+    tcp-stop-listening: func(port: u16);
+    tcp-send: func(line: u32, data: list<u8>) -> result<_, string>;
+    tcp-close: func(line: u32);
+    web-address: func() -> option<string>;
+    web-folder: func(path: string, folder: string) -> result<_, string>;
+    web-page: func(path: string, content-type: string, body: option<list<u8>>) -> result<_, string>;
+    publish: func(topic: string, payload: string);
+    ask: func(who: string, question: string, details: string) -> result<option<string>, string>;
+}
+interface events {
+    use types.{followed-block, knockback-cause, knockback-outcome, fire-cause, dying-outcome, lead-end, bolt-cause, portal-way, vec3, tcp-event, npc-skin, wanted-chunk, chunk-outcome, job-end, enchant-offer, enchant-outcome, machine-outcome, amount-outcome, made, made-outcome, slot-change, data-holder, blow, hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, drops, drops-outcome, player-drops, player-drops-outcome, heal-cause, heal-outcome, experience-outcome, effect, equipment-slot, form-response, menu-click, http-response, known-player, ban, operator, raid, raid-step, socket-event, found-place, announcement, teleport-cause, weather, structure-click, structure-hit, reply};
+    on-login: func(name: string, uuid: string, edition: edition, address: option<string>) -> login-outcome;
+    on-join: func(player: player) -> outcome;
+    on-quit: func(player: player) -> outcome;
+    on-announce: func(player: player, kind: announcement, message: string) -> chat-outcome;
+    on-chat: func(player: player, message: string) -> chat-outcome;
+    on-command: func(sender: command-sender, command: string, args: list<string>) -> outcome;
+    on-complete: func(sender: command-sender, command: string, args: list<string>) -> option<list<string>>;
+    on-player-command: func(player: player, line: string) -> outcome;
+    on-block-break: func(player: player, pos: block-pos, block: string) -> outcome;
+    on-block-hit: func(player: player, pos: block-pos, block: string, face: direction) -> outcome;
+    on-shown-block-click: func(player: player, pos: block-pos, block: string, attack: bool) -> outcome;
+    on-block-place: func(player: player, pos: block-pos, block: string, face: direction) -> outcome;
+    on-interact: func(player: player, hand: hand, item: option<item-stack>, block: option<block-pos>) -> outcome;
+    on-interact-entity: func(player: player, entity: entity, hand: hand) -> outcome;
+    on-move: func(player: player, %from: location, to: location) -> outcome;
+    on-toggle-sneak: func(player: player, sneaking: bool) -> outcome;
+    on-jump: func(player: player) -> outcome;
+    on-toggle-sprint: func(player: player, sprinting: bool) -> outcome;
+    on-toggle-flight: func(player: player, flying: bool) -> outcome;
+    on-toggle-glide: func(player: player, gliding: bool) -> outcome;
+    on-wear: func(player: player, slot: equipment-slot, item: option<item-stack>, was: option<item-stack>) -> outcome;
+    on-item-break: func(player: player, item: item-stack) -> outcome;
+    on-item-wear: func(player: player, item: item-stack, amount: u32, left: u32) -> amount-outcome;
+    on-effect: func(player: player, effect: effect, source: option<s32>) -> outcome;
+    on-effect-end: func(player: player, effect: string) -> outcome;
+    on-heal: func(player: player, amount: f32, cause: heal-cause) -> heal-outcome;
+    on-experience: func(player: player, points: u32) -> experience-outcome;
+    on-swap-hands: func(player: player) -> outcome;
+    on-emote: func(player: player, emote: string) -> outcome;
+    on-drop-item: func(player: player, item: item-stack) -> outcome;
+    on-pickup-item: func(player: player, item: item-stack, entity: s32) -> outcome;
+    on-consume: func(player: player, item: item-stack) -> outcome;
+    on-item-release: func(player: player, item: item-stack, hand: hand, ticks: u32, finished: bool) -> outcome;
+    on-game-mode-change: func(player: player, mode: game-mode) -> outcome;
+    on-change-dimension: func(player: player, %from: dimension) -> outcome;
+    on-sleep: func(player: player, bed: block-pos) -> outcome;
+    on-wake: func(player: player, bed: block-pos) -> outcome;
+    on-teleport: func(player: player, to: location, cause: teleport-cause) -> outcome;
+    on-hold-slot: func(player: player, slot: u32, was: u32) -> outcome;
+    on-blow: func(player: player, blow: blow) -> outcome;
+    on-level-change: func(player: player, level: u32, was: u32) -> outcome;
+    on-hunger: func(player: player, food: u32) -> outcome;
+    on-craft: func(player: player, item: item-stack, recipe: string) -> outcome;
+    on-enchant: func(player: player, item: item-stack, levels: u32) -> outcome;
+    on-prepare-enchant: func(player: player, pos: option<block-pos>, item: item-stack, bookshelves: u32, offers: list<enchant-offer>) -> enchant-outcome;
+    on-make: func(pos: block-pos, block: string, used: list<item-stack>, made: list<item-stack>) -> outcome;
+    on-prepare-make: func(pos: block-pos, block: string, used: list<item-stack>, made: list<item-stack>) -> machine-outcome;
+    on-trade: func(player: player, trader: entity, item: item-stack) -> outcome;
+    on-advancement: func(player: player, advancement: string, title: option<string>) -> outcome;
+    on-open-container: func(player: player, screen: string, block: option<block-pos>, entity: option<s32>) -> outcome;
+    on-close-container: func(player: player, screen: string, block: option<block-pos>, entity: option<s32>) -> outcome;
+    on-move-items: func(player: player, screen: string, block: option<block-pos>, entity: option<s32>, changes: list<slot-change>, dropped: list<item-stack>) -> outcome;
+    on-prepare-result: func(player: player, screen: string, block: option<block-pos>, inputs: list<option<item-stack>>, made: made) -> made-outcome;
+    on-hopper-move: func(%from: data-holder, to: data-holder, item: item-stack) -> outcome;
+    on-swing: func(player: player, item: option<item-stack>) -> outcome;
+    on-sign-change: func(player: player, pos: block-pos, front: bool, lines: list<string>) -> sign-outcome;
+    on-book-sign: func(player: player, title: string, pages: list<string>) -> outcome;
+    on-fish: func(player: player, at: location, item: item-stack) -> fish-outcome;
+    on-fish-wait: func(player: player, at: location, ticks: u32) -> fish-wait-outcome;
+    on-block-drops: func(player: option<player>, pos: block-pos, block: string, drops: drops) -> drops-outcome;
+    on-entity-drops: func(entity: entity, killer: option<s32>, drops: drops) -> drops-outcome;
+    on-player-drops: func(player: player, drops: player-drops) -> player-drops-outcome;
+    on-damage: func(player: player, amount: f32, cause: string, attacker: option<s32>) -> damage-outcome;
+    on-shield-block: func(player: player, shield: item-stack, amount: f32, cause: string, attacker: option<s32>) -> outcome;
+    on-dying: func(entity: entity, cause: string, attacker: option<s32>, totem: option<item-stack>) -> dying-outcome;
+    on-death: func(player: player, message: string) -> outcome;
+    on-respawn: func(player: player) -> outcome;
+    on-entity-spawn: func(entity: entity) -> outcome;
+    on-entity-damage: func(entity: entity, amount: f32, cause: string, attacker: option<s32>) -> damage-outcome;
+    on-entity-death: func(entity: entity, killer: option<s32>) -> outcome;
+    on-tame: func(player: player, entity: entity) -> outcome;
+    on-lead: func(player: player, entity: entity, to: option<lead-end>) -> outcome;
+    on-lightning: func(at: location, cause: bolt-cause, by: option<entity>) -> outcome;
+    on-transform: func(mob: entity, into: string) -> outcome;
+    on-item-despawn: func(item: entity) -> outcome;
+    on-breed: func(player: option<player>, parent: entity, other: entity, child: option<entity>) -> outcome;
+    on-mount: func(rider: entity, vehicle: entity) -> outcome;
+    on-dismount: func(rider: entity, vehicle: option<entity>) -> outcome;
+    on-target: func(mob: entity, target: entity) -> outcome;
+    on-arrive: func(mob: entity, place: vec3, there: bool) -> outcome;
+    on-launch: func(projectile: entity, shooter: entity) -> outcome;
+    on-projectile-hit: func(projectile: entity, shooter: option<s32>, hit: projectile-hit) -> outcome;
+    on-portal: func(entity: entity, to: dimension) -> outcome;
+    on-portal-open: func(way: portal-way, blocks: list<block-pos>) -> outcome;
+    on-push: func(entity: entity, push: vec3, blast: location) -> outcome;
+    on-knockback: func(entity: entity, push: vec3, cause: knockback-cause, by: option<s32>) -> knockback-outcome;
+    on-ignite: func(entity: entity, ticks: u32, cause: fire-cause, by: option<s32>) -> amount-outcome;
+    on-explode: func(at: location, power: f32, source: option<entity>) -> explode-outcome;
+    on-plate-press: func(pos: block-pos, block: string, by: entity) -> outcome;
+    on-fluid-touch: func(entity: entity, pos: block-pos, fluid: string, eyes: bool) -> outcome;
+    on-bell: func(bell: block-pos, by: option<entity>) -> outcome;
+    on-note: func(block: block-pos, instrument: string, note: u32, player: option<player>) -> outcome;
+    on-raid: func(raid: raid, step: raid-step, player: option<player>) -> outcome;
+    on-ban: func(ban: ban, lifted: bool) -> outcome;
+    on-allow: func(who: known-player, allowed: bool) -> outcome;
+    on-operator: func(who: operator, was: u8) -> outcome;
+    on-weather-change: func(weather: weather) -> outcome;
+    on-block-change: func(pos: block-pos, old: string, new: string, cause: block-cause) -> outcome;
+    on-tree-grow: func(player: option<player>, pos: block-pos, block: string, blocks: list<block-pos>) -> outcome;
+    on-piston: func(pos: block-pos, direction: direction, extending: bool, blocks: list<block-pos>) -> outcome;
+    on-dispense: func(pos: block-pos, item: item-stack) -> outcome;
+    on-chunk-load: func(chunk: chunk-pos, new: bool) -> outcome;
+    on-chunk-unload: func(chunk: chunk-pos) -> outcome;
+    on-redstone: func(pos: block-pos, block: string, power: u8, was: u8) -> outcome;
+    on-contents-change: func(pos: block-pos, block: string) -> outcome;
+    on-structure-arrive: func(id: s32) -> outcome;
+    on-structure-click: func(player: player, click: structure-click) -> outcome;
+    on-structure-shot: func(projectile: entity, shooter: option<s32>, hit: structure-hit) -> outcome;
+    on-chunks-ready: func(chunks: list<chunk-pos>) -> outcome;
+    on-followed-blocks: func(blocks: list<followed-block>) -> outcome;
+    on-form-response: func(player: player, form: u32, response: form-response) -> outcome;
+    on-menu-click: func(player: player, menu: u32, slot: u32, click: menu-click) -> outcome;
+    on-menu-take: func(player: player, menu: u32, slot: u32, item: item-stack) -> outcome;
+    on-menu-change: func(player: player, menu: u32, slots: list<u32>) -> outcome;
+    on-menu-close: func(player: player, menu: u32, items: list<menu-item>) -> outcome;
+    on-offer-taken: func(player: player, menu: u32, offer: u32) -> outcome;
+    on-timer: func(task: u32) -> outcome;
+    on-message: func(%from: string, topic: string, payload: string) -> outcome;
+    on-mod-message: func(player: player, channel: string, data: list<u8>) -> outcome;
+    on-ask: func(%from: string, question: string, details: string) -> reply;
+    on-word: func(word: string, detail: string, about: option<player>) -> option<string>;
+    on-http-response: func(request: u32, response: result<http-response, string>) -> outcome;
+    on-skin: func(player: player, skin: npc-skin, problem: option<string>) -> outcome;
+    on-place-found: func(request: u32, found: option<found-place>) -> outcome;
+    on-socket: func(socket: u32, event: socket-event) -> outcome;
+    on-tcp: func(line: u32, event: tcp-event) -> outcome;
+    run-job: func(name: string, input: list<u8>) -> job-end;
+    on-job-done: func(job: u32, name: string, end: result<list<u8>, string>) -> outcome;
+    on-job-progress: func(job: u32, name: string, data: list<u8>) -> outcome;
+    make-chunk: func(chunk: wanted-chunk) -> chunk-outcome;
+}
+world plugin {
+    use types.{plugin-info, content};
+    import server;
+    export events;
+    export info: func() -> plugin-info;
+    export content: func() -> content;
+    export enable: func() -> result<_, string>;
+    export disable: func();
+}

@@ -124,8 +124,8 @@ impl Plugin for Menus {
         match command.as_str() {
             "kits" => {
                 let mut form = Form::menu("Starter kits", "Pick the kit you want.");
-                for (name, ..) in KITS {
-                    form = form.button(name);
+                for (name, item, _) in KITS {
+                    form = form.button(name).with_item(item);
                 }
                 self.ask(&p, form, Asked::Kit);
             }
