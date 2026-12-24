@@ -167,6 +167,7 @@ pub struct Config {
     pub far_terrain: FarTerrainConfig,
     pub upgrade: UpgradeConfig,
     pub backup: crate::backup::Settings,
+    pub history: crate::history::Settings,
     pub skins: SkinsConfig,
     pub looks: LooksConfig,
 }
@@ -591,6 +592,7 @@ impl Default for Config {
             far_terrain: FarTerrainConfig::default(),
             upgrade: UpgradeConfig::default(),
             backup: Default::default(),
+            history: Default::default(),
             skins: SkinsConfig::default(),
             looks: LooksConfig::default(),
         }
@@ -801,7 +803,7 @@ compression_threshold = 256
 lan_visibility = true
 # The oldest Java version whose players may join, with nothing installed. What their game does
 # not know (new blocks, items and mobs) they see as the closest thing it has. Versions that
-# Flint does not speak yet stay out: this Flint speaks 1.21 and later. "26.4.1" lets only the
+# Flint does not speak yet stay out: this Flint speaks 1.20 and later. "26.4.1" lets only the
 # newest version in.
 oldest_version = "1.20"
 
@@ -992,6 +994,16 @@ keep_days = 7
 keep_weeks = 4
 # Where they go: a folder in this one for each world. Another disk is a good place.
 folder = "backups"
+
+# A history of who changed what: blocks, things in chests, animals, signs, what TNT and creepers
+# blew up. `/history` looks at it, `/rollback` takes back what one player did or what happened in
+# an area (docs/rollbacks.md).
+[history]
+enabled = false
+# What is older goes. 0: nothing ever does.
+keep_days = 30
+# Where it is: a file in this folder for each world.
+folder = "history"
 
 # Skins across editions: Java and Bedrock players see each other's skins.
 [skins]
