@@ -111,6 +111,11 @@ struct Global {
     /// Takes datagrams the newer process forwards for this one's Bedrock sessions.
     udp_feed: Mutex<Option<UdpFeed>>,
     handed: watch::Sender<bool>,
+    /// The server is to stop: no update starts any more, and one under way is called off.
+    /// (Who said so.)
+    stopping: watch::Sender<Option<&'static str>>,
+    /// The older process passed on that the server is to stop.
+    passed_on: AtomicBool,
     child: Mutex<Option<std::process::Child>>,
     /// systemd knows the child as the main process: this one may exit once it relays nobody.
     may_leave: AtomicBool,
@@ -137,6 +142,8 @@ fn g() -> &'static Global {
         downstream: Default::default(),
         udp_feed: Default::default(),
         handed: watch::channel(false).0,
+        stopping: watch::channel(None).0,
+        passed_on: AtomicBool::new(false),
         child: Default::default(),
         may_leave: AtomicBool::new(false),
         settled: AtomicBool::new(false),
@@ -529,6 +536,9 @@ impl Takeover {
             };
             carried.push((s, link));
         }
+        // (From here on the old process passes stop signals on to this one.)
+        #[cfg(unix)]
+        sockets::note_early(true);
         relay::write_frame(&mut stream, relay::COMMIT, 0, &[]).await.map_err(|e| e.to_string())?;
         let (ty, ..) = tokio::time::timeout(Duration::from_secs(30), relay::read_frame(&mut stream)).await.map_err(|_| "the running server did not confirm".to_string())?.map_err(|e| format!("the running server went back to running by itself ({e})"))?;
         if ty != relay::COMMIT_OK {
@@ -563,7 +573,10 @@ impl Takeover {
                             console.run(line);
                         }
                     }
-                    relay::SHUTDOWN => control_game.control.stop.notify_one(),
+                    relay::SHUTDOWN => {
+                        g.passed_on.store(true, Ordering::Release);
+                        control_game.control.stop.notify_one();
+                    }
                     _ => {}
                 }
             }
@@ -623,7 +636,7 @@ impl Console {
             Some(exe) => {
                 let (told, answer) = oneshot::channel();
                 tokio::spawn(async move {
-                    let out = run(exe).await.unwrap_or_else(|e| format!("Update failed, still running the old version: {e}"));
+                    let out = run(exe).await.unwrap_or_else(|e| failed(&e));
                     let _ = told.send(vec![out]);
                 });
                 answer
@@ -651,12 +664,8 @@ async fn tell_in_order(mut list: mpsc::UnboundedReceiver<Answer>, patience: Dura
 /// What came of it goes to the log, and to a file that stays (`journal`).
 pub async fn run(exe: Option<PathBuf>) -> Result<String, String> {
     let r = run_with(exe, None).await;
-    match &r {
-        Ok(msg) => journal::note(msg),
-        Err(e) => {
-            log::error!("Update failed, still running the old version: {e}");
-            journal::note(&format!("Update failed, still running the old version: {e}"));
-        }
+    if let Err(e) = &r {
+        log::error!("{}", failed(e));
     }
     r
 }
@@ -671,15 +680,75 @@ pub async fn run_with(exe: Option<PathBuf>, rewind: Option<Rewind>) -> Result<St
     if g.busy.swap(true, Ordering::AcqRel) {
         return Err("an update is already running".into());
     }
+    // (Looked at after `busy` is set, which `call_off` looks at after setting this.)
+    if let Some(why) = stopping() {
+        g.busy.store(false, Ordering::Release);
+        return Err(why);
+    }
     // (A backup that is being made is given up, and there is no other until this is over.)
     let none = if rewind.is_none() { Some(crate::backup::hold_off().await) } else { None };
     let r = run_inner(&ctx, exe.unwrap_or_else(|| ctx.exe.clone()), rewind).await;
+    // (Before `call_off` hears that it is over, and the process ends.)
+    match &r {
+        Ok(msg) => journal::note(msg),
+        Err(e) => journal::note(&failed(e)),
+    }
     if r.is_ok() {
         // (The world and its backups are the new process's from now on.)
         std::mem::forget(none);
     }
     g.busy.store(false, Ordering::Release);
     r
+}
+
+/// Why no update goes on, if the server was told to stop.
+fn stopping() -> Option<String> {
+    let by = (*g().stopping.borrow())?;
+    Some(format!("the server was told to stop by {by}"))
+}
+
+/// Resolves when the server is told to stop, with what an update says then.
+async fn told_to_stop() -> String {
+    let mut rx = g().stopping.subscribe();
+    loop {
+        if let Some(why) = stopping() {
+            return why;
+        }
+        if rx.changed().await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    }
+}
+
+/// What is said of an update that did not happen. (Ctrl+C in a terminal also ends the new
+/// process: that the server was told to stop is the reason all the same.)
+pub fn failed(e: &str) -> String {
+    match stopping() {
+        Some(why) => format!("Update failed: {why}"),
+        None => format!("Update failed, still running the old version: {e}"),
+    }
+}
+
+/// Who told the game to stop: a command, or the older process, which was told to itself.
+pub fn stopped_by() -> &'static str {
+    if g().passed_on.load(Ordering::Acquire) { "the process it was updated from, which was told to" } else { "a stop command" }
+}
+
+/// The server is to stop. An update that is under way is called off first: otherwise the new
+/// version could take over while this process saves and ends, and go on running although
+/// somebody stopped the server. True: it had taken over already, so it is the one to stop
+/// (`relay_until_done`).
+pub async fn call_off(by: &'static str) -> bool {
+    let g = g();
+    g.stopping.send_replace(Some(by));
+    let updating = g.busy.load(Ordering::Acquire);
+    while g.busy.load(Ordering::Acquire) && !is_handed_over() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    if !updating && !is_handed_over() {
+        journal::note_stop(by);
+    }
+    is_handed_over()
 }
 
 struct Check {
@@ -764,11 +833,12 @@ async fn run_inner(ctx: &Ctx, exe: PathBuf, rewind: Option<Rewind>) -> Result<St
     // No new connections from here (they wait in the backlog); the ones logging in get to finish.
     set_gate(Gate::Paused);
     let deadline = Instant::now() + Duration::from_secs(15);
-    while g.logins.load(Ordering::Acquire) > 0 && Instant::now() < deadline {
+    while g.logins.load(Ordering::Acquire) > 0 && Instant::now() < deadline && stopping().is_none() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     let paused = Instant::now();
-    if let Some(why) = in_the_way(&check, told.as_ref()) {
+    let why = stopping().or_else(|| in_the_way(&check, told.as_ref()));
+    if let Some(why) = why {
         let _ = child.kill();
         let _ = child.wait();
         set_gate(Gate::Open);
@@ -1046,6 +1116,7 @@ impl Starting {
                     }
                 }
                 _ = tokio::time::sleep_until(deadline) => return Err(("the new version did not start in time".into(), Some(&mut self.child))),
+                why = told_to_stop() => return Err((why, Some(&mut self.child))),
             }
         };
         let _ = stream.set_nodelay(true);
@@ -1080,6 +1151,7 @@ async fn hand_over(stream: &mut TcpStream, mut child: std::process::Child, hando
                 };
             }
             _ = tokio::time::sleep_until(deadline) => return Err(("the new version did not get ready in time".into(), Some(child))),
+            why = told_to_stop() => return Err((why, Some(child))),
         }
     }
 }
@@ -1145,14 +1217,14 @@ pub fn console_line(line: &str) -> bool {
 /// process is only needed as the one a terminal or service manager started: it exits if
 /// systemd follows the new process, and otherwise shrinks to a waiter that ends when the
 /// new process does. Returns the exit code.
-pub async fn relay_until_done(mut stop: mpsc::UnboundedReceiver<()>) -> i32 {
+pub async fn relay_until_done(mut stop: mpsc::UnboundedReceiver<&str>) -> i32 {
     let g = g();
     let Some(down) = g.downstream.lock().clone() else { return 0 };
     let mut check = tokio::time::interval(Duration::from_secs(2));
     loop {
         tokio::select! {
             _ = down.wait_down() => break,
-            Some(()) = stop.recv() => down.send(relay::SHUTDOWN, 0, &[]),
+            Some(_) = stop.recv() => down.send(relay::SHUTDOWN, 0, &[]),
             _ = check.tick() => {
                 if g.settled.load(Ordering::Acquire) && down.sessions() == 0 {
                     if g.may_leave.load(Ordering::Acquire) {
@@ -1185,7 +1257,7 @@ pub async fn relay_until_done(mut stop: mpsc::UnboundedReceiver<()>) -> i32 {
         if !down.is_down() {
             log::info!("Nobody is left on the old process's connections: it only waits for the server (process {}) from here", child.id());
         }
-        let e = sockets::become_waiter(child.id());
+        let e = sockets::become_waiter(child.id(), &mut stop).await;
         log::debug!("could not shrink to a waiter ({e}): waiting as is");
     }
     if let Ok(Some(s)) = child.try_wait() {
@@ -1196,12 +1268,12 @@ pub async fn relay_until_done(mut stop: mpsc::UnboundedReceiver<()>) -> i32 {
         if !down.is_down() {
             log::info!("Nobody is left on the old process's connections: it only waits for the server (process {}) from here", child.id());
         }
-        let e = sockets::become_waiter(child.id());
+        let e = sockets::become_waiter(child.id(), &mut stop).await;
         log::debug!("could not shrink to a waiter ({e}): waiting as is");
     }
     loop {
         tokio::select! {
-            Some(()) = stop.recv() => down.send(relay::SHUTDOWN, 0, &[]),
+            Some(_) = stop.recv() => down.send(relay::SHUTDOWN, 0, &[]),
             _ = tokio::time::sleep(Duration::from_millis(100)) => {
                 match child.try_wait() {
                     Ok(Some(s)) => return code(s),
