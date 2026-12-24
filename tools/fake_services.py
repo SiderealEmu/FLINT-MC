@@ -8,9 +8,12 @@
 #   vanilla: java -Dminecraft.api.discovery.host=http://127.0.0.1:<port>/discovery -jar server.jar
 #   Flint:   [java] session_server = "http://127.0.0.1:<port>", services_server = the same
 # A bot allows a login through /allow?name=..&uuid=..&serverId=.. (tools/online_client.py).
+# A real game logs in through it by itself: start it with the access token <name>,<uuid> and
+#   -Dminecraft.api.discovery.host=http://127.0.0.1:<port>/discovery  (26.4 and later)
+#   -Dminecraft.api.{session,services,profiles,auth,account}.host=http://127.0.0.1:<port>  (before)
 # The key file keeps the services key across runs, so bots can sign with it.
 # Needs the Python `cryptography` package.
-import base64, http.server, json, os, struct, sys, threading, urllib.parse, uuid
+import base64, http.server, json, os, struct, sys, threading, time, urllib.parse, uuid
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
@@ -41,9 +44,7 @@ class Services:
         outer = self
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self): outer.get(self)
-            def do_POST(self):
-                self.rfile.read(int(self.headers.get('Content-Length') or 0))
-                outer.reply(self, 200, [])
+            def do_POST(self): outer.post(self, self.rfile.read(int(self.headers.get('Content-Length') or 0)))
             def log_message(self, *a): pass
         self.http = http.server.ThreadingHTTPServer(('127.0.0.1', port), Handler)
         threading.Thread(target=self.http.serve_forever, daemon=True).start()
@@ -65,8 +66,27 @@ class Services:
             'product': 'minecraft',
             'authentication': ends(getPublicKeys='/publickeys'),
             'session': ends(join='/session/minecraft/join', verify='/session/minecraft/hasJoined', getProfileById='/session/minecraft/profile/{profileId}'),
-            'player': ends(), 'telemetry': ends(), 'signaling': ends(),
+            'player': ends(getCertificates='/player/certificates', getAttributes='/player/attributes'), 'telemetry': ends(), 'signaling': ends(),
             'profiles': ends(getManyByName='/profiles/minecraft', getByName='/users/profiles/minecraft/{name}', getTexture='/texture/{textureId}')}}
+
+    def post(self, h, body):
+        path = urllib.parse.urlparse(h.path).path
+        if __name__ == '__main__': print('POST', path, flush=True)
+        if path == '/session/minecraft/join':
+            j = json.loads(body)
+            name, player = j['accessToken'].split(',')
+            self.allow(name, uuid.UUID(player), j['serverId'])
+            return self.reply(h, 204, None)
+        if path == '/player/certificates':
+            player = uuid.UUID(h.headers['Authorization'].split(',')[1])
+            key, end = new_key(2048), int(time.time() + 86400) * 1000
+            pem = lambda kind, der: f'-----BEGIN RSA {kind} KEY-----\n' + base64.encodebytes(der).decode() + f'-----END RSA {kind} KEY-----\n'
+            private = key.private_bytes(serialization.Encoding.DER, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+            day = lambda ms: time.strftime('%Y-%m-%dT%H:%M:%S.000000Z', time.gmtime(ms / 1000))
+            proof = base64.b64encode(certify(self.key, player, end, spki(key))).decode()
+            return self.reply(h, 200, {'keyPair': {'privateKey': pem('PRIVATE', private), 'publicKey': pem('PUBLIC', spki(key))},
+                'publicKeySignature': proof, 'publicKeySignatureV2': proof, 'expiresAt': day(end), 'refreshedAfter': day(end - 3600000)})
+        self.reply(h, 200, [])
 
     def get(self, h):
         url = urllib.parse.urlparse(h.path)
@@ -76,6 +96,10 @@ class Services:
             if self.keys_down: return self.reply(h, 503, {})
             key = [{'publicKey': base64.b64encode(spki(self.key)).decode()}]
             return self.reply(h, 200, {'profilePropertyKeys': key, 'playerCertificateKeys': key})
+        if url.path == '/player/attributes':
+            on, off = {'enabled': True}, {'enabled': False}
+            return self.reply(h, 200, {'privileges': {'onlineChat': on, 'multiplayerServer': on, 'multiplayerRealms': off, 'telemetry': off, 'optionalTelemetry': off},
+                'profanityFilterPreferences': {'profanityFilterOn': False}, 'banStatus': {'bannedScopes': {}}})
         if url.path == '/allow':
             self.allow(q['name'], uuid.UUID(q['uuid']), q['serverId'])
             return self.reply(h, 200, {})

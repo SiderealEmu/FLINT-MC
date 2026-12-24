@@ -8,6 +8,7 @@ mod http;
 mod keys;
 mod lan;
 pub(crate) mod mobs;
+pub(crate) mod older;
 pub mod packets;
 mod seal;
 mod services;

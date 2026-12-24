@@ -206,7 +206,7 @@ mod flora;
 mod growth;
 mod buckets;
 mod campfire;
-mod commands;
+pub(crate) mod commands;
 mod dispenser;
 mod effects;
 mod fluids;
