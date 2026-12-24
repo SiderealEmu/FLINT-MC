@@ -520,16 +520,28 @@ impl Sim {
             return None;
         }
         // A plugin may ask for anything.
+        if self.apart.as_ref().is_some_and(|a| a.in_areas()) {
+            return self.with_whole_level(|s| s.lend_to_plugins(f));
+        }
         self.reach(None);
+        self.lend_to_plugins(f)
+    }
+
+    fn lend_to_plugins<R>(&mut self, f: impl FnOnce(&mut pl::Runtime, &mut (dyn pl::Host + 'static)) -> R) -> Option<R> {
         let mut rt = self.plugins.begin()?;
         // A plugin may reach into another dimension: the game goes on in this one.
-        let level = self.dim();
+        let place = self.place();
         let r = f(&mut rt, self);
         if rt.has_mail() {
             rt.deliver(self);
         }
         self.plugins.end(rt);
-        self.enter(level);
+        if self.place() != place {
+            self.go_back(place);
+        }
+        if !self.plugins.queue.is_empty() {
+            self.whole_for_plugins();
+        }
         if std::mem::take(&mut self.plugins.commands_changed) {
             self.plugin_commands_changed();
         }
@@ -1702,6 +1714,10 @@ impl Sim {
     /// Run plugin timers that are due (every tick, also while nobody is online).
     pub(super) fn plugin_tick(&mut self) {
         self.plugins.count_tick();
+        let pl = &self.plugins;
+        if pl.running() && !(pl.copies.is_empty() && pl.doomed.is_empty() && pl.news.is_empty() && pl.breaks.is_empty() && pl.arrived.is_empty() && pl.awaited.is_empty()) {
+            self.whole_for_plugins();
+        }
         if !self.plugins.copies.is_empty() {
             self.plugin_copies_tick();
         }
@@ -2022,6 +2038,9 @@ impl Sim {
 
 /// What plugins may do, done the way the game's own commands do it.
 impl pl::Host for Sim {
+    fn about_to_look(&mut self) {
+        self.whole_for_plugins();
+    }
     fn server_info(&self) -> pl::ServerInfo {
         pl::ServerInfo {
             version: env!("CARGO_PKG_VERSION").into(),

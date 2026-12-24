@@ -2831,6 +2831,13 @@ fn trapped(e: &wasmtime::Error) -> String {
 
 impl State {
     fn host(&mut self) -> &mut dyn Host {
+        let h = self.host.get();
+        h.about_to_look();
+        h
+    }
+
+    /// The same for what has to do with players and the server only, not with what is in a world.
+    fn lightly(&mut self) -> &mut dyn Host {
         self.host.get()
     }
 
@@ -2930,11 +2937,11 @@ impl server::Host for State {
     }
 
     fn online_players(&mut self) -> Vec<Player> {
-        self.host().players()
+        self.lightly().players()
     }
 
     fn get_player(&mut self, id: i32) -> Option<Player> {
-        self.host().player(id)
+        self.lightly().player(id)
     }
 
     fn find_player(&mut self, name: String) -> Option<Player> {
@@ -3049,30 +3056,30 @@ impl server::Host for State {
     }
 
     fn broadcast(&mut self, message: String) {
-        self.host().broadcast(&message)
+        self.lightly().broadcast(&message)
     }
 
     fn send_message(&mut self, player: i32, message: String) {
-        self.host().send_message(player, &message)
+        self.lightly().send_message(player, &message)
     }
 
     fn send_parts(&mut self, player: i32, parts: Vec<MessagePart>) -> Result<(), String> {
         super::words::check(&parts)?;
-        self.host().send_parts(player, &parts)
+        self.lightly().send_parts(player, &parts)
     }
 
     fn broadcast_parts(&mut self, parts: Vec<MessagePart>) -> Result<(), String> {
         super::words::check(&parts)?;
-        self.host().broadcast_parts(&parts);
+        self.lightly().broadcast_parts(&parts);
         Ok(())
     }
 
     fn send_action_bar(&mut self, player: i32, message: String) {
-        self.host().send_action_bar(player, &message)
+        self.lightly().send_action_bar(player, &message)
     }
 
     fn send_title(&mut self, player: i32, title: String, subtitle: String, fade_in: u32, stay: u32, fade_out: u32) {
-        self.host().send_title(player, &title, &subtitle, [fade_in, stay, fade_out])
+        self.lightly().send_title(player, &title, &subtitle, [fade_in, stay, fade_out])
     }
 
     fn reply(&mut self, message: String) {
@@ -3095,14 +3102,14 @@ impl server::Host for State {
     fn get_server_info(&mut self) -> ServerInfo {
         match &self.job {
             Some((_, seen)) => seen.info.clone(),
-            None => self.host().server_info(),
+            None => self.lightly().server_info(),
         }
     }
 
     fn dimensions(&mut self) -> Vec<DimensionInfo> {
         match &self.job {
             Some((_, seen)) => seen.dimensions.clone(),
-            None => self.host().dimensions(),
+            None => self.lightly().dimensions(),
         }
     }
 
@@ -3146,7 +3153,7 @@ impl server::Host for State {
     }
 
     fn player_by_uuid(&mut self, uuid: String) -> Option<Player> {
-        self.host().player_by_uuid(&uuid)
+        self.lightly().player_by_uuid(&uuid)
     }
 
     fn teleport(&mut self, entity: i32, to: Location) {
@@ -3227,7 +3234,7 @@ impl server::Host for State {
     }
 
     fn ping(&mut self, player: i32) -> Option<u32> {
-        self.host().ping(player)
+        self.lightly().ping(player)
     }
 
     fn set_player_time(&mut self, player: i32, time: Option<PlayerTime>) {
@@ -3285,7 +3292,7 @@ impl server::Host for State {
     }
 
     fn score(&mut self, holder: String, objective: String) -> Option<i32> {
-        self.host().score(&holder, &objective)
+        self.lightly().score(&holder, &objective)
     }
 
     fn set_score(&mut self, holder: String, objective: String, value: i32) -> Result<(), String> {
@@ -3303,7 +3310,7 @@ impl server::Host for State {
     }
 
     fn scores(&mut self, objective: String) -> Vec<(String, i32)> {
-        self.host().scores(&objective)
+        self.lightly().scores(&objective)
     }
 
     fn teams(&mut self) -> Vec<Team> {
@@ -4436,7 +4443,7 @@ impl server::Host for State {
     }
 
     fn time_of_day(&mut self) -> u32 {
-        self.host().time_of_day()
+        self.lightly().time_of_day()
     }
 
     fn set_time_of_day(&mut self, ticks: u32) {
@@ -4444,11 +4451,11 @@ impl server::Host for State {
     }
 
     fn game_time(&mut self) -> u64 {
-        self.host().game_time()
+        self.lightly().game_time()
     }
 
     fn get_weather(&mut self) -> Weather {
-        self.host().weather()
+        self.lightly().weather()
     }
 
     fn set_weather(&mut self, weather: Weather, duration: Option<u32>) {
@@ -4456,7 +4463,7 @@ impl server::Host for State {
     }
 
     fn game_rule(&mut self, name: String) -> Option<String> {
-        self.host().game_rule(&name)
+        self.lightly().game_rule(&name)
     }
 
     fn set_game_rule(&mut self, name: String, value: String) -> Result<(), String> {
@@ -4558,7 +4565,7 @@ impl server::Host for State {
     }
 
     fn has_permission(&mut self, player: i32, node: String) -> bool {
-        self.host().has_permission(player, &node)
+        self.lightly().has_permission(player, &node)
     }
 
     fn groups(&mut self) -> Vec<PlayerGroup> {
@@ -4710,12 +4717,12 @@ impl server::Host for State {
 
     fn set_boss_bar(&mut self, player: i32, id: String, bar: BossBar) {
         let plugin = self.id.clone();
-        self.host().set_boss_bar(&plugin, player, &id, &bar)
+        self.lightly().set_boss_bar(&plugin, player, &id, &bar)
     }
 
     fn remove_boss_bar(&mut self, player: i32, id: String) {
         let plugin = self.id.clone();
-        self.host().remove_boss_bar(&plugin, player, &id)
+        self.lightly().remove_boss_bar(&plugin, player, &id)
     }
 
     fn set_mark(&mut self, player: i32, name: String, mark: Mark) -> Result<(), String> {
@@ -4770,20 +4777,20 @@ impl server::Host for State {
 
     fn set_sidebar(&mut self, player: i32, title: String, lines: Vec<String>) {
         let plugin = self.id.clone();
-        self.host().set_sidebar(&plugin, player, &title, &lines)
+        self.lightly().set_sidebar(&plugin, player, &title, &lines)
     }
 
     fn clear_sidebar(&mut self, player: i32) {
         let plugin = self.id.clone();
-        self.host().clear_sidebar(&plugin, player)
+        self.lightly().clear_sidebar(&plugin, player)
     }
 
     fn set_tab_list(&mut self, player: i32, header: String, footer: String) {
-        self.host().set_tab_list(player, &header, &footer)
+        self.lightly().set_tab_list(player, &header, &footer)
     }
 
     fn show_toast(&mut self, player: i32, toast: Toast) -> Result<(), String> {
-        self.host().show_toast(player, &toast)
+        self.lightly().show_toast(player, &toast)
     }
 
     fn show_book(&mut self, player: i32, book: Book) -> Result<(), String> {
@@ -4801,7 +4808,7 @@ impl server::Host for State {
         if input.len() > jobs::DATA_MAX {
             return Err(format!("what it is to know is bigger than {} MiB", jobs::DATA_MAX >> 20));
         }
-        let (info, dimensions) = (self.host().server_info(), self.host().dimensions());
+        let (info, dimensions) = (self.lightly().server_info(), self.lightly().dimensions());
         let seen = Seen { reads, info, dimensions };
         let (texts, peers, folder) = (self.texts.clone(), self.peers.clone(), self.folder.clone());
         let work = {

@@ -3284,8 +3284,8 @@ impl Sim {
             self.find_areas(&ticked, apart);
             let parts = self.parts(&ticked);
             if apart && parts.len() > 1 {
-                // (Plugins see all levels tick, then all players.)
-                to_the_end = !self.plugins.running();
+                // (Plugins see all levels tick, then all players. Not where players are in areas.)
+                to_the_end = !self.plugins.running() || parts.iter().any(|p| p.area > 0);
                 self.tick_side_by_side(&parts, to_the_end);
             } else {
                 ticked.clear();

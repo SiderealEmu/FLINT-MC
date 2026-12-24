@@ -407,7 +407,7 @@ impl Sim {
 
     /// Whether a level has nothing in it that goes for all of it.
     fn may_split(&self, d: Dim) -> bool {
-        if self.sides.whole || self.plugins.running() || self.replays.stages.contains(&d) {
+        if self.sides.whole || self.sides.looked_at_often(self.tick) || self.plugins_look_all_the_time() || self.replays.stages.contains(&d) {
             return false;
         }
         let first = if d == self.dim() { Some(&self.mobs) } else { self.levels[d.index()].as_ref().map(|l| &l.mobs) };
@@ -672,6 +672,23 @@ impl Sim {
         } else {
             self.enter(d);
         }
+    }
+
+    /// Whether something is on for plugins that goes through whole levels in every tick.
+    fn plugins_look_all_the_time(&self) -> bool {
+        let p = &self.plugins;
+        let still = p.disguises.is_empty() && p.screens.marks.is_empty() && p.screens.scenes.is_empty() && p.spinning.is_empty() && p.playing.is_empty() && p.cracks.is_empty() && p.contents.is_empty();
+        p.running() && (!still || self.world.follow.any())
+    }
+
+    /// A plugin is about to look at what is in a level: all of them are whole for that until the
+    /// next tick. When that happens again and again, they stay whole for a while.
+    pub(super) fn whole_for_plugins(&mut self) {
+        if self.apart.is_some() || !Dim::all().any(|d| self.scattered(d)) {
+            return;
+        }
+        self.all_whole();
+        self.sides.looked_at(self.tick);
     }
 
     /// All levels are whole again (between two ticks).

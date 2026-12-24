@@ -343,6 +343,9 @@ impl Sim {
 
     /// Once a tick, after all levels.
     pub(super) fn tick_plugin_skins(&mut self) {
+        if !(self.plugins.skins.coming.is_empty() && self.plugins.skins.anew.is_empty()) {
+            self.whole_for_plugins();
+        }
         if !self.plugins.skins.coming.is_empty() {
             let done = std::mem::take(&mut *self.plugins.skins.done.lock());
             done.into_iter().for_each(|d| self.skin_came(d));

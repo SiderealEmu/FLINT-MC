@@ -63,10 +63,14 @@ fn by_itself<R>(s: &mut Sim, dice: u64, f: impl FnOnce(&mut Sim) -> R) -> R {
     let r = f(s);
     // (What it changed is told right away.)
     s.flush();
-    assert!(scattered == s.scattered(at.0) || !s.all_at_home(at.0), "the level was put together for it");
+    let joined = scattered != s.scattered(at.0);
+    assert!(!joined || s.plugins.running() || !s.all_at_home(at.0), "the level was put together for it");
     s.go_back(at);
     fastrand::seed(was.0);
-    s.mobs.rng = was.1;
+    // (The dice of a level are those of its first area.)
+    if !joined || at.1 == 0 {
+        s.mobs.rng = was.1;
+    }
     r
 }
 
@@ -513,4 +517,23 @@ fn levels_with_plugins_come_to_the_same_as_on_one_thread() {
     same(5, &one.lines, &many.lines);
     eprintln!("{} of {TICKS} ticks side by side, {} times a level took the whole server", many.ticks, many.reached);
     assert!(many.ticks > 0);
+}
+
+/// And every area.
+#[test]
+fn areas_with_plugins_come_to_the_same_as_on_one_thread() {
+    let all = std::env::var("APART_PLUGINS").unwrap_or("hello,graves,masks".into());
+    let all: Vec<&str> = all.split(',').collect();
+    let (mut ticks, mut areas) = (0, 0);
+    for seed in std::env::var("AREAS").map_or(5..6, |s| s.parse::<u64>().map_or(5..6, |n| n..n + 20)) {
+        // (Plugins put levels together when they look at them. So what is done between two ticks finds
+        // other dice than where levels are whole all the time.)
+        let Some(one) = places(AREAS, "areas-plugins-one", seed, Way { alone: true, ..STAYS }, &all) else { return };
+        let many = places(AREAS, "areas-plugins-many", seed, STAYS, &all).unwrap();
+        same(seed, &one.lines, &many.lines);
+        eprintln!("seed {seed}: {} of {TICKS} ticks side by side, {} areas, {} times an area took the whole server", many.ticks, many.areas, many.reached);
+        ticks += many.ticks;
+        areas = areas.max(many.areas);
+    }
+    assert!(ticks > 0 && areas > 1, "{ticks} ticks, {areas} areas");
 }

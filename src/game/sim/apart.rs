@@ -463,7 +463,34 @@ pub(super) struct Sides {
     rest_until: u64,
     /// Never (tests).
     pub restless: bool,
+    /// When areas were last put together because a plugin looked at a level, and for how long none
+    /// were made after that.
+    looked: u64,
+    whole_for: u64,
+    whole_until: u64,
 }
+
+impl Sides {
+    /// Areas were put together for a plugin in this tick.
+    pub fn looked_at(&mut self, tick: u64) {
+        let since = tick - self.looked;
+        if since <= OFTEN {
+            self.whole_for = (self.whole_for * 2).clamp(20, 640);
+            self.whole_until = tick + self.whole_for;
+        } else if since > self.whole_for + 200 {
+            self.whole_for = 0;
+        }
+        self.looked = tick;
+    }
+
+    /// Whether plugins look at the levels so often that areas are not worth it right now.
+    pub fn looked_at_often(&self, tick: u64) -> bool {
+        tick < self.whole_until && !self.restless
+    }
+}
+
+/// Putting the areas together and making them again costs as much as they save in some ticks.
+const OFTEN: u64 = 10;
 
 /// Less than this (ms) is not worth waking somebody for.
 const LEAST_MS: f32 = 0.25;

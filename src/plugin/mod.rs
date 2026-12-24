@@ -546,6 +546,8 @@ pub struct PermsTold {
 /// same for both editions. (The defaults do nothing: tests implement what they check.)
 #[allow(unused_variables)]
 pub trait Host {
+    /// A plugin is about to ask something about a world, or to change something in it.
+    fn about_to_look(&mut self) {}
     fn server_info(&self) -> ServerInfo;
     fn dimensions(&self) -> Vec<DimensionInfo> {
         Vec::new()
