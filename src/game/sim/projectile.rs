@@ -620,6 +620,7 @@ impl Sim {
     pub(super) fn tell_flights(&mut self, flights: Flights) {
         if !flights.0.is_empty() {
             let ev = Arc::new(Event::MobUpdates(flights.0.into()));
+            self.players.overhear(&ev);
             for p in self.players.values().filter(|p| matches!(p.snap.edition, Edition::Bedrock)) {
                 let _ = p.tx.send(ev.clone());
             }
@@ -3127,6 +3128,7 @@ impl Sim {
             }
         }
         if riptide != 0.0 {
+            let now = self.tick;
             let p = self.players.get_mut(&id).unwrap();
             p.inv.set(slot, thrown.clone());
             if riptide < 0.0 {
@@ -3136,6 +3138,9 @@ impl Sim {
             // runs the spin attack.
             let look = mob::motion::view_vector(s.pitch, s.yaw);
             p.pushed(look.map(|c| c * riptide as f64));
+            if p.guard.on {
+                p.guard.pushes.push((crate::game::guard::Push::Burst(riptide as f64), now));
+            }
             self.start_spin_attack(id, 20, 8.0, thrown);
             play(self, id, s.pos);
             return;

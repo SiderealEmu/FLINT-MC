@@ -4,17 +4,20 @@
 
 /// What the game tells connections.
 #[derive(Debug)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Fx {
     /// Open the sign editor on the sign at `pos` (`front`: which side). Java is sent the
     /// sign's block (`state`) again first, as vanilla's `openTextEdit` does.
+    #[serde(skip)]
     OpenSign { pos: [i32; 3], front: bool, state: u16 },
     /// A block entity sent again after its block was re-sent to one player (the answer to a
     /// click). Bedrock takes a block update as a fresh block and would show a blank sign;
     /// Java keeps the block entity it has, and vanilla sends it nothing here.
+    #[serde(skip)]
     BlockActor { pos: [i32; 3], state: u16, data: std::sync::Arc<crate::nbt::Compound> },
     /// A sound Bedrock only has by its resource pack name (PlaySound). Java players get
     /// `Event::Sound`.
-    BedrockSound { name: &'static str, pos: [f64; 3], volume: f32, pitch: f32 },
+    BedrockSound { #[serde(deserialize_with = "crate::replay::pack::known")] name: crate::replay::pack::Known, pos: [f64; 3], volume: f32, pitch: f32 },
     /// The jukebox at `pos` started a song (its `jukebox_song` registry id). Bedrock players
     /// are told its name in a popup, and are played it if it is none of their game's records;
     /// Java clients work both out from the level event they get.
@@ -23,14 +26,17 @@ pub enum Fx {
     RecordEnds { pos: [i32; 3], song: Option<u16> },
     /// A goat horn sounds for Bedrock players, whose game does not have its call: the sound by
     /// its Java name, and how far it carries.
-    Call { sound: &'static str, pos: [f64; 3], range: f32 },
+    Call { #[serde(deserialize_with = "crate::replay::pack::known")] sound: crate::replay::pack::Known, pos: [f64; 3], range: f32 },
     /// Open the written book a Java player holds (`open_book`); the client reads the pages
     /// from the stack in that hand. Bedrock clients open their books themselves.
+    #[serde(skip)]
     OpenBook { offhand: bool },
     /// Java's lectern screen: a window with the book as its only slot and the page as its
     /// only data value. Bedrock clients read the lectern's block actor instead.
+    #[serde(skip)]
     OpenLectern { window: u8, book: Box<super::item::ItemStack>, page: i32 },
     /// The page of an open Java lectern screen.
+    #[serde(skip)]
     LecternPage { window: u8, page: i32 },
     /// The last stroke of a brush took a suspicious block (`state`) apart: Java clients make
     /// the dust and the sound from level event 3008; Bedrock clients get the block's
@@ -38,6 +44,7 @@ pub enum Fx {
     Brushed { pos: [i32; 3], state: u16 },
     /// A Bedrock player's use of an item ran its full time without an effect (a brush kept
     /// down for ten seconds): Mojang's server says so with CompletedUsingItem, use method -1.
+    #[serde(skip)]
     UseRanOut { stack: Box<super::item::ItemStack> },
 }
 

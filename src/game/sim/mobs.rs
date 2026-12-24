@@ -1805,6 +1805,8 @@ impl Sim {
                 Action::SoundExcept { except, java, bedrock, pos, volume, pitch, source } => {
                     let on_java = Arc::new(Event::MobSound { java, bedrock: "", pos, volume, pitch, source, entity: "", baby: false, block: 0 });
                     let on_bedrock = Arc::new(Event::Sound { java: "", bedrock, pos, volume, pitch });
+                    self.players.overhear(&on_java);
+                    self.players.overhear(&on_bedrock);
                     for (pid, p) in &self.players {
                         let ev = if p.snap.edition == Edition::Java { &on_java } else { &on_bedrock };
                         if (*pid != except || p.snap.edition != Edition::Java) && super::in_earshot(p, ev) {
