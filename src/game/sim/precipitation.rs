@@ -32,20 +32,12 @@ fn in_tag(tag: &str, s: u16) -> bool {
 }
 
 impl Sim {
-    /// The `iceandsnow` part of `ServerLevel.tickChunk`: one try in 48 per random tick.
-    pub(super) fn tick_precipitation_chunk(&mut self, cp: ChunkPos) {
-        // Level.getBlockRandomPos (the y is unused: the heightmap decides).
-        self.eng.rand_value = self.eng.rand_value.wrapping_mul(3).wrapping_add(1013904223);
-        let v = self.eng.rand_value >> 2;
-        self.tick_precipitation(cp.x * 16 + (v & 15), cp.z * 16 + (v >> 8 & 15));
-    }
-
     /// The biome at a block of a loaded chunk.
     fn biome_at(&self, p: P) -> Option<biome::BiomeId> {
         self.world.with_loaded_chunk(ChunkPos::of_block(p[0], p[2]), |c| c.biome(p[0], p[1], p[2]))
     }
 
-    /// `ServerLevel.tickPrecipitation`.
+    /// `ServerLevel.tickPrecipitation`, for a column that `tickChunk` has picked (`plants.rs`).
     pub(super) fn tick_precipitation(&mut self, x: i32, z: i32) {
         let Some(top) = self.world.with_loaded_chunk(ChunkPos::of_block(x, z), |c| c.top(HM_MOTION_BLOCKING, x, z)) else {
             return;
