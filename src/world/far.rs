@@ -257,6 +257,16 @@ impl World {
     /// they are loaded or saved, else surface chunks, which never become part of the world.
     /// Waits until all of them are made, or `stopped` says that nobody wants them any more.
     pub fn look_from_afar(&self, wanted: &[ChunkPos], stopped: &dyn Fn() -> bool) -> Result<Vec<Arc<Chunk>>, String> {
+        self.look_from_farther(wanted, 0, stopped)
+    }
+
+    /// `look_from_afar` for land where only one column in so many shows: the columns are `1 << shift`
+    /// blocks apart (up to `pipeline::COARSEST`), and `wanted` counts in chunks as many times as wide.
+    /// One of them costs about as much as one chunk. What stands on the land is coarse as well: there
+    /// is as much forest as in the real one, of fewer and wider trees. Structures are the real ones.
+    pub fn look_from_farther(&self, wanted: &[ChunkPos], shift: u32, stopped: &dyn Fn() -> bool) -> Result<Vec<Arc<Chunk>>, String> {
+        let coarse: Vec<ChunkPos> = wanted.iter().map(|p| Pipeline::coarse(shift, p.x, p.z)).collect();
+        let wanted = &coarse[..];
         let far = self.scouts().ok_or("the land of this dimension cannot be seen from afar")?;
         let mut seen: Vec<Option<Arc<Chunk>>> = vec![None; wanted.len()];
         // (The smallest square round all of them.)
@@ -267,7 +277,7 @@ impl World {
         loop {
             far.look(center, radius, self.now());
             for (pos, seen) in wanted.iter().zip(&mut seen).filter(|(_, s)| s.is_none()) {
-                *seen = self.glimpse(far, *pos);
+                *seen = if shift == 0 { self.glimpse(far, *pos) } else { self.glimpse_coarse(far, *pos, shift) };
             }
             if seen.iter().all(|s| s.is_some()) {
                 return Ok(seen.into_iter().flatten().collect());
@@ -298,6 +308,34 @@ impl World {
             return Some(Arc::new(c));
         }
         far.ask(pos).map(|f| f.chunk.glance())
+    }
+
+    /// The same for a coarse one, with what is loaded or saved in it as that is.
+    fn glimpse_coarse(&self, far: &Far, pos: ChunkPos, shift: u32) -> Option<Arc<Chunk>> {
+        let made = far.state.chunks.lock().get(&pos).map(|f| f.chunk.glance());
+        let Some(made) = made else {
+            if far.state.pending.lock().insert(pos) {
+                far.pipeline.request(pos);
+            }
+            return None;
+        };
+        let (side, z0) = (1 << shift, pos.z << shift);
+        let x0 = (pos.x - Pipeline::coarse(shift, 0, 0).x) << shift;
+        let mut out: Option<Chunk> = None;
+        for i in 0..side * side {
+            let at = ChunkPos { x: x0 + i % side, z: z0 + i / side };
+            let there = self.chunk_if_loaded(at).or_else(|| {
+                let mut c = self.saved(at).then(|| self.load(at))??;
+                if !far.pipeline.whole {
+                    hollow::hollow(&mut c);
+                }
+                Some(Arc::new(c))
+            });
+            if let Some(c) = there {
+                out.get_or_insert_with(|| (*made).clone()).take_columns(&c, shift, (i % side) as usize, (i / side) as usize);
+            }
+        }
+        Some(out.map_or(made, Arc::new))
     }
 
     /// The blocks of a chunk that is at hand, for the world or for those who see it from afar.
@@ -577,6 +615,71 @@ mod tests {
                 }
             }
             assert_eq!(seen.at(5, 20, 5), gold);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Coarse land is the real one, column for column: what stands there too, and what was built and
+    /// saved or is loaded.
+    #[test]
+    fn coarse_land_has_what_was_built() {
+        if !std::path::Path::new("cache").exists() && std::env::var("FLINT_CACHE").is_err() {
+            eprintln!("skipped: no vanilla data");
+            return;
+        }
+        use crate::world::dim::Dim;
+        let dir = std::env::temp_dir().join(format!("flint-coarse-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let opts = GenOptions { structures: true, level_type: "normal".into(), seed: "12345".into(), threads: 2, far: None, generator_settings: None };
+        let over = World::open_with(&dir, 1, 256, &opts).unwrap();
+        let gold = crate::data::blocks::registry().block("gold_block").unwrap().default;
+        // (A village; in the End: among the outer islands.)
+        for (dim, at) in [(Dim::Overworld, ChunkPos { x: -136, z: 32 }), (Dim::Nether, ChunkPos { x: 16, z: -16 }), (Dim::End, ChunkPos { x: 80, z: 8 })] {
+            let w = if dim == Dim::Overworld { over.clone() } else { World::open_dimension(&over, dim) };
+            let limit = Instant::now();
+            let stopped = || limit.elapsed() > Duration::from_secs(120);
+            let of: Vec<ChunkPos> = (0..64).map(|i| ChunkPos { x: at.x + i % 8, z: at.z + i / 8 }).collect();
+            let fine = w.look_from_afar(&of, &stopped).unwrap();
+            for shift in 1..=3 {
+                let n = 8 >> shift;
+                let wanted: Vec<ChunkPos> = (0..n * n).map(|i| ChunkPos { x: (at.x >> shift) + i % n, z: (at.z >> shift) + i / n }).collect();
+                let look = || {
+                    let t = Instant::now();
+                    (w.look_from_farther(&wanted, shift, &stopped).unwrap(), t.elapsed().as_secs_f64() * 1e3)
+                };
+                let (seen, ms) = look();
+                let (mut same, mut all, mut built, mut built_there) = (0, 0, 0, 0);
+                let reg = crate::data::blocks::registry();
+                let work = |s: u16| ["planks", "dirt_path", "cobblestone", "_log", "bricks", "purpur"].iter().any(|n| reg.block_of(s).name.contains(n));
+                for i in 0..(128 >> shift) * (128 >> shift) {
+                    let (x, z) = (i % (128 >> shift), i / (128 >> shift));
+                    let far = &seen[((z >> 4) * n + (x >> 4)) as usize];
+                    let near = &fine[(((z << shift) >> 4) * 8 + ((x << shift) >> 4)) as usize];
+                    for y in dim.min_y()..dim.max_y() {
+                        let (a, b) = (far.at(x & 15, y, z & 15), near.at(x << shift & 15, y, z << shift & 15));
+                        same += (a == b && b != 0) as i32;
+                        all += (b != 0) as i32;
+                        built += work(b) as i32;
+                        built_there += (work(a) && work(b)) as i32;
+                    }
+                }
+                eprintln!("{dim:?}, {} blocks a column: {same} of {all} blocks the same, of what is built {built_there} of {built}; {ms:.0} ms", 1 << shift);
+                assert!(same * 100 > all * 90, "{dim:?} {shift}: {same} of {all}");
+                // Somebody builds a tower: loaded, then only saved.
+                let there = ChunkPos { x: at.x + 5, z: at.z + 6 };
+                w.read_chunk(there, |_| ());
+                let y = dim.max_y() - 20 - shift as i32;
+                w.set_block(there.x * 16 + 8, y, there.z * 16, gold);
+                for loaded in [true, false] {
+                    if !loaded {
+                        w.save_all();
+                        w.unload_idle(0);
+                    }
+                    assert_eq!(w.is_loaded(there), loaded);
+                    let (x, z) = ((5 * 16 + 8) >> shift, (6 * 16) >> shift);
+                    assert_eq!(look().0[((z >> 4) * n + (x >> 4)) as usize].at(x & 15, y, z & 15), gold, "{dim:?} {shift} loaded: {loaded}");
+                }
+            }
         }
         let _ = std::fs::remove_dir_all(&dir);
     }

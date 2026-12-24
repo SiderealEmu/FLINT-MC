@@ -834,6 +834,38 @@ impl Chunk {
         *self.heightmaps.plain() = heights;
     }
 
+    /// Take the columns that a coarse chunk (this one), whose own are `1 << shift` blocks apart, has in
+    /// the chunk `of` it: the one at `cx`, `cz` of those in it.
+    pub fn take_columns(&mut self, of: &Chunk, shift: u32, cx: usize, cz: usize) {
+        let (n, step) = (16 >> shift, 1 << shift);
+        let columns: Vec<(usize, usize)> = (0..n * n)
+            .map(|i| (i % n, i / n))
+            .map(|(x, z)| (cz * n + z << 4 | cx * n + x, z * step << 4 | x * step))
+            .collect();
+        for (s, (to, from)) in self.sections.iter_mut().zip(of.sections.iter()).enumerate() {
+            let same = |a: &Blocks, b: &Blocks| matches!((a, b), (Blocks::Single(a), Blocks::Single(b)) if a == b);
+            let light = [(&mut self.sky[s + 1], &of.sky[s + 1]), (&mut self.block_light[s + 1], &of.block_light[s + 1])];
+            for (to, from) in light {
+                if to.uniform().is_none() || to.uniform() != from.uniform() {
+                    columns.iter().flat_map(|c| (0..16).map(move |y| (y << 8 | c.0, y << 8 | c.1))).for_each(|(a, b)| to.set(a, from.get(b)));
+                }
+            }
+            for (to, from, bits) in [(&mut to.blocks, &from.blocks, BLOCK_MIN_BITS), (&mut to.biomes, &from.biomes, BIOME_MIN_BITS)] {
+                if !same(to, from) {
+                    columns.iter().flat_map(|c| (0..16).map(move |y| (y << 8 | c.0, y << 8 | c.1))).for_each(|(a, b)| {
+                        to.set(a, from.get(b), bits);
+                    });
+                }
+            }
+            to.recount();
+        }
+        let heights: Vec<[u16; 4]> = columns.iter().map(|c| std::array::from_fn(|kind| of.heightmaps.get(kind, c.1))).collect();
+        let plain = self.heightmaps.plain();
+        for ((to, _), h) in columns.iter().zip(heights) {
+            (0..4).for_each(|kind| plain[kind][*to] = h[kind]);
+        }
+    }
+
     pub fn highest_non_empty_section(&self) -> Option<usize> {
         (0..self.sections.len()).rev().find(|&s| !self.sections[s].is_empty())
     }

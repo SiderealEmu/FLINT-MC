@@ -2441,8 +2441,8 @@ impl jobs::Reads for Plains {
             surface_biomes: vec![0; 256],
         })
     }
-    fn look_from_afar(&self, _: Dimension, chunks: &[ChunkPos], _: &dyn Fn() -> bool) -> Result<Vec<ChunkBlocks>, String> {
-        chunks.iter().map(|c| self.read_chunk(ChunkPos { x: c.x.max(0), ..*c }).ok_or("no land".into())).collect()
+    fn look_from_afar(&self, _: Dimension, chunks: &[ChunkPos], step: u32, _: &dyn Fn() -> bool) -> Result<Vec<ChunkBlocks>, String> {
+        chunks.iter().map(|c| self.read_chunk(ChunkPos { x: (c.x * step as i32).max(0), ..*c }).ok_or("no land".into())).collect()
     }
     fn saved_regions(&self, _: Dimension) -> Vec<(i32, i32)> {
         Vec::new()
