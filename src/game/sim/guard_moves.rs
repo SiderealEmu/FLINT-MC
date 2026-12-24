@@ -185,6 +185,13 @@ impl Sim {
             }
             p.guard.moves.fresh = 0;
         }
+        // Java before 1.21 says where it is once more when it uses an item, besides the move of that
+        // tick. One such move is no tick, a second in a row is.
+        if java && ticks == 1 && motion::len2(d) < 1.0e-6 && let Some(p) = self.players.get_mut(&id).filter(|p| !p.guard.counts && !p.guard.moves.twice) {
+            p.guard.took_no_time();
+            (p.guard.judged, p.guard.moves.twice) = (clock, true);
+            return true;
+        }
         let Some(p) = self.players.get(&id) else { return true };
         let m = p.guard.moves;
         let (mut wide, mut high, mut used, mut leaps) = (0.0, 0.0, None, false);
@@ -230,7 +237,7 @@ impl Sim {
         if leaps {
             n.leapt = (clock, from[1]);
         }
-        n.vel = d;
+        (n.vel, n.twice) = (d, false);
         n.ground = if ticks > 1 { [m.ground[0]; 2] } else { [pos.on_ground, m.ground[0] && !lifted] };
         n.ease = m.ease.saturating_sub(ticks.min(255) as u8);
         n.debt = debt;
