@@ -308,7 +308,7 @@ pub fn tags_changed() {
 /// missing required entry is none, as in vanilla's `TagLoader`: it leaves its place to a
 /// nameless empty one, as tool rules go by the tags' places. (A plugin's item has no number of its
 /// own to list: those are listed by their ids.)
-fn resolve_tags(reg: &str, names: &[&'static str], id: &dyn Fn(&str) -> Option<usize>) -> Resolved {
+fn resolve_tags(reg: &str, names: &[&'static str], id: &(dyn Fn(&str) -> Option<usize> + Sync)) -> Resolved {
     fn walk(reg: &str, name: &str, id: &dyn Fn(&str) -> Option<usize>, depth: u8, out: &mut Bits, own: &mut Vec<String>) -> bool {
         let Some(j) = datapack_json(&format!("tags/{reg}/{name}")) else { return false };
         for v in j.get("values").and_then(|v| v.as_array()).into_iter().flatten() {
@@ -338,12 +338,15 @@ fn resolve_tags(reg: &str, names: &[&'static str], id: &dyn Fn(&str) -> Option<u
         true
     }
     let mut out = Resolved { found: Vec::with_capacity(names.len()), own: HashMap::new() };
-    for &n in names {
+    let read = crate::game::crew::map(names, 16, |n| {
         let (mut bits, mut own) = (Bits(Vec::new()), Vec::new());
-        if !walk(reg, n, id, 0, &mut bits, &mut own) {
+        walk(reg, n, id, 0, &mut bits, &mut own).then_some((bits, own))
+    });
+    for (&n, read) in names.iter().zip(read) {
+        let Some((bits, mut own)) = read else {
             out.found.push(("", Bits::empty()));
             continue;
-        }
+        };
         out.found.push((n, bits));
         if !own.is_empty() {
             own.sort_unstable();

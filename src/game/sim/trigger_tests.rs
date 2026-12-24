@@ -22,9 +22,8 @@ impl Watched {
         for (name, trigger, conditions) in watch {
             let v = json!({"criteria": {"a": {"trigger": trigger, "conditions": conditions}}});
             let read = of_json(|| crate::game::advancement_format::advancement(&json_tag(&v))).result().unwrap_or_else(|e| panic!("{name}: {e}"));
-            s.cmd.fns.adv_files.insert(format!("test:{name}"), tag_json(&read));
+            s.cmd.fns.add_advancement(&format!("test:{name}"), tag_json(&read));
         }
-        s.cmd.fns.generation += 1;
         run(&mut s, "gamerule spawn_mobs false");
         let (p, _) = join(&mut s, [0.5, -60.0, 0.5]);
         s.adv_join(p);
