@@ -365,8 +365,7 @@ mod tests {
             elements: box_elements([0.0; 3], [16.0; 3]),
             keys: super::super::models::BOX_KEYS.map(String::from).to_vec(),
             textures: sides.map(one).to_vec(),
-            rid: 0,
-        };
+            rid: 0, actor: String::new(), skin: 0 };
         let img = Image::decode_png(&icon(&m)).unwrap();
         assert_eq!((img.w, img.h), (64, 64));
         // The top, then the front on the right and the left side on the left.

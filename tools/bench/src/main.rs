@@ -346,6 +346,11 @@ async fn bot(addr: String, name: String, secs: u64, mode: Mode, session: Option<
                 c.queue(4, &d);
                 c.flush().await?;
             }
+            5 => {
+                // ping, which every game client answers (Fabric waits for it)
+                c.queue(5, &d);
+                c.flush().await?;
+            }
             9 => {
                 // resource_pack_push (a server with plugins): accepted, downloaded, loaded.
                 for status in [3, 4, 0] {
