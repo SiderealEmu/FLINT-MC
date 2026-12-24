@@ -582,10 +582,14 @@ impl Play<'_> {
                 found.ok_or_else(|| format!("{name} holds {}", self.called(&held)))?;
             }
             Act::WalkTo(place) => self.walk(i, place.spot(feet))?,
-            Act::LookAt(Target::Place(p)) => self.look(i, p.aim(feet)),
+            Act::LookAt(Target::Place(p)) => {
+                self.look(i, p.aim(feet));
+                self.points_at(i, 0)
+            }
             Act::LookAt(Target::Who(who)) => {
-                let (_, at) = self.whom(i, who)?;
-                self.look(i, at)
+                let (who, at) = self.whom(i, who)?;
+                self.look(i, at);
+                self.points_at(i, who)
             }
             Act::Sneak(sneaking) => self.send(ToGame::Sneak { id, sneaking: *sneaking }),
             Act::Jump => {
@@ -773,6 +777,7 @@ impl Play<'_> {
         let Some(p) = self.sim.players.get(&g.id) else { return out };
         let listed = self.sim.players.all().filter(|o| !p.cannot_see.contains(&o.snap.id));
         out.extend(listed.map(|o| (Spot::PlayerList, plain(o.snap.list_name.as_ref().unwrap_or(&o.snap.name)))));
+        out.push((Spot::Button, p.touch.text.to_string()));
         if p.menu.kind != MenuKind::Inventory {
             out.push((Spot::Menu, g.menu.clone()));
             for s in self.in_menu(g.id).into_iter().filter(|s| !s.is_empty()) {
@@ -894,6 +899,16 @@ impl Play<'_> {
     }
 
     // ---------- moving ----------
+
+    /// Bedrock's games say whom the player looks at, and hear what stands on the button of a touch
+    /// screen (`sim/touch.rs`).
+    fn points_at(&mut self, i: usize, target: i32) {
+        let g = &self.guests[i];
+        if g.edition == Edition::Bedrock {
+            let id = g.id;
+            self.send(ToGame::LookAt { id, target });
+        }
+    }
 
     fn look(&mut self, i: usize, at: [f64; 3]) {
         let g = &self.guests[i];

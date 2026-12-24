@@ -13,11 +13,11 @@ fn hold(s: &mut Sim, id: i32, item: &str) {
     p.inv.slots[slot] = stack;
 }
 
-fn texts(rx: &mut tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>) -> Vec<&'static str> {
+fn texts(rx: &mut tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>) -> Vec<std::borrow::Cow<'static, str>> {
     let mut out = Vec::new();
     while let Ok(e) = rx.try_recv() {
         if let Event::InteractText { text } = &*e {
-            out.push(*text);
+            out.push(text.clone());
         }
     }
     out

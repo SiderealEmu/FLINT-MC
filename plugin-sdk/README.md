@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.94.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.95.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [JavaScript and TypeScript](js/README.md), one for
 [Python](python/README.md), and example plugins.
 
@@ -303,7 +303,7 @@ server does.
 
 | Line | |
 |---|---|
-| `Alex sees "You have * coins"` | `*` stands for anything. Behind it, where: `in chat`, `in the action bar`, `sidebar`, `boss bar`, `form`, `menu`, `book`, `player list`, `death screen`, `goodbye` (why they were sent away), `as a title`, `subtitle`, `toast` |
+| `Alex sees "You have * coins"` | `*` stands for anything. Behind it, where: `in chat`, `in the action bar`, `sidebar`, `boss bar`, `form`, `menu`, `book`, `player list`, `death screen`, `goodbye` (why they were sent away), `as a title`, `subtitle`, `toast`, `on the button` ([what phones show](#clicks-on-a-phone) for whom a Bedrock player looks at) |
 | `Alex does not see "coins"` | |
 | `Alex hears minecraft:block.bell.use` | and `does not hear` |
 | `Alex has 3 minecraft:emerald` | that many; `Alex has minecraft:emerald` some, `Alex has no minecraft:emerald` |
@@ -486,6 +486,9 @@ of these again".
 | `on_fluid_touch` | somebody or something is in a [liquid of a plugin's own](#liquids-of-your-own): within half a second of getting in, and every half second while they stay (`eyes`: in over their head) | |
 | `on_tame` | a player tamed an animal | |
 | `on_breed` | two animals had a young one, or laid eggs (`player` fed them) | (cancel the young one's `on_entity_spawn`) |
+| `on_bell` | a bell is about to ring: a player clicked on it or shot at it, a villager warns of a raid, or redstone does it (`by` is none) | yes (nobody hears it) |
+| `on_note` | a note block is about to play: which note on which instrument, and the player who clicked or hit it (none: redstone) | yes (it is silent) |
+| `on_raid` | a [raid](#raids) begins, sends a wave, is won, lost or called off | that a player's omen starts one: yes |
 | `on_ban` | somebody was banned or their ban was lifted, by a command, a plugin or a tool that manages the server | |
 | `on_allow` | somebody was put on the allow list (whitelist), or taken off it | |
 | `on_operator` | somebody became an operator, is one of another level now, or is none any more | |
@@ -694,6 +697,9 @@ own](#worlds-of-your-own)), and calls work in any of them.
 - **People who are no players:** `Npc::new("Otto").spawn(at)` puts somebody into the world
   with a skin of your own or a player's, `Entity::npc` and `set_npc` read and change them:
   see [people](#people-who-are-no-players).
+- **Clicks on phones:** `set_touch_button` of an entity or a player says what stands on the button with
+  which players on touch screens click on them: see [clicks on a phone](#clicks-on-a-phone).
+- **Raids:** `Raid::all`, `Raid::start` and `stop`: see [raids](#raids).
 - **Disguises:** `Player::disguise` makes a fox, a mob of your own or somebody else of a player,
   for everybody but themself: see [disguises](#disguises).
 - **Skins:** `Player::set_skin` gives a player another skin, one of your own or anybody else's, for
@@ -3779,7 +3785,7 @@ otto.swing_arm(Hand::MainHand)?;
   creative mode. `posed` has them crouch, sleep, swim or glide; for one who sits, `mount` them
   on something, such as a display.
 - A click on them is `on_interact_entity` and a blow `on_blow`, for both hands and also when
-  nothing can hurt them. To know them again, look at what they are like (`entity.npc()`), or
+  nothing can hurt them. On phones there is a [button](#clicks-on-a-phone) for the click. To know them again, look at what they are like (`entity.npc()`), or
   keep their UUID.
 - `NpcSkin::Player` is the skin that player wears now. The games ask Mojang for it, so it can
   take a moment to appear, and a player who is not found leaves one of the game's own skins.
@@ -3790,6 +3796,47 @@ otto.swing_arm(Hand::MainHand)?;
 - `entity.set_npc(&npc)` changes them where they stand. Start from `entity.npc()`.
 
 The [`market`](examples/market/src/lib.rs) example has somebody who sells its things.
+
+### Clicks on a phone
+
+With a mouse or a controller one button hits and another uses. On a touch screen a tap on somebody is a
+blow. To use them players press a button on the screen, which Bedrock's game shows only while the server
+says what stands on it. Flint says it for all that the game does with a mob ("Milk", "Trade", "Feed"), and
+"Talk" for people who are no players as soon as a plugin has `on_interact_entity`. For everybody else with
+whom a click does something because of your plugin, say it, or nobody can click on them on a phone:
+
+```rust
+let cow = server::spawn_entity("minecraft:cow", at, None)?;
+server::set_touch_button(cow, Some("Ask the oracle"))?;
+npc.set_touch_button(Some("action.interact.opencontainer"))?; // "Open", in each player's language
+player.set_touch_button(Some("Trade with me"))?;              // for a click on another player
+```
+
+- Your word takes the place of the game's own. An empty one takes the button away, `None` leaves it to
+  the game again.
+- It is one line of up to 64 characters, better one or two words. The keys of Bedrock's own texts
+  work as well: `action.interact.talk`, `action.interact.trade`, `action.interact.ride.horse` ("Ride"),
+  `action.interact.use` ("Use Item"), `action.interact.read`, `action.interact.give`.
+- A mob keeps it when it is saved, a player until they leave.
+- Nobody else sees any of it, and nobody else needs it: `on_interact_entity` is the same for all.
+
+The [`watchman`](examples/watchman/src/lib.rs) example has one who is asked for news, and tests that say
+what the button shows. The words were checked with scripted clients, not on a real phone yet.
+
+### Raids
+
+```rust
+let raid = Raid::start(player.block_pos(), 2)?; // as an omen of level 2 does; it needs a village
+for raid in Raid::all(Dimension::Overworld) {
+    server::broadcast(&format!("Wave {} of {}: {} raiders", raid.wave, raid.waves, raid.raiders.len()));
+}
+raid.stop();
+```
+
+`on_raid` tells of each step. A raid that a player's omen is about to bring (`RaidStep::Starts`) can be
+cancelled there. `raid.raiders` are entities of the wave that are still in it, to make them glow or to give
+them something; `raid.heroes` are the UUIDs of the players who killed one. The example
+[`watchman`](examples/watchman/src/lib.rs) announces the waves and rewards the heroes.
 
 ### Disguises
 
@@ -4821,6 +4868,9 @@ The [`examples/`](examples) folder shows all of this.
   hotbar would make.
 - [`realms`](examples/realms/src/lib.rs) makes worlds chunk by chunk: a maze of hedges without an end, and
   islands in the sky that the game puts grass, trees and ores on.
+- [`watchman`](examples/watchman/src/lib.rs) keeps watch over a village: a person with news and a button for
+  phones, `/siege` for a raid with waves told to all, a bell that calls everybody but not all the time, and
+  note blocks that are silent at night.
 - [`mason`](examples/mason/src/lib.rs) is a small world editor: mark a box with an axe, then `/mason set`,
   `replace`, `walls`, `copy`, `paste right` and `undo`; `load` and `save` for the files of WorldEdit,
   Litematica and structure blocks of both editions.

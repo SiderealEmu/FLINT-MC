@@ -1,0 +1,51 @@
+test The watchman has news
+  Alex joins as an operator
+  Alex runs /watchman
+  Alex walks to 0 -60 2
+  Alex uses @e[type=mannequin]
+  Alex sees "All is quiet"
+
+test A bell calls everybody, though not all the time
+  console runs /setblock 0 -60 2 minecraft:bell
+  Alex joins
+  Steve joins at 5 -60 5
+  Alex uses 0 -60 2 on the north
+  Steve sees "Alex rings the bell!"
+  Alex hears minecraft:block.bell.use
+  Alex uses 0 -60 2 on the north
+  Alex does not hear minecraft:block.bell.use
+  wait 11 seconds
+  Alex uses 0 -60 2 on the north
+  Alex hears minecraft:block.bell.use
+
+test Note blocks are silent at night
+  console runs /setblock 0 -60 2 minecraft:note_block
+  Alex joins in survival
+  Alex uses 0 -60 2 on the north
+  Alex does not see "Hush"
+  console runs /time set midnight
+  Alex uses 0 -60 2 on the north
+  Alex sees "Hush, people sleep"
+
+test A siege, from the omen to the first wave
+  Alex joins as an operator in creative
+  console runs /setblock 3 -60 3 minecraft:white_bed[part=foot,facing=east]
+  console runs /setblock 4 -60 3 minecraft:white_bed[part=head,facing=east]
+  console runs /summon minecraft:villager 2 -60 3
+  Alex runs /siege
+  Alex sees "no village"
+  wait 20 seconds
+  Alex runs /siege 2
+  Alex sees "A siege begins!"
+  Alex sees "A raid of"
+  wait 20 seconds
+  Alex sees "Wave 1 of"
+
+test On a phone there is a button for the watchman
+  Alex joins on bedrock as an operator
+  Alex runs /watchman
+  Alex walks to 0 -60 2
+  Alex looks at @e[type=mannequin]
+  Alex sees "Any news?" on the button
+  Alex looks at 5 -60 5
+  Alex does not see "Any news?" on the button

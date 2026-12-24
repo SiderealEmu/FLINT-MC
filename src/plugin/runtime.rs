@@ -31,7 +31,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.94.0";
+pub const API_VERSION: &str = "0.95.0";
 
 /// The plugin API itself.
 pub const API: &str = include_str!("../../plugin-sdk/wit/flint.wit");
@@ -2208,6 +2208,21 @@ impl Runtime {
         self.tell(host, Ev::FluidTouch, |b, s| b.flint_plugin_events().call_on_fluid_touch(s, entity, pos, fluid, eyes));
     }
 
+    /// A bell rings: false when a plugin keeps it from it.
+    pub fn on_bell(&mut self, host: &mut (dyn Host + 'static), bell: BlockPos, by: Option<&Entity>) -> bool {
+        self.ask(host, Ev::Bell, |b, s| b.flint_plugin_events().call_on_bell(s, bell, by))
+    }
+
+    /// The same for a note block.
+    pub fn on_note(&mut self, host: &mut (dyn Host + 'static), block: BlockPos, instrument: &str, note: u32, player: Option<&Player>) -> bool {
+        self.ask(host, Ev::Note, |b, s| b.flint_plugin_events().call_on_note(s, block, instrument, note, player))
+    }
+
+    /// (Only that it starts can be cancelled.)
+    pub fn on_raid(&mut self, host: &mut (dyn Host + 'static), raid: &Raid, step: RaidStep, player: Option<&Player>) -> bool {
+        self.ask(host, Ev::Raid, |b, s| b.flint_plugin_events().call_on_raid(s, raid, step, player))
+    }
+
     pub fn on_dismount(&mut self, host: &mut (dyn Host + 'static), rider: &Entity, vehicle: Option<&Entity>) {
         self.tell(host, Ev::Dismount, |b, s| b.flint_plugin_events().call_on_dismount(s, rider, vehicle));
     }
@@ -3216,6 +3231,29 @@ impl server::Host for State {
 
     fn killer(&mut self, id: i32) -> Option<i32> {
         self.host().killer(id)
+    }
+
+    fn set_touch_button(&mut self, id: i32, text: Option<String>) -> Result<(), String> {
+        if text.as_ref().is_some_and(|t| t.chars().count() > 64 || t.chars().any(char::is_control)) {
+            return Err("a button holds up to 64 characters in one line".into());
+        }
+        self.host().set_touch_button(id, text)
+    }
+
+    fn touch_button(&mut self, id: i32) -> Option<String> {
+        self.host().touch_button(id)
+    }
+
+    fn raids(&mut self, dimension: Dimension) -> Vec<Raid> {
+        self.host().raids(dimension)
+    }
+
+    fn start_raid(&mut self, at: BlockPos, omen: u32) -> Result<Raid, String> {
+        self.host().start_raid(at, omen)
+    }
+
+    fn stop_raid(&mut self, dimension: Dimension, id: i32) -> bool {
+        self.host().stop_raid(dimension, id)
     }
 
     fn spawn_reason(&mut self, id: i32) -> Option<String> {

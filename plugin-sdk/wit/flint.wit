@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.94.0;
+package flint:plugin@0.95.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -3102,6 +3102,45 @@ interface types {
         when-full: bool,
     }
 
+    /// A raid on a village.
+    record raid {
+        /// Its number, by which `stop-raid` knows it.
+        id: s32,
+        /// The middle of it. It moves when the village there is gone and another part is near.
+        center: block-pos,
+        state: raid-state,
+        /// Which wave came last; 0 before the first one.
+        wave: u32,
+        /// How many there will be, the one that a strong omen adds among them.
+        waves: u32,
+        /// How strong the omen was that brought it, 1 to 5.
+        omen: u32,
+        /// The entities of the wave that are still in it. (Some may be where nothing is loaded.)
+        raiders: list<s32>,
+        /// The UUIDs of the players who killed a raider: the heroes, if it is won.
+        heroes: list<string>,
+    }
+
+    enum raid-state {
+        ongoing,
+        /// Won or lost, and the bar still says so, for half a minute.
+        won,
+        lost,
+    }
+
+    /// What `on-raid` tells of.
+    enum raid-step {
+        /// Somebody's omen brings it. The first wave comes 15 seconds later.
+        starts,
+        wave,
+        won,
+        /// Nothing is left of the village.
+        lost,
+        /// Called off: by a command or a plugin, by peaceful difficulty, because the village was gone
+        /// before the first wave came, or because it took 40 minutes.
+        stopped,
+    }
+
     /// What a player who is away was like when they left (`get-away-player`).
     record away-player {
         uuid: string,
@@ -3759,7 +3798,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, ban, operator, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
+    use types.{camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -4408,6 +4447,31 @@ interface server {
     /// seconds, or else the mob that did. In `on-death` that is the killer, also of someone who was
     /// pushed off a cliff. None when nobody did, and for one who left.
     killer: func(id: s32) -> option<s32>;
+    /// What the button says with which players on touch screens use a mob, a person or another player.
+    ///
+    /// On a phone or a tablet a tap on somebody is a blow. To use them, which is
+    /// `on-interact-entity`, players press a button that their game has only while the server says
+    /// what stands on it. For what the game itself does with a mob Flint says it (Milk, Trade), and
+    /// "Talk" for people who are no players while some plugin has `on-interact-entity`. For all else
+    /// that your plugin makes of a click it has to be said here, or nobody can do it on a phone.
+    ///
+    /// `text` takes the place of the game's own word. It is a short text, or a key of Bedrock's own
+    /// texts, which every player reads in their language: `action.interact.opencontainer` (Open),
+    /// `action.interact.talk` (Talk), `action.interact.trade`, `action.interact.ride.horse` (Ride),
+    /// `action.interact.use` (Use Item). An empty one: no button. None: as the game has it. Mobs keep it when
+    /// they are saved, players until they leave. Whoever plays with a mouse or a controller, and
+    /// everybody on Java, sees nothing of it and needs none.
+    set-touch-button: func(id: s32, text: option<string>) -> result<_, string>;
+    /// What `set-touch-button` gave them.
+    touch-button: func(id: s32) -> option<string>;
+    /// The raids of a dimension.
+    raids: func(dimension: dimension) -> list<raid>;
+    /// Bring a raid on the village at a place, as a player's omen does. `omen` is 1 to 5: from 2 on
+    /// there is one more wave, and the raiders have better weapons. Fails where no village is, where one
+    /// goes on already, and where the game rule `raids` or the difficulty is against it.
+    start-raid: func(at: block-pos, omen: u32) -> result<raid, string>;
+    /// Call a raid off. The raiders stay. False when there is no such raid.
+    stop-raid: func(dimension: dimension, id: s32) -> bool;
     /// What a mob holds and wears, in the order of `equipment-slot`: main hand, off hand,
     /// feet, legs, chest, head. An empty list for players (`inventory` has theirs) and for
     /// anything that is not alive.
@@ -5219,7 +5283,7 @@ interface server {
 /// Events the server tells a plugin about. Each returns an `outcome`; events that can be
 /// cancelled say so.
 interface events {
-    use types.{tcp-event, npc-skin, wanted-chunk, chunk-outcome, job-end, enchant-offer, enchant-outcome, machine-outcome, amount-outcome, made, made-outcome, slot-change, data-holder, blow, hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, drops, drops-outcome, player-drops, player-drops-outcome, heal-cause, heal-outcome, experience-outcome, effect, equipment-slot, form-response, menu-click, http-response, known-player, ban, operator, socket-event, found-place, announcement, teleport-cause, weather, structure-click, structure-hit, reply};
+    use types.{tcp-event, npc-skin, wanted-chunk, chunk-outcome, job-end, enchant-offer, enchant-outcome, machine-outcome, amount-outcome, made, made-outcome, slot-change, data-holder, blow, hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, drops, drops-outcome, player-drops, player-drops-outcome, heal-cause, heal-outcome, experience-outcome, effect, equipment-slot, form-response, menu-click, http-response, known-player, ban, operator, raid, raid-step, socket-event, found-place, announcement, teleport-cause, weather, structure-click, structure-hit, reply};
 
     // ----- players coming and going -----
 
@@ -5543,6 +5607,19 @@ interface events {
     /// they touch, `eyes` says whether their eyes are under, too. A player comes as a
     /// `minecraft:player` entity whose id is their player id. Spectators touch nothing.
     on-fluid-touch: func(entity: entity, pos: block-pos, fluid: string, eyes: bool) -> outcome;
+    /// A bell is about to ring: `by` clicked on it or shot at it, or is a villager who warns of a raid
+    /// (a player comes as a `minecraft:player` entity whose id is their player id), or none for
+    /// redstone. Cancel: it does not, and nobody hears it.
+    on-bell: func(bell: block-pos, by: option<entity>) -> outcome;
+    /// A note block is about to play: `player` clicked on it or hit it, none for redstone. `note` is
+    /// 0 to 24, half a tone each, `instrument` what the block says (`harp`, `bass`, `bell`, or `zombie`
+    /// and the like for the head on it). Cancel: it is silent, and can be made to play something else.
+    /// (A click tunes it a note higher all the same.)
+    on-note: func(block: block-pos, instrument: string, note: u32, player: option<player>) -> outcome;
+    /// A raid begins, goes on or ends. When a player's omen is about to bring one (`starts`), that is
+    /// `player`, and it can be cancelled: then there is no raid, and the omen is used up. There is no
+    /// player with all the rest, nor with a raid that a plugin started.
+    on-raid: func(raid: raid, step: raid-step, player: option<player>) -> outcome;
     /// Somebody was banned, or their ban was lifted (`lifted`): by a command, a plugin (this one
     /// too) or a tool that manages the server. Not when a ban's time is up.
     on-ban: func(ban: ban, lifted: bool) -> outcome;

@@ -324,6 +324,9 @@ mod structure_shot_tests;
 #[cfg(test)]
 mod structure_solid_tests;
 mod structure_contents;
+mod plugin_raids;
+#[cfg(test)]
+mod plugin_raid_tests;
 mod plugin_reads;
 mod plugin_rights;
 #[cfg(test)]
