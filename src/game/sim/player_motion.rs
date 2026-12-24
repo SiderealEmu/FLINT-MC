@@ -11,7 +11,7 @@
 use super::update::P;
 use super::*;
 use crate::data::blocks::{flag, registry};
-use crate::game::combat::{self, Flavor, Owed};
+use crate::game::combat::{self, Flavor, Footing, Owed};
 use crate::game::damage::DamageKind;
 use crate::game::effect;
 use crate::game::player::Doing;
@@ -331,8 +331,8 @@ impl Sim {
         let Some(p) = self.players.get_mut(&id) else { return NOT };
         p.melee.server_vel = m.vel;
         p.melee.slid = m.moved;
-        p.melee.grounded = m.grounded;
         if m.asked[1] != 0.0 {
+            p.stands(m.grounded, pos, m.moved);
             p.melee.stopped_below = m.grounded;
         }
         p.env.held = [0.0; 3];
@@ -409,7 +409,7 @@ impl Sim {
         let Some(p) = self.players.get_mut(&id) else { return };
         p.tracker.bounced = true;
         let Some(p) = self.players.get(&id) else { return };
-        let (under, _) = self.player_support(at, p.width(), true);
+        let (under, _) = self.player_support(at, p.width(), Some(Footing { at, came: [0.0; 3] }));
         let state = self.bs([under[0], (at[1] - 0.2_f32 as f64).floor() as i32, under[2]]);
         if registry().block_of(state).name == "shelf_mushroom" {
             let below = [under[0], (at[1] - 0.500001_f32 as f64).floor() as i32, under[2]];
@@ -475,7 +475,9 @@ impl Sim {
             after = [0.0; 3];
         }
         if after[0] != 0.0 || after[2] != 0.0 {
-            let f = self.block_speed_at(p, [at[0] + moved[0], at[1] + moved[1], at[2] + moved[2]], grounded) as f64;
+            let to = [at[0] + moved[0], at[1] + moved[1], at[2] + moved[2]];
+            let footing = if asked[1] != 0.0 { grounded.then_some(Footing { at: to, came: moved }) } else { p.footing() };
+            let f = self.block_speed_at(p, to, footing) as f64;
             (after[0], after[2]) = (after[0] * f, after[2] * f);
         }
         let wall = hit[0] || hit[2];
@@ -511,7 +513,7 @@ impl Sim {
         } else {
             // `travelInAir`.
             let slip = if was_grounded && (after[0] != 0.0 || after[2] != 0.0) {
-                motion::modified_friction(motion::block_friction(self.player_moves_on(p, at, true)), p.attr(attr::FRICTION_MODIFIER) as f32)
+                motion::modified_friction(motion::block_friction(self.player_moves_on(p, at, p.footing())), p.attr(attr::FRICTION_MODIFIER) as f32)
             } else {
                 1.0
             };
@@ -544,10 +546,12 @@ impl Sim {
         }
         let (crouching, swimming, in_water, vel) = (p.stance.pose == super::super::stance::pose::CROUCHING, p.stance.swimming, p.env.in_water, p.melee.server_vel);
         let (mut e, width) = (p.emit, p.width());
+        // (Only a move up or down looks for what holds it up now.)
+        let footing = if d[1] != 0.0 { grounded.then_some(Footing { at, came: d }) } else { p.footing() };
         let mut support = None;
         let mut climbed = 0.0;
         if d[1] != 0.0 {
-            let s = self.player_support(at, width, grounded);
+            let s = self.player_support(at, width, footing);
             if motion::climbable_state(s.1) {
                 climbed = d[1];
             }
@@ -556,7 +560,7 @@ impl Sim {
         e.move_dist += ((d[0] * d[0] + d[2] * d[2] + climbed * climbed).sqrt() * 0.6_f32 as f64) as f32;
         let mut step = None;
         if e.move_dist > e.next_step {
-            let (on, state) = support.unwrap_or_else(|| self.player_support(at, width, grounded));
+            let (on, state) = support.unwrap_or_else(|| self.player_support(at, width, footing));
             if !registry().info(state).has(flag::AIR) {
                 let walks = |s: u16| (grounded || motion::climbable_state(s) || crouching && d[1] == 0.0) && !swimming && !registry().info(s).has(flag::AIR);
                 // `getOnPosLegacy`: the block a little further down (under a carpet) sounds.

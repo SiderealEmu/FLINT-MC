@@ -81,6 +81,11 @@ pub fn keys() -> Option<Keys> {
     SERVICES.get()?.state.borrow().keys.clone()
 }
 
+/// `MinecraftServer.usesAuthentication`: clients get their chat key only if the login packet says so.
+pub fn online() -> bool {
+    SERVICES.get().is_some()
+}
+
 /// `DedicatedServer.enforceSecureProfile`: the setting is on, the server is in online mode
 /// and can check chat keys.
 pub fn enforce_secure_chat() -> bool {

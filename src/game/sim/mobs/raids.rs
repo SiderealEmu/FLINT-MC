@@ -26,6 +26,8 @@ use crate::game::mob::types_gen::{self, id as ty};
 use crate::game::mob::view::{BlockView, HM_WORLD_SURFACE, Region};
 use crate::game::mob::{self as mob, Action, Difficulty, Mob, Rng, Scene, SpawnReason};
 use crate::game::sim::Sim;
+use crate::game::sim::plugins::api_pos;
+use crate::plugin::{self as pl, RaidStep};
 use crate::game::{Edition, Event};
 use crate::nbt::{Compound, Tag};
 use crate::text::Text;
@@ -528,10 +530,74 @@ impl Sim {
     /// `Raid.stop`.
     fn raid_stop(&mut self, id: i32) {
         self.raid_bar_clear(id);
+        if self.mobs.raids.list.get(&id).is_some_and(|r| r.status == Status::Ongoing) {
+            self.plugin_raid(id, RaidStep::Stopped);
+        }
         if let Some(r) = self.raid_mut(id) {
             r.active = false;
             r.status = Status::Stopped;
         }
+    }
+
+    // ------------------------------------------------------------- for plugins
+
+    /// The raids of this level that are not over yet.
+    pub(in crate::game::sim) fn raid_ids(&mut self) -> Vec<i32> {
+        self.load_raids();
+        self.mobs.raids.list.iter().filter(|(_, r)| r.status != Status::Stopped).map(|(&id, _)| id).collect()
+    }
+
+    pub(in crate::game::sim) fn api_raid(&self, id: i32) -> Option<pl::Raid> {
+        let r = self.mobs.raids.list.get(&id)?;
+        Some(pl::Raid {
+            id,
+            center: api_pos(r.center, self.dim()),
+            state: match r.status {
+                Status::Victory => pl::RaidState::Won,
+                Status::Loss => pl::RaidState::Lost,
+                Status::Ongoing | Status::Stopped => pl::RaidState::Ongoing,
+            },
+            wave: r.groups_spawned as u32,
+            waves: (r.groups + r.has_bonus_wave() as i32) as u32,
+            omen: r.omen_level as u32,
+            raiders: r.waves.values().flatten().map(|m| m.id).collect(),
+            heroes: r.heroes.iter().map(Uuid::to_string).collect(),
+        })
+    }
+
+    /// A plugin calls a raid off. False when there is none with this number.
+    pub(in crate::game::sim) fn raid_called_off(&mut self, id: i32) -> bool {
+        let there = self.raid_ids().contains(&id);
+        if there {
+            self.raid_stop(id);
+        }
+        there
+    }
+
+    /// A plugin brings a raid with an omen of this level on the village at `pos`.
+    pub(in crate::game::sim) fn raid_by_plugin(&mut self, pos: [i32; 3], omen: i32) -> Result<i32, String> {
+        if self.s.difficulty == 0 {
+            return Err("there are no raids on peaceful difficulty".into());
+        }
+        if !self.rules.bool("raids") {
+            return Err("the game rule raids is off".into());
+        }
+        if !self.env(Attr::CAN_START_RAID, pos).as_bool() {
+            return Err("no raids come here".into());
+        }
+        if !self.mobs.poi.is_village(pos) {
+            return Err("there is no village".into());
+        }
+        self.load_raids();
+        let center = self.raid_center(pos);
+        if raid_at(&self.mobs.raids.list, center).is_some() {
+            return Err("a raid goes on there already".into());
+        }
+        let id = self.new_raid(center);
+        self.mobs.raids.list.get_mut(&id).unwrap().omen_level = omen;
+        self.mobs.raids.dirty = true;
+        self.plugin_raid(id, RaidStep::Starts);
+        Ok(id)
     }
 
     // ------------------------------------------------------------- bells
@@ -692,6 +758,7 @@ impl Sim {
         if !self.mobs.poi.is_village(center) {
             if self.mobs.raids.list[&id].groups_spawned > 0 {
                 self.raid_mut(id).unwrap().status = Status::Loss;
+                self.plugin_raid(id, RaidStep::Lost);
             } else {
                 self.raid_stop(id);
             }
@@ -771,6 +838,7 @@ impl Sim {
             } else {
                 r.status = Status::Victory;
                 self.raid_heroes(id);
+                self.plugin_raid(id, RaidStep::Won);
             }
         }
         self.mobs.raids.dirty = true;
@@ -920,6 +988,7 @@ impl Sim {
             r.wave_spawn_pos = None;
             r.groups_spawned += 1;
         }
+        self.plugin_raid(id, RaidStep::Wave);
         self.raid_update_bar(id, None);
         self.mobs.raids.dirty = true;
         drop(scene);
@@ -1021,6 +1090,29 @@ impl Sim {
             return None;
         }
         self.load_raids();
+        let center = self.raid_center(pos);
+        let there = raid_at(&self.mobs.raids.list, center);
+        let id = there.unwrap_or_else(|| self.new_raid(center));
+        let r = self.raid_mut(id)?;
+        if !r.started || r.omen_level < 5 {
+            // `absorbRaidOmen`.
+            r.omen_level = (r.omen_level + amp as i32 + 1).clamp(0, 5);
+            let first = r.groups_spawned == 0;
+            if there.is_none() && !self.plugin_raid_starts(id, player) {
+                self.mobs.raids.list.remove(&id);
+                return None;
+            }
+            if first {
+                self.award_custom(player, crate::game::stats::custom::RAID_TRIGGER, 1);
+                self.adv_player(player, crate::game::sim::commands::triggers::kind::VOLUNTARY_EXILE);
+            }
+        }
+        self.mobs.raids.dirty = true;
+        Some(id)
+    }
+
+    /// The middle of the occupied village places within 64 blocks, or `pos`.
+    fn raid_center(&self, pos: [i32; 3]) -> [i32; 3] {
         let mut sum = [0.0f64; 3];
         let mut n = 0;
         for rec in self.mobs.poi.in_range(|k| k.is_village(), pos, 64, Occupancy::IsOccupied) {
@@ -1029,28 +1121,15 @@ impl Sim {
             }
             n += 1;
         }
-        let center = if n > 0 { sum.map(|v| (v / n as f64).floor() as i32) } else { pos };
-        let id = match raid_at(&self.mobs.raids.list, center) {
-            Some(id) => id,
-            None => {
-                let d = self.mob_env().difficulty;
-                self.mobs.raids.next_id += 1;
-                let id = self.mobs.raids.next_id;
-                self.mobs.raids.list.insert(id, Raid::new(center, d, Rng::seeded(fastrand::u64(..))));
-                id
-            }
-        };
-        let r = self.raid_mut(id)?;
-        if !r.started || r.omen_level < 5 {
-            // `absorbRaidOmen`.
-            r.omen_level = (r.omen_level + amp as i32 + 1).clamp(0, 5);
-            if r.groups_spawned == 0 {
-                self.award_custom(player, crate::game::stats::custom::RAID_TRIGGER, 1);
-                self.adv_player(player, crate::game::sim::commands::triggers::kind::VOLUNTARY_EXILE);
-            }
-        }
-        self.mobs.raids.dirty = true;
-        Some(id)
+        if n > 0 { sum.map(|v| (v / n as f64).floor() as i32) } else { pos }
+    }
+
+    fn new_raid(&mut self, center: [i32; 3]) -> i32 {
+        let d = self.mob_env().difficulty;
+        self.mobs.raids.next_id += 1;
+        let id = self.mobs.raids.next_id;
+        self.mobs.raids.list.insert(id, Raid::new(center, d, Rng::seeded(fastrand::u64(..))));
+        id
     }
 
     /// Whether Bad Omen turns into Raid Omen for a player here (`BadOmenMobEffect`): not a

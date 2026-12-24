@@ -1,0 +1,49 @@
+test A click in the shop takes one, a shift-click sixteen
+  Alex joins
+  Alex runs /shop
+  Alex sees "Shop" in the menu
+  Alex sees "Free bread" in the menu
+  Alex clicks "Free bread"
+  Alex sees "You took 1 bread"
+  Alex has 1 minecraft:bread
+  Alex clicks "Free torches" with shift
+  Alex has 16 minecraft:torch
+  Alex sees "Clicks: 2" in the menu
+  Alex clicks "Close"
+  Alex sees "Come again (3 clicks)"
+
+test What is in the backpack is there again
+  Alex joins
+  console runs /give Alex minecraft:diamond 5
+  Alex has 5 minecraft:diamond
+  Alex runs /backpack
+  Alex clicks minecraft:diamond in the inventory with shift
+  Alex sees "Diamond" in the menu
+  Alex closes
+  Alex has no minecraft:diamond
+  the server restarts
+  Alex joins
+  Alex runs /backpack
+  Alex clicks "Diamond" with shift
+  Alex has 5 minecraft:diamond
+
+test The bar at the top fills up
+  Alex joins
+  Alex runs /hud
+  Alex sees "Player: Alex" in the sidebar
+  Alex sees "Charging: 00%" in the boss bar
+  wait 2 seconds
+  Alex sees "Charging: 20%" in the boss bar
+  Alex runs /hud off
+  Alex does not see "Charging" in the boss bar
+  Alex does not see "Player: Alex" in the sidebar
+
+test The rules are a book
+  Alex joins
+  Alex runs /rules
+  Alex sees "Be kind." in the book
+
+test A toast
+  Alex joins
+  Alex runs /toast
+  Alex sees "Kit ready" as a toast

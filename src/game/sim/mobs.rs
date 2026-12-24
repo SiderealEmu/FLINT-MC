@@ -96,6 +96,9 @@ pub(super) struct Mobs {
     pub watched_from: FxHashMap<i32, (i32, i32)>,
     /// The level's random for spawning.
     rng: mob::Rng,
+    /// The dice of the next tick's natural spawning, and what the crew has found out about it.
+    next_dice: Option<u64>,
+    pub early_spawns: Option<spawner::Early>,
     /// Points of interest (job blocks, beds, bells...) of the chunks whose entities are in
     /// the world: read and written with them (`poi.rs`).
     pub poi: mob::poi::Poi,

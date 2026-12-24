@@ -17,10 +17,11 @@ Flint is a Minecraft server built from scratch in Rust. It is made to use as lit
 memory and bandwidth as possible. Java Edition and Bedrock Edition players join the same
 world directly, with no proxy and no plugins needed.
 
-It runs on Windows, macOS and Linux as a single file (45 to 60 MB). You don't need to install
+It runs on Windows, macOS and Linux as a single file (45 to 65 MB). You don't need to install
 Java.
 
-Supports **Java Edition 26.4.1** and **Bedrock Edition 1.26.71**.
+Supports **Java Edition 26.4.1** and **Bedrock Edition 1.26.71**. Java players on 26.1 to 26.4
+can join too, with nothing to install ([how](docs/older-java.md)).
 
 ## Why Flint?
 
@@ -70,14 +71,15 @@ blocks feel like real ones and can show a server's own lighting and shadows.
 <!-- benchmark:start (written by bench/compare.py) -->
 | | Flint | Vanilla | Paper | Pumpkin |
 |---|---:|---:|---:|---:|
-| Starting up with a new world | 0.97 s | 11.2 s | 15.6 s | **0.14 s** |
-| Memory with nobody online | **77 MB** | 1,083 MB | 1,406 MB | 78 MB |
-| CPU with 100 players | **25 %** | 336 % | 313 % | 177 % |
-| Memory with 100 players | **245 MB** | 1,685 MB | 1,866 MB | 550 MB |
-| Time per game tick with 100 players | **6.7 ms** | 80.9 ms | 51.2 ms | 28.9 ms |
-| CPU with 10 players flying over new land | 225 % | 311 % | 199 % | **194 %** |
+| Starting up with a new world | **0.02 s** | 9.5 s | 12.0 s | 0.04 s |
+| Until the first player is in the new world | **0.30 s** | 11.7 s | 15.4 s | 0.76 s |
+| Memory with nobody online | **57 MB** | 1,095 MB | 1,414 MB | 82 MB |
+| CPU with 100 players | **24 %** | 335 % | 323 % | 166 % |
+| Memory with 100 players | **137 MB** | 1,728 MB | 1,726 MB | 540 MB |
+| Time per game tick with 100 players | **5.5 ms** | 56.5 ms | 43.9 ms | 27.1 ms |
+| CPU with 10 players flying over new land | **123 %** | 293 % | 206 % | 168 % |
 
-Measured on December 23, 2026 with bots on a normal world; 100 % CPU is one
+Measured on December 24, 2026 with bots on a normal world; 100 % CPU is one
 core fully busy. Flint does not do everything vanilla does yet. The [benchmark page](docs/benchmarks.md)
 is updated every week and has more numbers and how they are measured.
 <!-- benchmark:end -->

@@ -58,7 +58,7 @@ fn save_report(line: &str, online: usize) -> std::io::Result<std::path::PathBuf>
 }
 
 /// Today's date (`yyyy-MM-dd`) and time (`HH:mm:ss`) in UTC.
-fn utc_now() -> (String, String) {
+pub fn utc_now() -> (String, String) {
     let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
     civil(secs)
 }

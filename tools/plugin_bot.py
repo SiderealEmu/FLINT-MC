@@ -6837,8 +6837,9 @@ def sheriff(op, user, out, folder):
     expect('[Sheriff] PlugUser may come in again' in said(op), f'a pardon by the console is heard of ({said(op)})')
     user = comes(); expect(user.id is not None, 'and they are back in')
 
-    # A ban that ends by itself.
-    op.run('timeout PlugUser 3s calm down'); why = leaves(user)
+    # A ban that ends by itself. (Who has just come in reads what is still on its way first: answering that on a line
+    # that is closed already would lose the reason.)
+    user.pump(0.5); op.run('timeout PlugUser 3s calm down'); why = leaves(user)
     user = comes(); out_now = user.id is None
     op.pump(3.2); user = comes()
     expect('calm down' in why and out_now and user.id is not None, f'a timeout ends by itself ({why}, {out_now})')

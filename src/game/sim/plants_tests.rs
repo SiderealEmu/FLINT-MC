@@ -373,3 +373,88 @@ fn dispensers_use_bone_meal() {
     s.pulse([0, -60, 1]);
     assert_eq!(s.count_of([0, -60, 0], "bone_meal"), 2);
 }
+
+/// A small wild world where much grows, and mobs turn up at night, while blocks change and players
+/// walk and jump about: what it comes to, tick by tick.
+fn wilds(name: &str, seed: u64, never: bool) -> (Vec<String>, usize) {
+    let mut s = sim(name);
+    s.mobs.luck.never = never;
+    s.blocks.never = never;
+    let mut rng = fastrand::Rng::with_seed(seed);
+    let ground = ["dirt", "dirt", "grass_block", "grass_block", "grass_block", "mycelium", "farmland", "sand", "stone", "ice", "water", "crimson_nylium"].map(|n| st(n, &[]));
+    let above = [st("wheat", &[("age", "2")]), st("oak_leaves", &[("distance", "7")]), st("oak_leaves", &[("distance", "3")]), st("snow", &[]), st("stone", &[]), st("sugar_cane", &[]), st("oak_sapling", &[]), st("glowstone", &[])];
+    for x in -32..48 {
+        for z in -32..48 {
+            s.world.set_block(x, -61, z, ground[rng.usize(0..ground.len())]);
+            if rng.u8(0..8) == 0 {
+                s.world.set_block(x, -60 + rng.i32(0..3), z, above[rng.usize(0..above.len())]);
+            }
+        }
+    }
+    s.rules.set("random_tick_speed", 40);
+    s.rules.set("spawn_mobs", 1);
+    s.rules.set("advance_time", 0);
+    s.set_clock(crate::game::time::OVERWORLD, 18000);
+    // (Nobody waits for the disk: when a chunk and its mobs are there decides who can turn up.)
+    for (x, z) in (-14..=14).flat_map(|x| (-14..=14).map(move |z| (x, z))) {
+        s.mobs.all_in_play((x, z));
+        while !s.world.load_if_ready(crate::world::ChunkPos { x, z }) {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+    let mut ids = Vec::new();
+    let mut heard = Vec::new();
+    for at in [[-30.5, -50.0, -30.5], [44.5, -50.0, 40.5]] {
+        let (id, rx) = super::environment_tests::join(&mut s, at);
+        s.players.get_mut(&id).unwrap().gamemode = 1;
+        ids.push(id);
+        heard.push(rx);
+    }
+    let (mut seen, mut most) = (Vec::new(), 0);
+    for tick in 0..100 {
+        for _ in 0..rng.usize(0..6) {
+            let p = [rng.i32(-32..48), -61 + rng.i32(0..3), rng.i32(-32..48)];
+            let state = if rng.bool() { 0 } else { ground[rng.usize(0..ground.len())] };
+            s.set_block_flags(p, state, fl::ALL);
+        }
+        for &id in &ids {
+            let far = if rng.u8(0..12) == 0 { 30.0 } else { 1.0 };
+            let p = &mut s.players.get_mut(&id).unwrap().snap.pos;
+            (p.x, p.z) = ((p.x + (rng.f64() - 0.5) * far).clamp(-31.0, 47.0), (p.z + (rng.f64() - 0.5) * far).clamp(-31.0, 47.0));
+        }
+        if tick == 50 {
+            s.rules.set("random_tick_speed", 25);
+        }
+        s.run_tick();
+        let mobs: Vec<String> = s.mobs.list.values().map(|m| format!("{} {} {:?}", m.id, m.t.name, m.pos)).collect();
+        let mut blocks = 0u64;
+        for x in -34..50 {
+            for z in -34..50 {
+                for y in -62..-54 {
+                    blocks = (blocks ^ s.world.get_block(x, y, z) as u64).wrapping_mul(0x100_0000_01b3).rotate_left(23);
+                }
+            }
+        }
+        most = most.max(mobs.len());
+        seen.push(format!("tick {tick} dice {} blocks {blocks:x}\n{}", fastrand::get_seed(), mobs.join("\n")));
+    }
+    assert_eq!((s.eng.living.looks_ahead(), s.mobs.early_spawns.is_some()), (!never, !never));
+    (seen, most)
+}
+
+/// What the crew looks up a tick early changes nothing: neither what grows nor who turns up.
+#[test]
+fn many_threads_let_the_same_things_grow_as_one() {
+    let mut most = 0;
+    for seed in std::env::var("WILDS").map_or(1..4, |s| s.parse::<u64>().map_or(1..4, |n| n..n + 40)) {
+        fastrand::seed(seed);
+        let (one, _) = wilds("wilds-one", seed, true);
+        fastrand::seed(seed);
+        let (many, mobs) = wilds("wilds-many", seed, false);
+        for (a, b) in one.iter().zip(&many) {
+            assert!(a == b, "seed {seed}:\none thread:   {a}\nmany threads: {b}");
+        }
+        most = most.max(mobs);
+    }
+    assert!(most > 5, "only {most} mobs came");
+}

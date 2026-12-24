@@ -1496,7 +1496,7 @@ impl Conn {
                 let kind = r.zz32().map_err(derr)?;
                 let screen = if r.bool().map_err(derr)? { Some(r.u32_le().map_err(derr)?) } else { None };
                 if kind == 2 && screen == Some(self.loading_screen) {
-                    self.game.send(ToGame::Move { id: self.id, pos: self.pos, placed: self.placed });
+                    self.game.send(ToGame::Move { id: self.id, pos: self.pos, placed: self.placed, turns: false });
                 }
             }
             // The client says it is leaving (some clients send this instead of RakNet's own notice).
@@ -2763,7 +2763,7 @@ impl Conn {
         let stopped = !stale && std::mem::replace(&mut self.stepping, moved) && !moved;
         if self.stage == Stage::Playing && !stale && (moved || turned || stopped || on_ground != self.pos.on_ground) {
             self.pos = pos;
-            self.game.send(ToGame::Move { id: self.id, pos, placed: self.placed });
+            self.game.send(ToGame::Move { id: self.id, pos, placed: self.placed, turns: false });
             if moved {
                 self.update_chunks();
             }
@@ -2797,7 +2797,8 @@ impl Conn {
                 // As PocketMine reads them: the client also sends ContinueDestroyBlock for the
                 // block it is already breaking, which must not start it over.
                 let dig = match action {
-                    ACTION_START_BREAK | ACTION_CONTINUE_DESTROY_BLOCK if self.attacked == pos && !(attacked_before && action == ACTION_START_BREAK) => None,
+                    ACTION_CONTINUE_DESTROY_BLOCK if self.attacked == pos => Some(Dig::Side),
+                    ACTION_START_BREAK if self.attacked == pos && !attacked_before => None,
                     ACTION_START_BREAK | ACTION_CONTINUE_DESTROY_BLOCK => {
                         attacked_before = false;
                         self.attacked = pos;

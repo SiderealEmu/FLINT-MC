@@ -32,6 +32,10 @@ npx flint-plugin build --watch --out /path/to/server/plugins/my-plugin.wasm
 
 (`/plugins reload` puts the new file to use.)
 
+`flint --test-plugin` in the plugin's folder plays its tests, without a game: files in `tests` that
+say in plain words what players do and see
+([Testing a plugin](../README.md#testing-a-plugin)).
+
 This is what `plugin.js` can look like:
 
 ```js

@@ -69,7 +69,7 @@ pub mod rules;
 pub mod scene;
 pub mod sequences;
 pub(crate) mod player;
-mod sim;
+pub(crate) mod sim;
 pub mod command_out;
 pub mod time;
 pub mod trade;
@@ -80,7 +80,7 @@ pub mod stats;
 pub mod trial;
 pub mod vibration;
 pub mod post;
-mod wire;
+pub(crate) mod wire;
 pub use wire::sound_id;
 
 pub use item::ItemStack;
@@ -724,7 +724,7 @@ pub enum Event {
     CommandCartScreen { entity: i32 },
     /// What the interact button of a Bedrock touch screen says for the entity the player
     /// points at (`action.interact.*`; empty: no button). Java has no such button.
-    InteractText { text: &'static str },
+    InteractText { text: std::borrow::Cow<'static, str> },
     /// Every slot of the open screen (Java slot order) and the cursor, for a full resend.
     ScreenContent { window: u8, state_id: i32, slots: Vec<ItemStack>, cursor: ItemStack },
     /// Changed slots of the open screen that are not player inventory slots.
@@ -980,6 +980,8 @@ impl std::fmt::Debug for DimChange {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Dig {
     Start,
+    /// They hit another side of the block by now.
+    Side,
     Abort,
     Finish,
     /// Said for a client that can't know how long the block takes (a plugin's, on Java): it breaks
@@ -998,8 +1000,9 @@ pub enum ToGame {
     /// properties Java viewers get.
     SetSkin { id: i32, bedrock: Option<Arc<[u8]>>, java: Option<Arc<[crate::java::auth::Property]>> },
     /// `placed`: how many times the client's connection had been put somewhere by the game
-    /// (`Event::places`) when it took this position.
-    Move { id: i32, pos: Pos, placed: u32 },
+    /// (`Event::places`) when it took this position. `turns`: which way it looks counts even
+    /// if the place is out of date by now.
+    Move { id: i32, pos: Pos, placed: u32, turns: bool },
     /// Where a client looks that has yet to answer a teleport: nothing else it says of its place
     /// counts till then.
     Turn { id: i32, yaw: f32, pitch: f32 },

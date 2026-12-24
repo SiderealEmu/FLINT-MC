@@ -1,0 +1,6 @@
+test A keeper sells things
+  Alex joins as an operator
+  Alex runs /market keeper
+  Alex walks to 0 -60 2
+  Alex uses @e[type=mannequin]
+  Alex sees "Market" in the menu

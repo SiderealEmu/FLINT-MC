@@ -1,0 +1,14 @@
+[package]
+name = "watchman"
+version = "0.1.0"
+edition = "2024"
+description = "A village that keeps watch: a watchman with news, a bell that calls everybody, quiet hours for note blocks, and sieges"
+authors = ["SiderealEmu"]
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+flint-plugin = { path = "../.." }

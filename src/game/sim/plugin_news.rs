@@ -61,6 +61,7 @@ impl Sim {
                 News::Ban(ban, lifted) => rt.on_ban(h, ban, *lifted),
                 News::Allow(who, allowed) => rt.on_allow(h, who, *allowed),
                 News::Operator(who, was) => rt.on_operator(h, who, *was),
+                News::Raid(raid, step) => _ = rt.on_raid(h, raid, *step, None),
                 News::Offer(p, plugin, number, offer) => rt.on_offer_taken(h, plugin, p, *number, *offer),
                 News::Skin(p, plugin, skin, problem) => rt.on_skin(h, plugin, p, skin, problem.as_deref()),
                 News::Menu(p, plugin, number, slots) => rt.on_menu_change(h, plugin, p, *number, slots),
