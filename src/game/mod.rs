@@ -451,6 +451,7 @@ pub struct SectionChange {
     /// `Event::BlockChanged::layer`.
     pub blocks: Vec<(u16, u16, bool)>,
     /// The packet for Java clients, made by the first that needs it.
+    #[serde(skip)]
     pub java: std::sync::OnceLock<crate::java::sections::Framed>,
 }
 
