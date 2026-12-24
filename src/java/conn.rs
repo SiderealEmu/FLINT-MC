@@ -2016,7 +2016,7 @@ impl Play {
             b.bool(!rule[1]); // respawn screen
             b.bool(rule[2]); // limited crafting
             b.extend_from_slice(&info);
-            b.bool(false); // online mode
+            b.bool(super::services::online());
             b.bool(secure); // enforces secure chat
         });
         let (difficulty, locked) = (self.difficulty, self.difficulty_locked);

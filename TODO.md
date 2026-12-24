@@ -4,7 +4,7 @@ What is left before Flint does everything vanilla Minecraft does on both edition
 comes after that. A ticked box means the work is done and on `main`. Items get ticked as work
 lands, so this page always shows where Flint stands.
 
-Last updated: 23 December 2026.
+Last updated: 24 December 2026.
 
 ## Milestones
 
@@ -923,6 +923,9 @@ for what Flint already does):
 - [x] Multi-core ticking, first part: mobs think on every core, with the same results as on one
   (`multi_core_ticking` in flint.toml turns it off)
 - [x] Multi-core ticking, second part: redstone, water and lava on every core, same results
+- [x] Players on older Java versions can join, with nothing to install: 26.1 to 26.4
+  ([how it looks to them](docs/older-java.md))
+- [ ] The same for Java 1.21 to 1.21.11 and 1.20 to 1.20.6
 - [ ] The [future additions](README.md#future-additions) in the README, in that order:
   the rest of multi-core ticking, elastic scaling, backups and rollbacks, anti-cheat, replays and
   spectating, a tiny footprint, and automatic TPS-target scaling (Flint adjusts its own

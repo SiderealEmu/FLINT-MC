@@ -87,6 +87,23 @@ impl Older {
     fn said(&mut self, id: i32, r: &mut Reader) -> DResult<()> {
         let v = self.v;
         let mut b = Vec::with_capacity(r.remaining() + 8);
+        // Where the client is after a teleport: a move that followed the answer at once until
+        // 26.3, a part of the answer since.
+        if let Some(mut answer) = self.answer.take() {
+            let there = id == sb::MOVE_PLAYER_POS_ROT;
+            if there {
+                answer.extend_from_slice(r.peek_rest().get(..32).ok_or(DecodeError("short move"))?);
+            }
+            self.say(sb::ACCEPT_TELEPORTATION, &answer);
+            if v < V1_21_4 && !std::mem::replace(&mut self.loaded, true) {
+                self.say(sb::PLAYER_LOADED, &[]);
+            }
+            if there {
+                r.skip(24)?;
+                self.turned = [r.f32_be()?, r.f32_be()?];
+                return Ok(());
+            }
+        }
         match id {
             sb::INTERACT if v < V26_1 => return self.interact(r),
             // Arms were swung by the client for whatever it did; the other hand only ever moved
@@ -157,12 +174,8 @@ impl Older {
                 b.bytes(all);
                 b.bool(std::mem::replace(&mut self.mount_y, y) == y);
             }
-            sb::ACCEPT_TELEPORTATION => {
-                let all = r.rest();
-                self.say(id, all);
-                if v < V1_21_4 && !std::mem::replace(&mut self.loaded, true) {
-                    self.say(sb::PLAYER_LOADED, &[]);
-                }
+            sb::ACCEPT_TELEPORTATION if v < V26_3 => {
+                self.answer = Some(r.rest().to_vec());
                 return Ok(());
             }
             sb::USE_ITEM if v < V1_21 => {

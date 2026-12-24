@@ -119,27 +119,6 @@ impl<'a> Turn<'a> {
         Ok(())
     }
 
-    /// Entries by a tag or one by one (`HolderSet`).
-    pub fn set(&mut self, registry: &str) -> DResult<()> {
-        let n = self.r.var()?;
-        if n == 0 {
-            self.w.var(0);
-            self.str()?;
-            return Ok(());
-        }
-        let mut l = Vec::with_capacity(n as usize - 1);
-        for _ in 1..n {
-            if let Some(there) = self.t.number(registry, self.r.var()?) {
-                if !l.contains(&there) {
-                    l.push(there);
-                }
-            }
-        }
-        self.w.var(l.len() as i32 + 1);
-        l.into_iter().for_each(|n| self.w.var(n));
-        Ok(())
-    }
-
     pub fn state(&mut self) -> DResult<i32> {
         let n = self.r.var()?;
         self.w.var(self.t.state(n));

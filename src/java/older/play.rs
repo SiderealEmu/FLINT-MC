@@ -603,7 +603,7 @@ impl Older {
             *c = p.r.f64_be()?;
         }
         let (radius, blocks) = (p.r.f32_be()?, p.r.i32_be()?);
-        let mut part = |p: &mut Turn, f: for<'x, 'y> fn(&'x mut Turn<'y>) -> DResult<()>| -> DResult<Option<Vec<u8>>> {
+        let part = |p: &mut Turn, f: for<'x, 'y> fn(&'x mut Turn<'y>) -> DResult<()>| -> DResult<Option<Vec<u8>>> {
             if !p.r.bool()? {
                 return Ok(None);
             }
@@ -745,9 +745,13 @@ impl Older {
         (0..3).try_for_each(|_| p.var().map(drop))?;
         p.bytes(3)?;
         self.spawn_info(p)?;
-        let (_online, secure) = (p.r.bool()?, p.r.bool()?);
+        if p.v >= V26_4 {
+            p.rest();
+            return Ok(true);
+        }
+        let (online, secure) = (p.r.bool()?, p.r.bool()?);
         if p.v >= V26_2 {
-            p.w.bool(_online);
+            p.w.bool(online);
         }
         if p.v >= V1_20_5 {
             p.w.bool(secure);

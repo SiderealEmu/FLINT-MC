@@ -1,4 +1,6 @@
 use super::*;
+use crate::java::packets::{JavaPut, sb};
+use crate::net::buf::Put;
 use std::collections::BTreeMap;
 
 /// Turn what the test bots recorded (a folder of tools/javabot.py's: one file for each packet)
@@ -46,5 +48,145 @@ fn turn_recordings() {
             println!("  {id}: {e} ({n} times, first {first})");
         }
         std::fs::write(format!("{to}/{protocol}.bin"), out).unwrap();
+    }
+}
+
+/// What becomes of a packet of theirs, by its name and the content that `write` gives it.
+fn asks(o: &mut Older, name: &str, write: impl Fn(&mut Vec<u8>)) -> Vec<(i32, Vec<u8>)> {
+    let id = (0..100).find(|&i| o.t.asked(Phase::Play, i) == Some(name)).unwrap_or_else(|| panic!("{}: no {name}", o.v));
+    let mut b = Vec::new();
+    write(&mut b);
+    o.inn = Phase::Play;
+    o.incoming(id, &b).unwrap_or_else(|e| panic!("{}: {name}: {}", o.v, e.0));
+    o.waiting.drain(..).collect()
+}
+
+fn bytes(write: impl Fn(&mut Vec<u8>)) -> Vec<u8> {
+    let mut b = Vec::new();
+    write(&mut b);
+    b
+}
+
+/// Today's clients have a packet of its own for a hit, and click once.
+#[test]
+fn clicks_on_mobs() {
+    let stand = crate::data::items::ENTITY_TYPES.iter().position(|&n| n == "armor_stand").unwrap() as u16;
+    let cow = crate::data::items::ENTITY_TYPES.iter().position(|&n| n == "cow").unwrap() as u16;
+    for v in protocols().filter(|&p| p < V26_1) {
+        let mut o = Older::new(v).unwrap();
+        o.kinds.extend([(5, stand), (300, cow)]);
+        let hit = |b: &mut Vec<u8>| {
+            b.var(300);
+            b.var(1);
+            b.bool(false);
+        };
+        assert_eq!(asks(&mut o, "interact", hit), [(sb::ATTACK, bytes(|b| b.var(300)))]);
+        for (target, takes) in [(5, 0), (300, 1)] {
+            let at = asks(&mut o, "interact", |b| {
+                b.var(target);
+                b.var(2);
+                [0.25, 1.0, 0.5].iter().for_each(|c| b.f32_be(*c));
+                b.var(1);
+                b.bool(true);
+            });
+            let plain = asks(&mut o, "interact", |b| {
+                b.var(target);
+                b.var(0);
+                b.var(1);
+                b.bool(true);
+            });
+            let want = bytes(|b| {
+                b.var(target);
+                b.var(1);
+                b.lp_vec3([0.25, 1.0, 0.5]);
+                b.bool(true);
+            });
+            assert_eq!([at, plain].map(|l| l.into_iter().map(|(id, b)| (id, b == want)).collect::<Vec<_>>()), if takes == 0 { [vec![(sb::INTERACT, true)], vec![]] } else { [vec![], vec![(sb::INTERACT, true)]] }, "{v}");
+        }
+        o.spectates = true;
+        assert_eq!(asks(&mut o, "interact", hit), [(sb::SPECTATOR_ACTION, bytes(|b| b.var(301)))]);
+    }
+}
+
+/// The actions of a player's hands and body have today's numbers.
+#[test]
+fn actions() {
+    for v in protocols() {
+        let mut o = Older::new(v).unwrap();
+        // START_DESTROY_BLOCK, ABORT_DESTROY_BLOCK, SWAP_ITEM_WITH_OFFHAND.
+        let swap = if v < V26_3 { 6 } else if v < V26_4 { 7 } else { 8 };
+        for (theirs, ours) in [(0, 0), (if v < V26_3 { 1 } else { 2 }, 2), (swap, 8)] {
+            let l = asks(&mut o, "player_action", |b| {
+                b.var(theirs);
+                b.bytes(&[1; 9]);
+                b.var(77);
+            });
+            let want = bytes(|b| {
+                b.var(ours);
+                b.bytes(&[1; 9]);
+                b.var(77);
+            });
+            assert_eq!(l, [(sb::PLAYER_ACTION, want)], "{v}: {theirs}");
+        }
+        let start_sprinting = if v < V1_21_6 { 3 } else { 1 };
+        let l = asks(&mut o, "player_command", |b| {
+            b.var(1);
+            b.var(start_sprinting);
+            b.var(0);
+        });
+        assert_eq!(l, [(sb::PLAYER_COMMAND, vec![1, 1, 0])], "{v}");
+    }
+}
+
+/// Which keys are down was told in three ways before 1.21.2.
+#[test]
+fn keys_that_are_down() {
+    for v in protocols().filter(|&p| p < V1_21_2) {
+        let mut o = Older::new(v).unwrap();
+        let shift = |o: &mut Older, down: bool| {
+            asks(o, "player_command", |b| {
+                b.var(1);
+                b.var(!down as i32);
+                b.var(0);
+            })
+        };
+        let steer = |o: &mut Older, left: f32, ahead: f32, more: u8| {
+            asks(o, "player_input", |b| {
+                b.f32_be(left);
+                b.f32_be(ahead);
+                b.u8(more);
+            })
+        };
+        assert_eq!(shift(&mut o, true), [(sb::PLAYER_INPUT, vec![0x20])]);
+        assert_eq!(shift(&mut o, false), [(sb::PLAYER_INPUT, vec![0])]);
+        assert_eq!(steer(&mut o, 0.98, -0.98, 1), [(sb::PLAYER_INPUT, vec![2 | 4 | 0x10])]);
+        assert_eq!(steer(&mut o, 0.98, -0.98, 1), []);
+        // Walking again: no key of the mount's is down any more, and the tick ends.
+        let l = asks(&mut o, "move_player_pos", |b| b.bytes(&[0; 25]));
+        assert_eq!(l.iter().map(|p| p.0).collect::<Vec<_>>(), [sb::PLAYER_INPUT, sb::MOVE_PLAYER_POS, sb::CLIENT_TICK_END]);
+    }
+}
+
+/// Where the client is after a teleport came in a move of its own until 26.3.
+#[test]
+fn answers_to_teleports() {
+    for v in protocols().filter(|&p| p < V26_3) {
+        let mut o = Older::new(v).unwrap();
+        o.loaded = true;
+        let accept = |b: &mut Vec<u8>| b.var(300);
+        let moved = |b: &mut Vec<u8>| {
+            [1.0, 2.0, 3.0].iter().for_each(|c| b.f64_be(*c));
+            [90.0, 45.0].iter().for_each(|a| b.f32_be(*a));
+            b.u8(1);
+        };
+        let whole = bytes(|b| {
+            accept(b);
+            moved(b);
+            b.pop();
+        });
+        assert_eq!(asks(&mut o, "accept_teleportation", accept), []);
+        assert_eq!(asks(&mut o, "move_player_pos_rot", moved), [(sb::ACCEPT_TELEPORTATION, whole)]);
+        assert_eq!(asks(&mut o, "accept_teleportation", accept), []);
+        assert_eq!(asks(&mut o, "keep_alive", |b| b.i64_be(5)), [(sb::ACCEPT_TELEPORTATION, bytes(accept)), (sb::KEEP_ALIVE, bytes(|b| b.i64_be(5)))]);
     }
 }

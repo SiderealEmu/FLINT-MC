@@ -23,7 +23,6 @@ mod turn;
 #[cfg(test)]
 mod tests;
 
-pub use said::PICK_SLOT;
 pub use tables::{Phase, Tables, of, protocols};
 
 use crate::java::packets::cb;
@@ -75,7 +74,6 @@ pub const V1_21_2: i32 = 768;
 pub const V1_21_4: i32 = 769;
 pub const V1_21_5: i32 = 770;
 pub const V1_21_6: i32 = 771;
-pub const V1_21_7: i32 = 772;
 pub const V1_21_9: i32 = 773;
 pub const V1_21_11: i32 = 774;
 pub const V26_1: i32 = 775;
@@ -113,6 +111,8 @@ pub struct Older {
     clicked: [f64; 3],
     mount_y: f64,
     loaded: bool,
+    /// The answer to a teleport that waits for the place the client is at then.
+    answer: Option<Vec<u8>>,
     spectates: bool,
 }
 
@@ -140,6 +140,7 @@ impl Older {
             out: Phase::Login,
             inn: Phase::Login,
             me: -1,
+            answer: None,
             kinds: HashMap::new(),
             orbs: HashMap::new(),
             more: Vec::new(),

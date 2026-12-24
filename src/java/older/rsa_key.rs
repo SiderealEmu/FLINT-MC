@@ -2,12 +2,12 @@
 
 use p384::elliptic_curve::common::getrandom::SysRng;
 use rsa::pkcs8::EncodePublicKey;
-use rsa::{Pkcs1v15Encrypt, RsaPrivateKey};
+use rsa::{Pkcs1v15Encrypt, PrivateKey};
 use sha1::{Digest, Sha1};
 use std::sync::OnceLock;
 
 pub struct RsaKey {
-    key: RsaPrivateKey,
+    key: PrivateKey,
     /// The public half as the packet has it (X.509).
     pub public: Vec<u8>,
 }
@@ -18,7 +18,7 @@ impl RsaKey {
     pub fn get() -> &'static RsaKey {
         static K: OnceLock<RsaKey> = OnceLock::new();
         K.get_or_init(|| {
-            let key = RsaPrivateKey::new(&mut SysRng, 1024).expect("an RSA key");
+            let key = PrivateKey::new(&mut SysRng, 1024).expect("an RSA key");
             let public = key.to_public_key().to_public_key_der().expect("an RSA key").as_bytes().to_vec();
             RsaKey { key, public }
         })
