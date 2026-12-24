@@ -134,9 +134,9 @@ fn players_keep_what_a_plugin_lets_them_keep() {
     assert_eq!(left(&mut s), (vec![("bread", 3), ("dirt", 64), ("iron_helmet", 1)], 35), "the cursed boots are gone");
     let has = |s: &Sim| s.players[&id].inv.slots.iter().enumerate().filter(|(_, s)| !s.is_empty()).map(|(i, s)| (i, s.info().name)).collect::<Vec<_>>();
     assert_eq!(has(&s), [(4, "diamond_sword"), (38, "iron_chestplate")]);
-    assert_eq!(s.players[&id].xp_level, 0);
     s.respawn(id);
     survival(&mut s, id);
+    assert_eq!(s.players[&id].xp_level, 0);
     assert_eq!(has(&s), [(4, "diamond_sword"), (38, "iron_chestplate")], "and has it as they come back");
     assert_eq!(s.players[&id].inv.slots[4], bound("diamond_sword"), "as it was");
 
@@ -167,11 +167,50 @@ fn belongings_go_where_the_answer_says() {
     assert_eq!((pos, xp), ([0.5, -60.0, 0.5], 21));
     assert_eq!(drops, [stack("dirt", 10)]);
     let p = &s.players[&id];
-    assert!(p.inv.slots.iter().all(|s| s.is_empty()) && p.xp_level == 0);
+    assert!(p.inv.slots.iter().all(|s| s.is_empty()) && p.xp_level == 3, "the levels stay until the new body comes");
     // The rule: nothing does.
     s.players.get_mut(&id).unwrap().inv.set(3, stack("dirt", 10));
     assert_eq!(s.part_with_belongings(id, true, None), ([0.5, -60.0, 0.5], vec![], 0));
     assert_eq!(s.players[&id].inv.slots[3], stack("dirt", 10));
+}
+
+/// The levels stay with the body, and the rule at rebirth says what the new one gets of what the
+/// old one still had or was given.
+#[test]
+fn a_new_body_has_nothing_of_the_old_one() {
+    let mut s = sim("drops-rebirth");
+    let (id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    survival(&mut s, id);
+    for (at_death, at_rebirth) in [(false, false), (true, false), (false, true), (true, true)] {
+        let rule = |s: &mut TestSim, keep: bool| {
+            s.rules.set("keep_inventory", keep as i32);
+            s.apply_rules();
+        };
+        rule(&mut s, at_death);
+        let p = s.players.get_mut(&id).unwrap();
+        p.inv.slots.fill(ItemStack::EMPTY);
+        p.inv.set(12, stack("dirt", 10));
+        p.xp_level = 5;
+        s.run_tick();
+        drain(&mut rx);
+        die(&mut s, id);
+        s.run_tick();
+        assert_eq!(s.players[&id].xp_level, 5);
+        // The client learns of the one slot that is empty now, and nothing of its levels.
+        let told = drain(&mut rx);
+        let slots: Vec<usize> = told.iter().filter_map(|e| if let Event::Inventory { slots, .. } = &**e { Some(slots.len()) } else { None }).collect();
+        assert_eq!(slots, if at_death { vec![] } else { vec![1] });
+        assert!(!told.iter().any(|e| matches!(**e, Event::Experience { .. })));
+        s.players.get_mut(&id).unwrap().inv.set(3, stack("stick", 1));
+        rule(&mut s, at_rebirth);
+        s.respawn(id);
+        survival(&mut s, id);
+        let p = &s.players[&id];
+        let has: Vec<_> = p.inv.slots.iter().filter(|s| !s.is_empty()).map(|s| s.info().name).collect();
+        let all = if at_death { vec!["stick", "dirt"] } else { vec!["stick"] };
+        assert_eq!((has, p.xp_level), if at_rebirth { (all, 5) } else { (vec![], 0) }, "{at_death} {at_rebirth}");
+        s.console_command("kill @e[type=!player]", false);
+    }
 }
 
 #[test]

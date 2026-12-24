@@ -5,7 +5,8 @@
 
 use super::packmeta::{self, Filter};
 use crate::game::features::{Features, Flag};
-use crate::game::{component_format, plugin_packs};
+use crate::game::predicate::json_tag;
+use crate::game::{codec, component_format, plugin_packs};
 use crate::nbt::{Compound, Tag};
 use crate::text::Text;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -255,11 +256,11 @@ pub(in crate::game::sim) fn discover(world: &Path) -> Vec<Pack> {
             };
             // (Which versions the pack itself is for does not matter, only what is said must be right.)
             let read = || {
-                let description = json_to_tag(pack.get("description").ok_or("No key description")?);
-                if let Some(e) = component_format::text(&description).err {
+                let description = pack.get("description").ok_or("No key description")?;
+                if let Some(e) = codec::of_json(|| component_format::text(&json_tag(description))).err {
                     return Err(e);
                 }
-                Ok((Text(description), packmeta::overlays(&json)?, packmeta::features(&json)?))
+                Ok((json_text(description), packmeta::overlays(&json)?, packmeta::features(&json)?))
             };
             let (description, overlays, features) = match read() {
                 Ok(read) => read,
@@ -510,6 +511,28 @@ mod tests {
         let packs = vec![mk("vanilla"), mk("file/a"), mk("file/b"), mk("file/c")];
         let sel = select(&packs, &["vanilla".into(), "file/gone".into(), "file/b".into()], &["file/c".into()], Features::VANILLA, true);
         assert_eq!(sel, vec!["vanilla", "file/b", "file/a"]);
+    }
+
+    /// A pack that does not say what it is, is none; it may say so with any kind of text.
+    #[test]
+    fn packs_say_what_they_are() {
+        let dir = std::env::temp_dir().join(format!("flint-packs-said-{}", std::process::id()));
+        let said = [
+            ("a", r#"[{"translate": "a.b", "fallback": "What"}, " ", {"text": "by me", "color": "green"}]"#),
+            ("b", r#""plain""#),
+            ("c", r#"{"text": "one", "extra": ["two", {"text": "three", "bold": true}]}"#),
+            ("d", "[]"),
+            ("e", r#"{"foo": 1}"#),
+            ("f", r#"["g", 5]"#),
+        ];
+        for (name, description) in said {
+            let pack = dir.join("datapacks").join(name);
+            std::fs::create_dir_all(&pack).unwrap();
+            std::fs::write(pack.join("pack.mcmeta"), format!(r#"{{"pack": {{"description": {description}, "min_format": 129, "max_format": 129}}}}"#)).unwrap();
+        }
+        let ids: Vec<String> = discover(&dir).into_iter().filter_map(|p| Some(p.id.strip_prefix("file/")?.to_string())).collect();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(ids, ["a", "b", "c"]);
     }
 
     /// Feature packs are never added by themselves, stay off without their experiment, and

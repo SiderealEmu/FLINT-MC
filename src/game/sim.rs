@@ -5558,11 +5558,6 @@ impl Sim {
         if shown {
             self.plugin_announce_death(id, message.clone());
         }
-        let ev = Arc::new(Event::Died { id });
-        self.players.overhear(&ev);
-        for o in self.players.values().filter(|o| o.snap.id != id || o.snap.edition == super::Edition::Java) {
-            let _ = o.tx.send(ev.clone());
-        }
         for s in drops {
             self.throw_from(id, s, true);
         }
@@ -5571,6 +5566,11 @@ impl Sim {
         }
         // `LivingEntity.die`: the death is heard (a sculk catalyst nearby takes the experience).
         self.entity_died(id, pos, xp, true);
+        let ev = Arc::new(Event::Died { id });
+        self.players.overhear(&ev);
+        for o in self.players.values().filter(|o| o.snap.id != id || o.snap.edition == super::Edition::Java) {
+            let _ = o.tx.send(ev.clone());
+        }
         self.plugin_death(id, &message.to_plain());
         self.combat_recheck(id);
         self.env_sync(id);
@@ -5626,6 +5626,7 @@ impl Sim {
             }
         }
         self.starts_over(id);
+        self.takes_over_belongings(id);
         let Some(p) = self.players.get_mut(&id) else { return };
         // It stands, however low the old one had to crouch.
         (p.stance, p.stance_shown) = Default::default();
