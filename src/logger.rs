@@ -1,9 +1,12 @@
-//! A tiny stderr logger (no extra dependencies). `FLINT_LOG=debug` for verbose output.
+//! A tiny logger (no extra dependencies): what it is told goes to stderr and into a file
+//! (`logfile`). `FLINT_LOG=debug` for verbose output.
 
 use std::io::Write;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use parking_lot::{Condvar, Mutex};
+
+use crate::logfile;
 
 struct Logger(log::LevelFilter);
 
@@ -25,8 +28,7 @@ impl log::Log for Logger {
         // One write per line: stderr is unbuffered, and during a live update the old and
         // the new process share the terminal, so a line written in pieces would mix with
         // the other process's lines.
-        let line = format!("[{h:02}:{m:02}:{s:02} {}] {}\n", r.level(), r.args());
-        SCREEN.show(line);
+        put(format!("[{h:02}:{m:02}:{s:02} {}] {}\n", r.level(), r.args()), r.level() == log::Level::Error);
         if let Some(kept) = &mut *KEPT.lock() {
             kept.push((r.level(), r.args().to_string()));
         }
@@ -34,70 +36,81 @@ impl log::Log for Logger {
     fn flush(&self) {}
 }
 
-/// Where lines go to be shown. A thread of its own writes them, because a write can take for
-/// ever: when the terminal is held (Ctrl+S), or nothing reads any more what it is piped into.
-/// The server must not wait for that. Whoever logs waits for the line to be out, so that none
-/// is missing when the process ends; but only for a moment, and not again until all is out.
-static SCREEN: Screen = Screen::new();
-
-struct Screen {
-    lines: Mutex<Lines>,
+/// Lines on their way somewhere. A thread of its own writes them, because a write can take for
+/// ever: when the terminal is held (Ctrl+S), when nothing reads any more what it is piped into,
+/// or when a disk does not answer. The server must not wait for that.
+struct Lines {
+    state: Mutex<State>,
     more: Condvar,
     out: Condvar,
 }
 
-struct Lines {
+/// The terminal. Whoever logs waits for the line to be out, so that none is missing when the
+/// process ends; but only for a moment, and not again until all is out.
+static SCREEN: Lines = Lines::new();
+
+/// The file. Only errors are waited for: the process may end right after one. The others are
+/// out at the latest when it ends as it should (`finish`).
+static FILE: Lines = Lines::new();
+
+struct State {
     waiting: Vec<String>,
     /// Their length.
     bytes: usize,
     /// Lines there was no room for.
     lost: usize,
-    /// How many lines were taken in, and how many of them are out (or lost).
+    /// How many lines were taken in, and how many of them are out.
     taken: u64,
     done: u64,
     stuck: bool,
     /// The thread that writes runs.
     writer: bool,
+    /// Nobody wants the lines.
+    off: bool,
 }
 
-impl Screen {
+impl Lines {
     /// How long a line may take before nobody waits for it any more.
     const PATIENCE: Duration = Duration::from_millis(250);
-    /// How much is kept for a screen that is stuck.
+    /// How much is kept while nothing goes out.
     const ROOM: usize = 1 << 20;
 
-    const fn new() -> Screen {
-        Screen { lines: Mutex::new(Lines { waiting: Vec::new(), bytes: 0, lost: 0, taken: 0, done: 0, stuck: false, writer: false }), more: Condvar::new(), out: Condvar::new() }
+    const fn new() -> Lines {
+        let state = State { waiting: Vec::new(), bytes: 0, lost: 0, taken: 0, done: 0, stuck: false, writer: false, off: false };
+        Lines { state: Mutex::new(state), more: Condvar::new(), out: Condvar::new() }
     }
 
-    fn show(&self, line: String) {
-        let mut l = self.lines.lock();
-        if !l.writer {
-            // (No thread to be had: better a line that may take long than none.)
-            drop(l);
-            let _ = std::io::stderr().lock().write_all(line.as_bytes());
-            return;
+    /// Take a line in, and say which one it is, for `wait`. (None goes out before `start`.)
+    fn push(&self, line: String) -> u64 {
+        let mut l = self.state.lock();
+        if l.off {
+            return 0;
         }
         if l.bytes + line.len() > Self::ROOM {
             l.lost += 1;
-            return;
+            return 0;
         }
         l.bytes += line.len();
         l.waiting.push(line);
         l.taken += 1;
-        let mine = l.taken;
         self.more.notify_one();
-        let until = std::time::Instant::now() + Self::PATIENCE;
-        while l.done < mine && !l.stuck {
-            if self.out.wait_until(&mut l, until).timed_out() && l.done < mine {
+        l.taken
+    }
+
+    fn wait(&self, line: u64, patience: Duration) {
+        let mut l = self.state.lock();
+        let until = std::time::Instant::now() + patience;
+        while l.done < line && !l.stuck && l.writer {
+            if self.out.wait_until(&mut l, until).timed_out() && l.done < line {
                 l.stuck = true;
             }
         }
     }
 
-    /// Write what comes, for as long as the process runs.
-    fn write(&self, to: &mut impl Write) {
-        let mut l = self.lines.lock();
+    /// Hand on what comes, for as long as the process runs: the lines, and how many were left
+    /// out after them.
+    fn write(&self, mut to: impl FnMut(&[String], usize)) {
+        let mut l = self.state.lock();
         loop {
             while l.waiting.is_empty() {
                 self.more.wait(&mut l);
@@ -106,27 +119,90 @@ impl Screen {
             let lost = std::mem::take(&mut l.lost);
             l.bytes = 0;
             drop(l);
-            for line in &lines {
-                let _ = to.write_all(line.as_bytes());
-            }
-            if lost > 0 {
-                let _ = to.write_all(format!("({lost} more lines are not shown: the terminal took none for a while)\n").as_bytes());
-            }
-            l = self.lines.lock();
+            to(&lines, lost);
+            l = self.state.lock();
             l.done += lines.len() as u64;
             l.stuck &= !l.waiting.is_empty();
             self.out.notify_all();
         }
     }
+
+    /// Start the thread that writes. Without one there are no lines.
+    fn start(&'static self, name: &str, to: impl FnMut(&[String], usize) + Send + 'static) {
+        let writer = std::thread::Builder::new().name(name.into()).stack_size(128 << 10).spawn(move || self.write(to));
+        let mut l = self.state.lock();
+        (l.writer, l.off) = (writer.is_ok(), writer.is_err());
+    }
+}
+
+fn to_screen(to: &mut impl Write, lines: &[String], lost: usize) {
+    for line in lines {
+        let _ = to.write_all(line.as_bytes());
+    }
+    if lost > 0 {
+        let _ = to.write_all(format!("({lost} more lines are not shown: the terminal took none for a while)\n").as_bytes());
+    }
+}
+
+fn put(line: String, matters: bool) {
+    let kept = FILE.push(line.clone());
+    if SCREEN.state.lock().off {
+        // (No thread to be had: better a line that may take long than none.)
+        let _ = std::io::stderr().lock().write_all(line.as_bytes());
+    } else {
+        SCREEN.wait(SCREEN.push(line), Lines::PATIENCE);
+    }
+    if matters {
+        FILE.wait(kept, Lines::PATIENCE);
+    }
 }
 
 /// Show text that is no log line of the server's: what a plugin prints by itself.
 pub fn show(text: String) {
-    SCREEN.show(text);
+    put(text, false);
+}
+
+/// From now on what is logged goes into a file too, with what was so far; or none of it does.
+/// `fresh`: a server starts, and does not go on where another one is (a live update).
+pub fn to_file(to: &logfile::Settings, fresh: bool) {
+    if !to.enabled {
+        let mut l = FILE.state.lock();
+        (l.off, l.waiting) = (true, Vec::new());
+        return;
+    }
+    logfile::is_mine(fresh);
+    let mut logs = logfile::Logs::new(logfile::FOLDER.into(), to, fresh);
+    FILE.start("log-file", move |lines, lost| {
+        let mut text = lines.concat();
+        if lost > 0 {
+            text.push_str(&format!("({lost} more lines are missing: they could not be written for a while)\n"));
+        }
+        if let Err(e) = logs.put(&text) {
+            // (No error: this thread would wait for itself.)
+            log::warn!("Lines are missing in {}/latest.log: {e}", logfile::FOLDER);
+        }
+    });
+}
+
+/// The files are this process's now, since it runs the server; or not any more.
+pub fn file_is_mine(mine: bool) {
+    logfile::is_mine(mine);
+    // (The thread looks when something comes. The new process writes along until the old one
+    // has let go of the files.)
+    let mark = FILE.push(String::new());
+    if !mine {
+        FILE.wait(mark, Lines::PATIENCE);
+    }
+}
+
+/// Before the process ends: see that what was logged is in the file, unless it takes too long.
+pub fn finish() {
+    let last = FILE.state.lock().taken;
+    FILE.wait(last, Duration::from_secs(2));
 }
 
 /// What was logged since somebody asked, where somebody does (`keep`).
-static KEPT: parking_lot::Mutex<Option<Vec<(log::Level, String)>>> = parking_lot::Mutex::new(None);
+static KEPT: Mutex<Option<Vec<(log::Level, String)>>> = Mutex::new(None);
 
 /// Keep what is logged from now on for `taken`: a test of a plugin reads it.
 pub fn keep() {
@@ -145,8 +221,16 @@ pub fn init() {
         Ok("error") => log::LevelFilter::Error,
         _ => log::LevelFilter::Info,
     };
-    let writer = std::thread::Builder::new().name("log".into()).stack_size(64 << 10).spawn(|| SCREEN.write(&mut std::io::stderr()));
-    SCREEN.lines.lock().writer = writer.is_ok();
+    SCREEN.start("log", |lines, lost| to_screen(&mut std::io::stderr(), lines, lost));
+    // What a thread says when it panics goes to the terminal by itself.
+    let usual = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |p| {
+        let (_, time) = crate::watchdog::utc_now();
+        let who = std::thread::current();
+        let kept = FILE.push(format!("[{time} ERROR] thread '{}' {p}\n", who.name().unwrap_or("<unnamed>")));
+        usual(p);
+        FILE.wait(kept, Lines::PATIENCE);
+    }));
     let _ = log::set_boxed_logger(Box::new(Logger(level)));
     log::set_max_level(level);
 }
@@ -176,30 +260,33 @@ mod tests {
 
     #[test]
     fn a_terminal_that_takes_nothing_holds_nobody_up() {
-        let screen: &'static Screen = Box::leak(Box::new(Screen::new()));
-        screen.lines.lock().writer = true;
+        let screen: &'static Lines = Box::leak(Box::new(Lines::new()));
         let (held, shown) = (Arc::new(Mutex::new(())), Arc::new(Mutex::new(String::new())));
         let mut terminal = Terminal { held: held.clone(), shown: shown.clone() };
-        std::thread::spawn(move || screen.write(&mut terminal));
+        // What comes before anybody writes waits, and holds nobody up either.
+        let show = |line: String| screen.wait(screen.push(line), Lines::PATIENCE);
+        show("early\n".into());
+        screen.start("test", move |lines, lost| to_screen(&mut terminal, lines, lost));
         // Usually a line is out when whoever logged it goes on.
         for i in 0..100 {
-            screen.show(format!("{i}\n"));
+            show(format!("{i}\n"));
             assert!(shown.lock().ends_with(&format!("{i}\n")));
         }
+        assert!(shown.lock().starts_with("early\n0\n"));
         let hold = held.lock();
         let started = Instant::now();
         let long = "x".repeat(1000);
         for _ in 0..3000 {
-            screen.show(format!("{long}\n"));
+            show(format!("{long}\n"));
         }
-        assert!(started.elapsed() >= Screen::PATIENCE && started.elapsed() < Screen::PATIENCE * 8, "{:?}", started.elapsed());
-        assert!(screen.lines.lock().bytes <= Screen::ROOM);
+        assert!(started.elapsed() >= Lines::PATIENCE && started.elapsed() < Lines::PATIENCE * 8, "{:?}", started.elapsed());
+        assert!(screen.state.lock().bytes <= Lines::ROOM);
         drop(hold);
         // It goes on: what there was room for comes out, then the lines are waited for again.
-        while screen.lines.lock().stuck {
+        while screen.state.lock().stuck {
             std::thread::sleep(Duration::from_millis(5));
         }
-        screen.show("last\n".into());
+        show("last\n".into());
         let shown = shown.lock();
         assert!(shown.ends_with("last\n") && shown.contains("more lines are not shown"));
         assert!(shown.matches(&long).count() > 1000);
