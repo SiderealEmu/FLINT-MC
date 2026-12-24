@@ -13,12 +13,14 @@
 //!   while the sprint key is held. Neither Flint front end sends a player its own sprint
 //!   flag, so stopping it here would leave the player walking with the sprint key down.
 
+use super::plugin_fights::Lit;
 use super::*;
 use crate::game::attribute as attr;
 use crate::game::combat::{self, Flavor, Indicator, Rules};
 use crate::game::command_out::{CmdEvent, TitleKind};
 use crate::game::enchant_fx::What;
 use crate::game::mob::types::MobType;
+use crate::plugin::{FireCause, KnockbackCause};
 
 /// A swing that is about to land.
 pub(super) struct Hit {
@@ -374,8 +376,12 @@ impl Sim {
         p.melee.server_vel = old;
         p.melee.owed = combat::Owed::Nothing;
         if v != t.vel {
-            p.send(Event::Velocity(v));
+            let v = self.blow_says(t.vel, v);
+            if let Some(p) = self.players.get(&target).filter(|_| v != t.vel) {
+                p.send(Event::Velocity(v));
+            }
         }
+        self.blow_is_over();
     }
 
     /// `Player.causeExtraKnockback` against a player: thrown on by `power`, the way the
@@ -383,6 +389,7 @@ impl Sim {
     /// server forgets the whole push (`old`: the speed before the hit).
     pub(super) fn knock_player_on(&mut self, target: i32, power: f64, look: [f64; 2], old: [f64; 3]) {
         self.knock_player(target, power, look[0], look[1]);
+        self.blow_is_told();
         if let Some(p) = self.players.get_mut(&target)
             && p.tell_speed()
         {
@@ -403,6 +410,7 @@ impl Sim {
         let bb = t.bb();
         let (old, before) = (t.melee.server_vel, t.health);
         let Some(h) = self.melee_begin(id, target, &bb, None, true) else { return self.post_piercing(id) };
+        let outer = self.blow_begins(target, Some(id), KnockbackCause::Blow);
         let hurt = self.hurt(target, h.sw.total, h.kind, Some(id), 0.0);
         if hurt {
             // The statistic counts the health the hit cost (`Player.attack`).
@@ -412,26 +420,31 @@ impl Sim {
                 Flavor::Bedrock => self.knock_player_bedrock(target, h.apos, h.look, h.sw.sprint_knock, h.knock_level, old),
             }
             if h.fire > 0 {
-                self.ignite_player(target, h.fire as i32 * 80);
+                self.ignite_player(target, h.fire as i32 * 80, Lit::by(FireCause::Blow, Some(id)));
             }
         } else if self.s.combat.knockback == Flavor::Bedrock && self.eng.last_block == Some((target, self.tick)) {
             // Bedrock: a shield throws the attacker back.
             if let (Some(me), Some(t)) = (self.knock_target_bedrock(id), self.players.get(&target)) {
                 let away = combat::unit(h.apos[0] - t.snap.pos.x, h.apos[2] - t.snap.pos.z, h.look);
-                if let Some(a) = self.players.get(&id) {
-                    a.send(Event::Velocity(combat::shield_recoil_bedrock(&me, away)));
+                let v = combat::shield_recoil_bedrock(&me, away);
+                let blow = self.blow_begins(id, Some(target), KnockbackCause::Shield);
+                let v = self.blow_says(me.vel, v);
+                self.blow_ends(blow);
+                if let Some(a) = self.players.get(&id).filter(|_| v != me.vel) {
+                    a.send(Event::Velocity(v));
                 }
             }
         }
+        self.blow_ends(outer);
         self.melee_end(id, &h, hurt, target, &bb);
         self.post_piercing(id);
     }
 
     /// Set a player on fire for at least `ticks` (Fire Aspect), also where the fire will not
     /// hurt or last.
-    pub(super) fn ignite_player(&mut self, id: i32, ticks: i32) {
+    pub(super) fn ignite_player(&mut self, id: i32, ticks: i32, lit: Lit) {
         if let Some(p) = self.players.get_mut(&id).filter(|_| ticks > 0) {
-            super::environment::ignite_for(p, ticks);
+            super::environment::ignite_for(p, ticks, Some(lit));
         }
     }
 
@@ -493,6 +506,7 @@ impl Sim {
                 let old = self.players.get(&pid).map_or([0.0; 3], |p| p.melee.server_vel);
                 let own = self.fx_blow(What::Damage, &h.weapon, pid, &d, 1.0 + ratio * h.sw.base);
                 let dmg = own.map_or_else(|| combat::sweep_damage(ratio, h.sw.base, h.sharp, h.sw.scale), |v| v * h.sw.scale);
+                let outer = self.blow_begins(pid, Some(id), KnockbackCause::Sweep);
                 if self.hurt(pid, dmg, h.kind, Some(id), 0.0) {
                     // The hurt's own push, then 0.4 along the swing.
                     match rules.knockback {
@@ -501,6 +515,7 @@ impl Sim {
                     }
                     self.post_attack(pid, &d, None);
                 }
+                self.blow_ends(outer);
             }
         }
         // Mobs: the map is in id order.
@@ -516,6 +531,7 @@ impl Sim {
         for (mid, ty) in mobs {
             let own = self.fx_blow(What::Damage, &h.weapon, mid, &d, 1.0 + ratio * h.sw.base);
             let dmg = own.map_or_else(|| combat::sweep_damage(ratio, h.sw.base, enchant_bonus(rules.damage, &h.weapon, Some(ty)), h.sw.scale), |v| v * h.sw.scale);
+            let outer = self.blow_begins(mid, Some(id), KnockbackCause::Sweep);
             if self.hurt_mob(mid, dmg, h.kind, Some(id)) {
                 if let Some(m) = self.mobs.list.get_mut(&mid) {
                     let blow = me.as_ref().map(|e| mob::combat::Blow::by(e, dmg, false));
@@ -523,6 +539,7 @@ impl Sim {
                 }
                 self.post_attack(mid, &d, None);
             }
+            self.blow_ends(outer);
         }
         // The arc, a block in front of the attacker at half its height.
         if let Some(ty) = particle::by_name("minecraft:sweep_attack")

@@ -9,6 +9,7 @@ use crate::game::ItemStack;
 use crate::game::effect::{self, Effect};
 use crate::game::gameevent::GameEvent;
 use crate::game::loot;
+use crate::game::sim::plugin_fights::rest_of;
 
 /// A sound made by a mob, heard by players near it. `bedrock` is the Bedrock level sound
 /// event name ("hurt", "ambient"...), played with the mob's identifier.
@@ -170,7 +171,8 @@ pub fn living_hurt(m: &mut Mob, cx: &mut Cx, d: Damage, amount: f32) -> bool {
         dmg = f32::MAX;
     }
     let full;
-    if m.invulnerable_time > 10 && !d.kind.bypasses_cooldown() {
+    let rest = rest_of(m) as i32;
+    if m.invulnerable_time > 10 && rest > 0 && !d.kind.bypasses_cooldown() {
         if dmg <= m.last_hurt {
             return false;
         }
@@ -180,7 +182,7 @@ pub fn living_hurt(m: &mut Mob, cx: &mut Cx, d: Damage, amount: f32) -> bool {
         full = false;
     } else {
         m.last_hurt = dmg;
-        m.invulnerable_time = 20;
+        m.invulnerable_time = 10 + rest;
         actually_hurt(m, cx, &d, dmg);
         m.b.took_damage(m, cx, &d);
         m.hurt_duration = 10;
@@ -199,8 +201,33 @@ pub fn living_hurt(m: &mut Mob, cx: &mut Cx, d: Damage, amount: f32) -> bool {
             default_knockback(m, cx, &d, dmg);
         }
     }
+    if m.health <= 0.0 && cx.ask_dying && d.kind != DamageKind::Kill {
+        cx.push(Action::LastBreath { id: m.id, damage: d, full });
+    } else {
+        dies_or_cries(m, cx, d, full, true);
+    }
+    m.last_damage = Some(d);
+    m.last_damage_tick = cx.tick;
+    m.b.after_hurt(m, cx, &d, dmg);
+    if !m.effects.is_empty() {
+        let (pos, height, yaw, pitch) = (m.pos, m.height() as f32, m.yaw, m.pitch);
+        let rng = &mut m.rng;
+        let out = crate::game::sim::effect_ends::infested(&m.effects, pos, height, yaw, pitch, &mut || rng.float());
+        if !out.is_empty() {
+            cx.push(Action::Infested(out.into_iter().map(|m| super::Spawned(Box::new(m))).collect()));
+        }
+    }
+    if crate::game::sim::enchant_effects::pricks(m, &d) {
+        cx.push(Action::Struck { id: m.id, damage: d });
+    }
+    true
+}
+
+/// What comes of harm: a mob without health is saved by its totem (unless not even that helps:
+/// `totem`) or dies, any other cries out. `full`: the harm counted in full, so that it is heard.
+pub fn dies_or_cries(m: &mut Mob, cx: &mut Cx, d: Damage, full: bool, totem: bool) {
     if m.health <= 0.0 {
-        if !try_totem(m, cx, d.kind) {
+        if !(totem && try_totem(m, cx, d.kind)) {
             if full {
                 match m.own.and_then(|o| o.death.as_deref()) {
                     Some(sound) => own_sound(m, cx, sound),
@@ -227,21 +254,6 @@ pub fn living_hurt(m: &mut Mob, cx: &mut Cx, d: Damage, amount: f32) -> bool {
         }
         thorns_sound(m, cx, d.kind);
     }
-    m.last_damage = Some(d);
-    m.last_damage_tick = cx.tick;
-    m.b.after_hurt(m, cx, &d, dmg);
-    if !m.effects.is_empty() {
-        let (pos, height, yaw, pitch) = (m.pos, m.height() as f32, m.yaw, m.pitch);
-        let rng = &mut m.rng;
-        let out = crate::game::sim::effect_ends::infested(&m.effects, pos, height, yaw, pitch, &mut || rng.float());
-        if !out.is_empty() {
-            cx.push(Action::Infested(out.into_iter().map(|m| super::Spawned(Box::new(m))).collect()));
-        }
-    }
-    if crate::game::sim::enchant_effects::pricks(m, &d) {
-        cx.push(Action::Struck { id: m.id, damage: d });
-    }
-    true
 }
 
 /// `resolveMobResponsibleForDamage` and `resolvePlayerResponsibleForDamage`: the mob
@@ -467,18 +479,20 @@ fn try_totem(m: &mut Mob, cx: &mut Cx, kind: DamageKind) -> bool {
     if kind.bypasses_invulnerability() {
         return false;
     }
-    for s in [slot::MAINHAND, slot::OFFHAND] {
-        if let Some(effects) = effect::death_protection(&m.equipment[s]) {
-            let mut st = m.equipment[s].clone();
-            st.shrink(1);
-            m.set_item(s, st);
-            m.set_health(1.0);
-            super::consume::run_effects(m, cx, effects);
-            cx.push(Action::EntityEvent { id: m.id, event: 35 });
-            return true;
-        }
-    }
-    false
+    let Some(s) = totem(m) else { return false };
+    let Some(effects) = effect::death_protection(&m.equipment[s]) else { return false };
+    let mut st = m.equipment[s].clone();
+    st.shrink(1);
+    m.set_item(s, st);
+    m.set_health(1.0);
+    super::consume::run_effects(m, cx, effects);
+    cx.push(Action::EntityEvent { id: m.id, event: 35 });
+    true
+}
+
+/// The hand with a totem of undying (or whatever else has `death_protection`).
+pub fn totem(m: &Mob) -> Option<usize> {
+    [slot::MAINHAND, slot::OFFHAND].into_iter().find(|&s| effect::death_protection(&m.equipment[s]).is_some())
 }
 
 /// `LivingEntity.die`: drops, experience, the death animation.

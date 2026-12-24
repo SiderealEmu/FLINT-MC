@@ -137,17 +137,7 @@ impl Sim {
     /// (With the mob, among its custom data, so that it is saved with it.)
     pub(super) fn set_own_touch_text(&mut self, target: i32, text: Option<String>) -> Result<(), String> {
         if let Some(m) = self.mobs.list.get_mut(&target).filter(|m| !m.removed) {
-            match text {
-                Some(t) => m.custom_data.get_or_insert_default().insert(BUTTON, Tag::String(t)),
-                None => {
-                    if let Some(data) = &mut m.custom_data {
-                        data.remove(BUTTON);
-                    }
-                    if m.custom_data.as_ref().is_some_and(|d| d.0.is_empty()) {
-                        m.custom_data = None;
-                    }
-                }
-            }
+            m.keep_for_plugins(BUTTON, text.map(Tag::String));
             return Ok(());
         }
         let p = self.players.get_mut(&target).ok_or("there is no such entity")?;

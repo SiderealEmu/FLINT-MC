@@ -212,6 +212,7 @@ impl Sim {
             Flavor::Java => self.knock_player(id, mob::combat::KNOCKBACK, x, z),
             Flavor::Bedrock => {
                 let Some(t) = self.knock_target_bedrock(id) else { return };
+                self.blow_starts_from(id, t.vel);
                 let turn = fastrand::f64() * std::f64::consts::TAU;
                 let v = combat::knockback_bedrock(&t, combat::unit(-x, -z, [turn.cos(), turn.sin()]), false, 0);
                 if v != t.vel

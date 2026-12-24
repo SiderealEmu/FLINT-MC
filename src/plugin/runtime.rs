@@ -33,7 +33,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.98.0";
+pub const API_VERSION: &str = "0.99.0";
 
 /// The plugin API itself.
 pub const API: &str = include_str!("../../plugin-sdk/wit/flint.wit");
@@ -2048,6 +2048,53 @@ impl Runtime {
         self.ask(host, Ev::Lead, |b, s| b.flint_plugin_events().call_on_lead(s, player, entity, to))
     }
 
+    /// Somebody is about to die, whom `totem` would save.
+    pub fn on_dying(&mut self, host: &mut (dyn Host + 'static), entity: &Entity, cause: &str, attacker: Option<i32>, totem: Option<&ItemStack>) -> Dying {
+        let mut end = Dying::Usual;
+        self.each(
+            host,
+            Ev::Dying,
+            |b, s| b.flint_plugin_events().call_on_dying(s, entity, cause, attacker, totem),
+            |o| match *o {
+                DyingOutcome::Unhandled => Answer::Unhandled,
+                // (Not a number: as if it had not answered.)
+                DyingOutcome::Save(health) if health.is_nan() => Answer::Go,
+                DyingOutcome::Allow => Answer::Go,
+                DyingOutcome::Save(health) => {
+                    end = Dying::Saved(health.max(1.0));
+                    Answer::Stop
+                }
+                DyingOutcome::Die => {
+                    end = Dying::Dies;
+                    Answer::Stop
+                }
+            },
+        );
+        end
+    }
+
+    /// A blow is about to throw somebody back: how, in the end.
+    pub fn on_knockback(&mut self, host: &mut (dyn Host + 'static), entity: &Entity, push: Vec3, cause: KnockbackCause, by: Option<i32>) -> Say<Vec3> {
+        self.say(
+            host,
+            Ev::Knockback,
+            push,
+            |b, s, push| b.flint_plugin_events().call_on_knockback(s, entity, *push, cause, by),
+            |o| match *o {
+                KnockbackOutcome::Unhandled => Heard::Unhandled,
+                KnockbackOutcome::Allow => Heard::Allow,
+                KnockbackOutcome::Cancel => Heard::Cancel,
+                KnockbackOutcome::Change(v) if [v.x, v.y, v.z].iter().all(|a| a.is_finite()) => Heard::Change(v),
+                KnockbackOutcome::Change(_) => Heard::Allow,
+            },
+        )
+    }
+
+    /// Somebody is about to burn for `ticks`.
+    pub fn on_ignite(&mut self, host: &mut (dyn Host + 'static), entity: &Entity, ticks: u32, cause: FireCause, by: Option<i32>) -> Say<u32> {
+        self.say(host, Ev::Ignite, ticks, |b, s, n| b.flint_plugin_events().call_on_ignite(s, entity, *n, cause, by), amount_said)
+    }
+
     pub fn on_lightning(&mut self, host: &mut (dyn Host + 'static), at: Location, cause: BoltCause, by: Option<&Entity>) -> bool {
         self.ask(host, Ev::Lightning, |b, s| b.flint_plugin_events().call_on_lightning(s, at, cause, by))
     }
@@ -2214,12 +2261,7 @@ impl Runtime {
             Ev::ItemWear,
             amount,
             |b, s, n| b.flint_plugin_events().call_on_item_wear(s, player, item, *n, left),
-            |o| match o {
-                AmountOutcome::Unhandled => Heard::Unhandled,
-                AmountOutcome::Allow => Heard::Allow,
-                AmountOutcome::Cancel => Heard::Cancel,
-                AmountOutcome::Change(n) => Heard::Change(*n),
-            },
+            amount_said,
         )
     }
 
@@ -2435,6 +2477,16 @@ enum Answer {
     Unhandled,
     Go,
     Stop,
+}
+
+/// What a plugin says to a number.
+fn amount_said(o: &AmountOutcome) -> Heard<u32> {
+    match o {
+        AmountOutcome::Unhandled => Heard::Unhandled,
+        AmountOutcome::Allow => Heard::Allow,
+        AmountOutcome::Cancel => Heard::Cancel,
+        AmountOutcome::Change(n) => Heard::Change(*n),
+    }
 }
 
 /// What one plugin says to `Runtime::say`.
@@ -3509,6 +3561,36 @@ impl server::Host for State {
 
     fn enchantment_level(&mut self, entity: i32, id: String) -> u8 {
         self.host().enchantment_level(entity, &id)
+    }
+
+    fn get_breath(&mut self, entity: i32) -> Option<Breath> {
+        self.host().get_breath(entity)
+    }
+
+    fn set_breath(&mut self, entity: i32, ticks: u32) -> Result<(), String> {
+        self.host().set_breath(entity, ticks)
+    }
+
+    fn get_absorption(&mut self, entity: i32) -> f32 {
+        self.host().get_absorption(entity)
+    }
+
+    fn set_absorption(&mut self, entity: i32, half_hearts: f32) -> Result<(), String> {
+        if !(0.0..=2048.0).contains(&half_hearts) {
+            return Err("that is no number of half hearts (0 to 2048)".into());
+        }
+        self.host().set_absorption(entity, half_hearts)
+    }
+
+    fn rest_after_hurt(&mut self, entity: i32) -> Option<u32> {
+        self.host().rest_after_hurt(entity)
+    }
+
+    fn set_rest_after_hurt(&mut self, entity: i32, ticks: Option<u32>) -> Result<(), String> {
+        if ticks.is_some_and(|t| t > 200) {
+            return Err("at most 200 ticks".into());
+        }
+        self.host().set_rest_after_hurt(entity, ticks)
     }
 
     fn set_attribute(&mut self, entity: i32, name: String, base: f64) -> Result<(), String> {

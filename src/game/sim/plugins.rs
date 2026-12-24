@@ -2675,9 +2675,9 @@ impl pl::Host for Sim {
         }
         let ticks = ticks.min(i32::MAX as u32 / 2) as i32;
         if let Some(p) = self.players.get_mut(&id) {
-            if ticks == 0 { environment::set_fire(p, 0) } else { environment::ignite_for(p, ticks) }
+            if ticks == 0 { environment::set_fire(p, 0) } else { environment::ignite_for(p, ticks, None) }
         } else if let Some(m) = self.mobs.list.get_mut(&id) {
-            if ticks == 0 { m.fire_ticks = 0 } else { mob::motion::ignite_for_ticks(m, ticks) }
+            if ticks == 0 { m.fire_ticks = 0 } else { mob::motion::ignite_for_ticks(m, ticks, None) }
         } else if ticks > 0 {
             self.entity_ignite(id, ticks);
         } else if let Some(e) = self.entities.get_mut(&id) {
@@ -3035,6 +3035,30 @@ impl pl::Host for Sim {
             (_, Some(m)) => highest(&m.equipment[..=mob::slot::HEAD]),
             _ => 0,
         }
+    }
+
+    fn get_breath(&mut self, id: i32) -> Option<pl::Breath> {
+        self.plug_breath(id)
+    }
+
+    fn set_breath(&mut self, id: i32, ticks: u32) -> Result<(), String> {
+        self.plug_set_breath(id, ticks)
+    }
+
+    fn get_absorption(&mut self, id: i32) -> f32 {
+        self.plug_absorption(id)
+    }
+
+    fn set_absorption(&mut self, id: i32, half_hearts: f32) -> Result<(), String> {
+        self.plug_set_absorption(id, half_hearts)
+    }
+
+    fn rest_after_hurt(&mut self, id: i32) -> Option<u32> {
+        self.plug_rest(id)
+    }
+
+    fn set_rest_after_hurt(&mut self, id: i32, ticks: Option<u32>) -> Result<(), String> {
+        self.plug_set_rest(id, ticks)
     }
 
     fn set_attribute(&mut self, id: i32, name: &str, base: f64) -> Result<(), String> {
