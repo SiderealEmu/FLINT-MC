@@ -156,6 +156,8 @@ servers as `WARNING SHOW` lines in its log. Take the lines out once you have lea
 | `meddle` | a measurement: items used on mobs of 40 kinds (feeding, taming, dyeing, milking, shearing, saddling, dressing, spawn eggs, golden dandelions): what is heard and seen of each click, what the mob looks like afterwards and what is left in the hand; `MEDDLE="cow wolf"` picks kinds |
 | `tinker` | a measurement: items used on 70 kinds of blocks (campfires, candles, composters, jukeboxes, hives, pots, shelves, buckets, plants, what is placed): what the player and a bystander hear and see, what becomes of the blocks and what is left in the hand; `TINKER="cake bell"` picks blocks |
 | `records` | a measurement: a jukebox plays: who is told of the music and from where on (standing there, coming later, joining, far away and back), and when it stops |
+| `devices` | a measurement: dispensers and droppers with 60 kinds of items, crafters, and blocks that redstone opens, rings, lights or pushes: what is heard and seen, and what becomes of the blocks; `DEVICE="arrow bell"` picks some |
+| `wield` | a measurement: items used in the air (thrown, shot, eaten, drunk, worn, blown): what the player and a bystander hear and see, and what is left in the hand; `WIELD="bow egg"` picks some |
 | `itemuse` | axes, honeycomb, shears, hoes, bottles and buckets used on blocks and cauldrons, and a sponge: the block, the item left in hand, sounds and level events |
 | `equip` | armour, an elytra and a turtle helmet put on by using them from the hand: what is worn, what comes back, what both players hear |
 | `mace` | a measurement (only with `-only mace`): the mace swung from different heights, the shockwave, Density, Breach and Wind Burst |

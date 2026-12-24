@@ -260,6 +260,12 @@ pub enum MobUpdate {
     Hearts {
         id: i32,
     },
+    /// An actor event with its data (Bedrock only).
+    BedrockEvent {
+        id: i32,
+        event: u8,
+        data: i32,
+    },
 }
 
 impl MobUpdate {
@@ -286,6 +292,7 @@ impl MobUpdate {
             | MobUpdate::Leash { id, .. }
             | MobUpdate::Fed { id, .. }
             | MobUpdate::Hearts { id }
+            | MobUpdate::BedrockEvent { id, .. }
             | MobUpdate::CartSteps { id, .. } => *id,
         }
     }

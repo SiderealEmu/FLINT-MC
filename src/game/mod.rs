@@ -720,6 +720,8 @@ pub enum Event {
     /// A lowered spear hit something: its carrier `id` is jolted (Java entity event 2,
     /// Bedrock's actor event 80).
     KineticHit { id: i32 },
+    /// An actor event of a player that only Bedrock has.
+    BedrockPlayerEvent { id: i32, event: u8, data: i32 },
     /// `id` landed on a honey block, or slides down its side: drops of honey (Java entity
     /// events 54 and 53).
     HoneyDrops { id: i32, landed: bool },

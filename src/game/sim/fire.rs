@@ -450,7 +450,7 @@ impl Sim {
         let c = [at[0] as f64 + 0.5, at[1] as f64 + 0.5, at[2] as f64 + 0.5];
         if flint {
             self.set_block_flags(at, s, fl::ALL | fl::IMMEDIATE);
-            self.flint_and_steel_sound(at);
+            self.flint_and_steel_sound(at, true);
         } else {
             let pitch = (fastrand::f32() - fastrand::f32()) * 0.2 + 1.0;
             self.broadcast_near(c, 16.0, Event::Sound { java: "item.firecharge.use", bedrock: "", pos: c, volume: 1.0, pitch });
@@ -465,11 +465,12 @@ impl Sim {
         self.broadcast(Event::LevelEvent { x: at[0], y: at[1], z: at[2], java: 0, bedrock: 1008, data: 78_642 });
     }
 
-    /// `FlintAndSteelItem.playSound`.
-    pub(super) fn flint_and_steel_sound(&self, at: P) {
+    /// `FlintAndSteelItem.playSound`. `bedrock`: whether Bedrock players hear it (not from a
+    /// dispenser).
+    pub(super) fn flint_and_steel_sound(&self, at: P, bedrock: bool) {
         let c = [at[0] as f64 + 0.5, at[1] as f64 + 0.5, at[2] as f64 + 0.5];
         let pitch = fastrand::f32() * 0.4 + 0.8;
-        self.broadcast_near(c, 16.0, Event::Sound { java: "item.flintandsteel.use", bedrock: "ignite", pos: c, volume: 1.0, pitch });
+        self.broadcast_near(c, 16.0, Event::Sound { java: "item.flintandsteel.use", bedrock: if bedrock { "ignite" } else { "" }, pos: c, volume: 1.0, pitch });
     }
 
     /// `LavaFluid.randomTick`: lava lights the air above it next to things lava ignites, or

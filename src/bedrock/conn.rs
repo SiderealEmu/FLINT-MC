@@ -3677,7 +3677,8 @@ impl Conn {
                         "ice_ball" => 105,
                         _ => 14 | (super::item::ids(item).0 as i32) << 16,
                     };
-                    for _ in 0..6 {
+                    let puffs = if item.info().name == "splash_potion" { 5 } else { 6 };
+                    for _ in 0..puffs {
                         self.send(LEVEL_EVENT, |b| {
                             b.zz32(2009);
                             b.vec3(pos[0] as f32, pos[1] as f32, pos[2] as f32);
@@ -3992,6 +3993,7 @@ impl Conn {
             Event::Hurt { id, kind, pos, .. } => self.hurt_event(*id, super::mobs::hurt_cause(*kind), pos),
             Event::Crit { id, magic } => self.crit(*id, *magic),
             Event::AttackMeter(meter) => self.attack_meter(*meter),
+            Event::BedrockPlayerEvent { id, event, data } => self.actor_event(*id, *event, *data),
             Event::KineticHit { id } => self.actor_event(*id, ACTOR_EVENT_KINETIC_DAMAGE_DEALT, 2),
             Event::Died { id } => {
                 if *id != self.id {

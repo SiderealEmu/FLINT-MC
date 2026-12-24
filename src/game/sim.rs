@@ -4021,7 +4021,11 @@ impl Sim {
                 let used = tick - u.start;
                 // (`onUseTick` counts from nothing. A Bedrock game goes by its own clock.)
                 let elapsed = used.saturating_sub((p.snap.edition == Edition::Java) as u64);
-                if let Some(total) = stack.consume_ticks().map(u64::from) {
+                if let Some(mut total) = stack.consume_ticks().map(u64::from) {
+                    // (A Bedrock game drinks honey as fast as anything else.)
+                    if info.name == "honey_bottle" && total == 40 && p.snap.edition == Edition::Bedrock {
+                        total = 32;
+                    }
                     if used >= total {
                         self.finish_using(id, false);
                     } else if elapsed > (total as f32 * 0.21875) as u64 && (total - elapsed) % 4 == 0 {
@@ -5437,6 +5441,16 @@ impl Sim {
             // Mojang's Bedrock server places it at the mouth.
             let mouth = [pos[0], pos[1] + 1.52, pos[2]];
             self.broadcast_near(pos, 16.0, Event::PlayerSound { id, pos: mouth, name: "burp", extra: -1 });
+        }
+        // (BDS 1.26.71.)
+        let end = match stack.info().name {
+            "potion" => "bottle.empty",
+            "ominous_bottle" => "ominous_bottle.end_use",
+            _ => "",
+        };
+        if !end.is_empty() && let Some(p) = self.players.get(&id) {
+            let pos = [p.snap.pos.x, p.snap.pos.y + 1.42, p.snap.pos.z];
+            self.broadcast_near(pos, 16.0, Event::LevelSound { pos, name: end, extra: -1, state: 0, entity: "" });
         }
         // Food and drink count as used.
         self.award_item_stat(id, super::stats::USED, stack.id, 1);

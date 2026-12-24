@@ -200,10 +200,10 @@ impl Sim {
         }
         self.set_block_flags(pos, new, fl::ALL);
         if signal {
-            self.play_block(pos, "block.shelf.activate", "activate", new, 1.0, 1.0);
+            self.play_block(pos, "block.shelf.activate", "activate", state, 1.0, 1.0);
             self.game_event_at(GameEvent::BlockActivate, pos, GameCtx::block(new));
         } else {
-            self.play_block(pos, "block.shelf.deactivate", "deactivate", new, 1.0, 1.0);
+            self.play_block(pos, "block.shelf.deactivate", "deactivate", state, 1.0, 1.0);
             self.game_event_at(GameEvent::BlockDeactivate, pos, GameCtx::block(new));
         }
     }

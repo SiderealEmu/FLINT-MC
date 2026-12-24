@@ -139,7 +139,10 @@ impl Sim {
         self.add_mob(m);
         drop(scene);
         self.run_mob_actions(&env, &region, out);
-        self.spawn_heard(id);
+        // (BDS 1.26.71: a cube that a dispenser lets go is not heard, a fish is.)
+        if user.is_some() || name != "sulfur_cube" {
+            self.spawn_heard(id);
+        }
         self.game_event_at(GameEvent::EntityPlace, p, GameCtx::maybe(user));
     }
 }

@@ -323,7 +323,7 @@ impl Sim {
     }
 
     pub(super) fn powder_snow_sound(&self, by: Option<i32>, p: P) {
-        self.bucket_sound(by, pos_f(p), "item.bucket.empty_powder_snow", "bucket.empty.powder_snow");
+        self.bucket_sound(by, pos_f(p), "item.bucket.empty_powder_snow", if by.is_some() { "bucket.empty.powder_snow" } else { "" });
     }
 
     /// Vanilla `BucketItem.emptyContents`: pour a water or lava source at `p` (waterlogging a
@@ -331,7 +331,7 @@ impl Sim {
     /// `mob`: the bucket has a mob in it, which has a sound of its own.
     pub(super) fn empty_contents(&mut self, user: Option<Pourer>, kind_: u8, mob: Option<MobBucket>, p: P, hit: Option<(P, u8)>) -> bool {
         if let Some(b) = mob.filter(|b| b.fluid == 0) {
-            self.bucket_sound(user.map(|u| u.id), pos_f(p), b.sound.0, b.sound.1);
+            self.bucket_sound(user.map(|u| u.id), pos_f(p), b.sound.0, if user.is_some() { b.sound.1 } else { "" });
             return true;
         }
         if !self.in_height(p[1]) {
@@ -382,7 +382,8 @@ impl Sim {
         let (j, b) = if let Some(m) = mob {
             m.sound
         } else if kind_ == LAVA { ("item.bucket.empty_lava", "bucket.empty.lava") } else { ("item.bucket.empty", "bucket.empty.water") };
-        self.bucket_sound(user_id, pos_f(p), j, b);
+        // (Mojang's Bedrock dispensers only click.)
+        self.bucket_sound(user_id, pos_f(p), j, if user_id.is_some() { b } else { "" });
         self.game_event_at(GameEvent::FluidPlace, p, GameCtx::maybe(user_id));
         true
     }

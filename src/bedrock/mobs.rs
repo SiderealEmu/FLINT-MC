@@ -2921,6 +2921,7 @@ fn update_actor(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>)
             }
         }
         MobUpdate::Hearts { id } => out.push(actor_event_packet(*id, ev::LOVE_HEARTS)),
+        MobUpdate::BedrockEvent { id, event, data } => out.push(actor_event_data(*id, *event, *data, None)),
         MobUpdate::LandingDust { id } => out.push(actor_event_packet(*id, ev::GROUND_DUST)),
         // /kill has no hurt animation on Bedrock, only the death.
         MobUpdate::Damage { kind: DamageKind::Kill, .. } => {}

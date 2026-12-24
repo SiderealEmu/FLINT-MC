@@ -1784,7 +1784,7 @@ impl Sim {
                 let lit = !kind::lit(s);
                 s = kind::set_bool(s, "lit", lit);
                 let java = if lit { "block.copper_bulb.turn_on" } else { "block.copper_bulb.turn_off" };
-                self.play(p, java, if lit { "block.copper_bulb.turn_on" } else { "block.copper_bulb.turn_off" }, 1.0, 1.0);
+                self.play_block(p, java, java, kind::set_bool(s, "powered", true), 1.0, 1.0);
             }
             self.set_and_update(p, kind::set_bool(s, "powered", signal));
         }

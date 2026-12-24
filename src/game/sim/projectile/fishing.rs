@@ -463,8 +463,7 @@ impl Sim {
             self.broadcast_near(at, 16.0, Event::Sound { java, bedrock: bedrock_sound(java), pos: at, volume: 1.0, pitch });
             self.use_vibration(GameEvent::ItemInteractFinish, id, slot);
         } else {
-            let java = "entity.fishing_bobber.throw";
-            self.broadcast_near(at, 16.0, Event::Sound { java, bedrock: bedrock_sound(java), pos: at, volume: 0.5, pitch });
+            self.throw_sound(ty::FISHING_BOBBER, at, "entity.fishing_bobber.throw", pitch);
             // `getFishingTimeReduction` (Lure) and `getFishingLuckBonus` (Luck of the Sea).
             let less = self.fx_entity(What::FishingTime, &rod, id, 0.0).map_or(5.0 * rod.enchantment("lure") as f32, |v| v.max(0.0));
             let luck = self.fx_entity(What::FishingLuck, &rod, id, 0.0).map_or(rod.enchantment("luck_of_the_sea") as i32, |v| (v as i32).max(0));

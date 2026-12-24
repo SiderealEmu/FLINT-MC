@@ -272,6 +272,7 @@ pub fn about(ev: &Event) -> About {
         | Event::Totem { id }
         | Event::Teleported { id }
         | Event::KineticHit { id }
+        | Event::BedrockPlayerEvent { id, .. }
         | Event::HoneyDrops { id, .. }
         | Event::PlayerSound { id, .. }
         | Event::PlayerBlockSound { id, .. }
@@ -385,6 +386,7 @@ fn update(u: &mut MobUpdate) {
         | MobUpdate::LandingDust { id: n }
         | MobUpdate::Fed { id: n, .. }
         | MobUpdate::Hearts { id: n }
+        | MobUpdate::BedrockEvent { id: n, .. }
         | MobUpdate::Shrugged { id: n, .. }
         | MobUpdate::Swing { id: n, .. }
         | MobUpdate::Flight { id: n, .. }
@@ -475,6 +477,7 @@ pub fn set_apart(ev: &mut Event) {
         | Event::Totem { id: n }
         | Event::Teleported { id: n }
         | Event::KineticHit { id: n }
+        | Event::BedrockPlayerEvent { id: n, .. }
         | Event::HoneyDrops { id: n, .. }
         | Event::PlayerSound { id: n, .. }
         | Event::PlayerBlockSound { id: n, .. }

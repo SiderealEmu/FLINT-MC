@@ -1859,7 +1859,7 @@ impl Conn {
         crate::nbt::write_bedrock_network(&tag, &mut nbt);
         // The event data is the compound's tags without the root's type and name.
         let body = nbt[2..].to_vec();
-        if block_particles {
+        if block_particles || blast == Blast::WindCharge {
             self.send(LEVEL_EVENT_GENERIC, |b| {
                 b.zz32(LEVEL_EVENT_PARTICLE_BLOCK_EXPLOSION);
                 b.bytes(&body);
@@ -1870,8 +1870,10 @@ impl Conn {
             Some(o) => if small { &o.small } else { &o.large }.as_ref().map_or("", |p| p.bedrock),
             None => crate::game::particle::bedrock_name(ty),
         };
-        // What Mojang's server sends for the Wind Burst enchantment and for the wind charged.
+        // What Mojang's server sends for a wind charge, the Wind Burst enchantment and the wind
+        // charged.
         let gust = match blast {
+            Blast::WindCharge => 1,
             Blast::WindBurst(_) => 3,
             Blast::WindCharged => 4,
             _ => 0,

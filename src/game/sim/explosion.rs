@@ -563,9 +563,15 @@ impl Sim {
         }
         let pos = [p[0] as f64 + 0.5, p[1] as f64, p[2] as f64 + 0.5];
         self.spawn_primed_tnt(pos, by, None);
-        self.broadcast_near(pos, 16.0, Event::Sound { java: "entity.tnt.primed", bedrock: "fuse", pos, volume: 1.0, pitch: 1.0 });
+        self.tnt_hiss(pos, pos);
         self.game_event_at(GameEvent::PrimeFuse, p, GameCtx::maybe(by));
         true
+    }
+
+    /// TNT is lit at `pos`: Bedrock players hear it by level event 1005, at `bedrock`.
+    pub(super) fn tnt_hiss(&self, pos: [f64; 3], bedrock: [f64; 3]) {
+        self.broadcast_near(pos, 16.0, Event::Sound { java: "entity.tnt.primed", bedrock: "", pos, volume: 1.0, pitch: 1.0 });
+        self.broadcast_near(pos, 16.0, Event::BedrockLevelEvent { pos: bedrock.map(|v| v as f32), id: 1005, data: 0 });
     }
 
     /// A primed TNT entity (vanilla `new PrimedTnt`: a small random hop, 80 ticks of fuse).

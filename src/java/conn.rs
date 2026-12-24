@@ -3707,6 +3707,7 @@ impl Play {
                     self.entity_event(*id, 67);
                 }
             }
+            Event::BedrockPlayerEvent { .. } => {}
             Event::KineticHit { id } => {
                 if *id == self.id || self.entities.contains(id) {
                     self.entity_event(*id, 2);
