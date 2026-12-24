@@ -75,7 +75,12 @@ fn a_leap_to_where_it_stands_leads_nowhere() {
     let mut t = quiet("breeze-on-the-spot");
     let (p, _rx) = victim(&mut t, [0.5, -60.0, 0.5]);
     let b = breeze(&mut t, [0.5, -60.0, 9.5], "{}");
-    t.mobs.list.get_mut(&b).unwrap().ai.mind.set(Mem::BreezeJumpTarget, Val::Pos([0, -60, 9]));
+    assert!((0..400).any(|_| (run(&mut t, 1), at(&t, b).pose() == pose::INHALING).1), "it never draws breath");
+    let m = t.mobs.list.get_mut(&b).unwrap();
+    m.pos = m.pos.map(|v| v.floor() + 0.5);
+    m.pos[1] = -60.0;
+    let here = m.pos.map(|v| v.floor() as i32);
+    m.ai.mind.set(Mem::BreezeJumpTarget, Val::Pos(here));
     let (mut leapt, mut shot) = (false, false);
     for _ in 0..200 {
         run(&mut t, 1);
