@@ -4,12 +4,13 @@
 use super::content::{self, Tab};
 use super::recipes::full_id;
 use super::{CreativeTab, ItemInfo, ItemStack, Product, RecipeInfo, RecipePlace};
-use crate::data::items::ITEMS;
+use crate::data::items::{ITEMS, item_id};
 use crate::game::item::ItemStack as Stack;
 use crate::game::machine::brewing_recipe;
 use crate::game::menu::smithing;
 use crate::game::recipe::{Ing, Kind, Station, recipes};
 use crate::game::{api_stack, game_stack};
+use std::borrow::Cow;
 
 /// Every item: vanilla's as the creative inventory lists them, those that are in no tab, and
 /// the plugins' own.
@@ -65,53 +66,81 @@ pub fn recipes_for(item: &str) -> Vec<RecipeInfo> {
 
 pub fn recipes_using(item: &str) -> Vec<RecipeInfo> {
     let id = full_id(item);
-    pick(|takes, _| takes.iter().flatten().any(|s| is(s, &id)))
+    let own = content::get().and_then(|c| c.item(&id)).map(|_| id.as_str());
+    let vanilla = id.strip_prefix("minecraft:").filter(|name| !name.contains(':')).and_then(item_id).filter(|&i| i != 0);
+    if own.is_none() && vanilla.is_none() {
+        return Vec::new();
+    }
+    let has = |ing: &Ing| ing.takes(vanilla.unwrap_or(0), own);
+    pick(|kind, _| match kind {
+        Kind::Shaped { cells, .. } => cells.iter().flatten().any(has),
+        Kind::Shapeless { ings, .. } => ings.iter().any(has),
+        Kind::Transmute { input, material, .. } => has(input) || has(material),
+        Kind::Cooking { ing, .. } | Kind::Stonecutting { ing, .. } => has(ing),
+        Kind::SmithingTransform { template, base, addition, .. } => template.iter().chain([base]).chain(addition).any(has),
+        // (An item that no potion there is will do for is not shown either.)
+        Kind::Brewing { input, reagent, .. } => [input, reagent].into_iter().any(|p| has(&p.item) && !p.shown().is_empty()),
+        _ => false,
+    })
 }
 
-/// The recipes with these ingredients and this result.
-fn pick(wanted: impl Fn(&[Vec<Stack>], &Stack) -> bool) -> Vec<RecipeInfo> {
+/// The recipes of a kind and with a result that are wanted. Only those are laid out: there are
+/// thousands, and that is most of the work.
+fn pick(wanted: impl Fn(&Kind, &Stack) -> bool) -> Vec<RecipeInfo> {
     let all = recipes().list.iter().filter(|r| !r.kind.makes_nothing());
     all.filter_map(|r| {
-        let (place, width, takes, makes, cook_ticks) = laid_out(&r.kind)?;
-        if !wanted(&takes, &makes) {
+        let makes = made_by(&r.kind)?;
+        if !wanted(&r.kind, &makes) {
             return None;
         }
+        let (place, width, takes, cook_ticks) = laid_out(&r.kind)?;
         let ingredients = takes.iter().map(|any| any.iter().filter_map(api_stack).collect::<Vec<ItemStack>>()).collect();
         Some(RecipeInfo { id: full_id(&r.key), place, width, ingredients, makes: api_stack(&makes)?, cook_ticks })
     })
     .collect()
 }
 
-/// Where a recipe is made, how wide its shape is, what goes in, what comes out and how long
-/// it cooks. None for those whose result depends on more than which items go in.
-fn laid_out(kind: &Kind) -> Option<(RecipePlace, Option<u8>, Vec<Vec<Stack>>, Stack, u32)> {
+/// What comes out of a recipe. None for those whose result depends on more than which items go
+/// in.
+fn made_by(kind: &Kind) -> Option<Cow<'_, Stack>> {
+    match kind {
+        Kind::Shaped { result, .. }
+        | Kind::Shapeless { result, .. }
+        | Kind::Cooking { result, .. }
+        | Kind::Stonecutting { result, .. }
+        | Kind::SmithingTransform { result, .. }
+        | Kind::Brewing { output: result, .. } => Some(Cow::Borrowed(result)),
+        Kind::Transmute { result, .. } => Some(Cow::Owned(Stack::new(result.item?, result.count))),
+        _ => None,
+    }
+}
+
+/// Where a recipe is made, how wide its shape is, what goes in and how long it cooks. None for
+/// those that `made_by` has none for.
+fn laid_out(kind: &Kind) -> Option<(RecipePlace, Option<u8>, Vec<Vec<Stack>>, u32)> {
     let any = |i: &Option<Ing>| i.as_ref().map(Ing::shown).unwrap_or_default();
-    let (place, takes, makes) = match kind {
-        Kind::Shaped { w, cells, result, .. } => {
-            return Some((RecipePlace::Crafting, Some(*w), cells.iter().map(any).collect(), result.clone(), 0));
-        }
-        Kind::Cooking { station, ing, result, time, .. } => {
+    let (place, takes) = match kind {
+        Kind::Shaped { w, cells, .. } => return Some((RecipePlace::Crafting, Some(*w), cells.iter().map(any).collect(), 0)),
+        Kind::Cooking { station, ing, time, .. } => {
             let place = match station {
                 Station::Furnace => RecipePlace::Furnace,
                 Station::Blast => RecipePlace::BlastFurnace,
                 Station::Smoker => RecipePlace::Smoker,
                 Station::Campfire => RecipePlace::Campfire,
             };
-            return Some((place, None, vec![ing.shown()], result.clone(), cooked_in(*station, *time)));
+            return Some((place, None, vec![ing.shown()], cooked_in(*station, *time)));
         }
-        Kind::Shapeless { ings, result } => (RecipePlace::Crafting, ings.iter().map(Ing::shown).collect(), result.clone()),
-        Kind::Transmute { input, material, min, result, .. } => {
+        Kind::Shapeless { ings, .. } => (RecipePlace::Crafting, ings.iter().map(Ing::shown).collect()),
+        Kind::Transmute { input, material, min, .. } => {
             let materials = std::iter::repeat_n(material, (*min).max(1) as usize);
-            (RecipePlace::Crafting, std::iter::once(input).chain(materials).map(Ing::shown).collect(), Stack::new(result.item?, result.count))
+            (RecipePlace::Crafting, std::iter::once(input).chain(materials).map(Ing::shown).collect())
         }
-        Kind::Stonecutting { ing, result } => (RecipePlace::Stonecutter, vec![ing.shown()], result.clone()),
-        Kind::SmithingTransform { template, base, addition, result } => {
-            (RecipePlace::SmithingTable, vec![any(template), base.shown(), any(addition)], result.clone())
-        }
-        Kind::Brewing { input, reagent, output } => (RecipePlace::BrewingStand, vec![input.shown(), reagent.shown()], output.clone()),
+        Kind::Stonecutting { ing, .. } => (RecipePlace::Stonecutter, vec![ing.shown()]),
+        Kind::SmithingTransform { template, base, addition, .. } => (RecipePlace::SmithingTable, vec![any(template), base.shown(), any(addition)]),
+        Kind::Brewing { input, reagent, .. } => (RecipePlace::BrewingStand, vec![input.shown(), reagent.shown()]),
         _ => return None,
     };
-    Some((place, None, takes, makes, 0))
+    Some((place, None, takes, 0))
 }
 
 /// What these make in that place: the recipes and their results.
