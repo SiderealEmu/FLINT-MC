@@ -3943,7 +3943,7 @@ impl Sim {
                 d.stage = stage;
             }
             p.dug.2 = stage;
-            self.broadcast(Event::BreakProgress { by: id, x, y, z, stage, ticks: (1.0 / per_tick.max(1e-4)).ceil().min(60000.0) as u16 });
+            self.broadcast(Event::BreakProgress { by: id, x, y, z, stage, ticks: dig_ticks(per_tick) });
         }
         if through {
             if let Some(p) = self.players.get_mut(&id) {
@@ -4383,7 +4383,7 @@ impl Sim {
                 } else {
                     let stage = (per_tick * 10.0) as i8;
                     let dig = DigState { x, y, z, start: self.tick, face, stage, when_due: false };
-                    self.dig_begins(id, dig, (1.0 / per_tick.max(1e-4)).ceil().min(60000.0) as u16);
+                    self.dig_begins(id, dig, dig_ticks(per_tick));
                 }
             }
             Dig::Side => {
@@ -6474,10 +6474,17 @@ fn destroy_progress_at_best(world: &World, p: &Player, state: u16) -> f32 {
     progress_of(world, p, state, true)
 }
 
+/// How long a dig at this pace takes; 0 is for ever.
+fn dig_ticks(per_tick: f32) -> u16 {
+    if per_tick > 0.0 { (1.0 / per_tick).ceil().min(60000.0) as u16 } else { 0 }
+}
+
 fn progress_of(world: &World, p: &Player, state: u16, best: bool) -> f32 {
     let reg = registry();
     let info = reg.info(state);
-    let hardness = info.hardness;
+    // (A Bedrock game counts by its own numbers: by Java's its block would break too late.)
+    let own = if p.snap.edition == Edition::Bedrock { crate::bedrock::blocks::hardness(state) } else { None };
+    let hardness = own.unwrap_or(info.hardness);
     if hardness < 0.0 {
         return 0.0;
     }

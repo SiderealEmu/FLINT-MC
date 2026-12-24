@@ -2368,10 +2368,12 @@ impl Conn {
             self.crack_event(ev, x, y, z, 65535 / (ticks as i32).max(1));
         } else if self.cracking.insert((x, y, z), by).is_none() {
             // The client animates the crack itself, advancing 65535/ticks per tick.
-            // One that has only begun starts from nothing, however far its first tick got.
+            // One that has only begun starts from nothing, however far its first tick got (the
+            // ticks are rounded up: a shovel is through grass in 2.25, and shown to be in 3).
+            // What never breaks shows no cracks.
             let (ticks, stage) = (ticks as i32, stage as i32);
-            let left = if stage * ticks <= 10 { ticks } else { ticks * (10 - stage) / 10 }.max(1);
-            self.crack_event(LEVEL_EVENT_START_CRACK, x, y, z, 65535 / left);
+            let left = if stage * (ticks - 1) <= 10 { ticks } else { (ticks * (10 - stage) / 10).max(1) };
+            self.crack_event(LEVEL_EVENT_START_CRACK, x, y, z, if ticks > 0 { 65535 / left } else { 0 });
         }
     }
 

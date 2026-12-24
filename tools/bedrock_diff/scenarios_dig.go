@@ -95,3 +95,111 @@ func digAll(e *Env, a, b *Client, some []creative, spots []protocol.BlockPos) {
 	}
 	e.Console("gamemode creative Builder")
 }
+
+// What else sets the pace: enchantments, effects, water, being in the air.
+var digWays = []struct {
+	name   string
+	before []string
+	water  bool
+	air    bool
+}{
+	{name: "plain"},
+	{name: "efficiency 1", before: []string{"enchant Builder efficiency 1"}},
+	{name: "efficiency 3", before: []string{"enchant Builder efficiency 3"}},
+	{name: "efficiency 5", before: []string{"enchant Builder efficiency 5"}},
+	{name: "haste 1", before: []string{"effect Builder haste 60 0 true"}},
+	{name: "haste 2", before: []string{"effect Builder haste 60 1 true"}},
+	{name: "haste 3", before: []string{"effect Builder haste 60 2 true"}},
+	{name: "conduit power 1", before: []string{"effect Builder conduit_power 60 0 true"}},
+	{name: "conduit power 2", before: []string{"effect Builder conduit_power 60 1 true"}},
+	{name: "haste 2 and conduit power 1", before: []string{"effect Builder haste 60 1 true", "effect Builder conduit_power 60 0 true"}},
+	{name: "fatigue 1", before: []string{"effect Builder mining_fatigue 60 0 true"}},
+	{name: "fatigue 2", before: []string{"effect Builder mining_fatigue 60 1 true"}},
+	{name: "fatigue 3", before: []string{"effect Builder mining_fatigue 60 2 true"}},
+	{name: "fatigue 4", before: []string{"effect Builder mining_fatigue 60 3 true"}},
+	{name: "haste 2 and fatigue 1", before: []string{"effect Builder haste 60 1 true", "effect Builder mining_fatigue 60 0 true"}},
+	{name: "efficiency 3 and haste 2", before: []string{"enchant Builder efficiency 3", "effect Builder haste 60 1 true"}},
+	{name: "under water", water: true},
+	{name: "under water with aqua affinity", water: true, before: []string{"replaceitem"}},
+	{name: "under water, efficiency 3", water: true, before: []string{"enchant Builder efficiency 3"}},
+	{name: "in the air", air: true},
+}
+
+func init() {
+	scenarios = append(scenarios, &Scenario{
+		Name: "digways", What: "how fast stone, dirt and obsidian give way with enchantments, effects, under water and in the air (run with -only)",
+		Measure: true,
+		Spot:    [2]int{2100, 900},
+		Run:     digWaysRun,
+	})
+}
+
+func digWaysRun(e *Env) {
+	a := e.Join("Builder")
+	b := e.Join("Bystander")
+	sx, sz := int32(e.Scn.Spot[0]), int32(e.Scn.Spot[1])
+	e.Place(a, float64(sx)+0.5, float64(sz)+0.5)
+	e.Place(b, float64(sx)-5.5, float64(sz)+0.5)
+	a.Look(0, 30)
+	kinds := []string{"stone", "dirt", "obsidian"}
+	for _, w := range digWays {
+		e.Phase(w.name)
+		e.Console("fill %d -60 %d %d -56 %d air", sx-4, sz-5, sx+6, sz+6)
+		if w.water {
+			// (A basin around the player and what it digs at.)
+			e.Console("fill %d -60 %d %d -57 %d glass", sx-3, sz-2, sx+3, sz+4)
+			e.Console("fill %d -60 %d %d -57 %d water", sx-2, sz-1, sx+2, sz+3)
+		}
+		for i, k := range kinds {
+			e.Console("setblock %d -60 %d %s", sx-1+int32(i), sz+2, k)
+		}
+		e.Cmd("effect Builder clear")
+		e.Console("clear Builder")
+		e.Console("give Builder diamond_pickaxe")
+		a.WaitFor(60, func() bool { return a.has("minecraft:diamond_pickaxe") >= 0 })
+		if w.name == "under water with aqua affinity" {
+			// (Enchanted in the hand, then put on by using it.)
+			e.Console("clear Builder")
+			e.Console("give Builder diamond_helmet")
+			a.WaitFor(60, func() bool { return a.has("minecraft:diamond_helmet") >= 0 })
+			e.Console("enchant Builder aqua_affinity 1")
+			a.Ticks(5)
+			a.useInAir()
+			a.Ticks(5)
+			e.Console("give Builder diamond_pickaxe")
+			a.WaitFor(60, func() bool { return a.has("minecraft:diamond_pickaxe") >= 0 })
+		} else {
+			for _, line := range w.before {
+				e.Cmd("%s", line)
+			}
+		}
+		a.Ticks(15)
+		var said []string
+		for i, k := range kinds {
+			at := protocol.BlockPos{sx - 1 + int32(i), -60, sz + 2}
+			mark := b.seq()
+			if w.air {
+				a.Hold(Controls{Jump: true})
+				a.Ticks(4)
+				a.Hold(Controls{})
+			}
+			a.QueueBlockAction(protocol.PlayerActionStartBreak, at, 1)
+			a.Ticks(1)
+			a.QueueBlockAction(protocol.PlayerActionAbortBreak, at, 1)
+			a.Ticks(2)
+			seen := "-"
+			b.State(func() {
+				for _, r := range b.recs[mark:] {
+					if p, ok := r.Pk.(*packet.LevelEvent); ok && p.EventType == 3600 {
+						seen = fmt.Sprint(p.EventData)
+					}
+				}
+			})
+			said = append(said, k+" "+seen)
+			a.Ticks(12)
+		}
+		e.Check(w.name+", pace", true, "%s", strings.Join(said, ", "))
+	}
+	e.Cmd("effect Builder clear")
+	e.Console("fill %d -60 %d %d -56 %d air", sx-4, sz-5, sx+6, sz+6)
+}
