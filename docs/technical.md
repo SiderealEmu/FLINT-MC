@@ -2,7 +2,7 @@
 
 This page has the details behind the [README](../README.md): how Flint was measured, why it
 is cheap to run, everything that works so far, every configuration option, how it was
-tested, and how the repository is laid out. What is still missing is on the
+tested, and how the repository is laid out. What is left to do is on the
 [to-do list](../TODO.md).
 
 | | Version | Protocol |
@@ -30,8 +30,8 @@ machine. All results, the settings and the past weeks are on the [benchmark page
 Measured on December 24, 2026.
 <!-- benchmark:end -->
 
-**This is not a like-for-like comparison of features.** Vanilla and Paper simulate the whole
-game, and Flint still leaves out some of it (see the [to-do list](../TODO.md)). The benchmark
+**The servers are not exactly alike.** No feature of vanilla is known to be missing from Flint, but
+small differences remain (see the [to-do list](../TODO.md)). The benchmark
 runs in offline mode; with online mode on, every Java server also spends CPU time encrypting
 what it sends.
 
@@ -1457,7 +1457,7 @@ what it sends.
 
 ## Not done yet
 
-The [to-do list](../TODO.md) has everything that is still missing, by area, with what is
+The [to-do list](../TODO.md) has everything that is left to do, by area, with what is
 being worked on now.
 
 ## Running and configuration

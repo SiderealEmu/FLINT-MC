@@ -1,8 +1,11 @@
 # Flint to-do list
 
-What is left before Flint does everything vanilla Minecraft does on both editions, and what
-comes after that. A ticked box means the work is done and on `main`. Items get ticked as work
-lands, so this page always shows where Flint stands.
+What Flint does, what is left to do, and what comes after that. No feature of vanilla's Java server
+is known to be missing. What is open is mostly how a few Java things look on Bedrock, tries with
+real devices, and Flint's own extras. Small differences from vanilla are fixed as tests find them.
+
+A ticked box means the work is done and on `main`. Items get ticked as work lands, so this page
+always shows where Flint stands.
 
 Last updated: 24 December 2026.
 
