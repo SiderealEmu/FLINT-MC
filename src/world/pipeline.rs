@@ -1176,6 +1176,12 @@ impl Pipeline {
         self.work.notify_all();
     }
 
+    /// Every chunk that is asked for or in the making.
+    pub fn each_begun(&self, f: &mut dyn FnMut(ChunkPos)) {
+        let g = self.inner.lock();
+        g.slots.keys().chain(g.wanted.keys()).for_each(|p| f(*p));
+    }
+
     /// Hands to `save` what there is of every chunk that is half made and would not come out the
     /// same if it were begun anew: parts of its neighbours' features are in it, and those are
     /// done. (Only what changed since it was last asked for.) A chunk is not touched while it is
