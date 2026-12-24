@@ -1192,6 +1192,13 @@ impl Cx<'_> {
     }
 }
 
+/// (There is one for each dimension.)
+impl PartialEq for Dim {
+    fn eq(&self, other: &Dim) -> bool {
+        self.name == other.name
+    }
+}
+
 /// Facts about the dimension a mob is in.
 #[derive(Clone, Debug)]
 pub struct Dim {
