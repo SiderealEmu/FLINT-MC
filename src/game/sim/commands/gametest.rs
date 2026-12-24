@@ -940,7 +940,7 @@ impl Sim {
         let corner = start_corner(p, &t);
         // forceLoadChunks
         for (cx, cz) in structure_bb(p, &t).chunks() {
-            self.cmd.forced.set(cx, cz, true);
+            self.forced.set(cx, cz, true);
         }
         self.keep_forced_loaded();
         self.clear_space(test_bb(p, &t));
@@ -2596,9 +2596,9 @@ impl Sim {
 
     /// A batch is over: vanilla lets go of every force-loaded chunk of the level.
     fn unforce_all(&mut self) {
-        let all: Vec<(i32, i32)> = self.cmd.forced.chunks.iter().copied().collect();
+        let all: Vec<(i32, i32)> = self.forced.chunks.iter().copied().collect();
         for (x, z) in all {
-            self.cmd.forced.set(x, z, false);
+            self.forced.set(x, z, false);
         }
     }
 }

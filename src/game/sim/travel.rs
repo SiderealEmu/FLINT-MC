@@ -316,7 +316,7 @@ impl Sim {
         self.leash_drop(id, false);
         if let Some(m) = self.mobs.list.get_mut(&id) {
             m.removed = true;
-            self.cmd.saved_away.insert(id);
+            self.mobs.saved_away.insert(id);
         }
         self.watchers_along(id, trip);
         self.enter(trip.dim);
@@ -441,6 +441,10 @@ impl Sim {
     /// The exit of the portal block `at` for a mob or projectile standing in it, unless a
     /// plugin, a game rule or its riders keep it here.
     fn mob_exit(&mut self, m: &Mob, kind: PortalKind, at: P) -> Option<Trip> {
+        if m.ty == ty::ENDER_PEARL {
+            // (Its owner may be anywhere.)
+            self.reach(None);
+        }
         let t = Traveller { pos: m.pos, width: m.width(), height: m.height(), id: m.id, centred: m.t.has(MobType::LIVING) || m.t.is_a(mob::types_gen::base::VEHICLEENTITY), player: None, spectator: false };
         let exit = self.portal_exit(&t, kind, at)?;
         if !self.may_leave(&m.passengers, exit.dim) {
@@ -512,7 +516,7 @@ impl Sim {
         let Some(new) = self.remake(m.id, Some(m)) else { return false };
         let back = self.dim();
         m.removed = true;
-        self.cmd.saved_away.insert(m.id);
+        self.mobs.saved_away.insert(m.id);
         self.watchers_along(m.id, &trip);
         self.enter(trip.dim);
         self.arrive_in(new, &trip);

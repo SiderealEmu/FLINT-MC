@@ -1439,7 +1439,7 @@ world = "world"           # world folder in vanilla format; point it at an exist
 level_type = "normal"     # terrain for a new world: normal (vanilla's) or flat
 seed = ""                 # seed for a new world; empty picks a random one
 generation_threads = 0    # terrain threads; 0 = one fewer than the CPU cores
-multi_core_ticking = true # mobs, redstone and fluids use several cores when there is much to do; the world does the same either way
+multi_core_ticking = true # mobs, redstone, fluids and the dimensions use several cores when there is much to do; the world does the same either way
 tick_threads = 0          # threads a tick may use then; 0 = one per CPU core (at most 12)
 online_mode = true        # verify Mojang / Xbox Live accounts and encrypt; false for LAN or a proxy
 cross_save = true         # players may link their Java and Bedrock accounts to have one save (/link)

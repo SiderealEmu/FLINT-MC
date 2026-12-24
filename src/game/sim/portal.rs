@@ -428,6 +428,10 @@ impl Sim {
     /// The far side of a portal for someone standing in it (`getPortalDestination`), building
     /// the exit portal or the End platform if need be. None when the trip can't happen.
     pub(super) fn portal_exit(&mut self, t: &Traveller, kind: PortalKind, entry: P) -> Option<Exit> {
+        if kind != PortalKind::Gateway {
+            // The way out is in another level.
+            self.reach(None);
+        }
         match kind {
             PortalKind::Nether => self.nether_exit(t, entry),
             PortalKind::End => self.end_exit(t),
