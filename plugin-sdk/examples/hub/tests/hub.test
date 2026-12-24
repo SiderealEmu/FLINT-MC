@@ -30,3 +30,20 @@ test Only some may send others there
   Steve runs /server survival Alex
   Steve sees "1 on the way to survival"
   Alex is offline
+
+test A new server, written into the settings in the game
+  Alex joins on java
+  Steve joins as an operator
+  Steve runs /plugins settings hub
+  Steve sees "survival: survival.example.org" in the form
+  Steve presses "+ Another one"
+  Steve fills "Name" with "survival"
+  Steve fills "Text" with "moon.example.org"
+  Steve sends
+  Steve sees "There is a survival already" in the form
+  Steve fills "Name" with "moon"
+  Steve sends
+  Steve sees "moon: moon.example.org" in the form
+  Steve presses "Done"
+  Alex runs /server moon
+  Alex sees "sent to another server: moon.example.org:25565" in the goodbye

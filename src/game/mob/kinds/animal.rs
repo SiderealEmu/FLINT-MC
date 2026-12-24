@@ -190,8 +190,11 @@ pub fn age_lock_changed(m: &mut Mob, cx: &mut Cx, player: &Ent, item: &ItemStack
         let p = m.block_pos();
         let at = [p[0] as f64 + 0.5, p[1] as f64 + 0.5, p[2] as f64 + 0.5];
         let java = if locked { "item.golden_dandelion.use" } else { "item.golden_dandelion.unuse" };
-        cx.push(Action::Sound { java, bedrock: "", pos: at, volume: 1.0, pitch: 1.0, source: 7, mob: None, block: 0 });
+        let bedrock = if locked { "pause_growth" } else { "reset_growth" };
+        cx.push(Action::Sound { java, bedrock, pos: at, volume: 1.0, pitch: 1.0, source: 7, mob: None, block: 0 });
     }
+    // BDS 1.26.71 shows it with one particle of its own over the head.
+    cx.push(Action::BedrockEvent { pos: [m.pos[0], m.pos[1] + m.height(), m.pos[2]], id: GENERIC_PARTICLE, data: if locked { 99 } else { 100 } });
     Interact::Consume(use_item(item, player))
 }
 
@@ -205,14 +208,32 @@ pub fn use_item(item: &ItemStack, _player: &Ent) -> ItemStack {
 
 // ----- Animal -----
 
+/// Bedrock's level event for one particle of the kind in its data.
+pub const GENERIC_PARTICLE: i32 = 2009;
+
 /// The `Animal.aiStep` work: love wears off (and never lasts outside adulthood).
-pub fn animal_ai_step(m: &mut Mob) {
+pub fn animal_ai_step(m: &mut Mob, cx: &mut Cx) {
     if m.baby_age != 0 {
         m.in_love = 0;
     }
     if m.in_love > 0 {
         m.in_love -= 1;
+        // As often as BDS 1.26.71 shows them, the first nine ticks after the meal.
+        if m.in_love % 16 == 15 {
+            cx.push(Action::Hearts { id: m.id });
+        }
     }
+    m.data.set_in_love(m.in_love > 0);
+}
+
+/// A dye that is used up on a mob, as Bedrock players hear it (BDS 1.26.71).
+pub fn dye_heard(m: &Mob, cx: &mut Cx) {
+    cx.push(Action::BedrockEvent { pos: m.pos, id: 1065, data: 0 });
+}
+
+/// The cry of a young one that came into the world by breeding or an egg (BDS 1.26.71; Java has none).
+pub fn born_heard(child: &Mob, cx: &mut Cx) {
+    cx.push(Action::Sound { java: "", bedrock: "born", pos: child.pos, volume: 1.0, pitch: 1.0, source: 6, mob: Some((child.ty, true)), block: 0 });
 }
 
 /// `Animal.customServerAiStep`.
@@ -281,6 +302,7 @@ pub fn spawn_child_from_breeding(a: &mut Mob, b: &mut Mob, cx: &mut Cx) -> bool 
         let xp = a.rng.int(7) + 1;
         cx.push(Action::Xp { pos: a.pos, amount: xp });
     }
+    born_heard(&child, cx);
     cx.push(Action::Spawn(Spawned(Box::new(child))));
     true
 }
@@ -529,12 +551,18 @@ pub fn death_or_default(s: &'static str) -> &'static str {
 
 // ----- cows -----
 
+/// Milking as Bedrock players hear it: from the animal (BDS 1.26.71), not the player as on Java.
+pub fn milk_heard(m: &Mob, cx: &mut Cx, bedrock: &'static str) {
+    cx.push(Action::Sound { java: "", bedrock, pos: m.pos, volume: 1.0, pitch: 1.0, source: 7, mob: Some((m.ty, false)), block: 0 });
+}
+
 /// `AbstractCow.mobInteract`: a bucket held to a grown cow fills with milk.
 pub(super) fn milk_with_bucket(m: &Mob, cx: &mut Cx, player: &Ent, item: &ItemStack) -> Option<Interact> {
     if !BUCKET.is(item.id) || m.is_baby() {
         return None;
     }
-    cx.push(Action::SoundExcept { except: player.id, java: "entity.cow.milk", bedrock: "milk", pos: player.pos, volume: 1.0, pitch: 1.0, source: 7 });
+    cx.push(Action::SoundExcept { except: player.id, java: "entity.cow.milk", bedrock: "", pos: player.pos, volume: 1.0, pitch: 1.0, source: 7 });
+    milk_heard(m, cx, "milk");
     Some(Interact::Fill(ItemStack::new(MILK_BUCKET.id(), 1)))
 }
 
@@ -652,6 +680,8 @@ impl Behavior for Pig {
         }
         let mut z = convert::single(m, ty::ZOMBIFIED_PIGLIN, convert::Params { keep_equipment: false, preserve_loot: true });
         super::zombie::golden_weapon(&mut z);
+        // (Java says nothing.)
+        cx.push(super::own_sound(m, "", "mob.pig.death", 1.0, 1.0));
         z.persistent = true;
         convert::finish(m, cx, z);
         true
@@ -995,6 +1025,7 @@ impl Behavior for Sheep {
             let Some(c) = crate::game::recipe::dye_color(item) else { return Interact::Pass };
             if c != sheep_color(m) {
                 cx.push(Action::SoundFrom { id: m.id, java: "item.dye.use", bedrock: "", pos: m.pos, volume: 1.0, pitch: 1.0, source: 7, mob: None, except: Some(player.id) });
+                dye_heard(m, cx);
                 set_sheep_color(m, c);
                 return Interact::Consume(use_item(item, player));
             }
@@ -1021,7 +1052,7 @@ impl Behavior for Sheep {
 /// `Sheep.shear`: wool from the shearing loot table pops off, and the sheep is bare.
 /// `source` is the sound source (players 7, blocks 4 for dispensers).
 pub fn shear_sheep(m: &mut Mob, cx: &mut Cx, source: u8, tool: &ItemStack) {
-    cx.push(Action::SoundFrom { id: m.id, java: "entity.sheep.shear", bedrock: "shear", pos: m.pos, volume: 1.0, pitch: 1.0, source, mob: None, except: None });
+    cx.push(Action::SoundFrom { id: m.id, java: "entity.sheep.shear", bedrock: "shear", pos: m.pos, volume: 1.0, pitch: 1.0, source, mob: Some((m.ty, false)), except: None });
     drops::roll(m, cx, "shearing/sheep", About::Shearing(tool.clone()), |m, cx, got| {
         for wool in got {
             for _ in 0..wool.count {

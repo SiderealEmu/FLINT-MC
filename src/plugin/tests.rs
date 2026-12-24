@@ -5,7 +5,7 @@
 
 use super::*;
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 use crate::plugin::times::Spent;
 
@@ -2096,7 +2096,7 @@ fn a_plugin_listens_for_whoever_calls() {
     let Some(dir) = folder("votes", &["votes"]) else { return };
     let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     std::fs::create_dir_all(dir.join("votes")).unwrap();
-    std::fs::write(dir.join("votes/config.toml"), format!("port = {port}\nreward = \"give @s diamond\"\nsay = \"{{player}}, {{service}}, {{votes}}\"\n")).unwrap();
+    std::fs::write(dir.join("votes/config.toml"), format!("port = {port}\nrewards = [\"give @s diamond\"]\nsay = \"{{player}}, {{service}}, {{votes}}\"\n")).unwrap();
     let allowed = |entry: String| [("votes".to_string(), vec![entry])].into();
     let start = |g: &mut Mock, network: &std::collections::BTreeMap<String, Vec<String>>| {
         let mut rt = Runtime::load(&Settings { network: Arc::new(net::Policy::parse(network)), ..settings(&dir) }).expect("plugins load");
@@ -2689,7 +2689,7 @@ fn sandbox_holds_against_a_misbehaving_plugin() {
     assert_eq!(out, ["console files ok"]);
     assert_eq!(std::fs::read_to_string(dir.join("misbehave/note.txt")).unwrap(), "kept");
     let (out, _) = run(&mut rt, &mut g, "escape");
-    assert_eq!(out, ["console no /etc/passwd, no ../../etc/passwd, no /../misbehave.wasm, no ../misbehave.wasm, no network"]);
+    assert_eq!(out, ["console no /etc/passwd, no ../../etc/passwd, no /../misbehave.wasm, no ../misbehave.wasm, no network, no links"]);
     let (out, _) = run(&mut rt, &mut g, "badcmd");
     assert_eq!(out, ["console all refused"]);
     // Sleeping does not stall the game.
@@ -2741,16 +2741,42 @@ fn sandbox_holds_against_a_misbehaving_plugin() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A folder with a plugin that is kept as it was built for an older API (`plugin-sdk/older/<file>.wasm.gz`).
+fn folder_of_an_older(file: &str, plugin: &str) -> PathBuf {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("plugin-sdk/older/{file}.wasm.gz"));
+    let mut wasm = Vec::new();
+    std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(std::fs::File::open(file).unwrap()), &mut wasm).unwrap();
+    let dir = std::env::temp_dir().join(format!("flint-plugins-older-{plugin}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(format!("{plugin}.wasm")), wasm).unwrap();
+    dir
+}
+
+/// A plugin in Java that was built for API 0.105 and never since, with the SDK as it was at first. (What the others
+/// in Java and Kotlin do is in their own tests, which `the_examples_pass_their_tests` plays.)
+#[test]
+fn a_plugin_in_java_of_an_older_api_runs() {
+    let dir = folder_of_an_older("hello-java-0.105.0", "hello-java");
+    let mut rt = Runtime::load(&settings(&dir)).expect("plugins load");
+    let mut g = Mock::new();
+    rt.enable_all(&mut g);
+    assert_eq!(rt.list(), vec![("hello-java".into(), "0.1.0".into(), true)]);
+    assert_eq!(rt.standings()[0].older.as_deref(), Some("0.105.0"));
+    let cmds = rt.take_commands().expect("commands");
+    let steve = g.get(1).unwrap();
+    assert!(rt.on_command(&mut g, command(&cmds, "hello"), CommandSender::Player(steve.clone()), &[]));
+    assert!(rt.on_command(&mut g, command(&cmds, "hello"), CommandSender::Player(steve.clone()), &args(&["wörld"])));
+    assert_eq!(g.take(), ["msg 1 §eHello, Steve!", "msg 1 §eHello, wörld!"]);
+    rt.on_join(&mut g, &steve);
+    assert_eq!(g.take(), ["msg 1 §aWelcome, Steve! §7You joined from Java Edition."]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A plugin that was built for API 0.51 and never since: `gems`, as it was on that day.
 #[test]
 fn a_plugin_of_an_older_api_runs() {
-    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("plugin-sdk/older/gems-0.51.0.wasm.gz");
-    let mut wasm = Vec::new();
-    std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(std::fs::File::open(file).unwrap()), &mut wasm).unwrap();
-    let dir = std::env::temp_dir().join(format!("flint-plugins-older-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("gems.wasm"), wasm).unwrap();
+    let dir = folder_of_an_older("gems-0.51.0", "gems");
 
     // The second time its code is there already.
     for _ in 0..2 {

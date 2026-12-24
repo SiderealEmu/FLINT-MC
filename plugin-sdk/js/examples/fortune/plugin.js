@@ -5,7 +5,10 @@
 //   /fortune write    a form to write a fortune in
 //   /fortune eaters   who ate the most
 //   /fortune wheat    how many cookies the ripe wheat around is good for
-import { ask, db, job, plugin, server, sleep, storage } from 'flint-plugin'
+//
+// The server's owner says whether players may write fortunes, and how long the paper takes to read
+// (`/plugins settings fortune`).
+import { ask, db, job, plugin, server, settings, sleep, storage } from 'flint-plugin'
 import cookie from './cookie.png'
 import fortunes from './fortunes.txt'
 
@@ -70,6 +73,10 @@ export default plugin({
     ],
   },
   jobs: { ripeWheat },
+  settings: {
+    writing: { toggle: true, about: 'Whether players may write fortunes of their own.' },
+    suspense: { time: '1s', about: 'How long it takes until one can read what is on the paper.' },
+  },
   commands: {
     fortune: {
       description: 'Fortune cookies',
@@ -81,7 +88,7 @@ export default plugin({
           return reply(eaters.map(({ name, cookies }) => `§6${name}§r ate ${cookies}`).join('\n') || 'Nobody ate one yet.')
         }
         if (!player) return reply('Only players can hold a cookie.')
-        if (what === 'write') return write(player)
+        if (what === 'write') return settings.writing ? write(player) : reply('§cNobody writes fortunes here.')
         if (what === 'wheat') {
           const { dimension, x, z } = player.location
           const middle = { dimension, x: Math.floor(x / 16), z: Math.floor(z / 16) }
@@ -105,7 +112,7 @@ export default plugin({
       player.name,
     )
     server.sendActionBar(player, '§7There is a paper in it...')
-    await sleep(20)
+    await sleep(settings.suspense)
     server.sendMessage(player, `§o"${pick([...known, ...written()])}"`)
   },
 })

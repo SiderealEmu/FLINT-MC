@@ -31,3 +31,14 @@ test A question of one's own
   Alex sees "It will be asked."
   Steve runs /quiz add
   Steve sees "Only operators in the game write questions."
+
+test The owner says how long there is and what one wins
+  console runs /plugins settings quiz time 5s
+  console runs /plugins settings quiz prizes ["minecraft:diamond", "quiz:trophy"]
+  console runs /setblock 5 -50 5 minecraft:stone
+  Alex runs /quiz land
+  Steve sees "You have 5 seconds to guess"
+  Steve says -48
+  wait 5 seconds
+  Steve has 1 minecraft:diamond
+  Steve has 1 quiz:trophy

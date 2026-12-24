@@ -128,7 +128,7 @@ fn begin_heard(m: &mut Mob, cx: &mut Cx) {
         let pos = [m.pos[0], m.eye()[1], m.pos[2]];
         let volume = 1.0 + m.rng.float();
         let pitch = m.rng.float() * 0.7 + 0.3;
-        cx.push(Action::Sound { java: "", bedrock: "remedy", pos, volume, pitch, source: m.b.sound_source(m), mob: Some((m.ty, m.is_baby())), block: 0 });
+        cx.push(Action::Sound { java: "", bedrock: "remedy", pos, volume, pitch, source: m.b.sound_source(m), mob: None, block: 0 });
     }
 }
 

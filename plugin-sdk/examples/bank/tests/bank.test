@@ -29,3 +29,50 @@ test Coins outlive a restart
   Alex joins
   Alex runs /bank
   Alex sees "You have 99 coins"
+
+test The owner says what a new account starts with
+  Alex runs /bank
+  console runs /plugins settings bank start 250
+  console sees "bank: start is 250 now"
+  Alex runs /bank
+  # (Alex had an account already.)
+  Alex sees "You have 100 coins"
+  Bea joins
+  Bea runs /bank
+  Bea sees "You have 250 coins"
+  the server restarts
+  Cleo joins
+  Cleo runs /bank
+  Cleo sees "You have 250 coins"
+
+test An operator does it in the game
+  Alex runs /plugins settings bank
+  Alex does not see "The coins a new account starts with" in the form
+  Oskar joins as an operator
+  Oskar runs /plugins settings bank
+  Oskar sees "The coins a new account starts with" in the form
+  Oskar fills "Start" with "-5"
+  Oskar sends
+  Oskar sees "Start takes a whole number, 0 or more, not -5" in the form
+  Oskar fills "Start" with "7"
+  Oskar fills "Webhook" with "https://example.com/hook"
+  Oskar sends
+  Oskar sees "bank: start is 7, webhook is (secret) now"
+  Bea joins
+  Bea runs /bank
+  Bea sees "You have 7 coins"
+
+test A secret is not shown to anybody
+  Oskar joins as an operator
+  console runs /plugins settings bank webhook https://example.com/key
+  console sees "bank: webhook is (secret) now"
+  Oskar runs /plugins settings bank
+  Oskar sees "There is one. Type another in its place" in the form
+  Oskar does not see "example.com" in the form
+  # (Left empty, it stays.)
+  Oskar sends
+  Oskar sees "nothing was changed"
+  Oskar runs /plugins settings bank
+  Oskar fills "Webhook" with "\"\""
+  Oskar sends
+  Oskar sees "webhook is \"\" now"

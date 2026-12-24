@@ -289,6 +289,31 @@ before.place(elsewhere, turn="right")
 
 `fill`, `replace`, `count` and `place` are nearly as fast as Rust's; going through every block one after the other is not.
 
+## Settings for the server's owner
+
+Say at the top of the plugin what an owner can set. Flint writes `plugins/<id>/config.toml` with it, checks what is put there,
+and shows operators forms for it in the game ([the guide](../README.md#settings-for-the-servers-owner) has the rest):
+
+```python
+from flint_plugin import on, server, settings
+
+settings.toggle("welcome", True, "Greet players who join.")
+settings.whole("homes.most", 3, "How many homes a player may have.", least=1, most=20)
+settings.time("homes.wait", "3s", "How long to stand still before going home.")
+
+@on.join
+def greet(player):
+    if settings["welcome"]:
+        server.send_message(player, f"Welcome! You may have {settings['homes.most']} homes.")
+
+@on.settings_change          # only if something has to be done about it
+def changed(names): ...
+```
+
+There are `toggle`, `whole`, `number`, `text`, `secret` (a password or a token, which nobody is shown), `choice(name, ["easy", "hard"])`,
+`time` (read as ticks), `texts` (a list), and `numbers` and `words` (dicts, such as `settings["prices"]["minecraft:dirt"]`).
+`settings["welcome"] = False` changes one, in the owner's file, too.
+
 ## Words in texts
 
 An owner writes `Hello {player}, you have {bank.balance|no} coins` in your plugin's settings, and

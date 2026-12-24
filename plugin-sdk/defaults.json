@@ -64,6 +64,7 @@
   "plugin-need": { "versions": "*" },
   "sapling-spec": { "one-in": 14, "light": 9, "bone-meal": true },
   "screen-picture": { "x": 0, "y": 0 },
+  "setting": { "about": "", "secret": false },
   "shield-spec": { "delay": 5, "arc": 180, "stops": 1, "disabled": 100 },
   "shot": { "spread": 1, "pickup": true },
   "stay-task": { "radius": 8, "speed": 1 },

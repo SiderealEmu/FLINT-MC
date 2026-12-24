@@ -329,7 +329,7 @@ impl Sim {
     fn sparks(&self, p: P, data: i32) {
         let c = [p[0] as f64 + 0.5, p[1] as f64 + 0.5, p[2] as f64 + 0.5];
         self.broadcast_near(c, 64.0, Event::LevelEvent { x: p[0], y: p[1], z: p[2], java: SPARKS, bedrock: 0, data });
-        self.broadcast_near(c, 64.0, Event::BedrockLevelEvent { pos: [c[0] as f32, c[1] as f32, c[2] as f32], id: BEDROCK_SPARKS, data: 0 });
+        self.broadcast_near(c, 64.0, Event::BedrockLevelEvent { pos: p.map(|c| c as f32), id: BEDROCK_SPARKS, data: 0 });
     }
 
     // ---------- copper ----------

@@ -47,7 +47,9 @@ def content(*, tags=(), pictures=None, own_body=None, **lists) -> None:
 
 
 def info_of(project: dict):
-    said = {**project, **_said}
+    from ._settings import settings
+
+    said = {"settings": settings._said, **project, **_said}
     return _convert.convert("PluginInfo", {"name": said.get("id"), **said}, "the plugin")
 
 

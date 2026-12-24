@@ -3,20 +3,12 @@
 //! - `/server` shows a menu of them, and `/server <name>` goes to one at once.
 //! - `/server <name> <who>` sends others there, for operators or whom the owner gives `hub.send`.
 //!
-//! `plugins/hub/config.toml` says which servers there are, one a line: its name, the address where
-//! Java players find it and, if that is another, the one for Bedrock players. The servers they
-//! come to have to let them in: `accepts_transfers = true` in Flint's `flint.toml`.
+//! The setting `servers` says which there are (`/plugins settings hub`): of each its name, the address
+//! where Java players find it and, if that is another, the one for Bedrock players. The servers
+//! they come to have to let them in: `accepts_transfers = true` in Flint's `flint.toml`.
 
-use flint_plugin::config_text;
 use flint_plugin::prelude::*;
 use std::collections::HashMap;
-
-const CONFIG: &str = "\
-# The servers of the network: name = \"address for Java, address for Bedrock\".
-# Without a port they are found at 25565 (Java) and 19132 (Bedrock). For example:
-# survival = \"survival.example.org\"
-# creative = \"play.example.org:25570, play.example.org:19140\"
-";
 
 /// The list of names the command completes.
 const SERVERS: &str = "servers";
@@ -44,10 +36,8 @@ fn address(text: &str, port: u16) -> Option<(String, u16)> {
     (!host.is_empty()).then(|| (host.to_string(), port))
 }
 
-/// A line of the config.
-fn place(line: &str) -> Option<Place> {
-    let (name, value) = line.split_once('=')?;
-    let value = value.trim().trim_matches('"');
+/// A server as the owner writes it.
+fn place(name: &str, value: &str) -> Option<Place> {
     let (java, bedrock) = value.split_once(',').unwrap_or((value, value));
     // (The one address is for both, but a port in it is Java's.)
     let bedrock = if value.contains(',') { address(bedrock, 19132)? } else { (address(java, 0)?.0, 19132) };
@@ -61,6 +51,23 @@ impl Place {
     }
 }
 
+/// The servers of the settings. What is no address is left out, and the owner hears of it.
+fn places() -> Vec<Place> {
+    let servers = settings::words("servers");
+    let read = servers.iter().filter_map(|(name, value)| {
+        let place = place(name, value);
+        if place.is_none() {
+            flint_plugin::warn!("{name} is left out: {value:?} is no address");
+        }
+        place
+    });
+    let places: Vec<Place> = read.collect();
+    if let Err(why) = server::set_command_names(SERVERS, &places.iter().map(|p| p.name.clone()).collect::<Vec<_>>()) {
+        flint_plugin::warn!("the command does not complete their names: {why}");
+    }
+    places
+}
+
 impl Hub {
     fn choose(&mut self, p: &Player) -> Result<(), String> {
         let menu = self.places.iter().fold(Form::menu("Where to?", ""), |menu, place| menu.button(&place.name));
@@ -70,21 +77,31 @@ impl Hub {
 }
 
 impl Plugin for Hub {
+    fn info(info: PluginInfo) -> PluginInfo {
+        info.settings([Setting::words(
+            "servers",
+            &[],
+            "The servers of the network, each with its address: survival = \"survival.example.org\". Without a port that is 25565 for Java and 19132 for Bedrock. If the two have addresses of their own: creative = \"play.example.org:25570, play.example.org:19140\".",
+        )])
+    }
+
     fn enable() -> Result<Self, String> {
-        let config = config_text(CONFIG);
-        let lines = config.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#'));
-        let places = lines.map(|l| place(l).ok_or_else(|| format!("config.toml: {l:?} is no server"))).collect::<Result<Vec<_>, _>>()?;
         permission::declare("hub.send", "Send others to another server", 2)?;
         let server = Command::new("server").description("Go to another server");
         server.form([]).form([part::name("name", SERVERS)]).form([part::name("name", SERVERS), part::players("who")]).register()?;
-        server::set_command_names(SERVERS, &places.iter().map(|p| p.name.clone()).collect::<Vec<_>>())?;
-        Ok(Hub { places, menus: HashMap::new() })
+        Ok(Hub { places: places(), menus: HashMap::new() })
+    }
+
+    fn on_settings_change(&mut self, _settings: Vec<String>) -> Outcome {
+        self.places = places();
+        self.menus.clear();
+        Outcome::Allow
     }
 
     fn on_command(&mut self, sender: CommandSender, _command: String, _args: Vec<String>) -> Outcome {
         let given = Command::given();
         if self.places.is_empty() {
-            server::refuse("There are no other servers: plugins/hub/config.toml says how to add them");
+            server::refuse("There are no other servers yet: /plugins settings hub adds them");
             return Outcome::Allow;
         }
         let Some(name) = given.text("name") else {

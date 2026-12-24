@@ -25,6 +25,8 @@ uuid = { version = "1", features = ["v3", "v4", "serde"] }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = { version = "1", features = ["unbounded_depth"] }
 toml = { version = "0.8", default-features = false, features = ["parse"] }
+# Changes plugins' settings files and leaves the owner's words in them (`toml` reads with it, too).
+toml_edit = { version = "0.22", default-features = false, features = ["parse", "display"] }
 # Tells which settings of flint.toml nothing reads.
 serde_ignored = "0.1"
 base64 = "0.22"
@@ -69,13 +71,14 @@ tokio-tungstenite = { version = "0.30", default-features = false, features = ["h
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 webpki-roots = "1"
 # Plugins: WebAssembly components compiled by Cranelift, with WASI for their data folder.
-wasmtime = { version = "51", default-features = false, features = ["cranelift", "parallel-compilation", "runtime", "component-model", "std", "addr2line"] }
+# (gc: for plugins in Java, whose objects are the engine's to look after.)
+wasmtime = { version = "51", default-features = false, features = ["cranelift", "parallel-compilation", "runtime", "component-model", "std", "addr2line", "gc", "gc-copying"] }
 wasmtime-wasi = { version = "51", default-features = false, features = ["p2"] }
 # (On all cores: a plugin in Python takes one core 15 seconds.)
 rayon = "1.12"
 # Plugins built for an older plugin API are wrapped up for this one (the versions wasmtime has).
 wasm-compose = "0.263"
-wasm-encoder = "0.263"
+wasm-encoder = { version = "0.263", features = ["wasmparser"] }
 wasmparser = "0.263"
 wit-component = "0.263"
 wit-parser = { version = "0.263", features = ["decoding"] }
@@ -88,6 +91,8 @@ unicode_names2 = "4.0.0"
 [dev-dependencies]
 # Plugins made in the tests, one for each older version of the plugin API.
 wit-component = { version = "0.263", features = ["dummy-module"] }
+# A module like those plugins in Java come as.
+wat = "1"
 
 [target.'cfg(unix)'.dependencies]
 # Live updates: an old process with nobody left to carry shrinks to a waiter (waitpid, kill).
