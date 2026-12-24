@@ -208,3 +208,67 @@ fn no_gravity_entities_stay_put() {
     step(&mut s, 40);
     assert_eq!(name_at(&s, [3, -60, 3]), "stone");
 }
+
+/// Whoever watches sand fall is told of each block once, and has it again before it stops falling.
+#[test]
+fn many_blocks_falling_are_told_once_and_in_order() {
+    let mut s = sim("fall_told");
+    let (_, mut near) = join(&mut s, [8.5, -40.0, 8.5]);
+    let (late, mut far) = join(&mut s, [8.5, -40.0, 8.5]);
+    s.players.get_mut(&late).unwrap().snap.pos.x = 5000.0;
+    for x in 0..16 {
+        for z in 0..16 {
+            s.command_setblock([x, -52, z], "stone");
+            s.command_setblock([x, -51, z], "sand");
+        }
+    }
+    s.send_block_changes();
+    step(&mut s, 3);
+    for rx in [&mut near, &mut far] {
+        while rx.try_recv().is_ok() {}
+    }
+    for x in 0..16 {
+        for z in 0..16 {
+            s.command_setblock([x, -52, z], "air");
+        }
+    }
+    let mut seen = Vec::new();
+    for tick in 0..40 {
+        s.tick += 1;
+        step(&mut s, 1);
+        if tick == 6 {
+            // One who comes near later sees those that are in the air then.
+            s.players.get_mut(&late).unwrap().snap.pos.x = 8.5;
+        }
+        s.track_entities();
+        s.flush();
+        for shown in s.mobs.seen_entities.values() {
+            assert!(shown.is_sorted_by(|a, b| a < b), "{shown:?}");
+        }
+        seen.push(falling_count(&s));
+    }
+    assert!(seen.contains(&256) && seen.last() == Some(&0), "{seen:?}");
+    for rx in [&mut near, &mut far] {
+        let (mut there, mut told, mut landed) = (std::collections::BTreeSet::new(), 0, 0);
+        let mut blocks = std::collections::HashMap::new();
+        while let Ok(ev) = rx.try_recv() {
+            match &*ev {
+                Event::EntitySpawned(e) => {
+                    assert!(there.insert(e.id), "{} came twice", e.id);
+                    told += 1;
+                }
+                Event::BlockChanged { x, y, z, state, .. } => drop(blocks.insert([*x, *y, *z], *state)),
+                Event::BlocksChanged(c) => blocks.extend(c.blocks.iter().map(|b| (c.pos(b.0), b.1))),
+                Event::ManyBlocks(m) => blocks.extend(m.sections.iter().flat_map(|c| c.blocks.iter().map(|b| (c.pos(b.0), b.1)))),
+                Event::FallsLanded(l) => l.iter().for_each(|l| {
+                    assert!(there.contains(&l.id));
+                    assert_eq!(blocks.get(&l.at), Some(&l.state), "the block comes first");
+                    landed += 1;
+                }),
+                Event::EntitiesRemoved(l) => l.iter().for_each(|id| assert!(there.remove(id))),
+                _ => {}
+            }
+        }
+        assert_eq!((told, landed, there.len()), (256, 256, 0));
+    }
+}

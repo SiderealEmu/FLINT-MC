@@ -208,7 +208,8 @@ impl Sim {
         if let Some(ty) = super::composter::container_of(state) {
             return Some(Inv::one(pos, ty));
         }
-        let ty = reachable_block(state)?;
+        // (A plugin block that takes several places has its items in the first of them.)
+        let ty = reachable_block(state).filter(|_| !crate::data::places::is_other(state))?;
         let mut inv = Inv::one(pos, ty);
         if ty == "chest" || ty == "trapped_chest" {
             if let Some(other) = double_chest_partner(&self.world, pos, state) {

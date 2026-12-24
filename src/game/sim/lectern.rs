@@ -41,14 +41,6 @@ fn page_of(c: &BlockInv) -> i32 {
     c.rest.int("Page").unwrap_or(0) as i32
 }
 
-/// `Container.stillValidBlockEntity`: close enough to keep reading (the rule the other
-/// screens use).
-fn within(p: &Player, pos: P) -> bool {
-    let at = &p.snap.pos;
-    let (dx, dy, dz) = (pos[0] as f64 + 0.5 - at.x, pos[1] as f64 + 0.5 - at.y, pos[2] as f64 + 0.5 - at.z);
-    dx * dx + dy * dy + dz * dz <= 64.0
-}
-
 impl Sim {
     /// `useItemOn`, then `useWithoutItem` for the main hand.
     pub(super) fn lectern_use(&mut self, id: i32, hand: u8, slot: usize, pos: P, state: u16) -> Use {
@@ -214,13 +206,13 @@ impl Sim {
     }
 
     /// Lectern screens that may not stay open close (`LecternMenu.stillValid`): the reader
-    /// went away, or the book did.
+    /// went away, or the book did. (Not when the reader dies: `Sim::screens_go`.)
     pub(super) fn lectern_viewers_tick(&mut self) {
         let open = self.bx.lectern_viewers.clone();
         let gone: Vec<(i32, u8)> = open
             .iter()
             .filter(|&&(id, _, pos)| {
-                let near = self.players.get(&id).is_some_and(|p| !p.dead && p.snap.dim == self.players.dim && within(p, pos));
+                let near = self.players.get(&id).is_some_and(|p| p.snap.dim == self.players.dim && p.reaches_block(pos, 4.0));
                 let book = self.stored(pos).is_some_and(|c| is_readable(&c.items[0]));
                 !near || !book || super::interact::ib(self.bs(pos)) != super::interact::Ib::Lectern
             })
@@ -277,7 +269,7 @@ impl Sim {
 
     /// Bedrock `LecternUpdate`: the page a player turned the book to.
     pub(super) fn lectern_page_bedrock(&mut self, id: i32, pos: P, page: i32) {
-        let near = self.players.get(&id).is_some_and(|p| !p.dead && p.gamemode != 3 && within(p, pos));
+        let near = self.players.get(&id).is_some_and(|p| !p.dead && p.gamemode != 3 && p.reaches_block(pos, 4.0));
         let state = self.bs(pos);
         if near && super::interact::ib(state) == super::interact::Ib::Lectern && has_book(state) {
             self.lectern_set_page(pos, page);

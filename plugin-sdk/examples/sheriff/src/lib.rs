@@ -7,7 +7,7 @@
 //! permission `sheriff.notice` hears of every ban and of every new operator, whoever made them.
 
 use flint_plugin::prelude::*;
-use flint_plugin::storage;
+use flint_plugin::{storage, warn};
 use std::collections::HashMap;
 
 /// So many warnings are too many, and what they are worth, in seconds.
@@ -28,7 +28,9 @@ fn warnings(who: &KnownPlayer) -> Vec<String> {
 /// The names that commands complete.
 fn know_names() {
     let names: Vec<String> = server::known_players().into_iter().map(|k| k.name).collect();
-    server::set_command_names("people", &names);
+    if let Err(why) = server::set_command_names("people", &names) {
+        warn!("the names of players cannot be completed: {why}");
+    }
 }
 
 /// Everybody who is told of such things, and the log.

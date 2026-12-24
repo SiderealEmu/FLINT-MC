@@ -1,0 +1,7 @@
+test A map of the land in the hand
+  Alex joins in survival
+  Alex runs /atlas item
+  Alex has 1 minecraft:filled_map
+  Alex runs /atlas off
+  Alex runs /atlas item
+  Alex has 2 minecraft:filled_map

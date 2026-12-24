@@ -247,6 +247,8 @@ fn the_cursor_falls_with_the_body() {
     assert_eq!(lying(&t), [("coal", 3), ("stick", 1), ("stone", 7)]);
     assert!(!drain(&mut ra).iter().any(|e| matches!(&**e, Event::ScreenClosed { .. })));
     t.respawn(a);
+    // The new body counts its screens from the start.
+    assert_eq!(t.players.get_mut(&a).unwrap().next_window(), 1);
     let inv = &t.players[&a].inv;
     assert!(inv.cursor.is_empty() && inv.slots[..inventory::SIZE].iter().filter(|s| !s.is_empty()).count() == 1);
     assert_eq!(lying(&t).len(), 3);
@@ -261,4 +263,46 @@ fn the_cursor_falls_when_a_player_leaves() {
     hands_full(&mut t, a);
     t.leave(a);
     assert_eq!(lying(&t), [("coal", 3), ("stick", 1)]);
+}
+
+#[test]
+fn a_lectern_stays_open_over_the_dead() {
+    let mut t = sim("lectern-death");
+    let (a, mut ra) = join(&mut t, [0.5, -60.0, 0.5]);
+    t.players.get_mut(&a).unwrap().gamemode = 0;
+    t.console_command("setblock 2 -60 0 lectern[has_book=true]{Book:{id:\"writable_book\",components:{writable_book_content:{pages:[\"1\"]}}}}", false);
+    t.take(ToGame::UseItemOn { id: a, hand: 0, x: AT[0], y: AT[1], z: AT[2], face: 1, cursor: [0.5; 3], sneaking: false, seq: 1 });
+    assert!(t.reads_lectern(a));
+    t.hurt(a, 1000.0, DamageKind::Generic, None, 0.0);
+    assert!(t.players[&a].dead);
+    for _ in 0..10 {
+        t.run_tick();
+        assert!(t.reads_lectern(a));
+    }
+    for _ in 0..12 {
+        t.run_tick();
+    }
+    assert!(!t.reads_lectern(a) && !drain(&mut ra).iter().any(|e| matches!(&**e, Event::ScreenClosed { .. })));
+}
+
+#[test]
+fn an_ender_chest_clicked_twice_shuts_its_lid() {
+    let mut t = sim("ender-twice");
+    let (a, mut ra) = join(&mut t, [0.5, -60.0, 0.5]);
+    t.set_block(AT[0], AT[1], AT[2], st("ender_chest", &[]), false);
+    let click = || ToGame::UseItemOn { id: a, hand: 0, x: AT[0], y: AT[1], z: AT[2], face: 1, cursor: [0.5; 3], sneaking: false, seq: 1 };
+    let lids = |ev: &[Arc<Event>]| ev.iter().filter_map(|e| if let Event::Sound { java, .. } = &**e { java.strip_prefix("block.ender_chest.") } else { None }).collect::<Vec<_>>();
+    // Spectators cannot look into it.
+    t.players.get_mut(&a).unwrap().gamemode = 3;
+    t.take(click());
+    assert_eq!(t.players[&a].menu.kind, MenuKind::Inventory);
+    t.players.get_mut(&a).unwrap().gamemode = 0;
+    t.take(click());
+    assert_eq!(lids(&drain(&mut ra)), ["open"]);
+    t.take(click());
+    assert_eq!(lids(&drain(&mut ra)), ["close"]);
+    t.run_tick();
+    assert_eq!(t.players[&a].menu.kind, MenuKind::EnderChest);
+    t.take(ToGame::CloseScreen { id: a });
+    assert!(lids(&drain(&mut ra)).is_empty());
 }

@@ -1076,6 +1076,10 @@ pub fn carry_over(old: &Mob, new: &mut Mob) {
     if let Kind::Shulker(_) | Kind::Wither(_) = old.kind {
         new.kind = old.kind.clone();
     }
+    // Whoever trades with it goes on.
+    if let Some(player) = villager::trading(old) {
+        villager::st(new).trading = Some(player);
+    }
     super::projectile::carry_over(old, new);
     super::vehicle::carry_over(old, new);
 }

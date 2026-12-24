@@ -1,0 +1,6 @@
+test Without an address it leads nowhere
+  Alex joins as an operator
+  Alex runs /bridge
+  Alex sees "The bridge leads nowhere: set `address` in its config.toml"
+  Alex says hello
+  Alex sees "hello"

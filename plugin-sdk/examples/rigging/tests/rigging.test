@@ -1,0 +1,46 @@
+before every test
+  Alex joins in survival
+
+test A rope is let down, and comes down as a whole
+  console runs /fill 2 -55 0 2 -55 0 minecraft:stone
+  console runs /setblock 2 -56 0 rigging:rope[axis=y]
+  console runs /setblock 2 -57 0 rigging:rope[axis=y]
+  console runs /setblock 1 -59 0 minecraft:stone
+  console runs /tp Alex 0 -60 0
+  console runs /give Alex rigging:rope 2
+  Alex uses 2 -57 0 on the west
+  check block 2 -58 0 rigging:rope[axis=y]
+  Alex uses 2 -57 0 on the west
+  check block 2 -59 0 rigging:rope[axis=y]
+  Alex has no rigging:rope
+  Alex hears rigging:creak
+  Alex breaks 2 -57 0
+  check block 2 -58 0 minecraft:air
+  check block 2 -59 0 minecraft:air
+  check block 2 -56 0 rigging:rope[axis=y]
+  check entity @e[type=item]
+
+test A gauge shows how full a chest is
+  console runs /setblock 3 -60 0 minecraft:barrel
+  console runs /give Alex rigging:gauge
+  Alex sneaks
+  Alex uses 3 -60 0 on the west
+  Alex stands up
+  check block 2 -60 0 rigging:gauge[facing=west,level=empty]
+  console runs /item replace block 3 -60 0 container.0 with minecraft:dirt
+  check block 2 -60 0 rigging:gauge[level=some]
+  Alex uses 2 -60 0 on the west
+  Alex sees "1 of 27 slots are in use" in the action bar
+  console runs /data merge block 3 -60 0 {Items:[{Slot:0b,id:"stone",count:1},{Slot:1b,id:"stone",count:1},{Slot:2b,id:"stone",count:1},{Slot:3b,id:"stone",count:1},{Slot:4b,id:"stone",count:1},{Slot:5b,id:"stone",count:1},{Slot:6b,id:"stone",count:1},{Slot:7b,id:"stone",count:1},{Slot:8b,id:"stone",count:1},{Slot:9b,id:"stone",count:1},{Slot:10b,id:"stone",count:1},{Slot:11b,id:"stone",count:1},{Slot:12b,id:"stone",count:1},{Slot:13b,id:"stone",count:1}]}
+  check block 2 -60 0 rigging:gauge[level=most]
+  the server restarts
+  console runs /data merge block 3 -60 0 {Items:[]}
+  check block 2 -60 0 rigging:gauge[level=empty]
+
+test An ember lantern stands and hangs
+  console runs /setblock 2 -58 0 minecraft:stone
+  console runs /give Alex rigging:ember_lantern 2
+  Alex uses 2 -61 1
+  check block 2 -60 1 rigging:ember_lantern[hanging=false]
+  Alex uses 2 -58 0 on the bottom
+  check block 2 -59 0 rigging:ember_lantern[hanging=true]

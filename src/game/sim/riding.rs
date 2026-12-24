@@ -511,6 +511,19 @@ impl Sim {
         }
     }
 
+    /// Where someone goes who gets up from the seat of a plugin block. None: that is no such seat.
+    fn off_the_seat(&self, vehicle: i32, passenger: i32) -> Option<([f64; 3], Option<i32>)> {
+        if !self.eng.seats.contains_key(&vehicle) {
+            return None;
+        }
+        if let Some(p) = self.players.get(&passenger) {
+            let poses = ride::PLAYER_POSES.map(|(w, h, pose)| (w * p.scale() as f64, h * p.scale() as f64, pose));
+            return self.beside_seat(vehicle, &poses).map(|(at, _)| (at, None));
+        }
+        let m = self.mobs.list.get(&passenger)?;
+        self.beside_seat(vehicle, &[(m.width(), m.height(), mob::data::pose::STANDING)])
+    }
+
     /// `LivingEntity.dismountVehicle`'s target (and the pose a player gets off in). None when
     /// the passenger stays where it is.
     fn dismount_location(&self, vehicle: i32, passenger: i32) -> Option<([f64; 3], Option<i32>)> {
@@ -525,6 +538,9 @@ impl Sim {
             (_, Some(v)) => (v.pos, v.removed),
             _ => return None,
         };
+        if let Some(beside) = self.off_the_seat(vehicle, passenger) {
+            return Some(beside);
+        }
         let [bx, by, bz] = at.map(|c| c.floor() as i32);
         let in_portal = || crate::data::items::tags().block("portals").is_some_and(|t| t.contains(registry().block_index(self.world.get_block(bx, by, bz))));
         if removed || in_portal() {
@@ -737,7 +753,12 @@ impl Sim {
     /// A mob's saved form with the mobs riding it under `Passengers` (vanilla
     /// `saveWithoutId`; players are never saved with their mount).
     pub(crate) fn save_with_passengers(&self, id: i32) -> Option<crate::nbt::Compound> {
-        self.save_tree(id, 0, Want::ALL)
+        let mut c = self.save_tree(id, 0, Want::ALL)?;
+        // (Who sits on a block comes back beside it: what they sit on is not saved.)
+        if let Some((at, _)) = self.vehicle_of(id).and_then(|v| self.off_the_seat(v, id)) {
+            c.insert("Pos", crate::nbt::Tag::List(6, at.iter().map(|&x| crate::nbt::Tag::Double(x)).collect()));
+        }
+        Some(c)
     }
 
     /// The same, as far as somebody asks for it.
@@ -771,9 +792,9 @@ impl Sim {
     }
 
     /// Whether an entity is the bottom of its stack as far as saving goes (one whose vehicle
-    /// is missing counts as one, so it is never lost).
+    /// is missing counts as one, so it is never lost, and so does one on a vehicle that is not saved).
     pub(super) fn saves_as_root(&self, id: i32) -> bool {
-        self.vehicle_of(id).is_none_or(|v| !self.carries(v, id))
+        self.vehicle_of(id).is_none_or(|v| !self.carries(v, id) || self.unsaved(v))
     }
 
     /// Take a saved stack out of the world: the entity and everything riding it (not players,
@@ -850,7 +871,7 @@ impl Sim {
     pub(super) fn mount_saved(&self, id: i32) -> Option<crate::nbt::Compound> {
         let attach = self.ent(self.vehicle_of(id)?)?.uuid;
         let root = self.root_vehicle(id);
-        if self.indirect_passengers(root).iter().filter(|p| self.players.contains_key(p)).count() != 1 {
+        if self.unsaved(root) || self.indirect_passengers(root).iter().filter(|p| self.players.contains_key(p)).count() != 1 {
             return None;
         }
         let mut c = crate::nbt::Compound::new();
@@ -880,8 +901,10 @@ impl Sim {
     /// A player leaving (or the server stopping): off the mount, which goes with them when they
     /// ride it alone (kept in `Player.root_vehicle` for the save).
     pub(super) fn leave_vehicle_on_quit(&mut self, id: i32) {
-        if self.vehicle_of(id).is_none() {
-            return;
+        let Some(vehicle) = self.vehicle_of(id) else { return };
+        if self.eng.seats.contains_key(&vehicle) {
+            // (They come back standing beside it.)
+            return self.stop_riding(id);
         }
         let mount = self.take_root_vehicle(id);
         if let Some(p) = self.players.get_mut(&id) {
