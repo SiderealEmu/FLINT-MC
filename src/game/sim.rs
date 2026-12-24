@@ -35,8 +35,11 @@ mod apart_tests;
 mod blocks_ahead;
 mod away;
 mod backups;
+mod history;
 #[cfg(test)]
 mod backup_tests;
+#[cfg(test)]
+mod history_tests;
 mod cross_save;
 #[cfg(test)]
 mod cross_save_tests;
@@ -902,6 +905,8 @@ struct Sim {
     /// The hidden player whose doing this is, when others are not to notice it
     /// (sim/plugin_players.rs).
     doer: Option<i32>,
+    /// Who changes what, if that is kept (`history.rs`).
+    log: Option<Box<history::Scribe>>,
     /// The languages of those who are about to join.
     tongues: std::collections::BTreeMap<Uuid, String>,
     /// The hand of the right click being handled, for the swing it ends in (sim/arm.rs).
@@ -1105,6 +1110,7 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
             period = now;
         }
     }
+    sim.finish_taking_back();
     crate::world::worldgen::own::close();
     sim.stop_plugins(&[]);
     // Like vanilla's PlayerList.removeAll on shutdown: everyone is told, players take their
@@ -1171,7 +1177,7 @@ impl Sim {
     #[allow(clippy::too_many_arguments)]
     fn bare(worlds: Arc<crate::world::Worlds>, online: Arc<AtomicUsize>, s: Settings, cmd: Option<commands::CmdState>, rules: super::rules::Rules, sequences: Arc<super::sequences::Sequences>, time: super::time::Time, maps: Option<super::map::Maps>) -> Sim {
         let world = worlds.overworld.clone();
-        Sim { rules, sequences, block_answered: None, doer: None, tongues: Default::default(), click: Default::default(), time, world, s, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, arrivals: 0, tick: 0, turns_due: false, online, any_moved: false, near: Near::keeping(), containers: Default::default(), openers: HashMap::new(), tickers: Default::default(), ticking: Default::default(), tickers_seen: u32::MAX, hopper_used: Default::default(), item_index: (u64::MAX, HashMap::new()), loan: None, maps: maps.map_or_else(Baton::away, Baton::new), eng: Default::default(), cmd: cmd.map_or_else(Baton::away, Baton::new), forced: Default::default(), waypoints_here: Default::default(), adv_later: Vec::new(), stride: 1, apart: None, sides: Default::default(), apart_took: 0.0, mobs: mobs::Mobs::default(), plugins: Default::default(), aways: Default::default(), cross_save: Default::default(), plugin_settings: Default::default(), item_cooldowns: Baton::new(HashMap::new()), gateways: Baton::new(HashMap::new()), fight: None, bx: Default::default(), held: Default::default(), debug: Default::default(), parking: false, land: Default::default(), blocks: Default::default(), helper: None }
+        Sim { rules, sequences, block_answered: None, doer: None, log: None, tongues: Default::default(), click: Default::default(), time, world, s, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, arrivals: 0, tick: 0, turns_due: false, online, any_moved: false, near: Near::keeping(), containers: Default::default(), openers: HashMap::new(), tickers: Default::default(), ticking: Default::default(), tickers_seen: u32::MAX, hopper_used: Default::default(), item_index: (u64::MAX, HashMap::new()), loan: None, maps: maps.map_or_else(Baton::away, Baton::new), eng: Default::default(), cmd: cmd.map_or_else(Baton::away, Baton::new), forced: Default::default(), waypoints_here: Default::default(), adv_later: Vec::new(), stride: 1, apart: None, sides: Default::default(), apart_took: 0.0, mobs: mobs::Mobs::default(), plugins: Default::default(), aways: Default::default(), cross_save: Default::default(), plugin_settings: Default::default(), item_cooldowns: Baton::new(HashMap::new()), gateways: Baton::new(HashMap::new()), fight: None, bx: Default::default(), held: Default::default(), debug: Default::default(), parking: false, land: Default::default(), blocks: Default::default(), helper: None }
     }
 }
 
@@ -1257,6 +1263,7 @@ impl Sim {
         let players: std::collections::BTreeMap<i32, super::FrozenPlayer> = self.players.all().map(|p| (p.snap.id, of(p))).collect();
         // Their games stay in the dimensions they are in.
         let in_use: Vec<Dim> = Dim::all().filter(|&d| self.players.any_in(d)).collect();
+        self.finish_taking_back();
         self.parking = true;
         for id in players.keys() {
             self.handle(ToGame::Leave { id: *id });
@@ -1267,6 +1274,7 @@ impl Sim {
         self.each_level(|s| s.save_mobs(true));
         self.save_all_blocking();
         self.save_cmd();
+        self.history_rests();
         log::info!("Game saved and paused for the update ({} player(s) carried over)", players.len());
         super::Frozen { next_entity_id: self.next_id, players }
     }
@@ -1941,6 +1949,7 @@ impl Sim {
 
     fn handle(&mut self, msg: ToGame) {
         match msg.player() {
+            Some(id) if self.log.is_some() => self.doing(id, |s| s.take_noted(id, msg)),
             Some(id) => self.doing(id, |s| s.take(msg)),
             None => self.take(msg),
         }
@@ -2506,6 +2515,7 @@ impl Sim {
                 let _ = reply.send(());
             }
             ToGame::Hold { dirs, reply } => _ = reply.send(self.this_moment(dirs)),
+            ToGame::KeepHistory(pen) => self.log = Some(Box::new(history::Scribe::new(pen))),
             ToGame::Tell { who, text } => {
                 if let Some(p) = who.and_then(|w| self.players.all().find(|p| p.snap.uuid == w)) {
                     p.send(Event::Message { text: Arc::new(text), overlay: false });
@@ -3066,6 +3076,7 @@ impl Sim {
             self.finish_level();
         }
         self.enter(Dim::Overworld);
+        self.tick_history();
         // Spam counters and the idle kick.
         self.tick_connections();
         self.fight_drop_absent();
@@ -5219,6 +5230,7 @@ impl Sim {
 
     /// Damage a player. Returns whether it took effect.
     fn hurt(&mut self, id: i32, amount: f32, kind: DamageKind, attacker: Option<i32>, fell: f64) -> bool {
+        self.reach_doer(attacker);
         let from = self.eng.damage_from.take();
         let direct = self.take_direct();
         let shot = from.and_then(|f| f.shot);
@@ -5404,6 +5416,7 @@ impl Sim {
     }
 
     fn die(&mut self, id: i32, blow: &mob::Damage, heard: bool) {
+        self.reach_doer(self.players.get(&id).and_then(|p| p.hurt_by_player).map(|p| p.0));
         let kind = blow.kind;
         if self.use_totem(id, kind) {
             return;

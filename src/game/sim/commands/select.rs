@@ -92,13 +92,14 @@ impl Sim {
 
     /// An entity id by UUID (players, items, orbs and mobs).
     pub(in crate::game::sim) fn ent_by_uuid(&self, u: Uuid) -> Option<i32> {
-        if let Some(p) = self.players.all().find(|p| p.snap.uuid == u) {
-            return Some(p.snap.id);
+        if let Some(p) = self.online_by_uuid(u) {
+            return Some(p);
         }
         self.entities.by_uuid(u).or_else(|| self.mobs.list.by_uuid(u))
     }
 
     /// One entity by id.
+    #[track_caller]
     pub(in crate::game::sim) fn ent(&self, id: i32) -> Option<Ent> {
         if let Some(p) = self.players.get(&id) {
             return Some(Ent {
@@ -218,6 +219,7 @@ impl Sim {
 
     /// An entity's display name (vanilla `getDisplayName()`), in whatever level it is: team
     /// colours, hover, and for players a click that starts a private message.
+    #[track_caller]
     pub(in crate::game::sim) fn display_name(&self, id: i32) -> Text {
         let Some(e) = self.ent_anywhere(id) else { return Text::empty() };
         let name = self.ent_name(id);

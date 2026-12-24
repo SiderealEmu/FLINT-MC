@@ -499,6 +499,9 @@ impl Sim {
                 sim.fetches_from(None);
                 sim.sequences = sequences.clone();
                 self.adv_later.append(&mut sim.adv_later);
+                if let Some(l) = &mut sim.log {
+                    l.write_up();
+                }
                 sides.sims[d.index()] = Some(sim);
             }
         }
@@ -523,6 +526,11 @@ impl Sim {
         self.time.clone_from(&of.time);
         self.plugins.keep_up_with(&of.plugins);
         self.blocks.never = of.blocks.never;
+        match &of.log {
+            Some(l) if self.log.is_none() => self.log = Some(Box::new(l.aside())),
+            Some(_) => {}
+            None => self.log = None,
+        }
         self.forced.by_dim.resize_with(of.forced.by_dim.len(), Default::default);
         self.players.sleep.resize_with(of.players.sleep.len(), Default::default);
         #[cfg(test)]
@@ -638,6 +646,16 @@ impl Sim {
         }
     }
 
+    /// The same, by id: whoever is hurt or killed by a player asks a lot about them.
+    pub(super) fn reach_doer(&mut self, id: Option<i32>) {
+        if let Some(id) = id
+            && self.players.get_near(&id).is_none()
+            && self.is_online(id)
+        {
+            self.reach(None);
+        }
+    }
+
     /// Somebody online who is not within reach.
     fn elsewhere(&self, u: Uuid) -> Option<&Away> {
         self.apart.as_ref()?.away.iter().find(|p| p.uuid == u)
@@ -647,6 +665,22 @@ impl Sim {
     pub(super) fn name_and_team(&self, u: Uuid) -> Option<(&Arc<str>, Option<&Arc<str>>)> {
         let here = self.players.within_reach().find(|p| p.snap.uuid == u).map(|p| (&p.snap.name, p.team.as_ref()));
         here.or_else(|| self.elsewhere(u).map(|p| (&p.name, p.team.as_ref())))
+    }
+
+    /// Who a player is that is online, wherever they are.
+    pub(super) fn uuid_and_name(&self, id: i32) -> Option<(Uuid, Arc<str>)> {
+        let here = self.players.get_near(&id).map(|p| (p.snap.uuid, p.snap.name.clone()));
+        here.or_else(|| self.apart.as_ref()?.away.iter().find(|p| p.id == id).map(|p| (p.uuid, p.name.clone())))
+    }
+
+    /// The id of a player, wherever they are.
+    pub(super) fn online_by_uuid(&self, u: Uuid) -> Option<i32> {
+        self.players.within_reach().find(|p| p.snap.uuid == u).map(|p| p.snap.id).or_else(|| self.elsewhere(u).map(|p| p.id))
+    }
+
+    /// Whether this is a player who is online, wherever they are.
+    pub(super) fn is_online(&self, id: i32) -> bool {
+        self.players.get_near(&id).is_some() || self.apart.as_ref().is_some_and(|a| a.away.iter().any(|p| p.id == id))
     }
 
     /// Whether a player who is online, wherever they are, is dead (and not on the way out of the
@@ -664,6 +698,9 @@ impl Sim {
         swap(&mut self.loan, &mut other.loan);
         swap(&mut self.block_answered, &mut other.block_answered);
         swap(&mut self.click, &mut other.click);
+        if let (Some(a), Some(b)) = (&mut self.log, &mut other.log) {
+            a.changes_places(b);
+        }
         self.plugins.passes_to(&mut other.plugins);
     }
 
@@ -677,6 +714,9 @@ impl Sim {
         self.hand_back(&mut whole);
         let (next_id, stride) = (self.next_id, self.stride);
         self.adv_later.drain(..).for_each(|l| whole.adv_later.push(l));
+        if let Some(l) = &mut self.log {
+            l.write_up();
+        }
         self.change_places(&mut whole);
         a.was = Some(whole);
         a.whole = true;

@@ -123,13 +123,14 @@ impl Sim {
 
     /// Who a player's death is put down to, also when something else struck the last blow
     /// (`getKillCredit`): a player who hurt them in the last 100 ticks, before any mob that did.
+    /// (Nobody who is in another level by now.)
     pub(in crate::game::sim) fn kill_credit(&self, id: i32) -> Option<i32> {
         let p = self.players.get(&id)?;
         let now = self.world.game_time();
         let lately = |by: Option<(i32, u64)>| by.filter(|&(_, t)| now.saturating_sub(t) <= 100).map(|(a, _)| a);
         match lately(p.hurt_by_player) {
-            Some(a) => Some(a).filter(|a| self.players.get(a).is_some_and(|k| k.snap.dim == p.snap.dim)),
-            None => lately(p.hurt_by).filter(|a| self.players.get(a).is_some_and(|k| k.snap.dim == p.snap.dim) || self.mobs.list.get(a).is_some_and(|m| !m.removed && m.t.has(crate::game::mob::MobType::LIVING))),
+            Some(a) => Some(a).filter(|a| self.players.get_near(a).is_some_and(|k| k.snap.dim == p.snap.dim)),
+            None => lately(p.hurt_by).filter(|a| self.players.get_near(a).is_some_and(|k| k.snap.dim == p.snap.dim) || self.mobs.list.get(a).is_some_and(|m| !m.removed && m.t.has(crate::game::mob::MobType::LIVING))),
         }
     }
 
@@ -144,7 +145,7 @@ impl Sim {
         let by = if self.players.contains_key(&attacker) {
             Some(attacker)
         } else if let Some(u) = self.mobs.list.get(&attacker).filter(|m| m.ty == crate::game::mob::types_gen::id::WOLF).and_then(|m| m.owner) {
-            self.players.all().find(|p| p.snap.uuid == u).map(|p| p.snap.id)
+            self.online_by_uuid(u)
         } else {
             return;
         };
@@ -162,6 +163,7 @@ impl Sim {
             self.broadcast_message(message.clone());
             return;
         };
+        self.reach(None);
         let mut to: Vec<i32> = match visibility.as_str() {
             "hideForOtherTeams" => self.players.all().filter(|o| o.snap.id != id && members.iter().any(|m| **m == *o.snap.name)).map(|o| o.snap.id).collect(),
             "hideForOwnTeam" => self.players.all().filter(|o| !members.iter().any(|m| **m == *o.snap.name)).map(|o| o.snap.id).collect(),

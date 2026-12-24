@@ -30,6 +30,7 @@ mod command;
 mod config;
 mod data;
 mod game;
+mod history;
 mod java;
 mod logger;
 mod looks;
@@ -488,6 +489,17 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings, test: Option<Ar
         let info = query::Info { motd: cfg.motd.clone(), world: cfg.world.clone(), max_players: cfg.max_players, port, host_ip: String::new() };
         let _ = query::listen(&cfg.java.bind, cfg.query_port, info, game.clone()).await;
     }
+    // (Kept until the end: then it waits until all is written.)
+    let mut history = None;
+    if cfg.history.enabled {
+        match history::open(&history::file(&cfg.history, std::path::Path::new(&cfg.world)), &cfg.history) {
+            Ok(h) => {
+                game.send(game::ToGame::KeepHistory(h.pen()));
+                history = Some(h);
+            }
+            Err(e) => log::error!("The history of the world is not kept: {e}"),
+        }
+    }
     let for_backups = backup::Ctx { game: game.clone(), io: io.clone(), settings: cfg.backup.clone() };
     upgrade::init(upgrade::Ctx {
         game: game.clone(),
@@ -521,6 +533,9 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings, test: Option<Ar
         }
     }
     // (A server that took over: once it has the world for good.)
+    if let Some(h) = &history {
+        h.begin(backup::came_from(&cfg.backup, std::path::Path::new(&cfg.world)));
+    }
     backup::init(for_backups);
     // The console runs every vanilla command as the server (level 4); /stop or Ctrl+C stops.
     // `upgrade` hands the server to a new binary without disconnecting anyone. After that the

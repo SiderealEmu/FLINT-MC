@@ -310,7 +310,7 @@ impl Sim {
     pub(super) fn light_nbt(&self, id: i32) -> Option<Compound> {
         let e = self.light_ent(id)?;
         let lit_by = match &e.body {
-            Body::Tnt(t) => t.owner.and_then(|o| self.ent(o)).map(|o| o.uuid).or_else(|| e.more.as_ref().and_then(|m| m.lit_by)),
+            Body::Tnt(t) => t.owner.and_then(|o| self.uuid_and_name(o).map(|p| p.0).or_else(|| self.ent(o).map(|o| o.uuid))).or_else(|| e.more.as_ref().and_then(|m| m.lit_by)),
             _ => None,
         };
         Some(e.save(lit_by))

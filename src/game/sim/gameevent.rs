@@ -433,12 +433,19 @@ impl Sim {
     /// `LivingEntity.die`: the death is heard (`GameEvent.ENTITY_DIE`). A sculk catalyst in
     /// range takes the experience (`xp`); else it drops as orbs when `drop` is set.
     pub(super) fn entity_died(&mut self, id: i32, pos: [f64; 3], xp: i32, drop: bool) {
+        for by in self.mobs.list.get(&id).map_or([None; 2], |m| [m.last_hurt_by_player.map(|p| p.0), m.last_hurt_by_mob]) {
+            self.reach_doer(by);
+        }
         self.mob_death_message(id); // a pet's owner is told, a named mob's death logged
         // The statistics of the player who gets the kill (`Player.killedEntity`).
         if let Some((ty, Some((killer, _)))) = self.mobs.list.get(&id).map(|m| (m.ty, m.last_hurt_by_player)) {
             self.kill_stats(killer, ty as i32);
             self.kill_scores(killer, id);
             self.adv_mob_died(id);
+        }
+        if self.log.is_some() {
+            let killer = self.mobs.list.get(&id).and_then(|m| m.last_hurt_by_player).map(|k| k.0);
+            self.died_noted(id, killer);
         }
         if !self.eng.listeners.is_empty() {
             self.eng.dying = Some((id, xp));
@@ -481,8 +488,8 @@ impl Sim {
     }
 
     fn entity_uuid(&self, id: i32) -> Option<Uuid> {
-        if let Some(p) = self.players.get(&id) {
-            return Some(p.snap.uuid);
+        if let Some((uuid, _)) = self.uuid_and_name(id) {
+            return Some(uuid);
         }
         if let Some(m) = self.mobs.list.get(&id) {
             return Some(m.uuid);
@@ -535,14 +542,14 @@ impl Sim {
     }
 
     /// `SculkShriekerBlockEntity.tryGetPlayer`: the player behind an entity: itself, the
-    /// player steering it, or the player who shot it.
+    /// player steering it, or the player who shot it, wherever they are by now.
     pub(super) fn player_behind(&self, id: Option<i32>) -> Option<i32> {
         let id = id?;
         if self.players.contains_key(&id) {
             return Some(id);
         }
         if let Some(g) = self.eng.listeners.guest.filter(|g| g.id == id) {
-            return g.owner.filter(|o| g.owner_player && self.players.contains_key(&o.id)).map(|o| o.id);
+            return g.owner.filter(|o| g.owner_player && self.is_online(o.id)).map(|o| o.id);
         }
         let m = self.mobs.list.get(&id)?;
         if let Some(&rider) = m.passengers.first() {
@@ -552,7 +559,7 @@ impl Sim {
             }
         }
         let pr = crate::game::mob::projectile::proj(m)?;
-        (pr.owner_player && self.players.contains_key(&pr.owner_id)).then_some(pr.owner_id)
+        (pr.owner_player && self.is_online(pr.owner_id)).then_some(pr.owner_id)
     }
 
     /// `SculkShriekerBlockEntity.getLastDamagingEntity`: who last hit an armor stand, a

@@ -408,6 +408,9 @@ impl Sim {
             all.push(extra("crosssave", if everyone { 0 } else { RUNS_IT }, "One save for linked Java and Bedrock accounts: on, off, list, unlink"));
         }
         all.extend(super::backups::commands().into_iter().filter(|e| from.command(&e.name).is_none()));
+        if self.log.is_some() {
+            all.extend(super::history::commands().into_iter().filter(|e| from.command(&e.name).is_none()));
+        }
         let t = Arc::new(from.with_extra(&all));
         if self.cross_save.trees.len() >= 16 {
             self.cross_save.trees.clear();

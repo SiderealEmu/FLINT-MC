@@ -57,8 +57,9 @@ impl Players {
         self.map.get_mut(id)
     }
     #[inline]
+    #[track_caller]
     pub fn contains_key(&self, id: &i32) -> bool {
-        self.map.contains_key(id)
+        self.get(id).is_some()
     }
     pub fn insert(&mut self, id: i32, p: Player) -> Option<Player> {
         self.touched.one(id);

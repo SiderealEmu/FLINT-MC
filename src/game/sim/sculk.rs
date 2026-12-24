@@ -186,6 +186,7 @@ impl Sim {
             }
             BlockListener::Shrieker => {
                 let player = self.player_behind(owner.or(source));
+                self.reach_doer(player);
                 self.try_shriek(p, player);
             }
             BlockListener::Catalyst => {}
@@ -280,6 +281,7 @@ impl Sim {
             }
             Role::Shrieker => {
                 let player = self.player_behind(Some(by));
+                self.reach_doer(player);
                 self.try_shriek(p, player);
             }
             _ => {}

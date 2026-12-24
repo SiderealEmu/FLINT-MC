@@ -85,6 +85,9 @@ fn three_worlds(name: &str, seed: u64, alone: bool, plugins: &[&str]) -> Option<
         s.plugins = crate::plugin::Plugins::load(&crate::plugin::runtime_tests::settings_with(name, plugins)?).into();
         s.with_plugins(|rt, h| rt.enable_all(h));
     }
+    let history = crate::history::open(&s.dir.join("history/test.db"), &crate::history::Settings::default()).unwrap();
+    history.begin(None);
+    s.handle(ToGame::KeepHistory(history.pen()));
     s.sides.alone = alone;
     s.sides.restless = true;
     s.blocks.never = alone;
@@ -174,7 +177,9 @@ fn three_worlds(name: &str, seed: u64, alone: bool, plugins: &[&str]) -> Option<
                     }
                 }
                 5 => {
-                    let _ = s.summon_nbt("tnt", at, &Default::default());
+                    // (Whose it is may well be in another level: the history has their name.)
+                    let by = players[rng.int(4) as usize].0;
+                    s.spawn_primed_tnt(at, Some(by), Some(20));
                 }
                 6 if tick > 60 => {
                     s.set_block_flags(p, st("nether_portal", &[]), 2);
@@ -205,6 +210,33 @@ fn three_worlds(name: &str, seed: u64, alone: bool, plugins: &[&str]) -> Option<
                         s.mobs.list.get_mut(&id).unwrap().health = 0.5;
                     }
                 }
+                12 => {
+                    let (by, owner) = players[rng.int(4) as usize];
+                    if let Some(id) = s.summon_nbt("arrow", [at[0], at[1] + 2.0, at[2]], &Default::default()) {
+                        let m = s.mobs.list.get_mut(&id).unwrap();
+                        m.vel = [0.8, -0.1, 0.3];
+                        if let Some(p) = mob::projectile::proj_mut(m) {
+                            (p.owner, p.owner_id, p.owner_player) = (Some(owner), by, true);
+                        }
+                    }
+                }
+                13 if tick > 80 => {
+                    // (Everybody online hears of it.)
+                    let _ = s.summon_nbt("wither", at, &crate::nbt::Compound(vec![("Invul".into(), crate::nbt::Tag::Int(4))]));
+                }
+                14 => drop(s.set_block_flags(p, st("sculk_shrieker", &[("can_summon", "true")]), 3)),
+                15 => drop(s.set_block_flags(p, st("sculk_sensor", &[]), 3)),
+                16 => {
+                    // Somebody who is far away by now has hit them.
+                    let (by, uuid) = players[rng.int(4) as usize];
+                    let now = s.world.game_time();
+                    if let Some(id) = s.players.iter().map(|p| *p.0).min() {
+                        s.players.get_mut(&id).unwrap().hurt_by_player = Some((by, now));
+                    }
+                    for m in s.mobs.list.values_mut().filter(|m| m.t.name == "pig" || m.t.name == "zombie") {
+                        (m.last_hurt_by_player, m.last_hurt_by_player_time, m.health) = (Some((by, uuid)), 100, m.health.min(1.0));
+                    }
+                }
                 _ => {}
             }
             // (No longer than a few ticks at a time.)
@@ -230,6 +262,12 @@ fn three_worlds(name: &str, seed: u64, alone: bool, plugins: &[&str]) -> Option<
         s.run_tick();
         picture(&mut s, tick, &mut heard, &mut out.lines);
     }
+    // What the history has of it, in its order.
+    let (tell, told) = std::sync::mpsc::channel();
+    history.pen().ask(move |log| _ = tell.send(log.look(&Default::default(), 0, 1 << 20).map(|l| l.0)));
+    let noted = told.recv().unwrap().unwrap();
+    assert!(noted.iter().any(|l| l.with == "tnt"), "{} notes", noted.len());
+    out.lines.extend(noted.iter().map(|l| format!("noted {} {} {} {} {:?} {} {} {}", l.id, l.who, l.with, l.dim, l.pos, l.kind, l.old, l.new)));
     (out.ticks, out.reached) = (s.sides.ticks, s.sides.reached);
     out.died = out.lines.iter().filter(|l| l.contains("Dies") || l.contains("Death")).count();
     Some(out)
