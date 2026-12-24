@@ -614,7 +614,7 @@ pub fn potion_color(contents: Option<&Tag>) -> Option<i32> {
             return Some(col as i32);
         }
     }
-    let effects: Vec<(u8, u8)> = crate::game::effect::potion_effects(Some(c), 1.0).iter().map(|e| (e.id, e.amplifier)).collect();
+    let effects: Vec<(u8, u8)> = crate::game::effect::potion_effects(Some(c), 1.0).iter().filter(|e| e.particles).map(|e| (e.id, e.amplifier)).collect();
     Some(crate::game::effect::mix_color(&effects).map_or(-13083194, |c| c as i32))
 }
 
