@@ -619,6 +619,8 @@ mod admin_tests;
 #[cfg(test)]
 mod farewell_tests;
 #[cfg(test)]
+mod whois_tests;
+#[cfg(test)]
 mod suggest_tests;
 #[cfg(test)]
 mod textfilter_tests;
@@ -678,6 +680,7 @@ pub struct Settings {
 pub use commands::CmdSettings;
 pub(in crate::game) use commands::predicate::{provided_float, provided_int};
 use commands::predicate::LootCtx;
+use commands::whois::Job;
 pub(in crate::game) use commands::{copy_data, item_key, item_name, loot_float, loot_int, macro_template, nbt_matches};
 pub use commands::start_packs;
 pub use commands::gametest::TibRequest;
@@ -2034,18 +2037,9 @@ impl Sim {
         match msg {
             ToGame::Join { uuid, name, edition, properties, bedrock, skin, ip, saved, resume, tx, reply } => self.join(uuid, name, edition, properties, bedrock, skin, ip, saved, resume, tx, reply),
             ToGame::SetSkin { id, bedrock, java } => self.skin_ready(id, bedrock, java),
-            ToGame::Command { id, line, signed } => {
-                self.cmd.signed = signed;
-                self.player_command(id, &line);
-            }
-            ToGame::ServerCommand { line, rcon, reply } => {
-                let out = self.console_command(&line, rcon);
-                let _ = reply.send(out);
-            }
-            ToGame::Management { method, param, conn, reply } => {
-                let out = self.management(method, param, conn);
-                let _ = reply.send(out);
-            }
+            ToGame::Command { id, line, signed } => self.take_job(Job::Typed { id, line, signed }),
+            ToGame::ServerCommand { line, rcon, reply } => self.take_job(Job::Server { line, rcon, reply }),
+            ToGame::Management { method, param, conn, reply } => self.take_job(Job::Management { method, param, conn, reply }),
             ToGame::Suggest { id, transaction, text } => self.suggest(id, transaction, text),
             ToGame::FormAnswer { id, form, answer } => self.plugin_form_answer(id, form, answer),
             ToGame::Act { id, act } => self.block_act(id, act),
@@ -2631,7 +2625,9 @@ impl Sim {
             Some(r) => r,
             None => linked.and_then(|l| banned(self, l.java).or_else(|| banned(self, l.bedrock)))?,
         };
-        log::info!("{name} was refused: {}", reason.to_plain());
+        let admin = &self.cmd.admin;
+        let hint = if admin.knocked.first().is_some_and(|k| k.0 == uuid) { format!(" (whitelist add {} lets them in)", admin.typed_name(uuid, name)) } else { String::new() };
+        log::info!("{name} was refused: {}{hint}", reason.to_plain());
         Some(reason)
     }
 
@@ -2740,8 +2736,11 @@ impl Sim {
         let known_as = self.cmd.admin.known_as(uuid).unwrap_or_else(|| name.to_string());
         self.cmd.admin.remember(uuid, &name);
         // The same account again (a Bedrock player, or two logins at once): the new one wins,
-        // and goes on with what the old one had.
-        self.send_away_twins(|p| p.snap.uuid == uuid || *p.snap.name == *name);
+        // and goes on with what the old one had. Without accounts a name is all there is to
+        // tell by. With them, two people may have the same name on Java and on Bedrock:
+        // neither may put the other out.
+        let accounts = self.cmd.admin.settings.online_mode;
+        self.send_away_twins(|p| p.snap.uuid == uuid || *p.snap.name == *name && (!accounts || p.snap.edition == edition));
         let saved = self.away_back(uuid).or(saved);
         let language = self.tongue(uuid);
         // A resumed player keeps the entity id its client knows itself by.

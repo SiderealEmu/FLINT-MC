@@ -21,6 +21,8 @@ const MAX_BLOB: usize = 1 << 20;
 /// A character creator model with many parts is a long text; the client sends it at login.
 const MAX_GEOMETRY: usize = 4 << 20;
 const MAX_PIECES: usize = 64;
+/// All of a skin together: everybody who sees the player is sent it.
+const MAX_ENCODED: usize = 6 << 20;
 
 const WIDE_PATCH: &str = r#"{"geometry":{"default":"geometry.humanoid.custom"}}"#;
 const SLIM_PATCH: &str = r#"{"geometry":{"default":"geometry.humanoid.customSlim"}}"#;
@@ -361,6 +363,12 @@ impl Skin {
         }, flag_at))
     }
 
+    /// The skin as every other player is sent it, unless it is far larger than any the game
+    /// makes: then others see the built-in one.
+    pub fn encoded(&self) -> Option<Box<[u8]>> {
+        Some(self.encode()).filter(|e| e.len() <= MAX_ENCODED)
+    }
+
     /// The skin in the PlayerList wire format.
     pub fn encode(&self) -> Box<[u8]> {
         let cape_len = self.cape.as_ref().map_or(0, |c| c.rgba.len());
@@ -447,6 +455,18 @@ pub fn own_view(encoded: &[u8]) -> Option<Box<[u8]>> {
 pub fn java_form(encoded: &[u8]) -> Option<crate::skin::flatten::JavaSkin> {
     let skin = Skin::read(&mut Reader::new(encoded)).ok()?;
     crate::skin::flatten::to_java(&skin.java_source())
+}
+
+/// The colours of an encoded skin's clothes, if its picture is laid out in a way of its own, as a
+/// character creator's is.
+pub fn plain(encoded: &[u8]) -> Option<crate::plugin::own_body::Plain> {
+    let skin = Skin::read(&mut Reader::new(encoded)).ok()?;
+    let source = skin.java_source();
+    if !skin.persona && crate::skin::flatten::is_laid_out(&source) {
+        return None;
+    }
+    let java = crate::skin::flatten::to_java(&source);
+    Some(java.as_ref().map(crate::plugin::own_body::Plain::of).unwrap_or_default())
 }
 
 fn put_image(out: &mut Vec<u8>, img: Option<&Image>) {

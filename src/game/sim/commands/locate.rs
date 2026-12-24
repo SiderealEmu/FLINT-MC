@@ -110,10 +110,12 @@ pub(in crate::game::sim) fn nearest_biome(world: &World, allowed: &[u8], origin:
     }
     let ys = out_from_origin(origin[1], lo, hi, 64);
     let mut ctx = Ctx::cached();
-    for (sx, sz) in spiral(6400 / 32) {
+    // (In a land a plugin makes, chunks have to be made to look at.)
+    let far = if g.own.is_some() { 512 } else { 6400 };
+    for (sx, sz) in spiral(far / 32) {
         let (x, z) = (origin[0] + sx * 32, origin[2] + sz * 32);
         for &y in &ys {
-            let b = g.source.noise_biome(&g.rs, &mut ctx, x >> 2, y >> 2, z >> 2);
+            let b = g.biome_at(&mut ctx, x >> 2, y >> 2, z >> 2);
             if candidates.contains(&b) {
                 return Some(([x, y, z], b));
             }

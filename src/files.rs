@@ -87,6 +87,11 @@ fn put_keeping(path: &Path, bytes: &[u8], sync: bool, old: Option<&Path>) -> io:
     let tmp = PathBuf::from(tmp);
     let made = std::fs::File::create(&tmp).and_then(|mut f| {
         if let Ok(old) = std::fs::metadata(&real) {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                let _ = std::os::unix::fs::fchown(&f, Some(old.uid()), Some(old.gid()));
+            }
             let _ = f.set_permissions(old.permissions());
         }
         f.write_all(bytes)?;

@@ -48,6 +48,7 @@ pub mod net;
 pub mod sockets;
 pub mod tcp;
 mod older;
+pub mod own_body;
 pub mod pack_files;
 pub mod perms;
 pub mod pictures;
@@ -646,6 +647,7 @@ pub trait Host {
     fn hold_still(&mut self, id: i32, still: bool) {}
     fn hide_player(&mut self, id: i32, seen_by: Option<String>) {}
     fn show_player(&mut self, id: i32) {}
+    fn show_own_body(&mut self, id: i32, shown: bool) {}
     fn set_unnoticed_by(&mut self, id: i32, by: Onlookers) {}
     fn unnoticed_by(&self, id: i32) -> Onlookers {
         Onlookers::empty()

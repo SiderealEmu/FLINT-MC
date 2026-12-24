@@ -10,6 +10,8 @@
 //! Bots are named <name_prefix>0, <name_prefix>1, ... (default prefix "bot"). A server keeps
 //! each name's last position, so give every run on the same world its own prefix.
 //!
+//! FLINT_BENCH_VIEW: the view distance every bot asks for (default 10).
+//!
 //! Modes:
 //!   walk             circles on the ground where the server put the bot (default)
 //!   run              the same circles, sprinting and jumping all the way as players do to travel
@@ -317,7 +319,7 @@ async fn bot(addr: String, name: String, secs: u64, mode: Mode, session: Option<
     // configuration
     let mut b = Vec::new();
     put_str(&mut b, "en_us");
-    b.push(10); // view distance
+    b.push(std::env::var("FLINT_BENCH_VIEW").ok().and_then(|v| v.parse().ok()).unwrap_or(10)); // view distance
     put_var(&mut b, 0);
     b.push(1);
     b.push(0x7f);

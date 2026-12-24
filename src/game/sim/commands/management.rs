@@ -6,7 +6,7 @@
 //! lists come out in the order vanilla's hash maps hold them, and every change notifies the
 //! connections like vanilla's list classes do.
 
-use super::admin::{BanEntry, date_text, ip_ban_json, now_date, offline_uuid, op_json, user_ban_json};
+use super::admin::{BanEntry, date_text, ip_ban_json, now_date, op_json, user_ban_json};
 use super::*;
 use crate::game::rules::{RULES, enabled, find};
 use crate::management::{Obj, RpcError, RpcResult, array, gson, player_json, quote};
@@ -15,8 +15,7 @@ use serde_json::{Map, Value};
 type R<T> = Result<T, RpcError>;
 
 const BAN_SOURCE: &str = "Management server";
-pub(in crate::game::sim) const DIFFICULTIES: [&str; 4] = ["peaceful", "easy", "normal", "hard"];
-pub(in crate::game::sim) const GAME_TYPES: [&str; 4] = ["survival", "creative", "adventure", "spectator"];
+pub(in crate::game::sim) use crate::config::{DIFFICULTIES, GAMEMODES as GAME_TYPES};
 
 // ---------- reading parameters like vanilla's codecs (JsonOps) ----------
 
@@ -909,26 +908,17 @@ impl Sim {
     /// player), else by name through the cache, made offline when the server is.
     fn rpc_user(&mut self, d: &PlayerDto) -> Option<(Uuid, String)> {
         if let Some(id) = d.id {
-            if let Some((n, _)) = self.cmd.admin.cache.iter().find(|(_, u)| *u == id) {
-                return Some((id, n.clone()));
+            if let Some(n) = self.cmd.admin.known_as(id) {
+                return Some((id, n));
             }
             return self.players.all().find(|p| p.snap.uuid == id).map(|p| (id, p.snap.name.to_string()));
         }
         let name = d.name.as_deref()?;
-        if let Some((u, real)) = self.cmd.admin.cached_profile(name) {
-            return Some((u, real));
-        }
         if let Some(p) = self.players.all().find(|p| p.snap.name.eq_ignore_ascii_case(name)) {
             return Some((p.snap.uuid, p.snap.name.to_string()));
         }
-        if self.cmd.admin.settings.online_mode {
-            // Vanilla asks Mojang's profile service here; Flint's game thread does not.
-            return None;
-        }
-        let lower = name.to_lowercase();
-        let uuid = offline_uuid(&lower);
-        self.cmd.admin.remember(uuid, &lower);
-        Some((uuid, lower))
+        // (Mojang has been asked by now: whois.rs.)
+        self.cmd.admin.profile_of(name)
     }
 
     /// `getPlayer(id, name)`: an online player, by id if given, else by name.

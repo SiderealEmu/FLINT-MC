@@ -2,6 +2,7 @@
 //! and scratch buffers. Each sampler fills a whole volume at once (the fast path vanilla uses
 //! for terrain) or answers a single point; both paths follow vanilla's float operations.
 
+use super::df::OfLand;
 use super::interval::{jclamp, jmax, jmin, jsignum};
 use super::noise::{NoiseStack, Simplex, lerp};
 use super::spline::{SampSpline, sample_spline};
@@ -15,6 +16,11 @@ pub trait FieldSampler: Send + Sync {
     fn sample_value(&self, x: i32, y: i32, z: i32) -> f32;
     /// It is 0 everywhere above this.
     fn max_y(&self) -> i32;
+}
+
+/// The land round a chunk that a plugin made (`own::Around`).
+pub trait KnowsLand {
+    fn of_land(&self, what: OfLand, x: i32, y: i32, z: i32) -> f32;
 }
 
 #[derive(Default)]
@@ -56,6 +62,8 @@ pub struct Ctx<'a> {
     whole: Option<(i32, i32)>,
     grids: Vec<(*const Sampler, Volume, Vec<f32>)>,
     pub beardifier: Option<&'a dyn FieldSampler>,
+    /// The land, if a plugin made it and there are to be caves in it.
+    pub land: Option<&'a dyn KnowsLand>,
     /// What this chunk takes up from land of older versions near it.
     pub blender: Option<&'a super::blend::Blender>,
 }
@@ -77,11 +85,11 @@ impl<'a> Ctx<'a> {
     pub fn cached() -> Self {
         let mut pool = KEPT.with_borrow_mut(|k| k.as_mut().map(std::mem::take)).unwrap_or_default();
         let large = pool.extract_if(.., |b| b.capacity() > LARGE).collect();
-        Self { cells: Some(Vec::new()), pool, large, whole: None, grids: Vec::new(), beardifier: None, blender: None }
+        Self { cells: Some(Vec::new()), pool, large, whole: None, grids: Vec::new(), beardifier: None, land: None, blender: None }
     }
     /// `SamplerContext.EMPTY_UNCACHED`.
     pub fn uncached() -> Self {
-        Self { cells: None, pool: Vec::new(), large: Vec::new(), whole: None, grids: Vec::new(), beardifier: None, blender: None }
+        Self { cells: None, pool: Vec::new(), large: Vec::new(), whole: None, grids: Vec::new(), beardifier: None, land: None, blender: None }
     }
 
     /// A buffer of `n` values, to be written in full: what is in it is anything.
@@ -296,6 +304,7 @@ pub enum Sampler {
     Cache(usize, Arc<Sampler>),
     Blend(Box<Sampler>),
     Beardifier,
+    Land(OfLand),
     UpscaleNearest { input: Box<Sampler>, cell: [i32; 3] },
     Upscale { input: Box<Sampler>, up: Arc<Upscaler>, mode: [Mode; 3], cell: [i32; 3] },
     SliceX(Box<Sampler>, i32),
@@ -659,6 +668,18 @@ impl Sampler {
                 Some(b) => b.sample_volume(out, vol),
                 None => out.fill(0.0),
             },
+            Land(what) => match ctx.land {
+                Some(l) => {
+                    for x in 0..vol.size_x {
+                        for z in 0..vol.size_z {
+                            for y in 0..vol.size_y {
+                                out[vol.index(x, y, z)] = l.of_land(*what, vol.block_x(x), vol.block_y(y), vol.block_z(z));
+                            }
+                        }
+                    }
+                }
+                None => out.fill(0.0),
+            },
             UpscaleNearest { input, cell } => {
                 if vol.fits_on_grid(cell[0], cell[1], cell[2]) {
                     input.sample_volume(ctx, out, vol);
@@ -947,6 +968,7 @@ impl Sampler {
                 ctx.blender.map_or(own, |b| b.density(x, y, z, own))
             }
             Beardifier => ctx.beardifier.map(|b| b.sample_value(x, y, z)).unwrap_or(0.0),
+            Land(what) => ctx.land.map_or(0.0, |l| l.of_land(*what, x, y, z)),
             UpscaleNearest { input, cell } => {
                 input.sample_value(ctx, x.div_euclid(cell[0]) * cell[0], y.div_euclid(cell[1]) * cell[1], z.div_euclid(cell[2]) * cell[2])
             }

@@ -86,6 +86,7 @@ mod tests {
     /// What a client makes of the packets in `out`: the blocks it sets, by place.
     fn heard(out: &[u8], threshold: Option<usize>) -> BTreeMap<[i32; 3], u16> {
         let mut rd = FrameReader::new();
+        rd.logged_in();
         if threshold.is_some() {
             rd.enable_compression();
         }

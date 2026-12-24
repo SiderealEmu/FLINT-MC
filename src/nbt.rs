@@ -1,6 +1,7 @@
 //! Java Edition NBT (big-endian), as used by region files, level.dat and the network.
 #![allow(dead_code)] // full NBT API; some helpers are used by later milestones
 
+use std::cell::Cell;
 use std::fmt;
 
 #[derive(Clone, Debug)]
@@ -50,11 +51,20 @@ pub struct Compound(pub Vec<(String, Tag)>);
 /// The same entries, in whatever order they stand.
 impl PartialEq for Compound {
     fn eq(&self, other: &Compound) -> bool {
-        self.0.len() == other.0.len()
-            && self.0.iter().enumerate().all(|(i, (k, v))| {
-                let (name, there) = &other.0[i];
-                if name == k { v == there } else { other.get(k) == Some(v) }
-            })
+        if self.0.len() != other.0.len() {
+            return false;
+        }
+        // Looking for each of very many entries would take ages.
+        let names: Option<rustc_hash::FxHashMap<&str, &Tag>> =
+            (self.0.len() > 64 && self.0.iter().zip(&other.0).any(|(a, b)| a.0 != b.0)).then(|| other.0.iter().rev().map(|(k, v)| (k.as_str(), v)).collect());
+        self.0.iter().enumerate().all(|(i, (k, v))| {
+            let (name, there) = &other.0[i];
+            match &names {
+                _ if name == k => v == there,
+                Some(names) => names.get(k.as_str()) == Some(&v),
+                None => other.get(k) == Some(v),
+            }
+        })
     }
 }
 
@@ -239,6 +249,71 @@ impl Compound {
     }
 }
 
+// ---------------- what clients send ----------------
+
+/// The memory all tags of one packet may take, by a rough count. (Vanilla counts the same way
+/// and allows a quarter of this for each tag.) The largest honest thing is a box full of
+/// written books, which stays under half of it.
+const PACKET_MEMORY: usize = 8 << 20;
+/// How deep the tags of a packet may nest. Files may go to 512, and what a packet brought is
+/// saved a few levels further down.
+const PACKET_DEPTH: u32 = 128;
+/// Stacks in stacks: vanilla's bundles get full before they are 16 deep.
+const STACKS_DEEP: u32 = 24;
+
+thread_local! {
+    /// What the packet being read may still take; everything else is read without a limit.
+    static LEFT: Cell<usize> = const { Cell::new(usize::MAX) };
+    static STACKS: Cell<u32> = const { Cell::new(0) };
+}
+
+/// While this lives, tags and items read on this thread are a client's packet: they may only
+/// take so much memory and nest so deep.
+pub struct FromClient(());
+
+pub fn from_client() -> FromClient {
+    LEFT.set(PACKET_MEMORY);
+    FromClient(())
+}
+
+impl Drop for FromClient {
+    fn drop(&mut self) {
+        LEFT.set(usize::MAX);
+    }
+}
+
+/// Something that takes about this much memory was read.
+#[inline]
+pub fn takes(bytes: usize) -> R<()> {
+    let left = LEFT.get();
+    if left == usize::MAX {
+        return Ok(());
+    }
+    LEFT.set(left.checked_sub(bytes).ok_or(NbtError("too much data in one packet"))?);
+    Ok(())
+}
+
+/// While this lives, an item stack is being read, maybe inside another one's.
+pub struct InStack(());
+
+pub fn in_stack() -> R<InStack> {
+    let deep = STACKS.get();
+    if deep >= STACKS_DEEP {
+        return Err(NbtError("items nest too deep"));
+    }
+    STACKS.set(deep + 1);
+    Ok(InStack(()))
+}
+
+impl Drop for InStack {
+    fn drop(&mut self) {
+        STACKS.set(STACKS.get() - 1);
+    }
+}
+
+/// A tag in a list or a compound, without what it points to.
+pub const TAG_BYTES: usize = std::mem::size_of::<Tag>();
+
 // ---------------- reading ----------------
 
 /// Reads NBT piece by piece, for files too big to take apart into tags first
@@ -247,7 +322,11 @@ pub struct Rd<'a> {
     b: &'a [u8],
     i: usize,
     depth: u32,
+    deepest: u32,
 }
+
+/// How deep the tags of a file may nest (vanilla's limit too).
+const FILE_DEPTH: u32 = 512;
 
 impl<'a> Rd<'a> {
     fn take(&mut self, n: usize) -> R<&'a [u8]> {
@@ -280,7 +359,7 @@ impl<'a> Rd<'a> {
     /// The fields of a compound, by name and tag type: `f` must read each one's payload.
     pub fn fields(&mut self, mut f: impl FnMut(&mut Self, &[u8], u8) -> R<()>) -> R<()> {
         self.depth += 1;
-        if self.depth > 512 {
+        if self.depth > self.deepest {
             return Err(NbtError("NBT too deep"));
         }
         loop {
@@ -314,7 +393,7 @@ impl<'a> Rd<'a> {
             12 => self.len()?.saturating_mul(8),
             9 => {
                 self.depth += 1;
-                if self.depth > 512 {
+                if self.depth > self.deepest {
                     return Err(NbtError("NBT too deep"));
                 }
                 self.elements(|r, t| r.skip(t))?;
@@ -327,6 +406,15 @@ impl<'a> Rd<'a> {
         self.take(size).map(drop)
     }
     pub fn payload(&mut self, t: u8) -> R<Tag> {
+        let before = self.i;
+        let tag = self.payload_of(t)?;
+        if self.deepest == PACKET_DEPTH {
+            // (What lies in it was counted by itself.)
+            takes(TAG_BYTES + if matches!(t, 9 | 10) { 0 } else { self.i - before })?;
+        }
+        Ok(tag)
+    }
+    fn payload_of(&mut self, t: u8) -> R<Tag> {
         Ok(match t {
             1 => Tag::Byte(self.u8()? as i8),
             2 => Tag::Short(i16::from_be_bytes(self.arr()?)),
@@ -343,7 +431,7 @@ impl<'a> Rd<'a> {
                 let et = self.u8()?;
                 let n = self.len()?;
                 self.depth += 1;
-                if self.depth > 512 {
+                if self.depth > self.deepest {
                     return Err(NbtError("NBT too deep"));
                 }
                 let mut v = Vec::with_capacity(n.min(4096));
@@ -360,7 +448,7 @@ impl<'a> Rd<'a> {
             }
             10 => {
                 self.depth += 1;
-                if self.depth > 512 {
+                if self.depth > self.deepest {
                     return Err(NbtError("NBT too deep"));
                 }
                 let mut c = Compound::new();
@@ -370,6 +458,9 @@ impl<'a> Rd<'a> {
                         break;
                     }
                     let k = self.string()?;
+                    if self.deepest == PACKET_DEPTH {
+                        takes(std::mem::size_of::<String>() + k.len())?;
+                    }
                     let v = self.payload(et)?;
                     c.0.push((k, v));
                 }
@@ -393,7 +484,7 @@ impl<'a> Rd<'a> {
 
 /// Read a named root compound (files). Returns the compound; the root name is dropped.
 pub fn read_root(b: &[u8]) -> R<Compound> {
-    let mut r = Rd { b, i: 0, depth: 0 };
+    let mut r = Rd { b, i: 0, depth: 0, deepest: FILE_DEPTH };
     if r.u8()? != 10 {
         return Err(NbtError("root is not a compound"));
     }
@@ -406,7 +497,7 @@ pub fn read_root(b: &[u8]) -> R<Compound> {
 
 /// Read a named root compound (files) field by field (`Rd::fields`).
 pub fn read_root_with(b: &[u8], f: impl FnMut(&mut Rd, &[u8], u8) -> R<()>) -> R<()> {
-    let mut r = Rd { b, i: 0, depth: 0 };
+    let mut r = Rd { b, i: 0, depth: 0, deepest: FILE_DEPTH };
     if r.u8()? != 10 {
         return Err(NbtError("root is not a compound"));
     }
@@ -416,7 +507,8 @@ pub fn read_root_with(b: &[u8], f: impl FnMut(&mut Rd, &[u8], u8) -> R<()>) -> R
 
 /// Read a nameless root tag (network NBT since 1.20.2). Returns the tag and bytes used.
 pub fn read_network(b: &[u8]) -> R<(Tag, usize)> {
-    let mut r = Rd { b, i: 0, depth: 0 };
+    let deepest = if LEFT.get() == usize::MAX { FILE_DEPTH } else { PACKET_DEPTH };
+    let mut r = Rd { b, i: 0, depth: 0, deepest };
     let t = r.u8()?;
     let tag = r.payload(t)?;
     Ok((tag, r.i))
@@ -697,6 +789,65 @@ fn encode_mutf8(s: &str) -> std::borrow::Cow<'_, [u8]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A list in a list ... with an empty one inside.
+    fn nested(levels: usize) -> Vec<u8> {
+        let mut b = vec![9];
+        for _ in 1..levels {
+            b.extend([9, 0, 0, 0, 1]);
+        }
+        b.extend([0, 0, 0, 0, 0]);
+        b
+    }
+
+    #[test]
+    fn packets_nest_less_deep_than_files() {
+        let read = |levels: usize| read_network(&nested(levels)).is_ok();
+        assert!(read(400) && !read(600));
+        let _packet = from_client();
+        assert!(read(100) && !read(200));
+        assert!(!read(1_000_000));
+    }
+
+    #[test]
+    fn packets_take_a_limited_amount_of_memory() {
+        // A list of a million empty compounds: a byte each on the wire.
+        let mut b = vec![9, 10];
+        b.extend(1_000_000i32.to_be_bytes());
+        b.resize(b.len() + 1_000_000, 0);
+        assert!(read_network(&b).is_ok(), "files may");
+        {
+            let _packet = from_client();
+            assert!(read_network(&b).is_err());
+        }
+        assert!(read_network(&b).is_ok(), "nor is what is read later held to it");
+        // It is one amount for all of a packet.
+        let _packet = from_client();
+        let part = PACKET_MEMORY / 10;
+        assert_eq!((0..20).take_while(|_| takes(part).is_ok()).count(), 10);
+    }
+
+    #[test]
+    fn stacks_nest_as_deep_as_bundles_do() {
+        let mut held = Vec::new();
+        while let Ok(one) = in_stack() {
+            held.push(one);
+            assert!(held.len() < 100);
+        }
+        assert_eq!(held.len(), STACKS_DEEP as usize);
+        drop(held);
+        assert!(in_stack().is_ok());
+    }
+
+    #[test]
+    fn large_compounds_are_compared_at_once() {
+        let of = |order: &mut dyn Iterator<Item = i32>| Compound(order.map(|i| (i.to_string().into(), Tag::Int(i / 7))).collect());
+        let (a, b, c) = (of(&mut (0..60_000)), of(&mut (0..60_000).rev()), of(&mut (1..60_001).rev()));
+        let start = std::time::Instant::now();
+        assert!(a == b && a != c);
+        // (One by one it is 3.6 thousand million steps.)
+        assert!(start.elapsed() < std::time::Duration::from_secs(2), "{:?}", start.elapsed());
+    }
 
     #[test]
     fn the_order_of_entries_makes_no_difference() {

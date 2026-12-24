@@ -100,8 +100,8 @@ pub struct Generator {
     /// block motion left as air (`FlatLevelSource.fillFromNoise` after
     /// `adjustGenerationSettings`; the fill-layer features put them back).
     flat_blocks: Option<Vec<u16>>,
-    /// A superflat world's structure sets (its structure overrides; None: every set).
-    flat_sets: Option<Vec<usize>>,
+    /// The structure sets there are (a superflat world's structure overrides; None: every set).
+    sets: Option<Vec<usize>>,
     /// What a superflat world's own features are made from (`Features::for_flat`).
     flat_features: Option<FlatFeatures>,
     /// The debug world: a grid of every block state (`DebugLevelSource`).
@@ -200,11 +200,24 @@ impl Generator {
 
     /// `new`, for noise settings given by their id or as the settings themselves.
     pub fn with_settings(preset: &serde_json::Value, source: Source, seed: i64, min_y: i32, height: i32) -> Result<Self, String> {
-        let mut loader = Loader::default();
+        Self::with_loader(&mut Loader::default(), preset, source, seed, min_y, height, None)
+    }
+
+    /// `with_settings`, with what `loader` puts in place of some of the data packs' functions.
+    pub(super) fn with_loader(
+        loader: &mut Loader,
+        preset: &serde_json::Value,
+        source: Source,
+        seed: i64,
+        min_y: i32,
+        height: i32,
+        sea_level: Option<i32>,
+    ) -> Result<Self, String> {
         let mut settings = match preset.as_str() {
-            Some(id) => NoiseSettings::load(&mut loader, id)?,
-            None => NoiseSettings::parse(&mut loader, preset.clone())?,
+            Some(id) => NoiseSettings::load(loader, id)?,
+            None => NoiseSettings::parse(loader, preset.clone())?,
         };
+        settings.sea_level = sea_level.unwrap_or(settings.sea_level);
         // NoiseSettings.clampToHeightAccessor: noise only where the dimension has blocks.
         let noise_min = settings.min_y.max(min_y);
         let noise_max = (settings.min_y + settings.height).min(min_y + height);
@@ -212,7 +225,7 @@ impl Generator {
         settings.height = (noise_max - noise_min).max(0);
         let rs = RandomState::new(&settings, seed);
         let rule_json = settings.json.get("material_rule").cloned().ok_or("noise settings without material_rule")?;
-        let rules = Rules::new(&rs, &mut loader, &rule_json, settings.sea_level, settings.anchors())?;
+        let rules = Rules::new(&rs, loader, &rule_json, settings.sea_level, settings.anchors())?;
         let default_fluid = super::feature::predicate::parse_state(settings.json.get("default_fluid").ok_or("No key default_fluid")?)?;
         let picker = FluidPicker { sea_level: settings.sea_level, default_fluid };
         let mut spawn_target = Vec::new();
@@ -231,7 +244,7 @@ impl Generator {
             }
             spawn_target.push(list);
         }
-        Ok(Generator { seed, min_y, height, settings, rs, source, rules, picker, noise_biomes: Mutex::new(HashMap::new()), past: Default::default(), carver_biomes: Default::default(), heights: Default::default(), decorator: Default::default(), added: Vec::new(), structures: Default::default(), spawn_target, flat: None, flat_blocks: None, flat_sets: None, flat_features: None, debug: None, own: None })
+        Ok(Generator { seed, min_y, height, settings, rs, source, rules, picker, noise_biomes: Mutex::new(HashMap::new()), past: Default::default(), carver_biomes: Default::default(), heights: Default::default(), decorator: Default::default(), added: Vec::new(), structures: Default::default(), spawn_target, flat: None, flat_blocks: None, sets: None, flat_features: None, debug: None, own: None })
     }
 
     /// The debug world's generator (vanilla `DebugLevelSource`).
@@ -285,7 +298,7 @@ impl Generator {
         let fills: Vec<(i32, u16)> = spec.layers.iter().enumerate().filter(|&(i, &s)| i < height.max(0) as usize && !crate::world::chunk::motion_blocking(s)).map(|(i, &s)| (i as i32, s)).collect();
         g.flat_features = Some(FlatFeatures { biome: spec.biome, lakes: spec.lakes, decoration, fills });
         g.flat_blocks = Some(column);
-        g.flat_sets = spec.structure_overrides.map(super::structure::sets_named);
+        g.sets = spec.structure_overrides.map(super::structure::sets_named);
         Ok(g)
     }
 
@@ -299,6 +312,7 @@ impl Generator {
     fn decorator(&self) -> &super::feature::Decorator {
         self.decorator.get_or_init(|| match &self.flat_features {
             Some(f) => super::feature::Decorator::with_features(&self.source, Some(super::feature::Features::for_flat(f.biome, f.lakes, f.decoration, &f.fills))),
+            None if self.own.as_ref().is_some_and(|o| !o.plan.features) => super::feature::Decorator::with_features(&self.source, Some(super::feature::Features::none())),
             None => super::feature::Decorator::new(&self.source),
         })
     }
@@ -469,7 +483,7 @@ impl Generator {
     /// and `cz` count in), to be looked at from far away: without caves dug through it and ore veins.
     pub fn generate_coarse(&self, cx: i32, cz: i32, step: i32, beardifier: Option<&dyn sampler::FieldSampler>) -> Proto {
         if let Some(own) = &self.own {
-            return self.own_land(own, cx, cz);
+            return self.own_land(own, cx, cz, beardifier);
         }
         let mut p = Proto::new(cx, cz, self.min_y, self.height);
         if let (Some(grid), Source::Fixed(biome)) = (&self.debug, &self.source) {
@@ -524,7 +538,7 @@ impl Generator {
     }
 
     /// A chunk of the land a plugin makes.
-    fn own_land(&self, own: &super::own::Own, cx: i32, cz: i32) -> Proto {
+    fn own_land(&self, own: &super::own::Own, cx: i32, cz: i32, beardifier: Option<&dyn sampler::FieldSampler>) -> Proto {
         use super::feature::level::has_block_entity;
         let made = own.chunk(self.seed, self.min_y, self.height, cx, cz);
         let land = made.land;
@@ -538,9 +552,15 @@ impl Generator {
         let holds = blocks.iter().enumerate().filter(|(_, s)| has_block_entity(**s));
         p.extra.block_entities.extend(holds.map(|(i, _)| (i as u32, None)));
         blocks.resize(self.height as usize * 256, AIR);
+        if let Some(beard) = beardifier {
+            self.level_ground(&mut blocks, beard, cx, cz, land.dressed.then(|| self.default_block()));
+        }
         p.blocks = Layers::from_slice(&blocks);
         if land.dressed {
             self.dress(&mut p, &blocks);
+        }
+        if own.plan.caves {
+            self.dig_caves(own, &mut p, &blocks, beardifier);
         }
         p.prime();
         let min_y = self.min_y;
@@ -566,7 +586,7 @@ impl Generator {
         let vol = Volume::blocks(16, s.height, 16, p.cx << 4, s.min_y, p.cz << 4);
         let with_blocks = Volume::blocks(16, top + 1, 16, vol.min_x, vol.min_y, vol.min_z);
         let mut ctx = Ctx::cached();
-        // (Only carved caves ask it anything, and there are none here.)
+        // (Only carved caves ask it anything, and those come later: `dig_caves`.)
         let mut aquifer = Aquifer::new(&self.rs, &mut ctx, &vol, self.picker);
         let mut st = State::new(&self.rules, &self.rs, &mut ctx, with_blocks);
         st.open_everywhere();
@@ -595,7 +615,7 @@ impl Generator {
     }
 
     /// `default_block`: what the ground is before the rules see it.
-    fn default_block(&self) -> u16 {
+    pub(super) fn default_block(&self) -> u16 {
         let named = self.settings.json.get("default_block").and_then(|b| b.as_str().or_else(|| b.get("Name")?.as_str()));
         named.and_then(|b| registry().state(b, |_| None)).unwrap_or(crate::data::generated::STONE)
     }
@@ -611,8 +631,8 @@ impl Generator {
     /// Which chunks start structures (computed on first use).
     pub fn structure_state(&self) -> &super::structure::State {
         self.structures.get_or_init(|| match self.flat {
-            Some(_) => super::structure::State::for_flat(&self.source, self.seed, self.flat_sets.as_deref()),
-            None => super::structure::State::new(&self.source, self.seed),
+            Some(_) => super::structure::State::for_flat(&self.source, self.seed, self.sets.as_deref()),
+            None => super::structure::State::with_sets(&self.source, self.seed, self.sets.as_deref()),
         })
     }
 
@@ -626,12 +646,14 @@ impl Generator {
     /// `decorate` for the generation steps whose bit is set in `steps` (see
     /// `Decorator::decorate_steps`).
     pub fn decorate_steps(&self, chunks: Vec<&mut Proto>, structures: Option<&[(usize, Vec<super::structure::Shared>)]>, steps: u32) {
-        if self.debug.is_some() || self.own.as_ref().is_some_and(|o| !o.plan.features) {
+        let bare = self.own.as_ref().is_some_and(|o| !o.plan.features);
+        if self.debug.is_some() || bare && structures.is_none_or(|s| s.is_empty()) {
             return;
         }
         let (cx, cz) = (chunks[4].cx, chunks[4].cz);
         let mut region = self.region(chunks, cx, cz);
-        self.decorator().decorate_steps(&mut region, structures.map(|r| (self, r)), steps, &self.added);
+        let added = if bare { &[][..] } else { &self.added };
+        self.decorator().decorate_steps(&mut region, structures.map(|r| (self, r)), steps, added);
         super::blend::border_ticks(&mut region.chunks);
     }
 
@@ -659,12 +681,28 @@ impl Generator {
         self.rs.factory("minecraft:worldgen_region_random").at(cx * 16, 0, cz * 16)
     }
 
+    /// Of all structure sets, only these (ids, or tags as `#namespace:path`).
+    pub fn only_structures(&mut self, sets: &[String]) {
+        self.sets = Some(super::structure::sets_named(sets));
+    }
+
+    /// The biome of a 4x4x4 cell, where it was not worked out for the whole chunk.
+    pub fn biome_at(&self, ctx: &mut Ctx, qx: i32, qy: i32, qz: i32) -> BiomeId {
+        match (&self.source, &self.own) {
+            (Source::Named(_), Some(_)) => self.noise_biomes(qx >> 2, qz >> 2).get(qx, qy, qz),
+            _ => self.source.noise_biome(&self.rs, ctx, qx, qy, qz),
+        }
+    }
+
     /// `NoiseBasedChunkGenerator.getBaseColumn` at a block column: the noise blocks (`AIR`,
     /// `SOLID` or a fluid) from the bottom of the noise up to the top non-air block, with the
     /// noise's bottom y. Structures place themselves with this before any terrain exists.
     pub fn base_column(&self, x: i32, z: i32) -> (i32, Vec<u16>) {
         if let Some(column) = &self.flat {
             return (self.min_y, column.clone());
+        }
+        if let Some(own) = &self.own {
+            return (self.min_y, own.column(self, x, z));
         }
         let s = &self.settings;
         if s.height <= 0 {
@@ -692,6 +730,9 @@ impl Generator {
     /// `ChunkGenerator.getFirstFreeHeight` for the worldgen heightmaps: WORLD_SURFACE_WG
     /// (`world_surface` true: above any noise block) or OCEAN_FLOOR_WG (above solid noise).
     pub fn first_free_height(&self, x: i32, z: i32, world_surface: bool) -> i32 {
+        if let Some(own) = &self.own {
+            return self.min_y + own.shape(self, x >> 4, z >> 4).map_or(0, |s| s.free_from(x, z, world_surface));
+        }
         let (min_y, column) = self.base_column(x, z);
         if world_surface {
             return min_y + column.len() as i32;
@@ -706,6 +747,9 @@ impl Generator {
     /// those who look at many columns.
     pub fn ground_heights(&self, x: i32, z: i32) -> (i32, i32) {
         const KEPT: usize = 1 << 16;
+        if self.own.is_some() {
+            return (self.first_free_height(x, z, true), self.first_free_height(x, z, false));
+        }
         if let Some(&h) = self.heights.lock().unwrap().get(&(x, z)) {
             return h;
         }
@@ -868,6 +912,11 @@ impl Generator {
 
     /// The biome at the corner of a chunk, for its carvers.
     fn carver_biome(&self, ctx: &mut Ctx, sx: i32, sz: i32) -> BiomeId {
+        if let Some(own) = &self.own {
+            // (So many chunks would have to be made for it that all of its land has the same ones.)
+            let has = |b: &&BiomeId| !biome::data()[**b as usize].carvers.is_empty();
+            return own.plan.biomes.iter().find(has).copied().unwrap_or(own.plan.biomes[0]);
+        }
         // Near the grids of the chunk being made the answer can hang on them.
         let own = ctx.grid_near(sx << 4, sz << 4, 16);
         if let Some(b) = self.carver_biomes.get(sx, sz).filter(|_| !own) {
@@ -880,7 +929,7 @@ impl Generator {
         b
     }
 
-    fn carving_mask(&self, ctx: &mut Ctx, cx: i32, cz: i32) -> Option<Mask> {
+    pub(super) fn carving_mask(&self, ctx: &mut Ctx, cx: i32, cz: i32) -> Option<Mask> {
         let a = self.settings.anchors();
         let min_y = a.min_y.max(self.min_y) + 1;
         let max_y = (a.min_y + a.height - 1).min(self.min_y + self.height - 1) - 7;

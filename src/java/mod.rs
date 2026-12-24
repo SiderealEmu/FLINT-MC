@@ -17,6 +17,7 @@ pub mod signed;
 
 use crate::config::Config;
 use crate::game::GameHandle;
+use crate::net::door::Door;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
@@ -25,6 +26,11 @@ pub const VERSION_NAME: &str = "26.4.1";
 /// The resource pack format 26.4.1 reads (`pack_version.resource_major` in the game's
 /// version.json): what the packs Flint builds for plugin items declare.
 pub const RESOURCE_PACK_FORMAT: u32 = 104;
+
+/// Connections that are not in the game (yet): from one address (a proxy brings everybody
+/// from its own), and in all.
+const DOOR_EACH: usize = 256;
+const DOOR_ALL: usize = 4096;
 
 pub use conn::{Parked, resume_relayed, told_mods};
 
@@ -39,6 +45,7 @@ pub async fn listen(cfg: Arc<Config>, game: GameHandle) -> std::io::Result<Socke
         lan::start(addr, game.clone());
     }
     let shared = Arc::new(conn::Shared::new(&cfg));
+    let door = Door::new(DOOR_EACH, DOOR_ALL);
     tokio::spawn(async move {
         let mut gate = crate::upgrade::gate();
         loop {
@@ -53,10 +60,12 @@ pub async fn listen(cfg: Arc<Config>, game: GameHandle) -> std::io::Result<Socke
             };
             match accepted {
                 Ok((sock, peer)) => {
+                    // (Whoever holds that many open without playing is no player.)
+                    let Some(ticket) = door.ticket(peer.ip()) else { continue };
                     let _ = sock.set_nodelay(true);
                     let (cfg, game, shared) = (cfg.clone(), game.clone(), shared.clone());
                     tokio::spawn(async move {
-                        if let Err(e) = conn::handle(sock, peer, cfg, game, shared).await {
+                        if let Err(e) = conn::handle(sock, peer, cfg, game, shared, ticket).await {
                             log::debug!("java {peer}: {e}");
                         }
                     });

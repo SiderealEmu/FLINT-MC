@@ -36,6 +36,7 @@ mod java;
 mod logfile;
 mod logger;
 mod looks;
+mod machine;
 mod management;
 mod memory;
 mod nbt;
@@ -72,6 +73,7 @@ const HELP: &str = "\
 flint [flint.toml]                     runs the server (the file is made if there is none)
 flint [flint.toml] --safeMode          with vanilla's data pack alone
 flint [flint.toml] --check-plugins     says whether this Flint runs the server's plugins, and ends
+flint [flint.toml] --measure           measures this machine again, to choose settings that fit it, and ends
 flint [flint.toml] --backups           lists the world's backups, and ends
 flint [flint.toml] --backup [name]     takes a backup of a world no server has open, and ends
 flint [flint.toml] --restore <number>  takes the world back to a backup, and ends; with --to <folder>
@@ -124,6 +126,7 @@ fn main() {
     match first {
         Some("--help" | "-h") => return println!("{HELP}"),
         Some("--version" | "-V") => return println!("Flint {} (plugin API {})", env!("CARGO_PKG_VERSION"), plugin::API_VERSION),
+        Some(machine::NUMBERS_ARG) => std::process::exit(machine::print_numbers()),
         Some(NEW_PLUGIN_ARG) => {
             let made = args.get(2).ok_or(format!("flint {NEW_PLUGIN_ARG} <folder>: which folder?")).and_then(|f| plugin::starter::make(f.as_ref()));
             return match made {
@@ -158,10 +161,10 @@ fn main() {
     // can end instead of waiting in a chain (the oldest one that does this stays as the
     // waiter for the server).
     upgrade::sockets::adopt_orphans();
-    // flint [flint.toml] [--safeMode | --check-plugins | --backup...]
+    // flint [flint.toml] [--safeMode | --check-plugins | --measure | --backup...]
     let mut args = args;
     let backups = if test.is_none() { backup::shell::take_args(&mut args) } else { None };
-    let path = args.iter().skip(1).find(|a| ![SAFE_MODE_ARG, CHECK_PLUGINS_ARG, playtest::PLAY_ARG].contains(&a.as_str())).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("flint.toml"));
+    let path = args.iter().skip(1).find(|a| ![SAFE_MODE_ARG, CHECK_PLUGINS_ARG, machine::MEASURE_ARG, playtest::PLAY_ARG].contains(&a.as_str())).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("flint.toml"));
     let mut cfg = match config::Config::load(&path) {
         Ok(c) => c,
         Err(e) => {
@@ -170,6 +173,7 @@ fn main() {
             std::process::exit(1);
         }
     };
+    cfg.remarks.iter().for_each(|r| log::warn!("{r}"));
     if let Some(wanted) = backups {
         std::process::exit(match wanted.and_then(|w| backup::shell::run(w, &cfg.backup, std::path::Path::new(&cfg.world))) {
             Ok(said) => {
@@ -198,6 +202,11 @@ fn main() {
         log::error!("{e}");
         std::process::exit(1);
     }
+    if args.iter().any(|a| a == machine::MEASURE_ARG) {
+        std::process::exit(machine::measure_again(&cfg));
+    }
+    // (Players wait during a live update, and a server for a test lives for a moment.)
+    machine::fit(&mut cfg, !upgrade::taking_over() && test.is_none());
     // Plugins load first: what they add to the game (their own items) has to be known
     // before the world opens and before anyone can connect.
     let mut plugins = plugin_settings(&cfg);
@@ -368,6 +377,7 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings, test: Option<Ar
             broadcast_rcon_to_ops: cfg.broadcast_rcon_to_ops,
             force_gamemode: cfg.force_gamemode,
             online_mode: cfg.online_mode,
+            services_server: cfg.java.services_server.clone(),
             cross_save: cfg.cross_save,
             pause_when_empty_seconds: cfg.pause_when_empty_seconds,
             spawn_protection: cfg.spawn_protection,

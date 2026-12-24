@@ -283,6 +283,7 @@ pub fn said(t: &'static Tables, mut v: Tag) -> Tag {
 
 /// The components of a stack of theirs, in today's names and forms.
 fn read_patch(t: &'static Tables, r: &mut Reader, delimited: bool) -> DResult<Compound> {
+    let _in = crate::nbt::in_stack()?;
     let (added, removed) = (r.var()?, r.var()?);
     if !(0..=128).contains(&added) || !(0..=128).contains(&removed) {
         return Err(DecodeError("too many components"));
@@ -341,6 +342,7 @@ fn read_one(t: &'static Tables, n: i32, r: &mut Reader, c: &mut Compound, hidden
 }
 
 pub fn read_exact(t: &'static Tables, r: &mut Reader) -> DResult<Compound> {
+    let _in = crate::nbt::in_stack()?;
     let mut c = Compound::new();
     let n = r.var()?;
     if !(0..=128).contains(&n) {

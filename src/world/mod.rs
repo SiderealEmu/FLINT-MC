@@ -879,7 +879,8 @@ impl Terrain {
             }
             Some(dimgen::Terrain::Own(plan)) => {
                 log::info!("{title}: made by the plugin {}, seed {seed}, {threads} generator thread(s)", plan.plugin);
-                t.pipeline = Some(pipeline::Pipeline::for_dim(plan.generator(seed, d)?, threads, false, d));
+                let builds = structures && plan.structures.is_some();
+                t.pipeline = Some(pipeline::Pipeline::for_dim(plan.generator(seed, d)?, threads, builds, d));
             }
             Some(dimgen::Terrain::Flat(f)) => t.flat = Some(f),
             // A world from before Flint saved its settings is a default superflat one.

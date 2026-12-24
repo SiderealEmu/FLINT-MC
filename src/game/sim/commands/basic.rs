@@ -466,6 +466,7 @@ impl Sim {
     pub(super) fn cmd_setidletimeout(&mut self, a: &Args, src: &Source) -> CResult<i32> {
         let m = a.int("minutes").unwrap_or(0);
         self.cmd.admin.settings.player_idle_timeout = m;
+        crate::config::save_setting("player_idle_timeout", &m.to_string());
         if m > 0 {
             ok!(self, src, Text::tr("commands.setidletimeout.success", vec![t(m)]), true);
         } else {

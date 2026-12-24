@@ -252,7 +252,8 @@ async def wheat(call):
 ## Land of your own
 
 `server.create_world(NewWorld("hills", WorldGround.Own(OwnLand("gentle", ["meadow", "cherry_grove"], features=True))))` makes
-a world whose [chunks the plugin makes itself](../README.md#land-you-make-yourself), with the `@land` function of that name:
+a world whose [chunks the plugin makes itself](../README.md#land-you-make-yourself), with the `@land` function of that name.
+(`caves=True` in `OwnLand` has the game dig its caves through it, and `structures=True` in `NewWorld` build its villages.)
 
 ```python
 @land

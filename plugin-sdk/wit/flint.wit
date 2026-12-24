@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.100.0;
+package flint:plugin@0.102.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -124,6 +124,14 @@ interface types {
         /// Trees, flowers, ores and whatever else is in those biomes grows and lies in it, as
         /// in the game's own land.
         features: bool,
+        /// The game's caves go through it, with the water and lava that is in them: through stone,
+        /// earth, sand, ores and whole blocks of plugins' own. What else is there stays, so a wall
+        /// or a road is not cut.
+        caves: bool,
+        /// Up to which y the water of its seas stands: caves near them are flooded up to there,
+        /// and wrecks lie below it. None: 63 (32 in a world of the Nether's type, and lava). For a
+        /// land without a sea, something far below it.
+        sea-level: option<s32>,
     }
 
     /// A chunk that is to be made (`make-chunk`).
@@ -198,6 +206,9 @@ interface types {
         seed: option<s64>,
         /// Whether villages, temples and the like are built.
         structures: bool,
+        /// Only structures of these sets, if any are named: `minecraft:villages`, one of a data
+        /// pack's, or a tag of sets (`#mazes:towers`).
+        structure-sets: list<string>,
     }
 
     enum weather { clear, rain, thunder }
@@ -2692,6 +2703,10 @@ interface types {
         look: list<look-setting>,
         /// Animations for players' bodies (`server.play-animation`).
         player-animations: list<player-animations>,
+        /// Players see their own body when they look down: chest, legs and what they wear on
+        /// them, but neither head nor arms. Bedrock players see it with nothing installed, Java
+        /// players with the companion mod. `server.show-own-body` turns it off for one of them.
+        own-body: bool,
         /// Skins for people (`server.spawn-npc`).
         skins: list<custom-skin>,
         /// Songs for jukeboxes, which an item plays that names one (`custom-item.song`).
@@ -4441,6 +4456,10 @@ interface server {
     /// `set-unnoticed-by` is for the rest.
     hide-player: func(player: s32, seen-by: option<string>);
     show-player: func(player: s32);
+    /// Whether a player sees their own body when they look down, where a plugin's content has it
+    /// (`content.own-body`; nothing happens otherwise). Everybody does at first. It lasts until it
+    /// is changed or they leave, so write down who does not want it and say so in `on-join`.
+    show-own-body: func(player: s32, shown: bool);
     /// Say who and what takes no notice of a player: with `hide-player`, a moderator who is
     /// really gone. It takes the place of what was said before (nothing: all notice them as
     /// ever). It lasts until it is changed, until they leave or until the plugins stop.
@@ -4840,6 +4859,8 @@ interface server {
     set-entity-name: func(id: s32, name: option<string>);
     /// Blocks per tick.
     velocity: func(id: s32) -> option<vec3>;
+    /// Blocks per tick. A player, and the boat or the mount a player steers, is moved by that
+    /// player's own game, which is told to take this speed: `velocity` does not show it.
     set-velocity: func(id: s32, velocity: vec3);
     /// Add to a player's or an entity's speed, blocks per tick, and leave what it has: a
     /// player who walks goes on walking. Each call counts once. The speed wears off as any
