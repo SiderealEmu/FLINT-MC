@@ -30,17 +30,16 @@ install Java or anything else.
 Make a new, empty folder for your server, for example `Flint` in your home folder. Flint keeps
 everything in there: the world, the settings and the backups.
 
-Get the file for your system from the
+On a Mac, go on with [step 2](#mac): the download is part of it. Otherwise, get the file for your system from the
 [download page](https://github.com/SiderealEmu/FLINT-MC/releases/tag/dev-build), under *Assets*:
 
 | Your computer | File |
 | --- | --- |
 | Windows | `flint-windows-x86_64.exe` |
-| Mac with an Apple chip | `flint-macos-arm64` |
 | Linux, Intel or AMD | `flint-linux-x86_64` |
 | Linux, ARM | `flint-linux-arm64` |
 
-Put it into your folder. Then rename it to `flint.exe` on Windows, or `flint` on a Mac or Linux. The
+Put it into your folder. Then rename it to `flint.exe` on Windows, or `flint` on Linux. The
 rest of this guide uses those names.
 
 ## 2. Start it
@@ -60,12 +59,16 @@ somewhere else.
 
 ```sh
 cd ~/Flint
+curl -L -o flint https://github.com/SiderealEmu/FLINT-MC/releases/download/dev-build/flint-macos-arm64
 chmod +x flint
 ./flint
 ```
 
-macOS may say that Apple could not verify the file, because it is not signed. Click *Done*, not *Move to Trash*. Then
-type `xattr -d com.apple.quarantine flint` and `./flint` again. If it asks whether Flint may accept connections or find devices on your network, allow it.
+The second line downloads Flint, so you don't need the file from your browser. If macOS asks whether Flint may accept
+connections or find devices on your network, allow it.
+
+If you use the file from your browser instead, `./flint` seems to hang, and macOS says that Apple could not verify it, because Flint's
+file is not signed. Click *Done*, not *Move to Trash*, and download it with the line above.
 
 ### Linux
 
@@ -291,7 +294,8 @@ When Minecraft on your players' devices updates, your server needs a newer Flint
 
 1. Type `backup now before the update`, then `stop`.
 2. Rename the old file, for example to `flint-old` (`flint-old.exe` on Windows), so that you can go back.
-3. Download the new file into the same folder and rename it, as in [step 1](#1-download-flint).
+3. Download the new file into the same folder and rename it, as in [step 1](#1-download-flint). On a Mac, use the `curl` and
+   `chmod` lines of [step 2](#mac).
 4. If you use plugins, ask the new version whether they still work: `./flint --check-plugins`, or `.\flint.exe --check-plugins` on Windows.
 5. Start the server as always. Your world and settings stay.
 
