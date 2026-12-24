@@ -342,12 +342,12 @@ fn the_rider_drives_and_bad_moves_are_sent_back() {
 #[test]
 fn a_plugin_throws_a_boat_whoever_moves_it() {
     let mut t = sim("boat-thrown");
+    let (a, mut rx) = join(&mut t, [0.5, GROUND, 2.5]);
     let b = t.summon("oak_boat", [2.5, GROUND, 2.5]).unwrap();
     ticks(&mut t, 2);
     t.throw_entity(b, [0.0, 0.4, 0.0]);
     ticks(&mut t, 1);
     assert!(pos(&t, b)[1] > GROUND + 0.3, "nobody steers it: {:?}", pos(&t, b));
-    let (a, mut rx) = join(&mut t, [0.5, GROUND, 2.5]);
     t.interact_mob(a, b, 0);
     let mut thrown = |own: bool| {
         t.players.get_mut(&a).unwrap().server_steers = !own;
