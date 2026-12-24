@@ -18,7 +18,9 @@
 # client that confirms nothing still gets all chunks; a client set to minimal particles
 # gets only forced particles; a tuned-down client gets a far mob's movement in fewer
 # packets and still ends with it in the right place; dropped items are sent only within
-# their tracking range (6 chunks), and taken away again when the player walks off.
+# their tracking range (6 chunks), and taken away again when the player walks off; a client that
+# has ended its configuration and has yet to say anything is asked for nothing it would answer
+# before it can (the real game throws itself out), and is asked as soon as it speaks.
 import sys, os, struct, time, socket
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import javabot
@@ -219,5 +221,36 @@ rcon(f'tp TuneItems {x} {y} {z}')
 items.pump(1.5)
 check(item_at(items, x + 40) and not item_at(items, x + 120), f'items: back again, the far one is taken away ({item_at(items, x + 120)})')
 
+# A client between "configuration is over" and its first word: what the game's network thread
+# answers by itself (keep-alive, end of a chunk batch) would find it without a way to answer.
+class Quiet(Bot):
+    def __init__(self, *a, **k):
+        self.speaks = False; self.early = []; self.asked = set(); self.after = []
+        super().__init__(*a, **k)
+    def on_packet(self, pid, data):
+        if self.state == 'play' and pid in (46, BATCH_DONE):
+            (self.asked.add(pid) if self.speaks else self.early.append(pid))
+        if self.state == 'play' and not self.speaks:
+            if pid == CHUNK: self.chunks.add(struct.unpack('>ii', data[:8]))
+            self.after.append((pid, data)); return
+        super().on_packet(pid, data)
+    def speak(self):
+        self.speaks = True
+        for pid, data in self.after:
+            if pid not in (46, BATCH_DONE, CHUNK): super().on_packet(pid, data)
+quiet = Quiet('TuneQuiet', 8)
+quiet.pump(2.5)
+check(quiet.early == [], f'silent client: not asked for any answer in 2.5 s ({quiet.early})')
+check(len(quiet.chunks) >= 9, f'silent client: has {len(quiet.chunks)} chunks meanwhile')
+quiet.speak(); quiet.pump(1.5)
+check(quiet.asked == {46, BATCH_DONE}, f'it speaks: asked for a keep-alive and for its chunk batches ({quiet.asked})')
+quiet.pump(4)
+check(len(quiet.chunks) == square(8), f'it speaks: {len(quiet.chunks)} chunks of {square(8)}')
+silent = Quiet('TuneSilent', 5)
+silent.pump(6.5)
+check(set(silent.early) == {46, BATCH_DONE}, f'client that never speaks: asked after 5 s all the same ({set(silent.early)})')
+quiet.sock.close(); silent.sock.close()
+
 print('ALL PASS' if ok else 'SOME FAILED')
+
 sys.exit(0 if ok else 1)
