@@ -543,15 +543,13 @@ impl Light {
         match (self, side) {
             (Light::Uniform(v), _) => *v as u64 * 0x1111_1111_1111_1111,
             (Light::Array(a), 2 | 3) => u64::from_le_bytes(*a.as_chunks::<8>().0[y * 16 + (side & 1) * 15..].first().expect("a row")),
-            _ => (0..16).rev().fold(0, |all, t| {
-                let at = match side {
-                    5 => t << 4 | 15,
-                    4 => t << 4,
-                    3 => 15 << 4 | t,
-                    _ => t,
-                };
-                all << 4 | self.get(y << 8 | at) as u64
-            }),
+            (Light::Array(a), _) => {
+                // (The first or the last of each row's eight bytes.)
+                let sh = (side & 1) * 4;
+                a[y * 128..][..128].as_chunks::<8>().0.iter().rev().fold(0, |all, row| all << 4 | (row[(side & 1) * 7] >> sh & 15) as u64)
+            }
+            (Light::Bricks(b), 2 | 3) => b.line(y << 8 | (side & 1) * 0xf0, true),
+            (Light::Bricks(b), _) => b.line(y << 8 | (side & 1) * 15, false),
         }
     }
     /// All of them, two in a byte.

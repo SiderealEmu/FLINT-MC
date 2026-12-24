@@ -304,13 +304,13 @@ enum Rows<'a> {
 struct Sec<'a> {
     blocks: &'a Blocks,
     what: What,
-    numbers: Rows<'a>,
+    /// For `What::Palette`, once somebody wants to know.
+    numbers: Option<Rows<'a>>,
     /// Or the one level it has.
     levels: Result<Rows<'a>, u8>,
 }
 
 static AIR: Blocks = Blocks::Single(crate::data::generated::AIR);
-static NOTHING: [u64; 256] = [0; 256];
 
 // ---------------------------------------------------------------- the flood
 
@@ -393,6 +393,16 @@ const OUT: usize = 1;
 impl Buffers {
     pub const fn new() -> Buffers {
         Buffers { look: Vec::new(), sec_at: Vec::new(), layers: Vec::new(), rows: Vec::new(), many: Vec::new(), turns: [const { [const { Vec::new() }; 16] }; 2] }
+    }
+
+    fn keep<'a>(&mut self, r: Cow<'a, [u64; 256]>) -> Rows<'a> {
+        match r {
+            Cow::Borrowed(r) => Rows::There(r),
+            Cow::Owned(r) => {
+                self.rows.push(r);
+                Rows::Own(self.rows.len() as u32 - 1)
+            }
+        }
     }
 }
 
@@ -514,7 +524,12 @@ impl<'a, V: LightView + ?Sized> Flood<'a, V> {
     #[inline(never)]
     fn look_at_blocks(&mut self, n: u32) -> Kinds {
         let l = &self.of.layers[n as usize];
-        let (s, y) = (&self.secs[l.sec as usize], l.y as usize);
+        let (sec, y) = (l.sec as usize, l.y as usize);
+        if let (What::Palette(_), None, Blocks::Paletted { idx, .. }) = (self.secs[sec].what, &self.secs[sec].numbers, self.secs[sec].blocks) {
+            let rows = idx.rows().expect("four bits at most");
+            self.secs[sec].numbers = Some(self.of.keep(rows));
+        }
+        let s = &self.secs[sec];
         let kinds = match s.what {
             What::One(k) => k,
             What::Many(n) => {
@@ -522,7 +537,7 @@ impl<'a, V: LightView + ?Sized> Flood<'a, V> {
                 kinds_in(idx, y, &self.of.many[n as usize..])
             }
             What::Palette(of) => {
-                let numbers = self.rows(&s.numbers, y);
+                let numbers = self.rows(s.numbers.as_ref().expect("just looked up"), y);
                 let mut kinds = [NONE; 3];
                 for (kind, of) in kinds.iter_mut().zip(of) {
                     let mut of = of;
@@ -543,43 +558,32 @@ impl<'a, V: LightView + ?Sized> Flood<'a, V> {
     fn section(&mut self, slot: usize, li: usize) -> Sec<'a> {
         let c = self.v.chunk(slot).expect("there is a chunk");
         let of = &mut self.of;
-        let mut keep = |r: Cow<'a, [u64; 256]>| match r {
-            Cow::Borrowed(r) => Rows::There(r),
-            Cow::Owned(r) => {
-                of.rows.push(r);
-                Rows::Own(of.rows.len() as u32 - 1)
-            }
-        };
         let levels = match levels_of(c, self.sky, li) {
             Light::Uniform(v) => Err(*v),
-            Light::Bricks(b) => Ok(keep(Cow::Owned(b.nibbles()))),
+            Light::Bricks(b) => Ok(of.keep(Cow::Owned(b.nibbles()))),
             Light::Array(a) => Ok(Rows::Bytes(a)),
         };
         let blocks = li.checked_sub(1).and_then(|i| c.sections.get(i)).map_or(&AIR, |s| &s.blocks);
         let one = |mark: u8| What::One(kinds_of(mark).map(|k| if k { ALL } else { NONE }));
-        let mut numbers = Rows::There(&NOTHING);
         let what = match blocks {
             Blocks::Single(s) => one(self.marks[*s as usize]),
             Blocks::Paletted { palette, .. } if palette.iter().all(|&s| self.marks[s as usize] & !1 == 0) => one(0),
-            Blocks::Paletted { palette, idx } => match idx.rows() {
-                Some(rows) => {
-                    numbers = keep(rows);
-                    let mut of = [0u16; 3];
-                    for (n, &s) in palette.iter().enumerate().take(16) {
-                        for (of, k) in of.iter_mut().zip(kinds_of(self.marks[s as usize])) {
-                            *of |= (k as u16) << n;
-                        }
+            Blocks::Paletted { palette, idx } if matches!(idx.bits, 1 | 2 | 4) => {
+                let mut of = [0u16; 3];
+                for (n, &s) in palette.iter().enumerate().take(16) {
+                    for (of, k) in of.iter_mut().zip(kinds_of(self.marks[s as usize])) {
+                        *of |= (k as u16) << n;
                     }
-                    What::Palette(of)
                 }
-                None => {
-                    let at = of.many.len() as u32;
-                    of.many.extend(palette.iter().map(|&s| kind_bits(self.marks[s as usize])));
-                    What::Many(at)
-                }
-            },
+                What::Palette(of)
+            }
+            Blocks::Paletted { palette, .. } => {
+                let at = of.many.len() as u32;
+                of.many.extend(palette.iter().map(|&s| kind_bits(self.marks[s as usize])));
+                What::Many(at)
+            }
         };
-        Sec { blocks, what, numbers, levels }
+        Sec { blocks, what, numbers: None, levels }
     }
 
     #[inline(always)]
@@ -1175,6 +1179,26 @@ mod tests {
             for p in [Some(Packed::pack(bits, &all)), cubes].into_iter().flatten() {
                 for y in 0..16 {
                     assert!(p.layer(y, &mut [0; 320])[..] == all[y * 256..][..256], "{bits} bits, layer {y}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn edges_are_the_levels_there() {
+        let mut roll = dice(8);
+        for lumps in [1, 3, 40, 700] {
+            let all: [u16; 4096] = std::array::from_fn(|i| if i % lumps == 0 { roll(16) as u16 } else { (i / 512) as u16 });
+            let mut bytes = Box::new([0; 2048]);
+            bytes.iter_mut().zip(all.as_chunks::<2>().0).for_each(|(b, two)| *b = (two[0] | two[1] << 4) as u8);
+            let cubes = crate::world::bricks::Bricks::new(&all, 1 << 14).map(Light::Bricks);
+            for l in [Some(Light::Array(bytes)), cubes, Some(Light::Uniform(9))].into_iter().flatten() {
+                for (y, side) in (0..16).flat_map(|y| (2..6).map(move |side| (y, side))) {
+                    let edge = l.edge(y, side);
+                    for t in 0..16 {
+                        let at = [t, 0xf0 | t, t << 4, t << 4 | 15][side - 2];
+                        assert_eq!((edge >> (t * 4) & 15) as u8, l.get(y << 8 | at), "side {side}, layer {y}, {t}");
+                    }
                 }
             }
         }

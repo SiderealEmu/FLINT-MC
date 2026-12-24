@@ -314,6 +314,7 @@ impl LightView for Chunk {
 }
 
 /// Compute all light of a chunk from scratch, ignoring its neighbours.
+#[inline(never)]
 pub fn relight_chunk_standalone(c: &mut Chunk) {
     for li in 0..c.sky.len() {
         c.sky[li] = Light::Uniform(0);
@@ -404,6 +405,7 @@ fn brighter_by_two(a: u64, b: u64) -> u64 {
 /// standalone light (`relight_chunk_standalone`): light flows across every border inside
 /// the area. Light only travels 15 blocks, so the centre ends up exactly as if the whole
 /// world had been lit; the neighbours only gain light, never more than their true value.
+#[inline(never)]
 pub fn relight_borders<V: LightView + ?Sized>(v: &mut V) {
     let lys = v.lys();
     let (x0, z0) = v.origin();
