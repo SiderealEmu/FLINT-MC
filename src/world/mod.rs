@@ -29,6 +29,7 @@ pub mod over;
 mod past;
 pub mod movers;
 pub mod far;
+pub mod follow;
 mod hollow;
 pub mod reveal;
 mod heights;
@@ -493,6 +494,8 @@ pub struct World {
     structures: bool,
     /// Which chunks changed when, once a plugin asked (`changed_chunks`).
     changes: Changes,
+    /// What becomes of the blocks that plugins follow.
+    pub follow: follow::Follow,
     /// Changed blocks that have not been lit yet.
     due: due::Due,
     _lock: Option<std::fs::File>,
@@ -1092,6 +1095,7 @@ impl World {
             gen_threads: threads,
             structures,
             changes: Changes::default(),
+            follow: Default::default(),
             due: Default::default(),
             _lock: Some(lock),
         };
@@ -1197,6 +1201,7 @@ impl World {
             structures,
             // A plugin that keeps up with the world hears of the first chunks here too.
             changes: Changes { on: AtomicBool::new(overworld.changes.on.load(Ordering::Relaxed)), ..Changes::default() },
+            follow: overworld.follow.beside(),
             due: Default::default(),
             _lock: None,
         };
@@ -2220,6 +2225,7 @@ impl World {
         self.changed(&live);
         self.touch(center, &live);
         self.changes.mark(center);
+        self.follow.changed([x, y, z], prev, state);
         self.after_set(x, y, z, prev, state);
         Some(prev)
     }

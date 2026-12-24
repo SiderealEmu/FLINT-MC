@@ -1695,6 +1695,7 @@ impl Sim {
         if self.plugins.perms_told.changed && self.tick % 100 == 0 {
             self.perms_kept();
         }
+        self.plugin_follow_tick();
         if self.plugins.timers {
             self.with_plugins(|rt, h| rt.tick(h));
             if let Some((ready, asked)) = self.plugins.reload_ready() {
@@ -2037,6 +2038,10 @@ impl pl::Host for Sim {
 
     fn release_chunks(&mut self, plugin: &str, chunks: &[pl::ChunkPos]) {
         self.plug_release_chunks(plugin, chunks)
+    }
+
+    fn follow_blocks(&mut self, plugin: &str, kinds: &[String], turns: bool) -> Result<(), String> {
+        self.plug_follow_blocks(plugin, kinds, turns)
     }
 
     // ---------- players ----------
@@ -4662,6 +4667,9 @@ impl Sim {
     /// list in chunk order.
     pub(super) fn plugin_chunks(&mut self, mut loaded: Vec<(i32, i32, bool)>, mut unloaded: Vec<(i32, i32)>) {
         let d = api_dim(self.dim());
+        if self.world.follow.any() {
+            loaded.iter().map(|&(x, z, _)| (x, z)).chain(unloaded.iter().copied()).for_each(|(x, z)| self.world.follow.chunk(x, z));
+        }
         if !loaded.is_empty() && content::get().is_some_and(|r| !r.models.is_empty()) {
             // Spinning models that come back with their chunks spin on.
             let dim = self.dim();
