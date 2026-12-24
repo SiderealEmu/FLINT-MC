@@ -2783,6 +2783,8 @@ tools/
 bench/run_bench.py   benchmark harness (Linux; reads /proc)
 bench/compare.py     the weekly benchmark: sets up and measures Flint, vanilla, Paper and Pumpkin,
                      writes docs/benchmarks.md
+bench/stress.py      the weekly stress scenes: big machines, blasts, floods and crowds on the same
+                     servers, writes docs/stress.md
 ```
 
 ### Regenerating data
