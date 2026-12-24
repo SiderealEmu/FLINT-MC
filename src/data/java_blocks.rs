@@ -63,6 +63,8 @@
 //!   says so (`climbed`).
 //! - A board on a wall borrows a shelf without redstone power: which of its neighbours it goes on
 //!   to shows only with it.
+//! - Of a block that takes several places the first one is drawn, with all of its model, and the
+//!   others are shown as barriers: full cubes nobody sees. Those need no state of their own.
 //! - A block that is not drawn at all needs one state for all its ways that have one shape
 //!   (and one more in water).
 //!
@@ -415,9 +417,13 @@ fn look_of(body: Body, stand: Stand) -> usize {
     }
 }
 
+/// What is shown in the places of a block that takes several, but for its first.
+const HIDDEN: &str = "barrier";
+
 /// The pools a plugin block takes a state from: one for each of its looks.
 pub fn pools(body: Body) -> Vec<Pool> {
-    let looks = (0..body.states()).map(|state| body.stand(state)).map(|stand| (Pool::of(body, stand), look_of(body, stand)));
+    let seen = (0..body.states()).map(|state| body.stand(state)).filter(|stand| body.part(stand.value) == 0);
+    let looks = seen.map(|stand| (Pool::of(body, stand), look_of(body, stand)));
     looks.collect::<std::collections::BTreeSet<_>>().into_iter().map(|(pool, _)| pool).collect()
 }
 
@@ -518,6 +524,10 @@ fn assign(reg: &Registry, blocks: impl Iterator<Item = Body>) -> Vec<Option<u16>
     for (&body, room) in blocks.iter().zip(find_room(&blocks)) {
         let mut one = std::collections::BTreeMap::new();
         for stand in (0..body.states()).map(|state| body.stand(state)) {
+            if body.part(stand.value) != 0 {
+                out.push(None);
+                continue;
+            }
             let pool = Pool::of(body, stand);
             let has_room = if pool.wet { room.wet } else { room.dry };
             let next = || if has_room { left.entry(pool).or_insert_with(|| pool.states(reg)).next() } else { None };
@@ -562,6 +572,10 @@ fn table() -> Option<&'static [u16]> {
 /// stairs, doors and the like as vanilla's of about the same material, another block as the one
 /// it was made from.
 fn look_alike(reg: &Registry, state: u16) -> u16 {
+    if super::places::is_other(state) {
+        let wet = reg.prop(state, "waterlogged").unwrap_or("false");
+        return reg.state(HIDDEN, |k| (k == "waterlogged").then_some(wet)).unwrap_or(0);
+    }
     let like = reg.like(state).or_else(|| reg.template_of(state)).unwrap_or(0);
     // (A client sees by itself that there is more water above.)
     if reg.prop(state, "level") == Some(COVERED) && reg.block_of(like).name == "water" { reg.with_prop(like, "level", "0") } else { like }
@@ -614,7 +628,7 @@ pub fn faintest_glow() -> Option<u8> {
 }
 
 /// A state's properties as a resource pack's blockstates file names them.
-fn variant(reg: &Registry, state: u16) -> String {
+pub fn variant(reg: &Registry, state: u16) -> String {
     reg.props(state).map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(",")
 }
 
@@ -1545,8 +1559,19 @@ mod tests {
         let all = carriers(blocks());
         let leaf = &all.iter().find(|c| c.name == "spruce_leaves").unwrap().variants;
         assert_eq!(leaf.len(), 28);
-        let carried: Vec<_> = leaf.iter().filter_map(|v| Some((v.name.clone(), v.carries?))).collect();
+        let mut carried: Vec<_> = leaf.iter().filter_map(|v| Some((v.name.clone(), v.carries?))).collect();
         let k = |s: u16| s as usize - reg.vanilla_states;
+        // (Of a block that takes several places the first is drawn, whichever way it faces, and the
+        // others are what looks like nothing.)
+        let bench = reg.block(crate::data::blocks::TEST_BENCH).unwrap();
+        let all_of_it = states_of(bench).map(k).collect::<Vec<_>>();
+        let (drawn, others): (Vec<_>, Vec<_>) = states_of(bench).partition(|&s| !crate::data::places::is_other(s));
+        assert_eq!(carried.iter().filter(|(_, s)| drawn.iter().any(|&d| k(d) == *s)).count(), drawn.len());
+        assert_eq!((drawn.len(), others.len()), (16, 32));
+        for s in others {
+            assert_eq!((reg.block_of(shown(s)).name, reg.prop(shown(s), "waterlogged")), ("barrier", reg.prop(s, "waterlogged")));
+        }
+        carried.retain(|(_, s)| !all_of_it.contains(s));
         let yew = reg.block(crate::data::blocks::TEST_LEAVES).unwrap().base;
         assert_eq!(
             carried,

@@ -318,6 +318,29 @@ fn recipes_are_learned_once() {
     assert!(s.players[&p].book.known.is_empty());
 }
 
+/// A plugin's item counts by its own name, alone or among others (a plugin's log teaches what logs
+/// are for), and never as the item it is made of.
+#[test]
+fn plugins_items_count_by_their_names() {
+    let _content = crate::plugin::content::tests::with_test_blocks();
+    let made_of = ItemStack::new(crate::plugin::content::carrier().unwrap(), 1).info().name;
+    let having = |items: Value| json!({"items": [{"items": items}]});
+    let watch = [
+        ("own", "inventory_changed", having(json!("flint_test:planks"))),
+        ("among", "inventory_changed", having(json!(["minecraft:oak_planks", "flint_test:planks"]))),
+        ("made_of", "inventory_changed", having(json!(format!("minecraft:{made_of}")))),
+    ];
+    let mut w = Watched::new("trigger-own-items", &watch);
+    run(&mut w.s, "give @a flint_test:shard");
+    assert!(w.told().is_empty());
+    run(&mut w.s, "give @a flint_test:planks");
+    assert_eq!(w.told(), ["own", "among"]);
+    run(&mut w.s, "give @a oak_planks");
+    assert_eq!(w.told(), ["among"]);
+    run(&mut w.s, &format!("give @a {made_of}"));
+    assert_eq!(w.told(), ["made_of"]);
+}
+
 /// `ServerPlayer.updateInvisibilityStatus`: effects make no particles around spectators.
 #[test]
 fn spectators_have_no_swirls() {

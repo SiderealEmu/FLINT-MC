@@ -7,7 +7,9 @@ The commands and the world they run in are command_fuzz.py's; three clients (Ann
 Cid, who watches from the Nether) note every packet. After each command they wait for four ticks and for a mark, so
 that each packet belongs to one command. Told is what only one server said, but for commands where the two vanillas
 differ (chance). ONLY=title,bossbar: only these commands. LENGTH=40: commands in a batch. FAST=3: ticks to wait. BATCH=3,5: only these
-(SHOW=1 prints its commands). TELL=item: all that is said with this in it.
+(SHOW=1 prints its commands). TELL=item: all that is said with this in it. NEAR=1: what comes one command sooner or later is the same
+(for what happens every so many ticks), and commands with chance in them are looked at too: told is what both vanillas say or neither.
+SKIP=slime|silverfish: nothing with this in it is told.
 """
 import collections
 import json
@@ -33,6 +35,7 @@ from javabot import rvi, vi
 SEED, BATCHES = int(sys.argv[4]), int(sys.argv[5])
 LENGTH, WAIT = int(os.environ.get('LENGTH', 40)), float(os.environ.get('FAST', 4))
 RATE = int(os.environ.get('RATE', 60))
+NEAR = bool(os.environ.get('NEAR'))
 SKIP = set('''keep_alive level_chunk_with_light light_update chunk_batch_start chunk_batch_finished forget_level_chunk bundle_delimiter
 set_chunk_cache_center chunks_biomes commands server_data ticking_state ticking_step move_minecart_along_track'''.split())
 MARK = 'the mark'
@@ -241,7 +244,7 @@ class Ear(java_diff.Bot):
                     continue
                 # (Vanilla tells of a mob's speed in its first tick, and which voice it has is chance.)
                 if re.fullmatch('(cow|pig) 9', what) and not self.hurting: continue
-                if re.fullmatch(r'(cow|pig) (.*movement_speed|19|2\d)', what) and (e, name, what) not in self.held:
+                if re.fullmatch(r'(cow|pig) (.*movement_speed|19|2\d)', what) and (e, name, what) not in self.held and not value.endswith(']'):
                     self.held[e, name, what] = value
                     continue
                 if self.held.get((e, name, what), '0' if name == 'set_entity_data' else None) != value:
@@ -357,6 +360,12 @@ def main(Side=Side, commands=commands, show=str):
             sides[k].run(lines)
             for b in sides[k].bots: b.at = (-1, 0)
         each(play)
+        told = {k: collections.defaultdict(set) for k in sides}
+        for k, s in sides.items() if NEAR else ():
+            for b in s.bots:
+                for x in list(b.notes):
+                    if x[0] == n: told[k][x[1]].add((b.name, *x[2:]))
+            for j, y in s.answers: told[k][j].add(('rcon', 'answer', y))
         for i, line in enumerate(lines, 1):
             heard = {k: collections.Counter({(b.name, *x[2:]) for b in s.bots for x in list(b.notes) if x[:2] == (n, i)} | {('rcon', 'answer', y) for j, y in s.answers if j == i}) for k, s in sides.items()}
             a, t, f = heard['vanilla'], heard['twin'], heard['flint']
@@ -373,10 +382,14 @@ def main(Side=Side, commands=commands, show=str):
                 lines_ = [(x, 'only flint  ') for x in f if x not in a and x not in t] if os.environ.get('DICE') else []
             else:
                 lines_ = [(x, 'only vanilla') for x in a if x not in f] + [(x, 'only flint  ') for x in f if x not in a]
+            if NEAR:
+                around = {k: {y for m in (i - 1, i, i + 1) for y in by.get(m, ())} for k, by in told.items()}
+                lines_ = [(x, 'only vanilla') for x in a if x in around['twin'] and x not in around['flint']] + [(x, 'only flint  ') for x in f if x not in around['vanilla'] and x not in around['twin']]
             # (The parts of an item and what stands in a text come in any order.)
             same = lambda x: (*x[:2], *(w if len(w) < 12 else ''.join(sorted(re.findall('..', w))) for w in x[2].split(' ')))
             twice = collections.Counter(same(x) for x, s in lines_ if s.startswith('only v')) & collections.Counter(same(x) for x, s in lines_ if s.startswith('only f'))
             lines_ = [x for x in lines_ if same(x[0]) not in twice]
+            if skip := os.environ.get('SKIP'): lines_ = [x for x in lines_ if not re.search(skip, ' '.join(x[0]))]
             # (Who becomes a spectator is out of others' sight at once on Flint, on vanilla once somebody moves; invisible till then.)
             if line.startswith('gamemode spectator'): lines_ = [x for x in lines_ if not x[0][2].startswith('player') and not x[0][2] == 'player']
             if not lines_: continue
