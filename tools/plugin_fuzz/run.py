@@ -110,6 +110,7 @@ def main():
     p.add_argument('--until', type=int, default=0, help='and of the last (0: none)')
     p.add_argument('--skip', default='', help='calls to leave out: explode,runCommandAs')
     p.add_argument('--only', default='', help='the only calls to make')
+    p.add_argument('--with', nargs='*', default=[], dest='others', help='other plugins (*.wasm) to have there too')
     p.add_argument('--alone', action='store_true', help='no player of its own: join it yourself')
     a = p.parse_args()
     os.makedirs(a.dir, exist_ok=True)
@@ -120,7 +121,8 @@ def main():
     if not os.path.exists(os.path.join(a.dir, 'cache')):
         os.symlink(os.path.abspath(a.cache), os.path.join(a.dir, 'cache'))
     os.makedirs(os.path.join(a.dir, 'plugins/mess'))
-    shutil.copy(os.path.join(a.dir, 'mess.wasm'), os.path.join(a.dir, 'plugins'))
+    for plugin in [os.path.join(a.dir, 'mess.wasm'), *a.others]:
+        shutil.copy(plugin, os.path.join(a.dir, 'plugins'))
     lists = {k: json.dumps([n for n in getattr(a, k).split(',') if n]) for k in ['skip', 'only']}
     with open(os.path.join(a.dir, 'plugins/mess/config.toml'), 'w') as f:
         f.write(f'seed = {a.seed}\nfrom = {a.first}\nuntil = {a.until}\neach = {a.each}\nskip = {lists["skip"]}\nonly = {lists["only"]}\n')
