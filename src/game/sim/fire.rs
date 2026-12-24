@@ -10,6 +10,7 @@ use super::*;
 use crate::data::behavior;
 use crate::data::blocks::{flag, registry};
 use crate::game::kind::Kind;
+use crate::game::mob::Rng;
 
 
 #[inline]
@@ -120,6 +121,29 @@ fn portal_frame(state: u16) -> bool {
 fn offset(p: P, d: u8, n: i32) -> P {
     let (dx, dy, dz) = place::DIRS[d as usize];
     [p[0] + dx * n, p[1] + dy * n, p[2] + dz * n]
+}
+
+/// Whether lava at `p` lights nothing with these dice (`Sim::lava_random_tick`), whatever the rules
+/// say. `at` tells the block of a place: `Some(None)` where there are none, `None` if it cannot say.
+pub(super) fn lava_rests(p: P, dice: &mut Rng, at: impl Fn(P) -> Option<Option<u16>>) -> bool {
+    let burns = |q: P| at(q).is_none_or(|s| s.is_some_and(|s| behavior::ignited_by_lava(kind::block(s))));
+    let passes = dice.int(3);
+    let mut t = p;
+    for _ in 0..passes {
+        t = [t[0] + dice.int(3) - 1, t[1] + 1, t[2] + dice.int(3) - 1];
+        match at(t) {
+            None => return false,
+            Some(None) => return true,
+            Some(Some(s)) if is_air(s) => {
+                if ALL_DIRS.iter().any(|&d| burns(rel(t, d))) {
+                    return false;
+                }
+            }
+            Some(Some(s)) if in_tag("blocks_lava_fire_spread", s) => return true,
+            _ => {}
+        }
+    }
+    passes > 0 || (0..3).all(|_| !burns([p[0] + dice.int(3) - 1, p[1], p[2] + dice.int(3) - 1]))
 }
 
 impl Sim {
@@ -446,16 +470,16 @@ impl Sim {
 
     /// `LavaFluid.randomTick`: lava lights the air above it next to things lava ignites, or
     /// the top of such blocks around it.
-    pub(super) fn lava_random_tick(&mut self, _state: u16, p: P) {
+    pub(super) fn lava_random_tick(&mut self, p: P, dice: &mut Rng) {
         if !self.can_spread_fire_around(p) {
             return;
         }
         let loaded = |s: &Self, q: P| s.in_height(q[1]) && s.world.is_loaded(ChunkPos::of_block(q[0], q[2]));
-        let passes = fastrand::i32(0..3);
+        let passes = dice.int(3);
         if passes > 0 {
             let mut t = p;
             for _ in 0..passes {
-                t = [t[0] + fastrand::i32(0..3) - 1, t[1] + 1, t[2] + fastrand::i32(0..3) - 1];
+                t = [t[0] + dice.int(3) - 1, t[1] + 1, t[2] + dice.int(3) - 1];
                 if !loaded(self, t) {
                     return;
                 }
@@ -472,7 +496,7 @@ impl Sim {
             }
         } else {
             for _ in 0..3 {
-                let t = [p[0] + fastrand::i32(0..3) - 1, p[1], p[2] + fastrand::i32(0..3) - 1];
+                let t = [p[0] + dice.int(3) - 1, p[1], p[2] + dice.int(3) - 1];
                 if !loaded(self, t) {
                     return;
                 }
