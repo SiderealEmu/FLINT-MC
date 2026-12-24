@@ -374,6 +374,36 @@ impl ItemStack {
         self.write_java_own_patch(b);
     }
 
+    /// `ItemStack.OPTIONAL_UNTRUSTED_STREAM_CODEC`: the way a client in creative mode says it,
+    /// each component with its length.
+    pub fn write_java_untrusted(&self, b: &mut Vec<u8>) {
+        if self.is_empty() {
+            b.var(0);
+            return;
+        }
+        b.var(self.count as i32);
+        b.var(self.id as i32);
+        let (mut added, mut removed) = (Vec::new(), Vec::new());
+        for (k, v) in self.components.iter().flat_map(|c| &c.0) {
+            if let Some(id) = k.strip_prefix("!minecraft:").and_then(component_id) {
+                removed.push(id);
+            } else if let Some((name, id)) = k.strip_prefix("minecraft:").and_then(|n| Some((n, component_id(n)?))) {
+                let mut body = Vec::new();
+                if encode_component(name, v, &mut body) {
+                    added.push((id, body));
+                }
+            }
+        }
+        b.var(added.len() as i32);
+        b.var(removed.len() as i32);
+        for (id, body) in added {
+            b.var(id as i32);
+            b.var(body.len() as i32);
+            b.extend_from_slice(&body);
+        }
+        removed.into_iter().for_each(|id| b.var(id as i32));
+    }
+
     /// `ItemStackTemplate.STREAM_CODEC` (advancement icons, pot sherds): the item first,
     /// then the count and the component patch.
     pub fn write_java_template(&self, b: &mut Vec<u8>) {
@@ -587,7 +617,7 @@ pub(crate) fn component_id(name: &str) -> Option<u16> {
     items::COMPONENT_TYPES.iter().position(|&n| n == name).map(|i| i as u16)
 }
 
-pub(super) fn component_name(id: i32) -> Option<&'static str> {
+pub(crate) fn component_name(id: i32) -> Option<&'static str> {
     items::COMPONENT_TYPES.get(usize::try_from(id).ok()?).copied()
 }
 
@@ -752,7 +782,7 @@ fn read_potion_contents(r: &mut Reader) -> DResult<Tag> {
 }
 
 /// An item template inside a component: an item compound, or only the item's name.
-pub(super) fn template_stack(t: &Tag) -> ItemStack {
+pub(crate) fn template_stack(t: &Tag) -> ItemStack {
     match t {
         Tag::Compound(c) => ItemStack::from_nbt(c),
         Tag::String(id) => {
@@ -765,7 +795,7 @@ pub(super) fn template_stack(t: &Tag) -> ItemStack {
 }
 
 /// An item template off the wire, as components save it.
-pub(super) fn read_template(r: &mut Reader) -> DResult<Tag> {
+pub(crate) fn read_template(r: &mut Reader) -> DResult<Tag> {
     let id = r.var()?;
     let count = r.var()?;
     let stack = ItemStack::read_java_rest(r, false, id, count)?;
@@ -789,7 +819,12 @@ pub(crate) fn encode_component(name: &str, v: &Tag, b: &mut Vec<u8>) -> bool {
             b.var(v.as_i64().unwrap_or(0) as i32);
             true
         }
-        "unbreakable" | "glider" | "creative_slot_lock" | "intangible_projectile" => true,
+        "unbreakable" | "glider" | "creative_slot_lock" => true,
+        // (The one unit without a stream codec of its own: it goes as it is saved.)
+        "intangible_projectile" => {
+            crate::nbt::write_network(&Tag::Compound(Compound::new()), b);
+            true
+        }
         "enchantment_glint_override" => {
             b.bool(v.as_i64().unwrap_or(0) != 0);
             true
@@ -943,7 +978,7 @@ pub(crate) fn encode_component(name: &str, v: &Tag, b: &mut Vec<u8>) -> bool {
     }
 }
 
-pub(super) fn decode_component(name: &str, r: &mut Reader) -> DResult<Tag> {
+pub(crate) fn decode_component(name: &str, r: &mut Reader) -> DResult<Tag> {
     Ok(match name {
         "tooltip_display" => {
             let mut c = Compound::new();
@@ -991,7 +1026,8 @@ pub(super) fn decode_component(name: &str, r: &mut Reader) -> DResult<Tag> {
         }
         "damage" | "max_damage" | "max_stack_size" | "repair_cost" | "map_id" => Tag::Int(r.var()?),
         "map_post_processing" => Tag::Int(r.var()?.clamp(0, 1)),
-        "unbreakable" | "glider" | "creative_slot_lock" | "intangible_projectile" => Tag::Compound(Compound::new()),
+        "unbreakable" | "glider" | "creative_slot_lock" => Tag::Compound(Compound::new()),
+        "intangible_projectile" => read_nbt(r)?,
         "enchantment_glint_override" => Tag::Byte(r.bool()? as i8),
         "custom_name" | "item_name" | "custom_data" | "bucket_entity_data" => read_nbt(r)?,
         "item_model" => Tag::String(r.str(32767)?.to_string()),
@@ -1075,7 +1111,7 @@ pub(super) fn decode_component(name: &str, r: &mut Reader) -> DResult<Tag> {
     })
 }
 
-pub(super) fn read_nbt(r: &mut Reader) -> DResult<Tag> {
+pub(crate) fn read_nbt(r: &mut Reader) -> DResult<Tag> {
     let rest = r.buf;
     let (t, used) = crate::nbt::read_network(rest).map_err(|_| DecodeError("bad nbt"))?;
     r.skip(used)?;
