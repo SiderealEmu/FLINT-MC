@@ -61,8 +61,16 @@ what it sends.
   without knowing about it, and saving, encoding and the generator look at a packed chunk
   without unpacking it for good. The generator packs what it keeps for later neighbours the
   same way, network forms nobody was sent for a minute go, and what comes free is given back
-  to the system. One player who sees 32 chunks far (3,725 chunks) in a new world: 830 MB
-  before, 350 MB now ([`src/world/stow.rs`](../src/world/stow.rs)).
+  to the system. A chunk further out than where the game goes on (mobs, crops, redstone) does
+  not wait for the next round: it is packed the moment its network form is made. What has been
+  packed for a minute is packed once more with deflate, a third smaller. One player who sees 32
+  chunks far (3,725 chunks): 830 MB at first, then 415 MB, 325 MB now at the peak in a new world;
+  343 MB before and 207 MB now in a saved one ([`src/world/stow.rs`](../src/world/stow.rs)).
+- **New land's to-do list is numbers.** Water that will run and leaves that will look for their
+  tree are hundreds of scheduled ticks in each new chunk, and out of players' reach they wait for
+  ever. In the form they are saved in they weigh more than the chunk. The generator hands them
+  over as a place and a type each, and until the chunk ticks for the first time they wait in 12
+  bytes each, in order ([`src/world/ticks.rs`](../src/world/ticks.rs)).
 - **Chunks are encoded once.** The network form of a chunk is built once per edition, only
   when a player of that edition needs it, and reused for every player until it changes.
 - **Connections do not prepare chunks.** Reading a chunk from the world's files and building its

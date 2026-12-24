@@ -158,15 +158,18 @@ impl Far {
     pub fn stow(&self, now: u32, idle: u32) -> usize {
         self.state.now.store(now, Ordering::Relaxed);
         let all: Vec<Arc<FarChunk>> = self.state.chunks.lock().values().cloned().collect();
-        let mut n = 0;
+        let (mut n, mut hard) = (0, 0);
         for f in all {
             n += f.chunk.stow() as usize;
             if now.saturating_sub(f.sent.load(Ordering::Relaxed)) >= idle {
                 f.java.write().take();
                 f.bedrock.write().take();
+                if hard < super::HARDENED && f.chunk.harden() {
+                    hard += 1;
+                }
             }
         }
-        n
+        n + hard
     }
 
     /// (surface chunks held, chunks in the far pipeline, chunks asked for).

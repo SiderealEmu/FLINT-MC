@@ -17,12 +17,14 @@ use super::ChunkPos;
 use super::chunk::{BIOME_MIN_BITS, BLOCK_MIN_BITS, Blocks, Chunk, Packed};
 use super::light::{self, LightView};
 use super::stow::{self, Made, Small};
+use super::ticks;
 use super::worldgen::biome::BiomeId;
 use super::worldgen::feature::level::{Hm, facts};
 use super::worldgen::layers::{Layers, Values};
 use super::worldgen::sampler::{FieldSampler, keep_buffers};
 use super::worldgen::structure::beard::Beardifier;
 use super::worldgen::terrain::{Generator, Proto};
+use crate::data::behavior;
 use crate::data::blocks::{flag, registry};
 use crate::nbt::{Compound, Tag};
 use crate::net::deflate::{keep_buffer, take_buffer};
@@ -1153,6 +1155,7 @@ pub(super) fn pack_section<T: Copy + PartialEq>(vals: Values<T>, to: impl Fn(T) 
     let vals = match vals {
         Values::All(v) => return Blocks::Single(to(v)),
         Values::Each(vals) => vals,
+        Values::Few(few) => return pack(few.plain().into_iter().map(to), min_bits),
     };
     let first = vals[0];
     if vals.iter().all(|&v| v == first) {
@@ -1246,38 +1249,14 @@ pub fn to_chunk(p: &Proto, dim: super::dim::Dim) -> Chunk {
         be.insert("z", Tag::Int(z));
         c.block_entities.insert(crate::world::chunk::be_key(x, y, z), be);
     }
-    // Scheduled ticks as a proto chunk saves them (`ProtoChunkTicks`): one per type and
-    // position, the first scheduled, with delay 0 (they run as soon as the chunk ticks).
-    let ticks = |list: &[(u32, u16, i32)], id: &dyn Fn(u16) -> String| -> Option<Tag> {
-        let mut seen = HashSet::new();
-        let mut out = Vec::new();
-        for &(i, s, _) in list {
-            let id = id(s);
-            if !seen.insert((i, id.clone())) {
-                continue;
-            }
-            let (x, y, z) = at(i);
-            let mut t = Compound::new();
-            t.insert("i", Tag::String(id));
-            t.insert("x", Tag::Int(x));
-            t.insert("y", Tag::Int(y));
-            t.insert("z", Tag::Int(z));
-            t.insert("t", Tag::Int(0));
-            t.insert("p", Tag::Int(0));
-            out.push(Tag::Compound(t));
-        }
-        (!out.is_empty()).then(|| Tag::List(10, out))
-    };
-    if let Some(t) = ticks(&p.extra.block_ticks, &|s| r.block_of(s).id().into_owned()) {
-        c.extra.insert("block_ticks", t);
-    }
-    let fluid_id = |s: u16| {
-        let f = facts().fluid(s);
-        let kind = if f.is_lava() { "lava" } else { "water" };
-        if f.source { format!("minecraft:{kind}") } else { format!("minecraft:flowing_{kind}") }
-    };
-    if let Some(t) = ticks(&p.extra.fluid_ticks, &fluid_id) {
-        c.extra.insert("fluid_ticks", t);
+    // Scheduled ticks as a proto chunk has them (`ProtoChunkTicks`): one per type and position,
+    // the first scheduled, with delay 0 (they run as soon as the chunk ticks).
+    let fluid = |s: u16| if facts().fluid(s).is_lava() { behavior::LAVA } else { behavior::WATER } as u16;
+    let fresh = ticks::Fresh::new([&p.extra.block_ticks, &p.extra.fluid_ticks], [&|s| r.block_index(s), &fluid]);
+    if ticks::SAVED.iter().any(|k| p.extra.kept.get(k).is_some()) {
+        fresh.save(p.cx, p.cz, dim, &mut c.extra);
+    } else if !fresh.is_empty() {
+        c.fresh = Some(Arc::new(fresh));
     }
     // Entities placed by world generation (end crystals; later structure mobs), saved as a
     // proto chunk keeps them until the chunk is live. Always present (maybe empty) so the
