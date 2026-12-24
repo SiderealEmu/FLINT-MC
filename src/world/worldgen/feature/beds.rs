@@ -118,8 +118,9 @@ impl Place for Layered {
             }
             let block = &bed.blocks[r.next_int_bound(bed.blocks.len() as i32) as usize];
             let state = block.instead.iter().find(|(t, _)| t.test(was, p, r)).map(|(_, s)| *s).or(block.state);
-            if let Some(state) = state {
-                l.chunk_mut(p.x, p.z).set_raw(p.x & 15, p.y, p.z & 15, state);
+            if let Some(state) = state.filter(|_| l.shows(p)) {
+                let (x, z) = (l.col(p.x), l.col(p.z));
+                l.chunk_mut(p.x, p.z).set_raw(x, p.y, z, state);
                 any = true;
             }
         }
