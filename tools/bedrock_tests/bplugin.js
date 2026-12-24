@@ -4472,7 +4472,7 @@ async function parlour(c, run, pack, eye, start) {
   // Sitting down: a link to something without a look, which holds them where the seat is.
   await hold()
   const link = () => (c.got.set_entity_link || []).map(p => p.link).filter(l => BigInt(l.rider_entity_id) === rid).pop()
-  c.got.set_entity_link = []; c.got.add_entity = []; c.got.add_item_entity = []; c.got.set_entity_data = []
+  c.got.set_entity_link = []; c.got.add_entity = []; c.got.add_item_entity = []; c.got.set_entity_data = []; c.got.move_player = []
   await click(second, 2)
   const on = link(), seat = on && (c.got.add_entity || []).find(p => BigInt(p.runtime_id) === BigInt(on.ridden_entity_id))
   check('they sit down on the half they clicked', on && on.type !== 0 && seat && Math.abs(seat.position.x - (X + 1.5)) < 0.01 && Math.abs(seat.position.z - (Z + 3.4)) < 0.01, short([on, seat && [seat.entity_type, seat.position]]))
@@ -4481,6 +4481,8 @@ async function parlour(c, run, pack, eye, start) {
   const told = (c.got.set_entity_data || []).filter(p => BigInt(p.runtime_entity_id) === rid).flatMap(p => p.metadata || []).filter(m => m.key === 'rider_seat_position')
   // (Their feet 0.6 below it, as on Java and in a boat.)
   check('at the height of the seat', told.some(m => Math.abs(m.value.y - 1.02) < 0.01), short(told))
+  const faced = (c.got.move_player || []).filter(p => BigInt(p.runtime_id) === rid).pop()
+  check('and look to its front', faced && Math.abs(Math.abs(faced.head_yaw) - 180) < 0.01, short(faced))
   let r = await run('/invite', 500)
   check('and hear that nobody is there to ask', r.some(t => /nobody here to ask|sits down beside you/.test(t)), short(r))
   c.got.set_entity_link = []

@@ -716,7 +716,11 @@ interface types {
         climbable: bool,
         sounds: option<block-sounds>,
         places: list<tuple<s8, s8, s8>>,
-        seats: list<vec3>,
+        seats: list<block-seat>,
+    }
+    record block-seat {
+        at: vec3,
+        turned: f32,
     }
     record block-sounds {
         breaks: option<string>,

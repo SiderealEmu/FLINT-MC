@@ -16,7 +16,6 @@
 use super::hopper::{Face, Inv};
 use super::update::*;
 use super::*;
-use crate::data::items::slot as eslot;
 use crate::game::fluid;
 use crate::game::mob::own;
 use crate::game::kind::{self, Kind};
@@ -24,6 +23,7 @@ use crate::game::machine::Machine;
 use crate::nbt::{Compound, Tag};
 use crate::plugin::Say;
 use serde_json::Value;
+use std::borrow::Cow;
 use std::sync::OnceLock;
 
 /// One entry of a behaviour list (vanilla `DispenseBehaviorTypes`).
@@ -102,11 +102,18 @@ pub(super) fn behaviors(id: &str) -> &'static [Behavior] {
     all.get(id.strip_prefix("minecraft:").unwrap_or(id)).map_or(&[], |v| v.as_slice())
 }
 
-/// The list an item uses: its `dispense_behavior` component, else its item's default.
-fn item_behaviors(s: &ItemStack) -> &'static [Behavior] {
-    if let Some(Tag::String(id)) = s.component("dispense_behavior") {
-        return behaviors(id);
+/// The list an item uses: its `dispense_behavior` component (a name, or the list itself), else
+/// its item's default.
+fn item_behaviors(s: &ItemStack) -> Cow<'static, [Behavior]> {
+    match s.component("dispense_behavior") {
+        Some(Tag::String(id)) => Cow::Borrowed(behaviors(id)),
+        Some(Tag::List(_, own)) => own.iter().map(|b| parse(&crate::game::predicate::tag_json(b))).collect(),
+        _ => Cow::Borrowed(usual_behaviors(s)),
     }
+}
+
+/// The list of an item that says nothing about it.
+fn usual_behaviors(s: &ItemStack) -> &'static [Behavior] {
     // (The egg of a plugin's own mob does as the game's eggs do.)
     if let Some((_, Some(_))) = own::hatched_by(s) {
         return behaviors("spawn_egg");
@@ -120,11 +127,12 @@ fn item_behaviors(s: &ItemStack) -> &'static [Behavior] {
 
 /// The settings of an item's `shoot_projectile` behaviour, if it has one (an ominous item
 /// spawner shoots with them too).
-pub(super) fn shoot_config(s: &ItemStack) -> Option<&'static Value> {
-    item_behaviors(s).iter().find_map(|b| match b {
-        Behavior::ShootProjectile(cfg) => Some(cfg),
-        _ => None,
-    })
+pub(super) fn shoot_config(s: &ItemStack) -> Option<Cow<'static, Value>> {
+    let cfg = |b: Behavior| if let Behavior::ShootProjectile(cfg) = b { Some(cfg) } else { None };
+    match item_behaviors(s) {
+        Cow::Borrowed(l) => l.iter().find_map(|b| if let Behavior::ShootProjectile(cfg) = b { Some(Cow::Borrowed(cfg)) } else { None }),
+        Cow::Owned(l) => l.into_iter().find_map(cfg).map(Cow::Owned),
+    }
 }
 
 /// What a behaviour did (vanilla `DispenseResult`).
@@ -247,8 +255,8 @@ impl Sim {
         if !self.plugin_dispense(p, &stack) {
             return;
         }
-        let list = if k == Kind::Dropper { behaviors("dropper") } else { item_behaviors(&stack) };
-        let mut out = self.dispense(list, &src, stack);
+        let list = if k == Kind::Dropper { Cow::Borrowed(behaviors("dropper")) } else { item_behaviors(&stack) };
+        let mut out = self.dispense(&list, &src, stack);
         // `setItem` cuts a stack that a command made too big (`limitSize`).
         out.count = out.count.min(out.max_stack());
         self.inv_put(&inv, slot, out);
@@ -316,6 +324,8 @@ impl Sim {
                     Res::Stop
                 }
             }
+            // (`canEquipWithDispenser`)
+            Behavior::Equip if stack.own_equippable().is_ok_and(|c| c.bool("dispensable") == Some(false)) => Res::Failure,
             Behavior::Equip => match self.equip_player(src, stack) {
                 Res::Failure if self.dispense_onto_mob(src.front(), stack) => Res::Success(stack.clone()),
                 Res::Failure if self.dispense_onto_stand(src.front(), stack) => Res::Success(stack.clone()),
@@ -676,27 +686,22 @@ impl Sim {
     /// `EquipDispenseBehavior` for players: armor, heads, carved pumpkins, elytra and
     /// shields go onto the first player in the block in front with that slot free.
     fn equip_player(&mut self, src: &Src, stack: &mut ItemStack) -> Res {
-        let slot = match stack.info().equip_slot {
-            eslot::HEAD => inventory::HEAD,
-            eslot::CHEST => inventory::CHEST,
-            eslot::LEGS => inventory::LEGS,
-            eslot::FEET => inventory::FEET,
-            eslot::OFFHAND => inventory::OFFHAND,
-            _ => return Res::Failure,
-        };
+        use crate::game::mob::{decor::stand, pickup};
+        let Some(made) = stand::made_for(stack).filter(|&s| pickup::fits_player(stack, s as u8 + 1)) else { return Res::Failure };
+        let slot = super::equip::inventory_slot(made);
         let f = src.front();
         let bb = Aabb { min: [f[0] as f64, f[1] as f64, f[2] as f64], max: [f[0] as f64 + 1.0, f[1] as f64 + 1.0, f[2] as f64 + 1.0] };
         let target = self
             .players
             .values()
-            .filter(|p| !p.dead && p.gamemode != 3 && p.inv.slots[slot].is_empty())
+            .filter(|p| !p.dead && p.gamemode != 3 && p.inv.at(slot.unwrap_or(p.inv.selected)).is_empty())
             .filter(|p| p.bb().intersects(&bb))
             .map(|p| p.snap.id)
             .min();
         let Some(id) = target else { return Res::Failure };
         let one = stack.split(1);
         if let Some(p) = self.players.get_mut(&id) {
-            p.inv.set(slot, one);
+            p.inv.set(slot.unwrap_or(p.inv.selected), one);
         }
         Res::Success(stack.clone())
     }
@@ -909,11 +914,17 @@ mod tests {
         assert!(matches!(behaviors("default"), [Behavior::EquipSulfurCube, Behavior::DropItem]));
         assert!(matches!(behaviors("honeycomb"), [Behavior::TransformBlock(t), Behavior::DropItem] if t == "minecraft:honeycomb"));
         let st = |n: &str| ItemStack::new(items::item_id(n).unwrap(), 1);
-        assert!(matches!(item_behaviors(&st("stone")), [Behavior::EquipSulfurCube, Behavior::DropItem]));
-        assert!(matches!(item_behaviors(&st("diamond_helmet")), [Behavior::Equip, Behavior::DropItem]));
-        assert!(matches!(item_behaviors(&st("red_shulker_box")), [Behavior::PlaceBlock]));
-        assert!(matches!(item_behaviors(&st("arrow")), [Behavior::ShootProjectile(_)]));
-        assert!(matches!(item_behaviors(&st("water_bucket")), [Behavior::EmptyBucket, Behavior::DropItem]));
+        assert!(matches!(&*item_behaviors(&st("stone")), [Behavior::EquipSulfurCube, Behavior::DropItem]));
+        assert!(matches!(&*item_behaviors(&st("diamond_helmet")), [Behavior::Equip, Behavior::DropItem]));
+        assert!(matches!(&*item_behaviors(&st("red_shulker_box")), [Behavior::PlaceBlock]));
+        assert!(matches!(&*item_behaviors(&st("arrow")), [Behavior::ShootProjectile(_)]));
+        assert!(matches!(&*item_behaviors(&st("water_bucket")), [Behavior::EmptyBucket, Behavior::DropItem]));
+        // A stack may bring its own.
+        let mut own = st("arrow");
+        own.set_component("dispense_behavior", crate::command::snbt::parse_str("[{type:equip},{type:'minecraft:drop_item'}]").ok().unwrap());
+        assert!(matches!(&*item_behaviors(&own), [Behavior::Equip, Behavior::DropItem]) && shoot_config(&own).is_none());
+        own.set_component("dispense_behavior", Tag::List(10, vec![]));
+        assert!(item_behaviors(&own).is_empty());
         assert_eq!(crate::data::dispense_gen::DISPENSE.len(), 254);
         assert!(crate::data::dispense_gen::DISPENSE.iter().all(|(i, b)| items::item_id(i).is_some() && !behaviors(b).is_empty()));
     }

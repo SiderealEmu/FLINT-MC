@@ -293,6 +293,8 @@ fn players_sit_down_on_it() {
     let sits = feet(&s, id);
     assert!(sits[0] == -0.5 && (sits[1] + 60.1).abs() < 1e-6, "on it with what one sits on, {sits:?}");
     assert_eq!(Host::sitters(&mut *s, at([-1, -59, 0])), [None, Some(id)]);
+    // They look where the seat does: this one a quarter turn from the front, which is to the south.
+    assert_eq!((s.players[&id].snap.pos.yaw, s.players[&id].snap.pos.pitch), (90.0, 0.0));
     // Taken: the other one is left, and then there is none.
     s.use_item_on(other, 0, -1, -60, 0, 1, [0.5, 1.0, 0.5], false);
     assert_eq!(seat_of(&s, other), Some([0.5, -59.5, 0.5]));
@@ -344,13 +346,15 @@ fn plugins_seat_anybody() {
     Host::sit_down(&mut *s, cow, at([1, -59, 0]), 1).unwrap();
     Host::sit_down(&mut *s, cow, at(first), 1).unwrap();
     assert_eq!(Host::sitters(&mut *s, at(first)), [None, Some(cow)]);
+    let m = &s.mobs.list[&cow];
+    assert_eq!((m.yaw, m.head_yaw, m.body_yaw), (-90.0, -90.0, -90.0));
     assert!(Host::sit_down(&mut *s, id, at(first), 1).unwrap_err().contains("somebody"));
     Host::sit_down(&mut *s, id, at(first), 0).unwrap();
     // From one seat to the other.
     assert!(Host::dismount(&mut *s, cow));
     assert!(stands_beside(&s, cow, first, "north"), "{:?}", feet(&s, cow));
     Host::sit_down(&mut *s, id, at(first), 1).unwrap();
-    run(&mut s, 1);
+    run(&mut s, 2);
     assert_eq!((Host::sitters(&mut *s, at(first)), s.eng.seats.len()), (vec![None, Some(id)], 1));
     // It is saved as standing beside it, and without the seat.
     Host::sit_down(&mut *s, cow, at(first), 0).unwrap();

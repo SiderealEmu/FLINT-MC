@@ -44,6 +44,18 @@ pub(in crate::game::sim) struct Counting {
     pub gone: BTreeSet<&'static str>,
     /// Vanilla's structure templates that a pack takes away.
     pub gone_templates: HashSet<&'static str>,
+    /// What is told of files that have no valid name: vanilla passes over them.
+    pub ignored: Vec<String>,
+}
+
+/// What is wrong with a file's path below `data/` (`Identifier.isValidNamespace`, `isValidPath`).
+fn bad_name(path: &str, pack: &str) -> Option<String> {
+    let fine = |s: &str, more: &str| s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "_-.".contains(c) || more.contains(c));
+    match path.split_once('/') {
+        Some((ns, _)) if !fine(ns, "") => Some(format!("Non [a-z0-9_.-] character in namespace {ns} in pack {pack}, ignoring")),
+        Some((ns, rest)) if !fine(rest, "/") => Some(format!("Invalid path in data pack {pack}: {ns}:{rest}, ignoring")),
+        _ => None,
+    }
 }
 
 fn is_tag(path: &str) -> bool {
@@ -73,6 +85,13 @@ pub(in crate::game::sim) fn counting(found: &[Pack], selected: &[String]) -> Cou
             });
         }
         for (path, bytes) in pack.data_files() {
+            if let Some(why) = bad_name(&path, id) {
+                // (A namespace is told once.)
+                if !out.ignored.contains(&why) {
+                    out.ignored.push(why);
+                }
+                continue;
+            }
             let tag = is_tag(&path);
             let stack = out.files.entry(path).or_default();
             if !tag {
@@ -533,6 +552,24 @@ mod tests {
         let ids: Vec<String> = discover(&dir).into_iter().filter_map(|p| Some(p.id.strip_prefix("file/")?.to_string())).collect();
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(ids, ["a", "b", "c"]);
+    }
+
+    #[test]
+    fn files_without_a_valid_name_do_not_count() {
+        let dir = std::env::temp_dir().join(format!("flint-packs-names-{}", std::process::id()));
+        let pack = dir.join("datapacks/p");
+        for path in ["ok.a-1/advancement/x copy.json", "ok.a-1/function/x_1.b-c.mcfunction", "No/function/y.mcfunction", "No/function/z.mcfunction"] {
+            let path = pack.join("data").join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "").unwrap();
+        }
+        std::fs::write(pack.join("pack.mcmeta"), r#"{"pack": {"description": "", "min_format": 129, "max_format": 129}}"#).unwrap();
+        let on = counting(&discover(&dir), &["file/p".into()]);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(on.files.keys().collect::<Vec<_>>(), ["ok.a-1/function/x_1.b-c.mcfunction"]);
+        let mut told = on.ignored;
+        told.sort();
+        assert_eq!(told, ["Invalid path in data pack file/p: ok.a-1:advancement/x copy.json, ignoring", "Non [a-z0-9_.-] character in namespace No in pack file/p, ignoring"]);
     }
 
     /// Feature packs are never added by themselves, stay off without their experiment, and

@@ -120,8 +120,9 @@ pub struct Custom {
     /// The places it takes besides its own, if it takes more than one (see `places`). The last of
     /// `own` is then the property that says which of them a state stands in.
     pub places: &'static [[i8; 3]],
-    /// Where one sits on it: how far from the corner of its own place, in blocks.
-    pub seats: &'static [[f64; 3]],
+    /// Where one sits on it: how far from the corner of its own place, in blocks, and by how many
+    /// degrees whoever sits there is turned from the block's front.
+    pub seats: &'static [[f64; 4]],
     /// The light it gives off with each way to combine their values (see `Stand::value`),
     /// where that is not the block's own. Empty when it is always that.
     pub lights: &'static [Option<u8>],
@@ -1566,7 +1567,7 @@ fn custom_list() -> &'static [Custom] {
                 shape: Shape::Cube,
                 own: &[OwnProperty { name: "used", values: &["false", "true"] }, OwnProperty { name: "part", values: &["0", "1", "2"] }],
                 places: &[[1, 0, 0], [1, 1, 0]],
-                seats: &[[0.5, 0.5, 0.5], [1.5, 0.5, 0.5]],
+                seats: &[[0.5, 0.5, 0.5, 0.0], [1.5, 0.5, 0.5, 90.0]],
                 keeps_data: true,
                 waterlogs: true,
                 ..FLAT_ONE

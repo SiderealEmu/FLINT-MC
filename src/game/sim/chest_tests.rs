@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use super::environment_tests::join;
 use super::interact_tests::drain;
-use super::redstone_tests::{sim, st};
+use super::redstone_tests::{sim, st, stack};
 use super::*;
 use crate::nbt::{Compound, Tag};
 
@@ -88,4 +88,27 @@ fn an_open_chest_is_told_again_and_again() {
     assert_eq!(told(&drain(&mut ra)).2, [0]);
     t.run(12);
     assert_eq!(told(&drain(&mut ra)).2, [0], "and once more when it is closed");
+}
+
+/// A second click before the first screen has come up opens another one of the same chest: what
+/// is in it shows, and what is put in stays.
+#[test]
+fn a_chest_opened_twice_loses_nothing() {
+    let mut s = sim("chest_twice");
+    let (id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    for (n, (b, size)) in [("chest", 27), ("dispenser", 9), ("hopper", 5)].into_iter().enumerate() {
+        let at = [2, -60, n as i32];
+        s.put_container(at, st(b, &[]), b, size, &[stack("dirt", 2)]);
+        drain(&mut rx);
+        for _ in 0..2 {
+            s.use_item_on(id, 0, at[0], at[1], at[2], 1, [0.5; 3], false);
+        }
+        assert_eq!(s.players[&id].menu.sources.len(), 1, "{b}");
+        s.players.get_mut(&id).unwrap().inv.set(2, stack("stone", 3));
+        let window = s.players[&id].menu.window;
+        s.handle(ToGame::Click { id, window, state_id: 0, slot: (size + 27 + 2) as i16, button: 0, mode: inventory::mode::QUICK_MOVE });
+        s.close_screen(id, false);
+        assert_eq!((s.count_of(at, "dirt"), s.count_of(at, "stone")), (2, 3), "{b}");
+        assert!(s.players[&id].inv.slots.iter().all(|i| i.is_empty()));
+    }
 }

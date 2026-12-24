@@ -119,16 +119,29 @@ pub fn is_other(state: u16) -> bool {
     of(state).is_some_and(|w| w.part != 0)
 }
 
+/// A seat of a block that stands somewhere: where, and which way whoever sits there looks.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Seat {
+    pub at: [f64; 3],
+    pub yaw: f32,
+}
+
 /// Where one sits on a block, when its first place is at `first`.
-pub fn seats(first: P, state: u16) -> Vec<[f64; 3]> {
+pub fn seats(first: P, state: u16) -> Vec<Seat> {
     let r = registry();
     if !r.is_custom(state) {
         return Vec::new();
     }
     let facing = r.prop(state, "facing").unwrap_or("north");
-    let at = |seat: &[f64; 3]| {
-        let by = turned_point(*seat, facing);
-        std::array::from_fn(|i| first[i] as f64 + by[i])
+    let front = match facing {
+        "east" => -90.0,
+        "south" => 0.0,
+        "west" => 90.0,
+        _ => 180.0,
+    };
+    let at = |&[x, y, z, turned]: &[f64; 4]| {
+        let by = turned_point([x, y, z], facing);
+        Seat { at: std::array::from_fn(|i| first[i] as f64 + by[i]), yaw: crate::game::mob::wrap_degrees(front + turned as f32) }
     };
     custom_of(state).map_or(&[][..], |c| c.seats).iter().map(at).collect()
 }
@@ -163,7 +176,7 @@ mod tests {
         }
         assert!(of(registry().block(TEST_BIN).unwrap().default).is_none());
         assert!(of(1).is_none());
-        assert_eq!(seats([0, 0, 0], bench("east", "2")), [[0.5, 0.5, 0.5], [0.5, 0.5, 1.5]]);
+        assert_eq!(seats([0, 0, 0], bench("east", "2")), [([0.5, 0.5, 0.5], -90.0), ([0.5, 0.5, 1.5], 0.0)].map(|(at, yaw)| Seat { at, yaw }));
     }
 
     /// Only its first place holds data and grows.

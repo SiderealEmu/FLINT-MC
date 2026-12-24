@@ -86,7 +86,7 @@ fn setups(j: &Value) -> Vec<Setup> {
 }
 
 fn rule(input: Value, output: &str) -> Value {
-    json!({"input_predicate": input, "location_predicate": {"predicate_type": "minecraft:always_true"}, "output_state": {"Name": output}})
+    json!({"input_predicate": input, "location_predicate": {"predicate_type": "minecraft:always_true"}, "output_state": output})
 }
 fn random_match(block: &str, p: f32) -> Value {
     json!({"predicate_type": "minecraft:random_block_match", "block": block, "probability": p})

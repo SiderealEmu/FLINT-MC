@@ -251,7 +251,7 @@ pub struct Emit {
     /// It was moved elsewhere or replaced as a whole, not used up (`Player::put_away`).
     pub put_away: bool,
     /// Armour item ids last tick (feet, legs, chest, head); `None` until first looked at.
-    pub armor: Option<[u16; 5]>,
+    pub armor: Option<[u16; 7]>,
 }
 
 impl Default for Emit {

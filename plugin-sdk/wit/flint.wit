@@ -1606,12 +1606,21 @@ interface types {
         /// `set-block` puts it down whole. Its item is shown as a picture that Flint draws of the
         /// model, unless it has an `item-texture`.
         places: list<tuple<s8, s8, s8>>,
-        /// Where one sits on it, up to 16 seats: points in blocks from the lower corner of its own
-        /// place, as the model stands as made (`0.5, 0.5, 0.5` is in its middle, x goes to the east and
-        /// z to the south). Whoever right-clicks the block and does not sneak sits down on the free
-        /// seat nearest to the click, and gets up again by sneaking. A block that `holds` items opens
-        /// instead: seat its players with `sit-down`.
-        seats: list<vec3>,
+        /// Where one sits on it, up to 16 seats. Whoever right-clicks the block and does not sneak
+        /// sits down on the free seat nearest to the click, and gets up again by sneaking. A block that
+        /// `holds` items opens instead: seat its players with `sit-down`.
+        seats: list<block-seat>,
+    }
+
+    /// A seat of a `custom-block`.
+    record block-seat {
+        /// A point in blocks from the lower corner of the block's own place, as its model stands as
+        /// made: `0.5, 0.5, 0.5` is in its middle, x goes to the east and z to the south.
+        at: vec3,
+        /// Which way they look when they sit down: 0 is where the block's front is (the north, as the
+        /// model stands as made), 90 a quarter turn clockwise from there, seen from above, 180 the
+        /// other way. They may look around from there.
+        turned: f32,
     }
 
     /// What a block of a plugin's own sounds like: ids of the game's sounds

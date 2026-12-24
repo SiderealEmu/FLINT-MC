@@ -7721,6 +7721,9 @@ def parlour(op, user):
     mine, theirs = rides(op, op), rides(op, user)
     expect(mine is not None and theirs is not None and mine != theirs and kinds.get(mine) == kinds.get(theirs) == INTERACTION and rides(user, user) == theirs,
            f'two sit down on it, each on something nobody sees ({mine}, {theirs}, {kinds})')
+    r = op.run('execute as @a[distance=..6] run data get entity @s Rotation', 0.3)
+    turned = [re.findall(r'(-?[\d.]+)f', l) for l in r]
+    expect(len(turned) == 2 and all(abs(float(t[0])) == 180 and float(t[1]) == 0 for t in turned) and abs(abs(op.rot[0]) - 180) < 0.01, f'looking to its front ({r}, {op.rot})')
     r = op.run('execute as @a[distance=..6] run data get entity @s Pos', 0.3)
     at = sorted(tuple(round(float(v), 2) for v in re.findall(r'(-?[\d.]+(?:E-?\d+)?)d', l)) for l in r)
     expect(at == [(x + 0.5, y - 0.15, z + 3.4), (x + 1.5, y - 0.15, z + 3.4)], f'side by side ({at})')

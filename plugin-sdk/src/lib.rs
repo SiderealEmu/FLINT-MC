@@ -52,17 +52,17 @@ pub mod bindings {
 
 pub use bindings::flint::plugin::types::{
     Announcement, ArmourLook, ArmourPiece, ArmourSpec, Asked, AwayPlayer, BarColor, BarStyle, BlockBox, BlockBoxesKind, BlockCause, BlockDrop, BlockDrops,
-    BlockGrowth, BlockHolds, BlockInfo, BlockLook, BlockMaterial, BlockPos, BlockProperty, BlockShape, BlockTurn, BlockValue, Book, BossBar, BrewingInput,
-    ButtonForm, ChatOutcome, ChunkBlocks, ChunkChanges, ChunkPos, CommandGiven, CommandPart, CommandSender, CommandSpec, CommandTakes, CommandValue,
-    ConfirmForm, Content, CookingInput, CookingStation, CustomBlock, CustomHorn, CustomIcon, CustomItem, CustomMob, CustomModel, CustomPainting, CustomRecipe,
-    CustomSkin, CustomSong, CustomSound, DbRows, DbValue, Dimension, DimensionInfo, Direction, DropdownField, Edition, Effect, Enchanting, Enchantment, Entity,
-    EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormField, FormResponse, FormValue, GameMode, Hand, HeldKeys, HttpRequest, HttpResponse,
-    InputForm, ItemBehaviour, ItemMenu, ItemStack, LandAddition, LandPart, Location, LogLevel, LoginOutcome, LootChange, LootEdit, LootEntry, LootPool,
-    MapMarker, MenuClick, MenuItem, MobLook, MobShape, MobSounds, MobSpawn, ModelAxis, ModelPose, Ore, OreSpread, OreTarget, Outcome, PermissionSpec,
-    PlantBoneMeal, PlantSpec, Player, PlayerItems, PlayerTime, PluginClash, PluginInfo, PluginNeed, PluginStanding, PluginState, ProjectileHit, RayBlock,
-    RayHit, RayStops, RayTarget, RecipeInput, ScreenCorner, ScreenPicture, ServerInfo, ShapedInput, ShieldSpec, SignOutcome, SliderField, SmithingInput,
-    SoundCategory, Structure, StructureBlock, StructureMotion, TextField, Toast, ToggleField, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather,
-    Workstation, WorldFile, WorldFileMode, WornLook,
+    BlockGrowth, BlockHolds, BlockInfo, BlockLook, BlockMaterial, BlockPos, BlockProperty, BlockSeat, BlockShape, BlockTurn, BlockValue, Book, BossBar,
+    BrewingInput, ButtonForm, ChatOutcome, ChunkBlocks, ChunkChanges, ChunkPos, CommandGiven, CommandPart, CommandSender, CommandSpec, CommandTakes,
+    CommandValue, ConfirmForm, Content, CookingInput, CookingStation, CustomBlock, CustomHorn, CustomIcon, CustomItem, CustomMob, CustomModel, CustomPainting,
+    CustomRecipe, CustomSkin, CustomSong, CustomSound, DbRows, DbValue, Dimension, DimensionInfo, Direction, DropdownField, Edition, Effect, Enchanting,
+    Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormField, FormResponse, FormValue, GameMode, Hand, HeldKeys,
+    HttpRequest, HttpResponse, InputForm, ItemBehaviour, ItemMenu, ItemStack, LandAddition, LandPart, Location, LogLevel, LoginOutcome, LootChange, LootEdit,
+    LootEntry, LootPool, MapMarker, MenuClick, MenuItem, MobLook, MobShape, MobSounds, MobSpawn, ModelAxis, ModelPose, Ore, OreSpread, OreTarget, Outcome,
+    PermissionSpec, PlantBoneMeal, PlantSpec, Player, PlayerItems, PlayerTime, PluginClash, PluginInfo, PluginNeed, PluginStanding, PluginState, ProjectileHit,
+    RayBlock, RayHit, RayStops, RayTarget, RecipeInput, ScreenCorner, ScreenPicture, ServerInfo, ShapedInput, ShieldSpec, SignOutcome, SliderField,
+    SmithingInput, SoundCategory, Structure, StructureBlock, StructureMotion, TextField, Toast, ToggleField, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn,
+    Vec3, Weather, Workstation, WorldFile, WorldFileMode, WornLook,
 };
 
 pub use bindings::flint::plugin::types::{BlockNews, FollowedBlock, GroupMember, PlayerGroup, WordSpec};
@@ -3233,10 +3233,15 @@ impl CustomBlock {
         self
     }
     /// One can sit on it, there: a point in blocks from the lower corner of its own place, as its
-    /// model stands as made. Whoever right-clicks the block sits down, and gets up by sneaking. Call
-    /// it again for more seats, up to 16. See [`server::sit_down`] too.
-    pub fn seat(mut self, x: f64, y: f64, z: f64) -> CustomBlock {
-        self.seats.push(Vec3 { x, y, z });
+    /// model stands as made. Whoever right-clicks the block sits down, looking to where its front is,
+    /// and gets up by sneaking. Call it again for more seats, up to 16. See [`server::sit_down`] too.
+    pub fn seat(self, x: f64, y: f64, z: f64) -> CustomBlock {
+        self.seat_turned(x, y, z, 0.0)
+    }
+    /// A [`seat`](CustomBlock::seat) that looks another way than the block's front: so many degrees
+    /// clockwise from there, seen from above. (180 for the bench on the far side of a table.)
+    pub fn seat_turned(mut self, x: f64, y: f64, z: f64, turned: f32) -> CustomBlock {
+        self.seats.push(BlockSeat { at: Vec3 { x, y, z }, turned });
         self
     }
     /// What it sounds like, where that is not like what it is made of.

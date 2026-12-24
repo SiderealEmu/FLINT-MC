@@ -47,7 +47,7 @@ use super::player_moves::{self, Move};
 use super::arts::{self, Painting};
 use super::skins::{self, OwnSkin};
 use super::sounds::{self, Sound};
-use super::runtime::bindings::flint::plugin::types::{PlantBoneMeal, Tree as PluginTree, Vec3};
+use super::runtime::bindings::flint::plugin::types::{BlockSeat, PlantBoneMeal, Tree as PluginTree, Vec3};
 use super::whole;
 use super::zip::Zip;
 use super::{
@@ -220,9 +220,9 @@ pub struct Block {
     pub keeps_data: bool,
     /// The names of the properties of its own it has, and their values.
     pub own: Vec<(String, Vec<String>)>,
-    /// The places it takes besides its own, and where one sits on it (the bits of its numbers).
+    /// The places it takes besides its own, and where one sits on it (the bits of the numbers).
     pub places: Vec<[i8; 3]>,
-    pub seats: Vec<[u64; 3]>,
+    pub seats: Vec<[u64; 4]>,
     /// Water can fill the rest of its place.
     pub waterlogs: bool,
     /// How it lives, if it is a plant, and how it grows by itself, if it does: as the plugin
@@ -649,8 +649,16 @@ fn places_problem(b: &CustomBlock) -> Option<String> {
     if b.seats.len() > MAX_SEATS {
         return Some(format!("it has {} seats: it can have {MAX_SEATS}", b.seats.len()));
     }
-    let out = |at: &Vec3| [at.x, at.y, at.z].iter().any(|v| !(-1.0..=2.0).contains(v));
+    let out = |seat: &BlockSeat| [seat.at.x, seat.at.y, seat.at.z].iter().any(|v| !(-1.0..=2.0).contains(v));
+    if b.seats.iter().any(|s| !s.turned.is_finite()) {
+        return Some("its seats must be turned by a number of degrees".into());
+    }
     b.seats.iter().any(out).then(|| "its seats must be within a block of its own place, -1 to 2 each way".into())
+}
+
+/// A seat as `data::blocks::Custom` has it.
+fn seat_numbers(s: &BlockSeat) -> [f64; 4] {
+    [s.at.x, s.at.y, s.at.z, s.turned as f64]
 }
 
 /// The most seats a block can have.
@@ -1527,7 +1535,7 @@ impl Checked {
                     keeps_data: b.keeps_data,
                     own: Box::leak(own_properties(b).into_iter().map(own_property).collect()),
                     places: Box::leak(places_of(b).into_boxed_slice()),
-                    seats: Box::leak(b.seats.iter().map(|at| [at.x, at.y, at.z]).collect()),
+                    seats: Box::leak(b.seats.iter().map(seat_numbers).collect()),
                     lights: match b.properties.iter().flat_map(|p| &p.values).any(|v| v.light.is_some()) {
                         true => Box::leak((0..ways(b)).map(|i| Some(with_values(b, i).light)).collect()),
                         false => &[],
@@ -1741,7 +1749,7 @@ impl Registry {
                     keeps_data: b.keeps_data,
                     own: own_properties(b),
                     places: places_of(b),
-                    seats: b.seats.iter().map(|at| [at.x, at.y, at.z].map(f64::to_bits)).collect(),
+                    seats: b.seats.iter().map(|s| seat_numbers(s).map(f64::to_bits)).collect(),
                     waterlogs: b.waterlogs,
                     drawn: (0..ways(b))
                         .map(|i| {
@@ -2261,7 +2269,7 @@ struct BlockFacts<'a> {
     holds: Option<blocks::Holds>,
     keeps_data: bool,
     own: &'a [(String, Vec<String>)],
-    places: (&'a [[i8; 3]], &'a [[u64; 3]]),
+    places: (&'a [[i8; 3]], &'a [[u64; 4]]),
     waterlogs: bool,
     fireproof: bool,
     plant: Option<&'a PlantFacts>,
@@ -3544,7 +3552,7 @@ pub mod tests {
                 turns: BlockTurn::Horizontal,
                 model: Some("zinc_bench".into()),
                 places: vec![(1, 0, 0), (1, 1, 0)],
-                seats: [0.5, 1.5].map(|x| Vec3 { x, y: 0.5, z: 0.5 }).to_vec(),
+                seats: [(0.5, 0.0), (1.5, 90.0)].map(|(x, turned)| BlockSeat { at: Vec3 { x, y: 0.5, z: 0.5 }, turned }).to_vec(),
                 keeps_data: true,
                 waterlogs: true,
                 properties: vec![BlockProperty { name: "used".into(), values: vec![value("false"), value("true")] }],

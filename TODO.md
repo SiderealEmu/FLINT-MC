@@ -314,8 +314,10 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] What flies, at random (`tools/parity/flight_fuzz.py`): arrows, tridents, potions, pearls, wind
   charges, fireballs, fireworks, items and orbs against any block, frames, boats, mobs and players
 - [x] What players' games are told, packet by packet, at random (`told_fuzz.py`, `forms_fuzz.py`,
-  `edges_fuzz.py`, `guess_fuzz.py`, `decor_fuzz.py` and `rules_fuzz.py` in `tools/parity`): commands,
-  editors and menus, the edges of the world, clicks a game foretells, what hangs and stands, game rules
+  `edges_fuzz.py`, `guess_fuzz.py`, `decor_fuzz.py`, `rules_fuzz.py`,
+  `states_fuzz.py` and `made_fuzz.py` in `tools/parity`): commands, editors and menus, the edges of the world, clicks a game foretells, what
+  hangs and stands, game rules, players who are dead, asleep, riding, spectating or busy,
+  items as data packs make them
 - [x] The world stands still around a player who stays on the death screen: dropped things wait
 - [x] A world goes from vanilla to Flint and back (`tools/parity/world_swap.py`): every mob and thing,
   every block state, village, raid, dragon, rules, scores and the player, all as they were, file by file
@@ -335,6 +337,9 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   cats, armed vindicators and brutes, drowned with tridents, striders, herds with their colours and calves
 - [x] What players are told when their connection ends (the server stops, a second login, bans, the
   whitelist, broken packets) is what vanilla tells them (`tools/parity/farewell.py`)
+- [x] `op`, `whitelist` and `ban` know Java players who have never joined (Mojang is asked, and the game
+  goes on meanwhile), Bedrock players the whitelist turned away, and names with a blank; what commands
+  change in `flint.toml` survives a restart, and a misspelled setting is told
 - [x] A day in villages and wild land goes as in vanilla (`tools/parity/days.py`); machines, falling
   sand and fluids go on one chunk further out than entities
 - [x] Every message, sound, effect and tag that vanilla's code names is there: spectators go through a

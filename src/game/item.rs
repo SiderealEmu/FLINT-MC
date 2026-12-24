@@ -278,6 +278,20 @@ impl ItemStack {
         c
     }
 
+    /// Whether its saved form (`to_nbt`) has this in the field `name`, without making that form.
+    pub fn shows(&self, name: &str, wanted: &Tag) -> bool {
+        match (name, wanted) {
+            _ if self.is_empty() => false,
+            ("id", Tag::String(id)) => id.strip_prefix("minecraft:") == Some(self.info().name),
+            ("count", Tag::Int(n)) => *n == self.count as i32,
+            ("components", Tag::Compound(all)) => self.components.as_ref().is_some_and(|have| {
+                let saved = |k: &str| k != "minecraft:map_post_processing";
+                have.0.iter().any(|(k, _)| saved(k)) && all.0.iter().all(|(k, v)| saved(k) && have.get(k).is_some_and(|is| crate::nbt::has_all(v, is)))
+            }),
+            _ => false,
+        }
+    }
+
     /// The same as an `ItemStackTemplate`, for items inside of components: a count of one is
     /// left out.
     pub fn to_template(&self) -> Compound {
@@ -907,16 +921,6 @@ pub(crate) fn encode_component(name: &str, v: &Tag, b: &mut Vec<u8>) -> bool {
             b.f32_be(v.as_f64().unwrap_or(1.0) as f32);
             true
         }
-        "banner_patterns" => {
-            // Layers: pattern holder (registry id + 1) and dye colour id.
-            let layers = super::banner::layers(Some(v));
-            b.var(layers.len() as i32);
-            for (p, d) in layers {
-                b.var(p as i32 + 1);
-                b.var(d as i32);
-            }
-            true
-        }
         "base_color" => match v {
             Tag::String(c) => match super::banner::dye_id(c) {
                 Some(d) => {
@@ -1049,20 +1053,6 @@ pub(crate) fn decode_component(name: &str, r: &mut Reader) -> DResult<Tag> {
         "rarity" => Tag::String(["common", "uncommon", "rare", "epic"].get(r.var()? as usize).copied().unwrap_or("common").into()),
         "potion_contents" => full_form(name, read_potion_contents(r)?),
         "potion_duration_scale" => Tag::Float(r.f32_be()?),
-        "banner_patterns" => {
-            let n = r.var()?;
-            if !(0..=64).contains(&n) {
-                return Err(DecodeError("too many banner layers"));
-            }
-            let mut layers = Vec::with_capacity(n as usize);
-            for _ in 0..n {
-                let p = r.var()? - 1;
-                let p = u16::try_from(p).ok().filter(|&p| (p as usize) < super::banner::patterns().len()).ok_or(DecodeError("inline banner pattern"))?;
-                let d = u8::try_from(r.var()?).ok().filter(|&d| d < 16).ok_or(DecodeError("bad dye"))?;
-                layers.push((p, d));
-            }
-            super::banner::layers_tag(&layers)
-        }
         "base_color" => Tag::String(super::banner::DYES.get(r.var()? as usize).ok_or(DecodeError("bad dye"))?.to_string()),
         "ominous_bottle_amplifier" => Tag::Int(r.var()?.clamp(0, 4)),
         "suspicious_stew_effects" => {

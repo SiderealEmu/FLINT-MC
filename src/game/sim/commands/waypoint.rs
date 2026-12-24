@@ -564,6 +564,10 @@ impl Sim {
         let mut tx = Vec::new();
         let mut rx = Vec::new();
         for (&id, p) in &self.players {
+            // (`ServerLevel.EntityCallbacks.onTrackingEnd`)
+            if p.body_gone() {
+                continue;
+            }
             let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
             let spectator = p.gamemode == 3;
             // Crouching multiplies the transmit range by zero (`waypoint_transmit_range_crouch`).
@@ -573,7 +577,7 @@ impl Sim {
             // untracks them).
             if range > 0.0 && receive > 0.0 && p.age > 0 {
                 let icon = p.extra.compound("locator_bar_icon").map(Icon::from_nbt).unwrap_or_default();
-                tx.push(Tx { id, uuid: p.snap.uuid, pos, spectator, range, icon: self.waypoint_icon(id, &icon), walks: p.vehicle.is_none() && !p.body_gone() });
+                tx.push(Tx { id, uuid: p.snap.uuid, pos, spectator, range, icon: self.waypoint_icon(id, &icon), walks: p.vehicle.is_none() });
             }
             // The receiver's chunk tracking view; a Java client's first wait for its view
             // distance (it comes right after joining).

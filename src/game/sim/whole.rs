@@ -183,13 +183,13 @@ impl Sim {
             return false;
         }
         let who = self.on_seats(first);
-        let far = |i: &usize| (0..3).map(|a| (seats[*i][a] - at[a]).powi(2)).sum::<f64>();
+        let far = |i: &usize| (0..3).map(|a| (seats[*i].at[a] - at[a]).powi(2)).sum::<f64>();
         let free = (0..seats.len()).filter(|&i| who[i].is_none_or(|w| w == id));
         let Some(seat) = free.min_by(|a, b| far(a).total_cmp(&far(b))) else { return false };
         who[seat] == Some(id) || self.sit(id, first, seat, seats[seat], false)
     }
 
-    fn sit(&mut self, id: i32, first: P, seat: usize, at: [f64; 3], force: bool) -> bool {
+    fn sit(&mut self, id: i32, first: P, seat: usize, places::Seat { at, yaw }: places::Seat, force: bool) -> bool {
         // (An interaction of no size: nobody sees or hits it, and unlike a display that shows nothing it is
         // there for Bedrock players, too.)
         let mut nothing = crate::nbt::Compound::new();
@@ -202,11 +202,26 @@ impl Sim {
         }
         self.eng.seats.insert(on, Seat { first, of: seat, left: false });
         if self.start_riding(id, on, force) {
+            self.faces_from_seat(id, yaw);
             return true;
         }
         self.eng.seats.remove(&on);
         self.remove_with_passengers(on);
         false
+    }
+
+    /// Whoever has sat down looks where the seat does, straight ahead.
+    fn faces_from_seat(&mut self, id: i32, yaw: f32) {
+        if let Some(p) = self.players.get_mut(&id) {
+            p.faces([yaw, 0.0]);
+            p.send(Event::Turned { pos: p.snap.pos, by: [yaw, 0.0], rel: [false; 2] });
+            self.any_moved = true;
+        } else {
+            self.turn_ent(id, [yaw, 0.0]);
+            if let Some(m) = self.mobs.list.get_mut(&id) {
+                m.body_yaw = yaw;
+            }
+        }
     }
 
     /// Seats nobody sits on any more go, and those whose block is not there.

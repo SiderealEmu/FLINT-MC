@@ -140,6 +140,9 @@ class Client:
                 self.rot = [yaw + (self.rot[0] if rel & 8 else 0), pitch + (self.rot[1] if rel & 16 else 0)]
                 # 26.x accept_teleportation carries the position and rotation too.
                 self.send(0, vi(tid) + struct.pack('>dddff', *self.pos, *self.rot)); self.send(44)
+            elif pid == 75:
+                yaw, by, pitch, up = struct.unpack('>f?f?', data[:10])
+                self.rot = [yaw + (self.rot[0] if by else 0), pitch + (self.rot[1] if up else 0)]
             elif pid == 12: self.send(11, struct.pack('>f', 9.0))
             elif pid == 1:
                 eid, j = rvi(data, 0); j += 16; ty, j = rvi(data, j)

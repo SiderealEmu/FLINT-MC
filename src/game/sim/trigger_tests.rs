@@ -206,6 +206,14 @@ fn what_screens_tell_of() {
     assert!(w.told().is_empty(), "a chest's screen has no slot for it");
     w.s.close_screen(w.p, true);
     assert_eq!(w.told(), ["egg"]);
+    // A crafter's screen has its result behind the player's own slots.
+    w.s.set_block(3, -60, 0, st("crafter", &[]), false);
+    w.click([3, -60, 0], 1);
+    assert_eq!(w.told(), ["stick"]);
+    put(&mut w, 5, "egg");
+    assert_eq!(w.told(), ["egg"]);
+    w.s.close_screen(w.p, true);
+    w.told();
     // What is sent again is no news, and air is nothing.
     w.s.players.get_mut(&w.p).unwrap().inv.all_dirty();
     assert!(w.told().is_empty());
@@ -288,6 +296,26 @@ fn a_recipe_learned_and_forgotten_was_learned() {
     assert_eq!(w.told(), ["chest", "stick"]);
     run(&mut w.s, "recipe give @a stick");
     assert!(w.told().is_empty(), "known already");
+}
+
+/// Recipes are the rewards of advancements, so what is taken away does not come back with the next
+/// item of the same kind.
+#[test]
+fn recipes_are_learned_once() {
+    let mut s = sim("trigger-recipes-once");
+    let (p, _) = join(&mut s, [0.5, -60.0, 0.5]);
+    s.adv_join(p);
+    let r = crate::game::recipe::recipes();
+    let [stick, boat] = ["minecraft:stick", "minecraft:oak_boat"].map(|k| r.by_key[k]);
+    run(&mut s, "give @a oak_planks");
+    s.flush();
+    assert!(s.players[&p].book.known.contains(&stick) && !s.players[&p].book.known.contains(&boat));
+    run(&mut s, "recipe take @a *");
+    run(&mut s, "clear @a");
+    s.flush();
+    run(&mut s, "give @a oak_planks");
+    s.flush();
+    assert!(s.players[&p].book.known.is_empty());
 }
 
 /// `ServerPlayer.updateInvisibilityStatus`: effects make no particles around spectators.

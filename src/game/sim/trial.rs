@@ -806,10 +806,10 @@ impl Sim {
             let pos = m.pos;
             // `spawnProjectile`: the item's own dispenser settings, straight down.
             let cfg = shoot_config(&item);
-            let (power, uncertainty) = cfg.map_or((1.1, 6.0), shoot_power);
+            let (power, uncertainty) = cfg.as_deref().map_or((1.1, 6.0), shoot_power);
             let spawned = match self.shoot_item(pos, [0.0, -1.0, 0.0], &item, power, uncertainty) {
                 Some(shot) => {
-                    if let Some(cfg) = cfg {
+                    if let Some(cfg) = &cfg {
                         self.shoot_sound(cfg, pos, m.block_pos(), false);
                     }
                     if let Some(pr) = shot.and_then(|id| self.mobs.list.get_mut(&id)) {

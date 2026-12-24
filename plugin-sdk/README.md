@@ -2534,7 +2534,9 @@ protected.
 **Seats.** Any block can have up to 16, of one place or several: `seat(x, y, z)` is a point in
 blocks from the lower corner of its own place, where whoever sits has their seat. A right click
 without sneaking takes the free seat nearest to it, and sneaking gets up again, to a free place
-before the block or beside it. A block that opens (`holds`) opens instead. What a plugin can do:
+before the block or beside it. They look to the block's front as they sit down; `seat_turned(x, y, z,
+180.0)` is a seat that looks the other way, for a table with a bench on both sides. A block that opens
+(`holds`) opens instead. What a plugin can do:
 
 - `server::sit_down(entity, pos, 0)` seats a player or a mob, `server::sitters(pos)` tells who sits
   on each seat, and `server::dismount(entity)` has them get up.
