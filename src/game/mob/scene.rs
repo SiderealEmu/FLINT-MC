@@ -662,6 +662,23 @@ impl Scene {
         self.put_kin(id, Some(m));
     }
 
+    /// Whether the others see a mob after its turn just as before, so that nothing would come of
+    /// `had_turn`. `spot`: where it is in the scene. `turn`: its place in a search as it stands.
+    pub fn shows(&self, spot: u32, e: &Ent, turn: (i64, u64), m: &super::Mob) -> bool {
+        use super::types_gen::{base, id as ty};
+        let kin = matches!(m.ty, ty::VILLAGER | ty::WANDERING_TRADER) || m.t.is_a(base::LLAMA);
+        let Some(old) = self.ents.get(spot as usize).filter(|o| o.id == e.id && !kin && !e.has(Ent::RIDDEN)) else { return false };
+        // (All that `mob_ent` tells but the team, which its owner may have lent it, and `turn`.)
+        let team = old.team == e.team || e.team.is_none() && e.has(Ent::TAME);
+        let new = Ent { team: old.team.clone(), turn: old.turn, ..e.clone() };
+        old.turn == turn && team && *old == new
+    }
+
+    /// Whether an entity is as it was at `think_ahead`.
+    pub fn still(&self, id: i32) -> bool {
+        self.changes.on && !self.changes.knows(id)
+    }
+
     /// What some kinds of mobs read of each other besides, brought up to date for one of them
     /// (`None`: it is gone).
     pub fn put_kin(&mut self, id: i32, m: Option<&super::Mob>) {
