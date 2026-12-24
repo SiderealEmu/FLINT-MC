@@ -592,6 +592,8 @@ side ([guide](plugin-sdk/README.md)).
   with, and Flint orders them; one that does not fit stays off with the reason; clashes of
   commands and recipes are found; `/plugins check`, `on`, `off`, `stopped`; the world keeps
   the blocks of a plugin that is missing. Tested with scripted clients.
+- [x] Safe spawns by themselves where plugins shape the land: nobody appears on top of a huge tree or a
+  pillar of rock, also in worlds that were there before
 - [x] `/plugins times`: how much of each tick every plugin takes and what for, and a line in
   the log when one of them slows the game down
 - [x] Plugins and their newer versions from inside the game: `/plugins get`, `updates`, `update` and
