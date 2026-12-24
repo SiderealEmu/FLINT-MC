@@ -330,7 +330,7 @@ fn who_was_teleported_stands_and_digs_as_fast() {
     let dirt = st("dirt", &[]);
     let at = s.players[&id].snap.pos;
     let standing = destroy_progress(&s.world, &s.players[&id], dirt);
-    s.handle(ToGame::Move { id, pos: Pos { on_ground: false, ..at }, placed: 0 });
+    s.handle(ToGame::Move { id, pos: Pos { on_ground: false, ..at }, placed: 0, turns: false });
     for _ in 0..3 {
         s.run_tick();
     }

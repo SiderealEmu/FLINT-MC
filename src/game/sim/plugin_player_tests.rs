@@ -117,7 +117,7 @@ fn flight_lifts_survival_players_and_softens_their_falls() {
     let fall = |s: &mut Sim| {
         for y in [-45.0, -52.0, -60.0] {
             s.tick += 1;
-            s.handle(ToGame::Move { id, pos: Pos { x: 0.5, y, z: 0.5, yaw: 0.0, pitch: 0.0, on_ground: y == -60.0 }, placed: 0 });
+            s.handle(ToGame::Move { id, pos: Pos { x: 0.5, y, z: 0.5, yaw: 0.0, pitch: 0.0, on_ground: y == -60.0 }, placed: 0, turns: false });
         }
         s.players[&id].health
     };

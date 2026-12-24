@@ -559,7 +559,9 @@ fn a_boat_keeps_players_from_looking_behind() {
     let boat = mob_at(&mut t, "oak_boat", [0.5, -60.0, 0.5]);
     t.players.get_mut(&a).unwrap().snap.pos.yaw = 150.0;
     assert!(t.start_riding(a, boat, true));
-    assert_eq!(t.players[&a].snap.pos.yaw, 105.0);
+    t.tell_of_players();
+    let p = &t.players[&a];
+    assert_eq!((p.snap.pos.yaw, p.tracker.facing), (105.0, 105.0));
     let p = t.players.get_mut(&a).unwrap();
     (p.snap.pos.yaw, p.melee.server_vel) = (-170.0, [0.3, 0.2, 0.1]);
     t.tell_of_players();
