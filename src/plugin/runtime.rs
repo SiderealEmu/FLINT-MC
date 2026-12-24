@@ -34,7 +34,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.103.0";
+pub const API_VERSION: &str = "0.104.0";
 
 /// The plugin API itself.
 pub const API: &str = include_str!("../../plugin-sdk/wit/flint.wit");
@@ -1501,6 +1501,13 @@ impl Runtime {
         let deadline = self.plugins.deadline;
         let Some(mut p) = self.running(plugin) else { return };
         call(&mut p, host, deadline, For::Other("on_chunks_ready"), None, |b, s| b.flint_plugin_events().call_on_chunks_ready(s, chunks));
+    }
+
+    /// Blocks a plugin follows came, went or turned: only that plugin hears.
+    pub fn on_followed_blocks(&mut self, host: &mut (dyn Host + 'static), plugin: &str, blocks: &[FollowedBlock]) {
+        let deadline = self.plugins.deadline;
+        let Some(mut p) = self.running(plugin) else { return };
+        call(&mut p, host, deadline, For::Other("on_followed_blocks"), None, |b, s| b.flint_plugin_events().call_on_followed_blocks(s, blocks));
     }
 
     /// A player clicked a slot of an item menu: only the plugin that showed it hears.
@@ -3108,6 +3115,11 @@ impl server::Host for State {
     fn release_chunks(&mut self, chunks: Vec<ChunkPos>) {
         let id = self.id.clone();
         self.host().release_chunks(&id, &chunks)
+    }
+
+    fn follow_blocks(&mut self, kinds: Vec<String>, turns: bool) -> Result<(), String> {
+        let id = self.id.clone();
+        self.host().follow_blocks(&id, &kinds, turns)
     }
 
     fn plugins(&mut self) -> Vec<PluginInfo> {

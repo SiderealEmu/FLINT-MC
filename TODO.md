@@ -784,6 +784,9 @@ side ([guide](plugin-sdk/README.md)).
   prefixes and other values for groups and players in `/perm`, groups that plugins read and change, and
   whole lines of chat, with a sidebar, player list and chat that an owner writes in a text file as the
   example (API 0.103). Tested with scripted clients.
+- [x] Plugins that follow blocks: a machine's plugin knows where all its machines are, whatever put them
+  there or took them away, also after a restart; with the `sprinkler` example (API 0.104). Tested with
+  scripted players of both editions.
 - [x] TCP connections for plugins, and ports they listen on, where the server's owner allows them,
   with a plugin that rewards votes from server lists as the example (API 0.83). Tested with a
   scripted server list.
