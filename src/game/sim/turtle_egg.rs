@@ -5,7 +5,7 @@
 use super::update::*;
 use super::*;
 
-fn is_egg(state: u16) -> bool {
+pub(super) fn is_egg(state: u16) -> bool {
     registry().block_of(state).name == "turtle_egg"
 }
 

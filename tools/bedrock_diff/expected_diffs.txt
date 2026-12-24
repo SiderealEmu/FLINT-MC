@@ -164,7 +164,6 @@ sounds@*/summon/LevelSoundEvent[*] (*)  # mob sounds: Flint plays them itself an
 sounds@*/attack/LevelSoundEvent[hurt] (only-flint)  # as above
 sounds@*/*/LevelSoundEvent[step] (only-flint)  # as above
 sounds@*/tidy/LevelSoundEvent[*] (*)  # as above
-sounds@*/give */ActorEvent[mob event 61] (only-flint)  # the puff of smoke where the cow died; Mojang's /kill removes it without one
 sounds@*/pour/LevelSoundEvent[bucket.empty.water]:Position[*] (value)  # Mojang plays it at the player, Flint at the water (Java's rule); both are well within earshot
 
 # ---------------------------------------------------------------- water plants and waterlogged blocks
@@ -423,7 +422,6 @@ landing@*/*/LevelSoundEvent[death] (only-flint)  # as above
 landing@*/*/LevelSoundEvent[hurt] (only-flint)  # as above
 landing@*/*/LevelSoundEvent[step] (only-flint)  # as above
 landing@*/*/ActorEvent[mob* event 69] (*)  # dropped items that join
-landing@*/*/ActorEvent[mob* event 61] (only-flint)  # the puff of smoke where a mob died; Mojang's /kill removes it without one
 landing@*/*/LevelSoundEvent[player:* *]:Position[*] (value)  # where the fall was a tick before it ended, which depends on when the teleport came
 landing@*/powder_snow */LevelSoundEvent[player:* land]:ExtraData (value)  # Mojang's says it landed on air when the last step onto the snow was a short one, which depends on the tick of the teleport
 landing@*/clear/LevelSoundEvent[player:*]* (*)  # Mojang's server makes the player bounce on slime by itself, so it falls further when the block goes

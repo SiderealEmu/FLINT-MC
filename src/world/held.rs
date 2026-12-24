@@ -40,7 +40,7 @@ impl World {
             let dirty: Vec<_> = shard.read().iter().filter(|(_, l)| l.dirty.load(Ordering::Acquire)).map(|(p, l)| (*p, l.clone())).collect();
             for (pos, l) in dirty {
                 let chunk = l.chunk.glance();
-                if chunk.extra.get(pipeline::MISSING).is_some() {
+                if chunk.extra.see().get(pipeline::MISSING).is_some() {
                     continue;
                 }
                 let mut saved = Vec::new();

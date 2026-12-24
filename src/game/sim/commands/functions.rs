@@ -5,17 +5,18 @@
 //!
 //! How they run, in which order and what `return` ends: chain.rs.
 
-use super::packs::{self, Pack};
-use super::packcheck;
+use super::packdata::{File, Kind, load_data, marks};
+use super::packs::{self, Pack, Raw};
 use super::share::Share;
-use super::packtags;
 use super::*;
 use crate::command::args::NbtPath;
+use crate::game::crew;
 use crate::game::features::Features;
 use crate::game::plugin_packs;
 use crate::nbt::{Compound, Tag};
 use rustc_hash::FxHashMap;
 use smallvec::{SmallVec, smallvec};
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -78,6 +79,8 @@ pub(in crate::game::sim) struct Function {
     plain: Option<Body>,
     entries: Vec<Entry>,
     params: Vec<String>,
+    /// `File::mark` of what it was read from.
+    mark: u64,
 }
 
 impl Function {
@@ -122,11 +125,37 @@ pub(in crate::game::sim) struct Functions {
     settled: bool,
     /// Functions that could not be read (id, text and why): a plugin may bring the commands
     /// they miss. And the function tags' files, for when it does.
-    unread: Vec<(String, String, String)>,
+    unread: Vec<Unread>,
     tag_files: BTreeMap<String, Vec<serde_json::Value>>,
+    /// The command tree at the last load: functions may have been read with it.
+    read_by: Option<Arc<Tree>>,
+    /// What tells the packs' other files (tags, loot tables and so on) from any others, with
+    /// `items::overlay_load` after they were read; and what was told of them.
+    data: Option<(u64, u64)>,
+    told: Vec<String>,
+    /// Since which `generation` those are the same.
+    pub data_since: u64,
+    /// What tells the packs' structure templates from any others.
+    templates: Option<u64>,
+}
+
+/// A function that could not be read.
+struct Unread {
+    id: String,
+    mark: u64,
+    text: String,
+    why: String,
 }
 
 impl Functions {
+    /// As if a data pack brought it.
+    #[cfg(test)]
+    pub fn add_advancement(&mut self, id: &str, file: serde_json::Value) {
+        self.adv_files.insert(id.to_string(), file);
+        self.generation += 1;
+        self.data_since = self.generation;
+    }
+
     /// Whether a scheduled call comes by then.
     pub fn due_by(&self, now: i64) -> bool {
         self.events.iter().any(|e| e.trigger <= now)
@@ -160,6 +189,11 @@ impl Functions {
             settled: false,
             unread: Vec::new(),
             tag_files: BTreeMap::new(),
+            read_by: None,
+            data: None,
+            told: Vec::new(),
+            data_since: 0,
+            templates: None,
         }
     }
 
@@ -177,8 +211,6 @@ impl Functions {
         };
         let first = self.generation == 0;
         let loaded = self.load_packs(&found, &sel);
-        // The tags its conditions name may be others now.
-        crate::game::enchant_fx::reload();
         if let Err(errors) = loaded {
             log::error!("Registry loading errors:\n{}", errors.join("\n"));
             if !first {
@@ -203,201 +235,87 @@ impl Functions {
         true
     }
 
-    /// The packs' loot data, once it is known that everything in it has what it asks for where
-    /// it is used, and that nothing holds itself (`VanillaRegistries.validateLootData`). A file
-    /// that takes the place of a vanilla one can break the others that use it, so all are
-    /// looked at then.
-    fn fitting_loot(files: loot::PackFiles, others: &BTreeMap<String, serde_json::Value>, errors: &mut Vec<String>) -> loot::PackFiles {
-        const KINDS: [&str; 6] = ["predicate", "item_modifier", "slot_source", "loot_table", "context_float_provider", "context_int_provider"];
-        let mut look: std::collections::BTreeSet<(&'static str, String)> = Default::default();
-        let mut replaced = false;
-        for key in files.keys().chain(others.keys()) {
-            let Some((kind, id)) = key.split_once('/') else { continue };
-            let Some(kind) = KINDS.iter().find(|k| **k == kind) else { continue };
-            replaced |= id.strip_prefix("minecraft:").is_some_and(|id| crate::data::items::datapack_json(&format!("{kind}/{id}")).is_some());
-            look.insert((kind, id.to_string()));
-        }
-        if replaced {
-            look.extend(KINDS.iter().flat_map(|kind| loot::ids(kind).into_iter().map(move |id| (*kind, id))));
-        }
-        // (The files are read from where the game reads them.)
-        let before = loot::replace_pack_files(files);
-        for (kind, id) in look {
-            if let Err(e) = crate::game::loot_context::check_file(kind, &id) {
-                errors.push(format!("minecraft:{kind} {id}: {e}"));
-            }
-        }
-        loot::replace_pack_files(before)
-    }
-
     /// Read the selected packs' files (later packs override earlier ones; tags merge unless
     /// they say `replace`). The registries vanilla reloads as a whole (loot tables, item
     /// modifiers, predicates, number providers, advancements) must all read, or nothing is
     /// changed and the errors come back; a function that fails to parse is only left out.
+    /// What is as it was at the last load is not read again. The game waits for this (as in
+    /// vanilla), so the crew helps with it.
     fn load_packs(&mut self, found: &[Pack], selected: &[String]) -> Result<(), Vec<String>> {
-        use crate::game::loot;
-        let mut errors: Vec<String> = Vec::new();
-        let mut sources: BTreeMap<String, String> = BTreeMap::new();
-        let mut tag_files: BTreeMap<String, Vec<serde_json::Value>> = BTreeMap::new();
-        let mut adv_files: BTreeMap<String, (String, serde_json::Value)> = BTreeMap::new();
-        let mut pack_entries: BTreeMap<String, serde_json::Value> = BTreeMap::new();
-        let mut structures: std::collections::HashMap<String, Vec<u8>> = Default::default();
-        // "loot_table/ns:name" -> (pack, JSON); None: unreadable.
-        let mut loot_files: BTreeMap<String, (String, Option<serde_json::Value>)> = BTreeMap::new();
-        let mut entry_packs: BTreeMap<String, String> = BTreeMap::new();
-        let mut tag_lists: BTreeMap<(String, String), Vec<(usize, serde_json::Value)>> = BTreeMap::new();
-        // "ns:name" -> (pack, JSON).
-        let mut recipe_files: BTreeMap<String, (String, serde_json::Value)> = BTreeMap::new();
         let packs::Counting { files, gone, gone_templates, ignored, .. } = packs::counting(found, selected);
         ignored.iter().for_each(|why| log::warn!("{why}"));
-        for (path, stack) in files {
-            let Some((ns, rest)) = path.split_once('/') else { continue };
-            if let Some(name) = rest.strip_prefix("tags/function/").and_then(|r| r.strip_suffix(".json")) {
-                for (at, bytes) in stack {
-                    match crate::data::packjson::read(&bytes) {
-                        Ok(v) => tag_files.entry(format!("{ns}:{name}")).or_default().push(v),
-                        Err(e) => log::error!("Couldn't read function tag {ns}:{name} from data pack {}: {e}", selected[at]),
+        let mut files: Vec<File> = files.into_iter().filter_map(|(path, stack)| File::of(&path, stack)).collect();
+        for (f, mark) in crew::map(&files, 32, File::mark).into_iter().enumerate() {
+            files[f].mark = mark;
+        }
+        let (mut fns, mut tag_files, mut structures, mut data) = (Vec::new(), BTreeMap::new(), Vec::new(), Vec::new());
+        for f in files {
+            match f.kind {
+                Kind::Function => fns.push(f),
+                Kind::FunctionTag => {
+                    for (at, raw) in &f.stack {
+                        match raw.json() {
+                            Ok(v) => tag_files.entry(f.id.clone()).or_insert_with(Vec::new).push(v),
+                            Err(e) => log::error!("Couldn't read function tag {} from data pack {}: {e}", f.id, selected[*at]),
+                        }
                     }
                 }
-                continue;
-            }
-            if let Some((reg, name)) = rest.strip_prefix("tags/").and_then(|r| r.strip_suffix(".json")).and_then(packtags::split) {
-                for (at, bytes) in stack {
-                    match crate::data::packjson::read(&bytes) {
-                        Ok(v) => tag_lists.entry((reg.to_string(), format!("{ns}:{name}"))).or_default().push((at, v)),
-                        Err(e) => log::error!("Couldn't read tag list {ns}:{name} from {ns}:tags/{reg}/{name}.json in data pack {}: {e}", selected[at]),
-                    }
-                }
-                continue;
-            }
-            let Some((at, bytes)) = stack.into_iter().next() else { continue };
-            let id = &selected[at];
-            let json = |dir: &str, name: &str, errors: &mut Vec<String>| crate::data::packjson::read(&bytes).map_err(|e| errors.push(format!("minecraft:{dir} {ns}:{name} (data pack {id}): {e}"))).ok();
-            let named = |d: &str| rest.strip_prefix(d).and_then(|r| r.strip_prefix('/')).and_then(|r| r.strip_suffix(".json"));
-            if let Some(name) = rest.strip_prefix("function/").and_then(|r| r.strip_suffix(".mcfunction")) {
-                let fid = format!("{ns}:{name}");
-                sources.insert(fid, String::from_utf8_lossy(&bytes).into_owned());
-            } else if let Some((dir, name)) = crate::game::predicate::PACK_DIRS.iter().find_map(|d| Some((*d, named(d)?))) {
-                let key = format!("{dir}/{ns}:{name}");
-                if let Some(v) = json(dir, name, &mut errors) {
-                    pack_entries.insert(key.clone(), v);
-                }
-                entry_packs.insert(key, id.clone());
-            } else if let Some((dir, name)) = loot::PACK_DIRS.iter().find_map(|d| Some((*d, named(d)?))) {
-                let v = json(dir, name, &mut errors);
-                loot_files.insert(format!("{dir}/{ns}:{name}"), (id.clone(), v));
-            } else if let Some(name) = named("advancement") {
-                if let Some(v) = json("advancement", name, &mut errors) {
-                    adv_files.insert(format!("{ns}:{name}"), (id.clone(), v));
-                }
-            } else if let Some(name) = named("recipe") {
-                if let Some(v) = json("recipe", name, &mut errors) {
-                    recipe_files.insert(format!("{ns}:{name}"), (id.clone(), v));
-                }
-            } else if let Some(name) = rest.strip_prefix("structure/").and_then(|r| r.strip_suffix(".nbt")) {
-                structures.insert(format!("{ns}:{name}"), bytes);
+                Kind::Structure => structures.push(f),
+                _ => data.push(f),
             }
         }
 
-        // Install the new entries (references between them must resolve), check every file,
-        // and put the old ones back if anything fails. Tags come first: the rest names them.
+        // Everything the functions name is the same: those that did not change either stay as they are.
         let vanilla_at = selected.iter().position(|s| s == "vanilla");
-        let mut tags = packtags::merge(tag_lists, vanilla_at, &gone, &selected);
-        packtags::settle(&mut tags, vanilla_at.is_some());
-        tags.extend(gone.iter().filter(|p| packtags::KINDS.iter().any(|kind| p.strip_prefix(kind).is_some_and(|p| p.starts_with('/')))).map(|p| (p.to_string(), None)));
-        if vanilla_at.is_none() {
-            tags.extend(packtags::KINDS.iter().map(|kind| (format!("-{kind}/"), None)));
+        let overlay = crate::data::items::overlay_load;
+        let mark = marks(&data, (selected, &gone));
+        let same = self.data == Some((mark, overlay()));
+        if same {
+            self.told.iter().for_each(|e| log::error!("{e}"));
+        } else {
+            let mut told = Vec::new();
+            let read = load_data(data, selected, vanilla_at, &gone, &mut told);
+            // The tags its conditions name may be others now.
+            crate::game::enchant_fx::reload();
+            self.adv_files = read?;
+            // (They may name advancements of the packs, which come to life in the next tick.)
+            advcmd::expect(&self.adv_files);
+            (self.data, self.told, self.data_since) = (Some((mark, overlay())), told, self.generation + 1);
         }
-        let old_tags = packtags::install(tags);
-        let old_entries = crate::game::predicate::pack_entries();
-        let raw: loot::PackFiles = loot_files.iter().map(|(k, (_, v))| (k.clone(), v.clone().map(Arc::new))).collect();
-        let old_loot = loot::replace_pack_files(raw);
-        let checked = pack_entries.clone();
-        crate::game::predicate::set_pack_entries(pack_entries);
-        let mut names = codec::Named::new();
-        let mut read = BTreeMap::new();
-        for (key, v) in &checked {
-            let (dir, name) = key.split_once('/').unwrap_or((key, ""));
-            match packcheck::file(dir, v, &mut names) {
-                Ok(v) => {
-                    read.insert(key.clone(), v);
-                }
-                Err(e) => errors.push(format!("minecraft:{dir} {name} (data pack {}): {e}", entry_packs.get(key).map_or("?", |s| s.as_str()))),
-            }
-        }
-        // The loot code reads predicates as JSON: it gets the packs' ones beside the tables.
-        let predicates: Vec<(String, Option<Arc<serde_json::Value>>)> = read.iter().filter(|(k, _)| k.starts_with("predicate/")).map(|(k, v)| (k.clone(), Some(Arc::new(v.clone())))).collect();
-        crate::game::predicate::set_pack_entries(read);
-        let loot_ids: std::collections::HashSet<String> = loot_files.keys().cloned().collect();
-        let recipe_ids: std::collections::HashSet<String> = recipe_files.keys().cloned().collect();
-        let mut ready = loot::PackFiles::new();
-        for (key, (pack, v)) in loot_files {
-            let Some(v) = v else { continue };
-            let (dir, name) = key.split_once('/').unwrap_or((&key, ""));
-            match packcheck::file(dir, &v, &mut names) {
-                Ok(v) => {
-                    ready.insert(key, Some(Arc::new(v)));
-                }
-                Err(e) => errors.push(format!("minecraft:{dir} {name} (data pack {pack}): {e}")),
-            }
-        }
-        // Recipes are read with the new tags.
-        let mut recipes: BTreeMap<String, Compound> = BTreeMap::new();
-        for (key, (pack, v)) in recipe_files {
-            match packcheck::file("recipe", &v, &mut names).map(|v| crate::game::predicate::json_tag(&v)) {
-                Ok(Tag::Compound(c)) => {
-                    recipes.insert(key, c);
-                }
-                Ok(_) => {}
-                Err(e) => errors.push(format!("minecraft:recipe {key} (data pack {pack}): {e}")),
-            }
-        }
-        ready.extend(predicates);
-        // Item tags decide what ingredients take, so changed tags need the recipes read again.
-        let tags_changed = !crate::data::items::datapack_overlay_keys().is_empty();
-        let old_recipes = crate::game::recipe::used();
-        crate::game::recipe::install((tags_changed || !recipes.is_empty()).then_some(recipes));
-        // Advancements name all of these.
-        for (name, (pack, v)) in &mut adv_files {
-            match packcheck::file("advancement", v, &mut names) {
-                Ok(read) => *v = read,
-                Err(e) => errors.push(format!("minecraft:advancement {name} (data pack {pack}): {e}")),
-            }
-        }
-        let replaced = |kind: &str, name: &str| {
-            let id = format!("minecraft:{name}");
-            match kind {
-                "recipe" => recipe_ids.contains(&id),
-                "advancement" => adv_files.contains_key(&id),
-                _ => entry_packs.contains_key(&format!("{kind}/{id}")) || loot_ids.contains(&format!("{kind}/{id}")),
-            }
+
+        let kept = same && match (&self.read_by, &self.tree) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (a, b) => a.is_none() && b.is_none(),
         };
-        errors.extend(packtags::missed(replaced, &gone, &mut names));
-        let broken: std::collections::HashSet<&str> = errors.iter().filter_map(|e| e.split_once(" (data pack ")).map(|(file, _)| file).collect();
-        let missing = codec::unbound(&names, |reg, id| broken.contains(format!("minecraft:{reg} {id}").as_str()));
-        errors.extend(missing.into_iter().map(|(reg, e)| format!("minecraft:root minecraft:{reg}: {e}")));
-        if errors.is_empty() {
-            ready = Self::fitting_loot(ready, &checked, &mut errors);
+        let (mut before, unread) = (std::mem::take(&mut self.fns), std::mem::take(&mut self.unread));
+        let mut unread: HashMap<String, Unread> = unread.into_iter().map(|u| (u.id.clone(), u)).collect();
+        let mut todo = Vec::new();
+        for mut f in fns {
+            if kept && before.get(&*f.id).is_some_and(|old| old.mark == f.mark) {
+                self.fns.extend(before.remove_entry(&*f.id));
+            } else if kept && let Some(old) = unread.remove(&f.id).filter(|old| old.mark == f.mark) {
+                self.unread.push(old);
+            } else if let Some((_, raw)) = f.stack.pop() {
+                todo.push((f.id, f.mark, raw));
+            }
         }
-        if !errors.is_empty() {
-            crate::game::recipe::put_back(old_recipes);
-            crate::game::predicate::restore_pack_entries(old_entries);
-            loot::replace_pack_files(old_loot);
-            packtags::install(old_tags);
-            return Err(errors);
-        }
-        loot::replace_pack_files(ready);
-        self.fns.clear();
-        self.unread = sources.into_iter().map(|(id, text)| (id, text, String::new())).collect();
-        self.tag_files = tag_files;
-        self.adv_files = adv_files.into_iter().map(|(id, (_, v))| (id, v)).collect();
-        // (They may name advancements of the packs, which come to life in the next tick.)
-        advcmd::expect(&self.adv_files);
-        self.read_functions();
+        // (To take thousands of functions apart takes a while.)
+        let before = parking_lot::Mutex::new(before);
+        crew::crew().later(1, move |_| before.lock().clear());
+        (self.tag_files, self.read_by) = (tag_files, self.tree.clone());
+        self.read_functions(todo);
         if self.settled {
             self.tell_unread();
         }
-        crate::world::worldgen::structure::template::set_sources(self.dir.join("generated"), structures, vanilla_at.is_none(), gone_templates);
+
+        use crate::world::worldgen::structure::template;
+        let mark = marks(&structures, (vanilla_at, gone_templates.iter().collect::<std::collections::BTreeSet<_>>()));
+        let templates = (self.templates != Some(mark)).then(|| {
+            let read = crew::map(&structures, 8, |f| f.stack.first().and_then(|(_, raw)| Some(raw.read().ok()?.into_owned())));
+            template::PackTemplates { files: structures.iter().zip(read).filter_map(|(f, bytes)| Some((f.id.clone(), Arc::new(bytes?)))).collect(), vanilla_off: vanilla_at.is_none(), gone: gone_templates }
+        });
+        self.templates = Some(mark);
+        template::set_sources(self.dir.join("generated"), templates);
         self.macros = Default::default();
         self.post_reload = true;
         self.generation += 1;
@@ -407,27 +325,37 @@ impl Functions {
         Ok(())
     }
 
-    /// Read the functions that are still to be read. The number of those that could be.
-    fn read_functions(&mut self) -> usize {
+    /// Read functions (id, `File::mark` and what is in them). The number of those that could be.
+    fn read_functions(&mut self, files: Vec<(String, u64, Raw)>) -> usize {
         let own = self.tree.clone();
         let tree = own.as_deref().unwrap_or_else(|| tree());
         let ctx = ParseCtx::new(self.level);
-        let (mut read, mut pool) = (0, Pool::default());
-        for (id, text, _) in std::mem::take(&mut self.unread) {
-            match parse_function(&id, &text, tree, &ctx, &mut pool) {
+        let pool = SharedPool::default();
+        let read = crew::map(&files, 8, |(id, mark, raw)| {
+            let bytes = raw.read().map_err(|e| (String::new(), e))?;
+            // (To look for what is no UTF-8 takes longer than to see that nothing is.)
+            let text = std::str::from_utf8(&bytes).map_or_else(|_| String::from_utf8_lossy(&bytes), Cow::Borrowed);
+            let read = parse_function(id, &text, tree, &ctx, &pool);
+            read.map(|f| Arc::new(Function { mark: *mark, ..f })).map_err(|why| (text.into_owned(), why))
+        });
+        let mut good = 0;
+        self.fns.reserve(files.len());
+        for ((id, mark, _), read) in files.into_iter().zip(read) {
+            match read {
                 Ok(f) => {
-                    self.fns.insert(f.id.clone(), Arc::new(f));
-                    read += 1;
+                    self.fns.insert(f.id.clone(), f);
+                    good += 1;
                 }
-                Err(why) => self.unread.push((id, text, why)),
+                Err((text, why)) => self.unread.push(Unread { id, mark, text, why }),
             }
         }
+        self.unread.sort_by(|a, b| a.id.cmp(&b.id));
         self.tags = resolve_tags(&self.tag_files, &self.fns);
-        read
+        good
     }
 
     fn tell_unread(&self) {
-        for (id, _, why) in &self.unread {
+        for Unread { id, why, .. } in &self.unread {
             log::error!("Failed to load function {id}: {why}");
         }
     }
@@ -437,7 +365,8 @@ impl Functions {
     pub fn plugin_commands(&mut self, tree: Option<Arc<Tree>>) {
         (self.tree, self.macros) = (tree, Default::default());
         let first = !std::mem::replace(&mut self.settled, true);
-        let read = if self.unread.is_empty() { 0 } else { self.read_functions() };
+        let unread = std::mem::take(&mut self.unread);
+        let read = if unread.is_empty() { 0 } else { self.read_functions(unread.into_iter().map(|u| (u.id, u.mark, Raw::Read(u.text.into_bytes()))).collect()) };
         if read > 0 {
             log::info!("Loaded {read} functions that use commands of plugins");
         }
@@ -521,7 +450,7 @@ impl Functions {
 fn lines(mut text: &str) -> Vec<&str> {
     let mut list = Vec::new();
     while !text.is_empty() {
-        let at = text.find(['\n', '\r']).unwrap_or(text.len());
+        let at = text.bytes().position(|b| matches!(b, b'\n' | b'\r')).unwrap_or(text.len());
         list.push(&text[..at]);
         text = text[at..].strip_prefix("\r\n").or_else(|| text.get(at + 1..)).unwrap_or("");
     }
@@ -534,7 +463,7 @@ fn trim(line: &str) -> &str {
 }
 
 /// Vanilla `CommandFunction.fromLines`.
-fn parse_function(id: &str, text: &str, tree: &Tree, ctx: &ParseCtx, pool: &mut Pool) -> Result<Function, String> {
+fn parse_function(id: &str, text: &str, tree: &Tree, ctx: &ParseCtx, pool: &SharedPool) -> Result<Function, String> {
     let lines = lines(text);
     let mut entries = Vec::new();
     let mut params: Vec<String> = Vec::new();
@@ -586,13 +515,9 @@ fn parse_function(id: &str, text: &str, tree: &Tree, ctx: &ParseCtx, pool: &mut 
             }
         }
     }
-    let plain = if entries.iter().all(|e| matches!(e, Entry::Cmd(_))) {
-        let lines = entries.iter().map(|e| if let Entry::Cmd(s) = e { s.clone() } else { unreachable!() }).collect();
-        Some(Arc::new(Commands::new(id.into(), lines, None)))
-    } else {
-        None
-    };
-    Ok(Function { id: id.into(), plain, entries, params })
+    let lines: Option<Vec<Line>> = entries.iter().map(|e| if let Entry::Cmd(l) = e { Some(l.clone()) } else { None }).collect();
+    let plain = lines.map(|lines| Arc::new(Commands::new(id.into(), lines, None)));
+    Ok(Function { id: id.into(), plain, entries, params, mark: 0 })
 }
 
 /// Vanilla `StringTemplate.fromString`: text segments and `$(name)` variables.
@@ -1182,26 +1107,26 @@ mod tests {
     fn parses_functions() {
         let tree = tree();
         let ctx = ParseCtx::new(2);
-        let f = parse_function("t:a", "# comment\n\nsay hi\nscoreboard players \\\n  set x y 1\n$say $(v)\n", tree, &ctx, &mut Pool::default()).unwrap();
+        let f = parse_function("t:a", "# comment\n\nsay hi\nscoreboard players \\\n  set x y 1\n$say $(v)\n", tree, &ctx, &SharedPool::default()).unwrap();
         assert!(f.is_macro());
         assert_eq!(f.params, vec!["v"]);
         assert_eq!(f.entries.len(), 3);
-        assert!(parse_function("t:b", "/say hi", tree, &ctx, &mut Pool::default()).err().unwrap().contains("preceding forwards slash"));
-        assert!(parse_function("t:c", "notacommand", tree, &ctx, &mut Pool::default()).err().unwrap().contains("line 1"));
-        assert!(parse_function("t:d", "say hi", tree, &ctx, &mut Pool::default()).unwrap().plain.is_some());
+        assert!(parse_function("t:b", "/say hi", tree, &ctx, &SharedPool::default()).err().unwrap().contains("preceding forwards slash"));
+        assert!(parse_function("t:c", "notacommand", tree, &ctx, &SharedPool::default()).err().unwrap().contains("line 1"));
+        assert!(parse_function("t:d", "say hi", tree, &ctx, &SharedPool::default()).unwrap().plain.is_some());
         // Lines may end as they did on old Macs.
-        assert_eq!(parse_function("t:e", "say hi\rsay \\\r\n\t ho\r\nseed\r", tree, &ctx, &mut Pool::default()).unwrap().entries.len(), 3);
+        assert_eq!(parse_function("t:e", "say hi\rsay \\\r\n\t ho\r\nseed\r", tree, &ctx, &SharedPool::default()).unwrap().entries.len(), 3);
         assert_eq!(lines("a\n\rb\r\n\r"), ["a", "", "b", ""]);
         // What Java does not trim is part of the command.
-        assert!(parse_function("t:f", "seed\u{a0}", tree, &ctx, &mut Pool::default()).is_err());
-        assert!(parse_function("t:g", "\u{feff}seed", tree, &ctx, &mut Pool::default()).is_err());
+        assert!(parse_function("t:f", "seed\u{a0}", tree, &ctx, &SharedPool::default()).is_err());
+        assert!(parse_function("t:g", "\u{feff}seed", tree, &ctx, &SharedPool::default()).is_err());
     }
 
     /// A world with these functions and the objective `s`.
     fn with_functions(name: &str, list: &[(&str, &str)]) -> crate::game::sim::redstone_tests::TestSim {
         let mut s = crate::game::sim::redstone_tests::sim(name);
         for (id, text) in list {
-            let f = parse_function(id, text, tree(), &ParseCtx::new(2), &mut Pool::default()).unwrap();
+            let f = parse_function(id, text, tree(), &ParseCtx::new(2), &SharedPool::default()).unwrap();
             s.cmd.fns.fns.insert((*id).into(), Arc::new(f));
         }
         s.console_command("scoreboard objectives add s dummy", false);
@@ -1492,7 +1417,7 @@ mod tests {
     #[test]
     fn scheduled_functions_run_inside_the_tick() {
         let mut s = crate::game::sim::redstone_tests::sim("scheduled");
-        let f = parse_function("t:a", "setblock 0 1 0 cactus\n", tree(), &ParseCtx::new(2), &mut Pool::default()).unwrap();
+        let f = parse_function("t:a", "setblock 0 1 0 cactus\n", tree(), &ParseCtx::new(2), &SharedPool::default()).unwrap();
         s.cmd.fns.fns.insert("t:a".into(), Arc::new(f));
         s.console_command("schedule function t:a 1t", false);
         let there = |s: &Sim| registry().block_of(s.bs([0, 1, 0])).name;

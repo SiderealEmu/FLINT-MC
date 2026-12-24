@@ -366,9 +366,9 @@ fn a_plugin_makes_the_land_itself() {
     let w = s.worlds.get(known(d));
     let c = w.chunk_if_loaded(ChunkPos { x: 0, z: 0 }).expect("there");
     assert!(c.block_entities.values().any(|e| e.get("LootTable").is_some()), "the chest's loot table");
-    assert!(c.extra.get(crate::world::pipeline::MISSING).is_none());
+    assert!(c.extra.see().get(crate::world::pipeline::MISSING).is_none());
     let empty = w.chunk_if_loaded(ChunkPos { x: 3, z: 0 }).expect("there, but empty");
-    assert!(empty.extra.get(crate::world::pipeline::MISSING).is_some());
+    assert!(empty.extra.see().get(crate::world::pipeline::MISSING).is_some());
     drop(w);
     assert_eq!(name(&mut s, 50, 0, 0), "air");
     own::drop_maker("pit", &who);

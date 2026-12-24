@@ -471,11 +471,15 @@ impl Sim {
         if had_tree {
             self.adv_save_all();
         }
-        self.cmd.adv.generation = self.cmd.fns.generation;
-        let (tree, trig) = load_tree(&self.cmd.fns.adv_files);
-        let tree = Arc::new(tree);
-        self.cmd.adv.tree = tree.clone();
-        self.cmd.adv.trig = Arc::new(trig);
+        let now = self.cmd.fns.generation;
+        let before = std::mem::replace(&mut self.cmd.adv.generation, now);
+        // (Often a reload brings other functions only.)
+        if !had_tree || before < self.cmd.fns.data_since {
+            let (tree, trig) = load_tree(&self.cmd.fns.adv_files);
+            self.cmd.adv.tree = Arc::new(tree);
+            self.cmd.adv.trig = Arc::new(trig);
+        }
+        let tree = self.cmd.adv.tree.clone();
         if had_tree {
             let ids: Vec<i32> = self.cmd.adv.players.keys().copied().collect();
             for id in ids {

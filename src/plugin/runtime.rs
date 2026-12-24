@@ -77,6 +77,8 @@ pub struct State {
     done: Powers,
     /// What the log knows it wanted to do all the same.
     refused: Powers,
+    /// Whether it was said that the plugin plays or stops a sound by what is no name.
+    misnamed: bool,
     host: HostPtr,
     /// The command being handled.
     used: Option<Used>,
@@ -212,6 +214,7 @@ impl State {
             forbidden: Powers::NONE,
             done: Powers::NONE,
             refused: Powers::NONE,
+            misnamed: false,
             host: HostPtr::default(),
             used: None,
             wasi,
@@ -2931,6 +2934,16 @@ impl State {
         Err(format!("the owner of this server does not let {id} {}", power.said()))
     }
 
+    /// The full name of a sound. What cannot be one is nothing to play or to stop, and a Java
+    /// client that is told such a name leaves the server.
+    fn sound_name(&mut self, sound: &str) -> Option<String> {
+        let name = crate::game::codec::identifier(sound).ok();
+        if name.is_none() && !std::mem::replace(&mut self.misnamed, true) {
+            log::warn!("plugin {}: {sound:?} is not the name of a sound (small letters, digits and _ - . / only; said once)", self.id);
+        }
+        name
+    }
+
     /// What a job may read, when this is one.
     /// A job has the time to wait for the game's words in a language, if they are on their way.
     fn await_words(&self, language: &str) {
@@ -4560,8 +4573,9 @@ impl server::Host for State {
 
     fn explode(&mut self, at: Location, power: f32, fire: bool, break_blocks: bool) {
         if sane(at) && power.is_finite() && power > 0.0 {
-            // Vanilla's biggest (the wither's birth) is 7; much more only stalls the tick.
-            self.host().explode(at, power.min(32.0), fire, break_blocks)
+            // Vanilla's biggest (the wither's birth) is 7; much more only stalls the tick. What it
+            // takes depends on who stands there: a slime 50 blocks wide takes a second.
+            self.build(|h| h.explode(at, power.min(32.0), fire, break_blocks))
         }
     }
 
@@ -4572,13 +4586,24 @@ impl server::Host for State {
     }
 
     fn play_sound(&mut self, sound: String, at: Location, volume: f32, pitch: f32, only: Option<i32>) {
-        if sane(at) && volume.is_finite() && pitch.is_finite() {
+        if sane(at)
+            && volume.is_finite()
+            && pitch.is_finite()
+            && let Some(sound) = self.sound_name(&sound)
+        {
             self.host().play_sound(&sound, at, volume.clamp(0.0, 64.0), pitch.clamp(0.0, 2.0), only)
         }
     }
 
     fn stop_sound(&mut self, player: i32, sound: Option<String>) {
-        self.host().stop_sound(player, sound.as_deref())
+        match sound {
+            None => self.host().stop_sound(player, None),
+            Some(s) => {
+                if let Some(s) = self.sound_name(&s) {
+                    self.host().stop_sound(player, Some(&s))
+                }
+            }
+        }
     }
 
     fn spawn_particle(&mut self, particle: String, at: Location, count: u32, spread: Vec3, speed: f32, only: Option<i32>) -> Result<(), String> {

@@ -1,0 +1,8 @@
+{
+  "name": "mess",
+  "version": "0.1.0",
+  "description": "Calls everything the plugin API has with random values",
+  "private": true,
+  "type": "module",
+  "main": "plugin.js"
+}

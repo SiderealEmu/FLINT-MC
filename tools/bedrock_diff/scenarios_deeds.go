@@ -197,6 +197,9 @@ func (c *Client) deedsOf(mark int) string {
 			said["plays "+p.SoundName] = true
 		case *packet.LevelEventGeneric:
 			said[fmt.Sprintf("event %d", p.EventID)] = true
+			if p.EventID == 2023 {
+				said["trail "+genericEvent(p.SerialisedEventData)] = true
+			}
 		case *packet.LevelEvent:
 			said[fmt.Sprintf("level %d/%d", p.EventType, p.EventData)] = true
 		case *packet.ActorEvent:

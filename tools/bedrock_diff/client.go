@@ -123,6 +123,7 @@ type Client struct {
 	Riding uint64
 
 	blockActions []protocol.PlayerBlockAction
+	says         []int // flags for the next input
 	itemUse      *protocol.UseItemTransactionData
 	stackReq     *protocol.ItemStackRequest
 
@@ -808,6 +809,10 @@ func (c *Client) step() packet.Packet {
 		pk.BlockActions = protocol.Option(c.blockActions)
 		c.blockActions = nil
 	}
+	for _, f := range c.says {
+		in.Set(f)
+	}
+	c.says = nil
 	if c.startUse {
 		in.Set(packet.InputFlagStartUsingItem)
 		c.startUse = false

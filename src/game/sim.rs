@@ -1770,6 +1770,18 @@ impl Sim {
         }
     }
 
+    /// `broadcast_near` for Java players alone, where Bedrock clients are told in another way.
+    fn broadcast_near_java(&self, pos: [f64; 3], range: f64, ev: Event) {
+        let ev = Arc::new(ev);
+        self.players.overhear(&ev);
+        for p in self.players.values().filter(|p| p.snap.edition == Edition::Java) {
+            let (dx, dy, dz) = (p.snap.pos.x - pos[0], p.snap.pos.y - pos[1], p.snap.pos.z - pos[2]);
+            if dx * dx + dy * dy + dz * dz <= range * range && self.notices(p, &ev) {
+                let _ = p.tx.send(ev.clone());
+            }
+        }
+    }
+
     /// `playSound(except, entity, ..)`: a sound Java clients hear coming from the entity,
     /// also when it moves on. A player's own Java client has made the sound of its own acts.
     #[allow(clippy::too_many_arguments)]
@@ -4684,9 +4696,15 @@ impl Sim {
         let mut be = self.take_block_entity([x, y, z]);
         // `Level.removeBlock`: the water it stood in stays (kelp and seagrass always have some).
         let changed = world.get_block(x, y, z) != super::fluid::legacy_block(state);
-        self.set_block(x, y, z, super::fluid::legacy_block(state), true);
+        // (Told before it goes: the other half of a bed or a door follows it.)
         self.broadcast(Event::BlockBroken { by, x, y, z, state });
+        self.set_block(x, y, z, super::fluid::legacy_block(state), true);
         let name = reg.block_of(state).name;
+        if !survival && turtle_egg::is_egg(state) {
+            // Bedrock hears the eggs in creative mode too.
+            let pos = [x, y, z].map(|c| c as f64 + 0.5);
+            self.broadcast_near(pos, 16.0, Event::LevelSound { pos, name: "block.turtle_egg.break", extra: -1, state: 0, entity: "" });
+        }
         let shulker = name.ends_with("shulker_box");
         if let Some(be) = &mut be {
             if shulker {

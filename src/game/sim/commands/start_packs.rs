@@ -7,6 +7,7 @@
 use super::packs::{self, Pack};
 use super::packtags;
 use crate::data::start_files::{self, Files};
+use crate::world::worldgen::structure::template;
 use crate::game::plugin_packs;
 use crate::game::features::Features;
 use serde_json::Value;
@@ -55,7 +56,7 @@ pub fn read(world: &Path, fresh: Option<(&[String], &[String])>) -> Result<Vec<S
         log::warn!("Safe mode leaves out what plugins add to the world too: new land will not have it");
     }
     let Gathered { files, patches, structures, gone_templates, tags } = gather(&found, &selected)?;
-    crate::world::worldgen::structure::template::set_sources(world.join("generated"), structures, false, gone_templates);
+    template::set_sources(world.join("generated"), Some(template::PackTemplates { files: structures, vanilla_off: false, gone: gone_templates }));
     start_files::install(files, patches);
     start_files::install_tags(tags);
     // (A plugin may have asked for a tag before its packs were there.)
@@ -69,7 +70,7 @@ struct Gathered {
     /// The patches for dimensions no pack has a file for (`start_files::patches`).
     patches: BTreeMap<String, Vec<Value>>,
     /// The structure templates.
-    structures: std::collections::HashMap<String, Vec<u8>>,
+    structures: std::collections::HashMap<String, Arc<Vec<u8>>>,
     /// Vanilla's templates that a pack takes away.
     gone_templates: std::collections::HashSet<&'static str>,
     /// The tags of the game's own registries (`start_files::install_tags`).
@@ -95,8 +96,8 @@ fn gather(found: &[Pack], selected: &[String]) -> Result<Gathered, String> {
         let Some((ns, rest)) = path.split_once('/') else { continue };
         if let Some((reg, name)) = rest.strip_prefix("tags/").and_then(|r| r.strip_suffix(".json")).and_then(packtags::split) {
             let ours = start_files::REGISTRIES.contains(&reg);
-            for (at, bytes) in stack {
-                match crate::data::packjson::read(&bytes) {
+            for (at, raw) in stack {
+                match raw.json() {
                     Ok(v) => if ours { &mut tags } else { &mut own_tags }.entry((reg.to_string(), format!("{ns}:{name}"))).or_default().push((at, v)),
                     Err(e) if ours => log::error!("Couldn't read tag list {ns}:{name} from {ns}:tags/{reg}/{name}.json in data pack {}: {e}", selected[at]),
                     Err(_) => {} // (Told when all of them are read again.)
@@ -104,15 +105,15 @@ fn gather(found: &[Pack], selected: &[String]) -> Result<Gathered, String> {
             }
             continue;
         }
-        let Some((at, bytes)) = stack.into_iter().next() else { continue };
+        let Some((at, raw)) = stack.into_iter().next() else { continue };
         if let Some(name) = rest.strip_prefix("structure/").and_then(|r| r.strip_suffix(".nbt")) {
-            structures.insert(format!("{ns}:{name}"), bytes);
+            structures.extend(raw.read().ok().map(|bytes| (format!("{ns}:{name}"), Arc::new(bytes.into_owned()))));
             continue;
         }
         let Some((reg, name)) = rest.strip_suffix(".json").and_then(registry_of) else { continue };
         let id = &selected[at];
         let key = format!("{reg}/{}", start_files::key(ns, name));
-        match crate::data::packjson::read(&bytes) {
+        match raw.json() {
             Ok(v) => {
                 from.insert(key.clone(), at);
                 files.insert(key, Some(Arc::new(v)));
@@ -166,7 +167,7 @@ fn gather(found: &[Pack], selected: &[String]) -> Result<Gathered, String> {
         let key = format!("{reg}/{}", id.strip_prefix("minecraft:").unwrap_or(id));
         Some(files.get(&key).map_or_else(|| vanilla.contains(&key), |f| f.is_some()))
     };
-    let merged = packtags::merge_checked(tags, vanilla_at, &gone, &|reg| start_files::REGISTRIES.contains(&reg), &exists, Some(&selected));
+    let merged = packtags::merge_checked(tags, vanilla_at, &gone, &|reg| start_files::REGISTRIES.contains(&reg), &exists, Some((selected, &mut |e| log::error!("{e}"))));
     files.extend(merged);
     Ok(Gathered { files, patches, structures, gone_templates, tags: packtags::merge_unasked(own_tags, vanilla_at, &gone).into_iter().collect() })
 }
