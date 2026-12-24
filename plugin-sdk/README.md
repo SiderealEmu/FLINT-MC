@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.105.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.106.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [JavaScript and TypeScript](js/README.md), one for
 [Python](python/README.md), and example plugins.
 
@@ -4394,7 +4394,9 @@ and the answer comes back the same from both.
 
 ```rust
 // A menu of buttons.
-let form = Form::menu("Starter kits", "Pick the kit you want.").button("Miner").button("Farmer");
+let form = Form::menu("Starter kits", "Pick the kit you want.")
+    .button("Miner").with_item("minecraft:iron_pickaxe")    // a picture beside its words
+    .button("Farmer").with_item("minecraft:wheat_seeds");
 let number = player.show_form(&form)?;
 
 // A yes-or-no question.
@@ -4427,6 +4429,12 @@ fn on_form_response(&mut self, player: Player, form: u32, response: FormResponse
 
 - A field's value is `FormValue::Text`, `Toggle`, `Choice` (the option's number, from 0)
   or `Number`; a label's is `FormValue::Empty`, so the values line up with the fields.
+- `with_item` puts the picture of an item beside the words of the button before it: one of the game's,
+  or a plugin's (`gems:ruby`), blocks among them. `with_icon` does the same with an icon of a plugin's
+  own (`gems:coin`, see [Icons in text](#icons-in-text)). Java draws it as high as the words, Bedrock
+  larger, on the left. The game's own blocks show one side, as neither game can draw them turned
+  there; a plugin's block with a model is seen as in a slot. An item nobody has is an error. Players on
+  Java versions before 1.21.9 see the words alone.
 - A player has one form at a time. A new one closes the one before, whose plugin hears
   `Closed`. Closing a question counts as "no", and closing a menu with a single button
   counts as that button. A player who leaves the server answers nothing.

@@ -1320,7 +1320,7 @@ impl Sim {
     /// Buttons on a player's screen that run commands. (On both editions.)
     pub(super) fn show_buttons(&mut self, id: i32, title: &str, body: &str, rows: Vec<(String, String)>) {
         let (buttons, lines): (Vec<String>, Vec<String>) = rows.into_iter().unzip();
-        let form = Arc::new(Form::Buttons { title: title.into(), body: body.into(), buttons });
+        let form = Arc::new(Form::Buttons { title: title.into(), body: body.into(), buttons, pictures: Vec::new() });
         if form.check().is_err() {
             return;
         }

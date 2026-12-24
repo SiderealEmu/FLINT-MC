@@ -53,6 +53,7 @@ mod older;
 pub mod own_body;
 pub mod pack_files;
 pub mod perms;
+pub mod pictured;
 pub mod pictures;
 pub mod player_moves;
 pub mod powers;

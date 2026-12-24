@@ -264,7 +264,8 @@ Things only the client decides, which a server cannot change without a mod:
   instead of 4.5), and 12 blocks in creative.
 - **The sweep and critical animations** are each client's own.
 - **Movement** (sprint speed, jump height, swimming) is simulated by each client. The two
-  games agree on the basics, and Flint does not correct either.
+  games agree on the basics, and Flint leaves honest movement alone. The
+  [anti-cheat](anti-cheat.md) undoes what no Java game could do, and watches Bedrock players.
 
 ## Code
 

@@ -53,16 +53,16 @@ pub mod bindings {
 pub use bindings::flint::plugin::types::{
     Announcement, ArmourLook, ArmourPiece, ArmourSpec, Asked, AwayPlayer, BarColor, BarStyle, BlockBox, BlockBoxesKind, BlockCause, BlockDrop, BlockDrops,
     BlockGrowth, BlockHolds, BlockInfo, BlockLook, BlockMaterial, BlockPos, BlockProperty, BlockSeat, BlockShape, BlockTurn, BlockValue, Book, BossBar,
-    BrewingInput, ButtonForm, ChatOutcome, ChunkBlocks, ChunkChanges, ChunkPos, CommandGiven, CommandPart, CommandSender, CommandSpec, CommandTakes,
-    CommandValue, ConfirmForm, Content, CookingInput, CookingStation, CustomBlock, CustomHorn, CustomIcon, CustomItem, CustomMob, CustomModel, CustomPainting,
-    CustomRecipe, CustomSkin, CustomSong, CustomSound, DbRows, DbValue, Dimension, DimensionInfo, Direction, DropdownField, Edition, Effect, Enchanting,
-    Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormField, FormResponse, FormValue, GameMode, Hand, HeldKeys,
-    HttpRequest, HttpResponse, InputForm, ItemBehaviour, ItemMenu, ItemStack, LandAddition, LandPart, Location, LogLevel, LoginOutcome, LootChange, LootEdit,
-    LootEntry, LootPool, MapMarker, MenuClick, MenuItem, MobLook, MobShape, MobSounds, MobSpawn, ModelAxis, ModelPose, Ore, OreSpread, OreTarget, Outcome,
-    PermissionSpec, PlantBoneMeal, PlantSpec, Player, PlayerItems, PlayerTime, PluginClash, PluginInfo, PluginNeed, PluginStanding, PluginState, ProjectileHit,
-    RayBlock, RayHit, RayStops, RayTarget, RecipeInput, ScreenCorner, ScreenPicture, ServerInfo, ShapedInput, ShieldSpec, SignOutcome, SliderField,
-    SmithingInput, SoundCategory, Structure, StructureBlock, StructureMotion, TextField, Toast, ToggleField, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn,
-    Vec3, Weather, Workstation, WorldFile, WorldFileMode, WornLook,
+    BrewingInput, ButtonForm, ButtonPicture, ChatOutcome, ChunkBlocks, ChunkChanges, ChunkPos, CommandGiven, CommandPart, CommandSender, CommandSpec,
+    CommandTakes, CommandValue, ConfirmForm, Content, CookingInput, CookingStation, CustomBlock, CustomHorn, CustomIcon, CustomItem, CustomMob, CustomModel,
+    CustomPainting, CustomRecipe, CustomSkin, CustomSong, CustomSound, DbRows, DbValue, Dimension, DimensionInfo, Direction, DropdownField, Edition, Effect,
+    Enchanting, Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormField, FormResponse, FormValue, GameMode, Hand,
+    HeldKeys, HttpRequest, HttpResponse, InputForm, ItemBehaviour, ItemMenu, ItemStack, LandAddition, LandPart, Location, LogLevel, LoginOutcome, LootChange,
+    LootEdit, LootEntry, LootPool, MapMarker, MenuClick, MenuItem, MobLook, MobShape, MobSounds, MobSpawn, ModelAxis, ModelPose, Ore, OreSpread, OreTarget,
+    Outcome, PermissionSpec, PlantBoneMeal, PlantSpec, Player, PlayerItems, PlayerTime, PluginClash, PluginInfo, PluginNeed, PluginStanding, PluginState,
+    ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, RecipeInput, ScreenCorner, ScreenPicture, ServerInfo, ShapedInput, ShieldSpec, SignOutcome,
+    SliderField, SmithingInput, SoundCategory, Structure, StructureBlock, StructureMotion, TextField, Toast, ToggleField, ToolKind, ToolLevel, ToolSpec,
+    ToolTier, Turn, Vec3, Weather, Workstation, WorldFile, WorldFileMode, WornLook,
 };
 
 pub use bindings::flint::plugin::types::{BlockNews, FollowedBlock, GroupMember, PlayerGroup, WordSpec};
@@ -1002,7 +1002,7 @@ impl Form {
     /// A text with buttons under it; add them with [`Form::button`]. The answer is
     /// [`FormResponse::Button`] with the button's place, counted from 0.
     pub fn menu(title: &str, body: &str) -> Form {
-        Form::Buttons(ButtonForm { title: title.to_string(), body: body.to_string(), buttons: Vec::new() })
+        Form::Buttons(ButtonForm { title: title.to_string(), body: body.to_string(), buttons: Vec::new(), pictures: Vec::new() })
     }
     /// A question with two answers. The answer is [`FormResponse::Confirmed`].
     pub fn confirm(title: &str, body: &str, yes: &str, no: &str) -> Form {
@@ -1021,6 +1021,25 @@ impl Form {
             b.buttons.push(text.to_string());
         }
         self
+    }
+    fn picture(mut self, p: ButtonPicture) -> Form {
+        if let Form::Buttons(b) = &mut self {
+            if let Some(last) = b.buttons.len().checked_sub(1) {
+                b.pictures.resize(last, None);
+                b.pictures.push(Some(p));
+            }
+        }
+        self
+    }
+    /// The button added last shows this item beside its words: one of the game's
+    /// (`minecraft:diamond`) or a plugin's (`gems:ruby`), blocks among them.
+    pub fn with_item(self, id: &str) -> Form {
+        self.picture(ButtonPicture::Item(id.to_string()))
+    }
+    /// The button added last shows this icon of a plugin's (`gems:coin`, see
+    /// [`Content::icon`]) beside its words.
+    pub fn with_icon(self, id: &str) -> Form {
+        self.picture(ButtonPicture::Icon(id.to_string()))
     }
     fn field(mut self, f: FormField) -> Form {
         if let Form::Input(i) = &mut self {

@@ -394,3 +394,34 @@ fn tags_come_back_as_what_they_were() {
         }
     }
 }
+
+/// Pictures of items on the buttons of plugins' forms: every version finds them where it has them,
+/// and is not sent to look for one that came later.
+#[test]
+fn pictures_of_items_in_texts() {
+    use crate::plugin::pictured::Picture;
+    let shown = |protocol: i32, item: &str| {
+        let mut v = Picture::Item(format!("minecraft:{item}")).java().unwrap();
+        text::turn(tables::of(protocol).unwrap(), &mut v);
+        let Tag::Compound(c) = v else { unreachable!() };
+        ["atlas", "sprite"].map(|k| c.str(k).map(|s| s.trim_start_matches("minecraft:").to_string()))
+    };
+    let at = |atlas: &str, sprite: &str| [Some(atlas.to_string()), Some(sprite.to_string())];
+    let nothing = [None, None];
+    assert_eq!(shown(V26_3, "diamond"), at("items", "item/diamond"));
+    assert_eq!(shown(V1_21_11, "diamond"), at("items", "item/diamond"));
+    assert_eq!(shown(V1_21_9, "diamond"), at("blocks", "item/diamond"));
+    assert_eq!(shown(V1_21_9, "oak_planks"), at("blocks", "block/oak_planks"));
+    assert_eq!(shown(V1_21_6, "diamond"), nothing);
+    // Beds got pictures with 26.2, and two pillars other names.
+    assert_eq!(shown(V26_2, "red_bed"), at("blocks", "block/red_bed_head_up"));
+    assert_eq!(shown(V26_1, "red_bed"), nothing);
+    assert_eq!(shown(V26_2, "quartz_pillar"), at("blocks", "block/quartz_pillar_side"));
+    assert_eq!(shown(V26_1, "quartz_pillar"), at("blocks", "block/quartz_pillar"));
+    // An item that a version does not have.
+    let (new, id) = (0..crate::data::items::ITEMS.len() as i32)
+        .map(|i| (crate::data::items::item(i as u16).name, i))
+        .find(|&(_, i)| tables::of(V1_21_9).unwrap().exact("item", i).is_none())
+        .unwrap();
+    assert_eq!(shown(V1_21_9, new), nothing, "{new} ({id})");
+}
