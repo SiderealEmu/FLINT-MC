@@ -11,9 +11,10 @@
 //!   (display interpolation), so a spinning model costs one packet every few ticks to a
 //!   second, not one a tick.
 //! - **Bedrock**: an entity type of its own (`gems:cog`), drawn by the resource pack: the
-//!   boxes as geometry in three bones (turned round the vertical, round the east-west line,
-//!   and spinning), moved by one shared animation from four entity properties the server
-//!   sets (pose x and y, spin axis and speed). The client spins it by itself.
+//!   boxes as geometry in four bones (put off its place, turned round the vertical, round the
+//!   east-west line, and spinning), moved by one shared animation from entity properties the
+//!   server sets (`Told`). The client spins it by itself, and glides it to where the display's
+//!   translation puts it.
 //!
 //! In the server a model is an item display whose item says which model it is and how it
 //! stands and spins (`custom_data`), so it is saved with the world like any display.
@@ -35,6 +36,7 @@ use crate::game::ItemStack;
 use crate::nbt::{Compound, Tag};
 use crate::skin::image::Image;
 use serde_json::{Value as Json, json};
+use std::fmt::Write;
 
 /// The keys in a model display's item `custom_data`.
 pub const MODEL: &str = "flint:model";
@@ -45,6 +47,23 @@ pub const SPIN: &str = "flint:spin";
 /// The Bedrock property that tells a client where a model's spin stands when it first draws
 /// it (`write_properties`).
 pub const PHASE: &str = "flint:phase";
+
+/// The Bedrock properties of a model whose display has a `translation`: where it is, how long
+/// it glides there, and which such move this is, so that a client knows a new one.
+pub const MOVE: [&str; 3] = ["flint:move_x", "flint:move_y", "flint:move_z"];
+pub const GLIDE: &str = "flint:glide";
+pub const NTH: &str = "flint:nth";
+/// Which of its family's models it is.
+pub const SKIN: &str = "flint:skin";
+/// Moves are told apart by a number up to this, then it starts at 1 again. (0: it never moved.)
+pub const MOST_MOVES: i32 = 100;
+/// The number of the first move of a model that was shown at its display's place, which has 0 (one
+/// shown elsewhere has 1).
+const FIRST_MOVE: i32 = 2;
+/// How far a model can stand from its display's place, in sixteenths of its own size.
+const FARTHEST: f32 = 4096.0;
+/// Models in one family.
+const FAMILY: usize = 64;
 
 /// Limits on what a plugin may add.
 pub const MAX_MODELS: usize = 512;
@@ -132,6 +151,10 @@ pub struct Model {
     pub textures: Vec<Vec<u8>>,
     /// Its Bedrock entity runtime id.
     pub rid: i32,
+    /// The entity type Bedrock draws it with, which is one for a whole family (`families`),
+    /// and which of the family it is.
+    pub actor: String,
+    pub skin: usize,
 }
 
 fn floats<const N: usize>(v: Option<&Json>) -> Option<[f32; N]> {
@@ -313,12 +336,19 @@ pub fn box_elements(from: [f32; 3], to: [f32; 3]) -> Vec<Element> {
 impl Model {
     pub fn new(id: String, m: &CustomModel, elements: Vec<Element>, k: usize) -> Model {
         Model {
+            actor: id.clone(),
+            skin: 0,
             id,
             elements,
             keys: m.textures.iter().map(|(k, _)| k.clone()).collect(),
             textures: m.textures.iter().map(|(_, png)| png.clone()).collect(),
             rid: FIRST_RID + k as i32,
         }
+    }
+
+    /// Whether it has an entity type of its own, being the only or the first one of its family.
+    pub fn leads(&self) -> bool {
+        self.actor == self.id
     }
 
     fn parts(&self) -> (&str, &str) {
@@ -343,6 +373,26 @@ impl Model {
         data.insert(SPIN, Tag::Float(look.spin));
         s.set_component("custom_data", Tag::Compound(data));
         s
+    }
+}
+
+/// Puts the models whose names differ only in the number they end in (`sea:wave0`, `sea:wave1`)
+/// into families: Bedrock draws a family with one entity type, so that a display can go from
+/// one of them to another without its actor being taken away. `models` are in the order of
+/// their ids.
+pub fn families(models: &mut [Model]) {
+    let mut first: std::collections::HashMap<String, (String, usize)> = std::collections::HashMap::new();
+    for m in models {
+        let stem = m.id.trim_end_matches(|c: char| c.is_ascii_digit());
+        if stem.len() == m.id.len() {
+            continue;
+        }
+        let (leader, count) = first.entry(stem.to_string()).or_insert_with(|| (m.id.clone(), 0));
+        if *count == FAMILY {
+            (*leader, *count) = (m.id.clone(), 0);
+        }
+        (m.actor, m.skin) = (leader.clone(), *count);
+        *count += 1;
     }
 }
 
@@ -575,7 +625,8 @@ pub fn bones_geometry(identifier: &str, bones: &[(&str, &[Element])], material: 
 /// The animation every model shares: the pose bones turn by the pose properties, the spin
 /// bone by its speed (degrees a tick, 20 ticks a second) over the time since the client
 /// first drew it, from where the server said it stood then (the phase), so that every model
-/// follows one clock. See the module documentation for the signs.
+/// follows one clock. Around them all is the bone that goes where the display's translation
+/// says (`glide`). See the module documentation for the signs.
 fn animation() -> Json {
     let spin = |axis: u8, sign: &str| format!("q.property('{AXIS}') == {axis} ? {sign}(q.property('{PHASE}') + q.anim_time * 20 * q.property('{SPIN}')) : 0");
     json!({
@@ -585,6 +636,7 @@ fn animation() -> Json {
                 "loop": true,
                 "animation_length": 3600,
                 "bones": {
+                    "move": { "position": ["v.at_x", "v.at_y", "v.at_z"] },
                     "pose_y": { "rotation": [0, format!("q.property('{POSE_Y}')"), 0] },
                     "pose_x": { "rotation": [format!("-q.property('{POSE_X}')"), 0, 0] },
                     "spin": { "rotation": [spin(0, ""), spin(1, "-"), spin(2, "-")] },
@@ -594,53 +646,132 @@ fn animation() -> Json {
     })
 }
 
+/// What a client works out before it draws a model: the way from where the model is to where
+/// the server last sent it, as long as the server said it takes (Java's display interpolation).
+/// The first place it hears of is where the model is, unless that is the first move of a model
+/// that came at its display's place. Returns what it does once and on every
+/// frame; the latter is skipped for models that never moved, which are nearly all.
+fn glide() -> (String, String) {
+    let once = ["x", "y", "z"].map(|a| format!("v.at_{a}=0;v.from_{a}=0;")).concat() + "v.nth=0;v.since=0;v.way=1;";
+    let mut each = format!("v.new=v.nth!=q.property('{NTH}');");
+    for (a, to) in ["x", "y", "z"].iter().zip(MOVE) {
+        let _ = write!(each, "v.from_{a}=v.new?(v.nth==0&&q.property('{NTH}')!={FIRST_MOVE}?q.property('{to}'):v.at_{a}):v.from_{a};");
+    }
+    let _ = write!(each, "v.since=v.new?q.life_time:v.since;v.nth=q.property('{NTH}');");
+    let _ = write!(each, "v.way=q.property('{GLIDE}')>0?math.clamp((q.life_time-v.since)/q.property('{GLIDE}'),0,1):1;");
+    for (a, to) in ["x", "y", "z"].iter().zip(MOVE) {
+        let _ = write!(each, "v.at_{a}=math.lerp(v.from_{a},q.property('{to}'),v.way);");
+    }
+    (once, format!("q.property('{NTH}')>0?{{{each}}};"))
+}
+
+/// A model's boxes as geometry, in the bones the animation moves.
+fn geometry(id: &str, width: u32, height: u32, cubes: &[Json]) -> Json {
+    let pivot = json!([0, 8, 0]);
+    json!({
+        "description": {
+            "identifier": id,
+            "texture_width": width,
+            "texture_height": height,
+            "visible_bounds_width": 4,
+            "visible_bounds_height": 4,
+            "visible_bounds_offset": [0, 0.5, 0],
+        },
+        "bones": [
+            { "name": "move", "pivot": pivot },
+            { "name": "pose_y", "parent": "move", "pivot": pivot },
+            { "name": "pose_x", "parent": "pose_y", "pivot": pivot },
+            { "name": "spin", "parent": "pose_x", "pivot": pivot, "cubes": cubes },
+        ],
+    })
+}
+
 /// The models' files in the Bedrock resource pack: for each its picture, geometry and
 /// client entity, and the one animation they share.
 pub fn bedrock_files(models: &[Model], files: &mut Vec<(String, Vec<u8>)>) {
     if models.is_empty() {
         return;
     }
-    for m in models {
+    for (k, m) in models.iter().enumerate().filter(|(_, m)| m.leads()) {
         let name = bedrock_name(m);
-        let (sheet, side) = atlas(m);
-        // (As for blocks with such pictures: the other material leaves a pixel out or draws it solid.)
-        let translucent = (0..sheet.h).any(|y| (0..sheet.w).any(|x| (26..=229).contains(&sheet.get(x, y)[3])));
-        let geometry = format!("geometry.flint.{name}");
-        let pivot = json!([0, 8, 0]);
-        let cubes: Vec<Json> = m.elements.iter().map(|e| cube(e, side)).collect();
-        let geo = json!({
-            "format_version": "1.12.0",
-            "minecraft:geometry": [{
-                "description": {
-                    "identifier": geometry,
-                    "texture_width": side,
-                    "texture_height": side * m.textures.len().max(1) as u32,
-                    "visible_bounds_width": 4,
-                    "visible_bounds_height": 4,
-                    "visible_bounds_offset": [0, 0.5, 0],
-                },
-                "bones": [
-                    { "name": "pose_y", "pivot": pivot },
-                    { "name": "pose_x", "parent": "pose_y", "pivot": pivot },
-                    { "name": "spin", "parent": "pose_x", "pivot": pivot, "cubes": cubes },
-                ],
-            }],
-        });
+        // Pictures, geometries and materials that several of a family have are there once.
+        let (mut sheets, mut geometries, mut geos) = (Vec::new(), Vec::new(), Vec::new());
+        let mut skins: [Vec<String>; 3] = Default::default();
+        let mut all: [serde_json::Map<String, Json>; 3] = Default::default();
+        let place = |n: usize| if n == 0 { "default".to_string() } else { format!("skin{n}") };
+        let suffix = |n: usize| if n == 0 { String::new() } else { format!("_{n}") };
+        let family: Vec<&Model> = models[k..].iter().filter(|o| o.actor == m.id).collect();
+        for m in &family {
+            let (sheet, side) = atlas(m);
+            // (As for blocks with such pictures: the other material leaves a pixel out or draws it solid.)
+            let translucent = (0..sheet.h).any(|y| (0..sheet.w).any(|x| (26..=229).contains(&sheet.get(x, y)[3])));
+            let png = sheet.encode_png();
+            let n = sheets.iter().position(|s| *s == png).unwrap_or_else(|| {
+                all[0].insert(place(sheets.len()), json!(format!("textures/entity/flint/{name}{}", suffix(sheets.len()))));
+                sheets.push(png);
+                sheets.len() - 1
+            });
+            skins[0].push(format!("Texture.{}", place(n)));
+            let shape = (side, side * m.textures.len().max(1) as u32, m.elements.iter().map(|e| cube(e, side)).collect::<Vec<Json>>());
+            let n = geometries.iter().position(|g| *g == shape).unwrap_or_else(|| {
+                let id = format!("geometry.flint.{name}{}", suffix(geometries.len()));
+                geos.push(geometry(&id, shape.0, shape.1, &shape.2));
+                all[1].insert(place(geometries.len()), json!(id));
+                geometries.push(shape);
+                geometries.len() - 1
+            });
+            skins[1].push(format!("Geometry.{}", place(n)));
+            // (A family of one has its material under the name every controller knows.)
+            let (key, material) = match translucent {
+                true if family.len() > 1 => ("blended", "entity_alphablend"),
+                true => ("default", "entity_alphablend"),
+                false => ("default", "entity_alphatest"),
+            };
+            all[2].insert(key.into(), json!(material));
+            skins[2].push(format!("Material.{key}"));
+        }
+        let [textures, shapes, materials] = all;
+        let (once, each) = glide();
+        let mut controller = "controller.render.default".to_string();
+        if family.len() > 1 {
+            controller = format!("controller.render.flint.{name}");
+            let of = |array: &str| format!("Array.{array}[q.property('{SKIN}')]");
+            let [pictures, forms, looks] = &skins;
+            let json = json!({
+                "format_version": "1.8.0",
+                "render_controllers": {
+                    controller.as_str(): {
+                        "arrays": {
+                            "textures": { "Array.pictures": pictures },
+                            "geometries": { "Array.shapes": forms },
+                            "materials": { "Array.looks": looks },
+                        },
+                        "geometry": of("shapes"),
+                        "materials": [{ "*": of("looks") }],
+                        "textures": [of("pictures")],
+                    }
+                }
+            });
+            files.push((format!("render_controllers/flint_{name}.json"), to_bytes(&json)));
+        }
         let entity = json!({
             "format_version": "1.10.0",
             "minecraft:client_entity": {
                 "description": {
                     "identifier": m.id,
-                    "materials": { "default": if translucent { "entity_alphablend" } else { "entity_alphatest" } },
-                    "textures": { "default": format!("textures/entity/flint/{name}") },
-                    "geometry": { "default": geometry },
+                    "materials": materials,
+                    "textures": textures,
+                    "geometry": shapes,
                     "animations": { "turn": "animation.flint.model" },
-                    "scripts": { "animate": ["turn"] },
-                    "render_controllers": ["controller.render.default"],
+                    "scripts": { "initialize": [once], "pre_animation": [each], "animate": ["turn"] },
+                    "render_controllers": [controller],
                 }
             }
         });
-        files.push((format!("textures/entity/flint/{name}.png"), sheet.encode_png()));
+        for (n, png) in sheets.into_iter().enumerate() {
+            files.push((format!("textures/entity/flint/{name}{}.png", suffix(n)), png));
+        }
+        let geo = json!({ "format_version": "1.12.0", "minecraft:geometry": geos });
         files.push((format!("models/entity/flint_{name}.geo.json"), to_bytes(&geo)));
         files.push((format!("entity/flint_{name}.entity.json"), to_bytes(&entity)));
     }
@@ -649,7 +780,7 @@ pub fn bedrock_files(models: &[Model], files: &mut Vec<(String, Vec<u8>)>) {
 
 /// The entity properties of a model type, sorted by name as Mojang's server sends them;
 /// a property's index is its place here.
-const PROPERTIES: [&str; 5] = [AXIS, PHASE, POSE_X, POSE_Y, SPIN];
+const PROPERTIES: [&str; 11] = [AXIS, GLIDE, MOVE[0], MOVE[1], MOVE[2], NTH, PHASE, POSE_X, POSE_Y, SKIN, SPIN];
 
 /// The body of SyncActorProperty for one model: its properties' definitions.
 pub fn property_definitions(m: &Model) -> Compound {
@@ -661,12 +792,28 @@ pub fn property_definitions(m: &Model) -> Compound {
         c.insert("max", Tag::Float(max));
         Tag::Compound(c)
     };
-    let mut axis = Compound::new();
-    axis.insert("name", Tag::String(AXIS.into()));
-    axis.insert("type", Tag::Int(0));
-    axis.insert("min", Tag::Int(0));
-    axis.insert("max", Tag::Int(2));
-    let props = vec![Tag::Compound(axis), float(PHASE, 0.0, 360.0), float(POSE_X, 0.0, 360.0), float(POSE_Y, 0.0, 360.0), float(SPIN, -MAX_SPIN, MAX_SPIN)];
+    let whole = |name: &str, max: i32| {
+        let mut c = Compound::new();
+        c.insert("name", Tag::String(name.into()));
+        c.insert("type", Tag::Int(0));
+        c.insert("min", Tag::Int(0));
+        c.insert("max", Tag::Int(max));
+        Tag::Compound(c)
+    };
+    let to = |k: usize| float(MOVE[k], -FARTHEST, FARTHEST);
+    let props = vec![
+        whole(AXIS, 2),
+        float(GLIDE, 0.0, 3600.0),
+        to(0),
+        to(1),
+        to(2),
+        whole(NTH, MOST_MOVES),
+        float(PHASE, 0.0, 360.0),
+        float(POSE_X, 0.0, 360.0),
+        float(POSE_Y, 0.0, 360.0),
+        whole(SKIN, FAMILY as i32 - 1),
+        float(SPIN, -MAX_SPIN, MAX_SPIN),
+    ];
     debug_assert!(PROPERTIES.windows(2).all(|w| w[0] < w[1]));
     let mut c = Compound::new();
     c.insert("properties", Tag::List(10, props));
@@ -674,20 +821,61 @@ pub fn property_definitions(m: &Model) -> Compound {
     c
 }
 
-/// A model actor's properties as AddActor and SetActorData carry them: the axis as the
-/// one whole-number property, then the phase, pose and spin. `seen` is when (`wall_ticks`)
-/// this client first drew the model: its animation counts from then, so the phase is where
-/// the clock stood at that moment, and the model stands as the clock says now.
-pub fn write_properties(b: &mut Vec<u8>, look: &Look, seen: u64) {
-    use crate::net::buf::Put;
-    let spin = look.spin.clamp(-MAX_SPIN, MAX_SPIN);
-    b.uvar(1);
-    b.uvar(0);
-    b.zz32(look.axis as i32);
-    b.uvar(4);
-    for (k, v) in [(1u32, clock_angle(spin, seen)), (2, wrap(look.pose[0])), (3, wrap(look.pose[1])), (4, spin)] {
-        b.uvar(k);
-        b.f32_le(v);
+/// What a client is told of a model beside its place: its properties.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Told {
+    /// The axis, the number of the last move and the skin.
+    whole: [i32; 3],
+    /// The glide, the move, the phase, the pose and the spin.
+    parts: [f32; 8],
+}
+
+/// The places of `Told`'s numbers in `PROPERTIES`.
+const WHOLE: [u32; 3] = [0, 5, 9];
+const PARTS: [u32; 8] = [1, 2, 3, 4, 6, 7, 8, 10];
+
+impl Told {
+    /// A model that stands `at` (in sixteenths of its own size, as the world has its axes) from
+    /// its display's place, turned `yaw` degrees more than its pose. `seen` is when (`wall_ticks`)
+    /// this client first drew the model: its animation counts from then, so the phase is where
+    /// the clock stood at that moment, and the model stands as the clock says now.
+    pub fn new(skin: usize, look: &Look, yaw: f32, at: [f32; 3], seen: u64) -> Told {
+        let spin = look.spin.clamp(-MAX_SPIN, MAX_SPIN);
+        let [x, y, z] = at.map(|v| v.clamp(-FARTHEST, FARTHEST) + 0.0);
+        let moved = at != [0.0; 3];
+        Told {
+            whole: [look.axis as i32, moved as i32, skin as i32],
+            parts: [0.0, x, y, 0.0 - z, clock_angle(spin, seen), wrap(look.pose[0]), wrap(look.pose[1] + yaw), spin],
+        }
+    }
+
+    /// The same model after it was `last`, if it takes `time` seconds from one place to the other.
+    pub fn after(mut self, last: &Told, time: f32) -> Told {
+        self.whole[1] = last.whole[1];
+        self.parts[0] = last.parts[0];
+        if self.parts[1..4] != last.parts[1..4] {
+            self.whole[1] = if last.whole[1] == 0 { FIRST_MOVE } else { last.whole[1] % MOST_MOVES + 1 };
+            self.parts[0] = time.clamp(0.0, 3600.0);
+        }
+        self
+    }
+
+    /// The properties as AddActor and SetActorData carry them: the whole numbers, then the
+    /// others, of each only those that are not as they were `last`.
+    pub fn write(&self, b: &mut Vec<u8>, last: Option<&Told>) {
+        use crate::net::buf::Put;
+        let whole = |i: &usize| last.is_none_or(|l| l.whole[*i] != self.whole[*i]);
+        b.uvar((0..WHOLE.len()).filter(whole).count() as u32);
+        for i in (0..WHOLE.len()).filter(whole) {
+            b.uvar(WHOLE[i]);
+            b.zz32(self.whole[i]);
+        }
+        let part = |i: &usize| last.is_none_or(|l| l.parts[*i] != self.parts[*i]);
+        b.uvar((0..PARTS.len()).filter(part).count() as u32);
+        for i in (0..PARTS.len()).filter(part) {
+            b.uvar(PARTS[i]);
+            b.f32_le(self.parts[i]);
+        }
     }
 }
 
@@ -711,7 +899,7 @@ pub fn actor_identifiers<'a>(models: &[Model], shapes: impl Iterator<Item = &'a 
             list.push(entry(id, rid.parse().unwrap_or(0), bid, egg.parse().unwrap_or(0), summonable.parse().unwrap_or(0)));
         }
     }
-    for m in models {
+    for m in models.iter().filter(|m| m.leads()) {
         list.push(entry(&m.id, m.rid, "", 0, 0));
     }
     for s in shapes {
@@ -856,7 +1044,7 @@ mod tests {
     fn half_clear_pictures_are_blended_on_bedrock() {
         let material = |alpha: u8| {
             let picture = Image::from_rgba(1, 1, &[60, 110, 220, alpha]).unwrap().encode_png();
-            let m = Model { id: "sea:tile".into(), elements: parse(COG, &keys()).unwrap(), keys: keys(), textures: vec![picture.clone(), picture], rid: 0 };
+            let m = Model { id: "sea:tile".into(), elements: parse(COG, &keys()).unwrap(), keys: keys(), textures: vec![picture.clone(), picture], rid: 0, actor: "sea:tile".into(), skin: 0 };
             let mut files = Vec::new();
             bedrock_files(&[m], &mut files);
             let entity = files.iter().find(|f| f.0.starts_with("entity/")).unwrap();
@@ -864,5 +1052,33 @@ mod tests {
             entity["minecraft:client_entity"]["description"]["materials"]["default"].as_str().unwrap().to_string()
         };
         assert_eq!([0, 215, 255].map(material), ["entity_alphatest", "entity_alphablend", "entity_alphatest"]);
+    }
+
+    /// Models whose names differ in the number at their end share one entity type.
+    #[test]
+    fn a_family_of_models_is_one_entity_type_on_bedrock() {
+        let picture = |red: u8, alpha: u8| Image::from_rgba(1, 1, &[red, 110, 220, alpha]).unwrap().encode_png();
+        let one = |id: &str, red: u8, alpha: u8, boxes: usize| {
+            let elements = parse(COG, &keys()).unwrap()[..boxes].to_vec();
+            Model { id: id.into(), elements, keys: keys(), textures: vec![picture(red, alpha); 2], rid: 0, actor: id.into(), skin: 0 }
+        };
+        let mut all = vec![one("sea:rock", 1, 255, 1), one("sea:wave0", 1, 255, 1), one("sea:wave1", 2, 200, 1), one("sea:wave2", 1, 255, 2)];
+        families(&mut all);
+        let of: Vec<(&str, usize, bool)> = all.iter().map(|m| (m.actor.as_str(), m.skin, m.leads())).collect();
+        assert_eq!(of, [("sea:rock", 0, true), ("sea:wave0", 0, true), ("sea:wave0", 1, false), ("sea:wave0", 2, false)]);
+        let mut files = Vec::new();
+        bedrock_files(&all, &mut files);
+        let read = |name: &str| -> Json { serde_json::from_slice(&files.iter().find(|f| f.0 == name).unwrap_or_else(|| panic!("{name}")).1).unwrap() };
+        assert_eq!(files.iter().filter(|f| f.0.starts_with("entity/")).count(), 2);
+        // What two of them have alike is there once.
+        let entity = &read("entity/flint_sea_wave0.entity.json")["minecraft:client_entity"]["description"];
+        assert_eq!(entity["textures"], json!({ "default": "textures/entity/flint/sea_wave0", "skin1": "textures/entity/flint/sea_wave0_1" }));
+        assert_eq!(entity["geometry"], json!({ "default": "geometry.flint.sea_wave0", "skin1": "geometry.flint.sea_wave0_1" }));
+        assert_eq!(read("models/entity/flint_sea_wave0.geo.json")["minecraft:geometry"].as_array().unwrap().len(), 2);
+        let controller = &read("render_controllers/flint_sea_wave0.json")["render_controllers"]["controller.render.flint.sea_wave0"];
+        assert_eq!(controller["arrays"]["textures"]["Array.pictures"], json!(["Texture.default", "Texture.skin1", "Texture.default"]));
+        assert_eq!(controller["arrays"]["geometries"]["Array.shapes"], json!(["Geometry.default", "Geometry.default", "Geometry.skin1"]));
+        assert_eq!(controller["arrays"]["materials"]["Array.looks"], json!(["Material.default", "Material.blended", "Material.default"]));
+        assert_eq!(read("entity/flint_sea_rock.entity.json")["minecraft:client_entity"]["description"]["render_controllers"], json!(["controller.render.default"]));
     }
 }

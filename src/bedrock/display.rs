@@ -32,7 +32,7 @@ use crate::game::mob::decor::moving::Piece;
 use crate::game::mob::types_gen::{id as ty, meta as m};
 use crate::nbt::Tag;
 use crate::net::buf::Put;
-use crate::plugin::models::{Look as ModelLook, Model};
+use crate::plugin::models::{Look as ModelLook, Model, Told};
 use std::sync::Arc;
 
 /// PrimitiveShapes (gophertunnel `IDPrimitiveShapes`).
@@ -94,6 +94,30 @@ pub fn model(d: &Synced) -> Option<(&'static Model, ModelLook)> {
     let Value::Item(item) = d.get(m::ITEM_DISPLAY_ITEM_STACK) else { return None };
     let look = ModelLook::of(item)?;
     Some((crate::plugin::content::get()?.model(&look.model)?, look))
+}
+
+/// The turn of a model's display that its actor does not have: a display that turns at once (it
+/// has no `teleport_duration`) does so on Bedrock too, which would glide an actor round.
+pub fn model_yaw(d: &Synced, yaw: f32) -> f32 {
+    let at_once = d.ty == ty::ITEM_DISPLAY && d.get(m::DISPLAY_POS_ROT_INTERPOLATION_DURATION).as_int() == 0;
+    if at_once && model(d).is_some() { yaw } else { 0.0 }
+}
+
+/// The properties of a plugin model's actor, which a client first drew at `seen`.
+pub fn model_told(d: &Synced, yaw: f32, seen: u64) -> Option<Told> {
+    let (model, look) = model(d)?;
+    let size = model_size(d);
+    let yaw = model_yaw(d, yaw);
+    let [x, y, z] = vec3(d, m::DISPLAY_TRANSLATION, [0.0; 3]).map(|v| if size > 0.0 { v * 16.0 / size } else { 0.0 });
+    let (sin, cos) = yaw.to_radians().sin_cos();
+    Some(Told::new(model.skin, &look, yaw, [x * cos - z * sin, y, x * sin + z * cos], seen))
+}
+
+/// How long a display takes to get to its new transformation, in seconds, if that is what
+/// changed in its data (`dirty`): the time runs from when it was last told to start.
+pub fn glide_time(d: &Synced, dirty: u64) -> f32 {
+    let started = dirty & 1 << m::DISPLAY_TRANSFORMATION_INTERPOLATION_START_DELTA_TICKS != 0;
+    if started { d.get(m::DISPLAY_TRANSFORMATION_INTERPOLATION_DURATION).as_int() as f32 / 20.0 } else { 0.0 }
 }
 
 /// Whether Bedrock clients never hear of an entity. (An empty item display may be given an
@@ -567,23 +591,20 @@ mod tests {
         d.vals[m::DISPLAY_SCALE as usize] = Value::Vec3([4.0; 3]);
         assert_eq!((shift(&d, 0.0, 0.0), look(&d, 0.0, 0.0).unwrap().scale), ([0.0, -2.0, 0.0], 4.0));
         d.vals[m::DISPLAY_SCALE as usize] = Value::Vec3([1.0; 3]);
-        // Properties as AddActor and SetActorData carry them: the axis, then the phase,
-        // pose x and y and the spin, by their places in the sorted list. The phase is where
-        // the clock stood when the client first drew the model.
+        // Properties as AddActor carries them. The phase is where the clock stood when the
+        // client first drew the model.
         let props = |seen: u64| {
             let mut b = Vec::new();
-            crate::plugin::models::write_properties(&mut b, &read, seen);
+            model_told(&d, 0.0, seen).unwrap().write(&mut b, None);
             b
         };
         let want = |phase: f32| {
-            let mut want = vec![1, 0, 4, 4, 1];
-            want.extend(phase.to_le_bytes());
-            want.push(2);
-            want.extend(90f32.to_le_bytes());
-            want.push(3);
-            want.extend(0f32.to_le_bytes());
-            want.push(4);
-            want.extend((-4.5f32).to_le_bytes());
+            // The axis (2), no move and the first skin, by their places in the sorted list.
+            let mut want = vec![3, 0, 4, 5, 0, 9, 0, 8];
+            for (k, v) in [(1, 0.0f32), (2, 0.0), (3, 0.0), (4, 0.0), (6, phase), (7, 90.0), (8, 0.0), (10, -4.5)] {
+                want.push(k);
+                want.extend(v.to_le_bytes());
+            }
             want
         };
         assert_eq!(props(0), want(0.0));
@@ -591,6 +612,34 @@ mod tests {
         assert_eq!(props(10), want(315.0));
         // A model first drawn a minute later stands where the first one has got to then.
         assert_eq!(props(1210), want(crate::plugin::models::clock_angle(-4.5, 1210)));
+        // One put off its place goes there on the client, in sixteenths of its own size, with
+        // Bedrock's z the other way round.
+        d.vals[m::DISPLAY_SCALE as usize] = Value::Vec3([4.0; 3]);
+        d.vals[m::DISPLAY_TRANSLATION as usize] = Value::Vec3([1.0, 2.0, 3.0]);
+        let there = model_told(&d, 0.0, 0).unwrap();
+        assert_eq!(there, Told::new(0, &seen, 0.0, [4.0, 8.0, 12.0], 0));
+        d.vals[m::DISPLAY_TRANSLATION as usize] = Value::Vec3([1.0, 4.0, 3.0]);
+        let mut b = Vec::new();
+        model_told(&d, 0.0, 0).unwrap().after(&there, 0.5).write(&mut b, Some(&there));
+        // Only what is new: the number of the move, the time it takes and the height.
+        let mut new = vec![1, 5, 4, 2, 1];
+        new.extend(0.5f32.to_le_bytes());
+        new.push(3);
+        new.extend(16f32.to_le_bytes());
+        assert_eq!(b, new);
+        // The first move of one that came at its display's place has a number of its own (2).
+        let mut b = Vec::new();
+        there.after(&Told::new(0, &seen, 0.0, [0.0; 3], 0), 0.5).write(&mut b, None);
+        assert_eq!(b[3..5], [5, 4]);
+        // A display that turns at once has its yaw in the pose, and its way off goes round too.
+        let mut b = Vec::new();
+        model_told(&d, 90.0, 0).unwrap().write(&mut b, None);
+        let part = |k: usize| f32::from_le_bytes(b[9 + 5 * k..13 + 5 * k].try_into().unwrap()).round();
+        assert_eq!([1, 2, 3, 6].map(part), [-12.0, 16.0, -4.0, 90.0]);
+        d.vals[m::DISPLAY_POS_ROT_INTERPOLATION_DURATION as usize] = Value::Int(3);
+        assert_eq!((model_yaw(&d, 90.0), model_told(&d, 90.0, 0)), (0.0, model_told(&d, 0.0, 0)));
+        d.vals[m::DISPLAY_TRANSLATION as usize] = Value::Vec3([0.0; 3]);
+        d.vals[m::DISPLAY_SCALE as usize] = Value::Vec3([1.0; 3]);
         // A model no plugin declared is the item that carries it.
         let gone = Model::new("flint_test:gone".into(), &crate::plugin::content::tests::test_model(), Vec::new(), 1);
         d.vals[m::ITEM_DISPLAY_ITEM_STACK as usize] = Value::Item(gone.stack(reg.carrier, &seen));

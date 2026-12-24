@@ -1095,7 +1095,9 @@ fn check_models(declared: &[(String, CustomModel)]) -> Vec<Model> {
         }
     }
     good.sort_by(|a, b| a.0.cmp(&b.0));
-    good.into_iter().enumerate().map(|(k, (id, m, elements))| Model::new(id, m, elements, k)).collect()
+    let mut all: Vec<Model> = good.into_iter().enumerate().map(|(k, (id, m, elements))| Model::new(id, m, elements, k)).collect();
+    models::families(&mut all);
+    all
 }
 
 /// Settle how a block is drawn and what shape it has: a model that cannot be used is
