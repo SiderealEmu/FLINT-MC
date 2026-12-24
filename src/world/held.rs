@@ -73,7 +73,7 @@ impl Held {
     pub fn begun(&self) -> Vec<(ChunkPos, Raw)> {
         let _one = self.world.saving.lock();
         let all = Mutex::new(Vec::new());
-        self.world.save_begun_too(&|pos, raw| all.lock().push((pos, raw.clone())));
+        self.world.save_begun_too(false, &|pos, raw| all.lock().push((pos, raw.clone())));
         all.into_inner()
     }
 }

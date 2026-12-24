@@ -743,6 +743,40 @@ mod tests {
         s.console_command(&format!("op {name}"), false);
     }
 
+    /// Whoever may edit blocks and whoever may not: naming a block does not load the land it
+    /// is in.
+    #[test]
+    fn requests_about_far_blocks_load_nothing() {
+        use crate::game::{ClientAsk, blockfx::Act};
+        let mut s = sim("structblock-far");
+        let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+        for turn in 0..2 {
+            let mut x = 100_000 * (turn + 1);
+            let mut far = || {
+                x += 1000;
+                [x, -60, 0]
+            };
+            let all = [
+                ToGame::JigsawGenerate { id, pos: far(), levels: 1, keep_jigsaws: false },
+                ToGame::SetStructureBlock { id, pos: far(), request: Box::new(request(0, 0, "a", [0; 3], [1; 3])) },
+                ToGame::ExportStructure { id, pos: far(), name: "a".into(), offset: [0; 3], size: [1; 3], entities: false },
+                ToGame::SetTestBlock { id, pos: far(), mode: 0, message: String::new() },
+                ToGame::SetCommandBlock { id, pos: far(), command: "say a".into(), mode: 0, track_output: false, conditional: false, automatic: false },
+                ToGame::Act { id, act: Act::SignText { pos: far(), front: true, lines: Default::default() } },
+                ToGame::Act { id, act: Act::LecternPage { pos: far(), page: 0 } },
+                ToGame::Ask { id, ask: ClientAsk::BlockData { query: 1, pos: far() } },
+                ToGame::PickBlock { id, x: far()[0], y: -60, z: 0, data: true },
+            ];
+            for msg in all {
+                s.handle(msg);
+            }
+            for x in (100_000 * (turn + 1)..).step_by(1000).take(12) {
+                assert!(!s.world.is_loaded(crate::world::ChunkPos::of_block(x, 0)), "{x}");
+            }
+            master(&mut s, id);
+        }
+    }
+
     #[test]
     fn identifiers_take_the_default_namespace() {
         assert_eq!(identifier("house"), Some("minecraft:house".into()));

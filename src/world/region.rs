@@ -515,6 +515,10 @@ impl RegionStore {
         self.frozen = None;
     }
 
+    pub fn is_frozen(&self) -> bool {
+        self.frozen.is_some()
+    }
+
     /// `f` with a region's file, which need not stay open for it.
     fn glance<T>(&mut self, (rx, rz): (i32, i32), f: impl FnOnce(Option<&mut RegionFile>) -> io::Result<T>) -> io::Result<T> {
         if let Some(r) = self.open.get_mut(&(rx, rz)) {

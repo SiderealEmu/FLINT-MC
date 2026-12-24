@@ -2870,11 +2870,12 @@ impl Conn {
         // stands still (stance.rs).
         let stopped = !stale && std::mem::replace(&mut self.stepping, moved) && !moved;
         if self.stage == Stage::Playing && !stale && (moved || turned || stopped || on_ground != self.pos.on_ground) {
+            let near = (pos.x - self.pos.x).abs().max((pos.z - self.pos.z).abs()) <= crate::game::LONGEST_MOVE;
             self.pos = pos;
             let tick = self.clock.moves();
             self.tell_clock(tick);
             self.game.send(ToGame::Move { id: self.id, pos, placed: self.placed, turns: false });
-            if moved {
+            if moved && near {
                 self.update_chunks();
             }
         }
