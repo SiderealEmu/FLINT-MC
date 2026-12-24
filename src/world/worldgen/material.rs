@@ -389,6 +389,8 @@ pub struct State<'r> {
     min_surface: (i64, i32),
     /// See `open_everywhere`.
     open: bool,
+    /// See `dug_to`.
+    dug: i32,
     biome: Option<BiomeId>,
     /// Which biomes the chunk has (`see_biomes`).
     biomes: Vec<BiomeId>,
@@ -446,6 +448,7 @@ impl<'r> State<'r> {
             secondary: (start - 1, 0.0),
             min_surface: (start - 1, 0),
             open: false,
+            dug: i32::MAX,
             biome: None,
             biomes: Vec::new(),
             block_y: 0,
@@ -502,6 +505,12 @@ impl<'r> State<'r> {
         self.open = true;
     }
 
+    /// The surface of this column was dug down to a height for a structure, below which it is still
+    /// surface (`i32::MAX`: it was not). Goes before `update_xz`.
+    pub fn dug_to(&mut self, y: i32) {
+        self.dug = y;
+    }
+
     pub fn min_surface_level(&mut self, ctx: &mut Ctx) -> i32 {
         if self.open {
             return i32::MIN;
@@ -518,7 +527,7 @@ impl<'r> State<'r> {
                 }
                 None => self.prelim.sample_value(ctx, self.block_x, 0, self.block_z),
             };
-            self.min_surface = (self.update_xz, (level as f64).floor() as i32 + self.surface_depth - 8);
+            self.min_surface = (self.update_xz, ((level as f64).floor() as i32 + self.surface_depth - 8).min(self.dug));
         }
         self.min_surface.1
     }

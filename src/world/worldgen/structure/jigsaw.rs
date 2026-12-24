@@ -8,6 +8,7 @@
 //! rebuilding a shape per piece. Surface heights asked for while placing are cached per column.
 
 use super::bb::BoundingBox;
+use super::even::{self, EvenGround, Street};
 use super::piece::{PieceBase, Rotation};
 use super::template::{self, Processor, Settings, json_to_nbt, transform};
 use super::{Gc, Piece};
@@ -433,6 +434,12 @@ pub fn check_structure(j: &Value) -> Result<(), String> {
     if let Some(l) = j.get("flint:level_ground") {
         LevelGround::parse(l)?;
     }
+    if let Some(e) = j.get("flint:even_ground") {
+        EvenGround::parse(e)?;
+        if edge == 0 {
+            return Err("flint:even_ground needs a terrain_adaptation".into());
+        }
+    }
     Ok(())
 }
 
@@ -527,16 +534,28 @@ pub struct JigsawPiece {
     /// The jigsaw block editor's "keep jigsaws": the piece's jigsaw blocks stay as they
     /// are instead of turning into their final state. Not saved (generation never sets it).
     pub keep_jigsaws: bool,
+    /// How high it lies, for a street of a structure with `flint:even_ground`.
+    pub street: Option<Street>,
+    /// That key of its structure.
+    even: Option<Arc<EvenGround>>,
 }
 
 impl JigsawPiece {
     fn new(element: Arc<Element>, pos: P, ground_level_delta: i32, rotation: Rotation, bb: BoundingBox, waterlogging: bool) -> Self {
-        JigsawPiece { b: PieceBase::new("jigsaw", 0, bb), element, pos, ground_level_delta, rotation, junctions: Vec::new(), waterlogging, keep_jigsaws: false }
+        JigsawPiece { b: PieceBase::new("jigsaw", 0, bb), element, pos, ground_level_delta, rotation, junctions: Vec::new(), waterlogging, keep_jigsaws: false, street: None, even: None }
     }
 
     fn move_by(&mut self, dx: i32, dy: i32, dz: i32) {
         self.b.bb.move_by(dx, dy, dz);
         self.pos = self.pos.offset(dx, dy, dz);
+    }
+
+    /// The columns a street lies on.
+    pub fn cells(&self) -> Vec<(i32, i32)> {
+        match &*self.element {
+            Element::Single { location, .. } => even::cells(&template::get(location), self.pos, self.rotation),
+            _ => Vec::new(),
+        }
     }
 }
 
@@ -561,9 +580,17 @@ impl Piece for JigsawPiece {
         if !self.waterlogging {
             t.insert("liquid_settings", Tag::String("ignore_waterlogging".into()));
         }
+        if let Some(s) = &self.street {
+            t.insert("flint:street", s.tag());
+        }
     }
     fn place(&mut self, w: &mut Region, _g: &Generator, r: &mut Random, cbb: &BoundingBox, ref_pos: P) {
         self.element.place(w, self.pos, ref_pos, self.rotation, cbb, r, self.waterlogging, self.keep_jigsaws);
+        if let (Some(street), Some(even)) = (&self.street, &self.even) {
+            street.finish(w, even, &self.cells(), cbb);
+        } else if let (Some(even), Element::Single { .. }) = (&self.even, &*self.element) {
+            even::stand(w, even, &self.b.bb, self.b.bb.min_y + self.ground_level_delta, cbb);
+        }
     }
 }
 
@@ -587,6 +614,11 @@ impl Free {
             && b.max_z <= o.max_z
             && !self.taken.iter().any(|t| t.intersects(b))
     }
+
+    /// Whether nothing is above or below it either.
+    fn clear(&self, b: &BoundingBox) -> bool {
+        !self.taken.iter().any(|t| t.intersects_xz(b.min_x, b.min_z, b.max_x, b.max_z))
+    }
 }
 
 struct Placer<'a, 'b> {
@@ -600,6 +632,7 @@ struct Placer<'a, 'b> {
     /// `SequencedPriorityIterator`: highest priority first, in insertion order within one.
     queue: BTreeMap<i32, VecDeque<(usize, usize, i32)>>,
     heights: HashMap<(i32, i32), i32>,
+    even: Option<Arc<EvenGround>>,
 }
 
 impl Placer<'_, '_> {
@@ -611,6 +644,71 @@ impl Placer<'_, '_> {
     fn height(&mut self, x: i32, z: i32) -> i32 {
         let gc = &*self.gc;
         *self.heights.entry((x, z)).or_insert_with(|| gc.first_free_height(x, z, Hm::WorldSurfaceWg))
+    }
+
+    /// How high the land is round a place, without its small bumps (`flint:even_ground`).
+    fn land(g: &Generator, x: i32, z: i32) -> f32 {
+        const STEP: i32 = LevelGround::STEP;
+        const FAR: f32 = 11.0;
+        let (i, j) = (x.div_euclid(STEP), z.div_euclid(STEP));
+        let (mut sum, mut weights) = (0.0, 0.0);
+        for (i, j) in (i - 1..=i + 2).flat_map(|i| (j - 1..=j + 2).map(move |j| (i, j))) {
+            let away = (((i * STEP - x).pow(2) + (j * STEP - z).pow(2)) as f32).sqrt();
+            if away < FAR {
+                sum += (FAR - away) * g.ground_heights(i * STEP, j * STEP).0 as f32;
+                weights += FAR - away;
+            }
+        }
+        sum / weights
+    }
+
+    /// How high an end of a piece is.
+    fn level(&self, piece: usize, x: i32, z: i32) -> f32 {
+        let p = &self.pieces[piece];
+        match &p.street {
+            Some(s) => s.level(x, z),
+            None => (p.b.bb.min_y + p.ground_level_delta) as f32,
+        }
+    }
+
+    /// The street that `te` would be, from its end at `at` on, where it is as high as what it leaves.
+    fn street(&self, even: &EvenGround, te: &Element, at: &Jigsaw, pos: P, rot: Rotation, all: &[Jigsaw], level: f32) -> Street {
+        let goes_on = |j: &Jigsaw| {
+            let streets = |id: &str| pool(id).is_some_and(|p| p.templates.iter().any(|t| !t.is_empty() && t.projection() == te.projection()));
+            j.front.is_horizontal() && (streets(self.alias(&j.pool)) || pool(self.alias(&j.pool)).is_some_and(|p| streets(&p.fallback)))
+        };
+        let mut ends = vec![(at.pos.add(pos), at.front)];
+        ends.extend(all.iter().filter(|j| j.pos != at.pos && goes_on(j)).map(|j| (j.pos.add(pos), j.front)));
+        // Its width shows where it starts.
+        let (start, out) = ends[0];
+        let cells = match te {
+            Element::Single { location, .. } => even::cells(&template::get(location), pos, rot),
+            _ => Vec::new(),
+        };
+        let aside = |&(x, z): &(i32, i32)| {
+            let (along, aside) = if out.step().0 != 0 { (x - start.x, z - start.z) } else { (z - start.z, x - start.x) };
+            (along == 0).then_some(aside.abs())
+        };
+        let half = cells.iter().filter_map(aside).max().unwrap_or(0);
+        let g = self.gc.g;
+        Street::over(even, &ends, half, level, |x, z| Self::land(g, x, z))
+    }
+
+    /// Whether the land is not too far from where a house would stand, and most of it on the ground.
+    fn fits_land(g: &Generator, max_change: i32, b: &BoundingBox, level: i32) -> bool {
+        let lands = Self::lands(g, b);
+        let off = |h: &i32| level - h;
+        lands.iter().all(|h| off(h).abs() <= max_change) && lands.iter().filter(|h| off(h) > 3).count() * 3 <= lands.len()
+    }
+
+    /// How high the land is in places all over a box, the lowest first.
+    fn lands(g: &Generator, b: &BoundingBox) -> Vec<i32> {
+        const STEP: i32 = LevelGround::STEP;
+        let within = |lo: i32, hi: i32| (lo + STEP / 2).div_euclid(STEP)..=(hi + STEP / 2).div_euclid(STEP);
+        let places = within(b.min_x, b.max_x).flat_map(|i| within(b.min_z, b.max_z).map(move |j| (i, j)));
+        let mut all: Vec<i32> = places.map(|(i, j)| g.ground_heights(i * STEP, j * STEP).0).collect();
+        all.sort_unstable();
+        all
     }
 
     fn next(&mut self) -> Option<(usize, usize, i32)> {
@@ -702,6 +800,9 @@ impl Placer<'_, '_> {
                         let delta_y = sj_local_y - tj_local_y + front.step().1;
                         let target_box_y = if src_rigid && t_rigid {
                             src_box_y + delta_y
+                        } else if self.even.is_some() {
+                            base_height = self.level(src, sj_pos.x, sj_pos.z).round() as i32;
+                            base_height - tj_local_y
                         } else {
                             if base_height == i32::MIN {
                                 base_height = self.height(sj_pos.x, sj_pos.z);
@@ -717,6 +818,26 @@ impl Placer<'_, '_> {
                         }
                         if !self.free[children_free].fits(&tbb) {
                             continue;
+                        }
+                        let mut street = None;
+                        if let Some(even) = self.even.clone() {
+                            if children_free == 0 && !self.free[0].clear(&tbb) {
+                                continue;
+                            }
+                            if t_rigid {
+                                let level = tbb.min_y + if src_rigid { self.pieces[src].ground_level_delta - delta_y } else { tj_local_y };
+                                if !Self::fits_land(self.gc.g, even.max_change, &tbb, level) {
+                                    continue;
+                                }
+                            } else {
+                                let s = self.street(&even, te, tj, tpos, trot, &tjs, self.level(src, sj_pos.x, sj_pos.z));
+                                // (Where it goes no further nothing is asked: it has to end somehow.)
+                                let g = self.gc.g;
+                                if s.goes_on() && s.levels().any(|(x, z, level)| (Self::land(g, x, z) - level).abs() > even.max_change as f32) {
+                                    continue;
+                                }
+                                street = Some(s);
+                            }
                         }
                         let src_gld = self.pieces[src].ground_level_delta;
                         let t_gld = if t_rigid { src_gld - delta_y } else { te.ground_level_delta() };
@@ -746,6 +867,8 @@ impl Placer<'_, '_> {
                             delta_y: -delta_y,
                             dest: src_proj,
                         });
+                        tp.street = street;
+                        tp.even = self.even.clone();
                         self.pieces.push(tp);
                         if depth < self.max_depth {
                             self.queue.entry(priority).or_default().push_back((self.pieces.len() - 1, children_free, depth + 1));
@@ -902,7 +1025,20 @@ pub fn generate(gc: &mut Gc) -> Option<Vec<Box<dyn Piece>>> {
     {
         return None;
     }
-    let outer = BoundingBox::new(
+    // (Only the game's own way of making land can fit it to the village.)
+    let even = EvenGround::of(j).filter(|_| gc.g.own.is_none()).map(Arc::new);
+    if let Some(even) = &even {
+        // Its middle is as high as most of the land there.
+        let lands = Placer::lands(gc.g, &piece.b.bb);
+        let level = lands[lands.len() / 2];
+        piece.move_by(0, level - (piece.b.bb.min_y + piece.ground_level_delta), 0);
+        // (It may be a big square, and without it there is no village.)
+        if !gc.any_biome && !Placer::fits_land(gc.g, even.max_change * 3 / 2, &piece.b.bb, level) {
+            return None;
+        }
+    }
+    let bb = piece.b.bb;
+    let mut outer = BoundingBox::new(
         center_x - max_h,
         (center_y - max_v).max(gc.min_y + pad_bottom),
         center_z - max_h,
@@ -910,6 +1046,12 @@ pub fn generate(gc: &mut Gc) -> Option<Vec<Box<dyn Piece>>> {
         (center_y + max_v + 1).min(gc.max_y() + 1 - pad_top) - 1,
         center_z + max_h,
     );
+    if even.is_some() {
+        // What is further from the chunk it starts in would not be built: a street would just stop.
+        let (x, z) = (gc.cx * 16, gc.cz * 16);
+        let (near, far) = (12 - 8 * 16, 8 * 16 + 15 - 12);
+        outer = BoundingBox::new(outer.min_x.max(x + near), outer.min_y, outer.min_z.max(z + near), outer.max_x.min(x + far), outer.max_y, outer.max_z.min(z + far));
+    }
     let mut placer = Placer {
         gc,
         max_depth,
@@ -920,10 +1062,19 @@ pub fn generate(gc: &mut Gc) -> Option<Vec<Box<dyn Piece>>> {
         free: vec![Free { outer, taken: vec![bb] }],
         queue: BTreeMap::new(),
         heights: HashMap::new(),
+        even,
     };
+    placer.pieces[0].even = placer.even.clone();
     placer.try_placing_children(0, 0, 0);
     while let Some((p, f, d)) = placer.next() {
         placer.try_placing_children(p, f, d);
+    }
+    for p in &mut placer.pieces {
+        if let Some((low, high)) = p.street.as_ref().map(|s| s.span()) {
+            let tall = p.b.bb.y_span();
+            p.b.bb.min_y = low - 1;
+            p.b.bb.max_y = high - 2 + tall;
+        }
     }
     Some(placer.pieces.into_iter().map(|p| Box::new(p) as Box<dyn Piece>).collect())
 }
@@ -964,6 +1115,7 @@ pub fn generate_from_pool(gc: &mut Gc, start_pool: &str, target: &str, max_depth
         free: Vec::new(),
         queue: BTreeMap::new(),
         heights: HashMap::new(),
+        even: None,
     };
     if max_depth > 0 {
         let (min_y, max_y) = (placer.gc.min_y, placer.gc.max_y());
@@ -1022,7 +1174,7 @@ mod tests {
 }
 
 /// The piece as it was saved.
-pub fn read(_id: &str, c: &Compound) -> Option<Box<dyn Piece>> {
+pub fn read(structure: &Value, c: &Compound) -> Option<Box<dyn Piece>> {
     let at = |k: &str| c.int(k).unwrap_or(0) as i32;
     let element = Element::parse(&crate::world::dimgen::to_json(c.get("pool_element")?), None).map_err(|e| log::warn!("a saved structure's piece: {e}")).ok()?;
     let junctions = c.list("junctions").unwrap_or(&[]).iter().filter_map(|t| {
@@ -1040,5 +1192,10 @@ pub fn read(_id: &str, c: &Compound) -> Option<Box<dyn Piece>> {
         junctions: junctions.collect(),
         waterlogging: c.str("liquid_settings") != Some("ignore_waterlogging"),
         keep_jigsaws: false,
+        street: match c.get("flint:street") {
+            Some(Tag::Compound(s)) => Street::read(s),
+            _ => None,
+        },
+        even: EvenGround::of(structure).map(Arc::new),
     }))
 }
