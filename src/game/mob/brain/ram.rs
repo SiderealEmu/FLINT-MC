@@ -44,7 +44,7 @@ pub struct Rammer {
 /// kept as their attack pose.
 fn head_down(m: &mut Mob, cx: &mut Cx, down: bool) {
     cx.push(Action::EntityEvent { id: m.id, event: if down { 58 } else { 59 } });
-    m.data.set_attack_pose(down as u8, false, 0);
+    m.data.set_attack_pose(down as u8, false);
 }
 
 static SNAPS_HORN: BlockTag = BlockTag::new("snaps_goat_horn");

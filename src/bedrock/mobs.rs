@@ -260,7 +260,6 @@ pub mod ev {
     pub const DRAGON_START_DEATH_ANIM: u8 = 37;
     /// A mob or an armour stand landed hard.
     pub const GROUND_DUST: u8 = 38;
-    pub const DEATH_SMOKE_CLOUD: u8 = 61;
     /// The lead came off (the client stops drawing it).
     pub const REMOVE_LEASH: u8 = 63;
     pub const TALISMAN_ACTIVATE: u8 = 65;
@@ -353,7 +352,6 @@ pub fn actor_event(java: u8) -> Option<u8> {
         35 => ev::TALISMAN_ACTIVATE,
         38 => ev::TREASURE_HUNT,
         56 => ev::WETNESS_STOP,
-        60 => ev::DEATH_SMOKE_CLOUD,
         // A warden's tendrils (62, its sonic boom, is an actor flag).
         61 => ev::VIBRATION_DETECTED,
         _ => return None,
@@ -1205,16 +1203,11 @@ fn metadata_as(d: &Synced, id: i32, rot: [f32; 2], own_hand: bool) -> Meta {
         set(bf::FACING_TARGET_TO_RANGE_ATTACK, d.ranged);
     }
     if t.is_a(base::ABSTRACTSKELETON) {
-        // Geyser: an aggressive skeleton targets itself so Bedrock raises its arms, and aims
-        // when it holds its bow.
+        // It aims while it holds its bow.
         let aggressive = d.get(m::MOB_MOB_FLAGS).as_byte() & mob_flag::AGGRESSIVE != 0;
-        out.put(key::TARGET, META_T_I64, |b| b.zz64(if aggressive { id as i64 } else { 0 }));
         set(bf::FACING_TARGET_TO_RANGE_ATTACK, aggressive && d.ranged);
     }
     if t.is_a(base::HOGLINBASE) {
-        // Geyser: hoglins and zoglins always have a target, or Bedrock never plays their
-        // attack animation.
-        out.put(key::TARGET, META_T_I64, |b| b.zz64(id as i64));
         // Players hit these in a box wider than the one they walk with (BDS 1.26.71).
         let hit = hit_box(if is_baby(d) { (0.5, 0.075, 0.925) } else { (1.0, 0.125, 1.875) });
         out.put(key::HIT_BOX, META_T_NBT, |b| crate::nbt::write_bedrock_network(&hit, b));
@@ -1224,29 +1217,22 @@ fn metadata_as(d: &Synced, id: i32, rot: [f32; 2], own_hand: bool) -> Meta {
         set(bf::SHAKING, d.shaking);
     }
     if matches!(d.ty, ty::PIGLIN | ty::PIGLIN_BRUTE) {
-        // Geyser: an aggressive piglin targets itself (with variant 1, below, that is what
-        // plays Bedrock's melee attack animation); one turning into a zombified piglin shakes.
-        let aggressive = d.get(m::MOB_MOB_FLAGS).as_byte() & mob_flag::AGGRESSIVE != 0;
-        out.put(key::TARGET, META_T_I64, |b| b.zz64(if aggressive { id as i64 } else { 0 }));
+        // Geyser: one turning into a zombified piglin shakes.
         set(bf::SHAKING, d.shaking);
     }
     if d.ty == ty::PIGLIN {
-        // Geyser's PiglinEntity: pulling the crossbow's string, holding it loaded (charged
-        // and "using" it), dancing, and looking at gold in its off hand.
-        let charging = d.get(m::PIGLIN_IS_CHARGING_CROSSBOW).as_bool();
-        set(bf::CHARGING, charging && !d.charged);
+        // BDS 1.26.71 (script `deeds`): its crossbow is a pillager's, below. Geyser: dancing, and
+        // looking at gold in its off hand.
         set(bf::CHARGED, d.charged);
-        set(bf::USING_ITEM, d.charged);
+        set(bf::FACING_TARGET_TO_RANGE_ATTACK, d.charged);
         set(bf::DANCING, d.get(m::PIGLIN_IS_DANCING).as_bool());
         set(bf::ADMIRING, d.admiring);
-        out.put(key::CHARGE_AMOUNT, META_T_BYTE, |b| b.u8(if d.charged { 127 } else if charging { 64 } else { 0 }));
+        out.put(key::CHARGE_AMOUNT, META_T_BYTE, |b| b.u8(d.charge));
     }
     if matches!(d.ty, ty::PILLAGER | ty::VINDICATOR | ty::RAVAGER | ty::EVOKER | ty::VEX) {
-        // BDS 1.26.71 (probe `illager` in tools/bedrock_diff): the target as Target; a
-        // vindicator with one is angry; a ravager's bite is a delayed attack; a pillager
+        // BDS 1.26.71 (probe `illager` in tools/bedrock_diff): a vindicator with a target is angry; a ravager's bite is a delayed attack; a pillager
         // drawing its crossbow uses it (the living flag, above) with ChargeAmount rising to
-        // 127, and holds it loaded as charged and aiming.
-        out.put(key::TARGET, META_T_I64, |b| b.zz64(d.target as i64));
+        // 127, and holds it loaded as charged and aiming, with ChargeAmount 0 again.
         // (Java's aggressive flag drops whenever its path ends next to the target: BDS keeps
         // Angry on while it has one.)
         set(bf::ANGRY, d.ty == ty::VINDICATOR && d.target != 0);
@@ -1254,7 +1240,7 @@ fn metadata_as(d: &Synced, id: i32, rot: [f32; 2], own_hand: bool) -> Meta {
         if d.ty == ty::PILLAGER {
             set(bf::CHARGED, d.charged);
             set(bf::FACING_TARGET_TO_RANGE_ATTACK, d.charged);
-            out.put(key::CHARGE_AMOUNT, META_T_BYTE, |b| b.u8(if d.charged { 127 } else { d.charge }));
+            out.put(key::CHARGE_AMOUNT, META_T_BYTE, |b| b.u8(d.charge));
         }
     }
     if d.ty == ty::HAPPY_GHAST {
@@ -1370,7 +1356,6 @@ fn metadata_as(d: &Synced, id: i32, rot: [f32; 2], own_hand: bool) -> Meta {
         // box comes from the same data, which is why width and height, below, never change.)
         set(bf::COLLIDABLE, true);
         set(bf::FACING_TARGET_TO_RANGE_ATTACK, d.target != 0);
-        out.put(key::TARGET, META_T_I64, |b| b.zz64(d.target as i64));
         out.put(key::SHULKER_PEEK, META_T_I32, |b| b.zz32(d.get(m::SHULKER_PEEK).as_byte() as i32));
         out.put(key::SHULKER_ATTACH_FACE, META_T_BYTE, |b| b.u8(d.get(m::SHULKER_ATTACH_FACE).as_int() as u8));
         out.put(key::SHULKER_ATTACHED, META_T_I16, |b| b.i16_le(1));
@@ -1392,7 +1377,6 @@ fn metadata_as(d: &Synced, id: i32, rot: [f32; 2], own_hand: bool) -> Meta {
         let now = d.get(m::ENTITY_POSE).as_int();
         set(bf::FACING_TARGET_TO_RANGE_ATTACK, now == pose::SHOOTING);
         set(bf::JUMP_GOAL, matches!(now, pose::INHALING | pose::LONG_JUMPING));
-        out.put(key::TARGET, META_T_I64, |b| b.zz64(d.target as i64));
         out.put(key::FALL_DAMAGE_MULTIPLIER, META_T_F32, |b| b.f32_le(0.0));
     }
     if d.ty == ty::CREAKING {
@@ -1402,7 +1386,6 @@ fn metadata_as(d: &Synced, id: i32, rot: [f32; 2], own_hand: bool) -> Meta {
         set(bf::FIRE_IMMUNE, heart_bound);
         set(bf::BODY_ROTATION_BLOCKED, twitching || !d.get(m::CREAKING_CAN_MOVE).as_bool());
         set(bf::TIMER_FLAG_1, twitching);
-        out.put(key::TARGET, META_T_I64, |b| b.zz64(d.target as i64));
     }
     if d.ty == ty::WARDEN {
         // BDS 1.26.71.
@@ -1415,7 +1398,6 @@ fn metadata_as(d: &Synced, id: i32, rot: [f32; 2], own_hand: bool) -> Meta {
         set(bf::SNIFFING, now == pose::SNIFFING);
         set(bf::ROARING, now == pose::ROARING);
         set(bf::SONIC_BOOM, d.lifetime > 0);
-        out.put(key::TARGET, META_T_I64, |b| b.zz64(d.target as i64));
         out.put(key::AMBIENT_SOUND_INTERVAL, META_T_F32, |b| b.f32_le(2.0));
         out.put(key::AMBIENT_SOUND_INTERVAL_RANGE, META_T_F32, |b| b.f32_le(4.0));
         let voice = match Level::of(anger) {
@@ -1470,9 +1452,27 @@ fn metadata_as(d: &Synced, id: i32, rot: [f32; 2], own_hand: bool) -> Meta {
         set(bf::IGNITED, d.get(m::CREEPER_SWELL_DIR).as_int() == 1 || lit);
         set(bf::POWERED, d.get(m::CREEPER_IS_POWERED).as_bool());
     }
+    // BDS 1.26.71 (script `deeds` of tools/bedrock_diff): every mob says whom it is after, which
+    // is what many of its movements go by. (These say more, or another one, with it.)
+    if t.is_a(base::MOB) && !matches!(d.ty, ty::FROSTBITE | ty::ILLUSIONER | ty::GUARDIAN | ty::ELDER_GUARDIAN | ty::FROG | ty::WITHER) {
+        out.put(key::TARGET, META_T_I64, |b| b.zz64(d.target as i64));
+    }
+    // Some are angry meanwhile, and those that shoot face their target.
+    let hunts = d.target != 0;
+    if t.is_a(base::LLAMA) || t.is_a(base::ABSTRACTNAUTILUS) || t.is_a(base::HOGLINBASE) || matches!(d.ty, ty::PIGLIN | ty::PIGLIN_BRUTE | ty::ZOMBIFIED_PIGLIN | ty::SILVERFISH | ty::POLAR_BEAR | ty::PANDA | ty::DOLPHIN) {
+        set(bf::ANGRY, hunts);
+    }
+    if t.is_a(base::LLAMA) || matches!(d.ty, ty::BLAZE | ty::GHAST | ty::WITCH | ty::SNOW_GOLEM) {
+        set(bf::FACING_TARGET_TO_RANGE_ATTACK, hunts);
+    }
     if d.ty == ty::BLAZE {
         // Geyser: a charged blaze (about to shoot) burns.
-        set(bf::ON_FIRE, d.get(m::BLAZE_FLAGS).as_byte() & 1 != 0);
+        let charged = d.get(m::BLAZE_FLAGS).as_byte() & 1 != 0;
+        set(bf::ON_FIRE, charged);
+        set(bf::CHARGED, charged);
+    }
+    if d.ty == ty::GHAST {
+        set(bf::CHARGED, d.get(m::GHAST_IS_CHARGING).as_bool());
     }
     if d.ty == ty::ENDERMAN {
         // The open-mouthed look Java shows while it has a target (`isCreepy`).
@@ -3505,6 +3505,37 @@ mod tests {
         let sent = metadata(d, 9, [0.0; 2]);
         let e = sent.entries.iter().find(|e| e.0 == key::FLAGS).unwrap();
         crate::net::buf::Reader::new(&sent.values[e.2.clone()]).zz64().unwrap() as u64
+    }
+
+    /// What a mob after somebody shows (BDS 1.26.71, script `deeds` of tools/bedrock_diff).
+    #[test]
+    fn who_hunts_is_angry_and_who_shoots_takes_aim() {
+        let two = |d: &Synced| {
+            let sent = metadata(d, 9, [0.0; 2]);
+            let e = sent.entries.iter().find(|e| e.0 == key::FLAGS_TWO).unwrap();
+            crate::net::buf::Reader::new(&sent.values[e.2.clone()]).zz64().unwrap() as u64
+        };
+        let shows = |kind: u16, target: i32| {
+            let mut d = Synced::new(kind);
+            d.target = target;
+            (flags_of(&d) >> bf::ANGRY & 1 != 0, two(&d) >> (bf::FACING_TARGET_TO_RANGE_ATTACK - 64) & 1 != 0)
+        };
+        for (kind, hunting) in [
+            (ty::HOGLIN, (true, false)),
+            (ty::PIGLIN, (true, false)),
+            (ty::POLAR_BEAR, (true, false)),
+            (ty::LLAMA, (true, true)),
+            (ty::GHAST, (false, true)),
+            (ty::BLAZE, (false, true)),
+            (ty::WITCH, (false, true)),
+            (ty::SNOW_GOLEM, (false, true)),
+            (ty::ZOMBIE, (false, false)),
+        ] {
+            assert_eq!((shows(kind, 0), shows(kind, 5)), ((false, false), hunting), "{kind}");
+        }
+        let mut d = Synced::new(ty::GHAST);
+        d.vals[m::GHAST_IS_CHARGING as usize] = Value::Bool(true);
+        assert!(flags_of(&d) >> bf::CHARGED & 1 != 0);
     }
 
     #[test]

@@ -26,12 +26,12 @@ fn chunk_save_bench() {
             let n = chunks.len();
             // (Laid out as they are around players.)
             let chunks: Vec<_> = chunks.into_iter().map(|(p, mut c)| (p, { c.settle(); c })).collect();
-            let mut best = [Duration::MAX; 7];
+            let mut best = [Duration::MAX; 8];
             let (mut raw, mut stored) = (0, 0);
             for round in 0..5 {
                 let _ = std::fs::remove_dir_all(&dir);
                 let mut store = RegionStore::new(dir.clone());
-                let mut took = [Duration::ZERO; 7];
+                let mut took = [Duration::ZERO; 8];
                 (raw, stored) = (0, 0);
                 let mut time = |k: usize, t: Instant| took[k] += t.elapsed();
                 for ((x, z), c) in &chunks {
@@ -64,10 +64,15 @@ fn chunk_save_bench() {
                     let bytes = packed.unpack().unwrap();
                     time(5, t);
                     let t = Instant::now();
-                    let tags = nbt::read_root(&bytes).unwrap();
-                    let mut back = Chunk::read_nbt(&tags, dim).unwrap();
-                    back.take_extra(tags);
+                    let (rest, sections) = super::read::chunk(&bytes).unwrap();
+                    let mut back = Chunk::read(&rest, &sections, dim).unwrap();
+                    back.take_extra(rest);
                     time(6, t);
+                    let t = Instant::now();
+                    let tags = nbt::read_root(&bytes).unwrap();
+                    drop(Chunk::read_nbt(&tags, dim).unwrap());
+                    drop(tags);
+                    time(7, t);
                     if round == 0 {
                         for (a, b) in dim.section_range().map(|s| (&c.sections[s], &back.sections[s])) {
                             assert!((0..4096).all(|i| a.blocks.get(i) == b.blocks.get(i) && a.biomes.get(i) == b.biomes.get(i)), "{name} {x} {z}");
@@ -81,8 +86,8 @@ fn chunk_save_bench() {
             }
             let us = |k: usize| best[k].as_secs_f64() * 1e6 / n as f64;
             eprintln!(
-                "{name} seed {seed}: {n} chunks, {} -> {} bytes; save: tags {:.0}, bytes {:.0}, compress {:.0}, file {:.0} = {:.0} us; load: file {:.0}, unpack {:.0}, chunk {:.0} = {:.0} us",
-                raw / n, stored / n, us(0), us(1), us(2), us(3), us(0) + us(1) + us(2) + us(3), us(4), us(5), us(6), us(4) + us(5) + us(6)
+                "{name} seed {seed}: {n} chunks, {} -> {} bytes; save: tags {:.0}, bytes {:.0}, compress {:.0}, file {:.0} = {:.0} us; load: file {:.0}, unpack {:.0}, chunk {:.0} = {:.0} us (chunk by way of tags: {:.0})",
+                raw / n, stored / n, us(0), us(1), us(2), us(3), us(0) + us(1) + us(2) + us(3), us(4), us(5), us(6), us(4) + us(5) + us(6), us(7)
             );
         }
     }

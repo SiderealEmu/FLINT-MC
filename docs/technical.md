@@ -81,6 +81,14 @@ what it sends.
   new land: 266 MB at the peak before, 244 MB now. All cubes of a chunk lie in one block of memory
   that its copies share ([`src/world/bricks.rs`](../src/world/bricks.rs)): as some thirty blocks
   of all sizes they left gaps between them.
+- **A loaded chunk is two pieces of memory.** The palettes lie behind the cubes they belong to,
+  the height maps beside them, and a section of one block is just that block's number
+  ([`src/world/slim.rs`](../src/world/slim.rs)); it used to be some forty pieces a chunk, most
+  of them a few bytes long. The villages and mines that reach into a chunk are kept compressed until somebody
+  asks ([`src/world/extra.rs`](../src/world/extra.rs)). And a saved chunk is read straight from
+  the bytes of its file ([`src/world/read.rs`](../src/world/read.rs)), without building a tree of
+  tags first, and cut into cubes before the next one is read. Thirty players far
+  apart in explored land: 505 MB before, 440 MB now, and 690 and 610 MB at the peak.
 - **The edge of explored land stays packed until it is needed.** To go on with the land beside a
   chunk, the generator has to know which of the 48 chunks around it exist, and how far they were
   made. It used to open all of them, for every player at once. Now each stays the few kilobytes
@@ -2008,6 +2016,17 @@ server can make a game show more. A view of 96 chunks is 29,000 of them, eight t
 after it was last sent, and a player asks for 1,024 at a time, so that players who come to new
 land at the same time take turns.
 
+**Flying faster than land can be made.** What a player sees fills evenly on every side of them,
+the nearest first: surface chunks still to be made are put in order anew five times a second as
+players move, and those nobody sees any more are given up (`Pipeline::follow`). For a player who is
+in the next chunk within a second and still waits for more than a row of their view, two more
+things hold until they slow down (`Viewer::hurries`, `Far::behind`): a chunk near them is shown as
+it looks from afar until the real one is there, and the real chunks only they are near wait, as
+the player will be past them soon. Measured with `nethernet_bot farfly`, a view of 28 chunks and
+70 blocks a second over new land, the server on 2 cores: 84% of what lies straight ahead is there
+at any time, 81% of what lies aslant and 83% of what lies beside, where it was 19%, 24% and 41%
+with everything made in the order it was asked for. At 22 blocks a second it was and is 99%.
+
 **No flashing.** Bedrock seems to throw a chunk away and draw it anew when it is sent whole a
 second time, which looks like a flash at the edge of the real chunks as one walks. So a Bedrock
 player is only told of the blocks that differ (`world/reveal.rs` finds them,
@@ -3055,7 +3074,9 @@ identity, so a login naming a player who is already on the console is taken as a
   told of (Bedrock). `nethernet_bot farwalk` walks through a wide view and then compares every
   block near it with those a player gets who has just joined there. `nethernet_bot cavefly` flies
   through the longest cave it finds and looks in 1,500 directions at every step: at most 1
-  look in 2,000 may end at rock that is a cave on a second server without far terrain. `nethernet_bot farview` (Bedrock) asks for 96
+  look in 2,000 may end at rock that is a cave on a second server without far terrain. `nethernet_bot farfly`
+  flies fast over new land and shows how much of the view is there straight ahead, to the sides and
+  behind. `nethernet_bot farview` (Bedrock) asks for 96
   chunks, times them, and has a tower built 72 chunks away, of which every block must arrive.
   Unit tests: a tower at the side of a chunk is there from afar and the packet is under half
   the size; a house with a window keeps its inside and a closed one does not

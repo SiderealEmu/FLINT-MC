@@ -308,7 +308,7 @@ impl Behavior for Wither {
     fn tick(&self, m: &mut Mob, _cx: &mut Cx) {
         // Bedrock is told whether arrows bounce off.
         let shield = powered(m);
-        m.data.set_attack_pose(shield as u8, false, 0);
+        m.data.set_attack_pose(shield as u8, false);
     }
     fn perform_ranged_attack(&self, m: &mut Mob, cx: &mut Cx, target: i32, _power: f32) {
         if let Some(t) = cx.scene.get(target).cloned() {

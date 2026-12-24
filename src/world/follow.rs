@@ -124,7 +124,7 @@ impl Follow {
 pub fn find(c: &Chunk, [cx, cz]: [i32; 2], states: &States, most: usize) -> Vec<([i32; 3], u16)> {
     let mut found = Vec::new();
     for (s, section) in c.sections.iter().enumerate() {
-        if !section.blocks.may_have(&|state| states.has(state)) {
+        if !section.blocks.may_have(|state| states.has(state)) {
             continue;
         }
         for i in 0..4096 {

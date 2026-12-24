@@ -215,10 +215,7 @@ pub fn kind_of(state: u16) -> Option<Kind> {
 
 /// `LevelChunkSection.maybeHas(PoiTypes::hasPoi)`: whether the palette lists one.
 fn may_have(b: &Blocks) -> bool {
-    match b {
-        Blocks::Single(s) => kind_of(*s).is_some(),
-        Blocks::Paletted { palette, .. } => palette.iter().any(|&s| kind_of(s).is_some()),
-    }
+    b.may_have(|s| kind_of(s).is_some())
 }
 
 /// `PoiManager.Occupancy`.
