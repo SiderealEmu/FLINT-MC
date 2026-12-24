@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.95.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.96.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [JavaScript and TypeScript](js/README.md), one for
 [Python](python/README.md), and example plugins.
 
@@ -430,11 +430,11 @@ of these again".
 | `on_chat` | a chat message | yes, or rewrite it (`ChatOutcome::Rewrite`) |
 | `on_command`, `on_complete` | one of your commands is used, or tab-completed (Java) | `Cancel` shows the usage |
 | `on_player_command` | a player runs any command, vanilla ones too | yes |
-| `on_block_break`, `on_block_place` | a player breaks or places a block (`face`: the side of the clicked block a new one goes against) | yes |
+| `on_block_break`, `on_block_place` | a player breaks or places a block, or pours out a bucket (`face`: the side of the clicked block a new one goes against) | yes |
 | `on_block_drops`, `on_entity_drops` | a block that goes, or a mob that dies, is about to drop its items and experience (see [what is left behind](#what-is-left-behind)) | `DropsOutcome::Cancel` (nothing drops), or other drops (`Change`) |
 | `on_block_hit` | a player hits a block, which starts to dig it (`face`: the side they hit) | yes (the block stays whole) |
 | `on_shown_block_click` | a player clicked on a block that only they are shown (`attack`: with the button that hits) | |
-| `on_interact` | a player uses an item or right-clicks a block (`server::clicked()` tells which side, and where on it) | yes |
+| `on_interact` | a player uses an item or right-clicks a block (`server::clicked()` tells which side, and where on it; for a bucket or a boat used in the air, where it will act) | yes |
 | `on_interact_entity` | a player right-clicks a mob or another entity | yes |
 | `on_move` | a player moved (every movement packet, so keep it quick) | yes (they are put back) |
 | `on_toggle_sneak` | a player starts or stops sneaking | |
@@ -496,11 +496,13 @@ of these again".
 | `on_fish` | a player reels in a catch | `FishOutcome::Cancel` (an empty hook), or another item (`Replace`) |
 | `on_fish_wait` | a bobber starts to wait for a fish (`ticks`, with Lure counted) | another wait (`FishWaitOutcome::Change`) |
 | `on_launch` | a player or a mob shot or threw a projectile, which is on its way (change its speed or its data right there) | yes (it is gone) |
-| `on_projectile_hit` | an arrow, trident, snowball or other projectile hit a block or an entity (`ProjectileHit`) | it flies on through the entity as if nobody were there; a block does nothing (a target gives no signal, a pot does not break), but still stops it |
+| `on_projectile_hit` | an arrow, trident, snowball or other projectile hit a block or an entity (`ProjectileHit`) | it flies on through the entity as if nobody were there; a block does nothing (a target gives no signal, a pot does not break), but still stops it, and a potion, an egg, a pearl or a wind charge breaks without doing anything |
 | `on_portal` | a player, mob or item is about to go through a portal (`to` is where it leads) | yes (it stays) |
+| `on_portal_open` | a portal is about to be made: somebody lit its frame, or needs one at the other end (`blocks` are all that change for it) | yes |
 | `on_sign_change` | a player finished writing on a sign | yes, or other lines (`SignOutcome::Rewrite`) |
 | `on_book_sign` | a player is signing a book and quill | yes (it stays a book and quill) |
 | `on_explode` | something is about to explode | `Cancel`, or `KeepBlocks` (hurts, breaks nothing) |
+| `on_push` | a blast, a wind charge or a mace's smash is about to push somebody or something, hurt or not | yes (it stays where it is) |
 | `on_block_change` | a block is about to change by itself (see below) | yes |
 | `on_tree_grow` | a sapling, a mushroom or a fungus is about to turn into a tree (`blocks` are all that will change; `player` used bone meal on it) | yes (it stays, and tries again some other time) |
 | `on_piston` | a piston is about to push or pull blocks (`blocks` are where they are now) | yes (nothing moves) |
@@ -541,12 +543,18 @@ block before and after and a `BlockCause`:
 | `RandomTick` | crops and saplings growing, fire spreading, ice melting, leaves decaying |
 | `BlockTick` | redstone parts switching, fire burning out, furnaces lighting, farmland drying |
 | `Fluid` | water and lava flowing or drying up |
-| `Entity` | sand landing, an enderman taking a block, a mob trampling crops |
+| `Entity` | sand landing, an enderman taking a block, a mob or a player trampling crops, boots that freeze water |
 | `Explosion` | each block an explosion breaks |
+| `Deed` | what a player does further away than where they clicked: plants from bone meal, a sponge's water, a dragon egg that jumps |
 | `Piston`, `Other` | pistons, commands and everything else: reported, but not cancellable (stop a piston with `on_piston`) |
 
 Blocks that players break or place come through `on_block_break` and `on_block_place`
 instead, and blocks a plugin changes are not reported back to plugins.
+
+`server::get_origin()` tells, inside such an event, what is behind it: `block` is the block whose turn
+it is (the water that flows on, the fire that spreads, the catalyst under the sculk) and `entity` whoever
+does it (the player who walks over the farmland, the mob, or for an explosion the player who lit the
+TNT). See [protecting land](#protecting-land).
 
 ### Breaking blocks for a player
 
@@ -732,7 +740,8 @@ own](#worlds-of-your-own)), and calls work in any of them.
   repeater gives from its front and hears its back),
   `block_hardness` and `get_block_info` (hardness, tool, light and more of any block or
   state), `block_boxes` (the boxes it is made of: what one bumps into, or what one aims at),
-  `break_block_as` (see [below](#breaking-blocks-for-a-player)), `show_cracks`, `clicked` (the side of a block being clicked). Many blocks at once:
+  `break_block_as` (see [below](#breaking-blocks-for-a-player)), `show_cracks`, `clicked` (the side of a block being clicked),
+  `other_half` (where the rest of a bed, a door, a large chest is). Many blocks at once:
   `read_blocks` and `set_blocks` (see [below](#many-blocks-at-once)); files of WorldEdit, Litematica and
   others: `read_building`, `write_building` (see [below](#buildings-from-other-programs)); `read_chunk`,
   `changed_chunks`, `saved_chunks` (see [whole chunks](#whole-chunks)).
@@ -3838,6 +3847,36 @@ cancelled there. `raid.raiders` are entities of the wave that are still in it, t
 them something; `raid.heroes` are the UUIDs of the players who killed one. The example
 [`watchman`](examples/watchman/src/lib.rs) announces the waves and rewards the heroes.
 
+### Protecting land
+
+Land that strangers cannot change is asked of plugins more than anything else, and it has many doors: a
+bucket, a boat, a bow from afar, a bed whose other half lies across the border, bone meal, a piston or
+water from next door. The example [`claims`](examples/claims/src/lib.rs) shuts them all. Flint's own
+tests have a stranger try every item on every kind of block and creature in such a claim, and all sorts
+of things next door, so it is a good place to start from. What it hears of:
+
+- **What players do with their hands:** `on_block_break`, `on_block_hit`, `on_block_place`, `on_interact`,
+  `on_interact_entity`, `on_plate_press`, `on_mount`. In `on_interact` look at the clicked block and at the
+  one in front of the clicked side (`server::clicked()`): a painting or fire goes there.
+  `server::other_half(pos, &block)` is where the head of a bed, the upper part of a door or the second chest of
+  a large one is, which may lie on the other side of the border.
+- **What they do from afar:** `on_projectile_hit`, `on_entity_damage` (`attacker`), `on_push`.
+- **What the world does:** `on_block_change`, `on_piston`, `on_dispense`, `on_hopper_move`,
+  `on_tree_grow`, `on_portal_open`. Here the question is where it comes from:
+
+```rust
+fn on_block_change(&mut self, pos: BlockPos, _old: String, _new: String, cause: BlockCause) -> Outcome {
+    let from = server::get_origin();
+    if let Some(player) = from.entity.and_then(|e| server::get_player(e.id)) {
+        return Outcome::allow_if(self.may(&player, pos)); // jumps on the crops, freezes the pond, has bone meal
+    }
+    // Water, fire and sculk from outside stay outside.
+    Outcome::allow_if(from.block.is_none_or(|block| self.reaches(block, pos)))
+}
+```
+
+A block that is kept does nothing else either: TNT does not light, sand does not fall, a bucket stays empty.
+
 ### Disguises
 
 A mask that makes a fox of whoever puts it on, a king among his people whom nobody knows, a game of
@@ -4868,6 +4907,8 @@ The [`examples/`](examples) folder shows all of this.
   hotbar would make.
 - [`realms`](examples/realms/src/lib.rs) makes worlds chunk by chunk: a maze of hedges without an end, and
   islands in the sky that the game puts grass, trees and ores on.
+- [`claims`](examples/claims/src/lib.rs) gives players land of their own, on which strangers can change
+  nothing, from inside or from next door (see [protecting land](#protecting-land)).
 - [`watchman`](examples/watchman/src/lib.rs) keeps watch over a village: a person with news and a button for
   phones, `/siege` for a raid with waves told to all, a bell that calls everybody but not all the time, and
   note blocks that are silent at night.

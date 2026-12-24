@@ -6658,6 +6658,57 @@ def watchman(op, user):
     op.run('difficulty easy'); op.run('kill @e[type=villager,distance=..60]'); op.run('kill @e[type=mannequin,distance=..60]')
     op.run(f'fill {x} {y} {z + 2} {x + 6} {y} {z + 6} air')
 
+def claims(op, user):
+    """The claims plugin (API 0.96): land where nobody but its owner breaks, places, opens or pours anything. What a
+    stranger's own game has done already is put right: the block, and the bucket in the hand."""
+    BLOCK = 9
+    x, y, z = 420, -60, 340
+    pos_long = javabot.pos_long
+    plain = lambda lines: [re.sub('§.', '', l) for l in lines]
+    user.send(12, vi(0)); user.pump(0.3)   # (main() has had them killed)
+    op.run('clear PlugOp'); op.run('clear PlugUser'); op.run('gamemode survival PlugUser')
+    op.run(f'tp PlugOp {x}.5 {y} {z}.5 0 0', 0.8)
+    op.run(f'fill {x - 6} {y} {z - 6} {x + 6} {y + 2} {z + 6} air'); op.run('claim remove')
+    op.run(f'setblock {x + 2} {y} {z + 3} chest[facing=north]'); op.run(f'setblock {x} {y} {z + 3} torch')
+    r = plain(op.run('claim 4'))
+    expect(len(r) == 1 and 'is your land now, 9 by 9' in r[0], f'/claim 4 makes the land theirs ({r})')
+    op.run(f'tp PlugUser {x + 1}.5 {y} {z + 1}.5 0 40', 0.4); user.pump(0.4)
+    def does(what, item=None):
+        """Does it with an item in the hand; the blocks sent back to them, what their hand holds then, how many screens open."""
+        op.run('item replace entity PlugUser hotbar.0 with ' + (item or 'air'), 0.3); user.pump(0.3)
+        user.pk.clear(); user.events.clear(); user.dig_seq += 1
+        what(); user.pump(0.6)
+        hand = [(36, *e[3:]) for e in user.events if e[:3] == ('set_slot', 0, 36)] + [(36, *user.slots[0, 36]) for e in user.events if e[:2] == ('set_content', 0)]
+        return {d[:8]: rvi(d, 8)[0] for d in user.got(BLOCK)}, hand, len(user.opened())
+    def click(px, py, pz, face=1):
+        user.send(66, vi(0) + pos_long(px, py, pz) + vi(face) + struct.pack('>fff', 0.5, 1.0 if face == 1 else 0.5, 0.5) + b'\0\0' + vi(user.dig_seq))
+    def dig(px, py, pz):
+        user.send(41, vi(0) + pos_long(px, py, pz) + bytes([1]) + vi(user.dig_seq))
+    torch, chest, ground = (x, y, z + 3), (x + 2, y, z + 3), (x + 1, y - 1, z + 3)
+    there = lambda at, block: passed(op, 'if block %d %d %d %s' % (*at, block))
+    blocks, _, _ = does(lambda: dig(*torch))
+    expect(blocks.get(pos_long(*torch)) and there(torch, 'torch'), f'a stranger breaks nothing, and their game is given the torch back ({blocks})')
+    _, _, opened = does(lambda: click(*chest, 2))
+    expect(not opened, 'opens no chest')
+    above = (ground[0], y, ground[2])
+    blocks, hand, _ = does(lambda: click(*ground), 'stone')
+    expect(blocks.get(pos_long(*above)) == 0 and there(above, 'air') and hand and hand[-1][2] == 1, f'places nothing, and keeps their stone ({blocks}, {hand})')
+    def pour():
+        click(*ground); user.send(67, vi(0) + vi(user.dig_seq + 1) + struct.pack('>ff', 0.0, 40.0)); user.dig_seq += 1
+    blocks, hand, _ = does(pour, 'water_bucket')
+    held = passed(op, 'if items entity PlugUser hotbar.0 water_bucket')
+    expect(held and there(above, 'air') and passed(op, f'unless block {x + 1} {y} {z + 2} water') and hand, f'pours nothing out, and their bucket is full again in their game ({blocks}, {hand})')
+    r = plain(op.run('claim trust PlugUser'))
+    expect(any('PlugUser may do things on this land now' in t for t in r), f'the owner trusts them ({r})')
+    does(lambda: dig(*torch))
+    expect(there(torch, 'air'), 'and then they may')
+    _, _, opened = does(lambda: click(*chest, 2))
+    expect(opened == 1, f'open the chest as well ({opened})')
+    user.close(); user.pump(0.2)
+    r = plain(op.run('claim remove'))
+    expect(any("nobody's land again" in t for t in r), f'/claim remove gives the land up ({r})')
+    op.run(f'fill {x - 6} {y} {z - 6} {x + 6} {y + 2} {z + 6} air'); op.run('clear PlugUser')
+
 def wardrobe(op, user, out, folder):
     """The wardrobe plugin (API 0.91): players in other skins, which others and their own games are told of. Gives the
     second player, who comes back meanwhile. A server whose flint.toml has what `skin_bot.py config <port>` prints finds
@@ -7474,11 +7525,12 @@ def main():
     has_masks = any('masks' in x for x in r)
     has_wardrobe = any('wardrobe' in x for x in r)
     has_watchman = any('watchman' in x for x in r)
+    has_claims = any('claims' in x for x in r)
     has_gallery = any('gallery' in x for x in r)
     has_sheriff = any('sheriff' in x for x in r)
     has_wagon = any('wagon' in x for x in r)
     has_rigging = any('rigging' in x for x in r)
-    count = has_watchman + has_sheriff + has_gallery + has_wardrobe + has_masks + has_cinema + has_hub + has_warps + has_quiz + has_wagon + has_votes + has_mason + has_realms + has_outlook + has_survey + has_almanac + has_tongues + has_rigging + has_vats + has_runes + has_smithy + has_locks + has_graves + 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market + has_fortune
+    count = has_claims + has_watchman + has_sheriff + has_gallery + has_wardrobe + has_masks + has_cinema + has_hub + has_warps + has_quiz + has_wagon + has_votes + has_mason + has_realms + has_outlook + has_survey + has_almanac + has_tongues + has_rigging + has_vats + has_runes + has_smithy + has_locks + has_graves + 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market + has_fortune
 
     op.run(f'tp PlugOp 20 {y + 5} 20', 0.4)
     r = op.run('spawn', 0.8)
@@ -7486,7 +7538,7 @@ def main():
 
     # Every part, or those named after the server's folder: with a server each, two halves
     # run at the same time (`gems`, and `warden permissions items menus bank staff`).
-    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'market', 'worlds', 'fortune', 'quiz', 'graves', 'locks', 'smithy', 'runes', 'vats', 'rigging', 'tongues', 'almanac', 'survey', 'outlook', 'realms', 'mason', 'warps', 'hub', 'cinema', 'masks', 'wardrobe', 'gallery', 'sheriff', 'watchman', 'votes', 'wagon', 'care']
+    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'market', 'worlds', 'fortune', 'quiz', 'graves', 'locks', 'smithy', 'runes', 'vats', 'rigging', 'tongues', 'almanac', 'survey', 'outlook', 'realms', 'mason', 'warps', 'hub', 'cinema', 'masks', 'wardrobe', 'gallery', 'sheriff', 'watchman', 'claims', 'votes', 'wagon', 'care']
     if has_warden and 'warden' in parts:
         warden(op, user, out, folder)
         warden_events(op, folder)
@@ -7638,6 +7690,8 @@ def main():
         masks(op, user)
     if has_watchman and 'watchman' in parts:
         watchman(op, user)
+    if has_claims and 'claims' in parts:
+        claims(op, user)
     if has_wardrobe and 'wardrobe' in parts:
         user = wardrobe(op, user, out, folder)
     if has_gallery and 'gallery' in parts:

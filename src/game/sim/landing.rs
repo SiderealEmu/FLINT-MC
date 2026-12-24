@@ -53,7 +53,7 @@ impl Sim {
             }
             _ => {}
         }
-        self.player_landed_on(id, at, fell);
+        self.on_foot(id, |s| s.player_landed_on(id, at, fell));
         if let Some((far, modifier, kind)) = motion::fall_on(state, fell, sneaking) {
             let hurt = self.player_fell(id, far, modifier as f64, fell, kind, last);
             if hurt && on == Special::Honey {

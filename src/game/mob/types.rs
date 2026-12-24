@@ -147,6 +147,12 @@ pub fn get(ty: u16) -> &'static MobType {
     &TYPES[ty as usize]
 }
 
+/// How many types there are.
+#[cfg(test)]
+pub fn get_count() -> u16 {
+    TYPES.len() as u16
+}
+
 /// Entity type id by name ("zombie" or "minecraft:zombie").
 pub fn by_name(name: &str) -> Option<u16> {
     static M: OnceLock<HashMap<&'static str, u16>> = OnceLock::new();

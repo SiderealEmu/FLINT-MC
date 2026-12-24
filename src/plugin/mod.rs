@@ -301,6 +301,16 @@ pub fn content_differs(rt: &mut Runtime) -> bool {
     !same || recipes::get() != fresh_recipes.as_slice() || loot::get() != fresh_loot.as_slice() || land::get() != fresh_land.as_slice()
 }
 
+/// What plugins make of a projectile that is at something.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ShotOutcome {
+    Hits,
+    /// The block does nothing; what the projectile does by itself it does.
+    Idle,
+    /// Nor does the projectile.
+    Spent,
+}
+
 /// Kinds of events, as bits of a mask: which ones some plugin wants.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ev {
@@ -407,6 +417,8 @@ pub enum Ev {
     Bell,
     Note,
     Raid,
+    PortalOpen,
+    Push,
     WeatherChange,
 }
 
@@ -757,6 +769,18 @@ pub trait Host {
     /// The side of a block a player clicked, while that click is handled.
     fn clicked(&self) -> Option<BlockClick> {
         None
+    }
+    /// What is behind that which plugins are being told of.
+    fn origin(&mut self) -> Origin {
+        Origin { block: None, entity: None }
+    }
+    /// Where the other half of a block of this state is.
+    fn other_half(&self, pos: BlockPos, block: &str) -> Option<BlockPos> {
+        None
+    }
+    /// Whether that is no click on the block, but where an item that is used in the air will act.
+    fn aimed(&self) -> bool {
+        false
     }
     /// Put a recipe in a player's book or take it out; whether that changed anything.
     fn set_recipe(&mut self, id: i32, recipe: &str, known: bool) -> Result<bool, String> {
@@ -1571,6 +1595,15 @@ pub struct Reloading {
     pub only_look: bool,
 }
 
+/// What something comes from, for `get-origin`.
+#[derive(Clone, Copy, Default)]
+pub struct Behind {
+    /// The block whose turn it is, or that a player clicked.
+    pub block: Option<(crate::world::dim::Dim, [i32; 3])>,
+    /// The player, mob or whatever else moves.
+    pub by: Option<i32>,
+}
+
 /// The game's handle on its plugins.
 #[derive(Default)]
 pub struct Plugins {
@@ -1583,11 +1616,15 @@ pub struct Plugins {
     /// Why blocks are changing right now (the tick phase the game is in; None: a player's
     /// action or a command), for `on-block-change`.
     pub cause: Option<BlockCause>,
+    /// What those changes come from, for `get-origin`.
+    pub behind: Behind,
     /// A block the plugins already said may break (its drops come first, then the block
     /// goes): the change that follows is not asked about again.
     pub approved: Option<[i32; 3]>,
     /// Where a player clicked on a block, while the server handles that click.
     pub clicked: Option<BlockClick>,
+    /// That is where an item used in the air will act (a bucket, a boat).
+    pub aimed: bool,
     /// The items the server keeps for plugins.
     pub stashes: stash::Stashes,
     /// The projectile that is hitting something and what plugins keep on it: it is in no
@@ -2138,6 +2175,8 @@ impl Ev {
             Ev::Bell => "a bell",
             Ev::Note => "a note block",
             Ev::Raid => "a raid",
+            Ev::PortalOpen => "a new portal",
+            Ev::Push => "a blast's push",
             _ => "something else",
         }
     }

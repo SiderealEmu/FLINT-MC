@@ -277,6 +277,7 @@ impl Sim {
         let pos = [0, 1, 2].map(|i| old[i] + p.melee.slid[i]);
         way::complete(&mut moves, old, pos);
         let cause = self.plugins.cause.replace(crate::plugin::BlockCause::Entity);
+        let behind = std::mem::replace(&mut self.plugins.behind, crate::plugin::Behind::who(id));
         if grounded {
             self.player_steps_on(id, pos, size[0]);
         }
@@ -291,7 +292,7 @@ impl Sim {
         for deed in effects.take() {
             self.player_deed(id, pos, deed);
         }
-        self.plugins.cause = cause;
+        (self.plugins.cause, self.plugins.behind) = (cause, behind);
         let in_rain = self.players.get(&id).is_some_and(|p| self.player_in_rain(p));
         let Some(p) = self.players.get_mut(&id) else { return };
         if in_rain {

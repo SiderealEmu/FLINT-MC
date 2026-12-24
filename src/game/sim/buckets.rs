@@ -81,6 +81,18 @@ pub(super) struct Seen {
     pub at: [f64; 3],
 }
 
+/// A player who empties a bucket.
+#[derive(Clone, Copy)]
+pub(super) struct Pourer {
+    pub id: i32,
+    /// They sneak: it goes beside the block, not into it.
+    pub beside: bool,
+    pub creative: bool,
+    /// Where the bucket is, and the side of the block they clicked.
+    pub slot: usize,
+    pub face: u8,
+}
+
 /// `Direction.getApproximateNearest`.
 fn nearest(d: [f64; 3]) -> u8 {
     let d = d.map(|v| v as f32);
@@ -159,6 +171,27 @@ impl Sim {
         self.clip_view(p.eye(), p.snap.pos.yaw, p.snap.pos.pitch, p.use_reach(), fluids)
     }
 
+    /// What an item finds that looks for its own place when it is used in the air: buckets, boats,
+    /// glass bottles, lily pads, and spawn eggs on water.
+    pub(super) fn item_aims_at(&self, id: i32, hand: u8) -> Option<Seen> {
+        let p = self.players.get(&id)?;
+        let stack = if hand == 0 { p.inv.held() } else { &p.inv.slots[crate::game::inventory::OFFHAND] };
+        let info = stack.info();
+        let wet = |s: &Seen| behavior::liquid(self.bs(s.pos));
+        if is_bucket(stack) {
+            let empty = mob_bucket(info.name).is_none() && content_of(stack) == Some(0);
+            self.player_sees(p, if empty { Fluids::Sources } else { Fluids::None })
+        } else if Self::boat_of_item(info.name).is_some() {
+            self.player_sees(p, Fluids::Any)
+        } else if info.class == "PlaceOnFluidBlockItem" {
+            self.player_sees(p, Fluids::Sources)
+        } else if info.name == "glass_bottle" || mob::own::hatched_by(stack).is_some() {
+            self.player_sees(p, Fluids::Sources).filter(wet)
+        } else {
+            None
+        }
+    }
+
     /// `Level.clip` with `ClipContext.Block.OUTLINE`, along a view.
     pub(super) fn clip_view(&self, eye: [f64; 3], yaw: f32, pitch: f32, range: f64, fluids: Fluids) -> Option<Seen> {
         let to: [f64; 3] = std::array::from_fn(|a| eye[a] + mob::motion::view_vector(pitch, yaw)[a] * range);
@@ -232,17 +265,17 @@ impl Sim {
 
     /// Vanilla `BucketPickup.pickupBlock`: take a water or lava source, a waterlogged
     /// block's water, a bubble column or powder snow. The filled bucket's name and the
-    /// pickup sounds (Java, Bedrock), or None. Only a player `in_creative` takes a barrier's water.
+    /// pickup sounds (Java, Bedrock), or None (also when a plugin keeps it there). Only a player
+    /// `in_creative` takes a barrier's water.
     pub(super) fn pickup_block(&mut self, p: P, state: u16, in_creative: bool) -> Option<(&'static str, &'static str, &'static str)> {
         let r = registry();
         let name = r.block_of(state).name;
         match kind::of(state) {
             Kind::Liquid => {
                 let f = fluid::of(state);
-                if !f.source {
+                if !f.source || !self.set_block_flags(p, crate::data::generated::AIR, fl::ALL_IMMEDIATE) {
                     return None;
                 }
-                self.set_block_flags(p, crate::data::generated::AIR, fl::ALL_IMMEDIATE);
                 Some(match fluid::own(f.kind) {
                     Some(own) => (own.id, "item.bucket.fill", "bucket.fill.water"),
                     None if f.kind == LAVA => ("lava_bucket", "item.bucket.fill_lava", "bucket.fill.lava"),
@@ -250,16 +283,22 @@ impl Sim {
                 })
             }
             Kind::BubbleColumn => {
-                self.set_block_flags(p, crate::data::generated::AIR, fl::ALL_IMMEDIATE);
+                if !self.set_block_flags(p, crate::data::generated::AIR, fl::ALL_IMMEDIATE) {
+                    return None;
+                }
                 Some(("water_bucket", "item.bucket.fill", "bucket.fill.water"))
             }
             _ if name == "powder_snow" => {
-                self.set_block_flags(p, crate::data::generated::AIR, fl::ALL_IMMEDIATE);
+                if !self.set_block_flags(p, crate::data::generated::AIR, fl::ALL_IMMEDIATE) {
+                    return None;
+                }
                 self.broadcast(Event::BlockBroken { by: 0, x: p[0], y: p[1], z: p[2], state });
                 Some(("powder_snow_bucket", "item.bucket.fill_powder_snow", "bucket.fill.powder_snow"))
             }
             _ if r.prop(state, "waterlogged") == Some("true") && (in_creative || name != "barrier") => {
-                self.set_and_update(p, kind::set_bool(state, "waterlogged", false));
+                if !self.set_and_update(p, kind::set_bool(state, "waterlogged", false)) {
+                    return None;
+                }
                 // (Coral, a sign or a ladder that hung on only as long as nobody touched it.)
                 if !self.block_can_survive(state, p) {
                     self.destroy_block_world(p, true, UPDATE_LIMIT);
@@ -288,9 +327,9 @@ impl Sim {
     /// Vanilla `BucketItem.emptyContents`: pour a water or lava source at `p` (waterlogging a
     /// block, washing away a replaceable one), or failing that next to the clicked face.
     /// `mob`: the bucket has a mob in it, which has a sound of its own.
-    pub(super) fn empty_contents(&mut self, user: Option<(i32, bool, bool)>, kind_: u8, mob: Option<MobBucket>, p: P, hit: Option<(P, u8)>) -> bool {
+    pub(super) fn empty_contents(&mut self, user: Option<Pourer>, kind_: u8, mob: Option<MobBucket>, p: P, hit: Option<(P, u8)>) -> bool {
         if let Some(b) = mob.filter(|b| b.fluid == 0) {
-            self.bucket_sound(user.map(|u| u.0), pos_f(p), b.sound.0, b.sound.1);
+            self.bucket_sound(user.map(|u| u.id), pos_f(p), b.sound.0, b.sound.1);
             return true;
         }
         if !self.in_height(p[1]) {
@@ -300,7 +339,7 @@ impl Sim {
         let name = registry().block_of(state).name;
         let src = FluidState::source_of(kind_);
         let (user_id, sneaking, creative) = match user {
-            Some((id, s, c)) => (Some(id), s, c),
+            Some(u) => (Some(u.id), u.beside, u.creative),
             None => (None, false, false),
         };
         let may_replace = (behavior::replaceable(state) || !behavior::solid(state)) && name != "end_portal" && name != "end_gateway";
@@ -321,6 +360,12 @@ impl Sim {
             self.broadcast_near(pos, 16.0, Event::LevelSound { pos, name: "fizz", extra: -1, state: 0, entity: "" });
             self.boil_smoke(p);
             return true;
+        }
+        // To plugins it is a block that a player places.
+        if let Some(u) = user
+            && !self.plugin_block_place(u.id, p, src.legacy_block(), u.face, u.slot)
+        {
+            return false;
         }
         if container && kind_ == WATER {
             self.place_liquid(p, state, src);
@@ -374,7 +419,8 @@ impl Sim {
         let result = if content != 0 || mob.is_some() {
             let clicked = self.bs(pos);
             let place_at = if behavior::liquid_container(kind::block(clicked)) && content == WATER { pos } else { off };
-            if !self.empty_contents(Some((id, beside, creative)), content, mob, place_at, Some((pos, face))) {
+            let by = Pourer { id, beside, creative, slot, face };
+            if !self.empty_contents(Some(by), content, mob, place_at, Some((pos, face))) {
                 return;
             }
             if let Some(m) = mob {
@@ -390,7 +436,13 @@ impl Sim {
             if !behavior::bucket_pickup(kind::block(st)) {
                 return;
             }
-            let Some((item, java, bedrock)) = self.pickup_block(pos, st, creative) else { return };
+            let Some((item, java, bedrock)) = self.pickup_block(pos, st, creative) else {
+                if self.plugins.wants(crate::plugin::Ev::BlockChange) {
+                    // (Their game has filled the bucket already.)
+                    self.resync(id);
+                }
+                return;
+            };
             let at = feet;
             self.bucket_sound(Some(id), at, java, bedrock);
             self.game_event_at(GameEvent::FluidPickup, pos, GameCtx::by(id));

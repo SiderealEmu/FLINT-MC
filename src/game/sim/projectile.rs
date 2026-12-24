@@ -25,6 +25,7 @@ use crate::game::mob::view::Region;
 use crate::game::mob::way::Move;
 use crate::game::mob::{self, Damage, Mob, MobType, combat};
 use crate::game::player::PortalKind;
+use crate::plugin::{Behind, ShotOutcome};
 use crate::nbt::Tag;
 
 mod blocks;
@@ -545,6 +546,10 @@ impl Sim {
         self.mobs.list.settle();
         // Out of the list while it flies, so it never finds itself.
         let Some(mut m) = self.mobs.list.remove(&id) else { return };
+        if let Some(shooter) = pj::proj(&m).filter(|p| p.owner.is_some()).map(|p| p.owner_id) {
+            // (What it does is that one's doing.)
+            self.plugins.behind = Behind::who(shooter);
+        }
         m.old_pos = m.pos;
         m.old_yaw = m.yaw;
         m.age = m.age.wrapping_add(1);
@@ -1163,8 +1168,22 @@ impl Sim {
             }
             // Every kind's `onHitBlock` starts with `Projectile.onHitBlock`, unless plugins say that
             // the block does nothing (`on-projectile-hit`).
-            if self.plugin_projectile_hit(m, owner.map(|o| o.id), Some(b.block), None) {
-                self.projectile_hit_block(m, owner, b);
+            match self.plugin_projectile_hit(m, owner.map(|o| o.id), Some(b.block), None) {
+                ShotOutcome::Hits => self.projectile_hit_block(m, owner, b),
+                // It does nothing either: an arrow only sticks there, a potion is only broken.
+                ShotOutcome::Spent => {
+                    match pj::class(m.ty) {
+                        Some(Class::Arrow) => self.arrow_hit_block(m, b),
+                        Some(Class::Bobber) => self.bobber_hit(m, hit),
+                        Some(Class::Eye) | None => {}
+                        _ => {
+                            self.thrown_item_breaks(m, b.pos);
+                            m.removed = true;
+                        }
+                    }
+                    return false;
+                }
+                ShotOutcome::Idle => {}
             }
         }
         // `Entity.deflection`: who turns shots back, each once in a row. Breezes, the only ones
@@ -1187,7 +1206,7 @@ impl Sim {
         }
         // Plugins hear of the hit, and may let it fly on.
         if let Hit::Entity(t, _) = hit
-            && !self.plugin_projectile_hit(m, owner.map(|o| o.id), None, Some(t.id))
+            && self.plugin_projectile_hit(m, owner.map(|o| o.id), None, Some(t.id)) != ShotOutcome::Hits
         {
             if let Some(p) = pj::proj_mut(m) {
                 p.passed.push(t.id);

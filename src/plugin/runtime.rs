@@ -31,7 +31,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.95.0";
+pub const API_VERSION: &str = "0.96.0";
 
 /// The plugin API itself.
 pub const API: &str = include_str!("../../plugin-sdk/wit/flint.wit");
@@ -1847,12 +1847,21 @@ impl Runtime {
         self.ask(host, Ev::BookSign, |b, s| b.flint_plugin_events().call_on_book_sign(s, player, title, pages))
     }
 
-    pub fn on_projectile_hit(&mut self, host: &mut (dyn Host + 'static), projectile: &Entity, shooter: Option<i32>, hit: &ProjectileHit) -> bool {
-        self.ask(host, Ev::ProjectileHit, |b, s| {
+    pub fn on_projectile_hit(&mut self, host: &mut (dyn Host + 'static), projectile: &Entity, shooter: Option<i32>, hit: &ProjectileHit) -> ShotOutcome {
+        let mut spent = false;
+        let goes = self.ask(host, Ev::ProjectileHit, |b, s| {
             let said = b.flint_plugin_events().call_on_projectile_hit(&mut *s, projectile, shooter, hit)?;
-            // (There was nothing to cancel before API 0.86.)
-            Ok(if said == Outcome::Cancel && s.data().older.is_some_and(|v| v < 86) { Outcome::Allow } else { said })
-        })
+            // (There was nothing to cancel before API 0.86, and before 0.96 a potion broke all the
+            // same.)
+            let older = s.data().older.unwrap_or(u32::MAX);
+            spent |= said == Outcome::Cancel && older >= 96;
+            Ok(if said == Outcome::Cancel && older < 86 { Outcome::Allow } else { said })
+        });
+        match (goes, spent) {
+            (true, _) => ShotOutcome::Hits,
+            (false, false) => ShotOutcome::Idle,
+            (false, true) => ShotOutcome::Spent,
+        }
     }
 
     pub fn on_portal(&mut self, host: &mut (dyn Host + 'static), entity: &Entity, to: Dimension) -> bool {
@@ -1961,7 +1970,20 @@ impl Runtime {
     }
 
     pub fn on_block_change(&mut self, host: &mut (dyn Host + 'static), pos: BlockPos, old: &str, new: &str, cause: BlockCause) -> bool {
-        self.ask(host, Ev::BlockChange, |b, s| b.flint_plugin_events().call_on_block_change(s, pos, old, new, cause))
+        self.ask(host, Ev::BlockChange, |b, s| {
+            // (Before API 0.96 a player's deed was one of the `other` causes, which nobody can cancel.)
+            let only_told = cause == BlockCause::Deed && s.data().older.is_some_and(|v| v < 96);
+            let says = b.flint_plugin_events().call_on_block_change(s, pos, old, new, cause)?;
+            Ok(if only_told && says == Outcome::Cancel { Outcome::Allow } else { says })
+        })
+    }
+
+    pub fn on_portal_open(&mut self, host: &mut (dyn Host + 'static), way: PortalWay, blocks: &[BlockPos]) -> bool {
+        self.ask(host, Ev::PortalOpen, |b, s| b.flint_plugin_events().call_on_portal_open(s, way, blocks))
+    }
+
+    pub fn on_push(&mut self, host: &mut (dyn Host + 'static), entity: &Entity, push: Vec3, blast: Location) -> bool {
+        self.ask(host, Ev::Push, |b, s| b.flint_plugin_events().call_on_push(s, entity, push, blast))
     }
 
     pub fn on_sleep(&mut self, host: &mut (dyn Host + 'static), player: &Player, bed: BlockPos) -> bool {
@@ -3947,7 +3969,19 @@ impl server::Host for State {
     }
 
     fn clicked(&mut self) -> Option<BlockClick> {
+        // (Before API 0.96 it told of clicks on blocks alone.)
+        if self.older.is_some_and(|v| v < 96) && self.host().aimed() {
+            return None;
+        }
         self.host().clicked()
+    }
+
+    fn get_origin(&mut self) -> Origin {
+        self.host().origin()
+    }
+
+    fn other_half(&mut self, pos: BlockPos, block: String) -> Option<BlockPos> {
+        self.host().other_half(pos, &block)
     }
 
     fn get_block_info(&mut self, block: String) -> Option<BlockInfo> {
