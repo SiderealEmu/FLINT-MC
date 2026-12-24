@@ -607,6 +607,9 @@ impl Sim {
             }
             p.put_away(i);
             p.inv.set(i, stack);
+            if (500..=503).contains(&n) {
+                p.own_grid_changed();
+            }
             self.tell_inventory(id);
             return true;
         }
@@ -885,5 +888,29 @@ mod tests {
         let items = run(&mut s, "data get block 2 -60 2 Items");
         assert!(items.contains("kelp") && !items.contains("dried_kelp"), "still cooking after 20 ticks: {items}");
         assert!(run(&mut s, "data get block 2 -60 2 cooking_total_time").ends_with(" 100"), "200 ticks at the smoker's double speed");
+    }
+
+    /// `TransientCraftingContainer.setItem` tells the inventory screen: what a command puts into the
+    /// small grid makes something at once. `/clear` takes the grid but neither takes nor counts what
+    /// it makes, which goes with it.
+    #[test]
+    fn commands_reach_the_small_grid() {
+        use super::super::super::{Edition, ToGame};
+        use crate::game::inventory::{CRAFT, RESULT};
+        use std::sync::Arc;
+        let mut t = sim("command-grid");
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let (reply, mut got) = tokio::sync::oneshot::channel();
+        t.handle(ToGame::Join { uuid: uuid::Uuid::from_u128(7), name: "Crafter".into(), edition: Edition::Java, properties: Arc::new([]), bedrock: None, skin: None, ip: None, saved: None, resume: None, tx: tx.into(), reply });
+        let id = got.try_recv().unwrap().unwrap_or_else(|e| panic!("{}", e.to_plain())).id;
+        let made = |t: &Sim| (t.players[&id].inv.slots[RESULT].count, t.players[&id].inv.slots[CRAFT + 2].count);
+        run(&mut t, "item replace entity Crafter player.crafting.2 with oak_log");
+        assert_eq!(made(&t), (4, 1), "one log makes four planks");
+        let said = run(&mut t, "clear Crafter");
+        assert!(said.contains(" 1 item"), "{said}");
+        assert_eq!(made(&t), (0, 0));
+        run(&mut t, "gamerule limited_crafting true");
+        run(&mut t, "item replace entity Crafter player.crafting.2 with oak_log");
+        assert_eq!(made(&t), (0, 1), "a recipe nobody has shown them");
     }
 }

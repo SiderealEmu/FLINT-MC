@@ -1143,6 +1143,7 @@ impl Sim {
         if inert {
             self.resolve_display_text(id);
         }
+        self.with_mob(id, mob::decor::data_read);
         true
     }
 

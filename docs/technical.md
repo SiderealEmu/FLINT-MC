@@ -2278,6 +2278,17 @@ identity, so a login naming a player who is already on the console is taken as a
 - **What is counted.** [`tools/parity/stats_diff.py`](../tools/parity/stats_diff.py) runs any of
   these random tests and compares how much every statistic of the players grew on both servers and
   which advancement criteria they met.
+- **What is a player's game told?** A family of tests runs two vanilla servers and Flint side by
+  side, lets two players and a watcher in another dimension do random things on all three, and
+  compares every packet; what the two vanillas disagree about counts as chance.
+  [`told_fuzz.py`](../tools/parity/told_fuzz.py) runs random commands,
+  [`forms_fuzz.py`](../tools/parity/forms_fuzz.py) fills in editors, signs and books and clicks
+  through menus, [`edges_fuzz.py`](../tools/parity/edges_fuzz.py) plays at the world border and at
+  the top and bottom of the world, [`decor_fuzz.py`](../tools/parity/decor_fuzz.py) hangs up, clicks,
+  hits and shoots at frames, paintings, armor stands, leads, boats and carts, and
+  [`rules_fuzz.py`](../tools/parity/rules_fuzz.py) lets players fight, die, dig, craft, sleep and blow
+  things up while game rules change. [`guess_fuzz.py`](../tools/parity/guess_fuzz.py) clicks in
+  screens as the real game does, which tells the server what it thinks each click has changed.
 - **What rolls dice.** [`tools/parity/growth_stats.py`](../tools/parity/growth_stats.py) stands 118
   small scenes (crops, saplings, vines, copper, ice, dripstone, coral, bone meal, rain and snow)
   a few hundred times over on both servers, gives them their random ticks and compares how often
