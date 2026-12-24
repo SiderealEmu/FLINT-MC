@@ -86,7 +86,7 @@ impl Beardifier {
         let mut rigids = Vec::new();
         let mut junctions = Vec::new();
         let mut any: Option<BoundingBox> = None;
-        let mut even = Ground::new(x0, z0, side);
+        let mut even: Option<Ground> = None;
         let mut include = |b: BoundingBox| match &mut any {
             Some(a) => a.encapsulate(&b),
             None => any = Some(b),
@@ -106,10 +106,13 @@ impl Beardifier {
                         continue;
                     }
                     match p.as_any().downcast_ref::<JigsawPiece>() {
-                        Some(j) if evened => match &j.street {
-                            Some(street) => even.street(street, &j.cells()),
-                            None => even.house(&bb, bb.min_y + j.ground_level_delta),
-                        },
+                        Some(j) if evened => {
+                            let even = even.get_or_insert_with(|| Ground::new(x0, z0, side));
+                            match &j.street {
+                                Some(street) => even.street(street, &j.cells()),
+                                None => even.house(&bb, bb.min_y + j.ground_level_delta),
+                            }
+                        }
                         Some(j) => {
                             if j.element.projection() == Projection::Rigid {
                                 rigids.push(Rigid { bb, adapt, ground_level_delta: j.ground_level_delta });
@@ -131,7 +134,7 @@ impl Beardifier {
                 }
             }
         }
-        let even = Some(even).filter(|e| !e.is_empty());
+        let even = even.filter(|e| !e.is_empty());
         if any.is_none() && even.is_none() {
             return None;
         }
