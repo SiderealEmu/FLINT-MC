@@ -3334,6 +3334,7 @@ impl Conn {
         // Near the player the real chunk; further out what it looks like from afar.
         let (real, c) = (self.real_radius(), self.center);
         let near = |p: &ChunkPos| c.is_none_or(|c| (p.x - c.x).abs() <= real && (p.z - c.z).abs() <= real);
+        let hurries = self.viewer.hurries();
         let mut list = list.iter();
         let mut flushed = false;
         loop {
@@ -3344,7 +3345,8 @@ impl Conn {
                     continue;
                 }
                 let ready = if near {
-                    world.bedrock_chunk_ready(*p).map(|e| (e, None))
+                    let real = world.bedrock_chunk_ready(*p).map(|e| (e, None));
+                    if real.is_none() && hurries && !self.loaded.contains(p) { world.bedrock_meanwhile(*p) } else { real }
                 } else if self.far_asked.len() < FAR_ASKED || self.far_asked.contains(p) {
                     world.bedrock_far_ready(*p)
                 } else {
@@ -3373,8 +3375,9 @@ impl Conn {
                 // Have the next ones made meanwhile.
                 for p in list.take(FAR_ASKED) {
                     if near(p) {
-                        if !self.loaded.contains(p) || !self.unveil(*p) {
-                            world.bedrock_chunk_ready(*p);
+                        let there = self.loaded.contains(p);
+                        if (!there || !self.unveil(*p)) && world.bedrock_chunk_ready(*p).is_none() && !there && hurries {
+                            world.bedrock_meanwhile(*p);
                         }
                     } else if self.far_asked.len() < FAR_ASKED && world.bedrock_far_ready(*p).is_none() {
                         self.far_asked.insert(*p);

@@ -131,7 +131,7 @@ impl World {
                 };
                 let what = todo.asked[&pos];
                 // (Whoever comes back to it asks again, and only then is it in a view again.)
-                if what & FAR == 0 && !self.views.contain(pos) {
+                if if what & FAR == 0 { !self.views.contain(pos) } else { self.views.seen_at(pos).is_none() } {
                     todo.asked.remove(&pos);
                     continue;
                 }
