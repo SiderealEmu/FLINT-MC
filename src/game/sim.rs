@@ -31,6 +31,8 @@ mod ahead;
 mod blocks_ahead;
 mod away;
 mod cross_save;
+#[cfg(test)]
+mod replay_tests;
 mod replays;
 pub(in crate::game) mod watch;
 #[cfg(test)]

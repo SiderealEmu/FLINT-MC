@@ -151,9 +151,6 @@ pub mod cmd {
         };
     }
 
-    pub fn is_shown(e: &CmdEvent) -> bool {
-        matches!(e, CmdEvent::Sound { .. } | CmdEvent::SoundFrom { .. } | CmdEvent::SwingArm { .. } | CmdEvent::Particle { .. } | CmdEvent::Drifting { .. })
-    }
 
     pub fn serialize<S: Serializer>(e: &Arc<CmdEvent>, s: S) -> Result<S::Ok, S::Error> {
         let shown = same!(CmdEvent, Shown, &**e, return Err(serde::ser::Error::custom("not for a recording"));

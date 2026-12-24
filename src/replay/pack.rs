@@ -754,7 +754,7 @@ mod tests {
         w.put(&places).unwrap();
         let back: [f64; 4] = Reader::new(&w.out).take().unwrap();
         for (a, b) in places.iter().zip(back) {
-            assert_eq!((a * 4096.0 + 0.5).floor() / 4096.0, b);
+            assert_eq!((a * 4096.0f64 + 0.5).floor() / 4096.0, b);
         }
         // Speeds and the like stay as they are.
         let exact = [0.1, -0.0784000015258789, 1e-9, 7.99999];
