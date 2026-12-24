@@ -471,7 +471,8 @@ async function menus(c, run) {
   // A menu of buttons.
   let f = await open('/kits')
   check('/kits opens a form with the kits as buttons', f.form.type === 'form' && f.form.title === 'Starter kits' && f.form.content === 'Pick the kit you want.'
-    && short((f.form.buttons || []).map(b => b.text)) === short(['Miner', 'Farmer', 'Builder']), short(f.form))
+    && short((f.form.buttons || []).map(b => b.text)) === short(['Miner', 'Farmer', 'Builder'])
+    && short(f.form.buttons.map(b => b.image && b.image.type + ' ' + b.image.data)) === short(['items/iron_pickaxe', 'items/seeds_wheat', 'blocks/planks_oak'].map(p => 'path textures/' + p)), short(f.form))
   const wrong = (await answer(f.id, '7', 300)).concat(await answer(f.id + 100, '1', 300))
   const picked = await answer(f.id, '1\n')
   const again = await answer(f.id, '0', 300)

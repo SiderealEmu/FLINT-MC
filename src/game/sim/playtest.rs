@@ -1423,10 +1423,30 @@ mod tests {
         Some((good, said))
     }
 
-    /// The example plugins do what their own tests say, for Java and for Bedrock.
+    /// The example plugins do what their own tests say, for Java and for Bedrock. (A quarter of them
+    /// in each test, side by side.)
     #[test]
-    fn the_examples_pass_their_tests() {
-        let Some(_) = own_process(module_path!(), "the_examples_pass_their_tests") else { return };
+    fn the_examples_pass_their_tests_1() {
+        examples("the_examples_pass_their_tests_1", 0);
+    }
+
+    #[test]
+    fn the_examples_pass_their_tests_2() {
+        examples("the_examples_pass_their_tests_2", 1);
+    }
+
+    #[test]
+    fn the_examples_pass_their_tests_3() {
+        examples("the_examples_pass_their_tests_3", 2);
+    }
+
+    #[test]
+    fn the_examples_pass_their_tests_4() {
+        examples("the_examples_pass_their_tests_4", 3);
+    }
+
+    fn examples(test: &str, quarter: usize) {
+        let Some(_) = own_process(module_path!(), test) else { return };
         let mut names: Vec<String> = std::fs::read_dir(example("")).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
         // (`misbehave` is for Flint's own tests, and `flood` only for land that is made anew.)
         names.retain(|n| !["misbehave", "flood"].contains(&n.as_str()));
@@ -1435,9 +1455,9 @@ mod tests {
         // One in JavaScript, and one in Python.
         names.extend(["../js/examples/fortune", "../python/examples/quiz"].map(String::from));
         let mut wrong = Vec::new();
-        for name in names {
+        for name in names.iter().skip(quarter).step_by(4) {
             let plugin = name.rsplit('/').next().unwrap();
-            let Some((good, said)) = tested(plugin, &example(&name).join("tests")) else { continue };
+            let Some((good, said)) = tested(plugin, &example(name).join("tests")) else { continue };
             if !good {
                 wrong.push(format!("{name}:\n{}", said.join("\n")));
             }
