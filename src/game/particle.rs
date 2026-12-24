@@ -18,6 +18,13 @@ pub struct Particle {
     pub always: bool,
 }
 
+/// Whether what Java clients are told is crumbs of air, which they draw as nothing
+/// (`TerrainParticle.createTerrainParticle`).
+pub fn shows_nothing(java: &[u8]) -> bool {
+    let (kind, rest) = java.split_at(varint_len(java));
+    rest == [0] && crate::net::buf::Reader::new(kind).var().is_ok_and(|ty| matches!(name(ty as u16), "block" | "dust_pillar" | "block_crumble"))
+}
+
 pub fn by_name(name: &str) -> Option<u16> {
     let n = name.strip_prefix("minecraft:")?;
     NAMES.iter().position(|&x| x == n).map(|i| i as u16)

@@ -75,13 +75,12 @@ pub fn update_shape(l: &mut Region, s: u16, p: P, d: Dir, ns: u16) -> u16 {
             if class(s) == "SmallDripleafBlock" {
                 water_tick(l, p, s);
             }
+            // Its other half is gone, or (from whichever side it is asked) it cannot stay. A
+            // young pitcher crop has no other half.
             let lower = prop_value(s, "half") == Some("lower");
-            let vertical = d.axis() == 1;
-            if !vertical || lower != (d == Dir::Up) || (block_of(ns) == b && prop_value(ns, "half") != prop_value(s, "half")) {
-                if lower && d == Dir::Down && !can_survive(l, p, s) { air } else { s }
-            } else {
-                air
-            }
+            let alone = d == if lower { Dir::Up } else { Dir::Down } && !(block_of(ns) == b && prop_value(ns, "half") != prop_value(s, "half"));
+            let whole = class(s) == "PitcherCropBlock" && prop_int(s, "age").is_some_and(|a| a < 3);
+            if alone && !whole || !can_survive(l, p, s) { air } else { s }
         }
         "VineBlock" => {
             if d == Dir::Down {
@@ -89,7 +88,7 @@ pub fn update_shape(l: &mut Region, s: u16, p: P, d: Dir, ns: u16) -> u16 {
             }
             let mut st = s;
             if prop_bool(st, "up") {
-                st = with_prop(st, "up", if can_attach_to(l, p, Dir::Up) { "true" } else { "false" });
+                st = with_prop(st, "up", if super::basic::vine_top_stays(l, p) { "true" } else { "false" });
             }
             let mut above: Option<u16> = None;
             for h in Dir::HORIZONTAL {

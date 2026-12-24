@@ -128,6 +128,8 @@ struct Sources {
     packs: HashMap<String, Arc<Vec<u8>>>,
     /// The vanilla data pack is switched off, and its templates with it.
     vanilla_off: bool,
+    /// Those of vanilla's that a data pack takes away.
+    gone: HashSet<&'static str>,
 }
 
 #[cfg(not(test))]
@@ -200,10 +202,10 @@ fn full_id(name: &str) -> String {
 }
 
 /// `onResourceManagerReload`: new data pack templates (ids "ns:path"), cache cleared.
-pub fn set_sources(generated: std::path::PathBuf, packs: HashMap<String, Vec<u8>>, vanilla_off: bool) {
+pub fn set_sources(generated: std::path::PathBuf, packs: HashMap<String, Vec<u8>>, vanilla_off: bool, gone: HashSet<&'static str>) {
     let mut s = sources().write().unwrap();
     s.generated = Some(generated);
-    s.vanilla_off = vanilla_off;
+    (s.vanilla_off, s.gone) = (vanilla_off, gone);
     s.packs = packs.into_iter().map(|(k, v)| (k, Arc::new(v))).collect();
     drop(s);
     cache().write().unwrap().clear();
@@ -269,7 +271,7 @@ pub fn ids() -> Vec<String> {
             out.push(id.clone());
         }
     }
-    for n in crate::vanilla::structures().names().filter(|_| !s.vanilla_off) {
+    for n in crate::vanilla::structures().names().filter(|n| !s.vanilla_off && !s.gone.contains(n)) {
         let id = format!("minecraft:{n}");
         if seen.insert(id.clone()) {
             out.push(id);
@@ -381,11 +383,12 @@ fn load_shipped(id: &str) -> Option<Template> {
         drop(s);
         return parse(&b);
     }
-    if s.vanilla_off {
+    let own = id.strip_prefix("minecraft:")?;
+    if s.vanilla_off || s.gone.contains(own) {
         return None;
     }
     drop(s);
-    parse(&crate::vanilla::structures().get(id.strip_prefix("minecraft:")?)?)
+    parse(&crate::vanilla::structures().get(own)?)
 }
 
 fn parse(bytes: &[u8]) -> Option<Template> {
@@ -804,8 +807,11 @@ fn randomizable(ty: &str) -> bool {
     matches!(ty, "chest" | "trapped_chest" | "barrel" | "dispenser" | "dropper" | "hopper" | "shulker_box" | "decorated_pot" | "crafter")
 }
 
-/// `SimpleWaterloggedBlock.placeLiquid` (the other liquid containers take nothing).
+/// `SimpleWaterloggedBlock.placeLiquid` (the other liquid containers take nothing, nor do double slabs).
 fn place_liquid(l: &mut Region, p: P, state: u16, f: Fluid) -> bool {
+    if prop_value(state, "type") == Some("double") {
+        return false;
+    }
     if has_prop(state, "waterlogged") && !prop_bool(state, "waterlogged") && f.is_water() && f.source {
         l.set(p, with_prop(state, "waterlogged", "true"), 3);
         l.schedule_fluid_tick(p, blocks().s_water, 5);

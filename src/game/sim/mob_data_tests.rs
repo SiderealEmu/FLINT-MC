@@ -22,8 +22,11 @@ fn mobs_save_what_vanilla_saves() {
             .collect::<Vec<_>>()
     };
     let g = t.summon_nbt("ravager", [0.5, -60.0, 0.5], &nbt("{NoAI:1b}")).unwrap();
+    assert_eq!(speed(&t, g), [], "nobody looked at it before its first tick");
+    t.mobs.list.get_mut(&g).unwrap().age = 1;
     assert_eq!(speed(&t, g), [("movement_speed".to_string(), 0.3)], "the speed, as the double it is, and no other default");
     let z = t.summon_nbt("husk", [0.5, -60.0, 0.5], &nbt("{NoAI:1b}")).unwrap();
+    t.mobs.list.get_mut(&z).unwrap().age = 1;
     assert_eq!(speed(&t, z), [("movement_speed".to_string(), 0.23_f32 as f64)]);
     // Every living thing has a brain, only those that can be babies an age.
     let c = t.mob_nbt(z).unwrap();
@@ -405,6 +408,15 @@ fn of_data_that_is_partly_wrong_mobs_take_the_rest() {
     let props = block.as_compound().unwrap().compound("properties").unwrap().clone();
     assert_eq!(["facing", "half", "waterlogged"].map(|k| props.str(k)), [Some("west"), Some("bottom"), Some("true")]);
     assert_eq!(merged("enderman", &[r#"{carriedBlockState:{Name:"minecraft:stone"}}"#], "carriedBlockState"), None);
+    // A cube is given what its size makes of it before the attributes in the data are read.
+    let mut health = |kind: &str, then: &str| {
+        let has = merged(kind, &[r#"{Size:1,attributes:[{id:"max_health",base:30}]}"#, then], "attributes").unwrap();
+        has.as_list().unwrap().iter().find_map(|a| a.as_compound().filter(|a| a.str("id") == Some("minecraft:max_health"))?.float("base"))
+    };
+    for (kind, by_size) in [("slime", 4.0), ("magma_cube", 4.0), ("sulfur_cube", 8.0)] {
+        assert_eq!(health(kind, "{Health:3f}"), Some(30.0), "{kind}");
+        assert_eq!(health(kind, r#"{attributes:[{id:"cow",base:5}]}"#), Some(by_size), "{kind}");
+    }
     // Any new data settles what kind of villager one is, since it says so.
     for (kind, data, settled) in [("villager", None, "0b"), ("villager", Some("{Health:5f}"), "1b"), ("zombie_villager", Some("{Health:5f}"), "1b")] {
         assert_eq!(merged(kind, data.as_slice(), "VillagerDataFinalized"), is(settled), "{kind}");

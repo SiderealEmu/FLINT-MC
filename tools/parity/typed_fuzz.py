@@ -143,6 +143,8 @@ def apart(v, f, line="", there=cf.apart):
 
 
 class Bot(java_diff.Bot):
+    gone = None  # why the server threw them out
+
     def __init__(self, name):
         self.died, self.told, self.lock, self.ways, self.blocks = False, set(), threading.Condition(), {}, {}
         self.teams = {}
@@ -356,12 +358,12 @@ class Side(cf.Side):
         return "\n".join(out)
 
 
-def join(port):
+def join(port, names=("Ann", "Bob"), kind=Bot):
     """Ann and Bob on one server, who read all the time."""
     crowd = []
-    for name in ("Ann", "Bob"):
+    for name in names:
         javabot.PORT = port
-        b = Bot(name)
+        b = kind(name)
         for _ in range(200):
             b.pump(0.05)
             if b.pos and b.id:
@@ -370,8 +372,12 @@ def join(port):
         crowd.append(b)
 
     def read(b):
-        while True:
-            b.pump(1)
+        try:
+            while True:
+                b.pump(1)
+        except (EOFError, OSError):
+            b.gone = next((x for _, n, x in b.log[::-1] if n == "disconnect"), "hung up")
+            raise
 
     for b in crowd:
         threading.Thread(target=read, args=(b,), daemon=True).start()

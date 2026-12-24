@@ -129,13 +129,19 @@ fn read_layers(t: &Tag) -> Option<u8> {
 fn think(m: &mut Mob, cx: &mut Cx) {
     let watches = state(m).map_or(0.0, |s| s.watches);
     let walks = m.errand.is_some() || !m.ai.nav.done();
+    if m.duty.is_some() {
+        super::super::duty::choose(m, cx);
+    }
     // (One who has just arrived has to be stopped.)
     let idle = m.ai.mover.op == Op::Wait && m.zza == 0.0 && !m.jumping && !m.ai.jump.jump;
-    if idle && !walks && watches == 0.0 && m.ai.look.cooldown <= 0 {
+    if idle && !walks && watches == 0.0 && m.ai.look.cooldown <= 0 && m.duty.is_none() {
         return;
     }
     if m.errand.is_some() {
         super::super::errand::tick(m, cx);
+    }
+    if m.duty.is_some() {
+        super::super::duty::tick(m, cx);
     }
     // They swim like anyone who is on their way (`FloatGoal`).
     if walks && m.floats() && m.rng.float() < 0.8 {

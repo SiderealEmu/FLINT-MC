@@ -758,7 +758,8 @@ pub fn told_mods() -> Vec<Vec<u8>> {
     let content = content::get();
     let look = content.and_then(|c| c.look_payload());
     let moves = content.and_then(|c| crate::plugin::player_moves::payload(c.moves()));
-    [plugin_blocks::companion_table(), look, moves].into_iter().flatten().collect()
+    let own_body = content.filter(|c| c.own_body).map(|_| crate::plugin::own_body::payload(true));
+    [plugin_blocks::companion_table(), look, moves, own_body].into_iter().flatten().collect()
 }
 
 /// The configuration state: registries, packs, and what the client says about itself.
@@ -1622,7 +1623,7 @@ impl Play {
             uuid,
             properties,
             gamemode: join.gamemode,
-            flight: crate::game::Flight { flying: join.flying, ..Default::default() },
+            flight: join.flight,
             difficulty: join.difficulty,
             difficulty_locked: join.difficulty_locked,
             rules: join.rules.clone(),
@@ -3357,7 +3358,7 @@ impl Play {
                 }
             }
             Event::BlockEntityData { x, y, z, ty, data, .. } if self.mirages.at([*x, *y, *z]).is_none() => {
-                if !crate::data::block_entities::of_plugin(ty) && self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
+                if crate::world::encode::java_told(ty) && self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
                     let tag = crate::world::encode::java_update_tag(ty, data);
                     let id = ids::BLOCK_ENTITY_TYPES.iter().position(|t| t == ty).unwrap_or(0);
                     self.c.send(cb::BLOCK_ENTITY_DATA, |b| {
@@ -3615,6 +3616,7 @@ impl Play {
                 b.str(channel);
                 b.bytes(data);
             }),
+            Event::OwnBody { shown } => self.c.send(cb::CUSTOM_PAYLOAD, |b| b.bytes(&crate::plugin::own_body::payload(*shown))),
             Event::PlayerMove { id, play } => {
                 if *id == self.id || self.entities.contains(id) {
                     self.player_move(*id, *play);

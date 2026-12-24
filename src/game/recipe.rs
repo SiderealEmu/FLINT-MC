@@ -715,7 +715,8 @@ pub fn install(pack: Option<BTreeMap<String, Compound>>) {
         return;
     };
     let root = vanilla_root();
-    let mut raws: Vec<(String, Compound)> = if crate::data::items::hidden("recipe/") { Vec::new() } else { codec_entries(&root) };
+    let mut raws: Vec<(String, Compound)> = codec_entries(&root);
+    raws.retain(|(k, _)| !crate::data::items::hidden(&format!("recipe/{}", k.strip_prefix("minecraft:").unwrap_or(k))));
     let mut extra: Vec<(String, Compound)> = Vec::new();
     let index: HashMap<String, usize> = raws.iter().enumerate().map(|(i, (k, _))| (k.clone(), i)).collect();
     for (k, c) in pack {

@@ -392,7 +392,7 @@ mod ability_tests {
         assert_eq!(ability_values(2) & ABILITY_BUILD_MINE, 0, "adventure players neither build nor mine");
         assert!(ability_values(3) & ABILITY_NO_CLIP != 0);
         // A plugin lets a survival player fly; one without leave stays on the ground.
-        let mut f = crate::game::Flight { allowed: true, flying: true, speed: 2.0, still: false };
+        let mut f = crate::game::Flight { allowed: true, flying: true, speed: 2.0, ..Default::default() };
         assert_eq!(with_flight(ability_values(0), &f), ABILITY_SURVIVAL | ABILITY_MAY_FLY | ABILITY_FLYING);
         f.allowed = false;
         assert_eq!(with_flight(ability_values(0), &f), ABILITY_SURVIVAL);

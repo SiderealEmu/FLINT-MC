@@ -4,7 +4,6 @@ use super::super::biome::BiomeId;
 use super::super::df::Anchors;
 use super::level::*;
 use crate::data::reloaded::{BlockTag, FluidTag, Reloaded};
-use crate::data::blocks::flag;
 use crate::data::items::block_extra;
 
 fn class(s: u16) -> &'static str {
@@ -87,6 +86,10 @@ pub trait View {
     fn height_at(&self, hm: Hm, x: i32, z: i32) -> i32;
     fn anchors(&self) -> Anchors;
     fn outside_height(&self, y: i32) -> bool;
+    /// `getRawBrightness(pos, 0)`: a chunk that is being made counts as lit by the sky.
+    fn raw_brightness(&self, _p: P) -> i32 {
+        15
+    }
     /// Nobody stands in the block (`isUnobstructed`): so it is while a world is made.
     fn unobstructed(&self, _p: P) -> bool {
         true
@@ -119,6 +122,9 @@ impl View for crate::world::World {
     }
     fn support(&self, p: P) -> u16 {
         crate::world::World::support(self, p.x, p.y, p.z)
+    }
+    fn raw_brightness(&self, p: P) -> i32 {
+        crate::world::World::raw_brightness(self, p.x, p.y, p.z, 0)
     }
     fn biome(&self, p: P) -> BiomeId {
         self.with_loaded_chunk(crate::world::ChunkPos::of_block(p.x, p.z), |c| c.biome(p.x, p.y, p.z)).unwrap_or(0)
@@ -181,7 +187,7 @@ fn may_place_on(l: &impl View, cls: &str, plant: u16, below: P) -> bool {
     }
 }
 
-/// `canSurvive` for a state placed at `p`.
+/// `canSurvive` for a state placed at `p`: of any block, as data packs ask for (`would_survive`).
 pub fn can_survive(l: &impl View, p: P, s: u16) -> bool {
     let cls = class(s);
     let half_upper = || prop_value(s, "half") == Some("upper");
@@ -251,10 +257,12 @@ pub fn can_survive(l: &impl View, p: P, s: u16) -> bool {
             }
             false
         }
-        "TorchBlock" => support_center(l, p.below(), Dir::Up),
-        // CropBlock: hasSufficientLight (raw brightness >= 8; sky light is 15 before a chunk's
-        // light step, so always true here) and mayPlaceOn #supports_crops.
-        "CropBlock" | "CarrotBlock" | "PotatoBlock" | "BeetrootBlock" | "TorchflowerCropBlock" => in_tag(l.get(p.below()), tag("supports_crops")),
+        "PitcherCropBlock" if half_upper() => {
+            let b = l.get(p.below());
+            block_of(b) == block_of(s) && prop_value(b, "half") == Some("lower")
+        }
+        // `CropBlock.hasSufficientLight`, `mayPlaceOn`.
+        "CropBlock" | "CarrotBlock" | "PotatoBlock" | "BeetrootBlock" | "TorchflowerCropBlock" | "PitcherCropBlock" => l.raw_brightness(p) >= 8 && in_tag(l.get(p.below()), tag("supports_crops")),
         "SporeBlossomBlock" => support_center(l, p.above(), Dir::Down) && !l.fluid(p).is_water(),
         "HangingRootsBlock" => l.sturdy(p.above(), Dir::Down),
         "LeafLitterBlock" => l.sturdy(p.below(), Dir::Up),
@@ -268,7 +276,7 @@ pub fn can_survive(l: &impl View, p: P, s: u16) -> bool {
                 facts().collision_face_full(b, Dir::Up) || (block_of(b) == block_of(s) && prop_int(b, "layers") == Some(8))
             }
         }
-        "FireBlock" => l.sturdy(p.below(), Dir::Up) || Dir::ALL.iter().any(|&d| info_has(l.get(p.rel(d)), flag::FLAMMABLE_LAVA)),
+        "FireBlock" => super::shape_blocks::fire_survives(l, p),
         "SoulFireBlock" => in_tag(l.get(p.below()), tg.soul_fire),
         "AmethystClusterBlock" | "IceCrystalBlock" | "AbstractCrystalClusterBlock" => {
             let Some(d) = prop_value(s, "facing").and_then(Dir::from_name) else { return true };
@@ -291,6 +299,21 @@ pub fn can_survive(l: &impl View, p: P, s: u16) -> bool {
             let b = l.get(p.below());
             block_of(b) == block_of(s) || block_of(b) == tg.big_dripleaf_stem || in_tag(b, tg.big_dripleaf)
         }
-        _ => true,
+        "FarmlandBlock" => {
+            let above = l.get(p.above());
+            !is_solid(above) || in_tag(above, tag("maintains_farmland"))
+        }
+        "PathBlock" => {
+            let above = l.get(p.above());
+            !is_solid(above) || class(above) == "FenceGateBlock"
+        }
+        "BubbleColumnBlock" => {
+            let b = l.get(p.below());
+            block_of(b) == block_of(s) || in_tag(b, tag("enables_bubble_column_push_up")) || in_tag(b, tag("enables_bubble_column_drag_down"))
+        }
+        "PointedDripstoneBlock" | "SulfurSpikeBlock" | "IcicleBlock" => super::shape_blocks::speleothem_survives(l, p, s),
+        "ScaffoldingBlock" => crate::game::place::scaffolding_distance(&|x, y, z| l.support(P { x, y, z }), p.x, p.y, p.z) < 7,
+        "PistonHeadBlock" => super::shape_blocks::piston_head_survives(l, p, s),
+        _ => crate::game::place::holds(l, p, s),
     }
 }
