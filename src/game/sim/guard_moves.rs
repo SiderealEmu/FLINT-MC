@@ -154,6 +154,11 @@ impl Sim {
         let anew = p.guard.placed != placed || p.guard.good.is_none_or(|g| g.dim != dim);
         let now = p.guard_limits();
         let may = p.guard.may(now);
+        if anew && !p.guard.counts && let Some(p) = self.players.get_mut(&id) {
+            // Its answer to the teleport, besides the moves that are its ticks.
+            p.guard.took_no_time();
+        }
+        let Some(p) = self.players.get(&id) else { return true };
         if !looks || may.free || anew && ticks > 1 {
             let Some(p) = self.players.get_mut(&id) else { return true };
             let g = &mut p.guard;

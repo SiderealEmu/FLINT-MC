@@ -422,6 +422,13 @@ impl Guard {
         }
     }
 
+    /// The last move counted was no tick of the client's: it took no time.
+    pub fn took_no_time(&mut self) {
+        let over = self.over.min(1.0);
+        self.over -= over;
+        self.pace.owed += 1.0 - over;
+    }
+
     pub fn has_seen(&mut self, tick: u64) {
         self.seen = self.seen.max(tick);
         self.limits_before.retain(|l| l.1 > tick);
@@ -516,6 +523,25 @@ mod tests {
         let over: Vec<f32> = (0..1200u64).map(|i| p.spend(1, at(i * 1000 / 24))).collect();
         assert_eq!(over[..200].iter().sum::<f32>(), 0.0);
         assert!(over[600..].iter().sum::<f32>() > 50.0);
+    }
+
+    #[test]
+    fn answers_to_teleports_take_no_time() {
+        // Java before 1.21.2: a tick is a move, and so is the answer to a teleport. Here is one
+        // that is put back in every tick (its land has not come yet).
+        let t0 = Instant::now();
+        let (mut g, mut n) = (Guard::default(), 0);
+        for i in 0..1200u64 {
+            let now = t0 + Duration::from_millis(i * 50);
+            for answer in [true, false] {
+                n += 1;
+                g.clock_at(n, now);
+                if answer {
+                    g.took_no_time();
+                }
+            }
+            assert!(g.over < 1.0e-3, "tick {i}: {}", g.over);
+        }
     }
 
     #[test]
