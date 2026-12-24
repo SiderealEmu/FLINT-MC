@@ -162,6 +162,19 @@ struct Guest {
 }
 
 impl Listeners {
+    /// Those on land that others have now, and the mobs that went there, listen there.
+    pub(super) fn hand_over(&mut self, deal: &Deal, to: &mut Levels) {
+        deal.map(&mut self.blocks, to, |l| &mut l.eng.listeners.blocks);
+        for (&c, list) in &mut self.by_chunk {
+            if let Some(a) = (deal.land)(c) {
+                to[a].as_mut().expect("it is here").eng.listeners.by_chunk.insert(c, std::mem::take(list));
+            }
+        }
+        self.by_chunk.retain(|_, l| !l.is_empty());
+        deal.list(&mut self.active, |p| *p, to, |l| &mut l.eng.listeners.active);
+        deal.ids(&mut self.mobs, |id| *id, to, |l| &mut l.eng.listeners.mobs);
+    }
+
     pub(super) fn queue(&mut self, p: P) {
         if let Some(l) = self.blocks.get_mut(&p) {
             if !l.queued {
@@ -617,7 +630,7 @@ impl Sim {
     /// The sneaking player `isValidVibration` turned away, when the listener counts for the
     /// `avoid_vibration` advancement trigger (`canTriggerAvoidVibration`).
     fn avoided_vibration(&self, user: User, ev: GameEvent, ctx: GameCtx) -> Option<i32> {
-        let id = ctx.source.filter(|id| self.players.contains_key(id))?;
+        let id = ctx.source.filter(|id| self.players.get_near(id).is_some())?;
         let info = self.source_info(id)?;
         (user.triggers_avoid_vibration() && ev.is(user.listens()) && !info.spectator && info.careful && ev.is(EvTag::IgnoreVibrationsSneaking)).then_some(id)
     }

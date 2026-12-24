@@ -240,9 +240,17 @@ enum At {
     Done,
 }
 
-/// All that belongs to a level, in or out of a simulation.
+/// What has its turn on its own: a level, or an area of one (areas.rs; 0: the level as it is, or
+/// what of it is in no area).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) struct Part {
+    pub dim: Dim,
+    pub area: u16,
+}
+
+/// All that belongs to a part, in or out of a simulation.
 struct Piece {
-    dim: Dim,
+    part: Part,
     level: Box<Level>,
     forced: commands::forceload::Forced,
     waypoints: commands::waypoint::LevelWaypoints,
@@ -250,8 +258,14 @@ struct Piece {
     players: Vec<Player>,
 }
 
-/// An event for everybody, and the levels whose players have not had it.
-type Told = (Arc<Event>, Vec<Dim>);
+/// An event that others are to have when all are through.
+type Told = (Arc<Event>, Whom);
+
+enum Whom {
+    /// The players of these.
+    Of(Vec<Part>),
+    These(Arc<[i32]>),
+}
 
 struct Places {
     at: Vec<At>,
@@ -278,8 +292,8 @@ impl Places {
 pub(super) struct Relay {
     places: Mutex<Places>,
     moved: Condvar,
-    /// The levels that tick, in vanilla's order.
-    dims: Vec<Dim>,
+    /// What ticks, in vanilla's order.
+    parts: Vec<Part>,
     /// A simulation for each of them.
     sims: Vec<Mutex<Option<Box<Sim>>>>,
 }
@@ -341,17 +355,28 @@ pub(super) struct Apart {
     me: usize,
     /// It has the whole server now, but for the levels in `out`.
     whole: bool,
-    /// The levels that are somewhere else.
-    out: Vec<Dim>,
+    /// What is somewhere else.
+    out: Vec<Part>,
+    /// Its level is in areas, and it has one of them.
+    split: bool,
+    /// Those in other areas who see what blocks change here.
+    onlookers: Arc<[i32]>,
     pub seen: Seen,
     /// The simulation it was before it took the whole server.
     was: Option<Box<Sim>>,
     /// What stands in for its level in that one.
-    husk: Option<Box<Level>>,
+    pub husk: Option<Box<Level>>,
     /// What everybody is to be told.
     told: RefCell<Vec<Told>>,
     /// Who is online in other levels.
     pub away: Arc<Vec<Away>>,
+}
+
+impl Apart {
+    /// This has an area of a level.
+    pub fn in_areas(&self) -> bool {
+        self.split
+    }
 }
 
 /// What a level knows of a player who may be in another one, as the tick began.
@@ -384,7 +409,7 @@ pub(super) struct Seen {
 /// What the server keeps for this from tick to tick.
 #[derive(Default)]
 pub(super) struct Sides {
-    /// By level.
+    /// By their places in the row.
     sims: Vec<Option<Box<Sim>>>,
     /// What stands in for the active level.
     husk: Option<Box<Level>>,
@@ -394,6 +419,9 @@ pub(super) struct Sides {
     pub alone: bool,
     /// Never at all (tests).
     pub never: bool,
+    /// Levels are never split into areas (tests), or however little there is in them.
+    pub whole: bool,
+    pub split_small: bool,
     /// How many ticks went side by side, and how often a level had to take the whole server.
     pub ticks: u64,
     pub reached: u64,
@@ -415,12 +443,24 @@ impl Sim {
         self.apart.as_ref().filter(|a| !a.whole).map(|a| &a.seen)
     }
 
-    /// Tick these levels, each in a simulation of its own.
-    pub(super) fn tick_side_by_side(&mut self, dims: &[Dim]) {
+    /// What there is in these levels that can have its turn on its own.
+    pub(super) fn parts(&self, dims: &[Dim]) -> Vec<Part> {
+        let of = |d: &Dim| self.areas.get(d.index()).and_then(|a| a.as_ref()).map_or_else(|| vec![0], |a| a.taken());
+        dims.iter().flat_map(|d| of(d).into_iter().map(|area| Part { dim: *d, area })).collect()
+    }
+
+    /// Tick these, each in a simulation of its own.
+    pub(super) fn tick_side_by_side(&mut self, parts: &[Part]) {
+        // (Nobody sleeps, but it has to be noticed when they begin to.)
+        let split: Vec<Dim> = Dim::all().filter(|d| self.areas.get(d.index()).is_some_and(Option::is_some)).collect();
+        for &d in &split {
+            self.enter(d);
+            self.sleep_level_tick();
+        }
         self.enter(Dim::Overworld);
-        let n = dims.len() as i32;
+        let n = parts.len() as i32;
         let mut sides = std::mem::take(&mut self.sides);
-        sides.sims.resize_with(Dim::every().count().max(sides.sims.len()), || None);
+        sides.sims.resize_with(parts.len().max(sides.sims.len()), || None);
         self.waypoints_before_levels();
         let now = self.world.game_time() + 1;
         let seen = Seen {
@@ -433,10 +473,9 @@ impl Sim {
         };
         let away = Arc::new(self.players.all().map(|p| Away { id: p.snap.id, uuid: p.snap.uuid, name: p.snap.name.clone(), team: p.team.clone(), dead: p.dead && !p.portal.won_game }).collect::<Vec<_>>());
         let mut slow: Vec<f32> = Vec::new();
-        let sims: Vec<Box<Sim>> = dims
-            .iter()
-            .map(|d| {
-                let mut s = sides.sims[d.index()].take().unwrap_or_else(|| Box::new(Sim::side(self)));
+        let sims: Vec<Box<Sim>> = (0..parts.len())
+            .map(|i| {
+                let mut s = sides.sims[i].take().unwrap_or_else(|| Box::new(Sim::side(self)));
                 slow.push(s.apart_took);
                 s.keep_up_with(self);
                 s
@@ -446,20 +485,19 @@ impl Sim {
         let mut husk = sides.husk.take().unwrap_or_else(|| Box::new(Level::new(self.world.clone(), 0)));
         self.swap_level(&mut husk);
         self.levels[Dim::Overworld.index()] = Some(husk);
-        let mut pieces: Vec<Option<Piece>> = dims.iter().map(|&d| Some(self.take_out(d))).collect();
-        for i in 0..pieces.len() {
-            let d = dims[i];
-            self.players.drain_level(d, &mut pieces[i].as_mut().expect("it was just made").players);
-        }
+        split.iter().for_each(|&d| self.deal_out(d));
+        let pieces: Vec<Option<Piece>> = parts.iter().map(|&p| Some(self.take_out(p))).collect();
+        let onlookers = |p: &Part| self.areas.get(p.dim.index()).and_then(|a| a.as_ref()).map(|a| a.onlookers(p.area));
+        let onlookers: Vec<Option<Arc<[i32]>>> = parts.iter().map(onlookers).collect();
         // Whoever is left is in a level that does not tick.
         let next_id = self.next_id;
         let mut whole = sides.spare.take().unwrap_or_else(|| Box::new(Sim::side(self)));
         std::mem::swap(self, &mut *whole);
         let sequences = whole.sequences.clone();
         let relay = Arc::new(Relay {
-            places: Mutex::new(Places { at: vec![At::Waits; dims.len()], pieces, whole: Some(whole), next_id, told: Vec::new(), reached: 0, broken: false }),
+            places: Mutex::new(Places { at: vec![At::Waits; parts.len()], pieces, whole: Some(whole), next_id, told: Vec::new(), reached: 0, broken: false }),
             moved: Condvar::new(),
-            dims: dims.to_vec(),
+            parts: parts.to_vec(),
             sims: sims.into_iter().map(|s| Mutex::new(Some(s))).collect(),
         });
         for (me, s) in relay.sims.iter().enumerate() {
@@ -468,8 +506,9 @@ impl Sim {
                 s.fetches_from(Some((relay.clone(), me)));
                 let at = relay.clone();
                 s.sequences = Arc::new(sequences.behind(move || at.let_those_before_finish(me)));
-                let out = dims.iter().copied().enumerate().filter(|o| o.0 != me).map(|o| o.1).collect();
-                s.apart = Some(Box::new(Apart { relay: relay.clone(), me, whole: false, out, seen: seen.clone(), was: None, husk: None, told: Default::default(), away: away.clone() }));
+                let out = parts.iter().copied().enumerate().filter(|o| o.0 != me).map(|o| o.1).collect();
+                let (split, onlookers) = (onlookers[me].is_some(), onlookers[me].clone().unwrap_or_default());
+                s.apart = Some(Box::new(Apart { relay: relay.clone(), me, whole: false, out, split, onlookers, seen: seen.clone(), was: None, husk: None, told: Default::default(), away: away.clone() }));
             }
         }
         let rest = slow.iter().sum::<f32>() - slow.iter().fold(0.0f32, |a, &b| a.max(b));
@@ -492,18 +531,28 @@ impl Sim {
         for piece in s.pieces.iter_mut().filter_map(Option::take) {
             self.put_in(piece);
         }
+        for (ev, whom) in std::mem::take(&mut s.told) {
+            match whom {
+                Whom::Of(parts) => {
+                    let about = plugin_players::shows(&ev);
+                    for p in self.players.all().filter(|p| parts.contains(&Part { dim: p.snap.dim, area: p.area }) && about.is_none_or(|id| !p.cannot_see.contains(&id))) {
+                        let _ = p.tx.send(ev.clone());
+                    }
+                }
+                Whom::These(ids) => {
+                    for p in ids.iter().filter_map(|id| self.players.get(id)) {
+                        let _ = p.tx.send(ev.clone());
+                    }
+                }
+            }
+        }
+        drop(s);
+        split.iter().for_each(|&d| self.join_areas(d));
         let mut husk = self.levels[Dim::Overworld.index()].take().expect("the overworld always ticks");
         self.swap_level(&mut husk);
         self.players.touched.all();
         sides.husk = Some(husk);
-        for (ev, dims) in std::mem::take(&mut s.told) {
-            let about = plugin_players::shows(&ev);
-            for p in self.players.all().filter(|p| dims.contains(&p.snap.dim) && about.is_none_or(|id| !p.cannot_see.contains(&id))) {
-                let _ = p.tx.send(ev.clone());
-            }
-        }
-        drop(s);
-        for (d, sim) in relay.dims.iter().zip(&relay.sims) {
+        for (i, sim) in relay.sims.iter().enumerate() {
             if let Some(mut sim) = sim.lock().take() {
                 sim.fetches_from(None);
                 sim.sequences = sequences.clone();
@@ -511,11 +560,16 @@ impl Sim {
                 if let Some(l) = &mut sim.log {
                     l.write_up();
                 }
-                sides.sims[d.index()] = Some(sim);
+                sides.sims[i] = Some(sim);
             }
         }
         sides.ticks += 1;
         self.sides = sides;
+        // Everybody in a level is on the bar, in whichever area.
+        for d in split {
+            self.enter(d);
+            self.tick_waypoints();
+        }
     }
 
     /// A simulation for one level: what is shared it has to fetch.
@@ -552,20 +606,42 @@ impl Sim {
         }
     }
 
-    /// The level `d` with all that belongs to it, but for its players. It must not be active.
-    fn take_out(&mut self, d: Dim) -> Piece {
-        let i = d.index();
-        let level = self.levels[i].take().unwrap_or_else(|| Box::new(Level::new(self.worlds.get(d), fastrand::u64(..))));
-        Piece { dim: d, level, forced: std::mem::take(&mut self.forced.by_dim[i]), waypoints: self.cmd.waypoints.take_level(d), sleep: std::mem::take(&mut self.players.sleep[i]), players: Vec::new() }
+    /// A part with all that belongs to it. It must not be the active level.
+    fn take_out(&mut self, part: Part) -> Piece {
+        let (d, i) = (part.dim, part.dim.index());
+        let mut players = Vec::new();
+        self.players.drain_level(d, part.area, &mut players);
+        // (All areas know how many sleep. The bar is the level's.)
+        let sleep = self.players.sleep[i];
+        let split = self.areas.get_mut(i).and_then(|a| a.as_mut()).filter(|a| a.here.is_some());
+        let whole = split.is_none();
+        let (level, forced) = match split {
+            Some(a) if a.here != Some(part.area as usize) => (a.parts[part.area as usize].take(), std::mem::take(&mut a.forced[part.area as usize])),
+            _ => (self.levels[i].take(), std::mem::take(&mut self.forced.by_dim[i])),
+        };
+        let level = level.unwrap_or_else(|| Box::new(Level::new(self.worlds.get(d), fastrand::u64(..))));
+        Piece { part, level, forced, waypoints: if whole { self.cmd.waypoints.take_level(d) } else { Default::default() }, sleep, players }
     }
 
     /// The other way round.
     fn put_in(&mut self, p: Piece) {
-        let i = p.dim.index();
-        self.levels[i] = Some(p.level);
-        self.forced.by_dim[i] = p.forced;
-        self.cmd.waypoints.put_level(p.dim, p.waypoints);
-        self.players.sleep[i] = p.sleep;
+        let i = p.part.dim.index();
+        match self.areas.get_mut(i).and_then(|a| a.as_mut()).filter(|a| a.here.is_some()) {
+            Some(a) if a.here != Some(p.part.area as usize) => {
+                a.parts[p.part.area as usize] = Some(p.level);
+                a.forced[p.part.area as usize] = p.forced;
+            }
+            Some(_) => {
+                self.levels[i] = Some(p.level);
+                self.forced.by_dim[i] = p.forced;
+            }
+            None => {
+                self.levels[i] = Some(p.level);
+                self.forced.by_dim[i] = p.forced;
+                self.cmd.waypoints.put_level(p.part.dim, p.waypoints);
+                self.players.sleep[i] = p.sleep;
+            }
+        }
         for p in p.players {
             self.players.insert(p.snap.id, p);
         }
@@ -573,9 +649,9 @@ impl Sim {
 
     /// This simulation gets its level.
     fn begin(&mut self, mut p: Piece) {
-        let (d, i) = (p.dim, p.dim.index());
+        let (d, i) = (p.part.dim, p.part.dim.index());
         self.swap_level(&mut p.level);
-        self.players.dim = d;
+        (self.players.dim, self.players.area) = (d, p.part.area);
         self.forced.active = i;
         self.forced.by_dim[i] = p.forced;
         self.players.sleep[i] = p.sleep;
@@ -624,14 +700,14 @@ impl Sim {
         let mut level = a.husk.take().expect("it was put aside for this");
         self.swap_level(&mut level);
         let mut players = Vec::new();
-        self.players.drain_level(d, &mut players);
+        self.players.drain_level(d, self.players.area, &mut players);
         self.players.touched.all();
         Piece {
-            dim: d,
+            part: a.relay.parts[a.me],
             level,
             forced: std::mem::take(&mut self.forced.by_dim[i]),
             waypoints: std::mem::take(&mut self.waypoints_here),
-            sleep: std::mem::take(&mut self.players.sleep[i]),
+            sleep: self.players.sleep[i],
             players,
         }
     }
@@ -644,7 +720,7 @@ impl Sim {
         while let Some(a) = &self.apart {
             if !a.whole {
                 self.take_whole();
-            } else if d.map_or(!a.out.is_empty(), |d| a.out.contains(&d)) {
+            } else if d.map_or(!a.out.is_empty(), |d| a.out.iter().any(|o| o.dim == d)) {
                 self.let_others_go_first();
             } else {
                 return;
@@ -739,7 +815,10 @@ impl Sim {
 
     /// The whole server is here: with it all the levels that nobody has.
     fn pick_up(&mut self, mut s: MutexGuard<Places>, mut a: Box<Apart>, own: Piece) {
-        let d = own.dim;
+        let (d, area) = (own.part.dim, own.part.area);
+        if let Some(a) = self.areas.get_mut(d.index()).and_then(|a| a.as_mut()) {
+            a.here = Some(area as usize);
+        }
         self.put_in(own);
         a.out.clear();
         for i in 0..s.at.len() {
@@ -748,7 +827,7 @@ impl Sim {
                     let p = s.pieces[i].take().expect("nobody has it");
                     self.put_in(p);
                 }
-                _ if i != a.me => a.out.push(a.relay.dims[i]),
+                _ if i != a.me => a.out.push(a.relay.parts[i]),
                 _ => {}
             }
         }
@@ -761,7 +840,7 @@ impl Sim {
         let mut l = self.levels[d.index()].take().expect("it was just put there");
         self.swap_level(&mut l);
         a.husk = Some(l);
-        self.players.dim = d;
+        (self.players.dim, self.players.area) = (d, area);
         self.forced.active = d.index();
         self.players.touched.all();
         #[cfg(test)]
@@ -774,24 +853,27 @@ impl Sim {
     /// The server goes back to where the levels meet, with every level that is here.
     fn give_up_whole(&mut self, at: At) {
         let Some(mut a) = self.apart.take() else { return };
-        let d = a.relay.dims[a.me];
+        let Part { dim: d, area } = a.relay.parts[a.me];
         self.enter(d);
         let mut husk = a.husk.take().expect("it was put aside for this");
         self.swap_level(&mut husk);
         self.levels[d.index()] = Some(husk);
+        // (Whoever wanted to see all of a level has put it together.)
+        Dim::all().filter(|&o| o != d).for_each(|o| self.deal_out(o));
         let mut pieces = Vec::new();
-        for (i, &d) in a.relay.dims.iter().enumerate() {
-            if !a.out.contains(&d) {
-                let mut p = self.take_out(d);
-                self.players.drain_level(d, &mut p.players);
-                pieces.push((i, p));
+        for (i, &p) in a.relay.parts.iter().enumerate() {
+            if !a.out.contains(&p) {
+                pieces.push((i, self.take_out(p)));
             }
+        }
+        if area > 0 && let Some(a) = self.areas.get_mut(d.index()).and_then(|a| a.as_mut()) {
+            a.here = Some(0);
         }
         #[cfg(test)]
         {
             self.players.elsewhere = None;
         }
-        self.players.dim = Dim::Overworld;
+        (self.players.dim, self.players.area) = (Dim::Overworld, 0);
         self.forced.active = Dim::Overworld.index();
         self.players.touched.all();
         let (next_id, stride) = (self.next_id, self.stride);
@@ -831,7 +913,17 @@ impl Sim {
     /// An event for everybody: the players of other levels hear of it when those are through.
     pub(super) fn tell_others_later(&self, ev: &Arc<Event>) {
         if let Some(a) = self.apart.as_ref().filter(|a| !a.out.is_empty()) {
-            a.told.borrow_mut().push((ev.clone(), a.out.clone()));
+            a.told.borrow_mut().push((ev.clone(), Whom::Of(a.out.clone())));
+        }
+    }
+
+    /// Something that players see of a chunk they have: those in other areas who have it hear of it
+    /// when all are through.
+    pub(super) fn tell_onlookers(&self, ev: &Arc<Event>) {
+        if let Some(a) = self.apart.as_ref().filter(|a| !a.onlookers.is_empty())
+            && matches!(**ev, Event::BlockChanged { .. } | Event::BlocksChanged(_) | Event::ManyBlocks(..) | Event::BlockLight(_) | Event::BlockEntityData { .. } | Event::ChunksAgain(_) | Event::BlockAction { .. })
+        {
+            a.told.borrow_mut().push((ev.clone(), Whom::These(a.onlookers.clone())));
         }
     }
 
@@ -854,7 +946,7 @@ impl Sim {
                 None => return false,
             };
             let last = i + 1 == dims.len();
-            !world.ticks.lock().block_due(now, commands::cmdblock::is_command_block)
+            !world.block_due(now, commands::cmdblock::is_command_block)
                 && mobs.of_kind(ty::COMMAND_BLOCK_MINECART).next().is_none()
                 // (From the last level things only go to those that are through.)
                 && (last || !mobs.values().any(|m| m.portal.inside.is_some() || pj::sim_ticked(m.ty) && flies_at_portal(world, m.pos, m.vel)))

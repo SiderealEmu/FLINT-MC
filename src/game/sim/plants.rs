@@ -453,6 +453,13 @@ pub struct Living {
     dice: Option<u64>,
 }
 
+impl Living {
+    /// The land is another one now. (The next tick's dice stay.)
+    pub fn forget(&mut self) {
+        *self = Living { dice: self.dice, ..Default::default() };
+    }
+}
+
 #[cfg(test)]
 impl Living {
     pub fn looks_ahead(&self) -> bool {

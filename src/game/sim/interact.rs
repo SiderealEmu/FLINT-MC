@@ -212,6 +212,23 @@ pub(super) struct State {
     pub springs: HashMap<P, super::springs::Spring>,
 }
 
+impl State {
+    /// What is on land that others have now, and what players do who are there, goes to them.
+    pub(super) fn hand_over(&mut self, deal: &Deal, to: &mut Levels) {
+        deal.map(&mut self.sign_editors, to, |l| &mut l.bx.sign_editors);
+        deal.ids(&mut self.lectern_viewers, |v| v.0, to, |l| &mut l.bx.lectern_viewers);
+        deal.map(&mut self.brushed, to, |l| &mut l.bx.brushed);
+        deal.ids(&mut self.brush_sound_of, |v| v.0, to, |l| &mut l.bx.brush_sound_of);
+        deal.ids(&mut self.golem_lids, |v| v.0, to, |l| &mut l.bx.golem_lids);
+        deal.map(&mut self.conduits, to, |l| &mut l.bx.conduits);
+        deal.map(&mut self.hearts, to, |l| &mut l.bx.hearts);
+        deal.map(&mut self.springs, to, |l| &mut l.bx.springs);
+        if let Some(a) = self.pot_wobble.and_then(|w| deal.at(w.0)) {
+            to[a].as_mut().expect("it is here").bx.pot_wobble = self.pot_wobble.take();
+        }
+    }
+}
+
 impl Sim {
     /// A right-click on `state` at `pos` with the stack in `slot` (vanilla `useItemOn`,
     /// then `useWithoutItem` for the main hand).

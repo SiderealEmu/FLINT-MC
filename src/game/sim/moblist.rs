@@ -158,6 +158,35 @@ macro_rules! logged {
                 }
                 Some(e)
             }
+            /// Out of this list and into another one, with their places in the order of those who came
+            /// into a section: `adopt` them there.
+            pub fn hand_out(&mut self, ids: impl Iterator<Item = i32>) -> Vec<$of> {
+                self.settle();
+                let mut out = Vec::new();
+                for id in ids {
+                    self.touched.one(id);
+                    if let Some(e) = self.own().remove(&id) {
+                        self.sections.gives(id, &e);
+                        out.push(e);
+                    }
+                }
+                let map = &self.map;
+                self.sections.sweep(|id| map.contains_key(&id));
+                out
+            }
+            /// They come from another list of the same level.
+            pub fn adopt(&mut self, all: Vec<$of>) {
+                for mut e in all {
+                    let id = e.listed().id;
+                    self.touched.one(id);
+                    self.sections.takes(&mut e);
+                    let tags = e.tags_mut().is_some_and(|t| t.unnoted());
+                    self.own().insert(id, e);
+                    if tags {
+                        self.note_tags(id);
+                    }
+                }
+            }
             pub fn clear(&mut self) {
                 self.swept += 1;
                 self.touched.all();

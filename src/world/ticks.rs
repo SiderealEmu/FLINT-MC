@@ -128,7 +128,7 @@ pub struct LevelTicks {
 struct Head(i8, u64, ChunkPos);
 impl PartialEq for Head {
     fn eq(&self, o: &Self) -> bool {
-        (self.0, self.1) == (o.0, o.1)
+        (self.0, self.1, self.2) == (o.0, o.1, o.2)
     }
 }
 impl Eq for Head {}
@@ -139,8 +139,9 @@ impl PartialOrd for Head {
 }
 impl Ord for Head {
     fn cmp(&self, o: &Self) -> std::cmp::Ordering {
-        // BinaryHeap is a max-heap: reverse.
-        (o.0, o.1).cmp(&(self.0, self.1))
+        // BinaryHeap is a max-heap: reverse. (Two chunks have the same number if they were in
+        // different areas when it was given: then the place decides.)
+        (o.0, o.1, o.2.x, o.2.z).cmp(&(self.0, self.1, self.2.x, self.2.z))
     }
 }
 
@@ -160,6 +161,23 @@ impl LevelTicks {
         if let Some(t) = c.peek() {
             self.next.insert(pos, t.trigger);
         }
+    }
+
+    /// Take the chunks out for which `to` names somebody else.
+    fn take_chunks(&mut self, to: &impl Fn(ChunkPos) -> Option<usize>, out: &mut std::collections::BTreeMap<usize, Ticks>, kind: Kind) {
+        let gone: Vec<(ChunkPos, usize)> = self.chunks.keys().filter_map(|&p| Some((p, to(p)?))).collect();
+        for (p, to) in gone {
+            let into = out.entry(to).or_default().level(kind);
+            into.chunks.insert(p, self.chunks.remove(&p).expect("it is there"));
+            if let Some(next) = self.next.remove(&p) {
+                into.next.insert(p, next);
+            }
+        }
+    }
+
+    fn put_chunks(&mut self, from: LevelTicks) {
+        self.chunks.extend(from.chunks);
+        self.next.extend(from.next);
     }
 
     fn remove_chunk(&mut self, pos: ChunkPos) -> Option<Vec<Scheduled>> {
@@ -345,6 +363,28 @@ impl Ticks {
             Kind::Block => &mut self.blocks,
             Kind::Fluid => &mut self.fluids,
         }
+    }
+
+    /// The number the next one gets.
+    pub fn next_sub(&self) -> u64 {
+        self.sub
+    }
+
+    pub fn start_from(&mut self, sub: u64) {
+        self.sub = sub;
+    }
+
+    /// Take the chunks out for which `to` names somebody else, for each of those.
+    pub fn take_chunks(&mut self, to: &impl Fn(ChunkPos) -> Option<usize>) -> std::collections::BTreeMap<usize, Ticks> {
+        let mut out = Default::default();
+        self.blocks.take_chunks(to, &mut out, Kind::Block);
+        self.fluids.take_chunks(to, &mut out, Kind::Fluid);
+        out
+    }
+
+    pub fn put_chunks(&mut self, from: Ticks) {
+        self.blocks.put_chunks(from.blocks);
+        self.fluids.put_chunks(from.fluids);
     }
 
     pub fn schedule(&mut self, k: Kind, pos: [i32; 3], ty: TickType, trigger: u64, priority: i8) -> bool {

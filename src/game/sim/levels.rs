@@ -19,6 +19,8 @@ pub(super) struct Players {
     pub touched: super::moblist::Touched,
     /// The active level.
     pub dim: Dim,
+    /// Which part of it is active, while it is in areas (areas.rs). 0 otherwise.
+    pub area: u16,
     /// Each level's sleep status (bed.rs).
     pub sleep: Vec<super::bed::SleepCount>,
     /// Those online who are in other simulations (apart.rs).
@@ -37,7 +39,7 @@ impl std::ops::Index<&i32> for Players {
 
 impl Players {
     pub fn new() -> Self {
-        Players { map: Default::default(), touched: Default::default(), dim: Dim::Overworld, sleep: Dim::every().map(|_| Default::default()).collect(), tape: None, #[cfg(test)] elsewhere: None }
+        Players { map: Default::default(), touched: Default::default(), dim: Dim::Overworld, area: 0, sleep: Dim::every().map(|_| Default::default()).collect(), tape: None, #[cfg(test)] elsewhere: None }
     }
 
     // ----- recordings -----
@@ -64,13 +66,20 @@ impl Players {
     #[track_caller]
     pub fn get(&self, id: &i32) -> Option<&Player> {
         #[cfg(test)]
-        assert!(self.map.contains_key(id) || !self.elsewhere.as_ref().is_some_and(|e| e.iter().any(|p| p.id == *id)), "player {id} is in another level");
+        if !self.map.contains_key(id) && self.elsewhere.as_ref().is_some_and(|e| e.iter().any(|p| p.id == *id)) {
+            missed(&format!("player {id} is in another level"));
+        }
         self.map.get(id)
     }
     /// The same, but if they are in another level it may be that they are not found (apart.rs).
     #[inline]
     pub fn get_near(&self, id: &i32) -> Option<&Player> {
         self.map.get(id)
+    }
+    /// A player of the active level (and of the area of it that is active).
+    #[inline]
+    pub fn get_here(&self, id: &i32) -> Option<&Player> {
+        self.map.get(id).filter(|p| p.snap.dim == self.dim && p.area == self.area)
     }
     #[inline]
     pub fn get_mut(&mut self, id: &i32) -> Option<&mut Player> {
@@ -96,16 +105,24 @@ impl Players {
     pub fn within_reach(&self) -> Values<'_, i32, Player> {
         self.map.values()
     }
-    /// The players of a level leave this simulation.
-    pub fn drain_level(&mut self, d: Dim, to: &mut Vec<Player>) {
+    /// The players of a level, or of one of its areas, leave this simulation.
+    pub fn drain_level(&mut self, d: Dim, area: u16, to: &mut Vec<Player>) {
         self.touched.all();
-        to.extend(self.map.extract_if(|_, p| p.snap.dim == d).map(|(_, p)| p));
+        to.extend(self.map.extract_if(|_, p| p.snap.dim == d && p.area == area).map(|(_, p)| p));
+    }
+    /// The players of a level, in whichever area, to say which one they are in.
+    pub fn level_mut(&mut self, d: Dim) -> impl Iterator<Item = &mut Player> {
+        self.touched.all();
+        self.map.values_mut().filter(move |p| p.snap.dim == d)
     }
     /// Tests: nobody may look for the players of other levels where they are not.
     #[inline]
+    #[track_caller]
     fn complete(&self) {
         #[cfg(test)]
-        assert!(self.elsewhere.is_none(), "everybody online is asked for in a simulation that has one level");
+        if self.elsewhere.is_some() {
+            missed("everybody online is asked for in a simulation that has one level");
+        }
     }
     /// Everyone online, in every dimension.
     #[track_caller]
@@ -162,17 +179,17 @@ impl Players {
     // ----- the active level's players -----
 
     pub fn values(&self) -> Here<'_> {
-        Here { it: self.map.iter(), dim: self.dim }
+        Here { it: self.map.iter(), dim: self.dim, area: self.area }
     }
     pub fn values_mut(&mut self) -> HereMut<'_> {
         self.touched.all();
-        HereMut { it: self.map.values_mut(), dim: self.dim }
+        HereMut { it: self.map.values_mut(), dim: self.dim, area: self.area }
     }
     pub fn keys(&self) -> HereKeys<'_> {
         HereKeys(self.iter())
     }
     pub fn iter(&self) -> HereIter<'_> {
-        HereIter { it: self.map.iter(), dim: self.dim }
+        HereIter { it: self.map.iter(), dim: self.dim, area: self.area }
     }
     pub fn len(&self) -> usize {
         self.values().count()
@@ -182,17 +199,31 @@ impl Players {
     }
 }
 
+/// Somebody looked for players where they cannot be found. (With `MISSES` set it is only said: to
+/// see all places where it happens in one run.)
+#[cfg(test)]
+#[track_caller]
+fn missed(what: &str) {
+    static SAID: parking_lot::Mutex<std::collections::BTreeSet<String>> = parking_lot::Mutex::new(std::collections::BTreeSet::new());
+    assert!(std::env::var_os("MISSES").is_some(), "{what}");
+    let at = std::panic::Location::caller().to_string();
+    if SAID.lock().insert(at.clone()) {
+        eprintln!("MISS {at}: {what}");
+    }
+}
+
 /// The active level's players.
 #[derive(Clone)]
 pub(super) struct Here<'a> {
     it: Iter<'a, i32, Player>,
     dim: Dim,
+    area: u16,
 }
 
 impl<'a> Iterator for Here<'a> {
     type Item = &'a Player;
     fn next(&mut self) -> Option<&'a Player> {
-        self.it.by_ref().map(|(_, p)| p).find(|p| p.snap.dim == self.dim)
+        self.it.by_ref().map(|(_, p)| p).find(|p| p.snap.dim == self.dim && p.area == self.area)
     }
 }
 
@@ -201,13 +232,14 @@ impl<'a> Iterator for Here<'a> {
 pub(super) struct HereIter<'a> {
     it: Iter<'a, i32, Player>,
     dim: Dim,
+    area: u16,
 }
 
 impl<'a> Iterator for HereIter<'a> {
     type Item = (&'a i32, &'a Player);
     fn next(&mut self) -> Option<(&'a i32, &'a Player)> {
-        let d = self.dim;
-        self.it.by_ref().find(|(_, p)| p.snap.dim == d)
+        let (d, a) = (self.dim, self.area);
+        self.it.by_ref().find(|(_, p)| p.snap.dim == d && p.area == a)
     }
 }
 
@@ -225,13 +257,14 @@ impl<'a> Iterator for HereKeys<'a> {
 pub(super) struct HereMut<'a> {
     it: ValuesMut<'a, i32, Player>,
     dim: Dim,
+    area: u16,
 }
 
 impl<'a> Iterator for HereMut<'a> {
     type Item = &'a mut Player;
     fn next(&mut self) -> Option<&'a mut Player> {
-        let d = self.dim;
-        self.it.by_ref().find(|p| p.snap.dim == d)
+        let (d, a) = (self.dim, self.area);
+        self.it.by_ref().find(|p| p.snap.dim == d && p.area == a)
     }
 }
 
@@ -245,23 +278,23 @@ impl<'a> IntoIterator for &'a Players {
 
 /// A level that is not the active one: the `Sim` fields it swaps with.
 pub(super) struct Level {
-    world: Arc<World>,
-    entities: super::moblist::LightList,
-    containers: super::Containers,
-    openers: HashMap<[i32; 3], u16>,
-    tickers: super::tickers::Tickers,
-    ticking: rustc_hash::FxHashSet<[i32; 3]>,
-    tickers_seen: u32,
-    hopper_used: rustc_hash::FxHashMap<[i32; 3], u64>,
-    item_index: (u64, HashMap<[i32; 3], Vec<i32>>),
+    pub(super) world: Arc<World>,
+    pub(super) entities: super::moblist::LightList,
+    pub(super) containers: super::Containers,
+    pub(super) openers: HashMap<[i32; 3], u16>,
+    pub(super) tickers: super::tickers::Tickers,
+    pub(super) ticking: rustc_hash::FxHashSet<[i32; 3]>,
+    pub(super) tickers_seen: u32,
+    pub(super) hopper_used: rustc_hash::FxHashMap<[i32; 3], u64>,
+    pub(super) item_index: (u64, HashMap<[i32; 3], Vec<i32>>),
     pub(super) eng: update::Engine,
     pub(super) mobs: mobs::Mobs,
-    any_moved: bool,
-    bx: interact::State,
-    fight: Option<Box<super::dragon_fight::Fight>>,
+    pub(super) any_moved: bool,
+    pub(super) bx: interact::State,
+    pub(super) fight: Option<Box<super::dragon_fight::Fight>>,
     /// Where its dice (`fastrand`) stand: what happens in one level does not change what is
     /// thrown in another.
-    dice: u64,
+    pub(super) dice: u64,
 }
 
 impl Level {
@@ -352,6 +385,7 @@ impl Sim {
         if from == d {
             return;
         }
+        self.join_areas(d);
         let mut l = match self.levels[d.index()].take() {
             Some(l) => l,
             None => Box::new(Level::new(self.worlds.get(d), fastrand::u64(..))),
@@ -359,6 +393,7 @@ impl Sim {
         self.swap_level(&mut l);
         self.levels[from.index()] = Some(l);
         self.players.dim = d;
+        self.players.area = self.area_here(d);
         self.forced.active = d.index();
     }
 
@@ -502,6 +537,8 @@ impl Sim {
         self.arrivals = self.arrivals.wrapping_add(1);
         p.place.level = Some((self.next_id.wrapping_sub(1), self.arrivals));
         p.snap.dim = to;
+        // (It is whole when somebody comes: `enter`.)
+        p.area = 0;
         p.snap.pos = pos;
         p.moved = false;
         if respawn {

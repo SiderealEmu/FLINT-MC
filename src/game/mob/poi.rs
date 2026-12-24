@@ -417,6 +417,33 @@ impl Poi {
             .collect()
     }
 
+    /// The columns for which `whose` names somebody else become theirs (`give`), with the villages
+    /// known there.
+    pub fn hand_over(&mut self, whose: impl Fn((i32, i32)) -> Option<usize>, mut give: impl FnMut(usize, Poi)) {
+        let mut out = BTreeMap::<usize, Poi>::new();
+        for (c, col) in self.cols.extract_if(.., |c, _| whose(*c).is_some()) {
+            out.entry(whose(c).expect("it goes")).or_default().cols.insert(c, col);
+        }
+        for c in self.centers.extract_if(.., |c| whose((c.0, c.1)).is_some()) {
+            out.entry(whose((c.0, c.1)).expect("it goes")).or_default().centers.insert(c);
+        }
+        for c in self.past_centers.extract_if(.., |c| whose((c.0, c.1)).is_some()) {
+            out.entry(whose((c.0, c.1)).expect("it goes")).or_default().past_centers.insert(c);
+        }
+        if !out.is_empty() {
+            self.version += 1;
+        }
+        out.into_iter().for_each(|(a, p)| give(a, p));
+    }
+
+    /// Those that `hand_over` gave.
+    pub fn take_over(&mut self, from: Poi) {
+        self.version += 1;
+        self.cols.extend(from.cols);
+        self.centers.extend(from.centers);
+        self.past_centers.extend(from.past_centers);
+    }
+
     // ------------------------------------------------------------ changes
 
     /// A block changed (vanilla `updatePOIOnBlockStateChange`): applied at once, or with

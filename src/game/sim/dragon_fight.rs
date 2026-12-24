@@ -428,7 +428,8 @@ impl Sim {
 
     /// `EnderDragonFight.tick`, for the active level.
     pub(super) fn fight_tick(&mut self) {
-        if !self.dim().has_dragon_fight() {
+        // (While the level is in areas, one of them has it.)
+        if !self.dim().has_dragon_fight() || !self.world.is_ours(ChunkPos { x: 0, z: 0 }) {
             return;
         }
         if self.fight.is_none() {

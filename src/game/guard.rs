@@ -448,6 +448,20 @@ pub struct Recent {
 }
 
 impl Recent {
+    /// The changes on land that others have now are kept by them.
+    pub fn hand_over(&mut self, whose: impl Fn([i32; 3]) -> Option<usize>, mut of: impl FnMut(usize, &mut dyn FnMut(&mut Recent))) {
+        let mut to = std::collections::BTreeMap::<usize, Vec<(u32, [i32; 3])>>::new();
+        self.list.retain(|e| whose(e.1).map(|a| to.entry(a).or_default().push(*e)).is_none());
+        for (a, some) in to {
+            of(a, &mut |there| {
+                there.lost = there.lost.max(self.lost);
+                let mut all: Vec<_> = there.list.drain(..).chain(some.iter().copied()).collect();
+                all.sort_by_key(|e| e.0);
+                there.list = all.into();
+            });
+        }
+    }
+
     const MOST: usize = 1 << 16;
     const KEPT: u32 = 700;
 

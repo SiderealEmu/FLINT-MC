@@ -30,6 +30,7 @@ use apart::Baton;
 pub mod arm;
 mod ahead;
 mod apart;
+mod areas;
 #[cfg(test)]
 mod apart_tests;
 mod blocks_ahead;
@@ -692,6 +693,7 @@ pub use commands::CmdSettings;
 pub(in crate::game) use commands::predicate::{provided_float, provided_int};
 use commands::predicate::LootCtx;
 use commands::whois::Job;
+use areas::{Deal, Levels};
 pub(in crate::game) use commands::{copy_data, item_key, item_name, loot_float, loot_int, macro_template, nbt_matches};
 pub use commands::start_packs;
 pub use commands::gametest::TibRequest;
@@ -905,6 +907,8 @@ struct Sim {
     /// This simulation has only some of the levels for now, and what it keeps for such times.
     apart: Option<Box<apart::Apart>>,
     sides: apart::Sides,
+    /// The levels that are split, by level (areas.rs).
+    areas: Vec<Option<Box<areas::Areas>>>,
     /// How long its last tick on its own took (ms).
     apart_took: f32,
     /// How often players came to a level anew, keeping their id (`Place`).
@@ -1231,13 +1235,13 @@ impl Sim {
     #[allow(clippy::too_many_arguments)]
     fn bare(worlds: Arc<crate::world::Worlds>, online: Arc<AtomicUsize>, s: Settings, cmd: Option<commands::CmdState>, rules: super::rules::Rules, sequences: Arc<super::sequences::Sequences>, time: super::time::Time, maps: Option<super::map::Maps>) -> Sim {
         let world = worlds.overworld.clone();
-        Sim { rules, sequences, block_answered: None, doer: None, log: None, tongues: Default::default(), click: Default::default(), time, world, s, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, arrivals: 0, tick: 0, turns_due: false, online, any_moved: false, near: Near::keeping(), containers: Default::default(), openers: HashMap::new(), tickers: Default::default(), ticking: Default::default(), tickers_seen: u32::MAX, hopper_used: Default::default(), item_index: (u64::MAX, HashMap::new()), loan: None, maps: maps.map_or_else(Baton::away, Baton::new), eng: Default::default(), cmd: cmd.map_or_else(Baton::away, Baton::new), forced: Default::default(), waypoints_here: Default::default(), adv_later: Vec::new(), stride: 1, apart: None, sides: Default::default(), apart_took: 0.0, mobs: mobs::Mobs::default(), plugins: Default::default(), aways: Default::default(), cross_save: Default::default(), replays: Default::default(), plugin_settings: Default::default(), item_cooldowns: Baton::new(HashMap::new()), gateways: Baton::new(HashMap::new()), fight: None, bx: Default::default(), held: Default::default(), debug: Default::default(), parking: false, land: Default::default(), blocks: Default::default(), helper: None }
+        Sim { rules, sequences, block_answered: None, doer: None, log: None, tongues: Default::default(), click: Default::default(), time, world, s, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, arrivals: 0, tick: 0, turns_due: false, online, any_moved: false, near: Near::keeping(), containers: Default::default(), openers: HashMap::new(), tickers: Default::default(), ticking: Default::default(), tickers_seen: u32::MAX, hopper_used: Default::default(), item_index: (u64::MAX, HashMap::new()), loan: None, maps: maps.map_or_else(Baton::away, Baton::new), eng: Default::default(), cmd: cmd.map_or_else(Baton::away, Baton::new), forced: Default::default(), waypoints_here: Default::default(), adv_later: Vec::new(), stride: 1, apart: None, sides: Default::default(), areas: Vec::new(), apart_took: 0.0, mobs: mobs::Mobs::default(), plugins: Default::default(), aways: Default::default(), cross_save: Default::default(), replays: Default::default(), plugin_settings: Default::default(), item_cooldowns: Baton::new(HashMap::new()), gateways: Baton::new(HashMap::new()), fight: None, bx: Default::default(), held: Default::default(), debug: Default::default(), parking: false, land: Default::default(), blocks: Default::default(), helper: None }
     }
 }
 
 /// Send an event to the active level's players, or to everyone for events that are not
 /// about a place (chat, the tab list, the clocks).
-fn broadcast_to(players: &Players, ev: Event) -> Option<Arc<Event>> {
+fn broadcast_to(players: &Players, ev: Event) -> (Arc<Event>, bool) {
     let ev = Arc::new(ev);
     if is_global(&ev) {
         let about = plugin_players::shows(&ev);
@@ -1245,13 +1249,13 @@ fn broadcast_to(players: &Players, ev: Event) -> Option<Arc<Event>> {
         for p in players.within_reach().filter(|p| about.is_none_or(|id| !p.cannot_see.contains(&id))) {
             let _ = p.tx.send(ev.clone());
         }
-        Some(ev)
+        (ev, true)
     } else {
         players.overhear(&ev);
         for p in players.values().filter(|p| in_earshot(p, &ev)) {
             let _ = p.tx.send(ev.clone());
         }
-        None
+        (ev, false)
     }
 }
 
@@ -1315,8 +1319,9 @@ impl Sim {
             }
             return;
         }
-        if let Some(ev) = broadcast_to(&self.players, ev) {
-            self.tell_others_later(&ev);
+        match broadcast_to(&self.players, ev) {
+            (ev, true) => self.tell_others_later(&ev),
+            (ev, false) => self.tell_onlookers(&ev),
         }
     }
 
@@ -3260,8 +3265,11 @@ impl Sim {
         let mut ticked = Vec::with_capacity(3);
         if runs {
             ticked.extend(Dim::all().filter(|&d| self.level_ticks(d)));
-            if ticked.len() > 1 && self.keeps_apart(&ticked) {
-                self.tick_side_by_side(&ticked);
+            let apart = self.keeps_apart(&ticked);
+            self.find_areas(&ticked, apart);
+            let parts = self.parts(&ticked);
+            if apart && parts.len() > 1 {
+                self.tick_side_by_side(&parts);
             } else {
                 ticked.clear();
             }
@@ -3356,8 +3364,11 @@ impl Sim {
             return self.tick_stage();
         }
         self.settle_players();
-        // Enough players asleep: morning (bed.rs).
-        self.sleep_level_tick();
+        // Enough players asleep: morning (bed.rs). (Areas do not know of all of them.)
+        let area = self.apart.as_ref().is_some_and(|a| a.in_areas());
+        if !area {
+            self.sleep_level_tick();
+        }
         self.tick_cameras();
         // Scheduled block and fluid ticks, then block events.
         if runs {
@@ -3415,7 +3426,9 @@ impl Sim {
         self.track_entities();
         self.track_lights();
         // The level's locator bar connections (vanilla updates them as entities move).
-        self.tick_waypoints();
+        if !area {
+            self.tick_waypoints();
+        }
     }
 
     /// The players' own turns (`ServerPlayer.doTick`), which vanilla gives them with their

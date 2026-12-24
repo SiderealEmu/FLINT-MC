@@ -84,7 +84,7 @@ fn piles(name: &str, seed: u64, way: Way) -> Vec<(String, Vec<u16>)> {
         let mut waits = String::new();
         for c in (-3..=3).flat_map(|x| (-3..=3).map(move |z| ChunkPos { x, z })) {
             let mut saved = crate::nbt::Compound::new();
-            s.world.ticks.lock().save_chunk(c, &mut saved, now);
+            s.world.here().ticks.lock().save_chunk(c, &mut saved, now);
             waits += &format!("{saved:?}");
         }
         let mut told = Vec::new();

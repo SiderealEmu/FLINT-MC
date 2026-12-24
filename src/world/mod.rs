@@ -6,6 +6,7 @@
 //! new terrain costs almost no RAM, and the template's network encoding is built once.
 //! Saves use vanilla's 26.x format so the same world opens in vanilla and in Flint.
 
+pub mod areas;
 pub mod border;
 pub mod bricks;
 pub mod building;
@@ -411,7 +412,17 @@ fn gen_settings_of(dir: &Path) -> Option<Compound> {
         .or_else(|| read_gzip_nbt(&dir.join("level.dat")).ok().and_then(|l| l.compound("Data")?.compound("WorldGenSettings").cloned()))
 }
 
+/// A dimension, or one of the areas it is split into, which have the land in common (see `areas`).
 pub struct World {
+    land: Arc<Land>,
+    /// This area's tracks. In the dimension's own world: those of all land that is in no area.
+    here: Arc<areas::Tracks>,
+    /// Which area this is, and how the dimension is split. None: the dimension's own.
+    mine: Option<(Arc<areas::Split>, usize)>,
+}
+
+/// What all areas of a dimension have in common.
+pub struct Land {
     /// Which dimension this is.
     pub dim: dim::Dim,
     /// `WorldData.isFlatWorld`: the overworld is a superflat one.
@@ -437,8 +448,6 @@ pub struct World {
     java_raw_below: usize,
     /// How many changes chunks had, also by coming and going.
     edits: AtomicU64,
-    /// Which blocks changed last (for `Near::keeping`).
-    recent: recent::Changes,
     shards: Vec<RwLock<rustc_hash::FxHashMap<ChunkPos, Arc<LiveChunk>>>>,
     /// Chunks asked of the generator and not delivered yet (sharded like `shards`), with the
     /// time in seconds the game last asked for them itself (None: only for players to see).
@@ -462,16 +471,8 @@ pub struct World {
     compression_level: u32,
     /// (Shared by all dimensions.)
     clock: Arc<Clock>,
-    /// Block entities that work on their own (furnaces, brewing stands...) in loaded chunks.
-    /// Each with its turn: vanilla lets them tick in the order they came to be.
-    tickers: Mutex<HashMap<ChunkPos, Vec<(u64, [i32; 3])>>>,
-    next_turn: AtomicU64,
-    /// Bumped whenever `tickers` changes.
-    tickers_version: AtomicU32,
     /// Goes up when a chunk comes or goes.
     travel: AtomicU64,
-    /// By `Ear`.
-    listeners: [Listener; 2],
     /// Bumped whenever a block entity's data is replaced (`set_block_entity`), so code that
     /// keeps a parsed copy of one (spawners) notices when something else rewrote it.
     be_epoch: AtomicU32,
@@ -485,19 +486,10 @@ pub struct World {
     portals_known: Mutex<HashSet<ChunkPos>>,
     /// Which chunks are of older terrain, for new ones beside them.
     past: past::Known,
-    /// Boxes of blocks that reach out of their own block for now: open shulker boxes.
-    pub lids: Lids,
-    /// Blocks on their way with a piston.
-    pub movers: movers::Movers,
-    /// Scheduled block and fluid ticks of loaded chunks.
-    pub ticks: Mutex<ticks::Ticks>,
     /// The game time in ticks (scheduled tick delays count from it).
     game_time: AtomicU64,
     /// The world seed (slime chunks, chunk generation spawns).
     seed: i64,
-    /// Loaded chunks with generation `PostProcessing` left to run (vanilla runs it when the
-    /// chunk starts ticking: `LevelChunk.postProcessGeneration`).
-    pub post_pending: Mutex<Vec<ChunkPos>>,
     /// Generator threads and whether structures generate (for the other dimensions).
     gen_threads: usize,
     structures: bool,
@@ -505,8 +497,8 @@ pub struct World {
     changes: Changes,
     /// What becomes of the blocks that plugins follow.
     pub follow: follow::Follow,
-    /// Changed blocks that have not been lit yet.
-    due: due::Due,
+    /// How it is split into areas.
+    division: areas::Division,
     _lock: Option<std::fs::File>,
 }
 
@@ -1057,7 +1049,7 @@ impl World {
         let all_new = data.get(past::ALL_NEW).is_some();
         let Terrain { template, pipeline, flat, flat_generator, flat_pipeline } = terrain;
         let packing = packing::Packing::new(pipeline.as_ref().or(flat_pipeline.as_ref()).map(|p| p.ready.clone()));
-        let world = Self {
+        let world = World::whole(Land {
             dim: dim::Dim::Overworld,
             flat_world: flat.is_some(),
             debug: pipeline.as_ref().is_some_and(|p| p.generator.is_debug()),
@@ -1072,7 +1064,6 @@ impl World {
             template_bedrock: OnceLock::new(),
             java_raw_below: if java_threshold < 0 { usize::MAX } else { java_threshold as usize },
             edits: AtomicU64::new(0),
-            recent: Default::default(),
             shards: (0..SHARDS).map(|_| RwLock::default()).collect(),
             pending: (0..SHARDS).map(|_| Mutex::new(Default::default())).collect(),
             views: Default::default(),
@@ -1086,28 +1077,20 @@ impl World {
             borders: Arc::new(border::Borders::new()),
             compression_level,
             clock: Arc::new(Clock { started: Instant::now(), now: AtomicU32::new(0) }),
-            lids: Default::default(),
-            movers: Default::default(),
-            tickers: Mutex::new(HashMap::new()),
-            next_turn: AtomicU64::new(0),
             portals: Mutex::new(HashMap::new()),
             portals_known: Mutex::new(HashSet::new()),
             past: past::Known::new(all_new),
-            tickers_version: AtomicU32::new(0),
             travel: Default::default(),
-            listeners: Default::default(),
             be_epoch: AtomicU32::new(0),
-            ticks: Mutex::new(ticks::Ticks::default()),
-            post_pending: Mutex::new(Vec::new()),
             game_time: AtomicU64::new(data.long("Time").unwrap_or(0).max(0) as u64),
             seed,
             gen_threads: threads,
             structures,
             changes: Changes::default(),
             follow: Default::default(),
-            due: Default::default(),
+            division: Default::default(),
             _lock: Some(lock),
-        };
+        });
         world.load_map_references();
         let world = Arc::new(world);
         if let Some(p) = world.gen_pipeline() {
@@ -1162,9 +1145,7 @@ impl World {
         });
         let Terrain { template, pipeline, flat, flat_generator, flat_pipeline } = terrain;
         let packing = packing::Packing::new(pipeline.as_ref().or(flat_pipeline.as_ref()).map(|p| p.ready.clone()));
-        let world = Self {
-            lids: Default::default(),
-            movers: Default::default(),
+        let world = World::whole(Land {
             dim: d,
             flat_world: overworld.flat_world,
             debug: pipeline.as_ref().is_some_and(|p| p.generator.is_debug()),
@@ -1179,7 +1160,6 @@ impl World {
             template_bedrock: OnceLock::new(),
             java_raw_below: overworld.java_raw_below,
             edits: AtomicU64::new(0),
-            recent: Default::default(),
             shards: (0..SHARDS).map(|_| RwLock::default()).collect(),
             pending: (0..SHARDS).map(|_| Mutex::new(Default::default())).collect(),
             views: Default::default(),
@@ -1193,17 +1173,11 @@ impl World {
             borders: overworld.borders.clone(),
             compression_level: overworld.compression_level,
             clock: overworld.clock.clone(),
-            tickers: Mutex::new(HashMap::new()),
-            next_turn: AtomicU64::new(0),
             portals: Mutex::new(HashMap::new()),
             portals_known: Mutex::new(HashSet::new()),
             past: past::Known::new(overworld.past.all_new),
-            tickers_version: AtomicU32::new(0),
             travel: Default::default(),
-            listeners: Default::default(),
             be_epoch: AtomicU32::new(0),
-            ticks: Mutex::new(ticks::Ticks::default()),
-            post_pending: Mutex::new(Vec::new()),
             game_time: AtomicU64::new(overworld.game_time()),
             seed,
             gen_threads: threads,
@@ -1211,9 +1185,9 @@ impl World {
             // A plugin that keeps up with the world hears of the first chunks here too.
             changes: Changes { on: AtomicBool::new(overworld.changes.on.load(Ordering::Relaxed)), ..Changes::default() },
             follow: overworld.follow.beside(),
-            due: Default::default(),
+            division: Default::default(),
             _lock: None,
-        };
+        });
         world.load_map_references();
         let world = Arc::new(world);
         if let Some(p) = world.gen_pipeline() {
@@ -1426,8 +1400,10 @@ impl World {
             let chunks = std::mem::take(&mut *shard.write());
             drop(chunks);
         }
-        *self.ticks.lock() = Default::default();
-        *self.tickers.lock() = Default::default();
+        self.each(|t| {
+            *t.ticks.lock() = Default::default();
+            *t.tickers.lock() = Default::default();
+        });
         *self.portals.lock() = Default::default();
         *self.portals_known.lock() = Default::default();
     }
@@ -1486,8 +1462,10 @@ impl World {
         if let Some(l) = w.get(&pos) {
             return l.clone();
         }
+        let _still = self.stays_split();
+        let tracks = self.at(pos);
         {
-            let mut all = self.ticks.lock();
+            let mut all = tracks.ticks.lock();
             all.load_chunk(pos, &chunk.extra, self.game_time());
             if let Some(fresh) = &chunk.fresh {
                 all.add_fresh(pos, fresh, self.dim, self.game_time());
@@ -1517,12 +1495,12 @@ impl World {
             self.changes.mark(pos);
         }
         if live.chunk.read().extra.list("PostProcessing").is_some_and(|l| l.iter().any(|s| matches!(s, crate::nbt::Tag::List(_, v) if !v.is_empty()))) {
-            self.post_pending.lock().push(pos);
+            tracks.post_pending.lock().push(pos);
         }
         if !found.is_empty() {
-            let first = self.next_turn.fetch_add(found.len() as u64, Ordering::Relaxed);
-            self.tickers.lock().insert(pos, found.into_iter().zip(first..).map(|(p, n)| (n, p)).collect());
-            self.tickers_version.fetch_add(1, Ordering::Relaxed);
+            let first = tracks.next_turn.fetch_add(found.len() as u64, Ordering::Relaxed);
+            tracks.tickers.lock().insert(pos, found.into_iter().zip(first..).map(|(p, n)| (n, p)).collect());
+            tracks.tickers_version.fetch_add(1, Ordering::Relaxed);
         }
         if !portals.is_empty() {
             self.portals.lock().insert(pos, portals);
@@ -1635,20 +1613,25 @@ impl World {
 
     /// Changes whenever a ticking block entity appears or goes away.
     pub fn tickers_version(&self) -> u32 {
-        self.tickers_version.load(Ordering::Relaxed)
+        let mut n = 0u32;
+        self.each(|t| n = n.wrapping_add(t.tickers_version.load(Ordering::Relaxed)));
+        n
     }
 
     /// Ticking block entities in loaded chunks, each with its turn (lower ones go first).
     pub fn tickers(&self) -> Vec<(ChunkPos, Vec<(u64, [i32; 3])>)> {
-        self.tickers.lock().iter().map(|(p, v)| (*p, v.clone())).collect()
+        let mut all = Vec::new();
+        self.each(|t| all.extend(t.tickers.lock().iter().map(|(p, v)| (*p, v.clone()))));
+        all
     }
 
     fn set_ticker(&self, x: i32, y: i32, z: i32, on: bool) {
-        let mut t = self.tickers.lock();
+        let tracks = self.at(ChunkPos::of_block(x, z));
+        let mut t = tracks.tickers.lock();
         let list = t.entry(ChunkPos::of_block(x, z)).or_default();
         let had = list.iter().position(|p| p.1 == [x, y, z]);
         match (had, on) {
-            (None, true) => list.push((self.next_turn.fetch_add(1, Ordering::Relaxed), [x, y, z])),
+            (None, true) => list.push((tracks.next_turn.fetch_add(1, Ordering::Relaxed), [x, y, z])),
             (Some(i), false) => {
                 list.swap_remove(i);
             }
@@ -1657,7 +1640,7 @@ impl World {
         if list.is_empty() {
             t.remove(&ChunkPos::of_block(x, z));
         }
-        self.tickers_version.fetch_add(1, Ordering::Relaxed);
+        tracks.tickers_version.fetch_add(1, Ordering::Relaxed);
     }
 
     fn loaded(&self, pos: ChunkPos) -> Option<Arc<LiveChunk>> {
@@ -1752,7 +1735,7 @@ impl World {
             let chunk = live.chunk.glance();
             // (The game goes on meanwhile. A client is only told of blocks that change later,
             // so the light has to be that of the blocks it gets.)
-            if !self.due.around(pos) && live.edits.load(Ordering::Acquire) == edits {
+            if !self.light_waits(pos) && live.edits.load(Ordering::Acquire) == edits {
                 break (edits, chunk);
             }
             self.light_up_around(pos);
@@ -1858,7 +1841,7 @@ impl World {
         if n > 0 {
             self.changes.mark(pos);
             self.changed(&l);
-            self.touch(pos, &l);
+            self.at(pos).touch(pos, &l);
         }
         Some(n)
     }
@@ -2044,7 +2027,7 @@ impl World {
             return self.think_tick((kind, pos, ty, delay, priority));
         }
         let now = self.game_time();
-        if self.ticks.lock().schedule(kind, pos, ty, now + delay as u64, priority) {
+        if self.at(ChunkPos::of_block(pos[0], pos[2])).ticks.lock().schedule(kind, pos, ty, now + delay as u64, priority) {
             if let Some(l) = self.loaded(ChunkPos::of_block(pos[0], pos[2])) {
                 l.dirty.store(true, Ordering::Relaxed);
             }
@@ -2102,20 +2085,20 @@ impl World {
     /// box one with just its back.
     #[inline]
     pub fn unlidded(&self, near: &Near, x: i32, y: i32, z: i32) -> u16 {
-        self.lids.stand_in([x, y, z]).unwrap_or_else(|| self.block_near(near, x, y, z))
+        self.any(|t| t.lids.stand_in([x, y, z])).unwrap_or_else(|| self.block_near(near, x, y, z))
     }
 
     /// The block to ask what can lean on it (`getBlockSupportShape`): as above, and for one that
     /// a piston moves a block of that shape.
     #[inline]
     pub fn support(&self, x: i32, y: i32, z: i32) -> u16 {
-        self.lids.stand_in([x, y, z]).or_else(|| self.movers.holds([x, y, z])).unwrap_or_else(|| self.get_block(x, y, z))
+        self.any(|t| t.lids.stand_in([x, y, z])).or_else(|| self.moved_holds([x, y, z])).unwrap_or_else(|| self.get_block(x, y, z))
     }
 
     /// `support` for many reads close together.
     #[inline]
     pub fn support_near(&self, near: &Near, x: i32, y: i32, z: i32) -> u16 {
-        self.lids.stand_in([x, y, z]).or_else(|| self.movers.holds([x, y, z])).unwrap_or_else(|| self.block_near(near, x, y, z))
+        self.any(|t| t.lids.stand_in([x, y, z])).or_else(|| self.moved_holds([x, y, z])).unwrap_or_else(|| self.block_near(near, x, y, z))
     }
 
     /// `get_block` for many reads close together.
@@ -2136,7 +2119,7 @@ impl World {
             return Some(ids::AIR);
         }
         match &near.read {
-            Some(r) => r.get(&self.recent, x, y, z, || self.read_chunk_near(near, x, y, z, find)),
+            Some(r) => r.get(&self.here.recent, x, y, z, || self.read_chunk_near(near, x, y, z, find)),
             None if near.thinks => self.thought_block(x, y, z),
             None => self.read_chunk_near(near, x, y, z, find),
         }
@@ -2226,13 +2209,14 @@ impl World {
         fix_block_entity(c, x, y, z, prev, state);
         // Most changes (redstone power, crop age, fluid levels) leave light alone (vanilla
         // `LightEngine.hasDifferentLightProperties`); the others are lit together later.
+        let tracks = self.at(center);
         if light_differs(prev, state) {
-            self.due.add(x, ly + 16, z, prev);
+            tracks.due.add(x, ly + 16, z, prev);
         }
         drop(g);
-        self.recent.add(x, y, z, !crate::game::kind::only_power(prev, state));
+        self.has_changed(&tracks, x, y, z, !crate::game::kind::only_power(prev, state));
         self.changed(&live);
-        self.touch(center, &live);
+        tracks.touch(center, &live);
         self.changes.mark(center);
         self.follow.changed([x, y, z], prev, state);
         self.after_set(x, y, z, prev, state);
@@ -2241,18 +2225,24 @@ impl World {
 
     /// Forget the chunks heard of so far and listen for others.
     pub fn listen(&self, ear: Ear) {
-        let l = &self.listeners[ear as usize];
+        let l = &self.here.listeners[ear as usize];
         let mut heard = l.heard.lock();
         heard.clear();
         l.many.store(0, Ordering::Release);
-        let round = l.round.load(Ordering::Relaxed).wrapping_add(1).max(1);
+        // (No two rounds of any area have the same number: chunks may go from one to another.)
+        let round = loop {
+            match self.division.rounds.fetch_add(1, Ordering::Relaxed).wrapping_add(1) {
+                0 => continue,
+                n => break n,
+            }
+        };
         l.round.store(round, Ordering::Release);
     }
 
     /// The chunks that have changed since `listen`, but for the first `known` of them (which counts
     /// on).
     pub fn heard(&self, ear: Ear, known: &mut usize) -> Vec<ChunkPos> {
-        let l = &self.listeners[ear as usize];
+        let l = &self.here.listeners[ear as usize];
         if l.many.load(Ordering::Acquire) == *known {
             return Vec::new();
         }
@@ -2265,63 +2255,50 @@ impl World {
     /// Whether this chunk is one of them.
     #[inline]
     pub fn heard_of(&self, ear: Ear, l: &LiveChunk) -> bool {
-        l.touched[ear as usize].load(Ordering::Acquire) == self.listeners[ear as usize].round.load(Ordering::Relaxed)
-    }
-
-    /// Blocks or biomes of a chunk have changed.
-    #[inline]
-    fn touch(&self, pos: ChunkPos, live: &LiveChunk) {
-        for (l, mine) in self.listeners.iter().zip(&live.touched) {
-            let round = l.round.load(Ordering::Acquire);
-            if mine.load(Ordering::Relaxed) != round && mine.swap(round, Ordering::AcqRel) != round {
-                let mut heard = l.heard.lock();
-                heard.push(pos);
-                l.many.store(heard.len(), Ordering::Release);
-            }
-        }
+        l.touched[ear as usize].load(Ordering::Acquire) == self.here.listeners[ear as usize].round.load(Ordering::Relaxed)
     }
 
     /// How many blocks have been changed so far.
     pub fn block_changes(&self) -> u64 {
-        self.recent.count()
+        self.here.recent.count()
     }
 
     /// The blocks changed since there were so many changes; `None` if they are too many to tell.
     pub fn blocks_changed_since(&self, count: u64) -> Option<impl Iterator<Item = [i32; 3]>> {
-        self.recent.since(count)
+        self.here.recent.since(count)
     }
 
     /// How many blocks have been changed so far, and how many of these changes were more than power
     /// that came or went.
     #[inline]
     pub fn changes_and_built(&self) -> (u64, u64) {
-        (self.recent.count(), self.recent.built())
+        (self.here.recent.count(), self.here.recent.built())
     }
 
     /// `blocks_changed_since` for those that were more than that.
     pub fn blocks_built_since(&self, count: u64) -> Option<impl Iterator<Item = [i32; 3]>> {
-        self.recent.built_since(count)
+        self.here.recent.built_since(count)
     }
 
     /// `watched_changes` tells when this block becomes another one.
     pub fn watch_block(&self, p: [i32; 3]) {
-        self.recent.watch(p);
+        self.here.recent.watch(p);
     }
 
     /// Whether `watched_changes` has something to tell.
     #[inline]
     pub fn watched_blocks_changed(&self) -> bool {
-        self.recent.watched_one_changed()
+        self.here.recent.watched_one_changed()
     }
 
     /// The watched blocks that have changed since the last call (and maybe some others).
     pub fn watched_changes(&self) -> Vec<[i32; 3]> {
-        self.recent.watched_changes()
+        self.here.recent.watched_changes()
     }
 
     /// No block is watched any more.
     pub fn unwatch_blocks(&self) {
-        self.recent.unwatch();
+        self.here.recent.unwatch();
     }
 
     fn next_edit(&self) -> u64 {
@@ -2567,7 +2544,10 @@ impl World {
             return;
         }
         let mut buf = take_buffer();
-        self.saved_form(pos, &chunk, l.inhabited.load(Ordering::Relaxed), &mut buf, |buf| self.ticks.lock().write_chunk(pos, buf, self.game_time()));
+        self.saved_form(pos, &chunk, l.inhabited.load(Ordering::Relaxed), &mut buf, |buf| {
+            let _still = self.stays_split();
+            self.at(pos).ticks.lock().write_chunk(pos, buf, self.game_time());
+        });
         if let Err(e) = region::Raw::pack(&buf).and_then(|r| self.store.lock().write_raw(pos.x, pos.z, r)) {
             log::error!("saving chunk {} {} failed: {e}", pos.x, pos.z);
             l.dirty.store(true, Ordering::Relaxed);
@@ -2693,14 +2673,16 @@ impl World {
                 let mut w = shard.write();
                 // Only drop it if nobody started using it again meanwhile, and no light of the
                 // chunks beside it is still to come in.
-                if Arc::strong_count(&l) == 2 && !self.due.around(p) && !l.dirty.load(Ordering::Relaxed) && now.saturating_sub(l.last_used.load(Ordering::Relaxed)) >= idle_secs {
+                if Arc::strong_count(&l) == 2 && !self.light_waits(p) && !l.dirty.load(Ordering::Relaxed) && now.saturating_sub(l.last_used.load(Ordering::Relaxed)) >= idle_secs {
                     w.remove(&p);
                     self.travel.fetch_add(1, Ordering::Release);
                     self.next_edit();
-                    self.ticks.lock().unload_chunk(p);
+                    let _still = self.stays_split();
+                    let tracks = self.at(p);
+                    tracks.ticks.lock().unload_chunk(p);
                     n += 1;
-                    if self.tickers.lock().remove(&p).is_some() {
-                        self.tickers_version.fetch_add(1, Ordering::Relaxed);
+                    if tracks.tickers.lock().remove(&p).is_some() {
+                        tracks.tickers_version.fetch_add(1, Ordering::Relaxed);
                     }
                     if !self.portals_known.lock().contains(&p) {
                         self.portals.lock().remove(&p);

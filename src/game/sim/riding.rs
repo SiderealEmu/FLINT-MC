@@ -28,7 +28,7 @@ static FISHING_ROD: ItemRef = ItemRef::new("fishing_rod");
 impl Sim {
     /// What an entity rides.
     pub(crate) fn vehicle_of(&self, id: i32) -> Option<i32> {
-        if let Some(p) = self.players.get(&id) {
+        if let Some(p) = self.players.get_near(&id) {
             return p.vehicle;
         }
         if let Some(m) = self.mobs.list.get(&id) {

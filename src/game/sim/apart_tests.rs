@@ -6,7 +6,14 @@ use crate::world::dim::Dim;
 
 type Rx = tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>;
 
-const DIMS: [Dim; 3] = [Dim::Overworld, Dim::Nether, Dim::End];
+/// A place where a bit of everything goes on: its level, and its middle.
+type Place = (Dim, [i32; 2]);
+
+/// One in each level.
+const LEVELS: &[Place] = &[(Dim::Overworld, [0, 0]), (Dim::Nether, [0, 0]), (Dim::End, [0, 0])];
+
+/// Far from each other in one level, and one in another (areas.rs).
+const AREAS: &[Place] = &[(Dim::Overworld, [0, 0]), (Dim::Overworld, [1200, 64]), (Dim::Overworld, [-320, -1600]), (Dim::Nether, [0, 0]), (Dim::Overworld, [16, 1040])];
 
 /// Somebody in level `d`.
 fn join(s: &mut Sim, d: Dim, at: [f64; 3]) -> (i32, Rx) {
@@ -27,19 +34,22 @@ fn without_uuids(s: &str) -> String {
 }
 
 /// What a tick has come to, in lines.
-fn picture(s: &mut Sim, tick: usize, heard: &mut [Rx], out: &mut Vec<String>) {
+fn picture(s: &mut Sim, places: &[Place], tick: usize, heard: &mut [Rx], out: &mut Vec<String>) {
     out.push(format!("tick {tick} next id {} ({} times side by side, {} times the whole server)", s.next_id, s.sides.ticks, s.sides.reached));
-    for d in DIMS {
+    for &(d, [mx, mz]) in places {
         s.enter(d);
         let mut blocks = 0u64;
-        for x in -24..24 {
-            for z in -24..24 {
+        for x in mx - 24..mx + 24 {
+            for z in mz - 24..mz + 24 {
                 for y in FLOOR - 2..FLOOR + 6 {
                     blocks = (blocks ^ s.world.get_block(x, y, z) as u64).wrapping_mul(0x100_0000_01b3).rotate_left(23);
                 }
             }
         }
-        out.push(format!("{d:?} dice {} blocks {blocks:x} time {}", fastrand::get_seed(), s.world.game_time()));
+        out.push(format!("{d:?} {mx} {mz} dice {} blocks {blocks:x} time {}", fastrand::get_seed(), s.world.game_time()));
+    }
+    for d in Dim::all().filter(|d| places.iter().any(|p| p.0 == *d)) {
+        s.enter(d);
         for m in s.mobs.list.values() {
             out.push(format!("{d:?} {} {} {:?} {:?} {:?} {} {:?}", m.id, m.t.name, m.pos, m.vel, m.rng, m.health, m.target));
         }
@@ -64,6 +74,7 @@ fn picture(s: &mut Sim, tick: usize, heard: &mut [Rx], out: &mut Vec<String>) {
 
 const TICKS: usize = 120;
 
+
 /// The floor that all three levels get here.
 const FLOOR: i32 = 60;
 
@@ -71,11 +82,13 @@ struct Outcome {
     lines: Vec<String>,
     ticks: u64,
     reached: u64,
+    /// The most areas that a level was in.
+    areas: usize,
     died: usize,
 }
 
-/// Three levels where a bit of everything goes on.
-fn three_worlds(name: &str, seed: u64, alone: bool, plugins: &[&str]) -> Option<Outcome> {
+/// Places where a bit of everything goes on.
+fn places(places: &[Place], name: &str, seed: u64, alone: bool, plugins: &[&str]) -> Option<Outcome> {
     const KINDS: [&str; 20] = [
         "pig", "cow", "sheep", "chicken", "zombie", "skeleton", "creeper", "spider", "villager", "iron_golem", "wolf", "bee", "wolf", "llama", "slime", "enderman", "wolf", "armor_stand", "blaze", "piglin",
     ];
@@ -89,6 +102,9 @@ fn three_worlds(name: &str, seed: u64, alone: bool, plugins: &[&str]) -> Option<
     history.begin(None);
     s.handle(ToGame::KeepHistory(history.pen()));
     s.sides.alone = alone;
+    s.sides.split_small = true;
+    // (Players have numbers from 1000 on here.)
+    s.next_id = 5000;
     s.sides.restless = true;
     s.blocks.never = alone;
     s.s.simulation_distance = 3;
@@ -99,23 +115,24 @@ fn three_worlds(name: &str, seed: u64, alone: bool, plugins: &[&str]) -> Option<
     let mut rng = mob::Rng::seeded(seed as i64 as _);
     let mut heard = Vec::new();
     let mut players = Vec::new();
-    for d in DIMS {
+    for &(d, [mx, mz]) in places {
         s.enter(d);
         s.eng.tick_all = false;
         // (Nobody waits for the disk or for new land: when it is there decides what goes on in it.)
-        for (x, z) in (-8..=8).flat_map(|x| (-8..=8).map(move |z| (x, z))) {
+        for (x, z) in (-8..=8).flat_map(|x| (-8..=8).map(move |z| (x + (mx >> 4), z + (mz >> 4)))) {
             s.mobs.all_in_play((x, z));
             while !s.world.load_if_ready(crate::world::ChunkPos { x, z }) {
                 std::thread::sleep(std::time::Duration::from_millis(1));
             }
         }
         s.mobs.luck.never = alone;
-        for x in -24..24i32 {
-            for z in -24..24i32 {
+        for (x, z) in (-24..24).flat_map(|x| (-24..24).map(move |z| (x, z))) {
+            {
+                let edge = x == -24 || z == -24 || x == 23 || z == 23;
+                let (x, z) = (x + mx, z + mz);
                 for y in FLOOR..FLOOR + 12 {
                     s.world.set_block(x, y, z, 0);
                 }
-                let edge = x == -24 || z == -24 || x == 23 || z == 23;
                 s.world.set_block(x, FLOOR - 1, z, if edge { st("bedrock", &[]) } else { st("grass_block", &[]) });
                 s.world.set_block(x, FLOOR - 2, z, st("bedrock", &[]));
                 let state = match rng.int(50) {
@@ -131,21 +148,22 @@ fn three_worlds(name: &str, seed: u64, alone: bool, plugins: &[&str]) -> Option<
             }
         }
     }
-    for (i, d) in DIMS.into_iter().chain([Dim::Nether]).enumerate() {
-        let (id, rx) = join(&mut s, d, [i as f64 * 3.0 - 4.5, FLOOR as f64, 0.5]);
+    for (i, &(d, [mx, mz])) in places.iter().chain([&places[1]]).enumerate() {
+        let (id, rx) = join(&mut s, d, [i as f64 * 3.0 - 4.5 + mx as f64, FLOOR as f64, 0.5 + mz as f64]);
         players.push((id, s.players.get(&id).unwrap().snap.uuid));
         heard.push(rx);
     }
-    for d in DIMS {
+    let who = players.len() as i32;
+    for &(d, [mx, mz]) in places {
         s.enter(d);
         for i in 0..40 {
-            let at = [rng.int(40) as f64 - 19.5, FLOOR as f64 + 1.0, rng.int(40) as f64 - 19.5];
+            let at = [(rng.int(40) + mx) as f64 - 19.5, FLOOR as f64 + 1.0, (rng.int(40) + mz) as f64 - 19.5];
             let Some(id) = s.summon_nbt(KINDS[(i + seed as usize) % KINDS.len()], at, &Default::default()) else { continue };
             let m = s.mobs.list.get_mut(&id).unwrap();
             m.rng = mob::Rng::seeded(i as u64);
             if m.t.name == "wolf" && i % 3 > 0 {
                 // Theirs, wherever they are.
-                m.owner = Some(players[rng.int(4) as usize].1);
+                m.owner = Some(players[rng.int(who) as usize].1);
             }
         }
     }
@@ -156,11 +174,11 @@ fn three_worlds(name: &str, seed: u64, alone: bool, plugins: &[&str]) -> Option<
         s.enter(Dim::Overworld);
         assert!(!s.no_teams());
     }
-    let mut out = Outcome { lines: Vec::new(), ticks: 0, reached: 0, died: 0 };
+    let mut out = Outcome { lines: Vec::new(), ticks: 0, reached: 0, areas: 0, died: 0 };
     for tick in 0..TICKS {
-        for d in DIMS {
+        for &(d, [mx, mz]) in places {
             s.enter(d);
-            let p = [rng.int(44) - 22, FLOOR + rng.int(2), rng.int(44) - 22];
+            let p = [rng.int(44) - 22 + mx, FLOOR + rng.int(2), rng.int(44) - 22 + mz];
             let at = [p[0] as f64 + 0.5, p[1] as f64 + 1.0, p[2] as f64 + 0.5];
             match rng.int(if (tick / 20) % 3 == 0 { 24 } else { 6 }) {
                 0 => drop(s.set_block_flags(p, st("stone", &[]), 3)),
@@ -178,7 +196,7 @@ fn three_worlds(name: &str, seed: u64, alone: bool, plugins: &[&str]) -> Option<
                 }
                 5 => {
                     // (Whose it is may well be in another level: the history has their name.)
-                    let by = players[rng.int(4) as usize].0;
+                    let by = players[rng.int(who) as usize].0;
                     s.spawn_primed_tnt(at, Some(by), Some(20));
                 }
                 6 if tick > 60 => {
@@ -188,7 +206,7 @@ fn three_worlds(name: &str, seed: u64, alone: bool, plugins: &[&str]) -> Option<
                     s.set_block_flags(p, st("end_portal", &[]), 2);
                 }
                 8 => {
-                    let owner = players[rng.int(4) as usize].1;
+                    let owner = players[rng.int(who) as usize].1;
                     if let Some(id) = s.summon_nbt("ender_pearl", at, &Default::default()) {
                         let m = s.mobs.list.get_mut(&id).unwrap();
                         m.vel = [0.3, 0.4, 0.1];
@@ -211,7 +229,7 @@ fn three_worlds(name: &str, seed: u64, alone: bool, plugins: &[&str]) -> Option<
                     }
                 }
                 12 => {
-                    let (by, owner) = players[rng.int(4) as usize];
+                    let (by, owner) = players[rng.int(who) as usize];
                     if let Some(id) = s.summon_nbt("arrow", [at[0], at[1] + 2.0, at[2]], &Default::default()) {
                         let m = s.mobs.list.get_mut(&id).unwrap();
                         m.vel = [0.8, -0.1, 0.3];
@@ -228,7 +246,7 @@ fn three_worlds(name: &str, seed: u64, alone: bool, plugins: &[&str]) -> Option<
                 15 => drop(s.set_block_flags(p, st("sculk_sensor", &[]), 3)),
                 16 => {
                     // Somebody who is far away by now has hit them.
-                    let (by, uuid) = players[rng.int(4) as usize];
+                    let (by, uuid) = players[rng.int(who) as usize];
                     let now = s.world.game_time();
                     if let Some(id) = s.players.iter().map(|p| *p.0).min() {
                         s.players.get_mut(&id).unwrap().hurt_by_player = Some((by, now));
@@ -241,8 +259,8 @@ fn three_worlds(name: &str, seed: u64, alone: bool, plugins: &[&str]) -> Option<
             }
             // (No longer than a few ticks at a time.)
             if tick % 20 == 19 {
-                for x in -22..22 {
-                    for z in -22..22 {
+                for x in mx - 22..mx + 22 {
+                    for z in mz - 22..mz + 22 {
                         for y in FLOOR..FLOOR + 3 {
                             let n = registry().block_of(s.world.get_block(x, y, z)).name;
                             if n.ends_with("command_block") || n.ends_with("_portal") {
@@ -255,12 +273,19 @@ fn three_worlds(name: &str, seed: u64, alone: bool, plugins: &[&str]) -> Option<
         }
         for &(id, _) in &players {
             let step = [rng.int(5) - 2, rng.int(5) - 2];
+            let far = rng.int(160) as usize;
             let Some(p) = s.players.get_mut(&id) else { continue };
             let pos = &mut p.snap.pos;
-            (pos.x, pos.z) = ((pos.x + step[0] as f64 * 0.3).clamp(-21.0, 21.0), (pos.z + step[1] as f64 * 0.3).clamp(-21.0, 21.0));
+            let away = |m: [i32; 2]| (m[0] as f64 - pos.x).abs().max((m[1] as f64 - pos.z).abs());
+            let mut there: Vec<[i32; 2]> = places.iter().filter(|a| a.0 == p.snap.dim).map(|a| a.1).collect();
+            there.sort_by(|a, b| away(*a).total_cmp(&away(*b)));
+            // (Now and then somebody goes where others are.)
+            let m = there.get(far).filter(|_| tick > 20).unwrap_or(&there[0]).map(|v| v as f64);
+            (pos.x, pos.z) = ((pos.x + step[0] as f64 * 0.3).clamp(m[0] - 21.0, m[0] + 21.0), (pos.z + step[1] as f64 * 0.3).clamp(m[1] - 21.0, m[1] + 21.0));
         }
         s.run_tick();
-        picture(&mut s, tick, &mut heard, &mut out.lines);
+        out.areas = s.areas.iter().flatten().map(|a| a.taken().len()).max().unwrap_or(0).max(out.areas);
+        picture(&mut s, places, tick, &mut heard, &mut out.lines);
     }
     // What the history has of it, in its order.
     let (tell, told) = std::sync::mpsc::channel();
@@ -288,11 +313,11 @@ fn same(seed: u64, a: &[String], b: &[String]) {
 fn levels_side_by_side_come_to_the_same_as_on_one_thread() {
     let (mut ticks, mut reached) = (0, 0);
     for seed in std::env::var("APART").map_or(1..3, |s| s.parse::<u64>().map_or(1..3, |n| n..n + 20)) {
-        let one = three_worlds("apart-one", seed, true, &[]).unwrap();
+        let one = places(LEVELS, "apart-one", seed, true, &[]).unwrap();
         if std::env::var("AGAIN").is_ok() {
-            same(seed, &one.lines, &three_worlds("apart-again", seed, true, &[]).unwrap().lines);
+            same(seed, &one.lines, &places(LEVELS, "apart-again", seed, true, &[]).unwrap().lines);
         }
-        let many = three_worlds("apart-many", seed, false, &[]).unwrap();
+        let many = places(LEVELS, "apart-many", seed, false, &[]).unwrap();
         same(seed, &one.lines, &many.lines);
         eprintln!("seed {seed}: {} of {TICKS} ticks side by side, {} times a level took the whole server, {} lines", many.ticks, many.reached, many.lines.len());
         ticks += many.ticks;
@@ -302,13 +327,32 @@ fn levels_side_by_side_come_to_the_same_as_on_one_thread() {
     assert!(reached > 0, "no level ever needed the whole server");
 }
 
+/// The same with places far from each other in one level, which has them in areas of their own.
+#[test]
+fn areas_side_by_side_come_to_the_same_as_on_one_thread() {
+    let (mut ticks, mut areas) = (0, 0);
+    for seed in std::env::var("AREAS").map_or(1..3, |s| s.parse::<u64>().map_or(1..3, |n| n..n + 20)) {
+        let one = places(AREAS, "areas-one", seed, true, &[]).unwrap();
+        if std::env::var("AGAIN").is_ok() {
+            same(seed, &one.lines, &places(AREAS, "areas-again", seed, true, &[]).unwrap().lines);
+        }
+        let many = places(AREAS, "areas-many", seed, false, &[]).unwrap();
+        same(seed, &one.lines, &many.lines);
+        eprintln!("seed {seed}: {} of {TICKS} ticks side by side, {} areas, {} times an area took the whole server, {} lines", many.ticks, many.areas, many.reached, many.lines.len());
+        ticks += many.ticks;
+        areas = areas.max(many.areas);
+    }
+    assert!(ticks > 60, "only {ticks} ticks went side by side");
+    assert!(areas > 3, "at most {areas} areas in a level");
+}
+
 /// The same with plugins, which every level can only have in its turn.
 #[test]
 fn levels_with_plugins_come_to_the_same_as_on_one_thread() {
     let all = std::env::var("APART_PLUGINS").unwrap_or("hello,graves,masks".into());
     let all: Vec<&str> = all.split(',').collect();
-    let Some(one) = three_worlds("apart-plugins-one", 5, true, &all) else { return };
-    let many = three_worlds("apart-plugins-many", 5, false, &all).unwrap();
+    let Some(one) = places(LEVELS, "apart-plugins-one", 5, true, &all) else { return };
+    let many = places(LEVELS, "apart-plugins-many", 5, false, &all).unwrap();
     same(5, &one.lines, &many.lines);
     eprintln!("{} of {TICKS} ticks side by side, {} times a level took the whole server", many.ticks, many.reached);
     assert!(many.ticks > 0);

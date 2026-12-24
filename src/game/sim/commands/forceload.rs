@@ -216,6 +216,41 @@ impl Forced {
         }
     }
 
+    /// The tickets on land that others have now are theirs.
+    pub fn hand_over(&mut self, whose: impl Fn((i32, i32)) -> Option<usize>, to: &mut [Forced]) {
+        let mut moved = BTreeMap::<usize, Vec<(i32, i32)>>::new();
+        for c in self.chunks.extract_if(.., |c| whose(*c).is_some()) {
+            let a = whose(c).expect("it goes");
+            to[a].chunks.insert(c);
+            moved.entry(a).or_default().push(c);
+        }
+        for (k, left) in self.timed.extract_if(.., |k, _| whose((k.1, k.2)).is_some()) {
+            let a = whose((k.1, k.2)).expect("it goes");
+            to[a].timed.insert(k, left);
+            moved.entry(a).or_default().push((k.1, k.2));
+        }
+        for (c, by) in self.plugins.extract_if(.., |c, _| whose(*c).is_some()) {
+            let a = whose(c).expect("it goes");
+            to[a].plugins.insert(c, by);
+            moved.entry(a).or_default().push(c);
+        }
+        for (a, at) in moved {
+            to[a].dirty |= self.dirty;
+            to[a].refresh_all(&at);
+            self.refresh_all(&at);
+        }
+    }
+
+    /// Those of an area, about to get the tickets on its land.
+    pub fn goes_beside(&mut self, all: &Forced) {
+        self.players.clone_from(&all.players);
+    }
+
+    /// Those of an area have come back.
+    pub fn after(&mut self, of: &mut Forced) {
+        self.dirty |= std::mem::take(&mut of.dirty);
+    }
+
     /// Keep chunks for a plugin as `/forceload` would, or no longer.
     pub fn hold(&mut self, plugin: &str, chunks: &[(i32, i32)], on: bool) {
         for c in chunks {

@@ -11,6 +11,7 @@
 //! that tick which come one after another and the other cores would wait. It goes by the land
 //! alone, and leaves open whatever players may still change by a step.
 
+use crate::game::sim::areas::Census;
 use super::{Env, Saved};
 use crate::game::envattr::{self, Attr};
 use crate::game::mob::spawn::{self, Entry, Group, Level, List, Rand};
@@ -249,6 +250,11 @@ impl Sim {
             st.add_local((p[0] >> 4, p[2] >> 4), cat);
             st.counts[cat.index()] += 1;
         }
+        // The whole level has one limit, whichever area they are in (areas.rs).
+        self.mobs.counted = Census { mobs: st.counts, chunks: st.chunk_count };
+        let others = self.mobs.census;
+        st.chunk_count += others.chunks;
+        st.counts.iter_mut().zip(others.mobs).for_each(|(n, more)| *n += more);
         let persistent_tick = env.tick % 400 == 0;
         let monsters = self.rules.monsters_come();
         let cats: Vec<Category> = Category::SPAWNING

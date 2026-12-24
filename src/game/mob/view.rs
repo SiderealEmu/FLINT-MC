@@ -218,10 +218,10 @@ impl BlockView for Region<'_> {
         self.with(x >> 4, z >> 4, |c| c.map_or(0, |c| c.biome(x, y, z)))
     }
     fn lids(&self, f: &mut dyn FnMut(Aabb)) {
-        self.world.lids.each(|min, max| f(Aabb { min, max }));
+        self.world.each_lid(|min, max| f(Aabb { min, max }));
     }
     fn movers(&self, area: &Aabb, f: &mut dyn FnMut([i32; 3], Aabb)) {
-        self.world.movers.near(area.min, area.max, |p, min, max| f(p, Aabb { min, max }));
+        self.world.moved_near(area.min, area.max, |p, min, max| f(p, Aabb { min, max }));
     }
     fn may_have(&self, min: [i32; 3], max: [i32; 3], f: &dyn Fn(u16) -> bool) -> bool {
         let low = crate::world::min_y();

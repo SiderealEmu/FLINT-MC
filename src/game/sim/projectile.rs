@@ -308,7 +308,7 @@ pub(super) fn clip_blocks_for(world: &World, who: &Who, from: [f64; 3], to: [f64
         let mut boxes = collide::boxes(s, p, who);
         let moving;
         if boxes.is_empty() {
-            moving = world.movers.boxes_at(p);
+            moving = world.moved_boxes(p);
             boxes = &moving;
         }
         if boxes.is_empty() || diff[0] * diff[0] + diff[1] * diff[1] + diff[2] * diff[2] < 1.0e-7 {
@@ -999,7 +999,7 @@ impl Sim {
             let o = [bp[0] as f64, bp[1] as f64, bp[2] as f64];
             let within = |b: &[f32; 6]| (0..3).all(|a| m.pos[a] >= o[a] + b[a] as f64 && m.pos[a] < o[a] + b[a + 3] as f64);
             let was = pj::proj(m).unwrap().in_ground;
-            if collide::shape_at(state, bp).iter().any(within) || self.world.movers.boxes_at(bp).iter().any(within) {
+            if collide::shape_at(state, bp).iter().any(within) || self.world.moved_boxes(bp).iter().any(within) {
                 m.vel = [0.0; 3];
                 pj::set_in_ground(m, true);
                 // `onSyncedDataUpdated`: stuck in a block that came to it, it shakes too.

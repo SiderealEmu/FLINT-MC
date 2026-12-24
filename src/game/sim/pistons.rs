@@ -58,6 +58,22 @@ pub struct Pistons {
     pub handling_tick: bool,
 }
 
+impl Pistons {
+    /// Those on land that others have now go on there.
+    pub(super) fn hand_over(&mut self, deal: &Deal, to: &mut Levels) {
+        deal.map(&mut self.map, to, |l| &mut l.eng.pistons.map);
+        let mut order = std::mem::take(&mut self.order);
+        order.retain(|&(p, _)| {
+            let Some(a) = deal.at(p) else { return true };
+            let there = &mut to[a].as_mut().expect("it is here").eng.pistons;
+            there.order.push((p, there.next_slot));
+            there.next_slot += 1;
+            false
+        });
+        self.order = order;
+    }
+}
+
 struct Ids {
     moving: u16,
     head: u16,
@@ -649,15 +665,15 @@ impl Sim {
     fn move_entity_by_piston(&mut self, way: u8, id: i32, delta: f64, movement: u8) {
         let (dx, dy, dz) = step(movement);
         let world = self.world.clone();
-        world.movers.push(Some(way));
+        world.piston_pushes(Some(way));
         self.piston_move_entity(id, [delta * dx as f64, delta * dy as f64, delta * dz as f64]);
-        world.movers.push(None);
+        world.piston_pushes(None);
     }
 
     /// Tells the world where the block moving to `p` is now, or that there is none any more
     /// (`PistonMovingBlockEntity.getCollisionShape`).
     fn show_moving(&self, p: P) {
-        let Some(m) = self.eng.pistons.map.get(&p) else { return self.world.movers.remove(p) };
+        let Some(m) = self.eng.pistons.map.get(&p) else { return self.world.at(ChunkPos::of_block(p[0], p[2])).movers.remove(p) };
         let boxes = |state, at| Self::boxes_at(p, m.dir, at, state).into_iter().map(|b| [b.min, b.max]).collect();
         let base = (!m.extending && m.source && is_piston_base(m.moved)).then(|| kind::set_bool(m.moved, "extended", true));
         let block = if m.source {
@@ -669,7 +685,7 @@ impl Sim {
         // (An arm that is all the way back is one whole block with its base (`Shapes.or`): whoever
         // stood on the base is inside that now, and nothing holds them up.)
         let whole = base.is_some() && m.progress >= 1.0;
-        self.world.movers.put(
+        self.world.at(ChunkPos::of_block(p[0], p[2])).movers.put(
             p,
             Mover {
                 way: (m.progress < 1.0).then(|| m.push_dir()),

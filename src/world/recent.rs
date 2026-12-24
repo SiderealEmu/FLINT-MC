@@ -141,6 +141,13 @@ impl Changes {
         w.drain(..).map(block).collect()
     }
 
+    /// Go on after so many (and so many built) as if there had been many just now.
+    pub fn count_from(&self, (count, built): (u64, u64)) {
+        let _one = self.writing.lock();
+        self.built.store(built + LAST as u64, Ordering::Release);
+        self.count.store(count + LAST as u64, Ordering::Release);
+    }
+
     /// Many have: whatever was read before is read again.
     pub fn many(&self, blocks: impl Iterator<Item = [i32; 3]>) {
         let mut watched = self.writing.lock();

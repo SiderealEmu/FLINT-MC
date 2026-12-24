@@ -80,7 +80,7 @@ fn moving_blocks_carry_what_stands_on_them() {
             assert_eq!(at(&s, tnt)[1], -56.0, "power {on}");
             assert!(at(&s, pig)[1] >= -56.0, "power {on}");
         }
-        assert!(s.world.movers.boxes_at([2, -57, 0]).is_empty(), "nothing is on its way any more");
+        assert!(s.world.moved_boxes([2, -57, 0]).is_empty(), "nothing is on its way any more");
     }
 }
 
@@ -221,13 +221,13 @@ fn moving_blocks_are_no_way_out() {
     let mover = |moving| crate::world::movers::Mover { way: Some(5), still: Vec::new(), moving, holds: None };
     let mut way = |s: &mut Sim, moving| {
         put(s, [0, -57, 0], "stone");
-        s.world.movers.put([1, -57, 0], mover(moving));
+        s.world.here().movers.put([1, -57, 0], mover(moving));
         // Nearest to the east side, then to the top.
         let id = stick(s, [0.9, -56.5, 0.5]);
         tick(s);
         let v = s.entities[&id].vel;
         s.remove_light(id);
-        s.world.movers.remove([1, -57, 0]);
+        s.world.here().movers.remove([1, -57, 0]);
         v
     };
     let v = way(&mut s, vec![full]);
@@ -264,11 +264,11 @@ fn an_arm_that_is_back_leaves_no_ledge() {
     (0..4).for_each(|_| tick(&mut s));
     power(&mut s, [5, 100, 4], false);
     tick(&mut s);
-    assert!(s.world.movers.boxes_at(p).iter().any(|b| b[4] == 0.75), "the base alone");
+    assert!(s.world.moved_boxes(p).iter().any(|b| b[4] == 0.75), "the base alone");
     tick(&mut s);
-    assert_eq!(s.world.movers.boxes_at(p), [[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]]);
+    assert_eq!(s.world.moved_boxes(p), [[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]]);
     tick(&mut s);
-    assert!(s.world.movers.boxes_at(p).is_empty());
+    assert!(s.world.moved_boxes(p).is_empty());
 }
 
 /// What a piston has pushed is told where it is then, not a tick later.

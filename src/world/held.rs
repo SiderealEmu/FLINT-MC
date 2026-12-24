@@ -44,7 +44,7 @@ impl World {
                     continue;
                 }
                 let mut saved = Vec::new();
-                self.ticks.lock().write_chunk(pos, &mut saved, now);
+                self.at(pos).ticks.lock().write_chunk(pos, &mut saved, now);
                 chunks.push(HeldChunk { pos, chunk, inhabited: l.inhabited.load(Ordering::Relaxed), ticks: saved });
             }
         }

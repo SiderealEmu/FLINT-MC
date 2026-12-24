@@ -164,6 +164,10 @@ pub struct Toggles {
 }
 
 impl Toggles {
+    fn hand_over(&mut self, deal: &Deal, to: &mut Levels) {
+        deal.map(&mut self.of, to, |l| &mut l.eng.torches.of);
+    }
+
     /// For so many ticks a toggle counts.
     const COUNTS: u64 = 60;
 
@@ -249,6 +253,29 @@ pub struct Engine {
     pub dying: Option<(i32, i32)>,
     /// The player whose click is being handled: the cause of the game events it leads to.
     pub actor: Option<i32>,
+}
+
+impl Engine {
+    /// What is on land that others have now goes to them.
+    pub(super) fn hand_over(&mut self, deal: &Deal, to: &mut Levels) {
+        deal.list(&mut self.pending, |p| *p, to, |l| &mut l.eng.pending);
+        self.pending_set.retain(|p| deal.at(*p).map(|a| to[a].as_mut().expect("it is here").eng.pending_set.insert(*p)).is_none());
+        deal.list(&mut self.pending_data, |p| *p, to, |l| &mut l.eng.pending_data);
+        deal.map(&mut self.pending_water, to, |l| &mut l.eng.pending_water);
+        self.block_events.retain(|e| deal.at(e.0).map(|a| to[a].as_mut().expect("it is here").eng.block_events.push_back(*e)).is_none());
+        deal.tree(&mut self.box_lids, to, |l| &mut l.eng.box_lids);
+        self.torches.hand_over(deal, to);
+        deal.map(&mut self.comparators, to, |l| &mut l.eng.comparators);
+        self.pistons.hand_over(deal, to);
+        self.recent.hand_over(|p| deal.at(p), |a, give| give(&mut to[a].as_mut().expect("it is here").eng.recent));
+        self.listeners.hand_over(deal, to);
+        self.spawners.hand_over(deal, to);
+        self.spins.retain(|id, spin| {
+            let Some(a) = deal.one(*id) else { return true };
+            to[a].as_mut().expect("it is here").eng.spins.insert(*id, spin.clone());
+            false
+        });
+    }
 }
 
 /// Whether a block without a behaviour of its own in redstone does something all the same when a
@@ -842,12 +869,12 @@ impl Sim {
             let due = {
                 let me = &*self;
                 // Never ask the world (chunk locks) while holding the ticks lock: see due_chunks.
-                let candidates = me.world.ticks.lock().due_chunks(k, now, &|cp| me.eng.tick_all || near.contains((cp.x, cp.z)) || me.forced.blocks_tick((cp.x, cp.z)));
+                let candidates = me.world.here().ticks.lock().due_chunks(k, now, &|cp| me.eng.tick_all || near.contains((cp.x, cp.z)) || me.forced.blocks_tick((cp.x, cp.z)));
                 let ticking: HashSet<ChunkPos> = candidates.into_iter().filter(|&cp| me.chunk_ticks(cp)).collect();
-                me.world.ticks.lock().collect(k, now, 65536, &mut |cp| ticking.contains(&cp))
+                me.world.here().ticks.lock().collect(k, now, 65536, &mut |cp| ticking.contains(&cp))
             };
             self.run_due(k, &due);
-            self.world.ticks.lock().end_tick();
+            self.world.here().ticks.lock().end_tick();
             self.think_on();
         }
         self.eng.pistons.handling_tick = false;

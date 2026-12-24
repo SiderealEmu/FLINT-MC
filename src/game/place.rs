@@ -1221,7 +1221,7 @@ fn vegetation(cls: &str) -> bool {
 /// coming back answers as the piston it is.
 fn arm_coming_back(world: &World, [x, y, z]: [i32; 3], d: u8, nb: u16) -> u16 {
     let (ax, ay, az) = step(x, y, z, d);
-    if class(nb) == "MovingPistonBlock" { world.movers.holds([ax, ay, az]).unwrap_or(nb) } else { nb }
+    if class(nb) == "MovingPistonBlock" { world.moved_holds([ax, ay, az]).unwrap_or(nb) } else { nb }
 }
 
 /// `FenceBlock.connectsTo` for the neighbour `o` on side `d`.

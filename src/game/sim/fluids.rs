@@ -710,7 +710,7 @@ impl Sim {
     /// `LevelChunk.postProcessGeneration`): fluids at marked positions tick (aquifer and lake
     /// edges start flowing) and other blocks fix their shape against their neighbours.
     pub(super) fn post_process_chunks(&mut self) {
-        let list = std::mem::take(&mut *self.world.post_pending.lock());
+        let list = std::mem::take(&mut *self.world.here().post_pending.lock());
         if list.is_empty() {
             return;
         }
@@ -743,7 +743,7 @@ impl Sim {
                 }
             }
         }
-        self.world.post_pending.lock().extend(keep);
+        self.world.here().post_pending.lock().extend(keep);
     }
 
     /// A scheduled fluid tick (`FlowingFluid.tick`).
