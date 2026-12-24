@@ -101,7 +101,9 @@ in reach.
 
 Mojang's Bedrock server accepts hits up to 6.6 blocks away (feet to feet) and refuses 6.8;
 Flint's 3 + 3 from the eyes comes to about 6.3. This is a limit against cheating, not
-something a player feels: no client offers a hit beyond its own 3 blocks.
+something a player feels: no client offers a hit beyond its own 3 blocks. The
+[anti-cheat](anti-cheat.md) is stricter: it knows how late a player sees the others, and looks
+whether the target was within their own reach at that time.
 
 ## What each edition's client needed
 
