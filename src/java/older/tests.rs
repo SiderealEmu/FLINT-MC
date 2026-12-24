@@ -184,9 +184,64 @@ fn answers_to_teleports() {
             moved(b);
             b.pop();
         });
+        if v == V1_21_2 {
+            assert_eq!(asks(&mut o, "move_player_pos_rot", moved), []);
+            assert_eq!(asks(&mut o, "accept_teleportation", accept), [(sb::ACCEPT_TELEPORTATION, whole)]);
+            assert_eq!(asks(&mut o, "move_player_pos_rot", moved), []);
+            assert_eq!(asks(&mut o, "client_tick_end", |_| ()), [(sb::MOVE_PLAYER_POS_ROT, bytes(moved)), (sb::CLIENT_TICK_END, vec![])]);
+            continue;
+        }
         assert_eq!(asks(&mut o, "accept_teleportation", accept), []);
         assert_eq!(asks(&mut o, "move_player_pos_rot", moved), [(sb::ACCEPT_TELEPORTATION, whole)]);
         assert_eq!(asks(&mut o, "accept_teleportation", accept), []);
         assert_eq!(asks(&mut o, "keep_alive", |b| b.i64_be(5)), [(sb::ACCEPT_TELEPORTATION, bytes(accept)), (sb::KEEP_ALIVE, bytes(|b| b.i64_be(5)))]);
+    }
+}
+
+/// Before 1.21.2 recipes had names, and clients put the cuts of a stonecutter in order themselves.
+#[test]
+fn recipes_by_name() {
+    use crate::game::recipe::{Kind, recipes};
+    for v in protocols().filter(|&p| p < V1_21_2) {
+        let mut o = Older::new(v).unwrap();
+        let all = recipes();
+        for (i, d) in all.displays.iter().enumerate() {
+            let key = all.get(d.recipe).key.clone();
+            let named = |b: &mut Vec<u8>| {
+                b.u8(7);
+                b.str(&key);
+                b.bool(true);
+            };
+            if all.displays_of[&d.recipe][0] == i as u32 {
+                let want = bytes(|b| {
+                    b.var(7);
+                    b.var(i as i32);
+                    b.bool(true);
+                });
+                assert_eq!(asks(&mut o, "place_recipe", named), [(sb::PLACE_RECIPE, want)], "{v}: {key}");
+            }
+        }
+        // Stone, by the names of what it makes (all of it is in every version).
+        let stone = crate::game::ItemStack::new(crate::data::items::item_id("stone").unwrap(), 1);
+        o.cutter = Some((3, crate::game::ItemStack::EMPTY));
+        o.in_slot(3, 0, &stone);
+        assert_eq!(o.cuts(4), None);
+        let cuts = o.cuts(3).unwrap();
+        let ours = all.stonecutting(&stone);
+        let names: Vec<_> = cuts
+            .iter()
+            .map(|&c| match &all.get(ours[c as usize]).kind {
+                Kind::Stonecutting { result, .. } => crate::data::items::ITEMS[result.id as usize].name,
+                _ => unreachable!(),
+            })
+            .collect();
+        assert!(names.is_sorted() && names.len() == ours.len(), "{v}: {names:?}");
+        for (theirs, &ours) in cuts.iter().enumerate() {
+            let button = |b: &mut Vec<u8>| {
+                b.u8(3);
+                b.var(theirs as i32);
+            };
+            assert_eq!(asks(&mut o, "container_button_click", button), [(sb::CONTAINER_BUTTON_CLICK, vec![3, ours as u8])]);
+        }
     }
 }

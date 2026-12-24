@@ -31,7 +31,7 @@ const D_STONECUTTER: i32 = 3;
 const D_SMITHING: i32 = 4;
 
 /// `RecipeBookCategories` registration order.
-const CATEGORIES: [&str; 13] = [
+pub const CATEGORIES: [&str; 13] = [
     "crafting_building_blocks",
     "crafting_redstone",
     "crafting_equipment",

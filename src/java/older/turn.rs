@@ -172,10 +172,10 @@ impl<'a> Turn<'a> {
     }
 
     /// The number of a window: a byte before 1.21.2.
-    pub fn window(&mut self) -> DResult<()> {
+    pub fn window(&mut self) -> DResult<i32> {
         let n = self.r.var()?;
         if self.v < V1_21_2 { self.w.u8(n as u8) } else { self.w.var(n) }
-        Ok(())
+        Ok(n)
     }
 
     /// A velocity: three shorts before 1.21.9.

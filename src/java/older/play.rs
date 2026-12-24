@@ -138,19 +138,34 @@ impl Older {
             }
 
             // ---------------- the player's things ----------------
-            cb::CONTAINER_CLOSE => p.window()?,
-            cb::CONTAINER_SET_DATA => p.window()?,
+            cb::CONTAINER_CLOSE => drop(p.window()?),
+            cb::CONTAINER_SET_DATA => {
+                let window = p.window()?;
+                if let Some(cuts) = self.cuts(window) {
+                    // Which cut was chosen, by its place there.
+                    p.bytes(2)?;
+                    let chosen = p.r.i16_be()? as i32;
+                    p.w.i16_be(cuts.iter().position(|&c| c == chosen).map_or(-1, |n| n as i16));
+                }
+            }
             cb::CONTAINER_SET_CONTENT => {
-                p.window()?;
+                let window = p.window()?;
                 p.var()?;
-                p.list(|p| p.item().map(drop))?;
+                let mut slot = 0;
+                p.list(|p| {
+                    let s = p.item()?;
+                    self.in_slot(window, slot, &s);
+                    slot += 1;
+                    Ok(())
+                })?;
                 p.item()?;
             }
             cb::CONTAINER_SET_SLOT => {
-                p.window()?;
+                let window = p.window()?;
                 p.var()?;
-                p.bytes(2)?;
-                p.item()?;
+                let slot = i16::from_be_bytes(p.bytes(2)?.try_into().unwrap());
+                let s = p.item()?;
+                self.in_slot(window, slot as i32, &s);
             }
             cb::SET_CURSOR_ITEM => {
                 if p.v < V1_21_2 {
@@ -216,15 +231,19 @@ impl Older {
                 }
             }
             cb::OPEN_SCREEN => {
-                p.window_var()?;
-                p.reg("menu")?;
+                let window = p.var()?;
+                let menu = p.reg("menu")?;
+                let cuts = crate::game::menu::MenuKind::Stonecutter.java_type() == Some(menu);
+                self.cutter = cuts.then_some((window, crate::game::ItemStack::EMPTY));
                 p.text()?;
             }
-            cb::MOUNT_SCREEN_OPEN => p.window()?,
+            cb::MOUNT_SCREEN_OPEN => drop(p.window()?),
             cb::MERCHANT_OFFERS => screens::offers(p)?,
-            cb::UPDATE_RECIPES => return screens::recipes(self, p),
-            cb::RECIPE_BOOK_ADD => return screens::book_add(self, p),
-            cb::PLACE_GHOST_RECIPE => return screens::ghost(self, p),
+            cb::UPDATE_RECIPES => return screens::recipes(p),
+            cb::RECIPE_BOOK_ADD | cb::RECIPE_BOOK_SETTINGS | cb::RECIPE_BOOK_REMOVE if p.v < V1_21_2 => return self.old_book(id, p),
+            cb::PLACE_GHOST_RECIPE if p.v < V1_21_2 => return self.old_ghost(p),
+            cb::RECIPE_BOOK_ADD => return screens::book_add(p),
+            cb::PLACE_GHOST_RECIPE => return screens::ghost(p),
             cb::RECIPE_BOOK_SETTINGS | cb::RECIPE_BOOK_REMOVE => {}
             cb::UPDATE_ADVANCEMENTS => screens::advancements(p)?,
             cb::MAP_ITEM_DATA => {
@@ -934,7 +953,7 @@ fn team(p: &mut Turn) -> DResult<()> {
 impl Turn<'_> {
     /// How a line of chat is dressed up: its kind, who said it, and to whom.
     fn chat_type(&mut self) -> DResult<()> {
-        if self.v >= V1_20_5 {
+        if self.v >= V1_21 {
             self.holder("chat_type", |p| {
                 for _ in 0..2 {
                     p.str()?;
@@ -977,10 +996,6 @@ impl Turn<'_> {
     }
 
     /// The number of a window where it was a VarInt all along.
-    fn window_var(&mut self) -> DResult<()> {
-        self.var().map(drop)
-    }
-
     fn explosion_particles(&mut self) -> DResult<()> {
         self.some(|p| {
             let q = turn::Particle::read(&mut p.r)?;

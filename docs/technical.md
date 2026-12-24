@@ -8,7 +8,7 @@ tested, and how the repository is laid out. What is still missing is on the
 | | Version | Protocol |
 |---|---|---|
 | Java Edition | 26.4.1 | 779 |
-| Older Java versions that can join | 26.1 to 26.4 ([how](older-java.md)) | 775 to 778 |
+| Older Java versions that can join | 1.21 to 26.4 ([how](older-java.md)) | 767 to 778 |
 | Bedrock Edition | 1.26.71 | 2259 (NetherNet and RakNet) |
 
 ## Performance
