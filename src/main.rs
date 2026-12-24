@@ -39,6 +39,7 @@ mod net;
 mod plugin;
 mod query;
 mod rcon;
+mod replay;
 mod skin;
 mod text;
 mod textfilter;

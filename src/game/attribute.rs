@@ -219,6 +219,7 @@ pub fn by_name(n: &str) -> Option<u8> {
 /// A modifier: its id (`minecraft:...`), amount, and operation (0 add, 1 multiply base,
 /// 2 multiply total).
 #[derive(Clone, Debug, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Modifier {
     pub id: String,
     pub amount: f64,
@@ -227,6 +228,7 @@ pub struct Modifier {
 
 /// One attribute as the client gets it: base value and modifiers.
 #[derive(Clone, Debug, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Attr {
     pub id: u8,
     pub base: f64,
