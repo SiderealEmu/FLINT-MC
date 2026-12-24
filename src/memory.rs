@@ -16,7 +16,7 @@
 //! of that size, and a single list that happened to land between them (recipes, a compressor)
 //! kept 4 MiB in memory after they were gone.
 //!
-//! What is of middle size, from 4 to 64 KiB, does not come from mimalloc at all ([`shelf`]).
+//! What is of middle size, from 2 to 64 KiB, does not come from mimalloc at all ([`shelf`]).
 //!
 //! All of it was measured on Linux. Elsewhere mimalloc has it its way.
 

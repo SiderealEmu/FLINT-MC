@@ -9,12 +9,157 @@
 //! directly, with two look-ups. Nothing is ever written in this form: what changes is
 //! laid out plainly first (`chunk::Packed::set`, `chunk::Light::set`).
 
-use std::cell::RefCell;
+//!
+//! All sections of a chunk lie in one block of memory (`Yard`), and each `Bricks` is a place in it:
+//! some thirty blocks of all sizes for each chunk left a fifth of the memory between them unused,
+//! and had to be copied one by one with the chunk. Now a copy only counts itself.
+
+use std::alloc::{Layout, alloc, dealloc, handle_alloc_error};
+use std::ptr::NonNull;
+use std::sync::atomic::{AtomicU32, Ordering, fence};
 
 /// The cubes' heads and, behind them, what they hold. A head is a value (the cube is
 /// nothing else), or a layout and where the cube starts.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Bricks(Box<[u16]>);
+///
+/// It points to the first head. In front of that are how many numbers there are and how many lie
+/// between the start of the block and here, four bytes each (`LABEL`).
+pub struct Bricks(NonNull<u16>);
+
+/// What a block of memory begins with.
+#[repr(C)]
+struct Head {
+    /// How many `Bricks` are in it.
+    users: AtomicU32,
+    /// How large it is, in numbers of two bytes, this one included.
+    size: u32,
+}
+/// Both in numbers of two bytes. (Everything in a block starts at a multiple of four bytes.)
+const HEAD: usize = size_of::<Head>() / 2;
+const LABEL: usize = 4;
+
+/// Nobody writes to a block once a `Bricks` is given out that reads that part of it, and the
+/// count is changed by atomics.
+unsafe impl Send for Bricks {}
+unsafe impl Sync for Bricks {}
+
+impl Bricks {
+    #[inline(always)]
+    fn label(&self, n: usize) -> usize {
+        // SAFETY: `Yard::put` wrote both numbers there, and starts at a multiple of four bytes.
+        unsafe { self.0.as_ptr().cast::<u32>().sub(n).read() as usize }
+    }
+    /// All of its numbers.
+    #[inline(always)]
+    fn all(&self) -> &[u16] {
+        // SAFETY: `Yard::put` wrote as many, and the block lives as long as anything in it.
+        unsafe { std::slice::from_raw_parts(self.0.as_ptr(), self.label(2)) }
+    }
+    fn head(&self) -> NonNull<Head> {
+        // SAFETY: the block starts so many numbers before this place.
+        unsafe { self.0.sub(self.label(1)).cast() }
+    }
+}
+
+impl Clone for Bricks {
+    fn clone(&self) -> Self {
+        // SAFETY: the block is there, as `self` is.
+        let was = unsafe { self.head().as_ref() }.users.fetch_add(1, Ordering::Relaxed);
+        assert!(was < u32::MAX / 2, "too many copies of a chunk");
+        Bricks(self.0)
+    }
+}
+
+impl Drop for Bricks {
+    fn drop(&mut self) {
+        let head = self.head();
+        // SAFETY: the block is there until the last one goes, and that is this one if the count was 1.
+        unsafe {
+            if head.as_ref().users.fetch_sub(1, Ordering::Release) == 1 {
+                fence(Ordering::Acquire);
+                let size = head.as_ref().size as usize;
+                dealloc(head.as_ptr().cast(), Yard::layout(size));
+            }
+        }
+    }
+}
+
+impl std::fmt::Debug for Bricks {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.debug_tuple("Bricks").field(&self.all()).finish()
+    }
+}
+
+impl PartialEq for Bricks {
+    fn eq(&self, other: &Self) -> bool {
+        self.all() == other.all()
+    }
+}
+
+/// A block of memory for several `Bricks`, being filled.
+pub struct Yard {
+    /// (It counts as one of the users until all are in.)
+    start: NonNull<Head>,
+    used: usize,
+}
+
+impl Yard {
+    fn layout(size: usize) -> Layout {
+        Layout::array::<u16>(size).and_then(|l| l.align_to(align_of::<Head>())).expect("a few kilobytes")
+    }
+
+    /// How much room something of `len` numbers takes in it.
+    pub fn room(len: usize) -> usize {
+        LABEL + len.next_multiple_of(2)
+    }
+
+    /// `room`: the sum of `Yard::room` of all that will be put in.
+    pub fn new(room: usize) -> Yard {
+        let size = HEAD + room;
+        let layout = Self::layout(size);
+        // SAFETY: the size is not 0; the head is written before anybody reads it.
+        unsafe {
+            let Some(start) = NonNull::new(alloc(layout).cast::<Head>()) else { handle_alloc_error(layout) };
+            start.write(Head { users: AtomicU32::new(1), size: u32::try_from(size).expect("a few kilobytes") });
+            Yard { start, used: HEAD }
+        }
+    }
+
+    /// Puts what `Bricks::raw` gave behind the last one.
+    pub fn put(&mut self, raw: impl ExactSizeIterator<Item = u16>) -> Bricks {
+        let len = raw.len();
+        // SAFETY: only this looks at the part from `used` on, which is inside the block.
+        unsafe {
+            let head = self.start.as_ref();
+            assert!(len >= CUBES && self.used + Self::room(len) <= head.size as usize, "there is room for all of them");
+            let at = self.used + LABEL;
+            let to = self.start.cast::<u16>().add(at);
+            to.cast::<u32>().sub(2).write(len as u32);
+            to.cast::<u32>().sub(1).write(at as u32);
+            let mut n = 0;
+            for v in raw.take(len) {
+                to.add(n).write(v);
+                n += 1;
+            }
+            assert!(n == len, "as many as it said");
+            head.users.fetch_add(1, Ordering::Relaxed);
+            self.used = at + len.next_multiple_of(2);
+            Bricks(to)
+        }
+    }
+}
+
+impl Drop for Yard {
+    fn drop(&mut self) {
+        // SAFETY: as for `Bricks`.
+        unsafe {
+            if self.start.as_ref().users.fetch_sub(1, Ordering::Release) == 1 {
+                fence(Ordering::Acquire);
+                let size = self.start.as_ref().size as usize;
+                dealloc(self.start.as_ptr().cast(), Self::layout(size));
+            }
+        }
+    }
+}
 
 /// Values have to be below this.
 const VALUES: u16 = 1 << AT;
@@ -53,54 +198,64 @@ fn first(cube: usize) -> usize {
 }
 
 impl Bricks {
-    /// None if that would take more than `most` bytes, or a value is too large.
+    /// A section by itself. None if that would take more than `most` bytes, or a value is too large.
+    #[cfg(test)]
     pub fn new(values: &[u16; 4096], most: usize) -> Option<Bricks> {
-        if most < CUBES * 2 {
-            return None;
+        let mut out = Vec::new();
+        Self::lay(values, most, &mut out).then(|| Yard::new(Yard::room(out.len())).put(out.iter().copied()))
+    }
+
+    /// Writes what a section will be behind `out` (`Yard::put`). False, and nothing is written, if
+    /// that would take more than `most` bytes, or a value is too large.
+    pub fn lay(values: &[u16; 4096], most: usize, out: &mut Vec<u16>) -> bool {
+        let from = out.len();
+        let done = most >= CUBES * 2 && Self::lay_behind(values, most, from, out).is_some();
+        if !done {
+            out.truncate(from);
         }
-        thread_local!(static OUT: RefCell<Vec<u16>> = const { RefCell::new(Vec::new()) });
-        OUT.with_borrow_mut(|out| {
-            out.clear();
-            out.resize(CUBES, 0);
-            let mut cube = [0u16; 64];
-            for n in 0..CUBES {
-                let at = first(n);
-                for (row, to) in cube.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-                    let from = at + (row >> 2 << 8 | (row & 3) << 4);
-                    to.copy_from_slice(&values[from..from + 4]);
-                }
-                let v = cube[0];
-                if v >= VALUES {
-                    return None;
-                }
-                if cube.as_chunks::<4>().0.iter().all(|row| *row == [v; 4]) {
-                    out[n] = v;
-                    continue;
-                }
-                let start = out.len();
-                let kind = lay_out(&cube, out)?;
-                // The same cube may be there already: light and layers of rock repeat.
-                let len = out.len() - start;
-                let same = out[..n].iter().find_map(|&h| {
-                    let at = (h & (VALUES - 1)) as usize;
-                    (h >> AT == kind && out[at..at + len] == out[start..]).then_some(at)
-                });
-                if same.is_some() {
-                    out.truncate(start);
-                }
-                out[n] = kind << AT | same.unwrap_or(start) as u16;
-                if out.len() * 2 > most {
-                    return None;
-                }
+        done
+    }
+
+    fn lay_behind(values: &[u16; 4096], most: usize, from: usize, out: &mut Vec<u16>) -> Option<()> {
+        out.resize(from + CUBES, 0);
+        let mut cube = [0u16; 64];
+        for n in 0..CUBES {
+            let at = first(n);
+            for (row, to) in cube.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                let from = at + (row >> 2 << 8 | (row & 3) << 4);
+                to.copy_from_slice(&values[from..from + 4]);
             }
-            Some(Bricks(out.as_slice().into()))
-        })
+            let v = cube[0];
+            if v >= VALUES {
+                return None;
+            }
+            if cube.as_chunks::<4>().0.iter().all(|row| *row == [v; 4]) {
+                out[from + n] = v;
+                continue;
+            }
+            let start = out.len();
+            let kind = lay_out(&cube, out)?;
+            // The same cube may be there already: light and layers of rock repeat.
+            let len = out.len() - start;
+            let same = out[from..from + n].iter().find_map(|&h| {
+                let at = (h & (VALUES - 1)) as usize;
+                (h >> AT == kind && out[from + at..from + at + len] == out[start..]).then_some(at)
+            });
+            if same.is_some() {
+                out.truncate(start);
+            }
+            out[from + n] = kind << AT | same.unwrap_or(start - from) as u16;
+            if (out.len() - from) * 2 > most {
+                return None;
+            }
+        }
+        Some(())
     }
 
     #[inline]
     pub fn get(&self, i: usize) -> u16 {
         let (cube, i) = place(i);
-        let head = self.0[cube];
+        let head = self.all()[cube];
         let v = head & (VALUES - 1);
         if head < VALUES { v } else { self.within(head >> AT, v as usize, i) }
     }
@@ -111,11 +266,11 @@ impl Bricks {
         // (All layouts are read the same way: a guess which it is would often be wrong.)
         let (bits, values) = LAYOUTS[(kind & 7) as usize];
         let (bits, at) = (bits as usize, at + values as usize / 2);
-        let n = self.0[at + (i << bits >> 4)] >> ((i << bits) & 15) & MASKS[bits];
+        let n = self.all()[at + (i << bits >> 4)] >> ((i << bits) & 15) & MASKS[bits];
         if values == 0 {
             return n;
         }
-        self.0[at - values as usize / 2 + (n >> 1) as usize] >> ((n & 1) * 8) & 0xff
+        self.all()[at - values as usize / 2 + (n >> 1) as usize] >> ((n & 1) * 8) & 0xff
     }
 
     /// Sixteen of them in a line from block `at` on, four bits each: from west to east, or from
@@ -125,7 +280,7 @@ impl Bricks {
         let mut line = 0;
         for four in 0..4 {
             let (cube, first) = place(at + four * 4 * step);
-            let head = self.0[cube];
+            let head = self.all()[cube];
             let v = head & (VALUES - 1);
             let part = if head < VALUES {
                 v as u64 * 0x1111
@@ -139,11 +294,11 @@ impl Bricks {
 
     pub fn unpack(&self, out: &mut [u16; 4096]) {
         for n in 0..CUBES {
-            let (at, head) = (first(n), self.0[n]);
+            let (at, head) = (first(n), self.all()[n]);
             let v = head & (VALUES - 1);
             let mut cube = [v; 64];
             if head >= VALUES {
-                let d = &self.0[v as usize..];
+                let d = &self.all()[v as usize..];
                 let byte = |n: usize| d[n >> 1] >> ((n & 1) * 8) & 0xff;
                 match head >> AT {
                     TWO => {
@@ -188,7 +343,7 @@ impl Bricks {
             (v | v << 2) & 0x3333_3333
         }
         let mut out = [0; 256];
-        for (n, &head) in self.0[..CUBES].iter().enumerate() {
+        for (n, &head) in self.all()[..CUBES].iter().enumerate() {
             let (z, x) = ((n & 0x30) << 2 | (n & 0xc), (n & 3) * 16);
             let at = (head & (VALUES - 1)) as usize;
             for y in 0..4 {
@@ -196,7 +351,7 @@ impl Bricks {
                 let layer = if head < VALUES {
                     at as u64 * ONES
                 } else {
-                    let d = &self.0[at..];
+                    let d = &self.all()[at..];
                     let times = |v: u16| v as u64 * ONES;
                     match head >> AT {
                         TWO => {
@@ -224,17 +379,17 @@ impl Bricks {
 
     /// The whole of it, to write down.
     pub fn raw(&self) -> &[u16] {
-        &self.0
+        self.all()
     }
-    /// What `raw` gave.
-    pub fn from_raw(raw: Box<[u16]>) -> Bricks {
-        Bricks(raw)
+    /// Whether they are one and the same place in memory.
+    pub fn is(&self, other: &Bricks) -> bool {
+        self.0 == other.0
     }
 
     /// Bytes it takes.
     #[cfg(test)]
     pub fn size(&self) -> usize {
-        self.0.len() * 2
+        self.all().len() * 2
     }
 }
 
@@ -298,6 +453,37 @@ fn lay_out(cube: &[u16; 64], out: &mut Vec<u16>) -> Option<u16> {
 mod tests {
     use super::*;
 
+    /// The sections of a block are read by many threads and let go of in any order; the block stays
+    /// as long as one of them.
+    #[test]
+    fn a_block_stays_as_long_as_anything_in_it() {
+        let mut rng = fastrand::Rng::with_seed(5);
+        for _ in 0..200 {
+            let raws: Vec<Vec<u16>> = (0..rng.usize(1..40)).map(|_| (0..rng.usize(CUBES..900)).map(|_| rng.u16(..)).collect()).collect();
+            let mut yard = Yard::new(raws.iter().map(|r| Yard::room(r.len())).sum());
+            let all: Vec<Bricks> = raws.iter().map(|r| yard.put(r.iter().copied())).collect();
+            assert!(all.iter().zip(&all[1..]).all(|(a, b)| !a.is(b)) && all[0].is(&all[0].clone()));
+            if rng.bool() {
+                drop(yard);
+            }
+            std::thread::scope(|s| {
+                for seed in 0..3 {
+                    let (mut own, raws) = (all.iter().cloned().enumerate().collect::<Vec<_>>(), &raws);
+                    s.spawn(move || {
+                        let mut rng = fastrand::Rng::with_seed(seed);
+                        while !own.is_empty() {
+                            let (i, b) = own.swap_remove(rng.usize(..own.len()));
+                            let copy = b.clone();
+                            drop(b);
+                            assert!(copy.raw() == raws[i]);
+                        }
+                    });
+                }
+                drop(all);
+            });
+        }
+    }
+
     /// Whatever is put in is read again, one by one and all at once, in every layout.
     #[test]
     fn holds_what_it_was_made_of() {
@@ -312,7 +498,7 @@ mod tests {
                 if rng.u8(..60) == 0 { rng.u16(..kinds) } else { some[(x / lump * 7 + y / lump * 13 + z / lump * 29) % 64] }
             });
             let b = Bricks::new(&v, usize::MAX).unwrap();
-            (0..CUBES).for_each(|c| seen[(b.0[c] >> AT) as usize] += 1);
+            (0..CUBES).for_each(|c| seen[(b.raw()[c] >> AT) as usize] += 1);
             assert!((0..4096).all(|i| b.get(i) == v[i]), "round {round}");
             let mut out = [0; 4096];
             b.unpack(&mut out);
