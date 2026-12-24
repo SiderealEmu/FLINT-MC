@@ -13,6 +13,8 @@ mod config;
 mod entity;
 pub mod items;
 mod play;
+mod recipes;
+mod registries;
 pub mod rsa_key;
 mod said;
 mod screens;
@@ -23,6 +25,7 @@ mod turn;
 #[cfg(test)]
 mod tests;
 
+pub use said::PICK_SLOT;
 pub use tables::{Phase, Tables, of, protocols};
 
 use crate::java::packets::cb;
@@ -53,7 +56,7 @@ const VERSIONS: &[(i32, &[&str])] = &[
 ];
 
 /// The oldest that is finished.
-const OLDEST: i32 = V26_1;
+const OLDEST: i32 = 763;
 
 /// The oldest protocol that may join, by the settings (`java.oldest_version`).
 pub fn oldest(setting: &str) -> i32 {
@@ -113,7 +116,15 @@ pub struct Older {
     loaded: bool,
     /// The answer to a teleport that waits for the place the client is at then.
     answer: Option<Vec<u8>>,
+    /// A move of 1.21.2 that may belong to an answer.
+    moved: Option<Vec<u8>>,
     spectates: bool,
+    /// How the recipe book stands (open and filtering, for each kind).
+    book: [u8; 8],
+    /// The stonecutter that is open, and what lies in it.
+    cutter: Option<(i32, crate::game::ItemStack)>,
+    /// What 1.20.1 is told once it plays.
+    held: Vec<(i32, Vec<u8>)>,
 }
 
 /// `Older::keep`.
@@ -128,6 +139,8 @@ pub struct Kept {
     keys: u8,
     turned: [f32; 2],
     spectates: bool,
+    #[serde(default)]
+    book: [u8; 8],
 }
 
 impl Older {
@@ -141,6 +154,7 @@ impl Older {
             inn: Phase::Login,
             me: -1,
             answer: None,
+            moved: None,
             kinds: HashMap::new(),
             orbs: HashMap::new(),
             more: Vec::new(),
@@ -158,6 +172,9 @@ impl Older {
             mount_y: f64::NAN,
             loaded: false,
             spectates: false,
+            book: [0; 8],
+            cutter: None,
+            held: Vec::new(),
         }))
     }
 
@@ -176,7 +193,7 @@ impl Older {
         kinds.sort_unstable();
         let mut clocks: Vec<(String, i64, bool)> = self.clocks.iter().map(|(n, &(t, on))| (n.to_string(), t, on)).collect();
         clocks.sort_unstable();
-        Kept { protocol: self.v, me: self.me, kinds, time: self.time, clocks, dim: self.dim.clone(), keys: self.keys, turned: self.turned, spectates: self.spectates }
+        Kept { protocol: self.v, me: self.me, kinds, time: self.time, clocks, dim: self.dim.clone(), keys: self.keys, turned: self.turned, spectates: self.spectates, book: self.book }
     }
 
     /// Go on with a client that plays already.
@@ -187,7 +204,7 @@ impl Older {
         o.kinds = k.kinds.iter().copied().collect();
         let names = crate::data::java_registry("world_clock");
         o.clocks = k.clocks.iter().filter_map(|(n, t, on)| Some((*names.iter().find(|&&c| c == n)?, (*t, *on)))).collect();
-        (o.time, o.keys, o.turned, o.spectates) = (k.time, k.keys, k.turned, k.spectates);
+        (o.time, o.keys, o.turned, o.spectates, o.book) = (k.time, k.keys, k.turned, k.spectates, k.book);
         Some(o)
     }
 
@@ -228,12 +245,15 @@ impl Older {
 
     fn turned_out(&mut self, id: i32, data: &[u8]) -> DResult<Vec<Vec<u8>>> {
         let phase = self.out;
+        if self.v < V1_20_2 && phase == Phase::Configuration {
+            return self.configure_playing(id, data);
+        }
         let there = self.t.outgoing(phase, id);
         // (Some packets become others: those are turned though they have no number.)
-        let becomes = phase == Phase::Play && matches!(id, cb::ADD_ENTITY_MOTION | cb::ENTITY_POSITION_SYNC | cb::SET_CURSOR_ITEM | cb::SET_PLAYER_INVENTORY | cb::RECIPE_BOOK_ADD | cb::RESET_SCORE);
+        let becomes = phase == Phase::Play && matches!(id, cb::ADD_ENTITY_MOTION | cb::ENTITY_POSITION_SYNC | cb::SET_CURSOR_ITEM | cb::SET_PLAYER_INVENTORY | cb::RECIPE_BOOK_ADD | cb::RECIPE_BOOK_REMOVE | cb::RECIPE_BOOK_SETTINGS | cb::RESET_SCORE);
         if there.is_none() && !becomes {
             self.unknown(id);
-            return Ok(Vec::new());
+            return Ok(std::mem::take(&mut self.more));
         }
         let mut p = Turn::new(self.t, data, there.unwrap_or(0));
         let sent = match phase {
@@ -251,6 +271,9 @@ impl Older {
         let mut l = Vec::with_capacity(1 + more.len());
         l.push(p.w);
         l.extend(more);
+        if phase == Phase::Play && id == cb::LOGIN && !self.held.is_empty() {
+            l.extend(self.held_back()?);
+        }
         Ok(l)
     }
 
@@ -281,6 +304,11 @@ impl Older {
                 }
                 p.r.rest();
                 self.out = Phase::Configuration;
+                if p.v < V1_20_2 {
+                    // (It says nothing: it plays already.)
+                    self.inn = Phase::Configuration;
+                    self.waiting.push_back((crate::java::packets::sb::LOGIN_ACKNOWLEDGED, Vec::new()));
+                }
             }
             _ => {}
         }

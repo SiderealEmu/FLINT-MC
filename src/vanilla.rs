@@ -43,7 +43,28 @@ const LANG_KEEP: &[&str] = &[
 
 /// Where the packs live.
 pub fn dir() -> PathBuf {
-    std::env::var_os("FLINT_VANILLA_DIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("cache").join(format!("vanilla-{VERSION}")))
+    if let Some(d) = DIR.get() {
+        return d.clone();
+    }
+    std::env::var_os("FLINT_VANILLA_DIR").map(PathBuf::from).unwrap_or_else(|| folder_in(Path::new("cache")))
+}
+
+/// Set where the server has no folder of its own (`crate::playtest`).
+static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Keep the packs in this folder. Said once, before anything asks for them.
+pub fn keep_in(dir: PathBuf) {
+    let _ = DIR.set(dir);
+}
+
+/// The packs' folder in a server's `cache`.
+pub fn folder_in(cache: &Path) -> PathBuf {
+    cache.join(format!("vanilla-{VERSION}"))
+}
+
+/// Whether a folder has the packs this Flint needs.
+pub fn is_ready(dir: &Path) -> bool {
+    fs::read_to_string(dir.join(STAMP)).is_ok_and(|s| s.trim() == stamp())
 }
 
 fn stamp() -> String {
@@ -55,12 +76,11 @@ fn stamp() -> String {
 pub fn ensure() -> Result<(), String> {
     static LOCK: Mutex<()> = Mutex::new(());
     let d = dir();
-    let ready = |d: &Path| fs::read_to_string(d.join(STAMP)).is_ok_and(|s| s.trim() == stamp());
-    if ready(&d) {
+    if is_ready(&d) {
         return Ok(());
     }
     let _g = LOCK.lock();
-    if ready(&d) {
+    if is_ready(&d) {
         return Ok(());
     }
     fs::create_dir_all(&d).map_err(|e| format!("cannot create {}: {e}", d.display()))?;

@@ -8,7 +8,7 @@ tested, and how the repository is laid out. What is still missing is on the
 | | Version | Protocol |
 |---|---|---|
 | Java Edition | 26.4.1 | 779 |
-| Older Java versions that can join | 26.1 to 26.4 ([how](older-java.md)) | 775 to 778 |
+| Older Java versions that can join | 1.20 to 26.4 ([how](older-java.md)) | 763 to 778 |
 | Bedrock Edition | 1.26.71 | 2259 (NetherNet and RakNet) |
 
 ## Performance
@@ -19,14 +19,15 @@ machine. All results, the settings and the past weeks are on the [benchmark page
 <!-- benchmark:start (written by bench/compare.py) -->
 | | Flint | Vanilla | Paper | Pumpkin |
 |---|---:|---:|---:|---:|
-| Starting up with a new world | 0.97 s | 11.2 s | 15.6 s | **0.14 s** |
-| Memory with nobody online | **77 MB** | 1,083 MB | 1,406 MB | 78 MB |
-| CPU with 100 players | **25 %** | 336 % | 313 % | 177 % |
-| Memory with 100 players | **245 MB** | 1,685 MB | 1,866 MB | 550 MB |
-| Time per game tick with 100 players | **6.7 ms** | 80.9 ms | 51.2 ms | 28.9 ms |
-| CPU with 10 players flying over new land | 225 % | 311 % | 199 % | **194 %** |
+| Starting up with a new world | **0.02 s** | 9.5 s | 12.0 s | 0.04 s |
+| Until the first player is in the new world | **0.30 s** | 11.7 s | 15.4 s | 0.76 s |
+| Memory with nobody online | **57 MB** | 1,095 MB | 1,414 MB | 82 MB |
+| CPU with 100 players | **24 %** | 335 % | 323 % | 166 % |
+| Memory with 100 players | **137 MB** | 1,728 MB | 1,726 MB | 540 MB |
+| Time per game tick with 100 players | **5.5 ms** | 56.5 ms | 43.9 ms | 27.1 ms |
+| CPU with 10 players flying over new land | **123 %** | 293 % | 206 % | 168 % |
 
-Measured on December 23, 2026.
+Measured on December 24, 2026.
 <!-- benchmark:end -->
 
 **This is not a like-for-like comparison of features.** Vanilla and Paper simulate the whole
@@ -68,8 +69,16 @@ what it sends.
   without knowing about it, and saving, encoding and the generator look at a packed chunk
   without unpacking it for good. The generator packs what it keeps for later neighbours the
   same way, network forms nobody was sent for a minute go, and what comes free is given back
-  to the system. One player who sees 32 chunks far (3,725 chunks) in a new world: 830 MB
-  before, 350 MB now ([`src/world/stow.rs`](../src/world/stow.rs)).
+  to the system. A chunk further out than where the game goes on (mobs, crops, redstone) does
+  not wait for the next round: it is packed the moment its network form is made. What has been
+  packed for a minute is packed once more with deflate, a third smaller. One player who sees 32
+  chunks far (3,725 chunks): 830 MB at first, then 415 MB, 325 MB now at the peak in a new world;
+  343 MB before and 207 MB now in a saved one ([`src/world/stow.rs`](../src/world/stow.rs)).
+- **New land's to-do list is numbers.** Water that will run and leaves that will look for their
+  tree are hundreds of scheduled ticks in each new chunk, and out of players' reach they wait for
+  ever. In the form they are saved in they weigh more than the chunk. The generator hands them
+  over as a place and a type each, and until the chunk ticks for the first time they wait in 12
+  bytes each, in order ([`src/world/ticks.rs`](../src/world/ticks.rs)).
 - **Chunks are encoded once.** The network form of a chunk is built once per edition, only
   when a player of that edition needs it, and reused for every player until it changes.
 - **Connections do not prepare chunks.** Reading a chunk from the world's files and building its
@@ -376,7 +385,9 @@ what it sends.
   and exhaustion, natural regeneration and starvation, fall and void damage, melee PvP with
   attack cooldown, critical hits, sweeping, knockback and armour, eating, death messages,
   death drops and respawn. Java and Bedrock players fight by one set of rules, Java's by
-  default or Bedrock's ([Combat and reach](combat.md)). Player data (inventory, health,
+  default or Bedrock's ([Combat and reach](combat.md)), and a built-in
+  [anti-cheat](anti-cheat.md) undoes flying, speeding, far reach and too fast digging (for
+  Bedrock players it only writes them to the log by default). Player data (inventory, health,
   food, XP, position) is saved in vanilla's `players/data/<uuid>.dat` format, and vanilla
   26.4.1 reads Flint's saves.
 - Creative mode: Java creative inventory, and Bedrock's creative inventory with
@@ -1448,6 +1459,16 @@ entity_reach_buffer = 3.0 # blocks past a player's own reach a hit still counts 
 block_reach_buffer = 1.0  # the same for breaking, placing and using blocks
 bedrock_cooldown_indicator = "actionbar"   # dots for Bedrock players without the look: actionbar | title | off
 
+[anticheat]               # undoes what no honest game does, see docs/anti-cheat.md
+enabled = true
+movement = "correct"      # correct | watch (only log) | off
+combat = "correct"
+blocks = "correct"
+bedrock = "watch"         # the most that happens to Bedrock players
+tolerance = 1.0           # higher: players get away with more before anything happens
+tell_operators = true
+kick_after = 0            # kick after this many corrections within a minute; 0 = never
+
 [looks]                   # a resource pack gives one edition's players the other's look
 style = "rules"           # rules (follow [combat] rules) | java | bedrock | off
 require_pack = true       # false: players may decline it
@@ -1457,6 +1478,13 @@ attack_indicator = "auto" # where Bedrock players see Java's: auto | crosshair |
 enabled = false
 bind = "0.0.0.0:25575"
 password = ""
+
+[replays]                 # /replay and /watch, see replays.md
+folder = "replays"
+chunks = 8                # land kept around each recorded player, in chunks
+automatic = false         # true: record by itself while anyone is online, an hour a file
+keep_days = 7             # automatic recordings older than this are deleted (0: never)
+max_size_mb = 10240       # and the oldest when all of them take more room (0: no limit)
 
 [plugins]                 # WebAssembly plugins (*.wasm), see plugin-sdk/README.md
 enabled = true
@@ -1488,6 +1516,18 @@ view_distance = 96        # the most a player sees, surface chunks included (rep
 [upgrade]                 # live updates, see docs/live-updates.md
 watch = false             # update by itself when the binary on disk changes
 binary = ""               # the binary an update starts; empty = the one that is running
+
+[backup]                  # backups of the world, see docs/backups.md
+every_minutes = 0         # take one by itself this often while somebody plays; 0 = only when asked
+keep_last = 24            # of those taken by themselves: how many of the last stay,
+keep_days = 7             # one of each of so many days,
+keep_weeks = 4            # and one of each of so many weeks
+folder = "backups"        # where they go (a folder in it for each world)
+
+[history]                 # who changed what, and taking it back, see docs/rollbacks.md
+enabled = false
+keep_days = 30            # what is older goes; 0 = nothing ever does
+folder = "history"        # where it is kept (a file in it for each world)
 
 [skins]                   # skins across editions, see docs/skins.md
 java_to_bedrock = true    # Bedrock players see Java skins and capes
@@ -2662,6 +2702,11 @@ identity, so a login naming a player who is already on the console is taken as a
   split-screen console with three players, stay connected
   through two updates in a row and through one that is called off; the checks are listed in
   [live-updates.md](live-updates.md#how-it-is-checked).
+- **Backups:** Java and Bedrock bots stay connected while the world goes back to a backup and
+  forward again ([backups.md](backups.md#how-it-is-checked)).
+- **Rollbacks:** a Java and a Bedrock player dig, build and steal beside another one who builds;
+  what they did is taken back, what the other one did stays (`tools/history_bot.py`,
+  `tools/bedrock_tests/bhistory.js`; [rollbacks.md](rollbacks.md)).
 - **Bedrock, against Mojang's own server.** [`tools/bedrock_diff`](../tools/bedrock_diff)
   plays eleven scripted sessions (join, movement with a second player watching, digging and
   placing, fall damage, inventory moves, game modes, death and respawn, time and weather, 36
@@ -2697,6 +2742,8 @@ src/
   bedrock/           RakNet, NetherNet (WebRTC, signaling, LAN discovery), login/StartGame/play
   data/              generated ids and mappings (from tools/gen_assets.py)
   plugin/            WebAssembly plugin runtime (wasmtime): loading, sandbox, server calls
+  backup/            backups of the running world, and going back to one (docs/backups.md)
+  history/           who changed what, and taking it back (docs/rollbacks.md)
   upgrade/           live updates: handing a running server to a new process (docs/live-updates.md)
 vendor/sctp-proto/   the SCTP library with Flint's own sender (see its FLINT.md)
 plugin-sdk/          plugin format (wit/flint.wit), Rust SDK and example plugins
@@ -2723,6 +2770,7 @@ tools/
   link_bench.py      how a join goes over slow, far and lossy lines (network namespaces, Linux and root)
   tune_bot.py        scripted Java players for the device-aware tuning checks
   far_bot.py         scripted Java player for the far terrain checks
+  anticheat_bot.py   scripted cheats, and honest players on bad lines, against the anti-cheat
   fly_bot.py         fast flight at large render distances, with slow frames
   bedrock_diff/      compares Flint with Mojang's Bedrock server, packet by packet (see its README)
 bench/run_bench.py   benchmark harness (Linux; reads /proc)
@@ -2793,6 +2841,8 @@ concrete slabs and stairs, and others), which the game only knows from the serve
   the Bedrock item table, creative inventory layout and block collision shapes. Dragonfly was also the reference for
   Bedrock's server-side inventory and death flow. Registry, tag and block data comes from Mojang's own data
   generator.
+- Flint itself is under the GNU AGPL, version 3; plugins can have any license: see
+  [LICENSING.md](../LICENSING.md). `/source` tells players where the source code is.
 - License texts of the third-party data are in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
   Those of the Rust libraries are added to the copy published with the development build, by
   `.github/scripts/library_licenses.py`, which reads them from Cargo's data.

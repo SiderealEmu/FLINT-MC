@@ -1,5 +1,5 @@
 use super::*;
-use crate::java::packets::{JavaPut, sb};
+use crate::java::packets::{JavaPut, cb, sb};
 use crate::net::buf::Put;
 use std::collections::BTreeMap;
 
@@ -13,12 +13,36 @@ fn turn_recordings() {
     let only = std::env::var("FLINT_PROTOCOLS").unwrap_or_default();
     let mut files: Vec<_> = std::fs::read_dir(from).unwrap().map(|f| f.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "bin")).collect();
     files.sort();
+    // The newest version's as they are, to hold the others against (tools/older/values.py).
+    let mut out = Vec::new();
+    for f in &files {
+        let name = f.file_stem().unwrap().to_str().unwrap();
+        let mut parts = name.split('_').skip(1);
+        let phase = match parts.next().unwrap() {
+            "login" => Phase::Login,
+            "config" => Phase::Configuration,
+            _ => Phase::Play,
+        };
+        let mut b = {
+            let id = i32::from_str_radix(parts.next().unwrap(), 16).unwrap();
+            bytes(|b| b.var(id))
+        };
+        b.extend(std::fs::read(f).unwrap());
+        out.push(phase as u8);
+        out.extend_from_slice(&(b.len() as u32).to_be_bytes());
+        out.extend_from_slice(&b);
+    }
+    let now = crate::java::PROTOCOL;
+    std::fs::write(format!("{to}/{now}.bin"), out).unwrap();
+    std::fs::write(format!("{to}/{now}.from"), (0..files.len()).map(|n| format!("{n}\n")).collect::<String>()).unwrap();
     for protocol in protocols().filter(|p| if only.is_empty() { *p >= OLDEST } else { only.split(',').any(|o| o == p.to_string()) }) {
         let mut o = Older::new(protocol).unwrap();
         let mut out = Vec::new();
         let mut wrong: BTreeMap<(String, &str), (usize, String)> = BTreeMap::new();
         let mut time = std::time::Duration::ZERO;
-        for f in &files {
+        // Which recorded packet each came from (tools/older/values.py).
+        let mut from = String::new();
+        for (n, f) in files.iter().enumerate() {
             let name = f.file_stem().unwrap().to_str().unwrap().to_string();
             let mut parts = name.split('_').skip(1);
             let (phase, id) = (parts.next().unwrap(), i32::from_str_radix(parts.next().unwrap(), 16).unwrap());
@@ -38,7 +62,9 @@ fn turn_recordings() {
                 std::mem::take(&mut o.more)
             });
             for b in l {
-                out.push(phase as u8);
+                from.push_str(&format!("{n}\n"));
+                // (1.20.1 has no configuration state.)
+                out.push(if protocol < V1_20_2 && phase == Phase::Configuration { Phase::Play } else { phase } as u8);
                 out.extend_from_slice(&(b.len() as u32).to_be_bytes());
                 out.extend_from_slice(&b);
             }
@@ -48,6 +74,7 @@ fn turn_recordings() {
             println!("  {id}: {e} ({n} times, first {first})");
         }
         std::fs::write(format!("{to}/{protocol}.bin"), out).unwrap();
+        std::fs::write(format!("{to}/{protocol}.from"), from).unwrap();
     }
 }
 
@@ -184,9 +211,186 @@ fn answers_to_teleports() {
             moved(b);
             b.pop();
         });
+        if v == V1_21_2 {
+            assert_eq!(asks(&mut o, "move_player_pos_rot", moved), []);
+            assert_eq!(asks(&mut o, "accept_teleportation", accept), [(sb::ACCEPT_TELEPORTATION, whole)]);
+            assert_eq!(asks(&mut o, "move_player_pos_rot", moved), []);
+            assert_eq!(asks(&mut o, "client_tick_end", |_| ()), [(sb::MOVE_PLAYER_POS_ROT, bytes(moved)), (sb::CLIENT_TICK_END, vec![])]);
+            continue;
+        }
         assert_eq!(asks(&mut o, "accept_teleportation", accept), []);
         assert_eq!(asks(&mut o, "move_player_pos_rot", moved), [(sb::ACCEPT_TELEPORTATION, whole)]);
         assert_eq!(asks(&mut o, "accept_teleportation", accept), []);
         assert_eq!(asks(&mut o, "keep_alive", |b| b.i64_be(5)), [(sb::ACCEPT_TELEPORTATION, bytes(accept)), (sb::KEEP_ALIVE, bytes(|b| b.i64_be(5)))]);
+    }
+}
+
+/// Before 1.21.2 recipes had names, and clients put the cuts of a stonecutter in order themselves.
+/// Numbers that changed places or meaning, not length: a packet with them reads well and is wrong.
+#[test]
+fn same_length_other_meaning() {
+    for protocol in protocols().filter(|p| *p >= OLDEST) {
+        let mut o = Older::new(protocol).unwrap();
+        o.out = Phase::Play;
+        let mut told = |id: i32, data: Vec<u8>| {
+            let l = o.turned_out(id, &data).unwrap();
+            assert_eq!(l.len(), 1);
+            let mut r = Reader::new(&l[0]);
+            r.var().unwrap();
+            r.rest().to_vec()
+        };
+        // A chunk that is out of sight: x and z of their own, or both in one number.
+        let gone = told(cb::FORGET_LEVEL_CHUNK, bytes(|b| b.i64_be(3 | (-7i64 << 32))));
+        let two = |a: i32, b: i32| [a.to_be_bytes(), b.to_be_bytes()].concat();
+        assert_eq!(gone, if protocol < V1_20_2 { two(3, -7) } else { two(-7, 3) }, "{protocol}");
+        // A horse's screen: how many slots it has, or how many columns.
+        for (columns, slots) in [(0, 1), (5, 16)] {
+            let screen = told(cb::MOUNT_SCREEN_OPEN, bytes(|b| {
+                b.var(9);
+                b.var(columns);
+                b.i32_be(77);
+            }));
+            let size = if protocol >= V1_21 { columns } else if protocol >= V1_20_5 { slots } else { slots + 1 };
+            assert_eq!(screen, [9, size as u8, 0, 0, 0, 77], "{protocol}");
+        }
+    }
+}
+
+#[test]
+fn recipes_by_name() {
+    use crate::game::recipe::{Kind, recipes};
+    for v in protocols().filter(|&p| p < V1_21_2) {
+        let mut o = Older::new(v).unwrap();
+        let all = recipes();
+        for (i, d) in all.displays.iter().enumerate() {
+            let key = all.get(d.recipe).key.clone();
+            let named = |b: &mut Vec<u8>| {
+                b.u8(7);
+                b.str(&key);
+                b.bool(true);
+            };
+            if all.displays_of[&d.recipe][0] == i as u32 {
+                let want = bytes(|b| {
+                    b.var(7);
+                    b.var(i as i32);
+                    b.bool(true);
+                });
+                assert_eq!(asks(&mut o, "place_recipe", named), [(sb::PLACE_RECIPE, want)], "{v}: {key}");
+            }
+        }
+        // Stone, by the names of what it makes (all of it is in every version).
+        let stone = crate::game::ItemStack::new(crate::data::items::item_id("stone").unwrap(), 1);
+        o.cutter = Some((3, crate::game::ItemStack::EMPTY));
+        o.in_slot(3, 0, &stone);
+        assert_eq!(o.cuts(4), None);
+        let cuts = o.cuts(3).unwrap();
+        let ours = all.stonecutting(&stone);
+        let names: Vec<_> = cuts
+            .iter()
+            .map(|&c| match &all.get(ours[c as usize]).kind {
+                Kind::Stonecutting { result, .. } => crate::data::items::ITEMS[result.id as usize].name,
+                _ => unreachable!(),
+            })
+            .collect();
+        assert!(names.is_sorted() && names.len() == ours.len(), "{v}: {names:?}");
+        for (theirs, &ours) in cuts.iter().enumerate() {
+            let button = |b: &mut Vec<u8>| {
+                b.u8(3);
+                b.var(theirs as i32);
+            };
+            assert_eq!(asks(&mut o, "container_button_click", button), [(sb::CONTAINER_BUTTON_CLICK, vec![3, ours as u8])]);
+        }
+    }
+}
+
+/// `FLINT_OLD_DATA=dir`: the registries of 1.20.1 and 1.20.4 as made here beside those of the
+/// games' own packs (`dir/1.20.1/data/minecraft/...`).
+#[test]
+#[ignore]
+fn registries_like_the_old_packs() {
+    use crate::nbt::Compound;
+    fn differ(at: &str, a: &Tag, b: &Tag) {
+        match (a, b) {
+            (Tag::Compound(a), Tag::Compound(b)) => {
+                let only = |a: &Compound, b: &Compound| a.0.iter().filter(|(k, _)| b.get(k).is_none()).map(|(k, v)| format!("{k}={v:?}")).collect::<Vec<_>>();
+                let (l, r) = (only(a, b), only(b, a));
+                if !l.is_empty() || !r.is_empty() {
+                    println!("{at}: only here {l:?}, only there {r:?}");
+                }
+                a.0.iter().for_each(|(k, v)| if let Some(o) = b.get(k) { differ(&format!("{at}.{k}"), v, o) });
+            }
+            _ if a == b || a.as_f64().is_some_and(|x| b.as_f64().is_some_and(|y| (x - y).abs() < 1e-6)) => {}
+            _ => println!("{at}: {a:?}, there {b:?}"),
+        }
+    }
+    let dir = std::env::var("FLINT_OLD_DATA").expect("FLINT_OLD_DATA");
+    for (p, version) in [(763, "1.20.1"), (765, "1.20.4")] {
+        for (registry, all) in &super::registries::all(of(p).unwrap()).0 {
+            for e in all.as_compound().unwrap().list("value").unwrap() {
+                let e = e.as_compound().unwrap();
+                let name = e.str("name").unwrap().trim_start_matches("minecraft:");
+                let path = format!("{dir}/{version}/data/minecraft/{}/{name}.json", registry.trim_start_matches("minecraft:"));
+                let mut there = crate::world::worldgen::structure::template::json_to_nbt(&serde_json::from_slice(&std::fs::read(&path).expect(&path)).unwrap());
+                if let Tag::Compound(c) = &mut there {
+                    ["features", "carvers", "spawners", "spawn_costs", "creature_spawn_probability", "monster_spawn_light_level"].iter().for_each(|k| drop(c.remove(k)));
+                }
+                differ(&format!("{version} {registry} {name}"), e.get("element").unwrap(), &there);
+            }
+        }
+    }
+}
+
+/// A creative client before 1.20.5 sends back the tag it was sent: the stack is what it was,
+/// whatever of it had no place in a tag.
+#[test]
+fn tags_come_back_as_what_they_were() {
+    let stacks = [
+        "grass_block",
+        "diamond_pickaxe[damage=5,enchantments={efficiency:3},repair_cost=2,unbreakable={}]",
+        "stone[custom_name={text:a,color:red},lore=[b,{translate:block.minecraft.stone}]]",
+        "leather_boots[dyed_color=1193046,trim={material:gold,pattern:coast}]",
+        "copper_axe[damage=3]",
+        "mace[enchantments={density:2,unbreaking:1}]",
+        "poplar_log",
+        "potion[potion_contents={potion:strong_swiftness,custom_color:7,custom_effects:[{id:speed,amplifier:2,duration:40}]}]",
+        "potion[potion_contents=wind_charged]",
+        "suspicious_stew[suspicious_stew_effects=[{id:night_vision,duration:9}]]",
+        "white_shulker_box[container=[{slot:3,item:{id:poplar_log,count:7}},{slot:9,item:{id:bow,count:1,components:{damage:4}}}]]",
+        "red_banner[banner_patterns=[{pattern:cross,color:lime},{pattern:flow,color:blue}]]",
+        "shield[base_color=red,banner_patterns=[{pattern:bricks,color:white}]]",
+        "player_head[profile={name:Friend,properties:[{name:textures,value:\"eA==\"}]}]",
+        "written_book[written_book_content={title:T,author:A,generation:1,pages:[{text:x,color:red}]}]",
+        "writable_book[writable_book_content={pages:[one,two]}]",
+        "firework_rocket[fireworks={flight_duration:2,explosions:[{shape:star,colors:[1,2],has_trail:true}]}]",
+        "tropical_fish_bucket[tropical_fish/pattern=betty,tropical_fish/base_color=red,tropical_fish/pattern_color=lime]",
+        "stone[custom_data={a:1b,b:{c:[1,2]}},max_stack_size=5,item_model=\"a:b\"]",
+        "compass[lodestone_tracker={target:{pos:[I;1,2,3],dimension:overworld},tracked:false}]",
+        "bundle[bundle_contents=[{id:stone,count:3}]]",
+    ];
+    for v in protocols().filter(|&p| p < V1_20_5) {
+        let t = of(v).unwrap();
+        for text in stacks {
+            let mut s = crate::command::args::item_stack(text).unwrap_or_else(|_| panic!("{text}"));
+            s.count = 2;
+            let mut b = Vec::new();
+            items::stack(t, &s, &mut b);
+            let mut r = Reader::new(&b);
+            assert_eq!(items::read(t, &mut r, false).unwrap(), s, "{v} {text}");
+            assert_eq!(r.remaining(), 0, "{v} {text}");
+            // Something the client itself changed counts, on what the item really is.
+            let mut r = Reader::new(&b);
+            r.skip(1).unwrap();
+            let id = r.var().unwrap();
+            r.skip(1).unwrap();
+            let mut tag = tags::read_tag(t, &mut r).unwrap().unwrap_or_default();
+            tag.insert("RepairCost", Tag::Int(9));
+            let mut b = Vec::new();
+            b.bool(true);
+            b.var(id);
+            b.u8(1);
+            nbt(t, &Tag::Compound(tag), &mut b);
+            let now = items::read(t, &mut Reader::new(&b), false).unwrap();
+            assert_eq!((now.id, now.component("repair_cost")), (s.id, Some(&Tag::Int(9))), "{v} {text}");
+        }
     }
 }

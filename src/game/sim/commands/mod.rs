@@ -82,7 +82,7 @@ pub(in crate::game::sim) mod world;
 pub(super) use admin::Admin;
 
 use super::*;
-pub(in crate::game::sim) use entity::{KEEP_MOTION, KEEP_TURN};
+pub(in crate::game::sim) use entity::{KEEP_MOTION, KEEP_TURN, item_matches};
 pub(in crate::game::sim) use forceload::Ticket;
 #[cfg(test)]
 pub(in crate::game::sim) use forceload::ForcedLevels;
@@ -204,6 +204,8 @@ pub(super) struct CmdState {
     pub distances: Option<[i32; 2]>,
     /// Feedback for the console or RCON command being run.
     pub out: Vec<String>,
+    /// Whether that command failed.
+    pub failed: bool,
     /// How many `nbt` parts the text being resolved has had filled in so far.
     pub nbt_parts: u32,
     pub scores: scoreboard::Scoreboard,
@@ -388,6 +390,7 @@ impl CmdState {
             control,
             distances: None,
             out: Vec::new(),
+            failed: false,
             nbt_parts: 0,
             scores: scoreboard::Scoreboard::load(dir),
             storage: data::Storage::load(dir),
@@ -575,7 +578,7 @@ impl Sim {
         if !self.plugin_player_command(id, line) {
             return;
         }
-        if self.try_plugin_command(Some(id), line) || self.try_cross_save(Origin::Player(id), line) {
+        if self.try_plugin_command(Some(id), line) || self.try_cross_save(Origin::Player(id), line) || self.try_backup(Origin::Player(id), line) || self.try_history(Origin::Player(id), line) || self.try_source(Origin::Player(id), line) || self.try_replays(Origin::Player(id), line) {
             return;
         }
         self.settle_tickets();
@@ -588,7 +591,8 @@ impl Sim {
     pub(super) fn console_command(&mut self, line: &str, rcon: bool) -> Vec<String> {
         let src = self.server_source(if rcon { Origin::Rcon } else { Origin::Console });
         self.cmd.out.clear();
-        if self.try_plugin_command(None, line) || self.try_cross_save(src.origin, line) {
+        self.cmd.failed = false;
+        if self.try_plugin_command(None, line) || self.try_cross_save(src.origin, line) || self.try_backup(src.origin, line) || self.try_history(src.origin, line) || self.try_source(src.origin, line) || self.try_replays(src.origin, line) {
             return std::mem::take(&mut self.cmd.out);
         }
         self.settle_tickets();
@@ -694,6 +698,7 @@ impl Sim {
     /// Vanilla `sendFailure`: the message in red.
     pub(super) fn fail(&mut self, src: &Source, msg: Text) {
         if !src.silent {
+            self.cmd.failed |= src.origin == Origin::Console;
             self.send_to(src.origin, Text::empty().append(msg).color("red"));
         }
     }
@@ -721,6 +726,7 @@ impl Sim {
     pub(super) fn message_except(&mut self, except: Option<i32>, msg: Text) {
         log::info!("System chat: {}", msg.to_plain());
         let ev = Arc::new(Event::Message { text: Arc::new(msg), overlay: false });
+        self.players.overhear_all(&ev);
         for p in self.players.all().filter(|p| Some(p.snap.id) != except) {
             let _ = p.tx.send(ev.clone());
         }

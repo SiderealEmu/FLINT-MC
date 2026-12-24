@@ -12,8 +12,18 @@ use crate::nbt::{Compound, Tag};
 use crate::net::buf::{DResult, DecodeError, Put, Reader};
 
 /// Which item a stand-in is, in its custom data.
-const MARK: &str = "flint:item";
+pub(super) const MARK: &str = "flint:stands_for";
 const DATA: &str = "minecraft:custom_data";
+
+/// Before 1.21.2 a plugin's item has its look by a number.
+const LOOK: &str = "minecraft:custom_model_data";
+const MODEL: &str = "minecraft:item_model";
+
+fn look(n: i32) -> Tag {
+    let mut c = Compound::new();
+    c.insert("floats", Tag::List(5, vec![Tag::Float(n as f32)]));
+    Tag::Compound(c)
+}
 
 /// What a stand-in gets of the item it stands for.
 const ITS_OWN: &[&str] = &[
@@ -44,7 +54,12 @@ fn told(t: &'static Tables, id: u16, like: Option<u16>) -> Vec<(String, Tag)> {
         out.push((full("item_name"), name.into_owned()));
     }
     for name in ITS_OWN {
-        if component_id(name).and_then(|n| t.number("data_component_type", n as i32)).is_none() && !(*name == "consumable" && t.protocol < V1_21_2) {
+        let there = match t.protocol {
+            // (What a tag has a place for.)
+            ..V1_20_5 => matches!(*name, "rarity" | "max_damage" | "attribute_modifiers" | "enchantment_glint_override"),
+            _ => component_id(name).and_then(|n| t.number("data_component_type", n as i32)).is_some() || (*name == "consumable" && t.protocol < V1_21_2),
+        };
+        if !there {
             continue;
         }
         let (ours, theirs) = (get(id, name), like.and_then(|l| get(l, name)));
@@ -58,8 +73,14 @@ fn told(t: &'static Tables, id: u16, like: Option<u16>) -> Vec<(String, Tag)> {
 }
 
 /// The components of a stack as a version is to have them, still in today's form.
-fn components(t: &'static Tables, s: &ItemStack, like: Option<u16>) -> Compound {
+pub(super) fn components(t: &'static Tables, s: &ItemStack, like: Option<u16>) -> Compound {
     let mut c = s.components.as_deref().cloned().unwrap_or_default();
+    if t.protocol < V1_21_2
+        && c.get(LOOK).is_none()
+        && let Some(n) = c.str(MODEL).and_then(|id| crate::plugin::content::get()?.look_number(id))
+    {
+        c.insert(LOOK, look(n));
+    }
     if like != Some(s.id) {
         for (k, v) in told(t, s.id, like) {
             let name = k.trim_start_matches('!').to_string();
@@ -212,7 +233,7 @@ pub fn saved(t: &'static Tables, s: &ItemStack) -> Compound {
     o.insert("id", Tag::String(full(t.their_name("item", &names, there).unwrap_or("stone"))));
     o.insert("count", Tag::Int(s.count as i32));
     if t.protocol < V1_20_5 {
-        if let Some(tag) = super::tags::tag(t, s, like) {
+        if let Some(tag) = super::tags::told(t, s, like) {
             o.insert("tag", Tag::String(super::tags::snbt(&tag)));
         }
         return o;
@@ -336,6 +357,14 @@ pub fn read_exact(t: &'static Tables, r: &mut Reader) -> DResult<Compound> {
 /// told the client of it.
 pub fn real(t: &'static Tables, id: u16, count: i32, mut c: Compound) -> ItemStack {
     let mut id = id;
+    if t.protocol < V1_21_2
+        && let Some(own) = crate::plugin::content::get()
+        && let Some(item) = c.get(DATA).and_then(Tag::as_compound).and_then(|d| d.str(crate::plugin::content::MARK)).and_then(|id| own.item(id))
+        && c.get(LOOK) == own.look_number(&item.id).map(look).as_ref()
+    {
+        c.remove(LOOK);
+        c.insert(MODEL, Tag::String(item.id.clone()));
+    }
     let mark = match c.get_mut(DATA) {
         Some(Tag::Compound(d)) => d.remove(MARK),
         _ => None,

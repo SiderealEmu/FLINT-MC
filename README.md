@@ -17,10 +17,10 @@ Flint is a Minecraft server built from scratch in Rust. It is made to use as lit
 memory and bandwidth as possible. Java Edition and Bedrock Edition players join the same
 world directly, with no proxy and no plugins needed.
 
-It runs on Windows, macOS and Linux as a single file (45 to 60 MB). You don't need to install
+It runs on Windows, macOS and Linux as a single file (45 to 65 MB). You don't need to install
 Java.
 
-Supports **Java Edition 26.4.1** and **Bedrock Edition 1.26.71**. Java players on 26.1 to 26.4
+Supports **Java Edition 26.4.1** and **Bedrock Edition 1.26.71**. Java players on 1.20 to 26.4
 can join too, with nothing to install ([how](docs/older-java.md)).
 
 ## Why Flint?
@@ -43,6 +43,14 @@ can join too, with nothing to install ([how](docs/older-java.md)).
   chunks on Bedrock for PC, 32 on Java), with no mods.
 - **Update without kicking anyone.** Put the new Flint in place and type `upgrade`. Players stay
   connected ([how](docs/live-updates.md)).
+- **Instant backups.** `/backup now` while everyone plays on, and `/backup restore` takes the
+  world back with nobody disconnected ([how](docs/backups.md)).
+- **Undo a griefer.** Flint can keep a history of who changed what. `/rollback player Steve 2h`
+  takes back what one player did and leaves everyone else's work alone
+  ([how](docs/rollbacks.md)).
+- **Built-in anti-cheat.** Flint knows how the game moves players, so flying, speeding and hitting
+  through walls are undone, and players who play fair don't notice it. For Bedrock players it only
+  writes to the log for now ([how](docs/anti-cheat.md)).
 
 ## Plugins
 
@@ -69,14 +77,15 @@ blocks feel like real ones and can show a server's own lighting and shadows.
 <!-- benchmark:start (written by bench/compare.py) -->
 | | Flint | Vanilla | Paper | Pumpkin |
 |---|---:|---:|---:|---:|
-| Starting up with a new world | 0.97 s | 11.2 s | 15.6 s | **0.14 s** |
-| Memory with nobody online | **77 MB** | 1,083 MB | 1,406 MB | 78 MB |
-| CPU with 100 players | **25 %** | 336 % | 313 % | 177 % |
-| Memory with 100 players | **245 MB** | 1,685 MB | 1,866 MB | 550 MB |
-| Time per game tick with 100 players | **6.7 ms** | 80.9 ms | 51.2 ms | 28.9 ms |
-| CPU with 10 players flying over new land | 225 % | 311 % | 199 % | **194 %** |
+| Starting up with a new world | **0.02 s** | 9.5 s | 12.0 s | 0.04 s |
+| Until the first player is in the new world | **0.30 s** | 11.7 s | 15.4 s | 0.76 s |
+| Memory with nobody online | **57 MB** | 1,095 MB | 1,414 MB | 82 MB |
+| CPU with 100 players | **24 %** | 335 % | 323 % | 166 % |
+| Memory with 100 players | **137 MB** | 1,728 MB | 1,726 MB | 540 MB |
+| Time per game tick with 100 players | **5.5 ms** | 56.5 ms | 43.9 ms | 27.1 ms |
+| CPU with 10 players flying over new land | **123 %** | 293 % | 206 % | 168 % |
 
-Measured on December 23, 2026 with bots on a normal world; 100 % CPU is one
+Measured on December 24, 2026 with bots on a normal world; 100 % CPU is one
 core fully busy. Flint does not do everything vanilla does yet. The [benchmark page](docs/benchmarks.md)
 is updated every week and has more numbers and how they are measured.
 <!-- benchmark:end -->
@@ -126,11 +135,6 @@ These come after vanilla parity, in roughly this order:
   ([the design](docs/multicore-ticking.md)).
 - **Elastic scaling.** One world shared across several machines, where everyone still sees
   everyone. It's optional: Flint will run just as well on one small machine.
-- **Instant backups and rollbacks.** Quick snapshots, and undoing one player's or one area's
-  changes.
-- **Built-in anti-cheat.** Movement and actions checked against exact vanilla physics, on both
-  editions.
-- **Replays and spectating.** Record games on the server and watch them back, or spectate live.
 - **Automatic TPS-target scaling.** Pick a tick rate, and Flint adjusts its own settings to
   hold it.
 
@@ -141,16 +145,22 @@ These come after vanilla parity, in roughly this order:
 - [Benchmarks](docs/benchmarks.md): all the numbers, measured again every week.
 - [To-do list](TODO.md): what's done and what's left.
 - Guides: [skins](docs/skins.md), [cross-save](docs/cross-save.md), [combat](docs/combat.md),
-  [consoles](docs/consoles.md), [live updates](docs/live-updates.md) and
+  [anti-cheat](docs/anti-cheat.md), [replays](docs/replays.md), [consoles](docs/consoles.md),
+  [live updates](docs/live-updates.md), [backups](docs/backups.md),
+  [history and rollbacks](docs/rollbacks.md) and
   [writing plugins](plugin-sdk/README.md).
 
 ## License
 
-Flint is free and open source, under your choice of the [MIT](LICENSE-MIT) or
-[Apache 2.0](LICENSE-APACHE) license. Flint doesn't include Mojang's game files: it reads
-what it needs from Mojang's official server download on first start, and data from
-Minecraft stays under Mojang's terms. Contributions are licensed the same way unless you say
-otherwise.
+Flint is free and open source, under the [GNU AGPL, version 3](LICENSE). You can run it for
+anything. If you change it and let others play on your version, offer them its source code too.
+
+**Plugins can have any license.** The [plugin SDK](plugin-sdk) and the [companion mod](companion)
+are under your choice of the MIT or Apache 2.0 license. [Licensing](LICENSING.md) has the details,
+and [Contributing](CONTRIBUTING.md) what you agree to when you send a change.
+
+Flint doesn't include Mojang's game files: it reads what it needs from Mojang's official server
+download on first start, and data from Minecraft stays under Mojang's terms.
 
 Minecraft is a trademark of Mojang Studios. Flint is not affiliated with Mojang or
 Microsoft.

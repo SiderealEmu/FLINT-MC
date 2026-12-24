@@ -50,8 +50,49 @@ longer than a minute), the old process takes the game back and everyone carries 
 old version:
 
 ```
-Update failed, still running the old version: the new version stopped while starting (exit status: 3)
+Update failed, still running the old version: the new version stopped while starting (exit
+status: 1): cannot read flint.toml: ...
 ```
+
+### What came of an update: `live-updates.log`
+
+Every update that was asked for is written down in `live-updates.log`, in the folder the
+server runs in, with the date and time (UTC) and the process that wrote it: that it was asked
+for, what went wrong in the new version before it took over, and how it ended. So the reason
+is still there when the terminal is gone, and a script can read it:
+
+```
+2026-12-24 00:29:03 UTC [812] Asked to update to /srv/flint/flint
+2026-12-24 00:29:04 UTC [812] Updated to version 0.2.0 (process 871); 3 player(s) stayed connected, paused 14 ms
+```
+
+The last line starts with `Updated to` or with `Update failed` once the update is over. Where
+updates were asked for before, Flint also writes down when it is told to stop and by what
+(Ctrl+C, a terminate signal, a stop command): `The server stops: told to by Ctrl+C`. Flint keeps
+the file short by itself.
+
+**Only a stop ends the server.** An update that fails never does, whatever happens to the new
+version. If the server is told to stop while an update is under way, the update is called off,
+the new version is ended, the world is saved and the server stops: `Update failed: the server
+was told to stop by Ctrl+C`. If the new version has taken over by then, it is the one that stops.
+A terminal that is closed does not stop Flint: the signal it sends is the one that asks for an
+update, so the server goes on without a terminal. Nor does Flint wait for a terminal that is held
+(Ctrl+S) or for a program that no longer reads its output: up to 1 MB of log lines is kept for it.
+
+### When plugins or data packs changed
+
+An update starts with the plugins and data packs that are there now, like a restart. A game is
+told only when it joins which biomes, enchantments, items, blocks and the like there are, and
+in what order, so what matters is who is online:
+
+- With nobody online the update always goes ahead.
+- With players online it goes ahead as long as those lists mean the same to them: new code in a
+  plugin, other world generation, an enchantment that does something else. What an entry looks
+  like stays as it was for them until they join again.
+- If the lists changed (a plugin brings a new enchantment, say) the update is refused, and the
+  message names what changed and the edition of the players it is about. Ask again when they have left, or
+  restart the server. For Java players what counts is the registries of data packs, for Bedrock
+  players also the items, blocks and entities of plugins.
 
 The first time, the running server has to know about live updates: a Flint from before this
 feature needs one normal restart to get there.
@@ -172,7 +213,8 @@ A connection's network end stays with the process that accepted it:
   first still relays, and so on.
 
 The pieces are in [`src/upgrade/`](../src/upgrade): `mod.rs` (the sequence on both sides),
-`relay.rs` (the framed loopback connection) and `sockets.rs` (socket inheritance, starting
+`relay.rs` (the framed loopback connection), `told.rs` (what players know that a new version
+may not change), `journal.rs` (`live-updates.log`) and `sockets.rs` (socket inheritance, starting
 the process, systemd). The connection side is in `src/java/conn.rs` (`Record`, `Parked`,
 `resume`) and `src/bedrock/conn/resume.rs`.
 
@@ -186,6 +228,8 @@ the process, systemd). The connection side is in `src/java/conn.rs` (`Record`, `
 - A sign someone is writing on at that instant keeps the text it had: the editor stays
   open on their screen, but the new version does not take text for a sign it did not open.
   They open the sign again.
+- Java players who are carried over keep the resource pack they have: what a plugin adds in an
+  update looks right to them after they join again.
 - It needs the same machine: this is not a way to move a server to another host.
 - On Windows the same mechanism is used (inherited socket handles); SIGHUP does not exist
   there, so use the console, RCON or `watch`.
@@ -200,6 +244,12 @@ the process, systemd). The connection side is in `src/java/conn.rs` (`Record`, `
   again with the same entity id; chunks and inventory came again; placing and breaking
   blocks, movement and chat work; a block placed before the update is still there; a player
   leaving through the relays is seen; a new player joins the newest process.
+- [`tools/upgrade_stop.py`](../tools/upgrade_stop.py): a stop signal at many moments of an
+  update, a reload signal while the server still starts, a new version that is killed while it
+  gets ready, Ctrl+C in a terminal, a closed terminal, and output that nobody reads.
+- [`tools/upgrade_packs_bot.py`](../tools/upgrade_packs_bot.py): plugins and data packs that
+  change under the running server, with a player online and without, and what
+  `live-updates.log` says of the updates that go ahead, are refused or fail.
 - [`tools/bedrock_tests/bupgrade.js`](../tools/bedrock_tests/bupgrade.js): the same for two
   Bedrock bots over RakNet (42 checks), also with Minecraft's encryption on
   (`FLINT_TEST_BEDROCK_ENCRYPTION=1`), which checks that the cipher state moves.

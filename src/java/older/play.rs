@@ -101,6 +101,9 @@ impl Older {
             cb::RESPAWN => {
                 self.spawn_info(p)?;
                 self.loaded = false;
+                if p.v < V1_20_2 {
+                    p.r.rest();
+                }
             }
             cb::SET_TIME => return self.set_time(p),
             cb::SET_DEFAULT_SPAWN_POSITION if p.v < V1_21_9 => {
@@ -138,19 +141,34 @@ impl Older {
             }
 
             // ---------------- the player's things ----------------
-            cb::CONTAINER_CLOSE => p.window()?,
-            cb::CONTAINER_SET_DATA => p.window()?,
+            cb::CONTAINER_CLOSE => drop(p.window()?),
+            cb::CONTAINER_SET_DATA => {
+                let window = p.window()?;
+                if let Some(cuts) = self.cuts(window) {
+                    // Which cut was chosen, by its place there.
+                    p.bytes(2)?;
+                    let chosen = p.r.i16_be()? as i32;
+                    p.w.i16_be(cuts.iter().position(|&c| c == chosen).map_or(-1, |n| n as i16));
+                }
+            }
             cb::CONTAINER_SET_CONTENT => {
-                p.window()?;
+                let window = p.window()?;
                 p.var()?;
-                p.list(|p| p.item().map(drop))?;
+                let mut slot = 0;
+                p.list(|p| {
+                    let s = p.item()?;
+                    self.in_slot(window, slot, &s);
+                    slot += 1;
+                    Ok(())
+                })?;
                 p.item()?;
             }
             cb::CONTAINER_SET_SLOT => {
-                p.window()?;
+                let window = p.window()?;
                 p.var()?;
-                p.bytes(2)?;
-                p.item()?;
+                let slot = i16::from_be_bytes(p.bytes(2)?.try_into().unwrap());
+                let s = p.item()?;
+                self.in_slot(window, slot as i32, &s);
             }
             cb::SET_CURSOR_ITEM => {
                 if p.v < V1_21_2 {
@@ -216,15 +234,33 @@ impl Older {
                 }
             }
             cb::OPEN_SCREEN => {
-                p.window_var()?;
-                p.reg("menu")?;
+                let window = p.var()?;
+                let menu = p.reg("menu")?;
+                let cuts = crate::game::menu::MenuKind::Stonecutter.java_type() == Some(menu);
+                self.cutter = cuts.then_some((window, crate::game::ItemStack::EMPTY));
                 p.text()?;
             }
-            cb::MOUNT_SCREEN_OPEN => p.window()?,
+            cb::MOUNT_SCREEN_OPEN => {
+                p.window()?;
+                if p.v < V1_21 {
+                    // How many slots there are, not how many columns: the saddle's, the armour's
+                    // (which is not counted since 1.20.5) and the chest's.
+                    let columns = p.r.var()?;
+                    p.w.var(3 * columns + if p.v < V1_20_5 { 2 } else { 1 });
+                }
+            }
+            cb::FORGET_LEVEL_CHUNK if p.v < V1_20_2 => {
+                // Two numbers, and x comes first; as one number z does.
+                let at = p.r.i64_be()?;
+                p.w.i32_be(at as i32);
+                p.w.i32_be((at >> 32) as i32);
+            }
             cb::MERCHANT_OFFERS => screens::offers(p)?,
-            cb::UPDATE_RECIPES => return screens::recipes(self, p),
-            cb::RECIPE_BOOK_ADD => return screens::book_add(self, p),
-            cb::PLACE_GHOST_RECIPE => return screens::ghost(self, p),
+            cb::UPDATE_RECIPES => return screens::recipes(p),
+            cb::RECIPE_BOOK_ADD | cb::RECIPE_BOOK_SETTINGS | cb::RECIPE_BOOK_REMOVE if p.v < V1_21_2 => return self.old_book(id, p),
+            cb::PLACE_GHOST_RECIPE if p.v < V1_21_2 => return self.old_ghost(p),
+            cb::RECIPE_BOOK_ADD => return screens::book_add(p),
+            cb::PLACE_GHOST_RECIPE => return screens::ghost(p),
             cb::RECIPE_BOOK_SETTINGS | cb::RECIPE_BOOK_REMOVE => {}
             cb::UPDATE_ADVANCEMENTS => screens::advancements(p)?,
             cb::MAP_ITEM_DATA => {
@@ -558,7 +594,23 @@ impl Older {
         silence.var(0);
         silence.str("minecraft:intentionally_empty");
         silence.bool(false);
+        // Before 1.20.3 a blast always was loud and full of smoke: one that only pushes is
+        // somewhere far below.
+        let at = if v < V1_20_3 && sound.is_none() { [at[0], -100_000.0, at[2]] } else { at };
         let (particle, sound) = (particle.unwrap_or(&nothing), sound.unwrap_or(&silence));
+        // And until 1.20.5 its sound went by name.
+        let mut named = Vec::new();
+        if v < V1_20_5 {
+            let mut r = Reader::new(sound);
+            match r.var()? {
+                0 => named.bytes(r.rest()),
+                n => {
+                    named.str(&format!("minecraft:{}", t.their_name("sound_event", crate::game::wire::sound_names(), n - 1).ok_or(NOTHING)?));
+                    named.bool(false);
+                }
+            }
+        }
+        let sound = if v < V1_20_5 { &named } else { sound };
         self.packet("explode", |b| {
             at.iter().for_each(|c| b.f64_be(*c));
             if v < V1_21_2 {
@@ -612,7 +664,47 @@ impl Older {
             Ok(Some(std::mem::take(&mut p.w)))
         };
         let particle = part(p, |p| p.particle())?;
+        let mut named = p.r.clone();
         let sound = part(p, |p| p.sound())?;
+        if p.v < V1_20_3 && sound.is_some() {
+            // Any other blast than the usual: what it sounds and looks like by itself.
+            named.bool()?;
+            let usual = match named.var()? {
+                0 => named.str(32767)? == "minecraft:entity.generic.explode",
+                n => crate::game::wire::sound_names().get(n as usize - 1) == Some(&"entity.generic.explode"),
+            };
+            if !usual {
+                p.r.rest();
+                if let Some(b) = &sound {
+                    let l = self.packet("sound", |w| {
+                        w.bytes(b);
+                        w.var(4); // blocks
+                        at.iter().for_each(|c| w.i32_be((c * 8.0) as i32));
+                        w.f32_be(4.0);
+                        w.f32_be(1.0);
+                        w.i64_be(0);
+                    })?;
+                    self.more.push(l);
+                }
+                if let Some(b) = &particle {
+                    let mut r = Reader::new(b);
+                    let n = r.var()?;
+                    let l = self.packet("level_particles", |w| {
+                        w.var(n);
+                        w.bool(true);
+                        at.iter().for_each(|c| w.f64_be(*c));
+                        w.f32_be(1.0);
+                        w.f32_be(0.0);
+                        w.f32_be(0.0);
+                        w.f32_be(0.0);
+                        w.i32_be(1);
+                        w.bytes(r.rest());
+                    })?;
+                    self.more.push(l);
+                }
+                return Ok(false);
+            }
+        }
         p.w.clear();
         p.explosion_particles()?;
         let b = self.blast(p.t, at, None, radius, blocks, particle.as_deref(), sound.as_deref(), &p.w, sound.is_some())?;
@@ -780,6 +872,10 @@ impl Older {
         p.w.u8(if p.v >= V26_3 { before as u8 } else { (before - 1) as i8 as u8 });
         p.w.bool(false); // no debug world
         p.bool()?; // flat
+        if p.v < V1_20_2 {
+            // What the player keeps came before the place of the last death.
+            p.w.u8(p.r.peek_rest().last().copied().unwrap_or(0));
+        }
         p.opt(|p| {
             p.str()?;
             p.bytes(8).map(drop)
@@ -934,7 +1030,7 @@ fn team(p: &mut Turn) -> DResult<()> {
 impl Turn<'_> {
     /// How a line of chat is dressed up: its kind, who said it, and to whom.
     fn chat_type(&mut self) -> DResult<()> {
-        if self.v >= V1_20_5 {
+        if self.v >= V1_21 {
             self.holder("chat_type", |p| {
                 for _ in 0..2 {
                     p.str()?;
@@ -977,10 +1073,6 @@ impl Turn<'_> {
     }
 
     /// The number of a window where it was a VarInt all along.
-    fn window_var(&mut self) -> DResult<()> {
-        self.var().map(drop)
-    }
-
     fn explosion_particles(&mut self) -> DResult<()> {
         self.some(|p| {
             let q = turn::Particle::read(&mut p.r)?;

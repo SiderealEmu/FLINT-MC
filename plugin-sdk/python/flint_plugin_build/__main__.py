@@ -32,6 +32,17 @@ def start():
 def welcome(player):
     server.send_message(player, f"§eWelcome, {player.name}")
 '''
+TESTS = """# What the plugin is to do. `flint --test-plugin` plays it, for Java and for Bedrock.
+
+test Whoever joins is greeted
+  Alex joins
+  Alex sees "Welcome, Alex" in chat
+
+test /hello says hello
+  Alex joins
+  Alex runs /hello
+  Alex sees "Hello, Alex!"
+"""
 PROJECT = """[project]
 name = "{id}"
 version = "0.1.0"
@@ -50,7 +61,8 @@ def new_plugin(folder: str) -> None:
         raise Problem(f'"{path.name}" cannot be a plugin\'s name: a small letter first, then a to z, 0 to 9, _ and -')
     if path.exists() and any(path.iterdir()):
         raise Problem(f"{path} is not empty")
-    path.mkdir(parents=True, exist_ok=True)
+    (path / "tests").mkdir(parents=True, exist_ok=True)
+    (path / "tests/hello.test").write_text(TESTS, "utf-8")
     (path / "pyproject.toml").write_text(PROJECT.format(id=path.name), "utf-8")
     (path / "plugin.py").write_text(PLUGIN, "utf-8")
     (path / ".gitignore").write_text("__pycache__/\n.venv/\n*.wasm\n", "utf-8")

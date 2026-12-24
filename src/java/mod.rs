@@ -25,7 +25,7 @@ pub const VERSION_NAME: &str = "26.4.1";
 /// version.json): what the packs Flint builds for plugin items declare.
 pub const RESOURCE_PACK_FORMAT: u32 = 104;
 
-pub use conn::{Parked, resume_relayed};
+pub use conn::{Parked, resume_relayed, told_mods};
 
 pub async fn listen(cfg: Arc<Config>, game: GameHandle) -> std::io::Result<SocketAddr> {
     let listener = crate::upgrade::tcp_listener("java", &cfg.java.bind).await?;

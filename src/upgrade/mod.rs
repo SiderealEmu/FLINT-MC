@@ -12,11 +12,13 @@
 //! that can be told about the new main process, as a parent waiting for the child). If the
 //! new binary fails before it commits, the old game thaws and carries on.
 
+pub mod journal;
 pub mod relay;
 pub mod sockets;
+mod told;
 
 use crate::config::Config;
-use crate::game::{Edition, GameHandle, Resume};
+use crate::game::{Edition, GameHandle, Resume, Whereabouts};
 use parking_lot::Mutex;
 use relay::Mux;
 use std::collections::{HashMap, HashSet};
@@ -25,6 +27,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
+use told::{Online, Told};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
 use tokio::sync::{mpsc, oneshot, watch};
 
@@ -80,8 +83,16 @@ pub struct Ctx {
 
 type UdpFeed = Arc<dyn Fn(SocketAddr, &[u8]) + Send + Sync>;
 
+/// A connection in play.
+struct Connection {
+    edition: Edition,
+    /// A Java player's game has the companion mod.
+    has_mod: bool,
+    tx: mpsc::UnboundedSender<ParkReq>,
+}
+
 struct Global {
-    conns: Mutex<HashMap<u64, (Edition, mpsc::UnboundedSender<ParkReq>)>>,
+    conns: Mutex<HashMap<u64, Connection>>,
     next_conn: AtomicU64,
     logins: AtomicUsize,
     gate: watch::Sender<Gate>,
@@ -100,6 +111,11 @@ struct Global {
     /// Takes datagrams the newer process forwards for this one's Bedrock sessions.
     udp_feed: Mutex<Option<UdpFeed>>,
     handed: watch::Sender<bool>,
+    /// The server is to stop: no update starts any more, and one under way is called off.
+    /// (Who said so.)
+    stopping: watch::Sender<Option<&'static str>>,
+    /// The older process passed on that the server is to stop.
+    passed_on: AtomicBool,
     child: Mutex<Option<std::process::Child>>,
     /// systemd knows the child as the main process: this one may exit once it relays nobody.
     may_leave: AtomicBool,
@@ -126,6 +142,8 @@ fn g() -> &'static Global {
         downstream: Default::default(),
         udp_feed: Default::default(),
         handed: watch::channel(false).0,
+        stopping: watch::channel(None).0,
+        passed_on: AtomicBool::new(false),
         child: Default::default(),
         may_leave: AtomicBool::new(false),
         settled: AtomicBool::new(false),
@@ -135,6 +153,7 @@ fn g() -> &'static Global {
 
 pub fn init(ctx: Ctx) {
     *g().ctx.lock() = Some(ctx);
+    journal::keep_spare();
 }
 
 /// `flint --upgrade-check`: a running server asks the binary it is about to hand over to
@@ -159,6 +178,15 @@ pub struct Registration {
     pub rx: mpsc::UnboundedReceiver<ParkReq>,
 }
 
+impl Registration {
+    /// Whether the player's game has the companion mod.
+    pub fn has_mod(&self, has: bool) {
+        if let Some(c) = g().conns.lock().get_mut(&self.id) {
+            c.has_mod = has;
+        }
+    }
+}
+
 impl Drop for Registration {
     fn drop(&mut self) {
         g().conns.lock().remove(&self.id);
@@ -169,7 +197,7 @@ impl Drop for Registration {
 pub fn register(edition: Edition) -> Registration {
     let (tx, rx) = mpsc::unbounded_channel();
     let id = g().next_conn.fetch_add(1, Ordering::Relaxed);
-    g().conns.lock().insert(id, (edition, tx));
+    g().conns.lock().insert(id, Connection { edition, has_mod: false, tx });
     Registration { id, rx }
 }
 
@@ -371,10 +399,14 @@ struct Env {
     adopts: bool,
     /// What the data packs hold that is only read at the start (`start_files::fingerprint`).
     packs: u64,
+    /// The running server looks itself whether what changed in plugins and data packs stands
+    /// in the way (`Told`). One from before that leaves it to the new process, which then
+    /// takes no other pack files than the old one had.
+    judges: bool,
 }
 
-/// The players that stay connected know the registries of the old process: a new process
-/// that read other pack files cannot carry on with them.
+/// What is said where one of the two does not know about `Told`: the players that stay
+/// connected know the registries of the old process.
 const PACKS_CHANGED: &str = "a data pack's files for world generation, biomes, enchantments or other registries changed since the server started; restart the server to switch to it";
 
 #[derive(serde::Serialize, serde::Deserialize, Default)]
@@ -395,8 +427,44 @@ struct Session {
     edition: String,
     sprinting: bool,
     sneaking: bool,
+    /// Where it was, if the world is another one now (`/backup restore`).
+    from: Option<At>,
     /// The edition's own record (see `java::Record`, `bedrock::Record`).
     record: serde_json::Value,
+}
+
+/// `game::Whereabouts` on its way to another process.
+#[derive(serde::Serialize, serde::Deserialize, Default, Clone)]
+#[serde(default)]
+pub struct At {
+    dim: String,
+    pos: [f64; 3],
+    yaw: f32,
+    pitch: f32,
+    dead: bool,
+}
+
+impl From<Whereabouts> for At {
+    fn from(w: Whereabouts) -> At {
+        At { dim: w.dim.key().to_string(), pos: w.pos, yaw: w.yaw, pitch: w.pitch, dead: w.dead }
+    }
+}
+
+impl At {
+    /// (None: the world has no such dimension now.)
+    pub fn there(&self) -> Option<Whereabouts> {
+        let dim = crate::world::dim::Dim::from_key(&self.dim)?;
+        Some(Whereabouts { dim, pos: self.pos, yaw: self.yaw, pitch: self.pitch, dead: self.dead })
+    }
+}
+
+/// The new process is to find the world as it is in a backup.
+pub struct Rewind {
+    /// The folder of the world's backups, and which one.
+    pub backups: PathBuf,
+    pub number: u32,
+    /// Nobody else is at the backups meanwhile.
+    pub busy: crate::backup::Busy,
 }
 
 /// A server being taken over: connected to the old process, not yet committed.
@@ -422,7 +490,8 @@ async fn takeover_from(env: &str) -> Result<Takeover, String> {
     if !(HANDOFF_MIN..=HANDOFF).contains(&env.handoff) {
         return Err(format!("the running server hands over in format {}, this binary understands {HANDOFF_MIN} to {HANDOFF}", env.handoff));
     }
-    if env.packs != crate::data::start_files::fingerprint() {
+    let packs = crate::data::start_files::fingerprint();
+    if !env.judges && env.packs != packs {
         return Err(PACKS_CHANGED.into());
     }
     set_gate(Gate::Waiting);
@@ -430,7 +499,7 @@ async fn takeover_from(env: &str) -> Result<Takeover, String> {
     *g().inherited.lock() = env.sockets;
     let mut stream = TcpStream::connect(&env.relay).await.map_err(|e| format!("cannot reach the running server at {}: {e}", env.relay))?;
     let _ = stream.set_nodelay(true);
-    let hello = serde_json::json!({ "token": env.token, "version": env!("CARGO_PKG_VERSION"), "pid": std::process::id(), "packs": env.packs }).to_string();
+    let hello = serde_json::json!({ "token": env.token, "version": env!("CARGO_PKG_VERSION"), "pid": std::process::id(), "packs": packs, "told": env.judges.then(Told::here) }).to_string();
     relay::write_frame(&mut stream, relay::HELLO, 0, hello.as_bytes()).await.map_err(|e| e.to_string())?;
     // The running server now saves what changed, lets logins finish, stops its connections
     // and its game, and then says who is online.
@@ -467,6 +536,9 @@ impl Takeover {
             };
             carried.push((s, link));
         }
+        // (From here on the old process passes stop signals on to this one.)
+        #[cfg(unix)]
+        sockets::note_early(true);
         relay::write_frame(&mut stream, relay::COMMIT, 0, &[]).await.map_err(|e| e.to_string())?;
         let (ty, ..) = tokio::time::timeout(Duration::from_secs(30), relay::read_frame(&mut stream)).await.map_err(|_| "the running server did not confirm".to_string())?.map_err(|e| format!("the running server went back to running by itself ({e})"))?;
         if ty != relay::COMMIT_OK {
@@ -474,6 +546,7 @@ impl Takeover {
         }
         let (ctl_tx, mut ctl) = mpsc::unbounded_channel();
         mux.start(stream, ctl_tx);
+        journal::taken_over();
         let g = g();
         *g.legacy.lock() = handoff.routes.iter().filter_map(|a| a.parse().ok()).collect();
         *g.upstream.lock() = Some(mux.clone());
@@ -500,7 +573,10 @@ impl Takeover {
                             console.run(line);
                         }
                     }
-                    relay::SHUTDOWN => control_game.control.stop.notify_one(),
+                    relay::SHUTDOWN => {
+                        g.passed_on.store(true, Ordering::Release);
+                        control_game.control.stop.notify_one();
+                    }
                     _ => {}
                 }
             }
@@ -515,7 +591,7 @@ impl Takeover {
         });
         set_gate(Gate::Open);
         for (s, link) in carried {
-            let resume = Resume { id: 0, sprinting: s.sprinting, sneaking: s.sneaking };
+            let resume = Resume { id: 0, sprinting: s.sprinting, sneaking: s.sneaking, from: s.from.and_then(|a| a.there()) };
             match link {
                 Carry::Java(stream) => crate::java::resume_relayed(stream, s.record, resume, cfg.clone(), game.clone()),
                 Carry::Bedrock(rx) => crate::bedrock::resume_relayed(mux.clone(), s.sid, rx, s.record, resume, cfg.clone(), game.clone()),
@@ -560,7 +636,7 @@ impl Console {
             Some(exe) => {
                 let (told, answer) = oneshot::channel();
                 tokio::spawn(async move {
-                    let out = run(exe).await.unwrap_or_else(|e| format!("Update failed, still running the old version: {e}"));
+                    let out = run(exe).await.unwrap_or_else(|e| failed(&e));
                     let _ = told.send(vec![out]);
                 });
                 answer
@@ -585,7 +661,17 @@ async fn tell_in_order(mut list: mpsc::UnboundedReceiver<Answer>, patience: Dura
 }
 
 /// Hand the server to a new binary (`exe`, or the path this process was started from).
+/// What came of it goes to the log, and to a file that stays (`journal`).
 pub async fn run(exe: Option<PathBuf>) -> Result<String, String> {
+    let r = run_with(exe, None).await;
+    if let Err(e) = &r {
+        log::error!("{}", failed(e));
+    }
+    r
+}
+
+/// `run`, and the new process gets the world as it is in a backup.
+pub async fn run_with(exe: Option<PathBuf>, rewind: Option<Rewind>) -> Result<String, String> {
     let g = g();
     let ctx = g.ctx.lock().clone().ok_or("the server is still starting")?;
     if *g.handed.borrow() {
@@ -594,12 +680,75 @@ pub async fn run(exe: Option<PathBuf>) -> Result<String, String> {
     if g.busy.swap(true, Ordering::AcqRel) {
         return Err("an update is already running".into());
     }
-    let r = run_inner(&ctx, exe.unwrap_or_else(|| ctx.exe.clone())).await;
-    g.busy.store(false, Ordering::Release);
-    if let Err(e) = &r {
-        log::error!("Update failed, still running the old version: {e}");
+    // (Looked at after `busy` is set, which `call_off` looks at after setting this.)
+    if let Some(why) = stopping() {
+        g.busy.store(false, Ordering::Release);
+        return Err(why);
     }
+    // (A backup that is being made is given up, and there is no other until this is over.)
+    let none = if rewind.is_none() { Some(crate::backup::hold_off().await) } else { None };
+    let r = run_inner(&ctx, exe.unwrap_or_else(|| ctx.exe.clone()), rewind).await;
+    // (Before `call_off` hears that it is over, and the process ends.)
+    match &r {
+        Ok(msg) => journal::note(msg),
+        Err(e) => journal::note(&failed(e)),
+    }
+    if r.is_ok() {
+        // (The world and its backups are the new process's from now on.)
+        std::mem::forget(none);
+    }
+    g.busy.store(false, Ordering::Release);
     r
+}
+
+/// Why no update goes on, if the server was told to stop.
+fn stopping() -> Option<String> {
+    let by = (*g().stopping.borrow())?;
+    Some(format!("the server was told to stop by {by}"))
+}
+
+/// Resolves when the server is told to stop, with what an update says then.
+async fn told_to_stop() -> String {
+    let mut rx = g().stopping.subscribe();
+    loop {
+        if let Some(why) = stopping() {
+            return why;
+        }
+        if rx.changed().await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    }
+}
+
+/// What is said of an update that did not happen. (Ctrl+C in a terminal also ends the new
+/// process: that the server was told to stop is the reason all the same.)
+pub fn failed(e: &str) -> String {
+    match stopping() {
+        Some(why) => format!("Update failed: {why}"),
+        None => format!("Update failed, still running the old version: {e}"),
+    }
+}
+
+/// Who told the game to stop: a command, or the older process, which was told to itself.
+pub fn stopped_by() -> &'static str {
+    if g().passed_on.load(Ordering::Acquire) { "the process it was updated from, which was told to" } else { "a stop command" }
+}
+
+/// The server is to stop. An update that is under way is called off first: otherwise the new
+/// version could take over while this process saves and ends, and go on running although
+/// somebody stopped the server. True: it had taken over already, so it is the one to stop
+/// (`relay_until_done`).
+pub async fn call_off(by: &'static str) -> bool {
+    let g = g();
+    g.stopping.send_replace(Some(by));
+    let updating = g.busy.load(Ordering::Acquire);
+    while g.busy.load(Ordering::Acquire) && !is_handed_over() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    if !updating && !is_handed_over() {
+        journal::note_stop(by);
+    }
+    is_handed_over()
 }
 
 struct Check {
@@ -622,6 +771,12 @@ async fn preflight(exe: &std::path::Path) -> Result<Check, String> {
     let text = String::from_utf8_lossy(&out.stdout);
     let v: serde_json::Value = text.lines().rev().find_map(|l| serde_json::from_str(l.trim()).ok()).unwrap_or_default();
     if v["flint_upgrade"] != true {
+        // Ended by the system, say, before it got to answer: not a word about its version then.
+        if !out.status.success() {
+            let said = String::from_utf8_lossy(&out.stderr);
+            let said = said.lines().rev().find(|l| !l.trim().is_empty()).map_or(String::new(), |l| format!(": {}", l.trim()));
+            return Err(format!("{} does not start ({}){said}", exe.display(), out.status));
+        }
         return Err(format!("{} cannot take over a running server (it is older than live updates, or not Flint); restart the server to switch to it", exe.display()));
     }
     let (min, max) = (v["handoff_min"].as_u64().unwrap_or(0) as u32, v["handoff_max"].as_u64().unwrap_or(0) as u32);
@@ -631,17 +786,31 @@ async fn preflight(exe: &std::path::Path) -> Result<Check, String> {
     Ok(Check { version: v["version"].as_str().unwrap_or("?").to_string(), java: v["java"] == crate::java::PROTOCOL, bedrock: v["bedrock"] == crate::bedrock::PROTOCOL })
 }
 
-async fn run_inner(ctx: &Ctx, exe: PathBuf) -> Result<String, String> {
+async fn run_inner(ctx: &Ctx, exe: PathBuf, rewind: Option<Rewind>) -> Result<String, String> {
     let g = g();
     let started = Instant::now();
+    let mark = journal::mark();
+    journal::note(&format!("Asked to update to {}", exe.display()));
     let check = preflight(&exe).await?;
     log::info!("Updating to {} (version {}) without disconnecting anyone", exe.display(), check.version);
 
     // The new version starts while the game still runs: it loads its data and plugins, and
     // says so when all that is left is the world itself. Nobody waits for any of that.
     let mut starting = start_child(ctx, &exe).map_err(|(e, _)| e)?;
-    let mut stream = match starting.ready().await {
-        Ok(s) => s,
+    let ready = match starting.ready(mark).await {
+        // (Asked now as well, so that a hopeless update stops nobody.)
+        Ok((s, told)) => match in_the_way(&check, told.as_ref()) {
+            None => Ok((s, told)),
+            Some(why) => {
+                // (Ended before it hears that nobody talks to it any more, and complains.)
+                let _ = starting.child.kill();
+                Err((why, Some(&mut starting.child)))
+            }
+        },
+        Err(e) => Err(e),
+    };
+    let (mut stream, told) = match ready {
+        Ok(r) => r,
         Err((e, child)) => {
             // Nothing was paused: the game never noticed.
             if let Some(child) = child {
@@ -664,14 +833,21 @@ async fn run_inner(ctx: &Ctx, exe: PathBuf) -> Result<String, String> {
     // No new connections from here (they wait in the backlog); the ones logging in get to finish.
     set_gate(Gate::Paused);
     let deadline = Instant::now() + Duration::from_secs(15);
-    while g.logins.load(Ordering::Acquire) > 0 && Instant::now() < deadline {
+    while g.logins.load(Ordering::Acquire) > 0 && Instant::now() < deadline && stopping().is_none() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     let paused = Instant::now();
+    let why = stopping().or_else(|| in_the_way(&check, told.as_ref()));
+    if let Some(why) = why {
+        let _ = child.kill();
+        let _ = child.wait();
+        set_gate(Gate::Open);
+        return Err(why);
+    }
 
     // Every connection in play stops where it is and gives up its network end.
     // (In the order they joined: the next process lets them back in in that order.)
-    let mut conns: Vec<(u64, Edition, mpsc::UnboundedSender<ParkReq>)> = g.conns.lock().iter().map(|(id, (e, tx))| (*id, *e, tx.clone())).collect();
+    let mut conns: Vec<(u64, Edition, mpsc::UnboundedSender<ParkReq>)> = g.conns.lock().iter().map(|(id, c)| (*id, c.edition, c.tx.clone())).collect();
     conns.sort_unstable_by_key(|c| c.0);
     let mut waiting = Vec::new();
     for (_, edition, tx) in conns {
@@ -708,29 +884,50 @@ async fn run_inner(ctx: &Ctx, exe: PathBuf) -> Result<String, String> {
     let io = ctx.io.clone().lock_owned().await;
     let open = ctx.game.worlds.open();
     let saved = tokio::task::spawn_blocking(move || open.iter().map(|w| w.save_all()).sum::<usize>()).await.unwrap_or(0);
+    let world = ctx.game.world.dir.clone();
+    let rewound = match &rewind {
+        None => Ok(()),
+        Some(r) => {
+            // What the game changed since the files were put together (`backup::restore`), and
+            // the word that they are the world now.
+            let (backups, number, world) = (r.backups.clone(), r.number, world.clone());
+            let go = move || {
+                crate::world::region::RegionStore::let_go(&world);
+                let stop = AtomicBool::new(false);
+                crate::backup::restore::stage(&backups, number, &world, &stop).and_then(|()| crate::backup::restore::commit(&backups, number, &world))?;
+                crate::backup::restored(&backups, number);
+                Ok::<_, std::io::Error>(())
+            };
+            tokio::task::spawn_blocking(go).await.map_err(|e| e.to_string()).and_then(|r| r.map_err(|e| e.to_string()))
+        }
+    };
     // The child opens the world next: it needs the session lock.
     ctx.game.world.set_session_lock(false);
     let saved_at = Instant::now();
 
-    let transient: HashMap<i32, (bool, bool)> = frozen.players.iter().map(|&(id, sprint, sneak)| (id, (sprint, sneak))).collect();
     let mut sessions = Vec::new();
     for (sid, p) in parked.iter_mut().enumerate() {
         let (edition, id, record) = match p {
             Parked::Java(p) => ("java", p.entity_id(), p.record()),
             Parked::Bedrock(p) => {
-                p.note_transient(&transient);
+                p.note_transient(&frozen.players, rewind.is_some());
                 ("bedrock", p.entity_id(), p.record())
             }
         };
-        let (sprinting, sneaking) = transient.get(&id).copied().unwrap_or_default();
-        sessions.push(Session { sid: sid as u32, edition: edition.into(), sprinting, sneaking, record });
+        let was = frozen.players.get(&id).copied().unwrap_or_default();
+        let from = rewind.is_some().then(|| was.at.into());
+        sessions.push(Session { sid: sid as u32, edition: edition.into(), sprinting: was.sprinting, sneaking: was.sneaking, from, record });
     }
     let mut routes: Vec<String> = crate::bedrock::route_addrs().iter().map(|a| a.to_string()).collect();
     routes.extend(g.legacy.lock().iter().map(|a| a.to_string()));
     routes.sort();
     let handoff = Handoff { handoff: HANDOFF, next_entity_id: frozen.next_entity_id, routes, sessions };
 
-    let child = match hand_over(&mut stream, child, &handoff).await {
+    let handed = match rewound {
+        Ok(()) => hand_over(&mut stream, child, &handoff, mark).await,
+        Err(e) => Err((e, Some(child))),
+    };
+    let child = match handed {
         Ok(child) => child,
         Err((e, child)) => {
             // Called off: this process carries on as if nothing happened.
@@ -738,13 +935,21 @@ async fn run_inner(ctx: &Ctx, exe: PathBuf) -> Result<String, String> {
                 let _ = child.kill();
                 let _ = child.wait();
             }
+            if rewind.is_some() {
+                if crate::backup::restore::begun(&world) {
+                    // The world is not the one this process knows any more.
+                    log::error!("{e}. The world is (or, once the server starts again, will be) as it was in the backup: start the server again.");
+                    std::process::exit(1);
+                }
+                crate::backup::restore::forget(&world);
+            }
             if !ctx.game.world.set_session_lock(true) {
                 log::warn!("could not take the world's session lock back");
             }
             ctx.game.thaw();
             drop(io);
             for (p, s) in parked.into_iter().zip(handoff.sessions) {
-                let resume = Resume { id: 0, sprinting: s.sprinting, sneaking: s.sneaking };
+                let resume = Resume { id: 0, sprinting: s.sprinting, sneaking: s.sneaking, from: None };
                 match p {
                     Parked::Java(p) => p.resume_here(resume, ctx.cfg.clone(), ctx.game.clone()),
                     Parked::Bedrock(p) => p.resume_here(resume, ctx.game.clone()),
@@ -792,6 +997,9 @@ async fn run_inner(ctx: &Ctx, exe: PathBuf) -> Result<String, String> {
             }
         }
     });
+    if let Some(r) = rewind {
+        std::mem::forget(r.busy);
+    }
     let pid = child.id();
     *g.child.lock() = Some(child);
     if sockets::notify_main_pid(pid) {
@@ -809,6 +1017,30 @@ async fn run_inner(ctx: &Ctx, exe: PathBuf) -> Result<String, String> {
         ms(warmed - started),
     );
     Ok(msg)
+}
+
+/// Whether the players who are online now (those whose games the new version speaks with) could
+/// not go on with it, and why. `told`: what it tells players who join.
+fn in_the_way(check: &Check, told: Option<&Told>) -> Option<String> {
+    let mut online = Online::default();
+    for c in g().conns.lock().values() {
+        match c.edition {
+            Edition::Java => {
+                online.java |= check.java;
+                online.java_mod |= check.java && c.has_mod;
+            }
+            Edition::Bedrock => online.bedrock |= check.bedrock,
+        }
+    }
+    if !(online.java || online.bedrock) {
+        return None;
+    }
+    Told::here().stands_in_the_way(told?, online)
+}
+
+/// How a new version that ended says why, after ": " (nothing if it did not).
+fn its_reason(mark: u64, child: &std::process::Child) -> String {
+    journal::said_since(mark, child.id()).map_or(String::new(), |why| format!(": {why}"))
 }
 
 type Failed = (String, Option<std::process::Child>);
@@ -836,7 +1068,7 @@ fn start_child(ctx: &Ctx, exe: &std::path::Path) -> Result<Starting, Failed> {
 
     // The child inherits the listening sockets (only for the moment it is started).
     let adopts = sockets::adopts() || g.adopted.load(Ordering::Acquire);
-    let mut env = Env { handoff: HANDOFF, relay: addr.to_string(), token: token.clone(), sockets: HashMap::new(), adopts, packs: crate::data::start_files::fingerprint() };
+    let mut env = Env { handoff: HANDOFF, relay: addr.to_string(), token: token.clone(), sockets: HashMap::new(), adopts, packs: crate::data::start_files::fingerprint(), judges: true };
     let child = {
         let kept = g.kept.lock();
         for (name, sock) in kept.iter() {
@@ -857,41 +1089,44 @@ fn start_child(ctx: &Ctx, exe: &std::path::Path) -> Result<Starting, Failed> {
 impl Starting {
     /// Wait until the new binary says it is ready for the world. The game is still running
     /// meanwhile, so a slow start costs the players nothing; two minutes is the limit.
-    /// On an error the child comes back to be stopped, unless it already ended.
-    async fn ready(&mut self) -> Result<TcpStream, (String, Option<&mut std::process::Child>)> {
+    /// On an error the child comes back to be stopped, unless it already ended. With the
+    /// connection comes what the new version tells players who join, if it says so.
+    async fn ready(&mut self, mark: u64) -> Result<(TcpStream, Option<Told>), (String, Option<&mut std::process::Child>)> {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(120);
         let mut poll = tokio::time::interval(Duration::from_millis(25));
-        let stream = loop {
+        let (stream, told) = loop {
             tokio::select! {
                 r = self.listener.accept() => {
                     let Ok((mut s, _)) = r else { continue };
                     if let Ok(Ok((relay::HELLO, _, payload))) = tokio::time::timeout(Duration::from_secs(5), relay::read_frame(&mut s)).await {
                         let v: serde_json::Value = serde_json::from_slice(&payload).unwrap_or_default();
                         if v["token"].as_str() == Some(self.token.as_str()) {
+                            let told = serde_json::from_value::<Option<Told>>(v["told"].clone()).unwrap_or_default();
                             // (A version that does not know of such files says nothing.)
-                            if v["packs"].as_u64().unwrap_or(0) != crate::data::start_files::fingerprint() {
+                            if told.is_none() && v["packs"].as_u64().unwrap_or(0) != crate::data::start_files::fingerprint() {
                                 return Err((PACKS_CHANGED.into(), Some(&mut self.child)));
                             }
-                            break s;
+                            break (s, told);
                         }
                     }
                 }
                 _ = poll.tick() => {
                     if let Ok(Some(status)) = self.child.try_wait() {
-                        return Err((format!("the new version stopped while starting ({status})"), None));
+                        return Err((format!("the new version stopped while starting ({status}){}", its_reason(mark, &self.child)), None));
                     }
                 }
                 _ = tokio::time::sleep_until(deadline) => return Err(("the new version did not start in time".into(), Some(&mut self.child))),
+                why = told_to_stop() => return Err((why, Some(&mut self.child))),
             }
         };
         let _ = stream.set_nodelay(true);
-        Ok(stream)
+        Ok((stream, told))
     }
 }
 
 /// The game stands still and is saved: tell the new binary who is online, and wait until
 /// it has opened the world and commits to taking over.
-async fn hand_over(stream: &mut TcpStream, mut child: std::process::Child, handoff: &Handoff) -> Result<std::process::Child, Failed> {
+async fn hand_over(stream: &mut TcpStream, mut child: std::process::Child, handoff: &Handoff, mark: u64) -> Result<std::process::Child, Failed> {
     // The players are waiting from here on: give up after a minute.
     let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
     let list = serde_json::to_vec(handoff).unwrap_or_default();
@@ -911,11 +1146,12 @@ async fn hand_over(stream: &mut TcpStream, mut child: std::process::Child, hando
                                 tokio::time::sleep(Duration::from_millis(25)).await;
                             }
                         }).await.unwrap_or_else(|_| "still running".into());
-                        Err((format!("the new version gave up while starting ({status})"), Some(child)))
+                        Err((format!("the new version gave up while starting ({status}){}", its_reason(mark, &child)), Some(child)))
                     }
                 };
             }
             _ = tokio::time::sleep_until(deadline) => return Err(("the new version did not get ready in time".into(), Some(child))),
+            why = told_to_stop() => return Err((why, Some(child))),
         }
     }
 }
@@ -981,14 +1217,14 @@ pub fn console_line(line: &str) -> bool {
 /// process is only needed as the one a terminal or service manager started: it exits if
 /// systemd follows the new process, and otherwise shrinks to a waiter that ends when the
 /// new process does. Returns the exit code.
-pub async fn relay_until_done(mut stop: mpsc::UnboundedReceiver<()>) -> i32 {
+pub async fn relay_until_done(mut stop: mpsc::UnboundedReceiver<&str>) -> i32 {
     let g = g();
     let Some(down) = g.downstream.lock().clone() else { return 0 };
     let mut check = tokio::time::interval(Duration::from_secs(2));
     loop {
         tokio::select! {
             _ = down.wait_down() => break,
-            Some(()) = stop.recv() => down.send(relay::SHUTDOWN, 0, &[]),
+            Some(_) = stop.recv() => down.send(relay::SHUTDOWN, 0, &[]),
             _ = check.tick() => {
                 if g.settled.load(Ordering::Acquire) && down.sessions() == 0 {
                     if g.may_leave.load(Ordering::Acquire) {
@@ -1021,7 +1257,7 @@ pub async fn relay_until_done(mut stop: mpsc::UnboundedReceiver<()>) -> i32 {
         if !down.is_down() {
             log::info!("Nobody is left on the old process's connections: it only waits for the server (process {}) from here", child.id());
         }
-        let e = sockets::become_waiter(child.id());
+        let e = sockets::become_waiter(child.id(), &mut stop).await;
         log::debug!("could not shrink to a waiter ({e}): waiting as is");
     }
     if let Ok(Some(s)) = child.try_wait() {
@@ -1032,12 +1268,12 @@ pub async fn relay_until_done(mut stop: mpsc::UnboundedReceiver<()>) -> i32 {
         if !down.is_down() {
             log::info!("Nobody is left on the old process's connections: it only waits for the server (process {}) from here", child.id());
         }
-        let e = sockets::become_waiter(child.id());
+        let e = sockets::become_waiter(child.id(), &mut stop).await;
         log::debug!("could not shrink to a waiter ({e}): waiting as is");
     }
     loop {
         tokio::select! {
-            Some(()) = stop.recv() => down.send(relay::SHUTDOWN, 0, &[]),
+            Some(_) = stop.recv() => down.send(relay::SHUTDOWN, 0, &[]),
             _ = tokio::time::sleep(Duration::from_millis(100)) => {
                 match child.try_wait() {
                     Ok(Some(s)) => return code(s),

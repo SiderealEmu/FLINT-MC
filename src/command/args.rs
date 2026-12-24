@@ -1141,6 +1141,19 @@ fn item_predicate(r: &mut Reader) -> CResult<ItemPredicate> {
     Grammar::new(r).parse(Grammar::item_filter)
 }
 
+/// A text that is an item predicate and nothing else.
+pub fn item_filter(text: &str) -> CResult<ItemPredicate> {
+    let mut r = Reader::new(text);
+    let p = item_predicate(&mut r)?;
+    if r.can_read() { Err(CmdError::key("command.unknown.argument").at(&r)) } else { Ok(p) }
+}
+
+/// The stack that `/give` makes of a text, for tests.
+#[cfg(test)]
+pub fn item_stack(text: &str) -> CResult<ItemStack> {
+    item_input(&mut Reader::new(text))?.stack(1)
+}
+
 /// The rules of `ComponentPredicateParser`, with the types of `ItemPredicateArgument`.
 impl Grammar<'_> {
     fn item_filter(&mut self) -> Option<ItemPredicate> {

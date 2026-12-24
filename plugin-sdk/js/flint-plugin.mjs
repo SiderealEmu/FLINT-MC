@@ -50,8 +50,19 @@ export default plugin({
   },
 })
 `,
+    'tests/hello.test': `# What the plugin is to do. \`flint --test-plugin\` plays it, for Java and for Bedrock.
+
+test Whoever joins is greeted
+  Alex joins
+  Alex sees "Welcome, Alex" in chat
+
+test /hello says hello
+  Alex joins
+  Alex runs /hello
+  Alex sees "Hello, Alex!"
+`,
   }
-  mkdirSync(path, { recursive: true })
+  mkdirSync(join(path, 'tests'), { recursive: true })
   for (const [name, text] of Object.entries(files)) writeFileSync(join(path, name), text)
   console.log(`${relative('.', path) || '.'} is a plugin now. Next:\n  cd ${relative('.', path) || '.'}\n  npm install\n  npm run build`)
 }

@@ -72,6 +72,21 @@ fn registry_packet(frame: &'static [u8]) -> Option<(&'static str, Vec<&'static s
     Some((reg.strip_prefix("minecraft:").unwrap_or(reg), names))
 }
 
+/// The registries Java players are told of: name, entries (both without `minecraft:`) and the
+/// whole packet.
+pub fn java_registries() -> Vec<(&'static str, Vec<&'static str>, &'static [u8])> {
+    let mut r = crate::net::buf::Reader::new(java_config());
+    let mut out = Vec::new();
+    while r.remaining() > 0 {
+        let n = r.uvar().unwrap() as usize;
+        let frame = r.take(n).unwrap();
+        if let Some((reg, names)) = registry_packet(frame) {
+            out.push((reg, names.into_iter().map(|e| e.strip_prefix("minecraft:").unwrap_or(e)).collect(), frame));
+        }
+    }
+    out
+}
+
 /// Whether Java players see water as it is on Bedrock (`looks`).
 fn bedrocks_water() -> bool {
     crate::looks::is(crate::looks::Style::Bedrock)
@@ -266,16 +281,7 @@ pub fn item_to_block(item: u32) -> Option<u16> {
 pub fn java_registry(name: &str) -> &'static [&'static str] {
     static T: OnceLock<std::collections::HashMap<&'static str, Vec<&'static str>>> = OnceLock::new();
     let t = T.get_or_init(|| {
-        use crate::net::buf::Reader;
-        let mut m = std::collections::HashMap::new();
-        let mut r = Reader::new(java_config());
-        while r.remaining() > 0 {
-            let n = r.uvar().unwrap() as usize;
-            if let Some((reg, names)) = registry_packet(r.take(n).unwrap()) {
-                m.insert(reg, names.into_iter().map(|e| e.strip_prefix("minecraft:").unwrap_or(e)).collect());
-            }
-        }
-        m
+        java_registries().into_iter().map(|(reg, names, _)| (reg, names)).collect()
     });
     t.get(name.strip_prefix("minecraft:").unwrap_or(name)).map_or(&[], |v| v.as_slice())
 }

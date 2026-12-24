@@ -561,3 +561,25 @@ fn a_move_out_of_date_still_turns() {
     assert_eq!(look(70.0, true), 70.0);
     assert_eq!(look(120.0, false), 70.0);
 }
+
+/// Who has yet to answer a teleport clicks on nothing: they hear of the build height, as on
+/// vanilla, and get both blocks back.
+#[test]
+fn a_click_before_the_answer_to_a_teleport_is_refused() {
+    let mut w = two("motion-too-soon");
+    while w.own.try_recv().is_ok() {}
+    let mut click = |x: i32| {
+        w.t.handle(ToGame::ClickTooSoon { id: w.a, x, y: -61, z: 0, face: 1, seq: 7 });
+        let (mut said, mut blocks) = (0, Vec::new());
+        while let Ok(e) = w.own.try_recv() {
+            match &*e {
+                Event::Message { overlay: true, .. } => said += 1,
+                Event::BlockChanged { x, y, z, .. } => blocks.push([*x, *y, *z]),
+                _ => {}
+            }
+        }
+        (said, blocks)
+    };
+    assert_eq!(click(1), (1, vec![[1, -61, 0], [1, -60, 0]]));
+    assert_eq!(click(30), (0, vec![]), "out of reach");
+}

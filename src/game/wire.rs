@@ -580,7 +580,10 @@ fn write(w: &W, v: &Tag, b: &mut Vec<u8>, to: To) -> Option<()> {
             }
             b.var(slots.len() as i32);
             for s in &slots {
-                b.bool(s.is_some());
+                // (An empty slot was an empty stack before 26.1: a 0 as well.)
+                if s.is_none() || to.is_none_or(|t| t.protocol >= older::V26_1) {
+                    b.bool(s.is_some());
+                }
                 if let Some(s) = s {
                     template(s, b, to);
                 }
@@ -789,8 +792,9 @@ fn read(w: &W, r: &mut Reader, depth: u8, to: To) -> DResult<Tag> {
         Slots => {
             let n = count(r)?.min(256);
             let mut l = Vec::new();
+            let then = to.is_some_and(|t| t.protocol < older::V26_1);
             for i in 0..n {
-                if r.bool()? {
+                if if then { r.peek_rest().first() != Some(&0) || r.bool()? } else { r.bool()? } {
                     let mut c = Compound::new();
                     c.insert("slot", Tag::Int(i as i32));
                     c.insert("item", read_template(r, to)?);

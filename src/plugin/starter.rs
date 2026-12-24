@@ -15,9 +15,13 @@ const SDK_BUILDING: &str = include_str!("../../plugin-sdk/src/building.rs");
 const SDK_TCP: &str = include_str!("../../plugin-sdk/src/tcp.rs");
 const SDK_LAND: &str = include_str!("../../plugin-sdk/src/land.rs");
 const GUIDE: &str = include_str!("../../plugin-sdk/README.md");
+const SDK_MIT: &str = include_str!("../../plugin-sdk/LICENSE-MIT");
+const SDK_APACHE: &str = include_str!("../../plugin-sdk/LICENSE-APACHE");
 /// The example the first code is taken from (the examples are built with every change of
 /// Flint, so this cannot grow stale).
 const HELLO: &str = include_str!("../../plugin-sdk/examples/hello/src/lib.rs");
+/// And its tests (`flint --test-plugin`).
+const HELLO_TESTS: &str = include_str!("../../plugin-sdk/examples/hello/tests/hello.test");
 /// Where the SDK is in the plugin's folder.
 const SDK: &str = "flint-plugin";
 /// Where the pages are that the guide links to.
@@ -45,6 +49,8 @@ fn sdk() -> Vec<(String, String)> {
         ("src/land.rs", text(SDK_LAND)),
         ("wit/flint.wit", text(API)),
         ("README.md", guide),
+        ("LICENSE-MIT", text(SDK_MIT)),
+        ("LICENSE-APACHE", text(SDK_APACHE)),
     ]
     .into_iter()
     .map(|(name, text)| (format!("{SDK}/{name}"), text))
@@ -106,6 +112,9 @@ strip = true
 //! `cargo build --release` makes `target/wasm32-wasip2/release/{file}.wasm`. Put that file into
 //! the server's `plugins` folder and type `/plugins reload`.
 //!
+//! `flint --test-plugin` in this folder plays the tests in `tests`, without a game, for Java and
+//! for Bedrock.
+//!
 //! All that a plugin can do, with examples: `{SDK}/README.md`.
 
 use flint_plugin::prelude::*;{code}"
@@ -113,10 +122,17 @@ use flint_plugin::prelude::*;{code}"
     // The target every plugin is built for, so that nobody has to say it, and rustup fetches it.
     let toolchain = "[toolchain]\nchannel = \"stable\"\ntargets = [\"wasm32-wasip2\"]\n";
     let config = "[build]\ntarget = \"wasm32-wasip2\"\n";
-    [("Cargo.toml", cargo.as_str()), ("src/lib.rs", &code), ("rust-toolchain.toml", toolchain), (".cargo/config.toml", config), (".gitignore", "/target\n")]
-        .into_iter()
-        .map(|(name, text)| (name.to_string(), text.to_string()))
-        .collect()
+    [
+        ("Cargo.toml", cargo.as_str()),
+        ("src/lib.rs", &code),
+        ("tests/hello.test", &text(HELLO_TESTS)),
+        ("rust-toolchain.toml", toolchain),
+        (".cargo/config.toml", config),
+        (".gitignore", "/target\n"),
+    ]
+    .into_iter()
+    .map(|(name, text)| (name.to_string(), text.to_string()))
+    .collect()
 }
 
 /// Make the folder, or renew the SDK in one that was made before. Says what was done and what
@@ -150,7 +166,7 @@ pub fn make(folder: &Path) -> Result<String, String> {
     write(sdk())?;
     Ok(format!(
         "{shown} is a plugin now, for plugin API {API_VERSION}. It says hello; the code is in {shown}/src/lib.rs, the guide in {shown}/{SDK}/README.md. Next:\n  \
-         cd {shown}\n  cargo build --release\nand put target/wasm32-wasip2/release/{}.wasm into the server's plugins folder. (Rust is from https://rustup.rs.)",
+         cd {shown}\n  cargo build --release\n  flint --test-plugin\nand put target/wasm32-wasip2/release/{}.wasm into the server's plugins folder. (Rust is from https://rustup.rs.)",
         id.replace('-', "_")
     ))
 }
@@ -195,6 +211,8 @@ mod tests {
         read(".cargo/config.toml").parse::<toml::Table>().unwrap();
         let code = read("src/lib.rs");
         assert!(code.contains("impl Plugin for RubyShopPlugin {") && code.contains("export!(RubyShopPlugin)") && !code.contains(" Hello "), "{code}");
+
+        assert!(!crate::playtest::script::Script::read(&read("tests/hello.test")).unwrap().tests.is_empty());
 
         // Once more: only the SDK is written again.
         std::fs::write(folder.join("src/lib.rs"), "// mine").unwrap();

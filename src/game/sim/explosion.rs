@@ -209,6 +209,7 @@ impl Sim {
     pub(in crate::game) fn explode_ext(&mut self, center: [f64; 3], power: f32, fire: bool, interaction: Interaction, source: Option<i32>, by: Option<i32>, special: Special) {
         // Plugins may stop the explosion, or keep it from breaking blocks.
         let Some((interaction, fire)) = self.plugin_explode(center, power, source, interaction, fire) else { return };
+        let noted = self.blast_noted(source, by, interaction == Interaction::Tnt);
         // `ServerExplosion.explode`: the blast is heard first.
         self.game_event(GameEvent::Explode, center, GameCtx::maybe(source));
         let blast = special.blast;
@@ -262,12 +263,14 @@ impl Sim {
         let ev = Event::Explosion { center, radius: power, blocks: blocks.len() as i32, small, blast, silent };
         // (To the level's players: whose body is gone is none of them.)
         let ev = Arc::new(ev);
+        self.players.overhear(&ev);
         for p in self.players.values().filter(|p| !p.body_gone()) {
             let d = [p.snap.pos.x - center[0], p.snap.pos.y - center[1], p.snap.pos.z - center[2]];
             if d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < 4096.0 {
                 let _ = p.tx.send(ev.clone());
             }
         }
+        self.noted_back(noted);
     }
 
     /// `Entity.isSilent`.

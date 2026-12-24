@@ -376,6 +376,7 @@ async fn bot(addr: String, name: String, secs: u64, mode: Mode, session: Option<
                 let (id, d) = r?;
                 match id {
                     46 => { c.queue(28, &d); }
+                    63 => { c.queue(45, &d); } // ping, which every game client answers
                     47 => {
                         stats.chunks.fetch_add(1, Relaxed);
                         my_chunks += 1;

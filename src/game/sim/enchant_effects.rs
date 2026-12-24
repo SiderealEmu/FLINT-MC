@@ -163,6 +163,7 @@ impl Sim {
     fn soul_puff(&self, from: [f64; 3], v: [f64; 3]) {
         if let Some(soul) = particle::by_name("minecraft:soul").and_then(|ty| particle::parse(ty, None).ok()) {
             let ev = Arc::new(Event::Cmd(Arc::new(CmdEvent::Particle { particle: soul, force: false, pos: from, delta: [(v[0] * -0.2) as f32, 0.1, (v[2] * -0.2) as f32], speed: 1.0, count: 0 })));
+            self.players.overhear(&ev);
             for o in self.players.values() {
                 let q = o.snap.pos;
                 if o.snap.edition == Edition::Java && (q.x - from[0]).powi(2) + (q.y - from[1]).powi(2) + (q.z - from[2]).powi(2) < 32.0 * 32.0 {

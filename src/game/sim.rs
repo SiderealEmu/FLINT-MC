@@ -30,7 +30,18 @@ pub mod arm;
 mod ahead;
 mod blocks_ahead;
 mod away;
+mod backups;
+mod history;
+#[cfg(test)]
+mod backup_tests;
+#[cfg(test)]
+mod history_tests;
 mod cross_save;
+mod source;
+#[cfg(test)]
+mod replay_tests;
+mod replays;
+pub(in crate::game) mod watch;
 #[cfg(test)]
 mod cross_save_tests;
 #[cfg(test)]
@@ -165,6 +176,11 @@ mod player_blocks;
 #[cfg(test)]
 mod player_blocks_tests;
 pub mod player_moves;
+mod guard;
+mod guard_moves;
+mod guard_blows;
+#[cfg(test)]
+mod guard_tests;
 #[cfg(test)]
 mod player_moves_tests;
 mod entity_save;
@@ -239,7 +255,7 @@ mod around;
 mod pistons;
 mod pearl;
 mod projectile;
-mod elytra;
+pub(crate) mod elytra;
 #[cfg(test)]
 mod firework_tests;
 #[cfg(test)]
@@ -324,6 +340,9 @@ mod structure_shot_tests;
 #[cfg(test)]
 mod structure_solid_tests;
 mod structure_contents;
+mod plugin_raids;
+#[cfg(test)]
+mod plugin_raid_tests;
 mod plugin_reads;
 mod plugin_rights;
 #[cfg(test)]
@@ -551,6 +570,7 @@ mod stats;
 #[cfg(test)]
 mod stats_tests;
 mod trial;
+mod playtest;
 mod vault;
 #[cfg(test)]
 mod spawners_tests;
@@ -603,6 +623,7 @@ use levels::Players;
 /// Server rules that affect gameplay.
 #[derive(Clone, Debug)]
 pub struct Settings {
+    pub replays: crate::config::ReplaysConfig,
     pub max_players: usize,
     /// The longest chunk radius a client is sent.
     pub view_distance: i32,
@@ -619,6 +640,8 @@ pub struct Settings {
     pub show_death_messages: bool,
     /// The fighting rules everyone plays by (`[combat]` in flint.toml).
     pub combat: super::combat::Rules,
+    /// What is done about cheating (`[anticheat]` in flint.toml).
+    pub guard: super::guard::Rules,
     /// Operators, whitelist and other command settings.
     pub cmd: CmdSettings,
     /// WebAssembly plugins.
@@ -630,6 +653,8 @@ pub struct Settings {
     pub features: super::features::Features,
     /// The chat filter service, if there is one.
     pub text_filter: Option<Arc<crate::textfilter::TextFilter>>,
+    /// The test of a plugin to play, instead of waiting for players.
+    pub playtest: Option<Arc<crate::playtest::Part>>,
 }
 
 pub use commands::CmdSettings;
@@ -642,7 +667,8 @@ pub use commands::structblock::{JigsawRequest, SbRequest, bedrock_actor as bedro
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { max_players: 100, view_distance: 10, simulation_distance: 10, gamemode: 0, difficulty: 1, pvp: true, keep_inventory: false, natural_regeneration: true, fall_damage: true, show_death_messages: true, combat: super::combat::Rules::java(), cmd: CmdSettings::default(), plugins: crate::plugin::Settings::default(), first_entity_id: 0, features: super::features::Features::VANILLA, text_filter: None }
+        Settings {
+            replays: Default::default(), max_players: 100, view_distance: 10, simulation_distance: 10, gamemode: 0, difficulty: 1, pvp: true, keep_inventory: false, natural_regeneration: true, fall_damage: true, show_death_messages: true, combat: super::combat::Rules::java(), guard: super::guard::Rules::OFF, cmd: CmdSettings::default(), plugins: crate::plugin::Settings::default(), first_entity_id: 0, features: super::features::Features::VANILLA, text_filter: None, playtest: None }
     }
 }
 
@@ -873,6 +899,8 @@ struct Sim {
     /// The hidden player whose doing this is, when others are not to notice it
     /// (sim/plugin_players.rs).
     doer: Option<i32>,
+    /// Who changes what, if that is kept (`history.rs`).
+    log: Option<Box<history::Scribe>>,
     /// The languages of those who are about to join.
     tongues: std::collections::BTreeMap<Uuid, String>,
     /// The hand of the right click being handled, for the swing it ends in (sim/arm.rs).
@@ -886,6 +914,7 @@ struct Sim {
     /// Players who are not here, whom plugins ask for.
     aways: away::Aways,
     cross_save: cross_save::CrossSave,
+    replays: replays::Replays,
     plugin_settings: crate::plugin::Settings,
     /// Items each player can't use yet (`ItemCooldowns`): (player, item) to the tick it ends.
     item_cooldowns: HashMap<(i32, std::borrow::Cow<'static, str>), u64>,
@@ -908,9 +937,16 @@ struct Sim {
 
 pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worlds>, online: Arc<AtomicUsize>, settings: Settings, control: Arc<Control>) {
     let plugins = settings.plugins.clone();
+    let test = settings.playtest.clone();
     let mut sim = Sim::with_worlds(worlds.clone(), online, settings);
     sim.cmd.control = control;
+    if test.is_some() {
+        crate::plugin::count_ticks();
+    }
     sim.start_plugins(&plugins);
+    if let Some(part) = test {
+        playtest::play(&mut sim, &part);
+    }
     let mut tick = tokio::time::interval(Duration::from_millis(50));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     // `/tick rate` changes the period; `/tick sprint` runs ticks back to back.
@@ -999,7 +1035,7 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
                                     let _ = reply.send(Some("The server is updating. Please join again in a moment.".into()));
                                 }
                                 Some(ToGame::Freeze { reply }) => {
-                                    let _ = reply.send(super::Frozen { next_entity_id: sim.next_id, players: Vec::new() });
+                                    let _ = reply.send(super::Frozen { next_entity_id: sim.next_id, players: Default::default() });
                                 }
                                 Some(_) => {}
                                 None => return,
@@ -1069,7 +1105,10 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
             period = now;
         }
     }
+    sim.finish_taking_back();
     crate::world::worldgen::own::close();
+    sim.shows_end();
+    sim.recordings_end();
     sim.stop_plugins(&[]);
     // Like vanilla's PlayerList.removeAll on shutdown: everyone is told, players take their
     // pearls in the air with them, riders their mounts.
@@ -1133,7 +1172,7 @@ impl Sim {
     #[allow(clippy::too_many_arguments)]
     fn bare(worlds: Arc<crate::world::Worlds>, online: Arc<AtomicUsize>, s: Settings, cmd: commands::CmdState, rules: super::rules::Rules, sequences: Arc<super::sequences::Sequences>, time: super::time::Time, maps: super::map::Maps) -> Sim {
         let world = worlds.overworld.clone();
-        Sim { rules, sequences, block_answered: None, doer: None, tongues: Default::default(), click: Default::default(), time, world, s, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, arrivals: 0, tick: 0, turns_due: false, online, any_moved: false, near: Near::keeping(), containers: Default::default(), openers: HashMap::new(), tickers: Default::default(), ticking: Default::default(), tickers_seen: u32::MAX, hopper_used: Default::default(), item_index: (u64::MAX, HashMap::new()), loan: None, maps, eng: Default::default(), cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), aways: Default::default(), cross_save: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), held: Default::default(), debug: Default::default(), parking: false, land: Default::default(), blocks: Default::default(), helper: None }
+        Sim { rules, sequences, block_answered: None, doer: None, log: None, tongues: Default::default(), click: Default::default(), time, world, s, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, arrivals: 0, tick: 0, turns_due: false, online, any_moved: false, near: Near::keeping(), containers: Default::default(), openers: HashMap::new(), tickers: Default::default(), ticking: Default::default(), tickers_seen: u32::MAX, hopper_used: Default::default(), item_index: (u64::MAX, HashMap::new()), loan: None, maps, eng: Default::default(), cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), aways: Default::default(), cross_save: Default::default(), replays: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), held: Default::default(), debug: Default::default(), parking: false, land: Default::default(), blocks: Default::default(), helper: None }
     }
 }
 
@@ -1143,10 +1182,12 @@ fn broadcast_to(players: &Players, ev: Event) {
     let ev = Arc::new(ev);
     if is_global(&ev) {
         let about = plugin_players::shows(&ev);
+        players.overhear_all(&ev);
         for p in players.all().filter(|p| about.is_none_or(|id| !p.cannot_see.contains(&id))) {
             let _ = p.tx.send(ev.clone());
         }
     } else {
+        players.overhear(&ev);
         for p in players.values().filter(|p| in_earshot(p, &ev)) {
             let _ = p.tx.send(ev.clone());
         }
@@ -1161,9 +1202,9 @@ fn in_earshot(p: &Player, ev: &Event) -> bool {
     if p.snap.edition != super::Edition::Java {
         return true;
     }
-    if let Event::BreakProgress { by, x, y, z, stage, .. } = *ev {
+    if let Event::BreakProgress { by, x, y, z, .. } = *ev {
         let (dx, dy, dz) = (p.snap.pos.x - x as f64, p.snap.pos.y - y as f64, p.snap.pos.z - z as f64);
-        return stage < 0 || by == p.snap.id || dx * dx + dy * dy + dz * dz < 1024.0;
+        return by == p.snap.id || dx * dx + dy * dy + dz * dz < 1024.0;
     }
     let (Event::Sound { pos, volume, .. } | Event::MobSound { pos, volume, .. }) = ev else { return true };
     #[cfg(test)]
@@ -1197,6 +1238,7 @@ impl Sim {
         }
         if self.doer.is_some() && self.players.values().any(|p| !self.notices(p, &ev)) {
             let ev = Arc::new(ev);
+            self.players.overhear(&ev);
             for p in self.players.values().filter(|p| in_earshot(p, &ev) && self.notices(p, &ev)) {
                 let _ = p.tx.send(ev.clone());
             }
@@ -1208,12 +1250,18 @@ impl Sim {
     /// A live update starts (`ToGame::Freeze`): take everyone out as if they had left, but
     /// quietly, and save everything.
     fn freeze(&mut self) -> super::Frozen {
-        let mut players: Vec<(i32, bool, bool)> = self.players.all().map(|p| (p.snap.id, p.sprinting, p.env.sneaking)).collect();
-        players.sort_unstable_by_key(|p| p.0);
+        self.shows_end();
+        self.recordings_end();
+        let of = |p: &Player| {
+            let Pos { x, y, z, yaw, pitch, .. } = p.snap.pos;
+            super::FrozenPlayer { sprinting: p.sprinting, sneaking: p.env.sneaking, at: super::Whereabouts { dim: p.snap.dim, pos: [x, y, z], yaw, pitch, dead: p.dead } }
+        };
+        let players: std::collections::BTreeMap<i32, super::FrozenPlayer> = self.players.all().map(|p| (p.snap.id, of(p))).collect();
         // Their games stay in the dimensions they are in.
         let in_use: Vec<Dim> = Dim::all().filter(|&d| self.players.any_in(d)).collect();
+        self.finish_taking_back();
         self.parking = true;
-        for (id, ..) in &players {
+        for id in players.keys() {
             self.handle(ToGame::Leave { id: *id });
         }
         self.parking = false;
@@ -1222,6 +1270,7 @@ impl Sim {
         self.each_level(|s| s.save_mobs(true));
         self.save_all_blocking();
         self.cmd.save();
+        self.history_rests();
         log::info!("Game saved and paused for the update ({} player(s) carried over)", players.len());
         super::Frozen { next_entity_id: self.next_id, players }
     }
@@ -1518,6 +1567,7 @@ impl Sim {
             let [x, y, z] = pos;
             let ev = Arc::new(Event::BlockAction { x, y, z, action: 1, param: open.min(255) as u8, block: r.block_index(state) });
             // (Bedrock's server says it once.)
+            self.players.overhear(&ev);
             for p in self.players.values().filter(|p| p.snap.edition == Edition::Java) {
                 let _ = p.tx.send(ev.clone());
             }
@@ -1549,7 +1599,13 @@ impl Sim {
         if let Some(h) = &self.helper {
             return h.tells.borrow_mut().push(blocks_ahead::Tell::Near(pos, range, ev));
         }
+        // (`levelEvent` measures from the block's corner.)
+        let pos = match ev {
+            Event::LevelEvent { x, y, z, .. } | Event::Dug { x, y, z, .. } => [x, y, z].map(f64::from),
+            _ => pos,
+        };
         let ev = Arc::new(ev);
+        self.players.overhear(&ev);
         for p in self.players.values() {
             let (dx, dy, dz) = (p.snap.pos.x - pos[0], p.snap.pos.y - pos[1], p.snap.pos.z - pos[2]);
             if dx * dx + dy * dy + dz * dz <= range * range && self.notices(p, &ev) {
@@ -1567,6 +1623,7 @@ impl Sim {
             return;
         }
         let ev = Arc::new(ev);
+        self.players.overhear(&ev);
         for (&id, p) in self.players.iter() {
             let (dx, dy, dz) = (p.snap.pos.x - pos[0], p.snap.pos.y - pos[1], p.snap.pos.z - pos[2]);
             if Some(id) != except && dx * dx + dy * dy + dz * dz <= range * range && self.notices(p, &ev) {
@@ -1891,6 +1948,7 @@ impl Sim {
 
     fn handle(&mut self, msg: ToGame) {
         match msg.player() {
+            Some(id) if self.log.is_some() => self.doing(id, |s| s.take_noted(id, msg)),
             Some(id) => self.doing(id, |s| s.take(msg)),
             None => self.take(msg),
         }
@@ -1948,6 +2006,13 @@ impl Sim {
             }
             ToGame::Stamp { id, stamp } => self.saw_tick(id, stamp),
             ToGame::Stepped { id } => self.tick_over(id),
+            ToGame::Clock { id, tick, there } => self.guard_clock(id, tick, there),
+            ToGame::Fenced { id, stamp } => self.guard_fenced(id, stamp),
+            ToGame::Blind { id, on } => {
+                if let Some(p) = self.players.get_mut(&id) {
+                    p.guard.blind = on;
+                }
+            }
             ToGame::Sneak { id, sneaking } => {
                 self.plugin_sneak(id, sneaking);
                 if let Some(p) = self.players.get_mut(&id) {
@@ -2008,10 +2073,16 @@ impl Sim {
             }
             ToGame::Leave { id } => self.leave(id),
             ToGame::Move { id, pos, placed, turns } => {
+                self.guard_ticked(id);
                 if self.players.get_mut(&id).is_some_and(|p| !p.stale_move(placed)) {
                     self.moved(id, pos);
-                } else if turns {
-                    self.only_turned(id, pos.yaw, pos.pitch);
+                } else {
+                    if let Some(p) = self.players.get_mut(&id) {
+                        p.guard.unheard |= pos.on_ground;
+                    }
+                    if turns {
+                        self.only_turned(id, pos.yaw, pos.pitch);
+                    }
                 }
             }
             ToGame::Turn { id, yaw, pitch } => self.only_turned(id, yaw, pitch),
@@ -2061,6 +2132,19 @@ impl Sim {
                 self.ack(id, seq);
             }
             ToGame::UseItemOn { id, hand, x, y, z, face, seq, .. } if self.mirage_used(id, hand, [x, y, z], face) => self.ack(id, seq),
+            ToGame::ClickTooSoon { id, x, y, z, face, seq } => {
+                // `handleUseItemOn`: told like a click that may not be, with the build height.
+                let d = self.world.dim();
+                if (d.min_y()..d.max_y()).contains(&y) && self.players.get(&id).is_some_and(|p| !p.dead && in_reach(p, x, y, z, self.s.combat.block_reach_buffer)) {
+                    match self.under_spawn_protection(id, [x, y, z]) {
+                        true => self.spawn_protection_message(id, [x, y, z]),
+                        false => self.build_limit_message(id, true),
+                    }
+                    self.resend_block(id, [x, y, z]);
+                    self.resend_block(id, commands::face_step([x, y, z], face));
+                }
+                self.ack(id, seq);
+            }
             ToGame::UseItemOn { id, hand, x, y, z, face, cursor, sneaking, seq } => {
                 // Vanilla `handleUseItemOn` resends the clicked block and the one beside it
                 // after every click in reach and in the build range, so a client that guessed
@@ -2374,9 +2458,10 @@ impl Sim {
             }
             ToGame::PickBlock { id, x, y, z, data } => self.pick_block(id, [x, y, z], data),
             ToGame::PickEntity { id, target, data } => self.pick_entity(id, target, data),
+            ToGame::PickSlot { id, slot } => self.pick_slot(id, slot as usize),
             ToGame::Attack { id, target } => {
                 self.plugin_struck(id);
-                if !self.grip_clicked(id, target, 0, true) && self.within_border(id, target) {
+                if !self.grip_clicked(id, target, 0, true) && self.within_border(id, target) && self.guard_blow(id, target) {
                     let blow = self.blow_at(id, target);
                     self.attack(id, target);
                     if let Some((whom, charge)) = blow {
@@ -2440,6 +2525,13 @@ impl Sim {
                 self.save_all_blocking();
                 self.cmd.save();
                 let _ = reply.send(());
+            }
+            ToGame::Hold { dirs, reply } => _ = reply.send(self.this_moment(dirs)),
+            ToGame::KeepHistory(pen) => self.log = Some(Box::new(history::Scribe::new(pen))),
+            ToGame::Tell { who, text } => {
+                if let Some(p) = who.and_then(|w| self.players.all().find(|p| p.snap.uuid == w)) {
+                    p.send(Event::Message { text: Arc::new(text), overlay: false });
+                }
             }
         }
         if let Some((id, command)) = spam {
@@ -2623,6 +2715,13 @@ impl Sim {
                 p.snap.pos = pos;
             }
         }
+        // In a world that was taken back to a backup they come from where their client is.
+        let home = resume.and_then(|r| r.from).map(|from| {
+            let home = (p.snap.dim, p.snap.pos);
+            let [x, y, z] = from.pos;
+            (p.snap.dim, p.snap.pos) = (from.dim, Pos { x, y, z, yaw: from.yaw, pitch: from.pitch, on_ground: false });
+            (home, from.dead)
+        });
         // `calculateGameModeForNewPlayer`. (After a live update they are where they were.)
         if self.cmd.admin.settings.force_gamemode && resume.is_none() {
             p.gamemode = self.s.gamemode;
@@ -2723,6 +2822,9 @@ impl Sim {
             self.cmd.control.notify().send("players/joined", || crate::management::player_json(uuid, &name));
             self.filter_joined(id);
         }
+        if let Some((home, dead)) = home {
+            self.come_home(id, home, dead);
+        }
         self.track_players();
         if let Some(mount) = mount {
             self.restore_root_vehicle(id, &mount);
@@ -2746,6 +2848,25 @@ impl Sim {
         self.border_sync(id);
         self.tick_rate_sync(id);
         self.plugin_join(id);
+    }
+
+    /// The world was taken back to a backup: whoever carried on is put where they were in it.
+    /// `dead`: their client shows that they died, which they have not done yet.
+    fn come_home(&mut self, id: i32, (dim, pos): (Dim, Pos), dead: bool) {
+        self.enter_player(id);
+        if dim != self.dim() {
+            return self.change_dimension(id, dim, pos, dead);
+        }
+        let Some(p) = self.players.get_mut(&id) else { return };
+        p.snap.pos = pos;
+        p.moved = false;
+        p.new_body();
+        if dead && !p.dead {
+            p.send(Event::YouRespawned { pos, own: Box::new(p.spawn_info()) });
+            p.send(Event::Look { id, look: p.snap.look.clone() });
+        } else {
+            p.send(Event::Teleport(pos));
+        }
     }
 
     fn ack(&mut self, id: i32, seq: i32) {
@@ -2782,7 +2903,9 @@ impl Sim {
                     let feet = p.feet();
                     self.tell_support(id, feet);
                 }
-                self.stays(id, pos);
+                if let Some(pos) = self.guard_move(id, pos) {
+                    self.stays(id, pos);
+                }
             }
             return;
         }
@@ -2811,6 +2934,7 @@ impl Sim {
             return;
         }
         let (old, java, held_up) = (p.snap.pos, p.snap.edition == Edition::Java, p.melee.stopped_below);
+        let Some(pos) = self.guard_move(id, pos) else { return };
         let (pos, went) = if java {
             if self.moves_too_fast(id, pos) {
                 let Some(p) = self.players.get(&id) else { return };
@@ -2829,7 +2953,7 @@ impl Sim {
                     let (jumps, sprinting) = (p.melee.grounded && !pos.on_ground && pos.y > old.y, p.sprinting);
                     p.tracker.force |= jumps;
                     if went.asked[1] != 0.0 {
-                        p.melee.grounded = p.melee.stopped_below;
+                        p.stands(p.melee.stopped_below, went.to, went.moved);
                     }
                     let on_foot = p.melee.grounded;
                     if jumps {
@@ -2949,6 +3073,7 @@ impl Sim {
             self.finish_level();
         }
         self.enter(Dim::Overworld);
+        self.tick_history();
         // Spam counters and the idle kick.
         self.tick_connections();
         self.fight_drop_absent();
@@ -2988,6 +3113,8 @@ impl Sim {
         self.players_hold_chunks();
         self.plugin_tick();
         self.flush();
+        self.guard_tick();
+        self.tick_replays();
         self.tick_rate_end(started);
         self.debug.tick_done(started);
         self.prof_tick_end(started);
@@ -2995,6 +3122,9 @@ impl Sim {
 
     /// One tick of the active level (vanilla `ServerLevel.tick`).
     fn tick_one_level(&mut self, runs: bool) {
+        if self.on_stage() {
+            return self.tick_stage();
+        }
         self.settle_players();
         // Enough players asleep: morning (bed.rs).
         self.sleep_level_tick();
@@ -3497,7 +3627,8 @@ impl Sim {
         // (Before anything that hurts, or a hit would protect for a tick less than it should.)
         p.age = p.age.wrapping_add(1);
         p.invulnerable = p.invulnerable.saturating_sub(1);
-        if p.dead {
+        // (The dead go on with it for as long as their body is there.)
+        if p.laid_to_rest() {
             return;
         }
         self.doing(id, |s| s.dig_tick(id));
@@ -3533,6 +3664,7 @@ impl Sim {
             for d in p.dig.iter_mut().chain(&mut p.late_dig) {
                 d.stage = stage;
             }
+            p.dug.2 = stage;
             self.broadcast(Event::BreakProgress { by: id, x, y, z, stage, ticks: (1.0 / per_tick.max(1e-4)).ceil().min(60000.0) as u16 });
         }
         if through {
@@ -3700,7 +3832,14 @@ impl Sim {
     /// this tick: a turtle shell's breath, hunger and natural regeneration.
     pub(super) fn player_food_tick(&mut self, id: i32) {
         let (difficulty, regen) = (self.s.difficulty, self.s.natural_regeneration);
-        let Some(p) = self.players.get_mut(&id).filter(|p| !p.dead) else { return };
+        let Some(p) = self.players.get_mut(&id) else { return };
+        if p.dead {
+            // The dead still get hungry, as their client sees.
+            if p.snap.edition == Edition::Java && p.exhaustion > 4.0 {
+                p.tires(difficulty != 0);
+            }
+            return;
+        }
         p.fit_health();
         self.turtle_helmet_tick(id);
         let hungrier = difficulty != 0 && self.plugin_hunger(id);
@@ -3711,13 +3850,7 @@ impl Sim {
         let max = p.max_health();
         // `FoodData.tick` (in creative too, where nothing exhausts).
         if p.exhaustion > 4.0 {
-            p.exhaustion -= 4.0;
-            if p.saturation > 0.0 {
-                p.saturation = (p.saturation - 1.0).max(0.0);
-            } else if hungrier {
-                p.food = p.food.saturating_sub(1);
-            }
-            p.health_dirty = true;
+            p.tires(hungrier);
         }
         let hurt = p.health < max;
         if regen && p.saturation > 0.0 && hurt && p.food >= 20 {
@@ -3882,11 +4015,13 @@ impl Sim {
     fn dig_side(&mut self, id: i32, action: Dig, x: i32, y: i32, z: i32, face: u8) {
         let world = self.world.clone();
         let Some(p) = self.players.get_mut(&id) else { return };
-        if p.dead || p.gamemode == 3 {
+        // (Who only watches by now may still go on with what they dug before, though it will not break.)
+        let (watches, java) = (p.gamemode == 3, p.snap.edition == Edition::Java);
+        if p.dead || watches && !java && action != Dig::Abort {
             return;
         }
         // (Who has gone too far away can still give up.)
-        if action != Dig::Abort && !in_reach(p, x, y, z, self.s.combat.block_reach_buffer) {
+        if (action != Dig::Abort || p.dig.is_none()) && !in_reach(p, x, y, z, self.s.combat.block_reach_buffer) {
             return;
         }
         let state = world.get_block(x, y, z);
@@ -3905,8 +4040,14 @@ impl Sim {
             }
             return;
         }
+        if !self.guard_dig(id, action, [x, y, z], state) {
+            self.resend_block(id, [x, y, z]);
+            return;
+        }
         let Some(p) = self.players.get_mut(&id) else { return };
         match action {
+            // (`blockActionRestricted`: also what is air goes back to them.)
+            Dig::Start if java && (watches || p.gamemode == 2 && registry().info(state).has(flag::AIR)) => self.resend_block(id, [x, y, z]),
             Dig::Start => {
                 if registry().info(state).has(flag::AIR) {
                     // What a Java client still sees there it digs for a tick, and nothing else.
@@ -3916,6 +4057,9 @@ impl Sim {
                     return;
                 }
                 if !self.plugin_block_hit(id, [x, y, z], state, face) {
+                    if let Some(p) = self.players.get_mut(&id) {
+                        p.dug = Default::default();
+                    }
                     return;
                 }
                 // What does not break goes back to a Java client as it is, which knows it by
@@ -3963,6 +4107,7 @@ impl Sim {
                 let per_tick = destroy_progress(&world, p, state);
                 if per_tick >= 1.0 {
                     // (A dig given up without a word goes on, counted anew.)
+                    p.dug.1 = self.tick;
                     if let Some(d) = p.dig.as_mut() {
                         d.start = self.tick;
                     }
@@ -3976,8 +4121,14 @@ impl Sim {
                     self.dig_begins(id, dig, (1.0 / per_tick.max(1e-4)).ceil().min(60000.0) as u16);
                 }
             }
+            Dig::Side => {
+                if let Some(d) = p.dig.as_mut() {
+                    d.face = face;
+                }
+            }
             Dig::Abort => {
-                let other = p.dig.take().map(|d| [d.x, d.y, d.z]).filter(|&d| d != [x, y, z]);
+                p.dig = None;
+                let other = Some(p.dug.0).filter(|&d| d != [x, y, z]);
                 for [x, y, z] in other.into_iter().chain([[x, y, z]]) {
                     self.broadcast(Event::BreakProgress { by: id, x, y, z, stage: -1, ticks: 0 });
                 }
@@ -3988,19 +4139,19 @@ impl Sim {
                 }
             }
             Dig::Finish => {
-                let Some(d) = &p.dig else {
-                    // A plugin kept it from being dug, which a Bedrock game does not know.
-                    if p.snap.edition == Edition::Bedrock {
-                        self.resend_block(id, [x, y, z]);
-                    }
-                    return;
-                };
-                if (d.x, d.y, d.z) != (x, y, z) || registry().info(state).has(flag::AIR) {
+                // A plugin kept it from being dug, which a Bedrock game does not know.
+                if p.dig.is_none() && p.snap.edition == Edition::Bedrock {
+                    self.resend_block(id, [x, y, z]);
                     return;
                 }
-                let start = d.start;
+                let (at, start, stage) = p.dug;
+                if at != [x, y, z] || registry().info(state).has(flag::AIR) {
+                    return;
+                }
                 let progress = destroy_progress(&world, p, state) * (self.tick - start + 1) as f32;
-                if progress >= 0.7 {
+                let too_soon = progress >= 0.7 && self.guard_too_soon(id, [x, y, z], state);
+                let Some(p) = self.players.get_mut(&id) else { return };
+                if progress >= 0.7 && !too_soon {
                     let java = p.snap.edition == Edition::Java;
                     p.dig = None;
                     self.broadcast(Event::BreakProgress { by: id, x, y, z, stage: -1, ticks: 0 });
@@ -4009,7 +4160,8 @@ impl Sim {
                         self.resend_block(id, [x, y, z]);
                     }
                 } else if p.late_dig.is_none() {
-                    p.late_dig = p.dig.take();
+                    let begun = DigState { x, y, z, start, face, stage, when_due: false };
+                    p.late_dig = Some(p.dig.take().unwrap_or(begun));
                 }
             }
         }
@@ -4020,6 +4172,7 @@ impl Sim {
         let Some(p) = self.players.get_mut(&id) else { return };
         let (x, y, z, stage, java) = (dig.x, dig.y, dig.z, dig.stage, p.snap.edition == Edition::Java);
         let before = p.dig.replace(dig);
+        p.dug = ([x, y, z], self.tick, stage);
         if let Some(late) = p.late_dig.as_mut() {
             late.stage = stage;
         }
@@ -4359,6 +4512,9 @@ impl Sim {
         let world = self.world.clone();
         let Some(p) = self.players.get_mut(&id) else { return };
         if p.dead || !in_reach(p, x, y, z, self.s.combat.block_reach_buffer) || face > 5 {
+            return;
+        }
+        if !self.guard_click(id, [x, y, z], face) {
             return;
         }
         // Spawn protection and the world border (vanilla `handleUseItemOn`: outside the
@@ -5306,7 +5462,6 @@ impl Sim {
         (p.stance.crouching, p.stance.sprinting) = (p.env.sneaking, p.sprinting);
         p.death_ticks = 0;
         p.health = 0.0;
-        (p.dig, p.late_dig) = (None, None);
         p.using = None;
         p.fall_distance = 0.0;
         (p.env.fire, p.env.frozen) = (0, 0);
@@ -5319,6 +5474,7 @@ impl Sim {
             self.plugin_announce_death(id, message.clone());
         }
         let ev = Arc::new(Event::Died { id });
+        self.players.overhear(&ev);
         for o in self.players.values().filter(|o| o.snap.id != id || o.snap.edition == super::Edition::Java) {
             let _ = o.tx.send(ev.clone());
         }
@@ -5333,6 +5489,20 @@ impl Sim {
         self.plugin_death(id, &message.to_plain());
         self.combat_recheck(id);
         self.env_sync(id);
+    }
+
+    /// What a new body knows nothing of (`PlayerList.respawn` makes a new player), after death
+    /// and after the credits.
+    fn starts_over(&mut self, id: i32) {
+        self.item_cooldowns.retain(|(who, _), _| *who != id);
+        let Some(p) = self.players.get_mut(&id) else { return };
+        (p.last_damage, p.hurt_by, p.hurt_by_player, p.hurt_mob) = (None, None, None, None);
+        // Breath, burning and freezing start over. (A Java client that still crouches says so again;
+        // for a Bedrock client it stays as it was.)
+        p.env = super::player::Env { sneaking: p.env.sneaking && p.snap.edition == Edition::Bedrock, air_sent: p.env.air_sent, ..Default::default() };
+        (p.dig, p.late_dig, p.dug) = (None, None, Default::default());
+        (p.melee.server_vel, p.melee.owed) = ([0.0; 3], combat::Owed::Nothing);
+        (p.fall_distance, p.invulnerable, p.hurt_time) = (0.0, 0, 0);
     }
 
     fn respawn(&mut self, id: i32) {
@@ -5361,15 +5531,12 @@ impl Sim {
         self.arrivals = self.arrivals.wrapping_add(1);
         let place = Some((self.next_id.wrapping_sub(1), self.arrivals));
         (p.place, p.listed) = (super::player::Place { online: place, level: place }, Default::default());
-        // (A new body knows nothing of the last one's fights.)
-        (p.last_damage, p.hurt_by, p.hurt_by_player, p.hurt_mob) = (None, None, None, None);
         // (`restoreFrom`: the score goes with the inventory.)
         if !keep && p.gamemode != 3 {
             p.score = 0;
         }
-        // Breath, burning and freezing start over. (A Java client that still crouches says so again;
-        // for a Bedrock client it stays as it was.)
-        p.env = super::player::Env { sneaking: p.env.sneaking && p.snap.edition == Edition::Bedrock, air_sent: p.env.air_sent, ..Default::default() };
+        self.starts_over(id);
+        let Some(p) = self.players.get_mut(&id) else { return };
         // It stands, however low the old one had to crouch.
         (p.stance, p.stance_shown) = Default::default();
         // (A Java client whose new body runs on says so again.)
@@ -5382,17 +5549,14 @@ impl Sim {
         p.attrs_sent = p.attrs.iter().filter(|a| a.is_default()).cloned().collect();
         p.attrs_changed = true;
         p.show_attrs();
-        p.scale_now = p.attr(super::attribute::SCALE);
+        // (The new body grows at the end of its first turn.)
+        p.scale_now = 1.0;
         p.health = p.max_health();
         p.absorption = 0.0;
         p.food = 20;
         p.saturation = 5.0;
         p.exhaustion = 0.0;
         p.food_timer = 0;
-        p.fall_distance = 0.0;
-        (p.melee.server_vel, p.melee.owed) = ([0.0; 3], combat::Owed::Nothing);
-        p.invulnerable = 0;
-        p.hurt_time = 0;
         p.emit = Default::default();
         (p.attack_ticker, p.last_held) = (0, 0);
         p.spawn_protection = 60;
@@ -5741,6 +5905,11 @@ impl Sim {
     }
 
     fn save_all_blocking(&mut self) {
+        self.save_all_with(|s| s.save_mobs(false));
+    }
+
+    /// `mobs` saves the entities of each level.
+    fn save_all_with(&mut self, mut mobs: impl FnMut(&mut Sim)) {
         self.adv_save_all();
         self.stats_save_all();
         self.save_maps();
@@ -5749,7 +5918,7 @@ impl Sim {
         self.save_time();
         self.save_stashes(true);
         self.each_level(|s| {
-            s.save_mobs(false);
+            mobs(s);
             s.save_level();
         });
         self.write_aways(true);
@@ -5895,6 +6064,15 @@ fn in_reach(p: &Player, x: i32, y: i32, z: i32, buffer: f64) -> bool {
 
 /// Vanilla `BlockBehaviour.getDestroyProgress`: the fraction of a block mined per tick.
 fn destroy_progress(world: &World, p: &Player, state: u16) -> f32 {
+    progress_of(world, p, state, false)
+}
+
+/// The same for one who stands on dry land.
+fn destroy_progress_at_best(world: &World, p: &Player, state: u16) -> f32 {
+    progress_of(world, p, state, true)
+}
+
+fn progress_of(world: &World, p: &Player, state: u16, best: bool) -> f32 {
     let reg = registry();
     let info = reg.info(state);
     let hardness = info.hardness;
@@ -5922,10 +6100,10 @@ fn destroy_progress(world: &World, p: &Player, state: u16) -> f32 {
     speed *= p.attr(mob::types_gen::attr::BLOCK_BREAK_SPEED) as f32;
     let e = p.eye();
     let head = world.get_block(e[0].floor() as i32, e[1].floor() as i32, e[2].floor() as i32);
-    if is_water(head) {
+    if is_water(head) && !best {
         speed *= p.attr(attribute::SUBMERGED_MINING_SPEED) as f32;
     }
-    if !p.on_ground() {
+    if !p.on_ground() && !best {
         speed /= 5.0;
     }
     let correct = !info.has(flag::REQUIRES_TOOL) || t.is_some_and(|t| t.correct_for_drops(block));

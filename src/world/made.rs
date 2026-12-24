@@ -74,6 +74,7 @@ pub fn write(world: &Path, list: &List) -> io::Result<()> {
     let all: serde_json::Map<String, Value> = list.worlds.iter().map(|(id, m)| (id.clone(), one(m))).collect();
     std::fs::create_dir_all(path.parent().expect("it is in a folder"))?;
     let new = path.with_extension("json.new");
+    crate::backup::gate::pass();
     std::fs::write(&new, serde_json::to_vec_pretty(&json!({"made": list.made, "worlds": all}))?)?;
     std::fs::rename(&new, &path)
 }
@@ -95,7 +96,7 @@ impl Made {
 
 /// Where the files of removed worlds wait to be deleted: next to them, under a name no world
 /// can have.
-const GONE: &str = ".removed-";
+pub const GONE: &str = ".removed-";
 
 /// Where the chunks of the world with this id are.
 pub fn folder(world: &Path, key: &str) -> PathBuf {
@@ -121,6 +122,7 @@ pub fn settle(world: &Path) {
     {
         log::error!("The list of worlds plugins made cannot be saved: {e}");
     }
+    shows_go(world, &mut list);
     for (key, made) in &list.worlds {
         if Dim::from_key(key).is_some() {
             log::error!("A plugin made the world {key}, but a data pack has a dimension of that name now, which is the one that is there");
@@ -134,6 +136,30 @@ pub fn settle(world: &Path) {
         for f in folders(&plugin.path()).filter(|f| f.file_name().to_string_lossy().starts_with(GONE)) {
             let _ = std::fs::remove_dir_all(f.path());
         }
+    }
+}
+
+/// Worlds that recordings were being shown in as the server stopped (`replay::play`).
+fn shows_go(world: &Path, list: &mut List) {
+    use crate::replay::play::WORLDS;
+    let listed = list.worlds.len();
+    list.worlds.retain(|key, _| !key.starts_with(WORLDS));
+    if list.worlds.len() < listed
+        && let Err(e) = write(world, list)
+    {
+        log::error!("The list of worlds cannot be saved: {e}");
+    }
+    let (plugin, name) = WORLDS.split_once(':').expect("a key");
+    let folders = std::fs::read_dir(world.join("dimensions").join(plugin)).into_iter().flatten().flatten();
+    for f in folders.filter(|f| f.file_name().to_string_lossy().starts_with(name)) {
+        let _ = std::fs::remove_dir_all(f.path());
+    }
+}
+
+/// The files of a world that was never listed.
+pub fn forget(world: &Path, key: &str) {
+    if let Err(e) = delete_files(&folder(world, key)) {
+        log::warn!("The files of {key} cannot be deleted: {e}");
     }
 }
 

@@ -297,7 +297,9 @@ pub fn tag_to_json(t: &Tag) -> serde_json::Value {
         Tag::Double(v) => V::from(*v),
         Tag::List(_, l) => V::Array(l.iter().map(tag_to_json).collect()),
         Tag::Compound(c) => V::Object(c.0.iter().map(|(k, v)| (k.to_string(), tag_to_json(v))).collect()),
-        other => V::String(format!("{other:?}")),
+        Tag::ByteArray(l) => V::Array(l.iter().map(|&n| V::from(n as i8)).collect()),
+        Tag::IntArray(l) => V::Array(l.iter().map(|&n| V::from(n)).collect()),
+        Tag::LongArray(l) => V::Array(l.iter().map(|&n| V::from(n)).collect()),
     }
 }
 

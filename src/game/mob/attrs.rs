@@ -51,6 +51,7 @@ pub const SYNCABLE: u64 = {
 };
 
 #[derive(Clone, Debug, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Modifier {
     pub attr: u8,
     pub id: Cow<'static, str>,

@@ -6,6 +6,7 @@ use super::item::ItemStack;
 use super::{Edition, EventTx, PlayerSnapshot, Pos};
 use crate::nbt::{self, Compound, Tag};
 use crate::plugin::Onlookers;
+use std::borrow::Cow;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -164,6 +165,9 @@ pub struct Player {
     pub fall_flying: bool,
     pub fall_fly_ticks: i32,
     pub dig: Option<Dig>,
+    /// Where it last began to dig, and when (`destroyPos`, `destroyProgressStart`): it may still
+    /// finish that when it had given it up. And the cracks others heard of last (`lastSentState`).
+    pub dug: ([i32; 3], u64, i8),
     /// A block the client said it finished before the server agreed: it breaks when its
     /// progress reaches 1, whatever is dug by then (`hasDelayedDestroy`).
     pub late_dig: Option<Dig>,
@@ -267,6 +271,10 @@ pub struct Player {
     pub held_still: bool,
     /// A plugin has their camera (`game::scene`): their body stands still and does nothing.
     pub in_scene: bool,
+    /// Where it is written down what the player gets to see, while a recording is made.
+    pub tape: Option<Arc<crate::replay::record::Tape>>,
+    /// They have left their body behind to watch somebody, or a recording (sim/watch.rs).
+    pub(in crate::game) watching: Option<Box<super::sim::watch::Watching>>,
     /// A plugin took them out of the others' sight: of everyone (`Some(None)`), or of
     /// everyone without a permission.
     pub hidden: Option<Option<String>>,
@@ -289,6 +297,8 @@ pub struct Player {
     pub name_tag: Option<crate::plugin::NameTag>,
     /// How long a message takes there and back, as last measured (milliseconds).
     pub ping: Option<u32>,
+    /// What the anti-cheat knows of how they play (sim/guard.rs).
+    pub guard: Box<super::guard::Guard>,
     /// Everything else from the save file, written back unchanged.
     pub extra: Compound,
     /// Hears every sound of the level, however far (tests of mobs that wander).
@@ -298,10 +308,12 @@ pub struct Player {
 
 /// What a Bedrock player points at (the client's Interact "mouse over"), and the text the
 /// interact button of touch screens was last given (empty: no button).
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Touch {
     pub target: i32,
-    pub text: &'static str,
+    pub text: Cow<'static, str>,
+    /// What a plugin has it say for who points at this player.
+    pub own: Option<Arc<str>>,
 }
 
 /// Where it is saved which of the worlds plugins made the player is in (`Dim::made`).
@@ -625,6 +637,7 @@ impl Player {
             fall_flying: false,
             fall_fly_ticks: 0,
             dig: None,
+            dug: Default::default(),
             late_dig: None,
             using: None,
             attack_ticker: 0,
@@ -665,6 +678,8 @@ impl Player {
             fly_speed: 1.0,
             held_still: false,
             in_scene: false,
+            tape: None,
+            watching: None,
             hidden: None,
             unnoticed_by: Onlookers::empty(),
             language: "en_us".into(),
@@ -676,6 +691,7 @@ impl Player {
             own_weather: None,
             name_tag: None,
             ping: None,
+            guard: Default::default(),
             extra: Compound::new(),
             #[cfg(test)]
             all_ears: false,
@@ -732,7 +748,12 @@ impl Player {
             self.placed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             self.placed_facing.store(pos.yaw.to_bits(), std::sync::atomic::Ordering::Relaxed);
         }
-        let _ = self.tx.send(Arc::new(ev));
+        self.guard.hears(&ev);
+        let ev = Arc::new(ev);
+        if let Some(t) = &self.tape {
+            t.take_shown(self.snap.id, self.snap.dim, &ev);
+        }
+        let _ = self.tx.send(ev);
     }
 
     /// Whether a position the client's connection took after `placed` teleports is from before
@@ -742,6 +763,11 @@ impl Player {
         let stale = placed != self.placed.load(std::sync::atomic::Ordering::Relaxed) && self.stale_moves < 40;
         self.stale_moves = if stale { self.stale_moves + 1 } else { 0 };
         stale
+    }
+
+    /// Whether they are in a recording's world, which has a time and a weather of its own.
+    pub fn at_a_show(&self) -> bool {
+        self.watching.as_ref().is_some_and(|w| matches!(w.what, super::sim::watch::What::Show(_)))
     }
 
     /// Survival or adventure: takes damage, gets hungry, drops what it mines.
@@ -984,6 +1010,17 @@ impl Player {
         (self.xp_level * 7).min(100)
     }
 
+    /// Four points of exhaustion cost one of saturation, or else one of food (`FoodData.tick`).
+    pub fn tires(&mut self, hungrier: bool) {
+        self.exhaustion -= 4.0;
+        if self.saturation > 0.0 {
+            self.saturation = (self.saturation - 1.0).max(0.0);
+        } else if hungrier {
+            self.food = self.food.saturating_sub(1);
+        }
+        self.health_dirty = true;
+    }
+
     /// `LivingEntity.tickDeath`: a second after dying the body is taken out of the world.
     pub fn body_gone(&self) -> bool {
         self.dead && self.death_ticks >= 20
@@ -1129,15 +1166,19 @@ impl Player {
 
     pub fn to_nbt(&self) -> Compound {
         let mut c = self.extra.clone();
-        let p = self.snap.pos;
+        // (Whoever watches something is saved as they were before.)
+        let back = self.watching.as_ref().map(|w| w.back);
+        let p = back.map_or(self.snap.pos, |b| b.pos);
+        let (dim, world) = back.map_or_else(|| (self.snap.dim, self.snap.dim.made()), |b| (b.dim, b.world));
+        let (gamemode, before) = back.map_or((self.gamemode, self.previous_gamemode), |b| (b.gamemode, b.before));
         c.insert("DataVersion", Tag::Int(crate::data::generated::DATA_VERSION));
         c.insert("Pos", Tag::List(6, vec![Tag::Double(p.x), Tag::Double(p.y), Tag::Double(p.z)]));
         c.insert("Rotation", Tag::List(5, vec![Tag::Float(p.yaw), Tag::Float(p.pitch)]));
         // The speed the server knows of (joining sets it to nothing, so it is never read back).
         c.insert("Motion", Tag::List(6, self.melee.server_vel.iter().map(|&v| Tag::Double(v)).collect()));
         c.insert("OnGround", Tag::Byte(self.melee.grounded as i8));
-        c.insert("Dimension", Tag::String(self.snap.dim.key().into()));
-        match self.snap.dim.made() {
+        c.insert("Dimension", Tag::String(dim.key().into()));
+        match world {
             0 => _ = c.remove(WORLD_NUMBER),
             n => c.insert(WORLD_NUMBER, Tag::Long(n as i64)),
         }
@@ -1193,8 +1234,8 @@ impl Player {
         c.insert("XpP", Tag::Float(self.xp_progress));
         c.insert("XpTotal", Tag::Int(self.xp_total));
         c.insert("Score", Tag::Int(self.score));
-        c.insert("playerGameType", Tag::Int(self.gamemode as i32));
-        match self.previous_gamemode {
+        c.insert("playerGameType", Tag::Int(gamemode as i32));
+        match before {
             Some(g) => c.insert("previousPlayerGameType", Tag::Int(g as i32)),
             None => {
                 c.remove("previousPlayerGameType");
@@ -1283,6 +1324,7 @@ pub fn write_file(path: &Path, c: &Compound) -> std::io::Result<()> {
     gz.write_all(&raw)?;
     let bytes = gz.finish()?;
     let tmp = path.with_extension("dat_tmp");
+    crate::backup::gate::pass();
     std::fs::write(&tmp, &bytes)?;
     if path.exists() {
         let _ = std::fs::rename(path, path.with_extension("dat_old"));

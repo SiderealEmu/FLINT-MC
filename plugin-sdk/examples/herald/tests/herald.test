@@ -1,0 +1,17 @@
+before every test
+  Alex joins as an operator
+  Alex runs /herald listen
+  Alex sees "Alex hears of everything now."
+
+test A ride is told of
+  console runs /summon minecraft:pig 2 -60 0 {NoAI:1b,equipment:{saddle:{id:"minecraft:saddle"}}}
+  Alex uses @e[type=pig]
+  Alex sees "pig"
+  check entity @e[type=pig,nbt={NoAI:1b}]
+
+test What is forbidden does not happen
+  Alex runs /herald forbid containers
+  Alex sees "containers is forbidden."
+  console runs /setblock 2 -60 0 minecraft:barrel
+  Alex uses 2 -60 0 on the west
+  Alex sees "but that is forbidden"

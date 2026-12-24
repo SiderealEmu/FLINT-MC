@@ -370,6 +370,14 @@ class Bot(javabot.Client):
                 v, j = rvi(d, j)
             elif t == 3:
                 v, j = f'{struct.unpack_from(">f", d, j)[0]:.4g}', j + 4
+            elif t in (5, 6):
+                j += t == 6
+                v, j = text(d, j) if t == 5 or d[j - 1] else (None, j)
+            elif t == 17 and all(d[j + 1 + 5 * i] == 28 for i in range(d[j])):
+                # (Effects, each a colour.)
+                v, j = d[j:j + 1 + 5 * d[j]].hex(), j + 1 + 5 * d[j]
+                out.append(f'{self.ent(e)} {key}:t{t}={v}')
+                continue
             else:
                 out.append(f'{self.ent(e)} {key}:t{t}={d[j:-1].hex()}')
                 break

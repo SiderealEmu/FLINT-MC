@@ -39,5 +39,21 @@ The version that was the newest becomes one of the older ones:
   javac -d /tmp/dec -cp "$libs" tools/older/Decode.java
   java -Xmx2g -cp "/tmp/dec:$libs" Decode /tmp/turned/776.bin
   ```
+
+  `DecodeOld.java` does the same for the versions before 1.20.5, and also asks every item for
+  its tooltip. The clients before 26.1 have no names of their own: give theirs back to
+  `client.jar` first, the way `prepare.sh` does it for the server (with `client_mappings`).
+- A packet whose numbers changed places or meaning, and not its length, reads well and is wrong
+  all the same. `values.py` finds those: with the word `values` both decoders print the plain
+  values of every packet (compile `Values.java` with them), and it holds those of an old game
+  against those of the newest, which reads the recording as it is:
+
+  ```sh
+  java -cp "/tmp/dec:$libs" Decode /tmp/turned/776.bin values > /tmp/turned/776.txt
+  python3 -I tools/older/values.py /tmp/turned 779 776
+  ```
+
+  Each kind of difference comes once. Most are right (a field that is new, an angle in fewer
+  steps); look at each that you cannot explain.
 - `tools/java_client/` runs the real game of any version without a screen, joins a server with
   it and plays with mouse and keys (`play.sh`).

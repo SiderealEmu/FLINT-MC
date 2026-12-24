@@ -89,7 +89,7 @@ pub(super) struct Mobs {
     piston: HashMap<i32, [f64; 3]>,
     piston_tick: u64,
     /// Entity region files (opened on first use).
-    store: Option<mob::store::Store>,
+    pub(super) store: Option<mob::store::Store>,
     /// Chunks whose saved entities are being read or are in the world.
     chunks: FxHashMap<(i32, i32), Saved>,
     /// Where the players of this level were when idle mobs were last asked whether they stay.
@@ -1090,13 +1090,8 @@ impl Sim {
         // Displays stay shown and hear only what changed (their changes are animated), and
         // so do mannequins (map makers pose them with /data merge).
         let inert = mob::decor::display::is_inert(old.ty, old.t.base) || old.ty == mob::types_gen::id::MANNEQUIN;
-        // Which wall it hangs on and the like only comes with the spawn packet.
-        let hangs = |m: &Mob| mob::decor::hang(m).map(|h| h.pos);
-        let stays = m.b.spawn_data(&m) == old.b.spawn_data(old) && hangs(&m) == hangs(old);
         if inert {
             mob::decor::display::carry_over(old, &mut m);
-        } else if !stays {
-            m.tracker = track::Tracker::start(&m);
         } else if let Some(old) = self.mobs.list.remove(&id) {
             mob::save::carry_on(*old, &mut m);
         }
@@ -1109,17 +1104,6 @@ impl Sim {
         self.raider_entered(id);
         if inert {
             self.resolve_display_text(id);
-        }
-        if inert || stays {
-            return true;
-        }
-        for (pid, seen) in self.mobs.seen.iter_mut() {
-            if let Ok(at) = seen.binary_search(&id) {
-                seen.remove(at);
-                if let Some(p) = self.players.get(pid) {
-                    p.send(Event::MobsHidden(vec![id]));
-                }
-            }
         }
         true
     }
@@ -1568,8 +1552,10 @@ impl Sim {
                     self.set_block(x, y, z, state, true);
                     region.invalidate(x, z);
                 }
-                Action::DestroyBlock { pos: [x, y, z], drop, .. } => {
+                Action::DestroyBlock { pos: [x, y, z], drop, by } => {
+                    let noted = self.noted_as_mob(by);
                     self.destroy_block_world([x, y, z], drop, 512);
+                    self.noted_back(noted);
                     region.invalidate(x, z);
                 }
                 Action::Sound { java, bedrock, pos, volume, pitch, source, mob, block } => match mob {
@@ -1813,6 +1799,7 @@ impl Sim {
                 Action::SoundExcept { except, java, bedrock, pos, volume, pitch } => {
                     let java_player = self.players.get(&except).is_some_and(|p| p.snap.edition == crate::game::Edition::Java);
                     let ev = Arc::new(Event::Sound { java, bedrock, pos, volume, pitch });
+                    self.players.overhear(&ev);
                     for (pid, p) in &self.players {
                         if (*pid != except || !java_player) && super::in_earshot(p, &ev) {
                             let _ = p.tx.send(ev.clone());
@@ -1913,7 +1900,9 @@ impl Sim {
                 }
                 Action::TakeBlock { by, pos, state } => {
                     if self.world.get_block(pos[0], pos[1], pos[2]) == state && self.mobs.list.get(&by).is_some_and(|m| m.alive()) {
+                        let noted = self.noted_as_mob(by);
                         self.remove_block(pos, false);
+                        self.noted_back(noted);
                         region.invalidate(pos[0], pos[2]);
                         let held = crate::data::blocks::registry().block_of(state).default;
                         // Only a block that is gone is carried off (a plugin may have kept it).
@@ -1923,7 +1912,11 @@ impl Sim {
                         }
                     }
                 }
-                Action::PlaceCarried { by, pos, state } => self.place_carried(by, pos, state, &region),
+                Action::PlaceCarried { by, pos, state } => {
+                    let noted = self.noted_as_mob(by);
+                    self.place_carried(by, pos, state, &region);
+                    self.noted_back(noted);
+                }
                 Action::Fight(ev) => self.fight_event(ev),
                 Action::Mount { passenger, vehicle, force } => self.mount(passenger, vehicle, force),
                 Action::Dismount { id } => self.stop_riding(id),

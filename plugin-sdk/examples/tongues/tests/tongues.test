@@ -1,0 +1,6 @@
+test Everybody is greeted in the language of their game
+  Alex joins speaking de_de
+  Alex sees "Willkommen"
+  Steve joins speaking en_us
+  Steve sees "Welcome"
+  Steve does not see "Willkommen"
