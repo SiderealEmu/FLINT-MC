@@ -338,13 +338,7 @@ impl Sim {
             let at = |i: u32| -> P { [pr.cx * 16 + (i & 15) as i32, pr.min_y + (i >> 8) as i32, pr.cz * 16 + ((i >> 4) & 15) as i32] };
             for (&i, data) in &pr.extra.block_entities {
                 if let Some(data) = data {
-                    let p = at(i);
-                    let mut c = data.clone();
-                    let id = c.str("id").unwrap_or("").trim_start_matches("minecraft:").to_string();
-                    c.remove("id");
-                    if !id.is_empty() {
-                        self.world.set_block_entity(p[0], p[1], p[2], &id, c);
-                    }
+                    self.placed_data(at(i), data);
                 }
             }
             for &(i, s, delay) in &pr.extra.block_ticks {

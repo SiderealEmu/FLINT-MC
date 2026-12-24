@@ -226,6 +226,8 @@ pub(super) struct CmdState {
     pub tick: tick::TickRate,
     /// Spectators looking through another entity (`/spectate`): player -> target.
     pub cameras: HashMap<i32, i32>,
+    /// Those of them whose clients do not know their target yet: they are told once they do.
+    pub cameras_due: Vec<i32>,
     /// Data packs, functions, function tags and scheduled calls.
     pub fns: functions::Functions,
     /// Advancements and online players' progress.
@@ -400,6 +402,7 @@ impl CmdState {
             borders,
             tick: tick::TickRate::default(),
             cameras: HashMap::new(),
+            cameras_due: Vec::new(),
             fns,
             adv: advcmd::Advancements::new(),
             stopwatches: stopwatch::Stopwatches::load(dir),

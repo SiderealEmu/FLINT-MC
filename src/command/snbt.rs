@@ -78,7 +78,7 @@ impl Plain<'_> {
 
     fn map(&mut self, depth: u32) -> Option<Tag> {
         self.pos += 1;
-        let mut all: Vec<(String, Tag)> = Vec::new();
+        let mut all = Compound::new();
         loop {
             let key = match self.next()? {
                 '}' => {
@@ -93,15 +93,12 @@ impl Plain<'_> {
             }
             self.pos += 1;
             let v = self.value(depth)?;
-            match all.iter_mut().find(|(k, _)| *k == key) {
-                Some(slot) => slot.1 = v,
-                None => all.push((key, v)),
-            }
+            all.insert(key, v);
             if !self.more('}')? {
                 break;
             }
         }
-        Some(Tag::Compound(Compound::of(all)))
+        Some(Tag::Compound(all))
     }
 
     fn list(&mut self, depth: u32) -> Option<Tag> {

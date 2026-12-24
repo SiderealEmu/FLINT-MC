@@ -77,10 +77,10 @@ class Pack:
 def unordered(x):
     """Effects and enchantments lie in tables by address in vanilla, another order in each run: the
     particles of a mob's effects (17: how many, each 1c and a colour) and an item's enchantments (0d:
-    how many, each a number and a level) are put in order here. A display that is not turned (0d28,
-    0e28) says so if it was summoned otherwise and changed at once: Flint tells only what it is."""
+    how many, each a number and a level) are put in order here. A display that is not turned (13,
+    14) says so if it was summoned otherwise and changed at once: Flint tells only what it is."""
     in_order = lambda m, size: m[1] + "".join(sorted(m[2][i:i + size] for i in range(0, len(m[2]), size)))
-    x = re.sub(r"0[de]280{24}3f800000", "", x)
+    x = re.sub(r" ?1[34]:t40=0{24}3f800000", "", x)
     x = re.sub(r"(t17=0[2-9])((?:1cff[0-9a-f]{6}){2,})", lambda m: in_order(m, 10), x)
     return re.sub(r"(0d0([2-9]))([0-9a-f]+)", lambda m: m[1] + "".join(sorted(m[3][i:i + 4] for i in range(0, 4 * int(m[2]), 4))) + m[3][4 * int(m[2]):] if x.startswith("set_equipment") else m[0], x)
 
@@ -118,7 +118,7 @@ class Watcher(tf.Bot):
 
     def heard(self):
         now, self.now = self.now, {}
-        for e in now.values():
+        for e in list(now.values()):  # (The listener may just be at its last word.)
             gone, new = e.pop("gone", None), e.pop("new", None)
             if gone and new:
                 continue
@@ -132,7 +132,7 @@ class Watcher(tf.Bot):
 
 class Side:
     def __init__(self, name, rcon, game, pack):
-        self.name, self.r, self.pack, self.long = name, cf.Rcon(rcon), pack, {}
+        self.name, self.r, self.pack, self.long, self.away = name, cf.Rcon(rcon), pack, {}, False
         for c in ("tick unfreeze", "tick rate 20", "gamerule advance_time false", "gamerule advance_weather false", "gamerule spawn_mobs false", "gamerule random_tick_speed 0", "gamerule respawn_radius 0", "gamerule immediate_respawn true",
                   "gamerule natural_health_regeneration false", "gamerule spawn_phantoms false", "gamerule max_command_sequence_length 20000", "time set 18000", "weather clear 1000000", "difficulty normal", "setworldspawn 0 -60 0", "forceload add -16 -16 15 15"):
             self.r.cmd(c)
@@ -170,6 +170,12 @@ class Side:
         b = self.bot
         self.seq += 1
         if isinstance(act, str):
+            if len(act) > 1400:  # (Vanilla's RCON takes no longer ones: by way of a storage.)
+                line, given = act[:-1].split(" {", 1)
+                given = given.split(",")
+                for i in range(0, len(given), 40):
+                    self.r.cmd("data merge storage play:arguments {" + ",".join(given[i:i + 40]) + "}")
+                act = line + " with storage play:arguments"
             return self.r.cmd(act)
         if b.gone:
             return ""
@@ -299,6 +305,14 @@ class Side:
         for t in re.findall(r"tag\(s\): (.*)", r("tag Ann list")):
             for name in t.split(", "):
                 r(f"tag Ann remove {name}")
+        if self.away:
+            r("kick Ann")
+            for _ in range(200):
+                if self.bot.gone:
+                    break
+                time.sleep(0.01)
+            self.step(2)
+            r("scoreboard players reset *")
         for s in self.pack.storages:
             said = r(f"data get storage {s}")
             if "{" in said:
@@ -307,6 +321,9 @@ class Side:
         for b in re.findall(r"\[([^\]]+)\]", r("bossbar list")):
             r(f"bossbar remove {b}")
         r("function #minecraft:load")
+        if self.away:
+            self.join()
+            r("advancement revoke Ann everything")
         self.do(("hold", 0))
         self.step(20)
         self.look()
@@ -396,6 +413,12 @@ def chance(line):
     return re.match(r"(remove_entities|set_entity_data|take_item_entity|add_entity) (item|experience_orb)\b|set_entity_data me 18=|Experience Orb ", line)
 
 
+def orbs(name, line):
+    """How much of the experience of something killed or mined Ann has by now: players pick orbs up
+    in a frozen game too, so that hangs on how long each server took over the last commands."""
+    return re.search(r"blow|killed|gone|mined|broken", name) and re.match(r'\W*(Score|XpTotal|XpLevel|XpP)\b', line)
+
+
 def masked(x):
     return re.sub(r"-?\d+(\.\d+)?(E-?\d+)?", "#", x)
 
@@ -417,20 +440,25 @@ def main():
     p.add_argument("-s", type=int, default=1)
     p.add_argument("-o", default="", help="only these functions")
     p.add_argument("-a", action="store_true", help="only functions")
+    p.add_argument("-x", default="", help="storages not to look at (too large to be printed at every step)")
     p.add_argument("-v", action="store_true")
     a = p.parse_args()
+    # (A bot that is thrown out is no news here.)
+    threading.excepthook = lambda e: issubclass(e.exc_type, (EOFError, OSError)) or sys.excepthook(e.exc_type, e.exc_value, e.exc_traceback)
     sys.stdout.reconfigure(line_buffering=True)
     tf.Bot.names = {v["protocol_id"]: k.removeprefix("minecraft:") for k, v in json.load(open(f"{a.reports}/packets.json"))["play"]["clientbound"].items()}
     for reg, v in json.load(open(f"{a.reports}/registries.json")).items():
         tf.Bot.kinds[reg.removeprefix("minecraft:")] = {e["protocol_id"]: n for n, e in v["entries"].items()}
     javabot.HOST = "127.0.0.1"
     pack = Pack(a.packs)
+    pack.storages -= set(a.x.split(","))
     pool = concurrent.futures.ThreadPoolExecutor(2)
     sides = list(pool.map(lambda i: Side(("vanilla", "flint")[i], a.ports[i], a.ports[i + 2], pack), (0, 1)))
     both = lambda f: list(pool.map(f, sides))  # noqa: E731
     # The worlds were not made at the same moment: the younger one catches up, for packs that count.
+    # (And then some: packs begin a few seconds after they see a player.)
     ages = both(lambda s: s.now())
-    both(lambda s: s.step(max(ages) - ages[sides.index(s)]) if s.now() < max(ages) else None)
+    both(lambda s: s.step(max(ages) + 130 - ages[sides.index(s)]))
     r = random.Random(a.s)
     todo = [] if a.a or a.o else list(scenes(r))
     names = sorted(pack.functions)
@@ -438,7 +466,14 @@ def main():
     todo += [(f"function {n}", [f"execute as Ann at @s run function {n}{pack.arguments(n)}"]) for n in names]
     both(lambda s: s.reset())
     began, told, count = time.time(), collections.Counter(), 0
-    at_start = differing(*both(lambda s: s.play([])))
+    # (Players' ticks go on while the storages are emptied one by one: once more, then.)
+    for _ in range(3):
+        at_start = differing(*both(lambda s: s.play([])))
+        if not at_start:
+            break
+        for s in sides:  # (From now on with nobody there.)
+            s.away = True
+        both(lambda s: s.reset())
     if at_start:
         report("at the start", at_start, told)
     before = []
@@ -469,7 +504,7 @@ def main():
             steady = set.intersection(*(set(d) for d in theirs))
             LOOSE.update(k for k in found if k.startswith(("scores of ", "storage ")) and len(mine[k]) > 1)
             kept = {k: theirs[-1][k] for k in steady if not (len(mine[k]) > 1 and masked(theirs[-1][k][1]) in {masked(x) for x in mine[k]})}
-            kept = {k: x for k, x in kept.items() if not all(chance(y) for z in lines_apart(k, *x) for y in z)}
+            kept = {k: x for k, x in kept.items() if not all(chance(y) or orbs(name, y) for z in lines_apart(k, *x) for y in z)}
             if kept or not past and not before:
                 break
         if kept:

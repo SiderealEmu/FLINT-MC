@@ -689,11 +689,17 @@ pub(crate) fn read_gzip_nbt(path: &Path) -> io::Result<Compound> {
 }
 
 pub(crate) fn write_gzip_nbt(path: &Path, c: &Compound) -> io::Result<()> {
+    // (The copy shares all there is with what the game goes on with.)
+    let c = c.clone();
+    crate::files::write_made(path, move || gzip_nbt(&c))
+}
+
+/// What a file with this data holds.
+pub(crate) fn gzip_nbt(c: &Compound) -> Vec<u8> {
     let mut raw = Vec::new();
     nbt::write_root(c, &mut raw);
     let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
-    gz.write_all(&raw)?;
-    crate::files::write(path, gz.finish()?)
+    gz.write_all(&raw).and_then(|()| gz.finish()).expect("memory takes it all")
 }
 
 /// Write vanilla saved data: `data/minecraft/<name>.dat` = `{data: ..., DataVersion}`.
