@@ -1614,3 +1614,40 @@ fn plugins_shoot_wear_and_rest_items() {
     assert_eq!(s.item_in_use(id).map(|u| u.item.id), Some("minecraft:bread".into()));
     assert!(s.set_item_cooldown(id, "minecraft:breat", 1).is_err() && s.set_item_cooldown(987_654, "minecraft:bread", 1).is_err());
 }
+
+/// Whoever stands near a place is found there, whatever it is and wherever it went. (`ids_near`
+/// itself holds what it finds to a look at everything.)
+#[test]
+fn entities_near_a_place_are_found_without_a_look_at_all_others() {
+    let mut s = sim("plugin_near");
+    let (player, _rx) = join(&mut s, [3.0, -60.0, 3.0]);
+    let mut rng = fastrand::Rng::with_seed(5);
+    let spot = |rng: &mut fastrand::Rng| [rng.f64() * 200.0 - 100.0, rng.f64() * 60.0 - 60.0, rng.f64() * 200.0 - 100.0];
+    let mut ids = Vec::new();
+    for i in 0..400 {
+        let kind = ["pig", "marker", "ghast", "item_display", "interaction", "armor_stand", "painting", "arrow", "ender_dragon", "oak_boat"][i % 10];
+        ids.extend(s.summon_nbt(kind, spot(&mut rng), &Default::default()));
+        ids.push(s.spawn_primed_tnt(spot(&mut rng), None, Some(400)));
+    }
+    let near = |s: &mut Sim, [x, y, z]: [f64; 3], radius: f64| {
+        let at = pl::Location { dimension: pl::Dimension::Overworld, x, y, z, yaw: 0.0, pitch: 0.0 };
+        s.entities_near(at, radius).iter().map(|e| e.id).collect::<Vec<_>>()
+    };
+    let mut found = 0;
+    for round in 0..200 {
+        let (id, mut to) = (ids[rng.usize(0..ids.len())], spot(&mut rng));
+        if let Some(m) = s.mobs.list.get_mut(&id) {
+            // (What hangs on a wall stays there.)
+            if m.t.is_a(crate::game::mob::types_gen::base::BLOCKATTACHEDENTITY) { to = m.pos } else { m.pos = to }
+            m.removed = round % 9 == 0;
+        } else if let Some(e) = s.entities.get_mut(&id) {
+            e.pos = to;
+        }
+        for radius in [0.0, 1.5, 16.0, 64.0, 512.0] {
+            found += near(&mut s, spot(&mut rng), radius).len();
+        }
+        assert_eq!(near(&mut s, to, 0.01).contains(&id), !s.mobs.list.get(&id).is_some_and(|m| m.removed));
+    }
+    assert!(found > 1000, "{found}");
+    assert!(near(&mut s, [3.0, -60.0, 3.0], 0.5).contains(&player));
+}
