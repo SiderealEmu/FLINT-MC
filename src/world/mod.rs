@@ -164,6 +164,8 @@ pub struct LiveChunk {
     walks: RwLock<Option<Arc<walks::Walks>>>,
     /// The number of its last change (`World::edits`).
     edit: AtomicU64,
+    /// The one with which its light last changed, or it came.
+    lit: AtomicU64,
     /// The `edit` after which its contents were laid out in cubes (`Chunk::settle`), or one
     /// of `FRESH` and `STAYING`.
     settled: AtomicU64,
@@ -237,6 +239,7 @@ impl LiveChunk {
             sites: Default::default(),
             walks: RwLock::new(None),
             edit: AtomicU64::new(0),
+            lit: AtomicU64::new(0),
             settled: AtomicU64::new(FRESH),
             in_passing: AtomicBool::new(false),
             ticking: Default::default(),
@@ -1504,11 +1507,13 @@ impl World {
         let found = if generated { Vec::new() } else { find_tickers(&chunk) };
         let portals = if generated { Vec::new() } else { find_portals(pos, &chunk) };
         let inhabited = chunk.extra.long("InhabitedTime").unwrap_or(0).max(0) as u64;
+        let came = self.next_edit();
         let live = Arc::new(LiveChunk {
             inhabited: AtomicU64::new(inhabited),
             generated: AtomicBool::new(generated),
             dirty: AtomicBool::new(dirty),
-            edit: AtomicU64::new(self.next_edit()),
+            edit: AtomicU64::new(came),
+            lit: AtomicU64::new(came),
             ..LiveChunk::new(chunk, self.look_at_clock())
         });
         w.insert(pos, live.clone());
@@ -2336,6 +2341,26 @@ impl World {
         self.edits.load(Ordering::Acquire)
     }
 
+    /// The number of the last change so far, without the light that is still to follow from it:
+    /// that gets a later one.
+    #[inline]
+    pub fn edits_begun(&self) -> u64 {
+        self.edits.load(Ordering::Acquire)
+    }
+
+    /// Whether a loaded chunk's light has changed since then.
+    pub fn light_since(&self, pos: ChunkPos, edit: u64) -> bool {
+        self.light_up_around(pos);
+        self.shards[pos.shard()].read().get(&pos).is_some_and(|l| l.lit.load(Ordering::Acquire) > edit)
+    }
+
+    /// Whether a loaded chunk has light that a client forgets with the chunks around it
+    /// (`encode::has_light_from_beside`).
+    pub fn light_from_beside(&self, pos: ChunkPos) -> bool {
+        self.light_up_around(pos);
+        self.loaded(pos).is_some_and(|l| encode::has_light_from_beside(&l.chunk.read()))
+    }
+
     /// Whether a chunk is as it was at a change's number: not loaded then and now, or loaded and
     /// not changed since.
     pub fn same_since(&self, pos: ChunkPos, loaded: bool, edit: u64) -> bool {
@@ -2537,6 +2562,16 @@ impl World {
         let li = |y: i32| (((y - min_y()).clamp(-16, height() + 15) >> 4) + 1) as usize;
         let mut out = Vec::with_capacity(4200);
         encode::java_block_light(&chunk, li(lo_y), li(hi_y), &mut out);
+        Some(out)
+    }
+
+    /// All of a loaded chunk's light as the body of a Java light update.
+    pub fn java_light(&self, pos: ChunkPos) -> Option<Vec<u8>> {
+        self.light_up_around(pos);
+        let slot = self.loaded(pos)?;
+        let chunk = slot.chunk.read();
+        let mut out = Vec::with_capacity(16 << 10);
+        encode::java_all_light(&chunk, &mut out);
         Some(out)
     }
 
