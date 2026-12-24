@@ -148,8 +148,8 @@ fn lava_sets_fire_to_wood_nearby() {
         s.command_setblock([10 + dx, -60, dz], "stone");
     }
     for _ in 0..300 {
-        s.lava_random_tick(lava, [0, -60, 0]);
-        s.lava_random_tick(lava, [10, -60, 0]);
+        s.lava_random_tick([0, -60, 0], &mut crate::game::mob::Rng::seeded(fastrand::u64(..)));
+        s.lava_random_tick([10, -60, 0], &mut crate::game::mob::Rng::seeded(fastrand::u64(..)));
     }
     assert!(count(&s, [-2, -60, -2], [2, -57, 2], "fire") > 0, "lava lights the planks");
     assert_eq!(count(&s, [8, -60, -2], [12, -57, 2], "fire"), 0, "but not stone");

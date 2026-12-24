@@ -119,7 +119,7 @@ impl ChunkTicks {
 pub struct LevelTicks {
     chunks: HashMap<ChunkPos, ChunkTicks>,
     /// The next trigger tick of each chunk with pending ticks.
-    next: HashMap<ChunkPos, u64>,
+    next: rustc_hash::FxHashMap<ChunkPos, u64>,
     /// Collected this tick and not run yet (for `willTickThisTick`).
     this_tick: HashSet<([i32; 3], TickType)>,
 }
@@ -190,10 +190,10 @@ impl LevelTicks {
         self.chunks.get(&ChunkPos::of_block(pos[0], pos[2])).is_some_and(|c| c.keys.contains(&(pos, ty)) || c.waiting.iter().flat_map(|w| w.iter()).any(|t| t.pos == pos && t.ty == ty))
     }
 
-    /// Chunks whose first tick is due at `now`: the ones `collect` asks `ticking` about.
-    fn due_chunks(&self, now: u64) -> Vec<ChunkPos> {
-        let due = |cp: &ChunkPos| self.chunks.get(cp).and_then(|c| c.peek()).is_some_and(|h| h.trigger <= now);
-        self.next.iter().filter(|&(cp, &next)| next <= now && due(cp)).map(|(&cp, _)| cp).collect()
+    /// The chunks that may have a tick due at `now`, of those that are `near`. (Far from all players
+    /// there may be thousands that wait for one to come.)
+    fn due_chunks(&self, now: u64, near: &dyn Fn(ChunkPos) -> bool) -> Vec<ChunkPos> {
+        self.next.iter().filter(|&(&cp, &next)| next <= now && near(cp)).map(|(&cp, _)| cp).collect()
     }
 
     /// Collect the ticks due at `now` in chunks that `ticking` accepts, in vanilla's run order.
@@ -201,17 +201,13 @@ impl LevelTicks {
         let mut heap = BinaryHeap::new();
         let mut stale = Vec::new();
         for (&cp, next) in self.next.iter_mut() {
-            if *next > now {
+            if *next > now || !ticking(cp) {
                 continue;
             }
             match self.chunks.get(&cp).and_then(|c| c.peek()) {
                 None => stale.push(cp),
                 Some(h) if h.trigger > now => *next = h.trigger,
-                Some(h) => {
-                    if ticking(cp) {
-                        heap.push(Head(h.priority, h.sub, cp));
-                    }
-                }
+                Some(h) => heap.push(Head(h.priority, h.sub, cp)),
             }
         }
         for cp in stale {
@@ -380,13 +376,13 @@ impl Ticks {
         self.level(k).this_tick.remove(&(t.pos, t.ty));
     }
 
-    /// Chunks with ticks due at `now`. Work out which of them tick (that reads the world's
+    /// The chunks `near` that may have ticks due at `now`. Work out which of them tick (that reads the world's
     /// chunk locks) before `collect`, with the ticks lock released: World::insert takes a chunk
     /// lock and then the ticks lock, so asking the world inside `collect` can deadlock.
-    pub fn due_chunks(&self, k: Kind, now: u64) -> Vec<ChunkPos> {
+    pub fn due_chunks(&self, k: Kind, now: u64, near: &dyn Fn(ChunkPos) -> bool) -> Vec<ChunkPos> {
         match k {
-            Kind::Block => self.blocks.due_chunks(now),
-            Kind::Fluid => self.fluids.due_chunks(now),
+            Kind::Block => self.blocks.due_chunks(now, near),
+            Kind::Fluid => self.fluids.due_chunks(now, near),
         }
     }
 
@@ -396,7 +392,7 @@ impl Ticks {
 
     /// Whether a tick of one of these kinds of blocks is due.
     pub fn block_due(&self, now: u64, kind: impl Fn(u16) -> bool) -> bool {
-        self.blocks.due_chunks(now).iter().filter_map(|c| self.blocks.chunks.get(c)).any(|c| c.iter().any(|t| t.trigger <= now && kind(t.ty)))
+        self.blocks.due_chunks(now, &|_| true).iter().filter_map(|c| self.blocks.chunks.get(c)).any(|c| c.iter().any(|t| t.trigger <= now && kind(t.ty)))
     }
 
     pub fn end_tick(&mut self) {

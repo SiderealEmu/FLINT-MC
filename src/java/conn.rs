@@ -10,6 +10,7 @@ use crate::data::{self, generated as ids};
 use crate::game::command_out::{CmdEvent, TeamInfo};
 use crate::game::{ClientAsk, DamageKind, DebugOf, Dig, Edition, EntityKind, EntitySnapshot, EntityToldAt, Event, EventRx, GameHandle, PlayerSnapshot, Pos, ToGame, inventory};
 use crate::net::buf::{Put, Reader};
+use crate::net::pace::Pace;
 use crate::plugin::{content, mods};
 use crate::world::{ChunkPos, view::View};
 use crate::world::dim::Dim;
@@ -276,6 +277,11 @@ impl tokio::io::AsyncWrite for Sock {
     }
 }
 
+/// How long a client may take nothing of what it is sent (as long as vanilla waits for a word),
+/// and the bytes a second that the slowest line still takes.
+const WRITE_PATIENCE: Duration = Duration::from_secs(30);
+const SLOWEST_LINE: u64 = 32 * 1024;
+
 struct Conn {
     sock: Sock,
     rd: FrameReader,
@@ -284,13 +290,20 @@ struct Conn {
     /// words it gets when the connection ends (conn/farewell.rs).
     stage: Stage,
     last: Option<i32>,
+    /// How much of what the client says is listened to at once.
+    pace: Pace,
+    /// Whole packets are left in `rd` that its pace did not allow to read yet.
+    behind: bool,
 }
 
 impl Conn {
     async fn flush(&mut self) -> io::Result<()> {
         if !self.wr.out.is_empty() {
             self.wr.seal().await;
-            self.sock.write_all(&self.wr.out).await?;
+            // Someone who takes nothing any more would be waited for without end, and what
+            // happens around them meanwhile piles up.
+            let patience = WRITE_PATIENCE + Duration::from_secs(self.wr.out.len() as u64 / SLOWEST_LINE);
+            tokio::time::timeout(patience, self.sock.write_all(&self.wr.out)).await.map_err(|_| io::Error::from(io::ErrorKind::TimedOut))??;
             self.wr.after_flush();
         }
         Ok(())
@@ -299,9 +312,13 @@ impl Conn {
     /// Read until one full packet is available; returns (id, payload).
     async fn read_packet(&mut self) -> io::Result<(i32, Vec<u8>)> {
         self.last = None;
+        while let Some(wait) = self.pace.wait() {
+            tokio::time::sleep(wait).await;
+        }
         loop {
             if let Some((id, body)) = self.next()? {
                 self.last = Some(id);
+                self.pace.spend(10.0, body.len());
                 return Ok((id, body));
             }
             let start = self.rd.buf.len();
@@ -329,6 +346,11 @@ impl Conn {
         }
     }
 
+    /// Whether an older client's packet became several, and some of them are still to come.
+    fn halfway(&self) -> bool {
+        self.wr.older.as_ref().is_some_and(|o| !o.waiting.is_empty())
+    }
+
     /// The protocol the client speaks.
     fn protocol(&self) -> i32 {
         self.wr.older.as_ref().map_or(super::PROTOCOL, |o| o.protocol())
@@ -345,7 +367,8 @@ impl Conn {
     }
 }
 
-pub async fn handle(sock: TcpStream, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle, shared: Arc<Shared>) -> io::Result<()> {
+/// `ticket`: its place among those who are not in the game.
+pub async fn handle(sock: TcpStream, peer: SocketAddr, cfg: Arc<Config>, game: GameHandle, shared: Arc<Shared>, ticket: crate::net::door::Ticket) -> io::Result<()> {
     // Plugin items come with a resource pack, which Java clients fetch over HTTP: Flint
     // serves it on this same port, so a download can arrive here instead of the game.
     // So does the look of the other edition (`looks`).
@@ -354,8 +377,8 @@ pub async fn handle(sock: TcpStream, peer: SocketAddr, cfg: Arc<Config>, game: G
     }
     let local = sock.local_addr().ok();
     // A live update waits for connections that are logging in to reach the game.
-    let logging_in = crate::upgrade::login();
-    let mut c = Conn { sock: Sock::Tcp(sock), rd: FrameReader::new(), wr: FrameWriter::new(cfg.compression_level), stage: Stage::Login, last: None };
+    let logging_in = crate::upgrade::login_with(Some(ticket));
+    let mut c = Conn { sock: Sock::Tcp(sock), rd: FrameReader::new(), wr: FrameWriter::new(cfg.compression_level), stage: Stage::Login, last: None, pace: Pace::default(), behind: false };
 
     // Vanilla's `LegacyQueryHandler` looks at the first bytes a connection sends: a pre-1.7
     // server list ping starts with 0xFE and gets the old kick-packet answer.
@@ -732,6 +755,7 @@ async fn log_in(c: &mut Conn, peer: SocketAddr, cfg: &Config, game: &GameHandle,
         c.wr.set_threshold(cfg.java.compression_threshold as usize);
     }
     c.stage = Stage::Configuration;
+    c.rd.logged_in();
     Ok(Account { name, uuid, properties, trip })
 }
 
@@ -836,6 +860,7 @@ async fn configure(c: &mut Conn, peer: SocketAddr, cfg: &Config, shared: &Shared
     }
     let mut current: Option<CfgTask> = None;
     let mut keep_alive: Option<i64> = None;
+    let mut told_registries = false;
     loop {
         // `ServerCommonPacketListenerImpl.keepConnectionAlive`: a player reading the code of
         // conduct or downloading the pack takes as long as it takes, but answers meanwhile.
@@ -855,6 +880,9 @@ async fn configure(c: &mut Conn, peer: SocketAddr, cfg: &Config, shared: &Shared
         };
         let mut next_task = false;
         match id {
+            sb::CFG_SELECT_KNOWN_PACKS if std::mem::replace(&mut told_registries, true) => {
+                return Err(farewell::illegal("Unexpected request for task finish"));
+            }
             sb::CFG_SELECT_KNOWN_PACKS => {
                 let mut r = Reader::new(&data);
                 let n = r.var()?;
@@ -1241,6 +1269,8 @@ pub fn resume_relayed(stream: crate::upgrade::relay::Stream, record: serde_json:
     let threshold = rec.compression.then(|| usize::try_from(cfg.java.compression_threshold).unwrap_or(usize::MAX));
     let mut conn = Conn {
         sock: Sock::Relay(stream),
+        pace: Pace::default(),
+        behind: false,
         rd: FrameReader::resume(&unhex(&rec.buffered), rec.compression, cipher_unhex(&rec.read_cipher)),
         wr: FrameWriter::resume(cfg.compression_level, threshold, cipher_unhex(&rec.write_cipher)),
         stage: Stage::Play,
@@ -1759,9 +1789,7 @@ impl Play {
         self.c.flush().await?;
         // What the previous process had read but not handled.
         if resumed.is_some() {
-            while let Some((id, body)) = self.c.next()? {
-                self.take_in(id, &body)?;
-            }
+            self.take_all()?;
             self.c.flush().await?;
         }
 
@@ -1774,16 +1802,18 @@ impl Play {
         let (mut received, mut average) = (0u32, 0f32);
         loop {
             let deadline = self.tune_deadline().into_iter().chain(self.slow_tap).min();
+            // Whoever says too much is not listened to for a moment (`Pace`).
+            let deaf = self.c.pace.wait();
             tokio::select! {
-                n = self.c.sock.read_buf(&mut self.c.rd.buf) => {
+                _ = tokio::time::sleep(deaf.unwrap_or_default()), if deaf.is_some() => received += self.take_all()?,
+                // (What came before is read before anything more is taken from the line.)
+                _ = std::future::ready(()), if deaf.is_none() && self.c.behind => received += self.take_all()?,
+                n = self.c.sock.read_buf(&mut self.c.rd.buf), if deaf.is_none() && !self.c.behind => {
                     let n = n?;
                     if n == 0 { return Ok(()); }
                     let start = self.c.rd.buf.len() - n;
                     self.c.rd.decrypt_from(start);
-                    while let Some((id, body)) = self.c.next()? {
-                        received += 1;
-                        self.take_in(id, &body)?;
-                    }
+                    received += self.take_all()?;
                 }
                 _ = second.tick(), if self.rate_limit > 0 => {
                     average = packet_average(received, average);
@@ -2598,6 +2628,25 @@ impl Play {
     }
 
     /// A packet of the client's.
+    /// Handle the packets that are here, or as many as the client's allowance lasts for (`Pace`).
+    /// How many that were.
+    fn take_all(&mut self) -> io::Result<u32> {
+        let mut n = 0;
+        self.c.behind = false;
+        loop {
+            if !self.c.halfway() && self.c.pace.wait().is_some() {
+                self.c.behind = true;
+                break;
+            }
+            let _packet = crate::nbt::from_client();
+            let Some((id, body)) = self.c.next()? else { break };
+            n += 1;
+            self.c.pace.spend(work(id), body.len());
+            self.take_in(id, &body)?;
+        }
+        Ok(n)
+    }
+
     fn take_in(&mut self, id: i32, data: &[u8]) -> io::Result<()> {
         self.c.last = Some(id);
         self.handle(id, data)?;
@@ -4421,6 +4470,16 @@ fn legacy_status(first: &[u8], motd: &str, online: usize, max: usize, allowed_id
         out.extend_from_slice(&u.to_be_bytes());
     }
     Some(out)
+}
+
+/// How much work a packet makes for the game, in steps or turns (`Pace`).
+fn work(id: i32) -> f32 {
+    match id {
+        // These look through commands, recipes or statistics, or are told to everybody.
+        sb::COMMAND_SUGGESTION | sb::PLACE_RECIPE | sb::CLIENT_COMMAND | sb::CLIENT_INFORMATION | sb::CHAT_SESSION_UPDATE | sb::CUSTOM_PAYLOAD => 20.0,
+        sb::USE_ITEM_ON | sb::USE_ITEM | sb::PLAYER_ACTION | sb::ATTACK | sb::INTERACT | sb::CONTAINER_CLICK | sb::CONTAINER_BUTTON_CLICK => 4.0,
+        _ => 1.0,
+    }
 }
 
 /// `Mth.lerp(0.75, received, average)`: the new smoothed packets-per-second figure.

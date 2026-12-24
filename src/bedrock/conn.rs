@@ -7,6 +7,7 @@ use super::raknet::ID_GAME;
 use crate::config::Config;
 use crate::data;
 use crate::game::{BedrockProfile, Dig, Edition, EntitySnapshot, Event, GameHandle, ItemStack, PlayerSnapshot, Pos, ToGame};
+use crate::net::pace::Pace;
 use crate::net::buf::{DResult, DecodeError, Put, Reader};
 use crate::net::deflate::{Deflater, FINAL_BLOCK, inflate, raw_splice, stored_block, with_deflater};
 use crate::net::pieces::Pieces;
@@ -17,7 +18,7 @@ use crate::text::Text;
 use crate::world::ChunkPos;
 use crate::world::dim::Dim;
 use rustc_hash::{FxHashMap, FxHashSet};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -49,6 +50,13 @@ use survival::{MAX_AIR, TRACKED, meta};
 const MAX_DECOMPRESSED: usize = 8 * 1024 * 1024;
 /// The size of the pieces a resource pack is sent in (the client asks for them one by one).
 const PACK_CHUNK: usize = 128 * 1024;
+/// So much of the packs is on its way at once, and so many pieces may be asked for ahead.
+const PIECES_AHEAD: usize = 1 << 20;
+const MAX_PIECES: usize = 8192;
+/// Datagrams read before the rest gets its turn.
+const DATAGRAMS: usize = 256;
+/// Remarks of a client that go into the log.
+const MAX_REMARKS: u8 = 10;
 /// Chunks per spliced batch: keeps a batch comfortably under the client's limits.
 const CHUNKS_PER_BATCH: usize = 32;
 /// The most chunks as seen from afar a player has asked for at a time. Players take turns that
@@ -483,6 +491,14 @@ struct Conn {
     recipes_sent: usize,
     /// Live updates: held until the player is in the game (an update waits for logins).
     login: Option<crate::upgrade::LoginGuard>,
+    began: Instant,
+    /// How much the client says, and what it said that is not read yet.
+    pace: Pace,
+    inbox: VecDeque<Vec<u8>>,
+    /// Pieces of packs it asked for: they are sent as fast as it takes them in.
+    pieces: VecDeque<(String, u32)>,
+    /// Its remarks that went into the log.
+    remarks: u8,
     /// Live updates: once in the game, requests to park arrive here.
     reg: Option<crate::upgrade::Registration>,
     /// Set when an update takes this connection out of its task.
@@ -528,6 +544,16 @@ async fn drive(mut c: Conn, mut rx: mpsc::Receiver<Datagram>) -> io::Result<()> 
         let _ = c.flush_net().await;
     }
     r
+}
+
+/// How much of the client's allowance (`Pace`) a packet takes.
+fn work(id: u32) -> f32 {
+    match id {
+        PLAYER_AUTH_INPUT => 1.0,
+        COMMAND_REQUEST | MODAL_FORM_RESPONSE | PLAYER_SKIN => 20.0,
+        SUB_CLIENT_LOGIN => 500.0,
+        _ => 4.0,
+    }
 }
 
 /// A mob that still loads in: its spawn is kept current.
@@ -736,6 +762,11 @@ impl Conn {
             spawn_sent: false,
             recipes_sent: 0,
             login: None,
+            began: Instant::now(),
+            pace: Pace::default(),
+            inbox: VecDeque::new(),
+            pieces: VecDeque::new(),
+            remarks: 0,
             reg: None,
             park: None,
             cleanup,
@@ -749,43 +780,24 @@ impl Conn {
         let mut idle = tokio::time::interval(Duration::from_secs(5));
         idle.tick().await;
         loop {
-            let deadline = [self.link.next_deadline(), self.tune_deadline(), self.unveil_deadline(), self.screens_deadline()];
+            // A client that said more than anybody has to say is listened to more slowly.
+            let rest = self.pace.wait();
+            let (hear, more) = (rest.is_none() && self.inbox.is_empty(), rest.is_none() && !self.inbox.is_empty());
+            let deadline = [rest.map(|d| Instant::now() + d), self.link.next_deadline(), self.tune_deadline(), self.unveil_deadline(), self.screens_deadline()];
             let deadline = deadline.into_iter().chain(self.split.subs.iter().flatten().flat_map(|s| [s.screens_deadline(), s.unveil_deadline()])).flatten().min();
             let [sub1, sub2, sub3] = &mut self.split.subs;
             tokio::select! {
-                d = rx.recv() => {
+                d = rx.recv(), if hear => {
                     let Some(d) = d else { return Ok(()) };
                     self.link.receive(d, &mut msgs)?;
-                    while let Ok(d) = rx.try_recv() {
+                    for _ in 0..DATAGRAMS {
+                        let Ok(d) = rx.try_recv() else { break };
                         self.link.receive(d, &mut msgs)?;
                     }
-                    for m in std::mem::take(&mut msgs) {
-                        self.game_batch(m)?;
-                        if let Some(req) = self.pending_login.take() {
-                            if let Err(reason) = self.login(req).await {
-                                log::info!("Bedrock login from {} refused: {reason}", self.link.peer());
-                                self.flush_batch();
-                                self.flush_net().await?;
-                                return Ok(());
-                            }
-                        }
-                        if self.want_join {
-                            self.want_join = false;
-                            let (tx, rx) = crate::game::post::post();
-                            self.settle_identity();
-                            let skin = self.java_skin();
-                            self.say_language();
-                            let res = self.game.join(self.uuid, self.name.clone(), Edition::Bedrock, skin, self.profile.clone(), Some(self.link.peer().ip()), tx).await;
-                            if let Err(reason) = self.start_game(res, rx) {
-                                self.flush_batch();
-                                self.flush_net().await?;
-                                return Err(io::Error::other(reason));
-                            }
-                        }
-                        // Split screen: logins and joins of the connection's other players.
-                        self.split_step().await;
-                    }
+                    self.inbox.extend(msgs.drain(..));
+                    self.read_inbox().await?;
                 }
+                _ = std::future::ready(()), if more => self.read_inbox().await?,
                 ev = async { match self.events.as_mut() { Some(rx) => rx.recv().await, None => std::future::pending().await } } => {
                     let Some(ev) = ev else { return Ok(()) };
                     self.event(&ev);
@@ -799,9 +811,7 @@ impl Conn {
                 w = split::wake(sub2) => self.sub_wake(1, w),
                 w = split::wake(sub3) => self.sub_wake(2, w),
                 _ = idle.tick() => {
-                    if self.link.last_recv().elapsed() > Duration::from_secs(20) {
-                        return Err(err("timed out"));
-                    }
+                    self.check_life()?;
                 }
                 req = async { match self.reg.as_mut() { Some(r) => r.rx.recv().await, None => std::future::pending().await } } => {
                     match req {
@@ -838,6 +848,7 @@ impl Conn {
             self.screens_turn();
             self.own_body_turn();
             self.pictures_turn();
+            self.pieces_turn()?;
             self.split_drain();
             self.flush_batch();
             self.flush_net().await?;
@@ -845,6 +856,56 @@ impl Conn {
                 return Ok(());
             }
         }
+    }
+
+    /// What the client said and is not read yet, as far as its pace allows.
+    /// Err or a kick: the connection is over.
+    async fn read_inbox(&mut self) -> io::Result<()> {
+        while self.pace.wait().is_none() && !self.link.closed() && !self.view.kicked {
+            let Some(m) = self.inbox.pop_front() else { return Ok(()) };
+            self.game_batch(m)?;
+            if let Some(req) = self.pending_login.take() {
+                if let Err(reason) = self.login(req).await {
+                    log::info!("Bedrock login from {} refused: {reason}", self.link.peer());
+                    self.flush_batch();
+                    self.flush_net().await?;
+                    return Ok(());
+                }
+            }
+            if self.want_join {
+                self.want_join = false;
+                let (tx, rx) = crate::game::post::post();
+                self.settle_identity();
+                let skin = self.java_skin();
+                self.say_language();
+                let res = self.game.join(self.uuid, self.name.clone(), Edition::Bedrock, skin, self.profile.clone(), Some(self.link.peer().ip()), tx).await;
+                if let Err(reason) = self.start_game(res, rx) {
+                    self.flush_batch();
+                    self.flush_net().await?;
+                    return Err(io::Error::other(reason));
+                }
+            }
+            // Split screen: logins and joins of the connection's other players.
+            self.split_step().await;
+        }
+        Ok(())
+    }
+
+    /// Whether the client is still worth waiting for.
+    fn check_life(&self) -> io::Result<()> {
+        let (since, joining) = (self.began.elapsed(), !self.joined);
+        let greeting = matches!(self.stage, Stage::NetworkSettings | Stage::Login | Stage::Handshake);
+        if self.link.last_recv().elapsed() > Duration::from_secs(20)
+            || joining && !self.link.connected() && since > Duration::from_secs(15)
+            || joining && greeting && since > Duration::from_secs(45)
+            || joining && since > Duration::from_secs(1800)
+        {
+            return Err(err("timed out"));
+        }
+        if self.link.stuck() {
+            return Err(err("takes in nothing it is sent"));
+        }
+        Ok(())
     }
 
     /// Chunks of this player's world finished generating: send the ones in view.
@@ -925,9 +986,10 @@ impl Conn {
             let _ = &plain;
             body
         };
+        self.pace.spend(0.0, data.len());
         let mut r = Reader::new(data);
         let mut count = 0;
-        while r.remaining() > 0 {
+        while r.remaining() > 0 && !self.link.closed() && !self.view.kicked {
             let len = r.uvar().map_err(derr)? as usize;
             let pk = r.take(len).map_err(derr)?;
             let mut pr = Reader::new(pk);
@@ -935,6 +997,7 @@ impl Conn {
             if self.stage != Stage::Playing {
                 log::debug!("bedrock {}: received packet {} ({} bytes)", self.link.peer(), header & 0x3ff, pk.len());
             }
+            self.pace.spend(work(header & 0x3ff), 0);
             // Split screen: the header also says which player of the connection sent this.
             match split::sender(header) {
                 Some(0) => self.packet(header & 0x3ff, &mut pr)?,
@@ -1272,6 +1335,15 @@ impl Conn {
         true
     }
 
+    /// The pieces of packs asked for, while the line has room.
+    fn pieces_turn(&mut self) -> io::Result<()> {
+        while self.link.backlog() < PIECES_AHEAD {
+            let Some((pack, index)) = self.pieces.pop_front() else { break };
+            self.pack_chunk(&pack, index)?;
+        }
+        Ok(())
+    }
+
     /// One piece of a pack, as the client asked for it.
     fn pack_chunk(&mut self, pack_id: &str, index: u32) -> io::Result<()> {
         let Some(p) = self.packs().0.into_iter().find(|p| is_pack(pack_id, p)) else { return Err(err("no such pack to send")) };
@@ -1301,6 +1373,7 @@ impl Conn {
 
     fn packet(&mut self, id: u32, r: &mut Reader) -> io::Result<()> {
         let _reader = crate::text::read_by(self.reads.as_ref());
+        let _packet = crate::nbt::from_client();
         match (self.stage, id) {
             (Stage::NetworkSettings, REQUEST_NETWORK_SETTINGS) => {
                 let proto = r.i32_be().map_err(derr)?;
@@ -1360,7 +1433,10 @@ impl Conn {
             (Stage::Packs, RESOURCE_PACK_CHUNK_REQUEST) => {
                 let pack = r.str(128).map_err(derr)?.to_string();
                 let index = r.i32_le().map_err(derr)?;
-                self.pack_chunk(&pack, index.max(0) as u32)?;
+                if self.pieces.len() >= MAX_PIECES {
+                    return Err(err("too many resource pack pieces asked for"));
+                }
+                self.pieces.push_back((pack, index.max(0) as u32));
             }
             (Stage::Spawning | Stage::Playing, REQUEST_CHUNK_RADIUS) => {
                 let want = r.zz32().map_err(derr)?;
@@ -1524,15 +1600,19 @@ impl Conn {
                 let reason = r.zz32().unwrap_or(-1);
                 let hidden = r.bool().unwrap_or(true);
                 let msg = if hidden { "" } else { r.str(4096).unwrap_or("") };
-                log::info!("Bedrock client {} ({}) disconnected: reason {reason} {msg:?}", self.name, self.link.peer());
+                if self.remarks < MAX_REMARKS {
+                    self.remarks += 1;
+                    log::info!("Bedrock client {} ({}) disconnected: reason {reason} {msg:?}", self.name, self.link.peer());
+                }
                 self.link.set_closed();
             }
             // The client could not read a packet we sent (it usually leaves right after).
-            (_, PACKET_VIOLATION_WARNING) => {
+            (_, PACKET_VIOLATION_WARNING) if self.remarks < MAX_REMARKS => {
+                self.remarks += 1;
                 let kind = r.zz32().unwrap_or(-1);
                 let severity = r.zz32().unwrap_or(-1);
                 let packet = r.zz32().unwrap_or(-1);
-                let context = r.str(4096).unwrap_or("");
+                let context: String = r.str(4096).unwrap_or("").chars().take(256).collect();
                 log::warn!("Bedrock client {} ({}) could not read packet {packet}: type {kind}, severity {severity}, {context:?}", self.name, self.link.peer());
             }
             (Stage::Playing, PLAYER_ACTION) => {
@@ -1600,6 +1680,7 @@ impl Conn {
             self.reg = Some(crate::upgrade::register(Edition::Bedrock));
         }
         self.login = None;
+        self.link.logged_in();
         self.id = join.id;
         self.sign_skin();
         self.pos = join.spawn;
@@ -1904,7 +1985,7 @@ impl Conn {
             return;
         }
         self.skin_changed = Some(Instant::now());
-        let encoded = skin.encode();
+        let Some(encoded) = skin.encoded() else { return };
         let Some(old) = self.profile.clone() else { return };
         // The profile is what a live update carries over.
         self.profile = Some(Arc::new(BedrockProfile { skin: encoded.clone(), xuid: old.xuid.clone(), platform: old.platform, device_id: old.device_id.clone(), sub: old.sub }));
@@ -2318,6 +2399,7 @@ impl Conn {
     /// the server from the keys held when it does not.
     fn vehicle_input(&mut self, has: impl Fn(u32) -> bool, at: [f32; 3], stick: [f32; 2], touch_classic: bool, rot: Option<(f32, f32)>) {
         use crate::game::mob::vehicle::boat::key;
+        let stick = stick.map(|v| if v.is_nan() { 0.0 } else { v.clamp(-1.0, 1.0) });
         let jump = has(INPUT_JUMP_DOWN) || has(INPUT_JUMP_CURRENT_RAW);
         let keys = |stick: [f32; 2]| {
             let held = [(jump, key::JUMP), (stick[1] > 0.0, key::UP), (stick[1] < 0.0, key::DOWN), (stick[0] > 0.0, key::LEFT), (stick[0] < 0.0, key::RIGHT), (has(INPUT_SPRINT_DOWN), key::SPRINT)];
@@ -2717,9 +2799,11 @@ impl Conn {
                 flags |= 1 << f;
             }
         }
-        if !(x.is_finite() && y.is_finite() && z.is_finite()) {
+        if ![x, y, z, yaw, pitch].iter().all(|v| v.is_finite()) {
             return Err(DecodeError("bad position"));
         }
+        // Nobody gets further out than this (as on Java).
+        let (x, y, z) = (x.clamp(-3.0e7, 3.0e7), y.clamp(-2.0e7, 2.0e7), z.clamp(-3.0e7, 3.0e7));
         let has = |f: u32| flags & (1u128 << f) != 0;
         if self.stage == Stage::Playing {
             let tick = self.clock.tick();

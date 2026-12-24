@@ -5,7 +5,9 @@
 //! into pieces of 4096 characters like vanilla's.
 
 use crate::game::GameHandle;
+use crate::net::door::{Door, Ticket};
 use std::io;
+use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
@@ -15,10 +17,18 @@ const AUTH_RESPONSE: i32 = 2;
 const RESPONSE: i32 = 0;
 const MAX_PACKET: usize = 1460;
 const MAX_REPLY: usize = 4096;
+/// Connections without the password (yet): from one address, and in all; how long they may
+/// stay, how long each waits after a wrong password, and how many it may try.
+const DOOR_EACH: usize = 16;
+const DOOR_ALL: usize = 128;
+const LOGIN_TIME: Duration = Duration::from_secs(30);
+const WRONG_PAUSE: Duration = Duration::from_millis(500);
+const MAX_WRONG: u32 = 5;
 
 pub async fn listen(bind: &str, password: String, game: GameHandle) -> io::Result<std::net::SocketAddr> {
     let listener: TcpListener = crate::upgrade::tcp_listener("rcon", bind).await?;
     let addr = listener.local_addr()?;
+    let door = Door::new(DOOR_EACH, DOOR_ALL);
     tokio::spawn(async move {
         let mut gate = crate::upgrade::gate();
         loop {
@@ -29,11 +39,16 @@ pub async fn listen(bind: &str, password: String, game: GameHandle) -> io::Resul
                 r = listener.accept() => r,
                 _ = gate.changed() => continue,
             };
-            let Ok((sock, peer)) = accepted else { continue };
+            let Ok((sock, peer)) = accepted else {
+                // (Out of file handles, say: it does not pass at once.)
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                continue;
+            };
+            let Some(ticket) = door.ticket(peer.ip()) else { continue };
             let (password, game) = (password.clone(), game.clone());
             tokio::spawn(async move {
                 log::info!("RCON connection from {peer}");
-                if let Err(e) = client(sock, &password, &game).await {
+                if let Err(e) = client(sock, ticket, &password, &game).await {
                     log::debug!("RCON {peer}: {e}");
                 }
             });
@@ -66,15 +81,28 @@ fn pieces(text: &str) -> Vec<&str> {
     out
 }
 
-async fn client(mut sock: TcpStream, password: &str, game: &GameHandle) -> io::Result<()> {
-    let mut authed = false;
+/// Whether two passwords are the same, in a time that does not tell how much of them is.
+fn same(a: &str, b: &str) -> bool {
+    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0, |d, (a, b)| d | (a ^ b)) == 0
+}
+
+/// One packet, without its length.
+async fn read(sock: &mut TcpStream) -> io::Result<Vec<u8>> {
+    let len = sock.read_i32_le().await? as usize;
+    if !(10..=MAX_PACKET).contains(&len) {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "bad packet length"));
+    }
+    let mut buf = vec![0; len];
+    sock.read_exact(&mut buf).await?;
+    Ok(buf)
+}
+
+/// `ticket`: its place among those without the password.
+async fn client(mut sock: TcpStream, ticket: Ticket, password: &str, game: &GameHandle) -> io::Result<()> {
+    let (mut authed, mut wrong, mut ticket) = (false, 0, Some(ticket));
+    let until = tokio::time::Instant::now() + LOGIN_TIME;
     loop {
-        let len = sock.read_i32_le().await? as usize;
-        if !(10..=MAX_PACKET).contains(&len) {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "bad packet length"));
-        }
-        let mut buf = vec![0; len];
-        sock.read_exact(&mut buf).await?;
+        let buf = if authed { read(&mut sock).await? } else { tokio::time::timeout_at(until, read(&mut sock)).await?? };
         let id = i32::from_le_bytes(buf[0..4].try_into().unwrap());
         let ty = i32::from_le_bytes(buf[4..8].try_into().unwrap());
         let body = &buf[8..];
@@ -82,8 +110,18 @@ async fn client(mut sock: TcpStream, password: &str, game: &GameHandle) -> io::R
         let text = String::from_utf8_lossy(&body[..end]).into_owned();
         match ty {
             LOGIN => {
-                authed = !password.is_empty() && text == password;
+                authed = !password.is_empty() && same(&text, password);
+                if authed {
+                    ticket = None;
+                } else {
+                    // (One who had the password and gives it up has no place at the door.)
+                    wrong += 1;
+                    tokio::time::sleep(WRONG_PAUSE).await;
+                }
                 send(&mut sock, if authed { id } else { -1 }, AUTH_RESPONSE, "").await?;
+                if !authed && (wrong >= MAX_WRONG || ticket.is_none()) {
+                    return Ok(());
+                }
             }
             COMMAND if authed => {
                 // Vanilla's RCON source appends each message to one buffer, with nothing between.
@@ -109,7 +147,13 @@ async fn client(mut sock: TcpStream, password: &str, game: &GameHandle) -> io::R
 
 #[cfg(test)]
 mod tests {
-    use super::pieces;
+    use super::{pieces, same};
+
+    #[test]
+    fn passwords_are_compared_whole() {
+        assert!(same("secret", "secret"));
+        assert!(!same("secret", "secreT") && !same("secret", "secre") && !same("", "s"));
+    }
 
     #[test]
     fn long_answers_go_in_pieces_of_4096_characters() {

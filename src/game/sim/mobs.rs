@@ -2437,7 +2437,7 @@ impl Sim {
     /// Mobs that died, burst or left in the turns of the entities: the block entities do not
     /// meet them any more.
     fn gone_mobs_go(&mut self) {
-        let gone = self.mobs.list.of_each(|id, m, out| {
+        let gone = self.mobs.list.seen_of_each(|id, m, out| {
             if m.removed {
                 out.push(id);
             }
