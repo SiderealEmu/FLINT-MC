@@ -123,6 +123,8 @@ pub struct Older {
     book: [u8; 8],
     /// The stonecutter that is open, and what lies in it.
     cutter: Option<(i32, crate::game::ItemStack)>,
+    /// The open screen whose values (how far a furnace is, say) the client has no place for.
+    mute: Option<i32>,
     /// What 1.20.1 is told once it plays.
     held: Vec<(i32, Vec<u8>)>,
 }
@@ -174,6 +176,7 @@ impl Older {
             spectates: false,
             book: [0; 8],
             cutter: None,
+            mute: None,
             held: Vec::new(),
         }))
     }

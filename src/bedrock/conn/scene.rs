@@ -1,8 +1,7 @@
 //! A player's camera in a plugin's hands, and a colour over the screen (`game::scene`), for Bedrock
 //! clients: the game does both itself, as with `/camera`.
 //!
-//! The packets' layout is that of the protocol library (1.26.70), not one recorded from Mojang's
-//! server.
+//! The packets' layout was held to what Mojang's server (1.26.71) sends for `/camera`, byte by byte.
 
 use super::super::packets::{BedrockPut, CAMERA_INSTRUCTION, SET_HUD};
 use super::Conn;
@@ -57,9 +56,12 @@ fn put_clear(b: &mut Vec<u8>) {
 fn put_fade(b: &mut Vec<u8>, f: &Fade) {
     b.bytes(&[0; 2]);
     b.bool(true);
+    // The times may be left out, and so may the colour.
+    b.bool(true);
     for t in [f.fade_in, f.stay, f.fade_out] {
         b.f32_le(seconds(t));
     }
+    b.bool(true);
     let part = |shift: u32| (f.color >> shift & 255) as f32 / 255.0;
     b.vec3(part(16), part(8), part(0));
     b.bytes(&[0; 6]);
@@ -98,5 +100,32 @@ impl Conn {
 
     pub(super) fn fade(&mut self, f: &Fade) {
         self.send(CAMERA_INSTRUCTION, |b| put_fade(b, f));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// As Mojang's server (1.26.71) has them, for `/camera @a fade time 0.5 1 0.25 color 255 51 0`
+    /// and `/camera @a clear`: a client that is told anything else leaves.
+    #[test]
+    fn colours_and_ends_are_mojangs() {
+        let mut fade = Vec::new();
+        put_fade(&mut fade, &Fade { fade_in: 10, stay: 20, fade_out: 5, color: 0xff3300, done: 0 });
+        let parts: [&[u8]; 5] =
+            [&[0, 0, 1], &[1, 0, 0, 0, 0x3f, 0, 0, 0x80, 0x3f, 0, 0, 0x80, 0x3e], &[1, 0, 0, 0x80, 0x3f, 0xcd, 0xcc, 0x4c, 0x3e, 0, 0, 0, 0], &[0; 5], &[0]];
+        assert_eq!(fade, parts.concat());
+        let mut clear = Vec::new();
+        put_clear(&mut clear);
+        assert_eq!(clear, [0, 1, 1, 0, 0, 0, 0, 0, 0, 0]);
+        // A camera put somewhere, and one that flies there, are as long as Mojang's.
+        let eye = Eye { pos: [1000.5, -55.0, 1500.5], yaw: 30.0, pitch: 20.0 };
+        let long = |flight| {
+            let mut b = Vec::new();
+            put_camera(&mut b, &eye, flight);
+            b.len()
+        };
+        assert_eq!([long(None), long(Some((20, Curve::Smooth)))], [41, 46]);
     }
 }

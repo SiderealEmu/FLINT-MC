@@ -184,6 +184,16 @@ what it sends.
   of what a client has from land it does not have. Vanilla sends such a chunk's light every time it
   changes. A client draws a chunk once it has all those around it, so Flint sends the light once, at
   that moment.
+- **How fast a mob goes is said when it matters.** Vanilla sends the motion of a mob with nearly every
+  move, about a seventh of what a Java player in the middle of living land gets besides chunks. The
+  game does not move mobs by it. It needs it for the bubbles and drops of who comes into water or
+  drowns, the dust of who sprints, who glides, who is mounted, and to draw some kinds: squids,
+  dolphins, bees, guardians, rabbits, dragons and a few more. Flint tells it in those cases
+  (`src/game/mob/felt.rs`), with the last motion the moment one of them begins, so the game always finds the
+  motion that vanilla would have told. Half of these packets are left:
+  everything but chunks went from 31.7 to 28.2 MB with 50 players walking over flat land for 25 seconds,
+  and from 16.9 to 15.7 MB with 20 around one place in natural land for 90. Older versions of the Java
+  game and Bedrock are told every motion.
 - **Path finding remembers the ground.** What a spot is to a walking mob follows from up to 26
   blocks (its own, the one below, and whatever burns, hurts or is wet around it). Each chunk
   keeps the answers, a byte a spot, in slabs of 16 x 8 x 16 blocks made where some mob first
@@ -2379,6 +2389,10 @@ identity, so a login naming a player who is already on the console is taken as a
   [`tools/parity/roam_watch.py`](../tools/parity/roam_watch.py) has a Java player go to and fro over
   chunk borders while blocks and lamps change in and out of view, and works out with vanilla's own
   light engine whether both end up with the same blocks and light.
+- **Does what is left unsaid show?** `src/game/sim/felt_tests.rs` throws mobs of 14 kinds about over
+  pools, banks and springs, and plays a Java client's part twice, once told every motion of theirs and once
+  told what Flint sends. Whenever a mob comes into water or drowns in the client's picture, both must
+  have the same motion. 52 random courses with 94,000 splashes agree (`FLINT_FELT=SEED,TICKS` for more).
 - **What is somebody told on arrival?** [`tools/parity/join_fuzz.py`](../tools/parity/join_fuzz.py)
   changes a player (effects, attributes, experience, recipes ...), and once they left the world
   (rules, difficulty, border, scores, teams, boss bars, the clock ...), at random on both servers,

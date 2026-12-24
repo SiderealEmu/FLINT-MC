@@ -136,6 +136,8 @@ earlier update while players who were online during it are still connected.
 - The world stops for the length of the pause, like a short lag spike, and then catches up.
 - Their own position, inventory, health, effects and game mode are exactly as they were:
   the old version saves every player and the world, the new one loads them.
+- What they are doing goes on: the block they dig still breaks, and who eats or draws a bow does
+  not have to start again. A piston that was pushing ends its push.
 - Everything else is shown again by the new version: other players, mobs, dropped items,
   chunks, the tab list, scoreboards and boss bars. Open chests and crafting screens close.
   Mobs carry on from their saved state; what a mob was thinking about at that instant (its
@@ -232,10 +234,6 @@ the process, systemd). The connection side is in `src/java/conn.rs` (`Record`, `
   They open the sign again.
 - Java players who are carried over keep the resource pack they have: what a plugin adds in an
   update looks right to them after they join again.
-- Blocks that a piston began to push in the last tenth of a second before the switch can stay
-  stuck where they are.
-- A player who is digging, eating or drawing a bow at that instant has to let go of the button
-  and start again. No items are lost.
 - It needs the same machine: this is not a way to move a server to another host.
 - On Windows the same mechanism is used (inherited socket handles); SIGHUP does not exist
   there, so use the console, RCON or `watch`.
