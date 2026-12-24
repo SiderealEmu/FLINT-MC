@@ -14,7 +14,7 @@ use crate::world::dim::Dim;
 use crate::world::worldgen::feature::level::P as GP;
 use crate::world::worldgen::structure::piece::{Mirror, Rotation};
 use crate::world::worldgen::structure::template;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 use std::time::Instant;
 
@@ -793,7 +793,8 @@ pub(in crate::game::sim) struct GameTests {
     ticking: Vec<usize>,
     state: TickState,
     failed: Vec<String>,
-    blocks: HashMap<(Dim, P), TestBlockLive>,
+    /// The test blocks that were triggered.
+    blocks: HashSet<(Dim, P)>,
     /// Replies sent while ticking go to the log for the console (RCON's are lost).
     in_tick: bool,
     /// Test instance blocks whose data changed this tick, in order: like vanilla's chunk
@@ -902,7 +903,7 @@ impl Sim {
         self.world.ticks.lock().blocks.clear_area(bb.min, bb.max);
         self.eng.block_events.retain(|e| !bb.contains(e.0));
         let dim = self.world.dim();
-        self.cmd.gametest.blocks.retain(|(d, p), _| *d != dim || !bb.contains(*p));
+        self.cmd.gametest.blocks.retain(|(d, p)| *d != dim || !bb.contains(*p));
         self.discard_entities_in(bb.aabb());
     }
 
@@ -2285,13 +2286,13 @@ impl Sim {
             }
             return;
         }
-        let accepted = self.in_dim(dim, |s| accepts.iter().any(|(_, abs)| s.cmd.gametest.blocks.get(&(dim, *abs)).is_some_and(|b| b.triggered)));
+        let accepted = self.in_dim(dim, |s| accepts.iter().any(|(_, abs)| s.cmd.gametest.blocks.contains(&(dim, *abs))));
         if accepted {
             self.info_succeed(id);
             return;
         }
         for (rel, abs) in self.test_block_positions(id, "fail") {
-            if self.cmd.gametest.blocks.get(&(dim, abs)).is_some_and(|b| b.triggered) {
+            if self.cmd.gametest.blocks.contains(&(dim, abs)) {
                 let msg = self.in_dim(dim, |s| s.world.block_entity(abs[0], abs[1], abs[2]).and_then(|c| c.str("message").map(str::to_string))).unwrap_or_default();
                 let _ = rel;
                 if let Some(r) = self.runner() {
@@ -2301,7 +2302,7 @@ impl Sim {
             }
         }
         for (_, abs) in self.test_block_positions(id, "log") {
-            if self.cmd.gametest.blocks.get(&(dim, abs)).is_some_and(|b| b.triggered) {
+            if self.cmd.gametest.blocks.contains(&(dim, abs)) {
                 self.in_dim(dim, |s| {
                     s.test_block_trigger(abs);
                     s.test_block_reset(abs);
@@ -2312,15 +2313,33 @@ impl Sim {
 
     fn test_block_live(&self, p: P) -> TestBlockLive {
         let dim = self.world.dim();
-        match self.cmd.gametest.blocks.get(&(dim, p)) {
-            Some(b) => *b,
-            None => TestBlockLive { powered: self.world.block_entity(p[0], p[1], p[2]).is_some_and(|c| bool_of(c.get("powered"), false)), triggered: false },
+        TestBlockLive {
+            powered: self.world.block_entity(p[0], p[1], p[2]).is_some_and(|c| bool_of(c.get("powered"), false)),
+            triggered: self.cmd.gametest.blocks.contains(&(dim, p)),
         }
     }
 
     fn set_test_block_live(&mut self, p: P, b: TestBlockLive) {
         let dim = self.world.dim();
-        self.cmd.gametest.blocks.insert((dim, p), b);
+        if b.triggered {
+            self.cmd.gametest.blocks.insert((dim, p));
+        } else {
+            self.cmd.gametest.blocks.remove(&(dim, p));
+        }
+        if self.test_block_live(p).powered != b.powered {
+            let Some(mut c) = self.world.block_entity(p[0], p[1], p[2]) else { return };
+            c.insert("powered", Tag::Byte(b.powered as i8));
+            for k in ["id", "x", "y", "z"] {
+                c.remove(k);
+            }
+            self.world.set_block_entity(p[0], p[1], p[2], "test_block", c);
+        }
+    }
+
+    /// Another block stands where a test block was: that it was triggered is gone with it.
+    pub(in crate::game::sim) fn test_block_gone(&mut self, p: P) {
+        let dim = self.world.dim();
+        self.cmd.gametest.blocks.remove(&(dim, p));
     }
 
     /// `TestBlockEntity.trigger`.
@@ -2711,6 +2730,15 @@ mod tests {
         assert_eq!((mode(&s).as_deref(), field(&s, "mode").as_deref(), field(&s, "message").as_deref()), (Some("fail"), Some("fail"), Some("it broke")));
         s.set_test_block(id, [4, -60, 4], 3, String::new());
         assert_eq!((mode(&s).as_deref(), field(&s, "mode").as_deref()), (Some("accept"), Some("accept")));
+        // Whether it is powered is part of its data, and nothing of it is left for the next one.
+        let powered = |s: &Sim| s.world.block_entity(4, -60, 4).and_then(|c| c.get("powered").map(|t| bool_of(Some(t), false)));
+        s.console_command("setblock 4 -59 4 redstone_block", false);
+        assert_eq!((powered(&s), s.test_block_live([4, -60, 4]).triggered), (Some(true), true));
+        s.console_command("setblock 4 -59 4 air", false);
+        assert_eq!((powered(&s), s.test_block_live([4, -60, 4]).triggered), (Some(false), true));
+        s.console_command("setblock 4 -60 4 air", false);
+        s.console_command("setblock 4 -60 4 test_block[mode=accept]", false);
+        assert!(!s.test_block_live([4, -60, 4]).triggered);
         // Not a test block: nothing happens.
         s.set_test_block(id, [5, -60, 4], 1, "x".into());
         assert_eq!(registry().block_of(s.bs([5, -60, 4])).name, "air");
