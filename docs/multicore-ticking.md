@@ -563,7 +563,7 @@ Every fortieth turn is a whole one. Something new that a lying item should feel 
 `item_rests`; in tests random things happen to resting items, and every one is
 compared with one that has all its turns.
 
-With these three, 30 players on natural land with 3,000 mobs take 27 ms a tick where it was 32 before
+With these three, 30 players on natural land with 3,000 mobs take 26 ms a tick where it was 32 before
 (four cores that also serve the players, measured in turns).
 
 **Looking for spawn places and for blocks that tick** (src/game/sim/mobs/spawner.rs, plants.rs).
