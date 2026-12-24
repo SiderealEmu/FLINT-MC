@@ -373,6 +373,7 @@ impl Conn {
             }
             sub.tune_turn();
             sub.unveil_turn();
+            sub.steps_turn();
             sub.screens_turn();
             sub.own_body_turn();
             sub.pictures_turn();
