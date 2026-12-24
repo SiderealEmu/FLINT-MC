@@ -1684,7 +1684,8 @@ impl View<'_> {
 
     /// Screen closed: the cursor and any crafting grid go back into the inventory, or are
     /// thrown when there is no room.
-    pub fn close(&mut self) -> Drops {
+    /// `gone`: with the player, who takes none of it back (`dropOrPlaceInInventory`).
+    pub fn close(&mut self, gone: bool) -> Drops {
         let mut back = vec![std::mem::take(&mut self.inv.cursor)];
         if !back[0].is_empty() {
             self.inv.cursor_dirty = true;
@@ -1729,7 +1730,7 @@ impl View<'_> {
         }
         for s in back {
             if !s.is_empty() {
-                let rest = self.inv.add(s);
+                let rest = if gone { s } else { self.inv.add(s) };
                 if !rest.is_empty() {
                     drops.push(rest);
                 }
@@ -2596,7 +2597,7 @@ mod tests {
         let d = v.click(30, 0, mode::THROW);
         assert_eq!((d.len(), d[0].count, v.inv.slots[30].count), (1, 1, 20));
         // Closing returns the cursor to the inventory.
-        assert!(v.close().is_empty());
+        assert!(v.close(false).is_empty());
         assert!(v.inv.cursor.is_empty());
     }
 
@@ -2707,7 +2708,7 @@ mod tests {
         v.click(-999, 0, mode::PICKUP);
         v.click(js, 1, mode::PICKUP);
         v.click(7, 0, mode::PICKUP);
-        assert!(v.close().is_empty());
+        assert!(v.close(false).is_empty());
         assert!(v.menu.own.iter().all(|s| s.is_empty()));
     }
 

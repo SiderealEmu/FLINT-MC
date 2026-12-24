@@ -20,7 +20,7 @@ use crate::game::blockfx::Fx;
 use crate::game::container::BlockInv;
 use crate::nbt::{Compound, Tag};
 
-fn has_book(state: u16) -> bool {
+pub(super) fn has_book(state: u16) -> bool {
     kind::get_bool(state, "has_book")
 }
 
@@ -71,6 +71,7 @@ impl Sim {
         if hand != 0 {
             return Use::Pass;
         }
+        self.award_custom(id, crate::game::stats::custom::INTERACT_WITH_LECTERN, 1);
         self.lectern_open(id, pos);
         self.swing(id);
         Use::Bare
@@ -173,19 +174,25 @@ impl Sim {
 
     /// `openScreen`: a Java player gets the lectern's screen. A Bedrock client has opened
     /// the book itself, from the lectern's block actor.
-    fn lectern_open(&mut self, id: i32, pos: P) {
+    pub(super) fn lectern_open(&mut self, id: i32, pos: P) {
         let Some(c) = self.stored(pos) else { return };
         let (book, page) = (c.items[0].clone(), page_of(c));
-        self.award_custom(id, crate::game::stats::custom::INTERACT_WITH_LECTERN, 1);
         if self.players.get(&id).is_none_or(|p| p.snap.edition != crate::game::Edition::Java) {
             return;
         }
         self.close_for_next(id);
         let Some(p) = self.players.get_mut(&id) else { return };
+        // (Nothing can be clicked meanwhile: what is on the cursor stays there.)
+        p.inv.take_back();
         let window = p.next_window();
         p.using = None;
         p.send(Event::Fx(Fx::OpenLectern { window, book: Box::new(book), page }));
         self.bx.lectern_viewers.push((id, window, pos));
+    }
+
+    /// Whether a player has a lectern's screen open.
+    pub(super) fn reads_lectern(&self, id: i32) -> bool {
+        self.bx.lectern_viewers.iter().any(|v| v.0 == id)
     }
 
     /// A player's screen closed (any screen: a lectern's is the only one a player has).

@@ -38,6 +38,9 @@ pub struct Inventory {
     pub tack: [ItemStack; 2],
     /// The stack held by the mouse (Java) while a screen is open.
     pub cursor: ItemStack,
+    /// What is on the cursor of the inventory's own screen while another is open over it, and
+    /// whether the client has yet to be told of it (`InventoryMenu.carried`).
+    aside: (ItemStack, bool),
     pub selected: usize,
     /// How often a Java client was told of slots of the screen `counted` (`incrementStateId`);
     /// it says the number with each click, so that one from before the last news is noticed.
@@ -98,7 +101,7 @@ pub type Drops = Vec<ItemStack>;
 
 impl Default for Inventory {
     fn default() -> Self {
-        Inventory { slots: vec![ItemStack::EMPTY; SIZE], tack: [ItemStack::EMPTY; 2], cursor: ItemStack::EMPTY, selected: 0, state_id: 0, counted: 0, own_state: 0, dirty: 0, cursor_dirty: false, changed: 0, behind: 0, screen: 0 }
+        Inventory { slots: vec![ItemStack::EMPTY; SIZE], tack: [ItemStack::EMPTY; 2], cursor: ItemStack::EMPTY, aside: Default::default(), selected: 0, state_id: 0, counted: 0, own_state: 0, dirty: 0, cursor_dirty: false, changed: 0, behind: 0, screen: 0 }
     }
 }
 
@@ -170,6 +173,22 @@ impl Inventory {
             self.cursor = s;
             self.cursor_dirty = true;
         }
+    }
+
+    /// Another screen opens over the inventory's: that one starts with nothing on the cursor.
+    pub fn put_aside(&mut self) {
+        self.aside = (std::mem::take(&mut self.cursor), std::mem::take(&mut self.cursor_dirty));
+    }
+
+    /// It has closed, and the cursor holds again what it held before.
+    pub fn take_back(&mut self) {
+        (self.cursor, self.cursor_dirty) = std::mem::take(&mut self.aside);
+    }
+
+    /// What lies in the crafting grid beside the inventory is taken out.
+    pub fn empty_grid(&mut self) -> Vec<ItemStack> {
+        self.set(RESULT, ItemStack::EMPTY);
+        (CRAFT..CRAFT + 4).map(|i| std::mem::take(&mut self.slots[i])).collect()
     }
 
     /// The state number of the open screen `window`: each has its own count.

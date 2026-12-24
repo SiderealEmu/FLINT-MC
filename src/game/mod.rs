@@ -782,9 +782,9 @@ pub enum Event {
 
     // ----- for one player only -----
     /// Changed inventory slots (internal numbering), the cursor if it changed, and the
-    /// inventory state id.
+    /// inventory state id; `window` is the open screen (0: the inventory).
     #[serde(skip)]
-    Inventory { slots: Vec<(u8, ItemStack)>, cursor: Option<ItemStack>, state_id: i32 },
+    Inventory { window: u8, slots: Vec<(u8, ItemStack)>, cursor: Option<ItemStack>, state_id: i32 },
     /// A container screen opened (the inventory screen is never opened by the server).
     /// `title` is a custom name (text component) when the block has one.
     #[serde(skip)]
