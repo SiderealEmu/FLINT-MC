@@ -48,10 +48,29 @@ def lamps():
         yield from clock(x, z)
 
 
+def bulbs():
+    """Copper bulbs that go on and off, a second for both."""
+    for x, z in grid(6, 6):
+        yield f'setblock {x + 2} {Y} {z} copper_bulb'
+        yield from clock(x, z)
+
+
 def pistons():
     for x, z in grid(6, 3):
         yield f'setblock {x + 2} {Y} {z} piston[facing=up]'
         yield from clock(x, z)
+
+
+def slime_pistons():
+    """Pistons that push rows of ten blocks and pull them back."""
+    for x, z in grid(17, 4):
+        yield f'fill {x + 3} {Y - 1} {z} {x + 13} {Y - 1} {z} obsidian'
+        yield f'setblock {x + 2} {Y} {z} sticky_piston[facing=east]'
+        yield f'fill {x + 3} {Y} {z} {x + 12} {Y} {z} slime_block'
+        yield f'setblock {x + 1} {Y} {z + 1} comparator[facing=south]'
+        yield f'setblock {x + 1} {Y} {z} stone'
+        yield f'setblock {x + 1} {Y} {z + 2} copper_bulb'
+        yield from clock(x + 2, z + 2)
 
 
 def hopper_rings():
@@ -199,7 +218,9 @@ CASES = {
     'dust_field': (dust_field, 100, False),
     'repeaters': (repeaters, 200, False),
     'lamps': (lamps, 200, False),
+    'bulbs': (bulbs, 240, False),
     'pistons': (pistons, 200, False),
+    'slime_pistons': (slime_pistons, 240, False),
     'hopper_rings': (hopper_rings, 400, False),
     'hoppers_empty': (hoppers_empty, 400, False),
     'hoppers_full': (hoppers_full, 400, False),
