@@ -16,6 +16,23 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 /// What is added to a file's name while it is being written.
 pub const PASSING: &str = ".part";
+/// What is added to the name of the file that was there before, while the new one may not be on
+/// the disk yet. Not every file system waits for that by itself: when the power fails then, some
+/// leave the new one empty, and `read` takes this one.
+pub const BEFORE: &str = ".before";
+
+/// `path` with something added to its name.
+fn beside(path: &Path, end: &str) -> PathBuf {
+    let mut p = path.as_os_str().to_os_string();
+    p.push(end);
+    PathBuf::from(p)
+}
+
+/// Whether nothing of a file has reached the disk. (Some file systems leave zeros. No small file
+/// begins with one.)
+fn blank(bytes: &[u8]) -> bool {
+    bytes.first().is_none_or(|b| *b == 0)
+}
 
 #[derive(Default)]
 struct Waiting {
@@ -82,9 +99,7 @@ pub fn put(path: &Path, bytes: &[u8], sync: bool) -> io::Result<()> {
 fn put_keeping(path: &Path, bytes: &[u8], sync: bool, old: Option<&Path>) -> io::Result<()> {
     // (The file a link leads to, not the link.)
     let real = if path.is_symlink() { std::fs::canonicalize(path)? } else { path.to_path_buf() };
-    let mut tmp = real.clone().into_os_string();
-    tmp.push(PASSING);
-    let tmp = PathBuf::from(tmp);
+    let (tmp, before) = (beside(&real, PASSING), beside(&real, BEFORE));
     let made = std::fs::File::create(&tmp).and_then(|mut f| {
         if let Ok(old) = std::fs::metadata(&real) {
             #[cfg(unix)]
@@ -97,6 +112,10 @@ fn put_keeping(path: &Path, bytes: &[u8], sync: bool, old: Option<&Path>) -> io:
         f.write_all(bytes)?;
         if sync { f.sync_all() } else { Ok(()) }
     });
+    if made.is_ok() && !sync {
+        // (One that is there already is on the disk for sure, the file itself may not be.)
+        let _ = std::fs::hard_link(&real, &before);
+    }
     if let (Ok(()), Some(old)) = (&made, old) {
         let _ = std::fs::rename(&real, old);
     }
@@ -107,6 +126,7 @@ fn put_keeping(path: &Path, bytes: &[u8], sync: bool, old: Option<&Path>) -> io:
     }
     if sync {
         sync_folder(&real);
+        let _ = std::fs::remove_file(before);
     }
     Ok(())
 }
@@ -199,6 +219,13 @@ pub fn read(path: &Path) -> io::Result<Vec<u8>> {
         }
     }
     match std::fs::read(path) {
+        Ok(b) if blank(&b) => match std::fs::read(beside(path, BEFORE)) {
+            Ok(before) => {
+                log::warn!("{} did not reach the disk before the power failed: the one before it is used", path.display());
+                Ok(before)
+            }
+            Err(_) => Ok(b),
+        },
         // (Another one may have begun to take its place since: then it is there afterwards.)
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             let _one = WRITING.lock();
@@ -261,8 +288,11 @@ pub fn settle(sync: bool) {
 fn firm() -> bool {
     let _one = WRITING.lock();
     let Some(path) = WAITING.lock().loose.pop_first() else { return false };
-    let _ = std::fs::File::options().write(true).open(&path).and_then(|f| f.sync_all());
+    let there = std::fs::File::options().write(true).open(&path).and_then(|f| f.sync_all());
     sync_folder(&path);
+    if there.is_ok() {
+        let _ = std::fs::remove_file(beside(&path, BEFORE));
+    }
     true
 }
 
@@ -299,6 +329,16 @@ mod tests {
         settle(false);
         settle(true);
         assert_eq!(std::fs::read(&file).unwrap(), b"three");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "nothing is left beside it");
+        // The power fails before a new one is on the disk.
+        put(&file, b"later", false).unwrap();
+        put(&file, b"later still", false).unwrap();
+        assert_eq!(read(&file).unwrap(), b"later still");
+        for left in [&b""[..], &[0; 11]] {
+            std::fs::write(&file, left).unwrap();
+            assert_eq!(read(&file).unwrap(), b"three");
+        }
+        put(&file, b"three", true).unwrap();
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "nothing is left beside it");
         assert!(replace(&dir.join("no folder/a"), b"x").is_err());
         #[cfg(unix)]

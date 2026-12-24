@@ -221,6 +221,52 @@ def join(r, n):
         if b.gone or not b.pos: fault(r, f'{b.name} did not get in: {b.gone} {getattr(b, "kick", "")}')
     return bots
 
+def restores(die):
+    """The server dies, by `die`, while a world is taken back to a backup."""
+    s = begin(); os.sync(); n = sure = 1; tally = {'back': 0, 'as it was': 0, 'older files used': 0}
+    for r in range(1, ROUNDS + 1):
+        bots = join(r, 3)
+        n += 1; then = n; step(s.rc, n); ask(s.rc, 'backup now')
+        k, end = None, time.time() + 20
+        while k is None and time.time() < end:
+            m = re.search(r'#(\d+)', ask(s.rc, 'backup list')); k = int(m.group(1)) if m and int(m.group(1)) != tally.get('last') else None; time.sleep(.05)
+        if k is None: fault(r, 'no backup: ' + ask(s.rc, 'backup list')); break
+        for _ in range(rnd.randint(1, 5)): n += 1; step(s.rc, n)
+        def go():
+            try: said.append(ask(s.rc, f'backup restore {k} confirm'))
+            except (OSError, EOFError, struct.error): pass
+        said = []; t = threading.Thread(target=go); t.start()
+        aim = rnd.random() < .5; end = time.time() + 3
+        if aim:   # when the first of the small files is on the disk, with all the new names, and the others are not
+            most = 0
+            while time.time() < end:
+                left = sum(f.endswith('.before') for d in ('players/data', 'data/minecraft') if os.path.isdir(f'{W}/{d}') for f in os.listdir(f'{W}/{d}'))
+                if left < most: tally['aimed'] = tally.get('aimed', 0) + 1; break
+                most = left
+        else: time.sleep(rnd.choice([rnd.uniform(0, .6), rnd.uniform(0, 3)]))
+        if not aim and rnd.random() < .4:   # one of the two dies a little earlier
+            try: os.kill(rnd.choice(s.pids()), signal.SIGKILL)
+            except (ProcessLookupError, IndexError): pass
+            time.sleep(rnd.uniform(0, .5))
+        die(s); t.join()
+        for b in bots: b.stop = True
+        log_faults(s, r); known.clear(); look(r)
+        old = s.said(); s = Server(); settle(s.rc)
+        # (After a power cut the log may not know it any more.)
+        d, (x, z) = SPOTS[0]
+        says = [ask(s.rc, q) for q in ('scoreboard players get n ct', 'data get entity @e[type=marker,tag=a0,limit=1] data.n', f'execute in {d} run data get block {x*16+1} 100 {z*16+1} Items[0].components."minecraft:custom_data".n')]
+        back = f'as it was in backup {k}' in old + s.said() or all(num(a) == then for a in says)
+        tally['back' if back else 'as it was'] += 1
+        # (What was not saved yet when it died is lost, as ever.)
+        inspect(s.rc, then if back else sure, then if back else n, r, [], plugin=False)
+        bots = join(r, 3); [came_back(s.rc, r, b.name, 1, n) for b in bots]
+        for b in bots: b.stop = True
+        tally['older files used'] += s.said().count('did not reach the disk before')
+        n += 1; step(s.rc, n); ask(s.rc, 'save-all'); sure = n
+        m = re.search(r'#(\d+)', ask(s.rc, 'backup list')); tally['last'] = int(m.group(1)) if m else None
+        if r % 10 == 0: print(f'round {r}: {tally}, faults {len(faults)}', flush=True)
+    s.kill(); s.log.close(); print(tally)
+
 def verdict(r, more=''):
     print(f'rounds {r}{more}, faults {len(faults)}')
     sys.exit(bool(faults))
