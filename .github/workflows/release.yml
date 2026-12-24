@@ -1,0 +1,36 @@
+name: Draft a release
+
+# Started by hand (Actions, "Draft a release", "Run workflow") with a version number. Makes a draft
+# from the development build (scripts/draft_release.sh). The owner publishes it on the Releases
+# page; until then nobody else sees it and there is no tag.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The version, such as 0.9.0
+        required: true
+      try:
+        description: Only try it, and make no draft
+        type: boolean
+        default: true
+
+concurrency:
+  group: release
+
+permissions:
+  contents: write
+
+jobs:
+  draft:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+      - run: .github/scripts/draft_release.sh "$VERSION"
+        env:
+          VERSION: ${{ inputs.version }}
+          DRY_RUN: ${{ inputs.try && '1' || '' }}
+          GH_TOKEN: ${{ github.token }}
