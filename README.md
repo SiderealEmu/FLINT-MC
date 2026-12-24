@@ -98,9 +98,9 @@ Purpur, Canvas and Pumpkin.
 
 It is our own benchmark, and Flint doesn't win everything:
 
-- In 2 of the 22 [stress scenes](docs/stress.md), measured with vanilla, Paper and Pumpkin, another
-  server is faster: 517 pistons moving rows of 10 slime blocks (Paper); 961 copper bulbs going on
-  and off (vanilla and Paper).
+- In 2 of the 22 [stress scenes](docs/stress.md), measured with vanilla, Fabric with mods for speed,
+  Paper, Purpur and Pumpkin, another server is faster: 32,768 blocks changed twice a second (all of
+  them); 50 players placing and breaking 10 blocks a second each (Pumpkin).
 - [Minestom](docs/benchmarks.md#next-to-a-library-minestom) has shorter ticks on flat land. It is a
   library to build a server with, not one to play vanilla on.
 
