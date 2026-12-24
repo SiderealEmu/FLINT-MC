@@ -341,6 +341,15 @@ async fn bot(addr: String, name: String, secs: u64, mode: Mode, session: Option<
                 c.queue(4, &d);
                 c.flush().await?;
             }
+            9 => {
+                // resource_pack_push (a server with plugins): accepted, downloaded, loaded.
+                for status in [3, 4, 0] {
+                    let mut b = d[..16].to_vec();
+                    put_var(&mut b, status);
+                    c.queue(6, &b);
+                }
+                c.flush().await?;
+            }
             3 => {
                 c.queue(3, &[]);
                 c.flush().await?;

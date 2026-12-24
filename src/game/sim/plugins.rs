@@ -1695,6 +1695,7 @@ impl Sim {
         if self.plugins.perms_told.changed && self.tick % 100 == 0 {
             self.perms_kept();
         }
+        self.plugin_follow_tick();
         if self.plugins.timers {
             self.with_plugins(|rt, h| rt.tick(h));
             if let Some((ready, asked)) = self.plugins.reload_ready() {
@@ -2037,6 +2038,10 @@ impl pl::Host for Sim {
 
     fn release_chunks(&mut self, plugin: &str, chunks: &[pl::ChunkPos]) {
         self.plug_release_chunks(plugin, chunks)
+    }
+
+    fn follow_blocks(&mut self, plugin: &str, kinds: &[String], turns: bool) -> Result<(), String> {
+        self.plug_follow_blocks(plugin, kinds, turns)
     }
 
     // ---------- players ----------
@@ -2755,16 +2760,14 @@ impl pl::Host for Sim {
         if !self.plug_peek(dimension) {
             return Vec::new();
         }
-        self.all_ents(false).iter().filter_map(|e| self.api_entity(e.id)).collect()
+        self.all_ids(false).into_iter().filter_map(|id| self.api_entity(id)).collect()
     }
 
     fn entities_near(&mut self, center: pl::Location, radius: f64) -> Vec<pl::Entity> {
         if !self.plug_peek(center.dimension) {
             return Vec::new();
         }
-        let at = [center.x, center.y, center.z];
-        let near = |p: [f64; 3]| (0..3).map(|i| (p[i] - at[i]).powi(2)).sum::<f64>() <= radius * radius;
-        self.all_ents(false).iter().filter(|e| near(e.pos)).filter_map(|e| self.api_entity(e.id)).collect()
+        self.ids_near([center.x, center.y, center.z], radius).into_iter().filter_map(|id| self.api_entity(id)).collect()
     }
 
     fn spawn_entity(&mut self, kind: &str, at: pl::Location, data: Option<&str>) -> Result<i32, String> {
@@ -4662,6 +4665,9 @@ impl Sim {
     /// list in chunk order.
     pub(super) fn plugin_chunks(&mut self, mut loaded: Vec<(i32, i32, bool)>, mut unloaded: Vec<(i32, i32)>) {
         let d = api_dim(self.dim());
+        if self.world.follow.any() {
+            loaded.iter().map(|&(x, z, _)| (x, z)).chain(unloaded.iter().copied()).for_each(|(x, z)| self.world.follow.chunk(x, z));
+        }
         if !loaded.is_empty() && content::get().is_some_and(|r| !r.models.is_empty()) {
             // Spinning models that come back with their chunks spin on.
             let dim = self.dim();

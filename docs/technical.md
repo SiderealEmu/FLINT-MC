@@ -1804,9 +1804,8 @@ Bedrock player there and not here.
 request, as before. `adaptive = false` keeps the device classes and the pacing but never
 changes anything while a player plays.
 
-Not built: resource pack variants per device. Flint can offer Java players one resource
-pack (`resource_pack`), but Java clients say nothing about their device, and Flint does not
-serve Bedrock packs yet, which is where a lighter pack for weak devices would matter.
+Not built: resource pack variants per device. Every Bedrock player gets the same packs,
+though a lighter one would suit weak devices. Java clients say nothing about their device.
 
 ### Far terrain
 

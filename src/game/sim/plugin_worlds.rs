@@ -358,7 +358,8 @@ impl Sim {
         self.plugins.awaited.retain(|a| !a.chunks.is_empty());
     }
 
-    /// Bring in the chunks plugins wait for, and tell them of those that are there.
+    /// Bring in the chunks plugins wait for, and tell them of those that are there with all who
+    /// live in them.
     pub(super) fn plugin_chunks_tick(&mut self) {
         let back = self.dim();
         let mut ready = Vec::new();
@@ -371,7 +372,7 @@ impl Sim {
                     continue;
                 }
                 self.enter(d);
-                missing += !self.world.load_if_ready(ChunkPos { x, z }) as usize;
+                missing += !(self.world.load_if_ready(ChunkPos { x, z }) && self.entities_came((x, z))) as usize;
             }
             if missing == 0 { ready.push(a) } else { self.plugins.awaited.push(a) }
         }

@@ -50,40 +50,6 @@ def main():
         if len(faults) > 60: break
     s.kill(); verdict(r, f' {tally}')
 
-def restores():
-    """The server dies while a world is taken back to a backup."""
-    shutil.rmtree(WORK, ignore_errors=True); folder(); s = begin(); n = sure = 1; tally = {'back': 0, 'as it was': 0}
-    for r in range(1, ROUNDS + 1):
-        bots = join(r, 3)
-        n += 1; then = n; step(s.rc, n); ask(s.rc, 'backup now')
-        k, end = None, time.time() + 20
-        while k is None and time.time() < end:
-            m = re.search(r'#(\d+)', ask(s.rc, 'backup list')); k = int(m.group(1)) if m and int(m.group(1)) != tally.get('last') else None; time.sleep(.05)
-        if k is None: fault(r, 'no backup: ' + ask(s.rc, 'backup list')); break
-        for _ in range(rnd.randint(1, 5)): n += 1; step(s.rc, n)
-        def go():
-            try: said.append(ask(s.rc, f'backup restore {k} confirm'))
-            except (OSError, EOFError, struct.error): pass
-        said = []; t = threading.Thread(target=go); t.start()
-        time.sleep(rnd.choice([rnd.uniform(0, .6), rnd.uniform(0, 3)]))
-        if rnd.random() < .4:   # one of the two dies a little earlier
-            try: os.kill(rnd.choice(s.pids()), signal.SIGKILL)
-            except (ProcessLookupError, IndexError): pass
-            time.sleep(rnd.uniform(0, .5))
-        s.kill(); t.join()
-        for b in bots: b.stop = True
-        log_faults(s, r); known.clear(); look(r)
-        old = s.said(); s = Server(); back = f'as it was in backup {k}' in old + s.said(); settle(s.rc)
-        tally['back' if back else 'as it was'] += 1
-        # (What was not saved yet when it died is lost, as ever.)
-        inspect(s.rc, then if back else sure, then if back else n, r, [], plugin=False)
-        bots = join(r, 3); [came_back(s.rc, r, b.name, 1, n) for b in bots]
-        for b in bots: b.stop = True
-        n += 1; step(s.rc, n); ask(s.rc, 'save-all'); sure = n
-        m = re.search(r'#(\d+)', ask(s.rc, 'backup list')); tally['last'] = int(m.group(1)) if m else None
-        if r % 10 == 0: print(f'round {r}: {tally}, faults {len(faults)}', flush=True)
-    s.kill(); verdict(r, f' {tally}')
-
 def try_backup(r):
     """One of the last backups comes back whole."""
     c, out = flint('--backups')
@@ -96,4 +62,5 @@ def try_backup(r):
     else:
         for b in files.check(f'{WORK}/again')[0]: fault(r, f'backup {k}: {b}')
 
-restores() if WHAT == 'restore' else main()
+if WHAT == 'restore': shutil.rmtree(WORK, ignore_errors=True); folder(); restores(Server.kill); verdict(ROUNDS)
+else: main()

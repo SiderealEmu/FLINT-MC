@@ -277,7 +277,8 @@ impl RegionFile {
         let needed = (data.len() + 5).div_ceil(SECTOR as usize);
         let large = needed > 255;
         let (payload, kind) = if large {
-            crate::files::put(&self.external_path(x, z), &data, self.sync)?;
+            // (Always on the disk at once: `sync` knows nothing of it, and it is rare.)
+            crate::files::put(&self.external_path(x, z), &data, true)?;
             (Vec::new(), kind | EXTERNAL)
         } else {
             (data, kind)

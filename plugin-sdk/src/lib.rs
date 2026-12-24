@@ -65,7 +65,7 @@ pub use bindings::flint::plugin::types::{
     Workstation, WorldFile, WorldFileMode, WornLook,
 };
 
-pub use bindings::flint::plugin::types::{GroupMember, PlayerGroup, WordSpec};
+pub use bindings::flint::plugin::types::{BlockNews, FollowedBlock, GroupMember, PlayerGroup, WordSpec};
 
 pub use bindings::flint::plugin::types::{
     Advancement, AdvancementProgress, AmountOutcome, AreaPlacing, ArmMotion, ArmMotionKind, AttributeChange, AvoidTask, Ban, BedBlock, BlockArea, BlockClick,
@@ -178,6 +178,15 @@ impl From<Result<String, String>> for Reply {
 /// What a plugin can ask of the server.
 pub mod server {
     pub use crate::bindings::flint::plugin::server::*;
+
+    /// Hear of every block of these kinds in the land that is in play, wherever it is and whatever
+    /// put it there or took it away ([`Plugin::on_followed_blocks`](crate::Plugin::on_followed_blocks)).
+    /// `kinds`: ids of blocks and block tags (`"#minecraft:beds"`). `turns`: hear of a block whose
+    /// state changes, too. This takes the place of what the plugin followed before.
+    pub fn follow_blocks(kinds: &[&str], turns: bool) -> Result<(), String> {
+        let kinds: Vec<String> = kinds.iter().map(|k| k.to_string()).collect();
+        crate::bindings::flint::plugin::server::follow_blocks(&kinds, turns)
+    }
 }
 
 /// Everything a plugin usually needs.
@@ -205,7 +214,7 @@ pub mod prelude {
         StructureBlock, StructureMotion, TcpCaller, TcpEvent, TcpInbox, TcpLine, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather,
         WebSocket, Workstation, WornLook,
     };
-    pub use crate::{Dice, GroupMember, LandChunk, Noise, PlayerGroup};
+    pub use crate::{BlockNews, Dice, FollowedBlock, GroupMember, LandChunk, Noise, PlayerGroup};
     pub use crate::{block_property, db, http, part, permission, stash, tcp, template, words};
 }
 
@@ -857,8 +866,13 @@ pub trait Plugin: 'static {
         Outcome::Unhandled
     }
     /// Chunks this plugin asked for with [`server::hold_chunks`] are all there (the same list
-    /// comes back): now blocks can be read and changed in them.
+    /// comes back), with the creatures in them: now blocks can be read and changed there.
     fn on_chunks_ready(&mut self, chunks: Vec<ChunkPos>) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// Blocks this plugin follows ([`server::follow_blocks`]) came, went or turned, or the land
+    /// they are in came into play or left it: before the timers of the next tick, as things are then.
+    fn on_followed_blocks(&mut self, blocks: Vec<FollowedBlock>) -> Outcome {
         Outcome::Unhandled
     }
     /// A task from [`server::schedule`] is due.
@@ -6084,6 +6098,9 @@ pub mod rt {
         }
         fn on_chunks_ready(chunks: Vec<ChunkPos>) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_chunks_ready(chunks))
+        }
+        fn on_followed_blocks(blocks: Vec<FollowedBlock>) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_followed_blocks(blocks))
         }
         fn on_entity_spawn(entity: Entity) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_entity_spawn(entity))
