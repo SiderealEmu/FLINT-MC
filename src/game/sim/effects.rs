@@ -144,8 +144,8 @@ impl Sim {
         // (Plugins are asked about healing once all effects had their turn.)
         let ask = self.plugins.wants(crate::plugin::Ev::Heal);
         let Some(mut p) = self.players.get_mut(&id) else { return };
-        // (`tickDeath` comes first: with the body go its effects.)
-        if p.effects.is_empty() || p.laid_to_rest() || p.dead && p.death_ticks == 19 {
+        // (`tickDeath` comes first: with the body go its effects. New ones run on without it.)
+        if p.effects.is_empty() || p.dead && (p.death_ticks == 19 || p.snap.edition == Edition::Bedrock) {
             return;
         }
         let age = p.age as i32;

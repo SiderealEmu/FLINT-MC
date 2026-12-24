@@ -411,7 +411,7 @@ pub(super) fn raw(l: &Region, p: P) -> u16 {
     if l.is_outside_build_height(p.y) {
         return blocks().s_air;
     }
-    let ch = l.chunk(p.x, p.z);
+    let Some(ch) = l.near(p.x, p.z) else { return blocks().s_air };
     ch.blocks[ch.idx(p.x & 15, p.y, p.z & 15)]
 }
 
