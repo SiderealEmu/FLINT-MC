@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.103.0;
+package flint:plugin@0.104.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -541,6 +541,27 @@ interface types {
         face: direction,
         /// The point on it: 0.0 to 1.0 from the block's west, bottom and north sides.
         at: vec3,
+    }
+
+    /// What there is to say of a block that a plugin follows (`follow-blocks`).
+    enum block-news {
+        /// It is there now: somebody or something put it there, or the land it is in came into play.
+        here,
+        /// It is there still, in another state than before (a lamp that was lit).
+        turned,
+        /// It is gone, or something else is in its place.
+        gone,
+        /// It is there still, but the land it is in left play. `here` says when it is back.
+        away,
+    }
+
+    /// A block that a plugin follows (`on-followed-blocks`).
+    record followed-block {
+        pos: block-pos,
+        /// The block with its state (`minecraft:lantern[hanging=true,waterlogged=false]`). For one
+        /// that is gone, what it was.
+        block: string,
+        news: block-news,
     }
 
     /// Something in the world plugins can keep data on.
@@ -4114,6 +4135,18 @@ interface server {
     hold-chunks: func(chunks: list<chunk-pos>) -> result<_, string>;
     /// Let go of chunks this plugin kept (`hold-chunks`).
     release-chunks: func(chunks: list<chunk-pos>);
+    /// Hear of every block of these kinds in the land that is in play, wherever it is and whatever
+    /// put it there or took it away: a player, a command, a piston, an explosion, a building,
+    /// another plugin or this one itself. `on-followed-blocks` tells: soon after this call of those
+    /// that are there already, later of what changes and of the ones in land that comes into play
+    /// or leaves it. For machines and signs, not for stone: a plugin can follow 100,000 blocks at a
+    /// time, and one that has more hears of none any more (the log says so).
+    ///
+    /// `kinds`: ids of blocks (`gems:ruby_lamp`) and block tags (`#minecraft:beds`, as they are
+    /// now). With `turns` it hears of a block whose state changes too, such as a lamp that is
+    /// lit. This takes the place of what the plugin followed before; an empty list ends it. An
+    /// error says which kind there is none of, and leaves all as it was.
+    follow-blocks: func(kinds: list<string>, turns: bool) -> result<_, string>;
 
     // ----- players -----
 
@@ -5699,7 +5732,7 @@ interface server {
 /// Events the server tells a plugin about. Each returns an `outcome`; events that can be
 /// cancelled say so.
 interface events {
-    use types.{knockback-cause, knockback-outcome, fire-cause, dying-outcome, lead-end, bolt-cause, portal-way, vec3, tcp-event, npc-skin, wanted-chunk, chunk-outcome, job-end, enchant-offer, enchant-outcome, machine-outcome, amount-outcome, made, made-outcome, slot-change, data-holder, blow, hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, drops, drops-outcome, player-drops, player-drops-outcome, heal-cause, heal-outcome, experience-outcome, effect, equipment-slot, form-response, menu-click, http-response, known-player, ban, operator, raid, raid-step, socket-event, found-place, announcement, teleport-cause, weather, structure-click, structure-hit, reply};
+    use types.{followed-block, knockback-cause, knockback-outcome, fire-cause, dying-outcome, lead-end, bolt-cause, portal-way, vec3, tcp-event, npc-skin, wanted-chunk, chunk-outcome, job-end, enchant-offer, enchant-outcome, machine-outcome, amount-outcome, made, made-outcome, slot-change, data-holder, blow, hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, drops, drops-outcome, player-drops, player-drops-outcome, heal-cause, heal-outcome, experience-outcome, effect, equipment-slot, form-response, menu-click, http-response, known-player, ban, operator, raid, raid-step, socket-event, found-place, announcement, teleport-cause, weather, structure-click, structure-hit, reply};
 
     // ----- players coming and going -----
 
@@ -6145,6 +6178,11 @@ interface events {
     /// Chunks this plugin asked for (`hold-chunks`, with the same list) are all there. Only
     /// that plugin hears of it.
     on-chunks-ready: func(chunks: list<chunk-pos>) -> outcome;
+    /// Blocks this plugin follows (`follow-blocks`) came, went or turned, or the land they are
+    /// in came into play or left it. Told at the beginning of the next tick, before timers, as
+    /// things are then: a block that came and went within a tick is not among them. Only that
+    /// plugin hears of it.
+    on-followed-blocks: func(blocks: list<followed-block>) -> outcome;
 
     // ----- forms -----
 

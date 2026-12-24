@@ -389,6 +389,9 @@ mod plugin_area_tests;
 #[cfg(test)]
 mod plugin_records_tests;
 mod plugin_words;
+mod plugin_follow;
+#[cfg(test)]
+mod plugin_follow_tests;
 mod plugin_worlds;
 mod plugin_disguises;
 pub mod plugin_skins;

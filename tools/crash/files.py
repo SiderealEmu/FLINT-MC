@@ -74,11 +74,15 @@ def region(path, bad, parse=True):
 def check(world, plugins=None):
     """(what is wrong, the places of the chunks by folder, players by uuid)"""
     bad, chunks, players = [], {}, {}
-    for d, _, fs in os.walk(world):
+    for d, ds, fs in os.walk(world):
         rel = os.path.relpath(d, world)
+        # What a restore had not put together yet is thrown away at the next start.
+        if rel == '.flint-restore' and not {'ready', 'moving'} & set(fs): ds.clear(); continue
         for f in fs:
             p = os.path.join(d, f)
             if f.endswith(('.dat_tmp', '.dat_new', '.json.tmp', '.tmp')): continue
+            # Not on the disk yet when the power failed: the one before it is still there, and is used.
+            if f + '.before' in fs and not open(p, 'rb').read(1).strip(b'\0'): p += '.before'
             try:
                 if f.endswith('.mca'): chunks.setdefault(rel, {}).update(dict.fromkeys(region(p, bad)))
                 elif f.endswith('.dat'):

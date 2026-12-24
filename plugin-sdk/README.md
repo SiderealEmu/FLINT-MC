@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.103.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.104.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [JavaScript and TypeScript](js/README.md), one for
 [Python](python/README.md), and example plugins.
 
@@ -560,6 +560,7 @@ of these again".
 | `on_structure_click` | a player clicked, with either button, on a block of a moving structure that can be clicked on (see [structures](#clicks-and-chests-on-the-way)) | |
 | `on_structure_shot` | an arrow, trident, snowball or other projectile hit a block of a solid moving structure (see [structures](#shots-and-hoppers)) | it flies on through that structure |
 | `on_chunks_ready` | chunks the plugin asked for with `hold_chunks` are all there (only that plugin hears of it) | |
+| `on_followed_blocks` | blocks the plugin follows with `follow_blocks` came, went or turned, whatever did it, or the land they are in came into play or left it (only that plugin hears of it; see [where your machines are](#where-your-machines-are)) | |
 | `on_chunk_load`, `on_chunk_unload` | a chunk came into play because a player came near (`new` when it was just made), or left play | |
 | `on_form_response` | a player answered or closed a form the plugin showed (see below) | |
 | `on_menu_click`, `on_menu_close` | a player clicked a slot of an item menu the plugin showed, or the menu went from their screen | |
@@ -596,7 +597,8 @@ block before and after and a `BlockCause`:
 | `Piston`, `Other` | pistons, commands and everything else: reported, but not cancellable (stop a piston with `on_piston`) |
 
 Blocks that players break or place come through `on_block_break` and `on_block_place`
-instead, and blocks a plugin changes are not reported back to plugins.
+instead, and blocks a plugin changes are not reported back to plugins. To know where all blocks of
+a kind are, whatever put them there, [follow them](#where-your-machines-are).
 
 `server::get_origin()` tells, inside such an event, what is behind it: `block` is the block whose turn
 it is (the water that flows on, the fire that spreads, the catalyst under the sculk) and `entity` whoever
@@ -789,7 +791,8 @@ own](#worlds-of-your-own)), and calls work in any of them.
   `insert_item` and `extract_item` (as a hopper does; see [machines](#machines)),
   `highest_block`, `biome`, `is_loaded`, `load_chunk` (asks for a chunk nobody is near; it
   is there a moment later), `hold_chunks` and `release_chunks` (keep them loaded; see
-  [worlds](#chunks-that-stay-loaded)), `fill_blocks` (a whole box at once, up to 32,768
+  [worlds](#chunks-that-stay-loaded)), `follow_blocks` (hear of every block of some kinds,
+  wherever it is; see [where your machines are](#where-your-machines-are)), `fill_blocks` (a whole box at once, up to 32,768
   blocks), `redstone_power` (the power a block there would receive, 0 to
   15), `set_redstone_output` (the signal a block of your own gives off),
   `set_side_redstone_output` and `side_redstone_power` (the same for one side only, as a
@@ -2815,6 +2818,49 @@ if self.progress < 1.0 {
 - Checked so far with tests on the server and scripted clients of both editions. A Bedrock
   game moves cracks on by itself, so the server tells it the pace the machine has kept;
   one whose speed changes a lot is up to a step ahead or behind for a moment.
+
+#### Where your machines are
+
+A machine gets into the world in many ways: a player places it, `/setblock` or `/fill` does, a building
+or another plugin brings it along, a piston pushes it, it was there last year. And it goes in as many.
+Instead of an event for each of these, follow the blocks:
+
+```rust
+fn enable() -> Result<Self, String> {
+    server::follow_blocks(&["sprinkler:sprinkler"], true)?;
+    Ok(Self::default())
+}
+
+fn on_followed_blocks(&mut self, blocks: Vec<FollowedBlock>) -> Outcome {
+    for b in blocks {
+        match b.news {
+            // It is there now, or its chunk came into play. / Its state is another one (`true` above).
+            BlockNews::Here | BlockNews::Turned => _ = self.machines.insert(b.pos, b.block),
+            // It is not there any more. / Its chunk left play.
+            BlockNews::Gone | BlockNews::Away => _ = self.machines.remove(&b.pos),
+        }
+    }
+    Outcome::Allow
+}
+```
+
+- That is all there is to it: `machines` holds every one of them in the land that is in play, with its
+  state, after a restart and after `/plugins reload` too. A list in a file is not needed, and what a
+  machine has to remember is best kept on its block (`BlockPos::set_data`).
+- Kinds are ids of blocks, yours, the game's or another plugin's, and block tags (`#minecraft:beds`).
+  Another call takes the place of the one before; with an empty list you hear of nothing any more.
+- It is told at the beginning of the next tick, before the timers, as things are then: what came and
+  went within one tick is not among it, and nothing is told twice. What you do yourself is told as
+  well. With `false` you do not hear of a block that only turns into another state of its own: say so
+  if your plugin changes the states of many machines all the time and has no use for it.
+- It is for blocks that stand here and there, not for stone: a plugin can follow 100,000 at a time. One
+  that has more is told of none from then on, and the log says so. While nobody follows blocks this costs
+  nothing, and else next to nothing for all the other blocks that change.
+- To *stop* something from changing a block, use the events that ask: `on_block_place`,
+  `on_block_break`, `on_block_change`, `on_piston`, `on_explode`.
+
+The example [`sprinkler`](examples/sprinkler/src/lib.rs) is a machine that keeps fields wet, in some
+hundred lines.
 
 ### Structures that move
 
@@ -5226,6 +5272,8 @@ The [`examples/`](examples) folder shows all of this.
 - [`board`](examples/board/src/lib.rs) shows a sidebar, texts around the player list, names and lines
   of chat as the owner writes them in `plugins/board/board.txt`, with [words](#words-that-stand-for-something)
   such as `{bank.balance}` that any other plugin fills in.
+- [`sprinkler`](examples/sprinkler/src/lib.rs) is a machine that keeps the field around it wet, and
+  knows of every sprinkler however it got there (see [where your machines are](#where-your-machines-are)).
 - [`survey`](examples/survey/src/lib.rs) counts what the ground around you is made of, thousands of
   chunks if you like, on other cores while the game goes on.
 - [`outlook`](examples/outlook/src/lib.rs) shows land from far away, before anyone was there: to a mod in
