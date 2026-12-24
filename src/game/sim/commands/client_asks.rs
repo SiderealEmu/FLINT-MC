@@ -122,6 +122,7 @@ impl Sim {
 
     /// `sendDifficultyUpdate` to everyone.
     pub(in crate::game::sim) fn tell_difficulty(&mut self) {
+        self.rules.may_monsters_come();
         let (difficulty, locked) = (self.s.difficulty, self.cmd.admin.settings.difficulty_locked);
         self.broadcast_all(Event::Cmd(Arc::new(CmdEvent::Difficulty { difficulty, locked })));
     }
