@@ -246,7 +246,7 @@ impl Sim {
             }
             if let Some(p) = self.players.get_mut(&id).filter(|p| !p.fall_flying) {
                 p.melee.server_vel[1] = 0.0;
-                p.melee.grounded = true;
+                p.stands(true, p.feet(), [0.0; 3]);
             }
             return;
         }
@@ -276,9 +276,7 @@ impl Sim {
         let at = there.map_or(l.at, |(f, eyes)| [f.pos[0], f.pos[1] + if eyes { f.eye } else { 0.0 }, f.pos[2]]);
         let rot = look_at([e.pos[0], e.pos[1] + if l.from_eyes { e.eye } else { 0.0 }, e.pos[2]], at);
         if let Some(p) = self.players.get_mut(&id) {
-            [p.snap.pos.yaw, p.snap.pos.pitch] = rot;
-            p.moved = true;
-            p.tracker.facing = rot[0];
+            p.faces(rot);
             p.send(Event::LookAt { pos: p.snap.pos, from_eyes: l.from_eyes, at, entity: l.entity });
             self.any_moved = true;
         } else {
@@ -312,9 +310,7 @@ impl Sim {
             let rot = [yaw.of(e.rot[0]), pitch.of(e.rot[1]).clamp(-90.0, 90.0)];
             self.in_ent_level(id, |s| {
                 if let Some(p) = s.players.get_mut(&id) {
-                    [p.snap.pos.yaw, p.snap.pos.pitch] = rot;
-                    p.moved = true;
-                    p.tracker.facing = rot[0];
+                    p.faces(rot);
                     p.send(Event::Turned { pos: p.snap.pos, by: [yaw.angle(), pitch.angle()], rel: [yaw.is_by(), pitch.is_by()] });
                     s.any_moved = true;
                 } else {

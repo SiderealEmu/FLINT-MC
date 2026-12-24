@@ -40,6 +40,12 @@ what it sends.
   plus packed indices, so a typical section takes about 2 KB instead of 8 KB, and the Java
   encoding is mostly a copy. Chunks load lazily from the region files and unload once no
   player is near. Terrain that does not exist on disk is one shared, copy-on-write template.
+- **Chunks are saved and read without a detour.** A saved chunk is a tree of thousands of named
+  tags. Flint writes the sections, which are nearly all of it, straight to bytes
+  ([`src/world/written.rs`](../src/world/written.rs)), and leaves out sky light that follows from
+  the section above, as vanilla does: half as many bytes to compress. When it reads one, it goes
+  over each section's blocks once to check and count them. Saving takes about 0.45 ms a chunk
+  and reading 0.2 (`chunk_save_bench`); before, it was 0.8 and 0.35.
 - **Tables that never change are one block of memory.** The names of vanilla's 10,000 data
   files and the game's texts are needed all the time but never change. Instead of a hash map
   with three allocations for each entry, each table is one block with all names and values

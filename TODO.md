@@ -928,5 +928,5 @@ for what Flint already does):
 - [ ] The same for Java 1.21 to 1.21.11 and 1.20 to 1.20.6
 - [ ] The [future additions](README.md#future-additions) in the README, in that order:
   the rest of multi-core ticking, elastic scaling, backups and rollbacks, anti-cheat, replays and
-  spectating, a tiny footprint, and automatic TPS-target scaling (Flint adjusts its own
-  settings to hold a chosen tick rate; after the raw speed work)
+  spectating, and automatic TPS-target scaling (Flint adjusts its own settings to hold a
+  chosen tick rate; after the raw speed work)

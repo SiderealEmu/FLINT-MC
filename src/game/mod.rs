@@ -998,8 +998,9 @@ pub enum ToGame {
     /// properties Java viewers get.
     SetSkin { id: i32, bedrock: Option<Arc<[u8]>>, java: Option<Arc<[crate::java::auth::Property]>> },
     /// `placed`: how many times the client's connection had been put somewhere by the game
-    /// (`Event::places`) when it took this position.
-    Move { id: i32, pos: Pos, placed: u32 },
+    /// (`Event::places`) when it took this position. `turns`: which way it looks counts even
+    /// if the place is out of date by now.
+    Move { id: i32, pos: Pos, placed: u32, turns: bool },
     /// Where a client looks that has yet to answer a teleport: nothing else it says of its place
     /// counts till then.
     Turn { id: i32, yaw: f32, pitch: f32 },

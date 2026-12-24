@@ -128,6 +128,8 @@ pub struct MeleeState {
     /// Vanilla's `onGround`: what the client last said, or what the server's own move of the
     /// player found since.
     pub grounded: bool,
+    /// Where it was when it was last asked what holds it up.
+    pub footing: Footing,
     /// Vanilla's `verticalCollisionBelow`: whether the last move down, the client's or the
     /// server's own, was stopped by something.
     pub stopped_below: bool,
@@ -156,6 +158,14 @@ pub struct MeleeState {
     /// The rules have no attack cooldown (set when the player joins): an attack speed
     /// modifier then recharges the weapon at once.
     pub no_cooldown: bool,
+}
+
+/// Where somebody on the ground stands (`Entity.checkSupportingBlock`), and how they came there:
+/// with nothing below, what they have just stepped off still holds them.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Footing {
+    pub at: [f64; 3],
+    pub came: [f64; 3],
 }
 
 /// `Player.getAttackStrengthScale(0.5)`: how far the weapon has recharged, 0..=1.

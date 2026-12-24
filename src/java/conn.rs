@@ -2608,7 +2608,7 @@ impl Play {
                     return Ok(());
                 }
                 self.pos = Pos { x, y, z, yaw, pitch, on_ground: flags & 1 != 0 };
-                self.game.send(ToGame::Move { id: me, pos: self.pos, placed: self.placed });
+                self.game.send(ToGame::Move { id: me, pos: self.pos, placed: self.placed, turns: id == sb::MOVE_PLAYER_POS_ROT });
                 self.update_chunks(false);
             }
             sb::CLIENT_TICK_END => {
@@ -2630,7 +2630,7 @@ impl Play {
                     self.only_turns(yaw, pitch);
                 } else {
                     (self.pos.yaw, self.pos.pitch, self.pos.on_ground) = (yaw, pitch, on_ground);
-                    self.game.send(ToGame::Move { id: me, pos: self.pos, placed: self.placed });
+                    self.game.send(ToGame::Move { id: me, pos: self.pos, placed: self.placed, turns: true });
                 }
             }
             sb::MOVE_PLAYER_STATUS_ONLY if self.awaiting_tp == 0 => {
@@ -2638,7 +2638,7 @@ impl Play {
                 // (Said again it still counts: the server may have thought the player falls.)
                 if !self.dead {
                     self.pos.on_ground = on_ground;
-                    self.game.send(ToGame::Move { id: me, pos: self.pos, placed: self.placed });
+                    self.game.send(ToGame::Move { id: me, pos: self.pos, placed: self.placed, turns: false });
                 }
             }
             sb::KEEP_ALIVE => {
@@ -3045,7 +3045,7 @@ impl Play {
                         }
                         let [yaw, pitch] = turned(yaw, pitch);
                         self.pos = Pos { x: at[0].clamp(-3.0e7, 3.0e7), y: at[1].clamp(-2.0e7, 2.0e7), z: at[2].clamp(-3.0e7, 3.0e7), yaw, pitch, on_ground: false };
-                        self.game.send(ToGame::Move { id: me, pos: self.pos, placed: self.placed });
+                        self.game.send(ToGame::Move { id: me, pos: self.pos, placed: self.placed, turns: false });
                     }
                 }
             }
