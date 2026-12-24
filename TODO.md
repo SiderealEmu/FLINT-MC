@@ -893,7 +893,9 @@ side ([guide](plugin-sdk/README.md)).
   Java with the companion mod; other Java players see the nearest movement of the game's).
 - [x] Players see their own body when they look down, where a plugin wants it: Bedrock through the
   server's pack, Java with the companion mod. Seen in the real Java game; Bedrock's side is worked
-  out from Mojang's files and tested by numbers, but nobody has seen it on a device yet.
+  out from Mojang's files and tested by numbers. On a device the body has the right look, but the pack's
+  file of the player gave a wrong skin from outside, most likely by the game's MCPE-74493: the line
+  against it (`LOOKS_FOR`) has not been seen on a device yet.
 - [x] Trade screens with a plugin's own offers, and what villagers and wandering traders sell, for
   plugins. Tested with scripted clients of both editions.
 - [x] Templates, trees and whole structures put down by plugins: saved, shown to one player,
