@@ -895,8 +895,9 @@ impl Turn {
     }
 }
 
-/// The most states plugins' blocks can have (state ids are 16 bits and vanilla uses 37,840).
-pub const MAX_CUSTOM: usize = 8192;
+/// The most states plugins' blocks can have: state ids are 16 bits, and vanilla uses 37,840 of them.
+/// (The last one stands for none in many places, `world::bulk::KEEP` say.)
+pub const MAX_CUSTOM: usize = u16::MAX as usize - super::generated::JAVA_STATE_COUNT;
 
 static CUSTOM: OnceLock<Vec<Custom>> = OnceLock::new();
 static BUILT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

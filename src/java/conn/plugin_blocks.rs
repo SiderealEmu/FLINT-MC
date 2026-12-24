@@ -74,7 +74,7 @@ pub(super) fn companion_table() -> Option<Vec<u8>> {
         .map(|(custom, template, _)| {
             let def = r.block(custom.name).expect("a plugin block");
             let mut states: Vec<u16> = (def.base..def.base + def.state_count()).collect();
-            states.retain(|&s| crate::data::java_blocks::has_own_look(s));
+            states.retain(|&s| crate::data::java_blocks::is_known_by_look(s));
             // (Those that look the same need not follow each other: a trapdoor's with redstone
             // power and without have others between them, that are in water.)
             let mut seen = std::collections::BTreeSet::new();
@@ -160,7 +160,7 @@ impl Play {
             return false;
         }
         // The companion mod digs the plugin blocks it was told of at their own speed.
-        if self.companion == companion_version() && crate::data::java_blocks::has_own_look(state) {
+        if self.companion == companion_version() && crate::data::java_blocks::is_known_by_look(state) {
             return false;
         }
         // A plant breaks at a touch, as the one the client takes it for does.
@@ -252,13 +252,8 @@ impl Play {
             return false;
         }
         let centre = [pos[0] as f64 + 0.5, pos[1] as f64 + 0.5, pos[2] as f64 + 0.5];
-        if let Some(ty) = crate::game::particle::by_name("minecraft:block") {
-            let mut java = Vec::with_capacity(8);
-            java.var(ty as i32);
-            java.var(shown(state) as i32);
-            let particle = crate::game::particle::Particle { ty, java, bedrock: "", always: false };
-            self.cmd_event(&crate::game::command_out::CmdEvent::Particle { particle, force: false, pos: centre, delta: [0.25; 3], speed: 0.0, count: 48 });
-        }
+        let particle = crate::game::particle::of_block(state);
+        self.cmd_event(&crate::game::command_out::CmdEvent::Particle { particle, force: false, pos: centre, delta: [0.25; 3], speed: 0.0, count: 48 });
         if let Some(snd) = crate::data::sounds::block_sounds(state) {
             self.block_sound(pos, snd.break_sound, (snd.volume + 1.0) / 2.0, snd.pitch * 0.8);
         }
@@ -374,9 +369,9 @@ mod tests {
         let mut states: Vec<u16> = (r.vanilla_states as u16..r.state_count() as u16).collect();
         // (Doors look the same with redstone power and without, and walls in states none has by
         // itself as in others: the first of those that do is told. Two rails that found no room in water
-        // are shown as vanilla's there, and not told.)
+        // are entities' looks there, and not told.)
         let mut told = std::collections::BTreeSet::new();
-        states.retain(|&s| crate::data::java_blocks::has_own_look(s) && told.insert(shown(s)));
+        states.retain(|&s| crate::data::java_blocks::is_known_by_look(s) && told.insert(shown(s)));
         let flat = 4 + 2 + 2 + 20 + 12 + 12;
         let green = 2 + 1 + 2 + 1;
         // A chain, a ladder, a lantern, a board and a vine.
