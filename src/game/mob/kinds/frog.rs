@@ -169,7 +169,7 @@ fn cannot_reach(m: &mut Mob, id: i32) {
 
 /// `eatEntity`: what the bite kills is gone at once.
 fn eat(m: &mut Mob, cx: &mut Cx) {
-    combat::mob_sound(m, cx, "entity.frog.eat", "eat", 2.0, 1.0);
+    combat::sound_along(m, cx, "entity.frog.eat", "eat", 2.0, 1.0);
     let Some(t) = tongue_target(m).and_then(|id| cx.scene.get(id)).filter(|t| t.alive()) else { return };
     let gone = |frog: &mut Mob, cx: &mut Cx, target: i32| {
         cx.push(Action::Tell {
@@ -221,7 +221,7 @@ impl brain::Run for ShootTongue {
             Tongue::MoveToTarget => {
                 let Some(t) = cx.scene.get(id) else { return };
                 if t.dist_sqr(m.pos) < TONGUE_REACH * TONGUE_REACH {
-                    combat::mob_sound(m, cx, "entity.frog.tongue", "tongue", 2.0, 1.0);
+                    combat::sound_along(m, cx, "entity.frog.tongue", "tongue", 2.0, 1.0);
                     m.set_pose(pose::USING_TONGUE);
                     cx.push(Action::Tell { id, about: m.id, f: pulled_in });
                     self.timer = 0;
@@ -451,7 +451,7 @@ impl Behavior for Frog {
         combat::mob_sound(m, cx, "entity.frog.step", "step", 0.15, 1.0);
     }
     fn eating_sound(&self, m: &mut Mob, cx: &mut Cx) {
-        combat::mob_sound(m, cx, "entity.frog.eat", "eat", 2.0, 1.0);
+        combat::sound_along(m, cx, "entity.frog.eat", "eat", 2.0, 1.0);
     }
     fn is_food(&self, _m: &Mob, item: &ItemStack) -> bool {
         FOOD.has(item.id)

@@ -152,7 +152,7 @@ impl Run for Prepare {
             m.ai.mind.set(Mem::RamTarget, Val::Vec3([edge(0), c.at[1] as f64, edge(2)]));
             let (java, bedrock) = (self.how.prepare_sound)(m);
             let pitch = combat::voice_pitch(m);
-            combat::mob_sound(m, cx, java, bedrock, 1.0, pitch);
+            combat::sound_along(m, cx, java, bedrock, 1.0, pitch);
             self.candidate = None;
         }
     }
@@ -193,7 +193,7 @@ impl Ram {
 
     fn impact(&self, m: &Mob, cx: &mut Cx) {
         let (java, bedrock) = (self.how.impact_sound)(m);
-        combat::mob_sound(m, cx, java, bedrock, 1.0, 1.0);
+        combat::sound_along(m, cx, java, bedrock, 1.0, 1.0);
     }
 
     /// `hasRammedHornBreakingBlock`: a block hard enough is right ahead.
@@ -245,7 +245,7 @@ impl Run for Ram {
             self.impact(m, cx);
             if (self.how.drop_horn)(m, cx) {
                 let (java, bedrock) = self.how.horn_break_sound;
-                combat::mob_sound(m, cx, java, bedrock, 1.0, 1.0);
+                combat::sound_along(m, cx, java, bedrock, 1.0, 1.0);
             }
             self.finish(m, cx);
         } else {
