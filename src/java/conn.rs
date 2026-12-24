@@ -4268,6 +4268,12 @@ impl Play {
                     b.lp_vec3(*push);
                 });
             }
+            Event::MountVelocity { id, vel } => {
+                self.c.send(cb::SET_ENTITY_MOTION, |b| {
+                    b.var(*id);
+                    b.lp_vec3(*vel);
+                });
+            }
             Event::Velocity(v) => {
                 let (id, v) = (self.id, *v);
                 self.c.send(cb::SET_ENTITY_MOTION, |b| {

@@ -3816,7 +3816,7 @@ impl Conn {
             Event::Together(list) => list.iter().for_each(|e| self.event(e)),
             Event::Stamp(_) | Event::ShoveNobody(_) => {} // Java only
             Event::Fence(n) => self.ask_when_seen(*n),
-            Event::MountImpulse { id, push: _, vel } => self.velocity_event(*id, *vel),
+            Event::MountImpulse { id, push: _, vel } | Event::MountVelocity { id, vel } => self.velocity_event(*id, *vel),
             Event::GameEvent { event, value: _ } => self.game_event(*event),
             Event::Cooldown { group, ticks } => {
                 let (item, ticks) = (crate::plugin::content::cooldown_id(group), *ticks);

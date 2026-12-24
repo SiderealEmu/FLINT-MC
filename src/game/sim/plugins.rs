@@ -3118,11 +3118,7 @@ impl pl::Host for Sim {
                     p.send(Event::Impulse(by));
                 }
             }
-            None => {
-                if let Some(v) = self.entity_velocity(id) {
-                    self.set_entity_velocity(id, std::array::from_fn(|i| v[i] + by[i]));
-                }
-            }
+            None => self.add_entity_velocity(id, by),
         }
     }
 
@@ -3143,7 +3139,7 @@ impl pl::Host for Sim {
         match self.players.get_mut(&id) {
             // A player's own client moves them: it is told to take this speed.
             Some(p) => p.thrown([v.x, v.y, v.z]),
-            None => self.set_entity_velocity(id, [v.x, v.y, v.z]),
+            None => self.throw_entity(id, [v.x, v.y, v.z]),
         }
     }
 
