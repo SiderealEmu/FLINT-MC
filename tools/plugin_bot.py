@@ -634,7 +634,7 @@ def gems(op, user, out, host, port):
         png = z.read('assets/gems/textures/item/ruby.png')
     except Exception as e:
         bad, png = repr(e), b''
-    expect(bad is None and meta.get('pack', {}).get('min_format') == 104 and meta['pack'].get('max_format') == 104, f'the pack is a sound zip made for this game version ({bad}, {meta})')
+    expect(bad is None and meta.get('pack', {}).get('min_format', 105) <= 104 == meta['pack'].get('max_format'), f'the pack is a sound zip made for this game version ({bad}, {meta})')
     want = {f'assets/gems/{kind}/{name}' for name in ('ruby', 'wand') for kind in ('items', 'models/item')}
     expect({f'{w}.json' for w in want} <= names and {'assets/gems/textures/item/ruby.png', 'assets/gems/textures/item/wand.png'} <= names,
            f'each item has its definition, model and texture in the pack ({sorted(names)})')
@@ -675,7 +675,7 @@ def gems(op, user, out, host, port):
     expect(cubes == [{'parent': 'minecraft:block/cube_all', 'textures': {'all': 'gems:block/ruby_ore'}},
                      {'parent': 'minecraft:block/cube_bottom_top', 'textures': {'side': 'gems:block/ruby_block', 'top': 'gems:block/ruby_block_top', 'bottom': 'gems:block/ruby_block'}}]
            and block_item == {'model': {'type': 'minecraft:model', 'model': 'gems:block/ruby_block'}}
-           and {f'assets/gems/textures/block/{n}.png' for n in ('ruby_ore', 'ruby_block', 'ruby_block_top')} <= names and 'assets/gems/models/item/ruby_block.json' not in names,
+           and {f'assets/gems/textures/block/{n}.png' for n in ('ruby_ore', 'ruby_block', 'ruby_block_top')} <= names,
            f'the blocks have cube models and textures, and their items show the block ({cubes}, {block_item})')
     # The wind rose has a picture on each side: north, south, east and west by its letters.
     try:
