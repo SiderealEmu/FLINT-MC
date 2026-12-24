@@ -61,7 +61,16 @@ what it sends.
   section that is built in goes back to vanilla's form, and is cut into cubes again a few
   seconds after the last change. New land is cut into cubes by the generator, once, before it
   is handed over: whoever needs a copy of it copies the small form. Ten players flying over
-  new land: 266 MB at the peak before, 244 MB now.
+  new land: 266 MB at the peak before, 244 MB now. All cubes of a chunk lie in one block of memory
+  that its copies share ([`src/world/bricks.rs`](../src/world/bricks.rs)): as some thirty blocks
+  of all sizes they left gaps between them.
+- **The edge of explored land stays packed until it is needed.** To go on with the land beside a
+  chunk, the generator has to know which of the 48 chunks around it exist, and how far they were
+  made. It used to open all of them, for every player at once. Now each stays the few kilobytes
+  it is in its file, and is only opened by a step that reads or builds in it. New land that waits
+  for its neighbours takes one, two or four bits for a block instead of sixteen while many
+  chunks wait ([`src/world/worldgen/layers.rs`](../src/world/worldgen/layers.rs)). Thirty players who
+  come back to thirty places of a world: 1,200 MB at the peak before, 700 MB now.
 - **A Bedrock skin is compressed once, for everybody.** Whoever joins is sent the skins of all
   players, and one from the character creator is some 350 KB with its model. Each connection
   used to write all of them down for itself and compress that: with 90 such players the server
@@ -948,7 +957,10 @@ what it sends.
   text (Bedrock's own text shape, the primitive shapes packet, on an invisible holder, placed
   and wrapped with Java's maths and glyph widths), for a block display that stands straight (a
   falling block that does not fall, at its size; the client drops one without gravity too,
-  unless it has the "no AI" flag as well) and for an interaction (an invisible stand
+  unless it has the "no AI" flag as well, and then never moves it, whatever it is told: one
+  that moves or turns into another block is sent anew where it is now, in steps of a quarter
+  block or more, five times a second at most, and the old one goes when the new one is drawn;
+  `bedrock/conn/steps.rs`) and for an interaction (an invisible stand
   with the same box, so a tap on it reaches the server and swings the arm). Item displays, and
   block displays that are turned or stretched, are shown the way Bedrock's map makers do it,
   without a resource pack (`bedrock/held.rs`): an invisible fox holds the item, and animations
@@ -1790,7 +1802,8 @@ distances, as vanilla tells them.
 every 5 seconds) and how fast chunks are taken in (Java: the client confirms every batch;
 Bedrock: how fast the transport drains). Every 2 seconds it looks at both. Chunks arriving
 slower than a new row of the view (of 32 chunks at most) per second while more are waiting, or latency well above
-the connection's own best (twice the best plus 150 ms), count as trouble. Four seconds of
+the connection's own best (twice the best plus 150 ms) in two answers in a row, count as trouble.
+(One late answer is none: a game stands still while it builds the world.) Four seconds of
 trouble take detail down a step; 30 quiet seconds bring a step back, and the wait doubles
 each time a returned step does not hold.
 
@@ -2780,7 +2793,7 @@ identity, so a login naming a player who is already on the console is taken as a
   Files that are not plugins, and plugins built for a newer API version, are refused.
   A plugin of every API version since 0.51, made in the test from what is kept of that version
   (`plugin-sdk/older`) and using all of it, is fitted to this server's (`src/plugin/older.rs`).
-  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (518 checks) and `bplugin.js` (223 checks)
+  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (518 checks) and `bplugin.js` (225 checks)
   play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs),
   [`warden`](../plugin-sdk/examples/warden/src/lib.rs),
   [`gems`](../plugin-sdk/examples/gems/src/lib.rs),

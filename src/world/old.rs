@@ -3,7 +3,8 @@
 use super::worldgen::biome::{self, NoiseBiomes};
 use super::worldgen::layers::Values;
 use super::{Chunk, ChunkPos, World, datafix};
-use crate::nbt::{Compound, Tag};
+use crate::data::generated::DATA_VERSION;
+use crate::nbt::{self, Compound, Tag};
 use std::sync::Arc;
 
 /// The statuses of a chunk whose own trees, ores and buildings are in place.
@@ -25,6 +26,37 @@ pub(super) enum Done {
     Full,
 }
 
+/// How far a chunk had been made that needs no upgrade, by a look at its bytes. None if they have to
+/// be read to tell: it is from another version, or nobody made its land (`pipeline::MISSING`).
+pub(super) fn how_far(bytes: &[u8]) -> Option<Done> {
+    let (mut version, mut strange, mut status) = (0, false, String::new());
+    nbt::read_root_with(bytes, |r, name, t| {
+        match (name, t) {
+            (b"DataVersion", 3) => version = r.payload(t)?.as_i64().unwrap_or(0),
+            (b"status", 8) => status = r.payload(t)?.as_str().unwrap_or("").into(),
+            _ => {
+                strange |= name == b"retrogen" || name == super::pipeline::MISSING.as_bytes();
+                r.skip(t)?;
+            }
+        }
+        Ok(())
+    })
+    .ok()?;
+    if version != DATA_VERSION as i64 || strange || status.is_empty() {
+        return None;
+    }
+    Some(done(&status)).filter(|d| *d != Done::Nothing)
+}
+
+fn done(status: &str) -> Done {
+    match short(status) {
+        "full" => Done::Full,
+        "terrain" => Done::Terrain,
+        s if DECORATED.contains(&s) => Done::Features,
+        _ => Done::Nothing,
+    }
+}
+
 impl World {
     /// Upgrades a chunk to today's form, and tells how far it had been made.
     pub(super) fn bring_up_to_date(&self, c: &mut Compound) -> Done {
@@ -38,13 +70,7 @@ impl World {
         }
         // (Where its caves were cut is of no use any more.)
         c.remove("carving_mask");
-        let status = short(c.str("status").unwrap_or("full"));
-        match status {
-            "full" => Done::Full,
-            "terrain" => Done::Terrain,
-            s if DECORATED.contains(&s) => Done::Features,
-            _ => Done::Nothing,
-        }
+        done(c.str("status").unwrap_or("full"))
     }
 
     /// Older versions noted a biome for every 4x4x4 blocks: those of the blocks are worked
