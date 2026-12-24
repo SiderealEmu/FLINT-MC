@@ -164,6 +164,7 @@ pub struct Config {
     pub plugins: PluginsConfig,
     pub replays: ReplaysConfig,
     pub combat: CombatConfig,
+    pub anticheat: AntiCheatConfig,
     pub tuning: TuningConfig,
     pub far_terrain: FarTerrainConfig,
     pub upgrade: UpgradeConfig,
@@ -242,6 +243,57 @@ impl CombatConfig {
             other => return Err(format!("[combat] bedrock_cooldown_indicator = \"{other}\": expected \"actionbar\", \"title\" or \"off\"")),
         };
         Ok(r)
+    }
+}
+
+/// The built-in anti-cheat (game/sim/guard.rs).
+#[derive(Deserialize, Clone, Debug)]
+#[serde(default)]
+pub struct AntiCheatConfig {
+    pub enabled: bool,
+    /// "correct", "watch" or "off": how players move, what they hit, what they dig and build.
+    pub movement: String,
+    pub combat: String,
+    pub blocks: String,
+    /// The most that happens to Bedrock players: only "watch" until real devices have played with it.
+    pub bedrock: String,
+    /// Times how far off a client may be before anything happens.
+    pub tolerance: f64,
+    pub tell_operators: bool,
+    /// Corrections within a minute after which a player is thrown out. 0: never.
+    pub kick_after: u32,
+}
+
+impl Default for AntiCheatConfig {
+    fn default() -> Self {
+        let on = || "correct".to_string();
+        Self { enabled: true, movement: on(), combat: on(), blocks: on(), bedrock: "watch".to_string(), tolerance: 1.0, tell_operators: true, kick_after: 0 }
+    }
+}
+
+impl AntiCheatConfig {
+    /// The rules this section asks for, or what is wrong with it.
+    pub fn rules(&self) -> Result<crate::game::guard::Rules, String> {
+        use crate::game::guard::{Act, Rules};
+        let act = |key: &str, v: &str| match v.to_ascii_lowercase().as_str() {
+            "correct" => Ok(Act::Correct),
+            "watch" => Ok(Act::Watch),
+            "off" => Ok(Act::Off),
+            other => Err(format!("[anticheat] {key} = \"{other}\": expected \"correct\", \"watch\" or \"off\"")),
+        };
+        if !(0.1..=100.0).contains(&self.tolerance) {
+            return Err(format!("[anticheat] tolerance = {}: expected 0.1 to 100", self.tolerance));
+        }
+        let rules = Rules {
+            movement: act("movement", &self.movement)?,
+            combat: act("combat", &self.combat)?,
+            blocks: act("blocks", &self.blocks)?,
+            bedrock: act("bedrock", &self.bedrock)?,
+            tolerance: self.tolerance,
+            tell_operators: self.tell_operators,
+            kick_after: self.kick_after,
+        };
+        Ok(if self.enabled { rules } else { Rules::OFF })
     }
 }
 
@@ -612,6 +664,7 @@ impl Default for Config {
             plugins: PluginsConfig::default(),
             replays: ReplaysConfig::default(),
             combat: CombatConfig::default(),
+            anticheat: AntiCheatConfig::default(),
             tuning: TuningConfig::default(),
             far_terrain: FarTerrainConfig::default(),
             upgrade: UpgradeConfig::default(),
@@ -1009,6 +1062,28 @@ require_pack = true
 # "auto" (under the crosshair, or beside the hotbar on touch controls without a crosshair).
 attack_indicator = "auto"
 
+# The built-in anti-cheat. It knows how the game moves players, how far they reach and how long
+# digging takes, and undoes what no honest game does: a player who flies or runs too fast is put
+# back, a hit through a wall does not count, a block dug too fast stays until its time has come.
+# Nobody is kicked or banned for it unless you ask for that below.
+[anticheat]
+enabled = true
+# What happens for each kind of thing: "correct" (undo it), "watch" (only write it to
+# the log) or "off".
+movement = "correct"
+combat = "correct"
+blocks = "correct"
+# The most that happens to Bedrock players, whatever stands above: "watch" until real phones and
+# consoles have played with it for a while, "correct" to treat them like Java players, or "off".
+bedrock = "watch"
+# Higher: players get away with more before anything happens (2 is twice as much).
+tolerance = 1.0
+# Tell operators in the chat what was undone, once a minute per player at most. The log always
+# has it.
+tell_operators = true
+# Kick a player after this many corrections within a minute. 0: never.
+kick_after = 0
+
 # Live updates: put a new Flint binary in place of the running one and type `upgrade` on
 # the console (or over RCON, or send SIGHUP / `systemctl reload`). The new version takes
 # over the world and every connection; nobody is disconnected.
@@ -1096,6 +1171,7 @@ impl Config {
             Ok(s) => {
                 let cfg: Self = toml::from_str(&s).map_err(|e| format!("{}: {e}", path.display()))?;
                 cfg.combat.rules().map_err(|e| format!("{}: {e}", path.display()))?;
+                cfg.anticheat.rules().map_err(|e| format!("{}: {e}", path.display()))?;
                 cfg.looks.read(&cfg.combat).map_err(|e| format!("{}: {e}", path.display()))?;
                 Ok(cfg)
             }
@@ -1199,6 +1275,18 @@ mod tests {
         assert_eq!(read("[combat]\nrules = \"bedrock\"\n[looks]\nstyle = \"java\"\nattack_indicator = \"hotbar\""), Ok((Some(Style::Java), SwordPlace::Hotbar)));
         assert_eq!(read("[looks]\nstyle = \"off\"").unwrap().0, None);
         assert!(read("[looks]\nstyle = \"pocket\"").is_err() && read("[looks]\nattack_indicator = \"left\"").is_err());
+    }
+
+    #[test]
+    fn the_anticheat_section_is_read() {
+        use crate::game::guard::{Act, Rules};
+        let read = |text: &str| toml::from_str::<Config>(text).unwrap().anticheat.rules();
+        let (none, file) = (read("").unwrap(), read(DEFAULT_FILE).unwrap());
+        assert_eq!(format!("{none:?}"), format!("{file:?}"));
+        assert_eq!(format!("{none:?}"), format!("{:?}", Rules::ON));
+        assert!(!read("[anticheat]\nenabled = false").unwrap().any());
+        assert_eq!(read("[anticheat]\nmovement = \"Watch\"").unwrap().movement, Act::Watch);
+        assert!(read("[anticheat]\ncombat = \"ban\"").is_err() && read("[anticheat]\ntolerance = 0").is_err());
     }
 
     #[test]

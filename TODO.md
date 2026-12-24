@@ -925,10 +925,15 @@ for what Flint already does):
 - [ ] Add Folia to the weekly benchmark once it has a build for the version Flint supports
 - [x] Live updates: a new Flint version takes over a running server while Java and Bedrock
   players stay connected ([how it works](docs/live-updates.md))
+- [x] Multi-core ticking, third part: the overworld, the Nether and the End tick side by side
 - [x] Multi-core ticking, first part: mobs think on every core, with the same results as on one
   (`multi_core_ticking` in flint.toml turns it off)
 - [x] Multi-core ticking, second part: redstone, water and lava on every core, same results
-- [x] Multi-core ticking, third part: the overworld, the Nether and the End tick side by side
+- [x] Built-in anti-cheat: movement, fights and digging held to the game's own physics, on both
+  editions ([how it works](docs/anti-cheat.md))
+- [ ] Anti-cheat: hold it against real Bedrock devices (so far only scripted Bedrock players
+  tested it, so for Bedrock players it writes to the log and undoes nothing); then `bedrock =
+  "correct"` by default
 - [x] Replays and spectating: record the game, watch it again on Java and Bedrock, or look through
   a player's eyes live ([how to use it](docs/replays.md))
 - [x] Instant backups while people play, and going back to one with everybody still connected
@@ -938,5 +943,5 @@ for what Flint already does):
 - [x] Players on older Java versions can join, with nothing to install: 1.20 to 26.4
   ([how it looks to them](docs/older-java.md))
 - [ ] The [future additions](README.md#future-additions) in the README, in that order:
-  the rest of multi-core ticking, elastic scaling, anti-cheat, and automatic TPS-target scaling
+  the rest of multi-core ticking, elastic scaling and automatic TPS-target scaling
   (Flint adjusts its own settings to hold a chosen tick rate; after the raw speed work)
