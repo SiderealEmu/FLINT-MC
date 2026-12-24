@@ -6,8 +6,8 @@ sends into what that game understands, and what the game says into today's words
 
 | Versions | Can join |
 |---|---|
-| 26.1 to 26.4 | yes |
-| 1.20 to 1.21.11 | being worked on |
+| 1.21 to 26.4 | yes |
+| 1.20 to 1.20.6 | being worked on |
 | 1.19 and older | not planned |
 
 ## What they see
