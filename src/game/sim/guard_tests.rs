@@ -29,6 +29,8 @@ struct Client {
     tick: u32,
     /// Its ticks come as fast as they can. (Else there is time enough, whatever the test's clock says.)
     hurries: bool,
+    /// Java before 1.21.2: nothing is heard of its ticks but its moves.
+    old: bool,
 }
 
 fn stack(name: &str) -> ItemStack {
@@ -45,7 +47,7 @@ fn client(name: &str) -> Client {
     let me = t.players.get_mut(&p).unwrap();
     (me.age, me.spawn_protection) = (100, 0);
     t.guard_tick();
-    let mut c = Client { t, p, rx, at: [0.5, FLOOR, 0.5], vel: [0.0; 3], ground: true, yaw: 0.0, keys: (0.0, false, false, false), back: 0, tick: 0, hurries: false };
+    let mut c = Client { t, p, rx, at: [0.5, FLOOR, 0.5], vel: [0.0; 3], ground: true, yaw: 0.0, keys: (0.0, false, false, false), back: 0, tick: 0, hurries: false, old: false };
     c.hear();
     c.says(c.at, true);
     c
@@ -83,7 +85,9 @@ impl Client {
         self.has_time();
         let placed = self.me().placed.load(Ordering::Relaxed);
         let pos = Pos { x: to[0], y: to[1], z: to[2], yaw: self.yaw, pitch: 0.0, on_ground: ground };
-        self.t.handle(ToGame::Clock { id: self.p, tick: self.tick.wrapping_sub(1), there: Some(placed) });
+        if !self.old {
+            self.t.handle(ToGame::Clock { id: self.p, tick: self.tick.wrapping_sub(1), there: Some(placed) });
+        }
         self.t.handle(ToGame::Move { id: self.p, pos, placed, turns: true });
         self.serve();
     }
@@ -310,6 +314,26 @@ fn a_lagging_client_still_stands_on_what_is_gone() {
         c.says([at[0] + 0.1, at[1], at[2]], true);
         assert!(c.debt() < 0.5 && c.back == 0, "tick {i}: {}", c.debt());
     }
+}
+
+#[test]
+fn old_clients_say_twice_where_they_are_when_they_use_an_item() {
+    let mut c = client("guard-old");
+    (c.old, c.me().guard.counts, c.keys) = (true, false, (1.0, true, false, false));
+    for i in 0..60 {
+        c.keys.2 = i > 30;
+        c.plays_well(3, "running and eating");
+        let (at, ground) = (c.at, c.ground);
+        c.says(at, ground);
+    }
+    // But nobody hangs in the air by that.
+    let mut c = client("guard-old-hover");
+    (c.old, c.me().guard.counts) = (true, false);
+    let at = c.at;
+    for _ in 0..100 {
+        c.says([at[0], FLOOR + 1.0, at[2]], false);
+    }
+    assert!(c.back > 0 && c.wrong(Wrong::Flight) > 0, "put back {} times", c.back);
 }
 
 #[test]
