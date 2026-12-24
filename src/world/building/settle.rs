@@ -144,6 +144,7 @@ pub fn settle(b: &mut Building, walls: bool) {
                 random: Random::legacy(0),
                 frozen_wg: None,
                 log: None,
+                shift: 0,
             };
             // (Twice: a stair looks at how those beside it lie, a wall at the shape of the one above.)
             for _ in 0..2 {

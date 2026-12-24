@@ -16,7 +16,12 @@
 //! of that size, and a single list that happened to land between them (recipes, a compressor)
 //! kept 4 MiB in memory after they were gone.
 //!
-//! Both were measured on Linux. Elsewhere mimalloc has it its way.
+//! What is of middle size, from 4 to 64 KiB, does not come from mimalloc at all ([`shelf`]).
+//!
+//! All of it was measured on Linux. Elsewhere mimalloc has it its way.
+
+#[cfg(all(feature = "mimalloc", target_os = "linux", target_pointer_width = "64"))]
+mod shelf;
 
 #[cfg(feature = "mimalloc")]
 use std::alloc::{GlobalAlloc, Layout};
@@ -36,11 +41,27 @@ pub fn rest() {
     if LAST.get().is_none_or(|t| now - t >= EVERY) {
         LAST.set(Some(now));
         give_up_pages();
+        tidy(now);
+    }
+}
+
+/// Once a second for the whole server: what lay empty since the last time goes back.
+fn tidy(_now: Instant) {
+    #[cfg(all(feature = "mimalloc", target_os = "linux", target_pointer_width = "64"))]
+    {
+        shelf::go_back();
+        static LAST: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+        // (Somebody else is at it.)
+        let Ok(mut last) = LAST.try_lock() else { return };
+        if last.is_none_or(|t| _now.saturating_duration_since(t) >= EVERY) {
+            *last = Some(_now);
+            shelf::tidy(false);
+        }
     }
 }
 
 /// The same at once, for a thread at the end of a longer piece of work.
-#[cfg(all(feature = "mimalloc", target_os = "linux"))]
+#[cfg(all(feature = "mimalloc", target_os = "linux", target_pointer_width = "64"))]
 pub fn give_up_pages() {
     // SAFETY: the first is what happens at a thread's end: its pages are left to the other
     // threads. It leaves behind a pointer to what it freed, though, for mimalloc to clean up
@@ -52,7 +73,7 @@ pub fn give_up_pages() {
     }
 }
 
-#[cfg(not(all(feature = "mimalloc", target_os = "linux")))]
+#[cfg(not(all(feature = "mimalloc", target_os = "linux", target_pointer_width = "64")))]
 pub fn give_up_pages() {
     release();
 }
@@ -65,6 +86,8 @@ pub fn release() {
     unsafe {
         libmimalloc_sys::mi_collect(true)
     };
+    #[cfg(all(feature = "mimalloc", target_os = "linux", target_pointer_width = "64"))]
+    shelf::tidy(true);
 }
 
 /// mimalloc, but for large blocks (see above).
@@ -93,30 +116,61 @@ impl Alloc {
     }
 }
 
-// SAFETY: every block comes from mimalloc and goes back to it, which needs no more than its
-// address for that.
+// SAFETY: every block goes back to where it came from: the shelf knows its own by their address,
+// and mimalloc needs no more than that either.
 #[cfg(feature = "mimalloc")]
 unsafe impl GlobalAlloc for Alloc {
     #[inline]
     unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+        if shelf::fits(l)
+            && let Some((p, _)) = shelf::take(l.size())
+        {
+            return p;
+        }
         unsafe { mimalloc::MiMalloc.alloc(Self::ask(l)) }
     }
     #[inline]
     unsafe fn alloc_zeroed(&self, l: Layout) -> *mut u8 {
+        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+        if shelf::fits(l)
+            && let Some((p, zero)) = shelf::take(l.size())
+        {
+            if !zero {
+                // SAFETY: the block is this long.
+                unsafe { p.write_bytes(0, l.size()) };
+            }
+            return p;
+        }
         unsafe { mimalloc::MiMalloc.alloc_zeroed(Self::ask(l)) }
     }
     #[inline]
     unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+        if shelf::fits(l) && shelf::holds(p) {
+            // SAFETY: it was taken with this size.
+            return unsafe { shelf::give(p, l.size()) };
+        }
         unsafe { mimalloc::MiMalloc.dealloc(p, l) }
     }
     #[inline]
     unsafe fn realloc(&self, p: *mut u8, l: Layout, size: usize) -> *mut u8 {
-        if !Self::is_large(size) && !Self::is_large(l.size()) {
+        // SAFETY: the caller sees to it that the new size is a fine one for this alignment.
+        let to = unsafe { Layout::from_size_align_unchecked(size, l.align()) };
+        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+        let (is, will) = (shelf::fits(l), shelf::fits(to));
+        #[cfg(not(all(target_os = "linux", target_pointer_width = "64")))]
+        let (is, will) = (false, false);
+        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+        if is && will && shelf::holds(p) && unsafe { shelf::resize(p, l.size(), size) } {
+            return p;
+        }
+        if !is && !will && !Self::is_large(size) && !Self::is_large(l.size()) {
             return unsafe { mimalloc::MiMalloc.realloc(p, l, size) };
         }
-        // SAFETY: the caller sees to it that the new size is a fine one for this alignment.
+        // SAFETY: as above.
         unsafe {
-            let new = self.alloc(Layout::from_size_align_unchecked(size, l.align()));
+            let new = self.alloc(to);
             if !new.is_null() {
                 std::ptr::copy_nonoverlapping(p, new, size.min(l.size()));
                 self.dealloc(p, l);

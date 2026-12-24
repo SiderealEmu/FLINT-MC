@@ -315,6 +315,7 @@ impl Sim {
                 random: Random::legacy(fastrand::i64(..)),
                 frozen_wg: Some(std::cell::RefCell::new(frozen)),
                 log: if strict { None } else { Some(Vec::new()) },
+                shift: 0,
             };
             let out = f(&mut region);
             (out, region.frozen_wg.take().map(|f| f.into_inner()).unwrap_or_default(), region.log.take())

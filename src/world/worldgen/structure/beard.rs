@@ -73,7 +73,12 @@ impl Beardifier {
     /// `forStructuresInChunk`: from the chunk's structure references (None when no structure
     /// shapes the terrain here, `Beardifier.EMPTY`).
     pub fn for_chunk(refs: &[(usize, Vec<Shared>)], cx: i32, cz: i32) -> Option<Beardifier> {
-        let (x0, z0) = (cx * 16, cz * 16);
+        Self::for_square(refs, cx * 16, cz * 16, 16)
+    }
+
+    /// The same for `side` by `side` blocks from `x0`, `z0`.
+    pub fn for_square(refs: &[(usize, Vec<Shared>)], x0: i32, z0: i32, side: i32) -> Option<Beardifier> {
+        let last = side - 1;
         let reg = registry();
         let mut rigids = Vec::new();
         let mut junctions = Vec::new();
@@ -91,7 +96,7 @@ impl Beardifier {
                 let s = s.lock().unwrap();
                 for p in &s.pieces {
                     let bb = *p.bb();
-                    if !bb.intersects_xz(x0 - RADIUS, z0 - RADIUS, x0 + 15 + RADIUS, z0 + 15 + RADIUS) {
+                    if !bb.intersects_xz(x0 - RADIUS, z0 - RADIUS, x0 + last + RADIUS, z0 + last + RADIUS) {
                         continue;
                     }
                     match p.as_any().downcast_ref::<JigsawPiece>() {
@@ -102,7 +107,7 @@ impl Beardifier {
                             }
                             for jn in &j.junctions {
                                 let (x, z) = (jn.source_x, jn.source_z);
-                                if x > x0 - RADIUS && z > z0 - RADIUS && x < x0 + 15 + RADIUS && z < z0 + 15 + RADIUS {
+                                if x > x0 - RADIUS && z > z0 - RADIUS && x < x0 + last + RADIUS && z < z0 + last + RADIUS {
                                     junctions.push(*jn);
                                     include(BoundingBox::new(x, jn.source_ground_y, z, x, jn.source_ground_y, z));
                                 }

@@ -33,7 +33,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.96.0";
+pub const API_VERSION: &str = "0.97.0";
 
 /// The plugin API itself.
 pub const API: &str = include_str!("../../plugin-sdk/wit/flint.wit");
@@ -3921,19 +3921,27 @@ impl server::Host for State {
     }
 
     fn look_from_afar(&mut self, chunks: Vec<ChunkPos>) -> Result<Vec<ChunkBlocks>, String> {
+        self.look_from_farther(chunks, 1)
+    }
+
+    fn look_from_farther(&mut self, chunks: Vec<ChunkPos>, step: u32) -> Result<Vec<ChunkBlocks>, String> {
+        if !matches!(step, 1 | 2 | 4 | 8 | 16) {
+            return Err("columns are 1, 2, 4, 8 or 16 blocks apart".into());
+        }
         let Some((line, seen)) = &self.job else { return Err("land is only looked at from afar in a job (start-job): it takes a while".into()) };
         let Some(first) = chunks.first() else { return Ok(Vec::new()) };
         if chunks.len() > AFAR_MAX {
             return Err(format!("{AFAR_MAX} chunks at a time"));
         }
-        if chunks.iter().any(|c| !(-MAX_CHUNK..=MAX_CHUNK).contains(&c.x) || !(-MAX_CHUNK..=MAX_CHUNK).contains(&c.z)) {
+        let reach = MAX_CHUNK / step as i32;
+        if chunks.iter().any(|c| !(-reach..=reach).contains(&c.x) || !(-reach..=reach).contains(&c.z)) {
             return Err("that is outside the world".into());
         }
         if chunks.iter().any(|c| c.dimension != first.dimension) {
             return Err("chunks of one dimension at a time".into());
         }
         let until = self.call_started + self.timeout;
-        seen.reads.look_from_afar(first.dimension, &chunks, &|| line.stopped() || Instant::now() >= until)
+        seen.reads.look_from_afar(first.dimension, &chunks, step, &|| line.stopped() || Instant::now() >= until)
     }
 
     fn open_mod_channel(&mut self, channel: String) -> Result<(), String> {
