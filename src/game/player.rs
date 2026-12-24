@@ -6,6 +6,7 @@ use super::item::ItemStack;
 use super::{Edition, EventTx, PlayerSnapshot, Pos};
 use crate::nbt::{self, Compound, Tag};
 use crate::plugin::Onlookers;
+use std::borrow::Cow;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -301,10 +302,12 @@ pub struct Player {
 
 /// What a Bedrock player points at (the client's Interact "mouse over"), and the text the
 /// interact button of touch screens was last given (empty: no button).
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Touch {
     pub target: i32,
-    pub text: &'static str,
+    pub text: Cow<'static, str>,
+    /// What a plugin has it say for who points at this player.
+    pub own: Option<Arc<str>>,
 }
 
 /// Where it is saved which of the worlds plugins made the player is in (`Dim::made`).

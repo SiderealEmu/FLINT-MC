@@ -1,0 +1,14 @@
+test A greatsword fells somebody in three blows
+  Alex joins as an operator in survival
+  Alex runs /duel sword
+  Alex has 1 duel:greatsword
+  Steve joins in survival at 2 -60 0
+  Alex hits Steve
+  Steve is alive
+  Alex walks to 2 -60 0
+  Alex hits Steve
+  Alex hits Steve
+  Steve is dead
+  Steve sees "Steve was slain by Alex"
+  Steve respawns
+  Steve is alive

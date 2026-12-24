@@ -1,0 +1,15 @@
+test Whoever has vanished is not seen
+  Alex joins as an operator
+  Steve joins
+  Steve sees "Alex" in the player list
+  Alex runs /vanish
+  Steve does not see "Alex" in the player list
+
+test Somebody else's things can be looked at
+  Alex joins as an operator
+  Steve joins
+  console runs /give Steve minecraft:diamond 5
+  Alex runs /peek Steve
+  Alex clicks minecraft:diamond with shift
+  Alex has 5 minecraft:diamond
+  Steve has no minecraft:diamond
