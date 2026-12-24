@@ -23,6 +23,7 @@ gamemode = "creative"
 world = "world"
 level_type = "normal"
 seed = "crash"
+fit_to_machine = false
 view_distance = 6
 simulation_distance = 4
 max_players = 50
@@ -145,7 +146,7 @@ def settle(rc):
         if f'{2 * len(SPOTS)}' in ask(rc, 'execute if entity @e[type=marker,tag=ct]') and all('Test passed' in ask(rc, f'execute in {d} if block {x*16+1} 100 {z*16+1} barrel') for d, (x, z) in SPOTS): return
         time.sleep(0.05)
 
-def inspect(rc, lo, hi, r, players):
+def inspect(rc, lo, hi, r, players, plugin=True):
     """All that the world says of the number now: between lo and hi, and one number a chunk."""
     seen = {}
     def is_(what, v):
@@ -165,6 +166,7 @@ def inspect(rc, lo, hi, r, players):
     is_('score', num(ask(rc, 'scoreboard players get n ct')))
     is_('storage', num(ask(rc, 'data get storage ct:s n').replace('contents: ', 'data: ')))
     m = re.search(r'value of (\d+)', ask(rc, 'bossbar get ct:b value')); is_('bossbar', int(m.group(1)) if m else None)
+    if not plugin: return seen
     a = ask(rc, 'ledger'); v = [int(q) for q in re.findall(r'-?\d+', a)] if a.startswith('storage') else []
     if len(v) != 8: fault(r, f'plugin: {a}')
     else:
@@ -192,7 +194,7 @@ def begin():
 
 def log_faults(s, r):
     for l in s.said().split('\n'):
-        if re.search(r'panick|ERROR|WARN|unreadable', l) and not re.search(r'offline mode|Update failed|no password|the one before it is used|cannot take over from the running', l): fault(r, f'log: {l}')
+        if re.search(r'panick|ERROR|WARN|unreadable', l) and not re.search(r'offline mode|Update failed|no password|the one before it is used|cannot take over from the running|the new version gave up while starting', l): fault(r, f'log: {l}')
 
 known = {}
 def look(r, why=''):

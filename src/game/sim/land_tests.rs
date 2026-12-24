@@ -88,6 +88,24 @@ fn at(t: &Sim, id: i32) -> (Dim, [f64; 3]) {
     (p.dim, [p.pos.x, p.pos.y, p.pos.z])
 }
 
+/// Plugins that look at land that is still to be made see air, and have nobody wait for it.
+#[test]
+fn a_plugin_that_looks_far_away_holds_nobody_up() {
+    use crate::plugin::{BlockPos, Dimension, Host};
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let _in = rt.enter();
+    let Some(mut t) = new_world("look") else { return };
+    let (_, _rx) = join(&mut t, "someone");
+    let far = BlockPos { dimension: Dimension::Overworld, x: 7000, y: -64, z: 7000 };
+    let began = waits(&t);
+    assert_eq!(Host::get_block(&mut *t, far), "minecraft:air");
+    assert_eq!(waits(&t), began);
+    // It is on its way then, and there when somebody looks again a little later.
+    until(&mut t, "land a plugin looked at", |s| s.world.is_loaded(ChunkPos::of_block(far.x, far.z)));
+    assert_eq!(Host::get_block(&mut *t, far), "minecraft:bedrock");
+    assert_eq!(waits(&t), began);
+}
+
 #[test]
 fn nobody_waits_but_who_needs_the_land() {
     // (Players are saved on other threads.)

@@ -72,7 +72,7 @@ def region(path, bad, parse=True):
     return out
 
 def check(world, plugins=None):
-    """(what is wrong, chunks by folder, players by uuid)"""
+    """(what is wrong, the places of the chunks by folder, players by uuid)"""
     bad, chunks, players = [], {}, {}
     for d, _, fs in os.walk(world):
         rel = os.path.relpath(d, world)
@@ -80,7 +80,7 @@ def check(world, plugins=None):
             p = os.path.join(d, f)
             if f.endswith(('.dat_tmp', '.dat_new', '.json.tmp', '.tmp')): continue
             try:
-                if f.endswith('.mca'): chunks.setdefault(rel, {}).update(region(p, bad))
+                if f.endswith('.mca'): chunks.setdefault(rel, {}).update(dict.fromkeys(region(p, bad)))
                 elif f.endswith('.dat'):
                     c = nbt(gzip.decompress(open(p, 'rb').read()))
                     if rel == 'players/data': players[f[:-4]] = c
