@@ -7,7 +7,7 @@ use super::{Edition, EventTx, PlayerSnapshot, Pos};
 use crate::nbt::{self, Compound, Picked, Tag, Want};
 use crate::plugin::Onlookers;
 use std::borrow::Cow;
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 

@@ -1070,7 +1070,8 @@ what it sends.
   `/time`, `/weather`, `/damage`, `/enchant`, `/rotate`, `/spreadplayers`, `/spawnpoint`,
   `/summon`, `/particle`, `/tick`, `/attribute`, `/item` (with 26.x slot sources and item
   modifiers, also in `execute if items`), `/recipe`, `/loot` and `/forceload` (saved in
-  `chunk_tickets.dat`; forced chunks keep loaded and run their block ticks). Entity commands and selectors (`@e`, `type=`, `nbt=`...) reach mobs too.
+  `chunk_tickets.dat`; forced chunks keep loaded and run their block ticks, and the lines of
+  a function after a `/forceload add` can read and change blocks there at once). Entity commands and selectors (`@e`, `type=`, `nbt=`...) reach mobs too.
   Java gets vanilla's command tree for the player's level; Bedrock gets a matching command
   list with the names of items, blocks, mobs, effects, sounds and so on, and of this world's
   teams, objectives, boss bars and functions, which are told again when they change. RCON
