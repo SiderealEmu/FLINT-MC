@@ -8,7 +8,7 @@ use crate::config::Config;
 use crate::data::java_blocks::shown;
 use crate::data::{self, generated as ids};
 use crate::game::command_out::{CmdEvent, TeamInfo};
-use crate::game::{ClientAsk, DamageKind, DebugOf, Dig, Edition, EntityKind, EntitySnapshot, EntityToldAt, Event, EventRx, GameHandle, PlayerSnapshot, Pos, ToGame, inventory};
+use crate::game::{ClientAsk, DamageKind, DebugOf, Dig, Edition, EntityKind, EntitySnapshot, EntityToldAt, Event, EventRx, GameHandle, PlayerSnapshot, Pos, SectionChange, ToGame, inventory};
 use crate::net::buf::{Put, Reader};
 use crate::net::pace::Pace;
 use crate::plugin::{content, mods};
@@ -3206,6 +3206,29 @@ impl Play {
         });
     }
 
+    fn block_changed(&mut self, at @ [x, y, z]: [i32; 3], state: u16) {
+        if self.loaded.contains(&ChunkPos::of_block(x, z)) {
+            let state = self.mirages.shown(at, state);
+            self.c.send(cb::BLOCK_UPDATE, |b| {
+                b.block_pos(x, y, z);
+                b.var(shown(state) as i32);
+            });
+        }
+        self.slow_dig_block_changed(at);
+    }
+
+    /// Several blocks of a section changed.
+    fn blocks_changed(&mut self, s: &SectionChange) {
+        if self.loaded.contains(&ChunkPos { x: s.section[0], z: s.section[2] }) {
+            super::sections::send(s, &self.mirages, &mut self.c.wr);
+        }
+        if self.in_slow_dig() {
+            for &(at, ..) in &s.blocks {
+                self.slow_dig_block_changed(s.pos(at));
+            }
+        }
+    }
+
     fn event(&mut self, ev: &Event) {
         self.placed = self.placed.wrapping_add(ev.places().is_some() as u32);
         match ev {
@@ -3296,16 +3319,7 @@ impl Play {
             }
             Event::Cmd(ev) => self.cmd_event(ev),
             Event::Fx(fx) => self.fx_event(fx),
-            Event::BlockChanged { x, y, z, state, .. } => {
-                if self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
-                    let state = self.mirages.shown([*x, *y, *z], *state);
-                    self.c.send(cb::BLOCK_UPDATE, |b| {
-                        b.block_pos(*x, *y, *z);
-                        b.var(shown(state) as i32);
-                    });
-                }
-                self.slow_dig_block_changed([*x, *y, *z]);
-            }
+            Event::BlockChanged { x, y, z, state, .. } => self.block_changed([*x, *y, *z], *state),
             Event::FallLanded { x, y, z, state } => {
                 if self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
                     self.c.send(cb::ADD_TRANSIENT_BLOCK, |b| {
@@ -3314,13 +3328,12 @@ impl Play {
                     });
                 }
             }
-            Event::BlocksChanged(s) => {
-                if self.loaded.contains(&ChunkPos { x: s.section[0], z: s.section[2] }) {
-                    super::sections::send(s, &self.mirages, &mut self.c.wr);
-                }
-                if self.in_slow_dig() {
-                    for &(at, ..) in &s.blocks {
-                        self.slow_dig_block_changed(s.pos(at));
+            Event::BlocksChanged(s) => self.blocks_changed(s),
+            Event::ManyBlocks(m) => {
+                for s in &m.sections {
+                    match s.blocks[..] {
+                        [(at, state, _)] => self.block_changed(s.pos(at), state),
+                        _ => self.blocks_changed(s),
                     }
                 }
             }

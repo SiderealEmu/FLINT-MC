@@ -210,6 +210,7 @@ fn clients_get_blocks_or_the_whole_chunk() {
             match &*e {
                 Event::ChunksAgain(l) => again.extend(l.iter().map(|p| (p.x, p.z))),
                 Event::BlocksChanged(c) => blocks += c.blocks.len(),
+                Event::ManyBlocks(m) => blocks += m.sections.iter().map(|c| c.blocks.len()).sum::<usize>(),
                 Event::BlockChanged { .. } => blocks += 1,
                 _ => {}
             }

@@ -1,5 +1,6 @@
 //! One Bedrock connection: network settings → login → resource packs → start game → play.
 
+use super::blocks::{liquid, put_update};
 use super::display::Form;
 use super::packets::*;
 use super::link::{Datagram, Link};
@@ -2980,6 +2981,30 @@ impl Conn {
         }
     }
 
+    /// Many blocks changed. Who is shown them all as they are gets the packets made for
+    /// everybody.
+    fn many_blocks_changed(&mut self, m: &crate::game::ManyBlocks) {
+        let frames = &self.decor.frame_at;
+        let own_way = self.split.sub != 0
+            || !self.mirages.is_empty()
+            || self.border.covers(m)
+            || !self.cracking.is_empty() && m.any(|[x, y, z]| self.cracking.contains_key(&(x, y, z)))
+            || !frames.is_empty() && m.any(|[x, y, z]| frames.contains_key(&(x, y, z)));
+        if own_way {
+            for s in &m.sections {
+                for &(at, state, layer) in &s.blocks {
+                    self.block_changed(s.pos(at), state, layer);
+                }
+            }
+            return;
+        }
+        let shared = m.bedrock.get_or_init(|| super::blocks::Shared::new(&m.sections));
+        let level = self.compression.then_some(self.cfg.compression_level);
+        if let Some(packed) = shared.pick(&self.loaded, level, &mut self.batch) {
+            self.splice(|out| out.extend_from_slice(packed));
+        }
+    }
+
     /// Show a block. `layer`: also say what the spot's second block layer holds, which is
     /// water where the block is wet on Java (waterlogged, kelp, seagrass, bubble columns) and
     /// nothing otherwise. The layer keeps what an earlier block left there, and the game
@@ -2992,21 +3017,9 @@ impl Conn {
         if hash == data::java_to_bedrock()[0] && self.decor_block_changed((x, y, z)) {
             return;
         }
-        self.send(UPDATE_BLOCK, |b| {
-            b.block_pos(x, y, z);
-            b.uvar(hash);
-            b.uvar(0b11); // neighbours | network
-            b.uvar(0);
-        });
+        self.send(UPDATE_BLOCK, |b| put_update(b, [x, y, z], hash, false));
         if layer {
-            let water = crate::world::encode::bedrock_water_layer(state);
-            let liquid = data::java_to_bedrock()[if water { data::generated::WATER } else { data::generated::AIR } as usize];
-            self.send(UPDATE_BLOCK, |b| {
-                b.block_pos(x, y, z);
-                b.uvar(liquid);
-                b.uvar(0b11);
-                b.uvar(1);
-            });
+            self.send(UPDATE_BLOCK, |b| put_update(b, [x, y, z], liquid(state), true));
         }
     }
 
@@ -3391,6 +3404,7 @@ impl Conn {
                     self.block_changed(s.pos(at), state, layer);
                 }
             }
+            Event::ManyBlocks(m) => self.many_blocks_changed(m),
             Event::Shade(s) => {
                 let changes = self.mirages.shades.set(s);
                 self.shades_changed(changes);

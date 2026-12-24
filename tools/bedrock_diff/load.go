@@ -30,6 +30,7 @@ func load(args []string) int {
 	kinds := fs.String("kinds", "cow,pig,sheep,chicken", "which mobs, in turn")
 	walk := fs.Bool("walk", false, "the players walk about instead of standing")
 	secs := fs.Int("seconds", 20, "how long to measure")
+	do := fs.String("do", "", "a file of console commands to run once everybody is there (redstone to watch, say)")
 	out := fs.String("out", "bedrock_load_out", "directory for the server")
 	_ = fs.Parse(args)
 	if *flint == "" {
@@ -65,6 +66,16 @@ func load(args []string) int {
 		})
 		// From here on packets are only counted: reading them all would leave the server no room.
 		c.raw.Store(true)
+	}
+	if *do != "" {
+		raw, err := os.ReadFile(*do)
+		if err != nil {
+			fmt.Println("FAIL:", err)
+			return 1
+		}
+		for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+			s.Console("%s", line)
+		}
 	}
 	stop := make(chan struct{})
 	defer close(stop)

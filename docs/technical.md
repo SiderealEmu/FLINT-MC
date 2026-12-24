@@ -122,6 +122,12 @@ what it sends.
   the chunks' compressor. The first connection does so, the others copy the bytes
   (`src/java/sections.rs`). With 12,400 repeaters passing signals on, a packet has 135 bytes; vanilla's
   has 186.
+  Bedrock is told of every block by a packet of its own, and shows nothing before it has read all
+  packets of the tick. When 64 blocks or more change in a tick, those packets are sorted by the
+  kind of block, then by height and row, so that most differ from the one before in a single byte, and
+  they are packed once for every player who has all those chunks (`src/bedrock/blocks.rs`). Beside the
+  same repeaters a Bedrock player gets 208 KB a second instead of 274. Fewer blocks, such as the two
+  halves of a door, go out in the order they changed.
 - **Mob movement is encoded once.** All mob updates of a tick are one shared message. The first
   connection of each edition that needs it writes the packets, and every other one copies the
   ranges its player sees. Clients that are slowed down (far mobs, weak devices) take theirs

@@ -6,7 +6,7 @@ use super::codec::Bytes;
 use super::file::{End, Head, Kind, Land, Out, Play, put};
 use super::pack::Writer;
 use super::stage::{About, Body, Sky, Stage, about, only};
-use crate::game::Event;
+use crate::game::{Event, SectionChange};
 use crate::game::mob::track::MobUpdate;
 use crate::text::Text;
 use crate::world::dim::Dim;
@@ -600,19 +600,21 @@ impl Work {
         let t = self.now;
         let p = &mut self.places[dim as usize];
         let there = |[x, _, z]: [i32; 3]| p.chunks.contains(&ChunkPos::of_block(x, z));
+        let section = |land: &mut _, s: &SectionChange| {
+            if there(s.pos(0)) {
+                for &(at, state, layer) in &s.blocks {
+                    put(land, &Land::Block { t, dim, at: s.pos(at), state, layer });
+                }
+            }
+        };
         match ev {
             Event::BlockChanged { x, y, z, state, layer } => {
                 if there([*x, *y, *z]) {
                     put(&mut self.land, &Land::Block { t, dim, at: [*x, *y, *z], state: *state, layer: *layer });
                 }
             }
-            Event::BlocksChanged(s) => {
-                if there(s.pos(0)) {
-                    for &(at, state, layer) in &s.blocks {
-                        put(&mut self.land, &Land::Block { t, dim, at: s.pos(at), state, layer });
-                    }
-                }
-            }
+            Event::BlocksChanged(s) => section(&mut self.land, s),
+            Event::ManyBlocks(m) => m.sections.iter().for_each(|s| section(&mut self.land, s)),
             Event::BlockEntityData { x, y, z, state, ty, data } => {
                 if there([*x, *y, *z]) {
                     put(&mut self.land, &Land::BlockEntity { t, dim, at: [*x, *y, *z], state: *state, ty: ty.to_string(), data: (**data).clone() });

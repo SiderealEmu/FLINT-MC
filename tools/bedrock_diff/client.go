@@ -182,10 +182,10 @@ func Dial(ctx context.Context, server, url, name string, log *slog.Logger) (*Cli
 	}
 	dctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	conn, err := d.DialContextNetwork(dctx, minecraft.NetherNet{
+	conn, err := d.DialContextNetwork(dctx, countingNet{minecraft.NetherNet{
 		Signaling: endpoint.NewClient(),
 		Dialer:    nethernet.Dialer{DisableTrickleICE: true},
-	}, url)
+	}, c}, url)
 	if err != nil {
 		return c, fmt.Errorf("%s: dial %s: %w", server, url, err)
 	}

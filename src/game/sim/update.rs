@@ -480,6 +480,10 @@ impl Sim {
             };
             sections[i].blocks.push((SectionChange::pack(p), state, layer));
         }
+        let together = list.len() >= ManyBlocks::FROM;
+        if together {
+            self.broadcast(Event::ManyBlocks(ManyBlocks { sections: std::mem::take(&mut sections), bedrock: Default::default() }));
+        }
         for s in sections {
             match s.blocks[..] {
                 [(at, state, layer)] => {
